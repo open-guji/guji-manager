@@ -1,0 +1,1 @@
+- 手动存包／标 main 查失败页与 0 字页：guji products pack push 默认检查各步 _manifest.jsonl 的失败页和定字层 0 字页（登记的非正文页、闸判空白页除外），有就拒存，放行写 --allow-pages <页> --allow-why <理由>，记进包 manifest 的 page_check；pack promote 和 push --main 用同一个检查函数再核（没记 page_check 的旧包不查）；包里没有定字层写「没算 0 字页」，不拦。

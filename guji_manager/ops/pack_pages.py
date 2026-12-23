@@ -1,0 +1,114 @@
+"""存包／标 main 前查「失败页」和「0 字页」（CV0 12-23：史記影子 24 册 p2/91/97/160/176 丢正文，pipeline 部分页失败仍退出码 0，
+手动 `pack push` 照存）。任务库那条路（jobs/runner）已拦页级失败；这里补手动存包与标 main。
+
+- 失败页：各步 `_manifest.jsonl` 里每个页键的最新记录 status＝failed。
+- 0 字页：定字层（char_decide／seed_admit）整页没有一个字。登记的非正文页（册配置 page_kinds）和闸判空白页除外；
+  包里没有定字层（只跑到定字前）→ 「没算 0 字页」，既不当 0 字拦、也不当通过，失败页照查。
+- 放行：``--allow-pages`` 写明页、``--allow-why`` 写理由，记进 manifest 的 page_check；标 main 用同一个 ``blocks`` 再核一遍。
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+
+def _pno(key: str) -> int | None:
+    m = re.search(r"(\d+)", str(key))
+    return int(m.group(1)) if m else None
+
+
+def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) -> dict[str, list[int]]:
+    """{步: [页]}：每步 `_manifest.jsonl` 里页键最新记录是 failed 的页。"""
+    out: dict[str, list[int]] = {}
+    base = Path(root) / book
+    for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+        if steps and d.name not in steps:
+            continue
+        mf = d / "_manifest.jsonl"
+        if not mf.exists():
+            continue
+        last: dict[str, str] = {}
+        for ln in mf.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(ln)
+                last[str(r["key"])] = str(r.get("status") or "ok")
+            except (ValueError, KeyError, TypeError):
+                continue
+        bad = sorted({n for k, st in last.items() if st == "failed" and (n := _pno(k)) is not None})
+        if bad:
+            out[d.name] = bad
+    return out
+
+
+def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None) -> tuple[bool, list[int]]:
+    """(算了没有, 页)。没有定字层页文件＝没算。"""
+    from ..products_io import decide_pages, layer_strict
+    vol = Path(root) / book
+    files = decide_pages(vol)
+    if not files:
+        return False, []
+    nb = {str(int(k)) for k in (nonbody or {}) if str(k).isdigit()}
+    out: list[int] = []
+    for f in files:
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        pg = int(m.group(1))
+        if str(pg) in nb:
+            continue
+        try:
+            gate = (json.loads((vol / "border_detect_gate" / f.name).read_text(encoding="utf-8")).get("border_detect_gate_manifest") or {})
+        except (OSError, ValueError):
+            gate = {}
+        if gate.get("page_type") == "blank":
+            continue
+        try:
+            cols = layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("columns") or []
+        except (OSError, ValueError, KeyError):
+            out.append(pg)               # 读不出定字层页文件，按没有字算（要放行就写明）
+            continue
+        if not any(c.get("chars") for c in cols):
+            out.append(pg)
+    return True, sorted(out)
+
+
+def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None) -> dict:
+    res = {"failed": failed_pages(root, book, steps)}
+    if steps and not any(s in ("char_decide", "seed_admit") for s in steps):
+        res["zero_computed"], res["zero_text"] = False, []
+    else:
+        res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody)
+    return res
+
+
+def parse_allow(s: str | None) -> set[int]:
+    out: set[int] = set()
+    for part in filter(None, (x.strip() for x in str(s or "").split(","))):
+        a, _, b = part.partition("-")
+        if a.isdigit() and (not b or b.isdigit()):
+            out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None = None) -> list[str]:
+    """拒存／拒标 main 的理由（空＝过）。``pc``＝check() 的结果或 manifest 里的 page_check；放行页要有理由。"""
+    if not pc:
+        return []
+    allowed = set(allow or set()) | set(pc.get("allowed") or [])
+    why = (allow_why or pc.get("allow_why") or "").strip()
+    ok = allowed if why else set()
+    out = []
+    for step, pages in (pc.get("failed") or {}).items():
+        left = sorted(set(pages) - ok)
+        if left:
+            out.append(f"{step} 有失败页 {len(left)} 页（{'、'.join(map(str, left[:12]))}{'…' if len(left) > 12 else ''}）")
+    zt = sorted(set(pc.get("zero_text") or []) - ok)
+    if zt:
+        out.append(f"0 字页 {len(zt)} 页（{'、'.join(map(str, zt[:12]))}{'…' if len(zt) > 12 else ''}，不是登记的空白页）")
+    return out
+
+
+def note(pc: dict) -> str | None:
+    """没算的提示（不拦）。"""
+    return None if pc.get("zero_computed") else "没算 0 字页（包里没有定字层）；失败页已查"

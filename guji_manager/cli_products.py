@@ -172,7 +172,7 @@ def cmd_pack(args) -> None:
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
             sys.exit(2)
         try:
-            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why)}")
+            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why)}")
             _warn_impure(args.book, args.label)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
@@ -195,15 +195,16 @@ def cmd_pack(args) -> None:
             sys.exit(2)
         auto_main = _auto_main_first(first_run, args.main, vers.get("cv"))
         purity = None if (args.steps or args.no_purity) else _purity(args.book, root)
+        page_check = _page_check(args, root)
         info = PK.push_products(args.book, root, label=args.label, change=args.change,
-                                vers=vers, purity=purity,
+                                vers=vers, purity=purity, page_check=page_check,
                                 steps=args.steps.split(",") if args.steps else None, note=args.note or "")
         print(f"已存：{info['name']}（{info['bytes'] / 1e6:.1f} MB，{info['files']} 个文件，{len(info['parts'])} 段）")
         if not args.no_record:
             _record(args.book, info, base_label, args.report, _summary_text(args.summary), root)
         if args.main or auto_main:
             try:
-                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why)}"
+                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why)}"
                       + ("（新册首跑，还没有 main，自动标）" if auto_main else ""))
             except ValueError as e:
                 print(f"✗ 包已存，没标 main：{e}", file=sys.stderr)
@@ -214,6 +215,31 @@ def cmd_pack(args) -> None:
         info = PK.fetch_products(args.book, _root(args.to or args.root), label=args.label, force=args.force,
                                  steps=[x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None)
         print(f"已取：{info['name']} → {info['dest']}（{info['files']} 个文件）")
+
+
+def _page_check(args, root: Path) -> dict:
+    """存包前查失败页和 0 字页（ops/pack_pages）：有就拒存（退出码 2），放行要 --allow-pages 加 --allow-why，记进包的 page_check。
+    包里没有定字层 → 写「没算 0 字页」，不拦；失败页照查。"""
+    from .ops import pack_pages as PG
+    try:
+        from .round_check import nonbody_pages
+        nonbody = nonbody_pages(args.book)[0]
+    except Exception:  # noqa: BLE001 —— 读不到册配置就不扣登记的非正文页（0 字页会报得多，不是少）
+        nonbody = {}
+    steps = [x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None
+    pc = PG.check(root, args.book, nonbody, steps)
+    allow = PG.parse_allow(args.allow_pages)
+    bad = PG.blocks(pc, allow, args.allow_why)
+    if bad:
+        print(f"✗ 不存：{'；'.join(bad)}。重跑这些页后再存；确要存，写明放行哪几页和理由：--allow-pages <页> --allow-why \"<理由>\"",
+              file=sys.stderr)
+        sys.exit(2)
+    if allow or pc["failed"] or pc["zero_text"]:
+        pc["allowed"], pc["allow_why"] = sorted(allow), (args.allow_why or "").strip()
+    n = PG.note(pc)
+    if n:
+        print(f"ⓘ {n}", file=sys.stderr)
+    return pc
 
 
 def _purity(book: str, root: Path) -> dict:
@@ -362,6 +388,8 @@ def add_parser(sub) -> None:
                    help="pack push：存完顺手标成该册 main（正式结果；只收正式版 cv 出的包，见 --why）")
     p.add_argument("--why", default=None,
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
+    p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
+    p.add_argument("--allow-why", default=None, help="pack push／promote：放行页的理由，记进包的 page_check")
     p.add_argument("--report", default=None, help="pack push：这次 diff 的报告目录（含 report.md），抄进实验记录")
     p.add_argument("--summary", default=None,
                    help="pack push：实验记录开头的摘要（目的、改了什么、怎么跑、结论）；@文件 读文件")

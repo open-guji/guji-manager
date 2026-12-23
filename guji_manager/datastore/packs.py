@@ -220,7 +220,7 @@ def unpacked_note(root: Path, book: str) -> str | None:
 
 def push_products(book: str, root: Path, label: str | None = None, steps: list[str] | None = None,
                   note: str = "", src=None, change: str | None = None, vers: dict | None = None,
-                  purity: dict | None = None) -> dict:
+                  purity: dict | None = None, page_check: dict | None = None) -> dict:
     """`label` 给了就整个用它；不给就拼 `<版本三段>-<change>`（change 缺省 UTC 时刻），如 `cv0.4.7-c1-g2-layout`。
     `vers`：三样版本（`cli_products.book_versions` 读册配置算好传进来；不传只记 cv）。
     `purity`：存包前的纯净性检查（`ops/pack_purity.check`），原样记进 manifest，标 main 时看。"""
@@ -249,6 +249,8 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
            "pack_sha256": hashlib.sha256(data).hexdigest()}
     if purity is not None:
         man["purity"] = purity
+    if page_check is not None:
+        man["page_check"] = page_check
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
     if unchanged:
@@ -361,7 +363,7 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
 
 
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
-            allow_mixed: bool = False) -> str:
+            allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
     main 是正式结果，只收正式版 cv 出的包（2026-10-23 起）：正式库里包的 `cv_version` 不是三段数字
@@ -398,6 +400,11 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
         bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
         raise ValueError(f"包 {label} 存包时记了代码混版本（{bits} 的产物不是存包那版 cv 跑的），不能标 main："
                          f"整册（或这些页从头）用同一版 cv 重跑后再存；确要标加 --why \"<理由>\"")
+    from ..ops import pack_pages as PG        # 存包时记的失败页／0 字页：和 push 同一个检查函数再核一遍（没记的旧包不查）
+    bad = PG.blocks(man.get("page_check"), PG.parse_allow(allow_pages), allow_why)
+    if bad:
+        raise ValueError(f"包 {label} 存包时查出：{'；'.join(bad)}，不能标 main：重跑这些页后再存；确要放行加 "
+                         f"--allow-pages <页> --allow-why \"<理由>\"")
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的
