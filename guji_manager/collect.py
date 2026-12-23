@@ -2050,6 +2050,16 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 want.pop(k_, None)
         except Exception as e:  # noqa: BLE001
             notes.append(f"u 一致性核对没做成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
+        try:                                       # 0.8.110 前写进库的「切分档带字、字≠现字」旧人裁：跳过并列出（跳过表见 feedback/seg_shown.py）
+            from .feedback.seg_shown import blocked as _seg_blocked
+            _u_of = {c["a"]: c.get("u") for pg in char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
+            for k_ in list(want):
+                why_ = _seg_blocked(book, _u_of.get(k_), str(want[k_][0]))
+                if why_:
+                    notes.append(f"{k_} {why_}，不落")
+                    want.pop(k_, None)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"切分档旧人裁跳过表没读成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
         plan = plan_edits(char, want, box, same)
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
