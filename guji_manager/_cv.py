@@ -17,6 +17,7 @@ from typing import Any
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
+    "stale_upstream": ("base_check", "stale_upstream"),   # 底包预检（CV2 12-23，cv dev）：铺底包的上游步产物相对本单 cv 过期没有；jobs/base_probe 在子进程里调
     # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
     "daizhige_mod": ("utils.daizhige", None),                   # 殿本语料读取（layout_pins_check 按页钉对账用，CV2 12-22）
     "row_segment_pagemap_mod": ("steps.row_segment_pagemap", None),   # shifted_pin_rows（同上）

@@ -713,6 +713,46 @@ class Job:
         if n:
             self.ev(f"清本机派生物 {n} 处（人裁绑定缓存、切分旧备份），按刚铺的底重算")
 
+    def base_check(self) -> None:
+        """铺好底包、开算之前：用本单的 cv 判底包上游产物过期没有（`cv base_check.stale_upstream`，CV2 12-23）。
+        过期 → 失败，原因写页号和该从哪步重交，不自动改步骤（#31045／#31049／#31150／#31080 StaleRenderError）；
+        cv 没有这个函数、预检自己出错（含超时）→ 只告警，照常跑。耗时随这一步的「完成 secs」记进事件。"""
+        if self.dry:
+            return
+        sp = self.spec
+        prod, _fb = self._cv_roots()
+        argv = [str(VENV / "bin" / "python"), "-m", "guji_manager.jobs.base_probe", sp["book"], "--base", prod,
+                "--from", sp["steps"]["from"], "--pages", str(sp.get("pages") or "")]
+        if sp.get("pipeline"):
+            argv += ["--pipeline", sp["pipeline"]]
+        t0 = time.time()
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=BASE_CHECK_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ev(f"底包预检没跑成（{type(e).__name__}），照常跑", level="warn")
+            return
+        secs = round(time.time() - t0, 1)
+        try:
+            d = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+        except ValueError:
+            d = {}
+        if r.returncode == 0:
+            self.ev(f"底包预检：全部新鲜（{secs} 秒）", secs=secs)
+            return
+        if r.returncode == 3 or "skipped" in d:
+            self.ev(f"底包预检跳过：{d.get('skipped') or '本 cv 没有该函数'}", level="info")
+            return
+        if r.returncode != 1 or not d.get("stale_pages") and not d.get("size_mismatch") and not d.get("steps"):
+            err = d.get("error") or redact(r.stderr.strip()[-300:])
+            self.ev(f"底包预检出错（{secs} 秒），照常跑：{err}", level="warn")
+            return
+        first = d.get("first_stale_step") or "（未定）"
+        pages = d.get("stale_pages") or sorted(int(k) for k in (d.get("size_mismatch") or {}))
+        msg = (f"底包过期：铺底包的上游产物与本单 cv 不符，有问题的页 {len(pages)} 页（{pages[:20]}{'…' if len(pages) > 20 else ''}），"
+               f"最早出问题的步 {first}，请从 {first} 起重交（本单不自动改步骤）；预检用了 {secs} 秒")
+        self.ev(msg, level="warn", data={"base_check": {k: d.get(k) for k in ("first_stale_step", "stale_pages", "steps", "size_mismatch")}, "secs": secs})
+        raise StageError("failed", msg, 1)
+
     def _cv_roots(self) -> tuple[str, str]:
         """按本单环境问 cv 这台机器的产物根、人裁根（11-27：迁到中心库的工作区有 ``.central.json``，
         人裁绑定缓存在 ``~/.guji-data/<分支>/<工作区>/feedback/``、实验分支的产物也不在工作区下，
@@ -1635,6 +1675,8 @@ class Job:
                     self.step("base", self.base)
                     if sp["base"] == "main":
                         self.step("uid", self.uid_sync)
+                    if (sp.get("steps") or {}).get("from"):
+                        self.step("basecheck", self.base_check)
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
@@ -2668,6 +2710,7 @@ _DOTCACHE = Path.home() / ".cache"
 RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # 可用内存低于它写资源告警
 RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
 _BOOT_TAIL_DONE = False
+BASE_CHECK_TIMEOUT_S = int(os.environ.get("GUJI_BASE_CHECK_TIMEOUT_S") or 1200)   # 底包预检最长等多久，超时只告警照常跑
 #: 底包产物与现在的代码／册配置对不上（cv 的 StaleRenderError）：出现一次就停，别跑完整册再失败
 STALE_ABORT = (re.compile(r"StaleRenderError"),
                "铺底包里 column_warp 产物与本单 cv 不符（StaleRenderError），要从 column_warp 起整册重跑，不能只跑 char_decide")
