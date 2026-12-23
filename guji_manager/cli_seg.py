@@ -766,7 +766,7 @@ def _cmd_model_cuts(args) -> None:
         sp.overlay(d, before, out / f"{stem}.png")
         (out / f"{stem}-格号对照.tsv").write_text("旧格号\t新格号\t变化\n" + "".join(
             f"{'' if a is None else a}\t{'' if b is None else b}\t{k}\n" for a, b, k in sp.slot_map(before, cells)), encoding="utf-8")
-        alt.append({"vol": book, "page": page, "col": col, "col_h": int(mapper.out_h),
+        alt.append({"vol": book, "page": page, "col": col, "col_h": int(mapper.out_h), "src": f"model:{args.model or '?'}",
                     **({} if cur.border_bottom is None else {"border_bottom": round(float(cur.border_bottom), 1)}), "cells": cells})
         done = "已转"
         if args.write:
