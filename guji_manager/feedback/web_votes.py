@@ -152,13 +152,19 @@ def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "", no_gly
 SEG_CHOICES = ("cut", "jiazhu", "main")
 
 
+def _allowed_cards() -> set[str]:
+    """用户已答「照落」的卡（config/seg_shown_pending.json 的 allow；feedback/seg_shown.py）。"""
+    from .seg_shown import allowed_cards
+    return allowed_cards()
+
+
 def vote_char(v: dict) -> str:
     """票上算数的字。切坏档（cut／jiazhu／main）带 ``pick_src=machine`` 的票，字是页面自己显示的机器字、不是投票人挑的，
     只当切坏、字不算（CV0 12-22 定；land-web 与 cv 读口同一版一起改）。cand／alt／custom 照旧落字。"""
     ch = v.get("char") or ""
     if v.get("choice") in SEG_CHOICES and v.get("pick_src") == "machine":
         return ""
-    if v.get("choice") in SEG_CHOICES and ch and v.get("shown") and ch != v.get("shown"):
+    if v.get("choice") in SEG_CHOICES and ch and v.get("shown") and ch != v.get("shown") and str(v.get("item") or "") not in _allowed_cards():
         # 用户 12-23 01:10 PST 答：切分档票带的字与页面现字不同＝页面默认选中的候选，不落字、转人看（脉经 48:8:13 疾→㗋 事件）；
         # 字与现字相同的落了也是原字，照旧
         return ""
