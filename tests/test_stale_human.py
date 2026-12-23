@@ -116,3 +116,18 @@ def test_unchecked_is_stated_not_passed(tmp_path):
     assert SH.live(pc, None)["status"] == "unchecked"                         # 没读到决定表
     assert SH.live({"failed": {}}, [])["status"] == "unchecked"               # 旧包没快照
     assert SH.live(pc, [])["status"] == "ok"
+
+
+def test_local_rows_merges_volume_spellings(tmp_path, monkeypatch):
+    """补记行落在 001.jsonl、包里册名是 01：两个文件都要读，键首段统一（12-23 殿本 01:88:6:6b 误报）。"""
+    import json
+    from guji_manager.ops import stale_human as SH
+    import guji_manager.decisions_sync as DS
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    (d / "01.jsonl").write_text(json.dumps({"cell_key": "01:88:6:6b", "value": "總", "ts": "2026-12-05T06:54:07Z"}) + "\n")
+    (d / "001.jsonl").write_text(json.dumps({"cell_key": "001:88:6:6b", "value": "務", "ts": "2026-12-22T02:05:21Z"}) + "\n")
+    monkeypatch.setattr(DS, "_dirs", lambda *a, **k: (d, d / "pending"))
+    rows = SH.local_rows("ws", "01")
+    assert {r["value"] for r in rows} == {"總", "務"} and {r["cell_key"] for r in rows} == {"01:88:6:6b"}
+    assert SH.local_rows("ws", "02") is None

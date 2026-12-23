@@ -204,12 +204,33 @@ def main_block(books, *, what: str, load, ws: str) -> None:
         raise SystemExit(3)
 
 
+def _vol_norm(x: str) -> str:
+    x = str(x or "")
+    return str(int(x)) if x.isdigit() else x
+
+
 def local_rows(ws: str, book: str, branch: str = "main") -> list[dict] | None:
-    """本机 decisions/<册>.jsonl（db pull 落的）；没有这个文件＝None（调用方记「没读到决定表」，不当通过也不拦）。"""
+    """本机 decisions/ 下属于该册的人裁行（db pull 落的）；一个文件都没有＝None（调用方记「没读到决定表」，不当通过也不拦）。
+
+    册名按数值认：01、001、1 是同一册（补记行、网站票的册名写法和包里不一定一样，只读 `<册>.jsonl`
+    会漏掉整批，12-23 殿本 01:88:6:6b 被误报「人裁總」就是补记的「務」在 001.jsonl 里）。键首段统一成调用方给的册名。"""
     from ..decisions_sync import _dirs, _read_lines, _safe_book
     root, _ = _dirs(Path("."), ws, branch)
-    f = root / f"{_safe_book(book)}.jsonl"
-    return _read_lines(f) if f.is_file() else None
+    want = _vol_norm(book)
+    files = [f for f in sorted(root.glob("*.jsonl")) if _vol_norm(f.stem) == want]
+    exact = root / f"{_safe_book(book)}.jsonl"
+    if exact.is_file() and exact not in files:
+        files.append(exact)
+    if not files:
+        return None
+    rows: list[dict] = []
+    for f in files:
+        for r in _read_lines(f):
+            ck = str(r.get("cell_key") or "")
+            if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == want:
+                r = dict(r, cell_key=book + ck[ck.index(":"):])
+            rows.append(r)
+    return rows
 
 
 def main(argv: list[str] | None = None) -> int:
