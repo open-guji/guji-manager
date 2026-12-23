@@ -1,0 +1,1 @@
+- 认不出的字落 unk 前先查码位：新命令 `python -m guji_manager.ops.ids_lookup`（按部件拆法查 cjkvi-ids），有码位就挂候选不落 unk。
