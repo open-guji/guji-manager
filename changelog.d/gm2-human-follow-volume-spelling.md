@@ -1,2 +1,0 @@
-- **人裁读取认册名各写法**（`human_follow.spelling_files`；land-web 的 `center_human_cells`、`iter_valid_human`、`human_u_follow` 用）：补记行（level=human）落在 003.jsonl／001.jsonl 这类别的册名写法文件里时，原来只认「三位册段文件里被会员确认的读者票」，level=human 的行被丢掉。现在 03／003／3 同册，别的写法里 level=human 的行与已确认的网站票都算，键首段统一成本册写法。
-- 册名各写法的清单统一到 `volkey.spellings`（自己、去零、补两位、补三位）：`ai_hold` 读中心库（原来缺「02」型）、`stale_human.central_rows`、`uid/retire_plan` 都用它；比较用 `volkey.number_key`。
