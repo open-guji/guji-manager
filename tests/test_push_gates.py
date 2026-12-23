@@ -317,3 +317,20 @@ def test_admit_skips_not_consumed_and_not_retried_until_ledger_changes(tmp_path)
     (root / "uid" / "9.jsonl").write_text((root / "uid" / "9.jsonl").read_text()
                                           + json.dumps({"page": 3, "ts": "t2", "map": {"9:3:1:1": 5}}) + "\n")
     assert aa._ledger_sig(log, "9", "3") != sk["evt_a"]["sig"]          # 账变了：值得再试
+
+
+def test_admit_gap_report(tmp_path, monkeypatch):
+    """缺口日报：human confirm 事件超过 N 小时没消费、没跳过账 → 按批报；跳过账按原因报。"""
+    from types import SimpleNamespace as NS
+    from datetime import datetime, timezone
+    from guji_manager.feedback import auto_admit as aa
+    from guji_manager.ops import admit_gap
+
+    e1 = NS(id="e1", kind="confirm", payload={"level": "human"}, ts="2026-12-22T00:00:00Z", batch="B1",
+            target=NS(key="9:3:1:1", book="9"))
+    e2 = NS(id="e2", kind="confirm", payload={"level": "human"}, ts="2026-12-23T09:59:00Z", batch="B2",
+            target=NS(key="9:3:1:2", book="9"))
+    monkeypatch.setattr(aa, "pending_pairs", lambda log, table: {"glyphdb_admit": [(e1, 0), (e2, 0)]})
+    monkeypatch.setattr(aa, "read_skips", lambda log: {"x": {"reason": "没绑上"}})
+    r = admit_gap.gap(NS(root=tmp_path), None, 6, now=datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc))
+    assert r["待入库_按批"] == {"B1": 1} and r["跳过_按原因"] == {"没绑上": 1}
