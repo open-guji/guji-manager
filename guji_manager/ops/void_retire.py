@@ -114,6 +114,15 @@ def supporters(data_dir: Path, iid: str, char: str, voided: set[str], u=None, ui
     return None
 
 
+def _stale_marked(a: dict) -> bool:
+    ev = a.get("evidence")
+    try:
+        d = json.loads(ev) if isinstance(ev, str) else (ev or {})
+    except Exception:  # noqa: BLE001
+        d = {}
+    return bool(d.get("stale"))
+
+
 def _u_of(a: dict):
     ev = a.get("evidence")
     try:
@@ -133,6 +142,8 @@ def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = Non
     reattach, retire_ids, stale = [], [], []
     for a in adm:
         if not _is_human(a.get("provenance")):
+            continue
+        if _stale_marked(a):   # evidence.stale：已标「地址旧、保留刻例」，不再报也不退（GM2 12-23，与 CV0/CV3 定）
             continue
         e = _ev_of(a)
         if not e or (e not in voided and base_id(e) not in voided):

@@ -96,3 +96,12 @@ def test_support_found_by_u_after_cell_renumbered(tmp_path):        # 殿本 4,6
     assert V.supporters(data, "v2:03:1:1:1", "不", set()) is None
     # 跨册同 u 不串：册段不同的文件不读
     assert V.supporters(data, "v2:04:1:1:1", "不", set(), u=77) is None
+
+
+def test_stale_marked_not_reported(tmp_path):
+    st, data, iids = _mk(tmp_path)
+    adm = [json.loads(l) for l in (st / "admissions.jsonl").read_text().splitlines()]
+    adm[1]["evidence"]["stale"] = "2026-12-23"; adm[2]["evidence"]["stale"] = "2026-12-23"
+    _w(st / "admissions.jsonl", adm)
+    p = V.plan_local(st, data, [f"evt_a_{k}" for k in range(3)])
+    assert [r["instance_id"] for r in p["reattach"]] == [iids[0]] and not p["retire"]
