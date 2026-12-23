@@ -1,1 +1,0 @@
-- 换包挪人裁：并入别号、作废号上的人裁（锚 u 在新包里没了）按对照表找新号——裁定字＝新格现字或新格是占位／待审才挪（新命令 `guji uid rehome-pins <册> --old 现行char --new 新包char [--write]`，写 `~h` 迁移事件、锚改新 u、原事件不动）；字不同的不挪、列清单。换包（swap merge）时用户人裁还挂空（没找到格／字不同）就拦，`GUJI_SWAP_REHOME_WAIVE=<理由>` 放行；清单写进 out_dir/swap_rehome_<册>.tsv。AI 钉挂空只报不拦。（swap/u_rehome.py）

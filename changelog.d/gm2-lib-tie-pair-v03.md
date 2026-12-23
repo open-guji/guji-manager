@@ -1,1 +1,0 @@
-- PATCH（12-23，CV4 提出，GM2 接入）：新待审原因 V03 `lib_tie_pair`（分不开的字对，priority 48，route human）：枚举、yaml、reasons.py 判法＋detail（字对）、文档 `lib_tie_pair/README.md`；书层 tie_pairs 缺省空时不会出现。CV4 等本版上机后再在书里打开 tie_pairs。网站待审卡原因标签表要加一行（Web）。

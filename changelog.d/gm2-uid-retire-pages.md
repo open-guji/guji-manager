@@ -1,1 +1,0 @@
-- 新增 `guji uid retire-pages <册> <页…>`：空白页退号，点名页现行号全记 gone（map 清空、cells_sha 不变），书文在用／有裁定待审事件挂着的整页不退；缺省干跑，--write 先备份、写后 verify，u_max 不动。

@@ -1,1 +1,0 @@
-- bench 单失败原因写返回码、取 traceback 末行（没有就写「返回码 N，无 traceback」）；返回码 3 记「跑完、判定不过」带 wrong_admit／缺格数；不论成败清目录前把 score 输出和 bench-*.jsonl（遮盖后）写进任务结果。`guji seg unpin` 扩到 column-slots（缺省两类都撤、干跑列影响页和重跑步骤）。
