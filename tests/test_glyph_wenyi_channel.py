@@ -1,0 +1,71 @@
+"""文意＋字形通道（basis=glyph_wenyi，用户 12-23）：文意高把握、两次分开看图同字才放。"""
+import pytest
+
+from guji_manager import near_pairs
+from guji_manager.ai_hold import jiazhu_ai_allowed
+from guji_manager.release_write_guard import check_event, glyph_wenyi_problem
+
+OK = {"v": "confirm", "level": "ai", "basis": "glyph_wenyi", "shape": "矢", "machine": "失", "ref": "失", "cand": "天失矢",
+      "wenyi": {"char": "矢", "conf": "high"}, "vision_reads": [{"by": "a", "char": "矢"}, {"by": "b", "char": "矢"}],
+      "ctx": {"L": "大射儀曰賓之弓", "R": "與中籌豐"}}
+
+
+class _T:
+    key = "73:64:8:16"
+    book = "73"
+    anchor = {"u": 10660}
+
+
+class _E:
+    target = _T
+
+    def __init__(self, p):
+        self.payload = p
+
+
+
+
+@pytest.fixture(autouse=True)
+def _variants(monkeypatch):
+    monkeypatch.setattr(near_pairs, "registry_variant_pairs", lambda: frozenset({frozenset("户戸")}))
+
+
+@pytest.fixture
+def _canon(monkeypatch):
+    from guji_manager import release_write_guard as g
+    monkeypatch.setattr(g, "canon_release", lambda c, *a, **k: c)
+
+
+def test_two_reads_and_high_wenyi_pass():
+    assert glyph_wenyi_problem(OK) is None
+
+
+@pytest.mark.parametrize("change,word", [
+    ({"vision_reads": [{"by": "a", "char": "矢"}]}, "不足两次"),
+    ({"vision_reads": [{"by": "a", "char": "矢"}, {"by": "a", "char": "矢"}]}, "不足两次"),
+    ({"vision_reads": [{"by": "a", "char": "矢"}, {"by": "b", "char": "失"}]}, "不一致"),
+    ({"wenyi": {"char": "矢", "conf": "mid"}}, "高把握"),
+    ({"wenyi": {"char": "失", "conf": "high"}}, "高把握"),
+    ({"ctx": {"L": "□", "R": "與"}}, "上下文"),
+])
+def test_missing_evidence_blocks(change, word):
+    assert word in glyph_wenyi_problem({**OK, **change})
+
+
+def test_variant_pair_blocks():
+    p = {**OK, "shape": "户", "machine": "戸", "ref": "", "wenyi": {"char": "户", "conf": "high"},
+         "vision_reads": [{"by": "a", "char": "户"}, {"by": "b", "char": "户"}]}
+    assert "异体" in glyph_wenyi_problem(p)
+
+
+def test_guard_skips_look_at_image_hold_but_keeps_other_checks(_canon):
+    hold = lambda *a: "须看图"  # noqa: E731
+    assert check_event(_E(OK), norm=None, u_of=lambda k: 10660, hold=hold) is None
+    assert "须看图" == check_event(_E({**OK, "basis": "other"}), norm=None, u_of=lambda k: 10660, hold=hold)
+    assert "疑串格" in check_event(_E(OK), norm=None, u_of=lambda k: 1, hold=hold)
+    assert "候选" in check_event(_E({**OK, "cand": "天失"}), norm=None, u_of=lambda k: 10660, hold=hold)
+
+
+def test_half_cell_gate_accepts_channel():
+    assert jiazhu_ai_allowed("矢", OK)[0]
+    assert not jiazhu_ai_allowed("矢", {**OK, "vision_reads": []})[0]
