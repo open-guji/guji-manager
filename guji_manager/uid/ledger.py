@@ -343,6 +343,8 @@ class Ledger:
         return (ds[-2] if len(ds) > 1 else None), ds[-1]
 
     def cell_of(self, u: int) -> str | None:
+        """u 的现址（册:页:列:格）。只认主切法（advance/promote）行：``view``（alt-view 备选切法）行的格号整体偏 1–3 格，
+        不进这里；写 evidence.cell_now／刻例改键一律用它，不要自己 order by ts 取每页最新一行（12-23 脉经 75 条写错的原因）。"""
         return self._memo()["rev"].get(int(u))
 
     def history(self, u: int) -> list[dict]:
