@@ -8,15 +8,29 @@ from pathlib import Path
 def is_valid_human_row(r: dict, ballots: bool) -> bool:
     """这条决定行算不算「有效人裁」：普通册段文件里 level=human；三位册段（网站票）文件里被会员确认的读者票。
     land-web、collect、void_retire 共用这一条口径。"""
-    return bool(r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+    if r.get("level") == "human":
+        return True                    # 补记行（bf:…，level=human）也落在别的册名写法的文件里（001／03 类），不能只认读者票
+    return bool(ballots and r.get("confirmed") and r.get("level") == "reader")
+
+
+def spelling_files(data: Path, vol: str) -> list[tuple[Path, bool]]:
+    """本册决定表文件：[(路径, 是不是别的册名写法)]。册名按数值认（03／003／3 同册），本册自己的写法排第一。
+    别的写法里 level=human 的补记行和被会员确认的网站票都算（见 ``is_valid_human_row``）。"""
+    d = Path(data) / "feedback" / "decisions"
+    want = str(int(vol)) if str(vol).isdigit() else None
+    out: list[tuple[Path, bool]] = []
+    if (d / f"{vol}.jsonl").exists():
+        out.append((d / f"{vol}.jsonl", False))
+    if want is not None and d.is_dir():
+        for f in sorted(d.glob("*.jsonl")):
+            if f.stem != str(vol) and f.stem.isdigit() and str(int(f.stem)) == want:
+                out.append((f, True))
+    return out
 
 
 def iter_valid_human(data: Path, vol: str, exclude_ids=frozenset()):
     """逐条给出本册有效人裁行（confirm、值是单字、不在 exclude_ids）：先册段文件，再三位册段的已确认读者票。"""
-    for name, ballots in ((vol, False), (vol.zfill(3), True)):
-        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
-        if not f.exists() or (ballots and name == vol):
-            continue
+    for f, ballots in spelling_files(data, vol):
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -36,10 +50,7 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=
     eq = same or (lambda p, q: p == q)
     best: dict[int, tuple[str, str, str]] = {}
     no_u: dict[str, tuple[str, str]] = {}
-    for name, ballots in ((vol, False), (vol.zfill(3), True)):
-        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
-        if not f.exists() or (ballots and name == vol):
-            continue
+    for f, ballots in spelling_files(data, vol):
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue

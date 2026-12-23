@@ -700,16 +700,15 @@ def center_human_cells(data: Path, vol: str) -> set[str]:
     """中心库（本机刚拉的决定表）该册定字人裁涉及的格号集合（册段统一成 vol 的写法）：
     ``<vol>.jsonl`` 里 level=human 的 confirm，加三位册段文件（``00<vol>.jsonl``）里被会员确认的网站票（level 仍写 reader、confirmed=1）。值须是单字。"""
     out: set[str] = set()
-    for name, ballots in ((vol, False), (vol.zfill(3), True)):
-        f = Path(data) / "feedback" / "decisions" / f"{name}.jsonl"
-        if not f.exists() or (ballots and name == vol):
-            continue
+    from .human_follow import spelling_files
+    for f, ballots in spelling_files(data, vol):
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             r = json.loads(line)
             v = r.get("value")
-            ok = (r.get("confirmed") and r.get("level") == "reader") if ballots else r.get("level") == "human"
+            from .human_follow import is_valid_human_row
+            ok = is_valid_human_row(r, ballots)
             if r.get("kind") == "confirm" and ok and isinstance(v, str) and len(v) == 1 and r.get("cell_key"):
                 out.add(f"{vol}:{str(r['cell_key']).split(':', 1)[1]}")
     return out
