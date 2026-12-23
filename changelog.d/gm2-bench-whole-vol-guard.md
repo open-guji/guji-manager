@@ -1,1 +1,0 @@
-- `guji bench run cut-… --job` 在脉经（99k3i35yww）、后汉书（988g25ri0x）上不带 `--arg pages=` 就拒收整册，提示按页段拆（`--allow-whole` 放行）。这两本的整册切分 bench 已让多台 16 GB 无 swap 的执行机整机重启／失联（#30810、#30811、#30863），原因待量内存。

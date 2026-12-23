@@ -1,4 +1,0 @@
-- majority／near-wenyi：2:1 不可写；低置信票无第二证据不可写；真写必须带 `--products`（取不到页戳不写，`--no-page-sha` 才可免）。
-- wenyi-batch prep：判字候选并入字库前 3／near_shape.pair／图识别首位（不标机器选）。
-- ai_hold.block_new：读中心库失败（400／5xx／超时）一律抛出，不退回已撤清单继续放。
-- 夹注半格 AI 放行解除条件 `jiazhu_ai_allowed`（上下文＋第二证据＋非异体）接入 land-web。

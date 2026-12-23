@@ -1,1 +1,0 @@
-- 字形库来路 `human_revoked_<日期>`（刻例退样本，方案 C）不再被当人裁：新增 `feedback.levels.is_human_prov` / `HUMAN_PROV_SQL`，consumers（入库升级／降级判断）、glyph_ncc、rebind_audit、glyph_refresh、glyph_ledger._prov_class 全部改用；`human_stale_*` 仍按旧口径算人裁。

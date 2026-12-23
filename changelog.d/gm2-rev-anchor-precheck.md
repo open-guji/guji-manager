@@ -1,1 +1,0 @@
-- 交单预检加「网站票补锚」（现查，对所有书生效，按内容认不按 sha）：册 yaml 写了 source_rev、中心库本册有锚里没 source_rev 的人裁，重放定字的单目标 cv 不含补锚修复就拒。认补锚看 cv 的 core/decision_rows.py 里有没有 `_stamp_web_rev`，读到文件却没有标志时版本 ≥ 0.12.16 仍算带，更旧才拒；认不出只警告。rc 分支摘来的修复（sha 不同）不再误拒；v0.12.15、v0.12.11 仍拦。确要先跑（对照臂）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck。12-22 康熙 03 #30766／#30778 丢了 178／185 条人裁仍 succeeded。
