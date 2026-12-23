@@ -188,12 +188,14 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
         res["zero_unrun"] = [p for p in res["zero_text"] if p not in ran_pages]
         res["zero_text"] = [p for p in res["zero_text"] if p in ran_pages]
     res["uncut"] = uncut_cells(root, book)
-    if human_rows is not None and res["zero_computed"]:       # 人裁晚于该页定字产物且没体现：存包不拦，标 main／换包拦（ops/stale_human）
+    if res["zero_computed"]:       # 人裁晚于该页定字产物且没体现：存包不拦，标 main／换包拦（ops/stale_human）
         try:
             from . import stale_human as SH
-            sh = SH.scan(root, book, human_rows)
-            res["stale_human"] = {"pages": sh["pages"], "cells": len(sh["blocked"]), "same": sh["same"],
-                                  "sample": [f"{b['key']}:人裁{b['human']}/包{b['pack'] or '无'}" for b in sh["blocked"][:6]]}
+            res["snapshot"] = SH.pack_record(root, book)          # 存包之后才写的人裁，之后拿它对当下的决定表再核（SH.live）
+            if human_rows is not None:
+                sh = SH.scan(root, book, human_rows)
+                res["stale_human"] = {"pages": sh["pages"], "cells": len(sh["blocked"]), "same": sh["same"],
+                                      "sample": [f"{b['key']}:人裁{b['human']}/包{b['pack'] or '无'}" for b in sh["blocked"][:6]]}
         except Exception as e:  # noqa: BLE001 —— 核对自己出错不拦，记一笔
             res["stale_human"] = {"error": f"{type(e).__name__}: {e}"[:200]}
     sk = skipped_type_pages(root, book, sorted(set(res["zero_text"]) | set(res["zero_known"])))

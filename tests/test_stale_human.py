@@ -63,11 +63,56 @@ def test_check_records_but_push_not_blocked_promote_blocked(tmp_path):
     assert not [b for b in ok if "人裁晚于" in b]
 
 
-def test_submit_note_for_partial_run_lists_unselected_stale_pages():
+def test_submit_note_without_snapshot_says_unchecked():
     from guji_manager.jobs import submit_light as SL
-    man = {"page_check": {"stale_human": {"pages": [107, 133, 170]}}}
-    n = SL.stale_human_note({"pages": "107,160"}, man)
-    assert n and "133" in n[0] and "170" in n[0] and "107、" not in n[0].split("没选中（")[1].split("）")[0]
-    assert SL.stale_human_note({"pages": "all"}, man) == []
-    assert SL.stale_human_note({"pages": "107,133,170"}, man) == []
-    assert SL.stale_human_note({"pages": "5"}, {"page_check": {}}) == []
+    n = SL.stale_human_note({"pages": "107,160"}, {"page_check": {"stale_human": {"pages": [107]}}}, [])
+    assert n and "没查" in n[0]                                        # 旧包没快照：明说没查
+    assert SL.stale_human_note({"pages": "all"}, {"page_check": {}}, []) == []
+
+
+def _stored(tmp_path):
+    """底包先存：107 页没放行（机器字 𡨥），154 页人裁放行；存包时还没有任何人裁。"""
+    root = _pack(tmp_path, {107: (T0, [("001:107:2:17", "𡨥", False)]), 154: (T0, [("001:154:8:23", "算", True)])})
+    pc = PG.check(root, "bk", ws="w", human_rows=[], blank={})
+    return pc
+
+
+def test_late_human_after_push_is_caught_live_by_submit_promote_swap(tmp_path, monkeypatch):
+    """存包那刻没有人裁；之后写一条不同字的人裁：交部分页单要提醒，标 main 要拦，换包／落库（main_block）要停；人裁字相同的不拦。"""
+    from guji_manager.datastore import packs as P
+    from guji_manager.jobs import submit_light as SL
+    pc = _stored(tmp_path)
+    assert pc["stale_human"]["pages"] == [] and pc["snapshot"]["decide_ts"] and "001:154:8:23" in pc["snapshot"]["human_cells"]
+    later = [_ev("001:107:2:17", "寇", 7200), _ev("001:154:8:23", "算", 7200)]      # 107：不同字；154：同字且包里是 human
+    monkeypatch.setattr(SH, "central_rows", lambda ws, book: later)
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws")
+    assert SH.live(pc, later)["pages"] == [107]
+    # 交部分页单（没选 107）：提醒
+    notes = SL.stale_human_note({"pages": "154", "book": "bk"}, {"page_check": pc}, None)
+    assert notes and "107" in notes[0]
+    assert SL.stale_human_note({"pages": "107", "book": "bk"}, {"page_check": pc}, None) == []
+    # 标 main：拦
+    man = {"cv_version": "0.12.17", "page_check": pc}
+    monkeypatch.setattr(P, "_client", lambda: object())
+    monkeypatch.setattr(P, "_call", lambda *a, **k: json.dumps(man).encode())
+    monkeypatch.setattr(P, "_bucket", lambda s: "exp")
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws")
+    import pytest
+    with pytest.raises(ValueError, match="存包后又有用户人裁没体现"):
+        P.promote("bk", "lbl")
+    # 换包／落库前：停
+    monkeypatch.setattr(P, "main_label", lambda b: "lbl")
+    monkeypatch.setattr(P, "pack_manifest", lambda b, l, *a, **k: man)
+    monkeypatch.delenv("GUJI_ALLOW_STALE_HUMAN", raising=False)
+    from guji_manager.replay_main import stale_main_block
+    with pytest.raises(SystemExit):
+        stale_main_block(["bk"], "swap run")
+    monkeypatch.setenv("GUJI_ALLOW_STALE_HUMAN", "看过图")
+    stale_main_block(["bk"], "swap run")
+
+
+def test_unchecked_is_stated_not_passed(tmp_path):
+    pc = _stored(tmp_path)
+    assert SH.live(pc, None)["status"] == "unchecked"                         # 没读到决定表
+    assert SH.live({"failed": {}}, [])["status"] == "unchecked"               # 旧包没快照
+    assert SH.live(pc, [])["status"] == "ok"

@@ -405,22 +405,26 @@ def _base_manifests(spec: dict) -> tuple[dict | None, dict | None]:
         return None, None
 
 
-def stale_human_note(spec: dict, base_man: dict | None) -> list[str]:
-    """部分页重跑单（pages 不是 all）：底包存包时记的 `page_check.stale_human`（人裁晚于该页定字产物且没体现）里，有没有本单没选中的页。
-    只提示不拦（0.8.118）：这些页沿用旧定字产物，用户人裁不会生效，标 main／换包会被拦；要生效把页加进 --pages 或另交单。"""
+def stale_human_note(spec: dict, base_man: dict | None, rows: list[dict] | None = None) -> list[str]:
+    """部分页重跑单（pages 不是 all）：用底包存包时的快照对**当下**决定表再核，本单没选中的页里有没有用户人裁晚于定字产物且没体现。
+    只提示不拦（0.8.118）：这些页沿用旧产物，人裁不会生效，标 main／换包会被拦；要生效把页加进 --pages。
+    ``rows`` 不给就现取中心库该册的用户人裁；读不到、旧包没快照都明说「没查」，不当通过。"""
     pg = str(spec.get("pages") or "all")
     if pg == "all" or not base_man:
         return []
-    sh = ((base_man.get("page_check") or {}).get("stale_human") or {})
-    stale = set(sh.get("pages") or [])
-    if not stale:
-        return []
-    try:
-        from ..ops.pack_pages import parse_allow
-        sel = parse_allow(pg)
-    except Exception:  # noqa: BLE001
-        return []
-    miss = sorted(stale - sel) if sel else []
+    from ..ops import stale_human as SH
+    from ..ops.pack_pages import parse_allow
+    if rows is None:
+        try:
+            from ..datastore import packs as P
+            rows = SH.central_rows(P._ws_name(), str(spec.get("book")))
+        except BaseException:  # noqa: BLE001
+            rows = None
+    lv = SH.live(base_man.get("page_check"), rows)
+    if lv["status"] == "unchecked":
+        return [f"人裁新旧没查（{lv['msg']}）：部分页重跑只重放选中的页，其余页的用户人裁是否已体现请另核（python3 -m guji_manager.ops.stale_human）"]
+    sel = parse_allow(pg)
+    miss = sorted(set(lv["pages"]) - sel) if sel else []
     if not miss:
         return []
     return [f"底包里有 {len(miss)} 页的用户人裁晚于定字产物、没体现在包里，本单 --pages 没选中（{'、'.join(map(str, miss[:12]))}{'…' if len(miss) > 12 else ''}）："

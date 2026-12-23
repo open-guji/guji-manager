@@ -464,6 +464,16 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     if bad:
         raise ValueError(f"包 {label} 存包时查出：{'；'.join(bad)}，不能标 main：重跑这些页后再存；确要放行加 "
                          f"--allow-pages <页> --allow-why \"<理由>\"")
+    if man.get("page_check") is not None:      # 存包之后才写的人裁：拿存包快照对当下决定表再核（ops/stale_human.live）；没查成明说，不当通过
+        from ..ops import stale_human as SH
+        _snap = man["page_check"].get("snapshot")
+        lv = SH.live(man.get("page_check"), SH.central_rows(_ws_name(), book) if _snap is not None else None, pages=None)
+        okp = PG.parse_allow(allow_pages) if (allow_why or "").strip() else set()
+        if lv["status"] == "stale" and set(lv["pages"]) - okp:
+            raise ValueError(f"包 {label} 存包后又有用户人裁没体现：{lv['msg']}，不能标 main；确要放行加 --allow-pages <页> --allow-why \"<理由>\"")
+        if lv["status"] == "unchecked":
+            import sys as _sys
+            print(f"⚠ 包 {label} 人裁新旧没查（{lv['msg']}）", file=_sys.stderr)
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的

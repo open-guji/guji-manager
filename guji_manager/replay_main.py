@@ -19,3 +19,14 @@ def nonformal_main_block(books, *, what: str) -> None:
         print(f"✗ {what}：现行 main 不是正式结果——" + "；".join(bad) +
               "。先另跑正式一版标 main；确要继续设 GUJI_ALLOW_REPLAY_MAIN=\"<理由>\"", file=sys.stderr)
         raise SystemExit(2)
+
+
+def stale_main_block(books, what: str) -> None:
+    """换包／落库前核现行 main 包的人裁新旧（ops/stale_human.main_block）；取不到工作区或包就跳过。"""
+    from .datastore import packs as P
+    from .ops.stale_human import main_block
+    try:
+        ws = P._ws_name()
+    except BaseException:  # noqa: BLE001
+        return
+    main_block(books, what=what, load=lambda b: (P.pack_manifest(b, P.main_label(b)) if P.main_label(b) else None), ws=ws)

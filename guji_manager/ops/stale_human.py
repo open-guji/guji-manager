@@ -120,6 +120,90 @@ def summary(res: dict, book: str = "<册>") -> str | None:
             f"补跑：以此包为 base，--from char_decide --pages {','.join(map(str, pg))} 重交（人裁字与包里字相同的 {res.get('same', 0)} 格不拦）")
 
 
+def pack_record(root: Path | str, book: str) -> dict:
+    """存包时记进 page_check 的紧凑快照：{decide_ts: {页: 产物时间}, human_cells: {格: 字}（包里放行且来路 human 的格）}。
+    存包之后才写的人裁，标 main／换包／交单时拿这份跟当下的决定表现查（`live`），不靠存包那刻的结论。"""
+    pc = page_cells(root, book)
+    dts = {str(pg): p["ts"] for pg, p in pc.items() if p["ts"] is not None}
+    hc = {k: v[0] for p in pc.values() for k, v in p["cells"].items() if v[1] and v[2] == "human" and v[0]}
+    return {"decide_ts": dts, "human_cells": hc}
+
+
+def live(page_check: dict | None, rows: list[dict] | None, tol: float = TOL, pages: set[int] | None = None) -> dict:
+    """用当下的决定表行 `rows` 对存包时记的快照再核一遍：→ {"status": ok|stale|unchecked, "pages": [...], "cells": n, "msg": str}。
+    晚于该页产物的每格最新用户人裁：包里该格是放行的 human 且字相同才算体现，否则算没体现（保守：字相同但来路不是 human 也报）。
+    旧包没有快照、或没读到决定表（rows 为 None）→ unchecked（明说没查，不当通过）。"""
+    snap = (page_check or {}).get("snapshot")
+    if page_check is None or snap is None:
+        return {"status": "unchecked", "pages": [], "cells": 0, "msg": "旧包没记定字产物时间和人裁快照，没法核人裁新旧"}
+    if rows is None:
+        return {"status": "unchecked", "pages": [], "cells": 0, "msg": "没读到决定表，人裁新旧没查"}
+    dts, hc = snap.get("decide_ts") or {}, snap.get("human_cells") or {}
+    bad: list[tuple] = []
+    for k, r in latest_human(rows).items():
+        try:
+            pg = int(k.split(":")[1])
+        except (IndexError, ValueError):
+            continue
+        if pages is not None and pg not in pages:
+            continue
+        pt = dts.get(str(pg))
+        t = _ts(r.get("ts"))
+        late = True if pt is None else (t is not None and t > pt + tol)
+        if not late:
+            continue
+        if _same(hc.get(k), r.get("value")):
+            continue
+        bad.append((pg, k, r.get("value")))
+    pg = sorted({b[0] for b in bad})
+    if not pg:
+        return {"status": "ok", "pages": [], "cells": 0, "msg": ""}
+    return {"status": "stale", "pages": pg, "cells": len(bad),
+            "msg": f"人裁晚于定字产物且没体现 {len(bad)} 格、{len(pg)} 页（{'、'.join(map(str, pg[:12]))}{'…' if len(pg) > 12 else ''}）；"
+                   f"以此包为 base，--from char_decide --pages {','.join(map(str, pg[:30]))} 重交"}
+
+
+def central_rows(ws: str, book: str) -> list[dict] | None:
+    """当下中心库该册的用户人裁行（按册、level=human，按序号翻页）；读不到返回 None。"""
+    try:
+        from ..decisions_client import DecisionsClient
+        c = DecisionsClient()
+        out: list[dict] = []
+        seq = 0
+        while True:
+            rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=book)
+            out.extend(rows)
+            if not more:
+                return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def main_block(books, *, what: str, load, ws: str) -> None:
+    """换包／落书文前：现行 main 包存包时的快照对当下决定表再核一遍；人裁晚于产物且没体现就停（GUJI_ALLOW_STALE_HUMAN=<理由> 放行）。
+    ``load(册)``＝现行 main 包的 manifest（取不到返回 None），``ws``＝工作区名（都由调用方给：这个模块不 import datastore，免得拉进 import 环）。
+    没查成（旧包没快照、读不到决定表）只打印「没查」，不当通过也不拦（旧 main 包都没快照，拦了没法换包）。"""
+    import os
+    import sys
+    if (os.environ.get("GUJI_ALLOW_STALE_HUMAN") or "").strip():
+        return
+    bad = []
+    for b in books:
+        try:
+            man = load(b)
+        except BaseException:  # noqa: BLE001
+            continue
+        res = live((man or {}).get("page_check"), central_rows(ws, b))
+        if res["status"] == "stale":
+            bad.append(f"{b}：{res['msg']}")
+        elif res["status"] == "unchecked":
+            print(f"⚠ {what}：{b} 人裁新旧没查（{res['msg']}）", file=sys.stderr)
+    if bad:
+        print(f"✗ {what}：现行 main 包里有用户人裁晚于定字产物、没体现——" + "；".join(bad) +
+              "。补跑后再换；确要继续：GUJI_ALLOW_STALE_HUMAN=<理由>", file=sys.stderr)
+        raise SystemExit(3)
+
+
 def local_rows(ws: str, book: str, branch: str = "main") -> list[dict] | None:
     """本机 decisions/<册>.jsonl（db pull 落的）；没有这个文件＝None（调用方记「没读到决定表」，不当通过也不拦）。"""
     from ..decisions_sync import _dirs, _read_lines, _safe_book
