@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.113] - 2026-12-23
+
+> 发版说明（GM2）：**收单落字不再把「切分档带字、字≠票时现字」的旧人裁落进书文**（脉经 48:8:13、41:4:11 等 25 条事件走跳过表，用户答「照落」时删行并把卡号加进 allow）。GM4 的收单在本版上机后可去掉 GUJI_AUTO_H_SKIP_WEB=1。只含这一处改动（与 0.8.112 相比）。
+
+- **切分档带字的旧人裁跳过表**（`config/seg_shown_pending.json`，判断收在 `feedback/seg_shown.py` 一处）：0.8.110 前写进决定表的「切分档票带的字≠票时现字」人裁事件（全库 25 条事件，脉经 48:8:13 疾→㗋、41:4:11 変→變 等），收单落字前按（册, u, 字）跳过并列进说明，不删不改事件。每行带来源卡号；用户答「照落」时把行删掉、卡号加进 `allow`，`web_votes.vote_char` 对 allow 里的卡也不再拦。全库扫描汇总见 ai-team `domain/GM/GM2/seg-shown-1223/汇总.md`。
+
 ## [0.8.112] - 2026-12-23
 
 > 发版说明（GM2）：**夹注乙类放行闸加「两路盲看」依据**（KX，PR 2397，basis=blind2；独立性字段 blind_a_model≠blind_b_model、saw_text=False）；**collect 遇写锁（退出码 75）记 locked**，不重跑整册、票留游标；**换包「真字变空」逐格拦**（char_to_blank）与**换包挪人裁**（uid rehome-pins）；空白页名单加史記 12 页和全上古文 001:15，新命令 `guji uid retire-pages`；待审卡有候选而 top=0 时自动取前 3（`guji pending cands-top`）；部分页单只数本单页的人裁；AI 不落格表加可选 u 列（按册＋u 排除）并补 GUJI-850 若干格；bench 失败原因留返回码和 stderr；新页型 entity_dynasty（A12）。三史重跑单最低 manager 0.8.111。
