@@ -1337,9 +1337,28 @@ class Job:
                 if not self.dry:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
+        self._check_unbound_human(out)
         self._clear_strict_stop_if_done(to)
         self._report_human_bind()
         self._report_decide_noop(out)
+
+    def _check_unbound_human(self, out: str) -> None:
+        """cv 报「人裁过半没绑上现格」（本机缺这册切分产物）：整册单的结果不可用，不报成功（#31329 12-23：警告只在日志里，单子 succeeded）。
+        只跑部分页的单，别的页没有产物、人裁本来就绑不上（#31329 是 62,157 两页），只记一笔提示，不拦。"""
+        from . import human_bind as HB
+        w = HB.unbound_warning(out)
+        if not w or self.dry:
+            return
+        book, n, bad = w
+        if str(self.spec.get("pages") or "all") != "all":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：本单只跑 {self.spec.get('pages')} 页，其余页没有产物，属正常，不影响本单页", level="info")
+            return
+        if os.environ.get("GUJI_JOBS_ALLOW_UNBOUND_HUMAN") == "1":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：已设 GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1，不拦", level="warn")
+            return
+        self.db(S.add_result, self.id, self.aid, "check", "human_unbound", data={"book": book, "events": n, "unbound": bad})
+        raise StageError("blocked", f"结果不可用：整册单里 {n} 条人裁有 {bad} 条没绑上现格（超过一半），多半是本机缺这册的切分产物"
+                                    f"（row_segment／cells）；先补齐产物再重跑，不要用这单的结果放行或打分", 2)
 
     def _clear_strict_stop_if_done(self, to) -> None:
         """底包铺回来的 _strict_stop.json：本次一直跑到收尾（to 为空）、_check_pipeline_out 通过、补账没严格停（严格停会抛 StrictPinStop、到不了这里）才删；

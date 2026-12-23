@@ -1,0 +1,1 @@
+- 整册单遇到 cv 报「人裁过半没绑上现格」（本机缺切分产物）不再 succeeded，改 blocked「结果不可用」（GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1 可放行）；只跑部分页的单只记提示（其余页没产物，人裁绑不上是正常的）。
