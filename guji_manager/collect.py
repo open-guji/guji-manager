@@ -559,6 +559,9 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         # 二选一盲读（QTW 12-10 金标回测 569 格错 2 格 异体；史記 4 格与文意相反）：答案按构造必在 机器首选／整理本 之中，必落 B 档，
         # 但它不是独立于二者的证据——不得走放行，一律留网站二选一卡人审
         return "二选一盲读的答案按构造在机器首选／整理本之中，不算第二个独立证据，留人审（二选一卡）"
+    if r.get("release") == "carved" or r.get("basis") == "carved_form":     # 刻形通道（12-23，SJ 演练：库首位＝刻形的格被二选一拦下）：库首位＝看图＝写入字才放，其余硬拦不适用
+        from .release_write_guard import carved_form_problem
+        return carved_form_problem({**r, "shape": ch})
     if r.get("release") == "majority":        # M 档（混用字组 v3 第 10.2 节）：独立于 A/B/G/C，不看把握高低，自己的入档条件
         why = majority_gate(ch, r, ctx)
         if why:

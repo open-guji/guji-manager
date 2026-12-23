@@ -236,7 +236,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        e.kind AS v, json_extract(e.extra, '$.source') AS source,
        CASE WHEN e.level = 'reader' THEN 'human' ELSE e.level END AS plevel,   -- 读者票被 editor 确认过（confirmed=1）按人裁算
        e.value AS shape,
-       json_extract(e.extra, '$._ev.p.by') AS vby
+       json_extract(e.extra, '$._ev.p.by') AS vby,
+       json_extract(e.extra, '$._ev.p') AS pj
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -246,7 +247,7 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
 def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     """这批 u 的够格裁定事件（按 `levels.settles_cell` 再过一遍：库里 `level` 列与 manager 口径的已知分歧不在此放行）。"""
     out: list[dict] = []
-    from ..ai_hold import is_jiazhu_key, jiazhu_ai_paused
+    from ..ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_batch_open, jiazhu_batch_cell_ok
     paused = jiazhu_ai_paused()
     us = sorted(set(int(u) for u in us))
     for i in range(0, len(us), chunk):
@@ -257,7 +258,8 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
             ev = {"kind": kind, "actor": actor, "batch": batch, "target": {"unit": unit, "key": key},
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}
             if L.settles_cell(ev):
-                if level == "ai" and is_jiazhu_key(key) and paused:
+                if level == "ai" and is_jiazhu_key(key) and paused and not (
+                        jiazhu_batch_open(batch) and jiazhu_batch_cell_ok(str(rest[0] or "") if rest else "", rest[2] if len(rest) > 2 else None)[0]):
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue

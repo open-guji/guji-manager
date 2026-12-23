@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.105] - 2026-12-23
+
+> 发版说明（GM2）：**夹注格 AI 放行暂停仍在**，本版只加「点名批次」通道，名单缺省为空、不放行任何格，KX 的夹注各批要等 CV4 签认后加批名才走；整机重启后读回上次最后几行并写明距最近一次 run-one-wait 发起多少秒；pending add 加 --expect-u／--from-void 防 u 跨册撞号。
+
+- `guji job run-one-wait` 每次开始／返回都写 `~/.guji-jobs/wait-log.jsonl`（含距上一次返回的间隔）；整机重启后第一张单的「整机重启前的资源」事件加一句：最后采样时是在两次 wait 之间（会话空档）还是正在 wait 里。
+- `guji pending add` 加 `--expect-u 格号=u` 和 `--from-void`：重开『裁定已撤』的待审卡必须同时给册（位置参数）和每格的 u，u 与现行身份账不等就拒；u 每册自己编号，跨册会撞号，只按 u 找卡会开到别册的格（12-23 全唐文／脉经／汉书误开 31 张）。
+- 刻形通道（GM3，221f70db）：release_gate／写入闸认 `basis=carved_form`（库首位＝看图＝写入字才放，文意不算证据，看不清不放）；夹注格 AI 暂停期间可走的「点名批次」名单（`tools/dianjiao/ai_hold/夹注格AI放行批.txt`，**缺省为空**，加批须 CV4 签认）；点名只决定哪批可走，每格仍过代码检查（刻形通道：库首位＝看图＝写入字＋上下文真字够数；其余过 jiazhu_ai_allowed），land-web 与 settle_sync 共用 `ai_hold.jiazhu_batch_cell_ok`（97cdf619，GM2 审后 GM3 改）
+- `sample_retire.retire_db`：在本机 glyph.db 里只退样本（f017fef1）；命令速查：bench 单一律按册拆、单张不超过 20 分钟
+
 ## [0.8.104] - 2026-12-23
 
 > 发版说明（GM2）：**0.8.101～0.8.103 的 `guji job submit` 一律崩（UnboundLocalError：cmd_job 里 set-min 分支的局部 import 把 SP 变成局部名），本版修好，请所有线升到 0.8.104 再交单**；并新增 tests/test_jobs_cli_locals.py 防回归。另：推库闸「拒推已退样本」改成只拒撤字＝入库字的（ZM）；land-web 与收单挡旧票的册名折叠名单（GM4）；`guji seg model-cuts`（CV2，SGW 用）；CI 钉 cv v0.12.16。

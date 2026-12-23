@@ -1024,6 +1024,27 @@ def _update_self(quiet: bool = False) -> int:
     return 0 if ok else 1
 
 
+def _wait_note(jid: int, what: str, t: float) -> None:
+    """每次 run-one-wait 的开始／返回时刻追加写 HOME/wait-log.jsonl（并带距上一次返回的间隔）：整机重启后与资源采样一起读，
+    看断机是不是落在两次 wait 之间（会话空档，12-22 #30966／#30978 的线索）。写不下就算了。"""
+    try:
+        from .runner import HOME
+        from . import res_log as RL
+        f = HOME / "wait-log.jsonl"
+        rec = {"t": round(t, 1), "job": jid, "what": what, "boot": RL.boot_id()}
+        if what == "start":
+            try:
+                last = [json.loads(x) for x in f.read_text().splitlines()[-40:] if x.strip()]
+                prev = [r for r in last if r.get("what") == "end" and r.get("job") == jid and r.get("boot") == rec["boot"]]
+                if prev:
+                    rec["gap_s"] = round(t - prev[-1]["t"], 1)
+            except (OSError, ValueError):
+                pass
+        RL.append(f, rec)
+    except Exception:  # noqa: BLE001 —— 只是观测
+        pass
+
+
 def _run_one_files(jid: int):
     from .runner import HOME
     HOME.mkdir(parents=True, exist_ok=True)
@@ -1139,9 +1160,14 @@ def _run_one_wait(jid: int, minutes: float) -> int:
     if minutes > cap:
         print(f"--minutes {minutes:g} 超过上限 {cap:g}，按 {cap:g} 分钟算（单次不顶会话前台时限；到时返回 10 再调即可）", flush=True)
         minutes = cap
-    t_end = time.time() + max(1.0, minutes * 60)
-    while _alive(pid) and time.time() < t_end:
-        time.sleep(max(0.05, min(2.0, t_end - time.time())))
+    t_start = time.time()
+    t_end = t_start + max(1.0, minutes * 60)
+    _wait_note(jid, "start", t_start)
+    try:
+        while _alive(pid) and time.time() < t_end:
+            time.sleep(max(0.05, min(2.0, t_end - time.time())))
+    finally:
+        _wait_note(jid, "end", time.time())
     tail = ""
     if log.exists():
         lines = log.read_text(errors="replace").splitlines()

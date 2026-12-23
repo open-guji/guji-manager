@@ -48,6 +48,46 @@ def jiazhu_ai_paused() -> bool:
     return True
 
 
+_JB = _F.with_name("夹注格AI放行批.txt")
+
+
+def jiazhu_batch_cell_ok(ch: str, p) -> tuple[bool, str]:
+    """点名批次里的每一格仍过代码检查（GM2 12-23 审 221f70db）：点名只决定「哪批可以走」。
+    刻形／异体事件（``basis=carved_form``）：``release_write_guard.carved_form_problem``（库首位＝看图＝写入字）＋上下文真字 ≥ MIN_CTX；
+    其余：``jiazhu_ai_allowed``（上下文＋第二证据＋非异体）。"""
+    import json as _j
+    if isinstance(p, str):
+        try:
+            p = _j.loads(p)
+        except ValueError:
+            p = {}
+    p = dict(p or {})
+    if p.get("basis") == "carved_form":
+        from .release_write_guard import carved_form_problem
+        why = carved_form_problem({**p, "shape": ch})
+        if why:
+            return False, why
+        try:
+            from .ctx_window import MIN_CTX
+        except ImportError:
+            MIN_CTX = 4
+        c = p.get("ctx") or {}
+        if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
+            return False, "刻形通道半格：事件没带足够上下文，不放"
+        return True, "刻形通道"
+    return jiazhu_ai_allowed(ch, p)
+
+
+def jiazhu_batch_open(batch) -> bool:
+    """夹注格 AI 暂停期间，点名批次（``夹注格AI放行批.txt``，一行一个批名，# 注释）的 AI 放行照常落（GM3 12-23：康熙 03/04 册 KX 逐格看图＋CV4 独立抽看的名单批，
+    不整册放开；批名精确匹配，``~`` 之后的分片后缀不计）。人裁高于 AI 的规则不变，撤放行名单仍拦。"""
+    b = str(batch or "").split("~", 1)[0]
+    try:
+        return any(ln.strip() == b for ln in _JB.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#"))
+    except OSError:
+        return False
+
+
 def is_jiazhu_key(key) -> bool:
     import re
     return bool(re.search(r"[ab]$", str(key or "")))

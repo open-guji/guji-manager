@@ -305,7 +305,7 @@ class Job:
                 _BOOT_TAIL_DONE = True
                 tail = RL.last_boot_tail(HOME / "res-log.jsonl")
                 if tail:
-                    self.ev("整机重启前的资源：" + RL.summarize(tail), level="warn",
+                    self.ev("整机重启前的资源：" + RL.summarize(tail) + "；" + RL.wait_gap_text(HOME / "wait-log.jsonl", tail), level="warn",
                             data={"boot_tail": tail["tail"], "kernel": RL.kernel_hint()})
             smp = RL.Sampler(HOME / "res-log.jsonl", _resources, lambda: (self.id, self.stage))
             self._res_smp = smp.start()
