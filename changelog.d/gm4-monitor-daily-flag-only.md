@@ -1,1 +1,0 @@
-- **gm4_monitor：void_human_exemplars 只在带 `--daily` 的那一趟跑（GM4 12-23）**：aced39df 靠标记文件判「一天一次」，云端／Actions 每次新容器标记留不下来，等于每趟都跑。改成只认 `--daily`（每日 11:07Z 全量档带上），每小时的 tick 不带。读法每册只读一遍（276ed25b）保留。

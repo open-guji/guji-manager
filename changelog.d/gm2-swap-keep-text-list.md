@@ -1,1 +1,0 @@
-- swap：书文有字、没有生效逐格裁定、新包是另一字的格（已保书文）随干跑报告出清单 `keep_text_volNN.tsv`，并在 notes 里报条数；blank_to_cell 加 `--image` 查框外紧邻墨迹（有就拒落，核框后可 `--accept-box`）。GM2 12-23，I2/B6 缺口①。
