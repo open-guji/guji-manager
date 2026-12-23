@@ -1,0 +1,1 @@
+- DecisionsClient.iter 加 `ttl`（缓存秒数）；decision_consume 的逐册读（audit／sweep --legacy／_odd_book_rows）用 600 秒：一趟里各册共用同一份整 ws 读，不再每册按 ws＋book 扫一遍（04Z decision/list 首页「逐册遍历整本书」约 1030 次、每次约 6 万行）。全唐文 3 册、汉书 3 册与旧写法逐册一致；读量按册数摊薄（册越多越省，单册不增加量级）。（GM4）

@@ -176,7 +176,7 @@ def vol_rows(db, dc, ws: str, names, vol: str, **kw) -> list[dict]:
             spellings.add(b)
     out: list[dict] = []
     for b in sorted(spellings):
-        for r in dc.iter(ws, book=b, cache=True, **kw):
+        for r in dc.iter(ws, book=b, cache=True, ttl=600, **kw):
             if b != vol:
                 r = {**r, "book": vol}
             out.append(r)
@@ -209,7 +209,7 @@ _ODD: dict = {}
 def _odd_book_rows(dc, ws: str, book: str, kw: dict) -> list[dict]:
     key = (id(dc), ws, book, tuple(sorted(kw.items())))
     if key not in _ODD:
-        _ODD[key] = list(dc.iter(ws, book=book, cache=True, **kw))
+        _ODD[key] = list(dc.iter(ws, book=book, cache=True, ttl=600, **kw))
     return _ODD[key]
 
 
