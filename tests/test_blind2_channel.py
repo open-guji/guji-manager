@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from guji_manager import ai_hold
+from guji_manager import ai_hold, jiazhu_batch_list
 from guji_manager.collect import release_gate
 from guji_manager.release_write_guard import blind2_problem as f, check_event
 
@@ -19,6 +19,7 @@ def listed(monkeypatch, tmp_path):
     lst = tmp_path / "批.txt"
     lst.write_text(f"# x\n{BATCH}\n", encoding="utf-8")
     monkeypatch.setattr(ai_hold, "_JB", lst)
+    monkeypatch.setattr(jiazhu_batch_list, "LIST_FILE", lst)      # check_event／release_gate 走叶子模块读名单
 
 
 def ev(**kw):
@@ -70,6 +71,7 @@ def test_batch_not_in_list(monkeypatch, tmp_path):
     empty = tmp_path / "空.txt"
     empty.write_text("# 没有批\n", encoding="utf-8")
     monkeypatch.setattr(ai_hold, "_JB", empty)
+    monkeypatch.setattr(jiazhu_batch_list, "LIST_FILE", empty)
     assert "名单" in f(BASE)
     assert check_event(ev(), norm={})
 

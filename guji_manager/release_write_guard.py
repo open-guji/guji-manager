@@ -151,7 +151,7 @@ def carved_form_problem(p: dict) -> str | None:
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-def blind2_problem(p: dict, *, batch=None) -> str | None:
+def blind2_problem(p: dict, *, batch=None, batch_open=None) -> str | None:
     """两路盲看通道 payload 核（``basis="blind2"``，规则页 ``通用/夹注点名批次放开口径-1223.md`` 乙类）：事件须同时带四样，缺一样、任一样不对都不放：
     ① 两路各自读出的字 ``blind_a``、``blind_b``，都必须等于写入字 ``shape``（两路不同＝不放；不看库首位，库首位不作证据）；
     ② 答案文件路径 ``answer_file`` 与封存的 sha256 ``answer_sha256``（64 位小写十六进制），表示答案是先封存后对照的；
@@ -181,8 +181,9 @@ def blind2_problem(p: dict, *, batch=None) -> str | None:
         return "两路盲看：事件没带批名（batch），不放"
     if batch is not None and str(batch).split("~", 1)[0] != pb.split("~", 1)[0]:
         return f"两路盲看：事件里的批名「{pb}」与调用方的批名「{batch}」不一致，不放"
-    from .ai_hold import jiazhu_batch_open
-    if not jiazhu_batch_open(pb):
+    if batch_open is None:      # 读名单在叶子模块，不从 ai_hold 导入（ai_hold 已导入本模块，会成环）；ai_hold 调用时传自己的 jiazhu_batch_open
+        from .jiazhu_batch_list import batch_listed as batch_open
+    if not batch_open(pb):
         return f"两路盲看：批「{pb}」不在点名名单里，不放"
     return None
 
