@@ -178,3 +178,32 @@ def find_samples_in_center(conn, ws: str, event_ids: set[str]) -> dict:
            conn.execute("SELECT instance_id, admitted_at FROM glyph_admissions WHERE ws=?", (ws,)).fetchall()]
     evicted = evicted_now(evs, ads)
     return find_samples(adm, ex, evicted, event_ids)
+
+
+def retire_db(conn, iids: set[str], batch: str, *, date: str | None = None, reason_prefix: str = "只退样本",
+              now: str | None = None) -> dict:
+    """同 ``retire``，但改本机 glyph.db（``guji db push --with-glyph`` 导出会按 glyph.db 重导 store，
+    只改 jsonl 推不上去，12-23 实测）。删 exemplars 行、glyphs.n_confirmed 同减、admissions human*→human_revoked_<日期>
+    （auto 来路不动）、evictions 加一行审计。实例、图块、人裁事件不碰。要读回再 commit 由调用方定。"""
+    date = date or time.strftime("%Y%m%d", time.gmtime())
+    now = now or time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    n_ex = n_adm = 0
+    missing = []
+    for i in sorted(iids):
+        rows = conn.execute("SELECT e.glyph_id, g.char FROM exemplars e JOIN glyphs g USING(glyph_id) WHERE e.instance_id=?",
+                            (i,)).fetchall()
+        if not rows:
+            missing.append(i)
+            continue
+        for gid, ch in rows:
+            conn.execute("DELETE FROM exemplars WHERE glyph_id=? AND instance_id=?", (gid, i))
+            conn.execute("UPDATE glyphs SET n_confirmed=MAX(0, COALESCE(n_confirmed,0)-1) WHERE glyph_id=?", (gid,))
+            conn.execute("INSERT INTO evictions (instance_id, char, reason, at) VALUES (?,?,?,?)",
+                         (i, ch, f"{reason_prefix} {batch}", now))
+            n_ex += 1
+        r = conn.execute("SELECT provenance FROM admissions WHERE instance_id=?", (i,)).fetchone()
+        if r and _is_human(r[0]):
+            conn.execute("UPDATE admissions SET provenance=? WHERE instance_id=?", (f"{REVOKED_PREFIX}{date}", i))
+            n_adm += 1
+    conn.commit()
+    return {"exemplars_removed": n_ex, "admissions_changed": n_adm, "missing_in_exemplars": missing}

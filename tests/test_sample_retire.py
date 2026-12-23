@@ -1,0 +1,21 @@
+
+
+def test_retire_db_on_glyph_db(tmp_path):
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "g.db")
+    c.executescript("""
+    CREATE TABLE glyphs (glyph_id INTEGER PRIMARY KEY, edition_tag TEXT, char TEXT, n_confirmed INTEGER);
+    CREATE TABLE exemplars (glyph_id INTEGER, instance_id TEXT, role TEXT, added_at TEXT);
+    CREATE TABLE admissions (instance_id TEXT PRIMARY KEY, char TEXT, provenance TEXT, evidence TEXT, admitted_at TEXT);
+    CREATE TABLE evictions (instance_id TEXT, char TEXT, reason TEXT, at TEXT, PRIMARY KEY (instance_id, at));
+    INSERT INTO glyphs VALUES (1,'e','為',2);
+    INSERT INTO exemplars VALUES (1,'a','seed','t'),(1,'b','seed','t');
+    INSERT INTO admissions VALUES ('a','為','auto','{}','t'),('b','為','human','{}','t');
+    """)
+    from guji_manager.ops import sample_retire as R
+    out = R.retire_db(c, {"a", "b", "zz"}, "bt", date="20261223", now="2026-12-23T00:00:00+00:00")
+    assert out == {"exemplars_removed": 2, "admissions_changed": 1, "missing_in_exemplars": ["zz"]}
+    assert c.execute("SELECT count(*) FROM exemplars").fetchone()[0] == 0
+    assert c.execute("SELECT n_confirmed FROM glyphs").fetchone()[0] == 0
+    assert dict(c.execute("SELECT instance_id, provenance FROM admissions")) == {"a": "auto", "b": "human_revoked_20261223"}
+    assert c.execute("SELECT reason FROM evictions WHERE instance_id='a'").fetchone()[0] == "只退样本 bt"
