@@ -767,3 +767,29 @@ def test_hold_released_after_window(conn):
 def test_hold_switch_off(monkeypatch):
     monkeypatch.setattr(store_d1, "DISPATCH_HOLD_MIN", 0)
     assert store_d1._hold_cond() == "1"
+
+
+def test_submit_supersedes_old_blocked_same_book_kind_step(conn):
+    old = _sub(conn, "hb1")
+    other_book = _sub(conn, "hb2", book="vol02")
+    other_step = S.submit(conn, _spec("vol01", steps={"from": "border_detect", "to": "seg"}), "hb3", by="A20", why="测")
+    for j in (old, other_book, other_step):
+        _set(conn, "UPDATE job SET status='blocked' WHERE id = ?", j["id"])
+    new = _sub(conn, "hb4")
+    assert new["status"] == "queued" and new["superseded"] == 1
+    st = {j["id"]: S.get(conn, j["id"])["status"] for j in (old, other_book, other_step)}
+    assert st == {old["id"]: "cancelled", other_book["id"]: "blocked", other_step["id"]: "blocked"}
+    ev = S.detail(conn, old["id"])["events"]
+    assert any(f"已被新单 #{new['id']} 取代" in e["msg"] for e in ev)
+    dup = _sub(conn, "hb4")                      # 重复单不取代任何东西
+    assert dup["status"] == "duplicate" and dup["superseded"] == 0
+
+
+def test_submit_does_not_touch_running_or_failed(conn):
+    a = _sub(conn, "hc1")
+    b = _sub(conn, "hc2", book="vol01")
+    _set(conn, "UPDATE job SET status='failed' WHERE id = ?", a["id"])
+    _set(conn, "UPDATE job SET status='running' WHERE id = ?", b["id"])
+    _sub(conn, "hc3")
+    assert S.get(conn, a["id"])["status"] == "failed"
+    assert S.get(conn, b["id"])["status"] == "running"

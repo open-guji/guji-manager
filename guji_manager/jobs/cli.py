@@ -589,7 +589,8 @@ def _base_cv_warn(spec: dict) -> str | None:
         return None
     if have and not (have.startswith(cv) or cv.startswith(have)):
         return (f"⚠底包可能过期：铺底包 {book}/{label} 是 cv {have[:12]} 出的，本单 cv {cv[:12]}，起步是 {frm}。"
-                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单；建议从更早的步起（如 border_detect），或用本单 cv 出的底包。只提醒，不拦")
+                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单（单子会被拦下，要重交）。"
+                f"建议起步改成 border_detect：把 --from {frm} 改成 --from border_detect；或改用本单 cv 出的底包。只提醒，不拦")
     return None
 
 
@@ -813,6 +814,8 @@ def cmd_job(a) -> None:
                   f"看结果：guji job show {row['duplicate_of']}（确要再跑加 --again）")
         else:
             print(f"已排队 #{row['id']}：{SP.summary(spec)}；看进展：guji job show {row['id']}")
+            if row.get("superseded"):
+                print(f"（同册同类同起步步骤的 {row['superseded']} 张旧「拦下」单已标成「已被新单取代」）")
             try:        # 空闲执行方不再刷新看板，交单时补一次，新单才会出现在后台表里
                 from . import board
                 board.publish(db, force=True)
