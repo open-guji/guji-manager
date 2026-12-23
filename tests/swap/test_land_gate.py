@@ -190,3 +190,31 @@ def test_find_samples_in_center_readmitted_after_evict_still_counts():
             raise AssertionError(t)
     r = R.find_samples_in_center(Conn(), "w", {"e1", "e2"})
     assert [x["iid"] for x in r["retire"]] == ["a"] and r["already_out"] == 1      # a 撤后同秒补回＝在库；b 撤在准入之后＝已撤
+
+
+def test_event_check_switches_to_bulk_after_many_cells():
+    """逐格 decision/list 查到第 21 个不同 u 起，改整册（human＋reader）拉一次、本机按 u 找；判定结果不变。"""
+    from guji_manager import evidence as ev
+
+    rows = [{"id": f"evt_{i:04d}abc", "u": i, "value": "甲", "level": "human", "ts": "2026-12-01T00:00:00Z", "seq": i} for i in range(1, 40)]
+
+    class DC:
+        def __init__(self):
+            self.list_calls = 0
+            self.row_calls = 0
+
+        def list_page(self, ws, **kw):
+            self.list_calls += 1
+            return [r for r in rows if r["u"] == kw["u"]], None
+
+        def rows_page(self, ws, since_seq=0, level=None, book=None, cache=False, **k):
+            self.row_calls += 1
+            return ([r for r in rows if r["level"] == level and r["seq"] > since_seq], rows[-1]["seq"], False)
+    dc = DC()
+    chk = ev.make_event_check("ws", "5", dc)
+    for i in range(1, 40):
+        ok, why = chk(f"evt_{i:04d}abc", i, "甲")
+        assert ok, why
+    assert dc.list_calls == ev.BULK_AFTER and dc.row_calls == 2          # 前 20 格逐个查，之后整册拉一次（human、reader 各一页）
+    ok, why = chk("evt_0001abc", 1, "乙")
+    assert not ok and "不是要写的字" in why

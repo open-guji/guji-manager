@@ -1973,6 +1973,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         n_mig = sum(1 for x in rulings_migrated if x["结果"] == "迁")
         if n_mig:
             notes.append(f"裁定迁移 {n_mig} 条（{'已写' if migrate_rulings.get('write') else '干跑'}）；改完要显式 force 重放 seed_admit")
+    kt = (chars.get("keep_text") or []) if merge else []
+    if kt:      # 书文有字、没有生效逐格裁定、包是另一字：保书文。清单随干跑报告出（GM2 12-23，I2/B6 缺口①：直接改过书文又没写裁定的格，换包前要看得见）
+        ktf = out_dir / f"keep_text_vol{vol:02d}.tsv"
+        ktf.write_text("格号\t书文现字\t新包字\t结果\n" + "".join(f"{a}\t{cur}\t{n}\t保书文\n" for a, cur, n, _c in kt), encoding="utf-8")
+        notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
     tsv = out_dir / f"old_new_cells_vol{vol:02d}.tsv"
     tsv.write_text(table_tsv(rows, vol, old["punct"], old["entity"]), encoding="utf-8")
     ra = remap_lib.load_ra(repo)

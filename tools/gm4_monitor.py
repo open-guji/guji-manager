@@ -67,6 +67,19 @@ BORROW_SOURCE_WS = ["995ejelvk0", "988mhdsvsz", "96mid1ogzk"]      # 殿本也�
 _STALE_RE = re.compile(r"页表\s*rev|格号不在现行账|没字可比|重切|抄件|窗口对不上|u\s*迁移|换图源")
 
 
+def _human_admissions(ws):
+    """该册 provenance=human 且没标 stale 的刻例：[{ev, rb}]。按主键（ws, instance_id）翻页读一遍，每页 5000 行。"""
+    out, last = [], ""
+    while True:
+        rows = q(f"SELECT instance_id, provenance, json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb, "
+                 f"json_extract(evidence,'$.stale') st FROM glyph_admissions WHERE ws='{ws}' AND instance_id>'{last.replace(chr(39), chr(39)*2)}' "
+                 f"ORDER BY instance_id LIMIT 5000")
+        out += [{"ev": r["ev"], "rb": r["rb"]} for r in rows if r["provenance"] == "human" and r["st"] is None and r["ev"]]
+        if len(rows) < 5000:
+            return out
+        last = rows[-1]["instance_id"]
+
+
 def void_human_exemplars():
     for ws in BORROW_SOURCE_WS:
         ids = {"real": set(), "stale": set()}
@@ -85,24 +98,24 @@ def void_human_exemplars():
             p = json.loads(r["raw"]).get("payload", {})
             if p.get("v") == "removed":
                 ids["real"].update(p.get("events", []))
+        # 读量（用户 12-23 在意）：旧写法对每 40 个事件号各发一条 glyph_admissions 的 json_extract IN 查询，每条都扫该册全部刻例行
+        # （殿本一趟 447 条、约 5 万行一条）。改成每册只按主键翻页读一遍 human 刻例（带 ws、按 instance_id 翻页），本地对事件号。
+        adm = _human_admissions(ws)
         for k in ("real", "stale"):
             lst = sorted(ids[k] - unv)
+            want = set(lst)
+            rows = [r for r in adm if r["ev"] in want]
             n = 0
-            for i in range(0, len(lst), 40):
-                part = ",".join("'" + x.replace("'", "''") + "'" for x in lst[i:i + 40])
-                rows = q(f"SELECT json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb FROM glyph_admissions "
-                         f"WHERE ws='{ws}' AND provenance='human' AND json_extract(evidence,'$.stale') IS NULL "
-                         f"AND json_extract(evidence,'$.event') IN ({part})")
-                if k == "stale" and rows:
-                    # 已改挂到迁移副本、且副本在决定表现行有效的，不算异常（与 void_retire 同一判断 human_follow.rehung_ok）
-                    evs = sorted({r["ev"] for r in rows if r["rb"]})
-                    ok_ev = set()
-                    for j in range(0, len(evs), 40):
-                        pp = ",".join("'" + x.replace("'", "''") + "'" for x in evs[j:j + 40])
-                        ok_ev |= {r["id"] for r in q(f"SELECT id FROM text_decision WHERE ws='{ws}' AND level='human' AND id IN ({pp})")}
-                    n += sum(1 for r in rows if not rehung_ok({"rebind_from": r["rb"]}, r["ev"] in ok_ev, k))
-                else:
-                    n += len(rows)
+            if k == "stale" and rows:
+                # 已改挂到迁移副本、且副本在决定表现行有效的，不算异常（与 void_retire 同一判断 human_follow.rehung_ok）
+                evs = sorted({r["ev"] for r in rows if r["rb"]})
+                ok_ev = set()
+                for j in range(0, len(evs), 40):
+                    pp = ",".join("'" + x.replace("'", "''") + "'" for x in evs[j:j + 40])
+                    ok_ev |= {r["id"] for r in q(f"SELECT id FROM text_decision WHERE ws='{ws}' AND level='human' AND id IN ({pp})")}
+                n += sum(1 for r in rows if not rehung_ok({"rebind_from": r["rb"]}, r["ev"] in ok_ev, k))
+            else:
+                n += len(rows)
             # 真撤：应为 0，不为 0 告警；换切分/页表（stale）：只报数不告警（要换挂新格号，不退样本）
             emit("void_human_exemplars", n, "刻例", dim={"ws": ws, "cause": k}, n=len(lst),
                  warn=1 if k == "real" else None, alarm=1 if k == "real" else None,
@@ -293,14 +306,34 @@ def strong_simplified(since, dict_path):
              query="text_decision human/reader value∈强简体字表，自 since 起新增条数（detail.total=全部累计）")
 
 
+def _daily_due(name: str) -> bool:
+    """一天一次的指标：今天（UTC）还没跑过就跑，并记下标记。标记目录 GM4_MONITOR_STATE（缺省 ~/.cache/gm4_monitor）。
+    起因：12-23 void_human_exemplars 随每小时的监控一起跑，一天读上亿行（GM4／总管要各线降读量）。"""
+    d = os.environ.get("GM4_MONITOR_STATE") or os.path.expanduser("~/.cache/gm4_monitor")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, name + ".date")
+    today = NOW.strftime("%Y-%m-%d")
+    try:
+        if open(f).read().strip() == today:
+            return False
+    except OSError:
+        pass
+    open(f, "w").write(today)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book-text")
     ap.add_argument("--since", default="2026-12-08")
     ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
+    ap.add_argument("--daily", action="store_true", help="一天一次的指标（void_human_exemplars：读 u_void 事件加逐刻例回查，读量大）也跑；缺省按「今天跑过没有」的标记文件判，同一天只跑第一趟")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
-    board_vs_live(); open_no_u(); recompute_health(); bench_stale(); void_human_exemplars()
+    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
+    if a.daily:
+        void_human_exemplars()
     unlanded(a.since, a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:

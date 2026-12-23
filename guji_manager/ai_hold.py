@@ -257,6 +257,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     """夹注半格（a/b）的 AI 级放行，满足下面全部条件才解除暂停、照用户 12-10「C 全放开」落字（GM3 12-23，总管令）：
     ① 事件载荷带 ``ctx``（写入时判断所用的前后文），L+R 真字 ≥ ``MIN_CTX``——也就是在带空上下文闸的版本上写出的，老事件没有 ctx＝不放；
     ② 第二证据：AI 字等于整理本字（``ref``）；或等于机器首选（``machine``）且与其他候选字不构成易混对（丸九、太大、干千、正止…）；
+       或走文意＋字形通道（``basis=glyph_wenyi``，``release_write_guard.glyph_wenyi_problem``）；
     ③ 不是异体对（登记表 variant）、没有 hold_flag（variant_tie／iron_near_pair）、没有 diff_hold。
     人裁压着的格由 land-web 自己的「AI 不盖人裁」处理，这里不管。返回 (放不放, 原因)。"""
     p = p or {}
@@ -268,6 +269,10 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
             p = {}
     if not ch:
         return False, "没有字"
+    if p.get("basis") == "glyph_wenyi":      # 文意高把握＋两次分开看图同字：看图就是文意之外的第二证据（用户 12-23）
+        from .release_write_guard import glyph_wenyi_problem
+        why = glyph_wenyi_problem({**p, "shape": ch})
+        return (False, why) if why else (True, "文意＋字形通道")
     try:
         from .ctx_window import MIN_CTX
     except ImportError:
