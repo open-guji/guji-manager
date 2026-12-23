@@ -1017,9 +1017,40 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
         # 没有 u 的旧事件才照旧按格号（再由备选切法闸核）。GUJI_GLYPH_U_STRICT=0 关。
         a = e.target.anchor
         if os.environ.get("GUJI_GLYPH_U_STRICT", "1") != "0" and isinstance(a, dict) and a.get("u"):
-            return NO_U_BIND
+            # 没有绑定行但 u 在本页现行身份账里（决定表直写的人裁没走绑定，如 sanshi-gold-1222 的母、𫝊，GM2 12-23）：
+            # 按账里 u 现指的格取图，不丢
+            cell = _ledger_cell_of_u(bk, page, a.get("u"), memo)
+            return cell if cell else NO_U_BIND
         return e.target.key
     return usable(row)
+
+
+def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
+    """本页现行身份账（feedback/uid/<册>.jsonl 里该页最后一条的 map）里 u 现指的格键；没有就 None。"""
+    try:
+        u = int(u)
+    except (TypeError, ValueError):
+        return None
+    key = ("_ledger", book, page)
+    if key not in memo:
+        inv: dict[int, str] = {}
+        try:
+            from .._cv import feedback_root
+            p = Path(feedback_root()) / "uid" / f"{book}.jsonl"
+            last = None
+            if p.exists():
+                for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if r.get("page") == page and isinstance(r.get("map"), dict):
+                        last = r["map"]
+            inv = {int(v): k for k, v in (last or {}).items() if isinstance(v, int)}
+        except Exception:                                 # noqa: BLE001  读不到账就当没有，走原来的 NO_U_BIND
+            inv = {}
+        memo[key] = inv
+    return memo[key].get(u)
 
 
 def _has_binding(e: Event, book: str, bindings_of, memo: dict) -> bool:
