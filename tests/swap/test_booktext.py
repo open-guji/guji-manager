@@ -1444,3 +1444,17 @@ def test_keep_actions_put_char_and_to_pending(tmp_path, monkeypatch):
     assert put == {cells[1]: ("止", "evt_x1", False)} and not pend       # 缺依据的 put_char 退回 keep_cur
     kl, us = bt.load_keep_list(old_c)
     assert set(kl) == {cells[0], cells[2]} and cells[1] not in kl          # 有效 put_char 不算「保留」
+
+
+def test_swap_protect_level_shadow_thresholds(tmp_path):
+    """GUJI-804：<100 只警告，≥100 才是挡 daily-merge 的候选；现在只记不挡。"""
+    assert bt.swap_protect_level(0, 0) == ("ok", 0)
+    assert bt.swap_protect_level(3, 2) == ("warn", 5)
+    assert bt.swap_protect_level(99, 0) == ("warn", 99)
+    assert bt.swap_protect_level(60, 40) == ("block_candidate", 100)
+    assert bt.swap_protect_level(None, None) == ("ok", 0)
+    f = bt.write_swap_record(tmp_path, "tid", "01", "abc", {"changed": 0, "deleted": 0, "human_touched": 120, "single_stroke_deleted": 0,
+                                                              "published": True, "added": 0, "total": 0, "blank_to_char": 0})
+    import json as _j
+    rec = _j.loads(open(f, encoding="utf-8").read().splitlines()[-1])
+    assert rec["protect"] == "block_candidate" and rec["protect_n"] == 120

@@ -1374,6 +1374,17 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
             "backed": backed_ch, "need_signoff": human_signoff}
 
 
+#: GUJI-804（用户 12-22 12:03 PST）：换包保护只警告不挡；一次换包改到人裁格＋删单画字 ≥100 格（「成百上千」下界）才挡 daily-merge。
+#: 现在只做 shadow：算出来写进 _swap_records.jsonl 的 protect／protect_n，不挡任何东西；回放定最终数后再接 daily_merge。
+SWAP_PROTECT_BLOCK_MIN = 100
+
+
+def swap_protect_level(human_touched: int | None, single_stroke_deleted: int | None, *, block_min: int = SWAP_PROTECT_BLOCK_MIN) -> tuple[str, int]:
+    """(级别, 数)：数＝人裁／手改格被改＋删单画字；0→ok，1..block_min-1→warn，≥block_min→block_candidate（shadow，不挡）。"""
+    n = int(human_touched or 0) + int(single_stroke_deleted or 0)
+    return ("ok" if n <= 0 else "warn" if n < block_min else "block_candidate"), n
+
+
 def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gate: dict | None) -> str | None:
     """每次换包写一行结构化记录进 ``<ws>/reports/<book>/_swap_records.jsonl``（给 SCADA 读；字段同 CV0 数据驱动报告 4.4 ⑥
     ``booktext.swap_diff/1``：commit、book_id、vol、changed、deleted、human_touched、single_stroke_deleted、published；另带 added、total、blank_to_char）。
@@ -1385,6 +1396,7 @@ def write_swap_record(ws: Path | None, text_id: str, book: str, commit: str, gat
                "deleted": gate["deleted"], "human_touched": gate["human_touched"], "single_stroke_deleted": gate["single_stroke_deleted"],
                "published": gate["published"], "added": gate["added"], "total": gate["total"], "blank_to_char": gate["blank_to_char"],
                "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        rec["protect"], rec["protect_n"] = swap_protect_level(gate.get("human_touched"), gate.get("single_stroke_deleted"))
         d = Path(ws) / "reports" / str(book)
         d.mkdir(parents=True, exist_ok=True)
         f = d / "_swap_records.jsonl"

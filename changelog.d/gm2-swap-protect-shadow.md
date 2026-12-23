@@ -1,0 +1,1 @@
+- 换包保护阈值 shadow（GUJI-804）：_swap_records.jsonl 每行加 protect（ok／warn／block_candidate）和 protect_n（人裁格被改＋删单画字）；<100 警告、≥100 是挡 daily-merge 的候选，现在只记不挡，回放定最终数后再接。
