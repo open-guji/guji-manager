@@ -67,10 +67,37 @@ def test_old_human_event_does_not_readmit_revoked(lib):
     assert r.added == 0
 
 
-def test_newer_human_event_may_readmit(lib):
+def test_next_day_event_may_readmit(lib):
     _seed_revoked(lib)
     glyphdb_admit([(_ev("2026-12-24T00:00:00Z"), None)], db_path=str(lib))
     assert _prov(lib) == "human"
+
+
+def _evict_at(p, at):
+    c = sqlite3.connect(p)
+    c.execute("INSERT INTO evictions(instance_id, char, reason, at) VALUES(?,?,?,?)", (f"v2:{KEY}", "千", "只退样本 t", at))
+    c.commit()
+    c.close()
+
+
+def test_same_day_event_after_revoke_moment_readmits(lib):          # 同日先撤后裁：放行
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    r = glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human" and not r.revoked_hold
+
+
+def test_same_day_event_before_revoke_moment_blocked(lib):          # 同日先裁后撤：挡住
+    _seed_revoked(lib)
+    _evict_at(lib, "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T01:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human_revoked_20261223"
+
+
+def test_same_day_without_revoke_moment_is_held_and_listed(lib):    # 取不到撤销时刻：不入也不丢，列清单
+    _seed_revoked(lib)
+    r = glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human_revoked_20261223" and len(r.revoked_hold) == 1
 
 
 def test_key_only_target_gets_page_col_idx_from_key(lib):
