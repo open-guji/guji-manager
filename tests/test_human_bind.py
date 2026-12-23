@@ -183,3 +183,17 @@ def test_summarize_dropped_excludes_blank_nonchar_and_present(tmp_path):
     d.mkdir()
     (d / "p0010.json").write_text(json.dumps({"columns": [{"chars": [{"id": "02:10:1:1", "char": "甲"}]}]}), encoding="utf-8")
     assert HB.current_chars(d) == {"02:10:1:1": "甲"}
+
+
+def test_present_offset_zero_when_no_shift_and_none_when_unsure():
+    """康熙 03 回放（12-23）：没有页差的书推出 0；页差 3 推出 3；字对不上或没过半就不推、不扣。"""
+    cur = {f"03:{p}:{c}:1": "甲乙丙丁戊"[(p + c) % 5] for p in range(1, 40) for c in range(1, 6)}
+    mk = lambda k, s: {"id": "x" + k, "payload": {"level": "human", "shape": s}, "target": {"book": "03", "key": k}}  # noqa: E731
+    keys = sorted(cur)[:100]
+    good = [mk(k, cur[k]) for k in keys]
+    assert HB._present_offset(good, cur) == 0
+    assert HB._present_offset([mk(HB._shift_key(k, -3), cur[k]) for k in keys], cur) == 3
+    bad = [mk(k, "不" + cur[k]) for k in keys]
+    assert HB._present_offset(bad, cur) is None
+    g = HB._summarize_dropped([], good[:30] + bad[:70], cur)
+    assert g["present"] == 0 and g["human"] == 100          # 只有三成同字：不推页差，全按真悬空报
