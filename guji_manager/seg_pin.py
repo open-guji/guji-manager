@@ -619,10 +619,11 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
         if cc is None:
             raise PinError(f"{book} p{page} 没有 row_segment 产物或没有第 {col} 列：先 products pack fetch，或用 --ys 从零写")
         cells = [{"slot": int(c.slot), "sub": c.sub,
-                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo") else "char",
+                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo", "blank") else "char",
                   "x0": round(float(c.x0), 1), "x1": round(float(c.x1), 1),
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
-                 for c in cc.cells if c.kind != "blank"]
+                 for c in cc.cells]          # 含 blank：整列钉列全这一列的格，cv 照钉子的格表切、钉里没有的格就没了
+        # （12-23 全上古文：草稿只列非 blank 格被照抄成整列钉，列从 25 格截成 15 格丢字，CV2／SGW）
         cells = _renumber(_groups(cells)) if cells else []
         src = "row_segment" + alt_note
         if free_prev:
@@ -631,6 +632,37 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])
     return d, prev
+
+
+def product_cells(book: str, page: int, col: int, store=None) -> tuple[list[dict], bool] | None:
+    """现行 row_segment 产物里这一列的格 → (格表, 这一列产物本身是不是照钉子切的)；没有产物返回 None。给 `extent_problem` 用。"""
+    from ._cv import ProductStore, page_key
+    from ._cv import steps as _s  # noqa: F401
+    try:
+        st = store or ProductStore()
+        pc = st.read(book, "row_segment", page_key(page), "cells")
+        cc = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+    except Exception:  # noqa: BLE001
+        return None
+    if cc is None:
+        return None
+    cells = [{"slot": int(c.slot), "kind": c.kind, "y0": float(c.y0), "y1": float(c.y1)} for c in cc.cells]
+    return cells, "manual_cells" in (getattr(cc, "flags", None) or [])
+
+
+def extent_problem(pin_cells: list[dict], prod_cells: list[dict]) -> str | None:
+    """钉子的格表没盖住产物里这一列的范围：整列钉是「这一列就这些格」，cv 只出钉里有的格，钉外的格（含 blank）整个丢掉
+    （12-23 全上古文 001:121:11 只钉第 25 格 blank，列从 25 格截成 1 格，CV2／SGW）。
+    产物里格心落在钉子范围（最上沿到最下沿）之外的格，就返回「缺哪些格」；合并、删中间的格不改范围，不报。"""
+    if not pin_cells or not prod_cells:
+        return None
+    top, bot = min(c["y0"] for c in pin_cells), max(c["y1"] for c in pin_cells)
+    out = [c for c in prod_cells if not (top <= (c["y0"] + c["y1"]) / 2 <= bot)]
+    if not out:
+        return None
+    desc = "、".join(f"第 {c['slot']} 格（{c['kind']}）" for c in sorted(out, key=lambda c: c["y0"]))
+    return (f"钉子只盖 y={round(top)}–{round(bot)}，产物这一列在范围外还有 {len(out)} 格：{desc}。整列钉要把这一列的格都写全"
+            f"（含 blank；--kind N=blank 标空格）；cv 只出钉里有的格，漏写的会丢。确属有意（如删掉列尾多切的格）加 --allow-partial \"理由\"")
 
 
 def overlay(d: Draft, before: list[dict], out: Path) -> Path | None:

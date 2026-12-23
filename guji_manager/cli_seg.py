@@ -37,6 +37,7 @@ def add_parser(sub) -> None:
     pin.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
     pin.add_argument("--out", default="", help="草稿、叠框图、对照表的输出目录（缺省 ./seg-pin/<册>-<页>-<列>）")
     pin.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片（同 id 原地替换）")
+    pin.add_argument("--allow-partial", default="", metavar="理由", help="钉子没盖住产物这一列的范围（会丢格）也要写：给理由，记进 history")
     pin.set_defaults(edits=[])
 
     up = ss.add_parser("unpin", help="停用整列钉（manual-cells）：status 置 retired（cv 不再采信、历史留着），可一次给多列；缺省只列，--write 才写；列窗纠偏（vline_overrides）后钉子错位抛 ManualPinOffWindow 时用")
@@ -709,6 +710,10 @@ def _cmd_pin(args) -> None:
     tmp.unlink()
 
     lint_errs, _ = sp.lint_item(item)
+    partial = None
+    pcs = sp.product_cells(book, page, col)
+    if pcs is not None and not pcs[1]:        # 产物这一列本身就是照钉子切的（已被钉过）没法当基准
+        partial = sp.extent_problem(d.cells, pcs[0])
     changed = [r for r in rows if r[2] != "同"]
     print(f"{d.item_id}：起稿自 {d.source}（{len(before)} 格）→ {len(d.cells)} 格；格号有变 {len(changed)} 处")
     print(f"  草稿 {out / 'item.json'}；对照 {out / '格号对照.tsv'}" + (f"；叠框图 {png}" if png else "（没有列图缓存，未出叠框图）"))
@@ -717,6 +722,12 @@ def _cmd_pin(args) -> None:
         raise SystemExit(2)
     for e in lint_errs:
         print(f"  ⚠️ {e}（看叠框图确认是有意的再写）", file=sys.stderr)
+    if partial:
+        if not (getattr(args, "allow_partial", "") or "").strip():
+            print(f"❌ {partial}", file=sys.stderr)
+            raise SystemExit(2)
+        item.setdefault("history", []).append({"change": "allow-partial", "why": args.allow_partial.strip()})
+        print(f"  ⚠️ {partial}（已按 --allow-partial 放行）", file=sys.stderr)
     if not args.write:
         print("  只出草稿；看过叠框图没问题加 --write --why \"…\" 写进数据目录。")
         return

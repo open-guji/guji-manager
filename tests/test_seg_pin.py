@@ -347,3 +347,15 @@ def test_unpin_covers_column_slots_and_dry_run(tmp_path, monkeypatch, capsys):
     for f in (mc, cs):
         d = json.loads(f.read_text())
         assert d["status"] == "retired" and d["history"][-1]["why"].startswith("实为")
+
+
+def test_extent_problem_partial_pin_detected():
+    """整列钉只写了列尾一个 blank 格：产物里其余 24 格在钉子范围外，报缺格；整列写全、合并中间格不报（12-23 全上古文 001:121）。"""
+    prod = [{"slot": i, "kind": "char" if i < 4 else "blank", "y0": 188.0 * (i - 1), "y1": 188.0 * i} for i in range(1, 26)]
+    pin = [{"slot": 25, "kind": "blank", "y0": 4512.0, "y1": 4700.0}]
+    msg = sp.extent_problem(pin, prod)
+    assert msg and "24 格" in msg and "第 1 格（char）" in msg
+    full = [dict(c) for c in prod]
+    assert sp.extent_problem(full, prod) is None
+    merged = [c for c in full if c["slot"] not in (10, 11)] + [{"slot": 10, "kind": "blank", "y0": 1692.0, "y1": 2068.0}]
+    assert sp.extent_problem(merged, prod) is None
