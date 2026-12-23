@@ -44,6 +44,20 @@ def add_parser(sub) -> None:
     up.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
     up.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
     up.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片；之后 guji db pull --force 再 guji db sync 推库")
+    mc = ss.add_parser("model-cuts", help="模型切线（原图 y）→ 整列格表：换成列图坐标、配夹注 a／b，配不上的列明原因不转；"
+                                          "缺省出草稿与叠框图，--write 写成带来源标记的钉（须用 --only 点名看过图的列），"
+                                          "--alt-table 出 row_segment.alt_cuts 备选表，--list 列出现有的模型钉")
+    mc.add_argument("cuts", nargs="?", default="", help="切线表 jsonl：{id: 册:页:列, cells: [[char|a|b, y0, y1], …]}")
+    mc.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
+    mc.add_argument("--only", nargs="+", default=[], metavar="册:页:列", help="只转这几列")
+    mc.add_argument("--model", default="", help="切线是哪版模型出的，写进来源标记（--write 时必给）")
+    mc.add_argument("--why", default="", help="写进 history 的理由（--write 时必给）")
+    mc.add_argument("--out", default="model-cuts", help="草稿、叠框图、对照表的输出目录")
+    mc.add_argument("--alt-table", default="", help="另把转成的列写成备选格表（row_segment.alt_cuts 的格式）")
+    mc.add_argument("--write", action="store_true", help="写进本机数据目录的 manual-cells 分片；已有人钉的列不覆盖（除非 --replace）")
+    mc.add_argument("--replace", action="store_true", help="--only 点名的列已有钉时照样转（换掉早先手工换算的模型切线钉用；真人钉不要换）")
+    mc.add_argument("--list", action="store_true", help="只列现有的模型钉（撤：guji seg unpin）")
+
     ln = ss.add_parser("pins-lint", help="查钉子（manual-cells）格表：格式（cv check_manual_cells）＋夹注 a 在 b 右、格号自上而下、格框叠上（提示）；手改 items.jsonl 后、db sync 前跑；有错退出 3")
     ln.add_argument("targets", nargs="*", help="只查这些册或列（册、册:页:列；缺省全部 active）")
     ln.add_argument("-w", "--workspace", default=None)
@@ -193,6 +207,8 @@ def cmd_seg(args) -> None:
         _cmd_pins_recheck(args)
     elif args.seg_cmd == "pins-lint":
         _cmd_pins_lint(args)
+    elif args.seg_cmd == "model-cuts":
+        _cmd_model_cuts(args)
     elif args.seg_cmd == "unpin":
         _cmd_unpin(args)
     elif args.seg_cmd == "hardgate":
@@ -686,6 +702,90 @@ def _cmd_pin(args) -> None:
     print(f"  1. python <cv>/scripts/seg_pins_check.py --book {book} --items {path}   # 沙箱核：静默丢字、人裁失锚、补锚草稿")
     print("  2. guji db pull --force 后 GUJI_ACTOR=<你> guji db sync -w <工作区>          # 推中心库（别人也在写，先拉）")
     print(f"  3. 交单 steps.from=row_segment、pages=\"{page}\"；出包后格号有变按 {out / '格号对照.tsv'} 走 guji swap")
+
+
+def _cmd_model_cuts(args) -> None:
+    import hashlib
+    import os
+
+    from . import model_cuts as mcu
+    from . import seg_pin as sp
+    if args.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).resolve())
+    path = sp.items_path()
+    pins = {r.get("id"): r for r in sp.read_items(path) if r.get("status") == "active"}
+    if args.list:
+        for i, r in sorted(pins.items()):
+            if mcu.is_model_pin(r):
+                print(f"{i}\t{r['input']['cut_source'].get('model')}\t{(r.get('history') or [{}])[-1].get('ts')}")
+        return
+    if not args.cuts:
+        print("❌ 要给切线表", file=sys.stderr)
+        raise SystemExit(2)
+    if args.write and not (args.only and args.model.strip() and args.why.strip()):
+        print("❌ --write 要同时给 --only（看过图的列）、--model、--why", file=sys.stderr)
+        raise SystemExit(2)
+
+    from ._cv import ColumnMapper, ProductStore, page_key
+    from ._cv import steps as _s  # noqa: F401 —— 先注册 Step，store.read 才认得产物种类
+    from .colview import merged_windows
+    raw = Path(args.cuts).read_bytes()
+    table = {r["id"]: r["cells"] for r in (json.loads(l) for l in raw.decode("utf-8").splitlines() if l.strip())}
+    ids = args.only or list(table)
+    st, out = ProductStore(), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, alt, bad = [], [], 0
+    for i in ids:
+        try:
+            if i not in table:
+                raise mcu.CutsError("切线表里没有这一列")
+            book, page, col = sp.parse_target(i)
+            if i in pins and not mcu.is_model_pin(pins[i]) and not (args.replace and args.only):
+                raise mcu.CutsError("已有人钉，不动")
+            wins = merged_windows(st, book, page_key(page))
+            wrec = None if wins is None else wins.column(col)
+            if wrec is None:
+                raise mcu.CutsError("本机没有这一列的列窗（先 products pack fetch 全步骤）")
+            pc = st.read(book, "row_segment", page_key(page), "cells")
+            cur = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+            if cur is None or not cur.content_x:
+                raise mcu.CutsError("现行产物里没有这一列")
+            mapper = ColumnMapper.of(wins.page_size[0], wrec)
+            cells = mcu.to_cells(table[i], mapper, tuple(cur.content_x), mcu.gap_of(cur))
+            errs, _ = sp.lint_cells(cells)
+            if errs:
+                raise mcu.CutsError("；".join(errs))
+        except (mcu.CutsError, sp.PinError) as e:
+            bad += 1
+            rows.append((i, "不转", "", "", str(e)))
+            continue
+        before = [{"slot": int(c.slot), "sub": c.sub, "kind": c.kind, "x0": float(c.x0), "x1": float(c.x1),
+                   "y0": float(c.y0), "y1": float(c.y1)} for c in cur.cells if c.kind != "blank"]
+        d = sp.Draft(book, page, col, cells, tuple(cur.content_x), "model")
+        stem = f"{book}-{page}-{col}"
+        sp.overlay(d, before, out / f"{stem}.png")
+        (out / f"{stem}-格号对照.tsv").write_text("旧格号\t新格号\t变化\n" + "".join(
+            f"{'' if a is None else a}\t{'' if b is None else b}\t{k}\n" for a, b, k in sp.slot_map(before, cells)), encoding="utf-8")
+        alt.append({"vol": book, "page": page, "col": col, "col_h": int(mapper.out_h),
+                    **({} if cur.border_bottom is None else {"border_bottom": round(float(cur.border_bottom), 1)}), "cells": cells})
+        done = "已转"
+        if args.write:
+            item = sp.make_item(d, args.why, pins.get(i))
+            item["label_origin"] = "model"
+            item["input"]["cut_source"] = {"kind": "model", "model": args.model, "table_sha": hashlib.sha256(raw).hexdigest()[:16]}
+            sp.write_item(path, item)
+            done = "已写"
+        rows.append((i, done, mcu.counts(before), mcu.counts(cells), ""))
+    (out / "转换结果.tsv").write_text("册:页:列\t结果\t现行 整/右/左\t新格表 整/右/左\t不转的原因\n"
+                                 + "".join("\t".join(r) + "\n" for r in rows), encoding="utf-8")
+    if args.alt_table:
+        Path(args.alt_table).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in alt), encoding="utf-8")
+    for r in rows:
+        print("\t".join(r))
+    print(f"共 {len(rows)} 列，转成 {len(rows) - bad}，不转 {bad}；叠框图与对照在 {out}（灰＝现行、红＝模型）", file=sys.stderr)
+    if args.write:
+        print("下一步：guji seg pins-lint → guji db pull --force 后 guji db sync → 交单 from=row_segment 重放这些页 → 新包再叠图核；"
+              "格号有变的列按对照表走 guji swap", file=sys.stderr)
 
 
 COMMANDS = {"seg": (add_parser, cmd_seg)}

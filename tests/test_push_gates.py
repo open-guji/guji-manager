@@ -187,6 +187,32 @@ def test_evicted_repush_refused(repo, conn, monkeypatch):
     import_commit(conn, repo, c1, dry_run=True)
 
 
+def test_evicted_repush_different_char_passes(repo, conn):
+    """撤的是「曰」、现在入库的是「無」（改键把新样本放到被撤过的旧号上，ZM 12-23 的 v2:vol01:10:9:12）→ 不拦。"""
+    from guji_manager.datastore.importer import import_commit
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/instances/v2.jsonl"] = f["W/output/glyph_store/instances/v2.jsonl"].decode().replace(
+        '"label": "曰"', '"label": "無"').replace('"semantic": "曰"', '"semantic": "無"').encode()
+    f["W/output/glyph_store/exemplars.jsonl"] = f["W/output/glyph_store/exemplars.jsonl"].decode().replace(
+        '"char": "曰"', '"char": "無"').encode()
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    import_commit(conn, repo, _commit(repo, f, "c1"), dry_run=True)
+
+
+def test_evicted_repush_message_lists_chars(repo, conn):
+    """拒推的说明里列出是哪几条、撤的字和现入的字。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
+                                                      at="2026-12-02T00:00:00Z").encode() + b"\n"
+    with pytest.raises(EvictedRepushRefused) as ei:
+        import_commit(conn, repo, _commit(repo, f, "c1"), dry_run=True)
+    assert "撤「曰」，现入「曰」，同字" in str(ei.value)
+
+
 def test_evicted_then_readmitted_passes(repo, conn):
     """撤例之后又正常入库（入库时间晚于撤例）不拦。"""
     from guji_manager.datastore.importer import import_commit
