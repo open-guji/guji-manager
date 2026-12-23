@@ -361,3 +361,17 @@ def test_seg_fix_by_content_marker(cv_repo, db, monkeypatch):
     assert not any("切分修复" in p for p in r.problems)
     r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)                                    # 提交 A 没有标志、也没有 sha
     assert any("不含 wenyuange 组已知的切分修复" in p for p in r.problems)
+
+
+def test_base_check_bug_gate():
+    """cv 带 base_check 却没带切片修复、从 border_detect_gate 之后起跑：交单就拦（12-23 #31403／#31414）；已带修复、没有 base_check、从 border_detect 起都过。"""
+    def run(blob, frm="glyph_match"):
+        res = G.GateResult()
+        G.base_check_bug_check(_tree_with(blob), "v0.12.19", {"steps": {"from": frm, "to": None}}, "01", res)
+        return res
+    assert any("底包预检" in p and "border_detect" in p for p in run(b"def stale_upstream(): ...").problems)
+    assert not run(b"order_all = list(pl.steps)").problems          # 28bf789d 之后
+    assert not run(b"def slice_steps(): ...").problems              # 57084d51 之后
+    assert not run(None).problems                                   # 这个 cv 没有 base_check
+    assert not run(b"def stale_upstream(): ...", frm="border_detect").problems
+    assert not run(b"def stale_upstream(): ...", frm=None).problems
