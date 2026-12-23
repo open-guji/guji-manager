@@ -1,1 +1,0 @@
-- DecisionsClient.rows_page 加 `cache=True`（缺省关）：给了 book＋level 时整本（ws,level）不带 book 拉一次进程内缓存 45 秒、本机筛。缺省行为不变（服务端按册取每页要扫该 ws 该级别全部行，是 12-23 04Z decision/list 首页读量的来源，根治要 (ws,level,book,rowid) 索引或读本机已拉的 decisions/）。只有 submit_gate.central_no_rev_n 这个只读统计开了缓存；凡「先查有没有人裁再写」的调用点都不开（GM4）。

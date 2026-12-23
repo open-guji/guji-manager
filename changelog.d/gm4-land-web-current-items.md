@@ -1,1 +1,0 @@
-- land_web.current_items：先读小表 pending_live，没有的合成一次 json_each 查询回历史表。原来 `item_id IN (90 个)` 在 pending_items 上只走 ws 前缀（索引以 src_path 打头），每 90 个 id 整读该 ws 全部历史行，是 12-22 23Z/12-23 00Z D1 读量高峰的嫌疑之一（GM4）。全唐文 60 条核对与旧写法结果一致。
