@@ -33,13 +33,31 @@ HAND_SRC = ("human:", "script:")          # 人工加的格、手加格（swap-h
 CHANGE_KEYS = ("开", "改", "挪格", "图变", "重开", "关")
 
 
+def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
+    """{格号: 框}：本次各格按 u 取现行切分的框（条目顶层 `box`，CV0 12-23）。取不到的格不给（不猜）；册没账、取框出错＝不给，不挡 land。
+    `GUJI_ITEM_BOX=0` 关。"""
+    if not us or os.environ.get("GUJI_ITEM_BOX", "1") == "0":
+        return {}
+    try:
+        from .review.item_frame import frame_of_u
+        memo: dict = {}
+        out = {}
+        for cell, u in us.items():
+            b = frame_of_u(book, int(u), memo)
+            if b:
+                out[P.norm_cell(cell)] = b
+        return out
+    except Exception:                                   # noqa: BLE001 —— 取框是附带的，不挡对账
+        return {}
+
+
 def plan_book(store: P.ItemStore, cells: list[dict], *, src: str, fps: dict[str, str] | None = None, by: str = "",
-              us: dict[str, int] | None = None, stamps: dict[str, str] | None = None) -> dict:
+              us: dict[str, int] | None = None, stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None) -> dict:
     """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。"""
     work = P.ItemStore(store.path, store.text_id, store.chapter)
     work.items = copy.deepcopy(store.items)
     work.pending = list(store.pending)             # 对账前已追加的行（如还原误重开）一并写出
-    res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps)
+    res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps, boxes=boxes)
     res["changed"] = any(res[k] for k in CHANGE_KEYS)
     res["_store"] = work
     return res
@@ -325,11 +343,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         res = {**res, "cells": kept}
     from .u_stamp import u_map
     us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])   # 册有字格身份账才有（T2），没账空
+    boxes = frames_of(book, us)
     base = P.ItemStore(store.path, store.text_id, store.chapter)
     base.items = copy.deepcopy(store.items)
     restored = repair_reopened(base, by)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
-                     stamps=res.get("stamps") or None)
+                     stamps=res.get("stamps") or None, boxes=boxes)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
