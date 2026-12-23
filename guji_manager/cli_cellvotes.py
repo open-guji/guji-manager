@@ -604,7 +604,7 @@ def _existing_decisions(book: str, confirms: bool = False) -> list[dict]:
         dc = DecisionsClient()
         out = []
         for b in {book, book.lstrip("0") or book, book.zfill(2)}:
-            out += [d for d in dc.iter(ws, book=b) if confirms or d.get("kind") != "confirm"]
+            out += [d for d in dc.iter(ws, book=b, cache=True) if confirms or d.get("kind") != "confirm"]
         return out
     except BaseException as e:  # noqa: BLE001
         _print(f"⚠ 跨批去重读不到中心库决定（{type(e).__name__}）：不去重")

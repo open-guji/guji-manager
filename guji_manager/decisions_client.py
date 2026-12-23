@@ -21,6 +21,7 @@ Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 `
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +30,18 @@ from typing import Iterator
 
 UA = "guji-manager-decisions"
 PAGE = 1000
+
+
+def _src_header() -> str:
+    """请求来源标签（读护栏要求 x-guji-src；12-23 04Z decision/list 首页拆不出来源，GM4）：命令名＋线名（GUJI_ACTOR），≤64 字符。"""
+    import re
+    try:
+        from .datastore.d1conn import query_src
+        base = query_src()
+    except Exception:  # noqa: BLE001
+        base = "manager"
+    who = os.environ.get("GUJI_ACTOR") or ""
+    return re.sub(r"[^A-Za-z0-9_.:/-]", "", f"{who}/{base}" if who else base)[:64] or "manager"
 
 
 class DecisionError(RuntimeError):
@@ -110,7 +123,8 @@ class DecisionsClient:
         i = 0
         while True:
             req = urllib.request.Request(url, data=data, method=method, headers={
-                "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": UA})
+                "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": UA,
+                "x-guji-src": _src_header()})
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     return json.loads(r.read())
@@ -229,13 +243,43 @@ class DecisionsClient:
             if not more:
                 return
 
-    def iter(self, ws: str, **filters) -> Iterator[dict]:
+    def iter(self, ws: str, *, cache: bool = False, **filters) -> Iterator[dict]:
+        """按条件翻页取决定（驼峰键）。``cache=True``（缺省关）且只给了 book（没给 u／item）时：服务端「ws＋book 按 ts 排序」没有
+        对应索引，每页都要先扫该 ws 再滤册（12-23 04Z decision/list 首页 ~1030 次、每次 ~6 万行，逐册遍历的来源，GM4）；
+        改成同进程内把这个 ws（同样的其余过滤）不带 book 按 ts 索引整本拉一遍缓存 45 秒、本机按册筛。
+        结果与服务端一致，最长旧 45 秒；先查有没有人裁再决定写的调用点不要开。"""
+        if cache and filters.get("book") and filters.get("u") is None and not filters.get("item"):
+            book = str(filters["book"])
+            rest = {k: v for k, v in filters.items() if k != "book" and v is not None}
+            for d in self._ws_decisions(ws, rest):
+                if str(d.get("book")) == book:
+                    yield d
+            return
         after = None
         while True:
             rows, after = self.list_page(ws, after=after, **filters)
             yield from rows
             if not after:
                 return
+
+    _DEC_CACHE: dict = {}
+
+    def _ws_decisions(self, ws: str, rest: dict) -> list[dict]:
+        import time as _t
+        key = (self.base, ws, self.branch, tuple(sorted(rest.items())))
+        hit = DecisionsClient._DEC_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+            return hit[1]
+        out, after = [], None
+        while True:
+            rows, after = self.list_page(ws, after=after, **rest)
+            out += rows
+            if not after:
+                break
+            _t.sleep(0.2)
+        DecisionsClient._DEC_CACHE.clear()
+        DecisionsClient._DEC_CACHE[key] = (_t.monotonic(), out)
+        return out
 
     def to_land(self, ws: str, book: str) -> list[dict]:
         """已确定、还没落进 book-text 的决定（consumed=0）。存量（consumed 为空）不在内，存量仍靠逐格比对落地。
