@@ -1361,6 +1361,14 @@ class Job:
         except StageError as e:
             if e.code == 4 and "严格模式停" in str(e):
                 self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "strict_stop": True, "error": redact(str(e))[-1000:]})
+                try:                       # 机器可读标记：存包记进 page_check.strict_stop，promote／标 main 同一个 pack_pages.blocks 拒绝
+                    from ..ops import pack_pages as _PG
+                    _m = re.search(r"平移页 \[([\d, ]*)\]，带 u 不带框的钉 \[([^\]]*)\]", str(e))
+                    _pgs = [int(x) for x in re.findall(r"\d+", _m.group(1))] if _m else []
+                    _pins = re.findall(r"'([^']+)'", _m.group(2)) if _m else []
+                    _PG.write_strict_stop(self._cv_roots()[0], sp["book"], _pgs, _pins, redact(str(e))[-300:])
+                except Exception as e2:  # noqa: BLE001
+                    self.ev(f"严格停标记没写成（存包后 promote 就拦不住）：{type(e2).__name__}: {e2}", level="error")
                 self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
                         "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
                 raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)

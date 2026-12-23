@@ -230,7 +230,7 @@ def _page_check(args, root: Path) -> dict:
     from .col_leak import ws_id
     pc = PG.check(root, args.book, nonbody, steps, ws=ws_id())
     allow = PG.parse_allow(args.allow_pages)
-    bad = PG.blocks(pc, allow, args.allow_why)
+    bad = PG.blocks(pc, allow, args.allow_why, for_push=True)
     if bad:
         print(f"✗ 不存：{'；'.join(bad)}。重跑这些页后再存；确要存，写明放行哪几页和理由：--allow-pages <页> --allow-why \"<理由>\"",
               file=sys.stderr)

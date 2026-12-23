@@ -4,3 +4,4 @@
 - 执行机收尾补账（runner._uid_advance_local）遇退出码 3 记 ok:'partial'＋完整 shift_skipped 页号、warn、不当失败。
 - 严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：配合 --skip-shift-suspect，跳过的平移页上有带 u 不带框的钉（confirm、无 bbox、无补锚档）→ 整次失败不写账，列出钉；不开严格时只跳过并列页（uid/shift_pins.py）。
 - 严格停用退出码 4（StrictShiftPinsFail）；runner 恒带 --strict-shift-pins，遇 4 在 char_decide 前停（StrictPinStop）、上游产物照常存包（说明带「不可标 main／换包」）、单标失败；shift_pins 册段先收齐再一次 prefix_books。
+- 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。

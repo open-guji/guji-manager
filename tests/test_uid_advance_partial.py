@@ -2,8 +2,9 @@
 from guji_manager.jobs import runner as R
 
 
-def _job():
+def _job(tmp_path=None):
     j = object.__new__(R.Job)
+    j._cv_roots = lambda: (str(tmp_path or "/nonexistent-x"), "/fb")
     j.spec = {"book": "12", "pages": "all"}
     j.ws, j.id, j.aid = "/ws", "j1", "a1"
     j.evs, j.res = [], []
@@ -33,8 +34,8 @@ def test_other_failure_still_fails():
     assert j.res[0][1]["data"]["ok"] is False
 
 
-def test_exit4_strict_stop_raises_strictpinstop():
-    j = _job()
+def test_exit4_strict_stop_raises_strictpinstop(tmp_path):
+    j = _job(tmp_path)
     def g(*a, **k):
         raise R.StageError("failed", "guji uid advance 退出码 4：✗ 退出码 4：严格模式停，平移页 [36]，带 u 不带框的钉 ['12:36:1:1b']", 4)
     j.guji = g
@@ -44,6 +45,8 @@ def test_exit4_strict_stop_raises_strictpinstop():
     except R.StrictPinStop as e:
         assert e.code == 4 and "不继续 char_decide" in str(e)
     assert j.res[0][1]["data"]["strict_stop"] is True and j.evs[0][1]["level"] == "error"
+    from guji_manager.ops import pack_pages as PG
+    assert PG.read_strict_stop(tmp_path, "12")["pages"] == [36] and PG.read_strict_stop(tmp_path, "12")["pins"] == ["12:36:1:1b"]
 
 
 def test_runner_always_passes_strict_flag():
@@ -52,3 +55,14 @@ def test_runner_always_passes_strict_flag():
     j.guji = lambda *a, **k: seen.append(a) or ""
     j._uid_advance_local()
     assert "--strict-shift-pins" in seen[0] and "--skip-shift-suspect" in seen[0]
+
+
+def test_strict_stop_marker_blocks_promote_not_push(tmp_path):
+    from guji_manager.ops import pack_pages as PG
+    PG.write_strict_stop(tmp_path, "12", [36], ["12:36:1:1b"], "x")
+    pc = PG.check(tmp_path, "12", {}, None, ws="")
+    assert pc["strict_stop"]["pages"] == [36]
+    assert PG.blocks(pc, for_push=True) == []                               # 上游包可以存
+    bad = PG.blocks(pc, {36}, "放行")                                         # 标 main／换包：拦，--allow-pages 放不了
+    assert bad and "严格停" in bad[0]
+    assert PG.blocks(PG.check(tmp_path, "13", {}, None, ws="")) == []        # 别的册不受影响
