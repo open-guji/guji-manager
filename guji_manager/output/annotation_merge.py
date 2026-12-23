@@ -39,6 +39,13 @@ _STACK = re.compile(r"^(.*)\.([1-9])$")          # 格位 a 末尾 .n ＝ 叠格
 SKIP_CHARS = ("□", "〓")                           # 阙文、图片格上不挂框（同 annotation_export.build）
 
 
+def public_by(by) -> str:
+    """写进 book-text（公开仓）的 `source=human:<谁>`：网站会员／匿名号（`member:…`、`anon:…`）不落原号，一律写 `web`；
+    投票人身份在中心库决定表里有，标注层不需要（CV0 12-23：公开仓不写会员号）。别的（控制台署名等）原样。"""
+    b = str(by or "").strip()
+    return "web" if (not b or b.startswith(("member:", "anon:"))) else b
+
+
 def flat_cells(char: dict) -> list[dict]:
     """char 的所有格按读序（页、列、格）摊平。"""
     return [c for pg in char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
@@ -162,7 +169,7 @@ def apply_decisions(doc: dict | None, char: dict, decisions: list[dict]) -> tupl
         if role:
             new["role"] = role
         new.update({"text": text, "anchor": {"start": span[0]["a"], "end": span[-1]["a"]}, "u_start": int(span[0]["u"]),
-                    "u_end": int(span[-1]["u"]), "source": f"{HUMAN}{d.get('by') or 'web'}"})
+                    "u_end": int(span[-1]["u"]), "source": f"{HUMAN}{public_by(d.get('by'))}"})
         if note:
             new["note"] = note
         items.append(new)

@@ -24,14 +24,14 @@ def test_human_circle_roles_and_stack():
     doc, rep = apply_decisions(None, CHAR, [dec(103, kind="circle"), dec(102, kind="circle")])   # 二 → 笔画数；叠格圈从 .2 点也框整组
     ok(doc)
     by_u = {x["u_start"]: x for x in doc["annotations"]}
-    assert by_u[103]["role"] == "stroke_count" and by_u[103]["source"] == "human:member:7"
+    assert by_u[103]["role"] == "stroke_count" and by_u[103]["source"] == "human:web"
     assert (by_u[101]["u_end"], by_u[101]["text"], by_u[101]["role"]) == (102, "十五", "stroke_count")
     assert rep["applied"] == 2
 
 
 def test_human_beats_cv_and_none_removes_cv():
     doc, _ = apply_decisions(CV, CHAR, [dec(104, kind="circle")])         # 读者说那是圈：压掉重叠的 cv 书名框
-    assert [(x["kind"], x["source"]) for x in doc["annotations"]] == [("circle", "human:member:7")]
+    assert [(x["kind"], x["source"]) for x in doc["annotations"]] == [("circle", "human:web")]
     doc2, rep = apply_decisions(CV, CHAR, [dec(105, kind="none")])        # 读者说没框：撤 cv 误检
     assert doc2 is None and rep["removed"] == 1
 
@@ -68,7 +68,7 @@ def test_preserve_human_on_reexport_and_votes_latest_per_u():
               "anchor": {"start": "27:7:6", "end": "27:7:6"}, "u_start": 103, "u_end": 103, "source": "cv:frame_detect"}]}
     doc, _ = preserve_human(cv_new, human, CHAR)
     ok(doc)
-    assert [x["source"] for x in doc["annotations"] if x["u_start"] == 103] == ["human:member:7"]
+    assert [x["source"] for x in doc["annotations"] if x["u_start"] == 103] == ["human:web"]
     votes = [{"u": 5, "fmt": {"kind": "circle"}, "ts": 1, "voter": "a"}, {"u": 5, "fmt": {"kind": "none"}, "ts": 2, "voter": "a"},
              {"u": 6, "ts": 3}, {"u": 7, "fmt": {"kind": "bogus"}, "ts": 3}]
     assert [(d["u"], d["fmt"]["kind"]) for d in decisions_from_votes(votes)] == [(5, "none")]
@@ -108,3 +108,9 @@ def test_export_skips_circle_on_non_numeral_non_zeng_text():
     fr = [{"kind": "circle", "group": i, "col": 7, "cells": [f"03:27:7:{i + 1}"]} for i in range(3)]
     doc = _build_cv(char, {27: fr})
     assert [(e["text"], e.get("role")) for e in doc["annotations"]] == [("二", "stroke_count"), ("增", "zeng")]
+
+
+def test_public_by_masks_member_ids():
+    from guji_manager.output.annotation_merge import public_by
+    assert public_by("member:ABCD1234") == "web" and public_by("anon:xyz") == "web" and public_by("") == "web" and public_by(None) == "web"
+    assert public_by("sheldon") == "sheldon"
