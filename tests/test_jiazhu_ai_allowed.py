@@ -44,7 +44,7 @@ def test_jiazhu_batch_open_listed(monkeypatch, tmp_path):
 
 def test_batch_cell_ok_blocks_empty_ctx_and_mismatch():
     from guji_manager.ai_hold import jiazhu_batch_cell_ok as f
-    ok = {"basis": "carved_form", "lib1": "爲", "vision": "爲", "ctx": {"L": "子曰其", "R": "之謂也"}}
+    ok = {"basis": "carved_form", "lib1": "爲", "vision": "爲", "lib1_ref_only": False, "ctx": {"L": "子曰其", "R": "之謂也"}}
     assert f("爲", ok)[0] is True
     assert f("爲", {**ok, "ctx": {"L": "", "R": ""}})[0] is False          # 上下文为空
     assert f("爲", {**ok, "vision": "為"})[0] is False                      # 三字不同
