@@ -306,14 +306,33 @@ def strong_simplified(since, dict_path):
              query="text_decision human/reader value∈强简体字表，自 since 起新增条数（detail.total=全部累计）")
 
 
+def _daily_due(name: str) -> bool:
+    """一天一次的指标：今天（UTC）还没跑过就跑，并记下标记。标记目录 GM4_MONITOR_STATE（缺省 ~/.cache/gm4_monitor）。
+    起因：12-23 void_human_exemplars 随每小时的监控一起跑，一天读上亿行（GM4／总管要各线降读量）。"""
+    d = os.environ.get("GM4_MONITOR_STATE") or os.path.expanduser("~/.cache/gm4_monitor")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, name + ".date")
+    today = NOW.strftime("%Y-%m-%d")
+    try:
+        if open(f).read().strip() == today:
+            return False
+    except OSError:
+        pass
+    open(f, "w").write(today)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book-text")
     ap.add_argument("--since", default="2026-12-08")
     ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
+    ap.add_argument("--daily", action="store_true", help="一天一次的指标（void_human_exemplars：读 u_void 事件加逐刻例回查，读量大）也跑；缺省按「今天跑过没有」的标记文件判，同一天只跑第一趟")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
-    board_vs_live(); open_no_u(); recompute_health(); bench_stale(); void_human_exemplars()
+    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    if a.daily or _daily_due("void_human_exemplars"):
+        void_human_exemplars()
     unlanded(a.since, a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
