@@ -160,6 +160,19 @@ def jiazhu_ai_gate_block(it: dict, ev: dict) -> str | None:
     return None if tier == "B" else f"夹注格 AI 字不在放行 B 档（{tier}）"
 
 
+SKIP_FILE = Path(__file__).resolve().parent.parent / "config" / "settle_skip_items.json"
+
+
+def skip_items() -> frozenset:
+    """人工点名「对账不要关」的卡（item_id）：config/settle_skip_items.json 的 items 键；等负责人定完（落字／重切）从文件里去掉。
+    GUJI_SETTLE_SKIP_FILE 可换文件。读不到文件＝空。"""
+    f = Path(os.environ.get("GUJI_SETTLE_SKIP_FILE") or SKIP_FILE)
+    try:
+        return frozenset(json.loads(f.read_text(encoding="utf-8")).get("items") or {})
+    except (OSError, ValueError):
+        return frozenset()
+
+
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None) -> list[dict]:
     """要标 resolved 的条目。
@@ -191,6 +204,24 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         ev = max(hits, key=_ev_rank)
         rc = bool((it.get("doc") or {}).get("recheck"))
+        if it.get("id") in skip_items():
+            if stats is not None:
+                stats["skip_list_kept"] = stats.get("skip_list_kept", 0) + 1
+            continue
+        if not rc and text_of is None and ev.get("v") in KEEP_PREFIX and os.environ.get("GUJI_SETTLE_NOCHAR_CLOSE") != "1":
+            # 切坏／认不出／残坏票不是「定了的字」（12-23 对账误关 75 张）：没有书文读口就看不出书文改没改，缺省不关（GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为）
+            if stats is not None:
+                stats["kept_nochar_no_text"] = stats.get("kept_nochar_no_text", 0) + 1
+                stats.setdefault("nochar_kept", {})[it["id"]] = ev["id"]
+            continue
+        if not rc and ev.get("v") == "confirm" and ev.get("shape"):
+            # 同册同格新旧人裁不一致：不关卡、提示复核（12-23 脉经 1 28:10:10 旧人裁「卜」、新票「下」）；复审卡的新票就是为了解这个分歧，照旧关
+            old_h = [e for e in hits if e is not ev and e.get("v") == "confirm" and e.get("lv") == "human" and e.get("shape") and e["shape"] != ev["shape"]]
+            if old_h and os.environ.get("GUJI_SETTLE_CONFLICT_CLOSE") != "1":
+                if stats is not None:
+                    stats["conflict_kept"] = stats.get("conflict_kept", 0) + 1
+                    stats.setdefault("conflict_cards", {})[it["id"]] = {"event": ev["id"], "shape": ev["shape"], "old": [(e["id"], e["shape"]) for e in old_h]}
+                continue
         if text_of is not None and not rc and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
             doc = it.get("doc") or {}
             fp = _cands_fp(doc)
@@ -366,6 +397,10 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
+        for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept"):
+            res[k] = res.get(k, 0) + st.get(k, 0)
+        if st.get("conflict_cards"):
+            res.setdefault("conflict_cards", {}).update(st["conflict_cards"])         # 提示复核：卡 id → 新票与旧人裁
         res["hold_cleared_planned"] = res.get("hold_cleared_planned", 0) + len(st.get("hold_clear") or {})
         if apply:
             for iid, (kind, prefix, fp) in (st.get("hold_set") or {}).items():
