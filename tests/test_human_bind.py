@@ -187,7 +187,9 @@ def test_summarize_dropped_excludes_blank_nonchar_and_present(tmp_path):
 
 def test_present_offset_zero_when_no_shift_and_none_when_unsure():
     """康熙 03 回放（12-23）：没有页差的书推出 0；页差 3 推出 3；字对不上或没过半就不推、不扣。"""
-    cur = {f"03:{p}:{c}:1": "甲乙丙丁戊"[(p + c) % 5] for p in range(1, 40) for c in range(1, 6)}
+    import random
+    rnd = random.Random(7)
+    cur = {f"03:{p}:{c}:1": chr(0x4E00 + rnd.randrange(3000)) for p in range(1, 40) for c in range(1, 6)}      # 不周期，免得页差撞上
     mk = lambda k, s: {"id": "x" + k, "payload": {"level": "human", "shape": s}, "target": {"book": "03", "key": k}}  # noqa: E731
     keys = sorted(cur)[:100]
     good = [mk(k, cur[k]) for k in keys]
