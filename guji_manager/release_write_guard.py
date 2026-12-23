@@ -10,6 +10,7 @@
 不过的事件不写，原因返回给调用方记录；批级问题整批拒写。复用 majority 里已有的拦，不另写一套。"""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Callable, Iterable
 
@@ -62,6 +63,8 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         return None
     if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
         return carved_form_problem(p)
+    if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
+        return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt)
     fields = {x for x in (p.get("cand") or "") if x} | {x for x in (p.get("machine"), p.get("ref")) if x}
     wrote = ch
     # ⓪ 待审原因：variant_tie（异体两可）、iron_near_pair（cv 铁近对）不凭上下文放（near_form_guard 只收紧，不拦）
@@ -142,6 +145,77 @@ def carved_form_problem(p: dict) -> str | None:
         n = p.get("lib1_nonref")
         if not isinstance(n, int) or isinstance(n, bool) or n < 1:
             return "刻形通道：没有 lib1_ref_only，也没查到不靠整理本入库的刻例（lib1_nonref≥1），不放，挂待审"
+    return None
+
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def blind2_problem(p: dict, *, batch=None) -> str | None:
+    """两路盲看通道 payload 核（``basis="blind2"``，规则页 ``通用/夹注点名批次放开口径-1223.md`` 乙类）：事件须同时带四样，缺一样、任一样不对都不放：
+    ① 两路各自读出的字 ``blind_a``、``blind_b``，都必须等于写入字 ``shape``（两路不同＝不放；不看库首位，库首位不作证据）；
+    ② 答案文件路径 ``answer_file`` 与封存的 sha256 ``answer_sha256``（64 位小写十六进制），表示答案是先封存后对照的；
+    ③ ``control_ok`` 必须是 ``True``：带对照的盲看，对照格全对（有一格错就不是 True）；
+    ④ 批名 ``batch`` 在点名名单（``夹注格AI放行批.txt``）里；调用方知道批名时（``batch=``）须与载荷里的一致。
+    看不清（``unclear``）也不放。→ 不放的原因；过 → None。上下文长度、待审标记等其余闸不在这里，由 ``blind2_event_problem`` ／
+    ``ai_hold.jiazhu_batch_cell_ok`` 照旧核。"""
+    ch = p.get("shape")
+    if not ch or len(ch) != 1:
+        return "两路盲看：写入字不是单字"
+    if p.get("unclear"):
+        return "两路盲看：有一路没读清，不放，挂待审"
+    a, b = p.get("blind_a"), p.get("blind_b")
+    if not a or not b:
+        return "两路盲看：缺一路读字（blind_a／blind_b），不放"
+    if a != ch or b != ch:
+        return f"两路盲看：A 路「{a}」／B 路「{b}」与写入字「{ch}」不一致，不放"
+    af, sha = p.get("answer_file"), p.get("answer_sha256")
+    if not isinstance(af, str) or not af.strip():
+        return "两路盲看：没有答案文件路径（answer_file），不放"
+    if not isinstance(sha, str) or not _SHA256.fullmatch(sha):
+        return "两路盲看：没有答案封存 sha256（answer_sha256 须 64 位小写十六进制），不放"
+    if p.get("control_ok") is not True:
+        return "两路盲看：对照没有全对（control_ok 不是 True），不放"
+    pb = p.get("batch")
+    if not isinstance(pb, str) or not pb.strip():
+        return "两路盲看：事件没带批名（batch），不放"
+    if batch is not None and str(batch).split("~", 1)[0] != pb.split("~", 1)[0]:
+        return f"两路盲看：事件里的批名「{pb}」与调用方的批名「{batch}」不一致，不放"
+    from .ai_hold import jiazhu_batch_open
+    if not jiazhu_batch_open(pb):
+        return f"两路盲看：批「{pb}」不在点名名单里，不放"
+    return None
+
+
+def blind2_event_problem(e, p: dict, *, norm, u_of=None, exempt=None) -> str | None:
+    """``check_event`` 的两路盲看分支：``blind2_problem`` ＋ 现有的上下文长度（≥MIN_CTX）、待审标记（hold_flag／variant_tie／iron_near_pair／diff_hold）、
+    u 与格号、码位归一。不查候选合集与硬拦（同刻形通道：要写的正是刻形字对）。"""
+    why = blind2_problem(p)
+    if why:
+        return why
+    from .ctx_window import MIN_CTX
+    cx = p.get("ctx") or {}
+    n = sum(1 for c in (str(cx.get("L") or "") + str(cx.get("R") or "")) if c not in "□〓▣○" and not c.isspace())
+    if n < MIN_CTX:
+        return f"两路盲看：没带足够上下文（左右合计 {n} 字 < {MIN_CTX}），不放"
+    if p.get("hold_flag"):
+        return f"带 {p['hold_flag']} 标记：按口径不能放行，留人审"
+    pr = str(p.get("pending_reason") or "")
+    if pr.startswith(NO_RELEASE_REASONS + ("diff_hold",)):
+        return f"待审原因 {pr}：按口径不能放行，留人审"
+    wrote = p["shape"]
+    if u_of is not None:
+        k, u = _key(e), _u(e)
+        if k and u is not None:
+            try:
+                real = u_of(k)
+            except Exception as ex:  # noqa: BLE001
+                return f"格号 {k} 查不到 u（{type(ex).__name__}）"
+            if isinstance(real, int) and not isinstance(real, bool) and real != u:
+                return f"事件 u={u} 与格号 {k} 在册账里的 u={real} 不符，疑串格"
+    again = canon_release(wrote, norm, level="ai", exempt=exempt)
+    if again != wrote:
+        return f"放行字「{wrote}」未按本书码位表归一（应为「{again}」）"
     return None
 
 

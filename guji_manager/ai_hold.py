@@ -53,10 +53,11 @@ def jiazhu_ai_paused() -> bool:
 _JB = _F.with_name("夹注格AI放行批.txt")
 
 
-def jiazhu_batch_cell_ok(ch: str, p) -> tuple[bool, str]:
+def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
     """点名批次里的每一格仍过代码检查（GM2 12-23 审 221f70db）：点名只决定「哪批可以走」。
     刻形／异体事件（``basis=carved_form``）：``release_write_guard.carved_form_problem``（库首位＝看图＝写入字）＋上下文真字 ≥ MIN_CTX；
-    其余：``jiazhu_ai_allowed``（上下文＋第二证据＋非异体）。"""
+    两路盲看事件（``basis=blind2``）：``release_write_guard.blind2_problem``（两路读字＝写入字＋答案文件与封存 sha256＋对照全对＋批名在名单）＋上下文真字 ≥ MIN_CTX＋无待审标记；
+    其余：``jiazhu_ai_allowed``（上下文＋第二证据＋非异体）。``batch``：调用方的批名，给了就须与载荷里的一致。"""
     import json as _j
     if isinstance(p, str):
         try:
@@ -77,6 +78,21 @@ def jiazhu_batch_cell_ok(ch: str, p) -> tuple[bool, str]:
         if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
             return False, "刻形通道半格：事件没带足够上下文，不放"
         return True, "刻形通道"
+    if p.get("basis") == "blind2":
+        from .release_write_guard import blind2_problem
+        why = blind2_problem({**p, "shape": ch}, batch=batch)
+        if why:
+            return False, why
+        try:
+            from .ctx_window import MIN_CTX
+        except ImportError:
+            MIN_CTX = 4
+        c = p.get("ctx") or {}
+        if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
+            return False, "两路盲看半格：事件没带足够上下文，不放"
+        if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
+            return False, "卡上有 variant_tie／iron_near_pair／diff_hold 标记"
+        return True, "两路盲看通道"
     return jiazhu_ai_allowed(ch, p)
 
 
