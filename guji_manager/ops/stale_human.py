@@ -126,3 +126,22 @@ def local_rows(ws: str, book: str, branch: str = "main") -> list[dict] | None:
     root, _ = _dirs(Path("."), ws, branch)
     f = root / f"{_safe_book(book)}.jsonl"
     return _read_lines(f) if f.is_file() else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python3 -m guji_manager.ops.stale_human <包根目录> <册> <decisions/<册>.jsonl> [容差秒]：只读，列被拦的格；退出码 1＝有被拦的页。"""
+    import sys
+    a = list(sys.argv[1:] if argv is None else argv)
+    if len(a) < 3:
+        print(main.__doc__)
+        return 2
+    rows = [json.loads(ln) for ln in Path(a[2]).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    res = scan(a[0], a[1], rows, float(a[3]) if len(a) > 3 else TOL)
+    for b in res["blocked"]:
+        print("p%04d" % b["page"], b["key"], "人裁" + str(b["human"]), "包" + str(b["pack"]), "放行" + str(b["admit"]), b["provenance"], b["ts"], b["batch"], b["basis"], sep="\t")
+    print(f"册 {a[1]}：被拦 {len(res['blocked'])} 格 {len(res['pages'])} 页；字相同已放行 {res['same']} 格；产物没记时间的页 {len(res['no_ts_pages'])}", file=sys.stderr)
+    return 1 if res["pages"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
