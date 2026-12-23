@@ -58,13 +58,27 @@ def text_pages(book_text_root: Path, text_id: str, vol: str) -> dict[int, dict] 
     return {int(p["page"]): p for p in json.load(open(f, encoding="utf-8")).get("pages") or []}
 
 
-def plan_vol(book_yaml: dict, pages_by_no: dict[int, dict] | None) -> dict:
+EXCLUDE_FILE = Path(__file__).resolve().parent.parent / "config" / "table_todo_exclude.json"
+
+
+def excluded_pages(text_id: str, vol: str, path: Path | None = None) -> dict[int, str]:
+    """人工点名不算待录的页（书文还没字、但图上有真字或不是表页；CV2 定稿剔除）：config/table_todo_exclude.json
+    ``{"<text_id>": {"<册>": {"<页>": "原因"}}}``。读不到＝没有。"""
+    try:
+        d = json.loads((path or EXCLUDE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {int(k): str(v) for k, v in ((d.get(text_id) or {}).get(vol) or {}).items()}
+
+
+def plan_vol(book_yaml: dict, pages_by_no: dict[int, dict] | None, exclude: dict[int, str] | None = None) -> dict:
     """→ {"declared": n, "todo": [页…], "with_text": [页…], "no_text_file": bool}。书文册文件读不到：不猜，按「没字」全算待录并标出。"""
     decl = declared_table_pages(book_yaml)
+    ex = sorted(set(exclude or {}) & decl)
     if pages_by_no is None:
-        return {"declared": len(decl), "todo": sorted(decl), "with_text": [], "no_text_file": True}
+        return {"declared": len(decl), "todo": sorted(decl - set(ex)), "with_text": [], "excluded": ex, "no_text_file": True}
     wt = sorted(p for p in decl if has_real_text(pages_by_no.get(p) or {}))
-    return {"declared": len(decl), "todo": sorted(decl - set(wt)), "with_text": wt, "no_text_file": False}
+    return {"declared": len(decl), "todo": sorted(decl - set(wt) - set(ex)), "with_text": wt, "excluded": ex, "no_text_file": False}
 
 
 def main(argv=None) -> int:
@@ -99,11 +113,11 @@ def main(argv=None) -> int:
         y = yaml.safe_load((data / "books" / f"{v}.yaml").read_text(encoding="utf-8")) or {}
         if not declared_table_pages(y):
             continue
-        res[v] = plan_vol(y, text_pages(Path(a.book_text), text_id, v))
+        res[v] = plan_vol(y, text_pages(Path(a.book_text), text_id, v), excluded_pages(text_id, v))
     out = Path(a.out or ws / "reports" / "_table_todo")
     out.mkdir(parents=True, exist_ok=True)
     for v, r in res.items():
-        print(f"{v}：声明表页 {r['declared']}，待录 {len(r['todo'])}，有真字剔掉 {r['with_text']}" + ("（书文册文件读不到，按没字算）" if r["no_text_file"] else ""))
+        print(f"{v}：声明表页 {r['declared']}，待录 {len(r['todo'])}，有真字剔掉 {r['with_text']}，点名剔除 {r['excluded']}" + ("（书文册文件读不到，按没字算）" if r["no_text_file"] else ""))
     rel = f"feedback/lists/table_todo/{text_id}.json"
     f = data / rel
     old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None

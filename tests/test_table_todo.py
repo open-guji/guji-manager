@@ -24,3 +24,12 @@ def test_plan_vol_drops_pages_with_text_and_flags_missing_file():
     assert r["todo"] == [1, 3, 4] and r["with_text"] == [2] and not r["no_text_file"]
     r = T.plan_vol(y, None)
     assert r["todo"] == [1, 2, 3, 4] and r["no_text_file"]
+
+
+def test_excluded_pages_from_file(tmp_path):
+    f = tmp_path / "ex.json"
+    f.write_text('{"tb": {"10": {"96": "图上有真字", "99": "不在声明里"}}}', encoding="utf-8")
+    ex = T.excluded_pages("tb", "10", f)
+    assert ex == {96: "图上有真字", 99: "不在声明里"} and T.excluded_pages("tb", "11", f) == {} and T.excluded_pages("tb", "10", tmp_path / "none.json") == {}
+    r = T.plan_vol({"page_kinds": {"table": ["95-97"]}}, {}, ex)
+    assert r["todo"] == [95, 97] and r["excluded"] == [96]
