@@ -326,9 +326,12 @@ def pending_files(data: Path, skipped: list | None = None) -> list[Path]:
     return out
 
 
-def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY) -> dict:
+def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
+                   only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
-    `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。"""
+    `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。
+    过滤（GM4 12-23，所有书通用）：``only_cells``（格号 ``页:列:格``，不带册前缀）、``only_vols``（册，如 04）只对账这些开着条目；
+    ``only_batch``：只收「落定它的事件 id 含这个批次名」的（事件 id 形如 evt_<批>_NNN）。给了任一过滤，挂起／清除不结案标记也只碰过滤内的条目。"""
     stores = []
     skipped: list[str] = []
     for f in pending_files(data, skipped):
@@ -344,10 +347,15 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY)
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     for s, hist, chapter in stores:
-        opens = [dict(r, _vol=chapter, _text_id=s.text_id) for r in s.items.values() if r.get("state") == "open"]
+        if only_vols is not None and chapter.lstrip("0") not in {v.lstrip("0") for v in only_vols}:
+            continue
+        opens = [dict(r, _vol=chapter, _text_id=s.text_id) for r in s.items.values() if r.get("state") == "open"
+                 and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
         todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of)
+        if only_batch:
+            todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
