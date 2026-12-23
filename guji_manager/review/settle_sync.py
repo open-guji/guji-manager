@@ -245,16 +245,6 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
    AND e.kind IN (SELECT value FROM json_each(?))"""
 
 
-def reader_self_confirmed(row: dict) -> bool:
-    """读者票（level=reader）由投票人自己确认（confirmed_by 就是 submitted_by 本人，会员、admin 都算）：没有第二个人确认，
-    不算「已落定的裁定」，不能拿它关待审卡（MJ 12-23：admin 号 05:42Z 在网站点选 → 行里 confirmed=1、confirmed_by＝本人，
-    settle-sync 把脉经 1 册 6 张卡当「同册该格已有落定裁定」关掉）。这类点选要落字、结案，走 land-web 写的人裁事件（level=human）；
-    别人（editor）确认的读者票照旧算。缺 confirmed_by 或 submitted_by 的行＝False（保持旧口径）。"""
-    sb = str(row.get("submitted_by") or "").split(":", 1)[-1]
-    cb = str(row.get("confirmed_by") or "").split(":", 1)[-1]
-    return bool(sb and cb and sb == cb)
-
-
 def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     """这批 u 的够格裁定事件（按 `levels.settles_cell` 再过一遍：库里 `level` 列与 manager 口径的已知分歧不在此放行）。"""
     out: list[dict] = []
@@ -268,8 +258,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
             vby = rest[1] if len(rest) > 1 else None
             if level == "reader":
                 from ..reader_vote import anon_self_confirmed          # 匿名号自己确认自己的票不算编辑确认（CV0 12-23）
-                _row = {"submitted_by": rest[3] if len(rest) > 3 else None, "confirmed_by": rest[4] if len(rest) > 4 else None, "batch": batch}
-                if anon_self_confirmed(_row) or reader_self_confirmed(_row):
+                if anon_self_confirmed({"submitted_by": rest[3] if len(rest) > 3 else None, "confirmed_by": rest[4] if len(rest) > 4 else None, "batch": batch}):
                     continue
             ev = {"kind": kind, "actor": actor, "batch": batch, "target": {"unit": unit, "key": key},
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}

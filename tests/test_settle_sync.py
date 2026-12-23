@@ -79,21 +79,6 @@ def test_load_events_applies_manager_levels():
     assert got == {"e_ok", "e_ai", "e_click"}
 
 
-def test_load_events_reader_self_confirmed_does_not_settle():
-    """12-23 MJ：admin／会员读者票由本人自己确认（confirmed_by＝submitted_by）不算落定裁定；别人（editor）确认的、匿名自确认之外的照旧。"""
-    def row(i, u, sby, cby, batch="web-ballot"):
-        return (i, u, "2026-12-23T05:42:00Z", "confirm", "user", batch, "reader", "01:14:9:16b", "cell", "confirm", None, "human",
-                "摇", None, None, sby, cby)
-    rows = [row("cr:i:self_member", 1, "member:KPMPK8HK", "KPMPK8HK"),
-            row("cr:i:other_editor", 2, "member:AAAA", "BBBB"),
-            row("cr:i:anon_self", 3, "anon:abcd1234", "abcd1234")]
-    got = {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3])}
-    assert got == {"cr:i:other_editor"}
-    assert S.reader_self_confirmed({"submitted_by": "member:X1", "confirmed_by": "X1"})
-    assert not S.reader_self_confirmed({"submitted_by": "member:X1", "confirmed_by": "Y2"})
-    assert not S.reader_self_confirmed({"submitted_by": None, "confirmed_by": None})
-
-
 def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
     a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
