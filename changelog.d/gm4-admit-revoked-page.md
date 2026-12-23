@@ -1,0 +1,1 @@
+- `glyphdb_admit`：库里 provenance=human_revoked_<日期> 的格，写事件早于或等于撤销日的不再重放收回（原来被「机器刻例升人裁」那条路撤了重进；脉经 2:64:3:18a「千」）；晚于撤销日的新人裁才可能重进。入库行的页／列／位优先取事件 target，缺（会员票只带格键）就从格键取，不再写空页、col 0、idx 0 的残行（tests/test_glyphdb_admit_revoked.py）。

@@ -8,7 +8,7 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 
 from __future__ import annotations
 
-from .levels import HUMAN_PROV_SQL, is_human_prov
+from .levels import HUMAN_PROV_SQL, REVOKED_PROV_PREFIX, is_human_prov
 from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
 from .decide_events import invalidate_decide
 
@@ -888,6 +888,15 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.superseded += 1
             res.reasons[e.id] = "已有更晚人裁"
             continue
+        # 已撤的样本不被重放收回来（GM4 12-23，脉经 2:64:3:18a）：provenance=human_revoked_<日期> 的格，写事件早于或等于撤销日的
+        # 不进（否则下面 upgrade 把它当「机器刻例升人裁」撤了重进）；撤销日之后的新人裁才可能重进。
+        if prev is not None and str(prev[0] or "").startswith(REVOKED_PROV_PREFIX):
+            day = str(prev[0])[len(REVOKED_PROV_PREFIX):]
+            ev_day = re.sub(r"\D", "", str(e.ts or ""))[:8]
+            if not ev_day or not day.isdigit() or ev_day <= day:
+                res.skipped += 1
+                res.reasons[e.id] = "已撤样本"
+                continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
         # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
@@ -943,8 +952,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e)},
-            page=str(e.target.page or ""), col=int(e.target.col or 0),
-            idx=int(e.target.slot or 0))
+            **_page_col_idx(e))
         if ok:
             res.added += 1
             if prov == "auto":
@@ -975,6 +983,22 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.skipped += 1        # admit_instance 的幂等闸：已进过库
         _apply_approx(db, db_id, shape, e)
     return res
+
+
+def _page_col_idx(e) -> dict:
+    """入库行的页／列／位：优先事件 target；会员票等只带格键（target 没有 page／col／slot）的从格键 `book:page:col:slot` 取，
+    不再写出空页、col 0、idx 0 的残行（GM4 12-23，脉经 2:18:2:9a 等 5 条）。slot 的 a／b、叠格 .n 去掉。"""
+    t = e.target
+    page, col, slot = t.page, t.col, t.slot
+    if not (page and col and slot):
+        parts = str(t.key or "").split(":")
+        if len(parts) >= 4 and (parts[0] != "v2" or len(parts) >= 5):
+            kp = parts[-3:]
+            m = re.match(r"-?\d+", kp[2])
+            page = page or kp[0]
+            col = col or (int(kp[1]) if kp[1].lstrip("-").isdigit() else 0)
+            slot = slot or (int(m.group(0)) if m else 0)
+    return {"page": str(page or ""), "col": int(col or 0), "idx": int(slot or 0)}
 
 
 def _is_human_truth(e) -> bool:

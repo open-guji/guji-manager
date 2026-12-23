@@ -1,0 +1,85 @@
+"""已撤样本不被自动入库步重新收进来（GM4 12-23，脉经 2:64:3:18a「千」）：
+库里该格 provenance=human_revoked_<日期> 时，事件重放不能把它当『机器刻例升人裁』撤了重进；
+只有晚于撤销日的人裁才可能重进。另：事件 target 缺 page／col／slot（会员票只带格键）时，页列位从格键取，不写空页 col 0 idx 0。"""
+from __future__ import annotations
+
+import sqlite3
+
+import cv2
+import numpy as np
+import pytest
+
+import open_guji_cv.steps  # noqa: F401
+from open_guji_cv.clustering.glyph_db import GlyphDB
+from open_guji_cv.feedback.events import EventTarget
+from guji_manager.feedback.consumers import glyphdb_admit
+
+from helpers import make_event_h as make_event
+
+BOOK = "abook"
+KEY = f"{BOOK}:64:3:18"
+
+
+def _png() -> bytes:
+    img = np.full((80, 80), 255, np.uint8)
+    cv2.rectangle(img, (6, 10), (70, 70), 0, 4)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def _ev(ts, target_full=True, shape="千"):
+    t = EventTarget(step="seed_admit", unit="cell", key=KEY, book=BOOK, page=64, col=3, slot=18) if target_full \
+        else EventTarget(step="seed_admit", unit="cell", key=KEY, book=BOOK)
+    return make_event("c8-own-vote", 1, "confirm", t, {"v": "confirm", "shape": shape, "level": "human", "by": "someone"}, ts=ts)
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("GUJI_FEEDBACK_DIR", str(tmp_path / "feedback"))
+    p = tmp_path / "g.db"
+    g = GlyphDB(p)
+    g.set_book_edition(BOOK)
+    g.conn.commit()
+    g.close()
+    return p
+
+
+def _seed_revoked(p, day="20261223"):
+    g = GlyphDB(p)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance=f"human_revoked_{day}", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit()
+    g.close()
+
+
+def _prov(p):
+    c = sqlite3.connect(p)
+    try:
+        r = c.execute("SELECT provenance FROM admissions WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()
+        return r[0] if r else None
+    finally:
+        c.close()
+
+
+def test_old_human_event_does_not_readmit_revoked(lib):
+    _seed_revoked(lib)
+    r = glyphdb_admit([(_ev("2026-12-11T00:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human_revoked_20261223"
+    assert r.added == 0
+
+
+def test_newer_human_event_may_readmit(lib):
+    _seed_revoked(lib)
+    glyphdb_admit([(_ev("2026-12-24T00:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"
+
+
+def test_key_only_target_gets_page_col_idx_from_key(lib):
+    g = GlyphDB(lib)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance="auto", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit()
+    g.close()
+    glyphdb_admit([(_ev("2026-12-24T00:00:00Z", target_full=False), None)], db_path=str(lib))
+    c = sqlite3.connect(lib)
+    r = c.execute("SELECT page, col, idx FROM instances WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()
+    c.close()
+    assert r and str(r[0]) == "64" and r[1] == 3 and r[2] == 18
