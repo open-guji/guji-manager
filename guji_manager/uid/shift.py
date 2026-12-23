@@ -165,3 +165,28 @@ def shift_from_revs(book_id: str, vol: str, old_rev: int, new_rev: int | None = 
     old = S.read_table(src, book_id, vol, old_rev)
     new = S.read_table(src, book_id, vol, new_rev)
     return shift_from_tables(old, new, set(pages) if pages is not None else None), new_rev
+
+
+def right_shift_from_tables(old: dict, new: dict, pages: set[int] | None = None) -> dict[int, tuple[float, float]]:
+    """同 ``shift_from_tables``，但给「右上原点」坐标（事件锚 ``raw_page_px@top-right``）用：
+    x 方向挪的是右缘 = (新左+新宽) − (旧左+旧宽)，y 方向 = 旧上 − 新上。crop 是 [左, 上, 宽, 高]。
+    （CV0 三国志 14 册实测 26/3/0 的口径。）"""
+    out: dict[int, tuple[float, float]] = {}
+    oseq = {r["seq"]: r for r in old.get("pages") or [] if r.get("seq")}
+    for r in new.get("pages") or []:
+        o = oseq.get(r.get("seq"))
+        if o is None or o.get("sha256") == r.get("sha256"):
+            continue
+        pg = int(r["page"])
+        if pages is not None and pg not in pages:
+            continue
+        osrc, _ = _ops_crop(o, f"旧页表 {r.get('seq')}")
+        nsrc, _ = _ops_crop(r, f"新页表 {r.get('seq')}")
+        if osrc != nsrc:
+            raise ValueError(f"{r.get('seq')}：来源图变了（{osrc} → {nsrc}），不能按平移处理")
+        oc = next(x["crop"] for x in o["ops"] if "crop" in x)
+        nc = next(x["crop"] for x in r["ops"] if "crop" in x)
+        dxr, dy = (nc[0] + nc[2]) - (oc[0] + oc[2]), oc[1] - nc[1]
+        if dxr or dy:
+            out[pg] = (float(dxr), float(dy))
+    return out

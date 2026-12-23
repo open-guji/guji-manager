@@ -868,6 +868,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--ai", action="store_true", help="另补 AI 钉（level=ai 的 confirm、带 u、无框无档）：切分类升版整册重切后用，防按时间戳掉绑")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("anchor-shift", help="换图重拆后给平移页上带框的确认补新图坐标的锚（先 advance --shift-revs；缺省只报数）")
+    q.add_argument("book", help="册")
+    q.add_argument("--shift-revs", required=True, metavar="旧rev[:新rev]", help="同 advance：账对应的旧版页表 rev 和新版")
+    q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
+    q.add_argument("-o", "--out", default=None, help="对不上、没写的清单（jsonl）")
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("check-u-report", help="本机各工作区跑 check-u，非 0 通知 CV0 和该书项目（只报不改；执行方定时用）")
     q.add_argument("--roots", nargs="+", default=None, help="找工作区的根目录（缺省 ~ 与当前目录）")
     q.add_argument("--notify", action="store_true", help="非 0 且和上次不同就发通知")
@@ -1370,6 +1377,87 @@ def cmd_anchor_fill(a) -> None:
     _print(out)
 
 
+def cmd_anchor_shift(a) -> None:
+    """换图重拆后：给平移页上带框的确认事件（人裁、AI 钉）补新图坐标的锚（先 `uid advance --shift-revs` 入账，再跑这个）。
+    框按两版页表的平移（右上原点：右缘、上缘）挪；再与 u 在新账行里对应的格互核，对不上不写、报出来。缺省只报数，--write 追加 feedback/anchors/<册>.jsonl。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog, ProductStore, _cell_index, _cells_versions
+    from ..datastore import sources as S
+    from ..feedback.levels import counts_as_pin
+    from . import anchor_shift as AS
+    from .archive import ws_id, book_id as _bid
+    from .ledger import Ledger
+    from .shift import right_shift_from_tables
+    from .source import page_cells_sha
+    _ws(a)
+    o, _, n = a.shift_revs.partition(":")
+    old_rev = int(o.lstrip("rR"))
+    src = S._client()
+    bid, vol = _bid(ws_id()), S.norm_vol(str(a.book))
+    new_rev = int(n.lstrip("rR")) if n else S.revisions(src, bid, vol)[-1]
+    try:
+        shifts = right_shift_from_tables(S.read_table(src, bid, vol, old_rev), S.read_table(src, bid, vol, new_rev))
+    except ValueError as e:
+        sys.exit(f"✗ {e}")
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True) if e.kind == "confirm" and e.target.unit == "cell" and counts_as_pin(e)]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs}, M.books_table(fb))
+    patch_box: dict[str, list] = {}
+    pf = fb / "anchors" / f"{a.book}.jsonl"
+    if pf.exists():
+        for ln in pf.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                d = json.loads(ln)
+                if (d.get("anchor") or {}).get("bbox"):
+                    patch_box[d["event"]] = d["anchor"]["bbox"]      # 后者覆盖（cv 同口径）
+    items = []
+    for e in evs:
+        k = str(e.target.key).split(":")
+        if len(k) != 4 or pmap.get(k[0], k[0]) != str(a.book) or int(k[1]) not in shifts:
+            continue
+        an = e.target.anchor or {}
+        bb = patch_box.get(e.id) or an.get("bbox")
+        if bb:
+            items.append({"event": e.id, "key": str(e.target.key), "ts": e.ts, "shape": (e.payload or {}).get("shape"),
+                          "u": an.get("u"), "page": int(k[1]), "bbox": bb})
+    led, store, memo = Ledger.load(a.book), ProductStore(), {}
+
+    def cell_box(page, u):
+        if page not in memo:
+            sha = page_cells_sha(a.book, page, store)
+            line = led.by_sha(page, sha) if sha else None
+            vs = _cells_versions(a.book, page, store) if line else []
+            cur = vs[-1] if vs and vs[-1][0] == "current" else None
+            memo[page] = ({int(v): c for c, v in line["map"].items()}, _cell_index(cur[3])) if (line and cur) else \
+                (None, "本页没有现行切分产物或账里没有这份切分（先 uid advance --shift-revs）")
+        inv, idx = memo[page]
+        if inv is None:
+            return None, idx
+        cell = inv.get(int(u))
+        if cell is None:
+            return None, f"u{u} 不在本页现行账行"
+        _, _, col, rest = cell.split(":")
+        slot = rest.rstrip("abcdefghijklmnopqrstuvwxyz")
+        hit = idx.get((int(col), int(slot), rest[len(slot):]))
+        return (hit[0], cell) if hit else (None, f"现行切分里没有 {cell} 的框")
+
+    rows, bad = AS.plan(items, shifts, cell_box, new_rev, old_rev)
+    if a.write and rows:
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        raw = pf.read_text(encoding="utf-8") if pf.exists() else ""
+        with open(pf, "a", encoding="utf-8") as fh:
+            if raw and not raw.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in rows)
+    if a.out and bad:
+        Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bad), encoding="utf-8")
+    _print({"book": a.book, "shift_pages": len(shifts), "boxed_events": len(items), "补": len(rows), "对不上": len(bad),
+            "write": a.write, "rev": f"{old_rev}->{new_rev}"})
+    for x in bad[:20]:
+        print(f"⚠ {x['key']} {x['event']}：{x['why']}", file=sys.stderr)
+
+
 def cmd_checku_report(a) -> None:
     from . import checku_report as R
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV", "GUJI_WORKSPACE")}
@@ -1421,7 +1509,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

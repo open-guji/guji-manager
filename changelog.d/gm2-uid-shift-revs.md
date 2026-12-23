@@ -8,3 +8,4 @@
 - pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
 - 底包铺回的严格停标记：本次跑完收尾（to 空）、检查通过、补账没再严格停才清；带标记的包不往看板写人审率。
 - 单子 shift_revs（jobs submit --shift-revs 12=5:6，或 definition 的 {"12":"5:6"}）：runner 收尾补账对该册带 uid advance --shift-revs，换图重拆一趟跑完；参与单子哈希。（0.8.111）
+- 新 `guji uid anchor-shift <册> --shift-revs 旧:新 [--write] [-o 清单]`：换图重拆后给平移页上带框确认（人裁、AI 钉）补新图坐标的锚（右上原点，右缘＋上缘平移，锚带新 source_rev），与 u 对应格互核，对不上不写并报出；先 advance --shift-revs 再跑。原事件不改。
