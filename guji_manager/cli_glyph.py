@@ -221,6 +221,8 @@ def cmd_corpus(args) -> None:
         cli_v2._out(row)
         tail = "，再加 corpus_dev: true（开发中，发版用 guji corpus release）" if args.dev else ""
         print(f"✓ 已追加钉子账；册 yaml 改成 corpus: {row['n']}{tail}（本命令不改册 yaml、不推中心库）")
+        print(f"⚠ 钉子账 config/corpus-pack/pins/{args.vol}.json 必须和册 yaml 一起推（缺行 db sync 会失败）："
+              f"guji db push --only books/{args.vol}.yaml config/corpus-pack/pins/{args.vol}.json（钉子账只许追加新行）")
         return
     if args.action in ("upload", "fetch"):            # 大文件（≥1MB）进／出 R2，清单只记哈希
         from ._cv import load_pins
