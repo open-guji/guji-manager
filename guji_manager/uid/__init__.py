@@ -250,13 +250,13 @@ def _stack_cells_gone(last: dict, cut) -> bool:
 
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
             force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
-            shift: dict | None = None, skip_shift_suspect: bool = True) -> dict:
+            shift: dict | None = None, skip_shift_suspect: bool = False) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
 
     ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
     参考时新号从 book-text 已发的最大号之上发，且要发新号的格若对得上 book-text 已发、账上没有的 u，就认领它（见 ``booktext``）。
 
-    ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出；False＝有一页可疑整册都不入（旧行为）
+    ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
     （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
     from . import booktext as BT

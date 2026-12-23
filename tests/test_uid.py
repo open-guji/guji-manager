@@ -978,11 +978,11 @@ def test_advance_stops_on_systematic_shift_without_table(fb, monkeypatch):
     led = _shift_scenario(monkeypatch)
     n = len(led.lines)
     with pytest.raises(uid.ShiftSuspect, match="--shift"):
-        uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=False)
+        uid.advance(B, FakeStore(), booktext=None)        # 缺省（正式入账路径）整册停
     assert len(Ledger.load(B).lines) == n
     with pytest.raises(uid.ShiftSuspect):
-        uid.advance(B, FakeStore(), booktext=None, dry_run=True, skip_shift_suspect=False)
-    r = uid.advance(B, FakeStore(), booktext=None)               # 缺省：只跳过该页、列出
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)               # 执行机路径：只跳过该页、列出
     assert list(r["shift_suspect"]) == [1] and len(Ledger.load(B).lines) == n
 
 
@@ -1127,8 +1127,8 @@ def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
                         lambda store, book, pg, with_chars=True: prev_from(store, book, pg) if pg == 1
                         else source.PageCut(pg, "D9+p9", new2, bx(new2)))
     with pytest.raises(uid.ShiftSuspect):
-        uid.advance(B, FakeStore(), booktext=None, dry_run=True, skip_shift_suspect=False)
-    r = uid.advance(B, FakeStore(), booktext=None)
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)
     assert list(r["shift_suspect"]) == [1] and r["entered"] == 1
     led2 = Ledger.load(B)
     assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
@@ -1158,3 +1158,12 @@ def test_shift_from_tables_refuses_resize_and_new_source():
         shift_from_tables(old, _pt(("1a", 1, "b", "s1:y", [{"crop": [5, 0, 10, 10]}])))
 
 
+
+
+def test_promote_path_stops_on_shifted_page(fb, monkeypatch):
+    """标 main／uidsync／hooks 不带旗调 advance：遇平移页必须停（不能只跳过照样标 main）。"""
+    _shift_scenario(monkeypatch)
+    import inspect
+    assert inspect.signature(uid.advance).parameters["skip_shift_suspect"].default is False
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, src="promote", label="x")

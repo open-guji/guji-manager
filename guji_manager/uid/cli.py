@@ -88,7 +88,7 @@ def cmd_advance(a) -> None:
         print(f"ⓘ 平移取自页表 r{int(o.lstrip('rR')):03d}→r{nrev:03d}：{len(sh)} 页有平移（{dict(list(sh.items())[:8])}）", file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
-                    skip_shift_suspect=not getattr(a, "shift_stop", False))
+                    skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
