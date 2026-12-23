@@ -240,6 +240,26 @@ def check_keys(inputs: list[dict]) -> None:
     miss = [i.get("id") for i in inputs if i.get("unit", "cell") == "cell" and not i.get("cellKey")]
     if miss:
         raise ValueError(f"{len(miss)} 条单字决定缺 cellKey（事件 target.key 为空）：{miss[:5]}")
+    check_target_ints(inputs)
+
+
+def check_target_ints(inputs: list[dict]) -> None:
+    """信封里 ``extra._ev.target`` 的 page／col／slot 必须是整数（或没有）。夹注半格的 ``8a`` 只能在 key 里，
+    不能整个写进 slot：cv 读口 ``Event.model_validate`` 会炸，整本书的「准备人裁自检」都失败
+    （12-23 后汉书 sanshi-gold-1222 批，#31105 等）。提交前就拒，报出前 5 个 id。"""
+    bad = []
+    for i in inputs:
+        ev = (i.get("extra") or {}).get("_ev") if isinstance(i.get("extra"), dict) else None
+        t = ev.get("target") if isinstance(ev, dict) else None
+        if not isinstance(t, dict):
+            continue
+        for k in ("page", "col", "slot"):
+            v = t.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                bad.append(f"{i.get('id')}（target.{k}={v!r}）")
+                break
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定的 target.page／col／slot 不是整数（夹注半格字母只能放 key，不能写进 slot）：{bad[:5]}")
 
 
 def refuse_events_path(out: str) -> None:
