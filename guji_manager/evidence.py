@@ -157,6 +157,9 @@ def covers(evs: list[Evidence], cell: str, allowed: frozenset[str]) -> Evidence 
     return None
 
 
+BULK_AFTER = 20      # 逐格查到第 21 个不同的 u 起，改整册拉到本机
+
+
 def make_event_check(ws: str, book: str, dc=None):
     """查中心库 text_decision 的事件核对回调：只按 (ws, book, u) 走已有索引 text_decision_cell，不 LIKE、不整表扫；
     查到这格 u 的全部决定，核：①有这个 id 且就是这格 u；②它是用户级（level=human，或 level=reader 且已确认）；③值＝要写的字；
@@ -166,7 +169,26 @@ def make_event_check(ws: str, book: str, dc=None):
         dc = DecisionsClient()
     cache: dict[int, list[dict]] = {}
 
+    bulk: dict[int, list[dict]] = {}        # 查的格多了，整册人裁／读者票拉一次、按 u 在本机找（逐格 decision/list 一天 1,990 次共 1.11 亿行，12-23）
+    state = {"bulk": False}
+
+    def load_bulk() -> None:
+        for level in ("human", "reader"):
+            cur = 0
+            while True:
+                page, cur, more = dc.rows_page(ws, since_seq=cur, level=level, book=book, cache=True)
+                for r in page:
+                    if r.get("u") is not None:
+                        bulk.setdefault(int(r["u"]), []).append(r)
+                if not more:
+                    break
+        state["bulk"] = True
+
     def rows(u: int) -> list[dict]:
+        if len(cache) >= BULK_AFTER and not state["bulk"]:
+            load_bulk()
+        if state["bulk"]:
+            return bulk.get(u, [])
         if u not in cache:
             out, after = [], None
             while True:
