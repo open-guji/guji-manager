@@ -147,3 +147,14 @@ def test_pack_exists_409_is_terminal():
     m = "CentralError: 409 exists: 包 products/x/19/a/part-000.tgz 已存在，只增不改；换个名字"
     assert _is_pack_exists("push", m)
     assert not _is_pack_exists("base", m) and not _is_pack_exists("push", "连接超时")
+
+
+def test_base_cv_warn(monkeypatch):
+    from guji_manager.jobs import cli as C
+    from guji_manager.datastore import packs as P
+    monkeypatch.setattr(P, "main_label", lambda b, ws=None: "L")
+    monkeypatch.setattr(P, "pack_manifest", lambda b, l, ws=None: {"cv_commit": "92fe0c6a18f5121cc815d224755d0c1922f9f2d9"})
+    spec = {"kind": "rerun", "book": "1", "ws_glob": "98y6h42f41-*", "cv": "54a768c96e38b621969e0d386417da79f0792a36", "base": "main", "steps": {"from": "char_decide"}}
+    assert "底包可能过期" in C._base_cv_warn(spec)
+    assert C._base_cv_warn({**spec, "steps": {"from": "border_detect"}}) is None
+    assert C._base_cv_warn({**spec, "cv": "92fe0c6a18f5121cc815d224755d0c1922f9f2d9"}) is None

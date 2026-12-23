@@ -415,6 +415,9 @@ def verify(led: Ledger) -> list[str]:
     by_page: dict[int, list[dict]] = {}
     for d in led.lines:
         if is_view(d):                   # 别名行不进前后链；它的 u 必须都是同页主行在用的
+            if any(x is not d and is_view(x) and int(x["page"]) == int(d["page"]) and x.get("view") == d.get("view")
+                   and x.get("for_sha") == d.get("for_sha") and (x.get("ts") or "") > (d.get("ts") or "") for x in led.lines):
+                continue                 # 同页同种同 for_sha 已有更新的别名行：旧的被取代，不再核（脉经 2 册 p42，12-23）
             main = next((x for x in reversed(led.lines) if not is_view(x) and int(x["page"]) == int(d["page"])
                          and x.get("cells_sha") == d.get("for_sha")), None)
             if main is None:

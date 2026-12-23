@@ -381,10 +381,10 @@ def main(argv=None) -> None:
         cur = conn.cursor()
         paths, vols = set(), set()
         lst = sorted(id_set)
-        for i in range(0, len(lst), 300):
-            ph = ", ".join(["%s"] * len(lst[i:i + 300]))
+        for i in range(0, len(lst), 90):
+            ph = ", ".join(["%s"] * len(lst[i:i + 90]))
             cur.execute(f"SELECT DISTINCT src_path, book FROM events WHERE ws = %s AND stream = 'events' AND kind = 'confirm' AND id IN ({ph})",
-                        [ws, *lst[i:i + 300]])
+                        [ws, *lst[i:i + 90]])
             for sp, bk in cur.fetchall():
                 paths.add(sp)
                 if bk:

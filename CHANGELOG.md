@@ -2,6 +2,21 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.109] - 2026-12-23
+
+> 发版说明（GM2）：**有账的册，没 u 的格不能开待审**：新条目没 u 时拒写并落清单 reports/<册>/_land/no_u.tsv，先补 u（应急 GUJI_ALLOW_PENDING_NO_U=1）。换包 drop_new 连 cord 一起去、换包后核 char 与 cord 格集一致。uid retire-plan（只标 gone，缺省干跑）；标 main 后 uid promote 入账前自动干跑。漏列三项合看，**缺省只告警**（GUJI_COL_LEAK_MODE=block 可临时开，回放过后再转拦）。AI不落格表加 GUJI-850 的 380 格。待审条目顶层 box（按 u 在现行切分取框）。夹注格 AI 暂停仍在；GM3 的两路盲看依据（PR 2397）未并入。
+
+- 交单提醒（不拦）：rerun／ab 起步不是最早几步、底包的 cv 提交与本单 cv 不同时，提示「底包可能过期，建议从更早的步起」（12-22 98y6h42f41 同路径连失败四单）。
+- PATCH（12-23，GM2）：换包落完后核 char 与 cord 的格集必须一致（`reconcile_char_cord`）：drop_new 去掉的格连 cord 里的框一起去（康熙 03 的 37:2:2 曾只去 char），其余 cord 多格、char 缺框一律停（guard-stop）、不落库。
+- 整列漏切自检主指标可转拦（标 main／close-check 2f）：缺省仍 warn（6 册回放过了再改阈值表 uncovered.mode=block；也可 GUJI_COL_LEAK_MODE=block 临时开）；只挡主指标口径（不含版心／邻叶）；banxin_merged 不自动排除；按页豁免写 config/col_leak_waivers.json（键「册id:页号」，要写原因与依据，判词仍列出）；没算明说不拦。页缘半列与边外字只告警。
+- 漏列自检三项合看（只告警）：round-check 判词与 close-check 2f 加「漏列三项」（有墨 0 格列、页缘半列、边外字）；没算（没定字层／没读到原图／边外字没算）明说「没算，不代表没漏列」，不再当通过。
+- 待审条目带框（顶层 `box`：夹注格用收紧字框；旧条目补框 `ops/item_reframe`，`--fix-existing` 纠已写的框）；开单入口：册有字格身份账而新条目没有 u 时拒写并报出（`ItemStore.put` 抛 NoUError；`reconcile` 不开该格、列在结果「无u」里，land 大声报；`GUJI_ALLOW_PENDING_NO_U=1` 或 `GUJI_ITEM_NEED_U=0` 放行）。
+- 无 u 被拦的格落清单 `reports/<册>/_land/no_u.tsv`（书、册、格、候选、原因）；应急放行（GUJI_ALLOW_PENDING_NO_U=1）开出的无 u 条目带 `no_u_override` 记号。
+- 新增 `guji uid retire-plan <册>`：按现行 main 包（或 `--products`）重算要退的号，剔掉书文在用、还有决定／未关待审／事件锚挂着的，出 可退.tsv／保留.tsv；缺省干跑，`--write` 先备份、只标 gone、写后 verify，有被挡住的号／并号／退页／叠格并回就不写，刻例引用需人核后加 `--glyph-checked`。
+- 标 main 后的入账钩子（`uid promote`）入账前自动跑一遍 retire-plan（只干跑）：这份包会让账里号作废／并走／退页时，stderr 报数字，清单写到 `<数据目录>/…/feedback/uid/retire-plan/<册>.<标签>.可退.tsv／保留.tsv`；只读本机已拉的决定和待审，不扫库；失败不挡入账。
+- `guji uid verify`：同页同 for_sha 已有更新的别名行时，不再核被取代的旧别名行里「主行没有的 u」（脉经 2 册 p42 的旧别名行 u18778／18779）。
+- AI不落格表加 GUJI-850 退回待审的 380 格（后汉书 242、汉书 128、三国志 10；只挡 AI 路径，人裁照落，有第二证据后可单独放开）
+
 ## [0.8.108] - 2026-12-23
 
 > 发版说明（GM2）：**换包保留清单新动作 `drop_new`**（新包新增的假格不加进书文，康熙 03 真换用；逐格键＋理由，命中 0 格报错，人裁格拒绝）。progress_volume 打错库的修复（看板读书名改走中心库）。出钉版自动并入 glyph_exclude/<工作区id>.tsv 排除名单。执行机开算前接底包预检（cv 没有该函数时自动跳过）。存包 409 同名算终态失败、StaleRenderError 立刻停单。待审条目带框。夹注格 AI 暂停仍在；GM3 的「两路盲看一致」放行依据未并入，不在本版。

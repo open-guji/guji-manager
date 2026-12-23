@@ -137,6 +137,30 @@ def _cell_doc(c: dict) -> dict:
     return {k: v for k, v in c.items() if k not in ("id", "ver", "withdrawn", "cell", "a", "u")}
 
 
+class NoUError(ValueError):
+    """册有字格身份账，开条目却没有 u（用户 12-23：u 一定要全，不许静默写入）。"""
+
+
+def need_u(chapter: str) -> bool:
+    """这一章（册）要不要求新条目必带 u：本机能找到这册的字格身份账就要求（找不到账＝没开账的册，不拦）。
+    `GUJI_ITEM_NEED_U=0` 或 `GUJI_ALLOW_PENDING_NO_U=1`（明知故犯，应急用）关；放行开的无 u 条目带记号 `no_u_override`。"""
+    import os
+    if os.environ.get("GUJI_ITEM_NEED_U", "1") == "0" or not os.environ.get("GUJI_WORKSPACE"):
+        return False
+    if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+        return False
+    return has_ledger(chapter)
+
+
+def has_ledger(chapter: str) -> bool:
+    try:
+        from ..cell_ref import _ledger
+        led = _ledger(str(chapter))
+        return bool(led is not None and led.exists)
+    except Exception:                                   # noqa: BLE001 —— 查不到账就不拦（不因探测挡写）
+        return False
+
+
 class ItemStore:
     """一章的条目：读日志、追加新版本。"""
 
@@ -186,6 +210,12 @@ class ItemStore:
     def put(self, prev: dict | None, *, op: str, by: str = "", why: str = "", at: str | None = None, **fields) -> dict:
         """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。"""
         at = at or now()
+        if prev is None and fields.get("u") is None and need_u(self.chapter):
+            raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji uid advance／补 u，不许无 u 写入）")
+        if prev is None and fields.get("u") is None and has_ledger(self.chapter) and not need_u(self.chapter):
+            import os
+            if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+                fields = {**fields, "no_u_override": True}   # 应急放行开的无 u 条目留记号，之后好清
         base = dict(prev) if prev else {"ver": 0}
         for k in ("op", "by", "why", "at", "fp_changed", "fp_prev"):
             base.pop(k, None)
@@ -404,7 +434,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             by_fp.setdefault(r["fp"], r)
         by_cell.setdefault(r["cell"], []).append(r)
     rank = {"open": 0, "withdrawn": 1, "resolved": 2, "closed": 3}
-    out = {"开": [], "改": [], "挪格": [], "图变": [], "重开": [], "关": [], "不变": 0, "撤下仍判待审": [], "保持已裁": []}
+    out = {"开": [], "改": [], "挪格": [], "图变": [], "重开": [], "关": [], "不变": 0, "撤下仍判待审": [], "保持已裁": [], "无u": [], "无u明细": []}
+    strict_u = need_u(store.chapter)                      # 册有账：新条目必须有 u，没有的不开、列在「无u」里报出（12-23）
     seen: set[str] = set()
     for c in cells:
         cell = norm_cell(c.get("cell") or c.get("a") or "")
@@ -431,6 +462,13 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             cands.sort(key=lambda x: (rank.get(x["state"], 9), -int(x.get("ver") or 0)))
             # 按格号认：指纹都有且不同 → 还是认（两个都记，sheldon 11-10），只标图变
             r = cands[0] if cands else None
+        if r is None and u is None and strict_u:
+            out["无u"].append(cell)
+            cd = doc.get("cands")
+            lst = (cd.get("list") if isinstance(cd, dict) else cd) or []
+            out["无u明细"].append({"cell": cell, "cands": "".join(str(x.get("c") if isinstance(x, dict) else (x[0] if isinstance(x, (list, tuple)) else x)) for x in lst[:6]),
+                                 "why": str(doc.get("why") or doc.get("pending_reason") or "")[:80], "reason": "册有字格身份账，这一格没有 u"})
+            continue
         if r is None:
             new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
                             cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),

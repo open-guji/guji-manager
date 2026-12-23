@@ -71,9 +71,33 @@ def load_retire_list(path: str | Path) -> set[int]:
     return out
 
 
+def _retire_plan_report(book: str, st, label: str | None) -> None:
+    """标 main 后自检（0.8.109）：入账前按这份包干跑 retire-plan，只出数字和清单（<数据目录>/…/feedback/uid/retire-plan/），不写账；失败不挡入账。"""
+    try:
+        from . import retire_plan as RP
+        from .ledger import Ledger
+        led = Ledger.load(book)
+        if not led.exists:
+            return
+        ws_root = led.path.parent.parent.parent
+        r = RP.plan(book, st, ws_root, label)
+        r.pop("_dry", None)
+        if not (r["gone_u"] or r["into_u"] or r["reverted_pages"] or r["stack_pages"]):
+            return
+        out = led.path.parent / "retire-plan"
+        out.mkdir(parents=True, exist_ok=True)
+        tag = f"{book}.{label or 'main'}"
+        (out / f"{tag}.可退.tsv").write_text("u\n" + "".join(f"{u}\n" for u in r["可退"]), encoding="utf-8")
+        (out / f"{tag}.保留.tsv").write_text("u\t理由\n" + "".join(f"{u}\t{'、'.join(w)}\n" for u, w in sorted(r["保留"].items())), encoding="utf-8")
+        print(f"ⓘ retire-plan {book}：这份包会让 {r['gone_u']} 个号作废（可退 {len(r['可退'])}、保留 {len(r['保留'])}）、并号 {r['into_u']}、退页 {len(r['reverted_pages'])}、"
+              f"叠格并回 {len(r['stack_pages'])}；清单 {out}/{tag}.*.tsv（只干跑，没写）", file=sys.stderr)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 只报，不挡入账
+        print(f"⚠ retire-plan 没跑成（{book}）：{type(e).__name__}: {e}", file=sys.stderr)
+
+
 def sync(book: str, label: str | None = None, ws: str | None = None, *, products: str | Path | None = None,
          src: str = "sync", push: bool = True, reconfirm: bool = False, allow_retire: bool = False,
-         retire_list: str | Path | None = None, allow_non_main: bool = False) -> dict:
+         retire_list: str | Path | None = None, allow_non_main: bool = False, retire_plan: bool = False) -> dict:
     """把这册 main 包（``label``，缺省现行 main）的切分入账并推中心库；标 main 钩子、执行机开跑前、定时自检共用。
 
     ``products`` 给了就用那份产物（执行机刚铺的底），否则取回 ``label`` 包到临时目录。返回
@@ -124,6 +148,8 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     allowed = load_retire_list(retire_list) if retire_list else None
 
     def _run(st):
+        if retire_plan:
+            _retire_plan_report(book, st, label)
         if not allow and allowed is not None:       # 只认清单：清单里的 u 才放行退，清单外还有要退的就照旧停
             dry = advance(book, st, src=src, label=label, dry_run=True)
             rest = retire_remaining(dry, allowed)
@@ -173,7 +199,7 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
     try:
         if os.environ.get("GUJI_UID_ON_PROMOTE", "1") == "0":
             return
-        r = sync(book, label, ws, src="promote", reconfirm=True, allow_non_main=True)
+        r = sync(book, label, ws, src="promote", reconfirm=True, allow_non_main=True, retire_plan=True)
         if r["status"] == "pull_failed":
             print(f"⚠ 字格身份账：拉中心库 {book} 的账失败，没入账（{r.get('msg')}）；手跑：{manual}", file=sys.stderr)
         elif r["status"] == "push_failed":

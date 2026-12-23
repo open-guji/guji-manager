@@ -562,6 +562,33 @@ def _vols_with_packs(ws: str) -> set[str]:
     return {r["key"][len(pre):].split("/", 1)[0] for r in rows if r["key"].endswith("/manifest.json")}
 
 
+_EARLY_STEPS = ("layout", "page_split", "border_detect")
+
+
+def _base_cv_warn(spec: dict) -> str | None:
+    """只提醒不拦：起步不是最早的几步、底包的 cv 提交和本单 cv 不同——底包的上游产物可能被本单 cv 的代码改过，
+    到执行机 basecheck 才报「底包过期」（12-22 98y6h42f41 #31175／#31176／#31183／#31184 同一路径连失败四单）。
+    精确判断要下底包跑 cv（执行机预检做），交单这边只比提交号；查不了放过。"""
+    st = spec.get("steps") or {}
+    frm, book, cv = st.get("from"), spec.get("book"), str(spec.get("cv") or "")
+    if spec.get("kind") not in ("rerun", "ab") or not frm or frm in _EARLY_STEPS or not book or not re.fullmatch(r"[0-9a-f]{7,40}", cv):
+        return None
+    base = spec.get("base") or "main"
+    try:
+        from ..datastore import packs as P
+        ws = _spec_ws(spec)
+        label = P.main_label(book, ws=ws) if base == "main" else base
+        if not label:
+            return None
+        have = str(P.pack_manifest(book, label, ws=ws).get("cv_commit") or "")
+    except BaseException:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        return None
+    if have and not (have.startswith(cv) or cv.startswith(have)):
+        return (f"⚠底包可能过期：铺底包 {book}/{label} 是 cv {have[:12]} 出的，本单 cv {cv[:12]}，起步是 {frm}。"
+                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单；建议从更早的步起（如 border_detect），或用本单 cv 出的底包。只提醒，不拦")
+    return None
+
+
 def _base_cv_mismatch(spec: dict) -> str | None:
     """按页补跑（--from 某步、--pages 是部分页）时，铺底包的 cv 版本必须与本单 cv 一致，否则拒。
     不按页的整册单、cv 不是正式版号（提交／分支）、查不了包都放过。
@@ -721,6 +748,10 @@ def cmd_job(a) -> None:
             bad = _base_missing(spec) or _base_cv_mismatch(spec) or _pack_name_taken(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if not getattr(a, "no_base_check", False):
+            warn = _base_cv_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
         if not getattr(a, "no_precheck", False):
             from . import submit_gate as SG
             if getattr(a, "waive_seg_fix", False):

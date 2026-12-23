@@ -1,6 +1,7 @@
 {
   "_说明": "整列漏切自检阈值表（col_leak.py 读；12-22 汉书 53 册扫描定，见 ai-team domain/CV/A22/整列漏切与文本丢失守恒监控方案-2026-12-22/ 的量数记录）。全是占比，不写像素。　edge_strip：12-22 三国志 02/03/06/07/13 五册对 38 行核对表定（ink_rel 0.7、min_width 0.45 时 16/16 真漏召回、79 个对侧空列页里报 20 页）。",
   "uncovered": {
+    "_mode说明": "缺省 warn（12-23 协调者：6 册回放过了再改 block）；block＝有墨 0 格列（主指标 UNCOVERED_INK_COLS，不含版心／邻叶）挡标 main；改回 warn 即只告警，也可设环境变量 GUJI_COL_LEAK_MODE=warn。按页豁免见 config/col_leak_waivers.json。12-23 CV2 整册 956 页：主指标 20 命中 17 真 3 误。",
     "mode": "warn",
     "ink_abs": 0.03,
     "ink_rel": 0.5,

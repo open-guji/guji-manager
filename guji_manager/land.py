@@ -97,6 +97,16 @@ def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:
     return f
 
 
+def write_no_u(ws: Path, book: str, text_id: str, rows: list[dict]) -> Path:
+    """册有身份账而没 u、被拦下没开条目的格的清单（书、册、格、候选、原因）。每趟 land 重写：这些格只要还在单上就会再列，不会丢；
+    给「补登撤回换包后的字格编号」线补 u 后再开单。"""
+    f = ws / "reports" / book / "_land" / "no_u.tsv"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("书\t册\t格\t候选\t待审原因\t拦下原因\n" + "".join(
+        f"{text_id}\t{book}\t{r['cell']}\t{r['cands']}\t{r['why']}\t{r['reason']}\n" for r in rows), encoding="utf-8")
+    return f
+
+
 def human_deduct(store: P.ItemStore, cells: list[dict], human: set[str],
                  human_us: set[int] | None = None, us_of: dict[str, int] | None = None) -> tuple[list[dict], list[str]]:
     """旧做法里 pending_route 把「已有人裁」的格从新单扣掉；对账后这件事归条目：条目里没有这一格、而事件里已有人裁的，
@@ -349,6 +359,11 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     restored = repair_reopened(base, by)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
                      stamps=res.get("stamps") or None, boxes=boxes)
+    if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）
+        nu_file = write_no_u(ws, book, text_id, plan.get("无u明细") or [])
+        print(f"   无 u 清单：{nu_file}", file=sys.stderr)
+        print(f"⚠ {book} 有 {len(plan['无u'])} 格没有 u，没开条目：{' '.join(plan['无u'][:12])}{' …' if len(plan['无u']) > 12 else ''}"
+              f"（先 guji uid advance {book} 入账；明知如此才设 GUJI_ALLOW_PENDING_NO_U=1）", file=sys.stderr)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
@@ -356,7 +371,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if restored:
         structural.append("restore")
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
-    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
+    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [], "no_u_file": str(ws / "reports" / book / "_land" / "no_u.tsv") if plan.get("无u") else None,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
            "doc_only": [] if structural else plan["改"], "text_skipped": skipped, "table_held": len(table_held)}
     if apply:

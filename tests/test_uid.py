@@ -1083,3 +1083,29 @@ def test_rebind_restores_book_text_u_when_original_is_gone(fb):
     char2 = dict(char, u_retired=[{"u": book_u, "gone": True}])
     lines2, rep2 = rebind.plan(Ledger.load(B), char2)
     assert not lines2 and "u_retired" in rep2["不动"][0]["why"]
+
+
+def test_verify_ignores_superseded_alias_row(fb):
+    """同页同 for_sha 的别名行有更新的一行取代它时，旧别名行里主行已没有的 u 不再报（脉经 2 册 p42，12-23）。"""
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 200, 1040, 250), "玄")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    main = led.page(1)
+    k1, k2 = list(main["map"])
+    old = make_line(B, 1, "X@alt1", {k1: main["map"][k1], k2: 99}, src="alt-view", ts="2026-12-05T00:00:00Z")
+    old.update(view="alt_cand", for_sha=main["cells_sha"])
+    led.append([old])
+    assert any("别名行有主行没有" in e for e in verify(Ledger.load(B)))
+    new = make_line(B, 1, "X@alt1", {k1: main["map"][k1], k2: main["map"][k2]}, src="alt-view", ts="2026-12-11T00:00:00Z")
+    new.update(view="alt_cand", for_sha=main["cells_sha"])
+    led2 = Ledger.load(B)
+    led2.append([new])
+    assert verify(Ledger.load(B)) == []
+
+
+def test_retire_plan_classify_keeps_used_and_referenced():
+    from guji_manager.uid.retire_plan import classify
+    r = classify([5, 6, 7, 8], {6}, {"决定": {7}, "待审": {7, 8}, "事件锚": set()})
+    assert r["可退"] == [5]
+    assert r["保留"] == {6: ["书文在用"], 7: ["决定", "待审"], 8: ["待审"]}

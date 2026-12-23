@@ -308,6 +308,44 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
     return d, []
 
 
+def cmd_retire_plan(a) -> None:
+    """按现行 main 包重算要退的号（只标 gone）：缺省干跑出名单；--write 先备份、写后 verify，推库另跑。见 retire_plan.py。"""
+    from pathlib import Path as _P
+
+    from .._cv import ProductStore
+    from . import retire_plan as RP
+    from .ledger import Ledger, verify
+    _ws(a)
+    ws_root = Ledger.load(a.book).path.parent.parent.parent          # <数据目录>/main/<ws>
+    store = ProductStore(_P(a.products)) if a.products else ProductStore()
+    r = RP.plan(a.book, store, ws_root, a.label)
+    dry = r.pop("_dry")
+    print(json.dumps({k: (len(v) if isinstance(v, (list, dict)) and k in ("可退", "保留") else v) for k, v in r.items()},
+                     ensure_ascii=False))
+    if a.out:
+        out = _P(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "可退.tsv").write_text("u\n" + "".join(f"{u}\n" for u in r["可退"]), encoding="utf-8")
+        (out / "保留.tsv").write_text("u\t理由\n" + "".join(f"{u}\t{'、'.join(w)}\n" for u, w in sorted(r["保留"].items())), encoding="utf-8")
+    if not a.write:
+        print("（干跑；加 --write 真写，需 --glyph-checked）")
+        return
+    if not a.glyph_checked:
+        sys.exit("✗ 刻例（字形库实例）按 u 的引用本命令没核，人核完加 --glyph-checked 再写")
+    if r["保留"] or r["into_u"] or r["reverted_pages"] or r["stack_pages"] or r["notes"]:
+        sys.exit("✗ 有被挡住的号／并号／退页／叠格并回／没读到的来源，先人看，不写")
+    from .promote import sync
+    led = Ledger.load(a.book)
+    bak = RP.backup(led.path)
+    tmp = _P(a.out or ".") / "可退.tsv"
+    res = sync(a.book, a.label, os.environ.get("GUJI_WORKSPACE"), products=a.products or "local", src="retire-plan",
+               push=False, retire_list=tmp if a.out else None, allow_retire=not a.out)
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": res.get("entered"), "备份": str(bak), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def cmd_set_umax(a) -> None:
     """把账的 u_max 抬到 N（追加一条册级 page=0 行，只增不改；N 不得低于现有 u_max；缺省只报，--write 才写）。
     用于 book-text 里已发的号高过账 u_max（adopt 之前、或这些号不登账只占号）时，让不看 book-text 的机器也不会重发。"""
@@ -698,6 +736,15 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
     q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("retire-plan", help="按现行 main 包重算要退的号，剔掉书文在用、还有裁定／待审／事件挂着的，出名单；缺省干跑，--write 只标 gone")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--label", default=None, help="包标签（缺省现行 main）")
+    q.add_argument("--products", default=None, help="产物根（缺省本机产物根）")
+    q.add_argument("-o", "--out", default=None, help="名单目录（可退.tsv、保留.tsv）")
+    q.add_argument("--write", action="store_true")
+    q.add_argument("--glyph-checked", action="store_true", help="刻例按 u 的引用人核过了（本命令没核）")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("set-umax", help="把账 u_max 抬到 N（册级行，只增不改；book-text 已发的号高过账 u_max 时用，缺省只报）")
@@ -1342,7 +1389,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

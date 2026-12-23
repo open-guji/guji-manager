@@ -34,7 +34,34 @@ DARK = 110                                      # 暗像素灰度线（同 page_
 
 def load_thresholds(path: Path | str | None = None) -> dict:
     """阈值表；``path`` 缺省读包内 `config/cut_conservation.json`。"""
-    return json.loads(Path(path or THRESHOLD_FILE).read_text(encoding="utf-8"))
+    thr = json.loads(Path(path or THRESHOLD_FILE).read_text(encoding="utf-8"))
+    import os
+    if os.environ.get("GUJI_COL_LEAK_MODE") in ("warn", "block"):          # 紧急退回只告警，不改阈值表
+        thr["uncovered"]["mode"] = os.environ["GUJI_COL_LEAK_MODE"]
+    return thr
+
+
+WAIVER_FILE = Path(__file__).parent / "config" / "col_leak_waivers.json"
+
+
+def load_waivers(path: Path | str | None = None) -> dict:
+    try:
+        return (json.loads(Path(path or WAIVER_FILE).read_text(encoding="utf-8")).get("waivers")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def blocking_cols(book: str, res: dict | None, waivers: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """能挡标 main 的有墨 0 格列＝主指标口径（不含 banxin_by_cut／neighbor_leaf）里没被按页豁免的。
+    返回 (挡的, 已豁免的)；豁免的仍要在判词里列出，不静默放过。banxin_merged 不自动排除（可能真丢整列），要看图后写豁免。"""
+    waivers = load_waivers() if waivers is None else waivers
+    block, waived = [], []
+    for x in (res or {}).get("uncovered_cols", []):
+        if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
+            continue
+        w = waivers.get(f"{book}:{x['页']}")
+        (waived if w else block).append({**x, "豁免": w} if w else x)
+    return block, waived
 
 
 # ── 几何 ─────────────────────────────────────────────────────────────────────
@@ -514,6 +541,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                     out["outer_strip_pages"].append({"页": pg, **x})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
+        out.setdefault("text_col_counts", {})[pg] = r["n_text_cols"]       # 逐页正文列数（三项合看的「列数异常」提示用）
         for k in ("interior", "uncovered"):
             for x in r[k]:
                 tgt = "interior_zero_cols" if k == "interior" else "uncovered_cols"
@@ -530,6 +558,36 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
                 out["banxin_by_cut"].append({"页": pg, **x})
     return out
+
+
+def three_way(res: dict | None) -> dict:
+    """漏列三项合看（只告警，不拦）：有墨 0 格列（不含版心／邻叶）、页缘外半列字、边外字（对侧＋待看）。
+    state：``none``＝没算（没定字层／没读到原图）；``partial``＝算了但边外字没算（没原图／border_detect／opencv）；``ok``＝三项都算了。
+    没算不是 0 命中：调用方必须把 ``none``／``partial`` 报出来，不能当通过。"""
+    if not res or not res.get("checked_pages"):
+        return {"state": "none", "text": "⚠漏列自检没算（没取到定字层）——不代表没漏列"}
+    if not res.get("ink_pages"):
+        return {"state": "none", "text": "⚠漏列自检没算（没读到原图／列窗口，只剩拓扑侧）——不代表没漏列"}
+    unc = sorted({x["页"] for x in res.get("uncovered_cols", []) if x["原因"] not in ("banxin_by_cut", "neighbor_leaf")})
+    edge = sorted({x["页"] for x in res.get("edge_strip_pages", [])})
+    outer_ok = res.get("outer_strip_checked", 0) > 0
+    outer = sorted({x["页"] for x in res.get("outer_strip_pages", []) if x.get("侧") in ("对侧", "待看")}) if outer_ok else []
+    hit = sorted(set(unc) | set(edge) | set(outer))
+    tc = res.get("text_col_counts") or {}
+    odd: list[int] = []
+    if len(tc) >= 20:                     # 逐页列数与同册中位比：少 2 列以上（先只提示，页型不同的页会有误报）
+        med = sorted(tc.values())[len(tc) // 2]
+        odd = sorted(pg for pg, n in tc.items() if n <= med - 2)
+    parts = [f"有墨0格列 {len(unc)} 页", f"页缘半列 {len(edge)} 页", f"边外字 {len(outer)} 页" if outer_ok else "边外字没算"]
+    text = "漏列三项：" + "、".join(parts)
+    if hit:
+        text += "；命中页 " + "、".join(str(x) for x in hit[:12]) + ("…" if len(hit) > 12 else "") + "——看图核"
+    if odd:
+        text += f"；列数比同册中位少 2 列以上 {len(odd)} 页（" + "、".join(str(x) for x in odd[:10]) + ("…" if len(odd) > 10 else "") + "，看图核）"
+    if not outer_ok:
+        text = "⚠" + text + "（边外字没算，不代表没漏）"
+    text += "；三项都没命中也不代表没漏列（召回约七成）"
+    return {"odd_cols": odd, "state": "ok" if outer_ok else "partial", "text": text, "unc": unc, "edge": edge, "outer": outer, "hit": hit}
 
 
 def counts(res: dict | None) -> dict | None:

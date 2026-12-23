@@ -1497,3 +1497,17 @@ def test_drop_new_cells(tmp_path):
     kl.write_text("u\t新格键\t理由\tkeep_human\taction\t依据\n9\t1:1:3\t理由\t\tdrop_new\t\n", encoding="utf-8")
     assert "人裁" in bt.drop_new_cells(new2, d2, rows2, {"1:1:3": "字"}, str(kl))[1][0]
     assert [x["a"] for x in new2["pages"][0]["columns"][0]["cells"]][-1] == "1:1:3"
+
+
+def test_reconcile_char_cord(tmp_path):
+    import json
+    ch = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "甲", "u": 1}, {"a": "1:1:2", "c": "乙", "u": 2}]}]}]}
+    cd = {"pages": [{"page": 1, "cells": [{"a": "1:1:1", "box": [0, 0, 1, 1]}, {"a": "1:1:2", "box": [0, 0, 1, 1]}, {"a": "1:1:3", "box": [0, 0, 1, 1]}]}]}
+    (tmp_path / "001.char.json").write_text(json.dumps(ch), encoding="utf-8")
+    (tmp_path / "001.cord.json").write_text(json.dumps(cd), encoding="utf-8")
+    gone, errs = bt.reconcile_char_cord(tmp_path, "001", ["1:1:3"])
+    assert gone == ["1:1:3"] and errs == []
+    assert [c["a"] for c in json.loads((tmp_path / "001.cord.json").read_text())["pages"][0]["cells"]] == ["1:1:1", "1:1:2"]
+    (tmp_path / "001.cord.json").write_text(json.dumps(cd), encoding="utf-8")
+    gone, errs = bt.reconcile_char_cord(tmp_path, "001", [])
+    assert gone == [] and errs and "1:1:3" in errs[0]
