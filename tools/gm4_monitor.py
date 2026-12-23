@@ -67,6 +67,19 @@ BORROW_SOURCE_WS = ["995ejelvk0", "988mhdsvsz", "96mid1ogzk"]      # 殿本也�
 _STALE_RE = re.compile(r"页表\s*rev|格号不在现行账|没字可比|重切|抄件|窗口对不上|u\s*迁移|换图源")
 
 
+def _human_admissions(ws):
+    """该册 provenance=human 且没标 stale 的刻例：[{ev, rb}]。按主键（ws, instance_id）翻页读一遍，每页 5000 行。"""
+    out, last = [], ""
+    while True:
+        rows = q(f"SELECT instance_id, provenance, json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb, "
+                 f"json_extract(evidence,'$.stale') st FROM glyph_admissions WHERE ws='{ws}' AND instance_id>'{last.replace(chr(39), chr(39)*2)}' "
+                 f"ORDER BY instance_id LIMIT 5000")
+        out += [{"ev": r["ev"], "rb": r["rb"]} for r in rows if r["provenance"] == "human" and r["st"] is None and r["ev"]]
+        if len(rows) < 5000:
+            return out
+        last = rows[-1]["instance_id"]
+
+
 def void_human_exemplars():
     for ws in BORROW_SOURCE_WS:
         ids = {"real": set(), "stale": set()}
@@ -85,24 +98,24 @@ def void_human_exemplars():
             p = json.loads(r["raw"]).get("payload", {})
             if p.get("v") == "removed":
                 ids["real"].update(p.get("events", []))
+        # 读量（用户 12-23 在意）：旧写法对每 40 个事件号各发一条 glyph_admissions 的 json_extract IN 查询，每条都扫该册全部刻例行
+        # （殿本一趟 447 条、约 5 万行一条）。改成每册只按主键翻页读一遍 human 刻例（带 ws、按 instance_id 翻页），本地对事件号。
+        adm = _human_admissions(ws)
         for k in ("real", "stale"):
             lst = sorted(ids[k] - unv)
+            want = set(lst)
+            rows = [r for r in adm if r["ev"] in want]
             n = 0
-            for i in range(0, len(lst), 40):
-                part = ",".join("'" + x.replace("'", "''") + "'" for x in lst[i:i + 40])
-                rows = q(f"SELECT json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb FROM glyph_admissions "
-                         f"WHERE ws='{ws}' AND provenance='human' AND json_extract(evidence,'$.stale') IS NULL "
-                         f"AND json_extract(evidence,'$.event') IN ({part})")
-                if k == "stale" and rows:
-                    # 已改挂到迁移副本、且副本在决定表现行有效的，不算异常（与 void_retire 同一判断 human_follow.rehung_ok）
-                    evs = sorted({r["ev"] for r in rows if r["rb"]})
-                    ok_ev = set()
-                    for j in range(0, len(evs), 40):
-                        pp = ",".join("'" + x.replace("'", "''") + "'" for x in evs[j:j + 40])
-                        ok_ev |= {r["id"] for r in q(f"SELECT id FROM text_decision WHERE ws='{ws}' AND level='human' AND id IN ({pp})")}
-                    n += sum(1 for r in rows if not rehung_ok({"rebind_from": r["rb"]}, r["ev"] in ok_ev, k))
-                else:
-                    n += len(rows)
+            if k == "stale" and rows:
+                # 已改挂到迁移副本、且副本在决定表现行有效的，不算异常（与 void_retire 同一判断 human_follow.rehung_ok）
+                evs = sorted({r["ev"] for r in rows if r["rb"]})
+                ok_ev = set()
+                for j in range(0, len(evs), 40):
+                    pp = ",".join("'" + x.replace("'", "''") + "'" for x in evs[j:j + 40])
+                    ok_ev |= {r["id"] for r in q(f"SELECT id FROM text_decision WHERE ws='{ws}' AND level='human' AND id IN ({pp})")}
+                n += sum(1 for r in rows if not rehung_ok({"rebind_from": r["rb"]}, r["ev"] in ok_ev, k))
+            else:
+                n += len(rows)
             # 真撤：应为 0，不为 0 告警；换切分/页表（stale）：只报数不告警（要换挂新格号，不退样本）
             emit("void_human_exemplars", n, "刻例", dim={"ws": ws, "cause": k}, n=len(lst),
                  warn=1 if k == "real" else None, alarm=1 if k == "real" else None,

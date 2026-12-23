@@ -1,0 +1,1 @@
+- **gm4_monitor 的 void_human_exemplars 读量降到每册一遍（GM4 12-23）**：原来对每 40 个已撤事件号各发一条 `glyph_admissions … json_extract IN` 查询，每条都扫该册全部刻例行（殿本一趟 447 条、约 5 万行一条，全天 0.70 亿行）；改成每册按主键（ws, instance_id）翻页读一遍 human 刻例，本地对事件号。全唐文、康熙对拍结果一致（值、n 都同）。该计数一天一次就够，请定时的一边别每小时跑。
