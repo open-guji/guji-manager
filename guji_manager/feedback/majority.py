@@ -231,7 +231,7 @@ GROUPS.update({
     "p:詔諂": "詔諂",
 })
 MIN_TRIALS = 3
-MIN_FRAC = 2 / 3
+MIN_FRAC = 1.0        # 12-23 用户 12-22 12:33 PST 口径 + 总管令：票有分歧（含 2:1）退待审，不取多数（CV4：三国志 2:1 的 5 格全错）
 BY = "AI文意多数"
 STEP = "char_decide"
 
@@ -250,7 +250,7 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     if len(ties) > 1:
         return None, dict(votes), "并列第一，无多数"
     if k / n < min_frac - 1e-9:
-        return None, dict(votes), f"{k}/{n} 不到 2/3"
+        return None, dict(votes), f"{k}/{n} 票有分歧（须全部一致），退待审"
     return ch, dict(votes), None
 
 

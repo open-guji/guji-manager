@@ -716,7 +716,7 @@ def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str |
     """「文意多数」档（M 档，混用字组规则 v3 第 10.2 节，用户 12-04 批；GM3 12-06 并入 release_gate）：返回不能入档的原因，可入档返回 None。
 
     入档条件：①``r["group"]`` 是授权多数票的组（``feedback.majority.GROUPS``，现只有 jys 己已巳）且 ``ch`` 在组内；
-    ②``r["votes"]``（{字: 票数}，逐码位不折叠）合计 ≥3 次独立判断（可用 ``n_trials`` 补空票数），``ch`` 独占第一且 ≥2/3；
+    ②``r["votes"]``（{字: 票数}，逐码位不折叠）合计 ≥3 次独立判断（可用 ``n_trials`` 补空票数），``ch`` 独占第一且全部一致（12-23 起不取 2:1 多数）；
     ③前后字搭配硬检查不矛盾（只拦）。M 档**不是放行**：事件 ``admit_ok=false``、``low_conf=true``，不进 A 档放行数、覆盖率、金标；
     人裁、已有 AI 钉的格不盖由写入器（``feedback.majority.plan``）管。"""
     from .feedback.majority import GROUPS, MIN_FRAC, MIN_TRIALS
@@ -733,7 +733,7 @@ def majority_gate(ch: str, r: dict, ctx: tuple[str, str] | None = None) -> str |
     if any(int(v) >= k for c, v in votes.items() if c != ch):
         return f"「{ch}」{k}/{n} 票不是独占第一"
     if k / n < MIN_FRAC - 1e-9:
-        return f"「{ch}」{k}/{n} 不到 2/3"
+        return f"「{ch}」{k}/{n} 票有分歧（须全部一致）"
     if ctx is None and isinstance(r.get("ctx"), dict):
         ctx = (r["ctx"].get("left") or "", r["ctx"].get("right") or "")
     if ctx is not None:

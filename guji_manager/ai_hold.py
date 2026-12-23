@@ -166,3 +166,55 @@ def blocked_human(ws: str, book: str, u: int) -> str | None:
     except OSError:
         pass
     return None
+
+
+#: 易混对（GM3 12-23，总管 12-23 定）：只有「机器首选相同」这一条第二证据时，属这些对的不算第二证据
+EASY_CONFUSED_PAIRS = frozenset(frozenset(x) for x in ("丸九", "太大", "干千", "正止", "己已", "已巳", "己巳", "日曰", "戌戍", "千于", "未末", "祇祗", "侯候"))
+_PLACEHOLDERS = "〓□▣○"
+
+
+def _real_n(s: str) -> int:
+    return sum(1 for c in (s or "") if c not in _PLACEHOLDERS and not c.isspace())
+
+
+def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, str]:
+    """夹注半格（a/b）的 AI 级放行，满足下面全部条件才解除暂停、照用户 12-10「C 全放开」落字（GM3 12-23，总管令）：
+    ① 事件载荷带 ``ctx``（写入时判断所用的前后文），L+R 真字 ≥ ``MIN_CTX``——也就是在带空上下文闸的版本上写出的，老事件没有 ctx＝不放；
+    ② 第二证据：AI 字等于整理本字（``ref``）；或等于机器首选（``machine``）且与其他候选字不构成易混对（丸九、太大、干千、正止…）；
+    ③ 不是异体对（登记表 variant）、没有 hold_flag（variant_tie／iron_near_pair）、没有 diff_hold。
+    人裁压着的格由 land-web 自己的「AI 不盖人裁」处理，这里不管。返回 (放不放, 原因)。"""
+    p = p or {}
+    if isinstance(p, str):
+        import json as _j
+        try:
+            p = _j.loads(p)
+        except ValueError:
+            p = {}
+    if not ch:
+        return False, "没有字"
+    try:
+        from .ctx_window import MIN_CTX
+    except ImportError:
+        MIN_CTX = 4
+    c = p.get("ctx") or {}
+    if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
+        return False, "事件没带足够上下文（老事件或空上下文），半格不放"
+    if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
+        return False, "卡上有 variant_tie／iron_near_pair／diff_hold 标记"
+    ref, mach = (p.get("ref") or ""), (p.get("machine") or "")
+    others = {x for x in (ref, mach, *(p.get("cand") or "")) if x and x != ch and x not in _PLACEHOLDERS}
+    if variants is None:
+        try:
+            from .feedback.majority import registry_variant_pairs
+            variants = registry_variant_pairs()
+        except Exception:  # noqa: BLE001
+            variants = frozenset()
+    if any(frozenset((ch, x)) in variants for x in others):
+        return False, "与其他候选互为异体，须看图"
+    if ref and ch == ref and ref not in _PLACEHOLDERS:
+        return True, "AI 字＝整理本字"
+    if mach and ch == mach and mach not in _PLACEHOLDERS:
+        if any(frozenset((ch, x)) in EASY_CONFUSED_PAIRS for x in others):
+            return False, "只有机器首选相同，且属易混对，不算第二证据"
+        return True, "AI 字＝机器首选"
+    return False, "没有第二证据（AI 字既不是整理本字也不是机器首选）"
