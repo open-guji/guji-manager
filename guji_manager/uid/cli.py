@@ -1517,6 +1517,18 @@ def cmd_rehome_pins(a) -> None:
         print(f"已写迁移事件 {r['挪']} 条：{r['files'][:3]}")
 
 
+def _fresh_chars(book: str, page: int, store) -> dict[str, str]:
+    """现行 char_decide 的 {"列:格": 字}；产物比现行切分旧（或没有）→ 空，不拿旧读数认格。"""
+    from .._cv import cells_step, page_key
+    key = page_key(page)
+    cut, dec = store.manifest(book, cells_step(book)).get(key), store.manifest(book, "char_decide").get(key)
+    if cut is None or dec is None or float(dec.ts) < float(cut.ts):
+        return {}
+    raw = store.read_raw(book, "char_decide", key) or {}
+    cols = (raw.get("char_decide") or raw).get("columns") or []
+    return {str(c["id"]).split(":", 2)[2]: c.get("char") for col in cols for c in col.get("chars") or [] if c.get("id")}
+
+
 def cmd_anchor_shift(a) -> None:
     """换图重拆后：给平移页上带框的确认事件（人裁、AI 钉）补新图坐标的锚（先 `uid advance --shift-revs` 入账，再跑这个）。
     框按两版页表的平移（右上原点：右缘、上缘）挪；再与 u 在新账行里对应的格互核，对不上不写、报出来。缺省只报数，--write 追加 feedback/anchors/<册>.jsonl。"""
@@ -1567,17 +1579,20 @@ def cmd_anchor_shift(a) -> None:
                               "u": an.get("u"), "page": pg, "bbox": bb, "shift": sh[pg], "old_rev": used[pg], "level": str((e.payload or {}).get("level") or "")})
     led, store, memo = Ledger.load(a.book), ProductStore(), {}
 
-    def cell_box(page, u):
+    def cells_of(page):
+        """现行切分的 {(列, 格, 左右): (框, 类)}；没有现行产物 → None。按框认格不靠账。"""
         if page not in memo:
-            sha = page_cells_sha(a.book, page, store)
-            line = led.by_sha(page, sha) if sha else None
-            vs = _cells_versions(a.book, page, store) if line else []
-            cur = vs[-1] if vs and vs[-1][0] == "current" else None
-            memo[page] = ({int(v): c for c, v in line["map"].items()}, _cell_index(cur[3])) if (line and cur) else \
-                (None, "本页没有现行切分产物或账里没有这份切分（先 uid advance --shift-revs）")
-        inv, idx = memo[page]
-        if inv is None:
-            return None, idx
+            vs = _cells_versions(a.book, page, store)
+            memo[page] = _cell_index(vs[-1][3]) if vs and vs[-1][0] == "current" else None
+        return memo[page]
+
+    def cell_box(page, u):
+        idx = cells_of(page)
+        sha = page_cells_sha(a.book, page, store)
+        line = led.by_sha(page, sha) if sha else None
+        if line is None or idx is None:
+            return None, "本页没有现行切分产物或账里没有这份切分（先 uid advance --shift-revs）"
+        inv = {int(v): c for c, v in line["map"].items()}
         cell = inv.get(int(u))
         if cell is None:
             return None, f"u{u} 不在本页现行账行"
@@ -1585,6 +1600,19 @@ def cmd_anchor_shift(a) -> None:
         slot = rest.rstrip("abcdefghijklmnopqrstuvwxyz")
         hit = idx.get((int(col), int(slot), rest[len(slot):]))
         return (hit[0], cell) if hit else (None, f"现行切分里没有 {cell} 的框")
+
+    def match_box(page, bbox):
+        """现行切分里和这个框重合的格（按 iou 降序）＋现行读字；读字只认比现行切分新的 char_decide。"""
+        idx = cells_of(page)
+        if idx is None:
+            return []
+        hits = sorted(((AS._iou(bbox, box), col, slot, sub) for (col, slot, sub), (box, _k) in idx.items()), reverse=True)
+        chars = _fresh_chars(a.book, page, store)
+        out = []
+        for v, col, slot, sub in hits[:2]:
+            cid = f"{a.book}:{page}:{col}:{slot}{sub}"
+            out.append((v, cid, chars.get(f"{col}:{slot}{sub}")))
+        return out
 
     if getattr(a, "count_only", False):      # 只数：哪些带框确认的锚还停在换图前的坐标（不互核、不写）
         from collections import Counter as _C0
@@ -1594,7 +1622,7 @@ def cmd_anchor_shift(a) -> None:
         if a.out:
             Path(a.out).write_text("".join(json.dumps({k: v for k, v in x.items()}, ensure_ascii=False) + "\n" for x in items), encoding="utf-8")
         return
-    rows, bad = AS.plan(items, shifts, cell_box, new_rev, old_rev)
+    rows, bad = AS.plan(items, shifts, cell_box, new_rev, old_rev, match_box=match_box)
     if a.write and rows:
         pf.parent.mkdir(parents=True, exist_ok=True)
         raw = pf.read_text(encoding="utf-8") if pf.exists() else ""
