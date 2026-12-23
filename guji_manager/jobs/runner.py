@@ -1653,7 +1653,14 @@ class Job:
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):
             args += ["--report", str(self.diff_dir)]
-        out = self.guji(*args, write=True, outcome="failed")
+        if sp.get("pages") and sp["pages"] != "all":
+            args += ["--pages", str(sp["pages"])]             # 只重跑部分页：存包检查只拦本单跑的页（12-23 #31235）
+        try:
+            out = self.guji(*args, write=True, outcome="failed")
+        except StageError as e:
+            if e.code == 2 and "不存：" in str(e):             # 存包页检查没过＝数据问题，重跑不会变好：记 blocked、不自动回队
+                raise StageError("blocked", f"存包页检查没过（数据问题，不自动重跑）：{str(e)[:600]}", 2) from e
+            raise
         m = re.search(r"已存：(\S+?)（([^）]*)）", out)
         name = m.group(1) if m else None
         label = name.rsplit("/", 1)[-1] if name else f"?-{change}"

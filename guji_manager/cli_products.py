@@ -245,7 +245,9 @@ def _page_check(args, root: Path) -> dict:
         nonbody = {}
     steps = [x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None
     from .col_leak import ws_id
-    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id())
+    pg = str(getattr(args, "pages", "all") or "all")
+    ran = None if pg == "all" else (PG.parse_allow(pg) or None)      # 只重跑部分页的单：只拦本单跑的页
+    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran)
     allow = PG.parse_allow(args.allow_pages)
     bad = PG.blocks(pc, allow, args.allow_why, for_push=True)
     if bad:

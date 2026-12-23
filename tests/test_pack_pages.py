@@ -146,3 +146,15 @@ def test_zero_pages_with_skipped_page_type_are_reported(tmp_path):
         json.dumps({"border_detect_gate_manifest": {"page_type": "label"}}), encoding="utf-8")
     pc = PG.check(tmp_path, "bk")
     assert pc["zero_skipped"] == {"2": "label"} and "2:label" in PG.note(pc)
+
+
+def test_partial_run_only_blocks_pages_this_job_ran(tmp_path):
+    """#31235：只跑第 4 页，底包带来的第 2 页 0 字不拦（只告警）；本单跑的页变 0 字仍拦。"""
+    _book(tmp_path, pages=(2,))
+    pc = PG.check(tmp_path, "bk", ran_pages={4})
+    assert pc["zero_text"] == [] and pc["zero_unrun"] == [2] and PG.blocks(pc) == [] and "不是本单跑的" in PG.note(pc)
+    _book(tmp_path / "x", pages=(2, 4))
+    pc = PG.check(tmp_path / "x", "bk", ran_pages={4})
+    assert pc["zero_text"] == [4] and PG.blocks(pc)
+    pc = PG.check(tmp_path / "x", "bk")                          # 整册单：照旧全拦
+    assert pc["zero_text"] == [2, 4]
