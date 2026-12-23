@@ -810,10 +810,17 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             row = None if borrowed_clash(db, db_id0) else db.conn.execute(
                 "SELECT patch_png FROM instances WHERE instance_id=?", (db_id0,)).fetchone()
             if row is None:
-                res.errors.append(f"{e.target.key}: 缓存里没有字块 {ckey}")
-                res.skipped += 1
-                continue
-            lib_png = bytes(row[0])
+                # 缓存里没有、库里也没有：用 step4 自己的切块函数按现行产物的页图和格框现切一张（与 bindings 的
+                # `_patch_renderer` 同一条路，经 RunContext.materialize；要原图在本机，没有就切不出）。
+                # 全唐文 79 格就是这样一直没入库（GM2 12-23）。缺省关（GUJI_GLYPH_RENDER_FALLBACK=1 开；还没在两本书上验过，12-23 全唐文本机 cv 与册配置版本不符切不出）。
+                if os.environ.get("GUJI_GLYPH_RENDER_FALLBACK", "0") == "1":
+                    path = _render_patch(book, rkey, cache)
+                if path is None:
+                    res.errors.append(f"{e.target.key}: 缓存里没有字块 {ckey}")
+                    res.skipped += 1
+                    continue
+            else:
+                lib_png = bytes(row[0])
         import numpy as np
         img = (cv2.imdecode(np.frombuffer(lib_png, np.uint8), cv2.IMREAD_GRAYSCALE)
                if lib_png is not None else cv_imread(str(path), cv2.IMREAD_GRAYSCALE))
@@ -1064,6 +1071,22 @@ def _ledger_page(book: str, page: int, memo: dict) -> tuple[dict, str]:
             last, ts = {}, ""
         memo[key] = (last, ts)
     return memo[key]
+
+
+_RENDERERS: dict = {}
+
+
+def _render_patch(book: str, rkey: str, cache):
+    """缓存没有的字块现切（step4 的 char_patch 生产函数）；切不出返回 None。"""
+    try:
+        if book not in _RENDERERS:
+            from .._cv import ProductStore
+            from open_guji_cv.feedback import bindings as _b
+            _RENDERERS[book] = _b._patch_renderer(book, ProductStore(), cache)
+        r = _RENDERERS[book]
+        return r(rkey) if r else None
+    except Exception:                                    # noqa: BLE001
+        return None
 
 
 def _ledger_cell_of_u(book: str, page: int, u, memo: dict) -> str | None:
