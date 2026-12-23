@@ -1,0 +1,1 @@
+- 新增只读检查 `guji_manager.ops.pack_vs_booktext`：书文对主包按页对一遍（CV4 的 A 放行格找不到 u＋B 书文列数少于包、C 同 u 字不符过多，CV2 的 D 包里列判非正文 0 格），出 `BOOK.<ws>.<册>.PACKBT.*` TVQ 与明细 tsv。后汉书 30／28／29 册试跑与 CV4 的应报清单一致（12-23）。
