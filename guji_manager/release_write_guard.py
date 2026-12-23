@@ -133,6 +133,9 @@ def carved_form_problem(p: dict) -> str | None:
     # 库首位不能只靠整理本自动入库的刻例撑着（CV0 12-23：那样库首位与整理本是同一路，独立证据只剩看图；康熙 03 五个错标「為」）：
     # ``lib1_ref_only``（cv glyph_match 的 cand_ref_only 里含 lib1）为真 → 不放；没有这个键的旧产物，须带 ``lib1_nonref``（脚本查字形库得的
     # 「不靠整理本入库的刻例数」）≥1，否则不放、挂待审。
+    gap = p.get("lib_gap")      # 库首位与次选（登记异体）的分差；<0.005（同 cv LIB_TIE_GAP／iron_near_pair_gap）库首位不单独作证，人裁刻例撑着也一样（CV0 12-23，专管史記擊／撃）
+    if p.get("lib_tie") or (isinstance(gap, (int, float)) and not isinstance(gap, bool) and gap < 0.005):
+        return "刻形通道：库首位与次选分差小于 0.005（lib_tie），库首位不单独作证，挂待审"
     if p.get("lib1_ref_only"):
         return "刻形通道：库首位只靠整理本入库的刻例，与整理本是同一路，不算独立证据，挂待审"
     if "lib1_ref_only" not in p:
