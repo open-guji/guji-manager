@@ -192,3 +192,16 @@ def test_out_of_cand_uses_book_codepoint_norm():
     nrm = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z", cn.canon)
     f = lambda o: [r for r in o if r["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and r["window"] == "all"][0]["value"]
     assert f(nrm) == 0.0
+
+
+def test_http_400_stops_not_zero(tmp_path):
+    """中心库返回 400（如 /v1/sql 缺 x-guji-src）：必须报错停下、RUN_STATUS=0，不能当成「0 行」继续出指标（协调者 12-23）。"""
+    import json, argparse, gm3_metrics_nightly as nt
+    class Bad:
+        def rows_page(self, *a, **k):
+            raise RuntimeError("HTTP 400 缺 x-guji-src")
+    a = argparse.Namespace(ws=["w1"], state_dir=str(tmp_path / "s"), out_dir=str(tmp_path / "o"), carve_tsv=[], void_archive=None, gates=None,
+                           active=None, snapshot=None, book_config=False, sleep=0, no_pull=False, now="2026-12-23T10:30:00Z")
+    assert nt.run(a, client=Bad()) == 1
+    r = [json.loads(x) for x in (tmp_path / "o" / "2026-12-23.jsonl").read_text().splitlines()]
+    assert r[0]["value"] == 0 and "400" in r[0]["detail"]["failed"]["w1"] and len(r) == 1
