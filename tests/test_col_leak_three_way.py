@@ -27,3 +27,10 @@ def test_hit_in_any_of_three():
 def test_clean_ok():
     r = CL.three_way(_res())
     assert r["state"] == "ok" and not r["hit"]
+
+
+def test_odd_col_count_and_disclaimer():
+    tc = {i: 8 for i in range(1, 30)}
+    tc[7] = 5
+    r = CL.three_way(_res(text_col_counts=tc))
+    assert r["odd_cols"] == [7] and "不代表没漏列" in r["text"]

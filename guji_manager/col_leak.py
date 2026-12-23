@@ -514,6 +514,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                     out["outer_strip_pages"].append({"页": pg, **x})
         out["checked_pages"] += 1
         out["ink_pages"] += gray is not None
+        out.setdefault("text_col_counts", {})[pg] = r["n_text_cols"]       # 逐页正文列数（三项合看的「列数异常」提示用）
         for k in ("interior", "uncovered"):
             for x in r[k]:
                 tgt = "interior_zero_cols" if k == "interior" else "uncovered_cols"
@@ -545,13 +546,21 @@ def three_way(res: dict | None) -> dict:
     outer_ok = res.get("outer_strip_checked", 0) > 0
     outer = sorted({x["页"] for x in res.get("outer_strip_pages", []) if x.get("侧") in ("对侧", "待看")}) if outer_ok else []
     hit = sorted(set(unc) | set(edge) | set(outer))
+    tc = res.get("text_col_counts") or {}
+    odd: list[int] = []
+    if len(tc) >= 20:                     # 逐页列数与同册中位比：少 2 列以上（先只提示，页型不同的页会有误报）
+        med = sorted(tc.values())[len(tc) // 2]
+        odd = sorted(pg for pg, n in tc.items() if n <= med - 2)
     parts = [f"有墨0格列 {len(unc)} 页", f"页缘半列 {len(edge)} 页", f"边外字 {len(outer)} 页" if outer_ok else "边外字没算"]
     text = "漏列三项：" + "、".join(parts)
     if hit:
         text += "；命中页 " + "、".join(str(x) for x in hit[:12]) + ("…" if len(hit) > 12 else "") + "——看图核"
+    if odd:
+        text += f"；列数比同册中位少 2 列以上 {len(odd)} 页（" + "、".join(str(x) for x in odd[:10]) + ("…" if len(odd) > 10 else "") + "，看图核）"
     if not outer_ok:
         text = "⚠" + text + "（边外字没算，不代表没漏）"
-    return {"state": "ok" if outer_ok else "partial", "text": text, "unc": unc, "edge": edge, "outer": outer, "hit": hit}
+    text += "；三项都没命中也不代表没漏列（召回约七成）"
+    return {"odd_cols": odd, "state": "ok" if outer_ok else "partial", "text": text, "unc": unc, "edge": edge, "outer": outer, "hit": hit}
 
 
 def counts(res: dict | None) -> dict | None:
