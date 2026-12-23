@@ -79,6 +79,57 @@ def bulk_refusal(ws: str, rows: list[dict], given: str | None) -> str | None:
 SIB = "~u"
 
 
+def _vol_variants(book: str) -> list[str]:
+    b = str(book)
+    out = {b, b.zfill(2), b.zfill(3)}
+    if b.isdigit():
+        out.add(str(int(b)))
+    return sorted(out)
+
+
+def orphan_cells(cur, ws: str, rows: list[dict]) -> list[dict]:
+    """撤裁定后『没人管』的格（GM4 12-23）：被撤行指向的格，在**本册**（册＋格号＋u 三者都对）里既没有开着的待审卡，
+    决定表里撤掉这些行之后也没有别的有效（human／ai）confirm。u 每册自己编号，所以一律按册查，不能只按 u。
+    ``rows`` 取 plan 的 drop 行（要有 key、u、id）。返回 [{book, cell, u, key, ids}]。"""
+    cells: dict[tuple[str, str, int], dict] = {}
+    for r in rows:
+        key, u = r.get("key"), r.get("u")
+        if not key or u is None or ":" not in str(key):
+            continue
+        book, cell = str(key).split(":", 1)
+        c = cells.setdefault((book, cell, int(u)), {"book": book, "cell": cell, "u": int(u), "key": key, "ids": set()})
+        c["ids"].add(str(r.get("id") or "").removesuffix("~u"))
+    out = []
+    by_book: dict[str, list[dict]] = {}
+    for c in cells.values():
+        by_book.setdefault(c["book"], []).append(c)
+    for book, cs in by_book.items():
+        vols = _vol_variants(book)
+        pv = ", ".join(["%s"] * len(vols))
+        cl = sorted({c["cell"] for c in cs})
+        open_cards: set[tuple[str, int]] = set()
+        for i in range(0, len(cl), 100):
+            part = cl[i:i + 100]
+            cur.execute(f"SELECT cell, u FROM pending_live WHERE ws = %s AND vol IN ({pv}) AND state = 'open' AND cell IN ({', '.join(['%s'] * len(part))})",
+                        [ws, *vols, *part])
+            open_cards |= {(a, int(b)) for a, b in cur.fetchall() if b is not None}
+        us = sorted({c["u"] for c in cs})
+        valid: dict[int, set[str]] = {}
+        for i in range(0, len(us), 100):
+            part = us[i:i + 100]
+            cur.execute(f"SELECT u, id FROM text_decision WHERE ws = %s AND book = %s AND kind = 'confirm' AND level IN ('human', 'ai') "
+                        f"AND u IN ({', '.join(['%s'] * len(part))})", [ws, book, *part])
+            for u, i_ in cur.fetchall():
+                valid.setdefault(int(u), set()).add(str(i_).removesuffix("~u"))
+        for c in cs:
+            if (c["cell"], c["u"]) in open_cards:
+                continue
+            if valid.get(c["u"], set()) - c["ids"]:
+                continue
+            out.append({**c, "ids": sorted(c["ids"])})
+    return out
+
+
 def _vol(cell: str | None) -> str | None:
     return cell.split(":", 1)[0] if cell and ":" in cell else None
 
@@ -300,6 +351,8 @@ def main(argv=None) -> None:
                     help="命中人判裁定时，用户点头后带演练给的指纹才实删（也认环境变量 GUJI_APPROVE_VOIDS）")
     ap.add_argument("--confirm-bulk", default=None, metavar="令牌",
                     help=f"单次超过 {BULK_CELLS} 格时，带演练给的令牌才实删")
+    ap.add_argument("--allow-orphan", action="store_true",
+                    help="撤完有格没有开着的待审卡、也没有别的有效裁定时，缺省拒做（GM4 12-23）；确认那些格另有人管（或已开卡）才加")
     ap.add_argument("--apply", action="store_true", help="实删（不加只演练）")
     args = ap.parse_args(argv)
     id_set = None
@@ -366,6 +419,14 @@ def main(argv=None) -> None:
            "rows": [{k: r[k] for k in ("path", "id", "key", "u", "char", "model", "batch", "human")} for r in all_drop]}
     if human and not approved:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
+    if all_drop and args.kind == "confirm":
+        orph = orphan_cells(conn.cursor(), ws, all_drop)
+        if orph:
+            rep["无卡孤格"] = {"n": len(orph), "cells": [f"{o['key']}(u{o['u']})" for o in orph[:50]]}
+            if args.apply and not args.allow_orphan and not rep.get("refused"):
+                rep["refused"] = (f"撤完有 {len(orph)} 格没有开着的待审卡、也没有别的有效裁定（会没人管）：先给它们开卡"
+                                  "（guji pending add <册> <格号> --recheck --from-void --expect-u <格号>=<u> --text-id …），"
+                                  "或确认另有人管后加 --allow-orphan")
     bulk = bulk_refusal(ws, all_drop, args.confirm_bulk)
     if bulk:
         rep["bulk"] = {"cells": len({r.get("key") for r in all_drop}), "token": bulk_token(ws, all_drop)}
