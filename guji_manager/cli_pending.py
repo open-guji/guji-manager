@@ -58,7 +58,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="add：这批是『裁定已撤→重开待审』；每个格号都必须带 --expect-u 格号=u（册由位置参数给），只给 u 或只给格号都拒")
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
-    p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown）")
+    p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
+    p.add_argument("--unknown-why", default=None, help="add --allow-unknown 时必填：为什么说不清原因（写进 pending_reason_detail，结果里报数）")
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
     p.add_argument("--event", default="", help="resolve：落成的人裁事件 id")
@@ -452,6 +453,12 @@ def cmd_pending(a) -> int:
             if "pending_reason" not in doc and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
+            if "pending_reason" not in doc:
+                if not (getattr(a, "unknown_why", None) or "").strip():
+                    sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
+                doc["pending_reason"] = "unknown"
+                doc["pending_reason_detail"] = "手挂说不清：" + a.unknown_why.strip()
+                print(f"⚠ 本次 {len(a.refs)} 张待审卡以 unknown 挂上（理由：{a.unknown_why.strip()}）——请尽快归到已有原因", file=sys.stderr)
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}

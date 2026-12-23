@@ -212,7 +212,10 @@ def test_cli_add_requires_reason(tmp_path):
     with pytest.raises(SystemExit):
         run(["pending", "add", "vol04", "1:1:9", "--reason", "不存在", *base])
     run(["pending", "add", "vol04", "1:1:9", "--note", "x", "--reason", "ref_ocr_diff", *base])
-    run(["pending", "add", "vol04", "1:1:8", "--note", "x", "--allow-unknown", *base])
+    with pytest.raises(SystemExit) as e2:                    # 12-23：--allow-unknown 要带理由
+        run(["pending", "add", "vol04", "1:1:8", "--note", "x", "--allow-unknown", *base])
+    assert "unknown-why" in str(e2.value)
+    run(["pending", "add", "vol04", "1:1:8", "--note", "x", "--allow-unknown", "--unknown-why", "测试：说不清", *base])
 
 
 def test_reconcile_stamps_page_sha_top_level_without_rewriting(tmp_path):

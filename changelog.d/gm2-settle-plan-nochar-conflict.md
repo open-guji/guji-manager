@@ -1,2 +1,3 @@
 - 待审对账（settle-sync）plan()：①最新一票是切坏／认不出／残坏（seg_defect／unrec／damaged）、又读不到书文时缺省不关卡（GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为）；②同册同格最新字票与更早的人裁字不同（新旧不一致）不关卡，结果里 conflict_cards 提示复核（复审卡照旧；GUJI_SETTLE_CONFLICT_CLOSE=1 退回）；③config/settle_skip_items.json 点名的卡不关。12-23 对账误关 591 张的修法（脉经、康熙、全唐文等回放：27 张要留开卡全开、13 张不一致 12 开、75 张非字票 69 开，余下 3 张是后来有人裁／AI 确认无字，合理关闭）。
 - 本人名单（GUJI_OWNER_IDS）缺失走了内置旧名单退路时，对账结果带 `owner_ids_legacy`（「名单缺失，走了退路」）并在 stderr 与 pending-settle 输出明说；owner_ids.legacy_used()。
+- `guji pending add --allow-unknown` 现在必须同时给 `--unknown-why` 理由（写进 pending_reason_detail，并在 stderr 报数）；12-23 殿本手挂攒了 64 张 unknown。
