@@ -846,7 +846,23 @@ def sha_miss_streak(root: Path, text_id: str, items: set[str]) -> list[str]:
     return sorted(i for i, n in cur.items() if n >= SHA_MISS_ALARM)
 
 
-def run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
+def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dict:
+    """骨架的数据目录一律放 ``<root>/data-home``：不顺着环境里的 GUJI_DATA_HOME 落到别人的副本
+    （数据目录＝$GUJI_DATA_HOME/<分支>/<工作区 id>，同工作区 id 的副本共用；史記 12-23：骨架把 SJ 新拉的 gdh_p 的 base 清空）。
+    子进程（guji db pull／push）继承这个环境变量。"""
+    root = Path(root)
+    old = os.environ.get("GUJI_DATA_HOME")
+    os.environ["GUJI_DATA_HOME"] = str(root / "data-home")
+    try:
+        return _run(text_id, *args, root=root, **kw)
+    finally:
+        if old is None:
+            os.environ.pop("GUJI_DATA_HOME", None)
+        else:
+            os.environ["GUJI_DATA_HOME"] = old
+
+
+def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
         merge_1x: bool = False, include_ai: bool = False,
