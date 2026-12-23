@@ -1,2 +1,0 @@
-- `glyphdb_admit`：库里 provenance=human_revoked_<日期> 的格，写事件早于或等于撤销日的不再重放收回（原来被「机器刻例升人裁」那条路撤了重进；脉经 2:64:3:18a「千」）；晚于撤销日的新人裁才可能重进。入库行的页／列／位优先取事件 target，缺（会员票只带格键）就从格键取，不再写空页、col 0、idx 0 的残行（tests/test_glyphdb_admit_revoked.py）。
-- 已撤样本的比对由日期改按时刻：库里 evictions 有撤例时刻（`at`）就用它，事件 ts 晚于它才可重进（同日先撤后裁放行、先裁后撤挡住）；没有撤例时刻时事件日早于撤销日的挡、晚于的放行，同日的不自动入库也不丢，记进 `ConsumeResult.revoked_hold` 列清单。
