@@ -400,7 +400,7 @@ def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
 def test_recheck_card_closes_when_vote_equals_book_text_and_reports_why():
     """GM4 12-23：殿本 9 张复审卡，票字＝书文现字，裁定早于复审开出，对账一直不关且不说原因。"""
     from guji_manager.review import settle_sync as S
-    it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": {"recheck": True}, "at": "2026-12-22T06:00:00Z"}
+    it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": {"recheck": True, "recheck_intent": "verify_landed"}, "at": "2026-12-22T06:00:00Z"}
     hist = {"i1": [dict(it, at="2026-12-22T06:00:00Z")]}
     ev = [{"id": "e_old", "u": 5, "key": "01:50:6:2", "ts": "2026-09-07T00:00:00Z", "v": "confirm", "lv": "human", "shape": "八"},
           {"id": "e_new", "u": 5, "key": "01:50:6:2", "ts": "2026-11-10T00:00:00Z", "v": "confirm", "lv": "human", "shape": "人"}]
@@ -420,7 +420,7 @@ def test_recheck_card_closes_when_vote_equals_book_text_and_reports_why():
     assert S.plan([it], ev2, hist, {}, recheck_text_ok=ok3, recheck_text_why=why3) == []
     # 没有书文读口：保持旧行为并说明
     st = {}
-    assert S.plan([it], ev, hist, {}, stats=st) == [] and "书文读口没配" in st["why_open"]["i1"]
+    assert S.plan([it], ev, hist, {}, stats=st) == [] and "规则没开" in st["why_open"]["i1"]
 
 
 def test_no_hit_reports_reason():
@@ -432,3 +432,15 @@ def test_no_hit_reports_reason():
     st = {}
     S.plan([it], [], {}, {}, stats=st)
     assert "没有已确认" in st["why_open"]["i2"]
+
+
+def test_recheck_without_intent_or_ask_again_never_closed_by_text():
+    """复审卡可能是有人带着疑问挂的：存量卡没有 recheck_intent 一律当 ask_again，票字＝书文也不关（GM4／总管 12-23）。"""
+    from guji_manager.review import settle_sync as S
+    ev = [{"id": "e", "u": 5, "key": "01:50:6:2", "ts": "2026-11-10T00:00:00Z", "v": "confirm", "lv": "human", "shape": "人"}]
+    ok, why = S.make_recheck_text_rule(lambda item: {"c": "人"})
+    for doc in ({"recheck": True}, {"recheck": True, "recheck_intent": "ask_again"}):
+        it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": doc, "at": "2026-12-22T06:00:00Z"}
+        st = {}
+        assert S.plan([it], ev, {"i1": [it]}, {}, stats=st, recheck_text_ok=ok, recheck_text_why=why) == []
+        assert "开卡意图" in st["why_open"]["i1"]

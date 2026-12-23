@@ -604,6 +604,10 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
     out_dir = ws / "reports" / book / "_land"
     products = products_of(ws)
     rc = _E.read_recheck(Path(a.recheck), book) if a.recheck else {}
+    if rc:                                                     # 开卡意图必填（GM4 12-23）：verify_landed＝只为核对落没落；ask_again＝请人再看
+        if getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
+            raise SystemExit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落，票字＝书文时对账可自动关）或 ask_again（请人再看，对账不自动关）")
+        rc = {c: {**info, "recheck_intent": a.recheck_intent} for c, info in rc.items()}
     rows, kinds = _E.read_seg_flags(Path(a.seg_flags), products, book) if a.seg_flags else ([], [])
     hand = hand_without_alt(ws, book, a.text_id, chapter_of(book))          # 手加格没有候选字：补 alt（只补这一个键）
     res = cv_pending_cells(ws, book, out_dir, extra=list(rc) + hand)
@@ -658,6 +662,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text-id", default=None, help="book-text 条目 id（缺省按工作区取）；（全唐文 995ejelvk0、史記 988g3f0wsu、殿本 96mid1ogzk）")
     p.add_argument("--pending-json", help="直接给新待审格 json（{cells:[…]} 或数组）；只对一册用。缺省调 cv pending-cells")
     p.add_argument("--recheck", help="复审格清单 tsv（格号<TAB>说明<TAB>旧人裁 id<TAB>旧字<TAB>时间），并进条目 doc")
+    p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="配 --recheck 必填：这批复审卡的开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看）")
     p.add_argument("--no-pull", action="store_true", help="不先 db pull --only 拉这一册的条目文件")
     p.add_argument("--seg-flags", help="同字对照自检旗表 tsv（seg_defect --gate 出的，旁边要有 .meta.json）")
     p.add_argument("--export-char", help="本次导出的 <章>.char.json（算锚点类待审原因 A01–A03 用）")

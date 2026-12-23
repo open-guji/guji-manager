@@ -143,6 +143,9 @@ def make_recheck_text_rule(text_of, same=None):
     eq = same or (lambda a, b: a == b)
 
     def _check(it, ev, hits):
+        intent = (it.get("doc") or {}).get("recheck_intent")
+        if intent != "verify_landed":      # 没写意图的存量卡一律当 ask_again：有人带着疑问挂的，不替人关（GM4／总管 12-23）
+            return False, f"复审卡开卡意图是 {intent or '没写（存量卡）'}，不是 verify_landed，不按「票字＝书文」关；开卡后有新票才关"
         if ev.get("v") != "confirm" or not ev.get("shape"):
             return False, "最新裁定不是带字的 confirm"
         cell = text_of(it)
@@ -285,7 +288,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                                 "why": f"对账：复审卡，最新裁定（{ev['id']}，{ev.get('ts') or '?'}）的字与书文现字相同，且没有更晚的相反裁定"})
                     continue
                 why_open(f"复审卡：最新裁定 {ev.get('ts')}（{ev.get('lv')}，{ev.get('shape') or ev.get('v')}）不晚于复审开出 {since}；"
-                         + (recheck_text_why(it, ev, hits) if recheck_text_why else "书文读口没配，不能按「票字＝书文」放行"))
+                         + (recheck_text_why(it, ev, hits) if recheck_text_why else "「票字＝书文」放行规则没开（GUJI_SETTLE_RECHECK_TEXT=1 且配 GUJI_BOOK_TEXT_ROOT）"))
                 if stats is not None:
                     stats["recheck_kept"] = stats.get("recheck_kept", 0) + 1
                 continue
@@ -427,7 +430,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
     text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     rt_ok = rt_why = None
-    if os.environ.get("GUJI_BOOK_TEXT_ROOT") and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "1") != "0":
+    if os.environ.get("GUJI_BOOK_TEXT_ROOT") and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
         from ..charnorm import codepoints_of, load_norm
         try:
             _same = load_norm(None, codepoints_of(data, "")).same

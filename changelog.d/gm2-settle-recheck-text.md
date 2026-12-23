@@ -1,1 +1,1 @@
-- 待审对账 pending-settle：复审卡里最新裁定的字等于书文现字、且无更晚相反裁定时关卡（要 GUJI_BOOK_TEXT_ROOT；GUJI_SETTLE_RECHECK_TEXT=0 关）；没关的卡逐格报原因，--cells 给了几格、关几格、没有开着的卡几格也报。
+- 复审卡开卡意图 recheck_intent（verify_landed／ask_again）：guji pending add --recheck 与 guji land --recheck 必填；存量卡没有该字段一律当 ask_again。pending-settle 的「票字＝书文关复审卡」只对 verify_landed 生效，缺省关（GUJI_SETTLE_RECHECK_TEXT=1 才开）。

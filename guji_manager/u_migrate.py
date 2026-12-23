@@ -977,7 +977,7 @@ def add_recheck(st, cell: str, doc: dict, *, u: int | None, now_char: str | None
         merged["alt"] = recheck_alt(merged, now_char)
         return st.put(r, op="add", by=by, why="u 迁移挂不上（并入）", doc=merged, state="open",
                       **({"u": u} if u is not None and r.get("u") is None else {}))
-    doc = {**doc, "alt": recheck_alt(doc, now_char)}
+    doc = {**doc, "alt": recheck_alt(doc, now_char), "recheck_intent": "ask_again"}
     return st.add(cell, doc, by=by, src=src, why="u 迁移挂不上", u=u)
 
 
