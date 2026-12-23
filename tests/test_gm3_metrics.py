@@ -205,3 +205,10 @@ def test_http_400_stops_not_zero(tmp_path):
     assert nt.run(a, client=Bad()) == 1
     r = [json.loads(x) for x in (tmp_path / "o" / "2026-12-23.jsonl").read_text().splitlines()]
     assert r[0]["value"] == 0 and "400" in r[0]["detail"]["failed"]["w1"] and len(r) == 1
+
+
+def test_event_ctx_missing_rate():
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", **({"machine": "甲"} if i < 5 else {})}} for i in range(25)]
+    out = M.release_quality("w", rows, set(), "2026-12-23T00:00:00Z")
+    r = [x for x in out if x["tag"].endswith("EVENT_CTX_MISSING_RATE") and x["window"] == "all"][0]
+    assert r["value"] == 0.8 and r["n"] == 25 and r["quality"] == "GOOD"
