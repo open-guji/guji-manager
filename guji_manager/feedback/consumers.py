@@ -7,6 +7,8 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
+
+from .levels import HUMAN_PROV_SQL, is_human_prov
 from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
 from .decide_events import invalidate_decide
 
@@ -600,7 +602,7 @@ def _lib_newer(db, db_id: str, e: Event, ts_of) -> bool:
     更早的票后消费，就把新票压掉（vol04:143:9:16 10-24 改判 由，10-22 的 山 晚两小时才消费，库里留 山）。
     证据里查不到事件时间的老刻例按老规矩处理（后消费的覆盖）。"""
     row = db.conn.execute("SELECT provenance, evidence FROM admissions WHERE instance_id=?", (db_id,)).fetchone()
-    if row is None or not str(row[0]).startswith("human"):
+    if row is None or not is_human_prov(row[0]):
         return False
     try:
         ev = json.loads(row[1] or "{}")
@@ -711,7 +713,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 res.superseded += 1
                 continue
             row = db.conn.execute("SELECT provenance FROM admissions WHERE instance_id=?", (db_id,)).fetchone()
-            if row is not None and str(row[0]).startswith("human"):
+            if row is not None and is_human_prov(row[0]):
                 from .._cv import evict_instance
                 evict_instance(db, db_id, reason=f"withdrawn:{e.id}")
                 res.withdrawn += 1
@@ -852,7 +854,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if prov == "human" and (e.payload or {}).get("level") not in ("human", "ai"):
             res.no_level += 1
         if prov == "auto":
-            if prev is not None and str(prev[0] or "").startswith("human"):
+            if prev is not None and is_human_prov(prev[0]):
                 res.skipped += 1
                 res.ai_skip_human += 1
                 continue
@@ -866,7 +868,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # admit_instance 的主键幂等闸会把人裁挡掉（记 skipped），库里仍是 auto。所以同字也撤旧再进；
         # 但这是「升级」不是「撤库」，撤例审计行要删掉，否则后面 glyph_store_sync 把它当成这一格被撤过。
         upgrade = (prov == "human" and prev is not None and not stale and prev[1] == shape and prev[2] == shape
-                   and not str(prev[0] or "").startswith("human"))
+                   and not is_human_prov(prev[0]))
         if stale or upgrade or (prev is not None and (prev[2] != shape or prev[1] != shape)):
             from .._cv import evict_instance
             had_ev = upgrade and db.conn.execute(
@@ -885,7 +887,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         if db.conn.execute(
                 "SELECT 1 FROM admissions a JOIN instances i USING(instance_id) "
                 "  LEFT JOIN sources s ON s.source_id = i.source_id "
-                " WHERE a.instance_id = ? AND a.provenance NOT LIKE 'human%' "
+                " WHERE a.instance_id = ? AND NOT (" + HUMAN_PROV_SQL.format(col="a.provenance") + ") "
                 "   AND COALESCE(s.pipeline_version, '') != 'v1'",
                 (twin,)).fetchone() and twin_src != "v2":
             from .._cv import evict_instance
@@ -914,7 +916,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                     "SELECT a.provenance FROM admissions a JOIN instances i USING(instance_id) "
                     "  JOIN sources s ON s.source_id = i.source_id "
                     " WHERE a.instance_id = ? AND s.pipeline_version = 'v1'", (t,)).fetchone()
-                if row and not str(row[0]).startswith("human"):
+                if row and not is_human_prov(row[0]):
                     from .._cv import _unpng
                     from .._cv import verify_pair_elastic
                     n = dict(db.conn.execute(

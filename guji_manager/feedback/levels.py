@@ -196,3 +196,19 @@ def provenance(level: str, by: str, channel: str) -> dict:
     if level == "human" and is_ai_by(by):
         raise ValueError(f"level=human 时 by 必须是点按钮的人的账号，不能是 AI 名：{by!r}（AI 自己写入的用 level=ai）")
     return {"level": level, "by": str(by), "channel": channel}
+
+
+#: 字形库 admissions.provenance 里「已退出样本」的前缀：人裁被撤后刻例退样本，来路改 human_revoked_<日期>（方案 C，12-22）。
+#: 它以 "human" 开头，但**不是人裁**——凡「以 human 开头就当人裁」的判断都改走 is_human_prov／HUMAN_PROV_SQL。
+#: human_stale_* 沿用旧口径（并回 human），要改先问 GM2。
+REVOKED_PROV_PREFIX = "human_revoked_"
+
+
+def is_human_prov(p) -> bool:
+    """字形库来路是不是人裁：human、human_stale_* 算；human_revoked_*（已退样本）不算。"""
+    s = str(p or "")
+    return s.startswith("human") and not s.startswith(REVOKED_PROV_PREFIX)
+
+
+#: 同上的 SQL 片段（列名按需 .format(col=...)）：provenance 是人裁。
+HUMAN_PROV_SQL = "{col} LIKE 'human%' AND {col} NOT LIKE 'human\\_revoked\\_%' ESCAPE '\\'"

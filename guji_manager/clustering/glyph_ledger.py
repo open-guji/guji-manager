@@ -33,6 +33,8 @@ CLI `glyph-db stats`、控制台字形库页、体检共用这一份口径，别
 
 from __future__ import annotations
 
+from ..feedback.levels import is_human_prov
+
 import json
 import sqlite3
 from collections import Counter, defaultdict
@@ -101,7 +103,7 @@ def _prov_class(p: str | None) -> str:
     """来路归类：human_stale_* 这类历史标记并回 human。"""
     if not p:
         return "unknown"
-    return "human" if p.startswith("human") else p
+    return "human" if is_human_prov(p) else p
 
 
 def shadow_duplicates(c: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -730,7 +732,7 @@ def crosscheck(db_path: str | Path, *, book: str | None = None, drift: bool = Fa
             if book and not cell.startswith(f"{book}:"):
                 continue
             n_lib += 1
-            human = (prov or "").startswith("human")
+            human = is_human_prov(prov)
             base = {"instance_id": iid, "cell": cell, "char": ch, "provenance": prov, "admitted_at": at,
                     "v1_guess": iid in v1 and iid not in v1_map}
             x = excl.get(cell)
