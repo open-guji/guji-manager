@@ -432,6 +432,22 @@ def _fallback_cond() -> str:
             f" AND NOT EXISTS (SELECT 1 FROM event e WHERE e.job_id = j.id AND e.stage = 'dispatch' AND e.at > {cut}))")
 
 
+#: 同册抢单（12-23 Ops 查到的竞态：#31052/#31053、#31039/#31041、#30931）：派单器派出的单在被领走前不算「在跑」，
+#: 自领机会先领走同册的另一张，派出去的那张到了机器上就领不到。自领（不指定单号）时，同书同册有一张「queued 且 N 分钟内有
+#: dispatch 事件」的别的单，就不领这一张；超过 N 分钟没被领走就放开（派单机失联等）。派单领自己那张（指定单号）不受影响。
+#: GUJI_JOBS_DISPATCH_HOLD_MIN 改分钟数，0＝关闭。
+DISPATCH_HOLD_MIN = float(os.environ.get("GUJI_JOBS_DISPATCH_HOLD_MIN") or 10)
+
+
+def _hold_cond() -> str:
+    if DISPATCH_HOLD_MIN <= 0:
+        return "1"
+    cut = f"strftime('%Y-%m-%dT%H:%M:%fZ','now','-{int(DISPATCH_HOLD_MIN * 60)} seconds')"
+    return ("(?4 IS NOT NULL OR j.book IS NULL OR NOT EXISTS (SELECT 1 FROM job r WHERE r.status = 'queued' AND r.id <> j.id"
+            " AND r.book = j.book AND coalesce(r.book_id, '') = coalesce(j.book_id, '')"
+            f" AND EXISTS (SELECT 1 FROM event e WHERE e.job_id = r.id AND e.stage = 'dispatch' AND e.at > {cut})))")
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -448,11 +464,12 @@ WHERE j.status = 'queued'
   AND coalesce(json_extract(j.spec, '$.disk_min_gb'), 0) <= ?{free}   -- 单要的磁盘下限（GB）：本机现有空闲不够就不领（#30311 整库嵌入写满盘）
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
        OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
+  AND {hold}   -- 同册有刚派出去、还没被领走的单：自领不抢（见 DISPATCH_HOLD_MIN）
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond())
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
 
 
 def _local_free_gb() -> float:
