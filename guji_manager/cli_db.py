@@ -433,8 +433,12 @@ def cmd_db(args) -> None:
         raise SystemExit("--only 只用于 pull／push／sync")
 
     if args.action == "push":
-        _print(push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
-                                   no_glyph=args.no_glyph, with_glyph=args.with_glyph))
+        res = push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
+                             no_glyph=args.no_glyph, with_glyph=args.with_glyph)
+        _print(res)
+        if with_glyph_wanted(args.with_glyph) and not args.no_glyph and not args.dry_run and not res.get("glyph_exported"):
+            print("⚠️  --with-glyph 但没导出字形库账本：本机 glyph.db 与上次记录的指纹一致（没有变化），字形库表没推。"
+                  "要确认写进了中心库，请从中心库读回，别读本机工作区。", file=sys.stderr)
         return
 
     if args.action == "sync":
