@@ -88,14 +88,15 @@ def cmd_advance(a) -> None:
         print(f"ⓘ 平移取自页表 r{int(o.lstrip('rR')):03d}→r{nrev:03d}：{len(sh)} 页有平移（{dict(list(sh.items())[:8])}）", file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
-                    skip_shift_suspect=True if getattr(a, "skip_shift_suspect", False) else None)
+                    skip_shift_suspect=not getattr(a, "shift_stop", False))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
     if r.get("shift_suspect"):
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
-              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3", file=sys.stderr)
+              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
+        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
         sys.exit(3)
     from .retired_hang import report as _hang
     h = _hang(r["book"], r.get("gone_u") or [])

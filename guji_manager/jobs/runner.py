@@ -1352,6 +1352,12 @@ class Job:
         try:
             out = self.guji(*args)
         except StageError as e:
+            if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
+                m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
+                pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
+                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）", level="warn")
+                return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
             return

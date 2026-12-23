@@ -978,10 +978,12 @@ def test_advance_stops_on_systematic_shift_without_table(fb, monkeypatch):
     led = _shift_scenario(monkeypatch)
     n = len(led.lines)
     with pytest.raises(uid.ShiftSuspect, match="--shift"):
-        uid.advance(B, FakeStore(), booktext=None)
+        uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=False)
     assert len(Ledger.load(B).lines) == n
     with pytest.raises(uid.ShiftSuspect):
-        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True, skip_shift_suspect=False)
+    r = uid.advance(B, FakeStore(), booktext=None)               # 缺省：只跳过该页、列出
+    assert list(r["shift_suspect"]) == [1] and len(Ledger.load(B).lines) == n
 
 
 def test_advance_with_shift_inherits_all_u_and_records_shift(fb, monkeypatch):
@@ -1125,8 +1127,8 @@ def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
                         lambda store, book, pg, with_chars=True: prev_from(store, book, pg) if pg == 1
                         else source.PageCut(pg, "D9+p9", new2, bx(new2)))
     with pytest.raises(uid.ShiftSuspect):
-        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
-    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True, skip_shift_suspect=False)
+    r = uid.advance(B, FakeStore(), booktext=None)
     assert list(r["shift_suspect"]) == [1] and r["entered"] == 1
     led2 = Ledger.load(B)
     assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
@@ -1156,8 +1158,3 @@ def test_shift_from_tables_refuses_resize_and_new_source():
         shift_from_tables(old, _pt(("1a", 1, "b", "s1:y", [{"crop": [5, 0, 10, 10]}])))
 
 
-def test_advance_shift_skip_env_default(fb, monkeypatch):
-    _shift_scenario(monkeypatch)
-    monkeypatch.setenv("GUJI_UID_SHIFT_SKIP", "1")
-    r = uid.advance(B, FakeStore(), booktext=None, dry_run=True)
-    assert list(r["shift_suspect"]) == [1]
