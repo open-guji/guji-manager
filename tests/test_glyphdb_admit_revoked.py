@@ -152,3 +152,46 @@ def test_readmit_revoked_without_exemplar_leaves_no_empty_eviction(lib):   # 千
     rows = c.execute("SELECT char, reason, at FROM evictions WHERE instance_id=?", (f"v2:{KEY}",)).fetchall()
     c.close()
     assert rows == [("千", "只退样本 t", "2026-12-23T05:37:51+00:00")] and _prov(lib) == "human"
+
+
+def _ev_row(p, char, reason, at):
+    c = sqlite3.connect(p)
+    c.execute("INSERT INTO evictions(instance_id, char, reason, at) VALUES(?,?,?,?)", (f"v2:{KEY}", char, reason, at))
+    c.commit(); c.close()
+
+
+def _seed_old_auto(p):
+    g = GlyphDB(p)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance="auto", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    c = sqlite3.connect(p)
+    c.execute("UPDATE admissions SET admitted_at='2026-01-01T00:00:00+00:00' WHERE instance_id=?", (f"v2:{KEY}",))
+    c.commit(); c.close()
+
+
+def test_eviction_only_blocks_older_event_and_passes_newer(lib):    # 只有撤例行（无 revoked 来路、入库早于撤例）
+    _seed_old_auto(lib)
+    _ev_row(lib, "千", "只退样本 t", "2026-12-23T05:37:51+00:00")
+    glyphdb_admit([(_ev("2026-12-23T01:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "auto"
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"
+
+
+def test_empty_eviction_row_does_not_block(lib):                    # 字空且原因空的撤例行不算撤销
+    _seed_old_auto(lib)
+    _ev_row(lib, None, None, "2026-12-23T09:00:00+00:00")
+    glyphdb_admit([(_ev("2026-12-23T08:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"
+
+
+def test_same_second_admission_counts_in_library(lib):              # 入库时刻不早于撤例时刻＝在库，不挡
+    g = GlyphDB(lib)
+    assert g.admit_instance(f"v2:{KEY}", "千", _png(), provenance="auto", page="64", col=3, idx=18, edition_tag="b")
+    g.conn.commit(); g.close()
+    c = sqlite3.connect(lib)
+    at = c.execute("SELECT admitted_at FROM admissions WHERE instance_id=?", (f"v2:{KEY}",)).fetchone()[0]
+    c.close()
+    _ev_row(lib, "千", "只退样本 t", at)
+    glyphdb_admit([(_ev("2026-12-23T00:00:00Z"), None)], db_path=str(lib))
+    assert _prov(lib) == "human"

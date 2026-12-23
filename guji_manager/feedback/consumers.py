@@ -916,6 +916,22 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 if hold:
                     res.revoked_hold.append(f"{e.target.key}\t{shape}\t{e.id}\t{ev_ts}")
                 continue
+        # 只有 evictions 行的撤销（没有 human_revoked_ 来路，如只退样本时删了 admissions／别的撤例）：同一个「撤没撤」判法
+        # （ops.glyph_evicted.evicted_now）——入库时刻不早于撤例时刻就算在库；字空且原因空的行不算撤销（升级／重入记账留下的，
+        # 四庫 13 格、脉经千）；带 restored 的不算。撤了而且事件不晚于撤例时刻的，挡住（旧事件不收回已撤的）。
+        if prev is None or not str(prev[0] or "").startswith(REVOKED_PROV_PREFIX):
+            ev_row = db.conn.execute(
+                "SELECT at FROM evictions WHERE instance_id = ? AND ((char IS NOT NULL AND char != '') OR (reason IS NOT NULL AND reason != '')) "
+                "AND COALESCE(reason, '') NOT LIKE '%restored%' ORDER BY at DESC LIMIT 1", (db_id,)).fetchone()
+            if ev_row and ev_row[0]:
+                adm_row = db.conn.execute("SELECT admitted_at FROM admissions WHERE instance_id = ?", (db_id,)).fetchone()
+                at_s, adm_s = str(ev_row[0]), str((adm_row or [""])[0] or "")
+                in_lib = bool(adm_s) and adm_s >= at_s
+                ev_d = re.sub(r"\D", "", str(e.ts or ""))[:14]
+                if not in_lib and ev_d and ev_d <= re.sub(r"\D", "", at_s)[:14]:
+                    res.skipped += 1
+                    res.reasons[e.id] = "已撤（撤例行）"
+                    continue
         # 来源按事件 level 写（GM2 12-22，接 CV3 草稿；脉经 v2:6:40:9:14「十」被 AI 看图标成「干」却记成 human 的根因）：
         # level=ai → provenance=auto（同 glyph_audit 改标路径）；其余（human、会员票、`user`、来源不明）一律仍按 human，不降级。
         # AI 级不覆盖库里已有的人裁刻例（同字不动、异字不改判），记 ai_skip_human。只管新入库，旧刻例不动。
