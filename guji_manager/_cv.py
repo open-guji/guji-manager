@@ -288,6 +288,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "edition_for": ("core.ledger_edition", "edition_for"),
     "ledger_path": ("variant_ledger", "ledger_path"),
     "are_variants": ("variants", "are_variants"),
+    "is_variant_pair": ("steps.seed_admit_pick", "is_variant_pair"),
     "variants_of": ("variants", "variants_of"),
     "edge_tier": ("variants", "edge_tier"),
     "NotFound": ("errors", "NotFound"),
