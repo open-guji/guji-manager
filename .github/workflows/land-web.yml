@@ -20,7 +20,7 @@ env:
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
-  LAND_WEB_SKIP_VOLS: "995ejelvk0:060;988g89tszv:31;988g25ri0x:05"   #  12-22 19:40Z GM2 同意放开汉书 33/34、后汉书 02/03/04（land-web 对账与文本格号不一致的格会拒落：ledger_cell_mismatch；只读核 7 册人裁待落 0）。  12-22 10:40Z 总管令：只停后汉书 02/03/04/05、汉书 31/33/34（编号账未改号，按 u 落字整册暂停）；07/14/32 恢复；其余书照跑；改号核过后移除
+  LAND_WEB_SKIP_VOLS: "995ejelvk0:060;988g89tszv:31;988g25ri0x:05;993dm79nup:01"   #  12-22 19:40Z GM2 同意放开汉书 33/34、后汉书 02/03/04（land-web 对账与文本格号不一致的格会拒落：ledger_cell_mismatch；只读核 7 册人裁待落 0）。  12-22 10:40Z 总管令：只停后汉书 02/03/04/05、汉书 31/33/34（编号账未改号，按 u 落字整册暂停）；07/14/32 恢复；其余书照跑；改号核过后移除
   # 1.x 册也落（改已发布文本，用户 12-05「落，按小版本升」）：开 swap/<册>-1x PR、过 local_check 自合进 dev；
   # 殿本这四册只走 land-web（Book 12-06，收单 GUJI_COLLECT_SKIP_VOLS 一直跳过）。格式同上
   LAND_WEB_ALLOW_1X: "96mid1ogzk:01,02,03,05"   # 12-22 暂停后放开：落前核人裁账（读到 0／不足／没拉齐一律拦，见 land_web.human_ledger_problem）
