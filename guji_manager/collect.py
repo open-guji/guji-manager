@@ -1983,9 +1983,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         if a.dry_run:                              # 演练没写票：这次新票按票上的字算（真跑时写完再从 human_chars 取）
             for k, (c, _) in votes_now.items():
                 want[k] = (c, "票（未写）")
-        # cv human_chars 的放行名单（AI_OVERRIDE_BATCH_PREFIXES，confirm-recheck-* 等）让 AI 批次压人裁；现行次序是
+        # 旧 cv（<0.12.21）的放行名单让 AI 批次压人裁（12-23 已改）；留着按 u 复核，现行次序是
         # 用户本人裁定＞读者票＞AI（12-22 定，晚于 11-29 名单）。本轮票以外、由 human_chars 取来的字，按 u 再核一次最新人裁／读者票，
-        # 字不同就不落（cv 改好前由 manager 拦，GM2 12-23 I2/B6，全唐文 021 u5570/u14646）。
+        # 字不同就不落（GM2 12-23 I2/B6，全唐文 021 u5570/u14646）。
         _hc_w = {k: v for k, v in want.items() if k in hc and k not in votes_now}
         if _hc_w:
             try:

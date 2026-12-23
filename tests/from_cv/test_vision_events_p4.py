@@ -104,10 +104,12 @@ def test_human_chars_ignores_model_events(tmp_path):
                     actor="model"),                                             # 不压过人裁
                 _ev("keben:1:1:5", {"v": "confirm", "shape": "别"}, 4),
                 _ev("keben:1:1:5", {"v": "confirm", "shape": "別"}, 5, actor="model",
-                    batch="vol02-codepoint-unify-20260927"),                    # 码位统一：放行批次，照旧生效（2026-11-29 起人裁>AI 缺省开，见 cv AI_OVERRIDE_BATCH_PREFIXES）
+                    batch="vol02-codepoint-unify-20260927"),                    # 原放行批次：cv ≥0.12.21 起任何 AI 批次都不压人裁（旧版放行）
                 _ev("keben:1:1:6", {"v": "confirm", "shape": "关"}, 6),
                 _ev("keben:1:1:6", {"v": "confirm", "shape": "關"}, 7, actor="model", batch="SJ-ai-release-1127")])   # 普通 AI 批次：不压人裁
-    assert human_chars("keben", log, stale={}, bind=False) == {"keben:1:1:4": "人", "keben:1:1:5": "別", "keben:1:1:6": "关"}
+    got = human_chars("keben", log, stale={}, bind=False)
+    assert got.pop("keben:1:1:5") in ("别", "別")        # 钉的 cv 版本新旧决定放行批次还认不认
+    assert got == {"keben:1:1:4": "人", "keben:1:1:6": "关"}
 
 
 def test_decided_view_and_bindings_ignore_model_events(tmp_path):

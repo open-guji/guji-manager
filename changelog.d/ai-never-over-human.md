@@ -1,0 +1,1 @@
+- land-web：AI 级事件不再因 `override_human`／放行批次盖掉已有人裁（口径：本人裁定＞已确认读者票＞AI，配 cv 同改）。

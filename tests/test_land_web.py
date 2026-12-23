@@ -448,12 +448,6 @@ def test_cell_file_a_mismatch():
     assert L.cell_file_a_mismatch({"item": "pi_x", "u": 1, "a": "1:1:1"}, "9:9:9") is None
 
 
-def test_ai_may_override():
-    assert L.ai_may_override({"ovr": 1, "batch": "x"})
-    assert not L.ai_may_override({"ovr": None, "batch": "SJ-歲暫歸一-1125"})
-    assert not L.ai_may_override({})
-
-
 def test_blocked_human_file():
     from guji_manager import ai_hold
     assert ai_hold.blocked_human("96mid1ogzk", "24", 4118)
