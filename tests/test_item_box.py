@@ -60,6 +60,17 @@ def test_no_u_guard(tmp_path, monkeypatch):
         st.put(None, op="open", id="pi_x", cell="1:1:1", state="open", doc={})
     r = P.reconcile(st, [_cell("11:3:4"), _cell("12:1:1")], src="pipeline", us={"11:3:4": 7})
     assert r["开"] == ["11:3:4"] and r["无u"] == ["12:1:1"] and len(st.items) == 1
+    assert r["无u明细"][0]["cell"] == "12:1:1" and r["无u明细"][0]["cands"] == "甲" and "身份账" in r["无u明细"][0]["reason"]
+    from guji_manager import land
+    f = land.write_no_u(tmp_path, "1", "bk", r["无u明细"])
+    assert f.read_text(encoding="utf-8").splitlines()[1].split("\t")[:4] == ["bk", "1", "12:1:1", "甲"]
+    # 应急放行：开得出来，但条目带记号
+    monkeypatch.setattr(P, "need_u", lambda ch: False)
+    monkeypatch.setattr(P, "has_ledger", lambda ch: True)
+    monkeypatch.setenv("GUJI_ALLOW_PENDING_NO_U", "1")
+    st2 = _store(tmp_path / "b")
+    r2 = P.reconcile(st2, [_cell("12:1:1")], src="pipeline", close_missing=False)
+    assert r2["开"] == ["12:1:1"] and next(iter(st2.items.values())).get("no_u_override") is True
     monkeypatch.setattr(P, "need_u", lambda ch: False)
     r = P.reconcile(st, [_cell("12:1:1")], src="pipeline", close_missing=False)
     assert r["开"] == ["12:1:1"] and r["无u"] == []
