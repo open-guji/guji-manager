@@ -1774,7 +1774,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                                and "pull" in _load_state(pre_state).get("done", {})
                                and "sync" not in _load_state(pre_state)["done"]):
         if _pull(ws, env, 3):
-            return {"status": "blocked", "why": _why("guji db pull 失败")}
+            return {"status": "blocked", "why": _why("guji db pull 失败")}      # 拉不到就停：按 u 落字核「账 u→格号」用本机账，不拿旧账接着跑（GM2/GM4 12-23）
+    elif a.no_pull:
+        print("  ⚠ --no-pull：按 u 落字核身份账用的是本机已有的 feedback/uid，可能不是最新（误拦或漏拦）；真落字前先 guji db pull", flush=True)
     fresh = a.fresh or book in (getattr(a, "_fresh_books", None) or ())
     R = Run(out / "state.json", fresh or a.dry_run, a.dry_run)
     if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
