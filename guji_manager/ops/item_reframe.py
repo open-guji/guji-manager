@@ -80,6 +80,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pages", default=None)
     ap.add_argument("--only-alt", action="store_true")
     ap.add_argument("--skip-u", default=None, help="每行一个 u 的文件：收单方给的排除名单")
+    ap.add_argument("--cells", default=None, help="只补这些格（逗号分隔，页:列:格）")
+    ap.add_argument("--limit", type=int, default=0, help="最多写几条（试写用，0＝不限）")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--no-pull", action="store_true")
     ap.add_argument("--out", default=None)
@@ -106,6 +108,11 @@ def main(argv=None) -> int:
     conn = connect()
     voted = voted_us(conn, _ws_name(ws), a.book, cand)
     todo, same, miss, skip = plan(store, a.book, pages, a.only_alt, skip_u, voted)
+    if a.cells:
+        want = {P.norm_cell(x) for x in a.cells.split(",")}
+        todo = [(r, b) for r, b in todo if r["cell"] in want]
+    if a.limit:
+        todo = todo[:a.limit]
     print(f"{text_id}/{a.book}：开着的条目 {len(store.by_state('open'))}，要补框 {len(todo)}，已有同框 {same}，缺框 {len(miss)}，已投/排除 {len(skip)}")
     if a.out:
         out = Path(a.out)
