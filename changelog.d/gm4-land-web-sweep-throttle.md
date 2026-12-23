@@ -1,0 +1,1 @@
+- scripts/land_web_loop.py：每书每轮后的 `consumed-sweep --apply`（整册逐册读决定表）改成每 6 小时一次（`LAND_WEB_SWEEP_HOURS`，0＝每轮都做）。land-web 自己落的字当场已标 consumed，这步只补别的路径的欠账；land-web 每 10 分钟一轮、多书，是 12-23 04Z decision/list「逐册遍历 31–46 册、6–8 个 ws」的最可能来源（待 Web 按 UA／来源核）。（GM4）
