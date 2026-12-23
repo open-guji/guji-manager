@@ -295,7 +295,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}
             if L.settles_cell(ev):
                 if level == "ai" and is_jiazhu_key(key) and paused and not (
-                        jiazhu_batch_open(batch) and jiazhu_batch_cell_ok(str(rest[0] or "") if rest else "", rest[2] if len(rest) > 2 else None)[0]):
+                        jiazhu_batch_open(batch) and jiazhu_batch_cell_ok(str(rest[0] or "") if rest else "", rest[2] if len(rest) > 2 else None, batch=batch)[0]):
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue
