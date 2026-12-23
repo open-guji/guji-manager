@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.117] - 2026-12-23
+
+> 发版说明（GM2）：收单不许用 AI 批次压用户裁定；撤裁定时处理来源库刻例；整册单人裁过半没绑上就不报成功；交单版式核对、按依赖（needs_deps）拦单（领单 SQL 多一个参数，已在真任务库只读验证新旧选中结果一致）；新册首包不自动标 main 的例外（--no-main、部分页／步、没跑到定字、对照单）。发完盯第一轮派单，领单不正常退回 0.8.116。
+
+`seg pins-backfill-geom`、重切预检跳过 `layout=free` 的钉（页面坐标，不需要 geom）；`seg pin` 不再拿 free 钉起稿，写出的格网钉去掉 layout 标记（配 cv 的 free／grid 钉分流，ZG 字貫 vol01）。
+- 交单预检：--pipeline（缺省 keben_body_v2）的版式与册配置明写的 layout 不一致时拒交（字貫 993dm79nup 的 24 册 layout: free 会被缺省 keben_body_v2 静默盖掉）；写 guji_default 或 guji_default@<版式>，确要覆盖加 --waive-layout "理由"。册配置没明写 layout、只靠旧 pipeline:／seg_set 推出的只告警。
+- rerun 补入字格身份账的跳过平移页日志加一句「只写本机、跑完还原，没进正式账」。
+- 能力拦截（通用）：交单按实际会跑的步把需要的包写进 spec.needs_deps（不进指纹；jobs/spec.py STEP_NEEDS 表，目前 line_ocr→paddleocr，换依赖只改表）；领单／派单 SQL 与 why_unclaimable 只放给装了的机器（本机用跑单解释器 find_spec 判断，心跳 ml_deps 也报同一解释器）。机器表里一台都没装就在交单预检告警。从 glyph_match 等后面步起跑的自由版式单不带。
+- 新册首包缺省自动标 main 的例外：存包 --no-main [原因]（job submit 也有 --no-main，进 output.no_main）；只重跑部分页（--pages）、只存部分步（--steps）、没跑到定字的单（steps.to 早于 char_decide）、对照单，不自动标。正常首包照旧。
+- 整册单遇到 cv 报「人裁过半没绑上现格」（本机缺切分产物）不再 succeeded，改 blocked「结果不可用」（GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1 可放行）；只跑部分页的单只记提示（其余页没产物，人裁绑不上是正常的）。
+
 ## [0.8.116] - 2026-12-23
 
 > 发版说明（GM2）：**增量拉库按撤销留档剔本机已撤的旧行**（旧工作区重放留档、新工作区记 seq，不整表）；收单修复（AI 字不许盖人裁或读者票、查人裁出错该批 AI 字不落、作废行不算）；入库步认只有 evictions 行的撤销、已撤样本重入不留空撤例行；按格补库命令 ops/admit_cells；整簇点选入库绑定；推库闸放行新人裁；模块环修复。
