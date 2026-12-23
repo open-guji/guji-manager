@@ -1,2 +1,0 @@
-- 交单预检：--pipeline（缺省 keben_body_v2）的版式与册配置明写的 layout 不一致时拒交（字貫 993dm79nup 的 24 册 layout: free 会被缺省 keben_body_v2 静默盖掉）；写 guji_default 或 guji_default@<版式>，确要覆盖加 --waive-layout "理由"。册配置没明写 layout、只靠旧 pipeline:／seg_set 推出的只告警。
-- rerun 补入字格身份账的跳过平移页日志加一句「只写本机、跑完还原，没进正式账」。
