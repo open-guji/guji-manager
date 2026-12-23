@@ -1266,6 +1266,20 @@ def _mark_pending_pull(data: Path, st: dict | None, old_base: dict, new_base: di
     write_state(data, **kw, **{PENDING_PULL: {"rev": rev, "changed": changed}})
 
 
+def _refresh_readonly_copies(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> dict:
+    """刷新只读借来的副本：底库清单、PUA 表、配置组。各自失败只记原因、不抛（本书数据目录的拉取另有判断）。"""
+    out: dict = {}
+    for name, fn in (("corpus_base", refresh_corpus_base), ("pua_table", refresh_pua_table), ("group_configs", refresh_group_configs)):
+        try:
+            r = fn(src, ws_dir, cache=cache, bucket=bucket)
+        except BaseException as e:  # noqa: BLE001  SystemExit 也接住
+            out[name] = f"失败：{str(e)[:120]}"
+            continue
+        if r:
+            out[name] = r
+    return out
+
+
 def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
           glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
@@ -1281,8 +1295,12 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
     if st is not None and not force:
         dirty = local_changes(ws_dir, glyph)
         if dirty:
+            # 只读借来的副本（底库清单、PUA 表、配置组）与本书数据目录分开，本书有未推改动不该挡它们（GM4 12-23：史記 02 有未推改动，
+            # 配置组 wenyuange@9 一直借不到，补候选字缺组）。拒绝前先把它们刷新，再拒绝本书数据目录的拉取。
+            refreshed = _refresh_readonly_copies(src, ws_dir, cache=cache, bucket=bucket)
             raise SystemExit(f"本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
-                             f"先 guji db push，或加 --force 丢掉本地改动")
+                             f"先 guji db push，或加 --force 丢掉本地改动"
+                             + (f"（只读副本已刷新：{refreshed}；本书数据目录没动）" if refreshed else ""))
     old_base = (st or {}).get("base", {})
     tmp = data.parent / f".{data.name}.pull.tmp"
     if tmp.exists():

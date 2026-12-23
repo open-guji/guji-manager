@@ -100,3 +100,18 @@ def test_renamed_group_warns_on_pull_and_refuses_publish(tmp_path, monkeypatch, 
         gc.build("wyd", src, tmp_path)
     with pytest.raises(SystemExit, match="已改名 wenyuange"):
         gc.publish(None, None, "wyg", src)
+
+
+def test_pull_refuses_dirty_but_refreshes_readonly_copies(tmp_path, monkeypatch):
+    """本书有未推改动时拒绝拉数据目录，但只读副本（配置组等）照样刷新（GM4 12-23，史記 02 借不到 wenyuange@9）。"""
+    calls = []
+    monkeypatch.setattr(workcopy, "central_marker", lambda ws: {"ws": "w", "branch": "main"})
+    monkeypatch.setattr(workcopy, "data_dir", lambda ws: tmp_path / "d")
+    monkeypatch.setattr(workcopy, "read_state", lambda d: {"base": {}})
+    monkeypatch.setattr(workcopy, "local_changes", lambda ws, g=None: ["02.items.jsonl"])
+    monkeypatch.setattr(workcopy, "refresh_corpus_base", lambda *a, **k: None)
+    monkeypatch.setattr(workcopy, "refresh_pua_table", lambda *a, **k: None)
+    monkeypatch.setattr(workcopy, "refresh_group_configs", lambda *a, **k: calls.append(1) or {"group-wenyuange": 9})
+    with pytest.raises(SystemExit) as e:
+        workcopy._pull(None, tmp_path)
+    assert calls and "只读副本已刷新" in str(e.value) and "group-wenyuange" in str(e.value)
