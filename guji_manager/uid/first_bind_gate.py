@@ -6,7 +6,7 @@
 多 ``MARGIN`` 条以上、且占这页裁定的 ``FRAC`` 以上，就判错位页，整次不入账（``FirstBindSuspect``），列页号和移位方向。
 不看「裁定与机器字不同」——AI 与机器字本来就常不同，只有「隔壁格对得上」才是错位的硬特征。
 标定（12-23）：全上古文 003 换列页判出 11/12（p50 页眉墨钉，隔壁也对不上，漏）；002 旧包判出 p4、p105（slot+1 整页错一格），
-别的页放行；汉书 15、21 两册 0 误拦。``GUJI_UID_FIRST_BIND_OK=1`` 放行（核过的）。读不到裁定库（没令牌、网络）不拦，只在提示里说没查。"""
+别的页放行；汉书 15、21 两册 0 误拦。``GUJI_UID_FIRST_BIND_OK=<册>:<页,页>`` ＋ ``GUJI_UID_FIRST_BIND_WHY`` 放行点名页（核过的，记日志）。读不到裁定库（没令牌、网络）不拦，只在提示里说没查。"""
 from __future__ import annotations
 
 import os
@@ -24,7 +24,7 @@ class FirstBindSuspect(SystemExit):
         lst = "；".join(f"第 {p} 页 {n} 条裁定里 {b} 条在隔壁格（{d}）对上、原位只对上 {h}" for p, (b, n, d, h) in sorted(pages.items())[:12])
         super().__init__(f"✗ {book}：{len(pages)} 页首次入账前发现按格号记的旧裁定错位（疑似换列、改过竖线、多/少一格）：{lst}。"
                          "账没建（标 main 本身不受影响）。先把这些页的旧裁定按旧包坐标迁移（补 u 副本）再建账；"
-                         "核过确实可以按格号建，才设 GUJI_UID_FIRST_BIND_OK=1")
+                         "核过确实可以按格号建，才设 GUJI_UID_FIRST_BIND_OK=<册>:<页,页>（如 002:4,105）并同时设 GUJI_UID_FIRST_BIND_WHY=<理由>；只放点名页")
 
 
 def load_rulings(book: str) -> list[tuple[str, str]] | None:
@@ -89,13 +89,56 @@ def suspect_pages(cuts: dict[int, dict[str, str | None]], rulings: list[tuple[st
     return out
 
 
+def _waiver(book: str) -> tuple[bool, set[int]]:
+    """放行变量 ``GUJI_UID_FIRST_BIND_OK``：``<册>:<页,页>[;<册>:<页>…]`` 只放行点名册的点名页（如 ``002:4,105``，其余页照拦）；
+    ``1`` 是整册整次放行（旧写法，不推荐）。两种都必须同时设 ``GUJI_UID_FIRST_BIND_WHY=<理由>``，没理由不放行。
+    返回（整册放行, 本册点名页集）。"""
+    v = (os.environ.get("GUJI_UID_FIRST_BIND_OK") or "").strip()
+    if not v:
+        return False, set()
+    if not (os.environ.get("GUJI_UID_FIRST_BIND_WHY") or "").strip():
+        print("ⓘ GUJI_UID_FIRST_BIND_OK 要同时设 GUJI_UID_FIRST_BIND_WHY=<理由>，没设，不放行", file=sys.stderr)
+        return False, set()
+    if v == "1":
+        return True, set()
+    pages: set[int] = set()
+    for part in v.split(";"):
+        b, _, ps = part.strip().partition(":")
+        if b == str(book):
+            pages |= {int(x) for x in ps.replace("，", ",").split(",") if x.strip().isdigit()}
+    return False, pages
+
+
+def _log_waive(book: str, pages) -> None:
+    import datetime as dt
+    import json
+    line = json.dumps({"ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "book": str(book), "pages": sorted(pages),
+                       "why": os.environ.get("GUJI_UID_FIRST_BIND_WHY", "")}, ensure_ascii=False)
+    print(f"ⓘ 首次建账闸放行 {book} 第 {sorted(pages)} 页（理由：{os.environ.get('GUJI_UID_FIRST_BIND_WHY')}）", file=sys.stderr)
+    try:
+        p = os.path.expanduser("~/.guji/first_bind_waive.log")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
 def check(book: str, first_pages: dict, rulings=None) -> dict[int, tuple[int, int]]:
-    """first_pages：{页: Cut}（账里还没有的页）。返回可疑页；闸关了或读不到裁定返回空。"""
-    if not first_pages or os.environ.get("GUJI_UID_FIRST_BIND_OK") == "1":
+    """first_pages：{页: Cut}（账里还没有的页）。返回可疑页；读不到裁定返回空。放行见 ``_waiver``。"""
+    if not first_pages:
+        return {}
+    whole, ok_pages = _waiver(book)
+    if whole:
+        _log_waive(book, first_pages)
         return {}
     rs = rulings if rulings is not None else load_rulings(book)
     if rs is None:
         print(f"ⓘ {book}：没读到裁定库，首次建账闸没查", file=sys.stderr)
         return {}
     cuts = {int(p): {c.id: c.c for c in (cut.cells or [])} for p, cut in first_pages.items()}
-    return suspect_pages(cuts, rs)
+    sus = suspect_pages(cuts, rs)
+    waived = {p for p in sus if p in ok_pages}
+    if waived:
+        _log_waive(book, waived)
+    return {p: v for p, v in sus.items() if p not in waived}

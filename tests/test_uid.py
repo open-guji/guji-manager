@@ -1272,4 +1272,5 @@ def test_init_from_book_text_runs_first_bind_gate(fb, monkeypatch):
     with pytest.raises(SystemExit):
         uid.init_from_book_text(B, char, cord)
     monkeypatch.setenv("GUJI_UID_FIRST_BIND_OK", "1")
+    monkeypatch.setenv("GUJI_UID_FIRST_BIND_WHY", "测试")
     assert uid.init_from_book_text(B, char, cord)["cells"] == 4
