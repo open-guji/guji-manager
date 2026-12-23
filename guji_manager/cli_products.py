@@ -191,13 +191,19 @@ def cmd_pack(args) -> None:
         except Exception:      # noqa: BLE001 —— 列不到指针不挡存包
             base_label = None
         vers = book_versions(args.book, root)
+        incomplete = _incomplete_reason(args, root)
+        if args.main and incomplete:
+            print(f"✗ 不存：这是没跑完的包（{incomplete}），不能标 main；去掉 --main 只存", file=sys.stderr)
+            sys.exit(2)
         if args.main and not _main_ok(vers.get("cv"), args.why):
             sys.exit(2)
-        auto_main = _auto_main_first(first_run, args.main, vers.get("cv"))
+        auto_main = False if incomplete else _auto_main_first(first_run, args.main, vers.get("cv"))
+        if incomplete and first_run:
+            print(f"ⓘ 没跑完的包（{incomplete}）：新册首跑也不自动标 main", file=sys.stderr)
         purity = None if (args.steps or args.no_purity) else _purity(args.book, root)
         page_check = _page_check(args, root)
         info = PK.push_products(args.book, root, label=args.label, change=args.change,
-                                vers=vers, purity=purity, page_check=page_check,
+                                vers=vers, purity=purity, page_check=page_check, incomplete=incomplete,
                                 steps=args.steps.split(",") if args.steps else None, note=args.note or "")
         print(f"已存：{info['name']}（{info['bytes'] / 1e6:.1f} MB，{info['files']} 个文件，{len(info['parts'])} 段）")
         if not args.no_record:
@@ -215,6 +221,17 @@ def cmd_pack(args) -> None:
         info = PK.fetch_products(args.book, _root(args.to or args.root), label=args.label, force=args.force,
                                  steps=[x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None)
         print(f"已取：{info['name']} → {info['dest']}（{info['files']} 个文件）")
+
+
+def _incomplete_reason(args, root: Path) -> str | None:
+    """没跑完的包：--incomplete 手给原因，或产物根里有严格停标记（ops/pack_pages.write_strict_stop）。"""
+    if getattr(args, "incomplete", None):
+        return str(args.incomplete).strip() or None
+    from .ops import pack_pages as PG
+    ss = PG.read_strict_stop(root, args.book)
+    if ss:
+        return f"严格停：平移页 {ss.get('pages')} 上有带 u 不带框的钉，缺 {ss.get('missing') or 'char_decide 起各步'}"
+    return None
 
 
 def _page_check(args, root: Path) -> dict:
@@ -389,6 +406,7 @@ def add_parser(sub) -> None:
                    help="pack push：存完顺手标成该册 main（正式结果；只收正式版 cv 出的包，见 --why）")
     p.add_argument("--why", default=None,
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
+    p.add_argument("--incomplete", default=None, metavar="原因", help="pack push：标这是没跑完的包（写进 manifest.incomplete；promote 一律拒，不自动标 main）。产物根有 _strict_stop.json 时自动带")
     p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
     p.add_argument("--allow-why", default=None, help="pack push／promote：放行页的理由，记进包的 page_check")
     p.add_argument("--report", default=None, help="pack push：这次 diff 的报告目录（含 report.md），抄进实验记录")

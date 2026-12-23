@@ -5,3 +5,4 @@
 - 严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：配合 --skip-shift-suspect，跳过的平移页上有带 u 不带框的钉（confirm、无 bbox、无补锚档）→ 整次失败不写账，列出钉；不开严格时只跳过并列页（uid/shift_pins.py）。
 - 严格停用退出码 4（StrictShiftPinsFail）；runner 恒带 --strict-shift-pins，遇 4 在 char_decide 前停（StrictPinStop）、上游产物照常存包（说明带「不可标 main／换包」）、单标失败；shift_pins 册段先收齐再一次 prefix_books。
 - 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
+- pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
