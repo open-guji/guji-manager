@@ -2083,7 +2083,37 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
-            "text_skip_dropped": skip_dropped, "gate": (gate or {}).get("stats")}
+            "text_skip_dropped": skip_dropped, "gate": (gate or {}).get("stats"),
+            "drop_new": [a for a, _ in _dropped]}
+
+
+def reconcile_char_cord(vdir, ch: str, drop_new=()) -> tuple[list[str], list[str]]:
+    """换包落完后 char 与 cord 的格集必须一致（康熙 03 12-23：drop_new 只去了 char，cord 还留着 37:2:2）。
+    cord 里多出来的格只有在 drop_new 名单上才就地去掉（写回 cord）；其余不一致（cord 多格、char 缺框）一律报错。
+    返回 (去掉的格, 错误)。"""
+    from ..formats.guji_char_cord import dumps
+    cf, hf = Path(vdir) / f"{ch}.cord.json", Path(vdir) / f"{ch}.char.json"
+    cord, char = _load(cf), _load(hf)
+    if not cord or not char:
+        return [], []
+    ck = {c["a"] for p in char.get("pages", []) for col in p.get("columns", []) for c in col.get("cells", [])}
+    ok = [c["a"] for p in cord.get("pages", []) for c in p.get("cells", [])]
+    extra = sorted(set(ok) - ck)
+    miss = sorted(ck - set(ok))
+    dn = set(drop_new)
+    gone = [a for a in extra if a in dn]
+    if gone:
+        drop_cord_cells(cord, set(gone))
+        cf.write_text(dumps(cord), encoding="utf-8", newline="\n")
+    errs = []
+    rest = [a for a in extra if a not in dn]
+    if rest:
+        errs.append(f"cord 有 {len(rest)} 个格 char 里没有：{rest[:10]}")
+    if miss:
+        errs.append(f"char 有 {len(miss)} 个格 cord 里没有框：{miss[:10]}")
+    if len(ok) != len(set(ok)):
+        errs.append("cord 里有重复的格键")
+    return gone, errs
 
 
 _LACUNA_RE = re.compile(r"□→(.)")
@@ -2736,6 +2766,14 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+    if merge:
+        _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [])
+        if _rg:
+            print(f"   cord 去掉 drop_new 的格 {len(_rg)} 个：{_rg}", file=sys.stderr)
+        if _re:
+            _git(wt, "checkout", "-q", "--", ".")
+            _git(wt, "clean", "-fdq", "--", "Book")
+            return {"status": "guard-stop", "why": "换包后 char 与 cord 不一致：" + "；".join(_re), **{k: v for k, v in r.items() if k != "why"}}
     _ann_p = Path(vdir) / f"{ch}.annotation.json"
     try:
         _ann_old = len((_load(_ann_p) or {}).get("annotations") or []) if _ann_p.exists() else 0
