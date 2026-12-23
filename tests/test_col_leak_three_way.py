@@ -39,9 +39,12 @@ def test_odd_col_count_and_disclaimer():
 def test_blocking_cols_exclude_margin_and_waived():
     res = {"uncovered_cols": [{"页": 3, "列": 1, "原因": "x"}, {"页": 4, "列": 1, "原因": "banxin_by_cut"},
                               {"页": 5, "列": 2, "原因": "banxin_merged"}, {"页": 6, "列": 2, "原因": "neighbor_leaf"}]}
-    b, w = CL.blocking_cols("bk", res, {})
+    b, w = CL.blocking_cols("bk", res, {}, ws="w1")
     assert [x["页"] for x in b] == [3, 5] and not w          # banxin_merged 不自动排除
-    b, w = CL.blocking_cols("bk", res, {"bk:5": {"原因": "看图核过：题署叶", "依据": "p5.jpg"}})
+    b, w = CL.blocking_cols("bk", res, {"w1:bk:5": {"原因": "看图核过：题署叶", "依据": "p5.jpg"}}, ws="w1")
+    assert [x["页"] for x in b] == [3]
+    b2, _ = CL.blocking_cols("bk", res, {"w1:bk:5": {"原因": "r"}}, ws="w2")      # 别的书同名册不豁免
+    assert [x["页"] for x in b2] == [3, 5]
     assert [x["页"] for x in b] == [3] and [x["页"] for x in w] == [5]
 
 
@@ -54,8 +57,9 @@ def test_default_mode_warn_and_env_override(monkeypatch):
 def test_round_check_block_logic(monkeypatch):
     from guji_manager import round_check as RC
     pl = {"col_leak": {"mode": "block", "uncovered_cols": [{"页": 3, "列": 1, "原因": "x"}]}}
-    assert RC._col_leak_blocks(pl, "bk")
-    monkeypatch.setattr(CL, "load_waivers", lambda *a, **k: {"bk:3": {"原因": "r"}})
+    assert RC._col_leak_blocks(pl, "bk")           # 没设工作区认不出书 id＝不豁免
+    monkeypatch.setattr(CL, "load_waivers", lambda *a, **k: {"w1:bk:3": {"原因": "r"}})
+    monkeypatch.setattr(CL, "ws_id", lambda: "w1")
     assert not RC._col_leak_blocks(pl, "bk")
     pl["col_leak"]["uncovered_cols"] = [{"页": 3, "列": 1, "原因": "banxin_by_cut"}]
     assert not RC._col_leak_blocks(pl, "other")

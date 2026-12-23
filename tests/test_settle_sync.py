@@ -233,8 +233,9 @@ def test_close_when_other_ruling_present_or_text_of_absent():
     # 有 confirm：照常结案
     out = S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect", ts="2026-11-01T00:00:00Z"), _evv("e2", 1, "4:13:8:2b", "confirm")], stats={}, text_of=lambda x: {"c": "天"})
     assert len(out) == 1 and out[0]["event"]["id"] == "e2"
-    # 不传 text_of＝旧行为
-    assert len(S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={})) == 1
+    # 不传 text_of：看不出书文改没改，切坏／认不出／残坏票缺省不关（12-23）；GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为
+    st = {}
+    assert S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats=st) == [] and st["kept_nochar_no_text"] == 1
 
 
 def test_book_text_reader(tmp_path):
@@ -351,3 +352,46 @@ def test_sync_workspace_filters_cells_vols_batch(tmp_path):
     assert res["resolved"] == 1 and res["rows"][0]["cell"] == "1:1:2"
     s2 = P.ItemStore.open(tmp_path, "tbk0000000", "046")
     assert s2.items[a["id"]]["state"] == "open" and s2.items[b["id"]]["state"] == "resolved"
+
+
+def test_nochar_close_switch_restores_old(monkeypatch):
+    monkeypatch.setenv("GUJI_SETTLE_NOCHAR_CLOSE", "1")
+    assert len(S.plan([_it("a", 1, "13:8:2b", vol="004")], [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={})) == 1
+
+
+def _evc(i, u, key, shape, lv, ts):
+    return {"id": i, "u": u, "key": key, "ts": ts, "v": "confirm", "shape": shape, "lv": lv}
+
+
+def test_conflict_old_human_vs_new_vote_not_closed_but_flagged():
+    it = [_it("a", 4670, "28:10:10", vol="001")]
+    evs = [_evc("old", 4670, "1:28:10:10", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 4670, "1:28:10:10", "下", "reader", "2026-12-23T05:50:00Z")]
+    st = {}
+    assert S.plan(it, evs, stats=st) == []
+    assert st["conflict_kept"] == 1 and st["conflict_cards"]["a"]["old"] == [("old", "卜")]
+
+
+def test_same_value_or_recheck_still_closes():
+    it = [_it("a", 1, "1:1:1", vol="001")]
+    same = [_evc("old", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "卜", "reader", "2026-12-23T05:50:00Z")]
+    assert len(S.plan(it, same, stats={})) == 1
+    rc = [_it("a", 1, "1:1:1", vol="001", recheck=True, at="2026-12-01T00:00:00Z")]
+    diff = [_evc("old", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "下", "reader", "2026-12-23T05:50:00Z")]
+    assert len(S.plan(rc, diff, stats={})) == 1                # 复审卡的新票本来就是为了解分歧
+    assert len(S.plan(it, [_evc("a1", 1, "1:1:1:1", "卜", "ai", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "下", "reader", "2026-12-23T05:50:00Z")], stats={})) == 1   # 只和旧「人裁」比，AI 不算
+
+
+def test_latest_nochar_vote_not_closed_even_with_old_confirm():
+    it = [_it("a", 8113, "48:8:13", vol="001")]
+    evs = [_evc("old", 8113, "1:48:8:13", "疾", "human", "2026-11-20T00:00:00Z"), _evv("new", 8113, "1:48:8:13", "seg_defect", ts="2026-12-23T05:50:00Z")]
+    st = {}
+    assert S.plan(it, evs, stats=st) == [] and st["kept_nochar_no_text"] == 1
+
+
+def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
+    f = tmp_path / "skip.json"
+    f.write_text(json.dumps({"items": {"a": "测试"}}), encoding="utf-8")
+    monkeypatch.setenv("GUJI_SETTLE_SKIP_FILE", str(f))
+    st = {}
+    out = S.plan([_it("a", 1, "1:1:1", vol="001"), _it("b", 2, "1:1:2", vol="001")], [_evc("e1", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st)
+    assert [o["item"]["id"] for o in out] == ["b"] and st["skip_list_kept"] == 1

@@ -1,0 +1,140 @@
+import json
+
+import pytest
+
+from guji_manager.ops import pack_pages as PG
+
+
+def _book(root, book="bk", pages=None, failed=(), blank=(), nodecide=False):
+    base = root / book
+    (base / "row_segment").mkdir(parents=True)
+    with open(base / "row_segment" / "_manifest.jsonl", "w", encoding="utf-8") as f:
+        for p in range(1, 6):
+            st = "failed" if p in failed else "ok"
+            f.write(json.dumps({"key": f"p{p:04d}", "status": st}) + "\n")
+    if nodecide:
+        return
+    (base / "char_decide").mkdir()
+    (base / "border_detect_gate").mkdir()
+    for p in range(1, 6):
+        chars = [] if p in (pages or ()) else ["字"]
+        (base / "char_decide" / f"p{p:04d}.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 1, "chars": chars}]}}), encoding="utf-8")
+        ptype = "blank" if p in blank else "body"
+        (base / "border_detect_gate" / f"p{p:04d}.json").write_text(json.dumps({"border_detect_gate_manifest": {"page_type": ptype}}), encoding="utf-8")
+
+
+def test_clean_pack_passes(tmp_path):
+    _book(tmp_path)
+    pc = PG.check(tmp_path, "bk")
+    assert pc["zero_computed"] and PG.blocks(pc) == []
+
+
+def test_failed_and_zero_text_block_and_allow(tmp_path):
+    _book(tmp_path, pages=(2,), failed=(4,))
+    pc = PG.check(tmp_path, "bk")
+    assert pc["failed"] == {"row_segment": [4]} and pc["zero_text"] == [2]
+    assert len(PG.blocks(pc)) == 2
+    assert len(PG.blocks(pc, {2, 4})) == 2                 # 没写理由不放行
+    assert PG.blocks(pc, {2, 4}, "看图确认是空白页／整页是图") == []
+    assert PG.blocks(pc, {2}, "理由") != []
+
+
+def test_registered_blank_and_nonbody_exempt(tmp_path):
+    _book(tmp_path, pages=(1, 2, 3), blank=(1,))
+    pc = PG.check(tmp_path, "bk", {"2": "cover"})
+    assert pc["zero_text"] == [3]
+
+
+def test_no_decide_layer_is_not_computed_not_zero(tmp_path):
+    _book(tmp_path, nodecide=True, failed=(2,))
+    pc = PG.check(tmp_path, "bk")
+    assert pc["zero_computed"] is False and pc["zero_text"] == [] and "没算" in PG.note(pc)
+    assert pc["failed"] == {"row_segment": [2]}             # 失败页照查
+
+
+def test_manifest_page_check_blocks_promote_same_function():
+    pc = {"failed": {"row_segment": [4]}, "zero_text": [], "allowed": [4], "allow_why": ""}
+    assert PG.blocks(pc)                                     # 记了放行页但没理由：仍拦
+    pc["allow_why"] = "看过图"
+    assert PG.blocks(pc) == []
+    assert PG.blocks(None) == [] and PG.blocks({}) == []     # 旧包没记：不查
+
+
+def test_promote_refuses(monkeypatch):
+    from guji_manager.datastore import packs as P
+    man = {"cv_version": "0.12.17", "page_check": {"failed": {"row_segment": [4]}, "zero_text": []}}
+    monkeypatch.setattr(P, "_client", lambda: object())
+    monkeypatch.setattr(P, "_call", lambda *a, **k: json.dumps(man).encode())
+    monkeypatch.setattr(P, "_bucket", lambda s: "exp")
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws")
+    with pytest.raises(ValueError, match="失败页"):
+        P.promote("bk", "lbl")
+
+
+def test_shiji24_shadow_pack_real_structure(tmp_path):
+    """SJ 史記影子 24 册真包结构：5 页后续步在 manifest 里 failed、没有页文件；p3 正常。"""
+    import shutil
+    src = tmp_path / "bk"
+    for step in ("row_segment", "glyph_match", "char_decide"):
+        (src / step).mkdir(parents=True)
+        with open(src / step / "_manifest.jsonl", "w", encoding="utf-8") as f:
+            for p in (2, 91, 97, 160, 176):
+                f.write(json.dumps({"key": f"p{p:04d}", "status": "failed", "error": "ManualPinNoGeom"}) + "\n")
+            f.write(json.dumps({"key": "p0003", "status": "ok"}) + "\n")
+    (src / "char_decide" / "p0003.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 1, "chars": ["字"]}]}}), encoding="utf-8")
+    pc = PG.check(tmp_path, "bk")
+    msg = PG.blocks(pc)
+    assert len(msg) == 1 and "2、91、97、160、176" in msg[0] and "3" not in msg[0].split("（")[1].split("；")[0].replace("160", "")
+    assert PG.blocks(pc, {2, 91, 97, 160, 176}, "看图确认") == []
+    shutil.rmtree(src)
+
+
+def test_registered_blank_page_exempt_but_failed_not(tmp_path):
+    _book(tmp_path, pages=(2,), failed=(2,))
+    blank = {"w1:bk:2": {"原因": "真空白", "依据": "看图"}}
+    pc = PG.check(tmp_path, "bk", ws="w1", blank=blank)
+    assert pc["zero_text"] == [] and pc["failed"] == {"row_segment": [2]}      # 失败页不认空白名单
+    assert PG.check(tmp_path, "bk", ws="w2", blank=blank)["zero_text"] == [2]  # 别的书同名册不豁免
+    assert PG.load_blank().get("988g3f0wsu:24:48")
+
+
+def test_known_baseline_warns_new_blocks(tmp_path, monkeypatch):
+    _book(tmp_path, pages=(2, 3))
+    monkeypatch.setattr(PG, "load_known", lambda *a, **k: {"w1:bk:2"})
+    pc = PG.check(tmp_path, "bk", ws="w1", blank={})
+    assert pc["zero_known"] == [2] and pc["zero_text"] == [3]       # 已知基线只告警，新增才拦
+    assert PG.blocks(pc) and "已知基线" in PG.note(pc)
+
+
+def _man_promote(monkeypatch, man):
+    from guji_manager.datastore import packs as P
+    monkeypatch.setattr(P, "_client", lambda: object())
+    monkeypatch.setattr(P, "_call", lambda *a, **k: json.dumps(man).encode())
+    monkeypatch.setattr(P, "_bucket", lambda s: "exp")
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws")
+    return P
+
+
+def test_promote_refuses_incomplete_even_with_why(monkeypatch):
+    """严格停的包：char_decide 是铺底旧产物、步骤不缺、purity 不报混版本，只靠 incomplete 拦；--why、--allow-pages 都放不过。"""
+    P = _man_promote(monkeypatch, {"cv_version": "0.12.17", "incomplete": "严格停：平移页 [36]", "purity": {"pure": True},
+                                   "page_check": {"failed": {}, "zero_text": []}})
+    with pytest.raises(ValueError, match="没跑完"):
+        P.promote("bk", "lbl", why="确认没问题", allow_pages="36", allow_why="看过图")
+
+
+def test_promote_refuses_strict_stop_in_page_check_even_with_why(monkeypatch):
+    P = _man_promote(monkeypatch, {"cv_version": "0.12.17", "page_check": {"strict_stop": {"pages": [36], "pins": ["12:36:1:1b"]}}})
+    with pytest.raises(ValueError, match="严格停"):
+        P.promote("bk", "lbl", why="x", allow_pages="36", allow_why="y")
+
+
+def test_push_incomplete_reason_and_no_auto_main(tmp_path, monkeypatch):
+    """新册首跑 pack push：有严格停标记就带 incomplete、不自动标 main。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import cli_products as C
+    PG.write_strict_stop(tmp_path, "bk", [36], ["12:36:1:1b"])
+    r = C._incomplete_reason(NS(book="bk", incomplete=None), tmp_path)
+    assert r and "严格停" in r
+    assert C._incomplete_reason(NS(book="bk2", incomplete=None), tmp_path) is None
+    assert C._incomplete_reason(NS(book="bk2", incomplete="手给"), tmp_path) == "手给"

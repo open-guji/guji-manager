@@ -2,6 +2,31 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.110] - 2026-12-23
+
+> 发版说明（GM2）：**平移页缺省整册停（advance 缺省不变），执行机恒带严格检查**（带 u 不带框的钉在被跳过的平移页上则失败，退出码 4，在 char_decide 前停并存包），单子不用再带 GUJI_REVGATE_STRICT=1；**存包拦失败页／0 字页**（带空白页名单与已知基线，新出现的才拦）；**land-web 落字读回**（账不平退出码 2）；**待审对账修法**（本人名单缺失走退路时写明，匿名票不关卡）；新命令 `guji env-check`（只列变量有/无）；CI 钉 cv 升 v0.12.17。
+
+- 空白页名单 config/blank_pages.json（键「书id:册:页」，要原因和看图依据）：0 字页检查认它（失败页不认）；先登记史記 24:48。
+- land-web 落字加读回：每轮报「裁定数／进待落／没落原因／读票时挡掉／筛掉」账平，对不上报错退出 2；落完重读 book-text 逐格核现字，对不上列出（殿本 12-02 AI 裁定五条没落上三个月没人发现，GM2 12-23）。
+- 手动存包／标 main 查失败页与 0 字页：guji products pack push 默认检查各步 _manifest.jsonl 的失败页和定字层 0 字页（登记的非正文页、闸判空白页除外），有就拒存，放行写 --allow-pages <页> --allow-why <理由>，记进包 manifest 的 page_check；pack promote 和 push --main 用同一个检查函数再核（没记 page_check 的旧包不查）；包里没有定字层写「没算 0 字页」，不拦。
+- 交单提醒（不拦）：目标 cv 是 0.12.17、本单会重跑 border_detect、册配置与单子都没写 params.border_detect.bottom_bar_reslope: false 时，提示先写上或等 0.12.18（缺省开会切掉列末字）。
+- PATCH（12-23，GM2，GUJI-846）：新增 `guji env-check`（只列环境变量「有/无」，不输出值、长度、前缀；点名查询缺一个退出 1）；新增 `secret_mask.mask`，任务日志／事件／任务库（`runner.redact`）和换包 git 报错（`swap.booktext.scrub`）一律先过它：按值的形状（github_pat_／ghp_、JWT、Bearer、URL 里 `user:令牌@`、postgres://）和变量名（含 TOKEN／SECRET／KEY／PASS／API／AUTH 等的 `名=值`，如 GUJI_API）打码。
+- 待审对账（settle-sync）plan()：①最新一票是切坏／认不出／残坏（seg_defect／unrec／damaged）、又读不到书文时缺省不关卡（GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为）；②同册同格最新字票与更早的人裁字不同（新旧不一致）不关卡，结果里 conflict_cards 提示复核（复审卡照旧；GUJI_SETTLE_CONFLICT_CLOSE=1 退回）；③config/settle_skip_items.json 点名的卡不关。12-23 对账误关 591 张的修法（脉经、康熙、全唐文等回放：27 张要留开卡全开、13 张不一致 12 开、75 张非字票 69 开，余下 3 张是后来有人裁／AI 确认无字，合理关闭）。
+- 本人名单（GUJI_OWNER_IDS）缺失走了内置旧名单退路时，对账结果带 `owner_ids_legacy`（「名单缺失，走了退路」）并在 stderr 与 pending-settle 输出明说；owner_ids.legacy_used()。
+- `guji uid advance --shift-revs 旧rev[:新rev]`：平移直接从 R2 两版页表的 crop 算（旧 rev 须是账对应的那版；只认单一 crop，缩放旋转、来源图变了报错；`manual` 项只是说明）。汉书 12 r5→r6 p36 dx=92、13 r2→r4 p33 dx=136，与 CV0 一致。
+- 有页因平移被跳过时 CLI 退出码 3（其余页已入，不算成功）。
+- 平移页：advance() 缺省仍整册停（标 main、uidsync、hooks 等正式路径）；`--skip-shift-suspect`（执行机 runner 用）才只跳过该页、列出，CLI 退出码 3。
+- 执行机收尾补账（runner._uid_advance_local）遇退出码 3 记 ok:'partial'＋完整 shift_skipped 页号、warn、不当失败。
+- 严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：配合 --skip-shift-suspect，跳过的平移页上有带 u 不带框的钉（confirm、无 bbox、无补锚档）→ 整次失败不写账，列出钉；不开严格时只跳过并列页（uid/shift_pins.py）。
+- 严格停用退出码 4（StrictShiftPinsFail）；runner 恒带 --strict-shift-pins，遇 4 在 char_decide 前停（StrictPinStop）、上游产物照常存包（说明带「不可标 main／换包」）、单标失败；shift_pins 册段先收齐再一次 prefix_books。
+- 0 字页检查加已知基线 config/zero_text_known.json（12-23 对 8 本 478 册现行 main 包扫出的 482 页）：基线内只告警，新出现的 0 字页才拦；看图后真空白登记 blank_pages.json，补好字后从基线删。
+- DecisionsClient.iter 加 `ttl`（缓存秒数）；decision_consume 的逐册读（audit／sweep --legacy／_odd_book_rows）用 600 秒：一趟里各册共用同一份整 ws 读，不再每册按 ws＋book 扫一遍（04Z decision/list 首页「逐册遍历整本书」约 1030 次、每次约 6 万行）。全唐文 3 册、汉书 3 册与旧写法逐册一致；读量按册数摊薄（册越多越省，单册不增加量级）。（GM4）
+- scripts/land_web_loop.py：每书每轮后的 `consumed-sweep --apply`（整册逐册读决定表）改成每 6 小时一次（`LAND_WEB_SWEEP_HOURS`，0＝每轮都做）。land-web 自己落的字当场已标 consumed，这步只补别的路径的欠账；land-web 每 10 分钟一轮、多书，是 12-23 04Z decision/list「逐册遍历 31–46 册、6–8 个 ws」的最可能来源（待 Web 按 UA／来源核）。（GM4）
+- land-web：切分档（cut／jiazhu／main）票带的字与页面现字不同，不再落字、转待审（用户 12-23 01:10 PST「这些都按建议走」，总管转）；cv 读口同逻辑需 CV0 同步改。
+- 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
+- pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
+- 底包铺回的严格停标记：本次跑完收尾（to 空）、检查通过、补账没再严格停才清；带标记的包不往看板写人审率。
+
 ## [0.8.109] - 2026-12-23
 
 > 发版说明（GM2）：**有账的册，没 u 的格不能开待审**：新条目没 u 时拒写并落清单 reports/<册>/_land/no_u.tsv，先补 u（应急 GUJI_ALLOW_PENDING_NO_U=1）。换包 drop_new 连 cord 一起去、换包后核 char 与 cord 格集一致。uid retire-plan（只标 gone，缺省干跑）；标 main 后 uid promote 入账前自动干跑。漏列三项合看，**缺省只告警**（GUJI_COL_LEAK_MODE=block 可临时开，回放过后再转拦）。AI不落格表加 GUJI-850 的 380 格。待审条目顶层 box（按 u 在现行切分取框）。夹注格 AI 暂停仍在；GM3 的两路盲看依据（PR 2397）未并入。

@@ -158,6 +158,10 @@ def vote_char(v: dict) -> str:
     ch = v.get("char") or ""
     if v.get("choice") in SEG_CHOICES and v.get("pick_src") == "machine":
         return ""
+    if v.get("choice") in SEG_CHOICES and ch and v.get("shown") and ch != v.get("shown"):
+        # 用户 12-23 01:10 PST 答：切分档票带的字与页面现字不同＝页面默认选中的候选，不落字、转人看（脉经 48:8:13 疾→㗋 事件）；
+        # 字与现字相同的落了也是原字，照旧
+        return ""
     return ch
 
 

@@ -978,10 +978,12 @@ def test_advance_stops_on_systematic_shift_without_table(fb, monkeypatch):
     led = _shift_scenario(monkeypatch)
     n = len(led.lines)
     with pytest.raises(uid.ShiftSuspect, match="--shift"):
-        uid.advance(B, FakeStore(), booktext=None)
+        uid.advance(B, FakeStore(), booktext=None)        # 缺省（正式入账路径）整册停
     assert len(Ledger.load(B).lines) == n
     with pytest.raises(uid.ShiftSuspect):
         uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)               # 执行机路径：只跳过该页、列出
+    assert list(r["shift_suspect"]) == [1] and len(Ledger.load(B).lines) == n
 
 
 def test_advance_with_shift_inherits_all_u_and_records_shift(fb, monkeypatch):
@@ -1109,3 +1111,117 @@ def test_retire_plan_classify_keeps_used_and_referenced():
     r = classify([5, 6, 7, 8], {6}, {"决定": {7}, "待审": {7, 8}, "事件锚": set()})
     assert r["可退"] == [5]
     assert r["保留"] == {6: ["书文在用"], 7: ["决定", "待审"], 8: ["待审"]}
+
+
+def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
+    """疑似平移的页只跳过它自己（执行机收尾前本机入账用，CV0 12-23 汉书12 p36 一页拖得整册不入账、p20 带 u 裁定绑丢）。"""
+    led = _shift_scenario(monkeypatch)
+    old2 = [Cell(f"{B}:2:1:{i + 1}", (1000, 100 + 60 * i, 1040, 150 + 60 * i), "天地玄黃"[i % 4]) for i in range(4)]
+    new2 = old2[:1] + [Cell(f"{B}:2:1:{i + 1}", c.box, c.c) for i, c in enumerate(old2[1:], start=1)]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led.append([make_line(B, 2, "D0+p0", {c.id: 100 + i for i, c in enumerate(old2)}, boxes=bx(old2))])
+    prev_from = source.from_products
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1, 2])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C9+p9" if pg == 1 else "D9+p9")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: prev_from(store, book, pg) if pg == 1
+                        else source.PageCut(pg, "D9+p9", new2, bx(new2)))
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)
+    assert list(r["shift_suspect"]) == [1] and r["entered"] == 1
+    led2 = Ledger.load(B)
+    assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
+    assert led2.page(2)["cells_sha"] == "D9+p9" and sorted(led2.page(2)["map"].values()) == [100, 101, 102, 103]
+
+
+def _pt(*rows):
+    return {"pages": [{"seq": s, "page": p, "sha256": sh, "src": src, "ops": ops} for s, p, sh, src, ops in rows]}
+
+
+def test_shift_from_tables():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("0462a", 36, "a", "s1:x", [{"crop": [2150, 368, 1802, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    new = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    assert shift_from_tables(old, new) == {36: (92.0, 0.0)}
+    assert shift_from_tables(old, new, {37}) == {}
+    new2 = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}, {"manual": "重裁", "by": "x"}]))
+    assert shift_from_tables(old, new2) == {36: (92.0, 0.0)}      # manual 只是说明
+
+
+def test_shift_from_tables_refuses_resize_and_new_source():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("1a", 1, "a", "s1:x", [{"crop": [0, 0, 10, 10]}]))
+    with pytest.raises(ValueError, match="缩放"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:x", [{"crop": [5, 0, 10, 10]}, {"resize": [5, 5]}])))
+    with pytest.raises(ValueError, match="来源图变了"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:y", [{"crop": [5, 0, 10, 10]}])))
+
+
+
+
+def test_promote_path_stops_on_shifted_page(fb, monkeypatch):
+    """标 main／uidsync／hooks 不带旗调 advance：遇平移页必须停（不能只跳过照样标 main）。"""
+    _shift_scenario(monkeypatch)
+    import inspect
+    assert inspect.signature(uid.advance).parameters["skip_shift_suspect"].default is False
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, src="promote", label="x")
+
+
+def test_strict_shift_pins_fails_when_boxless_pin_on_skipped_page(fb, monkeypatch):
+    """严格模式：跳过平移页、页上有带 u 不带框的钉 → 失败且账不动；没有这类钉照常只跳过。"""
+    led = _shift_scenario(monkeypatch)
+    n = len(led.lines)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: [])
+    assert list(r["shift_suspect"]) == [1]
+    pin = [{"event": "evt_x", "key": f"{B}:1:1:3", "u": 3, "page": 1}]
+    with pytest.raises(uid.StrictShiftPinsFail) as ei:
+        uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: pin if pg == [1] else [])
+    assert ei.value.code == 4 and ei.value.pages == [1] and "带 u 不带框" in ei.value.msg
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_boxless_u_pins_on_pages_unit(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor, kind="confirm"):
+        return NS(id=i, kind=kind, target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "12:36:2:2", {"u": 6, "bbox": [1, 2, 3, 4]}),
+           ev("c", "12:20:8:15", {"u": 9}), ev("d", "13:36:2:1", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", lambda s, t: {})
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert [x["event"] for x in r] == ["a"]
+
+
+def test_boxless_u_pins_alias_book_segment(monkeypatch, tmp_path):
+    """册段是旧名（012）、别名时也要认到现册名；册段先收齐再一次 prefix_books（12-23 CV0）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor):
+        return NS(id=i, kind="confirm", target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "012:36:2:2", {"u": 6}), ev("c", "99:36:2:3", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    calls = []
+    def pb(segs, tbl):
+        calls.append(set(segs)); return {"012": "12", "12": "12"}
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", pb)
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert sorted(x["event"] for x in r) == ["a", "b"] and len(calls) == 1 and calls[0] == {"12", "012", "99"}

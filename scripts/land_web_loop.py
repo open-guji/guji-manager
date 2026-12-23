@@ -129,6 +129,18 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     return res
 
 
+def sweep_due(last: str | None, now: dt.datetime, hours: float) -> bool:
+    """consumed-sweep 是整册逐册遍历（每册按 ws＋book 读决定表），land-web 自己落的字当场已标，这步只补别的路径的欠账：
+    缺省每 6 小时一次（``LAND_WEB_SWEEP_HOURS``，0＝每轮都做，同旧行为）。上次时间读不出也算到期。"""
+    if hours <= 0 or not last:
+        return True
+    try:
+        t = dt.datetime.fromisoformat(last)
+    except ValueError:
+        return True
+    return (now - t).total_seconds() >= hours * 3600
+
+
 def sweep_after(book: str, r: dict, timeout: int = 900) -> dict | None:
     """这轮跑通了就顺手补标 consumed：待落地（consumed=0）的决定逐格同 book-text 比，一致的标上（别的路径落的字、本轮之前的欠账）。
     land-web 自己落的字当场已标；这步是补标，不改文本。``LAND_WEB_SWEEP=0`` 关。失败只记一行，不影响落字。"""
@@ -184,6 +196,7 @@ def main(argv=None) -> int:
     sp = state_path()
     state = load_state(sp)
     full_hours = float(os.environ.get("LAND_WEB_FULL_HOURS") or 6)
+    sweep_hours = float(os.environ.get("LAND_WEB_SWEEP_HOURS") or 6)
     skips = skip_vols(os.environ.get("LAND_WEB_SKIP_VOLS", ""))
     allow_1x = skip_vols(os.environ.get("LAND_WEB_ALLOW_1X", ""))
     end = time.time() + a.minutes * 60
@@ -204,11 +217,14 @@ def main(argv=None) -> int:
             sr = settle_after(b, r)
             if sr:
                 print(f"[settle-step] {b}: {sr['status']} {sr['msg']}", flush=True)
-            sw = sweep_after(b, r)
+            last_sweep = (state.get(b) or {}).get("sweep")
+            sw = sweep_after(b, r) if sweep_due(last_sweep, now, sweep_hours) else None     # 补标是整册遍历，每 N 小时一次（12-23 04Z 读量）
             if sw:
                 print(f"[consume-sweep] {b}: {json.dumps(sw, ensure_ascii=False)}", flush=True)
+                if sw.get("status") == "ok":
+                    last_sweep = now.isoformat()
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
-                state[b] = {"seq": cur[b], "full": now.isoformat()}
+                state[b] = {"seq": cur[b], "full": now.isoformat(), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:

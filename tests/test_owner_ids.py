@@ -75,3 +75,13 @@ def test_empty_env_string_means_unset(monkeypatch, capsys, raw):
     _fresh(monkeypatch, GUJI_OWNER_IDS=raw, GUJI_OWNER_IDS_LEGACY_OK="0")
     with pytest.raises(O.OwnerIdsMissing):
         O.owner_bys()
+
+
+def test_legacy_fallback_is_flagged(monkeypatch):
+    _fresh(monkeypatch)
+    O.reset()
+    assert O.legacy_used() is False
+    O.member_codes()                      # 缺省退路：走旧名单
+    assert O.legacy_used() is True
+    O.reset()
+    assert O.legacy_used() is False

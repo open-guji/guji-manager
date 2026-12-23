@@ -1,0 +1,188 @@
+"""存包／标 main 前查「失败页」和「0 字页」（CV0 12-23：史記影子 24 册 p2/91/97/160/176 丢正文，pipeline 部分页失败仍退出码 0，
+手动 `pack push` 照存）。任务库那条路（jobs/runner）已拦页级失败；这里补手动存包与标 main。
+
+- 失败页：各步 `_manifest.jsonl` 里每个页键的最新记录 status＝failed。
+- 0 字页：定字层（char_decide／seed_admit）整页没有一个字。登记的非正文页（册配置 page_kinds）和闸判空白页除外；
+  包里没有定字层（只跑到定字前）→ 「没算 0 字页」，既不当 0 字拦、也不当通过，失败页照查。
+- 放行：``--allow-pages`` 写明页、``--allow-why`` 写理由，记进 manifest 的 page_check；标 main 用同一个 ``blocks`` 再核一遍。
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+
+def _pno(key: str) -> int | None:
+    m = re.search(r"(\d+)", str(key))
+    return int(m.group(1)) if m else None
+
+
+BLANK_FILE = Path(__file__).parent.parent / "config" / "blank_pages.json"
+
+
+def load_blank(path: Path | str | None = None) -> dict:
+    try:
+        return (json.loads(Path(path or BLANK_FILE).read_text(encoding="utf-8")).get("blank")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+KNOWN_FILE = Path(__file__).parent.parent / "config" / "zero_text_known.json"
+
+
+def load_known(path: Path | str | None = None) -> set[str]:
+    try:
+        return set(json.loads(Path(path or KNOWN_FILE).read_text(encoding="utf-8")).get("known") or [])
+    except (OSError, ValueError):
+        return set()
+
+
+def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) -> dict[str, list[int]]:
+    """{步: [页]}：每步 `_manifest.jsonl` 里页键最新记录是 failed 的页。"""
+    out: dict[str, list[int]] = {}
+    base = Path(root) / book
+    for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+        if steps and d.name not in steps:
+            continue
+        mf = d / "_manifest.jsonl"
+        if not mf.exists():
+            continue
+        last: dict[str, str] = {}
+        for ln in mf.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(ln)
+                last[str(r["key"])] = str(r.get("status") or "ok")
+            except (ValueError, KeyError, TypeError):
+                continue
+        bad = sorted({n for k, st in last.items() if st == "failed" and (n := _pno(k)) is not None})
+        if bad:
+            out[d.name] = bad
+    return out
+
+
+def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws: str | None = None,
+                    blank: dict | None = None) -> tuple[bool, list[int]]:
+    """(算了没有, 页)。没有定字层页文件＝没算。扣：册配置登记的非正文页、闸判空白页、config/blank_pages.json 登记的空白页（键 书id:册:页）。"""
+    ws = ws or ""            # 书 id 由调用方给（pack_pages 不 import col_leak／datastore.packs：避免 import 环）
+    blank = load_blank() if blank is None else blank
+    from ..products_io import decide_pages, layer_strict
+    vol = Path(root) / book
+    files = decide_pages(vol)
+    if not files:
+        return False, []
+    nb = {str(int(k)) for k in (nonbody or {}) if str(k).isdigit()}
+    out: list[int] = []
+    for f in files:
+        m = re.match(r"p(\d+)", f.stem)
+        if not m:
+            continue
+        pg = int(m.group(1))
+        if str(pg) in nb or (ws and f"{ws}:{book}:{pg}" in blank):
+            continue
+        try:
+            gate = (json.loads((vol / "border_detect_gate" / f.name).read_text(encoding="utf-8")).get("border_detect_gate_manifest") or {})
+        except (OSError, ValueError):
+            gate = {}
+        if gate.get("page_type") == "blank":
+            continue
+        try:
+            cols = layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("columns") or []
+        except (OSError, ValueError, KeyError):
+            out.append(pg)               # 读不出定字层页文件，按没有字算（要放行就写明）
+            continue
+        if not any(c.get("chars") for c in cols):
+            out.append(pg)
+    return True, sorted(out)
+
+
+STRICT_STOP_FILE = "_strict_stop.json"      # 执行机严格停时写在 <产物根>/<册>/：存包记进 page_check，promote／标 main 拒绝
+
+
+def write_strict_stop(root: Path | str, book: str, pages: list[int], pins: list[str], why: str = "") -> Path:
+    f = Path(root) / book / STRICT_STOP_FILE
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"pages": sorted(int(p) for p in pages), "pins": sorted(pins), "why": why,
+                             "missing": "char_decide 起各步"}, ensure_ascii=False), encoding="utf-8")
+    return f
+
+
+def clear_strict_stop(root: Path | str, book: str) -> bool:
+    """删标记（本次跑完 char_decide、检查通过、补账没严格停才调）。有标记且删了回 True。"""
+    f = Path(root) / book / STRICT_STOP_FILE
+    try:
+        f.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def read_strict_stop(root: Path | str, book: str) -> dict | None:
+    try:
+        d = json.loads((Path(root) / book / STRICT_STOP_FILE).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
+          ws: str | None = None, blank: dict | None = None) -> dict:
+    res = {"failed": failed_pages(root, book, steps)}
+    ss = read_strict_stop(root, book)
+    if ss:
+        res["strict_stop"] = ss
+    ws = ws or ""
+    if steps and not any(s in ("char_decide", "seed_admit") for s in steps):
+        res["zero_computed"], res["zero_text"] = False, []
+    else:
+        res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody, ws, blank)
+    known = load_known() if ws else set()          # 12-23 main 包里已有的 0 字页（基线）：只告警不拦，新出现的才拦
+    res["zero_known"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" in known]
+    res["zero_text"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" not in known]
+    return res
+
+
+def parse_allow(s: str | None) -> set[int]:
+    out: set[int] = set()
+    for part in filter(None, (x.strip() for x in str(s or "").split(","))):
+        a, _, b = part.partition("-")
+        if a.isdigit() and (not b or b.isdigit()):
+            out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None = None, *, for_push: bool = False) -> list[str]:
+    """拒存／拒标 main 的理由（空＝过）。``pc``＝check() 的结果或 manifest 里的 page_check；放行页要有理由。"""
+    if not pc:
+        return []
+    allowed = set(allow or set()) | set(pc.get("allowed") or [])
+    why = (allow_why or pc.get("allow_why") or "").strip()
+    ok = allowed if why else set()
+    out = []
+    ss = pc.get("strict_stop")
+    if ss and not for_push:      # 严格停下的上游包：能存（留着补锚后当 base 重交），不能标 main／换包；--allow-pages 放不了
+        out.append(f"严格停：平移页 {ss.get('pages')} 上有带 u 不带框的钉 {ss.get('pins')}，没入账、缺 {ss.get('missing') or 'char_decide 起各步'}；"
+                   "补锚或入账后以此包为 base 从 char_decide 重交")
+    fl: dict[int, list[str]] = {}
+    for step, pages in (pc.get("failed") or {}).items():
+        for n in set(pages) - ok:
+            fl.setdefault(n, []).append(step)
+    if fl:
+        pg = sorted(fl)
+        steps = sorted({x for v in fl.values() for x in v})
+        out.append(f"失败页 {len(pg)} 页（{'、'.join(map(str, pg[:12]))}{'…' if len(pg) > 12 else ''}；涉及 {len(steps)} 步：{'、'.join(steps[:4])}{'…' if len(steps) > 4 else ''}）")
+    zt = sorted(set(pc.get("zero_text") or []) - ok)
+    if zt:
+        out.append(f"0 字页 {len(zt)} 页（{'、'.join(map(str, zt[:12]))}{'…' if len(zt) > 12 else ''}，不是登记的空白页）")
+    return out
+
+
+def note(pc: dict) -> str | None:
+    """没算的提示、已知基线 0 字页提示（都不拦）。"""
+    out = []
+    if not pc.get("zero_computed"):
+        out.append("没算 0 字页（包里没有定字层）；失败页已查")
+    if pc.get("zero_known"):
+        out.append(f"另有 {len(pc['zero_known'])} 页 0 字页是 12-23 起的已知基线（config/zero_text_known.json），只告警：{'、'.join(map(str, pc['zero_known'][:12]))}"
+                   + ("…" if len(pc["zero_known"]) > 12 else "") + "；看图后真空白登记 blank_pages.json，漏字补好后从基线删")
+    return "；".join(out) or None

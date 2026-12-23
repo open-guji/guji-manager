@@ -455,6 +455,28 @@ def rev_anchor_check(tree, commit: str, ref: str, vol: str, spec: dict, res: Gat
 # ---------------------------------------------------------------- 1. 语料钉
 
 
+def reslope_check(spec: dict, ref: str, layers, extra, vol: str, res: GateResult) -> None:
+    """cv v0.12.17 的 border_detect.bottom_bar_reslope 缺省开会丢正文（全上古文 001 有 5 页 12 列末字被切掉），v0.12.18 改回缺省关（CV0 12-23）。
+    目标 cv 是 0.12.17、本单会重跑 border_detect、而册配置／单子都没把它写成 false → 提醒（只提醒，不拦）。"""
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(ref or ""))
+    if not m or tuple(int(x) for x in m.groups()) != (0, 12, 17):
+        return
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in ("layout", "page_split", "border_detect"):
+        return
+    to = st.get("to")
+    if to and to in ("layout", "page_split"):
+        return
+    off = False
+    for _n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        bd = (((ly or {}).get("params") or {}).get("border_detect") if isinstance(ly, dict) else None) or {}
+        if isinstance(bd, dict) and "bottom_bar_reslope" in bd:
+            off = bd["bottom_bar_reslope"] is False
+    if not off:
+        res.warnings.append(f"{vol}：目标 cv {ref} 的 border_detect.bottom_bar_reslope 缺省开，会把列末字切掉（全上古文 001 有 5 页 12 列）：册配置或单子 params 先写 "
+                            f"params.border_detect.bottom_bar_reslope: false，或等 0.12.18（缺省已改回关）；不写也能交，只提醒")
+
+
 def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
     n_raw, src = effective(layers, "corpus", overrides)
     dev, _ = effective(layers, "corpus_dev", overrides)
@@ -809,6 +831,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         if _bad:
             res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
                                 f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
+        reslope_check(spec, ref, layers, extra, vol, res)
         found = refs_check(view, tree, gws, vol, layers, extra, res)
         # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
         for _ws in (view.ws, gws):

@@ -123,3 +123,14 @@ def test_sweep_after_only_after_ok_round_and_never_raises(monkeypatch):
     monkeypatch.delenv("LAND_WEB_SWEEP")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout="", stderr="炸了"))
     assert L.sweep_after("b1", {"rc": 0})["status"] == "fail"
+
+
+def test_sweep_due_throttle():
+    import datetime as dt
+    L = __import__("land_web_loop")
+    now = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+    assert L.sweep_due(None, now, 6)                                   # 没做过 → 到期
+    assert not L.sweep_due((now - dt.timedelta(hours=1)).isoformat(), now, 6)
+    assert L.sweep_due((now - dt.timedelta(hours=7)).isoformat(), now, 6)
+    assert L.sweep_due((now - dt.timedelta(minutes=1)).isoformat(), now, 0)   # 0＝每轮都做（旧行为）
+    assert L.sweep_due("坏时间", now, 6)

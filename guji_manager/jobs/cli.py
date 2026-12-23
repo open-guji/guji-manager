@@ -1210,6 +1210,14 @@ def _run_one_detach(jid: int, token: str | None) -> int:
         return 1
     pid = pidf.read_text().strip() if pidf.exists() else "?"
     txt = log.read_text(errors="replace") if log.exists() else ""
+    if "没领到" in txt and pid.isdigit():
+        # 日志里刚出现「没领到」时子进程常还差几毫秒才退出（echo 之后、exit 之前）：等它退出再判，别在这几毫秒里报成「已在后台起」
+        # （12-23 两次在 main 合并后的 CI 上偶发 assert 0 == 3：慢机器上这几毫秒被拉长）
+        for _ in range(50):
+            if not _alive(int(pid)):
+                break
+            time.sleep(0.1)
+        txt = log.read_text(errors="replace") if log.exists() else txt
     if "没领到" in txt and not _alive(int(pid) if pid.isdigit() else -1):
         # 子进程很快以 3 退出＝这单领不到（别的机器占着、同册互斥、条件不符）：把原因原样带回、退出码 3，不报「起不来」
         print("\n".join(txt.strip().splitlines()[-4:]), flush=True)

@@ -111,3 +111,57 @@ def suspect_shift(prev: list[Cell], new: list[Cell], *, bin_px: int = 8, min_cel
     if _matched_frac(shifted(prev, dx, dy), new) < 0.6:
         return None
     return round(dx, 1), round(dy, 1)
+
+
+# ── 从两版页表直接算平移（12-23 CV0 建议：不用人工合成多行表）──────────────────────
+
+def _ops_crop(row: dict, what: str) -> tuple[str, list[float]]:
+    """页表行 → (来源图, crop 的左、上)；只认「只有 crop」的页：有缩放、旋转、其它变换就报错（不硬平移）。"""
+    ops = row.get("ops") or []
+    crops = [o for o in ops if isinstance(o, dict) and "crop" in o]
+    other = [o for o in ops if not (isinstance(o, dict) and ("crop" in o and set(o) == {"crop"} or "crop" not in o and "manual" in o))]   # manual＝人工重裁的说明，不是变换
+    if len(crops) != 1 or other:
+        raise ValueError(f"{what}：页表 ops 不是单一 crop（{ops}），缩放／旋转／多步变换不能按平移处理")
+    c = crops[0]["crop"]
+    if len(c) != 4:
+        raise ValueError(f"{what}：crop 不是 4 个数 {c}")
+    return str(row.get("src")), [float(c[0]), float(c[1])]
+
+
+def shift_from_tables(old: dict, new: dict, pages: set[int] | None = None) -> dict[int, tuple[float, float]]:
+    """两版页表（``read_table`` 的结果）→ {页: (dx, dy)}：新图坐标 = 旧坐标 + (dx, dy)，dx = 旧 crop 左 − 新 crop 左。
+
+    按页序（seq）对页；账里的页号取新表的 ``page``。来源图（src）变了、有缩放／旋转，或页图宽高比不再一致时报错；
+    平移量为 0 的页不列。旧表里没有的页不列。"""
+    oseq = {r["seq"]: r for r in old.get("pages") or [] if r.get("seq")}
+    out: dict[int, tuple[float, float]] = {}
+    for r in new.get("pages") or []:
+        o = oseq.get(r.get("seq"))
+        if o is None:
+            continue
+        pg = int(r["page"])
+        if pages is not None and pg not in pages:
+            continue
+        if o.get("sha256") == r.get("sha256"):
+            continue
+        osrc, (ol, ot) = _ops_crop(o, f"旧页表 {r.get('seq')}")
+        nsrc, (nl, nt) = _ops_crop(r, f"新页表 {r.get('seq')}")
+        if osrc != nsrc:
+            raise ValueError(f"{r.get('seq')}：来源图变了（{osrc} → {nsrc}），不是同一张图上的重裁，不能按平移处理")
+        dx, dy = ol - nl, ot - nt
+        if dx or dy:
+            out[pg] = (dx, dy)
+    return out
+
+
+def shift_from_revs(book_id: str, vol: str, old_rev: int, new_rev: int | None = None, pages=None, src=None):
+    """读 R2 上的两版页表算平移；new_rev 缺省取最新正式版。中间版不用管：crop 是绝对位置，旧版必须是**账对应的那一版**。"""
+    from ..datastore import sources as S
+    src = src or S._client()
+    vol = S.norm_vol(str(vol))
+    if new_rev is None:
+        revs = S.revisions(src, book_id, vol)
+        new_rev = revs[-1]
+    old = S.read_table(src, book_id, vol, old_rev)
+    new = S.read_table(src, book_id, vol, new_rev)
+    return shift_from_tables(old, new, set(pages) if pages is not None else None), new_rev

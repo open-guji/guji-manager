@@ -281,3 +281,19 @@ def test_human_ctx_backfill_by_batch():
         new = json.loads(fix_line(ev(b), "sheldon"))
         assert new["actor"] == "user" and new["payload"]["level"] == "human"
     assert fix_line(ev("llm-session-qtw-20261121-l3t"), "sheldon") is None
+
+
+def test_label_without_ruling_warns(repo, conn, capsys):
+    """新入库的行没带裁定事件号、或带的事件不在裁定表 → 只告警不拦（CV3 12-23 殿本 6 格）。"""
+    from guji_manager.datastore.importer import import_commit
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    f["W/output/glyph_store/admissions.jsonl"] = (
+        _line(instance_id=IDS[0], char="曰", provenance="auto", evidence="{}", admitted_at="2026-12-01T00:00:00Z") + "\n"
+        + _line(instance_id=IDS[1], char="曰", provenance="auto", evidence='{"event": "evt_x_1"}',
+                admitted_at="2026-12-01T00:00:00Z") + "\n").encode()
+    rep = import_commit(conn, repo, _commit(repo, f, "c1"), dry_run=True)
+    assert any(IDS[0] in x and "没带事件号" in x for x in rep.label_no_ruling)
+    # 殿本 freemdict 那类：evidence 带了事件号，裁定表里却没有这个事件 → 也要报（CV3 12-23 的 6 格）
+    assert any(IDS[1] in x and "事件不在裁定表" in x for x in rep.label_no_ruling)
+    assert "没带裁定事件号" in capsys.readouterr().err

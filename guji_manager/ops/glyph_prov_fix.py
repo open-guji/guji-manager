@@ -81,7 +81,8 @@ def apply(conn: sqlite3.Connection, ok: list[dict], to: str) -> int:
         if r.get("level_only"):
             ev.update(level=r["level_only"], level_fix="GM2-1223-cv3")
             if r.get("level_event"):
-                ev["human_event"] = r["level_event"]          # 来源事件是 AI、同 u 同字另有用户本人的人裁：记那条人裁事件
+                ev["human_event"] = r["level_event"]
+                ev["level_basis"] = "补认"                     # 原来源仍记未知，不冒充；level 依据是这条同格同字的人裁          # 来源事件是 AI、同 u 同字另有用户本人的人裁：记那条人裁事件
             cur = conn.execute("UPDATE admissions SET evidence=? WHERE instance_id=? AND provenance=?",
                                (json.dumps(ev, ensure_ascii=False), r["instance_id"], r["provenance"]))
             n += cur.rowcount

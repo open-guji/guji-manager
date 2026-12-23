@@ -119,6 +119,57 @@ def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
     return sorted(cand - ev)
 
 
+_RULING_KEYS = ("event", "events", "human_event", "decision", "ruling", "decision_id")
+
+
+def _evidence_events(evidence) -> list[str]:
+    """evidence 里指到的裁定事件号（event／human_event 等，可为串或串列表）。读不出 JSON 按没有。"""
+    if isinstance(evidence, str):
+        try:
+            evidence = json.loads(evidence) if evidence.strip() else {}
+        except ValueError:
+            return []
+    if not isinstance(evidence, dict):
+        return []
+    out: list[str] = []
+    for k in _RULING_KEYS:
+        v = evidence.get(k)
+        out += [str(x) for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+    return out
+
+
+def _label_without_ruling(cur, ws: str, plan: Plan) -> list[str]:
+    """这次推库里「新增入库、或把已有入库的字改了」、却**找不到裁定**的行（只告警，不拦）：
+    evidence 没带事件号，或带了但 text_decision 里没有这个事件（直连写库，如殿本 freemdict-42/54/63-1204、
+    ZM-sheldon-pages 共 6 格，CV3 12-23：库标和书文不同，裁定表里没有对应行，按裁定做的普查看不见）。
+    改图、改来路这类不改字的更新不在内；借库物化行（provenance 以 borrow 开头）不算。
+    返回「实例号（字，来路，缘由）」说明串。"""
+    new = [r for r in plan.inserts if (r.cols or {}).get("char")]
+    upd = [r for r in plan.updates if (r.cols or {}).get("char")]
+    old: dict[str, str] = {}
+    ids = [r.key[0] for r in upd]
+    for n in range(0, len(ids), 40):
+        part = ids[n:n + 40]
+        cur.execute('SELECT instance_id, "char" FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
+        old.update({i: c for i, c in cur.fetchall()})
+    cand = [r for r in new + [u for u in upd if old.get(u.key[0]) != u.cols.get("char")]
+            if not str(r.cols.get("provenance") or "").startswith("borrow")]
+    evs = sorted({e for r in cand for e in _evidence_events(r.cols.get("evidence"))})
+    have: set[str] = set()
+    for n in range(0, len(evs), 40):
+        part = evs[n:n + 40]
+        cur.execute("SELECT id FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
+        have |= {i for (i,) in cur.fetchall()}
+    out = []
+    for r in cand:
+        c, es = r.cols, _evidence_events(r.cols.get("evidence"))
+        if es and all(e in have for e in es[:1]):
+            continue
+        out.append(f"{r.key[0]}（{c.get('char')}，{c.get('provenance') or '?'}，"
+                   f"{'事件不在裁定表' if es else '没带事件号'}）")
+    return out
+
+
 def _ts_digits(v) -> str:
     """时间串只留数字、取前 14 位（兼容 2026-12-04T01:02:03Z 与 20261204T010203）；空串表示读不出。"""
     return "".join(c for c in str(v or "") if c.isdigit())[:14]
@@ -431,6 +482,8 @@ class ImportReport:
     pending_u: list | None = None
     #: 这次新开的待审卡里没带候选字 cands/1 的（``pending_cands_gate``）；演练只报不拦
     pending_no_cands: list | None = None
+    #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
+    label_no_ruling: list | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -470,6 +523,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         voids: list[dict] = []
         dangling: list[str] = []
         repush: list[str] = []
+        no_ruling: list[str] = []
         pending_u: list[dict] = []
         pending_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
@@ -495,6 +549,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                 ws_plans[tbl] = plan
                 if tbl == "file_chunks":
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
+                elif tbl == "glyph_admissions" and (plan.inserts or plan.updates):
+                    no_ruling += [f"{sc.ws}/{i}" for i in _label_without_ruling(cur, sc.ws, plan)]
                 elif tbl == "glyph_instances":
                     dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
                 elif tbl == "pending_items" and (plan.inserts or plan.updates):
@@ -519,6 +575,12 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                 f"这次推库会把 {len(repush)} 个撤过例的实例／范本又推进库（撤例时间不早于入库时间），拒推："
                 f"{repush[:10]}。本机字形库还留着撤过例的样本：先在本机撤掉（evict_instance 或删实例／范本行）再推；"
                 f"确认撤例记错了才设 {ALLOW_EVICTED_REPUSH_ENV}=1。")
+        if no_ruling:
+            rep.label_no_ruling = no_ruling
+            import sys
+            print(f"警告：这次推库有 {len(no_ruling)} 条字形库入库（新增或改字）没带裁定事件号（evidence.event／human_event），"
+                  f"例：{no_ruling[:5]}。直连写库请带事件号，否则按裁定做的普查看不见；暂只告警，之后转拒写。",
+                  file=sys.stderr)
         if pending_nc:
             rep.pending_no_cands = pending_nc
             if not dry_run and not _pending_cands.allowed():

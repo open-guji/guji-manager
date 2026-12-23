@@ -106,12 +106,19 @@ def _is_transient_timeout(msg: str) -> bool:
     return bool(_TRANSIENT_RE.search(msg or ""))
 
 
+class StrictPinStop(StageError):
+    """收尾前补账严格停（退出码 4）：平移页没补上账而页上有带 u 不带框的钉。上游产物照常存包，单标失败，补锚后从 char_decide 重交。"""
+
+
 class Cancelled(Exception):
     pass
 
 
 def redact(s: str) -> str:
-    return _TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s)
+    """进日志、事件、任务库前打码：先走老规则（保持原输出形状），再走 secret_mask（按值的形状和变量名补漏：
+    github_pat_／ghp_、JWT、URL 里的 user:令牌@、GUJI_API 这类名字不含 TOKEN 的；GUJI-846）。"""
+    from ..secret_mask import mask
+    return mask(_TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s))
 
 
 def _token(name: str) -> str | None:
@@ -1315,8 +1322,21 @@ class Job:
                 if not self.dry:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
+        self._clear_strict_stop_if_done(to)
         self._report_human_bind()
         self._report_decide_noop(out)
+
+    def _clear_strict_stop_if_done(self, to) -> None:
+        """底包铺回来的 _strict_stop.json：本次一直跑到收尾（to 为空）、_check_pipeline_out 通过、补账没严格停（严格停会抛 StrictPinStop、到不了这里）才删；
+        没跑到收尾（to 给了）、跑失败、又严格停都不删（CV0 12-23：不删则补锚重交的新包永远标不了 main）。"""
+        if to or self.dry:
+            return
+        try:
+            from ..ops import pack_pages as _PG
+            if _PG.clear_strict_stop(self._cv_roots()[0], self.spec["book"]):
+                self.ev("底包带的严格停标记已清（本次跑完收尾、补账没再严格停）")
+        except Exception as e:  # noqa: BLE001
+            self.ev(f"清严格停标记出错（新包仍会被拦标 main）：{type(e).__name__}: {e}", level="error")
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""
@@ -1345,12 +1365,32 @@ class Job:
 
     def _uid_advance_local(self) -> None:
         sp = self.spec
-        args = ["uid", "advance", sp["book"], "-w", self.ws or ""]
+        # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
+        args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect", "--strict-shift-pins"]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:
             out = self.guji(*args)
         except StageError as e:
+            if e.code == 4 and "严格模式停" in str(e):
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "strict_stop": True, "error": redact(str(e))[-1000:]})
+                try:                       # 机器可读标记：存包记进 page_check.strict_stop，promote／标 main 同一个 pack_pages.blocks 拒绝
+                    from ..ops import pack_pages as _PG
+                    _m = re.search(r"平移页 \[([\d, ]*)\]，带 u 不带框的钉 \[([^\]]*)\]", str(e))
+                    _pgs = [int(x) for x in re.findall(r"\d+", _m.group(1))] if _m else []
+                    _pins = re.findall(r"'([^']+)'", _m.group(2)) if _m else []
+                    _PG.write_strict_stop(self._cv_roots()[0], sp["book"], _pgs, _pins, redact(str(e))[-300:])
+                except Exception as e2:  # noqa: BLE001
+                    self.ev(f"严格停标记没写成（存包后 promote 就拦不住）：{type(e2).__name__}: {e2}", level="error")
+                self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
+                        "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
+                raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)
+            if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
+                m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
+                pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
+                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）", level="warn")
+                return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
             return
@@ -1699,6 +1739,14 @@ class Job:
                     self.step("judgepush", self.push_judge)
                 if sp["kind"] == "rerun" and sp.get("finish") and getattr(self, "pushed", False):
                     self.step("finish", self.auto_finish)
+        except StrictPinStop as e:
+            outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            try:                                    # 上游产物照常存包，标明不可标 main／换包；单仍标失败
+                if sp["output"].get("pack") and sp.get("book"):
+                    sp["output"]["note"] = "【严格停·缺 char_decide 起各步，不可标 main／换包】" + str(sp["output"].get("note") or "")
+                    self.step("push", self.push)
+            except Exception as e2:  # noqa: BLE001
+                self.ev(f"严格停后存上游包失败：{type(e2).__name__}: {e2}", level="warn")
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())

@@ -243,7 +243,7 @@ class DecisionsClient:
             if not more:
                 return
 
-    def iter(self, ws: str, *, cache: bool = False, **filters) -> Iterator[dict]:
+    def iter(self, ws: str, *, cache: bool = False, ttl: float | None = None, **filters) -> Iterator[dict]:
         """按条件翻页取决定（驼峰键）。``cache=True``（缺省关）且只给了 book（没给 u／item）时：服务端「ws＋book 按 ts 排序」没有
         对应索引，每页都要先扫该 ws 再滤册（12-23 04Z decision/list 首页 ~1030 次、每次 ~6 万行，逐册遍历的来源，GM4）；
         改成同进程内把这个 ws（同样的其余过滤）不带 book 按 ts 索引整本拉一遍缓存 45 秒、本机按册筛。
@@ -251,7 +251,7 @@ class DecisionsClient:
         if cache and filters.get("book") and filters.get("u") is None and not filters.get("item"):
             book = str(filters["book"])
             rest = {k: v for k, v in filters.items() if k != "book" and v is not None}
-            for d in self._ws_decisions(ws, rest):
+            for d in self._ws_decisions(ws, rest, ttl):
                 if str(d.get("book")) == book:
                     yield d
             return
@@ -264,11 +264,11 @@ class DecisionsClient:
 
     _DEC_CACHE: dict = {}
 
-    def _ws_decisions(self, ws: str, rest: dict) -> list[dict]:
+    def _ws_decisions(self, ws: str, rest: dict, ttl: float | None = None) -> list[dict]:
         import time as _t
         key = (self.base, ws, self.branch, tuple(sorted(rest.items())))
         hit = DecisionsClient._DEC_CACHE.get(key)
-        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+        if hit and _t.monotonic() - hit[0] < (ttl if ttl is not None else self._WS_CACHE_TTL):
             return hit[1]
         out, after = [], None
         while True:

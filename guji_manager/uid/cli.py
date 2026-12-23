@@ -57,6 +57,14 @@ def _print(d, as_json: bool = True) -> None:
     print(json.dumps(d, ensure_ascii=False, indent=None if as_json else 1))
 
 
+def _strict_pins(a):
+    """严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：跳过平移页而页上有带 u 不带框的钉 → 失败。"""
+    if not (getattr(a, "strict_shift_pins", False) or os.environ.get("GUJI_REVGATE_STRICT") == "1"):
+        return None
+    from .shift_pins import boxless_u_pins_on_pages
+    return lambda pages: boxless_u_pins_on_pages(a.book, pages)
+
+
 def cmd_advance(a) -> None:
     from . import advance
     _ws(a)
@@ -75,11 +83,30 @@ def cmd_advance(a) -> None:
         sh = load_shift_table(a.shift, a.book, getattr(a, "shift_book", None))
         if not sh:
             sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
+    if getattr(a, "shift_revs", None):
+        if sh:
+            sys.exit("✗ --shift 和 --shift-revs 只能给一个")
+        from .shift import shift_from_revs
+        from .archive import ws_id, book_id as _bid
+        o, _, n = a.shift_revs.partition(":")
+        try:
+            sh, nrev = shift_from_revs(_bid(ws_id()), a.book, int(o.lstrip("rR")), int(n.lstrip("rR")) if n else None)
+        except ValueError as e:
+            sys.exit(f"✗ {e}")
+        print(f"ⓘ 平移取自页表 r{int(o.lstrip('rR')):03d}→r{nrev:03d}：{len(sh)} 页有平移（{dict(list(sh.items())[:8])}）", file=sys.stderr)
     try:
-        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh)
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
+                    skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
+                    strict_shift_pins=_strict_pins(a))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
+    if r.get("shift_suspect"):
+        lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
+        print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
+              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
+        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
+        sys.exit(3)
     from .retired_hang import report as _hang
     h = _hang(r["book"], r.get("gone_u") or [])
     if h and h["gone"]:
@@ -654,6 +681,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")
     q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
+    q.add_argument("--skip-shift-suspect", action="store_true",
+                   help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
+    q.add_argument("--strict-shift-pins", action="store_true",
+                   help="严格模式（单子带 GUJI_REVGATE_STRICT=1 也开）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
+    q.add_argument("--shift-revs", metavar="旧rev[:新rev]", help="平移直接从两版页表算（旧 rev 必须是账对应的那版，新缺省取最新正式版；只认单一 crop，缩放旋转报错）")
     q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
