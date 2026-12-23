@@ -254,7 +254,14 @@ def _page_check(args, root: Path) -> dict:
     from .col_leak import ws_id
     pg = str(getattr(args, "pages", "all") or "all")
     ran = None if pg == "all" else (PG.parse_allow(pg) or None)      # 只重跑部分页的单：只拦本单跑的页
-    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran)
+    try:
+        from .ops import stale_human as SH
+        hrows = SH.local_rows(ws_id(), args.book)
+    except Exception:  # noqa: BLE001
+        hrows = None
+    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran, human_rows=hrows)
+    if hrows is None:
+        pc["stale_human"] = {"error": "没读到本机决定表（先 guji db pull），人裁是否晚于产物没核"}
     allow = PG.parse_allow(args.allow_pages)
     bad = PG.blocks(pc, allow, args.allow_why, for_push=True)
     if bad:

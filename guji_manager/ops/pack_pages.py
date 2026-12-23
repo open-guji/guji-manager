@@ -169,7 +169,8 @@ def skipped_type_pages(root: Path | str, book: str, pages: list[int]) -> dict[st
 
 
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
-          ws: str | None = None, blank: dict | None = None, ran_pages: set[int] | None = None) -> dict:
+          ws: str | None = None, blank: dict | None = None, ran_pages: set[int] | None = None,
+          human_rows: list[dict] | None = None) -> dict:
     """``ran_pages``＝本单实际跑的页（部分页重跑的单）：0 字页只拦这些页，没跑的页（底包带来的）只告警，列进 ``zero_unrun``。"""
     res = {"failed": failed_pages(root, book, steps)}
     ss = read_strict_stop(root, book)
@@ -187,6 +188,14 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
         res["zero_unrun"] = [p for p in res["zero_text"] if p not in ran_pages]
         res["zero_text"] = [p for p in res["zero_text"] if p in ran_pages]
     res["uncut"] = uncut_cells(root, book)
+    if human_rows is not None and res["zero_computed"]:       # 人裁晚于该页定字产物且没体现：存包不拦，标 main／换包拦（ops/stale_human）
+        try:
+            from . import stale_human as SH
+            sh = SH.scan(root, book, human_rows)
+            res["stale_human"] = {"pages": sh["pages"], "cells": len(sh["blocked"]), "same": sh["same"],
+                                  "sample": [f"{b['key']}:人裁{b['human']}/包{b['pack'] or '无'}" for b in sh["blocked"][:6]]}
+        except Exception as e:  # noqa: BLE001 —— 核对自己出错不拦，记一笔
+            res["stale_human"] = {"error": f"{type(e).__name__}: {e}"[:200]}
     sk = skipped_type_pages(root, book, sorted(set(res["zero_text"]) | set(res["zero_known"])))
     if sk:
         res["zero_skipped"] = sk
@@ -225,6 +234,11 @@ def blocks(pc: dict | None, allow: set[int] | None = None, allow_why: str | None
     zt = sorted(set(pc.get("zero_text") or []) - ok)
     if zt and not for_push:      # 12-23：0 字页不在存包时拦（#31236 整册跑 1 小时 46 分，存包被 1 页拦掉）：包照存、记「待核 0 字页」，不能标 main／换包，到登记空白或重切为止
         out.append(f"0 字页 {len(zt)} 页（{'、'.join(map(str, zt[:12]))}{'…' if len(zt) > 12 else ''}，不是登记的空白页）")
+    sh = pc.get("stale_human") or {}
+    shp = sorted(set(sh.get("pages") or []) - ok)
+    if shp and not for_push:     # 0.8.118：人裁晚于该页定字产物、没体现在包里的页：存包照存，不能标 main／换包（--allow-pages 加理由可放行）
+        out.append(f"人裁晚于定字产物且没体现 {len(shp)} 页（{'、'.join(map(str, shp[:12]))}{'…' if len(shp) > 12 else ''}；{'、'.join(sh.get('sample') or [])}）："
+                   f"以此包为 base，--from char_decide --pages {','.join(map(str, shp[:30]))} 重交")
     return out
 
 
