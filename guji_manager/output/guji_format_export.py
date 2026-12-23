@@ -79,6 +79,22 @@ def _clip_boxes(page: dict) -> None:
             if x1 > x0 and y1 > y0:
                 o["box"] = [x0, y0, x1 - x0, y1 - y0]
 
+def page_shas(book: str, pages, products: Path | None) -> dict[int, str]:
+    """各页现行切分的页状态戳（带 cv 的「@alt」后缀＝该页有两套切分），写进 cord 页的 `cells_sha`。取不到的页不给。"""
+    from .._cv import ProductStore
+    from ..uid import source
+    st = ProductStore(products) if products else ProductStore()
+    out: dict[int, str] = {}
+    for p in pages:
+        try:
+            sha = source.cells_sha(st, book, int(p))
+        except Exception:  # noqa: BLE001 —— 取不到戳不拦（老产物）
+            continue
+        if sha:
+            out[int(p)] = sha
+    return out
+
+
 def stale_uid_pages(book: str, pages, products: Path | None) -> list[int]:
     """账上现行行带 cells_sha、而产物这一页的切分戳不同 → 这页没入账（11-26 殿本 vol07／vol20 换包：
     新包切分没 advance 就导，u 按格号照抄旧切分，丢格的旧 u 也没进作废）。取不到戳的页不算。"""
@@ -130,6 +146,7 @@ def main(argv=None) -> int:
     ap.add_argument("--prev-char", default=None,
                     help="char-cord 有身份账时：book-text 现行的同章 char.json，保 u 连续（旧版有、本次没导出的 u 记进 u_retired）；"
                          "缺省按册配置自动找（GUJI_BOOK_TEXT 本机仓，没有就取 GitHub main）")
+    ap.add_argument("--no-cord-sha", action="store_true", help="char-cord：cord 页不写 cells_sha、两套切分页的格不加 u（旧口径，逐字节同以前）")
     ap.add_argument("--no-prev-char", action="store_true", help="不参考 book-text 现行 char（首次出、或明知不要连续）")
     ap.add_argument("--no-text-skip", action="store_true",
                     help="不理册配置 text_skip_pages（重装重复页等「留格不出正文」的页照出正文；只给排查用）")
@@ -220,8 +237,11 @@ def main(argv=None) -> int:
                 prev_char = got[0] if got else None
                 print(f"   保 u 连续：参考 book-text 现行 {got[2]}" if got
                       else "   保 u 连续：找不到 book-text 现行 char（首次出？），不参考")
+        shas = None if a.no_cord_sha else page_shas(a.book, plist, products)
+        if shas:
+            print(f"   cord 页状态戳：{len(shas)} 页，其中两套切分（@alt）{sum('@alt' in v for v in shas.values())} 页（这些页的 cord 格加 u）")
         new, rep = cc.from_pages_json(pj, **conv, figure_regions=regions, prev_fig=load(a.prev_fig), uids=uids,
-                                      prev_char=prev_char)
+                                      prev_char=prev_char, cells_sha=shas)
         pre = None
         if a.pending:
             import copy

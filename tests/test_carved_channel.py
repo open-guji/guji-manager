@@ -22,3 +22,10 @@ def test_lib1_ref_only_blocked_and_missing_key_needs_nonref():
     assert f({**base, "lib1_nonref": 0})
     assert f({**base, "lib1_nonref": 1}) is None                      # 脚本查到 ≥1 个非整理本刻例
     assert f({**base, "lib1_ref_only": False}) is None
+
+
+def test_lib_tie_blocks():
+    base = {"shape": "擊", "lib1": "擊", "vision": "擊", "lib1_ref_only": False}
+    assert f({**base, "lib_gap": 0.003})
+    assert f({**base, "lib_tie": True})
+    assert f({**base, "lib_gap": 0.02}) is None

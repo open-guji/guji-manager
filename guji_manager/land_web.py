@@ -225,11 +225,26 @@ def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | No
 
 
 def current_items(db, ws: str, ids) -> dict[str, dict]:
-    """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。"""
+    """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。
+
+    读法（GM4 12-23）：pending_items 没有 (ws,item_id) 索引（pending_items_item 以 src_path 打头），
+    `item_id IN (…)` 只走 ws 前缀＝每 90 个 id 整读该 ws 全部历史行（12-22 23Z/12-23 00Z 读量高峰的嫌疑）。
+    先读小表 pending_live（open/resolved 的现行行，按 ws 前缀只有几千行）；pending_live 里没有的（已关等）
+    合并成**一次** json_each 查询回历史表，最多整读一次该 ws，而不是 N/90 次。"""
     out: dict[str, dict] = {}
-    for ch in chunks(sorted(ids)):
-        for r in q(db, f"SELECT item_id, ver, state, u, src_path, src_line, rev FROM pending_items WHERE ws = ? "
-                       f"AND item_id IN ({','.join('?' * len(ch))})", [ws, *ch]):
+    want = sorted(set(ids))
+    if not want:
+        return out
+    for ch in chunks(want, 500):
+        for r in q(db, "SELECT item_id, ver, state, u, src_path, src_line, rev FROM pending_live WHERE ws = ? "
+                       "AND item_id IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+            k = r["item_id"]
+            if k not in out or (r["rev"], r["src_line"]) > (out[k]["rev"], out[k]["src_line"]):
+                out[k] = r
+    miss = [i for i in want if i not in out]
+    if miss:
+        for r in q(db, "SELECT item_id, ver, state, u, src_path, src_line, rev FROM pending_items WHERE ws = ? "
+                       "AND item_id IN (SELECT value FROM json_each(?))", [ws, json.dumps(miss)]):
             k = r["item_id"]
             if k not in out or (r["rev"], r["src_line"]) > (out[k]["rev"], out[k]["src_line"]):
                 out[k] = r

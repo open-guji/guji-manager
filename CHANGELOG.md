@@ -2,6 +2,19 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.107] - 2026-12-23
+
+> 发版说明（GM2）：**自领机缺守约戳可设成不领单**：`GUJI_JOBS_REQUIRE_STAMP`（缺省不设，EXE2／Ops 从本版起可用）。提交决定前拒 target.page／col／slot 不是整数的行（夹注半格 8a 不能写进 slot，后汉书 12-23）。land-web 读量下降（先读 pending_live）；DecisionsClient 带 x-guji-src，按册整 ws 缓存只在 decision_consume 开。刻形通道：库首位与次选分差＜0.005 不单独作证。夹注格 AI 暂停仍在。
+
+- 新增只读检查 `guji_manager.ops.col_ink_check`：对比页图上的字墨竖带与书文 cord.json 格框，找「图上有一列字、书文没有这一列的格」的页（整列漏字，账、包也漏的查得出）；输出 `BOOK.<ws>.<册>.COLINK.MISSING_COL_PAGES` TVQ 与明细 tsv。后汉书 31、史記 03、康熙 03 试跑 0 误报，汉书 12 册命中 6 页（12-23）。
+- 待审条目取框函数 `review/item_frame.frame_of_u`（按 u、现行切分，带 wh 与 cells_sha）；char-cord 导出：cord 每页写 `cells_sha`（戳带 `@alt`＝两套切分），只这些页的 cord 格加 `u`（`--no-cord-sha` 关；不给 cells_sha 逐字节同旧）。条目写入和重发另做，等 Web 读口上线。
+- PATCH（12-23，GM2）：提交决定前（`decisions_sync.check_keys`，pending 推送、submit_events、divert 都过）拒 `extra._ev.target` 的 page／col／slot 不是整数的行，报前 5 个 id。夹注半格字母（8a）只能在 key 里，不能整个写进 slot（12-23 后汉书 sanshi-gold-1222 批把 8a 写进 slot，cv 读口 Event 校验失败，整本书的准备人裁自检都挂）。
+- 自领机没有 guard.stamp 也能不领单：环境变量 `GUJI_JOBS_REQUIRE_STAMP` 设成匹配执行方名的正则（如 `^cc-C-\d+$`）就生效，只管命中的机器；缺省不设＝老规矩（没用过 guard 的机器照领）。12-23 cc-C-4 用自己的 sleep 循环守约、没有 stamp，守约收工后领单被回收（#31036、#31077）。派单机 cc-B、常驻服务器 srv- 不命中、不受影响。
+- DecisionsClient.iter 加 `cache=True`（缺省关）：只给 book 时整 ws 按 ts 索引拉一遍缓存 45 秒、本机按册筛（服务端「ws＋book 按 ts 排序」无对应索引，每页先扫该 ws，是 12-23 04Z decision/list 首页 ~1030 次读量的来源）。只有 decision_consume（vol_rows／_odd_book_rows，sweep／audit）开了；cli_cellvotes 跨批去重是写前查重，不开；写前查人裁的不开。汉书 2 册、全唐文 1 册与旧写法逐条一致。
+- DecisionsClient 每个请求带 `x-guji-src: <GUJI_ACTOR>/<命令名>`（原来没有，04Z 拆不出来源）。（GM4）
+- DecisionsClient.rows_page 加 `cache=True`（缺省关）：给了 book＋level 时整本（ws,level）不带 book 拉一次进程内缓存 45 秒、本机筛。缺省行为不变（服务端按册取每页要扫该 ws 该级别全部行，是 12-23 04Z decision/list 首页读量的来源，根治要 (ws,level,book,rowid) 索引或读本机已拉的 decisions/）。只有 submit_gate.central_no_rev_n 这个只读统计开了缓存；凡「先查有没有人裁再写」的调用点都不开（GM4）。
+- land_web.current_items：先读小表 pending_live，没有的合成一次 json_each 查询回历史表。原来 `item_id IN (90 个)` 在 pending_items 上只走 ws 前缀（索引以 src_path 打头），每 90 个 id 整读该 ws 全部历史行，是 12-22 23Z/12-23 00Z D1 读量高峰的嫌疑之一（GM4）。全唐文 60 条核对与旧写法结果一致。
+
 ## [0.8.106] - 2026-12-23
 
 > 发版说明（GM2）：**`guji decision push --dry-run` 从 v0.8.26 起一直会真推**（没把干跑传下去），本版修好（0cbf07dc）；12-17 到现在用它当干跑的，可能已经真推过，按决定 id 推不会重复，但请自查。同册抢单互斥（自领不抢同册刚派出去、还没被领走的单，10 分钟后放开）。land-web 骨架数据目录隔离（不再清别人的 GUJI_DATA_HOME 副本）。GM4 三史 u 错位落字闸：账里该 u 的格号与书文不一致的票不落、列进 root/待换包后落/<书>.tsv 每轮重试（后汉书 4,994、汉书 1,412 格要换包后才能落）。落库按 u 取图缺省开（GUJI_GLYPH_U_STRICT=0 关）；匿名老票暂停自动落（GUJI_LAND_WEB_ANON_NOROLE）。夹注格 AI 暂停仍在。

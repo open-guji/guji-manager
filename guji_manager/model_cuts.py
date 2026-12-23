@@ -4,7 +4,7 @@
 
 - **过渡期的钉**：`guji seg model-cuts <切线.jsonl> --only 册:页:列 … --write` 把看过图、确认现行切错而模型切对的列写成
   manual-cells。来源记在 `label_origin: model` 和 `input.cut_source`，新架构上线后按它认出来撤掉（`--list`）。
-- **裁决层**：同一份格表就是 `row_segment.alt_cuts` 表里带 `cells` 的行（`--alt-table` 出）。
+- **裁决层**：同一份格表就是 `row_segment.alt_cuts` 表里带 `cells` 的行（`--alt-table` 出；行里 `src: model:<版本>`，cv 凭它认出是模型切的、按「和整理本相合」挑列）。
 
 切线表一行一列：`{"id": "001:26:11", "cells": [["char", 686.3, 875.8], ["a", …], ["b", …]]}`，y 是原图 y；种类 char 整字、a 夹注右行、
 b 夹注左行。横线按文字带中线（夹注按各自半行的中线）换到列图，列歪、三段折线、逐行插值都照 `ColumnMapper`。

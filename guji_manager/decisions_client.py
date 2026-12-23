@@ -21,6 +21,7 @@ Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 `
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +30,18 @@ from typing import Iterator
 
 UA = "guji-manager-decisions"
 PAGE = 1000
+
+
+def _src_header() -> str:
+    """请求来源标签（读护栏要求 x-guji-src；12-23 04Z decision/list 首页拆不出来源，GM4）：命令名＋线名（GUJI_ACTOR），≤64 字符。"""
+    import re
+    try:
+        from .datastore.d1conn import query_src
+        base = query_src()
+    except Exception:  # noqa: BLE001
+        base = "manager"
+    who = os.environ.get("GUJI_ACTOR") or ""
+    return re.sub(r"[^A-Za-z0-9_.:/-]", "", f"{who}/{base}" if who else base)[:64] or "manager"
 
 
 class DecisionError(RuntimeError):
@@ -48,6 +61,19 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
         return
     raise ValueError(f"决定 id={d.get('id')!r} 的 source=human 但写入者是 {lv or caller_kind}（脚本／AI）：机器写的 text_decision 不能自称 human；"
                      f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
+
+
+def check_target_ints(d: dict) -> None:
+    """``extra._ev.target`` 里的 page／col／slot 必须是整数（或没有）：夹注的 a／b 在 key 里，不进 slot；字符串写进去，
+    cv 读事件时 Event 校验过不了，整本书的重跑会卡在「人裁自检」（12-23 后汉书／汉书 5 条 sanshi-gold-1222，CV1 报）。"""
+    ex = d.get("extra")
+    t = ((ex.get("_ev") or {}).get("target")) if isinstance(ex, dict) and isinstance(ex.get("_ev"), dict) else None
+    if not isinstance(t, dict):
+        return
+    for k in ("page", "col", "slot"):
+        v = t.get(k)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target.{k}={v!r} 不是整数（夹注 a／b 只放 key，不进 slot）")
 
 
 def check_book_matches_key(d: dict) -> None:
@@ -97,7 +123,8 @@ class DecisionsClient:
         i = 0
         while True:
             req = urllib.request.Request(url, data=data, method=method, headers={
-                "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": UA})
+                "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": UA,
+                "x-guji-src": _src_header()})
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     return json.loads(r.read())
@@ -132,10 +159,48 @@ class DecisionsClient:
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
         return j["decisions"], j.get("next")
 
+    # 按册取（book=…）：服务端是「(ws,level) 索引按 rowid 扫、book 在回表后才滤」，每页都可能扫完该 ws 该级别的全部行
+    # （12-23 04Z decision/list 首页 612 次×约 6 万行的来源，GM4）。所以按册取改成：同一进程内把 (ws,level) 整本不带 book
+    # 拉一遍缓存起来（页界走 rowid 索引，每页只读 1000 行），之后各册在本机筛；缓存 45 秒（多册循环够用，又不至于读到太旧的）。
+    _WS_CACHE: dict = {}
+    _WS_CACHE_TTL = 45.0
+
+    def _ws_level_rows(self, ws: str, level: str) -> list[dict]:
+        import time as _t
+        key = (self.base if hasattr(self, "base") else "", ws, level, getattr(self, "branch", None))
+        hit = DecisionsClient._WS_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+            return hit[1]
+        rows: list[dict] = []
+        cur = 0
+        while True:
+            j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": cur, "level": level, "limit": PAGE})
+            rows += j["rows"]
+            nxt = int(j["next_seq"])
+            if not j["more"]:
+                break
+            if nxt <= cur:
+                raise DecisionError(0, "no_progress", f"since_seq 翻页不前进（{cur}）")
+            cur = nxt
+            _t.sleep(0.2)
+        DecisionsClient._WS_CACHE.clear()          # 只留一份，省内存
+        DecisionsClient._WS_CACHE[key] = (_t.monotonic(), rows)
+        return rows
+
     def rows_page(self, ws: str, *, since_seq: int = 0, level: str | None = None, book: str | None = None,
-                  limit: int = PAGE) -> tuple[list[dict], int, bool]:
+                  limit: int = PAGE, cache: bool = False) -> tuple[list[dict], int, bool]:
         """原始表行（snake_case，extra 已解成对象，带 ``seq``＝落库序号）按落库先后翻页：``db pull`` 落本地 decisions/ 用。
-        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。"""
+        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。
+
+        ``cache=True``（缺省关）且给了 ``book``＋``level`` 时走进程内缓存（见上），结果与服务端按册取逐行一致，最长旧 45 秒。
+        只给「同进程内连着查很多册、读到旧一点无妨」的只读统计用；凡是先查有没有人裁再决定写的，一律不要开。"""
+        if cache and book and level and limit > 1:
+            allr = self._ws_level_rows(ws, level)
+            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
+            page = out[:limit]
+            more = len(out) > limit
+            nxt = int(page[-1]["seq"]) if page else since_seq
+            return page, nxt, more
         j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
         return j["rows"], int(j["next_seq"]), bool(j["more"])
 
@@ -178,13 +243,43 @@ class DecisionsClient:
             if not more:
                 return
 
-    def iter(self, ws: str, **filters) -> Iterator[dict]:
+    def iter(self, ws: str, *, cache: bool = False, **filters) -> Iterator[dict]:
+        """按条件翻页取决定（驼峰键）。``cache=True``（缺省关）且只给了 book（没给 u／item）时：服务端「ws＋book 按 ts 排序」没有
+        对应索引，每页都要先扫该 ws 再滤册（12-23 04Z decision/list 首页 ~1030 次、每次 ~6 万行，逐册遍历的来源，GM4）；
+        改成同进程内把这个 ws（同样的其余过滤）不带 book 按 ts 索引整本拉一遍缓存 45 秒、本机按册筛。
+        结果与服务端一致，最长旧 45 秒；先查有没有人裁再决定写的调用点不要开。"""
+        if cache and filters.get("book") and filters.get("u") is None and not filters.get("item"):
+            book = str(filters["book"])
+            rest = {k: v for k, v in filters.items() if k != "book" and v is not None}
+            for d in self._ws_decisions(ws, rest):
+                if str(d.get("book")) == book:
+                    yield d
+            return
         after = None
         while True:
             rows, after = self.list_page(ws, after=after, **filters)
             yield from rows
             if not after:
                 return
+
+    _DEC_CACHE: dict = {}
+
+    def _ws_decisions(self, ws: str, rest: dict) -> list[dict]:
+        import time as _t
+        key = (self.base, ws, self.branch, tuple(sorted(rest.items())))
+        hit = DecisionsClient._DEC_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+            return hit[1]
+        out, after = [], None
+        while True:
+            rows, after = self.list_page(ws, after=after, **rest)
+            out += rows
+            if not after:
+                break
+            _t.sleep(0.2)
+        DecisionsClient._DEC_CACHE.clear()
+        DecisionsClient._DEC_CACHE[key] = (_t.monotonic(), out)
+        return out
 
     def to_land(self, ws: str, book: str) -> list[dict]:
         """已确定、还没落进 book-text 的决定（consumed=0）。存量（consumed 为空）不在内，存量仍靠逐格比对落地。
@@ -205,6 +300,7 @@ class DecisionsClient:
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
         check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
+        check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
@@ -219,6 +315,7 @@ class DecisionsClient:
         tot = {"submitted": 0, "inserted": 0}
         for d in decisions:
             check_no_fake_human(d, caller_kind)
+            check_target_ints(d)
             fix_book_from_key(d)
         for i in range(0, len(decisions), 500):
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},

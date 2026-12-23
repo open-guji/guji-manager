@@ -2139,7 +2139,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
                 if not bad and not (once or only or dry):
                     # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
-                    g_ok, g_why = GD.guard_ok()
+                    g_ok, g_why = GD.guard_ok(worker=worker)
                     bad = None if g_ok else g_why
                 if bad and only:
                     say(f"不领 #{only}：{bad}")       # 派单（run-one）不空等：立刻退出让中转站改派

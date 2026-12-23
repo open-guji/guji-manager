@@ -60,14 +60,32 @@ def expire_stamp() -> None:
         pass
 
 
-def guard_ok(now: float | None = None) -> tuple[bool, str]:
-    """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能；stamp 新鲜 → 能；否则不能，带原因。"""
+def must_have_stamp(worker: str | None) -> bool:
+    """这台机器没有 stamp 也要拦吗：``GUJI_JOBS_REQUIRE_STAMP`` 是匹配执行方名的正则（如 ``^cc-C-\\d+$``，只管 cc-C 会话守着的自领机；
+    派单机 cc-B、常驻服务器 srv- 不受影响）；没设＝关（老规矩：没用过 guard 的机器不受限）。
+    12-23 EXE2：cc-C-4 前台守用自己写的 sleep 循环、从没用过 guard，没 stamp 就放开领单，守约收工后照样领单被回收（#31036、#31077）。"""
+    pat = (os.environ.get("GUJI_JOBS_REQUIRE_STAMP") or "").strip()
+    if not pat or not worker:
+        return False
+    import re
+    try:
+        return re.search(pat, worker) is not None
+    except re.error:
+        return False
+
+
+def guard_ok(now: float | None = None, worker: str | None = None) -> tuple[bool, str]:
+    """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能（``GUJI_JOBS_REQUIRE_STAMP`` 命中本执行方名时没有 stamp 也不能）；
+    stamp 新鲜 → 能；否则不能，带原因。"""
     if (os.environ.get("GUJI_JOBS_REQUIRE_GUARD") or "").strip().lower() in ("0", "false", "no", "off"):
         return True, ""
     p = stamp_path()
     try:
         age = (now or time.time()) - p.stat().st_mtime
     except FileNotFoundError:
+        if must_have_stamp(worker):
+            return False, (f"没有 guard.stamp：本机（{worker}）是会话守着的自领机，没人用 guji_jobs guard 守着就不领新单，"
+                           f"免得守约收工后领了单被回收；会话里跑 guji_jobs guard 即恢复（不要这条规矩：unset GUJI_JOBS_REQUIRE_STAMP）")
         return True, ""
     except OSError:
         return True, ""

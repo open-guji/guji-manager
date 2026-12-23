@@ -124,3 +124,14 @@ def test_submit_many_autofixes_book(capsys):
     assert fix_book_from_key(d) and d["book"] == "26"
     assert "自动改成" in capsys.readouterr().out
     assert not fix_book_from_key({"id": "b", "book": "26", "cellKey": "26:3:1:2"})
+
+
+def test_check_target_ints():
+    """12-23：extra._ev.target 的 page／col／slot 必须是整数，字符串（如 '8a'）拒写；没有 _ev 的照常。"""
+    import pytest
+    from guji_manager.decisions_client import check_target_ints
+    check_target_ints({"extra": {}})
+    check_target_ints({"extra": {"_ev": {"target": {"page": 1, "col": 2, "slot": 8}}}})
+    for bad in ("8a", "7", True):
+        with pytest.raises(ValueError):
+            check_target_ints({"id": "x", "extra": {"_ev": {"target": {"slot": bad}}}})
