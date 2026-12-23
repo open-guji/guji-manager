@@ -87,3 +87,12 @@ def test_shiji24_shadow_pack_real_structure(tmp_path):
     assert len(msg) == 1 and "2、91、97、160、176" in msg[0] and "3" not in msg[0].split("（")[1].split("；")[0].replace("160", "")
     assert PG.blocks(pc, {2, 91, 97, 160, 176}, "看图确认") == []
     shutil.rmtree(src)
+
+
+def test_registered_blank_page_exempt_but_failed_not(tmp_path):
+    _book(tmp_path, pages=(2,), failed=(2,))
+    blank = {"w1:bk:2": {"原因": "真空白", "依据": "看图"}}
+    pc = PG.check(tmp_path, "bk", ws="w1", blank=blank)
+    assert pc["zero_text"] == [] and pc["failed"] == {"row_segment": [2]}      # 失败页不认空白名单
+    assert PG.check(tmp_path, "bk", ws="w2", blank=blank)["zero_text"] == [2]  # 别的书同名册不豁免
+    assert PG.load_blank().get("988g3f0wsu:24:48")

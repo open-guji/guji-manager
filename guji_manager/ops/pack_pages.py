@@ -18,6 +18,16 @@ def _pno(key: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+BLANK_FILE = Path(__file__).parent.parent / "config" / "blank_pages.json"
+
+
+def load_blank(path: Path | str | None = None) -> dict:
+    try:
+        return (json.loads(Path(path or BLANK_FILE).read_text(encoding="utf-8")).get("blank")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) -> dict[str, list[int]]:
     """{步: [页]}：每步 `_manifest.jsonl` 里页键最新记录是 failed 的页。"""
     out: dict[str, list[int]] = {}
@@ -41,8 +51,13 @@ def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) ->
     return out
 
 
-def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None) -> tuple[bool, list[int]]:
-    """(算了没有, 页)。没有定字层页文件＝没算。"""
+def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None, ws: str | None = None,
+                    blank: dict | None = None) -> tuple[bool, list[int]]:
+    """(算了没有, 页)。没有定字层页文件＝没算。扣：册配置登记的非正文页、闸判空白页、config/blank_pages.json 登记的空白页（键 书id:册:页）。"""
+    if ws is None:
+        from ..col_leak import ws_id
+        ws = ws_id()
+    blank = load_blank() if blank is None else blank
     from ..products_io import decide_pages, layer_strict
     vol = Path(root) / book
     files = decide_pages(vol)
@@ -55,7 +70,7 @@ def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None) ->
         if not m:
             continue
         pg = int(m.group(1))
-        if str(pg) in nb:
+        if str(pg) in nb or (ws and f"{ws}:{book}:{pg}" in blank):
             continue
         try:
             gate = (json.loads((vol / "border_detect_gate" / f.name).read_text(encoding="utf-8")).get("border_detect_gate_manifest") or {})
@@ -73,12 +88,13 @@ def zero_text_pages(root: Path | str, book: str, nonbody: dict | None = None) ->
     return True, sorted(out)
 
 
-def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None) -> dict:
+def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
+          ws: str | None = None, blank: dict | None = None) -> dict:
     res = {"failed": failed_pages(root, book, steps)}
     if steps and not any(s in ("char_decide", "seed_admit") for s in steps):
         res["zero_computed"], res["zero_text"] = False, []
     else:
-        res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody)
+        res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody, ws, blank)
     return res
 
 
