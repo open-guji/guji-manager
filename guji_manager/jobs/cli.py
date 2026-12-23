@@ -491,26 +491,39 @@ def _line(j: dict) -> str:
     return head if why is None else f"{head}\n      ↳ {_TAG[j['status']]}：{why}"
 
 
+def _spec_ws(spec: dict) -> str | None:
+    """单上写的书仓（ws_repo／ws_glob）名的首段（书 id）＝R2 产物包键里的工作区名（R2 里是 products/<书id>/<册>/…）；交单机没配工作区时靠它查包（#31095：交单机没有工作区，
+    预检只提示「没核」就放过，到执行机才「R2 里没有产物包」）。"""
+    r = spec.get("ws_repo") or spec.get("ws_glob")
+    return str(r).rstrip("/*-").rsplit("/", 1)[-1].split("-", 1)[0] or None if r else None
+
+
 def _base_missing(spec: dict) -> str | None:
     """base 写了具体包标签的，交单前查 R2 有没有这个包；没有就拒（殿本 #5278 base 写成 c35、实为 c36，
     到执行机才 404 一直冷却重试，11-20 痛点 D13）。main／没给 base、查不了（本机没工作区、连不上）都放过，只提示。"""
     base, book = spec.get("base"), spec.get("book")
+    ws = _spec_ws(spec)
     if base == "main" and book and (spec.get("steps") or {}).get("from"):
         # main 没标过（新册首跑探测、从没出过包）：从中间步起要铺底却无底可铺，到执行机 prep 才 FileNotFoundError「R2 里没有产物包」
         # 然后被取消（12-19 汉书 43–51 首跑探测 #28964–#28975）。交单时就拦；首跑要从头跑（--from 留空）或 base 写具体包标签
         try:
-            from ..datastore.packs import main_label
-            if main_label(book) is None:
+            from ..datastore.packs import main_label, pack_labels
+            if main_label(book, ws=ws) is None:
+                near = ""
+                try:
+                    near = "；这个书仓下 R2 里有包的册：" + (" ".join(sorted(_vols_with_packs(ws))) or "无") if ws else ""
+                except BaseException:  # noqa: BLE001
+                    pass
                 return (f"这册 {book} 的 R2 里还没有 main 包，--from {spec['steps']['from']} 没有底可铺：首跑请从头跑"
-                        f"（不给 --from，也不给 base），或 --base 写已存在的包标签")
+                        f"（不给 --from，也不给 base），或 --base 写已存在的包标签；册名写法也核一下（vol02／02／2）{near}")
         except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
             print(f"提示：没核 {book} 有没有 main 包（{str(e)[:120]}）", file=sys.stderr)
         return None
     if not base or base == "main" or not book:
         return None
     try:
-        from ..datastore.packs import list_packs
-        names = {r["name"].rsplit("/", 1)[-1] for r in list_packs(book)}
+        from ..datastore.packs import pack_labels
+        names = set(pack_labels(book, ws=ws))
     except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）也接住
         print(f"提示：没核 base 包 {book}/{base} 在不在（{str(e)[:120]}）", file=sys.stderr)
         return None
@@ -518,6 +531,15 @@ def _base_missing(spec: dict) -> str | None:
         near = sorted(n for n in names if n[:1] == base[:1])[-5:]
         return f"base 包 {book}/{base} 在 R2 里没有；这册最近的同类包：{' '.join(near) or '无'}"
     return None
+
+
+def _vols_with_packs(ws: str) -> set[str]:
+    """这个工作区在 R2 里有产物包的册名（只列键，一次请求）；给拒单提示用。"""
+    from ..datastore import packs as P
+    src = P._client()
+    pre = f"products/{P.R2_WS.get(ws, ws)}/"
+    rows = src._call("GET", "/v1/packs", query={"bucket": P._bucket(src), "prefix": pre})["packs"]
+    return {r["key"][len(pre):].split("/", 1)[0] for r in rows if r["key"].endswith("/manifest.json")}
 
 
 def _base_cv_mismatch(spec: dict) -> str | None:
