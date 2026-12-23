@@ -48,7 +48,7 @@ def test_gate_dropped_counts_human_without_source_rev(tmp_path):
     ]
     (ev / "b.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     g = HB.gate_dropped(ev, "03")
-    assert g == {"human": 2, "all": 3, "derived": 0, "web": 0, "no_rev": 2, "with_u": 2, "non_char": 0}
+    assert g == {"human": 2, "all": 3, "derived": 0, "web": 0, "no_rev": 2, "with_u": 2, "non_char": 0, "blank": 0, "present": 0, "page_shift": None}
     assert "需核对" in HB.gate_message(g)
     (tmp_path / "books" / "03.yaml").write_text("id: '03'\n", encoding="utf-8")     # 没写 source_rev：闸不设判据
     assert HB.gate_dropped(ev, "03") is None
@@ -165,3 +165,21 @@ def test_revgate_dropped_file_mode_subtracts_derived_and_non_char(tmp_path):
     g = HB.revgate_dropped("file", step, ev, "02")
     assert g["human"] == 1 and g["raw"] == 4 and g["derived"] == 1 and g["non_char"] == 1
     assert "闸共丢 4 条原始事件" in HB.gate_message(g)
+
+
+def test_summarize_dropped_excludes_blank_nonchar_and_present(tmp_path):
+    """#31311 殿本 02：切坏标记（shape 空）、不是字／跳过标记、现行书文已同字（按数据推页差）都不算没生效。"""
+    import json
+    cur = {"02:10:1:1": "甲", "02:11:1:2": "乙", "02:12:1:3": "丙"}      # 旧键页号减 2 对上
+    mk = lambda i, key, shape, **pl: {"id": i, "kind": "confirm", "payload": {"level": "human", **({"shape": shape} if shape is not None else {}), **pl},  # noqa: E731
+                                      "target": {"book": "02", "key": key}}
+    dropped = [mk("a", "02:12:1:1", "甲"), mk("b", "02:13:1:2", "乙"), mk("c", "02:14:1:3", "x"),     # c：现行是丙，不同字＝真悬空
+               mk("d", "02:20:1:1", ""), mk("e", "02:21:1:1", None, v="not_a_char")]
+    g = HB._summarize_dropped([], dropped, cur)
+    assert g["human"] == 1 and g["present"] == 2 and g["blank"] == 1 and g["non_char"] == 1 and g["page_shift"] == 2
+    assert HB._summarize_dropped([], dropped[3:], cur) is None
+    # 产物目录读口
+    d = tmp_path / "char_decide"
+    d.mkdir()
+    (d / "p0010.json").write_text(json.dumps({"columns": [{"chars": [{"id": "02:10:1:1", "char": "甲"}]}]}), encoding="utf-8")
+    assert HB.current_chars(d) == {"02:10:1:1": "甲"}
