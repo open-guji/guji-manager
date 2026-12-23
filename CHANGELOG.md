@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.120] - 2026-12-23
+
+> 发版说明（GM2）：**首次建账错位闸**（旧裁定与现行切分大面积对不上、移一列／一格后反而对上就整次不建账并列页号，标 main 照常成功；从书文建账也过同一闸；GUJI_UID_FIRST_BIND_OK=1 放行），SGW 可去掉 GUJI_UID_ON_PROMOTE=0；人裁读取按册名数值认各写法（land-web、收单、换包；GM4 干跑康熙 03、殿本 01 待落 0、改字 0）；夹注点名批加 kx-jz-wenyi04-1223（康熙 04 文意 7 格）；册名各写法清单统一到 volkey.spellings。land-web 的 MANAGER_TAG 要由 GM4 改。
+
+- ops/blank_to_cell：cord 的 blank 标记变字格（cord 增格＋char 增格＋删标记、lead_blank 减 1），只按 u、要依据、作废号不复活、缺省干跑。全唐文 051:82:1:1「二」用（GM2 12-23）。
+首次建账闸：账里还没有的页，按格号记的旧裁定与现行切分大面积对不上（≥3 条且 ≥50%）就整次不建账、列页号（标 main 自动建账、uid sync、uid advance 三路都走 advance）；标 main 本身不受影响并提示「账没建」；GUJI_UID_FIRST_BIND_OK=1 放行。
+首次建账闸判据改为「移一列／一格后对上明显多于原位」（不看 AI 与机器字不同）；003 换列页判出 10/12，002 旧包判出 p4、p105（错一格），汉书 15、21 误拦 0。
+从书文建账（init_from_book_text／uid init）也过首次建账闸。
+- **人裁读取认册名各写法**（`human_follow.spelling_files`；land-web 的 `center_human_cells`、`iter_valid_human`、`human_u_follow` 用）：补记行（level=human）落在 003.jsonl／001.jsonl 这类别的册名写法文件里时，原来只认「三位册段文件里被会员确认的读者票」，level=human 的行被丢掉。现在 03／003／3 同册，别的写法里 level=human 的行与已确认的网站票都算，键首段统一成本册写法。
+- 册名各写法的清单统一到 `volkey.spellings`（自己、去零、补两位、补三位）：`ai_hold` 读中心库（原来缺「02」型）、`stale_human.central_rows`、`uid/retire_plan` 都用它；比较用 `volkey.number_key`。
+
 ## [0.8.119] - 2026-12-23
 
 > 发版说明（GM2）：0.8.118 的人裁新旧检查在册名写法不一致时会漏读补记行（殿本 01:88:6:6b 的「務」补记行册名写成 001，落在 001.jsonl，包里册名是 01，误报），本版 01／001／1 各写法都取、合并，本地和中心库两处各加测试。0.8.118 的最低版本没提，直接用 0.8.119。
