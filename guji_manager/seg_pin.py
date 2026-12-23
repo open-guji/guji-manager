@@ -692,3 +692,27 @@ def overlay(d: Draft, before: list[dict], out: Path) -> Path | None:
     out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), img)
     return out
+
+
+# ── 钉的格数多于真实字数（12-23 全上古文 001 25:5/7/9「按坐标换号」模型钉，空白处放了空格） ──
+INK_EMPTY = 0.03            # 格内墨占比低于它算空
+EMPTY_MIN = 4               # 空格至少这么多才提
+EMPTY_FRAC = 0.3            # 且占非 blank 格的这个比例以上
+INKED_MIN = 4               # 且至少有这么多有墨格（整列全空多半是白页／印章页，那是钉成 blank 的事）
+
+
+def empty_cell_pin_columns(columns: list[dict]) -> list[tuple[int, int, int]]:
+    """row_segment 产物里套了人钉（flags 含 manual_cells）的列，非 blank 格里墨占比<INK_EMPTY 的格太多：返回 [(列, 格数, 空格数)]。
+    产物里没有「不带钉」的格数（cv 整列替换，n_body_slots 取自钉），用格内墨比近似「钉比实际多放了格」；两本书回放（全上古文 001、全唐文 054／115）
+    阈值下：001 恰好抓出 25:5／7／9 三条已知坏钉，全唐文 054 0 条、115 2 条（待看图），所以只告警不拦。"""
+    out = []
+    for c in columns:
+        if "manual_cells" not in (c.get("flags") or []):
+            continue
+        cs = [x for x in c.get("cells") or [] if x.get("kind") != "blank"]
+        if not cs:
+            continue
+        lo = sum(1 for x in cs if (x.get("ink_ratio") or 0) < INK_EMPTY)
+        if lo >= EMPTY_MIN and lo / len(cs) >= EMPTY_FRAC and len(cs) - lo >= INKED_MIN:
+            out.append((c.get("col"), len(cs), lo))
+    return out

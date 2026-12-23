@@ -574,6 +574,42 @@ def _vols_with_packs(ws: str) -> set[str]:
 _EARLY_STEPS = ("layout", "page_split", "border_detect")
 
 
+def _pin_empty_warn(spec: dict) -> str | None:
+    """只提醒不拦：本单跑 row_segment 时，底包里套了人钉的列有多少空格（钉的格数多于实际字数，12-23 全上古文 001 25:5／7／9）。
+    读不到底包（没配工作区、R2 取不到、册没有 main 包）一律静默放过，不拦单。"""
+    try:
+        from .submit_light import replay_hits_row_segment
+        book = spec.get("book")
+        if not book or not replay_hits_row_segment(spec):
+            return None
+        import json, tempfile
+        from pathlib import Path
+        from ..datastore import packs as P
+        from ..seg_pin import empty_cell_pin_columns
+        ws = _spec_ws(spec)
+        base = spec.get("base") or "main"
+        label = P.main_label(book, ws=ws) if base == "main" else base
+        if not label:
+            return None
+        bad = []
+        with tempfile.TemporaryDirectory(prefix="guji-pinwarn-") as td:
+            P.fetch_products(book, Path(td), label=label, force=True, steps=["row_segment"])
+            for f in sorted((Path(td) / book / "row_segment").glob("p*.json")):
+                try:
+                    cols = json.loads(f.read_text())["cells"]["columns"]
+                except (OSError, ValueError, KeyError):
+                    continue
+                pg = int(f.stem[1:])
+                bad += [f"{pg}:{c}（{n} 格里 {e} 个空）" for c, n, e in empty_cell_pin_columns(cols)]
+        if not bad:
+            return None
+        return (f"提示：底包 {book}/{label} 里有 {len(bad)} 条人钉列空格多（钉的格数可能多于实际字数）：{'、'.join(bad[:8])}{'…' if len(bad) > 8 else ''}；"
+                "重切会照钉出空格，先请钉作者对图核（不拦单）")
+    except BaseException as e:  # noqa: BLE001 —— 读不到底包只告警，不拦
+        print(f"提示：没核人钉空格（{str(e)[:100]}）", file=sys.stderr)
+        return None
+
+
 def _base_cv_warn(spec: dict) -> str | None:
     """只提醒不拦：起步不是最早的几步、底包的 cv 提交和本单 cv 不同——底包的上游产物可能被本单 cv 的代码改过，
     到执行机 basecheck 才报「底包过期」（12-22 98y6h42f41 #31175／#31176／#31183／#31184 同一路径连失败四单）。
@@ -760,6 +796,9 @@ def cmd_job(a) -> None:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
         if not getattr(a, "no_base_check", False):
             warn = _base_cv_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
+            warn = _pin_empty_warn(spec)
             if warn:
                 print(warn, file=sys.stderr)
         if not getattr(a, "no_precheck", False):
