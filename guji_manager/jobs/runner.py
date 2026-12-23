@@ -916,7 +916,9 @@ class Job:
             mode = HB.mode_from_probe(r.stdout) if r.returncode == 0 else None
             gd = HB.revgate_dropped(mode, Path(prod) / self.spec["book"] / "char_decide", Path(fb) / "events", self.spec["book"])
             if mode == "stamped":
-                self.ev("页表闸丢人裁条数没核：目标 cv 有补锚、没有丢弃清单文件，按原件数会把已补锚的也算丢", level="info")
+                self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data={"unknown": True})
+                self.ev("页表闸丢人裁条数：未知。目标 cv 有补锚但没有丢弃清单（_revgate_dropped.json），按原件数会把已补锚的也算丢；"
+                        "要看丢票请用带清单的 cv", level="warn")
         except Exception as e:  # noqa: BLE001 —— 只是读回
             gd = None
             self.ev(f"页表修订闸丢人裁读回失败（忽略）：{e}", level="warn")
