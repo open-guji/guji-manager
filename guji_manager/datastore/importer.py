@@ -122,22 +122,28 @@ def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
 _RULING_KEYS = ("event", "events", "human_event", "decision", "ruling", "decision_id")
 
 
-def _has_ruling(evidence) -> bool:
-    """入库行的 evidence 里有没有指到裁定事件（event／human_event 等）。读不出 JSON 按没有。"""
+def _evidence_events(evidence) -> list[str]:
+    """evidence 里指到的裁定事件号（event／human_event 等，可为串或串列表）。读不出 JSON 按没有。"""
     if isinstance(evidence, str):
         try:
             evidence = json.loads(evidence) if evidence.strip() else {}
         except ValueError:
-            return False
-    return isinstance(evidence, dict) and any(evidence.get(k) for k in _RULING_KEYS)
+            return []
+    if not isinstance(evidence, dict):
+        return []
+    out: list[str] = []
+    for k in _RULING_KEYS:
+        v = evidence.get(k)
+        out += [str(x) for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+    return out
 
 
 def _label_without_ruling(cur, ws: str, plan: Plan) -> list[str]:
-    """这次推库里「新增入库、或把已有入库的字改了」、evidence 却没带裁定事件号的行（只告警，不拦）。
-
-    殿本有 6 格库标和书文不同、text_decision 又没有对应行（直连写字形库没带裁定），按裁定做的普查看不见（CV3 12-23）。
+    """这次推库里「新增入库、或把已有入库的字改了」、却**找不到裁定**的行（只告警，不拦）：
+    evidence 没带事件号，或带了但 text_decision 里没有这个事件（直连写库，如殿本 freemdict-42/54/63-1204、
+    ZM-sheldon-pages 共 6 格，CV3 12-23：库标和书文不同，裁定表里没有对应行，按裁定做的普查看不见）。
     改图、改来路这类不改字的更新不在内；借库物化行（provenance 以 borrow 开头）不算。
-    返回「实例号（字，来路）」说明串。"""
+    返回「实例号（字，来路，缘由）」说明串。"""
     new = [r for r in plan.inserts if (r.cols or {}).get("char")]
     upd = [r for r in plan.updates if (r.cols or {}).get("char")]
     old: dict[str, str] = {}
@@ -146,12 +152,21 @@ def _label_without_ruling(cur, ws: str, plan: Plan) -> list[str]:
         part = ids[n:n + 40]
         cur.execute('SELECT instance_id, "char" FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
         old.update({i: c for i, c in cur.fetchall()})
+    cand = [r for r in new + [u for u in upd if old.get(u.key[0]) != u.cols.get("char")]
+            if not str(r.cols.get("provenance") or "").startswith("borrow")]
+    evs = sorted({e for r in cand for e in _evidence_events(r.cols.get("evidence"))})
+    have: set[str] = set()
+    for n in range(0, len(evs), 40):
+        part = evs[n:n + 40]
+        cur.execute("SELECT id FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
+        have |= {i for (i,) in cur.fetchall()}
     out = []
-    for r in new + [u for u in upd if old.get(u.key[0]) != u.cols.get("char")]:
-        c = r.cols
-        if str(c.get("provenance") or "").startswith("borrow") or _has_ruling(c.get("evidence")):
+    for r in cand:
+        c, es = r.cols, _evidence_events(r.cols.get("evidence"))
+        if es and all(e in have for e in es[:1]):
             continue
-        out.append(f"{r.key[0]}（{c.get('char')}，{c.get('provenance') or '?'}）")
+        out.append(f"{r.key[0]}（{c.get('char')}，{c.get('provenance') or '?'}，"
+                   f"{'事件不在裁定表' if es else '没带事件号'}）")
     return out
 
 
