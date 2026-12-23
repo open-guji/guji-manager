@@ -1513,7 +1513,8 @@ def scrub(s: str) -> str:
         if m.group(2) or m.group(3):
             return (m.group(2) or m.group(3)) + "***"
         return "***"
-    return _SECRET_RE.sub(sub, s or "")
+    from ..secret_mask import mask
+    return mask(_SECRET_RE.sub(sub, s or ""))
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> str:

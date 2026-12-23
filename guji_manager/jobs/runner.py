@@ -111,7 +111,10 @@ class Cancelled(Exception):
 
 
 def redact(s: str) -> str:
-    return _TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s)
+    """进日志、事件、任务库前打码：先走老规则（保持原输出形状），再走 secret_mask（按值的形状和变量名补漏：
+    github_pat_／ghp_、JWT、URL 里的 user:令牌@、GUJI_API 这类名字不含 TOKEN 的；GUJI-846）。"""
+    from ..secret_mask import mask
+    return mask(_TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s))
 
 
 def _token(name: str) -> str | None:
