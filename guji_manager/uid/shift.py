@@ -190,3 +190,65 @@ def right_shift_from_tables(old: dict, new: dict, pages: set[int] | None = None)
         if dxr or dy:
             out[pg] = (float(dxr), float(dy))
     return out
+
+
+# ── 旧 rev 自动算（12-23 CV0：不靠人填；按页、按账行／裁决的时间对页表 rev 历史）──────────────
+
+def _utc(ts: str | None):
+    import datetime as dt
+    if not ts:
+        return None
+    try:
+        d = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def rev_history(src, book_id: str, vol: str, extra_rev: int | None = None) -> list[tuple[int, str, dict]]:
+    """[(rev, created, 页表)]，按 rev 升序。预发（status: staged）的不算「当时在用的版」，除非是调用方点名的 ``extra_rev``（要推的新版）。"""
+    from ..datastore import sources as S
+    vol = S.norm_vol(str(vol))
+    out = []
+    for r in S.revisions(src, book_id, vol):
+        t = S.read_table(src, book_id, vol, r)
+        if t.get("status") == "staged" and r != extra_rev:
+            continue
+        out.append((r, str(t.get("created") or ""), t))
+    return out
+
+
+def rev_at(hist: list[tuple[int, str, dict]], ts: str | None) -> int | None:
+    """``ts`` 那一刻在用的页表 rev＝created 不晚于 ts 的最新一版；ts 早于所有版本取最早版；ts 读不出来回 None。"""
+    t = _utc(ts)
+    if t is None or not hist:
+        return None
+    pick = hist[0][0]
+    for r, created, _ in hist:
+        c = _utc(created)
+        if c is not None and c <= t:
+            pick = r
+    return pick
+
+
+def auto_shifts(hist, new_rev: int, page_ts: dict[int, str], *, right: bool = False, expect_old: int | None = None):
+    """按页算平移：每页的旧 rev＝``rev_at(该页的账行／裁决时间)``，到 ``new_rev``。→ ({页: (dx, dy)}, {页: 旧rev})。
+    ``expect_old``（人填的旧 rev，只用来核对）：有平移的页自动算出的旧 rev 与它不同 → ValueError，不算。"""
+    tabs = {r: t for r, _, t in hist}
+    if new_rev not in tabs:
+        raise ValueError(f"页表里没有 r{new_rev:03d}")
+    fn = right_shift_from_tables if right else shift_from_tables
+    shifts, used, off = {}, {}, {}
+    for pg, ts in sorted(page_ts.items()):
+        o = rev_at(hist, ts)
+        if o is None or o >= new_rev:
+            continue
+        d = fn(tabs[o], tabs[new_rev], {pg})
+        if pg in d:
+            shifts[pg], used[pg] = d[pg], o
+            if expect_old is not None and o != expect_old:
+                off[pg] = o
+    if off:
+        raise ValueError(f"人填的旧 rev r{expect_old:03d} 与按时间自动算出的对不上：" +
+                         "；".join(f"第 {p} 页自动 r{o:03d}" for p, o in sorted(off.items())[:12]) + "。不算，核对账行／裁决时间和页表 created 后再跑")
+    return shifts, used

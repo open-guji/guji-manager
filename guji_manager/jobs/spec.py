@@ -267,8 +267,8 @@ def normalize(raw: dict, *, resolve=None) -> dict:
             raise SpecError('shift_revs 要是 {"<册>": "<旧rev>[:<新rev>]"}，如 {"12": "5:6"}')
         norm = {}
         for k, v in sr.items():
-            if not re.fullmatch(r"r?\d+(:r?\d+)?", str(v)):
-                raise SpecError(f"shift_revs[{k}]={v!r} 要写成 旧rev 或 旧rev:新rev（整数）")
+            if not re.fullmatch(r"(auto|r?\d+)(:r?\d+)?", str(v)):
+                raise SpecError(f"shift_revs[{k}]={v!r} 要写成 auto、旧rev 或 旧rev:新rev（整数）；auto＝按各页账行时间自动算")
             norm[str(k)] = str(v).replace("r", "")
         if str(s.get("book")) not in norm and len(norm) == 1 and s.get("book"):
             raise SpecError(f"shift_revs 写的册 {sorted(norm)} 不是本单的册 {s.get('book')}")

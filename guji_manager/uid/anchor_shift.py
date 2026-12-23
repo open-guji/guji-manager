@@ -24,9 +24,10 @@ def plan(items: list[dict], shifts: dict[int, tuple[float, float]], cell_box, ne
     rows, bad = [], []
     for it in items:
         pg = int(it["page"])
-        if pg not in shifts:
+        sh = it.get("shift") or shifts.get(pg)         # 事件自带的平移（按它自己的裁决时间算出的旧 rev）优先
+        if not sh:
             continue
-        dx, dy = shifts[pg]
+        dx, dy = sh
         x0, y0, x1, y1 = it["bbox"]
         nb = [round(float(x0) + dx, 2), round(float(y0) + dy, 2), round(float(x1) + dx, 2), round(float(y1) + dy, 2)]
         cb, cell = cell_box(pg, it["u"]) if it.get("u") is not None else (None, "事件没有 u，没法互核")
@@ -41,5 +42,5 @@ def plan(items: list[dict], shifts: dict[int, tuple[float, float]], cell_box, ne
         rows.append({"event": it["event"], "key": it["key"], "ts": it.get("ts"), "shape": it.get("shape"),
                      "anchor": {"v": 1, "space": ANCHOR_SPACE, "bbox": nb, "source": "shift:revs", "source_rev": int(new_rev)},
                      "evidence": {"method": "shift", "from_bbox": [round(float(x), 2) for x in it["bbox"]], "dx": dx, "dy": dy,
-                                  "from_rev": old_rev, "u": it.get("u"), "cell": cell, "iou": round(v, 2)}})
+                                  "from_rev": it.get("old_rev", old_rev), "u": it.get("u"), "cell": cell, "iou": round(v, 2)}})
     return rows, bad
