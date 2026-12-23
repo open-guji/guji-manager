@@ -46,9 +46,13 @@ def find(ws_list, days: int, root: Path, query) -> list[dict]:
             cell = _cell_in_text(root, ws, vol, a)
             if cell is not None and (cell.get("unk") is not None or cell.get("c") == "□" or cell.get("fig")):
                 continue                                           # 书文已落 □／unk／fig：办完
-            cards = [r for r in query("SELECT state, vol FROM pending_live WHERE ws = ? AND cell = ?", [ws, a]) if _nv(r[1]) == _nv(vol)]
+            cards = [r for r in query("SELECT state, vol, u FROM pending_live WHERE ws = ? AND cell = ?", [ws, a]) if _nv(r[1]) == _nv(vol)]
             if any(r[0] == "open" for r in cards):
                 continue                                           # 挂着卡
+            u = next((r[2] for r in cards if r[2] is not None), None)
+            if u is not None and any(_nv(r[0]) == _nv(vol) for r in query(
+                    "SELECT book FROM text_decision WHERE ws = ? AND u = ? AND level = 'human' AND ts >= ?", [ws, u, ts])):
+                continue                                           # 之后已有人裁（定字／图片格／切坏）：已有定论，等重放，不算漏
             out.append({"ws": ws, "cell": key, "ts": ts, "confirmed": conf, "card": cards[0][0] if cards else "无卡"})
     return out
 
