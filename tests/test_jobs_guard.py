@@ -60,3 +60,25 @@ def test_ensure_starts_when_missing(tmp_path, monkeypatch):
     assert GD.ensure(60, say=lambda m: None) == "started"
     assert started and started[0][-3:] == ["work", "--idle", "60"]
     assert "自动起" in (tmp_path / "worker.log").read_text(encoding="utf-8")
+
+
+def test_guard_expires_stamp_on_exit(tmp_path, monkeypatch):
+    """收工立刻让 stamp 失效（#31036：守满后 120 秒内又领了单、会话已收工被回收）；异常退出也一样。"""
+    monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
+    monkeypatch.setattr(GD, "ensure", lambda *a, **k: "running")
+    monkeypatch.setattr(GD, "STAMP_EVERY_S", 0.01)
+    GD.guard(0.0003, 1, say=lambda m: None)           # 守约 ~0.02 秒
+    ok, why = GD.guard_ok()
+    assert not ok and "不领新单" in why
+    GD.touch_stamp()
+    assert GD.guard_ok()[0]
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(GD, "ensure", boom)
+    try:
+        GD.guard(1, 1, say=lambda m: None)
+    except RuntimeError:
+        pass
+    assert not GD.guard_ok()[0]
