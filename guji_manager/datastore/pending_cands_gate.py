@@ -64,6 +64,24 @@ def check_push(ws: str, pending_rows: list, pending_new_keys: set) -> list[dict]
     return bad
 
 
+def top_zero(ws: str, pending_rows: list, pending_new_keys: set) -> list[dict]:
+    """这次推库新增／改动的开着的卡里 ``cands.list`` 非空而 ``top`` 缺或 0 的（卡面只剩「还有 N 个」）。只告警不拒推：
+    写入口（ItemStore.put）已自动改正，这里是兜底看有没有绕过它的写法。"""
+    from ..review.cands_field import fix_top
+    keys = {k for k in pending_new_keys}
+    out: list[dict] = []
+    for r in pending_rows:
+        if (r.src_path, r.src_line) not in keys:
+            continue
+        try:
+            d = json.loads(r.raw)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("state") == "open" and fix_top((d.get("doc") or {}).get("cands"))[1]:
+            out.append({"ws": ws, "cell": d.get("cell"), "id": d.get("id")})
+    return out
+
+
 def message(bad: list[dict], n: int = 12) -> str:
     shown = "；".join(f"{b['where']}:{b['cell']}（{b['reason']}）" for b in bad[:n]) + (" …" if len(bad) > n else "")
     return f"{len(bad)} 条新开的待审卡没有候选字 cands/1，拒推：{shown}。{FIX}。确要照推设 {ALLOW_ENV}=1"

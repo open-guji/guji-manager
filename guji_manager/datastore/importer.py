@@ -610,6 +610,11 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
                     pending_nc += _pending_cands.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+                    _tz = _pending_cands.top_zero(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+                    if _tz:      # 只告警不拒推（写入口 ItemStore.put 已自动改正；这里兜底看绕过它的写法，QTW 12-23）
+                        import sys as _sys
+                        print(f"警告：{sc.ws} 有 {len(_tz)} 张开着的卡 cands.list 有候选而 top 缺或 0（网站卡面只剩「还有 N 个」）："
+                              f"{', '.join(str(x['cell']) for x in _tz[:8])}；用 guji pending cands-top 改正", file=_sys.stderr)
             if "glyph_instances" in ws_plans and "glyph_exemplars" in ws_plans:
                 repush += [f"{sc.ws}/{i}" for i in _evicted_repush(cur, sc.ws, by_tbl, ws_plans, only_paths)]
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message

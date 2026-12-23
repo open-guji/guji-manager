@@ -1,0 +1,1 @@
+- 待审卡 cands.list 有候选而 top 缺／0（网站卡面只剩「还有 N 个」，QTW 12-23）：ItemStore.put 写入口统一改正为 min(3, 候选数)；推库对这种卡告警（不拒推）；新命令 `guji pending cands-top <册>` 只改 top、别的字段不动（--dry-run 先看）；每日核对「无备选字」改读 cands.list，另报 top=0。

@@ -425,7 +425,9 @@ def audit(vols: list[str], ws: str, fix: bool = False) -> int:
             print(f"{vol}: 线上没有单子（{e}）"); bad += 1; continue
         rev = doc.get("rev")
         cells = doc.get("cells") or []
-        no_alt = sum(1 for x in cells if not x.get("alt"))
+        # 12-23（QTW）：候选看 cands.list（新字段），旧 alt 只在没有 cands 时才算；cands 有候选而 top 缺／0 另报
+        no_alt = sum(1 for x in cells if not x.get("alt") and not (x.get("cands") or {}).get("list"))
+        top0 = sum(1 for x in cells if (x.get("cands") or {}).get("list") and not int((x.get("cands") or {}).get("top") or 0))
         # 条目化后线上单 rev 不再随 main 升（land 就地改），不能比 rev 包；看这册上次 land 对到的包＝★ main 包。
         done = landed_pack(vol, ws)
         stale = done != star["label"]
@@ -433,9 +435,11 @@ def audit(vols: list[str], ws: str, fix: bool = False) -> int:
         if stale:
             msgs.append(f"落后于 main {star['label']}（条目上次对到 {done or '（没对过）'}，线上 {rev}）")
         if no_alt:
-            msgs.append(f"{no_alt}/{len(cells)} 格没有备选字 alt")
+            msgs.append(f"{no_alt}/{len(cells)} 格没有候选字（cands／alt 都空）")
+        if top0:
+            msgs.append(f"{top0}/{len(cells)} 格 cands 有候选而 top=0（卡面只剩「还有 N 个」；guji pending cands-top）")
         if not msgs:
-            print(f"{vol}: ok（{rev}，{len(cells)} 格，alt 齐）"); continue
+            print(f"{vol}: ok（{rev}，{len(cells)} 格，候选齐）"); continue
         bad += 1
         print(f"{vol}: ✗ " + "；".join(msgs))
         if fix and stale:

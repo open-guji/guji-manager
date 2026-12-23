@@ -307,3 +307,12 @@ def test_reconcile_doc_only_change_refreshes_or_clears_stamp(tmp_path):
     assert by["1:1:1"]["page_sha"] == "NEW" and by["1:1:1"]["doc"]["why"] == ["A"]
     assert by["1:1:2"]["page_sha"] is None                       # 有旧戳、给不出新戳：清
     assert "page_sha" not in by["1:1:3"]                         # 原来没戳：不补
+
+
+def test_put_fixes_cands_top(tmp_path):
+    from guji_manager.review.cands_field import fix_top
+    assert fix_top({"list": [{"c": "a"}, {"c": "b"}], "top": 0}) == ({"list": [{"c": "a"}, {"c": "b"}], "top": 2}, True)
+    assert fix_top({"list": [1, 2, 3, 4]})[0]["top"] == 3
+    assert fix_top({"list": [1, 2, 3, 4], "top": 2}) == ({"list": [1, 2, 3, 4], "top": 2}, False)
+    assert fix_top({"list": [], "top": 0, "why": "none"})[1] is False
+    assert fix_top(None) == (None, False)

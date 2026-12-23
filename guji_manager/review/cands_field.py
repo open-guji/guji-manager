@@ -43,6 +43,23 @@ from __future__ import annotations
 SCHEMA = "cands/1"
 TOP = 3
 MAX_LIST = 30
+
+
+def fix_top(cands):
+    """候选表 list 非空而 top 缺或为 0 时取 min(TOP, len(list))（QTW 12-23：卡面只剩「还有 N 个」，像没得选）。
+    返回 (新的 cands, 是否改了)；不是 dict、list 为空、top 已是正整数都原样返回。不改传入的对象。"""
+    if not isinstance(cands, dict):
+        return cands, False
+    lst = cands.get("list")
+    if not isinstance(lst, list) or not lst:
+        return cands, False
+    try:
+        top = int(cands.get("top") or 0)
+    except (TypeError, ValueError):
+        top = 0
+    if top > 0:
+        return cands, False
+    return {**cands, "top": min(TOP, len(lst))}, True
 FUSE = "f1"
 
 

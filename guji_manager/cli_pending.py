@@ -39,7 +39,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
-    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
+    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
                                       "notes", "readers", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
@@ -375,6 +375,22 @@ def cmd_pending(a) -> int:
               + "、".join(f"{k} {v}" for k, v in res.items()))
         if a.dry_run:
             print("（--dry-run，没写）")
+            return 0
+        print(f"条目追加 {store.save()} 行 → {store.path}")
+        _publish(a, ws, chapter, data)
+        return 0
+    if act == "cands-top":
+        # 候选表有候选而 top 缺／0（卡面只剩「还有 N 个」）：只改 top=min(3, 候选数)，别的字段不动（QTW 12-23）
+        from .review.cands_field import fix_top
+        n = 0
+        for r in store.by_state("open"):
+            c2, ch = fix_top((r.get("doc") or {}).get("cands"))
+            if ch:
+                n += 1
+                if not a.dry_run:
+                    store.set_fields(r["id"], {"cands": c2}, by=by or "script:cands-top", why=a.why or "cands.top 缺／0 改成 min(3, 候选数)")
+        print(f"{a.book} {text_id}/{chapter}：top 缺或 0 而有候选 {n} 张" + ("（--dry-run，没写）" if a.dry_run else ""))
+        if a.dry_run or not n:
             return 0
         print(f"条目追加 {store.save()} 行 → {store.path}")
         _publish(a, ws, chapter, data)
