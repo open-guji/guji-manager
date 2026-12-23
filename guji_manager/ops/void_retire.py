@@ -43,17 +43,12 @@ def _cell_key(iid: str) -> str:
 
 def supporters(data_dir: Path, iid: str, char: str, voided: set[str]) -> str | None:
     """同格同字另有有效人裁（本机 feedback/decisions/<册>.jsonl）：返回那条事件号，没有返回 None。"""
+    from ..human_follow import iter_valid_human
     key = _cell_key(iid)
     vol = key.split(":", 1)[0]
-    p = Path(data_dir) / "feedback" / "decisions" / f"{vol}.jsonl"
-    if not p.exists():
-        return None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        if r.get("cell_key") == key and r.get("value") == char and r.get("level") == "human" \
-                and r.get("id") not in voided and base_id(r.get("id")) not in voided and r.get("kind", "confirm") in ("confirm", "char_decide"):
+    for r in iter_valid_human(Path(data_dir), vol):
+        if r.get("cell_key") == key and r.get("value") == char and r.get("id") not in voided \
+                and base_id(r.get("id")) not in voided:
             return r["id"]
     return None
 

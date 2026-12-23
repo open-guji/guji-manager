@@ -31,6 +31,7 @@ TAGS = {
     "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
     "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
     "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
+    "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
 }
@@ -54,6 +55,32 @@ def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=No
     print(json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
                       "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
                      ensure_ascii=False))
+
+
+#: 被别的书借库的来源书（借库方案 B，GM2 12-23）：来源事件已撤（u_void 的 events 行／pin_state removed）、库里却仍记 human 的刻例，
+#: 借出去就还是人裁。应为 0；不为 0 = 撤裁定后没跑 `ops.void_retire`（改挂或退样本）。
+BORROW_SOURCE_WS = ["995ejelvk0", "988mhdsvsz"]
+
+
+def void_human_exemplars():
+    for ws in BORROW_SOURCE_WS:
+        ids = set()
+        for r in q(f"SELECT raw FROM list_rows WHERE ws='{ws}' AND dataset='u_void' AND raw LIKE '%\"stream\": \"events\"%'"):
+            d = json.loads(r["raw"])
+            if d.get("kind") == "u_void" and d.get("id"):
+                ids.add(d["id"]); ids.add(d["id"].split("~")[0])
+        for r in q(f"SELECT raw FROM events WHERE ws='{ws}' AND stream='pin_state'"):
+            p = json.loads(r["raw"]).get("payload", {})
+            if p.get("v") == "removed":
+                ids.update(p.get("events", []))
+        ids = sorted(ids)
+        n = 0
+        for i in range(0, len(ids), 40):
+            part = ",".join("'" + x.replace("'", "''") + "'" for x in ids[i:i + 40])
+            n += q(f"SELECT count(*) n FROM glyph_admissions WHERE ws='{ws}' AND provenance='human' "
+                   f"AND json_extract(evidence,'$.event') IN ({part})")[0]["n"]
+        emit("void_human_exemplars", n, "刻例", dim={"ws": ws}, n=len(ids), warn=1, alarm=1,
+             query="来源事件已撤仍记 human 的刻例数（应为 0；不为 0 跑 python -m guji_manager.ops.void_retire）")
 
 
 def pdt(s):
@@ -247,7 +274,7 @@ def main():
     ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
-    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    board_vs_live(); open_no_u(); recompute_health(); bench_stale(); void_human_exemplars()
     unlanded(a.since, a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:

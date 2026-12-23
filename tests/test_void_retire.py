@@ -53,3 +53,14 @@ def test_not_voided_untouched(tmp_path):
     st, data, iids = _mk(tmp_path)
     p = V.plan_local(st, data, ["evt_zzz"])
     assert not p["reattach"] and not p["retire"]
+
+
+def test_confirmed_reader_ballot_supports(tmp_path):                # 已确认的读者票（三位册段文件）也算有效人裁
+    st, data, iids = _mk(tmp_path, n=1, support=())
+    d = data / "feedback" / "decisions"
+    _w(d / "003.jsonl", [{"id": "evt_web_1", "cell_key": "03:1:1:1", "value": "不", "level": "reader", "confirmed": 1, "kind": "confirm"},
+                         {"id": "evt_web_2", "cell_key": "03:1:1:1", "value": "不", "level": "reader", "confirmed": 0, "kind": "confirm"}])
+    p = V.plan_local(st, data, ["evt_a_0"])
+    assert [r["to"] for r in p["reattach"]] == ["evt_web_1"] and not p["retire"]
+    _w(d / "003.jsonl", [{"id": "evt_web_2", "cell_key": "03:1:1:1", "value": "不", "level": "reader", "confirmed": 0, "kind": "confirm"}])
+    assert not V.plan_local(st, data, ["evt_a_0"])["reattach"]       # 未确认的不算
