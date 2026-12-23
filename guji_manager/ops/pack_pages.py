@@ -107,6 +107,16 @@ def write_strict_stop(root: Path | str, book: str, pages: list[int], pins: list[
     return f
 
 
+def clear_strict_stop(root: Path | str, book: str) -> bool:
+    """删标记（本次跑完 char_decide、检查通过、补账没严格停才调）。有标记且删了回 True。"""
+    f = Path(root) / book / STRICT_STOP_FILE
+    try:
+        f.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def read_strict_stop(root: Path | str, book: str) -> dict | None:
     try:
         d = json.loads((Path(root) / book / STRICT_STOP_FILE).read_text(encoding="utf-8"))

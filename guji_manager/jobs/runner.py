@@ -1322,8 +1322,21 @@ class Job:
                 if not self.dry:
                     uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
+        self._clear_strict_stop_if_done(to)
         self._report_human_bind()
         self._report_decide_noop(out)
+
+    def _clear_strict_stop_if_done(self, to) -> None:
+        """底包铺回来的 _strict_stop.json：本次一直跑到收尾（to 为空）、_check_pipeline_out 通过、补账没严格停（严格停会抛 StrictPinStop、到不了这里）才删；
+        没跑到收尾（to 给了）、跑失败、又严格停都不删（CV0 12-23：不删则补锚重交的新包永远标不了 main）。"""
+        if to or self.dry:
+            return
+        try:
+            from ..ops import pack_pages as _PG
+            if _PG.clear_strict_stop(self._cv_roots()[0], self.spec["book"]):
+                self.ev("底包带的严格停标记已清（本次跑完收尾、补账没再严格停）")
+        except Exception as e:  # noqa: BLE001
+            self.ev(f"清严格停标记出错（新包仍会被拦标 main）：{type(e).__name__}: {e}", level="error")
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""

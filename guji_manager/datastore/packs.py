@@ -274,6 +274,9 @@ AFTER_PUSH: list = ["guji_manager.pack_stats:record"]
 
 def _after_push(book: str, label: str, root, steps) -> None:
     import importlib
+    from ..ops import pack_pages as PG
+    if PG.read_strict_stop(root, book):      # 严格停的包：char_decide 是铺底旧产物，不往看板写人审率（CV0 12-23）
+        return
     for h in AFTER_PUSH:
         if isinstance(h, str):
             mod, _, attr = h.partition(":")
