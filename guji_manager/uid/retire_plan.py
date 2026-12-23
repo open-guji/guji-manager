@@ -30,8 +30,8 @@ def classify(gone: list[int], bt_us: set[int], refs: dict[str, set[int]]) -> dic
 
 
 def _names(book: str) -> list[str]:
-    b = str(book)
-    return list(dict.fromkeys([b, b.zfill(2), b.zfill(3), b.lstrip("0") or "0"]))
+    from ..volkey import spellings
+    return spellings(book)
 
 
 def collect_refs(book: str, ws_root: Path) -> tuple[dict[str, set[int]], list[str]]:

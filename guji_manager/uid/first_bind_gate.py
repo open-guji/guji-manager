@@ -1,0 +1,101 @@
+"""首次建账闸（GM2 12-23，全上古文 003 标 main 自动建账、002 同理）。
+
+页上有按格号记的旧裁定（没有 u），而这页现行切分与它们对不上（整页换列、改过竖线、多/少一格）时，首次入账把「格号」当成身份发号，
+之后补 u、迁移裁定都会把旧裁定绑到隔壁格。这里只在**账里还没有这一页**（首次入账）时查：这页上按格号记的裁定（AI、机器、人、读者都算，
+至少 ``MIN_N`` 条）里，裁定字在**移一列或移一格**（同格号的 col±1、slot±1）后现行切分上对得上的条数 ``best``，若比原位对上的条数 ``h0``
+多 ``MARGIN`` 条以上、且占这页裁定的 ``FRAC`` 以上，就判错位页，整次不入账（``FirstBindSuspect``），列页号和移位方向。
+不看「裁定与机器字不同」——AI 与机器字本来就常不同，只有「隔壁格对得上」才是错位的硬特征。
+标定（12-23）：全上古文 003 换列页判出 11/12（p50 页眉墨钉，隔壁也对不上，漏）；002 旧包判出 p4、p105（slot+1 整页错一格），
+别的页放行；汉书 15、21 两册 0 误拦。``GUJI_UID_FIRST_BIND_OK=1`` 放行（核过的）。读不到裁定库（没令牌、网络）不拦，只在提示里说没查。"""
+from __future__ import annotations
+
+import os
+import sys
+
+MIN_N = 3
+FRAC = 0.5
+MARGIN = 3
+_RE = None
+
+
+class FirstBindSuspect(SystemExit):
+    def __init__(self, book: str, pages: dict):
+        self.pages = dict(pages)
+        lst = "；".join(f"第 {p} 页 {n} 条裁定里 {b} 条在隔壁格（{d}）对上、原位只对上 {h}" for p, (b, n, d, h) in sorted(pages.items())[:12])
+        super().__init__(f"✗ {book}：{len(pages)} 页首次入账前发现按格号记的旧裁定错位（疑似换列、改过竖线、多/少一格）：{lst}。"
+                         "账没建（标 main 本身不受影响）。先把这些页的旧裁定按旧包坐标迁移（补 u 副本）再建账；"
+                         "核过确实可以按格号建，才设 GUJI_UID_FIRST_BIND_OK=1")
+
+
+def load_rulings(book: str) -> list[tuple[str, str]] | None:
+    """这册全部裁定（四个级别）的 (cell_key, value)；读不到返回 None。"""
+    try:
+        from ..col_leak import ws_id
+        from ..decisions_client import DecisionsClient
+        ws = ws_id()
+        if not ws:
+            return None
+        dc = DecisionsClient()
+        out: list[tuple[str, str]] = []
+        for level in ("ai", "machine", "human", "reader"):
+            cur = 0
+            while True:
+                rows, cur, more = dc.rows_page(ws, since_seq=cur, level=level, book=str(book))
+                out += [(str(r.get("cell_key") or ""), str(r.get("value") or "")) for r in rows
+                        if r.get("u") is None and r.get("cell_key") and r.get("value")]
+                if not more:
+                    break
+        return out
+    except BaseException:  # noqa: BLE001 —— 没令牌／网络：不拦
+        return None
+
+
+def _shifts(key: str) -> dict[str, str]:
+    import re
+    parts = key.split(":")
+    m = re.fullmatch(r"(\d+)([ab]*)", parts[3]) if len(parts) == 4 and parts[2].lstrip("-").isdigit() else None
+    if not m:
+        return {}
+    b, p, c = parts[0], parts[1], int(parts[2])
+    sl, sub = int(m.group(1)), m.group(2)
+    return {"列-1": f"{b}:{p}:{c - 1}:{parts[3]}", "列+1": f"{b}:{p}:{c + 1}:{parts[3]}",
+            "格-1": f"{b}:{p}:{c}:{sl - 1}{sub}", "格+1": f"{b}:{p}:{c}:{sl + 1}{sub}"}
+
+
+def suspect_pages(cuts: dict[int, dict[str, str | None]], rulings: list[tuple[str, str]],
+                  min_n: int = MIN_N, frac: float = FRAC, margin: int = MARGIN) -> dict[int, tuple[int, int, str, int]]:
+    """cuts：{页: {格号: 现行字}}（首次入账的页）；rulings：[(cell_key, 字)]（没有 u 的）。
+    返回 {页: (移位后对上数, 裁定总数, 方向, 原位对上数)}。"""
+    per: dict[int, set] = {}
+    for k, v in rulings:
+        parts = k.split(":")
+        if len(parts) >= 4 and parts[1].isdigit() and int(parts[1]) in cuts:
+            per.setdefault(int(parts[1]), set()).add((k, v))
+    out = {}
+    for p, rs in per.items():
+        n = len(rs)
+        if n < min_n:
+            continue
+        ch = cuts[p]
+        h0 = sum(ch.get(k) == v for k, v in rs)
+        hits = {d: 0 for d in ("列-1", "列+1", "格-1", "格+1")}
+        for k, v in rs:
+            for d, kk in _shifts(k).items():
+                if ch.get(kk) == v:
+                    hits[d] += 1
+        d = max(hits, key=hits.get)
+        if hits[d] >= h0 + margin and hits[d] >= frac * n:
+            out[p] = (hits[d], n, d, h0)
+    return out
+
+
+def check(book: str, first_pages: dict, rulings=None) -> dict[int, tuple[int, int]]:
+    """first_pages：{页: Cut}（账里还没有的页）。返回可疑页；闸关了或读不到裁定返回空。"""
+    if not first_pages or os.environ.get("GUJI_UID_FIRST_BIND_OK") == "1":
+        return {}
+    rs = rulings if rulings is not None else load_rulings(book)
+    if rs is None:
+        print(f"ⓘ {book}：没读到裁定库，首次建账闸没查", file=sys.stderr)
+        return {}
+    cuts = {int(p): {c.id: c.c for c in (cut.cells or [])} for p, cut in first_pages.items()}
+    return suspect_pages(cuts, rs)

@@ -164,13 +164,17 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
                                     "msg": "这份包会让账里已有的号合并或消失、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护）（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
         return advance(book, st, src=src, label=label)
 
-    if products:                        # "local"：本机现行产物根（执行机刚铺的底）
-        st = ProductStore() if str(products) == "local" else ProductStore(Path(products))
-        r = _run(st)
-    else:
-        with tempfile.TemporaryDirectory(prefix="uid-sync-") as tmp:
-            fetch_products(book, Path(tmp), label=label)
-            r = _run(ProductStore(Path(tmp)))
+    from .first_bind_gate import FirstBindSuspect
+    try:
+        if products:                        # "local"：本机现行产物根（执行机刚铺的底）
+            st = ProductStore() if str(products) == "local" else ProductStore(Path(products))
+            r = _run(st)
+        else:
+            with tempfile.TemporaryDirectory(prefix="uid-sync-") as tmp:
+                fetch_products(book, Path(tmp), label=label)
+                r = _run(ProductStore(Path(tmp)))
+    except FirstBindSuspect as e:       # 首次建账闸（12-23 全上古文 003）：什么都没写，标 main 本身照常；列页号
+        return {"status": "blocked_first_bind", "entered": 0, "label": label, "pages": sorted(e.pages), "msg": str(e)}
     if "blocked" in r:
         return r["blocked"]
     # reconfirm（标 main 钩子、自检交的 uidsync 单）：同一个包重标 main 也记一笔，自检才不会一直报缺
@@ -207,6 +211,8 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
         elif r["status"] == "push_failed":
             print(f"⚠ 字格身份账：{book} 入账 {r['entered']} 页，推中心库失败（{r.get('msg')}）；"
                   f"手跑 guji db push -w <工作区> --only {_rel(book)}", file=sys.stderr)
+        elif r["status"] == "blocked_first_bind":
+            print(f"⚠ 字格身份账：{book} 没建（标 main 本身已成功）：{r['msg']}", file=sys.stderr)
         elif r["entered"]:
             print(f"字格身份账：{book} 按新 main 包入账 {r['entered']} 页（u_max={r['u_max']}，{r['via']}）", file=sys.stderr)
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 不挡标 main

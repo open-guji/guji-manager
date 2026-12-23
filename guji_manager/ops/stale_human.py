@@ -170,10 +170,8 @@ def central_rows(ws: str, book: str) -> list[dict] | None:
     try:
         from ..decisions_client import DecisionsClient
         c = DecisionsClient()
-        names = [book]
-        if str(book).isdigit():
-            n = int(book)
-            names += [x for x in (str(n), f"{n:02d}", f"{n:03d}") if x not in names]
+        from ..volkey import spellings
+        names = spellings(book)
         out: list[dict] = []
         seen: set = set()
         for nm in names:
@@ -220,8 +218,8 @@ def main_block(books, *, what: str, load, ws: str) -> None:
 
 
 def _vol_norm(x: str) -> str:
-    x = str(x or "")
-    return str(int(x)) if x.isdigit() else x
+    from ..volkey import number_key
+    return number_key(x)
 
 
 def local_rows(ws: str, book: str, branch: str = "main") -> list[dict] | None:
