@@ -40,9 +40,8 @@ def test_classify():
     assert L.classify(_v(), "1", {"1"}, item, None) is None
     assert L.classify(_v(), "1", {"1"}, {**item, "state": "resolved"}, None) is None      # AI 等结案的照收（人裁高于 AI）
     assert "closed" in L.classify(_v(), "1", {"1"}, {**item, "state": "closed"}, None)
-    assert L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None) is None       # 匿名号无人裁就落（用户 12-19）
+    assert "等用户定" in L.classify(_v(voter="0123456789abcdef"), "1", {"1"}, item, None)    # 12-23：无 role 的匿名老票暂停自动落（12-12 与 12-19 冲突，等用户定）
     assert "匿名" in L.classify(_v(voter="not-a-voter"), "1", {"1"}, item, None)
-    assert "不覆盖" in L.classify(_v(voter="0123456789abcdef", ts=9), "1", {"1"}, item, {"id": "x", "ts": "1970-01-01T00:00:00Z", "shape": "別"})
     assert L.classify(_v(voter="ab12cd34ef56ab78"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
     (e,) = L.event_rows([_v(_vol="1", voter="ab12cd34ef56ab78")], "b", "r", "t")
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"

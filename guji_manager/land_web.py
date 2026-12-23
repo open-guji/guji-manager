@@ -32,7 +32,7 @@ from pathlib import Path
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
-from .voter import is_member, is_owner_by, may_land, voter_by, voter_tag
+from .voter import ANON_WAIT_WHY, is_member, is_owner_by, is_unvetted_anon, may_land, voter_by, voter_tag
 from .feedback.web_votes import vote_char
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
@@ -423,6 +423,8 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return f"档 {v.get('choice')}（快道不收）"
     if v.get("choice") in FAST_CHOICES and len(vote_char(v)) != 1:
         return "票上没有一个字"
+    if "role" not in v and is_unvetted_anon(v):
+        return ANON_WAIT_WHY
     if not may_land(v):
         return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"
     voter = str(v.get("voter") or "")
@@ -1120,6 +1122,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if not cell_votes and not from_batches and not vols and not items:       # 只有整书全票的一轮才覆盖这张清单；点名／补落／只落几册的不动它
       (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
+    anon_wait = [r for r in slow_rows if r[5] == ANON_WAIT_WHY]
+    res["anon_wait"] = len(anon_wait)
+    if anon_wait and not cell_votes and not from_batches:     # 匿名老票等用户定：票照留不作废，列清单（册、格、条目、档、字、原因）
+        aw = root / "等用户定-匿名票"
+        aw.mkdir(parents=True, exist_ok=True)
+        (aw / f"{text_id}.tsv").write_text("册\t格\t条目\t档\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in anon_wait), encoding="utf-8")
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),

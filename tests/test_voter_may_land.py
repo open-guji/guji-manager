@@ -19,7 +19,7 @@ def vote(**kw):
 
 def test_may_land_by_role():
     assert may_land(vote())                                   # 老票：没有 role，照旧
-    assert may_land(vote(voter=ANON))                         # 老匿名票也照旧（classify 另有匿名拦）
+    assert not may_land(vote(voter=ANON))                     # 12-23：无 role 的匿名号老票暂停自动落（等用户定）
     for role in ("reviewer", "editor", "admin"):
         assert may_land(vote(role=role))
     assert not may_land(vote(role="reader"))

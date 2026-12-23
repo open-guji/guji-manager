@@ -68,11 +68,24 @@ def voter_by(v: dict) -> str:
 STAFF_ROLES: frozenset[str] = frozenset({"reviewer", "editor", "admin"})
 
 
+ANON_WAIT_WHY = "匿名票（无 role 的老票）：用户 12-12「匿名票不自动落」与 12-19「不冲突就落」冲突，等用户定"
+
+
+def is_unvetted_anon(v: dict) -> bool:
+    """网站匿名读者号（16 位小写十六进制）的票，且不是用户本人确认过的匿名号。12-23 起这类票（无 role 的老票）暂不自动落，
+    原票照留不作废，等用户在 12-12 与 12-19 两条之间定（Web 去问）。AI 名的票、会员票、本人匿名号不算。"""
+    voter = str(v.get("voter") or "")
+    if not re.fullmatch(r"[0-9a-f]{16}", voter):
+        return False
+    from .owner_ids import owner_anon_map
+    return voter not in owner_anon_map()
+
+
 def may_land(v: dict) -> bool:
     """这一票能不能不经 editor 确认直接落字（写人裁事件、改 book-text）。
 
     票上没有 ``role``＝12-12 以前的老票，照旧（行为不变，已落的不回头改）；有 ``role``＝只有会员且角色是 reviewer／editor／admin 才算。
     AI 名的票（``voter_by`` 是 AI 名）不在这里管：它们本来就不经网站落，由 collect 的放行闸挂起。"""
     if "role" not in v:
-        return True
+        return not is_unvetted_anon(v)                 # 12-23：无 role 的匿名号老票暂停自动落（等用户定），本人匿名号照旧
     return v.get("role") in STAFF_ROLES and is_member(str(v.get("voter") or ""))
