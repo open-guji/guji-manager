@@ -164,17 +164,32 @@ def live(page_check: dict | None, rows: list[dict] | None, tol: float = TOL, pag
 
 
 def central_rows(ws: str, book: str) -> list[dict] | None:
-    """当下中心库该册的用户人裁行（按册、level=human，按序号翻页）；读不到返回 None。"""
+    """当下中心库该册的用户人裁行（按册、level=human，按序号翻页）；读不到返回 None。
+    册名写法不止一种（01、001、1：补记行、网站票和包里的写法可能不同，12-23 殿本 01:88:6:6b 的「務」补记在「001」下），
+    每种写法各取一遍合并（按册＋序号分段，量小），键首段统一成调用方给的册名。"""
     try:
         from ..decisions_client import DecisionsClient
         c = DecisionsClient()
+        names = [book]
+        if str(book).isdigit():
+            n = int(book)
+            names += [x for x in (str(n), f"{n:02d}", f"{n:03d}") if x not in names]
         out: list[dict] = []
-        seq = 0
-        while True:
-            rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=book)
-            out.extend(rows)
-            if not more:
-                return out
+        seen: set = set()
+        for nm in names:
+            seq = 0
+            while True:
+                rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=nm)
+                for r in rows:
+                    ck = str(r.get("cell_key") or "")
+                    if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == _vol_norm(book):
+                        r = dict(r, cell_key=book + ck[ck.index(":"):])
+                    if r.get("id") is None or r.get("id") not in seen:
+                        seen.add(r.get("id"))
+                        out.append(r)
+                if not more:
+                    break
+        return out
     except Exception:  # noqa: BLE001
         return None
 

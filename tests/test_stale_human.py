@@ -131,3 +131,18 @@ def test_local_rows_merges_volume_spellings(tmp_path, monkeypatch):
     rows = SH.local_rows("ws", "01")
     assert {r["value"] for r in rows} == {"總", "務"} and {r["cell_key"] for r in rows} == {"01:88:6:6b"}
     assert SH.local_rows("ws", "02") is None
+
+
+def test_central_rows_reads_all_volume_spellings(monkeypatch):
+    """换包／标 main 前读中心库：01 与 001 两种册名写法都取，晚到的补记「務」不能漏。"""
+    from guji_manager.ops import stale_human as SH
+    import guji_manager.decisions_client as DC
+    data = {"01": [{"id": "a", "cell_key": "01:88:6:6b", "value": "總"}],
+            "001": [{"id": "b", "cell_key": "001:88:6:6b", "value": "務"}]}
+
+    class C:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, **k):
+            return list(data.get(book, [])), 0, False
+    monkeypatch.setattr(DC, "DecisionsClient", C)
+    rows = SH.central_rows("w", "01")
+    assert {r["value"] for r in rows} == {"總", "務"} and {r["cell_key"] for r in rows} == {"01:88:6:6b"}
