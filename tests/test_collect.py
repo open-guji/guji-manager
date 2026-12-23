@@ -998,4 +998,5 @@ def test_block_new_stops_on_400(monkeypatch):
     class D:
         def rows_page(self, *a, **k):
             raise DecisionError(503, "busy", "x")
-    assert ai_hold.block_new("wsA", "01", client=D()) is not None
+    with pytest.raises(RuntimeError):          # 12-23：5xx／超时也停，不退回已撤清单继续放
+        ai_hold.block_new("wsA", "01", client=D())

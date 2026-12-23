@@ -114,9 +114,10 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
             for r in pull("ai"):
                 if r.get("value") and int(r["u"]) not in hum and held(ws, r.get("batch"), "ai"):
                     out.setdefault(int(r["u"]), set()).add(r["value"])
-        except Exception as e:  # noqa: BLE001 —— 读不到库：只用已撤清单；但 400（缺 x-guji-src 等请求错）要停，不当「没有结果」放行
+        except Exception as e:  # noqa: BLE001 —— 读不到库（400、5xx、超时都一样）：这道闸读不到就不落，抛出，调用方停下重试，不退回已撤清单继续放（GM3 12-23）
             if getattr(e, "status", getattr(e, "code", None)) == 400:
                 raise
+            raise RuntimeError(f"拦字表读中心库失败（{type(e).__name__}: {e}），不落，稍后重试") from e
     return {u: frozenset(v) for u, v in out.items()}
 
 
