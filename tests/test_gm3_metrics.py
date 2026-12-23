@@ -192,3 +192,23 @@ def test_out_of_cand_uses_book_codepoint_norm():
     nrm = M.release_quality("w", rows, set(), "2026-12-22T00:00:00Z", cn.canon)
     f = lambda o: [r for r in o if r["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and r["window"] == "all"][0]["value"]
     assert f(nrm) == 0.0
+
+
+def test_http_400_stops_not_zero(tmp_path):
+    """中心库返回 400（如 /v1/sql 缺 x-guji-src）：必须报错停下、RUN_STATUS=0，不能当成「0 行」继续出指标（协调者 12-23）。"""
+    import json, argparse, gm3_metrics_nightly as nt
+    class Bad:
+        def rows_page(self, *a, **k):
+            raise RuntimeError("HTTP 400 缺 x-guji-src")
+    a = argparse.Namespace(ws=["w1"], state_dir=str(tmp_path / "s"), out_dir=str(tmp_path / "o"), carve_tsv=[], void_archive=None, gates=None,
+                           active=None, snapshot=None, book_config=False, sleep=0, no_pull=False, now="2026-12-23T10:30:00Z")
+    assert nt.run(a, client=Bad()) == 1
+    r = [json.loads(x) for x in (tmp_path / "o" / "2026-12-23.jsonl").read_text().splitlines()]
+    assert r[0]["value"] == 0 and "400" in r[0]["detail"]["failed"]["w1"] and len(r) == 1
+
+
+def test_event_ctx_missing_rate():
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", **({"machine": "甲"} if i < 5 else {})}} for i in range(25)]
+    out = M.release_quality("w", rows, set(), "2026-12-23T00:00:00Z")
+    r = [x for x in out if x["tag"].endswith("EVENT_CTX_MISSING_RATE") and x["window"] == "all"][0]
+    assert r["value"] == 0.8 and r["n"] == 25 and r["quality"] == "GOOD"

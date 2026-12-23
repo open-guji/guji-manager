@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -27,6 +28,16 @@ class _Counter:
     def __call__(self) -> int:
         self.n += 1
         return self.n
+
+
+class ShiftSuspect(SystemExit):
+    """整页旧框与新切分系统性平移（拆页重拆换了图）却没给平移表：停，不入账。"""
+
+    def __init__(self, book: str, pages: dict):
+        lst = "；".join(f"第 {p} 页 dx≈{dx} dy≈{dy}" for p, (dx, dy) in sorted(pages.items())[:12])
+        super().__init__(f"✗ {book}：{len(pages)} 页的旧账框与新切分整体平移了（大批格对不上、平移后对得上）：{lst}。"
+                         "这是拆页重拆换了页图的迹象，直接入账会让格丢号、裁定掉绑；请补 --shift <平移表.tsv>（册 页 dx dy，"
+                         "或 CV0 的已换页表）再跑。确认不是平移（如整页真重切了）才设 GUJI_UID_SKIP_SHIFT_CHECK=1")
 
 
 def _prev_cells(line: dict) -> tuple[list[Cell], dict[str, int]]:
@@ -56,12 +67,15 @@ def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None
     return (rows[-1] if rows else None), same
 
 
-def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False) -> dict | None:
+def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
+               shift: tuple[float, float] | None = None) -> dict | None:
     """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。
 
     同一份切分（cells_sha 的切分部分相同）已入过账、只是字块戳变了：对照底取上一份不同的切分（``_base_line``），
     前几次入账发出、这次仍要发新号的格优先沿用前次给同一格号的号；前次记了 gone、这次又配回来的 u 记 ``revived``，
-    前次在用、这次没了的记 gone——相对现行最后一行，谱系仍然自洽（``verify``）。"""
+    前次在用、这次没了的记 gone——相对现行最后一行，谱系仍然自洽（``verify``）。
+
+    ``shift=(dx, dy)``：拆页重拆后新图坐标＝旧坐标＋(dx, dy)，旧账框先平移再配（账行记 ``shift``）。"""
     last = led.page(cut.page)
     if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
         return None
@@ -70,9 +84,12 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
     else:
         base, same = _base_line(led, cut.page, cut.cells_sha)
         if same and base is not None:
-            m = _rematch(led, base, last, cut, nxt)
+            m = _rematch(led, base, last, cut, nxt, shift)
         else:
             prev, pu = _prev_cells(last)
+            if shift:
+                from .shift import shifted
+                prev = shifted(prev, *shift)
             prev, pu, dropped = _drop_fake_a(prev, pu, cut)
             m = match_page(prev, pu, cut.cells, nxt)
             m.lineage += dropped
@@ -80,8 +97,11 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
                 and m.map == {k: int(v) for k, v in last["map"].items()}):
             return None
     chars = {c.id: c.c for c in cut.cells if c.c}
-    return make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
-                     lineage=m.lineage, via=m.via, src=src)
+    d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
+                  lineage=m.lineage, via=m.via, src=src)
+    if shift:
+        d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
+    return d
 
 
 
@@ -109,10 +129,13 @@ def _drop_fake_a(prev: list[Cell], pu: dict[str, int], cut: PageCut) -> tuple[li
             [{"u": int(pu[k]), "gone": True, "why": "jiazhu_left_solo"} for k in drop])
 
 
-def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt) -> PageMatch:
+def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None) -> PageMatch:
     """对照底换成 ``base``（上一份不同的切分），再把结果接回现行最后一行 ``last``（见 ``enter_page``）。"""
     tmp = iter(range(-1, -10**9, -1))                 # 先发占位号，能沿用前次号的格不再耗新号
     prev, pu = _prev_cells(base)
+    if shift:
+        from .shift import shifted
+        prev = shifted(prev, *shift)
     prev, pu, dropped = _drop_fake_a(prev, pu, cut)
     m = match_page(prev, pu, cut.cells, lambda: next(tmp))
     m.lineage += dropped
@@ -226,7 +249,8 @@ def _stack_cells_gone(last: dict, cut) -> bool:
 
 
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
-            force: bool = False, booktext="auto", src: str = "advance", label: str | None = None) -> dict:
+            force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
+            shift: dict | None = None) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
 
     ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
@@ -262,6 +286,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
+    shift_suspect: dict[int, tuple[float, float]] = {}
+    shift_bad: dict[int, tuple] = {}
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
             sha = source.cells_sha(store, book, pg)
@@ -286,7 +312,22 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             stack_kept.append(pg)        # 账里现行是叠格（.1/.2），包里是整格：不并回，只提示（12-22 康熙 03）
         if not force and (pg, cut.cells_sha) in seen_sha:
             reverted.append(pg)          # 这份切分账里这页早入过、后来又换了新的：现在是在把账退回旧切分（12-22 康熙 03）
-        d = enter_page(led, cut, nxt, force=force, src=src)
+        sh = (shift or {}).get(int(pg))
+        if sh and (sh[0] or sh[1]) and _last and not force:
+            from .shift import _matched_frac, shifted as _sft
+            _pv, _ = _prev_cells(_last)
+            f0, f1 = _matched_frac(_pv, cut.cells), _matched_frac(_sft(_pv, *sh), cut.cells)
+            if f1 < 0.5 and f1 <= f0:
+                shift_bad[int(pg)] = (sh, f0, f1)
+                continue
+        if sh is None and not force and _last and os.environ.get("GUJI_UID_SKIP_SHIFT_CHECK") != "1":
+            from .shift import suspect_shift
+            _prev, _ = _prev_cells(_last)
+            est = suspect_shift(_prev, cut.cells)
+            if est:
+                shift_suspect[int(pg)] = est
+                continue
+        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh)
         if d is None:
             skipped += 1
             continue
@@ -307,6 +348,12 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             new.append(v)
             led.lines.append(v)
             views += 1
+    if shift_bad:
+        lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
+        raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
+                         "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
+    if shift_suspect:
+        raise ShiftSuspect(book, shift_suspect)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]

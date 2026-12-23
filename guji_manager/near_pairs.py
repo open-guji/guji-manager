@@ -1,0 +1,18 @@
+"""形近字组登记表里的异体字对（叶子模块：只依赖 json／itertools／_cv，供 ai_hold、feedback.majority 共用，避免 ai_hold↔majority 成 import 环）。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def registry_variant_pairs(path=None) -> frozenset:
+    """形近字组登记表（cv `config/near_groups/v2.json`）里所有 type=variant 组的字对 {frozenset({a, b})}：组内两两成对（type_override 已并在表里）。
+    `path` 不给走 cv 读口；读不到登记表直接报错（异体拦不能无声失效）。"""
+    import itertools
+    if path:
+        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
+        chars = [g["chars"] for g in groups if g.get("type") == "variant"]
+    else:
+        from ._cv import near_registry_mod
+        chars = [list(g.chars) for g in near_registry_mod.load().by_type("variant")]
+    return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))

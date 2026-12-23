@@ -11,6 +11,8 @@
 4. ``--keep-days`` 天内存的包（缺省 14，留给对比和返工）；
 5. 任务库里排队／在跑的任务点名的包（``base``／``compare_to``），以及这些任务依赖的任务存的包；
 6. 标签以 ``freeze-`` 开头的包；
+8. 书文引用（12-22）：book-text 每册 ``cord.json`` 各页 ``producers.cv.snapshot`` 点名的包，以及 ``producers.cv.rev`` 对得上的最新一份；
+   读不到 cord 的册整册不列可删，读不到仓 ``--apply`` 拒删。线上单、冻结记录改读 ``list_rows``（按 ws 分段），任何一类读不到 ``--apply`` 整体拒删。
 7. 测试集仓（open-guji-dataset）各 bench 分片 ``bench.yaml`` 点名的冻结包：``snapshot_packs``（``{册: 标签}``、
    ``{册: {ws, pack}}`` 或 ``[{ws, vol, pack}]``；以后冻结包都写这里），以及 ``books: [{ws, vol, pack}]``（decide-bench 的写法）。
    bench 的冻结快照多是冻结当时的 main 包，换两次 main 就过了第 1 条（11-28 rough-bench 冻结包被清，CV4）。
@@ -102,10 +104,20 @@ def read_manifests(src, packs: dict[tuple, Pack], workers: int = 16) -> None:
         list(ex.map(one, packs.values()))
 
 
-def _file_rows(conn, like: str):
-    """files 表按路径前缀取行；大文件（``body_r2=1``）的 raw 不在表里，去 R2 取原文。doc 一律从 raw 解析（files.doc 11-24 起停写）。"""
-    for ws, path, raw, body_r2, sha in conn.execute(
-            "SELECT ws, src_path, raw, body_r2, sha256 FROM files WHERE src_path LIKE %s", (like,)):
+def _ws_list(conn, only: str | None = None) -> list[str]:
+    """工作区清单（workspaces 表很小）。按 ws 一个个读大表，不整表扫（12-22 中心库防扫表会拒 SCAN files）。"""
+    if only:
+        return [only]
+    return [r[0] for r in conn.execute("SELECT ws FROM workspaces ORDER BY ws").fetchall()]
+
+
+def _file_rows(conn, ws: str, prefix: str):
+    """files 表某工作区、某路径前缀下的行（按 ws＋src_path 主键范围读，不 LIKE）；大文件（``body_r2=1``）的 raw 不在表里，去 R2 取原文。
+    doc 一律从 raw 解析（files.doc 11-24 起停写）。``prefix`` 以 ``/`` 结尾。"""
+    hi = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+    for path, raw, body_r2, sha in conn.execute(
+            "SELECT src_path, raw, body_r2, sha256 FROM files WHERE ws = %s AND src_path >= %s AND src_path < %s",
+            (ws, prefix, hi)):
         if body_r2 and not raw:
             backend = getattr(conn, "backend", None)
             if backend is None or not hasattr(backend, "get_body"):
@@ -149,16 +161,18 @@ def job_refs(conn=None) -> set[tuple[str, str]] | None:
     return jobs
 
 
-def db_refs(conn, jobs_conn=None) -> dict:
+def db_refs(conn, jobs_conn=None, ws: str | None = None) -> dict:
     """点名产物包的地方：冻结记录、线上单的 cv_commit（中心库），排队／在跑的任务（任务库）。
 
-    ``jobs`` 为 None 表示任务库读不了（``--apply`` 据此拒删）。
+    线上单（``feedback/lists/proofing/<章>.pending.json``）11-26 起逐行进 ``list_rows``（dataset=proofing），超 2 MB 的整文件才留在
+    ``files``；冻结记录同理（dataset=freeze，旧整文件行在 ``files``）。两处都读，按 ws 分段（用 ``(ws, dataset)`` 索引、files 主键范围），
+    不整表扫。任何一类读不到就记进 ``unreadable``，``--apply`` 据此整体拒删；``jobs`` 为 None 表示任务库读不了（同样拒删）。
     """
     freeze: set[str] = set()
-    lines = [raw for _ws, _path, raw, _doc in _file_rows(conn, "feedback/lists/freeze/%")]       # 迁移前的整文件行
-    lines += [r[0] for r in conn.execute(                                                          # 逐行表（GM4 11-26 起）
-        "SELECT raw FROM list_rows WHERE src_path LIKE %s", ("feedback/lists/freeze/%",))]
-    for raw in lines:
+    online: dict[tuple, str] = {}      # (ws, 册号三位) → cv_commit
+    unreadable: list[str] = []
+
+    def add_freeze(raw):
         for line in (raw or "").splitlines():
             try:
                 p = json.loads(line).get("pack")
@@ -166,13 +180,62 @@ def db_refs(conn, jobs_conn=None) -> dict:
                 continue
             if p:
                 freeze.add(p.strip("/"))
-    online: dict[tuple, str] = {}      # (ws, 册号三位) → cv_commit
-    for ws, path, _raw, doc in _file_rows(conn, "feedback/lists/proofing/%.pending.json"):
+
+    def add_online(ws_, path, doc):
         m = re.search(r"/(\w+)\.pending\.json$", path)
         commit = (doc or {}).get("cv_commit") if isinstance(doc, dict) else None
         if m and commit:
-            online[(ws, m.group(1))] = commit
-    return {"freeze": freeze, "online": online, "jobs": job_refs(jobs_conn)}
+            online[(ws_, m.group(1))] = commit
+
+    try:
+        wss = _ws_list(conn, ws)
+    except Exception as e:  # noqa: BLE001
+        wss = []
+        unreadable.append(f"工作区清单读不了（{type(e).__name__}: {str(e)[:100]}）")
+    for w in wss:
+        try:
+            for (raw,) in conn.execute("SELECT raw FROM list_rows WHERE ws = %s AND dataset = 'freeze'", (w,)).fetchall():
+                add_freeze(raw)
+            for _ws, _path, raw, _doc in _file_rows(conn, w, "feedback/lists/freeze/"):                      # 迁移前的整文件行
+                add_freeze(raw)
+            for path, commit in conn.execute(
+                    "SELECT src_path, json_extract(raw, '$.cv_commit') FROM list_rows WHERE ws = %s AND dataset = 'proofing'",
+                    (w,)).fetchall():
+                add_online(w, path, {"cv_commit": commit} if commit else None)
+            for _ws, path, _raw, doc in _file_rows(conn, w, "feedback/lists/proofing/"):                       # 超一行上限、留在 files 的整文件
+                if path.endswith(".pending.json"):
+                    add_online(w, path, doc)
+        except Exception as e:  # noqa: BLE001
+            unreadable.append(f"{w}: {type(e).__name__}: {str(e)[:100]}")
+    return {"freeze": freeze, "online": online, "jobs": job_refs(jobs_conn), "unreadable": unreadable}
+
+
+#: 工作区 → book-text 书 id（工作区名就是书 id 的不用列）
+WS_BOOK = {"siku-zongmu": "96mid1ogzk", "beixing-guben": "988g7gsqhd", "mai-jing": "99k3i35yww"}
+
+
+def cord_refs(book_text: str | None = None) -> dict | None:
+    """book-text 里每册 ``<册>.cord.json`` 各页 ``producers.cv`` 记的 snapshot（出处文字）与 rev（cv 提交）→
+    ``{(书 id, 册号三位): {"snaps": set, "revs": set}}``；仓读不到返回 None（``--apply`` 据此拒删）。
+    本机 book-text 工作副本取自 ``book_text`` 或 ``GUJI_BOOK_TEXT``；写入处 formats/guji_page_cv.py。"""
+    from pathlib import Path
+    root = Path(book_text or os.environ.get("GUJI_BOOK_TEXT") or "")
+    if not str(root) or not (root / "Book").is_dir():
+        return None
+    out: dict[tuple, dict] = {}
+    for f in root.glob("Book/*/*/*/*/default/*.cord.json"):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        e = out.setdefault((f.parts[-3], _vol_key(f.name.split(".")[0])), {"snaps": set(), "revs": set()})
+        for pg in doc.get("pages") or []:
+            cv = ((pg or {}).get("producers") or {}).get("cv") or {}
+            if cv.get("snapshot"):
+                e["snaps"].add(str(cv["snapshot"]))
+            if cv.get("rev"):
+                e["revs"].add(str(cv["rev"]))
+    return out
 
 
 DATASET_REPO = "https://github.com/open-guji/open-guji-dataset"
@@ -273,6 +336,13 @@ def plan(packs: dict[tuple, Pack], mains: dict[tuple, list[str]], refs: dict, *,
         if commit:
             cand = sorted((p for p in items if p.cv_commit == commit), key=lambda p: p.created or "")
             online_pick = cand[-1].label if cand else None
+        cord_pick = {}
+        ent = (refs.get("cord") or {}).get((WS_BOOK.get(ws, ws), _vol_key(bk)))
+        if ent and ent["revs"]:
+            cand = sorted((p for p in items if p.cv_commit and any(p.cv_commit.startswith(r) or r.startswith(p.cv_commit) for r in ent["revs"])),
+                          key=lambda p: p.created or "")
+            if cand:
+                cord_pick[(ws, bk)] = cand[-1].label
         for pk in items:
             if pk.label == cur:
                 pk.keep.append("现行 main")
@@ -287,6 +357,20 @@ def plan(packs: dict[tuple, Pack], mains: dict[tuple, list[str]], refs: dict, *,
             jobs = refs.get("jobs") or set()
             if (bk, pk.label) in jobs or ("*", pk.label) in jobs:
                 pk.keep.append("排队任务要用")
+            cord = refs.get("cord")
+            bid = WS_BOOK.get(ws, ws)
+            if "cord" not in refs:
+                pass                      # 调用方没给书文引用（旧测试／只看别的规则）：不套这条；main() 一定会给
+            elif cord is None:
+                pk.keep.append("书文引用读不到")
+            else:
+                ent = cord.get((bid, _vol_key(bk)))
+                if ent is None:
+                    pk.keep.append("书文引用读不到（本册没有 cord）")
+                elif any(pk.label in t or pk.name in t for t in ent["snaps"]):
+                    pk.keep.append("书文 cord 点名的包")
+                elif cord_pick.get((ws, bk)) == pk.label:
+                    pk.keep.append("书文 cord 的 cv 提交对应的最新包")
             snaps = refs.get("bench") or set()
             if (ws, bk, pk.label) in snaps or (None, bk, pk.label) in snaps:
                 pk.keep.append("bench 冻结包")
@@ -335,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None, help="可删清单写成 TSV")
     ap.add_argument("--from-list", default=None, help="--apply 时只删这份清单里、且现在仍判为可删的包")
     ap.add_argument("--apply", action="store_true", help="真删（要 GUJI_DATA_TOKEN_PROD）")
+    ap.add_argument("--book-text", default=None, help="本机 book-text 工作副本（含 Book/…cord.json；缺省 GUJI_BOOK_TEXT）：书文引用的包要留")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
@@ -343,8 +428,9 @@ def main(argv: list[str] | None = None) -> int:
     read_manifests(src, packs)
     from ._cv import connect
     with connect() as conn:
-        refs = db_refs(conn)
+        refs = db_refs(conn, ws=a.ws)
     refs["bench"] = bench_snapshot_refs()
+    refs["cord"] = cord_refs(a.book_text)
     drop = plan(packs, mains, refs, keep_days=a.keep_days, keep_mains=a.keep_mains)
     if a.from_list:
         with open(a.from_list, encoding="utf-8") as f:
@@ -356,8 +442,12 @@ def main(argv: list[str] | None = None) -> int:
     if a.apply:
         if not a.from_list:
             raise SystemExit("--apply 要配 --from-list（先出清单、给用户看过再删）")
+        if refs.get("unreadable"):
+            raise SystemExit("--apply 要能读全冻结记录与线上单（cv_commit）：" + "；".join(refs["unreadable"][:5]) + "。任何一类引用读不到就整体拒删")
         if refs["jobs"] is None:
             raise SystemExit("--apply 要能读任务库（排队／在跑的单点名的包不能删）：先配好 [jobs] 的令牌")
+        if refs["cord"] is None:
+            raise SystemExit("--apply 要能读 book-text 的 cord.json（书文引用的包不能删）：--book-text <仓> 或设 GUJI_BOOK_TEXT")
         if refs["bench"] is None:
             raise SystemExit("--apply 要能读测试集仓 bench.yaml（bench 冻结包不能删）：克隆 open-guji-dataset 或设 GUJI_DATASET_DIR")
         n, b = apply(src, drop)

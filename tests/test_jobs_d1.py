@@ -719,3 +719,12 @@ def test_p2000_hold_never_falls_back(conn):
     _age(conn, a["id"], 600)
     assert S.claim(conn, "w1") is None
     assert S.get(conn, a["id"])["priority"] == 2000
+
+
+def test_set_manager_min_only_queued_keeps_hash(conn):
+    a = _sub(conn, "h1")
+    assert S.set_manager_min(conn, a["id"], "0.0.0", 0, "GM2")
+    g = S.get(conn, a["id"])
+    assert g["spec"]["manager_min"] == "0.0.0" and int(g["spec"]["manager_min_n"]) == 0 and g["spec_hash"] == "h1"
+    j, att = S.claim(conn, "w1")
+    assert not S.set_manager_min(conn, j["id"], "0.8.101", 8101, "GM2")      # 已被领走：不动

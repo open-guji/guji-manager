@@ -8,27 +8,27 @@ def T(*cs):
 
 
 def row(cell="28:5:7:6", u=1, trials=None, group="jys"):
-    return {"book": "28", "cell": cell, "u": u, "group": group, "trials": trials if trials is not None else T("己", "己", "已")}
+    return {"book": "28", "cell": cell, "u": u, "group": group, "trials": trials if trials is not None else T("己", "己", "己")}
 
 
 def test_decide_thresholds():
-    assert M.decide(T("己", "己", "已"))[0] == "己"
+    assert M.decide(T("己", "己", "已"))[0] is None                   # 2:1 退待审（12-23，用户 12-22 12:33 口径）
     assert M.decide(T("己", "己", "己"))[0] == "己"
     ch, v, why = M.decide(T("己", "已"))
     assert ch is None and "不足 3" in why
     ch, v, why = M.decide(T("己", "已", "巳"))
     assert ch is None and "并列" in why
     ch, v, why = M.decide(T("己", "己", "已", "巳"))       # 2/4 不到 2/3
-    assert ch is None and "2/3" in why
-    assert M.decide(T("己", "己", ""))[0] == "己"            # 空票占总数：2/3 刚好够
+    assert ch is None and "分歧" in why
+    assert M.decide(T("己", "己", ""))[0] is None            # 空票占总数：2/3 不够（须全部一致）
     assert M.decide(T("己", "", ""))[0] is None              # 1/3 不够
 
 
 def test_exact_codepoints_not_folded():
     ch, v, why = M.decide(T("己", "已", "已"))
-    assert ch == "已"
-    ch, v, why = M.decide(T("𭔃", "寄", "寄"))
-    assert ch == "寄" and v == {"𭔃": 1, "寄": 2}
+    assert ch is None and v == {"己": 1, "已": 2}          # 逐码位不折叠；2:1 退待审
+    ch, v, why = M.decide(T("寄", "寄", "寄"))
+    assert ch == "寄"
 
 
 def test_plan_skips_human_and_ai_pin_and_other_groups():
@@ -61,9 +61,9 @@ def test_release_gate_majority_tier():
     """M 档并入 release_gate（v3 10.2）：不看把握高低；授权组、≥3 票、≥2/3 独占第一、搭配不矛盾才入档。"""
     from guji_manager import collect as C
     g = lambda ch, **k: C.release_gate(ch, "", "", {"release": "majority", "group": "jys", **k}, {}, None, {}, {})  # noqa: E731
-    assert g("己", votes={"己": 2, "已": 1}) is None
+    assert "分歧" in g("己", votes={"己": 2, "已": 1})
     assert "不足" in g("己", votes={"己": 2})                       # 2 次
-    assert "2/3" in g("己", votes={"己": 2, "已": 1, "巳": 1})        # 2/4
+    assert "分歧" in g("己", votes={"己": 2, "已": 1, "巳": 1})        # 2/4
     assert "独占" in g("己", votes={"己": 2, "已": 2})
     assert "授权" in C.release_gate("日", "", "", {"release": "majority", "group": "zzz", "votes": {"日": 3}}, {}, None, {}, {})
     assert "不在组" in g("日", votes={"日": 3})
@@ -259,3 +259,17 @@ def test_build_event_book_taken_from_cell_key():
         r["cell"], r["book"] = "26:1:12", bad
         ev = M.build_event(r, "己", {"己": 3}, batch="M-t", seq=1, source_rev=None, ts="2026-12-04T00:00:00Z")
         assert ev.target.book == "26"
+
+
+def test_low_conf_without_evidence_not_writable():
+    from guji_manager.feedback.majority import low_conf_without_evidence as f
+    tr = [{"char": "夫", "conf": "high"}, {"char": "夫", "conf": "low"}, {"char": "夫", "conf": "high"}]
+    assert f(tr, "夫", {"machine": "失", "ref": "失"}) is True        # 低置信票且无第二证据
+    assert f(tr, "夫", {"machine": "夫", "ref": ""}) is False         # 机器首选同字
+    assert f([{"char": "夫", "conf": "mid"}] * 3, "夫", {}) is False
+
+
+def test_two_one_not_writable():
+    from guji_manager.feedback.majority import decide
+    ch, _, why = decide([{"char": "夫"}, {"char": "夫"}, {"char": "失"}])
+    assert ch is None and why

@@ -52,6 +52,10 @@ def _central():
     for path, raw, doc, r2, s in rows:
         db.execute("INSERT INTO files (ws, src_path, kind, sha256, bytes, raw, doc, rev, body_r2) "
                    "VALUES ('w', ?, 'x', ?, 1, ?, ?, 1, ?)", (path, s, raw, doc, r2))
+    db.execute("INSERT INTO list_rows (ws, src_path, src_line, dataset, book, name, raw, rev) VALUES "
+               "('w', 'feedback/lists/proofing/t/003.pending.json', 0, 'proofing', 't', '003', ?, 1)", ('{"cv_commit": "lr3"}',))
+    db.execute("INSERT INTO list_rows (ws, src_path, src_line, dataset, book, name, raw, rev) VALUES "
+               "('w', 'feedback/lists/freeze/vol09.jsonl', 0, 'freeze', 't', 'vol09', ?, 1)", ('{"pack": "products/w/vol09/f/"}',))
     return c
 
 
@@ -67,8 +71,9 @@ def _jobs(rows):
 def test_db_refs_reads_body_r2_and_jobs_db():
     jc = _jobs([("vol01", "queued", {"base": "lab1"}), ("vol02", "succeeded", {"base": "old"})])
     refs = G.db_refs(_central(), jobs_conn=jc)
-    assert refs["freeze"] == {"products/w/vol01/e"}
-    assert refs["online"] == {("w", "001"): "abc", ("w", "002"): "bigsha"}
+    assert refs["freeze"] == {"products/w/vol01/e", "products/w/vol09/f"}          # files 旧行＋list_rows（dataset=freeze）
+    assert refs["online"] == {("w", "001"): "abc", ("w", "002"): "bigsha", ("w", "003"): "lr3"}   # 线上单：files、R2 大文件、list_rows（dataset=proofing）
+    assert refs["unreadable"] == []
     assert refs["jobs"] == {("vol01", "lab1")}
 
 
@@ -107,3 +112,33 @@ def test_bench_snapshot_unreadable_is_none(tmp_path):
     (tmp_path / "x").mkdir()
     (tmp_path / "x" / "bench.yaml").write_text("a: [", encoding="utf-8")
     assert G.bench_snapshot_refs(root=tmp_path) is None
+
+
+def test_db_refs_unreadable_recorded():
+    class Bad:
+        def execute(self, *a, **k):
+            raise OSError("连不上")
+    refs = G.db_refs(Bad(), jobs_conn=None, ws="w")
+    assert refs["unreadable"] and refs["jobs"] is None or refs["unreadable"]
+
+
+def test_cord_refs_keep_and_unreadable_vol(tmp_path):
+    """书文 cord 点名的包（snapshot 文字含包标签）、cv rev 对得上的最新包要留；本册没有 cord 的整册留，不列可删。"""
+    d = tmp_path / "Book" / "x" / "y" / "z" / "wsbook" / "default"
+    d.mkdir(parents=True)
+    (d / "01.cord.json").write_text(json.dumps({"pages": [{"producers": {"cv": {"rev": "abc123", "snapshot": "wsbook 包 snapKeep（01）"}}}]}),
+                                    encoding="utf-8")
+    cord = G.cord_refs(str(tmp_path))
+    assert cord == {("wsbook", "001"): {"snaps": {"wsbook 包 snapKeep（01）"}, "revs": {"abc123"}}}
+    old = "2026-10-01T00:00:00Z"
+    mk = lambda ws, b, l, c=None: (lambda p: (setattr(p, "created", old), setattr(p, "cv_commit", c), p)[2])(G.Pack(ws, b, l, bytes=1, keys=[]))  # noqa: E731
+    ps = [mk("wsbook", "vol01", "snapKeep"), mk("wsbook", "vol01", "other"), mk("wsbook", "vol01", "revhit", "abc1239999"),
+          mk("wsbook", "vol01", "revhit2", "abc1239999"), mk("wsbook", "vol02", "nocord")]
+    ps[3].created = "2026-10-02T00:00:00Z"
+    packs = {(p.ws, p.book, p.label): p for p in ps}
+    drop = G.plan(packs, {}, {"freeze": set(), "online": {}, "jobs": set(), "cord": cord}, now=datetime(2026, 12, 22, tzinfo=timezone.utc))
+    assert [p.label for p in drop] == ["other", "revhit"]          # vol02 没有 cord → 整册留；revhit2 是 rev 对应的最新
+    assert "书文引用读不到（本册没有 cord）" in packs[("wsbook", "vol02", "nocord")].keep
+    drop2 = G.plan({k: mk(*k) for k in packs}, {}, {"freeze": set(), "online": {}, "jobs": set(), "cord": None},
+                   now=datetime(2026, 12, 22, tzinfo=timezone.utc))
+    assert drop2 == []                                                # 读不到 cord：全留

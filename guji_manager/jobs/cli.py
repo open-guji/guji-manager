@@ -203,6 +203,9 @@ def fill(p: argparse.ArgumentParser) -> None:
         s.add_argument("id", type=int)
         if name == "cancel":
             s.add_argument("--why", default="", help="理由（撤在跑的单必填；记进单子记录）")
+    s = js.add_parser("set-min", help="改排队单的最低 manager 版本（X.Y.Z；不进指纹，只有排队中的能改）")
+    s.add_argument("id", type=int)
+    s.add_argument("version")
     s = js.add_parser("bump", help="改优先级（插队）")
     s.add_argument("id", type=int)
     s.add_argument("--priority", type=int, default=10)
@@ -889,6 +892,10 @@ def cmd_job(a) -> None:
         j = db(S.get, a.id)
         by = _cancel_actor(a.why, running=bool(j and j.get("status") == "running"))
         print(db(S.cancel, a.id, by))
+    elif act == "set-min":
+        from . import spec as SP
+        n = SP.version_n(a.version)
+        print("已改" if db(S.set_manager_min, a.id, a.version, n, _actor()) else "✗ 只有排队中的能改最低版本")
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":

@@ -33,6 +33,7 @@ from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
 from .voter import is_member, is_owner_by, may_land, voter_by, voter_tag
+from .feedback.web_votes import vote_char
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 本人匿名号 → 人裁 by：名单在仓外，见 owner_ids
@@ -279,7 +280,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, COALESCE(json_extract(extra, '$.override_human'), json_extract(extra, '$._ev.p.override_human')) AS ovr, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.p') AS pj "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     out = []
     for r in rows:
@@ -292,9 +293,11 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         from .ai_hold import blocked_human
         if blocked_human(ws, str(r["book"]), int(r["u"])):          # 按格挡住的人裁（不落人裁格.tsv）：只拦落字，记录不改
             continue
-        from .ai_hold import is_jiazhu_key, jiazhu_ai_paused
+        from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_ai_allowed
         if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused():   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22：空上下文下三票照样放行）；人裁不受影响；开关与 pending-settle 共用
-            continue
+            ok_, why_ = jiazhu_ai_allowed(str(r["shape"]), r.get("pj"))    # 12-23：有上下文＋第二证据＋非异体的半格可解除暂停（用户 12-10「C 全放开」，总管令）
+            if not ok_:
+                continue
         if r.get("level") == "ai":                                   # 已撤放行的 AI 字（撤放行格.tsv）：带 --include-ai 也不落
             from .ai_hold import retracted
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
@@ -342,8 +345,9 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 
 def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
+    from .feedback.web_votes import vote_char
     from .feedback.web_votes import vote_worn
-    return payload_of(v.get("choice") or "char", v.get("char") or "", v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
+    return payload_of(v.get("choice") or "char", vote_char(v), v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
 
 
 def is_reader_vote(v: dict) -> bool:
@@ -395,7 +399,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
     （u 只在册内唯一，票的册段与 u 对不上＝跨册串号，GM2 12-06 总结可提升②）；该册没读到账的不核。"""
     if v.get("choice") not in FAST_CHOICES + NOCHAR_CHOICES:
         return f"档 {v.get('choice')}（快道不收）"
-    if v.get("choice") in FAST_CHOICES and len(v.get("char") or "") != 1:
+    if v.get("choice") in FAST_CHOICES and len(vote_char(v)) != 1:
         return "票上没有一个字"
     if not may_land(v):
         return f"读者票（role={v.get('role')}，不自动落字，等 editor 确认）"

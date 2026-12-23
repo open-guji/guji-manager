@@ -418,6 +418,37 @@ def blank_page_check(cols: list[dict], geom: dict[int, dict], wins: dict[int, di
     return out
 
 
+def seg_defect_runs(cols: list[dict], thr: dict) -> list[dict]:
+    """多切／错位簇：列内多数格已放行，却有一串连续未放行的格、其中有 `seg_defect` 疑点（后汉书 08:105 第 8 列「六萬」三格切成两字）。
+    只看定字层，不看图；阈值 seg_defect.{min_cells,admit_frac,min_run}。12-22 后汉书 32 册扫 79 列（去列头串后约 65）；看图 30 列里 13 真多切、17 误报（读不出但格对、空头格），精度约五成，不够登记，只记录。"""
+    t = thr.get("seg_defect") or {}
+    out = []
+    for c in cols:
+        ch = c.get("chars") or []
+        slots = sorted({x.get("slot") for x in ch if x.get("slot") is not None})
+        if len(slots) < t.get("min_cells", 8):
+            continue
+        bad = {x["slot"] for x in ch if x.get("slot") is not None and not x.get("admit")}
+        if (len(slots) - len(bad)) / len(slots) < t.get("admit_frac", 0.6):
+            continue
+        sd = sorted({x["slot"] for x in ch if any("seg_defect" in str(q) for q in x.get("doubts") or [])})
+        if not sd:
+            continue
+        first_ok = min((sl for sl in slots if sl not in bad), default=None)
+        run = best = 0
+        prev = None
+        for sl in slots:
+            if first_ok is not None and sl < first_ok:     # 列头的未放行串（空头格、抬头）不算多切
+                prev = sl
+                continue
+            run = run + 1 if (sl in bad and prev in bad) else (1 if sl in bad else 0)
+            best = max(best, run)
+            prev = sl
+        if best >= t.get("min_run", 2):
+            out.append({"列": c["col"], "串长": best, "缺陷槽": sd})
+    return out
+
+
 def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
                thr: dict | None = None, pages: set[int] | None = None) -> dict:
     """整册扫：返回
@@ -428,7 +459,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -469,6 +500,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             continue
         r = check_page(cols, geom, wins, gray, seals, thr)
         out["wide_flag_body_pages"] += 1
+        for x in seg_defect_runs(cols, thr):         # 多切／错位簇（只记，指标名待 CV0 登记）
+            out["seg_defect_cols"].append({"页": pg, **x})
         if rev_has_wide_flag(bd_rev.get(f.stem), thr):          # 页的 border_detect 是带旗的代码出的才算；旧包没有旗，不能当「没命中」
             out["wide_flag_pages"] += 1
             for x in wide_unsplit_flags(_read(vol_dir / "border_detect" / f.name)):      # 页旗，不看图；只在 gate 判 body 的页（题叶／封面按页型排除）

@@ -332,3 +332,22 @@ def test_jiazhu_ai_gate_b_closes_mixed_group_and_non_b_keep_open():
     # 人裁照常结案；正文格（无 a/b）不受影响
     assert len(S.plan([_jz("d", 4, "9:1:5a", "曰", ref="日")], [_jev("e4", 4, "3:9:1:5a", "曰", lv="human")])) == 1
     assert len(S.plan([_jz("e", 5, "9:1:6", "曰", ref="日")], [_jev("e5", 5, "3:9:1:6", "曰")])) == 1
+
+
+def test_sync_workspace_filters_cells_vols_batch(tmp_path):
+    """GM4 12-23：只关指定的格／册／批次（康熙 04 只关 88 格从，不连带关别的已落定格）；过滤外的条目不碰。"""
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
+    b = s.add("1:1:2", {}, by="t", src="script:x", u=8)
+    s.save()
+    rows = [("evt_H-a_1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-a", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+            ("evt_H-b_1", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-b", "human", "46:1:1:2", "cell", "confirm", None, "human")]
+    conn = _Conn(rows)
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 2
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_cells={"1:1:1"})["resolved"] == 1
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_vols={"47"})["resolved"] == 0
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_vols={"46"}, only_batch="H-b")["resolved"] == 1
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True, only_cells={"1:1:2"})
+    assert res["resolved"] == 1 and res["rows"][0]["cell"] == "1:1:2"
+    s2 = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    assert s2.items[a["id"]]["state"] == "open" and s2.items[b["id"]]["state"] == "resolved"

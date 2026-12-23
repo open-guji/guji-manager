@@ -1051,3 +1051,13 @@ def test_baseline_patch_line_not_used_as_others_baseline_and_uses_its_base():
     assert BL.pick(rows, "0.12.13.dev2+gabc")["cv"] == "0.12.3"
     old = [{"cv": c, "ran_at": f"2026-12-{i + 1:02d}"} for i, c in enumerate(["0.10.36", "0.10.50", "0.10.55"])]
     assert BL.pick(old, "0.10.55")["cv"] == "0.10.36" and BL.pick(old, "0.10.60")["cv"] == "0.10.50"
+
+
+def test_whole_vol_check_rejects_heavy_books_without_pages():
+    from guji_manager.bench import cli as C
+    r = [{"bench": {"id": "cut-2d", "book": "99k3i35yww", "vols": [], "args": {}}},
+         {"bench": {"id": "cut-2d", "book": "99k3i35yww", "vols": ["1"], "args": {"pages": "1-65"}}},
+         {"bench": {"id": "cut-2d", "book": "96mid1ogzk", "vols": [], "args": {}}},
+         {"bench": {"id": "decide", "book": "988g25ri0x", "vols": [], "args": {}}}]
+    assert C.whole_vol_check(r) == ["cut-2d 99k3i35yww"]
+    assert C.whole_vol_check(r, allow=True) == []

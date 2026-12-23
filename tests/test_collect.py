@@ -981,3 +981,22 @@ def test_ai_no_land_cells_by_ws_vol(tmp_path, monkeypatch):
     monkeypatch.setattr(ai_hold, "_N", f)
     assert ai_hold.ai_no_land_cells("wsA", "4") == {"10:2:19b", "11:1:1"}
     assert ai_hold.ai_no_land_cells("wsA", "05") == set() and ai_hold.ai_no_land_cells("wsB", "04") == {"9:9:9"}
+
+
+def test_block_new_stops_on_400(monkeypatch):
+    import pytest
+    from guji_manager import ai_hold
+    from guji_manager.decisions_client import DecisionError
+    monkeypatch.setattr(ai_hold, "hold_rules", lambda: [("wsA", "*", "")])
+
+    class C:
+        def rows_page(self, *a, **k):
+            raise DecisionError(400, "src_required", "x")
+    with pytest.raises(DecisionError):
+        ai_hold.block_new("wsA", "01", client=C())
+
+    class D:
+        def rows_page(self, *a, **k):
+            raise DecisionError(503, "busy", "x")
+    with pytest.raises(RuntimeError):          # 12-23：5xx／超时也停，不退回已撤清单继续放
+        ai_hold.block_new("wsA", "01", client=D())

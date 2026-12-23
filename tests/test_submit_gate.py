@@ -311,29 +311,42 @@ def test_config_paths_lists_central_config_and_models(db):
     assert "config/groups/pair_clf.json" in got and "config/book_defaults.yaml" in got and "feedback/x.json" not in got
 
 
-def test_rev_anchor_floor(cv_repo, monkeypatch):
-    """册 yaml 有 source_rev 且本册有锚里没 source_rev 的人裁：目标 cv 不含补锚修复 → 拒；含 → 过；没这样的票／册没写 source_rev／不到定字 → 不拦；豁免只警告。"""
-    monkeypatch.setattr(G, "REV_ANCHOR_FIXES", (cv_repo.b,))
+def _tree_with(blob):
+    return types.SimpleNamespace(blob=lambda path: blob)
+
+
+def test_has_rev_anchor_by_content_not_sha():
+    """rc 分支摘来的补锚提交 sha 不同：按内容（函数标志）认；真没有的旧版（v0.12.15、#30776 那版 v0.12.11）仍判不含。"""
+    has = G.has_rev_anchor
+    assert has(_tree_with(b"def _stamp_web_rev(e):\n"), "7c1dab96703301fc17fa392d3b525c41e93cf1be", "7c1dab9")[0] is True   # 摘来的 rc 提交
+    assert has(_tree_with(b"def other():\n"), "v0.12.15", None)[0] is False                                                   # 旧版有文件、没标志
+    assert has(_tree_with(b"def other():\n"), "v0.12.11", None)[0] is False
+    assert has(_tree_with(b"def other():\n"), "v0.12.16", None)[0] is True                                                   # 函数改名但版本够
+    assert has(_tree_with(None), "v0.12.16", None)[0] is True                                                                 # 读不到文件，版本够
+    assert has(_tree_with(None), "v0.12.11", None)[0] is False                                                                # 读不到，版本低
+    assert has(None, "7c1dab9", None)[0] is None                                                                              # 没文件没版本：认不出
+
+
+def test_rev_anchor_check_gate(monkeypatch):
     view = types.SimpleNamespace(ws="988mhdsvsz")
     cnt = {"n": 7}
     monkeypatch.setattr(G, "central_no_rev_n", lambda ws, vol: cnt["n"])
 
-    def run(commit, vy=None, **kw):
+    def run(blob, ref, vy=None, **kw):
         res = G.GateResult()
         spec = {"kind": "rerun", "book": "03", "steps": {"from": "border_detect", "to": None}, **kw}
-        G.rev_anchor_check(cv_repo.repo, commit, "x", "03", spec, res, view, {"source_rev": 1} if vy is None else vy)
+        G.rev_anchor_check(_tree_with(blob), "c" * 40, ref, "03", spec, res, view, {"source_rev": 1} if vy is None else vy)
         return res
-    assert any("补锚修复" in p and "7 条" in p for p in run(cv_repo.a).problems)
-    r = run(cv_repo.b)
-    assert not r.problems and "网站票补锚修复齐" in r.checked
-    assert not run(cv_repo.a, vy={}).problems
-    assert not run(cv_repo.a, steps={"from": "border_detect", "to": "column_end"}).problems
+    assert any("补锚修复" in p and "7 条" in p for p in run(b"x", "v0.12.15").problems)      # 旧版：拦
+    assert not run(b"def _stamp_web_rev", "rc-sha").problems                                  # 摘来的 rc：过
+    assert not run(b"x", "v0.12.15", vy={}).problems                                          # 册没写 source_rev
+    assert not run(b"x", "v0.12.15", steps={"from": "border_detect", "to": "column_end"}).problems
     cnt["n"] = 0
-    assert not run(cv_repo.a).problems
+    assert not run(b"x", "v0.12.15").problems
     cnt["n"] = None
-    r = run(cv_repo.a)
+    r = run(b"x", "v0.12.15")
     assert not r.problems and any("没核" in w for w in r.warnings)
     cnt["n"] = 7
     monkeypatch.setenv("GUJI_REV_ANCHOR_WAIVE", "1")
-    r = run(cv_repo.a)
+    r = run(b"x", "v0.12.15")
     assert not r.problems and any("已豁免" in w for w in r.warnings)

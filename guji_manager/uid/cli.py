@@ -69,8 +69,14 @@ def cmd_advance(a) -> None:
         if bt is None:
             sys.exit(f"✗ {a.book_text} 里找不到 {a.book} 的 char.json（书 id／章号按册配置）")
     from .booktext import ReviveInRetired
+    sh = None
+    if getattr(a, "shift", None):
+        from .shift import load_shift_table
+        sh = load_shift_table(a.shift, a.book, getattr(a, "shift_book", None))
+        if not sh:
+            sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
     try:
-        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh)
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
@@ -335,6 +341,43 @@ def cmd_revive(a) -> None:
         sys.exit(1)
 
 
+def cmd_rebind(a) -> None:
+    """书文用的号被账换成了别的号、原号在账里记 gone 且没人用 → 追加行把原号换回（缺省只报，--write 才写）。"""
+    from . import booktext as _BT
+    from . import rebind as _RB
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = _BT.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json")
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages))
+    bt = _BT.from_char(*r)
+    try:
+        _BT.check_revive(led.book, {int(x["u"]) for d in lines for x in d["lineage"] if x.get("revived")}, bt)
+    except _BT.ReviveInRetired as e:
+        sys.exit(f"✗ {e}")
+    print(json.dumps({"换回": len(rep["换回"]), "不动": len(rep["不动"]), "页": len(lines)}, ensure_ascii=False))
+    for x in rep["不动"][:20]:
+        print(f"  不动 {x['cell']} 书u{x['书u']} 账u{x['账u']}：{x['why']}", file=sys.stderr)
+    if a.out:
+        Path(a.out).write_text("格\t书u\t账u\t字\t去向\n" + "".join(
+            f"{x['cell']}\t{x['书u']}\t{x['账u']}\t{x['字']}\t换回\n" for x in rep["换回"]) + "".join(
+            f"{x['cell']}\t{x['书u']}\t{x['账u']}\t{x['字']}\t不动：{x['why']}\n" for x in rep["不动"]), encoding="utf-8")
+    if not a.write:
+        print("（干跑；加 --write 真写）")
+        return
+    if not lines:
+        return
+    led.append(lines)
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": len(lines), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def cmd_dedup_ids(a) -> None:
     """本地账里 id 重复的行改名（切回旧切分时旧版本入账写出的重复 id，推库闸拦）。只改本地文件，推库另跑。"""
     from .ledger import Ledger, fix_dup_ids, verify
@@ -545,6 +588,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--book-text", default=None, metavar="仓",
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")
+    q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
+    q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
     common(q)
@@ -626,6 +671,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
     q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rebind", help="书文的号被账换成了别的号、原号在账里记 gone 且没人用：追加行把原号换回（殿本抬头格，缺省只报）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--pages", default=None)
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("-o", "--out", default=None, help="清单 tsv")
+    q.add_argument("--write", action="store_true", help="真写（每页追加一行）；推库另跑 db push --only")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("show", help="看账：全册概况／一页／一格／一个 u 的来历")
@@ -1255,7 +1308,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

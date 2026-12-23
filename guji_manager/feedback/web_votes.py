@@ -146,6 +146,18 @@ def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "", no_gly
     return p
 
 
+SEG_CHOICES = ("cut", "jiazhu", "main")
+
+
+def vote_char(v: dict) -> str:
+    """票上算数的字。切坏档（cut／jiazhu／main）带 ``pick_src=machine`` 的票，字是页面自己显示的机器字、不是投票人挑的，
+    只当切坏、字不算（CV0 12-22 定；land-web 与 cv 读口同一版一起改）。cand／alt／custom 照旧落字。"""
+    ch = v.get("char") or ""
+    if v.get("choice") in SEG_CHOICES and v.get("pick_src") == "machine":
+        return ""
+    return ch
+
+
 def vote_worn(v: dict) -> bool:
     """票上「磨损、污渍」勾选（edge `no_glyph_lib`，只认 True）。"""
     return v.get("no_glyph_lib") is True
@@ -361,7 +373,7 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         if not real:
             out.skipped.append((a, f"只有「看不出」×{len(vs)}"))
             continue
-        kinds = {(v["choice"], v.get("char") or "") for v in real}
+        kinds = {(v["choice"], vote_char(v)) for v in real}
         key = f"{cv_book}:{a}"
         if len(kinds) > 1:
             out.drafts.append(Draft(key, a, {}, real, held="意见不一致：" + "、".join(

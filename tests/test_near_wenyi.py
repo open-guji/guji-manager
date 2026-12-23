@@ -115,7 +115,7 @@ def test_make_chunks_routes_and_idx():
 def test_majority_tier_and_guards():
     c = _ctx(cand="夫失", group="ry", cell="1:1:1:7")
     rows, _ = _gate(c, [_out(c, "夫"), _out(c, "夫", conf="mid"), _out(c, "失")])
-    assert rows[0]["same"] is False and rows[0]["maj"] is True and rows[0]["major"] == "夫"      # 2/3 独占第一 → 多数票档
+    assert rows[0]["same"] is False and rows[0]["maj"] is False                                      # 12-23：2:1 不再放（MAJ_2OF3_ALLOWED=False）
     rows, _ = _gate(c, [_out(c, "夫"), _out(c, "失"), _out(c, "無字")])
     assert rows[0]["maj"] is False                                                                  # 三路各不同
     cj = _ctx(cand="夫失", group="ry", cell="1:1:1:7a")

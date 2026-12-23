@@ -364,8 +364,27 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
 
 # ---------------------------------------------------------------- 0b. 网站票补锚（页表修订闸）
 
-#: 补锚修复提交（cv dev）；目标 cv 以它们为祖先（发版后含它们的 tag 自然满足）即放开
-REV_ANCHOR_FIXES = ("950eeaf8", "1919a79a")
+#: 补锚修复的内容标志：cv 里有这个函数就是带了补锚（rc 分支摘来的提交 sha 与 dev 上不同，不能按 sha 认，12-22 #30938／#30939 误拒）
+REV_ANCHOR_MARKER = ("open_guji_cv/core/decision_rows.py", b"_stamp_web_rev")
+#: 退一步：认不出标志文件时，目标 cv 版本不低于它（rc/v0.12.16 补锚小版）就当带了
+REV_ANCHOR_MIN = (0, 12, 16)
+
+
+def has_rev_anchor(tree: "CvTree | None", ref: str | None, commit: str | None) -> tuple[bool | None, str]:
+    """目标 cv 带不带补锚修复，按内容认：→（True/False/None＝认不出, 依据）。
+    ①标志函数在 `core/decision_rows.py` 里 → 带；②标志文件读得到却没有标志：版本 ≥ 0.12.16 仍算带（函数可能改过名），更旧才算不带；
+    ③标志文件读不到（旧 cv 没有这个文件、或没有本机 cv 仓）：版本 ≥ 0.12.16 算带，更旧或认不出版本 → 认不出。"""
+    from . import submit_light as SL
+    path, needle = REV_ANCHOR_MARKER
+    blob = tree.blob(path) if tree is not None else None
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if blob is not None and needle in blob:
+        return True, f"cv 里有 {needle.decode()}"
+    if ver and ver >= REV_ANCHOR_MIN:
+        return True, f"cv 版本 {'.'.join(map(str, ver))} ≥ 0.12.16"
+    if blob is not None:
+        return False, "cv 的 decision_rows 里没有补锚函数，版本也低于 0.12.16"
+    return (False, f"cv 版本 {'.'.join(map(str, ver))} 低于 0.12.16，且读不到 decision_rows") if ver else (None, "读不到 decision_rows，也认不出 cv 版本")
 
 
 _BEFORE_DECIDE = _PRE_SEG_STEPS + ("column_warp", "column_band", "column_end", "column_geometry", "page_survey", "invert_detect",
@@ -395,21 +414,18 @@ def central_no_rev_n(ws: str, vol: str) -> int | None:
         return None
 
 
-def rev_anchor_check(repo: Path, commit: str, ref: str, vol: str, spec: dict, res: GateResult,
+def rev_anchor_check(tree, commit: str, ref: str, vol: str, spec: dict, res: GateResult,
                      view: CentralView | None = None, vol_yaml: dict | None = None) -> None:
     """册 yaml 写了 source_rev、本册有锚里没 source_rev 的人裁（网站票），而目标 cv 不含补锚修复 → 拒。交单时现查，对所有书生效；
-    查不到只警告不拦。补锚版发出后含修复的 cv 自动放开（按提交祖先判）。"""
+    补锚按内容认（`has_rev_anchor`），不按 sha；查不到只警告不拦。"""
     if view is None or not _reaches_decide(spec) or (vol_yaml or {}).get("source_rev") is None:
         return
-    miss = []
-    for fix in REV_ANCHOR_FIXES:
-        r = _is_ancestor(repo, fix, commit)
-        if r is None:
-            res.warnings.append(f"本机认不出补锚修复提交 {fix}，没核目标 cv {ref} 含不含（{vol} 册网站票可能被页表修订闸丢）")
-        elif not r:
-            miss.append(fix)
-    if not miss:
-        res.checked.append("网站票补锚修复齐")
+    ok, why = has_rev_anchor(tree, ref, commit)
+    if ok is None:
+        res.warnings.append(f"{vol}：认不出目标 cv {ref} 带不带网站票补锚修复（{why}），册 yaml 写了 source_rev，本册网站票可能被页表修订闸丢")
+        return
+    if ok:
+        res.checked.append(f"网站票补锚修复齐（{why}）")
         return
     n = central_no_rev_n(view.ws, vol)
     if n is None:
@@ -417,11 +433,11 @@ def rev_anchor_check(repo: Path, commit: str, ref: str, vol: str, spec: dict, re
     elif n == 0:
         res.checked.append("本册人裁都带 source_rev，补锚不影响")
     elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
-        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复 {'、'.join(miss)}，本册 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复（{why}），本册至少 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
     else:
-        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{'、'.join(miss)}）：本册有 {n} 条人裁锚里没 source_rev，会被页表修订闸整批丢，"
-                            "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（发版后含它们的版本自动放开）；"
-                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1")
+        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{why}）：本册至少有 {n} 条人裁锚里没 source_rev（按决定表信封估的下限，闸实际丢的更多，康熙 03 估 43、实丢 185），会被页表修订闸整批丢，"
+                            "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（≥ v0.12.16 或 rc/v0.12.16 补锚小版）；"
+                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck（会连别的预检一起跳过）")
 
 
 # ---------------------------------------------------------------- 1. 语料钉
@@ -769,7 +785,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res)
-        rev_anchor_check(repo, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
+        rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))

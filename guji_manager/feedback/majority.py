@@ -231,7 +231,7 @@ GROUPS.update({
     "p:詔諂": "詔諂",
 })
 MIN_TRIALS = 3
-MIN_FRAC = 2 / 3
+MIN_FRAC = 1.0        # 12-23 用户 12-22 12:33 PST 口径 + 总管令：票有分歧（含 2:1）退待审，不取多数（CV4：三国志 2:1 的 5 格全错）
 BY = "AI文意多数"
 STEP = "char_decide"
 
@@ -250,8 +250,16 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     if len(ties) > 1:
         return None, dict(votes), "并列第一，无多数"
     if k / n < min_frac - 1e-9:
-        return None, dict(votes), f"{k}/{n} 不到 2/3"
+        return None, dict(votes), f"{k}/{n} 票有分歧（须全部一致），退待审"
     return ch, dict(votes), None
+
+
+def low_conf_without_evidence(trials, ch, row) -> bool:
+    """12-23 总管令：任一票低置信（conf 为 low／低）而放行字既不是整理本字也不是机器首选 → 不可写。"""
+    low = any(str((t or {}).get("conf") or "").strip().lower() in ("low", "低", "l") for t in trials)
+    if not low:
+        return False
+    return ch not in {row.get("ref"), row.get("machine")} - {None, ""}
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
@@ -373,17 +381,7 @@ def carve_empty_notes(vols, carve_book: str | None = None) -> list[str]:
             for v in sorted(set(vols)) if BP.load(vol=v).found and not carve_pairs_env(book=carve_book, vol=v)]
 
 
-def registry_variant_pairs(path=None) -> frozenset:
-    """形近字组登记表（cv `config/near_groups/v2.json`）里所有 type=variant 组的字对 {frozenset({a, b})}：组内两两成对（type_override 已并在表里）。
-    `path` 不给走 cv 读口；读不到登记表直接报错（异体拦不能无声失效）。"""
-    import itertools
-    if path:
-        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
-        chars = [g["chars"] for g in groups if g.get("type") == "variant"]
-    else:
-        from .._cv import near_registry_mod
-        chars = [list(g.chars) for g in near_registry_mod.load().by_type("variant")]
-    return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
+from ..near_pairs import registry_variant_pairs  # noqa: E402,F401  叶子模块搬出（原定义在此，旧路径照旧可用）
 
 
 def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
@@ -463,6 +461,8 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "已有人裁，不盖" if event_level(e) == "human" else "已有 AI 钉，不盖"))
             continue
         ch, votes, why = decide(r.get("trials") or [], min_trials=min_trials, min_frac=min_frac)
+        if not why and low_conf_without_evidence(r.get("trials") or [], ch, r):
+            why = "有低置信票且没有第二证据（整理本字／机器首选），退待审"
         if why:
             skipped.append((r, why))
         elif ch not in groups[g]:
@@ -520,6 +520,7 @@ def main(argv=None) -> int:
     ap.add_argument("--book-name", dest="book_name", help="书名（全唐文／史記／脉经：读 tools/dianjiao/carve_pairs/<书名>.tsv 的刻形字对）")
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
+    ap.add_argument("--no-page-sha", action="store_true", dest="no_page_sha", help="不带页状态戳也真写（不建议；只给确认过账行唯一的册）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -560,6 +561,9 @@ def main(argv=None) -> int:
     norm = load_norm_strict(a.workspace or _os.environ.get("GUJI_WORKSPACE"), a.book_name or a.book)     # 读失败/没给工作区＝抛错中止，不当空表写旧码位（CV4/协调者 12-22）
     _psc: dict = {}
     _ps = None
+    if not getattr(a, "products", None) and not getattr(a, "no_page_sha", False):
+        # 12-23：AI 级真写必须带产物根取页状态戳（MBJ 朱楓林集册1 没给 --products，3 格无戳写进去了）；明知取不到才加 --no-page-sha
+        raise SystemExit("✗ 真写 AI 级 confirm 要 --products <产物根>（取本页 page_sha；老包／老 cv 取不到的格不写，留网站）。明知如此加 --no-page-sha")
     if getattr(a, "products", None):
         from ..ruling_anchor import page_sha_of
         _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731

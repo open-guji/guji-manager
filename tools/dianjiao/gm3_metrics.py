@@ -128,12 +128,18 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
         w = f"batch:{batch}"
+        # 数据覆盖：事件没带候选（cand／machine／ref）的比例。写入器不带候选，候选外与刻形比值就算不出，写入前一致闸也空转（12-22 CV4 审出）
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
+                        {"batch": batch, "missing": len(rs) - known}))
         if known:
             out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(oc / known, 4), known, w, "ratio",
                             {"batch": batch, "out_cells": oc_cells[:50], "no_ctx": len(rs) - known}))
             if carve is not None:
                 out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.CARVE_PAIR_HIT_RATE", round(ch / known, 4), known, w, "ratio",
                                 {"batch": batch, "hit_cells": ch_cells[:50]}))
+    if tot["rows"]:
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
+                        {"missing": tot["rows"] - tot["known"]}))
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))

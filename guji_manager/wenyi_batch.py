@@ -46,6 +46,19 @@ def _cell_cand(c: dict, default: str) -> str:
     return "".join(dict.fromkeys(c.get("cand") or default or ""))
 
 
+def merge_extra_cand(base: str, c: dict) -> str:
+    """12-23 判字材料补选项（KX：康熙 7 格里 3 格与图相反，真字遫／閨不在候选里；汉书 52 册「予」被钉成「子」同因）：
+    候选＝近字组 ∪ 字库候选前 3 ∪ near_shape.pair ∪ 图识别首位（cells.json 每格可带 lib_top／near_pair／img_top，字串或列表）。
+    只当候选并入，不标哪个是机器选的（保持盲判）；「都不是」＝既有的「無字」选项。并入后只剩 1 个字不判（调用方 <2 即跳过）。"""
+    extra = []
+    for k in ("lib_top", "near_pair", "img_top"):
+        v = c.get(k)
+        if not v:
+            continue
+        extra += list(v[:3] if k == "lib_top" else v) if isinstance(v, (str, list, tuple)) else []
+    return "".join(dict.fromkeys(base + "".join(x for x in extra if isinstance(x, str) and len(x) == 1 and x not in "□〓▣")))
+
+
 def _load_groups(a) -> list[str]:
     """登记的文意字组（cv wenyi.json 真源，读口 review_pages.wenyi.groups；--wenyi-json 可直接指文件）。返回各组成员字串。"""
     p = getattr(a, "wenyi_json", None)
@@ -117,6 +130,8 @@ def prep(a) -> int:
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
         c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
+        if c["cand"]:                                   # 有近字组候选才补选项（组外格仍不判）
+            c["cand"] = merge_extra_cand(c["cand"], c)
         if len(c["cand"]) < 2:
             print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
         c["cur"] = seq[i]["c"]

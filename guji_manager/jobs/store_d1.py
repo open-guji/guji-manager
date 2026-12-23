@@ -218,6 +218,18 @@ def bump(conn, job_id: int, priority: int, by: str) -> bool:
     return bool(res[0])
 
 
+def set_manager_min(conn, job_id: int, ver: str, n: int, by: str) -> bool:
+    """改还在排队的单的最低 manager 版本（spec.manager_min／manager_min_n；它们不进 spec_hash，指纹不变）。
+    12-22 康熙 03 #30900：修复在 0.8.100，旧版执行机领到又退回。已被领走（不是 queued）的不动。"""
+    t = _tag()
+    res = conn.batch([
+        ("UPDATE job SET spec = json_set(spec, '$.manager_min', ?2, '$.manager_min_n', ?3), updated_at = " + NOW + ", mark = ?4"
+         " WHERE id = ?1 AND status = 'queued' RETURNING id", [job_id, ver, n, t]),
+        (_ev("id", "NULL", "set-min", "info", "?2 || ' 把最低 manager 版本改成 ' || ?3", "FROM job WHERE mark = ?1"), [t, by, ver]),
+    ])
+    return bool(res[0])
+
+
 def retry(conn, job_id: int, by: str) -> bool:
     t = _tag()
     res = conn.batch([

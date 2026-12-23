@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from ..feedback.levels import HUMAN_PROV_SQL
+
 import csv
 import hashlib
 import re
@@ -51,7 +53,7 @@ def stable_pngs(conn, iid: str, char: str, limit: int = STABLE_MAX, *, exclude_p
         f"SELECT i.instance_id, i.patch_png, {ts} FROM exemplars e JOIN glyphs g ON g.glyph_id=e.glyph_id "
         "JOIN instances i ON i.instance_id=e.instance_id "
         "JOIN admissions a ON a.instance_id=e.instance_id "
-        "WHERE g.char=? AND e.instance_id<>? AND a.provenance LIKE 'human%' AND i.patch_png IS NOT NULL "
+        "WHERE g.char=? AND e.instance_id<>? AND " + HUMAN_PROV_SQL.format(col="a.provenance") + " AND i.patch_png IS NOT NULL "
         "ORDER BY i.instance_id", (char, iid)).fetchall()
     out: list[bytes] = []
     for r in rows:

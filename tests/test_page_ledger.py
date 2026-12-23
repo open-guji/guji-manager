@@ -38,3 +38,9 @@ def test_merged_same_cell_counts_as_moved():
     a, b = _ev(1, 2), _ev(2, 2)            # 同格两条，迁移只迁最新一条 e2，e1 并进它
     led = L.account([a, b], {"e2"}, {})
     assert led["迁到"] == 2 and led["ok"]
+
+
+def test_others_and_pins_listed():
+    evs = [_ev(1, 2), _ev(2, 2, level="ai"), _ev(3, 5, level="ai")]
+    assert L.others_on_changed(evs, "01", {2: {}}) == {"ai": 1}
+    assert L.pins_on_changed([{"anchor": {"page": 2}}, {"anchor": {"page": 9}}, {}], {2: {}}) == 1
