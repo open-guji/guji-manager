@@ -1261,3 +1261,15 @@ def test_retire_pages_marks_gone_keeps_sha_and_blocks_in_use(fb):
     # 书文在用／有裁定挂着：整页不退
     lines, probs = retire_pages_lines(led, [1], "x", {next(iter(led.page(1)["map"].values()))}, {})
     assert lines == [] and "不退" in probs[0]
+
+
+def test_init_from_book_text_runs_first_bind_gate(fb, monkeypatch):
+    from guji_manager.uid import first_bind_gate as G
+    cells = [Cell(f"{B}:1:2:{i}", (1000, 100 * i, 1040, 100 * i + 50), c) for i, c in enumerate("甲乙丙丁", 1)]
+    char, cord = _char_cord({1: cells})
+    # 按格号记的裁定其实是隔壁一列的字（整页错一列）
+    monkeypatch.setattr(G, "load_rulings", lambda book: [(f"{B}:1:1:{i}", c) for i, c in enumerate("甲乙丙丁", 1)])
+    with pytest.raises(SystemExit):
+        uid.init_from_book_text(B, char, cord)
+    monkeypatch.setenv("GUJI_UID_FIRST_BIND_OK", "1")
+    assert uid.init_from_book_text(B, char, cord)["cells"] == 4

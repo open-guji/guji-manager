@@ -424,6 +424,10 @@ def init_from_book_text(book: str, char: dict, cord: dict | None, *, root=None, 
     n_cells = sum(len(c.cells) for c in cuts)
     if have_u and len(have_u) != n_cells:
         raise SystemExit(f"char 里 {len(have_u)}/{n_cells} 格有 u：要么都有要么都没有")
+    from .first_bind_gate import FirstBindSuspect, check as _first_bind_check
+    _fb = _first_bind_check(book, {int(c.page): c for c in cuts})      # 首次建账闸：从书文建账也不许把错位的按格号裁定绑上
+    if _fb:
+        raise FirstBindSuspect(book, _fb)
     nxt = _Counter(0)
     lines = []
     for cut in cuts:
