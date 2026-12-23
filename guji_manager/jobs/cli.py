@@ -123,6 +123,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
     s.add_argument("--override", default=None, help='册配置片段 JSON（写进 book_overrides，运行时叠在册 yaml 上，不改文件不推库），如 \'{"cv_version":"0.5.21","corpus":23}\'')
+    s.add_argument("--shift-revs", action="append", default=[], metavar="册=旧rev[:新rev]",
+                   help="换图重拆的册：收尾补账按两版页表算平移（写进单子 shift_revs；runner 传 uid advance --shift-revs），如 12=5:6；可重复")
     s.add_argument("--compare-to", default=None, help="main｜包标签｜job:<号>")
     s.add_argument("--change", default=None, help="存包改动名（缺省 job<号>）")
     s.add_argument("--note", default=None)
@@ -344,6 +346,8 @@ def _spec_from_args(a) -> dict:
     ov = {k: v for k, v in (("corpus", a.corpus), ("glyph_pin", a.glyph_pin)) if v is not None}
     if ov:
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **ov}
+    if getattr(a, "shift_revs", None):
+        raw["shift_revs"] = dict(x.split("=", 1) for x in a.shift_revs if "=" in x)
     if getattr(a, "override", None):
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **json.loads(a.override)}
     if a.human_chars is not None:

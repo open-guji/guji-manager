@@ -1367,6 +1367,9 @@ class Job:
         sp = self.spec
         # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
         args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect", "--strict-shift-pins"]
+        sr = (sp.get("shift_revs") or {}).get(str(sp["book"]))
+        if sr:                                  # 单子写了「册：旧rev:新rev」：平移从两版页表算，一趟跑完（0.8.111）
+            args += ["--shift-revs", sr]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:

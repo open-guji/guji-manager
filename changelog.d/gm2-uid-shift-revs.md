@@ -7,3 +7,4 @@
 - 严格停写机器可读标记 <产物根>/<册>/_strict_stop.json → 存包记进 page_check.strict_stop；pack_pages.blocks（promote／标 main 同一检查函数）拒绝，--allow-pages 放不了；存包本身（for_push）放行。
 - pack manifest 加 incomplete（pack push --incomplete 原因；产物根有 _strict_stop.json 自动带）：promote 一律拒、--why 也放不过；带 incomplete 不自动标 main（新册首跑也不），push --main 直接拒。
 - 底包铺回的严格停标记：本次跑完收尾（to 空）、检查通过、补账没再严格停才清；带标记的包不往看板写人审率。
+- 单子 shift_revs（jobs submit --shift-revs 12=5:6，或 definition 的 {"12":"5:6"}）：runner 收尾补账对该册带 uid advance --shift-revs，换图重拆一趟跑完；参与单子哈希。（0.8.111）
