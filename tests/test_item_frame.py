@@ -36,3 +36,12 @@ def test_memo_one_lookup_per_page():
     for u, c in ((1, "v:12:3:4"), (2, "v:12:3:5a")):
         F.frame_of_u("v", u, memo, cell_of=lambda uu, b, c=c: c, index_of=lambda b, p: (n.append(1), _idx()(b, p))[1])
     assert len(n) == 1
+
+
+def test_wh_and_web_sha():
+    idx = lambda b, p: ({(3, 4, ""): ([10, 20, 30, 40], "c")}, "x@alt6,12+y", [2532, 4084])
+    fr = F.frame_of_u("v", 1, cell_of=lambda u, b: "v:12:3:4", index_of=idx)
+    assert fr["wh"] == [2532, 4084] and fr["cells_sha"] == "x@alt6,12+y" and F.has_alt(fr["cells_sha"])
+    long = "a" * 64 + "@alt" + ",".join(map(str, range(1, 60))) + "+" + "b" * 64
+    w = F.web_sha(long)
+    assert len(w) <= 137 and "@alt" in w and w.endswith("+" + "b" * 64) and F.web_sha(long) == w and F.web_sha("short") == "short"

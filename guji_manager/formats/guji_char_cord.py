@@ -494,7 +494,7 @@ def _box_ok(b) -> bool:
 def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = None, version: str = "0.1.0",
                     keys: str = "cv", chapter: str | None = None, figure_regions: dict[int, list[dict]] | None = None,
                     prev_fig: dict | None = None, uids: dict | None = None,
-                    prev_char: dict | None = None) -> tuple[dict[str, dict], dict]:
+                    prev_char: dict | None = None, cells_sha: dict[int, str] | None = None) -> tuple[dict[str, dict], dict]:
     """`guji-pages/0.1` → (`{NNN.char.json, NNN.cord.json, NNN.norm.json[, NNN.fig.json]}`, 报告)。
 
     `zi`/`norm` 是 F3 同章的 `zi.json`（`guji-zi/0.1`）/`norm.json`（`guji-norm/0.1`），没有就当空。
@@ -503,7 +503,10 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     其中文件字段待 `crop_figures` 填。
     `uids`：字格永久编号（T2，册有字格身份账才给）`{"map": {CV 格号(页:列:格[ab]): u}, "u_max": int, "u_retired": [...]}`。
     给了就每格写 `u`、顶层写 `u_max`（`u_retired` 非空才写）、`$schema` 升 char v0.6，norm 条目带 `u`、升 norm v0.3；
-    有格查不到 u 就报错（不写半截）。插图块占掉的格连 u 一起去掉，记进报告 `u_dropped`。不给＝与以前逐字节相同。
+    有格查不到 u 就报错（不写半截）。
+    `cells_sha`（GM2 12-23，CV0 定）：`{页: 现行切分的页状态戳}`。给了就每个 cord 页写 `cells_sha`（网页判待审条目的框是否过期用，
+    写法同 `review.item_frame.web_sha`）；戳里带「@alt」＝该页有两套切分，只这些页的 cord 格再加 `u`（册有账才有；全书不加）。
+    不给＝与以前逐字节相同。插图块占掉的格连 u 一起去掉，记进报告 `u_dropped`。不给＝与以前逐字节相同。
     `prev_char`：book-text 现行的同章 char.json（有 `uids` 才看）。保 u 连续：旧版格里有、本次没导出、作废表里也没有的 u
     一律补 `{u, gone}`（报告 `u_unexported`；不复用）；旧版 `u_retired` 有、本次没有的照抄（into 目标不在本次的降 gone）；
     本次格里出现了旧版已作废的 u 记报告 `u_revived`（史記 18，11-26：空格占了旧 u，字格另发新号）。
@@ -607,6 +610,10 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
         if not (pjp.get("canvas") or {}).get("id"):
             raise ValueError(f"p{pn}：没有 canvas.id")
         kp: dict[str, Any] = {"page": pn}
+        page_alt = False
+        if cells_sha and cells_sha.get(pn):
+            from ..review.item_frame import has_alt, web_sha
+            page_alt = has_alt(cells_sha[pn])
         for k in ("image", "canvas", "producers"):
             if pjp.get(k) is not None:
                 kp[k] = copy.deepcopy(pjp[k])
@@ -644,6 +651,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
                 fr_ix = frame_ix[fk]
             # 有字格身份账（char 带 u）时 cord 不再写 CV 格 id：格的身份是 char 的 u（book-text fa159dfb 起 cord 已删 cells[].id）
             cells.append({"a": keymap[c.get("a")], "box": c["box"],
+                          **({"u": int(umap[_strip_book(c.get("a") or "")])}
+                             if page_alt and umap.get(_strip_book(c.get("a") or "")) is not None else {}),
                           **({"id": c["id"]} if c.get("id") and uids is None else {}),
                           **({"fr": fr_ix} if fr_ix is not None else {})})      # 框几何下标（见本页 frames，cv frame_detect）：校对页裁图时据此抹框线
             rep["boxed"] += 1
@@ -669,6 +678,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
             if m.get("note"):
                 mm["note"] = m["note"]
             marks.append(mm)
+        if cells_sha and cells_sha.get(pn):
+            kp["cells_sha"] = web_sha(cells_sha[pn])
         if regions:
             kp["regions"] = regions
         if columns:

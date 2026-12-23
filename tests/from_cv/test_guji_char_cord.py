@@ -526,3 +526,26 @@ def test_nested_note_roundtrip_mode_also_nested():
     char = {"pages": [{"page": 17, "columns": [{"col": 1, "cells": [{"a": k, "c": c} for k, c in zip(a, "正右右沙一作又作妙文")]}]}]}
     assert gcc.char_to_lines_md(char) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
     assert gcc.char_to_lines_md(char, guess_c_as_qz=True) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
+
+
+def test_cord_cells_sha_and_alt_u():
+    """cells_sha（GM2 12-23）：每页 cord 写 cells_sha；带 @alt 的页，其 cord 格才加 u；不给＝逐字节不变；cord 过 schema。"""
+    pj = _pj(True)
+    base, _ = cc.from_pages_json(pj, version="1.0.0")
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as)}
+    uids = {"map": umap, "u_max": 99, "u_retired": []}
+    nosha, _ = cc.from_pages_json(pj, version="1.0.0", uids=uids)
+    pages = [p["page"] for p in nosha["003.cord.json"]["pages"]]
+    assert all("cells_sha" not in p and all("u" not in c for c in p["cells"]) for p in nosha["003.cord.json"]["pages"])
+    shas = {pages[0]: "aa@alt3+bb"}
+    if len(pages) > 1:
+        shas[pages[1]] = "cc+dd"
+    files, _ = cc.from_pages_json(pj, version="1.0.0", uids=uids, cells_sha=shas)
+    cord = files["003.cord.json"]
+    assert cc.validate(cord, "cord") == []
+    p0 = cord["pages"][0]
+    assert p0["cells_sha"] == "aa@alt3+bb" and all(isinstance(c.get("u"), int) for c in p0["cells"])
+    if len(pages) > 1:
+        assert cord["pages"][1]["cells_sha"] == "cc+dd" and all("u" not in c for c in cord["pages"][1]["cells"])
+    assert files["003.char.json"] == nosha["003.char.json"]                      # char 不受影响
