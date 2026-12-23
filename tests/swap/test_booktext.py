@@ -1511,3 +1511,11 @@ def test_reconcile_char_cord(tmp_path):
     (tmp_path / "001.cord.json").write_text(json.dumps(cd), encoding="utf-8")
     gone, errs = bt.reconcile_char_cord(tmp_path, "001", [])
     assert gone == [] and errs and "1:1:3" in errs[0]
+
+
+def test_private_ids_in(tmp_path):
+    (tmp_path / "001.annotation.json").write_text('{"annotations":[{"source":"human:member:ABCD1234"},{"source":"human:web"}]}', encoding="utf-8")
+    (tmp_path / "001.char.json").write_text('{"x":"anon:0123456789abcdef"}', encoding="utf-8")
+    (tmp_path / "001.cord.json").write_text('{"x":"ok"}', encoding="utf-8")
+    assert bt.private_ids_in(tmp_path, "001") == [("001.annotation.json", 1), ("001.char.json", 1)]
+    assert bt.private_ids_in(tmp_path, "002") == []

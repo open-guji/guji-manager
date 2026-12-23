@@ -35,6 +35,13 @@ def stroke_value(text: str) -> int | None:
 KINDS = ("circle", "shuming", "square", "other")
 ROLES = ("stroke_count", "zeng")
 HUMAN = "human:"
+
+
+def public_who(by) -> str:
+    """出处里写的「谁」：book-text 是公开仓，会员号、匿名号（带冒号的 member:／anon: 之类）不许进文件，一律写 web。
+    只留不带冒号的项目／会话名（如 KX）。（12-23 康熙 04 标注层的出处里漏了会员号）"""
+    b = str(by or "").strip()
+    return b if b and ":" not in b else "web"
 _STACK = re.compile(r"^(.*)\.([1-9])$")          # 格位 a 末尾 .n ＝ 叠格（一个圈里叠写的两个字，各有 u）
 SKIP_CHARS = ("□", "〓")                           # 阙文、图片格上不挂框（同 annotation_export.build）
 
@@ -162,7 +169,7 @@ def apply_decisions(doc: dict | None, char: dict, decisions: list[dict]) -> tupl
         if role:
             new["role"] = role
         new.update({"text": text, "anchor": {"start": span[0]["a"], "end": span[-1]["a"]}, "u_start": int(span[0]["u"]),
-                    "u_end": int(span[-1]["u"]), "source": f"{HUMAN}{d.get('by') or 'web'}"})
+                    "u_end": int(span[-1]["u"]), "source": f"{HUMAN}{public_who(d.get('by'))}"})
         if note:
             new["note"] = note
         items.append(new)

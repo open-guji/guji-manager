@@ -2088,6 +2088,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             "drop_new": [a for a, _ in _dropped]}
 
 
+_PRIVATE_ID_RE = re.compile(r"\bmember:[A-Z0-9]{8}\b|\banon:[0-9a-f]{12,}")
+
+
+def private_ids_in(vdir, ch: str) -> list[tuple[str, int]]:
+    """book-text 是公开仓：这一章的 json 里有会员号（member:XXXXXXXX）、匿名号（anon:十六进制）就报 (文件名, 条数)。
+    只报条数、不返回号的值，免得进日志。"""
+    out = []
+    for f in sorted(Path(vdir).glob(f"{ch}.*.json")):
+        try:
+            n = len(_PRIVATE_ID_RE.findall(f.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+        if n:
+            out.append((f.name, n))
+    return out
+
+
 def reconcile_char_cord(vdir, ch: str, drop_new=()) -> tuple[list[str], list[str]]:
     """换包落完后 char 与 cord 的格集必须一致（康熙 03 12-23：drop_new 只去了 char，cord 还留着 37:2:2）。
     cord 里多出来的格只有在 drop_new 名单上才就地去掉（写回 cord）；其余不一致（cord 多格、char 缺框）一律报错。
@@ -2801,6 +2818,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             _git(wt, "checkout", "-q", "--", ".")
             _git(wt, "clean", "-fdq", "--", "Book")
             return {"status": "guard-stop", "why": "换包后 char 与 cord 不一致：" + "；".join(_re), **{k: v for k, v in r.items() if k != "why"}}
+    _pid = private_ids_in(vdir, ch)
+    if _pid:
+        _git(wt, "checkout", "-q", "--", ".")
+        _git(wt, "clean", "-fdq", "--", "Book")
+        return {"status": "guard-stop", "why": "产物里有会员号／匿名号（book-text 是公开仓，不许落）：" + "；".join(f"{f} {n} 处" for f, n in _pid)
+                + "；先改掉来源（出处只写 web 或项目名）再换", **{k: v for k, v in r.items() if k != "why"}}
     _ann_p = Path(vdir) / f"{ch}.annotation.json"
     try:
         _ann_old = len((_load(_ann_p) or {}).get("annotations") or []) if _ann_p.exists() else 0
