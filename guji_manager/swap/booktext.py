@@ -3154,6 +3154,17 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if _nc is not None:
             _graft_pages(_nc, old_cord.get("pages", []), set(kept_pages))
             _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
+    _mlc = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _mlc and old_cord:      # 混版整册包：char 已把页单外的页换回旧书文（remap_in_repo），cord 也要换回，不然 char／cord 格集对不上
+        from ..ops import pack_purity as _PPc
+        _plc = set(_PPc.load_page_list(_mlc, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, ch)["pages"])
+        _cf = vdir / f"{ch}.cord.json"
+        _nc = _load(_cf)
+        if _nc is not None:
+            _oldpg = {int(pg["page"]) for pg in old_cord.get("pages", [])}
+            _graft_pages(_nc, old_cord.get("pages", []), _oldpg - _plc)
+            _nc["pages"] = [pg for pg in _nc.get("pages", []) if int(pg["page"]) in _plc or int(pg["page"]) in _oldpg]
+            _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
     if dropped:
         cf_ = vdir / f"{ch}.cord.json"
         cord_ = _load(cf_)
