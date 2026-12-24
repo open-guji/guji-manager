@@ -40,6 +40,8 @@ PIECE_BYTES = 1_200_000
 
 from . import pending_u_gate as _pending_u
 from . import pending_cands_gate as _pending_cands
+from . import uid_push_gate as _uid_push
+from .uid_push_gate import UidPushUnmainRefused  # noqa: F401  （调用方从 importer 取）
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
 
 
@@ -541,6 +543,8 @@ class ImportReport:
     pending_no_cands: list | None = None
     #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
     label_no_ruling: list | None = None
+    #: 这次推库新增的、不是 main 包入的 advance 账行（``uid_push_gate``）；演练只报不拦
+    uid_unmain: list | None = None
     repush_released: list | None = None       # 撤过例、但带晚于撤例的人裁事件而放行的实例（留记录）
 
     def as_dict(self) -> dict:
@@ -583,6 +587,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         repush: list[str] = []
         no_ruling: list[str] = []
         pending_u: list[dict] = []
+        uid_unmain: list[dict] = []
         pending_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
@@ -611,6 +616,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     no_ruling += [f"{sc.ws}/{i}" for i in _label_without_ruling(cur, sc.ws, plan)]
                 elif tbl == "glyph_instances":
                     dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+                elif tbl == "uid_ledger" and plan.inserts:
+                    uid_unmain += _uid_push.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts})
                 elif tbl == "pending_items" and (plan.inserts or plan.updates):
                     pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
                                                        {r.key for r in plan.inserts + plan.updates},
@@ -654,6 +661,10 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             rep.pending_no_cands = pending_nc
             if not dry_run and not _pending_cands.allowed():
                 raise _pending_cands.PendingCandsRefused(_pending_cands.message(pending_nc))
+        if uid_unmain:
+            rep.uid_unmain = uid_unmain
+            if not dry_run:
+                raise UidPushUnmainRefused(_uid_push.message(uid_unmain))
         if pending_u:
             rep.pending_u = pending_u
             if not dry_run and not _pending_u.allowed():
