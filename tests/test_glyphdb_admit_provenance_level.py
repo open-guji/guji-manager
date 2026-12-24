@@ -152,8 +152,10 @@ def test_ai_evidence_agrees_with_vision_only_unbacked():
     from guji_manager.ai_evidence import ai_evidence
     from guji_manager.ai_hold import vision_only_basis, vision_only_unbacked
     for b in sorted(vision_only_basis()):
-        assert vision_only_unbacked(b, "十", "十") is False and ai_evidence({"basis": b, "ref": "十"}, "十") == "整理本同字"
-        assert vision_only_unbacked(b, "十", "干") is True and ai_evidence({"basis": b, "ref": "干"}, "十") is None
+        # 落字闸现在只看 payload.basis_class（CV0 12-24 22:50Z），整理本字由闸对包再核：带 basis_class＝整理本同字且包里 ref 一致才算有依据
+        assert vision_only_unbacked(b, "十", "十", basis_class="整理本同字") is False and ai_evidence({"basis": b, "ref": "十", "basis_class": "整理本同字"}, "十") == "整理本同字"
+        assert vision_only_unbacked(b, "十", "干", basis_class="整理本同字") is True and ai_evidence({"basis": b, "ref": "干", "basis_class": "整理本同字"}, "十") is None
+        assert vision_only_unbacked(b, "十", "十") is True          # 没有 basis_class：落字闸不认（入库侧仍认载荷 ref，由 CV3 定要不要同步）
 
 
 def test_variant_classifier_never_exemplar(lib):

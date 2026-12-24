@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
+import json
 from pathlib import Path
 
 from . import reader_vote as RV
@@ -23,10 +24,20 @@ def hold_rules() -> list[tuple[str, str, str]]:
     return out
 
 
+SUPPLEMENT_SUFFIX = "~basis"            # basis-supplement 命令（GM4）补写事件的批名＝老批名＋这个后缀
+
+
+def base_batch(batch: str | None) -> str | None:
+    """补依据事件的批名「老批名~basis」还原成老批名；按批名认的地方（暂不落名单、已复核批登记）一律先还原，免得补写让登记过的批变成没登记、或绕过暂不落。"""
+    b = str(batch) if batch else batch
+    return b[:-len(SUPPLEMENT_SUFFIX)] if b and b.endswith(SUPPLEMENT_SUFFIX) else b
+
+
 def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
     """这条 AI 级裁定该不该暂不落：命中返回原因，否则 None。人裁不拦。"""
     if level in ("human", "reader") or not batch:
         return None
+    batch = base_batch(batch)
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
             return why or "暂不落"
@@ -223,7 +234,7 @@ def reviewed_batches(ws: str) -> dict[str, str]:
 
 
 def is_reviewed(ws: str, batch: str | None) -> bool:
-    return bool(batch) and batch in reviewed_batches(ws)
+    return bool(batch) and base_batch(batch) in reviewed_batches(ws)
 
 
 def held_vols(ws: str) -> dict[str, str]:
@@ -429,6 +440,12 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
             return False, f"独立依据写「机器首选同字」，但机器首选「{mc or '空'}」≠ 放行字「{char}」或与现行包的机器首选对不上（包里读不到也不信），自审不放，转待审"
     if (row.get("basis") or "") in ("整理本同字", "参校同字") and ref != char:
         return False, f"独立依据写「{row.get('basis')}」，但整理本／参校本字「{ref or '空'}」≠ 放行字「{char}」，自审不放，转待审"
+    from .near_pairs import non_variant_chars
+    if char in non_variant_chars():                  # 通假／异义对（0.8.142）：文意之外机器首选也必须是放行字；整理本同字不算依据；读不到首选不放（CV0 12-24 22:29Z）
+        _mc = pd.get("machine") or registry_machine_trusted(ws, book, u, key) or ""
+        why = tongjia_hold(char, _mc, cur if cur is not None else row.get('cur'))
+        if why:
+            return False, f"{why}，自审不放，转待审"
     if is_real(ref) and ref != char and not cand:
         return False, "缺候选依据（整理本字≠放行字，载荷和登记表都没带 cand），自审不放，转待审"
     why = ref_missing_hold(char, ref if is_real(ref) else "", cand)
@@ -437,7 +454,7 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     # 登记过的同义异体对，自审一律拒收转待审：文意、整理本同字、参校同字都不算它的独立依据，只按字形判（GUJI-869；CV0 21:51Z）。
     # 放行字与书文现字、整理本字、机器首选、候选里任何一个是登记的同义异体对，都拒。
     for nm, o in (("书文现字", cur if cur is not None else row.get("cur")), ("整理本字", ref if is_real(ref) else ""), ("机器首选", pd.get("machine") or ""), *((f"候选「{c}」", c) for c in (cand or ""))):
-        if o and len(o) == 1 and o != char and registered_variant(char, o):
+        if o and len(o) == 1 and o != char and registered_variant(char, o, include_tongjia=(nm == "书文现字")):   # 与书文现字的通假对仍拦（不改现字）；与整理本／首选／候选的通假对交 tongjia_hold 看首选
             return False, f"「{char}」「{o}」是登记过的同义异体对（{nm}），同义异体只按字形判，自审一律不收，转待审"
     if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
         return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
@@ -470,11 +487,35 @@ def _pack_vol_dir(ws: str, book: str):
     return None
 
 
+_PACK_SESSION: dict | None = None
+
+
+class pack_session:
+    """批量读包时的册级缓存（CV0／协调者 12-24：书线清单动辄上千格，一格 1.4 秒多半是每格都重读 book-text 和重核标签）：
+    ``with pack_session():`` 里，一册的 book-text 索引只读一次、本机包与中心 main 标签只核一次（结果记在会话里）。
+    **写之前要在会话外再核一次**（``_pack_main_problem`` 不带缓存）。出了 with 缓存即丢，不影响别的调用方（自审、落字照旧每次核）。"""
+
+    def __enter__(self):
+        global _PACK_SESSION
+        self._prev, _PACK_SESSION = _PACK_SESSION, {}
+        return self
+
+    def __exit__(self, *a):
+        global _PACK_SESSION
+        _PACK_SESSION = self._prev
+
+
 def _cur_addr(ws: str, book: str, u) -> str | None:
     """按 u 取书文现址（统一取格工具 cell_at：u→现址，核不上＝None，绝不取邻格）。测试里 monkeypatch。"""
     try:
         from .cell_at import Vol, book_id
-        got = Vol(book_id(ws), str(book)).by_u.get(int(u))
+        if _PACK_SESSION is not None:
+            v = _PACK_SESSION.get(("vol", ws, str(book)))
+            if v is None:
+                v = _PACK_SESSION[("vol", ws, str(book))] = Vol(book_id(ws), str(book))
+        else:
+            v = Vol(book_id(ws), str(book))
+        got = v.by_u.get(int(u))
         return got[0] if got else None
     except Exception:  # noqa: BLE001
         return None
@@ -495,7 +536,14 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         return None
     if u is not None and _cur_addr(ws, book, u) != a:
         return None
-    if _pack_main_problem(ws, d):                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
+    if _PACK_SESSION is not None:
+        k = ("main", ws, str(d))
+        if k not in _PACK_SESSION:
+            _PACK_SESSION[k] = _pack_main_problem(ws, d)
+        bad = _PACK_SESSION[k]
+    else:
+        bad = _pack_main_problem(ws, d)
+    if bad:                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
         return None
     return d, f"{d.name}:{a}"
 
@@ -577,6 +625,23 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
         return None
 
 
+def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
+    """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
+    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None
+
+
+def registry_basis_class(ws: str, book: str, u) -> str | None:
+    """自审登记表（书线看图放行格.tsv）该格「独立依据」列折成 basis_class：整理本同字／参校同字→整理本同字（闸再对包核 ref），机器首选同字、
+    上下文文意→文意。表里没有、别的值＝None。"""
+    try:
+        b = str(int(book)) if str(book).isdigit() else str(book)
+        row = self_review_rows(ws).get((b, int(u)))
+    except (TypeError, ValueError):
+        return None
+    cat = (row or {}).get("basis") or ""
+    return {"整理本同字": "整理本同字", "参校同字": "整理本同字", "机器首选同字": "机器首选同字", "上下文文意": "文意"}.get(cat)
+
+
 def registry_machine_trusted(ws: str, book: str, u, key: str | None) -> str | None:
     """自审登记表「机器首选」列与现行包的机器首选机械比对：一致才返回；缺列、包里没有、不一致都是 None。"""
     try:
@@ -612,14 +677,14 @@ AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_so
 #: 「只靠 AI 看图」的依据（用户 12-24 13:44 PST 在 A20 答「AI 只看图认字不算放行依据」，CV0 21:44Z 转述；范围待 CV0 给原文）：这几类事件的 basis 没有整理本／参校本同字就不放。
 #: 一处可改的表：config/ref_coord_tier.json 的 ``vision_only_basis``（列表），或环境变量 ``GUJI_VISION_ONLY_BASIS=a,b``（空串＝一条都不算）；都没有用上面的缺省。
 #: 事件载荷（pj）的结构化字段 basis_class 取这两个值之一，才不算「只靠 AI 看图」；自由文本（basis_note／note／reason）一概不认，没有该字段的旧事件按只看图
-NOT_VISION_ONLY_CLASS = frozenset({"文意", "全书固定写法"})   # 结构化字段 basis_class 的固定值（GM2／GM3 12-24）；说明文字只作展示，不参与判断
+NOT_VISION_ONLY_CLASS = frozenset({"文意", "全书固定写法"})   # 只用于下面「改现字按文意规矩走」的映射；有没有依据以 basis_class_backed 为准   # 结构化字段 basis_class 的固定值（GM2／GM3 12-24）；说明文字只作展示，不参与判断
 
 
 def vision_only_basis() -> frozenset:
     """「只靠 AI 看图」的依据类别。**只许加严不许放宽**（CV0 21:51Z）：缺省表（AI_OVERWRITE_OK_BASIS）永远在里面，配置文件与环境变量
     ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。
     与入库侧 ``ai_evidence``（CV3）的差别（CV0 12-24 定）：落书文（本函数、``vision_only_unbacked``）只把表里的类别当「只看图」；入库侧对表里没有的 basis 按「没依据」处理，比落书文严。
-    结构化字段 ``basis_class``（「文意」「全书固定写法」，``NOT_VISION_ONLY_CLASS``）落书文这边认；说明文字（basis_note／note／reason）一律不参与判断（子串会把「文意不明」放过）。入库侧只认 basis、ref、machine；入库侧机器首选取 payload.machine，不核包。"""
+    结构化字段 ``basis_class``（「文意」「全书固定写法」，``NOT_VISION_ONLY_CLASS``）落书文这边认；说明文字（basis_note／note／reason）一律不参与判断（子串会把「文意不明」放过）。入库侧（CV3 ai_evidence）只收文意、整理本同字、机器首选同字三类依据，不收「全书固定写法」，只认 basis、ref、machine；入库侧机器首选取 payload.machine，不核包。"""
     import os
     extra: set[str] = set()
     env = os.environ.get("GUJI_VISION_ONLY_BASIS")
@@ -641,7 +706,7 @@ def _is_placeholder_char(ch: str) -> bool:
     return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
 
 
-def registered_variant(a: str, b: str) -> bool:
+def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
     """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
     try:
         from ._cv import are_variants
@@ -653,22 +718,95 @@ def registered_variant(a: str, b: str) -> bool:
                 return False
         # 通假／异义对（config/non_variant_pairs.json：薑姜、齊齋、解懈、渴竭、醫翳、液掖等）0.8.141 整类照旧拦（CV0 12-24 22:29Z）：刻本常刻「解」作「懈」，
         # 只按文意会把刻的字改成本字；要机器首选同字才放的做法放 0.8.142（清单改读 cv 的 config/dicts/non_variant_pairs.json）。这里不再因清单返回 False。
+        if not include_tongjia:
+            from .near_pairs import non_variant_pairs
+            if pr in non_variant_pairs():                # 通假／异义对不是同义异体：这些对的放行看机器首选（tongjia_hold），不在这里拦
+                return False
         if pr in registry_variant_pairs():
             return True
-        return bool(are_variants(a, b))
+        if are_variants(a, b):
+            return True
+        return cv_hold_pair(a, b)
     except Exception:  # noqa: BLE001
         return True
 
 
-def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None) -> bool:
-    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有整理本／参校本同字（``ref`` 等于 AI 字）。
+def cv_hold_pair(a: str, b: str) -> bool:
+    """cv 的「异体拦」白名单（seed_admit_pick.is_variant_hold_pair，cv v0.12.32 起）：同属 near 组但要当同义异体拦的五对（賓賔、宫宮、塡填、宼寇、候𠉀），
+    cv 的 is_variant_pair 总规则不认它们。manager 的异体闸再问一遍；旧版 cv 没有这个函数＝不报错、当 False（那时靠 are_variants／登记表）。"""
+    try:
+        from ._cv import is_variant_hold_pair
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        return bool(is_variant_hold_pair(a, b))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def tongjia_hold(new: str, machine: str | None, cur: str | None = None) -> str | None:
+    """通假／异义对（non_variant_pairs：解懈、渴竭、醫翳、薑姜、齊齋…）的放行（CV0 12-24 22:29Z，0.8.142）：AI 字 ``new`` 只要是这张表里某一对的成员，
+    文意之外**机器识字首选（``machine``）也必须是这个字**才放；首选是另一个字＝按刻的字挂待审；读不到首选也不放。整理本同字只作参考、不算依据
+    （整理本常改成本字）。混用字组（己已巳等，cv wenyi.json mixed）不在此表，照旧文意高把握就放。返回不放原因，None＝可放。
+    读不到通假表＝不触发（registered_variant 那边读不到会偏严拦），表由 near_pairs.non_variant_pairs 供。"""
+    if not new or len(new) != 1:
+        return None
+    try:
+        from .near_pairs import non_variant_chars
+        chars = non_variant_chars()
+    except Exception:  # noqa: BLE001
+        chars = frozenset()
+    if not chars:      # 两份清单（cv 的、本仓的）都读不到／为空：未登记为异体的通假对会只凭文意放过，所以从严——改现有字的 AI 决定一律不放（补 □ 不受影响）
+        if cur is None or (cur and cur != new and not _is_placeholder_char(cur)):
+            return "通假／异义清单读不到，AI 改书文已有的字一律不放，挂待审"
+        return None
+    if new not in chars:
+        return None
+    if not machine:
+        return f"「{new}」在通假／异义对里：读不到机器首选，不放，挂待审（首选须与文意同字才放）"
+    if machine != new:
+        return f"「{new}」在通假／异义对里：机器首选是「{machine}」≠ 文意字「{new}」，按刻的字挂待审（整理本同字不算依据）"
+    return None
+
+
+from . import basis_class as BC                    # 六类常量与补依据命令共用（GM4，CV0 22:50Z 定稿），不在这里另写
+BASIS_CLASSES = BC.ALL_CLASSES
+#: 同义异体也有效的类别：用户定口径（附出处）、机器测量（限过了 pair_clf 名单的分类器，要单独判）；前四类（BC.NOT_FOR_SYNONYM_VARIANT）对同义异体无效
+VARIANT_OK_CLASSES = frozenset(BC.ALL_CLASSES) - frozenset(BC.NOT_FOR_SYNONYM_VARIANT)
+
+
+def pair_clf_listed(book: str | None, a: str, b: str) -> bool:
+    """机器测量用于同义异体：这本书这一对在 CV3 过关清单（cv config/groups/pair_clf_passlist.tsv，**唯一一份**，由 pair_clf_gate 读）里过了关、没被停放。
+    读不到清单／没书号／没过关＝False（CV0 22:37Z 规矩①：manager 不另存名单）。"""
+    try:
+        from . import pair_clf_gate as G
+        fp, ok = G._read_passlist()
+        return bool(book and fp and not G._stopped(book, a + b) and (str(book), G._pairkey(a + b)) in ok)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def basis_class_backed(basis_class: str | None, new: str, ref: str | None = None, machine: str | None = None, basis_note: str | None = None) -> bool:
+    """这条 AI 决定有没有「看图以外的依据」：只看 ``basis_class``（六类之一）。整理本同字、机器首选同字由闸对着包再核——``ref``／``machine`` 必须是
+    **闸自己从现行包读到的**值，不是事件自称的；整理本同字只认同一个字（``ref == new``），登记同义不算同字；用户定口径要附出处；
+    其余类别（文意、全书固定写法、机器测量）认字段本身。不在六类里、没有字段＝没依据。"""
+    if not BC.valid_class(basis_class):
+        return False
+    if basis_class == BC.REF_SAME:
+        return bool(ref and ref == new)
+    if basis_class == BC.MACHINE_SAME:
+        return bool(machine and machine == new)
+    if basis_class in BC.NEEDS_SOURCE:
+        return bool(basis_note and _SRC_OK.search(str(basis_note)))
+    return True
+
+
+def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None) -> bool:
+    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有 ``basis_class`` 六类依据（见 ``basis_class_backed``）。
     land-web、collect、对账结案（review/settle_sync）共用这一处，免得「不落字」和「卡被关掉」两边口径不一。"""
     if not new or basis not in vision_only_basis():
         return False
-    if basis_class in NOT_VISION_ONLY_CLASS:
-        return False                        # 结构化依据类别是文意／全书固定写法：不是只看图（只认字段、不认说明文字，GM4 实测子串漏洞 12-24）
-    _eq = lambda o: bool(o and (o == new or (same is not None and same(o, new))))   # noqa: E731
-    return not (_eq(ref) or _eq(machine))    # 机器首选同字（包里读到的）也算独立依据（CV0 12-24）
+    return not basis_class_backed(basis_class, new, ref, machine, basis_note)
 
 
 _NOD = _F.with_name("用户点头放行格.tsv")
@@ -705,23 +843,38 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
-    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class):
+    if landed_only and new and cur != new and not (same is not None and cur and same(cur, new)):
+        # 「只补记已落的字」的补写事件（GM4 basis-supplement landed_only，户/戸类机器测量）：书文现字≠AI 字时绝不靠它放行，补 □ 也不行
+        return f"补记事件只认已落的字（landed_only）：书文现字「{cur or '空'}」≠ AI 字「{new}」，不能靠它放行，挂待审"
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class, basis_note):
         # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
         return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and not nod:
+        _why_tj = tongjia_hold(new, machine, cur)           # 通假／异义对：机器首选也必须同字（0.8.142）；用户点头的逐格例外免
+        if _why_tj:
+            return _why_tj
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
+        if basis_class == BC.USER_RULE and basis_class_backed(basis_class, new, basis_note=basis_note):
+            return None                                # 用户定口径（附原话出处）：同义异体也有效
+        if basis_class == BC.MEASURE and pair_clf_listed(book, cur, new):
+            return None                                # 机器测量里过了 pair_clf 名单的分类器：可用于同义异体
         if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
             return None
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
+    if (basis_class == BC.MEASURE and new and cur != new and not (same is not None and cur and same(cur, new)) and not nod
+            and not (cur and pair_clf_listed(book, cur, new))):
+        # 机器测量只认已落字的格（户／戸 33 格，CV0 12-24）：已落＝书文现字已是这个字，上面 cur==new 就放过了；新放要这本书过了 CV3 过关清单、含这个字（名单现为空＝新格放不了）
+        return f"机器测量只认已落字的格：这本书的 CV3 过关清单里没有「{cur}」→「{new}」这一对，不能新放，挂待审"
     if nod:                                          # 用户逐批点过头的逐格例外：只免「AI 文意不改现字」这一道
         return None
     if basis_class in NOT_VISION_ONLY_CLASS and basis in vision_only_basis():

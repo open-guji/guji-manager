@@ -50,6 +50,7 @@ import collections
 import datetime
 import json
 import os
+import re
 from contextlib import closing
 import sqlite3
 from pathlib import Path
@@ -713,6 +714,16 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
         verifier = verifier or Verifier()
         ctx = RunContext(load_book(b), ProductStore(), cache, log=lambda *_: None)
         n0 = len(picks)
+        gv, gate_n = None, [0, 0]       # 写入闸（GUJI-884）：书文现行格框核；[被核, 不符]
+        from ..cell_box_gate import gate_on
+        if gate_on():
+            try:
+                from ..cell_at import Vol
+                from ..review.seg_defect import book_id_of
+                gv = Vol(book_id_of(workspace_root()), b)
+                gv.products = root / b
+            except Exception:      # noqa: BLE001 —— 读不到书文：不核（单列报数），不挡回库
+                gv = None
         for ch, keys in sorted(cand.items()):
             have = state["counts"][ch]
             room = min(per_book, cap - have)
@@ -725,6 +736,23 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 if f"v2:{k}" in clash_ids:
                     stat["与借来的刻例同号"] += 1     # 见 consumers.borrowed_clash：进了会贴错图
                     continue
+                gate_u = None
+                if gv is not None:
+                    from ..cell_box_gate import check_cell, pack_box
+                    _m = re.fullmatch(r"(\d+):(\d+):(\d+)([ab]*)", ":".join(k.split(":")[1:]))
+                    _addr = ":".join(k.split(":")[1:])
+                    _box = pack_box(root / b, int(_m[1]), int(_m[2]), int(_m[3]), _m[4]) if _m else None
+                    g = check_cell(gv, _addr, _box)
+                    if g["结论"] == "未核":
+                        stat["框闸未核（书文没这册）"] += 1
+                    else:
+                        gate_n[0] += 1
+                        if g["结论"] == "不符":
+                            gate_n[1] += 1
+                            stat["框对不上现行格→不收"] += 1
+                            rejected.append({"key": k, "char": ch, "reason": "box_gate", **{x: g[x] for x in ("u", "iou", "原因") if x in g}})
+                            continue
+                        gate_u = g["u"]
                 pk = (cs.get(k) or {}).get("patch_key")
                 try:
                     img = ctx.image("char_patch", pk) if pk else None
@@ -740,7 +768,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 ev = r.get("evidence") or {}
                 is_weak = r.get("channel") in tier_c
                 meta = {"channel": r.get("channel"), "tier": "c" if is_weak else "b", "verdict": ev.get("verdict"),
-                        "cov": ev.get("cov"), "patch_key": pk}
+                        "cov": ev.get("cov"), "patch_key": pk, **({"u": gate_u} if gate_u is not None else {})}
                 if k in flags_b:      # 只记旗不跳过（CV0 12-24）：写进事件和入库证据，报告里单列，要查随时能捞
                     meta["seg_flags"] = flags_b[k]
                     stat["切分旗命中(只记旗)"] += 1
@@ -777,6 +805,16 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                     embs[ch].append(emb)
                 state["counts"][ch] += 1
                 state["in_lib"].add(f"v2:{k}")
+        from ..cell_box_gate import batch_bad
+        if batch_bad(gate_n[0], gate_n[1]) and len(picks) > n0:
+            # 同批多数框对不上＝这一册的格址与书文现行版本整体错位：整批拒（同 anchor_check 的整批规矩）
+            stat["框闸整批拒"] += len(picks) - n0
+            for ch, k, png, meta, v in picks[n0:]:
+                rejected.append({"key": k, "char": ch, "reason": "box_gate_batch"})
+                state["counts"][ch] -= 1
+                state["in_lib"].discard(f"v2:{k}")
+                embs.pop(ch, None)
+            del picks[n0:]
         if steal_check and len(picks) > n0:
             # 抢首位核验：这一册的候选整批模拟进库，只害不帮的字整字不进（同一字的几格一起退），等人裁
             try:
@@ -938,7 +976,8 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
                       **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v,
-                      **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {})},
+                      **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {}),
+                      **({"u": meta["u"], "vol": k.split(":")[0]} if meta.get("u") is not None else {})},      # u 连册一起记（GUJI-884，以后按 u 绑）
             page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
     rep["admitted"] = n
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）

@@ -40,6 +40,9 @@ def _non_body_gap(c: dict) -> bool:
     return c.get("ok") is False and "non_body_column" in e and "版心" not in e and "banxin" not in e
 
 
+from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
+
+
 def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
     u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
@@ -51,6 +54,8 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int) -> d
         for x in c.get("chars") or []:
             ch = x.get("char")
             if not ch or not x.get("admit"):
+                continue
+            if unaccepted_pair_clf(x):       # 分类器放行、用户未验收：按待审，书文不该有（CV4 12-24 pair_clf）
                 continue
             got += 1
             n += 1

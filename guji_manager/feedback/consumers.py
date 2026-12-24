@@ -59,6 +59,11 @@ class ConsumeResult:
     added: int = 0
     updated: int = 0
     skipped: int = 0
+    box_gate_unchecked: int = 0  # 书文读不到这一册、没核的条数（evidence.box_gate=未核）
+    box_gate_rebound: int = 0    # 人裁框对不上、按事件 u 改绑到对得上的格再收的条数
+    box_gate_pending: int = 0    # 改绑也对不上、不进字形库的条数（待改绑，事件原样留着）
+    box_gate_pending_keys: list = None  # type: ignore[assignment]
+    box_gate_bad: int = 0       # 写入闸（GUJI-884）：字块图的框与书文现行格框对不上的条数（auto／ai 级不收；人裁先按框改绑，找不到进待改绑）
     ai_vision_pool: int = 0     # level=ai 只有看图、没有别的依据，不入刻例的条数（用户 12-24 13:44 答「AI 只看图不算放行依据」）
     variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
     no_lib: int = 0            # 正常裁决但按 no_glyph_lib 标志不建库的条数（非错误）
@@ -88,6 +93,8 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.box_gate_pending_keys is None:
+            self.box_gate_pending_keys = []
         if self.table_hold_keys is None:
             self.table_hold_keys = []
         if self.alt_cut_keys is None:
@@ -107,6 +114,17 @@ class ConsumeResult:
         if self.reasons is None:
             self.reasons = {}
 
+    def _box_gate_dict(self) -> dict:
+        """写入闸（GUJI-884）的摘要：关了闸印一句；未核按条数报（读不到册时闸静默失效要看得见）。"""
+        from ..cell_box_gate import gate_on
+        if not gate_on():
+            return {"box_gate": "已关（GUJI_BOX_GATE=0），本次没有核框"}
+        d = {k: v for k, v in (("box_gate_unchecked", self.box_gate_unchecked), ("box_gate_bad", self.box_gate_bad),
+                               ("box_gate_rebound", self.box_gate_rebound), ("box_gate_pending", self.box_gate_pending)) if v}
+        if self.box_gate_pending_keys:
+            d["box_gate_pending_keys"] = self.box_gate_pending_keys
+        return d
+
     def to_dict(self) -> dict:
         return {"consumer": self.consumer, "events": self.n_events, "added": self.added,
                 "updated": self.updated, "skipped": self.skipped, "no_lib": self.no_lib,
@@ -115,6 +133,7 @@ class ConsumeResult:
                 "superseded": self.superseded, "withdrawn": self.withdrawn, "borrowed_clash": self.borrowed_clash,
                 "table_hold": self.table_hold, "table_hold_keys": self.table_hold_keys, "alt_cut": self.alt_cut, "alt_cut_keys": self.alt_cut_keys,
                 **({"unbound_keys": self.unbound_keys} if self.unbound_keys else {}),
+                **self._box_gate_dict(),
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys, "revoked_hold": self.revoked_hold,
                 "errors": self.errors,
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
@@ -887,7 +906,28 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
-        db_id = db_id_for(db, e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
+        # 写入闸（GUJI-884）：字块图的框与书文现行格框核一次。不符：auto／ai 级不收；人裁（用户点的）先按事件里的 u 改绑到对得上的格再收，
+        # 改绑也对不上的不进字形库、进「待改绑」清单（事件原样留着，点选不丢，只是暂时不当刻例）。读不到书文＝未核，记进 evidence、按批报数。
+        bg = _box_gate_of(book, patch_from, seg_memo)
+        rebind_key = None
+        if bg is None:
+            res.box_gate_unchecked += 1
+        elif bg.get("结论") == "不符":
+            res.box_gate_bad += 1
+            if event_level(e) == "ai":
+                res.no_lib += 1
+                res.reasons[e.id] = "框对不上现行格"
+                continue
+            rb = _rebind_by_box(book, e, bg, seg_memo, shape)
+            if rb is None:
+                res.no_lib += 1
+                res.box_gate_pending += 1
+                res.reasons[e.id] = "待改绑（框对不上，同页按框也找不到字相同的唯一格）"
+                res.box_gate_pending_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}）{bg.get('原因', '')}")
+                continue
+            rebind_key, bg = rb[0], {**bg, "u": rb[1], "rebind_from": e.target.key}
+            res.box_gate_rebound += 1
+        db_id = db_id_for(db, rebind_key or e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
         # 人裁改判要压过旧的人裁（2026-09-07）。admit_instance 的幂等闸只认主键：
         # 第一次裁 巳、后来改判 已，第二个事件被闸掉，库里永远是 巳——seed_admit 的
         # 人裁通道读库就跟着错，判据 E 报「存 巳 人裁 已」（29:4:19、80:5:7；更早
@@ -1022,7 +1062,10 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e),
-                      **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {})},
+                      **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {}),
+                      **({"u": bg["u"], "vol": patch_from.split(":")[0]} if bg and bg.get("u") is not None else {}),
+                      **({"rebind_from": bg["rebind_from"]} if bg and bg.get("rebind_from") else {}),
+                      **({"box_gate": "未核"} if bg is None else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
@@ -1074,6 +1117,49 @@ def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
         except Exception:      # noqa: BLE001
             memo[k] = {}
     return memo[k]
+
+
+def _box_gate_of(book: str, key: str, memo: dict) -> dict | None:
+    """刻例入库写入闸（GUJI-884，`cell_box_gate`）：这一格的字块图框与书文现行格框核一次。读不到书文／产物／关了开关＝None（不核，不拦）。"""
+    from ..cell_box_gate import check_cell, gate_on, pack_box
+    if not gate_on():
+        return None
+    try:
+        from .._cv import products_root
+        from ..cell_at import Vol
+        from ..review.seg_defect import book_id_of
+        _v, pg, col, slot = key.split(":")
+        sub = slot[-1] if slot and slot[-1] in "ab" else ""
+        vk = ("vol", book)
+        if vk not in memo:
+            from .._cv import workspace_root
+            memo[vk] = Vol(book_id_of(workspace_root()), book)
+            memo[vk].products = Path(products_root()) / book
+        box = pack_box(Path(products_root()) / book, int(pg), int(col), int(slot.rstrip("ab")), sub)
+        g = check_cell(memo[vk], f"{pg}:{col}:{slot}", box)
+        return None if g["结论"] == "未核" else {**g, "pack_box": box}
+    except Exception:      # noqa: BLE001
+        return None
+
+
+def _rebind_by_box(book: str, e, bg: dict, memo: dict, shape: str) -> tuple[str, int] | None:
+    """人裁框对不上（GM2 12-24）：按字块图的框在同页找书文里唯一对得上的格（`find_cell_by_box`）；
+    用户点的字等于那一格的书文现字才改绑，返回（新键「册:页:列:格」，u）；找不到、不唯一或字不同＝None（待改绑）。"""
+    from ..cell_box_gate import find_cell_by_box
+    try:
+        v, box = memo.get(("vol", book)), bg.get("pack_box")
+        if v is None or not box:
+            return None
+        pg = int(e.target.key.split(":")[1])
+        addr = find_cell_by_box(v, pg, box)
+        if addr is None or addr not in v.by_addr:
+            return None
+        u, ch = v.by_addr[addr]
+        if ch != shape:
+            return None
+        return f"{e.target.key.split(':')[0]}:{addr}", u
+    except Exception:      # noqa: BLE001
+        return None
 
 
 def _ai_variant_pool_on() -> bool:

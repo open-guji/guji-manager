@@ -403,9 +403,7 @@ def corpus_pin_gaps(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
         if pins in changed and (data / pins).is_file():
             raw = (data / pins).read_text(encoding="utf-8")
         else:
-            cur.execute("SELECT raw FROM source_files WHERE ws = %s AND src_path = %s", (ws, pins))
-            r = cur.fetchone()
-            raw = r[0] if r else None
+            raw, _why = central_file_text(cur, ws, pins)
         try:
             rows = (json.loads(raw) or {}).get("rows") or [] if raw else []
         except ValueError:
@@ -415,6 +413,42 @@ def corpus_pin_gaps(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
     return out
 
 
+def central_file_text(cur, ws: str, rel: str) -> tuple[str | None, str]:
+    """库里这个文件现行的**正文**。→ (正文, 原因)；库里没有这个文件 → (None, "")；取不到或 sha 对不上 → (None, 原因)，调用方要拒推，不放行。
+
+    ``source_files.raw`` 存的是整文件 sha256 指纹，不是正文（12-24 纳兰词 01 册钉子账推不上去：``json.loads`` 读指纹失败）。
+    正文在 ``source_files.tbl`` 指的表里：``files``＝一行整文件（``body_r2`` 时原文在 R2，按 sha 取），``file_chunks``＝按块号拼；
+    别的表（逐行表、R2 大文件表）这里不取。取回后核整文件 sha256 与 ``source_files.sha256``，不符就报错，不用。"""
+    import hashlib
+    cur.execute("SELECT tbl, sha256 FROM source_files WHERE ws = %s AND src_path = %s", (ws, rel))
+    r = cur.fetchone()
+    if not r:
+        return None, ""
+    tbl, sha = r[0], r[1]
+    if tbl == "files":
+        cur.execute("SELECT raw, body_r2 FROM files WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+        got = cur.fetchall()
+        if not got:
+            return None, f"{rel} 在 source_files 里登记了，files 表里没有正文"
+        parts = []
+        for raw, r2 in got:
+            if r2:
+                try:
+                    raw = cur.conn.backend.get_body(sha)
+                except Exception as e:           # noqa: BLE001
+                    return None, f"{rel} 的正文在 R2，取不到（{type(e).__name__}）"
+            parts.append(raw)
+        text = "".join(parts)
+    elif tbl == "file_chunks":
+        cur.execute("SELECT raw FROM file_chunks WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+        text = "".join(x[0] for x in cur.fetchall())
+    else:
+        return None, f"{rel} 在库里存成 {tbl} 表，这里不会取正文"
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != sha:
+        return None, f"{rel} 取回的正文 sha256 与库里登记的不符，不用"
+    return text, ""
+
+
 def pins_append_only(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
     """推钉子账（config/corpus-pack/pins/<册>.json）前：库里现行的每一行必须在本地文件里逐字不变（同位置），本地只许在后面多出新行。
     库里没有这个文件（新册账）放行。返回问题清单。"""
@@ -422,12 +456,14 @@ def pins_append_only(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
     for rel in changed:
         if not rel.startswith(PINS_PREFIX) or not (data / rel).is_file():
             continue
-        cur.execute("SELECT raw FROM source_files WHERE ws = %s AND src_path = %s", (ws, rel))
-        r = cur.fetchone()
-        if not r:
+        text, why = central_file_text(cur, ws, rel)
+        if text is None and not why:
+            continue                                   # 库里没有这个文件（新册账）
+        if text is None:
+            out.append(f"{rel}：读不到库里现行的钉子账正文，不能核「只许追加」，拒推（{why}）")
             continue
         try:
-            old = (json.loads(r[0]) or {}).get("rows") or []
+            old = (json.loads(text) or {}).get("rows") or []
             new = (json.loads((data / rel).read_text(encoding="utf-8")) or {}).get("rows") or []
         except ValueError:
             out.append(f"{rel} 读不出 JSON")

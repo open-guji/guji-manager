@@ -6,6 +6,30 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.142] - 2026-12-24
+
+> 发版说明（GM2）：cv 钉升 v0.12.32（底库 b48）；①只看图闸改认结构化 basis_class，扩成六类，补依据命令 guji basis-supplement 从这版起可用（期限发出后 48 小时，最早 12-26 18:00 PST；撤批连带撤补写批）；通假／异义对整类照旧拦、只放混用字组②pair_clf 通道接入、机器测量改读 CV3 过关清单且只认已落字③列首缺字统一汇报并接进 seg premain、swap main-audit、收尾检查 2g④刻例入库核框闸（CV3 GUJI-884）、CV2 缺列与页型迁移⑤交单预检：v0.12.31 提示换 v0.12.32，≥v0.12.32 要底库 ≥b48⑥推语料钉「读不出 JSON」修正（各书改钉 b48 靠它）⑦land-web 撤 GUJI_AI_PAUSE。
+
+- MINOR（12-24，CV2，GUJI-885 第二部分）：`ops/missing_columns.py` 加口径 F 列首缺字：书文整册对参校本，缺在某列列首。两类分开写：`缺字`（参校多出 1–3 字、前后各 ≥6 字完全一致）、`疑漏切`（书文列首 1 格对参校 2 字、前 ≥6 后 ≥4 字一致，如殿本 94:3:8「御定」；□ 占位不算）。对外函数 `check_head(s, where, R, meta)` 返回 `{checked, why, hits, suppressed, anchors}`，没有参校本或锚点不足 `checked=False`（显示「未核」，不是 0）。排除只记个数：列首留空（列有 `lead_blank`≥2 且参校只多 1–2 字，殿本新条目低两格起书）、固定异文（同册同一条参校多出字串命中：≥2 字 ≥3 次、单字 ≥5 次，不写词表）；已核放行（`HEAD_ALLOW` 单点放行表，写明依据，首条殿本 24:51:1「一」，ZM 看原图列首留空；manager 里没有现成的「已核、不再报」登记，放在代码里随版走）。`load_ref` 没有 `*_wyg_daizhige.txt` 时回退读 book-text 的 wyg-cd（殿本）；`load_book_meta` 读列首留空。TVQ 多一行 `MISSCOL.HEADGAPS`，进告警数、不拦发版。GM2 逐处看原图：三国志、汉书 30 处命中 23 处真缺。回放：殿本改前态 11 册 8 处缺字＋1 处疑漏切（御定）全报出、4 处列首留空排除；殿本现状 99 册只剩 21:225:1 1 处疑漏切（朱色藏书印被切成字格，另线处理）；史記 42 册 0 处（对齐覆盖 ≥99%，是真没有）；三国志 18、汉书 12 处缺字无一被排除。
+- PATCH（12-24，CV2）：`ops/page_kinds_migrate`（`scripts/migrate_page_kinds.py` 的内核）按册钉的 cv 版本拦截：要改成的页型册钉的版本认不得（登记表 `KIND_SINCE`，column_grid／juanti／guanxian 未发版＝谁的钉都不认）就报 `pin_old`、列进待迁清单、`--apply` 也不改，等册升版时随同改；`force_old_pin=True` 才无视钉版本。结果里带 `cv_version`。迁移的指纹逐步核不变。
+- PATCH（12-24，CV3，GUJI-884）：刻例入库写入闸 `cell_box_gate`：入库的格，字块图的框（cell_shrink bbox_page，备选列取 alt_columns）须与书文现行格框（`cell_at.Vol`）IoU≥0.5，通过时把 u（连册 vol）记进 evidence；回库（`ops/lib_backfill`）不符的不收、单列（`rejected[].reason=box_gate`，stat「框对不上现行格→不收」），同批被核的格≥6 且多数不符整批拒（「框闸整批拒」）；人裁入库（`feedback.consumers`）auto／ai 级不符不收，人裁（用户自己点的）不符记 `evidence.box_gate` 旗照常收，`ConsumeResult.box_gate_bad` 计数。书文里读不到这一册＝未核不拦（单列「框闸未核」）；`GUJI_BOX_GATE=0` 关；`GUJI_ALLOW_EVICTED_REPUSH` 等开关不受影响。
+GM2 审后改（12-24）：人裁框对不上时不再只记旗——按字块图的框在同页找唯一对得上的格（`find_cell_by_box`，IoU≥0.5 且领先次高 0.1），用户点的字等于那格书文现字就改绑到真格址入库（evidence 记 rebind_from、u、vol），否则不入库、进「待改绑」清单（事件原样不动）；auto／ai 级不符仍不收。备选切法缺同号框时改问 `cell_at.which_cut`；未核记进 evidence 并在消费摘要里报数，`GUJI_BOX_GATE=0` 关闸时摘要印一句。
+- 交单预检：目标 cv 是 v0.12.31（没有配套底库）直接提示换 v0.12.32；≥v0.12.32 而册的语料钉指向的底库 <b48 时给明白报错（不等执行机报 CorpusDrift）。表在 submit_gate.CV_BASE_FLOOR／CV_SKIP，以后升配套底库只改这两处（GM2，CV0 12-24 要求）。
+- 异体闸（registered_variant）再问 cv 的 is_variant_hold_pair（cv v0.12.32 的五对 near 白名单：賓賔、宫宮、塡填、宼寇、候𠉀）；旧版 cv 没有该函数时不报错、当不拦。（GM2）
+- 列首缺字（口径 F）统一汇报 `ops/head_gap_report.py`：收尾检查新增 2g「列首缺字（对参校本）」、换包（干跑／真换）notes 里各印一行：缺字、疑漏切处数，排除数（列首留空／固定异文／已核放行），只告警不拦、进告警数；没参校本或锚点不足印「未核（原因）」，不是 0（GM2，总管 12-24）。
+- 列首缺字同一行汇报也接进 `seg premain`（首次出书没有书文：用候选包 char_decide 字序、未放行格按 □ 对参校本；没工作区印未核）和 `swap main-audit`（对 book-text 现书文），均只告警不影响退出码（GM2，总管 12-24）。
+- 列首缺字的参校本自动取：缺 `corpus/*_wyg_daizhige.txt` 时，`ops/ref_corpus.py` 从殆知阁 jsonl 分片现拼（本机没有就从中心库 `GET /v1/files` 取，取不到才印「未核」并写原因）。三国志 7 册、汉书 33 册本机验出的处数与 CV2 回放一致；HEAD_ALLOW 加 7 条看图核过的参校异文（GM2）。
+- 机器测量用于同义异体改读 CV3 过关清单（pair_clf_gate，唯一一份），删掉读 config/groups/pair_clf.json 的另一份名单。（GM2）
+- 异体分类器 pair_clf 通道（cv dev 988b3b65）接入：按机器放行对待（不是整理本同字依据，不入刻例）；冲突待审卡带分类器字／整理本字／库首位三个候选并有一句人话（pair_clf_note）；放行抽样自成一层。
+- `guji db push` 推 `config/corpus-pack/pins/<册>.json` 报「读不出 JSON」：`pins_append_only` 读的 `source_files.raw` 是整文件 sha256 指纹不是正文。新增 `workcopy_only.central_file_text`，按 `source_files.tbl` 指的表取正文（`files` 整文件含 R2 原文、`file_chunks` 拼块），取回后核整文件 sha256；取不到或 sha 不符就拒推并写明原因，「只许追加」的检查不放松。`corpus_pin_gaps` 同样改走这个函数（之前读到指纹按空账放过，现在真正核）。纳兰词 01 册真数据只读干跑：追加一行放行，改旧行拒推。
+- 只看图闸改认六类 payload.basis_class（文意、全书固定写法、整理本同字、机器首选同字、机器测量、用户定口径；常量取 basis_class.py）：有没有依据只看这个字段；整理本同字、机器首选同字由闸自己从现行包按 u 取现址读来核（不信事件自称的 ref／machine），整理本同字只认同一个字；用户定口径要附出处；前四类对同义异体无效，用户定口径（附出处）有效，机器测量只认 pair_clf 名单内的对（现为空）；通假对仍须机器首选同字。补依据事件的批名「老批名~basis」按老批名认已复核批和暂不落名单，user_nod 认 supplement_of。
+机器测量只认已落字的格：书文现字≠AI 字时，除非这本书这一对过了 CV3 过关清单，否则留现字挂待审（含 GM4 补写的 landed_only 事件，户／戸 33 格只对已落字不退）。
+- 按页核：带「.」的圈内数字子格（如 27:7:5.1／5.2）按父格核：父格要在现包里且非空，子格合框与父格包框 iou≥0.5，否则仍算没过（KX 康熙第 3 册 26 格）。
+- 通假／异义对（解懈、渴竭、醫翳、薑姜、齊齋…）0.8.142 完整做法（CV0 12-24 22:29Z）：AI 字在这些对里，文意之外机器首选也必须是这个字才放（ai_hold.tongjia_hold）；首选是另一个字、读不到首选都不放；整理本同字不算依据；落字闸（land-web）、收单、自审三条路都过；已巳等混用字组不受影响；清单优先读 cv config/dicts/non_variant_pairs.json（cv v0.12.32 起），读不到用本仓那份，再读不到偏严。同时补认 pair_clf 通道（bench/release_sample 单列一层）。
+- 新命令 guji basis-supplement（CV0 12-24 令，GM4）：给 AI 级事件补依据 basis_class（六类，常量见 basis_class.py），缺省干跑，只追加同字同级新 confirm（带 supplement_of），不改字、不盖人裁；整理本字／机器首选从现行包核；同义异体按类别拒收（机器测量过 pair_clf 清单、用户定口径附出处除外）；写前备份写后读回，可重复跑。
+- 撤批连带撤补依据补写（ruling_void：撤老批名／按 id 撤时 supplement_of 指向的补写事件一并撤，干跑单列 drop_linked_supplements；直接撤「老批名~basis」只撤补写）；basis-supplement 登记进反馈步骤；机器测量用于没过清单的同义异体（户/戸 类）：只收书文现字已是 AI 字、分类器版本／概率／核数表三样齐的，记录带 landed_only 不放新格。
+- 异体字对分类器放行通道 pair_clf（cv 988b3b65）接入：新增 pair_clf_gate（验收只读 CV3 过关清单（cv 仓 config/groups/pair_clf_passlist.tsv，缺省关）；考题≥30 零错、合并上界≤1%、认权重指纹、停放名单 GUJI_PAIR_CLF_STOPPED）；验收前 pair_clf 格按待审——机器改字抽检单列 E 档、对包不算已放行、字形库对账归 pending；pair_clf_admit_conflict 归异体类待审原因；字形库回灌仍由 released_by_pair_form 挡（CV3 口径）。未登记通道名仍一律不放（GM4）。
+
 ## [0.8.141] - 2026-12-24
 
 

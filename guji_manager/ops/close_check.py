@@ -483,6 +483,19 @@ MANUAL_ITEMS = [
 ]
 
 
+def _head_gaps(book: str, ws: Path, export_dir: Path | None, chapter: str | None) -> dict:
+    """2g 列首缺字（口径 F，GM2 12-24）：书文对参校本，缺在列首的字。进告警数、只告警不拦（status 仍 pass）；没参校本印「未核」。"""
+    from . import head_gap_report as HG
+    name = "列首缺字（对参校本）"
+    ch = chapter or (_export_chapter(export_dir) if export_dir else None)
+    f = Path(export_dir) / f"{ch}.char.json" if export_dir and ch else None
+    if not f or not f.is_file():
+        return _item("2g", name, SKIP, "⚠没算：没给 --export-dir 或读不到 <章>.char.json")
+    from ..datastore.pull import workspace_id
+    r = HG.head_gap_check(f, workspace_id(ws), ch)
+    return _item("2g", name, PASS, HG.head_gap_line(r), {"hits": r["hits"][:100], "suppressed": r["suppressed"]} if r["hits"] else None)
+
+
 def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | None = None,
         notes: Path | None = None, reports: Path | None = None, tier: str = "final",
         pending: Path | str | None = None, strict_cv: bool = False) -> dict:
@@ -500,6 +513,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         ("2d", "整理本对不上的列有交代", lambda: [_fallback(book, pages, eng.store)]),
         ("2e", "第四步出口检查", lambda: [_decide_gate(book, pages, eng.store, tier, eng)]),
         ("2f", "整列漏切自检", lambda: [_col_leak(book, pages, eng.store, ws)]),
+        ("2g", "列首缺字（对参校本）", lambda: [_head_gaps(book, ws, export_dir, chapter)]),
         ("8", "字形库与人裁已推进中心库", lambda: [_store_committed(ws)]),
         ("8b", "字形库 edition 是书 ID", lambda: [_glyph_edition(ws)]),
         ("10", "lines.md／pages.json", lambda: _export(export_dir, chapter) if export_dir else
@@ -515,7 +529,7 @@ def run(eng, ws: Path, pages, export_dir: Path | None = None, chapter: str | Non
         except Exception as e:  # noqa: BLE001 —— 一项算不出来不拖垮整张体检表
             items.append(_item(no, name, ERROR, f"{type(e).__name__}: {e}"))
     items.extend(_item(no, txt, MANUAL) for no, txt in MANUAL_ITEMS)
-    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "1d", "2", "2b", "2c", "2d", "2e", "2f", "3", "4", "5", "6", "7", "8", "8b", "9",
+    order = {s: i for i, s in enumerate(["1a", "1b", "1c", "1d", "2", "2b", "2c", "2d", "2e", "2f", "2g", "3", "4", "5", "6", "7", "8", "8b", "9",
                                          "10", "11", "12", "13", "14", "15"])}
     items.sort(key=lambda it: order.get(it["no"], 99))
     machine = [it for it in items if it["status"] not in (MANUAL, SKIP)]

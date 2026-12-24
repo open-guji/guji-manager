@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
-__all__ = ["spellings", "display", "label_key", "number_key", "only_arg", "parse_vol_spec", "r2_key", "resolve", "same_volume"]
+__all__ = ["cmp_key", "spellings", "display", "label_key", "number_key", "only_arg", "parse_vol_spec", "r2_key", "resolve", "same_volume"]
 
 
 # ---------------------------------------------------------------- 1. 比较键
@@ -35,6 +35,15 @@ def number_key(vol) -> str:
     与 cv `same_number` 一致：`number_key(a) == number_key(b)` 当且仅当 `a == b` 或 `same_number(a, b)`。"""
     v = str(vol or "")
     return str(int(v)) if v.isdigit() else v
+
+
+def cmp_key(vol) -> str:
+    """册号混写（`1`／`01`／`001`／`vol01`／`vol1`）一律同键，用于比对决定表行、事件、清单里的册（GM4 12-24：册号写法不同曾让更新裁定漏比）。
+    只认「可选 vol 前缀＋纯数字」；带别的字母的（`1a`、`上`）原样，不与 `1` 混。"""
+    import re as _re
+    v = str(vol or "").strip()
+    m = _re.fullmatch(r"(?:vol)?0*(\d+)", v, _re.I)
+    return str(int(m.group(1))) if m else v
 
 
 def spellings(vol) -> list[str]:

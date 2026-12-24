@@ -170,3 +170,29 @@ def test_spread_page_is_cover_suggestion():
     assert sug["confident_pages"] == {"cover": [120]}
     named = PKD.suggest({"rows": rows, "missing": [], "declared": {"cover": [120]}})     # 已点名的不重复建议
     assert named["page_kinds"] == {}
+
+
+@pytest.mark.skipif(not hasattr(PKD._special(), "classify_juanti"),
+                    reason="cv 版本不够：special_page 没有 classify_juanti／classify_guanxian（需 cv ≥ 含 d455251 的版）")
+def test_juanti_and_guanxian_classes():
+    """卷题页（版框齐只 1–2 列有字）、官衔页（双叶拼＋书名框＋短列）：GM2 12-24，GUJI-872。"""
+    sparse = {"n_cols": 8, "fills": [0.3] + [0.0] * 7, "n_text": 1, "n_blank": 7, "fill_sum": 0.3}
+    assert PKD.page_class(None, None, 0.02, sparse)[0] == "juanti"
+    dense = {"n_cols": 8, "fills": [0.6] * 8, "n_text": 8, "n_blank": 0, "fill_sum": 4.8}
+    assert PKD.page_class(None, None, 0.2, dense)[0] == "body"
+    gx = {"wh": 0.99, "n_lines": 2, "frame_x": (2100.0, 2550.0), "short_cols": 5, "cols": []}
+    spread_gate = {"flags": ["page_size_odd：双叶横拼(1×2)"]}
+    assert PKD.page_class(None, spread_gate, 0.03, None, gx)[0] == "guanxian"        # 先于 spread（封面）
+    assert PKD.page_class(None, spread_gate, 0.03, None, dict(gx, frame_x=None))[0] == "spread"
+    res = PKD.suggest({"rows": {1: {"class": "guanxian", "why": ""}, 5: {"class": "juanti", "why": ""}, 9: {"class": "body", "why": ""}},
+                       "missing": [], "declared": {}})
+    assert res["page_kinds"]["guanxian"] == [1] and res["page_kinds"]["juanti"] == [5]
+    assert res["confident_pages"].get("guanxian") == [1] and "juanti" not in res["confident_pages"]
+
+
+def test_merge_params_into_yaml_adds_only_new_pages():
+    text = "id: '05'\nparams:\n  border_detect:\n    vline_overrides:\n      9: [1, 2]\n"
+    new, n = PKD.merge_params_into_yaml(text, {"border_detect": {"vline_overrides": {9: [7], 1: [10, 20]},
+                                                                 "col_kind_pages": {1: {1: "body"}}}})
+    assert n == 2 and "9:" in new and "[7]" not in new          # 已写过的页不动
+    assert PKD.merge_params_into_yaml(new, {"border_detect": {"vline_overrides": {1: [0]}}})[0] is None

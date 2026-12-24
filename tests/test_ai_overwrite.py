@@ -20,7 +20,12 @@ def test_blank_and_same_pass():
     assert H.ai_overwrite_hold("甲", "乙", "wenyi", same=lambda a, b: True) is None   # 码位归一后同字
 
 
-def test_wenyi_keeps_existing_char_except_ji_yi_si():
+def test_wenyi_keeps_existing_char_except_ji_yi_si(monkeypatch):
+    # 自造混用字组表（不依赖本机 cv 的 wenyi.json 版本；天夭 cv v0.12.20 才有）：与 wenyi.json 里 mixed 的 global 组一致，全唐文日曰按书覆盖为 partial
+    from guji_manager import cand_gate as G
+    monkeypatch.setattr(G, "_MIXED_GROUPS", [(g, frozenset(c)) for g, c in (("jys", "己已巳"), ("ry", "日曰"), ("qg", "千干"), ("wushu", "戍戌"),
+                                                                        ("p:汨汩", "汨汩"), ("zhou", "冑胄"), ("p:天夭", "天夭"))])
+    monkeypatch.setattr(G, "_MIXED_OVERRIDES", [{"book": "全唐文", "group": "ry", "wenyi_kind": "partial"}])
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi")
     assert H.ai_overwrite_hold("日", "曰", "wenyi_majority") is None          # 日曰是 wenyi.json 的混用字组（GM3 12-24 取代「只放己已巳」）
     assert "留现字" in H.ai_overwrite_hold("日", "曰", "wenyi", book="全唐文")   # 全唐文日曰按书覆盖为 partial，不豁免
@@ -38,8 +43,8 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si():
 
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
-        assert H.ai_overwrite_hold("木", "本", b, ref="本") is None             # 有整理本／参校本同字这条独立依据才放
-        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇")       # 登记的同义异体对：不论通道
+        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字") is None             # 有整理本／参校本同字这条独立依据才放
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇", basis_class="整理本同字")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）
     assert H.ai_overwrite_hold("己", "已", "", selfrev=True) is None           # 自审里混用字组照放
@@ -66,7 +71,7 @@ def test_ai_vision_alone_is_not_evidence():
         assert "看图" in H.ai_overwrite_hold("木", "本", b)                     # 改现字：没 ref
         assert "看图" in H.ai_overwrite_hold("□", "本", b)                     # 补 □：没 ref
         assert "看图" in H.ai_overwrite_hold("□", "本", b, ref="木")           # ref 与 AI 字不同
-        assert H.ai_overwrite_hold("□", "本", b, ref="本") is None             # 参校本同字：独立依据在
+        assert H.ai_overwrite_hold("□", "本", b, ref="本", basis_class="整理本同字") is None             # 参校本同字：独立依据在
         assert H.ai_overwrite_hold("木", "本", b, same=lambda x, y: True) is None   # 码位归一后同字，不是改字
     assert H.ai_overwrite_hold("□", "本", "wenyi") is None                     # 文意通道补 □ 不受影响
     assert H.ai_overwrite_hold("□", "子", "") is None
@@ -89,8 +94,8 @@ def test_vision_only_table_only_tightens(monkeypatch):
 
 def test_vision_only_unbacked_shared_helper():
     assert H.vision_only_unbacked("vision", "本", None) and H.vision_only_unbacked("blind2", "本", "木")
-    assert not H.vision_only_unbacked("vision", "本", "本") and not H.vision_only_unbacked("wenyi", "本", None)
-    assert not H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True)
+    assert not H.vision_only_unbacked("vision", "本", "本", basis_class="整理本同字") and H.vision_only_unbacked("vision", "本", "本") and H.vision_only_unbacked("vision", "本", "异", basis_class="整理本同字") and not H.vision_only_unbacked("wenyi", "本", None)
+    assert H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True, basis_class="整理本同字")      # 整理本同字只认同一个字，登记同义不算（CV0 22:50Z）
 
 
 def test_settle_does_not_close_card_for_vision_only_ai_event():
@@ -100,7 +105,7 @@ def test_settle_does_not_close_card_for_vision_only_ai_event():
     rest = lambda sh, p, b: [sh, None, json.dumps(p) if p is not None else None, None, None, None, None, None, None, None, None, b]
     assert _vision_only_event(rest("本", {"ref": "木"}, "vision"))
     assert _vision_only_event(rest("本", None, "blind2"))
-    assert not _vision_only_event(rest("本", {"ref": "本"}, "vision"))
+    assert not _vision_only_event(rest("本", {"ref": "本", "basis_class": "整理本同字"}, "vision"))
     assert not _vision_only_event(rest("本", None, None))                  # 文意等别的依据照旧可结案
     assert not _vision_only_event(rest("本", {"basis": "wenyi"}, None))
 
@@ -108,10 +113,10 @@ def test_settle_does_not_close_card_for_vision_only_ai_event():
 def test_selfrev_batch_also_goes_through_keep_existing_gate():
     """GM3 12-24：自审批照样过「AI 不改书文已有字」闸，填了独立依据（整理本同字／上下文文意）也不例外。"""
     for b in ("vision", "wenyi", ""):
-        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇")      # 登记的同义异体对：任何依据都不改现字
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇", basis_class="整理本同字")      # 登记的同义异体对：任何依据都不改现字
     assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
     assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
-    assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
+    assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子", basis_class="整理本同字") is None          # 补 □ 有整理本同字：可
 
 
 def test_replay_dianben_17_carved_variants_all_held():
@@ -195,11 +200,12 @@ def test_plan_edits_ai_label_without_basis_is_strict():
 
 
 def test_non_variant_pairs_config():
-    """通假／异义（已巳 解懈 渴竭 醫翳）在 non_variant_pairs 里，真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
+    """通假／异义（解懈 渴竭 醫翳 薑姜 齊齋）在 non_variant_pairs 里；已巳是混用字组，不在；真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:29Z）。"""
     from guji_manager.near_pairs import non_variant_pairs
     nv = non_variant_pairs()
-    for p in ("已巳", "解懈", "渴竭", "醫翳"):
+    for p in ("解懈", "渴竭", "醫翳", "薑姜", "齊齋"):
         assert frozenset(p) in nv
+    assert frozenset("已巳") not in nv
     for p in ("鐵鐡", "賓賔", "會㑹"):
         assert frozenset(p) not in nv
 
@@ -211,3 +217,169 @@ def test_settle_vision_only_respects_basis_class():
     rest = lambda p: ["本", None, json.dumps(p), None, None, None, None, None, None, None, None, "blind2"]   # noqa: E731
     assert _vision_only_event(rest({"basis_class": "文意不明"})) and _vision_only_event(rest({"note": "文意"}))
     assert not _vision_only_event(rest({"basis_class": "文意"})) and not _vision_only_event(rest({"basis_class": "全书固定写法"}))
+
+
+def test_pair_clf_is_machine_release_not_ref_evidence():
+    """CV4 pair_clf 通道（provenance=match）：按机器放行对待，不是整理本同字的独立依据；冲突写成一句人话。"""
+    from guji_manager import pair_clf_note as N
+    from guji_manager.pair_clf_gate import is_pair_clf, unaccepted
+    from guji_manager.ops.lib_backfill import released_by_pair_form
+    ch = {"channel": "pair_clf", "provenance": "match", "evidence": {"pair_clf_admit": {"pair": "髙高", "char": "髙"}}}
+    assert is_pair_clf(ch) and unaccepted(ch, "书") and released_by_pair_form({"channel": "pair_clf", "evidence": {}})       # 不入刻例
+    # 事件载荷没有 ref（整理本字）时，basis 是看图类的不会因为 channel／provenance 变成有依据
+    assert H.vision_only_unbacked("vision", "髙", None) and H.ai_overwrite_hold("高", "髙", "vision", ref=None) is not None
+    note = N.conflict_note({"pair_clf_admit_conflict": {"pair": "髙高", "model": "髙", "ref": "高", "coord": "高", "lib_top": "高"}})
+    assert "髙" in note and "整理本是「高」" in note and "没有自动放行" in note and "坐标" not in note   # 坐标＝整理本不重复写
+    assert N.conflict_note({}) is None and N.conflict_note({"pair_clf_admit_conflict": "x"}) is None
+    from guji_manager.review.cands_attach import add_tie_partners
+    final = {"cands": [{"char": "髙", "p": 0.9, "evidence": {}}]}
+    add_tie_partners(final, {"pair_clf_admit_conflict": {"model": "髙", "ref": "高", "lib_top": "𩫖"}})
+    assert {c["char"] for c in final["cands"]} == {"髙", "高", "𩫖"}                                 # 分类器字、整理本字、库首位都摆出来
+
+
+def test_tongjia_needs_machine_first_same_char(monkeypatch):
+    """CV0 12-24 22:29Z：通假／异义对除文意外，机器首选也必须是这个字才放；首选另一个字／读不到都不放；整理本同字不算依据；混用字组照旧。"""
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    assert "机器首选是「解」" in H.ai_overwrite_hold("□", "懈", "wenyi", machine="解")     # 文意＝懈、首选＝解：拦
+    assert H.ai_overwrite_hold("□", "懈", "wenyi", machine="懈") is None                  # 两者都是懈：放
+    assert "读不到机器首选" in H.ai_overwrite_hold("□", "懈", "wenyi")                      # 读不到首选：不放
+    assert "读不到机器首选" in H.ai_overwrite_hold("□", "懈", "wenyi", ref="懈")            # 只有整理本同字：不放
+    assert "机器首选是「竭」" in H.ai_overwrite_hold("□", "渴", "wenyi", machine="竭", ref="渴")
+    assert H.ai_overwrite_hold("□", "已", "wenyi") is None                                 # 混用字组（已巳）：文意高把握照放
+    assert H.ai_overwrite_hold("□", "子", "wenyi") is None                                 # 不在通假表：不受影响
+    assert H.ai_overwrite_hold("解", "解", "wenyi") is None                                # 没改字
+    assert H.ai_overwrite_hold("□", "懈", "wenyi", nod={"variant": False}) is None         # 用户点头的逐格例外免
+    assert "机器首选" in H.ai_overwrite_hold("□", "姜", "vision", machine="薑", ref="姜", basis_class="整理本同字")   # 看图通道同样要首选同字
+
+
+def test_non_variant_pairs_prefers_cv_file_and_falls_back(tmp_path, monkeypatch):
+    """清单与 cv 共用（cv v0.12.32 起有 config/dicts/non_variant_pairs.json）：有就读 cv 的；cv 版本钉在 .31（没有这个文件）或文件空，退回本仓那份，不报错。"""
+    import json
+    from types import SimpleNamespace
+    from guji_manager import _cv
+    from guji_manager.near_pairs import non_variant_pairs
+    (tmp_path / "config" / "dicts").mkdir(parents=True)
+    monkeypatch.setattr(_cv.near_registry_mod, "REPO", str(tmp_path), raising=False)
+    mine = non_variant_pairs()
+    assert frozenset("解懈") in mine and frozenset("已巳") not in mine           # 没有 cv 文件：本仓那份
+    f = tmp_path / "config" / "dicts" / "non_variant_pairs.json"
+    f.write_text(json.dumps({"pairs": []}), encoding="utf-8")
+    assert non_variant_pairs() == mine                                            # cv 文件是空的：退回本仓
+    f.write_text(json.dumps({"pairs": [{"pair": "甲乙", "source": "x"}]}), encoding="utf-8")
+    assert non_variant_pairs() == frozenset({frozenset("甲乙")})                  # cv 有就读 cv 的
+
+def test_swap_holds_unaccepted_pair_clf_cells():
+    """换包合并后：pair_clf 放行但用户没验收的包字不落，改回旧书文字；有人裁的格不动；旧格 □ 就留 □。"""
+    from guji_manager.swap.booktext import hold_unaccepted_pair_clf
+    cell = lambda a, c: {"a": a, "c": c}           # noqa: E731
+    new = {"pages": [{"columns": [{"cells": [cell("1:1:1", "髙"), cell("1:1:2", "髙"), cell("1:1:3", "髙"), cell("1:1:4", "甲")]}]}]}
+    old = {"pages": [{"columns": [{"cells": [cell("1:1:1", "高"), cell("1:1:2", "□"), cell("1:1:3", "高"), cell("1:1:4", "甲")]}]}]}
+    rows = [{"new": f"1:1:{i}", "old": f"1:1:{i}"} for i in (1, 2, 3, 4)]
+    sig = {a: {"pair_clf": True, "char": "髙"} for a in ("1:1:1", "1:1:2", "1:1:3")}
+    out = hold_unaccepted_pair_clf(new, rows, old, {"1:1:3": "髙"}, sig)       # 1:1:3 有人裁：不动
+    got = {x["a"]: x["c"] for x in new["pages"][0]["columns"][0]["cells"]}
+    assert got == {"1:1:1": "高", "1:1:2": "□", "1:1:3": "髙", "1:1:4": "甲"}
+    assert [a for a, _o, _c in out] == ["1:1:1", "1:1:2"]
+
+
+def test_tongjia_unreadable_list_blocks_ai_changes(monkeypatch):
+    """两份通假清单都读不到：AI 改书文已有的字一律不放（不能只凭文意放过未登记的通假对）；补 □ 与没改字不受影响。"""
+    from guji_manager import near_pairs
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(near_pairs, "non_variant_pairs", lambda: frozenset())
+    assert "清单读不到" in H.ai_overwrite_hold("甲", "乙", "wenyi", machine="乙")
+    assert H.ai_overwrite_hold("□", "乙", "wenyi") is None
+    assert H.ai_overwrite_hold("乙", "乙", "wenyi") is None
+
+
+def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
+    # 注：末尾「五对在现有 are_variants 下也拦」的断言用自造的异体数据，不依赖本机 cv 的异体表版本
+    """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
+    import sys, types
+    monkeypatch.undo()
+    assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
+    from guji_manager import _cv
+    monkeypatch.setitem(_cv.__dict__, "is_variant_hold_pair", lambda a, b: {a, b} == {"賓", "賔"})
+    assert H.cv_hold_pair("賓", "賔") and not H.cv_hold_pair("甲", "乙")
+    monkeypatch.delitem(_cv.__dict__, "is_variant_hold_pair")
+    monkeypatch.setitem(_cv._FALLBACK, "is_variant_hold_pair", ("steps.no_such_mod", "x"))   # 旧版：取不到
+    assert H.cv_hold_pair("賓", "賔") is False
+    # 自造异体数据（不依赖本机 cv 的异体表版本）：把这五对放进 are_variants 的替身，registered_variant 都拦
+    from guji_manager import _cv
+    five = {frozenset(p) for p in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀")}
+    monkeypatch.setattr(_cv, "are_variants", lambda a, b: frozenset((a, b)) in five, raising=False)
+    monkeypatch.setattr("guji_manager.near_pairs.registry_variant_pairs", lambda *a, **k: frozenset())
+    monkeypatch.setattr("guji_manager.near_pairs.non_variant_pairs", lambda: frozenset({frozenset("解懈")}))
+    monkeypatch.setattr("guji_manager.cand_gate.keep_existing_exempt", lambda *a, **k: False)
+    for a, b in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀"):
+        assert H.registered_variant(a, b), (a, b)
+
+
+
+def test_basis_class_six_kinds_and_pack_verification():
+    """CV0 12-24 22:50Z：有没有依据只看 payload.basis_class（六类）；整理本同字／机器首选同字由闸对包再核，只认同一个字；用户定口径附出处；前五类不放同义异体。"""
+    assert H.BASIS_CLASSES == ("文意", "全书固定写法", "整理本同字", "机器首选同字", "机器测量", "用户定口径")
+    f = H.vision_only_unbacked
+    assert f("vision", "乙", None, basis_class="文意") is False and f("vision", "乙", None, basis_class="全书固定写法") is False
+    assert f("vision", "乙", None, basis_class="机器测量") is False
+    assert f("vision", "乙", "乙", basis_class="整理本同字") is False and f("vision", "乙", "丙", basis_class="整理本同字") is True     # 对包核：包里读到的不是这个字不认
+    assert f("vision", "乙", None, basis_class="整理本同字") is True                                                                  # 包里读不到不认
+    assert f("vision", "乙", None, machine="乙", basis_class="机器首选同字") is False and f("vision", "乙", None, machine="丙", basis_class="机器首选同字") is True
+    assert f("vision", "乙", "乙") is True and f("vision", "乙", None, machine="乙") is True                                          # 没有 basis_class：ref／首选再一致也不算
+    assert f("vision", "乙", None, basis_class="用户定口径") is True                                                                  # 没附出处
+    assert f("vision", "乙", None, basis_class="用户定口径", basis_note="cmsg_abc 用户原话") is False
+    assert f("vision", "乙", None, basis_class="随便写") is True
+    assert f("vision", "乙", "乙", same=lambda a, b: True, basis_class="整理本同字") is False
+    assert f("vision", "乙", "丙", same=lambda a, b: True, basis_class="整理本同字") is True        # 登记同义不算同字，只认同一个字
+    # 同义异体：前五类不放；用户定口径附出处放；机器测量只有过了 pair_clf 名单的才放（名单现为空）
+    for bc in ("文意", "整理本同字", "机器首选同字", "全书固定写法"):
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", ref="摇", machine="摇", basis_class=bc)
+    assert H.ai_overwrite_hold("搖", "摇", "vision", basis_class="用户定口径", basis_note="cmsg_abc 用户原话") is None
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", basis_class="机器测量")
+
+
+def test_supplement_batch_suffix_keeps_registration(tmp_path, monkeypatch):
+    """GM4 basis-supplement 补写事件的批名＝老批名~basis：已复核批登记、暂不落名单按老批名认，登记过的批不会因补写变成没登记。"""
+    f = tmp_path / "rev.tsv"
+    f.write_text("WS\tb-1\t复核人\t\t\t书线\t位置\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_REV", f)
+    assert H.is_reviewed("WS", "b-1") and H.is_reviewed("WS", "b-1~basis") and not H.is_reviewed("WS", "b-2~basis")
+    assert H.base_batch("x~basis") == "x" and H.base_batch("x") == "x" and H.base_batch(None) is None
+    monkeypatch.setattr(H, "hold_rules", lambda: [("WS", "hold-*", "暂不落")])
+    assert H.held("WS", "hold-1~basis") and H.held("WS", "other~basis") is None
+
+
+def test_measure_for_variant_reads_only_the_cv3_passlist(monkeypatch, tmp_path):
+    """机器测量用于同义异体：只认 CV3 过关清单（pair_clf_gate 读的那一份），读不到／该书该对没过关＝不放；不另读别的名单。"""
+    from guji_manager import pair_clf_gate as G
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: True)
+    assert H.pair_clf_listed("W", "高", "髙") is False                              # 清单读不到
+    assert "同义异体" in H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W")
+    monkeypatch.setattr(G, "_read_passlist", lambda path=None: ("fp", {("W", frozenset("髙高")): 60}))
+    monkeypatch.setattr(G, "_stopped", lambda b, p: False)
+    assert H.pair_clf_listed("W", "高", "髙") and not H.pair_clf_listed("X", "高", "髙")
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W") is None
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="X")
+    monkeypatch.setattr(G, "_stopped", lambda b, p: True)                          # 被停放
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W")
+
+
+def test_measure_class_only_keeps_landed_cells_new_release_blocked(monkeypatch):
+    """CV0 12-24：户/戸 33 格按「机器测量」补依据，只认已落字（现字已是 AI 字）；新放要过关清单，名单空＝放不了。"""
+    from guji_manager import ai_hold as H
+    monkeypatch.setattr(H, "pair_clf_listed", lambda book, a, b: False)
+    assert H.ai_overwrite_hold("戸", "戸", "vision", book="全唐文", basis_class="机器测量") is None      # 已落字：不退
+    assert H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量")              # 新放：挂待审
+    monkeypatch.setattr(H, "pair_clf_listed", lambda book, a, b: True)
+    assert "只认已落字" not in (H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量") or "")
+
+
+def test_landed_only_event_does_not_close_cards():
+    """landed_only 补记事件不拿来关卡；落字闸侧由 GM3 的「机器测量只认已落字」拦（现字≠AI 字且这对没过清单）。"""
+    from guji_manager.review.settle_sync import _vision_only_event
+    rest = ["户", None, '{"landed_only": true, "basis_class": "机器测量"}'] + [None] * 9
+    assert _vision_only_event(rest) is True
+    assert "已落字" in H.ai_overwrite_hold("戸", "户", "x", basis_class="机器测量", book="W")
+    assert "landed_only" in H.ai_overwrite_hold("□", "户", "x", basis_class="机器测量", book="W", landed_only=True)   # 补 □ 也不行
+    assert H.ai_overwrite_hold("户", "户", "x", basis_class="机器测量", book="W", landed_only=True) is None

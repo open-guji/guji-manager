@@ -103,8 +103,12 @@ def check_page(cells, box, led, root, pg):
           if c.get("bbox_page") and c.get("cell_type") != "empty"}
     ws_ = [box[c["a"]][0] + pk[c["a"]][2] for c in cells if c["a"] in pk and box.get(c["a"])]
     width = statistics.median(ws_) if ws_ else 0          # bbox_page 从右边量，书文 cord 从左边量
+    subs = {}                                       # 带「.」的子格（圈内数字 5.1／5.2 等）：包里只有父格，按父格核
     for c in cells:
         a = c["a"]
+        if "." in a:
+            subs.setdefault(a.rsplit(".", 1)[0], []).append(c)
+            continue
         if a not in ids:
             bad_pack.append((a, "现包无此格号"))
         elif a in pk and box.get(a):
@@ -112,6 +116,19 @@ def check_page(cells, box, led, root, pg):
             v = iou(box[a], [width - x1, y0, x1 - x0, y1 - y0])
             if v < 0.5:
                 bad_pack.append((a, f"现包框对不上 iou={v:.2f}"))
+    for parent, cs in subs.items():
+        bx = [box[c["a"]] for c in cs if box.get(c["a"])]
+        if parent not in ids:
+            bad_pack.append((cs[0]["a"], "现包无父格号"))
+        elif parent not in pk:
+            bad_pack.append((cs[0]["a"], "现包父格是空格"))
+        elif bx and len(bx) == len(cs):             # 子格拼起来的框要和父格在包里的框对得上；对不上仍算没过
+            x0 = min(b[0] for b in bx); y0 = min(b[1] for b in bx)
+            x1 = max(b[0] + b[2] for b in bx); y1 = max(b[1] + b[3] for b in bx)
+            px0, py0, px1, py1 = pk[parent]
+            v = iou([x0, y0, x1 - x0, y1 - y0], [width - px1, py0, px1 - px0, py1 - py0])
+            if v < 0.5:
+                bad_pack.append((cs[0]["a"], f"子格合框对不上父格 iou={v:.2f}"))
     return bad_led, bad_pack
 
 

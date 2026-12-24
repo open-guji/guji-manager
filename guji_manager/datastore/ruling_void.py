@@ -194,6 +194,31 @@ def _ch(d: dict) -> str | None:
     return p.get("shape") or p.get("char") if d.get("kind") == "confirm" else p.get("char")
 
 
+def batch_match(row_batch, batch: str | None) -> bool:
+    """批名筛选：没给＝全收；给了不带 ``~`` ＝按根批次（``~`` 前）比，老批名连带 ``老批名~basis``（补依据补写）、``~u`` 同源件；
+    给了带 ``~`` ＝整串精确比（直接撤 ``老批名~basis`` 只撤补写，不动老事件，GM4 12-24 GM3 令）。"""
+    if batch is None:
+        return True
+    rb = str(row_batch or "")
+    return rb == batch if "~" in batch else rb.split("~", 1)[0] == batch
+
+
+def _linked_supplements(all_rows, take) -> list:
+    """补依据补写事件（``payload.supplement_of`` 指向被撤事件，递归）一并撤：撤老事件而留着补写，补写就成了「没有老事件的 AI 钉」。"""
+    taken = {id(x) for x in take}
+    ids = {x[2]["id"] for x in take}
+    out = []
+    grew = True
+    while grew:
+        grew = False
+        for x in all_rows:
+            if id(x) in taken:
+                continue
+            if ((x[2].get("payload") or {}).get("supplement_of")) in ids:
+                taken.add(id(x)); ids.add(x[2]["id"]); out.append(x); grew = True
+    return out
+
+
 def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind: str = "ctx_ruling",
          batch: str | None = None, ids=None) -> dict:
     """``files``：{工作区相对路径: 字节}（rulings/*.jsonl，可带 u_void/*.jsonl）。
@@ -201,18 +226,22 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     keys, us = set(keys), set(us)
     prefix = KINDS[kind][0]
     parsed = []                                            # (path, 行号, dict)
+    all_rows = []                                          # 同类全部行（不看批名）：找补依据补写事件用
     for path, b in sorted(files.items()):
         if path.startswith(prefix) and path.endswith(".jsonl"):
             for i, ln in enumerate(b.decode("utf-8").split("\n")):
                 if ln.strip():
                     d = json.loads(ln)
-                    if d.get("kind") == kind and (batch is None or str(d.get("batch") or "").split("~", 1)[0] == batch):
-                        parsed.append((path, i, d))
+                    if d.get("kind") == kind:
+                        all_rows.append((path, i, d))
+                        if batch_match(d.get("batch"), batch):
+                            parsed.append((path, i, d))
     if ids is not None:                                    # 按 id 精确删：不看格号、不连 ~u 同源件、不按字筛（用户点名的那几条，同格更晚的人裁留下）
         ids = set(ids)
         take = [x for x in parsed if x[2]["id"] in ids]
         got = {x[2]["id"] for x in take}
-        return _plan_rows(files, take, sorted(ids - got), [])
+        lk = _linked_supplements(all_rows, take) if kind == "confirm" else []
+        return _plan_rows(files, take, sorted(ids - got), [], lk)
     hit = [x for x in parsed if _hit(x[2], keys, us)]
     wrong = [x for x in hit if char is not None and _ch(x[2]) != char]
     hit = [x for x in hit if x not in wrong]
@@ -222,18 +251,21 @@ def plan(files: dict[str, bytes], keys=(), us=(), char: str | None = None, kind:
     found_k = {k for _, _, d in take for k in keys if k in ((d.get("target") or {}).get("key"), (d.get("payload") or {}).get("cell"))}
     found_u = {(_vol(_cell(d)) or (d.get("payload") or {}).get("book"), _u(d)) for _, _, d in take}
     unmatched = sorted(k for k in keys if k not in found_k) + sorted(f"{v}:{n}" for v, n in us if (v, n) not in found_u)
+    lk = _linked_supplements(all_rows, take) if kind == "confirm" else []
     return _plan_rows(files, take, unmatched,
-                      [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong])
+                      [{"id": d["id"], "key": _cell(d), "char": _ch(d)} for _, _, d in wrong], lk)
 
 
-def _plan_rows(files, take, unmatched, wrong_char) -> dict:
+def _plan_rows(files, take, unmatched, wrong_char, linked=()) -> dict:
     drop_at: dict[str, set] = {}
     rows = []
-    for path, i, d in take:
+    _lk = {id(x) for x in linked}
+    for path, i, d in [*take, *linked]:
         drop_at.setdefault(path, set()).add(i)
         p = d.get("payload") or {}
         rows.append({"path": path, "id": d["id"], "key": _cell(d), "u": p.get("u") if p.get("u") is not None else (d.get("target", {}).get("anchor") or {}).get("u"), "char": _ch(d),
-                     "model": p.get("model"), "batch": d.get("batch"), "human": is_human(d), "event": d})
+                     "model": p.get("model"), "batch": d.get("batch"), "human": is_human(d), "event": d,
+                     **({"linked": True} if any(d is x[2] for x in linked) else {})})
     changed = {}
     for path, idx in drop_at.items():
         lines = files[path].decode("utf-8").split("\n")
@@ -307,8 +339,12 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], k
     ksql = " AND kind = %s" if tbl == "events" else ""
     bsql = ""
     if batch is not None:
-        bsql = f" AND ({bcol} = %s OR {bcol} LIKE %s)"
-        args = [ws] + ([kind] if ksql else []) + args[1:] + [batch, batch + "~%"]
+        if "~" in batch:                                   # 带 ~ ＝整串精确（直接撤 老批名~basis 只撤补写）
+            bsql = f" AND {bcol} = %s"
+            args = [ws] + ([kind] if ksql else []) + args[1:] + [batch]
+        else:
+            bsql = f" AND ({bcol} = %s OR {bcol} LIKE %s)"
+            args = [ws] + ([kind] if ksql else []) + args[1:] + [batch, batch + "~%"]
     else:
         args = [ws] + ([kind] if ksql else []) + args[1:]
     cur.execute(f"SELECT DISTINCT src_path FROM {tbl} WHERE ws = %s{ksql} AND (" + " OR ".join(conds) + ")"
@@ -413,6 +449,12 @@ def main(argv=None) -> None:
                 paths.add(sp)
                 if bk:
                     vols.add(bk)
+            cur.execute(f"SELECT DISTINCT src_path, book FROM events WHERE ws = %s AND stream = 'events' AND kind = 'confirm' "
+                        f"AND json_extract(raw, '$.payload.supplement_of') IN ({ph})", [ws, *lst[i:i + 90]])      # 补依据补写事件所在文件一并取（连带撤）
+            for sp, bk in cur.fetchall():
+                paths.add(sp)
+                if bk:
+                    vols.add(bk)
         paths = sorted(paths)
     else:
         paths = _paths_with_hits(conn.cursor(), ws, args.key, us, args.kind, args.batch)
@@ -438,9 +480,10 @@ def main(argv=None) -> None:
     human = [r for r in all_drop if r["human"]]
     fp = fingerprint(ws, human) if human else None
     approved = bool(human) and (args.approve_voids or os.environ.get(APPROVE_VOIDS_ENV, "")).strip() == fp
-    rep = {"ws": ws, "rev": rev, "drop": len(all_drop), "drop_in_events": len(p["drop"]), "drop_in_text_decision": len(dec_only), "unmatched": p["unmatched"], "wrong_char": p["wrong_char"],
+    rep = {"ws": ws, "rev": rev, "drop": len(all_drop), "drop_in_events": len(p["drop"]), "drop_in_text_decision": len(dec_only),
+           "drop_linked_supplements": sum(1 for r in all_drop if r.get("linked")), "unmatched": p["unmatched"], "wrong_char": p["wrong_char"],
            "human": {"n": len(human), "fingerprint": fp, "approved": approved} if human else None,
-           "rows": [{k: r[k] for k in ("path", "id", "key", "u", "char", "model", "batch", "human")} for r in all_drop]}
+           "rows": [{k: r.get(k) for k in ("path", "id", "key", "u", "char", "model", "batch", "human", "linked")} for r in all_drop]}
     if human and not approved:
         rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
     if all_drop and args.kind == "confirm":

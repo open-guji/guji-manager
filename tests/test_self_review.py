@@ -249,7 +249,7 @@ def test_independent_basis_fixed_requirement_even_if_table_relaxed(tmp_path, mon
 
 def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
     """GM3 12-24：「上下文文意」只对含义不同的字有效；同义异体对（放行字与现字、或与整理本字）填文意也不算独立依据，转待审。真闸 pair_blocked。"""
-    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("宮宫"))      # 真表里宮宫已不算同义异体（7a948b24），这里只测闸的逻辑，用替身
+    monkeypatch.setattr(H, "registered_variant", lambda a, b, include_tongjia=True: frozenset((a, b)) == frozenset("宮宫"))      # 真表里宮宫已不算同义异体（7a948b24），这里只测闸的逻辑，用替身
     monkeypatch.setattr(H, "pair_blocked", lambda a, b: "是异体对" if frozenset((a, b)) == frozenset("宮宫") else None)
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
     row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宮\t宮宫\t上下文文意\tai-team/x/文意.tsv"
@@ -282,7 +282,7 @@ def test_registry_ref_only_trusted_when_pack_agrees(tmp_path, monkeypatch):
 
 
 def test_registered_variant_always_rejected_even_with_ref_same(tmp_path, monkeypatch):
-    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("宮宫"))
+    monkeypatch.setattr(H, "registered_variant", lambda a, b, include_tongjia=True: frozenset((a, b)) == frozenset("宮宫"))
     row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宫\t宫\t整理本同字\t"
     _setup(tmp_path, monkeypatch, [row])
     ok, why = H.self_reviewed("ws1", "4", 123, "宫", cur="宮")                      # 现字宮、放行字宫、整理本同字：仍拒
@@ -346,7 +346,7 @@ def test_overwrite_hold_machine_same_char_is_independent_evidence(monkeypatch):
     monkeypatch.delenv("GUJI_VISION_ONLY_BASIS", raising=False)
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     # 看图通道只有「机器首选同字」也算独立依据；登记同义异体对照拦
-    assert H.ai_overwrite_hold("□", "乙", "vision", machine="乙") is None
+    assert H.ai_overwrite_hold("□", "乙", "vision", machine="乙", basis_class="机器首选同字") is None
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", machine="丙")
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision")
 
@@ -368,3 +368,47 @@ def test_basis_class_field_not_free_text(monkeypatch):
     import inspect
     assert "note" not in inspect.signature(H.ai_overwrite_hold).parameters
     assert H.vision_only_unbacked("jiazhu_song", "乙", "", basis_class="文意") is False
+
+
+def test_selfreview_tongjia_needs_machine_first(tmp_path, monkeypatch):
+    """CV0 12-24 22:29Z：自审里放行字在通假／异义对（懈／解）：机器首选也必须是它才放；只有整理本同字、首选是另一个字、读不到首选都不放。"""
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
+    base = "ws1\t004\t123\t懈\t□\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t懈\t懈解\t{basis}\t{note}\t{mach}"
+    def run(basis, mach, pack, note="ai-team/x/文意.tsv"):
+        _setup(tmp_path, monkeypatch, [base.format(basis=basis, note=note, mach=mach)])
+        monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key, u=None: pack)
+        return H.self_reviewed("ws1", "4", 123, "懈", key="9:1:1")
+    ok, why = run("整理本同字", "", None, note="")                  # 只有整理本同字：不放
+    assert ok is False and "机器首选" in why
+    ok, why = run("上下文文意", "解", "解")                          # 登记＝包＝解，文意字懈：首选是另一个字
+    assert ok is False and "机器首选是「解」" in why
+    ok, why = run("上下文文意", "懈", "懈")                          # 两者都是懈：放
+    assert ok is True, why
+
+
+def test_pack_unreadable_counts_cell_without_pack(tmp_path, monkeypatch):
+    """云端收单没取包：整理本字、机器首选都读不到＝整格不落并单列（land-web 的 slow 计数「读不到现行包（整格不落）」），不是悄悄放过。"""
+    monkeypatch.setenv("GUJI_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    monkeypatch.setattr(H, "_cur_addr", lambda ws, book, u: "9:1:1")
+    assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is True                      # 没有这本书的包
+    monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: "甲")
+    assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is False                     # 读得到整理本字：不算读不到
+    # 没有包时，只看图、没有 basis_class 的 AI 改字照拦（不会放过）
+    monkeypatch.undo()
+    assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="整理本同字")
+
+
+def test_no_pack_does_not_block_wenyi_backed_fill(monkeypatch):
+    """机器上没包：basis_class=文意的补 □ 照放（文意不需要读包）；单列计数只挂在 AI 级格的「留现字」分支里，用户票、会员票不走这条。"""
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: None)
+    monkeypatch.setattr(H, "pack_machine_char", lambda *a, **k: None)
+    assert H.pack_unreadable("w", "4", "9:1:1", 1) is True
+    assert H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="文意") is None      # 文意补 □：不被「没包」拦
+    assert H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="全书固定写法") is None
+    import inspect
+    from guji_manager import land_web
+    src = inspect.getsource(land_web._run)
+    i_ai = src.index('== "ai" and v.get("char")')
+    assert src.index("pack_unreadable(ws") > i_ai and src.count("pack_unreadable(ws") == 1      # 只出现在 AI 级分支里（人裁、读者票之后、不在其外）

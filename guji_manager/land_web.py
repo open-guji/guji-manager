@@ -37,6 +37,7 @@ from .owner_ids import anon_ids, member_codes, owner_anon_map
 from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
+from .volkey import cmp_key
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 本人匿名号 → 人裁 by：名单在仓外，见 owner_ids
@@ -1324,8 +1325,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                          and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u, led_sha)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
+            v["_prior_lvl"] = str((pr or {}).get("level") or "?")
             if why and not why.startswith("条目"):
-                skipped["已有同字人裁（已落）"] += 1
+                skipped[f"已有同字裁定（已落；级别 {v['_prior_lvl']}）"] += 1
                 continue
             v["_no_event"] = True
             fast.append(v)
@@ -1480,18 +1482,28 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, registry_machine_trusted, user_nod
-                _nod = user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
+                from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, pack_unreadable, user_nod
+                _nod = (user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")
+                        or (user_nod(ws, _pj_dict(v.get("pj")).get("supplement_of"), vol, v.get("u"), v["char"], cell.get("c") or "") if _pj_dict(v.get("pj")).get("supplement_of") else None))     # 补依据的新事件认老事件的点头例外     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
+                _pjd = _pj_dict(v.get("pj"))
+                _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
+                # 依据：只看 payload.basis_class（自审的格没有载荷字段时取登记表依据折成的类）；整理本字、机器首选**闸自己从现行包按 u 取现址读**，不信事件自称的 ref／machine
+                # （CV0 12-24 22:50Z）；读不到＝None＝不认依据、通假对不放。
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
-                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
-                                            nod=_nod,
-                                            machine=(registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
-                                            basis_class=_pj_dict(v.get("pj")).get("basis_class"))
+                                            ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
+                                            machine=pack_machine_char(ws, _vn, _ak, _au),
+                                            basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
+                                            basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")))
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
-                    slow["AI 不改书文已有字（留现字挂待审）"] += 1
+                    _nopack = pack_unreadable(ws, _vn, _ak, _au)
+                    if _nopack:                                 # 整理本字、机器首选都读不到（没取包／包不是中心 main 原样／格对不上）：单列计数，整格不落、照旧挂着（GM3 12-24）
+                        slow["读不到现行包（整格不落）"] += 1
+                        _why_ow = "读不到现行包（整理本字、机器首选都取不到）：" + _why_ow
+                    else:
+                        slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
                     from .cand_gate import lib_top_info, suspect_log   # 疑刻本异文单列表（库首位／是否现字／分差取自载荷，没带留空）
                     _t, _ic, _gp = lib_top_info(v.get("pj"), cell.get("c"), lambda p_, q_: same(vol, p_, q_))
@@ -1635,7 +1647,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 else:
                     changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
-                skipped["已有同字人裁（已落）"] += 1
+                skipped[f"已有同字裁定（已落；级别 {v.get('_prior_lvl') or '?'}）"] += 1
                 if v.get("_cell_file"):
                     cf_same.append(v)            # 书文已是这个字：不改文本，但事件照写（换包／重放才认得出处）
                 continue
@@ -1832,7 +1844,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         if one_x:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
         evts = [str(v["item"]) for v in ready if v.get("_vol") == vol and str(v.get("item", "")).startswith("evt_")][:3]
-        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and str(c["vol"]) == str(vol)}
+        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and cmp_key(c["vol"]) == cmp_key(vol)}
         prov = provenance or (" ".join(sorted(cprov)) if cprov else None) or (" ".join(evts) if evts else None)   # 提交信息「版本记录」行要带出处（GUJI／evt_／op_），否则 book-text 每日合并检查报缺
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
                     provenance=prov, source="land-web",

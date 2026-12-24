@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import os
 import json
 import sys
 from datetime import datetime, timezone
@@ -447,6 +448,18 @@ def _cmd_premain(args) -> None:
     if empty:
         print(f"❌ seg premain：{'、'.join(empty)} 一页都没读到（包根 {root} 下没有 <册>/cell_shrink/p*.json；读错包根、册名对不上或包没取下来）——不能算通过", file=sys.stderr)
         raise SystemExit(2)
+    try:                                    # 列首缺字（口径 F，只告警不拦）：首次出书没有书文，用候选包字序对参校本（GM2 12-24）
+        from .ops import head_gap_report as HG
+        from .datastore.pull import workspace_id
+        _ws_dir = os.environ.get("GUJI_WORKSPACE")
+        for b in args.books:
+            doc = HG.pack_char_doc(root, b)
+            if not _ws_dir or doc is None:
+                print(f"seg premain：{b} 列首缺字：未核（{'没有工作区 GUJI_WORKSPACE' if not _ws_dir else '候选包没有 char_decide、也没有书文'}）")
+            else:
+                print(f"seg premain：{b} " + HG.head_gap_line(HG.head_gap_check(doc, workspace_id(Path(_ws_dir)), b)) + "（用候选包字序，未放行格按 □）")
+    except Exception as _e:                 # noqa: BLE001
+        print(f"seg premain：列首缺字：未核（{type(_e).__name__}: {_e}）")
     if args.out:
         Path(args.out).write_text("册\t页\t列\t类\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
     for r in rows:

@@ -4,14 +4,26 @@ from guji_manager.datastore.workcopy_only import corpus_pin_gaps
 
 
 class Cur:
+    """库里钉子账的真实存法：source_files 登记 (tbl, sha256)，正文在 files 表（source_files.raw 只是 sha 指纹）。"""
+
     def __init__(self, raw):
         self.raw = raw
+        self._r = []
 
     def execute(self, sql, args=()):
-        self.args = args
+        import hashlib
+        if self.raw is None:
+            self._r = []
+        elif "FROM source_files" in sql:
+            self._r = [("files", hashlib.sha256(self.raw.encode("utf-8")).hexdigest())]
+        elif "FROM files" in sql:
+            self._r = [(self.raw, 0)]
 
     def fetchone(self):
-        return None if self.raw is None else (self.raw,)
+        return self._r[0] if self._r else None
+
+    def fetchall(self):
+        return self._r
 
 
 def _ws(tmp_path, corpus=7, dev=False):
