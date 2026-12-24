@@ -69,8 +69,6 @@ def _cmd_title_pin(args) -> int:
         if errs:
             print("  ✗ 格式有问题，不写：" + "；".join(errs), file=sys.stderr)
             rc = 1
-        elif args.write and os.environ.get("GUJI_TITLEPIN_WRITE") != "1":
-            print("  ⚠ 试验中：钉写进引擎后横向位置偏（列图 x 方向未对上），暂不写钉子；叠图只用来给人看字块。要试写设 GUJI_TITLEPIN_WRITE=1（GM2 12-24）")
         elif args.write:
             SP.write_item(SP.items_path(), item)
             print(f"  ✓ 已写本机钉子 {item['id']}（不推库；之后 guji db push、交单 --from row_segment --pages {page}）")
@@ -155,7 +153,7 @@ def add_parser(sub) -> None:
     p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
     p.add_argument("--allow-old-cv", action="store_true", help="cv 太旧、没有卷题页／官衔页判据时仍要跑（这两类页会漏掉，只给旧三类用）")
     p.add_argument("--title-pin", nargs="+", default=None, metavar="页",
-                   help="[试验] 书名叶（官衔页 title 形态）逐字框：给页号，起稿并出叠框图（--sheet 目录或当前目录）；钉子暂不写（横向位置未对上）")
+                   help="书名叶（官衔页 title 形态）逐字框钉：给页号，起稿并出叠框图（--sheet 目录或当前目录，看图后再加 --write 写本机钉子，不推库）")
     p.add_argument("--json", action="store_true")
     _add_override(p)
 

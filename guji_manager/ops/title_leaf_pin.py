@@ -7,9 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import os
-
-FLIP_X = os.environ.get("GUJI_TITLEPIN_FLIP") == "1"
 
 
 def _affine_page_to_col(mapper, out_w: int, out_h: int):
@@ -65,8 +62,6 @@ def build(book: str, page: int, col: int = 1, store=None):
         p0 = [x0, y0, 1.0] @ M
         p1 = [x1, y1, 1.0] @ M
         xa, xb = float(min(p0[0], p1[0])), float(max(p0[0], p1[0]))
-        if FLIP_X:
-            xa, xb = float(mp.out_w) - xb, float(mp.out_w) - xa
         cells.append({"slot": i, "sub": None, "kind": "char",
                       "x0": round(xa, 1), "x1": round(xb, 1),
                       "y0": round(float(min(p0[1], p1[1])), 1), "y1": round(float(max(p0[1], p1[1])), 1)})
