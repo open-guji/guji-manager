@@ -21,3 +21,14 @@ def test_line_counts_and_suppressed():
     line = HG.head_gap_line(r)
     assert "缺字 2" in line and "疑漏切 1" in line and "列首留空3" in line and "7:2「一」" in line and line.startswith("⚠")
     assert "无" in HG.head_gap_line({**r, "suppressed": {}, "n_gap": 0, "n_doubt": 0, "hits": []})
+
+
+def test_pack_char_doc_uses_admit_and_slot(tmp_path):
+    import json
+    d = tmp_path / "1" / "char_decide"
+    d.mkdir(parents=True)
+    (d / "p0003.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 2, "chars": [
+        {"char": "乙", "admit": True, "slot": 2}, {"char": "甲", "admit": True, "slot": 1}, {"char": "丙", "admit": False, "slot": 3}]}]}}), encoding="utf-8")
+    doc = HG.pack_char_doc(tmp_path, "1")
+    assert doc == {"pages": [{"page": 3, "columns": [{"col": 2, "cells": [{"c": "甲"}, {"c": "乙"}, {"c": "□"}]}]}]}
+    assert HG.pack_char_doc(tmp_path, "9") is None

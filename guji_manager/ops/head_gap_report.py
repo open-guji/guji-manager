@@ -56,3 +56,34 @@ def head_gap_line(r: dict, limit: int = 8) -> str:
     warn = "⚠" if n else ""
     return (f"{warn}列首缺字：缺字 {r['n_gap']} 处、疑漏切 {r['n_doubt']} 处（只告警；排除：{sup}）"
             + (f"：页:列「参校多出的字」{head}" + ("…" if len(r["hits"]) > limit else "") if n else ""))
+
+
+def pack_char_doc(products: Path, book: str) -> dict | None:
+    """候选包（还没有书文的册）的字序：``<包根>/<册>/char_decide/p*.json`` 逐页逐列取字，没放行的格按 □（书文里就会是 □）。
+    没有 char_decide 返回 None（调用方印「未核（无书文、候选包也没有 char_decide）」）。"""
+    d = Path(products) / book / "char_decide"
+    pages = []
+    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+        try:
+            raw = json.loads(f.read_text(encoding="utf-8"))
+            r = raw.get("char_decide") or raw
+            cols = []
+            for c in r.get("columns") or []:
+                cells = [{"c": (x.get("char") if x.get("admit") else "□") or "□"} for x in sorted(c.get("chars") or [], key=lambda x: (x.get("slot") or 0))]
+                if cells:
+                    cols.append({"col": c["col"], "cells": cells})
+            pages.append({"page": int(f.stem[1:]), "columns": cols})
+        except (OSError, ValueError, KeyError):
+            continue
+    return {"pages": pages} if pages else None
+
+
+def find_book_text_char(bt: Path, text_id: str, vol: str) -> Path | None:
+    """book-text 仓里某册 default 版的 char.json（路径 Book/<c1>/<c2>/<c3>/<text_id>/default/<NN>.char.json）。"""
+    import glob
+    n = str(int(vol)) if str(vol).isdigit() else str(vol)
+    for pat in (f"{bt}/Book/*/*/*/{text_id}/default/{n.zfill(2)}.char.json", f"{bt}/Book/*/*/*/{text_id}/default/{n}.char.json"):
+        g = sorted(glob.glob(pat))
+        if g:
+            return Path(g[0])
+    return None
