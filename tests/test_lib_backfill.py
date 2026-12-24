@@ -470,14 +470,14 @@ def test_select_variant_partner_in_ref_text_is_real_opponent():
 
 
 def test_select_variant_pair_review_table():
-    """书线看图结果表：「进池」的字整对不入库；记旗且满 5 枚的字对没有「通过」记录不入库，有则照常入库；未满 5 枚照常入库记旗。"""
+    """书线看图结果表：「进池」的字整对不入库；记旗的字对（不论满几枚）照常入库、记旗（CV0 20:24Z）。"""
     cells = {"001:1:1:1": _cell("黑", channel="match_ref"), "001:1:2:1": _cell("為", channel="match_ref"),
              "001:1:3:1": _cell("於", channel="match_ref")}
     review = {("黑", "黒"): "进池", ("為", "爲"): "通过"}
     pool: list = []
     cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), review=review,
                         pair_total={("為", "爲"): 9, ("於", "扵"): 9})
-    assert sorted(pool) == ["001:1:1:1", "001:1:3:1"] and cand == {"為": ["001:1:2:1"]}   # 黑 进池；為 通过放行；於 满5枚无通过记录→不入库
+    assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"], "於": ["001:1:3:1"]}   # 黑 进池；其余记旗照常入库
     pool2: list = []
     cand2, _ = LB.select({"001:1:3:1": cells["001:1:3:1"]}, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(),
                          review={}, pair_total={("於", "扵"): 4})

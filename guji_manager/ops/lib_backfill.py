@@ -71,8 +71,8 @@ BOOK_FOLD_CHARS: dict[str, frozenset] = {      # 书 id → 书层归一字对�
 
 # 书线看图结果（CV0 20:09Z，数据表不写死在代码里）：`config/variant_pair_review.tsv`，列：书(id)、字、伴字、结论、看图人、日期。
 # 结论：「通过」＝看过没见到另一形，该对照常入库；「进池」＝见到另一形，该对在本书整对进池（凡放行字是这个字、不论伴字，一律不入刻例）。
-# 通用规则只有一条：记旗（伴字库里和整理本全文都没有）且本书满 `FLAG_REVIEW_MIN`（5）枚的字对，没有「通过」记录就不入库（进池留旗单）；
-# 新书走同一条路。看不清的不记「通过」，所以同样不入库。
+# 记旗（伴字库里和整理本全文都没有）的字对照常入库、只出旗单（CV0 20:24Z：看图抽样不再是合并条件）；`FLAG_REVIEW_MIN`（5）只管旗单收哪些对。
+# 数据表现在只记「进池」（书线、用户点选或换包发现另一形就加）。
 FLAG_REVIEW_MIN = 5
 VARIANT_REVIEW_TSV = Path(__file__).resolve().parent.parent / "config" / "variant_pair_review.tsv"
 
@@ -305,9 +305,6 @@ def _ref_pool_verdict(ch, gm_rec, state, lib_info, k, tie_gap, stat, notes, ref_
         if (review or {}).get(pk) == "通过":
             stat["书线看图已通过的字对→照常入库"] += 1
             return "admit"
-        if pair_total is not None and pair_total.get(pk, 0) >= FLAG_REVIEW_MIN:
-            stat["记旗满5枚、没有通过记录→先不入库（留旗单）"] += 1
-            return "pool"
         stat["伴字库里没有、整理本也没出现→照常入库（记旗）"] += 1
         if notes is not None:
             notes.setdefault("flag", []).append((k, ch, "".join(partners)))
