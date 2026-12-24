@@ -39,7 +39,6 @@ on:
 env:
   GUJI_LAND_STOP: "list"   # 收单侧同开（汉书、脉经仍排除）
   GUJI_LAND_STOP_AB_OK: "1"   # 同 land-web
-  GUJI_AI_PAUSE: "1"   # 12-24 21:20Z AI 批暂不自动落（GM3：「库首位＝书文现字」闸做好前；人裁照落）；定论后撤
   GUJI_DB_NO_GLYPH: "1"   # 12-24 GM2 急件：汉书 26/52、史記、康熙整簇点选的册，not_gold 修好（GM2 通知版本号）前不让事件消费进字形库；db push/sync 一概不碰字形库。恢复=GM2 通知新版本后去掉这行
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.69
