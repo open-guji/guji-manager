@@ -69,7 +69,7 @@ def test_human_level_admits_as_human(lib):
 
 def test_ai_level_admits_as_auto_with_level(lib):
     _seed(lib, "之", "auto")
-    glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm"}, batch="V-mj-img-x"), None)],
+    glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm", "ref": "十"}, batch="V-mj-img-x"), None)],
                   db_path=str(lib))
     r = _row(lib)
     assert r and r[0] == "十" and r[1] == "auto" and r[2]["level"] == "ai" and r[2]["batch"] == "V-mj-img-x"
@@ -92,7 +92,7 @@ def test_ai_does_not_override_human(lib):
 
 def test_ai_replaces_auto_and_counts(lib):
     _seed(lib, "之", "auto")
-    r = glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm"}), None)], db_path=str(lib))
+    r = glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm", "machine": "十"}), None)], db_path=str(lib))
     assert _row(lib)[:2] == ("十", "auto") and r.ai_auto == 1
 
 
@@ -129,3 +129,19 @@ def test_ai_variant_char_goes_to_pool_not_library(lib, monkeypatch):
     glyphdb_admit([(_ev({"shape": "為", "level": "human", "by": "someone@x.org"}, ts="2026-12-22T01:00:00Z"), None)], db_path=str(lib))
     assert _row(lib)[0] == "為" and _row(lib)[1] == "human"
     monkeypatch.setenv("GUJI_AI_VARIANT_POOL", "0")
+
+
+@pytest.mark.parametrize("pl,ok,basis", [
+    ({"basis": "vision"}, False, None), ({}, False, None), ({"basis": "carved_form", "ref": "木"}, False, None),
+    ({"ref": "十"}, True, "整理本同字"), ({"machine": "十"}, True, "机器首选同字"),
+    ({"basis": "glyph_wenyi"}, True, "文意"), ({"machine": "十", "cand": "干"}, True, "机器首选同字")])
+def test_ai_vision_only_not_admitted(lib, pl, ok, basis):
+    """CV0 12-24 21:53Z（用户 13:44 答「AI 只看图不算放行依据」）：level=ai 且没有文意／整理本同字／机器首选同字依据的，不入刻例；有依据的记 ai_basis。"""
+    _seed(lib, "之", "auto")
+    r = glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "claude-mj", "channel": "llm", **pl}), None)], db_path=str(lib))
+    row = _row(lib)
+    assert bool(row and row[0] == "十") == ok
+    if ok:
+        assert row[2]["ai_basis"] == basis
+    else:
+        assert r.ai_vision_pool == 1 and r.ai_auto == 0
