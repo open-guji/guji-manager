@@ -44,6 +44,12 @@ def _ev_vol(e) -> str:
     return _vol(getattr(e.target, "book", None) or "")
 
 
+def _same_vol(a, b) -> bool:
+    """册号混写（1／01／001／vol01）视为同册，比对事件与清单行时用（GM4 12-24）。"""
+    from .volkey import cmp_key
+    return cmp_key(a) == cmp_key(b)
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -107,7 +113,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     from .ai_hold import _SRC_OK
     if cls in BC.NEEDS_SOURCE and not _SRC_OK.search(src):
         return "拒收", "用户定口径的出处要含文件路径或消息号（原话出处）", "", None
-    mine = [e for e in events if e.kind == "confirm" and _ev_vol(e) == vol and _ev_u(e) is not None and int(_ev_u(e)) == u]
+    mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)

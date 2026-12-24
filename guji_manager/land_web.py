@@ -37,6 +37,7 @@ from .owner_ids import anon_ids, member_codes, owner_anon_map
 from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
+from .volkey import cmp_key
 
 A_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8），每个叠格各有 u、各是一条票
 # 本人匿名号 → 人裁 by：名单在仓外，见 owner_ids
@@ -1834,7 +1835,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         if one_x:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
         evts = [str(v["item"]) for v in ready if v.get("_vol") == vol and str(v.get("item", "")).startswith("evt_")][:3]
-        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and str(c["vol"]) == str(vol)}
+        cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and cmp_key(c["vol"]) == cmp_key(vol)}
         prov = provenance or (" ".join(sorted(cprov)) if cprov else None) or (" ".join(evts) if evts else None)   # 提交信息「版本记录」行要带出处（GUJI／evt_／op_），否则 book-text 每日合并检查报缺
         r = do_book(wt, ws_dir, vol, text_id, exp, note=f"{vol} 网站票快道落定：{len(edits)} 格" + (f"；批次 {batch}" if new else "") + (f"；出处 {prov}" if prov else ""), push=True,
                     provenance=prov, source="land-web",
