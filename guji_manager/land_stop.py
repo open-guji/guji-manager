@@ -14,9 +14,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-_DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
+_PKG_DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
+#: 运行时名单目录（GM4 12-24，GM2 同意）：GUJI_LAND_STOP_DIR 指到「启动前从 manager dev 取来」的目录时读它，不读随 tag 固定的副本。
+#: 目录里缺文件、行数为 0、表头不对、行数比包内副本少一成以上，都当名单坏＝四本整本不落（不许当空名单放行）。
+_RUNTIME = bool(os.environ.get("GUJI_LAND_STOP_DIR", "").strip())
+_DIR = Path(os.environ["GUJI_LAND_STOP_DIR"]) if _RUNTIME else _PKG_DIR
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
+MIN_KEEP = 0.9          # 运行时名单行数不得低于包内副本的这个比例
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
@@ -37,12 +42,16 @@ def _vol(v) -> str:
 
 def _read(path: Path, need: int) -> list[list[str]]:
     rows = []
+    head = False
     for ln in path.read_text(encoding="utf-8").splitlines():
         if not ln.strip() or ln.startswith("#"):
             continue
         c = ln.split("\t")
         if c[0] == "书":            # 表头
+            head = True
             continue
+        if not head:
+            raise ValueError(f"{path.name} 表头不对或缺失（第一行不是「书…」）")
         if len(c) < need:
             raise ValueError(f"{path.name} 有列数不够的行：{ln[:60]}")
         rows.append(c)
@@ -59,6 +68,18 @@ def load() -> tuple[set, set, str | None]:
         return _cache["v"]
     try:
         prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
+        if _RUNTIME and (not prow or not urow):      # 包内名单为空仍等同不启用（旧语义）；运行时取来的空名单不放行
+            raise ValueError(f"名单行数为 0（页 {len(prow)}／u {len(urow)}）")
+        if _RUNTIME:
+            bp, bu = _read(_PKG_DIR / PAGES_F.name, 4), _read(_PKG_DIR / US_F.name, 5)
+            if len(prow) < MIN_KEEP * len(bp) or len(urow) < MIN_KEEP * len(bu):
+                raise ValueError(f"运行时名单比包内副本少一成以上（页 {len(prow)}／{len(bp)}，u {len(urow)}／{len(bu)}），等人确认")
+            try:
+                src = (_DIR / ".source").read_text(encoding="utf-8").strip()
+            except OSError:
+                src = "（无 .source）"
+            import sys
+            print(f"[land_stop] 名单取自运行时目录 {_DIR}，来源 {src}，页 {len(prow)} 行、u {len(urow)} 行", file=sys.stderr)
         for c in prow + urow:
             if BOOKS.get(c[0]) != c[1]:
                 raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
@@ -351,7 +372,7 @@ def load_geom_pages(path=None) -> dict[tuple[str, str, int], tuple[str, str, str
     都在名单里：账里页状态戳变了、或书文 cord 这页的包版本变了（换包），名单对这页就失效。读不到＝空（不放过任何页）。"""
     import csv
     from pathlib import Path
-    p = Path(path) if path else Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST
+    p = Path(path) if path else _DIR / GEOM_LIST
     out: dict = {}
     try:
         for r in csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"):

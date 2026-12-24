@@ -260,3 +260,64 @@ def test_geom_page_whitelist(tmp_path):
     assert LS.card_frame_check(cb([60, 60, 140, 200]), cord, "5:1:1", 7, page_geom_ok=True)[0]
     # 挂错邻格：名单页也照拦
     assert LS.card_frame_check(cb([100, 205, 100, 100]), cord, "5:1:1", 7, page_geom_ok=True)[1]["kind"] == "挂错邻格"
+
+
+# ── 运行时名单目录（GM4 12-24，GM2 同意）：取不到、0 行、表头不对、比包内副本少一成以上＝四本整本不落 ──
+PH = "书\tws\t册\t页\t原因\n"
+UH = "书\tws\t册\t书文格\tu\t书文字\t账字\n"
+
+
+def _runtime(tmp_path, monkeypatch, pages, us, pkg_pages=10, pkg_us=10):
+    pkg, run = tmp_path / "pkg", tmp_path / "run"
+    pkg.mkdir(exist_ok=True); run.mkdir(exist_ok=True)
+    (pkg / "停落名单-页.tsv").write_text(PH + "".join(f"汉书\t{HS}\t1\t{i}\tx\n" for i in range(1, pkg_pages + 1)), encoding="utf-8")
+    (pkg / "停落名单-u.tsv").write_text(UH + "".join(f"汉书\t{HS}\t1\t1:1:1:1\t{i}\ta\tb\n" for i in range(1, pkg_us + 1)), encoding="utf-8")
+    if pages is not None:
+        (run / "停落名单-页.tsv").write_text(pages, encoding="utf-8")
+    if us is not None:
+        (run / "停落名单-u.tsv").write_text(us, encoding="utf-8")
+    monkeypatch.setattr(LS, "_RUNTIME", True)
+    monkeypatch.setattr(LS, "_PKG_DIR", pkg)
+    monkeypatch.setattr(LS, "_DIR", run)
+    monkeypatch.setattr(LS, "PAGES_F", run / "停落名单-页.tsv")
+    monkeypatch.setattr(LS, "US_F", run / "停落名单-u.tsv")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+
+
+def _p(n):
+    return PH + "".join(f"汉书\t{HS}\t1\t{i}\tx\n" for i in range(1, n + 1))
+
+
+def _u(n):
+    return UH + "".join(f"汉书\t{HS}\t1\t1:1:1:1\t{i}\ta\tb\n" for i in range(1, n + 1))
+
+
+def test_runtime_ok_and_logs_source(tmp_path, monkeypatch, capsys):
+    _runtime(tmp_path, monkeypatch, _p(10), _u(10))
+    (tmp_path / "run" / ".source").write_text("guji-manager dev abc123", encoding="utf-8")
+    assert "页" in LS.check(HS, "1", 3, None)
+    assert LS.check(HS, "1", 99, 99999) is None
+    assert "abc123" in capsys.readouterr().err
+
+
+def test_runtime_missing_file_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, None, _u(10))
+    assert "一律不落" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_zero_rows_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, PH, _u(10))
+    assert "行数为 0" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_bad_header_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, "汉书\t" + HS + "\t1\t1\tx\n", _u(10))
+    assert "表头" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_shrink_over_10_percent_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, _p(8), _u(10))
+    assert "少一成" in LS.check(HS, "1", 99, None)
+    _runtime(tmp_path, monkeypatch, _p(10), _u(9))     # 正好 9/10 不算少一成以上
+    assert LS.check(HS, "1", 99, None) is None
