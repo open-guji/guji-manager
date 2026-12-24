@@ -1,1 +1,0 @@
-- AI 只看图认字不算放行依据：对账结案（settle_sync）也认——看图／刻形／两路盲看／夹注宋的 AI 决定若没有整理本／参校本同字，不再把待审卡关掉（以前落不了字、卡却被关，既不落也不显示）；三处共用 `ai_hold.vision_only_unbacked`。「只看图」类别表只许加严：`GUJI_VISION_ONLY_BASIS` 与 `config/ref_coord_tier.json` 只能往缺省四类里加，删不掉（CV0 12-24 21:51Z）。
