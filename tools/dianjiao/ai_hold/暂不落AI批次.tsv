@@ -2,12 +2,7 @@
 # 列：ws<TAB>批次<TAB>原因<TAB>谁放开。人裁不受影响。
 # 12-22 QTW 字库异体线抽查报完、8 批已核，名单撤空（原 jys-1215／ry-zy-mb-rr-1215／near／yiyi 四行）；47 格撤放行另见 撤放行格.tsv。
 # 下次再启用：先确认 swap／land_text 路 merge_chars 带 block_new（已接，块表来自本名单＋撤放行格.tsv），cv 重放／collect 读裁定库那两条不过这里。
-995ejelvk0	R-995ejelvk0-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
-988g3f0wsu	R-988g3f0wsu-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
 988g89tszv	R-988g89tszv-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
 988g25ri0x	R-988g25ri0x-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
-99k3i35yww	R-99k3i35yww-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
-96mid1ogzk	R-96mid1ogzk-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
-siku-zongmu	R-96mid1ogzk-zuzi-ai-*	12-24 by=claude-zuzi 来源不明的 AI 裁定（只文意／书影非独立，含己已巳、天夭），来源说清前不落	Book／总负责 Agent 说清来源后放开
 988g44mdch	*	12-24 WYG 三国志线：书面同意前不落任何 AI 级裁定（文意批 1,776 行等）；人裁照收	WYG 三国志线书面同意后放开
 988g3f0wsu	*	12-24 SJ/汉书01线：史記文意 AI 批书面同意前不落（人裁照收）	史記线书面同意后放开
