@@ -113,6 +113,14 @@ def test_runner_bench_skipped_is_blocked(tmp_path):
     assert j.res and j.calls[0][1]["write"] is False                   # 结果照样写回；不发布就用读令牌
 
 
+def test_runner_bench_no_gold_is_blocked_no_data(tmp_path):
+    from guji_manager.jobs import runner as R
+    j = _job(tmp_path, {"id": "cut-2d", "book": "988g3f0wsu"}, _write("no_gold", items=0))
+    with pytest.raises(R.StageError) as e:
+        j.run_bench()
+    assert e.value.outcome == "blocked" and "无数据" in str(e.value) and j.res
+
+
 def test_runner_bench_failed(tmp_path):
     from guji_manager.jobs import runner as R
     j = _job(tmp_path, {"id": "cut-2d", "book": "988g3f0wsu"}, _write("failed"))

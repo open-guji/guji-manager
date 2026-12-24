@@ -79,6 +79,12 @@ class StageError(Exception):
         self.outcome, self.code, self.env = outcome, code, env
 
 
+#: cv pipeline 某步这批页全失败（或 --strict-pages 下有页失败）的退出码（cv #2322 `cli_v2.EXIT_STEP_FAILED`）
+EXIT_STEP_FAILED = 4
+#: cv 逐步失败行「✗ row_segment：188/188 页失败（p1、p2…）；首条错误：…」（汇总行「✗ 有步骤整步失败…」不算）
+_STEP_ALL_FAILED = re.compile(r"^✗ (?!有步骤)\S+：\d+/\d+ 页失败")
+
+
 def _why(lines: list[str], code: int | None = None) -> str:
     """失败输出里最能说明原因的一行。有 traceback 取它最后一行异常；没有 traceback 只认 ✗／SystemExit 行；
     都没有就直说「返回码 N，无 traceback」并带最后一行（#31211：输出里表头「RuntimeError: 字按通道」被当成了真错）。全文在日志里。"""
@@ -454,6 +460,7 @@ class Job:
                 raise StageError(outcome, f"{abort_on[1]}（本单已提前停止，不再跑后面的页）：{msg}", 1)
         code = self.proc.wait()
         self.proc = None
+        self.last_code = code
         if self.cancel.is_set():
             raise Cancelled()
         out = "".join(buf)
@@ -1452,7 +1459,7 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        return self.guji(*args, abort_on=STALE_ABORT)
+        return self.guji(*args, abort_on=STALE_ABORT, ok=(0, EXIT_STEP_FAILED))
 
     def _check_pipeline_out(self, out: str) -> None:
         sp = self.spec
@@ -1467,6 +1474,10 @@ class Job:
                     data={"lines": [redact(x) for x in first]})
             self.log.write("[run] 各步第一条失败页：\n  " + "\n  ".join(first) + "\n")
             self.log.flush()
+        if getattr(self, "last_code", 0) == EXIT_STEP_FAILED:
+            bad = [redact(ln.strip())[:300] for ln in out.splitlines() if _STEP_ALL_FAILED.match(ln.strip())]
+            raise StageError("failed", "pipeline 有步骤这批页全失败（退出码 4）：" + ("；".join(bad[:4]) or _why(out.splitlines())),
+                             EXIT_STEP_FAILED)
         m = re.search(r"⚠ (\d+) 页失败[^\n]*", out)
         if m:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
@@ -1565,7 +1576,8 @@ class Job:
         """跑一个 benchmark（`guji bench run`），结果写回任务结果；不存包、不推库（`--publish` 只写 bench_runs 一张表）。
 
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
-        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
+        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。
+        例外：出的结果**全是** no_gold（这本书没有金标）记 blocked「无数据」，免得被当成跑过、两臂无差（CV0 2026-12-23）。"""
         b = self.spec["bench"]
         root = self.dir / "bench-results"
         try:
@@ -1583,6 +1595,7 @@ class Job:
         if not outs:
             raise StageError("failed", f"guji bench run 没写出 result.json（{root}）")
         worst = None
+        states = set()
         rank = {"ok": 0, "no_gold": 1, "regressed": 2, "skipped": 3, "failed": 4}
         for rj in outs:                                     # @套名会出好几份
             d = json.loads(rj.read_text(encoding="utf-8"))
@@ -1596,8 +1609,11 @@ class Job:
             pv = (d.get("primary") or {})
             self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
                     + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
+            states.add(d["status"])
             if worst is None or rank.get(d["status"], 4) > rank.get(worst["status"], 4):
                 worst = d
+        if states == {"no_gold"}:
+            raise StageError("blocked", f"无数据：没有金标，什么也没量（{worst.get('reason', '')[:300]}；结果已写回）")
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":

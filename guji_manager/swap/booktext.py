@@ -1873,6 +1873,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
+    try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
+        from ..juanti_check import check as _jt_check
+        _jt = [f for f in _jt_check([(chapter, new_char)], min_titles=2)["findings"] if f.get("level") == "hard"]
+        if _jt:
+            notes.append(f"卷题检查：新包这章 {len(_jt)} 个卷题行读不成数或接不上（只告警，请对图）：" + "；".join(
+                f"第{f['page']}页「{f['text']}」" for f in _jt[:6]))
+    except Exception:  # noqa: BLE001 —— 告警项不拖垮换包
+        pass
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
     skip = _text_skip_off_new(bk, prot_old, new_char)
     if skip:          # 不出正文的页（册配置 text_skip_pages，#1763）：这几页整页离开文本，上面的人裁／手改不算丢（人裁事件不动）
@@ -2057,6 +2065,26 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
     for _e in _drop_errs:
         problems.append("保留清单 " + _e)
+    if merge and ws is not None:      # 排除名单清空旧字（GM2 12-24，三国志 15 col1 欽定四庫全書）：旧书文有字、新包有格却被 pipeline 排除名单排掉
+        try:
+            from . import excluded_check as _EX
+            _pd = next((Path(ws) / "products" / c for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)])
+                        if (Path(ws) / "products" / c / "char_decide").is_dir()), None)
+            if _pd is None:
+                notes.append("排除名单检查没做：本机没有这册新包产物（products/<册>/char_decide）")
+            else:
+                _exg = _EX.excluded_lost(rows, _EX.load_excluded(_pd))
+                _bad, _ok, _hum = _EX.summarize(_exg)
+                if _hum:
+                    notes.append(f"人点的排除、旧书文有字 {len(_hum)} 列（重跑后这些格不出字，换包会丢，请书线核）：" + "；".join(_hum[:8]))
+                if _ok:
+                    notes.append("排除名单清空旧字，已点名放行：" + "；".join(_ok[:8]))
+                if _bad:
+                    problems.append(f"排除名单清空旧字 {len(_bad)} 列（旧书文有字、新包切分层有格，却被 pipeline 排除名单排成不出字，"
+                                    "整列会丢）：" + "；".join(_bad[:8]) + "。先改排除名单（crop_exclusions）重算；"
+                                    "确认该列本来就不要，GUJI_SWAP_EXCLUDED_OK=\"页:列=理由\" 点名放行")
+        except Exception as _e:  # noqa: BLE001 —— 检查本身出错不拖垮换包，但要说出来
+            notes.append(f"排除名单检查出错没做完：{type(_e).__name__}: {_e}")
     mc = [r for r in rows if r.get("merge_conflict")]
     if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
         problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))

@@ -599,3 +599,19 @@ def test_cell_event_rows_idempotent_and_level():
     assert e["target"]["key"] == "23:5:3:7" and e["target"]["anchor"] == {"u": 14067, "source_rev": 3}
     (h,) = LW.cell_event_rows([{**v, "_cf_level": "human"}], "t", None)
     assert h["id"] != e["id"] and h["payload"]["level"] == "human"
+
+
+def test_cell_file_ai_needs_reviewed_batch(monkeypatch):
+    """--cell-file 的 AI 级点名也只落已复核批（同 --from-batch）；没写批或批未登记→拒落；human 级不受影响。"""
+    import pytest
+    from guji_manager import land_web as LW
+    import guji_manager.ai_hold as H
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: b == "ok-batch")
+    monkeypatch.setattr(LW, "_d1", lambda: object())
+    monkeypatch.setattr(LW, "ws_of", lambda db, t: "ws")
+    cv = [{"vol": "1", "u": 1, "char": "字", "prov": "GUJI-1", "a": "", "level": "ai", "src": "GM2/x", "batch": "gm2-lacuna-fill-1224"}]
+    with pytest.raises(SystemExit) as e:
+        LW.run("988g3f0wsu", apply=False, cell_votes=cv)
+    assert "未复核" in str(e.value) and "已复核批.tsv" in str(e.value)
+    with pytest.raises(SystemExit):
+        LW.run("988g3f0wsu", apply=False, cell_votes=[{**cv[0], "batch": None}])
