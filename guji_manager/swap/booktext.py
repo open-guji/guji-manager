@@ -1368,6 +1368,29 @@ def _och_get(old_char: dict, addr: str):
     return None
 
 
+def hold_unaccepted_pair_clf(new_char: dict, rows: list[dict], old_char: dict, prot_new: dict | None, signals: dict[str, dict]) -> list[tuple[str, str | None, str]]:
+    """异体分类器（pair_clf）放行、用户未验收的格不落书文（CV4 12-24 pair_clf，协调者 22:33Z）：它放行的包字若已被合并写进 ``new_char``，
+    改回旧书文字（旧格是 □／没有就留 □）；该格有人裁／手改（``prot_new``）不动。``signals``＝``machine_audit.pack_signals`` 的结果
+    （``pair_clf``＝True 是未验收，没给书 id 时一律按未验收）。**就地改 new_char**，返回 [(新格号, 旧书文字, 被挡的包字)]。"""
+    n2o = {r["new"]: r["old"] for r in rows if r.get("new") and r.get("old")}
+    out: list[tuple[str, str | None, str]] = []
+    for a, x in _chars(new_char):
+        sg = signals.get(a) or signals.get(re.sub(r"^\d+:", "", a, count=1) if a.count(":") >= 3 else a)
+        if not (sg and sg.get("pair_clf")) or a in (prot_new or {}):
+            continue
+        c = x.get("c")
+        if not c or c in PLACEHOLDER_SET or c != sg.get("char"):
+            continue
+        old_c = _och_get(old_char, n2o[a]) if a in n2o else None
+        if old_c == c:
+            continue
+        x["c"] = old_c if (old_c and old_c not in PLACEHOLDER_SET) else BLANK
+        if x["c"] == BLANK:
+            x.pop("guess_c", None)
+        out.append((a, old_c, c))
+    return out
+
+
 def delete_allow() -> dict[str, str]:
     """单格放行删有字格：env GUJI_SWAP_DELETE_OK="18:8:23a=KX 看图确认…;格=依据"。依据必填；只放行点名的格，不等于整体放开删字。"""
     out: dict[str, str] = {}
@@ -2228,6 +2251,18 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     _n2cell[n].pop("lacuna", None)
                     _n2cell[n].pop("guess_c", None)
                     chars.setdefault("put_char", []).append((n, _och_get(old["char"], o), ch, ch))
+    if merge and ws is not None:      # 异体分类器放行、用户没验收的格不落书文（pair_clf，CV4 12-24；名单 config/pair_clf_accepted.json 缺省空＝全未验收）
+        try:
+            from ..machine_audit import pack_signals as _psig
+            _pdc = next((Path(ws) / "products" / c for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)])
+                         if (Path(ws) / "products" / c / "char_decide").is_dir()), None)
+            if _pdc is not None:
+                _held_pc = hold_unaccepted_pair_clf(new_char, rows, old["char"], prot_new, _psig(_pdc.parent, _pdc.name, ws_id))
+                if _held_pc:
+                    chars["pair_clf_unaccepted"] = _held_pc
+                    notes.append(f"异体分类器放行、用户未验收，{len(_held_pc)} 格包字不落、保书文现字：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_pc[:8]))
+        except Exception as _e:  # noqa: BLE001
+            notes.append(f"异体分类器未验收检查没做（{type(_e).__name__}）：本册包里没有 pair_clf 格时不影响；有的话请人核")
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
@@ -2298,6 +2333,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except (OSError, ValueError, KeyError):
             pass
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
+    try:                                   # 列首缺字（口径 F）：只告警、不拦；没有参校本印「未核」（GM2 12-24）
+        from ..ops import head_gap_report as _HG
+        if ws_id:
+            _hg = _HG.head_gap_check(new_char, ws_id, str(int(chapter)) if str(chapter).isdigit() else str(chapter))
+            notes.append(_HG.head_gap_line(_hg))
+    except Exception as _e:                # noqa: BLE001
+        notes.append(f"列首缺字：未核（{type(_e).__name__}: {_e}）")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     vol = int(chapter)

@@ -1,16 +1,11 @@
 """异体字对分类器放行通道（cv dev 988b3b65，channel=pair_clf、provenance=match）在 manager 里的口径（CV0／CV4 12-24，GM2 写）。
 
+- 验收前一律按待审、不进字形库、不落书文：见 ``pair_clf_gate``（GM4）；换包合并后 ``swap.booktext.hold_unaccepted_pair_clf`` 把没验收的包字改回旧书文字。
 - 它是**机器放行**：``provenance=match`` 只表示字形匹配通道，**不是整理本同字**，不能当「整理本／参校本同字」那条独立依据去改书文已有字
   （``ai_hold.vision_only_unbacked`` 只认事件载荷 ``ref``／机器首选，对账、换包保现字都不看 channel）；放行的格不入刻例（``lib_backfill.released_by_pair_form``）。
 - 与整理本字、库首位冲突没放的，记 ``evidence.pair_clf_admit_conflict={pair, model, ref, coord, lib_top}``，待审卡上写成一句人话（本模块）。
 """
-CHANNEL = "pair_clf"
-
-
-def is_pair_clf(ch: dict | None) -> bool:
-    """这一格是不是异体分类器放行的（通道名或证据里有 pair_clf_admit）。"""
-    ev = (ch or {}).get("evidence") or {}
-    return (ch or {}).get("channel") == CHANNEL or bool(ev.get("pair_clf_admit"))
+from .pair_clf_gate import is_pair_clf   # noqa: F401  判法只留 pair_clf_gate 一处（GM4 c8884001）
 
 
 def conflict_note(ev: dict | None) -> str | None:

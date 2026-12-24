@@ -217,9 +217,10 @@ def test_settle_vision_only_respects_basis_class():
 def test_pair_clf_is_machine_release_not_ref_evidence():
     """CV4 pair_clf 通道（provenance=match）：按机器放行对待，不是整理本同字的独立依据；冲突写成一句人话。"""
     from guji_manager import pair_clf_note as N
+    from guji_manager.pair_clf_gate import is_pair_clf, unaccepted
     from guji_manager.ops.lib_backfill import released_by_pair_form
     ch = {"channel": "pair_clf", "provenance": "match", "evidence": {"pair_clf_admit": {"pair": "髙高", "char": "髙"}}}
-    assert N.is_pair_clf(ch) and released_by_pair_form({"channel": "pair_clf", "evidence": {}})       # 不入刻例
+    assert is_pair_clf(ch) and unaccepted(ch, "书") and released_by_pair_form({"channel": "pair_clf", "evidence": {}})       # 不入刻例
     # 事件载荷没有 ref（整理本字）时，basis 是看图类的不会因为 channel／provenance 变成有依据
     assert H.vision_only_unbacked("vision", "髙", None) and H.ai_overwrite_hold("高", "髙", "vision", ref=None) is not None
     note = N.conflict_note({"pair_clf_admit_conflict": {"pair": "髙高", "model": "髙", "ref": "高", "coord": "高", "lib_top": "高"}})
@@ -261,3 +262,16 @@ def test_non_variant_pairs_prefers_cv_file_and_falls_back(tmp_path, monkeypatch)
     assert non_variant_pairs() == mine                                            # cv 文件是空的：退回本仓
     f.write_text(json.dumps({"pairs": [{"pair": "甲乙", "source": "x"}]}), encoding="utf-8")
     assert non_variant_pairs() == frozenset({frozenset("甲乙")})                  # cv 有就读 cv 的
+
+def test_swap_holds_unaccepted_pair_clf_cells():
+    """换包合并后：pair_clf 放行但用户没验收的包字不落，改回旧书文字；有人裁的格不动；旧格 □ 就留 □。"""
+    from guji_manager.swap.booktext import hold_unaccepted_pair_clf
+    cell = lambda a, c: {"a": a, "c": c}           # noqa: E731
+    new = {"pages": [{"columns": [{"cells": [cell("1:1:1", "髙"), cell("1:1:2", "髙"), cell("1:1:3", "髙"), cell("1:1:4", "甲")]}]}]}
+    old = {"pages": [{"columns": [{"cells": [cell("1:1:1", "高"), cell("1:1:2", "□"), cell("1:1:3", "高"), cell("1:1:4", "甲")]}]}]}
+    rows = [{"new": f"1:1:{i}", "old": f"1:1:{i}"} for i in (1, 2, 3, 4)]
+    sig = {a: {"pair_clf": True, "char": "髙"} for a in ("1:1:1", "1:1:2", "1:1:3")}
+    out = hold_unaccepted_pair_clf(new, rows, old, {"1:1:3": "髙"}, sig)       # 1:1:3 有人裁：不动
+    got = {x["a"]: x["c"] for x in new["pages"][0]["columns"][0]["cells"]}
+    assert got == {"1:1:1": "高", "1:1:2": "□", "1:1:3": "髙", "1:1:4": "甲"}
+    assert [a for a, _o, _c in out] == ["1:1:1", "1:1:2"]

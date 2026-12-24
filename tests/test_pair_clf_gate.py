@@ -20,22 +20,23 @@ def test_is_pair_clf_by_channel_or_evidence():
     assert not G.is_pair_clf(None)
 
 
-import json
+COLS = ("clf", "pair", "book", "n_exam", "n_wrong", "upper", "exam_path", "exam_sha256", "basis")
 
 
 def _row(pair="髙高", book="B1", n=300, k=0, clf="x", **kw):
-    return {"clf": clf, "pair": pair, "book": book, "n_exam": n, "n_err": k, "upper95": 0.0099, "exam_list": "exam/a.tsv",
-            "exam_sha256": "ab", "basis": "KX 转述", "passed": n >= 30 and k == 0, **kw}
+    d = {"clf": clf, "pair": pair, "book": book, "n_exam": n, "n_wrong": k, "upper": 0.0099, "exam_path": "exam/a.tsv",
+         "exam_sha256": "ab", "basis": "KX 转述", **kw}
+    return d
 
 
-def _pl(tmp_path, rows, clf="x"):
-    p = tmp_path / "pair_clf_pass.json"
-    p.write_text(json.dumps({"clf": clf, "rows": rows}, ensure_ascii=False), encoding="utf-8")
+def _pl(tmp_path, rows, cols=COLS):
+    p = tmp_path / "pair_clf_passlist.tsv"
+    p.write_text("\t".join(cols) + "\n" + "\n".join("\t".join(str(r.get(c, "")) for c in cols) for r in rows) + "\n", encoding="utf-8")
     return str(p)
 
 
 def test_unaccepted_without_passlist(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.json"))        # 读不到
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.tsv"))        # 读不到
     assert G.unaccepted(_rec(), "988g89tszv")
     assert not G.unaccepted({"channel": "match_ref"}, "988g89tszv")
 
@@ -50,18 +51,14 @@ def test_passlist_accepts_only_listed_book_pair_and_fingerprint(tmp_path, monkey
 
 
 def test_passlist_rejects_thin_wrong_missing_fields_and_row_fingerprint(tmp_path, monkeypatch):
-    for rows in ([_row(n=29)], [_row(k=1)], [_row(n=100)],                    # 不足 30／有错／合并 N=100 上界>1%
-                 [_row(exam_sha256="")], [_row(basis="")], [_row(exam_list="")],   # 缺项不收
+    for rows in ([_row(n=29)], [_row(k=1)], [_row(n=100)], [_row(), _row(pair="德徳", clf="y")],                    # 不足 30／有错／合并 N=100 上界>1%
+                 [_row(exam_sha256="")], [_row(basis="")], [_row(exam_path="")],   # 缺项不收
                  [_row(clf="")]):
         monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, rows))
         assert G.unaccepted(_rec(), "B1"), rows
-    p = tmp_path / "bad.json"
-    p.write_text("not json", encoding="utf-8")
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(p))
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row()], cols=COLS[:7]))          # 缺 exam_sha256／basis 两列
     assert G.unaccepted(_rec(), "B1")
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(extra="1")]))                 # 多键不报错
-    assert not G.unaccepted(_rec(), "B1")
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(passed=False)]))              # 清单写没过但数字够：以自己重算为准
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(extra="1")], cols=COLS + ("extra",)))   # 多列不报错
     assert not G.unaccepted(_rec(), "B1")
 
 
@@ -71,7 +68,7 @@ def test_pair_is_unordered(tmp_path, monkeypatch):
 
 
 def test_unreadable_passlist_logs_reason(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.json"))
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.tsv"))
     with caplog.at_level("WARNING"):
         assert G.unaccepted(_rec(), "B1")
     assert "读不到" in caplog.text
@@ -135,11 +132,11 @@ def test_data_dir_and_cv_repo_must_agree(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "cv_repo", lambda: c)
     (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
     old = _pl(tmp_path / "a", [_row(n=299)]); new = _pl(tmp_path / "b", [_row(n=300)])
-    (d / G.PASS_REL).write_text(open(old,encoding="utf-8").read(), encoding="utf-8")
+    (d / G.PASS_REL).write_text(open(old).read(), encoding="utf-8")
     assert not G.unaccepted(_rec(), "B1")                 # 只有数据目录一份：读它
-    (c / G.PASS_REL).write_text(open(new,encoding="utf-8").read(), encoding="utf-8")
+    (c / G.PASS_REL).write_text(open(new).read(), encoding="utf-8")
     assert G.unaccepted(_rec(), "B1")                     # 两份不一致：一律不放
-    (d / G.PASS_REL).write_text(open(new,encoding="utf-8").read(), encoding="utf-8")
+    (d / G.PASS_REL).write_text(open(new).read(), encoding="utf-8")
     assert not G.unaccepted(_rec(), "B1")                 # 一致：放
 
 
@@ -152,5 +149,5 @@ def test_only_user_allowed_pairs(tmp_path, monkeypatch, caplog):
         with caplog.at_level("WARNING"):
             assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": pair}}), "B1"), pair
     assert "不在用户准许的名单里" in caplog.text
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(), _row(pair="別别")]))     # 名单外的行不放，名单内的不受影响
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(), _row(pair="別别")]))
     assert not G.unaccepted(_rec(), "B1")

@@ -188,3 +188,11 @@ def test_juanti_and_guanxian_classes():
                        "missing": [], "declared": {}})
     assert res["page_kinds"]["guanxian"] == [1] and res["page_kinds"]["juanti"] == [5]
     assert res["confident_pages"].get("guanxian") == [1] and "juanti" not in res["confident_pages"]
+
+
+def test_merge_params_into_yaml_adds_only_new_pages():
+    text = "id: '05'\nparams:\n  border_detect:\n    vline_overrides:\n      9: [1, 2]\n"
+    new, n = PKD.merge_params_into_yaml(text, {"border_detect": {"vline_overrides": {9: [7], 1: [10, 20]},
+                                                                 "col_kind_pages": {1: {1: "body"}}}})
+    assert n == 2 and "9:" in new and "[7]" not in new          # 已写过的页不动
+    assert PKD.merge_params_into_yaml(new, {"border_detect": {"vline_overrides": {1: [0]}}})[0] is None

@@ -77,7 +77,10 @@ def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0, sparse: d
     # 官衔页（欽定四庫全書书名框＋校官衔名，无版框，双叶拼页，cv special_page.classify_guanxian，GM2 12-24）：先于 spread 判，
     # 否则被一刀当封面跳过、一字不出。旧 cv 没有就跳过。
     if gx is not None and getattr(sp, "classify_guanxian", None) and sp.classify_guanxian(gx):
-        return "guanxian", f"双叶拼页＋书名框＋框外 {gx['short_cols']} 条衔名短列"
+        kind = getattr(sp, "guanxian_kind", lambda f: "spread")(gx)
+        return "guanxian", {"spread": f"双叶拼页＋书名框＋框外 {gx['short_cols']} 条衔名短列",
+                            "names": f"衔名叶（无框、{gx['short_cols']} 条衔名短列）",
+                            "title": "书名叶（欽定四庫全書双线框）"}.get(kind, "官衔页")
     if is_spread(gate):
         return "spread", "页闸旗 page_size_odd：双叶横拼（两叶拼一张，版心列数对不上）"
     n_cols = int((feat or {}).get("n_cols") or 0)
@@ -189,7 +192,7 @@ def scan(book, store, pages: list[int]) -> dict:
         feat = sp.page_features(gray, b["top"]["y_at_right"], b["bottom"]["y_at_right"], xs)
         sparse_fn, gx_fn = getattr(sp, "sparse_col_features", None), getattr(sp, "guanxian_features", None)
         sparse = sparse_fn(gray, b["top"]["y_at_right"], b["bottom"]["y_at_right"], xs) if sparse_fn else None
-        gx = gx_fn(gray) if gx_fn and gray.shape[1] / gray.shape[0] >= getattr(sp, "GX_SPREAD_WH", 9) else None
+        gx = gx_fn(gray) if gx_fn else None                       # 官衔页三种形态（双叶拼／只有衔名叶／只有书名叶），单叶也要判
         gate = ((store.read_raw(book.id, "border_detect_gate", page_key(p)) or {}).get("border_detect_gate_manifest"))
         h = gray.shape[0]
         ink = float(sp._binarize(gray)[int(.06 * h):int(.94 * h), int(.05 * w):int(.95 * w)].mean())
@@ -333,3 +336,59 @@ def print_report(res: dict, *, show: int = 40) -> None:
             print(f"  p{d['page']}：点名 {d['declared']}，探测 {d['detected']}")
         if len(res["disagree"]) > show:
             print(f"  …另 {len(res['disagree']) - show} 页，见 --json")
+
+
+def guanxian_recipe(book, pages: list[int]) -> tuple[dict, list[int]]:
+    """官衔页要写进册配置的页级参数（GM2 12-24：副本端到端汉书05 p1 53 格、史記05 p1 54 格全对）。
+
+    官衔页无版框，第一步探不出线，要给：``border_detect.vline_overrides``（cv ``guanxian_layout`` 按墨带算的列窗）、
+    ``border_detect／border_detect_gate／column_gate.expected_cols_pages``、``border_detect.col_kind_pages`` 全标 body
+    （不标的话相邻窄窗会被「假竖线劈开的半列」判掉，史記 05 p1 最淡两列因此 0 格）、职名页分支 ``roster``。
+    返回 ({step: {参数: {页: 值}}}, 算不出窗的页)。"""
+    import cv2
+    sp = _special()
+    fn = getattr(sp, "guanxian_layout", None)
+    params: dict[str, dict] = {}
+    bad: list[int] = []
+    for p in pages:
+        gray = cv2.imread(str(book.raw_path(p)), 0) if fn else None
+        L = fn(gray) if gray is not None else None
+        if not L:
+            bad.append(p)
+            continue
+        params.setdefault("border_detect", {}).setdefault("vline_overrides", {})[p] = L["vlines"]
+        params["border_detect"].setdefault("col_kind_pages", {})[p] = {c: "body" for c in range(1, L["n_cols"] + 1)}
+        for st in ("border_detect", "border_detect_gate", "column_gate"):
+            params.setdefault(st, {}).setdefault("expected_cols_pages", {})[p] = L["n_cols"]
+    return params, bad
+
+
+def merge_params_into_yaml(text: str, add: dict[str, dict]) -> tuple[str | None, int]:
+    """把 ``{step: {参数: {页: 值}}}`` 并进册 yaml 的 ``params``（只加没写过的页，不改已有项）。返回 (新文本｜None, 新增页数)。"""
+    from .page_kinds_migrate import _rt
+    import io
+    y = _rt()
+    data = y.load(text)
+    if not hasattr(data, "get"):
+        return None, 0
+    params = data.get("params")
+    if params is None:
+        data["params"] = params = {}
+    n = 0
+    for st, kv in add.items():
+        sub = params.get(st)
+        if sub is None:
+            params[st] = sub = {}
+        for field, byp in kv.items():
+            cur = sub.get(field)
+            if cur is None:
+                sub[field] = cur = {}
+            for pg, val in byp.items():
+                if pg not in cur:
+                    cur[pg] = val
+                    n += 1
+    if not n:
+        return None, 0
+    buf = io.StringIO()
+    y.dump(data, buf)
+    return buf.getvalue(), n

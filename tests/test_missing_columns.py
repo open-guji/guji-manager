@@ -96,7 +96,84 @@ def test_head_gap_max_three_chars_and_context():
 def test_head_gap_unchecked_not_zero():
     """没有参校本（或锚点不足）要显示未核，不能显示 0 命中。"""
     r = M.check_head("甲乙丙丁" * 5, [(1, 1)] * 20, None)
-    assert r == {"checked": False, "why": "无参校本", "hits": [], "anchors": 0}
+    assert r == {"checked": False, "why": "无参校本", "hits": [], "suppressed": {}, "anchors": 0}
     R = _ref(30)
     r = M.check_head(R, [(1, 1)] * len(R), R)
     assert not r["checked"] and "锚点" in r["why"]
+
+
+def _where20(t):
+    return [(i // 20 + 1, 1) for i in range(len(t))]
+
+
+def test_head_gap_kind_and_lead_blank_suppressed():
+    R = _ref(1200)
+    s = R[:600] + R[601:]               # 书文缺 R[600]，缺口后第一格是新列首
+    r = M.check_head(s, _where20(s), R)
+    assert [(h["kind"], h["ref"]) for h in r["hits"]] == [("缺字", R[600])] and r["suppressed"] == {}
+    # 该列 lead_blank≥2（新条目低两格起书）且参校只多 1 字：不报，只记个数
+    nxt = tuple(r["hits"][0]["next"])
+    r = M.check_head(s, _where20(s), R, {nxt: 2})
+    assert r["hits"] == [] and r["suppressed"] == {"列首留空": 1}
+    # lead_blank=1（只空一格）不排除
+    assert len(M.check_head(s, _where20(s), R, {nxt: 1})["hits"]) == 1
+    # 参校多出 3 字（注文列「在職三」类）即使列首留空也报
+    s3 = R[:600] + R[603:]
+    nxt3 = tuple(M.check_head(s3, _where20(s3), R)["hits"][0]["next"])
+    assert len(M.check_head(s3, _where20(s3), R, {nxt3: 2})["hits"]) == 1
+
+
+def test_head_suspect_merged_cut_reported_separately():
+    """殿本 94:3:8「御定」：书文只有一格「崇」，参校是两字「御定」——疑漏切，和缺字分开写。"""
+    R = _ref(1200)
+    s = R[:600] + "崇" + R[602:]      # R[600:602] 两字被一个字顶了
+    r = M.check_head(s, _where20(s), R)
+    assert [(h["kind"], h["ref"], h["text"]) for h in r["hits"]] == [("疑漏切", R[600:602], "崇")]
+    # □ 是阙文占位，不算疑漏切
+    s = R[:600] + "□" + R[602:]
+    assert M.check_head(s, _where20(s), R)["hits"] == []
+
+
+def test_head_recurring_variant_suppressed():
+    """固定异文（同一条 ≥2 字的参校多出字串在一册里命中 ≥3 次）不是漏字：不写死词表，按重复次数排除。"""
+    R = _ref(2400)
+    s, cuts = R, [600, 1003, 1406]   # 书文里删掉前面的 3 字后，三处都落在第 600／1000／1400 字（列首）
+    # 让三处参校多出的字串相同：把参校里这三处都改成同一个 3 字串
+    R2 = R
+    for c in cuts:
+        R2 = R2[:c] + "舊本題" + R2[c + 3:]
+    s = R2
+    for c in reversed(cuts):
+        s = s[:c] + s[c + 3:]           # 书文都没有这 3 字
+    r = M.check_head(s, _where20(s), R2)
+    assert r["hits"] == [] and r["suppressed"] == {"固定异文": 3}
+
+
+def test_head_allow_and_single_char_recurrence():
+    R = _ref(2400)
+    s = R[:600] + R[601:]
+    h = M.check_head(s, _where20(s), R)["hits"][0]
+    r = M.check_head(s, _where20(s), R, allow={tuple(h["next"]): "看图核过"})
+    assert r["hits"] == [] and r["suppressed"] == {"已核放行": 1}
+    assert M.head_allow("96mid1ogzk", "24") == M.head_allow("96mid1ogzk", "024") and (51, 1) in M.head_allow("96mid1ogzk", "24")
+    assert M.head_allow("96mid1ogzk", "25") == {}
+    # 同一个单字（如「本」）一册里命中 ≥5 次＝固定异文；4 次仍报
+    def make(n):
+        ref, t = R, R
+        cuts = [600 + 203 * k for k in range(n)]
+        for c in cuts:
+            ref = ref[:c] + "本" + ref[c + 1:]
+        txt = ref
+        for c in reversed(cuts):
+            txt = txt[:c] + txt[c + 1:]
+        return txt, ref
+    # 删除一字使后面整体前移：用显式 where 标缺口后第一格为列首
+    txt, ref = make(5)
+    heads = {600 + 203 * k - k for k in range(5)}
+    where = [(i + 1, 1) if i in heads else (0, 0) for i in range(len(txt))]
+    # 逐位列号：缺口后第一格 (i+1, 1)，其余同列 (0, 0)；前一格 (0, 0) ≠ 缺口后第一格
+    r = M.check_head(txt, where, ref)
+    assert r["hits"] == [] and r["suppressed"] == {"固定异文": 5}
+    txt4, ref4 = make(4)
+    where4 = [(i + 1, 1) if i in {600 + 203 * k - k for k in range(4)} else (0, 0) for i in range(len(txt4))]
+    assert len(M.check_head(txt4, where4, ref4)["hits"]) == 4

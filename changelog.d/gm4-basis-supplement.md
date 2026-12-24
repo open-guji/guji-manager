@@ -1,0 +1,1 @@
+- 新命令 guji basis-supplement（CV0 12-24 令，GM4）：给 AI 级事件补依据 basis_class（六类，常量见 basis_class.py），缺省干跑，只追加同字同级新 confirm（带 supplement_of），不改字、不盖人裁；整理本字／机器首选从现行包核；同义异体按类别拒收（机器测量过 pair_clf 清单、用户定口径附出处除外）；写前备份写后读回，可重复跑。
