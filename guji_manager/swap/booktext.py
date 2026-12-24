@@ -3259,6 +3259,22 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 return {"status": "r1-stop", "why": f"字形库有 {len(g['orphan'])} 个刻例的格键不在新包里（没 rekey）：{g['orphan'][:5]}；先 rekey 再落"}
             gate_note = (f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}"
                          + (f"，身份账已作废格的刻例 {g['retired']}（读时按事件换现格，不拦）" if g["retired"] else "") + "）")
+    if not merge and old_char:       # 停落名单（12-24 总管令）：换包以外写书文的路（collect／land-web／land-text／补□／手工）落盘前最后一道：改字的格在名单里或名单取不到＝拒落
+        from .. import land_stop as _ls
+        if _ls.active() and text_id in set(_ls.BOOKS.values()):
+            _oc = {c["a"]: c.get("c") for pg in old_char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
+            _chg, _uof = {}, {}
+            for pg in new_char.get("pages") or []:
+                for col in pg.get("columns") or []:
+                    for c in col.get("cells") or []:
+                        if _oc.get(c["a"]) != c.get("c"):
+                            _chg[c["a"]] = c.get("c")
+                            _uof[c["a"]] = c.get("u")
+            if _chg:
+                _, _held = _ls.filter_cells(text_id, book, _chg, _uof)
+                if _held:
+                    _git(wt, "checkout", "-q", "--", ".")
+                    return {"status": "blocked", "why": f"停落名单：{book} 有 {len(_held)} 格改字在名单里或名单取不到，这次不落：{sorted(set(_held.values()))[:2]}；格 {sorted(_held)[:8]}"}
     if old_char and not (os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1"):
         from .. import page_zero as _pz       # 整页清零闸（GM2 12-24，CV0 令）：落盘前最后一道，四条写书文的路都过；换包保旧页后这里应已无
         if not _pz.waived():

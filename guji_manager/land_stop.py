@@ -31,8 +31,46 @@ _bad: dict[str, str] = {}                           # ws → 该书的行有问�
 _cache: dict = {}
 
 
+def mode() -> str:
+    """off＝关（测试／明确关）；list＝只用本机 tools／GUJI_LAND_STOP_DIR 里的名单（land-web 自己先取名单再设）；
+    其余（缺省）＝auto：每次先取 manager dev 的最新名单，取不到就拒落（12-24 总管令：装好的正式版读不到名单不许当空名单）。"""
+    v = os.environ.get("GUJI_LAND_STOP", "").strip().lower()
+    return "off" if v in ("off", "0", "no", "false") else ("list" if v == "list" else "auto")
+
+
 def active() -> bool:
-    return os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list"
+    return mode() != "off"
+
+
+FETCH_TTL = 300
+FETCH_REPO = "open-guji/guji-manager"
+FETCH_REF = "dev"
+_FETCH_ERR = "取不到 manager dev 最新停落名单"
+
+
+def _fetch_latest() -> tuple[Path | None, str | None]:
+    """把 dev 上两份名单取到临时目录（5 分钟内复用）。→ (目录, 错误)。用 gh（带令牌）取；取不到不回落到包内旧文件。"""
+    import subprocess
+    import tempfile
+    import time
+    d = Path(os.environ.get("GUJI_LAND_STOP_CACHE") or Path(tempfile.gettempdir()) / "guji-landstop-cache")
+    d.mkdir(parents=True, exist_ok=True)
+    ok = d / ".fetched"
+    if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
+        return d, None
+    for f in (PAGES_F, US_F):
+        try:
+            r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
+                                "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
+        except Exception as e:  # noqa: BLE001
+            return None, f"{_FETCH_ERR}（{type(e).__name__}: {str(e)[:80]}）"
+        if r.returncode or not r.stdout.strip():
+            return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
+        (d / (f.name + ".part")).write_bytes(r.stdout)
+    for f in (PAGES_F, US_F):
+        (d / (f.name + ".part")).replace(d / f.name)
+    ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    return d, None
 
 
 def _vol(v) -> str:
@@ -56,15 +94,22 @@ def _read(path: Path, need: int) -> list[list[str]]:
 
 def load() -> tuple[set, set, str | None]:
     """(页集合 {(ws,册,页)}, u 集合 {(ws,册,u)}, 错误)。错误非空＝名单读不出，调用方要整本不落。按文件修改时间缓存。"""
+    pf, uf = PAGES_F, US_F
+    if mode() == "auto":
+        d, err = _fetch_latest()
+        if err:
+            _cache.clear()
+            return set(), set(), err
+        pf, uf = d / PAGES_F.name, d / US_F.name
     try:
-        key = (PAGES_F.stat().st_mtime_ns, US_F.stat().st_mtime_ns, str(PAGES_F), str(US_F))
+        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, str(pf), str(uf))
     except OSError as e:
         return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
     if _cache.get("key") == key:
         return _cache["v"]
     bad: dict[str, str] = {}
     try:
-        prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
+        prow, urow = _read(pf, 4), _read(uf, 5)
         pages, us = set(), set()
         for kind, rows in (("页", prow), ("u", urow)):
             for c in rows:
@@ -100,6 +145,8 @@ def check(ws: str, vol, page, u=None) -> str | None:
     pages, us, err = load()
     if ws in COVERED and err:
         return f"{err}，这四本一律不落"
+    if err and err.startswith(_FETCH_ERR) and ws in BOOKS.values():
+        return f"{err}，不许当空名单，这本书这次不落"
     if ws in _bad:
         return f"{_bad[ws]}，这本书一律不落"
     if ws not in COVERED and err:
