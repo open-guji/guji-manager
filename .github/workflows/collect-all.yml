@@ -88,6 +88,7 @@ jobs:
     permissions:
       actions: write      # 删旧缓存用 gh cache delete
       contents: read
+      issues: write       # 收单停摆告警开 issue
     timeout-minutes: 330
     steps:
       - name: 腾磁盘
@@ -126,6 +127,18 @@ jobs:
         run: |
           if [ -n "$BYPASS" ]; then echo "手动／全量／演练：不走闸"; echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           python guji-manager/scripts/collect_gate.py check "${{ matrix.book }}"
+      # 收单停摆告警（12-24 殿本收单连败 6 小时没人发现）：有票欠收、距上次跑通超 COLLECT_STALE_HOURS（缺省 4）小时，开／追加 issue
+      - name: 收单停摆告警
+        if: steps.gate.outputs.stale == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ steps.gate.outputs.stale_msg }}
+        run: |
+          t="收单停摆 ${{ matrix.book }}"
+          n=$(gh issue list --state open --search "$t in:title" --json number --jq '.[0].number // empty')
+          body="$MSG（run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}）"
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$t" --body "$body"; fi
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。

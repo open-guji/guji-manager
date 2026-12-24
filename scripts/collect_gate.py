@@ -64,6 +64,24 @@ def decide(state: dict | None, top: int | None, now: dt.datetime, hours: float) 
     return f"没有新票（最大票号 {top} ≤ 游标 {seq}，没有欠收的册，上次整跑 {last:%m-%d %H:%MZ}）"
 
 
+def stale(state: dict | None, top: int | None, now: dt.datetime, hours: float) -> str:
+    """收单停摆告警（12-24 殿本收单连败 6 小时没人发现）：有票等着收（最大票号＞游标，或有欠收的册），而上次跑通（state.full）已超 ``hours`` 小时。
+    非空＝告警文字；空＝正常。没有闸状态（取不到、第一轮）不告警——那种情形无从比较。"""
+    if top is None or not isinstance(state, dict):
+        return ""
+    cur = state.get("cursor") or {}
+    seq = cur.get("seq")
+    try:
+        last = dt.datetime.fromisoformat(str(state.get("full")))
+    except ValueError:
+        return ""
+    waiting = cur.get("pending") or (isinstance(seq, int) and top > seq)
+    age = (now - last).total_seconds() / 3600
+    if waiting and age >= hours:
+        return f"上次跑通 {last:%m-%d %H:%MZ}（{age:.1f} 小时前），期间有票没收完（最大票号 {top}，游标 {seq}，欠收 {cur.get('pending') or '无'}）"
+    return ""
+
+
 def load(book: str) -> dict | None:
     try:
         d = json.loads((gate_dir() / f"{book}.json").read_text(encoding="utf-8"))
@@ -77,10 +95,15 @@ def cmd_check(book: str) -> int:
     top = max_seq(book)
     why = decide(load(book), top, dt.datetime.now(dt.timezone.utc), hours)
     print(f"[collect-gate] {book}：" + (f"跳过，{why}" if why else f"照跑（最大票号 {top}）"), flush=True)
+    alarm = stale(load(book), top, dt.datetime.now(dt.timezone.utc), float(os.environ.get("COLLECT_STALE_HOURS") or 4))
+    if alarm:
+        print(f"::error title=收单停摆 {book}::{alarm}", flush=True)
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:
             f.write(f"skip={'true' if why else 'false'}\n")
+            if alarm:
+                f.write(f"stale=true\nstale_msg={alarm}\n")
     return 0
 
 
