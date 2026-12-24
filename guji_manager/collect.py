@@ -77,6 +77,12 @@ def bare(a: str) -> str:
     return ":".join(parts[1:]) if len(parts) == 4 else str(a)
 
 
+def ai_basis_of_src(src) -> str:
+    """AI 来源标签 → 依据类别（给 ai_overwrite_hold）。「AI文意/」前缀只由收单自己的文意裁定路径生成（按组、按格、改版重键三处），
+    才算文意；别的 AI 来源、写成「AI文意」没带斜杠的、读不出的，一律按看图从严（12-24 CV0：读不到依据就按只看图）。"""
+    return "wenyi" if str(src).startswith("AI文意/") else "vision"
+
+
 def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, same=None, book: str | None = None) -> dict[str, list]:
     """``want``：{格: (人裁字, 来源)}。逐格对 book-text 现文分成：apply（要写）、already（已是这个字）、
     layout（格框对不上，等重放）、fig（以图代字格）、missing（book-text 没有这一格）。``box_problem(a)`` 返回 None＝对得上。"""
@@ -102,7 +108,7 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
             continue
         if str(src).startswith("AI"):
             from .ai_hold import ai_overwrite_hold
-            if ai_overwrite_hold(old, c, "wenyi" if str(src).startswith("AI文意") else "vision", same=eq, book=book):
+            if ai_overwrite_hold(old, c, ai_basis_of_src(src), same=eq, book=book):
                 out["ai_keep"].append((a, old, c, src))      # CV0 12-24 21:17Z：AI 文意只给待审、缺字的格定字，书文已有字的格留现字挂待审；登记的同义异体对不论通道都留现字
                 continue
         out["apply"].append((a, old, c, src))

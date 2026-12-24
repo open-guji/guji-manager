@@ -161,3 +161,20 @@ def test_registered_variant_excludes_tongjia_and_wenyi_group():
         assert not H.registered_variant(a, b)
     for a, b in ("鐵鐡", "賓賔", "會㑹"):
         assert H.registered_variant(a, b)
+
+def test_collect_basis_of_src_strict():
+    """collect 按来源标签分依据：只有收单自己生成的「AI文意/…」才算文意；写成「AI文意」没斜杠、别的 AI 来源、空，一律按看图从严。"""
+    from guji_manager.collect import ai_basis_of_src as f
+    assert f("AI文意/G1/按格") == "wenyi"
+    assert f("AI文意/G1/改版重键") == "wenyi"
+    assert f("AI文意") == "vision"            # 标签写文意但不是收单生成的格式
+    assert f("AI看图/x") == "vision"
+    assert f("") == "vision" and f(None) == "vision"
+
+
+def test_plan_edits_ai_label_without_basis_is_strict():
+    """标签写「AI文意」但没有生成格式（等于读不到 basis）：按看图处理，整理本字不同就留现字挂待审。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "天"}]}]}]}
+    plan = C.plan_edits(char, {"1:1:1": ("夭", "AI文意")}, None, None, book="988g25ri0x")
+    assert plan["ai_keep"] and not plan["apply"]
