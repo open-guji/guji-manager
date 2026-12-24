@@ -220,6 +220,27 @@ def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None)
     return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")
 
 
+def cur_row(ledger_lines, page) -> dict | None:
+    """账里该页现行行（最后一个带 cells_sha 的非 view 行，没有就取最后一个非 view 行）。"""
+    rows = [d for d in (ledger_lines or []) if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") is not None
+            and int(d["page"]) == int(page) and not d.get("view")]
+    return next((d for d in reversed(rows) if d.get("cells_sha")), None) or (rows[-1] if rows else None)
+
+
+def box_match(b, l, sh=(0.0, 0.0), others=(), iou_min: float = 0.5) -> tuple[bool, float, str]:
+    """书文框 b 与账框 l 算不算同一格：IoU≥iou_min 就是；IoU 低时（单横「一」又扁又薄，差几像素就 <0.5，ZM 12-24）若中心落在 l 内、
+    且 l 是页上所有账框里与 b（平移后）交并比最大的那个＝「框偏」，不算错挂。返回 (对上, IoU, 说明)。"""
+    sb = [b[0] + sh[0], b[1] + sh[1], b[2], b[3]]
+    io = max(_iou(b, l), _iou(sb, l))
+    if io >= iou_min:
+        return True, io, ""
+    cx, cy = sb[0] + sb[2] / 2, sb[1] + sb[3] / 2
+    if l[0] <= cx <= l[0] + l[2] and l[1] <= cy <= l[1] + l[3] and io >= 0.15:
+        if all(_iou(sb, o) <= io for o in others if o is not l and list(o) != list(l)):
+            return True, io, "框偏"
+    return False, io, ""
+
+
 def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None, text_char: str | None = None,
                    iou_min: float = 0.5, same=None) -> tuple[str | None, dict]:
     """第三道（GM2 12-24，GM4 指出落前比格的盲区）：不看票，直接拿书文里带这个 u 的格的 cord 框和字，比账**现行行**里这个 u 的框和字。
@@ -258,10 +279,11 @@ def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None,
         if n >= 0.3 * max(1, len(cord_cells)):
             sh = (mx * 6.0, my * 6.0)
     det["shift"] = sh
-    io0 = _iou(b, lb)
-    io1 = _iou([b[0] + sh[0], b[1] + sh[1], b[2], b[3]], lb)
-    det["iou"] = round(max(io0, io1), 3)
-    if det["iou"] < iou_min:
+    ok, io, note = box_match(b, lb, sh, list((cur_row.get("boxes") or {}).values()), iou_min)
+    det["iou"] = round(io, 3)
+    if note:
+        det["note"] = note
+    if not ok:
         return f"书文该格框与账现行框对不上（IoU {det['iou']}＜{iou_min}，平移 {sh}）", det
     ch = (cur_row.get("chars") or {}).get(key)
     if ch and text_char and text_char not in "□〓▣○" and ch not in "□〓▣○":

@@ -1462,6 +1462,22 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
                                       _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c"), _det2.get("basis")))
                     continue
+            if _land_stop.active() and ws in _land_stop.COVERED:      # 第三道（GM2 12-24）：不看票，书文里带这个 u 的格的 cord 框和字，直接比账现行行；投票前就挂错的也能拦
+                if vol not in _cord_cache:
+                    try:
+                        _cord_cache[vol] = json.loads((wt / bt_dir(text_id) / f"{s}.cord.json").read_text(encoding="utf-8"))
+                    except Exception:  # noqa: BLE001
+                        _cord_cache[vol] = {}
+                _pg3 = page_gate.page_of(cell["a"])
+                _cp3 = next((p_ for p_ in _cord_cache[vol].get("pages", []) if p_.get("page") == _pg3), None)
+                _row3 = _land_stop.cur_row(led_lines_all.get(vol), _pg3)
+                _why3, _det3 = _land_stop.bt_frame_check(cell["a"], int(cell.get("u", v["u"])), (_cp3 or {}).get("cells", []), _row3,
+                                                         text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
+                if _why3 and not (_cp3 is None and _row3 is None):
+                    slow["第三道（书文框比账现行框）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
+                    swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why3))
+                    continue
             if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v):      # 第四道：卡自带投票时的框，比书文现在这格的框
                 _cb = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
                 _cp = None
