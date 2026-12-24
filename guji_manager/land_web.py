@@ -1480,12 +1480,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, user_nod
+                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, registry_machine_trusted, user_nod
                 _nod = user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
                                             ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
-                                            nod=_nod)
+                                            nod=_nod,
+                                            machine=(registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
+                                            note=" ".join(str(_pj_dict(v.get("pj")).get(k) or "") for k in ("basis_note", "note", "reason", "依据")))
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
