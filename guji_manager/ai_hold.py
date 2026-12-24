@@ -205,7 +205,8 @@ def reviewed_batches(ws: str) -> dict[str, str]:
     try:
         for ln in _REV.read_text(encoding="utf-8").splitlines():
             c = ln.split("\t")
-            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws:
+            # 第 6、7 列＝书线同意人、依据位置，空着不生效（旧行标「旧例」）：登记＝定时收单自动落书文，要有书线点头的出处
+            if ln.strip() and not ln.startswith("#") and len(c) >= 7 and c[0] == ws and c[5].strip() and c[6].strip():
                 out[c[1]] = c[2]
     except OSError:
         pass
