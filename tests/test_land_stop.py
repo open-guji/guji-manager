@@ -222,3 +222,15 @@ def test_new_card_roundtrip_same_cell_passes_shifted_cell_blocked(tmp_path, monk
     cord_shift = {"image": {"sha256": "img1"}, "cells": [{"a": "5:1:1", "box": [100, 160, 50, 50]}]}   # 账变后 u7 现在挂到下一格的位置
     assert "对不上" in LS.card_frame_check(cb, cord_shift, "5:1:1", 7)[0]              # 挪一格：拦住
     assert LS.card_frame_check({**cb, "backfill": True}, cord_shift, "5:1:1", 7)[1]["basis"] == "nobox"
+
+
+def test_card_frame_kind_neighbor_vs_resize():
+    cord = {"cells": [{"a": "5:1:1", "box": [100, 100, 50, 50]}, {"a": "5:1:2", "box": [100, 150, 50, 50]}]}
+    # 框错开到邻格：与 5:1:2 重合更大
+    why, det = LS.card_frame_check({"xywh": [100, 160, 50, 50], "cells_sha": "s"}, cord, "5:1:1", 7)
+    assert det["kind"] == "挂错邻格" and det["near_cell"] == "5:1:2" and "邻格" in why
+    # 切大了：与本格重合最大但 <0.5，与邻格也有一点
+    why, det = LS.card_frame_check({"xywh": [100, 100, 50, 130], "cells_sha": "s"}, cord, "5:1:1", 7)
+    assert det["kind"] == "切分不同" and "不是挂错" in why and det["iou"] < 0.5
+    # cord 无此格
+    assert LS.card_frame_check({"xywh": [1, 1, 5, 5], "cells_sha": "s"}, cord, "5:1:9", 7)[1]["kind"] == "cord无此格"

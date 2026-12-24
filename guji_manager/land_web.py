@@ -1474,12 +1474,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     _pgn = page_gate.page_of(cell["a"])
                     _cp = next((p_ for p_ in _cord_cache[vol].get("pages", []) if p_.get("page") == _pgn), None)
                 _why4, _det4 = _land_stop.card_frame_check(_cb, _cp, cell["a"], cell.get("u", v["u"]))
-                _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框对不上" if _why4 else "卡框对上"))
+                _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框·" + _det4.get("kind", "对不上") if _why4 else "卡框对上"))
                 card_stat[_k4] = card_stat.get(_k4, 0) + 1
                 if _why4:
                     slow["第四道（卡框比书文框）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why4))
-                    card_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("ver"), v.get("char"), _why4, _det4.get("card_box"), _det4.get("bt_box"), _det4.get("iou"), cell.get("c")))
+                    card_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("ver"), v.get("char"), _why4, _det4.get("card_box"), _det4.get("bt_box"), _det4.get("iou"), cell.get("c"), _det4.get("kind"), _det4.get("near_cell")))
                     continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
@@ -1570,7 +1570,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     res["card_stat"] = card_stat
     res["card_bad"] = len(card_bad)
     if card_bad:
-        (wd / f"{text_id}.卡框对不上.tsv").write_text("册\tu\t格号\t卡item\t卡ver\t票字\t原因\t卡框xywh\t书文框\tIoU\t书文现字\n"
+        (wd / f"{text_id}.卡框对不上.tsv").write_text("册\tu\t格号\t卡item\t卡ver\t票字\t原因\t卡框xywh\t书文框\tIoU\t书文现字\t类型\t邻格\n"
                                                   + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in card_bad), encoding="utf-8")
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)

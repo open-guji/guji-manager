@@ -292,6 +292,7 @@ def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: i
         return "书文 cord 里没有这页，卡框比不了", det
     cb = next((c.get("box") for c in cord_page.get("cells", []) if c.get("a") == a and c.get("box")), None)
     if not cb:
+        det["kind"] = "cord无此格"
         return "书文 cord 里没有这格的框，卡框比不了", det
     det["bt_box"] = cb
     ps = card_box.get("page_img_sha") if isinstance(card_box.get("page_img_sha"), str) else ""
@@ -301,5 +302,15 @@ def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: i
         return f"页图版本不同（卡 {ps[:12]}≠书文 {bs[:12]}），框坐标归一不了，不落", det
     det["iou"] = round(_iou(list(bx), list(cb)), 3)
     if det["iou"] < iou_min:
-        return f"卡上投票时的框与书文现在这格的框对不上（IoU {det['iou']}＜{iou_min}）", det
+        # 分两种（GM2 12-24）：与别格的重合比本格大＝框错开到邻格，真挂错（交 CV4）；仍以本格重合最大＝只是切大切小，现行包与书文 cord 切分本来不同（等换包对齐后再比）
+        oth = [(_iou(list(bx), list(c["box"])), c.get("a")) for c in cord_page.get("cells", []) if c.get("box") and c.get("a") != a]
+        best = max(oth, default=(0.0, None))
+        if best[0] > det["iou"]:
+            det["kind"], det["near_cell"], det["near_iou"] = "挂错邻格", best[1], round(best[0], 3)
+            return f"卡框与邻格 {best[1]} 重合（{best[0]:.2f}）比与本格（{det['iou']}）大，挂错邻格", det
+        if det["iou"] < 0.2:                       # 与本格几乎不重合、也不压邻格：框根本不在这格（空地／页外），按真对不上
+            det["kind"] = "框不在本格"
+            return f"卡上投票时的框与书文现在这格的框对不上（IoU {det['iou']}＜{iou_min}，也不压任何邻格）", det
+        det["kind"] = "切分不同"
+        return f"卡框仍以本格重合最大但 IoU {det['iou']}＜{iou_min}：切分大小不同，等换包对齐后再比（不是挂错）", det
     return None, det
