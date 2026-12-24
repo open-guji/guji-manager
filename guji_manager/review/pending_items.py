@@ -225,6 +225,11 @@ class ItemStore:
             c2, ch = fix_top(rec["doc"]["cands"])
             if ch:
                 rec["doc"] = {**rec["doc"], "cands": c2}
+        if (rec.get("state") == "open" and isinstance(rec.get("doc"), dict) and rec["doc"].get("review") == "human"
+                and op != "machine:doc+reopen"):       # 这一种由 land.repair_reopened 认记号还原成已裁，别抹掉
+            # 写入口统一：开着的条目不许留着 review=human（关卡 resolve 写的）——重开卡（pending add --recheck、对账重开、补候选）会被网页当成已裁藏起来
+            # （Web 12-24：17 张重开卡被藏）。清回待审，并去掉 resolved_level。
+            rec["doc"] = {k: v for k, v in rec["doc"].items() if k != "resolved_level"} | {"review": "pending"}
         if why:
             rec["why"] = why
         assert rec.get("state") in STATES, rec.get("state")
