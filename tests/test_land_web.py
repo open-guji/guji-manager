@@ -686,3 +686,20 @@ def test_read_revert_file(tmp_path):
     f.write_text(head + ("086\t134:2:7\t26578\t子\t予\tx\tG\tQTW\n" * 3), encoding="utf-8")
     with pytest.raises(SystemExit):
         LW.read_revert_file(str(f), max_cells=2)
+
+
+def test_same_char_owner_events_carry_source_rev(monkeypatch):
+    """本人票、票字＝书文现字：补一条带 source_rev 的 human confirm；别人的票、不是 char 的（无字类）、没换过图源的册不写。"""
+    class G:
+        def __init__(self, books_dir=None): pass
+        def rev(self, vol): return 7 if vol == "01" else None
+    import guji_manager._cv as cvmod
+    monkeypatch.setattr(cvmod, "RevGate", G)
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: v.get("voter") == "ME")
+    td = {"id": "cr:x", "ws": "w", "level": "reader"}
+    base = dict(_td=td, _changed=False, _vol="01", voter="ME", choice="char", char="天", item="pi_1", ver=3, u=19, a="2:2:8", ts=1796435026127)
+    ready = [dict(base), dict(base, item="pi_2", voter="OTHER"), dict(base, item="pi_3", choice="nochar_ack", char=""),
+             dict(base, item="pi_4", _changed=True), dict(base, item="pi_5", _vol="02")]
+    evs = L.same_char_owner_events(ready, "B", "r", "2026-12-24T00:00:00Z", None)
+    assert len(evs) == 1
+    assert evs[0]["target"]["anchor"]["source_rev"] == 7 and evs[0]["payload"]["level"] == "human"

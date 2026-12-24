@@ -722,6 +722,18 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     return extra if only_confirm else out + extra     # only_confirm：存量补账（seg_confirm_backfill）只要 confirm 行
 
 
+def same_char_owner_events(ready: list[dict], batch: str, reviewer: str, ts: str, books_dir) -> list[dict]:
+    """本人票（网站票行 ``_td``）票字＝书文现字、这轮不改文本的：返回带 ``anchor.source_rev`` 的 human confirm 行（换过图源的册才写）。
+    选「空（无字）」类（choice 非 char）不在此列：它们要改书文，不能当同字处理。"""
+    from ._cv import RevGate
+    gate = RevGate(books_dir=books_dir)
+    same = [v for v in ready if isinstance(v.get("_td"), dict) and not v.get("_changed") and not v.get("_no_event")
+            and v.get("choice") == "char" and v.get("char") and is_owner_vote(v) and v.get("_vol") and gate.rev(v["_vol"]) is not None]
+    if not same:
+        return []
+    return event_rows(same, batch + "-sr", reviewer, ts, {v["_vol"]: gate.rev(v["_vol"]) for v in same}, only_confirm=False)
+
+
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
     """票本身就是 text_decision 里的一行（``_td``，12-13 起网站精校票存那里）：管理员以上的票核过，**确认这一行**
     （confirmed_by＝投票人会员号），不再另写一行人裁。→ ``{工作区: [{id, by}]}``。老 web_inbox 票没有 ``_td``，走原来的另写人裁。"""
@@ -1355,6 +1367,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         res["batch"] = batch
         res["events"] = len(evs)
         tick("写事件推库")
+    # 用户本人的网站票、票字＝书文现字（不改文本）：票本身（reader 级）没有事件信封、没有 source_rev，换过图源的册里
+    # RevGate 会把它当无锚丢掉，人裁就悬空了（殿本 12-24 67 条）。补写一条带 source_rev 的 human confirm，不动书文，别人的票不算
+    same_ev = same_char_owner_events(ready, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"), data / "books")
+    if same_ev:
+        from . import decisions_sync
+        _s = decisions_sync.submit_events(ws, same_ev)
+        res["same_char_events"] = {"rows": len(same_ev), "inserted": _s["inserted"]}
+        tick("同字本人票补带 source_rev 的事件")
     # 写 book-text：每册一个提交（与 collect 同一个 do_book）。有要改的字才检出整个条目目录：local_check 的格式校验、
     # 整理本校验按整条目查，缺文件会误报（史記整条目约 200 MB，首次约 30 秒；克隆留着，之后只取变了的文件）
     if plan:
