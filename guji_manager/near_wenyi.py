@@ -6,7 +6,7 @@
 （GM2 12-22 口径：三路同字、都 high、都非两读皆通／人名、字组在 `feedback.majority.GROUPS` 授权组内才写 AI 级 confirm；有人裁的不盖；其余只写 ai_notes、留待审）。
 费用：全局花费账在 ai-team 一个文件里，`prep` 必须传 `--spent-so-far`，累计（含这批）超 30 美元就停下报，要 `--over-budget`；盲判由书线会话手动开，管线不调 API。
 
-  scan  <书 id> --vols 1-32 --vol-width 2 --cv <cv 仓> --out <目录>    取现网待审单（只读，无需令牌），挑出该走文意的格 → cells.json
+  scan  <书 id> --vols 1-32 --vol-width 2 --cv <cv 仓> --out <目录>    取现网待审单（只读，要 GUJI_DATA_TOKEN_READ），挑出该走文意的格 → cells.json
   prep  --dir <目录> --book-text <书目录> --spent-so-far <美元> [--chunk 250]              出 ctx.json＋三路盲判材料 chunks/{A,B,C}NN.txt（候选只有该格两个字）
   agg   --dir <目录>                                                  读 out/{A,B,C}NN.json → run/gate.json，打印放行／不放统计
   sample --dir <目录>                                                 抽 30 格放行／多数票格交看原图（可选；抽了就须全填「对」才写，有 1 错就停）
@@ -26,7 +26,6 @@ import sys
 import time
 from pathlib import Path
 
-API = "https://www.openguji.com/api/pending?book={book}&vol={vol}"
 #: 这些待审原因不是形近字问题（切分、缺字、符号、乱码、复查），不挑（同 majority_pipeline.SKIP_REASONS）
 #: variant_tie＝cv v0.12.16 异体平票退待审：异体两可，按口径不能凭上下文放，当硬拦留人审（GM3 12-22，CV4 通知）
 SKIP_REASONS = ("seg_", "symbol_cell", "garble_gate", "manual_cells_remapped", "recheck", "ref_lacuna", "lib_missing", "occluded_no_ref", "variant_tie", "iron_near_pair")
@@ -137,13 +136,14 @@ def classify(vol: str, doc: dict, v2: dict) -> tuple[list[dict], collections.Cou
 
 
 def _fetch(book: str, vol: str):
+    """取一章待审（Worker /v1/web/pending-doc，要 GUJI_DATA_TOKEN_READ；12-24 起不再打网站 /api/pending）。found=false 视作没有待审。"""
+    from .pending_doc import PendingDocError, fetch_pending_doc
     for _ in range(3):
-        r = subprocess.run(["curl", "-s", "--max-time", "120", API.format(book=book, vol=vol)], capture_output=True, text=True)
         try:
             time.sleep(0.5)                          # 页间停顿（CV0 12-22）
-            return vol, json.loads(r.stdout)
-        except Exception:
-            continue
+            return vol, fetch_pending_doc(book, vol, script="guji-near-wenyi", timeout=120)
+        except PendingDocError as e:
+            print(f"  ⚠ {e}", file=sys.stderr)
     return vol, None
 
 

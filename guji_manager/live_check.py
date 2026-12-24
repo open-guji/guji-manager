@@ -3,7 +3,7 @@
 出 v0.1 后、对外说「已上站」之前跑。三项都过才许说：
 1. book-text **main** 上这一册 char/cord 文件在、index.json 登记了这一章（只在 dev 不算）；
 2. IIIF manifest（data.openguji.com/iiif/<书>/<册>/manifest.json）返回 200 且 canvas 数 ≥ 章页数；
-3. 网站待审接口读得回（读者侧 /api/pending）；给出读回的待审格数（册号写法试 01／001／1，都答「无」算读不回）。
+3. 网站待审接口读得回（读者侧，走 Worker /v1/web/pending-doc）；给出读回的待审格数（册号写法试 01／001／1，都答「无」算读不回）。
 任一项不齐退出码 1，并逐项写明读了哪个分支／哪个 URL。只读，不写库。
 """
 from __future__ import annotations
@@ -20,7 +20,6 @@ from .util import vcs
 
 BOOK_TEXT = "https://github.com/open-guji/book-text"
 MANIFEST = "https://data.openguji.com/iiif/{text_id}/{vol}/manifest.json"
-SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={vol}"
 
 
 def bt_dir(text_id: str) -> str:
@@ -94,28 +93,28 @@ def check_manifest(text_id: str, n: int, need_pages: int | None, get=_get) -> tu
     return False, "manifest 都读不到：" + "；".join(tried)
 
 
-def check_site(text_id: str, n: int, get=_get) -> tuple[bool, str]:
+def check_site(text_id: str, n: int, pending=None) -> tuple[bool, str]:
+    """待审接口读得回（Worker /v1/web/pending-doc，12-24 起；found=false＝这写法下没有待审，换下一种册号写法再试；读失败不当成没有）。
+    `pending(text_id, vol)` 缺省 `pending_doc.fetch_pending_doc`（测试注入）。"""
+    from .pending_doc import PendingDocError, fetch_pending_doc
+    pending = pending or fetch_pending_doc
     tried = []
     for v in vol_variants(n):
-        url = SITE_PENDING.format(text_id=text_id, vol=v)
-        st, body = get(url)
-        tried.append(f"{url}→{st}")
-        if st != 200:
-            continue
         try:
-            d = json.loads(body)
-        except Exception:
+            d = pending(text_id, v)
+        except PendingDocError as e:
+            tried.append(f"{v}→{e}")
             continue
-        if d.get("success") is False:
-            tried[-1] += f"（{d.get('error')}）"      # 「无」多半是册号写法不对，换下一种写法再试
+        if d.get("found") is False:
+            tried.append(f"{v}→无（found=false）")      # 「无」多半是册号写法不对，换下一种写法再试
             continue
         items = d.get("items") or d.get("cells") or d.get("pending") or []
         k = len(items) if hasattr(items, "__len__") else "?"
-        return True, f"{url} 读回待审 {k} 格"
+        return True, f"pending-doc {text_id}/{v} 读回待审 {k} 格"
     return False, "网站待审接口读不回：" + "；".join(tried)
 
 
-def check_vol(text_id: str, ch: dict, main_idx: dict | None, main_files: set[str], get=_get) -> list[tuple[str, bool, str]]:
+def check_vol(text_id: str, ch: dict, main_idx: dict | None, main_files: set[str], get=_get, pending=None) -> list[tuple[str, bool, str]]:
     n = ch.get("n")
     res: list[tuple[str, bool, str]] = []
     want = [ch.get(k) for k in ("char_file", "cord_file") if ch.get(k)] or [f"{ch.get('file')}.char.json", f"{ch.get('file')}.cord.json"]
@@ -130,7 +129,7 @@ def check_vol(text_id: str, ch: dict, main_idx: dict | None, main_files: set[str
         sv = ch.get("text_version")
         res.append(("main", True, f"main 有 {want}，index 登记 text_version={mch.get('text_version')}（dev 为 {sv}）"))
     res.append(("manifest", *check_manifest(text_id, n, page_count(ch.get("pages")), get)))
-    res.append(("site", *check_site(text_id, n, get)))
+    res.append(("site", *check_site(text_id, n, pending)))
     return res
 
 

@@ -28,8 +28,8 @@ def fetch_pending(base: str, book: str, vol: int, from_dir: Path | None) -> list
         return d["cells"] if isinstance(d, dict) else d
     for t in range(4):
         try:
-            d = json.load(urllib.request.urlopen(f"{base}/api/pending?book={book}&vol={vol}", timeout=40))
-            return d["cells"]
+            from guji_manager.pending_doc import fetch_pending_doc
+            return fetch_pending_doc(book, str(vol), script="guji-residue-list", timeout=40)["cells"]   # Worker 口（12-24），found=false→[]
         except Exception:                                       # 偶发 503，重取
             time.sleep(3 * (t + 1))
     raise SystemExit(f"取不到 {book} 册 {vol} 的待审（重试 4 次）")
