@@ -2282,7 +2282,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         if _held:
             notes.append(f"保留清单 to_pending {len(_held)} 格是 □：包字不落、留 □：" + "；".join(f"{a}（包字「{c}」）" for a, c in _held[:10]))
     if merge and os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip():
-        # 混版整册包：合并（人裁／放行字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
+        # 混版整册包：合并（包字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
         try:
             from ..ops import pack_purity as _PPf
             _pgs = set(_PPf.load_page_list(os.environ["GUJI_SWAP_MIXED_LIST"].strip(), os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)["pages"])
@@ -2294,7 +2294,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 Path(out_dir or tempfile.gettempdir()).mkdir(parents=True, exist_ok=True)
                 (Path(out_dir or tempfile.gettempdir()) / f"mixed_outside_landed_vol{int(chapter):02d}.tsv").write_text(
                     "书文格\t书文现字\t合并想落的字\n" + "".join(f"{a}\t{c}\t{n}\n" for a, c, n in _undone), encoding="utf-8")
-                notes.append(f"混版页单外 {len(_undone)} 格合并想落字（人裁／放行字），按页单外原样不落，已登记 mixed_outside_landed_vol{int(chapter):02d}.tsv 交补落线")
+                notes.append(f"混版页单外 {len(_undone)} 格合并想落字（包里的字，不是人裁），按页单外原样不落，已登记 mixed_outside_landed_vol{int(chapter):02d}.tsv 交补落线")
         except (OSError, ValueError, KeyError):
             pass
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
