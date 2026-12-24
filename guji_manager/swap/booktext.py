@@ -2138,6 +2138,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         ktf = out_dir / f"keep_text_vol{vol:02d}.tsv"
         ktf.write_text("格号\t书文现字\t新包字\t结果\n" + "".join(f"{a}\t{cur}\t{n}\t保书文\n" for a, cur, n, _c in kt), encoding="utf-8")
         notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
+        _pairs = collections.Counter((cur, n) for _a, cur, n, _c in kt)
+        notes.append(f"保书文的 {len(kt)} 格按字对成 {len(_pairs)} 组（待审按组攒，不一格一张）：" + "；".join(f"{c}→{n}×{k}" for (c, n), k in _pairs.most_common(10)))
     _mv = hold_report.get("member_val") or {}
     if merge and _mv:
         # 会员（网站）最新点的字与书文现字不同：不算放行依据（CV0 12-24 只认用户本人），单列进待核，别丢
