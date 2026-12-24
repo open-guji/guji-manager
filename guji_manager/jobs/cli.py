@@ -574,6 +574,17 @@ def _vols_with_packs(ws: str) -> set[str]:
 _EARLY_STEPS = ("layout", "page_split", "border_detect")
 
 
+def _reuse_warn(spec: dict) -> str | None:
+    """只提醒不拦：单子显式写了 force:false／no_reuse:false 时，cv 的格级复用（glyph_match、rare_candidates 两步）
+    会照搬旧识字结果；图变框不变（清边）或只换了字形库就会中（CV0 12-24：9 月下旬起各版有，
+    dev bb9b87ea3 随 v0.12.21 加图摘要闸、旧条目补丁在做）。缺省单（force 缺省 true）不复用，不提示。
+    修复版发出后在这里加版本比较，修复版起不提示。"""
+    if spec.get("force") is not False and spec.get("no_reuse") is not False:
+        return None
+    return ("⚠ 本单 force/no_reuse 为 false：glyph_match、rare_candidates 两步会复用底包的旧识字结果；"
+            "若本次切分或图变了（清边、补页、换字形库），识字会照旧。要重算请去掉 --no-force／写 force:true。")
+
+
 def _pin_empty_warn(spec: dict) -> str | None:
     """只提醒不拦：本单跑 row_segment 时，底包里套了人钉的列有多少空格（钉的格数多于实际字数，12-23 全上古文 001 25:5／7／9）。
     读不到底包（没配工作区、R2 取不到、册没有 main 包）一律静默放过，不拦单。"""
@@ -800,6 +811,9 @@ def cmd_job(a) -> None:
             if warn:
                 print(warn, file=sys.stderr)
             warn = _pin_empty_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
+            warn = _reuse_warn(spec)
             if warn:
                 print(warn, file=sys.stderr)
         if not getattr(a, "no_precheck", False):

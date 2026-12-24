@@ -410,3 +410,11 @@ def test_bench_params_unknown_only_warns(monkeypatch, tmp_path):
     assert not r.problems and r.warnings and "未核" in r.warnings[0]
     r = _bench_gate(monkeypatch, tmp_path, {"fatal": "ImportError: x"}, {"a": 1})
     assert not r.problems and "未核" in r.warnings[0]
+
+
+def test_reuse_warn_only_when_force_false():
+    from guji_manager.jobs import cli
+    assert cli._reuse_warn({"force": False})
+    assert cli._reuse_warn({"force": True, "no_reuse": False})
+    assert cli._reuse_warn({"force": True, "no_reuse": True}) is None
+    assert cli._reuse_warn({}) is None
