@@ -14,6 +14,7 @@ char.json 该列写 ``lead_blank``（或夹在列中）；之后看图确认这�
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -74,13 +75,18 @@ def plan(char: dict, cord: dict, page: int, col: int, slot: int, ch: str, u: int
     return {"a": a, "box": new_box, "cord_index": idx, "char_index": j}
 
 
-def ink_outside(image, box, margin: int = 45, thr: int = 128, frac: float = 0.03) -> dict[str, float]:
+def ink_outside(image, box, margin: int = 45, thr: int = 128, frac: float = 0.03, *, page: int | None = None,
+                faint: tuple | None = None) -> dict[str, float]:
     """框外紧邻处（上／下／左／右各 ``margin`` 像素的条带）的墨比例；超过 ``frac`` 的方向放进返回值，说明框可能没罩住连着的笔画。
-    ``image`` 是 PIL 图或路径；框 [x,y,w,h]（页图像素）。条带越界的部分截掉；条带为空不报。"""
+    ``image`` 是 PIL 图或路径；框 [x,y,w,h]（页图像素）。条带越界的部分截掉；条带为空不报。
+    ``faint``＝``faint_read.faint_cfg`` 的结果、``page``＝页号：册配置 faint_binarize 点名的淡印灰度页先转黑白再数墨（与 cv 同口径）；不给＝照旧。"""
     import numpy as np
     from PIL import Image
     im = image if hasattr(image, "convert") else Image.open(image)
     g = np.asarray(im.convert("L"))
+    if faint is not None and page is not None:
+        from .. import faint_read as FR
+        g = FR.apply(g, page, faint)
     H, W = g.shape
     x, y, w, h = box
     strips = {"上": (x, max(0, y - margin), x + w, y), "下": (x, y + h, x + w, min(H, y + h + margin)),
@@ -108,6 +114,8 @@ def main(argv=None) -> int:
     ap.add_argument("--box", default=None, help="x,y,w,h；缺省沿用 blank 标记的框")
     ap.add_argument("--basis", required=True, help="依据：看图人／事件号／GUJI 号（必填，写进输出供提交信息用）")
     ap.add_argument("--image", default=None, help="这页原图（PNG）；给了就查框外紧邻处有没有连着的墨迹，有就拒落、要核框")
+    ap.add_argument("--book", default=None, help="册名（读册配置的 faint_binarize 用；点名的淡印页数墨前先转黑白，与 cv 同口径）")
+    ap.add_argument("--workspace", default=None, help="工作区目录（找册 yaml 用；缺省 GUJI_WORKSPACE）")
     ap.add_argument("--accept-box", action="store_true", help="框外有墨但已核过框（真是相邻字的墨）：放行")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
@@ -121,7 +129,16 @@ def main(argv=None) -> int:
         print(f"✗ {e}", file=sys.stderr)
         return 2
     if a.image:
-        ink = ink_outside(a.image, r["box"])
+        faint = None
+        if a.book:
+            if a.workspace:
+                os.environ["GUJI_WORKSPACE"] = a.workspace
+            from .. import faint_read as FR
+            from ..round_check import _book_yaml
+            faint = FR.faint_cfg(_book_yaml(a.book))
+        else:
+            print("ⓘ 没给 --book，没查册配置的淡印页点名单（faint_binarize）；淡印灰度页上框外墨迹可能少报", file=sys.stderr)
+        ink = ink_outside(a.image, r["box"], page=a.page, faint=faint)
         if ink and not a.accept_box:
             print(f"✗ 框外紧邻处有连着的墨迹（方向：比例）{ink}：框可能没罩住笔画，核框后用 --box 重给，或确认无误加 --accept-box", file=sys.stderr)
             return 3

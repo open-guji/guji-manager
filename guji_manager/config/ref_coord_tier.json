@@ -1,1 +1,20 @@
-{"relax": ["988g25ri0x", "988g89tszv"], "note": "coord 档按书定（CV0 12-24 694-697）：后汉书、汉书放宽；三国志(988g44mdch)与未列的书严；alt_coord 一律严", "ref_only_books": ["988g44mdch", "988g25ri0x", "988g89tszv"], "note2": "ref_only_books：WYG 名下书（三国志、后汉书、汉书）目前只同意『放行字＝整理本字』的批（队列第 722 条），不管全局 GUJI_REF_ONLY 开不开都按严；WYG 改口后撤"}
+{
+ "relax": [
+  "988g25ri0x",
+  "988g89tszv"
+ ],
+ "note": "coord 档按书定（CV0 12-24 694-697）：后汉书、汉书放宽；三国志(988g44mdch)与未列的书严；alt_coord 一律严",
+ "ref_only_books": [
+  "988g44mdch",
+  "988g25ri0x",
+  "988g89tszv"
+ ],
+ "note2": "ref_only_books：WYG 名下书（三国志、后汉书、汉书）目前只同意『放行字＝整理本字』的批（队列第 722 条），不管全局 GUJI_REF_ONLY 开不开都按严；WYG 改口后撤",
+ "ref_known_wrong": [
+  {
+   "value": "有",
+   "ref": "冇",
+   "source": "CV3 队列第 708 条：三国志 有/冇 40 格 AI 字对、整理本错（46 格错 0）；CV0 12-24 20:10 令列豁免表"
+  }
+ ]
+}

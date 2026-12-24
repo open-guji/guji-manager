@@ -185,11 +185,14 @@ def scan_book(book: str, pages: list[int] | None = None, store=None) -> tuple[li
     keys = [f"p{p:04d}" for p in pages] if pages else st.keys(book, "row_segment")
     found: list[dict] = []
     n = 0
+    from .. import faint_read as FR
+    from ..round_check import _book_yaml
+    fcfg = FR.faint_cfg(_book_yaml(book))      # 册配置 faint_binarize 点名的淡印页：读图转黑白，与 cv 同口径
     for k in keys:
         prod = st.read_raw(book, "row_segment", k)
         page = int(k[1:])
         try:
-            img = cv_imread(str(bk.raw_path(page)), cv2.IMREAD_GRAYSCALE)
+            img = FR.apply(cv_imread(str(bk.raw_path(page)), cv2.IMREAD_GRAYSCALE), page, fcfg)
         except FileNotFoundError:   # 缺原图同旧口径（cv2.imread 返回 None）：跳过
             img = None
         if prod is None or img is None:

@@ -59,12 +59,16 @@ def main() -> int:
                     continue
                 subprocess.run(["guji", "source", "pull", v, "-w", a.repo], capture_output=True, text=True)
 
-                def get(p, _raw=raw):
+                from guji_manager import faint_read as FR
+                _fy = next((y for y in (Path(a.repo) / "books" / f"{v}.yaml", Path(a.repo) / "books" / f"{int(v)}.yaml") if y.exists()), None)
+                _fcfg = FR.faint_cfg(_fy)      # 册配置 faint_binarize 点名的淡印页：转黑白，与 cv 同口径
+
+                def get(p, _raw=raw, _fcfg=_fcfg):
                     fp = _raw / f"{p}.png"
                     if not fp.exists():
                         return None
                     from PIL import Image
-                    return Image.open(fp)
+                    return FR.apply(Image.open(fp), p, _fcfg)
 
                 res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr)
                 for line in CL.metric_lines(a.book_id, v, res, ts, pack_label="main"):

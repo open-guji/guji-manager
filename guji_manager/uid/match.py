@@ -219,7 +219,14 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             halves = all(k[-1:].isalpha() for k in kids)     # 拆成夹注 a/b 半格：照规范，先读的一半沿用
             same = [] if halves else [k for k in kids if p.c and N[k].c == p.c and p.c not in NO_TEXT]
             inked = [k for k in kids if not text_to_blank(p, N[k])]    # 有字旧格拆开：沿用给有字的那半
-            keep = same[0] if len(same) == 1 else (inked or kids)[0]
+            if len(same) == 1:
+                keep = same[0]
+            elif halves:
+                keep = (inked or kids)[0]
+            else:       # 整格拆成几个新格：沿用给与旧框重叠最大的那个（真字），不按读序给最先的（脉经 4:62:3 补出细「一」，旧号被它占走）
+                _c = inked or kids
+                _best = max(_c, key=lambda k: (iou(p.box, N[k].box), -order[k]))
+                keep = _best if iou(p.box, N[_best].box) >= IOU_MIN else _c[0]
             link(keep, p.id, "split")
         for k in kids:
             if k != keep:

@@ -35,3 +35,10 @@ def test_rebase_handles_pair():
     new, ch = R.rebase_yaml_text(y, "43", T.table())
     v = yaml.safe_load(new)["params"]["border_detect"]["vline_overrides"]
     assert isinstance(v[2][0], list) and len(v[2][0]) == 2 and isinstance(v[2][1], int)
+
+
+def test_bench_gold_check_skips_non_bench_and_warns_without_cv():
+    """bench 金标预检：非 bench 单不查；读不到 cv 只告警不拦。"""
+    assert SG.bench_gold_check({"kind": "rerun", "book": "1"}).problems == []
+    r = SG.bench_gold_check({"kind": "bench", "bench": {"id": "cut-2d", "book": "x"}, "cv": "z"})
+    assert r.problems == [] and r.warnings

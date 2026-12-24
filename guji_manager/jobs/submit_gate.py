@@ -1146,6 +1146,102 @@ def bench_params_check(spec: dict) -> GateResult:
     return res
 
 
+BENCH_GOLD_PROBE = r"""
+import json, sys
+from pathlib import Path
+req = json.loads(sys.stdin.read())
+out = {}
+try:
+    from open_guji_cv.eval import bench as B
+    book, vols, ds = req["book"], req.get("vols") or [], req.get("ds")
+    res = []
+    for s in B.expand([req["id"]]):
+        d = {"id": s.id, "nogold": bool(getattr(s, "nogold", False))}
+        rels = [r for r in ([s.gold_rel(book, v) for v in vols] if vols else [s.gold_rel(book)]) if r]
+        if isinstance(s.gold, dict) and isinstance(s.gold.get(book), dict) and not vols:
+            rels = list(s.gold[book].values())
+        d["rels"] = rels
+        d["rel_none"] = (s.gold_rel(book, vols[0] if vols else None) is None)
+        if ds is not None and not d["nogold"]:
+            g = None if d["rel_none"] else Path(ds) / s.gold_rel(book, vols[0] if vols else None)
+            d["gold_exists"] = bool(g and g.exists())
+            if d["gold_exists"] and getattr(s, "plan", None):
+                try:
+                    plan = s.plan(g, book, vols)
+                    d["plan_n"] = len(plan) if plan is not None else None
+                except Exception as e:
+                    d["plan_err"] = type(e).__name__
+        res.append(d)
+    out["specs"] = res
+except Exception as e:
+    out["fatal"] = type(e).__name__ + ": " + str(e)[:200]
+print("@@GOLD@@" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def bench_gold_check(spec: dict) -> GateResult:
+    """kind=bench：这本书有没有这个 bench 要的金标，没有就不收单（EXE1 12-24：#31895／#31891 的 cut-2d、cut-2e-frame 跑到执行机上才被
+    「无数据：没有金标」拦下，白占一台机）。在单子钉的 cv 工作树里读 bench 登记表算出金标路径，再看测试集仓（稀疏取，只取这几个分片）里有没有、
+    按册分片的 bench 点名的册能不能配上分片。bench 自己标 nogold 的不查。读不到（没 cv 仓、取不到测试集仓）只告警不拦。"""
+    res = GateResult()
+    b = spec.get("bench") or {}
+    book = b.get("book")
+    if spec.get("kind") != "bench" or not b.get("id") or not book:
+        return res
+    commit = str(spec.get("cv") or "")
+    repo = local_cv_repo() if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+    if repo is None or not ensure_commit(str(repo), commit):
+        res.warnings.append(f"未核：读不到单子钉的 cv {commit[:10]}，bench {b.get('id')} 在 {book} 上有没有金标没查")
+        return res
+    d = worktree(Path(repo), commit)
+    if d is None:
+        res.warnings.append("未核：建不了目标 cv 工作树，bench 金标没查")
+        return res
+    import tempfile
+
+    def probe(ds):
+        env = {**os.environ, "PYTHONPATH": str(d) + os.pathsep + os.environ.get("PYTHONPATH", ""), "GUJI_CV_ROOT": str(d),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        env.pop("GUJI_BOOK_OVERRIDE", None)
+        with tempfile.TemporaryDirectory() as ws:
+            env["GUJI_WORKSPACE"] = ws
+            r = subprocess.run([sys.executable, "-c", BENCH_GOLD_PROBE], capture_output=True, text=True, env=env, timeout=300, cwd=ws,
+                               input=json.dumps({"id": b["id"], "book": book, "vols": b.get("vols") or [], "ds": ds}))
+        line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("@@GOLD@@")), None)
+        return json.loads(line[len("@@GOLD@@"):]) if line else {"fatal": (r.stderr or r.stdout).strip()[-200:] or f"退出码 {r.returncode}"}
+
+    try:
+        first = probe(None)
+        if first.get("fatal"):
+            res.warnings.append(f"未核：{first['fatal']}（bench 金标没查）")
+            return res
+        rels = sorted({r for sp in first.get("specs") or [] if not sp.get("nogold") for r in sp.get("rels") or []})
+        if not rels and not any(sp.get("rel_none") and not sp.get("nogold") for sp in first.get("specs") or []):
+            return res
+        from ..bench import resources as R
+        ds = None
+        if rels:
+            ds = str(R.dataset_root(None, cache=R.cache_root(None), rels=rels, ref=b.get("dataset") or None))
+        second = probe(ds or str(Path(tempfile.gettempdir()) / "_no_dataset_"))
+    except BaseException as e:  # noqa: BLE001 —— 查不到（含 SystemExit、网络）只告警
+        res.warnings.append(f"未核：查 bench 金标没跑成（{type(e).__name__}: {str(e)[:120]}）")
+        return res
+    if second.get("fatal"):
+        res.warnings.append(f"未核：{second['fatal']}（bench 金标没查）")
+        return res
+    for sp in second.get("specs") or []:
+        if sp.get("nogold"):
+            continue
+        if sp.get("rel_none"):
+            res.problems.append(f"bench {sp['id']} 在书 {book} 上没有金标（登记表里没有这本书／这些册），不收单：换有金标的书，或先建金标")
+        elif not sp.get("gold_exists"):
+            res.problems.append(f"bench {sp['id']} 在书 {book} 的金标目录在测试集仓里不存在（{', '.join(sp.get('rels') or [])}），不收单")
+        elif sp.get("plan_n") == 0:
+            res.problems.append(f"bench {sp['id']} 在书 {book} 的金标里配不上点名的册 {b.get('vols') or '（整书）'}（plan 为空），"
+                                "跑到执行机上会报「无数据：没有金标」，不收单")
+    return res
+
+
 def render(res: GateResult, vol: str) -> str:
     L = []
     if res.checked:
