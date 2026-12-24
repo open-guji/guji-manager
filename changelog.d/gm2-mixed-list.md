@@ -1,0 +1,1 @@
+- 混版整册包（GUJI-868，用户 12-23 18:47 PST「只重认漏字的页」、22:15 PST「恢复，继续进行了。都按建议走」确认）：`guji products pack push --mixed-list <页单.tsv> [--mixed-book 三国志]`，纯净性检查只对页单里本册的页放宽「同一册不能混用新旧 cv 版本」，名单外的页照旧算混版本、标 main 照拦；包 manifest 的 `purity.mixed_allowed` 记页单文件名、sha256、页、各页 cv 版本。页单不写死、不是总开关。换包：`GUJI_SWAP_MIXED_LIST=<页单> [GUJI_SWAP_MIXED_BOOK=书名]` 时，页单外的页对照旧书文必须逐格一样（改号、删、新增、字不同都拦）。编号账、续账、retire 闸不放宽。
