@@ -284,6 +284,10 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
         why = glyph_wenyi_problem({**p, "shape": ch})
         return (False, why) if why else (True, "文意＋字形通道")
     ref, mach = (p.get("ref") or ""), (p.get("machine") or "")
+    from .cand_gate import ref_missing_hold                  # 整理本字不在候选里、放行字又≠整理本字：候选缺字，任何第二证据都不放（CV3 713）
+    _why = ref_missing_hold(ch, ref, p.get("cand"))
+    if _why:
+        return False, _why
     others = {x for x in (ref, mach, *(p.get("cand") or "")) if x and x != ch and x not in _PLACEHOLDERS}
     if variants is None:
         try:

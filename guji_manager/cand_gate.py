@@ -314,6 +314,35 @@ def coord_relaxed(book_id: str | None) -> bool:
     return book_id in set(cfg.get("relax") or [])
 
 
+_WENYI_GROUPS: list[frozenset] | None = None
+
+
+def wenyi_solved_groups() -> list[frozenset]:
+    """cv 登记表 ``config/near_groups/registry.json`` 里 solvers 含 ``ctx_l1`` 的组＝按文意定的字组（CV0 12-24 709）：每组的字集合（折叠后）。
+    读不到登记表 → 空（不豁免，开关开着时更严，不会少拦）。"""
+    global _WENYI_GROUPS
+    if _WENYI_GROUPS is None:
+        out: list[frozenset] = []
+        try:
+            from . import _cv
+            p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "registry.json"
+            for g in json.loads(p.read_text(encoding="utf-8")).get("groups") or []:
+                if "ctx_l1" in (g.get("solvers") or []):
+                    out.append(frozenset(_fold(c) for c in (g.get("members") or "")))
+        except Exception:  # noqa: BLE001
+            out = []
+        _WENYI_GROUPS = out
+    return _WENYI_GROUPS
+
+
+def in_wenyi_group(a: str | None, b: str | None) -> bool:
+    """a、b 同在某个按文意定的字组里（不同字也算）。"""
+    if not a or not b:
+        return False
+    fa, fb = _fold(a), _fold(b)
+    return any(fa in g and fb in g for g in wenyi_solved_groups())
+
+
 def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None) -> str | None:
     """整理本字有字且＝放行字（来源 chars）才放；否则不放：
     - 读口出错（src=read_error）→ ref_read_error，报出来，不当没有字放过；
@@ -322,6 +351,8 @@ def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id
     - 整理本有字但≠放行字 → ref_differs，说明带两边的字。"""
     if not ref_only_on() or not value:
         return None
+    if is_real(ref) and in_wenyi_group(value, ref):
+        return None                                  # 按文意定的字组（登记表 solvers 含 ctx_l1）不归本开关管（CV0 12-24 709）：放行字与整理本字同在组内
     if src == "read_error":
         return "ref_read_error：整理本字读口出错（不是真没有字），不放，进待审（暂定）"
     if not is_real(ref):
