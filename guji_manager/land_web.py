@@ -273,6 +273,34 @@ def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | No
     return None
 
 
+def _lvl_ok(v: dict) -> bool:
+    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed()
+
+
+def card_boxes(db, ws: str, pairs) -> dict[tuple, dict | None]:
+    """票所见的卡版本 (item_id, ver) → 该版本出卡时存的框 box（没存＝None）。按 item_id 分块、一次 json_each，不 LIKE。
+    pending_items 是历史行，同 (item, ver) 取 rev／行号最大的一行。"""
+    want = {(i, str(v)) for i, v in pairs if i and v is not None}
+    out: dict[tuple, dict | None] = {}
+    best: dict[tuple, tuple] = {}
+    for ch in chunks(sorted({i for i, _ in want}), 200):
+        for r in q(db, "SELECT item_id, ver, rev, src_line, json_extract(raw, '$.box') AS box FROM pending_items WHERE ws = ? "
+                       "AND item_id IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+            k = (r["item_id"], str(r["ver"]))
+            if k not in want:
+                continue
+            key = (r["rev"] or 0, r["src_line"] or 0)
+            if k not in best or key > best[k]:
+                best[k] = key
+                b = r["box"]
+                try:
+                    b = json.loads(b) if isinstance(b, str) else b
+                except ValueError:
+                    b = None
+                out[k] = b if isinstance(b, dict) else None
+    return out
+
+
 def current_items(db, ws: str, ids) -> dict[str, dict]:
     """条目现行版本：同 item_id 取 rev 最大、同 rev 取行号最大的一行。
 
@@ -643,6 +671,8 @@ def sparse_vols(wt: Path, text_id: str, read: list[str], write: list[str] = ()) 
     d = bt_dir(text_id)
     top = d.rsplit("/", 1)[0]                   # 条目根的 manifest.json（default 是否 original 看它）、README 等
     pats = ["/scripts/", f"/{top}/*.json", f"/{top}/*.md", f"/{d}/index.json", f"/{d}/*.md"] + [f"/{d}/{s}.char.json" for s in read]
+    if _land_stop.active():                      # 第四道（卡框比书文 cord 框）要 cord.json
+        pats += [f"/{d}/{s}.cord.json" for s in read]
     pats += [f"/{d}/{s}.*" for s in write] + [f"/{d}/fig/{s}/" for s in write]
     _git(wt, "sparse-checkout", "set", "--no-cone", *pats)
 
@@ -1315,6 +1345,15 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     frame_stat: dict[str, int] = {}              # 第二道统计：「有戳比／无戳按时间比／比不了」× 对上／对不上，AI 排后单列
     same_frame_bad: list[tuple] = []             # 书文现字已是票字（归一后）、但框／号对不上：已落、框不符，另列给 CV4 看图时优先抽
     frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
+    card_stat: dict[str, int] = {}               # 第四道统计：卡框 对上／对不上／页图版本不同／卡无框（老卡）
+    card_bad: list[tuple] = []                   # 卡框对不上的票，单列报告，不落、不标已消费（交 MJ／CV4 看图，不自动改挂别的格）
+    _cards: dict[tuple, dict | None] = {}
+    if _land_stop.active() and ws in _land_stop.COVERED:
+        try:
+            _cards = card_boxes(db, ws, {(v.get("item"), v.get("ver")) for v in fast if v.get("item")})
+        except Exception as e:  # noqa: BLE001
+            print(f"  第四道：取卡框失败（{type(e).__name__}: {str(e)[:100]}），本轮按卡无框处理")
+    _cord_cache: dict[str, dict] = {}
     gate_all: dict[str, tuple] = {}              # 页闸（page_gate）：册 → (错位页表｜None＝整册不落, 说明)
     gate_held: dict[tuple, int] = {}             # (册, 页) → 因页闸晚落的票数
     gate_user: list[tuple] = []                  # 页闸跳过的用户本人票，报告单列
@@ -1423,6 +1462,25 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
                                       _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c"), _det2.get("basis")))
                     continue
+            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v):      # 第四道：卡自带投票时的框，比书文现在这格的框
+                _cb = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
+                _cp = None
+                if _cb and _cb.get("xywh"):
+                    if vol not in _cord_cache:
+                        try:
+                            _cord_cache[vol] = json.loads((wt / bt_dir(text_id) / f"{s}.cord.json").read_text(encoding="utf-8"))
+                        except Exception:  # noqa: BLE001
+                            _cord_cache[vol] = {}
+                    _pgn = page_gate.page_of(cell["a"])
+                    _cp = next((p_ for p_ in _cord_cache[vol].get("pages", []) if p_.get("page") == _pgn), None)
+                _why4, _det4 = _land_stop.card_frame_check(_cb, _cp, cell["a"], cell.get("u", v["u"]))
+                _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框对不上" if _why4 else "卡框对上"))
+                card_stat[_k4] = card_stat.get(_k4, 0) + 1
+                if _why4:
+                    slow["第四道（卡框比书文框）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why4))
+                    card_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("ver"), v.get("char"), _why4, _det4.get("card_box"), _det4.get("bt_box"), _det4.get("iou"), cell.get("c")))
+                    continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
@@ -1509,6 +1567,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if not cell_votes and not from_batches and not vols and not items:       # 只有整书全票的一轮才覆盖这张清单；点名／补落／只落几册的不动它
       (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
+    res["card_stat"] = card_stat
+    res["card_bad"] = len(card_bad)
+    if card_bad:
+        (wd / f"{text_id}.卡框对不上.tsv").write_text("册\tu\t格号\t卡item\t卡ver\t票字\t原因\t卡框xywh\t书文框\tIoU\t书文现字\n"
+                                                  + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in card_bad), encoding="utf-8")
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)
     if same_frame_bad:

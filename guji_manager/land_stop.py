@@ -269,3 +269,34 @@ def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None,
         if not eq:
             return f"账现行行记的字≠书文现字（{ch}→{text_char}）", det
     return None, det
+
+
+def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: int, card_u=None, iou_min: float = 0.5) -> tuple[str | None, dict]:
+    """第四道（CV0 12-24）：票所见的卡（item, ver）自带投票时的框（出卡时存的 ``box.xywh``，cord 同坐标、左上原点）；拿它比书文现在这个 u 的格的 cord 框。
+    不靠账，账一开始就错的也能拦。返回 (不落原因｜None＝对上, 明细)；``det["basis"]``：``card``（比了）｜``nobox``（卡版本没存框＝老卡，本道不判，由前几道管）。
+    - 卡版本没 box／没 xywh：返回 (None, basis=nobox)，不是放行，调用方须记「卡无框」并仍走账的比对；补框工具补的是现在的框，不当投票时的框用；
+    - 卡上的 u ≠ 票的 u：不落；
+    - 页图 sha（卡 page_img_sha ↔ cord 页 image.sha256）两边都有且不同＝页图换过版，归一不了＝不落、单列（imgdiff）；缺一边当同版直比；
+    - 同版：IoU(卡框, 书文 cord 框) < iou_min 不落。"""
+    det: dict = {"basis": "nobox"}
+    bx = (card_box or {}).get("xywh") if isinstance(card_box, dict) else None
+    if not bx or len(bx) != 4:
+        return None, det
+    det.update({"basis": "card", "card_box": list(bx), "card_cells_sha": card_box.get("cells_sha"), "card_page_img_sha": card_box.get("page_img_sha")})
+    if card_u is not None and u is not None and int(card_u) != int(u):
+        return f"卡上的 u={card_u} ≠ 票的 u={u}", det
+    if not cord_page:
+        return "书文 cord 里没有这页，卡框比不了", det
+    cb = next((c.get("box") for c in cord_page.get("cells", []) if c.get("a") == a and c.get("box")), None)
+    if not cb:
+        return "书文 cord 里没有这格的框，卡框比不了", det
+    det["bt_box"] = cb
+    ps = card_box.get("page_img_sha") if isinstance(card_box.get("page_img_sha"), str) else ""
+    bs = (cord_page.get("image") or {}).get("sha256") or ""
+    if ps and bs and ps != bs:
+        det["imgdiff"] = True
+        return f"页图版本不同（卡 {ps[:12]}≠书文 {bs[:12]}），框坐标归一不了，不落", det
+    det["iou"] = round(_iou(list(bx), list(cb)), 3)
+    if det["iou"] < iou_min:
+        return f"卡上投票时的框与书文现在这格的框对不上（IoU {det['iou']}＜{iou_min}）", det
+    return None, det

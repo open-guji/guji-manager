@@ -177,3 +177,19 @@ def test_classify_samechar_goes_to_own_list():
     assert LS.classify(False, False, "票没记", "none") == ("仍比不了·对不上", "held")
     assert LS.classify(False, False, None, "time") == ("无戳按时间比·对上", "pass")
     assert LS.classify(True, True, "x", "sha") == ("AI级排后", "ai")
+
+
+def test_card_frame_check():
+    cord = {"image": {"sha256": "aaa"}, "cells": [{"a": "5:1:1", "box": [100, 100, 50, 50]}]}
+    cb = {"xywh": [102, 98, 50, 50], "page_img_sha": "aaa"}
+    assert LS.card_frame_check(cb, cord, "5:1:1", 7)[0] is None
+    assert LS.card_frame_check(None, cord, "5:1:1", 7) == (None, {"basis": "nobox"})              # 老卡：本道不判
+    assert LS.card_frame_check({"cells_sha": "x"}, cord, "5:1:1", 7)[1]["basis"] == "nobox"
+    why, det = LS.card_frame_check({"xywh": [400, 400, 50, 50], "page_img_sha": "aaa"}, cord, "5:1:1", 7)
+    assert why and "对不上" in why and det["iou"] == 0
+    why, det = LS.card_frame_check({**cb, "page_img_sha": "bbb"}, cord, "5:1:1", 7)
+    assert why and det["imgdiff"]                                                                # 页图换版：归一不了不落
+    assert LS.card_frame_check({"xywh": cb["xywh"]}, cord, "5:1:1", 7)[0] is None                # 缺 sha 当同版直比
+    assert LS.card_frame_check(cb, cord, "5:1:9", 7)[0]                                         # 书文没这格的框
+    assert LS.card_frame_check(cb, None, "5:1:1", 7)[0]
+    assert LS.card_frame_check(cb, cord, "5:1:1", 7, card_u=8)[0]
