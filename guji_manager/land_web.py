@@ -347,7 +347,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.target.anchor.page_sha') AS page_sha, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     # pj：from-events 写库时 _ev.p 只留 v／shape／level／by／channel／note，ctx、wenyi、vision_reads 在 extra 顶层；文意＋字形通道的夹注格要读到这些证据才核得了，所以取整个 extra。其他 basis 不动（仍读 _ev.p）
     out = []
@@ -410,7 +410,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"), "_selfrev": bool(r.get("_selfrev")),
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_selfrev": bool(r.get("_selfrev")),
                     "choice": "char", "_from_event": True, "_no_event": True, "_by": by,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -1295,6 +1295,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
+    led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
+    frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
     gate_all: dict[str, tuple] = {}              # 页闸（page_gate）：册 → (错位页表｜None＝整册不落, 说明)
     gate_held: dict[tuple, int] = {}             # (册, 页) → 因页闸晚落的票数
     gate_user: list[tuple] = []                  # 页闸跳过的用户本人票，报告单列
@@ -1337,6 +1339,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             _ll: dict = {}
             try:
                 led_cells_all.update(ledger_cells(db, ws, {vol}, lines_out=_ll))
+                led_lines_all[vol] = _ll.get(vol)
                 gate_all[vol] = page_gate.gate_vol(vol, page_gate.ledger_from_lines(vol, _ll[vol]) if _ll.get(vol) else None, char)
             except Exception as e:  # noqa: BLE001
                 gate_all[vol] = (None, f"{vol}：读账失败（{type(e).__name__}: {str(e)[:120]}），整册跳过")
@@ -1380,6 +1383,19 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_stop))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_stop))
                 continue
+            if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
+                _lvl = v.get("_cf_level") or v.get("_level")
+                _why2, _det2 = (None, {})
+                if _lvl == "ai" and not _land_stop.ai_allowed():
+                    _why2 = "AI 级排后（GUJI_LAND_STOP_AI=1 才放）"
+                else:
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol))
+                if _why2:
+                    slow["停落名单第二道（框／AI 级）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why2))
+                    frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
+                                      _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c")))
+                    continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
@@ -1464,6 +1480,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if not cell_votes and not from_batches and not vols and not items:       # 只有整书全票的一轮才覆盖这张清单；点名／补落／只落几册的不动它
       (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
+    res["frame_bad"] = len(frame_bad)
+    if frame_bad:                                # 框对不上／比不了：不静默，单列（票号、两边的字和框）
+        (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\n"
+                                                    + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in frame_bad), encoding="utf-8")
     anon_wait = [r for r in slow_rows if r[5] == ANON_WAIT_WHY]
     res["anon_wait"] = len(anon_wait)
     if anon_wait and not cell_votes and not from_batches:     # 匿名老票等用户定：票照留不作废，列清单（册、格、条目、档、字、原因）

@@ -107,3 +107,36 @@ def test_shipped_lists_are_valid(monkeypatch):
     LS._cache.clear()
     pages, us, err = LS.load()
     assert err is None and pages and us
+
+
+def _led(rows):
+    return [{"kind": "uid_ledger", "page": 5, **r} for r in rows]
+
+
+def test_frame_check_cases(monkeypatch):
+    """每票落字前逐格比框：对上放行；框对不上、字变了、没记戳、账没有那一行、没记框＝都不落并给原因（比不了就当对不上）。"""
+    led = _led([
+        {"cells_sha": "OLD", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [10, 10, 20, 20]}, "chars": {"1:5:1:1": "甲"}},
+        {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [11, 11, 20, 20]}, "chars": {"1:5:1:1": "甲"}},
+    ])
+    v = {"u": 7, "a": "5:1:1", "page_sha": "OLD"}
+    why, det = LS.frame_check(v, led)
+    assert why is None and det["iou"] > 0.5
+    moved = _led([led[0]["cells_sha"] and led[0], {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [100, 100, 20, 20]}, "chars": {"1:5:1:1": "甲"}}])
+    why, det = LS.frame_check(v, moved)
+    assert "框对不上" in why and det["then_box"] == [10, 10, 20, 20] and det["now_box"] == [100, 100, 20, 20]
+    changed = _led([led[0], {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [11, 11, 20, 20]}, "chars": {"1:5:1:1": "乙"}}])
+    assert "字变了" in LS.frame_check(v, changed)[0]
+    assert "page_sha" in LS.frame_check({"u": 7, "a": "5:1:1"}, led)[0]                    # 老票没记戳
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, led)[0]
+    assert "没记框" in LS.frame_check(v, _led([{"cells_sha": "OLD", "map": {"1:5:1:1": 7}}, {"cells_sha": "NEW", "map": {"1:5:1:1": 7}}]))[0]
+    assert "没读到" in LS.frame_check(v, None)[0]
+    gone = _led([led[0], {"cells_sha": "NEW", "map": {}, "boxes": {}}])
+    assert "已并号或作废" in LS.frame_check(v, gone)[0]
+
+
+def test_ai_second_tier_switch(monkeypatch):
+    monkeypatch.delenv("GUJI_LAND_STOP_AI", raising=False)
+    assert LS.ai_allowed() is False
+    monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
+    assert LS.ai_allowed() is True
