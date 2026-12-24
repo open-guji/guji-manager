@@ -115,7 +115,13 @@ def neighbor_shift_hold(value, own, lib_top, neighbors, related=lambda a, b: a =
     return bool(hits), hits
 
 
-def u_cell_mismatch(text_char, ref, lib1, related=None) -> str | None:
+def u_gate_on() -> bool:
+    """出题前 u／账现格核的开关（CV0 12-24 同意单独缺省开，不绑邻格闸）；env GUJI_U_CELL_GATE=0 关。只管机器和 AI 的出题与放行，用户票、会员票不受它拦。"""
+    import os
+    return os.environ.get("GUJI_U_CELL_GATE", "1") != "0"
+
+
+def u_cell_mismatch(text_char, ref, lib1, related=None, canon=None) -> str | None:
     """出题前核 u 与账现格（CV4 654）：书文里这个 u 的字是真字时，须与账现格的整理本字或库首位相同／登记异体才送判；对不上＝u 挂在别的格上
     （换包后地址没跟着挪），不送判。书文是占位（□，待审格常态）不可判，放行；整理本字、库首位都没有也核不了，放行。
     CV4 实测：三史＋脉经 374 个 u 里 ctx_window 的地址核只拦下 106，其余地址相同、框对不上的靠这一道。"""
@@ -125,6 +131,9 @@ def u_cell_mismatch(text_char, ref, lib1, related=None) -> str | None:
     if not refs:
         return None
     rel = related or (lambda a, b: a == b)
+    if canon is not None:           # 比对前先归一本书码位表（別／别、㑹／會 等）；书层异体由 related（登记异体对）管
+        text_char = canon(text_char) or text_char
+        refs = [canon(c) or c for c in refs]
     if any(rel(text_char, c) or _fold(text_char) == _fold(c) for c in refs):
         return None
     return f"{NEIGHBOR_SHIFT}：u 对不上账现格（书文字「{text_char}」≠账现格整理本字／库首位「{''.join(refs)}」），{MISALIGN_NOTE}，不送判"

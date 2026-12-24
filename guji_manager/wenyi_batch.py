@@ -85,6 +85,48 @@ def _cand_src(c: dict) -> dict[str, list[str]]:
     return src
 
 
+def _canon_of(a, vol, cache):
+    """本书码位表归一函数（比对 u／账现格前用）：给了 workspace 读本书表，读不到用空表（只认通用归一）。"""
+    key = ("canon", vol)
+    if key not in cache:
+        try:
+            from .codepoint_canon import canon_release
+            norm = norm_for_write(getattr(a, "workspace", None), vol, apply=False)
+            cache[key] = lambda ch: canon_release(ch, norm, level="ai")
+        except Exception:  # noqa: BLE001
+            cache[key] = None
+    return cache[key]
+
+
+def _u_cell_report(skipped: list[dict], path) -> None:
+    """按页出 u／账现格不对的清单给 CV4：同页命中多、连串差一位的排前面。"""
+    import re
+    rows = [x for x in skipped if x.get("kind") == "u_cell"]
+    bypage: dict = collections.defaultdict(list)
+    for x in rows:
+        p = ":".join(str(x["cell"]).split(":")[:2])
+        bypage[p].append(x)
+    def run_len(xs):         # 同列连续格号的最长连串
+        best = 0
+        cols = collections.defaultdict(list)
+        for x in xs:
+            m = re.match(r"(\d+):(\d+):(\d+):(\d+)", str(x["cell"]))
+            if m:
+                cols[m.group(3)].append(int(m.group(4)))
+        for ns in cols.values():
+            ns.sort(); cur = 1
+            for i in range(1, len(ns)):
+                cur = cur + 1 if ns[i] == ns[i - 1] + 1 else 1
+                best = max(best, cur)
+            best = max(best, cur if ns else 0)
+        return best
+    out = sorted(((run_len(v), len(v), k, v) for k, v in bypage.items()), key=lambda t: (-t[0], -t[1], t[2]))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("页\t最长连串\t命中格数\t格号\t原因\n")
+        for rl, n, k, v in out:
+            f.write(f"{k}\t{rl}\t{n}\t{' '.join(str(x['cell']) for x in v)}\t{v[0]['why']}\n")
+
+
 def _load_groups(a) -> list[str]:
     """登记的文意字组（cv wenyi.json 真源，读口 review_pages.wenyi.groups；--wenyi-json 可直接指文件）。返回各组成员字串。"""
     p = getattr(a, "wenyi_json", None)
@@ -132,6 +174,7 @@ def prep(a) -> int:
     bt = Path(a.book_text)
     cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
     cache, res, skipped = {}, [], []
+    _ucache: dict = {}
     from . import cand_gate
     prods = getattr(a, "products", None)
     streams = None
@@ -187,12 +230,15 @@ def prep(a) -> int:
                     continue
             else:
                 c["nbr_missing"] = streams.missing.get(c["vol"], "格不在整理本读序里")
-        if cand_gate.neighbor_gate_on():       # 出题前核 u 与账现格（CV4 654，随邻格闸开关）：书文字与账现格整理本字／库首位对不上＝u 挂在别的格上，不送判
+        if cand_gate.u_gate_on():       # 出题前核 u 与账现格（CV4 654；CV0 12-24 同意单独缺省开，GUJI_U_CELL_GATE=0 关）：书文字与账现格整理本字／库首位对不上＝u 挂在别的格上，不送判
             _lt = c.get("lib_top")
-            why_u = cand_gate.u_cell_mismatch(c["cur"], c.get("ref"), (_lt[0] if _lt else None) or c.get("machine"), cand_gate.make_related())
+            if "related" not in _ucache:
+                _ucache["related"] = cand_gate.make_related()
+            why_u = cand_gate.u_cell_mismatch(c["cur"], c.get("ref"), (_lt[0] if _lt else None) or c.get("machine"), _ucache["related"],
+                                              canon=_canon_of(a, c["vol"], _ucache))
             if why_u:
                 print("SKIP 不送判（退回待审，neighbor_shift）：", c["u"], c["cell"], why_u, file=sys.stderr)
-                skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "why": why_u})
+                skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "kind": "u_cell", "why": why_u})
                 continue
         res.append(c)
     if streams is None:
@@ -205,6 +251,7 @@ def prep(a) -> int:
     meta = {"prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
             "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _u_cell_report(skipped, d / "u_cell_pages.tsv")
     (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)

@@ -252,3 +252,32 @@ def test_ref_read_shared_function_and_call_sites(tmp_path):
         got = None
     if got is not None:
         assert got.get("b") == "千"
+
+
+def test_u_cell_switch_and_canon(monkeypatch):
+    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    assert G.u_gate_on()
+    monkeypatch.setenv("GUJI_U_CELL_GATE", "0")
+    assert not G.u_gate_on()
+    canon = {"別": "别"}.get
+    assert G.u_cell_mismatch("別", "别", "别", None, canon=canon) is None          # 比对前先归一码位
+    assert G.u_cell_mismatch("會", "㑹", "㑹", G.make_related(["會㑹"])) is None   # 书层异体由 related 管
+
+
+def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
+    import argparse
+    from guji_manager import wenyi_batch
+    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    bt = tmp_path / "bt"; bt.mkdir()
+    chars = "昔者先王之治天下也必以德"
+    cells = [{"a": f"1:1:{i + 1}", "c": ch, "u": i + 1} for i, ch in enumerate(chars)]
+    (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}, ensure_ascii=False), encoding="utf-8")
+    cj = tmp_path / "cells.json"
+    cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "cand": "先光", "ref": "光", "machine": "光"},     # 书文先，账现格整理本／库首位光：对不上，不送判
+                              {"vol": "065", "cell": "1:1:5", "u": 5, "cand": "之乏", "ref": "之", "machine": "之"}], ensure_ascii=False), encoding="utf-8")
+    d = tmp_path / "run"
+    assert wenyi_batch.prep(argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=3)) == 0
+    assert [c["u"] for c in json.loads((d / "ctx.json").read_text())] == [5]
+    sk = json.loads((d / "skipped.json").read_text())
+    assert sk[0]["kind"] == "u_cell" and sk[0]["code"] == "neighbor_shift"
+    assert "065:1:1:3" in (d / "u_cell_pages.tsv").read_text(encoding="utf-8")
