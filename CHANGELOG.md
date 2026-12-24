@@ -6,6 +6,20 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.139] - 2026-12-24
+
+> 发版说明（GM2）：0.8.138 之后的补带——①各落字入口读不到停落名单就拒落（95c8b824、4082920b），补框读不到排除名单就拒写（0f9c2b5f、174173f0）②备选切法列取格、出图错位修复（17aa3481、2f2d60f6；0.8.138 之前的版本别跑回库入字形）③匿名老票落字开关与按读者级记（42cb5ca7＋db34f5f0，两笔一起）④同义异体补漏三对（鐵鐡、蚪虯、賓賔，只用来拦、不改书文字、没新增混用字组）与自审候选缺字闸（50a65e5b、46bbcc54）⑤uid match 整格拆半格修正（e4b41a55，已在 0.8.138）。GUJI_REF_DIFF 仍缺省开，GUJI_JOBS_REQUIRE_STAMP 仍缺省关。
+
+- 备选切法列取格：lib_backfill 的格记录（patch_key）、group_view 与 jiazhu_cards 的字块图链接改认收尾 alt_cols，读 alt_columns 那份；新增 alt_cut.cell_shrink_columns／cell_patch_key／page_alt_view；守卫测试要求读 cell_shrink 页文件的模块认备选列（只看主切法的登记理由）。
+### 修复
+- 人看的图（码位定夺页 `review_pages codepoint`、快审页 `review_triage prepare/sheet`、字符复核页 `char_review sheet`）按收尾 alt_cols 认备选切法列的字块图名（脉经 3／5 册，之前备选列上会出错一格的图）。读不到产物目录就不出图并写明原因（`AltUnknown`）；导出的 flat 图块包须给 `--products`。`feedback.candidates.parse_cell` 不再返回 patch_key（无人使用，且会漏备选列）。
+- `guji uid anchor-fill --ai`：补框排除规则读名单文件（`<工作区>/config/anchor_fill_exclude.json` 或 env `GUJI_ANCHOR_EXCLUDE_FILE`：batches 批名／前缀*、events、books），已作废事件一并排除；排除的和「无框无 u 的 AI 事件」在干跑结果里单列（`排除`／`无框无u的AI事件`）并写进 `-o` 文件，一律不补、退回待审（GM2，CV4／CV0 12-24）。
+- 无 role 的匿名老票：非本人登记的匿名号落字事件改记读者级（by=web-anon-reader，不再 level=human／by=sheldon）；新增 GUJI_ANON_OLD_LAND=1 显式放开（缺省仍暂停，c1e42eb9 的缺省不变）；放开后 12-10 01:39–01:51Z 的票（用户 12-24：非本人投）仍不自动落，列进「等用户定-匿名票」；与库里人裁冲突的照旧「不覆盖」列单；停落名单等闸不变。（GM2 12-24）
+停落名单：缺省（GUJI_LAND_STOP 未设）改为 auto——每次先取 manager dev 最新名单（5 分钟缓存），取不到就拒落（已登记的书），不再当空名单；off 关、list 仍用本机文件。do_book（换包以外写书文的 collect／land-web／land-text／补□／手工）落盘前对改字的格过名单。
+书文写入都经 do_book（land-web 两处、land-text、collect、换包 swap）；非换包的四处落盘前过 land_stop.guard_write，拒落原因逐格列出命中的格和原因，书线去掉这些格即可落其余。落盘只有这一个函数；人手直接改仓里 char.json 再提交不经过它（靠 CI／书线自觉）。
+- 同义异体拦补漏（GM3 12-24）：cv 异体关系图认、登记表没有 variant 组的字对（鐵鐡、蚪虯、賓賔，每条写 cv 边来源）经 config/variant_pairs_extra.json 并入 registry_variant_pairs，写入闸的同义异体拦才拦得到；汩汨、沫沬、兒皃 音义不同，不当异体，仍走 majority.GROUPS 的 p: 形近异义字组。自审路径（ai_hold.self_reviewed）载荷带 ref／cand 时补候选缺字闸和对整理本字、机器首选的同义异体核。
+- PATCH（12-24，Model）：点校流程不再静默漏段。`to_punct.py` 对账——缺段、段内字数对不上、全册有格没出段就列出来、退出 1、不写草稿（只要一部分加 `--partial`），段号改按数字排序（原来 100 段以上顺序会错），不给 UMAP 时自动用出段目录的 `umap.json`；`build_segments_v2.py` 存 `umap.json`、报出段字数与全册字数，限 `--pages` 时列出没出段的页；`check_out.py` 遇连续 120 字没标点报错、长段没有专名时提示。加 tests/test_to_punct.py。
+
 ## [0.8.138] - 2026-12-24
 
 > 发版说明（GM2）：①GUJI_REF_ONLY「字不同」一类缺省开（80fd1cda，CV0 定）：多进待审的比例三国志约 1.2%（扣掉有/冇）、后汉书 1.3%、汉书 1.9%；要关设 GUJI_REF_DIFF=0 ②bench 交单预检先查该书有没有该 bench 金标、书仓 stale 错误带 git fetch 命令与输出（2488ee49）③uid match：整格拆成半格时旧号跟重叠最大的新格（e4b41a55）④淡印页转黑白（91016439）⑤GUJI_JOBS_REQUIRE_STAMP 缺省关（用户答复前，要开设 ^cc-C-\d+$）。

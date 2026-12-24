@@ -1,1 +1,0 @@
-- 同义异体拦补漏（GM3 12-24）：cv 异体关系图认、登记表没有 variant 组的字对（鐵鐡、蚪虯、賓賔，每条写 cv 边来源）经 config/variant_pairs_extra.json 并入 registry_variant_pairs，写入闸的同义异体拦才拦得到；汩汨、沫沬、兒皃 音义不同，不当异体，仍走 majority.GROUPS 的 p: 形近异义字组。自审路径（ai_hold.self_reviewed）载荷带 ref／cand 时补候选缺字闸和对整理本字、机器首选的同义异体核。
