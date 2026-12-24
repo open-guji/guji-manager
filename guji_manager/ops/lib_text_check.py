@@ -89,6 +89,9 @@ def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
     return out
 
 
+from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
+
+
 def _is_human(cell: dict) -> bool:
     return cell.get("channel") == "human" or cell.get("provenance") == "human"
 
@@ -129,7 +132,7 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "ok"           # 己／已／巳 字形本就不分，库记刻形、文本记读法，不算不一致
         elif r["at"] and page_at.get(page) and r["at"][:19] > page_at[page][:19]:
             row["cat"] = "text_stale"
-        elif not cell.get("admit"):
+        elif not cell.get("admit") or unaccepted_pair_clf(cell):
             row["cat"] = "pending"
         elif any(canon((cells.get(n) or {}).get("char") or "") == canon(r["label"]) for n in _neighbors(k)):
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过

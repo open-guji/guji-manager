@@ -50,7 +50,7 @@ MACHINE_CHANGED_NOTE = "机器改判"
 MACHINE_OVERRULE_MARK = "推翻人裁"
 
 _GARBLE = {"ctx_garble_shape", "shadow_veto", "ctx_garble_rare"}
-_VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off", "variant_tie"}   # variant_tie：cv v0.12.16 异体平票退待审（CV4）
+_VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off", "variant_tie", "pair_clf_admit_conflict"}   # variant_tie：cv v0.12.16 异体平票退待审（CV4）；pair_clf_admit_conflict：异体分类器放行时整理本字／对位字／库首位是该对另一个字，留审（cv 988b3b65）
 
 
 def _same_sem(a: str | None, b: str | None) -> bool:

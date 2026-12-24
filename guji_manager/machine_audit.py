@@ -27,9 +27,9 @@ from .review.reasons import _default_are_variants, _load_layer, align_for_seed, 
 FOLD_GROUPS = ("己已巳", "日曰")
 #: 易混形近组（B 档）。取自 X03 报告里实测出现的对；A 档的折叠组先判，不在这里重复。
 NEAR_GROUPS = ("人入八", "一二三", "十士土干", "木本末未", "戊戌戍", "上卜", "宫官", "目日", "未末")
-TIERS = ("A", "B", "C", "D")
-TIER_NAME = {"A": "极难形近改了整理本", "B": "形近误读", "C": "其它不同字（多为异体表漏）", "D": "整理本无字"}
-TIER_CAP = {"A": 40, "B": 90, "C": 40, "D": 153}      # 报告里每档最多列几格（B、D 全列，A、C 抽头部）
+TIERS = ("A", "B", "C", "D", "E")
+TIER_NAME = {"A": "极难形近改了整理本", "B": "形近误读", "C": "其它不同字（多为异体表漏）", "D": "整理本无字", "E": "异体分类器放行（pair_clf，用户未验收，按待审）"}
+TIER_CAP = {"A": 40, "B": 90, "C": 40, "D": 153, "E": 100}      # 报告里每档最多列几格（B、D 全列，A、C 抽头部）
 
 
 def _same_group(groups, a: str, b: str) -> bool:
@@ -74,6 +74,9 @@ def book_text_char(book_text: Path, text_id: str, chapter: str) -> Path | None:
     return hits[0] if hits else None
 
 
+from .pair_clf_gate import unaccepted as unaccepted_pair_clf
+
+
 def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
     """产物包里每格的整理本字、本次放行字、通道、来源：``{cell: {ref, char, channel, prov}}``（cell 不带册前缀）。"""
     root = Path(products_dir) / book
@@ -89,9 +92,12 @@ def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
                 ref[c["id"]] = c["ref_char"]
         for col in seed.get("columns", []):
             for ch in col.get("chars", []):
-                out[ch["id"].split(":", 1)[1]] = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
-                                                  "channel": ch.get("channel") or "", "prov": ch.get("provenance") or "",
-                                                  "pin_level": (ch.get("evidence") or {}).get("pin_level")}
+                sg = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
+                      "channel": ch.get("channel") or "", "prov": ch.get("provenance") or "",
+                      "pin_level": (ch.get("evidence") or {}).get("pin_level")}
+                if unaccepted_pair_clf(ch):         # 没给书 id＝一律未验收（名单空时的保守口径）
+                    sg["pair_clf"] = True
+                out[ch["id"].split(":", 1)[1]] = sg
     return out
 
 
@@ -118,7 +124,7 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             continue
         if k == "ai":
             n_ai += 1                       # AI 钉不是人裁：往下按机器改字分档
-        t = tier(old[a], new[a], s.get("ref"), are_variants)
+        t = "E" if s.get("pair_clf") else tier(old[a], new[a], s.get("ref"), are_variants)   # 分类器放行未验收：不当机器放行，单列一档
         if t is None:
             if new[a] == s.get("ref"):
                 n_same += 1
