@@ -613,9 +613,10 @@ class _EventTs:
 def _cluster_evidence(e: Event) -> dict:
     """整簇点选事件（payload.source=cluster_judge，或 payload.evidence.selection=整簇点选）入库时自带来源标记：
     selection／cluster／not_gold（用户点一簇、没逐格看图，不当逐格金标或训练标签；CV3 12-23，汉书、康熙 04 两批原先靠事后补）。"""
+    from .levels import is_cluster_click
     p = e.payload or {}
     ev = p.get("evidence") if isinstance(p.get("evidence"), dict) else {}
-    if p.get("source") != "cluster_judge" and ev.get("selection") != "整簇点选":
+    if not is_cluster_click(e):        # 含 text_decision 行读出来的写法：channel=cluster_judge、not_gold／extra.not_gold（12-24）
         return {}
     return {"selection": "整簇点选", "cluster": p.get("doc_id") or ev.get("gid") or "", "not_gold": True}
 
