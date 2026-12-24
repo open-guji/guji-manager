@@ -555,10 +555,34 @@ def _pack_name_taken(spec: dict) -> str | None:
     except BaseException:  # noqa: BLE001
         return None
     cv12 = cv[:12]
-    hit = [l for l in labels if l.endswith("-" + str(change)) and (not cv12 or f"pg{cv12}" in l or cv12 in l)]
+    from . import submit_light as SL
+    tag = SL.exact_tag(cv)                                  # cv 正好在版本标签上：包名是 cv<版本>-c…，不带提交号（12-24 三国志 05 #31841 漏查）
+    tagp = f"cv{tag.lstrip('v')}-" if tag else None
+    hit = [l for l in labels if l.endswith("-" + str(change))
+           and ((not cv12 or f"pg{cv12}" in l or cv12 in l) or (tagp and l.startswith(tagp)))]
     if hit:
         return (f"同名包已存在：{book}/{hit[0]}（output.change={change}，同 cv）。多半是同参数的重复单；"
                 f"要重出请换 --change 名（包只增不改，重名存包会 409）")
+    return _pack_name_queued(spec, change, book, cv)
+
+
+def _pack_name_queued(spec: dict, change: str, book: str, cv: str) -> str | None:
+    """已有同册、同 cv、同 output.change 的单在排队或在跑：交了也会在存包时 409，一并拒（查不了放过）。"""
+    try:
+        rows = S.DB()(S.list_jobs, status=list(SP.ACTIVE), book_id=spec.get("book_id"), book=None if spec.get("book_id") else book, limit=200)
+    except BaseException:  # noqa: BLE001
+        return None
+    for r in rows or []:
+        sp = r.get("spec") or {}
+        if isinstance(sp, str):
+            try:
+                sp = json.loads(sp)
+            except ValueError:
+                continue
+        o = sp.get("output") or {}
+        if o.get("pack") and o.get("change") == change and str(sp.get("cv") or "") == cv and sp.get("book") == book:
+            return (f"已有同名单在{'跑' if r.get('status') == 'running' else '排队'}：#{r.get('id')}（{book}，output.change={change}，同 cv），"
+                    f"两张都存包会有一张 409；换一个 --change 名再交")
     return None
 
 
