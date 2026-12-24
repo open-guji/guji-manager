@@ -1487,7 +1487,19 @@ def cmd_anchor_fill(a) -> None:
         if getattr(a, "ai", False):
             aipins = [e for e in log.iter_all(raw=True)
                       if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
-            todo += M.boxless_ai_pins(aipins, patched, counts_as_pin)
+            from ..feedback.glyph_audit import voided_event_ids
+            _rules, _void = M.anchor_exclude_rules(fb), voided_event_ids()
+            _ai = M.boxless_ai_pins(aipins, patched, counts_as_pin)
+            _skip = [(e, M.why_anchor_excluded(e, b, _rules, _void)) for e in _ai]
+            todo += [e for e, w in _skip if not w]
+            nou = M.boxless_ai_nou(aipins, patched, counts_as_pin)
+            for e, w in _skip:
+                if w:
+                    bads.append({"book": b, "event": e.id, "key": str(e.target.key), "u": (e.target.anchor or {}).get("u"), "why": f"排除：{w}"})
+            for e in nou:
+                bads.append({"book": b, "event": e.id, "key": str(e.target.key), "u": None, "why": "无框无 u 的 AI 事件：不补，退回待审（不要按旧格号 uid stamp）"})
+            if nou or any(w for _, w in _skip):
+                out.setdefault(b, {}).update({"无框无u的AI事件": len(nou), "排除": sum(1 for _, w in _skip if w)})
         todo = list({e.id: e for e in todo}.values())          # 同一事件只补一次（人裁抄件和 AI 钉两路、重复读出都会让它出现两遍）
         if not todo:
             continue
@@ -1495,7 +1507,7 @@ def cmd_anchor_fill(a) -> None:
         bads += [{"book": b, **x} for x in bad]
         if a.write and lines:
             M.append_anchor_lines(fb / "anchors" / f"{b}.jsonl", lines)
-        out[b] = {"补": len(lines), "补不了": len(bad), **({"why": dict(Counter(x["why"] for x in bad))} if bad else {})}
+        out.setdefault(b, {}).update({"补": len(lines), "补不了": len(bad), **({"why": dict(Counter(x["why"] for x in bad))} if bad else {})})
     if a.out and bads:
         Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bads), encoding="utf-8")
     _print(out)
