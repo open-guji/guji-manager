@@ -154,14 +154,6 @@ def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
     assert not H.user_nod("WS", "evt_t", "36", 7270, "漢", "漠")        # 现字是别的字：不免闸，拦下来看
 
 
-def test_registered_variant_excludes_tongjia_and_wenyi_group():
-    """通假／异义（已巳 解懈 渴竭 醫翳）不当同义异体；真异体照拦（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
-    from guji_manager import ai_hold as H
-    for a, b in ("已巳", "解懈", "渴竭", "醫翳"):
-        assert not H.registered_variant(a, b)
-    for a, b in ("鐵鐡", "賓賔", "會㑹"):
-        assert H.registered_variant(a, b)
-
 def test_collect_basis_of_src_strict():
     """collect 按来源标签分依据：只有收单自己生成的「AI文意/…」才算文意；写成「AI文意」没斜杠、别的 AI 来源、空，一律按看图从严。"""
     from guji_manager.collect import ai_basis_of_src as f
@@ -178,3 +170,13 @@ def test_plan_edits_ai_label_without_basis_is_strict():
     char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "天"}]}]}]}
     plan = C.plan_edits(char, {"1:1:1": ("夭", "AI文意")}, None, None, book="988g25ri0x")
     assert plan["ai_keep"] and not plan["apply"]
+
+
+def test_non_variant_pairs_config():
+    """通假／异义（已巳 解懈 渴竭 醫翳）在 non_variant_pairs 里，真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
+    from guji_manager.near_pairs import non_variant_pairs
+    nv = non_variant_pairs()
+    for p in ("已巳", "解懈", "渴竭", "醫翳"):
+        assert frozenset(p) in nv
+    for p in ("鐵鐡", "賓賔", "會㑹"):
+        assert frozenset(p) not in nv
