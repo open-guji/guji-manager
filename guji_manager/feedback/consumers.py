@@ -59,6 +59,10 @@ class ConsumeResult:
     added: int = 0
     updated: int = 0
     skipped: int = 0
+    box_gate_unchecked: int = 0  # 书文读不到这一册、没核的条数（evidence.box_gate=未核）
+    box_gate_rebound: int = 0    # 人裁框对不上、按事件 u 改绑到对得上的格再收的条数
+    box_gate_pending: int = 0    # 改绑也对不上、不进字形库的条数（待改绑，事件原样留着）
+    box_gate_pending_keys: list = None  # type: ignore[assignment]
     box_gate_bad: int = 0       # 写入闸（GUJI-884）：字块图的框与书文现行格框对不上的条数（auto／ai 级不收；人裁记旗照常收）
     ai_vision_pool: int = 0     # level=ai 只有看图、没有别的依据，不入刻例的条数（用户 12-24 13:44 答「AI 只看图不算放行依据」）
     variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
@@ -89,6 +93,8 @@ class ConsumeResult:
     def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
+        if self.box_gate_pending_keys is None:
+            self.box_gate_pending_keys = []
         if self.table_hold_keys is None:
             self.table_hold_keys = []
         if self.alt_cut_keys is None:
@@ -888,7 +894,28 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.frame_heavy_keys.append(f"{e.target.key}\t{shape}\t{fh}")
             continue
         # v2 命名空间：见上面「id 必须加前缀」那节
-        db_id = db_id_for(db, e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
+        # 写入闸（GUJI-884）：字块图的框与书文现行格框核一次。不符：auto／ai 级不收；人裁（用户点的）先按事件里的 u 改绑到对得上的格再收，
+        # 改绑也对不上的不进字形库、进「待改绑」清单（事件原样留着，点选不丢，只是暂时不当刻例）。读不到书文＝未核，记进 evidence、按批报数。
+        bg = _box_gate_of(book, patch_from, seg_memo)
+        rebind_key = None
+        if bg is None:
+            res.box_gate_unchecked += 1
+        elif bg.get("结论") == "不符":
+            res.box_gate_bad += 1
+            if event_level(e) == "ai":
+                res.no_lib += 1
+                res.reasons[e.id] = "框对不上现行格"
+                continue
+            rb = _rebind_by_u(book, e, bg, seg_memo)
+            if rb is None:
+                res.no_lib += 1
+                res.box_gate_pending += 1
+                res.reasons[e.id] = "待改绑（框对不上，按 u 也对不上）"
+                res.box_gate_pending_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}）{bg.get('原因', '')}")
+                continue
+            rebind_key, bg = rb, {**bg, "u": e.target.anchor.get("u"), "rebind_from": e.target.key}
+            res.box_gate_rebound += 1
+        db_id = db_id_for(db, rebind_key or e.target.key)     # 册改了名（vol01→01）库里仍挂旧号的，认旧号，不另进一份
         # 人裁改判要压过旧的人裁（2026-09-07）。admit_instance 的幂等闸只认主键：
         # 第一次裁 巳、后来改判 已，第二个事件被闸掉，库里永远是 巳——seed_admit 的
         # 人裁通道读库就跟着错，判据 E 报「存 巳 人裁 已」（29:4:19、80:5:7；更早
@@ -1017,13 +1044,6 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
         # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
         sf = _seg_flag_of(book, patch_from, seg_memo)
-        bg = _box_gate_of(book, patch_from, seg_memo)      # 写入闸（GUJI-884）：不符时 auto／ai 级不收，人裁（用户自己点的）记旗照常收、单列报数
-        if bg and bg.get("结论") == "不符":
-            res.box_gate_bad += 1
-            if prov != "human":
-                res.no_lib += 1
-                res.reasons[e.id] = "框对不上现行格"
-                continue
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
@@ -1032,7 +1052,8 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                       "shape": shape, "level": lv, **_cluster_evidence(e),
                       **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {}),
                       **({"u": bg["u"], "vol": patch_from.split(":")[0]} if bg and bg.get("u") is not None else {}),
-                      **({"box_gate": bg["原因"]} if bg and bg.get("结论") == "不符" else {})},
+                      **({"rebind_from": bg["rebind_from"]} if bg and bg.get("rebind_from") else {}),
+                      **({"box_gate": "未核"} if bg is None else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
@@ -1103,7 +1124,28 @@ def _box_gate_of(book: str, key: str, memo: dict) -> dict | None:
             memo[vk] = Vol(book_id_of(workspace_root()), book)
         box = pack_box(Path(products_root()) / book, int(pg), int(col), int(slot.rstrip("ab")), sub)
         g = check_cell(memo[vk], f"{pg}:{col}:{slot}", box)
-        return None if g["结论"] == "未核" else g
+        return None if g["结论"] == "未核" else {**g, "pack_box": box}
+    except Exception:      # noqa: BLE001
+        return None
+
+
+def _rebind_by_u(book: str, e, bg: dict, memo: dict) -> str | None:
+    """人裁框对不上：按事件的 u 取书文现址，现址框与字块图的框对得上（IoU≥0.5）就返回「册:现址」键（改绑），否则 None。"""
+    from ..cell_at import _iou_xywh, locate
+    from ..cell_box_gate import IOU_MIN
+    try:
+        u = e.target.anchor.get("u")
+        v = memo.get(("vol", book))
+        box = bg.get("pack_box")
+        if u is None or v is None or not box:
+            return None
+        loc = locate(v, int(u))
+        if loc.get("结论") != "一致" or not loc.get("框"):
+            return None
+        addr = loc["现址"]
+        if _iou_xywh(loc["框"], box, (v.page.get(int(addr.split(":")[0])) or {}).get("width")) < IOU_MIN:
+            return None
+        return f"{e.target.key.split(':')[0]}:{addr}"
     except Exception:      # noqa: BLE001
         return None
 
