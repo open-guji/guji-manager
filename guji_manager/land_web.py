@@ -405,7 +405,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             from .ai_hold import is_reviewed
             if not is_reviewed(ws, r.get("batch")):
                 from .ai_hold import self_reviewed
-                _ok_sr, _ = self_reviewed(ws, str(r["book"]), r.get("u"), str(r.get("shape") or ""), key=r.get("k"))
+                _ok_sr, _ = self_reviewed(ws, str(r["book"]), r.get("u"), str(r.get("shape") or ""), key=r.get("k"), p=r.get("pj"))
                 if not _ok_sr:                                       # 书线本书自审登记的格（默认关，GUJI_SELF_REVIEW=1）：只放清单里的格，记 ai 级
                     drop("AI批次未列入已复核批", r)
                     continue
@@ -1189,7 +1189,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
         from .ai_hold import is_reviewed, self_reviewed
         _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))
-                         and not self_reviewed(ws, str(c.get("vol") or c.get("book") or ""), c.get("u"), str(c.get("char") or ""), key=c.get("a"))[0]})
+                         and not self_reviewed(ws, str(c.get("vol") or c.get("book") or ""), c.get("u"), str(c.get("char") or ""), key=c.get("a"), p=c.get("pj"))[0]})
         if _unrev:                       # 与 --from-batch 同口径：AI 级点名也只落已复核批（12-24，gm2-lacuna-fill-1224 160 格没复核就落了）；人裁级不受影响
             raise SystemExit(f"点名表有 AI 级的格，批未复核，不落：{_unrev[:5]}。AI 级必须写「批」列，且该批已登进 tools/dianjiao/ai_hold/已复核批.tsv"
                              f"（列：ws<TAB>批名<TAB>复核人<TAB>日期<TAB>备注；复核人写看过的人，GM3／各书线复核后登记）。人的判断用 级别=human 并写出处。")
@@ -1426,7 +1426,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             from .ai_hold import is_reviewed as _isrev
             if v.get("_selfrev") or (v.get("_cell_file") and v.get("_cf_level") == "ai" and not _isrev(ws, v.get("_cf_batch"))):   # 本书自审登记的格：登记的现字要与书文现字一致（换包／改字后过期就不落）
                 from .ai_hold import self_reviewed
-                _ok_sr, _why_sr = self_reviewed(ws, str(v.get("vol")), v.get("u"), str(v.get("char") or ""), key=v.get("a"), cur=cell.get("c"))
+                _ok_sr, _why_sr = self_reviewed(ws, str(v.get("vol")), v.get("u"), str(v.get("char") or ""), key=v.get("a"), cur=cell.get("c"), p=v.get("pj"))
                 if not _ok_sr:
                     slow["本书自审登记过期／对不上"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_sr))

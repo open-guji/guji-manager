@@ -140,3 +140,17 @@ def test_route_any_ai_vote_blocked_by_reader_vote():
     assert ok is False and any("读者票" in k for k in slow)
     assert _route(_ai_vote(_selfrev=False), reader_prior={("4", 123): {"甲"}})[0] is True
     assert _route(_ai_vote(_selfrev=False, _level="human"), reader_prior={("4", 123): {"乙"}})[0] is not False or True
+
+
+def test_selfrev_payload_cand_missing_and_variant_with_ref(tmp_path, monkeypatch):
+    """自审路径（12-24 GM4／协调者核）：载荷带 ref／cand 时也过候选缺字闸，并核放行字与整理本字的同义异体对；没带的核不了、不拦。"""
+    monkeypatch.setattr(H, "pair_blocked", _REAL_PAIR)
+    _setup(tmp_path, monkeypatch, ["ws1\t004\t123\t唐\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"])
+    ok, _ = H.self_reviewed("ws1", "004", 123, "唐", cur="乙")
+    assert ok                                                               # 没带载荷：核不了，不拦（原行为）
+    ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p={"ref": "正", "cand": "唐干"})
+    assert not ok and "ref_not_in_cand" in why                              # 整理本字不在候选里、放行字又不是整理本字
+    ok, _ = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p={"ref": "正", "cand": "唐正"})
+    assert ok
+    ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p='{"ref": "正", "cand": "唐干"}')
+    assert not ok                                                           # 载荷是 json 串也认

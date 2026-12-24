@@ -368,7 +368,7 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
     return out
 
 
-def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None) -> tuple[bool, str]:
+def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None, p=None) -> tuple[bool, str]:
     """这个 AI 字（册 book 的 u、字 char）有没有书线看图登记。启用开关没开、夹注格、u 不是整数、字对不上、结论不是「看清」、
     给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
     if not self_review_enabled(ws):
@@ -394,4 +394,22 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     why = pair_blocked(char, cur if cur is not None else row["cur"])
     if why:
         return False, f"{why}，自审不放，转待审"
+    # 12-24（GM4／协调者核）：自审路径也过候选缺字闸，并核放行字与整理本字、机器首选的同义异体／混用对（载荷 p 带 ref／cand／machine 时；老事件没带的核不了，不拦）
+    if isinstance(p, str):
+        import json as _j
+        try:
+            p = _j.loads(p)
+        except ValueError:
+            p = None
+    if isinstance(p, dict):
+        from .cand_gate import ref_missing_hold
+        why = ref_missing_hold(char, p.get("ref") or "", p.get("cand"))
+        if why:
+            return False, f"{why}，自审不放，转待审"
+        for nm in ("ref", "machine"):
+            o = p.get(nm) or ""
+            if o and len(o) == 1 and o != char:
+                why = pair_blocked(char, o)
+                if why:
+                    return False, f"{why}（与{'整理本字' if nm == 'ref' else '机器首选'}），自审不放，转待审"
     return True, ""

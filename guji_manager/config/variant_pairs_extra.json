@@ -1,29 +1,17 @@
 {
- "_doc": "cv 异体关系（are_variants）认、但形近字组登记表没有 type=variant 组的同义异体字对；registry_variant_pairs 并入，使写入闸的同义异体拦（hold_reason）拦得到。每条写出处。码位归一类（codepoints.yaml 映射）不在此登，要用户定。",
+ "_doc": "cv 异体关系图认、但形近字组登记表没有 type=variant 组的同义异体字对；registry_variant_pairs 并入，使写入闸的同义异体拦（hold_reason）拦得到。每条写出处（cv 关系图的边来源）。音义不同的形近字（汩汨、沫沬、兒皃 等）不在此登，走 majority.GROUPS 的 p: 形近异义字组按文意判；码位归一类（codepoints.yaml 映射）要用户定，也不在此登。",
  "pairs": [
   {
-   "pair": "汩汨",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
-  },
-  {
    "pair": "鐵鐡",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+   "source": "cv 异体关系图边来源 yitizi（异体字字典，高置信来源）；白拦核查表 2 格"
   },
   {
    "pair": "蚪虯",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
-  },
-  {
-   "pair": "沫沬",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+   "source": "cv 异体关系图边来源 yitizi（异体字字典，仅此一源）；白拦核查表 2 格；两字今音义有分（蝌蚪／虯龙），古书里蚪同虯，只借来拦，拿不准时请 CV 复核"
   },
   {
    "pair": "賓賔",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
-  },
-  {
-   "pair": "兒皃",
-   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+   "source": "cv 异体关系图边来源 hydzd、twedu、unihan kSemanticVariant、yitizi（四源）；白拦核查表 1 格"
   }
  ]
 }
