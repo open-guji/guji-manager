@@ -891,3 +891,16 @@ def test_cell_file_reader_level(tmp_path):
     f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\tmember\tQTW/x\tp\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="ai／human／reader"):
         L._read_cells(str(f))
+
+
+def test_undo_hist_check_accepts_web_ruling_commit_format():
+    """匿名票落字的提交写法是「人裁定字：格号 原字→现字」（land-web 网站人裁定字提交）：撤回窄口（--anon-landed）认这条提交，
+    不早于票时间；落字前的字不符、现字不符照旧拒。"""
+    from guji_manager import land_web as L
+    hist = [{"sha": "a" * 40, "c": "氐", "ts": "2026-12-19T19:23:16+00:00",
+             "msg": "046：网站人裁定字 6 格直接落文本（land-web，patch）\n\n人裁定字：77:8:10 勵→厲、139:3:11 氏→氐\nR1 未核"},
+            {"sha": "b" * 40, "c": "氏", "ts": "2026-12-17T04:17:00+00:00", "msg": "x"}]
+    ok, why, sha = L.undo_hist_check(hist, "氐", "氏", pair_ts=L.NOT_OWNER_WINDOW_MS[0], item=None, a="139:3:11")
+    assert ok and sha == "a" * 40, why
+    ok, why, _ = L.undo_hist_check(hist, "氐", "氏", pair_ts=L.NOT_OWNER_WINDOW_MS[0], item=None, a="1:1:1")
+    assert not ok and "对不上" in why

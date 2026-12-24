@@ -34,7 +34,7 @@ from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
-from .voter import ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
+from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
 
@@ -1852,6 +1852,7 @@ def add_parser(sub) -> None:
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批 可选；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
+    p.add_argument("--anon-landed", action="store_true", help="配合 --revert-file：要撤的字是非本人的匿名／读者票经 land-web「网站人裁定字」提交落的（不是 AI 行）：窄口只核书文提交史，不作废任何决定行")
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
@@ -2119,11 +2120,12 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     res["events"] = {"rows": len(evs), "inserted": sub["inserted"]}
     if undo_ctx:                                 # 整簇撤销：先作废那条 pair 票转成的人裁并读回，再改书文（GM2 12-24）；失败就停，不动书文
         _ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
-        vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
-        res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
-        if not vr.get("deleted"):
-            res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
-            return res
+        if _ids:                                  # 匿名票落字的撤回（--anon-landed）没有要作废的决定行：票行留着读者级，由 voter 闸挡着不再落
+            vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
+            res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
+            if not vr.get("deleted"):
+                res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
+                return res
     # 2 书文改回（同落字的 apply_edits／do_book）
     byv: dict = {}
     vol_of_stem: dict = {}
@@ -2279,7 +2281,11 @@ def cmd_land_web(a) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         return 0
     if getattr(a, "revert_file", None):
-        res = run_revert(a.text_id, read_revert_file(a.revert_file, a.max_cells), apply=a.apply, root=Path(a.root), ws=a.ws)
+        _cells = read_revert_file(a.revert_file, a.max_cells)
+        _ctx = None
+        if getattr(a, "anon_landed", False):      # 落字的是非本人的匿名／读者票（land-web 网站人裁定字提交），不是 AI：只核书文提交史（提交信息有「格号 原字→现字」、时间不早于 12-10 票），不查 AI 行
+            _ctx = {(c["vol"], c["u"]): {"ballot_ids": [], "item": None, "pair_ts": NOT_OWNER_WINDOW_MS[0]} for c in _cells}
+        res = run_revert(a.text_id, _cells, apply=a.apply, root=Path(a.root), ws=a.ws, undo_ctx=_ctx)
         print(json.dumps(res, ensure_ascii=False, indent=1))
         bad = [c for c in res["cells"] if not c["ok"]]
         if a.apply and (res.get("readback_errors") or bad):
