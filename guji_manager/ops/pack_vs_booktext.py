@@ -225,6 +225,8 @@ def main(argv=None) -> int:
                 for e in p.get("E3_cells") or []:
                     f.write(f"{p['page']}\t{e['id']}\t{e['u']}\t\t{e['why']}\tE3无字\n")
         print(f"{vol}：E 单格 {len(ecs)}（账无号 {sum(1 for _, e in ecs if e['u'] is None)}），E2／E3 {n23}")
+        if not pages:
+            print(f"{vol}：未核（主包没有页，不是 0）")
         print(f"{vol}：{len(pages)} 页，命中 {sum(1 for p in pages if p['flags'])}：{[(p['page'], '+'.join(p['flags'])) for p in pages if p['flags']][:40]}")
     with open(out / f"{a.ws}-{a.branch}-packbt-metrics.jsonl", "w", encoding="utf-8") as f:
         for r in recs:
