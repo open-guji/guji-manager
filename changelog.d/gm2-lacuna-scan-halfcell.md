@@ -1,0 +1,1 @@
+- □ 占位补字取字（`ops/jiazhu_placeholder.scan_vol`，`lacuna_fill_plan` 用）：书文格是 a/b 夹注半格时只认包里同一半格，本格待审或空时不再退到对半格取字（12-24 四本试落 63 格里按旧口径有 18 格会取成对半格的字）；书文是单格 □、包是 a/b 才同时返回 a、b 两个候选（走 JIAZHU_REGION）。新增 tests/test_jiazhu_placeholder_scan.py。（GM2）
