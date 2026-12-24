@@ -307,9 +307,13 @@ class ItemStore:
         return self.put(None, op="open", by=by, why=why, at=at, id=new_id(self.text_id, self.chapter, cell, at, src),
                         cell=cell, fp=fp, state=state, doc=doc, src=src, **extra)
 
-    def resolve(self, ref: str, *, by: str, event: str = "", why: str = "") -> dict:
+    def resolve(self, ref: str, *, by: str, event: str = "", why: str = "", level: str = "") -> dict:
+        """关卡。`level="ai"`（AI 放行后关卡，GM2 12-24 口径 B）：在 doc 里另记 ``resolved_level="ai"``，网站／筛选能和人裁区分；
+        其余照旧（review 仍写 human，导出、放行闸按已裁处理）。不给 level＝人裁关卡，不带 resolved_level。"""
         r = self._one(ref)
         doc = {**(r.get("doc") or {}), "review": "human"}
+        if level:
+            doc["resolved_level"] = level
         return self.put(r, op="resolve", by=by, why=why, state="resolved", doc=doc, **({"event": event} if event else {}))
 
 
