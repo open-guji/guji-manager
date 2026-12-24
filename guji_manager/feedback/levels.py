@@ -167,11 +167,18 @@ def is_human_truth(e) -> bool:
     return legacy_event_level(e) == "human"
 
 
+CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1224")
+
+
 def is_cluster_click(e) -> bool:
     """整簇点选事件（用户点一簇、没逐格看图；不当逐格真值／金标）。认几种写法（GM2 12-24，CV0 定：level=human 加 not_gold）：
     payload.not_gold 或 payload.extra.not_gold 为真；payload.source／channel 是 cluster_judge；
     payload.evidence／extra 的 selection 是「整簇点选」；label_level 是 cluster_click_silver。`e` 可以是 Event 或事件 dict。"""
     g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    for k in ("batch", "id"):           # 老整簇批没写 not_gold（12-23 的 cluster2-1223-*、sanshi-bigpair-1223-*）：按批名／事件号前缀认
+        v = str(g(k) or "")
+        if v.startswith(CLUSTER_BATCH_PREFIXES) or v.startswith(tuple("evt_" + x for x in CLUSTER_BATCH_PREFIXES)):
+            return True
     p = g("payload") or {}
     if not isinstance(p, dict):
         return False
