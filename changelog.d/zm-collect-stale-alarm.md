@@ -1,1 +1,0 @@
-- PATCH（12-24，ZM 根治核查）：收单停摆告警——`collect_gate.py check` 发现「有票欠收、距上次跑通超 COLLECT_STALE_HOURS（缺省 4）小时」就打 ::error 并设 stale 输出，collect-all.yml 新步骤开／追加 issue「收单停摆 <书ID>」（12-24 殿本收单连败 6 小时没人发现）。

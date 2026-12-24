@@ -1,1 +1,0 @@
-- PATCH（12-24，CV3）：人裁入库里 level=ai 的事件，若没有看图以外的依据（payload.basis 文意类、`ref`＝整理本／参校本字、`machine`＝机器首选字且不是易混对；basis 缺失、basis 只是 vision／carved_form／blind2 等纯看图的一律按没有算），不再进字形库当刻例（用户 12-24 13:44 答「AI 只看图认字不算放行依据」，CV0 21:53Z）。书文照常按原规矩落／待审；有依据的记进 `evidence.ai_basis`；缺省开，`GUJI_AI_VISION_POOL=0` 恢复旧行为；`ConsumeResult.ai_vision_pool` 计数。只管新增，库里已有的 level=ai 刻例不撤。回库（lib_backfill）读的是 cv 机器通道，不受影响。
