@@ -224,6 +224,8 @@ def reviewed_vols() -> set[tuple[str, str]]:
 def ai_allowed(ws: str | None = None, vol=None) -> bool:
     if ws is None or vol is None:
         return False
+    if ws not in COVERED:          # 停落范围只有这四本；史記、全唐文、朱楓林集、殿本、康熙等不受此限，已登已复核批的 AI 字照落
+        return True
     return (ws, _vol(vol)) in reviewed_vols()
 
 

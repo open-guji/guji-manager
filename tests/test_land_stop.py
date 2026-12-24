@@ -152,8 +152,11 @@ def test_ai_allowed_only_for_page_reviewed_vols(tmp_path, monkeypatch):
     assert not LS.ai_allowed(MJ, "5")                             # 第 5 册没核
     for ws in (HS, HHS, SGZ):
         assert not LS.ai_allowed(ws, "1")                         # 三史没按页核过：开关也放不了
+    for ws in ("988g3f0wsu", "96mid1ogzk", QTW, "988mhdsvsz"):     # 史記、殿本、全唐文、康熙字典：不在四本，AI 字不受此限
+        assert LS.ai_allowed(ws, "1") and LS.ai_allowed(ws, "99")
     f.unlink()
     assert not LS.ai_allowed(MJ, "1")                             # 表读不出＝不放
+    assert LS.ai_allowed("988g3f0wsu", "1")
 
 
 def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():
