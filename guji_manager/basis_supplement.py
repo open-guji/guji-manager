@@ -23,6 +23,8 @@ from pathlib import Path
 from . import basis_class as BC
 
 COLS = ("书", "册", "u", "AI字", "basis_class", "说明", "出处")
+#: 可选列：机器测量用于「没过 pair_clf 清单的同义异体」（户/戸 这类，CV0 23:16Z）时三样必填
+MEAS_COLS = ("分类器版本", "概率", "核数表")
 OUT_COLS = ("书", "册", "u", "AI字", "basis_class", "结果", "原因", "老事件", "新事件")
 
 
@@ -159,12 +161,25 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", f"机器首选（取自现行包）「{mach or '包里这格取不到'}」≠ AI 字「{ai}」", old.id, None
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
+    landed_only: dict = {}
     if var:
         if cls in BC.NOT_FOR_SYNONYM_VARIANT:
             return "跳过", f"「{ai}」与「{'、'.join(var)}」是登记过的同义异体对，{cls}不收（只有机器测量过 pair_clf 清单、或用户定口径附出处）", old.id, None
         if cls == BC.MEASURE and not any(ctx.clf_ok(ai + x) for x in var):
-            return "跳过", f"同义异体对「{ai}{var[0]}」不在 pair_clf 过关清单里，机器测量不收", old.id, None
-    pl = {**op, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
+            # 没过清单的同义异体（户/戸 类）：只收「书文现字已经是 AI 字」的、版本／概率／核数表三样齐的；这条记录不让闸放行任何新格（landed_only）
+            if cur != ai:
+                return "跳过", f"同义异体对「{ai}{var[0]}」不在 pair_clf 过关清单里，且书文现字「{cur}」不是 AI 字，机器测量不收（只认已落字的格）", old.id, None
+            miss = [c for c in MEAS_COLS if not (row.get(c) or "").strip()]
+            if miss:
+                return "拒收", f"同义异体对不在 pair_clf 清单里：机器测量要附 {'、'.join(MEAS_COLS)}，缺 {'、'.join(miss)}", old.id, None
+            try:
+                pr = float(row["概率"])
+            except ValueError:
+                return "拒收", "概率不是数", old.id, None
+            if not (0 <= pr <= 1):
+                return "拒收", "概率要在 0~1", old.id, None
+            landed_only = {"landed_only": True, "classifier_version": row["分类器版本"], "prob": pr, "check_table": row["核数表"]}
+    pl = {**op, **landed_only, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:

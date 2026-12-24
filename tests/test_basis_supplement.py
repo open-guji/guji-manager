@@ -178,3 +178,22 @@ def test_apply_rechecks_pack_before_writing(tmp_path):
         BS.run([_row()], log, WS, C(), apply=True)
     assert "写之前再核包" in str(ei.value)
     assert not [e for e in EventLog(tmp_path / "feedback").iter_all() if e.payload.get("supplement_of")]
+
+
+def test_measure_on_unlisted_variant_only_when_already_landed_and_three_items(monkeypatch):
+    monkeypatch.setattr(BS, "_variant", lambda a, b: {a, b} == {"户", "戸"})
+    base = dict(cls="机器测量", ai="户", expl="分类器测得", src="ai-team/x.md")
+    c_landed = Ctx(cur="户", ref="戸", mach=None, clf=False)      # 现字＝AI 字户，整理本是戸
+    row = {**_row(**base), "分类器版本": "v1", "概率": "0.97", "核数表": "ai-team/tbl.tsv"}
+    r, why, oid, plan = one(row, [_ai(shape="户")], c_landed)
+    assert r == "写" and plan["payload"]["landed_only"] is True and plan["payload"]["prob"] == 0.97     # 记录标明不让闸放行新格
+    # 书文现字不是 AI 字：新放行，不收
+    assert one(row, [_ai(shape="户")], Ctx(cur="戸", ref="戸", mach=None, clf=False))[0] == "跳过"
+    # 三样缺一不收
+    for k in ("分类器版本", "概率", "核数表"):
+        assert one({**row, k: ""}, [_ai(shape="户")], c_landed)[0] == "拒收", k
+    assert one({**row, "概率": "高"}, [_ai(shape="户")], c_landed)[0] == "拒收"
+    assert one({**row, "概率": "1.5"}, [_ai(shape="户")], c_landed)[0] == "拒收"
+    # 过了清单的照收，不带 landed_only，也不要求三样
+    r, _, _, plan = one(_row(**base), [_ai(shape="户")], Ctx(cur="戸", ref="戸", mach=None, clf=True))
+    assert r == "写" and "landed_only" not in plan["payload"]
