@@ -1,0 +1,1 @@
+- 通假／异义对（解懈、渴竭、醫翳、薑姜、齊齋…）0.8.142 完整做法（CV0 12-24 22:29Z）：AI 字在这些对里，文意之外机器首选也必须是这个字才放（ai_hold.tongjia_hold）；首选是另一个字、读不到首选都不放；整理本同字不算依据；落字闸（land-web）、收单、自审三条路都过；已巳等混用字组不受影响；清单优先读 cv config/dicts/non_variant_pairs.json（cv v0.12.32 起），读不到用本仓那份，再读不到偏严。同时补认 pair_clf 通道（bench/release_sample 单列一层）。

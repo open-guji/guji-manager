@@ -31,9 +31,27 @@ def extra_variant_pairs() -> frozenset:
 
 
 def non_variant_pairs() -> frozenset:
-    """``config/non_variant_pairs.json``：cv 异体关系图有边、但实为通假／异义的字对（每条带出处）；不当同义异体拦。"""
+    """通假／异义字对（cv 异体关系图有边、但不是同义异体）：优先读 cv ``config/dicts/non_variant_pairs.json``（cv v0.12.32 起，与 cv 共用一份），
+    读不到再用本仓 ``config/non_variant_pairs.json``（每对写出处）；两份都读不到＝空（registered_variant 因此偏严，当同义异体拦）。
+    文件格式：``{"pairs": [{"pair": "解懈", "source": ...}, ...]}``。混用字组（cv wenyi.json mixed，如己已巳）不在此表。"""
+    paths = []
     try:
-        cfg = json.loads((Path(__file__).parent / "config" / "non_variant_pairs.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
-    return frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2 and it.get("source"))
+        from . import _cv
+        paths.append(Path(_cv.near_registry_mod.REPO) / "config" / "dicts" / "non_variant_pairs.json")
+    except Exception:  # noqa: BLE001
+        pass
+    paths.append(Path(__file__).parent / "config" / "non_variant_pairs.json")
+    for pth in paths:
+        try:
+            cfg = json.loads(pth.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out = frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2)
+        if out:
+            return out
+    return frozenset()
+
+
+def non_variant_chars() -> frozenset:
+    """通假／异义表里出现过的所有字。"""
+    return frozenset(c for pr in non_variant_pairs() for c in pr)

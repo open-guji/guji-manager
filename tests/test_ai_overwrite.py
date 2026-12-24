@@ -195,11 +195,12 @@ def test_plan_edits_ai_label_without_basis_is_strict():
 
 
 def test_non_variant_pairs_config():
-    """通假／异义（已巳 解懈 渴竭 醫翳）在 non_variant_pairs 里，真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
+    """通假／异义（解懈 渴竭 醫翳 薑姜 齊齋）在 non_variant_pairs 里；已巳是混用字组，不在；真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:29Z）。"""
     from guji_manager.near_pairs import non_variant_pairs
     nv = non_variant_pairs()
-    for p in ("已巳", "解懈", "渴竭", "醫翳"):
+    for p in ("解懈", "渴竭", "醫翳", "薑姜", "齊齋"):
         assert frozenset(p) in nv
+    assert frozenset("已巳") not in nv
     for p in ("鐵鐡", "賓賔", "會㑹"):
         assert frozenset(p) not in nv
 
@@ -228,3 +229,18 @@ def test_pair_clf_is_machine_release_not_ref_evidence():
     final = {"cands": [{"char": "髙", "p": 0.9, "evidence": {}}]}
     add_tie_partners(final, {"pair_clf_admit_conflict": {"model": "髙", "ref": "高", "lib_top": "𩫖"}})
     assert {c["char"] for c in final["cands"]} == {"髙", "高", "𩫖"}                                 # 分类器字、整理本字、库首位都摆出来
+
+
+def test_tongjia_needs_machine_first_same_char(monkeypatch):
+    """CV0 12-24 22:29Z：通假／异义对除文意外，机器首选也必须是这个字才放；首选另一个字／读不到都不放；整理本同字不算依据；混用字组照旧。"""
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    assert "机器首选是「解」" in H.ai_overwrite_hold("□", "懈", "wenyi", machine="解")     # 文意＝懈、首选＝解：拦
+    assert H.ai_overwrite_hold("□", "懈", "wenyi", machine="懈") is None                  # 两者都是懈：放
+    assert "读不到机器首选" in H.ai_overwrite_hold("□", "懈", "wenyi")                      # 读不到首选：不放
+    assert "读不到机器首选" in H.ai_overwrite_hold("□", "懈", "wenyi", ref="懈")            # 只有整理本同字：不放
+    assert "机器首选是「竭」" in H.ai_overwrite_hold("□", "渴", "wenyi", machine="竭", ref="渴")
+    assert H.ai_overwrite_hold("□", "已", "wenyi") is None                                 # 混用字组（已巳）：文意高把握照放
+    assert H.ai_overwrite_hold("□", "子", "wenyi") is None                                 # 不在通假表：不受影响
+    assert H.ai_overwrite_hold("解", "解", "wenyi") is None                                # 没改字
+    assert H.ai_overwrite_hold("□", "懈", "wenyi", nod={"variant": False}) is None         # 用户点头的逐格例外免
+    assert "机器首选" in H.ai_overwrite_hold("□", "姜", "vision", machine="薑", ref="姜")   # 看图通道同样要首选同字
