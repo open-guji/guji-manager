@@ -2057,6 +2057,10 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if _pend:
         notes.append(f"保留清单 to_pending {len(_pend)} 格：保站上现字不动，待审单由书线挂：" + "、".join(sorted(_pend)[:12]))
         hold_report["to_pending"] = sorted(_pend)
+    _moved = [r for r in (rows or []) if r.get("kind") == "改号" and r.get("old") and r.get("new") and r["old"] != r["new"]]
+    if _moved:
+        notes.append(f"改号 {len(_moved)} 格（含旧半格并成整格）：站上开着的待审卡要跟着走——换完跑 `guji pending remap <册> --apply -w <工作区>`（按 u 撤老开新），"
+                     "核每张卡现在挂在新格号上、没留在旧半格；例：" + "、".join(f"{r['old']}→{r['new']}" for r in _moved[:6]))
     keep_text = True
     recheck_hold: set[str] = set()
     if merge and ai_hold and isinstance(pending, dict):
