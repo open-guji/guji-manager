@@ -1,1 +1,0 @@
-- GUJI_JOBS_REQUIRE_STAMP 缺省改为 ^cc-C-\d+$：cc-C 自领机没 guard.stamp 不领新单（EXE2 核过 16 台都用 guji_jobs guard）；派单 run-one 不受影响；设成空串关闭。

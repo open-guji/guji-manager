@@ -1,1 +1,0 @@
-- 首发判停可选接 align-gate：GUJI_V01_ALIGN_GATE=1 时，seg_page_unaligned／seg_col_unaligned 所在页（列）被判「未对位·待审」就转「留人审」，疑切分和别的算法原因照停；缺省关，结果与原来一致（首发口径等用户定）。
