@@ -5,6 +5,9 @@
   A  放行格的 u 在书文里找不到，一页 ≥10 报（书文缺格；整列漏、列整体错一位都是这类）；
   B  书文有字的列数 < 包里有字的列数，**要和 A 同时成立**才报（卷末短页、題名页书文本来就少列）；
   C  同 u 字不符 ≥10 格且 ≥ 该页放行格的 10%（123 页这类列数相同、每列错一字只有它报得出；人裁改字让页上有少量字不符，干净页最高 9 格／6%）；
+  E  （12-24 加，只列明细、不计入命中）放行格的 u 在书文里找不到的**单格**，一页不到 10 格也列（列首缺字 15 处都是 1 格，A 报不出）；账无号／书文无此 u 分开写，退役号（书文 u_retired）不列；
+  E2 同上，但包里读出了字、未放行（待审格）：书文该留 □ 格，连格都没有的也列（全唐文 106:78「如」「故」这类）；
+  E3 同上，但包里没读出字（char 空）、账里有号：漏认的真字（106:78「如」「故」「三」等列尾）；整册 106 只 8 格、全在 78 页；
   D  包里有列判为非正文、0 格（``ok:false``、拒因 non_body_column、且不是版心／banxin，汉书 12 册 6 页，后汉书 30:106），主包自己就少列，A／B 抓不到，单独报；
      版心列判非正文是对的，页级未过 L1 的整页也不算（那是别的闸管的）。
 页命中＝A∧B、C、D 任一成立；输出里写明命中口径。**命中页对图看一眼再动**。
@@ -43,16 +46,27 @@ def _non_body_gap(c: dict) -> bool:
 from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
 
 
-def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int) -> dict:
+def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset()) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
     u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
     n = miss = diff = 0
     pack_cols = 0
     bad_cols = []
+    e_cells = []
+    e2_cells = []
+    e3_cells = []
     for c in cols:
         got = 0
         for x in c.get("chars") or []:
             ch = x.get("char")
+            if not ch:
+                u3 = id2u.get(x["id"])
+                if u3 is not None and u3 not in u2cell and u3 not in retired:   # E3：包有格、账有号、没读出字，书文连格都没有（漏认，全唐文 106:78 列尾 8 格）
+                    e3_cells.append({"id": x["id"], "u": u3, "char": "", "why": "包未读出字，书文无此u"})
+            if ch and not x.get("admit"):
+                u0 = id2u.get(x["id"])
+                if (u0 is None or u0 not in u2cell) and (u0 is None or u0 not in retired):    # E2：包里读出字但未放行，书文也没留 □ 格
+                    e2_cells.append({"id": x["id"], "u": u0, "char": ch, "why": "账无号" if u0 is None else "书文无此u"})
             if not ch or not x.get("admit"):
                 continue
             if unaccepted_pair_clf(x):       # 分类器放行、用户未验收：按待审，书文不该有（CV4 12-24 pair_clf）
@@ -62,6 +76,8 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int) -> d
             u = id2u.get(x["id"])
             if u is None or u not in u2cell:
                 miss += 1
+                if u is None or u not in retired:      # E：单格明细（12-24；一页不到 10 格也列），退役号不算
+                    e_cells.append({"id": x["id"], "u": u, "char": ch, "why": "账无号" if u is None else "书文无此u"})
             elif u2cell[u] != ch:
                 diff += 1
         if got:
@@ -78,22 +94,24 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int) -> d
     if bad_cols:
         flags.append("D")
     return {"n": n, "A_miss": miss, "C_diff": diff, "pack_cols": pack_cols, "book_cols": book_cols, "D_cols": bad_cols,
-            "flags": flags, "A_only": a and not b}
+            "flags": flags, "A_only": a and not b, "E_cells": e_cells, "E2_cells": e2_cells, "E3_cells": e3_cells}
 
 
 def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path) -> list[dict]:
     """逐页对；返回每页结果（含未命中的页，调用方按 flags 筛）。"""
     u2cell = {x["u"]: x["c"] for p in char["pages"] for c in p["columns"] for x in c["cells"] if "u" in x}
     bt_cols = {int(p["page"]): sum(1 for c in p["columns"] if any((x.get("c") or "") not in ("", "□") for x in c["cells"])) for p in char["pages"]}
+    from ..uid.ledger import is_view
     last: dict[int, dict] = {}
     for d in ledger_lines:
-        if d.get("page") is not None:
+        if d.get("page") is not None and not is_view(d):     # alt-view 备选切法行不算（它的 map 只有部分格，会把整页多报成账无号）
             last[int(d["page"])] = d
+    retired = {int(u) for u in (char.get("u_retired") or []) if str(u).lstrip("-").isdigit()}
     out = []
     for f in sorted((pack_dir / "char_decide").glob("p*.json")):
         pg = int(f.stem[1:])
         cols = json.loads(f.read_text(encoding="utf-8"))["char_decide"]["columns"]
-        r = page_report(cols, (last.get(pg) or {}).get("map") or {}, u2cell, bt_cols.get(pg, 0))
+        r = page_report(cols, (last.get(pg) or {}).get("map") or {}, u2cell, bt_cols.get(pg, 0), retired)
         r["page"] = pg
         out.append(r)
     return out
@@ -123,7 +141,10 @@ def tvq(ws: str, vol: str, pages: list[dict], ts: str, branch: str) -> list[dict
         return {"ts": ts, "tag": f"BOOK.{ws}.{vol}.PACKBT.{name}", "value": len(ps), "unit": "pages", "window": "all", "quality": "GOOD",
                 "src": SRC, "detail": {"branch": branch, "pages": ps[:80]}}
     return [one("PAGES_FLAGGED", lambda p: bool(p["flags"])), one("PAGES_A", lambda p: "A+B" in p["flags"]),
-            one("PAGES_C", lambda p: "C" in p["flags"]), one("PAGES_D", lambda p: "D" in p["flags"])]
+            one("PAGES_C", lambda p: "C" in p["flags"]), one("PAGES_D", lambda p: "D" in p["flags"]),
+            {"ts": ts, "tag": f"BOOK.{ws}.{vol}.PACKBT.CELLS_E", "value": sum(len(p.get("E_cells") or []) for p in pages), "unit": "cells",
+             "window": "all", "quality": "GOOD", "src": SRC,
+             "detail": {"branch": branch, "cells": [f"{p['page']}:{e['id']}" for p in pages for e in p.get("E_cells") or []][:80]}}]
 
 
 def main(argv=None) -> int:
@@ -167,6 +188,18 @@ def main(argv=None) -> int:
             for p in pages:
                 if p["flags"]:
                     f.write(f"{p['page']}\t{'+'.join(p['flags'])}\t{p['n']}\t{p['A_miss']}\t{p['C_diff']}\t{p['pack_cols']}\t{p['book_cols']}\t{p['D_cols']}\n")
+        ecs = [(p["page"], e) for p in pages for e in p.get("E_cells") or []]
+        n23 = sum(len(p.get("E2_cells") or []) + len(p.get("E3_cells") or []) for p in pages)
+        with open(out / f"{a.ws}-{vol}-{a.branch}-packbt-E.tsv", "w", encoding="utf-8") as f:
+            f.write("页\t格号\tu\t包里的字\t原因\t类\n")
+            for pg, e in ecs:
+                f.write(f"{pg}\t{e['id']}\t{e['u'] if e['u'] is not None else ''}\t{e['char']}\t{e['why']}\tE放行\n")
+            for p in pages:
+                for e in p.get("E2_cells") or []:
+                    f.write(f"{p['page']}\t{e['id']}\t{e['u'] if e['u'] is not None else ''}\t{e['char']}\t{e['why']}\tE2未放行\n")
+                for e in p.get("E3_cells") or []:
+                    f.write(f"{p['page']}\t{e['id']}\t{e['u']}\t\t{e['why']}\tE3无字\n")
+        print(f"{vol}：E 单格 {len(ecs)}（账无号 {sum(1 for _, e in ecs if e['u'] is None)}），E2／E3 {n23}")
         print(f"{vol}：{len(pages)} 页，命中 {sum(1 for p in pages if p['flags'])}：{[(p['page'], '+'.join(p['flags'])) for p in pages if p['flags']][:40]}")
     with open(out / f"{a.ws}-{a.branch}-packbt-metrics.jsonl", "w", encoding="utf-8") as f:
         for r in recs:
