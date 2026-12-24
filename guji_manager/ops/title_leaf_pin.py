@@ -100,9 +100,7 @@ def assign_slots(boxes: list[dict]) -> tuple[list[dict], str]:
 def build(book: str, page: int, col: int = 1, store=None):
     """返回 (Draft, 说明列表)。不写盘。"""
     import cv2
-    from open_guji_cv.detectors import special_page as sp
-    from open_guji_cv.steps._warpmap import ColumnMapper
-    from .._cv import ProductStore, load_book, page_key
+    from .._cv import ColumnMapper, ProductStore, load_book, page_key, special_page_mod as sp
     from .._cv import steps as _s  # noqa: F401
     from ..colview import merged_windows
     from ..seg_pin import Draft, PinError
@@ -110,6 +108,8 @@ def build(book: str, page: int, col: int = 1, store=None):
     gray = cv2.imread(str(load_book(book).raw_path(page)), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise PinError(f"{book} p{page} 读不到原图")
+    if not hasattr(sp, "title_leaf_boxes"):
+        raise PinError("cv 版本不够：本 cv 的 special_page 没有书名叶逐字框（title_leaf_boxes，cv v0.12.33 起），先升 cv")
     boxes = sp.title_leaf_boxes(gray)
     if not boxes:
         raise PinError(f"{book} p{page} 不是书名叶（或框内没量出字块），不起稿")
