@@ -503,6 +503,35 @@ def reslope_check(spec: dict, ref: str, layers, extra, vol: str, res: GateResult
                             f"params.border_detect.bottom_bar_reslope: false，或等 0.12.18（缺省已改回关）；不写也能交，只提醒")
 
 
+#: border_detect.vline_overrides 每页列表元素可写 [x_上, x_下] 两点的第一个 cv 版本（CV 12-24 说 v0.12.25；以实际发版为准，发了再核）
+VLINE_PAIR_MIN = (0, 12, 25)
+
+
+def vline_pair_check(spec: dict, ref: str, commit: str, layers, extra, vol: str, res: GateResult) -> None:
+    """册 yaml／单子里 vline_overrides 用了两点写法（元素是 [x_上, x_下]），而目标 cv 低于认这种写法的版本：旧 cv 把它当单个数字，
+    要么报错要么取错线。只在本单会重跑 border_detect 时拦（从后面步起跑不读这个键）。"""
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in ("layout", "page_split", "border_detect"):
+        return
+    from . import submit_light as SL
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if ver and ver >= VLINE_PAIR_MIN:
+        return
+    for n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        bd = (((ly or {}).get("params") or {}).get("border_detect") if isinstance(ly, dict) else None) or {}
+        vo = bd.get("vline_overrides") if isinstance(bd, dict) else None
+        if not isinstance(vo, dict):
+            continue
+        pages = sorted(str(k) for k, v in vo.items() if isinstance(v, (list, tuple)) and any(isinstance(e, (list, tuple)) for e in v))
+        if pages:
+            vtxt = ".".join(map(str, ver)) if ver else "认不出版本"
+            res.problems.append(
+                f"{vol}：{n} 的 border_detect.vline_overrides 用了两点写法 [x_上, x_下]（页 {','.join(pages[:6])}{'…' if len(pages) > 6 else ''}），"
+                f"目标 cv {ref}（{vtxt}）低于 {'.'.join(map(str, VLINE_PAIR_MIN))}，旧版本不认两点、会当单个数字读错线；"
+                f"换 ≥{'.'.join(map(str, VLINE_PAIR_MIN))} 的 cv，或把这几页改回单个数字")
+            return
+
+
 _EARLY_PM = ("layout", "page_split", "border_detect", "row_segment")
 
 
@@ -995,6 +1024,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         needs_check(spec, layers, ov, vol, res)
         reslope_check(spec, ref, layers, extra, vol, res)
         pagemap_check(spec, layers, extra, vol, res)
+        vline_pair_check(spec, ref, commit, layers, extra, vol, res)
         found = refs_check(view, tree, gws, vol, layers, extra, res)
         # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
         for _ws in (view.ws, gws):
