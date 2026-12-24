@@ -2333,6 +2333,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except (OSError, ValueError, KeyError):
             pass
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
+    try:                                   # 列首缺字（口径 F）：只告警、不拦；没有参校本印「未核」（GM2 12-24）
+        from ..ops import head_gap_report as _HG
+        if ws_id:
+            _hg = _HG.head_gap_check(new_char, ws_id, str(int(chapter)) if str(chapter).isdigit() else str(chapter))
+            notes.append(_HG.head_gap_line(_hg))
+    except Exception as _e:                # noqa: BLE001
+        notes.append(f"列首缺字：未核（{type(_e).__name__}: {_e}）")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     vol = int(chapter)
