@@ -376,7 +376,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.target.anchor.page_sha') AS page_sha, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.target.anchor.page_sha') AS page_sha, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj, json_extract(extra, '$.basis') AS basis "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     # pj：from-events 写库时 _ev.p 只留 v／shape／level／by／channel／note，ctx、wenyi、vision_reads 在 extra 顶层；文意＋字形通道的夹注格要读到这些证据才核得了，所以取整个 extra。其他 basis 不动（仍读 _ev.p）
     out = []
@@ -442,7 +442,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_selfrev": bool(r.get("_selfrev")),
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_basis": r.get("basis") or "", "_selfrev": bool(r.get("_selfrev")),
                     "choice": "char", "_from_event": True, "_no_event": True, "_by": by,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -493,6 +493,23 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
                                "step": "char_decide", "unit": "cell"},
                     "ts": ts})
     return out
+
+
+#: AI 级事件碰到书文已有字而字不同时不改（CV0 12-24 21:17Z）；这几种看图／刻形通道本来就是要改字，不在此列
+AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})
+
+
+def _pj_basis(pj) -> str:
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            return ""
+    return str((pj or {}).get("basis") or "") if isinstance(pj, dict) else ""
+
+
+def _placeholder_text(ch: str) -> bool:
+    return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
 
 
 def iso(ms) -> str:
@@ -1440,6 +1457,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if is_owner_vote(v):
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
+            if (v.get("_cf_level") or v.get("_level")) == "ai" and not v.get("_selfrev") and not os.environ.get("GUJI_AI_OVERWRITE"):
+                _cur_c, _b_ow = cell.get("c") or "", (v.get("_basis") or _pj_basis(v.get("pj")))
+                if (_b_ow not in AI_OVERWRITE_OK_BASIS and _cur_c and not _placeholder_text(_cur_c) and v.get("char")
+                        and not same(vol, _cur_c, v["char"])):        # CV0 12-24 21:17Z：AI 文意批不改书文已有字，留现字挂待审（人裁、读者票、本书自审、看图／刻形通道不在此列）
+                    slow["AI 不改书文已有字（留现字挂待审）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"),
+                                      f"AI 级不改书文已有字：现字「{_cur_c}」≠ AI 字「{v.get('char')}」，留现字挂待审（CV0 12-24）"))
+                    continue
             _why_stop = _land_stop.check(ws, vol, _pg, cell.get("u", v["u"]))     # 页／u 停落名单（GM4 12-24，land_stop）：按现行书文该格所在页判；不写事件、不标已消费，名单行撤掉后下一趟补落
             if _why_stop:
                 slow["停落名单（页／u）"] += 1

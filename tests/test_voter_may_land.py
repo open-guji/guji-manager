@@ -60,3 +60,10 @@ def test_anon_old_land_switch_and_window(monkeypatch):
     assert not may_land(vote(voter=ANON, role="reader"))
     monkeypatch.setenv("GUJI_ANON_OLD_LAND", "0")
     assert not may_land(vote(voter=ANON, ts=W_[0] - 1))
+
+
+def test_land_web_ai_overwrite_helpers():
+    from guji_manager import land_web as L
+    assert L._pj_basis('{"basis":"wenyi"}') == "wenyi" and L._pj_basis(None) == "" and L._pj_basis("坏") == ""
+    assert L._placeholder_text("□") and L._placeholder_text("\ue000") and not L._placeholder_text("甲")
+    assert "vision" in L.AI_OVERWRITE_OK_BASIS and "wenyi" not in L.AI_OVERWRITE_OK_BASIS
