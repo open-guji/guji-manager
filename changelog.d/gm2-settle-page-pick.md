@@ -1,0 +1,1 @@
+- settle_sync 复审分支：页面点选（artifact／整簇点选，level=human）的事件按点选时间（evidence.clicked_at／recheck_page.at，缺则事件 ts）比重挂时间，晚于重挂才关，不再被 no_ballot_kept 当网站投票人挡下；没有可靠点选时间的仍保持开着（GM2 12-24，康熙整簇点选 42 张复审卡）。

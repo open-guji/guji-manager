@@ -444,3 +444,24 @@ def test_recheck_without_intent_or_ask_again_never_closed_by_text():
         st = {}
         assert S.plan([it], ev, {"i1": [it]}, {}, stats=st, recheck_text_ok=ok, recheck_text_why=why) == []
         assert "开卡意图" in st["why_open"]["i1"]
+
+
+def test_pick_time_recognizes_artifact_cluster_picks_only_for_human():
+    f = ("cluster_judge", "整簇点选", None, "console", json.dumps({"clicked_at": "2026-12-23T22:47:38.657Z",
+                                                                  "recheck_page": {"at": "2026-12-24T00:05:24.211Z"}}))
+    assert S.pick_time("human", None, f, "2026-12-24T01:00:00Z") == "2026-12-24T00:05:24.211Z"     # 取 evidence 里最晚的点选时间
+    assert S.pick_time("human", "artifact", (None,) * 5, "2026-12-24T01:00:00Z") == "2026-12-24T01:00:00Z"  # 没 evidence 时间退回事件 ts
+    assert S.pick_time("human", None, (None,) * 5, "2026-12-24T01:00:00Z") is None                  # 不是点选事件
+    assert S.pick_time("reader", "artifact", f, "2026-12-24T01:00:00Z") is None                     # 读者票不走这条
+    assert S.pick_time("human", "artifact", (None,) * 5, None) is None                              # 没有可靠时间继续留
+
+
+def test_recheck_closes_on_page_pick_newer_than_recheck_but_keeps_older():
+    since = "2026-12-24T00:00:00Z"
+    it = _it("r", 9, "5:1:1", recheck=True, at=since)
+    new = {**_ev("p", 9, "046:5:1:1", "2026-12-24T03:00:00Z"), "voter": "sheldon", "pick_ts": "2026-12-24T00:07:02Z"}
+    old = {**_ev("p", 9, "046:5:1:1", "2026-12-24T03:00:00Z"), "voter": "sheldon", "pick_ts": "2026-12-23T22:47:38Z"}   # 点选早于重挂
+    st = {}
+    assert len(S.plan([it], [new], stats=st)) == 1 and not st.get("no_ballot_kept")
+    st = {}
+    assert S.plan([it], [old], stats=st) == [] and not st.get("no_ballot_kept")
