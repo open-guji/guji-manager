@@ -540,7 +540,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
                 hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset(),
-                recheck_hold: set[str] | frozenset[str] = frozenset()) -> dict:
+                recheck_hold: set[str] | frozenset[str] = frozenset(),
+                nonuser: set[str] | frozenset[str] | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -558,6 +559,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     ai_hold：{旧格号: 字}，该格最新的 AI 级（level=ai）定字裁定（``load_ai_hold``）。现行文本字正是裁定字、新包字不同且非 □、
     没有人裁／手改保护时，文本保持现字（报告 ``ai_hold``），免得比裁定更早的包把已落的 AI 字改回（史記 42 u2874 淨→净，12-21）。
     AI 级不是人裁，只在换包比「包字」与「裁定字」时让裁定字赢；人裁仍最高。
+
+    nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
+    **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
 
     block_new：{u: {字}}（``ai_hold.block_new``）：已撤放行的旧字、暂不落名单里的 AI 批次字。新包字落在这里面、与现行字不同、
     没有人裁／手改保护时，文本保持现字（报告 ``ai_held``）；人裁照收。（GM2 12-22，CV0 要）
@@ -660,6 +664,15 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                     x.pop("lacuna", None)
                     x.pop("guess_c", None)
                     rep["ruling_land"].append((a, cur, new, rule))
+                continue
+            if (rule is not None and nonuser is not None and old_by_new[a] in nonuser and cur not in (None, BLANK, PLACEHOLDER)
+                    and not eq_(cur, rule) and new and new != BLANK and eq_(new, rule)):
+                # 依据不是用户本人的裁定（读者票／AI／会员票）：书文有实字就不改成包字，保现字留待核（CV0 12-24 换包保字规则）
+                rep["ruling_not_user"].append((a, cur, new, cur))
+                x["c"] = cur
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+                rep["keep_text"].append((a, cur, new, cur))
                 continue
             if rule is not None and old_by_new[a] not in hold_auto and not eq_(cur, rule) and new and new != BLANK and eq_(new, rule):
                 # 包字就是裁定字、书文不是：照包字落（待审格也落）
@@ -834,7 +847,17 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
                           and str(r.get("source") or "").strip().lower() != "vision"}
+        # 非用户本人的依据（CV0 12-24 换包保字规则）：最新裁定是读者票、AI 级、或会员（member:／anon:）在网站上点的 human 行。
+        # 书文有实字、包是另一字时，这类依据不能把书文改成包字（只认用户本人的裁定），见 merge_chars 的 nonuser 参数
+        report["nonuser"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"]
+                             and (r["level"] != "human" or _is_member_row(r))}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
+
+
+def _is_member_row(r: dict) -> bool:
+    """网站会员／匿名读者点的行（submitted_by 以 member:／anon: 开头，可多人用「、」连写）：不算用户本人裁定。"""
+    sb = str(r.get("submitted_by") or "")
+    return any(t.strip().startswith(("member:", "anon:")) for t in sb.split("、") if t.strip())
 
 
 def load_human(book: str) -> dict[str, str] | None:
@@ -1992,7 +2015,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
-                        recheck_hold) if merge else {}
+                        recheck_hold,
+                        (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None) if merge else {}
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
