@@ -108,6 +108,17 @@ def check(ws: str, vol, page, u=None) -> str | None:
     return None
 
 
+def ab_blocked(ws: str, addr) -> str | None:
+    """四本、list 开着时：书文格地址带 a/b（夹注半格）的一律先收着不落（GM2 12-24 14:42Z：整列差位时单改对一格，旁边仍错位）。
+    GUJI_LAND_STOP_AB_OK=1 才放（等 CV4 把夹注差位的列扫进名单后再开）。不是这四本、list 没开、地址不带 a/b：None。"""
+    if not active() or ws not in COVERED or os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() == "1":
+        return None
+    a = str(addr or "")
+    if a and a[-1] in "ab" and a.rstrip("ab") != a:
+        return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
+    return None
+
+
 def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
     """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
     if not active() or ws not in COVERED:

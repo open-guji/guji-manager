@@ -333,3 +333,17 @@ def test_runtime_shrink_ack(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_LAND_STOP_ACK", "9:10")       # 确认的数不对＝仍停
     LS._cache.clear()
     assert "少一成" in LS.check(HS, "1", 99, None)
+
+
+def test_ab_blocked_only_four_books_when_active(lists, monkeypatch):
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+    assert LS.ab_blocked(HS, "29:1:5a") is None                  # list 没开不拦
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    assert "夹注半格" in LS.ab_blocked(HS, "29:1:5a")
+    assert "夹注半格" in LS.ab_blocked(MJ, "3:2:7b")
+    assert LS.ab_blocked(HS, "29:1:5") is None                   # 不带 a/b 的正文格照走
+    assert LS.ab_blocked(QTW, "29:1:5a") is None                 # 不是这四本不管
+    assert LS.ab_blocked(HS, None) is None
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    assert LS.ab_blocked(HS, "29:1:5a") is None                  # 开关放行

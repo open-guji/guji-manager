@@ -1,0 +1,16 @@
+#!/bin/bash
+# 运行时从 manager dev 取放行／不落名单，盖掉检出里的同名文件（GM4 12-24，协调者同意）：dev 上 GM3 一登记，下一轮就生效，不必换分支。
+# 规则同停落名单：取不到、文件为空、行数比检出里的副本少一成以上，一律 exit 1（步骤失败＝这一轮不落，下一轮重取），不许用旧表继续落。
+# 用法：GH_TOKEN=… bash fetch_ai_hold.sh <manager 检出目录>
+root="${1:?manager 检出目录}"; d="$root/tools/dianjiao/ai_hold"
+repo=open-guji/guji-manager
+sha=$(gh api "repos/$repo/commits/dev" --jq .sha 2>/dev/null) && [ -n "$sha" ] || { echo "[fetch_ai_hold] 取不到 dev 提交号，这一轮不落"; exit 1; }
+tmp=$(mktemp -d)
+for f in AI不落格.tsv 不落人裁格.tsv 暂不落AI批次.tsv 已复核批.tsv 不进字形库批名.txt 撤放行格.tsv; do
+  gh api "repos/$repo/contents/tools/dianjiao/ai_hold/$f?ref=$sha" -H "Accept: application/vnd.github.raw" > "$tmp/$f" 2>/dev/null && [ -s "$tmp/$f" ] || { echo "[fetch_ai_hold] 取不到或为空：$f，这一轮不落"; exit 1; }
+  old=$(wc -l < "$d/$f" 2>/dev/null || echo 0); new=$(wc -l < "$tmp/$f")
+  if [ "$old" -gt 10 ] && [ $((new*10)) -lt $((old*9)) ]; then echo "[fetch_ai_hold] $f 行数比检出副本少一成以上（$new／$old），这一轮不落，等人确认"; exit 1; fi
+done
+for f in "$tmp"/*; do cp "$f" "$d/$(basename "$f")"; done
+echo "[fetch_ai_hold] 已用 dev $sha 的 6 张表盖掉检出副本"
+rm -rf "$tmp"; exit 0
