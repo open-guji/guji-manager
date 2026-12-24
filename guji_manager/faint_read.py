@@ -45,8 +45,9 @@ def faint_cfg(book_yaml) -> tuple[frozenset, int]:
 
 def _binarize():
     try:
-        from open_guji_cv.utils.faint_ink import binarize_faint
-    except ImportError as e:
+        from ._cv import faint_ink_mod
+        binarize_faint = faint_ink_mod.binarize_faint
+    except (ImportError, AttributeError) as e:
         raise FaintInkUnavailable("册配置点名了 faint_binarize 页，但装的 cv 没有 utils.faint_ink.binarize_faint（要带 PR #2909 的 cv 版本）；"
                                   "不按旧法数墨，以免少报漏列和丢字") from e
     return binarize_faint
