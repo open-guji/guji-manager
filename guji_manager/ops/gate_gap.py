@@ -14,9 +14,31 @@ import tempfile
 from pathlib import Path
 
 
-def scan_ws(ws: str) -> dict:
+def _shape(e: dict):
+    p = e.get("payload") or {}
+    return (p.get("v"), p.get("shape"))
+
+
+def _events_rows(db, ws: str):
+    """中心库 events 表里 level=human 的事件（cutline、collate_verdict、verdict 等页级／非单字裁定，cv 的 dropped_rulings 也算它们）。"""
+    from ..land_web import q
+    rev = 0
+    while True:
+        rows = q(db, "SELECT rev, raw FROM events WHERE ws = ? AND level = 'human' AND rev > ? ORDER BY rev LIMIT 2000", [ws, rev])
+        if not rows:
+            return
+        for r in rows:
+            yield json.loads(r["raw"])
+        rev = rows[-1]["rev"]
+
+
+def scan_ws(ws: str, with_events: bool = True) -> dict:
+    """三分（CV2 12-24）：悬空（被丢、同 u 没有别的过闸行）／顶替字不同（同 u 有过闸行但字或种类不同，仍会丢人裁）／顶替同字。
+    覆盖 text_decision 全部种类（confirm、seg_defect、not_a_char、damaged…）和 events 表的 human 事件（cutline 等）；
+    口径与 cv core/dropped_rulings 对齐：u 取 payload.u 或锚 u，没有 u 的页级事件被丢就算悬空。"""
     from open_guji_cv.core.decision_rows import row_to_event_dict
-    from open_guji_cv.core.event_files import RevGate
+    from open_guji_cv.core.event_files import RevGate, _book_page
+    from ..ai_hold import blocked_human
     from ..decisions_client import DecisionsClient
     from ..land_web import _d1, q
     db, c = _d1(), DecisionsClient(branch="main")
@@ -29,45 +51,72 @@ def scan_ws(ws: str) -> dict:
         return {"ws": ws, "gated_books": 0, "dangling": 0}
     g = RevGate(d)
     live_ids: set = set()
-    live_u: dict = collections.defaultdict(set)
-    dropped: dict = {}
+    live_u: dict = collections.defaultdict(lambda: collections.defaultdict(set))   # 册 → u → {(v, shape)}
+    dropped: dict = {}                                                              # base id → (册, 批, 格键, 种类, 字, u, 来源)
+    def feed(e: dict, src: str, book_hint: str | None = None):
+        p = e.get("payload") or {}
+        if p.get("level") != "human":
+            return
+        t = e.get("target") or {}
+        b = (_book_page(t)[0] or "") or (book_hint or "")
+        b = str(b)
+        if b not in bks:
+            return
+        u = p.get("u") if isinstance(p.get("u"), int) else (t.get("anchor") or {}).get("u")
+        u = u if isinstance(u, int) and not isinstance(u, bool) else None
+        base = str(e.get("id")).split("~", 1)[0]
+        if g.admits_dict(e):
+            live_ids.add(base)
+            if u is not None:
+                live_u[b][u].add(_shape(e))
+        else:
+            dropped[base] = (b, e.get("batch"), t.get("key"), p.get("v"), p.get("shape"), u, src)
     for b in bks:
         for lv in ("human", "reader"):
             since = 0
             while True:
                 rows, nxt, more = c.rows_page(ws, since_seq=since, level=lv, book=b, limit=1000)
                 for x in rows:
-                    if x.get("kind") != "confirm":
-                        continue
                     try:
-                        e = row_to_event_dict(x)
+                        feed(row_to_event_dict(x), "text_decision", b)
                     except Exception:  # noqa: BLE001
                         continue
-                    if (e.get("payload") or {}).get("level") != "human":
-                        continue
-                    base = str(e["id"]).split("~", 1)[0]
-                    if g.admits_dict(e):
-                        live_ids.add(base)
-                        live_u[b].add(x.get("u"))
-                    else:
-                        dropped[base] = (b, x.get("batch"), x.get("cell_key"), x.get("value"), x.get("u"))
                 if not more:
                     break
                 since = nxt
-    from ..ai_hold import blocked_human
-    dang_all = [v for k, v in dropped.items() if k not in live_ids and v[4] not in live_u[v[0]]]
-    held = [v for v in dang_all if v[4] is not None and blocked_human(ws, v[0], int(v[4]))]     # 在不落人裁格.tsv 里＝有意挡住，不报
-    dang = [v for v in dang_all if v not in held]
-    per = collections.defaultdict(lambda: [0, 0, 0])               # 册 → [被丢, 悬空, 有意挡住]
+    if with_events:
+        for e in _events_rows(db, ws):
+            feed(e, "events")
+    dang, diff, same, held = [], [], 0, []
+    for base, v in dropped.items():
+        b, batch, key, kind, shape, u, src = v
+        if u is not None and blocked_human(ws, b, int(u)):
+            held.append(v)
+            continue
+        if base in live_ids:
+            same += 1
+        elif u is not None and live_u[b].get(u):
+            if (kind, shape) in live_u[b][u]:
+                same += 1
+            else:
+                diff.append(v + (sorted(map(str, live_u[b][u])),))
+        else:
+            dang.append(v)
+    per = collections.defaultdict(lambda: [0, 0, 0, 0])
     for v in dropped.values():
         per[v[0]][0] += 1
     for v in dang:
         per[v[0]][1] += 1
-    for v in held:
+    for v in diff:
         per[v[0]][2] += 1
-    return {"按册（被丢,悬空,有意挡住；只列有被丢的册）": {b: x for b, x in sorted(per.items())},
-            "有意挡住（不落人裁格.tsv）": len(held), "ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang),
-            "by_batch": dict(collections.Counter(v[1] for v in dang).most_common(15))}
+    for v in held:
+        per[v[0]][3] += 1
+    return {"ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang), "covered_diff": len(diff),
+            "covered_same": same, "held": len(held),
+            "按册[被丢,悬空,顶替字不同,有意挡住]": {b: x for b, x in sorted(per.items())},
+            "悬空_按种类": dict(collections.Counter(v[3] for v in dang).most_common(10)),
+            "悬空_按批": dict(collections.Counter(v[1] for v in dang).most_common(15)),
+            "_diff_rows": [list(map(str, v)) for v in diff], "_dang_rows": [list(map(str, v)) for v in dang]}
 
 
 def main(argv=None) -> int:
@@ -76,8 +125,13 @@ def main(argv=None) -> int:
     if not wss:
         wss = [r["ws"] for r in q(_d1(), "SELECT DISTINCT ws FROM books WHERE raw LIKE '%source_rev:%'")]
     out = [scan_ws(w) for w in wss]
-    print(json.dumps(out, ensure_ascii=False, indent=1))
-    return 1 if any(o["dangling"] for o in out) else 0
+    import os
+    if os.environ.get("GATE_GAP_ROWS"):
+        json.dump(out, open(os.environ["GATE_GAP_ROWS"], "w", encoding="utf-8"), ensure_ascii=False)
+    for o in out:
+        o_ = {k: v for k, v in o.items() if not k.startswith("_")}
+        print(json.dumps(o_, ensure_ascii=False, indent=1))
+    return 1 if any(o["dangling"] or o.get("covered_diff") for o in out) else 0
 
 
 if __name__ == "__main__":
