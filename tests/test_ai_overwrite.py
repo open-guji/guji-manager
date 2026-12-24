@@ -20,7 +20,12 @@ def test_blank_and_same_pass():
     assert H.ai_overwrite_hold("甲", "乙", "wenyi", same=lambda a, b: True) is None   # 码位归一后同字
 
 
-def test_wenyi_keeps_existing_char_except_ji_yi_si():
+def test_wenyi_keeps_existing_char_except_ji_yi_si(monkeypatch):
+    # 自造混用字组表（不依赖本机 cv 的 wenyi.json 版本；天夭 cv v0.12.20 才有）：与 wenyi.json 里 mixed 的 global 组一致，全唐文日曰按书覆盖为 partial
+    from guji_manager import cand_gate as G
+    monkeypatch.setattr(G, "_MIXED_GROUPS", [(g, frozenset(c)) for g, c in (("jys", "己已巳"), ("ry", "日曰"), ("qg", "千干"), ("wushu", "戍戌"),
+                                                                        ("p:汨汩", "汨汩"), ("zhou", "冑胄"), ("p:天夭", "天夭"))])
+    monkeypatch.setattr(G, "_MIXED_OVERRIDES", [{"book": "全唐文", "group": "ry", "wenyi_kind": "partial"}])
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi")
     assert H.ai_overwrite_hold("日", "曰", "wenyi_majority") is None          # 日曰是 wenyi.json 的混用字组（GM3 12-24 取代「只放己已巳」）
     assert "留现字" in H.ai_overwrite_hold("日", "曰", "wenyi", book="全唐文")   # 全唐文日曰按书覆盖为 partial，不豁免
@@ -288,6 +293,7 @@ def test_tongjia_unreadable_list_blocks_ai_changes(monkeypatch):
 
 
 def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
+    # 注：末尾「五对在现有 are_variants 下也拦」的断言用自造的异体数据，不依赖本机 cv 的异体表版本
     """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
     import sys, types
     monkeypatch.undo()
@@ -299,6 +305,13 @@ def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
     mod2 = types.ModuleType("open_guji_cv.steps.seed_admit_pick")      # 没有该函数的旧版
     monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod2)
     assert H.cv_hold_pair("賓", "賔") is False
+    # 自造异体数据（不依赖本机 cv 的异体表版本）：把这五对放进 are_variants 的替身，registered_variant 都拦
+    from guji_manager import _cv
+    five = {frozenset(p) for p in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀")}
+    monkeypatch.setattr(_cv, "are_variants", lambda a, b: frozenset((a, b)) in five, raising=False)
+    monkeypatch.setattr("guji_manager.near_pairs.registry_variant_pairs", lambda *a, **k: frozenset())
+    monkeypatch.setattr("guji_manager.near_pairs.non_variant_pairs", lambda: frozenset({frozenset("解懈")}))
+    monkeypatch.setattr("guji_manager.cand_gate.keep_existing_exempt", lambda *a, **k: False)
     for a, b in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀"):
         assert H.registered_variant(a, b), (a, b)
 
