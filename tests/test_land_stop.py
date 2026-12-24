@@ -415,3 +415,11 @@ def test_bt_frame_check_marks_char_only():
     assert why and det.get("char_only") and det.get("ledger_char") == "為"
     why, det = LS.bt_frame_check("1:1:1", 5, [{"a": "1:1:1", "box": [500, 500, 100, 100]}], row, text_char="爲")
     assert not det.get("char_only")
+
+
+def test_ab_blocked_adjacent_same(monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲"}, {"a": "1:1:2", "c": "乙"}, {"a": "1:1:3", "c": "丙"}]}]}]}
+    assert LS.ab_blocked(SGZ, "1:1:2", "甲", doc) and "相邻" in LS.ab_blocked(SGZ, "1:1:2", "甲", doc)
+    assert LS.ab_blocked(SGZ, "1:1:2", "丁", doc) is None
+    assert LS.ab_blocked("别的书", "1:1:2", "甲", doc) is None

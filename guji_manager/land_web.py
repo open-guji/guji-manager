@@ -1497,6 +1497,25 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_stop))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_stop))
                 continue
+            _why_ab = _land_stop.ab_blocked(ws, cell.get("a"), v.get("char"), char)      # 四本夹注半格（a/b）先收着／票字与相邻格同字：不写事件、不标已消费，单列（GM2 12-24 14:42Z）
+            if _why_ab and (v.get("_cf_level") or v.get("_level")) in (None, "human"):     # 看图确认放行表也可跳这一道（只对 human；GM2 12-24 21:47Z）
+                _pg_ab = page_gate.page_of(cell["a"])
+                _crow_ab = _land_stop.cur_row(led_lines_all.get(vol), _pg_ab)
+                _rc = _land_stop._row_cell(_crow_ab, int(cell.get("u", v["u"]))) if _crow_ab else None
+                _hit_ab, _inv_ab = _land_stop.look_release(ws, vol, v, "human", (_rc[1] if _rc else None), (_crow_ab or {}).get("cells_sha"),
+                                                           lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                if _hit_ab:
+                    print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过「{_why_ab}」，按放行行「{_hit_ab['事件id']}」（看图人 {_hit_ab['看图人']}）")
+                    look_used.append((vol, v.get("u"), v.get("char"), _hit_ab["事件id"], _why_ab))
+                    _why_ab = None
+                elif _inv_ab:
+                    print(f"  ⚠ 看图放行行失效：{vol} u={v.get('u')}——{_inv_ab}（仍按原闸拦：{_why_ab}）")
+                    look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv_ab, _why_ab))
+            if _why_ab:
+                slow["夹注半格先收着／票字与相邻格同字先不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ab))
+                swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_ab))
+                continue
             if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
                 _lvl = v.get("_cf_level") or v.get("_level")
                 _why2, _det2 = (None, {})
