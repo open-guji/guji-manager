@@ -1042,6 +1042,12 @@ class Job:
         if (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR"):
             return
         try:
+            n_old = drop_legacy_cache_vols(_DOTCACHE / "guji-jobs-cache")
+            if n_old:
+                self.ev(f"清掉旧布局的按册号缓存目录 {n_old} 个（0.8.127 起缓存按书 ID 分，旧目录不再读）")
+        except OSError as e:
+            self.ev(f"清旧缓存目录出错（忽略）：{e}", level="warn")
+        try:
             cap = float(os.environ.get("GUJI_JOBS_CACHE_CAP_GB") or 8)
             p = _DOTCACHE / "guji-jobs-cache"
             if cap <= 0 or not p.is_dir() or p.is_symlink():
@@ -1079,7 +1085,7 @@ class Job:
             def book():
                 freed = _clean_book_artifacts(self.ws, sp["book"])
                 if freed:
-                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机 {sp['book']} 的缓存、产物副本和原图，释放 {freed / 2**20:.0f} MB")
+                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机工作区里 {sp['book']} 的 cache／products／data_full（不含执行机共享的 guji-jobs-cache），释放 {freed / 2**20:.0f} MB")
                 return freed
             steps.append(book)
         if sp.get("kind") == "bench" and (sp.get("bench") or {}).get("book"):
@@ -3094,6 +3100,19 @@ def _sweep_book_dirs(say=print) -> int:
 
 
 
+
+
+def drop_legacy_cache_vols(root: Path) -> int:
+    """0.8.127 前缓存按册号直接放在 guji-jobs-cache/<册>/；现在在 guji-jobs-cache/<书 ID>/<册>/，旧目录不再读，白占盘。
+    只删名字像册号的子目录（纯数字或 vol 加数字），其它（书 ID 目录、_judge 等非册目录）不动。返回删掉几个。"""
+    n = 0
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    for d in root.iterdir():
+        if d.is_dir() and not d.is_symlink() and re.fullmatch(r"(vol)?\d{1,4}", d.name):
+            shutil.rmtree(d, ignore_errors=True)
+            n += 1
+    return n
 
 def jobs_cache_dir(spec: dict) -> Path:
     """缺省持久缓存目录：~/.cache/guji-jobs-cache/<书 ID>。cv 的字块缓存只按册号分目录（<缓存>/<册>/…），不同书的 001 共用一处会
