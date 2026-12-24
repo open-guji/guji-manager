@@ -1,1 +1,0 @@
-- PATCH（12-24，Model）：点校流程不再静默漏段。`to_punct.py` 对账——缺段、段内字数对不上、全册有格没出段就列出来、退出 1、不写草稿（只要一部分加 `--partial`），段号改按数字排序（原来 100 段以上顺序会错），不给 UMAP 时自动用出段目录的 `umap.json`；`build_segments_v2.py` 存 `umap.json`、报出段字数与全册字数，限 `--pages` 时列出没出段的页；`check_out.py` 遇连续 120 字没标点报错、长段没有专名时提示。加 tests/test_to_punct.py。

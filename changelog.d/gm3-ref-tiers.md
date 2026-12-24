@@ -1,2 +1,0 @@
-- 刻形通道判法 v2（CV0 12-24 775）：carved_form_problem 加 lib_gap 必填、shape_rerank／lib2_filler／cand_id／cand_origin（须用户本人裁）／cand_u≠u 都待审；批量放行仍停，等 GUJI-878。
-- GUJI_REF_ONLY 改三档：字不同缺省开（GUJI_REF_DIFF=0 关，文意字组与 ref_known_wrong 豁免）、整理本空缺省关（GUJI_REF_EMPTY=1）、全开才加 coord／读口错（CV0 12-24 20:10）。刻形来源事件归类函数 carved_origin。

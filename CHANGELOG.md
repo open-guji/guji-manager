@@ -4,7 +4,23 @@
 
 ## [未发版]
 
+## [0.8.138] - 2026-12-24
+
+> 发版说明（GM3，PATCH）：GUJI_REF_ONLY 改三档——字不同缺省开（GUJI_REF_DIFF=0 关）、整理本空缺省关（GUJI_REF_EMPTY=1 开）、coord／读口错只在全开时拦；刻形通道判法 v2 加严（缺字段都待审，批量放行仍等 GUJI-878）；另并入 GM2 的几条。
+
+- 备选切法列取格：lib_backfill 的格记录（patch_key）、group_view 与 jiazhu_cards 的字块图链接改认收尾 alt_cols，读 alt_columns 那份；新增 alt_cut.cell_shrink_columns／cell_patch_key／page_alt_view；守卫测试要求读 cell_shrink 页文件的模块认备选列（只看主切法的登记理由）。
+- `guji uid anchor-fill --ai`：补框排除规则读名单文件（`<工作区>/config/anchor_fill_exclude.json` 或 env `GUJI_ANCHOR_EXCLUDE_FILE`：batches 批名／前缀*、events、books），已作废事件一并排除；排除的和「无框无 u 的 AI 事件」在干跑结果里单列（`排除`／`无框无u的AI事件`）并写进 `-o` 文件，一律不补、退回待审（GM2，CV4／CV0 12-24）。
+- 同义异体拦补漏（GM3 12-24）：cv 认是异体、登记表没有 variant 组的字对（汩汨、鐵鐡、蚪虯、沫沬、賓賔、兒皃）经 config/variant_pairs_extra.json（每条带出处）并入 registry_variant_pairs，写入闸的同义异体拦才拦得到；原先「字不同」档关着时这些对只靠字不同档挡。间閒（不在 cv 异体关系里）没登，待 CV 定。
+- PATCH（12-24，Model）：点校流程不再静默漏段。`to_punct.py` 对账——缺段、段内字数对不上、全册有格没出段就列出来、退出 1、不写草稿（只要一部分加 `--partial`），段号改按数字排序（原来 100 段以上顺序会错），不给 UMAP 时自动用出段目录的 `umap.json`；`build_segments_v2.py` 存 `umap.json`、报出段字数与全册字数，限 `--pages` 时列出没出段的页；`check_out.py` 遇连续 120 字没标点报错、长段没有专名时提示。加 tests/test_to_punct.py。
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
+- 交单预检：bench 单先查这本书有没有该 bench 的金标（登记表里有没有这本书、测试集仓里金标目录在不在、按册分片的能不能配上点名的册），没有就不收单；读不到只告警。（EXE1：#31895、#31891 的 cut-2d 跑到执行机才被拦。）
+- 书仓检查：fetch 成功但 origin/main 仍落后远端时（已按 5 秒、10 秒间隔重取两次），错误里附最近一次 `git fetch` 的命令、退出码和原始输出（远端地址里的凭据已遮掉）。
+- 淡印灰度页读图统一（CV2 请求，cv PR #2909）：新增 `guji_manager/faint_read.py`，册 yaml 的 `faint_binarize: [页号…]`（阈值 `faint_binarize_thr`，缺省 185）点名的页，整列漏切／丢字／整页漏切三处读原图（`ops/col_gate.scan_book`、`page_leak.raw_image_fn`（close_check、page_leak 共用）、`scripts/col_leak_daily.py`）数墨前先调 cv 的 `utils.faint_ink.binarize_faint` 转黑白；没点名的页原样同一对象，逐字节不变；点名页而装的 cv 没有该函数时抛 `FaintInkUnavailable`，不悄悄按旧法数。（GM2 12-24）
+- 同批：`ops/blank_to_cell.py` 的 `ink_outside` 加 `page`／`faint` 参数，命令行加 `--book`、`--workspace`（读册配置 faint_binarize；没给 --book 时照旧并打一行「没查点名单」）。册配置写法与 cv 一致，写错（非整数列表、与 ink 同写、阈值不在 1–254）报 ValueError。cv 带 faint_binarize 的最早 tag 是 v0.12.26（PR #2909 已合 dev）。pagemeta、framefit、seg_defect、eval/touching 按 CV2 意见不动。
+- GUJI_JOBS_REQUIRE_STAMP 缺省关（GM2 12-24：改执行机领单行为、用户还没答复）；要开设成 ^cc-C-\d+$（cc-C 自领机没 guard.stamp 不领新单，EXE2 核过 16 台都用 guard；派单 run-one 不受影响）。
+uid advance：整格旧框拆成几个新格时，旧号给与旧框重叠最大（IoU≥0.5）的那格，不再给读序最先的细条（脉经 4:62:3 补出细「一」）。
+- 刻形通道判法 v2（CV0 12-24 775）：carved_form_problem 加 lib_gap 必填、shape_rerank／lib2_filler／cand_id／cand_origin（须用户本人裁）／cand_u≠u 都待审；批量放行仍停，等 GUJI-878。
+- GUJI_REF_ONLY 改三档：字不同缺省开（GUJI_REF_DIFF=0 关，文意字组与 ref_known_wrong 豁免）、整理本空缺省关（GUJI_REF_EMPTY=1）、全开才加 coord／读口错（CV0 12-24 20:10）。刻形来源事件归类函数 carved_origin。
 
 ## [0.8.137] - 2026-12-24
 

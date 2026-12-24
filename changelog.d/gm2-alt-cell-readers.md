@@ -1,1 +1,0 @@
-- 备选切法列取格：lib_backfill 的格记录（patch_key）、group_view 与 jiazhu_cards 的字块图链接改认收尾 alt_cols，读 alt_columns 那份；新增 alt_cut.cell_shrink_columns／cell_patch_key／page_alt_view；守卫测试要求读 cell_shrink 页文件的模块认备选列（只看主切法的登记理由）。
