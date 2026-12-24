@@ -193,3 +193,12 @@ def test_ref_variant_pair_blocks(tmp_path, monkeypatch):
     assert ok is False and "整理本字" in why
     ok, why = H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "甲", "cand": "甲丙", "machine": "丙"})
     assert ok is False and "机器首选" in why
+
+
+def test_char_not_in_cand_blocks_even_when_ref_empty(tmp_path, monkeypatch):
+    """放行字自己不在候选里：整理本没字（「-」）也不放（脉经 6:51:7:19 匱、6:52:10:11 檀）。"""
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t乙丙丁")])
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲")
+    assert ok is False and "不在候选" in why
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t甲乙丙")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True

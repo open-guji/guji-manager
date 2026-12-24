@@ -417,6 +417,8 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     why = ref_missing_hold(char, ref if is_real(ref) else "", cand)
     if why:
         return False, f"{why}，自审不放，转待审"
+    if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
+        return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
     for nm, o in (("ref", ref if is_real(ref) else ""), ("machine", pd.get("machine") or "")):
         if o and len(o) == 1 and o != char:
             why = pair_blocked(char, o)
