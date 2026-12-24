@@ -104,6 +104,17 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
         return PageCut(page, sha, [], {}, stale="cell_shrink 不是在现行切分上跑的（字块没重跑），先不入账")
     bd = store.read_raw(book, "border_detect", key)
     W = Borders.model_validate(bd["borders"]).width if bd else None
+    # 混拼检查（GM2 12-24，三国志 14：候选包只有 cell_shrink／char_decide，盖在旧包的 row_segment／border_detect 上，manifest 缺就当新鲜）：
+    # 切分（cells）与字块（cell_shrink）的有格列号必须一致，否则不是同一次切分的产物，拒入账。
+    try:
+        _ci = read_view(store, book, "cell_shrink", key, "char_index")
+    except Exception:  # noqa: BLE001
+        _ci = None
+    if _ci is not None:
+        _cc = {c.col for c in cells.columns if c.cells}
+        _ic = {c.col for c in _ci.columns if any(ch.cell_type != "empty" for ch in c.chars)}
+        if _ic and _cc and _ic != _cc:
+            return PageCut(page, sha, [], {}, stale=f"cell_shrink 的有字列 {sorted(_ic)} 与切分的有格列 {sorted(_cc)} 不一致（产物不是同一次切分，疑似混拼的包）")
     chars: dict[str, str | None] = {}
     if with_chars and chars_fresh(store, book, key):
         try:
