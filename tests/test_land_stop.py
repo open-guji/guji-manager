@@ -93,12 +93,14 @@ def test_book_ws_mismatch_is_bad_list(lists, monkeypatch):
     """书名和 ws 对不上（v1 把三国志写成康熙字典的 ws）或书名不认识＝名单坏，四本一律不落。"""
     pf, _uf = lists
     monkeypatch.setenv("GUJI_LAND_STOP", "list")
-    for bad in ("三国志\t988mhdsvsz\t02\t7\t框不符\n", "史記\t988g3f0wsu\t02\t7\t框不符\n"):
-        pf.write_text("书\tws\t册\t页\t原因\n" + bad, encoding="utf-8")
-        LS._cache.clear()
-        for ws in (HS, HHS, SGZ, MJ):
-            assert "对不上" in LS.check(ws, "9", 1, 1)
-        assert LS.check(QTW, "9", 1, 1) is None
+    pf.write_text("书\tws\t册\t页\t原因\n三国志\t988mhdsvsz\t02\t7\t框不符\n", encoding="utf-8")
+    LS._cache.clear()
+    assert "对不上" in LS.check(SGZ, "9", 1, 1)                  # 书名认识、ws 写错：三国志真 ws 不落（不能因行写错而放行）
+    assert "对不上" in LS.check("988mhdsvsz", "9", 1, 1)         # 写错的那个 ws 也不落
+    assert LS.check(HS, "9", 1, 1) is None and LS.check(HHS, "9", 1, 1) is None   # 其他三本不受影响
+    pf.write_text("书\tws\t册\t页\t原因\n未知书\t995ejelvk0\t02\t7\t框不符\n", encoding="utf-8")
+    LS._cache.clear()
+    assert "对不上" in LS.check(QTW, "9", 1, 1)                  # 不认识的书名：它登的 ws 不落
 
 
 def test_shipped_lists_are_valid(monkeypatch):
@@ -271,3 +273,28 @@ def test_ab_halves_swap_is_blocked_by_card_and_third_tier():
     row = {"map": {"67:4:1a": 12142, "67:4:1b": 12147}, "boxes": {"67:4:1a": [1000, 230, 60, 120], "67:4:1b": [1000, 100, 60, 120]}}   # 账里 a/b 对反
     why3, _ = LS.bt_frame_check("67:4:1a", 12142, cord["cells"], row)
     assert why3 and "对不上" in why3
+
+
+DB = "96mid1ogzk"
+
+
+def test_other_books_can_be_listed_and_bad_row_only_stops_that_book(lists, tmp_path, monkeypatch, capsys):
+    """殿本等四本之外的书能登行，命中才拦；某本书的行坏了只停那本，四本照常，且响亮报警（12-24 殿本 2 行让整份判坏的教训）。"""
+    pf, uf = lists
+    uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n后汉书\t988g25ri0x\t8\t08:120:8:7a\t25540\t于\t汙\n殿本\t96mid1ogzk\t37\t37:11:6:12a\t1663\t進\t\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list"); LS._cache.clear()
+    assert "u" in LS.check(DB, "37", 11, 1663)                  # 殿本这格被拦
+    assert LS.check(DB, "37", 11, 1664) is None                 # 殿本别的格照落
+    assert LS.check(HHS, "8", 1, 25540) is not None             # 四本照旧
+    assert LS.check(HS, "1", 30, 5) is None
+    # 把殿本行的 ws 写错：只停殿本（该书一律不落），四本和别的书不受影响
+    uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n后汉书\t988g25ri0x\t8\t08:120:8:7a\t25540\t于\t汙\n殿本\t988g25ri0x_x\t37\t37:11:6:12a\t1663\t進\t\n", encoding="utf-8")
+    LS._cache.clear()
+    assert LS.check(HS, "1", 30, 5) is None and LS.check(HHS, "8", 1, 25540) is not None
+    uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n殿本\t96mid1ogzk\t37\t37:11:6:12a\tabc\t進\t\n", encoding="utf-8")
+    LS._cache.clear()
+    assert "一律不落" in LS.check(DB, "37", 1, 5)                # 殿本行坏（u 不是数字）：殿本不落
+    assert LS.check(HS, "1", 30, 5) is None                     # 四本不受影响
+    assert "⚠⚠" in capsys.readouterr().err                      # 响亮报警
+    keep, held = LS.filter_cells(DB, "37", {"1:1:1": 1}, {"1:1:1": 5})
+    assert held                                                  # filter_cells 对坏书也拦
