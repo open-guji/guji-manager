@@ -1,0 +1,1 @@
+- 淡印灰度页读图统一（CV2 请求，cv PR #2909）：新增 `guji_manager/faint_read.py`，册 yaml 的 `faint_binarize: [页号…]`（阈值 `faint_binarize_thr`，缺省 185）点名的页，整列漏切／丢字／整页漏切三处读原图（`ops/col_gate.scan_book`、`page_leak.raw_image_fn`（close_check、page_leak 共用）、`scripts/col_leak_daily.py`）数墨前先调 cv 的 `utils.faint_ink.binarize_faint` 转黑白；没点名的页原样同一对象，逐字节不变；点名页而装的 cv 没有该函数时抛 `FaintInkUnavailable`，不悄悄按旧法数。（GM2 12-24）
