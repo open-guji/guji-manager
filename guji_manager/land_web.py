@@ -1851,6 +1851,10 @@ def revert_check(hist: list[dict], cur: str, old: str, ai_ids: list[str], ai_bat
             return False, "提交史里找不到这格的改动（历史太长或这格自建册起就是现字）", None
         if nxt["c"] != h["c"]:                 # h 是最近一次改这格的提交；nxt 是它之前
             ids = [x for x in ai_ids if x and x in h["msg"]] + [b for b in ai_batches if b and b in h["msg"]]
+            # land-web 落字提交的标题是固定写法，信息只列前 40 格、不带 AI 行 id／批名（--cell-file 落字就是这样）：
+            # 标题对得上、且这格确有落现字的 AI 行（ai_ids 非空）也认；父提交的字仍要等于原字（下面核）（GM2 12-24）
+            if not ids and ai_ids and re.search(r"网站票定字 \d+ 格直接落文本（land-web", (h["msg"] or "").splitlines()[0] if h["msg"] else ""):
+                ids = ["land-web 标题"]
             if not ids:
                 return False, f"最近一次改这格的提交 {h['sha'][:10]} 不是落 AI 裁定的提交（提交信息没有那条 AI 行的 id／批名）：之后被别的提交改过，不能盖回", h["sha"]
             if nxt["c"] != old:
@@ -2063,6 +2067,14 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
             else:
                 cef.write_text(json.dumps(ce_new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         new_char = apply_edits(char, edits2)
+        # 改回 □ 的格要恢复阙文标记（lacuna），否则读回比对不过、□ 也不再是未识别占位（GM2 12-24：退 6 格时漏了）
+        _back = {e[0] for e in edits2 if e[2] == "□"}
+        if _back:
+            for _p in new_char.get("pages", []):
+                for _c in _p.get("columns", []):
+                    for _x in _c.get("cells", []):
+                        if _x.get("a") in _back and _x.get("c") == "□":
+                            _x["lacuna"] = True
         exp = out / "export" / vol_of_stem[s]
         exp.mkdir(parents=True, exist_ok=True)
         new_char["version"] = char.get("version", new_char.get("version"))
