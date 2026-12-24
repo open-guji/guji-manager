@@ -415,8 +415,9 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     hold_report: dict = {}
     try:
         ai_hold = B.load_ai_hold(text_id, book, old, report=hold_report)
-    except (SystemExit, Exception):        # 没有中心库令牌／连不上：同原先，只认人裁保护（keep_text 仍保现字，只是不会按裁定落字）
+    except (SystemExit, Exception):        # 没有中心库令牌／连不上
         ai_hold = None
+    rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）
     user_only = os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0"
     fix_ok, _fx_notes, _fx_errs = B.load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), book, int(ch) if str(ch).isdigit() else 0, old)
     if _fx_errs:
@@ -451,7 +452,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         structure = len(ok_ ^ nk_)
     return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "pair": pair,
-            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
+            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []],
+            "rulings_unread": rulings_unread}
 
 
 def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,

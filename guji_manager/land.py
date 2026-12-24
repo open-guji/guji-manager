@@ -736,6 +736,12 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
               + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
+        if plan.get("rulings_unread"):
+            print("!" * 60 + f"\n!! {b} 没读到逐格裁定（中心库不可达／读失败／无令牌）：这份计划不能拿去落书文 !!\n" + "!" * 60, file=sys.stderr)
+            r["text"]["rulings_unread"] = True
+            if a.text_apply:
+                print(f"✗ {b} 读不到逐格裁定，不落书文（只看计划可以）；恢复后重跑", file=sys.stderr)
+                continue
         if a.text_apply and (plan.get("n") or plan.get("structure") or plan.get("box_changed")):
             res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages, provenance=getattr(a, "provenance", None),
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")

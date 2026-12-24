@@ -892,3 +892,22 @@ def test_text_plan_ruling_needs_user(tmp_path, monkeypatch):
     assert "1:1:2" not in {c[0] for c in plan["changes"]}
     plan2 = _text_plan_with_rulings(tmp_path / "u", monkeypatch, nonuser=False) if (tmp_path / "u").mkdir() is None else None
     assert {c[0]: c[3] for c in plan2["changes"]}.get("1:1:2") == "丙"
+
+
+def test_text_plan_flags_unread_rulings(tmp_path, monkeypatch):
+    """读不到逐格裁定（返回 None／令牌缺）：计划带 rulings_unread，land 不拿去落；读到空裁定（这册确实没有）不算。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    monkeypatch.setattr(B, "load_ai_hold", lambda *a, **k: None)
+    assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is True
+    monkeypatch.setattr(B, "load_ai_hold", lambda *a, **k: {})
+    assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is False

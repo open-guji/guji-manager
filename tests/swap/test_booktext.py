@@ -1630,3 +1630,13 @@ def test_load_fix_list_and_merge_fix_ok(tmp_path):
     g = tmp_path / "bad.tsv"
     g.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t*\t閒\t看图\n脉经\t1\t{u2}\t間\t閒\t\n", encoding="utf-8")
     assert len(bt.load_fix_list(str(g), "1", 1, old_c)[2]) == 2                                         # 通配、依据空：错误
+
+
+def test_swap_no_ai_hold_bypass_refused_on_executor(tmp_path, monkeypatch):
+    """CV0 12-24：执行机（GUJI_JOB_ID）上读不到裁定不许用理由强行换，照拦。"""
+    repo, vdir = _mini_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "想强行换")
+    monkeypatch.setenv("GUJI_JOB_ID", "123")
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])

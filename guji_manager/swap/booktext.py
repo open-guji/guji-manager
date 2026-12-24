@@ -2040,6 +2040,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if ai_hold_missing:
         ai_hold = {}
         _why = os.environ.get("GUJI_SWAP_NO_AI_HOLD_REASON", "").strip()
+        if _why and os.environ.get("GUJI_JOB_ID"):
+            notes.append("执行机上不许用 GUJI_SWAP_NO_AI_HOLD_REASON 强行换包（CV0 12-24）：照拦")
+            _why = ""
         if _why:      # 强行换：必须写理由，进 notes 留痕
             notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
             ai_hold_missing = False
