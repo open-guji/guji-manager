@@ -767,23 +767,27 @@ def rebuildable(page: dict) -> bool:
 
 
 def _source_leaves(src, rec: dict, root: Path, fetch_source=None) -> Path:
-    """页表 `sources[]` 一行 → 本机的叶 zip（源件按 sha 缓存，DjVu／PDF 解一次）。"""
+    """页表 `sources[]` 一行 → 本机的叶 zip（源件按 sha 缓存，DjVu／PDF 解一次）。
+    多个进程同机现做同一册时互不踩：下载和解页都先写带 pid 的临时名，核过 sha 再原子改名（GM2 审，12-24）。"""
     d = Path(root) / str(rec["sha256"])
     f = d / rec["file"]
     if not f.exists() or sha256(f.read_bytes()) != rec["sha256"]:
         d.mkdir(parents=True, exist_ok=True)
+        tmp_f = d / f"{rec['file']}.{os.getpid()}.part"
         if fetch_source is not None:
-            fetch_source(rec, f)
+            fetch_source(rec, tmp_f)
         else:
             from . import packs as PK
-            PK.fetch_file(rec["r2"], f, src=_MainBucket(src))
-        if sha256(f.read_bytes()) != rec["sha256"]:
+            PK.fetch_file(rec["r2"], tmp_f, src=_MainBucket(src))
+        if sha256(tmp_f.read_bytes()) != rec["sha256"]:
+            tmp_f.unlink(missing_ok=True)
             raise ValueError(f"源件 {rec['file']} 与页表记的 sha256 不符")
+        tmp_f.replace(f)
     if f.suffix.lower() == ".zip":
         return f
     z = d / "leaves.zip"
     if not z.exists():
-        tmp = d / "leaves.part.zip"
+        tmp = d / f"leaves.{os.getpid()}.part.zip"
         source_to_zip(f, tmp)
         tmp.replace(z)
     return z
