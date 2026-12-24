@@ -37,3 +37,11 @@ def test_survivor_ruling_differs_is_reported_not_blocked():
     m = _run(prev, new)
     assert any("into" in x for x in m.lineage)
     assert m.merge_notes and m.merge_notes[0]["u"] == 1 and m.merge_notes[0]["ruling"] == "全"
+
+
+def test_ring_two_chars_one_cell_not_blocked():
+    # 康熙「一圈两字」：圈里笔画数「十三」一圈一格，旧账两格（十、三）并进一个大格；新格字取其中一个字时不拦、记 into（康熙 03:58 回放 12-22 13:47：并号 24313→16269，0 个被拦）
+    prev = [Cell("1", (0, 0, 100, 100), "十"), Cell("2", (0, 100, 100, 200), "三")]
+    new = [Cell("a", (0, 0, 100, 220), "三")]
+    m = _run(prev, new)
+    assert any("into" in x for x in m.lineage) and not m.merge_conflicts
