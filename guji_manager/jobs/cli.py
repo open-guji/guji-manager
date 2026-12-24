@@ -1119,14 +1119,14 @@ def _rebuild_tools_missing() -> list[str]:
 
 
 def _try_install_rebuild_tools() -> bool:
-    """root 且有 apt-get 才自动装（限时 300 秒），否则不动，由调用方报「装不上」。"""
+    """root 且有 apt-get 才自动装（限时 300 秒，先 apt-get update），否则不动，由调用方报「装不上」。"""
     import os
     import shutil
     import subprocess
     if os.geteuid() != 0 or not shutil.which("apt-get"):
         return False
     try:
-        r = subprocess.run("apt-get install -y -qq djvulibre-bin poppler-utils", shell=True, capture_output=True, text=True, timeout=300)
+        r = subprocess.run("apt-get update -qq && apt-get install -y -qq djvulibre-bin poppler-utils", shell=True, capture_output=True, text=True, timeout=300)
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
