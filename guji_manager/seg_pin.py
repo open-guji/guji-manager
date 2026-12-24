@@ -650,6 +650,9 @@ def product_cells(book: str, page: int, col: int, store=None) -> tuple[list[dict
     return cells, "manual_cells" in (getattr(cc, "flags", None) or [])
 
 
+MIDDLE_GAP_MIN = 3             # 钉格表中间没盖住的产物格 ≥ 这个数就当缺格（删一两个多切格不算）
+
+
 def extent_problem(pin_cells: list[dict], prod_cells: list[dict]) -> str | None:
     """钉子的格表没盖住产物里这一列的范围：整列钉是「这一列就这些格」，cv 只出钉里有的格，钉外的格（含 blank）整个丢掉
     （12-23 全上古文 001:121:11 只钉第 25 格 blank，列从 25 格截成 1 格，CV2／SGW）。
@@ -659,7 +662,14 @@ def extent_problem(pin_cells: list[dict], prod_cells: list[dict]) -> str | None:
     top, bot = min(c["y0"] for c in pin_cells), max(c["y1"] for c in pin_cells)
     out = [c for c in prod_cells if not (top <= (c["y0"] + c["y1"]) / 2 <= bot)]
     if not out:
-        return None
+        # 范围盖住了，但中间整段格没写（头几格＋末格 blank，中间 slot5–24 的 blank 丢了：12-24 全上古文 023:145:4 手写稿的老毛病）：
+        # 产物格心不落在任何钉格的 y 范围里、且这样的格 ≥3 个才报（删一两个多切的格、合并格不报）
+        gap = [c for c in prod_cells if not any(p["y0"] - 1.0 <= (c["y0"] + c["y1"]) / 2 <= p["y1"] + 1.0 for p in pin_cells)]
+        if len(gap) < MIDDLE_GAP_MIN:
+            return None
+        desc = "、".join(f"第 {c['slot']} 格（{c['kind']}）" for c in sorted(gap, key=lambda c: c["y0"])[:8]) + ("…" if len(gap) > 8 else "")
+        return (f"钉子的格表中间缺一整段：产物这一列有 {len(gap)} 格的位置没被钉里任何一格盖住：{desc}。整列钉要把这一列的格都写全"
+                f"（含 blank；--kind N=blank 标空格），cv 只出钉里有的格；确属有意加 --allow-partial \"理由\"")
     desc = "、".join(f"第 {c['slot']} 格（{c['kind']}）" for c in sorted(out, key=lambda c: c["y0"]))
     return (f"钉子只盖 y={round(top)}–{round(bot)}，产物这一列在范围外还有 {len(out)} 格：{desc}。整列钉要把这一列的格都写全"
             f"（含 blank；--kind N=blank 标空格）；cv 只出钉里有的格，漏写的会丢。确属有意（如删掉列尾多切的格）加 --allow-partial \"理由\"")

@@ -361,6 +361,17 @@ def test_extent_problem_partial_pin_detected():
     assert sp.extent_problem(merged, prod) is None
 
 
+def test_extent_problem_middle_gap_detected():
+    """首尾在、中间整段格没写（023:145:4：4 个 char 加末格 blank，中间 20 格 blank 丢了）：范围盖住也要报；合并、删一两格不报。"""
+    prod = [{"slot": i, "kind": "char" if i < 5 else "blank", "y0": 188.0 * (i - 1), "y1": 188.0 * i} for i in range(1, 26)]
+    pin = [dict(c) for c in prod if c["slot"] <= 4 or c["slot"] == 25]
+    msg = sp.extent_problem(pin, prod)
+    assert msg and "中间缺一整段" in msg and "20 格" in msg
+    assert sp.extent_problem([dict(c) for c in prod], prod) is None
+    assert sp.extent_problem([c for c in prod if c["slot"] not in (10, 11)], prod) is None      # 删两格：不报
+    assert sp.extent_problem([c for c in prod if c["slot"] not in (10, 11, 12)], prod)           # 删三格：报
+
+
 def test_empty_cell_pin_columns_flags_extra_cells():
     from guji_manager.seg_pin import empty_cell_pin_columns
     def col(n, inked, **kw):
