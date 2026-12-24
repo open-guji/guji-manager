@@ -1597,7 +1597,7 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     from .collect import apply_edits, reconcile_char_edits
     from .formats.guji_char_cord import dumps
     from .swap.booktext import do_book
-    sparse_vols(wt, text_id, [], write=sorted({s for _c, _v, s, *_ in todo}))      # 改字要整册文件（cord、实体、标点跟着）
+    _git(wt, "sparse-checkout", "set", "--no-cone", "/scripts/", f"/{bt_dir(text_id).rsplit('/', 1)[0]}/")      # 改字要检出整个条目目录：local_check 的格式校验按整条目查，缺文件会误报（同 land-web 落字）
     stamp = dt.datetime.now(dt.timezone.utc)
     ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = root / "runs" / f"{text_id}-revert-{time.strftime('%Y%m%dT%H%M%S')}"
@@ -1650,10 +1650,13 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
                 res.setdefault("readback_errors", []).append({"vol": s, "bad": rb["bad"][:20]})
     # 3 作废落下现字的 AI 行（留档，可 restore）
     ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
-    if ids and not res.get("readback_errors"):
+    _all_ok = all(v.get("status") in ("pushed", "committed", "merged") for v in res["book_text"].values())
+    if ids and _all_ok and not res.get("readback_errors"):
         vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）")
         res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
-    res["applied"] = True
+    res["applied"] = bool(res.get("void"))
+    if not _all_ok:
+        res["not_voided"] = "书文没落成（见 book_text 状态），AI 行未作废；修好后重跑（事件同 id 幂等）"
     return res
 
 
