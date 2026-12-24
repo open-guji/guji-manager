@@ -15,13 +15,13 @@ def test_old_cv_blocked_only_after_v01():
 
 
 def test_check_waive_and_hint():
-    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300"}
+    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300", "ws_glob": "x-*"}
     p, n = L.check(sp, stage="released", n_human=0)
     assert p and n and "300" in n[0]
     p, _ = L.check(sp, waive_old_cv=True, stage="released", n_human=0)
     assert not p
-    assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=121)[1]
-    assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=120)[1]
+    assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30", "ws_glob": "x-*"}, stage="fine", n_all=121)[1]
+    assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30", "ws_glob": "x-*"}, stage="fine", n_all=120)[1]
     assert L.page_span("3-6,9") == 5 and L.page_span("all") is None
 
 
