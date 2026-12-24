@@ -88,7 +88,7 @@ _COARSE_FROM = ("layout", "cut")                # 大步名：覆盖 row_segment
 def _steps_up_to_row_segment() -> tuple[str, ...]:
     """row_segment 及更早的步骤名，从 load_pipeline('guji_default@grid').steps 现算；cv 取不到时用静态表兜底。"""
     try:
-        from ._cv import load_pipeline
+        from .._cv import load_pipeline
         names = [getattr(x, "name", str(x)) for x in load_pipeline("guji_default@grid").steps]
         return tuple(names[: names.index("row_segment") + 1])
     except Exception:
