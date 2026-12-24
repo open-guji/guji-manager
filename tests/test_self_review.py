@@ -384,3 +384,16 @@ def test_selfreview_tongjia_needs_machine_first(tmp_path, monkeypatch):
     assert ok is False and "机器首选是「解」" in why
     ok, why = run("上下文文意", "懈", "懈")                          # 两者都是懈：放
     assert ok is True, why
+
+
+def test_pack_unreadable_counts_cell_without_pack(tmp_path, monkeypatch):
+    """云端收单没取包：整理本字、机器首选都读不到＝整格不落并单列（land-web 的 slow 计数「读不到现行包（整格不落）」），不是悄悄放过。"""
+    monkeypatch.setenv("GUJI_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    monkeypatch.setattr(H, "_cur_addr", lambda ws, book, u: "9:1:1")
+    assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is True                      # 没有这本书的包
+    monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: "甲")
+    assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is False                     # 读得到整理本字：不算读不到
+    # 没有包时，只看图、没有 basis_class 的 AI 改字照拦（不会放过）
+    monkeypatch.undo()
+    assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="整理本同字")

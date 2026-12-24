@@ -625,6 +625,11 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
         return None
 
 
+def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
+    """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
+    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None
+
+
 def registry_basis_class(ws: str, book: str, u) -> str | None:
     """自审登记表（书线看图放行格.tsv）该格「独立依据」列折成 basis_class：整理本同字／参校同字→整理本同字（闸再对包核 ref），机器首选同字、
     上下文文意→文意。表里没有、别的值＝None。"""

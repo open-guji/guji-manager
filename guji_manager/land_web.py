@@ -1482,7 +1482,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, user_nod
+                from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, pack_unreadable, user_nod
                 _nod = (user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")
                         or (user_nod(ws, _pj_dict(v.get("pj")).get("supplement_of"), vol, v.get("u"), v["char"], cell.get("c") or "") if _pj_dict(v.get("pj")).get("supplement_of") else None))     # 补依据的新事件认老事件的点头例外     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _pjd = _pj_dict(v.get("pj"))
@@ -1498,7 +1498,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
-                    slow["AI 不改书文已有字（留现字挂待审）"] += 1
+                    _nopack = pack_unreadable(ws, _vn, _ak, _au)
+                    if _nopack:                                 # 整理本字、机器首选都读不到（没取包／包不是中心 main 原样／格对不上）：单列计数，整格不落、照旧挂着（GM3 12-24）
+                        slow["读不到现行包（整格不落）"] += 1
+                        _why_ow = "读不到现行包（整理本字、机器首选都取不到）：" + _why_ow
+                    else:
+                        slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
                     from .cand_gate import lib_top_info, suspect_log   # 疑刻本异文单列表（库首位／是否现字／分差取自载荷，没带留空）
                     _t, _ic, _gp = lib_top_info(v.get("pj"), cell.get("c"), lambda p_, q_: same(vol, p_, q_))
