@@ -1,1 +1,0 @@
-- 写决定的统一入口（`DecisionsClient.submit`／`submit_many`）把旧册名（002 而不是 2）按数字归一成现行册名（改 book、cellKey 首段、extra._ev.target），并在 stderr 出声；对不上或查不到册名不动，`GUJI_NO_BOOK_NORM=1` 关闭。新增只读扫描 `python -m guji_manager.ops.rebook_gap <ws…>`（旧册名行是否漏迁）。（GM2 12-24，脉经 c8 回填写成旧册名）

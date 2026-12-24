@@ -6,6 +6,20 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.133] - 2026-12-24
+
+> 发版说明（GM2）：①land-web 停落第三道 bt_frame_check（书文 cord 框比账现行框）接线，只在停落名单模式（四本）生效；停落名单-页撤出后汉书 15 第 137 页 ②出卡带页图框（cord xywh）、页图 sha、page_sha；AI 票不盖读者票（含未收单）③u 与账现格核（GUJI_U_CELL_GATE，缺省开，提示语「书文这一格与现行包、整理本对不上（地址或对位待查）」）④**GUJI_REF_ONLY 缺省关**（CV0 点头前不开，=1 才开）⑤selfcheck 查页图现做工具并自动装 ⑥写决定入口归一旧册名。⑦待审历史已压缩：低于 0.8.131 的本地副本 sync／push 待审会把旧版本接回来，客户端拦不住，需服务端（Worker）或最低版本文件，已请 CV0 评估。
+
+- land-web：凡 AI 级的网站票（不只本书自审）同 u 上有字不同的读者票（含用户本人／会员未收单的），一律不落并列入「晚落」清单，不再静默盖过（GM2 12-24，CV0 定）。
+出卡的页图框 box 加 cord 同一套坐标 xywh（左上原点）、页图 sha（page_img_sha）、source_rev；手挂卡（pending add）也带 box 和 page_sha；item_reframe 重跑可给旧卡补齐。只加字段，不动卡号。
+出卡的页状态戳 page_sha 在 doc 顶层也写一份（doc.page_sha；网站票带卡 id＋ver 回来就能取到）：新卡带，旧卡原来没有的不补，有的随新戳换。
+- land-web 停落第三道：不看票，书文里带这个 u 的格的 cord 框（估整页平移，单横「一」这类薄框中心在账框内且最近算「框偏」）和字，直接比账现行行；对不上不落并单列。四本（COVERED）停落名单模式下生效。考题：374 个错挂 u 拦 372，名单外正常格误拦约 0.9%（多为本就错位页）。（GM2）
+- 写决定的统一入口（`DecisionsClient.submit`／`submit_many`）把旧册名（002 而不是 2）按数字归一成现行册名（改 book、cellKey 首段、extra._ev.target），并在 stderr 出声；对不上或查不到册名不动，`GUJI_NO_BOOK_NORM=1` 关闭。新增只读扫描 `python -m guji_manager.ops.rebook_gap <ws…>`（旧册名行是否漏迁）。（GM2 12-24，脉经 c8 回填写成旧册名）
+- selfcheck 新增「页图现做工具」检查：缺 ddjvu、djvused、pdfimages 时 root 且有 apt-get 就自动装（限时 300 秒），装不上算没过并说明；同时打印 Pillow／zlib 版本（现做页图要与登记 sha 逐字节一致）。(GM2)
+- 0.8.133（GM3 12-24，CV0 定）：①文意自动放行只留「放行字＝整理本字」（ref_differs／ref_empty／ref_read_error／ref_coord_only 进待审；暂定；**GM2 12-24 改缺省关**：CV0 点头和两本书前后放行数没见到前不开，env GUJI_REF_ONLY=1 才开）；②整理本字公共读法 cand_gate.read_ref_page（chars→coord→备选切，记来源 ref_src）；③未核邻格要报、窗口闸没生效要报；④夹注校勘「宋」单独放行四条件（basis=jiazhu_song，env GUJI_JIAZHU_SONG=1 才开，缺省关）。其余入口并入公共读法待续。
+- 0.8.133：整理本字公共读法 ref_read.ref_chars（chars.align_char→coord.ref_char），并入 collect（落字前核、回挂）、text_crops、ruling_hits、ruling_anchor、round_check、closeout/lib_disagree、near-wenyi recheck；原来只读 chars，机器字≠整理本字的格整理本字为空。**展示／统计类入口（text_crops 的 ref 列、round_check、lib_disagree 分歧数、recheck 的候选集）改读法后数字会变**（整理本字有字的格变多）。出题前新增 u 与账现格核（u_cell_mismatch，独立开关 GUJI_U_CELL_GATE，缺省开，=0 关；比对前归一码位与书层异体；只管机器和 AI 出题，用户票会员票不受拦；按页出 u_cell_pages.tsv）：CV4 的 374 个 u 里 ctx_window 地址核只拦 106，新核拦 374/374。
+- `guji pending compact all` 不再要求工作区里有 `books/all.yaml`（此前经 `guji` 总入口一律报缺册配置）。
+
 ## [0.8.132] - 2026-12-24
 
 > 发版说明（GM2）：①**换包保现字门**（所有书）：上机前任何书不许用 cv v0.12.21 以上的包换书文；GUJI_SWAP_USER_ONLY=0 要同时写 GUJI_SWAP_USER_ONLY_WHY，执行机和定时环境不许设 ②并号闸 12-22 那版从没触发过，这版第一次真生效（闸 B 只报不拦，读不到会报「没比」）③land-web：整簇点选缓 60 分钟落、撤销按投票人处理；`--undo-pairs` 缺省只列，第一次真撤回前先看干跑清单；停落名单与落前比格缺省不生效（GUJI_LAND_STOP 不设行为不变，汉书、后汉书、三国志、脉经的停落开关不在发版里解除）④不进字形库的批名表按整批名全等（要前缀明写 *）⑤决定写入口：actor／level／kind 不认的值拒收；按 u 查决定必须带册；核锚框、整批对不上拒写 ⑥交单预检按书 cv 下限、cv v0.12.17–21 重跑到 row_segment 或更早的步被拦 ⑦页图缺了从源件现做（guji source restore）：删 R2 页图前须按 ai-team domain/GM/GM2/页图现做前提-253d1988-1224.md 验过 ⑧待审合并不丢新卡、guji pending compact 缺省只试算、**不许真跑 --apply**（压缩删历史版本不可恢复，需先有用户原话和整表备份）⑨本书自审（GUJI_SELF_REVIEW，默认关）：这一版不许打开 ⑩邻格闸／窗口闸缺省关，参校字不在候选里那道缺省开 ⑪test_web_votes 撞名、cv 门面、import 环等 dev 红测试已修。
