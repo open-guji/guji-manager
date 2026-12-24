@@ -12,5 +12,9 @@ for f in AI不落格.tsv 不落人裁格.tsv 暂不落AI批次.tsv 已复核批.
   if [ "$old" -gt 10 ] && [ $((new*10)) -lt $((old*9)) ]; then echo "[fetch_ai_hold] $f 行数比检出副本少一成以上（$new／$old），这一轮不落，等人确认"; exit 1; fi
 done
 for f in "$tmp"/*; do cp "$f" "$d/$(basename "$f")"; done
+if [ "${GUJI_AI_PAUSE:-}" = "1" ]; then        # AI 批暂停自动落（GM3/协调者 12-24 21:18Z：「库首位＝书文现字」闸做好前）：只清本轮检出副本里的已复核批登记（保留注释），dev 上的表不动；人裁照落
+  grep '^#' "$d/已复核批.tsv" > "$tmp/rev.hdr" && cp "$tmp/rev.hdr" "$d/已复核批.tsv"
+  echo "[fetch_ai_hold] GUJI_AI_PAUSE=1：本轮已复核批登记清空（只此一份检出副本），AI 批不自动落"
+fi
 echo "[fetch_ai_hold] 已用 dev $sha 的 6 张表盖掉检出副本"
 rm -rf "$tmp"; exit 0
