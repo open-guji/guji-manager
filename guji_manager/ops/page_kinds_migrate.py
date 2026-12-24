@@ -27,6 +27,44 @@ from pathlib import Path
 
 from .._cv import KIND_PARAM, load_page_kinds
 
+#: 页型 → 第一个认得它的 cv 版本（没登记＝一直都认；`None`＝只在 dev、还没发版，任何册钉的版本都不认）。
+#: 册钉着的 cv 版本（`cv_version`）早于这里的版本，就**不能**把老写法换成 page_kinds 新写法——旧 cv 读到不认识的页型会报错。
+#: 页型随版发出后，把这里的 `None` 改成版本号（cv 的 CHANGELOG 里查）。2026-12-24 起。
+KIND_SINCE: dict[str, str | None] = {
+    "no_ref": "0.7.82",
+    "layout_off": "0.11.27",
+    "juanshou": "0.11.27",
+    "juanti": None,
+    "guanxian": None,
+    "column_grid": None,
+}
+
+
+def KIND_PARAM_NAMES() -> list[str]:
+    """装着的 cv 认得的页型名（测试用）。"""
+    return list(KIND_PARAM)
+
+
+def _ver(v) -> tuple[int, ...] | None:
+    import re
+    m = re.match(r"^v?(\d+(?:\.\d+)*)", str(v or "").strip())
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def blocked_kinds(moved, cv_version) -> list[str]:
+    """册钉着 `cv_version` 时，`moved` 里哪些页型它认不得（没钉＝跟着装的版本，不拦）。"""
+    pin = _ver(cv_version)
+    if pin is None:
+        return []
+    out = []
+    for kind in moved:
+        if kind not in KIND_SINCE:
+            continue
+        since = KIND_SINCE[kind]
+        if since is None or pin < (_ver(since) or ()):
+            out.append(kind)
+    return out
+
 
 def _rt():
     from ruamel.yaml import YAML
@@ -128,9 +166,31 @@ def step_fingerprints(book_id: str, books_dir: Path) -> dict[str, str]:
         return out
 
 
-def run(books_dir: Path, *, apply: bool = False, only: list[str] | None = None) -> list[dict]:
+def effective_cv_version(book_id: str, books_dir: Path):
+    """册的有效 `cv_version` 钉（册层／组层／基础配置合起来读；读不出来返回 None）。"""
+    import os
+    import warnings
+    from .._cv import load_book
+    old_env = os.environ.get("GUJI_ALLOW_OLD_PAGE_SYNTAX")
+    os.environ["GUJI_ALLOW_OLD_PAGE_SYNTAX"] = "1"
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return load_book(book_id, books_dir).cv_version
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if old_env is None:
+            os.environ.pop("GUJI_ALLOW_OLD_PAGE_SYNTAX", None)
+        else:
+            os.environ["GUJI_ALLOW_OLD_PAGE_SYNTAX"] = old_env
+
+
+def run(books_dir: Path, *, apply: bool = False, only: list[str] | None = None, force_old_pin: bool = False) -> list[dict]:
     """扫 `books_dir` 下每份册 yaml。返回每份有老写法的册的结果：
-    `{book, status: migrated|dry|unchanged_fp_mismatch|conflict|error, moved, dropped, diff, detail}`。"""
+    `{book, status: migrated|dry|pin_old|unchanged_fp_mismatch|conflict|error, moved, dropped, diff, detail, cv_version}`。
+    `pin_old`＝册钉的 cv 版本认不得要改成的页型（`KIND_SINCE`），**列进待迁清单、不改**，等册升版时随同改；
+    `force_old_pin=True` 才无视钉版本照改（只给没人跑旧版的场合）。"""
     books_dir = Path(books_dir)
     results: list[dict] = []
     for f in sorted(books_dir.glob("*.yaml")):
@@ -146,6 +206,14 @@ def run(books_dir: Path, *, apply: bool = False, only: list[str] | None = None) 
             results.append({"book": f.stem, "status": "conflict", "detail": info["conflict"], **info})
             continue
         if new is None:
+            continue
+        pin = effective_cv_version(f.stem, books_dir)
+        blocked = blocked_kinds(info["moved"], pin)
+        if blocked and not force_old_pin:
+            need = ["未发版" if KIND_SINCE[k] is None else f"≥{KIND_SINCE[k]}" for k in blocked]
+            results.append({"book": f.stem, "status": "pin_old", "cv_version": pin, "blocked": blocked,
+                            "detail": f"钉 cv {pin or '无'}，认不得页型 {'、'.join(f'{k}（{n}）' for k, n in zip(blocked, need))}；不改，待册升版时随同改",
+                            **info})
             continue
         diff = "".join(difflib.unified_diff(text.splitlines(True), new.splitlines(True), f"{f.name}", f"{f.name}（改后）", n=1))
         # 指纹核：把改后的文本放进一份临时拷贝（带上同级 config/），改前改后各算一遍
@@ -170,5 +238,5 @@ def run(books_dir: Path, *, apply: bool = False, only: list[str] | None = None) 
             continue
         if apply:
             f.write_text(new, encoding="utf-8")
-        results.append({"book": f.stem, "status": "migrated" if apply else "dry", "diff": diff, **info})
+        results.append({"book": f.stem, "status": "migrated" if apply else "dry", "diff": diff, "cv_version": pin, **info})
     return results
