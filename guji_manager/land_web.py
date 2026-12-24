@@ -730,9 +730,12 @@ def same_char_owner_events(ready: list[dict], batch: str, reviewer: str, ts: str
     def _has_ev(v):          # 同（册,u）已有同字、带 source_rev 的 human 行：不再写（GM2 12-24）
         pr = (prior or {}).get((v.get("_vol"), int(v["u"]))) if isinstance(v.get("u"), int) else None
         return bool(pr and pr.get("level") == "human" and pr.get("shape") == v.get("char") and pr.get("src_rev") is not None)
+    def _superseded(v):      # 同（册,u）已有更晚、字不同的人裁：旧票不补事件（票的字已被后来裁定取代）
+        pr = (prior or {}).get((v.get("_vol"), int(v["u"]))) if isinstance(v.get("u"), int) else None
+        return bool(pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v.get("char"))
     same = [v for v in ready if isinstance(v.get("_td"), dict) and not v.get("_changed") and not v.get("_no_event")
             and v.get("choice") == "char" and v.get("char") and is_owner_vote(v) and v.get("_vol") and gate.rev(v["_vol"]) is not None
-            and not _has_ev(v)]
+            and not _has_ev(v) and not _superseded(v)]
     if not same:
         return []
     return event_rows(same, batch + "-sr", reviewer, ts, {v["_vol"]: gate.rev(v["_vol"]) for v in same}, only_confirm=False)

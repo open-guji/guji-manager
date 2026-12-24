@@ -706,3 +706,18 @@ def test_same_char_owner_events_carry_source_rev(monkeypatch):
     prior = {("01", 19): {"level": "human", "shape": "天", "src_rev": 7}}           # 已有同字带 source_rev 的人裁：不重写
     assert L.same_char_owner_events(ready[:1], "B", "r", "2026-12-24T00:00:00Z", None, prior) == []
     assert len(L.same_char_owner_events(ready[:1], "B", "r", "2026-12-24T00:00:00Z", None, {("01", 19): {"level": "human", "shape": "天", "src_rev": None}})) == 1
+
+
+def test_same_char_owner_events_skip_superseded_vote(monkeypatch):
+    """票之后有更晚、字不同的人裁：旧票不补事件（全唐文 003:72:8:10 等）。"""
+    class G:
+        def __init__(self, books_dir=None): pass
+        def rev(self, vol): return 7
+    import guji_manager._cv as cvmod
+    monkeypatch.setattr(cvmod, "RevGate", G)
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
+    v = dict(_td={"id": "x", "ws": "w"}, _changed=False, _vol="01", voter="ME", choice="char", char="天", item="pi_1", ver=3, u=19, a="2:2:8", ts=1796435026127)
+    later = {("01", 19): {"level": "human", "shape": "地", "ts": "2999-01-01T00:00:00Z", "src_rev": 7}}
+    assert L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, later) == []
+    earlier = {("01", 19): {"level": "human", "shape": "地", "ts": "2000-01-01T00:00:00Z", "src_rev": None}}
+    assert len(L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, earlier)) == 1
