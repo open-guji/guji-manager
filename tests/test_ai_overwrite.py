@@ -46,3 +46,12 @@ def test_vision_channels_pass_for_different_meaning_but_not_registered_variants(
 def test_env_switch(monkeypatch):
     monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
     assert H.ai_overwrite_hold("木", "本", "wenyi") is None and H.ai_overwrite_hold("搖", "摇", "vision") is None
+
+
+def test_book_id_maps_to_book_name_for_partial_override():
+    """land-web 传的是书 id：全唐文日曰按书覆盖为 partial，书 id 也要认（旧写法只认书名，id 会漏成豁免）。"""
+    from guji_manager import cand_gate as G
+    G._MIXED_GROUPS = None
+    assert not G.keep_existing_exempt("日", "曰", book="995ejelvk0")
+    assert not G.keep_existing_exempt("日", "曰", book="全唐文")
+    assert G.keep_existing_exempt("日", "曰", book="988g89tszv")

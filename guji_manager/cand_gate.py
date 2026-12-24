@@ -444,6 +444,12 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     按书覆盖（顶层 overrides，``book`` 是书名，如全唐文日曰＝partial）：``book`` 字串里含该书名就按覆盖改（wenyi_kind 改了或 drop）。
     ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤豁免。读不到登记表→空（不豁免、更严）。"""
     global _MIXED_GROUPS, _MIXED_OVERRIDES
+    if book:                                    # 调用方常传书 id（land-web 的 ws）：先换成登记表里的书名，否则按书覆盖（全唐文日曰＝partial）对 id 不生效（GM2 12-24）
+        try:
+            from .collect import WENYI_BOOK_NAMES
+            book = WENYI_BOOK_NAMES.get(book, book)
+        except Exception:  # noqa: BLE001
+            pass
     if _MIXED_GROUPS is None:
         out: list[tuple[str, frozenset]] = []
         ov: list[dict] = []
