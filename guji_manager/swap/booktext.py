@@ -2262,6 +2262,21 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                      + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
     sk = {a for a, *_ in settled}
     ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk and a not in kh_new]
+    if merge and _pend:
+        # 保留清单 to_pending：书文是 □ 的格，合并想落的字这次不落、留 □（换包后由书线挂待审）；有字的格本来就保现字
+        _oldc = {a: x for a, x in _chars(old["char"])}
+        _held = []
+        _by_u = {x.get("u"): x for _a, x in _chars(new_char) if x.get("u") is not None}
+        for a in sorted(_pend):
+            ox = _oldc.get(a)
+            nx = _by_u.get(ox.get("u")) if ox else None
+            if ox and nx and (ox.get("c") or "□") in PLACEHOLDER_SET and nx.get("c") not in PLACEHOLDER_SET:
+                _held.append((a, nx.get("c")))
+                nx["c"] = ox.get("c")
+                if "lacuna" in ox:
+                    nx["lacuna"] = ox["lacuna"]
+        if _held:
+            notes.append(f"保留清单 to_pending {len(_held)} 格是 □：包字不落、留 □：" + "；".join(f"{a}（包字「{c}」）" for a, c in _held[:10]))
     if merge and os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip():
         # 混版整册包：合并（人裁／放行字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
         try:
