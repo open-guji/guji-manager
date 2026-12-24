@@ -123,6 +123,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
+    "tall_box_defects": ("steps.seed_admit_cell_state", "tall_box_defects"),
+    "SCRATCH_FLAG": ("steps.seed_admit_cell_state", "SCRATCH_FLAG"),
     "clustering_glyph_db": ("clustering.glyph_db", None),
     "assert_workspace_declared": ("core.workspace", "assert_workspace_declared"),
     "glyph_store_path": ("core.workspace", "glyph_store_path"),

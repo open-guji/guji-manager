@@ -390,3 +390,56 @@ def test_ensure_book_edition_keeps_existing(tmp_path, monkeypatch):
     db = _glyph_db(tmp_path)
     assert db.book_edition() == "abc"
     db.close()
+
+
+# ── 切分旗只记不跳（CV3 12-24，CV0 定：误跳率超 1% 先只记旗）────────────────
+
+def _page(tmp_path, book, pg, hs, scratch_idx=None, ref_ids=()):
+    """造一页产物：一列、框高 hs；cell_shrink 一份，align_ref 一份（ref_ids 里的格有整理本字）。"""
+    import json
+    chars, y = [], 0.0
+    for i, h in enumerate(hs, 1):
+        c = {"id": f"{book}:{pg}:1:{i}", "cell_type": "char", "bbox_page": [0.0, y, 100.0, y + h], "flags": []}
+        if i == scratch_idx:
+            c["flags"] = ["scratch_suspect"]
+        chars.append(c)
+        y += h + 10
+    (tmp_path / book / "cell_shrink").mkdir(parents=True, exist_ok=True)
+    (tmp_path / book / "align_ref").mkdir(parents=True, exist_ok=True)
+    (tmp_path / book / "cell_shrink" / f"p{pg:04d}.json").write_text(
+        json.dumps({"v": {"columns": [{"col": 1, "chars": chars}]}}), encoding="utf-8")
+    (tmp_path / book / "align_ref" / f"p{pg:04d}.json").write_text(
+        json.dumps({"v": {"chars": [{"id": i, "align_char": "字"} for i in ref_ids], "coord": []}}), encoding="utf-8")
+
+
+def test_seg_flags_records_tall_box_and_scratch_without_skipping(tmp_path):
+    pytest.importorskip("open_guji_cv.steps.seed_admit_cell_state")
+    _page(tmp_path, "bk", 1, [100, 100, 160, 100, 100, 100], scratch_idx=5)
+    got = LB.seg_flags(tmp_path, "bk", ["bk:1:1:3", "bk:1:1:5", "bk:1:1:2"])
+    assert got["bk:1:1:3"]["tall_box"]["ratio"] == 1.6 and "bk:1:1:2" not in got
+    assert got["bk:1:1:5"] == {"scratch_suspect": True}
+
+
+def test_seg_flags_tall_box_needs_empty_ref_and_readable_pages(tmp_path):
+    pytest.importorskip("open_guji_cv.steps.seed_admit_cell_state")
+    _page(tmp_path, "bk", 2, [100, 100, 160, 100, 100, 100], ref_ids=["bk:2:1:3"])
+    assert LB.seg_flags(tmp_path, "bk", ["bk:2:1:3"]) == {}            # 整理本有字：不判
+    assert LB.seg_flags(tmp_path, "bk", ["bk:9:1:1"]) == {}            # 读不到页：不报
+    (tmp_path / "bk" / "align_ref" / "p0002.json").unlink()
+    assert LB.seg_flags(tmp_path, "bk", ["bk:2:1:3"]) == {}            # 缺 align_ref：不判（同 cv）
+
+
+def test_backfill_meta_carries_seg_flags():
+    from guji_manager.feedback import consumers as C
+    p = {"channel": "script", "ocr_channel": "match_ref", "tier": "b", "verdict": "same", "cov": 0.9, "verify": {},
+         "seg_flags": {"tall_box": {"ratio": 1.6}}}
+    assert C._backfill_meta(p)["seg_flags"] == {"tall_box": {"ratio": 1.6}}
+    assert "seg_flags" not in C._backfill_meta({"channel": "x"})
+
+
+def test_seg_flags_missing_cv_function_is_silent(tmp_path, monkeypatch):
+    """装的 cv 没有 tall_box_defects：照旧入库、不带键、不报错。"""
+    from guji_manager import _cv
+    _page(tmp_path, "bk", 3, [100, 100, 160, 100, 100, 100])
+    monkeypatch.setattr(_cv, "_FALLBACK", {k: v for k, v in _cv._FALLBACK.items() if k not in ("tall_box_defects", "SCRATCH_FLAG")})
+    assert LB.seg_flags(tmp_path, "bk", ["bk:3:1:3"]) == {}

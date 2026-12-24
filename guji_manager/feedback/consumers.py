@@ -543,6 +543,8 @@ def _backfill_meta(p: dict) -> dict:
     meta = {k: p.get(k) for k in ("channel", "tier", "verdict", "cov", "verify") if k != "tier" or p.get(k)}
     if "ocr_channel" in p:
         meta["channel"] = p["ocr_channel"]
+    if p.get("seg_flags"):       # 切分旗（lib_backfill.seg_flags，只记旗不跳过）：事件重放时也进入库证据
+        meta["seg_flags"] = p["seg_flags"]
     return meta
 
 

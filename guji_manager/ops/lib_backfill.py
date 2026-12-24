@@ -287,6 +287,49 @@ def lib_patches(db_path: Path | str, ch: str) -> list[bytes]:
             "JOIN instances i ON i.instance_id = e.instance_id WHERE g.char = ?" + own, (ch,))]
 
 
+def seg_flags(root: Path, book: str, keys) -> dict[str, dict]:
+    """放行格回库的「切分旗」：格键 → {"tall_box": {...}} 和／或 {"scratch_suspect": True}。**只读产物、只记旗，不决定跳不跳**
+    （CV0 12-24：纯看图的一框两字检查精度约 5%，误跳率超 1% 先只记旗）。判据全部调 cv 的函数（`tall_box_defects`、
+    `SCRATCH_FLAG`），不抄：cv 改判据，这里跟着变。读不到页产物的格不报（不当没问题也不当有问题）。
+    旧包（v0.12.25 之前）里这些格 `seed_admit` 仍 admit=True，所以回库时要在这里补记；新包里已被降级，不会进候选。"""
+    try:
+        from .._cv import SCRATCH_FLAG, tall_box_defects
+    except (ImportError, AttributeError):      # 装的 cv 太旧没有这两个名字：不记旗（报告里 stat 也不会出现）
+        return {}
+    by_page: dict[int, set[str]] = collections.defaultdict(set)
+    for k in keys:
+        try:
+            by_page[int(k.split(":")[1])].add(k)
+        except (ValueError, IndexError):
+            continue
+    out: dict[str, dict] = {}
+    for pg, ks in by_page.items():
+        f = root / book / "cell_shrink" / f"p{pg:04d}.json"
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            ci = d[next(iter(d))]
+            cols = ci.get("columns") or ci.get("char_index", {}).get("columns") or []
+        except Exception:      # noqa: BLE001
+            continue
+        ref: set[str] = set()
+        try:
+            a = json.loads((root / book / "align_ref" / f"p{pg:04d}.json").read_text(encoding="utf-8"))
+            a = a[next(iter(a))]
+            ref = {str(x.get("id")) for x in (a.get("chars") or []) if x.get("align_char")}
+            ref |= {str(x.get("id")) for x in (a.get("coord") or []) if x.get("ref_char")}
+        except Exception:      # noqa: BLE001 —— 整理本字读不到：tall_box 不判（同 cv：缺 align_ref 就不判）
+            cols_for_tall = []
+        else:
+            cols_for_tall = cols
+        for cid, why in tall_box_defects(cols_for_tall, ks, lambda i: i in ref).items():
+            out.setdefault(cid, {})["tall_box"] = why
+        for col in cols:
+            for c in col.get("chars") or []:
+                if c.get("id") in ks and SCRATCH_FLAG in (c.get("flags") or []):
+                    out.setdefault(c["id"], {})[SCRATCH_FLAG] = True
+    return out
+
+
 def _seed_cells(root: Path, book: str, step: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for f in sorted(decide_pages(root, book) if is_decide_step(step) else (root / book / step).glob("p*.json")):
@@ -462,6 +505,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
             stat["前册已拦"] += len(cand.pop(ch))
         if not cand:
             continue
+        flags_b = seg_flags(root, b, [k for ks in cand.values() for k in ks])
         verifier = verifier or Verifier()
         ctx = RunContext(load_book(b), ProductStore(), cache, log=lambda *_: None)
         n0 = len(picks)
@@ -493,6 +537,9 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 is_weak = r.get("channel") in tier_c
                 meta = {"channel": r.get("channel"), "tier": "c" if is_weak else "b", "verdict": ev.get("verdict"),
                         "cov": ev.get("cov"), "patch_key": pk}
+                if k in flags_b:      # 只记旗不跳过（CV0 12-24）：写进事件和入库证据，报告里单列，要查随时能捞
+                    meta["seg_flags"] = flags_b[k]
+                    stat["切分旗命中(只记旗)"] += 1
                 if not v.pop("ok"):
                     stat["核验不过"] += 1
                     rejected.append({"key": k, "char": ch, **meta, **v})
@@ -556,6 +603,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
            "match_ref_gap": match_ref_gap,
            "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
            "lib_before": {"instances": n_before, "chars": chars_before},
+           "seg_flagged": [{"key": k, "char": ch, **meta.get("seg_flags", {})} for ch, k, _p, meta, _v in picks if meta.get("seg_flags")],
            "rejected": rejected, "picked": [{"key": k, "char": ch, **meta, **v} for ch, k, _p, meta, v in picks]}
     if pool:
         import pickle
@@ -683,7 +731,8 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
         n += bool(db.admit_instance(
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
-                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v},
+                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v,
+                      **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {})},
             page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
     rep["admitted"] = n
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）
