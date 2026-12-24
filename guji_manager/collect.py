@@ -2104,6 +2104,15 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     want.pop(k_, None)
         except Exception as e:  # noqa: BLE001
             notes.append(f"切分档旧人裁跳过表没读成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
+        try:                                       # 不落人裁格.tsv（land-web 早有）：collect 同口径，按 u 挡住的人裁字不落（全唐文 004 的 3 格人裁「別」，用户统一用「别」，GM2 12-24）
+            from .ai_hold import blocked_human
+            _uu = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
+            for k_ in list(want):
+                if isinstance(_uu.get(k_), int) and blocked_human(text_id, ch, _uu[k_]):
+                    notes.append(f"{k_} 在不落人裁格.tsv，人裁字不落")
+                    want.pop(k_, None)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"不落人裁格核对没做成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
         try:                                       # 页闸（12-24 GM2）：账与书文这页有真错位格就整页不落，其余页照常；跳过的不写事件、页对上后下一趟补落
             from . import page_gate as _pgt
             _bad_pg, _gn = _pgt.gate_vol(book, _pgt.load_local_ledger(book), char)
