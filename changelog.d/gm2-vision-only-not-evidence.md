@@ -1,0 +1,1 @@
+- AI 只看图认字不算放行依据（用户 12-24 13:44 PST A20 答，CV0 转述）：看图／刻形／两路盲看／夹注宋四类依据的 AI 字，没有整理本／参校本同字就不改书文现字、也不补 □（ai_hold.ai_overwrite_hold 的 ref；collect 的「AI看图」来源同样挂待审）；「哪些依据算只看图」是可改的表：config/ref_coord_tier.json vision_only_basis／环境变量 GUJI_VISION_ONLY_BASIS。（GM2 12-24）

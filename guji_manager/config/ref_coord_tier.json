@@ -16,5 +16,12 @@
    "ref": "冇",
    "source": "CV3 队列第 708 条：三国志 有/冇 40 格 AI 字对、整理本错（46 格错 0）；CV0 12-24 20:10 令列豁免表"
   }
- ]
+ ],
+ "vision_only_basis": [
+  "vision",
+  "carved_form",
+  "blind2",
+  "jiazhu_song"
+ ],
+ "note3": "vision_only_basis：只靠 AI 看图的依据类别（用户 12-24 13:44 PST A20 答「AI 只看图认字不算放行依据」，CV0 转述；范围等 CV0 给原文）。这些类别的 AI 字没有整理本／参校本同字就不改现字、不补 □。改这里或 GUJI_VISION_ONLY_BASIS 即可调。"
 }

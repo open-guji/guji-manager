@@ -35,8 +35,8 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si():
 
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
-        assert H.ai_overwrite_hold("木", "本", b) is None
-        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b)               # 登记的同义异体对：不论通道
+        assert H.ai_overwrite_hold("木", "本", b, ref="本") is None             # 有整理本／参校本同字这条独立依据才放
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）
     assert H.ai_overwrite_hold("己", "已", "", selfrev=True) is None           # 自审里混用字组照放
@@ -55,3 +55,26 @@ def test_book_id_maps_to_book_name_for_partial_override():
     assert not G.keep_existing_exempt("日", "曰", book="995ejelvk0")
     assert not G.keep_existing_exempt("日", "曰", book="全唐文")
     assert G.keep_existing_exempt("日", "曰", book="988g89tszv")
+
+
+def test_ai_vision_alone_is_not_evidence():
+    """用户 12-24（CV0 经 A20 转述）：AI 只看图认字不算放行依据——看图／刻形／两路盲看／夹注宋，没有整理本／参校本同字就不放，补 □ 也一样。"""
+    for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
+        assert "看图" in H.ai_overwrite_hold("木", "本", b)                     # 改现字：没 ref
+        assert "看图" in H.ai_overwrite_hold("□", "本", b)                     # 补 □：没 ref
+        assert "看图" in H.ai_overwrite_hold("□", "本", b, ref="木")           # ref 与 AI 字不同
+        assert H.ai_overwrite_hold("□", "本", b, ref="本") is None             # 参校本同字：独立依据在
+        assert H.ai_overwrite_hold("木", "本", b, same=lambda x, y: True) is None   # 码位归一后同字，不是改字
+    assert H.ai_overwrite_hold("□", "本", "wenyi") is None                     # 文意通道补 □ 不受影响
+    assert H.ai_overwrite_hold("□", "子", "") is None
+
+
+def test_vision_only_table_is_editable(monkeypatch):
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
+    assert H.vision_only_basis() == frozenset({"vision"})
+    assert "看图" in H.ai_overwrite_hold("□", "本", "vision")
+    assert H.ai_overwrite_hold("□", "本", "blind2") is None            # 表里没有的类别不按「只看图」拦
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "")
+    assert H.ai_overwrite_hold("□", "本", "vision") is None
+    monkeypatch.delenv("GUJI_VISION_ONLY_BASIS")
+    assert H.vision_only_basis() >= {"vision", "carved_form", "blind2", "jiazhu_song"}

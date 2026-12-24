@@ -1099,8 +1099,8 @@ def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     want = {"1:1:1": ("本", "AI文意/g1"), "1:1:2": ("子", "AI文意/g1"), "1:1:3": ("甲", "AI文意/g1"),
             "1:1:4": ("丁", "AI看图/v1"), "1:1:5": ("戊", "H-web-1")}
     plan = C.plan_edits(char, want)
-    assert [x[0] for x in plan["ai_keep"]] == ["1:1:1"]
-    assert sorted(x[0] for x in plan["apply"]) == ["1:1:2", "1:1:4", "1:1:5"]
+    assert [x[0] for x in plan["ai_keep"]] == ["1:1:1", "1:1:4"]      # AI 看图没有参校本独立依据，也留现字（用户 12-24）
+    assert sorted(x[0] for x in plan["apply"]) == ["1:1:2", "1:1:5"]
     assert [x[0] for x in plan["already"]] == ["1:1:3"]
     monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
     assert not C.plan_edits(char, want)["ai_keep"]

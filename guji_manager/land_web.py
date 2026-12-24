@@ -514,6 +514,15 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
     return out
 
 
+def _pj_dict(pj) -> dict:
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            return {}
+    return pj if isinstance(pj, dict) else {}
+
+
 def _pj_basis(pj) -> str:
     if isinstance(pj, str):
         try:
@@ -1473,7 +1482,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
                 from .ai_hold import ai_overwrite_hold
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
-                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws)
+                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
+                                            ref=_pj_dict(v.get("pj")).get("ref"))
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
