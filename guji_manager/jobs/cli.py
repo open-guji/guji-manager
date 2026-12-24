@@ -848,9 +848,9 @@ def cmd_job(a) -> None:
                 spec.setdefault("waivers", {})["layout"] = {"by": _actor(), "why": str(a.waive_layout)}
             g = SG.check(spec)
             if spec.get("kind") == "bench":
-                gb = SG.bench_params_check(spec)
-                g.warnings += gb.warnings
-                g.problems += gb.problems
+                for gb in (SG.bench_params_check(spec), SG.bench_gold_check(spec)):
+                    g.warnings += gb.warnings
+                    g.problems += gb.problems
             text = SG.render(g, str(spec.get("book") or ""))
             if g.problems:          # 细节随退出信息走（submit-round 逐册收的是退出信息）
                 sys.exit(f"{text}\n✗ 对版预检不过，没交（修好再交；确定要交加 --no-precheck）")
