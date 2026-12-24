@@ -31,6 +31,8 @@ def write_surface(spec: dict) -> set[str]:
         s.add("central")
     if spec.get("pin_args"):
         s.add("central")                          # 动钉子账
+    if spec.get("kind") == "rerun" and not out.get("no_main"):
+        s.add("central")                          # 新册首包会自动标 main、写账；只有 --no-main 的 rerun 由 manager 保证不标
     return s
 
 
@@ -45,7 +47,7 @@ def is_readonly(spec: dict, running: list[dict] | None = None) -> tuple[bool, st
     if "unknown_kind" in surf:
         return False, f"kind {spec.get('kind')!r} 不在白名单"
     if "central" in surf:
-        return False, "会写中心库（账／事件／字形库／标 main／钉子）"
+        return False, "会写中心库（账／事件／字形库／标 main／钉子；rerun 没带 no_main 会自动标 main）"
     if "new_pack" in surf and not (spec.get("output") or {}).get("change"):
         return False, "存包但没有 output.change，包名不唯一"
     key = pack_name_key(spec)
