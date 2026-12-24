@@ -1,0 +1,1 @@
+- 新增 `python -m guji_manager.ops.gate_gap`：日报，数「人裁被换图源闸丢且同 u 无顶替」的格数，不为 0 退出码 1。
