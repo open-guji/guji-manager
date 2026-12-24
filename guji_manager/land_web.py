@@ -1482,7 +1482,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
                 from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, user_nod
-                _nod = user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
+                _nod = (user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")
+                        or (user_nod(ws, _pj_dict(v.get("pj")).get("supplement_of"), vol, v.get("u"), v["char"], cell.get("c") or "") if _pj_dict(v.get("pj")).get("supplement_of") else None))     # 补依据的新事件认老事件的点头例外     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _pjd = _pj_dict(v.get("pj"))
                 _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
                 # 依据：只看 payload.basis_class（自审的格没有载荷字段时取登记表依据折成的类）；整理本字、机器首选**闸自己从现行包按 u 取现址读**，不信事件自称的 ref／machine

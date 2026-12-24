@@ -324,3 +324,14 @@ def test_basis_class_six_kinds_and_pack_verification():
         assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", ref="摇", machine="摇", basis_class=bc)
     assert H.ai_overwrite_hold("搖", "摇", "vision", basis_class="用户定口径", basis_note="cmsg_abc 用户原话") is None
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", basis_class="机器测量")
+
+
+def test_supplement_batch_suffix_keeps_registration(tmp_path, monkeypatch):
+    """GM4 basis-supplement 补写事件的批名＝老批名~basis：已复核批登记、暂不落名单按老批名认，登记过的批不会因补写变成没登记。"""
+    f = tmp_path / "rev.tsv"
+    f.write_text("WS\tb-1\t复核人\t\t\t书线\t位置\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_REV", f)
+    assert H.is_reviewed("WS", "b-1") and H.is_reviewed("WS", "b-1~basis") and not H.is_reviewed("WS", "b-2~basis")
+    assert H.base_batch("x~basis") == "x" and H.base_batch("x") == "x" and H.base_batch(None) is None
+    monkeypatch.setattr(H, "hold_rules", lambda: [("WS", "hold-*", "暂不落")])
+    assert H.held("WS", "hold-1~basis") and H.held("WS", "other~basis") is None

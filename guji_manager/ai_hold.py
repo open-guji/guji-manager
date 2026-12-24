@@ -24,10 +24,20 @@ def hold_rules() -> list[tuple[str, str, str]]:
     return out
 
 
+SUPPLEMENT_SUFFIX = "~basis"            # basis-supplement 命令（GM4）补写事件的批名＝老批名＋这个后缀
+
+
+def base_batch(batch: str | None) -> str | None:
+    """补依据事件的批名「老批名~basis」还原成老批名；按批名认的地方（暂不落名单、已复核批登记）一律先还原，免得补写让登记过的批变成没登记、或绕过暂不落。"""
+    b = str(batch) if batch else batch
+    return b[:-len(SUPPLEMENT_SUFFIX)] if b and b.endswith(SUPPLEMENT_SUFFIX) else b
+
+
 def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
     """这条 AI 级裁定该不该暂不落：命中返回原因，否则 None。人裁不拦。"""
     if level in ("human", "reader") or not batch:
         return None
+    batch = base_batch(batch)
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
             return why or "暂不落"
@@ -224,7 +234,7 @@ def reviewed_batches(ws: str) -> dict[str, str]:
 
 
 def is_reviewed(ws: str, batch: str | None) -> bool:
-    return bool(batch) and batch in reviewed_batches(ws)
+    return bool(batch) and base_batch(batch) in reviewed_batches(ws)
 
 
 def held_vols(ws: str) -> dict[str, str]:
