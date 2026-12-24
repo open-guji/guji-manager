@@ -872,3 +872,47 @@ def test_pair_hold_other_voter_later_vote_wins_and_undo_only_voids_own():
     a_undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": now - 100000, "via": "pair_undo"}
     got2 = L.latest_votes([{"value": a_pair}, {"value": b_later}, {"value": a_undo}])
     assert [v["char"] for v in got2] == ["逹"]                                            # 甲撤自己的 pair，乙的票照落
+
+
+def test_cell_file_reader_level(tmp_path):
+    """点名表认 reader 级（读者／匿名票书线看图核过）：须有出处；事件 actor=user、level=reader；不认的级别报错。"""
+    import pytest
+    from guji_manager import land_web as L
+    f = tmp_path / "c.tsv"
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\treader\tQTW/anon-old\t全唐文匿名老票25格看图结论-1224\n", encoding="utf-8")
+    cells = L._read_cells(str(f))
+    assert cells[0]["level"] == "reader" and cells[0]["prov"]
+    evs = L.cell_event_rows([{"_vol": "056", "u": 5259, "char": "甚", "_bt_a": "27:7:2", "_cf_level": "reader", "_cf_src": "QTW/anon-old",
+                              "prov": "x", "_cf_batch": "b"}], "2026-12-24T22:00:00Z")
+    assert evs[0]["actor"] == "user" and evs[0]["payload"]["level"] == "reader"
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\treader\tQTW/anon-old\t\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="必须写「出处」"):
+        L._read_cells(str(f))
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\tmember\tQTW/x\tp\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="ai／human／reader"):
+        L._read_cells(str(f))
+
+
+def test_undo_hist_check_accepts_web_ruling_commit_format():
+    """匿名票落字的提交写法是「人裁定字：格号 原字→现字」（land-web 网站人裁定字提交）：撤回窄口（--anon-landed）认这条提交，
+    不早于票时间；落字前的字不符、现字不符照旧拒。"""
+    from guji_manager import land_web as L
+    hist = [{"sha": "a" * 40, "c": "氐", "ts": "2026-12-19T19:23:16+00:00",
+             "msg": "046：网站人裁定字 6 格直接落文本（land-web，patch）\n\n人裁定字：77:8:10 勵→厲、139:3:11 氏→氐\nR1 未核"},
+            {"sha": "b" * 40, "c": "氏", "ts": "2026-12-17T04:17:00+00:00", "msg": "x"}]
+    ok, why, sha = L.undo_hist_check(hist, "氐", "氏", pair_ts=L.NOT_OWNER_WINDOW_MS[0], item=None, a="139:3:11")
+    assert ok and sha == "a" * 40, why
+    ok, why, _ = L.undo_hist_check(hist, "氐", "氏", pair_ts=L.NOT_OWNER_WINDOW_MS[0], item=None, a="1:1:1")
+    assert not ok and "对不上" in why
+
+
+def test_newer_rulings_after_landing_commit():
+    """--anon-landed：落字提交之后有更新的 AI／人裁行就不退；读者票行、已作废、revert- 批不算。"""
+    from guji_manager import land_web as L
+    t = "2026-12-19T19:23:16Z"
+    rows = [{"id": "cr:i:x:pi_1:K~1", "ts": "2026-12-20T00:00:00Z", "level": "reader"},
+            {"id": "evt_a", "ts": "2026-12-17T04:17:00Z", "level": "ai"},
+            {"id": "evt_b", "ts": "2026-12-20T01:00:00Z", "level": "ai", "status": "void"},
+            {"id": "evt_c", "ts": "2026-12-20T02:00:00Z", "level": "human", "batch": "revert-x"},
+            {"id": "evt_d", "ts": "2026-12-21T02:00:00Z", "level": "ai", "value": "氏"}]
+    assert [x["id"] for x in L.newer_rulings(rows, t)] == ["evt_d"]

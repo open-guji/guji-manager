@@ -430,3 +430,89 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"
     return None
+
+
+# ---- AI 级文意不改书文已有字（CV0 12-24 21:17Z；GM2 9f5f8e63 的总闸，GM3 补例外与单列表） ----
+
+_MIXED_GROUPS: list[frozenset] | None = None
+_MIXED_OVERRIDES: list[dict] = []
+
+
+def mixed_groups(book: str | None = None) -> list[frozenset]:
+    """混用字组登记表 cv ``config/near_groups/wenyi.json`` 里 ``wenyi_kind=mixed`` 且 layer=global 的组（只按文意判、AI 不看图；
+    现登记：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭；各组用户出处见该文件每组 why）。``wenyi_kind=partial``（未末）不算。
+    按书覆盖（顶层 overrides，``book`` 是书名，如全唐文日曰＝partial）：``book`` 字串里含该书名就按覆盖改（wenyi_kind 改了或 drop）。
+    ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤豁免。读不到登记表→空（不豁免、更严）。"""
+    global _MIXED_GROUPS, _MIXED_OVERRIDES
+    if book:                                    # 调用方常传书 id（land-web 的 ws）：先换成登记表里的书名，否则按书覆盖（全唐文日曰＝partial）对 id 不生效（GM2 12-24）
+        try:
+            import importlib
+            book = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(book, book)    # 晚绑定：免得 cand_gate 并进 collect 的老 import 环
+        except Exception:  # noqa: BLE001
+            pass
+    if _MIXED_GROUPS is None:
+        out: list[tuple[str, frozenset]] = []
+        ov: list[dict] = []
+        try:
+            from . import _cv
+            p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            drop = set(_tier_cfg().get("keep_exempt_drop") or [])
+            for gid, g in (doc.get("groups") or {}).items():
+                if g.get("wenyi_kind") == "mixed" and g.get("layer", "global") == "global" and gid not in drop:
+                    out.append((gid, frozenset(_fold(c) for c in g.get("chars") or [])))
+            ov = [o for o in (doc.get("overrides") or []) if o.get("book")]
+        except Exception:  # noqa: BLE001
+            out, ov = [], []
+        _MIXED_GROUPS = out
+        _MIXED_OVERRIDES = ov
+    if _MIXED_GROUPS and _MIXED_GROUPS and isinstance(_MIXED_GROUPS[0], tuple):
+        names = {o["group"] for o in _MIXED_OVERRIDES if o.get("book") and str(o["book"]) in str(book or "") and (o.get("drop") or o.get("wenyi_kind", "mixed") != "mixed")}
+        return [g for gid, g in _MIXED_GROUPS if gid not in names]
+    return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
+
+
+def keep_existing_exempt(cur: str | None, new: str | None, same=None, book: str | None = None) -> bool:
+    """AI 字改书文已有字时不拦的情形：两字码位归一后同字（``same``）；或同在登记表按文意定的字组里（混用字组只按文意判，己已巳等）。"""
+    if not cur or not new:
+        return False
+    if cur == new or (same is not None and same(cur, new)):
+        return True
+    fa, fb = _fold(cur), _fold(new)
+    return any(fa in g and fb in g for g in mixed_groups(book))
+
+
+def suspect_log(rows, path=None) -> None:
+    """「疑刻本异文」单列表（追加）：时间、册、格、u、现字、AI 字、路径、字形库首位、首位是不是现字、分差。
+    库首位与分差取自事件载荷（pj 的 lib1／lib_top、lib_gap）；载荷没带就留空，不凭印象补。写不进去不报错。"""
+    import datetime as dt
+    path = Path(path or os.environ.get("GUJI_SUSPECT_LOG") or (Path.home() / ".guji" / "疑刻本异文.tsv"))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = not path.exists()
+        with path.open("a", encoding="utf-8") as f:
+            if new:
+                f.write("时间\t册\t格\tu\t现字\tAI字\t路径\t库首位\t库首位是现字\t分差\n")
+            ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for r in rows:
+                f.write(ts + "\t" + "\t".join(str(x) for x in r) + "\n")
+    except OSError:
+        pass
+
+
+def lib_top_info(pj, cur: str | None, same=None) -> tuple[str, str, str]:
+    """(库首位字, 是不是现字 是／否／空, 分差) 取自载荷；没有就三个空串。"""
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            pj = None
+    if not isinstance(pj, dict):
+        return "", "", ""
+    top = pj.get("lib1") or pj.get("lib_top") or ""
+    if isinstance(top, (list, tuple)):
+        top = top[0] if top else ""
+    gap = pj.get("lib_gap")
+    top = str(top or "")
+    isc = "" if not top or not cur else ("是" if (top == cur or (same and same(top, cur))) else "否")
+    return top, isc, "" if gap is None else str(gap)

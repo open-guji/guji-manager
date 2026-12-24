@@ -16,7 +16,7 @@ on:
         default: "995ejelvk0"
 
 env:
-  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
+  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.36
   GUJI_ACTOR: GM2-recompute
   GUJI_JOBS_WHO: GM2-recompute

@@ -124,6 +124,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
+    "tall_box_defects": ("steps.seed_admit_cell_state", "tall_box_defects"),
+    "SCRATCH_FLAG": ("steps.seed_admit_cell_state", "SCRATCH_FLAG"),
     "clustering_glyph_db": ("clustering.glyph_db", None),
     "assert_workspace_declared": ("core.workspace", "assert_workspace_declared"),
     "glyph_store_path": ("core.workspace", "glyph_store_path"),
@@ -342,6 +344,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "KINDS": ("core.step", "KINDS"),
     "hanzi_build_data_root": ("hanzi.build", "data_root"),
     "VariantMap": ("clustering.variants", "VariantMap"),
+    "variant_partners": ("steps.seed_admit_pick", "variant_partners"),
     "simp_pairs": ("steps.seed_admit_lanes", "simp_pairs"),   # 简繁对 {(繁, 简)}（CV4 12-17，R05）
     "is_legal_shape": ("feedback.mojibake", "is_legal_shape"),
     "reset_workspace_override": ("core.workspace", "reset_workspace_override"),

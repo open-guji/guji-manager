@@ -47,10 +47,10 @@ def test_missing_without_legacy_is_hard_error(monkeypatch):
         O.owner_bys()
 
 
-def test_legacy_fallback_warns(monkeypatch, capsys):
+def test_builtin_list_is_official_source_no_warning(monkeypatch, capsys):
     _fresh(monkeypatch)
     assert O.member_codes() and O.anon_ids()
-    assert "GUJI_OWNER_IDS 未设置" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def test_four_sites_agree(monkeypatch):
@@ -68,20 +68,10 @@ def test_four_sites_agree(monkeypatch):
 
 @pytest.mark.parametrize("raw", ["", "   "])
 def test_empty_env_string_means_unset(monkeypatch, capsys, raw):
-    """流水线里 secret 没设会传空串：当「没设」走内置并告警，不是空名单。"""
+    """流水线里 secret 没设会传空串：当「没设」走内置，不是空名单。"""
     _fresh(monkeypatch, GUJI_OWNER_IDS=raw)
     assert O.member_codes() and O.anon_ids()
-    assert "GUJI_OWNER_IDS 未设置" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
     _fresh(monkeypatch, GUJI_OWNER_IDS=raw, GUJI_OWNER_IDS_LEGACY_OK="0")
     with pytest.raises(O.OwnerIdsMissing):
         O.owner_bys()
-
-
-def test_legacy_fallback_is_flagged(monkeypatch):
-    _fresh(monkeypatch)
-    O.reset()
-    assert O.legacy_used() is False
-    O.member_codes()                      # 缺省退路：走旧名单
-    assert O.legacy_used() is True
-    O.reset()
-    assert O.legacy_used() is False

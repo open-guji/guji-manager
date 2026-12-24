@@ -118,3 +118,14 @@ def test_human_overrides_ai(lib):
                   db_path=str(lib))
     row = _row(lib)
     assert row[0] == "十" and row[1] == "human"
+
+
+def test_ai_variant_char_goes_to_pool_not_library(lib, monkeypatch):
+    """同义异体字只有 AI 看图、没人裁：不入刻例（待核池）；人裁照旧入；开关 GUJI_AI_VARIANT_POOL=0 恢复旧行为。"""
+    _seed(lib, "之", "auto")
+    r = glyphdb_admit([(_ev({"shape": "為", "level": "ai", "by": "claude-mj", "channel": "llm"}, batch="V-mj-img-x"), None)],
+                      db_path=str(lib))
+    assert r.variant_pool == 1 and _row(lib)[0] == "之"            # 库里仍是旧字，没被 AI 的「為」改
+    glyphdb_admit([(_ev({"shape": "為", "level": "human", "by": "someone@x.org"}, ts="2026-12-22T01:00:00Z"), None)], db_path=str(lib))
+    assert _row(lib)[0] == "為" and _row(lib)[1] == "human"
+    monkeypatch.setenv("GUJI_AI_VARIANT_POOL", "0")

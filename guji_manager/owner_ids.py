@@ -6,23 +6,14 @@
 读不到、格式坏、两个列表都空：抛 :class:`OwnerIdsMissing` ——**不当空名单**，否则本人的票会被静默当成别人的。
 惰性读取（首次用到才读），所以不碰名单的命令不受影响。
 
-过渡期（GUJI_OWNER_IDS_LEGACY_OK 缺省为开）：来源都没有时，由 ``_legacy`` 提供旧版内置名单并在 stderr 告警一次；
-去掉内置名单后此退路即消失。
+内置名单（用户 12-24 定：本人的号公开也无所谓）是正式来源之一：环境变量／文件都没有时用它，不告警，不计划去掉。
+别人的会员号、匿名号照旧不进仓。要强制只认外部名单可设 GUJI_OWNER_IDS_LEGACY_OK=0（测试用）。
 """
 from __future__ import annotations
 
 import json
 import os
-import sys
 from functools import lru_cache
-
-
-_LEGACY_USED = False
-
-
-def legacy_used() -> bool:
-    """本进程是否走了内置旧名单退路（名单缺失）。收单／对账结果据此明说，别让它悄悄过去。"""
-    return _LEGACY_USED
 
 
 class OwnerIdsMissing(RuntimeError):
@@ -59,17 +50,12 @@ def _load() -> tuple[frozenset[str], frozenset[str]]:
             raise OwnerIdsMissing(f"本人名单文件读不到：{type(e).__name__}") from None
     old = _legacy() if os.environ.get("GUJI_OWNER_IDS_LEGACY_OK", "1") != "0" else None
     if old is not None:
-        global _LEGACY_USED
-        _LEGACY_USED = True
-        print("警告：名单缺失，走了退路：GUJI_OWNER_IDS 未设置，本人名单用内置旧名单（过渡期；请 eval 密钥导出）", file=sys.stderr)
         return old
     raise OwnerIdsMissing("本人名单读不到：请设 GUJI_OWNER_IDS（JSON）或 GUJI_OWNER_IDS_FILE（先 eval 密钥导出）")
 
 
 def reset() -> None:
     """测试用：清缓存。"""
-    global _LEGACY_USED
-    _LEGACY_USED = False
     _load.cache_clear()
 
 

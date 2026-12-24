@@ -11,6 +11,7 @@ GM2 要把整本停改成只停名单里的格：``tools/dianjiao/ai_hold/停落
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
+REVIEWED_F = _DIR / "已按页核过册.tsv"
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
@@ -58,7 +60,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
-    for f in (PAGES_F, US_F):
+    for f in (PAGES_F, US_F, REVIEWED_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
                                 "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
@@ -67,7 +69,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
         (d / (f.name + ".part")).write_bytes(r.stdout)
-    for f in (PAGES_F, US_F):
+    for f in (PAGES_F, US_F, REVIEWED_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -159,6 +161,43 @@ def check(ws: str, vol, page, u=None) -> str | None:
     return None
 
 
+def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
+    """book-text 现行文本里，addr 所在列（同页同列）上下相邻两格的字（按列内顺序，含夹注半格）。找不到列或格＝空表。"""
+    page, col = str(addr).split(":")[:2]
+    for p in char_doc.get("pages") or []:
+        for c in p.get("columns") or []:
+            cells = c.get("cells") or []
+            for i, x in enumerate(cells):
+                if x.get("a") == addr:
+                    out = []
+                    for j in (i - 1, i + 1):
+                        if 0 <= j < len(cells) and cells[j].get("c"):
+                            out.append(str(cells[j]["c"]))
+                    return out
+    return []
+
+
+def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
+    """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
+    GUJI_LAND_STOP_AB_OK 没设＝一律先收着不落（整列差位时单改对一格，旁边仍错位）；
+    GUJI_LAND_STOP_AB_OK=1＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    不是这四本、list 没开、地址不带 a/b：None。"""
+    if not active() or ws not in COVERED:
+        return None
+    a = str(addr or "")
+    if not a:
+        return None
+    if a[-1] not in "ab" or a.rstrip("ab") == a:      # 正文大字格（GM2 12-24 14:48Z）：不看 a/b 开关，只查「票字与同列相邻格的字相同」
+        if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+            return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
+        return None
+    if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
+        return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
+    if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+        return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
+    return None
+
+
 def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
     """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
     if not active() or (ws not in BOOKS.values() and ws not in _bad):
@@ -205,9 +244,27 @@ def guard_write(ws: str, vol, old_char: dict, new_char: dict) -> str | None:
 
 
 # ── 第二道：每票落字前逐格比「投票时看到的字和框」与「这个 u 现在的字和框」（CV0 12-24 点头的条件）─────────────────────────────
-#: 只放用户本人和会员票；AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）另用开关 GUJI_LAND_STOP_AI=1 才放
-def ai_allowed() -> bool:
-    return os.environ.get("GUJI_LAND_STOP_AI", "").strip() == "1"
+#: AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）：只在「已按页核过」的册放（已按页核过册.tsv），停落名单内的页照挡；
+#: 不在表里的册一律不落。没有环境开关，书线不能自己放（CV0 12-24）。
+def reviewed_vols() -> set[tuple[str, str]]:
+    f = REVIEWED_F
+    if mode() == "auto":
+        d, err = _fetch_latest()
+        if err:
+            return set()
+        f = d / REVIEWED_F.name
+    try:
+        return {(c[1], _vol(c[2])) for c in _read(f, 3)}
+    except Exception:  # noqa: BLE001 —— 读不出＝没有核过的册＝AI 不落
+        return set()
+
+
+def ai_allowed(ws: str | None = None, vol=None) -> bool:
+    if ws is None or vol is None:
+        return False
+    if ws not in COVERED:          # 停落范围只有这四本；史記、全唐文、朱楓林集、殿本、康熙等不受此限，已登已复核批的 AI 字照落
+        return True
+    return (ws, _vol(vol)) in reviewed_vols()
 
 
 def _iou(a, b) -> float:
@@ -387,9 +444,11 @@ def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None,
     if not ok:
         return f"书文该格框与账现行框对不上（IoU {det['iou']}＜{iou_min}，平移 {sh}）", det
     ch = (cur_row.get("chars") or {}).get(key)
+    det["ledger_char"] = ch
     if ch and text_char and text_char not in "□〓▣○" and ch not in "□〓▣○":
         eq = (ch == text_char) if same is None else bool(same(ch, text_char))
         if not eq:
+            det["char_only"] = True
             return f"账现行行记的字≠书文现字（{ch}→{text_char}）", det
     return None, det
 
@@ -485,3 +544,69 @@ def geom_box_ok(card_xywh, own_box, other_boxes, ratio=(0.6, 1.6), other_iou_max
     if not (bw * bh > 0 and ratio[0] <= (w * h) / (bw * bh) <= ratio[1]):
         return False
     return all(_iou([x, y, w, h], list(o)) < other_iou_max for o in other_boxes)
+
+
+# ---- 看图确认放行表（GM4 12-24，GM2 同意，随 0.8.141）：框或邻格同字已有人看过原图确认的 human 票，跳过第二道（框／字变／邻格同字）----
+LOOK_F = _DIR / "框邻字看图放行表.tsv"
+LOOK_COLS = ("书", "ws", "册", "u", "字", "事件id", "看图人", "依据位置", "现行框", "页状态戳")
+
+
+def load_look(path=None) -> list[dict]:
+    """读放行表（``#`` 开头是注释；列见 LOOK_COLS）。读不出一行＝那行不放行（返回里不带），不抛。"""
+    f = Path(path) if path else LOOK_F
+    out: list[dict] = []
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    hdr = None
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.split("\t")
+        if hdr is None:
+            hdr = c
+            continue
+        r = dict(zip(hdr, c))
+        try:
+            r["_u"] = int(r["u"]); r["_vol"] = _vol(r["册"]); r["_box"] = json.loads(r["现行框"])
+        except Exception:  # noqa: BLE001
+            continue
+        out.append(r)
+    return out
+
+
+def look_release(ws: str, vol, v: dict, level: str | None, now_box, now_sha: str | None, event_ok, rows: list[dict] | None = None) -> tuple[dict | None, str | None]:
+    """(命中的行｜None, 该票有行但失效的原因｜None)。只对 level=human 有效；只管第二道和邻格同字，其余闸调用方照跑。
+    失效：字／事件号对不上、现行框变了、页状态戳变了、库里读不到或不是该格当前有效的 human 事件（有更晚人裁）。读不到按不放行。"""
+    rows = load_look() if rows is None else rows
+    u, ch, eid = v.get("u"), v.get("char"), v.get("item")
+    mine = [r for r in rows if r.get("ws") == ws and r["_vol"] == _vol(vol) and r["_u"] == u]
+    if not mine:
+        return None, None
+    if level != "human":
+        return None, "放行表只对 human 级有效"
+    why = "字／事件号与放行行不符"
+    for r in mine:
+        if r["字"] != ch or r["事件id"] != eid:
+            continue
+        if not (isinstance(now_box, (list, tuple)) and list(now_box) == r["_box"]):
+            why = f"现行框与放行行不一致（现为 {list(now_box) if now_box else None}，框变了要重看图）"; continue
+        if not now_sha or now_sha != r["页状态戳"]:
+            why = f"页状态戳变了（现为 {now_sha}，换包／重切要重看图）"; continue
+        ok, e = event_ok(ws, vol, u, eid, ch)
+        if not ok:
+            why = f"事件核不过：{e}"; continue
+        return r, None
+    return None, why
+
+
+def third_char_release(det3: dict, why3: str | None, vote_char: str | None, same=None) -> bool:
+    """第三道只因「账现行行记的字≠书文现字」拦、框已对上（走到字这一步＝框 box_match 过了）、且票字＝账现行字（书文还没跟上账）：
+    放行行可以跳这一个原因（GM2 12-24 21:43Z）。其他原因（框、无行、无框……）一律不跳。调用方另须 look_release 命中。"""
+    if not why3 or not det3.get("char_only"):
+        return False
+    lc = det3.get("ledger_char")
+    if not lc or not vote_char:
+        return False
+    return (lc == vote_char) if same is None else bool(same(lc, vote_char))

@@ -59,9 +59,19 @@ def merge_extra_cand(base: str, c: dict) -> str:
     # 12-24 CV3 D 方案：整理本字也并入（CV3 查出汉书 46 格「参校字不在候选里」三票一致投错）；库首位已在 lib_top 前 3 里。不展开整个近形组。
     ref = c.get("ref")
     # 开关 GUJI_CAND_D=1 才并入整理本字（CV0 12-24：补候选重判数字待 CV3 重核，确认补后错字不比原来多再启用；缺省关）
-    if os.environ.get("GUJI_CAND_D") == "1" and isinstance(ref, str) and len(ref) == 1:
+    d_on = os.environ.get("GUJI_CAND_D") == "1" and isinstance(ref, str) and len(ref) == 1
+    if d_on:
         extra.append(ref)
-    return "".join(dict.fromkeys(base + "".join(x for x in extra if isinstance(x, str) and len(x) == 1 and x not in "□〓▣")))
+    out = "".join(dict.fromkeys(base + "".join(x for x in extra if isinstance(x, str) and len(x) == 1 and x not in "□〓▣")))
+    if d_on and len(out) > 1:
+        # 整理本字追加在末尾＝位置线索（GM3 12-24 CV0 令）：开 D 时候选随机排序；种子由格号＋盐定（可复现），记进 c["cand_seed"]，不标来源
+        import hashlib, random
+        seed = int(hashlib.sha256(f"{c.get('book') or ''}|{c.get('vol') or ''}|{c.get('u') or c.get('a') or c.get('key') or ''}|{out}|{os.environ.get('GUJI_CAND_SEED', '')}".encode()).hexdigest()[:12], 16)
+        chars = list(out)
+        random.Random(seed).shuffle(chars)
+        out = "".join(chars)
+        c["cand_seed"] = seed
+    return out
 
 
 def _cand_src(c: dict) -> dict[str, list[str]]:

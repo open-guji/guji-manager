@@ -59,6 +59,7 @@ class ConsumeResult:
     added: int = 0
     updated: int = 0
     skipped: int = 0
+    variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
     no_lib: int = 0            # 正常裁决但按 no_glyph_lib 标志不建库的条数（非错误）
     occluded: int = 0          # 其中：印章遮挡格（不论事件 no_glyph_lib 是什么，一律不建库）
     unbound: int = 0           # glyphdb_admit：绑定判不该采信（重切后待审／作废），不取图、不进库（非错误）
@@ -543,6 +544,8 @@ def _backfill_meta(p: dict) -> dict:
     meta = {k: p.get(k) for k in ("channel", "tier", "verdict", "cov", "verify") if k != "tier" or p.get(k)}
     if "ocr_channel" in p:
         meta["channel"] = p["ocr_channel"]
+    if p.get("seg_flags"):       # 切分旗（lib_backfill.seg_flags，只记旗不跳过）：事件重放时也进入库证据
+        meta["seg_flags"] = p["seg_flags"]
     return meta
 
 
@@ -727,6 +730,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                   withdraws=(), ts_of=lambda _i: None, frame_on: bool | None = None) -> ConsumeResult:
     """`glyphdb_admit` 的逐条进库（拆出来只为外面能包一层 `_OCC_BOOKS`）。按人裁时间顺序处理，同一格以最后一票为准。"""
     bind_memo: dict = {}
+    seg_memo: dict = {}
     if frame_on is None:
         frame_on = _frame_on()
     import cv2
@@ -952,6 +956,15 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 res.ai_skip_human += 1
                 res.reasons[e.id] = "AI不覆盖人裁"
                 continue
+        if prov == "auto" and _ai_variant_pool_on():
+            # 只有 AI 看图、没有人裁的同义异体字不入刻例（CV4 18:51Z，CV0 18:52Z 同意；与用户定的「同义异体只按字形判」一致，等 GUJI-878）：
+            # 进待核池——书文照常落，只是不进字形库；`res.reasons[e.id]` 记原因，`res.variant_pool` 计数。可撤，只管新增，存量不动
+            from ..variant_pool import has_variant_partner
+            if has_variant_partner(shape):
+                res.no_lib += 1
+                res.variant_pool += 1
+                res.reasons[e.id] = "同义异体AI看图待核池"
+                continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、
         # 上下文 margin = 0，放行全卡住，2026-11-03）。所以另按 exemplars 查一遍字头不同的旧刻例。
@@ -989,12 +1002,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             from .._cv import evict_instance
             evict_instance(db, twin)
             res.updated += 1
+        # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
+        # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
+        sf = _seg_flag_of(book, patch_from, seg_memo)
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
-                      "shape": shape, "level": lv, **_cluster_evidence(e)},
+                      "shape": shape, "level": lv, **_cluster_evidence(e),
+                      **({"seg_flags": sf} if sf else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
@@ -1033,6 +1050,23 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.skipped += 1        # admit_instance 的幂等闸：已进过库
         _apply_approx(db, db_id, shape, e)
     return res
+
+
+def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
+    """某格（现行格键）的切分旗；只读页产物，同一格只算一次。读不到页产物、装的 cv 太旧、键不规范：返回 {}。"""
+    k = (book, key)
+    if k not in memo:
+        try:
+            from .._cv import products_root
+            from ..seg_flags import seg_flags
+            memo[k] = seg_flags(Path(products_root()), book, [key]).get(key, {})
+        except Exception:      # noqa: BLE001
+            memo[k] = {}
+    return memo[k]
+
+
+def _ai_variant_pool_on() -> bool:
+    return os.environ.get("GUJI_AI_VARIANT_POOL", "1") != "0"
 
 
 def _page_col_idx(e) -> dict:

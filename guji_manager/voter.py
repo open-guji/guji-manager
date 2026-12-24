@@ -95,8 +95,39 @@ def anon_old_open() -> bool:
     return os.environ.get(ANON_OLD_LAND_ENV, "").strip() == "1"
 
 
+ANON_NUMBER_WHY = "匿名票：这个号在 12-10 01:39–01:51Z 时间窗里投过票，用户说那段不是本人投的，这个号的票一律不自动落，逐票核对（用户 12-24）"
+ANON_LOOKUP_WHY = "匿名票：查不到 12-10 01:39–01:51Z 时间窗里是哪个号投的（中心库读失败），拒落"
+_WINDOW_ISO = ("2026-12-10T01:39:00Z", "2026-12-10T01:52:00Z")     # 时间窗：投票时刻（中心库网站票行的 ts 就是投票时刻）；窗口本身可以进仓，号值不进仓
+_window_voters_cache: frozenset[str] | None = None
+
+
+def _central_window_voters() -> frozenset[str]:
+    """运行时从中心库查：12-10 01:39–01:51Z 时间窗里投网站票的号（所有书、逐 ws 读）。号值只在内存里，不落盘、不打印。读失败就抛。"""
+    from .datastore.d1conn import HttpBackend
+    be = HttpBackend()
+    _, rs = be.read("SELECT ws FROM workspaces ORDER BY ws", [])
+    out: set[str] = set()
+    for (ws,) in rs:
+        _, rows = be.read("SELECT DISTINCT json_extract(extra, '$._vote.voter') FROM text_decision WHERE ws = ? AND source = 'web_ballot' AND ts >= ? AND ts < ?",
+                          [ws, _WINDOW_ISO[0], _WINDOW_ISO[1]])
+        out |= {str(r[0]).strip().lower() for r in rows if r and r[0]}
+    return frozenset(out)
+
+
+def window_voters() -> frozenset[str]:
+    """时间窗里的号（缓存一次；测试可把 ``_window_voters_cache`` 或本函数换掉）。读失败抛 RuntimeError。"""
+    global _window_voters_cache
+    if _window_voters_cache is None:
+        try:
+            _window_voters_cache = _central_window_voters()
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"{type(e).__name__}") from None
+    return _window_voters_cache
+
+
 def anon_old_blocked(v: dict) -> str | None:
-    """无 role 的匿名老票现在能不能自动落：能＝None，不能＝原因。没放开（缺省）＝等用户定；放开后仍排除 12-10 01:39–01:51Z 窗口的票。
+    """无 role 的匿名老票现在能不能自动落：能＝None，不能＝原因。没放开（缺省）＝等用户定；放开后：①票自己落在 12-10 01:39–01:51Z 时间窗里；
+    ②或投票号就是窗口里投票的那个号（运行时从中心库查出，所有书一样，号值不存任何地方）；③或查不到窗口里是哪个号——都不自动落（查不到＝拒落，不放过）。
     放开只放「能不能进快道」；与库里人裁冲突的票照旧由 classify 的「匿名票与已有人裁不一致，不覆盖」拦下并列单，停落名单、AI 不盖人裁等闸不变。"""
     if "role" in v or not is_unvetted_anon(v):
         return None
@@ -108,6 +139,12 @@ def anon_old_blocked(v: dict) -> str | None:
         ts = 0
     if NOT_OWNER_WINDOW_MS[0] <= ts <= NOT_OWNER_WINDOW_MS[1]:
         return ANON_WINDOW_WHY
+    try:
+        wv = window_voters()
+    except RuntimeError:
+        return ANON_LOOKUP_WHY
+    if str(v.get("voter") or "").strip().lower() in wv:
+        return ANON_NUMBER_WHY
     return None
 
 

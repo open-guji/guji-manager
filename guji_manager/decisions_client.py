@@ -76,6 +76,20 @@ def check_target_ints(d: dict) -> None:
             raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target.{k}={v!r} 不是整数（夹注 a／b 只放 key，不进 slot）")
 
 
+def check_target_required(d: dict) -> None:
+    """``extra._ev.target`` 有信封就必须带 cv EventTarget 的必填字段 ``step`` 和 ``key``：缺了，cv 读决定还原事件时
+    ``EventTarget`` 校验抛 ValidationError，整本书的收单停掉（12-24 殿本 collect 连败四次：target 只剩 ``{anchor: {u, source_rev}}``，
+    Field required）。写入口就拒，报出前 5 个 id；没信封（网站票）的不查。"""
+    ex = d.get("extra")
+    ev = ex.get("_ev") if isinstance(ex, dict) else None
+    t = ev.get("target") if isinstance(ev, dict) else None
+    if not isinstance(t, dict):
+        return
+    miss = [k for k in ("step", "key") if t.get(k) is None]
+    if miss:
+        raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target 缺必填字段 {miss}（cv 读口还原事件会失败，整本书收单停摆）")
+
+
 def check_book_matches_key(d: dict) -> None:
     """book 必须等于 cellKey 首段（12-22：汉书 174 条 book 写成三位补零／书 ID，按册读漏裁定；全库普查 40 万行只有这类 211 条不符）。
     只比字面，不假定位数（康熙等书三位、两位并存）；没有 cellKey 或格键里没有「:」的（非单字格）不查。"""
@@ -459,6 +473,7 @@ class DecisionsClient:
             book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
         check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
         check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
+        check_target_required({"id": id, "cellKey": cell_key, "extra": extra})
         extra = dict(extra) if extra else extra
         _d = {"id": id, "ws": ws, "book": book, "unit": unit, "level": level, "extra": extra}
         check_source_rev(_d)
@@ -481,6 +496,7 @@ class DecisionsClient:
         for d in decisions:
             check_no_fake_human(d, caller_kind)
             check_target_ints(d)
+            check_target_required(d)
             normalize_book(d)
             fix_book_from_key(d)
             check_source_rev(d)

@@ -669,7 +669,10 @@ def publish(src, table: dict, blobs: dict[str, bytes], *, by: str, why: str,
             upload=None) -> dict:
     """发布一版页表：先传缺的页图（已有跳过），再写 `r<下一版>.json`。返回写进去的页表。
 
-    `upload(blobs)` 缺省经 Worker 传正式桶（`r2.upload_via_worker`），测试里换成假的。"""
+    `upload(blobs)` 缺省经 Worker 传正式桶（`r2.upload_via_worker`），测试里换成假的。
+
+    12-24 起页图不另存（Sheldon：只存一个源件）：能从 R2 源件现做出逐字节一致的页不传，取用时现做；
+    做不出的（无 `src`、人工处理过、源件没进 R2、本机缺解码工具或编码对不上）照传。"""
     validate(table)
     book_id, vol = table["book_id"], table["vol"]
     revs = revisions(src, book_id, vol)
@@ -684,7 +687,14 @@ def publish(src, table: dict, blobs: dict[str, bytes], *, by: str, why: str,
     for s, data in blobs.items():
         if sha256(data) != s:
             raise ValueError(f"页图字节与 sha 不符：{s}")
-    (upload or _upload_main)({s: d for s, d in blobs.items() if s in referenced})
+    send = {s: d for s, d in blobs.items() if s in referenced}
+    # 缺省关（12-24 GM2：用户原话在 Admin 线程，cc-B／cc-C 各验 DjVu、PDF 两种源前不开）：GUJI_PAGE_SOURCE_ONLY=1 才不传可现做的页图
+    made = rebuild_pages(src, table, set(send), keep=False) if (send and os.environ.get("GUJI_PAGE_SOURCE_ONLY") == "1") else {}
+    send = {s: d for s, d in send.items() if s not in made}
+    if made:
+        print(f"  页图不另存：{len(made)} 页可从源件现做（已逐字节核过），另传 {len(send)} 页")
+    if send:
+        (upload or _upload_main)(send)
     out = dict(table)
     out.update({"rev": rev, "prev": (f"r{revs[-1]:03d}" if revs else None),
                 "prev_sha256": (sha256(_get(src, table_key(book_id, vol, revs[-1]))) if revs else None),
@@ -766,12 +776,26 @@ def rebuildable(page: dict) -> bool:
     return bool(page.get("src")) and not any("manual" in o for o in page.get("ops") or [])
 
 
+_VERIFIED: set[tuple] = set()
+
+
+def _verified(f: Path, want: str) -> bool:
+    """缓存的源件是否就是这一份。同一进程里逐页取图时只核一次（源件几百 MB）。"""
+    if not f.exists():
+        return False
+    st = f.stat()
+    key = (str(f), st.st_size, st.st_mtime_ns, want)
+    if key not in _VERIFIED and sha256(f.read_bytes()) == want:
+        _VERIFIED.add(key)
+    return key in _VERIFIED
+
+
 def _source_leaves(src, rec: dict, root: Path, fetch_source=None) -> Path:
     """页表 `sources[]` 一行 → 本机的叶 zip（源件按 sha 缓存，DjVu／PDF 解一次）。
     多个进程同机现做同一册时互不踩：下载和解页都先写带 pid 的临时名，核过 sha 再原子改名（GM2 审，12-24）。"""
     d = Path(root) / str(rec["sha256"])
     f = d / rec["file"]
-    if not f.exists() or sha256(f.read_bytes()) != rec["sha256"]:
+    if not _verified(f, rec["sha256"]):
         d.mkdir(parents=True, exist_ok=True)
         tmp_f = d / f"{rec['file']}.{os.getpid()}.part"
         if fetch_source is not None:
@@ -793,7 +817,8 @@ def _source_leaves(src, rec: dict, root: Path, fetch_source=None) -> Path:
     return z
 
 
-def rebuild_pages(src, table: dict, shas, *, workdir: Path | None = None, fetch_source=None) -> dict[str, bytes]:
+def rebuild_pages(src, table: dict, shas, *, workdir: Path | None = None, fetch_source=None,
+                  keep: bool = True) -> dict[str, bytes]:
     """缺的页图从源件现做 → `{sha: 字节}`。**只返回与页表 sha 逐字节一致的**；做不出的不在结果里。
 
     要源件在 R2（`sources[].r2`）；DjVu 要 djvulibre，PDF 要 poppler-utils；字节一致还要编码库版本相容
@@ -835,7 +860,7 @@ def rebuild_pages(src, table: dict, shas, *, workdir: Path | None = None, fetch_
                     for level in levels:
                         data = encode_page(im, level)
                         if sha256(data) == p["sha256"]:
-                            out[p["sha256"]] = data
+                            out[p["sha256"]] = data if keep else b""
                             break
         except Exception as ex:  # noqa: BLE001 — 做不出就当缺，让调用方报缺图
             print(f"  ！从源件 {rec.get('file')} 重建页图失败：{type(ex).__name__}: {ex}", file=sys.stderr)
@@ -856,6 +881,21 @@ def page_bytes(src, table: dict, sha: str) -> bytes:
     return got[sha]
 
 
+def ensure_pages(src, table: dict, shas, cache) -> list[str]:
+    """页图进本地缓存：R2 上有就取，没有就从源件现做。返回两条路都拿不到的 sha。"""
+    need = [s for s in shas if not cache.has(s)]
+    if not need:
+        return []
+    res = cache.ensure(src, need, bucket="main")
+    if not res["missing"]:
+        return []
+    print(f"  R2 上没有 {len(res['missing'])} 张页图，从源件现做…", file=sys.stderr)
+    got = rebuild_pages(src, table, res["missing"])
+    for s, d in got.items():
+        cache.put(s, d)
+    return sorted(set(res["missing"]) - set(got))
+
+
 def pull(src, table: dict, dest_of_page, *, cache=None, fetch=None) -> dict:
     """按页表把页图落到 cv 原图目录。`dest_of_page(page) -> Path`（一般是 `BookSpec.raw_path`）。
 
@@ -871,16 +911,10 @@ def pull(src, table: dict, dest_of_page, *, cache=None, fetch=None) -> dict:
             for s, d in got.items():
                 cache.put(s, d)
         else:
-            res = cache.ensure(src, need, bucket="main")
-            if res["missing"]:
-                print(f"  R2 上没有 {len(res['missing'])} 张页图（冷册已删），从源件重建…", file=sys.stderr)
-                got = rebuild_pages(src, table, res["missing"])
-                for s, d in got.items():
-                    cache.put(s, d)
-                left = sorted(set(res["missing"]) - set(got))
-                if left:
-                    raise FileNotFoundError(f"R2 上缺 {len(left)} 张页图，也没能从源件重建：{left[:3]}"
-                                            "（换一台机器跑 guji source restore，或查源件与解码工具）")
+            left = ensure_pages(src, table, need, cache)
+            if left:
+                raise FileNotFoundError(f"R2 上缺 {len(left)} 张页图，也没能从源件重建：{left[:3]}"
+                                        "（换一台机器跑 guji source restore，或查源件与解码工具）")
     written = kept = 0
     dirs = set()
     for p in table["pages"]:

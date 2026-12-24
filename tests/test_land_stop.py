@@ -140,11 +140,23 @@ def test_frame_check_cases(monkeypatch):
     assert "已并号或作废" in LS.frame_check(v, gone)[0]
 
 
-def test_ai_second_tier_switch(monkeypatch):
-    monkeypatch.delenv("GUJI_LAND_STOP_AI", raising=False)
-    assert LS.ai_allowed() is False
+def test_ai_allowed_only_for_page_reviewed_vols(tmp_path, monkeypatch):
+    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；环境开关 GUJI_LAND_STOP_AI 不再有用；名单内的页仍由 check 先挡。"""
+    f = tmp_path / "核过.tsv"
+    f.write_text("书\tws\t册\t依据\n脉经\t99k3i35yww\t1\tx\n脉经\t99k3i35yww\t06\tx\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "REVIEWED_F", f)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
     monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
-    assert LS.ai_allowed() is True
+    assert LS.ai_allowed() is False                               # 没给书册：不放
+    assert LS.ai_allowed(MJ, "1") and LS.ai_allowed(MJ, "6")      # 脉经 1、6 册核过
+    assert not LS.ai_allowed(MJ, "5")                             # 第 5 册没核
+    for ws in (HS, HHS, SGZ):
+        assert not LS.ai_allowed(ws, "1")                         # 三史没按页核过：开关也放不了
+    for ws in ("988g3f0wsu", "96mid1ogzk", QTW, "988mhdsvsz"):     # 史記、殿本、全唐文、康熙字典：不在四本，AI 字不受此限
+        assert LS.ai_allowed(ws, "1") and LS.ai_allowed(ws, "99")
+    f.unlink()
+    assert not LS.ai_allowed(MJ, "1")                             # 表读不出＝不放
+    assert LS.ai_allowed("988g3f0wsu", "1")
 
 
 def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():
@@ -346,3 +358,68 @@ def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
     for ws in (HS, MJ):
         assert "取不到" in LS.guard_write(ws, "1", old, new)
     assert LS.guard_write("not-registered", "1", old, new) is None
+
+
+# ---- 看图确认放行表 ----
+def _look_rows():
+    return [{"ws": SGZ, "册": "16", "u": "4014", "字": "為", "事件id": "evt_x", "看图人": "GM3", "依据位置": "p", "_u": 4014, "_vol": LS._vol("16"),
+             "_box": [540, 458, 134, 129], "页状态戳": "SHA1", "现行框": "[540,458,134,129]"}]
+
+
+def _ok(*a):
+    return True, ""
+
+
+V = {"u": 4014, "char": "為", "item": "evt_x"}
+
+
+def test_look_hit():
+    r, inv = LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r and inv is None
+
+
+def test_look_char_changed_not_released():
+    r, inv = LS.look_release(SGZ, "16", {**V, "char": "爲"}, "human", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r is None and inv
+
+
+def test_look_ai_level_not_released():
+    r, inv = LS.look_release(SGZ, "16", V, "ai", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r is None and "human" in inv
+
+
+def test_look_box_or_sha_changed_not_released():
+    assert LS.look_release(SGZ, "16", V, "human", [541, 458, 134, 129], "SHA1", _ok, _look_rows())[0] is None
+    assert LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA2", _ok, _look_rows())[0] is None
+
+
+def test_look_event_not_current_or_unreadable():
+    bad = lambda *a: (False, "有更晚人裁")  # noqa: E731
+    r, inv = LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA1", bad, _look_rows())
+    assert r is None and "更晚" in inv
+
+
+def test_look_no_row_no_message():
+    assert LS.look_release(SGZ, "16", {**V, "u": 9}, "human", [1, 1, 1, 1], "S", _ok, _look_rows()) == (None, None)
+
+
+def test_third_char_release_only_char_reason():
+    assert LS.third_char_release({"char_only": True, "ledger_char": "為"}, "账现行行记的字≠书文现字（為→爲）", "為")
+    assert not LS.third_char_release({"char_only": True, "ledger_char": "為"}, "账现行行记的字≠书文现字（為→爲）", "爲")   # 票字≠账现行字
+    assert not LS.third_char_release({"ledger_char": "為"}, "书文该格框与账现行框对不上", "為")                                   # 别的原因不跳
+
+
+def test_bt_frame_check_marks_char_only():
+    row = {"map": {"1": 5}, "boxes": {"1": [0, 0, 100, 100]}, "chars": {"1": "為"}}
+    why, det = LS.bt_frame_check("1:1:1", 5, [{"a": "1:1:1", "box": [0, 0, 100, 100]}], row, text_char="爲")
+    assert why and det.get("char_only") and det.get("ledger_char") == "為"
+    why, det = LS.bt_frame_check("1:1:1", 5, [{"a": "1:1:1", "box": [500, 500, 100, 100]}], row, text_char="爲")
+    assert not det.get("char_only")
+
+
+def test_ab_blocked_adjacent_same(monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲"}, {"a": "1:1:2", "c": "乙"}, {"a": "1:1:3", "c": "丙"}]}]}]}
+    assert LS.ab_blocked(SGZ, "1:1:2", "甲", doc) and "相邻" in LS.ab_blocked(SGZ, "1:1:2", "甲", doc)
+    assert LS.ab_blocked(SGZ, "1:1:2", "丁", doc) is None
+    assert LS.ab_blocked("别的书", "1:1:2", "甲", doc) is None

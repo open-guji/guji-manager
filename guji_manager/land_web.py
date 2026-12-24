@@ -34,7 +34,7 @@ from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
-from .voter import ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
+from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
 
@@ -247,6 +247,24 @@ def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None
     return None
 
 
+def _look_event_ok(ws: str, vol, u, eid: str, char: str) -> tuple[bool, str]:
+    """放行行的事件核对：库里读得到该 id，是该格当前有效（时间最晚）的 human confirm，值＝放行字。读不到＝不放行。"""
+    try:
+        from .decisions_client import DecisionsClient
+        rows, _ = DecisionsClient().list_page(ws, book=str(vol), u=int(u))
+    except Exception as e:  # noqa: BLE001
+        return False, f"库里读不到（{type(e).__name__}）"
+    hs = [r for r in rows if r.get("level") == "human" and r.get("kind") == "confirm"]
+    if not hs:
+        return False, "该格库里没有 human confirm"
+    last = max(hs, key=lambda r: str(r.get("ts") or ""))
+    if last.get("id") != eid:
+        return False, f"该格当前有效的 human 事件是 {last.get('id')}，不是放行行的 {eid}（有更晚人裁或事件号不对）"
+    if last.get("value") != char:
+        return False, f"事件的字是「{last.get('value')}」，放行行是「{char}」"
+    return True, ""
+
+
 def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
     """点名表（--cell-file）给了「格号」列：u 和格号两样都要对上 book-text 现文本，对不上就不落（WYG 12-23，三史书文 u 与账错位）。
     格号可带册前缀（册:页:列:格）；没给格号的行不核（只按 u，老用法）。"""
@@ -273,8 +291,8 @@ def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | No
     return None
 
 
-def _lvl_ok(v: dict) -> bool:
-    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed()
+def _lvl_ok(v: dict, ws: str | None = None) -> bool:
+    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed(ws, v.get("vol"))
 
 
 def card_boxes(db, ws: str, pairs) -> dict[tuple, dict | None]:
@@ -376,7 +394,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     cond = "(level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1))" if include_ai else HUMAN_COND   # include_ai：AI 级 confirm 也补落（GM4 12-17）
     ids = [b for b in batches if b.startswith(("w_", "evt_"))]               # w_…／evt_… 是决定 id：按 id 落单条（evt_ 是 AI 放行行，GM2 12-22 补）
     bts = [b for b in batches if not b.startswith(("w_", "evt_"))]
-    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.target.anchor.page_sha') AS page_sha, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj "
+    rows = q(db, "SELECT id, book, u, ts, level, batch, value AS shape, submitted_by AS by_, confirmed, confirmed_by, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, json_extract(extra, '$._ev.target.anchor.page_sha') AS page_sha, CASE WHEN json_extract(extra, '$.basis') = 'glyph_wenyi' THEN extra ELSE json_extract(extra, '$._ev.p') END AS pj, json_extract(extra, '$.basis') AS basis "
                  f"FROM text_decision WHERE ws = ? AND {cond} AND kind = 'confirm' AND (batch IN ({','.join('?' * len(bts)) or 'NULL'}) OR id IN ({','.join('?' * len(ids)) or 'NULL'}))", [ws, *bts, *ids])
     # pj：from-events 写库时 _ev.p 只留 v／shape／level／by／channel／note，ctx、wenyi、vision_reads 在 extra 顶层；文意＋字形通道的夹注格要读到这些证据才核得了，所以取整个 extra。其他 basis 不动（仍读 _ev.p）
     out = []
@@ -442,7 +460,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_selfrev": bool(r.get("_selfrev")),
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_basis": r.get("basis") or "", "_selfrev": bool(r.get("_selfrev")),
                     "choice": "char", "_from_event": True, "_no_event": True, "_by": by,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -452,8 +470,9 @@ SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.:-]+)?$")        # 线名／
 
 
 def _read_cells(path) -> list[dict] | None:
-    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human）**、**来源（线名／用途）**、批（可空）。
-    级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。"""
+    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
+    级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。
+    reader＝读者级（非用户本人的网站读者／匿名票，书线看图核过）：也须有出处，且只在书文现字已等于票字时补一条读者级事件，不改书文（12-24，匿名老票 25 格）。"""
     if not path:
         return None
     import csv
@@ -463,12 +482,12 @@ def _read_cells(path) -> list[dict] | None:
             lv = (r.get("级别") or "").strip().lower()
             src = (r.get("来源") or "").strip()
             prov = (r.get("出处") or "").strip() or None
-            if lv not in ("ai", "human"):
-                raise SystemExit(f"点名表第 {n} 行：「级别」必填，只认 ai／human（AI 判的写 ai），现为 {lv!r}")
+            if lv not in ("ai", "human", "reader"):
+                raise SystemExit(f"点名表第 {n} 行：「级别」必填，只认 ai／human／reader（AI 判的写 ai，读者／匿名票写 reader），现为 {lv!r}")
             if not SRC_RE.match(src) or src.lower().startswith(("member", "anon")):
                 raise SystemExit(f"点名表第 {n} 行：「来源」必填，写线名／用途，ASCII（如 GM2/fill-gap），不许是会员号／匿名号，现为 {src!r}")
-            if lv == "human" and not prov:
-                raise SystemExit(f"点名表第 {n} 行：级别=human 必须写「出处」（用户原话的时间与位置／evt_／卡号）")
+            if lv in ("human", "reader") and not prov:
+                raise SystemExit(f"点名表第 {n} 行：级别={lv} 必须写「出处」（用户原话的时间与位置／evt_／卡号／看图结论文件）")
             out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
                         "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None})
     return out
@@ -486,13 +505,31 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
         rev = (source_revs or {}).get(v["_vol"])
-        out.append({"actor": "user" if v["_cf_level"] == "human" else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
+        out.append({"actor": "user" if v["_cf_level"] in ("human", "reader") else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
                     "reviewer": v["_cf_src"], "seq": i, "source_format": "server",
                     "target": {"anchor": {"u": int(v["u"]), **({"source_rev": rev} if rev is not None else {})},
                                "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{a}", "page": int(page), "slot": int(slot),
                                "step": "char_decide", "unit": "cell"},
                     "ts": ts})
     return out
+
+
+def _pj_dict(pj) -> dict:
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            return {}
+    return pj if isinstance(pj, dict) else {}
+
+
+def _pj_basis(pj) -> str:
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            return ""
+    return str((pj or {}).get("basis") or "") if isinstance(pj, dict) else ""
 
 
 def iso(ms) -> str:
@@ -1347,6 +1384,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
+    look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
+    look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
     frame_stat: dict[str, int] = {}              # 第二道统计：「有戳比／无戳按时间比／比不了」× 对上／对不上，AI 排后单列
     same_frame_bad: list[tuple] = []             # 书文现字已是票字（归一后）、但框／号对不上：已落、框不符，另列给 CV4 看图时优先抽
     frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
@@ -1440,22 +1479,65 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if is_owner_vote(v):
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
+            if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
+                from .ai_hold import ai_overwrite_hold, registry_ref_trusted
+                _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
+                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
+                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None))
+                if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
+                    slow["AI 不改书文已有字（留现字挂待审）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
+                    from .cand_gate import lib_top_info, suspect_log   # 疑刻本异文单列表（库首位／是否现字／分差取自载荷，没带留空）
+                    _t, _ic, _gp = lib_top_info(v.get("pj"), cell.get("c"), lambda p_, q_: same(vol, p_, q_))
+                    suspect_log([(vol, v.get("a"), v.get("u"), cell.get("c"), v.get("char"), "自审" if v.get("_selfrev") else "land-web", _t, _ic, _gp)])
+                    continue
             _why_stop = _land_stop.check(ws, vol, _pg, cell.get("u", v["u"]))     # 页／u 停落名单（GM4 12-24，land_stop）：按现行书文该格所在页判；不写事件、不标已消费，名单行撤掉后下一趟补落
             if _why_stop:
                 slow["停落名单（页／u）"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_stop))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_stop))
                 continue
+            _why_ab = _land_stop.ab_blocked(ws, cell.get("a"), v.get("char"), char)      # 四本夹注半格（a/b）先收着／票字与相邻格同字：不写事件、不标已消费，单列（GM2 12-24 14:42Z）
+            if _why_ab and (v.get("_cf_level") or v.get("_level")) in (None, "human"):     # 看图确认放行表也可跳这一道（只对 human；GM2 12-24 21:47Z）
+                _pg_ab = page_gate.page_of(cell["a"])
+                _crow_ab = _land_stop.cur_row(led_lines_all.get(vol), _pg_ab)
+                _rc = _land_stop._row_cell(_crow_ab, int(cell.get("u", v["u"]))) if _crow_ab else None
+                _hit_ab, _inv_ab = _land_stop.look_release(ws, vol, v, "human", (_rc[1] if _rc else None), (_crow_ab or {}).get("cells_sha"),
+                                                           lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                if _hit_ab:
+                    print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过「{_why_ab}」，按放行行「{_hit_ab['事件id']}」（看图人 {_hit_ab['看图人']}）")
+                    look_used.append((vol, v.get("u"), v.get("char"), _hit_ab["事件id"], _why_ab))
+                    _why_ab = None
+                elif _inv_ab:
+                    print(f"  ⚠ 看图放行行失效：{vol} u={v.get('u')}——{_inv_ab}（仍按原闸拦：{_why_ab}）")
+                    look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv_ab, _why_ab))
+            if _why_ab:
+                slow["夹注半格先收着／票字与相邻格同字先不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ab))
+                swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_ab))
+                continue
             if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
                 _lvl = v.get("_cf_level") or v.get("_level")
                 _why2, _det2 = (None, {})
-                if _lvl == "ai" and not _land_stop.ai_allowed():
-                    _why2 = "AI 级排后（GUJI_LAND_STOP_AI=1 才放）"
+                if _lvl == "ai" and not _land_stop.ai_allowed(ws, vol):
+                    _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
                     _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
-                _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed()
+                _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed(ws, vol)
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
+                if _why2 and _lvl != "ai":     # 看图确认放行表（GM4 12-24，GM2 同意）：这票有放行行才跳第二道；其余闸（停落名单、第三四道、页闸、人裁优先）照跑
+                    _pg_l = int(str(v.get("a") or "0").split(":")[0] or 0)
+                    _crow = _land_stop.cur_row(led_lines_all.get(vol), _pg_l)
+                    _hit, _inv = _land_stop.look_release(ws, vol, v, "human" if _lvl in (None, "human") else _lvl, _det2.get("now_box"), (_crow or {}).get("cells_sha"),
+                                                         lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                    if _hit:
+                        print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过第二道「{_why2}」，按放行行「{_hit['事件id']}」（看图人 {_hit['看图人']}，{_hit['依据位置']}）")
+                        look_used.append((vol, v.get("u"), v.get("char"), _hit["事件id"], _why2))
+                        _why2 = None
+                    elif _inv:
+                        print(f"  ⚠ 看图放行行失效：{vol} u={v.get('u')}——{_inv}（仍按第二道拦：{_why2}）")
+                        look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv, _why2))
                 _fk, _dest = _land_stop.classify(_ai_hold, _samech, _why2, _det2.get("basis"))
                 frame_stat[_fk] = frame_stat.get(_fk, 0) + 1
                 if _dest == "samechar":        # 字碰巧相同也可能落在了挪号的格上：给 CV4 看图时优先抽，不当作被压的票，也不写事件、不标已消费
@@ -1482,12 +1564,18 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _why3 and _cp3 is not None and _row3 is not None and _row3.get("cells_sha") \
                         and _land_stop.geom_page_ok(ws, vol, _pg3, _row3["cells_sha"], _geom_pages, cord_page=_cp3):
                     _why3 = None          # 框几何不同、u 都对的名单页（CV4 102 页，GM4 geom_page_ok）：不因框几何不同拦
+                if _why3 and (v.get("_cf_level") or v.get("_level")) in (None, "human") and _land_stop.third_char_release(_det3, _why3, v.get("char"), same=lambda _a, _b: same(vol, _a, _b)):
+                    _hit3, _ = _land_stop.look_release(ws, vol, v, "human", _det3.get("ledger_box"), (_row3 or {}).get("cells_sha"), lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                    if _hit3:             # 看图放行表也可跳第三道「账现行字≠书文现字」这一个原因（票字＝账现行字，书文还没跟上账；GM2 12-24 21:43Z）
+                        print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过第三道「{_why3}」，按放行行「{_hit3['事件id']}」")
+                        look_used.append((vol, v.get("u"), v.get("char"), _hit3["事件id"], _why3))
+                        _why3 = None
                 if _why3 and not (_cp3 is None and _row3 is None):
                     slow["第三道（书文框比账现行框）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
                     swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why3))
                     continue
-            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v):      # 第四道：卡自带投票时的框，比书文现在这格的框
+            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v, ws):      # 第四道：卡自带投票时的框，比书文现在这格的框
                 _cb = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
                 _cp = None
                 if _cb and _cb.get("xywh"):
@@ -1552,6 +1640,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     slow[why.split("（")[0]] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
                     continue
+            if changed and v.get("_cell_file") and v.get("_cf_level") == "reader":     # 读者级点名只补事件、不改书文
+                slow["读者级点名只补事件，书文现字与票字不同，不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "读者级点名只补事件，书文现字与票字不同，不落"))
+                continue
             v["_changed"] = bool(changed)
             ready.append(v)
             if changed:
@@ -1606,11 +1698,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if same_frame_bad:
         (wd / f"{text_id}.已落框不符.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                       + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in same_frame_bad), encoding="utf-8")
+    res["look_release"] = {"used": look_used, "invalid": look_invalid}
     res["frame_stat"] = frame_stat                # 字比较只对账里记了字（chars）的行有效，其余只靠框
     if frame_bad:                                # 框对不上／比不了：不静默，单列（票号、两边的字和框）
         (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                     + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in frame_bad), encoding="utf-8")
-    anon_wait = [r for r in slow_rows if r[5] in (ANON_WAIT_WHY, ANON_WINDOW_WHY)]
+    anon_wait = [r for r in slow_rows if r[5] in (ANON_WAIT_WHY, ANON_WINDOW_WHY, ANON_NUMBER_WHY, ANON_LOOKUP_WHY)]
     res["anon_wait"] = len(anon_wait)
     if anon_wait and not cell_votes and not from_batches:     # 匿名老票等用户定：票照留不作废，列清单（册、格、条目、档、字、原因）
         aw = root / "等用户定-匿名票"
@@ -1776,8 +1869,9 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
-    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human、来源 线名/用途 必填；格号、出处、批 可选；level=human 必须有出处）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
+    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批 可选；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
+    p.add_argument("--anon-landed", action="store_true", help="配合 --revert-file：要撤的字是非本人的匿名／读者票经 land-web「网站人裁定字」提交落的（不是 AI 行）：窄口只核书文提交史，不作废任何决定行")
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
@@ -1819,6 +1913,20 @@ def read_revert_file(path, max_cells: int = 20) -> list[dict]:
                         "why": r["原因"].strip(), "prov": r["出处"].strip(), "src": src})
     if len(out) > max_cells:
         raise SystemExit(f"撤回表 {len(out)} 格超过上限 {max_cells}（--max-cells 可调）")
+    return out
+
+
+def newer_rulings(rows: list[dict], commit_ts: str, *, skip_ballots: bool = True) -> list[dict]:
+    """落字提交之后这一格（按册＋u 取的决定行）有没有别的裁定：时间晚于落字提交、没作废的行（读者票行不算，它们就是落字的那批票）。
+    --anon-landed 撤回用：有更新的 AI／人裁就不退（GM2 12-24：退之前查 12-19 之后没有更新的裁定）。"""
+    out = []
+    for x in rows:
+        if str(x.get("status") or "") == "void" or str(x.get("batch") or "").startswith("revert-"):
+            continue
+        if skip_ballots and str(x.get("id") or "").startswith("cr:i:"):
+            continue
+        if str(x.get("ts") or "") > commit_ts:
+            out.append(x)
     return out
 
 
@@ -2000,6 +2108,18 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         if uc is not None:                       # 整簇撤销的窄口（GM2 12-24）：闸已在 undo_gate 里全部核过；这里只核书文提交史
             hist = cell_history(wt, rel, c["u"])
             ok_, why_, sha_ = undo_hist_check(hist, c["cur"], c["old"], pair_ts=uc.get("pair_ts"), item=uc.get("item"), a=c["a"])
+            if ok_ and uc.get("anon"):               # 匿名票落字的撤回：真人裁的格不能借它退；落字提交之后有更新的裁定也不退
+                _h = next((h for h in hist if h["sha"] == sha_), None)
+                _rows = u_rows(dc, ws, vol, c["u"])
+                _human = [x for x in _rows if x.get("level") == "human" and str(x.get("status") or "") != "void"
+                          and str(x.get("batch") or "").startswith(("H-sheldon", "H-user")) ]
+                _new = newer_rulings(_rows, str((_h or {}).get("ts") or ""))
+                if pr:
+                    ok_, why_ = False, f"有本人裁定（{pr.get('id')} {pr.get('shape') or pr.get('v')}），不借匿名撤回退掉"
+                elif _human:
+                    ok_, why_ = False, f"这格有用户人裁（{_human[0].get('id')}），不退"
+                elif _new:
+                    ok_, why_ = False, f"落字提交之后还有更新的裁定（{_new[0].get('id')} {_new[0].get('level')} {_new[0].get('value')!r}），不退"
             r.update(ok=ok_, why=why_, commit=sha_, void_ids=list(uc["ballot_ids"]), card_note="待审卡要重开（pending add --recheck --recheck-intent ask_again）", undo=True)
             if ok_:
                 todo.append((c, vol, s, rel, char, [{"id": i_} for i_ in uc["ballot_ids"]]))
@@ -2045,11 +2165,12 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     res["events"] = {"rows": len(evs), "inserted": sub["inserted"]}
     if undo_ctx:                                 # 整簇撤销：先作废那条 pair 票转成的人裁并读回，再改书文（GM2 12-24）；失败就停，不动书文
         _ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
-        vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
-        res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
-        if not vr.get("deleted"):
-            res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
-            return res
+        if _ids:                                  # 匿名票落字的撤回（--anon-landed）没有要作废的决定行：票行留着读者级，由 voter 闸挡着不再落
+            vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
+            res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
+            if not vr.get("deleted"):
+                res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
+                return res
     # 2 书文改回（同落字的 apply_edits／do_book）
     byv: dict = {}
     vol_of_stem: dict = {}
@@ -2205,7 +2326,11 @@ def cmd_land_web(a) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
         return 0
     if getattr(a, "revert_file", None):
-        res = run_revert(a.text_id, read_revert_file(a.revert_file, a.max_cells), apply=a.apply, root=Path(a.root), ws=a.ws)
+        _cells = read_revert_file(a.revert_file, a.max_cells)
+        _ctx = None
+        if getattr(a, "anon_landed", False):      # 落字的是非本人的匿名／读者票（land-web 网站人裁定字提交），不是 AI：只核书文提交史（提交信息有「格号 原字→现字」、时间不早于 12-10 票），不查 AI 行
+            _ctx = {(c["vol"], c["u"]): {"ballot_ids": [], "item": None, "pair_ts": NOT_OWNER_WINDOW_MS[0], "anon": True} for c in _cells}
+        res = run_revert(a.text_id, _cells, apply=a.apply, root=Path(a.root), ws=a.ws, undo_ctx=_ctx)
         print(json.dumps(res, ensure_ascii=False, indent=1))
         bad = [c for c in res["cells"] if not c["ok"]]
         if a.apply and (res.get("readback_errors") or bad):

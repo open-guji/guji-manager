@@ -59,3 +59,21 @@ def test_candidate_retired_from_current_lib():
     evs = {"e1": ev(extra={"cluster": "k"})}
     assert origin_for_candidate("c1", admission_of=adm.get, event_of=evs.get, in_current_lib=lambda i: False) == {}
     assert origin_for_candidate("c1", admission_of=adm.get, event_of=evs.get, in_current_lib=lambda i: True)["cand_origin"]["how"] == "cluster_pick"
+
+
+def test_db_shaped_rows_match_cv0_trial(monkeypatch):
+    """库里 text_decision 行的真实形状（CV0 12-24 试跑核过）：source=cluster_judge／整簇点选批名／web_vote 算本人；网格卡、逐格复核页、机器级不算。"""
+    monkeypatch.setenv("GUJI_OWNER_IDS", "Sheldon")
+    def row(**kw):
+        return {"level": "human", "submitted_by": "Sheldon", "source": "", "batch": "", "value": "擊", "extra": {}, **kw}
+    assert classify_event(row(source="cluster_judge"))[0] == "cluster_pick"
+    assert classify_event(row(batch="cluster2-1223-a"))[0] == "cluster_pick"
+    assert classify_event(row(extra={"selection": "整簇点选"}))[0] == "cluster_pick"
+    assert classify_event(row(source="web_vote"))[0] == "card_self_judged"
+    assert classify_event(row(source="cold_start_char_card", batch="H-cold-sj-1115q"))[0] is None       # 字格网格卡
+    assert classify_event(row(batch="char-review-1"))[0] is None
+    assert classify_event(row(level="machine", submitted_by="model", source="witness3"))[0] is None
+    assert classify_event(row(source="cluster_judge"), inst_char="撃")[0] is None                       # 来源事件写的字与刻例标的字不同
+    assert classify_event(row(source="cluster_judge", submitted_by="anon:zzz"))[0] is None
+    monkeypatch.delenv("GUJI_OWNER_IDS")
+    assert classify_event(row(source="cluster_judge"))[0] is None                                       # 没配本人账号：不认

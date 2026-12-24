@@ -318,6 +318,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
 # ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──
 _SELF = _F.with_name("书线看图放行格.tsv")
 SELF_REVIEW_ENV = "GUJI_SELF_REVIEW"       # 逗号分隔的书 ID（ws），只对这些书启用；不设＝清单有行也不生效；没有「全开」写法（Book／协调者 12-24：先只试脉经）
+SELF_REVIEW_BASIS_OK = frozenset({"整理本同字", "参校同字", "上下文文意", "机器首选同字"})   # 自审登记的独立依据类别（看图只作佐证）
 SELF_REVIEW_OK = "看清"                     # 看图结论只认这一个；看不清／存疑的不放，进待审
 
 
@@ -364,7 +365,10 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
             out[(str(int(c[1])) if c[1].isdigit() else c[1], int(c[2]))] = {"ch": c[3], "cur": c[4], "concl": c[5], "session": c[6], "src": c[7],
                                                                            "checker": c[9] if len(c) > 9 else "",   # 抽查人：可空、不影响放行，只用来核「抽查人≠登记会话」
                                                                            "ref": c[10] if len(c) > 10 else "",     # 登记时整理本字（该处整理本没字写「-」）：事件载荷没带 ref 时用它核候选缺字闸
-                                                                           "cand": c[11] if len(c) > 11 else ""}    # 登记时的候选字串（整理本字≠放行字时必填）
+                                                                           "cand": c[11] if len(c) > 11 else "",    # 登记时的候选字串（整理本字≠放行字时必填）
+                                                                           "basis": c[12] if len(c) > 12 else "",   # 独立依据类别：整理本同字／参校同字／上下文文意（看图只作佐证，不算依据；用户 12-24 13:44 PST）
+                                                                           "basis_note": c[13] if len(c) > 13 else "",
+                                                                           "machine": c[14] if len(c) > 14 else ""}   # 登记时机器首选（依据写「机器首选同字」时必填，和包里的机器首选机械比对）   # 上下文文意要写出处（文件路径或消息号）
     except OSError:
         pass
     return out
@@ -396,6 +400,13 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     why = pair_blocked(char, cur if cur is not None else row["cur"])
     if why:
         return False, f"{why}，自审不放，转待审"
+    # 独立依据（用户 12-24 13:44 PST「AI 只看图认字不算放行依据」，适用所有书、所有 AI 放行；CV0 21:51Z 定：这是固定要求，写死，不随 vision_only_basis 表放宽而取消）：
+    # 登记必须另有一条看图以外的依据——整理本／参校本同字，或上下文文意（写出处）；看图只作佐证。
+    cat = row.get("basis") or ""
+    if cat not in SELF_REVIEW_BASIS_OK:
+        return False, f"缺独立依据（AI 只看图认字不算放行依据；登记表第 13 列要写 {'／'.join(sorted(SELF_REVIEW_BASIS_OK))}，现为「{cat or '空'}」），自审不放，转待审"
+    if cat == "上下文文意" and not _SRC_OK.search(row.get("basis_note") or ""):
+        return False, "上下文文意要在第 14 列写出处（文件路径或消息号），自审不放，转待审"
     # 12-24（GM4／协调者核）：自审路径也过候选缺字闸，并核放行字与整理本字、机器首选的同义异体／混用对。
     # 依据（整理本字 ref、候选 cand、机器首选 machine）取事件载荷 p，载荷没带的用登记表第 11、12 列；两处都没有＝核不了，不放、单列（GM3 12-24：缺键不落，不能当作通过）。
     if isinstance(p, str):
@@ -412,11 +423,22 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     if ref is None:
         return False, "缺整理本字依据（事件载荷和登记表都没带 ref；该处整理本没字写「-」），自审不放，转待审"
     from .cand_gate import is_real, ref_missing_hold
+    if (row.get("basis") or "") == "机器首选同字":      # 机器首选同字：登记表手填的机器首选要＝放行字，且和包里的机器首选机械比对一致（包读不到＝不信）；对同义异体不算数（上面已一律拒）
+        mc = pd.get("machine") or row.get("machine") or ""
+        if mc != char or pack_machine_char(ws, book, key) != mc:
+            return False, f"独立依据写「机器首选同字」，但机器首选「{mc or '空'}」≠ 放行字「{char}」或与现行包的机器首选对不上（包里读不到也不信），自审不放，转待审"
+    if (row.get("basis") or "") in ("整理本同字", "参校同字") and ref != char:
+        return False, f"独立依据写「{row.get('basis')}」，但整理本／参校本字「{ref or '空'}」≠ 放行字「{char}」，自审不放，转待审"
     if is_real(ref) and ref != char and not cand:
         return False, "缺候选依据（整理本字≠放行字，载荷和登记表都没带 cand），自审不放，转待审"
     why = ref_missing_hold(char, ref if is_real(ref) else "", cand)
     if why:
         return False, f"{why}，自审不放，转待审"
+    # 登记过的同义异体对，自审一律拒收转待审：文意、整理本同字、参校同字都不算它的独立依据，只按字形判（GUJI-869；CV0 21:51Z）。
+    # 放行字与书文现字、整理本字、机器首选、候选里任何一个是登记的同义异体对，都拒。
+    for nm, o in (("书文现字", cur if cur is not None else row.get("cur")), ("整理本字", ref if is_real(ref) else ""), ("机器首选", pd.get("machine") or ""), *((f"候选「{c}」", c) for c in (cand or ""))):
+        if o and len(o) == 1 and o != char and registered_variant(char, o):
+            return False, f"「{char}」「{o}」是登记过的同义异体对（{nm}），同义异体只按字形判，自审一律不收，转待审"
     if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
         return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
     for nm, o in (("ref", ref if is_real(ref) else ""), ("machine", pd.get("machine") or "")):
@@ -425,3 +447,99 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
             if why:
                 return False, f"{why}（与{'整理本字' if nm == 'ref' else '机器首选'}），自审不放，转待审"
     return True, ""
+
+
+def pack_ref_char(ws: str, book: str, key: str | None) -> str | None:
+    """现行产物包里该格的整理本字（align_ref）。**还没接包**（下一版接：按 cells 索引把格键对到格 id，再读 ref_chars），读不到一律返回 None；
+    land-web 用它和登记表手填的整理本字做机械比对，None＝包里没有，不信登记表（GM3 12-24）。测试里 monkeypatch 这个函数。"""
+    return None
+
+
+def pack_machine_char(ws: str, book: str, key: str | None) -> str | None:
+    """现行产物包里该格的机器首选字。还没接包（GM3 来接），读不到一律返回 None＝不信登记表手填的机器首选。测试里 monkeypatch。"""
+    return None
+
+
+def registry_ref_trusted(ws: str, book: str, u, key: str | None) -> str | None:
+    """自审登记表手填的整理本字，和现行包里的整理本字机械比对：一致才返回（可以当整理本同字依据传给「AI 不改书文已有字」闸），
+    包里没有或不一致返回 None（留待审）。登记表是人手填的，不直接信（GM3 12-24）。"""
+    try:
+        b = str(int(book)) if str(book).isdigit() else str(book)
+        row = self_review_rows(ws).get((b, int(u)))
+    except (TypeError, ValueError):
+        return None
+    reg = (row or {}).get("ref") or ""
+    if not reg or reg == "-":
+        return None
+    pk = pack_ref_char(ws, book, key)
+    return reg if pk and pk == reg else None
+
+
+# ── AI 不改书文已有字（CV0 12-24 21:17Z；21:20Z 补：己已巳放开、同义异体不论通道都留现字）──
+#: 这几种看图／刻形通道本来就是要改字（异义字）；但碰到登记过的同义异体对时一样留现字
+AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})
+#: 「只靠 AI 看图」的依据（用户 12-24 13:44 PST 在 A20 答「AI 只看图认字不算放行依据」，CV0 21:44Z 转述；范围待 CV0 给原文）：这几类事件的 basis 没有整理本／参校本同字就不放。
+#: 一处可改的表：config/ref_coord_tier.json 的 ``vision_only_basis``（列表），或环境变量 ``GUJI_VISION_ONLY_BASIS=a,b``（空串＝一条都不算）；都没有用上面的缺省。
+def vision_only_basis() -> frozenset:
+    """「只靠 AI 看图」的依据类别。**只许加严不许放宽**（CV0 21:51Z）：缺省表（AI_OVERWRITE_OK_BASIS）永远在里面，配置文件与环境变量
+    ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。"""
+    import os
+    extra: set[str] = set()
+    env = os.environ.get("GUJI_VISION_ONLY_BASIS")
+    if env:
+        extra |= {x.strip() for x in env.split(",") if x.strip()}
+    try:
+        from .cand_gate import _tier_cfg
+        cfg = _tier_cfg().get("vision_only_basis")
+        if isinstance(cfg, list):
+            extra |= {str(x) for x in cfg}
+    except Exception:  # noqa: BLE001
+        pass
+    return AI_OVERWRITE_OK_BASIS | frozenset(extra)
+#: 己已巳：用户 12-23 定「含义不同的形近字，文意高把握就放」（ai-team 通用/待审与裁定-现行口径.md「用户原话要点」，所有书一样）；CV0 12-24 21:20Z 只放这一组，日曰等其他字组不放
+OVERWRITE_WENYI_GROUP = frozenset("己已巳")
+
+
+def _is_placeholder_char(ch: str) -> bool:
+    return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
+
+
+def registered_variant(a: str, b: str) -> bool:
+    """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
+    try:
+        from ._cv import are_variants
+        from .near_pairs import registry_variant_pairs
+        return bool(are_variants(a, b) or frozenset((a, b)) in registry_variant_pairs())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None) -> bool:
+    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有整理本／参校本同字（``ref`` 等于 AI 字）。
+    land-web、collect、对账结案（review/settle_sync）共用这一处，免得「不落字」和「卡被关掉」两边口径不一。"""
+    if not new or basis not in vision_only_basis():
+        return False
+    return not (ref and (ref == new or (same is not None and same(ref, new))))
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None) -> str | None:
+    """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
+    ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
+    看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
+    import os
+    if os.environ.get("GUJI_AI_OVERWRITE"):
+        return None
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same):
+        # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
+        # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
+        return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
+    if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
+        return None
+    if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
+        return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
+    if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
+        return None
+    from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
+    if keep_existing_exempt(cur, new, book=book):
+        return None
+    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"

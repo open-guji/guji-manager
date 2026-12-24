@@ -76,7 +76,11 @@ def test_d_options_add_ref_and_libtop_only(monkeypatch):
     assert merge_extra_cand("于千子干", c0) == "于千子干"          # 缺省关
     monkeypatch.setenv("GUJI_CAND_D", "1")
     c = {"lib_top": ["子", "于", "予"], "ref": "予"}
-    assert merge_extra_cand("于千子干", c) == "于千子干予"          # 不展开近形组
+    out = merge_extra_cand("于千子干", c)
+    assert sorted(out) == sorted("于千子干予") and "cand_seed" in c         # 不展开近形组；开 D 时顺序随机、记种子（整理本字不再固定在末尾）
+    assert merge_extra_cand("于千子干", dict(c0, lib_top=["子", "于", "予"])) == merge_extra_cand("于千子干", dict(c0, lib_top=["子", "于", "予"]))   # 同格可复现
+    ends = {merge_extra_cand("于千子干", {"lib_top": ["子"], "ref": "予", "u": i})[-1] for i in range(40)}
+    assert len(ends) > 1                                            # 不是总在末尾
     assert merge_extra_cand("己已巳", {}) == "己已巳"
     assert _cand_src({"cand": "于子予", "lib_top": ["子"], "ref": "予"})["予"] == ["组或批候选", "整理本字"]
 

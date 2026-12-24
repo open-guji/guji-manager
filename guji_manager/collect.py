@@ -77,12 +77,12 @@ def bare(a: str) -> str:
     return ":".join(parts[1:]) if len(parts) == 4 else str(a)
 
 
-def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, same=None) -> dict[str, list]:
+def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, same=None, book: str | None = None) -> dict[str, list]:
     """``want``：{格: (人裁字, 来源)}。逐格对 book-text 现文分成：apply（要写）、already（已是这个字）、
     layout（格框对不上，等重放）、fig（以图代字格）、missing（book-text 没有这一格）。``box_problem(a)`` 返回 None＝对得上。"""
     eq = same or (lambda p, q: p == q)
     cur = _cells(char)
-    out: dict[str, list] = {k: [] for k in ("apply", "already", "layout", "fig", "missing")}
+    out: dict[str, list] = {k: [] for k in ("apply", "already", "layout", "fig", "missing", "ai_keep")}
     for a in sorted(want, key=_key):
         c, src = want[a]
         x = cur.get(a)
@@ -100,6 +100,11 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
         if why:
             out["layout"].append((a, old, c, src, why))
             continue
+        if str(src).startswith("AI"):
+            from .ai_hold import ai_overwrite_hold
+            if ai_overwrite_hold(old, c, "wenyi" if str(src).startswith("AI文意") else "vision", same=eq, book=book):
+                out["ai_keep"].append((a, old, c, src))      # CV0 12-24 21:17Z：AI 文意只给待审、缺字的格定字，书文已有字的格留现字挂待审；登记的同义异体对不论通道都留现字
+                continue
         out["apply"].append((a, old, c, src))
     return out
 
@@ -2146,7 +2151,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             if text_id in {"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"} and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
                 notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
                 want = {}
-        plan = plan_edits(char, want, box, same)
+        plan = plan_edits(char, want, box, same, book=book)
+        if plan["ai_keep"]:                        # 疑刻本异文单列表（收单路径没有载荷，库首位项留空）
+            from .cand_gate import suspect_log
+            suspect_log([(book, x[0], "", x[1], x[2], "收单", "", "", "") for x in plan["ai_keep"]])
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"  定字 {len(want)} 格：要写 {len(plan['apply'])}、已一致 {len(plan['already'])}、格框对不上等重放 "

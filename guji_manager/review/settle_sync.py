@@ -319,11 +319,25 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        e.submitted_by AS sby, e.confirmed_by AS cby,
        json_extract(e.extra, '$.channel_detail') AS chd, json_extract(e.extra, '$.selection') AS sel,
        json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
-       json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote
+       json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote,
+       json_extract(e.extra, '$.basis') AS ebasis
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
    AND e.kind IN (SELECT value FROM json_each(?))"""
+
+
+def _vision_only_event(rest) -> bool:
+    """``rest`` 是 _EV_SQL 在 plevel 之后的列：[0] 字、[2] 事件载荷 p（JSON）、[11] extra.basis。"""
+    from ..ai_hold import vision_only_unbacked
+    try:
+        shape = (rest[0] if rest else None) or ""
+        pj = rest[2] if len(rest) > 2 else None
+        p = json.loads(pj) if isinstance(pj, str) and pj else (pj if isinstance(pj, dict) else {})
+        basis = (rest[11] if len(rest) > 11 else None) or (p or {}).get("basis") or ""
+        return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
@@ -345,6 +359,9 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
             ev = {"kind": kind, "actor": actor, "batch": batch, "target": {"unit": unit, "key": key},
                   "payload": {k: x for k, x in (("v", v), ("source", source), ("level", plevel)) if x is not None}}
             if L.settles_cell(ev):
+                if level == "ai" and _vision_only_event(rest):
+                    # AI 只看图认字不算放行依据（用户 12-24）：这类决定落不了字，也就不能把卡关掉；卡留在待审（GM2 12-24，CV0 令）
+                    continue
                 if level == "ai" and is_jiazhu_key(key) and paused and not (
                         jiazhu_batch_open(batch) and jiazhu_batch_cell_ok(str(rest[0] or "") if rest else "", rest[2] if len(rest) > 2 else None, batch=batch)[0]):
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
@@ -472,8 +489,6 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
-    from .. import owner_ids as _oi                    # 读者票确认人要对本人名单；名单缺失走了退路要在结果里明说（GM2 12-23）
-    owner_legacy = _oi.legacy_used()
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
     text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     rt_ok = rt_why = None
@@ -486,9 +501,6 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
-    if owner_legacy:
-        res["owner_ids_legacy"] = "名单缺失，走了退路（内置旧名单）"
-        print("警告：对账用的本人名单缺失，走了退路（内置旧名单）：" + ws, file=__import__("sys").stderr)
     for s, hist, chapter in stores:
         if only_vols is not None and chapter.lstrip("0") not in {v.lstrip("0") for v in only_vols}:
             continue

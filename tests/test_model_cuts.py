@@ -38,6 +38,15 @@ def test_note_pairs_share_slot_and_following_char_continues():
     assert (a["x0"], a["x1"], b["x0"], b["x1"]) == (52.0, 96.0, 4.0, 52.0)
 
 
+def test_right_only_run_becomes_solo_but_pair_tail_stays_a():
+    """左边没字的一段＝單行小注（整格号、sub 空，框取右半）；双行小注末行缺左格的照旧是 a。"""
+    cells = mc.to_cells([["char", 100, 200], ["a", 200, 290], ["a", 290, 380]], _mapper(), CX, gap_x=52.0)
+    assert [(c["slot"], c["sub"], c["kind"], c["x0"]) for c in cells] == [
+        (1, None, "char", 4.0), (2, None, "jiazhu_solo", 52.0), (3, None, "jiazhu_solo", 52.0)]
+    cells = mc.to_cells([["a", 100, 190], ["b", 100, 190], ["a", 190, 280]], _mapper(), CX, gap_x=52.0)
+    assert [(c["slot"], c["kind"]) for c in cells] == [(1, "jiazhu_a"), (2, "jiazhu_a"), (1, "jiazhu_b")]
+
+
 @pytest.mark.parametrize("cuts, why", [
     ([["a", 100, 150], ["a", 150, 200], ["b", 100, 150], ["b", 150, 200], ["b", 200, 250]], "配不上"),
     ([["a", 100, 150], ["a", 150, 200], ["a", 200, 250], ["b", 100, 150]], "配不上"),
