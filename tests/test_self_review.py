@@ -299,7 +299,7 @@ def test_basis_machine_first_same_needs_pack_match(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, [row.replace("机器首选同字\t\t甲", "机器首选同字\t\t乙")])
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 机器首选≠放行字
 
-def _fake_pack(tmp_path, monkeypatch, ref_id="04:9:1:1a", ref="甲", machine="乙", mid="04:9:1:1a"):
+def _fake_pack(tmp_path, monkeypatch, ref_id="04:9:1:1a", ref="甲", machine="乙", mid="04:9:1:1a", main_ok=True):
     """GM3 12-24：造一个最小的产物包（align_ref 一页＋glyph_match 一页）和工作区，按 u 取现址用 _cur_addr 的替身。"""
     import json
     d = tmp_path / "wsX-book" / "products" / "04"
@@ -310,6 +310,8 @@ def _fake_pack(tmp_path, monkeypatch, ref_id="04:9:1:1a", ref="甲", machine="�
     monkeypatch.setenv("GUJI_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
     monkeypatch.setattr(H, "_cur_addr", lambda ws, book, u: {123: "9:1:1a", 124: "9:1:1b"}.get(int(u)))
+    if main_ok:
+        monkeypatch.setattr(H, "_pack_main_problem", lambda ws, d: None)   # main 包核对另有专门的测试
 
 
 def test_pack_ref_char_by_u_current_address(tmp_path, monkeypatch):
@@ -358,3 +360,27 @@ def test_note_with_wenyi_or_fixed_spelling_is_not_vision_only(monkeypatch):
     assert "留现字" in H.ai_overwrite_hold("木", "本", "jiazhu_song", note="文意")                  # 改现字仍按文意规矩留现字
     assert H.ai_overwrite_hold("己", "已", "jiazhu_song", note="文意") is None                      # 混用字组照放
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "jiazhu_song", note="文意")                # 登记的同义异体对仍拦
+
+
+def test_pack_must_be_central_main_original(tmp_path, monkeypatch):
+    """CV0 22:13Z：读的包要等于中心库现行 main 原样。副本包（取回后又跑过）、旧包（标签不是 main）、读不到标签／读不到 main 都拒收。"""
+    import json
+    from guji_manager.datastore.packs import products_digest
+    _fake_pack(tmp_path, monkeypatch, main_ok=False)
+    d = tmp_path / "wsX-book" / "products" / "04"
+    mark = d / ".pack.json"
+    (d / "align_ref" / "_manifest.jsonl").write_text('{"p":9}\n', encoding="utf-8")
+    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: "main-1")
+    get = lambda: H.pack_ref_char("wsX", "4", "9:1:1a", 123)               # noqa: E731
+    assert get() is None                                                   # 读不到本机标签（没有 .pack.json）：拒
+    mark.write_text(json.dumps({"label": "main-1", "how": "fetch", "digest": products_digest(d.parent, "04")}), encoding="utf-8")
+    assert get() == "甲"                                                   # 标签＝中心 main 且没再跑过：认
+    (d / "align_ref" / "_manifest.jsonl").write_text('{"p":9}\n{"p":10}\n', encoding="utf-8")
+    assert get() is None                                                   # 取回后又跑过（副本包）：拒
+    mark.write_text(json.dumps({"label": "main-1", "how": "fetch", "digest": products_digest(d.parent, "04")}), encoding="utf-8")
+    assert get() == "甲"
+    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: "main-2")
+    assert get() is None                                                   # 旧包：标签不是现行 main
+    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: None)
+    assert get() is None                                                   # 读不到中心 main：拒
+    assert H.pack_machine_char("wsX", "4", "9:1:1a", 123) is None          # 机器首选同一道门

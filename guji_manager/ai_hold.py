@@ -495,7 +495,51 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         return None
     if u is not None and _cur_addr(ws, book, u) != a:
         return None
+    if _pack_main_problem(ws, d):                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
+        return None
     return d, f"{d.name}:{a}"
+
+
+_MAIN_LABEL_CACHE: dict = {}
+
+
+def _central_main_label(ws: str, vol: str) -> str | None:
+    """中心库这册现行 main 包标签（进程内缓存 5 分钟）；读不到＝None。"""
+    import time
+    k = (ws, vol)
+    hit = _MAIN_LABEL_CACHE.get(k)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        from .datastore.packs import main_label
+        lab = main_label(vol, ws=ws)
+    except Exception:  # noqa: BLE001
+        return None
+    if lab:
+        _MAIN_LABEL_CACHE[k] = (time.time(), lab)
+    return lab
+
+
+def _pack_main_problem(ws: str, d) -> str | None:
+    """本机 ``products/<册>`` 是不是中心库现行 main 包原样：``.pack.json`` 记的标签＝中心 main 标签，且取回后一页没再跑过（摘要对得上）。
+    不是／读不到标签／读不到中心 main → 原因（调用方当不信、拒收）。"""
+    import json as _json
+    try:
+        mk = _json.loads((d / ".pack.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "本机包没有取包标记（.pack.json），不知道是哪个包"
+    try:
+        from .datastore.packs import products_digest
+        if mk.get("digest") != products_digest(d.parent, d.name):
+            return "本机包取回／存出之后又跑过（副本包），不是 main 原样"
+    except Exception:  # noqa: BLE001
+        return "读不到本机包摘要"
+    main = _central_main_label(ws, d.name)
+    if not main:
+        return "读不到中心库现行 main 标签"
+    if mk.get("label") != main:
+        return f"本机包是 {mk.get('label')}，中心 main 是 {main}（旧包或副本）"
+    return None
 
 
 def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
