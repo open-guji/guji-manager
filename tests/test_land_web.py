@@ -872,3 +872,22 @@ def test_pair_hold_other_voter_later_vote_wins_and_undo_only_voids_own():
     a_undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": now - 100000, "via": "pair_undo"}
     got2 = L.latest_votes([{"value": a_pair}, {"value": b_later}, {"value": a_undo}])
     assert [v["char"] for v in got2] == ["逹"]                                            # 甲撤自己的 pair，乙的票照落
+
+
+def test_cell_file_reader_level(tmp_path):
+    """点名表认 reader 级（读者／匿名票书线看图核过）：须有出处；事件 actor=user、level=reader；不认的级别报错。"""
+    import pytest
+    from guji_manager import land_web as L
+    f = tmp_path / "c.tsv"
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\treader\tQTW/anon-old\t全唐文匿名老票25格看图结论-1224\n", encoding="utf-8")
+    cells = L._read_cells(str(f))
+    assert cells[0]["level"] == "reader" and cells[0]["prov"]
+    evs = L.cell_event_rows([{"_vol": "056", "u": 5259, "char": "甚", "_bt_a": "27:7:2", "_cf_level": "reader", "_cf_src": "QTW/anon-old",
+                              "prov": "x", "_cf_batch": "b"}], "2026-12-24T22:00:00Z")
+    assert evs[0]["actor"] == "user" and evs[0]["payload"]["level"] == "reader"
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\treader\tQTW/anon-old\t\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="必须写「出处」"):
+        L._read_cells(str(f))
+    f.write_text("册\tu\t字\t格号\t级别\t来源\t出处\n056\t5259\t甚\t27:7:2\tmember\tQTW/x\tp\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="ai／human／reader"):
+        L._read_cells(str(f))

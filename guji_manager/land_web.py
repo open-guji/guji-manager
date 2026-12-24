@@ -452,8 +452,9 @@ SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.:-]+)?$")        # 线名／
 
 
 def _read_cells(path) -> list[dict] | None:
-    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human）**、**来源（线名／用途）**、批（可空）。
-    级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。"""
+    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
+    级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。
+    reader＝读者级（非用户本人的网站读者／匿名票，书线看图核过）：也须有出处，且只在书文现字已等于票字时补一条读者级事件，不改书文（12-24，匿名老票 25 格）。"""
     if not path:
         return None
     import csv
@@ -463,12 +464,12 @@ def _read_cells(path) -> list[dict] | None:
             lv = (r.get("级别") or "").strip().lower()
             src = (r.get("来源") or "").strip()
             prov = (r.get("出处") or "").strip() or None
-            if lv not in ("ai", "human"):
-                raise SystemExit(f"点名表第 {n} 行：「级别」必填，只认 ai／human（AI 判的写 ai），现为 {lv!r}")
+            if lv not in ("ai", "human", "reader"):
+                raise SystemExit(f"点名表第 {n} 行：「级别」必填，只认 ai／human／reader（AI 判的写 ai，读者／匿名票写 reader），现为 {lv!r}")
             if not SRC_RE.match(src) or src.lower().startswith(("member", "anon")):
                 raise SystemExit(f"点名表第 {n} 行：「来源」必填，写线名／用途，ASCII（如 GM2/fill-gap），不许是会员号／匿名号，现为 {src!r}")
-            if lv == "human" and not prov:
-                raise SystemExit(f"点名表第 {n} 行：级别=human 必须写「出处」（用户原话的时间与位置／evt_／卡号）")
+            if lv in ("human", "reader") and not prov:
+                raise SystemExit(f"点名表第 {n} 行：级别={lv} 必须写「出处」（用户原话的时间与位置／evt_／卡号／看图结论文件）")
             out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
                         "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None})
     return out
@@ -486,7 +487,7 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
         rev = (source_revs or {}).get(v["_vol"])
-        out.append({"actor": "user" if v["_cf_level"] == "human" else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
+        out.append({"actor": "user" if v["_cf_level"] in ("human", "reader") else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
                     "reviewer": v["_cf_src"], "seq": i, "source_format": "server",
                     "target": {"anchor": {"u": int(v["u"]), **({"source_rev": rev} if rev is not None else {})},
                                "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{a}", "page": int(page), "slot": int(slot),
@@ -1572,6 +1573,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     slow[why.split("（")[0]] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
                     continue
+            if changed and v.get("_cell_file") and v.get("_cf_level") == "reader":     # 读者级点名只补事件、不改书文
+                slow["读者级点名只补事件，书文现字与票字不同，不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "读者级点名只补事件，书文现字与票字不同，不落"))
+                continue
             v["_changed"] = bool(changed)
             ready.append(v)
             if changed:
@@ -1796,7 +1801,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
-    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human、来源 线名/用途 必填；格号、出处、批 可选；level=human 必须有出处）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
+    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批 可选；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
