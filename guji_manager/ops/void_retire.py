@@ -167,7 +167,12 @@ def _u_of(a: dict):
 
 def _ai_fixed(a: dict) -> bool:
     """来路由 human 改正为 auto 的 AI 批样本：evidence 带 prov_fix（来路改正的留痕）。"""
-    return bool(_ev_of(a).get("prov_fix"))
+    ev = a.get("evidence")
+    try:
+        ev = json.loads(ev) if isinstance(ev, str) else (ev or {})
+    except Exception:  # noqa: BLE001
+        ev = {}
+    return bool(ev.get("prov_fix"))
 
 
 def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = None) -> dict:
