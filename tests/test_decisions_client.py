@@ -135,3 +135,19 @@ def test_check_target_ints():
     for bad in ("8a", "7", True):
         with pytest.raises(ValueError):
             check_target_ints({"id": "x", "extra": {"_ev": {"target": {"slot": bad}}}})
+
+
+def test_normalize_book_old_name_to_current():
+    from guji_manager.decisions_client import normalize_book
+    d = {"ws": "w", "id": "x", "book": "002", "cellKey": "002:5:4:9",
+         "extra": {"_ev": {"target": {"book": "002", "key": "002:5:4:9"}}}}
+    assert normalize_book(d, names=["1", "2", "3"]) is True
+    assert d["book"] == "2" and d["cellKey"] == "2:5:4:9"
+    assert d["extra"]["_ev"]["target"] == {"book": "2", "key": "2:5:4:9"}
+
+
+def test_normalize_book_leaves_current_and_unknown():
+    from guji_manager.decisions_client import normalize_book
+    for names, book in ((["001", "002"], "002"), (["1", "2"], "9"), (["02", "2"], "002")):
+        d = {"ws": "w", "id": "x", "book": book, "cellKey": f"{book}:1:1:1"}
+        assert normalize_book(d, names=names) is False and d["book"] == book
