@@ -51,11 +51,7 @@ def judge(bbox, key: str, cells: dict) -> str:
 def _store_cells(book: str, page: int) -> dict | None:
     """现行产物里这一页各格的框：{"页:列:格[子]": bbox}；读不到返回 None。"""
     try:
-        from open_guji_cv.feedback.bindings import _cell_index
-        from open_guji_cv.core.spec import page_key
-        from open_guji_cv.products.kinds.cells import CELLS_KIND  # noqa: F401
-        from open_guji_cv.products.store import ProductStore
-        from open_guji_cv.report.slots import CELLS_KIND as CK, cells_step
+        from ._cv import _cell_index, page_key, ProductStore, CELLS_KIND as CK, cells_step
         cur = ProductStore().read(book, cells_step(book), page_key(page), CK)
     except Exception:  # noqa: BLE001
         return None

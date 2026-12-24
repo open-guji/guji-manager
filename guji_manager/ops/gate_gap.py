@@ -14,6 +14,17 @@ import tempfile
 from pathlib import Path
 
 
+def _book_page(target: dict) -> tuple:
+    """同 cv core.event_files._book_page（私有名，不走门面；口径一致）。"""
+    book, page = target.get("book"), target.get("page")
+    if book and page is not None:
+        return book, page
+    parts = str(target.get("key") or "").removeprefix("v2:").split(":")
+    if len(parts) >= 2 and parts[1].isdigit():
+        return book or parts[0], int(parts[1])
+    return book, page
+
+
 def _shape(e: dict):
     p = e.get("payload") or {}
     return (p.get("v"), p.get("shape"))
@@ -36,8 +47,7 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
     """三分（CV2 12-24）：悬空（被丢、同 u 没有别的过闸行）／顶替字不同（同 u 有过闸行但字或种类不同，仍会丢人裁）／顶替同字。
     覆盖 text_decision 全部种类（confirm、seg_defect、not_a_char、damaged…）和 events 表的 human 事件（cutline 等）；
     口径与 cv core/dropped_rulings 对齐：u 取 payload.u 或锚 u，没有 u 的页级事件被丢就算悬空。"""
-    from open_guji_cv.core.decision_rows import row_to_event_dict
-    from open_guji_cv.core.event_files import RevGate, _book_page
+    from .._cv import decision_row_to_event as row_to_event_dict, RevGate
     from ..ai_hold import blocked_human
     from ..decisions_client import DecisionsClient
     from ..land_web import _d1, q

@@ -119,8 +119,9 @@ def check_source_rev(d: dict, ws: str | None = None) -> None:
         return
     if ws not in _SRC_REVS:
         try:
-            from .artifact_human import book_source_revs
-            _SRC_REVS[ws] = book_source_revs(ws)
+            import importlib
+            # 晚绑定：artifact_human 拉进一大串模块，静态 import 会把 decisions_client 并进老环（tests/test_import_cycles）
+            _SRC_REVS[ws] = importlib.import_module("guji_manager.artifact_human").book_source_revs(ws)
         except (Exception, SystemExit) as e:  # noqa: BLE001  没令牌时 _d1 会 SystemExit
             _SRC_REVS[ws] = {}
             print(f"⚠ 查不到 {ws} 的册 source_rev（{type(e).__name__}），本次写入没做锚检查", file=sys.stderr)
