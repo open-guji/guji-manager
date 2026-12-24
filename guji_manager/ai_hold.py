@@ -730,7 +730,7 @@ def cv_hold_pair(a: str, b: str) -> bool:
     """cv 的「异体拦」白名单（seed_admit_pick.is_variant_hold_pair，cv v0.12.32 起）：同属 near 组但要当同义异体拦的五对（賓賔、宫宮、塡填、宼寇、候𠉀），
     cv 的 is_variant_pair 总规则不认它们。manager 的异体闸再问一遍；旧版 cv 没有这个函数＝不报错、当 False（那时靠 are_variants／登记表）。"""
     try:
-        from open_guji_cv.steps.seed_admit_pick import is_variant_hold_pair
+        from ._cv import is_variant_hold_pair
     except Exception:  # noqa: BLE001
         return False
     try:

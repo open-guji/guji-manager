@@ -298,12 +298,11 @@ def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
     import sys, types
     monkeypatch.undo()
     assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
-    mod = types.ModuleType("open_guji_cv.steps.seed_admit_pick")
-    mod.is_variant_hold_pair = lambda a, b: {a, b} == {"賓", "賔"}
-    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod)
+    from guji_manager import _cv
+    monkeypatch.setitem(_cv.__dict__, "is_variant_hold_pair", lambda a, b: {a, b} == {"賓", "賔"})
     assert H.cv_hold_pair("賓", "賔") and not H.cv_hold_pair("甲", "乙")
-    mod2 = types.ModuleType("open_guji_cv.steps.seed_admit_pick")      # 没有该函数的旧版
-    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod2)
+    monkeypatch.delitem(_cv.__dict__, "is_variant_hold_pair")
+    monkeypatch.setitem(_cv._FALLBACK, "is_variant_hold_pair", ("steps.no_such_mod", "x"))   # 旧版：取不到
     assert H.cv_hold_pair("賓", "賔") is False
     # 自造异体数据（不依赖本机 cv 的异体表版本）：把这五对放进 are_variants 的替身，registered_variant 都拦
     from guji_manager import _cv
