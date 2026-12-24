@@ -1,0 +1,1 @@
+- 新增 `guji cell at 清单.tsv`／`guji cell gap 缺口.tsv`（统一取格，CV0 N11）：按 u 取书文现址、cord 框、现书文字、source_rev；u 退役／并入／超 u_max／没有框／旧址变了／旧址没带 source_rev 都逐条报错，不取邻格。（GM2 12-24）
