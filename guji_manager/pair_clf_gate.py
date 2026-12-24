@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,15 +27,21 @@ def is_pair_clf(rec: dict | None) -> bool:
 
 
 #: 过关清单（唯一一份，CV3 脚本出，cv 与 manager 都读它；CV0 22:37Z 定稿，依据是 KX 转述的用户的话，非用户在本项目所说；ai-team domain/CV/CV3/异体分类器过关清单-1224/）：
-#: cv 仓 ``config/groups/pair_clf_pass.json`` = {clf, rows:[{clf,pair,book,n_exam,n_err,upper95,exam_list,exam_sha256,basis,passed}], combined_ok…}。
-#: 从 cv 检出／安装目录读（``_cv.cv_repo()``，环境变量 GUJI_CV_ROOT 优先）；GUJI_PAIR_CLF_PASSLIST 可指别的文件（测试用）。读不到、缺项、指纹不符＝空清单（没有任何对过关）。
-PASS_REL = "config/groups/pair_clf_pass.json"
-ROW_FIELDS = ("clf", "pair", "book", "n_exam", "n_err", "upper95", "exam_list", "exam_sha256", "basis")
-MIN_EXAM = 30            # 每个「字对×书」至少这么多格考题、零错
-MAX_MERGED_UPPER = 0.01  # 开通的对合并错率上界（单侧 95%）
+#: cv 仓 ``config/groups/pair_clf_passlist.tsv``，表头须有九列（多出的列不报错）：clf 权重指纹、pair 字对、book 工作区 id、n_exam、n_wrong、upper（0~1）、exam_path、exam_sha256、basis。
+#: 缺省从 cv 检出／安装目录读（``_cv.cv_repo()``，GUJI_CV_ROOT 优先）；GUJI_PAIR_CLF_PASSLIST 可指别的文件。读不到、缺列、指纹不止一个＝空清单（写日志说明原因）。
+#: manager 自己重算门槛，不信清单里写的「通过」：每行 n≥30 且零错，通过行合并 N 的单侧 95% 上界≤1%（N≥299）才开。字对按无序比较。
+PASS_REL = "config/groups/pair_clf_passlist.tsv"
+PASSLIST_COLS = ("clf", "pair", "book", "n_exam", "n_wrong", "upper", "exam_path", "exam_sha256", "basis")
+MIN_EXAM = 30
+MAX_MERGED_UPPER = 0.01
 #: manager 自己的停用名单：只能减、不能加（落过后用户点出不同的字，该对在该书自动停放）。``config/pair_clf_stopped.json`` 或 ``GUJI_PAIR_CLF_STOPPED`` 指的 JSON：{"<书>": ["髙高", …]}
 STOPPED_ENV = "GUJI_PAIR_CLF_STOPPED"
 _STOPPED_CFG = Path(__file__).with_name("config") / "pair_clf_stopped.json"
+_log = logging.getLogger(__name__)
+
+
+def _pairkey(pair: str | None) -> frozenset:
+    return frozenset(str(pair or "").strip())
 
 
 def _passlist_path(path: str | None = None) -> Path | None:
@@ -45,33 +52,46 @@ def _passlist_path(path: str | None = None) -> Path | None:
     try:
         from ._cv import cv_repo
         return cv_repo() / PASS_REL
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        _log.warning("pair_clf 过关清单：找不到 cv 仓（%s），按没有清单处理", e)
         return None
 
 
 def _read_passlist(path: str | None = None) -> tuple[str | None, dict]:
-    """→ (权重指纹, {(书, 对): 考题数})：通过项。读不到、缺项、行指纹≠清单指纹、不合格、合并上界超 1%＝都不放（返回空）。"""
+    """→ (权重指纹, {(书, 无序对): 考题数})：通过项。读不到、缺列、指纹不止一个、行不合格、合并上界超 1%＝都不放（返回空）；原因写日志。"""
+    import csv
     p = _passlist_path(path)
+    if p is None:
+        return None, {}
     try:
-        d = json.loads(p.read_text(encoding="utf-8")) if p else {}
-    except (OSError, ValueError):
+        with open(p, encoding="utf-8", newline="") as f:
+            rd = csv.DictReader(f, delimiter="\t")
+            miss = [c for c in PASSLIST_COLS if c not in (rd.fieldnames or [])]
+            if miss:
+                _log.warning("pair_clf 过关清单 %s 缺列 %s，整份不收", p, miss)
+                return None, {}
+            rows = [r for r in rd if (r.get("clf") or "").strip()]
+    except OSError as e:
+        _log.warning("pair_clf 过关清单读不到（%s），没有任何对过关", e)
         return None, {}
-    fp = d.get("clf") if isinstance(d, dict) else None
-    if not fp or not isinstance(d.get("rows"), list):
+    fps = {r["clf"].strip() for r in rows}
+    if len(fps) != 1:
+        _log.warning("pair_clf 过关清单权重指纹有 %d 个，整份不收", len(fps))
         return None, {}
+    fp = next(iter(fps))
     ok: dict = {}
-    for r in d["rows"]:
+    for r in rows:
         try:
-            if not isinstance(r, dict) or r.get("clf") != fp or any(not str(r.get(c) or "").strip() for c in ROW_FIELDS if c != "n_err"):
-                continue
-            n, k = int(r["n_exam"]), int(r["n_err"])
-            if n < MIN_EXAM or k != 0 or not r.get("passed") or not (0 <= float(r["upper95"]) <= 1):
-                continue
-        except (ValueError, TypeError, KeyError):
+            n, k, up = int(r["n_exam"]), int(r["n_wrong"]), float(r["upper"])
+        except (ValueError, TypeError):
             continue
-        ok[(str(r["book"]).strip(), str(r["pair"]).strip())] = n
+        if any(not (r.get(c) or "").strip() for c in PASSLIST_COLS if c != "n_wrong") or n < MIN_EXAM or k != 0 or not (0 <= up <= 1):
+            continue
+        ok[(r["book"].strip(), _pairkey(r["pair"]))] = n
     N = sum(ok.values())
-    if not ok or 1 - 0.05 ** (1 / N) > MAX_MERGED_UPPER:      # 合并 N 格零错的单侧 95% 上界；≤1% 约需 N≥299
+    if not ok or 1 - 0.05 ** (1 / N) > MAX_MERGED_UPPER:      # 合并 N 格零错的单侧 95% 上界
+        if ok:
+            _log.warning("pair_clf 过关清单合并考题 N=%d，上界>1%%，一对都不开", N)
         return fp, {}
     return fp, ok
 
@@ -92,7 +112,7 @@ def accepted(book: str | None, pair: str | None, clf: str | None = None, passlis
     if not (book and pair and clf) or _stopped(book, pair):
         return False
     fp, ok = _read_passlist(passlist)
-    return bool(fp and clf == fp and (str(book), str(pair)) in ok)
+    return bool(fp and clf == fp and (str(book), _pairkey(pair)) in ok)
 
 
 def _pair_of(rec: dict) -> str | None:
