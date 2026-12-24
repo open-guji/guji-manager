@@ -2110,6 +2110,20 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             chars["pending_first_choice"] = filled
         if ref_only:
             notes.append(f"待审首选字只有整理本对位／上下文、没有图像证据，{len(ref_only)} 格留 □ 挂待审：" + "、".join(f"{a}「{c}」" for a, c, _ in ref_only[:8]))
+    if merge:
+        # 整列新包字与书文大面积不同（像整理本对位错位／读字整列跑偏，脉经 5:34:9）：保现字门已把这些格留住，但整列都变要单独报警，交 CV 看原因
+        _held: dict[str, list[str]] = {}
+        for _k in ("keep_text", "ai_hold", "protected_conflict", "recheck_keep", "ruling_not_user"):
+            for _a, _cur, _nw, _out in chars.get(_k) or []:
+                _m = re.match(r"^(\d+):(\d+):", _a)
+                if _m and _cur not in (None, BLANK) and _nw not in (None, BLANK) and _cur != _nw and _a not in _held.get(f"{_m[1]}:{_m[2]}", []):
+                    _held.setdefault(f"{_m[1]}:{_m[2]}", []).append(_a)
+        _cols = {k: v for k, v in _held.items() if len(v) >= 4}
+        if _cols:
+            _msg = "；".join(f"{k} 列 {len(v)} 格" for k, v in sorted(_cols.items()))
+            notes.append(f"⚠ 整列新包字与书文现字不同（≥4 格，像对位错位或读字整列跑偏，书文已保住，请 CV 查原因）：{_msg}")
+            print(f"!! 整列新包字与书文大面积不同：{_msg}", file=sys.stderr)
+            hold_report["col_alert"] = sorted(_cols)
     figs = {a for a, x in _chars(new_char) if x.get("fig") is not None}
     fig_over = {a: c for a, c in prot_new.items() if a in figs}
     if fig_over:      # 人裁过字、新包定为以图代字格（图形票）：格里只能是 □，字的说明在 fig；只报不停
