@@ -149,7 +149,8 @@ def cv_actors() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         try:
             import typing
-            from open_guji_cv.feedback.events import Event
+            from ._cv import feedback_events_mod as _fe
+            Event = _fe.Event
             return frozenset(typing.get_args(Event.model_fields["actor"].annotation))
         except Exception:  # noqa: BLE001
             return frozenset()
@@ -165,7 +166,8 @@ LEVELS_OK = frozenset({"human", "ai", "machine", "reader", "model"})
 def cv_kinds() -> frozenset[str]:
     try:
         import typing
-        from open_guji_cv.feedback.events import Event
+        from ._cv import feedback_events_mod as _fe
+        Event = _fe.Event
         return frozenset(typing.get_args(Event.model_fields["kind"].annotation)) | ROW_KINDS_EXTRA
     except Exception:  # noqa: BLE001
         return frozenset()
