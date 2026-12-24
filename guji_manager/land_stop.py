@@ -108,14 +108,36 @@ def check(ws: str, vol, page, u=None) -> str | None:
     return None
 
 
-def ab_blocked(ws: str, addr) -> str | None:
-    """四本、list 开着时：书文格地址带 a/b（夹注半格）的一律先收着不落（GM2 12-24 14:42Z：整列差位时单改对一格，旁边仍错位）。
-    GUJI_LAND_STOP_AB_OK=1 才放（等 CV4 把夹注差位的列扫进名单后再开）。不是这四本、list 没开、地址不带 a/b：None。"""
-    if not active() or ws not in COVERED or os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() == "1":
+def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
+    """book-text 现行文本里，addr 所在列（同页同列）上下相邻两格的字（按列内顺序，含夹注半格）。找不到列或格＝空表。"""
+    page, col = str(addr).split(":")[:2]
+    for p in char_doc.get("pages") or []:
+        for c in p.get("columns") or []:
+            cells = c.get("cells") or []
+            for i, x in enumerate(cells):
+                if x.get("a") == addr:
+                    out = []
+                    for j in (i - 1, i + 1):
+                        if 0 <= j < len(cells) and cells[j].get("c"):
+                            out.append(str(cells[j]["c"]))
+                    return out
+    return []
+
+
+def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
+    """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
+    GUJI_LAND_STOP_AB_OK 没设＝一律先收着不落（整列差位时单改对一格，旁边仍错位）；
+    GUJI_LAND_STOP_AB_OK=1＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    不是这四本、list 没开、地址不带 a/b：None。"""
+    if not active() or ws not in COVERED:
         return None
     a = str(addr or "")
-    if a and a[-1] in "ab" and a.rstrip("ab") != a:
+    if not a or a[-1] not in "ab" or a.rstrip("ab") == a:
+        return None
+    if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
         return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
+    if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+        return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
     return None
 
 

@@ -347,3 +347,21 @@ def test_ab_blocked_only_four_books_when_active(lists, monkeypatch):
     assert LS.ab_blocked(HS, None) is None
     monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
     assert LS.ab_blocked(HS, "29:1:5a") is None                  # 开关放行
+
+
+def _doc():
+    return {"pages": [{"columns": [{"cells": [
+        {"a": "5:2:1", "c": "甲"}, {"a": "5:2:2a", "c": "乙"}, {"a": "5:2:2b", "c": "丙"}, {"a": "5:2:3", "c": "丁"}]}]}]}
+
+
+def test_ab_ok_neighbor_same_blocks_only_that_cell(lists, monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    d = _doc()
+    assert LS.ab_blocked(HS, "5:2:2a", "戊", d) is None                    # 票字与相邻格都不同：照落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "甲", d)                   # 与上一格同字：整列差位嫌疑，先不落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "丙", d)                   # 与下一格（夹注另一半）同字
+    assert LS.ab_blocked(HS, "5:2:3", "甲", d) is None                      # 正文格（不带 a/b）不查这道
+    assert LS.ab_blocked(QTW, "5:2:2a", "甲", d) is None                    # 不是四本不管
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK")
+    assert "先收着" in LS.ab_blocked(HS, "5:2:2a", "戊", d)                 # 开关没开仍整体收着
