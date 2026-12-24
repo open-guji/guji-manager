@@ -1,1 +1,0 @@
-- PATCH（GM2，ZM 12-03 殿本 43）：标 main 后自动 land 补漏——「没上过站」不再只看本机 landed.json，数据目录里已有该册待审条目文件也算上过站；自动 land 起不来时打印手跑次序（uid sync→land --apply→online_lists --audit）；`follow_main` 在 land 前先按新 main 入账。（PR 1707 在最新 dev 上重做）
