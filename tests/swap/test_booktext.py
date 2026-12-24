@@ -1608,3 +1608,25 @@ def test_merge_nonuser_ruling_does_not_change_real_char():
     assert run("清間", "清閒", ai_hold={"1:1:2": "閒"}, nonuser=set())[0] == ["清", "閒"]   # 用户本人裁定：照包字落
     assert run("清間", "清閒", ai_hold={"1:1:2": "閒"}, nonuser=None)[0] == ["清", "閒"]    # 关掉：旧行为
     assert run("清□", "清上", ai_hold={"1:1:2": "上"}, nonuser={"1:1:2"})[0] == ["清", "上"]  # 书文 □：仍可落裁定字
+
+
+def test_load_fix_list_and_merge_fix_ok(tmp_path):
+    """书线已确认错字清单：逐格（书／册／u／现字／新字／依据）、不收通配；现字、新字对得上才放行改字。"""
+    old_c = _char({1: "清間"})
+    for i, c_ in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        c_["u"] = 100 + i
+    u2 = old_c["pages"][0]["columns"][0]["cells"][1]["u"]
+    f = tmp_path / "fix.tsv"
+    f.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t間\t閒\t看图确认\n", encoding="utf-8")
+    ok, notes, errs = bt.load_fix_list(str(f), "1", 1, old_c)
+    assert ok == {"1:1:2": ("間", "閒")} and not errs
+    new_c = _char({1: "清閒"})
+    rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=True, fix_ok=ok)
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒" and rep["fix_list"]
+    new2 = _char({1: "清閒"})
+    bt.merge_chars(old_c, new2, rows, keep_text=True, strict_blank=True, fix_ok={"1:1:2": ("間", "閑")})   # 新字对不上：不放行
+    assert new2["pages"][0]["columns"][0]["cells"][1]["c"] == "間"
+    g = tmp_path / "bad.tsv"
+    g.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t*\t閒\t看图\n脉经\t1\t{u2}\t間\t閒\t\n", encoding="utf-8")
+    assert len(bt.load_fix_list(str(g), "1", 1, old_c)[2]) == 2                                         # 通配、依据空：错误
