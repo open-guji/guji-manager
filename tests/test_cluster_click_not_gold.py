@@ -32,3 +32,14 @@ def test_no_lib_batch():
     assert is_no_lib_batch({"id": "evt_zm-ai-confirm-20261223i_x_1"})
     assert not is_no_lib_batch({"batch": "R-kx-requery-1224"})
     assert is_cluster_click({"batch": "R-kx-cluster-1224r"}) and is_cluster_click({"batch": "R-kx-cluster-1223-04a"})
+
+
+def test_no_lib_batch_wildcard(tmp_path, monkeypatch):
+    from guji_manager.feedback import levels as LV
+    f = tmp_path / "n.txt"
+    f.write_text("zuzi-ai-20261224\nR-*-zuzi-ai-*\n*\n", encoding="utf-8")
+    monkeypatch.setattr(LV, "_NOLIB_F", f)
+    assert LV.is_no_lib_batch({"batch": "zuzi-ai-20261224a"})
+    assert LV.is_no_lib_batch({"batch": "R-988g89tszv-zuzi-ai-20261223c"})
+    assert LV.is_no_lib_batch({"id": "evt_zuzi-ai-20261224_000001"})
+    assert not LV.is_no_lib_batch({"batch": "R-kx-requery-1224"})      # 裸 * 不生效
