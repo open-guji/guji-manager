@@ -42,33 +42,54 @@ def parse_num(s: str) -> int | None:
     return None
 
 
+def _col_text(col: dict) -> str:
+    return "".join(x.get("c", "") for x in col.get("cells") or [])
+
+
 def column1_text(page: dict) -> str:
     for col in page.get("columns") or []:
         if col.get("col") == 1:
-            return "".join(x.get("c", "") for x in col.get("cells") or [])
+            return _col_text(col)
     return ""
 
 
+def _parse_title(t: str):
+    if "卷" not in t or len(t) > 24:
+        return None
+    m = _TITLE.match(t)
+    if not m or len(m["pre"]) < 2:        # 要有书名前缀（「欽定全唐文卷…」）；单列的「卷十四」不是卷题
+        return None
+    num = m["num"]
+    if _SKIP_NUM.match(num):
+        return None
+    sf = m["suf"] or ""
+    kind = "目錄" if sf.startswith("目") else ("終" if sf in ("終", "终") else ("考證" if sf else "正文"))
+    n = parse_num(re.sub(r"(之?[上中下])+$", "", num))      # 「卷二十七下之上」按 27 记，同一卷分上下相等不算断
+    return {"text": t, "pre": m["pre"], "num": n, "kind": kind, "unparsed": n is None}
+
+
 def titles(char: dict) -> list[dict]:
-    """一册里的卷题行：[{page, text, num, kind(正文|目錄|終), unparsed}]；不是卷题形的列不收，上/中/下／首等放过不收。"""
+    """一册里的卷题行：[{page, col, tail, text, pre, num, kind(正文|目錄|終|考證), unparsed}]。
+    卷首题（第 1 列）和卷末题（别的列，如後漢書最左列）、一页里新卷开头的题都收，一起按读序排：卷末题与本卷卷首题同号，
+    相等算接得上，读错的卷末题和前后都对不上会被报。一页上有 ≥3 列都形如卷题的是总目页（一页列好几卷），整页不收。
+    上／中／下、卷首、附卷等放过不收。"""
     out = []
     for pg in char.get("pages") or []:
-        t = column1_text(pg)
-        if "卷" not in t or len(t) > 24:
+        cand = []
+        for col in pg.get("columns") or []:
+            d = _parse_title(_col_text(col))
+            if d:
+                cand.append((col.get("col"), d))
+        if len(cand) >= 3:
             continue
-        m = _TITLE.match(t)
-        if not m:
-            continue
-        if len(m["pre"]) < 2:        # 要有书名前缀（「欽定全唐文卷…」）；总目里单列的「卷十四」不是卷题
-            continue
-        num = m["num"]
-        if _SKIP_NUM.match(num):
-            continue
-        sf = m["suf"] or ""
-        kind = "目錄" if sf.startswith("目") else ("終" if sf in ("終", "终") else ("考證" if sf else "正文"))
-        n = parse_num(re.sub(r"(之?[上中下])+$", "", num))      # 「卷二十七下之上」按 27 记，同一卷分上下相等不算断
-        out.append({"page": int(pg.get("page", 0)), "pre": m["pre"], "text": t, "num": n, "kind": kind, "unparsed": n is None})
+        for c, d in cand:
+            out.append({**d, "page": int(pg.get("page", 0)), "col": c, "tail": c != 1})
     return out
+
+
+def _pre_match(pre: str, top: str) -> bool:
+    """前缀对得上最常见前缀；前缀里的 □（缺字）当通配。"""
+    return len(pre) == len(top) and all(a == b or a == "□" or b == "□" for a, b in zip(pre, top))
 
 
 def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_titles: int = 3) -> dict:
@@ -83,9 +104,10 @@ def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_
     for vol, ch in vols:
         for t in titles(ch):
             allt.append({**t, "vol": vol})
-    pre_n = Counter(t["pre"] for t in allt)
+    pre_n = Counter(t["pre"] for t in allt if "□" not in t["pre"])
     top = pre_n.most_common(1)[0][0] if pre_n else ""
-    allt = [t for t in allt if t["pre"] == top]
+    allt = [t for t in allt if top and _pre_match(t["pre"], top)]
+    allt.sort(key=lambda t: (len(t["vol"]), t["vol"], t["page"], t["col"] or 0))      # 读序：册、页、列（第 1 列在右，先读）
     if len(allt) < min_titles:
         return {"skipped": True, "n_titles": len(allt), "prefix": top, "findings": []}
     findings = []
@@ -103,7 +125,9 @@ def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_
         slack = 0                      # 刚报过一个「像读错」的题，它占了一卷的位置：下一题允许多跳一卷
         for i, t in enumerate(seq):
             if t["unparsed"]:
-                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "why": "卷号读不成数", "level": "hard"})
+                unread = "□" in t["text"].split("卷", 1)[-1]          # 卷号里有 □＝没识别出来（待审里），提示级
+                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft" if unread else "hard",
+                                 "why": "卷号含 □（没识别出）" if unread else "卷号读不成数"})
                 slack = 1                  # 读不成数的题也占一卷的位置
                 continue
             if prev is None or _ok(prev["num"], t["num"], kind, slack) or (slack and t["num"] - prev["num"] <= 1 + slack):
@@ -115,10 +139,10 @@ def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_
                 findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "why": why, "level": "hard"})
                 slack = 1
                 continue                      # 只报这一题，prev 不动
-            soft = t["num"] > prev["num"]          # 往前跳：多半是那几卷的题行没识别出来／缺卷／总目页，提示级；倒退才算硬错
+            soft = t["num"] > prev["num"] or t["num"] <= 1     # 往前跳：多半是漏识别／缺卷／总目页；回到卷一＝总目之后正文开始。都是提示级，别的倒退才算硬错
             findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft" if soft else "hard",
                              "why": f"卷号 {t['num']} 接不上前一题 {prev['num']}（{prev['vol']}册{prev['page']}页）"
-                                    + (f"，往前跳 {t['num'] - prev['num']} 卷（疑漏卷题）" if soft else "，倒退")})
+                                    + (("，回到第一卷（总目后正文开始？）" if t["num"] <= prev["num"] else f"，往前跳 {t['num'] - prev['num']} 卷（疑漏卷题）") if soft else "，倒退")})
             prev = t
     return {"skipped": False, "n_titles": len(allt), "prefix": top, "findings": findings}
 
