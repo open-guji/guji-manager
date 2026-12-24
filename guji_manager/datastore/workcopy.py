@@ -1838,6 +1838,38 @@ def _merge_append(local: bytes, remote: bytes) -> bytes | None:
     return _join(head + tail_r + tail_l)
 
 
+def _item_stamp(line: str) -> tuple[str, tuple[int, str]] | None:
+    """待审条目一行 → (条目 id, (ver, at))；读不出返回 None（照 ``_merge_append`` 原样留）。"""
+    try:
+        r = json.loads(line)
+        return str(r["id"]), (int(r.get("ver") or 0), str(r.get("at") or ""))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _merge_items(local: bytes, remote: bytes) -> bytes:
+    """待审条目文件的合并：同 ``_merge_append``，但本地新行里**比库里同一条目旧**的版本丢掉。
+
+    当前状态取每条最后一行。库里压缩过历史（``guji pending compact``，12-24 起）之后，没拉过的工作区手里还有
+    被压掉的旧版本；照追加合并会把它们接在现行版后面，条目退回旧状态。判旧：(ver, at) 小于库里该条目最新的
+    一版，且 at 不晚于它（两台机器各自追加、本地改得更晚的照旧保留）。"""
+    head, tail_r, tail_l = _split_append(local, remote)
+    newest: dict[str, tuple[int, str]] = {}
+    for line in head + tail_r:
+        s = _item_stamp(line)
+        if s:
+            newest[s[0]] = max(newest.get(s[0], s[1]), s[1])
+
+    def stale(line: str) -> bool:
+        s = _item_stamp(line)
+        if not s or s[0] not in newest:
+            return False
+        best = newest[s[0]]
+        return s[1] < best and s[1][1] <= best[1]
+
+    return _join(head + tail_r + [x for x in tail_l if not stale(x)])
+
+
 def _merge_events(local: bytes, remote: bytes) -> tuple[bytes, dict[str, str]]:
     """人裁事件文件的合并（规范 §9 F-6）：同 ``_merge_append``，再给本地新行里与库里撞号的重新编号。
 
@@ -2035,8 +2067,9 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
             renamed.update(ren)
             continue
         if (classify(rel) in APPEND_ONLY or rel.endswith(".items.jsonl")) and lp.exists() and rp.exists():
-            # 待审条目（feedback/lists/pending/…/<章>.items.jsonl）也只追加：两边各自追加的版本都留，当前状态取每条最后一行
-            m = _merge_append(lp.read_bytes(), rp.read_bytes())
+            # 待审条目（feedback/lists/pending/…/<章>.items.jsonl）也只追加：两边各自追加的版本都留，当前状态取每条最后一行；
+            # 只是本地比库里旧的版本不带过去（库里压缩过历史时，见 _merge_items）
+            m = (_merge_items if rel.endswith(".items.jsonl") else _merge_append)(lp.read_bytes(), rp.read_bytes())
             if m is not None:
                 merged[rel] = m
                 continue

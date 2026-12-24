@@ -140,6 +140,72 @@ def check_source_rev(d: dict, ws: str | None = None) -> None:
 
 
 
+def cv_actors() -> frozenset[str]:
+    """cv 读口认的事件 actor 取值（从 cv 的 Event 模型读，不另抄一份）；读不到 cv 返回空集（不检查）。"""
+    try:
+        import typing
+        from ._cv import Event  # type: ignore
+        return frozenset(typing.get_args(Event.model_fields["actor"].annotation))
+    except Exception:  # noqa: BLE001
+        try:
+            import typing
+            from ._cv import feedback_events_mod as _fe
+            Event = _fe.Event
+            return frozenset(typing.get_args(Event.model_fields["actor"].annotation))
+        except Exception:  # noqa: BLE001
+            return frozenset()
+
+
+#: 决定行（text_decision.kind）的合法取值：cv 的事件 Kind，加上决定行自己用的网站／无字类（figure、unrec、seg_defect、nochar_ack；
+#: 12-24 近两日 9 本书实测都在用，cv 读口按 payload.v 还原、事件 kind 恒为 confirm，不会因它们失败）。
+ROW_KINDS_EXTRA = frozenset({"figure", "unrec", "seg_defect", "nochar_ack"})
+#: level 合法取值（CV0 12-24）：human／ai／machine／reader；入口还收 model（Worker 当 ai），不拒。
+LEVELS_OK = frozenset({"human", "ai", "machine", "reader", "model"})
+
+
+def cv_kinds() -> frozenset[str]:
+    try:
+        import typing
+        from ._cv import feedback_events_mod as _fe
+        Event = _fe.Event
+        return frozenset(typing.get_args(Event.model_fields["kind"].annotation)) | ROW_KINDS_EXTRA
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def check_values(decisions: list[dict]) -> None:
+    """写入口取值检查（CV0 12-24：不认的值直接拒收，报错里写明合法值）：``extra._ev.actor``（user／model／align）、``level``、``kind``。
+    cv 读口见到不认的值整步失败（汉书 hs-title-imgblind-1224 的 actor="ai"）。target 的 page／col／slot 整数检查见 ``check_target_ints``。
+    没带的键不查（旧行、没写 level 的不拒）。取值从 cv 读，读不到 cv 就跳过那一项。"""
+    check_actor(decisions)
+    kinds = cv_kinds()
+    bad = []
+    for d in decisions:
+        if d.get("level") not in (None, "") and d["level"] not in LEVELS_OK:
+            bad.append((d.get("id"), "level", d["level"]))
+        if kinds and d.get("kind") not in (None, "") and d["kind"] not in kinds:
+            bad.append((d.get("id"), "kind", d["kind"]))
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定取值不合法（cv 读口会整步失败）：{bad[:5]}；level 合法值 {sorted(LEVELS_OK)}；kind 合法值 {sorted(kinds)}")
+
+
+def check_actor(decisions: list[dict]) -> None:
+    """决定里 ``extra._ev.actor`` 必须是 cv 认的取值（user／model／align）：写成别的（如 "ai"），cv 读口 ``Event.model_validate`` 会让
+    整步失败（12-24 汉书批 hs-title-imgblind-1224 的 72 条 actor="ai"，从切字起重跑整步失败）。写入口就拒，列前 5 条。"""
+    ok = cv_actors()
+    if not ok:
+        return
+    bad = []
+    for d in decisions:
+        ex = d.get("extra")
+        ev = ex.get("_ev") if isinstance(ex, dict) else None
+        if isinstance(ev, dict) and "actor" in ev and ev["actor"] not in ok:
+            bad.append((d.get("id"), ev["actor"]))
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定的 extra._ev.actor 不在 cv 认的取值 {sorted(ok)} 里（cv 读口会整步失败）：{bad[:5]}；人写 user，模型／AI 写 model")
+
+
+
 class DecisionsClient:
     def __init__(self, branch: str = "main", base: str | None = None, token: str | None = None):
         from . import dbconfig
@@ -192,6 +258,8 @@ class DecisionsClient:
     def list_page(self, ws: str, *, book: str | None = None, u: int | None = None, item: str | None = None, by: str | None = None,
                   level: str | None = None, confirmed: bool | None = None, consumed: bool | None = None,
                   limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
+        if u is not None and not book:      # u 是每册各自编号：只传 ws＋u 会把别册同号的决定串进来（CV4 12-24 踩的坑）；带 u 必须带册
+            raise ValueError("DecisionsClient.list_page：带 u 必须同时给 book（u 每册各自编号，不带册会串册）")
         j = self._call("GET", "/v1/decision/list", query={
             "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
@@ -343,6 +411,8 @@ class DecisionsClient:
         _d = {"id": id, "ws": ws, "book": book, "unit": unit, "level": level, "extra": extra}
         check_source_rev(_d)
         extra = _d["extra"]
+        _d["kind"] = kind
+        check_values([_d])
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
@@ -355,6 +425,7 @@ class DecisionsClient:
         """批量写（每批 ≤500，自动切）。``decisions`` 每项同 Worker 入参（ws、book、unit、u、kind、value、cellKey、extra、id、ts、level、confirmed、by…）；
         带 id 同 id 幂等，可放心重发。返回 {submitted, inserted}。"""
         tot = {"submitted": 0, "inserted": 0}
+        check_values(decisions)
         for d in decisions:
             check_no_fake_human(d, caller_kind)
             check_target_ints(d)

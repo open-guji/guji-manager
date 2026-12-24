@@ -1,19 +1,36 @@
 # 批名（或批名前缀）→ 这批的决定不进字形库（消费刻例时按批名跳过并计 no_lib，原因 no_lib_batch）。
+# 【匹配规矩 12-24 起】不带 * ＝整批名全等；要按前缀就明写 *（例：zm-ai-confirm-20261223*）。事件号 evt_<批名>_<序号> 会先还原批名再比。
 # 已写入的行改不了（中心库对同 id 是「已存在就忽略」），标记一律走这份名单；新写的批要求写入时就带 extra.no_glyph_lib。
 # 一行一个，# 开头是注释。GM2 12-24。
-zm-ai-confirm-20261223
-zm-ai-confirm-20261224
-zm-split-bian-20261223
-zm-split-yin-20261222
-zm-split-gong-20261223
-zm-split-li-20261223
-# claude-zuzi 批（来源见 ai-team domain/GM/GM4/claude-zuzi-69格-来源说明-1224.md），GM3 复核登已复核批前不进字形库（GM4 12-24；前缀匹配，含 20261223c／20261224／20261224b）
-R-995ejelvk0-zuzi-ai-
-R-988g3f0wsu-zuzi-ai-
-R-988g89tszv-zuzi-ai-
-R-988g25ri0x-zuzi-ai-
-R-99k3i35yww-zuzi-ai-
-R-96mid1ogzk-zuzi-ai-
-R-988g44mdch-zuzi-ai-
-zuzi-ai-20261224
+zm-ai-confirm-20261223*
+zm-ai-confirm-20261224*
+zm-split-bian-20261223*
+zm-split-yin-20261222*
+zm-split-gong-20261223*
+zm-split-li-20261223*
+# claude-zuzi 批（来源见 ai-team domain/GM/GM4/claude-zuzi-69格-来源说明-1224.md），GM3 复核登已复核批前不进字形库（GM4 12-24；* 前缀，含 20261223c／20261224／20261224b）
+R-995ejelvk0-zuzi-ai-*
+R-988g3f0wsu-zuzi-ai-*
+R-988g89tszv-zuzi-ai-*
+R-988g25ri0x-zuzi-ai-*
+R-99k3i35yww-zuzi-ai-*
+R-96mid1ogzk-zuzi-ai-*
+R-988g44mdch-zuzi-ai-*
+zuzi-ai-20261224*
 R-*-zuzi-ai-*
+# 康熙整簇点选：只精确挡作废的旧批 R-kx-cluster-1224 和 1224r（含 evt_<批名>_NNNNNN 事件号）；不挡有效的 1224rb、也不挡已入库的 1223（KX 12-24 10:13Z）。按新规矩不带 * 即整批名全等，这几行用通配写精确匹配，GM2 可改成整批名两行。
+*-kx-cluster-1224
+*-kx-cluster-1224_*
+*-kx-cluster-1224r
+*-kx-cluster-1224r_*
+# 整批名全等（不带 *）。12-24 核名单（协调者定）：
+# gm2-lacuna-fill-1224：补缺字（□）AI 批，不当刻例；R-hs-n3653-near-1220：汉书 n3653 形近 AI 批（已入库的样本不整批退，只列单、错的标 gold_pending）；
+# hs-title-imgblind-1224：汉书标题 72 格，两路盲看原图（看图、未给参考字）同字，用户同意 AI 放行（GUJI-878），行里已带 no_glyph_lib，这里再按批名挡一道。
+gm2-lacuna-fill-1224
+R-hs-n3653-near-1220
+hs-title-imgblind-1224
+# 协调者 12-24 定：near2 与 near 同性质；三个 revert 批是把书文改回去的记录、不是看图判字，先挡，哪条线拿得出看图依据再放。
+R-hs-n3653-near2-1220
+revert-ZM-20261224
+revert-QTW-20261224
+SJ-sui-revert-1202

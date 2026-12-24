@@ -199,7 +199,7 @@ def run(argv: list[str]) -> int:
         sha = pgrec["sha256"]
         f = cache / "pages" / f"{sha[:16]}.png"
         if not f.exists():
-            f.write_bytes(S._http(f"https://blob.open-guji.com/sha256/{sha[:2]}/{sha}.png"))
+            f.write_bytes(S.page_bytes(src, tables[d], sha))
         im = cv2.imread(str(f))
         W = im.shape[1]
         fr = [bb[0] - P, bb[1] - P, bb[2] + P, bb[3] + P]

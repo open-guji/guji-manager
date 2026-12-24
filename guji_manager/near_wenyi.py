@@ -219,7 +219,7 @@ def cmd_prep(a) -> int:
     import argparse
     from . import wenyi_batch as _wb
     rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
-                                     wenyi_json=None, width=a.width))
+                                     wenyi_json=None, width=a.width, products=getattr(a, "products", None)))
     if rc:
         return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
@@ -248,6 +248,8 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
     都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
     by = {r: {x["idx"]: x for x in outs.get(r, [])} for r in "ABC"}
     rows, stat = [], collections.Counter()
+    from . import cand_gate
+    related = cand_gate.make_related()
     for i, c in enumerate(ctx):
         if len(c.get("cand", "")) > 3 and (c.get("machine") or c.get("ref")):
             # 混组格：cand 是整组并集（旧 prep 写法）→ 取本格字对（machine＋ref），不取组内全字（GM3 12-22，祇祗放揚）
@@ -275,12 +277,26 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
             why = "字对判同也不放（须看图，留待审）"
         elif (strict or maj) and is_jiazhu(c["cell"]):
             why = "夹注半格只判不放（读序未核）"
+        # 12-24 候选与对位闸（CV3／CV4，只拦不放）：参校字不在候选里且放行字≠参校 → ref_not_in_cand；放行字等于邻格整理本字 → neighbor_shift
+        if not why and (strict or maj):
+            lib1 = (_lib_top(c) or [None])[0] or c.get("machine")
+            why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related)
+            if why:
+                hold_code = why.split("：")[0]
+                stat[f"候选／对位闸 {hold_code}（留待审）"] += 1
+                strict = maj = same = False
+                rows.append(dict(k=i, vol=c["vol"], cell=c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}", u=c["u"],
+                                 machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=False, maj=False, major=None,
+                                 a=x, b=y, c=z, group=c.get("group"), hold=why, cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}))
+                continue
         if why:
             strict = maj = same = False
             stat[why] += 1
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
-                         same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group")))
+                         same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group"),
+                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "",
+                         ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}))
         stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat
 
@@ -476,7 +492,8 @@ def cmd_apply(a) -> int:
     if maj:
         mi = d / "majority_in.jsonl"
         mi.write_text("\n".join(json.dumps({"book": r["vol"], "cell": r["cell"], "u": r["u"], "group": r["group"],
-                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])]}, ensure_ascii=False)
+                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])],
+                                            "ref": r.get("ref"), "machine": r.get("machine"), "cand": r.get("cand"), "nbr": r.get("nbr") or {}, "lib1": r.get("lib1") or ""}, ensure_ascii=False)
                                 for r in maj) + "\n", encoding="utf-8")
         argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]
         if a.book_name:

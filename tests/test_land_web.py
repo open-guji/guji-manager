@@ -721,3 +721,130 @@ def test_same_char_owner_events_skip_superseded_vote(monkeypatch):
     assert L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, later) == []
     earlier = {("01", 19): {"level": "human", "shape": "地", "ts": "2000-01-01T00:00:00Z", "src_rev": None}}
     assert len(L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, earlier)) == 1
+
+
+def test_nochar_unlanded_flags_owner_nochar_vote_on_real_char(monkeypatch):
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: v.get("voter") == "ME")
+    assert L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "摇"})
+    assert L.nochar_unlanded({"voter": "ME", "choice": "damaged"}, {"c": "遺"})
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "〓"})      # 书文已是无字格
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "□", "lacuna": True})
+    assert not L.nochar_unlanded({"voter": "OTHER", "choice": "unrec"}, {"c": "摇"})   # 别人的票不算
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "char"}, {"c": "摇"})
+
+
+def test_pair_undo_wins_tie_and_is_not_nochar(monkeypatch):
+    """整簇点选撤销（Web 12-24）：同一时刻的 pair 与 pair_undo，undo 排在后；unsure 档快道不收、不算无字类。"""
+    pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": 5, "via": "pair", "grp": "g1"}
+    undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": 5, "via": "pair_undo", "grp": "g1"}
+    for rows in ([{"value": pair}, {"value": undo}], [{"value": undo}, {"value": pair}]):
+        assert L.latest_votes(rows) == []          # 同刻乱序也一样：同一人撤销了自己的 pair 票，没有票可落
+    assert "unsure" not in L.NOCHAR_CHOICES and "unsure" not in L.FAST_CHOICES
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
+    assert not L.nochar_unlanded(undo, {"c": "達"})
+
+
+def test_latest_votes_undo_by_a_keeps_b_vote():
+    """甲撤销自己的整簇票，不盖乙先前的有效票（总管 12-24）。"""
+    b = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": 3}
+    a_pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "逹", "voter": "OTHERA", "ts": 4, "via": "pair"}
+    a_undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "char": "逹", "voter": "OTHERA", "ts": 5, "via": "pair_undo"}
+    got = L.latest_votes([{"value": b}, {"value": a_pair}, {"value": a_undo}])
+    assert [v["voter"] for v in got] == [MEM] and got[0]["char"] == "達"
+    assert L.latest_votes([{"value": a_pair}, {"value": a_undo}]) == []        # 只有被撤的 pair：没有票可落
+
+
+def test_undone_pair_votes_and_classify():
+    pair = {"item": "pi_1", "voter": "A", "ts": 1796435026127, "via": "pair", "choice": "char", "char": "達", "u": 7}
+    undo = {"item": "pi_1", "voter": "A", "ts": 1796435026999, "via": "pair_undo", "choice": "unsure"}
+    b_pair = {"item": "pi_1", "voter": "B", "ts": 1796435026500, "via": "pair", "choice": "char", "char": "達", "u": 7}
+    got = L.undone_pair_votes([{"value": pair}, {"value": undo}, {"value": b_pair}])
+    assert got == [pair]                                                    # 只列被撤的，乙的 pair 不在
+    assert L.classify_undone(pair, "達", None) == "待撤回"
+    assert "不用撤回" in L.classify_undone(pair, "逹", None)
+    assert "更晚" in L.classify_undone(pair, "達", {"ts": "2999-01-01T00:00:00Z", "shape": "逹"})
+    assert L.classify_undone(pair, "達", {"ts": "2026-01-01T00:00:00Z", "shape": "逹"}) == "待撤回"
+    assert "找不到" in L.classify_undone(pair, None, None)
+
+
+def test_undo_gate_narrow_conditions():
+    p = {"item": "pi_1", "voter": MEM, "ts": 5, "via": "pair", "char": "達", "u": 7, "_td": {"id": "cr:x", "ws": "w"}}
+    u = {"item": "pi_1", "voter": MEM, "ts": 9, "via": "pair_undo"}
+    assert L.undo_gate(p, u, "達", []) == ""
+    assert "投票人" in L.undo_gate(p, {**u, "voter": "OTHER"}, "達", [])
+    assert "会员" in L.undo_gate({**p, "voter": "0123456789abcdef"}, {**u, "voter": "0123456789abcdef"}, "達", [])     # 匿名号不走窄口
+    assert "不晚于" in L.undo_gate(p, {**u, "ts": 5}, "達", [])
+    assert "书文现字" in L.undo_gate(p, u, "逹", [])
+    assert "别的裁定" in L.undo_gate(p, u, "達", [{"id": "evt_1"}])
+    assert "决定行" in L.undo_gate({k: v for k, v in p.items() if k != "_td"}, u, "達", [])
+
+
+def test_undo_hist_check_requires_landing_to_be_latest_change():
+    h = lambda sha, c: {"sha": sha * 10, "msg": "", "c": c}
+    assert L.undo_hist_check([h("a", "達"), h("b", "逹")], "達", "逹")[0]                  # 落字提交 a，父提交里是逹
+    assert not L.undo_hist_check([h("a", "達"), h("b", "逹")], "達", "別")[0]              # 落前字不符
+    assert not L.undo_hist_check([h("a", "X"), h("b", "達"), h("c", "逹")], "達", "逹")[0]   # 现字不是最新提交里的字
+    assert not L.undo_hist_check([], "達", "逹")[0]
+
+
+def test_undo_hist_check_provenance():
+    old_t, new_t = "2026-12-24T08:00:00+00:00", "2026-12-24T09:00:00+00:00"
+    pair_ms = int(__import__("datetime").datetime.fromisoformat("2026-12-24T08:30:00+00:00").timestamp() * 1000)
+    land = {"sha": "a" * 40, "msg": "03：网站票定字\n定字：11:6:10b 顔→顏", "ts": new_t, "c": "顏"}
+    par = {"sha": "b" * 40, "msg": "", "ts": old_t, "c": "顔"}
+    assert L.undo_hist_check([land, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")[0]
+    ok, why, _ = L.undo_hist_check([{**land, "msg": "手改一下"}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")
+    assert not ok and "落字提交对不上" in why                                     # 提交信息对不上：可能是别人手改成同字
+    ok, why, _ = L.undo_hist_check([{**land, "ts": old_t}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")
+    assert not ok and "早于 pair 票" in why
+    assert L.undo_hist_check([{**land, "msg": "含 pi_1 的提交"}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="9:9:9")[0]   # 提交信息含条目 id 也行
+
+
+def test_u_rows_reads_only_that_u_all_spellings(monkeypatch):
+    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    calls = []
+
+    class DC:
+        def list_page(self, ws, *, book=None, u=None, limit=None, after=None):
+            calls.append((book, u, limit, after))
+            return ([{"id": f"r{book}{after or ''}"}] if book in ("03", "3") else []), ("nx" if book == "03" and not after else None)
+
+    rows = L.u_rows(DC(), "w", "03", 214)
+    assert all(c[1] == 214 and c[2] == 30 for c in calls)                       # 只按这个 u、limit=30
+    assert {c[0] for c in calls} == {"03", "3", "003"}                         # 册名各种写法
+    assert [r["id"] for r in rows] == ["r03", "r03nx", "r3"]
+
+
+def test_reopen_cards_idempotent(monkeypatch, tmp_path):
+    import json as _j
+    ran = []
+
+    class R:
+        def __init__(self, rc=0): self.returncode, self.stdout, self.stderr = rc, "", ""
+
+    def fake_run(cmd, **kw):
+        ran.append(cmd[1:3])
+        if cmd[1:3] == ["db", "pull"]:
+            d = tmp_path / "pend-home" / "main" / "w" / "feedback/lists/pending/w"
+            d.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "pend-home" / "main" / "w" / "books").mkdir(exist_ok=True)
+            (d / "03.items.jsonl").write_text(_j.dumps({"cell": "1:1:1", "state": "open", "doc": {"recheck_intent": "ask_again"}}) + "\n"
+                                              + _j.dumps({"cell": "2:2:2", "state": "closed", "doc": {}}) + "\n", encoding="utf-8")
+        return R()
+
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    out = L.reopen_cards("w", "w", [("03", "1:1:1"), ("03", "2:2:2")], tmp_path)
+    assert [o["why"] for o in out] == ["卡已是开着的复审卡，跳过", "已重开"]
+    assert ["pending", "add"] in ran and ran.count(["pending", "add"]) == 1       # 已开着的不再 add
+
+
+def test_undo_hist_check_accepts_landweb_title_when_over_40_cells():
+    pair_ms = int(__import__("datetime").datetime.fromisoformat("2026-12-24T08:30:00+00:00").timestamp() * 1000)
+    big = {"sha": "a" * 40, "msg": "03：网站票定字 63 格直接落文本（land-web，patch；人裁70）\n\n定字：1:1:1 甲→乙、…（只列前 40 格）", "ts": "2026-12-24T09:00:00+00:00", "c": "顏"}
+    par = {"sha": "b" * 40, "msg": "", "ts": "2026-12-24T08:00:00+00:00", "c": "顔"}
+    assert L.undo_hist_check([big, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]             # 格号不在信息里，标题是 land-web 固定写法：认
+    hand = {**big, "msg": "03：手工改字 63 格\n\n改字"}
+    assert not L.undo_hist_check([hand, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]        # 别人手改成同字：不认
+    early = {**big, "ts": "2026-12-24T07:00:00+00:00"}
+    assert not L.undo_hist_check([early, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]       # 时间早于 pair 票：不认

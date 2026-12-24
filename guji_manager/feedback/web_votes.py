@@ -371,6 +371,44 @@ def all_ai_voters(vs: list[dict]) -> bool:
     return bool(vs) and all(is_ai_by(voter_by(v)) for v in vs)
 
 
+def pair_hold_min() -> float:
+    """整簇点选（via=pair）的票缓落分钟数（Web 12-24：留出撤销时间；0＝不缓）。逐格票不缓。"""
+    import os
+    try:
+        return float(os.environ.get("GUJI_PAIR_HOLD_MIN") or 60)
+    except ValueError:
+        return 60.0
+
+
+def pair_hold_due_ms(v: dict, now_ms: int | None = None) -> int | None:
+    """这张票若是整簇票且还在缓落期内：返回到期时刻（毫秒，按点选时刻 ts／t）；不缓返回 None。"""
+    import time
+    if v.get("via") != "pair":
+        return None
+    m = pair_hold_min()
+    t = int(v.get("ts") or v.get("t") or 0)
+    if m <= 0 or not t:
+        return None
+    due = t + int(m * 60000)
+    return due if due > (int(time.time() * 1000) if now_ms is None else now_ms) else None
+
+
+def drop_undone_pair_votes(votes: list[dict]) -> list[dict]:
+    """同一投票人、同一条目：``via=pair_undo`` 的票之前（含同刻）的 ``via=pair`` 票作废，撤销票本身也不再往下走
+    （它的意思是「回到点选之前」，不是「看不出」）。只撤 pair 票，不碰同格的单格票（via 不是 pair）。"""
+    undo: dict[tuple, int] = {}
+    for v in votes:
+        if v.get("via") == "pair_undo":
+            v.pop("char", None)                # 撤销票的意思是「回到点选之前」，带了字也忽略（不当 unsure 带字挂 guess）
+            k = (v.get("item"), v.get("voter"))
+            undo[k] = max(undo.get(k, 0), int(v.get("ts") or 0))
+    if not undo:
+        return votes
+    return [v for v in votes if v.get("via") != "pair_undo"
+            and not (v.get("via") == "pair" and (v.get("item"), v.get("voter")) in undo
+                     and int(v.get("ts") or 0) <= undo[(v.get("item"), v.get("voter"))])]
+
+
 def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool = True,
            check: Callable[[str], str | None] | None = None, sheet_prior: dict[str, str] | None = None,
            same: Callable[[str | None, str | None], bool] | None = None,
@@ -389,6 +427,12 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         if kind_ not in AI_EXEMPT_KINDS or not str(basis_ or "").strip():
             raise ValueError(f"ai_exempt 类型只认 {AI_EXEMPT_KINDS}，且要写依据；收到 {ai_exempt!r}")
     out = Triage()
+    _held = [(v, pair_hold_due_ms(v)) for v in votes]
+    for v, due in _held:
+        if due:
+            out.skipped.append((v.get("a"), "整簇票缓落（点选后 %d 分钟内可撤销）" % pair_hold_min()))
+    votes = [v for v, due in _held if not due]               # 缓着的票不写事件、不进字形库，也不标消费，到期后下一趟自然落
+    votes = drop_undone_pair_votes(votes)                   # 整簇点选被同一人撤销（pair_undo，Web 12-24）：被撤的 pair 票不写
     votes, gone = resolve_u(votes, cv_book)                 # 带 u 的票按字格身份账挂到现在的格（T2）
     for v, why in gone:
         out.drafts.append(Draft(f"{cv_book}:{v['a']}", v["a"], {}, [v], held=f"格位对不上：{why}", kind="moved"))

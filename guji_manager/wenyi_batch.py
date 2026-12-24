@@ -56,7 +56,33 @@ def merge_extra_cand(base: str, c: dict) -> str:
         if not v:
             continue
         extra += list(v[:3] if k == "lib_top" else v) if isinstance(v, (str, list, tuple)) else []
+    # 12-24 CV3 D 方案：整理本字也并入（CV3 查出汉书 46 格「参校字不在候选里」三票一致投错）；库首位已在 lib_top 前 3 里。不展开整个近形组。
+    ref = c.get("ref")
+    # 开关 GUJI_CAND_D=1 才并入整理本字（CV0 12-24：补候选重判数字待 CV3 重核，确认补后错字不比原来多再启用；缺省关）
+    if os.environ.get("GUJI_CAND_D") == "1" and isinstance(ref, str) and len(ref) == 1:
+        extra.append(ref)
     return "".join(dict.fromkeys(base + "".join(x for x in extra if isinstance(x, str) and len(x) == 1 and x not in "□〓▣")))
+
+
+def _cand_src(c: dict) -> dict[str, list[str]]:
+    """候选字的来路（批记录用）：{字: [来源…]}。来源：组（该格所属登记字组／批给的候选）、库前3、近形对、图首位、整理本字。"""
+    src: dict[str, list[str]] = {}
+    for ch in c.get("cand") or "":
+        src.setdefault(ch, [])
+    def tag(ch, t):
+        if isinstance(ch, str) and len(ch) == 1 and ch in src and t not in src[ch]:
+            src[ch].append(t)
+    for ch in c.get("cand") or "":
+        tag(ch, "组或批候选")
+    lt = c.get("lib_top")
+    for i, ch in enumerate(list(lt)[:3] if lt else []):
+        tag(ch, f"库第{i + 1}")
+    for ch in (c.get("near_pair") or ""):
+        tag(ch, "近形对")
+    for ch in (c.get("img_top") or ""):
+        tag(ch, "图首位")
+    tag(c.get("ref"), "整理本字")
+    return src
 
 
 def _load_groups(a) -> list[str]:
@@ -105,7 +131,13 @@ def prep(a) -> int:
     d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
     bt = Path(a.book_text)
     cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
-    cache, res = {}, []
+    cache, res, skipped = {}, [], []
+    from . import cand_gate
+    prods = getattr(a, "products", None)
+    streams = None
+    if prods:
+        from .final_review import pack as _pack
+        streams = cand_gate.RefStreams(prods, pack=_pack)     # 12-24 对位闸：要产物根才能取整理本读序；没给就只认 cells.json 里带的 nbr
     try:
         groups = _load_groups(a)
     except Exception as e:  # cv 读口／文件读不到：只认显式 cand
@@ -125,7 +157,7 @@ def prep(a) -> int:
         from .ctx_window import window
         w, why = window(seq, u=c["u"], cell=c["cell"], width=a.width)       # 按 u 取，核 u 与格号一致；上下文太少不送判（QTW 12-22 086:21:9:4a）
         if w is None:
-            print("SKIP 不送判（退回待审）：", c["u"], c["cell"], why, file=sys.stderr); continue
+            print("SKIP 不送判（退回待审）：", c["u"], c["cell"], why, file=sys.stderr); skipped.append({"u": c["u"], "cell": c["cell"], "why": why}); continue
         i = w["idx"]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
@@ -136,7 +168,30 @@ def prep(a) -> int:
             print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
         c["cur"] = seq[i]["c"]
         c["L"], c["R"] = w["L"], w["R"]
+        c["cand_src"] = _cand_src(c)
+        # 12-24 邻格／窗口两道对位闸（CV4）：书文窗口与整理本窗口对不上就不送判（原因码 neighbor_shift）；邻格整理本字记进格里，gate／写入再核
+        if streams is not None:
+            nb = streams.neighbors(c["cell"])
+            if nb is not None:
+                c["nbr"] = {str(k): v for k, v in nb.items()}
+                refs, n0 = streams.locate(c["cell"])
+                tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
+                ws = cand_gate.window_shift(tw, refs, n0)
+                c["win_rate"] = {str(k): (None if v is None else round(v, 2)) for k, v in ws["rate"].items()}
+                if ws["hold"] and cand_gate.neighbor_gate_on():
+                    print(f"SKIP 不送判（退回待审，{cand_gate.NEIGHBOR_SHIFT}）：", c["u"], c["cell"], cand_gate.MISALIGN_NOTE, f"偏{ws['shift']:+d}格", file=sys.stderr)
+                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "why": f"{cand_gate.MISALIGN_NOTE}（偏 {ws['shift']:+d} 格，相同率 {c['win_rate']}）"})
+                    continue
+            else:
+                c["nbr_missing"] = streams.missing.get(c["vol"], "格不在整理本读序里")
         res.append(c)
+    if streams is not None and streams.missing:
+        print(f"⚠ 产物读不到，这些册没做对位比对（不拦不放，记进批记录）：{streams.missing}", file=sys.stderr)
+    import hashlib
+    meta = {"prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
+            "align_missing": getattr(streams, "missing", {}), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
     idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
@@ -154,17 +209,32 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     if miss:
         print(f"✗ 两路结果缺 idx {miss[:10]}…（共 {len(miss)}）：串位或漏判的格重跑", file=sys.stderr); return 2
     rows = []
+    from . import cand_gate
+    related = cand_gate.make_related()
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
                 and len(x["char"]) == 1 and x["char"] in c.get("cand", "")   # 必须在该格形近组候选内（无候选＝不放）
                 and (not a.require_machine or x["char"] == c.get("machine")))
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
+        # 12-24 候选与对位闸（只拦不放）：参校字不在候选里且放行字≠参校；放行字等于邻格整理本字
+        lt = c.get("lib_top")
+        lib1 = (lt[0] if lt else None) or c.get("machine")
+        hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related) if same else None
+        if hold:
+            same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
                          pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or "",
-                         L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8]))
+                         L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
+                         **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
+                         ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
+                         **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
+    nh = [r for r in rows if r.get("hold")]
+    if nh:
+        print(f"候选／对位闸拦下 {len(nh)} 格：{dict(collections.Counter(r['hold'].split('：')[0] for r in nh))}")
     print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
           f"过闸格里 AI字＝机器首选 {sum(r['ai'] == r['machine'] for r in ok)}、＝整理本字 {sum(r['ai'] == r['ref'] for r in ok)}（后两项只报数，不是放行条件）")
     return 0
@@ -179,7 +249,15 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag") if r.get(k)})
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
-    payload["ctx"] = {"L": r.get("L") or "", "R": r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
+    # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16"):
+        if r.get(k):
+            payload[k] = r[k]
+    routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
+    if routes:
+        payload["routes"] = routes
+    _cx = r.get("ctx_full") or {}
+    payload["ctx"] = {"L": _cx.get("L") or r.get("L") or "", "R": _cx.get("R") or r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
     return payload
 
 
@@ -190,7 +268,7 @@ def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
         if g["same"]:
             st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
         else:
-            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "")) else "unsure"   # 候选外的字（含無字）不给倾向
+            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
             why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
                                   ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"]), (g.get("hold"), bool(g.get("hold")))) if f]
             s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]

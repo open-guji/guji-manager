@@ -67,3 +67,24 @@ def test_reanchor_check_same():
     old = {"value": "商", "level": "human", "ts": "t", "u": 1, "cell_key": "a", "submitted_by": "s"}
     assert R.check_same(old, dict(old)) == []
     assert R.check_same(old, {**old, "value": "啇"}) == ["value"]
+
+
+def test_check_actor_rejects_unknown(monkeypatch):
+    from guji_manager import decisions_client as D
+    monkeypatch.setattr(D, "cv_actors", lambda: frozenset({"user", "model", "align"}))
+    good = {"id": "a", "extra": {"_ev": {"actor": "model"}}}
+    D.check_actor([good, {"id": "n", "extra": {}}])                    # 没信封的不查
+    with pytest.raises(ValueError) as ei:
+        D.check_actor([good, {"id": "b", "extra": {"_ev": {"actor": "ai"}}}])
+    assert "'b'" in str(ei.value) and "model" in str(ei.value)
+
+
+def test_check_values_level_kind(monkeypatch):
+    from guji_manager import decisions_client as D
+    monkeypatch.setattr(D, "cv_actors", lambda: frozenset({"user", "model", "align"}))
+    monkeypatch.setattr(D, "cv_kinds", lambda: frozenset({"confirm", "figure", "unrec"}))
+    D.check_values([{"id": "a", "kind": "confirm", "level": "human"}, {"id": "b", "kind": "figure", "level": "reader"}, {"id": "c"}])
+    for bad in ({"id": "x", "kind": "confirm", "level": "robot"}, {"id": "y", "kind": "zzz", "level": "ai"}):
+        with pytest.raises(ValueError) as ei:
+            D.check_values([bad])
+        assert "合法值" in str(ei.value)

@@ -1,0 +1,220 @@
+"""按「页／u」停落名单拦落字（GM4 12-24，GM2 提、协调者定）。
+
+背景：uid 账有的列挪了号，汉书、后汉书、三国志、脉经按 u 落字会落到隔壁格，CV0 令这四本整本暂停往书文落新字。
+GM2 要把整本停改成只停名单里的格：``tools/dianjiao/ai_hold/停落名单-页.tsv``（书、ws、册、页、原因）和 ``停落名单-u.tsv``（书、ws、册、书文格、u、…）。
+页或 u 任一命中就拦；任何来源（用户票、--from-batch、--cell-file、定时收单、对账补落）、任何级别（含人裁）都拦；名单外照常落。
+
+**默认不生效**：环境变量 ``GUJI_LAND_STOP=list`` 才启用（等 CV0 点头；在那之前四本继续整本停，开关不在这里）。
+启用后，名单文件缺失或读不出时，这四本一律不落（不能默认放行）。
+页按「现行书文里该格所在页」判，调用方传 book-text 现格的页和 u，不用票上的旧格号。
+被拦的票不写事件、不标已消费，名单行撤掉后下一趟自然补落（land-web 另记入「待换包后落」清单）。
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+_DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
+PAGES_F = _DIR / "停落名单-页.tsv"
+US_F = _DIR / "停落名单-u.tsv"
+
+#: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
+#: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
+BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
+COVERED = frozenset(BOOKS.values())
+
+_cache: dict = {}
+
+
+def active() -> bool:
+    return os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list"
+
+
+def _vol(v) -> str:
+    s = str(v).strip()
+    return str(int(s)) if s.isdigit() else s
+
+
+def _read(path: Path, need: int) -> list[list[str]]:
+    rows = []
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.split("\t")
+        if c[0] == "书":            # 表头
+            continue
+        if len(c) < need:
+            raise ValueError(f"{path.name} 有列数不够的行：{ln[:60]}")
+        rows.append(c)
+    return rows
+
+
+def load() -> tuple[set, set, str | None]:
+    """(页集合 {(ws,册,页)}, u 集合 {(ws,册,u)}, 错误)。错误非空＝名单读不出，调用方要整本不落。按文件修改时间缓存。"""
+    try:
+        key = (PAGES_F.stat().st_mtime_ns, US_F.stat().st_mtime_ns, str(PAGES_F), str(US_F))
+    except OSError as e:
+        return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
+    if _cache.get("key") == key:
+        return _cache["v"]
+    try:
+        prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
+        for c in prow + urow:
+            if BOOKS.get(c[0]) != c[1]:
+                raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
+        pages = {(c[1], _vol(c[2]), int(c[3])) for c in prow}
+        us = {(c[1], _vol(c[2]), int(c[4])) for c in urow}
+        v = (pages, us, None)
+    except Exception as e:  # noqa: BLE001
+        v = (set(), set(), f"停落名单读不出（{type(e).__name__}: {str(e)[:100]}）")
+    _cache["key"], _cache["v"] = key, v
+    return v
+
+
+def check(ws: str, vol, page, u=None) -> str | None:
+    """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用、或不是这四本：None。"""
+    if not active() or ws not in COVERED:
+        return None
+    pages, us, err = load()
+    if err:
+        return f"{err}，这四本一律不落"
+    vol = _vol(vol)
+    if page is not None and (ws, vol, int(page)) in pages:
+        return f"在停落名单-页.tsv（册{vol} 页{page}）"
+    if u is not None and (ws, vol, int(u)) in us:
+        return f"在停落名单-u.tsv（册{vol} u{u}）"
+    return None
+
+
+def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
+    """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
+    if not active() or ws not in COVERED:
+        return cells, {}
+    keep, held = {}, {}
+    for k, v in cells.items():
+        try:
+            pg = int(str(k).split(":")[0])
+        except ValueError:
+            pg = None
+        why = check(ws, vol, pg, u_of.get(k))
+        if why:
+            held[k] = why
+        else:
+            keep[k] = v
+    return keep, held
+
+
+# ── 第二道：每票落字前逐格比「投票时看到的字和框」与「这个 u 现在的字和框」（CV0 12-24 点头的条件）─────────────────────────────
+#: 只放用户本人和会员票；AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）另用开关 GUJI_LAND_STOP_AI=1 才放
+def ai_allowed() -> bool:
+    return os.environ.get("GUJI_LAND_STOP_AI", "").strip() == "1"
+
+
+def _iou(a, b) -> float:
+    ax, ay, aw, ah = (float(x) for x in a)
+    bx, by, bw, bh = (float(x) for x in b)
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _row_cell(row: dict, u: int):
+    """账行里 u 对应的 (格号, 框, 字)；u 不在这一行返回 None。"""
+    for k, uu in (row.get("map") or {}).items():
+        if int(uu) == int(u):
+            return k, (row.get("boxes") or {}).get(k), (row.get("chars") or {}).get(k)
+    return None
+
+
+def _iso_ms(ms) -> str:
+    import datetime as dt
+    return dt.datetime.fromtimestamp(int(ms) / 1000, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _col_map(row: dict, col: int) -> dict:
+    """账行里第 col 列（含邻列 ±1 由调用方取）的 {格号: u}。"""
+    out = {}
+    for k, uu in (row.get("map") or {}).items():
+        parts = str(k).split(":")
+        try:
+            if len(parts) >= 3 and int(parts[-2]) == col:
+                out[k] = int(uu)
+        except ValueError:
+            continue
+    return out
+
+
+def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None) -> tuple[str | None, dict]:
+    """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
+
+    「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
+    （票比这页账第一行还早、找不到＝比不了）。「现在的」＝同页账里最后一个非 view 行。
+    比三样：① 这个 u 的框（IoU<0.5 不落，每票都比，不论格号变没变）；② 本列和左右邻列的「格号→u」两边得一样，否则邻列挪号了、不落（框没变也拦）；
+    ③ 字：投票时那一行账记的字 vs 书文现字（``text_char``，两边先过码位归一 ``same(a, b)``，归一后相同算相同；不比票字——票字是用户选的新字）。
+    字比较只对账里记了字（chars）的行有效，没记的只靠框；书文现在是 □／空也不比。比不了的一律当对不上，不落。"""
+    det: dict = {"basis": "none"}
+    u, ps = v.get("u"), v.get("page_sha")
+    if u is None:
+        return "票没有 u，框比不了", det
+    if not ledger_lines:
+        return "身份账没读到，框比不了", det
+    try:
+        pg = int(str(v.get("a") or "").split(":")[0])
+    except ValueError:
+        return "票上格号读不出页，框比不了", det
+    rows = [d for d in ledger_lines if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") is not None and int(d["page"]) == pg and not d.get("view")]
+    cur = next((d for d in reversed(rows) if d.get("cells_sha")), None) or (rows[-1] if rows else None)
+    if cur is None:
+        return "账里这一页没有现行行，框比不了", det
+    if isinstance(ps, str) and ps.strip():
+        old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
+        det["basis"] = "sha"
+        if old is None:
+            return f"页状态账里没有投票时那一行（page_sha={ps[:16]}）", det
+    else:
+        try:
+            vt = _iso_ms(v.get("ts"))
+        except (TypeError, ValueError):
+            return "票没记 page_sha 也没记投票时间，比不了", det
+        cand = [d for d in rows if str(d.get("ts") or "") <= vt]
+        old = cand[-1] if cand else None
+        det["basis"] = "time"
+        if old is None:
+            return f"票比这页账第一行还早（{vt}），投票时那一行找不到，比不了", det
+    o, c = _row_cell(old, u), _row_cell(cur, u)
+    if o is None:
+        return f"投票时那一行里没有 u={u}", det
+    if c is None:
+        return f"现行账里没有 u={u}（已并号或作废）", det
+    det.update({"then_cell": o[0], "then_box": o[1], "then_char": o[2], "now_cell": c[0], "now_box": c[1], "now_char": c[2]})
+    if not o[1] or not c[1]:
+        return "账里没记框，比不了", det
+    det["iou"] = round(_iou(o[1], c[1]), 3)
+    if det["iou"] < iou_min:
+        return f"框对不上（IoU {det['iou']}＜{iou_min}）", det
+    try:
+        col = int(str(c[0]).split(":")[-2])
+        for cc in (col - 1, col, col + 1):
+            if _col_map(old, cc) != _col_map(cur, cc):
+                return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落", det
+    except (ValueError, IndexError):
+        pass
+    det["text_char"] = text_char
+    if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○":
+        eq = (o[2] == text_char) if same is None else bool(same(o[2], text_char))
+        if not eq:
+            return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
+    return None, det
+
+
+def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None) -> tuple[str, str]:
+    """第二道结果归类：返回 (统计键, 去向)。去向：``pass``（放行往下走）｜``held``（框对不上，不落并单列）｜``samechar``（书文现字已是票字、框不符：
+    已落，另列「已落框不符」给 CV4 优先抽，不写事件、不标已消费）｜``ai``（AI 级排后）。比框之前先判「已同字」，免得已落的票混进「框对不上」。"""
+    if ai_hold:
+        return "AI级排后", "ai"
+    if same_char:
+        return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
+    k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
+    return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")

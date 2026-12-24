@@ -93,7 +93,7 @@ def test_blank_seats_do_not_hide_a_real_bad_cut():
     cells = {f"39:7:{i}": Cell(id=f"51:39:7:{i}", char="𭽖", cands=[["𭽖", 0.42]], doubts=["context_blank_cell"]) for i in range(1, 3)}
     for i in range(3, 13):
         cells[f"39:7:{i}"] = Cell(id=f"51:39:7:{i}", char="字", cands=[["它", 0.5]])
-    assert any(r["verdict"] == "疑切分" for r in ag.evaluate(cells))
+    assert any(r["verdict"] == "疑切分" for r in ag.evaluate(cells, legacy=True))   # 旧判据（读字分）；新判据见 test_seg_align_gate
 
 
 # ---- pending-stats 缺省书 ----

@@ -701,3 +701,16 @@ def test_cv_floor_override_and_vols(tmp_path, monkeypatch):
     assert L.cv_floor_by_ws({**mj, "book": "01"}, "v0.10.53")
     assert L.cv_floor_by_ws({**mj, "book": "02"}, "v0.10.53") is None
     assert L.cv_floor_unknown_book({"kind": "rerun", "book": "01"})
+
+
+def test_cv_jacket_floor():
+    pass
+    sp = {"kind": "rerun", "book": "01", "ws_glob": "988g3f0wsu*"}
+    assert L.cv_jacket_floor(sp, "v0.12.18")                                   # steps.from 为空
+    assert L.cv_jacket_floor({**sp, "steps": {"from": "layout"}}, "v0.12.17")
+    assert L.cv_jacket_floor({**sp, "steps": {"from": "row_segment"}}, "v0.12.21")
+    assert L.cv_jacket_floor({**sp, "steps": {"from": "column_band"}}, "v0.12.19")
+    assert L.cv_jacket_floor({**sp, "steps": {"from": "glyph_match"}}, "v0.12.19") is None
+    assert L.cv_jacket_floor(sp, "v0.12.16") is None
+    assert L.cv_jacket_floor(sp, "v0.12.22") is None
+    assert L.cv_jacket_floor({**sp, "book_overrides": {"cv_version": "0.12.20"}}, "v0.12.22")

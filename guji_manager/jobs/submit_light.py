@@ -79,6 +79,37 @@ def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
                 f"确要用旧 cv 加 --waive-old-cv")
     return None
 
+_JACKET_BAD = ((0, 12, 17), (0, 12, 21))        # 夹注缺陷版区间（含两端）；0.12.16 及更早、0.12.22 起不拦
+_STATIC_STEPS = ("page_survey", "invert_detect", "border_detect", "seal_detect", "column_warp", "column_band", "column_end",
+                 "column_geometry", "row_segment")
+_COARSE_FROM = ("layout", "cut")                # 大步名：覆盖 row_segment 之前的全部步
+
+
+def _steps_up_to_row_segment() -> tuple[str, ...]:
+    """row_segment 及更早的步骤名，从 load_pipeline('guji_default@grid').steps 现算；cv 取不到时用静态表兜底。"""
+    try:
+        from .._cv import load_pipeline
+        names = [getattr(x, "name", str(x)) for x in load_pipeline("guji_default@grid").steps]
+        return tuple(names[: names.index("row_segment") + 1])
+    except Exception:
+        return _STATIC_STEPS
+
+
+def cv_jacket_floor(spec: dict, cv_tag: str | None) -> str | None:
+    """夹注缺陷版（cv v0.12.17–v0.12.21）：单子会重跑到 row_segment 或更早的步（steps.from 为空、大步名 layout／cut、
+    或 row_segment 及之前的步）就拦，改用 v0.12.22（CV0 12-24 定，不列书单）。from 在 row_segment 之后的不拦。--waive-old-cv 放行。"""
+    if spec.get("kind") not in LIGHT_KINDS:
+        return None
+    tag = _spec_cv(spec, cv_tag)
+    t = cv_tuple(tag)
+    if t is None or not (_JACKET_BAD[0] <= t <= _JACKET_BAD[1]):
+        return None
+    frm = (spec.get("steps") or {}).get("from")
+    if frm and frm not in _COARSE_FROM and frm not in _steps_up_to_row_segment():
+        return None
+    return (f"册 {spec.get('book')}：本单 cv {tag} 在 v0.12.17–v0.12.21 之间，而单子从 {frm or '头'} 起重跑到 row_segment 或更早的步；"
+            f"该区间夹注切分有缺陷，请改用 cv v0.12.22；确要用旧版加 --waive-old-cv")
+
 
 def cv_floor_unknown_book(spec: dict) -> str | None:
     """单子认不出是哪本书（没 ws_glob／ws_repo）而 rerun／ab：提示一句（不拦），免得以为预检查过了。"""
@@ -497,6 +528,9 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
                 problems.append(p)
     if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
         p = cv_floor_by_ws(spec, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
+        if p:
+            problems.append(p)
+        p = cv_jacket_floor(spec, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
         if p:
             problems.append(p)
     if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:

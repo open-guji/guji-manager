@@ -353,9 +353,14 @@ def _col_leak(book: str, pages, store, ws: Path) -> dict:
                      {"interior_zero_cols": res["interior_zero_cols"][:100]} if res["interior_zero_cols"] else None)
     uc = res["uncovered_cols"]
     es = res.get("edge_strip_pages") or []
+    jl = res.get("jiazhu_lump_cells") or []
+    jl_txt = (f"；⚠夹注一格盖多行 {len(jl)} 格（页:列:格×高比/墨行：" + "、".join(f"{x['页']}:{x['列']}:{x['格']}{x['子'] or ''}×{x['高比']}/{x['墨行']}" for x in jl[:60])
+              + ("…" if len(jl) > 60 else "") + "；一格里有 ≥2 个字，要重切／钉，`--json` 看全部）") if jl else ""
     es_txt = (f"；⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "") + "，一侧最外列是空的）——看图核") if es else ""
     if not uc:
-        return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列{es_txt}{tw_txt}", {"edge_strip_pages": es[:200], "outer_strip_pages": res.get("outer_strip_pages", [])[:200]} if (es or res.get("outer_strip_pages")) else None)
+        return _item("2f", name, PASS, f"{res['ink_pages']} 页读图，没有「0 格而原图有字」的列{es_txt}{jl_txt}{tw_txt}",
+                     {"edge_strip_pages": es[:200], "outer_strip_pages": res.get("outer_strip_pages", [])[:200], "jiazhu_lump_cells": jl[:500]}
+                     if (es or res.get("outer_strip_pages") or jl) else None)
     head = "、".join(f"{x['页']}:{x['列']}" for x in uc[:12]) + ("…" if len(uc) > 12 else "")
     why = "、".join(sorted({x["原因"] for x in uc}))
     bl, wv = CL.blocking_cols(book, res)
@@ -363,9 +368,9 @@ def _col_leak(book: str, pages, store, ws: Path) -> dict:
     if wv:
         tw_txt += "；⚠已按页豁免 " + "、".join(f"{x['页']}（{(x['豁免'] or {}).get('原因', '')}）" for x in wv[:8]) + "（留痕，换图／重拆后复核）"
     detail = (f"{'⛔' if blocking else '⚠只告警：'}{len(uc)} 列 0 格而原图有字（页:列 {head}；原因 {why}）——整列没进文本，看图核；"
-              f"中间空洞列 {len(res['interior_zero_cols'])} 列{es_txt}{tw_txt}")
+              f"中间空洞列 {len(res['interior_zero_cols'])} 列{es_txt}{jl_txt}{tw_txt}")
     return _item("2f", name, FAIL if blocking else PASS, detail, {"uncovered_cols": uc[:200], "interior_zero_cols": res["interior_zero_cols"][:200],
-                                                                   "edge_strip_pages": es[:200]})
+                                                                   "edge_strip_pages": es[:200], "jiazhu_lump_cells": jl[:500]})
 
 
 def _store_committed(ws: Path) -> dict:

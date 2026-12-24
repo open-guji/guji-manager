@@ -93,7 +93,7 @@ def list_vols(ws: str, branch: str) -> list[str]:
 
 
 def check_vol(ws: str, vol: str, branch: str, src, fetch=None, sleep: float = 0.0) -> list[dict]:
-    """一册里命中的页：[{page, ncell, stripes}]。fetch(sha)→图字节，缺省走 blob（测试可换）。"""
+    """一册里命中的页：[{page, ncell, stripes}]。fetch(sha)→图字节，缺省走 blob，删过的页图从源件现做（测试可换）。"""
     import cv2
     import numpy as np
     from ..datastore import sources as S
@@ -102,7 +102,7 @@ def check_vol(ws: str, vol: str, branch: str, src, fetch=None, sleep: float = 0.
         return []
     table = S.read_table(src, ws, vol, None)
     shas = {int(p["page"]): p["sha256"] for p in table["pages"]}
-    get = fetch or (lambda sha: S._http(f"https://blob.open-guji.com/sha256/{sha[:2]}/{sha}.png"))
+    get = fetch or (lambda sha: S.page_bytes(src, table, sha))
     res = []
     for p in cord["pages"]:
         pg = int(p["page"])

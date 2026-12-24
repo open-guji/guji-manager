@@ -1,0 +1,179 @@
+"""页／u 停落名单（land_stop）：默认不生效；启用后页或 u 命中就拦，名单读不出这四本整本不落；名单为空时与不启用结果一致。"""
+import pytest
+
+from guji_manager import land_stop as LS
+
+HS, HHS, SGZ, MJ, QTW = "988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww", "995ejelvk0"
+
+
+@pytest.fixture
+def lists(tmp_path, monkeypatch):
+    pf, uf = tmp_path / "页.tsv", tmp_path / "u.tsv"
+    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t29\t框不符\n三国志\t988g44mdch\t02\t7\t框不符\n", encoding="utf-8")
+    uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n后汉书\t988g25ri0x\t8\t08:120:8:7a\t25540\t于\t汙\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "PAGES_F", pf)
+    monkeypatch.setattr(LS, "US_F", uf)
+    LS._cache.clear()
+    return pf, uf
+
+
+def test_inactive_by_default(lists, monkeypatch):
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+    assert LS.check(HS, "1", 29, 5) is None
+    cells = {"29:1:1": "x"}
+    assert LS.filter_cells(HS, "1", cells, {}) == (cells, {})
+
+
+def test_page_and_u_hit(lists, monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    assert "页" in LS.check(HS, "01", 29, None)                 # 册 01 与 1 同册
+    assert LS.check(HS, "1", 30, 5) is None                     # 名单外的页照常
+    assert "u25540" in LS.check(HHS, "8", 3, 25540)             # u 命中，页不在名单
+    assert LS.check(HHS, "8", 3, 25541) is None
+    assert LS.check(SGZ, "2", 7, None) is not None
+    assert LS.check(QTW, "1", 29, 25540) is None               # 不是这四本，名单不管
+    assert LS.check(MJ, "1", 29, None) is None
+
+
+def test_missing_or_bad_file_blocks_four_books_only(lists, monkeypatch):
+    pf, _uf = lists
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\n", encoding="utf-8")        # 列数不够
+    LS._cache.clear()
+    for ws in (HS, HHS, SGZ, MJ):
+        assert "一律不落" in LS.check(ws, "9", 1, 1)
+    assert LS.check(QTW, "9", 1, 1) is None
+    pf.unlink()
+    LS._cache.clear()
+    assert "缺失" in LS.check(MJ, "1", 1, 1)
+
+
+def test_empty_lists_equal_inactive(tmp_path, monkeypatch):
+    pf, uf = tmp_path / "p.tsv", tmp_path / "u.tsv"
+    pf.write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "PAGES_F", pf)
+    monkeypatch.setattr(LS, "US_F", uf)
+    cells = {"1:1:1": "甲", "2:3:4": "乙", "30:1:1": "丙"}
+    u_of = {"1:1:1": 5, "2:3:4": 6, "30:1:1": 7}
+    for ws in (HS, MJ, QTW):                                    # 两本受约束的书＋一本不受约束的
+        monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+        base = LS.filter_cells(ws, "1", cells, u_of)
+        monkeypatch.setenv("GUJI_LAND_STOP", "list")
+        LS._cache.clear()
+        assert LS.filter_cells(ws, "1", cells, u_of) == base == (cells, {})
+
+
+def test_filter_cells_uses_current_page_and_u(lists, monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    keep, held = LS.filter_cells(HS, "1", {"29:1:1": "a", "30:2:2": "b"}, {"29:1:1": 1, "30:2:2": 2})
+    assert list(keep) == ["30:2:2"] and list(held) == ["29:1:1"]
+    keep, held = LS.filter_cells(HHS, "8", {"3:1:1": "a", "4:1:1": "b"}, {"3:1:1": 25540, "4:1:1": 9})
+    assert list(keep) == ["4:1:1"] and list(held) == ["3:1:1"]
+
+
+def test_list_page_u_requires_book():
+    """CV4 12-24：u 每册各自编号，list_page 只传 ws＋u 会串册，入口直接报错（不发请求）。"""
+    from guji_manager.decisions_client import DecisionsClient
+
+    class C(DecisionsClient):
+        def __init__(self):
+            pass
+
+        def _call(self, *a, **k):          # 不该走到这里
+            raise AssertionError("不该发请求")
+
+    with pytest.raises(ValueError, match="必须同时给 book"):
+        C().list_page("995ejelvk0", u=5)
+    with pytest.raises(ValueError):
+        list(C().iter("995ejelvk0", u=5))
+
+
+def test_book_ws_mismatch_is_bad_list(lists, monkeypatch):
+    """书名和 ws 对不上（v1 把三国志写成康熙字典的 ws）或书名不认识＝名单坏，四本一律不落。"""
+    pf, _uf = lists
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    for bad in ("三国志\t988mhdsvsz\t02\t7\t框不符\n", "史記\t988g3f0wsu\t02\t7\t框不符\n"):
+        pf.write_text("书\tws\t册\t页\t原因\n" + bad, encoding="utf-8")
+        LS._cache.clear()
+        for ws in (HS, HHS, SGZ, MJ):
+            assert "对不上" in LS.check(ws, "9", 1, 1)
+        assert LS.check(QTW, "9", 1, 1) is None
+
+
+def test_shipped_lists_are_valid(monkeypatch):
+    """仓里随带的两张表本身能读、书名与 ws 一致。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    pages, us, err = LS.load()
+    assert err is None and pages and us
+
+
+def _led(rows):
+    return [{"kind": "uid_ledger", "page": 5, **r} for r in rows]
+
+
+def test_frame_check_cases(monkeypatch):
+    """每票落字前逐格比框：对上放行；框对不上、字变了、没记戳、账没有那一行、没记框＝都不落并给原因（比不了就当对不上）。"""
+    led = _led([
+        {"cells_sha": "OLD", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [10, 10, 20, 20]}, "chars": {"1:5:1:1": "甲"}},
+        {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [11, 11, 20, 20]}, "chars": {"1:5:1:1": "甲"}},
+    ])
+    v = {"u": 7, "a": "5:1:1", "page_sha": "OLD"}
+    why, det = LS.frame_check(v, led)
+    assert why is None and det["iou"] > 0.5
+    moved = _led([led[0]["cells_sha"] and led[0], {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [100, 100, 20, 20]}, "chars": {"1:5:1:1": "甲"}}])
+    why, det = LS.frame_check(v, moved)
+    assert "框对不上" in why and det["then_box"] == [10, 10, 20, 20] and det["now_box"] == [100, 100, 20, 20]
+    # 字：比「投票时所见字」与「书文现字」，不比票字；改字票（票字≠书文）本来就该落
+    assert LS.frame_check(v, led, text_char="甲")[0] is None
+    assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="乙")[0]
+    assert LS.frame_check(v, led, text_char="□")[0] is None            # 书文现在是 □：字不比
+    assert LS.frame_check({**v, "char": "丙"}, led, text_char="甲")[0] is None   # 票字是新字，不拦
+    assert "page_sha" in LS.frame_check({"u": 7, "a": "5:1:1"}, led)[0]                    # 老票没记戳
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, led)[0]
+    assert "没记框" in LS.frame_check(v, _led([{"cells_sha": "OLD", "map": {"1:5:1:1": 7}}, {"cells_sha": "NEW", "map": {"1:5:1:1": 7}}]))[0]
+    assert "没读到" in LS.frame_check(v, None)[0]
+    gone = _led([led[0], {"cells_sha": "NEW", "map": {}, "boxes": {}}])
+    assert "已并号或作废" in LS.frame_check(v, gone)[0]
+
+
+def test_ai_second_tier_switch(monkeypatch):
+    monkeypatch.delenv("GUJI_LAND_STOP_AI", raising=False)
+    assert LS.ai_allowed() is False
+    monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
+    assert LS.ai_allowed() is True
+
+
+def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():
+    """②没记 page_sha 的老票按投票时间找「≤ 投票时间」的最后一个非 view 行；比字前两边先过码位归一；框没变但邻列挪号要拦住。"""
+    def row(ts, sha, m, boxes, chars=None, **k):
+        return {"kind": "uid_ledger", "page": 5, "ts": ts, "cells_sha": sha, "map": m, "boxes": boxes, "chars": chars or {}, **k}
+    box = {"1:5:2:1": [10, 10, 20, 20], "1:5:3:1": [40, 10, 20, 20]}
+    led = [row("2026-12-10T00:00:00Z", "A", {"1:5:2:1": 7, "1:5:3:1": 8}, box, {"1:5:2:1": "別"}),
+           row("2026-12-12T00:00:00Z", "V", {"1:5:2:1": 7, "1:5:3:1": 8}, box, view=True),             # view 行不算
+           row("2026-12-15T00:00:00Z", "B", {"1:5:2:1": 7, "1:5:3:1": 8}, box, {"1:5:2:1": "别"})]
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+    v = {"u": 7, "a": "5:2:1", "ts": ms("2026-12-11T00:00:00Z")}                                          # 没戳：落在 A 之后、B 之前，取 A
+    why, det = LS.frame_check(v, led)
+    assert why is None and det["basis"] == "time" and det["then_char"] == "別"
+    assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="别")[0]                                  # 不归一：別≠别
+    assert LS.frame_check(v, led, text_char="别", same=lambda a, b: {"別": "别"}.get(a, a) == {"別": "别"}.get(b, b))[0] is None   # 归一后相同
+    early = {**v, "ts": ms("2026-12-01T00:00:00Z")}
+    assert "还早" in LS.frame_check(early, led)[0] and LS.frame_check(early, led)[1]["basis"] == "time"
+    assert "没记 page_sha 也没记投票时间" in LS.frame_check({"u": 7, "a": "5:2:1"}, led)[0]
+    # 框没变，邻列（第 3 列）的号挪了（8 号换了地方）：拦
+    moved = led[:2] + [row("2026-12-15T00:00:00Z", "B", {"1:5:2:1": 7, "1:5:4:1": 8}, {"1:5:2:1": [10, 10, 20, 20], "1:5:4:1": [40, 10, 20, 20]})]
+    why, det = LS.frame_check(v, moved)
+    assert "挪了" in why and det["iou"] == 1.0
+
+
+def test_classify_samechar_goes_to_own_list():
+    """比框之前先判「书文现字已是票字（归一后）」：已落的票框不符另列「已落框不符」，不混进「框对不上」。"""
+    assert LS.classify(False, True, "框对不上（IoU 0.1＜0.5）", "sha") == ("已同字已落·框不符", "samechar")
+    assert LS.classify(False, True, None, "sha") == ("已同字已落·框对上", "pass")
+    assert LS.classify(False, False, "框对不上", "sha") == ("有戳比·对不上", "held")
+    assert LS.classify(False, False, "没有投票时那一行", "time") == ("无戳按时间比·对不上", "held")
+    assert LS.classify(False, False, "票没记", "none") == ("仍比不了·对不上", "held")
+    assert LS.classify(False, False, None, "time") == ("无戳按时间比·对上", "pass")
+    assert LS.classify(True, True, "x", "sha") == ("AI级排后", "ai")

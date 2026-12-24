@@ -37,9 +37,44 @@ def test_no_lib_batch():
 def test_no_lib_batch_wildcard(tmp_path, monkeypatch):
     from guji_manager.feedback import levels as LV
     f = tmp_path / "n.txt"
-    f.write_text("zuzi-ai-20261224\nR-*-zuzi-ai-*\n*\n", encoding="utf-8")
+    f.write_text("zuzi-ai-20261224*\nR-*-zuzi-ai-*\n*\n", encoding="utf-8")
     monkeypatch.setattr(LV, "_NOLIB_F", f)
     assert LV.is_no_lib_batch({"batch": "zuzi-ai-20261224a"})
     assert LV.is_no_lib_batch({"batch": "R-988g89tszv-zuzi-ai-20261223c"})
     assert LV.is_no_lib_batch({"id": "evt_zuzi-ai-20261224_000001"})
     assert not LV.is_no_lib_batch({"batch": "R-kx-requery-1224"})      # 裸 * 不生效
+
+
+def test_kx_cluster_batch_names_exact():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    for b, want in (("R-kx-cluster-1224", True), ("R-kx-cluster-1224r", True), ("R-kx-cluster-1224rb", False), ("R-kx-cluster-1223", False)):
+        assert is_no_lib_batch({"batch": b}) is want, b
+        assert is_no_lib_batch({"id": f"evt_{b}_000251"}) is want, b
+
+
+def test_no_lib_exact_unless_star(tmp_path, monkeypatch):
+    """不带 * ＝整批名全等；带 * 才前缀。事件号先还原批名再比（CV0／KX 12-24）。"""
+    from guji_manager.feedback import levels as LV
+    f = tmp_path / "n.txt"
+    f.write_text("R-kx-cluster-1224\nR-kx-cluster-1224r\nzm-ai-confirm-20261223*\nR-*-zuzi-ai-*\n", encoding="utf-8")
+    monkeypatch.setattr(LV, "_NOLIB_F", f)
+    for b, want in (("R-kx-cluster-1224", True), ("R-kx-cluster-1224r", True), ("R-kx-cluster-1224rb", False),
+                    ("R-kx-cluster-1223", False), ("zm-ai-confirm-20261223i", True), ("zm-ai-confirm-20261224a", False),
+                    ("R-988g89tszv-zuzi-ai-20261223c", True), ("R-kx-requery-1224", False)):
+        assert LV.is_no_lib_batch({"batch": b}) is want, b
+        assert LV.is_no_lib_batch({"id": f"evt_{b}_000251"}) is want, b
+        assert LV.is_no_lib_batch({"id": f"evt_{b}_000251", "batch": b}) is want, b
+
+
+def test_nolib_added_batches_exact():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    for b, want in (("gm2-lacuna-fill-1224", True), ("R-hs-n3653-near-1220", True), ("hs-title-imgblind-1224", True),
+                    ("gm2-lacuna-fill-1224b", False)):
+        assert is_no_lib_batch({"batch": b}) is want, b
+
+
+def test_nolib_revert_and_near2_batches():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    for b in ("R-hs-n3653-near2-1220", "revert-ZM-20261224", "revert-QTW-20261224", "SJ-sui-revert-1202"):
+        assert is_no_lib_batch({"batch": b}), b
+    assert not is_no_lib_batch({"batch": "SJ-sui-revert-1203"})

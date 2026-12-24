@@ -31,7 +31,9 @@ import datetime as _dt
 import hashlib
 import io
 import json
+import os
 import re
+import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -757,6 +759,103 @@ def prune_extra_pages(raw_dir, table: dict) -> list[str]:
     return [f.name for f in gone]
 
 
+# ─── 页图按需重建（12-24，Sheldon 定：没在跑的册删页图，用时从源件现做）─────────────
+
+def rebuildable(page: dict) -> bool:
+    """这一页能不能从源件现做：有 `src`、没有人工处理过的整张图（`manual`）。"""
+    return bool(page.get("src")) and not any("manual" in o for o in page.get("ops") or [])
+
+
+def _source_leaves(src, rec: dict, root: Path, fetch_source=None) -> Path:
+    """页表 `sources[]` 一行 → 本机的叶 zip（源件按 sha 缓存，DjVu／PDF 解一次）。
+    多个进程同机现做同一册时互不踩：下载和解页都先写带 pid 的临时名，核过 sha 再原子改名（GM2 审，12-24）。"""
+    d = Path(root) / str(rec["sha256"])
+    f = d / rec["file"]
+    if not f.exists() or sha256(f.read_bytes()) != rec["sha256"]:
+        d.mkdir(parents=True, exist_ok=True)
+        tmp_f = d / f"{rec['file']}.{os.getpid()}.part"
+        if fetch_source is not None:
+            fetch_source(rec, tmp_f)
+        else:
+            from . import packs as PK
+            PK.fetch_file(rec["r2"], tmp_f, src=_MainBucket(src))
+        if sha256(tmp_f.read_bytes()) != rec["sha256"]:
+            tmp_f.unlink(missing_ok=True)
+            raise ValueError(f"源件 {rec['file']} 与页表记的 sha256 不符")
+        tmp_f.replace(f)
+    if f.suffix.lower() == ".zip":
+        return f
+    z = d / "leaves.zip"
+    if not z.exists():
+        tmp = d / f"leaves.{os.getpid()}.part.zip"
+        source_to_zip(f, tmp)
+        tmp.replace(z)
+    return z
+
+
+def rebuild_pages(src, table: dict, shas, *, workdir: Path | None = None, fetch_source=None) -> dict[str, bytes]:
+    """缺的页图从源件现做 → `{sha: 字节}`。**只返回与页表 sha 逐字节一致的**；做不出的不在结果里。
+
+    要源件在 R2（`sources[].r2`）；DjVu 要 djvulibre，PDF 要 poppler-utils；字节一致还要编码库版本相容
+    （对不上就当做不出，换一台能对上的机器跑 `guji source restore`）。"""
+    import zipfile
+    from PIL import Image
+    want = set(shas)
+    todo = [p for p in table.get("pages") or [] if p.get("sha256") in want and rebuildable(p)]
+    if not todo:
+        return {}
+    root = Path(workdir or os.environ.get("GUJI_SOURCE_CACHE") or Path.home() / ".cache" / "guji-source") / "rebuild"
+    recs = {r.get("key") or f"s{i}": r for i, r in enumerate(table.get("sources") or [], 1)}
+    groups: dict[str, list[dict]] = {}
+    for p in todo:
+        groups.setdefault(p["src"].split(":", 1)[0], []).append(p)
+    first = 1 if table.get("encoding") == ENCODING_FAST else None
+    levels = [first, None if first else FAST_LEVEL]
+    out: dict[str, bytes] = {}
+    for key, pages in groups.items():
+        rec = recs.get(key)
+        if not rec or not rec.get("sha256") or not (rec.get("r2") or fetch_source):
+            continue
+        try:
+            with zipfile.ZipFile(_source_leaves(src, rec, root, fetch_source)) as z:
+                names = z.namelist()
+                by_leaf: dict[int, list[str]] = {}
+                for n in names:
+                    by_leaf.setdefault(_leaf_no(n, -1), []).append(n)
+                for p in pages:
+                    name = p["src"].split(":", 1)[-1]
+                    if name not in names:
+                        same_leaf = by_leaf.get(_leaf_no(name, -2)) or []
+                        if len(same_leaf) != 1:
+                            continue
+                        name = same_leaf[0]
+                    im = Image.open(io.BytesIO(z.read(name)))
+                    im.load()
+                    im = apply_ops(im, p.get("ops"))
+                    for level in levels:
+                        data = encode_page(im, level)
+                        if sha256(data) == p["sha256"]:
+                            out[p["sha256"]] = data
+                            break
+        except Exception as ex:  # noqa: BLE001 — 做不出就当缺，让调用方报缺图
+            print(f"  ！从源件 {rec.get('file')} 重建页图失败：{type(ex).__name__}: {ex}", file=sys.stderr)
+    return out
+
+
+def page_bytes(src, table: dict, sha: str) -> bytes:
+    """一张页图：公开地址取；R2 上已经删了（404）就从源件现做。"""
+    import urllib.error
+    try:
+        return _http(f"https://blob.open-guji.com/sha256/{sha[:2]}/{sha}.png")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    got = rebuild_pages(src, table, {sha})
+    if sha not in got:
+        raise FileNotFoundError(f"页图 {sha[:16]} R2 上没有，也没能从源件重建")
+    return got[sha]
+
+
 def pull(src, table: dict, dest_of_page, *, cache=None, fetch=None) -> dict:
     """按页表把页图落到 cv 原图目录。`dest_of_page(page) -> Path`（一般是 `BookSpec.raw_path`）。
 
@@ -774,7 +873,14 @@ def pull(src, table: dict, dest_of_page, *, cache=None, fetch=None) -> dict:
         else:
             res = cache.ensure(src, need, bucket="main")
             if res["missing"]:
-                raise FileNotFoundError(f"R2 上缺 {len(res['missing'])} 张页图：{res['missing'][:3]}")
+                print(f"  R2 上没有 {len(res['missing'])} 张页图（冷册已删），从源件重建…", file=sys.stderr)
+                got = rebuild_pages(src, table, res["missing"])
+                for s, d in got.items():
+                    cache.put(s, d)
+                left = sorted(set(res["missing"]) - set(got))
+                if left:
+                    raise FileNotFoundError(f"R2 上缺 {len(left)} 张页图，也没能从源件重建：{left[:3]}"
+                                            "（换一台机器跑 guji source restore，或查源件与解码工具）")
     written = kept = 0
     dirs = set()
     for p in table["pages"]:

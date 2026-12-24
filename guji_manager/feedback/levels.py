@@ -252,21 +252,26 @@ def _nolib_prefixes() -> tuple:
 
 
 def is_no_lib_batch(e) -> bool:
-    """批名（或事件号 evt_<批名>_…）命中「不进字形库批名.txt」→ True。条目是前缀；含 ``*`` 的按通配（fnmatch）匹配批名。
+    """批名（或事件号 evt_<批名>_…）命中「不进字形库批名.txt」→ True。
+
+    **不带 ``*`` 的条目＝整批名全等**（2026-12-24 起，CV0／KX：旧规矩是前缀，``R-kx-cluster-1224`` 会连有效的 ``1224rb`` 一起挡）；
+    要按前缀挡，条目里明写 ``*``（fnmatch 通配，如 ``zm-ai-confirm-20261223*``、``R-*-zuzi-ai-*``）。
+    事件号 ``evt_<批名>_<序号>`` 先还原批名再比：有 ``batch`` 字段就用它；只有事件号时，不带 ``*`` 的条目认 ``<批名>_`` 开头（序号接在批名后的下划线之后），
+    所以 ``evt_R-kx-cluster-1224_000251`` 命中 ``R-kx-cluster-1224``，``evt_R-kx-cluster-1224r_000251`` 不命中。
     **裸 ``*``（整本通配）一律忽略**：不许一条名单把所有批都挡了（方案 A，12-24）。已写入的行改不了标记，走这份名单。"""
     import fnmatch
     g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
     pre = [x for x in _nolib_prefixes() if x.strip("*") and x != "*"]
     if not pre:
         return False
-    names = [str(g("batch") or "")]
+    batch = str(g("batch") or "")
     i = str(g("id") or "")
-    if i.startswith("evt_"):
-        names.append(i[4:])
-    for nm in names:
-        if not nm:
-            continue
-        for x in pre:
-            if ("*" in x and fnmatch.fnmatchcase(nm, x)) or ("*" not in x and nm.startswith(x)):
+    eid = i[4:] if i.startswith("evt_") else ""      # 事件号去掉 evt_，剩 <批名>_<序号…>
+    for x in pre:
+        if "*" in x:
+            if any(nm and fnmatch.fnmatchcase(nm, x) for nm in (batch, eid)):
+                return True
+        else:
+            if batch == x or (eid and (eid == x or eid.startswith(x + "_"))):
                 return True
     return False

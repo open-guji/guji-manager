@@ -1593,3 +1593,50 @@ def test_merge_cells_pack_char_same_as_old_is_merged_and_second_book_instance():
 def test_merge_allow_parses_env(monkeypatch):
     monkeypatch.setenv("GUJI_SWAP_MERGE_OK", "57:1:15b=原图一字「知」;67:7:19=;bad")
     assert bt.merge_allow() == {"57:1:15b": "原图一字「知」"}
+
+
+def test_merge_nonuser_ruling_does_not_change_real_char():
+    """CV0 12-24 换包保字：书文有实字、包字不同，依据是读者票／AI／会员（nonuser）就不改，保现字；用户本人裁定照旧；
+    书文 □ 时 nonuser 裁定仍可落字；nonuser=None（GUJI_SWAP_USER_ONLY=0）是旧行为。"""
+    def run(old, new, **kw):
+        old_c, new_c = _char({1: old}), _char({1: new})
+        rows = bt.cell_table(old_c, _cord({1: old}), new_c, _cord({1: new}))
+        rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=True, **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    out, rep = run("清間", "清閒", ai_hold={"1:1:2": "閒"}, nonuser={"1:1:2"})
+    assert out == ["清", "間"] and rep["ruling_not_user"] and rep["keep_text"]            # AI／读者／会员依据：保现字
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閒"}, nonuser=set())[0] == ["清", "閒"]   # 用户本人裁定：照包字落
+    assert run("清間", "清閒", ai_hold={"1:1:2": "閒"}, nonuser=None)[0] == ["清", "閒"]    # 关掉：旧行为
+    assert run("清□", "清上", ai_hold={"1:1:2": "上"}, nonuser={"1:1:2"})[0] == ["清", "上"]  # 书文 □：仍可落裁定字
+
+
+def test_load_fix_list_and_merge_fix_ok(tmp_path):
+    """书线已确认错字清单：逐格（书／册／u／现字／新字／依据）、不收通配；现字、新字对得上才放行改字。"""
+    old_c = _char({1: "清間"})
+    for i, c_ in enumerate(old_c["pages"][0]["columns"][0]["cells"], 1):
+        c_["u"] = 100 + i
+    u2 = old_c["pages"][0]["columns"][0]["cells"][1]["u"]
+    f = tmp_path / "fix.tsv"
+    f.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t間\t閒\t看图确认\n", encoding="utf-8")
+    ok, notes, errs = bt.load_fix_list(str(f), "1", 1, old_c)
+    assert ok == {"1:1:2": ("間", "閒")} and not errs
+    new_c = _char({1: "清閒"})
+    rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=True, fix_ok=ok)
+    assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒" and rep["fix_list"]
+    new2 = _char({1: "清閒"})
+    bt.merge_chars(old_c, new2, rows, keep_text=True, strict_blank=True, fix_ok={"1:1:2": ("間", "閑")})   # 新字对不上：不放行
+    assert new2["pages"][0]["columns"][0]["cells"][1]["c"] == "間"
+    g = tmp_path / "bad.tsv"
+    g.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t*\t閒\t看图\n脉经\t1\t{u2}\t間\t閒\t\n", encoding="utf-8")
+    assert len(bt.load_fix_list(str(g), "1", 1, old_c)[2]) == 2                                         # 通配、依据空：错误
+
+
+def test_swap_no_ai_hold_bypass_refused_on_executor(tmp_path, monkeypatch):
+    """CV0 12-24：执行机（GUJI_JOB_ID）上读不到裁定不许用理由强行换，照拦。"""
+    repo, vdir = _mini_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
+    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "想强行换")
+    monkeypatch.setenv("GUJI_JOB_ID", "123")
+    r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
+    assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])

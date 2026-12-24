@@ -13,6 +13,7 @@
    只是里面多切出一小块），那一对不动，多出来的格照样记 ``split_from``。
 4. **并**：一个新格的框里落着两个以上旧格（旧格面积 ≥ ``CONTAIN`` 落在新格里）。留较小的 u，别的记 ``into``，不复用。
    （12-22 起）并进去的旧格有字（书文或裁定）、新格是空格或另一个字的，**不记 ``into``**，记 ``gone`` 并放进 ``PageMatch.merge_conflicts`` 报出来。
+   （12-24 起）被并旧格有字、而新格的高或宽 ≥ ``MERGE_SIZE_RATIO``（1.8）× 旧格的，同样不记 ``into``、记 ``gone`` 并报出（新格盖住了不止一个字）。
    新格已经和某旧格 IoU ≥ ``IOU_SAME`` 配上的，留那一格的 u。
 5. **字序列兜底**：两边剩下的格按读序取字，``difflib`` 对齐，相同的字一对一配（□、〓、空字不参与）。两边都要有字。
 6. 还剩的新格发新号（``new``）；还剩的旧格记消失（``gone``）。
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field
 
 IOU_MIN = 0.5        # 同 swap/booktext.IOU_MIN
 IOU_SAME = 0.85      # 框几乎没动（同 cv feedback/bindings.IOU_SAME）
+MERGE_SIZE_RATIO = 1.8   # 并号：新格的高或宽比被并旧格大这么多倍，且旧格有字 → 不并（12-24 汉书 28:2:1：两个字的旧格被并进 2 倍高的新格）
 CONTAIN = 0.6        # 拆并：小格面积有这么多落在大格里才算「在里面」
 NO_TEXT = frozenset({"", "□", "〓"})
 
@@ -48,6 +50,8 @@ class PageMatch:
     via: Counter = field(default_factory=Counter)   # 各档配上的格数：iou／center／split／merge／text／new／gone
     # 并号字不同、没记 into 而记了 gone 的旧格：{old, u, char（旧字或裁定字）, into（新格号）, new_char}，调用方要报出来、进待核清单
     merge_conflicts: list[dict] = field(default_factory=list)
+    # 只报不拦（12-24 闸 B）：并号时幸存号上有裁定、新格字与裁定字不同：{u, ruling, new_char, into（新格号）, absorbed（被并的 u 们）}
+    merge_notes: list[dict] = field(default_factory=list)
 
 
 def xywh_to_box(b) -> tuple[float, float, float, float] | None:
@@ -103,6 +107,16 @@ def merge_conflict(p: Cell, n: Cell, norm: Callable[[str], str] | None = None) -
     if _real(n.c) and any(f(x) == f(n.c) for x in mine):
         return None
     return mine[0]
+
+
+def _too_big(p: Cell, n: Cell, ratio: float = MERGE_SIZE_RATIO) -> bool:
+    """被并旧格有字（书文或裁定），新格的高或宽 ≥ ratio × 旧格 → 这不是「同一个字被多切了」，是新格盖住了不止一个字（CV0 12-24）。
+    旧格没字（空白格）照并；新格字＝旧格字（同一个字被多切了）也照并。"""
+    if not (_real(p.c) or _real(p.r)) or not p.box or not n.box:
+        return False
+    ph, pw = p.box[3] - p.box[1], p.box[2] - p.box[0]
+    nh, nw = n.box[3] - n.box[1], n.box[2] - n.box[0]
+    return (ph > 0 and nh / ph >= ratio) or (pw > 0 and nw / pw >= ratio)
 
 
 def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell],
@@ -169,6 +183,7 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
     lineage: list[dict] = []
     split_kids: dict[str, str] = {}     # 新格 → 它是从哪个旧格拆出来的（发新号时记 split_from）
     merged: dict[str, str] = {}         # 旧格 → 并进了哪个新格
+    notes: list[dict] = []
     conflicts: dict[str, dict] = {}     # 旧格 → 并号字不同（不记 into，记 gone 并报出来）
 
     # 3. 拆
@@ -207,9 +222,15 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             if cur is not None:
                 unlink(n.id)
             link(n.id, keep, "merge")
+        kp = P[keep]
+        if _real(kp.r) and _real(n.c) and (norm or (lambda y: y))(kp.r) != (norm or (lambda y: y))(n.c):
+            notes.append({"u": prev_u[keep], "ruling": kp.r, "new_char": n.c, "into": n.id,
+                          "absorbed": [prev_u[x] for x in parents if x != keep]})
         for x in parents:
             if x != keep:
                 ch = merge_conflict(P[x], n, norm)
+                if ch is None and n.c is not None and _too_big(P[x], n) and not (_real(n.c) and any((norm or (lambda y: y))(c) == (norm or (lambda y: y))(n.c) for c in (P[x].r, P[x].c) if _real(c))):
+                    ch = next(c for c in (P[x].r, P[x].c) if _real(c))     # 旧格有字（_too_big 保证）：按「并号字不同」同口径报出，记 gone
                 if ch is not None:
                     conflicts[x] = {"old": x, "char": ch, "into": n.id, "new_char": n.c}
                 else:
@@ -252,4 +273,4 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             cnt["gone"] += 1
     mc = [dict(v, u=prev_u[k]) for k, v in conflicts.items()]
     cnt["merge_conflict"] = len(mc)
-    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc)
+    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc, merge_notes=notes)

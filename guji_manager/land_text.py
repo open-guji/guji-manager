@@ -410,7 +410,21 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
     from . import ai_hold as _AH
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm, None, _AH.block_new(text_id, book) or None)
+    # 逐格裁定（同 swap）：用户本人裁定、包字＝裁定字才改书文实字；读者票／AI／会员票只护现字不改字（CV0 12-24 保现字门）；
+    # 书线已确认错字清单（GUJI_SWAP_FIX_LIST）为例外通道。读不到裁定＝不给 ai_hold（只认人裁保护），与原先一致
+    hold_report: dict = {}
+    try:
+        ai_hold = B.load_ai_hold(text_id, book, old, report=hold_report)
+    except (SystemExit, Exception):        # 没有中心库令牌／连不上
+        ai_hold = None
+    rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）
+    user_only = os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0"
+    fix_ok, _fx_notes, _fx_errs = B.load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), book, int(ch) if str(ch).isdigit() else 0, old)
+    if _fx_errs:
+        return {"status": "blocked", "why": "；".join(_fx_errs)}
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm, ai_hold, _AH.block_new(text_id, book) or None,
+                          hold_auto=hold_report.get("auto") or frozenset(),
+                          nonuser=(hold_report.get("nonuser") or frozenset()) if user_only else None, fix_ok=fix_ok)
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm)
     if filled:
         chars["pending_first_choice"] = filled
@@ -438,7 +452,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         structure = len(ok_ ^ nk_)
     return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "pair": pair,
-            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
+            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []],
+            "rulings_unread": rulings_unread}
 
 
 def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,
