@@ -1487,7 +1487,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
                                             nod=_nod,
                                             machine=(registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
-                                            note=" ".join(str(_pj_dict(v.get("pj")).get(k) or "") for k in ("basis_note", "note", "reason", "依据")))
+                                            basis_class=_pj_dict(v.get("pj")).get("basis_class"))
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）

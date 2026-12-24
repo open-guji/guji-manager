@@ -3,75 +3,118 @@
  "pairs": [
   {
    "pair": "壯莊",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "夜掖",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "屬囑",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "已巳",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "混用字组 jys（cv wenyi.json，用户 12-01「所有书的己已巳都是混刻」）；只按文意判，不是同义异体",
+   "edge_sources": [
+    "hydzd",
+    "yitizi"
+   ]
   },
   {
    "pair": "母姆",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "液掖",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "渴愒",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "渴竭",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "禮醴",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "翼冀",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd／hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd",
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "肢枝",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "脾髀",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
-  },
-  {
-   "pair": "薑姜",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "被彼",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "解懈",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典单源边（hydzd），无 yitizi／twedu／unihan／pairkind 的同义异体边，不足以当同义异体；MJ 脉经重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）该对在异体层，按通假／异义处理",
+   "edge_sources": [
+    "hydzd"
+   ]
   },
   {
    "pair": "醫翳",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   },
   {
    "pair": "重童",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
-  },
-  {
-   "pair": "齊齋",
-   "source": "MJ 重算表（mj-inbox/MJ-1224-GUJI878-只靠看图已落格）异体层＝通假或异义，GM3 12-24 判"
+   "source": "cv 异体关系图只有汉语大字典边且标 hydzd-borrowed＝通假（边来源 hydzd-borrowed，无 yitizi／twedu／unihan／pairkind 边）",
+   "edge_sources": [
+    "hydzd-borrowed"
+   ]
   }
- ]
+ ],
+ "_removed": "依据不足、先拿掉照旧拦（待 CV0 定）：薑姜、齊齋（薑姜有 yitizi／unihan 简繁边，齊齋 unihan 专门语义异体，不能断为通假）"
 }
