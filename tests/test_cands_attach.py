@@ -179,7 +179,7 @@ def test_alt_patch_key_of_real_cv_key():
     assert k == "p0004c10s7alta"
 
 
-def test_pending_rerank_default_keep_top1_and_book_setting_wins(monkeypatch):
+def test_pending_rerank_always_keep_top1(monkeypatch):
     from types import SimpleNamespace
 
     from guji_manager import _cv
@@ -193,5 +193,5 @@ def test_pending_rerank_default_keep_top1_and_book_setting_wins(monkeypatch):
     assert got["font_rerank"] == "max" and got["font_rerank_keep_top1"] is True
     assert "kangxi" not in got["font_rerank_fonts"]
     got = params(font_rerank="max", font_rerank_fonts="iming", font_rerank_keep_top1=False)
-    assert got["font_rerank_fonts"] == "iming" and got["font_rerank_keep_top1"] is False
+    assert got["font_rerank_fonts"] == "iming,jigmo,genmin" and got["font_rerank_keep_top1"] is True
     assert params(font_rerank="", font_rerank_fonts="")["font_rerank"] == ""       # 旧 cv：不开

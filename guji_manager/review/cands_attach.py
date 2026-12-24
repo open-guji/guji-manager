@@ -171,15 +171,14 @@ def gc_params(ctx) -> dict:
     """本书 3c 的参数（`glyph_candidate`：`ocr_fuse`／`font_rerank*`／`topk` 等），现算候选与产线同口径。
     读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。
 
-    待审卡的字体重排缺省开、保首位（CV0 12-24）：这里只对待审格现算，耗时可忽略、不碰放行。书配置自己写了
-    `font_rerank` 的照书配置（含它的 `font_rerank_keep_top1`）。"""
+    待审卡的字体重排固定开、保首位（CV0 12-24）：只动现算的卡片候选（首位不变），不碰放行与产物。"""
     from .._cv import glyph_candidate_mod as GC
     try:
         p = ctx.params_for(GC.GlyphCandidateStep())
         out = {k: getattr(p, k) for k in ("topk", "fam_top", "fam_after", "ocr_fuse", "font_rerank", "font_rerank_k",
                                            "font_rerank_fonts", "font_rerank_keep_top1") if hasattr(p, k)}
-        # 旧 cv 没有保首位键：不开缺省重排（整体重排会换首位）
-        if "font_rerank_keep_top1" in out and not out.get("font_rerank"):
+        # 出卡只用保首位这一种口径（CV0／CV3 12-24）：书配置写的整体重排不沿用。旧 cv 没有保首位键就不改。
+        if "font_rerank_keep_top1" in out:
             out.update(PENDING_RERANK)
         return out
     except Exception:  # noqa: BLE001 — 取不到参数就按缺省
