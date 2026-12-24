@@ -644,7 +644,10 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     norm = lambda x: str(int(x)) if str(x).isdigit() else str(x)   # noqa: E731
     if norm(row["vol"]) != norm(vol) or str(row["u"]) != str(u) or row["ch"] != new:
         return None
-    if row["cur"] != "*" and row["cur"] != (cur or ""):
+    if row["cur"] == "□":                    # 汉书标题 72 格：书文不在 dev、没有旧字，只认现字为 □／空（占位）；是别的字＝有人改过，拦下来看（CV0 22:10Z）
+        if cur and not _is_placeholder_char(cur):
+            return None
+    elif row["cur"] != "*" and row["cur"] != (cur or ""):
         return None
     return row
 

@@ -144,3 +144,11 @@ def test_user_nod_exception_is_per_event_and_cell(monkeypatch, tmp_path):
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "", nod=n)      # 没标异体对放行的例外不放同义异体
     assert H.ai_overwrite_hold("搖", "摇", "", nod=v) is None
     assert "看图" in H.ai_overwrite_hold("尤", "允", "vision", nod=n)    # 例外不免「只看图不算依据」
+
+
+def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
+    f = tmp_path / "nod.tsv"
+    f.write_text("WS\tevt_t\t36\t7270\t漢\t□\tb\tGUJI-878#15363\tt\t0\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_NOD", f)
+    assert H.user_nod("WS", "evt_t", "36", 7270, "漢", "□") and H.user_nod("WS", "evt_t", "36", 7270, "漢", "")
+    assert not H.user_nod("WS", "evt_t", "36", 7270, "漢", "漠")        # 现字是别的字：不免闸，拦下来看
