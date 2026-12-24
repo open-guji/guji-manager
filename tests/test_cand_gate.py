@@ -453,7 +453,9 @@ def test_extra_variant_pairs_reach_write_hold():
     from guji_manager.near_pairs import extra_variant_pairs, registry_variant_pairs
     from guji_manager.feedback.majority import hold_reason
     ex = extra_variant_pairs()
-    for p in ("汩汨", "鐵鐡", "蚪虯", "沫沬", "賓賔", "兒皃"):
+    for p in ("鐵鐡", "蚪虯", "賓賔"):
         assert frozenset(p) in ex and frozenset(p) in registry_variant_pairs()
-    why = hold_reason("03:1:1:1", "03", "汩", {"汨"}, {}, lambda v: {}, registry_variant_pairs(), machine="汨", ref="汨")
+    for p in ("汩汨", "沫沬", "兒皃"):                       # 音义不同的形近字，不当异体，走 majority.GROUPS 的 p: 组按文意判
+        assert frozenset(p) not in ex
+    why = hold_reason("03:1:1:1", "03", "鐵", {"鐡"}, {}, lambda v: {}, registry_variant_pairs(), machine="鐡", ref="鐡")
     assert why

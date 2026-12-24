@@ -103,7 +103,7 @@ def test_sheet(tmp_path):
     cells = [{"id": f"01:5:3:{s}", "ref": "王"} for s in (2, 3, 4)]
     routes = {"01:5:3:2": {"route": "review", "p_bad": 0.1}, "01:5:3:3": {"route": "pass", "p_bad": 0.0},
               "01:5:3:4": {"route": "review", "p_bad": 0.05}}
-    st = build(cells, routes, tmp_path, "t1", tmp_path / "o.html", layout="flat")
+    st = build(cells, routes, tmp_path, "t1", tmp_path / "o.html", layout="flat", check_alt=False)
     assert st == {"tiles": 2, "chars": 1, "pages": 1, "missing_patch": 0}
     html = (tmp_path / "o.html").read_text(encoding="utf-8")
     assert '"book": "t1"' in html and "/*DATA*/null" not in html

@@ -3259,6 +3259,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 return {"status": "r1-stop", "why": f"字形库有 {len(g['orphan'])} 个刻例的格键不在新包里（没 rekey）：{g['orphan'][:5]}；先 rekey 再落"}
             gate_note = (f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}"
                          + (f"，身份账已作废格的刻例 {g['retired']}（读时按事件换现格，不拦）" if g["retired"] else "") + "）")
+    if not merge and old_char:       # 停落名单（12-24 总管令）：换包以外写书文的路（collect／land-web／land-text／补□／手工）落盘前最后一道
+        from .. import land_stop as _ls
+        _why_stop = _ls.guard_write(text_id, book, old_char, new_char)
+        if _why_stop:
+            _git(wt, "checkout", "-q", "--", ".")
+            return {"status": "blocked", "why": _why_stop}
     if old_char and not (os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1"):
         from .. import page_zero as _pz       # 整页清零闸（GM2 12-24，CV0 令）：落盘前最后一道，四条写书文的路都过；换包保旧页后这里应已无
         if not _pz.waived():

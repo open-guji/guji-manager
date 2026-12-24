@@ -151,3 +151,14 @@ def test_normalize_book_leaves_current_and_unknown():
     for names, book in ((["001", "002"], "002"), (["1", "2"], "9"), (["02", "2"], "002")):
         d = {"ws": "w", "id": "x", "book": book, "cellKey": f"{book}:1:1:1"}
         assert normalize_book(d, names=names) is False and d["book"] == book
+
+
+def test_check_target_required():
+    """信封 target 缺 step／key 拒写（12-24 殿本 collect 连败：target 只剩 anchor，cv 读口 EventTarget 校验失败）。"""
+    from guji_manager.decisions_client import check_target_required
+    check_target_required({"extra": {}})
+    check_target_required({"id": "a", "extra": {"x": 1}})                            # 没信封（网站票）不查
+    check_target_required({"id": "b", "extra": {"_ev": {"target": {"step": "web", "key": "05:1:1:1"}}}})
+    for t in ({"anchor": {"u": 9187, "source_rev": 5}}, {"step": "web"}, {"key": "05:1:1:1"}, {}):
+        with pytest.raises(ValueError, match="缺必填字段"):
+            check_target_required({"id": "x", "extra": {"_ev": {"target": t}}})

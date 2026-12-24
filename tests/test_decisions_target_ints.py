@@ -5,7 +5,7 @@ from guji_manager.decisions_sync import check_keys
 
 
 def _i(i, **t):
-    return {"id": i, "unit": "cell", "cellKey": "05:21:8:8a", "extra": {"_ev": {"target": {"key": "05:21:8:8a", **t}}}}
+    return {"id": i, "unit": "cell", "cellKey": "05:21:8:8a", "extra": {"_ev": {"target": {"step": "web", "key": "05:21:8:8a", **t}}}}
 
 
 def test_int_slot_ok():

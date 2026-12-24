@@ -1478,6 +1478,11 @@ def cmd_anchor_fill(a) -> None:
     books = a.books or sorted(set(pmap.values()) or {str(e.target.key).split(":", 1)[0] for e in raw if str(e.id).endswith(M.SUFFIX)})
     store = ProductStore()
     out, bads = {}, []
+    if a.write and getattr(a, "ai", False):          # 写之前先核名单读得到（早于任何写入）
+        _r0 = M.anchor_exclude_rules(fb)
+        if _r0.get("missing"):
+            sys.exit(f"✗ 读不到补框排除名单 {_r0['missing']}：不写（不能把『没读到』当『没有要排除的』）。"
+                     "先 guji db pull --only config/anchor_fill_exclude.json，或 env GUJI_ANCHOR_EXCLUDE_FILE 指到名单文件；名单存在但这本书没条目是正常的。")
     for b in books:
         mine = [e for e in raw if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
         if a.write:
@@ -1489,6 +1494,8 @@ def cmd_anchor_fill(a) -> None:
                       if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
             from ..feedback.glyph_audit import voided_event_ids
             _rules, _void = M.anchor_exclude_rules(fb), voided_event_ids()
+            if _rules.get("missing"):
+                print(f"⚠ 读不到补框排除名单 {_rules['missing']}：干跑照出，但 --write 会拒写", file=sys.stderr)
             _ai = M.boxless_ai_pins(aipins, patched, counts_as_pin)
             _skip = [(e, M.why_anchor_excluded(e, b, _rules, _void)) for e in _ai]
             todo += [e for e, w in _skip if not w]

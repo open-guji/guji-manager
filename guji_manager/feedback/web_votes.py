@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..formats.guji_char_cord import UNK_DEFAULT
-from ..voter import is_member, is_unvetted_anon, may_land, voter_by, voter_ident, voter_tag
+from ..voter import anon_old_blocked, is_member, may_land, voter_by, voter_ident, voter_tag
 from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
@@ -119,8 +119,8 @@ def latest_votes(votes: list[dict], site_book: str, rev: str, *, u_any_rev: bool
         if is_test(v):
             dropped["测试票"] += 1
             continue
-        if "role" not in v and is_unvetted_anon(v):
-            dropped["匿名票（无 role 的老票）：等用户定（12-12 与 12-19 两条冲突）"] += 1
+        if (_aw := anon_old_blocked(v)):
+            dropped[f"匿名票（无 role 的老票）：{_aw}"] += 1
             continue
         if not may_land(v) and not is_ai_by(voter_by(v)):
             dropped["读者票（匿名／reader，不自动落字，等 editor 确认）"] += 1   # 用户 12-12：reviewer／editor／admin 才自动落；AI 名的票照旧进来由放行闸挂起

@@ -1,1 +1,0 @@
-- 同义异体拦补漏（GM3 12-24）：cv 认是异体、登记表没有 variant 组的字对（汩汨、鐵鐡、蚪虯、沫沬、賓賔、兒皃）经 config/variant_pairs_extra.json（每条带出处）并入 registry_variant_pairs，写入闸的同义异体拦才拦得到；原先「字不同」档关着时这些对只靠字不同档挡。间閒（不在 cv 异体关系里）没登，待 CV 定。

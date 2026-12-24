@@ -320,6 +320,9 @@ def check_keys(inputs: list[dict]) -> None:
     if miss:
         raise ValueError(f"{len(miss)} 条单字决定缺 cellKey（事件 target.key 为空）：{miss[:5]}")
     check_target_ints(inputs)
+    from .decisions_client import check_target_required
+    for i in inputs:
+        check_target_required(i)
 
 
 def check_target_ints(inputs: list[dict]) -> None:

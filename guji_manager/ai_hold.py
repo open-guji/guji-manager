@@ -362,13 +362,15 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
             if not _SRC_OK.search(c[7]):         # 依据出处必须含文件路径或消息号（GM4 12-24），否则登记不生效
                 continue
             out[(str(int(c[1])) if c[1].isdigit() else c[1], int(c[2]))] = {"ch": c[3], "cur": c[4], "concl": c[5], "session": c[6], "src": c[7],
-                                                                           "checker": c[9] if len(c) > 9 else ""}   # 抽查人：可空、不影响放行，只用来核「抽查人≠登记会话」
+                                                                           "checker": c[9] if len(c) > 9 else "",   # 抽查人：可空、不影响放行，只用来核「抽查人≠登记会话」
+                                                                           "ref": c[10] if len(c) > 10 else "",     # 登记时整理本字（该处整理本没字写「-」）：事件载荷没带 ref 时用它核候选缺字闸
+                                                                           "cand": c[11] if len(c) > 11 else ""}    # 登记时的候选字串（整理本字≠放行字时必填）
     except OSError:
         pass
     return out
 
 
-def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None) -> tuple[bool, str]:
+def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None, p=None) -> tuple[bool, str]:
     """这个 AI 字（册 book 的 u、字 char）有没有书线看图登记。启用开关没开、夹注格、u 不是整数、字对不上、结论不是「看清」、
     给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
     if not self_review_enabled(ws):
@@ -394,4 +396,32 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     why = pair_blocked(char, cur if cur is not None else row["cur"])
     if why:
         return False, f"{why}，自审不放，转待审"
+    # 12-24（GM4／协调者核）：自审路径也过候选缺字闸，并核放行字与整理本字、机器首选的同义异体／混用对。
+    # 依据（整理本字 ref、候选 cand、机器首选 machine）取事件载荷 p，载荷没带的用登记表第 11、12 列；两处都没有＝核不了，不放、单列（GM3 12-24：缺键不落，不能当作通过）。
+    if isinstance(p, str):
+        import json as _j
+        try:
+            p = _j.loads(p)
+        except ValueError:
+            p = None
+    pd = p if isinstance(p, dict) else {}
+    ref = pd["ref"] if "ref" in pd else (row.get("ref") or None)
+    if ref == "-":                                   # 登记表里「-」＝该处整理本没字
+        ref = ""
+    cand = pd.get("cand") or row.get("cand") or ""
+    if ref is None:
+        return False, "缺整理本字依据（事件载荷和登记表都没带 ref；该处整理本没字写「-」），自审不放，转待审"
+    from .cand_gate import is_real, ref_missing_hold
+    if is_real(ref) and ref != char and not cand:
+        return False, "缺候选依据（整理本字≠放行字，载荷和登记表都没带 cand），自审不放，转待审"
+    why = ref_missing_hold(char, ref if is_real(ref) else "", cand)
+    if why:
+        return False, f"{why}，自审不放，转待审"
+    if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
+        return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
+    for nm, o in (("ref", ref if is_real(ref) else ""), ("machine", pd.get("machine") or "")):
+        if o and len(o) == 1 and o != char:
+            why = pair_blocked(char, o)
+            if why:
+                return False, f"{why}（与{'整理本字' if nm == 'ref' else '机器首选'}），自审不放，转待审"
     return True, ""

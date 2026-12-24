@@ -111,7 +111,7 @@ def test_push_pending_submits_then_merges_into_book_file_and_deletes_pending(env
     dc, home = env
     root = home / "main" / "w1" / "feedback" / "decisions"
     ev = {"id": "evt_new_1", "ts": "2026-12-12T00:00:00Z", "batch": "NB", "seq": 1, "actor": "user", "kind": "confirm",
-          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "Sheldon"}}
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "Sheldon"}}
     row = dr.event_dict_to_row(ev, "w1")
     (root / "pending").mkdir(parents=True)
     (root / "pending" / "NB.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -151,7 +151,7 @@ def test_push_pending_fills_empty_ws(env):
     dc, home = env
     root = home / "main" / "w1" / "feedback" / "decisions"
     ev = {"id": "evt_new_2", "ts": "2026-12-13T00:00:00Z", "batch": "NB2", "seq": 1, "actor": "model", "kind": "confirm",
-          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 78}}, "payload": {"v": "confirm", "shape": "己", "level": "ai", "by": "x"}}
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 78}}, "payload": {"v": "confirm", "shape": "己", "level": "ai", "by": "x"}}
     row = dr.event_dict_to_row(ev, "")
     assert row["ws"] == ""
     (root / "pending").mkdir(parents=True)
@@ -182,7 +182,7 @@ def _pend_rows(root, ids):
     rows = []
     for i, n in enumerate(ids):
         ev = {"id": n, "ts": "2026-12-22T00:00:00Z", "batch": "RJ", "seq": i + 1, "actor": "user", "kind": "confirm",
-              "target": {"unit": "cell", "key": f"01:5:6:{i + 1}", "anchor": {"u": 90 + i}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+              "target": {"step": "web", "unit": "cell", "key": f"01:5:6:{i + 1}", "anchor": {"u": 90 + i}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
         rows.append(dr.event_dict_to_row(ev, "w1"))
     (root / "pending").mkdir(parents=True)
     (root / "pending" / "RJ.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
@@ -204,7 +204,7 @@ def test_submit_events_raises_on_rejected(env, monkeypatch):
     dc, home = env
     monkeypatch.setattr(dc, "submit_many", lambda *a, **k: {"submitted": 1, "inserted": 0, "rejected": [{"id": "e1"}]})
     ev = {"id": "e1", "ts": "2026-12-22T00:00:00Z", "batch": "B", "seq": 1, "actor": "user", "kind": "confirm",
-          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
     with pytest.raises(ValueError, match="被中心库拒收"):
         ds.submit_events("w1", [ev], client=dc)
 

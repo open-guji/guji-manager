@@ -41,3 +41,12 @@ def test_anchor_exclude_missing_file_means_no_rules(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_ANCHOR_EXCLUDE_FILE", str(tmp_path / "nope.json"))
     r = M.anchor_exclude_rules(tmp_path)
     assert not (r["batches"] or r["events"] or r["books"])
+
+
+def test_missing_exclude_file_is_flagged(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_ANCHOR_EXCLUDE_FILE", str(tmp_path / "nope.json"))
+    assert M.anchor_exclude_rules(tmp_path).get("missing")
+    f = tmp_path / "ok.json"
+    f.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("GUJI_ANCHOR_EXCLUDE_FILE", str(f))
+    assert not M.anchor_exclude_rules(tmp_path).get("missing")      # 存在但没条目＝正常
