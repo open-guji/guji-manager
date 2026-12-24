@@ -167,6 +167,11 @@ def jiazhu_song_problem(key: str, p: dict) -> str | None:
     return None
 
 
+#: 刻例来路里算「用户本人裁」的几类（CV0 12-24 775）：整簇点选（页上展示过的格）、卡片亲自看判的、脚本重落锚按原裁定且同字。
+#: 不算：点错页默认写入、卡片抽样推到整批的、重落锚对不上原裁定／查不到、待重问的疑错格。回查来源事件由写事件的脚本做，闸只认它填的 how。
+CARVED_HUMAN_HOW = frozenset({"cluster_pick", "card_self_judged", "anchor_replay_same_char"})
+
+
 def carved_form_problem(p: dict) -> str | None:
     """刻形通道 payload 核（``basis="carved_form"``）：字形库首位（``lib1``）、一次独立看图读法（``vision``）、写入字（``shape``）三者同一字；
     文意不算证据，看不清（``vision`` 空／``unclear``）不放；半格另须取得到上下文（``ctx`` 非空）由调用方核。→ 不放的原因；过 → None。"""
@@ -184,6 +189,21 @@ def carved_form_problem(p: dict) -> str | None:
     gap = p.get("lib_gap")      # 库首位与次选（登记异体）的分差；<0.005（同 cv LIB_TIE_GAP／iron_near_pair_gap）库首位不单独作证，人裁刻例撑着也一样（CV0 12-23，专管史記擊／撃）
     if p.get("lib_tie") or (isinstance(gap, (int, float)) and not isinstance(gap, bool) and gap < 0.005):
         return "刻形通道：库首位与次选分差小于 0.005（lib_tie），库首位不单独作证，挂待审"
+    # ── 刻形判法 v2（CV0 12-24 775，协调者定，非用户原话）：下面几条取不到也待审 ──
+    if not (isinstance(gap, (int, float)) and not isinstance(gap, bool)):
+        return "刻形通道：取不到库首位与次选的分差（lib_gap），硬条件核不了，挂待审"
+    if p.get("shape_rerank"):
+        return "刻形通道：首位是按形区分四对改排过的（首位分换成局部窗口分，与 cand_id 的刻例不对应），挂待审"
+    if p.get("lib2_filler"):
+        if not (isinstance(p.get("lib2_real_n"), int) and not isinstance(p.get("lib2_real_n"), bool) and p["lib2_real_n"] >= 1):
+            return "刻形通道：次选是对家补位（分 0.0，分差虚大），对手侧没有真刻例（lib2_real_n≥1），分差不算数，挂待审"
+    if not p.get("cand_id"):
+        return "刻形通道：没有首位刻例号（cand_id，最终首位字由哪条刻例给出），挂待审"
+    org = p.get("cand_origin")
+    if not isinstance(org, dict) or org.get("level") != "human" or org.get("how") not in CARVED_HUMAN_HOW or not org.get("event"):
+        return "刻形通道：首位刻例不是用户本人裁的（须 cand_origin＝{level:human, how∈整簇点选／亲自看判的卡／脚本按原裁定同字重落锚, event:来源事件}，且回查过来源事件），来路查不清，挂待审"
+    if p.get("cand_u") is None or p.get("u") is None or str(p.get("cand_u")) == str(p.get("u")):
+        return "刻形通道：首位刻例是本格自己（或没带 cand_u／u，核不了），自证不算独立证据，挂待审"
     if p.get("lib1_ref_only"):
         return "刻形通道：库首位只靠整理本入库的刻例，与整理本是同一路，不算独立证据，挂待审"
     if "lib1_ref_only" not in p:

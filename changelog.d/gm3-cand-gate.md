@@ -1,0 +1,1 @@
+- 刻形通道判法 v2（CV0 12-24 775）：carved_form_problem 加 lib_gap 必填、shape_rerank／lib2_filler／cand_id／cand_origin（须用户本人裁）／cand_u≠u 都待审；批量放行仍停，等 GUJI-878。
