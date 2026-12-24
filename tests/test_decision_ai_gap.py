@@ -25,10 +25,16 @@ def test_ai_hold(monkeypatch):
     assert ai_hold.held.__module__ and ai_hold.hold_rules() != []
 
 
-def test_ai_hold_file_empty_now():
+def test_ai_hold_files_parse():
+    """暂缓名单文件只查格式能解析、规则形状对，不查内容多少（名单随复核增减，12-24 CV4：断言内容会拖红别的 PR）。"""
     from guji_manager import ai_hold
-    # 12-22 QTW 抽查报完名单撤空；12-24 起只剩一类：by=claude-zuzi 来源不明的 zuzi-ai 批（Book/Agent 12-24）
-    assert ai_hold.hold_rules() and all("-zuzi-ai-" in r[1] for r in ai_hold.hold_rules())
+    rules = ai_hold.hold_rules()
+    assert isinstance(rules, (list, tuple, set, frozenset, dict))
+    for r in rules:
+        assert len(r) >= 2 and all(isinstance(x, str) or x is None or isinstance(x, (int, tuple, list, set, frozenset)) for x in r)
+    for ws in ("995ejelvk0", "96mid1ogzk", "988g89tszv"):
+        assert isinstance(ai_hold.reviewed_batches(ws), dict)
+        assert isinstance(ai_hold.held_vols(ws), dict)
 
 
 def test_reviewed_batches_file():
