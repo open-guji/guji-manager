@@ -247,6 +247,24 @@ def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None
     return None
 
 
+def _look_event_ok(ws: str, vol, u, eid: str, char: str) -> tuple[bool, str]:
+    """放行行的事件核对：库里读得到该 id，是该格当前有效（时间最晚）的 human confirm，值＝放行字。读不到＝不放行。"""
+    try:
+        from .decisions_client import DecisionsClient
+        rows, _ = DecisionsClient().list_page(ws, book=str(vol), u=int(u))
+    except Exception as e:  # noqa: BLE001
+        return False, f"库里读不到（{type(e).__name__}）"
+    hs = [r for r in rows if r.get("level") == "human" and r.get("kind") == "confirm"]
+    if not hs:
+        return False, "该格库里没有 human confirm"
+    last = max(hs, key=lambda r: str(r.get("ts") or ""))
+    if last.get("id") != eid:
+        return False, f"该格当前有效的 human 事件是 {last.get('id')}，不是放行行的 {eid}（有更晚人裁或事件号不对）"
+    if last.get("value") != char:
+        return False, f"事件的字是「{last.get('value')}」，放行行是「{char}」"
+    return True, ""
+
+
 def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
     """点名表（--cell-file）给了「格号」列：u 和格号两样都要对上 book-text 现文本，对不上就不落（WYG 12-23，三史书文 u 与账错位）。
     格号可带册前缀（册:页:列:格）；没给格号的行不核（只按 u，老用法）。"""
@@ -1357,6 +1375,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
+    look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
+    look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
     frame_stat: dict[str, int] = {}              # 第二道统计：「有戳比／无戳按时间比／比不了」× 对上／对不上，AI 排后单列
     same_frame_bad: list[tuple] = []             # 书文现字已是票字（归一后）、但框／号对不上：已落、框不符，另列给 CV4 看图时优先抽
     frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
@@ -1477,6 +1497,18 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed(ws, vol)
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
+                if _why2 and _lvl != "ai":     # 看图确认放行表（GM4 12-24，GM2 同意）：这票有放行行才跳第二道；其余闸（停落名单、第三四道、页闸、人裁优先）照跑
+                    _pg_l = int(str(v.get("a") or "0").split(":")[0] or 0)
+                    _crow = _land_stop.cur_row(led_lines_all.get(vol), _pg_l)
+                    _hit, _inv = _land_stop.look_release(ws, vol, v, "human" if _lvl in (None, "human") else _lvl, _det2.get("now_box"), (_crow or {}).get("cells_sha"),
+                                                         lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                    if _hit:
+                        print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过第二道「{_why2}」，按放行行「{_hit['事件id']}」（看图人 {_hit['看图人']}，{_hit['依据位置']}）")
+                        look_used.append((vol, v.get("u"), v.get("char"), _hit["事件id"], _why2))
+                        _why2 = None
+                    elif _inv:
+                        print(f"  ⚠ 看图放行行失效：{vol} u={v.get('u')}——{_inv}（仍按第二道拦：{_why2}）")
+                        look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv, _why2))
                 _fk, _dest = _land_stop.classify(_ai_hold, _samech, _why2, _det2.get("basis"))
                 frame_stat[_fk] = frame_stat.get(_fk, 0) + 1
                 if _dest == "samechar":        # 字碰巧相同也可能落在了挪号的格上：给 CV4 看图时优先抽，不当作被压的票，也不写事件、不标已消费
@@ -1631,6 +1663,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if same_frame_bad:
         (wd / f"{text_id}.已落框不符.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                       + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in same_frame_bad), encoding="utf-8")
+    res["look_release"] = {"used": look_used, "invalid": look_invalid}
     res["frame_stat"] = frame_stat                # 字比较只对账里记了字（chars）的行有效，其余只靠框
     if frame_bad:                                # 框对不上／比不了：不静默，单列（票号、两边的字和框）
         (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"

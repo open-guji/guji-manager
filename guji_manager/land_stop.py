@@ -11,6 +11,7 @@ GM2 要把整本停改成只停名单里的格：``tools/dianjiao/ai_hold/停落
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -504,3 +505,58 @@ def geom_box_ok(card_xywh, own_box, other_boxes, ratio=(0.6, 1.6), other_iou_max
     if not (bw * bh > 0 and ratio[0] <= (w * h) / (bw * bh) <= ratio[1]):
         return False
     return all(_iou([x, y, w, h], list(o)) < other_iou_max for o in other_boxes)
+
+
+# ---- 看图确认放行表（GM4 12-24，GM2 同意，随 0.8.141）：框或邻格同字已有人看过原图确认的 human 票，跳过第二道（框／字变／邻格同字）----
+LOOK_F = _DIR / "框邻字看图放行表.tsv"
+LOOK_COLS = ("书", "ws", "册", "u", "字", "事件id", "看图人", "依据位置", "现行框", "页状态戳")
+
+
+def load_look(path=None) -> list[dict]:
+    """读放行表（``#`` 开头是注释；列见 LOOK_COLS）。读不出一行＝那行不放行（返回里不带），不抛。"""
+    f = Path(path) if path else LOOK_F
+    out: list[dict] = []
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    hdr = None
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.split("\t")
+        if hdr is None:
+            hdr = c
+            continue
+        r = dict(zip(hdr, c))
+        try:
+            r["_u"] = int(r["u"]); r["_vol"] = _vol(r["册"]); r["_box"] = json.loads(r["现行框"])
+        except Exception:  # noqa: BLE001
+            continue
+        out.append(r)
+    return out
+
+
+def look_release(ws: str, vol, v: dict, level: str | None, now_box, now_sha: str | None, event_ok, rows: list[dict] | None = None) -> tuple[dict | None, str | None]:
+    """(命中的行｜None, 该票有行但失效的原因｜None)。只对 level=human 有效；只管第二道和邻格同字，其余闸调用方照跑。
+    失效：字／事件号对不上、现行框变了、页状态戳变了、库里读不到或不是该格当前有效的 human 事件（有更晚人裁）。读不到按不放行。"""
+    rows = load_look() if rows is None else rows
+    u, ch, eid = v.get("u"), v.get("char"), v.get("item")
+    mine = [r for r in rows if r.get("ws") == ws and r["_vol"] == _vol(vol) and r["_u"] == u]
+    if not mine:
+        return None, None
+    if level != "human":
+        return None, "放行表只对 human 级有效"
+    why = "字／事件号与放行行不符"
+    for r in mine:
+        if r["字"] != ch or r["事件id"] != eid:
+            continue
+        if not (isinstance(now_box, (list, tuple)) and list(now_box) == r["_box"]):
+            why = f"现行框与放行行不一致（现为 {list(now_box) if now_box else None}，框变了要重看图）"; continue
+        if not now_sha or now_sha != r["页状态戳"]:
+            why = f"页状态戳变了（现为 {now_sha}，换包／重切要重看图）"; continue
+        ok, e = event_ok(ws, vol, u, eid, ch)
+        if not ok:
+            why = f"事件核不过：{e}"; continue
+        return r, None
+    return None, why

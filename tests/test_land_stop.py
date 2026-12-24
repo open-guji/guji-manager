@@ -358,3 +358,46 @@ def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
     for ws in (HS, MJ):
         assert "取不到" in LS.guard_write(ws, "1", old, new)
     assert LS.guard_write("not-registered", "1", old, new) is None
+
+
+# ---- 看图确认放行表 ----
+def _look_rows():
+    return [{"ws": SGZ, "册": "16", "u": "4014", "字": "為", "事件id": "evt_x", "看图人": "GM3", "依据位置": "p", "_u": 4014, "_vol": LS._vol("16"),
+             "_box": [540, 458, 134, 129], "页状态戳": "SHA1", "现行框": "[540,458,134,129]"}]
+
+
+def _ok(*a):
+    return True, ""
+
+
+V = {"u": 4014, "char": "為", "item": "evt_x"}
+
+
+def test_look_hit():
+    r, inv = LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r and inv is None
+
+
+def test_look_char_changed_not_released():
+    r, inv = LS.look_release(SGZ, "16", {**V, "char": "爲"}, "human", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r is None and inv
+
+
+def test_look_ai_level_not_released():
+    r, inv = LS.look_release(SGZ, "16", V, "ai", [540, 458, 134, 129], "SHA1", _ok, _look_rows())
+    assert r is None and "human" in inv
+
+
+def test_look_box_or_sha_changed_not_released():
+    assert LS.look_release(SGZ, "16", V, "human", [541, 458, 134, 129], "SHA1", _ok, _look_rows())[0] is None
+    assert LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA2", _ok, _look_rows())[0] is None
+
+
+def test_look_event_not_current_or_unreadable():
+    bad = lambda *a: (False, "有更晚人裁")  # noqa: E731
+    r, inv = LS.look_release(SGZ, "16", V, "human", [540, 458, 134, 129], "SHA1", bad, _look_rows())
+    assert r is None and "更晚" in inv
+
+
+def test_look_no_row_no_message():
+    assert LS.look_release(SGZ, "16", {**V, "u": 9}, "human", [1, 1, 1, 1], "S", _ok, _look_rows()) == (None, None)
