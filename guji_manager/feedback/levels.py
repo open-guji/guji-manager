@@ -19,6 +19,8 @@ manager 写入点统一取这三个键的入口（`review/event_write.fill_prove
 
 from __future__ import annotations
 
+from pathlib import Path
+
 #: 「模型的判断」类来源（同 cv `events.MODEL_JUDGMENT_SOURCES`）：不算钉。
 MODEL_JUDGMENT_SOURCES = frozenset({"vision", "llm", "knn_infer", "auto"})
 
@@ -167,7 +169,7 @@ def is_human_truth(e) -> bool:
     return legacy_event_level(e) == "human"
 
 
-CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1224")
+CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1223", "R-kx-cluster-1224")
 
 
 def is_cluster_click(e) -> bool:
@@ -236,3 +238,25 @@ def is_human_prov(p) -> bool:
 
 #: 同上的 SQL 片段（列名按需 .format(col=...)）：provenance 是人裁。
 HUMAN_PROV_SQL = "{col} LIKE 'human%' AND {col} NOT LIKE 'human\\_revoked\\_%' ESCAPE '\\'"
+
+
+_NOLIB_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "ai_hold" / "不进字形库批名.txt"
+
+
+def _nolib_prefixes() -> tuple:
+    try:
+        return tuple(x.strip() for x in _NOLIB_F.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#"))
+    except OSError:
+        return ()
+
+
+def is_no_lib_batch(e) -> bool:
+    """批名（或事件号 evt_<批名>_…）在「不进字形库批名.txt」里（前缀匹配）→ True。已写入的行改不了标记，走这份名单（12-24，GM2）。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    pre = _nolib_prefixes()
+    if not pre:
+        return False
+    for v in (str(g("batch") or ""), str(g("id") or "")):
+        if v.startswith(pre) or v.startswith(tuple("evt_" + x for x in pre)):
+            return True
+    return False
