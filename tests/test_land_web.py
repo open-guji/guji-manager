@@ -752,3 +752,16 @@ def test_latest_votes_undo_by_a_keeps_b_vote():
     got = L.latest_votes([{"value": b}, {"value": a_pair}, {"value": a_undo}])
     assert [v["voter"] for v in got] == [MEM] and got[0]["char"] == "達"
     assert L.latest_votes([{"value": a_pair}, {"value": a_undo}]) == []        # 只有被撤的 pair：没有票可落
+
+
+def test_undone_pair_votes_and_classify():
+    pair = {"item": "pi_1", "voter": "A", "ts": 1796435026127, "via": "pair", "choice": "char", "char": "達", "u": 7}
+    undo = {"item": "pi_1", "voter": "A", "ts": 1796435026999, "via": "pair_undo", "choice": "unsure"}
+    b_pair = {"item": "pi_1", "voter": "B", "ts": 1796435026500, "via": "pair", "choice": "char", "char": "達", "u": 7}
+    got = L.undone_pair_votes([{"value": pair}, {"value": undo}, {"value": b_pair}])
+    assert got == [pair]                                                    # 只列被撤的，乙的 pair 不在
+    assert L.classify_undone(pair, "達", None) == "待撤回"
+    assert "不用撤回" in L.classify_undone(pair, "逹", None)
+    assert "更晚" in L.classify_undone(pair, "達", {"ts": "2999-01-01T00:00:00Z", "shape": "逹"})
+    assert L.classify_undone(pair, "達", {"ts": "2026-01-01T00:00:00Z", "shape": "逹"}) == "待撤回"
+    assert "找不到" in L.classify_undone(pair, None, None)

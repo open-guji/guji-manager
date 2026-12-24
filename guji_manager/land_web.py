@@ -491,6 +491,32 @@ def latest_votes(rows: list[dict]) -> list[dict]:
     return out
 
 
+def undone_pair_votes(rows: list[dict]) -> list[dict]:
+    """被同一投票人撤销的整簇票（via=pair，之后有同人同条目的 pair_undo）：已落字的要撤回，所以单独列出。"""
+    from .feedback.web_votes import drop_undone_pair_votes
+    by_item: dict[str, list[dict]] = {}
+    for r in rows:
+        v = r.get("value") or {}
+        if v.get("item"):
+            by_item.setdefault(v["item"], []).append(v)
+    out = []
+    for vs in by_item.values():
+        kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
+        out += [x for x in vs if x.get("via") == "pair" and id(x) not in kept]
+    return out
+
+
+def classify_undone(p: dict, cur: str | None, prior: dict | None, same=lambda a, b: a == b) -> str:
+    """被撤销的整簇票现在要不要撤回：书文还是点选的字、且其后没有更晚且字不同的人裁 → 待撤回；否则写明为什么不动。"""
+    if cur is None:
+        return "书文里找不到这格（格号变了？），不动"
+    if not same(cur, p.get("char") or ""):
+        return "书文现字不是点选的字（没落或已被改），不用撤回"
+    if prior and (prior.get("ts") or "") > iso(p.get("ts") or 0) and prior.get("shape") != p.get("char"):
+        return "其后有更晚的别的人裁，不动"
+    return "待撤回"
+
+
 def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
     from .feedback.web_votes import vote_char
@@ -1122,6 +1148,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
 
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
+    undone_pairs: list[dict] = []
+    res_undo: list = []
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
         from .ai_hold import is_reviewed, self_reviewed
         _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))
@@ -1139,6 +1167,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     else:
         rows, _ = web_inbox.fetch("cellreview", book=text_id)
         votes = latest_votes(rows)
+        undone_pairs = undone_pair_votes(rows)
     _decided = getattr(event_votes, "last_total", None) if from_batches and not cell_votes else None
     _drops = dict(getattr(event_votes, "last_drops", {})) if _decided is not None else {}
     _n0 = len(votes)
@@ -1241,6 +1270,22 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     all_names = [n[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", bt_dir(text_id) + "/").split()
                  if n.endswith(".char.json")]
     all_names = [Path(n).name for n in all_names]
+    if undone_pairs:                             # 整簇票被撤销：已落字的列出来（撤回走 --revert-file 窄口，总管 12-24）
+        _stem_names = {vol: vol_stem(all_names, vol) for vol in {(book_of_prefix(str(p.get("vol") or ""), names) or "") for p in undone_pairs}}
+        _prior_u = human_by_u(db, ws, {int(p["u"]) for p in undone_pairs if isinstance(p.get("u"), int)}, names)
+        undo_rows = []
+        for p_ in undone_pairs:
+            vol_ = book_of_prefix(str(p_.get("vol") or ""), names)
+            st_ = _stem_names.get(vol_)
+            cur_ = None
+            if st_ and isinstance(p_.get("u"), int):
+                try:
+                    doc_ = json.loads(_git(wt, "show", f"HEAD:{bt_dir(text_id)}/{st_}.char.json"))
+                    cur_ = next((c.get("c") for pg in doc_["pages"] for col in pg["columns"] for c in col["cells"] if c.get("u") == p_["u"]), None)
+                except Exception:  # noqa: BLE001
+                    cur_ = None
+            undo_rows.append((vol_, p_.get("a"), p_.get("u"), p_.get("char"), cur_, classify_undone(p_, cur_, _prior_u.get((vol_, p_.get("u")))), p_.get("item")))
+        res_undo = undo_rows
     by_vol: dict[str, list[dict]] = {}
     for v in fast:
         by_vol.setdefault(v["_vol"], []).append(v)
@@ -1395,6 +1440,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                       _filtered, len(ready), dict(slow), dict(skipped), _drops)
     if not res["readback"]["ok"]:
         print(f"⚠ 读回：裁定数对不上，{res['readback']['unaccounted']} 条去向不明：{res['readback']}", file=sys.stderr)
+    res["undo_pairs"] = [{"vol": r[0], "cell": r[1], "u": r[2], "pair_char": r[3], "book_char": r[4], "status": r[5], "item": r[6]} for r in res_undo]
+    if res_undo:
+        (out / "撤销整簇待撤回.tsv").write_text("册\t格号\tu\t点选字\t书文现字\t状态\t条目\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in res_undo), encoding="utf-8")
+        _todo = [r for r in res_undo if r[5] == "待撤回"]
+        if _todo:
+            print(f"⚠ 整簇票被撤销、书文还是点选的字，待撤回 {len(_todo)} 格：{[(r[0], r[1]) for r in _todo[:8]]}", file=sys.stderr)
     res["pair_hold_due"] = dt.datetime.fromtimestamp(min(pair_due) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if pair_due else None
     try:                                         # 干跑也报：本轮会补写几条同字本人票的事件（应只出现在换过图源的册）
         res["same_char_events_planned"] = len(same_char_owner_events(ready, "dry", reviewer, "", data / "books", prior))
