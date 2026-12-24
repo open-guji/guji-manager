@@ -123,3 +123,24 @@ def test_replay_dianben_17_carved_variants_all_held():
     for r in rows:
         assert ai_overwrite_hold(r["改前"], r["改后"], "wenyi", book="96mid1ogzk"), r
         assert ai_overwrite_hold(r["改前"], r["改后"], "vision", book="96mid1ogzk"), r
+
+def test_user_nod_exception_is_per_event_and_cell(monkeypatch, tmp_path):
+    """用户点头的逐格例外：事件 id＋册＋u＋AI 字＋书文现字全对上才放；不是前缀通配；异体对要单独标 1。"""
+    f = tmp_path / "nod.tsv"
+    f.write_text("# c\nWS\tevt_a\t84\t9147\t允\t尤\tb\tGUJI-878#15366\tt\t0\n"
+                 "WS\tevt_v\t01\t4416\t摇\t搖\tb\tGUJI-878#15366\tt\t1\n"
+                 "WS\tevt_any\t05\t7\t本\t*\tb\tGUJI-878#15363\tt\t0\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_NOD", f)
+    assert H.user_nod("WS", "evt_a", "84", 9147, "允", "尤")
+    assert not H.user_nod("WS", "evt_a", "84", 9147, "允", "九")        # 现字变了
+    assert not H.user_nod("WS", "evt_a", "85", 9147, "允", "尤")        # 册不同（u 跨册重号）
+    assert not H.user_nod("WS", "evt_a", "84", 9147, "尢", "尤")        # AI 字变了
+    assert not H.user_nod("WS", "evt_other", "84", 9147, "允", "尤")    # 别的事件，哪怕批名一样
+    assert not H.user_nod("OTHER", "evt_a", "84", 9147, "允", "尤")
+    assert H.user_nod("WS", "evt_any", "5", 7, "本", "任何字")          # 现字写 * 不限
+    n = H.user_nod("WS", "evt_a", "84", 9147, "允", "尤")
+    assert "留现字" in H.ai_overwrite_hold("尤", "允", "", ref="允") and H.ai_overwrite_hold("尤", "允", "", ref="允", nod=n) is None
+    v = H.user_nod("WS", "evt_v", "01", 4416, "摇", "搖")
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "", nod=n)      # 没标异体对放行的例外不放同义异体
+    assert H.ai_overwrite_hold("搖", "摇", "", nod=v) is None
+    assert "看图" in H.ai_overwrite_hold("尤", "允", "vision", nod=n)    # 例外不免「只看图不算依据」

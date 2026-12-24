@@ -522,7 +522,38 @@ def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None) -> bo
     return not (ref and (ref == new or (same is not None and same(ref, new))))
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None) -> str | None:
+_NOD = _F.with_name("用户点头放行格.tsv")
+
+
+def user_nod_rows(ws: str) -> dict[str, dict]:
+    """用户逐批点过头的逐格例外（``用户点头放行格.tsv``，GM2 12-24）：``{事件id: 行}``。不用前缀通配，只认事件 id＋册＋u＋AI 字＋书文现字全对上的那一行。"""
+    out: dict[str, dict] = {}
+    try:
+        for ln in _NOD.read_text(encoding="utf-8").splitlines():
+            if not ln.strip() or ln.startswith("#"):
+                continue
+            c = ln.split("\t")
+            if len(c) >= 10 and c[0] == ws:
+                out[c[1]] = {"vol": c[2], "u": c[3], "ch": c[4], "cur": c[5], "batch": c[6], "src": c[7], "ts": c[8], "variant": c[9].strip() == "1"}
+    except OSError:
+        pass
+    return out
+
+
+def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
+    """这条 AI 事件有没有用户点头的逐格例外；册、u、AI 字、书文现字（写 * 的不限）任一项对不上＝没有。"""
+    row = user_nod_rows(ws).get(str(event_id or ""))
+    if not row:
+        return None
+    norm = lambda x: str(int(x)) if str(x).isdigit() else str(x)   # noqa: E731
+    if norm(row["vol"]) != norm(vol) or str(row["u"]) != str(u) or row["ch"] != new:
+        return None
+    if row["cur"] != "*" and row["cur"] != (cur or ""):
+        return None
+    return row
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
@@ -536,7 +567,11 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
+        if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
+            return None
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
+    if nod:                                          # 用户逐批点过头的逐格例外：只免「AI 文意不改现字」这一道
+        return None
     if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
     from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
