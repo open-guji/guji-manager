@@ -6,6 +6,12 @@ from guji_manager import near_wenyi as N
 
 V2 = {"g_near": {"type": "near", "chars": ["夫", "失"]}, "g_var": {"type": "variant", "chars": ["専", "專"]}}
 
+@pytest.fixture(autouse=True)
+def _ref_only_off(monkeypatch):
+    """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+
+
 
 def _cell(cell, reason="ref_ocr_diff", grp=None, lt=("夫", "失"), refc="失", u=1):
     return {"cell": cell, "u": u, "pending_reason": reason, "grp": grp, "lib_top": [{"c": c} for c in lt], "refc": refc}

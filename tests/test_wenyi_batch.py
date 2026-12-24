@@ -1,6 +1,13 @@
 """wenyi-batch：gate 汇总两路盲判；ctx-ruling --wenyi-2lu 不再提示「只有一路」。"""
+import pytest
 import argparse, json
 from guji_manager import wenyi_batch, ctx_ruling
+
+@pytest.fixture(autouse=True)
+def _ref_only_off(monkeypatch):
+    """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+
 
 
 def _mk(tmp_path, A, B):

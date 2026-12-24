@@ -73,3 +73,17 @@ def test_merge_items_stale_local_copy_does_not_regress_resolved_cards():
     local2 = ("\n".join([L("a", 1), L("a", 2)]) + "\n").encode()
     last = [json.loads(x) for x in _merge_items(local2, remote2).decode().splitlines()][-1]
     assert last["state"] == "resolved"
+
+
+def test_cli_all_is_not_a_volume_name(tmp_path, capsys):
+    """入口按 ``args.book`` 查 books/<册>.yaml：``all`` 要解析成空，compact 才跑得起来。"""
+    import argparse
+
+    from guji_manager import cli_pending
+
+    ap = argparse.ArgumentParser()
+    cli_pending.add_parser(ap.add_subparsers())
+    a = ap.parse_args(["pending", "compact", "all", "--data", str(tmp_path)])
+    assert a.book == ""
+    assert cli_pending.cmd_pending(a) == 0
+    assert "条目文件 0 个" in capsys.readouterr().out

@@ -64,6 +64,12 @@ def book_source_revs(ws: str) -> dict[str, int]:
     return out
 
 
+def book_names(ws: str) -> list[str]:
+    """中心库 books 表里这个工作区的现行册名。读不到中心库就抛错。"""
+    from .land_web import _d1, q
+    return [str(r["book"]) for r in q(_d1(), "SELECT book FROM books WHERE ws = ?", [ws])]
+
+
 def with_envelope(d: dict, revs: dict[str, int]) -> dict:
     """补事件信封 extra._ev（cv 读口按它还原事件；12-24 康熙整簇 295 格教训：锚缺 source_rev，有 source_rev 的册会被换图源闸静默丢掉）。
     这册 yaml 有 source_rev 就必写进锚；锚里一定带 u。"""

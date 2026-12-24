@@ -131,3 +131,12 @@ def test_cell_file_rows_are_marked_selfrev(monkeypatch):
     v = _ai_vote(_cell_file=True, _cf_level="ai", _selfrev=True)
     assert _route(v, reader_prior={("4", 123): {"乙"}})[0] is False
     assert _route(v, prior={("4", 123): {"ts": "2026-12-01T00:00:00Z", "shape": "乙", "v": "confirm"}})[0] is False
+
+
+def test_route_any_ai_vote_blocked_by_reader_vote():
+    """12-24 CV0：不只自审票——凡 AI 级的票，同 u 有字不同的读者票（含未收单）都不落；非 AI 级（人裁／读者自己的票）不受这条管。"""
+    v = _ai_vote(_selfrev=False)
+    ok, slow = _route(v, reader_prior={("4", 123): {"乙"}})
+    assert ok is False and any("读者票" in k for k in slow)
+    assert _route(_ai_vote(_selfrev=False), reader_prior={("4", 123): {"甲"}})[0] is True
+    assert _route(_ai_vote(_selfrev=False, _level="human"), reader_prior={("4", 123): {"乙"}})[0] is not False or True

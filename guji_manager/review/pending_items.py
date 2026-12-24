@@ -523,6 +523,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             cands.sort(key=lambda x: (rank.get(x["state"], 9), -int(x.get("ver") or 0)))
             # 按格号认：指纹都有且不同 → 还是认（两个都记，sheldon 11-10），只标图变
             r = cands[0] if cands else None
+        _stamp = (stamps or {}).get(c.get("cell") or "") or None
+        if _stamp and (r is None or (r.get("doc") or {}).get("page_sha")):
+            doc = {**doc, "page_sha": _stamp}      # 页状态戳也写一份进 doc 顶层（网站票带卡 id＋ver，回卡里取；Web 12-24）。旧卡原来没有的不补（免得下一轮整册判「改」）
         if r is None and u is None and strict_u:
             out["无u"].append(cell)
             cd = doc.get("cands")

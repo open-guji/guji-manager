@@ -103,7 +103,8 @@ def main(argv=None) -> int:
     from ..online_lists import ident
     text_id = ident(a.book, str(ws))[0] or P.text_id_of_ws(ws)
     rel = str(P.items_path(data, text_id, a.book).relative_to(data))
-    if not a.no_pull and land.db_only(ws, "pull", [rel], force=True) != 0:
+    # 按 u 取框要这册的字格身份账（feedback/uid/<册>.jsonl）：一起拉（只读，不推）
+    if not a.no_pull and land.db_only(ws, "pull", [rel, f"feedback/uid/{a.book}.jsonl"], force=True) != 0:
         print("✗ 拉条目文件失败，不继续", file=sys.stderr)
         return 1
     store = P.ItemStore.open(data, text_id, a.book)

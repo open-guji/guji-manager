@@ -19,6 +19,7 @@ from typing import Callable
 REF_NOT_IN_CAND = "ref_not_in_cand"
 NEIGHBOR_SHIFT = "neighbor_shift"
 MISALIGN_NOTE = "书文与整理本对位不一致"
+U_CELL_NOTE = "书文这一格与现行包、整理本对不上（地址或对位待查）"    # u_cell_mismatch 的提示语（CV0 12-24 定）
 OFFSETS = (-3, -2, -1, 1, 2, 3)
 WIN_W = 6                     # 窗口比对：中心格左右各取几个字
 WIN_MIN_COMPARABLE = 4        # 窗口比对：某个偏移下至少这么多对可比字才下结论
@@ -115,6 +116,30 @@ def neighbor_shift_hold(value, own, lib_top, neighbors, related=lambda a, b: a =
     return bool(hits), hits
 
 
+def u_gate_on() -> bool:
+    """出题前 u／账现格核的开关（CV0 12-24 同意单独缺省开，不绑邻格闸）；env GUJI_U_CELL_GATE=0 关。只管机器和 AI 的出题与放行，用户票、会员票不受它拦。"""
+    import os
+    return os.environ.get("GUJI_U_CELL_GATE", "1") != "0"
+
+
+def u_cell_mismatch(text_char, ref, lib1, related=None, canon=None) -> str | None:
+    """出题前核 u 与账现格（CV4 654）：书文里这个 u 的字是真字时，须与账现格的整理本字或库首位相同／登记异体才送判；对不上＝u 挂在别的格上
+    （换包后地址没跟着挪），不送判。书文是占位（□，待审格常态）不可判，放行；整理本字、库首位都没有也核不了，放行。
+    CV4 实测：三史＋脉经 374 个 u 里 ctx_window 的地址核只拦下 106，其余地址相同、框对不上的靠这一道。"""
+    if not is_real(text_char):
+        return None
+    refs = [c for c in (ref, lib1) if is_real(c)]
+    if not refs:
+        return None
+    rel = related or (lambda a, b: a == b)
+    if canon is not None:           # 比对前先归一本书码位表（別／别、㑹／會 等）；书层异体由 related（登记异体对）管
+        text_char = canon(text_char) or text_char
+        refs = [canon(c) or c for c in refs]
+    if any(rel(text_char, c) or _fold(text_char) == _fold(c) for c in refs):
+        return None
+    return f"{NEIGHBOR_SHIFT}：{U_CELL_NOTE}（书文字「{text_char}」≠账现格整理本字／库首位「{''.join(refs)}」），不送判"
+
+
 # ---------------------------------------------------------------- 闸 3：书文窗口对整理本窗口
 
 def window_shift(text_win: dict[int, str | None], ref_stream: list[str | None], n: int, *, w: int = WIN_W) -> dict:
@@ -147,36 +172,81 @@ def window_shift(text_win: dict[int, str | None], ref_stream: list[str | None], 
 
 # ---------------------------------------------------------------- 整理本读序流（从产物包取）
 
+def read_ref_page(root, name: str):
+    """一页 align_ref 里每格的整理本字，**公共读法**（CV3 refmap／CV4 656 清单，各入口共用）：chars.align_char → coord.ref_char（非占位符）→
+    备选切（``alt_cut.align_ref_alt`` 已把备选列换成 ``alt_draft`` 那份，来源记 alt_coord）。→ ({格id: (字|None, 来源)}, 读口错误|None)。
+    来源：chars／coord／alt_coord／empty（页里有这格但真没有字）；读口出错整页返回 ({}, 错误)，调用方须报 read_error，不能当没有字。"""
+    import json
+    from pathlib import Path
+    from .alt_cut import align_ref_alt, page_alt_cols
+    root = Path(root)
+    try:
+        raw = json.loads((root / "align_ref" / name).read_text(encoding="utf-8"))
+        base = raw.get("align_ref", raw) if isinstance(raw, dict) else {}
+        ar = align_ref_alt(root, name, base)
+    except Exception as e:  # noqa: BLE001
+        return {}, f"{type(e).__name__}: {e}"[:120]
+    try:
+        alt = bool(page_alt_cols(root, int(name[1:5])))
+    except Exception:  # noqa: BLE001
+        alt = False
+    out: dict[str, tuple[str | None, str]] = {}
+    for c in (ar.get("chars") or []):
+        if c.get("id") is not None:
+            out[c["id"]] = (c.get("align_char") if is_real(c.get("align_char")) else None, "chars")
+    for c in (ar.get("coord") or ar.get("alt_draft", {}).get("coord") or []):
+        cid = c.get("id")
+        if cid is None:
+            continue
+        have = out.get(cid)
+        if have is None or have[0] is None:
+            rc = c.get("ref_char")
+            out[cid] = (rc, "alt_coord" if alt else "coord") if is_real(rc) else (None, "empty")
+    for cid, v in list(out.items()):
+        if v[0] is None and v[1] == "chars":
+            out[cid] = (None, "empty")
+    return out, None
+
+
 class RefStreams:
-    """按产物包（``<products>/<册>/align_ref``、``seed_admit``）取每页读序上的整理本字流，查某格的位置与前后邻格。
-    ``sort_fn``＝cv 的读序函数，缺省走 ``final_review.pack.default_cv()``；产物读不到的册记入 ``missing``，对那些格不下结论（不拦也不放过：
-    调用方把「没比对」记进批记录）。"""
+    """按产物包（``<products>/<册>/align_ref``、``seed_admit``）取每页读序上的整理本字流，查某格的位置、整理本字（含来源）与前后邻格。
+    整理本字读法统一走 ``read_ref_page``（chars→coord→备选切）。``sort_fn``＝cv 的读序函数，缺省走 ``pack.default_cv()``；
+    读不到的册／页记入 ``missing``／``read_errors``，对那些格不下结论但**要报**（``ref_of`` 返回来源 read_error，邻格 ``neighbors`` 返回 None）。"""
 
     def __init__(self, products, sort_fn=None, pack=None):
         self.products = products
-        self._pack = pack          # final_review.pack 由调用方注入（本模块不 import 它，免得拉进 import 环）
         self._sort = sort_fn
-        self._pages: dict[tuple[str, int], tuple[list, dict]] = {}
-        self._vols: dict[str, dict] = {}
+        self._pack = pack          # final_review.pack 由调用方注入（本模块不 import 它，免得拉进 import 环）
+        self._vols: dict[str, dict | None] = {}
+        self._refs: dict[str, dict] = {}
         self.missing: dict[str, str] = {}
+        self.read_errors: dict[str, str] = {}
 
     def _load_vol(self, vol: str):
         if vol in self._vols:
             return self._vols[vol]
         out = None
         try:
+            import glob
+            import os
             pack = self._pack
             if self._sort is None:
                 self._sort = pack.default_cv()[0]
-            seed, align, _, _ = pack._load_steps(self.products, vol)
+            seed = pack._load_steps(self.products, vol)[0]
+            refs: dict[str, tuple] = {}
+            for f in glob.glob(f"{self.products}/{vol}/align_ref/p*.json"):
+                m, err = read_ref_page(f"{self.products}/{vol}", os.path.basename(f))
+                if err:
+                    self.read_errors[f"{vol}:{os.path.basename(f)}"] = err
+                refs.update(m)
+            self._refs[vol] = refs
             out = {}
             for pg in sorted(seed):
-                ids, refs = [], []
+                ids, chars = [], []
                 for c in pack._reading(seed[pg], self._sort):
                     ids.append(c["id"])
-                    a = (align.get(c["id"]) or {}).get("align_char")
-                    refs.append(a if is_real(a) else None)
-                out[pg] = (ids, refs)
+                    chars.append((refs.get(c["id"]) or (None, "empty"))[0])
+                out[pg] = (ids, chars)
         except BaseException as e:  # noqa: BLE001      SystemExit（没装 cv）也接住：这一闸降级为不比对
             self.missing[vol] = f"{type(e).__name__}: {e}"[:120]
         self._vols[vol] = out
@@ -193,6 +263,18 @@ class RefStreams:
                 return refs, ids.index(cell)
         return None
 
+    def ref_of(self, cell: str) -> tuple[str | None, str]:
+        """→ (整理本字|None, 来源)。来源 chars／coord／alt_coord／empty／read_error。读口出错（册读不到、该页读错）报 read_error，不当「没有字」。"""
+        vol = str(cell).split(":")[0]
+        if self._load_vol(vol) is None:
+            return None, "read_error"
+        try:
+            if f"{vol}:p{int(str(cell).split(':')[1]):04d}.json" in self.read_errors:
+                return None, "read_error"
+        except ValueError:
+            pass
+        return self._refs.get(vol, {}).get(cell, (None, "empty"))
+
     def neighbors(self, cell: str) -> dict[int, str | None] | None:
         loc = self.locate(cell)
         if loc is None:
@@ -201,12 +283,48 @@ class RefStreams:
         return {d: (refs[n + d] if 0 <= n + d < len(refs) else None) for d in OFFSETS}
 
 
-def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None) -> str | None:
-    """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。"""
+# ---------------------------------------------------------------- 自动放行只留「放行字＝整理本字」（CV0 12-24，暂定）
+
+REF_SRC_OK = ("chars", None)          # 整理本字来源：chars（机器字与整理本对得上的格）才可作放行支持；coord／alt_coord 补来的只用来拦
+
+
+def ref_only_on() -> bool:
+    """CV0 12-24（队列 660–665，**暂定**，协调者会请用户确认；比用户 12-23 GUJI-869 所定更严）：文意自动放行只剩「放行字＝整理本字」。
+    **缺省关**（GM2 12-24：它比用户 12-23 GUJI-869 所定更严，CV0 点头和两本书前后放行数没见到前不开）；env GUJI_REF_ONLY=1 才开。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
+    import os
+    return os.environ.get("GUJI_REF_ONLY", "0") == "1"
+
+
+def ref_policy_hold(value: str, ref: str | None, src: str | None = None) -> str | None:
+    """整理本字有字且＝放行字（来源 chars）才放；否则不放：
+    - 读口出错（src=read_error）→ ref_read_error，报出来，不当没有字放过；
+    - 整理本没有字（真空）→ ref_empty；
+    - 字是 coord／备选切补来的（src=coord／alt_coord）→ ref_coord_only：补来的字只用来拦，不用来放行；
+    - 整理本有字但≠放行字 → ref_differs，说明带两边的字。"""
+    if not ref_only_on() or not value:
+        return None
+    if src == "read_error":
+        return "ref_read_error：整理本字读口出错（不是真没有字），不放，进待审（暂定）"
+    if not is_real(ref):
+        return "ref_empty：整理本没有字，新格先进待审（暂定，CV0 12-24）"
+    if not (value == ref or _fold(value) == _fold(ref)):
+        return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（暂定，CV0 12-24）"
+    if src in ("coord", "alt_coord"):
+        return f"ref_coord_only：整理本字「{ref}」取自{src}，补来的字只用来拦、不用来放行，进待审"
+    return None
+
+
+def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False) -> str | None:
+    """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
+    ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。"""
     if value:
         why = ref_missing_hold(value, ref, cand)
         if why:
             return why
+        if policy:
+            why = ref_policy_hold(value, ref, ref_src)
+            if why:
+                return why
         if nbr and neighbor_gate_on():
             hold, hits = neighbor_shift_hold(value, ref, lib1, nbr, related or make_related())
             if hold:

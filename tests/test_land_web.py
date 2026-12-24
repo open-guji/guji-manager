@@ -848,3 +848,25 @@ def test_undo_hist_check_accepts_landweb_title_when_over_40_cells():
     assert not L.undo_hist_check([hand, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]        # 别人手改成同字：不认
     early = {**big, "ts": "2026-12-24T07:00:00+00:00"}
     assert not L.undo_hist_check([early, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]       # 时间早于 pair 票：不认
+
+
+def test_nochar_unlanded_ignores_placeholder_chars(monkeypatch):
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
+    for ph in ("□", "〓", "▣"):
+        assert not L.nochar_unlanded({"choice": "unrec"}, {"c": ph})              # 书文已是无字占位：一致，不列
+    assert L.nochar_unlanded({"choice": "unrec"}, {"c": "一"})
+
+
+def test_pair_hold_other_voter_later_vote_wins_and_undo_only_voids_own():
+    """缓落期内别人又裁了同一格：按最新取，撤销只作废本人的 pair 票，不影响别人的（Web 12-24）。"""
+    import time as _t
+    from guji_manager.feedback.web_votes import pair_hold_due_ms
+    MEM2 = "ABCDEFGN"                                                                    # 另一个会员号（校验位对）
+    now = int(_t.time() * 1000)
+    a_pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": now - 600000, "via": "pair"}
+    b_later = {"item": "pi_1", "ver": 1, "choice": "char", "char": "逹", "voter": MEM2, "ts": now - 300000}
+    got = L.latest_votes([{"value": a_pair}, {"value": b_later}])
+    assert [v["char"] for v in got] == ["逹"] and pair_hold_due_ms(got[0]) is None      # 别人更晚的票是最新，不缓
+    a_undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": now - 100000, "via": "pair_undo"}
+    got2 = L.latest_votes([{"value": a_pair}, {"value": b_later}, {"value": a_undo}])
+    assert [v["char"] for v in got2] == ["逹"]                                            # 甲撤自己的 pair，乙的票照落

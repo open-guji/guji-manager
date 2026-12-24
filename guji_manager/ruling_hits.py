@@ -68,7 +68,8 @@ def check(products: Path, book: str, store) -> list[dict]:
             from .alt_cut import align_ref_alt
             ar = align_ref_alt(Path(products) / book, f.name)
             if ar.get("anchored", True) is not False:
-                ref = {c["id"]: c.get("align_char") or "" for c in ar.get("chars") or [] if c.get("id")}
+                from .ref_read import ref_chars
+                ref = ref_chars(ar)
         except (OSError, ValueError):
             pass
         cands: dict[str, set[str]] = {}
@@ -256,9 +257,9 @@ def check_vis(products: Path, book: str, store, subs: frozenset = VIS_SUBS, over
             from .alt_cut import align_ref_alt
             ar = align_ref_alt(root, f.name)
             anchored = ar.get("anchored", True) is not False      # 同 cv `_align`：没锚定整页不认整理本字
-            for c in ar.get("chars") or []:
-                if c.get("id") and anchored:
-                    amap[c["id"]] = c.get("align_char") or ""
+            from .ref_read import ref_chars
+            if anchored:
+                amap.update(ref_chars(ar))
         except (OSError, ValueError):
             pass
         try:

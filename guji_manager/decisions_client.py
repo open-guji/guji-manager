@@ -103,6 +103,55 @@ def fix_book_from_key(d: dict) -> bool:
 
 
 _SRC_REVS: dict[str, dict[str, int]] = {}
+_BOOK_NAMES: dict[str, list[str]] = {}
+
+
+def _norm_book(b: str) -> str:
+    b = str(b)
+    return str(int(b)) if b.isdigit() else b
+
+
+def normalize_book(d: dict, ws: str | None = None, names: list[str] | None = None) -> bool:
+    """旧册名（002 而不是 2）归一成现行册名（12-24 脉经 c8-own-vote-backfill-1223 写成旧名；cv 虽按数值认名，别的读口不一定）。
+    book 不在该工作区现行册名里、但按数字恰对上一个现行册 → 改 book、cellKey 首段、extra._ev.target.book／key，并出声（stderr）。
+    对不上或查不到册名（没令牌）不动。GUJI_NO_BOOK_NORM=1 关闭。返回是否改了。"""
+    import os
+    import sys
+    if os.environ.get("GUJI_NO_BOOK_NORM"):
+        return False
+    ws = d.get("ws") or ws
+    book = str(d.get("book") or "")
+    if not ws or not book:
+        return False
+    if names is None:
+        if ws not in _BOOK_NAMES:
+            try:
+                import importlib
+                _BOOK_NAMES[ws] = importlib.import_module("guji_manager.artifact_human").book_names(ws)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                _BOOK_NAMES[ws] = []
+                print(f"⚠ 查不到 {ws} 的现行册名（{type(e).__name__}），本次写入没做册名归一", file=sys.stderr)
+        names = _BOOK_NAMES[ws]
+    if not names or book in names:
+        return False
+    hit = [n for n in names if _norm_book(n) == _norm_book(book)]
+    if len(hit) != 1:
+        return False
+    new = hit[0]
+    d["book"] = new
+    for k in ("cellKey", "cell_key"):
+        key = d.get(k)
+        if isinstance(key, str) and key.split(":", 1)[0] == book:
+            d[k] = new + key[len(book):]
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else None
+    tg = ((ex or {}).get("_ev") or {}).get("target") if ex else None
+    if isinstance(tg, dict):
+        if tg.get("book") == book:
+            tg["book"] = new
+        if isinstance(tg.get("key"), str) and tg["key"].split(":", 1)[0] == book:
+            tg["key"] = new + tg["key"][len(book):]
+    print(f"⚠ {d.get('id')}：旧册名 {book!r} 已归一成现行册名 {new!r}", file=sys.stderr)
+    return True
 
 
 def check_source_rev(d: dict, ws: str | None = None) -> None:
@@ -405,6 +454,9 @@ class DecisionsClient:
         ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
+        _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
+        if normalize_book(_nb, ws):
+            book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
         check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
         check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
         extra = dict(extra) if extra else extra
@@ -429,6 +481,7 @@ class DecisionsClient:
         for d in decisions:
             check_no_fake_human(d, caller_kind)
             check_target_ints(d)
+            normalize_book(d)
             fix_book_from_key(d)
             check_source_rev(d)
         for i in range(0, len(decisions), 500):

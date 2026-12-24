@@ -63,6 +63,8 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         return None
     if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
         return carved_form_problem(p)
+    if p.get("basis") == "jiazhu_song":     # 夹注校勘小字「宋」单独放行（CV0 12-24 四条件；第四条 CV4 12-24 改判法）：条件不全、没开关都不放
+        return jiazhu_song_problem(_key(e), p)
     if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
         return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt, hold=hold)
     glyph_wenyi = p.get("basis") == "glyph_wenyi"
@@ -109,6 +111,12 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = check_cell(value=wrote, ref=ref, lib1=p.get("lib1") or p.get("machine"), cand=None, nbr=p.get("nbr"))
         if why:
             return why
+    # ①3 文意自动放行只留「放行字＝整理本字」（CV0 12-24 暂定，GUJI_REF_ONLY=0 关）：整理本空／读口错／coord 补来／≠放行字都不放
+    if str(p.get("basis") or "").startswith("wenyi") and "ref" in p:
+        from .cand_gate import ref_policy_hold
+        why = ref_policy_hold(wrote, ref, p.get("ref_src"))
+        if why:
+            return why
     # ② u 与格号
     if u_of is not None:
         k = _key(e)
@@ -130,6 +138,32 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
         if why:
             return why
+    return None
+
+
+def jiazhu_song_problem(key: str, p: dict) -> str | None:
+    """夹注校勘小字「宋」单独放行（CV0 12-24 定，CV4 复测改第四条）。**四条同时满足才放，缺一条进待审**：
+    ① 在夹注内（格号末位带 a／b）；② 字库首位（``lib1``）也是「宋」；③ 两路盲读都读「宋」（``blind_a``、``blind_b``，出题时保留「是圈／不是字」的出口，
+    载荷须带 ``circle_option_offered: True``）；④ 任一判圈函数都没判圈：``is_circle``（cv ``_is_circle``）为 False 且 ``symbol_class``（``classify_symbol``）不是 ``ring``。
+    别的校勘用字不扩。开关 ``GUJI_JIAZHU_SONG=1`` 才开（缺省关：第四条换了判法，等 CV0 确认后改缺省开）。"""
+    import os
+    if os.environ.get("GUJI_JIAZHU_SONG") != "1":
+        return "夹注「宋」单独放行：开关 GUJI_JIAZHU_SONG 没开（等 CV0 确认第四条新判法），不放"
+    ch = p.get("shape")
+    if ch != "宋":
+        return "夹注「宋」单独放行：只限「宋」，别的校勘用字不扩"
+    if not str(key).rsplit(":", 1)[-1][-1:] in ("a", "b"):
+        return "夹注「宋」单独放行：不在夹注内（格号末位无 a／b），不放"
+    if p.get("lib1") != "宋":
+        return f"夹注「宋」单独放行：字库首位是「{p.get('lib1')}」，不是「宋」，不放"
+    if p.get("blind_a") != "宋" or p.get("blind_b") != "宋":
+        return f"夹注「宋」单独放行：两路盲读须都读「宋」（A「{p.get('blind_a')}」B「{p.get('blind_b')}」），不放"
+    if p.get("circle_option_offered") is not True:
+        return "夹注「宋」单独放行：盲读没保留「是圈／不是字」的出口（circle_option_offered），不放"
+    if p.get("is_circle") is not False or "symbol_class" not in p:
+        return "夹注「宋」单独放行：没带判圈结果（is_circle 须为 False、symbol_class 须有值），不放"
+    if p.get("symbol_class") == "ring":
+        return "夹注「宋」单独放行：classify_symbol 判为圈形，不放"
     return None
 
 

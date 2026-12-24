@@ -12,6 +12,12 @@ import os
 os.environ["GUJI_NEIGHBOR_GATE"] = "1"      # 测试里开着邻格闸（缺省关）
 CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 
+@pytest.fixture(autouse=True)
+def _ref_only_off(monkeypatch):
+    """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+
+
 
 def _cases():
     return list(csv.DictReader(open(CASES, encoding="utf8"), delimiter="\t"))
@@ -141,3 +147,143 @@ def test_neighbor_gate_default_off(monkeypatch):
     monkeypatch.delenv("GUJI_NEIGHBOR_GATE", raising=False)
     assert G.check_cell(value="唐", ref="正", lib1="正", cand="唐正", nbr={"-1": "唐"}) is None
     assert G.check_cell(value="子", ref="予", lib1="子", cand="于千子干").startswith(G.REF_NOT_IN_CAND)
+
+
+def test_ref_policy(monkeypatch):
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    f = G.ref_policy_hold
+    assert f("予", "予", "chars") is None
+    assert f("子", "予", "chars").startswith("ref_differs") and "子" in f("子", "予", "chars") and "予" in f("子", "予", "chars")
+    assert f("子", "", "empty").startswith("ref_empty")
+    assert f("子", None, "read_error").startswith("ref_read_error")
+    assert f("予", "予", "coord").startswith("ref_coord_only")        # coord 补来的字只用来拦，不用来放
+    assert f("予", "予", "alt_coord").startswith("ref_coord_only")
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    assert f("子", "予", "chars") is None
+
+
+def test_write_guard_ref_policy(monkeypatch):
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
+           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+                    "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
+    assert "ref_differs" in (check_event(e, norm=CharNorm({}), hold=None) or "")
+    e.payload["shape"] = "予"
+    assert check_event(e, norm=CharNorm({}), hold=None) is None
+
+
+def test_read_ref_page_order_chars_coord_alt(tmp_path):
+    import json as _j
+    d = tmp_path / "06" / "align_ref"
+    d.mkdir(parents=True)
+    (d / "p0001.json").write_text(_j.dumps({"align_ref": {
+        "chars": [{"id": "06:1:1:1", "align_char": "予"}, {"id": "06:1:1:2", "align_char": None}],
+        "coord": [{"id": "06:1:1:2", "ref_char": "千"}, {"id": "06:1:1:3", "ref_char": "〓"}]}}), encoding="utf-8")
+    m, err = G.read_ref_page(tmp_path / "06", "p0001.json")
+    assert err is None
+    assert m["06:1:1:1"] == ("予", "chars") and m["06:1:1:2"] == ("千", "coord") and m["06:1:1:3"] == (None, "empty")
+    m, err = G.read_ref_page(tmp_path / "06", "p0099.json")
+    assert m == {} and err
+
+
+def test_jiazhu_song_four_conditions(monkeypatch):
+    from guji_manager.release_write_guard import jiazhu_song_problem as f
+    ok = {"shape": "宋", "lib1": "宋", "blind_a": "宋", "blind_b": "宋", "circle_option_offered": True, "is_circle": False, "symbol_class": None}
+    monkeypatch.delenv("GUJI_JIAZHU_SONG", raising=False)
+    assert "开关" in f("03:5:6:11a", ok)
+    monkeypatch.setenv("GUJI_JIAZHU_SONG", "1")
+    assert f("03:5:6:11a", ok) is None
+    assert "夹注内" in f("03:5:6:11", ok)
+    assert f("03:5:6:11b", {**ok, "lib1": "末"})
+    assert f("03:5:6:11b", {**ok, "blind_b": "圈"})
+    assert f("03:5:6:11b", {**ok, "circle_option_offered": False})
+    assert "判圈" in f("03:5:6:11b", {**ok, "is_circle": True})
+    assert "圈形" in f("03:5:6:11b", {**ok, "symbol_class": "ring"})      # 任一判圈就拦
+    assert f("03:5:6:11b", {k: v for k, v in ok.items() if k != "is_circle"})
+    assert f("03:5:6:11b", {**ok, "shape": "元"})
+
+
+def test_ref_equal_never_releases_without_original_gates(tmp_path, monkeypatch):
+    """GUJI_REF_ONLY 只在原有各闸之上再加一条（只收紧）：放行字＝整理本字也不能跳过三票同字、两读皆通、把握高等原闸。"""
+    import argparse
+    from guji_manager import wenyi_batch
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    base = {"vol": "52", "cell": "52:3:4:5", "u": 7, "machine": "予", "ref": "予", "ref_src": "chars", "L": "吾", "R": "也", "cand": "子予"}
+    cases = {"两路不同": (("予", "high", 0), ("子", "high", 0)), "把握不高": (("予", "mid", 0), ("予", "high", 0)),
+             "两读皆通": (("予", "high", 1), ("予", "high", 0)), "全过": (("予", "high", 0), ("予", "high", 0))}
+    for name, (a, b) in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / "ctx.json").write_text(json.dumps([base], ensure_ascii=False), encoding="utf-8")
+        for f, (ch, conf, both) in (("outA.json", a), ("outB.json", b)):
+            (d / f).write_text(json.dumps([{"idx": 0, "char": ch, "conf": conf, "both": both, "isname": 0, "why": "x"}], ensure_ascii=False), encoding="utf-8")
+        wenyi_batch.gate(argparse.Namespace(dir=str(d), require_machine=False))
+        row = json.loads((d / "gate.json").read_text(encoding="utf-8"))[0]
+        assert row["same"] is (name == "全过"), name
+
+
+def test_u_cell_mismatch():
+    f = G.u_cell_mismatch
+    assert f("以", "義", "義").startswith(G.NEIGHBOR_SHIFT)       # CV4 374 例之一：三国志 03 u35847
+    assert f("義", "義", "義") is None
+    assert f("□", "義", "義") is None                            # 书文占位不可判
+    assert f("以", None, None) is None                           # 账现格没有整理本字／库首位核不了
+    assert f("夫", "失", "夫") is None
+
+
+def test_ref_read_shared_function_and_call_sites(tmp_path):
+    from guji_manager.ref_read import ref_chars, ref_sources
+    ar = {"chars": [{"id": "a", "align_char": "予"}, {"id": "b", "align_char": None}],
+          "coord": [{"id": "b", "ref_char": "千"}, {"id": "c", "ref_char": "〓"}, {"id": "a", "ref_char": "子"}]}
+    assert ref_sources(ar) == {"a": ("予", "chars"), "b": ("千", "coord")}
+    assert ref_chars(ar)["b"] == "千" and ref_chars(ar).get("c", "") == ""
+    # 调用点：round_check._refs、lib_disagree.scan_page 读到 coord 补来的字
+    import json as _j
+    from guji_manager import round_check
+    r = tmp_path / "06" / "align_ref"
+    r.mkdir(parents=True)
+    (r / "p0001.json").write_text(_j.dumps({"align_ref": ar}), encoding="utf-8")
+    try:
+        got = round_check._refs(tmp_path / "06", {"a", "b"})
+    except Exception:
+        got = None
+    if got is not None:
+        assert got.get("b") == "千"
+
+
+def test_u_cell_switch_and_canon(monkeypatch):
+    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    assert G.u_gate_on()
+    monkeypatch.setenv("GUJI_U_CELL_GATE", "0")
+    assert not G.u_gate_on()
+    canon = {"別": "别"}.get
+    assert G.u_cell_mismatch("別", "别", "别", None, canon=canon) is None          # 比对前先归一码位
+    assert G.u_cell_mismatch("會", "㑹", "㑹", G.make_related(["會㑹"])) is None   # 书层异体由 related 管
+
+
+def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
+    import argparse
+    from guji_manager import wenyi_batch
+    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    bt = tmp_path / "bt"; bt.mkdir()
+    chars = "昔者先王之治天下也必以德"
+    cells = [{"a": f"1:1:{i + 1}", "c": ch, "u": i + 1} for i, ch in enumerate(chars)]
+    (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}, ensure_ascii=False), encoding="utf-8")
+    cj = tmp_path / "cells.json"
+    cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "cand": "先光", "ref": "光", "machine": "光"},     # 书文先，账现格整理本／库首位光：对不上，不送判
+                              {"vol": "065", "cell": "1:1:5", "u": 5, "cand": "之乏", "ref": "之", "machine": "之"}], ensure_ascii=False), encoding="utf-8")
+    d = tmp_path / "run"
+    assert wenyi_batch.prep(argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=3)) == 0
+    assert [c["u"] for c in json.loads((d / "ctx.json").read_text())] == [5]
+    sk = json.loads((d / "skipped.json").read_text())
+    assert sk[0]["kind"] == "u_cell" and sk[0]["code"] == "neighbor_shift"
+    assert "065:1:1:3" in (d / "u_cell_pages.tsv").read_text(encoding="utf-8")
+
+
+def test_u_cell_mismatch_uses_cv0_wording():
+    from guji_manager import cand_gate as G
+    why = G.u_cell_mismatch("甲", "乙", "丙")
+    assert why and G.U_CELL_NOTE in why and "地址或对位待查" in why

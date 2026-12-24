@@ -280,7 +280,10 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         # 12-24 候选与对位闸（CV3／CV4，只拦不放）：参校字不在候选里且放行字≠参校 → ref_not_in_cand；放行字等于邻格整理本字 → neighbor_shift
         if not why and (strict or maj):
             lib1 = (_lib_top(c) or [None])[0] or c.get("machine")
-            why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related)
+            if cand_gate.neighbor_gate_on() and not c.get("nbr"):
+                stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
+            why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
+                                       ref_src=c.get("ref_src"), policy=True)
             if why:
                 hold_code = why.split("：")[0]
                 stat[f"候选／对位闸 {hold_code}（留待审）"] += 1
@@ -295,7 +298,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
                          same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group"),
-                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "",
+                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "", ref_src=c.get("ref_src") or "unknown",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}))
         stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat
@@ -566,6 +569,17 @@ def cmd_recheck(a) -> int:
     return _recheck_run(a, [(k, v[0]) for k, v in sorted(latest.items())], human)
 
 
+def _coord_ref(products, vol, cell) -> str:
+    """align_ref 的 chars 没有这格整理本字时退到 coord.ref_char（12-24 公共读法，CV4 656）；读不到返回空。"""
+    try:
+        from .alt_cut import align_ref_alt
+        from .ref_read import ref_chars
+        pg = int(str(cell).split(":")[1])
+        return ref_chars(align_ref_alt(Path(products) / vol, f"p{pg:04d}.json"), [cell]).get(cell) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
     from .feedback.majority import existing_vision_reads, registry_variant_pairs
     from .final_review import pack
@@ -584,7 +598,8 @@ def _recheck_run(a, cells: list[tuple[str, str]], human: set[str]) -> int:
         for cell in ids:
             g = gm.get(cell) or {}
             cand = [(x.get("char") if isinstance(x, dict) else x[0]) for x in (g.get("candidates") or [])[:3]]     # 字形前三（GM3 12-22：库首位不够，户戸 要看前三）
-            info[cell] = {*(cand), (align.get(cell) or {}).get("align_char") or "", (smap.get(cell) or {}).get("char") or ""} - {""}
+            _a = align.get(cell) or {}
+            info[cell] = {*(cand), _a.get("align_char") or _coord_ref(a.products, vol, cell), (smap.get(cell) or {}).get("char") or ""} - {""}
     miss = [k for k, _ in cells if not info.get(k)]
     reads = existing_vision_reads(set(byvol))
     cc: dict = {}

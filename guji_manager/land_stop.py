@@ -218,3 +218,121 @@ def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None)
         return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
     k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
     return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")
+
+
+def cur_row(ledger_lines, page) -> dict | None:
+    """账里该页现行行（最后一个带 cells_sha 的非 view 行，没有就取最后一个非 view 行）。"""
+    rows = [d for d in (ledger_lines or []) if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") is not None
+            and int(d["page"]) == int(page) and not d.get("view")]
+    return next((d for d in reversed(rows) if d.get("cells_sha")), None) or (rows[-1] if rows else None)
+
+
+def box_match(b, l, sh=(0.0, 0.0), others=(), iou_min: float = 0.5) -> tuple[bool, float, str]:
+    """书文框 b 与账框 l 算不算同一格：IoU≥iou_min 就是；IoU 低时（单横「一」又扁又薄，差几像素就 <0.5，ZM 12-24）若中心落在 l 内、
+    且 l 是页上所有账框里与 b（平移后）交并比最大的那个＝「框偏」，不算错挂。返回 (对上, IoU, 说明)。"""
+    sb = [b[0] + sh[0], b[1] + sh[1], b[2], b[3]]
+    io = max(_iou(b, l), _iou(sb, l))
+    if io >= iou_min:
+        return True, io, ""
+    cx, cy = sb[0] + sb[2] / 2, sb[1] + sb[3] / 2
+    if l[0] <= cx <= l[0] + l[2] and l[1] <= cy <= l[1] + l[3] and io >= 0.15:
+        if all(_iou(sb, o) <= io for o in others if o is not l and list(o) != list(l)):
+            return True, io, "框偏"
+    return False, io, ""
+
+
+def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None, text_char: str | None = None,
+                   iou_min: float = 0.5, same=None) -> tuple[str | None, dict]:
+    """第三道（GM2 12-24，GM4 指出落前比格的盲区）：不看票，直接拿书文里带这个 u 的格的 cord 框和字，比账**现行行**里这个 u 的框和字。
+    位置对不上就不落——投票前就挂错的（书文地址与账一致但框不在同一处）也能拦。
+    页图重裁过（整页平移）：用该页「书文格框 ↔ 账里同 u 框」的 dx,dy 众数（|dx|<150、|dy|<60、支持≥30% 的对）先估平移再比；估不出且直比 IoU 不过＝不落。
+    cord_cells：书文该页 cord 的 cells（{a, box}）；cur_row：账里该页现行行（含 map、boxes、可选 chars）。比不了一律当对不上。"""
+    det: dict = {}
+    if cur_row is None:
+        return "账里这页没有现行行，书文框比不了", det
+    bx = {c.get("a"): c.get("box") for c in cord_cells if c.get("box")}
+    b = bx.get(a)
+    if not b:
+        return "书文 cord 里没有这格的框，比不了", det
+    key = next((k for k, uu in (cur_row.get("map") or {}).items() if int(uu) == int(u)), None)
+    lb = (cur_row.get("boxes") or {}).get(key) if key else None
+    if not lb:
+        return f"账现行行里没有 u={u} 的框，比不了", det
+    det.update({"bt_box": b, "ledger_cell": key, "ledger_box": lb})
+    import collections
+    ds = []
+    for k, uu in (cur_row.get("map") or {}).items():
+        l2 = (cur_row.get("boxes") or {}).get(k)
+        # 书文里这个 u 的格：用页上所有「书文格 → 同地址账格」配不上 u 的情形太多，估平移改用框中心最近邻直方图
+        if l2:
+            for c in cord_cells:
+                bb = c.get("box")
+                if not bb:
+                    continue
+                dx = (l2[0] + l2[2] / 2) - (bb[0] + bb[2] / 2)
+                dy = (l2[1] + l2[3] / 2) - (bb[1] + bb[3] / 2)
+                if abs(dx) < 150 and abs(dy) < 60:
+                    ds.append((round(dx / 6), round(dy / 6)))
+    sh = (0.0, 0.0)
+    if ds:
+        (mx, my), n = collections.Counter(ds).most_common(1)[0]
+        if n >= 0.3 * max(1, len(cord_cells)):
+            sh = (mx * 6.0, my * 6.0)
+    det["shift"] = sh
+    ok, io, note = box_match(b, lb, sh, list((cur_row.get("boxes") or {}).values()), iou_min)
+    det["iou"] = round(io, 3)
+    if note:
+        det["note"] = note
+    if not ok:
+        return f"书文该格框与账现行框对不上（IoU {det['iou']}＜{iou_min}，平移 {sh}）", det
+    ch = (cur_row.get("chars") or {}).get(key)
+    if ch and text_char and text_char not in "□〓▣○" and ch not in "□〓▣○":
+        eq = (ch == text_char) if same is None else bool(same(ch, text_char))
+        if not eq:
+            return f"账现行行记的字≠书文现字（{ch}→{text_char}）", det
+    return None, det
+
+
+def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: int, card_u=None, iou_min: float = 0.5) -> tuple[str | None, dict]:
+    """第四道（CV0 12-24）：票所见的卡（item, ver）自带投票时的框（出卡时存的 ``box.xywh``，cord 同坐标、左上原点）；拿它比书文现在这个 u 的格的 cord 框。
+    不靠账，账一开始就错的也能拦。返回 (不落原因｜None＝对上, 明细)；``det["basis"]``：``card``（比了）｜``nobox``（卡版本没存框＝老卡，本道不判，由前几道管）。
+    - 卡版本没 box／没 xywh：返回 (None, basis=nobox)，不是放行，调用方须记「卡无框」并仍走账的比对；补框工具补的是现在的框，不当投票时的框用；
+    - 卡上的 u ≠ 票的 u：不落；
+    - 页图 sha（卡 page_img_sha ↔ cord 页 image.sha256）两边都有且不同＝页图换过版，归一不了＝不落、单列（imgdiff）；缺一边当同版直比；
+    - 同版：IoU(卡框, 书文 cord 框) < iou_min 不落。"""
+    det: dict = {"basis": "nobox"}
+    bx = (card_box or {}).get("xywh") if isinstance(card_box, dict) else None
+    if not bx or len(bx) != 4:
+        return None, det
+    if card_box.get("backfill") or not card_box.get("cells_sha"):      # 事后补的框（backfill＝补框工具标）或没有页状态戳（box.cells_sha）：不是投票时的框，当没有框，本道不采信
+        det["backfill" if card_box.get("backfill") else "nosha"] = True
+        return None, det
+    det.update({"basis": "card", "card_box": list(bx), "card_cells_sha": card_box.get("cells_sha"), "card_page_img_sha": card_box.get("page_img_sha")})
+    if card_u is not None and u is not None and int(card_u) != int(u):
+        return f"卡上的 u={card_u} ≠ 票的 u={u}", det
+    if not cord_page:
+        return "书文 cord 里没有这页，卡框比不了", det
+    cb = next((c.get("box") for c in cord_page.get("cells", []) if c.get("a") == a and c.get("box")), None)
+    if not cb:
+        det["kind"] = "cord无此格"
+        return "书文 cord 里没有这格的框，卡框比不了", det
+    det["bt_box"] = cb
+    ps = card_box.get("page_img_sha") if isinstance(card_box.get("page_img_sha"), str) else ""
+    bs = (cord_page.get("image") or {}).get("sha256") or ""
+    if ps and bs and ps != bs:
+        det["imgdiff"] = True
+        return f"页图版本不同（卡 {ps[:12]}≠书文 {bs[:12]}），框坐标归一不了，不落", det
+    det["iou"] = round(_iou(list(bx), list(cb)), 3)
+    if det["iou"] < iou_min:
+        # 分两种（GM2 12-24）：与别格的重合比本格大＝框错开到邻格，真挂错（交 CV4）；仍以本格重合最大＝只是切大切小，现行包与书文 cord 切分本来不同（等换包对齐后再比）
+        oth = [(_iou(list(bx), list(c["box"])), c.get("a")) for c in cord_page.get("cells", []) if c.get("box") and c.get("a") != a]
+        best = max(oth, default=(0.0, None))
+        if best[0] > det["iou"]:
+            det["kind"], det["near_cell"], det["near_iou"] = "挂错邻格", best[1], round(best[0], 3)
+            return f"卡框与邻格 {best[1]} 重合（{best[0]:.2f}）比与本格（{det['iou']}）大，挂错邻格", det
+        if det["iou"] < 0.2:                       # 与本格几乎不重合、也不压邻格：框根本不在这格（空地／页外），按真对不上
+            det["kind"] = "框不在本格"
+            return f"卡上投票时的框与书文现在这格的框对不上（IoU {det['iou']}＜{iou_min}，也不压任何邻格）", det
+        det["kind"] = "切分不同"
+        return f"卡框仍以本格重合最大但 IoU {det['iou']}＜{iou_min}：切分大小不同，等换包对齐后再比（不是挂错）", det
+    return None, det

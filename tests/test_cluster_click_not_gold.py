@@ -78,3 +78,10 @@ def test_nolib_revert_and_near2_batches():
     for b in ("R-hs-n3653-near2-1220", "revert-ZM-20261224", "revert-QTW-20261224", "SJ-sui-revert-1202"):
         assert is_no_lib_batch({"batch": b}), b
     assert not is_no_lib_batch({"batch": "SJ-sui-revert-1203"})
+
+
+def test_nolib_revert_gm4_pair_undo():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    assert is_no_lib_batch({"batch": "revert-GM4-pair-undo-20261225"})
+    assert is_no_lib_batch({"id": "evt_revert-GM4-pair-undo-20261225_000001"})
+    assert not is_no_lib_batch({"batch": "revert-GM4-other"})

@@ -109,7 +109,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
             from .alt_cut import align_ref_alt
             ar = align_ref_alt(Path(products) / book, f.name)
             if ar.get("anchored", True) is not False:
-                amap = {c["id"]: c.get("align_char") or "" for c in ar.get("chars") or [] if c.get("id")}
+                from .ref_read import ref_chars
+                amap = ref_chars(ar)
         except (OSError, ValueError):
             pass
         proof: dict[str, str] = {}      # 格 → 证明（窗口哈希与版本、对位字都一致）

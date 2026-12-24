@@ -85,7 +85,7 @@ def _page_index(book: str, page: int):
 
 
 def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable | None = None,
-               index_of: Callable | None = None, miss: list | None = None) -> dict | None:
+               index_of: Callable | None = None, miss: list | None = None, meta_of: Callable | None = None) -> dict | None:
     """book＝册号（身份账名），u＝字格永久编号。`cell_of`／`index_of` 供测试替换。"""
     why = None
     try:
@@ -122,5 +122,44 @@ def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable
                 miss.append(f"u{u}（{cell}）夹注格没有收紧框，不写（并列数）")
             return None
         bbox = tb
-    return {"space": SPACE, "bbox": [round(float(x), 2) for x in bbox],
-            **({"wh": wh} if wh else {}), **({"cells_sha": web_sha(sha)} if sha else {}), "by": "u"}
+    bb = [round(float(x), 2) for x in bbox]
+    out = {"space": SPACE, "bbox": bb,
+           **({"wh": wh} if wh else {}), **({"cells_sha": web_sha(sha)} if sha else {}), "by": "u"}
+    if wh:                                                    # cord 同一套坐标（左上原点）：x＝W−x1（GM2 12-24，GM4 落字前比对用）
+        out["xywh"] = [round(wh[0] - bb[2], 2), bb[1], round(bb[2] - bb[0], 2), round(bb[3] - bb[1], 2)]
+        out["xywh_space"] = "cord_page_px@top-left"
+    try:
+        mk = ("meta", key)
+        if mk not in memo:
+            memo[mk] = (meta_of or _page_meta)(m["book"], int(m["page"]))
+        meta = memo[mk]
+    except Exception:                                         # noqa: BLE001 —— 附带信息：取不到不挡框
+        meta = {}
+    out.update({k: v for k, v in (meta or {}).items() if v})
+    return out
+
+
+def _page_meta(book: str, page: int) -> dict:
+    """页图 sha（border_detect 产物清单里记的上游 raw_page，页图一重裁就变）与册的换图源版本 source_rev（产物包 _source.json 的 rev）。
+    取不到的项不给；页图 sha 和页状态戳 cells_sha 是两回事。"""
+    from .._cv import ProductStore
+    from ..formats.guji_page_cv import page_key
+    store = ProductStore()
+    key = page_key(page)
+    out: dict = {}
+    try:
+        e = store.manifest(book, "border_detect").get(key)
+        if e and (e.upstream or {}).get("raw_page"):
+            out["page_img_sha"] = e.upstream["raw_page"]
+    except Exception:                                         # noqa: BLE001
+        pass
+    try:
+        import json
+        sj = store.step_dir(book, "border_detect").parent / "_source.json"
+        if sj.exists():
+            rev = json.loads(sj.read_text(encoding="utf-8")).get("rev")
+            if rev is not None:
+                out["source_rev"] = rev
+    except Exception:                                         # noqa: BLE001
+        pass
+    return out
