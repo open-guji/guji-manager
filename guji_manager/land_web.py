@@ -1481,15 +1481,18 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, registry_machine_trusted, pack_machine_char, user_nod
+                from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, user_nod
                 _nod = user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
+                _pjd = _pj_dict(v.get("pj"))
+                _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
+                # 依据：只看 payload.basis_class（自审的格没有载荷字段时取登记表依据折成的类）；整理本字、机器首选**闸自己从现行包按 u 取现址读**，不信事件自称的 ref／machine
+                # （CV0 12-24 22:50Z）；读不到＝None＝不认依据、通假对不放。
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
-                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
-                                            nod=_nod,
-                                            machine=(_pj_dict(v.get("pj")).get("machine") or (registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None)
-                                                     or pack_machine_char(ws, str(v.get("vol")), v.get("a"), v.get("u"))),
-                                            basis_class=_pj_dict(v.get("pj")).get("basis_class"))
+                                            ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
+                                            machine=pack_machine_char(ws, _vn, _ak, _au),
+                                            basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
+                                            basis_note=_pjd.get("basis"))
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）

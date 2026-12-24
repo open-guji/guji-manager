@@ -346,7 +346,7 @@ def test_overwrite_hold_machine_same_char_is_independent_evidence(monkeypatch):
     monkeypatch.delenv("GUJI_VISION_ONLY_BASIS", raising=False)
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     # 看图通道只有「机器首选同字」也算独立依据；登记同义异体对照拦
-    assert H.ai_overwrite_hold("□", "乙", "vision", machine="乙") is None
+    assert H.ai_overwrite_hold("□", "乙", "vision", machine="乙", basis_class="机器首选同字") is None
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", machine="丙")
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision")
 

@@ -38,7 +38,7 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si():
 
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
-        assert H.ai_overwrite_hold("木", "本", b, ref="本") is None             # 有整理本／参校本同字这条独立依据才放
+        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字") is None             # 有整理本／参校本同字这条独立依据才放
         assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）
@@ -66,7 +66,7 @@ def test_ai_vision_alone_is_not_evidence():
         assert "看图" in H.ai_overwrite_hold("木", "本", b)                     # 改现字：没 ref
         assert "看图" in H.ai_overwrite_hold("□", "本", b)                     # 补 □：没 ref
         assert "看图" in H.ai_overwrite_hold("□", "本", b, ref="木")           # ref 与 AI 字不同
-        assert H.ai_overwrite_hold("□", "本", b, ref="本") is None             # 参校本同字：独立依据在
+        assert H.ai_overwrite_hold("□", "本", b, ref="本", basis_class="整理本同字") is None             # 参校本同字：独立依据在
         assert H.ai_overwrite_hold("木", "本", b, same=lambda x, y: True) is None   # 码位归一后同字，不是改字
     assert H.ai_overwrite_hold("□", "本", "wenyi") is None                     # 文意通道补 □ 不受影响
     assert H.ai_overwrite_hold("□", "子", "") is None
@@ -89,7 +89,7 @@ def test_vision_only_table_only_tightens(monkeypatch):
 
 def test_vision_only_unbacked_shared_helper():
     assert H.vision_only_unbacked("vision", "本", None) and H.vision_only_unbacked("blind2", "本", "木")
-    assert not H.vision_only_unbacked("vision", "本", "本") and not H.vision_only_unbacked("wenyi", "本", None)
+    assert not H.vision_only_unbacked("vision", "本", "本", basis_class="整理本同字") and H.vision_only_unbacked("vision", "本", "本") and H.vision_only_unbacked("vision", "本", "异", basis_class="整理本同字") and not H.vision_only_unbacked("wenyi", "本", None)
     assert not H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True)
 
 
@@ -100,7 +100,7 @@ def test_settle_does_not_close_card_for_vision_only_ai_event():
     rest = lambda sh, p, b: [sh, None, json.dumps(p) if p is not None else None, None, None, None, None, None, None, None, None, b]
     assert _vision_only_event(rest("本", {"ref": "木"}, "vision"))
     assert _vision_only_event(rest("本", None, "blind2"))
-    assert not _vision_only_event(rest("本", {"ref": "本"}, "vision"))
+    assert not _vision_only_event(rest("本", {"ref": "本", "basis_class": "整理本同字"}, "vision"))
     assert not _vision_only_event(rest("本", None, None))                  # 文意等别的依据照旧可结案
     assert not _vision_only_event(rest("本", {"basis": "wenyi"}, None))
 
@@ -108,7 +108,7 @@ def test_settle_does_not_close_card_for_vision_only_ai_event():
 def test_selfrev_batch_also_goes_through_keep_existing_gate():
     """GM3 12-24：自审批照样过「AI 不改书文已有字」闸，填了独立依据（整理本同字／上下文文意）也不例外。"""
     for b in ("vision", "wenyi", ""):
-        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇")      # 登记的同义异体对：任何依据都不改现字
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇", basis_class="整理本同字")      # 登记的同义异体对：任何依据都不改现字
     assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
     assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
     assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
@@ -244,7 +244,7 @@ def test_tongjia_needs_machine_first_same_char(monkeypatch):
     assert H.ai_overwrite_hold("□", "子", "wenyi") is None                                 # 不在通假表：不受影响
     assert H.ai_overwrite_hold("解", "解", "wenyi") is None                                # 没改字
     assert H.ai_overwrite_hold("□", "懈", "wenyi", nod={"variant": False}) is None         # 用户点头的逐格例外免
-    assert "机器首选" in H.ai_overwrite_hold("□", "姜", "vision", machine="薑", ref="姜")   # 看图通道同样要首选同字
+    assert "机器首选" in H.ai_overwrite_hold("□", "姜", "vision", machine="薑", ref="姜", basis_class="整理本同字")   # 看图通道同样要首选同字
 
 
 def test_non_variant_pairs_prefers_cv_file_and_falls_back(tmp_path, monkeypatch):
@@ -301,3 +301,26 @@ def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
     assert H.cv_hold_pair("賓", "賔") is False
     for a, b in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀"):
         assert H.registered_variant(a, b), (a, b)
+
+
+
+def test_basis_class_six_kinds_and_pack_verification():
+    """CV0 12-24 22:50Z：有没有依据只看 payload.basis_class（六类）；整理本同字／机器首选同字由闸对包再核，只认同一个字；用户定口径附出处；前五类不放同义异体。"""
+    assert H.BASIS_CLASSES == ("文意", "全书固定写法", "整理本同字", "机器首选同字", "机器测量", "用户定口径")
+    f = H.vision_only_unbacked
+    assert f("vision", "乙", None, basis_class="文意") is False and f("vision", "乙", None, basis_class="全书固定写法") is False
+    assert f("vision", "乙", None, basis_class="机器测量") is False
+    assert f("vision", "乙", "乙", basis_class="整理本同字") is False and f("vision", "乙", "丙", basis_class="整理本同字") is True     # 对包核：包里读到的不是这个字不认
+    assert f("vision", "乙", None, basis_class="整理本同字") is True                                                                  # 包里读不到不认
+    assert f("vision", "乙", None, machine="乙", basis_class="机器首选同字") is False and f("vision", "乙", None, machine="丙", basis_class="机器首选同字") is True
+    assert f("vision", "乙", "乙") is True and f("vision", "乙", None, machine="乙") is True                                          # 没有 basis_class：ref／首选再一致也不算
+    assert f("vision", "乙", None, basis_class="用户定口径") is True                                                                  # 没附出处
+    assert f("vision", "乙", None, basis_class="用户定口径", basis_note="cmsg_abc 用户原话") is False
+    assert f("vision", "乙", None, basis_class="随便写") is True
+    assert f("vision", "乙", "乙", same=lambda a, b: True, basis_class="整理本同字") is False
+    assert f("vision", "乙", "丙", same=lambda a, b: True, basis_class="整理本同字") is True        # 登记同义不算同字，只认同一个字
+    # 同义异体：前五类不放；用户定口径附出处放；机器测量只有过了 pair_clf 名单的才放（名单现为空）
+    for bc in ("文意", "整理本同字", "机器首选同字", "全书固定写法"):
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", ref="摇", machine="摇", basis_class=bc)
+    assert H.ai_overwrite_hold("搖", "摇", "vision", basis_class="用户定口径", basis_note="cmsg_abc 用户原话") is None
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "vision", basis_class="机器测量")

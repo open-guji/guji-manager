@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
+import json
 from pathlib import Path
 
 from . import reader_vote as RV
@@ -583,6 +584,18 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
         return None
 
 
+def registry_basis_class(ws: str, book: str, u) -> str | None:
+    """自审登记表（书线看图放行格.tsv）该格「独立依据」列折成 basis_class：整理本同字／参校同字→整理本同字（闸再对包核 ref），机器首选同字、
+    上下文文意→文意。表里没有、别的值＝None。"""
+    try:
+        b = str(int(book)) if str(book).isdigit() else str(book)
+        row = self_review_rows(ws).get((b, int(u)))
+    except (TypeError, ValueError):
+        return None
+    cat = (row or {}).get("basis") or ""
+    return {"整理本同字": "整理本同字", "参校同字": "整理本同字", "机器首选同字": "机器首选同字", "上下文文意": "文意"}.get(cat)
+
+
 def registry_machine_trusted(ws: str, book: str, u, key: str | None) -> str | None:
     """自审登记表「机器首选」列与现行包的机器首选机械比对：一致才返回；缺列、包里没有、不一致都是 None。"""
     try:
@@ -710,15 +723,41 @@ def tongjia_hold(new: str, machine: str | None, cur: str | None = None) -> str |
     return None
 
 
-def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None) -> bool:
-    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有整理本／参校本同字（``ref`` 等于 AI 字）。
+#: 补依据的六类（payload.basis_class，CV0 12-24 定；与 GM4 的补依据命令共用这组常量）。有没有依据只看这个字段，payload.basis 只写一句说明和出处。
+BASIS_CLASSES = ("文意", "全书固定写法", "整理本同字", "机器首选同字", "机器测量", "用户定口径")
+#: 前五类只对含义不同的字有效；这两类同义异体也有效：机器测量（限过了 pair_clf 名单的分类器）、用户定口径（附原话出处）
+VARIANT_OK_CLASSES = frozenset({"机器测量", "用户定口径"})
+
+
+def pair_clf_listed_pairs() -> frozenset:
+    """cv 异体字对分类器（pair_clf）放行名单里的字对（cv config/groups/pair_clf.json 的 ``admit``，字串或二字串列表）；读不到或名单为空＝空（现为空，不放任何对）。"""
+    try:
+        from . import _cv
+        d = json.loads((Path(_cv.near_registry_mod.REPO) / "config" / "groups" / "pair_clf.json").read_text(encoding="utf-8"))
+        return frozenset(frozenset(x) for x in (d.get("admit") or []) if isinstance(x, str) and len(x) == 2)
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def basis_class_backed(basis_class: str | None, new: str, ref: str | None = None, machine: str | None = None, basis_note: str | None = None) -> bool:
+    """这条 AI 决定有没有「看图以外的依据」：只看 ``basis_class``（六类之一）。整理本同字、机器首选同字由闸对着包再核——``ref``／``machine`` 必须是
+    **闸自己从现行包读到的**值，不是事件自称的；整理本同字只认同一个字（``ref == new``），登记同义不算同字；用户定口径要附出处；
+    其余类别（文意、全书固定写法、机器测量）认字段本身。不在六类里、没有字段＝没依据。"""
+    if basis_class == "整理本同字":
+        return bool(ref and ref == new)
+    if basis_class == "机器首选同字":
+        return bool(machine and machine == new)
+    if basis_class == "用户定口径":
+        return bool(basis_note and _SRC_OK.search(str(basis_note)))
+    return basis_class in ("文意", "全书固定写法", "机器测量")
+
+
+def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None) -> bool:
+    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有 ``basis_class`` 六类依据（见 ``basis_class_backed``）。
     land-web、collect、对账结案（review/settle_sync）共用这一处，免得「不落字」和「卡被关掉」两边口径不一。"""
     if not new or basis not in vision_only_basis():
         return False
-    if basis_class in NOT_VISION_ONLY_CLASS:
-        return False                        # 结构化依据类别是文意／全书固定写法：不是只看图（只认字段、不认说明文字，GM4 实测子串漏洞 12-24）
-    _eq = lambda o: bool(o and (o == new or (same is not None and same(o, new))))   # noqa: E731
-    return not (_eq(ref) or _eq(machine))    # 机器首选同字（包里读到的）也算独立依据（CV0 12-24）
+    return not basis_class_backed(basis_class, new, ref, machine, basis_note)
 
 
 _NOD = _F.with_name("用户点头放行格.tsv")
@@ -755,14 +794,14 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
-    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class):
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class, basis_note):
         # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
         return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
@@ -773,6 +812,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
+        if basis_class == "用户定口径" and basis_class_backed(basis_class, new, basis_note=basis_note):
+            return None                                # 用户定口径（附原话出处）：同义异体也有效
+        if basis_class == "机器测量" and frozenset((cur, new)) in pair_clf_listed_pairs():
+            return None                                # 机器测量里过了 pair_clf 名单的分类器：可用于同义异体
         if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
             return None
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
