@@ -1048,7 +1048,7 @@ def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
     if k not in memo:
         try:
             from .._cv import products_root
-            from ..ops.lib_backfill import seg_flags
+            from ..seg_flags import seg_flags
             memo[k] = seg_flags(Path(products_root()), book, [key]).get(key, {})
         except Exception:      # noqa: BLE001
             memo[k] = {}

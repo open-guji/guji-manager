@@ -448,7 +448,7 @@ def test_seg_flags_missing_cv_function_is_silent(tmp_path, monkeypatch):
 def test_glyphdb_admit_seg_flag_helper_records_and_is_silent(monkeypatch, tmp_path):
     """人裁入库路径用的 _seg_flag_of：命中记旗、读不到页产物返回 {}、同格只算一次。"""
     from guji_manager.feedback import consumers as C
-    from guji_manager.ops import lib_backfill as L
+    from guji_manager import seg_flags as L
     calls = []
     monkeypatch.setattr(L, "seg_flags", lambda root, b, ks: calls.append(ks) or {"b:1:2:3": {"scratch_suspect": True}})
     memo = {}
