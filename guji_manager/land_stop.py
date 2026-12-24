@@ -294,7 +294,7 @@ def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None,
     return None, det
 
 
-def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: int, card_u=None, iou_min: float = 0.5) -> tuple[str | None, dict]:
+def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: int, card_u=None, iou_min: float = 0.5, page_geom_ok: bool = False) -> tuple[str | None, dict]:
     """第四道（CV0 12-24）：票所见的卡（item, ver）自带投票时的框（出卡时存的 ``box.xywh``，cord 同坐标、左上原点）；拿它比书文现在这个 u 的格的 cord 框。
     不靠账，账一开始就错的也能拦。返回 (不落原因｜None＝对上, 明细)；``det["basis"]``：``card``（比了）｜``nobox``（卡版本没存框＝老卡，本道不判，由前几道管）。
     - 卡版本没 box／没 xywh：返回 (None, basis=nobox)，不是放行，调用方须记「卡无框」并仍走账的比对；补框工具补的是现在的框，不当投票时的框用；
@@ -334,6 +334,46 @@ def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: i
         if det["iou"] < 0.2:                       # 与本格几乎不重合、也不压邻格：框根本不在这格（空地／页外），按真对不上
             det["kind"] = "框不在本格"
             return f"卡上投票时的框与书文现在这格的框对不上（IoU {det['iou']}＜{iou_min}，也不压任何邻格）", det
+        if page_geom_ok and geom_box_ok(bx, cb, [c["box"] for c in cord_page.get("cells", []) if c.get("box") and c.get("a") != a]):
+            det["kind"] = "切分不同·已核页"          # 名单页（CV4 整页求解：u 都对、仅框几何不同）且票框仍是整本格：放行，日志记这一类
+            return None, det
         det["kind"] = "切分不同"
         return f"卡框仍以本格重合最大但 IoU {det['iou']}＜{iou_min}：切分大小不同，等换包对齐后再比（不是挂错）", det
     return None, det
+
+
+# ---- 「框几何不同、u 都对」页单（CV4 整页求解 296 页，12-24）：第三道、第四道共用 ----
+GEOM_LIST = "框几何不同页.tsv"
+
+
+def load_geom_pages(path=None) -> dict[tuple[str, str, int], str]:
+    """{(ws, 册(去零), 页): 页状态戳 cells_sha}。名单按页带当时账里的页状态戳，页一变（重切／换包）戳不同＝名单对这页失效。读不到＝空（不放过任何页）。"""
+    import csv
+    from pathlib import Path
+    p = Path(path) if path else Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST
+    out: dict = {}
+    try:
+        for r in csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"):
+            out[(r["ws"], str(int(r["册"])), int(r["页"]))] = r["页状态戳(cells_sha)"]
+    except (OSError, KeyError, ValueError):
+        return {}
+    return out
+
+
+def geom_page_ok(ws: str, vol: str, page: int, cur_cells_sha: str | None, pages: dict | None = None) -> bool:
+    """这页在「框几何不同、u 对」名单里，且账现行页状态戳还是名单记的那个。"""
+    pages = load_geom_pages() if pages is None else pages
+    want = pages.get((ws, str(int(str(vol))), int(page)))
+    return bool(want and cur_cells_sha and want == cur_cells_sha)
+
+
+def geom_box_ok(card_xywh, own_box, other_boxes, ratio=(0.6, 1.6), other_iou_max=0.2) -> bool:
+    """名单页上放过「切分不同」票的条件：票框中心在本格框内；面积与本格相近（不是只罩半个字、也不是罩住两个字）；和任何别格的重合都很小。"""
+    x, y, w, h = (float(t) for t in card_xywh)
+    bx, by, bw, bh = (float(t) for t in own_box)
+    cx, cy = x + w / 2, y + h / 2
+    if not (bx <= cx <= bx + bw and by <= cy <= by + bh):
+        return False
+    if not (bw * bh > 0 and ratio[0] <= (w * h) / (bw * bh) <= ratio[1]):
+        return False
+    return all(_iou([x, y, w, h], list(o)) < other_iou_max for o in other_boxes)
