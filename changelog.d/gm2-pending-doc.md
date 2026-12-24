@@ -1,1 +1,0 @@
-- 待审读口统一：新增 `guji_manager/pending_doc.py`（`fetch_pending_doc`，走 Worker `/v1/web/pending-doc`，头带读令牌、x-guji-src、脚本名 User-Agent；found=false→cells=[]；读失败抛错不当没有待审）；live_check、land.verify_live、collect、near_wenyi（现要读令牌）、tools/dianjiao/residue_list、tools/zhengli/release_support 都改走它，不再打网站 /api/pending；收单发站后另抽一章读网站口与 Worker 比 cells，不一致只告警（Web 12-24，GM2）。
