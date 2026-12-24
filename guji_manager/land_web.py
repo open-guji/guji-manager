@@ -374,8 +374,12 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if r.get("level") == "ai":                                    # AI 批次只落已复核批（已复核批.tsv，GM3/QTW 登记）；原先只靠调用方自觉，zuzi 69 格 12-23 就这样落进书文（GM2 12-24）
             from .ai_hold import is_reviewed
             if not is_reviewed(ws, r.get("batch")):
-                drop("AI批次未列入已复核批", r)
-                continue
+                from .ai_hold import self_reviewed
+                _ok_sr, _ = self_reviewed(ws, str(r["book"]), r.get("u"), str(r.get("shape") or ""), key=r.get("k"))
+                if not _ok_sr:                                       # 书线本书自审登记的格（默认关，GUJI_SELF_REVIEW=1）：只放清单里的格，记 ai 级
+                    drop("AI批次未列入已复核批", r)
+                    continue
+                r["_selfrev"] = True
         from .ai_hold import blocked_human
         if blocked_human(ws, str(r["book"]), int(r["u"])):          # 按格挡住的人裁（不落人裁格.tsv）：只拦落字，记录不改
             drop("不落人裁格", r)
@@ -405,7 +409,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"),
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "_level": r.get("level"), "_selfrev": bool(r.get("_selfrev")),
                     "choice": "char", "_from_event": True, "_no_event": True, "_by": by,
                     "ts": int(dt.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -1042,8 +1046,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
-        from .ai_hold import is_reviewed
-        _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))})
+        from .ai_hold import is_reviewed, self_reviewed
+        _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))
+                         and not self_reviewed(ws, str(c.get("vol") or c.get("book") or ""), c.get("u"), str(c.get("char") or ""), key=c.get("a"))[0]})
         if _unrev:                       # 与 --from-batch 同口径：AI 级点名也只落已复核批（12-24，gm2-lacuna-fill-1224 160 格没复核就落了）；人裁级不受影响
             raise SystemExit(f"点名表有 AI 级的格，批未复核，不落：{_unrev[:5]}。AI 级必须写「批」列，且该批已登进 tools/dianjiao/ai_hold/已复核批.tsv"
                              f"（列：ws<TAB>批名<TAB>复核人<TAB>日期<TAB>备注；复核人写看过的人，GM3／各书线复核后登记）。人的判断用 级别=human 并写出处。")
@@ -1242,6 +1247,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
+            from .ai_hold import is_reviewed as _isrev
+            if v.get("_selfrev") or (v.get("_cell_file") and v.get("_cf_level") == "ai" and not _isrev(ws, v.get("_cf_batch"))):   # 本书自审登记的格：登记的现字要与书文现字一致（换包／改字后过期就不落）
+                from .ai_hold import self_reviewed
+                _ok_sr, _why_sr = self_reviewed(ws, str(v.get("vol")), v.get("u"), str(v.get("char") or ""), key=v.get("a"), cur=cell.get("c"))
+                if not _ok_sr:
+                    slow["本书自审登记过期／对不上"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_sr))
+                    continue
             _pg = page_gate.page_of(cell["a"])
             if _bad and _pg in _bad:                  # 账与书文这一页有真错位格：整页不落，不写事件、不标已消费，页对上后下一趟自然补落
                 slow["页闸：账与书文错位页（整页晚落）"] += 1

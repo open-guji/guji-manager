@@ -300,3 +300,53 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
             return False, "只有机器首选相同，且属易混对，不算第二证据"
         return True, "AI 字＝机器首选"
     return False, "没有第二证据（AI 字既不是整理本字也不是机器首选）"
+
+
+# ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──
+_SELF = _F.with_name("书线看图放行格.tsv")
+SELF_REVIEW_ENV = "GUJI_SELF_REVIEW"       # =1 才启用；不设＝清单有行也不生效
+SELF_REVIEW_OK = "看清"                     # 看图结论只认这一个；看不清／存疑的不放，进待审
+
+
+def self_review_enabled() -> bool:
+    import os
+    return os.environ.get(SELF_REVIEW_ENV, "") == "1"
+
+
+def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
+    """书线看过原图的逐格清单 ``书线看图放行格.tsv``：ws、册、u、字、现字、看图结论、复核会话、依据出处（用户原话或消息出处）、日期。
+    列必须齐全（缺任何一列不生效）；没有通配、不按批；同 (册, u) 以最后一行为准。夹注格（a/b）这一类不进（等 CV0 第二证据口径）。"""
+    out: dict[tuple[str, int], dict] = {}
+    try:
+        for ln in _SELF.read_text(encoding="utf-8").splitlines():
+            c = [x.strip() for x in ln.split("\t")]
+            if not ln.strip() or ln.startswith("#") or len(c) < 8 or c[0] != ws or not all(c[:8]) or not c[2].isdigit() or len(c[3]) != 1:
+                continue
+            out[(str(int(c[1])) if c[1].isdigit() else c[1], int(c[2]))] = {"ch": c[3], "cur": c[4], "concl": c[5], "session": c[6], "src": c[7]}
+    except OSError:
+        pass
+    return out
+
+
+def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None) -> tuple[bool, str]:
+    """这个 AI 字（册 book 的 u、字 char）有没有书线看图登记。启用开关没开、夹注格、u 不是整数、字对不上、结论不是「看清」、
+    给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
+    if not self_review_enabled():
+        return False, "本书自审没启用"
+    if is_jiazhu_key(key):
+        return False, "夹注半格不走本书自审（等第二证据口径）"
+    try:
+        u = int(u)
+    except (TypeError, ValueError):
+        return False, "u 不是整数"
+    b = str(int(book)) if str(book).isdigit() else str(book)
+    row = self_review_rows(ws).get((b, u))
+    if row is None:
+        return False, "不在书线看图放行格清单"
+    if row["ch"] != char:
+        return False, f"登记字「{row['ch']}」≠ 裁定字「{char}」"
+    if row["concl"] != SELF_REVIEW_OK:
+        return False, f"看图结论「{row['concl']}」不是「{SELF_REVIEW_OK}」"
+    if cur is not None and row["cur"] != cur:
+        return False, f"登记的现字「{row['cur']}」≠ 书文现字「{cur}」（登记过期）"
+    return True, ""
