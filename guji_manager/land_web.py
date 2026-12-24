@@ -1270,6 +1270,21 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     all_names = [n[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", bt_dir(text_id) + "/").split()
                  if n.endswith(".char.json")]
     all_names = [Path(n).name for n in all_names]
+    _none = [v for v in votes if v.get("choice") == "none" and v.get("_vol") and isinstance(v.get("u"), int)]
+    if _none:                                    # 旧档「不是字」（choice=none）：快道不收，原先连列单都没进（脉经 1:58:11:20、1:18:9:20a，MJ 12-24）：书文是实字的列出来
+        _nst = {vol: vol_stem(all_names, vol) for vol in {v["_vol"] for v in _none}}
+        for v in _none:
+            st_ = _nst.get(v["_vol"])
+            if not st_:
+                continue
+            try:
+                doc_ = json.loads(_git(wt, "show", f"HEAD:{bt_dir(text_id)}/{st_}.char.json"))
+            except Exception:  # noqa: BLE001
+                continue
+            c_ = next((c for pg in doc_["pages"] for col in pg["columns"] for c in col["cells"] if c.get("u") == v["u"]), None)
+            if c_ and (c_.get("c") or "") not in ("", "□", "〓") and not c_.get("lacuna"):
+                nochar_open.append((v["_vol"], v.get("a"), v.get("item"), "none（不是字）", c_.get("c"),
+                                    ("本人" if is_owner_vote(v) else "别的会员") + "票选「不是字」，书文仍是字，没落（待书线看图）"))
     if undone_pairs:                             # 整簇票被撤销：已落字的列出来（撤回走 --revert-file 窄口，总管 12-24）
         _stem_names = {vol: vol_stem(all_names, vol) for vol in {(book_of_prefix(str(p.get("vol") or ""), names) or "") for p in undone_pairs}}
         _prior_u = human_by_u(db, ws, {int(p["u"]) for p in undone_pairs if isinstance(p.get("u"), int)}, names)
