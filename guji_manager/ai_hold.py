@@ -573,7 +573,9 @@ NOT_VISION_ONLY_NOTE = ("文意", "全书固定写法")
 
 def vision_only_basis() -> frozenset:
     """「只靠 AI 看图」的依据类别。**只许加严不许放宽**（CV0 21:51Z）：缺省表（AI_OVERWRITE_OK_BASIS）永远在里面，配置文件与环境变量
-    ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。"""
+    ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。
+    与入库侧 ``ai_evidence``（CV3）的差别（CV0 12-24 定）：落书文（本函数、``vision_only_unbacked``）只把表里的类别当「只看图」；入库侧对表里没有的 basis 按「没依据」处理，比落书文严。
+    依据说明（basis_note／note）里写的「文意」「全书固定写法」只在落书文这边认（``NOT_VISION_ONLY_NOTE``），入库侧只认结构化字段（basis、ref、machine）；入库侧机器首选取 payload.machine，不核包。"""
     import os
     extra: set[str] = set()
     env = os.environ.get("GUJI_VISION_ONLY_BASIS")
