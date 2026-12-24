@@ -631,7 +631,7 @@ AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_so
 #: 「只靠 AI 看图」的依据（用户 12-24 13:44 PST 在 A20 答「AI 只看图认字不算放行依据」，CV0 21:44Z 转述；范围待 CV0 给原文）：这几类事件的 basis 没有整理本／参校本同字就不放。
 #: 一处可改的表：config/ref_coord_tier.json 的 ``vision_only_basis``（列表），或环境变量 ``GUJI_VISION_ONLY_BASIS=a,b``（空串＝一条都不算）；都没有用上面的缺省。
 #: 事件载荷（pj）的结构化字段 basis_class 取这两个值之一，才不算「只靠 AI 看图」；自由文本（basis_note／note／reason）一概不认，没有该字段的旧事件按只看图
-NOT_VISION_ONLY_CLASS = frozenset({"文意", "全书固定写法"})   # 结构化字段 basis_class 的固定值（GM2／GM3 12-24）；说明文字只作展示，不参与判断
+NOT_VISION_ONLY_CLASS = frozenset({"文意", "全书固定写法"})   # 只用于下面「改现字按文意规矩走」的映射；有没有依据以 basis_class_backed 为准   # 结构化字段 basis_class 的固定值（GM2／GM3 12-24）；说明文字只作展示，不参与判断
 
 
 def vision_only_basis() -> frozenset:
@@ -723,10 +723,10 @@ def tongjia_hold(new: str, machine: str | None, cur: str | None = None) -> str |
     return None
 
 
-#: 补依据的六类（payload.basis_class，CV0 12-24 定；与 GM4 的补依据命令共用这组常量）。有没有依据只看这个字段，payload.basis 只写一句说明和出处。
-BASIS_CLASSES = ("文意", "全书固定写法", "整理本同字", "机器首选同字", "机器测量", "用户定口径")
-#: 前五类只对含义不同的字有效；这两类同义异体也有效：机器测量（限过了 pair_clf 名单的分类器）、用户定口径（附原话出处）
-VARIANT_OK_CLASSES = frozenset({"机器测量", "用户定口径"})
+from . import basis_class as BC                    # 六类常量与补依据命令共用（GM4，CV0 22:50Z 定稿），不在这里另写
+BASIS_CLASSES = BC.ALL_CLASSES
+#: 同义异体也有效的类别：用户定口径（附出处）、机器测量（限过了 pair_clf 名单的分类器，要单独判）；前四类（BC.NOT_FOR_SYNONYM_VARIANT）对同义异体无效
+VARIANT_OK_CLASSES = frozenset(BC.ALL_CLASSES) - frozenset(BC.NOT_FOR_SYNONYM_VARIANT)
 
 
 def pair_clf_listed_pairs() -> frozenset:
@@ -743,13 +743,15 @@ def basis_class_backed(basis_class: str | None, new: str, ref: str | None = None
     """这条 AI 决定有没有「看图以外的依据」：只看 ``basis_class``（六类之一）。整理本同字、机器首选同字由闸对着包再核——``ref``／``machine`` 必须是
     **闸自己从现行包读到的**值，不是事件自称的；整理本同字只认同一个字（``ref == new``），登记同义不算同字；用户定口径要附出处；
     其余类别（文意、全书固定写法、机器测量）认字段本身。不在六类里、没有字段＝没依据。"""
-    if basis_class == "整理本同字":
+    if not BC.valid_class(basis_class):
+        return False
+    if basis_class == BC.REF_SAME:
         return bool(ref and ref == new)
-    if basis_class == "机器首选同字":
+    if basis_class == BC.MACHINE_SAME:
         return bool(machine and machine == new)
-    if basis_class == "用户定口径":
+    if basis_class in BC.NEEDS_SOURCE:
         return bool(basis_note and _SRC_OK.search(str(basis_note)))
-    return basis_class in ("文意", "全书固定写法", "机器测量")
+    return True
 
 
 def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None) -> bool:
@@ -812,9 +814,9 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
-        if basis_class == "用户定口径" and basis_class_backed(basis_class, new, basis_note=basis_note):
+        if basis_class == BC.USER_RULE and basis_class_backed(basis_class, new, basis_note=basis_note):
             return None                                # 用户定口径（附原话出处）：同义异体也有效
-        if basis_class == "机器测量" and frozenset((cur, new)) in pair_clf_listed_pairs():
+        if basis_class == BC.MEASURE and frozenset((cur, new)) in pair_clf_listed_pairs():
             return None                                # 机器测量里过了 pair_clf 名单的分类器：可用于同义异体
         if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
             return None
