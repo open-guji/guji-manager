@@ -446,3 +446,14 @@ def test_three_tiers_default(monkeypatch):
     assert G.ref_policy_hold("唐", "唐", "coord", "B").startswith("ref_coord_only")
     assert G.ref_policy_hold("唐", "正", "chars", "B").startswith("ref_differs")
     assert G.ref_policy_hold("唐", "唐", "read_error", "B").startswith("ref_read_error")
+
+
+def test_extra_variant_pairs_reach_write_hold():
+    """cv 认是异体、登记表无 variant 组的字对（汩汨、鐵鐡…）并入 registry_variant_pairs，写入闸的同义异体拦才拦得到（GM3 12-24，白拦核查）。"""
+    from guji_manager.near_pairs import extra_variant_pairs, registry_variant_pairs
+    from guji_manager.feedback.majority import hold_reason
+    ex = extra_variant_pairs()
+    for p in ("汩汨", "鐵鐡", "蚪虯", "沫沬", "賓賔", "兒皃"):
+        assert frozenset(p) in ex and frozenset(p) in registry_variant_pairs()
+    why = hold_reason("03:1:1:1", "03", "汩", {"汨"}, {}, lambda v: {}, registry_variant_pairs(), machine="汨", ref="汨")
+    assert why
