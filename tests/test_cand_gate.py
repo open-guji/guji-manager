@@ -16,6 +16,7 @@ CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 def _ref_only_off(monkeypatch):
     """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
     monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    monkeypatch.setenv("GUJI_REF_DIFF", "0")
     monkeypatch.setattr(G, "_WENYI_GROUPS", [])      # 文意组豁免另有专门测试；其余测试按「组外字对」核
 
 
@@ -160,6 +161,7 @@ def test_ref_policy(monkeypatch):
     assert f("予", "予", "coord").startswith("ref_coord_only")        # coord 补来的字只用来拦，不用来放
     assert f("予", "予", "alt_coord").startswith("ref_coord_only")
     monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    monkeypatch.setenv("GUJI_REF_DIFF", "0")
     assert f("子", "予", "chars") is None
 
 
@@ -371,6 +373,7 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
 
 def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
     monkeypatch.delenv("GUJI_REF_ONLY", raising=False)
+    monkeypatch.setenv("GUJI_REF_DIFF", "0")
     monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "WYGBOOK")
     monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳")])
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK").startswith("ref_differs")   # 名单内的书全局关着也按严
@@ -417,3 +420,29 @@ def test_collect_ai_ruling_chars_ref_not_in_group_candidates(tmp_path):
     ref_file.write_text(json.dumps({"align_ref": {"chars": [{"id": "001:1:1:1", "align_char": "日"}]}}), encoding="utf-8")
     got, _ = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
     assert got.get("1:1:1", ("",))[0] == "曰"
+
+
+def test_three_tiers_default(monkeypatch):
+    """字不同缺省开、整理本空缺省关、coord／读口错只在全开时拦（CV0 12-24 20:10）；已查实整理本错的字对豁免；文意字组不管。"""
+    for k in ("GUJI_REF_ONLY", "GUJI_REF_DIFF", "GUJI_REF_EMPTY", "GUJI_REF_ONLY_BOOKS", "GUJI_COORD_RELAX"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳"), frozenset("予子")])
+    assert G.ref_policy_hold("唐", "正", "chars", "B").startswith("ref_differs")            # 缺省开
+    assert G.ref_policy_hold("己", "巳", "chars", "B") is None                               # 文意字组不管
+    assert G.ref_policy_hold("有", "冇", "chars", "B") is None                               # 已查实整理本错
+    assert "CV3" in G.ref_known_wrong()[("有", "冇")]                                        # 每条带出处
+    assert G.ref_policy_hold("冇", "有", "chars", "B").startswith("ref_differs")             # 反向不豁免
+    assert G.ref_policy_hold("唐", "", "empty", "B") is None                                 # 整理本空缺省关
+    assert G.ref_policy_hold("唐", "正", "coord", "B").startswith("ref_differs")
+    assert G.ref_policy_hold("唐", "唐", "coord", "B") is None                               # coord 取字同字：全开才拦
+    assert G.ref_policy_hold("唐", "唐", "read_error", "B") is None
+    monkeypatch.setenv("GUJI_REF_EMPTY", "1")                                               # 单独开整理本空
+    assert G.ref_policy_hold("唐", "", "empty", "B", "唐正").startswith("ref_empty")
+    assert G.ref_policy_hold("己", "", "empty", "B", "己已巳") is None                       # 文意字组可放
+    assert G.ref_policy_hold("唐", "唐", "coord", "B") is None
+    monkeypatch.setenv("GUJI_REF_DIFF", "0")                                                # 关字不同档
+    assert G.ref_policy_hold("唐", "正", "chars", "B") is None
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")                                                # 全开
+    assert G.ref_policy_hold("唐", "唐", "coord", "B").startswith("ref_coord_only")
+    assert G.ref_policy_hold("唐", "正", "chars", "B").startswith("ref_differs")
+    assert G.ref_policy_hold("唐", "唐", "read_error", "B").startswith("ref_read_error")

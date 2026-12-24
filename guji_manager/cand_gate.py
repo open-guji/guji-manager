@@ -362,24 +362,51 @@ def in_wenyi_cand(value: str, cand) -> bool:
     return len(cs) > 1 and any(cs <= g for g in wenyi_solved_groups())
 
 
+def ref_diff_on(book_id: str | None = None) -> bool:
+    """「字不同」档（放行字≠整理本字 → ref_differs 待审）：**缺省开**（CV0／协调者 12-24 20:10，非用户原话：抽 30 格『AI 字与整理本不同』，
+    整理本对 12、AI 对约 4、同义异体 7，其余定不了）；env ``GUJI_REF_DIFF=0`` 关。文意字组内字对不归它管；已查实整理本错的字对见 ``ref_known_wrong``。"""
+    return ref_only_on(book_id) or os.environ.get("GUJI_REF_DIFF", "1") != "0"
+
+
+def ref_empty_on(book_id: str | None = None) -> bool:
+    """「整理本空」档（ref_empty 待审）：**缺省关**，env ``GUJI_REF_EMPTY=1`` 开（开了以后：正文大字的文意字组可放，其余字对的新批待审）。"""
+    return ref_only_on(book_id) or os.environ.get("GUJI_REF_EMPTY", "0") == "1"
+
+
+def ref_known_wrong() -> dict[tuple[str, str], str]:
+    """查实是整理本错的字对 {(放行字, 整理本字): 出处}（``config/ref_coord_tier.json`` 的 ``ref_known_wrong``，每条必须写出处）。
+    这些对不按「字不同」拦——整理本自己错了，AI 字是对的。"""
+    out = {}
+    for it in _tier_cfg().get("ref_known_wrong") or []:
+        if it.get("value") and it.get("ref") and it.get("source"):
+            out[(it["value"], it["ref"])] = it["source"]
+    return out
+
+
 def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None) -> str | None:
-    """整理本字有字且＝放行字（来源 chars）才放；否则不放：
-    - 读口出错（src=read_error）→ ref_read_error，报出来，不当没有字放过；
-    - 整理本没有字（真空）→ ref_empty；
-    - 字是 coord／备选切补来的（src=coord／alt_coord）→ ref_coord_only：补来的字只用来拦，不用来放行；
-    - 整理本有字但≠放行字 → ref_differs，说明带两边的字。"""
-    if not ref_only_on(book_id) or not value:
+    """三档（CV0 12-24 20:10）：
+    - 「字不同」缺省开：整理本有字但≠放行字 → ref_differs，说明带两边的字（文意字组内字对、``ref_known_wrong`` 里的字对除外）；
+    - 「整理本空」缺省关（``GUJI_REF_EMPTY=1`` 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
+    - 全开（``GUJI_REF_ONLY=1``，或书在 ``ref_only_books``）：另加 读口出错 → ref_read_error、字取自 coord／alt_coord → ref_coord_only（补来的字只用来拦）。"""
+    if not value:
         return None
+    full = ref_only_on(book_id)
     if is_real(ref) and in_wenyi_group(value, ref):
         return None                                  # 按文意定的字组（登记表 solvers 含 ctx_l1）不归本开关管（CV0 12-24 709）：放行字与整理本字同在组内
     if src == "read_error":
-        return "ref_read_error：整理本字读口出错（不是真没有字），不放，进待审（暂定）"
+        return "ref_read_error：整理本字读口出错（不是真没有字），不放，进待审（暂定）" if full else None
     if not is_real(ref):
+        if not ref_empty_on(book_id):
+            return None
         if cand and in_wenyi_cand(value, cand):
             return None                              # 整理本空也按字组分（CV0 723/728）：放行字与候选同在文意字组内，不归本开关管，仍须过候选缺字闸等
         return "ref_empty：整理本没有字，新格先进待审（暂定，CV0 12-24）"
     if not (value == ref or _fold(value) == _fold(ref)):
-        return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（暂定，CV0 12-24）"
+        if not ref_diff_on(book_id) or (value, ref) in ref_known_wrong():
+            return None
+        return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（CV0 12-24 20:10）"
+    if not full:
+        return None
     if src == "coord" and coord_relaxed(book_id):
         return None                                  # 该书 coord 档放宽（按书配置）；alt_coord 不放宽
     if src in ("coord", "alt_coord"):

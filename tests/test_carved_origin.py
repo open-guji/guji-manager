@@ -52,3 +52,10 @@ def test_origin_for_candidate_feeds_gate():
     assert "cand_origin" not in origin_for_candidate("c1", admission_of=adm.get, event_of=evs.get)
     assert origin_for_candidate(None, admission_of=adm.get, event_of=evs.get) == {}
     assert origin_for_candidate("zz", admission_of=adm.get, event_of=evs.get) == {}
+
+
+def test_candidate_retired_from_current_lib():
+    adm = {"c1": {"provenance": "human", "evidence": {"level": "human", "event": "e1", "u": 7}, "u": 7}}
+    evs = {"e1": ev(extra={"cluster": "k"})}
+    assert origin_for_candidate("c1", admission_of=adm.get, event_of=evs.get, in_current_lib=lambda i: False) == {}
+    assert origin_for_candidate("c1", admission_of=adm.get, event_of=evs.get, in_current_lib=lambda i: True)["cand_origin"]["how"] == "cluster_pick"

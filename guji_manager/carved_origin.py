@@ -8,6 +8,7 @@
 - ``cluster_pick``：整簇点选且页上展示过（事件 ``extra.cluster``）；待重问的疑错格（``requery``：{(册, u)}）不算；
 - ``card_self_judged``：卡片上亲自看判过——事件带逐格交互痕迹（``extra.dwell_ms`` > 0）；没有这个痕迹的（可能是点错页默认写入、抽样推到整批）不算；
 - ``anchor_replay_same_char``：脚本重新落锚的事件（``extra.replay_of`` ＝原事件号）：原事件须能查到、自己属上面两类、且与重落锚后写的是同一个字；对不上或查不到不算。
+钉版字形库里的首位刻例若已从现行库剔除（``in_current_lib`` 判 False），一律不给 cand_id／cand_origin，闸待审。
 不算的（返回 ``how=None`` 和原因）：来源事件作废、级别不是 human、不是用户本人（``by``／``reviewer``／``actor`` 不在 ``USER_IDS``）、没有任何点选痕迹。
 """
 from __future__ import annotations
@@ -76,7 +77,8 @@ def classify_event(ev: dict | None, *, key: tuple | None = None, requery=(), use
 
 
 def origin_for_candidate(cand_id: str | None, *, admission_of: Callable[[str], dict | None], event_of: Callable[[str], dict | None],
-                         requery=(), user_ids=USER_IDS, written_char: str | None = None) -> dict:
+                         requery=(), user_ids=USER_IDS, written_char: str | None = None,
+                         in_current_lib: Callable[[str], bool] | None = None) -> dict:
     """首位刻例 ``cand_id`` → ``{"cand_origin": {...}, "cand_u": u|None}``（缺的键不给，闸就待审）。
     ``admission_of(id)`` → 字形库 admissions 一行 {provenance, evidence(dict|json), u?, book?}；``event_of(id)`` → 来源事件。"""
     out: dict = {}
@@ -93,6 +95,8 @@ def origin_for_candidate(cand_id: str | None, *, admission_of: Callable[[str], d
         except ValueError:
             ev_json = {}
     ev_json = ev_json or {}
+    if in_current_lib is not None and not in_current_lib(cand_id):
+        return out                                   # 钉版库里的刻例已从现行库剔除（例：史記 箧、装 12-17），不算独立证据（协调者 12-24）
     out["cand_id"] = cand_id
     u = adm.get("u", ev_json.get("u"))
     if u is not None:
