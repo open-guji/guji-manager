@@ -48,6 +48,7 @@ def is_anon_hex(voter) -> bool:
 # 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
 # 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
 NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
+NOCHAR_CELL_CHARS = ("", "□", "〓", "▣")      # 书文里本来就表示「无字」的占位（▣ 是认不出，史記等书用）
 NOCHAR_KINDS = ("figure", "unrec", "damaged")       # 库里人裁行的 kind：认不出／图片格／破损（没有字，但是裁定）
 
 
@@ -783,7 +784,7 @@ def nochar_unlanded(v: dict, cell: dict) -> bool:
     """本人票选了无字类（认不出／破损／确认无字），书文这格却还是实字：返回 True（land-web 不自动落，只列出）。
     ``确认无字``（ai_confirm_none）是确认本来就无字，书文是 □／〓 才算一致，同判。"""
     return bool(is_owner_vote(v) and v.get("choice") in NOCHAR_CHOICES and v.get("choice") != "figure"
-                and (cell.get("c") or "") not in ("", "□", "〓") and not cell.get("lacuna"))
+                and (cell.get("c") or "") not in NOCHAR_CELL_CHARS and not cell.get("lacuna"))
 
 
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
@@ -1282,7 +1283,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             except Exception:  # noqa: BLE001
                 continue
             c_ = next((c for pg in doc_["pages"] for col in pg["columns"] for c in col["cells"] if c.get("u") == v["u"]), None)
-            if c_ and (c_.get("c") or "") not in ("", "□", "〓") and not c_.get("lacuna"):
+            if c_ and (c_.get("c") or "") not in NOCHAR_CELL_CHARS and not c_.get("lacuna"):
                 nochar_open.append((v["_vol"], v.get("a"), v.get("item"), "none（不是字）", c_.get("c"),
                                     ("本人" if is_owner_vote(v) else "别的会员") + "票选「不是字」，书文仍是字，没落（待书线看图）"))
     if undone_pairs:                             # 整簇票被撤销：已落字的列出来（撤回走 --revert-file 窄口，总管 12-24）
