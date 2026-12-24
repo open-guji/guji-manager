@@ -1468,18 +1468,13 @@ def cmd_anchor_fill(a) -> None:
             aipins = [e for e in log.iter_all(raw=True)
                       if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
             todo += M.boxless_ai_pins(aipins, patched, counts_as_pin)
+        todo = list({e.id: e for e in todo}.values())          # 同一事件只补一次（人裁抄件和 AI 钉两路、重复读出都会让它出现两遍）
         if not todo:
             continue
         lines, bad = M.u_anchor_fill(b, todo, Ledger.load(b), store)
         bads += [{"book": b, **x} for x in bad]
         if a.write and lines:
-            f = fb / "anchors" / f"{b}.jsonl"
-            f.parent.mkdir(parents=True, exist_ok=True)
-            raw_txt = f.read_text(encoding="utf-8") if f.exists() else ""
-            with open(f, "a", encoding="utf-8") as fh:
-                if raw_txt and not raw_txt.endswith("\n"):
-                    fh.write("\n")
-                fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in lines)
+            M.append_anchor_lines(fb / "anchors" / f"{b}.jsonl", lines)
         out[b] = {"补": len(lines), "补不了": len(bad), **({"why": dict(Counter(x["why"] for x in bad))} if bad else {})}
     if a.out and bads:
         Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bads), encoding="utf-8")

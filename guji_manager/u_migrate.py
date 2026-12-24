@@ -419,6 +419,26 @@ def anchor_patch_ids(fb_root, book: str) -> set[str]:
     return {json.loads(x).get("event") for x in f.read_text(encoding="utf-8").splitlines() if x.strip()}
 
 
+def append_anchor_lines(f, lines: list[dict]) -> int:
+    """补锚档只追加、同一个事件只留一行（GM2 12-24：anchor-fill --write 每条重复追加一份，推库报主键重复）。
+    已在档里的事件 id 不再写；这批里同一事件出现多次只留最后一行。→ 实际写入行数。"""
+    f = Path(f)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    raw = f.read_text(encoding="utf-8") if f.exists() else ""
+    have = {json.loads(x).get("event") for x in raw.splitlines() if x.strip()}
+    last: dict = {}
+    for d in lines:
+        if d.get("event") not in have:
+            last[d.get("event")] = d
+    add = list(last.values())
+    if add:
+        with open(f, "a", encoding="utf-8") as fh:
+            if raw and not raw.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in add)
+    return len(add)
+
+
 def missing_anchor_copies(copies, patched: set[str]) -> list:
     """``~u`` 抄件缺补锚档：抄件自己没框（``target.anchor.bbox``）、补锚档里没有抄件 id、原件却有 → cv 绑不上（应为 0）。"""
     out = []
