@@ -12,6 +12,10 @@ from __future__ import annotations
 import json
 import os
 
+#: 无论有没有 ref／machine 同字，都不进刻例的 basis（异体分类器通道）
+NEVER_EXEMPLAR_BASIS = frozenset({"variant_classifier"})
+
+
 def pool_on() -> bool:
     return os.environ.get("GUJI_AI_VISION_POOL", "1") != "0"
 
@@ -25,6 +29,8 @@ def ai_evidence(payload, shape: str, batch: str | None = None) -> str | None:
         except ValueError:
             p = {}
     basis = str(p.get("basis") or "")
+    if basis in NEVER_EXEMPLAR_BASIS:      # 分类器自己放的格不能当刻例：否则拿自己的判断训练和佐证自己（协调者 12-24 转 CV0；与登记的同义异体照旧全挡并行）
+        return None
     if basis == "glyph_wenyi" or basis.startswith("wenyi"):
         return "文意"
     # basis 是 ai_hold.vision_only_basis()（vision／carved_form／blind2／jiazhu_song，同一张表）或缺失：只能看整理本／机器首选同字

@@ -154,3 +154,12 @@ def test_ai_evidence_agrees_with_vision_only_unbacked():
     for b in sorted(vision_only_basis()):
         assert vision_only_unbacked(b, "十", "十") is False and ai_evidence({"basis": b, "ref": "十"}, "十") == "整理本同字"
         assert vision_only_unbacked(b, "十", "干") is True and ai_evidence({"basis": b, "ref": "干"}, "十") is None
+
+
+def test_variant_classifier_never_exemplar(lib):
+    """异体分类器通道（basis=variant_classifier、level=ai）可以放行书文，但自己放的格不进刻例：即使 ref／machine 同字也不收。"""
+    _seed(lib, "之", "auto")
+    r = glyphdb_admit([(_ev({"shape": "十", "level": "ai", "by": "classifier", "channel": "llm", "basis": "variant_classifier",
+                             "ref": "十", "machine": "十"}), None)], db_path=str(lib))
+    row = _row(lib)
+    assert not (row and row[0] == "十") and r.ai_vision_pool == 1 and r.ai_auto == 0
