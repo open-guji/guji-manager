@@ -703,3 +703,6 @@ def test_same_char_owner_events_carry_source_rev(monkeypatch):
     evs = L.same_char_owner_events(ready, "B", "r", "2026-12-24T00:00:00Z", None)
     assert len(evs) == 1
     assert evs[0]["target"]["anchor"]["source_rev"] == 7 and evs[0]["payload"]["level"] == "human"
+    prior = {("01", 19): {"level": "human", "shape": "天", "src_rev": 7}}           # 已有同字带 source_rev 的人裁：不重写
+    assert L.same_char_owner_events(ready[:1], "B", "r", "2026-12-24T00:00:00Z", None, prior) == []
+    assert len(L.same_char_owner_events(ready[:1], "B", "r", "2026-12-24T00:00:00Z", None, {("01", 19): {"level": "human", "shape": "天", "src_rev": None}})) == 1
