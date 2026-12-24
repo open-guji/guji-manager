@@ -177,6 +177,33 @@ def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str,
     return keep, held
 
 
+def guard_write(ws: str, vol, old_char: dict, new_char: dict) -> str | None:
+    """写书文落盘前的最后一道（do_book，换包以外）：这次改字（或新增有字）的格里命中停落名单、或名单取不到，返回原因（要拒落），否则 None。
+    原因里列出全部命中的格和各自的原因，书线去掉这几格就能落其余的。"""
+    if not active() or ws not in BOOKS.values():
+        return None
+    oc = {c["a"]: c.get("c") for pg in old_char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
+    chg: dict = {}
+    uof: dict = {}
+    for pg in new_char.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                if oc.get(c["a"]) != c.get("c"):
+                    chg[c["a"]] = c.get("c")
+                    uof[c["a"]] = c.get("u")
+    if not chg:
+        return None
+    _, held = filter_cells(ws, vol, chg, uof)
+    if not held:
+        return None
+    by: dict[str, list] = {}
+    for k, w in held.items():
+        by.setdefault(w, []).append(k)
+    det = "；".join(f"{w}：{sorted(ks)[:30]}{'…共' + str(len(ks)) if len(ks) > 30 else ''}" for w, ks in by.items())
+    return (f"停落名单：册{vol} 这次改字 {len(chg)} 格，其中 {len(held)} 格不能落（{det}）。"
+            "把这几格从这次要落的里去掉再落其余的；名单行撤掉后下一趟再补")
+
+
 # ── 第二道：每票落字前逐格比「投票时看到的字和框」与「这个 u 现在的字和框」（CV0 12-24 点头的条件）─────────────────────────────
 #: 只放用户本人和会员票；AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）另用开关 GUJI_LAND_STOP_AI=1 才放
 def ai_allowed() -> bool:

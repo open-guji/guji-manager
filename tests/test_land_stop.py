@@ -324,3 +324,25 @@ def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
     assert "页" in LS.check(HS, "1", 29, None)
     assert LS.check(HS, "1", 30, None) is None
     assert LS.check(MJ, "1", 1, None) is None
+
+
+def _char(cells):
+    return {"pages": [{"columns": [{"cells": [{"a": a, "c": c, "u": u} for a, c, u in cells]}]}]}
+
+
+def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
+    """do_book 落盘前那道：命中名单拒落并列出命中的格；取不到名单拒落；没命中照落（汉书、脉经各一次）。"""
+    old = _char([("29:1:1", "甲", 1), ("30:1:1", "乙", 2), ("5:1:1", "丙", 3)])
+    new = _char([("29:1:1", "丁", 1), ("30:1:1", "戊", 2), ("5:1:1", "丙", 3)])
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    why = LS.guard_write(HS, "1", old, new)                      # 汉书册1 页29 在名单
+    assert why and "29:1:1" in why and "30:1:1" not in why and "去掉" in why
+    only_ok = _char([("29:1:1", "甲", 1), ("30:1:1", "戊", 2), ("5:1:1", "丙", 3)])
+    assert LS.guard_write(HS, "1", old, only_ok) is None         # 没改命中的格：照落
+    assert LS.guard_write(MJ, "1", old, new) is None             # 脉经这页不在名单：照落
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)           # auto 取不到名单
+    monkeypatch.setattr(LS, "_fetch_latest", lambda: (None, LS._FETCH_ERR + "（测试）"))
+    LS._cache.clear()
+    for ws in (HS, MJ):
+        assert "取不到" in LS.guard_write(ws, "1", old, new)
+    assert LS.guard_write("not-registered", "1", old, new) is None
