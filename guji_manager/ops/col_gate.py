@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import os
 import cv2
 import numpy as np
 
@@ -247,7 +248,7 @@ def scan_book(book: str, pages: list[int] | None = None, store=None, *, edge_ban
     from .._cv import load_book
     from .._cv import ProductStore
     if edge_bands is None:
-        edge_bands = not pages          # 只扫几页时样本太少，不聚类
+        edge_bands = (not pages) and os.environ.get("GUJI_COL_GATE_EDGE_BANDS") == "1"        # 缺省关（12-24 报告线还要补条件和测试）；=1 才排除书口带
     bk = load_book(book)
     st = store or ProductStore()
     keys = [f"p{p:04d}" for p in pages] if pages else st.keys(book, "row_segment")
