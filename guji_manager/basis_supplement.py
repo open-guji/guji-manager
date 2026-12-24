@@ -60,6 +60,7 @@ class Ctx:
     def __init__(self, ws: str):
         self.ws = ws
         self._vols: dict = {}
+        self._pp: dict = {}
 
     def cur(self, vol: str, u: int):
         from .cell_at import Vol
@@ -77,6 +78,24 @@ class Ctx:
 
     def pack_problem(self, vol) -> str | None:
         """这册的现行包为什么不能信（None＝可信）；带取包命令，让书线照做。"""
+        from . import ai_hold as H
+        if vol in self._pp:
+            return self._pp[vol]
+        self._pp[vol] = self._pack_problem(vol)
+        return self._pp[vol]
+
+    def recheck(self, vols) -> list[str]:
+        """写之前再核一次（不带缓存）：这些册的包标签还是不是中心 main、有没有被改；返回有问题的册和原因。"""
+        from . import ai_hold as H
+        bad = []
+        for v in sorted(vols):
+            d = H._pack_vol_dir(self.ws, v)
+            why = "本机没有该册包" if d is None else H._pack_main_problem(self.ws, d)
+            if why:
+                bad.append(f"{v}：{why}")
+        return bad
+
+    def _pack_problem(self, vol) -> str | None:
         from . import ai_hold as H
         d = H._pack_vol_dir(self.ws, vol)
         fetch = f"guji products pack fetch {vol} -w <工作区目录，目录名以 {self.ws} 开头>"
@@ -160,6 +179,9 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
     now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     events = list(log.iter_all())
     res, new_evs, seq_of = [], [], {}
+    from . import ai_hold as H
+    _sess = H.pack_session()          # 一册读一次、标签核一次；写之前再核一次（下面 apply 段）
+    _sess.__enter__()
     for r in rows:
         outc, why, oid, plan = check_row(r, events, ctx, now)
         nid = ""
@@ -175,6 +197,12 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
             nid = e.id
         res.append({"书": r.get("书", ""), "册": r.get("册", ""), "u": r.get("u", ""), "AI字": r.get("AI字", ""),
                     "basis_class": r.get("basis_class", ""), "结果": outc, "原因": why, "老事件": oid, "新事件": nid})
+    _sess.__exit__(None, None, None)
+    if apply and new_evs and hasattr(ctx, "recheck"):
+        need = {_ev_vol(e) for e in new_evs if (e.payload or {}).get("basis_class") in (BC.REF_SAME, BC.MACHINE_SAME)}
+        bad = ctx.recheck(need) if need else []
+        if bad:
+            raise SystemExit("✗ 写之前再核包：" + "；".join(bad) + "。一条都没写；请先取现行包再跑")
     if apply and new_evs:
         files = sorted({log.batch_path(e.batch) for e in new_evs})
         bdir = Path(log.events_dir).parent / ".backup-basis" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

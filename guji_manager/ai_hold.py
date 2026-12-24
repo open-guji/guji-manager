@@ -476,11 +476,35 @@ def _pack_vol_dir(ws: str, book: str):
     return None
 
 
+_PACK_SESSION: dict | None = None
+
+
+class pack_session:
+    """批量读包时的册级缓存（CV0／协调者 12-24：书线清单动辄上千格，一格 1.4 秒多半是每格都重读 book-text 和重核标签）：
+    ``with pack_session():`` 里，一册的 book-text 索引只读一次、本机包与中心 main 标签只核一次（结果记在会话里）。
+    **写之前要在会话外再核一次**（``_pack_main_problem`` 不带缓存）。出了 with 缓存即丢，不影响别的调用方（自审、落字照旧每次核）。"""
+
+    def __enter__(self):
+        global _PACK_SESSION
+        self._prev, _PACK_SESSION = _PACK_SESSION, {}
+        return self
+
+    def __exit__(self, *a):
+        global _PACK_SESSION
+        _PACK_SESSION = self._prev
+
+
 def _cur_addr(ws: str, book: str, u) -> str | None:
     """按 u 取书文现址（统一取格工具 cell_at：u→现址，核不上＝None，绝不取邻格）。测试里 monkeypatch。"""
     try:
         from .cell_at import Vol, book_id
-        got = Vol(book_id(ws), str(book)).by_u.get(int(u))
+        if _PACK_SESSION is not None:
+            v = _PACK_SESSION.get(("vol", ws, str(book)))
+            if v is None:
+                v = _PACK_SESSION[("vol", ws, str(book))] = Vol(book_id(ws), str(book))
+        else:
+            v = Vol(book_id(ws), str(book))
+        got = v.by_u.get(int(u))
         return got[0] if got else None
     except Exception:  # noqa: BLE001
         return None
@@ -501,7 +525,14 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         return None
     if u is not None and _cur_addr(ws, book, u) != a:
         return None
-    if _pack_main_problem(ws, d):                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
+    if _PACK_SESSION is not None:
+        k = ("main", ws, str(d))
+        if k not in _PACK_SESSION:
+            _PACK_SESSION[k] = _pack_main_problem(ws, d)
+        bad = _PACK_SESSION[k]
+    else:
+        bad = _pack_main_problem(ws, d)
+    if bad:                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
         return None
     return d, f"{d.name}:{a}"
 
