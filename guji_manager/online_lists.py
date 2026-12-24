@@ -235,6 +235,30 @@ def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
     return out
 
 
+def auto_land_held(ws: str | None) -> str | None:
+    """工作区在「标 main 不自动 land」暂缓表里就返回原因（config/auto_land_hold.json；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
+    import json
+    from pathlib import Path
+    wid = ""
+    if ws:
+        try:
+            import importlib   # 晚绑定，免得拉进 import 环
+            wid = importlib.import_module("guji_manager.datastore.pull").workspace_id(Path(ws))
+        except (Exception, SystemExit):  # noqa: BLE001
+            wid = Path(ws).name
+    hold: dict = {}
+    try:
+        hold = dict(json.loads((Path(__file__).parent / "config" / "auto_land_hold.json").read_text(encoding="utf-8")).get("hold") or {})
+    except (OSError, ValueError):
+        pass
+    for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
+        if tok.startswith("-"):
+            hold.pop(tok[1:], None)
+        else:
+            hold[tok] = "GUJI_AUTO_LAND_HOLD"
+    return hold.get(wid)
+
+
 def on_promote(book: str, label: str, ws: str | None = None) -> None:
     """cv 标 main 后调用。永远不抛：自动对账失败不能挡标 main。"""
     record_main(book, label, ws)
@@ -246,6 +270,10 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
             return
         bid, ch = ident(book, ws)
         if not (bid and ch):      # 认不出的册（试验册等）静默跳过，同 record_main
+            return
+        why = auto_land_held(ws)
+        if why:
+            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑，或设 GUJI_AUTO_LAND_HOLD=-<工作区号> 放行）")
             return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
