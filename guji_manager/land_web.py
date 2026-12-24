@@ -372,13 +372,51 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
     return out
 
 
+SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.:-]+)?$")        # 线名／用途（同 x-guji-src 格式）；会员号、匿名号不许混进来
+
+
 def _read_cells(path) -> list[dict] | None:
+    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human）**、**来源（线名／用途）**、批（可空）。
+    级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。"""
     if not path:
         return None
     import csv
+    out = []
     with open(path, encoding="utf-8", newline="") as f:
-        return [{"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": (r.get("出处") or "").strip() or None,
-                 "a": (r.get("格号") or "").strip()} for r in csv.DictReader(f, delimiter="\t")]
+        for n, r in enumerate(csv.DictReader(f, delimiter="\t"), 2):
+            lv = (r.get("级别") or "").strip().lower()
+            src = (r.get("来源") or "").strip()
+            prov = (r.get("出处") or "").strip() or None
+            if lv not in ("ai", "human"):
+                raise SystemExit(f"点名表第 {n} 行：「级别」必填，只认 ai／human（AI 判的写 ai），现为 {lv!r}")
+            if not SRC_RE.match(src) or src.lower().startswith(("member", "anon")):
+                raise SystemExit(f"点名表第 {n} 行：「来源」必填，写线名／用途，ASCII（如 GM2/fill-gap），不许是会员号／匿名号，现为 {src!r}")
+            if lv == "human" and not prov:
+                raise SystemExit(f"点名表第 {n} 行：级别=human 必须写「出处」（用户原话的时间与位置／evt_／卡号）")
+            out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
+                        "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None})
+    return out
+
+
+def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None) -> list[dict]:
+    """点名落字的事件（cv 事件信封，同 event_rows 的 target 形状）：id 由（册,u,字,级别,来源,出处）定，重跑同 id 幂等不重复；
+    level／by 照点名表记（by＝来源线名）；channel=cell_file；actor 按级别（human→user，ai→model）。"""
+    out = []
+    for i, v in enumerate(votes, 1):
+        a = v.get("_bt_a") or v.get("a") or ""
+        page, col, slot = A_RE.match(a).groups()[:3]
+        eid = "evt_cf_" + hashlib.sha256(json.dumps([v["_vol"], int(v["u"]), v["char"], v["_cf_level"], v["_cf_src"], v.get("prov")], ensure_ascii=False).encode()).hexdigest()[:20]
+        batch = v.get("_cf_batch")
+        p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
+             "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        rev = (source_revs or {}).get(v["_vol"])
+        out.append({"actor": "user" if v["_cf_level"] == "human" else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
+                    "reviewer": v["_cf_src"], "seq": i, "source_format": "server",
+                    "target": {"anchor": {"u": int(v["u"]), **({"source_rev": rev} if rev is not None else {})},
+                               "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{a}", "page": int(page), "slot": int(slot),
+                               "step": "char_decide", "unit": "cell"},
+                    "ts": ts})
+    return out
 
 
 def iso(ms) -> str:
@@ -948,7 +986,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
-                         "_level": "ai", "choice": "char", "_from_event": True, "_no_event": True, "ts": now} for c in cell_votes]
+                         "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
+                         "_cell_file": True, "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"),
+                         "_cf_batch": c.get("batch") or f"cf-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{dt.datetime.now(dt.timezone.utc):%Y%m%d}"} for c in cell_votes]
     elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
     else:
@@ -1002,6 +1042,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
     from . import fold_hold as _FH
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     slow_rows = []
@@ -1170,6 +1211,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
                 skipped["已有同字人裁（已落）"] += 1
+                if v.get("_cell_file"):
+                    cf_same.append(v)            # 书文已是这个字：不改文本，但事件照写（换包／重放才认得出处）
                 continue
             if changed and not v.get("_from_event") and not v.get("_no_event") and ch not in NOCHAR_CHOICES and ch != "figure":
                 me = manual_edit_since(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]), v["char"])
@@ -1231,6 +1274,17 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     stamp = dt.datetime.now(dt.timezone.utc)
     batch = f"H-web-{text_id}-lw-{stamp.strftime('%Y-%m-%d-%H%M%S')}"
     new = [v for v in ready if not v.get("_no_event") and not v.get("_td")]       # 老 web_inbox 票：另写一行人裁
+    cf = [v for v in ready if v.get("_cell_file")] + [v for v in cf_same if v.get("_vol")]
+    if cf:               # 点名落字同写带 u 的事件：先写事件、写成功才落书文；写不成功抛错，书文一格不落（重跑同 id 幂等）
+        from ._cv import RevGate
+        from . import decisions_sync
+        _g = RevGate(books_dir=data / "books")
+        _evs = []
+        for _b in sorted({v["_cf_batch"] for v in cf}):
+            _evs += cell_event_rows([v for v in cf if v["_cf_batch"] == _b], stamp.strftime("%Y-%m-%dT%H:%M:%SZ"), {v["_vol"]: _g.rev(v["_vol"]) for v in cf})
+        _sub = decisions_sync.submit_events(ws, _evs, by="land-web")
+        res["cell_file_events"] = {"rows": len(_evs), "inserted": _sub["inserted"], "already": len(_evs) - _sub["inserted"]}
+        tick("点名事件")
     decision_ids: dict[int, tuple[str, str]] = {id(v): (str(v["_td"]["ws"]), str(v["_td"]["id"]))
                                                 for v in ready if isinstance(v.get("_td"), dict) and v["_td"].get("id")}
     from .decisions_client import DecisionsClient
@@ -1353,7 +1407,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
-    p.add_argument("--cell-file", help="tsv（册、u、字 三列，带表头）：各书线点名的格直接落，字过 canon，不读库票不写事件")
+    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human、来源 线名/用途 必填；格号、出处、批 可选；level=human 必须有出处）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",

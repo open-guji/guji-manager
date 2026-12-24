@@ -1,0 +1,1 @@
+- land-web --cell-file：点名表加必填「级别（ai／human）」「来源（线名/用途，ASCII，不许会员号／匿名号）」，可选「批」；level=human 必须有出处。落字同时写带 u 的 text_decision 事件（channel=cell_file，by=来源，同点名重跑同 id 幂等；书文已是该字的格也写事件）；事件写不成功就不落书文。（GM2 12-24）

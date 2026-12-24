@@ -427,12 +427,12 @@ def test_cell_votes_need_provenance(tmp_path, monkeypatch):
     from guji_manager import land_web as LW
     monkeypatch.delenv("GUJI_PROVENANCE", raising=False)
     f = tmp_path / "c.tsv"
-    f.write_text("册\tu\t字\n23\t14067\t關\n", encoding="utf-8")
+    f.write_text("册\tu\t字\t级别\t来源\n23\t14067\t關\tai\tGM2/fill-gap\n", encoding="utf-8")
     cv = LW._read_cells(str(f))
-    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": ""}]
+    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": "", "level": "ai", "src": "GM2/fill-gap", "batch": None}]
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=True, cell_votes=cv)
-    f.write_text("册\tu\t字\t出处\n23\t14067\t關\tGUJI-792\n", encoding="utf-8")
+    f.write_text("册\tu\t字\t出处\t级别\t来源\n23\t14067\t關\tGUJI-792\tai\tGM2/fill-gap\n", encoding="utf-8")
     assert LW._read_cells(str(f))[0]["prov"] == "GUJI-792"
     from guji_manager.swap.booktext import resolve_provenance
     assert resolve_provenance(None, "23 网站票快道落定：1 格；出处 evt_abc_000001") == "evt_abc_000001"
@@ -571,3 +571,31 @@ def test_event_votes_ai_only_reviewed_batch(monkeypatch):
     out = L.event_votes(None, "ws", ["R-ws-zuzi-ai-20261223", "R-ws-ok"], include_ai=True)
     assert sorted(v["u"] for v in out) == [2, 3]
     assert L.event_votes.last_drops["AI批次未列入已复核批"] == ["a1"]
+
+
+def test_cell_file_needs_level_and_source(tmp_path):
+    """--cell-file 写带 u 的事件：级别、来源必填；level=human 要出处；来源不许是会员号／匿名号；AI 判的只能记 ai（缺级别就报错，不默认）。"""
+    import pytest
+    from guji_manager import land_web as LW
+    f = tmp_path / "c.tsv"
+    for head, row in [("册\tu\t字\n", "23\t1\t關\n"),
+                      ("册\tu\t字\t级别\n", "23\t1\t關\tai\n"),
+                      ("册\tu\t字\t级别\t来源\n", "23\t1\t關\tai\tmember:abc\n"),
+                      ("册\tu\t字\t级别\t来源\n", "23\t1\t關\tai\tanon:x\n"),
+                      ("册\tu\t字\t级别\t来源\n", "23\t1\t關\tmachine\tGM2/x\n"),
+                      ("册\tu\t字\t级别\t来源\n", "23\t1\t關\thuman\tGM2/x\n")]:
+        f.write_text(head + row, encoding="utf-8")
+        with pytest.raises(SystemExit):
+            LW._read_cells(str(f))
+
+
+def test_cell_event_rows_idempotent_and_level():
+    from guji_manager import land_web as LW
+    v = {"_vol": "23", "u": 14067, "char": "關", "_bt_a": "5:3:7", "_cf_level": "ai", "_cf_src": "GM2/fill-gap", "prov": "GUJI-792", "_cf_batch": "cf-GM2-20261224"}
+    (e,) = LW.cell_event_rows([v], "2026-12-24T00:00:00Z", {"23": 3})
+    (e2,) = LW.cell_event_rows([dict(v)], "2026-12-24T01:00:00Z", {"23": 3})
+    assert e["id"] == e2["id"] and e["id"].startswith("evt_cf_")                       # 同点名重跑同 id（幂等）
+    assert (e["payload"]["level"], e["payload"]["by"], e["actor"], e["payload"]["channel"]) == ("ai", "GM2/fill-gap", "model", "cell_file")
+    assert e["target"]["key"] == "23:5:3:7" and e["target"]["anchor"] == {"u": 14067, "source_rev": 3}
+    (h,) = LW.cell_event_rows([{**v, "_cf_level": "human"}], "t", None)
+    assert h["id"] != e["id"] and h["payload"]["level"] == "human"
