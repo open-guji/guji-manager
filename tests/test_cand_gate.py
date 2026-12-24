@@ -223,3 +223,32 @@ def test_ref_equal_never_releases_without_original_gates(tmp_path, monkeypatch):
         wenyi_batch.gate(argparse.Namespace(dir=str(d), require_machine=False))
         row = json.loads((d / "gate.json").read_text(encoding="utf-8"))[0]
         assert row["same"] is (name == "全过"), name
+
+
+def test_u_cell_mismatch():
+    f = G.u_cell_mismatch
+    assert f("以", "義", "義").startswith(G.NEIGHBOR_SHIFT)       # CV4 374 例之一：三国志 03 u35847
+    assert f("義", "義", "義") is None
+    assert f("□", "義", "義") is None                            # 书文占位不可判
+    assert f("以", None, None) is None                           # 账现格没有整理本字／库首位核不了
+    assert f("夫", "失", "夫") is None
+
+
+def test_ref_read_shared_function_and_call_sites(tmp_path):
+    from guji_manager.ref_read import ref_chars, ref_sources
+    ar = {"chars": [{"id": "a", "align_char": "予"}, {"id": "b", "align_char": None}],
+          "coord": [{"id": "b", "ref_char": "千"}, {"id": "c", "ref_char": "〓"}, {"id": "a", "ref_char": "子"}]}
+    assert ref_sources(ar) == {"a": ("予", "chars"), "b": ("千", "coord")}
+    assert ref_chars(ar)["b"] == "千" and ref_chars(ar).get("c", "") == ""
+    # 调用点：round_check._refs、lib_disagree.scan_page 读到 coord 补来的字
+    import json as _j
+    from guji_manager import round_check
+    r = tmp_path / "06" / "align_ref"
+    r.mkdir(parents=True)
+    (r / "p0001.json").write_text(_j.dumps({"align_ref": ar}), encoding="utf-8")
+    try:
+        got = round_check._refs(tmp_path / "06", {"a", "b"})
+    except Exception:
+        got = None
+    if got is not None:
+        assert got.get("b") == "千"

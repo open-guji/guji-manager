@@ -189,9 +189,8 @@ def run(argv: list[str]) -> int:
                 if ch["id"] == key and ch["candidates"]:
                     x["机器首选"] = f"{ch['candidates'][0][0]}({ch['candidates'][0][1]})"
         from .alt_cut import align_ref_alt
-        for ch in (align_ref_alt(d, f"p{pg:04d}.json", (al or {}).get("align_ref", {})) if al else {}).get("chars", []):
-            if ch["id"] == key:
-                x["ref"] = ch.get("align_char") or ""
+        from .ref_read import ref_chars
+        x["ref"] = ref_chars((align_ref_alt(d, f"p{pg:04d}.json", (al or {}).get("align_ref", {})) if al else {}), [key]).get(key) or x.get("ref", "")
         sj = json.load(open(d / "_source.json", encoding="utf-8"))
         if d not in tables:
             tables[d] = S.read_table(src, sj["book_id"], S.norm_vol(x["_vol"]), sj["rev"])

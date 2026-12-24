@@ -115,6 +115,21 @@ def neighbor_shift_hold(value, own, lib_top, neighbors, related=lambda a, b: a =
     return bool(hits), hits
 
 
+def u_cell_mismatch(text_char, ref, lib1, related=None) -> str | None:
+    """出题前核 u 与账现格（CV4 654）：书文里这个 u 的字是真字时，须与账现格的整理本字或库首位相同／登记异体才送判；对不上＝u 挂在别的格上
+    （换包后地址没跟着挪），不送判。书文是占位（□，待审格常态）不可判，放行；整理本字、库首位都没有也核不了，放行。
+    CV4 实测：三史＋脉经 374 个 u 里 ctx_window 的地址核只拦下 106，其余地址相同、框对不上的靠这一道。"""
+    if not is_real(text_char):
+        return None
+    refs = [c for c in (ref, lib1) if is_real(c)]
+    if not refs:
+        return None
+    rel = related or (lambda a, b: a == b)
+    if any(rel(text_char, c) or _fold(text_char) == _fold(c) for c in refs):
+        return None
+    return f"{NEIGHBOR_SHIFT}：u 对不上账现格（书文字「{text_char}」≠账现格整理本字／库首位「{''.join(refs)}」），{MISALIGN_NOTE}，不送判"
+
+
 # ---------------------------------------------------------------- 闸 3：书文窗口对整理本窗口
 
 def window_shift(text_win: dict[int, str | None], ref_stream: list[str | None], n: int, *, w: int = WIN_W) -> dict:

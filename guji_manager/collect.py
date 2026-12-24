@@ -897,9 +897,11 @@ def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
     for f in sorted((root / "align_ref").glob("p*.json")):
         try:
             from .alt_cut import align_ref_alt
-            for c in align_ref_alt(root, f.name).get("chars") or []:
-                if c.get("id") in pending or c.get("id") in admitted:
-                    ref[c["id"]] = c.get("align_char") or ""
+            from .ref_read import ref_chars
+            _ar = align_ref_alt(root, f.name)
+            for _id, _ch in ref_chars(_ar).items():          # chars→coord（12-24 公共读法，CV4 656）
+                if _id in pending or _id in admitted:
+                    ref[_id] = _ch
         except (OSError, ValueError):
             continue
     pairs = context_pairs(book)
@@ -1086,12 +1088,12 @@ def _cell_rulings(root: Path, rest: dict, asks: list, members: dict, out: dict, 
             from .alt_cut import align_ref_alt
             ar = align_ref_alt(root, fn)
             anchored = ar.get("anchored", True) is not False
-            for c in ar.get("chars") or []:
-                if c.get("id"):
-                    if anchored:
-                        amap[c["id"]] = c.get("align_char") or ""
-                    if c["id"] in rest:
-                        refs[c["id"]] = c.get("align_char") or ""
+            from .ref_read import ref_chars
+            for _id, _ch in ref_chars(ar).items():          # chars→coord（12-24 公共读法，CV4 656）
+                if anchored:
+                    amap[_id] = _ch
+                if _id in rest:
+                    refs[_id] = _ch
         except (OSError, ValueError):
             pass
         try:

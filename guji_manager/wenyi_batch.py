@@ -187,6 +187,13 @@ def prep(a) -> int:
                     continue
             else:
                 c["nbr_missing"] = streams.missing.get(c["vol"], "格不在整理本读序里")
+        if cand_gate.neighbor_gate_on():       # 出题前核 u 与账现格（CV4 654，随邻格闸开关）：书文字与账现格整理本字／库首位对不上＝u 挂在别的格上，不送判
+            _lt = c.get("lib_top")
+            why_u = cand_gate.u_cell_mismatch(c["cur"], c.get("ref"), (_lt[0] if _lt else None) or c.get("machine"), cand_gate.make_related())
+            if why_u:
+                print("SKIP 不送判（退回待审，neighbor_shift）：", c["u"], c["cell"], why_u, file=sys.stderr)
+                skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "why": why_u})
+                continue
         res.append(c)
     if streams is None:
         print("⚠ 没带 --products：窗口闸／邻格闸没生效，整理本字也没按公共读法（chars→coord→备选切）重读（只用 cells.json 给的 ref，来源记 unknown）", file=sys.stderr)

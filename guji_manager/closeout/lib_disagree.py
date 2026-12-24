@@ -48,13 +48,15 @@ def scan_page(gm: dict, sa: dict, ar: dict, *, declared: Callable[[str, str], bo
               min_cov: float = MIN_COV, human: Iterable[str] = ()) -> list[dict]:
     """一页的分歧格：[{id, released, ref, top, cov}]。"""
     gmc, sac, arc = _chars(gm), _chars(sa), _chars(ar)
+    from ..ref_read import ref_chars
+    coordmap = ref_chars(ar.get("align_ref", ar) if isinstance(ar, dict) else {})
     hum = set(human)
     out = []
     for cid, s in sac.items():
         if not s.get("admit") or s.get("channel") == "human" or cid in hum:
             continue
         rel = s.get("char")
-        ref = (arc.get(cid) or {}).get("align_char")
+        ref = (arc.get(cid) or {}).get("align_char") or (coordmap.get(cid) or "")      # chars→coord（12-24 公共读法，CV4 656）
         cands = (gmc.get(cid) or {}).get("candidates") or []
         if not rel or not ref or not cands or rel != ref:
             continue

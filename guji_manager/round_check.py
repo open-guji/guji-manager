@@ -229,9 +229,10 @@ def pending_facts(products: Path, book: str) -> tuple[int, dict[str, dict]]:
                 if c.get("id") in pend:
                     gm[c["id"]] = c.get("candidates") or []
     for d in _align_layer(root):
-        for c in d.get("chars") or []:
-            if c.get("id") in pend:
-                al[c["id"]] = c.get("align_char") or ""
+        from .ref_read import ref_chars
+        for _id, _ch in ref_chars(d).items():
+            if _id in pend:
+                al[_id] = _ch
     out = {}
     for i, p in pend.items():
         cd = gm.get(i) or []
@@ -257,9 +258,10 @@ def _cells(root: Path) -> dict[str, dict]:
 def _refs(root: Path, ids: set[str]) -> dict[str, str]:
     out = {}
     for d in _align_layer(root):
-        for c in d.get("chars") or []:
-            if c.get("id") in ids:
-                out[c["id"]] = c.get("align_char") or ""
+        from .ref_read import ref_chars
+        for _id, _ch in ref_chars(d).items():
+            if _id in ids:
+                out[_id] = _ch
     return out
 
 
