@@ -1,1 +1,0 @@
-- col_gate 整册书口带排除缺省关（GM2 12-24，报告线补条件前）：`GUJI_COL_GATE_EDGE_BANDS=1` 才开。

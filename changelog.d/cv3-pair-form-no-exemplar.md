@@ -1,1 +1,0 @@
-- PATCH（12-24，CV3）：放行格回库（`ops/lib_backfill.select`）不收 cv 第 7 步 `pair_form`（异体分类器）改过放行字的格（`evidence.pair_form`）：分类器自己的判断不能当刻例再去训练、佐证它自己（CV0 12-24 22:11Z）。不管伴字出没出现、通道是什么一律不自动入库，进待核池报告（`variant_ref_pool`）；`pair_form_review`（只送审、没改字）的格不受影响。人裁入库另走原路。
