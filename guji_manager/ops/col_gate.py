@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import os
+import sys
+
 import cv2
 import numpy as np
 
@@ -177,10 +179,11 @@ def check_page(gray: np.ndarray, page: int, step3: dict) -> list[Finding]:
     lproj = lines.sum(axis=0).astype(float)
     tall = np.where(lproj > 0.6 * body.shape[0])[0]       # 贯穿版心的竖线 = 版框
     gx0, gx1 = min(g["x0"] for g in geo), max(g["x1"] for g in geo)
-    left = [int(t) for t in tall if t <= gx0 + 0.1 * cw]
-    right = [int(t) for t in tall if t >= gx1 - 0.1 * cw]
-    frame_l = max(left) if left else 0          # 最靠内的那条版框线；找不到就不设界
-    frame_r = min(right) if right else W
+    left = [int(t) for t in tall if gx0 - FRAME_WIN * cw <= t <= gx0 + 0.1 * cw]
+    right = [int(t) for t in tall if gx1 - 0.1 * cw <= t <= gx1 + FRAME_WIN * cw]
+    # 版框线取窗内最靠外的一条：最边上那列漏切时，它里侧的界线贴着最外一列，取最靠内的会把漏掉的整列也划到「框外」
+    frame_l = min(left) if left else 0          # 找不到就不设界
+    frame_r = max(right) if right else W
     thick = cv2.dilate(lines, np.ones((1, 7), np.uint8))
     text = body & (1 - thick)
     xproj = text.sum(axis=0).astype(float)
@@ -191,7 +194,10 @@ def check_page(gray: np.ndarray, page: int, step3: dict) -> list[Finding]:
     med_mass = col_mass[len(col_mass) // 2] or 1.0
     k = max(3, int(cw * 0.08))
     sm = np.convolve(xproj, np.ones(k) / k, mode="same")
-    on = (sm > float(body.shape[0]) * 0.02) & ~inside
+    on = sm > float(body.shape[0]) * 0.02
+    gap = max(3, int(cw * 0.25))                # 一列字的左右留白、被抹掉的界线会把一整列的墨断成几截，先把近邻的合上
+    on = cv2.morphologyEx(on.astype(np.uint8).reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, gap), np.uint8)).reshape(-1).astype(bool)
+    on &= ~inside
     on[: frame_l + 1] = False
     on[frame_r:] = False
     s = None
@@ -203,27 +209,34 @@ def check_page(gray: np.ndarray, page: int, step3: dict) -> list[Finding]:
             w = x - s
             mass = float(xproj[s:x].sum())
             if w >= MISSING_W * cw and mass >= MISSING_INK * med_mass:
-                out.append(Finding("col_missing", page, None, {"x0": s, "x1": x, "mass_ratio": round(mass / med_mass, 2), "page_w": W}))
+                out.append(Finding("col_missing", page, None, {"x0": s, "x1": x, "mass_ratio": round(mass / med_mass, 2), "page_w": W, "col_w": int(cw), "n_cols": len(geo)}))
             s = None
     return out
 
 
 EDGE_BAND_MIN = 6        # 书口带：同一位置的窄条至少在这么多页出现
 EDGE_BAND_FRAC = 0.05    # 且至少占扫描页数的这个比例
+FRAME_WIN = 1.3          # 找版框线的窗：最外一列外侧这么多倍列宽以内
+EDGE_BAND_NARROW = 0.9   # 条宽 ≤ 此倍列宽才可能是书口（量出的漏列约 0.76 倍，贴近整列宽的外墨照报）
 EDGE_BAND_TOL = 0.7      # 位置容差（占条宽的比例；各页扫描偏移不一，书口 x 会飘约半个条宽）
 
 
-def drop_stable_edge_bands(found: list[dict], n_pages: int) -> tuple[list[dict], list[dict]]:
+def drop_stable_edge_bands(found: list[dict], n_pages: int, layout_cols: int | None = None) -> tuple[list[dict], list[dict]]:
     """整册里反复出现在同一位置的「整列没切出」窄条＝书口、版框外墨等版面结构，不是漏列：→ (留下的, 排除的)。
 
     漏列是个别页的事，位置跟着那页的列走；书口／框外墨在整册里 x 位置固定、几十页都有。
-    只排除位置稳定的（左右各自聚类，条的 x0、x1 都落在簇中位数 ±EDGE_BAND_TOL×条宽内），簇太小的一律保留；
-    条所在页有切出字的列落在条里则本来就不会报，所以「那些页里没有切出字」已由判法保证。"""
+    排除要同时满足（缺一条就照报，因为「每页同一位置漏一列」正是最严重的漏法）：
+    ① 条明显窄于本页正常列宽（≤ EDGE_BAND_NARROW × 列宽）；
+    ② 该页已切出的列数达到本册版式的列数 `layout_cols`（册 yaml 的 expected_cols），即页里不缺列，这条外墨不是漏掉的那一列；
+       册没写版式列数就一概不排除（不能拿各页实际列数推版式：每页都漏一列时推出来也是少一列）；
+    ③ 同位置（左右各自聚类，x0、x1 落在簇中位数 ±EDGE_BAND_TOL×条宽内）至少 EDGE_BAND_MIN 页且占 EDGE_BAND_FRAC 的页。"""
     cm = [f for f in found if f["kind"] == "col_missing" and f.get("page_w")]
+    cand = [f for f in cm if layout_cols and f.get("n_cols", 0) >= layout_cols
+            and f.get("col_w") and (f["x1"] - f["x0"]) <= EDGE_BAND_NARROW * f["col_w"]]
     need = max(EDGE_BAND_MIN, int(EDGE_BAND_FRAC * n_pages))
     drop: set[int] = set()
     for side in (0, 1):
-        items = sorted([f for f in cm if (((f["x0"] + f["x1"]) / 2) > f["page_w"] / 2) == bool(side)], key=lambda f: f["x0"])
+        items = sorted([f for f in cand if (((f["x0"] + f["x1"]) / 2) > f["page_w"] / 2) == bool(side)], key=lambda f: f["x0"])
         i = 0
         while i < len(items):
             j = i
@@ -243,12 +256,29 @@ def drop_stable_edge_bands(found: list[dict], n_pages: int) -> tuple[list[dict],
     return keep, [f for f in found if id(f) in drop]
 
 
-def scan_book(book: str, pages: list[int] | None = None, store=None, *, edge_bands: bool | None = None) -> tuple[list[dict], int]:
+def band_summary(excluded: list[dict]) -> list[str]:
+    """排除了哪些书口带：每条一行（位置、页数、页号），印进检查结果。"""
+    if not excluded:
+        return []
+    out = []
+    for side, name in ((0, "左"), (1, "右")):
+        xs = [f for f in excluded if (((f["x0"] + f["x1"]) / 2) > f["page_w"] / 2) == bool(side)]
+        if not xs:
+            continue
+        x0s = sorted(f["x0"] for f in xs)
+        x1s = sorted(f["x1"] for f in xs)
+        pages = sorted({f["page"] for f in xs})
+        out.append(f"排除书口带（{name}）：x≈{x0s[len(xs) // 2]}–{x1s[len(xs) // 2]}，{len(pages)} 页：{pages}")
+    return out
+
+
+def scan_book(book: str, pages: list[int] | None = None, store=None, *, edge_bands: bool | None = None,
+              excluded: list | None = None) -> tuple[list[dict], int]:
     """整册（或指定页）扫一遍：→ (findings 的 dict 列表, 扫了几页)。读 Step3 `row_segment` 产物与原图。"""
     from .._cv import load_book
     from .._cv import ProductStore
     if edge_bands is None:
-        edge_bands = (not pages) and os.environ.get("GUJI_COL_GATE_EDGE_BANDS") == "1"        # 缺省关（12-24 报告线还要补条件和测试）；=1 才排除书口带
+        edge_bands = (not pages) and os.environ.get("GUJI_COL_GATE_EDGE_BANDS") != "0"        # 整册缺省开（条件已补：窄于列宽、列数齐全、册有 expected_cols，12-24）；=0 关
     bk = load_book(book)
     st = store or ProductStore()
     keys = [f"p{p:04d}" for p in pages] if pages else st.keys(book, "row_segment")
@@ -269,5 +299,32 @@ def scan_book(book: str, pages: list[int] | None = None, store=None, *, edge_ban
         n += 1
         found += [f.as_dict() for f in check_page(img, page, prod["cells"])]
     if edge_bands:
-        found, _ = drop_stable_edge_bands(found, n)
+        lc = getattr(bk, "expected_cols", None)
+        found, gone = drop_stable_edge_bands(found, n, lc if isinstance(lc, int) and lc > 0 else None)
+        if excluded is not None:
+            excluded += gone
+        if excluded is None:                      # 库调用时直接印；命令行（main）自己带着 excluded 印在结果里
+            for line in band_summary(gone):
+                print(line, file=sys.stderr)
     return found, n
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    from collections import Counter
+    ap = argparse.ArgumentParser(description="整册（或指定页）丢字／整列没切出检查；排除的书口带印在结果里")
+    ap.add_argument("book")
+    ap.add_argument("--pages", type=int, nargs="*")
+    a = ap.parse_args(argv)
+    gone: list[dict] = []
+    found, n = scan_book(a.book, a.pages or None, excluded=gone)
+    print(f"扫了 {n} 页：{dict(Counter(f['kind'] for f in found))}；排除书口窄条 {len(gone)} 条")
+    for line in band_summary(gone):
+        print(line)
+    for f in found:
+        print(f["kind"], f["page"], f.get("col"), {k: v for k, v in f.items() if k not in ("kind", "page", "col", "page_w", "col_w", "n_cols")})
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
