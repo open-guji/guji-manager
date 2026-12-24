@@ -430,3 +430,74 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"
     return None
+
+
+# ---- AI 级文意不改书文已有字（CV0 12-24 21:17Z；GM2 9f5f8e63 的总闸，GM3 补例外与单列表） ----
+
+_MIXED_GROUPS: list[frozenset] | None = None
+
+
+def mixed_groups() -> list[frozenset]:
+    """混用字组登记表 cv ``config/near_groups/wenyi.json`` 里 ``wenyi_kind=mixed`` 且 layer=global 的组（用户 12-03 定、12-04 v2、12-12/13/14/23 增：
+    只按文意判、AI 不看图；現登記：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭）。``wenyi_kind=partial``（未末）不算，按先拦。
+    ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤某组的豁免。读不到登记表→空（不豁免、更严）。"""
+    global _MIXED_GROUPS
+    if _MIXED_GROUPS is None:
+        out: list[frozenset] = []
+        try:
+            from . import _cv
+            p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
+            drop = set(_tier_cfg().get("keep_exempt_drop") or [])
+            for gid, g in (json.loads(p.read_text(encoding="utf-8")).get("groups") or {}).items():
+                if g.get("wenyi_kind") == "mixed" and g.get("layer", "global") == "global" and gid not in drop:
+                    out.append(frozenset(_fold(c) for c in g.get("chars") or []))
+        except Exception:  # noqa: BLE001
+            out = []
+        _MIXED_GROUPS = out
+    return _MIXED_GROUPS
+
+
+def keep_existing_exempt(cur: str | None, new: str | None, same=None) -> bool:
+    """AI 字改书文已有字时不拦的情形：两字码位归一后同字（``same``）；或同在登记表按文意定的字组里（混用字组只按文意判，己已巳等）。"""
+    if not cur or not new:
+        return False
+    if cur == new or (same is not None and same(cur, new)):
+        return True
+    fa, fb = _fold(cur), _fold(new)
+    return any(fa in g and fb in g for g in mixed_groups())
+
+
+def suspect_log(rows, path=None) -> None:
+    """「疑刻本异文」单列表（追加）：时间、册、格、u、现字、AI 字、路径、字形库首位、首位是不是现字、分差。
+    库首位与分差取自事件载荷（pj 的 lib1／lib_top、lib_gap）；载荷没带就留空，不凭印象补。写不进去不报错。"""
+    import datetime as dt
+    path = Path(path or os.environ.get("GUJI_SUSPECT_LOG") or (Path.home() / ".guji" / "疑刻本异文.tsv"))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = not path.exists()
+        with path.open("a", encoding="utf-8") as f:
+            if new:
+                f.write("时间\t册\t格\tu\t现字\tAI字\t路径\t库首位\t库首位是现字\t分差\n")
+            ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for r in rows:
+                f.write(ts + "\t" + "\t".join(str(x) for x in r) + "\n")
+    except OSError:
+        pass
+
+
+def lib_top_info(pj, cur: str | None, same=None) -> tuple[str, str, str]:
+    """(库首位字, 是不是现字 是／否／空, 分差) 取自载荷；没有就三个空串。"""
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            pj = None
+    if not isinstance(pj, dict):
+        return "", "", ""
+    top = pj.get("lib1") or pj.get("lib_top") or ""
+    if isinstance(top, (list, tuple)):
+        top = top[0] if top else ""
+    gap = pj.get("lib_gap")
+    top = str(top or "")
+    isc = "" if not top or not cur else ("是" if (top == cur or (same and same(top, cur))) else "否")
+    return top, isc, "" if gap is None else str(gap)

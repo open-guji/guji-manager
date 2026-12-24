@@ -1091,6 +1091,8 @@ def test_run_parallel_locked_then_unlocked(tmp_path, monkeypatch):
 def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     """CV0 12-24 21:17Z：AI 文意只给待审、缺字（□）格定字；书文已有真字而字不同的格留现字（ai_keep）；人裁／看图照落。"""
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    from guji_manager import cand_gate as _G
+    monkeypatch.setattr(_G, "_MIXED_GROUPS", [])
     char = {"pages": [{"columns": [{"cells": [
         {"a": "1:1:1", "c": "木", "u": 1}, {"a": "1:1:2", "c": "□", "u": 2}, {"a": "1:1:3", "c": "甲", "u": 3},
         {"a": "1:1:4", "c": "乙", "u": 4}, {"a": "1:1:5", "c": "丙", "u": 5}]}]}]}
@@ -1111,3 +1113,41 @@ def test_plan_edits_ai_ji_yi_si_and_variant(monkeypatch):
     char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "己", "u": 1}, {"a": "1:1:2", "c": "搖", "u": 2}]}]}]}
     plan = C.plan_edits(char, {"1:1:1": ("已", "AI文意/g"), "1:1:2": ("摇", "AI看图/v1")})
     assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["ai_keep"]] == ["1:1:2"]
+
+
+def test_plan_edits_ai_keep_exempts_wenyi_group_and_codepoint(monkeypatch):
+    """GM3 12-24：混用字组（己→已）和码位归一同字不算改现字；组外异字照拦。"""
+    from guji_manager import cand_gate as G
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(G, "_MIXED_GROUPS", [frozenset("己已巳")])
+    char = {"pages": [{"columns": [{"cells": [
+        {"a": "1:1:1", "c": "己", "u": 1}, {"a": "1:1:2", "c": "甲", "u": 2}, {"a": "1:1:3", "c": "黃", "u": 3}]}]}]}
+    want = {"1:1:1": ("已", "AI文意/g"), "1:1:2": ("乙", "AI文意/g"), "1:1:3": ("黄", "AI文意/g")}
+    same = lambda p, q: {"黄": "黃"}.get(p, p) == {"黄": "黃"}.get(q, q)
+    plan = C.plan_edits(char, want, same=same)
+    assert [x[0] for x in plan["ai_keep"]] == ["1:1:2"]
+    assert sorted(x[0] for x in plan["apply"]) == ["1:1:1"]
+    assert [x[0] for x in plan["already"]] == ["1:1:3"]
+
+
+def test_suspect_log_and_lib_top(tmp_path):
+    from guji_manager import cand_gate as G
+    assert G.lib_top_info({"lib1": "甲", "lib_gap": 0.07}, "甲") == ("甲", "是", "0.07")
+    assert G.lib_top_info('{"lib1":"乙"}', "甲") == ("乙", "否", "")
+    assert G.lib_top_info(None, "甲") == ("", "", "")
+    f = tmp_path / "s.tsv"
+    G.suspect_log([("册", "1:1:1", 1, "甲", "乙", "收单", "乙", "否", "0.1")], path=f)
+    assert f.read_text(encoding="utf-8").count("\n") == 2
+
+
+def test_mixed_groups_from_wenyi_json():
+    """真登记表：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭豁免；未末（partial）、予子等其他异义组不豁免。"""
+    from guji_manager import cand_gate as G
+    G._MIXED_GROUPS = None
+    try:
+        for a, b in ("己已", "日曰", "千干", "戍戌", "汨汩", "冑胄", "天夭"):
+            assert G.keep_existing_exempt(a, b), (a, b)
+        for a, b in ("未末", "予子", "人入", "大太"):
+            assert not G.keep_existing_exempt(a, b), (a, b)
+    finally:
+        G._MIXED_GROUPS = None

@@ -1456,6 +1456,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
+                    from .cand_gate import lib_top_info, suspect_log   # 疑刻本异文单列表（库首位／是否现字／分差取自载荷，没带留空）
+                    _t, _ic, _gp = lib_top_info(v.get("pj"), cell.get("c"), lambda p_, q_: same(vol, p_, q_))
+                    suspect_log([(vol, v.get("a"), v.get("u"), cell.get("c"), v.get("char"), "自审" if v.get("_selfrev") else "land-web", _t, _ic, _gp)])
                     continue
             _why_stop = _land_stop.check(ws, vol, _pg, cell.get("u", v["u"]))     # 页／u 停落名单（GM4 12-24，land_stop）：按现行书文该格所在页判；不写事件、不标已消费，名单行撤掉后下一趟补落
             if _why_stop:

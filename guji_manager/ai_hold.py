@@ -459,8 +459,9 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
-    if selfrev or basis in AI_OVERWRITE_OK_BASIS:
+    if basis in AI_OVERWRITE_OK_BASIS:                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
-    if cur in OVERWRITE_WENYI_GROUP and new in OVERWRITE_WENYI_GROUP:
+    from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
+    if keep_existing_exempt(cur, new):
         return None
     return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"

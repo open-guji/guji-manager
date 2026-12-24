@@ -2152,6 +2152,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
                 want = {}
         plan = plan_edits(char, want, box, same)
+        if plan["ai_keep"]:                        # 疑刻本异文单列表（收单路径没有载荷，库首位项留空）
+            from .cand_gate import suspect_log
+            suspect_log([(book, x[0], "", x[1], x[2], "收单", "", "", "") for x in plan["ai_keep"]])
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"  定字 {len(want)} 格：要写 {len(plan['apply'])}、已一致 {len(plan['already'])}、格框对不上等重放 "
