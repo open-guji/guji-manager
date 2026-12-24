@@ -9,14 +9,16 @@
 切线表一行一列：`{"id": "001:26:11", "cells": [["char", 686.3, 875.8], ["a", …], ["b", …]]}`，y 是原图 y；种类 char 整字、a 夹注右行、
 b 夹注左行。横线按文字带中线（夹注按各自半行的中线）换到列图，列歪、三段折线、逐行插值都照 `ColumnMapper`。
 
-**单行小注**：一段夹注从头到尾只有右行（左边没有字）时，写成 cv 的 `jiazhu_solo`——占整格号、`sub` 空、不分左右，和现行切字的写法一致
-（全上古文「光武時」、单个「闕」）。段里只要有一格左行，就仍按双行小注走，末行缺左格的照旧只出 a。
+**单行小注**：一段夹注从头到尾只有右行（左边没有字）时，写法跟现行产物同一位置的格走，人裁和字格号才挂得住：现行是
+`jiazhu_solo` 或整字（格号不带 a），就写 `jiazhu_solo`——占整格号、`sub` 空；现行是右半格（格号带 a），就仍写右半格 a。
+两种写法 cv 自己都在用（后汉书 05 册右半格 245 格、单行小注 38 格），所以不能一律写成一种。
 
 **配不上就不转**，写明原因：一段夹注里 a 与 b 的格数差不是 0 或 1；同号的 a、b 上下错开（重叠不到矮格的四成）；格框倒序、
 出了列图。这里不猜、不补格。
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 KINDS = {"char": "char", "a": "jiazhu_a", "b": "jiazhu_b"}
@@ -25,9 +27,25 @@ PAIR_OVERLAP = 0.4
 #: 切线允许出列图上下边这么多个本列中位格高（模型给端格补的白边），超出的部分截掉；格心也在外面就不转
 OUT_CLIP = 0.5
 
+#: 某版模型看图确认切错、不许拿来出格表的页：(模型, 书 id, 册) → (起页, 止页, 改用什么、为什么)。
+#: 新版模型在这些页的考题上过了才删；别的页切得不好，单列看图、用 --only 挑，不往这里加。
+NOT_FOR = {
+    ("g5", "988g25ri0x", "05"): (213, 225, "后汉书曆志：第五版把挤紧的「十四」并成一格、丢一对字夹注「分八」；用第四版（--model g4）的切线"),
+}
+
+#: 单行小注与上下整字的框叠住不超过矮格这么多，就在叠住处正中分开（模型对两种格各自定上下边，实测都在 0.17 以内）；再多就不转
+SOLO_OVERLAP = 0.25
+
 
 class CutsError(ValueError):
     """这一列的切线转不成格表；文字就是原因。"""
+
+
+def check_model_page(model: str, ws: str, vol: str, page: int) -> None:
+    """这版模型在这一页不许用就抛 `CutsError`。`model` 写成 g5、g5.pt、colnet-g5 都认。"""
+    for (m, w, v), (p0, p1, why) in NOT_FOR.items():
+        if w == ws and v == str(vol).zfill(2) and p0 <= int(page) <= p1 and re.search(rf"(?<![a-z0-9]){m}(?![0-9])", model.lower()):
+            raise CutsError(f"第 {p0}–{p1} 页不用模型 {m}：{why}")
 
 
 def page_y_to_col(mapper, y: float, x: float) -> float:
@@ -66,10 +84,22 @@ def _pair(seg: list, first: int) -> None:
             raise CutsError(f"{where}第 {i + 1} 行左右两格上下错开")
 
 
-def to_cells(cuts: list, mapper, content_x: tuple[float, float], gap_x: float | None = None) -> list[dict]:
+def _was_right_half(cur: list[dict] | None, y0: float, y1: float) -> bool:
+    """现行产物在这个位置（列图 y，重叠过半）的格是不是夹注右半格（`sub` 为 a）。"""
+    best, sub = 0.5 * (y1 - y0), None
+    for c in cur or ():
+        ov = min(y1, c["y1"]) - max(y0, c["y0"])
+        if c.get("sub") != "b" and ov > best:
+            best, sub = ov, c.get("sub")
+    return sub == "a"
+
+
+def to_cells(cuts: list, mapper, content_x: tuple[float, float], gap_x: float | None = None,
+             cur: list[dict] | None = None) -> list[dict]:
     """一列切线（原图 y）→ manual-cells 格表（列图坐标，格号从 1 起，夹注同号一对，段内先 a 后 b）。转不了抛 `CutsError`。
 
-    `gap_x`：夹注两行之间的缝（列图 x）；不给取文字带正中。"""
+    `gap_x`：夹注两行之间的缝（列图 x）；不给取文字带正中。
+    `cur`：现行产物这一列的格（列图坐标）。单行小注的写法跟它走，见模块头；不给一律写 `jiazhu_solo`。"""
     if not cuts:
         raise CutsError("没有切线")
     x0, x1 = float(content_x[0]), float(content_x[1])
@@ -92,14 +122,19 @@ def to_cells(cuts: list, mapper, content_x: tuple[float, float], gap_x: float | 
                 t, d = page_y_to_col(mapper, ya, xm), page_y_to_col(mapper, yb, xm)
                 if t < -slack or d > h_col + slack or not 0 <= (t + d) / 2 <= h_col:
                     raise CutsError(f"第 {slot + i} 格落在列图外（{t:.0f}–{d:.0f}，列图高 {h_col:.0f}）")
-                out.append({"slot": slot + i, "sub": None if k == "char" or solo else k,
-                            "kind": "jiazhu_solo" if solo else KINDS[k],
+                alone = solo and not _was_right_half(cur, t, d)
+                out.append({"slot": slot + i, "sub": None if k == "char" or alone else k,
+                            "kind": "jiazhu_solo" if alone else KINDS[k],
                             "x0": round(sx[0], 1), "x1": round(sx[1], 1),
                             "y0": round(max(0.0, t), 1), "y1": round(min(h_col, d), 1)})
         slot += n
     for k in (None, "a", "b"):
         col = [c for c in out if c["sub"] == k]
         for p, q in zip(col, col[1:]):
+            over = p["y1"] - q["y0"]
+            if ("jiazhu_solo" in (p["kind"], q["kind"]) and p["kind"] != q["kind"]
+                    and 0 < over <= SOLO_OVERLAP * min(p["y1"] - p["y0"], q["y1"] - q["y0"])):
+                p["y1"] = q["y0"] = round((p["y1"] + q["y0"]) / 2, 1)
             if q["y0"] < p["y1"] - 2 or q["y1"] <= q["y0"]:
                 raise CutsError(f"第 {p['slot']} 格与第 {q['slot']} 格上下叠住")
     return out
