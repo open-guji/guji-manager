@@ -79,3 +79,78 @@ def warning(repo: Path | None = None) -> str | None:
     if days > WARN_DAYS:
         return f"密钥仓落后：{why}（执行机可能在用旧令牌）{tail}"
     return None
+
+
+# ---------------------------------------------------------------- 取最新密钥并重新导出（12-24，方案 A 第一步）
+
+def _classify_git_err(err: str) -> str:
+    e = (err or "").lower()
+    if any(k in e for k in ("could not resolve", "connection", "timed out", "network is unreachable", "unable to access")):
+        return "没网或连不上 GitHub"
+    if any(k in e for k in ("authentication", "403", "401", "denied", "terminal prompts disabled", "repository not found")):
+        return "没权限读密钥仓"
+    if "couldn't find remote ref" in e or "invalid refspec" in e:
+        return "远端没有 main 分支"
+    return "fetch 失败（原因不明）"
+
+
+def refresh_env(repo: Path | None = None) -> dict:
+    """领单前取一次密钥仓最新 origin/main，解密后把环境变量导进**本进程**（子进程继承）；不改密钥仓的工作分支、不推任何东西，
+    全程不打印值、不回传值。返回 {"ok", "sha", "owner", "why"}：``owner`` 是 GUJI_OWNER_IDS 现在有没有。
+    取不到时 ``why`` 写清是没网、没权限、分支问题还是解密失败。第一版只告警不拒单（调用方负责）。"""
+    import shutil
+    import tempfile
+
+    def owner() -> bool:
+        return bool(os.environ.get("GUJI_OWNER_IDS", "").strip())
+
+    repo = repo or find_repo()
+    if repo is None:
+        return {"ok": False, "sha": None, "owner": owner(), "why": "本机没有密钥仓克隆"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "main"], capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "sha": None, "owner": owner(), "why": f"fetch 没跑成（{type(e).__name__}）"}
+    why_fetch = "" if r.returncode == 0 else _classify_git_err(r.stderr)
+    rc, sha = _git(repo, "rev-parse", "refs/remotes/origin/main")
+    if rc or not sha:
+        return {"ok": False, "sha": None, "owner": owner(), "why": why_fetch or "本地没有 origin/main"}
+    tmp = tempfile.mkdtemp(prefix="guji-secret-")
+    try:
+        a = subprocess.Popen(["git", "-C", str(repo), "archive", "refs/remotes/origin/main"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        t = subprocess.run(["tar", "-x", "-C", tmp], stdin=a.stdout, capture_output=True, timeout=60)
+        a.stdout.close()
+        a.wait(timeout=60)
+        if a.returncode or t.returncode:
+            return {"ok": False, "sha": sha[:7], "owner": owner(), "why": "解出 origin/main 失败"}
+        try:
+            out = subprocess.run(["python3", str(Path(tmp) / "gsecrets.py"), "export", "--format", "env"],
+                                 capture_output=True, text=True, timeout=120, env=os.environ.copy())
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"ok": False, "sha": sha[:7], "owner": owner(), "why": f"解密没跑成（{type(e).__name__}）"}
+        if out.returncode:
+            return {"ok": False, "sha": sha[:7], "owner": owner(), "why": "解密失败（私钥不对或缺 age）"}
+        n = 0
+        for line in out.stdout.splitlines():
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                if k and k.replace("_", "").isalnum():
+                    os.environ[k] = v
+                    n += 1
+        try:                                  # 本进程里读过名单的缓存作废，下一次用到按新环境读
+            from .. import owner_ids as _o
+            _o._load.cache_clear()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, "sha": sha[:7], "owner": owner(), "why": why_fetch, "n": n}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def refresh_note(res: dict) -> str:
+    """心跳用的一句话（不含值）：密钥仓提交号、名单有无；失败写原因。"""
+    ow = "有" if res.get("owner") else "无"
+    if res.get("ok"):
+        return f"密钥{res.get('sha')} 名单{ow}" + (f"（fetch 有问题：{res['why']}）" if res.get("why") else "")
+    return f"密钥刷新失败：{res.get('why')}；名单{ow}" + (f"（本地 {res['sha']}）" if res.get("sha") else "")

@@ -2316,9 +2316,11 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_pre = None
     warned_sec = None
     secrets_chk = 0.0
+    secrets_rf = 0.0
+    warned_rf = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
-    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
     if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
         try:
@@ -2346,7 +2348,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                             warned_loop = True
                     elif what == "exec":
                         say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                         lock.close()                                    # 释放本机锁，新进程自己拿
                         sys.stdout.flush()
                         if new_key:
@@ -2355,6 +2357,17 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
+                if time.time() - secrets_rf >= 600:           # 取密钥仓最新 main 重新导出环境（只告警不拒单；不打印值），十分钟一次
+                    secrets_rf = time.time()
+                    try:
+                        from . import secrets_age as _SA
+                        _res = _SA.refresh_env()
+                        _sec_note[0] = _SA.refresh_note(_res)
+                        if _sec_note[0] != warned_rf:
+                            say(f"密钥仓：{_sec_note[0]}" + ("" if _res.get("ok") and _res.get("owner") else "（⚠ 取不到或没有本人名单）"))
+                            warned_rf = _sec_note[0]
+                    except Exception as e:  # noqa: BLE001 —— 刷新本身出错不影响领单
+                        _sec_note[0] = f"密钥刷新出错（{type(e).__name__}）"
                 if time.time() - secrets_chk >= 3600:         # 密钥仓落后检查（只告警不拦单，只报天数不碰值）：每小时一次
                     secrets_chk = time.time()
                     try:
@@ -2398,7 +2411,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if warned:
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                 if _ml_caps and _ml_caps != shown_caps:
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
@@ -2451,7 +2464,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(ENV_PAUSE_MIN * 60)
                     env_streak = 0
                     idle_since = time.time()
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
             except Exception as e:  # noqa: BLE001 —— 连库断了（DB 重试也耗尽）不能让执行方整个退出
                 if not _is_conn_error(e):
                     raise
@@ -3113,6 +3126,9 @@ def drop_legacy_cache_vols(root: Path) -> int:
             shutil.rmtree(d, ignore_errors=True)
             n += 1
     return n
+
+_sec_note: list[str] = [""]      # 心跳 note 里带的密钥仓状况（提交号、名单有无，不含值）；领单循环每 10 分钟刷新
+
 
 def jobs_cache_dir(spec: dict) -> Path:
     """缺省持久缓存目录：~/.cache/guji-jobs-cache/<书 ID>。cv 的字块缓存只按册号分目录（<缓存>/<册>/…），不同书的 001 共用一处会
