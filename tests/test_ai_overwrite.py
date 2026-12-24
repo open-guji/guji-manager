@@ -160,8 +160,15 @@ def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
 def test_registered_variant_excludes_tongjia_and_wenyi_group(monkeypatch):
     """通假／异义（已巳 解懈 渴竭 醫翳）不当同义异体；真异体照拦（CV0 12-24 22:14Z，MJ 重算表 97 格）。用真函数，不用夹具里的替身。"""
     monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
-    for a, b in ("已巳", "解懈", "渴竭", "醫翳"):
-        assert not H.registered_variant(a, b)
+    assert not H.registered_variant("已", "巳")           # 混用字组（己已巳）：只按文意，放行
+    import json
+    from guji_manager.near_pairs import non_variant_pairs
+    for a, b in ("解懈", "渴竭", "醫翳", "液掖", "薑姜", "齊齋"):
+        assert H.registered_variant(a, b)               # 通假／异义对 0.8.141 整类照旧拦（CV0 22:29Z；带机器首选的放法 0.8.142）
+    for pr in non_variant_pairs():                      # 清单里每一对（除混用字组）都照拦
+        a, b = sorted(pr)
+        if (a, b) != ("已", "巳") and (b, a) != ("已", "巳"):
+            assert H.registered_variant(a, b), (a, b)
     for a, b in ("鐵鐡", "賓賔", "会㑹".replace("会", "會"), "増增"):
         assert H.registered_variant(a, b)
     for a, b in ("薑姜", "齊齋"):                         # 依据不足（有 yitizi／unihan 边）：不在 non_variant_pairs，照旧拦

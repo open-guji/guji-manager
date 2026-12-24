@@ -645,14 +645,14 @@ def registered_variant(a: str, b: str) -> bool:
     """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
     try:
         from ._cv import are_variants
-        from .near_pairs import registry_variant_pairs, non_variant_pairs
+        from .near_pairs import registry_variant_pairs
         pr = frozenset((a, b))
         if len(a) == 1 and len(b) == 1:
             from .cand_gate import keep_existing_exempt
             if keep_existing_exempt(a, b):               # 先排混用字组（cv wenyi.json mixed）：只按文意，不当同义异体（CV0 12-24）
                 return False
-        if pr in non_variant_pairs():                    # 通假／异义：cv 关系图有边但不是同义异体（config/non_variant_pairs.json，每对写出处）
-            return False
+        # 通假／异义对（config/non_variant_pairs.json：薑姜、齊齋、解懈、渴竭、醫翳、液掖等）0.8.141 整类照旧拦（CV0 12-24 22:29Z）：刻本常刻「解」作「懈」，
+        # 只按文意会把刻的字改成本字；要机器首选同字才放的做法放 0.8.142（清单改读 cv 的 config/dicts/non_variant_pairs.json）。这里不再因清单返回 False。
         if pr in registry_variant_pairs():
             return True
         return bool(are_variants(a, b))
