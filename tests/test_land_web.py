@@ -502,15 +502,15 @@ def test_ledger_sha_maps_reads_all_history_rows(monkeypatch):
 def test_reader_vote_vs_owner_human_not_landed():
     """读者票遇到不同的 Sheldon 本人人裁（level=human）：不落、待核，不论先后（殿本 01:88:6:6b 人裁「總」、读者票「務」）。"""
     owner = {"id": "w_1", "shape": "總", "level": "human", "ts": "2026-12-20T00:00:00Z"}
-    reader = _v(u=5, a="88:6:6b", char="務", _level="reader", voter="KPMPK8HX")
+    reader = _v(u=5, a="88:6:6b", char="務", _level="reader", voter="fake01HX")
     why = L.reader_vs_owner(reader, owner)
     assert why and "待核" in why and "總" in why
     assert L.reader_vs_owner({**reader, "char": "總"}, owner) is None                     # 字相同：同一回事
     assert L.reader_vs_owner(reader, {**owner, "level": "reader"}) is None                # 对方不是本人人裁（读者确认行）
-    assert L.reader_vs_owner(_v(u=5, char="務", voter="KPMPK8HX"), owner) is None                           # 不是读者票
+    assert L.reader_vs_owner(_v(u=5, char="務", voter="fake01HX"), owner) is None                           # 不是读者票
     assert L.reader_vs_owner(reader, None) is None
-    assert L.reader_vs_owner(_v(u=5, char="務", role="reader", voter="KPMPK8HX"), owner)                    # 票带 role=reader 也算
-    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}, voter="KPMPK8HX"), owner)           # _td 读者级也算
+    assert L.reader_vs_owner(_v(u=5, char="務", role="reader", voter="fake01HX"), owner)                    # 票带 role=reader 也算
+    assert L.reader_vs_owner(_v(u=5, char="務", _td={"level": "reader"}, voter="fake01HX"), owner)           # _td 读者级也算
 
 
 def test_human_by_book_u_only_owner_sql(monkeypatch):
@@ -532,7 +532,7 @@ def test_reader_vote_by_owner_himself_still_lands():
     assert L.reader_vs_owner({**base, "voter": next(iter(OWNER_ANON_IDS))}, owner) is None
     assert L.reader_vs_owner({**base, "voter": "someone", "_by": "member:" + next(iter(OWNER_MEMBER_CODES))}, owner) is None
     assert L.reader_vs_owner({**base, "voter": "someone", "_by": "sheldon"}, owner) is None
-    assert L.reader_vs_owner({**base, "voter": "KPMPK8HX"}, owner)                      # 别的会员的读者票照拦
+    assert L.reader_vs_owner({**base, "voter": "fake01HX"}, owner)                      # 别的会员的读者票照拦
 
 
 def test_machine_picked_cut_vote_char_not_counted():

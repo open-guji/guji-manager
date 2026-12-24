@@ -4,12 +4,12 @@ from guji_manager import land_web as LW
 
 
 def _v(i, vol="003", choice="char", changed=False, **kw):
-    return {"item": f"pi_{i}", "ver": 1, "_vol": vol, "choice": choice, "char": "曹", "voter": f"KPMPK8H{i}", "_changed": changed, **kw}
+    return {"item": f"pi_{i}", "ver": 1, "_vol": vol, "choice": choice, "char": "曹", "voter": f"fake01H{i}", "_changed": changed, **kw}
 
 
 def test_ballot_confirms_only_ballot_votes_grouped_by_ws():
     r = [_v(1, _td={"ws": "w1", "id": "a~1"}), _v(2), _v(3, _td={"ws": "w2", "id": "b~1"}), _v(4, _td={"ws": "w1", "id": "c~1"}, voter="")]
-    assert LW.ballot_confirms(r) == {"w1": [{"id": "a~1", "by": "KPMPK8H1"}], "w2": [{"id": "b~1", "by": "KPMPK8H3"}]}
+    assert LW.ballot_confirms(r) == {"w1": [{"id": "a~1", "by": "fake01H1"}], "w2": [{"id": "b~1", "by": "fake01H3"}]}
 
 
 def test_consume_plan_marks_only_what_really_landed():
