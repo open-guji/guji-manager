@@ -88,8 +88,8 @@ def test_require_stamp_by_worker_name(tmp_path, monkeypatch):
     """GUJI_JOBS_REQUIRE_STAMP 命中执行方名时，没有 stamp 也不领（cc-C 自领机；派单机、服务器不受影响）；没设＝老规矩。"""
     monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
     monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
-    monkeypatch.delenv("GUJI_JOBS_REQUIRE_STAMP", raising=False)
-    assert GD.guard_ok(worker="cc-C-4") == (True, "")                   # 没设开关＝老规矩
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", "")
+    assert GD.guard_ok(worker="cc-C-4") == (True, "")                   # 显式空串＝关
     monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", r"^cc-C-\d+$")
     ok, why = GD.guard_ok(worker="cc-C-4")
     assert not ok and "没有 guard.stamp" in why
@@ -143,3 +143,24 @@ def test_sigterm_expires_stamp(tmp_path):
         assert not GD.guard_ok()[0]
     finally:
         os.environ.pop("GUJI_JOBS_HOME", None)
+
+
+def test_default_require_stamp_cc_c_only(tmp_path, monkeypatch):
+    """缺省：cc-C 自领机没 stamp 不领；cc-B、srv 不受影响；空串关闭。派单（run-one，only 有值）不经 guard_ok。"""
+    monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_STAMP", raising=False)
+    assert not GD.guard_ok(worker="cc-C-14")[0]
+    assert GD.guard_ok(worker="cc-B-9")[0]
+    assert GD.guard_ok(worker="srv-1")[0]
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", "")
+    assert GD.guard_ok(worker="cc-C-14")[0]
+
+
+def test_run_one_skips_guard_check():
+    """派单机（cc-C-1 等不跑 guard）的 run-one：runner 里 guard_ok 只在 not (once or only or dry) 时才查。"""
+    import inspect
+    from guji_manager.jobs import runner as R
+    src = inspect.getsource(R.work)
+    i = src.index("GD.guard_ok")
+    assert "not (once or only or dry)" in src[max(0, i - 400):i]
