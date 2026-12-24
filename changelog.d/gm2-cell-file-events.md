@@ -1,0 +1,1 @@
+- land-web --cell-file：级别=ai 的点名表必须写「批」列，且该批已登进已复核批.tsv，否则拒落并写明登记方法（与 --from-batch 同口径；gm2-lacuna-fill-1224 160 格未复核就落的口子）；级别=human 不受影响。（GM2 12-24）

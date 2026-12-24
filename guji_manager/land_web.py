@@ -984,6 +984,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     db = _d1()
     ws = ws or ws_of(db, text_id)                # 中心库工作区：多数书＝书 ID；殿本是 siku-zongmu
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
+        from .ai_hold import is_reviewed
+        _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))})
+        if _unrev:                       # 与 --from-batch 同口径：AI 级点名也只落已复核批（12-24，gm2-lacuna-fill-1224 160 格没复核就落了）；人裁级不受影响
+            raise SystemExit(f"点名表有 AI 级的格，批未复核，不落：{_unrev[:5]}。AI 级必须写「批」列，且该批已登进 tools/dianjiao/ai_hold/已复核批.tsv"
+                             f"（列：ws<TAB>批名<TAB>复核人<TAB>日期<TAB>备注；复核人写看过的人，GM3／各书线复核后登记）。人的判断用 级别=human 并写出处。")
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
