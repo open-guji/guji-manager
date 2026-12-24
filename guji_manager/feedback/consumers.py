@@ -59,6 +59,7 @@ class ConsumeResult:
     added: int = 0
     updated: int = 0
     skipped: int = 0
+    box_gate_bad: int = 0       # 写入闸（GUJI-884）：字块图的框与书文现行格框对不上的条数（auto／ai 级不收；人裁记旗照常收）
     ai_vision_pool: int = 0     # level=ai 只有看图、没有别的依据，不入刻例的条数（用户 12-24 13:44 答「AI 只看图不算放行依据」）
     variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
     no_lib: int = 0            # 正常裁决但按 no_glyph_lib 标志不建库的条数（非错误）
@@ -1016,13 +1017,22 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
         # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
         sf = _seg_flag_of(book, patch_from, seg_memo)
+        bg = _box_gate_of(book, patch_from, seg_memo)      # 写入闸（GUJI-884）：不符时 auto／ai 级不收，人裁（用户自己点的）记旗照常收、单列报数
+        if bg and bg.get("结论") == "不符":
+            res.box_gate_bad += 1
+            if prov != "human":
+                res.no_lib += 1
+                res.reasons[e.id] = "框对不上现行格"
+                continue
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e),
-                      **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {})},
+                      **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {}),
+                      **({"u": bg["u"], "vol": patch_from.split(":")[0]} if bg and bg.get("u") is not None else {}),
+                      **({"box_gate": bg["原因"]} if bg and bg.get("结论") == "不符" else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
@@ -1074,6 +1084,28 @@ def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
         except Exception:      # noqa: BLE001
             memo[k] = {}
     return memo[k]
+
+
+def _box_gate_of(book: str, key: str, memo: dict) -> dict | None:
+    """刻例入库写入闸（GUJI-884，`cell_box_gate`）：这一格的字块图框与书文现行格框核一次。读不到书文／产物／关了开关＝None（不核，不拦）。"""
+    from ..cell_box_gate import check_cell, gate_on, pack_box
+    if not gate_on():
+        return None
+    try:
+        from .._cv import products_root
+        from ..cell_at import Vol
+        from ..review.seg_defect import book_id_of
+        _v, pg, col, slot = key.split(":")
+        sub = slot[-1] if slot and slot[-1] in "ab" else ""
+        vk = ("vol", book)
+        if vk not in memo:
+            from .._cv import workspace_root
+            memo[vk] = Vol(book_id_of(workspace_root()), book)
+        box = pack_box(Path(products_root()) / book, int(pg), int(col), int(slot.rstrip("ab")), sub)
+        g = check_cell(memo[vk], f"{pg}:{col}:{slot}", box)
+        return None if g["结论"] == "未核" else g
+    except Exception:      # noqa: BLE001
+        return None
 
 
 def _ai_variant_pool_on() -> bool:
