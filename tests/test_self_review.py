@@ -397,3 +397,18 @@ def test_pack_unreadable_counts_cell_without_pack(tmp_path, monkeypatch):
     # 没有包时，只看图、没有 basis_class 的 AI 改字照拦（不会放过）
     monkeypatch.undo()
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="整理本同字")
+
+
+def test_no_pack_does_not_block_wenyi_backed_fill(monkeypatch):
+    """机器上没包：basis_class=文意的补 □ 照放（文意不需要读包）；单列计数只挂在 AI 级格的「留现字」分支里，用户票、会员票不走这条。"""
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: None)
+    monkeypatch.setattr(H, "pack_machine_char", lambda *a, **k: None)
+    assert H.pack_unreadable("w", "4", "9:1:1", 1) is True
+    assert H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="文意") is None      # 文意补 □：不被「没包」拦
+    assert H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="全书固定写法") is None
+    import inspect
+    from guji_manager import land_web
+    src = inspect.getsource(land_web._run)
+    i_ai = src.index('== "ai" and v.get("char")')
+    assert src.index("pack_unreadable(ws") > i_ai and src.count("pack_unreadable(ws") == 1      # 只出现在 AI 级分支里（人裁、读者票之后、不在其外）
