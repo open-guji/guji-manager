@@ -17,7 +17,7 @@ on:
 env:
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
   CV_TAG: v0.10.69
-  MANAGER_TAG: gm4-v125   # land-web 用的 guji-manager 版本（tag v0.8.125＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
+  MANAGER_TAG: gm4-v126   # land-web 用的 guji-manager 版本（tag v0.8.126＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
