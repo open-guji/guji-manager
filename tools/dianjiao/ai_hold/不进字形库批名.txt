@@ -1,0 +1,9 @@
+# 批名（或批名前缀）→ 这批的决定不进字形库（消费刻例时按批名跳过并计 no_lib，原因 no_lib_batch）。
+# 已写入的行改不了（中心库对同 id 是「已存在就忽略」），标记一律走这份名单；新写的批要求写入时就带 extra.no_glyph_lib。
+# 一行一个，# 开头是注释。GM2 12-24。
+zm-ai-confirm-20261223
+zm-ai-confirm-20261224
+zm-split-bian-20261223
+zm-split-yin-20261222
+zm-split-gong-20261223
+zm-split-li-20261223

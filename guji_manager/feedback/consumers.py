@@ -761,6 +761,11 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.no_lib += 1
             res.reasons[e.id] = "no_glyph_lib"
             continue
+        from .levels import is_no_lib_batch
+        if is_no_lib_batch(e):          # 已写入、改不了标记的批：按批名单挡（12-24）
+            res.no_lib += 1
+            res.reasons[e.id] = "no_lib_batch"
+            continue
         if re.search(r"\.[1-9]$", e.target.key):
             # 叠格（char v0.8，圈十五＝.1 十、.2 五）：图块是整个圈，不是单字，不进字形库；确认由导出读决定表（stacked.stack_rulings）
             res.no_lib += 1

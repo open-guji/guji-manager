@@ -18,3 +18,17 @@ def test_cluster_evidence_text_decision_form():
     assert _cluster_evidence(E())["not_gold"] is True
     E.payload = {"shape": "爲"}
     assert _cluster_evidence(E()) == {}
+
+
+def test_batch_prefix():
+    assert is_cluster_click({"batch": "cluster2-1223-b3_988g44mdch_522576_c1", "payload": {}})
+    assert is_cluster_click({"id": "evt_sanshi-bigpair-1223-x_02_5", "payload": {}})
+    assert not is_cluster_click({"batch": "R-kx-requery-1224", "payload": {}})
+
+
+def test_no_lib_batch():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    assert is_no_lib_batch({"batch": "zm-split-bian-20261223"})
+    assert is_no_lib_batch({"id": "evt_zm-ai-confirm-20261223i_x_1"})
+    assert not is_no_lib_batch({"batch": "R-kx-requery-1224"})
+    assert is_cluster_click({"batch": "R-kx-cluster-1224r"}) and is_cluster_click({"batch": "R-kx-cluster-1223-04a"})

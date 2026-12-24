@@ -344,3 +344,13 @@ def test_resolve_ai_level_marks_doc_and_human_resolve_does_not(tmp_path):
     rb = s.resolve(b, by="t", event="evt_2", why="人裁")
     assert ra["state"] == "resolved" and ra["doc"]["resolved_level"] == "ai" and ra["doc"]["review"] == "human"
     assert rb["state"] == "resolved" and "resolved_level" not in rb["doc"]
+
+
+def test_open_card_never_keeps_review_human_after_reopen(tmp_path):
+    s = _store(tmp_path)
+    P.reconcile(s, _cells(("1:1:1", "lib_low")), src="rev:r1", fps={"1:1:1": "a"})
+    cid = next(iter(s.items))
+    r = s.resolve(cid, by="t", event="e1", why="AI 放行（GUJI-878）", level="ai")
+    assert r["doc"]["review"] == "human" and r["doc"]["resolved_level"] == "ai"
+    r2 = s.put(r, op="add:recheck", by="t", state="open", doc={**r["doc"], "recheck": True})
+    assert r2["state"] == "open" and r2["doc"]["review"] == "pending" and "resolved_level" not in r2["doc"]
