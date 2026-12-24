@@ -50,3 +50,11 @@ def test_missing_exclude_file_is_flagged(tmp_path, monkeypatch):
     f.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("GUJI_ANCHOR_EXCLUDE_FILE", str(f))
     assert not M.anchor_exclude_rules(tmp_path).get("missing")      # 存在但没条目＝正常
+
+
+def test_central_global_list_used_when_no_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("GUJI_ANCHOR_EXCLUDE_FILE", raising=False)
+    r = M.anchor_exclude_rules(tmp_path, central=lambda: json.dumps({"events": ["evt_a_000001"]}))
+    assert r["events"] == ["evt_a_000001"] and not r.get("missing")
+    assert M.anchor_exclude_rules(tmp_path, central=lambda: None).get("missing")        # 读不到＝没读到
+    assert M.anchor_exclude_rules(tmp_path, central=lambda: "not json").get("missing")

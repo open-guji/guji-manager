@@ -482,20 +482,52 @@ def boxless_ai_nou(evs, patched: set[str], counts_as_pin) -> list:
     return out
 
 
-def anchor_exclude_rules(fb) -> dict:
-    """补框排除名单（CV0 定名单、manager 读，不写死在代码里）：``<feedback 上一级>/config/anchor_fill_exclude.json``
-    或 env ``GUJI_ANCHOR_EXCLUDE_FILE``，形如 ``{"batches": ["批名",…], "events": ["evt_…",…], "books": ["册",…]}``
-    （batches 按根批次全名或前缀 ``批名*`` 匹配；books 整册不补）。读不到文件＝没有规则。"""
+ANCHOR_EXCLUDE_WS = "corpus-base"                       # 全局一份，放共享工作区（不分书、不分工作区；CV0 12-24 定）
+ANCHOR_EXCLUDE_PATH = "config/anchor_fill_exclude.json"
+
+
+def _central_anchor_exclude() -> str | None:
+    """从中心库 ``files`` 表读全局名单（ws=corpus-base）；读不到（没令牌、没网、没有这行）返回 None。"""
+    try:
+        from .datastore.connect import connect
+        from .datastore.d1conn import query_source
+        with query_source("manager/anchor-exclude"):
+            cur = connect().cursor()
+            cur.execute("SELECT raw FROM files WHERE ws = %s AND src_path = %s", [ANCHOR_EXCLUDE_WS, ANCHOR_EXCLUDE_PATH])
+            r = cur.fetchall()
+        return r[0][0] if r else None
+    except Exception:                                    # noqa: BLE001  读不到一律当「没读到」，由调用方拒写
+        return None
+
+
+def anchor_exclude_rules(fb, central=None) -> dict:
+    """补框排除名单（CV0 定名单、manager 读，不写死在代码里）。全局一份，对所有书生效：
+    先 env ``GUJI_ANCHOR_EXCLUDE_FILE``（过渡：本地合并文件），再中心库 ``files`` 表 ws=``corpus-base``、
+    ``config/anchor_fill_exclude.json``；都读不到＝没读到（``missing`` 有值，``--write`` 拒写）。
+    形如 ``{"batches": ["批名",…], "events": ["evt_…",…], "books": ["册",…]}``（batches 全名或前缀 ``批名*``；books 整册不补）。
+    名单存在但这本书没条目是正常的。"""
     import json as _j
     import os as _os
     from pathlib import Path as _P
-    f = _os.environ.get("GUJI_ANCHOR_EXCLUDE_FILE") or str(_P(fb).parent / "config" / "anchor_fill_exclude.json")
+    f = _os.environ.get("GUJI_ANCHOR_EXCLUDE_FILE")
+    raw, src = None, None
+    if f:
+        src = f
+        try:
+            raw = _P(f).read_text(encoding="utf-8")
+        except OSError:
+            raw = None
+    else:
+        src = f"中心库 {ANCHOR_EXCLUDE_WS}:{ANCHOR_EXCLUDE_PATH}"
+        raw = (central or _central_anchor_exclude)()
     try:
-        d = _j.loads(_P(f).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"batches": [], "events": [], "books": [], "file": None, "missing": f}
+        d = _j.loads(raw) if raw else None
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return {"batches": [], "events": [], "books": [], "file": None, "missing": src}
     return {"batches": list(d.get("batches") or []), "events": list(d.get("events") or []),
-            "books": [str(x) for x in d.get("books") or []], "file": f}
+            "books": [str(x) for x in d.get("books") or []], "file": src}
 
 
 def why_anchor_excluded(e, book: str, rules: dict, voided) -> str | None:
