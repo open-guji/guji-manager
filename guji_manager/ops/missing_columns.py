@@ -43,7 +43,9 @@ def load_ref(data, ws, bt=None):
     fs = sorted(glob.glob(f'{data}/{ws}/corpus/*_wyg_daizhige.txt'))
     if not fs and bt:
         fs = sorted(glob.glob(f'{bt}/Book/*/*/*/{ws}/wyg-cd/*.md'))
-    if not fs: return None
+    if not fs:
+        from . import ref_corpus as _RC            # 参校本 txt 多数机器没有：从殆知阁 jsonl 分片现拼（本机有就拼，没有从中心库取）
+        return _RC.ref_text(data, ws)
     t = []
     for fp in fs if 'wyg-cd' in fs[0] else fs[:1]:
         for l in open(fp, encoding='utf-8'):
@@ -71,6 +73,14 @@ def load_book_meta(path):
 #: manager 里没有现成的「已核、不再报」登记（seg premain 的 --allow 是按次传的 TSV，不随包走），所以放这里，随代码走。
 HEAD_ALLOW = {
     ("96mid1ogzk", "24", 51, 1): "找错线 12-24 看原图：该处列首留空、图上没有字，参校多出的「一」是序号／异文（ZM 12-24 22:45Z）",
+    # GM2 12-24 逐处看原图：列首没有这个字，参校异文（或在上列尾），书文不改。清单 ai-team domain/GM/GM2/列首缺字看图-1224/30处看图结果.tsv
+    ("988g44mdch", "13", 182, 1): "GM2 12-24 看原图：181 页列尾与 182 页列首都没有「道病卒」，参校异文",
+    ("988g44mdch", "17", 177, 8): "GM2 12-24 看原图：列首无「百」，参校异文",
+    ("988g44mdch", "18", 29, 7): "GM2 12-24 看原图：列首无「範委身」，参校异文",
+    ("988g89tszv", "18", 67, 7): "GM2 12-24 看原图：列首无「會」，参校异文",
+    ("988g89tszv", "22", 120, 5): "GM2 12-24 看原图：列首无「之」，参校异文",
+    ("988g89tszv", "22", 188, 3): "GM2 12-24 看原图：列首无「句」，在上列尾，非列首",
+    ("988g89tszv", "22", 189, 6): "GM2 12-24 看原图：列首无「曰重卦」，书文作「於是重易六爻作上古」，参校异文",
 }
 
 
