@@ -1,1 +1,2 @@
 - MINOR（12-24，Model 线）：新增 `tools/dianjiao/entity_near.py`：标完专名后查「一字之差」（裘日修→裘曰修、素間→素問），证据＝book-index 实体库名表＋各书已标专名次数＋cv 上下文模型；只报不改，逐格看图再裁。
+- PATCH（12-24，Model 线，GM3 反馈）：`entity_near.py` 不报异体对；cv 太旧没有上下文模型时说清怎么办、退出码 2。

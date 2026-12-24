@@ -89,7 +89,16 @@ def verdict(name: str, alt: str, picked: bool, p: float, names, cnt) -> str | No
     return None
 
 
-def check(ents, names, cnt, lm, all_groups: bool = False) -> list[tuple]:
+def variant_pairs(groups) -> set[frozenset]:
+    """组里其实是同一个字两种写法的对（异体表同义，或近形登记表登记成异体）：刻本两写并存，不报。"""
+    from open_guji_cv.clustering.variants import VariantMap
+    from open_guji_cv.groups import near_registry
+    sem, reg = VariantMap.load().semantic, near_registry.load().by_type("variant")
+    return {frozenset((a, b)) for g in groups for a in g for b in g if a != b
+            and (sem(a) == sem(b) or any(a in v.chars and b in v.chars for v in reg))}
+
+
+def check(ents, names, cnt, lm, all_groups: bool = False, variants: set | frozenset = frozenset()) -> list[tuple]:
     rows = []
     for e in ents:
         name = e["name"]
@@ -97,7 +106,7 @@ def check(ents, names, cnt, lm, all_groups: bool = False) -> list[tuple]:
             for g in lm.groups_of([c]):
                 op = lm.judge(g, e["L"] + name[:j], name[j + 1:] + e["R"])
                 for q in lm.groups[g]:
-                    if q == c or (not all_groups and {c, q} in NOISY):
+                    if q == c or frozenset((c, q)) in variants or (not all_groups and {c, q} in NOISY):
                         continue
                     alt = name[:j] + q + name[j + 1:]
                     r = verdict(name, alt, op.char == q, op.p, names, cnt)
@@ -117,7 +126,12 @@ def main(argv=None) -> int:
     ap.add_argument("--all-groups", action="store_true", help="连大太、刺剌也报")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args(argv)
-    from open_guji_cv.clustering import ctx_ngram
+    try:
+        from open_guji_cv.clustering import ctx_ngram
+    except ImportError:
+        print("本机 cv 太旧，没有上下文模型（要 v0.12.22 或 dev）：把 PYTHONPATH 指到 cv dev 的检出再跑。"
+              "别去掉模型硬跑，只剩名表一条证据时九成以上是误报", file=sys.stderr)
+        return 2
     lm = ctx_ngram.shared()
     if lm is None:
         print("上下文模型索引取不到（open_guji_cv models/ctx_ngram_v1/index.npz），不跑", file=sys.stderr)
@@ -133,7 +147,7 @@ def main(argv=None) -> int:
         for n, es in ex.map(load_volume, fs):
             cnt += n
             ents += es
-    rows = check(ents, names, cnt, lm, a.all_groups)
+    rows = check(ents, names, cnt, lm, a.all_groups, variant_pairs(lm.groups))
     with open(a.out, "w", encoding="utf-8") as o:
         o.write("\t".join(COLS) + "\n")
         o.writelines("\t".join(map(str, r)) + "\n" for r in rows)

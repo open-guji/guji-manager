@@ -59,3 +59,8 @@ def test_only_tagged_names_and_noisy_groups(tmp_path):
     names = {"王滿堂", "太尉"}
     assert EN.check(ents, names, cnt, _LM("太", .99)) == []             # 没标成专名的不套；大太缺省不报
     assert [r[9] for r in EN.check(ents, names, cnt, _LM("太", .99), all_groups=True)] == ["N1"]
+
+
+def test_variant_pairs_not_reported(tmp_path):
+    cnt, ents = EN.load_volume(_book(tmp_path, "尚書臣裘日修歷任", [(3, 5)]))
+    assert EN.check(ents, NAMES, cnt, _LM("曰", .99), variants={frozenset("日曰")}) == []
