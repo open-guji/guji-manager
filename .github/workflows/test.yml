@@ -13,7 +13,7 @@ on:
 env:
   # 本版 manager 声明配套的 cv 正式版（CV0 12-22 同意）：rc/** 分支和对 main 的 PR 钉它，发版不被 cv dev 的日常变动卡住；
   # 日常推 dev、定时任务仍跟 cv dev（早发现 cv 改了 manager 用到的内部）。升配套 cv 版本时只改这一处。
-  CV_PIN: v0.12.19
+  CV_PIN: v0.12.24
 
 jobs:
   test:
