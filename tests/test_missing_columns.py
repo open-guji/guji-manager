@@ -147,3 +147,33 @@ def test_head_recurring_variant_suppressed():
         s = s[:c] + s[c + 3:]           # 书文都没有这 3 字
     r = M.check_head(s, _where20(s), R2)
     assert r["hits"] == [] and r["suppressed"] == {"固定异文": 3}
+
+
+def test_head_allow_and_single_char_recurrence():
+    R = _ref(2400)
+    s = R[:600] + R[601:]
+    h = M.check_head(s, _where20(s), R)["hits"][0]
+    r = M.check_head(s, _where20(s), R, allow={tuple(h["next"]): "看图核过"})
+    assert r["hits"] == [] and r["suppressed"] == {"已核放行": 1}
+    assert M.head_allow("96mid1ogzk", "24") == M.head_allow("96mid1ogzk", "024") and (51, 1) in M.head_allow("96mid1ogzk", "24")
+    assert M.head_allow("96mid1ogzk", "25") == {}
+    # 同一个单字（如「本」）一册里命中 ≥5 次＝固定异文；4 次仍报
+    def make(n):
+        ref, t = R, R
+        cuts = [600 + 203 * k for k in range(n)]
+        for c in cuts:
+            ref = ref[:c] + "本" + ref[c + 1:]
+        txt = ref
+        for c in reversed(cuts):
+            txt = txt[:c] + txt[c + 1:]
+        return txt, ref
+    # 删除一字使后面整体前移：用显式 where 标缺口后第一格为列首
+    txt, ref = make(5)
+    heads = {600 + 203 * k - k for k in range(5)}
+    where = [(i + 1, 1) if i in heads else (0, 0) for i in range(len(txt))]
+    # 逐位列号：缺口后第一格 (i+1, 1)，其余同列 (0, 0)；前一格 (0, 0) ≠ 缺口后第一格
+    r = M.check_head(txt, where, ref)
+    assert r["hits"] == [] and r["suppressed"] == {"固定异文": 5}
+    txt4, ref4 = make(4)
+    where4 = [(i + 1, 1) if i in {600 + 203 * k - k for k in range(4)} else (0, 0) for i in range(len(txt4))]
+    assert len(M.check_head(txt4, where4, ref4)["hits"]) == 4

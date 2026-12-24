@@ -35,6 +35,7 @@ MIN_DEFICIT = 12
 HEAD_MAX = 3       # F：缺口最多几字
 HEAD_CTX = 6       # F：缺口前后各至少连续几字完全一致
 CUT_CTX_AFTER = 4  # F 疑漏切：缺口后相同段至少几字（「御定」后面常紧跟异体字，6 太严）
+RECUR_MIN_1 = 5    # F：参校多出的是同一个单字（如「本」）时，一册里命中几次就当固定异文（真缺的同一单字一册里最多 1–2 处）
 RECUR_MIN = 3      # F：同一条（≥2 字）参校多出字串在一册里命中几次就当固定异文
 
 def load_ref(data, ws, bt=None):
@@ -65,6 +66,19 @@ def load_book_meta(path):
         for c in p['columns']:
             if c.get('lead_blank'): out[(p['page'], c['col'])] = c['lead_blank']
     return out
+
+#: 口径 F 的单点放行表（已看原图核过、书文不改、不再报）：(ws, 册, 页, 列) → 依据。新增一行写清谁在哪天看图核的。
+#: manager 里没有现成的「已核、不再报」登记（seg premain 的 --allow 是按次传的 TSV，不随包走），所以放这里，随代码走。
+HEAD_ALLOW = {
+    ("96mid1ogzk", "24", 51, 1): "找错线 12-24 看原图：该处列首留空、图上没有字，参校多出的「一」是序号／异文（ZM 12-24 22:45Z）",
+}
+
+
+def head_allow(ws, vol):
+    """某册的放行表 {(页, 列): 依据}。册号不补零也认。"""
+    v = str(int(vol)) if str(vol).isdigit() else str(vol)
+    return {(pg, col): why for (w, b, pg, col), why in HEAD_ALLOW.items() if w == ws and (str(int(b)) if b.isdigit() else b) == v}
+
 
 def anchors(s, R):
     pos = []
@@ -136,15 +150,16 @@ def head_gaps(s, where, R):
     return out, na
 
 
-def check_head(s, where, R, meta=None):
+def check_head(s, where, R, meta=None, allow=None):
     """口径 F 的对外函数（GM2 接进收尾检查／标 main 前／换包干跑）。入参：书文整册字串 s、逐字 (页, 列) 的 where（`load_book` 的输出）、
-    参校本字串 R（`load_ref`；没有参校本传 None）、meta（`load_book_meta` 的列首留空表，可缺）。
+    参校本字串 R（`load_ref`；没有参校本传 None）、meta（`load_book_meta` 的列首留空表，可缺）、allow（`head_allow(ws, 册)`，已看图核过不再报的 {(页, 列): 依据}，可缺）。
     返回 {"checked": 是否已核, "why": 没核的原因, "hits": [...], "suppressed": {原因: 个数}, "anchors": 锚点数}。
     **没有参校本、或锚点不足 5＝checked False（显示「未核」，不能显示 0 命中）**。
     hits 每项 kind（"缺字"｜"疑漏切"，要分开写）、prev／next（页, 列）、ref（参校多出的字）、text（疑漏切：书文那一格的字）、before／after。
     排除（只记个数，不进 hits）：
       列首留空：该列有 `lead_blank`≥2（新条目低两格起书）且参校只多 1–2 字——殿本 15:66:1、16:129:7、63:117:1、64:187:1 的「一」「初」是条目前的序号／连接字；
-      固定异文：同一册里同一条参校多出的字串（≥2 字）命中 ≥3 次——系统性异文（如「舊本題」），不是漏字。
+      固定异文：同一册里同一条参校多出的字串命中——≥2 字 ≥3 次、单字 ≥5 次——系统性异文（如「舊本題」），不是漏字。
+      已核放行：allow 里登记的 (页, 列)（看原图核过、书文不改）。
     精度（GM2 12-24 逐处看原图）：三国志、汉书 30 处命中 23 处真缺。"""
     if not R:
         return {"checked": False, "why": "无参校本", "hits": [], "suppressed": {}, "anchors": 0}
@@ -156,13 +171,15 @@ def check_head(s, where, R, meta=None):
     sup = {}
     freq = {}
     for h in hits:
-        if h["kind"] == "缺字" and len(h["ref"]) >= 2: freq[h["ref"]] = freq.get(h["ref"], 0) + 1
+        if h["kind"] == "缺字": freq[h["ref"]] = freq.get(h["ref"], 0) + 1
     keep = []
     for h in hits:
         why = None
-        if h["kind"] == "缺字" and len(h["ref"]) <= 2 and (meta or {}).get(tuple(h["next"]), 0) >= 2:
+        if tuple(h["next"]) in (allow or {}):
+            why = "已核放行"
+        elif h["kind"] == "缺字" and len(h["ref"]) <= 2 and (meta or {}).get(tuple(h["next"]), 0) >= 2:
             why = "列首留空"
-        elif freq.get(h["ref"], 0) >= RECUR_MIN:
+        elif h["kind"] == "缺字" and freq.get(h["ref"], 0) >= (RECUR_MIN if len(h["ref"]) >= 2 else RECUR_MIN_1):
             why = "固定异文"
         if why: sup[why] = sup.get(why, 0) + 1
         else: keep.append(h)
@@ -233,7 +250,7 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
         meta = load_book_meta(fs[0])
     except Exception:
         meta = None
-    hc = check_head(s, where, R, meta)
+    hc = check_head(s, where, R, meta, head_allow(ws, vol))
     heads = hc["hits"]
     q = "GOOD" if len(s) >= 20 else "UNCERTAIN"
     fp, lp = where[0][0], where[-1][0]
