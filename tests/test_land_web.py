@@ -765,3 +765,23 @@ def test_undone_pair_votes_and_classify():
     assert "更晚" in L.classify_undone(pair, "達", {"ts": "2999-01-01T00:00:00Z", "shape": "逹"})
     assert L.classify_undone(pair, "達", {"ts": "2026-01-01T00:00:00Z", "shape": "逹"}) == "待撤回"
     assert "找不到" in L.classify_undone(pair, None, None)
+
+
+def test_undo_gate_narrow_conditions():
+    p = {"item": "pi_1", "voter": MEM, "ts": 5, "via": "pair", "char": "達", "u": 7, "_td": {"id": "cr:x", "ws": "w"}}
+    u = {"item": "pi_1", "voter": MEM, "ts": 9, "via": "pair_undo"}
+    assert L.undo_gate(p, u, "達", []) == ""
+    assert "投票人" in L.undo_gate(p, {**u, "voter": "OTHER"}, "達", [])
+    assert "会员" in L.undo_gate({**p, "voter": "0123456789abcdef"}, {**u, "voter": "0123456789abcdef"}, "達", [])     # 匿名号不走窄口
+    assert "不晚于" in L.undo_gate(p, {**u, "ts": 5}, "達", [])
+    assert "书文现字" in L.undo_gate(p, u, "逹", [])
+    assert "别的裁定" in L.undo_gate(p, u, "達", [{"id": "evt_1"}])
+    assert "决定行" in L.undo_gate({k: v for k, v in p.items() if k != "_td"}, u, "達", [])
+
+
+def test_undo_hist_check_requires_landing_to_be_latest_change():
+    h = lambda sha, c: {"sha": sha * 10, "msg": "", "c": c}
+    assert L.undo_hist_check([h("a", "達"), h("b", "逹")], "達", "逹")[0]                  # 落字提交 a，父提交里是逹
+    assert not L.undo_hist_check([h("a", "達"), h("b", "逹")], "達", "別")[0]              # 落前字不符
+    assert not L.undo_hist_check([h("a", "X"), h("b", "達"), h("c", "逹")], "達", "逹")[0]   # 现字不是最新提交里的字
+    assert not L.undo_hist_check([], "達", "逹")[0]

@@ -1655,6 +1655,7 @@ def add_parser(sub) -> None:
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human、来源 线名/用途 必填；格号、出处、批 可选；level=human 必须有出处）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
+    p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
@@ -1736,7 +1737,45 @@ def revert_check(hist: list[dict], cur: str, old: str, ai_ids: list[str], ai_bat
     return False, "未找到改动", None
 
 
-def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None) -> dict:
+def undo_hist_check(hist: list[dict], cur: str, old: str) -> tuple[bool, str, str | None]:
+    """整簇撤销的书文核对：现字＝最新提交里的字；落字提交＝最近一次改这格的提交，它的父提交这格的字＝要改回的字；
+    落字之后没有别的提交改过这格（最近一次改动就是落字提交，由取法保证）。返回 (ok, 说明, 落字提交)。"""
+    if not hist:
+        return False, "查不到这格的提交史", None
+    if hist[0]["c"] != cur:
+        return False, f"现字不符：book-text 现为 {hist[0]['c']!r}，要撤的是 {cur!r}", None
+    for i, h in enumerate(hist):
+        nxt = hist[i + 1] if i + 1 < len(hist) else None
+        if nxt is None:
+            return False, "提交史里找不到这格的改动（历史太长或自建册起就是现字）", None
+        if nxt["c"] != h["c"]:
+            if nxt["c"] != old:
+                return False, f"落字前的字不符：提交 {h['sha'][:10]} 之前是 {nxt['c']!r}，要改回 {old!r}", h["sha"]
+            return True, f"落字前的字 {old!r} 核实（落字提交 {h['sha'][:10]}）", h["sha"]
+    return False, "未找到改动", None
+
+
+def undo_gate(p: dict, undo: dict, cur: str | None, others: list[dict]) -> str:
+    """整簇撤销窄口（GM2 12-24）：全部满足才返回 ""，否则返回不撤回的原因。p＝被撤的 pair 票，undo＝同人同条目的 pair_undo 票，
+    cur＝书文现字，others＝该 u 在 pair 票之后的所有别的裁定行（人裁、读者、会员、AI，不含这张 pair 票和撤销票本身）。"""
+    voter = str(p.get("voter") or "")
+    if not voter or voter != str(undo.get("voter") or ""):
+        return "投票人对不上"
+    if not is_member(voter):
+        return "投票人不是会员号（匿名或读不出的不走窄口）"
+    if int(undo.get("ts") or 0) <= int(p.get("ts") or 0):
+        return "撤销票不晚于 pair 票"
+    if cur is None or cur != (p.get("char") or ""):
+        return "书文现字不是 pair 票的字"
+    if others:
+        return f"该 u 在 pair 票之后还有别的裁定 {len(others)} 条（{others[0].get('id')}），不动"
+    if not p.get("_td") or not isinstance(p["_td"], dict) or not p["_td"].get("id"):
+        return "pair 票没有对应的决定行 id，对不上要作废的那一条"
+    return ""
+
+
+def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None,
+               undo_ctx: dict | None = None) -> dict:
     """单格撤回：书文改回原字（号不变；cord／实体／标点和落字走同一套 do_book）、作废落下现字的那条 AI 行（void 留档可 restore）、
     写一条带 u 的撤回事件（level=ai、批 revert-…，land-web 不当落字票）；待审卡不动。有本人裁定、对不上历史的格一律拒。默认只干跑。"""
     from .textid import require_text_id
@@ -1772,6 +1811,14 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
             r["why"] = f"对不上：book-text 这个 u 现在是 {cell.get('a')} {cell.get('c')!r}，表写 {c['a']} {c['cur']!r}（防删错）"
             continue
         pr = prior.get((vol, c["u"])) or prior.get((c["vol"], c["u"]))
+        uc = (undo_ctx or {}).get((c["vol"], c["u"]))
+        if uc is not None:                       # 整簇撤销的窄口（GM2 12-24）：闸已在 undo_gate 里全部核过；这里只核书文提交史
+            hist = cell_history(wt, rel, c["u"])
+            ok_, why_, sha_ = undo_hist_check(hist, c["cur"], c["old"])
+            r.update(ok=ok_, why=why_, commit=sha_, void_ids=list(uc["ballot_ids"]), card_note="待审卡要重开（pending add --recheck --recheck-intent ask_again）", undo=True)
+            if ok_:
+                todo.append((c, vol, s, rel, char, [{"id": i_} for i_ in uc["ballot_ids"]]))
+            continue
         if pr:
             r["why"] = f"有本人裁定（{pr.get('id')} {pr.get('shape') or pr.get('v')}），不撤回"
             continue
@@ -1811,6 +1858,13 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         evs.append(e)
     sub = decisions_sync.submit_events(ws, evs, by="land-web")
     res["events"] = {"rows": len(evs), "inserted": sub["inserted"]}
+    if undo_ctx:                                 # 整簇撤销：先作废那条 pair 票转成的人裁并读回，再改书文（GM2 12-24）；失败就停，不动书文
+        _ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
+        vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
+        res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
+        if not vr.get("deleted"):
+            res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
+            return res
     # 2 书文改回（同落字的 apply_edits／do_book）
     byv: dict = {}
     vol_of_stem: dict = {}
@@ -1846,18 +1900,107 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
             if rb["bad"]:
                 res.setdefault("readback_errors", []).append({"vol": s, "bad": rb["bad"][:20]})
     # 3 作废落下现字的 AI 行（留档，可 restore）
-    ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
+    ids = [] if undo_ctx else sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
     _all_ok = all(v.get("status") in ("pushed", "committed", "merged") for v in res["book_text"].values())
     if ids and _all_ok and not res.get("readback_errors"):
         vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）")
         res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
-    res["applied"] = bool(res.get("void"))
+    res["applied"] = bool(res.get("void")) and _all_ok and not res.get("readback_errors")
     if not _all_ok:
         res["not_voided"] = "书文没落成（见 book_text 状态），AI 行未作废；修好后重跑（事件同 id 幂等）"
     return res
 
 
+def run_undo_pairs(text_id: str, *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None) -> dict:
+    """已落字后的整簇撤销（GM4 12-24，GM2 四条）：被同一会员撤销的 pair 票，窄口全部满足才把书文改回落前的字；
+    默认干跑，列「会撤的格、跳过的格和原因」。顺序：回退事件→作废 pair 票转成的决定行并读回→书文→（待审卡重开另列）。"""
+    from .textid import require_text_id
+    from .decisions_client import DecisionsClient
+    from .feedback.web_votes import drop_undone_pair_votes
+    from .feedback import web_inbox
+    text_id = require_text_id(text_id, what="书 ID")
+    db = _d1()
+    ws = ws or ws_of(db, text_id)
+    names = book_names(db, ws)
+    rows, _ = web_inbox.fetch("cellreview", book=text_id)
+    by_item: dict[str, list[dict]] = {}
+    for r in rows:
+        v = r.get("value") or {}
+        if v.get("item"):
+            by_item.setdefault(v["item"], []).append(v)
+    pairs = []                                    # (被撤的 pair 票, 撤销票)
+    for vs in by_item.values():
+        undos = [x for x in vs if x.get("via") == "pair_undo"]
+        if not undos:
+            continue
+        kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
+        for x in vs:
+            if x.get("via") == "pair" and id(x) not in kept:
+                u_ = max((y for y in undos if y.get("voter") == x.get("voter")), key=lambda y: int(y.get("ts") or 0), default=None)
+                pairs.append((x, u_ or {}))
+    res: dict = {"checked": len(pairs), "cells": [], "skipped": [], "applied": False}
+    if not pairs:
+        return res
+    dc = DecisionsClient()
+    root.mkdir(parents=True, exist_ok=True)
+    wt = partial_clone(root / "book-text")
+    all_names = [Path(n).name[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", bt_dir(text_id) + "/").split() if n.endswith(".char.json")]
+    sparse_vols(wt, text_id, [x for x in {vol_stem(all_names, str(p_.get("vol") or "")) for p_, _u in pairs} if x])
+    seg_cache: dict[str, list[dict]] = {}
+    cells, ctx = [], {}
+    for p_, u_ in pairs:
+        vol = book_of_prefix(str(p_.get("vol") or ""), names)
+        a, uid = p_.get("a"), p_.get("u")
+        def skip(why, _a=a, _u=uid, _v=p_.get("vol")):
+            res["skipped"].append({"vol": _v, "cell": _a, "u": _u, "why": why})
+        st = vol_stem(all_names, str(p_.get("vol") or ""))
+        if not vol or not st or not isinstance(uid, int):
+            skip("册／u 对不上")
+            continue
+        rel = f"{bt_dir(text_id)}/{st}.char.json"
+        cell = u_index(json.loads((wt / rel).read_text(encoding="utf-8"))).get(uid)
+        cur = None if cell is None else cell.get("c")
+        if vol not in seg_cache:
+            lst = []
+            for lv in ("ai", "human", "reader"):
+                since = 0
+                while True:
+                    rr, since, more = dc.rows_page(ws, since_seq=since, level=lv, book=vol)
+                    lst += rr
+                    if not more:
+                        break
+            seg_cache[vol] = lst
+        mine = {str((p_.get("_td") or {}).get("id") or ""), str((u_.get("_td") or {}).get("id") or "")}
+        pts = iso(p_.get("ts") or 0)
+        others = [x for x in seg_cache[vol] if x.get("u") == uid and (x.get("ts") or "") > pts and x.get("id") not in mine
+                  and not str(x.get("batch") or "").startswith("revert-") and str(x.get("status") or "") != "void"
+                  and not (x.get("level") == "reader" and (x.get("extra") or {}).get("_vote", {}).get("via") == "pair_undo"
+                           and (x.get("extra") or {}).get("_vote", {}).get("item") == p_.get("item"))]
+        why = undo_gate(p_, u_, cur, others)
+        if why:
+            skip(why)
+            continue
+        hist = cell_history(wt, rel, uid)
+        old = next((hist[i + 1]["c"] for i, h in enumerate(hist[:-1]) if hist[i + 1]["c"] != h["c"]), None)
+        if not old or len(old) != 1 or len(cur or "") != 1:
+            skip("找不到落字前的字（或不是单字）")
+            continue
+        cells.append({"vol": str(p_.get("vol")), "a": a, "u": uid, "cur": cur, "old": old, "why": "整簇点选被同一会员撤销（via=pair_undo）",
+                      "prov": f"pair_undo:{p_.get('item')}", "src": "GM4-pair-undo"})
+        ctx[(str(p_.get("vol")), uid)] = {"ballot_ids": [str(p_["_td"]["id"])], "item": p_.get("item")}
+    if cells:
+        rv = run_revert(text_id, cells, apply=apply, root=root, ws=ws, undo_ctx=ctx)
+        res["cells"] = rv["cells"]
+        res.update({k: rv[k] for k in ("events", "void", "book_text", "readback_errors", "stopped", "applied") if k in rv})
+        res["card_reopen"] = [f"guji pending add {c['vol']} {c['a']} --recheck --recheck-intent ask_again --text-id {text_id}" for c in cells]
+    return res
+
+
 def cmd_land_web(a) -> int:
+    if getattr(a, "undo_pairs", False):
+        res = run_undo_pairs(a.text_id, apply=a.apply, root=Path(a.root), ws=a.ws)
+        print(json.dumps(res, ensure_ascii=False, indent=1, default=str))
+        return 0
     if getattr(a, "revert_file", None):
         res = run_revert(a.text_id, read_revert_file(a.revert_file, a.max_cells), apply=a.apply, root=Path(a.root), ws=a.ws)
         print(json.dumps(res, ensure_ascii=False, indent=1))
