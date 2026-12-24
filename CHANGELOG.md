@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.123] - 2026-12-23
+
+> 发版说明（GM2）：①**页闸**（page_gate，e7587a78）：land-web 和收单遇到书文与账错位的页自动跳过，票不标已消费——这会让部分册的票晚落（如后汉书 30 册有 17 页、汉书 12 册有 10 页等），不是漏落，页修好后会照常落；②**并格闸**（GUJI_SWAP_MERGE_OK，50dbaa75）：换包遇并格先拦，放行才并，脉经 4、5 册用；③**人裁无字守卫**（figure／unrec／damaged，2e73a9c2）扩到 land-web 与漏落检查：AI 字不盖书文、留待审，之后用户点字照落；④**AI 补落只认已复核批**（f93d7229）：手动 land-web --from-batch --include-ai 时，AI 批不在「已复核批.tsv」里就挡下（来源不明的 zuzi 批 69 格就是从这个口子改进书文的）——**GM3 复核过要落的批，得先登进已复核批.tsv**；⑤ ai_hold 暂不落 by=claude-zuzi 的 zuzi-ai 批（44ae1eb1）。
+
+- seg audit `tail_overrun`：P0 命中若框外带是密集小斑点（面积<25px 的墨点密度 ≥0.6/千像素，钤印页、污渍斑页），降为 P1 并在说明里注明，不删除、仍进报告与叠框图。三书 3 本、15 条看图校准：假命中 0.98–2.86，真截字 0–0.23（GM1 12-24）。
+- land-web --from-batch --include-ai：AI 级行只落「已复核批」（tools/dianjiao/ai_hold/已复核批.tsv）；不在名单的批挡下、记进读回的 drops「AI批次未列入已复核批」，数账照平。此前只靠调用方自觉，没有代码把关（GM2 12-24，zuzi 69 格案）。
+换包闸：并格单列。旧格被删、账里记了「并入」另一格（两半格并成一个字，如脉经 4 册 57:1:15b 矢＋目→知）的，不再混在「正文字被删」里：保留格现字已是整字的列「并格」，要逐格图证（`GUJI_SWAP_MERGE_OK="格=图证;…"`，写在 `GUJI_SWAP_DELETE_OK` 里的也认）；保留格现字还是某一半或空的（只删不改，书文会留半边字）继续拦，两个开关都不放行。
+- 人裁无字（figure／unrec／damaged）守卫扩到 land-web 与每日漏落检查：格上最新人裁是「无字」，AI 级的字不盖书文、这格留待审（SJ 12-24，史記 21 u14993／u14995）；用户或读者之后自己点了字的照常落；ai-gap 多报 nochar_held 数与明细，不再把这类格报成漏写（换包原本就按此口径）。
+- 新增「按页跳过错位页」（`guji_manager/page_gate.py`）：land-web 每册入口和 collect 落字前，用只读对账（`ops.uid_book_diff.diff_vol`）取 U_RETIRED_REUSED／BOOK_U_UNLEDGERED／U_MOVED／CELL_U_DIFF 四类真错位格，有错位的页整页不落，其余页照常；账或书文没取到整册跳过并报；被跳过的票不写事件、不标已消费，页对上后下一趟补落；用户本人票单列；日志与结果 `res["page_gate"]` 写「册 页 错位格数 晚落票数」。`GUJI_PAGE_GATE_OFF=1` 关。
+- **新增 `guji output export tex`**（GM5）：book-text 的 char 排成 luatex-cn `.tex`（`output/tex_export.py`，转交 open-guji/book-text-util 的 `python -m book_text_util luatex gen|check`）。`--mode full|digital`，`--check` 另编译并核对「逐列对齐原书」；生成器位置用 `--util-src` 或环境变量 `GUJI_BOOK_TEXT_UTIL_SRC`。史記 99.8%、脈經 92.0% 等整书逐列对齐数见 GUJI-807。
+
 ## [0.8.122] - 2026-12-23
 
 > 发版说明（GM2）：**切分档新票按 pick_src 定字**（land-web 与收单同一个函数）：machine／preselect 的字不算，用户本人点选（cand／alt／custom／symbol）照落；GM4 用 dev 在脉经、殿本整本干跑，与 0.8.121 比多落 0 格、少落 0 格。另带首次建账点名放行（8995d85f）、组库跳过 gold_pending（0d484222）、交单预检人钉列空格只告警（58bf1727、801615d6）、seg pin 整列（a5115b70 的补充）等。

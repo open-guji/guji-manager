@@ -1,1 +1,0 @@
-- land-web --from-batch --include-ai：AI 级行只落「已复核批」（tools/dianjiao/ai_hold/已复核批.tsv）；不在名单的批挡下、记进读回的 drops「AI批次未列入已复核批」，数账照平。此前只靠调用方自觉，没有代码把关（GM2 12-24，zuzi 69 格案）。
