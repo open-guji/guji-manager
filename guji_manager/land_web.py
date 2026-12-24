@@ -34,7 +34,7 @@ from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
-from .voter import ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
+from .voter import ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
 
@@ -1668,7 +1668,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if frame_bad:                                # 框对不上／比不了：不静默，单列（票号、两边的字和框）
         (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                     + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in frame_bad), encoding="utf-8")
-    anon_wait = [r for r in slow_rows if r[5] in (ANON_WAIT_WHY, ANON_WINDOW_WHY)]
+    anon_wait = [r for r in slow_rows if r[5] in (ANON_WAIT_WHY, ANON_WINDOW_WHY, ANON_NUMBER_WHY, ANON_LOOKUP_WHY)]
     res["anon_wait"] = len(anon_wait)
     if anon_wait and not cell_votes and not from_batches:     # 匿名老票等用户定：票照留不作废，列清单（册、格、条目、档、字、原因）
         aw = root / "等用户定-匿名票"

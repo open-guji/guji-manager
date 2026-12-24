@@ -47,6 +47,8 @@ def test_anon_old_land_switch_and_window(monkeypatch):
     """无 role 的匿名老票：缺省暂停；GUJI_ANON_OLD_LAND=1 放开，但 12-10 01:39–01:51Z 的票（非用户本人）仍不落；会员票不受影响。"""
     from guji_manager.voter import NOT_OWNER_WINDOW_MS as W_, anon_old_blocked
     monkeypatch.delenv("GUJI_ANON_OLD_LAND", raising=False)
+    import guji_manager.voter as VV
+    monkeypatch.setattr(VV, "_window_voters_cache", frozenset())
     assert "等用户定" in anon_old_blocked(vote(voter=ANON))
     assert not may_land(vote(voter=ANON))
     assert anon_old_blocked(vote()) is None                                   # 会员票
@@ -61,3 +63,22 @@ def test_anon_old_land_switch_and_window(monkeypatch):
     monkeypatch.setenv("GUJI_ANON_OLD_LAND", "0")
     assert not may_land(vote(voter=ANON, ts=W_[0] - 1))
 
+
+
+def test_anon_blocked_by_number_and_lookup_failure(monkeypatch):
+    """放开后：窗口里投票的那个号，在任何书、任何时间的票都不自动落；查不到是哪个号＝拒落。"""
+    import guji_manager.voter as VV
+    monkeypatch.setenv("GUJI_ANON_OLD_LAND", "1")
+    other = "fedcba9876543210"
+    monkeypatch.setattr(VV, "_window_voters_cache", frozenset({ANON}))
+    assert "这个号" in VV.anon_old_blocked(vote(voter=ANON, ts=VV.NOT_OWNER_WINDOW_MS[1] + 10**9))     # 窗外的同号票也挡
+    assert not may_land(vote(voter=ANON, ts=VV.NOT_OWNER_WINDOW_MS[1] + 10**9))
+    assert VV.anon_old_blocked(vote(voter=other, ts=VV.NOT_OWNER_WINDOW_MS[1] + 10**9)) is None        # 别的匿名号照常
+    assert VV.anon_old_blocked(vote(voter=MEM)) is None
+
+    def boom():
+        raise OSError("x")
+    monkeypatch.setattr(VV, "_window_voters_cache", None)
+    monkeypatch.setattr(VV, "_central_window_voters", boom)
+    assert "查不到" in VV.anon_old_blocked(vote(voter=other))                                           # 查不到＝拒落
+    assert not may_land(vote(voter=other))
