@@ -1640,3 +1640,24 @@ def test_swap_no_ai_hold_bypass_refused_on_executor(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_JOB_ID", "123")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
+
+
+def test_mixed_keep_outside_pages_unchanged():
+    """混版整册包：页单外的页换回旧书文（整页字节级一样，含 u），页单内照新包；新包多出的名单外页不加。"""
+    import copy
+    from guji_manager.swap.booktext import mixed_keep_outside
+
+    def pg(n, c, u):
+        return {"page": n, "columns": [{"col": 1, "cells": [{"a": f"{n}:1:1", "c": c, "u": u}]}]}
+    old = {"pages": [pg(1, "甲", 1), pg(2, "乙", 2), pg(3, "丙", 3)], "u_max": 3}
+    new = {"pages": [pg(1, "子", 11), pg(2, "丑", 12), pg(4, "戊", 14)], "u_max": 14}
+    ocord = {"pages": [{"page": 1, "cells": [{"a": "1:1:1", "box": [0, 0, 1, 1]}]}, {"page": 2, "cells": [{"a": "2:1:1", "box": [0, 0, 1, 1]}]}]}
+    ncord = {"pages": [{"page": 1, "cells": [{"a": "1:1:1", "box": [5, 5, 6, 6]}]}, {"page": 2, "cells": [{"a": "2:1:1", "box": [7, 7, 8, 8]}]}]}
+    old0, new0 = copy.deepcopy(old), copy.deepcopy(new)
+    n = mixed_keep_outside(old, ocord, new, ncord, {1})
+    assert old == old0                                           # 旧的不被改
+    assert new["pages"][0] == new0["pages"][0]                   # 页单内（第 1 页）照新包
+    assert [x["page"] for x in new["pages"]] == [1, 2, 3]        # 第 2 页换回旧、第 3 页（旧有新没有）保留、第 4 页（新多出、名单外）不加
+    assert new["pages"][1] == old0["pages"][1] and new["pages"][2] == old0["pages"][2]
+    assert ncord["pages"][1] == ocord["pages"][1] and ncord["pages"][0]["cells"][0]["box"] == [5, 5, 6, 6]
+    assert n == 2                                                # 第 2 页有差异、第 4 页多出

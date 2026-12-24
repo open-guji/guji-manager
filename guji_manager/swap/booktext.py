@@ -375,6 +375,32 @@ def mixed_outside_changes(rows: list[dict], allowed_pages: set[int]) -> list[str
     return out
 
 
+def mixed_keep_outside(old_char: dict, old_cord: dict | None, new_char: dict, new_cord: dict | None, allowed_pages: set[int]) -> int:
+    """混版整册包（GUJI-868）：页单外的页原样保旧书文（char／cord 的整页换回旧的），就地改 new_char／new_cord。
+    返回被换回的页数（该页新包与旧书文本来有差异的才算）。页单内的页照新包。账、u 不动：旧页自带 u，新增页 u 不进书文。"""
+    import copy as _copy
+    n = 0
+    for key_new, key_old, top in ((new_char, old_char, "pages"), (new_cord, old_cord, "pages")):
+        if not isinstance(key_new, dict) or not isinstance(key_old, dict):
+            continue
+        olds = {int(x["page"]): x for x in key_old.get(top) or []}
+        news = {int(x["page"]): x for x in key_new.get(top) or []}
+        out = {}
+        for pg in set(olds) | set(news):
+            if pg in allowed_pages:
+                if pg in news:
+                    out[pg] = news[pg]
+                continue
+            if pg in olds:
+                if key_new is new_char and pg in news and news[pg] != olds[pg]:
+                    n += 1
+                out[pg] = _copy.deepcopy(olds[pg])
+            elif key_new is new_char and pg in news:
+                n += 1          # 新包多出来的页（旧书文没有）：名单外不加
+        key_new[top] = [out[k] for k in sorted(out)]
+    return n
+
+
 def table_counts(rows: list[dict]) -> dict[str, int]:
     c = collections.Counter(r["kind"] for r in rows)
     c["对上但改字"] = sum(1 for r in rows if "改字" in r["note"])
@@ -1965,6 +1991,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             extra = codepoints_of(Path(ws), bk)
     norm = load_norm(bk, extra)
     same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
+    _ml0 = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _ml0:       # 混版整册包：页单外的页原样保书文，差异逐格登记（交别的线），闸的阈值不动（GM2 12-24，协调者定，53 册通用）
+        try:
+            from ..ops import pack_purity as _PP0
+            _pl0 = _PP0.load_page_list(_ml0, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)
+            _rows0 = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
+            _diff0 = mixed_outside_changes(_rows0, set(_pl0["pages"]))
+            _np = mixed_keep_outside(old["char"], old["cord"], new_char, new_cord, set(_pl0["pages"]))
+            if _diff0 and out_dir is not None:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                _of = out_dir / f"mixed_outside_diff_vol{int(chapter):02d}.tsv"
+                _of.write_text("页单外差异（包与现书文本来不一致，换包原样保书文，不落；交别的线处理）\n" + "\n".join(_diff0) + "\n", encoding="utf-8")
+                notes.append(f"混版页单外 {_np} 页原样保书文（包与书文有 {len(_diff0)} 格差异，已登记 {_of.name}，不落）")
+            elif _diff0:
+                notes.append(f"混版页单外 {_np} 页原样保书文（包与书文有 {len(_diff0)} 格差异，不落）")
+        except (OSError, ValueError):
+            pass            # 页单读不了：后面照旧报「GUJI_SWAP_MIXED_LIST 读不了」
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
