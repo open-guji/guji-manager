@@ -20,14 +20,58 @@ def test_is_pair_clf_by_channel_or_evidence():
     assert not G.is_pair_clf(None)
 
 
-def test_unaccepted_by_default_and_accepted_only_for_listed_book_pair(monkeypatch):
-    assert G.unaccepted(_rec(), "988g89tszv")            # 名单空＝没验收
+HDR = "\t".join(G.PASSLIST_COLS)
+
+
+def _pl(tmp_path, rows, hdr=HDR):
+    p = tmp_path / "passlist.tsv"
+    p.write_text(hdr + "\n" + "\n".join("\t".join(map(str, r)) for r in rows) + "\n", encoding="utf-8")
+    return str(p)
+
+
+def test_unaccepted_without_passlist(monkeypatch):
+    monkeypatch.delenv("GUJI_PAIR_CLF_PASSLIST", raising=False)
+    assert G.unaccepted(_rec(), "988g89tszv")            # 没有清单＝没验收
     assert not G.unaccepted({"channel": "match_ref"}, "988g89tszv")
-    monkeypatch.setattr(G, "_cfg", lambda: {"clf": "x", "accepted": {"988g89tszv": ["髙高"]}})
-    assert not G.unaccepted(_rec(), "988g89tszv")
-    assert G.unaccepted(_rec(), "other")                 # 别的书不算
-    assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": "德徳"}}), "988g89tszv")   # 别的对不算
-    assert G.unaccepted(_rec(), None)                    # 不知道是哪本书＝没验收
+
+
+def test_passlist_accepts_only_listed_book_pair_and_fingerprint(tmp_path, monkeypatch):
+    f = _pl(tmp_path, [("x", "髙高", "B1", 300, 0, 0.0099, "exam/b1.tsv")])
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", f)
+    assert not G.unaccepted(_rec(), "B1")
+    assert G.unaccepted(_rec(), "B2")                    # 别的书
+    assert G.unaccepted(_rec(), None)
+    assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": "德徳"}}), "B1")     # 别的对
+    assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "clf": "y"}}), "B1")         # 权重换了旧验收作废
+
+
+def test_passlist_rejects_thin_wrong_missing_cols_and_mixed_fingerprints(tmp_path, monkeypatch):
+    for rows, hdr in [
+        ([("x", "髙高", "B1", 29, 0, 0.1, "e")], HDR),                          # 考题不足 30
+        ([("x", "髙高", "B1", 300, 1, 0.02, "e")], HDR),                        # 有错
+        ([("x", "髙高", "B1", 100, 0, 0.03, "e")], HDR),                        # 合并上界 >1%（N=100）
+        ([("x", "髙高", "B1", 300, 0, 0.01, "")], HDR),                         # 考题清单位置空
+        ([("x", "髙高", "B1", 300, 0, 0.01, "e"), ("y", "德徳", "B1", 300, 0, 0.01, "e")], HDR),   # 指纹不止一个
+        ([("x", "髙高", "B1", 300, 0)], "clf\tpair\tbook\tn_exam\tn_wrong"),    # 缺列
+    ]:
+        monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, rows, hdr))
+        assert G.unaccepted(_rec(), "B1"), rows
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.tsv"))              # 读不到
+    assert G.unaccepted(_rec(), "B1")
+
+
+def test_merged_upper_across_pairs(tmp_path, monkeypatch):
+    f = _pl(tmp_path, [("x", "髙高", "B1", 150, 0, 0.02, "e"), ("x", "德徳", "B1", 150, 0, 0.02, "e")])   # 合并 N=300，上界≈0.0099
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", f)
+    assert not G.unaccepted(_rec(), "B1")
+
+
+def test_stopped_pair_is_not_accepted(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [("x", "髙高", "B1", 300, 0, 0.0099, "e")]))
+    st = tmp_path / "stopped.json"
+    st.write_text('{"B1": ["髙高"]}', encoding="utf-8")
+    monkeypatch.setenv("GUJI_PAIR_CLF_STOPPED", str(st))
+    assert G.unaccepted(_rec(), "B1")                    # 落过后用户点出不同字，该对在该书停放
 
 
 def test_conflict_code_counts_as_variant_reason():
@@ -57,24 +101,3 @@ def test_lib_text_check_marks_unaccepted_pair_clf_pending():
     lib = {"1:1:1": {"label": "髙", "provenance": "machine", "at": "", "via": ""}}
     rows = LT.classify(lib, {"1:1:1": _rec()})
     assert rows[0]["cat"] == "pending"
-
-
-def test_accepted_needs_same_weight_fingerprint(monkeypatch):
-    monkeypatch.setattr(G, "_cfg", lambda: {"clf": "new", "accepted": {"988g89tszv": ["髙高"]}})
-    assert G.unaccepted(_rec(), "988g89tszv")            # 记录里 clf=x≠new：权重换了，旧验收作废
-    assert not G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "clf": "new"}}), "988g89tszv")
-    monkeypatch.setattr(G, "_cfg", lambda: {"accepted": {"988g89tszv": ["髙高"]}})
-    assert G.unaccepted(_rec(), "988g89tszv")            # 名单没写指纹＝不认
-
-
-def test_subset_problems():
-    cv = {"clf": "x", "pairs": {"髙高": {"books": {"B1": {"tier": 3}}}}}
-    assert G.subset_problems({"clf": "x", "accepted": {"B1": ["髙高"]}}, cv) == []
-    assert G.subset_problems({}, cv) == []
-    assert any("不在 cv 过关清单" in m for m in G.subset_problems({"clf": "x", "accepted": {"B2": ["髙高"]}}, cv))
-    assert any("不在 cv 过关清单" in m for m in G.subset_problems({"clf": "x", "accepted": {"B1": ["德徳"]}}, cv))
-    assert any("指纹不同" in m for m in G.subset_problems({"clf": "y", "accepted": {"B1": ["髙高"]}}, cv))
-
-
-def test_shipped_accepted_list_is_empty():
-    assert G._cfg().get("accepted") in (None, {}), "CV0 未答「抽30格零错算不算验收」前 accepted 保持空"

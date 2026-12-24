@@ -2,9 +2,10 @@
 
 三条：
 1. 没登记的通道名一律不放：lib_backfill 只收 ``channels`` 里列的通道，本模块只管 ``pair_clf`` 与 ``pair_clf_admit_conflict`` 这两个新名字。
-2. 同义异体对只有用户点选，或**用户验收过**的分类器能定：验收前 ``pair_clf`` 的格一律当待审（本模块 ``unaccepted``）。
-   验收记在 ``config/pair_clf_accepted.json``：``{"clf": "<pair_clf.json 权重指纹>", "accepted": {"<书id>": ["髙高", …]}}``（缺省空＝没有任何书、任何对验收过）。
-   只认 ``evidence.pair_clf_admit.clf`` 与 ``clf`` 相同的格，权重换了旧验收作废（CV4 22:35Z）；名单是 cv 侧过关清单（``config/groups/pair_clf_admit.yaml``）的**子集**，不一致以 manager 为准，``subset_problems`` 报不是子集的条目。
+2. 同义异体对只有用户点选，或过关的分类器能定：验收前 ``pair_clf`` 的格一律当待审（本模块 ``unaccepted``）。
+   验收只读 CV3 的过关清单（真源一份，cv 与 manager 都读它，不另存名单；CV0 22:37Z 定稿，依据是 KX 转述的用户的话）：只认 ``evidence.pair_clf_admit.clf`` 与清单指纹相同的格；
+   读不到、缺列、指纹不一致一律不放；每个「字对×书」考题≥30 格零错，开通的对合并上界≤1%；被停放的书×对不放。
+   每个字对×书第一次落书文前先把放行清单报协调者（流程，不在代码里）。
 3. 这类字不进字形库（CV3 57d9fa40 口径；``ops.lib_backfill.released_by_pair_form`` 已挡，本模块的 ``is_pair_clf`` 是同一判法）。
 """
 from __future__ import annotations
@@ -15,7 +16,6 @@ from pathlib import Path
 
 PAIR_CLF_CHANNEL = "pair_clf"
 PAIR_CLF_CONFLICT_CODE = "pair_clf_admit_conflict"      # 待审疑问码：整理本字／坐标对位字／库首位是该对另一个字，留审（evidence.pair_clf_admit_conflict）
-_CFG = Path(__file__).with_name("config") / "pair_clf_accepted.json"
 
 
 def is_pair_clf(rec: dict | None) -> bool:
@@ -25,43 +25,66 @@ def is_pair_clf(rec: dict | None) -> bool:
     return bool(r.get("channel") == PAIR_CLF_CHANNEL or ev.get("pair_clf_admit"))
 
 
-@lru_cache(maxsize=1)
-def _cfg() -> dict:
+#: 过关清单（CV3 用脚本出，真源只此一份；CV0 22:37Z 定稿，依据是 KX 转述的用户的话，非用户在本项目所说）：
+#: TSV，表头必须有这七列，缺一列整份不收：权重指纹 clf、字对 pair、书 book（工作区 id）、考题数 n_exam、错数 n_wrong、上界 upper（95%，0~1）、考题清单位置 exam_path。
+#: 位置：环境变量 GUJI_PAIR_CLF_PASSLIST（缺省关＝没有任何对过关）。验收只看没拿来训练的用户点选。
+PASSLIST_COLS = ("clf", "pair", "book", "n_exam", "n_wrong", "upper", "exam_path")
+MIN_EXAM = 30            # 每个「字对×书」至少这么多格考题、零错
+MAX_MERGED_UPPER = 0.01  # 开通的对合并错率上界
+#: 书×对停放名单（落过后用户点出不同的字，该对在该书自动停放并退回本批；``GUJI_PAIR_CLF_STOPPED`` 指向的 JSON：{"<书>": ["髙高", …]}）
+STOPPED_ENV = "GUJI_PAIR_CLF_STOPPED"
+
+
+def _read_passlist(path: str | None) -> tuple[str | None, dict]:
+    """→ (权重指纹, {(书, 对)}) 通过项；读不到、缺列、指纹不止一个、行不合格＝都不放（返回空）。"""
+    import csv, os
+    path = path or os.environ.get("GUJI_PAIR_CLF_PASSLIST")
+    if not path:
+        return None, {}
     try:
-        d = json.loads(_CFG.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        with open(path, encoding="utf-8", newline="") as f:
+            rd = csv.DictReader(f, delimiter="\t")
+            if not rd.fieldnames or any(c not in rd.fieldnames for c in PASSLIST_COLS):
+                return None, {}
+            rows = [r for r in rd if r.get("clf")]
+    except OSError:
+        return None, {}
+    fps = {r["clf"] for r in rows}
+    if len(fps) != 1:
+        return None, {}
+    ok: dict = {}
+    for r in rows:
+        try:
+            n, w, up = int(r["n_exam"]), int(r["n_wrong"]), float(r["upper"])
+        except (ValueError, TypeError):
+            continue
+        if any(not (r.get(c) or "").strip() for c in PASSLIST_COLS) or n < MIN_EXAM or w != 0 or not (0 <= up <= 1):
+            continue
+        ok[(r["book"].strip(), r["pair"].strip())] = n
+    # 合并：全部开通的对 0 错、合并 95% 上界 = 1-0.05^(1/N) 须 ≤ 1%（N≥299）；不够就一对都不开
+    N = sum(ok.values())
+    if not ok or 1 - 0.05 ** (1 / N) > MAX_MERGED_UPPER:
+        return next(iter(fps)), {}
+    return next(iter(fps)), ok
 
 
-def _accepted() -> dict[str, frozenset]:
-    d = _cfg().get("accepted") or {}
-    return {str(b): frozenset(str(p) for p in (ps or [])) for b, ps in d.items()}
+def _stopped(book: str | None, pair: str | None) -> bool:
+    import os
+    p = os.environ.get(STOPPED_ENV)
+    if not p:
+        return False
+    try:
+        return str(pair) in {str(x) for x in (json.loads(Path(p).read_text(encoding="utf-8")).get(str(book)) or [])}
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
-def _accepted_clf() -> str | None:
-    return _cfg().get("clf") or None
-
-
-def accepted(book: str | None, pair: str | None, clf: str | None = None) -> bool:
-    """这本书、这一对、这版权重的分类器放行是不是用户验收过。读不到配置、没列、没给权重指纹或指纹不同＝没验收。"""
-    fp = _accepted_clf()
-    return bool(book and pair and fp and clf == fp and str(pair) in _accepted().get(str(book), frozenset()))
-
-
-def subset_problems(mine: dict, cv_admit: dict) -> list[str]:
-    """manager 验收名单 ``mine``（{"clf","accepted"}）是不是 cv 过关清单 ``cv_admit``（pair_clf_admit/1：clf、pairs{对:{books:{书:{…}}}}）的子集。
-    返回问题列表（空＝是子集）：权重指纹不同、某书某对不在 cv 清单里。"""
-    out: list[str] = []
-    acc = (mine or {}).get("accepted") or {}
-    if acc and (mine or {}).get("clf") != (cv_admit or {}).get("clf"):
-        out.append(f"权重指纹不同：manager {(mine or {}).get('clf')!r} ≠ cv {(cv_admit or {}).get('clf')!r}")
-    pairs = (cv_admit or {}).get("pairs") or {}
-    for b, ps in sorted(acc.items()):
-        for p in ps or []:
-            if b not in ((pairs.get(p) or {}).get("books") or {}):
-                out.append(f"{b} 的 {p} 不在 cv 过关清单里")
-    return out
+def accepted(book: str | None, pair: str | None, clf: str | None = None, passlist: str | None = None) -> bool:
+    """这本书、这一对、这版权重的分类器放行是不是过关（CV3 过关清单）。读不到清单、缺列、指纹不一致、该对没过关、合并上界超 1%、该对被停放＝没验收。"""
+    if not (book and pair and clf) or _stopped(book, pair):
+        return False
+    fp, ok = _read_passlist(passlist)
+    return bool(fp and clf == fp and (str(book), str(pair)) in ok)
 
 
 def _pair_of(rec: dict) -> str | None:
