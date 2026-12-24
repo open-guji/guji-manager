@@ -83,6 +83,13 @@ def cmd_main_audit(a, books: list[str]) -> int:
         extra = f"：{len(r['bad_pages'])} 页 {r['bad_cells']} 格（页 {','.join(map(str, r['bad_pages'][:12]))}）" if r["bad_pages"] else ""
         print(f"{r['book']}\t{r['label']}\t{r['status']}{extra}")
     print(f"报告：{write_report(str(Path(a.workspace).resolve()), rows)}")
+    try:                                    # 列首缺字（口径 F，只告警不拦；没参校本印「未核」，GM2 12-24）
+        from ..ops import head_gap_report as HG
+        for b in books:
+            f = HG.find_book_text_char(Path(a.book_text), a.text_id, b)
+            print(f"{b}\t" + (HG.head_gap_line(HG.head_gap_check(f, a.text_id, b)) if f else "列首缺字：未核（读不到书文 char.json）"))
+    except Exception as e:                  # noqa: BLE001
+        print(f"列首缺字：未核（{type(e).__name__}: {e}）")
     if getattr(a, "fix", False):
         from ..online_lists import _cfg, _pypath
         ws = str(Path(a.workspace).resolve())
