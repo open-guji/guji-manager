@@ -37,6 +37,56 @@ def old_cv_on_v01(spec: dict, stage: str | None, cv_tag: str | None) -> str | No
             f"不读 text_decision，重放会丢掉已落的人裁。换 cv ≥ 0.11（最好 ≥ 0.11.29）；确要用旧 cv 交加 --waive-old-cv")
 
 
+_FLOOR_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "cv_floor_by_ws.json"
+
+
+def _spec_cv(spec: dict, cv_tag: str | None) -> str | None:
+    """本单实际会用的 cv：单子 book_overrides.cv_version（有就看它）＞ --cv／提交往前最近的 tag（``cv_tag`` 已解好的）。
+    册 yaml 钉的 cv_version 不在单子里：它与 --cv 不一致时 cv 侧 CorpusDrift 直接拒跑，所以以单子带的为准（12-24，QTW 问）。"""
+    ov = (spec.get("book_overrides") or {}).get("cv_version")
+    if ov:
+        s = str(ov).strip()
+        return s if s.startswith("v") else "v" + s
+    return cv_tag
+
+
+def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
+    """来路改正过的书：本单 cv 低于 ``tools/dianjiao/cv_floor_by_ws.json`` 里该书（或该册）的下限，返回拒绝理由，否则 None。
+    下限可写成字符串（整书）或 ``{"vols": {"册": "vX.Y.Z"}}``（只这几册）。书取 ``spec.ws_glob`` 或 ``ws_repo`` 的第一段（书 ID）。
+    单子里认不出书（没 --book-id／ws_glob／ws_repo）时不静默放过：返回提示由调用方放进 notes（见 check）。"""
+    import json
+    if spec.get("kind") not in LIGHT_KINDS:
+        return None
+    bid = str(spec.get("ws_glob") or spec.get("ws_repo") or "").split("-", 1)[0]
+    try:
+        floors = json.loads(_FLOOR_F.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    floor = floors.get(bid)
+    if isinstance(floor, dict):
+        vols = floor.get("vols") or {}
+        v = str(spec.get("book") or "")
+        floor = vols.get(v) or vols.get(v.lstrip("0")) or next((x for k, x in vols.items() if k.lstrip("0") == v.lstrip("0")), None)
+    if not floor:
+        return None
+    tag = _spec_cv(spec, cv_tag)
+    t, f = cv_tuple(tag), cv_tuple(floor)
+    if t is None:
+        return (f"书 {bid} 册 {spec.get('book')}：解不出本单 cv 版本，而该书有 cv 下限 {floor}（来路改正后局部重算一律用 ≥{floor}）。"
+                f"请用 --cv vX.Y.Z（≥{floor}）交；确要用旧 cv 加 --waive-old-cv")
+    if t < f:
+        return (f"书 {bid} 册 {spec.get('book')}：本单 cv {tag} < {floor}。该书来路改正后以后局部重算一律用 cv ≥ {floor}（书线书面答应）；"
+                f"确要用旧 cv 加 --waive-old-cv")
+    return None
+
+
+def cv_floor_unknown_book(spec: dict) -> str | None:
+    """单子认不出是哪本书（没 ws_glob／ws_repo）而 rerun／ab：提示一句（不拦），免得以为预检查过了。"""
+    if spec.get("kind") not in LIGHT_KINDS or spec.get("ws_glob") or spec.get("ws_repo"):
+        return None
+    return f"册 {spec.get('book')}：单子没带 --book-id／ws_glob／ws_repo，认不出是哪本书，cv 下限预检（cv_floor_by_ws）没能判；请带 --book-id"
+
+
 DECISIONS_CV = (0, 10, 68)      # 12-13 起 cv 读 feedback/decisions/（text_decision）；更早的只读 events/（CV0 12-22）
 
 
@@ -445,6 +495,10 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
             p = old_cv_on_v01(spec, st, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
             if p:
                 problems.append(p)
+    if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
+        p = cv_floor_by_ws(spec, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
+        if p:
+            problems.append(p)
     if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:
         tag = cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv"))
         t = cv_tuple(tag)
@@ -491,4 +545,8 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
         h = big_run_hint(spec, n)
         if h:
             notes.append(h)
+    if not waive_old_cv:
+        q = cv_floor_unknown_book(spec)
+        if q:
+            notes.append(q)
     return problems, notes

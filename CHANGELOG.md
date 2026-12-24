@@ -6,6 +6,33 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.131] - 2026-12-24
+
+> 发版说明（GM2）：①交单预检按书 cv 下限（tools/dianjiao/cv_floor_by_ws.json：全唐文 v0.12.21、脉经 v0.12.22、殿本 v0.12.21）②字形库入口按批名前缀挡 AI 批 ③码位归一：用户定过全书归一的对（別→别）人裁级也过码位表 ④写决定入口核锚框、整批对不上拒写；land-web 给本人同字票补确认事件 ⑤verify_cv 把 cv 钉解成提交号再比（tag 对象号不再误判）⑥dev 红测试修复（cv 门面、import 环）⑦已复核批名单支持通配（fnmatch），加 zuzi-ai 批 ⑧land-web 同字本人票补确认事件，票后有更晚且字不同的人裁则不补。待审合并丢旧版本（aeeece96）、guji pending compact 未带，等「少见字头待审」线审。
+
+- col_leak：新增 jiazhu_lump_cells（夹注列一格盖多行，全上古文 023:150:2 型）与指标 CUT.JIAZHU_LUMP_CELLS，只告警，名字待 CV0 登记；阈值见 config/cut_conservation.json jiazhu_lump。(CV2)
+- seg pin：整列钉格表「中间缺一整段」也拒写（产物格没被钉里任何一格盖住的 ≥3 个，首尾在、中间 blank 丢了：全上古文 023:145:4 型；删一两个多切格、合并不报），写进 --allow-partial 才放行。(CV2)
+- admit_gap：缺口日报先剔掉标了「不建库」的（payload.no_glyph_lib 或备注含「不建库」），单列「标了不建库」，免得把用户明说不建库的格报成真缺口（史記「解」两格教训）。
+- 新增 anchor_check：写入口（decisions_sync.submit_events）按现行切分产物核事件锚框：对不上／框落在别格（镜像框典型）；GUJI_ANCHOR_CHECK=warn（缺省）／reject／off；没有产物不核。
+- anchor_check 加整批规矩：同批对不上占多数或 ≥3 条左右镜像，缺省整批拒写；补写旧框的旧人裁用 GUJI_ANCHOR_CHECK_ALLOW=<理由> 放行（reanchor 自带）。
+- 书码位优先于拆判豁免表加 別→别（用户 12-23 定全唐文全书归一为「别」）：码位表有 別→别 的书，放行归一照表走，不受 cv 拆判字组 bie 豁免；人裁仍原样。
+- 新增 `guji_manager/ops/char_replace.py`：整书批量单字替换（只改字、不换包不改号，人裁保留，改前后逐格比对，落字四步一并做）。
+- collect 落字前也查 `不落人裁格.tsv`（原只有 land-web）：按 u 挡住的人裁字不落（全唐文 004 的 3 格人裁「別」，用户统一用「别」）。
+- decision from-artifact：事件信封 extra._ev 补齐，锚带 u；册 yaml 有 source_rev 的必带进锚，读不到中心库或锚缺 source_rev 就拒收（12-24 康熙整簇 295 格因锚缺 source_rev 被 cv 换图源闸静默丢弃）。
+- 新增 `python -m guji_manager.ops.gate_gap`：日报，数「人裁被换图源闸丢且同 u 无顶替」的格数，不为 0 退出码 1。
+- 混版整册包（GUJI-868，用户 12-23 18:47 PST「只重认漏字的页」、22:15 PST「恢复，继续进行了。都按建议走」确认）：`guji products pack push --mixed-list <页单.tsv> [--mixed-book 三国志]`，纯净性检查只对页单里本册的页放宽「同一册不能混用新旧 cv 版本」，名单外的页照旧算混版本、标 main 照拦；包 manifest 的 `purity.mixed_allowed` 记页单文件名、sha256、页、各页 cv 版本。页单不写死、不是总开关。换包：`GUJI_SWAP_MIXED_LIST=<页单> [GUJI_SWAP_MIXED_BOOK=书名]` 时，页单外的页对照旧书文必须逐格一样（改号、删、新增、字不同都拦）。编号账、续账、retire 闸不放宽。
+- PATCH（GM2，急修）：存包后「待核 0 字页」的单子记结果用了任务库不认的 kind=pending_zero，整批回滚、单子失败（#31547）；改记 kind=check、name=pending_zero。0.8.114 起就有这个坑，凡有待核 0 字页的单子存结果这步都会失败。加测试：runner 里所有 add_result 的 kind 必须在任务库约束之内。
+- 新增 `guji decision reanchor <ws> <旧id…> [--apply]`：给已有人裁补 source_rev 另写一行（新 id `<旧id>~ra`），字／level／时间／note／标记照抄，只补锚，extra.reanchor_of 记旧 id；缺省干跑，写前核不变量。
+- DecisionsClient.submit／submit_many：册 yaml 设了 source_rev 的书，带事件信封的决定锚缺 source_rev 自动补并在 stderr 提示；没信封的人裁／读者决定提示（GUJI_NO_SRCREV_CHECK=1 关闭）。
+- 待审条目写入口：开着的条目 doc.review 若是 human（关卡后重开残留）一律清回 pending 并去掉 resolved_level，免得网页把重开卡当已裁藏起来（Web 12-24，17 张重开卡被藏；GM2）。
+- pending resolve 加 --resolved-level ai：AI 放行后关卡在条目 doc 里记 resolved_level=ai（要同时给 --event 和以「AI 放行」开头的 --why），网站／筛选可和人裁区分（GM2 12-24，汉书 72 格口径 B）。
+- PATCH（GM2，急修）：执行机自取密钥仓（领单前取最新 main 重导环境，0.8.128 引入）缺省关闭：用户尚未同意（Hub GUJI-846 等答复）。环境变量 GUJI_SECRETS_REFRESH=1 才开；关着时不 fetch、不解密、不导环境，心跳 note 写「自取密钥仓：关」。
+- settle_sync 复审分支：页面点选（artifact／整簇点选，level=human）的事件按点选时间（evidence.clicked_at／recheck_page.at，缺则事件 ts）比重挂时间，晚于重挂才关，不再被 no_ballot_kept 当网站投票人挡下；没有可靠点选时间的仍保持开着（GM2 12-24，康熙整簇点选 42 张复审卡）。
+- settle_sync 页面点选识别补：重问页逐格点选（channel_detail=requery_page／selection=逐格点选），及「点名落字」（land-web --cell-file，note=evt_<批>）派生事件取出处点选事件的点选时间（GM2 12-24，KX 批 R-kx-requery-1224 的 34 张复审卡）。
+GM3：殿本 AI 批登记（用户 12-23 22:30 PST「都按建议」，GUJI-878 评论 15366）：zm-ai-confirm-20261223i/j/k/l、20261224a（88 格）、zm-split-bian-20261223（遍 42 格）进已复核批；AI不落格加 3 条（霍靃、𦊨罝 异体对，遍批 01 册 1 格），删 3 条已补 ctx 的缺 ctx 行。
+- MINOR（12-24，Model 线）：新增 `tools/dianjiao/entity_near.py`：标完专名后查「一字之差」（裘日修→裘曰修、素間→素問），证据＝book-index 实体库名表＋各书已标专名次数＋cv 上下文模型；只报不改，逐格看图再裁。
+- PATCH（12-24，Model 线，GM3 反馈）：`entity_near.py` 不报异体对；cv 太旧没有上下文模型时说清怎么办、退出码 2。
+
 ## [0.8.130] - 2026-12-24
 
 > 发版说明（GM2）：①码位放行「別→别」按书码位表归一（只对本书码位表里有这条映射的书生效：全唐文；殿本表是反向的别→別，其余书没有，不动），加整书批量单字替换命令 char_replace；②消费端「批名单不进字形库」（殿本 zm-* 批，不进字形库）；③collect 落字前同 land-web 查不落人裁格.tsv；④settle_sync 认重问页逐格点选；整簇前缀补老批名；from-artifact 补事件信封。

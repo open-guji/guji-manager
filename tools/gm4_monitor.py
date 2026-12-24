@@ -68,13 +68,13 @@ _STALE_RE = re.compile(r"页表\s*rev|格号不在现行账|没字可比|重切|
 
 
 def _human_admissions(ws):
-    """该册 provenance=human 且没标 stale 的刻例：[{ev, rb}]。按主键（ws, instance_id）翻页读一遍，每页 5000 行。"""
+    """该册 provenance=human（或来路改正过、evidence 带 prov_fix）且没标 stale 的刻例：[{ev, rb}]。按主键（ws, instance_id）翻页读一遍，每页 5000 行。"""
     out, last = [], ""
     while True:
         rows = q(f"SELECT instance_id, provenance, json_extract(evidence,'$.event') ev, json_extract(evidence,'$.rebind_from') rb, "
-                 f"json_extract(evidence,'$.stale') st FROM glyph_admissions WHERE ws='{ws}' AND instance_id>'{last.replace(chr(39), chr(39)*2)}' "
+                 f"json_extract(evidence,'$.stale') st, json_extract(evidence,'$.prov_fix') pf FROM glyph_admissions WHERE ws='{ws}' AND instance_id>'{last.replace(chr(39), chr(39)*2)}' "
                  f"ORDER BY instance_id LIMIT 5000")
-        out += [{"ev": r["ev"], "rb": r["rb"]} for r in rows if r["provenance"] == "human" and r["st"] is None and r["ev"]]
+        out += [{"ev": r["ev"], "rb": r["rb"]} for r in rows if (r["provenance"] == "human" or r.get("pf")) and r["st"] is None and r["ev"]]   # 来路改正（provenance→auto、带 prov_fix）的也算：它们本来是人裁来路
         if len(rows) < 5000:
             return out
         last = rows[-1]["instance_id"]

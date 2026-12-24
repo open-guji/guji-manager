@@ -206,7 +206,7 @@ def cmd_pack(args) -> None:
             print(f"ⓘ {nomain}：新册首跑也不自动标 main（要标用 guji products pack promote）", file=sys.stderr)
         if incomplete and first_run:
             print(f"ⓘ 没跑完的包（{incomplete}）：新册首跑也不自动标 main", file=sys.stderr)
-        purity = None if (args.steps or args.no_purity) else _purity(args.book, root)
+        purity = None if (args.steps or args.no_purity) else _purity(args.book, root, getattr(args, "mixed_list", None), getattr(args, "mixed_book", None))
         page_check = _page_check(args, root)
         info = PK.push_products(args.book, root, label=args.label, change=args.change,
                                 vers=vers, purity=purity, page_check=page_check, incomplete=incomplete,
@@ -276,14 +276,22 @@ def _page_check(args, root: Path) -> dict:
     return pc
 
 
-def _purity(book: str, root: Path) -> dict:
+def _purity(book: str, root: Path, mixed_list: str | None = None, mixed_book: str | None = None) -> dict:
     """存包前查纯净性（`ops/pack_purity`，A32 精校前移 A2/A3）：混版本、图源对不上。只读；查不成记 error，不挡存包。"""
     from .ops import pack_purity as PP
     from ._cv import default_products_root
     if Path(root).resolve() != Path(default_products_root()).resolve():
         return {"pure": None, "error": "产物根不是本机缺省的（--root），引擎看不到它，没查"}
+    page_list = None
+    if mixed_list:                      # GUJI-868：只有页单文件里的页允许混版本；文件名与哈希记进 manifest
+        try:
+            page_list = PP.load_page_list(mixed_list, mixed_book, book)
+        except (OSError, ValueError) as e:
+            print(f"✗ --mixed-list 读不了：{e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"ⓘ 页单 {page_list['file']}（sha256 {page_list['sha256'][:12]}…）本册 {len(page_list['pages'])} 页允许混版本", file=sys.stderr)
     try:
-        pur = PP.check(book, root)
+        pur = PP.check(book, root, **({"page_list": page_list} if page_list else {}))
     except Exception as e:  # noqa: BLE001
         pur = {"pure": None, "error": f"{type(e).__name__}: {e}"[:300]}
     print(f"纯净性：{PP.describe(pur)}", file=sys.stderr if pur.get("pure") is False else sys.stdout)
@@ -444,6 +452,9 @@ def add_parser(sub) -> None:
     p.add_argument("--report", default=None, help="pack push：这次 diff 的报告目录（含 report.md），抄进实验记录")
     p.add_argument("--summary", default=None,
                    help="pack push：实验记录开头的摘要（目的、改了什么、怎么跑、结论）；@文件 读文件")
+    p.add_argument("--mixed-list", default=None,
+                   help="pack push：混版本页单文件（TSV，书 册 页 …；GUJI-868）。只有单里本册的页允许与整册不是同一版 cv，其余照旧算混版本、标 main 会拦；文件名和哈希记进包 manifest")
+    p.add_argument("--mixed-book", default=None, help="pack push：页单里按这个书名（如 三国志）取行；不给取所有书的本册号行")
     p.add_argument("--no-purity", action="store_true",
                    help="pack push：不查纯净性（混版本、图源，见 ops/pack_purity）")
     p.add_argument("--no-record", action="store_true",

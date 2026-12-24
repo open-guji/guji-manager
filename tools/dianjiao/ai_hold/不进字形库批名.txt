@@ -7,3 +7,13 @@ zm-split-bian-20261223
 zm-split-yin-20261222
 zm-split-gong-20261223
 zm-split-li-20261223
+# claude-zuzi 批（来源见 ai-team domain/GM/GM4/claude-zuzi-69格-来源说明-1224.md），GM3 复核登已复核批前不进字形库（GM4 12-24；前缀匹配，含 20261223c／20261224／20261224b）
+R-995ejelvk0-zuzi-ai-
+R-988g3f0wsu-zuzi-ai-
+R-988g89tszv-zuzi-ai-
+R-988g25ri0x-zuzi-ai-
+R-99k3i35yww-zuzi-ai-
+R-96mid1ogzk-zuzi-ai-
+R-988g44mdch-zuzi-ai-
+zuzi-ai-20261224
+R-*-zuzi-ai-*

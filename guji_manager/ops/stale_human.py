@@ -171,22 +171,27 @@ def central_rows(ws: str, book: str) -> list[dict] | None:
         from ..decisions_client import DecisionsClient
         c = DecisionsClient()
         from ..volkey import spellings
+        from ..reader_vote import reader_confirmed
         names = spellings(book)
         out: list[dict] = []
         seen: set = set()
         for nm in names:
             seq = 0
-            while True:
-                rows, seq, more = c.rows_page(ws, since_seq=seq, level="human", book=nm)
-                for r in rows:
-                    ck = str(r.get("cell_key") or "")
-                    if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == _vol_norm(book):
-                        r = dict(r, cell_key=book + ck[ck.index(":"):])
-                    if r.get("id") is None or r.get("id") not in seen:
-                        seen.add(r.get("id"))
-                        out.append(r)
-                if not more:
-                    break
+            for lv in ("human", "reader"):
+                seq = 0
+                while True:
+                    rows, seq, more = c.rows_page(ws, since_seq=seq, level=lv, book=nm)
+                    for r in rows:
+                        if lv == "reader" and not reader_confirmed(r):
+                            continue
+                        ck = str(r.get("cell_key") or "")
+                        if ":" in ck and _vol_norm(ck.split(":", 1)[0]) == _vol_norm(book):
+                            r = dict(r, cell_key=book + ck[ck.index(":"):])
+                        if r.get("id") is None or r.get("id") not in seen:
+                            seen.add(r.get("id"))
+                            out.append(r)
+                    if not more:
+                        break
         return out
     except Exception:  # noqa: BLE001
         return None

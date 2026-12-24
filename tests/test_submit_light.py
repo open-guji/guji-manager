@@ -15,13 +15,13 @@ def test_old_cv_blocked_only_after_v01():
 
 
 def test_check_waive_and_hint():
-    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300"}
+    sp = {"kind": "rerun", "book": "01", "cv_ref": "v0.10.1", "pages": "1-300", "ws_glob": "x-*"}
     p, n = L.check(sp, stage="released", n_human=0)
     assert p and n and "300" in n[0]
     p, _ = L.check(sp, waive_old_cv=True, stage="released", n_human=0)
     assert not p
-    assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=121)[1]
-    assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30"}, stage="fine", n_all=120)[1]
+    assert L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30", "ws_glob": "x-*"}, stage="fine", n_all=121)[1]
+    assert not L.check({"kind": "rerun", "book": "1", "pages": "all", "cv_ref": "v0.11.30", "ws_glob": "x-*"}, stage="fine", n_all=120)[1]
     assert L.page_span("3-6,9") == 5 and L.page_span("all") is None
 
 
@@ -675,3 +675,29 @@ def test_actor_strict_blocks_anonymous_submit(monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_ANON_SUBMIT")
     monkeypatch.setenv("GUJI_JOBS_WHO", "CV2")
     assert cli._actor(strict=True) == "CV2"
+
+
+def test_cv_floor_by_ws():
+    sp = {"kind": "rerun", "book": "040", "ws_glob": "995ejelvk0-*"}
+    assert L.cv_floor_by_ws(sp, "v0.12.18")
+    assert L.cv_floor_by_ws(sp, "v0.12.21") is None
+    assert L.cv_floor_by_ws({"kind": "rerun", "book": "01", "ws_glob": "988g89tszv-*"}, "v0.11.30") is None
+    assert L.cv_floor_by_ws({"kind": "rerun", "book": "01"}, "v0.1.0") is None
+    assert L.cv_floor_by_ws({"kind": "bench", "book": "01", "ws_glob": "995ejelvk0-*"}, "v0.1.0") is None
+
+
+def test_cv_floor_override_and_vols(tmp_path, monkeypatch):
+    import json
+    f = tmp_path / "f.json"
+    f.write_text(json.dumps({"995ejelvk0": "v0.12.21", "98y4ks162q": {"vols": {"01": "v0.12.21"}}}), encoding="utf-8")
+    monkeypatch.setattr(L, "_FLOOR_F", f)
+    sp = {"kind": "rerun", "book": "040", "ws_glob": "995ejelvk0-*"}
+    # yaml 旧、覆盖新 → 放行（单子带 override cv_version=0.12.21，--cv 是旧的）
+    assert L.cv_floor_by_ws({**sp, "book_overrides": {"cv_version": "0.12.21"}}, "v0.10.35") is None
+    # yaml 新（--cv 新）、覆盖旧 → 拦
+    assert L.cv_floor_by_ws({**sp, "book_overrides": {"cv_version": "0.10.35"}}, "v0.12.21")
+    # 按册：册 01 拦、册 02 不拦
+    mj = {"kind": "rerun", "ws_glob": "98y4ks162q-*"}
+    assert L.cv_floor_by_ws({**mj, "book": "01"}, "v0.10.53")
+    assert L.cv_floor_by_ws({**mj, "book": "02"}, "v0.10.53") is None
+    assert L.cv_floor_unknown_book({"kind": "rerun", "book": "01"})

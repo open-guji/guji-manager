@@ -358,6 +358,23 @@ def table_tsv(rows: list[dict], vol: int, punct: dict | None = None, entity: dic
     return "\n".join(out) + "\n"
 
 
+def mixed_outside_changes(rows: list[dict], allowed_pages: set[int]) -> list[str]:
+    """对照表里页不在 ``allowed_pages`` 的、有变动的行（改号／删／新增，或字不同）→ ["页:列:序 类别 旧→新", …]。
+    混版整册包换包用：名单外的页必须与旧书文逐格一样（GUJI-868）。"""
+    out = []
+    for r in rows:
+        a = r.get("old") or r.get("new") or ""
+        try:
+            pg = int(a.split(":")[0])
+        except ValueError:
+            continue
+        if pg in allowed_pages:
+            continue
+        if r["kind"] != "同格" or (r.get("oc") or "") != (r.get("nc") or ""):
+            out.append(f"{a} {r['kind']} {r.get('oc') or '空'}→{r.get('nc') or '空'}")
+    return out
+
+
 def table_counts(rows: list[dict]) -> dict[str, int]:
     c = collections.Counter(r["kind"] for r in rows)
     c["对上但改字"] = sum(1 for r in rows if "改字" in r["note"])
@@ -2065,6 +2082,18 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
     for _e in _drop_errs:
         problems.append("保留清单 " + _e)
+    _ml = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _ml:        # 混版整册包（GUJI-868）：只有页单里的页允许与旧书文不同，名单外的页必须逐格不变
+        try:
+            from ..ops import pack_purity as _PP
+            _pl = _PP.load_page_list(_ml, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)
+            _bad = mixed_outside_changes(rows, set(_pl["pages"]))
+            notes.append(f"混版页单 {_pl['file']}（sha256 {_pl['sha256'][:12]}…）本册 {len(_pl['pages'])} 页允许变动")
+            if _bad:
+                problems.append(f"页单外的页有变动 {len(_bad)} 格（混版整册包只允许页单里的页变，名单外必须与旧书文逐格一样）："
+                                + "；".join(_bad[:8]))
+        except (OSError, ValueError) as _e:
+            problems.append(f"GUJI_SWAP_MIXED_LIST 读不了（{_e}）：不换")
     if merge and ws is not None:      # 排除名单清空旧字（GM2 12-24，三国志 15 col1 欽定四庫全書）：旧书文有字、新包有格却被 pipeline 排除名单排掉
         try:
             from . import excluded_check as _EX

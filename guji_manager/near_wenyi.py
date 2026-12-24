@@ -513,6 +513,7 @@ def cmd_recheck(a) -> int:
     取中心库里这本书 AI 级文意放行的格（`text_decision` extra.basis），用产物里的库首位（glyph_match 第一候选）、整理本字（align_ref）、
     机器字（seed_admit）补齐，再过三道拦，列出现在会被拦的格。不写库、不改事件；有人裁覆盖的格跳过。需先 `guji products pack fetch`。"""
     from .decisions_client import DecisionsClient
+    from .reader_vote import reader_confirmed
     if not (a.bookid and a.products and a.out):
         raise SystemExit("✗ recheck 要 <书id> --products <产物根>/<书id> --out <tsv>")
     basis = [b for b in (a.basis or "wenyi_majority,wenyi_2lu").split(",") if b]
@@ -524,15 +525,17 @@ def cmd_recheck(a) -> int:
     import time
     cl = DecisionsClient()
     latest: dict[str, tuple] = {}
-    for level in ("ai", "human"):
+    for level in ("ai", "human", "reader"):
         cur = 0
         while True:
             rows, cur, more = cl.rows_page(a.bookid, since_seq=cur, level=level)
             for r in rows:
                 if r.get("kind") != "confirm":
                     continue
-                if level == "human":
+                if level == "human" or (level == "reader" and reader_confirmed(r)):    # 网站票先记 reader 级，land-web 核过才置 confirmed=1，同样算人裁（Web 12-24）
                     human.add(r["cell_key"])
+                    continue
+                if level == "reader":
                     continue
                 ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
                 if ex.get("basis") in basis and (r["cell_key"] not in latest or r["ts"] > latest[r["cell_key"]][1]):

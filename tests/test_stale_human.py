@@ -146,3 +146,21 @@ def test_central_rows_reads_all_volume_spellings(monkeypatch):
     monkeypatch.setattr(DC, "DecisionsClient", C)
     rows = SH.central_rows("w", "01")
     assert {r["value"] for r in rows} == {"總", "務"} and {r["cell_key"] for r in rows} == {"01:88:6:6b"}
+
+
+def test_central_rows_counts_confirmed_reader_ballots(monkeypatch):
+    """网站票先记 reader 级，land-web 核过置 confirmed=1 才算人裁（Web 12-24）：central_rows 要读到，且不读未确认的。"""
+    from guji_manager import decisions_client
+    from guji_manager.ops import stale_human
+
+    data = {"human": [{"id": "h1", "cell_key": "01:1:1:1"}],
+            "reader": [{"id": "r1", "level": "reader", "confirmed": 1, "cell_key": "01:1:1:2", "by": "member:x"},
+                       {"id": "r2", "level": "reader", "confirmed": 0, "cell_key": "01:1:1:3", "by": "member:x"}]}
+
+    class Fake:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, **kw):
+            return (data[level] if book == "01" else []), 0, False
+
+    monkeypatch.setattr(decisions_client, "DecisionsClient", Fake)
+    ids = {r["id"] for r in stale_human.central_rows("w", "01") or []}
+    assert ids == {"h1", "r1"}

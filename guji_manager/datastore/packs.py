@@ -788,6 +788,11 @@ def describe_purity(purity: dict | None) -> str:
     bits = []
     if purity.get("code_mixed"):
         bits.append("代码对不上（混版本）：" + "、".join(f"{s} {n} 页" for s, n in purity["code_mixed"].items()))
+    ma = purity.get("mixed_allowed")
+    if ma:
+        vs = sorted({v for v in (ma.get("versions") or {}).values()})
+        bits.append(f"页单放行的混版本页 {len(ma.get('pages') or [])} 页（页单 {ma.get('file')} sha256 {str(ma.get('sha256'))[:12]}…"
+                    + (f"，版本 {'、'.join(vs)}" if vs else "") + "；只限单内页）")
     s = purity.get("source") or {}
     st = s.get("status")
     if st == "mismatch":

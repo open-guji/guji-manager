@@ -308,7 +308,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
@@ -720,6 +720,25 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
         if cp:                                  # 本人在切分档自己点选／填的字：同时落一条定字 confirm（原 seg_defect 事件保留，切分问题照样进待修）
             extra.append(_row(cp, f"evt_{batch}_{len(votes) + len(extra) + 1:06d}", len(votes) + len(extra) + 1))
     return extra if only_confirm else out + extra     # only_confirm：存量补账（seg_confirm_backfill）只要 confirm 行
+
+
+def same_char_owner_events(ready: list[dict], batch: str, reviewer: str, ts: str, books_dir, prior: dict | None = None) -> list[dict]:
+    """本人票（网站票行 ``_td``）票字＝书文现字、这轮不改文本的：返回带 ``anchor.source_rev`` 的 human confirm 行（换过图源的册才写）。
+    选「空（无字）」类（choice 非 char）不在此列：它们要改书文，不能当同字处理。"""
+    from ._cv import RevGate
+    gate = RevGate(books_dir=books_dir)
+    def _has_ev(v):          # 同（册,u）已有同字、带 source_rev 的 human 行：不再写（GM2 12-24）
+        pr = (prior or {}).get((v.get("_vol"), int(v["u"]))) if isinstance(v.get("u"), int) else None
+        return bool(pr and pr.get("level") == "human" and pr.get("shape") == v.get("char") and pr.get("src_rev") is not None)
+    def _superseded(v):      # 同（册,u）已有更晚、字不同的人裁：旧票不补事件（票的字已被后来裁定取代）
+        pr = (prior or {}).get((v.get("_vol"), int(v["u"]))) if isinstance(v.get("u"), int) else None
+        return bool(pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v.get("char"))
+    same = [v for v in ready if isinstance(v.get("_td"), dict) and not v.get("_changed") and not v.get("_no_event")
+            and v.get("choice") == "char" and v.get("char") and is_owner_vote(v) and v.get("_vol") and gate.rev(v["_vol"]) is not None
+            and not _has_ev(v) and not _superseded(v)]
+    if not same:
+        return []
+    return event_rows(same, batch + "-sr", reviewer, ts, {v["_vol"]: gate.rev(v["_vol"]) for v in same}, only_confirm=False)
 
 
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
@@ -1290,6 +1309,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                       _filtered, len(ready), dict(slow), dict(skipped), _drops)
     if not res["readback"]["ok"]:
         print(f"⚠ 读回：裁定数对不上，{res['readback']['unaccounted']} 条去向不明：{res['readback']}", file=sys.stderr)
+    try:                                         # 干跑也报：本轮会补写几条同字本人票的事件（应只出现在换过图源的册）
+        res["same_char_events_planned"] = len(same_char_owner_events(ready, "dry", reviewer, "", data / "books", prior))
+    except Exception as e:  # noqa: BLE001
+        res["same_char_events_planned"] = f"算不出：{type(e).__name__}"
     sha_miss = [r for r in slow_rows if "页状态账里" in str(r[5])]
     wd_votes = [r for r in slow_rows if "已撤回（withdrawn）" in str(r[5])]
     res["page_sha_miss"] = [{"vol": r[0], "cell": r[1], "item": r[2], "why": r[5]} for r in sha_miss]
@@ -1355,6 +1378,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         res["batch"] = batch
         res["events"] = len(evs)
         tick("写事件推库")
+    # 用户本人的网站票、票字＝书文现字（不改文本）：票本身（reader 级）没有事件信封、没有 source_rev，换过图源的册里
+    # RevGate 会把它当无锚丢掉，人裁就悬空了（殿本 12-24 67 条）。补写一条带 source_rev 的 human confirm，不动书文，别人的票不算
+    same_ev = same_char_owner_events(ready, batch, reviewer, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"), data / "books", prior)
+    if same_ev:
+        from . import decisions_sync
+        _s = decisions_sync.submit_events(ws, same_ev)
+        res["same_char_events"] = {"rows": len(same_ev), "inserted": _s["inserted"]}
+        tick("同字本人票补带 source_rev 的事件")
     # 写 book-text：每册一个提交（与 collect 同一个 do_book）。有要改的字才检出整个条目目录：local_check 的格式校验、
     # 整理本校验按整条目查，缺文件会误报（史記整条目约 200 MB，首次约 30 秒；克隆留着，之后只取变了的文件）
     if plan:

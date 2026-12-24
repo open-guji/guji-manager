@@ -102,6 +102,44 @@ def fix_book_from_key(d: dict) -> bool:
         return True
 
 
+_SRC_REVS: dict[str, dict[str, int]] = {}
+
+
+def check_source_rev(d: dict, ws: str | None = None) -> None:
+    """册 yaml 设了 source_rev 的书：带事件信封（extra._ev）的决定，锚缺 source_rev 就补当前值并出声（stderr）；没信封的人裁／读者决定只出声。
+    cv 读口换图源闸（RevGate）会静默丢掉锚缺 source_rev 的事件（12-24 康熙整簇 295 格、殿本 690 格悬空）；写入口不再默不作声。
+    查不到册配置（没令牌／连不上）不拦写入，只提示一次。GUJI_NO_SRCREV_CHECK=1 关闭。"""
+    import os
+    import sys
+    if os.environ.get("GUJI_NO_SRCREV_CHECK") or d.get("unit", "cell") != "cell":
+        return
+    ws = d.get("ws") or ws
+    book = str(d.get("book") or "")
+    if not ws or not book:
+        return
+    if ws not in _SRC_REVS:
+        try:
+            import importlib
+            # 晚绑定：artifact_human 拉进一大串模块，静态 import 会把 decisions_client 并进老环（tests/test_import_cycles）
+            _SRC_REVS[ws] = importlib.import_module("guji_manager.artifact_human").book_source_revs(ws)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  没令牌时 _d1 会 SystemExit
+            _SRC_REVS[ws] = {}
+            print(f"⚠ 查不到 {ws} 的册 source_rev（{type(e).__name__}），本次写入没做锚检查", file=sys.stderr)
+    rev = _SRC_REVS[ws].get(book)
+    if rev is None:
+        return
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else None
+    ev = ex.get("_ev") if ex else None
+    if isinstance(ev, dict) and isinstance(ev.get("target"), dict):
+        a = ev["target"].setdefault("anchor", {}) if isinstance(ev["target"].get("anchor", {}), dict) else None
+        if a is not None and a.get("source_rev") is None:
+            a["source_rev"] = rev
+            print(f"⚠ {d.get('id')}：册 {book} 的 source_rev={rev}，锚缺，已补（否则 cv 换图源闸会静默丢掉这条人裁）", file=sys.stderr)
+    elif str(d.get("level") or "") in ("human", "reader"):
+        print(f"⚠ {d.get('id')}：册 {book} 设了 source_rev，这条决定没有事件信封，cv 读口按锚 {{u}} 还原，可能被换图源闸丢掉；请改用带信封的写法（guji decision from-artifact）", file=sys.stderr)
+
+
+
 class DecisionsClient:
     def __init__(self, branch: str = "main", base: str | None = None, token: str | None = None):
         from . import dbconfig
@@ -301,6 +339,10 @@ class DecisionsClient:
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
         check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
         check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
+        extra = dict(extra) if extra else extra
+        _d = {"id": id, "ws": ws, "book": book, "unit": unit, "level": level, "extra": extra}
+        check_source_rev(_d)
+        extra = _d["extra"]
         body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
                 "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
@@ -317,6 +359,7 @@ class DecisionsClient:
             check_no_fake_human(d, caller_kind)
             check_target_ints(d)
             fix_book_from_key(d)
+            check_source_rev(d)
         for i in range(0, len(decisions), 500):
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
                            retry=all(d.get("id") for d in decisions[i:i + 500]))
