@@ -104,7 +104,7 @@ if UMAP is not None:
     lost=[k for k in UMAP if k not in got]
     if lost:
         pp=sorted({int(re.match(r'\d+',k).group()) for k in lost})
-        bad.append(('全册',f'{len(lost)} 格没出段，在第 {pp[0]}–{pp[-1]} 页之间（{len(pp)} 页）'))
+        bad.append(('全册',f'{len(lost)} 格没有标点结果，在第 {pp[0]}–{pp[-1]} 页之间（{len(pp)} 页）'))
 if not order: bad.append(('全册','一个段都没找到'))
 mk={p['anchor'] for p in puncts};run=n=0
 for i,(an,ch) in enumerate(order+[(None,'')]):
