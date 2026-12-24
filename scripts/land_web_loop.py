@@ -234,6 +234,9 @@ def main(argv=None) -> int:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
                 continue
             glyph_env(b)
+            if "*" in skips.get(b, []):                       # 整本暂停（LAND_WEB_SKIP_VOLS 写「书ID:*」）：不落、不动游标，恢复后名单变了会整本重跑
+                print(f"[land-web 第{rnd}轮] {b} 跳过：整本暂停（SKIP_VOLS 书ID:*）", flush=True)
+                continue
             r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
             sr = settle_after(b, r)
