@@ -34,7 +34,7 @@ def load_excluded(products: Path) -> dict[str, str]:
         for col in d.get("columns") or []:
             for ch in col.get("chars") or []:
                 why = str((ch.get("evidence") or {}).get("excluded") or "")
-                if "excluded" in (ch.get("doubts") or []) and not ch.get("admit") and why.startswith("pipeline"):
+                if "excluded" in (ch.get("doubts") or []) and not ch.get("admit") and why.startswith(("pipeline", "human")):
                     out[":".join(str(ch.get("id", "")).split(":")[-3:])] = why
     return out
 
@@ -74,16 +74,20 @@ def waivers() -> dict[str, str]:
     return out
 
 
-def summarize(groups: dict) -> tuple[list[str], list[str]]:
-    """→（要拦的清单项, 放行的说明）；放行点名「页:列」且有理由。"""
+def summarize(groups: dict) -> tuple[list[str], list[str], list[str]]:
+    """→（要拦的清单项, 放行的说明, 人点排除的提示）。pipeline 排除的拦（可点名「页:列」放行）；人点的排除（evidence.excluded 以 human 开头，
+    如史記／全唐文「无法识别／破损」）旧书文有字的单列提示、不拦：它们是人定的，但重跑后这些格不出字（SJ 12-24 问），换包会丢字，请书线核。"""
     wv = waivers()
-    bad, ok = [], []
+    bad, ok, human = [], [], []
     for (pg, col), g in sorted(groups.items()):
         item = f"{pg}:{col} 列 {len(g['cells'])} 格「{g['chars'][:12]}」（{'、'.join(sorted(g['why']))}）"
+        if all(w.startswith("human") for w in g["why"]):
+            human.append(item)
+            continue
         k = f"{pg}:{col}"
         if k in wv:
             ok.append(f"{item}＝{wv[k]}")
             print(f"ⓘ 排除名单检查放行 {k}（理由：{wv[k]}）", file=sys.stderr)
         else:
             bad.append(item)
-    return bad, ok
+    return bad, ok, human

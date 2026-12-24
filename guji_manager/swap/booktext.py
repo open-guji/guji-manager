@@ -2074,7 +2074,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 notes.append("排除名单检查没做：本机没有这册新包产物（products/<册>/char_decide）")
             else:
                 _exg = _EX.excluded_lost(rows, _EX.load_excluded(_pd))
-                _bad, _ok = _EX.summarize(_exg)
+                _bad, _ok, _hum = _EX.summarize(_exg)
+                if _hum:
+                    notes.append(f"人点的排除、旧书文有字 {len(_hum)} 列（重跑后这些格不出字，换包会丢，请书线核）：" + "；".join(_hum[:8]))
                 if _ok:
                     notes.append("排除名单清空旧字，已点名放行：" + "；".join(_ok[:8]))
                 if _bad:
