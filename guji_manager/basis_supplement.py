@@ -1,0 +1,206 @@
+"""补依据统一命令（CV0 22:50Z 令，GM4 写；书线补 AI 事件依据只用它，不用旧脚本重写事件）。
+
+输入清单（TSV，表头：书、册、u、AI字、basis_class、说明、出处）：每行一格。u 只在同书同册内唯一，所以**书＋册＋u** 一起核。
+默认干跑，``--apply`` 才写。只追加补依据的记录（对该格现行 AI 级 confirm 追加一条同字同级的新 confirm，载荷＝老载荷＋basis_class／basis／ref／supplement_of），
+**不改字、不改级别、不盖人裁、不改老事件**；AI 字或 u 对不上（该册该 u 没有这个 AI 字的 AI 事件）就跳过并列出；已有用户人裁的格跳过。写前备份已有的事件文件、写后读回；可重复跑不重写。
+
+规矩（依据常量见 ``basis_class``）：
+- basis_class 只收六类；其他值拒收。
+- 说明、出处都必须有；文意要有引文（说明里带「…」）；用户定口径的出处必须含文件路径或消息号（原话出处）。
+- 整理本字（ref）由命令从现行包取，不收手填；整理本同字只认同一个字（登记的同义不算同字）；机器首选同字同样对包核，核不上不写。
+- 同义异体对：文意、全书固定写法、整理本同字、机器首选同字都不收；「机器测量」只收过了 pair_clf 过关清单的；「用户定口径」附出处才收。
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from . import basis_class as BC
+
+COLS = ("书", "册", "u", "AI字", "basis_class", "说明", "出处")
+OUT_COLS = ("书", "册", "u", "AI字", "basis_class", "结果", "原因", "老事件", "新事件")
+
+
+def _vol(v) -> str:
+    s = str(v).strip()
+    return str(int(s)) if s.isdigit() else s
+
+
+def read_list(path) -> list[dict]:
+    with open(path, encoding="utf-8", newline="") as f:
+        rd = csv.DictReader(f, delimiter="\t")
+        miss = [c for c in COLS if c not in (rd.fieldnames or [])]
+        if miss:
+            raise SystemExit(f"✗ 清单缺列 {miss}（表头须有 {list(COLS)}）")
+        return [{k: (v or "").strip() for k, v in r.items()} for r in rd if any((v or "").strip() for v in r.values())]
+
+
+def _ev_vol(e) -> str:
+    return _vol(getattr(e.target, "book", None) or "")
+
+
+def _ev_u(e):
+    return (getattr(e.target, "anchor", None) or {}).get("u")
+
+
+class Ctx:
+    """取数接口（测试里换替身）：现行 book-text 的字、包里的整理本字／机器首选、pair_clf 过关清单。"""
+
+    def __init__(self, ws: str):
+        self.ws = ws
+        self._vols: dict = {}
+
+    def cur(self, vol: str, u: int):
+        from .cell_at import Vol
+        if vol not in self._vols:
+            self._vols[vol] = Vol(self.ws, vol)
+        return self._vols[vol].by_u.get(int(u))          # (址, 字) 或 None
+
+    def pack_ref(self, vol, key, u):
+        from . import ai_hold as H
+        return H.pack_ref_char(self.ws, vol, key, u)
+
+    def pack_machine(self, vol, key, u):
+        from . import ai_hold as H
+        return H.pack_machine_char(self.ws, vol, key, u)
+
+    def clf_ok(self, pair: str) -> bool:
+        from . import pair_clf_gate as G
+        fp, ok = G._read_passlist()
+        return bool(fp and (self.ws, G._pairkey(pair)) in ok)
+
+
+def _variant(a: str, b: str) -> bool:
+    from . import ai_hold as H
+    return len(a) == 1 and len(b) == 1 and a != b and H.registered_variant(a, b)
+
+
+def check_row(row: dict, events: list, ctx: Ctx, now: str):
+    """→ (结果, 原因, 老事件, 新事件载荷 或 None)。结果：写／跳过／拒收。纯逻辑，不写任何东西。"""
+    from .feedback.levels import event_level, settles_cell
+    cls, ai, expl, src = row.get("basis_class", ""), row.get("AI字", ""), row.get("说明", ""), row.get("出处", "")
+    vol, u = _vol(row.get("册", "")), row.get("u", "")
+    if not BC.valid_class(cls):
+        return "拒收", f"basis_class「{cls}」不在六类里（{'、'.join(BC.ALL_CLASSES)}）", "", None
+    if not u.isdigit() or not vol or not ai or len(ai) != 1:
+        return "拒收", "册／u／AI字（单字）填写不全", "", None
+    u = int(u)
+    if not expl or not src:
+        return "拒收", "说明和出处都要有", "", None
+    if cls in BC.NEEDS_QUOTE and not ("「" in expl and "」" in expl):
+        return "拒收", "文意要有引文（说明里用「…」引出判断所据的原文）", "", None
+    from .ai_hold import _SRC_OK
+    if cls in BC.NEEDS_SOURCE and not _SRC_OK.search(src):
+        return "拒收", "用户定口径的出处要含文件路径或消息号（原话出处）", "", None
+    mine = [e for e in events if e.kind == "confirm" and _ev_vol(e) == vol and _ev_u(e) is not None and int(_ev_u(e)) == u]
+    if any(settles_cell(e) and event_level(e) == "human" for e in mine):
+        return "跳过", "该格已有用户人裁，不用补", "", None
+    ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
+    if not ais:
+        return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
+    old = ais[-1]
+    op = old.payload or {}
+    if op.get("basis_class") == cls and op.get("supplement_of"):
+        return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
+    got = ctx.cur(vol, u)
+    if got is None:
+        return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
+    addr, cur = got
+    key = str(old.target.key)
+    ref = ctx.pack_ref(vol, key, u)
+    mach = ctx.pack_machine(vol, key, u)
+    if cls == BC.REF_SAME and ref != ai:
+        return "跳过", f"整理本字（取自现行包）「{ref or '取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
+    if cls == BC.MACHINE_SAME and mach != ai:
+        return "跳过", f"机器首选（取自现行包）「{mach or '取不到'}」≠ AI 字「{ai}」", old.id, None
+    others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
+    var = sorted(x for x in others if _variant(ai, x))
+    if var:
+        if cls in BC.NOT_FOR_SYNONYM_VARIANT:
+            return "跳过", f"「{ai}」与「{'、'.join(var)}」是登记过的同义异体对，{cls}不收（只有机器测量过 pair_clf 清单、或用户定口径附出处）", old.id, None
+        if cls == BC.MEASURE and not any(ctx.clf_ok(ai + x) for x in var):
+            return "跳过", f"同义异体对「{ai}{var[0]}」不在 pair_clf 过关清单里，机器测量不收", old.id, None
+    pl = {**op, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
+    if ref:
+        pl["ref"] = ref
+    elif cls != BC.REF_SAME:
+        pl.pop("ref", None)               # 手填的整理本字不当依据；包里取不到就不留
+    if mach and cls == BC.MACHINE_SAME:
+        pl["machine"] = mach
+    return "写", "", old.id, {"old": old, "payload": pl}
+
+
+def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | None = None, now: str | None = None) -> list[dict]:
+    from ._cv import make_event
+    now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    events = list(log.iter_all())
+    res, new_evs, seq_of = [], [], {}
+    for r in rows:
+        outc, why, oid, plan = check_row(r, events, ctx, now)
+        nid = ""
+        if plan:
+            old = plan["old"]
+            b = f"{old.batch}~basis"
+            if b not in seq_of:
+                seq_of[b] = log.latest_seq(b)
+            seq_of[b] += 1
+            e = make_event(b, seq_of[b], "confirm", old.target, plan["payload"], actor=old.actor, ts=now)
+            new_evs.append(e)
+            events.append(e)                      # 同一清单里重复的行，第二次会看到「已补过」
+            nid = e.id
+        res.append({"书": r.get("书", ""), "册": r.get("册", ""), "u": r.get("u", ""), "AI字": r.get("AI字", ""),
+                    "basis_class": r.get("basis_class", ""), "结果": outc, "原因": why, "老事件": oid, "新事件": nid})
+    if apply and new_evs:
+        files = sorted({log.batch_path(e.batch) for e in new_evs})
+        bdir = Path(log.events_dir).parent / ".backup-basis" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        bdir.mkdir(parents=True, exist_ok=True)
+        for f in files:                           # 写前备份：已有的事件文件原样拷；新批文件不存在＝回滚时删它
+            if f.exists():
+                shutil.copy2(f, bdir / f.name)
+        log.append(new_evs)
+        from ._cv import EventLog
+        back = {e.id for e in EventLog(log.root if hasattr(log, "root") else log.events_dir.parent).iter_all()}
+        miss = [e.id for e in new_evs if e.id not in back]
+        if miss:
+            raise SystemExit(f"✗ 读回缺 {len(miss)} 条：{miss[:3]}…（备份在 {bdir}）")
+        print(f"已写 {len(new_evs)} 条新事件，读回核对通过；备份 {bdir}；下一步 guji db sync --only " + " ".join(f"feedback/events/{f.name}" for f in files))
+    if out_path:
+        with open(out_path, "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=OUT_COLS, delimiter="\t")
+            w.writeheader()
+            w.writerows(res)
+    return res
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("basis-supplement", help="给 AI 级事件补依据（basis_class）：只追加记录，不改字不改级别；缺省干跑（CV0 12-24，GM4）")
+    p.add_argument("list", help="清单 TSV，表头：书、册、u、AI字、basis_class、说明、出处")
+    p.add_argument("-w", "--workspace", required=True, help="该书工作区目录（要拉过 feedback/events；包要在 products/<册>）")
+    p.add_argument("-o", "--out", default=None, help="结果表 TSV（缺省打印汇总）")
+    p.add_argument("--apply", action="store_true", help="真写（缺省干跑）")
+
+
+def _cmd(a) -> None:
+    os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    from ._cv import EventLog, feedback_root
+    from .cell_at import book_id
+    rows = read_list(a.list)
+    books = {book_id(r["书"]) for r in rows}
+    if len(books) != 1:
+        raise SystemExit(f"✗ 一份清单只许一本书（拿到 {sorted(books)}）：按书分开跑")
+    ws = books.pop()
+    log = EventLog(feedback_root())
+    res = run(rows, log, ws, Ctx(ws), a.apply, Path(a.out) if a.out else None)
+    from collections import Counter
+    print(f"{'真写' if a.apply else '干跑（加 --apply 才写）'}：{dict(Counter(r['结果'] for r in res))}")
+    for r in res:
+        if r["结果"] != "写":
+            print(f"  {r['结果']} {r['册']}:{r['u']} {r['AI字']} — {r['原因']}")
+
+
+COMMANDS = {"basis-supplement": (add_parser, _cmd)}
