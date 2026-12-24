@@ -33,6 +33,9 @@ def is_pair_clf(rec: dict | None) -> bool:
 PASS_REL = "config/groups/pair_clf_pass.json"
 ROW_FIELDS = ("clf", "pair", "book", "n_exam", "upper95", "exam_list", "exam_sha256", "basis")
 MIN_EXAM = 30
+#: 用户准许分类器放行的字对（出处：KX 转述用户的话，CV0 12-24 22:43Z 转；**不是用户在本项目说的**）。九对：髙高、吕呂、从從、黃黄、徳德、逺遠、彙彚、卽即、増增；
+#: 其中徳德、逺遠先不接，现在能登记的七对如下。清单里出现名单外的字对一律不放并写日志；加一对要有用户答复的出处（CV0 统一问用户）。
+ALLOWED_PAIRS = frozenset(frozenset(p) for p in ("髙高", "吕呂", "从從", "黃黄", "彙彚", "卽即", "増增"))
 MAX_MERGED_UPPER = 0.01
 #: manager 自己的停用名单：只能减、不能加（落过后用户点出不同的字，该对在该书自动停放）。``config/pair_clf_stopped.json`` 或 ``GUJI_PAIR_CLF_STOPPED`` 指的 JSON：{"<书>": ["髙高", …]}
 STOPPED_ENV = "GUJI_PAIR_CLF_STOPPED"
@@ -98,6 +101,9 @@ def _read_passlist(path: str | None = None) -> tuple[str | None, dict]:
             if n < MIN_EXAM or k != 0 or not (0 <= float(r["upper95"]) <= 1):
                 continue
         except (ValueError, TypeError, KeyError):
+            continue
+        if _pairkey(r["pair"]) not in ALLOWED_PAIRS:
+            _log.warning("pair_clf 过关清单里的字对 %s 不在用户准许的名单里，不放", r["pair"])
             continue
         ok[(str(r["book"]).strip(), _pairkey(r["pair"]))] = n
     N = sum(ok.values())
