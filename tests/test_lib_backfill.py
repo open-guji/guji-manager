@@ -469,12 +469,26 @@ def test_select_variant_partner_in_ref_text_is_real_opponent():
     assert pool2 == ["001:1:1:1"]                     # 整理本里出现过「爲」：按真对手算，进池
 
 
-def test_select_variant_pooled_and_reviewed_pairs():
-    """书线定整对进池的字对（脉经 黑/黒）一律不入；书线看过没问题的字对照常入库不再记旗。"""
-    cells = {"001:1:1:1": _cell("黑", channel="match_ref"), "001:1:2:1": _cell("為", channel="match_ref")}
+def test_select_variant_pair_review_table():
+    """书线看图结果表：「进池」的字整对不入库；记旗且满 5 枚的字对没有「通过」记录不入库，有则照常入库；未满 5 枚照常入库记旗。"""
+    cells = {"001:1:1:1": _cell("黑", channel="match_ref"), "001:1:2:1": _cell("為", channel="match_ref"),
+             "001:1:3:1": _cell("於", channel="match_ref")}
+    review = {("黑", "黒"): "进池", ("為", "爲"): "通过"}
     pool: list = []
-    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), pooled_chars=frozenset("黑黒"), ok_chars=frozenset("為爲"))
-    assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"]}
+    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), review=review,
+                        pair_total={("為", "爲"): 9, ("於", "扵"): 9})
+    assert sorted(pool) == ["001:1:1:1", "001:1:3:1"] and cand == {"為": ["001:1:2:1"]}   # 黑 进池；為 通过放行；於 满5枚无通过记录→不入库
+    pool2: list = []
+    cand2, _ = LB.select({"001:1:3:1": cells["001:1:3:1"]}, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(),
+                         review={}, pair_total={("於", "扵"): 4})
+    assert not pool2 and cand2 == {"於": ["001:1:3:1"]}                                       # 只有 4 枚：照常入库记旗
+
+
+def test_load_pair_review_reads_only_this_book(tmp_path):
+    f = tmp_path / "r.tsv"
+    f.write_text("书\t字\t伴字\t结论\t看图人\t日期\nB1\t於\t扵\t通过\tMBJ\t2026-12-24\nB2\t於\t扵\t进池\tMJ\t2026-12-24\n", encoding="utf-8")
+    assert LB.load_pair_review("B1", f) == {("於", "扵"): "通过"} and LB.load_pair_review("B3", f) == {}
+    assert LB.load_pair_review("B1", tmp_path / "none.tsv") == {}
 
 
 def test_book_text_chars_reads_whole_text(tmp_path):
