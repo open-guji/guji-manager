@@ -46,6 +46,14 @@ def is_anon_hex(voter) -> bool:
 # 不给字的档（GM4 12-05 第三期）：只写人裁事件（网站待审即消失）；图片格（figure 不带 unk）同 collect 落 □，
 # 认不出（unrec＝figure＋unk）、破损阙字（damaged）、确认 AI 判无字（ai_confirm_none→nochar_ack）文本不动，等重放
 NOCHAR_CHOICES = ("figure", "unrec", "damaged", "ai_confirm_none")
+NOCHAR_KINDS = ("figure", "unrec", "damaged")       # 库里人裁行的 kind：认不出／图片格／破损（没有字，但是裁定）
+
+
+def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
+    """AI 级的字遇到「格上最新人裁是无字（认不出／图片格／破损）」：不盖书文，这格留待审（SJ 12-24，史記 21 u14993／u14995）。
+    按 u 认格、看 level 不看 actor；``pr`` 是 ``human_by_book_u`` 取到的该格最新人裁（含读者已确认票），它之后用户或读者自己点了字，
+    ``pr`` 就是那条有字的行，不走这里（照常落）。收单、land-web、换包、每日漏落检查同一口径。"""
+    return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
@@ -984,6 +992,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
                 slow["有更晚的别的人裁"] += 1
+            elif nochar_blocks_ai(pr, v):
+                slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
             elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") == v.get("_raw_char") != v["char"]:
                 v["char"] = pr["shape"]            # 人裁字＝点名的字，只是书码位表想把它归一：人裁不归一，按人裁字落（殿本 07 𡌨、03 內、02 歷 被误当「与人裁不同」挡下，GM4 12-23）
                 fast.append(v)

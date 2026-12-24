@@ -548,3 +548,13 @@ def test_machine_picked_cut_vote_char_not_counted():
         assert vote_char(v) == "古"
         assert vote_payload(v)["shape"] == "古"
     assert vote_char({"choice": "char", "char": "古", "pick_src": "machine"}) == "古"     # 选字档不受影响
+
+
+def test_nochar_blocks_ai():
+    from guji_manager.land_web import nochar_blocks_ai
+    ai = {"_level": "ai"}
+    assert nochar_blocks_ai({"v": "figure", "shape": ""}, ai)
+    assert nochar_blocks_ai({"v": "unrec"}, ai) and nochar_blocks_ai({"v": "damaged"}, ai)
+    assert not nochar_blocks_ai({"v": "confirm", "shape": "甲"}, ai)          # 有字的人裁走原来的「人裁优先」分支
+    assert not nochar_blocks_ai(None, ai)
+    assert not nochar_blocks_ai({"v": "figure"}, {"_level": "human"})           # 只管 AI 级

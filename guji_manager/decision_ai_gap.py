@@ -22,11 +22,14 @@ from .decision_consume import Book, cell_matches
 HUMAN = ("human", "reader")
 
 
-def _pull(dc, ws: str, level: str) -> list[dict]:
+NOCHAR_KINDS = ("figure", "unrec", "damaged")      # 人裁「认不出／图片格／破损」：没有字，但也是裁定——AI 的字不能盖它（SJ 12-24，史記 21 u14993／u14995）
+
+
+def _pull(dc, ws: str, level: str, kinds: tuple = ("confirm",)) -> list[dict]:
     out, cur = [], 0
     while True:
         rows, cur, more = dc.rows_page(ws, since_seq=cur, level=level)
-        out += [r for r in rows if r.get("kind") == "confirm" and r.get("unit", "cell") == "cell" and r.get("u") is not None]
+        out += [r for r in rows if r.get("kind") in kinds and r.get("unit", "cell") == "cell" and r.get("u") is not None]
         if not more:
             return out
 
@@ -83,7 +86,7 @@ def swap_times(bk) -> dict[str, str]:
 
 
 def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stems=None, retired=None, revoked=(set(), set()),
-             canon=None, swap_ts=None, ws_id: str = "") -> dict:
+             canon=None, swap_ts=None, ws_id: str = "", nochar=()) -> dict:
     """纯函数：ai／human 行 → {vol: {各计数, gaps:[明细]}}。
 
     每个 AI 放行格（册, u；现行＝无人裁时最新 ts 的 AI confirm）必落进下面一类：
@@ -105,6 +108,14 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
         k = (v, int(r["u"]))
         if k not in hum or str(r.get("ts")) > str(hum[k].get("ts")):
             hum[k] = r
+    nc: dict[tuple, dict] = {}       # 人裁「无字」（figure／unrec／damaged）：同格最新一条
+    for r in nochar:
+        v = _vol_of(r.get("book"), names)
+        if v is None or not RV.human_like(r):
+            continue
+        k = (v, int(r["u"]))
+        if k not in nc or str(r.get("ts")) > str(nc[k].get("ts")):
+            nc[k] = r
     allai: dict[tuple, list] = {}
     for r in ai:
         v = _vol_of(r.get("book"), names)
@@ -112,13 +123,21 @@ def classify(ai: list[dict], human: list[dict], names, lookup, same_for, *, stem
             allai.setdefault((v, int(r["u"])), []).append(r)
     out: dict[str, dict] = {}
     zero = ("ai_cells", "landed", "landed_by_norm", "human_covered", "human_text_ok", "human_text_differs", "no_cell", "vol_missing",
-            "u_retired", "u_missing", "gap", "gap_blank", "gap_diff", "late_blank", "late_diff", "early_blank", "early_diff")
+            "u_retired", "u_missing", "nochar_held", "gap", "gap_blank", "gap_diff", "late_blank", "late_diff", "early_blank", "early_diff")
     # landed_ids：已落的现行 AI 行 id（sweep --ai --apply 标 consumed 用；不进 total）
     for (v, u), rows in sorted(allai.items()):
         r = max(rows, key=lambda x: str(x.get("ts")))
         o = out.setdefault(v, {**{k: 0 for k in zero}, "why": {}, "gaps": [], "landed_ids": []})
         o["ai_cells"] += 1
         h = hum.get((v, u))
+        n_ = nc.get((v, u))
+        if n_ is not None and (h is None or str(n_.get("ts")) > str(h.get("ts"))):
+            o["nochar_held"] += 1          # 最新人裁是「无字」：AI 的字不盖书文，这格留待审，不算漏写
+            _c = lookup(v, u)
+            o.setdefault("nochar_cells", []).append({"u": u, "cell_key": n_.get("cell_key"), "kind": n_.get("kind"), "ai": r["value"], "ai_ts": r.get("ts"), "ai_batch": r.get("batch"),
+                                                     "nochar_ts": n_.get("ts"), "nochar_by": n_.get("submitted_by"), "text": None if _c is None else _c.get("c"),
+                                                     "would_overwrite": bool(_c is not None and not cell_matches(_c, r, same_for(v)))})
+            continue
         cell = lookup(v, u)
         if h is not None:
             o["human_covered"] += 1
@@ -173,6 +192,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
     if not ai:
         return res
     human = _pull(dc, ws, "human") + _pull(dc, ws, "reader")
+    nochar = _pull(dc, ws, "human", NOCHAR_KINDS) + _pull(dc, ws, "reader", NOCHAR_KINDS)
     from .charnorm import codepoints_of, load_norm
     norms: dict = {}
 
@@ -192,7 +212,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
         if bk.stems.get(v) and f.exists():
             retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
     res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same, stems=bk.stems, retired=retired, revoked=revoked,
-                                              canon=canon, swap_ts=swap_times(bk), ws_id=ws).items() if not vols or v in vols}
+                                              canon=canon, swap_ts=swap_times(bk), ws_id=ws, nochar=nochar).items() if not vols or v in vols}
     for o in res["vols"].values():
         for k, n in o.items():
             if isinstance(n, int):
