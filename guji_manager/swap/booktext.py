@@ -3515,7 +3515,7 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
                     since[v["id"]] = str(v.get("at") or "")
     except (OSError, ValueError):
         since = {}
-    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"),
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"),
                         **({"recheck_since": since[r["id"]]} if r.get("id") in since and (r.get("doc") or {}).get("recheck") else {})}
             for r in store.items.values() if r["state"] == "open"}
 
