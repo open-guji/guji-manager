@@ -218,3 +218,54 @@ def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None)
         return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
     k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
     return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")
+
+
+def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None, text_char: str | None = None,
+                   iou_min: float = 0.5, same=None) -> tuple[str | None, dict]:
+    """第三道（GM2 12-24，GM4 指出落前比格的盲区）：不看票，直接拿书文里带这个 u 的格的 cord 框和字，比账**现行行**里这个 u 的框和字。
+    位置对不上就不落——投票前就挂错的（书文地址与账一致但框不在同一处）也能拦。
+    页图重裁过（整页平移）：用该页「书文格框 ↔ 账里同 u 框」的 dx,dy 众数（|dx|<150、|dy|<60、支持≥30% 的对）先估平移再比；估不出且直比 IoU 不过＝不落。
+    cord_cells：书文该页 cord 的 cells（{a, box}）；cur_row：账里该页现行行（含 map、boxes、可选 chars）。比不了一律当对不上。"""
+    det: dict = {}
+    if cur_row is None:
+        return "账里这页没有现行行，书文框比不了", det
+    bx = {c.get("a"): c.get("box") for c in cord_cells if c.get("box")}
+    b = bx.get(a)
+    if not b:
+        return "书文 cord 里没有这格的框，比不了", det
+    key = next((k for k, uu in (cur_row.get("map") or {}).items() if int(uu) == int(u)), None)
+    lb = (cur_row.get("boxes") or {}).get(key) if key else None
+    if not lb:
+        return f"账现行行里没有 u={u} 的框，比不了", det
+    det.update({"bt_box": b, "ledger_cell": key, "ledger_box": lb})
+    import collections
+    ds = []
+    for k, uu in (cur_row.get("map") or {}).items():
+        l2 = (cur_row.get("boxes") or {}).get(k)
+        # 书文里这个 u 的格：用页上所有「书文格 → 同地址账格」配不上 u 的情形太多，估平移改用框中心最近邻直方图
+        if l2:
+            for c in cord_cells:
+                bb = c.get("box")
+                if not bb:
+                    continue
+                dx = (l2[0] + l2[2] / 2) - (bb[0] + bb[2] / 2)
+                dy = (l2[1] + l2[3] / 2) - (bb[1] + bb[3] / 2)
+                if abs(dx) < 150 and abs(dy) < 60:
+                    ds.append((round(dx / 6), round(dy / 6)))
+    sh = (0.0, 0.0)
+    if ds:
+        (mx, my), n = collections.Counter(ds).most_common(1)[0]
+        if n >= 0.3 * max(1, len(cord_cells)):
+            sh = (mx * 6.0, my * 6.0)
+    det["shift"] = sh
+    io0 = _iou(b, lb)
+    io1 = _iou([b[0] + sh[0], b[1] + sh[1], b[2], b[3]], lb)
+    det["iou"] = round(max(io0, io1), 3)
+    if det["iou"] < iou_min:
+        return f"书文该格框与账现行框对不上（IoU {det['iou']}＜{iou_min}，平移 {sh}）", det
+    ch = (cur_row.get("chars") or {}).get(key)
+    if ch and text_char and text_char not in "□〓▣○" and ch not in "□〓▣○":
+        eq = (ch == text_char) if same is None else bool(same(ch, text_char))
+        if not eq:
+            return f"账现行行记的字≠书文现字（{ch}→{text_char}）", det
+    return None, det
