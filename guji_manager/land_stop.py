@@ -207,3 +207,14 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         if not eq:
             return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
     return None, det
+
+
+def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None) -> tuple[str, str]:
+    """第二道结果归类：返回 (统计键, 去向)。去向：``pass``（放行往下走）｜``held``（框对不上，不落并单列）｜``samechar``（书文现字已是票字、框不符：
+    已落，另列「已落框不符」给 CV4 优先抽，不写事件、不标已消费）｜``ai``（AI 级排后）。比框之前先判「已同字」，免得已落的票混进「框对不上」。"""
+    if ai_hold:
+        return "AI级排后", "ai"
+    if same_char:
+        return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
+    k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
+    return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")

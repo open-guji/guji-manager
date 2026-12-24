@@ -166,3 +166,14 @@ def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():
     moved = led[:2] + [row("2026-12-15T00:00:00Z", "B", {"1:5:2:1": 7, "1:5:4:1": 8}, {"1:5:2:1": [10, 10, 20, 20], "1:5:4:1": [40, 10, 20, 20]})]
     why, det = LS.frame_check(v, moved)
     assert "挪了" in why and det["iou"] == 1.0
+
+
+def test_classify_samechar_goes_to_own_list():
+    """比框之前先判「书文现字已是票字（归一后）」：已落的票框不符另列「已落框不符」，不混进「框对不上」。"""
+    assert LS.classify(False, True, "框对不上（IoU 0.1＜0.5）", "sha") == ("已同字已落·框不符", "samechar")
+    assert LS.classify(False, True, None, "sha") == ("已同字已落·框对上", "pass")
+    assert LS.classify(False, False, "框对不上", "sha") == ("有戳比·对不上", "held")
+    assert LS.classify(False, False, "没有投票时那一行", "time") == ("无戳按时间比·对不上", "held")
+    assert LS.classify(False, False, "票没记", "none") == ("仍比不了·对不上", "held")
+    assert LS.classify(False, False, None, "time") == ("无戳按时间比·对上", "pass")
+    assert LS.classify(True, True, "x", "sha") == ("AI级排后", "ai")
