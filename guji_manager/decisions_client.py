@@ -121,7 +121,7 @@ def check_source_rev(d: dict, ws: str | None = None) -> None:
         try:
             from .artifact_human import book_source_revs
             _SRC_REVS[ws] = book_source_revs(ws)
-        except Exception as e:  # noqa: BLE001
+        except (Exception, SystemExit) as e:  # noqa: BLE001  没令牌时 _d1 会 SystemExit
             _SRC_REVS[ws] = {}
             print(f"⚠ 查不到 {ws} 的册 source_rev（{type(e).__name__}），本次写入没做锚检查", file=sys.stderr)
     rev = _SRC_REVS[ws].get(book)
