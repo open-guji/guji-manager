@@ -1341,3 +1341,11 @@ def test_rebind_plan_unretire_conditions(tmp_path):
     lines, rep = rebind.plan(led, char)
     assert [x["cell"] for x in rep["换回"]] == [c1] and "字不同" in rep["不动"][0]["why"]
     assert lines[0]["map"][c1] == 5 and lines[0]["map"][c2] == 60
+
+
+def test_split_keeps_u_on_largest_overlap_kid():
+    """旧格一个整框，新切分补出细「一」在前、真字在后：旧号跟与旧框重叠最大的真字，不给读序最先的细条（脉经 4:62:3）。"""
+    old = [Cell(f"{B}:62:3:15", (1830, 2998, 2005, 3244), "針")]
+    new = [Cell(f"{B}:62:3:15", (1836, 3015, 1988, 3037), None), Cell(f"{B}:62:3:16", (1836, 3063, 1993, 3228), "針")]
+    m = match_page(old, {old[0].id: 14298}, new, Ctr(19857))
+    assert m.map[f"{B}:62:3:16"] == 14298 and m.map[f"{B}:62:3:15"] == 19858

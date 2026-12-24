@@ -115,6 +115,11 @@ def clear_stale_locks(d: Path, min_age: float = STALE_LOCK_AGE) -> list[str]:
     return gone
 
 
+#: 最近一次 `git fetch` 的命令、退出码和原始输出（只 stderr／stdout 尾部，不含凭据：远端地址里的 token 先遮掉）。
+#: 「fetch 成功但 origin/main 仍落后」时写进错误，原来只说「fetch 没拿到新提交」，看不出 git 到底说了什么（EXE1 12-24 #31888）。
+LAST_FETCH: list[str] = [""]
+
+
 def fetch_main(d: Path) -> str:
     """按显式引用取 `d` 的远端 main，返回 `refs/remotes/origin/main` 的提交；取不到抛 RepoError。
     浅克隆的仓照样浅取（`--depth 1`），不把整段历史拉下来。"""
@@ -124,6 +129,8 @@ def fetch_main(d: Path) -> str:
     clear_stale_locks(d)
     for _ in range(3):                                   # 网络抖动重试（同准备脚本 ws_fetch）；缺凭据不重试
         r = _run(argv, d)
+        raw = re.sub(r"://[^/@\s]+@", "://***@", (r.stderr or r.stdout or "").strip())
+        LAST_FETCH[0] = f"git {' '.join(argv[1:])} → 退出码 {r.returncode}，输出：{raw[-300:] or '（空）'}"
         if r.returncode == 0:
             err = ""
             break
@@ -147,7 +154,7 @@ def check_fresh(d: Path, want: str) -> None:
     remote = remote_main(url) if "://" in url and not url.startswith("file://") else None
     if remote and want != remote:
         raise RepoError("stale", f"书仓 {d} 的 origin/main {want[:10]} 落后远端 main {remote[:10]}"
-                                 f"（fetch 没拿到新提交，查执行机网络／凭据）")
+                                 f"（fetch 没拿到新提交，查执行机网络／凭据）；最近一次 {LAST_FETCH[0]}")
 
 
 #: 每次 ensure 成功后刷新的「最近使用」戳（在 .git 里，不进工作树）。runner 空间紧时按它的时间从旧往新清长期不用的书仓检出。
