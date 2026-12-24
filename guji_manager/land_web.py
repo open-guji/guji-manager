@@ -1324,8 +1324,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                          and (pr.get("ts") or "") >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u, led_sha)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
+            v["_prior_lvl"] = str((pr or {}).get("level") or "?")
             if why and not why.startswith("条目"):
-                skipped["已有同字人裁（已落）"] += 1
+                skipped[f"已有同字裁定（已落；级别 {v['_prior_lvl']}）"] += 1
                 continue
             v["_no_event"] = True
             fast.append(v)
@@ -1635,7 +1636,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 else:
                     changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
             if v.get("_no_event") and not changed:
-                skipped["已有同字人裁（已落）"] += 1
+                skipped[f"已有同字裁定（已落；级别 {v.get('_prior_lvl') or '?'}）"] += 1
                 if v.get("_cell_file"):
                     cf_same.append(v)            # 书文已是这个字：不改文本，但事件照写（换包／重放才认得出处）
                 continue
