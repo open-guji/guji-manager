@@ -68,6 +68,21 @@ BOOK_FOLD_CHARS: dict[str, frozenset] = {      # 书 id → 书层归一字对�
 }
 
 
+# 书线看过的字对（CV0 19:26Z）：「整对进池」＝本书这对字一律不入刻例（书线看到了另一形；脉经 黑/黒、宜/冝 MJ 已看实）；
+# 「看过没问题」＝以后不再出单、照常入库（书线看 5 枚没见到另一形）。键＝书 id，值＝字对两形拼成的串。
+BOOK_PAIR_POOLED: dict[str, tuple] = {"99k3i35yww": ("黑黒", "宜冝")}
+BOOK_PAIR_REVIEWED_OK: dict[str, tuple] = {}
+
+
+def _book_pairs(table: dict) -> frozenset:
+    try:
+        from .._cv import workspace_root
+        from ..review.seg_defect import book_id_of
+        return frozenset("".join(table.get(book_id_of(workspace_root()), ())))
+    except Exception:      # noqa: BLE001
+        return frozenset()
+
+
 def _book_fold_chars() -> frozenset:
     try:
         from .._cv import workspace_root
@@ -75,6 +90,18 @@ def _book_fold_chars() -> frozenset:
         return BOOK_FOLD_CHARS.get(book_id_of(workspace_root()), frozenset())
     except Exception:      # noqa: BLE001 —— 没有工作区（单测）：不跳过任何字对
         return frozenset()
+
+
+def book_ref_chars(root: Path, book: str) -> frozenset:
+    """本书（现行产物里有的页）整理本里出现过的字：各页 align_ref 按 `cand_gate.read_ref_page` 同一读法。读不到的页略过。"""
+    out: set = set()
+    try:
+        from ..cand_gate import read_ref_page
+        for f in sorted((Path(root) / book / "align_ref").glob("p*.json")):
+            out |= {c for c, _src in read_ref_page(Path(root) / book, f.name)[0].values() if c}
+    except Exception:      # noqa: BLE001
+        pass
+    return frozenset(out)
 
 
 def ref_char_reader(root: Path, book: str):
@@ -211,17 +238,20 @@ def check_channels(channels) -> None:
 VARIANT_TIE_GAP = 0.003      # 与 cv `variant_tie_gap` 同量级：放行字的库覆盖度领先伴字不到这么多，不算有独立字形证据
 
 
-def _ref_pool_verdict(ch, gm_rec, state, lib_info, k, tie_gap, stat, notes) -> str:
+def _ref_pool_verdict(ch, gm_rec, state, lib_info, k, tie_gap, stat, notes, ref_chars=frozenset()) -> str:
     """同义异体、放行字＝整理本字的格，收不收（CV0 19:00Z 收窄）：返回 "pool" 或 "admit"。两条里满足任一条就照常入库：
-    ① 伴字不是真对手：伴字在字形库刻例里从没出现过；
+    ① 伴字不是真对手：伴字在字形库刻例里没有、**且在本书整理本里也没出现过**（CV4 19:25Z：只看库会放过「库里只有一形而且标错」，
+       如朱楓林集 為×4、脉经 黑/黒 宜/冝）；
     ② 有独立字形证据：库首位就是放行字，首位刻例来自人裁或底库（不是本书自动入库的），且领先伴字不少于 `tie_gap`。
     `lib_info`（`LibInfo`）缺省 None＝不看库，一律按「真对手、无独立证据」→ pool（旧行为，单测用）。"""
     from .._cv import variant_partners
     partners = sorted(variant_partners(ch))
     counts = state["counts"]
-    real = [p for p in partners if counts.get(p, 0) > 0]
+    real = [p for p in partners if counts.get(p, 0) > 0 or p in ref_chars]
     if lib_info is not None and not real:
-        stat["伴字在库里没有刻例→照常入库"] += 1
+        stat["伴字库里没有、整理本也没出现→照常入库（记旗）"] += 1
+        if notes is not None:
+            notes.setdefault("flag", []).append((k, ch, "".join(partners)))
         return "admit"
     if lib_info is not None and all(lib_info.human(p) == 0 and counts.get(p, 0) <= 2 for p in real):
         stat["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] += 1
@@ -275,7 +305,7 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
            channels=CHANNELS, cap: int = CAP, tier_c=TIER_C, thin: int = THIN,
            gm: dict[str, dict] | None = None, match_ref_gap: float = MATCH_REF_GAP,
            pool: list | None = None, fold_chars: frozenset = frozenset(), ref_pool: bool = True, ref_of=None,
-           lib_info=None, notes: dict | None = None, tie_gap: float = VARIANT_TIE_GAP,
+           lib_info=None, notes: dict | None = None, ref_chars: frozenset = frozenset(), pooled_chars: frozenset = frozenset(), ok_chars: frozenset = frozenset(), tie_gap: float = VARIANT_TIE_GAP,
            ) -> tuple[dict[str, list[str]], collections.Counter]:
     """从一批 `seed_admit` 格记录（格键 → 记录）里选候选：字 → 格键（乙档在前，档内覆盖度从高到低）。纯函数。
 
@@ -319,9 +349,13 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
             stat["已有人裁"] += 1
         elif iid in state["evicted"]:
             stat["曾撤过库"] += 1
-        elif (ref_pool and ch not in fold_chars and (chan in REF_ONLY_CHANNELS or (ref_of is not None and ref_of(k) == ch))
+        elif ref_pool and ch in pooled_chars:
+            stat["书线定整对进池"] += 1
+            if pool is not None:
+                pool.append(k)
+        elif (ref_pool and ch not in fold_chars and ch not in ok_chars and (chan in REF_ONLY_CHANNELS or (ref_of is not None and ref_of(k) == ch))
               and has_variant_partner(ch)
-              and _ref_pool_verdict(ch, gm.get(k) if gm else None, state, lib_info, k, tie_gap, stat, notes) == "pool"):
+              and _ref_pool_verdict(ch, gm.get(k) if gm else None, state, lib_info, k, tie_gap, stat, notes, ref_chars) == "pool"):
             stat["同义异体只凭参校→待核池"] += 1      # 不入刻例；列进报告 variant_ref_pool
             if pool is not None:
                 pool.append(k)
@@ -556,6 +590,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     chars_before = sum(1 for v in state["counts"].values() if v > 0)
     stat: collections.Counter = collections.Counter()
     picks, rejected, steal = [], [], []
+    variant_flag: dict[str, list[str]] = {}    # 「字|伴字」→ 照常入库但记旗的格（伴字库里没有、整理本也没出现）；满 5 枚的字对由书线看这 5 枚，见到另一形整对进池
     variant_indep: dict[str, list[str]] = {}   # 册 → 靠「独立字形证据」照常入库的同义异体格
     variant_pool: dict[str, list[str]] = {}    # 册 → 待核池格键（同义异体只凭参校放行的，不入库）
     blocked: set[str] = set()      # 抢首位核验拦下的字：同一次跑后面的册不再选
@@ -573,9 +608,12 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
         cand, st = select(sa, state, human, channels=channels, cap=cap, tier_c=tier_c, thin=thin,
                           gm=gm, match_ref_gap=match_ref_gap, pool=ref_pool_b, fold_chars=_book_fold_chars(),
                           ref_of=ref_char_reader(root, b),
-                          lib_info=lib_info_b, notes=notes_b)
+                          lib_info=lib_info_b, notes=notes_b, ref_chars=book_ref_chars(root, b),
+                          pooled_chars=_book_pairs(BOOK_PAIR_POOLED), ok_chars=_book_pairs(BOOK_PAIR_REVIEWED_OK))
         if ref_pool_b:
             variant_pool.setdefault(b, []).extend(ref_pool_b)
+        for k_, ch_, pt_ in notes_b.get("flag", []):
+            variant_flag.setdefault(f"{ch_}|{pt_}", []).append(f"{b}:{k_}")
         if notes_b.get("indep"):
             variant_indep.setdefault(b, []).extend(notes_b["indep"])
         stat.update(st)
@@ -675,7 +713,9 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     rep = {"db": str(dbp), "books": books, "batch": batch, "apply": apply, "channels": list(channels), "cap": cap,
            "tier_c": list(tier_c), "thin": thin, "per_book": per_book, "dup_sim": dup_sim, "far_sim": far_sim,
            "match_ref_gap": match_ref_gap,
-           "variant_ref_pool": variant_pool, "variant_indep": variant_indep, "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
+           "variant_ref_pool": variant_pool, "variant_indep": variant_indep, "variant_flag_pairs": {k: len(v) for k, v in variant_flag.items()},
+           "variant_flag_list": [[v[0].split(":", 1)[0], k.split("|")[0], k.split("|")[1], len(v)] for k, v in sorted(variant_flag.items()) if len(v) >= 5],   # 出单：书、字、伴字、枚数；只看入库满 5 枚的字对
+           "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
            "lib_before": {"instances": n_before, "chars": chars_before},
            "rejected": rejected, "picked": [{"key": k, "char": ch, **meta, **v} for ch, k, _p, meta, v in picks]}
     if pool:

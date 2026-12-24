@@ -434,7 +434,7 @@ class _Lib:
 
 
 def test_select_variant_pool_narrowing_rules():
-    """CV0 19:00Z 收窄：伴字在库里没有刻例→照常入库；库首位来自人裁／底库且领先伴字过门槛→照常入库；否则进池。"""
+    """CV0 19:00Z 收窄：伴字库里没有、整理本也没出现→照常入库（记旗）；库首位来自人裁／底库且领先伴字过门槛→照常入库；否则进池。"""
     gm = {
         "001:1:1:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "h1"},     # ②：首位人裁例、领先 0.05
         "001:1:2:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "a1"},     # 首位是本书自动例：不算
@@ -451,8 +451,27 @@ def test_select_variant_pool_narrowing_rules():
     # 伴字在库里一枚都没有：全部照常入库
     pool2: list = []
     cand2, stat2 = LB.select(cells, _state(), set(), pool=pool2, gm=gm, match_ref_gap=0, lib_info=lib)
-    assert not pool2 and len(cand2["為"]) == 3 and stat2["伴字在库里没有刻例→照常入库"] == 3
+    assert not pool2 and len(cand2["為"]) == 3 and stat2["伴字库里没有、整理本也没出现→照常入库（记旗）"] == 3
     # 伴字只有 1 枚无人裁刻例：按真对手算并单列
     pool3: list = []
     _c, stat3 = LB.select(cells, _state({"爲": 1}), set(), pool=pool3, gm=gm, match_ref_gap=0, lib_info=lib)
     assert stat3["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] == 3 and len(pool3) == 2
+
+
+def test_select_variant_partner_in_ref_text_is_real_opponent():
+    """CV4 19:25Z：伴字库里没有、但本书整理本里出现过，也算真对手（朱楓林集 為×4 那类：库里只有一形）。"""
+    cells = {"001:1:1:1": _cell("為", channel="match_ref")}
+    pool: list = []
+    LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert not pool                                   # 库里没有伴字、整理本也没有：照常入库
+    pool2: list = []
+    LB.select(cells, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(), ref_chars=frozenset("爲"))
+    assert pool2 == ["001:1:1:1"]                     # 整理本里出现过「爲」：按真对手算，进池
+
+
+def test_select_variant_pooled_and_reviewed_pairs():
+    """书线定整对进池的字对（脉经 黑/黒）一律不入；书线看过没问题的字对照常入库不再记旗。"""
+    cells = {"001:1:1:1": _cell("黑", channel="match_ref"), "001:1:2:1": _cell("為", channel="match_ref")}
+    pool: list = []
+    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), pooled_chars=frozenset("黑黒"), ok_chars=frozenset("為爲"))
+    assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"]}
