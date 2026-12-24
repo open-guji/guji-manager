@@ -1,0 +1,1 @@
+- 对账（settle_sync）认结构化 basis_class，与 land-web 同口径（GM3 58bf417f 的补漏）。
