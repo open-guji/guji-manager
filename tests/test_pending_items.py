@@ -334,3 +334,13 @@ def test_cands_pull_source_helper_reports_failure(monkeypatch):
     msgs = []
     assert CA._pull_source("001", msgs.append) is False
     assert any("自动补取原图失败" in m for m in msgs)
+
+
+def test_resolve_ai_level_marks_doc_and_human_resolve_does_not(tmp_path):
+    s = _store(tmp_path)
+    P.reconcile(s, _cells(("1:1:1", "lib_low"), ("1:1:2", "lib_low")), src="rev:r1", fps={"1:1:1": "a", "1:1:2": "b"})
+    a, b = (x["id"] for x in sorted(s.items.values(), key=lambda r: r["cell"]))
+    ra = s.resolve(a, by="t", event="evt_1", why="AI 放行（GUJI-878）", level="ai")
+    rb = s.resolve(b, by="t", event="evt_2", why="人裁")
+    assert ra["state"] == "resolved" and ra["doc"]["resolved_level"] == "ai" and ra["doc"]["review"] == "human"
+    assert rb["state"] == "resolved" and "resolved_level" not in rb["doc"]
