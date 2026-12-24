@@ -1,0 +1,1 @@
+- DecisionsClient.submit／submit_many 写入口取值检查：extra._ev.actor（从 cv Event 读：user/model/align）、level（human/ai/machine/reader，model 当 ai）、kind（cv Kind＋figure/unrec/seg_defect/nochar_ack）不认的值拒收并写明合法值。
