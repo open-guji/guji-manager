@@ -68,10 +68,12 @@ def load_state(p: Path) -> dict:
         return {}
 
 
-def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float) -> str:
+def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float, skips: list[str] | None = None) -> str:
     """非空＝最大票号与上次跑通时相同、且没到整跑间隔：这本书整本跳过（写原因）。"""
     st = state.get(book) or {}
     if seq is None or st.get("seq") != seq:
+        return ""
+    if sorted(st.get("skips") or []) != sorted(skips or []):     # 暂停册名单变了（册被排除期间游标照样前进的毛病，GM4 12-24 康熙 03 漏跑）：整本重跑
         return ""
     try:
         last = dt.datetime.fromisoformat(str(st.get("full")))
@@ -207,7 +209,7 @@ def main(argv=None) -> int:
             if time.time() > end:
                 break
             now = dt.datetime.now(dt.timezone.utc)
-            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours)
+            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours, skips.get(b, []))
             why = why or gate(b)
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
@@ -224,7 +226,7 @@ def main(argv=None) -> int:
                 if sw.get("status") == "ok":
                     last_sweep = now.isoformat()
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
-                state[b] = {"seq": cur[b], "full": now.isoformat(), **({"sweep": last_sweep} if last_sweep else {})}
+                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:
