@@ -1,1 +1,0 @@
-- 新增 `guji decision from-artifact <ws> <点选表.tsv> [--apply]`：用户在 artifact 审阅页点选后，书线照页写人裁的标准入口（level=human、by=sheldon、source=artifact、ts=点选时间；页面链接、点选记录必填，写进 extra.artifact；整簇点选另带 selection／gid／not_gold）；缺省演练。ZM 殿本 2b 页 5 条被「anon:线名非人裁」挡掉的教训。（GM2 12-24）
