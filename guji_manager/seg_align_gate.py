@@ -42,9 +42,45 @@ def cell_ok(c: RS.Cell, top_score: float = TOP_SCORE) -> bool:
     return ch == c.char and sc >= top_score
 
 
-def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: float = OK_SHARE) -> list[dict]:
-    """→ 每个命中 S01／S02 的页（S01）或列（S02）一行：{kind, key, n, n_ok, share, verdict, cells}。"""
+BAD_SHARE = 0.2          # 切分侧坏证据格占比 ≥ 此值 → 疑切分（＝旧 ok_share 0.8 的补数）
+
+
+def seg_bad(c: RS.Cell) -> bool:
+    """切分侧坏证据（不看读字分）：frag／bleed／seg_kind 旗，或格框过宽（并格嫌疑）。空位格不算。"""
+    if is_blank_seat(c):
+        return False
+    return bool(c.frag or c.bleed or c.seg_kind or c.wide)
+
+
+def full_col_sizes(root: Path, book: str) -> dict[str, int]:
+    """全册每列的格数（含已放行格，读 seed_admit 层；`book_cells` 只给没放行的格，不能拿来数列）。"""
+    out: dict[str, int] = {}
+    for f in sorted(RS.decide_pages(Path(root) / book)):
+        seed = RS._load_layer(f, "seed_admit")
+        for col in (seed or {}).get("columns", []):
+            chars = col.get("chars") or []
+            if chars:
+                out[RS._col(chars[0]["id"])] = len(chars)
+    return out
+
+
+def _mode(sizes: dict[str, int]) -> int:
+    """全册最常见的列格数（版式列格数的代理）。"""
+    mode = collections.Counter(sizes.values()).most_common(1)[0][0] if sizes else 0
+    return mode
+
+
+def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: float = OK_SHARE,
+             legacy: bool = False, bad_share: float = BAD_SHARE, col_sizes: dict[str, int] | None = None) -> list[dict]:
+    """→ 每个命中 S01／S02 的页（S01）或列（S02）一行：{kind, key, n, n_ok, share, verdict, cells}。
+
+    缺省（CV4 12-24）：只看切分侧证据——① 坏证据格（frag／bleed／seg_kind／wide）占比 ≥ ``bad_share``；
+    ② 命中列的格数与全册最常见列格数不符（漏切／多切）→ 疑切分；否则 → **未对位·待审**（切分无恙、读字差，
+    不挡、不放行，cv 的 ref_hint 当候选）。``legacy=True`` 复现旧判据（读字分当切分好证据），仅作对照。
+    """
     lst = list(cells.values())
+    sizes = col_sizes or {}
+    mode = _mode(sizes)
     ctx = RS.build_context(lst)
     groups: dict[tuple[str, str], list[RS.Cell]] = collections.defaultdict(list)
     for c in lst:
@@ -55,23 +91,38 @@ def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: 
             groups[("S02", RS._col(c.id))].append(c)
     out = []
     for (kind, key), cs in sorted(groups.items()):
-        ok = sum(cell_ok(c, top_score) for c in cs)
         nb = sum(is_blank_seat(c) for c in cs)
-        share = ok / len(cs)
+        if legacy:
+            ok = sum(cell_ok(c, top_score) for c in cs)
+            share = ok / len(cs)
+            verdict = "空位格·非切分" if nb == len(cs) else "对位缺·切分无恙" if share >= ok_share else "疑切分"
+        else:
+            scope = [c for c in lst if (RS._page(c.id) if kind == "S01" else RS._col(c.id)) == key]   # 切分旗的格常被别的原因先认走，不在命中组里，所以按整页／整列数
+            bad = sum(seg_bad(c) for c in scope)
+            ok = len(scope) - bad
+            share = ok / len(scope)
+            cols = {RS._col(c.id) for c in cs}
+            n_mismatch = any(sizes.get(k, 0) != mode for k in cols) if mode else False
+            if nb == len(cs):
+                verdict = "空位格·非切分"
+            elif bad / len(scope) >= bad_share or n_mismatch:
+                verdict = "疑切分"
+            else:
+                verdict = "未对位·待审"
         out.append({"kind": kind, "key": key, "n": len(cs), "n_ok": ok, "n_blank": nb, "share": round(share, 3),
-                    "verdict": "空位格·非切分" if nb == len(cs) else "对位缺·切分无恙" if share >= ok_share else "疑切分",
-                    "cells": [c.id for c in cs]})
+                    "verdict": verdict, "cells": [c.id for c in cs]})
     return out
 
 
 def run(books: list[str], root: Path, top_score: float = TOP_SCORE, ok_share: float = OK_SHARE,
-        read: dict | None = None) -> list[dict]:
+        read: dict | None = None, legacy: bool = False) -> list[dict]:
     """``read`` 给了就填 {册: 读到的格数}——闸一格都没读到不能算「0 命中＝过」（读错包根、册名对不上、包没取下来）。"""
     rows = []
     for b in books:
         cells = RS.book_cells(root, b)
         if read is not None:
             read[b] = len(cells)
-        for r in evaluate(cells, top_score, ok_share):
+        sizes = None if legacy else full_col_sizes(root, b)
+        for r in evaluate(cells, top_score, ok_share, legacy=legacy, col_sizes=sizes):
             rows.append({"book": b, **r})
     return rows

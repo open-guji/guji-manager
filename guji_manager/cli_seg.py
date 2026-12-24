@@ -145,6 +145,7 @@ def add_parser(sub) -> None:
     ag.add_argument("-w", "--workspace", default="", help="工作区（取包用；缺省 GUJI_WORKSPACE）")
     ag.add_argument("--top-score", type=float, default=0.96, help="好证据：库首位分下限（缺省 0.96）")
     ag.add_argument("--ok-share", type=float, default=0.8, help="一页（列）里好证据格占比下限（缺省 0.8）")
+    ag.add_argument("--legacy", action="store_true", help="复现旧判据（读字分当切分好证据），只作前后对照")
     ag.add_argument("--block", action="store_true", help="有疑切分的页列就退出 3（缺省只报告）")
     ag.add_argument("--out", default="", help="明细 TSV 输出（缺省不写）")
 
@@ -518,7 +519,7 @@ def _cmd_align_gate(args) -> None:
         raise SystemExit(f"❌ align-gate：--products（读 {args.products} 下现成的包）与 --pack {args.pack}（取老包）不能同给，"
                          "否则 --pack 被悄悄忽略、读的不是你要复现的那个包")
     if args.products:
-        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share, read=read)
+        rows = ag.run(args.books, Path(args.products), args.top_score, args.ok_share, read=read, legacy=getattr(args, 'legacy', False))
         where = {b: str(Path(args.products) / b) for b in args.books}
     else:
         ws = args.workspace or os.environ.get("GUJI_WORKSPACE") or ""
@@ -532,7 +533,7 @@ def _cmd_align_gate(args) -> None:
             for b in args.books:
                 got = rc._fetch(b, args.pack, ws, Path(td))
                 print(f"align-gate：{b} 读包 {got}")
-                rows += ag.run([b], Path(td), args.top_score, args.ok_share, read=read)
+                rows += ag.run([b], Path(td), args.top_score, args.ok_share, read=read, legacy=getattr(args, 'legacy', False))
                 where[b] = f"包 {got}"
     for b in args.books:
         print(f"align-gate：读了 {where.get(b, b)}：{read.get(b, 0)} 格")
@@ -547,7 +548,7 @@ def _cmd_align_gate(args) -> None:
     sus = [r for r in rows if r["verdict"] == "疑切分"]
     for r in rows:
         print(f"{r['book']} {r['kind']} {r['key']}：{r['n']} 格，好证据 {r['n_ok']}（{r['share']:.0%}）→ {r['verdict']}")
-    print(f"seg align-gate：{'、'.join(args.books)} 命中 {len(rows)} 处，疑切分 {len(sus)} 处，其余（对位缺·切分无恙／空位格）{len(rows) - len(sus)} 处"
+    print(f"seg align-gate：{'、'.join(args.books)} 命中 {len(rows)} 处，疑切分 {len(sus)} 处，其余（未对位·待审／对位缺·切分无恙／空位格）{len(rows) - len(sus)} 处"
           + ("；疑切分的先看图修切分，对位缺的钉整理本页（page_pins）" if rows else ""))
     raise SystemExit(3 if (args.block and sus) else 0)
 
