@@ -1,5 +1,6 @@
 {
   "_doc": "按书（工作区 id）的 cv 版本下限：来路改正（provenance human→auto）后，这些书以后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）。交单预检（submit_light.cv_floor_by_ws）按 ws_glob 里的书 ID 拦低于下限的 rerun／ab 单；--waive-old-cv 豁免。要加书时在这里加一行，随 manager 下一版生效。",
   "995ejelvk0": "v0.12.21",
-  "99k3i35yww": "v0.12.21"
+  "99k3i35yww": "v0.12.22",
+  "96mid1ogzk": "v0.12.21"
 }
