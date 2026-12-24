@@ -26,6 +26,12 @@ WIN_LOW, WIN_HIGH = 0.30, 0.70
 _PLACEHOLDER = set("□〓▣○")
 
 
+def neighbor_gate_on() -> bool:
+    """邻格错位闸／窗口闸开关（CV0 12-24 要求先缺省关；env GUJI_NEIGHBOR_GATE=1 才开）。「参校字不在候选里」那道不受它管，缺省开。"""
+    import os
+    return os.environ.get("GUJI_NEIGHBOR_GATE") == "1"
+
+
 def is_real(ch) -> bool:
     """真字：单字、非占位（□〓▣○）、非私用码。"""
     if not ch or not isinstance(ch, str) or len(ch) != 1 or ch in _PLACEHOLDER or ch.isspace():
@@ -201,7 +207,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
         why = ref_missing_hold(value, ref, cand)
         if why:
             return why
-        if nbr:
+        if nbr and neighbor_gate_on():
             hold, hits = neighbor_shift_hold(value, ref, lib1, nbr, related or make_related())
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"

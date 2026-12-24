@@ -8,6 +8,8 @@ import pytest
 from guji_manager import cand_gate as G
 from guji_manager.wenyi_batch import merge_extra_cand, _cand_src
 
+import os
+os.environ["GUJI_NEIGHBOR_GATE"] = "1"      # 测试里开着邻格闸（缺省关）
 CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 
 
@@ -133,3 +135,9 @@ def test_majority_plan_skips_ref_missing():
            "trials": [{"char": "子", "conf": "high"}] * 3}
     ok, sk = majority.plan([row], {}, vision_reads={}, carve_of=lambda v: {})
     assert not ok and "ref_not_in_cand" in sk[0][1]
+
+
+def test_neighbor_gate_default_off(monkeypatch):
+    monkeypatch.delenv("GUJI_NEIGHBOR_GATE", raising=False)
+    assert G.check_cell(value="唐", ref="正", lib1="正", cand="唐正", nbr={"-1": "唐"}) is None
+    assert G.check_cell(value="子", ref="予", lib1="子", cand="于千子干").startswith(G.REF_NOT_IN_CAND)

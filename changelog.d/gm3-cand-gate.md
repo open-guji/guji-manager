@@ -1,1 +1,2 @@
 - 文意判字候选与对位闸（GM3 12-24，所有书，PATCH）：①出题补整理本字（CV3 D 方案：原候选＋整理本字＋库首位＋無字，不展开近形组）；①（缺省关，env GUJI_CAND_D=1 才并入；CV3 重核后启用）；②放行前新增 `ref_not_in_cand`（整理本字不在候选里且放行字≠整理本字 → 不放、退待审）与 `neighbor_shift`（放行字等于邻格整理本字、出题前书文窗口与整理本窗口对不上 → 不放／不送判，说明写「书文与整理本对位不一致」），接在 wenyi-batch、near-wenyi、majority、写入一致闸与 `glyph_wenyi_problem`；③批记录存候选来路、各路理由、全上下文、邻格整理本字、提示词指纹；prep 加 `--products` 才做对位比对。代码 `cand_gate.py`，说明 `doc/3-文意与知识/候选与对位闸.md`。
+- 邻格闸／窗口闸（neighbor_shift）缺省关（CV0 12-24），env GUJI_NEIGHBOR_GATE=1 才开；参校字不在候选闸缺省开。
