@@ -663,7 +663,32 @@ def layout_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> Non
         res.warnings.append(msg + "。（册配置没明写 layout，只告警；建议在册配置写 layout:）")
 
 
-def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
+#: 某个 cv 版本起要求的语料底库下限（CV0 12-24：v0.12.32 配 b48）；底库低于它，执行机语料对不上，交单就拦
+CV_BASE_FLOOR = {(0, 12, 32): 48}
+#: 不能用的 cv 版本 → 该换的版本（v0.12.31 没有配套底库）
+CV_SKIP = {(0, 12, 31): "v0.12.32"}
+
+
+def cv_base_floor_check(ref: str, commit: str, g, vol: str, n, res: GateResult) -> None:
+    """目标 cv 版本对底库的硬要求：v0.12.31 直接提示换 v0.12.32；≥v0.12.32 而册的语料钉指向的底库 < b48，给一句明白的报错（而不是等执行机报 CorpusDrift）。
+    认不出 cv 版本（只有提交号）就不核——其余对版由逐文件 sha 比对兜底。"""
+    from . import submit_light as SL
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if not ver:
+        return
+    vtxt = ".".join(map(str, ver))
+    if ver in CV_SKIP:
+        res.problems.append(f"{vol}：目标 cv {vtxt} 没有配套的语料底库，别用它交单；换 {CV_SKIP[ver]}（并把册的语料钉改到配套底库）")
+        return
+    need = [b for v, b in CV_BASE_FLOOR.items() if ver >= v]
+    if need and g is not None and g < max(need):
+        fv = ".".join(map(str, max(v for v in CV_BASE_FLOOR if ver >= v)))
+        res.problems.append(
+            f"{vol}：目标 cv {vtxt} 要配语料底库 ≥b{max(need)}（v{fv} 起），而册的语料总号 {n} 指的是底库 b{g}：执行机起跑会语料对不上（CorpusDrift）。"
+            f"先 guji db pull --force 拿到 b{max(need)}，guji corpus pin --vol {vol} --global-ver {max(need)} 并改册 yaml corpus、推库；或换一个与 b{g} 对版的 cv")
+
+
+def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult, ref: str = "") -> None:
     n_raw, src = effective(layers, "corpus", overrides)
     dev, _ = effective(layers, "corpus_dev", overrides)
     n = _int(n_raw)
@@ -686,6 +711,7 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
         bm = view.json_file(view.ws, f"config/corpus-pack/v{n}/manifest.json")
         g = _int((bm or {}).get("base"))
     from .._cv import _not_corpus
+    cv_base_floor_check(ref, tree.commit, g, vol, n, res)
     # 底库：随 cv 仓走的条目对目标 cv 提交
     if g is not None:
         man = view.json_file("corpus-base", f"config/corpus-base/b{g}/manifest.json")
@@ -1005,7 +1031,7 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         layers, gws, notes = config_layers(view, vol)
         res.problems += [f"{vol}：{x}" for x in notes]
         ov = dict(spec.get("book_overrides") or {})
-        corpus_check(view, tree, vol, layers, ov, res)
+        corpus_check(view, tree, vol, layers, ov, res, ref)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         base_check_bug_check(tree, ref, spec, vol, res)
