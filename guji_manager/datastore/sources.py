@@ -688,7 +688,8 @@ def publish(src, table: dict, blobs: dict[str, bytes], *, by: str, why: str,
         if sha256(data) != s:
             raise ValueError(f"页图字节与 sha 不符：{s}")
     send = {s: d for s, d in blobs.items() if s in referenced}
-    made = rebuild_pages(src, table, set(send), keep=False) if send else {}
+    # 缺省关（12-24 GM2：用户原话在 Admin 线程，cc-B／cc-C 各验 DjVu、PDF 两种源前不开）：GUJI_PAGE_SOURCE_ONLY=1 才不传可现做的页图
+    made = rebuild_pages(src, table, set(send), keep=False) if (send and os.environ.get("GUJI_PAGE_SOURCE_ONLY") == "1") else {}
     send = {s: d for s, d in send.items() if s not in made}
     if made:
         print(f"  页图不另存：{len(made)} 页可从源件现做（已逐字节核过），另传 {len(send)} 页")

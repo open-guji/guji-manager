@@ -66,5 +66,21 @@ def test_publish_skips_pages_rebuildable_from_source(monkeypatch):
     monkeypatch.setattr(S, "revisions", lambda *a: [])
     monkeypatch.setattr(S, "_put", lambda *a, **k: None)
     monkeypatch.setattr(S, "rebuild_pages", lambda src, t, shas, keep=True: {s_made: b""})
+    monkeypatch.setenv("GUJI_PAGE_SOURCE_ONLY", "1")
     S.publish(None, table, {s_made: made, s_keep: keep}, by="t", why="t", upload=sent.update)
     assert sent == {s_keep: keep}
+
+
+def test_publish_uploads_all_pages_by_default(monkeypatch):
+    """缺省不开页图不另存：全部照传（用户答复要求两种源格式验过再开）。"""
+    keep, made = b"manual-page", b"from-source"
+    s_keep, s_made = S.sha256(keep), S.sha256(made)
+    table = {"book_id": "96mid1ogzk", "vol": "01", "pages": [{"seq": "0001", "sha256": s_made}, {"seq": "0002", "sha256": s_keep}]}
+    sent = {}
+    monkeypatch.delenv("GUJI_PAGE_SOURCE_ONLY", raising=False)
+    monkeypatch.setattr(S, "validate", lambda t: None)
+    monkeypatch.setattr(S, "revisions", lambda *a: [])
+    monkeypatch.setattr(S, "_put", lambda *a, **k: None)
+    monkeypatch.setattr(S, "rebuild_pages", lambda src, t, shas, keep=True: {s_made: b""})
+    S.publish(None, table, {s_made: made, s_keep: keep}, by="t", why="t", upload=sent.update)
+    assert sent == {s_made: made, s_keep: keep}
