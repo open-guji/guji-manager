@@ -235,6 +235,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     texts: dict[int, dict] = {}
     no_img = 0
     no_img_ids: list[str] = []
+    no_img_why: dict[str, list[str]] = {}
     for i, c in enumerate(cards):
         page = int(c["page"])
         akey = alt_patch_key_of(book, ctx, page, int(c["col"]), int(c["slot"]), c.get("sub") or "") if ctx is not None else None
@@ -249,8 +250,9 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
             key = resolve_patch_key(book, f"p{page:04d}c{int(c['col']):02d}s{int(c['slot'])}{c.get('sub') or ''}")
             try:
                 img = ctx.image("char_patch", key)
-            except Exception:  # noqa: BLE001 — 切不出就当没图
+            except Exception as e:  # noqa: BLE001 — 切不出就当没图，但把原因留给下面的日志（常见：data_full 原图没拉）
                 img = None
+                no_img_why.setdefault(f"{type(e).__name__}: {str(e)[:120]}", []).append(key)
         if img is None:
             no_img += 1
             no_img_ids.append(str(c.get('id') or f"{page}:{c['col']}:{c['slot']}"))
@@ -290,7 +292,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
         log(f"cands：{no_img}/{len(cards)} 格取不到字块图，没出候选：{' '.join(no_img_ids)}"
-            "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
+            + "".join(f"\n  原因 {w}（{len(ks)} 格，如 {ks[0]}）" for w, ks in no_img_why.items())
+            + "（多半是格号已漂移——先 guji pending remap <册> --apply；或缺原图／产物——guji source pull、guji products pack fetch）")
     return out
 
 
