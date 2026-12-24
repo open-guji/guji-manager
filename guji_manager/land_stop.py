@@ -14,9 +14,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-_DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
+_PKG_DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
+#: 运行时名单目录（GM4 12-24，GM2 同意）：GUJI_LAND_STOP_DIR 指到「启动前从 manager dev 取来」的目录时读它，不读随 tag 固定的副本。
+#: 目录里缺文件、行数为 0、表头不对、行数比包内副本少一成以上，都当名单坏＝四本整本不落（不许当空名单放行）。
+_RUNTIME = bool(os.environ.get("GUJI_LAND_STOP_DIR", "").strip())
+_DIR = Path(os.environ["GUJI_LAND_STOP_DIR"]) if _RUNTIME else _PKG_DIR
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
+MIN_KEEP = 0.9          # 运行时名单行数不得低于包内副本的这个比例
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
@@ -37,12 +42,16 @@ def _vol(v) -> str:
 
 def _read(path: Path, need: int) -> list[list[str]]:
     rows = []
+    head = False
     for ln in path.read_text(encoding="utf-8").splitlines():
         if not ln.strip() or ln.startswith("#"):
             continue
         c = ln.split("\t")
         if c[0] == "书":            # 表头
+            head = True
             continue
+        if not head:
+            raise ValueError(f"{path.name} 表头不对或缺失（第一行不是「书…」）")
         if len(c) < need:
             raise ValueError(f"{path.name} 有列数不够的行：{ln[:60]}")
         rows.append(c)
@@ -59,6 +68,19 @@ def load() -> tuple[set, set, str | None]:
         return _cache["v"]
     try:
         prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
+        if _RUNTIME and (not prow or not urow):      # 包内名单为空仍等同不启用（旧语义）；运行时取来的空名单不放行
+            raise ValueError(f"名单行数为 0（页 {len(prow)}／u {len(urow)}）")
+        if _RUNTIME:
+            bp, bu = _read(_PKG_DIR / PAGES_F.name, 4), _read(_PKG_DIR / US_F.name, 5)
+            ack = os.environ.get("GUJI_LAND_STOP_ACK", "").strip()       # 人确认过的行数（「页:u」，例 532:348）；与实际读到的一致才放过「少一成」那道
+            if (len(prow) < MIN_KEEP * len(bp) or len(urow) < MIN_KEEP * len(bu)) and ack != f"{len(prow)}:{len(urow)}":
+                raise ValueError(f"运行时名单比包内副本少一成以上（页 {len(prow)}／{len(bp)}，u {len(urow)}／{len(bu)}），等人确认（确认后设 GUJI_LAND_STOP_ACK={len(prow)}:{len(urow)}）")
+            try:
+                src = (_DIR / ".source").read_text(encoding="utf-8").strip()
+            except OSError:
+                src = "（无 .source）"
+            import sys
+            print(f"[land_stop] 名单取自运行时目录 {_DIR}，来源 {src}，页 {len(prow)} 行、u {len(urow)} 行", file=sys.stderr)
         for c in prow + urow:
             if BOOKS.get(c[0]) != c[1]:
                 raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
@@ -83,6 +105,43 @@ def check(ws: str, vol, page, u=None) -> str | None:
         return f"在停落名单-页.tsv（册{vol} 页{page}）"
     if u is not None and (ws, vol, int(u)) in us:
         return f"在停落名单-u.tsv（册{vol} u{u}）"
+    return None
+
+
+def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
+    """book-text 现行文本里，addr 所在列（同页同列）上下相邻两格的字（按列内顺序，含夹注半格）。找不到列或格＝空表。"""
+    page, col = str(addr).split(":")[:2]
+    for p in char_doc.get("pages") or []:
+        for c in p.get("columns") or []:
+            cells = c.get("cells") or []
+            for i, x in enumerate(cells):
+                if x.get("a") == addr:
+                    out = []
+                    for j in (i - 1, i + 1):
+                        if 0 <= j < len(cells) and cells[j].get("c"):
+                            out.append(str(cells[j]["c"]))
+                    return out
+    return []
+
+
+def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
+    """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
+    GUJI_LAND_STOP_AB_OK 没设＝一律先收着不落（整列差位时单改对一格，旁边仍错位）；
+    GUJI_LAND_STOP_AB_OK=1＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    不是这四本、list 没开、地址不带 a/b：None。"""
+    if not active() or ws not in COVERED:
+        return None
+    a = str(addr or "")
+    if not a:
+        return None
+    if a[-1] not in "ab" or a.rstrip("ab") == a:      # 正文大字格（GM2 12-24 14:48Z）：不看 a/b 开关，只查「票字与同列相邻格的字相同」
+        if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+            return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
+        return None
+    if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
+        return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
+    if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+        return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
     return None
 
 
@@ -351,7 +410,7 @@ def load_geom_pages(path=None) -> dict[tuple[str, str, int], tuple[str, str, str
     都在名单里：账里页状态戳变了、或书文 cord 这页的包版本变了（换包），名单对这页就失效。读不到＝空（不放过任何页）。"""
     import csv
     from pathlib import Path
-    p = Path(path) if path else Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST
+    p = Path(path) if path else _DIR / GEOM_LIST
     out: dict = {}
     try:
         for r in csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"):

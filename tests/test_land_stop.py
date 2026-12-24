@@ -271,3 +271,109 @@ def test_ab_halves_swap_is_blocked_by_card_and_third_tier():
     row = {"map": {"67:4:1a": 12142, "67:4:1b": 12147}, "boxes": {"67:4:1a": [1000, 230, 60, 120], "67:4:1b": [1000, 100, 60, 120]}}   # 账里 a/b 对反
     why3, _ = LS.bt_frame_check("67:4:1a", 12142, cord["cells"], row)
     assert why3 and "对不上" in why3
+
+# ── 运行时名单目录（GM4 12-24，GM2 同意）：取不到、0 行、表头不对、比包内副本少一成以上＝四本整本不落 ──
+PH = "书\tws\t册\t页\t原因\n"
+UH = "书\tws\t册\t书文格\tu\t书文字\t账字\n"
+
+
+def _runtime(tmp_path, monkeypatch, pages, us, pkg_pages=10, pkg_us=10):
+    pkg, run = tmp_path / "pkg", tmp_path / "run"
+    pkg.mkdir(exist_ok=True); run.mkdir(exist_ok=True)
+    (pkg / "停落名单-页.tsv").write_text(PH + "".join(f"汉书\t{HS}\t1\t{i}\tx\n" for i in range(1, pkg_pages + 1)), encoding="utf-8")
+    (pkg / "停落名单-u.tsv").write_text(UH + "".join(f"汉书\t{HS}\t1\t1:1:1:1\t{i}\ta\tb\n" for i in range(1, pkg_us + 1)), encoding="utf-8")
+    if pages is not None:
+        (run / "停落名单-页.tsv").write_text(pages, encoding="utf-8")
+    if us is not None:
+        (run / "停落名单-u.tsv").write_text(us, encoding="utf-8")
+    monkeypatch.setattr(LS, "_RUNTIME", True)
+    monkeypatch.setattr(LS, "_PKG_DIR", pkg)
+    monkeypatch.setattr(LS, "_DIR", run)
+    monkeypatch.setattr(LS, "PAGES_F", run / "停落名单-页.tsv")
+    monkeypatch.setattr(LS, "US_F", run / "停落名单-u.tsv")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+
+
+def _p(n):
+    return PH + "".join(f"汉书\t{HS}\t1\t{i}\tx\n" for i in range(1, n + 1))
+
+
+def _u(n):
+    return UH + "".join(f"汉书\t{HS}\t1\t1:1:1:1\t{i}\ta\tb\n" for i in range(1, n + 1))
+
+
+def test_runtime_ok_and_logs_source(tmp_path, monkeypatch, capsys):
+    _runtime(tmp_path, monkeypatch, _p(10), _u(10))
+    (tmp_path / "run" / ".source").write_text("guji-manager dev abc123", encoding="utf-8")
+    assert "页" in LS.check(HS, "1", 3, None)
+    assert LS.check(HS, "1", 99, 99999) is None
+    assert "abc123" in capsys.readouterr().err
+
+
+def test_runtime_missing_file_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, None, _u(10))
+    assert "一律不落" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_zero_rows_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, PH, _u(10))
+    assert "行数为 0" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_bad_header_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, "汉书\t" + HS + "\t1\t1\tx\n", _u(10))
+    assert "表头" in LS.check(HS, "1", 99, None)
+
+
+def test_runtime_shrink_over_10_percent_blocks(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, _p(8), _u(10))
+    assert "少一成" in LS.check(HS, "1", 99, None)
+    _runtime(tmp_path, monkeypatch, _p(10), _u(9))     # 正好 9/10 不算少一成以上
+    assert LS.check(HS, "1", 99, None) is None
+
+
+def test_runtime_shrink_ack(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, _p(8), _u(10))
+    assert "少一成" in LS.check(HS, "1", 99, None)
+    monkeypatch.setenv("GUJI_LAND_STOP_ACK", "8:10")
+    LS._cache.clear()
+    assert LS.check(HS, "1", 99, None) is None            # 确认的行数对上就放过
+    assert "页" in LS.check(HS, "1", 3, None)
+    monkeypatch.setenv("GUJI_LAND_STOP_ACK", "9:10")       # 确认的数不对＝仍停
+    LS._cache.clear()
+    assert "少一成" in LS.check(HS, "1", 99, None)
+
+
+def test_ab_blocked_only_four_books_when_active(lists, monkeypatch):
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+    assert LS.ab_blocked(HS, "29:1:5a") is None                  # list 没开不拦
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    assert "夹注半格" in LS.ab_blocked(HS, "29:1:5a")
+    assert "夹注半格" in LS.ab_blocked(MJ, "3:2:7b")
+    assert LS.ab_blocked(HS, "29:1:5") is None                   # 不带 a/b 的正文格照走
+    assert LS.ab_blocked(QTW, "29:1:5a") is None                 # 不是这四本不管
+    assert LS.ab_blocked(HS, None) is None
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    assert LS.ab_blocked(HS, "29:1:5a") is None                  # 开关放行
+
+
+def _doc():
+    return {"pages": [{"columns": [{"cells": [
+        {"a": "5:2:1", "c": "甲"}, {"a": "5:2:2a", "c": "乙"}, {"a": "5:2:2b", "c": "丙"}, {"a": "5:2:3", "c": "丁"}]}]}]}
+
+
+def test_ab_ok_neighbor_same_blocks_only_that_cell(lists, monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    d = _doc()
+    assert LS.ab_blocked(HS, "5:2:2a", "戊", d) is None                    # 票字与相邻格都不同：照落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "甲", d)                   # 与上一格同字：整列差位嫌疑，先不落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "丙", d)                   # 与下一格（夹注另一半）同字
+    assert LS.ab_blocked(HS, "5:2:3", "甲", d) is None                      # 正文格：票字与相邻格（丙、无下一格）不同，照落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:1", "乙", d)                    # 正文大字格也查：与下一格（夹注半格 乙）同字
+    assert LS.ab_blocked(HS, "5:2:1", "戊", d) is None
+    assert LS.ab_blocked(QTW, "5:2:2a", "甲", d) is None                    # 不是四本不管
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK")
+    assert "先收着" in LS.ab_blocked(HS, "5:2:2a", "戊", d)                 # 开关没开仍整体收着
