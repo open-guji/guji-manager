@@ -81,6 +81,12 @@ def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_ho
         return ""
     if (now - last).total_seconds() >= full_hours * 3600:
         return ""
+    try:
+        hd = st.get("hold_due")                    # 整簇票缓落（land-web 报 pair_hold_due）：到点了就算票号没变也要再跑一轮，缓着的票自己落
+        if hd and dt.datetime.fromisoformat(str(hd).replace("Z", "+00:00")) <= now:
+            return ""
+    except ValueError:
+        return ""
     return f"票号没变（{seq}，上次整跑 {last:%H:%MZ}）"
 
 
@@ -121,7 +127,7 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     i = out.find("{")
     try:
         d = json.JSONDecoder().raw_decode(out[i:])[0] if i >= 0 else {}
-        res.update(fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
+        res.update(pair_hold_due=d.get("pair_hold_due"), fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
                    text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
                    prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
     except ValueError:
@@ -240,7 +246,7 @@ def main(argv=None) -> int:
                 if sw.get("status") == "ok":
                     last_sweep = now.isoformat()
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
-                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"sweep": last_sweep} if last_sweep else {})}
+                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:

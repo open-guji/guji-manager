@@ -1197,7 +1197,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     slow_rows = []
     swap_wait: list[tuple] = []                  # 被「账与文本格号不一致」拦下的票：不丢，列进「待换包后落」，每轮重试，换包读回后自然落（WYG 12-23）
+    from .feedback.web_votes import pair_hold_due_ms, pair_hold_min
+    pair_due: list[int] = []
     for v in votes:
+        _hd = None if v.get("_from_event") else pair_hold_due_ms(v)
+        if _hd:                                  # 整簇点选的票缓落一阵（留撤销时间）：不落字、不写事件、不标消费，到期自然落；记最早到期时刻供定时轮唤醒
+            pair_due.append(_hd)
+            slow[f"整簇票缓落（点选后 {pair_hold_min():g} 分钟内可撤销）"] += 1
+            continue
         if v.get("_from_event"):
             if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows):
                 fast.append(v)
@@ -1388,6 +1395,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                       _filtered, len(ready), dict(slow), dict(skipped), _drops)
     if not res["readback"]["ok"]:
         print(f"⚠ 读回：裁定数对不上，{res['readback']['unaccounted']} 条去向不明：{res['readback']}", file=sys.stderr)
+    res["pair_hold_due"] = dt.datetime.fromtimestamp(min(pair_due) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if pair_due else None
     try:                                         # 干跑也报：本轮会补写几条同字本人票的事件（应只出现在换过图源的册）
         res["same_char_events_planned"] = len(same_char_owner_events(ready, "dry", reviewer, "", data / "books", prior))
     except Exception as e:  # noqa: BLE001
