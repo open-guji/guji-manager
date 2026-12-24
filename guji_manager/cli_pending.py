@@ -356,7 +356,10 @@ def _frame_added(a, ws, store, done, us, by) -> None:
         extra = {"box": box}
         if box.get("cells_sha"):
             extra["page_sha"] = box["cells_sha"]
-        store.put(store.items[r["id"]], op="frame", by=by, why="手挂卡带页图框（按 u，现行切分）", **extra)
+        cur = store.items[r["id"]]
+        if extra.get("page_sha"):
+            extra["doc"] = {**(cur.get("doc") or {}), "page_sha": extra["page_sha"]}      # doc 里也留一份（Web 12-24）
+        store.put(cur, op="frame", by=by, why="手挂卡带页图框（按 u，现行切分）", **extra)
         n += 1
     miss = len(done) - n
     print(f"ⓘ 页图框：{n}/{len(done)} 张卡带了框" + (f"（{miss} 张没取到，原因多半是本机没有该册现行产物或账里没有这个 u）" if miss else ""), file=sys.stderr)

@@ -219,7 +219,7 @@ def test_cli_add_requires_reason(tmp_path):
 
 
 def test_reconcile_stamps_page_sha_top_level_without_rewriting(tmp_path):
-    """出卡时的页状态戳 `page_sha`（2026-12-22）：新条目带、写在顶层不进 doc；已有条目单为补戳不重写；卡变了（挪格）才换戳。"""
+    """出卡时的页状态戳 `page_sha`（2026-12-22）：新条目带、顶层和 doc 各一份（12-24 起）；已有条目单为补戳不重写；卡变了（挪格）才换戳。"""
     s = _store(tmp_path)
     P.reconcile(s, _cells(("1:1:1", "a"), ("1:1:2", "b")), src="r1", fps={"1:1:1": "f1", "1:1:2": "f2"})   # 老卡：没戳
     old = {x["cell"]: dict(x) for x in s.items.values()}
@@ -230,7 +230,7 @@ def test_reconcile_stamps_page_sha_top_level_without_rewriting(tmp_path):
     assert r["开"] == ["1:1:3"] and r["不变"] == 2 and r["改"] == []          # 老卡没被重写
     by = {x["cell"]: x for x in s.items.values()}
     assert by["1:1:1"]["ver"] == 1 and "page_sha" not in by["1:1:1"]
-    assert by["1:1:3"]["page_sha"] == "S2@alt3+P" and "page_sha" not in by["1:1:3"]["doc"]
+    assert by["1:1:3"]["page_sha"] == "S2@alt3+P" and by["1:1:3"]["doc"]["page_sha"] == "S2@alt3+P"
     # 卡挪了格（同图 f1 → 1:1:7）：这次本来就要写，戳换成这次的
     r = P.reconcile(s, _cells(("1:1:7", "a"), ("1:1:2", "b"), ("1:1:3", "c")), src="r3",
                     fps={"1:1:7": "f1", "1:1:2": "f2", "1:1:3": "f3"}, stamps={**st, "1:1:7": "S3+P"})
@@ -374,3 +374,22 @@ def test_cli_add_frames_added_cards_with_box_and_page_sha(tmp_path, monkeypatch,
     monkeypatch.setenv("GUJI_ITEM_BOX", "0")
     C._frame_added(ns, None, s, [a], {}, "t")
     assert s.items[a["id"]]["ver"] == ra["ver"]
+
+
+def test_reconcile_writes_page_sha_into_doc_only_for_new_or_stamped_cards(tmp_path):
+    """doc.page_sha（Web 12-24）：新卡带；旧卡原来没有的不补；有的随新戳换；下一轮同戳不判「改」。"""
+    s = _store(tmp_path)
+    cells = _cells(("1:1:1", "lib_low"))
+    r = P.reconcile(s, cells, src="rev:x", fps={"1:1:1": "f1"}, stamps={"1:1:1": "S1"})
+    assert r["开"] == ["1:1:1"]
+    card = next(iter(s.items.values()))
+    assert card["page_sha"] == "S1" and card["doc"]["page_sha"] == "S1"
+    r = P.reconcile(s, cells, src="rev:y", fps={"1:1:1": "f1"}, stamps={"1:1:1": "S1"})
+    assert r["不变"] == 1 and not r["改"]
+    r = P.reconcile(s, cells, src="rev:z", fps={"1:1:1": "f1"}, stamps={"1:1:1": "S2"})
+    assert next(iter(s.items.values()))["doc"]["page_sha"] == "S2"
+    # 旧卡没有 doc.page_sha：给戳也不补
+    s2 = P.ItemStore.open(tmp_path / "o", "995ejelvk0", "004")
+    P.reconcile(s2, cells, src="rev:a", fps={"1:1:1": "f1"})
+    r = P.reconcile(s2, cells, src="rev:b", fps={"1:1:1": "f1"}, stamps={"1:1:1": "S1"})
+    assert "page_sha" not in next(iter(s2.items.values()))["doc"] and r["不变"] == 1
