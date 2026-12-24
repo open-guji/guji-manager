@@ -440,6 +440,27 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     return True, ""
 
 
+def pack_ref_char(ws: str, book: str, key: str | None) -> str | None:
+    """现行产物包里该格的整理本字（align_ref）。**还没接包**（下一版接：按 cells 索引把格键对到格 id，再读 ref_chars），读不到一律返回 None；
+    land-web 用它和登记表手填的整理本字做机械比对，None＝包里没有，不信登记表（GM3 12-24）。测试里 monkeypatch 这个函数。"""
+    return None
+
+
+def registry_ref_trusted(ws: str, book: str, u, key: str | None) -> str | None:
+    """自审登记表手填的整理本字，和现行包里的整理本字机械比对：一致才返回（可以当整理本同字依据传给「AI 不改书文已有字」闸），
+    包里没有或不一致返回 None（留待审）。登记表是人手填的，不直接信（GM3 12-24）。"""
+    try:
+        b = str(int(book)) if str(book).isdigit() else str(book)
+        row = self_review_rows(ws).get((b, int(u)))
+    except (TypeError, ValueError):
+        return None
+    reg = (row or {}).get("ref") or ""
+    if not reg or reg == "-":
+        return None
+    pk = pack_ref_char(ws, book, key)
+    return reg if pk and pk == reg else None
+
+
 # ── AI 不改书文已有字（CV0 12-24 21:17Z；21:20Z 补：己已巳放开、同义异体不论通道都留现字）──
 #: 这几种看图／刻形通道本来就是要改字（异义字）；但碰到登记过的同义异体对时一样留现字
 AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})

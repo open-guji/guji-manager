@@ -257,3 +257,17 @@ def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
     row3 = "ws1\t004\t123\t宫\t□\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宫\t宮宫\t整理本同字\t"
     _setup(tmp_path, monkeypatch, [row3])
     assert H.self_reviewed("ws1", "4", 123, "宫")[0] is True
+
+
+def test_registry_ref_only_trusted_when_pack_agrees(tmp_path, monkeypatch):
+    """GM3 12-24：登记表手填的整理本字要和现行包里的整理本字机械比对，一致才当依据；包里没有或不一致一律不信（留待审）。"""
+    _setup(tmp_path, monkeypatch, [ROW])                                           # 登记表整理本字＝甲
+    assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 包里读不到（默认）：不信
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "甲")
+    assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") == "甲"               # 一致：信
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "乙")
+    assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 不一致：不放
+    assert H.registry_ref_trusted("ws1", "4", 999, "9:1:1") is None                # 不在登记表
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t")])
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "甲")
+    assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 登记「-」没字：不当依据
