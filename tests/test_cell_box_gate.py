@@ -44,3 +44,25 @@ def test_pack_box_reads_alt_columns(tmp_path):
     (d / "p0001.json").write_text(json.dumps({"cell_shrink": {"char_index": {
         "columns": [{"col": 1, "chars": [{"slot": 2, "bbox_page": [1, 1, 2, 2]}]}]}}}), encoding="utf-8")
     assert G.pack_box(tmp_path, 1, 1, 2) == [1, 1, 2, 2] and G.pack_box(tmp_path, 1, 1, 3) is None and G.pack_box(tmp_path, 2, 1, 2) is None
+
+
+def test_find_cell_by_box_unique_and_ambiguous():
+    cells = {"1:1:1": (100, [100, 100, 80, 80]), "1:1:2": (101, [100, 200, 80, 80])}
+    v = Vol("bid", "01", _loader(cells))
+    assert G.find_cell_by_box(v, 1, _pack_box([100, 200, 80, 80])) == "1:1:2"        # 框落在隔壁格：找得到真格
+    assert G.find_cell_by_box(v, 1, _pack_box([100, 400, 80, 80])) is None            # 同页没有对得上的格
+    assert G.find_cell_by_box(v, 2, _pack_box([100, 100, 80, 80])) is None            # 别的页不找
+    dup = {"1:1:1": (100, [100, 100, 80, 80]), "1:1:2": (101, [100, 105, 80, 80])}    # 两格几乎重叠：不唯一，不猜
+    assert G.find_cell_by_box(Vol("bid", "01", _loader(dup)), 1, _pack_box([100, 102, 80, 80])) is None
+
+
+def test_missing_box_falls_back_to_which_cut(monkeypatch):
+    cells = {"1:1:1": (100, [100, 100, 80, 80])}
+    v = Vol("bid", "01", _loader(cells))
+    assert G.check_cell(v, "1:1:1", None)["结论"] == "不符"                          # 没给产物目录：不能问 which_cut
+    v.products = "x"
+    import guji_manager.cell_at as C
+    monkeypatch.setattr(C, "which_cut", lambda *_a: ("备选", ""))
+    assert G.check_cell(v, "1:1:1", None)["结论"] == "一致"                          # 夹注半格备选没有同号框
+    monkeypatch.setattr(C, "which_cut", lambda *_a: ("核不上", "x"))
+    assert G.check_cell(v, "1:1:1", None)["结论"] == "不符"

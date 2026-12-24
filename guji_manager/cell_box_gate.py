@@ -49,9 +49,18 @@ def check_cell(v, addr: str, box) -> dict:
     cord = v.box.get(addr)
     if not cord:
         return {"结论": "不符", "u": u, "原因": "现址在 cord 里没有框"}
-    if not box:
-        return {"结论": "不符", "u": u, "原因": "字块图所在格取不到框"}
     pg = int(addr.split(":")[0])
+    if not box:
+        # 备选切法没有同号框（夹注半格等）：改问 cell_at.which_cut（GM2 12-24，两边同一个函数），书文这格框与主／备选切法之一对得上就算一致
+        if getattr(v, "products", None):
+            from .cell_at import which_cut
+            try:
+                name, _why = which_cut(v, addr, cord)
+            except Exception:      # noqa: BLE001
+                name = ""
+            if name in ("主", "备选"):
+                return {"结论": "一致", "u": u, "原因": f"同号框缺，which_cut={name}"}
+        return {"结论": "不符", "u": u, "原因": "字块图所在格取不到框"}
     iou = _iou_xywh(cord, box, (v.page.get(pg) or {}).get("width"))
     if iou < IOU_MIN:
         return {"结论": "不符", "u": u, "iou": round(iou, 2), "原因": f"字块图的框与现行格框 IoU={iou:.2f}<{IOU_MIN}"}
@@ -61,3 +70,21 @@ def check_cell(v, addr: str, box) -> dict:
 def batch_bad(n_checked: int, n_bad: int) -> bool:
     """被核的格够多（≥BATCH_MIN）且不符的超过一半：整批拒。"""
     return n_checked >= BATCH_MIN and n_bad * 2 > n_checked
+
+
+LEAD_MIN = 0.1      # 找格：最大 IoU 要比次高至少多这么多才算唯一
+
+
+def find_cell_by_box(v, page: int, box) -> str | None:
+    """同页里与 `box`（产物 bbox_page）IoU 最大且 ≥IOU_MIN 的书文格址；要唯一（领先次高 ≥LEAD_MIN），否则 None。"""
+    from .cell_at import _iou_xywh
+    if not box or not getattr(v, "has_cord", False):
+        return None
+    w = (v.page.get(int(page)) or {}).get("width")
+    sc = sorted(((_iou_xywh(b, box, w), a) for a, b in v.box.items()
+                 if b and a.split(":")[0] == str(int(page))), reverse=True)
+    if not sc or sc[0][0] < IOU_MIN:
+        return None
+    if len(sc) > 1 and sc[0][0] - sc[1][0] < LEAD_MIN:
+        return None
+    return sc[0][1]

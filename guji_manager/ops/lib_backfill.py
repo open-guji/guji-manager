@@ -721,6 +721,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 from ..cell_at import Vol
                 from ..review.seg_defect import book_id_of
                 gv = Vol(book_id_of(workspace_root()), b)
+                gv.products = root / b
             except Exception:      # noqa: BLE001 —— 读不到书文：不核（单列报数），不挡回库
                 gv = None
         for ch, keys in sorted(cand.items()):
