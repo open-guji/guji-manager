@@ -243,3 +243,19 @@ def test_swap_holds_unaccepted_pair_clf_cells():
     got = {x["a"]: x["c"] for x in new["pages"][0]["columns"][0]["cells"]}
     assert got == {"1:1:1": "高", "1:1:2": "□", "1:1:3": "髙", "1:1:4": "甲"}
     assert [a for a, _o, _c in out] == ["1:1:1", "1:1:2"]
+
+
+def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
+    """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
+    import sys, types
+    monkeypatch.undo()
+    assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
+    mod = types.ModuleType("open_guji_cv.steps.seed_admit_pick")
+    mod.is_variant_hold_pair = lambda a, b: {a, b} == {"賓", "賔"}
+    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod)
+    assert H.cv_hold_pair("賓", "賔") and not H.cv_hold_pair("甲", "乙")
+    mod2 = types.ModuleType("open_guji_cv.steps.seed_admit_pick")      # 没有该函数的旧版
+    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod2)
+    assert H.cv_hold_pair("賓", "賔") is False
+    for a, b in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀"):
+        assert H.registered_variant(a, b), (a, b)
