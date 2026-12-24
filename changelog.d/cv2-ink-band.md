@@ -1,1 +1,0 @@
-- PATCH（12-24，CV2）：col_leak 页级检查新增两条只告警信号：`uncovered_ink_bands`（未盖墨带，CV1 bandscan 移植，要原图）→ 指标 CUT.UNCOVERED_BAND_PAGES；`line_overlap_pairs`（相邻两线中心距 <0.35 倍中位窗宽＝追踪线疑锁同一条线两次，不要原图）→ CUT.LINE_OVERLAP_PAGES。未盖墨带分两档（CV1 压误报）：未盖墨占比≥0.88 为 A 档报警，0.5–0.88 为 B 档只记；023 A 档查准 79%。名字待 CV0 登记；阈值见 config/cut_conservation.json ink_band／line_overlap；不改产物、不拦。

@@ -1,1 +1,0 @@
-- 整页清零闸（GM2 12-24，CV0 令，所有书通用）：`do_book` 落盘前，旧书文有真字、写出后整页没有真字的页 → 拦（收单／land-web／人手路径过去没有；换包原有保旧页不变）；册配置 `text_skip_pages` 登记的页放过；放行 `GUJI_ZERO_PAGE_WAIVE=<理由>`。新命令 `guji page-zero-check --root <book-text> --base <提交> [--head] [--book] [--pack]`，查两提交间整页归零与「包里有字书文整页空」，给手推 book-text 前自查。
