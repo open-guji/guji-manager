@@ -6,6 +6,16 @@ from guji_manager import ai_hold as H
 ROW = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"
 
 
+import pytest
+
+_REAL_PAIR = H.pair_blocked
+
+
+@pytest.fixture(autouse=True)
+def _no_pair(monkeypatch):
+    monkeypatch.setattr(H, "pair_blocked", lambda a, b: None)       # 默认不拦；专门的用例单测 pair_blocked
+
+
 def _setup(tmp_path, monkeypatch, rows, enabled=True):
     f = Path(tmp_path) / "书线看图放行格.tsv"
     f.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -46,3 +56,15 @@ def test_per_book_switch(tmp_path, monkeypatch):
     assert not H.self_reviewed("ws2", "4", 123, "甲")[0]          # 开关只开了 ws1
     monkeypatch.setenv(H.SELF_REVIEW_ENV, "1")
     assert not H.self_reviewed("ws1", "4", 123, "甲")[0]          # 「1」不是全开
+
+
+def test_pair_blocked_easy_confused():
+    assert "易混" in (_REAL_PAIR("干", "千") or "")
+    assert _REAL_PAIR("甲", "甲") is None
+
+
+def test_source_needs_path_or_msg_id(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, ["ws1\t004\t9\t甲\t乙\t看清\tMJ\t口头说看过\td", "ws1\t004\t10\t甲\t乙\t看清\tMJ\tmj-inbox/x/批1-看图依据.tsv\td\t抽查人B"])
+    assert not H.self_reviewed("ws1", "4", 9, "甲")[0]
+    assert H.self_reviewed("ws1", "4", 10, "甲")[0]
+    assert H.self_review_rows("ws1")[("4", 10)]["checker"] == "抽查人B"
