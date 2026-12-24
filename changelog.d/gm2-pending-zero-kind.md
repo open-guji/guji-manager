@@ -1,0 +1,1 @@
+- PATCH（GM2，急修）：存包后「待核 0 字页」的单子记结果用了任务库不认的 kind=pending_zero，整批回滚、单子失败（#31547）；改记 kind=check、name=pending_zero。0.8.114 起就有这个坑，凡有待核 0 字页的单子存结果这步都会失败。加测试：runner 里所有 add_result 的 kind 必须在任务库约束之内。
