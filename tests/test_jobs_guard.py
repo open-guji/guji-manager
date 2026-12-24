@@ -102,3 +102,44 @@ def test_require_stamp_by_worker_name(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_JOBS_REQUIRE_GUARD", "1")
     monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", "[坏正则")
     assert GD.guard_ok(worker="cc-C-4")[0]                              # 坏正则不误伤
+
+
+def test_stamp_with_dead_pid_blocks(tmp_path, monkeypatch):
+    """guard 被 SIGKILL：stamp 还新鲜但 pid 不在 → 不领单。"""
+    monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
+    monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
+    import subprocess
+    p = subprocess.Popen(["true"])
+    p.wait()
+    GD.stamp_path().write_text(f"{time.time():.0f} pid {p.pid}\n", encoding="utf-8")
+    ok, why = GD.guard_ok()
+    assert not ok and "guard 进程已不在" in why
+    GD.touch_stamp()                                  # 本进程在
+    assert GD.guard_ok()[0]
+
+
+def test_sigterm_expires_stamp(tmp_path):
+    """真起一个 guard 进程，发 SIGTERM：stamp 立刻过期，不留空档。"""
+    import signal
+    import subprocess
+    import sys
+    env = {**os.environ, "GUJI_JOBS_HOME": str(tmp_path)}
+    code = ("from guji_manager.jobs import guard as G\n"
+            "G.ensure = lambda *a, **k: 'running'\n"
+            "G.guard(minutes=5, say=lambda *a: None)\n")
+    p = subprocess.Popen([sys.executable, "-c", code], env=env)
+    stamp = tmp_path / "guard.stamp"
+    for _ in range(100):
+        if stamp.exists():
+            break
+        time.sleep(0.1)
+    time.sleep(0.3)
+    assert time.time() - stamp.stat().st_mtime < 30
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=20)
+    assert time.time() - stamp.stat().st_mtime > GD.GUARD_FRESH_S
+    os.environ["GUJI_JOBS_HOME"] = str(tmp_path)
+    try:
+        assert not GD.guard_ok()[0]
+    finally:
+        os.environ.pop("GUJI_JOBS_HOME", None)

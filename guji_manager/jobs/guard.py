@@ -74,6 +74,24 @@ def must_have_stamp(worker: str | None) -> bool:
         return False
 
 
+def stamp_pid_alive(text: str) -> bool:
+    """stamp 里写着守护进程的 pid（``<秒> pid <N>``）：该进程还在才算有人守着。SIGKILL 接不到、stamp 又没过期时用它兜底
+    （13:18Z cc-C-14：guard 被杀后 stamp 还新鲜约 120 秒，期间领了 #31773）。读不出 pid 的旧格式按「在」处理。
+    pid 被别的进程复用的概率很小，不再看命令行。"""
+    import re
+    m = re.search(r"\bpid\s+(\d+)", text or "")
+    if not m:
+        return True
+    pid = int(m.group(1))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True            # PermissionError：进程在，只是不是我们的
+    return True
+
+
 def guard_ok(now: float | None = None, worker: str | None = None) -> tuple[bool, str]:
     """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能（``GUJI_JOBS_REQUIRE_STAMP`` 命中本执行方名时没有 stamp 也不能）；
     stamp 新鲜 → 能；否则不能，带原因。"""
@@ -90,6 +108,13 @@ def guard_ok(now: float | None = None, worker: str | None = None) -> tuple[bool,
     except OSError:
         return True, ""
     if age <= GUARD_FRESH_S:
+        try:
+            txt = p.read_text(encoding="utf-8")
+        except OSError:
+            txt = ""
+        if not stamp_pid_alive(txt):
+            return False, ("guard 进程已不在（stamp 还新鲜但守护被杀），不领新单；"
+                           "会话醒来跑 guji_jobs guard 即恢复")
         return True, ""
     return False, (f"会话没在守着（guard 已停 {age / 60:.0f} 分钟），不领新单，免得领了就被冻结；"
                    f"会话醒来跑 guji_jobs guard 即恢复（不要这条规矩：删 {p}）")
@@ -153,7 +178,22 @@ def _tail_new(path: Path, pos: int) -> tuple[list[str], int]:
 
 
 def guard(minutes: float = 9.5, idle_minutes: float = 1440, say=print) -> int:
-    """前台守护 ``minutes`` 分钟：刷新 stamp、执行方死了就重起、打出 worker.log 要紧的新行。返回重起次数。"""
+    """前台守护 ``minutes`` 分钟：刷新 stamp、执行方死了就重起、打出 worker.log 要紧的新行。返回重起次数。
+    收到 SIGTERM／SIGINT 也走收工（stamp 立刻过期）：外层超时用 SIGTERM 杀 guard 时 finally 本来不跑（12-24 cc-C-14）。"""
+    import signal
+    import threading
+    old_handlers = {}
+
+    def _stop(signum, _frame):
+        expire_stamp()
+        raise SystemExit(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for sg in (signal.SIGTERM, signal.SIGINT):
+            try:
+                old_handlers[sg] = signal.signal(sg, _stop)
+            except (ValueError, OSError):
+                pass
     try:
         touch_stamp()
         restarts = 1 if ensure(idle_minutes, say) == "started" else 0
@@ -179,6 +219,11 @@ def guard(minutes: float = 9.5, idle_minutes: float = 1440, say=print) -> int:
                         restarts += 1
     finally:
         expire_stamp()                  # 正常收工、异常、被打断都立刻让 stamp 失效，不留 120 秒空档
+        for sg, h in old_handlers.items():
+            try:
+                signal.signal(sg, h)
+            except (ValueError, OSError):
+                pass
     say(f"守护 {minutes:g} 分钟结束（执行方{'在' if worker_alive() else '不在'}，重起 {restarts} 次）；"
         f"下一轮唤醒再跑 guji_jobs guard")
     return restarts
