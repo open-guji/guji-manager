@@ -17,3 +17,5 @@ R-96mid1ogzk-zuzi-ai-
 R-988g44mdch-zuzi-ai-
 zuzi-ai-20261224
 R-*-zuzi-ai-*
+R-kx-cluster-1224
+R-kx-cluster-1223
