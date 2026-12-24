@@ -1661,3 +1661,30 @@ def test_mixed_keep_outside_pages_unchanged():
     assert new["pages"][1] == old0["pages"][1] and new["pages"][2] == old0["pages"][2]
     assert ncord["pages"][1] == ocord["pages"][1] and ncord["pages"][0]["cells"][0]["box"] == [5, 5, 6, 6]
     assert n == 2                                                # 第 2 页有差异、第 4 页多出
+
+
+def test_new_blank_cells(tmp_path):
+    """保留清单 new_blank：新增格留着、包字不落写 □；格键要对得上、命中 0 格报错、已有格和人裁格不改；不算「保留」行。"""
+    old_c = _with_u(_char({1: "大唐"}), {"1:1:1": 1, "1:1:2": 2})
+    old_d = _cord({1: "大唐"})
+    new_c = _with_u(_char({1: "大唐含"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    new_d = _cord({1: "大唐含"})
+    rows = bt.cell_table(old_c, old_d, new_c, new_d)
+    kl = tmp_path / "kl.tsv"
+    H = "u\t新格键\t理由\tkeep_human\taction\t依据\n"
+    kl.write_text(H + "9\t1:1:3\tCV4 看图疑错\t\tnew_blank\t\n", encoding="utf-8")
+    out, errs = bt.blank_new_cells(new_c, rows, {}, str(kl))
+    assert out == [("1:1:3", "含", "CV4 看图疑错")] and errs == []
+    assert [x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]] == ["大", "唐", "□"]
+    assert [r["nc"] for r in rows if r["new"] == "1:1:3"] == ["□"]
+    assert bt.load_keep_list(old_c, str(kl))[0] == {}          # 不当「保留」行
+    kl.write_text(H + "77\t1:1:3\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "命中 0 格" in bt.blank_new_cells(new_c, rows, {}, str(kl))[1][0]
+    n2 = _with_u(_char({1: "大唐含"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    r2 = bt.cell_table(old_c, old_d, n2, _cord({1: "大唐含"}))
+    kl.write_text(H + "9\t1:1:4\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "不一致" in bt.blank_new_cells(n2, r2, {}, str(kl))[1][0]
+    kl.write_text(H + "2\t1:1:2\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "已有这格" in bt.blank_new_cells(n2, r2, {}, str(kl))[1][0]
+    kl.write_text(H + "9\t1:1:3\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "人裁" in bt.blank_new_cells(n2, r2, {"1:1:3": "字"}, str(kl))[1][0]

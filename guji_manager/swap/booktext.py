@@ -555,6 +555,43 @@ def drop_new_cells(new_char: dict, new_cord: dict | None, rows: list[dict], prot
     return [(a, spec[u].reason) for u, a in hit.items()], errs
 
 
+def blank_new_cells(new_char: dict, rows: list[dict], prot_new: dict, path: str | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """保留清单 ``new_blank`` 行：新包新增格的包字这次不落，格留着、字写 □（待审挂出，字由书线／WYG 定；GM2 12-24 三国志 14 抽样疑错格）。
+    只认新增格（对照表 kind=新增）、格键须与新包里该 u 的格一致、命中 0 格报错；有人裁／读者票的格不许。**就地改** new_char 与 rows。
+    返回 ([(格, 原包字, 理由)], 错误)。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return [], []
+    from ..keep_list import parse_keep_list
+    spec = {r.u: r for r in parse_keep_list(path)[0] if r.action == "new_blank"}
+    if not spec:
+        return [], []
+    errs: list[str] = []
+    new_rows = {r.get("new"): r for r in rows if r.get("new")}
+    hit: dict[int, tuple[str, str]] = {}
+    for a, x in _chars(new_char):
+        r = spec.get(x.get("u"))
+        if r is None:
+            continue
+        if a != r.key:
+            errs.append(f"new_blank u{r.u}：清单写的新格键 {r.key} 与新包里这个 u 的格 {a} 不一致，没改")
+            continue
+        row = new_rows.get(a)
+        if not row or row.get("kind") != "新增":
+            errs.append(f"new_blank {a}（u{r.u}）：书文里已有这格，不是新增格，不改")
+            continue
+        if a in prot_new:
+            errs.append(f"new_blank {a}（u{r.u}）：有人裁／读者票／手改，不改")
+            continue
+        hit[r.u] = (a, x.get("c", ""))
+        x["c"] = "□"
+        row["nc"] = "□"
+    for u, r in spec.items():
+        if u not in hit and not any(f"u{u}" in e for e in errs):
+            errs.append(f"new_blank u{u}（{r.key}）：新包里没有这格，命中 0 格，疑似写错键")
+    return [(a, c, spec[u].reason) for u, (a, c) in hit.items()], errs
+
+
 def drop_cord_cells(cord: dict, gone: set[str]) -> None:
     """cord 里去掉这些格的框（就地改）。"""
     for pg in cord.get("pages") or []:
@@ -1253,7 +1290,7 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
     us: set[int] = set()
     kh: set[str] = set()
     for r in parse_keep_list(path)[0]:
-        if r.action in ("put_char", "drop_new"):
+        if r.action in ("put_char", "drop_new", "new_blank"):
             continue                 # 落指定字／不加新增格的行不是「保留」，见 keep_actions／drop_new_cells
         us.add(r.u)
         if r.u in by_u:
@@ -2028,6 +2065,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     _dropped, _drop_errs = drop_new_cells(new_char, new_cord, rows, prot_new) if merge else ([], [])
     if _dropped:
         notes.append(f"保留清单 drop_new {len(_dropped)} 格（新包新增、书文不加）：" + "；".join(f"{a}（{w}）" for a, w in _dropped))
+    _blanked, _blank_errs = blank_new_cells(new_char, rows, prot_new) if merge else ([], [])
+    if _blanked:
+        notes.append(f"保留清单 new_blank {len(_blanked)} 格（新增格包字不落、写 □ 待审）：" + "；".join(f"{a}（包字「{c}」，{w}）" for a, c, w in _blanked))
     stacked_kept: list[str] = []
     if merge:
         # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
@@ -2249,6 +2289,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
     problems.extend(_fx_errs)
     for _e in _drop_errs:
+        problems.append("保留清单 " + _e)
+    for _e in _blank_errs:
         problems.append("保留清单 " + _e)
     _ml = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
     if merge and _ml:        # 混版整册包（GUJI-868）：只有页单里的页允许与旧书文不同，名单外的页必须逐格不变
