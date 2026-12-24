@@ -8,7 +8,7 @@
 
 ## [0.8.139] - 2026-12-24
 
-> 发版说明（GM2）：0.8.138 之后的补带——①各落字入口读不到停落名单就拒落（95c8b824、4082920b），补框读不到排除名单就拒写（0f9c2b5f、174173f0）②备选切法列取格、出图错位修复（17aa3481、2f2d60f6；0.8.138 之前的版本别跑回库入字形）③匿名老票落字开关与按读者级记（42cb5ca7＋db34f5f0，两笔一起）④同义异体补漏三对（鐵鐡、蚪虯、賓賔，只用来拦、不改书文字、没新增混用字组）与自审候选缺字闸（50a65e5b、46bbcc54）⑤uid match 整格拆半格修正（e4b41a55，已在 0.8.138）。GUJI_REF_DIFF 仍缺省开，GUJI_JOBS_REQUIRE_STAMP 仍缺省关。
+> 发版说明（GM2）：0.8.138 之后的补带——①各落字入口读不到停落名单就拒落（95c8b824、4082920b），补框读不到排除名单就拒写（0f9c2b5f、174173f0）②备选切法列取格、出图错位修复（17aa3481、2f2d60f6；0.8.138 之前的版本别跑回库入字形）③匿名老票落字开关与按读者级记（42cb5ca7＋db34f5f0，两笔一起）④同义异体补漏三对（鐵鐡、蚪虯、賓賔，只用来拦、不改书文字、没新增混用字组）与自审候选缺字闸（50a65e5b、46bbcc54、345eb8c0：放行字自己不在候选里就不放）⑤uid match 整格拆半格修正（e4b41a55，已在 0.8.138）。GUJI_REF_DIFF 仍缺省开，GUJI_JOBS_REQUIRE_STAMP 仍缺省关。
 
 - 备选切法列取格：lib_backfill 的格记录（patch_key）、group_view 与 jiazhu_cards 的字块图链接改认收尾 alt_cols，读 alt_columns 那份；新增 alt_cut.cell_shrink_columns／cell_patch_key／page_alt_view；守卫测试要求读 cell_shrink 页文件的模块认备选列（只看主切法的登记理由）。
 ### 修复
@@ -19,6 +19,7 @@
 书文写入都经 do_book（land-web 两处、land-text、collect、换包 swap）；非换包的四处落盘前过 land_stop.guard_write，拒落原因逐格列出命中的格和原因，书线去掉这些格即可落其余。落盘只有这一个函数；人手直接改仓里 char.json 再提交不经过它（靠 CI／书线自觉）。
 - 同义异体拦补漏（GM3 12-24）：cv 异体关系图认、登记表没有 variant 组的字对（鐵鐡、蚪虯、賓賔，每条写 cv 边来源）经 config/variant_pairs_extra.json 并入 registry_variant_pairs，写入闸的同义异体拦才拦得到；汩汨、沫沬、兒皃 音义不同，不当异体，仍走 majority.GROUPS 的 p: 形近异义字组。自审路径（ai_hold.self_reviewed）载荷带 ref／cand 时补候选缺字闸和对整理本字、机器首选的同义异体核。
 - PATCH（12-24，Model）：点校流程不再静默漏段。`to_punct.py` 对账——缺段、段内字数对不上、全册有格没出段就列出来、退出 1、不写草稿（只要一部分加 `--partial`），段号改按数字排序（原来 100 段以上顺序会错），不给 UMAP 时自动用出段目录的 `umap.json`；`build_segments_v2.py` 存 `umap.json`、报出段字数与全册字数，限 `--pages` 时列出没出段的页；`check_out.py` 遇连续 120 字没标点报错、长段没有专名时提示。加 tests/test_to_punct.py。
+- 自审路径：放行字不在候选里一律不放（整理本没字也不放），脉经 6:51:7:19 匱、6:52:10:11 檀由此转待审。（GM2 12-24）
 
 ## [0.8.138] - 2026-12-24
 
