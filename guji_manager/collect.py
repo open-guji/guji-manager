@@ -912,10 +912,11 @@ def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
     nidx = None
     nidx_read = False
 
-    def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None) -> bool:
-        """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。"""
+    def gated(cid: str, ch: str, v: dict, tag: str, ctx: tuple[str, str] | None = None, cand=None) -> bool:
+        """过放行闸：挡下返回 True（记 notes，查 ai_notes 行）。``cand``＝这一问的候选（文意组成员）：整理本字不在里面、放行字又不是整理本字 → 候选缺字，不落（CV3 713）。"""
         nonlocal nidx, nidx_read
-        why = release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx, diff_hold=True)
+        from .cand_gate import ref_missing_hold
+        why = ref_missing_hold(ch, ref.get(cid, ""), cand) or release_gate(ch, machine.get(cid, ""), ref.get(cid, ""), v, pairs, same, carve, groups, ctx, diff_hold=True)
         if why is None:
             return False
         notes.append(f"{bare(cid)} {tag}「{ch}」不过放行闸：{why}，留待审")
@@ -958,7 +959,7 @@ def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
         if members.get(q["group"]) and v["char"] not in members[q["group"]]:
             notes.append(f"{bare(q['cell'])} 文意裁定「{v['char']}」不在组 {q['group']} 内，不落")
             continue
-        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）", (q["l"], q["r"])):
+        if bare(q["cell"]) in out or gated(q["cell"], v["char"], v, f"文意裁定（{q['group']}）", (q["l"], q["r"]), cand=members.get(q["group"])):
             continue
         if cross:
             rekey.append((q, v))

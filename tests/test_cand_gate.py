@@ -394,3 +394,26 @@ def test_jiazhu_hard_stop(tmp_path, monkeypatch):
     assert ai_hold.jiazhu_ai_paused() and ai_hold.jiazhu_ai_hard_stop()
     f.write_text("off\n", encoding="utf-8")
     assert not ai_hold.jiazhu_ai_paused() and not ai_hold.jiazhu_ai_hard_stop()
+
+
+def test_collect_ai_ruling_chars_ref_not_in_group_candidates(tmp_path):
+    """collect 的文意裁定落字（AI 裁定直接落）也过候选缺字闸：整理本字不在这一问的组成员里、AI 字又不是整理本字 → 不落（CV3 713）。"""
+    import json
+    from guji_manager import collect as C
+    from guji_manager._cv import RulingStore
+    from guji_manager.feedback.llm_queue import PENDING
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-x"
+    store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="m", cell="001:1:1:1")
+    root = tmp_path / "p"
+    (root / "001" / "seed_admit").mkdir(parents=True)
+    ask = {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": "甲乙", "r": "丙丁"}}]}}}
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [{"id": "001:1:1:1", "char": "日", **ask}]}]}}), encoding="utf-8")
+    (root / "001" / "align_ref").mkdir(parents=True)
+    ref_file = root / "001" / "align_ref" / "p0001.json"
+    ref_file.write_text(json.dumps({"align_ref": {"chars": [{"id": "001:1:1:1", "align_char": "唐"}]}}), encoding="utf-8")
+    got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert "1:1:1" not in got and any(G.REF_NOT_IN_CAND in x for x in notes)
+    ref_file.write_text(json.dumps({"align_ref": {"chars": [{"id": "001:1:1:1", "align_char": "日"}]}}), encoding="utf-8")
+    got, _ = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert got.get("1:1:1", ("",))[0] == "曰"
