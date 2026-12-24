@@ -169,7 +169,8 @@ def is_human_truth(e) -> bool:
     return legacy_event_level(e) == "human"
 
 
-CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1223", "R-kx-cluster-1224")
+CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1223", "R-kx-cluster-1224",
+                          "H-sheldon-sj-yinv-cluster-20261207", "H-sheldon-sj-guanm-cluster-20261207", "H-yao-cluster-1127", "H-variant-cluster-1124")
 
 
 def is_cluster_click(e) -> bool:
