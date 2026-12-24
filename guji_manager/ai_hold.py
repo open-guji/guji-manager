@@ -318,7 +318,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
 # ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──
 _SELF = _F.with_name("书线看图放行格.tsv")
 SELF_REVIEW_ENV = "GUJI_SELF_REVIEW"       # 逗号分隔的书 ID（ws），只对这些书启用；不设＝清单有行也不生效；没有「全开」写法（Book／协调者 12-24：先只试脉经）
-SELF_REVIEW_BASIS_OK = frozenset({"整理本同字", "参校同字", "上下文文意"})   # 自审登记的独立依据类别（看图只作佐证）
+SELF_REVIEW_BASIS_OK = frozenset({"整理本同字", "参校同字", "上下文文意", "机器首选同字"})   # 自审登记的独立依据类别（看图只作佐证）
 SELF_REVIEW_OK = "看清"                     # 看图结论只认这一个；看不清／存疑的不放，进待审
 
 
@@ -367,7 +367,8 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
                                                                            "ref": c[10] if len(c) > 10 else "",     # 登记时整理本字（该处整理本没字写「-」）：事件载荷没带 ref 时用它核候选缺字闸
                                                                            "cand": c[11] if len(c) > 11 else "",    # 登记时的候选字串（整理本字≠放行字时必填）
                                                                            "basis": c[12] if len(c) > 12 else "",   # 独立依据类别：整理本同字／参校同字／上下文文意（看图只作佐证，不算依据；用户 12-24 13:44 PST）
-                                                                           "basis_note": c[13] if len(c) > 13 else ""}   # 上下文文意要写出处（文件路径或消息号）
+                                                                           "basis_note": c[13] if len(c) > 13 else "",
+                                                                           "machine": c[14] if len(c) > 14 else ""}   # 登记时机器首选（依据写「机器首选同字」时必填，和包里的机器首选机械比对）   # 上下文文意要写出处（文件路径或消息号）
     except OSError:
         pass
     return out
@@ -399,14 +400,13 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     why = pair_blocked(char, cur if cur is not None else row["cur"])
     if why:
         return False, f"{why}，自审不放，转待审"
-    # 独立依据（用户 12-24 13:44 PST「AI 只看图认字不算放行依据」，CV0 转述；做法与 GM2 的 vision_only_basis 表同源）：自审登记默认依据是「看图」，
-    # 表里把「vision」算只看图时，登记必须另有一条独立依据——整理本／参校本同字，或上下文文意（写出处）；看图只作佐证。表里不含 vision（范围放宽）时不要求。
-    if "vision" in vision_only_basis():
-        cat = row.get("basis") or ""
-        if cat not in SELF_REVIEW_BASIS_OK:
-            return False, f"缺独立依据（AI 只看图认字不算放行依据；登记表第 13 列要写 {'／'.join(sorted(SELF_REVIEW_BASIS_OK))}，现为「{cat or '空'}」），自审不放，转待审"
-        if cat == "上下文文意" and not _SRC_OK.search(row.get("basis_note") or ""):
-            return False, "上下文文意要在第 14 列写出处（文件路径或消息号），自审不放，转待审"
+    # 独立依据（用户 12-24 13:44 PST「AI 只看图认字不算放行依据」，适用所有书、所有 AI 放行；CV0 21:51Z 定：这是固定要求，写死，不随 vision_only_basis 表放宽而取消）：
+    # 登记必须另有一条看图以外的依据——整理本／参校本同字，或上下文文意（写出处）；看图只作佐证。
+    cat = row.get("basis") or ""
+    if cat not in SELF_REVIEW_BASIS_OK:
+        return False, f"缺独立依据（AI 只看图认字不算放行依据；登记表第 13 列要写 {'／'.join(sorted(SELF_REVIEW_BASIS_OK))}，现为「{cat or '空'}」），自审不放，转待审"
+    if cat == "上下文文意" and not _SRC_OK.search(row.get("basis_note") or ""):
+        return False, "上下文文意要在第 14 列写出处（文件路径或消息号），自审不放，转待审"
     # 12-24（GM4／协调者核）：自审路径也过候选缺字闸，并核放行字与整理本字、机器首选的同义异体／混用对。
     # 依据（整理本字 ref、候选 cand、机器首选 machine）取事件载荷 p，载荷没带的用登记表第 11、12 列；两处都没有＝核不了，不放、单列（GM3 12-24：缺键不落，不能当作通过）。
     if isinstance(p, str):
@@ -423,13 +423,22 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     if ref is None:
         return False, "缺整理本字依据（事件载荷和登记表都没带 ref；该处整理本没字写「-」），自审不放，转待审"
     from .cand_gate import is_real, ref_missing_hold
-    if "vision" in vision_only_basis() and (row.get("basis") or "") in ("整理本同字", "参校同字") and ref != char:
+    if (row.get("basis") or "") == "机器首选同字":      # 机器首选同字：登记表手填的机器首选要＝放行字，且和包里的机器首选机械比对一致（包读不到＝不信）；对同义异体不算数（上面已一律拒）
+        mc = pd.get("machine") or row.get("machine") or ""
+        if mc != char or pack_machine_char(ws, book, key) != mc:
+            return False, f"独立依据写「机器首选同字」，但机器首选「{mc or '空'}」≠ 放行字「{char}」或与现行包的机器首选对不上（包里读不到也不信），自审不放，转待审"
+    if (row.get("basis") or "") in ("整理本同字", "参校同字") and ref != char:
         return False, f"独立依据写「{row.get('basis')}」，但整理本／参校本字「{ref or '空'}」≠ 放行字「{char}」，自审不放，转待审"
     if is_real(ref) and ref != char and not cand:
         return False, "缺候选依据（整理本字≠放行字，载荷和登记表都没带 cand），自审不放，转待审"
     why = ref_missing_hold(char, ref if is_real(ref) else "", cand)
     if why:
         return False, f"{why}，自审不放，转待审"
+    # 登记过的同义异体对，自审一律拒收转待审：文意、整理本同字、参校同字都不算它的独立依据，只按字形判（GUJI-869；CV0 21:51Z）。
+    # 放行字与书文现字、整理本字、机器首选、候选里任何一个是登记的同义异体对，都拒。
+    for nm, o in (("书文现字", cur if cur is not None else row.get("cur")), ("整理本字", ref if is_real(ref) else ""), ("机器首选", pd.get("machine") or ""), *((f"候选「{c}」", c) for c in (cand or ""))):
+        if o and len(o) == 1 and o != char and registered_variant(char, o):
+            return False, f"「{char}」「{o}」是登记过的同义异体对（{nm}），同义异体只按字形判，自审一律不收，转待审"
     if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
         return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
     for nm, o in (("ref", ref if is_real(ref) else ""), ("machine", pd.get("machine") or "")):
@@ -443,6 +452,11 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
 def pack_ref_char(ws: str, book: str, key: str | None) -> str | None:
     """现行产物包里该格的整理本字（align_ref）。**还没接包**（下一版接：按 cells 索引把格键对到格 id，再读 ref_chars），读不到一律返回 None；
     land-web 用它和登记表手填的整理本字做机械比对，None＝包里没有，不信登记表（GM3 12-24）。测试里 monkeypatch 这个函数。"""
+    return None
+
+
+def pack_machine_char(ws: str, book: str, key: str | None) -> str | None:
+    """现行产物包里该格的机器首选字。还没接包（GM3 来接），读不到一律返回 None＝不信登记表手填的机器首选。测试里 monkeypatch。"""
     return None
 
 

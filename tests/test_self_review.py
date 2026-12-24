@@ -3,8 +3,8 @@ from pathlib import Path
 
 from guji_manager import ai_hold as H
 
-ROW = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t甲\t甲乙"      # 末两列＝整理本字、候选（自审路径的候选缺字闸依据）
-ROW_NOEV = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"
+ROW = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t甲\t甲乙\t上下文文意\tai-team/x/文意.tsv"      # 末四列＝整理本字、候选（自审路径的候选缺字闸依据）
+ROW_NOEV = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t\t\t上下文文意\tai-team/x/文意.tsv"
 
 
 import pytest
@@ -66,7 +66,7 @@ def test_pair_blocked_easy_confused():
 
 
 def test_source_needs_path_or_msg_id(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch, ["ws1\t004\t9\t甲\t乙\t看清\tMJ\t口头说看过\td", "ws1\t004\t10\t甲\t乙\t看清\tMJ\tmj-inbox/x/批1-看图依据.tsv\td\t抽查人B\t甲\t甲乙"])
+    _setup(tmp_path, monkeypatch, ["ws1\t004\t9\t甲\t乙\t看清\tMJ\t口头说看过\td", "ws1\t004\t10\t甲\t乙\t看清\tMJ\tmj-inbox/x/批1-看图依据.tsv\td\t抽查人B\t甲\t甲乙\t上下文文意\tai-team/x/文意.tsv"])
     assert not H.self_reviewed("ws1", "4", 9, "甲")[0]
     assert H.self_reviewed("ws1", "4", 10, "甲")[0]
     assert H.self_review_rows("ws1")[("4", 10)]["checker"] == "抽查人B"
@@ -147,7 +147,7 @@ def test_route_any_ai_vote_blocked_by_reader_vote():
 def test_selfrev_payload_cand_missing_and_variant_with_ref(tmp_path, monkeypatch):
     """自审路径（12-24 GM4／协调者核）：载荷带 ref／cand 时也过候选缺字闸，并核放行字与整理本字的同义异体对；没带的核不了、不拦。"""
     monkeypatch.setattr(H, "pair_blocked", _REAL_PAIR)
-    _setup(tmp_path, monkeypatch, ["ws1\t004\t123\t唐\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"])
+    _setup(tmp_path, monkeypatch, ["ws1\t004\t123\t唐\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t\t\t上下文文意\tai-team/x/文意.tsv"])
     ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙")
     assert not ok and "缺整理本字依据" in why                                 # 没带载荷也没登记表依据：核不了，不放（GM3 12-24：缺键不落）
     ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p={"ref": "正", "cand": "唐干"})
@@ -235,10 +235,16 @@ def test_basis_wenyi_needs_source(tmp_path, monkeypatch):
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
 
 
-def test_basis_not_required_when_table_drops_vision(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "carved_form")                   # 表里不含 vision：范围放宽，不要求
-    _setup(tmp_path, monkeypatch, [ROWB.format(b="")])
-    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+def test_independent_basis_fixed_requirement_even_if_table_relaxed(tmp_path, monkeypatch):
+    """CV0／GM3 21:51Z：「必须有看图以外的依据」写死，不随 vision_only_basis 表放宽而取消。"""
+    for env in ("", "carved_form", "vision"):
+        monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", env)
+        _setup(tmp_path, monkeypatch, [ROWB.format(b="")])
+        ok, why = H.self_reviewed("ws1", "4", 123, "甲")
+        assert ok is False and "缺独立依据" in why
+        _setup(tmp_path, monkeypatch, [ROWB.format(b="\t看图\t")])
+        assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False
+
 
 
 def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
@@ -256,7 +262,8 @@ def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
     # 同义异体对要整理本同字才行：整理本字＝放行字、现字是□（补字）
     row3 = "ws1\t004\t123\t宫\t□\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宫\t宮宫\t整理本同字\t"
     _setup(tmp_path, monkeypatch, [row3])
-    assert H.self_reviewed("ws1", "4", 123, "宫")[0] is True
+    ok, why = H.self_reviewed("ws1", "4", 123, "宫")
+    assert ok is False and "同义异体" in why     # CV0／GM3 21:51Z：登记过的同义异体对自审一律拒收，整理本同字也不算依据（候选里有异体对也拒）
 
 
 def test_registry_ref_only_trusted_when_pack_agrees(tmp_path, monkeypatch):
@@ -271,3 +278,23 @@ def test_registry_ref_only_trusted_when_pack_agrees(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t")])
     monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "甲")
     assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 登记「-」没字：不当依据
+
+
+def test_registered_variant_always_rejected_even_with_ref_same(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("宮宫"))
+    row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宫\t宫\t整理本同字\t"
+    _setup(tmp_path, monkeypatch, [row])
+    ok, why = H.self_reviewed("ws1", "4", 123, "宫", cur="宮")                      # 现字宮、放行字宫、整理本同字：仍拒
+    assert ok is False and "同义异体" in why
+
+
+def test_basis_machine_first_same_needs_pack_match(tmp_path, monkeypatch):
+    row = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t丙\t甲乙丙\t机器首选同字\t\t甲"
+    _setup(tmp_path, monkeypatch, [row])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 包里读不到：不信
+    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key: "乙")
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 与包不一致
+    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key: "甲")
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True                       # 与包一致且＝放行字
+    _setup(tmp_path, monkeypatch, [row.replace("机器首选同字\t\t甲", "机器首选同字\t\t乙")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 机器首选≠放行字
