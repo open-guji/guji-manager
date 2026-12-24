@@ -273,8 +273,8 @@ def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | No
     return None
 
 
-def _lvl_ok(v: dict) -> bool:
-    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed()
+def _lvl_ok(v: dict, ws: str | None = None) -> bool:
+    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed(ws, v.get("vol"))
 
 
 def card_boxes(db, ws: str, pairs) -> dict[tuple, dict | None]:
@@ -1466,11 +1466,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
                 _lvl = v.get("_cf_level") or v.get("_level")
                 _why2, _det2 = (None, {})
-                if _lvl == "ai" and not _land_stop.ai_allowed():
-                    _why2 = "AI 级排后（GUJI_LAND_STOP_AI=1 才放）"
+                if _lvl == "ai" and not _land_stop.ai_allowed(ws, vol):
+                    _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
                     _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
-                _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed()
+                _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed(ws, vol)
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
                 _fk, _dest = _land_stop.classify(_ai_hold, _samech, _why2, _det2.get("basis"))
@@ -1504,7 +1504,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
                     swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why3))
                     continue
-            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v):      # 第四道：卡自带投票时的框，比书文现在这格的框
+            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v, ws):      # 第四道：卡自带投票时的框，比书文现在这格的框
                 _cb = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
                 _cp = None
                 if _cb and _cb.get("xywh"):

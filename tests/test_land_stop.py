@@ -140,11 +140,20 @@ def test_frame_check_cases(monkeypatch):
     assert "已并号或作废" in LS.frame_check(v, gone)[0]
 
 
-def test_ai_second_tier_switch(monkeypatch):
-    monkeypatch.delenv("GUJI_LAND_STOP_AI", raising=False)
-    assert LS.ai_allowed() is False
+def test_ai_allowed_only_for_page_reviewed_vols(tmp_path, monkeypatch):
+    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；环境开关 GUJI_LAND_STOP_AI 不再有用；名单内的页仍由 check 先挡。"""
+    f = tmp_path / "核过.tsv"
+    f.write_text("书\tws\t册\t依据\n脉经\t99k3i35yww\t1\tx\n脉经\t99k3i35yww\t06\tx\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "REVIEWED_F", f)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
     monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
-    assert LS.ai_allowed() is True
+    assert LS.ai_allowed() is False                               # 没给书册：不放
+    assert LS.ai_allowed(MJ, "1") and LS.ai_allowed(MJ, "6")      # 脉经 1、6 册核过
+    assert not LS.ai_allowed(MJ, "5")                             # 第 5 册没核
+    for ws in (HS, HHS, SGZ):
+        assert not LS.ai_allowed(ws, "1")                         # 三史没按页核过：开关也放不了
+    f.unlink()
+    assert not LS.ai_allowed(MJ, "1")                             # 表读不出＝不放
 
 
 def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():

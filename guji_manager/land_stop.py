@@ -18,6 +18,7 @@ from pathlib import Path
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
+REVIEWED_F = _DIR / "已按页核过册.tsv"
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
@@ -58,7 +59,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
-    for f in (PAGES_F, US_F):
+    for f in (PAGES_F, US_F, REVIEWED_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
                                 "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
@@ -67,7 +68,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
         (d / (f.name + ".part")).write_bytes(r.stdout)
-    for f in (PAGES_F, US_F):
+    for f in (PAGES_F, US_F, REVIEWED_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -205,9 +206,25 @@ def guard_write(ws: str, vol, old_char: dict, new_char: dict) -> str | None:
 
 
 # ── 第二道：每票落字前逐格比「投票时看到的字和框」与「这个 u 现在的字和框」（CV0 12-24 点头的条件）─────────────────────────────
-#: 只放用户本人和会员票；AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）另用开关 GUJI_LAND_STOP_AI=1 才放
-def ai_allowed() -> bool:
-    return os.environ.get("GUJI_LAND_STOP_AI", "").strip() == "1"
+#: AI 级（--from-batch 的 AI 批、--cell-file 的 ai 级）：只在「已按页核过」的册放（已按页核过册.tsv），停落名单内的页照挡；
+#: 不在表里的册一律不落。没有环境开关，书线不能自己放（CV0 12-24）。
+def reviewed_vols() -> set[tuple[str, str]]:
+    f = REVIEWED_F
+    if mode() == "auto":
+        d, err = _fetch_latest()
+        if err:
+            return set()
+        f = d / REVIEWED_F.name
+    try:
+        return {(c[1], _vol(c[2])) for c in _read(f, 3)}
+    except Exception:  # noqa: BLE001 —— 读不出＝没有核过的册＝AI 不落
+        return set()
+
+
+def ai_allowed(ws: str | None = None, vol=None) -> bool:
+    if ws is None or vol is None:
+        return False
+    return (ws, _vol(vol)) in reviewed_vols()
 
 
 def _iou(a, b) -> float:
