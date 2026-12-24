@@ -16,7 +16,7 @@ on:
 
 env:
   LAND_WEB_NO_GLYPH_BOOKS: "988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch"   # 12-24 GM2 急件：not_gold 修好前不消费进字形库；恢复=GM2 通知新版本后去掉
-  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
+  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.69
   GUJI_LAND_STOP: "list"   # 12-24 14:50Z 开：四本按停落名单（运行时取 dev）＋夹注 a/b 先收着＋四道；AI 不开、机器／□补字不开（GM2/CV0 令）
   GUJI_LAND_STOP_AB_OK: "1"   # 12-24 15:52Z 重开：四本夹注用户票照落，相邻同字先不落（CV0 15:38Z 令撤整本停、改按名单停；名单 dev 95782fa0 页588/u708）

@@ -155,7 +155,7 @@ def refresh_env(repo: Path | None = None, fetch: bool = True) -> dict:
 
 def refresh_note(res: dict) -> str:
     """心跳用的一句话（不含值）：密钥仓提交号、名单有无；失败写原因。"""
-    ow = "有" if res.get("owner") else "无"
+    ow = "有" if res.get("owner") else "无（用内置）"
     if res.get("off"):
         return f"自取密钥仓：关（缺省；GUJI_SECRETS_REFRESH=1 才开） 名单{ow}"
     if res.get("ok"):
