@@ -361,14 +361,11 @@ class LibInfo:
 
 
 def released_by_pair_form(r: dict) -> bool:
-    """这格是不是靠异体分类器（cv `pair_form`／`pair_clf`）放行或改字的：`evidence.pair_form`（改了字）、通道名、`evidence.lane` 的 lane／via／why 里带 pair_form／pair_clf（放待审格、缺字格的新通道）。
-    CV0 12-24 22:15Z：「放行靠 pair_form」和「字被 pair_form 改过」两种都挡；新通道的字段名以 cv 为准，这里按名字里带 pair_form／pair_clf 认。"""
+    """这格是不是靠异体分类器放行或改字的（CV4 12-24 给的字段，cv `seed_admit.pair_clf_admit`／`pair_form`）：
+    ①`evidence.pair_form`（改了字，或 pair_clf_admit 放行时同形写入的 {from,to,pair,tier,p,rank,via}）；
+    ②`evidence.pair_clf_admit`（放待审格）；③通道名 `pair_clf`。只写了 `pair_clf_admit_conflict`（冲突没放）不算放行。"""
     ev = r.get("evidence") or {}
-    if ev.get("pair_form"):
-        return True
-    lane = ev.get("lane") if isinstance(ev.get("lane"), dict) else {}
-    names = (str(r.get("channel") or ""), str(lane.get("lane") or ""), str(lane.get("via") or ""), str(lane.get("why") or ""), str(ev.get("via") or ""))
-    return any(("pair_form" in n or "pair_clf" in n) and n for n in names)
+    return bool(ev.get("pair_form") or ev.get("pair_clf_admit") or r.get("channel") == "pair_clf")
 
 
 def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,

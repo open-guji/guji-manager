@@ -578,12 +578,14 @@ def test_select_pair_form_changed_char_never_exemplar():
 
 
 def test_select_released_by_pair_form_blocked_even_if_char_unchanged():
-    """CV0 12-24 22:15Z：放行靠 pair_form（字没被改，只是它放行的待审格／缺字格）也挡；与「字被改过」两种情况都要有。"""
-    cells = {"001:1:1:1": {**_cell("樹", channel="match_ref"), "evidence": {"cov": 0.9, "lane": {"lane": "pair_form", "via": "pair_clf"}}},
-             "001:1:2:1": {**_cell("樹", channel="pair_form"), "evidence": {"cov": 0.9}},
-             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "尌", "to": "樹"}}},
-             "001:1:4:1": _cell("樹", channel="rare_ref")}
+    """CV0 12-24 22:15Z：放行靠 pair_clf（字没被改，是它放行的待审格）与字被 pair_form 改过，两种都挡；字段按 CV4 给的真实写法；冲突没放的不算。"""
+    pf = {"from": "尌", "to": "樹", "pair": "尌樹", "tier": 2, "p": 0.9, "rank": 1, "via": "pair_clf_admit"}
+    cells = {"001:1:1:1": {**_cell("樹", channel="pair_clf"), "evidence": {"cov": 0.9, "pair_clf_admit": {"pair": "尌樹", "char": "樹"}, "pair_form": pf}},   # pair_clf_admit 放行（同形写 pair_form）
+             "001:1:2:1": {**_cell("樹", channel="match_ref"), "evidence": {"cov": 0.9, "pair_clf_admit": {"pair": "尌樹", "char": "樹"}}},          # 只有 pair_clf_admit
+             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "尌", "to": "樹"}}},                  # 字被 pair_form 改过
+             "001:1:4:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_clf_admit_conflict": {"pair": "尌樹"}}},                # 冲突没放：不算
+             "001:1:5:1": _cell("樹", channel="rare_ref")}
     pool: list = []
     cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
-    assert sorted(pool) == ["001:1:1:1", "001:1:2:1", "001:1:3:1"] and cand == {"樹": ["001:1:4:1"]}
+    assert sorted(pool) == ["001:1:1:1", "001:1:2:1", "001:1:3:1"] and cand == {"樹": ["001:1:4:1", "001:1:5:1"]}
     assert stat["pair_form分类器改字→不入刻例"] == 3
