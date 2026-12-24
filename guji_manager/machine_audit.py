@@ -77,7 +77,7 @@ def book_text_char(book_text: Path, text_id: str, chapter: str) -> Path | None:
 from .pair_clf_gate import unaccepted as unaccepted_pair_clf
 
 
-def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
+def pack_signals(products_dir: Path, book: str, ws_id: str | None = None) -> dict[str, dict]:
     """产物包里每格的整理本字、本次放行字、通道、来源：``{cell: {ref, char, channel, prov}}``（cell 不带册前缀）。"""
     root = Path(products_dir) / book
     out: dict[str, dict] = {}
@@ -95,7 +95,7 @@ def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
                 sg = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
                       "channel": ch.get("channel") or "", "prov": ch.get("provenance") or "",
                       "pin_level": (ch.get("evidence") or {}).get("pin_level")}
-                if unaccepted_pair_clf(ch):         # 没给书 id＝一律未验收（名单空时的保守口径）
+                if unaccepted_pair_clf(ch, ws_id):         # 没给书 id＝一律未验收（名单空时的保守口径）；给了才认该书该对过关清单
                     sg["pair_clf"] = True
                 out[ch["id"].split(":", 1)[1]] = sg
     return out

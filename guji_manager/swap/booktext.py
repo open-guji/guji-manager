@@ -2257,7 +2257,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             _pdc = next((Path(ws) / "products" / c for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)])
                          if (Path(ws) / "products" / c / "char_decide").is_dir()), None)
             if _pdc is not None:
-                _held_pc = hold_unaccepted_pair_clf(new_char, rows, old["char"], prot_new, _psig(_pdc.parent, _pdc.name))
+                _held_pc = hold_unaccepted_pair_clf(new_char, rows, old["char"], prot_new, _psig(_pdc.parent, _pdc.name, ws_id))
                 if _held_pc:
                     chars["pair_clf_unaccepted"] = _held_pc
                     notes.append(f"异体分类器放行、用户未验收，{len(_held_pc)} 格包字不落、保书文现字：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_pc[:8]))
