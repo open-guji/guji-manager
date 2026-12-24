@@ -44,6 +44,12 @@ def _ev_vol(e) -> str:
     return _vol(getattr(e.target, "book", None) or "")
 
 
+def _same_vol(a, b) -> bool:
+    """册号混写（1／01／001／vol01）视为同册，比对事件与清单行时用（GM4 12-24）。"""
+    from .volkey import cmp_key
+    return cmp_key(a) == cmp_key(b)
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -54,6 +60,7 @@ class Ctx:
     def __init__(self, ws: str):
         self.ws = ws
         self._vols: dict = {}
+        self._pp: dict = {}
 
     def cur(self, vol: str, u: int):
         from .cell_at import Vol
@@ -68,6 +75,34 @@ class Ctx:
     def pack_machine(self, vol, key, u):
         from . import ai_hold as H
         return H.pack_machine_char(self.ws, vol, key, u)
+
+    def pack_problem(self, vol) -> str | None:
+        """这册的现行包为什么不能信（None＝可信）；带取包命令，让书线照做。"""
+        from . import ai_hold as H
+        if vol in self._pp:
+            return self._pp[vol]
+        self._pp[vol] = self._pack_problem(vol)
+        return self._pp[vol]
+
+    def recheck(self, vols) -> list[str]:
+        """写之前再核一次（不带缓存）：这些册的包标签还是不是中心 main、有没有被改；返回有问题的册和原因。"""
+        from . import ai_hold as H
+        bad = []
+        for v in sorted(vols):
+            d = H._pack_vol_dir(self.ws, v)
+            why = "本机没有该册包" if d is None else H._pack_main_problem(self.ws, d)
+            if why:
+                bad.append(f"{v}：{why}")
+        return bad
+
+    def _pack_problem(self, vol) -> str | None:
+        from . import ai_hold as H
+        d = H._pack_vol_dir(self.ws, vol)
+        fetch = f"guji products pack fetch {vol} -w <工作区目录，目录名以 {self.ws} 开头>"
+        if d is None:
+            return f"本机没有该册包（products/{vol}）。请先取现行包：{fetch}"
+        why = H._pack_main_problem(self.ws, d)
+        return f"{why}。请先取现行包：{fetch}（取回后别再跑这一册）" if why else None
 
     def clf_ok(self, pair: str) -> bool:
         from . import pair_clf_gate as G
@@ -97,7 +132,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     from .ai_hold import _SRC_OK
     if cls in BC.NEEDS_SOURCE and not _SRC_OK.search(src):
         return "拒收", "用户定口径的出处要含文件路径或消息号（原话出处）", "", None
-    mine = [e for e in events if e.kind == "confirm" and _ev_vol(e) == vol and _ev_u(e) is not None and int(_ev_u(e)) == u]
+    mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
@@ -114,10 +149,14 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     key = str(old.target.key)
     ref = ctx.pack_ref(vol, key, u)
     mach = ctx.pack_machine(vol, key, u)
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME) and (ref if cls == BC.REF_SAME else mach) is None:
+        pp = ctx.pack_problem(vol) if hasattr(ctx, "pack_problem") else None
+        if pp:
+            return "跳过", f"{cls}要对现行包核，但包不能信：{pp}", old.id, None
     if cls == BC.REF_SAME and ref != ai:
-        return "跳过", f"整理本字（取自现行包）「{ref or '取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
+        return "跳过", f"整理本字（取自现行包）「{ref or '包里这格取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
     if cls == BC.MACHINE_SAME and mach != ai:
-        return "跳过", f"机器首选（取自现行包）「{mach or '取不到'}」≠ AI 字「{ai}」", old.id, None
+        return "跳过", f"机器首选（取自现行包）「{mach or '包里这格取不到'}」≠ AI 字「{ai}」", old.id, None
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     if var:
@@ -140,6 +179,9 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
     now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     events = list(log.iter_all())
     res, new_evs, seq_of = [], [], {}
+    from . import ai_hold as H
+    _sess = H.pack_session()          # 一册读一次、标签核一次；写之前再核一次（下面 apply 段）
+    _sess.__enter__()
     for r in rows:
         outc, why, oid, plan = check_row(r, events, ctx, now)
         nid = ""
@@ -155,6 +197,12 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
             nid = e.id
         res.append({"书": r.get("书", ""), "册": r.get("册", ""), "u": r.get("u", ""), "AI字": r.get("AI字", ""),
                     "basis_class": r.get("basis_class", ""), "结果": outc, "原因": why, "老事件": oid, "新事件": nid})
+    _sess.__exit__(None, None, None)
+    if apply and new_evs and hasattr(ctx, "recheck"):
+        need = {_ev_vol(e) for e in new_evs if (e.payload or {}).get("basis_class") in (BC.REF_SAME, BC.MACHINE_SAME)}
+        bad = ctx.recheck(need) if need else []
+        if bad:
+            raise SystemExit("✗ 写之前再核包：" + "；".join(bad) + "。一条都没写；请先取现行包再跑")
     if apply and new_evs:
         files = sorted({log.batch_path(e.batch) for e in new_evs})
         bdir = Path(log.events_dir).parent / ".backup-basis" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

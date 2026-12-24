@@ -134,3 +134,47 @@ def test_read_list_needs_columns(tmp_path):
     p.write_text("书\t册\tu\n史記\t2\t5\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         BS.read_list(p)
+
+
+def test_untrusted_pack_says_fetch_current_pack():
+    class C(Ctx):
+        def pack_problem(self, vol):
+            return "本机没有该册包（products/02）。请先取现行包：guji products pack fetch 02 -w X"
+    for cls, kw in (("整理本同字", dict(ref=None)), ("机器首选同字", dict(mach=None))):
+        r, why, *_ = one(_row(cls=cls, expl="说明", src="a.json"), [_ai()], C(**kw))
+        assert r == "跳过" and "请先取现行包" in why and "guji products pack fetch" in why
+    r, why, *_ = one(_row(), [_ai()], C(ref="髙"))              # 包可读、字不同：不是包的问题
+    assert "只认同一个字" in why
+
+
+def test_session_caches_vol_index_and_main_label(monkeypatch):
+    from guji_manager import ai_hold as H
+    calls = {"vol": 0, "main": 0}
+
+    class V:
+        def __init__(self, *a):
+            calls["vol"] += 1
+            self.by_u = {5: ("1:1:1", "高")}
+    import guji_manager.cell_at as CA
+    monkeypatch.setattr(CA, "Vol", V)
+    monkeypatch.setattr(H, "_pack_vol_dir", lambda ws, b: __import__("pathlib").Path("/x/products/02"))
+    monkeypatch.setattr(H, "_pack_main_problem", lambda ws, d: calls.__setitem__("main", calls["main"] + 1))
+    with H.pack_session():
+        for _ in range(5):
+            assert H._pack_cell("w", "02", "02:1:1:1", 5) is not None
+    assert calls == {"vol": 1, "main": 1}
+    H._pack_cell("w", "02", "02:1:1:1", 5)
+    H._pack_cell("w", "02", "02:1:1:1", 5)
+    assert calls["vol"] == 3 and calls["main"] == 3                  # 会话外照旧每次核
+
+
+def test_apply_rechecks_pack_before_writing(tmp_path):
+    class C(Ctx):
+        def recheck(self, vols):
+            return ["02：本机包是 a，中心 main 是 b（旧包或副本）"]
+    log = EventLog(tmp_path / "feedback")
+    log.append([_ai()])
+    with pytest.raises(SystemExit) as ei:
+        BS.run([_row()], log, WS, C(), apply=True)
+    assert "写之前再核包" in str(ei.value)
+    assert not [e for e in EventLog(tmp_path / "feedback").iter_all() if e.payload.get("supplement_of")]

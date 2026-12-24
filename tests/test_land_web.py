@@ -949,3 +949,15 @@ def test_triage_holds_group_vote_with_grp():
     v = {"item": "pi_1", "voter": "M", "ts": int(time.time() * 1000), "via": "group", "grp": "戟戟", "a": "1:1:1", "char": "戟", "choice": "char"}
     out = W.triage([v], "x", {})
     assert any("整簇票缓落" in w for _, w in out.skipped)
+
+
+def test_vol_cmp_key_mixed_spellings():
+    """册号混写（1／01／001／vol01）比对同键；带别的字母的不与数字混（GM4 12-24：册号写法不同曾让更新裁定漏比）。"""
+    from guji_manager.volkey import cmp_key
+    assert {cmp_key(x) for x in ("1", "01", "001", "vol01", "vol1", "VOL001")} == {"1"}
+    assert cmp_key("12") == cmp_key("012") == "12" and cmp_key("1a") == "1a" and cmp_key("1a") != cmp_key("1")
+
+
+def test_basis_supplement_same_vol_mixed():
+    from guji_manager.basis_supplement import _same_vol
+    assert _same_vol("vol01", "1") and _same_vol("001", "01") and not _same_vol("vol02", "1")
