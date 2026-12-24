@@ -239,3 +239,21 @@ def test_basis_not_required_when_table_drops_vision(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "carved_form")                   # 表里不含 vision：范围放宽，不要求
     _setup(tmp_path, monkeypatch, [ROWB.format(b="")])
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+
+
+def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
+    """GM3 12-24：「上下文文意」只对含义不同的字有效；同义异体对（放行字与现字、或与整理本字）填文意也不算独立依据，转待审。真闸 pair_blocked。"""
+    monkeypatch.setattr(H, "pair_blocked", lambda a, b: "是异体对" if frozenset((a, b)) == frozenset("宮宫") else None)
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
+    row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宮\t宮宫\t上下文文意\tai-team/x/文意.tsv"
+    _setup(tmp_path, monkeypatch, [row])
+    ok, why = H.self_reviewed("ws1", "4", 123, "宫")                                  # 放行字宫、现字宮：异体对
+    assert ok is False and "异体" in why
+    row2 = row.replace("\t宮\t宮宫\t", "\t宮\t宮宫\t").replace("\t宮\t看清", "\t□\t看清")
+    _setup(tmp_path, monkeypatch, [row2])
+    ok, why = H.self_reviewed("ws1", "4", 123, "宫")                                  # 现字 □（补字），但整理本字是宮＝放行字的异体：文意不算依据
+    assert ok is False and "整理本字" in why
+    # 同义异体对要整理本同字才行：整理本字＝放行字、现字是□（补字）
+    row3 = "ws1\t004\t123\t宫\t□\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宫\t宮宫\t整理本同字\t"
+    _setup(tmp_path, monkeypatch, [row3])
+    assert H.self_reviewed("ws1", "4", 123, "宫")[0] is True

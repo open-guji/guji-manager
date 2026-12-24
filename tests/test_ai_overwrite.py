@@ -78,3 +78,12 @@ def test_vision_only_table_is_editable(monkeypatch):
     assert H.ai_overwrite_hold("□", "本", "vision") is None
     monkeypatch.delenv("GUJI_VISION_ONLY_BASIS")
     assert H.vision_only_basis() >= {"vision", "carved_form", "blind2", "jiazhu_song"}
+
+
+def test_selfrev_batch_also_goes_through_keep_existing_gate():
+    """GM3 12-24：自审批照样过「AI 不改书文已有字」闸，填了独立依据（整理本同字／上下文文意）也不例外。"""
+    for b in ("vision", "wenyi", ""):
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇")      # 登记的同义异体对：任何依据都不改现字
+    assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
+    assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
+    assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
