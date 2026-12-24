@@ -767,7 +767,9 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
     extra: list[dict] = []
     for i, v in enumerate(votes, 1):
         page, col, slot = A_RE.match(v["a"]).groups()[:3]   # 叠格 .n 与同格号的整格共用 slot，key 里带 .n 区分
-        p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": owner_anon_map().get(str(v.get("voter") or "")) or ("sheldon" if is_anon_hex(v.get("voter")) else voter_by(v)),
+        _anon_other = is_anon_hex(v.get("voter")) and str(v.get("voter") or "") not in owner_anon_map()      # 非本人登记的匿名号：只记读者级（用户 12-24 只说「不冲突的落」，没说是本人投的；协调者 20:38Z），不写 by=sheldon
+        p = {**vote_payload(v), "level": "reader" if _anon_other else "human", "channel": "web_vote",
+             "by": owner_anon_map().get(str(v.get("voter") or "")) or ("web-anon-reader" if _anon_other else voter_by(v)),
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
