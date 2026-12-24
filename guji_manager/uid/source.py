@@ -78,9 +78,11 @@ def chars_fresh(store, book: str, key: str) -> bool:
 
 
 def mixed_columns(cell_cols: set, ink_cols: set) -> str | None:
-    """切分的有格列与字块的有字列不一致 → 返回原因（产物不是同一次切分，疑似混拼的包），一致返回 None。"""
-    if ink_cols and cell_cols and ink_cols != cell_cols:
-        return (f"cell_shrink 的有字列 {sorted(ink_cols)} 与切分的有格列 {sorted(cell_cols)} 不一致"
+    """字块里有字的列必须都在切分的有格列里：多出的列说明字块是别的切分的产物（疑似混拼的包），返回原因，否则 None。
+    反过来（切分有格而字块没墨，如封面页只有一列有字）是正常的，不拦（12-24 三国志 14 p2／p54 误拦后改）。"""
+    extra = set(ink_cols) - set(cell_cols)
+    if extra and cell_cols:
+        return (f"cell_shrink 的有字列 {sorted(ink_cols)} 里有 {sorted(extra)} 不在切分的有格列 {sorted(cell_cols)} 里"
                 "（产物不是同一次切分，疑似混拼的包）")
     return None
 

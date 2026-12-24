@@ -1281,6 +1281,7 @@ def test_mixed_pack_columns_detected():
     assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7}, {1, 2, 3, 4, 5, 6, 7, 8})
     assert source.mixed_columns({1, 2, 3}, {1, 2, 3}) is None
     assert source.mixed_columns(set(), {1}) is None          # 没有一边的信息不拦
+    assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7, 8}, {8}) is None   # 封面页：只有一列有字，不算混拼（三国志 14 p2／p54）
 
 
 def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch):
