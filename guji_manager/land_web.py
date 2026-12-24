@@ -416,7 +416,10 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             continue
         from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_ai_allowed, jiazhu_batch_open
         if r.get("level") == "ai" and is_jiazhu_key(r.get("k")) and jiazhu_ai_paused():   # 夹注格（a/b）AI 放行暂停落字（GM3 12-22）；点名批次只决定「哪批可以走」，每格仍过代码检查（GM2 12-23 审）
-            from .ai_hold import jiazhu_batch_cell_ok
+            from .ai_hold import jiazhu_batch_cell_ok, jiazhu_ai_hard_stop
+            if jiazhu_ai_hard_stop():                                 # 暂停文件写 stop：夹注格 AI 一格都不落（CV0 12-24 728）
+                drop("夹注格(a/b)AI全停", r)
+                continue
             ok_, why_ = (jiazhu_batch_cell_ok(str(r["shape"]), r.get("pj"), batch=r.get("batch")) if jiazhu_batch_open(r.get("batch"))
                          else jiazhu_ai_allowed(str(r["shape"]), r.get("pj")))
             if not ok_:

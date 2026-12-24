@@ -36,6 +36,15 @@ def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
 _J = _F.with_name("夹注格AI暂停.txt")
 
 
+def jiazhu_ai_hard_stop() -> bool:
+    """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
+    ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
+    try:
+        return any(ln.strip().lower() == "stop" for ln in _J.read_text(encoding="utf-8").splitlines() if not ln.strip().startswith("#"))
+    except OSError:
+        return False
+
+
 def jiazhu_ai_paused() -> bool:
     """夹注格（a/b）的 AI 级放行是否暂停（GM3 12-22：空上下文下三票照样放行，等 GM3 通知解除）。**缺省暂停**；
     ``tools/dianjiao/ai_hold/夹注格AI暂停.txt`` 里有一行 ``off``（或 ``解除``）就恢复。land-web 落字、pending-settle 对账关卡
@@ -44,7 +53,7 @@ def jiazhu_ai_paused() -> bool:
         for ln in _J.read_text(encoding="utf-8").splitlines():
             t = ln.strip().lower()
             if t and not t.startswith("#"):
-                return t not in ("off", "解除")
+                return t not in ("off", "解除")      # stop 也算暂停（另见 jiazhu_ai_hard_stop）
     except OSError:
         pass
     return True

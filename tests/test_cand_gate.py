@@ -382,3 +382,15 @@ def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", None).startswith("ref_empty")
     monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "")
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK") is None
+
+
+def test_jiazhu_hard_stop(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "夹注格AI暂停.txt"
+    monkeypatch.setattr(ai_hold, "_J", f)
+    f.write_text("# x\non\n", encoding="utf-8")
+    assert ai_hold.jiazhu_ai_paused() and not ai_hold.jiazhu_ai_hard_stop()
+    f.write_text("# x\nstop\n", encoding="utf-8")
+    assert ai_hold.jiazhu_ai_paused() and ai_hold.jiazhu_ai_hard_stop()
+    f.write_text("off\n", encoding="utf-8")
+    assert not ai_hold.jiazhu_ai_paused() and not ai_hold.jiazhu_ai_hard_stop()
