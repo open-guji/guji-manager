@@ -14,8 +14,6 @@
     guji pending readers vol04 -w <工作区> [--dry-run]            # 把意见池里待定的读者改字意见并进条目（同 u 的并候选，没有的开一条，src=human:reader）；land 之后再跑一次
     guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
     guji pending remap vol04 [--apply] -w <工作区>                # 重切后老条目→新格：按身份账 u 反查，默认只列；--apply 撤老开新（不动人裁、不绕 u 闸）
-    guji pending compact all -w <工作区> [--keep <条目 id 表>] [--apply]
-                                                                  # 压缩条目历史（全部章）：每条只留现行版，复审过的和表里（讨论过的）整条留；缺省只报
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
                                                                   # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
                                                                   # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
@@ -42,7 +40,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
-                                      "notes", "readers", "import", "reconcile", "audit", "compact"])
+                                      "notes", "readers", "import", "reconcile", "audit"])
     p.add_argument("book", help="册号（如 vol04）")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
@@ -74,8 +72,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
-    p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
-    p.add_argument("--keep", default=None, help="compact：整条历史保留的条目 id，一行一个")
+    p.add_argument("--apply", action="store_true", help="remap：真写（缺省只列计划）")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
 
@@ -311,31 +308,7 @@ def _remap(a, store, ws, chapter, data, by) -> int:
     return 0
 
 
-def _compact(a) -> int:
-    w = getattr(a, "workspace", None) or os.environ.get("GUJI_WORKSPACE")
-    if a.data:
-        data = Path(a.data)
-    elif w:
-        from ._cv import data_root
-        data = Path(data_root(Path(w).resolve()) or w)
-    else:
-        sys.exit("✗ 要 -w <工作区> 或 --data <数据目录>")
-    if a.book != "all":
-        sys.exit("✗ compact 是整个工作区一起做的：册号位置写 all")
-    keep = {x.strip() for x in Path(a.keep).read_text(encoding="utf-8").split() if x.strip()} if a.keep else set()
-    rep = P.compact_data(data, keep, apply=a.apply and not a.dry_run)
-    print(f"条目文件 {rep['files']} 个，要改 {len(rep['changed'])} 个；行 {rep['rows_before']} → {rep['rows_after']}，"
-          f"{rep['bytes_before'] / 1e6:.1f} MB → {rep['bytes_after'] / 1e6:.1f} MB")
-    if a.apply and not a.dry_run:
-        print("已改本地文件。还要：guji db sync（先确认被压掉的版本已另存）")
-    else:
-        print("只是试算；加 --apply 才改本地文件")
-    return 0
-
-
 def cmd_pending(a) -> int:
-    if a.action == "compact":
-        return _compact(a)
     data, text_id, chapter, ws = _loc(a)
     a.text_id_resolved = text_id
     if a.action == "audit":

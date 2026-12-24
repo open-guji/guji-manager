@@ -1,2 +1,0 @@
-- 新增 `guji decision reanchor <ws> <旧id…> [--apply]`：给已有人裁补 source_rev 另写一行（新 id `<旧id>~ra`），字／level／时间／note／标记照抄，只补锚，extra.reanchor_of 记旧 id；缺省干跑，写前核不变量。
-- DecisionsClient.submit／submit_many：册 yaml 设了 source_rev 的书，带事件信封的决定锚缺 source_rev 自动补并在 stderr 提示；没信封的人裁／读者决定提示（GUJI_NO_SRCREV_CHECK=1 关闭）。

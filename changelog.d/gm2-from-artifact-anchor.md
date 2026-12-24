@@ -1,1 +1,0 @@
-- decision from-artifact：事件信封 extra._ev 补齐，锚带 u；册 yaml 有 source_rev 的必带进锚，读不到中心库或锚缺 source_rev 就拒收（12-24 康熙整簇 295 格因锚缺 source_rev 被 cv 换图源闸静默丢弃）。
