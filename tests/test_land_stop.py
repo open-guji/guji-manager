@@ -17,8 +17,8 @@ def lists(tmp_path, monkeypatch):
     return pf, uf
 
 
-def test_inactive_by_default(lists, monkeypatch):
-    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+def test_inactive_when_off(lists, monkeypatch):
+    monkeypatch.setenv("GUJI_LAND_STOP", "off")
     assert LS.check(HS, "1", 29, 5) is None
     cells = {"29:1:1": "x"}
     assert LS.filter_cells(HS, "1", cells, {}) == (cells, {})
@@ -57,7 +57,7 @@ def test_empty_lists_equal_inactive(tmp_path, monkeypatch):
     cells = {"1:1:1": "甲", "2:3:4": "乙", "30:1:1": "丙"}
     u_of = {"1:1:1": 5, "2:3:4": 6, "30:1:1": 7}
     for ws in (HS, MJ, QTW):                                    # 两本受约束的书＋一本不受约束的
-        monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+        monkeypatch.setenv("GUJI_LAND_STOP", "off")
         base = LS.filter_cells(ws, "1", cells, u_of)
         monkeypatch.setenv("GUJI_LAND_STOP", "list")
         LS._cache.clear()
@@ -298,3 +298,51 @@ def test_other_books_can_be_listed_and_bad_row_only_stops_that_book(lists, tmp_p
     assert "⚠⚠" in capsys.readouterr().err                      # 响亮报警
     keep, held = LS.filter_cells(DB, "37", {"1:1:1": 1}, {"1:1:1": 5})
     assert held                                                  # filter_cells 对坏书也拦
+
+
+def test_auto_mode_fetch_failure_refuses_all_registered_books(lists, monkeypatch):
+    """缺省（auto）：取不到 dev 最新名单＝拒落，不许当空名单；汉书、脉经（以及别的已登记书）各验一次；未登记的书不管。"""
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+    monkeypatch.setattr(LS, "_fetch_latest", lambda: (None, LS._FETCH_ERR + "（测试）"))
+    LS._cache.clear()
+    for ws in (HS, MJ, QTW, "96mid1ogzk"):
+        why = LS.check(ws, "1", 5, 7)
+        assert why and "取不到" in why and "不许当空名单" in why or "一律不落" in why
+        keep, held = LS.filter_cells(ws, "1", {"5:1:1": "x"}, {"5:1:1": 7})
+        assert not keep and held
+    assert LS.check("not-a-registered-ws", "1", 5, 7) is None
+
+
+def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
+    """取到了就按取到的名单判（命中拦、没命中放）。"""
+    pf, uf = lists
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)
+    monkeypatch.setattr(LS, "_fetch_latest", lambda: (pf.parent, None))
+    monkeypatch.setattr(LS, "PAGES_F", pf.parent / "页.tsv")
+    monkeypatch.setattr(LS, "US_F", pf.parent / "u.tsv")
+    LS._cache.clear()
+    assert "页" in LS.check(HS, "1", 29, None)
+    assert LS.check(HS, "1", 30, None) is None
+    assert LS.check(MJ, "1", 1, None) is None
+
+
+def _char(cells):
+    return {"pages": [{"columns": [{"cells": [{"a": a, "c": c, "u": u} for a, c, u in cells]}]}]}
+
+
+def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
+    """do_book 落盘前那道：命中名单拒落并列出命中的格；取不到名单拒落；没命中照落（汉书、脉经各一次）。"""
+    old = _char([("29:1:1", "甲", 1), ("30:1:1", "乙", 2), ("5:1:1", "丙", 3)])
+    new = _char([("29:1:1", "丁", 1), ("30:1:1", "戊", 2), ("5:1:1", "丙", 3)])
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    why = LS.guard_write(HS, "1", old, new)                      # 汉书册1 页29 在名单
+    assert why and "29:1:1" in why and "30:1:1" not in why and "去掉" in why
+    only_ok = _char([("29:1:1", "甲", 1), ("30:1:1", "戊", 2), ("5:1:1", "丙", 3)])
+    assert LS.guard_write(HS, "1", old, only_ok) is None         # 没改命中的格：照落
+    assert LS.guard_write(MJ, "1", old, new) is None             # 脉经这页不在名单：照落
+    monkeypatch.delenv("GUJI_LAND_STOP", raising=False)           # auto 取不到名单
+    monkeypatch.setattr(LS, "_fetch_latest", lambda: (None, LS._FETCH_ERR + "（测试）"))
+    LS._cache.clear()
+    for ws in (HS, MJ):
+        assert "取不到" in LS.guard_write(ws, "1", old, new)
+    assert LS.guard_write("not-registered", "1", old, new) is None

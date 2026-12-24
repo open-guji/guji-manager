@@ -107,11 +107,13 @@ def cmd_sheet(a) -> None:
         elif top and ar.get(i) == top:
             groups[top].append(i)
     patches = Path(a.ws) / "cache" / a.book / "char_patch"
+    from ..alt_cut import PatchNamer
+    namer = PatchNamer(Path(a.ws) / "products")          # 备选切法列的字块图名带 alt 后缀（MJ 12-24）；读不到产物抛 AltUnknown，不出图
     items = []
     for ch, ids in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         best = sorted(ids, key=lambda i: -float(gm[i].get("cov") or 0))[:a.per_char]
         for i in sorted(best, key=_key):
-            p = patches / patch_name(i)
+            p = patches / namer.name(i)
             if p.exists():
                 items.append({"id": i, "pre": ch, "cov": round(float(gm[i].get("cov") or 0), 3),
                               "img": thumb(p), "n": len(ids)})

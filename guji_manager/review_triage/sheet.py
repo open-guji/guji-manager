@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cv2
 
-from .cells import patch_path
+from .cells import namer_for, patch_path
 
 
 def thumb(path: Path, size: int = 72) -> str:
@@ -28,7 +28,8 @@ def thumb(path: Path, size: int = 72) -> str:
 
 
 def build(cells: list[dict], routes: dict, patches: Path, book: str, out: Path,
-          layout: str = "cache", per_page: int = 40, per_char: int = 3) -> dict:
+          layout: str = "cache", per_page: int = 40, per_char: int = 3,
+          products=None, check_alt: bool = True) -> dict:
     """cells: 每格 {id, ref}；routes: route 命令输出的 cells 字典。返回统计。"""
     from ..review_pages.wenyi import no_human
     nh = no_human()            # 己已巳等「拿不准也不出人工页」的组（cv #2291）：快审页也不放
@@ -38,11 +39,12 @@ def build(cells: list[dict], routes: dict, patches: Path, book: str, out: Path,
             continue
         if routes.get(r["id"], {}).get("route") == "review":
             groups[r["ref"]].append(r["id"])
+    namer = namer_for(patches, layout, products, check_alt)      # 读不到备选切法列就不出图（AltUnknown）
     tiles, miss = [], 0
     for ch, ids in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         ids = sorted(ids, key=lambda i: routes[i].get("p_bad", 0))[:per_char]   # 最有把握的先给人看
         for i in ids:
-            p = patch_path(patches, i, layout)
+            p = patch_path(patches, i, layout, namer)
             if p.exists():
                 tiles.append([i, ch, routes[i].get("p_bad", 0.0), thumb(p), len(groups[ch])])
             else:

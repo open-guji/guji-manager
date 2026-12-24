@@ -469,6 +469,51 @@ def boxless_ai_pins(evs, patched: set[str], counts_as_pin) -> list:
     return out
 
 
+def boxless_ai_nou(evs, patched: set[str], counts_as_pin) -> list:
+    """AI 钉既没框、没补锚档、又没 u（``anchor.u`` 缺）：补框补不了也认不到格（没有 u 就没法按身份账找框），
+    以前干跑不提示、静默漏掉（CV4 12-24）。单列出来，一律不补、退回待审；不要先 ``uid stamp`` 按旧格号补 u。"""
+    out = []
+    for e in evs:
+        t, p, a = e.target, e.payload or {}, e.target.anchor or {}
+        if (e.kind == "confirm" and t.unit == "cell" and not a.get("bbox") and e.id not in patched
+                and not (isinstance(a.get("u"), int) and not isinstance(a.get("u"), bool))
+                and str(p.get("level") or "") == "ai" and counts_as_pin(e)):
+            out.append(e)
+    return out
+
+
+def anchor_exclude_rules(fb) -> dict:
+    """补框排除名单（CV0 定名单、manager 读，不写死在代码里）：``<feedback 上一级>/config/anchor_fill_exclude.json``
+    或 env ``GUJI_ANCHOR_EXCLUDE_FILE``，形如 ``{"batches": ["批名",…], "events": ["evt_…",…], "books": ["册",…]}``
+    （batches 按根批次全名或前缀 ``批名*`` 匹配；books 整册不补）。读不到文件＝没有规则。"""
+    import json as _j
+    import os as _os
+    from pathlib import Path as _P
+    f = _os.environ.get("GUJI_ANCHOR_EXCLUDE_FILE") or str(_P(fb).parent / "config" / "anchor_fill_exclude.json")
+    try:
+        d = _j.loads(_P(f).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"batches": [], "events": [], "books": [], "file": None, "missing": f}
+    return {"batches": list(d.get("batches") or []), "events": list(d.get("events") or []),
+            "books": [str(x) for x in d.get("books") or []], "file": f}
+
+
+def why_anchor_excluded(e, book: str, rules: dict, voided) -> str | None:
+    """这条 AI 钉为什么不补框：作废事件、名单上的事件／批／整册；不排除返回 None。"""
+    from .u_exclude import split_batch
+    if e.id in voided:
+        return "事件已作废"
+    if e.id in set(rules.get("events") or []) or str(e.id).split("~")[0] in set(rules.get("events") or []):
+        return "在待退名单（事件）"
+    if str(book) in set(rules.get("books") or []):
+        return "在待退名单（整册不补）"
+    root, _ = split_batch(getattr(e, "batch", None) or (e.payload or {}).get("batch"), e.id)
+    for b in rules.get("batches") or []:
+        if root == b or (b.endswith("*") and root.startswith(b[:-1])):
+            return f"在待退名单（批 {b}）"
+    return None
+
+
 ANCHOR_SPACE = "raw_page_px@top-right"     # 同 cv feedback.anchor.SPACE（Step3 quad_page 的外接框）
 
 

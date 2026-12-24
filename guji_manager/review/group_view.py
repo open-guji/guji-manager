@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 from ..products_io import read_decide
+from ..alt_cut import cell_patch_key, page_alt_view
 
 from .._cv import load_book
 from .._cv import cell_key, page_key
@@ -41,6 +42,7 @@ def group_view(book: str, pages: str = "dev_set", edition: str = "",
         a = read_decide(st, book, page_key(pg))
         if a is None:
             continue
+        alt = page_alt_view(book, st, pg)       # 备选切法列的字块键带 alt 后缀（MJ 12-24）
         for cc in a.columns:
             if not cc.ok:
                 continue
@@ -63,7 +65,7 @@ def group_view(book: str, pages: str = "dev_set", edition: str = "",
                     canon = led.form_index.get(human) or led.canonical(f.get("semantic", "") or human)
                 else:
                     continue
-                key = cell_key(pg, cc.col, r.slot) + (r.sub or "")
+                key = cell_patch_key(pg, cc.col, r.slot, r.sub or "", alt)
                 tiles.setdefault(canon, []).append({
                     "id": r.id, "page": pg, "col": cc.col, "slot": r.slot, "sub": r.sub,
                     "patch": f"/api/cache/{book}/char_patch/{key}.png",
