@@ -4,6 +4,9 @@ import pytest
 from guji_manager import ai_hold as H
 
 
+_REAL_REGISTERED_VARIANT = H.registered_variant       # autouse 夹具会换掉它，要测真函数的用例用这个
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
@@ -153,6 +156,18 @@ def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
     assert H.user_nod("WS", "evt_t", "36", 7270, "漢", "□") and H.user_nod("WS", "evt_t", "36", 7270, "漢", "")
     assert not H.user_nod("WS", "evt_t", "36", 7270, "漢", "漠")        # 现字是别的字：不免闸，拦下来看
 
+
+def test_registered_variant_excludes_tongjia_and_wenyi_group(monkeypatch):
+    """通假／异义（已巳 解懈 渴竭 醫翳）不当同义异体；真异体照拦（CV0 12-24 22:14Z，MJ 重算表 97 格）。用真函数，不用夹具里的替身。"""
+    monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
+    for a, b in ("已巳", "解懈", "渴竭", "醫翳"):
+        assert not H.registered_variant(a, b)
+    for a, b in ("鐵鐡", "賓賔", "会㑹".replace("会", "會"), "増增"):
+        assert H.registered_variant(a, b)
+    for a, b in ("薑姜", "齊齋"):                         # 依据不足（有 yitizi／unihan 边）：不在 non_variant_pairs，照旧拦
+        assert H.registered_variant(a, b)
+    monkeypatch.setattr("guji_manager.near_pairs.registry_variant_pairs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("读不到")))
+    assert H.registered_variant("鐵", "鐡")                # 读不到登记表：偏严，当同义异体拦
 
 def test_collect_basis_of_src_strict():
     """collect 按来源标签分依据：只有收单自己生成的「AI文意/…」才算文意；写成「AI文意」没斜杠、别的 AI 来源、空，一律按看图从严。"""

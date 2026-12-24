@@ -611,15 +611,15 @@ def registry_ref_trusted(ws: str, book: str, u, key: str | None) -> str | None:
 AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})
 #: 「只靠 AI 看图」的依据（用户 12-24 13:44 PST 在 A20 答「AI 只看图认字不算放行依据」，CV0 21:44Z 转述；范围待 CV0 给原文）：这几类事件的 basis 没有整理本／参校本同字就不放。
 #: 一处可改的表：config/ref_coord_tier.json 的 ``vision_only_basis``（列表），或环境变量 ``GUJI_VISION_ONLY_BASIS=a,b``（空串＝一条都不算）；都没有用上面的缺省。
-#: 依据说明里出现这些词，就不算「只靠 AI 看图」（夹注依据含文意、全书固定写法）
-NOT_VISION_ONLY_NOTE = ("文意", "全书固定写法")
+#: 事件载荷（pj）的结构化字段 basis_class 取这两个值之一，才不算「只靠 AI 看图」；自由文本（basis_note／note／reason）一概不认，没有该字段的旧事件按只看图
+NOT_VISION_ONLY_CLASS = frozenset({"文意", "全书固定写法"})   # 结构化字段 basis_class 的固定值（GM2／GM3 12-24）；说明文字只作展示，不参与判断
 
 
 def vision_only_basis() -> frozenset:
     """「只靠 AI 看图」的依据类别。**只许加严不许放宽**（CV0 21:51Z）：缺省表（AI_OVERWRITE_OK_BASIS）永远在里面，配置文件与环境变量
     ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。
     与入库侧 ``ai_evidence``（CV3）的差别（CV0 12-24 定）：落书文（本函数、``vision_only_unbacked``）只把表里的类别当「只看图」；入库侧对表里没有的 basis 按「没依据」处理，比落书文严。
-    依据说明（basis_note／note）里写的「文意」「全书固定写法」只在落书文这边认（``NOT_VISION_ONLY_NOTE``），入库侧只认结构化字段（basis、ref、machine）；入库侧机器首选取 payload.machine，不核包。"""
+    结构化字段 ``basis_class``（「文意」「全书固定写法」，``NOT_VISION_ONLY_CLASS``）落书文这边认；说明文字（basis_note／note／reason）一律不参与判断（子串会把「文意不明」放过）。入库侧只认 basis、ref、machine；入库侧机器首选取 payload.machine，不核包。"""
     import os
     extra: set[str] = set()
     env = os.environ.get("GUJI_VISION_ONLY_BASIS")
@@ -647,26 +647,26 @@ def registered_variant(a: str, b: str) -> bool:
         from ._cv import are_variants
         from .near_pairs import registry_variant_pairs, non_variant_pairs
         pr = frozenset((a, b))
+        if len(a) == 1 and len(b) == 1:
+            from .cand_gate import keep_existing_exempt
+            if keep_existing_exempt(a, b):               # 先排混用字组（cv wenyi.json mixed）：只按文意，不当同义异体（CV0 12-24）
+                return False
+        if pr in non_variant_pairs():                    # 通假／异义：cv 关系图有边但不是同义异体（config/non_variant_pairs.json，每对写出处）
+            return False
         if pr in registry_variant_pairs():
             return True
-        if pr in non_variant_pairs():                    # 通假／异义：cv 关系图有边但不是同义异体（CV0 12-24 22:14Z），不拦
-            return False
-        if len(a) == 1 and len(b) == 1:
-            from .cand_gate import in_wenyi_group
-            if in_wenyi_group(a, b):                     # 混用字组内字对只按文意，不当同义异体
-                return False
         return bool(are_variants(a, b))
     except Exception:  # noqa: BLE001
         return True
 
 
-def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, note: str | None = None) -> bool:
+def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None, machine: str | None = None, basis_class: str | None = None) -> bool:
     """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有整理本／参校本同字（``ref`` 等于 AI 字）。
     land-web、collect、对账结案（review/settle_sync）共用这一处，免得「不落字」和「卡被关掉」两边口径不一。"""
     if not new or basis not in vision_only_basis():
         return False
-    if note and any(k in str(note) for k in NOT_VISION_ONLY_NOTE):
-        return False                        # 依据说明写了文意／全书固定写法：不是只看图（CV0 12-24，GM4 提）
+    if basis_class in NOT_VISION_ONLY_CLASS:
+        return False                        # 结构化依据类别是文意／全书固定写法：不是只看图（只认字段、不认说明文字，GM4 实测子串漏洞 12-24）
     _eq = lambda o: bool(o and (o == new or (same is not None and same(o, new))))   # noqa: E731
     return not (_eq(ref) or _eq(machine))    # 机器首选同字（包里读到的）也算独立依据（CV0 12-24）
 
@@ -705,14 +705,14 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, note: str | None = None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
-    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, note):
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class):
         # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
         return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
@@ -724,7 +724,7 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
     if nod:                                          # 用户逐批点过头的逐格例外：只免「AI 文意不改现字」这一道
         return None
-    if note and any(k in str(note) for k in NOT_VISION_ONLY_NOTE) and basis in vision_only_basis():
+    if basis_class in NOT_VISION_ONLY_CLASS and basis in vision_only_basis():
         basis = "wenyi"                    # 依据说明写了文意／全书固定写法：改现字按文意的规矩走（混用字组可改，其余留现字）
     if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None

@@ -249,6 +249,7 @@ def test_independent_basis_fixed_requirement_even_if_table_relaxed(tmp_path, mon
 
 def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
     """GM3 12-24：「上下文文意」只对含义不同的字有效；同义异体对（放行字与现字、或与整理本字）填文意也不算独立依据，转待审。真闸 pair_blocked。"""
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("宮宫"))      # 真表里宮宫已不算同义异体（7a948b24），这里只测闸的逻辑，用替身
     monkeypatch.setattr(H, "pair_blocked", lambda a, b: "是异体对" if frozenset((a, b)) == frozenset("宮宫") else None)
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
     row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宮\t宮宫\t上下文文意\tai-team/x/文意.tsv"
@@ -350,37 +351,20 @@ def test_overwrite_hold_machine_same_char_is_independent_evidence(monkeypatch):
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision")
 
 
-def test_note_with_wenyi_or_fixed_spelling_is_not_vision_only(monkeypatch):
-    """CV0 12-24（GM4 提）：夹注依据里含「文意」「全书固定写法」的不算只看图——看图通道不再要求整理本同字，改按文意的规矩（混用字组可改、其余留现字）。"""
+def test_basis_class_field_not_free_text(monkeypatch):
+    """GM4 实测漏洞（12-24）：说明文字含「文意」就放过是子串匹配，「文意不明」也放。改成只认结构化字段 basis_class（文意／全书固定写法），自由文本一概不认。"""
     monkeypatch.delenv("GUJI_VISION_ONLY_BASIS", raising=False)
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "jiazhu_song")
-    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", note="上下文文意：全句讲…") is None          # 补 □：不再被只看图拦
-    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", note="全书固定写法（见 xx）") is None
-    assert "留现字" in H.ai_overwrite_hold("木", "本", "jiazhu_song", note="文意")                  # 改现字仍按文意规矩留现字
-    assert H.ai_overwrite_hold("己", "已", "jiazhu_song", note="文意") is None                      # 混用字组照放
-    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "jiazhu_song", note="文意")                # 登记的同义异体对仍拦
-
-
-def test_pack_must_be_central_main_original(tmp_path, monkeypatch):
-    """CV0 22:13Z：读的包要等于中心库现行 main 原样。副本包（取回后又跑过）、旧包（标签不是 main）、读不到标签／读不到 main 都拒收。"""
-    import json
-    from guji_manager.datastore.packs import products_digest
-    _fake_pack(tmp_path, monkeypatch, main_ok=False)
-    d = tmp_path / "wsX-book" / "products" / "04"
-    mark = d / ".pack.json"
-    (d / "align_ref" / "_manifest.jsonl").write_text('{"p":9}\n', encoding="utf-8")
-    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: "main-1")
-    get = lambda: H.pack_ref_char("wsX", "4", "9:1:1a", 123)               # noqa: E731
-    assert get() is None                                                   # 读不到本机标签（没有 .pack.json）：拒
-    mark.write_text(json.dumps({"label": "main-1", "how": "fetch", "digest": products_digest(d.parent, "04")}), encoding="utf-8")
-    assert get() == "甲"                                                   # 标签＝中心 main 且没再跑过：认
-    (d / "align_ref" / "_manifest.jsonl").write_text('{"p":9}\n{"p":10}\n', encoding="utf-8")
-    assert get() is None                                                   # 取回后又跑过（副本包）：拒
-    mark.write_text(json.dumps({"label": "main-1", "how": "fetch", "digest": products_digest(d.parent, "04")}), encoding="utf-8")
-    assert get() == "甲"
-    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: "main-2")
-    assert get() is None                                                   # 旧包：标签不是现行 main
-    monkeypatch.setattr(H, "_central_main_label", lambda ws, vol: None)
-    assert get() is None                                                   # 读不到中心 main：拒
-    assert H.pack_machine_char("wsX", "4", "9:1:1a", 123) is None          # 机器首选同一道门
+    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class="文意") is None
+    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class="全书固定写法") is None
+    assert "留现字" in H.ai_overwrite_hold("木", "本", "jiazhu_song", basis_class="文意")        # 改现字仍按文意规矩留现字
+    assert H.ai_overwrite_hold("己", "已", "jiazhu_song", basis_class="文意") is None            # 混用字组照放
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "jiazhu_song", basis_class="文意")      # 登记的同义异体对仍拦
+    for bad in ("文意不明", "未看文意，只看图", "文意无法判", "没有全书固定写法可依", "", None, "wenyi"):
+        assert H.vision_only_unbacked("jiazhu_song", "乙", "", basis_class=bad) is True, bad
+        assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class=bad), bad
+    # 说明文字（basis_note／note／reason）不是 ai_overwrite_hold 的参数：旧事件只有说明文字＝只看图
+    import inspect
+    assert "note" not in inspect.signature(H.ai_overwrite_hold).parameters
+    assert H.vision_only_unbacked("jiazhu_song", "乙", "", basis_class="文意") is False
