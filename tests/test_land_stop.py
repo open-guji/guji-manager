@@ -202,3 +202,23 @@ def test_card_frame_backfill_or_no_stamp_is_no_box():
     for bad in ({**far, "backfill": True}, {"xywh": far["xywh"]}):                              # 补的框／没页状态戳：当没有框，不采信也不算通过
         why, det = LS.card_frame_check(bad, cord, "5:1:1", 7)
         assert why is None and det["basis"] == "nobox" and ("backfill" in det or "nosha" in det)
+
+
+def test_new_card_roundtrip_same_cell_passes_shifted_cell_blocked(tmp_path, monkeypatch):
+    """本地全链：reconcile 出带框的新卡 → card_boxes 按 (item,ver) 取回（假库）→ card_frame_check：同格放行，挪一格拦住。不碰网站和中心库。"""
+    from guji_manager.review import pending_items as P
+    from guji_manager import land_web as W
+    box = {"space": "raw_page_px@top-right", "bbox": [1, 2, 3, 4], "wh": [10, 20], "cells_sha": "stamp1", "by": "u",
+           "xywh": [100, 100, 50, 50], "xywh_space": "cord_page_px@top-left", "page_img_sha": "img1", "source_rev": 2}
+    st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
+    P.reconcile(st, [{"cell": "5:1:1", "review": "pending", "why": "x", "cands": ["甲"]}], src="pipeline", us={"5:1:1": 7}, boxes={"5:1:1": box})
+    (it,) = st.items.values()
+    assert it["box"]["cells_sha"] == "stamp1" and "backfill" not in it["box"]
+    monkeypatch.setattr(W, "q", lambda db, sql, args=None: [{"item_id": it["id"], "ver": it["ver"], "rev": 1, "src_line": 1, "box": __import__("json").dumps(it["box"])}])
+    got = W.card_boxes(None, "ws", {(it["id"], it["ver"])})
+    cb = got[(it["id"], str(it["ver"]))]
+    cord = {"image": {"sha256": "img1"}, "cells": [{"a": "5:1:1", "box": [102, 99, 50, 50]}, {"a": "5:1:2", "box": [100, 160, 50, 50]}]}
+    assert LS.card_frame_check(cb, cord, "5:1:1", 7)[0] is None                       # 同格：放行
+    cord_shift = {"image": {"sha256": "img1"}, "cells": [{"a": "5:1:1", "box": [100, 160, 50, 50]}]}   # 账变后 u7 现在挂到下一格的位置
+    assert "对不上" in LS.card_frame_check(cb, cord_shift, "5:1:1", 7)[0]              # 挪一格：拦住
+    assert LS.card_frame_check({**cb, "backfill": True}, cord_shift, "5:1:1", 7)[1]["basis"] == "nobox"
