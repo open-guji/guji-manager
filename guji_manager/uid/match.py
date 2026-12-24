@@ -50,6 +50,8 @@ class PageMatch:
     via: Counter = field(default_factory=Counter)   # 各档配上的格数：iou／center／split／merge／text／new／gone
     # 并号字不同、没记 into 而记了 gone 的旧格：{old, u, char（旧字或裁定字）, into（新格号）, new_char}，调用方要报出来、进待核清单
     merge_conflicts: list[dict] = field(default_factory=list)
+    # 只报不拦（12-24 闸 B）：并号时幸存号上有裁定、新格字与裁定字不同：{u, ruling, new_char, into（新格号）, absorbed（被并的 u 们）}
+    merge_notes: list[dict] = field(default_factory=list)
 
 
 def xywh_to_box(b) -> tuple[float, float, float, float] | None:
@@ -181,6 +183,7 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
     lineage: list[dict] = []
     split_kids: dict[str, str] = {}     # 新格 → 它是从哪个旧格拆出来的（发新号时记 split_from）
     merged: dict[str, str] = {}         # 旧格 → 并进了哪个新格
+    notes: list[dict] = []
     conflicts: dict[str, dict] = {}     # 旧格 → 并号字不同（不记 into，记 gone 并报出来）
 
     # 3. 拆
@@ -219,6 +222,10 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             if cur is not None:
                 unlink(n.id)
             link(n.id, keep, "merge")
+        kp = P[keep]
+        if _real(kp.r) and _real(n.c) and (norm or (lambda y: y))(kp.r) != (norm or (lambda y: y))(n.c):
+            notes.append({"u": prev_u[keep], "ruling": kp.r, "new_char": n.c, "into": n.id,
+                          "absorbed": [prev_u[x] for x in parents if x != keep]})
         for x in parents:
             if x != keep:
                 ch = merge_conflict(P[x], n, norm)
@@ -266,4 +273,4 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             cnt["gone"] += 1
     mc = [dict(v, u=prev_u[k]) for k, v in conflicts.items()]
     cnt["merge_conflict"] = len(mc)
-    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc)
+    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc, merge_notes=notes)

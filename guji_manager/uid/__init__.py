@@ -78,8 +78,50 @@ def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None
     return (rows[-1] if rows else None), same
 
 
+def _with_text(prev: list[Cell], pu: dict[str, int], text_by_u: dict | None, ruling_by_u: dict | None) -> list[Cell]:
+    """旧格补字：账行没记字的，取 book-text 那个 u 的字（c）和该 u 现行裁定字（r）。以前 c／r 一直是空的，并号闸（merge_conflict）读不到字、从来没触发过（12-24）。"""
+    if not text_by_u and not ruling_by_u:
+        return prev
+    out = []
+    for c in prev:
+        u = pu.get(c.id)
+        t = (text_by_u or {}).get(u)
+        r = (ruling_by_u or {}).get(u)
+        out.append(Cell(c.id, c.box, c.c if c.c else (t or c.c), r[0] if r else c.r))
+    return out
+
+
+_LEVEL_RANK = {"human": 3, "reader": 2, "ai": 1}
+
+
+def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
+    """{u: (裁定字, level)}：中心库该册现行点字决定（人裁 > 读者票 > AI，同级取最新）。取不到（没令牌、没工作区、网络）返回空，只在 stderr 提一句。
+    GUJI_UID_RULINGS=0 关。并号闸（match.merge_conflict／merge_notes）靠它认出「旧格已有裁定」。"""
+    if os.environ.get("GUJI_UID_RULINGS", "") == "0" or not os.environ.get("GUJI_DATA_TOKEN"):
+        return {}
+    import sys as _sys
+    try:
+        from ..decisions_client import DecisionsClient
+        from .archive import ws_id
+        ws = ws_id()
+        best: dict[int, tuple[int, str, str, str]] = {}
+        for d in DecisionsClient().iter(ws, book=str(book).lstrip("0") or "0"):
+            v, u = d.get("value"), d.get("u")
+            if u is None or not v or len(v) != 1 or d.get("kind") not in ("confirm", "set", "char", "pick"):
+                continue
+            lv = d.get("level") or ""
+            key = (_LEVEL_RANK.get(lv, 0), d.get("ts") or "")
+            if int(u) not in best or key > best[int(u)][:2]:
+                best[int(u)] = (key[0], key[1], v, lv)
+        return {u: (b[2], b[3]) for u, b in best.items() if b[0] > 0}
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ {book}：读不到中心库裁定（{type(e).__name__}），并号闸只看书文字", file=_sys.stderr)
+        return {}
+
+
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
-               shift: tuple[float, float] | None = None) -> dict | None:
+               shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
+               ruling_by_u: dict | None = None) -> dict | None:
     """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。
 
     同一份切分（cells_sha 的切分部分相同）已入过账、只是字块戳变了：对照底取上一份不同的切分（``_base_line``），
@@ -102,6 +144,7 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
                 from .shift import shifted
                 prev = shifted(prev, *shift)
             prev, pu, dropped = _drop_fake_a(prev, pu, cut)
+            prev = _with_text(prev, pu, text_by_u, ruling_by_u)
             m = match_page(prev, pu, cut.cells, nxt)
             m.lineage += dropped
         if (last.get("cells_sha") is None and cut.cells_sha is None and not force
@@ -110,6 +153,8 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
     chars = {c.id: c.c for c in cut.cells if c.c}
     d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
                   lineage=m.lineage, via=m.via, src=src)
+    if getattr(m, "merge_conflicts", None) or getattr(m, "merge_notes", None):
+        d["_merge_report"] = {"page": cut.page, "conflicts": m.merge_conflicts, "notes": m.merge_notes}   # advance 取走并删掉，不入账
     if shift:
         d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
     return d
@@ -290,6 +335,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     elif booktext is None:
         import sys as _sys
         print(f"⚠ {book}：--no-book-text／booktext=None，只看账发号（人为跳过 book-text 下限）", file=_sys.stderr)
+    text_by_u = {int(u): ch for cs in (bt.cells.values() if bt else []) for u, _b, ch in cs if ch and ch not in ("□", "〓")}
+    ruling_by_u = _rulings_by_u(book)
+    merge_report: list[dict] = []
     nxt = _Counter(BT.issue_floor(led, bt))
     u_gap = (bt.floor() - led.u_max()) if bt else 0
     if u_gap > 0:
@@ -361,10 +409,19 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
                 continue
         if _last is None:
             first_cuts[int(pg)] = cut
-        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh)
+        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh, text_by_u=text_by_u, ruling_by_u=ruling_by_u)
         if d is None:
             skipped += 1
             continue
+        rep = d.pop("_merge_report", None)
+        if rep:
+            for x in rep["conflicts"] + rep["notes"]:
+                x["page"] = rep["page"]
+                if "ruling" in x or "u" in x:
+                    lv = (ruling_by_u.get(x.get("u")) or ("", ""))[1]
+                    if lv:
+                        x["level"] = lv
+            merge_report.append(rep)
         if bt:
             k = BT.adopt(d, cut, bt, known)
             if k:
@@ -404,7 +461,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run,
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}

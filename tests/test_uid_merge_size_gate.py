@@ -28,3 +28,12 @@ def test_same_size_merge_unchanged():
     new = [Cell("a", (0, 0, 100, 115), "一")]
     m = _run(prev, new)
     assert any(x.get("into") == 1 for x in m.lineage) and not m.merge_conflicts
+
+
+def test_survivor_ruling_differs_is_reported_not_blocked():
+    # 闸 B：并号时幸存号有裁定、新格字不同 → 只报进 merge_notes，不改结果
+    prev = [Cell("1", (0, 0, 100, 100), "欽", "全"), Cell("2", (0, 100, 100, 200), "")]
+    new = [Cell("a", (0, 0, 100, 220), "書")]
+    m = _run(prev, new)
+    assert any("into" in x for x in m.lineage)
+    assert m.merge_notes and m.merge_notes[0]["u"] == 1 and m.merge_notes[0]["ruling"] == "全"

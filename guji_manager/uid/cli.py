@@ -110,7 +110,14 @@ def cmd_advance(a) -> None:
                     strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
-    _print(r)
+    _print({k: v for k, v in r.items() if k != "merge_report"})
+    for rep in r.get("merge_report") or []:
+        for x in rep["conflicts"]:
+            print(f"⚠ {r['book']} 第 {rep['page']} 页并号被拦：旧格 u{x['u']}「{x['char']}」不并进 {x['into']}（新格字「{x.get('new_char')}」"
+                  f"{('，裁定级别 ' + x['level']) if x.get('level') else ''}），记 gone", file=sys.stderr)
+        for x in rep["notes"]:
+            print(f"ⓘ {r['book']} 第 {rep['page']} 页并号：幸存号 u{x['u']} 的裁定「{x['ruling']}」≠ 新格字「{x['new_char']}」"
+                  f"（{x['into']}，并进 {x['absorbed']}{('，级别 ' + x['level']) if x.get('level') else ''}）：只报不拦", file=sys.stderr)
     if r.get("shift_suspect"):
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
