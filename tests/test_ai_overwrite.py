@@ -195,3 +195,12 @@ def test_non_variant_pairs_config():
         assert frozenset(p) in nv
     for p in ("鐵鐡", "賓賔", "會㑹"):
         assert frozenset(p) not in nv
+
+
+def test_settle_vision_only_respects_basis_class():
+    """对账与 land-web 同口径：载荷 basis_class＝文意／全书固定写法才不算只看图；说明文字不算。"""
+    import json
+    from guji_manager.review.settle_sync import _vision_only_event
+    rest = lambda p: ["本", None, json.dumps(p), None, None, None, None, None, None, None, None, "blind2"]   # noqa: E731
+    assert _vision_only_event(rest({"basis_class": "文意不明"})) and _vision_only_event(rest({"note": "文意"}))
+    assert not _vision_only_event(rest({"basis_class": "文意"})) and not _vision_only_event(rest({"basis_class": "全书固定写法"}))

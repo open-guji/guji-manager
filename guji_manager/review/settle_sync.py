@@ -335,7 +335,7 @@ def _vision_only_event(rest) -> bool:
         pj = rest[2] if len(rest) > 2 else None
         p = json.loads(pj) if isinstance(pj, str) and pj else (pj if isinstance(pj, dict) else {})
         basis = (rest[11] if len(rest) > 11 else None) or (p or {}).get("basis") or ""
-        return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"))
+        return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"), basis_class=(p or {}).get("basis_class"))   # 与 land-web 同口径：只认结构化 basis_class
     except Exception:  # noqa: BLE001
         return False
 
