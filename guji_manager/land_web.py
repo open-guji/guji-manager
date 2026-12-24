@@ -745,6 +745,13 @@ def same_char_owner_events(ready: list[dict], batch: str, reviewer: str, ts: str
     return event_rows(same, batch + "-sr", reviewer, ts, {v["_vol"]: gate.rev(v["_vol"]) for v in same}, only_confirm=False)
 
 
+def nochar_unlanded(v: dict, cell: dict) -> bool:
+    """本人票选了无字类（认不出／破损／确认无字），书文这格却还是实字：返回 True（land-web 不自动落，只列出）。
+    ``确认无字``（ai_confirm_none）是确认本来就无字，书文是 □／〓 才算一致，同判。"""
+    return bool(is_owner_vote(v) and v.get("choice") in NOCHAR_CHOICES and v.get("choice") != "figure"
+                and (cell.get("c") or "") not in ("", "□", "〓") and not cell.get("lacuna"))
+
+
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
     """票本身就是 text_decision 里的一行（``_td``，12-13 起网站精校票存那里）：管理员以上的票核过，**确认这一行**
     （confirmed_by＝投票人会员号），不再另写一行人裁。→ ``{工作区: [{id, by}]}``。老 web_inbox 票没有 ``_td``，走原来的另写人裁。"""
@@ -1170,6 +1177,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
         if any(v.get("_level") == "ai" for v in votes) else {}                # 开着的待审卡（AI 字不盖有人拿不准的格）
     cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
+    nochar_open: list = []          # 用户本人选了认不出／破损／确认无字、书文却还是字的格：不自动落，每轮列出（12-24 总管）
     from . import fold_hold as _FH
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     slow_rows = []
@@ -1319,6 +1327,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 src = "图片格（land-web）"
             elif ch in NOCHAR_CHOICES:           # 认不出／破损／确认无字：只写事件，文本等重放
                 to, changed, src = None, False, ""
+                if nochar_unlanded(v, cell):
+                    nochar_open.append((vol, v.get("a"), v.get("item"), ch, cell.get("c"), "本人票选无字，书文仍是字，没落（待书线看图）"))
             else:
                 to, src = v["char"], "票（land-web）"
                 if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
@@ -1382,6 +1392,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         (aw / f"{text_id}.tsv").write_text("册\t格\t条目\t档\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in anon_wait), encoding="utf-8")
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
+    res["nochar_unlanded"] = [{"vol": r[0], "cell": r[1], "item": r[2], "choice": r[3], "book_char": r[4]} for r in nochar_open]
+    if nochar_open:
+        print(f"⚠ 用户本人选了无字、书文仍是字的格 {len(nochar_open)} 个（不自动落，待书线看图）：{[(r[0], r[1]) for r in nochar_open[:8]]}", file=sys.stderr)
+        (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
     if not apply or not ready:

@@ -721,3 +721,13 @@ def test_same_char_owner_events_skip_superseded_vote(monkeypatch):
     assert L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, later) == []
     earlier = {("01", 19): {"level": "human", "shape": "地", "ts": "2000-01-01T00:00:00Z", "src_rev": None}}
     assert len(L.same_char_owner_events([v], "B", "r", "2026-12-24T00:00:00Z", None, earlier)) == 1
+
+
+def test_nochar_unlanded_flags_owner_nochar_vote_on_real_char(monkeypatch):
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: v.get("voter") == "ME")
+    assert L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "摇"})
+    assert L.nochar_unlanded({"voter": "ME", "choice": "damaged"}, {"c": "遺"})
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "〓"})      # 书文已是无字格
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "□", "lacuna": True})
+    assert not L.nochar_unlanded({"voter": "OTHER", "choice": "unrec"}, {"c": "摇"})   # 别人的票不算
+    assert not L.nochar_unlanded({"voter": "ME", "choice": "char"}, {"c": "摇"})
