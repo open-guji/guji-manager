@@ -18,7 +18,8 @@ env:
   LAND_WEB_NO_GLYPH_BOOKS: "96mid1ogzk,988mhdsvsz,988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch"   # 12-24 GM2 急件：not_gold 修好前不消费进字形库；恢复=GM2 通知新版本后去掉
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
   CV_TAG: v0.10.69
-  MANAGER_TAG: gm4-v131   # land-web 用的 guji-manager 版本（tag v0.8.127＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
+  GUJI_LAND_STOP: "list"   # 12-24 CV0/GM2：停落名单（页216／u374）生效；撤整本 SKIP 前先在 gm4-v132 读到 v3
+  MANAGER_TAG: gm4-v132   # land-web 用的 guji-manager 版本（tag v0.8.127＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
