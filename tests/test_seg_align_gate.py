@@ -52,7 +52,15 @@ def test_new_rule_seg_flags_are_suspect():
     assert any(r["verdict"] == "疑切分" for r in rows)
 
 
-def test_new_rule_column_size_mismatch_is_suspect():
+def test_new_rule_column_size_mismatch_alone_is_not_suspect():
+    """标题列、夹注列、末列合法短：列格数不符单独不报（CV4 12-24 p77／p44）。"""
+    rows = ag.evaluate(_page(good=False), col_sizes={"01:5:1": 5, "01:5:2": 4, "01:6:1": 5, "01:6:2": 5, "01:7:1": 5})
+    assert rows and all(r["verdict"] == "未对位·待审" for r in rows)
+
+
+def test_new_rule_column_size_mismatch_with_seg_flag_is_suspect():
+    """格数不符且该列有框与字不吻合的旗（bleed 含边线等）→ 疑切分（p45 第 1 列版心当正文）。"""
     cells = _page(good=False)
+    cells["5:2:6"].bleed = True
     rows = ag.evaluate(cells, col_sizes={"01:5:1": 5, "01:5:2": 4, "01:6:1": 5, "01:6:2": 5, "01:7:1": 5})
     assert any(r["verdict"] == "疑切分" for r in rows)

@@ -102,10 +102,11 @@ def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: 
             ok = len(scope) - bad
             share = ok / len(scope)
             cols = {RS._col(c.id) for c in cs}
-            n_mismatch = any(sizes.get(k, 0) != mode for k in cols) if mode else False
+            odd = {k for k in cols if mode and sizes.get(k, 0) != mode}
+            n_mismatch = any(seg_bad(c) for c in lst if RS._col(c.id) in odd)   # 格数不符的那一列里要有切分旗
             if nb == len(cs):
                 verdict = "空位格·非切分"
-            elif bad / len(scope) >= bad_share or n_mismatch:
+            elif bad / len(scope) >= bad_share or n_mismatch:   # 列格数不符单独不算切错（标题列、夹注列、署名列、末列都合法短），要同时有框与字不吻合的旗
                 verdict = "疑切分"
             else:
                 verdict = "未对位·待审"
