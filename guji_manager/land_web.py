@@ -1474,6 +1474,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 _row3 = _land_stop.cur_row(led_lines_all.get(vol), _pg3)
                 _why3, _det3 = _land_stop.bt_frame_check(cell["a"], int(cell.get("u", v["u"])), (_cp3 or {}).get("cells", []), _row3,
                                                          text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
+                if _why3 and _cp3 is not None and _row3 is not None and _row3.get("cells_sha") \
+                        and _land_stop.geom_page_ok(ws, vol, _pg3, _row3["cells_sha"], _geom_pages, cord_page=_cp3):
+                    _why3 = None          # 框几何不同、u 都对的名单页（CV4 102 页，GM4 geom_page_ok）：不因框几何不同拦
                 if _why3 and not (_cp3 is None and _row3 is None):
                     slow["第三道（书文框比账现行框）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
