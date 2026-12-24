@@ -2129,6 +2129,17 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 _usr = [k_ for k_ in _ks if k_ in votes_now]
                 notes.append(f"页闸跳过：册{book} 页{_p} 账与书文错位 {_bad_pg[_p]['n']} 格（{dict(_bad_pg[_p]['classes'])}），这次晚落 {len(_ks)} 格"
                              + (f"；其中本轮票 {len(_usr)} 格（含用户本人票须单看）：{_usr[:6]}" if _usr else ""))
+        try:                                       # 页／u 停落名单（GM4 12-24，land_stop；GUJI_LAND_STOP=list 才生效）：任何来源、任何级别都不落，名单读不出这四本整本不落
+            from . import land_stop as _lst
+            if _lst.active() and text_id in _lst.COVERED:
+                _uu2 = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
+                want, _held_st = _lst.filter_cells(text_id, book, want, _uu2)
+                if _held_st:
+                    notes.append(f"停落名单跳过：册{book} {len(_held_st)} 格（{sorted(set(_held_st.values()))[:2]}），不写事件、不标已消费，名单行撤掉后下一趟补落：{sorted(_held_st)[:8]}")
+        except Exception as e:  # noqa: BLE001
+            if text_id in {"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"} and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
+                notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
+                want = {}
         plan = plan_edits(char, want, box, same)
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")

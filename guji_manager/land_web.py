@@ -30,6 +30,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import page_gate
+from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
@@ -1320,6 +1321,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 gate_held[(vol, _pg)] = gate_held.get((vol, _pg), 0) + 1
                 if is_owner_vote(v):
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
+                continue
+            _why_stop = _land_stop.check(ws, vol, _pg, cell.get("u", v["u"]))     # 页／u 停落名单（GM4 12-24，land_stop）：按现行书文该格所在页判；不写事件、不标已消费，名单行撤掉后下一趟补落
+            if _why_stop:
+                slow["停落名单（页／u）"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_stop))
+                swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_stop))
                 continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
