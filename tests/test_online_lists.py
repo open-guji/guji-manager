@@ -250,3 +250,27 @@ def test_follow_main_swaps_text_and_reports_gap(capsys, monkeypatch, tmp_path):
     assert _json.loads((ws / "reports" / "005" / "_land" / "text_gap.json").read_text())["status"] == "blocked"
     monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "ok", "why": ""})
     assert OL.follow_main("005", str(ws)) == 0 and not (ws / "reports" / "005" / "_land" / "text_gap.json").exists()
+
+
+def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
+    """全上古文（GUJI-862）和换包暂停的三史：标 main 不自动 land，即使数据目录里有待审条目文件。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: 98y4ks162q\n", encoding="utf-8")
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD", raising=False)
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    monkeypatch.setattr(OL, "items_on_site", lambda bid, ch, w: True)
+    monkeypatch.setattr(OL, "ident", lambda book, w=None: ("bid0000000", "01"))
+    called = []
+    monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
+    OL.on_promote("001", "lbl", ws=str(ws))
+    assert not called and "暂缓表" in capsys.readouterr().out
+    assert OL.auto_land_held(str(ws))
+    monkeypatch.setenv("GUJI_AUTO_LAND_HOLD", "-98y4ks162q")
+    assert OL.auto_land_held(str(ws)) is None
+    (ws / "workspace.yaml").write_text("id: 988g25ri0x\n", encoding="utf-8")
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD")
+    assert OL.auto_land_held(str(ws))
+    (ws / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
+    assert OL.auto_land_held(str(ws)) is None
