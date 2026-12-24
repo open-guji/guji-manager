@@ -136,6 +136,19 @@ def cmd_pins_sample(args) -> int:
     pins = load_pins(corp / "page_pins.jsonl", vol)
     blocks = load_blocks(corp / args.ref_file)
     sample = build_sample(args.book_id, vol, table, pins, blocks, args.n, args.seed)
+    # 页图平时不另存：卡片要给人看，抽到的这几页缺了就从源件现做传上去
+    cards_sha = {c["page_sha256"] for c in sample["cards"]}
+    src = _src()
+    from ._cv import BlobCache
+    cache = BlobCache()
+    gone = cache.ensure(src, sorted(cards_sha), bucket="main")["missing"]
+    if gone:
+        made = S.rebuild_pages(src, table, set(gone))
+        try:
+            if made:
+                S._upload_main(made)
+        except Exception as e:  # noqa: BLE001 — 只有读令牌时传不上去，样本照出
+            print(f"！抽到的页图没能传上 R2（{type(e).__name__}），卡片图链接会打不开")
     out = Path(args.out)
     out.write_text(json.dumps(sample, ensure_ascii=False, indent=1), encoding="utf-8")
     found = sum(c["ref_text_found"] for c in sample["cards"])

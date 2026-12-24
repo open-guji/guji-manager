@@ -53,3 +53,18 @@ def test_pull_rebuilds_missing_pages(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "rebuild_pages", lambda src, t, shas: real(src, t, shas, workdir=tmp_path / "c", fetch_source=_fetch(z)))
     res = S.pull(None, table, lambda pg: tmp_path / "raw" / f"{pg}.png", cache=cache)
     assert res["written"] == 2 and (tmp_path / "raw" / "1.png").read_bytes() == blobs[pages[0]["sha256"]]
+
+
+def test_publish_skips_pages_rebuildable_from_source(monkeypatch):
+    """页图不另存（12-24）：做得出的不传，做不出的照传。"""
+    keep = b"manual-page"
+    made = b"from-source"
+    s_keep, s_made = S.sha256(keep), S.sha256(made)
+    table = {"book_id": "96mid1ogzk", "vol": "01", "pages": [{"seq": "0001", "sha256": s_made}, {"seq": "0002", "sha256": s_keep}]}
+    sent = {}
+    monkeypatch.setattr(S, "validate", lambda t: None)
+    monkeypatch.setattr(S, "revisions", lambda *a: [])
+    monkeypatch.setattr(S, "_put", lambda *a, **k: None)
+    monkeypatch.setattr(S, "rebuild_pages", lambda src, t, shas, keep=True: {s_made: b""})
+    S.publish(None, table, {s_made: made, s_keep: keep}, by="t", why="t", upload=sent.update)
+    assert sent == {s_keep: keep}
