@@ -568,6 +568,11 @@ def cmd_rebind(a) -> None:
         return
     if not lines:
         return
+    import shutil
+    if getattr(led, "path", None) and Path(led.path).exists():
+        _bak = f"{led.path}.pre-rebind.{__import__('time').strftime('%Y%m%dT%H%M%S')}"
+        shutil.copyfile(led.path, _bak)
+        print(f"备份 {_bak}")
     led.append(lines)
     errs = verify(Ledger.load(a.book))
     print(json.dumps({"写": len(lines), "verify": errs[:5]}, ensure_ascii=False))

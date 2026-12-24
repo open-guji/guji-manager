@@ -1,3 +1,4 @@
 # 夹注格 AI 暂停期间可走的点名批次（GM3 12-23；一行一个批名，精确匹配）。名单先清空：每批须 CV4 签认（见 ai-team 通用/夹注点名批次放开口径-1223.md）后再加。
 # 点名只决定「哪批可以走」，每格仍过代码检查：basis=carved_form 过 carved_form_problem＋上下文；其余过 jiazhu_ai_allowed。
 kx-jz-wenyi04-1224a
+kx-jz-wenyi04-1224b

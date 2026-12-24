@@ -1,1 +1,0 @@
-- `pending add` 重开同格有过落定旧条目的卡时自动标复审（recheck＋ask_again），否则网站读口不显示（Web 12-24：同格有过落定决定的普通卡不显示）；新增 `guji pending visible <册>`：db sync 后核本机开着的卡网站读得到吗，读不到逐张列出。（GM2 12-24）

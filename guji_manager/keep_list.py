@@ -19,7 +19,7 @@ from pathlib import Path
 
 KEEP_HUMAN_WORDS = ("keep_human", "1", "是", "yes", "true")
 NOT_KEEP_HUMAN_WORDS = ("0", "否", "no", "false")      # 明确写「不是」；空＝没标；其余写法一律算错（不能悄悄当成没标，人裁会照落）
-ACTIONS = ("keep_cur", "put_char", "to_pending", "drop_new")
+ACTIONS = ("keep_cur", "put_char", "to_pending", "drop_new", "new_blank")
 
 
 @dataclass
@@ -70,6 +70,13 @@ def parse_keep_list(path: str | Path) -> tuple[list[KeepRow], list[str]]:
                 errs.append(f"第 {n} 行 u={r.u}：drop_new 必须写新格键（第 2 列）和理由（第 3 列），按 keep_cur")
             else:
                 r.action = "drop_new"
+        elif name == "new_blank":
+            if not r.key or not r.reason:
+                errs.append(f"第 {n} 行 u={r.u}：new_blank 必须写新格键（第 2 列）和理由（第 3 列），按 keep_cur")
+            elif arg and len(arg) != 1:
+                errs.append(f"第 {n} 行 u={r.u}：new_blank 可写成 new_blank:<一个字>（新格先放这个字，缺省 □），按 keep_cur")
+            else:
+                r.action, r.char = "new_blank", arg
         rows.append(r)
     if bad_kh:       # keep_human 写错＝本想保人裁的格会照人裁落：停下，不悄悄当成没标（KX 12-22）
         raise ValueError("保留清单 keep_human 列有不认的值，请改后重跑：\n" + "\n".join(bad_kh))

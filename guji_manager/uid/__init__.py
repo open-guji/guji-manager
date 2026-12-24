@@ -148,7 +148,8 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         if same and base is not None:
             m = _rematch(led, base, last, cut, nxt, shift)
         else:
-            prev, pu = _prev_cells(last)
+            _row = _nonempty_row(led, cut.page, last)
+            prev, pu = _prev_cells(_row)
             if shift:
                 from .shift import shifted
                 prev = shifted(prev, *shift)
@@ -156,6 +157,8 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
             prev = _with_text(prev, pu, text_by_u, ruling_by_u)
             m = match_page(prev, pu, cut.cells, nxt)
             m.lineage += dropped
+            if _row is not last:
+                _revive_zero_cell(led, m)
         if (last.get("cells_sha") is None and cut.cells_sha is None and not force
                 and m.map == {k: int(v) for k, v in last["map"].items()}):
             return None
@@ -168,6 +171,26 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
     return d
 
+
+
+def _nonempty_row(led: Ledger, page: int, last: dict) -> dict:
+    """现行行是「0 格」行（promote 按 0 格进账，旧 u 全记 gone）时，对照底取该页上一份有格的行，免得旧号被退、重发新号
+    （12-24 三国志 14 p2／p54 题名页，退了 u317–321、u13024–13029 要人工复活）。找不到有格的行就照旧用 ``last``。"""
+    if last.get("map"):
+        return last
+    from .ledger import is_view
+    for d in reversed([d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]):
+        if d.get("map"):
+            return d
+    return last
+
+
+def _revive_zero_cell(led: Ledger, m) -> None:
+    """配回了 0 格行里记 gone 的旧号：记 ``revived``；这次谱系里对已退役号的重复 gone 去掉。"""
+    ret = led.retired()
+    back = {int(u) for u in m.map.values() if int(u) in ret}
+    m.lineage[:] = [x for x in m.lineage if not (x.get("gone") and int(x["u"]) in ret and int(x["u"]) not in back)]
+    m.lineage += [{"u": u, "revived": True} for u in sorted(back)]
 
 
 def _drop_fake_a(prev: list[Cell], pu: dict[str, int], cut: PageCut) -> tuple[list[Cell], dict[str, int], list[dict]]:
