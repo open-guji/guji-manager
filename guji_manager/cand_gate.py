@@ -291,10 +291,27 @@ class RefStreams:
 REF_SRC_OK = ("chars", None)          # 整理本字来源：chars（机器字与整理本对得上的格）才可作放行支持；coord／alt_coord 补来的只用来拦
 
 
-def ref_only_on() -> bool:
+def _tier_cfg() -> dict:
+    try:
+        return json.loads((Path(__file__).parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def ref_only_books() -> set[str]:
+    """必须只放「放行字＝整理本字」的书（WYG 名下的书目前只同意这一种，CV0 12-24 728）：不管全局开关开不开，这些书都按严。
+    名单在 ``config/ref_coord_tier.json`` 的 ``ref_only_books``；env ``GUJI_REF_ONLY_BOOKS=书id,书id`` 整个替换。"""
+    env = os.environ.get("GUJI_REF_ONLY_BOOKS")
+    if env is not None:
+        return {x.strip() for x in env.split(",") if x.strip()}
+    return set(_tier_cfg().get("ref_only_books") or [])
+
+
+def ref_only_on(book_id: str | None = None) -> bool:
     """CV0 12-24（队列 660–665，**暂定**，协调者会请用户确认；比用户 12-23 GUJI-869 所定更严）：文意自动放行只剩「放行字＝整理本字」。
     **缺省关**（GM2 12-24：它比用户 12-23 GUJI-869 所定更严，CV0 点头和两本书前后放行数没见到前不开）；env GUJI_REF_ONLY=1 才开。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
-    import os
+    if book_id and book_id in ref_only_books():
+        return True
     return os.environ.get("GUJI_REF_ONLY", "0") == "1"
 
 
@@ -307,24 +324,59 @@ def coord_relaxed(book_id: str | None) -> bool:
     env = os.environ.get("GUJI_COORD_RELAX")
     if env is not None:
         return book_id in {x.strip() for x in env.split(",") if x.strip()}
-    try:
-        cfg = json.loads((Path(__file__).parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    return book_id in set(_tier_cfg().get("relax") or [])
+
+
+_WENYI_GROUPS: list[frozenset] | None = None
+
+
+def wenyi_solved_groups() -> list[frozenset]:
+    """cv 登记表 ``config/near_groups/registry.json`` 里 solvers 含 ``ctx_l1`` 的组＝按文意定的字组（CV0 12-24 709）：每组的字集合（折叠后）。
+    读不到登记表 → 空（不豁免，开关开着时更严，不会少拦）。"""
+    global _WENYI_GROUPS
+    if _WENYI_GROUPS is None:
+        out: list[frozenset] = []
+        try:
+            from . import _cv
+            p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "registry.json"
+            for g in json.loads(p.read_text(encoding="utf-8")).get("groups") or []:
+                if "ctx_l1" in (g.get("solvers") or []):
+                    out.append(frozenset(_fold(c) for c in (g.get("members") or "")))
+        except Exception:  # noqa: BLE001
+            out = []
+        _WENYI_GROUPS = out
+    return _WENYI_GROUPS
+
+
+def in_wenyi_group(a: str | None, b: str | None) -> bool:
+    """a、b 同在某个按文意定的字组里（不同字也算）。"""
+    if not a or not b:
         return False
-    return book_id in set(cfg.get("relax") or [])
+    fa, fb = _fold(a), _fold(b)
+    return any(fa in g and fb in g for g in wenyi_solved_groups())
 
 
-def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None) -> str | None:
+def in_wenyi_cand(value: str, cand) -> bool:
+    """放行字与全部候选字同在某个按文意定的字组里（整理本空时用）。"""
+    cs = {_fold(c) for c in cand if c and is_real(c)} | {_fold(value)}
+    return len(cs) > 1 and any(cs <= g for g in wenyi_solved_groups())
+
+
+def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None) -> str | None:
     """整理本字有字且＝放行字（来源 chars）才放；否则不放：
     - 读口出错（src=read_error）→ ref_read_error，报出来，不当没有字放过；
     - 整理本没有字（真空）→ ref_empty；
     - 字是 coord／备选切补来的（src=coord／alt_coord）→ ref_coord_only：补来的字只用来拦，不用来放行；
     - 整理本有字但≠放行字 → ref_differs，说明带两边的字。"""
-    if not ref_only_on() or not value:
+    if not ref_only_on(book_id) or not value:
         return None
+    if is_real(ref) and in_wenyi_group(value, ref):
+        return None                                  # 按文意定的字组（登记表 solvers 含 ctx_l1）不归本开关管（CV0 12-24 709）：放行字与整理本字同在组内
     if src == "read_error":
         return "ref_read_error：整理本字读口出错（不是真没有字），不放，进待审（暂定）"
     if not is_real(ref):
+        if cand and in_wenyi_cand(value, cand):
+            return None                              # 整理本空也按字组分（CV0 723/728）：放行字与候选同在文意字组内，不归本开关管，仍须过候选缺字闸等
         return "ref_empty：整理本没有字，新格先进待审（暂定，CV0 12-24）"
     if not (value == ref or _fold(value) == _fold(ref)):
         return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（暂定，CV0 12-24）"
@@ -343,7 +395,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
         if why:
             return why
         if policy:
-            why = ref_policy_hold(value, ref, ref_src, book_id)
+            why = ref_policy_hold(value, ref, ref_src, book_id, cand)
             if why:
                 return why
         if nbr and neighbor_gate_on():

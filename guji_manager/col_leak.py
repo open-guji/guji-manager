@@ -702,7 +702,9 @@ def uncovered_ink_bands(rs_doc: dict | None, bd_doc: dict | None, gray_orig, thr
     """未盖墨带扫描（CV1 bandscan 12-24 的移植，CV2 接入页级检查）：在版框内、第一步网格外 2.2 列距的横向范围里，把「有墨、没被任何非空格框盖住、
     也不是粗横条（上下框线）」的墨按 x 列累加，连续的 x 带宽 ≥0.35 列距、竖向铺满 ≥5/10 段、未盖墨占该带全部墨 ≥0.5 的记一条带。
     返回 ``[{x0, x1, 宽比, 铺满, 未盖墨占比, 距外框}]``（x＝原图 x，右上原点翻成图坐标）；空表＝扫过没带；没有产物／原图／cv2＝None（不报 0）。
-    精度低（全上古文 023 约 45%、003 约 5%、004/005 约 45%、006 80%：版心旁白边、印、邻叶字会带出假带），**只告警、不改产物、不拦**；``strong``＝铺满≥9 且未盖墨≥0.9。"""
+    精度低（未分档时全上古文 023 约 42%、003 约 5%、004/005 约 45%、006 80%：版心旁白边、印、邻叶字会带出假带），**只告警、不改产物、不拦**；
+    分档（CV1 12-24 压误报，CV2 并入）：``档``＝A（未盖墨占比 ≥``alarm_uncfrac`` 0.88，报警）／B（0.5–0.88，只记不报）；023 的 85 页：A 报 39 真 31（查准 79%、查全 31/36），B 46 条真 5；
+    留出 004/005/006 看图 50 页：A 报 26 真 23（88%）、B 真 3。``strong``＝铺满≥9 且未盖墨≥0.9。"""
     c = thr.get("ink_band") or {}
     cols = ((rs_doc or {}).get("cells") or {}).get("columns")
     lines = ((bd_doc or {}).get("line_index") or {}).get("lines")
@@ -785,7 +787,8 @@ def uncovered_ink_bands(rs_doc: dict | None, bd_doc: dict | None, gray_orig, thr
             if spread >= int(c.get("min_spread", 5)) and frac >= float(c.get("min_uncfrac", 0.5)):
                 dist = round(min((x0 + i) - bar_l, bar_r - (x0 + j)) / pitch, 2) if bar_l is not None else None
                 out.append({"x0": int((x0 + i) / sc), "x1": int((x0 + j) / sc), "宽比": round(w / pitch, 2), "铺满": spread, "未盖墨占比": round(frac, 2), "距外框": dist,
-                            "strong": spread >= int(c.get("strong_spread", 9)) and frac >= float(c.get("strong_uncfrac", 0.9))})
+                            "strong": spread >= int(c.get("strong_spread", 9)) and frac >= float(c.get("strong_uncfrac", 0.9)),
+                            "档": "A" if frac >= float(c.get("alarm_uncfrac", 0.88)) else "B"})
         i = j
     return out
 
@@ -1051,14 +1054,14 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
                "quality": "MISSING" if (n == 0 or jl_n == 0) else ("UNCERTAIN" if jl_n < 20 else "GOOD"),
                "detail": ({"missing": "没读到原图或 row_segment"} if (n == 0 or jl_n == 0)
                           else {"cells": [f"{x['页']}:{x['列']}:{x['格']}{x['子'] or ''}×{x['高比']}/{x['墨行']}行" for x in jlc[:20]]})}
-    # 未盖墨带（CV1 bandscan 移植；值＝带页数，strong＝铺满≥9 且未盖墨≥0.9 另计；精度低，只告警列待查页；指标名待 CV0 登记）
+    # 未盖墨带（CV1 bandscan 移植；值＝A 档（未盖墨≥0.88）页数，B 档（0.5–0.88）只在 detail 记数；同页多带只算一页；只告警列待查页；指标名待 CV0 登记）
     ibp = res.get("ink_band_pages", [])
     ibn = res.get("ink_band_checked", 0)
-    ib_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.UNCOVERED_BAND_PAGES", "value": None if (n == 0 or ibn == 0) else len({x["页"] for x in ibp}), "n": ibn, "window": window, "unit": "pages", "src": src,
+    ib_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.UNCOVERED_BAND_PAGES", "value": None if (n == 0 or ibn == 0) else len({x["页"] for x in ibp if x["档"] == "A"}), "n": ibn, "window": window, "unit": "pages", "src": src,
                "quality": "MISSING" if (n == 0 or ibn == 0) else ("UNCERTAIN" if ibn < 20 else "GOOD"),
                "detail": ({"missing": "没读到原图／row_segment／border_detect／opencv"} if (n == 0 or ibn == 0)
-                          else {"strong": sorted({x["页"] for x in ibp if x["strong"]})[:30], "strong_n": len({x["页"] for x in ibp if x["strong"]}),
-                                "pages": sorted({x["页"] for x in ibp})[:40]})}
+                          else {"A": sorted({x["页"] for x in ibp if x["档"] == "A"})[:40], "strong_n": len({x["页"] for x in ibp if x["strong"]}),
+                                "B_n": len({x["页"] for x in ibp if x["档"] == "B"} - {x["页"] for x in ibp if x["档"] == "A"}), "B": sorted({x["页"] for x in ibp if x["档"] == "B"} - {x["页"] for x in ibp if x["档"] == "A"})[:40]})}
     # 两线重合（不要原图；辅助信号）
     lop = res.get("line_overlap_pages", [])
     lon = res.get("line_overlap_checked", 0)

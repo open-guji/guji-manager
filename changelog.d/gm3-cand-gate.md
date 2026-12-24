@@ -1,1 +1,0 @@
-- 0.8.133：coord 档按书定（config/ref_coord_tier.json，后汉书、汉书放宽，三国志与未列书严，alt_coord 一律严；环境变量 GUJI_COORD_RELAX 可替换名单）；book_id 随 prep／gate／confirm 载荷／majority_in 走到写入闸。

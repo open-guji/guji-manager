@@ -57,6 +57,42 @@ def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "") 
                               "这些格要发新号（发号下限取账、dev、main 的最大值），不要复活")
 
 
+class GoneWithText(ReviveInRetired):
+    """这次入账要退役的 u 在书文里还挂着字，又没有逐格写明原因的放行清单：拒推（三史 12-24 错号：同一个字没配上就换了新号）。"""
+
+
+def gone_with_text(book: str, gone, bt: "BookTextState | None", *, listed: dict[int, str] | None = None) -> list[tuple[int, int, str]]:
+    """要退役的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
+    if bt is None:
+        return []
+    have = {u: (pg, c) for pg, cs in bt.cells.items() for u, _b, c in cs if c and c not in ("□", "〓", "▣", "？")}
+    listed = listed or {}
+    return sorted((u, have[u][0], have[u][1]) for u in {int(x) for x in gone} if u in have and not (listed.get(u) or "").strip())
+
+
+def load_gone_list(path: str | None) -> dict[int, str]:
+    """放行清单 TSV：u<TAB>理由（理由必填；有表头行也行）。env ``GUJI_UID_GONE_LIST``。"""
+    out: dict[int, str] = {}
+    if not path:
+        return out
+    for ln in open(path, encoding="utf-8").read().splitlines():
+        f = ln.split("\t")
+        if len(f) >= 2 and f[0].strip().isdigit() and f[1].strip():
+            out[int(f[0])] = f[1].strip()
+    return out
+
+
+def check_gone_with_text(book: str, gone, bt: "BookTextState | None", *, dry_run: bool = False) -> list[tuple[int, int, str]]:
+    """推账前：退役 u 在书文里挂着字就逐格列出并拒推（dry_run 只返回，不抛）。只有 ``GUJI_UID_GONE_LIST`` 逐格写明理由的才放行。"""
+    bad = gone_with_text(book, gone, bt, listed=load_gone_list(os.environ.get("GUJI_UID_GONE_LIST")))
+    if bad and not dry_run:
+        lst = "、".join(f"u{u}（第 {pg} 页「{c}」）" for u, pg, c in bad[:15])
+        raise GoneWithText(f"{book}：这次要退役 {len(bad)} 个 u，书文里还挂着字：{lst}{'…' if len(bad) > 15 else ''}。"
+                           "同一个字没配上就换新号会让书文错位；先补配（书文字序＋整列对齐）把旧 u 接到新格，"
+                           "确要退的，用 GUJI_UID_GONE_LIST=<TSV：u<TAB>理由> 逐格写明原因再推")
+    return bad
+
+
 class BookTextUnreadable(RuntimeError):
     """book-text 的 main 或 dev 有一边取不到：发号下限不全，停下，不悄悄只用账或只用一边。"""
 

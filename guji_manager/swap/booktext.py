@@ -3085,6 +3085,20 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 return {"status": "r1-stop", "why": f"字形库有 {len(g['orphan'])} 个刻例的格键不在新包里（没 rekey）：{g['orphan'][:5]}；先 rekey 再落"}
             gate_note = (f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}"
                          + (f"，身份账已作废格的刻例 {g['retired']}（读时按事件换现格，不拦）" if g["retired"] else "") + "）")
+    if old_char and not (os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1"):
+        from .. import page_zero as _pz       # 整页清零闸（GM2 12-24，CV0 令）：落盘前最后一道，四条写书文的路都过；换包保旧页后这里应已无
+        if not _pz.waived():
+            try:
+                from ..text_skip import skip_pages as _sk2
+                _skip2 = set(_sk2(book))
+            except SystemExit:
+                raise
+            except Exception:  # noqa: BLE001
+                _skip2 = set()
+            _z = _pz.zeroed_pages(old_char, new_char, _skip2)
+            if _z:
+                _git(wt, "checkout", "-q", "--", ".")
+                return {"status": "blocked", "why": _pz.message(book, _z, "旧书文有真字、这次写出后整页没有真字的页")}
     new_char["version"] = old_char.get("version", new_char.get("version"))
     (vdir / f"{ch}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
     for t in ("norm", "fig"):

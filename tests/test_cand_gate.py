@@ -16,6 +16,7 @@ CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 def _ref_only_off(monkeypatch):
     """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
     monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [])      # 文意组豁免另有专门测试；其余测试按「组外字对」核
 
 
 
@@ -336,3 +337,83 @@ def test_write_guard_ref_policy_book_tier(monkeypatch):
     assert check_event(e, norm=CharNorm({}), hold=None) is None
     e.payload["ref_src"] = "alt_coord"
     assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")
+
+
+def test_ref_only_skips_wenyi_solved_groups(monkeypatch):
+    """GUJI_REF_ONLY 只管其余字对和同义异体；登记表 solvers 含 ctx_l1 的字组（己已巳、予子…）不归它管（CV0 12-24 709）。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳"), frozenset("予子")])
+    assert G.ref_policy_hold("己", "巳", "chars") is None
+    assert G.ref_policy_hold("子", "予", "chars") is None
+    assert G.ref_policy_hold("子", "予", "coord") is None            # 文意组连 coord 补来的字也不管
+    assert G.ref_policy_hold("唐", "正", "chars").startswith("ref_differs")   # 组外的字对照拦
+    assert G.ref_policy_hold("己", "唐", "chars").startswith("ref_differs")   # 只一边在组里不算同组
+    assert G.ref_policy_hold("己", "", "empty").startswith("ref_empty")      # 整理本空仍拦
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [])                      # 读不到登记表 → 不豁免（更严）
+    assert G.ref_policy_hold("己", "巳", "chars").startswith("ref_differs")
+
+
+def test_wenyi_solved_groups_from_registry(monkeypatch):
+    monkeypatch.setattr(G, "_WENYI_GROUPS", None)
+    if G.wenyi_solved_groups():              # 本机有 cv 登记表才核
+        assert G.in_wenyi_group("己", "巳") and not G.in_wenyi_group("唐", "正")
+
+
+def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
+    """夹注半格自审放行路径也过「整理本字不在候选、放行字又不同」闸：只有机器首选相同也不放（CV3 713）。"""
+    from guji_manager.ai_hold import jiazhu_ai_allowed
+    p = {"ctx": {"L": "固撰唐議大夫", "R": "學士之事也"}, "ref": "正", "machine": "唐", "cand": "唐干"}
+    ok, why = jiazhu_ai_allowed("唐", p)
+    assert not ok and why.startswith(G.REF_NOT_IN_CAND)
+    ok, _ = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})
+    assert ok
+
+
+def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
+    monkeypatch.delenv("GUJI_REF_ONLY", raising=False)
+    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "WYGBOOK")
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳")])
+    assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK").startswith("ref_differs")   # 名单内的书全局关着也按严
+    assert G.ref_policy_hold("唐", "正", "chars", "OTHER") is None                          # 名单外照全局开关（缺省关）
+    assert G.ref_policy_hold("己", "巳", "chars", "WYGBOOK") is None                        # 文意字组内仍不归它管
+    # 整理本空：候选同在文意字组内放行，其余字对待审
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己已巳") is None
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己唐").startswith("ref_empty")
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", None).startswith("ref_empty")
+    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "")
+    assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK") is None
+
+
+def test_jiazhu_hard_stop(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "夹注格AI暂停.txt"
+    monkeypatch.setattr(ai_hold, "_J", f)
+    f.write_text("# x\non\n", encoding="utf-8")
+    assert ai_hold.jiazhu_ai_paused() and not ai_hold.jiazhu_ai_hard_stop()
+    f.write_text("# x\nstop\n", encoding="utf-8")
+    assert ai_hold.jiazhu_ai_paused() and ai_hold.jiazhu_ai_hard_stop()
+    f.write_text("off\n", encoding="utf-8")
+    assert not ai_hold.jiazhu_ai_paused() and not ai_hold.jiazhu_ai_hard_stop()
+
+
+def test_collect_ai_ruling_chars_ref_not_in_group_candidates(tmp_path):
+    """collect 的文意裁定落字（AI 裁定直接落）也过候选缺字闸：整理本字不在这一问的组成员里、AI 字又不是整理本字 → 不落（CV3 713）。"""
+    import json
+    from guji_manager import collect as C
+    from guji_manager._cv import RulingStore
+    from guji_manager.feedback.llm_queue import PENDING
+    store = RulingStore(tmp_path / "fb")
+    store._batch = "llm-x"
+    store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="m", cell="001:1:1:1")
+    root = tmp_path / "p"
+    (root / "001" / "seed_admit").mkdir(parents=True)
+    ask = {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": "甲乙", "r": "丙丁"}}]}}}
+    (root / "001" / "seed_admit" / "p0001.json").write_text(json.dumps({"seed_admit": {"columns": [{"chars": [{"id": "001:1:1:1", "char": "日", **ask}]}]}}), encoding="utf-8")
+    (root / "001" / "align_ref").mkdir(parents=True)
+    ref_file = root / "001" / "align_ref" / "p0001.json"
+    ref_file.write_text(json.dumps({"align_ref": {"chars": [{"id": "001:1:1:1", "align_char": "唐"}]}}), encoding="utf-8")
+    got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert "1:1:1" not in got and any(G.REF_NOT_IN_CAND in x for x in notes)
+    ref_file.write_text(json.dumps({"align_ref": {"chars": [{"id": "001:1:1:1", "align_char": "日"}]}}), encoding="utf-8")
+    got, _ = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
+    assert got.get("1:1:1", ("",))[0] == "曰"

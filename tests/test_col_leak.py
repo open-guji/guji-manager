@@ -589,7 +589,7 @@ def test_uncovered_ink_bands_hits_column_without_cells():
     rs, bd, g = _band_fixture(True)
     T = {"ink_band": {"min_w_pitch": 0.15}}      # 合成字只有 0.2 列距宽
     r = CL.uncovered_ink_bands(rs, bd, g, T)
-    assert len(r) == 1 and r[0]["strong"] and 600 <= (800 - 1 - r[0]["x1"]) + 0 <= 700 + 40
+    assert len(r) == 1 and r[0]["strong"] and r[0]["档"] == "A" and 600 <= (800 - 1 - r[0]["x1"]) + 0 <= 700 + 40
     rs, bd, g = _band_fixture(False)
     assert CL.uncovered_ink_bands(rs, bd, g, T) == []
     assert CL.uncovered_ink_bands(rs, bd, None, T) is None

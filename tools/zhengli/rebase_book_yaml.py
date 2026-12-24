@@ -172,15 +172,28 @@ def rebase_yaml_text(text: str, vol2: str, table: dict) -> tuple[str, list[str]]
     if v is not None:
         end = _block_end(lines, v)
         for j in range(v + 1, end):
-            m = re.match(r"^(\s*)(\d+):\s*\[([^\]]*)\](\s*)(#.*)?$", lines[j].rstrip("\n"))
+            m = re.match(r"^(\s*)(\d+):\s*(\[[^#]*\])(\s*)(#.*)?$", lines[j].rstrip("\n"))
             if not m:
                 continue
             ind, page, xs, _, cmt = m.groups()
-            old = [float(a) for a in xs.split(",") if a.strip()]
-            new = [int(round(map_x(table, int(page), a))) for a in old]
-            tail = f"   # {TAG}：旧 [{', '.join(str(int(a)) if a == int(a) else str(a) for a in old)}] 按第 {page} 页 H 在页高中线换算" \
+            try:
+                old = json.loads(xs)         # 元素是单个数字（旧写法）或 [x_上, x_下] 两点（cv ≥0.12.25）
+            except ValueError:
+                continue
+
+            def _m(a, _p=int(page)):
+                return int(round(map_x(table, _p, float(a))))
+
+            new = [[_m(e[0]), _m(e[1])] if isinstance(e, list) and len(e) == 2 else _m(e) for e in old
+                   if isinstance(e, (int, float)) or (isinstance(e, list) and len(e) == 2)]
+            if len(new) != len(old):
+                continue                     # 认不出的元素形状：不动，免得改坏
+
+            def _s(a):
+                return str(int(a)) if isinstance(a, (int, float)) and a == int(a) else str(a).replace(" ", "")
+            tail = f"   # {TAG}：旧 [{', '.join(_s(a) for a in old)}] 按第 {page} 页 H 在页高中线换算" \
                    + (f"；原注：{cmt[1:].strip()}" if cmt else "")
-            lines[j] = f"{ind}{page}: [{', '.join(map(str, new))}]{tail}\n"
+            lines[j] = f"{ind}{page}: {json.dumps(new)}{tail}\n"
             changes.append(f"vline_overrides.{page} 换算 {len(new)} 条")
 
     head = (f"# {TAG}：景印文淵閣本按版框重切，页表 rev {old_rev} → {new_rev}（页序、页号、列、格不变），"

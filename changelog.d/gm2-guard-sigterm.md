@@ -1,0 +1,1 @@
+- guard 收到 SIGTERM／SIGINT 也让 stamp 立刻过期；领单前核 stamp 里的 guard 进程还在不在（被 SIGKILL 杀了就不领）。
