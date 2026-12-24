@@ -1285,7 +1285,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             c_ = next((c for pg in doc_["pages"] for col in pg["columns"] for c in col["cells"] if c.get("u") == v["u"]), None)
             if c_ and (c_.get("c") or "") not in NOCHAR_CELL_CHARS and not c_.get("lacuna"):
                 nochar_open.append((v["_vol"], v.get("a"), v.get("item"), "none（不是字）", c_.get("c"),
-                                    ("本人" if is_owner_vote(v) else "别的会员") + "票选「不是字」，书文仍是字，没落（待书线看图）"))
+                                    ("本人" if is_owner_vote(v) else "别的会员") + "票选「不是字」，书文仍是字，没落（待书线看图）", v.get("char") or ""))
     if undone_pairs:                             # 整簇票被撤销：已落字的列出来（撤回走 --revert-file 窄口，总管 12-24）
         _stem_names = {vol: vol_stem(all_names, vol) for vol in {(book_of_prefix(str(p.get("vol") or ""), names) or "") for p in undone_pairs}}
         _prior_u = human_by_u(db, ws, {int(p["u"]) for p in undone_pairs if isinstance(p.get("u"), int)}, names)
@@ -1444,7 +1444,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             elif ch in NOCHAR_CHOICES:           # 认不出／破损／确认无字：只写事件，文本等重放
                 to, changed, src = None, False, ""
                 if nochar_unlanded(v, cell):
-                    nochar_open.append((vol, v.get("a"), v.get("item"), ch, cell.get("c"), "本人票选无字，书文仍是字，没落（待书线看图）"))
+                    nochar_open.append((vol, v.get("a"), v.get("item"), ch, cell.get("c"),
+                                        "本人票选无字，书文仍是字，没落（待书线看图）" if not v.get("char") else
+                                        "本人票选无字、同时填了字，与书文不同，没落（待书线看图；用户 12-05：事件带了字也应落地，要用户再看）", v.get("char") or ""))
             else:
                 to, src = v["char"], "票（land-web）"
                 if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
@@ -1524,10 +1526,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         (aw / f"{text_id}.tsv").write_text("册\t格\t条目\t档\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in anon_wait), encoding="utf-8")
     out = root / "runs" / f"{text_id}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
-    res["nochar_unlanded"] = [{"vol": r[0], "cell": r[1], "item": r[2], "choice": r[3], "book_char": r[4]} for r in nochar_open]
+    res["nochar_unlanded"] = [{"vol": r[0], "cell": r[1], "item": r[2], "choice": r[3], "book_char": r[4], "voted_char": r[6]} for r in nochar_open]
+    res["nochar_unlanded_with_char"] = [x for x in res["nochar_unlanded"] if x["voted_char"]]       # 选了无字却带了字（与书文不同）：单独一栏，别和纯无字混在一起
     if nochar_open:
         print(f"⚠ 用户本人选了无字、书文仍是字的格 {len(nochar_open)} 个（不自动落，待书线看图）：{[(r[0], r[1]) for r in nochar_open[:8]]}", file=sys.stderr)
-        (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
+        (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\t票上填的字\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
     if not apply or not ready:
