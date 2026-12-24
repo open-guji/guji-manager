@@ -55,13 +55,13 @@ def batch_of(list_id: str) -> str:
 
 
 def parse_cell(cell_id: str) -> dict | None:
-    """`vol03:19:6:18` → {book, page, col, slot, sub, patch_key}；认不出返回 None。"""
+    """`vol03:19:6:18` → {book, page, col, slot, sub}；认不出返回 None。
+    不再给 patch_key：按格号拼图名会漏掉备选切法列（图错一格）；要取图用 alt_cut.PatchNamer。"""
     m = _CELL.match(cell_id or "")
     if not m:
         return None
     page, col, slot, sub = int(m["page"]), int(m["col"]), int(m["slot"]), m["sub"]
-    return {"book": m["book"], "page": page, "col": col, "slot": slot, "sub": sub,
-            "patch_key": f"p{page:04d}c{col:02d}s{slot}{sub}"}
+    return {"book": m["book"], "page": page, "col": col, "slot": slot, "sub": sub}
 
 
 def list_path(list_id: str, root: Path | None = None) -> Path:

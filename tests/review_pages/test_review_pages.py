@@ -192,7 +192,7 @@ def test_codepoint_items_from_groups_and_cli(tmp_path, capsys):
     pp.parent.mkdir(parents=True); pp.write_bytes(PNG)
     groups = [{"id": "g1", "chars": ["為", "爲"], "adm": {"為": 5}, "kr": {"爲": 7}, "suggest": "爲",
                "sample": {"為": ["005:12:3:4", "005:1:1:1"], "爲": []}}]
-    its = cp.items_from_groups(groups, tmp_path / "cache")
+    its = cp.items_from_groups(groups, tmp_path / "cache", products=False)
     assert its[0]["pre"] == "unify:爲" and len(its[0]["rows"]["為"]["tiles"]) == 1   # 缺图的格跳过
     assert its[0]["rows"]["爲"]["kr"] == 7
     st = B.build("codepoint", its, "b1", tmp_path / "p.html")

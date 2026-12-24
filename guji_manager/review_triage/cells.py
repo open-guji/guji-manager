@@ -49,9 +49,24 @@ def skip_reason(cid: str, col_len: int | None = COL_LEN) -> str | None:
     return None
 
 
-def patch_path(root: Path, cid: str, layout: str = "cache") -> Path:
-    """裁图路径。layout="cache"：工作区 `cache/<册>/char_patch/<名>`；"flat"：`<root>/<册>/<名>`（导出的 patches.tar）。"""
+def patch_path(root: Path, cid: str, layout: str = "cache", namer=None) -> Path:
+    """裁图路径。layout="cache"：工作区 `cache/<册>/char_patch/<名>`；"flat"：`<root>/<册>/<名>`（导出的 patches.tar）。
+    ``namer``（alt_cut.PatchNamer）给了就认备选切法列（带 alt 后缀的图名，读不到产物抛 AltUnknown）；人看的图一律要给。"""
     c = CellId.parse(cid)
+    name = namer.name(cid) if namer is not None else c.patch_name
     if layout == "cache":
-        return root / c.book / "char_patch" / c.patch_name
-    return root / c.book / c.patch_name
+        return root / c.book / "char_patch" / name
+    return root / c.book / name
+
+
+def namer_for(root: Path, layout: str, products=None, check: bool = True):
+    """人看的图用的取名器：``products`` 给了用它；layout="cache" 取 root 同级的 products/；layout="flat"（导出的图块包）没法推，
+    必须给 ``--products``，不然 AltUnknown（不出图）。``check=False`` 明确不查备选列（只给测试用）。"""
+    if not check:
+        return None
+    from ..alt_cut import AltUnknown, PatchNamer
+    if products:
+        return PatchNamer(products)
+    if layout == "cache":
+        return PatchNamer.beside_cache(root)
+    raise AltUnknown("导出的图块包（flat）读不到收尾 alt_cols：请给 --products（产物根），不然备选切法列会出错一格的图")
