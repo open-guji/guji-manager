@@ -45,3 +45,9 @@ def test_empty_copy_dir_is_clean(tmp_path, monkeypatch):
     assert R._central_unsaved(ws) is None
     (d / "x").write_text("1")
     assert "判不清" in (R._central_unsaved(ws) or "")
+
+
+def test_warm_blocks_parse():
+    assert R.warm_blocks("p1 0 个字块，0s\np2 0 个字块，0s") == 0
+    assert R.warm_blocks("176 页，38177 个字块，0 页失败") == 38177
+    assert R.warm_blocks("没有可识别输出") is None
