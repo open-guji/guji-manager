@@ -29,3 +29,8 @@ R-*-zuzi-ai-*
 gm2-lacuna-fill-1224
 R-hs-n3653-near-1220
 hs-title-imgblind-1224
+# 协调者 12-24 定：near2 与 near 同性质；三个 revert 批是把书文改回去的记录、不是看图判字，先挡，哪条线拿得出看图依据再放。
+R-hs-n3653-near2-1220
+revert-ZM-20261224
+revert-QTW-20261224
+SJ-sui-revert-1202

@@ -71,3 +71,10 @@ def test_nolib_added_batches_exact():
     for b, want in (("gm2-lacuna-fill-1224", True), ("R-hs-n3653-near-1220", True), ("hs-title-imgblind-1224", True),
                     ("R-hs-n3653-near2-1220", False), ("gm2-lacuna-fill-1224b", False)):
         assert is_no_lib_batch({"batch": b}) is want, b
+
+
+def test_nolib_revert_and_near2_batches():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    for b in ("R-hs-n3653-near2-1220", "revert-ZM-20261224", "revert-QTW-20261224", "SJ-sui-revert-1202"):
+        assert is_no_lib_batch({"batch": b}), b
+    assert not is_no_lib_batch({"batch": "SJ-sui-revert-1203"})
