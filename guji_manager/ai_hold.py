@@ -843,13 +843,16 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
+    if landed_only and new and cur != new and not (same is not None and cur and same(cur, new)):
+        # 「只补记已落的字」的补写事件（GM4 basis-supplement landed_only，户/戸类机器测量）：书文现字≠AI 字时绝不靠它放行，补 □ 也不行
+        return f"补记事件只认已落的字（landed_only）：书文现字「{cur or '空'}」≠ AI 字「{new}」，不能靠它放行，挂待审"
     if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same, machine, basis_class, basis_note):
         # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。

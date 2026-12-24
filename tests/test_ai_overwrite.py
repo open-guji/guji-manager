@@ -373,3 +373,13 @@ def test_measure_class_only_keeps_landed_cells_new_release_blocked(monkeypatch):
     assert H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量")              # 新放：挂待审
     monkeypatch.setattr(H, "pair_clf_listed", lambda book, a, b: True)
     assert "只认已落字" not in (H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量") or "")
+
+
+def test_landed_only_event_does_not_close_cards():
+    """landed_only 补记事件不拿来关卡；落字闸侧由 GM3 的「机器测量只认已落字」拦（现字≠AI 字且这对没过清单）。"""
+    from guji_manager.review.settle_sync import _vision_only_event
+    rest = ["户", None, '{"landed_only": true, "basis_class": "机器测量"}'] + [None] * 9
+    assert _vision_only_event(rest) is True
+    assert "已落字" in H.ai_overwrite_hold("戸", "户", "x", basis_class="机器测量", book="W")
+    assert "landed_only" in H.ai_overwrite_hold("□", "户", "x", basis_class="机器测量", book="W", landed_only=True)   # 补 □ 也不行
+    assert H.ai_overwrite_hold("户", "户", "x", basis_class="机器测量", book="W", landed_only=True) is None

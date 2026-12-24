@@ -334,6 +334,8 @@ def _vision_only_event(rest) -> bool:
         shape = (rest[0] if rest else None) or ""
         pj = rest[2] if len(rest) > 2 else None
         p = json.loads(pj) if isinstance(pj, str) and pj else (pj if isinstance(pj, dict) else {})
+        if (p or {}).get("landed_only"):
+            return True                       # 补记事件（landed_only）只记已落的字，不当「已放行」关卡
         basis = (rest[11] if len(rest) > 11 else None) or (p or {}).get("basis") or ""
         return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"), machine=(p or {}).get("machine"), basis_class=(p or {}).get("basis_class"), basis_note=(p or {}).get("basis"))   # 与 land-web 同口径：只认结构化 basis_class
     except Exception:  # noqa: BLE001

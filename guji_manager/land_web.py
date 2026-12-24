@@ -1494,7 +1494,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
                                             machine=pack_machine_char(ws, _vn, _ak, _au),
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
-                                            basis_note=_pjd.get("basis"))
+                                            basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")))
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
