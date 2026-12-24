@@ -839,6 +839,10 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         e = pending.get(a)
         if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
             continue
+        if e.get("u") is not None and x.get("u") is not None and int(e["u"]) != int(x["u"]):
+            if kept is not None:
+                kept.append((a, None, "待审卡的 u 与新格 u 不符（换包改了格号、卡还挂在旧格号上，待 pending remap），不写首选字"))
+            continue
         if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
             continue
         if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
