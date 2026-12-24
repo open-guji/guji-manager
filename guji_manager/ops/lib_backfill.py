@@ -41,6 +41,7 @@ from __future__ import annotations
 from ..products_io import DECIDE_STEPS
 from ..products_io import decide_pages, is_decide_step
 from ..products_io import RULING_STEP
+from ..variant_pool import has_variant_partner  # noqa: F401  （叶子模块：consumers 也用，放这里会成环）
 
 import collections
 import datetime
@@ -55,6 +56,43 @@ from pathlib import Path
 TIER_B = ("match_ref", "rare_ref")
 TIER_C = ("witness3", "ref_lib", "match_replace", "match_margin", "coord_fallback")
 CHANNELS = TIER_B + TIER_C
+# 参校字进刻例收紧（CV0 12-24 18:48Z，CV4 18:51Z 定判据）：参校稿写「為」、图是「爲」，按「為」入库后库自己支持自己。
+# 放行字有登记异体伴字（cv `seed_admit_pick.variant_partners`＝`is_variant_pair` 同一判法）、没有人裁，且放行字＝整理本字
+# （按证据判，不看通道名：对位／坐标／备用本都算参校；`rare_ref` 不豁免）→ 不入刻例，进「待核池」（只记在报告 variant_ref_pool 和
+# stat，不进字形库＝不参与库首位），等人裁或字图自证再升格。对所有书生效。`REF_ONLY_CHANNELS` 是兜底：这三个通道本来就站在参校上。
+# 跳过名单只收书层有明文的归一字对（全唐文 巿→市、殿本 刋→刊；脉经 吴/吳 没有这条口径，不列）。
+REF_ONLY_CHANNELS = ("match_ref", "match_replace", "rare_ref")
+BOOK_FOLD_CHARS: dict[str, frozenset] = {      # 书 id → 书层归一字对的两形（用户已定统一写法的）
+    "995ejelvk0": frozenset("巿市"),           # 全唐文 巿→市
+    "96mid1ogzk": frozenset("刋刊"),           # 殿本 刋→刊
+}
+
+
+def _book_fold_chars() -> frozenset:
+    try:
+        from .._cv import workspace_root
+        from ..review.seg_defect import book_id_of
+        return BOOK_FOLD_CHARS.get(book_id_of(workspace_root()), frozenset())
+    except Exception:      # noqa: BLE001 —— 没有工作区（单测）：不跳过任何字对
+        return frozenset()
+
+
+def ref_char_reader(root: Path, book: str):
+    """格键 → 整理本字（与 `cand_gate.read_ref_page` 同一读法：chars.align_char → coord.ref_char → alt_draft），按页缓存；读不到 None。"""
+    pages: dict[int, dict] = {}
+
+    def of(k: str):
+        try:
+            pg = int(k.split(":")[1])
+            if pg not in pages:
+                from ..cand_gate import read_ref_page
+                pages[pg] = read_ref_page(Path(root) / book, f"p{pg:04d}.json")[0]
+            return (pages[pg].get(k) or (None, ""))[0]
+        except Exception:      # noqa: BLE001
+            return None
+    return of
+
+
 CAP = 20           # 每字最多几例（人审、自动合计；人审例超过的不撤）
 THIN = 3           # 丙档只在这个字现有例数不足这么多时进，补到这么多为止
 PER_BOOK = 2       # 同一个字每册最多进几例，让例来自不同的册
@@ -173,6 +211,7 @@ def check_channels(channels) -> None:
 def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
            channels=CHANNELS, cap: int = CAP, tier_c=TIER_C, thin: int = THIN,
            gm: dict[str, dict] | None = None, match_ref_gap: float = MATCH_REF_GAP,
+           pool: list | None = None, fold_chars: frozenset = frozenset(), ref_pool: bool = True, ref_of=None,
            ) -> tuple[dict[str, list[str]], collections.Counter]:
     """从一批 `seed_admit` 格记录（格键 → 记录）里选候选：字 → 格键（乙档在前，档内覆盖度从高到低）。纯函数。
 
@@ -181,6 +220,7 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
     - `match_ref` 且给了 `gm`（这一册 `glyph_match` 的格记录）：放行字领先别的候选字不到 `match_ref_gap` 的不选；
     - 夹注半格靠看图裁定放行的格（`evidence.half`，cv `vis_ruling_half`）不选，有人裁的另走人裁入库；
     - 字形对照判「异」的格（`evidence.verdict == "diff"`）不选；
+    - 同义异体字、放行字＝整理本字（`ref_of` 读 align_ref；`REF_ONLY_CHANNELS` 兜底）的格不选，进待核池（`pool`；书层归一字对 `fold_chars` 除外）；
     - 按文意定的字组（`CONTEXT_CHARS`）不选；该格已在库、已有人裁、曾被撤过库的不选。"""
     check_channels(channels)
     stat: collections.Counter = collections.Counter()
@@ -215,6 +255,11 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
             stat["已有人裁"] += 1
         elif iid in state["evicted"]:
             stat["曾撤过库"] += 1
+        elif (ref_pool and ch not in fold_chars and (chan in REF_ONLY_CHANNELS or (ref_of is not None and ref_of(k) == ch))
+              and has_variant_partner(ch)):
+            stat["同义异体只凭参校→待核池"] += 1      # 不入刻例；列进报告 variant_ref_pool
+            if pool is not None:
+                pool.append(k)
         elif chan == "match_ref" and gm is not None and match_ref_gap > 0 and (
                 (match_gap(gm.get(k), ch) or -1.0) < match_ref_gap):
             stat["match_ref 分差不足"] += 1
@@ -446,6 +491,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     chars_before = sum(1 for v in state["counts"].values() if v > 0)
     stat: collections.Counter = collections.Counter()
     picks, rejected, steal = [], [], []
+    variant_pool: dict[str, list[str]] = {}    # 册 → 待核池格键（同义异体只凭参校放行的，不入库）
     blocked: set[str] = set()      # 抢首位核验拦下的字：同一次跑后面的册不再选
     cache = ImageCache()
     clash_ids = _borrowed_ids(dbp)
@@ -455,8 +501,12 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
         sa = _seed_cells(root, b, "seed_admit")
         cs = _seed_cells(root, b, "cell_shrink")
         gm = _seed_cells(root, b, "glyph_match") if match_ref_gap > 0 and "match_ref" in channels else None
+        ref_pool_b: list = []
         cand, st = select(sa, state, human, channels=channels, cap=cap, tier_c=tier_c, thin=thin,
-                          gm=gm, match_ref_gap=match_ref_gap)
+                          gm=gm, match_ref_gap=match_ref_gap, pool=ref_pool_b, fold_chars=_book_fold_chars(),
+                          ref_of=ref_char_reader(root, b))
+        if ref_pool_b:
+            variant_pool.setdefault(b, []).extend(ref_pool_b)
         stat.update(st)
         for ch in blocked & set(cand):
             stat["前册已拦"] += len(cand.pop(ch))
@@ -554,7 +604,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     rep = {"db": str(dbp), "books": books, "batch": batch, "apply": apply, "channels": list(channels), "cap": cap,
            "tier_c": list(tier_c), "thin": thin, "per_book": per_book, "dup_sim": dup_sim, "far_sim": far_sim,
            "match_ref_gap": match_ref_gap,
-           "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
+           "variant_ref_pool": variant_pool, "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
            "lib_before": {"instances": n_before, "chars": chars_before},
            "rejected": rejected, "picked": [{"key": k, "char": ch, **meta, **v} for ch, k, _p, meta, v in picks]}
     if pool:

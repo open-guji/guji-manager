@@ -341,6 +341,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "KINDS": ("core.step", "KINDS"),
     "hanzi_build_data_root": ("hanzi.build", "data_root"),
     "VariantMap": ("clustering.variants", "VariantMap"),
+    "variant_partners": ("steps.seed_admit_pick", "variant_partners"),
     "simp_pairs": ("steps.seed_admit_lanes", "simp_pairs"),   # 简繁对 {(繁, 简)}（CV4 12-17，R05）
     "is_legal_shape": ("feedback.mojibake", "is_legal_shape"),
     "reset_workspace_override": ("core.workspace", "reset_workspace_override"),
