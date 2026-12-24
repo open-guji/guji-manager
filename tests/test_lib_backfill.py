@@ -565,3 +565,13 @@ def test_book_text_chars_reads_whole_text(tmp_path):
     (d / "1.char.json").write_text('{"pages":[{"page":1,"columns":[{"col":1,"cells":[{"a":"5:1:1","c":"陰","u":1},{"a":"5:1:2","c":"隂","u":2}]}]}]}', encoding="utf-8")
     assert LB.book_text_chars("99k3i35yww", tmp_path) == frozenset("陰隂")
     assert LB.book_text_chars("99k3i35yww", tmp_path / "none") == frozenset()
+
+
+def test_select_pair_form_changed_char_never_exemplar():
+    """cv pair_form（异体分类器）改了放行字的格不进刻例：伴字出没出现、通道是什么都一样；别的格不受影响。"""
+    cells = {"001:1:1:1": {**_cell("為", channel="match_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "爲", "to": "為", "pair": "爲為"}}},
+             "001:1:2:1": _cell("樹", channel="match_ref"),
+             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form_review": {"from": "樹", "to": "尌"}}}}
+    pool: list = []
+    cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert pool == ["001:1:1:1"] and cand == {"樹": ["001:1:2:1", "001:1:3:1"]} and stat["pair_form分类器改字→不入刻例"] == 1
