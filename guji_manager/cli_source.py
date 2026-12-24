@@ -353,7 +353,7 @@ def cmd_commons(args) -> None:
         from ._cv import BlobCache
         cache = BlobCache()
         need = [p["sha256"] for p in prev["pages"] if not cache.has(p["sha256"])]
-        if need and cache.ensure(src, need, bucket="main")["missing"]:
+        if need and S.ensure_pages(src, prev, need, cache):
             raise SystemExit("✗ R2 上缺旧页表的页图")
 
         def same(o, n) -> bool:
@@ -491,10 +491,9 @@ def cmd_commons_pack(args) -> None:
         raise SystemExit(f"✗ 根 {rp} 的 sha256 与页表记的不符")
     cache = BlobCache()
     need = [p["sha256"] for p in t["pages"] if S.is_fix(p) and not cache.has(p["sha256"])]
-    if need:
-        res = cache.ensure(src, need, bucket="main")
-        if res["missing"]:
-            raise SystemExit(f"✗ R2 上缺 {len(res['missing'])} 张页图")
+    left = S.ensure_pages(src, t, need, cache)
+    if left:
+        raise SystemExit(f"✗ R2 上缺 {len(left)} 张页图，源件也做不出")
     out = out_dir / root["file"]
     res = S.pack_for_commons(t, rp, lambda sha: cache.path(sha).read_bytes(), out)
     comment = S.commons_comment(t, res)
@@ -650,15 +649,15 @@ def _book_cfg(table: dict) -> dict:
         return {}
 
 
-def _page_png_fn(src):
+def _page_png_fn(src, table):
     from ._cv import BlobCache
+    from ._cv import sources as S
     cache = BlobCache()
 
     def get(sha: str) -> bytes:
         if not cache.has(sha):
-            res = cache.ensure(src, [sha], bucket="main")
-            if res["missing"]:
-                raise FileNotFoundError(f"R2 上缺页图 {sha}")
+            if S.ensure_pages(src, table, [sha], cache):
+                raise FileNotFoundError(f"R2 上缺页图 {sha}，源件也做不出")
         return cache.path(sha).read_bytes()
     return get
 
@@ -694,7 +693,7 @@ def cmd_cos_tier(args) -> None:
         cache = Path(args.cache or Path.home() / ".cache" / "guji-source")
         out = Path(args.out) if args.out else None
         up = C.Cos() if args.upload else None
-        objects = C.build(src, table, meta, width, cache=cache, page_png=_page_png_fn(src), out=out, upload=up,
+        objects = C.build(src, table, meta, width, cache=cache, page_png=_page_png_fn(src, table), out=out, upload=up,
                           force=args.force, jobs=max(1, getattr(args, "jobs", None) or 1))
         how_built = "upload" if up else "local"
     total = sum(o["bytes"] for o in objects.values())
@@ -718,7 +717,7 @@ def cmd_cos_check(args) -> None:
     table = S.read_table(src, args.book_id, vol, args.rev)
     meta = PM.read_pagemeta(src, args.book_id, vol, int(table["rev"]))
     led = C.read_ledger(src, args.book_id, vol, int(table["rev"]))
-    errs = C.check(table, meta, led, online=args.online, iou=args.iou, page_png=_page_png_fn(src),
+    errs = C.check(table, meta, led, online=args.online, iou=args.iou, page_png=_page_png_fn(src, table),
                    iou_min=args.iou_min or _book_cfg(table).get("cos_iou_min"))
     tag = f"{args.book_id}/{vol} r{table['rev']:03d}"
     if errs:

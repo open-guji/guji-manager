@@ -60,13 +60,13 @@ def expire_stamp() -> None:
         pass
 
 
-#: 缺省要 stamp 的执行方名（EXE2 12-24 核：cc-C 自领机 16 台都用 guji_jobs guard；派单机用 run-one，不进领单循环的 guard 检查）
-DEFAULT_REQUIRE_STAMP = r"^cc-C-\d+$"
+#: 缺省不要求 stamp（改执行机领单行为，用户还没答复，12-24 GM2 改成缺省关）。要开：GUJI_JOBS_REQUIRE_STAMP='^cc-C-\d+$'（EXE2 12-24 核：cc-C 自领机 16 台都用 guji_jobs guard；派单机用 run-one，不进领单循环的 guard 检查）
+DEFAULT_REQUIRE_STAMP = ""
 
 
 def must_have_stamp(worker: str | None) -> bool:
     """这台机器没有 stamp 也要拦吗：``GUJI_JOBS_REQUIRE_STAMP`` 是匹配执行方名的正则（如 ``^cc-C-\\d+$``，只管 cc-C 会话守着的自领机；
-    派单机 cc-B、常驻服务器 srv- 不受影响）；没设＝缺省 ^cc-C-\\d+$，设成空串＝关。
+    派单机 cc-B、常驻服务器 srv- 不受影响）；没设或空串＝关（缺省关，用户答复前不改）。
     12-23 EXE2：cc-C-4 前台守用自己写的 sleep 循环、从没用过 guard，没 stamp 就放开领单，守约收工后照样领单被回收（#31036、#31077）。"""
     pat = os.environ.get("GUJI_JOBS_REQUIRE_STAMP")
     pat = DEFAULT_REQUIRE_STAMP if pat is None else pat.strip()      # 12-24：缺省只管 cc-C 自领机；显式设成空串才关

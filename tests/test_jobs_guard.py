@@ -150,6 +150,8 @@ def test_default_require_stamp_cc_c_only(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_JOBS_HOME", str(tmp_path))
     monkeypatch.delenv("GUJI_JOBS_REQUIRE_GUARD", raising=False)
     monkeypatch.delenv("GUJI_JOBS_REQUIRE_STAMP", raising=False)
+    assert GD.guard_ok(worker="cc-C-14")[0]                 # 缺省关（用户答复前）
+    monkeypatch.setenv("GUJI_JOBS_REQUIRE_STAMP", r"^cc-C-\d+$")
     assert not GD.guard_ok(worker="cc-C-14")[0]
     assert GD.guard_ok(worker="cc-B-9")[0]
     assert GD.guard_ok(worker="srv-1")[0]

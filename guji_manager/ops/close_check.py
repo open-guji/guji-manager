@@ -457,7 +457,7 @@ def _cos(book: str) -> dict:
     table = S.read_table(src, book_id, vol)
     meta = PM.read_pagemeta(src, book_id, vol, int(table["rev"]))
     led = C.read_ledger(src, book_id, vol, int(table["rev"]))
-    errs = C.check(table, meta, led, online=3, iou=2, page_png=_page_png_fn(src),
+    errs = C.check(table, meta, led, online=3, iou=2, page_png=_page_png_fn(src, table),
                    iou_min=_book_cfg(table).get("cos_iou_min"))
     if errs:
         return _item("15", "国内书影", FAIL, "；".join(errs[:3]) + (f" 等 {len(errs)} 条" if len(errs) > 3 else ""))

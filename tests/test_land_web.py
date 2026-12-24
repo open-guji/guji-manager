@@ -45,6 +45,8 @@ def test_classify():
     assert L.classify(_v(voter="ab12cd34ef56ab78"), "1", {"1"}, item, None) is None       # 用户本人确认的匿名号
     (e,) = L.event_rows([_v(_vol="1", voter="ab12cd34ef56ab78")], "b", "r", "t")
     assert e["payload"]["by"] == "sheldon" and e["payload"]["level"] == "human"
+    (e2,) = L.event_rows([_v(_vol="1", voter="0123456789abcdef")], "b", "r", "t")          # 非本人登记的匿名号：只记读者级，不写 sheldon（协调者 12-24 20:38Z）
+    assert e2["payload"]["level"] == "reader" and e2["payload"]["by"] == "web-anon-reader"
     assert L.classify(_v(choice="cut"), "1", {"1"}, item, None) is None                  # 切分档带了字的也收（用户 12-05）
     assert "没有一个字" in L.classify(_v(choice="cut", char=""), "1", {"1"}, item, None)
     assert L.classify(_v(choice="unsure", char=""), "1", {"1"}, item, None).startswith("档 unsure")

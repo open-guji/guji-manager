@@ -193,3 +193,68 @@ def alt_patch_key_of(book: str, ctx, page: int, col: int, slot: int, sub: str = 
     base = f"p{int(page):04d}c{int(col):02d}s{int(slot)}{sub or ''}"
     k = alt_patch_key(base, cols)
     return k if k != base else None
+
+
+def page_alt_view(book: str, store, page: int):
+    """这一页收尾改用备选切法的列（cv `alt_cols_of`，带 alt_id）；读不到当没有。给 `cell_patch_key` 一页算一次、整页格共用。"""
+    from ._cv import alt_cols_of
+    try:
+        return alt_cols_of(book, int(page), store)
+    except Exception:  # noqa: BLE001 —— 读不到收尾产物＝没有备选列
+        return ()
+
+
+def cell_patch_key(page: int, col: int, slot: int, sub: str = "", alt=()) -> str:
+    """这格字块图的缓存键：格在备选切法列上（`alt`＝`page_alt_view` 的结果）用备选那份的键（``p0012c03s5alt``），否则主切法键。
+    只拿格号拼 ``p{页}c{列}s{slot}{sub}`` 去取图，备选列上取到的是主切法同号的邻格（脉经 3／5 册，MJ 12-24）；
+    凡是由格号**自己拼**字块键的地方都过这里。"""
+    from ._cv import alt_patch_key
+    base = f"p{int(page):04d}c{int(col):02d}s{int(slot)}{sub or ''}"
+    return alt_patch_key(base, alt) if alt and int(col) in alt else base
+
+
+def cell_shrink_columns(ci_obj: dict, root: Path | str, page: int) -> list[dict]:
+    """cell_shrink 产物（``{"char_index": {...}}`` 或其内层）这一页要读的列：备选切法列取 ``alt_columns`` 那份（按 alt_id），
+    其余取 ``columns``。按格号取字块键／框的读者一律过这里（同 `glyph_match_columns`）。``root``＝一册的产物目录。"""
+    ci = (ci_obj or {}).get("char_index", ci_obj) or {}
+    return pick_columns(ci, page_alt_cols(root, page))
+
+
+class AltUnknown(Exception):
+    """要按格号拼字块图名，却读不到这册的收尾产物（不知道哪些列是备选切法）：不出图，免得备选列上出错一格的图。"""
+
+
+class PatchNamer:
+    """格号 → 字块图文件名（备选切法列带 alt 后缀）。审页、快审页等**人看的图**用：图错一格，点选就判到隔壁的字上。
+
+    ``products``＝产物根（含 ``<册>/char_decide|seed_admit|align_ref``）。没给、或这册没有产物目录 → ``AltUnknown``，
+    调用方不出图并报出原因。页里没有收尾产物（没有 alt_cols）按没有备选列处理。每册每页只读一次。"""
+
+    def __init__(self, products: Path | str | None):
+        self.products = Path(products) if products else None
+        self._pages: dict[tuple[str, int], object] = {}
+
+    @classmethod
+    def beside_cache(cls, cache: Path | str) -> "PatchNamer":
+        """工作区 ``cache/`` 的同级 ``products/``（`<ws>/cache`、`<ws>/products`）；没有就是读不到。"""
+        p = Path(cache).parent / "products"
+        return cls(p if p.is_dir() else None)
+
+    def key(self, cell_id: str) -> str:
+        import re
+        m = re.fullmatch(r"(.+?):(\d+):(\d+):(\d+)([ab]*)", str(cell_id))
+        if not m:
+            raise ValueError(f"格号不认识：{cell_id}")
+        book, page, col, slot, sub = m[1], int(m[2]), int(m[3]), int(m[4]), m[5]
+        if self.products is None:
+            raise AltUnknown(f"没给产物目录（products），读不到 {book} 的收尾 alt_cols，不知道 {cell_id} 在不在备选切法列上")
+        root = self.products / book
+        if not root.is_dir():
+            raise AltUnknown(f"产物目录 {root} 不存在，读不到 {book} 的收尾 alt_cols，不知道 {cell_id} 在不在备选切法列上")
+        if (book, page) not in self._pages:
+            self._pages[(book, page)] = page_alt_cols(root, page)
+        alt = self._pages[(book, page)]
+        return cell_patch_key(page, col, slot, sub, alt)
+
+    def name(self, cell_id: str) -> str:
+        return self.key(cell_id) + ".png"

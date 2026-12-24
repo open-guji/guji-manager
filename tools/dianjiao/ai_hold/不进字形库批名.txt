@@ -36,3 +36,5 @@ revert-QTW-20261224
 SJ-sui-revert-1202
 # 整簇撤销的回退事件（批名带日期，故写 *；协调者 12-24 定，撤销功能上线前先占位）
 revert-GM4-pair-undo-*
+sj-cluster-1224-*
+gx-cluster-1224-*

@@ -115,6 +115,8 @@ def raw_image_fn(ws: str | Path, book_yaml: Path | None) -> Callable[[int], obje
     from PIL import Image
     cfg = yaml.safe_load(Path(book_yaml).read_text(encoding="utf-8")) if book_yaml and Path(book_yaml).exists() else {}
     rd, pat = cfg.get("raw_dir"), cfg.get("raw_pattern") or "{page}.png"
+    from . import faint_read as FR
+    fcfg = FR.faint_cfg(book_yaml)         # 册配置点名的淡印灰度页：读图时转黑白，与 cv 同口径（缺 cv 函数就报错）
 
     def get(page: int):
         if not rd:
@@ -123,7 +125,7 @@ def raw_image_fn(ws: str | Path, book_yaml: Path | None) -> Callable[[int], obje
         if not f.exists():
             return None
         try:
-            return Image.open(f)
+            return FR.apply(Image.open(f), page, fcfg)
         except OSError:
             return None
     return get

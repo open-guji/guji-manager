@@ -20,12 +20,12 @@
 
 | 脚本 | 作用 |
 |---|---|
-| `build_segments_v2.py` | 按册出段（≤约1,800字，段前后各2列只读上下文 ◁▷，疑问格写成 `〔n:候选|…〕`，不带机器字；列缩进、列未满 ⏎ 作版面线索）；产 `.txt/.base.txt/.cells.json/.idx.json` |
+| `build_segments_v2.py` | 按册出段（≤约1,800字，段前后各2列只读上下文 ◁▷，疑问格写成 `〔n:候选|…〕`，不带机器字；列缩进、列未满 ⏎ 作版面线索）；产 `.txt/.base.txt/.cells.json/.idx.json` 和全册 `umap.json`；缺省整册，末行报「出段字数／全册字数」，限了 `--pages` 会列出没出段的页 |
 | `prompt_A.md`／`prompt_B.md` | A 路（判字＋标点分段分卷＋专名，正序）／B 路（只判字，倒序）提示词，`{SEG}` `{OUT}` 为占位 |
-| `check_out.py` | 校验 A 路输出：汉字流＝机器字＋所判字，字在候选内，标签成对（`OUTDIR=… check_out.py SEGDIR 名 A`） |
+| `check_out.py` | 校验 A 路输出：汉字流＝机器字＋所判字，字在候选内，标签成对，没有连续 120 字不带标点的地方（`OUTDIR=… check_out.py SEGDIR 名 A`） |
 | `repair.py` | 汉字流不符时只做单字替换的确定性修复，日志写进 `*.A.fixed.json` |
 | `to_answers.py` | A/B 两路 high 同字 → `llm_queue import` 用答案行（放行子集；写库前须金标 0 错） |
-| `to_punct.py` | A 路 text → punct.json／entity.json 草稿（`pre_char`、实体 text 取现行文本字，不取所判字；专名全 new_candidate） |
+| `to_punct.py` | A 路 text → punct.json／entity.json 草稿（`pre_char`、实体 text 取现行文本字，不取所判字；专名全 new_candidate）；**对账**：缺段、段内字数对不上、全册有格没出段 → 列出来、退出 1、不写草稿，确实只要一部分才加 `--partial` |
 
 已知：模型会无声归一写法（絕/絶、茲/兹）、偶尔多/少一字，所以必须过 `check_out.py` 与 `repair.py`；段首接上一页句中时须带上下文，否则会凭空添字。
 
@@ -44,7 +44,7 @@ AI 判出的字属易混对（十千、于干、七十、未末、己已巳、�
 
 ## 11-25 起按字格永久编号 u（CV0 切换完成，不双写）
 - `write_go.py`：裁定 payload 带 `u`（`cell_ref(格号)`；没启用 u 的册不写）；cv 书级开关 `seed_admit.ruling_by_u` 已开（殿本、史記、全唐文），按（组，册，u）查裁定。
-- `to_punct.py`：新增第 6 个参数 `UMAP.json`（`{格位key: u}`，从该册 char.json 每格的 `a`、`u` 取）；给了就写 punct/entity **v0.4**：punct 条带 `u`、不写 `char_offset`；entity 带 `u_start`／`u_end`、不写 `span`；UMAP 里找不到的格位直接退出。不给才按旧格式（只有旧册用）。
+- `to_punct.py`：新增第 6 个参数 `UMAP.json`（`{格位key: u}`，从该册 char.json 每格的 `a`、`u` 取）；不给时自动用出段目录里的 `umap.json`；有 UMAP 就写 punct/entity **v0.4**：punct 条带 `u`、不写 `char_offset`；entity 带 `u_start`／`u_end`、不写 `span`；UMAP 里找不到的格位直接退出。两样都没有才按旧格式（只有旧册用）。
 - `migrate_v03.py`：v0.3 一行一条的迁移已由 CV0 在 dev 完成；脚本留作参考，不再用于新迁移。
 - 改字：用 book-text 的改字工具（会发 `u＝u_max+1`），不要手改 char 的格数。
 

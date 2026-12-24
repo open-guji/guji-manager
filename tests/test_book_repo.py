@@ -142,3 +142,19 @@ def test_clear_stale_locks_keeps_lock_when_git_busy(tmp_path, monkeypatch):
     os.utime(lk, (time.time() - 3600,) * 2)
     monkeypatch.setattr(BR, "_git_busy", lambda d: True)
     assert BR.clear_stale_locks(tmp_path) == [] and lk.exists()
+
+
+def test_stale_error_carries_raw_fetch_output(up, tmp_path, monkeypatch):
+    """EXE1 12-24 #31888：stale 判定时要带最近一次 git fetch 的原始输出（遮掉远端地址里的凭据）。"""
+    d, _ = BR.ensure("guji-workspace/zz-book", tmp_path / "zz-book")
+    BR.LAST_FETCH[0] = ""
+    monkeypatch.setattr(BR, "remote_main", lambda url: "f" * 40)
+    monkeypatch.setattr(BR, "STALE_WAIT_S", 0)
+    BR.fetch_main(d)
+    assert "git fetch" in BR.LAST_FETCH[0] and "退出码 0" in BR.LAST_FETCH[0]
+    _git("remote", "set-url", "origin", "https://example.invalid/zz", cwd=d)
+    monkeypatch.setattr(BR, "fetch_main", lambda d_: "a" * 40)
+    BR.LAST_FETCH[0] = "git fetch -q origin → 退出码 0，输出：remote: http://tok:s3cr3t@x/y"
+    with pytest.raises(BR.RepoError) as e:
+        BR.ensure("guji-workspace/zz-book", d)
+    assert "最近一次 git fetch" in str(e.value)

@@ -27,8 +27,8 @@ def seg_flags(root: Path, book: str, keys) -> dict[str, dict]:
         f = root / book / "cell_shrink" / f"p{pg:04d}.json"
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-            ci = d[next(iter(d))]
-            cols = ci.get("columns") or ci.get("char_index", {}).get("columns") or []
+            from .alt_cut import cell_shrink_columns      # 备选切法列读 alt_columns（脉经 3／5 册，MJ 12-24），不直接读 columns
+            cols = cell_shrink_columns(d[next(iter(d))], root / book, pg)
         except Exception:      # noqa: BLE001
             continue
         ref: set[str] = set()
