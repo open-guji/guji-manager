@@ -66,6 +66,10 @@ jobs:
         run: |
           bash guji-manager/scripts/fetch_stop_lists.sh "$RUNNER_TEMP/stoplists"
           echo "GUJI_LAND_STOP_DIR=$RUNNER_TEMP/stoplists" >> "$GITHUB_ENV"
+      - name: 取放行／不落名单（manager dev，运行时；取不到则本轮不落）
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: bash guji-manager/scripts/fetch_ai_hold.sh guji-manager
       - name: 落票一轮
         env:
           GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
