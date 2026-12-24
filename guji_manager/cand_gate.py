@@ -14,6 +14,9 @@
 from __future__ import annotations
 
 import itertools
+import json
+import os
+from pathlib import Path
 from typing import Callable
 
 REF_NOT_IN_CAND = "ref_not_in_cand"
@@ -295,7 +298,23 @@ def ref_only_on() -> bool:
     return os.environ.get("GUJI_REF_ONLY", "0") == "1"
 
 
-def ref_policy_hold(value: str, ref: str | None, src: str | None = None) -> str | None:
+def coord_relaxed(book_id: str | None) -> bool:
+    """coord 档按书定（CV0 12-24 694–697）：该书放宽＝放行字等于 coord 补来的整理本字也可放（alt_coord 仍一律严）。
+    名单在 ``config/ref_coord_tier.json`` 的 relax 列表；环境变量 ``GUJI_COORD_RELAX=书id,书id`` 整个替换名单（空串＝全严）。
+    没给书 id、名单外的书一律严。"""
+    if not book_id:
+        return False
+    env = os.environ.get("GUJI_COORD_RELAX")
+    if env is not None:
+        return book_id in {x.strip() for x in env.split(",") if x.strip()}
+    try:
+        cfg = json.loads((Path(__file__).parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return book_id in set(cfg.get("relax") or [])
+
+
+def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None) -> str | None:
     """整理本字有字且＝放行字（来源 chars）才放；否则不放：
     - 读口出错（src=read_error）→ ref_read_error，报出来，不当没有字放过；
     - 整理本没有字（真空）→ ref_empty；
@@ -309,12 +328,14 @@ def ref_policy_hold(value: str, ref: str | None, src: str | None = None) -> str 
         return "ref_empty：整理本没有字，新格先进待审（暂定，CV0 12-24）"
     if not (value == ref or _fold(value) == _fold(ref)):
         return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（暂定，CV0 12-24）"
+    if src == "coord" and coord_relaxed(book_id):
+        return None                                  # 该书 coord 档放宽（按书配置）；alt_coord 不放宽
     if src in ("coord", "alt_coord"):
         return f"ref_coord_only：整理本字「{ref}」取自{src}，补来的字只用来拦、不用来放行，进待审"
     return None
 
 
-def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False) -> str | None:
+def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
     ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。"""
     if value:
@@ -322,7 +343,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
         if why:
             return why
         if policy:
-            why = ref_policy_hold(value, ref, ref_src)
+            why = ref_policy_hold(value, ref, ref_src, book_id)
             if why:
                 return why
         if nbr and neighbor_gate_on():

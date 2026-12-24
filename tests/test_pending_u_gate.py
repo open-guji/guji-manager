@@ -209,3 +209,14 @@ def test_land_uid_gate_prefers_central(tmp_path, monkeypatch):
     assert land.uid_gate(data, BOOK, "38", st, central=False) == []        # 本机账：看不出
     bad = land.uid_gate(data, BOOK, "38", st)
     assert [b["kind"] for b in bad] == ["u_not_in_ledger"]
+
+
+def test_compacted_file_with_old_bad_rows_not_refused(repo, conn, monkeypatch):
+    """整理（compact）把存量行重排、行号全变：u／格号／状态没变的错卡不算本次改动，不整册拒（12-24 WYG）。"""
+    from guji_manager.datastore.importer import import_commit
+    c1 = _commit(repo, {UID: _lines(_ledger(MAP)), ITEMS: _lines(BAD[0], *GOOD, BAD[1])}, "c1")
+    monkeypatch.setenv(G.ALLOW_ENV, "1")
+    import_commit(conn, repo, c1)
+    monkeypatch.delenv(G.ALLOW_ENV)
+    c2 = _commit(repo, {ITEMS: _lines(*GOOD, BAD[1], BAD[0])}, "c2")
+    assert import_commit(conn, repo, c2).pending_u is None

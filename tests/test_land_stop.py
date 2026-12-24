@@ -234,3 +234,29 @@ def test_card_frame_kind_neighbor_vs_resize():
     assert det["kind"] == "切分不同" and "不是挂错" in why and det["iou"] < 0.5
     # cord 无此格
     assert LS.card_frame_check({"xywh": [1, 1, 5, 5], "cells_sha": "s"}, cord, "5:1:9", 7)[1]["kind"] == "cord无此格"
+
+
+def test_geom_page_whitelist(tmp_path):
+    f = tmp_path / "g.tsv"
+    f.write_text("书\tws\t册\t页\t页状态戳(cells_sha)\t字块sha\t行切sha\n三国志\twsA\t13\t5\tsha1\tcs1\trs1\n", encoding="utf-8")
+    cp = {"producers": {"cv": {"products_sha": {"cell_shrink": "cs1", "row_segment": "rs1"}}}}
+    pg = LS.load_geom_pages(f)
+    assert LS.geom_page_ok("wsA", "13", 5, "sha1", pg, cp) and LS.geom_page_ok("wsA", "013", 5, "sha1", pg, cp)
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha1", pg)                                    # 名单带包版本却没给 cord 页：不放
+    cp2 = {"producers": {"cv": {"products_sha": {"cell_shrink": "csNEW", "row_segment": "rs1"}}}}
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha1", pg, cp2)                               # 换包（字块 sha 变了）：失效
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha2", pg, cp) and not LS.geom_page_ok("wsA", "13", 6, "sha1", pg, cp)   # 页变了／不在名单：失效
+    assert LS.load_geom_pages(tmp_path / "none.tsv") == {}
+    cord = {"cells": [{"a": "5:1:1", "box": [100, 100, 100, 100]}, {"a": "5:1:2", "box": [100, 205, 100, 100]}]}
+    cb = lambda xywh: {"xywh": xywh, "cells_sha": "s"}
+    # 切大一点但仍整本格、中心在本格：名单页放行，非名单页仍是「切分不同」
+    why, det = LS.card_frame_check(cb([70, 70, 100, 100]), cord, "5:1:1", 7, page_geom_ok=True)
+    assert why is None and det["kind"] == "切分不同·已核页"
+    why, det = LS.card_frame_check(cb([70, 70, 100, 100]), cord, "5:1:1", 7, page_geom_ok=False)
+    assert why and det["kind"] == "切分不同"
+    # 只罩半个字：名单页也不放
+    assert LS.card_frame_check(cb([110, 110, 40, 40]), cord, "5:1:1", 7, page_geom_ok=True)[0]
+    # 罩住两个字（压到邻格）：不放
+    assert LS.card_frame_check(cb([60, 60, 140, 200]), cord, "5:1:1", 7, page_geom_ok=True)[0]
+    # 挂错邻格：名单页也照拦
+    assert LS.card_frame_check(cb([100, 205, 100, 100]), cord, "5:1:1", 7, page_geom_ok=True)[1]["kind"] == "挂错邻格"

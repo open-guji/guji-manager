@@ -159,6 +159,25 @@ def central_ledger_rels(cur, ws: str) -> set[str]:
     return {str(r[0]) for r in cur.fetchall()}
 
 
+def _drop_unchanged(cur, ws: str, check: list[dict]) -> list[dict]:
+    """去掉与中心库现行条目 (u, cell, state) 完全相同的：存量错的只留给 ``pending stats`` 告警，不拦这次推库（12-24 WYG 汉书 13/26/27/30）。
+    读不到中心库就原样返回（宁可多核）。"""
+    ids = [str(d["id"]) for d in check if d.get("id")]
+    if not ids:
+        return check
+    cur_state: dict[str, tuple] = {}
+    try:
+        for i in range(0, len(ids), 200):
+            part = ids[i:i + 200]
+            cur.execute(f"SELECT item_id, u, cell, state FROM pending_live WHERE ws = %s AND item_id IN ({', '.join(['%s'] * len(part))})",
+                        (ws, *part))
+            for r in cur.fetchall():
+                cur_state[str(r[0])] = (r[1], str(r[2]), str(r[3]))
+    except Exception:                                  # noqa: BLE001
+        return check
+    return [d for d in check if cur_state.get(str(d.get("id"))) != (d.get("u"), str(d.get("cell")), str(d.get("state")))]
+
+
 def check_push(cur, ws: str, pending_rows: list, pending_new_keys: set, event_rows: list) -> list[dict]:
     """一个工作区这次推库要核的条目。``pending_rows``／``event_rows`` 是本次扫描里（范围内）的 Row，
     ``pending_new_keys`` 是这次要插入／改动的条目行主键 (src_path, src_line)。"""
@@ -181,6 +200,7 @@ def check_push(cur, ws: str, pending_rows: list, pending_new_keys: set, event_ro
             if isinstance(d, dict) and d.get("id"):
                 latest[d["id"]] = (r.src_line, d)
         check = [d for line, d in latest.values() if (rel, line) in pending_new_keys]
+        check = _drop_unchanged(cur, ws, check)        # 整理（compact）把行号重排后全册都成「新行」：u／格号／状态同中心现行的不算本次改动
         if not any(isinstance(d.get("u"), int) and d.get("state") == "open" for d in check):
             continue
         ch = chapter_of(rel)

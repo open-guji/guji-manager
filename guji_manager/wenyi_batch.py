@@ -248,7 +248,10 @@ def prep(a) -> int:
     if streams is not None and streams.missing:
         print(f"⚠ 产物读不到，这些册没做对位比对（不拦不放，记进批记录）：{streams.missing}", file=sys.stderr)
     import hashlib
-    meta = {"prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
+    for c in res:
+        if getattr(a, "book_id", None) and not c.get("book_id"):
+            c["book_id"] = a.book_id
+    meta = {"book_id": getattr(a, "book_id", None), "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
             "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     _u_cell_report(skipped, d / "u_cell_pages.tsv")
@@ -284,7 +287,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         lt = c.get("lib_top")
         lib1 = (lt[0] if lt else None) or c.get("machine")
         hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
-                                    ref_src=c.get("ref_src"), policy=True) if same else None
+                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id")) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
         if hold:
@@ -294,7 +297,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
                          **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
-                         ref_src=c.get("ref_src") or "unknown",
+                         ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
@@ -318,7 +321,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
-    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src"):
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id"):
         if r.get(k):
             payload[k] = r[k]
     routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
@@ -471,6 +474,7 @@ def add_parser(sub) -> None:
     p.add_argument("--cand", default="", help="缺省候选字（该批全是同一形近组时用），如 己已巳；也可在 cells.json 每格带 cand。无候选的格不判（12-19：AI 只在形近组里选，不开放填字）")
     p.add_argument("--wenyi-json", dest="wenyi_json", default=None, help="prep：cv 的 near_groups/wenyi.json 路径（缺省走 cv 读口）。cells.json 没给 cand 时按机器首选／参校字自动找所属字组")
     p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
+    p.add_argument("--book-id", dest="book_id", default=None, help="prep：书 id（coord 档按书定要用；cells.json 每格也可带 book_id）")
     p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
     p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
     p.add_argument("--by", default="AI文意", help="confirm 的 by")

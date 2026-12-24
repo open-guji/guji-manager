@@ -1354,6 +1354,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         except Exception as e:  # noqa: BLE001
             print(f"  第四道：取卡框失败（{type(e).__name__}: {str(e)[:100]}），本轮按卡无框处理")
     _cord_cache: dict[str, dict] = {}
+    _geom_pages = _land_stop.load_geom_pages() if _land_stop.active() else {}
     gate_all: dict[str, tuple] = {}              # 页闸（page_gate）：册 → (错位页表｜None＝整册不落, 说明)
     gate_held: dict[tuple, int] = {}             # (册, 页) → 因页闸晚落的票数
     gate_user: list[tuple] = []                  # 页闸跳过的用户本人票，报告单列
@@ -1473,6 +1474,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 _row3 = _land_stop.cur_row(led_lines_all.get(vol), _pg3)
                 _why3, _det3 = _land_stop.bt_frame_check(cell["a"], int(cell.get("u", v["u"])), (_cp3 or {}).get("cells", []), _row3,
                                                          text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
+                if _why3 and _cp3 is not None and _row3 is not None and _row3.get("cells_sha") \
+                        and _land_stop.geom_page_ok(ws, vol, _pg3, _row3["cells_sha"], _geom_pages, cord_page=_cp3):
+                    _why3 = None          # 框几何不同、u 都对的名单页（CV4 102 页，GM4 geom_page_ok）：不因框几何不同拦
                 if _why3 and not (_cp3 is None and _row3 is None):
                     slow["第三道（书文框比账现行框）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
@@ -1489,8 +1493,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                             _cord_cache[vol] = {}
                     _pgn = page_gate.page_of(cell["a"])
                     _cp = next((p_ for p_ in _cord_cache[vol].get("pages", []) if p_.get("page") == _pgn), None)
-                _why4, _det4 = _land_stop.card_frame_check(_cb, _cp, cell["a"], cell.get("u", v["u"]))
-                _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框·" + _det4.get("kind", "对不上") if _why4 else "卡框对上"))
+                _gok = False
+                if _cp is not None:                  # 名单页（框几何不同、u 对）：账现行页状态戳与名单一致才算
+                    _rows = [d for d in (led_lines_all.get(vol) or []) if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") == _pgn and not d.get("view") and d.get("cells_sha")]
+                    _gok = _land_stop.geom_page_ok(ws, vol, _pgn, _rows[-1]["cells_sha"] if _rows else None, _geom_pages, cord_page=_cp)
+                _why4, _det4 = _land_stop.card_frame_check(_cb, _cp, cell["a"], cell.get("u", v["u"]), page_geom_ok=_gok)
+                _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框·" + _det4.get("kind", "对不上") if (_why4 or _det4.get("kind")) else "卡框对上"))
                 card_stat[_k4] = card_stat.get(_k4, 0) + 1
                 if _why4:
                     slow["第四道（卡框比书文框）"] += 1

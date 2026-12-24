@@ -287,3 +287,52 @@ def test_u_cell_mismatch_uses_cv0_wording():
     from guji_manager import cand_gate as G
     why = G.u_cell_mismatch("甲", "乙", "丙")
     assert why and G.U_CELL_NOTE in why and "地址或对位待查" in why
+
+
+def test_coord_tier_per_book(monkeypatch):
+    """coord 档按书定（CV0 12-24 694–697）：后汉书、汉书放宽，三国志／未列／无书 id 严；alt_coord 一律严。"""
+    monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    HHS, HS, SGZ = "988g25ri0x", "988g89tszv", "988g44mdch"
+    assert G.coord_relaxed(HHS) and G.coord_relaxed(HS)
+    assert not G.coord_relaxed(SGZ) and not G.coord_relaxed("zzz") and not G.coord_relaxed(None)
+    assert G.ref_policy_hold("予", "予", "coord", HS) is None
+    assert G.ref_policy_hold("予", "予", "coord", HHS) is None
+    assert G.ref_policy_hold("予", "予", "coord", SGZ).startswith("ref_coord_only")
+    assert G.ref_policy_hold("予", "予", "coord", None).startswith("ref_coord_only")
+    assert G.ref_policy_hold("予", "予", "alt_coord", HS).startswith("ref_coord_only")
+    # 放宽只放宽来源：字不同、整理本空、读口错照拦
+    assert G.ref_policy_hold("子", "予", "coord", HS).startswith("ref_differs")
+    assert G.ref_policy_hold("予", "", "empty", HS).startswith("ref_empty")
+    assert G.ref_policy_hold("予", "予", "read_error", HS).startswith("ref_read_error")
+    assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=HS) is None
+    assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=SGZ).startswith("ref_coord_only")
+    # 环境变量整个替换名单；空串＝全严
+    monkeypatch.setenv("GUJI_COORD_RELAX", "")
+    assert not G.coord_relaxed(HS)
+    monkeypatch.setenv("GUJI_COORD_RELAX", SGZ)
+    assert G.coord_relaxed(SGZ) and not G.coord_relaxed(HS)
+
+
+def test_coord_tier_config_packaged():
+    import pathlib, tomllib
+    root = pathlib.Path(G.__file__).parent.parent
+    assert "config/ref_coord_tier.json" in tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]["package-data"]["guji_manager"]
+
+
+def test_write_guard_ref_policy_book_tier(monkeypatch):
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
+    e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
+           payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+                    "ref_src": "coord", "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
+    assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")
+    e.payload["book_id"] = "988g44mdch"
+    assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")
+    e.payload["book_id"] = "988g89tszv"
+    assert check_event(e, norm=CharNorm({}), hold=None) is None
+    e.payload["ref_src"] = "alt_coord"
+    assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")

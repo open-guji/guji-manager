@@ -6,6 +6,15 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.134] - 2026-12-24
+
+> 发版说明（GM2）：①land-web 停落第三道 bt_frame_check 判据收紧（框偏只认扁薄框；0.8.133 那版放宽、漏拦）并接 geom_page_ok（框几何不同、u 对的名单页不拦）②停落名单-页换成 CV4 566 页版（c5727bf0，含脉经册5）、框几何不同页单与第四道对比 ③整页清零闸与 `guji page-zero-check` ④推库闸只核本次真改动条目 ⑤col_leak 未盖墨带 A/B 两档。**四本书继续整本停落，补登线核过名单后再按名单放开（GUJI_LAND_STOP=list）；GUJI_REF_ONLY 仍缺省关。**
+
+- PATCH（12-24，CV2）：col_leak 页级检查新增两条只告警信号：`uncovered_ink_bands`（未盖墨带，CV1 bandscan 移植，要原图）→ 指标 CUT.UNCOVERED_BAND_PAGES；`line_overlap_pairs`（相邻两线中心距 <0.35 倍中位窗宽＝追踪线疑锁同一条线两次，不要原图）→ CUT.LINE_OVERLAP_PAGES。未盖墨带分两档（CV1 压误报）：未盖墨占比≥0.88 为 A 档报警，0.5–0.88 为 B 档只记；023 A 档查准 79%。名字待 CV0 登记；阈值见 config/cut_conservation.json ink_band／line_overlap；不改产物、不拦。
+- 整页清零闸（GM2 12-24，CV0 令，所有书通用）：`do_book` 落盘前，旧书文有真字、写出后整页没有真字的页 → 拦（收单／land-web／人手路径过去没有；换包原有保旧页不变）；册配置 `text_skip_pages` 登记的页放过；放行 `GUJI_ZERO_PAGE_WAIVE=<理由>`。新命令 `guji page-zero-check --root <book-text> --base <提交> [--head] [--book] [--pack]`，查两提交间整页归零与「包里有字书文整页空」，给手推 book-text 前自查。
+- 推库闸（pending_u_gate）只核本次真改动的条目：u／格号／状态同中心现行的存量错卡不再因整理重排行号而整册被拒（GM2 12-24，WYG 汉书 13/26/27/30）。
+- 0.8.133：coord 档按书定（config/ref_coord_tier.json，后汉书、汉书放宽，三国志与未列书严，alt_coord 一律严；环境变量 GUJI_COORD_RELAX 可替换名单）；book_id 随 prep／gate／confirm 载荷／majority_in 走到写入闸。
+
 ## [0.8.133] - 2026-12-24
 
 > 发版说明（GM2）：①land-web 停落第三道 bt_frame_check（书文 cord 框比账现行框）接线，只在停落名单模式（四本）生效；停落名单-页撤出后汉书 15 第 137 页 ②出卡带页图框（cord xywh）、页图 sha、page_sha；AI 票不盖读者票（含未收单）③u 与账现格核（GUJI_U_CELL_GATE，缺省开，提示语「书文这一格与现行包、整理本对不上（地址或对位待查）」）④**GUJI_REF_ONLY 缺省关**（CV0 点头前不开，=1 才开）⑤selfcheck 查页图现做工具并自动装 ⑥写决定入口归一旧册名。⑦待审历史已压缩：低于 0.8.131 的本地副本 sync／push 待审会把旧版本接回来，客户端拦不住，需服务端（Worker）或最低版本文件，已请 CV0 评估。

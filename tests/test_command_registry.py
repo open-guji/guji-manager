@@ -13,7 +13,7 @@ SNAPSHOT = {
     "closeout", "code", "collate", "cut-health", "juanti-check", "collation-report", "collect", "config", "config-group", "corpus", "crops", "ctx-ruling", "cluster",
     "datastore", "db", "env-check", "entity", "eval", "events", "exit-check", "exp", "export", "family", "feedback", "final-review", "font",
     "freeze", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "fmt-land", "decision", "launch",
-    "live-check", "model", "near-wenyi", "new", "new-book", "online-lists", "opinions", "output", "page-edges", "pagekinds-detect", "pagekinds", "pair-attr", "pending",
+    "live-check", "model", "near-wenyi", "new", "new-book", "online-lists", "opinions", "output", "page-edges", "page-zero-check", "pagekinds-detect", "pagekinds", "pair-attr", "pending",
     "pending-parity", "pending-settle", "pending-stats", "perf", "pins-ingest", "pins-sample", "pinstate", "product",
     "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck", "recompute",
     "recut-precheck", "refvotes", "rekey-cells", "rerun", "review-pages", "round-check", "rulings-hits", "seg", "snap",
