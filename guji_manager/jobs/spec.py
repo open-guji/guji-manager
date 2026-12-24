@@ -39,7 +39,7 @@
                     "publish": 写中心库 bench_runs, "baseline": 配 publish 标基线, "note": 配 publish 一句话}。
                     执行方跑 `guji bench run`（资源自动备齐，见 guji_manager/bench/resources.py），把 result.json、report.md、
                     items.jsonl（截断）写回任务结果。**不存包、不推库、永不标 main**：task 的 book 留空、不收 base／compare_to／run，
-                    output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里），skipped（执行机缺资源）
+                    output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里；结果全是 no_gold 时记 blocked「无数据」），skipped（执行机缺资源）
                     记 blocked，跑崩记 failed
 
     book_code       rerun／ab：{"k": N, "rev": 书仓提交 40 位}：执行方准备后把书仓 code/ 换成该提交里的样子、核与 k<N> 清单一致再跑，

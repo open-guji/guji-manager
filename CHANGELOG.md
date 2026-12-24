@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [未发版]
+
+- 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
+
 ## [0.8.123] - 2026-12-23
 
 > 发版说明（GM2）：①**页闸**（page_gate，e7587a78）：land-web 和收单遇到书文与账错位的页自动跳过，票不标已消费——这会让部分册的票晚落（如后汉书 30 册有 17 页、汉书 12 册有 10 页等），不是漏落，页修好后会照常落；②**并格闸**（GUJI_SWAP_MERGE_OK，50dbaa75）：换包遇并格先拦，放行才并，脉经 4、5 册用；③**人裁无字守卫**（figure／unrec／damaged，2e73a9c2）扩到 land-web 与漏落检查：AI 字不盖书文、留待审，之后用户点字照落；④**AI 补落只认已复核批**（f93d7229）：手动 land-web --from-batch --include-ai 时，AI 批不在「已复核批.tsv」里就挡下（来源不明的 zuzi 批 69 格就是从这个口子改进书文的）——**GM3 复核过要落的批，得先登进已复核批.tsv**；⑤ ai_hold 暂不落 by=claude-zuzi 的 zuzi-ai 批（44ae1eb1）。

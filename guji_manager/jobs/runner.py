@@ -1565,7 +1565,8 @@ class Job:
         """跑一个 benchmark（`guji bench run`），结果写回任务结果；不存包、不推库（`--publish` 只写 bench_runs 一张表）。
 
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
-        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
+        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。
+        例外：出的结果**全是** no_gold（这本书没有金标）记 blocked「无数据」，免得被当成跑过、两臂无差（CV0 2026-12-23）。"""
         b = self.spec["bench"]
         root = self.dir / "bench-results"
         try:
@@ -1583,6 +1584,7 @@ class Job:
         if not outs:
             raise StageError("failed", f"guji bench run 没写出 result.json（{root}）")
         worst = None
+        states = set()
         rank = {"ok": 0, "no_gold": 1, "regressed": 2, "skipped": 3, "failed": 4}
         for rj in outs:                                     # @套名会出好几份
             d = json.loads(rj.read_text(encoding="utf-8"))
@@ -1596,8 +1598,11 @@ class Job:
             pv = (d.get("primary") or {})
             self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
                     + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
+            states.add(d["status"])
             if worst is None or rank.get(d["status"], 4) > rank.get(worst["status"], 4):
                 worst = d
+        if states == {"no_gold"}:
+            raise StageError("blocked", f"无数据：没有金标，什么也没量（{worst.get('reason', '')[:300]}；结果已写回）")
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
