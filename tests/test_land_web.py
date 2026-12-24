@@ -837,3 +837,14 @@ def test_reopen_cards_idempotent(monkeypatch, tmp_path):
     out = L.reopen_cards("w", "w", [("03", "1:1:1"), ("03", "2:2:2")], tmp_path)
     assert [o["why"] for o in out] == ["卡已是开着的复审卡，跳过", "已重开"]
     assert ["pending", "add"] in ran and ran.count(["pending", "add"]) == 1       # 已开着的不再 add
+
+
+def test_undo_hist_check_accepts_landweb_title_when_over_40_cells():
+    pair_ms = int(__import__("datetime").datetime.fromisoformat("2026-12-24T08:30:00+00:00").timestamp() * 1000)
+    big = {"sha": "a" * 40, "msg": "03：网站票定字 63 格直接落文本（land-web，patch；人裁70）\n\n定字：1:1:1 甲→乙、…（只列前 40 格）", "ts": "2026-12-24T09:00:00+00:00", "c": "顏"}
+    par = {"sha": "b" * 40, "msg": "", "ts": "2026-12-24T08:00:00+00:00", "c": "顔"}
+    assert L.undo_hist_check([big, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]             # 格号不在信息里，标题是 land-web 固定写法：认
+    hand = {**big, "msg": "03：手工改字 63 格\n\n改字"}
+    assert not L.undo_hist_check([hand, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]        # 别人手改成同字：不认
+    early = {**big, "ts": "2026-12-24T07:00:00+00:00"}
+    assert not L.undo_hist_check([early, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]       # 时间早于 pair 票：不认

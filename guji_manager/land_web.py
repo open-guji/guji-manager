@@ -1754,7 +1754,7 @@ def undo_hist_check(hist: list[dict], cur: str, old: str, *, pair_ts: int | None
                     a: str | None = None) -> tuple[bool, str, str | None]:
     """整簇撤销的书文核对：现字＝最新提交里的字；落字提交＝最近一次改这格的提交，它的父提交这格的字＝要改回的字；
     落字之后没有别的提交改过这格（最近一次改动就是落字提交，由取法保证）。给了 ``pair_ts``（pair 票点选毫秒）时再核出处（GM2 12-24）：
-    落字提交时间不早于 pair 票，且提交信息含该条目 id、或含「格号 原字→现字」（land-web 的提交信息列的是格号与字的变化，不带条目 id），
+    落字提交时间不早于 pair 票，且满足其一：提交信息含该条目 id；含「格号 原字→现字」；标题是 land-web 落字的固定写法（信息只列前 40 格，超过的不在信息里），
     对不上记「落字提交对不上」，防止撤掉别人手改成同字的。返回 (ok, 说明, 落字提交)。"""
     if not hist:
         return False, "查不到这格的提交史", None
@@ -1773,7 +1773,10 @@ def undo_hist_check(hist: list[dict], cur: str, old: str, *, pair_ts: int | None
                 except (TypeError, ValueError):
                     early = True
                 msg = h.get("msg") or ""
-                if early or not ((item and item in msg) or (a and f"{a} {old}→{cur}" in msg)):
+                title = msg.splitlines()[0] if msg else ""
+                landweb_title = bool(re.search(r"网站票定字 \d+ 格直接落文本（land-web", title))      # 提交信息只列前 40 格，一册一次落超过 40 格时后面的不在信息里（GM2 12-24）：
+                #   标题是 land-web 落字的固定写法 + 时间不早于 pair 票 + 这格在该提交前后的内容确是 旧字→票字（hist 取的就是父提交与该提交，已核）也认
+                if early or not ((item and item in msg) or (a and f"{a} {old}→{cur}" in msg) or landweb_title):
                     return False, f"落字提交对不上（提交 {h['sha'][:10]}：{'早于 pair 票' if early else '提交信息没有该条目／该格的改字记录'}）", h["sha"]
             return True, f"落字前的字 {old!r} 核实（落字提交 {h['sha'][:10]}）", h["sha"]
     return False, "未找到改动", None
