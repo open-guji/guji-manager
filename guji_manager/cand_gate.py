@@ -290,9 +290,9 @@ REF_SRC_OK = ("chars", None)          # 整理本字来源：chars（机器字�
 
 def ref_only_on() -> bool:
     """CV0 12-24（队列 660–665，**暂定**，协调者会请用户确认；比用户 12-23 GUJI-869 所定更严）：文意自动放行只剩「放行字＝整理本字」。
-    缺省开；env GUJI_REF_ONLY=0 关闭（用户说照原规矩放就关）。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
+    **缺省关**（GM2 12-24：它比用户 12-23 GUJI-869 所定更严，CV0 点头和两本书前后放行数没见到前不开）；env GUJI_REF_ONLY=1 才开。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
     import os
-    return os.environ.get("GUJI_REF_ONLY", "1") != "0"
+    return os.environ.get("GUJI_REF_ONLY", "0") == "1"
 
 
 def ref_policy_hold(value: str, ref: str | None, src: str | None = None) -> str | None:
