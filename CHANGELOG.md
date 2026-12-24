@@ -8,7 +8,7 @@
 
 ## [0.8.131] - 2026-12-24
 
-> 发版说明（GM2）：①交单预检按书 cv 下限（tools/dianjiao/cv_floor_by_ws.json：全唐文 v0.12.21、脉经 v0.12.22、殿本 v0.12.21）②字形库入口按批名前缀挡 AI 批 ③码位归一：用户定过全书归一的对（別→别）人裁级也过码位表 ④写决定入口核锚框、整批对不上拒写；land-web 给本人同字票补确认事件 ⑤verify_cv 把 cv 钉解成提交号再比（tag 对象号不再误判）⑥dev 红测试修复（cv 门面、import 环）。待审合并丢旧版本（aeeece96）、guji pending compact 未带，等「少见字头待审」线审。
+> 发版说明（GM2）：①交单预检按书 cv 下限（tools/dianjiao/cv_floor_by_ws.json：全唐文 v0.12.21、脉经 v0.12.22、殿本 v0.12.21）②字形库入口按批名前缀挡 AI 批 ③码位归一：用户定过全书归一的对（別→别）人裁级也过码位表 ④写决定入口核锚框、整批对不上拒写；land-web 给本人同字票补确认事件 ⑤verify_cv 把 cv 钉解成提交号再比（tag 对象号不再误判）⑥dev 红测试修复（cv 门面、import 环）⑦已复核批名单支持通配（fnmatch），加 zuzi-ai 批 ⑧land-web 同字本人票补确认事件，票后有更晚且字不同的人裁则不补。待审合并丢旧版本（aeeece96）、guji pending compact 未带，等「少见字头待审」线审。
 
 - col_leak：新增 jiazhu_lump_cells（夹注列一格盖多行，全上古文 023:150:2 型）与指标 CUT.JIAZHU_LUMP_CELLS，只告警，名字待 CV0 登记；阈值见 config/cut_conservation.json jiazhu_lump。(CV2)
 - seg pin：整列钉格表「中间缺一整段」也拒写（产物格没被钉里任何一格盖住的 ≥3 个，首尾在、中间 blank 丢了：全上古文 023:145:4 型；删一两个多切格、合并不报），写进 --allow-partial 才放行。(CV2)
