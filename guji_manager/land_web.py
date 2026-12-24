@@ -1452,7 +1452,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
                 from .ai_hold import ai_overwrite_hold
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
-                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b))
+                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws)
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))

@@ -435,36 +435,45 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
 # ---- AI 级文意不改书文已有字（CV0 12-24 21:17Z；GM2 9f5f8e63 的总闸，GM3 补例外与单列表） ----
 
 _MIXED_GROUPS: list[frozenset] | None = None
+_MIXED_OVERRIDES: list[dict] = []
 
 
-def mixed_groups() -> list[frozenset]:
-    """混用字组登记表 cv ``config/near_groups/wenyi.json`` 里 ``wenyi_kind=mixed`` 且 layer=global 的组（用户 12-03 定、12-04 v2、12-12/13/14/23 增：
-    只按文意判、AI 不看图；現登記：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭）。``wenyi_kind=partial``（未末）不算，按先拦。
-    ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤某组的豁免。读不到登记表→空（不豁免、更严）。"""
-    global _MIXED_GROUPS
+def mixed_groups(book: str | None = None) -> list[frozenset]:
+    """混用字组登记表 cv ``config/near_groups/wenyi.json`` 里 ``wenyi_kind=mixed`` 且 layer=global 的组（只按文意判、AI 不看图；
+    现登记：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭；各组用户出处见该文件每组 why）。``wenyi_kind=partial``（未末）不算。
+    按书覆盖（顶层 overrides，``book`` 是书名，如全唐文日曰＝partial）：``book`` 字串里含该书名就按覆盖改（wenyi_kind 改了或 drop）。
+    ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤豁免。读不到登记表→空（不豁免、更严）。"""
+    global _MIXED_GROUPS, _MIXED_OVERRIDES
     if _MIXED_GROUPS is None:
-        out: list[frozenset] = []
+        out: list[tuple[str, frozenset]] = []
+        ov: list[dict] = []
         try:
             from . import _cv
             p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
             drop = set(_tier_cfg().get("keep_exempt_drop") or [])
-            for gid, g in (json.loads(p.read_text(encoding="utf-8")).get("groups") or {}).items():
+            for gid, g in (doc.get("groups") or {}).items():
                 if g.get("wenyi_kind") == "mixed" and g.get("layer", "global") == "global" and gid not in drop:
-                    out.append(frozenset(_fold(c) for c in g.get("chars") or []))
+                    out.append((gid, frozenset(_fold(c) for c in g.get("chars") or [])))
+            ov = [o for o in (doc.get("overrides") or []) if o.get("book")]
         except Exception:  # noqa: BLE001
-            out = []
+            out, ov = [], []
         _MIXED_GROUPS = out
-    return _MIXED_GROUPS
+        _MIXED_OVERRIDES = ov
+    if _MIXED_GROUPS and _MIXED_GROUPS and isinstance(_MIXED_GROUPS[0], tuple):
+        names = {o["group"] for o in _MIXED_OVERRIDES if o.get("book") and str(o["book"]) in str(book or "") and (o.get("drop") or o.get("wenyi_kind", "mixed") != "mixed")}
+        return [g for gid, g in _MIXED_GROUPS if gid not in names]
+    return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
 
 
-def keep_existing_exempt(cur: str | None, new: str | None, same=None) -> bool:
+def keep_existing_exempt(cur: str | None, new: str | None, same=None, book: str | None = None) -> bool:
     """AI 字改书文已有字时不拦的情形：两字码位归一后同字（``same``）；或同在登记表按文意定的字组里（混用字组只按文意判，己已巳等）。"""
     if not cur or not new:
         return False
     if cur == new or (same is not None and same(cur, new)):
         return True
     fa, fb = _fold(cur), _fold(new)
-    return any(fa in g and fb in g for g in mixed_groups())
+    return any(fa in g and fb in g for g in mixed_groups(book))
 
 
 def suspect_log(rows, path=None) -> None:

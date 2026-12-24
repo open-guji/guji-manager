@@ -448,7 +448,7 @@ def registered_variant(a: str, b: str) -> bool:
         return True
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋／本书自审通道的异义字照旧可改；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
@@ -462,6 +462,6 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if basis in AI_OVERWRITE_OK_BASIS:                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
     from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
-    if keep_existing_exempt(cur, new):
+    if keep_existing_exempt(cur, new, book=book):
         return None
     return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"
