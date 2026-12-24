@@ -864,6 +864,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["nonuser"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"]
                              and (r["level"] != "human" or _is_member_row(r))}
         report["member_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "human" and _is_member_row(r)}
+        # 还没收单的读者票（含用户本人在网站上点的）：换包不替他落，要靠 land-web；字与书文现字不同的单列出来，别看着像没事
+        report["reader_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "reader"}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
@@ -2140,7 +2142,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
         _pairs = collections.Counter((cur, n) for _a, cur, n, _c in kt)
         notes.append(f"保书文的 {len(kt)} 格按字对成 {len(_pairs)} 组（待审按组攒，不一格一张）：" + "；".join(f"{c}→{n}×{k}" for (c, n), k in _pairs.most_common(10)))
-    _mv = hold_report.get("member_val") or {}
+    _mv = {**(hold_report.get("reader_val") or {}), **(hold_report.get("member_val") or {})}
     if merge and _mv:
         # 会员（网站）最新点的字与书文现字不同：不算放行依据（CV0 12-24 只认用户本人），单列进待核，别丢
         _oc = {a: x.get("c") for a, x in _chars(old["char"])}
@@ -2148,7 +2150,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         if _diff:
             mvf = out_dir / f"member_vs_text_vol{vol:02d}.tsv"
             mvf.write_text("旧格号\t书文现字\t会员票字\n" + "".join(f"{a}\t{c}\t{v}\n" for a, c, v in sorted(_diff)), encoding="utf-8")
-            notes.append(f"会员票字与书文现字不同 {len(_diff)} 格（不算换字依据，书文不动），清单 {mvf.name}，交书线／待审")
+            notes.append(f"网站票（会员已确认、或读者／用户本人还没收单）的字与书文现字不同 {len(_diff)} 格：换包不替它落、不算换字依据，书文不动，清单 {mvf.name}，要落靠 land-web／待审")
     tsv = out_dir / f"old_new_cells_vol{vol:02d}.tsv"
     tsv.write_text(table_tsv(rows, vol, old["punct"], old["entity"]), encoding="utf-8")
     ra = remap_lib.load_ra(repo)
