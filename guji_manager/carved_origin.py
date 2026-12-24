@@ -19,6 +19,12 @@ from typing import Callable
 USER_IDS = frozenset({"member:KPMPK8HK", "anon:010088dc", "sheldon", "user"})
 
 
+def user_ids() -> frozenset:
+    """用户本人的账号：``USER_IDS`` ＋环境变量 ``GUJI_OWNER_IDS``（逗号分隔；公开仓不写账号，库里 submitted_by 还有 Sheldon 等显示名，由环境补）。"""
+    import os
+    return USER_IDS | frozenset(x.strip() for x in os.environ.get("GUJI_OWNER_IDS", "").split(",") if x.strip())
+
+
 def _extra(ev: dict) -> dict:
     p = ev.get("p") or ev.get("payload") or {}
     return {**(ev.get("extra") or {}), **(p.get("extra") or {})}
@@ -30,13 +36,22 @@ def _payload(ev: dict) -> dict:
 
 def _who(ev: dict) -> set[str]:
     p = _payload(ev)
-    return {str(x) for x in (ev.get("actor"), ev.get("reviewer"), ev.get("by"), p.get("by"), p.get("reviewer"), p.get("voter"), _extra(ev).get("voter")) if x}
+    return {str(x) for x in (ev.get("actor"), ev.get("reviewer"), ev.get("by"), ev.get("submitted_by"), p.get("by"), p.get("reviewer"), p.get("voter"), _extra(ev).get("voter")) if x}
+
+
+#: 库里真实的整簇点选标记（CV0 12-24 试跑核过）：事件 source=cluster_judge，或 extra.selection=整簇点选，或批名前缀；extra.not_gold 也是整簇点选批带的。
+CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-")
 
 
 def _base_how(ev: dict, key: tuple, requery) -> str | None:
     ex = _extra(ev)
-    if ex.get("cluster"):
+    src = str(ev.get("source") or ex.get("source") or "")
+    batch = str(ev.get("batch") or "")
+    if ex.get("cluster") or src == "cluster_judge" or ex.get("selection") == "整簇点选" or ex.get("not_gold") or batch.startswith(CLUSTER_BATCH_PREFIXES):
         return None if key in (requery or ()) else "cluster_pick"
+    if src == "web_vote":
+        return "card_self_judged"                   # 网站单格投票（本人）
+    # 字格网格卡 cold_start_char_card、逐格复核页 char-review*：是否单独点过查不到，按不算（CV0 试跑同口径）
     try:
         if float(ex.get("dwell_ms") or 0) > 0:
             return "card_self_judged"
@@ -45,9 +60,11 @@ def _base_how(ev: dict, key: tuple, requery) -> str | None:
     return None
 
 
-def classify_event(ev: dict | None, *, key: tuple | None = None, requery=(), user_ids=USER_IDS, event_of: Callable[[str], dict | None] | None = None,
-                   written_char: str | None = None, _depth: int = 0) -> tuple[str | None, str]:
+def classify_event(ev: dict | None, *, key: tuple | None = None, requery=(), user_ids=None, event_of: Callable[[str], dict | None] | None = None,
+                   written_char: str | None = None, inst_char: str | None = None, _depth: int = 0) -> tuple[str | None, str]:
     """→ (how | None, 原因)。``key``＝(册, u)，用来对 ``requery``；``written_char``＝本次要写的字（重落锚要同字）。"""
+    if user_ids is None:
+        user_ids = globals()["user_ids"]()
     if not ev:
         return None, "查不到来源事件"
     p = _payload(ev)
@@ -57,6 +74,8 @@ def classify_event(ev: dict | None, *, key: tuple | None = None, requery=(), use
         return None, f"来源事件级别不是 human（{p.get('level') or ev.get('level')}）"
     if not (_who(ev) & set(user_ids)):
         return None, "来源事件不是用户本人的票"
+    if inst_char and (_payload(ev).get("shape") or ev.get("value") or "") not in ("", inst_char):
+        return None, f"来源事件写的是「{_payload(ev).get('shape') or ev.get('value')}」，刻例标「{inst_char}」"
     ex = _extra(ev)
     if ex.get("replay_of"):
         if _depth >= 1 or event_of is None:
@@ -77,7 +96,7 @@ def classify_event(ev: dict | None, *, key: tuple | None = None, requery=(), use
 
 
 def origin_for_candidate(cand_id: str | None, *, admission_of: Callable[[str], dict | None], event_of: Callable[[str], dict | None],
-                         requery=(), user_ids=USER_IDS, written_char: str | None = None,
+                         requery=(), user_ids=None, written_char: str | None = None,
                          in_current_lib: Callable[[str], bool] | None = None) -> dict:
     """首位刻例 ``cand_id`` → ``{"cand_origin": {...}, "cand_u": u|None}``（缺的键不给，闸就待审）。
     ``admission_of(id)`` → 字形库 admissions 一行 {provenance, evidence(dict|json), u?, book?}；``event_of(id)`` → 来源事件。"""
@@ -104,7 +123,7 @@ def origin_for_candidate(cand_id: str | None, *, admission_of: Callable[[str], d
     if adm.get("provenance") != "human" or str(ev_json.get("level") or "").lower() != "human" or not ev_json.get("event"):
         return out                                   # 库里就不是 human 来路／没记来源事件：不给 cand_origin
     book = adm.get("book") or ev_json.get("book")
-    how, _why = classify_event(event_of(str(ev_json["event"])), key=(book, u), requery=requery, user_ids=user_ids, event_of=event_of, written_char=written_char)
+    how, _why = classify_event(event_of(str(ev_json["event"])), key=(book, u), requery=requery, user_ids=user_ids, event_of=event_of, written_char=written_char, inst_char=adm.get('char'))
     if how:
         out["cand_origin"] = {"level": "human", "how": how, "event": str(ev_json["event"])}
     return out
