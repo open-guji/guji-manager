@@ -110,7 +110,10 @@ def cmd_advance(a) -> None:
                     strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
-    _print({k: v for k, v in r.items() if k != "merge_report"})
+    _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
+    _mc = r.get("merge_check") or {}
+    if any(str(v).startswith("没比") for v in _mc.values()):
+        print(f"⚠ {r['book']} 并号闸有项没比（不是通过）：{_mc}", file=sys.stderr)
     for rep in r.get("merge_report") or []:
         for x in rep["conflicts"]:
             print(f"⚠ {r['book']} 第 {rep['page']} 页并号被拦：旧格 u{x['u']}「{x['char']}」不并进 {x['into']}（新格字「{x.get('new_char')}」"

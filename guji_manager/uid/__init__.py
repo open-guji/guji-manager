@@ -94,10 +94,17 @@ def _with_text(prev: list[Cell], pu: dict[str, int], text_by_u: dict | None, rul
 _LEVEL_RANK = {"human": 3, "reader": 2, "ai": 1}
 
 
+_RULINGS_STATUS: dict[str, str] = {}
+
+
 def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
     """{u: (裁定字, level)}：中心库该册现行点字决定（人裁 > 读者票 > AI，同级取最新）。取不到（没令牌、没工作区、网络）返回空，只在 stderr 提一句。
     GUJI_UID_RULINGS=0 关。并号闸（match.merge_conflict／merge_notes）靠它认出「旧格已有裁定」。"""
-    if os.environ.get("GUJI_UID_RULINGS", "") == "0" or not os.environ.get("GUJI_DATA_TOKEN"):
+    if os.environ.get("GUJI_UID_RULINGS", "") == "0":
+        _RULINGS_STATUS[book] = "没比：GUJI_UID_RULINGS=0"
+        return {}
+    if not os.environ.get("GUJI_DATA_TOKEN"):
+        _RULINGS_STATUS[book] = "没比：没有 GUJI_DATA_TOKEN，没读中心库裁定"
         return {}
     import sys as _sys
     try:
@@ -113,8 +120,10 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
             key = (_LEVEL_RANK.get(lv, 0), d.get("ts") or "")
             if int(u) not in best or key > best[int(u)][:2]:
                 best[int(u)] = (key[0], key[1], v, lv)
+        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定"
         return {u: (b[2], b[3]) for u, b in best.items() if b[0] > 0}
     except Exception as e:  # noqa: BLE001
+        _RULINGS_STATUS[book] = f"没比：读中心库裁定失败（{type(e).__name__}）"
         print(f"⚠ {book}：读不到中心库裁定（{type(e).__name__}），并号闸只看书文字", file=_sys.stderr)
         return {}
 
@@ -338,6 +347,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     text_by_u = {int(u): ch for cs in (bt.cells.values() if bt else []) for u, _b, ch in cs if ch and ch not in ("□", "〓")}
     ruling_by_u = _rulings_by_u(book)
     merge_report: list[dict] = []
+    merge_check = {"书文字": (f"已比：{len(text_by_u)} 个 u 的书文字" if text_by_u else "没比：没读到 book-text 的字（旧格字只靠账行 chars）"),
+                   "裁定": _RULINGS_STATUS.get(book, "没比")}
     nxt = _Counter(BT.issue_floor(led, bt))
     u_gap = (bt.floor() - led.u_max()) if bt else 0
     if u_gap > 0:
@@ -461,7 +472,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run,
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
