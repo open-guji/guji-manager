@@ -406,6 +406,9 @@ def plan_remap(store: ItemStore, cell_of_u) -> dict:
     return out
 
 
+REF_BY_CELL_KEYS = ("refc", "ref", "refh")      # 条目 doc 里按「格号」对位取的整理本字／参校字
+
+
 def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重切后格号变了，按 u 撤老开新") -> list[tuple[str, str, str]]:
     """撤老开新：老条目关成 closed（格号已不是它），新格开同 u 的条目，doc／fp 之外原样带过去，状态沿用（撤下的仍撤下，
     机器下一轮不会把人撤的放回）。返回 [(老 id, 新 id, 新格)]。不碰已有占位的格（conflict 只报）。"""
@@ -413,8 +416,11 @@ def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重�
     res = []
     for r, new in plan["move"]:
         nid = new_id(store.text_id, store.chapter, new, at, "remap:" + r["id"])
+        doc = dict(r.get("doc") or {})
+        for k in REF_BY_CELL_KEYS:      # 整理本字是按旧格号对位取的，格号变了会成邻格的字（汉书 2:1:4 候选排错，12-24）：不带过去，等下一轮按新格重取
+            doc.pop(k, None)
         store.put(None, op="open", by=by, why=f"{why}（自 {r['cell']}／{r['id']}）", at=at, id=nid, cell=new, fp="",
-                  state=r["state"], doc=dict(r.get("doc") or {}), src=f"remap:{r['id']}", u=r["u"])
+                  state=r["state"], doc=doc, src=f"remap:{r['id']}", u=r["u"])
         store.put(r, op="close", by=by, why=f"{why}（→ {new}／{nid}）", at=at, state="closed")
         res.append((r["id"], nid, new))
     for r, new in plan["done"]:
