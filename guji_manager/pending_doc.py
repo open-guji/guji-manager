@@ -25,6 +25,35 @@ def vol_of(text_id: str, n: int) -> str:
     return f"{int(n):02d}" if text_id == DIANBEN_ID else f"{int(n):03d}"
 
 
+_WIDTH_SEEN: dict[str, int] = {}     # 书 → 上次读到待审的册号位数（进程内缓存）
+
+
+def vol_candidates(text_id: str, n: int) -> list[str]:
+    """网站册号可能的写法，按可能性排：上次读到的位数、殿本两位、其余三位、再两位、一位。书不同位数不同（史記、汉书、后汉书、三国志
+    两位，全唐文三位，脉经等可能不补零），读不到就换写法，不要把「没读到」当成「没有待审」（12-24 SJ：vol_of('988g3f0wsu',3)='003' 读成空）。"""
+    first = _WIDTH_SEEN.get(text_id) or (2 if text_id == DIANBEN_ID else 3)
+    out: list[str] = []
+    for w in (first, 2, 3, 1):
+        v = f"{int(n):0{w}d}"
+        if v not in out:
+            out.append(v)
+    return out
+
+
+def fetch_pending_doc_n(text_id: str, n: int, **kw) -> dict:
+    """按册序号读待审，自动试各种册号写法，取第一个 found 的；都没有才返回 found:false（带 tried）。"""
+    last: dict = {"found": False, "cells": []}
+    tried: list[str] = []
+    for v in vol_candidates(text_id, n):
+        doc = fetch_pending_doc(text_id, v, **kw)
+        tried.append(v)
+        if doc.get("found"):
+            _WIDTH_SEEN[text_id] = len(v)
+            return {**doc, "vol": v}
+        last = doc
+    return {**last, "tried": tried}
+
+
 def pending_doc_url(book: str, vol: str, base: str | None = None) -> str:
     b = (base or os.environ.get("GUJI_DATA_URL") or "https://data.open-guji.com").rstrip("/")
     return f"{b}/v1/web/pending-doc?" + urllib.parse.urlencode({"book": book, "vol": vol})

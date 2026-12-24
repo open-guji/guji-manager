@@ -1729,9 +1729,9 @@ def _is_recheck(item: dict) -> bool:
 
 def live_pending(text_id: str, chapter: str) -> dict | None:
     """读者侧待审（Worker /v1/web/pending-doc，由条目现拼，只含开着、没落定的格）。读失败返回 None（不当成没有待审）；没有待审返回 cells=[]。"""
-    from .pending_doc import PendingDocError, fetch_pending_doc, vol_of
+    from .pending_doc import PendingDocError, fetch_pending_doc_n
     try:
-        return fetch_pending_doc(text_id, vol_of(text_id, int(chapter)), timeout=30)
+        return fetch_pending_doc_n(text_id, int(chapter), timeout=30)
     except PendingDocError:
         return None
 
@@ -2538,11 +2538,11 @@ def _site_probe(text_id: str, books: list[str]) -> None:
     不一致或读不到只告警，不拦收单。"""
     if not books:
         return
-    from .pending_doc import fetch_pending_doc, probe_site, vol_of
+    from .pending_doc import fetch_pending_doc_n, probe_site
     b = books[0]
     try:
-        vol = vol_of(text_id, int(chapter_of(b)))
-        msg = probe_site(text_id, vol, fetch_pending_doc(text_id, vol, script="guji-collect-probe", timeout=30))
+        doc = fetch_pending_doc_n(text_id, int(chapter_of(b)), script="guji-collect-probe", timeout=30)
+        msg = probe_site(text_id, doc.get("vol") or (doc.get("tried") or ["%03d" % int(chapter_of(b))])[0], doc)
     except Exception as e:  # noqa: BLE001
         msg = f"站点探测 {text_id}/{b} 没做成（只告警）：{type(e).__name__}: {str(e)[:120]}"
     if msg:
