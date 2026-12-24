@@ -562,7 +562,7 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 
 def undone_pair_votes(rows: list[dict]) -> list[dict]:
     """被同一投票人撤销的整簇票（via=pair，之后有同人同条目的 pair_undo）：已落字的要撤回，所以单独列出。"""
-    from .feedback.web_votes import drop_undone_pair_votes
+    from .feedback.web_votes import drop_undone_pair_votes, is_cluster_vote
     by_item: dict[str, list[dict]] = {}
     for r in rows:
         v = r.get("value") or {}
@@ -571,7 +571,7 @@ def undone_pair_votes(rows: list[dict]) -> list[dict]:
     out = []
     for vs in by_item.values():
         kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
-        out += [x for x in vs if x.get("via") == "pair" and id(x) not in kept]
+        out += [x for x in vs if is_cluster_vote(x) and id(x) not in kept]
     return out
 
 
@@ -2254,7 +2254,7 @@ def run_undo_pairs(text_id: str, *, apply: bool = False, root: Path = Path.home(
     from .textid import require_text_id
     from .decisions_client import DecisionsClient
     from .volkey import spellings
-    from .feedback.web_votes import drop_undone_pair_votes
+    from .feedback.web_votes import drop_undone_pair_votes, is_cluster_vote
     from .feedback import web_inbox
     text_id = require_text_id(text_id, what="书 ID")
     db = _d1()
@@ -2273,7 +2273,7 @@ def run_undo_pairs(text_id: str, *, apply: bool = False, root: Path = Path.home(
             continue
         kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
         for x in vs:
-            if x.get("via") == "pair" and id(x) not in kept:
+            if is_cluster_vote(x) and id(x) not in kept:
                 u_ = max((y for y in undos if y.get("voter") == x.get("voter")), key=lambda y: int(y.get("ts") or 0), default=None)
                 pairs.append((x, u_ or {}))
     res: dict = {"checked": len(pairs), "cells": [], "skipped": [], "applied": False}

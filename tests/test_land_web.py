@@ -916,3 +916,36 @@ def test_newer_rulings_after_landing_commit():
             {"id": "evt_c", "ts": "2026-12-20T02:00:00Z", "level": "human", "batch": "revert-x"},
             {"id": "evt_d", "ts": "2026-12-21T02:00:00Z", "level": "ai", "value": "氏"}]
     assert [x["id"] for x in L.newer_rulings(rows, t)] == ["evt_d"]
+
+
+def test_group_with_grp_is_held_and_undone():
+    """同字逐图确认组（via=group 且带 grp，Web 12-24 22:14Z）：同整簇票——缓落、被 pair_undo 撤；不带 grp 的 group 票照旧；撤销只撤同 grp、同条目的票。"""
+    import time
+    from guji_manager.feedback.web_votes import drop_undone_pair_votes, is_cluster_vote, pair_hold_due_ms
+    now = int(time.time() * 1000)
+    g1 = {"item": "pi_1", "voter": "M", "ts": now, "via": "group", "grp": "戟戟", "char": "戟", "choice": "char"}
+    g_nogrp = {"item": "pi_2", "voter": "M", "ts": now, "via": "group", "char": "戟", "choice": "char"}
+    p1 = {"item": "pi_3", "voter": "M", "ts": now, "via": "pair", "char": "戟", "choice": "char"}
+    assert is_cluster_vote(g1) and is_cluster_vote(p1) and not is_cluster_vote(g_nogrp)
+    assert pair_hold_due_ms(g1) and pair_hold_due_ms(p1) and pair_hold_due_ms(g_nogrp) is None   # 带 grp 缓、不带 grp 不缓
+    old = now - 3 * 3600 * 1000
+    assert pair_hold_due_ms({**g1, "ts": old}) is None                                          # 过了缓冲期照落
+    undo = {"item": "pi_1", "voter": "M", "ts": now + 5, "via": "pair_undo", "choice": "unsure", "grp": "戟戟"}
+    assert drop_undone_pair_votes([g1, dict(undo)]) == []                                       # 撤销后不落（撤销票本身也不往下走）
+    # 同条目、同投票人但 grp 不同：不撤
+    other = {**g1, "grp": "戈戈"}
+    assert drop_undone_pair_votes([other, dict(undo)]) == [other]
+    # 不带 grp 的 group 票：撤销不动它
+    nog2 = {**g_nogrp, "item": "pi_1"}
+    assert drop_undone_pair_votes([nog2, dict(undo)]) == [nog2]
+    # 只撤销部分格：每格各一张撤销票，没撤的格照落
+    g2 = {**g1, "item": "pi_4"}
+    assert drop_undone_pair_votes([g1, g2, dict(undo)]) == [g2]
+
+
+def test_triage_holds_group_vote_with_grp():
+    from guji_manager.feedback import web_votes as W
+    import time
+    v = {"item": "pi_1", "voter": "M", "ts": int(time.time() * 1000), "via": "group", "grp": "戟戟", "a": "1:1:1", "char": "戟", "choice": "char"}
+    out = W.triage([v], "x", {})
+    assert any("整簇票缓落" in w for _, w in out.skipped)
