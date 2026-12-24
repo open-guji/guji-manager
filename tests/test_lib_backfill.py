@@ -475,3 +475,12 @@ def test_select_variant_pooled_and_reviewed_pairs():
     pool: list = []
     cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), pooled_chars=frozenset("黑黒"), ok_chars=frozenset("為爲"))
     assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"]}
+
+
+def test_book_text_chars_reads_whole_text(tmp_path):
+    """整理本全文里的字：book-text 仓 Book/<id 倒数三位>/<id>/default/*.char.json 的 cells.c；缺仓返回空集。"""
+    d = tmp_path / "Book" / "y" / "w" / "w" / "99k3i35yww" / "default"
+    d.mkdir(parents=True)
+    (d / "1.char.json").write_text('{"pages":[{"page":1,"columns":[{"col":1,"cells":[{"a":"5:1:1","c":"陰","u":1},{"a":"5:1:2","c":"隂","u":2}]}]}]}', encoding="utf-8")
+    assert LB.book_text_chars("99k3i35yww", tmp_path) == frozenset("陰隂")
+    assert LB.book_text_chars("99k3i35yww", tmp_path / "none") == frozenset()

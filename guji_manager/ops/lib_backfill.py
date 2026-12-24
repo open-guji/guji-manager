@@ -46,6 +46,7 @@ from ..variant_pool import has_variant_partner  # noqa: F401  （叶子模块：
 import collections
 import datetime
 import json
+import os
 from contextlib import closing
 import sqlite3
 from pathlib import Path
@@ -89,6 +90,42 @@ def _book_fold_chars() -> frozenset:
         from ..review.seg_defect import book_id_of
         return BOOK_FOLD_CHARS.get(book_id_of(workspace_root()), frozenset())
     except Exception:      # noqa: BLE001 —— 没有工作区（单测）：不跳过任何字对
+        return frozenset()
+
+
+def book_text_chars(book_id: str, book_text: str | Path | None = None) -> frozenset:
+    """本书整理本**全文**里出现过的字（book-text 仓 `Book/<id 倒数三位>/<id>/default/*.char.json` 的 cells.c）。
+    CV4 12-24：只数现行包 align_ref 会漏（脉经 陰 全书 11 处、册1 2 处，包里对不上格的就读不到），所以真对手判定以全文为准。
+    仓位置：参数 → 环境变量 `GUJI_BOOK_TEXT_DIR` → `~/open-guji/book-text`；找不到返回空集（再用 `book_ref_chars` 兜底）。"""
+    root = Path(book_text or os.environ.get("GUJI_BOOK_TEXT_DIR") or Path.home() / "open-guji" / "book-text")
+    d = root / "Book" / book_id[-3] / book_id[-2] / book_id[-1] / book_id / "default"
+    out: set = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            c = o.get("c")
+            if isinstance(c, str):
+                out.update(c)
+            for v in o.values():
+                if isinstance(v, (dict, list)):
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    try:
+        for f in sorted(d.glob("*.char.json")):
+            walk(json.loads(f.read_text(encoding="utf-8")).get("pages") or [])
+    except Exception:      # noqa: BLE001
+        return frozenset()
+    return frozenset(out)
+
+
+def _book_text_chars_here() -> frozenset:
+    try:
+        from .._cv import workspace_root
+        from ..review.seg_defect import book_id_of
+        return book_text_chars(book_id_of(workspace_root()))
+    except Exception:      # noqa: BLE001
         return frozenset()
 
 
@@ -590,6 +627,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     chars_before = sum(1 for v in state["counts"].values() if v > 0)
     stat: collections.Counter = collections.Counter()
     picks, rejected, steal = [], [], []
+    book_text_chars_all = _book_text_chars_here()   # 整理本全文里的字（取不到＝空集，退回只看包里 align_ref）
     variant_flag: dict[str, list[str]] = {}    # 「字|伴字」→ 照常入库但记旗的格（伴字库里没有、整理本也没出现）；满 5 枚的字对由书线看这 5 枚，见到另一形整对进池
     variant_indep: dict[str, list[str]] = {}   # 册 → 靠「独立字形证据」照常入库的同义异体格
     variant_pool: dict[str, list[str]] = {}    # 册 → 待核池格键（同义异体只凭参校放行的，不入库）
@@ -604,11 +642,11 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
         gm = _seed_cells(root, b, "glyph_match") if match_ref_gap > 0 and "match_ref" in channels else None
         ref_pool_b: list = []
         notes_b: dict = {}
-        lib_info_b = LibInfo(dbp, (f"v2:{b}:", f"v2:{b.zfill(2)}:"))
+        lib_info_b = LibInfo(dbp, ("v2:",))      # 本书＝整部书：本机库里 v2: 开头的（各册）自动例都算本书自动例
         cand, st = select(sa, state, human, channels=channels, cap=cap, tier_c=tier_c, thin=thin,
                           gm=gm, match_ref_gap=match_ref_gap, pool=ref_pool_b, fold_chars=_book_fold_chars(),
                           ref_of=ref_char_reader(root, b),
-                          lib_info=lib_info_b, notes=notes_b, ref_chars=book_ref_chars(root, b),
+                          lib_info=lib_info_b, notes=notes_b, ref_chars=book_ref_chars(root, b) | book_text_chars_all,
                           pooled_chars=_book_pairs(BOOK_PAIR_POOLED), ok_chars=_book_pairs(BOOK_PAIR_REVIEWED_OK))
         if ref_pool_b:
             variant_pool.setdefault(b, []).extend(ref_pool_b)
