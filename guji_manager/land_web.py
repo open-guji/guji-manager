@@ -1389,7 +1389,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _lvl == "ai" and not _land_stop.ai_allowed():
                     _why2 = "AI 级排后（GUJI_LAND_STOP_AI=1 才放）"
                 else:
-                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol))
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"))
                 if _why2:
                     slow["停落名单第二道（框／AI 级）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why2))

@@ -125,8 +125,11 @@ def test_frame_check_cases(monkeypatch):
     moved = _led([led[0]["cells_sha"] and led[0], {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [100, 100, 20, 20]}, "chars": {"1:5:1:1": "甲"}}])
     why, det = LS.frame_check(v, moved)
     assert "框对不上" in why and det["then_box"] == [10, 10, 20, 20] and det["now_box"] == [100, 100, 20, 20]
-    changed = _led([led[0], {"cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": {"1:5:1:1": [11, 11, 20, 20]}, "chars": {"1:5:1:1": "乙"}}])
-    assert "字变了" in LS.frame_check(v, changed)[0]
+    # 字：比「投票时所见字」与「书文现字」，不比票字；改字票（票字≠书文）本来就该落
+    assert LS.frame_check(v, led, text_char="甲")[0] is None
+    assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="乙")[0]
+    assert LS.frame_check(v, led, text_char="□")[0] is None            # 书文现在是 □：字不比
+    assert LS.frame_check({**v, "char": "丙"}, led, text_char="甲")[0] is None   # 票字是新字，不拦
     assert "page_sha" in LS.frame_check({"u": 7, "a": "5:1:1"}, led)[0]                    # 老票没记戳
     assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, led)[0]
     assert "没记框" in LS.frame_check(v, _led([{"cells_sha": "OLD", "map": {"1:5:1:1": 7}}, {"cells_sha": "NEW", "map": {"1:5:1:1": 7}}]))[0]

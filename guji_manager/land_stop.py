@@ -128,10 +128,12 @@ def _row_cell(row: dict, u: int):
     return None
 
 
-def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5) -> tuple[str | None, dict]:
+def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None) -> tuple[str | None, dict]:
     """逐格比框：返回 (不落原因｜None＝对得上, 明细 {then_box, then_char, now_box, now_char, iou})。
 
-    「投票时看到的」＝账里 (页, cells_sha=票的 page_sha) 那一行里这个 u 的框和字；「现在的」＝同页账里最后一行（现行）这个 u 的框和字。
+    「投票时看到的」＝账里 (页, cells_sha=票的 page_sha) 那一行里这个 u 的框和字；「现在的」＝同页账里最后一行（现行）这个 u 的框，和 book-text 现行这个 u 的书文字（``text_char``）。
+    框每票都比，不论格号变没变（账挪号时格号可能看着一样）。字比的是「投票时页面上显示的现字」和「现在这个 u 的书文字」，**不是票字**（票字是用户选的新字，改字票本来就和书文不同）；
+    投票时那一行账没记字、或书文现在是 □／空，字这一项不比。
     票没记 page_sha（老票、点名表、事件里没有）＝记不到投票时的框，**比不了就当对不上**，不落、单列；账读不到、账里没有那一行、
     两边任一边账没记框也同样。框 IoU < ``iou_min``，或两边都有字却不同＝对不上。"""
     det: dict = {}
@@ -164,6 +166,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5) 
     det["iou"] = round(_iou(o[1], c[1]), 3)
     if det["iou"] < iou_min:
         return f"框对不上（IoU {det['iou']}＜{iou_min}）", det
-    if o[2] and c[2] and o[2] != c[2]:
-        return f"账里这格的字变了（{o[2]}→{c[2]}）", det
+    det["text_char"] = text_char
+    if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○" and o[2] != text_char:
+        return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
     return None, det
