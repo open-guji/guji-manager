@@ -43,7 +43,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
                                       "notes", "readers", "import", "reconcile", "audit", "compact"])
-    p.add_argument("book", help="册号（如 vol04）")
+    # compact 整个工作区一起做，位置写 all：解析成空串，入口的「带册号要有 books/<册>.yaml」检查才不会拦它
+    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact 写 all")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
     p.add_argument("--chapter", default=None, help="章号 NNN（缺省按册配置推）")
@@ -320,7 +321,7 @@ def _compact(a) -> int:
         data = Path(data_root(Path(w).resolve()) or w)
     else:
         sys.exit("✗ 要 -w <工作区> 或 --data <数据目录>")
-    if a.book != "all":
+    if a.book:
         sys.exit("✗ compact 是整个工作区一起做的：册号位置写 all")
     keep = {x.strip() for x in Path(a.keep).read_text(encoding="utf-8").split() if x.strip()} if a.keep else set()
     rep = P.compact_data(data, keep, apply=a.apply and not a.dry_run)
@@ -363,6 +364,8 @@ def _frame_added(a, ws, store, done, us, by) -> None:
 def cmd_pending(a) -> int:
     if a.action == "compact":
         return _compact(a)
+    if not a.book:
+        sys.exit("✗ 只有 compact 能写 all，别的动作要给册号")
     data, text_id, chapter, ws = _loc(a)
     a.text_id_resolved = text_id
     if a.action == "audit":

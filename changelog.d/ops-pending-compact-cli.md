@@ -1,0 +1,1 @@
+- `guji pending compact all` 不再要求工作区里有 `books/all.yaml`（此前经 `guji` 总入口一律报缺册配置）。
