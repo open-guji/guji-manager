@@ -6,6 +6,33 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.132] - 2026-12-24
+
+> 发版说明（GM2）：①**换包保现字门**（所有书）：上机前任何书不许用 cv v0.12.21 以上的包换书文；GUJI_SWAP_USER_ONLY=0 要同时写 GUJI_SWAP_USER_ONLY_WHY，执行机和定时环境不许设 ②并号闸 12-22 那版从没触发过，这版第一次真生效（闸 B 只报不拦，读不到会报「没比」）③land-web：整簇点选缓 60 分钟落、撤销按投票人处理；`--undo-pairs` 缺省只列，第一次真撤回前先看干跑清单；停落名单与落前比格缺省不生效（GUJI_LAND_STOP 不设行为不变，汉书、后汉书、三国志、脉经的停落开关不在发版里解除）④不进字形库的批名表按整批名全等（要前缀明写 *）⑤决定写入口：actor／level／kind 不认的值拒收；按 u 查决定必须带册；核锚框、整批对不上拒写 ⑥交单预检按书 cv 下限、cv v0.12.17–21 重跑到 row_segment 或更早的步被拦 ⑦页图缺了从源件现做（guji source restore）：删 R2 页图前须按 ai-team domain/GM/GM2/页图现做前提-253d1988-1224.md 验过 ⑧待审合并不丢新卡、guji pending compact 缺省只试算、**不许真跑 --apply**（压缩删历史版本不可恢复，需先有用户原话和整表备份）⑨本书自审（GUJI_SELF_REVIEW，默认关）：这一版不许打开 ⑩邻格闸／窗口闸缺省关，参校字不在候选里那道缺省开 ⑪test_web_votes 撞名、cv 门面、import 环等 dev 红测试已修。
+
+- close-check 2f 整列漏切自检：夹注一格盖多行（jiazhu_lump_cells）在 detail 里列出 页:列:格×高比/墨行（前 60 个），`--json` 的 data.jiazhu_lump_cells 给全量（≤500）；只告警。(CV2)
+- PATCH（12-24，GM2，CV4 页边缺口提示）：`seg align-gate` 疑切分只看切分侧证据——frag／bleed／seg_kind／wide 旗占比≥20%，或命中列格数≠全册最常见列格数且该列有切分旗（bleed 含边线、frag、wide、seg_kind）→ 疑切分；列格数不符单独不报（标题列、夹注列、署名列、末列合法短）；其余（读字差、整列没对上）判「未对位·待审」，不挡、不放行，cv 的 ref_hint 当候选。旧判据（库首位分≥0.96 当切分好证据）留作 `--legacy` 对照。回放：朱楓林集 2 疑切分 19→3（CV4 清的 12 页及 p77、p44:3 误报全落「未对位」，p5、p20、p45:1 仍疑切分），汉书 38 有 1 处（2:4）由疑切分转未对位，汉书 36、后汉书 01 前后相同。
+- DecisionsClient.submit／submit_many 写入口取值检查：extra._ev.actor（从 cv Event 读：user/model/align）、level（human/ai/machine/reader，model 当 ai）、kind（cv Kind＋figure/unrec/seg_defect/nochar_ack）不认的值拒收并写明合法值。
+待审合并：补康熙04/汉书26 模拟的回归测试（旧本地副本不把 resolved 卡退回 open）。
+- PATCH（12-24，GM2，CV0 汉书 28:2:1）：并号再加一道闸（uid/match.py 第 4 步）：被并旧格有字（书文或裁定）、新格字已知且不同于旧格字、新格的高或宽 ≥1.8×旧格 → 不记 into，记 gone 并进 merge_conflicts（新格盖住了不止一个字）；空白旧格、新格字未知、新格字＝旧格字都照并。历史账回放（旧格书文有字且比≥1.8 的并号）：汉书 15、后汉书 31、三国志 25、脉经 3、康熙 1，共 75，同字误拦 1（加了「新格字＝旧格字照并」后为 0）。
+- PATCH（12-24，GM2）：并号闸真正生效 + 闸 B 只报不拦。以前 `_prev_cells` 的旧格 c／r 一直是空的（账行没记字、也没读裁定），12-22 的 merge_conflict 从没触发过；现在 advance 用 book-text 的 u→字补旧格字（c），再用中心库该册现行点字决定（人裁>读者票>AI，取不到只在 stderr 提一句，GUJI_UID_RULINGS=0 关）补裁定字（r）。advance 返回值加 merge_report，CLI 在 stderr 报每条（带裁定级别）：并号被拦（旧格有字且字不同／新格大 1.8 倍以上）→ 旧格记 gone；闸 B：并号时幸存号上有裁定、新格字≠裁定字 → 只报（merge_notes）不拦。回放汉书 28 第 2 页（12-10 账 → job26981 包，book-text dev）：u2「定」、u4「庫」、u6「書」、u25、u27、u48 共 6 个并号被拦并报出；u8／u10／u12 并进空白旧格照并。
+- 重要（12-24，GM2）：**12-22 的并号闸（da13c205 merge_conflict）从没触发过**——`_prev_cells` 从不填旧格的字和裁定，闸读到的字永远是空。本次是它第一次真生效；`advance` 返回值加 `merge_check`（书文字／裁定各自「已比」或「没比：原因」），读不到时 stderr 报「并号闸有项没比（不是通过）」，不静默、也不让整册崩。
+- 本书自审（默认关）：新增 `tools/dianjiao/ai_hold/书线看图放行格.tsv`（逐格：ws、册、u、字、现字、看图结论=看清、复核会话、依据出处、日期，缺列／通配不生效）和 `ai_hold.self_reviewed`；`GUJI_SELF_REVIEW=<书ID,书ID>` 按书启用（无全开写法）。启用后 land-web（--from-batch、点名 --cell-file）对「批未列入已复核批」的 AI 级格，只放清单里逐格登记的，登记的现字与书文现字对不上（过期）就不落，夹注半格不放，记 ai 级。旧版不认这个文件，只会拦不会放。
+- 本书自审补强：自审路径拒同义异体对／同拆判组／易混对（pair_blocked，读不到 cv 也拒）；登记行「依据出处」必须含文件路径或消息号；清单可加第 10 列「抽查人」（可空，不影响放行）。
+- 自审另拒 AI 字为 己／已／巳（图上分不出，走文意）；land-web 事件票分流抽成 route_event_vote（原样挪出，便于测试），自审 AI 票同 u 有读者票（本人未收单票／会员票）字不同不落，读量只读自审登记的 u。
+- 换包保字（CV0 12-24，所有书）：书文有实字、新包字不同时，依据只是读者票／AI 级／会员网站票的逐格裁定不再把书文改成包字，保现字、进 keep_text 清单（报告另记 ruling_not_user）；只认用户本人的裁定。书文 □ 时裁定仍可落字。`GUJI_SWAP_USER_ONLY=0` 恢复旧行为。
+- 换包保字例外通道：env `GUJI_SWAP_FIX_LIST=清单.tsv`（表头 书／册／u／现字／新字／依据，逐格、不收通配），现字、新字都对得上才放行改字（报告 fix_list）；会员票字与书文现字不同的格单列 `member_vs_text_volNN.tsv`，不算换字依据。
+- `GUJI_SWAP_USER_ONLY=0` 会关掉整道保现字门：必须同时给 `GUJI_SWAP_USER_ONLY_WHY=理由`，执行机（有 GUJI_JOB_ID）不许设，否则整册不换；关掉时打印醒目告警并写进换包记录。
+- `land --text`（text_plan）也走同一套逐格裁定：用户本人裁定、包字＝裁定字才改书文实字，读者票／AI／会员不改；认 `GUJI_SWAP_FIX_LIST`；读不到裁定（无令牌）退回只认人裁保护。换包报告里「网站票（会员已确认、或读者／用户本人没收单）与书文现字不同」的格单列 `member_vs_text_volNN.tsv`。
+- 读不到逐格裁定（中心库不可达／令牌缺／读到一半失败）：`land --text` 的计划带 `rulings_unread`、醒目写「这份计划不能拿去落」，带 `--text-apply` 时不落；换包（含 land-text 落书文、finish-merged）原有的「读不到就不换」不变，执行机（有 GUJI_JOB_ID）上也不许用 `GUJI_SWAP_NO_AI_HOLD_REASON` 强行换。读到空（这册确实没有裁定）照常放行。
+- 换包：同一列里被保现字门留住的格（新包字≠书文）≥4 格时单独报警（notes＋stderr，`⚠ 整列新包字与书文现字不同`），像对位错位或读字整列跑偏，交 CV 查（脉经 5:34:9）。
+- 换包：有改号格（含旧半格并成整格）时提示换完跑 `guji pending remap <册> --apply`，让站上开着的待审卡按 u 跟到新格（脉经 5:46:3:2b→46:3:2）。
+- PATCH（12-24，GM3，Model 查出）：`tools/dianjiao/build_segments_v2.py` 的 `--pages` 缺省改为整册（原缺省 1-204 会静默丢掉 204 页以后的尾段，漢書、後漢書、三國志超长册因此漏标）；带 `--pages 起-止` 仍只出该范围；加 tests/test_build_segments_v2.py。
+- 文意判字候选与对位闸（GM3 12-24，所有书，PATCH）：①出题补整理本字（CV3 D 方案：原候选＋整理本字＋库首位＋無字，不展开近形组）；①（缺省关，env GUJI_CAND_D=1 才并入；CV3 重核后启用）；②放行前新增 `ref_not_in_cand`（整理本字不在候选里且放行字≠整理本字 → 不放、退待审）与 `neighbor_shift`（放行字等于邻格整理本字、出题前书文窗口与整理本窗口对不上 → 不放／不送判，说明写「书文与整理本对位不一致」），接在 wenyi-batch、near-wenyi、majority、写入一致闸与 `glyph_wenyi_problem`；③批记录存候选来路、各路理由、全上下文、邻格整理本字、提示词指纹；prep 加 `--products` 才做对位比对。代码 `cand_gate.py`，说明 `doc/3-文意与知识/候选与对位闸.md`。
+- 邻格闸／窗口闸（neighbor_shift）缺省关（CV0 12-24），env GUJI_NEIGHBOR_GATE=1 才开；参校字不在候选闸缺省开。
+- PATCH（12-24，用量总览；Sheldon 定「页图按需重建、删冷册」）：`guji source pull` 遇到 R2 上没有的页图，从源件现做并逐页对 sha（`text-crops`、`col_ink_check`、页面范围检测同）；新增 `guji source restore <书id> <册> [--out 清单] [--upload]` 核对／传回。要装 djvulibre、poppler-utils。人工处理过的页不能现做，不删。
+- PATCH（12-24，用量总览；Sheldon「主库压缩：都可以做」）：`guji db pull／sync` 合并待审条目文件时，本地比库里同一条目旧的版本不再接在后面（为历史压缩做准备：没拉过的工作区不会把条目退回旧状态）。新增 `guji pending compact all -w <工作区> [--keep <条目 id 表>] [--apply]`：每个条目只留现行版，复审过的和表里的整条留；缺省只试算。**压缩要等各机都升到带这次合并修复的版本后再做，别自己先跑。**
+
 ## [0.8.131] - 2026-12-24
 
 > 发版说明（GM2）：①交单预检按书 cv 下限（tools/dianjiao/cv_floor_by_ws.json：全唐文 v0.12.21、脉经 v0.12.22、殿本 v0.12.21）②字形库入口按批名前缀挡 AI 批 ③码位归一：用户定过全书归一的对（別→别）人裁级也过码位表 ④写决定入口核锚框、整批对不上拒写；land-web 给本人同字票补确认事件 ⑤verify_cv 把 cv 钉解成提交号再比（tag 对象号不再误判）⑥dev 红测试修复（cv 门面、import 环）⑦已复核批名单支持通配（fnmatch），加 zuzi-ai 批 ⑧land-web 同字本人票补确认事件，票后有更晚且字不同的人裁则不补。待审合并丢旧版本（aeeece96）、guji pending compact 未带，等「少见字头待审」线审。

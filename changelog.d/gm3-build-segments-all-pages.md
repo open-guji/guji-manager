@@ -1,1 +1,0 @@
-- PATCH（12-24，GM3，Model 查出）：`tools/dianjiao/build_segments_v2.py` 的 `--pages` 缺省改为整册（原缺省 1-204 会静默丢掉 204 页以后的尾段，漢書、後漢書、三國志超长册因此漏标）；带 `--pages 起-止` 仍只出该范围；加 tests/test_build_segments_v2.py。
