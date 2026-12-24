@@ -282,6 +282,9 @@ def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: i
     bx = (card_box or {}).get("xywh") if isinstance(card_box, dict) else None
     if not bx or len(bx) != 4:
         return None, det
+    if card_box.get("backfill") or not card_box.get("cells_sha"):      # 事后补的框（backfill＝补框工具标）或没有页状态戳（box.cells_sha）：不是投票时的框，当没有框，本道不采信
+        det["backfill" if card_box.get("backfill") else "nosha"] = True
+        return None, det
     det.update({"basis": "card", "card_box": list(bx), "card_cells_sha": card_box.get("cells_sha"), "card_page_img_sha": card_box.get("page_img_sha")})
     if card_u is not None and u is not None and int(card_u) != int(u):
         return f"卡上的 u={card_u} ≠ 票的 u={u}", det

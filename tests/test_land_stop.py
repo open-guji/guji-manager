@@ -181,15 +181,24 @@ def test_classify_samechar_goes_to_own_list():
 
 def test_card_frame_check():
     cord = {"image": {"sha256": "aaa"}, "cells": [{"a": "5:1:1", "box": [100, 100, 50, 50]}]}
-    cb = {"xywh": [102, 98, 50, 50], "page_img_sha": "aaa"}
+    cb = {"xywh": [102, 98, 50, 50], "page_img_sha": "aaa", "cells_sha": "s1"}
     assert LS.card_frame_check(cb, cord, "5:1:1", 7)[0] is None
     assert LS.card_frame_check(None, cord, "5:1:1", 7) == (None, {"basis": "nobox"})              # 老卡：本道不判
     assert LS.card_frame_check({"cells_sha": "x"}, cord, "5:1:1", 7)[1]["basis"] == "nobox"
-    why, det = LS.card_frame_check({"xywh": [400, 400, 50, 50], "page_img_sha": "aaa"}, cord, "5:1:1", 7)
+    why, det = LS.card_frame_check({"xywh": [400, 400, 50, 50], "page_img_sha": "aaa", "cells_sha": "s1"}, cord, "5:1:1", 7)
     assert why and "对不上" in why and det["iou"] == 0
     why, det = LS.card_frame_check({**cb, "page_img_sha": "bbb"}, cord, "5:1:1", 7)
     assert why and det["imgdiff"]                                                                # 页图换版：归一不了不落
-    assert LS.card_frame_check({"xywh": cb["xywh"]}, cord, "5:1:1", 7)[0] is None                # 缺 sha 当同版直比
+    assert LS.card_frame_check({"xywh": cb["xywh"], "cells_sha": "s1"}, cord, "5:1:1", 7)[0] is None      # 缺页图 sha 当同版直比
     assert LS.card_frame_check(cb, cord, "5:1:9", 7)[0]                                         # 书文没这格的框
     assert LS.card_frame_check(cb, None, "5:1:1", 7)[0]
     assert LS.card_frame_check(cb, cord, "5:1:1", 7, card_u=8)[0]
+
+
+def test_card_frame_backfill_or_no_stamp_is_no_box():
+    cord = {"cells": [{"a": "5:1:1", "box": [100, 100, 50, 50]}]}
+    far = {"xywh": [900, 900, 50, 50], "cells_sha": "s1"}
+    assert LS.card_frame_check(far, cord, "5:1:1", 7)[0]                                         # 框真不对：不落
+    for bad in ({**far, "backfill": True}, {"xywh": far["xywh"]}):                              # 补的框／没页状态戳：当没有框，不采信也不算通过
+        why, det = LS.card_frame_check(bad, cord, "5:1:1", 7)
+        assert why is None and det["basis"] == "nobox" and ("backfill" in det or "nosha" in det)
