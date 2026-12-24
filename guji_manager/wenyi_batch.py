@@ -178,7 +178,7 @@ def prep(a) -> int:
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
                 ws = cand_gate.window_shift(tw, refs, n0)
                 c["win_rate"] = {str(k): (None if v is None else round(v, 2)) for k, v in ws["rate"].items()}
-                if ws["hold"]:
+                if ws["hold"] and cand_gate.neighbor_gate_on():
                     print(f"SKIP 不送判（退回待审，{cand_gate.NEIGHBOR_SHIFT}）：", c["u"], c["cell"], cand_gate.MISALIGN_NOTE, f"偏{ws['shift']:+d}格", file=sys.stderr)
                     skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "why": f"{cand_gate.MISALIGN_NOTE}（偏 {ws['shift']:+d} 格，相同率 {c['win_rate']}）"})
                     continue
