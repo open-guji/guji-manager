@@ -244,3 +244,20 @@ def test_tongjia_needs_machine_first_same_char(monkeypatch):
     assert H.ai_overwrite_hold("解", "解", "wenyi") is None                                # 没改字
     assert H.ai_overwrite_hold("□", "懈", "wenyi", nod={"variant": False}) is None         # 用户点头的逐格例外免
     assert "机器首选" in H.ai_overwrite_hold("□", "姜", "vision", machine="薑", ref="姜")   # 看图通道同样要首选同字
+
+
+def test_non_variant_pairs_prefers_cv_file_and_falls_back(tmp_path, monkeypatch):
+    """清单与 cv 共用（cv v0.12.32 起有 config/dicts/non_variant_pairs.json）：有就读 cv 的；cv 版本钉在 .31（没有这个文件）或文件空，退回本仓那份，不报错。"""
+    import json
+    from types import SimpleNamespace
+    from guji_manager import _cv
+    from guji_manager.near_pairs import non_variant_pairs
+    (tmp_path / "config" / "dicts").mkdir(parents=True)
+    monkeypatch.setattr(_cv.near_registry_mod, "REPO", str(tmp_path), raising=False)
+    mine = non_variant_pairs()
+    assert frozenset("解懈") in mine and frozenset("已巳") not in mine           # 没有 cv 文件：本仓那份
+    f = tmp_path / "config" / "dicts" / "non_variant_pairs.json"
+    f.write_text(json.dumps({"pairs": []}), encoding="utf-8")
+    assert non_variant_pairs() == mine                                            # cv 文件是空的：退回本仓
+    f.write_text(json.dumps({"pairs": [{"pair": "甲乙", "source": "x"}]}), encoding="utf-8")
+    assert non_variant_pairs() == frozenset({frozenset("甲乙")})                  # cv 有就读 cv 的
