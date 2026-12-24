@@ -517,6 +517,33 @@ def why_anchor_excluded(e, book: str, rules: dict, voided) -> str | None:
 ANCHOR_SPACE = "raw_page_px@top-right"     # 同 cv feedback.anchor.SPACE（Step3 quad_page 的外接框）
 
 
+def _alt_col_why(book: str, page: int, cell: str, frame, store) -> str | None:
+    """补框取的是主切法的格框。这一页这一列若改用备选切法（alt_cols，书文按备选格出），主格框要和备选列里同号格的字框对得上
+    （字框 ≥50% 面积落在格框里），对不上就拒写（备选列上主切法的格会指到别的字，12-24 三国志 14 p33／p85）。
+    读不到（没有产物目录、没有备选列、读文件出错）→ None（照旧）；备选列里没有这一格也拒写。"""
+    try:
+        from .alt_cut import cell_shrink_columns, page_alt_cols
+        root = Path(store.root) / book
+        cols = page_alt_cols(root, page)
+        col = int(cell.split(":")[2])
+        if not cols or col not in cols:
+            return None
+        raw = json.loads((root / "cell_shrink" / f"p{page:04d}.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    ci = raw.get("char_index", raw)
+    alt = next((ch for c in cell_shrink_columns(ci, root, page) if c.get("col") == col for ch in c.get("chars", []) if ch.get("id") == cell), None)
+    b = (alt or {}).get("bbox_page")
+    if not b:
+        return f"本列（{col}）改用备选切法，备选列里没有 {cell} 的字框，主切法的格框不能当补锚"
+    ix = max(0.0, min(frame[2], b[2]) - max(frame[0], b[0]))
+    iy = max(0.0, min(frame[3], b[3]) - max(frame[1], b[1]))
+    area = max(1e-9, (b[2] - b[0]) * (b[3] - b[1]))
+    if ix * iy / area < 0.5:
+        return f"本列（{col}）改用备选切法，主切法 {cell} 的格框与备选列同号格的字框对不上（落在格框内 {ix * iy / area:.0%}），不补"
+    return None
+
+
 def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]]:
     """给无框无档的 ``~u`` 人裁抄件按身份账出补锚档行：u 在本页现行账行里的格 → 现行切分里这一格的框
     （cv ``bindings._cells_versions``＋``_cell_index``，同 cv 绑定口径）。账行 cells_sha 要等于现行产物戳，否则不补。
@@ -565,6 +592,10 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
         hit = idx.get((int(col), int(slot), rest[len(slot):]))
         if not hit:
             bad.append({"event": e.id, "key": key, "u": u, "why": f"现行切分里没有 {cell} 的框"})
+            continue
+        _aw = _alt_col_why(book, page, cell, hit[0], store) if store is not None else None
+        if _aw:
+            bad.append({"event": e.id, "key": key, "u": u, "why": _aw})
             continue
         out.append({"event": e.id, "key": key, "ts": e.ts, "shape": (e.payload or {}).get("shape"),
                     "anchor": {"v": 1, "space": ANCHOR_SPACE, "bbox": [round(float(x), 2) for x in hit[0]],
