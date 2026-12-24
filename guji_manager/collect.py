@@ -56,7 +56,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .swap import DIANBEN_ID, chapter_of, parse_books, site_pending_url
+from .swap import DIANBEN_ID, chapter_of, parse_books
 
 PLACEHOLDERS = ("□", "〓", "▣")
 LACUNA_SRC = "人裁阙文"     # want 来源里带这个＝level=human 的 confirm □（原书刻的阙文方框）：写 □＋lacuna，AI／机器给的 □ 仍当占位不落（GM4 12-04，史記 15:188）
@@ -1725,11 +1725,11 @@ def _is_recheck(item: dict) -> bool:
 
 
 def live_pending(text_id: str, chapter: str) -> dict | None:
-    """读者侧网站 ``/api/pending``：由条目现拼，只含开着、没落定的格。"""
+    """读者侧待审（Worker /v1/web/pending-doc，由条目现拼，只含开着、没落定的格）。读失败返回 None（不当成没有待审）；没有待审返回 cells=[]。"""
+    from .pending_doc import PendingDocError, fetch_pending_doc, vol_of
     try:
-        with urllib.request.urlopen(site_pending_url(text_id, int(chapter)) + f"&x={int(time.time())}", timeout=30) as r:
-            return json.load(r)
-    except Exception:  # noqa: BLE001
+        return fetch_pending_doc(text_id, vol_of(text_id, int(chapter)), timeout=30)
+    except PendingDocError:
         return None
 
 
@@ -2503,7 +2503,24 @@ def publish_and_verify(a, ws: Path, books: list[str]) -> dict:
     for b in books:
         _, R, _ = st[b]
         out[b] = verify_book(a, ws, b, R)
+    _site_probe(a.text_id, books)
     return out
+
+
+def _site_probe(text_id: str, books: list[str]) -> None:
+    """站点探测（12-24，GM4/Web）：逐章核内容走 Worker，另每次发站只抽一章读网站 /api/pending，和 Worker 比 cells；
+    不一致或读不到只告警，不拦收单。"""
+    if not books:
+        return
+    from .pending_doc import fetch_pending_doc, probe_site, vol_of
+    b = books[0]
+    try:
+        vol = vol_of(text_id, int(chapter_of(b)))
+        msg = probe_site(text_id, vol, fetch_pending_doc(text_id, vol, script="guji-collect-probe", timeout=30))
+    except Exception as e:  # noqa: BLE001
+        msg = f"站点探测 {text_id}/{b} 没做成（只告警）：{type(e).__name__}: {str(e)[:120]}"
+    if msg:
+        print(f"  ⚠ {msg}", file=sys.stderr)
 
 
 def books_with_votes(votes: list[dict], open_of) -> list[str]:

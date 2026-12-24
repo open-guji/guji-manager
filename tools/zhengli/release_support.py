@@ -161,10 +161,10 @@ def smoke(text_id: str, chapter: str, rev: str | None = None, tries: int = 10, w
         bad = []
         try:
             # 11-27 起整张单不再上传 COS（`/proof/<书>/<章>.pending.json` 新章号一直 404），改查网站由条目现拼的 /api/pending
-            _, body = _http(f"{SITE}/api/pending?book={text_id}&vol={chapter}&x={int(time.time())}")
-            doc = json.loads(body)
+            from guji_manager.pending_doc import fetch_pending_doc       # Worker 口（12-24），无缓存，不带时间戳
+            doc = fetch_pending_doc(text_id, chapter, script="guji-release-support")
             if not isinstance(doc.get("cells"), list):
-                doc, bad = {}, ["网站 /api/pending 没给出这一章的 cells"]
+                doc, bad = {}, ["待审接口没给出这一章的 cells"]
         except Exception as e:  # noqa: BLE001
             doc, bad = {}, [f"取不到线上单：{e}"]
         if doc and rev and doc.get("rev") and doc.get("rev") != rev:

@@ -256,7 +256,15 @@ def auto_land_held(ws: str | None) -> str | None:
             hold.pop(tok[1:], None)
         else:
             hold[tok] = "GUJI_AUTO_LAND_HOLD"
-    return hold.get(wid)
+    if wid in hold:
+        return hold[wid]
+    # 按发布状态判：书文仓里没有这本书的目录＝没发布过（全上古文 GUJI-862 就是不推 book-text），缺省不自动 land；
+    # 本机没有书文仓就判不了，不拦（拿不准不挡已出版的书）
+    bt = os.environ.get("GUJI_BOOK_TEXT", "/home/user/book-text")
+    if wid and len(wid) >= 3 and os.path.isdir(os.path.join(bt, "Book")):
+        if not os.path.isdir(os.path.join(bt, "Book", wid[-3], wid[-2], wid[-1], wid)):
+            return "书文仓里还没有这本书（没发布过）"
+    return None
 
 
 def on_promote(book: str, label: str, ws: str | None = None) -> None:

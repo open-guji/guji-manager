@@ -394,15 +394,13 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
 def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: float = 6.0) -> bool:
     """发站后从读者侧看：网站 ``/api/pending`` 取得到这一章（由条目现拼，只含开着、没落定的格，数目不必等于本地条目数，所以不比格数）。"""
     import time
-    import urllib.request
-    from .swap import site_pending_url
+    from .pending_doc import PendingDocError, fetch_pending_doc, vol_of
     end = time.time() + minutes * 60
     while True:
         try:
-            with urllib.request.urlopen(site_pending_url(text_id, n) + f"&x={int(time.time())}", timeout=30) as r:
-                if isinstance(json.load(r).get("cells"), list):
-                    return True
-        except Exception:  # noqa: BLE001
+            if isinstance(fetch_pending_doc(text_id, vol_of(text_id, n), timeout=30).get("cells"), list):
+                return True
+        except PendingDocError:
             pass
         if time.time() > end:
             return False

@@ -23,6 +23,7 @@ def test_on_promote_skips_non_volume(capsys, monkeypatch):
 
 
 def test_on_promote_reports_missing_env(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(OL, "auto_land_held", lambda ws: None)      # 本测试不看暂缓表
     monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
     _landed(tmp_path)
@@ -258,6 +259,7 @@ def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
     ws.mkdir()
     (ws / "workspace.yaml").write_text("id: 98y4ks162q\n", encoding="utf-8")
     monkeypatch.delenv("GUJI_AUTO_LAND_HOLD", raising=False)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "none"))     # 本机没书文仓：只看暂缓表
     monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
     monkeypatch.setattr(OL, "items_on_site", lambda bid, ch, w: True)
@@ -274,3 +276,18 @@ def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
     assert OL.auto_land_held(str(ws))
     (ws / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
     assert OL.auto_land_held(str(ws)) is None
+
+
+def test_auto_land_held_when_book_not_in_book_text(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
+    bt = tmp_path / "bt"
+    (bt / "Book").mkdir(parents=True)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(bt))
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD", raising=False)
+    assert "没发布" in OL.auto_land_held(str(ws))           # 书文仓没这本书：缺省不自动 land
+    (bt / "Book" / "g" / "z" / "k" / "96mid1ogzk").mkdir(parents=True)
+    assert OL.auto_land_held(str(ws)) is None               # 已在书文仓：照旧
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "none"))
+    assert OL.auto_land_held(str(ws)) is None               # 本机没书文仓：判不了，不拦

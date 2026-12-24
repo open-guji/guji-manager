@@ -615,3 +615,74 @@ def test_cell_file_ai_needs_reviewed_batch(monkeypatch):
     assert "未复核" in str(e.value) and "已复核批.tsv" in str(e.value)
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=False, cell_votes=[{**cv[0], "batch": None}])
+
+
+def test_ai_card_after(monkeypatch):
+    """开着待审卡：卡最后动作晚于 AI 裁定→不落；早于→照落；卡时间读不出→不落；人裁级不管（WYG 12-24）。"""
+    from guji_manager import land_web as LW
+    ts = 1_766_448_000_000          # 2025-12-23 00:00:00Z
+    ai = {"_level": "ai", "u": 8200, "_vol": "028", "ts": ts}
+    cards = {("28", 8200): {"t": "2099-01-01T00:00:00Z", "id": "pi_x"}}
+    assert "之后" in LW.ai_card_after(ai, cards)
+    assert LW.ai_card_after(ai, {("28", 8200): {"t": "2000-01-01T00:00:00Z", "id": "pi_x"}}) is None
+    assert "分不清" in LW.ai_card_after(ai, {("28", 8200): {"t": "", "id": "pi_x"}})
+    assert LW.ai_card_after({**ai, "_level": "human"}, cards) is None
+    assert LW.ai_card_after({**ai, "u": 1}, cards) is None
+    rows = [{"item_id": "pi_a", "vol": "28", "u": 8200, "at": "2026-12-24T02:13:52Z", "recheck_since": "2026-12-24T02:11:58Z"},
+            {"item_id": "pi_b", "vol": "028", "u": 8200, "at": "2026-12-20T00:00:00Z", "recheck_since": None}]
+    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
+    assert LW.open_cards(None, "ws", [8200]) == {("28", 8200): {"t": "2026-12-24T02:13:52Z", "id": "pi_a"}}
+
+
+def _h(sha, msg, c):
+    return {"sha": sha, "msg": msg, "c": c}
+
+
+def test_revert_check_history():
+    """撤回只认「最近一次改这格的提交就是落 AI 的那个、且它之前是原字」；之后被别的提交改过（含改走又改回）一律拒，不盖回。"""
+    from guji_manager import land_web as LW
+    ai = ["evt_B_000007"]
+    ok, why, sha = LW.revert_check([_h("c3", "其他", "予"), _h("c2", "定字 evt_B_000007", "予"), _h("c1", "", "子")], "予", "子", ai, ["B"])
+    assert ok and sha == "c2"
+    # 之后被别的提交改走再改回：最近一次改动不是 AI 提交
+    ok, why, _ = LW.revert_check([_h("c4", "人手改回", "予"), _h("c3", "人手改", "芋"), _h("c2", "evt_B_000007", "予"), _h("c1", "", "子")], "予", "子", ai, ["B"])
+    assert not ok and "不是落 AI 裁定的提交" in why
+    # 改前字不符
+    ok, why, _ = LW.revert_check([_h("c2", "evt_B_000007", "予"), _h("c1", "", "于")], "予", "子", ai, [])
+    assert not ok and "改前字不符" in why
+    # 现字不符／无历史
+    assert not LW.revert_check([_h("c2", "evt_B_000007", "予"), _h("c1", "", "子")], "子", "予", ai, [])[0]
+    assert not LW.revert_check([], "予", "子", ai, [])[0]
+
+
+def test_revert_event_not_landed_again(monkeypatch):
+    """撤回事件（批 revert-…）不当落字票：event_votes 挡下；撤回后书文＝事件字，也没有可落的。"""
+    from guji_manager import land_web as LW
+    import guji_manager.ai_hold as H
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: True)
+    rows = [{"id": "evt_rv_1", "book": "86", "u": 5, "ts": "2026-12-24T00:00:00Z", "shape": "予", "k": "86:134:2:7", "level": "ai", "batch": "revert-QTW-20261224"}]
+    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
+    assert LW.event_votes(None, "ws", ["revert-QTW-20261224"], include_ai=True) == []
+    assert LW.event_votes.last_drops["撤回事件不当落字票"] == ["evt_rv_1"]
+
+
+def test_read_revert_file(tmp_path):
+    import pytest
+    from guji_manager import land_web as LW
+    f = tmp_path / "r.tsv"
+    head = "册\t格号\tu\t现字\t原字\t原因\t出处\t线名\n"
+    f.write_text(head + "086\t134:2:7\t26578\t子\t予\tQTW 定撤回\tGUJI-1\tQTW\n", encoding="utf-8")
+    (c,) = LW.read_revert_file(str(f))
+    assert (c["vol"], c["a"], c["u"], c["cur"], c["old"], c["src"]) == ("086", "134:2:7", 26578, "子", "予", "QTW")
+    f.write_text(head + "086\t134:2:7\t26578\t子\t子\tx\tGUJI-1\tQTW\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        LW.read_revert_file(str(f))
+    f.write_text(head + "086\t134:2:7\t26578\t子\t予\tx\t\tQTW\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        LW.read_revert_file(str(f))
+    f.write_text(head + "086\t134:2:7\t26578\t子\t予\tx\tG\tmember:1\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        LW.read_revert_file(str(f))
+    f.write_text(head + ("086\t134:2:7\t26578\t子\t予\tx\tG\tQTW\n" * 3), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        LW.read_revert_file(str(f), max_cells=2)

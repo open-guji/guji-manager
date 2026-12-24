@@ -59,6 +59,42 @@ FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
 
+def _vnorm(vol) -> str:
+    return str(vol or "").lstrip("0") or "0"
+
+
+def open_cards(db, ws: str, us) -> dict[tuple[str, int], dict]:
+    """格上开着的待审卡 → {(册, u): {at, since, id}}（pending_live state=open，小表；按 u 分批）。卡「最后动作时间」＝max(at, recheck_since)：
+    pending add 会把旧卡同 id 重开、src 不变，所以按最后动作（重开）时间判，不看建卡时间或来源（QTW 12-24）。"""
+    out: dict = {}
+    want = sorted({int(u) for u in us if u is not None})
+    for ch in chunks(want, 500):
+        for r in q(db, "SELECT item_id, vol, u, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' "
+                       "AND u IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+            if r.get("u") is None:
+                continue
+            k = (_vnorm(r["vol"]), int(r["u"]))
+            t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
+            if k not in out or t > out[k]["t"]:
+                out[k] = {"t": t, "id": r["item_id"]}
+    return out
+
+
+def ai_card_after(v: dict, cards: dict) -> str | None:
+    """AI 级的字遇到开着的待审卡：卡的最后动作（开／重开／补候选）晚于 AI 裁定＝有人看过、拿不准，AI 字不落；
+    卡早于 AI 裁定（且批已复核，别处核）照落；卡时间读不出＝分不清，也不落。返回理由或 None（WYG 12-24）。"""
+    if v.get("_level") != "ai" or not isinstance(v.get("u"), int):
+        return None
+    c = cards.get((_vnorm(v.get("_vol")), int(v["u"])))
+    if not c:
+        return None
+    if not c["t"]:
+        return f"格上开着待审卡 {c['id']}，时间分不清，AI 字不落，待核"
+    if c["t"] > iso(v["ts"]):
+        return f"待审卡 {c['id']} 在 AI 裁定之后开／重开／动过（{c['t']}），AI 字不落，等卡上定"
+    return None
+
+
 #: 「这条是人裁」：level=human，或会员读者票被 editor 确认过（level=reader 且 confirmed=1，按 human 算）。text_decision 的口径在 Worker service/decision.ts
 HUMAN_COND = "(level = 'human' OR (level = 'reader' AND confirmed = 1))"
 OWNER_COND = "level = 'human'"          # 本人人裁（不含读者被 editor 确认的行）
@@ -326,6 +362,9 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             continue
         if r.get("level") == "reader" and anon_self_confirmed(r):          # 同上
             drop("匿名读者自确认", r)
+            continue
+        if str(r.get("batch") or "").startswith("revert-"):            # 撤回事件（--revert-file 写的）记的是改回后的字，不是要落的 AI 裁定
+            drop("撤回事件不当落字票", r)
             continue
         by = str(r.get("by_") or "")
         from .ai_hold import held
@@ -1047,6 +1086,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
+        if any(v.get("_level") == "ai" for v in votes) else {}                # 开着的待审卡（AI 字不盖有人拿不准的格）
     cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
     from . import fold_hold as _FH
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
@@ -1065,6 +1106,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
                 slow["有更晚的别的人裁"] += 1
+            elif (why_c := ai_card_after(v, ai_cards)):
+                slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_c))
             elif nochar_blocks_ai(pr, v):
                 slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
@@ -1413,6 +1457,8 @@ def add_parser(sub) -> None:
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human、来源 线名/用途 必填；格号、出处、批 可选；level=human 必须有出处）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
+    p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
+    p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
@@ -1427,7 +1473,201 @@ def add_parser(sub) -> None:
                    help="book-text 部分克隆、骨架工作区、报告放哪")
 
 
+# ---- 单格撤回（--revert-file）：把一格书文改回改前的字；不是落票（GM2 12-24，GM4／QTW 全唐文 086／088）----
+REVERT_COLS = ("册", "格号", "u", "现字", "原字", "原因", "出处", "线名")
+
+
+def read_revert_file(path, max_cells: int = 20) -> list[dict]:
+    """列：册、格号、u、现字（书文现在的字，即被 AI 落上的）、原字（要改回的字）、原因、出处、线名。与 guji uid retire-cell 的前列同名同序。"""
+    import csv
+    out = []
+    with open(path, encoding="utf-8", newline="") as f:
+        rd = csv.DictReader(f, delimiter="\t")
+        miss = [c for c in REVERT_COLS if c not in (rd.fieldnames or [])]
+        if miss:
+            raise SystemExit(f"撤回表缺列：{miss}（需要 {'、'.join(REVERT_COLS)}）")
+        for n, r in enumerate(rd, 2):
+            src = (r.get("线名") or "").strip()
+            if not SRC_RE.match(src) or src.lower().startswith(("member", "anon")):
+                raise SystemExit(f"撤回表第 {n} 行：「线名」写 ASCII 线名／用途（不许会员号／匿名号），现为 {src!r}")
+            if not (r.get("出处") or "").strip() or not (r.get("原因") or "").strip():
+                raise SystemExit(f"撤回表第 {n} 行：「出处」「原因」必填")
+            if len(r["现字"].strip()) != 1 or len(r["原字"].strip()) != 1 or r["现字"].strip() == r["原字"].strip():
+                raise SystemExit(f"撤回表第 {n} 行：现字、原字各一个字且不同")
+            out.append({"vol": r["册"].strip(), "a": r["格号"].strip(), "u": int(r["u"]), "cur": r["现字"].strip(), "old": r["原字"].strip(),
+                        "why": r["原因"].strip(), "prov": r["出处"].strip(), "src": src})
+    if len(out) > max_cells:
+        raise SystemExit(f"撤回表 {len(out)} 格超过上限 {max_cells}（--max-cells 可调）")
+    return out
+
+
+def cell_history(wt: Path, rel: str, u: int, *, max_commits: int = 60, since: str = "2026-11-01") -> list[dict]:
+    """这格（按 u）在 book-text 里的字的变化史，新→旧：[{sha, msg, c}]（每个动过这个文件的提交里这格的字）。"""
+    if _git(wt, "rev-parse", "--is-shallow-repository").strip() == "true":      # 部分克隆是 depth 1：先按日期补历史（只补提交，文件内容按需取）
+        _git(wt, "fetch", "-q", "--shallow-since=" + since, "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+    shas = _git(wt, "log", f"-n{max_commits}", "--format=%H", "origin/dev", "--", rel).split()
+    hist = []
+    for sha in shas:
+        try:
+            doc = json.loads(_git(wt, "show", f"{sha}:{rel}"))
+        except Exception:  # noqa: BLE001
+            continue
+        cell = u_index(doc).get(u)
+        msg = _git(wt, "show", "-s", "--format=%B", sha)
+        hist.append({"sha": sha, "msg": msg, "c": None if cell is None else cell.get("c")})
+    return hist
+
+
+def revert_check(hist: list[dict], cur: str, old: str, ai_ids: list[str], ai_batches: list[str]) -> tuple[bool, str, str | None]:
+    """从提交史核「改前字」：现字要等于最新提交里的字；最近一次改这格的提交必须是落了现字的 AI 提交（提交信息带那条 AI 行的 id 或批名），
+    且它之前的字＝撤回表写的原字。落字之后该格又被别的提交改过（含改走再改回）＝最近一次改动不是 AI 提交，拒。返回 (ok, 说明, 提交)。"""
+    if not hist:
+        return False, "查不到这格的提交史", None
+    if hist[0]["c"] != cur:
+        return False, f"现字不符：book-text 现为 {hist[0]['c']!r}，表写 {cur!r}", None
+    for i, h in enumerate(hist):
+        nxt = hist[i + 1] if i + 1 < len(hist) else None
+        if nxt is None:
+            return False, "提交史里找不到这格的改动（历史太长或这格自建册起就是现字）", None
+        if nxt["c"] != h["c"]:                 # h 是最近一次改这格的提交；nxt 是它之前
+            ids = [x for x in ai_ids if x and x in h["msg"]] + [b for b in ai_batches if b and b in h["msg"]]
+            if not ids:
+                return False, f"最近一次改这格的提交 {h['sha'][:10]} 不是落 AI 裁定的提交（提交信息没有那条 AI 行的 id／批名）：之后被别的提交改过，不能盖回", h["sha"]
+            if nxt["c"] != old:
+                return False, f"改前字不符：提交 {h['sha'][:10]} 之前是 {nxt['c']!r}，表写 {old!r}", h["sha"]
+            return True, f"改前字 {old!r} 核实（落字提交 {h['sha'][:10]}）", h["sha"]
+    return False, "未找到改动", None
+
+
+def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None) -> dict:
+    """单格撤回：书文改回原字（号不变；cord／实体／标点和落字走同一套 do_book）、作废落下现字的那条 AI 行（void 留档可 restore）、
+    写一条带 u 的撤回事件（level=ai、批 revert-…，land-web 不当落字票）；待审卡不动。有本人裁定、对不上历史的格一律拒。默认只干跑。"""
+    from .textid import require_text_id
+    from .decisions_client import DecisionsClient
+    text_id = require_text_id(text_id, what="书 ID")
+    db = _d1()
+    ws = ws or ws_of(db, text_id)
+    names = book_names(db, ws)
+    dc = DecisionsClient()
+    root.mkdir(parents=True, exist_ok=True)
+    wt = partial_clone(root / "book-text")
+    all_names = [Path(n).name[:-len(".char.json")] for n in _git(wt, "ls-tree", "--name-only", "HEAD", bt_dir(text_id) + "/").split() if n.endswith(".char.json")]
+    res: dict = {"cells": [], "applied": False}
+    todo = []
+    stems = {c["vol"]: vol_stem(all_names, c["vol"]) for c in cells}
+    sparse_vols(wt, text_id, [s for s in stems.values() if s])
+    prior = human_by_u(db, ws, {c["u"] for c in cells}, names)
+    for c in cells:
+        vol = book_of_prefix(c["vol"], names) if names else c["vol"]
+        s = stems.get(c["vol"])
+        r = {"vol": c["vol"], "a": c["a"], "u": c["u"], "cur": c["cur"], "old": c["old"], "ok": False}
+        res["cells"].append(r)
+        if not s:
+            r["why"] = "book-text 没有这一册"
+            continue
+        rel = f"{bt_dir(text_id)}/{s}.char.json"
+        char = json.loads((wt / rel).read_text(encoding="utf-8"))
+        cell = u_index(char).get(c["u"])
+        if cell is None:
+            r["why"] = "u 不在 book-text 现文本"
+            continue
+        if cell.get("a") != c["a"] or cell.get("c") != c["cur"]:
+            r["why"] = f"对不上：book-text 这个 u 现在是 {cell.get('a')} {cell.get('c')!r}，表写 {c['a']} {c['cur']!r}（防删错）"
+            continue
+        pr = prior.get((vol, c["u"])) or prior.get((c["vol"], c["u"]))
+        if pr:
+            r["why"] = f"有本人裁定（{pr.get('id')} {pr.get('shape') or pr.get('v')}），不撤回"
+            continue
+        rows, cur_seq = [], 0
+        while True:
+            rr, cur_seq, more = dc.rows_page(ws, since_seq=cur_seq, level="ai", book=vol)
+            rows += [x for x in rr if x.get("u") == c["u"] and x.get("kind") == "confirm"]
+            if not more:
+                break
+        landing = [x for x in rows if x.get("value") == c["cur"]]
+        ok, why, sha = revert_check(cell_history(wt, rel, c["u"]), c["cur"], c["old"], [x["id"] for x in landing], [x.get("batch") for x in landing])
+        r.update(ok=ok, why=why, commit=sha, void_ids=[x["id"] for x in landing], card_note="待审卡不动（保持开着）")
+        if ok:
+            todo.append((c, vol, s, rel, char, landing))
+    if not apply or not todo:
+        return res
+    from . import dryguard
+    dryguard.guard("land-web 单格撤回")
+    from . import decisions_sync
+    from .collect import apply_edits, reconcile_char_edits
+    from .formats.guji_char_cord import dumps
+    from .swap.booktext import do_book
+    _git(wt, "sparse-checkout", "set", "--no-cone", "/scripts/", f"/{bt_dir(text_id).rsplit('/', 1)[0]}/")      # 改字要检出整个条目目录：local_check 的格式校验按整条目查，缺文件会误报（同 land-web 落字）
+    stamp = dt.datetime.now(dt.timezone.utc)
+    ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = root / "runs" / f"{text_id}-revert-{time.strftime('%Y%m%dT%H%M%S')}"
+    out.mkdir(parents=True, exist_ok=True)
+    # 1 事件先写（写不成功抛错，书文不动）
+    evs = []
+    for c, vol, s, rel, char, landing in todo:
+        v = {"_vol": vol, "u": c["u"], "char": c["old"], "_bt_a": c["a"], "_cf_level": "ai", "_cf_src": c["src"], "prov": c["prov"],
+             "_cf_batch": f"revert-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{stamp:%Y%m%d}"}
+        (e,) = cell_event_rows([v], ts, None)
+        e["id"] = "evt_rv_" + hashlib.sha256(json.dumps([vol, c["u"], c["cur"], c["old"], c["prov"]], ensure_ascii=False).encode()).hexdigest()[:20]
+        e["payload"]["channel"] = "revert"
+        e["payload"]["note"] = f"撤回 {','.join(x['id'] for x in landing)[:200]}：{c['why']}；出处 {c['prov']}"
+        evs.append(e)
+    sub = decisions_sync.submit_events(ws, evs, by="land-web")
+    res["events"] = {"rows": len(evs), "inserted": sub["inserted"]}
+    # 2 书文改回（同落字的 apply_edits／do_book）
+    byv: dict = {}
+    vol_of_stem: dict = {}
+    for c, vol, s, rel, char, landing in todo:
+        byv.setdefault(s, []).append((c["a"], c["cur"], c["old"], "revert"))
+        vol_of_stem[s] = vol
+    res["book_text"] = {}
+    for s, edits in byv.items():
+        vdir = wt / bt_dir(text_id)
+        char = json.loads((vdir / f"{s}.char.json").read_text(encoding="utf-8"))
+        cef = vdir / f"{s}.char-edits.json"
+        ce_doc = json.loads(cef.read_text(encoding="utf-8")) if cef.exists() else None
+        ce_new, edits2, _n, ce_changed = reconcile_char_edits(ce_doc, edits, "land-web revert")
+        if ce_changed:
+            if ce_new is None:
+                cef.unlink()
+            else:
+                cef.write_text(json.dumps(ce_new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        new_char = apply_edits(char, edits2)
+        exp = out / "export" / vol_of_stem[s]
+        exp.mkdir(parents=True, exist_ok=True)
+        new_char["version"] = char.get("version", new_char.get("version"))
+        (exp / f"{s}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
+        (exp / f"{s}.cord.json").write_bytes((vdir / f"{s}.cord.json").read_bytes())
+        provs = " ".join(sorted({c["prov"] for c, vol, s2, *_ in todo if s2 == s}))
+        r = do_book(wt, root / "ws" / ws, vol_of_stem[s], text_id, exp, note=f"{s} 单格撤回：{len(edits)} 格；出处 {provs}", push=True, provenance=provs, source="land-web",
+                    pending={}, out_dir=out / "book-text", merge=False, title=f"{s}：单格撤回 {len(edits)} 格改回改前字（land-web --revert-file；{provs[:60]}）",
+                    store_lineage=False, detail=["撤回：" + "、".join(f"{a} {o}→{n}" for a, o, n, _ in edits[:40])])
+        res["book_text"][s] = {"status": r.get("status"), "commit": r.get("commit")}
+        if r.get("status") in ("pushed", "committed", "merged"):
+            rb = readback_text(wt, bt_dir(text_id), s, edits, lambda x_, y_: x_ == y_)
+            res["book_text"][s]["readback"] = {"n": rb["n"], "ok": rb["ok"], "bad": rb["bad"][:20]}
+            if rb["bad"]:
+                res.setdefault("readback_errors", []).append({"vol": s, "bad": rb["bad"][:20]})
+    # 3 作废落下现字的 AI 行（留档，可 restore）
+    ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
+    _all_ok = all(v.get("status") in ("pushed", "committed", "merged") for v in res["book_text"].values())
+    if ids and _all_ok and not res.get("readback_errors"):
+        vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）")
+        res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
+    res["applied"] = bool(res.get("void"))
+    if not _all_ok:
+        res["not_voided"] = "书文没落成（见 book_text 状态），AI 行未作废；修好后重跑（事件同 id 幂等）"
+    return res
+
+
 def cmd_land_web(a) -> int:
+    if getattr(a, "revert_file", None):
+        res = run_revert(a.text_id, read_revert_file(a.revert_file, a.max_cells), apply=a.apply, root=Path(a.root), ws=a.ws)
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+        bad = [c for c in res["cells"] if not c["ok"]]
+        if a.apply and (res.get("readback_errors") or bad):
+            return 2
+        return 1 if bad else 0
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
               allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file), provenance=a.provenance,
