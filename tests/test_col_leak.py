@@ -563,3 +563,45 @@ def test_close_check_item_2f_lists_jiazhu_lump_cells(tmp_path, monkeypatch):
     it = CC._col_leak("bk", [1], NS(root=tmp_path), tmp_path)
     assert it["status"] == "pass" and "夹注一格盖多行 2 格" in it["detail"] and "150:2:25×2.41/3" in it["detail"] and "17:9:8a×1.6/2" in it["detail"]
     assert len(it["data"]["jiazhu_lump_cells"]) == 2
+
+
+def _band_fixture(uncovered=True, W=800, H=1200):
+    """6 条线（距右缘 100..700，窗宽 100）；列 1–5 有字有格，列 6（距右 600–700）有字、``uncovered`` 时没格。"""
+    import numpy as np
+    g = np.full((H, W), 255, np.uint8)
+    cols, lines = [], []
+    for k in range(1, 7):
+        d0, d1 = 100 * k, 100 * (k + 1)
+        lines.append({"col": k, "x0": d0 - 100 + 100, "x1": d1, "y0": 50, "y1": 1150})
+        cx = W - 1 - (d0 + d1) // 2
+        cells = []
+        for y in range(100, 1100, 60):
+            g[y:y + 40, cx - 10:cx + 10] = 0
+            if k < 6 or not uncovered:
+                cells.append({"kind": "char", "quad_page": [[d0 + 20, y - 5], [d1 - 20, y - 5], [d1 - 20, y + 45], [d0 + 20, y + 45]]})
+        cols.append({"col": k, "cells": cells})
+    return {"cells": {"columns": cols}}, {"line_index": {"lines": lines}}, g
+
+
+def test_uncovered_ink_bands_hits_column_without_cells():
+    __import__("pytest").importorskip("cv2")
+    __import__("pytest").importorskip("PIL")
+    rs, bd, g = _band_fixture(True)
+    T = {"ink_band": {"min_w_pitch": 0.15}}      # 合成字只有 0.2 列距宽
+    r = CL.uncovered_ink_bands(rs, bd, g, T)
+    assert len(r) == 1 and r[0]["strong"] and 600 <= (800 - 1 - r[0]["x1"]) + 0 <= 700 + 40
+    rs, bd, g = _band_fixture(False)
+    assert CL.uncovered_ink_bands(rs, bd, g, T) == []
+    assert CL.uncovered_ink_bands(rs, bd, None, T) is None
+    assert CL.uncovered_ink_bands(None, bd, g, T) is None
+
+
+def test_line_overlap_pairs_flags_near_duplicate_lines():
+    mk = lambda k, a, b: {"col": k, "x0": a, "x1": b, "y0": 0, "y1": 100}
+    lines = [mk(i, 100 * i, 100 * i + 90) for i in range(1, 8)]
+    assert CL.line_overlap_pairs({"line_index": {"lines": lines}}, {}) == []
+    lines[3] = mk(4, 100 * 3 + 10, 100 * 3 + 100)            # 与第 3 条中心距 10 → 重合
+    r = CL.line_overlap_pairs({"line_index": {"lines": lines}}, {})
+    assert r and r[0]["列"] == [3, 4]
+    assert CL.line_overlap_pairs({"line_index": {"lines": lines[:3]}}, {}) is None
+    assert CL.line_overlap_pairs(None, {}) is None

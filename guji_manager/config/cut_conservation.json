@@ -72,6 +72,25 @@
     "skip_books": ["988g89tszv", "988g3f0wsu"],
     "_说明": "超宽窗只读提示（CV1 12-24 全书扫描定，CV2 接入）：border_detect 某列窗宽 > k 倍本页中位窗宽＝疑一窗并两栏（003:25、005:122、007:52 型漏栏）。命中率：全上古文 0.3%、后汉书 0.1%、三国志 0.4%、新唐书 0.4%、康熙 0.6%、全唐文／脉经 0；汉书 10.6%、史記 9.1%（列本来宽窄不齐）→ skip_books 整册不报。跳过版心／边窗／表窗与非 body 页。warn-only，指标 CUT.WIDE_WINDOW_PAGES 名字待 CV0 登记。注：只读包里的 line_index，册配置后改的 vline_overrides 要重跑 border_detect 才看得到（三国志 11:87、10:165 就是旧包命中、页开关已改）。"
   },
+  "ink_band": {
+    "scale": 0.25,
+    "ink": 120,
+    "thick_open": 9,
+    "ext_pitch": 2.2,
+    "mask_pad": 3,
+    "thr_frac": 0.04,
+    "min_w_pitch": 0.35,
+    "min_spread": 5,
+    "min_uncfrac": 0.5,
+    "strong_spread": 9,
+    "strong_uncfrac": 0.9,
+    "_说明": "未盖墨带（CV1 bandscan 12-24，CV2 接入）：版框内、网格外 2.2 列距内，没被非空格框盖住、非粗横条的墨按列累加成带。查准：全上古文 023 约 45%、004/005 各 45%、006 80%、003 正文约 5%（版心旁白边／印／邻叶字）；strong＝铺满≥9 且未盖墨≥0.9。只告警、不改产物；指标 CUT.UNCOVERED_BAND_PAGES 名字待 CV0 登记。"
+  },
+  "line_overlap": {
+    "max_gap": 0.35,
+    "min_lines": 6,
+    "_说明": "相邻两线中心距 < 0.35 倍中位窗宽＝追踪线疑锁了同一条线两次（CV1 12-24 线索），辅助信号；指标 CUT.LINE_OVERLAP_PAGES 名字待 CV0 登记。"
+  },
   "jiazhu_lump": {
     "h_min": 1.5,
     "min_rows": 2,

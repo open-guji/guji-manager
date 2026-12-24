@@ -591,7 +591,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "jiazhu_lump_cells": [], "jiazhu_lump_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "jiazhu_lump_cells": [], "jiazhu_lump_checked": 0, "ink_band_pages": [], "ink_band_checked": 0, "line_overlap_pages": [], "line_overlap_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -644,6 +644,17 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["wide_window_checked"] += 1
             for x in ww:
                 out["wide_window_pages"].append({"页": pg, **x})
+        lo = line_overlap_pairs(bd_doc, thr)      # 两线重合（只读 border_detect，不要原图）
+        if lo is not None:
+            out["line_overlap_checked"] += 1
+            for x in lo:
+                out["line_overlap_pages"].append({"页": pg, **x})
+        if img is not None:                       # 未盖墨带（只告警；精度约 45%，用来列待查页，不改产物）
+            ib = uncovered_ink_bands(_read(vol_dir / "row_segment" / f.name), bd_doc, np_asarray_orig(img), thr)
+            if ib is not None:
+                out["ink_band_checked"] += 1
+                for x in ib:
+                    out["ink_band_pages"].append({"页": pg, **x})
         if img is not None:                       # 夹注列一格盖多行（只告警）
             jl = jiazhu_lump_cells(_read(vol_dir / "row_segment" / f.name), np_asarray_orig(img), thr)
             if jl is not None:
@@ -684,6 +695,117 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         for x in r["uncovered"]:
             if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
                 out["banxin_by_cut"].append({"页": pg, **x})
+    return out
+
+
+def uncovered_ink_bands(rs_doc: dict | None, bd_doc: dict | None, gray_orig, thr: dict) -> list[dict] | None:
+    """未盖墨带扫描（CV1 bandscan 12-24 的移植，CV2 接入页级检查）：在版框内、第一步网格外 2.2 列距的横向范围里，把「有墨、没被任何非空格框盖住、
+    也不是粗横条（上下框线）」的墨按 x 列累加，连续的 x 带宽 ≥0.35 列距、竖向铺满 ≥5/10 段、未盖墨占该带全部墨 ≥0.5 的记一条带。
+    返回 ``[{x0, x1, 宽比, 铺满, 未盖墨占比, 距外框}]``（x＝原图 x，右上原点翻成图坐标）；空表＝扫过没带；没有产物／原图／cv2＝None（不报 0）。
+    精度低（全上古文 023 约 45%、003 约 5%、004/005 约 45%、006 80%：版心旁白边、印、邻叶字会带出假带），**只告警、不改产物、不拦**；``strong``＝铺满≥9 且未盖墨≥0.9。"""
+    c = thr.get("ink_band") or {}
+    cols = ((rs_doc or {}).get("cells") or {}).get("columns")
+    lines = ((bd_doc or {}).get("line_index") or {}).get("lines")
+    if not cols or not lines or gray_orig is None:
+        return None
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    sc = float(c.get("scale", 0.25))
+    H, W = gray_orig.shape[:2]
+    g = cv2.resize(gray_orig, (int(W * sc), int(H * sc)), interpolation=cv2.INTER_AREA)
+    ink = (g < int(c.get("ink", 120))).astype(np.uint8)
+    m = Image.new("L", (g.shape[1], g.shape[0]), 0)
+    d = ImageDraw.Draw(m)
+    pad = float(c.get("mask_pad", 3))
+    for col in cols:
+        for ch in col.get("cells") or []:
+            q = ch.get("quad_page")
+            if ch.get("kind") == "blank" or not q:
+                continue
+            xs = [(W - 1 - p[0]) * sc for p in q]
+            ys = [p[1] * sc for p in q]
+            d.rectangle([min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad], fill=255)
+    m = np.array(m) > 0
+    k_open = int(c.get("thick_open", 9))
+    thick = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((k_open, k_open), np.uint8))
+    thick = cv2.dilate(thick, np.ones((5, 5), np.uint8))
+    unc = ((ink > 0) & (~m) & (thick == 0)).astype(np.uint8)
+    xl = W - 1 - max(l["x1"] for l in lines)
+    xr = W - 1 - min(l["x0"] for l in lines)
+    top = int(min(l["y0"] for l in lines) * sc)
+    bot = int(max(l["y1"] for l in lines) * sc)
+    pitch = float(np.median([l["x1"] - l["x0"] for l in lines])) * sc
+    if pitch <= 0:
+        return None
+    ext = float(c.get("ext_pitch", 2.2)) * pitch
+    x0 = max(int(xl * sc - ext), 0)
+    x1 = min(int(xr * sc + ext), g.shape[1])
+    best = None
+    for r in range(thick.shape[0]):
+        row = thick[r]
+        if row.sum() < 0.45 * thick.shape[1]:
+            continue
+        dd = np.diff(np.concatenate([[0], row, [0]]))
+        st, en = np.where(dd == 1)[0], np.where(dd == -1)[0]
+        kk = int(np.argmax(en - st))
+        ln = en[kk] - st[kk]
+        if ln >= 0.45 * thick.shape[1] and (best is None or ln > best[0]):
+            best = (ln, st[kk], en[kk])
+    bar_l = bar_r = None
+    if best:
+        x0, x1 = max(x0, best[1] + 2), min(x1, best[2] - 2)
+        bar_l, bar_r = best[1], best[2]
+    y0, y1 = max(top, 0), min(bot, g.shape[0])
+    ht = max(y1 - y0, 1)
+    roi = unc[y0:y1, x0:x1]
+    if roi.size == 0:
+        return []
+    prof = roi.sum(0).astype(float)
+    kw = max(int(pitch * 0.12), 3)
+    sm = np.convolve(prof, np.ones(kw) / kw, "same")
+    on = sm > float(c.get("thr_frac", 0.04)) * ht
+    out, i = [], 0
+    while i < len(on):
+        if not on[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(on) and on[j]:
+            j += 1
+        w = j - i
+        if w >= float(c.get("min_w_pitch", 0.35)) * pitch:
+            sub = roi[:, i:j]
+            spread = sum(1 for r in np.array_split(sub.sum(1) > 0, 10) if r.any())
+            tot = int(ink[y0:y1, x0 + i:x0 + j].sum())
+            frac = int(sub.sum()) / max(tot, 1)
+            if spread >= int(c.get("min_spread", 5)) and frac >= float(c.get("min_uncfrac", 0.5)):
+                dist = round(min((x0 + i) - bar_l, bar_r - (x0 + j)) / pitch, 2) if bar_l is not None else None
+                out.append({"x0": int((x0 + i) / sc), "x1": int((x0 + j) / sc), "宽比": round(w / pitch, 2), "铺满": spread, "未盖墨占比": round(frac, 2), "距外框": dist,
+                            "strong": spread >= int(c.get("strong_spread", 9)) and frac >= float(c.get("strong_uncfrac", 0.9))})
+        i = j
+    return out
+
+
+def line_overlap_pairs(bd_doc: dict | None, thr: dict) -> list[dict] | None:
+    """相邻两条竖线几乎重合（中心距 < ``max_gap`` 倍本页中位窗宽）：追踪线把同一条线锁了两次，邻列窗被挤空（CV1 12-24 初查线索）。
+    只读 border_detect 的 line_index，不要原图；没有 line_index 返回 None。辅助信号，漏列里只占一小部分。"""
+    c = thr.get("line_overlap") or {}
+    lines = ((bd_doc or {}).get("line_index") or {}).get("lines")
+    if not lines or len(lines) < int(c.get("min_lines", 6)):
+        return None
+    ws = sorted(l["x1"] - l["x0"] for l in lines)
+    med = ws[len(ws) // 2]
+    if med <= 0:
+        return None
+    cs = sorted(((l["x0"] + l["x1"]) / 2, l.get("col")) for l in lines)
+    out = []
+    for (xa, ca), (xb, cb) in zip(cs, cs[1:]):
+        if (xb - xa) < float(c.get("max_gap", 0.35)) * med:
+            out.append({"列": [ca, cb], "间距比": round((xb - xa) / med, 2)})
     return out
 
 
@@ -929,4 +1051,19 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
                "quality": "MISSING" if (n == 0 or jl_n == 0) else ("UNCERTAIN" if jl_n < 20 else "GOOD"),
                "detail": ({"missing": "没读到原图或 row_segment"} if (n == 0 or jl_n == 0)
                           else {"cells": [f"{x['页']}:{x['列']}:{x['格']}{x['子'] or ''}×{x['高比']}/{x['墨行']}行" for x in jlc[:20]]})}
-    return out + [bl, wl, ol, il] + ww_lines + [jl_line]
+    # 未盖墨带（CV1 bandscan 移植；值＝带页数，strong＝铺满≥9 且未盖墨≥0.9 另计；精度低，只告警列待查页；指标名待 CV0 登记）
+    ibp = res.get("ink_band_pages", [])
+    ibn = res.get("ink_band_checked", 0)
+    ib_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.UNCOVERED_BAND_PAGES", "value": None if (n == 0 or ibn == 0) else len({x["页"] for x in ibp}), "n": ibn, "window": window, "unit": "pages", "src": src,
+               "quality": "MISSING" if (n == 0 or ibn == 0) else ("UNCERTAIN" if ibn < 20 else "GOOD"),
+               "detail": ({"missing": "没读到原图／row_segment／border_detect／opencv"} if (n == 0 or ibn == 0)
+                          else {"strong": sorted({x["页"] for x in ibp if x["strong"]})[:30], "strong_n": len({x["页"] for x in ibp if x["strong"]}),
+                                "pages": sorted({x["页"] for x in ibp})[:40]})}
+    # 两线重合（不要原图；辅助信号）
+    lop = res.get("line_overlap_pages", [])
+    lon = res.get("line_overlap_checked", 0)
+    lo_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.LINE_OVERLAP_PAGES", "value": None if (n == 0 or lon == 0) else len({x["页"] for x in lop}), "n": lon, "window": window, "unit": "pages", "src": src,
+               "quality": "MISSING" if (n == 0 or lon == 0) else ("UNCERTAIN" if lon < 20 else "GOOD"),
+               "detail": ({"missing": "没读到 border_detect"} if (n == 0 or lon == 0)
+                          else {"pages": [f"{x['页']}:{x['列'][0]}|{x['列'][1]}×{x['间距比']}" for x in lop[:20]]})}
+    return out + [bl, wl, ol, il] + ww_lines + [jl_line, ib_line, lo_line]
