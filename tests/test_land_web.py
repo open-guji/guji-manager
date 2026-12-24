@@ -904,3 +904,15 @@ def test_undo_hist_check_accepts_web_ruling_commit_format():
     assert ok and sha == "a" * 40, why
     ok, why, _ = L.undo_hist_check(hist, "氐", "氏", pair_ts=L.NOT_OWNER_WINDOW_MS[0], item=None, a="1:1:1")
     assert not ok and "对不上" in why
+
+
+def test_newer_rulings_after_landing_commit():
+    """--anon-landed：落字提交之后有更新的 AI／人裁行就不退；读者票行、已作废、revert- 批不算。"""
+    from guji_manager import land_web as L
+    t = "2026-12-19T19:23:16Z"
+    rows = [{"id": "cr:i:x:pi_1:K~1", "ts": "2026-12-20T00:00:00Z", "level": "reader"},
+            {"id": "evt_a", "ts": "2026-12-17T04:17:00Z", "level": "ai"},
+            {"id": "evt_b", "ts": "2026-12-20T01:00:00Z", "level": "ai", "status": "void"},
+            {"id": "evt_c", "ts": "2026-12-20T02:00:00Z", "level": "human", "batch": "revert-x"},
+            {"id": "evt_d", "ts": "2026-12-21T02:00:00Z", "level": "ai", "value": "氏"}]
+    assert [x["id"] for x in L.newer_rulings(rows, t)] == ["evt_d"]

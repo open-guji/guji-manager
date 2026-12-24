@@ -1916,6 +1916,20 @@ def read_revert_file(path, max_cells: int = 20) -> list[dict]:
     return out
 
 
+def newer_rulings(rows: list[dict], commit_ts: str, *, skip_ballots: bool = True) -> list[dict]:
+    """落字提交之后这一格（按册＋u 取的决定行）有没有别的裁定：时间晚于落字提交、没作废的行（读者票行不算，它们就是落字的那批票）。
+    --anon-landed 撤回用：有更新的 AI／人裁就不退（GM2 12-24：退之前查 12-19 之后没有更新的裁定）。"""
+    out = []
+    for x in rows:
+        if str(x.get("status") or "") == "void" or str(x.get("batch") or "").startswith("revert-"):
+            continue
+        if skip_ballots and str(x.get("id") or "").startswith("cr:i:"):
+            continue
+        if str(x.get("ts") or "") > commit_ts:
+            out.append(x)
+    return out
+
+
 def cell_history(wt: Path, rel: str, u: int, *, max_commits: int = 60, since: str = "2026-11-01") -> list[dict]:
     """这格（按 u）在 book-text 里的字的变化史，新→旧：[{sha, msg, c}]（每个动过这个文件的提交里这格的字）。"""
     if _git(wt, "rev-parse", "--is-shallow-repository").strip() == "true":      # 部分克隆是 depth 1：先按日期补历史（只补提交，文件内容按需取）
@@ -2094,6 +2108,18 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         if uc is not None:                       # 整簇撤销的窄口（GM2 12-24）：闸已在 undo_gate 里全部核过；这里只核书文提交史
             hist = cell_history(wt, rel, c["u"])
             ok_, why_, sha_ = undo_hist_check(hist, c["cur"], c["old"], pair_ts=uc.get("pair_ts"), item=uc.get("item"), a=c["a"])
+            if ok_ and uc.get("anon"):               # 匿名票落字的撤回：真人裁的格不能借它退；落字提交之后有更新的裁定也不退
+                _h = next((h for h in hist if h["sha"] == sha_), None)
+                _rows = u_rows(dc, ws, vol, c["u"])
+                _human = [x for x in _rows if x.get("level") == "human" and str(x.get("status") or "") != "void"
+                          and str(x.get("batch") or "").startswith(("H-sheldon", "H-user")) ]
+                _new = newer_rulings(_rows, str((_h or {}).get("ts") or ""))
+                if pr:
+                    ok_, why_ = False, f"有本人裁定（{pr.get('id')} {pr.get('shape') or pr.get('v')}），不借匿名撤回退掉"
+                elif _human:
+                    ok_, why_ = False, f"这格有用户人裁（{_human[0].get('id')}），不退"
+                elif _new:
+                    ok_, why_ = False, f"落字提交之后还有更新的裁定（{_new[0].get('id')} {_new[0].get('level')} {_new[0].get('value')!r}），不退"
             r.update(ok=ok_, why=why_, commit=sha_, void_ids=list(uc["ballot_ids"]), card_note="待审卡要重开（pending add --recheck --recheck-intent ask_again）", undo=True)
             if ok_:
                 todo.append((c, vol, s, rel, char, [{"id": i_} for i_ in uc["ballot_ids"]]))
@@ -2303,7 +2329,7 @@ def cmd_land_web(a) -> int:
         _cells = read_revert_file(a.revert_file, a.max_cells)
         _ctx = None
         if getattr(a, "anon_landed", False):      # 落字的是非本人的匿名／读者票（land-web 网站人裁定字提交），不是 AI：只核书文提交史（提交信息有「格号 原字→现字」、时间不早于 12-10 票），不查 AI 行
-            _ctx = {(c["vol"], c["u"]): {"ballot_ids": [], "item": None, "pair_ts": NOT_OWNER_WINDOW_MS[0]} for c in _cells}
+            _ctx = {(c["vol"], c["u"]): {"ballot_ids": [], "item": None, "pair_ts": NOT_OWNER_WINDOW_MS[0], "anon": True} for c in _cells}
         res = run_revert(a.text_id, _cells, apply=a.apply, root=Path(a.root), ws=a.ws, undo_ctx=_ctx)
         print(json.dumps(res, ensure_ascii=False, indent=1))
         bad = [c for c in res["cells"] if not c["ok"]]
