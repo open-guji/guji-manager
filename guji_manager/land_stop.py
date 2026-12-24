@@ -346,25 +346,33 @@ def card_frame_check(card_box: dict | None, cord_page: dict | None, a: str, u: i
 GEOM_LIST = "框几何不同页.tsv"
 
 
-def load_geom_pages(path=None) -> dict[tuple[str, str, int], str]:
-    """{(ws, 册(去零), 页): 页状态戳 cells_sha}。名单按页带当时账里的页状态戳，页一变（重切／换包）戳不同＝名单对这页失效。读不到＝空（不放过任何页）。"""
+def load_geom_pages(path=None) -> dict[tuple[str, str, int], tuple[str, str, str]]:
+    """{(ws, 册(去零), 页): (页状态戳 cells_sha, 字块 sha, 行切 sha)}。页状态戳与「包版本」（cord 页 producers.cv.products_sha 的 cell_shrink／row_segment 前 16 位）
+    都在名单里：账里页状态戳变了、或书文 cord 这页的包版本变了（换包），名单对这页就失效。读不到＝空（不放过任何页）。"""
     import csv
     from pathlib import Path
     p = Path(path) if path else Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST
     out: dict = {}
     try:
         for r in csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"):
-            out[(r["ws"], str(int(r["册"])), int(r["页"]))] = r["页状态戳(cells_sha)"]
+            out[(r["ws"], str(int(r["册"])), int(r["页"]))] = (r["页状态戳(cells_sha)"], r.get("字块sha", ""), r.get("行切sha", ""))
     except (OSError, KeyError, ValueError):
         return {}
     return out
 
 
-def geom_page_ok(ws: str, vol: str, page: int, cur_cells_sha: str | None, pages: dict | None = None) -> bool:
-    """这页在「框几何不同、u 对」名单里，且账现行页状态戳还是名单记的那个。"""
+def geom_page_ok(ws: str, vol: str, page: int, cur_cells_sha: str | None, pages: dict | None = None, cord_page: dict | None = None) -> bool:
+    """这页在「框几何不同、u 对」名单里，且（账现行页状态戳）和（书文 cord 这页的包版本）都还是名单记的那个。
+    名单里记了包版本（字块／行切 sha）时，必须传 cord_page 并对上；没传＝不放。"""
     pages = load_geom_pages() if pages is None else pages
     want = pages.get((ws, str(int(str(vol))), int(page)))
-    return bool(want and cur_cells_sha and want == cur_cells_sha)
+    if not want or not cur_cells_sha or want[0] != cur_cells_sha:
+        return False
+    if want[1] or want[2]:
+        ps = (((cord_page or {}).get("producers") or {}).get("cv") or {}).get("products_sha") or {}
+        if (ps.get("cell_shrink") or "")[:16] != want[1] or (ps.get("row_segment") or "")[:16] != want[2]:
+            return False
+    return True
 
 
 def geom_box_ok(card_xywh, own_box, other_boxes, ratio=(0.6, 1.6), other_iou_max=0.2) -> bool:

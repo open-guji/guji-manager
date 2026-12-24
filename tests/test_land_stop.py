@@ -238,10 +238,14 @@ def test_card_frame_kind_neighbor_vs_resize():
 
 def test_geom_page_whitelist(tmp_path):
     f = tmp_path / "g.tsv"
-    f.write_text("书\tws\t册\t页\t页状态戳(cells_sha)\n三国志\twsA\t13\t5\tsha1\n", encoding="utf-8")
+    f.write_text("书\tws\t册\t页\t页状态戳(cells_sha)\t字块sha\t行切sha\n三国志\twsA\t13\t5\tsha1\tcs1\trs1\n", encoding="utf-8")
+    cp = {"producers": {"cv": {"products_sha": {"cell_shrink": "cs1", "row_segment": "rs1"}}}}
     pg = LS.load_geom_pages(f)
-    assert LS.geom_page_ok("wsA", "13", 5, "sha1", pg) and LS.geom_page_ok("wsA", "013", 5, "sha1", pg)
-    assert not LS.geom_page_ok("wsA", "13", 5, "sha2", pg) and not LS.geom_page_ok("wsA", "13", 6, "sha1", pg)   # 页变了／不在名单：失效
+    assert LS.geom_page_ok("wsA", "13", 5, "sha1", pg, cp) and LS.geom_page_ok("wsA", "013", 5, "sha1", pg, cp)
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha1", pg)                                    # 名单带包版本却没给 cord 页：不放
+    cp2 = {"producers": {"cv": {"products_sha": {"cell_shrink": "csNEW", "row_segment": "rs1"}}}}
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha1", pg, cp2)                               # 换包（字块 sha 变了）：失效
+    assert not LS.geom_page_ok("wsA", "13", 5, "sha2", pg, cp) and not LS.geom_page_ok("wsA", "13", 6, "sha1", pg, cp)   # 页变了／不在名单：失效
     assert LS.load_geom_pages(tmp_path / "none.tsv") == {}
     cord = {"cells": [{"a": "5:1:1", "box": [100, 100, 100, 100]}, {"a": "5:1:2", "box": [100, 205, 100, 100]}]}
     cb = lambda xywh: {"xywh": xywh, "cells_sha": "s"}

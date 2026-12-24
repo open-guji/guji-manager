@@ -1493,7 +1493,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 _gok = False
                 if _cp is not None:                  # 名单页（框几何不同、u 对）：账现行页状态戳与名单一致才算
                     _rows = [d for d in (led_lines_all.get(vol) or []) if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") == _pgn and not d.get("view") and d.get("cells_sha")]
-                    _gok = _land_stop.geom_page_ok(ws, vol, _pgn, _rows[-1]["cells_sha"] if _rows else None, _geom_pages)
+                    _gok = _land_stop.geom_page_ok(ws, vol, _pgn, _rows[-1]["cells_sha"] if _rows else None, _geom_pages, cord_page=_cp)
                 _why4, _det4 = _land_stop.card_frame_check(_cb, _cp, cell["a"], cell.get("u", v["u"]), page_geom_ok=_gok)
                 _k4 = "卡无框（老卡，只按账比）" if _det4.get("basis") == "nobox" else ("页图版本不同" if _det4.get("imgdiff") else ("卡框·" + _det4.get("kind", "对不上") if (_why4 or _det4.get("kind")) else "卡框对上"))
                 card_stat[_k4] = card_stat.get(_k4, 0) + 1
