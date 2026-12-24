@@ -36,6 +36,7 @@ class PageCut:
     boxes: dict[str, list]       # 格号 → [x, y, w, h]（cord 空间）
     stale: str | None = None     # 不能入账的原因（如字块没在现行切分上重跑），advance 跳过这页
     left_solo: dict[int, list[tuple[int, int]]] = field(default_factory=dict)   # 列号 → 只左行的格段（cv 列旗）
+    no_manifest: bool = False    # cell_shrink 没有 manifest 上游记录（无法核字块是否在现行切分上跑的）：干跑告警，真推账拒（见 advance）
 
 
 # ───────────────────────── cv 产物 ─────────────────────────
@@ -76,6 +77,23 @@ def chars_fresh(store, book: str, key: str) -> bool:
         return False
 
 
+def mixed_columns(cell_cols: set, ink_cols: set) -> str | None:
+    """切分的有格列与字块的有字列不一致 → 返回原因（产物不是同一次切分，疑似混拼的包），一致返回 None。"""
+    if ink_cols and cell_cols and ink_cols != cell_cols:
+        return (f"cell_shrink 的有字列 {sorted(ink_cols)} 与切分的有格列 {sorted(cell_cols)} 不一致"
+                "（产物不是同一次切分，疑似混拼的包）")
+    return None
+
+
+def shrink_has_manifest(store, book: str, key: str) -> bool:
+    """cell_shrink 在 manifest 里有这页的上游 cells 记录（没有就核不了字块新鲜与否）。读不到 manifest 也算没有。"""
+    try:
+        e = store.manifest(book, "cell_shrink").get(key)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(e and (getattr(e, "upstream", None) or {}).get("cells"))
+
+
 def shrink_fresh(store, book: str, key: str, cells_from: str) -> bool:
     """字块（cell_shrink）是不是在现行切分上跑的：manifest 里记的上游 ``cells`` sha＝现行 Step3 文件 sha。
     没有 manifest 记录（老产物、没跑这步）当新鲜，照旧。
@@ -104,6 +122,17 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
         return PageCut(page, sha, [], {}, stale="cell_shrink 不是在现行切分上跑的（字块没重跑），先不入账")
     bd = store.read_raw(book, "border_detect", key)
     W = Borders.model_validate(bd["borders"]).width if bd else None
+    # 混拼检查（GM2 12-24，三国志 14：候选包只有 cell_shrink／char_decide，盖在旧包的 row_segment／border_detect 上，manifest 缺就当新鲜）：
+    # 切分（cells）与字块（cell_shrink）的有格列号必须一致，否则不是同一次切分的产物，拒入账。
+    try:
+        _ci = read_view(store, book, "cell_shrink", key, "char_index")
+    except Exception:  # noqa: BLE001
+        _ci = None
+    if _ci is not None:
+        _bad = mixed_columns({c.col for c in cells.columns if c.cells},
+                             {c.col for c in _ci.columns if any(ch.cell_type != "empty" for ch in c.chars)})
+        if _bad:
+            return PageCut(page, sha, [], {}, stale=_bad)
     chars: dict[str, str | None] = {}
     if with_chars and chars_fresh(store, book, key):
         try:
@@ -143,7 +172,7 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
                 boxes[cid] = b
             out.append(Cell(cid, xywh_to_box(b), "" if blank and cid not in inked and not chars.get(cid) else chars.get(cid)))
     left_solo = {c.col: rs for c in cells.columns if (rs := parse_left_solo(getattr(c, "flags", None)))}
-    return PageCut(page, sha, out, boxes, left_solo=left_solo)
+    return PageCut(page, sha, out, boxes, left_solo=left_solo, no_manifest=not shrink_has_manifest(store, book, key))
 
 
 # ───────────────────────── book-text ─────────────────────────

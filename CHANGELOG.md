@@ -6,6 +6,20 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.135] - 2026-12-24
+
+> 发版说明（GM2）：□ 补字取 a/b 半格只认同一半格（e4674b18，各书补字等它；0.8.134 没有）；待审册号多写法修复（1997ce2a）；land-web 停落名单运行时取、四本夹注用户票照落（GUJI_LAND_STOP_AB_OK）；uid advance 混拼与无 manifest 检查、在用 u 不许退役；vline_overrides 两点写法预检；REF_ONLY 按书开关；guard 收信号即让 stamp 过期（执行机行为变化：guard 被终止后不再领单）。**6446f167（cc-C 缺省要 stamp）留到 0.8.136，等用户同意。**CV_PIN 升 v0.12.24。
+
+- guard 收到 SIGTERM／SIGINT 也让 stamp 立刻过期；领单前核 stamp 里的 guard 进程还在不在（被 SIGKILL 杀了就不领）。
+- □ 占位补字取字（`ops/jiazhu_placeholder.scan_vol`，`lacuna_fill_plan` 用）：书文格是 a/b 夹注半格时只认包里同一半格，本格待审或空时不再退到对半格取字（12-24 四本试落 63 格里按旧口径有 18 格会取成对半格的字）；书文是单格 □、包是 a/b 才同时返回 a、b 两个候选（走 JIAZHU_REGION）。新增 tests/test_jiazhu_placeholder_scan.py。（GM2）
+- 读网站待审按册序号自动试各种册号写法（`pending_doc.fetch_pending_doc_n`）：史記等两位册号不再被 `vol_of` 写成三位而读成「没有待审」；land 的站点核对与 collect 的 live_pending／站点探测都改用它。（GM2 12-24，SJ 报）
+- land-web --revert-file：落字提交信息不带 AI 行 id／批名时（--cell-file 落字就是这样，信息只列前 40 格），标题是 land-web 落字固定写法、且这格有落现字的 AI 行也认；父提交的字仍须等于原字。（GM2 12-24）
+- land-web --revert-file：改回 □ 的格补回阙文标记 lacuna（原来漏了，读回报 bad）。（GM2 12-24）
+- uid advance：要退役的 u 在书文里还挂着字，就逐格列出并拒推（`GoneWithText`）；干跑只报；放行用 `GUJI_UID_GONE_LIST=<TSV：u<TAB>理由>` 逐格写理由（三国志 14 平移 582 个退役 u 带字的错号教训，GM2 12-24）。
+- uid advance 读包：cell_shrink 的有字列与切分（cells）的有格列不一致就当 stale、不入账（疑似混拼的半套包，GM2 12-24 三国志 14）。
+- uid advance：cell_shrink 没有 manifest 上游记录的页，干跑只告警（返回 no_manifest_pages），真推账拒；`GUJI_UID_NO_MANIFEST_WHY=<理由>` 放行。
+- 交单预检：册 yaml／单子里 border_detect.vline_overrides 用两点写法 [x_上, x_下] 而目标 cv 低于 0.12.25（以实际发版为准）就拦；换图换算工具 rebase_book_yaml 认两点写法（原先嵌套数组会被悄悄跳过不换算）。
+
 ## [0.8.134] - 2026-12-24
 
 > 发版说明（GM2）：①land-web 停落第三道 bt_frame_check 判据收紧（框偏只认扁薄框；0.8.133 那版放宽、漏拦）并接 geom_page_ok（框几何不同、u 对的名单页不拦）②停落名单-页换成 CV4 566 页版（c5727bf0，含脉经册5）、框几何不同页单与第四道对比 ③整页清零闸与 `guji page-zero-check` ④推库闸只核本次真改动条目 ⑤col_leak 未盖墨带 A/B 两档。**四本书继续整本停落，补登线核过名单后再按名单放开（GUJI_LAND_STOP=list）；GUJI_REF_ONLY 仍缺省关。**

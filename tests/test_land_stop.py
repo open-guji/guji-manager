@@ -260,3 +260,14 @@ def test_geom_page_whitelist(tmp_path):
     assert LS.card_frame_check(cb([60, 60, 140, 200]), cord, "5:1:1", 7, page_geom_ok=True)[0]
     # 挂错邻格：名单页也照拦
     assert LS.card_frame_check(cb([100, 205, 100, 100]), cord, "5:1:1", 7, page_geom_ok=True)[1]["kind"] == "挂错邻格"
+
+
+def test_ab_halves_swap_is_blocked_by_card_and_third_tier():
+    """夹注 a/b 两半格相邻、框几乎不重合：卡框落在 b 半却挂在 a 的 u 上（或反过来）会被第三、四道当「挂错邻格」拦住。"""
+    cord = {"cells": [{"a": "67:4:1a", "box": [1000, 100, 60, 120]}, {"a": "67:4:1b", "box": [1000, 230, 60, 120]}]}
+    why, det = LS.card_frame_check({"xywh": [1000, 230, 60, 120], "cells_sha": "s"}, cord, "67:4:1a", 12142)
+    assert why and det["kind"] == "挂错邻格" and det["near_cell"] == "67:4:1b"
+    assert LS.card_frame_check({"xywh": [1000, 100, 60, 120], "cells_sha": "s"}, cord, "67:4:1a", 12142)[0] is None
+    row = {"map": {"67:4:1a": 12142, "67:4:1b": 12147}, "boxes": {"67:4:1a": [1000, 230, 60, 120], "67:4:1b": [1000, 100, 60, 120]}}   # 账里 a/b 对反
+    why3, _ = LS.bt_frame_check("67:4:1a", 12142, cord["cells"], row)
+    assert why3 and "对不上" in why3

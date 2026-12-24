@@ -35,7 +35,11 @@ def scan_vol(char_json: str | Path, pack_vol_dir: str | Path):
         for col, x in lacs:
             row = x["a"].split(":", 2)[2]
             base = re.sub(r"[ab]$", "", row)
-            for k in (row, base + "a", base + "b"):
+            # 书文该格自己是 a/b 半格：只认包里同一半格的键。本格包字是空／待审时不能退到对半格取字
+            # （12-24 四本试落 63 格里 16 格放行字是对半格的字；CV4 查出，GM4 三方核账、书文、框一致，错在这里）。
+            # 书文是单格 □、包是 a/b 夹注半格才试 a、b 两个键（后面按 JIAZHU_REGION 整区重排，不点名落字）。
+            keys = (row,) if re.search(r"[ab]$", row) else (row, base + "a", base + "b")
+            for k in keys:
                 y = cells.get(f"{col}:{k}")
                 if y and y.get("char") and y["char"] != "□":
                     hits.append((pg, col, row, k, y["char"], bool(y.get("admit")), x.get("u")))

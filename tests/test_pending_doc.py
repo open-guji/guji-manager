@@ -47,3 +47,21 @@ def test_read_failure_raises_not_empty(monkeypatch):
 
 def test_vol_of():
     assert P.vol_of("96mid1ogzk", 5) == "05" and P.vol_of("995ejelvk0", 5) == "005"
+
+
+def test_fetch_pending_doc_n_tries_other_vol_widths(monkeypatch):
+    """史記册号两位：vol_of 给三位读成 found:false 不能当成没有待审（12-24 SJ）。"""
+    from guji_manager import pending_doc as D
+    D._WIDTH_SEEN.clear()
+    calls = []
+
+    def fake(book, vol, **kw):
+        calls.append(vol)
+        return {"found": vol == "03", "cells": [{"cell": "1:1:1"}] if vol == "03" else []}
+    monkeypatch.setattr(D, "fetch_pending_doc", fake)
+    d = D.fetch_pending_doc_n("988g3f0wsu", 3)
+    assert d["found"] and d["vol"] == "03" and d["cells"] and calls == ["003", "03"]
+    calls.clear()
+    D.fetch_pending_doc_n("988g3f0wsu", 4)          # 记住位数，第二次直接两位
+    assert calls[0] == "04"
+    assert D.fetch_pending_doc_n("x", 9)["found"] is False

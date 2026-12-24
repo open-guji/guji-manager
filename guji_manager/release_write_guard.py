@@ -114,7 +114,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     # ①3 文意自动放行只留「放行字＝整理本字」（CV0 12-24 暂定，GUJI_REF_ONLY=0 关）：整理本空／读口错／coord 补来／≠放行字都不放
     if str(p.get("basis") or "").startswith("wenyi") and "ref" in p:
         from .cand_gate import ref_policy_hold
-        why = ref_policy_hold(wrote, ref, p.get("ref_src"), p.get("book_id"))
+        why = ref_policy_hold(wrote, ref, p.get("ref_src"), p.get("book_id"), p.get("cand"))
         if why:
             return why
     # ② u 与格号
