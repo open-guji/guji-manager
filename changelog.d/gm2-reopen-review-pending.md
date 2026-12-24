@@ -1,0 +1,1 @@
+- 待审条目写入口：开着的条目 doc.review 若是 human（关卡后重开残留）一律清回 pending 并去掉 resolved_level，免得网页把重开卡当已裁藏起来（Web 12-24，17 张重开卡被藏；GM2）。
