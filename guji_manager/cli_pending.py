@@ -64,6 +64,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
     p.add_argument("--event", default="", help="resolve：落成的人裁事件 id")
+    p.add_argument("--resolved-level", default="", choices=["", "ai"], help="resolve：AI 放行后关卡写 ai（doc.resolved_level=ai，网站可区分「AI 放行」与人裁；--why 要以「AI 放行」开头）")
     p.add_argument("--pipeline", default=None, help="cands：管线（缺省同 `guji audit`）")
     p.add_argument("--cards", default=None, help="cands：并入现成的 `guji audit cands` 输出；不给就对本章开着的条目现算")
     p.add_argument("--sheet", default=None, help="reconcile：新出的整张 pending.json")
@@ -504,7 +505,9 @@ def cmd_pending(a) -> int:
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")
         elif act == "resolve":
-            done = [store.resolve(r, by=by, event=a.event, why=a.why) for r in a.refs]
+            if a.resolved_level == "ai" and not (a.event and str(a.why or "").startswith("AI 放行")):
+                raise SystemExit("✗ --resolved-level ai 要同时给 --event <裁定事件 id> 和以「AI 放行」开头的 --why")
+            done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
     except (KeyError, ValueError) as e:

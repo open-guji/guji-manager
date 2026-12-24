@@ -6,6 +6,16 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.129] - 2026-12-24
+
+> 发版说明（GM2，急修版）：①修 0.8.114 起的坑：存包后有「待核 0 字页」的单子写任务库结果时 kind 违反约束，整批回滚、单子失败（#31547），凡带待核 0 字页的单子请重跑；②执行机自取密钥仓（0.8.128 引入）缺省关闭，用户尚未同意，GUJI_SECRETS_REFRESH=1 才开；③settle_sync 认页面点选、pending resolve --resolved-level ai、康熙重问格保护、admit_gap 剔除不建库缺口。
+
+- admit_gap：缺口日报先剔掉标了「不建库」的（payload.no_glyph_lib 或备注含「不建库」），单列「标了不建库」，免得把用户明说不建库的格报成真缺口（史記「解」两格教训）。
+- PATCH（GM2，急修）：存包后「待核 0 字页」的单子记结果用了任务库不认的 kind=pending_zero，整批回滚、单子失败（#31547）；改记 kind=check、name=pending_zero。0.8.114 起就有这个坑，凡有待核 0 字页的单子存结果这步都会失败。加测试：runner 里所有 add_result 的 kind 必须在任务库约束之内。
+- pending resolve 加 --resolved-level ai：AI 放行后关卡在条目 doc 里记 resolved_level=ai（要同时给 --event 和以「AI 放行」开头的 --why），网站／筛选可和人裁区分（GM2 12-24，汉书 72 格口径 B）。
+- PATCH（GM2，急修）：执行机自取密钥仓（领单前取最新 main 重导环境，0.8.128 引入）缺省关闭：用户尚未同意（Hub GUJI-846 等答复）。环境变量 GUJI_SECRETS_REFRESH=1 才开；关着时不 fetch、不解密、不导环境，心跳 note 写「自取密钥仓：关」。
+- settle_sync 复审分支：页面点选（artifact／整簇点选，level=human）的事件按点选时间（evidence.clicked_at／recheck_page.at，缺则事件 ts）比重挂时间，晚于重挂才关，不再被 no_ballot_kept 当网站投票人挡下；没有可靠点选时间的仍保持开着（GM2 12-24，康熙整簇点选 42 张复审卡）。
+
 ## [0.8.128] - 2026-12-24
 
 > 发版说明（GM2）：①整簇点选（channel=cluster_judge／extra.not_gold）消费时带标记、评测真值跳过，线上全量收单不再丢标记；②已复核批登记（已复核批.tsv）加两列必填「书线同意人」「依据位置」，空着不生效，**登记＝定时收单自动落书文**，汉书标题 72 格（hs-title-imgblind-1224）已登，GM4 先演练 1 格；③执行机领单前取密钥仓最新；④decision from-artifact；32c3c81b（放行闸异体对文意只拦不放，改指纹）暂撤，0.8.129 再带。
