@@ -26,8 +26,21 @@ def faint_cfg(book_yaml) -> tuple[frozenset, int]:
     except (OSError, yaml.YAMLError):
         return frozenset(), DEFAULT_THR
     fb = d.get("faint_binarize")
-    pages = frozenset(int(x) for x in fb) if isinstance(fb, (list, tuple)) else frozenset()
-    return pages, int(d.get("faint_binarize_thr", DEFAULT_THR))
+    pages: frozenset = frozenset()
+    if fb is not None:
+        # 写法与 cv core/book.py 的 _parse_faint_binarize 一致：写错一律报错，不静默变空
+        if isinstance(fb, bool) or not isinstance(fb, (list, tuple)):
+            raise ValueError(f"册配置 faint_binarize 要写页号整数列表（如 [4, 5, 9]），收到 {fb!r}")
+        for x in fb:
+            if isinstance(x, bool) or not isinstance(x, int) or x < 1:
+                raise ValueError(f"册配置 faint_binarize 的元素要是 ≥1 的整数页号，收到 {x!r}（整个值 {fb!r}）")
+        pages = frozenset(fb)
+        if pages and d.get("ink") is not None:
+            raise ValueError("册配置 faint_binarize 与 ink 不能同时写（cv 同样报错）")
+    thr = d.get("faint_binarize_thr", DEFAULT_THR)
+    if isinstance(thr, bool) or not isinstance(thr, int) or not 1 <= thr <= 254:
+        raise ValueError(f"册配置 faint_binarize_thr 要是 1–254 的整数，收到 {thr!r}")
+    return pages, int(thr)
 
 
 def _binarize():

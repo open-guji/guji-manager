@@ -61,3 +61,25 @@ def test_thr_from_yaml(tmp_path, monkeypatch):
     assert FR.faint_cfg(y) == (frozenset({3}), 140)
     g = np.full((4, 4), 150, np.uint8)
     assert (FR.apply(g, 3, FR.faint_cfg(y)) == 255).all()      # 150 ≥ 140 → 底
+
+
+def test_strict_parse(tmp_path):
+    for body in ("faint_binarize: 5\n", "faint_binarize: [0]\n", "faint_binarize: ['a']\n", "faint_binarize: [2]\nink: x\n",
+                 "faint_binarize: [2]\nfaint_binarize_thr: 300\n"):
+        y = tmp_path / "s.yaml"
+        y.write_text(body, encoding="utf-8")
+        with pytest.raises(ValueError):
+            FR.faint_cfg(y)
+
+
+def test_blank_to_cell_ink_outside(tmp_path, monkeypatch):
+    from guji_manager.ops import blank_to_cell as B
+    _fake_cv(monkeypatch)
+    g = np.full((200, 200), 255, np.uint8)
+    g[100:140, 100:140] = 150          # 框右侧、淡墨
+    img = Image.fromarray(g)
+    box = [40, 100, 60, 40]            # 右边紧邻处 x=100..140 有淡墨
+    assert B.ink_outside(img, box) == {}                                         # 照旧：淡墨 <128 数不到
+    cfg = (frozenset({7}), 185)
+    assert "右" in B.ink_outside(img, box, page=7, faint=cfg)                    # 点名页：转黑白后查到
+    assert B.ink_outside(img, box, page=8, faint=cfg) == {}                      # 没点名页：不变
