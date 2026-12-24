@@ -1,0 +1,1 @@
+- 新增 `python -m guji_manager.ops.lacuna_fill_plan`：书文 □ 而包已有字的格，按 D1 决定行／包放行／形近字组／夹注区分档，只出干跑清单，不写书文。
