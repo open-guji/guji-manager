@@ -1274,3 +1274,26 @@ def test_init_from_book_text_runs_first_bind_gate(fb, monkeypatch):
     monkeypatch.setenv("GUJI_UID_FIRST_BIND_OK", "1")
     monkeypatch.setenv("GUJI_UID_FIRST_BIND_WHY", "测试")
     assert uid.init_from_book_text(B, char, cord)["cells"] == 4
+
+
+def test_mixed_pack_columns_detected():
+    """字块有 8 列有字、切分只有 7 列有格（候选包只盖了 cell_shrink／char_decide，row_segment 还是旧的）→ 拒入账。"""
+    assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7}, {1, 2, 3, 4, 5, 6, 7, 8})
+    assert source.mixed_columns({1, 2, 3}, {1, 2, 3}) is None
+    assert source.mixed_columns(set(), {1}) is None          # 没有一边的信息不拦
+
+
+def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch):
+    """cell_shrink 没有 manifest 上游记录：干跑只报 no_manifest_pages，真推账拒，写理由的环境变量可放行。"""
+    import pytest
+    cells = [Cell("2:3:1:1", (0, 0, 10, 10), "甲")]
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "shaZ")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "shaZ", cells, {"2:3:1:1": [0, 0, 10, 10]}, no_manifest=True))
+    monkeypatch.delenv("GUJI_UID_NO_MANIFEST_WHY", raising=False)
+    r = uid.advance("2", object(), [3], root=tmp_path, booktext=None, dry_run=True)
+    assert r["no_manifest_pages"] == [3]
+    with pytest.raises(SystemExit):
+        uid.advance("2", object(), [3], root=tmp_path, booktext=None)
+    monkeypatch.setenv("GUJI_UID_NO_MANIFEST_WHY", "老产物无 manifest，已核过")
+    assert uid.advance("2", object(), [3], root=tmp_path, booktext=None)["entered"] == 1
