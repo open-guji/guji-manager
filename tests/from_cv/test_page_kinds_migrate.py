@@ -83,7 +83,8 @@ def test_blocked_kinds_by_pin():
     assert M.blocked_kinds({"body": [1], "roster": [2]}, "0.7.0") == []                  # 老页型一直认得
     assert M.blocked_kinds({"juanshou": [2]}, "0.11.26") == ["juanshou"]
     assert M.blocked_kinds({"juanshou": [2]}, "v0.11.27") == []
-    assert M.blocked_kinds({"column_grid": [1]}, "0.12.31") == ["column_grid"]           # 未发版：谁的钉都不认
+    assert M.blocked_kinds({"column_grid": [1]}, "0.12.32") == ["column_grid"]           # v0.12.33 起才认
+    assert M.blocked_kinds({"column_grid": [1]}, "0.12.33") == []
     assert M.blocked_kinds({"column_grid": [1]}, None) == []                             # 没钉＝跟着装的版本
 
 
@@ -94,7 +95,7 @@ def test_run_lists_pin_old_without_touching(ws):
     if "column_grid" not in M.KIND_PARAM_NAMES():
         pytest.skip("装的 cv 还没有 column_grid 页型")
     assert [(r["book"], r["status"]) for r in res] == [("grid", "pin_old")]
-    assert res[0]["blocked"] == ["column_grid"] and "未发版" in res[0]["detail"] and res[0]["cv_version"] == "0.11.37"
+    assert res[0]["blocked"] == ["column_grid"] and "≥0.12.33" in res[0]["detail"] and res[0]["cv_version"] == "0.11.37"
     assert "column_grid_pages" in (ws / "grid.yaml").read_text(encoding="utf-8")
     assert M.run(ws, apply=True)[0]["status"] == "pin_old"                                 # --apply 也不改
     assert "column_grid_pages" in (ws / "grid.yaml").read_text(encoding="utf-8")

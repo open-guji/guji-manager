@@ -1,0 +1,1 @@
+- PATCH（12-24，CV2）：页型迁移登记表 `KIND_SINCE`：`column_grid`／`juanti`／`guanxian` 自 cv 0.12.33 起认（v0.12.33 tag 已核有对应页型）；钉着更早版本的册迁移时列「待升版」、不改。
