@@ -1,0 +1,1 @@
+- PATCH（12-24，CV2）：`ops/page_kinds_migrate`（`scripts/migrate_page_kinds.py` 的内核）按册钉的 cv 版本拦截：要改成的页型册钉的版本认不得（登记表 `KIND_SINCE`，column_grid／juanti／guanxian 未发版＝谁的钉都不认）就报 `pin_old`、列进待迁清单、`--apply` 也不改，等册升版时随同改；`force_old_pin=True` 才无视钉版本。结果里带 `cv_version`。迁移的指纹逐步核不变。

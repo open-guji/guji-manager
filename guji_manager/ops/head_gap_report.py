@@ -39,7 +39,7 @@ def head_gap_check(char, ws: str, vol: str, *, data: str | None = None, bt: str 
         s, where, meta = _flatten(doc)
         R = MC.load_ref(data or _data_root(), ws, bt)
         r = MC.check_head(s, where, R, meta, MC.head_allow(ws, vol))
-    except Exception as e:                     # noqa: BLE001
+    except (Exception, SystemExit) as e:       # noqa: BLE001
         return {"checked": False, "why": f"{type(e).__name__}: {e}", "n_gap": 0, "n_doubt": 0, "suppressed": {}, "hits": []}
     hits = r.get("hits") or []
     return {"checked": r["checked"], "why": r.get("why", ""), "n_gap": sum(1 for h in hits if h.get("kind") == "缺字"),

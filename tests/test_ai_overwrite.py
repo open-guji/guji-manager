@@ -285,3 +285,19 @@ def test_tongjia_unreadable_list_blocks_ai_changes(monkeypatch):
     assert "清单读不到" in H.ai_overwrite_hold("甲", "乙", "wenyi", machine="乙")
     assert H.ai_overwrite_hold("□", "乙", "wenyi") is None
     assert H.ai_overwrite_hold("乙", "乙", "wenyi") is None
+
+
+def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
+    """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
+    import sys, types
+    monkeypatch.undo()
+    assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
+    mod = types.ModuleType("open_guji_cv.steps.seed_admit_pick")
+    mod.is_variant_hold_pair = lambda a, b: {a, b} == {"賓", "賔"}
+    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod)
+    assert H.cv_hold_pair("賓", "賔") and not H.cv_hold_pair("甲", "乙")
+    mod2 = types.ModuleType("open_guji_cv.steps.seed_admit_pick")      # 没有该函数的旧版
+    monkeypatch.setitem(sys.modules, "open_guji_cv.steps.seed_admit_pick", mod2)
+    assert H.cv_hold_pair("賓", "賔") is False
+    for a, b in ("賓賔", "宫宮", "塡填", "宼寇", "候𠉀"):
+        assert H.registered_variant(a, b), (a, b)

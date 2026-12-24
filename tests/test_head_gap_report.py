@@ -9,6 +9,8 @@ def _doc(cols):
 
 def test_unchecked_prints_unchecked_not_zero(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    from guji_manager.ops import ref_corpus as RC
+    monkeypatch.setattr(RC, "fetch_missing", lambda data, ws: False)
     r = HG.head_gap_check(_doc(["甲乙丙丁"]), "wsx", "1")
     assert r["checked"] is False
     line = HG.head_gap_line(r)
