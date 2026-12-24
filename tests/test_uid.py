@@ -1327,3 +1327,17 @@ def test_enter_page_zero_cell_row_falls_back(tmp_path):
     d = enter_page(led, cut, Ctr(40000))
     assert d["map"] == {cid: 321}
     assert {"u": 321, "revived": True} in d["lineage"] and not any(x.get("gone") for x in d["lineage"])
+
+
+def test_rebind_plan_unretire_conditions(tmp_path):
+    """撤销误退役（uid rebind）：格、字没变、旧号 gone 且无人用 → 换回；字不同 → 不动。"""
+    from guji_manager.uid import rebind
+    led = Ledger.load("9", tmp_path)
+    c1, c2 = "9:2:8:1", "9:2:8:2"
+    led.lines.append(make_line("9", 2, "s0", {c1: 5, c2: 6}, chars={c1: "題", c2: "目"}))
+    led.lines.append(make_line("9", 2, "s1", {c1: 50, c2: 60}, chars={c1: "題", c2: "目"},
+                               lineage=[{"u": 5, "gone": True}, {"u": 6, "gone": True}]))
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:8:1", "u": 5, "c": "題"}, {"a": "2:8:2", "u": 6, "c": "日"}]}]}]}
+    lines, rep = rebind.plan(led, char)
+    assert [x["cell"] for x in rep["换回"]] == [c1] and "字不同" in rep["不动"][0]["why"]
+    assert lines[0]["map"][c1] == 5 and lines[0]["map"][c2] == 60
