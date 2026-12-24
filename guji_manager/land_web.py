@@ -332,6 +332,11 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             drop("暂不落AI批次", r)
             continue
+        if r.get("level") == "ai":                                    # AI 批次只落已复核批（已复核批.tsv，GM3/QTW 登记）；原先只靠调用方自觉，zuzi 69 格 12-23 就这样落进书文（GM2 12-24）
+            from .ai_hold import is_reviewed
+            if not is_reviewed(ws, r.get("batch")):
+                drop("AI批次未列入已复核批", r)
+                continue
         from .ai_hold import blocked_human
         if blocked_human(ws, str(r["book"]), int(r["u"])):          # 按格挡住的人裁（不落人裁格.tsv）：只拦落字，记录不改
             drop("不落人裁格", r)
