@@ -1281,6 +1281,7 @@ def test_mixed_pack_columns_detected():
     assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7}, {1, 2, 3, 4, 5, 6, 7, 8})
     assert source.mixed_columns({1, 2, 3}, {1, 2, 3}) is None
     assert source.mixed_columns(set(), {1}) is None          # 没有一边的信息不拦
+    assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7, 8}, {8}) is None   # 封面页：只有一列有字，不算混拼（三国志 14 p2／p54）
 
 
 def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch):
@@ -1297,3 +1298,46 @@ def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch
         uid.advance("2", object(), [3], root=tmp_path, booktext=None)
     monkeypatch.setenv("GUJI_UID_NO_MANIFEST_WHY", "老产物无 manifest，已核过")
     assert uid.advance("2", object(), [3], root=tmp_path, booktext=None)["entered"] == 1
+
+
+def test_text_fallback_needs_position():
+    """字兜底只凭字相同不挂：版心格 u19873「全」与正文 85:1:19b「全」两框不重叠、不同列 → 退旧发新（12-24 三国志 14）。"""
+    old = [Cell(f"{B}:85:8:5", (0, 0, 10, 10), "全")]
+    new = [Cell(f"{B}:85:1:19b", (500, 500, 510, 510), "全")]
+    m = match_page(old, {old[0].id: 19873}, new, Ctr(30000))
+    assert m.map == {f"{B}:85:1:19b": 30001} and {"u": 19873, "gone": True} in m.lineage
+    assert not m.via.get("text")
+    # 同列相邻、框没对上（补字后整列顺移）仍可兜底
+    old = [Cell(f"{B}:1:1:{i}", (0, i * 20, 10, i * 20 + 10), c) for i, c in enumerate("天地玄", 1)]
+    new = [Cell(f"{B}:1:1:{i}", (0, i * 20 + 500, 10, i * 20 + 510), c) for i, c in enumerate("天玄", 1)]
+    m = match_page(old, {c.id: 10 + i for i, c in enumerate(old)}, new, Ctr(30000))
+    assert m.map[f"{B}:1:1:1"] == 10
+
+
+def test_enter_page_zero_cell_row_falls_back(tmp_path):
+    """promote 按 0 格进账（旧号全记 gone）后再 advance：对照底取上一份有格的行，旧号复活，不重发新号（三国志 14 p2／p54）。"""
+    from guji_manager.uid import enter_page
+    from guji_manager.uid.source import PageCut
+    led = Ledger.load("9", tmp_path)
+    cid = "9:2:8:1"
+    box = {cid: [100, 100, 50, 50]}
+    led.lines.append(make_line("9", 2, "s1", {cid: 321}, boxes=box, chars={cid: "題"}))
+    led.lines.append(make_line("9", 2, "s0", {}, lineage=[{"u": 321, "gone": True}], src="promote"))
+    cut = PageCut(2, "s2", [Cell(cid, (100, 100, 150, 150), "題")], box)
+    d = enter_page(led, cut, Ctr(40000))
+    assert d["map"] == {cid: 321}
+    assert {"u": 321, "revived": True} in d["lineage"] and not any(x.get("gone") for x in d["lineage"])
+
+
+def test_rebind_plan_unretire_conditions(tmp_path):
+    """撤销误退役（uid rebind）：格、字没变、旧号 gone 且无人用 → 换回；字不同 → 不动。"""
+    from guji_manager.uid import rebind
+    led = Ledger.load("9", tmp_path)
+    c1, c2 = "9:2:8:1", "9:2:8:2"
+    led.lines.append(make_line("9", 2, "s0", {c1: 5, c2: 6}, chars={c1: "題", c2: "目"}))
+    led.lines.append(make_line("9", 2, "s1", {c1: 50, c2: 60}, chars={c1: "題", c2: "目"},
+                               lineage=[{"u": 5, "gone": True}, {"u": 6, "gone": True}]))
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:8:1", "u": 5, "c": "題"}, {"a": "2:8:2", "u": 6, "c": "日"}]}]}]}
+    lines, rep = rebind.plan(led, char)
+    assert [x["cell"] for x in rep["换回"]] == [c1] and "字不同" in rep["不动"][0]["why"]
+    assert lines[0]["map"][c1] == 5 and lines[0]["map"][c2] == 60

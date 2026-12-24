@@ -37,3 +37,12 @@ def test_conflict_not_touched(tmp_path):
     plan = P.plan_remap(s, {1: "10:1:4", 2: "10:1:2", 3: "10:1:3"}.get)   # 10:1:4 被无 u 条目占着
     assert [(r["u"], n) for r, n, _ in plan["conflict"]] == [(1, "10:1:4")]
     assert not any(r["u"] == 1 for r, _ in plan["move"])
+
+
+def test_remap_drops_cell_keyed_ref_fields(tmp_path):
+    """挪格后整理本字按旧格取的会成邻格字（汉书 2:1:4，12-24）：refc／ref／refh 不带到新格，别的 doc 键照带。"""
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "038")
+    s.add("10:1:1", {"note": "甲", "refc": "四", "ref": {"c": "四"}, "refh": "x"}, by="t", src="human:t", u=1)
+    P.apply_remap(s, P.plan_remap(s, {1: "10:1:2"}.get), by="t")
+    d = next(r for r in s.by_state("open") if r["cell"] == "10:1:2")["doc"]
+    assert d["note"] == "甲" and not {"refc", "ref", "refh"} & set(d)

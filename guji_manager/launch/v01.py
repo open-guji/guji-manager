@@ -79,6 +79,8 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
         f.write("cell\tpending_reason\tcategory\towner\tdetail\tchar\tref\t去向\n")
         for x in rows:
             f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
+    if os.environ.get("GUJI_V01_ALIGN_GATE") == "1":        # 缺省关（首发口径要用户定）：未对位·待审的页（列）转留人审
+        align_relief(products, book, rows)
     pg = defaultdict(list)
     for x in rows:
         if x["fate"] == "算法再处理":
@@ -99,6 +101,24 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             "reasons_reliable": src is not None}
     (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"rows": rows, "summary": summ}
+
+
+def align_relief(products: Path, book: str, rows: list) -> int:
+    """判停改认 align-gate（`seg_align_gate`，只看切分侧证据）：seg_page_unaligned／seg_col_unaligned 的格，所在页（S01）或列（S02）
+    被判「未对位·待审」（切分无恙、只是整理本对不上位）就从「算法再处理」转「留人审」；判「疑切分」的照旧停。
+    同一格号只认它自己那页／列的结论；别的算法原因（seg_defect、col_width_out_of_band 等）不动。返回转了几格。"""
+    from guji_manager import seg_align_gate as ag
+    ok_keys = {r["key"] for r in ag.run([book], products, read={}) if r.get("verdict") == "未对位·待审"}
+    n = 0
+    for x in rows:
+        if x["fate"] != "算法再处理" or x["reason"] not in ("seg_page_unaligned", "seg_col_unaligned"):
+            continue
+        parts = x["cell"].split(":")                       # 册:页:列:格
+        page_key, col_key = ":".join(parts[:2]), ":".join(parts[:3])
+        if page_key in ok_keys or col_key in ok_keys:
+            x["fate"] = "留人审（未对位·待审，align-gate）"
+            n += 1
+    return n
 
 
 def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> dict:

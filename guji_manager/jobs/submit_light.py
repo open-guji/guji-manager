@@ -395,6 +395,28 @@ def _cv_tag(ref: str | None, commit: str | None) -> str | None:
         return None
 
 
+def exact_tag(commit: str | None) -> str | None:
+    """提交正好是某个版本标签（v0.12.24）才返回它；标签之后的提交、查不了都返回 None。
+    产物包名里：正好在标签上叫 ``cv0.12.24-c…``，标签之后的提交叫 ``cv0.12.24.dev…pg<sha>-c…``。"""
+    if not commit:
+        return None
+    try:
+        from pathlib import Path
+        from .._cv import core_corpus_pin_REPO_ROOT as root
+        from ..util import vcs
+        repo = Path(root)
+        if not (repo / ".git").exists():
+            return None
+        r = vcs.git(repo, "describe", "--tags", "--exact-match", commit, check=False, timeout=60)
+        if r.returncode != 0 and vcs.git(repo, "cat-file", "-e", f"{commit}^{{commit}}", check=False, timeout=30).returncode != 0:
+            vcs.git(repo, "fetch", "-q", "origin", "refs/tags/*:refs/tags/*", check=False, timeout=120)   # 本机 cv 仓还没有这个提交／标签
+            r = vcs.git(repo, "describe", "--tags", "--exact-match", commit, check=False, timeout=60)
+        t = r.stdout.strip() if r.returncode == 0 else None
+        return t if t and cv_tuple(t) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _n_pages_all(spec: dict) -> int | None:
     try:
         from ..datastore import packs as P

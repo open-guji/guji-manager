@@ -42,7 +42,7 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
-                                      "notes", "readers", "import", "reconcile", "audit", "compact"])
+                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible"])
     # compact 整个工作区一起做，位置写 all：解析成空串，入口的「带册号要有 books/<册>.yaml」检查才不会拦它
     p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact 写 all")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
@@ -441,6 +441,17 @@ def cmd_pending(a) -> int:
         print(f"条目追加 {store.save()} 行 → {store.path}")
         _publish(a, ws, chapter, data)
         return 0
+    if act == "visible":
+        # 本机开着的卡网站读口读得到吗（Web 12-24：同格有过落定决定的普通卡不显示，要标 recheck）：db sync 之后跑，读不到逐张列出
+        from .pending_doc import fetch_pending_doc_n
+        site = fetch_pending_doc_n(text_id, int(chapter), timeout=40)
+        shown = {str(c.get("cell") or c.get("id")) for c in site.get("cells") or []}
+        want = [r for r in store.by_state("open") if not a.refs or r["cell"] in a.refs or r["id"] in a.refs]
+        miss = [r for r in want if r["cell"] not in shown]
+        print(f"{a.book} {text_id}/{chapter}：本机开着 {len(want)} 张，网站读得到 {len(want) - len(miss)} 张，读不到 {len(miss)} 张")
+        for r in miss:
+            print(f"  ✗ {r['cell']}\t{r['id']}\t{'已标复审' if (r.get('doc') or {}).get('recheck') else '没标复审（旧落定决定盖住了？补标：guji pending add 同格 --recheck --recheck-intent ask_again）'}")
+        return 1 if miss else 0
     if act == "cands-top":
         # 候选表有候选而 top 缺／0（卡面只剩「还有 N 个」）：只改 top=min(3, 候选数)，别的字段不动（QTW 12-23）
         from .review.cands_field import fix_top
@@ -546,6 +557,11 @@ def cmd_pending(a) -> int:
             no_alt = []
             for r in a.refs:
                 d = dict(doc)
+                _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
+                if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
+                    d["recheck"] = True
+                    d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
+                    print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
                 alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt

@@ -12,6 +12,7 @@ GM2 要把整本停改成只停名单里的格：``tools/dianjiao/ai_hold/停落
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
@@ -20,8 +21,12 @@ US_F = _DIR / "停落名单-u.tsv"
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
-BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
-COVERED = frozenset(BOOKS.values())
+COVERED_BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
+COVERED = frozenset(COVERED_BOOKS.values())          # 第二到第四道（比框）只管这四本
+#: 名单里能登的书（书名 → ws）：四本之外别的书也能登行（殿本等），行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
+BOOKS = {**COVERED_BOOKS, "殿本": "96mid1ogzk", "康熙字典": "988mhdsvsz", "史記": "988g3f0wsu", "全唐文": "995ejelvk0",
+         "朱楓林集": "98y6h42f41", "全上古文": "98y4ks162q"}
+_bad: dict[str, str] = {}                           # ws → 该书的行有问题的原因（该书一律不落）
 
 _cache: dict = {}
 
@@ -57,27 +62,48 @@ def load() -> tuple[set, set, str | None]:
         return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
     if _cache.get("key") == key:
         return _cache["v"]
+    bad: dict[str, str] = {}
     try:
         prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
-        for c in prow + urow:
-            if BOOKS.get(c[0]) != c[1]:
-                raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
-        pages = {(c[1], _vol(c[2]), int(c[3])) for c in prow}
-        us = {(c[1], _vol(c[2]), int(c[4])) for c in urow}
+        pages, us = set(), set()
+        for kind, rows in (("页", prow), ("u", urow)):
+            for c in rows:
+                try:
+                    if BOOKS.get(c[0]) != c[1]:
+                        raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
+                    if kind == "页":
+                        pages.add((c[1], _vol(c[2]), int(c[3])))
+                    else:
+                        us.add((c[1], _vol(c[2]), int(c[4])))
+                except Exception as e:  # noqa: BLE001 —— 行坏只停这一行所属的书；连 ws 都读不出的行才让整份坏
+                    tg = {c[1]} if len(c) > 1 and c[1].strip() else set()
+                    if c[0] in BOOKS:
+                        tg.add(BOOKS[c[0]])                       # 书名认识但 ws 写错：这本书的真 ws 也停（不能因行写错而放行）
+                    if not tg:
+                        raise
+                    for w in tg:
+                        bad.setdefault(w, f"{kind}名单有坏行（{type(e).__name__}: {str(e)[:60]}，{c[0]}／{c[1]}）")
         v = (pages, us, None)
+        for w, why in bad.items():
+            print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         v = (set(), set(), f"停落名单读不出（{type(e).__name__}: {str(e)[:100]}）")
+    _bad.clear(); _bad.update(bad)
     _cache["key"], _cache["v"] = key, v
     return v
 
 
 def check(ws: str, vol, page, u=None) -> str | None:
-    """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用、或不是这四本：None。"""
-    if not active() or ws not in COVERED:
+    """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用：None。四本之外的书只在名单行命中（或该书的行有问题）时拦。"""
+    if not active():
         return None
     pages, us, err = load()
-    if err:
+    if ws in COVERED and err:
         return f"{err}，这四本一律不落"
+    if ws in _bad:
+        return f"{_bad[ws]}，这本书一律不落"
+    if ws not in COVERED and err:
+        return None                                   # 名单整份读不出：四本已整本不落；其他书照旧（不能让名单文件的问题停了没登记的书）
     vol = _vol(vol)
     if page is not None and (ws, vol, int(page)) in pages:
         return f"在停落名单-页.tsv（册{vol} 页{page}）"
@@ -88,7 +114,7 @@ def check(ws: str, vol, page, u=None) -> str | None:
 
 def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
     """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
-    if not active() or ws not in COVERED:
+    if not active() or (ws not in BOOKS.values() and ws not in _bad):
         return cells, {}
     keep, held = {}, {}
     for k, v in cells.items():

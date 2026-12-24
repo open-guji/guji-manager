@@ -70,8 +70,39 @@ def _mode(sizes: dict[str, int]) -> int:
     return mode
 
 
+#: 窗边墨占比到这个数才算「可疑」（cut_gate 自己的 side_ink 旗线是 0.045，朱楓林集 2 有 17 列命中，其中 p35／p44 的几列
+#: 只有 0.06–0.07、带宽正常，MBJ 看图切对；0.2 以上整册 5 列，含 p56 第 1 列 0.40）。带宽偏窄（column_narrow）不看这个数，直接算。
+SIDE_INK_MIN = 0.2
+
+
+def edge_cols(root: Path, book: str) -> set[str] | None:
+    """cut_gate 的列旗里「带宽偏窄，或窗边墨占比 ≥ SIDE_INK_MIN」的列：``册:页:列``（CV2 12-24：band_width 不到本页中位数 75%＝column_narrow，
+    两侧最低墨占比 >0.045＝side_ink；只标旗、列仍放行，所以别的闸看不到）。夹注列豁免这两个旗，查不到夹注列的窗边切笔。
+    没有 cut_gate 产物返回 None（调用方当「没这项证据」，不当「没有可疑列」）。"""
+    import json
+    d = Path(root) / book / "cut_gate"
+    fs = sorted(d.glob("p*.json")) if d.is_dir() else []
+    if not fs:
+        return None
+    out: set[str] = set()
+    for f in fs:
+        try:
+            gm = json.loads(f.read_text(encoding="utf-8")).get("gate_manifest") or {}
+            page = int(f.stem[1:])
+        except (OSError, ValueError):
+            continue
+        for c in gm.get("columns") or []:
+            fl = [str(x) for x in (c.get("flags") or [])]
+            narrow = any(x.startswith("column_narrow") for x in fl)
+            ink = any(x.startswith("side_ink") for x in fl) and float(c.get("side_floor") or 0) >= SIDE_INK_MIN
+            if narrow or ink:
+                out.add(f"{book}:{page}:{c.get('col')}")
+    return out
+
+
 def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: float = OK_SHARE,
-             legacy: bool = False, bad_share: float = BAD_SHARE, col_sizes: dict[str, int] | None = None) -> list[dict]:
+             legacy: bool = False, bad_share: float = BAD_SHARE, col_sizes: dict[str, int] | None = None,
+             edge: set[str] | None = None) -> list[dict]:
     """→ 每个命中 S01／S02 的页（S01）或列（S02）一行：{kind, key, n, n_ok, share, verdict, cells}。
 
     缺省（CV4 12-24）：只看切分侧证据——① 坏证据格（frag／bleed／seg_kind／wide）占比 ≥ ``bad_share``；
@@ -108,6 +139,8 @@ def evaluate(cells: dict[str, RS.Cell], top_score: float = TOP_SCORE, ok_share: 
                 verdict = "空位格·非切分"
             elif bad / len(scope) >= bad_share or n_mismatch:   # 列格数不符单独不算切错（标题列、夹注列、署名列、末列都合法短），要同时有框与字不吻合的旗
                 verdict = "疑切分"
+            elif edge and cols & edge:                          # 12-24：命中列的窗边有墨／带宽偏窄（cut_gate 旗）→ 仍疑切分
+                verdict = "疑切分"
             else:
                 verdict = "未对位·待审"
         out.append({"kind": kind, "key": key, "n": len(cs), "n_ok": ok, "n_blank": nb, "share": round(share, 3),
@@ -124,6 +157,7 @@ def run(books: list[str], root: Path, top_score: float = TOP_SCORE, ok_share: fl
         if read is not None:
             read[b] = len(cells)
         sizes = None if legacy else full_col_sizes(root, b)
-        for r in evaluate(cells, top_score, ok_share, legacy=legacy, col_sizes=sizes):
+        edge = None if legacy else edge_cols(root, b)
+        for r in evaluate(cells, top_score, ok_share, legacy=legacy, col_sizes=sizes, edge=edge):
             rows.append({"book": b, **r})
     return rows

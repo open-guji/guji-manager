@@ -158,3 +158,33 @@ def test_base_cv_warn(monkeypatch):
     assert "底包可能过期" in C._base_cv_warn(spec)
     assert C._base_cv_warn({**spec, "steps": {"from": "border_detect"}}) is None
     assert C._base_cv_warn({**spec, "cv": "92fe0c6a18f5121cc815d224755d0c1922f9f2d9"}) is None
+
+
+def test_pack_name_taken_by_version_label(monkeypatch):
+    """12-24 三国志 05 #31841：cv 正好在标签上，包名是 cv0.12.24-c…（不带提交号），旧查法漏掉 → 409。"""
+    from guji_manager.jobs import cli
+    from guji_manager.jobs import submit_light as SL
+    from guji_manager.datastore import packs as P
+    labels = ["cv0.12.24-c6-g-dc232a-cv2-hekuang-sgz05"]
+    monkeypatch.setattr(P, "pack_labels", lambda book, src=None, ws=None: labels)
+    monkeypatch.setattr(cli.S, "DB", lambda: (lambda *a, **k: []))
+    spec = {"kind": "rerun", "book": "05", "cv": "d2211a942135265e168b01ec30fb71a51ff9093e",
+            "output": {"change": "cv2-hekuang-sgz05", "pack": True}, "ws_glob": "988g44mdch-*"}
+    monkeypatch.setattr(SL, "exact_tag", lambda c: "v0.12.24")
+    assert "同名包已存在" in cli._pack_name_taken(spec)
+    monkeypatch.setattr(SL, "exact_tag", lambda c: None)            # 标签之后的提交：包名带 pg，不误拦
+    assert cli._pack_name_taken(spec) is None
+
+
+def test_pack_name_queued(monkeypatch):
+    from guji_manager.jobs import cli
+    from guji_manager.datastore import packs as P
+    monkeypatch.setattr(P, "pack_labels", lambda book, src=None, ws=None: [])
+    cv = "d" * 40
+    q = [{"id": 31900, "status": "queued", "spec": {"book": "05", "cv": cv, "output": {"change": "x1", "pack": True}}}]
+    monkeypatch.setattr(cli.S, "DB", lambda: (lambda *a, **k: q))
+    spec = {"kind": "rerun", "book": "05", "cv": cv, "output": {"change": "x1", "pack": True}, "ws_glob": "988g44mdch-*"}
+    assert "已有同名单在排队：#31900" in cli._pack_name_taken(spec)
+    assert cli._pack_name_taken({**spec, "output": {"change": "x2", "pack": True}}) is None
+    monkeypatch.setattr(cli.S, "DB", lambda: (lambda *a, **k: (_ for _ in ()).throw(SystemExit("库连不上"))))
+    assert cli._pack_name_taken(spec) is None                         # 查不了放过

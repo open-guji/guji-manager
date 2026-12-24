@@ -15,7 +15,8 @@
    （12-22 起）并进去的旧格有字（书文或裁定）、新格是空格或另一个字的，**不记 ``into``**，记 ``gone`` 并放进 ``PageMatch.merge_conflicts`` 报出来。
    （12-24 起）被并旧格有字、而新格的高或宽 ≥ ``MERGE_SIZE_RATIO``（1.8）× 旧格的，同样不记 ``into``、记 ``gone`` 并报出（新格盖住了不止一个字）。
    新格已经和某旧格 IoU ≥ ``IOU_SAME`` 配上的，留那一格的 u。
-5. **字序列兜底**：两边剩下的格按读序取字，``difflib`` 对齐，相同的字一对一配（□、〓、空字不参与）。两边都要有字。
+5. **字序列兜底**：两边剩下的格按读序取字，``difflib`` 对齐，相同的字一对一配（□、〓、空字不参与）。两边都要有字，
+   且位置对得上（框重叠，或同号，或同列格序差 ≤1），只凭字相同不挂。
 6. 还剩的新格发新号（``new``）；还剩的旧格记消失（``gone``）。
 
 输出的 ``lineage`` 只记 **不是一对一继承** 的事：``{u, new: true}``、``{u, split_from: U}``、``{u, into: U}``、``{u, gone: true}``。
@@ -117,6 +118,24 @@ def _too_big(p: Cell, n: Cell, ratio: float = MERGE_SIZE_RATIO) -> bool:
     ph, pw = p.box[3] - p.box[1], p.box[2] - p.box[0]
     nh, nw = n.box[3] - n.box[1], n.box[2] - n.box[0]
     return (ph > 0 and nh / ph >= ratio) or (pw > 0 and nw / pw >= ratio)
+
+
+def _col_slot(cid: str) -> tuple[str, int] | None:
+    """格号 ``册:页:列:格[ab]`` → (列, 格序)；认不出返回 None。"""
+    import re
+    m = re.match(r"^[^:]*:\d+:([^:]+):(\d+)", cid or "")
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def _text_ok(p: Cell, n: Cell) -> bool:
+    """字兜底只认「位置也对得上」的一对：框有重叠，或同号，或在同一列且格序差 ≤1。
+    只凭字相同不挂（12-24 三国志 14：版心 u19873 被挂到正文 85:1:19b「全」，两框不重叠）。"""
+    if p.id == n.id:
+        return True
+    if p.box and n.box and _inter(p.box, n.box) > 0:
+        return True
+    a, b = _col_slot(p.id), _col_slot(n.id)
+    return bool(a and b and a[0] == b[0] and abs(a[1] - b[1]) <= 1)
 
 
 def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell],
@@ -245,7 +264,8 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 for k in range(i2 - i1):
-                    link(left_n[j1 + k].id, left_p[i1 + k].id, "text")
+                    if _text_ok(left_p[i1 + k], left_n[j1 + k]):
+                        link(left_n[j1 + k].id, left_p[i1 + k].id, "text")
 
     # 6. 发号、记谱系（按新格读序发新号）
     out: dict[str, int] = {}

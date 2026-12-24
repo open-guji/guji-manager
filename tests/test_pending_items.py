@@ -393,3 +393,20 @@ def test_reconcile_writes_page_sha_into_doc_only_for_new_or_stamped_cards(tmp_pa
     P.reconcile(s2, cells, src="rev:a", fps={"1:1:1": "f1"})
     r = P.reconcile(s2, cells, src="rev:b", fps={"1:1:1": "f1"}, stamps={"1:1:1": "S1"})
     assert "page_sha" not in next(iter(s2.items.values()))["doc"] and r["不变"] == 1
+
+
+def test_cli_pending_visible_lists_open_cards_site_cannot_read(tmp_path, monkeypatch, capsys):
+    """pending visible：本机开着的卡网站读不到就逐张列出并返回 1（Web 12-24：同格有过落定决定的普通卡不显示）。"""
+    import argparse
+    from guji_manager import cli_pending as C, pending_doc
+    s = P.ItemStore.open(tmp_path, "995ejelvk0", "004")
+    a = s.add("3:1:2", {"note": "x"}, by="t", src="human:t", u=77, reopen=True)
+    b = s.add("3:1:3", {"note": "y", "recheck": True}, by="t", src="human:t", u=78, reopen=True)
+    s.save()
+    monkeypatch.setattr(C, "_loc", lambda a_: (tmp_path, "995ejelvk0", "004", None))
+    monkeypatch.setattr(pending_doc, "fetch_pending_doc_n", lambda t, n, **kw: {"found": True, "cells": [{"cell": "3:1:2"}]})
+    ns = argparse.Namespace(action="visible", book="4", refs=[], dry_run=False, by=None, why=None, text_id=None, chapter=None, data=None,
+                            workspace=None)
+    rc = C.cmd_pending(ns)
+    out = capsys.readouterr().out
+    assert rc == 1 and "读不到 1 张" in out and "3:1:3" in out and "已标复审" in out

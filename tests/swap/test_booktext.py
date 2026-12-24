@@ -800,7 +800,7 @@ def test_lost_chars_exempt_from_real_uid_advance_ledger_line():
     led.lines.append(make_line("b", 5, "s0", prev, boxes={k: [n * 60, 0, 50, 50] for n, k in enumerate(prev)},
                                chars={k: "丶" if k.endswith("a") else "乙" for k in prev}, lineage=[], via={}, src="t"))
     led.page = lambda pg: led.lines[-1]
-    new = [Cell(f"b:5:3:{i}b", (n * 60 + 60 * 0, 0, n * 60 + 50, 50), "乙") for n, i in enumerate(range(9, 13))]
+    new = [Cell(f"b:5:3:{i}b", ((2 * n + 1) * 60, 0, (2 * n + 1) * 60 + 50, 50), "乙") for n, i in enumerate(range(9, 13))]
     cut = PageCut(5, "s1", new, {c.id: [0, 0, 1, 1] for c in new}, left_solo={3: parse_left_solo(["jiazhu_left_solo:9-12"])})
     ctr = iter(range(100, 200))
     led.lines.append(enter_page(led, cut, lambda: next(ctr), src="t"))
@@ -1640,3 +1640,51 @@ def test_swap_no_ai_hold_bypass_refused_on_executor(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_JOB_ID", "123")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
+
+
+def test_mixed_keep_outside_pages_unchanged():
+    """混版整册包：页单外的页换回旧书文（整页字节级一样，含 u），页单内照新包；新包多出的名单外页不加。"""
+    import copy
+    from guji_manager.swap.booktext import mixed_keep_outside
+
+    def pg(n, c, u):
+        return {"page": n, "columns": [{"col": 1, "cells": [{"a": f"{n}:1:1", "c": c, "u": u}]}]}
+    old = {"pages": [pg(1, "甲", 1), pg(2, "乙", 2), pg(3, "丙", 3)], "u_max": 3}
+    new = {"pages": [pg(1, "子", 11), pg(2, "丑", 12), pg(4, "戊", 14)], "u_max": 14}
+    ocord = {"pages": [{"page": 1, "cells": [{"a": "1:1:1", "box": [0, 0, 1, 1]}]}, {"page": 2, "cells": [{"a": "2:1:1", "box": [0, 0, 1, 1]}]}]}
+    ncord = {"pages": [{"page": 1, "cells": [{"a": "1:1:1", "box": [5, 5, 6, 6]}]}, {"page": 2, "cells": [{"a": "2:1:1", "box": [7, 7, 8, 8]}]}]}
+    old0, new0 = copy.deepcopy(old), copy.deepcopy(new)
+    n = mixed_keep_outside(old, ocord, new, ncord, {1})
+    assert old == old0                                           # 旧的不被改
+    assert new["pages"][0] == new0["pages"][0]                   # 页单内（第 1 页）照新包
+    assert [x["page"] for x in new["pages"]] == [1, 2, 3]        # 第 2 页换回旧、第 3 页（旧有新没有）保留、第 4 页（新多出、名单外）不加
+    assert new["pages"][1] == old0["pages"][1] and new["pages"][2] == old0["pages"][2]
+    assert ncord["pages"][1] == ocord["pages"][1] and ncord["pages"][0]["cells"][0]["box"] == [5, 5, 6, 6]
+    assert n == 2                                                # 第 2 页有差异、第 4 页多出
+
+
+def test_new_blank_cells(tmp_path):
+    """保留清单 new_blank：新增格留着、包字不落写 □；格键要对得上、命中 0 格报错、已有格和人裁格不改；不算「保留」行。"""
+    old_c = _with_u(_char({1: "大唐"}), {"1:1:1": 1, "1:1:2": 2})
+    old_d = _cord({1: "大唐"})
+    new_c = _with_u(_char({1: "大唐含"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    new_d = _cord({1: "大唐含"})
+    rows = bt.cell_table(old_c, old_d, new_c, new_d)
+    kl = tmp_path / "kl.tsv"
+    H = "u\t新格键\t理由\tkeep_human\taction\t依据\n"
+    kl.write_text(H + "9\t1:1:3\tCV4 看图疑错\t\tnew_blank\t\n", encoding="utf-8")
+    out, errs = bt.blank_new_cells(new_c, rows, {}, str(kl))
+    assert out == [("1:1:3", "含", "CV4 看图疑错")] and errs == []
+    assert [x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]] == ["大", "唐", "□"]
+    assert [r["nc"] for r in rows if r["new"] == "1:1:3"] == ["□"]
+    assert bt.load_keep_list(old_c, str(kl))[0] == {}          # 不当「保留」行
+    kl.write_text(H + "77\t1:1:3\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "命中 0 格" in bt.blank_new_cells(new_c, rows, {}, str(kl))[1][0]
+    n2 = _with_u(_char({1: "大唐含"}), {"1:1:1": 1, "1:1:2": 2, "1:1:3": 9})
+    r2 = bt.cell_table(old_c, old_d, n2, _cord({1: "大唐含"}))
+    kl.write_text(H + "9\t1:1:4\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "不一致" in bt.blank_new_cells(n2, r2, {}, str(kl))[1][0]
+    kl.write_text(H + "2\t1:1:2\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "已有这格" in bt.blank_new_cells(n2, r2, {}, str(kl))[1][0]
+    kl.write_text(H + "9\t1:1:3\t理由\t\tnew_blank\t\n", encoding="utf-8")
+    assert "人裁" in bt.blank_new_cells(n2, r2, {"1:1:3": "字"}, str(kl))[1][0]

@@ -60,6 +60,37 @@ def _chars(char: dict) -> list[tuple[str, dict]]:
     return [(x["a"], x) for pg in char["pages"] for col in pg["columns"] for x in col["cells"]]
 
 
+def reanchor_by_u(entity_doc: dict | None, new_char: dict) -> list[str]:
+    """专名条目的 u_start／u_end 都在新 char 里，而 anchor 没跟过去（原因多半是校验字里有 □ 被新包补了字，anchor 重映射不敢动）：
+    取这两个 u 之间连续的格，只有「旧校验字的 □ 变成了字、其余字不变」才把 anchor 改到这两个 u 的格并把 text 改成新格上的字；
+    别的情形不动（交 bump entity 的校验去拦）。返回改了的条目说明。**就地改**。"""
+    if not entity_doc:
+        return []
+    flat = _chars(new_char)
+    idx = {x["u"]: i for i, (_a, x) in enumerate(flat) if x.get("u") is not None}
+    out = []
+    for e in entity_doc.get("entities") or []:
+        us, ue = e.get("u_start"), e.get("u_end")
+        anc = e.get("anchor") or {}
+        if us not in idx or ue not in idx or idx[us] > idx[ue]:
+            continue
+        cells = flat[idx[us]:idx[ue] + 1]
+        a0, a1 = cells[0][0], cells[-1][0]
+        if (anc.get("start"), anc.get("end")) == (a0, a1):
+            continue
+        txt = e.get("text") or ""
+        new = "".join(x.get("c") or "" for _a, x in cells)
+        if len(new) != len(txt) or len(cells) != len(txt):
+            continue
+        if all(o == n or o in PLACEHOLDER_SET for o, n in zip(txt, new)):
+            anc["start"], anc["end"] = a0, a1
+            e["anchor"] = anc
+            if new != txt:
+                e["text"] = new
+            out.append(f"{e.get('id')}「{txt}」→「{new}」 {a0}–{a1}")
+    return out
+
+
 def _boxes(cord: dict) -> dict[int, list[tuple[str, tuple]]]:
     out = collections.defaultdict(list)
     for pg in cord["pages"]:
@@ -271,6 +302,10 @@ def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[
     # 本机补丁（GM4）：作废记录只增不改——book-text 已登记的 u，新包写法不同时以旧记录为准
     _old_ret = {int(r["u"]): r for r in (old_char.get("u_retired") or []) if isinstance(r, dict) and "u" in r}
     ret = [dict(_old_ret[int(r["u"])]) if isinstance(r, dict) and "u" in r and int(r["u"]) in _old_ret else r for r in ret]
+    if os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip():
+        # 混版整册包：页单外的页保旧书文，那些页的格在包里没有（排除名单／旧包），导出把它们记成「没导出」作废；
+        # 它们在最终书文里还活着、book-text 原来也没作废过：不算作废（GM2 12-24 三国志 14 页 7／55／149 卷首题署列）
+        ret = [r for r in ret if not (isinstance(r, dict) and "u" in r and int(r["u"]) in live and int(r["u"]) not in _old_ret)]
     have = {int(r["u"]) for r in ret if isinstance(r, dict) and "u" in r}
     for r in old_char.get("u_retired") or []:          # book-text 已作废的照留
         if isinstance(r, dict) and "u" in r and int(r["u"]) not in have and int(r["u"]) not in live:
@@ -373,6 +408,32 @@ def mixed_outside_changes(rows: list[dict], allowed_pages: set[int]) -> list[str
         if r["kind"] != "同格" or (r.get("oc") or "") != (r.get("nc") or ""):
             out.append(f"{a} {r['kind']} {r.get('oc') or '空'}→{r.get('nc') or '空'}")
     return out
+
+
+def mixed_keep_outside(old_char: dict, old_cord: dict | None, new_char: dict, new_cord: dict | None, allowed_pages: set[int]) -> int:
+    """混版整册包（GUJI-868）：页单外的页原样保旧书文（char／cord 的整页换回旧的），就地改 new_char／new_cord。
+    返回被换回的页数（该页新包与旧书文本来有差异的才算）。页单内的页照新包。账、u 不动：旧页自带 u，新增页 u 不进书文。"""
+    import copy as _copy
+    n = 0
+    for key_new, key_old, top in ((new_char, old_char, "pages"), (new_cord, old_cord, "pages")):
+        if not isinstance(key_new, dict) or not isinstance(key_old, dict):
+            continue
+        olds = {int(x["page"]): x for x in key_old.get(top) or []}
+        news = {int(x["page"]): x for x in key_new.get(top) or []}
+        out = {}
+        for pg in set(olds) | set(news):
+            if pg in allowed_pages:
+                if pg in news:
+                    out[pg] = news[pg]
+                continue
+            if pg in olds:
+                if key_new is new_char and pg in news and news[pg] != olds[pg]:
+                    n += 1
+                out[pg] = _copy.deepcopy(olds[pg])
+            elif key_new is new_char and pg in news:
+                n += 1          # 新包多出来的页（旧书文没有）：名单外不加
+        key_new[top] = [out[k] for k in sorted(out)]
+    return n
 
 
 def table_counts(rows: list[dict]) -> dict[str, int]:
@@ -527,6 +588,43 @@ def drop_new_cells(new_char: dict, new_cord: dict | None, rows: list[dict], prot
             drop_cord_cells(new_cord, gone)
         rows[:] = [r for r in rows if not (r.get("new") in gone and r.get("kind") == "新增")]
     return [(a, spec[u].reason) for u, a in hit.items()], errs
+
+
+def blank_new_cells(new_char: dict, rows: list[dict], prot_new: dict, path: str | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """保留清单 ``new_blank`` 行：新包新增格的包字这次不落，格留着、字写 □（待审挂出，字由书线／WYG 定；GM2 12-24 三国志 14 抽样疑错格）。
+    只认新增格（对照表 kind=新增）、格键须与新包里该 u 的格一致、命中 0 格报错；有人裁／读者票的格不许。**就地改** new_char 与 rows。
+    返回 ([(格, 原包字, 理由)], 错误)。"""
+    path = path or os.environ.get("GUJI_SWAP_KEEP_LIST", "").strip()
+    if not path:
+        return [], []
+    from ..keep_list import parse_keep_list
+    spec = {r.u: r for r in parse_keep_list(path)[0] if r.action == "new_blank"}
+    if not spec:
+        return [], []
+    errs: list[str] = []
+    new_rows = {r.get("new"): r for r in rows if r.get("new")}
+    hit: dict[int, tuple[str, str]] = {}
+    for a, x in _chars(new_char):
+        r = spec.get(x.get("u"))
+        if r is None:
+            continue
+        if a != r.key:
+            errs.append(f"new_blank u{r.u}：清单写的新格键 {r.key} 与新包里这个 u 的格 {a} 不一致，没改")
+            continue
+        row = new_rows.get(a)
+        if not row or row.get("kind") != "新增":
+            errs.append(f"new_blank {a}（u{r.u}）：书文里已有这格，不是新增格，不改")
+            continue
+        if a in prot_new:
+            errs.append(f"new_blank {a}（u{r.u}）：有人裁／读者票／手改，不改")
+            continue
+        hit[r.u] = (a, x.get("c", ""))
+        x["c"] = r.char or "□"          # new_blank:<字>＝新格先放现书文的字（留现字、挂待审），缺省 □
+        row["nc"] = x["c"]
+    for u, r in spec.items():
+        if u not in hit and not any(f"u{u}" in e for e in errs):
+            errs.append(f"new_blank u{u}（{r.key}）：新包里没有这格，命中 0 格，疑似写错键")
+    return [(a, c, spec[u].reason) for u, (a, c) in hit.items()], errs
 
 
 def drop_cord_cells(cord: dict, gone: set[str]) -> None:
@@ -1227,7 +1325,7 @@ def load_keep_list(old_char: dict, path: str | None = None, with_human: bool = F
     us: set[int] = set()
     kh: set[str] = set()
     for r in parse_keep_list(path)[0]:
-        if r.action in ("put_char", "drop_new"):
+        if r.action in ("put_char", "drop_new", "new_blank"):
             continue                 # 落指定字／不加新增格的行不是「保留」，见 keep_actions／drop_new_cells
         us.add(r.u)
         if r.u in by_u:
@@ -1965,6 +2063,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             extra = codepoints_of(Path(ws), bk)
     norm = load_norm(bk, extra)
     same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
+    _ml0 = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _ml0:       # 混版整册包：页单外的页原样保书文，差异逐格登记（交别的线），闸的阈值不动（GM2 12-24，协调者定，53 册通用）
+        try:
+            from ..ops import pack_purity as _PP0
+            _pl0 = _PP0.load_page_list(_ml0, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)
+            _rows0 = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
+            _diff0 = mixed_outside_changes(_rows0, set(_pl0["pages"]))
+            _np = mixed_keep_outside(old["char"], old["cord"], new_char, new_cord, set(_pl0["pages"]))
+            if _diff0 and out_dir is not None:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                _of = out_dir / f"mixed_outside_diff_vol{int(chapter):02d}.tsv"
+                _of.write_text("页单外差异（包与现书文本来不一致，换包原样保书文，不落；交别的线处理）\n" + "\n".join(_diff0) + "\n", encoding="utf-8")
+                notes.append(f"混版页单外 {_np} 页原样保书文（包与书文有 {len(_diff0)} 格差异，已登记 {_of.name}，不落）")
+            elif _diff0:
+                notes.append(f"混版页单外 {_np} 页原样保书文（包与书文有 {len(_diff0)} 格差异，不落）")
+        except (OSError, ValueError):
+            pass            # 页单读不了：后面照旧报「GUJI_SWAP_MIXED_LIST 读不了」
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
@@ -1985,6 +2100,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     _dropped, _drop_errs = drop_new_cells(new_char, new_cord, rows, prot_new) if merge else ([], [])
     if _dropped:
         notes.append(f"保留清单 drop_new {len(_dropped)} 格（新包新增、书文不加）：" + "；".join(f"{a}（{w}）" for a, w in _dropped))
+    _blanked, _blank_errs = blank_new_cells(new_char, rows, prot_new) if merge else ([], [])
+    if _blanked:
+        notes.append(f"保留清单 new_blank {len(_blanked)} 格（新增格包字不落、写 □ 待审）：" + "；".join(f"{a}（包字「{c}」，{w}）" for a, c, w in _blanked))
     stacked_kept: list[str] = []
     if merge:
         # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
@@ -2144,6 +2262,22 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                      + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
     sk = {a for a, *_ in settled}
     ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk and a not in kh_new]
+    if merge and os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip():
+        # 混版整册包：合并（人裁／放行字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
+        try:
+            from ..ops import pack_purity as _PPf
+            _pgs = set(_PPf.load_page_list(os.environ["GUJI_SWAP_MIXED_LIST"].strip(), os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)["pages"])
+            _before = {a: x.get("c") for a, x in _chars(new_char) if int(a.split(":")[0]) not in _pgs}
+            mixed_keep_outside(old["char"], None, new_char, None, _pgs)
+            _after = {a: x.get("c") for a, x in _chars(new_char) if int(a.split(":")[0]) not in _pgs}
+            _undone = sorted((a, _after.get(a), _before.get(a)) for a in set(_before) | set(_after) if _before.get(a) != _after.get(a))
+            if _undone:
+                Path(out_dir or tempfile.gettempdir()).mkdir(parents=True, exist_ok=True)
+                (Path(out_dir or tempfile.gettempdir()) / f"mixed_outside_landed_vol{int(chapter):02d}.tsv").write_text(
+                    "书文格\t书文现字\t合并想落的字\n" + "".join(f"{a}\t{c}\t{n}\n" for a, c, n in _undone), encoding="utf-8")
+                notes.append(f"混版页单外 {len(_undone)} 格合并想落字（人裁／放行字），按页单外原样不落，已登记 mixed_outside_landed_vol{int(chapter):02d}.tsv 交补落线")
+        except (OSError, ValueError, KeyError):
+            pass
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
     out_dir = Path(out_dir or tempfile.mkdtemp(prefix="swap-bt-"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2203,9 +2337,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     a2u = a_to_u(new_char)       # 新 char 上了 u：挪了锚点的条目把 u 跟到新格（punct／entity v0.4 以 u 为准，免得 key 与 u 打架）
     restamp_moved(punct, res["punct"], "punct", a2u)
     restamp_moved(entity, res["entity"], "entity", a2u)
+    _rean = reanchor_by_u(res["entity"], new_char)
+    if _rean:
+        notes.append(f"专名按 u 挪到新格（校验字里的 □ 被新包补了字）{len(_rean)} 条：" + "；".join(_rean[:8]))
     problems = guard(punct, res["punct"], entity, res["entity"], old["char"], rows)
     problems.extend(_fx_errs)
     for _e in _drop_errs:
+        problems.append("保留清单 " + _e)
+    for _e in _blank_errs:
         problems.append("保留清单 " + _e)
     _ml = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
     if merge and _ml:        # 混版整册包（GUJI-868）：只有页单里的页允许与旧书文不同，名单外的页必须逐格不变
@@ -2361,7 +2500,6 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 problems.append(f"换包量闸：{gate['human'][0]}；旧文本不动；要放行须设 GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>，点名每一格")
     review = [r for r in res["report"] if r[0] == "entity-复核"]
     grown = _grow_spans(res["entity"], new_char, rows, res["report"])
-    moved_breaks = _breaks_follow_headings(res["punct"], new_char, rows)
     review += grown
     done = {(g[1], g[2]) for g in grown}
     left = [r for r in res["report"] if r[0] in ("punct", "entity") and (r[1], r[2]) not in done]
@@ -2375,6 +2513,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if followed:
         notes.append(f"标点按 u 跟到新格号 {len(followed)} 处（交书线看图确认）：" + "；".join(f"#{i} {a}→{b}「{c}」" for i, a, b, c in followed[:8]))
     left, retargeted = _retarget_left_punct(res["punct"], new_char, left, rows)
+    moved_breaks = _breaks_follow_headings(res["punct"], new_char, rows)     # 删格后断段挂前一真格（上一行）之后再跟标题走，否则整页新增格插在中间时挪不到
     if not problems:
         sys.path.insert(0, str(repo / "scripts"))
         import original_version as OV  # noqa: E402  book-text 自己的读写，保持排版
@@ -3026,6 +3165,11 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 raise
             except Exception as _e:  # noqa: BLE001
                 print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），请人核账与书文是否一致", file=sys.stderr)
+    _mlh = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _mlh:      # 混版整册包：页单外的页保旧书文（char 在这里先换回，u 交接才不把它们记成「没导出」作废；cord 之后同样处理）
+        from ..ops import pack_purity as _PPh
+        mixed_keep_outside(old_char, None, new_char, None,
+                           set(_PPh.load_page_list(_mlh, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, ch)["pages"]))
     u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -3068,6 +3212,17 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _nc = _load(_cf)
         if _nc is not None:
             _graft_pages(_nc, old_cord.get("pages", []), set(kept_pages))
+            _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
+    _mlc = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
+    if merge and _mlc and old_cord:      # 混版整册包：char 已把页单外的页换回旧书文（remap_in_repo），cord 也要换回，不然 char／cord 格集对不上
+        from ..ops import pack_purity as _PPc
+        _plc = set(_PPc.load_page_list(_mlc, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, ch)["pages"])
+        _cf = vdir / f"{ch}.cord.json"
+        _nc = _load(_cf)
+        if _nc is not None:
+            _oldpg = {int(pg["page"]) for pg in old_cord.get("pages", [])}
+            _graft_pages(_nc, old_cord.get("pages", []), _oldpg - _plc)
+            _nc["pages"] = [pg for pg in _nc.get("pages", []) if int(pg["page"]) in _plc or int(pg["page"]) in _oldpg]
             _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
     if dropped:
         cf_ = vdir / f"{ch}.cord.json"
