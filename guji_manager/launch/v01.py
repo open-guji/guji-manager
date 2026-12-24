@@ -28,7 +28,10 @@ from datetime import date
 from pathlib import Path
 
 # 这些原因是切分／版面的毛病，算法能修（改册配置、格位表、换 cv），出 v0.1 前要再跑一轮
-ALGO = {"seg_defect", "seg_col_unaligned", "seg_page_unaligned", "col_width_out_of_band", "machine_changed"}
+ALGO = {"seg_defect", "col_width_out_of_band", "machine_changed"}
+# 参校本没对齐（用户 12-24 13:45 PST「改为只算待审、不挡首发」）：只算待审、留人审，不判停；条数单列在汇总里（算进待审率，不悄悄消失）
+UNALIGNED = {"seg_col_unaligned", "seg_page_unaligned"}
+UNALIGNED_FATE = "留人审（参校未对齐，只算待审）"
 # 单页零星残留（用户 12-08 同意）：同页算法再处理格 ≤ SOFT_MAX 且全是 seg_defect（空页墨点、残缺字）→ 转留人审，不判停；
 # 整页整列没对位（seg_col_unaligned／seg_page_unaligned 等）或同页多格仍判停
 SOFT_MAX = 3
@@ -73,7 +76,7 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
         rows.append({"cell": cell, "reason": r.value, "category": str(g("category") or ""),
                      "owner": str(g("owner") or ""), "detail": d or "",
                      "char": (c.char or "") if c else "", "ref": (c.ref or "") if c else "",
-                     "fate": "算法再处理" if r.value in ALGO else "留人审"})
+                     "fate": "算法再处理" if r.value in ALGO else (UNALIGNED_FATE if r.value in UNALIGNED else "留人审")})
     out.mkdir(parents=True, exist_ok=True)
     with (out / "cells.tsv").open("w", encoding="utf-8") as f:
         f.write("cell\tpending_reason\tcategory\towner\tdetail\tchar\tref\t去向\n")
@@ -90,11 +93,13 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             for x in xs:
                 x["fate"] = "留人审（单页零星切分残留）"
     algo = [x for x in rows if x["fate"] == "算法再处理"]
+    unal = [x for x in rows if x["reason"] in UNALIGNED]
     by_page = defaultdict(list)
     for x in algo:
         by_page[int(x["cell"].split(":")[1])].append(x)
     summ = {"book": book, "n": len(rows), "by_reason": dict(Counter(x["reason"] for x in rows).most_common()),
-            "algo": len(algo), "first_entry": len(first_entry_rows(rows)),
+            "algo": len(algo), "unaligned": len(unal), "unaligned_pages": sorted({int(x["cell"].split(":")[1]) for x in unal}),
+            "first_entry": len(first_entry_rows(rows)),
             "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
             "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
             "lib_counts_from": str(src) if src else None,
@@ -418,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
     g = gate(products, book, ws, text_id, out)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
+    if s["unaligned"]:
+        print(f"ℹ 其中参校本未对齐 {s['unaligned']} 格（{len(s['unaligned_pages'])} 页），只算待审、不挡首发（用户 12-24 定）")
     if s["algo"]:
         print(f"✗ 算法再处理 {s['algo']} 格（{len(s['algo_pages'])} 页），不出 v0.1：")
         for p, v in s["algo_pages"].items():
