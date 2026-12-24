@@ -600,11 +600,25 @@ def vote_page_sha(v: dict) -> dict:
     return {"page_sha": ps} if isinstance(ps, str) and ps.strip() else {}
 
 
+def seg_char_confirm_payload(v: dict, base: dict) -> dict | None:
+    """切分档（cut／jiazhu／main）本人票自己点选／填的字 → 同格再落的一条 ``confirm``（level=human）的 payload；不满足返回 None。
+    只认 ``pick_src`` 是 cand／alt／custom／symbol 且带一个字、投票人是用户本人（口径同 ``web_votes.vote_char``，默认带出的 machine／preselect 不算）。
+    不含 damaged（那是「最像的字」猜测，不是读出的字，GM4 逐格定，12-24）。原来的 seg_defect 事件照写，切分问题照样进待修。"""
+    from .feedback import web_votes as W
+    ch = v.get("char") or ""
+    if v.get("choice") not in W.SEG_CHOICES or len(ch) != 1 or v.get("pick_src") not in W.SEG_PICK_LAND or not W._is_owner_vote(v):
+        return None
+    cp = {k: base[k] for k in base if k not in ("v", "quality", "reason", "shape", "guess", "alt", "unk", "no_glyph_lib")}
+    cp.update({"v": "confirm", "shape": ch, "note": (base.get("note") or ""), "via_seg_choice": v.get("choice")})
+    return cp
+
+
 def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
     """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
     rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
     out = []
+    extra: list[dict] = []
     for i, v in enumerate(votes, 1):
         page, col, slot = A_RE.match(v["a"]).groups()[:3]   # 叠格 .n 与同格号的整格共用 slot，key 里带 .n 区分
         p = {**vote_payload(v), "level": "human", "channel": "web_vote", "by": owner_anon_map().get(str(v.get("voter") or "")) or ("sheldon" if is_anon_hex(v.get("voter")) else voter_by(v)),
@@ -615,15 +629,20 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
             p["via"] = str(v["via"])            # 网站「同字歸並」一次确认多格：每格仍是普通票，via=group，同组 t 相同（Web 12-22）
         if v.get("_overrides"):
             p["overrides"] = v["_overrides"]
-        out.append({"actor": "user", "batch": batch, "id": f"evt_{batch}_{i:06d}", "kind": "confirm", "payload": p,
-                    "reviewer": reviewer, "seq": i, "source_format": "server",
+        def _row(pl, eid, seq):
+            return {"actor": "user", "batch": batch, "id": eid, "kind": "confirm", "payload": pl,
+                    "reviewer": reviewer, "seq": seq, "source_format": "server",
                     "target": {"anchor": {"u": int(v["u"]), **({"source_rev": (source_revs or {})[v["_vol"]]}
                                                               if (source_revs or {}).get(v["_vol"]) is not None else {}),
                                           **vote_page_sha(v)},
                                "book": v["_vol"], "col": int(col), "key": f"{v['_vol']}:{v['a']}",
                                "page": int(page), "slot": int(slot), "step": "char_decide", "unit": "cell"},
-                    "ts": ts})
-    return out
+                    "ts": ts}
+        out.append(_row(p, f"evt_{batch}_{i:06d}", i))
+        cp = seg_char_confirm_payload(v, p)
+        if cp:                                  # 本人在切分档自己点选／填的字：同时落一条定字 confirm（原 seg_defect 事件保留，切分问题照样进待修）
+            extra.append(_row(cp, f"evt_{batch}_{len(votes) + len(extra) + 1:06d}", len(votes) + len(extra) + 1))
+    return out + extra
 
 
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
