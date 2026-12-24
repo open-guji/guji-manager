@@ -325,3 +325,12 @@ def test_cli_add_recheck_requires_intent(tmp_path):
     base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
     with pytest.raises(SystemExit):
         run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", *base])
+
+
+def test_cands_pull_source_helper_reports_failure(monkeypatch):
+    from guji_manager.review import cands_attach as CA
+    import guji_manager.cli_source as CS
+    monkeypatch.setattr(CS, "cmd_pull", lambda a: (_ for _ in ()).throw(RuntimeError("no token")))
+    msgs = []
+    assert CA._pull_source("001", msgs.append) is False
+    assert any("自动补取原图失败" in m for m in msgs)

@@ -195,6 +195,21 @@ def ocr_view(cands: list[list], ocr: list[list], sims, index: dict, lam: float, 
     return out
 
 
+def _pull_source(book: str, log=None) -> bool:
+    """缺原图时按页表整册补取到 data_full（同 guji source pull <册>）；取不到返回 False，由调用方报「缺原图」。"""
+    try:
+        from types import SimpleNamespace
+        from ..cli_source import cmd_pull
+        if log:
+            log(f"cands：缺原图，自动 source pull {book}（整册，需读令牌）…")
+        cmd_pull(SimpleNamespace(book=book, book_id=None, vol=None, rev=None, to=None, workspace=None))
+        return True
+    except Exception as e:  # noqa: BLE001
+        if log:
+            log(f"cands：自动补取原图失败：{type(e).__name__}: {str(e)[:150]}")
+        return False
+
+
 def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                     image_cache=None, log: Callable[[str], None] | None = None,
                     ocr_fuse: float | None = None) -> dict[str, dict]:
@@ -236,6 +251,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     no_img = 0
     no_img_ids: list[str] = []
     no_img_why: dict[str, list[str]] = {}
+    pulled = False
     for i, c in enumerate(cards):
         page = int(c["page"])
         akey = alt_patch_key_of(book, ctx, page, int(c["col"]), int(c["slot"]), c.get("sub") or "") if ctx is not None else None
@@ -250,9 +266,19 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
             key = resolve_patch_key(book, f"p{page:04d}c{int(c['col']):02d}s{int(c['slot'])}{c.get('sub') or ''}")
             try:
                 img = ctx.image("char_patch", key)
-            except Exception as e:  # noqa: BLE001 — 切不出就当没图，但把原因留给下面的日志（常见：data_full 原图没拉）
+            except Exception as e:  # noqa: BLE001 — 切不出就当没图，但把原因留给下面的日志
                 img = None
-                no_img_why.setdefault(f"{type(e).__name__}: {str(e)[:120]}", []).append(key)
+                if "原图缺失" in str(e) and not pulled and _pull_source(book, log):
+                    pulled = True        # 缺原图：整册自动补取一次再切（GM2 12-24，SGW 例：夹注半格现切要原图）
+                    try:
+                        img = ctx.image("char_patch", key)
+                    except Exception as e2:  # noqa: BLE001
+                        e = e2
+                if img is None:
+                    why = str(e)[:120]
+                    if "原图缺失" in why:
+                        why = f"缺原图，先跑 guji source pull {book} -w <工作区>（{why}）"
+                    no_img_why.setdefault(f"{type(e).__name__}: {why}", []).append(key)
         if img is None:
             no_img += 1
             no_img_ids.append(str(c.get('id') or f"{page}:{c['col']}:{c['slot']}"))

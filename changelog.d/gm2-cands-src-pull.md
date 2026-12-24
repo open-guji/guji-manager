@@ -1,0 +1,1 @@
+- cands：取不到字块图时日志带现切失败原因；现切报「原图缺失」时自动按页表整册 source pull 一次再切，取不到报「缺原图，先跑 guji source pull <册>」（SGW 夹注半格、题署末格 no_patch 例，GM2）。
