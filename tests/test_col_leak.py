@@ -546,3 +546,20 @@ def test_metric_jiazhu_lump_cells_line():
     assert ln["value"] == 1 and ln["quality"] == "GOOD" and ln["detail"]["cells"] == ["5:2:7×2.4/3行"]
     ln = [x for x in CL.metric_lines("988x", "01", {**base, "jiazhu_lump_checked": 0}, "t") if x["tag"].endswith("CUT.JIAZHU_LUMP_CELLS")][0]
     assert ln["value"] is None and ln["quality"] == "MISSING"           # 没读到原图：不写 0
+
+
+def test_close_check_item_2f_lists_jiazhu_lump_cells(tmp_path, monkeypatch):
+    """close-check 2f：夹注一格盖多行要在 detail 里列出页:列:格（书线出包时一眼看到），--json 的 data 有全量；只告警，status 仍 pass（CV2 12-24，SGW 问）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import page_leak as PL
+    from guji_manager import round_check as RC
+    from guji_manager.ops import close_check as CC
+    monkeypatch.setattr(RC, "nonbody_pages", lambda b: ({}, "x"))
+    monkeypatch.setattr(RC, "_book_yaml", lambda b: None)
+    monkeypatch.setattr(PL, "raw_image_fn", lambda ws, y: (lambda p: None))
+    res = {"checked_pages": 30, "ink_pages": 30, "uncovered_cols": [], "interior_zero_cols": [], "edge_strip_pages": [], "outer_strip_pages": [], "mode": "warn",
+           "jiazhu_lump_cells": [{"页": 150, "列": 2, "格": 25, "子": None, "类": "整宽", "高比": 2.41, "墨行": 3}, {"页": 17, "列": 9, "格": 8, "子": "a", "类": "半格", "高比": 1.6, "墨行": 2}]}
+    monkeypatch.setattr(CL, "check_pack", lambda *a, **k: res)
+    it = CC._col_leak("bk", [1], NS(root=tmp_path), tmp_path)
+    assert it["status"] == "pass" and "夹注一格盖多行 2 格" in it["detail"] and "150:2:25×2.41/3" in it["detail"] and "17:9:8a×1.6/2" in it["detail"]
+    assert len(it["data"]["jiazhu_lump_cells"]) == 2

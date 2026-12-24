@@ -1,1 +1,2 @@
 - col_leak：新增 jiazhu_lump_cells（夹注列一格盖多行，全上古文 023:150:2 型）与指标 CUT.JIAZHU_LUMP_CELLS，只告警，名字待 CV0 登记；阈值见 config/cut_conservation.json jiazhu_lump。(CV2)
+- close-check 2f 整列漏切自检：夹注一格盖多行（jiazhu_lump_cells）在 detail 里列出 页:列:格×高比/墨行（前 60 个），`--json` 的 data.jiazhu_lump_cells 给全量（≤500）；只告警。(CV2)
