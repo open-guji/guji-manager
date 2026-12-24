@@ -109,3 +109,17 @@ def test_selfrev_batch_also_goes_through_keep_existing_gate():
     assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
     assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
     assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
+
+
+def test_replay_dianben_17_carved_variants_all_held():
+    """真实错例回放（12-24 ZM 根治核查）：殿本 12-21 起 AI 级落字改掉书文现字、图上其实是改前字的 17 格（王→主、春→舂、木→本…），
+    不论依据是文意还是看图，现在都必须留现字挂待审。同批 359 条改现字记录整表回放：文意依据拦 350、其余 9 条是己已巳组（按口径放）；看图依据 359/359 拦。"""
+    import csv
+    from pathlib import Path
+    from guji_manager.ai_hold import ai_overwrite_hold
+    p = Path(__file__).parent / "fixtures" / "dianben_ai_overwrite_17.tsv"
+    rows = list(csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"))
+    assert len(rows) == 17
+    for r in rows:
+        assert ai_overwrite_hold(r["改前"], r["改后"], "wenyi", book="96mid1ogzk"), r
+        assert ai_overwrite_hold(r["改前"], r["改后"], "vision", book="96mid1ogzk"), r
