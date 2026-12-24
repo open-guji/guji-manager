@@ -1025,6 +1025,61 @@ def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dic
             os.environ["GUJI_DATA_HOME"] = old
 
 
+def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list) -> bool:
+    """事件票（--from-batch／点名）逐票分流：True＝进快道落字，False＝留着（原因记进 slow／slow_rows）。从 _run 主循环原样挪出来，好直接测。
+    本书自审的 AI 票（``_selfrev``）另加一条：同 u 已有读者票（本人未收单的、会员的）字不同就不落，读者票高于 AI。"""
+    pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
+    if v["_vol"] is None:
+        slow["册名对不上工作区的册"] += 1
+    elif (why_u := u_not_in_book(v["_vol"], v["u"], led_u)):
+        slow[why_u] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
+    elif (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
+        slow[why_r.split("（")[0] if "（" in why_r else why_r] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
+    elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
+        slow["有更晚的别的人裁"] += 1
+    elif (why_c := ai_card_after(v, ai_cards)):
+        slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_c))
+    elif nochar_blocks_ai(pr, v):
+        slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
+    elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") == v.get("_raw_char") != v["char"]:
+        v["char"] = pr["shape"]            # 人裁字＝点名的字，只是书码位表想把它归一：人裁不归一，按人裁字落（殿本 07 𡌨、03 內、02 歷 被误当「与人裁不同」挡下，GM4 12-23）
+        return True
+    elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:   # AI 级就算比人裁晚也不盖，带 override_human／放行批次也一样（12-23，同 cv human_chars）
+        slow["AI 字与已有人裁不同（人裁优先）"] += 1
+    elif v.get("_selfrev") and (why_rd := reader_conflict(v, reader_prior)):
+        slow["自审 AI 字遇读者票（本人未收单票／会员票），不落"] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_rd))
+    else:
+        return True
+    return False
+
+
+def reader_conflict(v: dict, reader_prior: dict) -> str | None:
+    """同 u 已有读者票（level=reader，不论确认与否、不论本人还是会员）而字与这张 AI 票不同：返回原因。读者票高于 AI（总负责 12-24：本书自审不盖人裁、本人未收单票、会员票）。"""
+    key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
+    bad = sorted({r for r in (reader_prior.get(key) or ()) if r and r != v.get("char") and r != v.get("_raw_char")})
+    return f"同 u 已有读者票「{'、'.join(bad)}」，与自审 AI 字「{v.get('char')}」不同，读者票优先，不落" if bad else None
+
+
+def reader_votes_by_u(db, ws: str, us, names=None) -> dict[tuple, set]:
+    """每个（册, u）上的读者票字集合（kind=confirm、level=reader，不论 confirmed、不论谁投的），走 u 索引分批读；只给本书自审的票用。"""
+    if names is None:
+        names = book_names(db, ws)
+    out: dict[tuple, set] = {}
+    for ch in chunks(sorted(us)):
+        sql = ("SELECT u, book, value AS shape, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision "
+               f"WHERE ws = ? AND level = 'reader' AND kind = 'confirm' AND u IN ({','.join('?' * len(ch))})")
+        for r in q(db, sql, [ws, *ch]):
+            pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
+            vol = (book_of_prefix(pre, names) if names else None) or pre
+            out.setdefault((vol, int(r["u"])), set()).add(r["shape"])
+    return out
+
+
 def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vols: set[str] | None = None,
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
@@ -1108,6 +1163,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     owner_prior = (human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int) and is_reader_vote(v)}, names, only_owner=True)
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
+    reader_prior = (reader_votes_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_selfrev") and isinstance(v.get("u"), int)}, names)
+                    if any(v.get("_selfrev") for v in votes) else {})        # 本书自审的票才读（读量小：只读自审登记的 u）
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
@@ -1119,29 +1176,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     swap_wait: list[tuple] = []                  # 被「账与文本格号不一致」拦下的票：不丢，列进「待换包后落」，每轮重试，换包读回后自然落（WYG 12-23）
     for v in votes:
         if v.get("_from_event"):
-            pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
-            if v["_vol"] is None:
-                slow["册名对不上工作区的册"] += 1
-            elif (why_u := u_not_in_book(v["_vol"], v["u"], led_u)):
-                slow[why_u] += 1
-                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_u))
-            elif (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
-                slow[why_r.split("（")[0] if "（" in why_r else why_r] += 1
-                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
-            elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
-                slow["有更晚的别的人裁"] += 1
-            elif (why_c := ai_card_after(v, ai_cards)):
-                slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
-                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_c))
-            elif nochar_blocks_ai(pr, v):
-                slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
-                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
-            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") == v.get("_raw_char") != v["char"]:
-                v["char"] = pr["shape"]            # 人裁字＝点名的字，只是书码位表想把它归一：人裁不归一，按人裁字落（殿本 07 𡌨、03 內、02 歷 被误当「与人裁不同」挡下，GM4 12-23）
-                fast.append(v)
-            elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:   # AI 级就算比人裁晚也不盖，带 override_human／放行批次也一样（12-23，同 cv human_chars）
-                slow["AI 字与已有人裁不同（人裁优先）"] += 1
-            else:
+            if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows):
                 fast.append(v)
             continue
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None

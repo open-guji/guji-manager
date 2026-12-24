@@ -362,6 +362,8 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
         return False, "本书自审没对这本书启用"
     if is_jiazhu_key(key):
         return False, "夹注半格不走本书自审（等第二证据口径）"
+    if char in "己已巳":                    # 图上分不出（脉经 AI 格核查 12-24：抽 76 格，己／已／巳 7 格看不出），走文意，不走自审
+        return False, "己／已／巳图上分不出，不走本书自审，走文意"
     try:
         u = int(u)
     except (TypeError, ValueError):

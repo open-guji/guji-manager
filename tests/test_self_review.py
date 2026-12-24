@@ -68,3 +68,52 @@ def test_source_needs_path_or_msg_id(tmp_path, monkeypatch):
     assert not H.self_reviewed("ws1", "4", 9, "甲")[0]
     assert H.self_reviewed("ws1", "4", 10, "甲")[0]
     assert H.self_review_rows("ws1")[("4", 10)]["checker"] == "抽查人B"
+
+
+# ── 走 land-web 的事件票分流（route_event_vote：_run 主循环原样挪出的那一段）：自审 AI 票不盖人裁／读者票 ──
+def _ai_vote(**kw):
+    v = {"_vol": "4", "vol": "04", "u": 123, "a": "9:1:1", "item": "evt_x", "choice": "char", "char": "甲", "_raw_char": "甲",
+         "_level": "ai", "_from_event": True, "_selfrev": True, "ts": 1_797_984_000_000}
+    v.update(kw)
+    return v
+
+
+def _route(v, prior=None, reader_prior=None):
+    from collections import Counter
+    from guji_manager import land_web as L
+    slow = Counter()
+    ok = L.route_event_vote(v, prior or {}, {}, {"4": {123}}, {}, reader_prior or {}, slow, [])
+    return ok, slow
+
+
+def test_route_selfrev_clean_passes():
+    assert _route(_ai_vote())[0] is True
+
+
+def test_route_selfrev_does_not_override_human():
+    """同格已有人裁（用户本人），自审 AI 票字不同：不落。"""
+    ok, slow = _route(_ai_vote(), prior={("4", 123): {"ts": "2026-12-01T00:00:00Z", "shape": "乙", "v": "confirm"}})
+    assert ok is False and "人裁优先" in " ".join(slow)
+
+
+def test_route_selfrev_does_not_override_unconfirmed_owner_reader_vote():
+    """同 u 有用户本人还没收单的 reader 票，字不同：不落（读者票高于 AI）。"""
+    ok, slow = _route(_ai_vote(), reader_prior={("4", 123): {"乙"}})
+    assert ok is False and any("读者票" in k for k in slow)
+
+
+def test_route_selfrev_does_not_override_member_reader_vote():
+    """同 u 有会员票，字不同：不落；同字则不拦。"""
+    assert _route(_ai_vote(), reader_prior={("4", 123): {"丙", "乙"}})[0] is False
+    assert _route(_ai_vote(), reader_prior={("4", 123): {"甲"}})[0] is True
+
+
+def test_selfrev_env_one_is_not_open(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW], enabled=False)
+    monkeypatch.setenv(H.SELF_REVIEW_ENV, "1")
+    assert not H.self_reviewed("ws1", "4", 123, "甲")[0]
+
+
+def test_ji_yi_si_never_self_reviewed(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW.replace("甲", "已")])
+    assert not H.self_reviewed("ws1", "4", 123, "已")[0]
