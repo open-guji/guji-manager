@@ -1555,3 +1555,41 @@ def test_merge_chars_dup_matched_stays_blank_even_if_pending():
         rep = bt.merge_chars(old, new, rows, pend, {}, None, frozenset(), None, None, None, True, False)
         assert new["pages"][0]["columns"][0]["cells"][1]["c"] == "□"
         assert rep["dup_matched"] == [("1:1:2", "□", "甲", "□")]
+
+
+def _mc_char(cells, retired=None):
+    """cells: [(格号 'p:c:n', 字, u)]；retired: u_retired 列表。"""
+    pages: dict = {}
+    for a, c, u in cells:
+        p, col, _ = a.split(":")[:3]
+        pages.setdefault(int(p), {}).setdefault(int(col), []).append({"a": a, "c": c, "u": u})
+    return {"pages": [{"page": p, "columns": [{"col": k, "cells": v} for k, v in cols.items()]} for p, cols in pages.items()],
+            "u_retired": retired or []}
+
+
+def test_merge_cells_lists_merged_and_blocks_half_survivor():
+    """GM2 12-24（脉经 4 册 57:1:15b 矢＋目→知）：账里 into 的并格单列；保留格现字是整字＝merged（要图证），还是半边字＝half（照拦）。"""
+    old = _mc_char([("57:1:14", "故", 1), ("57:1:15a", "目", 2), ("57:1:15b", "矢", 3), ("57:1:16", "汗", 4)])
+    pack = _mc_char([("57:1:14", "故", 1), ("57:1:15", "知", 2), ("57:1:16", "汗", 4)], [{"u": 3, "into": 2}])
+    rows = bt.cell_table_by_u(old, pack)
+    mc = bt.merge_cells(rows, pack)
+    assert [(m["cell"], m["target"], m["target_c"], m["status"]) for m in mc] == [("57:1:15b", "57:1:15", "知", "merged")]
+    kept = _mc_char([("57:1:14", "故", 1), ("57:1:15", "目", 2), ("57:1:16", "汗", 4)], [{"u": 3, "into": 2}])   # 书文有字保书文，还是半边
+    assert bt.merge_cells(rows, kept)[0]["status"] == "half"
+    blank = _mc_char([("57:1:14", "故", 1), ("57:1:15", "□", 2), ("57:1:16", "汗", 4)], [{"u": 3, "into": 2}])
+    assert bt.merge_cells(rows, blank)[0]["status"] == "half"
+
+
+def test_merge_cells_pack_char_same_as_old_is_merged_and_second_book_instance():
+    """另一本书的实例（脉经 5：46:1:3 謂并回 46:1:2 者，保留格字没变＝包字）：不算半边；没有 into 的删不进并格清单。"""
+    old = _mc_char([("46:1:2", "者", 10), ("46:1:3", "謂", 11), ("46:1:4", "之", 12)])
+    pack = _mc_char([("46:1:2", "者", 10), ("46:1:4", "之", 12)], [{"u": 11, "into": 10}])
+    mc = bt.merge_cells(bt.cell_table_by_u(old, pack), pack)
+    assert len(mc) == 1 and mc[0]["cell"] == "46:1:3" and mc[0]["status"] == "merged"
+    gone = _mc_char([("46:1:2", "者", 10), ("46:1:4", "之", 12)], [{"u": 11, "gone": True}])
+    assert bt.merge_cells(bt.cell_table_by_u(old, gone), gone) == []
+
+
+def test_merge_allow_parses_env(monkeypatch):
+    monkeypatch.setenv("GUJI_SWAP_MERGE_OK", "57:1:15b=原图一字「知」;67:7:19=;bad")
+    assert bt.merge_allow() == {"57:1:15b": "原图一字「知」"}

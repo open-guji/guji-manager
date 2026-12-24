@@ -1225,6 +1225,51 @@ def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: di
     return out
 
 
+def merge_allow() -> dict[str, str]:
+    """并格放行：env GUJI_SWAP_MERGE_OK="57:1:15b=原图一字「知」（矢＋口）;格=图证"。图证必填；只放行点名的被并格。
+    GUJI_SWAP_DELETE_OK 里点名的也算（沿用旧写法）。写法同 ``delete_allow``。"""
+    out: dict[str, str] = {}
+    for part in os.environ.get("GUJI_SWAP_MERGE_OK", "").split(";"):
+        cell, _, why = part.partition("=")
+        if cell.strip() and why.strip():
+            out[cell.strip()] = why.strip()
+    return out
+
+
+_MERGE_NOTE_RE = re.compile(r"并入 u(\d+)")
+
+
+def merge_cells(rows: list[dict], new_char: dict) -> list[dict]:
+    """并格清单（GM2 12-24，脉经 4 册 57:1:15b 矢＋目→知、67:7:19 令＋卄→苓；全上古文 001 也有 24 处）：旧格被「删」、账里记了
+    并入（``into``）新包里的另一格＝两半格并成一个字。每项 {cell, old_c, target, target_u, target_c, halves, status}（对照表 nc＝新包字）：
+    status ``merged``＝并后保留格的现字不是任何一半（已是并出来的整字，列出并要图证）；
+    ``half``＝保留格现字还是某一半（或空）＝只删不改，书文会留着半边字，照拦（DELETE_OK／MERGE_OK 也不放）。
+    ``new_char`` 是合并后（merge_chars 之后）的字。"""
+    by_u = {x.get("u"): (a, x) for a, x in _chars(new_char)}
+    tgt_rows = {r["new"]: r for r in rows if r.get("new") and r.get("kind") in ("同格", "改号")}
+    out = []
+    for r in rows:
+        if r.get("kind") != "删" or not r.get("old") or not r.get("oc") or all(ch in _NOT_TEXT for ch in r["oc"]):
+            continue
+        m = _MERGE_NOTE_RE.search(r.get("note") or "")
+        if not m:
+            continue
+        tu = int(m[1])
+        if tu not in by_u:
+            continue
+        ta, tx = by_u[tu]
+        tc = tx.get("c", "")
+        trow = tgt_rows.get(ta) or {}
+        halves = {r["oc"], trow.get("oc", "")} - {""}
+        pack_c = trow.get("nc", "")
+        # 半边字＝保留格现字不是新包的整字，还停在某一半（或空）：书文有真字保书文时会这样；现字＝包字（含包字本来就是保留格旧字、
+        # 被删的只是碎片，如脉经 5 的 46:1:3 謂并回 46:1:2 者）、或是人裁字，都不算半边
+        bad = (not tc) or tc in _NOT_TEXT or (tc != pack_c and tc in halves)
+        out.append(dict(cell=r["old"], old_c=r["oc"], target=ta, target_u=tu, target_c=tc, halves=sorted(halves),
+                        status="half" if bad else "merged"))
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
@@ -2044,6 +2089,26 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if _allow and merge:
         lost, lost_soft = _drop_allowed(list(lost), _allow), _drop_allowed(list(lost_soft), _allow)
         notes.append("单格放行删有字格（依据）：" + "；".join(f"{c}＝{w}" for c, w in _allow.items()))
+    _mc = merge_cells(rows, new_char) if merge else []
+    if _mc:
+        _mk = {m["cell"] for m in _mc}
+        _mo = merge_allow()
+        _mo.update(_allow)
+        _half = [m for m in _mc if m["status"] == "half"]
+        _ok = [m for m in _mc if m["status"] == "merged"]
+        _need = [m for m in _ok if not any(m["cell"].startswith(c) for c in _mo)]
+        # 并格单列：不再混在「正文字被删」里；已并成整字的凭图证放行，保留格还是半边字的照拦
+        _ck = lambda t: (re.match(r"[0-9:ab.\-]+", t) or [t])[0]  # noqa: E731 —— 清单项「格号「字」…」取格号
+        lost = [t for t in lost if _ck(t) not in _mk]
+        lost_soft = [t for t in lost_soft if _ck(t) not in _mk]
+        if _ok:
+            notes.append(f"并格 {len(_ok)} 格（两半格并成一个字，保留格现字已是并出的整字）：" + "；".join(
+                f"{m['cell']}「{m['old_c']}」并入 {m['target']}「{m['target_c']}」" + (f"＝{next(w for c, w in _mo.items() if m['cell'].startswith(c))}" if m not in _need else "") for m in _ok[:12]))
+        if _need:
+            problems.append(f"并格 {len(_need)} 格要图证（两半格并成一个字，保留格已是整字；GUJI_SWAP_MERGE_OK=\"格=图证\" 逐格放行）：" + "；".join(
+                f"{m['cell']}「{m['old_c']}」并入 {m['target']}「{m['target_c']}」" for m in _need[:8]))
+        if _half:
+            lost = list(lost) + [f"{m['cell']}（并格但保留格 {m['target']} 现字「{m['target_c']}」还是半边字／空，只删不改，书文会留半边字；先把保留格改成整字）" for m in _half]
     if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
