@@ -839,6 +839,10 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         e = pending.get(a)
         if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
             continue
+        if e.get("u") is not None and x.get("u") is not None and int(e["u"]) != int(x["u"]):
+            if kept is not None:
+                kept.append((a, None, "待审卡的 u 与新格 u 不符（换包改了格号、卡还挂在旧格号上，待 pending remap），不写首选字"))
+            continue
         if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
             continue
         if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
@@ -2262,8 +2266,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                      + "、".join(f"{a} 包「{n}」→人裁「{c}」" for a, _cur, n, c in settled[:8]))
     sk = {a for a, *_ in settled}
     ledger_probs += [f"{a} 新包「{n}」≠人裁／手改「{c}」（保留人裁，要人看）" for a, _, n, c in conflicts if a not in sk and a not in kh_new]
+    if merge and _pend:
+        # 保留清单 to_pending：书文是 □ 的格，合并想落的字这次不落、留 □（换包后由书线挂待审）；有字的格本来就保现字
+        _oldc = {a: x for a, x in _chars(old["char"])}
+        _held = []
+        _by_u = {x.get("u"): x for _a, x in _chars(new_char) if x.get("u") is not None}
+        for a in sorted(_pend):
+            ox = _oldc.get(a)
+            nx = _by_u.get(ox.get("u")) if ox else None
+            if ox and nx and (ox.get("c") or "□") in PLACEHOLDER_SET and nx.get("c") not in PLACEHOLDER_SET:
+                _held.append((a, nx.get("c")))
+                nx["c"] = ox.get("c")
+                if "lacuna" in ox:
+                    nx["lacuna"] = ox["lacuna"]
+        if _held:
+            notes.append(f"保留清单 to_pending {len(_held)} 格是 □：包字不落、留 □：" + "；".join(f"{a}（包字「{c}」）" for a, c in _held[:10]))
     if merge and os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip():
-        # 混版整册包：合并（人裁／放行字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
+        # 混版整册包：合并（包字落到 □ 格等）可能又动了页单外的页——再换回旧书文，动了哪些格登记交补落线（页单外一格不变）
         try:
             from ..ops import pack_purity as _PPf
             _pgs = set(_PPf.load_page_list(os.environ["GUJI_SWAP_MIXED_LIST"].strip(), os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, chapter)["pages"])
@@ -2275,7 +2294,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 Path(out_dir or tempfile.gettempdir()).mkdir(parents=True, exist_ok=True)
                 (Path(out_dir or tempfile.gettempdir()) / f"mixed_outside_landed_vol{int(chapter):02d}.tsv").write_text(
                     "书文格\t书文现字\t合并想落的字\n" + "".join(f"{a}\t{c}\t{n}\n" for a, c, n in _undone), encoding="utf-8")
-                notes.append(f"混版页单外 {len(_undone)} 格合并想落字（人裁／放行字），按页单外原样不落，已登记 mixed_outside_landed_vol{int(chapter):02d}.tsv 交补落线")
+                notes.append(f"混版页单外 {len(_undone)} 格合并想落字（包里的字，不是人裁），按页单外原样不落，已登记 mixed_outside_landed_vol{int(chapter):02d}.tsv 交补落线")
         except (OSError, ValueError, KeyError):
             pass
     cf.write_text(dumps(new_char), encoding="utf-8", newline="\n")
@@ -3496,7 +3515,7 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
                     since[v["id"]] = str(v.get("at") or "")
     except (OSError, ValueError):
         since = {}
-    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"),
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"),
                         **({"recheck_since": since[r["id"]]} if r.get("id") in since and (r.get("doc") or {}).get("recheck") else {})}
             for r in store.items.values() if r["state"] == "open"}
 

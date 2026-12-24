@@ -1688,3 +1688,15 @@ def test_new_blank_cells(tmp_path):
     assert "已有这格" in bt.blank_new_cells(n2, r2, {}, str(kl))[1][0]
     kl.write_text(H + "9\t1:1:3\t理由\t\tnew_blank\t\n", encoding="utf-8")
     assert "人裁" in bt.blank_new_cells(n2, r2, {"1:1:3": "字"}, str(kl))[1][0]
+
+
+def test_fill_pending_blanks_skips_u_mismatch():
+    """待审卡按格号挂、但卡上的 u 与新包该格 u 不是同一个（换包改了格号）：不把首选字写进别的格（三国志 14 126:4:1，GM2 12-24）。"""
+    new_c = _with_u(_char({1: "□□"}), {"1:1:1": 5, "1:1:2": 6})
+    for _, x in bt._chars(new_c):
+        x["c"] = "□"
+    item = {"u": 99, "doc": {"lib_top": [{"c": "甲", "s": 0.99}], "alt": [{"c": "甲", "s": 0.99}]}, "id": "pi_x"}
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, {"1:1:1": dict(item, u=99), "1:1:2": dict(item, u=6)}, kept=kept)
+    chars = {a: x["c"] for a, x in bt._chars(new_c)}
+    assert chars["1:1:1"] == "□" and any("u 与新格 u 不符" in str(k) for k in kept)
