@@ -46,7 +46,7 @@ def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
     import json
     if spec.get("kind") not in LIGHT_KINDS:
         return None
-    bid = str(spec.get("ws_glob") or "").split("-", 1)[0]
+    bid = str(spec.get("ws_glob") or spec.get("ws_repo") or "").split("-", 1)[0]
     try:
         floors = json.loads(_FLOOR_F.read_text(encoding="utf-8"))
     except (OSError, ValueError):
