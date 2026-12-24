@@ -49,3 +49,15 @@ def test_wh_and_web_sha():
     long = "a" * 64 + "@alt" + ",".join(map(str, range(1, 60))) + "+" + "b" * 64
     w = F.web_sha(long)
     assert len(w) <= 137 and "@alt" in w and w.endswith("+" + "b" * 64) and F.web_sha(long) == w and F.web_sha("short") == "short"
+
+
+def test_frame_has_cord_xywh_page_img_sha_and_source_rev():
+    """GM4 落字前比对要的：cord 同一套坐标（左上原点）的 xywh、页图 sha、source_rev；页状态戳另存（GM2 12-24）。"""
+    idx = lambda b, p: ({(3, 4, ""): ([10, 20, 30, 40], "c")}, "stamp1", [100, 200], {})
+    fr = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:4", index_of=idx,
+                      meta_of=lambda b, p: {"page_img_sha": "img9", "source_rev": 2})
+    assert fr["bbox"] == [10.0, 20.0, 30.0, 40.0] and fr["wh"] == [100, 200]
+    assert fr["xywh"] == [70.0, 20.0, 20.0, 20.0] and fr["xywh_space"] == "cord_page_px@top-left"
+    assert fr["cells_sha"] == "stamp1" and fr["page_img_sha"] == "img9" and fr["source_rev"] == 2
+    fr2 = F.frame_of_u("v", 7, cell_of=lambda u, b: "v:12:3:4", index_of=idx, meta_of=lambda b, p: {})
+    assert "page_img_sha" not in fr2 and "source_rev" not in fr2
