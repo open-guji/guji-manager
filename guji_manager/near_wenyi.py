@@ -280,7 +280,10 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         # 12-24 候选与对位闸（CV3／CV4，只拦不放）：参校字不在候选里且放行字≠参校 → ref_not_in_cand；放行字等于邻格整理本字 → neighbor_shift
         if not why and (strict or maj):
             lib1 = (_lib_top(c) or [None])[0] or c.get("machine")
-            why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related)
+            if cand_gate.neighbor_gate_on() and not c.get("nbr"):
+                stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
+            why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
+                                       ref_src=c.get("ref_src"), policy=True)
             if why:
                 hold_code = why.split("：")[0]
                 stat[f"候选／对位闸 {hold_code}（留待审）"] += 1
@@ -295,7 +298,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
                          same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group"),
-                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "",
+                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "", ref_src=c.get("ref_src") or "unknown",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}))
         stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat

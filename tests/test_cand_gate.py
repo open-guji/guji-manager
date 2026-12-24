@@ -12,6 +12,12 @@ import os
 os.environ["GUJI_NEIGHBOR_GATE"] = "1"      # 测试里开着邻格闸（缺省关）
 CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 
+@pytest.fixture(autouse=True)
+def _ref_only_off(monkeypatch):
+    """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+
+
 
 def _cases():
     return list(csv.DictReader(open(CASES, encoding="utf8"), delimiter="\t"))
@@ -141,3 +147,60 @@ def test_neighbor_gate_default_off(monkeypatch):
     monkeypatch.delenv("GUJI_NEIGHBOR_GATE", raising=False)
     assert G.check_cell(value="唐", ref="正", lib1="正", cand="唐正", nbr={"-1": "唐"}) is None
     assert G.check_cell(value="子", ref="予", lib1="子", cand="于千子干").startswith(G.REF_NOT_IN_CAND)
+
+
+def test_ref_policy(monkeypatch):
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    f = G.ref_policy_hold
+    assert f("予", "予", "chars") is None
+    assert f("子", "予", "chars").startswith("ref_differs") and "子" in f("子", "予", "chars") and "予" in f("子", "予", "chars")
+    assert f("子", "", "empty").startswith("ref_empty")
+    assert f("子", None, "read_error").startswith("ref_read_error")
+    assert f("予", "予", "coord").startswith("ref_coord_only")        # coord 补来的字只用来拦，不用来放
+    assert f("予", "予", "alt_coord").startswith("ref_coord_only")
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    assert f("子", "予", "chars") is None
+
+
+def test_write_guard_ref_policy(monkeypatch):
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
+           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+                    "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
+    assert "ref_differs" in (check_event(e, norm=CharNorm({}), hold=None) or "")
+    e.payload["shape"] = "予"
+    assert check_event(e, norm=CharNorm({}), hold=None) is None
+
+
+def test_read_ref_page_order_chars_coord_alt(tmp_path):
+    import json as _j
+    d = tmp_path / "06" / "align_ref"
+    d.mkdir(parents=True)
+    (d / "p0001.json").write_text(_j.dumps({"align_ref": {
+        "chars": [{"id": "06:1:1:1", "align_char": "予"}, {"id": "06:1:1:2", "align_char": None}],
+        "coord": [{"id": "06:1:1:2", "ref_char": "千"}, {"id": "06:1:1:3", "ref_char": "〓"}]}}), encoding="utf-8")
+    m, err = G.read_ref_page(tmp_path / "06", "p0001.json")
+    assert err is None
+    assert m["06:1:1:1"] == ("予", "chars") and m["06:1:1:2"] == ("千", "coord") and m["06:1:1:3"] == (None, "empty")
+    m, err = G.read_ref_page(tmp_path / "06", "p0099.json")
+    assert m == {} and err
+
+
+def test_jiazhu_song_four_conditions(monkeypatch):
+    from guji_manager.release_write_guard import jiazhu_song_problem as f
+    ok = {"shape": "宋", "lib1": "宋", "blind_a": "宋", "blind_b": "宋", "circle_option_offered": True, "is_circle": False, "symbol_class": None}
+    monkeypatch.delenv("GUJI_JIAZHU_SONG", raising=False)
+    assert "开关" in f("03:5:6:11a", ok)
+    monkeypatch.setenv("GUJI_JIAZHU_SONG", "1")
+    assert f("03:5:6:11a", ok) is None
+    assert "夹注内" in f("03:5:6:11", ok)
+    assert f("03:5:6:11b", {**ok, "lib1": "末"})
+    assert f("03:5:6:11b", {**ok, "blind_b": "圈"})
+    assert f("03:5:6:11b", {**ok, "circle_option_offered": False})
+    assert "判圈" in f("03:5:6:11b", {**ok, "is_circle": True})
+    assert "圈形" in f("03:5:6:11b", {**ok, "symbol_class": "ring"})      # 任一判圈就拦
+    assert f("03:5:6:11b", {k: v for k, v in ok.items() if k != "is_circle"})
+    assert f("03:5:6:11b", {**ok, "shape": "元"})

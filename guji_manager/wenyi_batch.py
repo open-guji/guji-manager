@@ -171,6 +171,9 @@ def prep(a) -> int:
         c["cand_src"] = _cand_src(c)
         # 12-24 邻格／窗口两道对位闸（CV4）：书文窗口与整理本窗口对不上就不送判（原因码 neighbor_shift）；邻格整理本字记进格里，gate／写入再核
         if streams is not None:
+            c["ref_given"] = c.get("ref")                      # cells.json 原给的整理本字；以公共读法（chars→coord→备选切）为准，记来源
+            c["ref"], c["ref_src"] = streams.ref_of(c["cell"])
+            c["ref"] = c["ref"] or ""
             nb = streams.neighbors(c["cell"])
             if nb is not None:
                 c["nbr"] = {str(k): v for k, v in nb.items()}
@@ -185,11 +188,15 @@ def prep(a) -> int:
             else:
                 c["nbr_missing"] = streams.missing.get(c["vol"], "格不在整理本读序里")
         res.append(c)
+    if streams is None:
+        print("⚠ 没带 --products：窗口闸／邻格闸没生效，整理本字也没按公共读法（chars→coord→备选切）重读（只用 cells.json 给的 ref，来源记 unknown）", file=sys.stderr)
+    if streams is not None and streams.read_errors:
+        print(f"⚠ 整理本读口出错的页（这些格按 read_error 进待审，不当没有字）：{dict(list(streams.read_errors.items())[:5])}", file=sys.stderr)
     if streams is not None and streams.missing:
         print(f"⚠ 产物读不到，这些册没做对位比对（不拦不放，记进批记录）：{streams.missing}", file=sys.stderr)
     import hashlib
     meta = {"prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
-            "align_missing": getattr(streams, "missing", {}), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
@@ -212,6 +219,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     from . import cand_gate
     related = cand_gate.make_related()
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
+    unchecked = 0
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -221,7 +229,10 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         # 12-24 候选与对位闸（只拦不放）：参校字不在候选里且放行字≠参校；放行字等于邻格整理本字
         lt = c.get("lib_top")
         lib1 = (lt[0] if lt else None) or c.get("machine")
-        hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related) if same else None
+        hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
+                                    ref_src=c.get("ref_src"), policy=True) if same else None
+        if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
+            unchecked += 1
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
@@ -229,9 +240,12 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
                          **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
+                         ref_src=c.get("ref_src") or "unknown",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
+    if unchecked:
+        print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")
     nh = [r for r in rows if r.get("hold")]
     if nh:
         print(f"候选／对位闸拦下 {len(nh)} 格：{dict(collections.Counter(r['hold'].split('：')[0] for r in nh))}")
@@ -250,7 +264,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
-    for k in ("cand_src", "nbr", "lib1", "prompt_sha16"):
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src"):
         if r.get(k):
             payload[k] = r[k]
     routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]

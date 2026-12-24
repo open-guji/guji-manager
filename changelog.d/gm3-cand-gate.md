@@ -1,0 +1,1 @@
+- 0.8.133（GM3 12-24，CV0 定）：①文意自动放行只留「放行字＝整理本字」（ref_differs／ref_empty／ref_read_error／ref_coord_only 进待审；暂定，env GUJI_REF_ONLY=0 关）；②整理本字公共读法 cand_gate.read_ref_page（chars→coord→备选切，记来源 ref_src）；③未核邻格要报、窗口闸没生效要报；④夹注校勘「宋」单独放行四条件（basis=jiazhu_song，env GUJI_JIAZHU_SONG=1 才开，缺省关）。其余入口并入公共读法待续。
