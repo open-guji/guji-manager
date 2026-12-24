@@ -6,6 +6,23 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.127] - 2026-12-24
+
+> 发版说明（GM2，急版）：执行机缺省缓存目录按书 ID 分（~/.cache/guji-jobs-cache/<书 ID>），防不同书同册号混字块图（CV0 拦下 cv v0.12.21 的原因）。同批带：land-web --revert-file 单格撤回、标 main 自动 land 按发布状态判、cands 缺原图自动补取、执行机清理判断、pending 读口走 Worker 等。
+
+- land-web（--from-batch／--cell-file 同走）：AI 级的字遇到格上开着的待审卡——卡的最后动作（max(at, recheck_since)，开／重开／补候选）晚于 AI 裁定，或时间读不出——不落、进 slow 并列原因；卡早于 AI 裁定（且批已复核）照落。人裁级不受影响。收单 collect 路没接（现各书 --no-ai）。（GM2 12-24，WYG 后汉书 28:46:5:19）
+uid anchor-fill --write 重复跑也只留一份补锚（同一事件只一行，已在档里的不再追加）。
+- PATCH（GM2）：标 main 自动 land 按发布状态判——书文仓（GUJI_BOOK_TEXT）里没有这本书目录的册缺省不自动 land（新书漏登记暂缓表也不会被带上站）；本机没有书文仓则判不了、不拦；暂缓表与 GUJI_AUTO_LAND_HOLD 照旧。\n
+- cands：取不到字块图时日志带现切失败原因；现切报「原图缺失」时自动按页表整册 source pull 一次再切，取不到报「缺原图，先跑 guji source pull <册>」（SGW 夹注半格、题署末格 no_patch 例，GM2）。
+- land-web --revert-file（单格撤回）：把一格书文改回改前字（号不变）、作废落下现字的 AI 行（void 留档）、写 level=ai 的撤回事件（批 revert-…，land-web 不当落字票）；表列 册、格号、u、现字、原字、原因、出处、线名，默认干跑，--apply 写，--max-cells 缺省 20；从提交史核改前字，落字后又被别的提交改过、有本人裁定、对不上的一律拒。（GM2 12-24）
+- 执行机清理判断：空副本目录直接可清；没推的改动只是 feedback/uid 里执行机自己跑 rerun／ab 写的本机账（库里没有、by 为 cc-*）时不再报「有没推的改动」，别人写的行仍拦。
+- 执行机缺省持久缓存目录按书 ID 分：~/.cache/guji-jobs-cache/<书 ID>（原先只按册号分，不同书的同册号共用一处，cv 里按册号直读字块、不验页戳的几处可能读到别的书的字图，12-24 CV0 急件）。
+launch prepare 的第五步 guji export md 把 -w 写在 md 之前（原来写在册号后被当成 rest，报「缺 -w」，close-check 第 12 项挂）。
+- pending-parity 改读 Worker /v1/web/pending-live-index（网站 /api/pending-index 的真源）；每本书每次运行只读一次、进程内复用；口很重，命令每天最多跑一次（Web 12-24，GM2）。
+- 待审读口统一：新增 `guji_manager/pending_doc.py`（`fetch_pending_doc`，走 Worker `/v1/web/pending-doc`，头带读令牌、x-guji-src、脚本名 User-Agent；found=false→cells=[]；读失败抛错不当没有待审）；live_check、land.verify_live、collect、near_wenyi（现要读令牌）、tools/dianjiao/residue_list、tools/zhengli/release_support 都改走它，不再打网站 /api/pending；收单发站后另抽一章读网站口与 Worker 比 cells，不一致只告警（Web 12-24，GM2）。
+guji launch prepare 加 --blank-open-pending：首次出 v0.1 时，中心库里开着待审卡、又没有本人裁定的格出 □（缺省关；该册 book-text 已有这一章就拒；对不上的卡列出来不猜；报告 reports/<册>/_v01/blank_by_pending.tsv）。
+- `launch prepare` 反推待审原因时没有字形库（exemplars.jsonl／glyph.db）就拒写，报「原因不可靠」，不再把字类格静默标成 stage_missing；确无库设 `GUJI_V01_ALLOW_NO_GLYPHDB=1`，summary.json 带 `reasons_reliable`（CV4 12-24）。
+
 ## [0.8.126] - 2026-12-24
 
 > 发版说明（GM2）：补 0.8.125 的口子——标 main 后自动 land 新增按册暂缓表，全上古文和换包暂停的三史缺省不自动 land。
