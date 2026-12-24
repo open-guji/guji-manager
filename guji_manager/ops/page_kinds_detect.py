@@ -56,6 +56,12 @@ def _special():
     return special_page_mod
 
 
+def cv_has_sparse_kinds() -> bool:
+    """cv 的 special_page 有没有卷题页／官衔页判据（d455251 起）。没有时 `scan` 不认这两类，命令必须明说，不能把它们默默当 body。"""
+    sp = _special()
+    return all(hasattr(sp, n) for n in ("classify_juanti", "classify_guanxian", "sparse_col_features", "guanxian_features"))
+
+
 def is_spread(gate: dict | None) -> bool:
     """页闸旗里有「page_size_odd：双叶横拼」（页图宽高比册中位异常，两叶拼一张）。"""
     return any("page_size_odd" in str(f) and "双叶" in str(f) for f in ((gate or {}).get("flags") or []))

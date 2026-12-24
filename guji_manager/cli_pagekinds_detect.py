@@ -51,6 +51,11 @@ def cmd_pagekinds_detect(args) -> int:
     eng = _engine(args.book, args.pipeline, quiet=True)
     book, store = eng.book, eng.store
     pages = book.resolve_pages(args.pages)
+    if not PKD.cv_has_sparse_kinds():
+        print("⚠ cv 版本不够：本 cv 的 special_page 没有卷题页（juanti）／官衔页（guanxian）判据，这两类页会被当成 body／封面漏掉，"
+              "结果不可信。请升 cv 到含 d455251 的版（≥ 发出 juanti／guanxian 页型的版本）再跑。", file=sys.stderr)
+        if not getattr(args, "allow_old_cv", False):
+            return 2
     sc = PKD.scan(book, store, pages)
     if not sc["rows"]:
         print(f"✗ {book.id}：没有可探测的页（border_detect 产物或原图缺）。先 `guji start source pull {book.id}`，"
@@ -105,6 +110,7 @@ def add_parser(sub) -> None:
     p.add_argument("--write", action="store_true", help="只把高信心页（强目录／表页连成 ≥3 页的段）并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）；弱特征并入、补洞、孤页、短列页留给联系表看图")
     p.add_argument("--exclude", nargs="*", default=None, help="写入时剔除这些页（看联系表判成误报的页，如 48-50），写法同页范围")
     p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
+    p.add_argument("--allow-old-cv", action="store_true", help="cv 太旧、没有卷题页／官衔页判据时仍要跑（这两类页会漏掉，只给旧三类用）")
     p.add_argument("--json", action="store_true")
     _add_override(p)
 

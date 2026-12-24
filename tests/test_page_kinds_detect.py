@@ -172,6 +172,8 @@ def test_spread_page_is_cover_suggestion():
     assert named["page_kinds"] == {}
 
 
+@pytest.mark.skipif(not hasattr(PKD._special(), "classify_juanti"),
+                    reason="cv 版本不够：special_page 没有 classify_juanti／classify_guanxian（需 cv ≥ 含 d455251 的版）")
 def test_juanti_and_guanxian_classes():
     """卷题页（版框齐只 1–2 列有字）、官衔页（双叶拼＋书名框＋短列）：GM2 12-24，GUJI-872。"""
     sparse = {"n_cols": 8, "fills": [0.3] + [0.0] * 7, "n_text": 1, "n_blank": 7, "fill_sum": 0.3}
