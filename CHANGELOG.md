@@ -8,15 +8,12 @@
 
 ## [0.8.141] - 2026-12-24
 
-> 发版说明（GM2）：①自审／AI 闸读包核对，自审接包（9a2055b5、6e449d99）②用户点头的逐格例外表（e1978af2、51ec977b；只免「AI 不改书文已有字」一道，不免只看图闸）③collect 的 AI 来源标签分依据改严（只认「AI文意/」前缀）④网站「同字逐图确认组」票缓落与部分撤销（1e3514c6）⑤CV3：只看图的 AI 字、靠分类器放行或改过的字不进字形库（#2438、57d9fa40、07b893d1、7605cae6 variant_classifier 锁）⑥CV2 右侧单行小注写法修正（6db3dbc2）⑦col_gate 丢字误报收紧（c9acea0c）；整册书口带排除缺省关（GUJI_COL_GATE_EDGE_BANDS=1 才开）⑧每日漏落检查、只读判定（未接入）。**待补：GM3 的 ai_hold 修正（依据只认 basis_class、混用／通假／异义不当同义异体）——到了才打 tag。缺省关：页图不另存、自审、GUJI_JOBS_REQUIRE_STAMP。**
 
 - `guji seg model-cuts`：加「某版模型不许用的页」清单（`model_cuts.NOT_FOR`）。第五版切字模型在后汉书 05 册 213–225 页（曆志）会并格、丢小注，拿它的切线转会逐列拒转并提示用第四版；`--alt-table` 改为必须同时给 `--model`（CV2 2026-12-24）。
 - `guji seg model-cuts`：一段小注从头到尾只有右行（左边没字）时，写法跟现行产物同一位置的格走：现行是单行小注 `jiazhu_solo` 或整字，就写 `jiazhu_solo`（格号不带 a）；现行是右半格，就仍写右半格 a。这样人裁和字格号都挂得住。与上下整字的框略叠（不超过矮格四分之一）时在叠住处正中分开，以前整列拒转（CV2 2026-12-24）。
 - PATCH（12-24，CV3）：人裁入库里 level=ai 的事件，若没有看图以外的依据（payload.basis 文意类、`ref`＝整理本／参校本字、`machine`＝机器首选字且不是易混对；basis 缺失、basis 只是 vision／carved_form／blind2 等纯看图的一律按没有算），不再进字形库当刻例（用户 12-24 13:44 答「AI 只看图认字不算放行依据」，CV0 21:53Z）。书文照常按原规矩落／待审；有依据的记进 `evidence.ai_basis`；缺省开，`GUJI_AI_VISION_POOL=0` 恢复旧行为；`ConsumeResult.ai_vision_pool` 计数。只管新增，库里已有的 level=ai 刻例不撤。回库（lib_backfill）读的是 cv 机器通道，不受影响。
 - PATCH（12-24，CV3）：放行格回库（`ops/lib_backfill.select`）不收 cv 第 7 步 `pair_form`（异体分类器）改过放行字的格（`evidence.pair_form`）：分类器自己的判断不能当刻例再去训练、佐证它自己（CV0 12-24 22:11Z）。不管伴字出没出现、通道是什么一律不自动入库，进待核池报告（`variant_ref_pool`）；`pair_form_review`（只送审、没改字）的格不受影响。人裁入库另走原路。
 - 新增 `python -m guji_manager.ops.ai_gap_daily`：每日只读查「AI 放行却漏落」——AI 决定行所在格书文是空位、且批已登已复核批；按现行规矩剔停落名单、暂缓册、已撤／暂不落批、书文已有别字、未登已复核批的；没有漏只打一行「无漏」。（GM2，用户 12-24 同意每天 8:41 洛杉矶跑）
-- col_gate「丢字」不再把版框上下黑条的残边（列框伸进黑条、黑条被刷淡毛糙）当成丢字：①的抹条在纵向多放宽 41 像素，只用于丢字判定；全上古文 023 整册新包上 dropped 69→26，被收掉的逐条看图都是黑条（剩下的是 p172 整页末行、p114 行首字等，看着是真没接住）。col_missing（书口／框外窄条）未改。
-- col_gate 整册书口带排除缺省关（GM2 12-24，报告线补条件前）：`GUJI_COL_GATE_EDGE_BANDS=1` 才开。
 - collect 的 AI 来源标签分依据改严（GM2 12-24）：只有收单自己生成的「AI文意/…」才按文意，写成「AI文意」没斜杠、别的 AI 来源、读不出的一律按看图从严（CV0：读不到依据就按只看图）；`collect.ai_basis_of_src`。
 - 自审／AI 闸读包核对：`pack_ref_char`／`pack_machine_char` 读的本机 `products/<册>` 必须是中心库现行 main 包原样——`.pack.json` 标签等于中心 main 标签、取回后一页没再跑过（摘要对得上）；副本包、旧包、读不到标签或读不到中心 main 一律拒收（返回空，当不信）。脉经开自审要等这版（0.8.141），别用 0.8.140 开。
 ### 新增
@@ -30,6 +27,9 @@
 - `guji cell at` 认备选切法：`--products <产物根>`（每册目录含 cell_shrink/、char_decide/）给了，就按这一列收尾定下的切法（alt_cols 用 alt_columns 的框，否则 columns）核书文 cord 框，结果新增「切法」列（主／备选）；两份框都对不上（IoU<0.5）按「核不上」报原因，不猜。没给产物目录时「切法」写「未核」，行为同前。注意 cell_shrink 的 x 与 cord 的 x 方向相反（x_cord＝页宽−x），已按页宽翻转。Python：`Vol.products` 设了产物目录，`locate` 同样返回「切法」。
 - `guji uid anchor-fill --ai`：补框排除规则读名单文件（`<工作区>/config/anchor_fill_exclude.json` 或 env `GUJI_ANCHOR_EXCLUDE_FILE`：batches 批名／前缀*、events、books），已作废事件一并排除；排除的和「无框无 u 的 AI 事件」在干跑结果里单列（`排除`／`无框无u的AI事件`）并写进 `-o` 文件，一律不补、退回待审（GM2，CV4／CV0 12-24）。
 - `uid anchor-fill --ai` 的排除名单改读全局一份（中心库 `files` 表 ws=`corpus-base`、`config/anchor_fill_exclude.json`），对所有书生效；过渡期 env `GUJI_ANCHOR_EXCLUDE_FILE` 指本地合并文件；读不到仍拒写（GM2，CV0 12-24）。
+- col_gate「丢字」不再把版框上下黑条的残边（列框伸进黑条、黑条被刷淡毛糙）当成丢字：①的抹条在纵向多放宽 41 像素，只用于丢字判定；全上古文 023 整册新包上 dropped 69→26，被收掉的逐条看图都是黑条（剩下的是 p172 整页末行、p114 行首字等，看着是真没接住）。col_missing（书口／框外窄条）未改。
+- col_gate 整册扫描（scan_book，整册时缺省开）新增书口带排除，三个条件缺一不可：条窄于本页列宽（≤0.9 倍）；该页列数达到册 yaml 的 expected_cols（没写就一概不排除）；同一位置（左右各自聚类，x 容差 0.7 条宽）出现在 ≥6 页且 ≥5% 页。每页同一位置漏同一列的（列数比版式少一列）全报，有测试。排除了哪些页、什么位置，命令行 `python -m guji_manager.ops.col_gate <册> [--pages …]` 直接印出来，scan_book 可传 `excluded=[]` 取到明细。023 整册（expected_cols=13）：左侧书口带 40 页排除。
+- col_missing 判据补两处：①找版框线改取最外一条（窗 1.3 倍列宽内）。最边上一列漏切时，原来取最靠内的，里侧界线贴着最外一列，漏掉的整列被划到「框外」而检不出；②判带时先把近邻的墨带合上（0.25 倍列宽），一列字的留白不再把整列断成两截。后汉书15 整册模拟去掉 40 页的一列：检出 26→34/40，该册基线仍是 2 条；剩下 6 页里 4 页是本来就低墨的短列（<0.75 中位列墨量），2 页是左边列。
 
 ## [0.8.140] - 2026-12-24
 
