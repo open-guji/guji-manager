@@ -88,3 +88,20 @@ def test_check_values_level_kind(monkeypatch):
         with pytest.raises(ValueError) as ei:
             D.check_values([bad])
         assert "合法值" in str(ei.value)
+
+
+def test_readback_finds_dropped_and_changed(tmp_path):
+    rows = A.read_table(_w(tmp_path, HEAD + ROW + ROW.replace("31466", "31467").replace("50:195:2:20", "50:195:2:21")))
+    decs = A.build(rows, today="20261224")
+    store = {(d["book"], d["u"]): [{"id": d["id"], "value": d["value"]}] for d in decs}
+    assert A.readback_missing(decs, lambda b, u: store.get((b, u))) == []
+    store.pop(("50", 31466))                                    # 第一条没落库
+    store[("50", 31467)][0]["value"] = "別"                     # 第二条值被顶替
+    bad = dict(A.readback_missing(decs, lambda b, u: store.get((b, u))))
+    assert bad["50:195:2:20"] == "库里没有这条" and "≠点选字" in bad["50:195:2:21"]
+
+
+def test_expect_count_mismatch_refuses(tmp_path):
+    f = _w(tmp_path, HEAD + ROW)
+    with pytest.raises(SystemExit):
+        A.run("ws", f, expect=2)
