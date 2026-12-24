@@ -178,7 +178,11 @@ def effective_cv_version(book_id: str, books_dir: Path):
             warnings.simplefilter("ignore")
             return load_book(book_id, books_dir).cv_version
     except Exception:  # noqa: BLE001
-        return None
+        try:                                    # 读不全配置（缺组层等）：退回册自己 yaml 里写的钉
+            v = _rt().load((Path(books_dir) / f"{book_id}.yaml").read_text(encoding="utf-8")).get("cv_version")
+            return None if v is None else str(v)
+        except Exception:  # noqa: BLE001
+            return None
     finally:
         if old_env is None:
             os.environ.pop("GUJI_ALLOW_OLD_PAGE_SYNTAX", None)
