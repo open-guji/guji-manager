@@ -785,3 +785,55 @@ def test_undo_hist_check_requires_landing_to_be_latest_change():
     assert not L.undo_hist_check([h("a", "達"), h("b", "逹")], "達", "別")[0]              # 落前字不符
     assert not L.undo_hist_check([h("a", "X"), h("b", "達"), h("c", "逹")], "達", "逹")[0]   # 现字不是最新提交里的字
     assert not L.undo_hist_check([], "達", "逹")[0]
+
+
+def test_undo_hist_check_provenance():
+    old_t, new_t = "2026-12-24T08:00:00+00:00", "2026-12-24T09:00:00+00:00"
+    pair_ms = int(__import__("datetime").datetime.fromisoformat("2026-12-24T08:30:00+00:00").timestamp() * 1000)
+    land = {"sha": "a" * 40, "msg": "03：网站票定字\n定字：11:6:10b 顔→顏", "ts": new_t, "c": "顏"}
+    par = {"sha": "b" * 40, "msg": "", "ts": old_t, "c": "顔"}
+    assert L.undo_hist_check([land, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")[0]
+    ok, why, _ = L.undo_hist_check([{**land, "msg": "手改一下"}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")
+    assert not ok and "落字提交对不上" in why                                     # 提交信息对不上：可能是别人手改成同字
+    ok, why, _ = L.undo_hist_check([{**land, "ts": old_t}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="11:6:10b")
+    assert not ok and "早于 pair 票" in why
+    assert L.undo_hist_check([{**land, "msg": "含 pi_1 的提交"}, par], "顏", "顔", pair_ts=pair_ms, item="pi_1", a="9:9:9")[0]   # 提交信息含条目 id 也行
+
+
+def test_u_rows_reads_only_that_u_all_spellings(monkeypatch):
+    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    calls = []
+
+    class DC:
+        def list_page(self, ws, *, book=None, u=None, limit=None, after=None):
+            calls.append((book, u, limit, after))
+            return ([{"id": f"r{book}{after or ''}"}] if book in ("03", "3") else []), ("nx" if book == "03" and not after else None)
+
+    rows = L.u_rows(DC(), "w", "03", 214)
+    assert all(c[1] == 214 and c[2] == 30 for c in calls)                       # 只按这个 u、limit=30
+    assert {c[0] for c in calls} == {"03", "3", "003"}                         # 册名各种写法
+    assert [r["id"] for r in rows] == ["r03", "r03nx", "r3"]
+
+
+def test_reopen_cards_idempotent(monkeypatch, tmp_path):
+    import json as _j
+    ran = []
+
+    class R:
+        def __init__(self, rc=0): self.returncode, self.stdout, self.stderr = rc, "", ""
+
+    def fake_run(cmd, **kw):
+        ran.append(cmd[1:3])
+        if cmd[1:3] == ["db", "pull"]:
+            d = tmp_path / "pend-home" / "main" / "w" / "feedback/lists/pending/w"
+            d.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "pend-home" / "main" / "w" / "books").mkdir(exist_ok=True)
+            (d / "03.items.jsonl").write_text(_j.dumps({"cell": "1:1:1", "state": "open", "doc": {"recheck_intent": "ask_again"}}) + "\n"
+                                              + _j.dumps({"cell": "2:2:2", "state": "closed", "doc": {}}) + "\n", encoding="utf-8")
+        return R()
+
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    out = L.reopen_cards("w", "w", [("03", "1:1:1"), ("03", "2:2:2")], tmp_path)
+    assert [o["why"] for o in out] == ["卡已是开着的复审卡，跳过", "已重开"]
+    assert ["pending", "add"] in ran and ran.count(["pending", "add"]) == 1       # 已开着的不再 add
