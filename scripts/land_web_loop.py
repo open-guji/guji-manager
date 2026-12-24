@@ -181,6 +181,19 @@ def settle_after(book: str, r: dict) -> dict | None:
     return {"status": st, "msg": msg}
 
 
+def glyph_env(book: str) -> None:
+    """按书开关字形库入口（GM4 12-24）：LAND_WEB_NO_GLYPH_BOOKS＝all 或书ID逗号表；表里的书这一本带 GUJI_DB_NO_GLYPH=1，别的书不带。
+    变量没设就不动环境里已有的 GUJI_DB_NO_GLYPH（旧行为）。"""
+    spec = os.environ.get("LAND_WEB_NO_GLYPH_BOOKS")
+    if spec is None:
+        return
+    books = {x.strip() for x in spec.split(",") if x.strip()}
+    if "all" in books or book in books:
+        os.environ["GUJI_DB_NO_GLYPH"] = "1"
+    else:
+        os.environ.pop("GUJI_DB_NO_GLYPH", None)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=330, help="跑多久就退出（Actions job 上限 360）")
@@ -212,6 +225,7 @@ def main(argv=None) -> int:
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
                 continue
+            glyph_env(b)
             r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
             sr = settle_after(b, r)
