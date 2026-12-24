@@ -103,6 +103,12 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         from .charnorm import fold_trad_simp
         if ref not in cand and fold_trad_simp(ref) not in {fold_trad_simp(c) for c in cand} and canon_release(ref, norm, level="ai", exempt=lambda a_, b_: False) not in cand:
             return f"整理本字「{ref}」不在候选「{cand[:10]}…」里，放行字「{wrote}」又不是整理本字：候选可能取错，须重判"
+    # ①'' 邻格错位（CV4 12-24，只拦不放）：放行字等于前后 1–3 格的整理本字，不是本格的（载荷里带 nbr＝邻格整理本字时才核；文意各通道写入时带）
+    if p.get("nbr") and ref and not _placeholder(ref):
+        from .cand_gate import check_cell
+        why = check_cell(value=wrote, ref=ref, lib1=p.get("lib1") or p.get("machine"), cand=None, nbr=p.get("nbr"))
+        if why:
+            return why
     # ② u 与格号
     if u_of is not None:
         k = _key(e)
@@ -306,6 +312,10 @@ def glyph_wenyi_problem(p: dict) -> str | None:
     c = p.get("ctx") or {}
     if sum(1 for x in str(c.get("L") or "") + str(c.get("R") or "") if not _placeholder(x)) < MIN_CTX:
         return f"文意＋字形通道：上下文不足 {MIN_CTX} 字，挂待审"
+    from .cand_gate import ref_missing_hold          # Model 12-24 建议：文意＋字形通道也核候选里有没有参校字（缺了且放行字≠参校 → 挂待审）
+    why = ref_missing_hold(ch, p.get("ref"), p.get("cand"))
+    if why:
+        return "文意＋字形通道：" + why
     from .near_pairs import registry_variant_pairs
     variants = registry_variant_pairs()
     vh = sorted(x for x in (p.get("machine"), p.get("ref")) if x and frozenset((ch, x)) in variants)
