@@ -9,6 +9,9 @@
 切线表一行一列：`{"id": "001:26:11", "cells": [["char", 686.3, 875.8], ["a", …], ["b", …]]}`，y 是原图 y；种类 char 整字、a 夹注右行、
 b 夹注左行。横线按文字带中线（夹注按各自半行的中线）换到列图，列歪、三段折线、逐行插值都照 `ColumnMapper`。
 
+**单行小注**：一段夹注从头到尾只有右行（左边没有字）时，写成 cv 的 `jiazhu_solo`——占整格号、`sub` 空、不分左右，和现行切字的写法一致
+（全上古文「光武時」、单个「闕」）。段里只要有一格左行，就仍按双行小注走，末行缺左格的照旧只出 a。
+
 **配不上就不转**，写明原因：一段夹注里 a 与 b 的格数差不是 0 或 1；同号的 a、b 上下错开（重叠不到矮格的四成）；格框倒序、
 出了列图。这里不猜、不补格。
 """
@@ -76,7 +79,8 @@ def to_cells(cuts: list, mapper, content_x: tuple[float, float], gap_x: float | 
     slack, h_col = OUT_CLIP * hs[len(hs) // 2], float(mapper.out_h)
     out, slot = [], 1
     for seg in segments(cuts):
-        if seg[0][0] != "char":
+        solo = all(c[0] == "a" for c in seg)
+        if seg[0][0] != "char" and not solo:
             _pair(seg, slot)
         n = 0
         for k in ("char", "a", "b"):
@@ -88,7 +92,8 @@ def to_cells(cuts: list, mapper, content_x: tuple[float, float], gap_x: float | 
                 t, d = page_y_to_col(mapper, ya, xm), page_y_to_col(mapper, yb, xm)
                 if t < -slack or d > h_col + slack or not 0 <= (t + d) / 2 <= h_col:
                     raise CutsError(f"第 {slot + i} 格落在列图外（{t:.0f}–{d:.0f}，列图高 {h_col:.0f}）")
-                out.append({"slot": slot + i, "sub": None if k == "char" else k, "kind": KINDS[k],
+                out.append({"slot": slot + i, "sub": None if k == "char" or solo else k,
+                            "kind": "jiazhu_solo" if solo else KINDS[k],
                             "x0": round(sx[0], 1), "x1": round(sx[1], 1),
                             "y0": round(max(0.0, t), 1), "y1": round(min(h_col, d), 1)})
         slot += n
