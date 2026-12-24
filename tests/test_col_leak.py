@@ -465,3 +465,37 @@ def test_banxin_text_page_title_leaf_with_only_declared_banxin_column(tmp_path):
     d3 = _pack(tmp_path, {1: 20, 2: 20}, {8: "未过交接闸: non_body_column：banxin"}, {8: ban}, name="body")
     r3 = CL.check_pack(d3, _img(_text_canvas({1, 2, 8})))
     assert r3["banxin_text_pages"] == []                                                      # 有正文列的页不用这条（版心列的字归 banxin_decl／边外字）
+
+
+# ── 超宽窗只读提示（CV1 判据：某窗宽 > 1.3 倍中位窗宽，12-24）────────────────────────────────
+
+def _bd_widths(widths):
+    x, lines = 0, []
+    for i, w in enumerate(widths, 1):
+        lines.append({"col": i, "x0": x, "x1": x + w})
+        x += w
+    return {"line_index": {"lines": lines}}
+
+
+def test_wide_window_flags_merged_two_columns_and_skips_banxin():
+    thr = CL.load_thresholds()
+    bd = _bd_widths([240, 424, 240, 240, 240, 240, 240])                      # 007:52 型：第 2 窗 424 ≈ 1.77 倍
+    hit = CL.wide_window_cols(bd, {}, thr)
+    assert [h["列"] for h in hit] == [2] and hit[0]["宽"] == 424 and hit[0]["倍数"] > 1.7
+    ex = CL.wide_window_cols(bd, {2: {"col_kind": "banxin", "col_kind_src": "layout"}}, thr)      # 版心窗不算
+    assert ex == []
+    assert CL.wide_window_cols(_bd_widths([240] * 7), {}, thr) == []            # 全等宽不报
+    assert CL.wide_window_cols(_bd_widths([240, 500, 240]), {}, thr) == []     # 窗数 <6 不看
+    assert CL.wide_window_cols(None, {}, thr) is None                    # 没 border_detect＝算不出，不是 0
+
+
+def test_wide_window_metric_skips_han_and_shiji_books_and_missing_is_null():
+    res = {"checked_pages": 30, "ink_pages": 0, "uncovered_cols": [], "interior_zero_cols": [], "zero_cell_ink_pages": [], "banxin_by_cut": [],
+           "wide_window_pages": [{"页": 5, "列": 2, "宽": 424, "中位": 240, "倍数": 1.77}], "wide_window_checked": 30}
+    tags = lambda b: {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines(b, "01", res, "2026-12-24T00:00:00Z")}
+    assert tags("98y4ks162q")["WIDE_WINDOW_PAGES"]["value"] == 1
+    assert "WIDE_WINDOW_PAGES" not in tags("988g89tszv") and "WIDE_WINDOW_PAGES" not in tags("988g3f0wsu")      # 汉书、史記不报
+    res2 = {**res, "wide_window_checked": 0}
+    m = tags("98y4ks162q")
+    m2 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("98y4ks162q", "01", res2, "2026-12-24T00:00:00Z")}
+    assert m2["WIDE_WINDOW_PAGES"]["value"] is None and m2["WIDE_WINDOW_PAGES"]["quality"] == "MISSING"

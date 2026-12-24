@@ -65,5 +65,11 @@
     "min_cells": 8,
     "admit_frac": 0.6,
     "min_run": 2
+  },
+  "wide_window": {
+    "k": 1.3,
+    "min_windows": 6,
+    "skip_books": ["988g89tszv", "988g3f0wsu"],
+    "_说明": "超宽窗只读提示（CV1 12-24 全书扫描定，CV2 接入）：border_detect 某列窗宽 > k 倍本页中位窗宽＝疑一窗并两栏（003:25、005:122、007:52 型漏栏）。命中率：全上古文 0.3%、后汉书 0.1%、三国志 0.4%、新唐书 0.4%、康熙 0.6%、全唐文／脉经 0；汉书 10.6%、史記 9.1%（列本来宽窄不齐）→ skip_books 整册不报。跳过版心／边窗／表窗与非 body 页。warn-only，指标 CUT.WIDE_WINDOW_PAGES 名字待 CV0 登记。注：只读包里的 line_index，册配置后改的 vline_overrides 要重跑 border_detect 才看得到（三国志 11:87、10:165 就是旧包命中、页开关已改）。"
   }
 }

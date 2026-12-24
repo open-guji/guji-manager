@@ -591,7 +591,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -638,6 +638,12 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["wide_flag_pages"] += 1
             for x in wide_unsplit_flags(_read(vol_dir / "border_detect" / f.name)):      # 页旗，不看图；只在 gate 判 body 的页（题叶／封面按页型排除）
                 out["col_wide_unsplit"].append({"页": pg, **x})
+        bd_doc = _read(vol_dir / "border_detect" / f.name)
+        ww = wide_window_cols(bd_doc, geom, thr)
+        if ww is not None:               # 超宽窗只读提示：只要有 border_detect 就能算，不要原图
+            out["wide_window_checked"] += 1
+            for x in ww:
+                out["wide_window_pages"].append({"页": pg, **x})
         if img is not None:                       # 边外字：最外线外条带有整条字（只记，不拦；「同侧」是版心外邻叶不算）
             os_ = outer_strip(_read(vol_dir / "border_detect" / f.name), np_asarray_orig(img), geom, thr)
             if os_ is not None:
@@ -672,6 +678,32 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
         for x in r["uncovered"]:
             if x["原因"] in ("banxin_by_cut", "neighbor_leaf"):
                 out["banxin_by_cut"].append({"页": pg, **x})
+    return out
+
+
+def wide_window_cols(bd_doc: dict | None, geom: dict[int, dict], thr: dict) -> list[dict]:
+    """超宽窗只读提示（CV1 12-24 判据，CV2 接入）：border_detect line_index 的列窗里，某窗宽 > ``k`` 倍本页中位窗宽，疑「一窗并了两栏」
+    （内部漏一条线，或最外一列落到网格外、两栏并进一窗；003:25、005:122、007:52 型）。窗数 < ``min_windows`` 的页不看；版心／边窗／表
+    （column_geometry 的 col_kind 在 EXEMPT_KIND 且 src 为 layout／config）不算。不读原图、不看字。缺 border_detect 返回 None（算不出，不是 0）。
+    汉书、史記宽窄列本来不齐（命中约 10%），按 ``skip_books`` 在指标处整册不报。"""
+    w = thr.get("wide_window") or {"k": 1.3, "min_windows": 6}
+    lines = ((bd_doc or {}).get("line_index") or {}).get("lines")
+    if not lines:
+        return None
+    ws = sorted(((ln.get("col") or i + 1), float(ln["x1"]) - float(ln["x0"])) for i, ln in enumerate(lines) if "x0" in ln and "x1" in ln)
+    if len(ws) < int(w.get("min_windows", 6)):
+        return []
+    med = sorted(x for _, x in ws)[len(ws) // 2]
+    if med <= 0:
+        return []
+    out = []
+    for col, wd in ws:
+        if wd <= float(w.get("k", 1.3)) * med:
+            continue
+        g = geom.get(col) or {}
+        if is_exempt(g.get("col_kind"), g.get("col_kind_src")):
+            continue
+        out.append({"列": col, "宽": int(round(wd)), "中位": int(round(med)), "倍数": round(wd / med, 2)})
     return out
 
 
@@ -800,4 +832,17 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         il = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_INK_PAGES", "value": len(tiers["A"]), "n": oc, "window": window, "unit": "pages", "src": src,
               "quality": "UNCERTAIN" if oc < 20 else "GOOD",
               "detail": {"A": [f"{x['页']}{x['缘']}" for x in oip if x["档"] == "A"][:30], "B": tiers["B"][:30], "B_n": len(tiers["B"]), "C_n": len(tiers["C"])}}
-    return out + [bl, wl, ol, il]
+    # 超宽窗（只读提示，不要原图）：汉书、史記宽窄列本来不齐，按 skip_books 整册不发；没有 border_detect＝MISSING，不写 0
+    wcfg = load_thresholds().get("wide_window") or {}
+    ww_lines: list[dict] = []
+    if book_id not in (wcfg.get("skip_books") or []):
+        wwp = res.get("wide_window_pages", [])
+        wwn = res.get("wide_window_checked", 0)
+        if n == 0 or wwn == 0:
+            ww_lines.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.WIDE_WINDOW_PAGES", "value": None, "n": n, "window": window, "unit": "pages", "src": src,
+                             "quality": "MISSING", "detail": {"missing": "没取到定字层" if n == 0 else "没读到 border_detect"}})
+        else:
+            ww_lines.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.WIDE_WINDOW_PAGES", "value": len({x["页"] for x in wwp}), "n": wwn, "window": window, "unit": "pages", "src": src,
+                             "quality": "UNCERTAIN" if wwn < 20 else "GOOD",
+                             "detail": {"pages": [f"{x['页']}:{x['列']}×{x['倍数']}" for x in wwp[:20]]}})
+    return out + [bl, wl, ol, il] + ww_lines
