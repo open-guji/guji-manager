@@ -321,3 +321,15 @@ def test_runtime_shrink_over_10_percent_blocks(tmp_path, monkeypatch):
     assert "少一成" in LS.check(HS, "1", 99, None)
     _runtime(tmp_path, monkeypatch, _p(10), _u(9))     # 正好 9/10 不算少一成以上
     assert LS.check(HS, "1", 99, None) is None
+
+
+def test_runtime_shrink_ack(tmp_path, monkeypatch):
+    _runtime(tmp_path, monkeypatch, _p(8), _u(10))
+    assert "少一成" in LS.check(HS, "1", 99, None)
+    monkeypatch.setenv("GUJI_LAND_STOP_ACK", "8:10")
+    LS._cache.clear()
+    assert LS.check(HS, "1", 99, None) is None            # 确认的行数对上就放过
+    assert "页" in LS.check(HS, "1", 3, None)
+    monkeypatch.setenv("GUJI_LAND_STOP_ACK", "9:10")       # 确认的数不对＝仍停
+    LS._cache.clear()
+    assert "少一成" in LS.check(HS, "1", 99, None)

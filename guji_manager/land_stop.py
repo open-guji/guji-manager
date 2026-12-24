@@ -72,8 +72,9 @@ def load() -> tuple[set, set, str | None]:
             raise ValueError(f"名单行数为 0（页 {len(prow)}／u {len(urow)}）")
         if _RUNTIME:
             bp, bu = _read(_PKG_DIR / PAGES_F.name, 4), _read(_PKG_DIR / US_F.name, 5)
-            if len(prow) < MIN_KEEP * len(bp) or len(urow) < MIN_KEEP * len(bu):
-                raise ValueError(f"运行时名单比包内副本少一成以上（页 {len(prow)}／{len(bp)}，u {len(urow)}／{len(bu)}），等人确认")
+            ack = os.environ.get("GUJI_LAND_STOP_ACK", "").strip()       # 人确认过的行数（「页:u」，例 532:348）；与实际读到的一致才放过「少一成」那道
+            if (len(prow) < MIN_KEEP * len(bp) or len(urow) < MIN_KEEP * len(bu)) and ack != f"{len(prow)}:{len(urow)}":
+                raise ValueError(f"运行时名单比包内副本少一成以上（页 {len(prow)}／{len(bp)}，u {len(urow)}／{len(bu)}），等人确认（确认后设 GUJI_LAND_STOP_ACK={len(prow)}:{len(urow)}）")
             try:
                 src = (_DIR / ".source").read_text(encoding="utf-8").strip()
             except OSError:
