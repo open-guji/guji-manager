@@ -651,7 +651,7 @@ def seg_char_confirm_payload(v: dict, base: dict) -> dict | None:
     return cp
 
 
-def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None) -> list[dict]:
+def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_revs: dict | None = None, *, only_confirm: bool = False) -> list[dict]:
     """``source_revs``：{册: 页表 rev}，换过图源的册事件要带 ``anchor.source_rev``（RevGate；u 是现行切分上的，取现行 rev）。"""
     rid = "land-web-" + hashlib.sha256(json.dumps([(v["item"], v["ver"], v.get("char") or v.get("choice"), v["ts"]) for v in votes],
                                                    ensure_ascii=False).encode()).hexdigest()[:16]
@@ -680,7 +680,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
         cp = seg_char_confirm_payload(v, p)
         if cp:                                  # 本人在切分档自己点选／填的字：同时落一条定字 confirm（原 seg_defect 事件保留，切分问题照样进待修）
             extra.append(_row(cp, f"evt_{batch}_{len(votes) + len(extra) + 1:06d}", len(votes) + len(extra) + 1))
-    return out + extra
+    return extra if only_confirm else out + extra     # only_confirm：存量补账（seg_confirm_backfill）只要 confirm 行
 
 
 def ballot_confirms(ready: list[dict]) -> dict[str, list[dict]]:
