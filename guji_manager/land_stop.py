@@ -128,45 +128,82 @@ def _row_cell(row: dict, u: int):
     return None
 
 
-def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None) -> tuple[str | None, dict]:
-    """逐格比框：返回 (不落原因｜None＝对得上, 明细 {then_box, then_char, now_box, now_char, iou})。
+def _iso_ms(ms) -> str:
+    import datetime as dt
+    return dt.datetime.fromtimestamp(int(ms) / 1000, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    「投票时看到的」＝账里 (页, cells_sha=票的 page_sha) 那一行里这个 u 的框和字；「现在的」＝同页账里最后一行（现行）这个 u 的框，和 book-text 现行这个 u 的书文字（``text_char``）。
-    框每票都比，不论格号变没变（账挪号时格号可能看着一样）。字比的是「投票时页面上显示的现字」和「现在这个 u 的书文字」，**不是票字**（票字是用户选的新字，改字票本来就和书文不同）；
-    投票时那一行账没记字、或书文现在是 □／空，字这一项不比。
-    票没记 page_sha（老票、点名表、事件里没有）＝记不到投票时的框，**比不了就当对不上**，不落、单列；账读不到、账里没有那一行、
-    两边任一边账没记框也同样。框 IoU < ``iou_min``，或两边都有字却不同＝对不上。"""
-    det: dict = {}
+
+def _col_map(row: dict, col: int) -> dict:
+    """账行里第 col 列（含邻列 ±1 由调用方取）的 {格号: u}。"""
+    out = {}
+    for k, uu in (row.get("map") or {}).items():
+        parts = str(k).split(":")
+        try:
+            if len(parts) >= 3 and int(parts[-2]) == col:
+                out[k] = int(uu)
+        except ValueError:
+            continue
+    return out
+
+
+def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None) -> tuple[str | None, dict]:
+    """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
+
+    「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
+    （票比这页账第一行还早、找不到＝比不了）。「现在的」＝同页账里最后一个非 view 行。
+    比三样：① 这个 u 的框（IoU<0.5 不落，每票都比，不论格号变没变）；② 本列和左右邻列的「格号→u」两边得一样，否则邻列挪号了、不落（框没变也拦）；
+    ③ 字：投票时那一行账记的字 vs 书文现字（``text_char``，两边先过码位归一 ``same(a, b)``，归一后相同算相同；不比票字——票字是用户选的新字）。
+    字比较只对账里记了字（chars）的行有效，没记的只靠框；书文现在是 □／空也不比。比不了的一律当对不上，不落。"""
+    det: dict = {"basis": "none"}
     u, ps = v.get("u"), v.get("page_sha")
     if u is None:
         return "票没有 u，框比不了", det
-    if not (isinstance(ps, str) and ps.strip()):
-        return "票没记页状态戳（page_sha），投票时的框比不了", det
     if not ledger_lines:
         return "身份账没读到，框比不了", det
     try:
         pg = int(str(v.get("a") or "").split(":")[0])
     except ValueError:
         return "票上格号读不出页，框比不了", det
-    rows = [d for d in ledger_lines if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") is not None and int(d["page"]) == pg]
-    old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
-    cur = next((d for d in reversed(rows) if not d.get("view") and d.get("cells_sha")), None)
-    if old is None:
-        return f"页状态账里没有投票时那一行（page_sha={ps[:16]}）", det
+    rows = [d for d in ledger_lines if isinstance(d, dict) and d.get("kind") == "uid_ledger" and d.get("page") is not None and int(d["page"]) == pg and not d.get("view")]
+    cur = next((d for d in reversed(rows) if d.get("cells_sha")), None) or (rows[-1] if rows else None)
     if cur is None:
         return "账里这一页没有现行行，框比不了", det
+    if isinstance(ps, str) and ps.strip():
+        old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
+        det["basis"] = "sha"
+        if old is None:
+            return f"页状态账里没有投票时那一行（page_sha={ps[:16]}）", det
+    else:
+        try:
+            vt = _iso_ms(v.get("ts"))
+        except (TypeError, ValueError):
+            return "票没记 page_sha 也没记投票时间，比不了", det
+        cand = [d for d in rows if str(d.get("ts") or "") <= vt]
+        old = cand[-1] if cand else None
+        det["basis"] = "time"
+        if old is None:
+            return f"票比这页账第一行还早（{vt}），投票时那一行找不到，比不了", det
     o, c = _row_cell(old, u), _row_cell(cur, u)
     if o is None:
         return f"投票时那一行里没有 u={u}", det
     if c is None:
         return f"现行账里没有 u={u}（已并号或作废）", det
-    det = {"then_cell": o[0], "then_box": o[1], "then_char": o[2], "now_cell": c[0], "now_box": c[1], "now_char": c[2]}
+    det.update({"then_cell": o[0], "then_box": o[1], "then_char": o[2], "now_cell": c[0], "now_box": c[1], "now_char": c[2]})
     if not o[1] or not c[1]:
         return "账里没记框，比不了", det
     det["iou"] = round(_iou(o[1], c[1]), 3)
     if det["iou"] < iou_min:
         return f"框对不上（IoU {det['iou']}＜{iou_min}）", det
+    try:
+        col = int(str(c[0]).split(":")[-2])
+        for cc in (col - 1, col, col + 1):
+            if _col_map(old, cc) != _col_map(cur, cc):
+                return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落", det
+    except (ValueError, IndexError):
+        pass
     det["text_char"] = text_char
-    if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○" and o[2] != text_char:
-        return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
+    if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○":
+        eq = (o[2] == text_char) if same is None else bool(same(o[2], text_char))
+        if not eq:
+            return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
     return None, det

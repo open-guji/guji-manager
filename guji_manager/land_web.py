@@ -1296,6 +1296,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
+    frame_stat: dict[str, int] = {}              # 第二道统计：「有戳比／无戳按时间比／比不了」× 对上／对不上，AI 排后单列
     frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
     gate_all: dict[str, tuple] = {}              # 页闸（page_gate）：册 → (错位页表｜None＝整册不落, 说明)
     gate_held: dict[tuple, int] = {}             # (册, 页) → 因页闸晚落的票数
@@ -1389,12 +1390,14 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _lvl == "ai" and not _land_stop.ai_allowed():
                     _why2 = "AI 级排后（GUJI_LAND_STOP_AI=1 才放）"
                 else:
-                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"))
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
+                _fk = "AI级排后" if (_lvl == "ai" and not _land_stop.ai_allowed()) else f"{ {'sha': '有戳比', 'time': '无戳按时间比'}.get(_det2.get('basis'), '仍比不了') }·{'对不上' if _why2 else '对上'}"
+                frame_stat[_fk] = frame_stat.get(_fk, 0) + 1
                 if _why2:
                     slow["停落名单第二道（框／AI 级）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why2))
                     frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
-                                      _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c")))
+                                      _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c"), _det2.get("basis")))
                     continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
@@ -1481,8 +1484,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
       (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
     res["frame_bad"] = len(frame_bad)
+    res["frame_stat"] = frame_stat                # 字比较只对账里记了字（chars）的行有效，其余只靠框
     if frame_bad:                                # 框对不上／比不了：不静默，单列（票号、两边的字和框）
-        (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\n"
+        (wd / f"{text_id}.框对不上.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                     + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in frame_bad), encoding="utf-8")
     anon_wait = [r for r in slow_rows if r[5] == ANON_WAIT_WHY]
     res["anon_wait"] = len(anon_wait)

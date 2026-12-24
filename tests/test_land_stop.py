@@ -143,3 +143,26 @@ def test_ai_second_tier_switch(monkeypatch):
     assert LS.ai_allowed() is False
     monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
     assert LS.ai_allowed() is True
+
+
+def test_frame_check_no_sha_by_time_and_canon_and_neighbor_col():
+    """②没记 page_sha 的老票按投票时间找「≤ 投票时间」的最后一个非 view 行；比字前两边先过码位归一；框没变但邻列挪号要拦住。"""
+    def row(ts, sha, m, boxes, chars=None, **k):
+        return {"kind": "uid_ledger", "page": 5, "ts": ts, "cells_sha": sha, "map": m, "boxes": boxes, "chars": chars or {}, **k}
+    box = {"1:5:2:1": [10, 10, 20, 20], "1:5:3:1": [40, 10, 20, 20]}
+    led = [row("2026-12-10T00:00:00Z", "A", {"1:5:2:1": 7, "1:5:3:1": 8}, box, {"1:5:2:1": "別"}),
+           row("2026-12-12T00:00:00Z", "V", {"1:5:2:1": 7, "1:5:3:1": 8}, box, view=True),             # view 行不算
+           row("2026-12-15T00:00:00Z", "B", {"1:5:2:1": 7, "1:5:3:1": 8}, box, {"1:5:2:1": "别"})]
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+    v = {"u": 7, "a": "5:2:1", "ts": ms("2026-12-11T00:00:00Z")}                                          # 没戳：落在 A 之后、B 之前，取 A
+    why, det = LS.frame_check(v, led)
+    assert why is None and det["basis"] == "time" and det["then_char"] == "別"
+    assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="别")[0]                                  # 不归一：別≠别
+    assert LS.frame_check(v, led, text_char="别", same=lambda a, b: {"別": "别"}.get(a, a) == {"別": "别"}.get(b, b))[0] is None   # 归一后相同
+    early = {**v, "ts": ms("2026-12-01T00:00:00Z")}
+    assert "还早" in LS.frame_check(early, led)[0] and LS.frame_check(early, led)[1]["basis"] == "time"
+    assert "没记 page_sha 也没记投票时间" in LS.frame_check({"u": 7, "a": "5:2:1"}, led)[0]
+    # 框没变，邻列（第 3 列）的号挪了（8 号换了地方）：拦
+    moved = led[:2] + [row("2026-12-15T00:00:00Z", "B", {"1:5:2:1": 7, "1:5:4:1": 8}, {"1:5:2:1": [10, 10, 20, 20], "1:5:4:1": [40, 10, 20, 20]})]
+    why, det = LS.frame_check(v, moved)
+    assert "挪了" in why and det["iou"] == 1.0
