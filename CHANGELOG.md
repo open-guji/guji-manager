@@ -27,6 +27,9 @@
 - PATCH（12-24，ZM 根治核查）：`guji decision from-artifact` 加 `--expect N`（点选页导出条数，表行数对不上拒写）和写后逐条读回（库里没有或值不符就退出 1 并列出）；点选页「点了没写进决定表」（康熙 03 漏 18、殿本 7 格）此前没有任何对账。
 - PATCH（12-24，ZM 根治核查）：收单停摆告警——`collect_gate.py check` 发现「有票欠收、距上次跑通超 COLLECT_STALE_HOURS（缺省 4）小时」就打 ::error 并设 stale 输出，collect-all.yml 新步骤开／追加 issue「收单停摆 <书ID>」（12-24 殿本收单连败 6 小时没人发现）。
 - 新增 `python -m guji_manager.ops.norm_conflicts`（ZM 根治核查）：加归一键前扫「用户最新人裁字＝键、书文现字＝值」的格（用户点键形会被当没改动不落字）；殿本现表回放 16 格（删5 妃5 岀2 真2 內1 屛1，与 12-24 核查一致）。
+- `guji cell at` 认备选切法：`--products <产物根>`（每册目录含 cell_shrink/、char_decide/）给了，就按这一列收尾定下的切法（alt_cols 用 alt_columns 的框，否则 columns）核书文 cord 框，结果新增「切法」列（主／备选）；两份框都对不上（IoU<0.5）按「核不上」报原因，不猜。没给产物目录时「切法」写「未核」，行为同前。注意 cell_shrink 的 x 与 cord 的 x 方向相反（x_cord＝页宽−x），已按页宽翻转。Python：`Vol.products` 设了产物目录，`locate` 同样返回「切法」。
+- `guji uid anchor-fill --ai`：补框排除规则读名单文件（`<工作区>/config/anchor_fill_exclude.json` 或 env `GUJI_ANCHOR_EXCLUDE_FILE`：batches 批名／前缀*、events、books），已作废事件一并排除；排除的和「无框无 u 的 AI 事件」在干跑结果里单列（`排除`／`无框无u的AI事件`）并写进 `-o` 文件，一律不补、退回待审（GM2，CV4／CV0 12-24）。
+- `uid anchor-fill --ai` 的排除名单改读全局一份（中心库 `files` 表 ws=`corpus-base`、`config/anchor_fill_exclude.json`），对所有书生效；过渡期 env `GUJI_ANCHOR_EXCLUDE_FILE` 指本地合并文件；读不到仍拒写（GM2，CV0 12-24）。
 
 ## [0.8.140] - 2026-12-24
 
