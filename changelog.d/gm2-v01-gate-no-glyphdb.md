@@ -1,0 +1,1 @@
+- `launch prepare` 反推待审原因时没有字形库（exemplars.jsonl／glyph.db）就拒写，报「原因不可靠」，不再把字类格静默标成 stage_missing；确无库设 `GUJI_V01_ALLOW_NO_GLYPHDB=1`，summary.json 带 `reasons_reliable`（CV4 12-24）。

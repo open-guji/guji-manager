@@ -54,6 +54,11 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
     from guji_manager.review import reasons as RS
     from guji_manager.review.pending_reason import specs
     fn, src = lib_count_fn(ws, text_id)
+    if src is None:     # 没有字形库：反推会把字类格标成 stage_missing、ref_ocr_diff 等也可能标偏（真库下第一命中是 lib_sparse_dissent，CV4 12-24）
+        if os.environ.get("GUJI_V01_ALLOW_NO_GLYPHDB") != "1":
+            raise SystemExit(f"✗ {book}：没有字形库（exemplars.jsonl／{ws / 'output/glyph.db'}），待审原因不可靠，不写。"
+                             "先 `guji db pull -w <工作区>` 带上字形库；确无字形库才设 GUJI_V01_ALLOW_NO_GLYPHDB=1（报表标「原因不可靠」）。")
+        print(f"⚠ {book}：缺字形库，待审原因不可靠（GUJI_V01_ALLOW_NO_GLYPHDB=1）", file=sys.stderr)
     if fn is not None:
         RS.lib_counts = lambda _p: fn
     sp = specs()
@@ -90,7 +95,8 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             "algo": len(algo), "first_entry": len(first_entry_rows(rows)),
             "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
             "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
-            "lib_counts_from": str(src) if src else None}
+            "lib_counts_from": str(src) if src else None,
+            "reasons_reliable": src is not None}
     (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"rows": rows, "summary": summ}
 
