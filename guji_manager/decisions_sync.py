@@ -295,6 +295,8 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     """脚本直接交事件（不经本机 pending 文件）：事件 dict（cv 的 Event 信封）→ 表行 → ``submit-many``。给 land-web 这类「读票→写人裁」的快道用。
     同 id 幂等：重跑不会重复写。返回 {submitted, inserted}。"""
     from ._cv import decision_event_to_row, decision_submit_input
+    from .anchor_check import check_events
+    check_events(events)                     # 锚框对现行切分产物核一次（缺省告警，GUJI_ANCHOR_CHECK=reject 拒写；12-24 康熙镜像框教训）
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
     check_keys(inputs)
