@@ -277,6 +277,8 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         if rc:
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
+            if ev.get("pick_ts") and not ev.get("voted_ts"):
+                ev = {**ev, "voted_ts": ev["pick_ts"]}      # 页面点选事件：点选时间就是 voted_ts，下面照常和重挂时间比（早于重挂的继续留）
             if ev.get("voter") and not ev.get("voted_ts"):
                 # 网站票（有投票人）却找不到原始读者票：不能证明是重挂后的新票，复审单保持开着并计数（Web 12-22，不静默退回写入时间）
                 if stats is not None:
@@ -314,7 +316,10 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        e.value AS shape,
        json_extract(e.extra, '$._ev.p.by') AS vby,
        json_extract(e.extra, '$._ev.p') AS pj,
-       e.submitted_by AS sby, e.confirmed_by AS cby
+       e.submitted_by AS sby, e.confirmed_by AS cby,
+       json_extract(e.extra, '$.channel_detail') AS chd, json_extract(e.extra, '$.selection') AS sel,
+       json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
+       json_extract(e.extra, '$.evidence') AS evd
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -344,10 +349,38 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue
+                pick = pick_time(level, source, rest[5:10], ts) if len(rest) >= 10 else None
                 out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"shape": rest[0]} if rest and rest[0] else {}),
-                            **({"voter": str(vby).split(":", 1)[-1]} if vby else {})})
+                            **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
     _stamp_voted(conn, ws, out)
     return out
+
+
+def pick_time(level, source, flags, ts) -> str | None:
+    """人在页面上点选（artifact 页／整簇点选）的事件：返回可靠的点选时间，否则 None。
+
+    这类事件由 console 账号写入，`extra._ev.p.by` 是点选的人（如 sheldon），不是网站投票人，也没有读者票可配 `voted_ts`；
+    复审卡对它看**点选时间**（`pick_ts`）而不是「谁写的」（GM2 12-24，KX 康熙整簇点选 R-kx-cluster-1224 的 42 张复审卡被 no_ballot_kept 误挡）。
+    认：level=human，且 source=artifact／extra.artifact／channel_detail=cluster_judge／selection=整簇点选 之一。
+    点选时间取 evidence 里的 clicked_at、recheck_page.at（复点页）里最晚的；evidence 没有时间就用事件 ts（可能是事后补落的写入时间，
+    只在没有别的时间时退回）。ts 都没有→None（继续留，不让人事后补 voted_ts 凑数）。"""
+    if level != "human":
+        return None
+    chd, sel, art, chn, evd = (list(flags) + [None] * 5)[:5]
+    if not (source == "artifact" or art or chd == "cluster_judge" or sel == "整簇点选"):
+        return None
+    times = []
+    try:
+        evd = json.loads(evd) if isinstance(evd, str) else (evd or {})
+    except Exception:  # noqa: BLE001
+        evd = {}
+    if isinstance(evd, dict):
+        times += [evd.get("clicked_at"), (evd.get("recheck_page") or {}).get("at") if isinstance(evd.get("recheck_page"), dict) else None]
+    times = [str(t) for t in times if t]
+    t = max(times) if times else (str(ts) if ts else "")
+    if not t:
+        return None
+    return t[:19] + "Z" if len(t) >= 19 and not t.endswith("Z") else t
 
 
 def _ms_iso(ms) -> str:
