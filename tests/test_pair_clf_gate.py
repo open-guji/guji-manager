@@ -23,7 +23,7 @@ def test_is_pair_clf_by_channel_or_evidence():
 def test_unaccepted_by_default_and_accepted_only_for_listed_book_pair(monkeypatch):
     assert G.unaccepted(_rec(), "988g89tszv")            # 名单空＝没验收
     assert not G.unaccepted({"channel": "match_ref"}, "988g89tszv")
-    monkeypatch.setattr(G, "_accepted", lambda: {"988g89tszv": frozenset({"髙高"})})
+    monkeypatch.setattr(G, "_cfg", lambda: {"clf": "x", "accepted": {"988g89tszv": ["髙高"]}})
     assert not G.unaccepted(_rec(), "988g89tszv")
     assert G.unaccepted(_rec(), "other")                 # 别的书不算
     assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": "德徳"}}), "988g89tszv")   # 别的对不算
@@ -57,3 +57,24 @@ def test_lib_text_check_marks_unaccepted_pair_clf_pending():
     lib = {"1:1:1": {"label": "髙", "provenance": "machine", "at": "", "via": ""}}
     rows = LT.classify(lib, {"1:1:1": _rec()})
     assert rows[0]["cat"] == "pending"
+
+
+def test_accepted_needs_same_weight_fingerprint(monkeypatch):
+    monkeypatch.setattr(G, "_cfg", lambda: {"clf": "new", "accepted": {"988g89tszv": ["髙高"]}})
+    assert G.unaccepted(_rec(), "988g89tszv")            # 记录里 clf=x≠new：权重换了，旧验收作废
+    assert not G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "clf": "new"}}), "988g89tszv")
+    monkeypatch.setattr(G, "_cfg", lambda: {"accepted": {"988g89tszv": ["髙高"]}})
+    assert G.unaccepted(_rec(), "988g89tszv")            # 名单没写指纹＝不认
+
+
+def test_subset_problems():
+    cv = {"clf": "x", "pairs": {"髙高": {"books": {"B1": {"tier": 3}}}}}
+    assert G.subset_problems({"clf": "x", "accepted": {"B1": ["髙高"]}}, cv) == []
+    assert G.subset_problems({}, cv) == []
+    assert any("不在 cv 过关清单" in m for m in G.subset_problems({"clf": "x", "accepted": {"B2": ["髙高"]}}, cv))
+    assert any("不在 cv 过关清单" in m for m in G.subset_problems({"clf": "x", "accepted": {"B1": ["德徳"]}}, cv))
+    assert any("指纹不同" in m for m in G.subset_problems({"clf": "y", "accepted": {"B1": ["髙高"]}}, cv))
+
+
+def test_shipped_accepted_list_is_empty():
+    assert G._cfg().get("accepted") in (None, {}), "CV0 未答「抽30格零错算不算验收」前 accepted 保持空"
