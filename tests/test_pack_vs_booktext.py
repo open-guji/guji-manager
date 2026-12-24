@@ -114,3 +114,14 @@ def test_E3_pack_cell_without_char_and_no_booktext_cell():
     assert [e["id"] for e in r["E3_cells"]] == ["30:9:1:3"]
     u2c[id2u["30:9:1:3"]] = "□"
     assert P.page_report(cols, id2u, u2c, 1)["E3_cells"] == []
+
+
+def test_stacked_cells_align_with_subcells_both_ways():
+    cols = [_col(1, [("03:35:3:14", "士"), ("03:35:3:15", "子")])]
+    id2u = {"03:35:3:14.1": 8483, "03:35:3:14.2": 24302, "03:35:3:15": 5}
+    u2c = {8483: "十", 24302: "一", 5: "子"}
+    assert P.page_report(cols, id2u, u2c, 1)["E2_cells"] == [] and P.page_report(cols, id2u, u2c, 1)["E_cells"] == []
+    del u2c[24302]                                             # 子格 N.2 没落书文 → 照常报
+    assert [e["u"] for e in P.page_report(cols, id2u, u2c, 1)["E_cells"]] == [24302]
+    cols2 = [_col(1, [("03:35:3:14.1", "十"), ("03:35:3:14.2", "一")])]       # 包拆、账是整格
+    assert P.page_report(cols2, {"03:35:3:14": 9}, {9: "十"}, 1)["E_cells"] == []

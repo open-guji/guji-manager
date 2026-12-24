@@ -46,9 +46,34 @@ def _non_body_gap(c: dict) -> bool:
 from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
 
 
+def _stack_aligned(cols: list[dict], id2u: dict, u2cell: dict, retired) -> dict:
+    """圈内数字等叠格：包里一整格 N、账／书文拆成 N.1、N.2（或反过来）时，包的格号 N 按子格对上
+    （子格里有没落书文的就取那一个，让它照常报；都在就取第一个）。康熙 03 十一～十九的圈码 13 格曾因此全误报（KX 12-24 核）。"""
+    out = dict(id2u)
+    stk: dict[str, list] = {}
+    for k, v in id2u.items():
+        base, dot, sub = k.rpartition(".")
+        if dot and sub.isdigit():
+            stk.setdefault(base, []).append(v)
+    for c in cols:
+        for x in c.get("chars") or []:
+            i = x["id"]
+            if i in out:
+                continue
+            if i in stk:
+                gone = [u for u in stk[i] if u not in u2cell and u not in retired]
+                out[i] = gone[0] if gone else stk[i][0]
+            else:
+                base, dot, sub = i.rpartition(".")
+                if dot and sub.isdigit() and base in id2u:
+                    out[i] = id2u[base]
+    return out
+
+
 def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset()) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
     u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
+    id2u = _stack_aligned(cols, id2u, u2cell, retired)
     n = miss = diff = 0
     pack_cols = 0
     bad_cols = []
