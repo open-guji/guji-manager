@@ -493,7 +493,7 @@ def anchor_exclude_rules(fb) -> dict:
     try:
         d = _j.loads(_P(f).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"batches": [], "events": [], "books": [], "file": None}
+        return {"batches": [], "events": [], "books": [], "file": None, "missing": f}
     return {"batches": list(d.get("batches") or []), "events": list(d.get("events") or []),
             "books": [str(x) for x in d.get("books") or []], "file": f}
 
