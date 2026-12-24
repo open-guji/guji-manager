@@ -60,7 +60,7 @@ def test_ref_simplified_hold_release_gate():
     assert "没有看图路" in (release_gate("粮", "粮", "粮", rl, {}) or "")
     assert release_gate("粮", "粮", "粮", {**rl, "prompt_ver": "vis-o1"}, {}) is None      # 刻形本就是简俗写：看图认
     rh = {"conf": "high", "ab": ["黄", "黄"], "conf_ab": ["high", "high"]}
-    assert release_gate("黄", "黃", "黄", rh, {}) is None                                 # 不在强简体清单
+    assert "含义相同的异体对" in (release_gate("黄", "黃", "黄", rh, {}) or "")            # 不在强简体清单；但黄／黃 是登记异体对：文意只能拦不能放（用户 12-23 19:28 PST，GUJI-869；CV0 12-24 六对不凭文意落字）
 
 
 def test_ref_simplified_hold_folds_book_codepoints():
@@ -68,5 +68,6 @@ def test_ref_simplified_hold_folds_book_codepoints():
     from guji_manager.charnorm import CharNorm
     from guji_manager.collect import release_gate
     r = {"conf": "high", "ab": ["删", "删"], "conf_ab": ["high", "high"]}
-    assert "参校本简体字" in (release_gate("删", "刪", "删", r, {}) or "")
+    _w = release_gate("删", "刪", "删", r, {}) or ""
+    assert "参校本简体字" in _w or "异体对" in _w          # 两道都拦（GUJI-869 登记异体对只拦不放）
     assert release_gate("删", "刪", "删", r, {}, CharNorm({"删": "刪"}).same) is None

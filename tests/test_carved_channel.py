@@ -29,3 +29,13 @@ def test_lib_tie_blocks():
     assert f({**base, "lib_gap": 0.003})
     assert f({**base, "lib_tie": True})
     assert f({**base, "lib_gap": 0.02}) is None
+
+
+def test_gate_blocks_variant_pair_by_wenyi():
+    """GUJI-869（用户 12-23 19:28 PST）：含义相同的异体对（登记异体对、未被码位表归一）文意高置信也不放；含义不同的形近字照放。"""
+    from guji_manager.collect import release_gate
+    r = {"conf": "high", "ab": ["高", "高"], "conf_ab": ["high", "high"]}
+    why = release_gate("高", "髙", "高", r, {})
+    assert why and "异体对" in why
+    r2 = {"conf": "high", "ab": ["大", "大"], "conf_ab": ["high", "high"]}
+    assert "异体对" not in (release_gate("大", "太", "大", r2, {}) or "")

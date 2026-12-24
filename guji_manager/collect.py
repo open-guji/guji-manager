@@ -582,6 +582,11 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         if vh:
             return f"「{ch}」与「{'、'.join(vh)}」互为异体、字形不同，须看图，不放"
         return None
+    from .feedback.majority import registry_variant_pairs as _rvp      # 用户 12-23 19:28 PST（GUJI-869）：文意证据只适用于含义不同的形近字；
+    _vp = _rvp()                                                       # 含义相同的异体对（登记的异体对，且没被码位表归一成同字）不能按文意放，只按字形判（刻形通道另走）
+    for x in (machine, ref):
+        if x and ch != x and not same(ch, x) and frozenset((ch, x)) in _vp:
+            return f"「{ch}」与「{x}」是含义相同的异体对：文意证据只能拦、不能放，按字形判，留待审或走刻形通道"
     # 无参校段（Sheldon 12-18，AI放行规则第 24 节）：参校本源缺叶或未声明的成片无文本锚（R04，或同段成片 R02/P02）按没有参校本来：
     # 坐标猜的参校字不是证据，整理本字不认 E1、K 档 coord 邻格不认、ref_gap 高置信也放不适用；高置信另要 E1′（AI 字＝机器首选）或 E2（看图）
     nrs = bool(no_ref_seg or r.get("no_ref_seg")) and not strict
