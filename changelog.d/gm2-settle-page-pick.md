@@ -1,0 +1,2 @@
+- settle_sync 复审分支：页面点选（artifact／整簇点选，level=human）的事件按点选时间（evidence.clicked_at／recheck_page.at，缺则事件 ts）比重挂时间，晚于重挂才关，不再被 no_ballot_kept 当网站投票人挡下；没有可靠点选时间的仍保持开着（GM2 12-24，康熙整簇点选 42 张复审卡）。
+- settle_sync 页面点选识别补：重问页逐格点选（channel_detail=requery_page／selection=逐格点选），及「点名落字」（land-web --cell-file，note=evt_<批>）派生事件取出处点选事件的点选时间（GM2 12-24，KX 批 R-kx-requery-1224 的 34 张复审卡）。

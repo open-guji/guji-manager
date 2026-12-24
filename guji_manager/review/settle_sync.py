@@ -319,7 +319,7 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        e.submitted_by AS sby, e.confirmed_by AS cby,
        json_extract(e.extra, '$.channel_detail') AS chd, json_extract(e.extra, '$.selection') AS sel,
        json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
-       json_extract(e.extra, '$.evidence') AS evd
+       json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -331,6 +331,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     out: list[dict] = []
     from ..ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_batch_open, jiazhu_batch_cell_ok
     paused = jiazhu_ai_paused()
+    derived: dict[str, str] = {}
     us = sorted(set(int(u) for u in us))
     for i in range(0, len(us), chunk):
         rows = conn.execute(_EV_SQL, (ws, json.dumps(us[i:i + chunk]), json.dumps(list(L.SETTLED_VS)))).fetchall()
@@ -350,8 +351,21 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue
                 pick = pick_time(level, source, rest[5:10], ts) if len(rest) >= 10 else None
+                pnote = rest[10] if len(rest) > 10 else None
+                if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
+                    derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
                 out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
+    if derived:
+        for e in out:
+            note = derived.get(e["id"])
+            if not note:
+                continue
+            # 出处写的是批次（evt_<批>）或具体事件 id：取同 u、同格键、id 以它开头、带点选时间的事件里最晚的
+            cands = [o["pick_ts"] for o in out if o is not e and o.get("pick_ts") and o["u"] == e["u"] and o["key"] == e["key"]
+                     and (o["id"] == note or str(o["id"]).startswith(note + "_"))]
+            if cands:
+                e["pick_ts"] = max(cands)
     _stamp_voted(conn, ws, out)
     return out
 
@@ -361,13 +375,13 @@ def pick_time(level, source, flags, ts) -> str | None:
 
     这类事件由 console 账号写入，`extra._ev.p.by` 是点选的人（如 sheldon），不是网站投票人，也没有读者票可配 `voted_ts`；
     复审卡对它看**点选时间**（`pick_ts`）而不是「谁写的」（GM2 12-24，KX 康熙整簇点选 R-kx-cluster-1224 的 42 张复审卡被 no_ballot_kept 误挡）。
-    认：level=human，且 source=artifact／extra.artifact／channel_detail=cluster_judge／selection=整簇点选 之一。
+    认：level=human，且 source=artifact／extra.artifact／channel_detail=cluster_judge|requery_page／selection=整簇点选|逐格点选 之一。
     点选时间取 evidence 里的 clicked_at、recheck_page.at（复点页）里最晚的；evidence 没有时间就用事件 ts（可能是事后补落的写入时间，
     只在没有别的时间时退回）。ts 都没有→None（继续留，不让人事后补 voted_ts 凑数）。"""
     if level != "human":
         return None
     chd, sel, art, chn, evd = (list(flags) + [None] * 5)[:5]
-    if not (source == "artifact" or art or chd == "cluster_judge" or sel == "整簇点选"):
+    if not (source == "artifact" or art or chd in ("cluster_judge", "requery_page") or sel in ("整簇点选", "逐格点选")):
         return None
     times = []
     try:

@@ -451,6 +451,7 @@ def test_pick_time_recognizes_artifact_cluster_picks_only_for_human():
                                                                   "recheck_page": {"at": "2026-12-24T00:05:24.211Z"}}))
     assert S.pick_time("human", None, f, "2026-12-24T01:00:00Z") == "2026-12-24T00:05:24.211Z"     # 取 evidence 里最晚的点选时间
     assert S.pick_time("human", "artifact", (None,) * 5, "2026-12-24T01:00:00Z") == "2026-12-24T01:00:00Z"  # 没 evidence 时间退回事件 ts
+    assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", None), "2026-12-24T01:00:00Z") == "2026-12-24T01:00:00Z"   # 重问页逐格点选
     assert S.pick_time("human", None, (None,) * 5, "2026-12-24T01:00:00Z") is None                  # 不是点选事件
     assert S.pick_time("reader", "artifact", f, "2026-12-24T01:00:00Z") is None                     # 读者票不走这条
     assert S.pick_time("human", "artifact", (None,) * 5, None) is None                              # 没有可靠时间继续留
@@ -465,3 +466,8 @@ def test_recheck_closes_on_page_pick_newer_than_recheck_but_keeps_older():
     assert len(S.plan([it], [new], stats=st)) == 1 and not st.get("no_ballot_kept")
     st = {}
     assert S.plan([it], [old], stats=st) == [] and not st.get("no_ballot_kept")
+
+
+def test_cell_file_derived_event_takes_pick_time_of_its_source(monkeypatch):
+    # load_events 里「点名落字」事件（note=evt_<批>）取出处点选事件的点选时间；这里只测 pick_time 对重问页的识别，派生匹配走集成干跑
+    assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", "{}"), "2026-12-24T06:43:47Z") == "2026-12-24T06:43:47Z"
