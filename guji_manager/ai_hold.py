@@ -481,18 +481,21 @@ AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_so
 #: 「只靠 AI 看图」的依据（用户 12-24 13:44 PST 在 A20 答「AI 只看图认字不算放行依据」，CV0 21:44Z 转述；范围待 CV0 给原文）：这几类事件的 basis 没有整理本／参校本同字就不放。
 #: 一处可改的表：config/ref_coord_tier.json 的 ``vision_only_basis``（列表），或环境变量 ``GUJI_VISION_ONLY_BASIS=a,b``（空串＝一条都不算）；都没有用上面的缺省。
 def vision_only_basis() -> frozenset:
+    """「只靠 AI 看图」的依据类别。**只许加严不许放宽**（CV0 21:51Z）：缺省表（AI_OVERWRITE_OK_BASIS）永远在里面，配置文件与环境变量
+    ``GUJI_VISION_ONLY_BASIS`` 只能往里加类别，写空串或少写都删不掉缺省那四类。"""
     import os
+    extra: set[str] = set()
     env = os.environ.get("GUJI_VISION_ONLY_BASIS")
-    if env is not None:
-        return frozenset(x.strip() for x in env.split(",") if x.strip())
+    if env:
+        extra |= {x.strip() for x in env.split(",") if x.strip()}
     try:
         from .cand_gate import _tier_cfg
         cfg = _tier_cfg().get("vision_only_basis")
         if isinstance(cfg, list):
-            return frozenset(str(x) for x in cfg)
+            extra |= {str(x) for x in cfg}
     except Exception:  # noqa: BLE001
         pass
-    return AI_OVERWRITE_OK_BASIS
+    return AI_OVERWRITE_OK_BASIS | frozenset(extra)
 #: 己已巳：用户 12-23 定「含义不同的形近字，文意高把握就放」（ai-team 通用/待审与裁定-现行口径.md「用户原话要点」，所有书一样）；CV0 12-24 21:20Z 只放这一组，日曰等其他字组不放
 OVERWRITE_WENYI_GROUP = frozenset("己已巳")
 
@@ -511,6 +514,14 @@ def registered_variant(a: str, b: str) -> bool:
         return True
 
 
+def vision_only_unbacked(basis: str, new: str, ref: str | None, same=None) -> bool:
+    """这条 AI 决定是不是「只靠看图」：依据类别在 vision_only_basis 表里，且没有整理本／参校本同字（``ref`` 等于 AI 字）。
+    land-web、collect、对账结案（review/settle_sync）共用这一处，免得「不落字」和「卡被关掉」两边口径不一。"""
+    if not new or basis not in vision_only_basis():
+        return False
+    return not (ref and (ref == new or (same is not None and same(ref, new))))
+
+
 def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
@@ -518,11 +529,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
-    if new and basis in vision_only_basis() and cur != new and not (same is not None and cur and same(cur, new)):
+    if new and cur != new and not (same is not None and cur and same(cur, new)) and vision_only_unbacked(basis, new, ref, same):
         # AI 只看图认字不算放行依据（用户 12-24，CV0 经 A20 转述）：看图／刻形／两路盲看／夹注宋这几条通道，AI 字必须另有独立依据——整理本或参校本同字（``ref``）；
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
-        if not (ref and (ref == new or (same is not None and same(ref, new)))):
-            return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
+        return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):

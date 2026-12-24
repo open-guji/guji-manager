@@ -69,15 +69,37 @@ def test_ai_vision_alone_is_not_evidence():
     assert H.ai_overwrite_hold("□", "子", "") is None
 
 
-def test_vision_only_table_is_editable(monkeypatch):
+def test_vision_only_table_only_tightens(monkeypatch):
+    """CV0 21:51Z：环境变量／配置只许往「只看图」表里加类别，不许删缺省那四类。"""
+    base = {"vision", "carved_form", "blind2", "jiazhu_song"}
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
-    assert H.vision_only_basis() == frozenset({"vision"})
-    assert "看图" in H.ai_overwrite_hold("□", "本", "vision")
-    assert H.ai_overwrite_hold("□", "本", "blind2") is None            # 表里没有的类别不按「只看图」拦
+    assert H.vision_only_basis() >= base                                   # 少写不会删
+    assert "看图" in H.ai_overwrite_hold("□", "本", "blind2")
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "")
-    assert H.ai_overwrite_hold("□", "本", "vision") is None
+    assert H.vision_only_basis() >= base and "看图" in H.ai_overwrite_hold("□", "本", "vision")
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "my_new_basis")
+    assert H.vision_only_basis() == frozenset(base | {"my_new_basis"})      # 加得进去
+    assert "看图" in H.ai_overwrite_hold("□", "本", "my_new_basis")
     monkeypatch.delenv("GUJI_VISION_ONLY_BASIS")
-    assert H.vision_only_basis() >= {"vision", "carved_form", "blind2", "jiazhu_song"}
+    assert H.vision_only_basis() >= base
+
+
+def test_vision_only_unbacked_shared_helper():
+    assert H.vision_only_unbacked("vision", "本", None) and H.vision_only_unbacked("blind2", "本", "木")
+    assert not H.vision_only_unbacked("vision", "本", "本") and not H.vision_only_unbacked("wenyi", "本", None)
+    assert not H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True)
+
+
+def test_settle_does_not_close_card_for_vision_only_ai_event():
+    """AI 只看图决定落不了字，对账也不能把卡关掉（CV0 21:51Z 第 3 点）。"""
+    from guji_manager.review.settle_sync import _vision_only_event
+    import json
+    rest = lambda sh, p, b: [sh, None, json.dumps(p) if p is not None else None, None, None, None, None, None, None, None, None, b]
+    assert _vision_only_event(rest("本", {"ref": "木"}, "vision"))
+    assert _vision_only_event(rest("本", None, "blind2"))
+    assert not _vision_only_event(rest("本", {"ref": "本"}, "vision"))
+    assert not _vision_only_event(rest("本", None, None))                  # 文意等别的依据照旧可结案
+    assert not _vision_only_event(rest("本", {"basis": "wenyi"}, None))
 
 
 def test_selfrev_batch_also_goes_through_keep_existing_gate():
