@@ -1,1 +1,0 @@
-- 读网站待审按册序号自动试各种册号写法（`pending_doc.fetch_pending_doc_n`）：史記等两位册号不再被 `vol_of` 写成三位而读成「没有待审」；land 的站点核对与 collect 的 live_pending／站点探测都改用它。（GM2 12-24，SJ 报）

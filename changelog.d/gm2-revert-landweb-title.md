@@ -1,2 +1,0 @@
-- land-web --revert-file：落字提交信息不带 AI 行 id／批名时（--cell-file 落字就是这样，信息只列前 40 格），标题是 land-web 落字固定写法、且这格有落现字的 AI 行也认；父提交的字仍须等于原字。（GM2 12-24）
-- land-web --revert-file：改回 □ 的格补回阙文标记 lacuna（原来漏了，读回报 bad）。（GM2 12-24）

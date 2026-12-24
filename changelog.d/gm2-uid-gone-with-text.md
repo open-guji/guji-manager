@@ -1,3 +1,0 @@
-- uid advance：要退役的 u 在书文里还挂着字，就逐格列出并拒推（`GoneWithText`）；干跑只报；放行用 `GUJI_UID_GONE_LIST=<TSV：u<TAB>理由>` 逐格写理由（三国志 14 平移 582 个退役 u 带字的错号教训，GM2 12-24）。
-- uid advance 读包：cell_shrink 的有字列与切分（cells）的有格列不一致就当 stale、不入账（疑似混拼的半套包，GM2 12-24 三国志 14）。
-- uid advance：cell_shrink 没有 manifest 上游记录的页，干跑只告警（返回 no_manifest_pages），真推账拒；`GUJI_UID_NO_MANIFEST_WHY=<理由>` 放行。

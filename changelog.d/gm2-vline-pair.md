@@ -1,1 +1,0 @@
-- 交单预检：册 yaml／单子里 border_detect.vline_overrides 用两点写法 [x_上, x_下] 而目标 cv 低于 0.12.25（以实际发版为准）就拦；换图换算工具 rebase_book_yaml 认两点写法（原先嵌套数组会被悄悄跳过不换算）。
