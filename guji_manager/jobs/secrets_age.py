@@ -104,6 +104,9 @@ def refresh_env(repo: Path | None = None, fetch: bool = True) -> dict:
     def owner() -> bool:
         return bool(os.environ.get("GUJI_OWNER_IDS", "").strip())
 
+    if os.environ.get("GUJI_SECRETS_REFRESH", "") not in ("1", "true", "yes", "on"):
+        # 12-24：自取密钥仓还没得到用户同意（Hub GUJI-846 等用户答复），缺省关闭：不 fetch、不解密、不导环境
+        return {"ok": True, "off": True, "sha": None, "owner": owner(), "why": ""}
     repo = repo or find_repo()
     if repo is None:
         return {"ok": False, "sha": None, "owner": owner(), "why": "本机没有密钥仓克隆"}
@@ -153,6 +156,8 @@ def refresh_env(repo: Path | None = None, fetch: bool = True) -> dict:
 def refresh_note(res: dict) -> str:
     """心跳用的一句话（不含值）：密钥仓提交号、名单有无；失败写原因。"""
     ow = "有" if res.get("owner") else "无"
+    if res.get("off"):
+        return f"自取密钥仓：关（缺省；GUJI_SECRETS_REFRESH=1 才开） 名单{ow}"
     if res.get("ok"):
         return f"密钥{res.get('sha')} 名单{ow}" + (f"（fetch 有问题：{res['why']}）" if res.get("why") else "")
     return f"密钥刷新失败：{res.get('why')}；名单{ow}" + (f"（本地 {res['sha']}）" if res.get("sha") else "")
