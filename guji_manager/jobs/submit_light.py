@@ -37,6 +37,33 @@ def old_cv_on_v01(spec: dict, stage: str | None, cv_tag: str | None) -> str | No
             f"不读 text_decision，重放会丢掉已落的人裁。换 cv ≥ 0.11（最好 ≥ 0.11.29）；确要用旧 cv 交加 --waive-old-cv")
 
 
+_FLOOR_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "cv_floor_by_ws.json"
+
+
+def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
+    """来路改正过的书：本单 cv 低于 ``tools/dianjiao/cv_floor_by_ws.json`` 里该书的下限，返回拒绝理由，否则 None。
+    书取 ``spec.ws_glob`` 的第一段（书 ID）；没有 ws_glob 判不出是哪本书、不拦（交单入口应带 ws_glob）。"""
+    import json
+    if spec.get("kind") not in LIGHT_KINDS:
+        return None
+    bid = str(spec.get("ws_glob") or "").split("-", 1)[0]
+    try:
+        floors = json.loads(_FLOOR_F.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    floor = floors.get(bid)
+    if not floor:
+        return None
+    t, f = cv_tuple(cv_tag), cv_tuple(floor)
+    if t is None:
+        return (f"书 {bid} 册 {spec.get('book')}：解不出本单 cv 版本，而该书有 cv 下限 {floor}（来路改正后局部重算一律用 ≥{floor}）。"
+                f"请用 --cv vX.Y.Z（≥{floor}）交；确要用旧 cv 加 --waive-old-cv")
+    if t < f:
+        return (f"书 {bid} 册 {spec.get('book')}：本单 cv {cv_tag} < {floor}。该书来路改正后以后局部重算一律用 cv ≥ {floor}（书线书面答应）；"
+                f"确要用旧 cv 加 --waive-old-cv")
+    return None
+
+
 DECISIONS_CV = (0, 10, 68)      # 12-13 起 cv 读 feedback/decisions/（text_decision）；更早的只读 events/（CV0 12-22）
 
 
@@ -445,6 +472,10 @@ def check(spec: dict, *, waive_old_cv: bool = False, stage: str | None = None,
             p = old_cv_on_v01(spec, st, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
             if p:
                 problems.append(p)
+    if spec.get("kind") in LIGHT_KINDS and not waive_old_cv:
+        p = cv_floor_by_ws(spec, cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv")))
+        if p:
+            problems.append(p)
     if spec.get("kind") in LIGHT_KINDS and not waive_old_decisions:
         tag = cv_tag or _cv_tag(spec.get("cv_ref"), spec.get("cv"))
         t = cv_tuple(tag)

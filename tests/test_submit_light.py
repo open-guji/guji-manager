@@ -675,3 +675,12 @@ def test_actor_strict_blocks_anonymous_submit(monkeypatch):
     monkeypatch.delenv("GUJI_ALLOW_ANON_SUBMIT")
     monkeypatch.setenv("GUJI_JOBS_WHO", "CV2")
     assert cli._actor(strict=True) == "CV2"
+
+
+def test_cv_floor_by_ws():
+    sp = {"kind": "rerun", "book": "040", "ws_glob": "995ejelvk0-*"}
+    assert L.cv_floor_by_ws(sp, "v0.12.18")
+    assert L.cv_floor_by_ws(sp, "v0.12.21") is None
+    assert L.cv_floor_by_ws({"kind": "rerun", "book": "01", "ws_glob": "988g89tszv-*"}, "v0.11.30") is None
+    assert L.cv_floor_by_ws({"kind": "rerun", "book": "01"}, "v0.1.0") is None
+    assert L.cv_floor_by_ws({"kind": "bench", "book": "01", "ws_glob": "995ejelvk0-*"}, "v0.1.0") is None
