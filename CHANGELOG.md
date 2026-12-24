@@ -6,6 +6,18 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.130] - 2026-12-24
+
+> 发版说明（GM2）：①码位放行「別→别」按书码位表归一（只对本书码位表里有这条映射的书生效：全唐文；殿本表是反向的别→別，其余书没有，不动），加整书批量单字替换命令 char_replace；②消费端「批名单不进字形库」（殿本 zm-* 批，不进字形库）；③collect 落字前同 land-web 查不落人裁格.tsv；④settle_sync 认重问页逐格点选；整簇前缀补老批名；from-artifact 补事件信封。
+
+- 书码位优先于拆判豁免表加 別→别（用户 12-23 定全唐文全书归一为「别」）：码位表有 別→别 的书，放行归一照表走，不受 cv 拆判字组 bie 豁免；人裁仍原样。
+- 新增 `guji_manager/ops/char_replace.py`：整书批量单字替换（只改字、不换包不改号，人裁保留，改前后逐格比对，落字四步一并做）。
+- collect 落字前也查 `不落人裁格.tsv`（原只有 land-web）：按 u 挡住的人裁字不落（全唐文 004 的 3 格人裁「別」，用户统一用「别」）。
+- decision from-artifact：事件信封 extra._ev 补齐，锚带 u；册 yaml 有 source_rev 的必带进锚，读不到中心库或锚缺 source_rev 就拒收（12-24 康熙整簇 295 格因锚缺 source_rev 被 cv 换图源闸静默丢弃）。
+- 待审条目写入口：开着的条目 doc.review 若是 human（关卡后重开残留）一律清回 pending 并去掉 resolved_level，免得网页把重开卡当已裁藏起来（Web 12-24，17 张重开卡被藏；GM2）。
+- settle_sync 复审分支：页面点选（artifact／整簇点选，level=human）的事件按点选时间（evidence.clicked_at／recheck_page.at，缺则事件 ts）比重挂时间，晚于重挂才关，不再被 no_ballot_kept 当网站投票人挡下；没有可靠点选时间的仍保持开着（GM2 12-24，康熙整簇点选 42 张复审卡）。
+- settle_sync 页面点选识别补：重问页逐格点选（channel_detail=requery_page／selection=逐格点选），及「点名落字」（land-web --cell-file，note=evt_<批>）派生事件取出处点选事件的点选时间（GM2 12-24，KX 批 R-kx-requery-1224 的 34 张复审卡）。
+
 ## [0.8.129] - 2026-12-24
 
 > 发版说明（GM2，急修版）：①修 0.8.114 起的坑：存包后有「待核 0 字页」的单子写任务库结果时 kind 违反约束，整批回滚、单子失败（#31547），凡带待核 0 字页的单子请重跑；②执行机自取密钥仓（0.8.128 引入）缺省关闭，用户尚未同意，GUJI_SECRETS_REFRESH=1 才开；③settle_sync 认页面点选、pending resolve --resolved-level ai、康熙重问格保护、admit_gap 剔除不建库缺口。
