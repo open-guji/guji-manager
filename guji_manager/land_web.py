@@ -1480,10 +1480,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_ref_trusted
+                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, registry_machine_trusted
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
-                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None))
+                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
+                                            machine=(registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
+                                            note=" ".join(str(_pj_dict(v.get("pj")).get(k) or "") for k in ("basis_note", "note", "reason", "依据")))
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
