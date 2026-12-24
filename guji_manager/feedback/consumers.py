@@ -59,6 +59,7 @@ class ConsumeResult:
     added: int = 0
     updated: int = 0
     skipped: int = 0
+    ai_vision_pool: int = 0     # level=ai 只有看图、没有别的依据，不入刻例的条数（用户 12-24 13:44 答「AI 只看图不算放行依据」）
     variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
     no_lib: int = 0            # 正常裁决但按 no_glyph_lib 标志不建库的条数（非错误）
     occluded: int = 0          # 其中：印章遮挡格（不论事件 no_glyph_lib 是什么，一律不建库）
@@ -965,6 +966,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 res.variant_pool += 1
                 res.reasons[e.id] = "同义异体AI看图待核池"
                 continue
+        ai_basis = None
+        if prov == "auto":
+            from ..ai_evidence import ai_evidence, pool_on
+            ai_basis = ai_evidence(e.payload, shape, e.batch)
+            if ai_basis is None and pool_on():
+                # AI 只看图、没有文意／整理本同字／机器首选同字的依据：不入刻例（书文照常按原规矩落／待审）；`GUJI_AI_VISION_POOL=0` 恢复旧行为
+                res.no_lib += 1
+                res.ai_vision_pool += 1
+                res.reasons[e.id] = "AI只看图无其他依据不入刻例"
+                continue
         # 机器播种的刻例只有 exemplars、没有 admissions 行（库里 9 成刻例如此），`prev` 以 admissions 起头看不见它：
         # 人裁改判成别的字时，旧字头下的刻例留着，同一张图同时算两个字的刻例（史記 70 例：史／經、告／竣 等 cov 并列、
         # 上下文 margin = 0，放行全卡住，2026-11-03）。所以另按 exemplars 查一遍字头不同的旧刻例。
@@ -1011,7 +1022,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
                       "shape": shape, "level": lv, **_cluster_evidence(e),
-                      **({"seg_flags": sf} if sf else {})},
+                      **({"seg_flags": sf} if sf else {}), **({"ai_basis": ai_basis} if ai_basis else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
