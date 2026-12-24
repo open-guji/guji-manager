@@ -204,3 +204,22 @@ def test_jiazhu_song_four_conditions(monkeypatch):
     assert "圈形" in f("03:5:6:11b", {**ok, "symbol_class": "ring"})      # 任一判圈就拦
     assert f("03:5:6:11b", {k: v for k, v in ok.items() if k != "is_circle"})
     assert f("03:5:6:11b", {**ok, "shape": "元"})
+
+
+def test_ref_equal_never_releases_without_original_gates(tmp_path, monkeypatch):
+    """GUJI_REF_ONLY 只在原有各闸之上再加一条（只收紧）：放行字＝整理本字也不能跳过三票同字、两读皆通、把握高等原闸。"""
+    import argparse
+    from guji_manager import wenyi_batch
+    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    base = {"vol": "52", "cell": "52:3:4:5", "u": 7, "machine": "予", "ref": "予", "ref_src": "chars", "L": "吾", "R": "也", "cand": "子予"}
+    cases = {"两路不同": (("予", "high", 0), ("子", "high", 0)), "把握不高": (("予", "mid", 0), ("予", "high", 0)),
+             "两读皆通": (("予", "high", 1), ("予", "high", 0)), "全过": (("予", "high", 0), ("予", "high", 0))}
+    for name, (a, b) in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / "ctx.json").write_text(json.dumps([base], ensure_ascii=False), encoding="utf-8")
+        for f, (ch, conf, both) in (("outA.json", a), ("outB.json", b)):
+            (d / f).write_text(json.dumps([{"idx": 0, "char": ch, "conf": conf, "both": both, "isname": 0, "why": "x"}], ensure_ascii=False), encoding="utf-8")
+        wenyi_batch.gate(argparse.Namespace(dir=str(d), require_machine=False))
+        row = json.loads((d / "gate.json").read_text(encoding="utf-8"))[0]
+        assert row["same"] is (name == "全过"), name
