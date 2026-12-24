@@ -126,7 +126,7 @@ def main(argv=None) -> int:
     time.sleep(2)
     bad = 0
     for e in evs:
-        rows, _ = dc.list_page(a.ws, u=e["target"]["anchor"]["u"], limit=200)
+        rows, _ = dc.list_page(a.ws, book=str(e["target"].get("book") or str(e["target"]["key"]).split(":")[0]), u=e["target"]["anchor"]["u"], limit=200)
         m = [r for r in rows if r.get("id") == e["id"]]
         if not (m and m[0].get("level") == "human" and m[0].get("kind") == "confirm" and m[0].get("value") == e["payload"]["shape"]):
             bad += 1

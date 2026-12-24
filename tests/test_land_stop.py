@@ -70,3 +70,20 @@ def test_filter_cells_uses_current_page_and_u(lists, monkeypatch):
     assert list(keep) == ["30:2:2"] and list(held) == ["29:1:1"]
     keep, held = LS.filter_cells(HHS, "8", {"3:1:1": "a", "4:1:1": "b"}, {"3:1:1": 25540, "4:1:1": 9})
     assert list(keep) == ["4:1:1"] and list(held) == ["3:1:1"]
+
+
+def test_list_page_u_requires_book():
+    """CV4 12-24：u 每册各自编号，list_page 只传 ws＋u 会串册，入口直接报错（不发请求）。"""
+    from guji_manager.decisions_client import DecisionsClient
+
+    class C(DecisionsClient):
+        def __init__(self):
+            pass
+
+        def _call(self, *a, **k):          # 不该走到这里
+            raise AssertionError("不该发请求")
+
+    with pytest.raises(ValueError, match="必须同时给 book"):
+        C().list_page("995ejelvk0", u=5)
+    with pytest.raises(ValueError):
+        list(C().iter("995ejelvk0", u=5))

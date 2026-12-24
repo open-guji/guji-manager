@@ -68,6 +68,8 @@ def cmd_decision(args) -> int:
     if args.action == "exclusions":
         return _exclusions(args, a[0])
     if args.action == "list":
+        if args.u is not None and not args.book:
+            raise SystemExit("decision list --u 必须同时给 --book：u 每册各自编号，不带册会串册")
         n = 0
         for d in dc.iter(a[0], book=args.book, u=args.u, level=args.level, confirmed=False if args.unconfirmed else None):
             print(json.dumps(d, ensure_ascii=False))

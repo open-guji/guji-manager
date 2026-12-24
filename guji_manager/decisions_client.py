@@ -258,6 +258,8 @@ class DecisionsClient:
     def list_page(self, ws: str, *, book: str | None = None, u: int | None = None, item: str | None = None, by: str | None = None,
                   level: str | None = None, confirmed: bool | None = None, consumed: bool | None = None,
                   limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
+        if u is not None and not book:      # u 是每册各自编号：只传 ws＋u 会把别册同号的决定串进来（CV4 12-24 踩的坑）；带 u 必须带册
+            raise ValueError("DecisionsClient.list_page：带 u 必须同时给 book（u 每册各自编号，不带册会串册）")
         j = self._call("GET", "/v1/decision/list", query={
             "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
