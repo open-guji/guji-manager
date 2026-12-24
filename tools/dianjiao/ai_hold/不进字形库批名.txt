@@ -23,3 +23,9 @@ R-*-zuzi-ai-*
 *-kx-cluster-1224_*
 *-kx-cluster-1224r
 *-kx-cluster-1224r_*
+# 整批名全等（不带 *）。12-24 核名单（协调者定）：
+# gm2-lacuna-fill-1224：补缺字（□）AI 批，不当刻例；R-hs-n3653-near-1220：汉书 n3653 形近 AI 批（已入库的样本不整批退，只列单、错的标 gold_pending）；
+# hs-title-imgblind-1224：汉书标题 72 格，两路盲看原图（看图、未给参考字）同字，用户同意 AI 放行（GUJI-878），行里已带 no_glyph_lib，这里再按批名挡一道。
+gm2-lacuna-fill-1224
+R-hs-n3653-near-1220
+hs-title-imgblind-1224
