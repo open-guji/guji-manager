@@ -584,8 +584,8 @@ def blank_new_cells(new_char: dict, rows: list[dict], prot_new: dict, path: str 
             errs.append(f"new_blank {a}（u{r.u}）：有人裁／读者票／手改，不改")
             continue
         hit[r.u] = (a, x.get("c", ""))
-        x["c"] = "□"
-        row["nc"] = "□"
+        x["c"] = r.char or "□"          # new_blank:<字>＝新格先放现书文的字（留现字、挂待审），缺省 □
+        row["nc"] = x["c"]
     for u, r in spec.items():
         if u not in hit and not any(f"u{u}" in e for e in errs):
             errs.append(f"new_blank u{u}（{r.key}）：新包里没有这格，命中 0 格，疑似写错键")
