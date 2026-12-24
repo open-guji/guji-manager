@@ -1,1 +1,1 @@
-{"relax": ["988g25ri0x", "988g89tszv"], "note": "coord 档按书定（CV0 12-24 694-697）：后汉书、汉书放宽；三国志(988g44mdch)与未列的书严；alt_coord 一律严"}
+{"relax": ["988g25ri0x", "988g89tszv"], "note": "coord 档按书定（CV0 12-24 694-697）：后汉书、汉书放宽；三国志(988g44mdch)与未列的书严；alt_coord 一律严", "ref_only_books": [], "note2": "ref_only_books：只同意『放行字＝整理本字』的书（WYG 名下，CV0 728），不管全局 GUJI_REF_ONLY 开不开都按严；书 id 待 WYG 给出后填"}

@@ -367,3 +367,18 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
     assert not ok and why.startswith(G.REF_NOT_IN_CAND)
     ok, _ = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})
     assert ok
+
+
+def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
+    monkeypatch.delenv("GUJI_REF_ONLY", raising=False)
+    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "WYGBOOK")
+    monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳")])
+    assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK").startswith("ref_differs")   # 名单内的书全局关着也按严
+    assert G.ref_policy_hold("唐", "正", "chars", "OTHER") is None                          # 名单外照全局开关（缺省关）
+    assert G.ref_policy_hold("己", "巳", "chars", "WYGBOOK") is None                        # 文意字组内仍不归它管
+    # 整理本空：候选同在文意字组内放行，其余字对待审
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己已巳") is None
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己唐").startswith("ref_empty")
+    assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", None).startswith("ref_empty")
+    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "")
+    assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK") is None
