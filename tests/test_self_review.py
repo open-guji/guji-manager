@@ -3,7 +3,8 @@ from pathlib import Path
 
 from guji_manager import ai_hold as H
 
-ROW = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"
+ROW = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t甲\t甲乙"      # 末两列＝整理本字、候选（自审路径的候选缺字闸依据）
+ROW_NOEV = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"
 
 
 import pytest
@@ -64,7 +65,7 @@ def test_pair_blocked_easy_confused():
 
 
 def test_source_needs_path_or_msg_id(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch, ["ws1\t004\t9\t甲\t乙\t看清\tMJ\t口头说看过\td", "ws1\t004\t10\t甲\t乙\t看清\tMJ\tmj-inbox/x/批1-看图依据.tsv\td\t抽查人B"])
+    _setup(tmp_path, monkeypatch, ["ws1\t004\t9\t甲\t乙\t看清\tMJ\t口头说看过\td", "ws1\t004\t10\t甲\t乙\t看清\tMJ\tmj-inbox/x/批1-看图依据.tsv\td\t抽查人B\t甲\t甲乙"])
     assert not H.self_reviewed("ws1", "4", 9, "甲")[0]
     assert H.self_reviewed("ws1", "4", 10, "甲")[0]
     assert H.self_review_rows("ws1")[("4", 10)]["checker"] == "抽查人B"
@@ -146,11 +147,49 @@ def test_selfrev_payload_cand_missing_and_variant_with_ref(tmp_path, monkeypatch
     """自审路径（12-24 GM4／协调者核）：载荷带 ref／cand 时也过候选缺字闸，并核放行字与整理本字的同义异体对；没带的核不了、不拦。"""
     monkeypatch.setattr(H, "pair_blocked", _REAL_PAIR)
     _setup(tmp_path, monkeypatch, ["ws1\t004\t123\t唐\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24"])
-    ok, _ = H.self_reviewed("ws1", "004", 123, "唐", cur="乙")
-    assert ok                                                               # 没带载荷：核不了，不拦（原行为）
+    ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙")
+    assert not ok and "缺整理本字依据" in why                                 # 没带载荷也没登记表依据：核不了，不放（GM3 12-24：缺键不落）
     ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p={"ref": "正", "cand": "唐干"})
     assert not ok and "ref_not_in_cand" in why                              # 整理本字不在候选里、放行字又不是整理本字
     ok, _ = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p={"ref": "正", "cand": "唐正"})
     assert ok
     ok, why = H.self_reviewed("ws1", "004", 123, "唐", cur="乙", p='{"ref": "正", "cand": "唐干"}')
     assert not ok                                                           # 载荷是 json 串也认
+
+
+# ── 12-24 GM3：候选缺字闸依据——载荷或登记表必须带 ref／cand，缺了不落（不能当作通过）──
+def test_missing_evidence_not_released(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW_NOEV])
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲", cur="乙")
+    assert ok is False and "缺整理本字依据" in why
+    assert H.self_reviewed("ws1", "4", 123, "甲", cur="乙", p={"ref": "甲"})[0] is True      # 载荷带了 ref（＝放行字，不需候选）
+
+
+def test_cand_missing_char_blocks(tmp_path, monkeypatch):
+    """整理本字≠放行字且不在候选里：候选缺字，不放；没候选依据同样不放。"""
+    _setup(tmp_path, monkeypatch, [ROW_NOEV])
+    assert H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "丙", "cand": "甲乙"})[0] is False
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "丙"})
+    assert ok is False and "缺候选依据" in why
+    assert H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "丙", "cand": "甲乙丙"})[0] is True
+
+
+def test_registry_columns_supply_evidence(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t丙\t甲乙丙")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t丙\t甲乙")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False
+
+
+def test_ref_dash_means_no_ref_char(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+
+
+def test_ref_variant_pair_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "pair_blocked", lambda a, b: "是异体对" if {a, b} == {"甲", "丙"} else None)
+    _setup(tmp_path, monkeypatch, [ROW])
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "丙", "cand": "甲丙"})
+    assert ok is False and "整理本字" in why
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲", p={"ref": "甲", "cand": "甲丙", "machine": "丙"})
+    assert ok is False and "机器首选" in why
