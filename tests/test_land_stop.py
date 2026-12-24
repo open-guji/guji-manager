@@ -9,7 +9,7 @@ HS, HHS, SGZ, MJ, QTW = "988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww", 
 @pytest.fixture
 def lists(tmp_path, monkeypatch):
     pf, uf = tmp_path / "页.tsv", tmp_path / "u.tsv"
-    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t29\t框不符\n三国志\t988mhdsvsz\t02\t7\t框不符\n", encoding="utf-8")   # 三国志行 ws 写错也认书名
+    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t29\t框不符\n三国志\t988g44mdch\t02\t7\t框不符\n", encoding="utf-8")
     uf.write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n后汉书\t988g25ri0x\t8\t08:120:8:7a\t25540\t于\t汙\n", encoding="utf-8")
     monkeypatch.setattr(LS, "PAGES_F", pf)
     monkeypatch.setattr(LS, "US_F", uf)
@@ -30,7 +30,7 @@ def test_page_and_u_hit(lists, monkeypatch):
     assert LS.check(HS, "1", 30, 5) is None                     # 名单外的页照常
     assert "u25540" in LS.check(HHS, "8", 3, 25540)             # u 命中，页不在名单
     assert LS.check(HHS, "8", 3, 25541) is None
-    assert LS.check(SGZ, "2", 7, None) is not None             # 三国志按书名归到 988g44mdch
+    assert LS.check(SGZ, "2", 7, None) is not None
     assert LS.check(QTW, "1", 29, 25540) is None               # 不是这四本，名单不管
     assert LS.check(MJ, "1", 29, None) is None
 
@@ -87,3 +87,23 @@ def test_list_page_u_requires_book():
         C().list_page("995ejelvk0", u=5)
     with pytest.raises(ValueError):
         list(C().iter("995ejelvk0", u=5))
+
+
+def test_book_ws_mismatch_is_bad_list(lists, monkeypatch):
+    """书名和 ws 对不上（v1 把三国志写成康熙字典的 ws）或书名不认识＝名单坏，四本一律不落。"""
+    pf, _uf = lists
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    for bad in ("三国志\t988mhdsvsz\t02\t7\t框不符\n", "史記\t988g3f0wsu\t02\t7\t框不符\n"):
+        pf.write_text("书\tws\t册\t页\t原因\n" + bad, encoding="utf-8")
+        LS._cache.clear()
+        for ws in (HS, HHS, SGZ, MJ):
+            assert "对不上" in LS.check(ws, "9", 1, 1)
+        assert LS.check(QTW, "9", 1, 1) is None
+
+
+def test_shipped_lists_are_valid(monkeypatch):
+    """仓里随带的两张表本身能读、书名与 ws 一致。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    pages, us, err = LS.load()
+    assert err is None and pages and us

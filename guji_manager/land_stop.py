@@ -18,7 +18,8 @@ _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
 
-#: 受名单约束的四本：书名 → ws（书 ID）。名单文件里 ws 列若与书名对不上（12-24 GM2 的三国志行写成了康熙字典的 ID），以书名为准。
+#: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
+#: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
 BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
 COVERED = frozenset(BOOKS.values())
 
@@ -57,8 +58,12 @@ def load() -> tuple[set, set, str | None]:
     if _cache.get("key") == key:
         return _cache["v"]
     try:
-        pages = {(BOOKS.get(c[0], c[1]), _vol(c[2]), int(c[3])) for c in _read(PAGES_F, 4)}
-        us = {(BOOKS.get(c[0], c[1]), _vol(c[2]), int(c[4])) for c in _read(US_F, 5)}
+        prow, urow = _read(PAGES_F, 4), _read(US_F, 5)
+        for c in prow + urow:
+            if BOOKS.get(c[0]) != c[1]:
+                raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
+        pages = {(c[1], _vol(c[2]), int(c[3])) for c in prow}
+        us = {(c[1], _vol(c[2]), int(c[4])) for c in urow}
         v = (pages, us, None)
     except Exception as e:  # noqa: BLE001
         v = (set(), set(), f"停落名单读不出（{type(e).__name__}: {str(e)[:100]}）")
