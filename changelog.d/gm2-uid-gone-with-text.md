@@ -1,0 +1,1 @@
+- uid advance：要退役的 u 在书文里还挂着字，就逐格列出并拒推（`GoneWithText`）；干跑只报；放行用 `GUJI_UID_GONE_LIST=<TSV：u<TAB>理由>` 逐格写理由（三国志 14 平移 582 个退役 u 带字的错号教训，GM2 12-24）。

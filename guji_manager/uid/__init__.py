@@ -468,13 +468,15 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
                                       "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
+    from .retired_hang import gone_us as _gone_us
+    _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
-            "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run,
+            "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run, "gone_with_text": [list(x) for x in _gwt],
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
 
 

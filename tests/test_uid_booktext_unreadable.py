@@ -105,3 +105,22 @@ def test_u_handoff_u_max_not_below_ledger(monkeypatch):
     monkeypatch.setattr(UB, "ledger_u_max", lambda book, root=None: 0)
     SB.u_handoff(mk(), new2, "04")
     assert new2["u_max"] == 10
+
+
+def test_gone_with_text_gate(tmp_path, monkeypatch):
+    """退役 u 在书文里挂着字就拒推；逐格写理由的清单才放行；占位字不算挂字（GM2 12-24 三史错号）。"""
+    import pytest
+    from guji_manager.uid import booktext as BT
+    bt = BT.BookTextState(path="x", u_max=9, retired=set(),
+                          cells={1: [(1, None, "一"), (2, None, "□"), (3, None, "三")]})
+    monkeypatch.delenv("GUJI_UID_GONE_LIST", raising=False)
+    assert BT.check_gone_with_text("14", [2], bt) == []
+    with pytest.raises(BT.GoneWithText):
+        BT.check_gone_with_text("14", [1, 2, 3], bt)
+    assert [u for u, _, _ in BT.check_gone_with_text("14", [1, 3], bt, dry_run=True)] == [1, 3]
+    lst = tmp_path / "ok.tsv"
+    lst.write_text("u\t理由\n1\t确认是墨渍\n3\t\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_UID_GONE_LIST", str(lst))
+    with pytest.raises(BT.GoneWithText):
+        BT.check_gone_with_text("14", [1, 3], bt)          # 3 没写理由
+    assert BT.check_gone_with_text("14", [1], bt) == []
