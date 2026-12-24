@@ -1,1 +1,0 @@
-- 异体闸（registered_variant）再问 cv 的 is_variant_hold_pair（cv v0.12.32 的五对 near 白名单：賓賔、宫宮、塡填、宼寇、候𠉀）；旧版 cv 没有该函数时不报错、当不拦。（GM2）

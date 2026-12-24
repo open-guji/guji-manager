@@ -1,3 +1,0 @@
-- PATCH（12-24，CV3，GUJI-884）：刻例入库写入闸 `cell_box_gate`：入库的格，字块图的框（cell_shrink bbox_page，备选列取 alt_columns）须与书文现行格框（`cell_at.Vol`）IoU≥0.5，通过时把 u（连册 vol）记进 evidence；回库（`ops/lib_backfill`）不符的不收、单列（`rejected[].reason=box_gate`，stat「框对不上现行格→不收」），同批被核的格≥6 且多数不符整批拒（「框闸整批拒」）；人裁入库（`feedback.consumers`）auto／ai 级不符不收，人裁（用户自己点的）不符记 `evidence.box_gate` 旗照常收，`ConsumeResult.box_gate_bad` 计数。书文里读不到这一册＝未核不拦（单列「框闸未核」）；`GUJI_BOX_GATE=0` 关；`GUJI_ALLOW_EVICTED_REPUSH` 等开关不受影响。
-
-GM2 审后改（12-24）：人裁框对不上时不再只记旗——按字块图的框在同页找唯一对得上的格（`find_cell_by_box`，IoU≥0.5 且领先次高 0.1），用户点的字等于那格书文现字就改绑到真格址入库（evidence 记 rebind_from、u、vol），否则不入库、进「待改绑」清单（事件原样不动）；auto／ai 级不符仍不收。备选切法缺同号框时改问 `cell_at.which_cut`；未核记进 evidence 并在消费摘要里报数，`GUJI_BOX_GATE=0` 关闸时摘要印一句。

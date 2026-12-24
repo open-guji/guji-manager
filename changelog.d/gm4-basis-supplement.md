@@ -1,2 +1,0 @@
-- 新命令 guji basis-supplement（CV0 12-24 令，GM4）：给 AI 级事件补依据 basis_class（六类，常量见 basis_class.py），缺省干跑，只追加同字同级新 confirm（带 supplement_of），不改字、不盖人裁；整理本字／机器首选从现行包核；同义异体按类别拒收（机器测量过 pair_clf 清单、用户定口径附出处除外）；写前备份写后读回，可重复跑。
-- 撤批连带撤补依据补写（ruling_void：撤老批名／按 id 撤时 supplement_of 指向的补写事件一并撤，干跑单列 drop_linked_supplements；直接撤「老批名~basis」只撤补写）；basis-supplement 登记进反馈步骤；机器测量用于没过清单的同义异体（户/戸 类）：只收书文现字已是 AI 字、分类器版本／概率／核数表三样齐的，记录带 landed_only 不放新格。
