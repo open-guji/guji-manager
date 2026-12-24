@@ -177,3 +177,19 @@ def test_common3_counts_and_report():
     assert c["all"] == {"字块过高": 2, "格高离群": 2, "对位串错": 1, "对位串错·提示": 1}
     assert c["by_vol"]["11"]["格高离群"] == 1 and c["total"] == 4
     assert "**合计**" in "\n".join(SA.render_common3(c))
+
+
+def test_tail_overrun_speck_page_demoted_not_dropped():
+    """钤印／污渍斑页：框外是一片小斑点而非字形 → P0 降 P1（仍报，不删）；真截字（大笔画块）仍 P0。"""
+    cols = [_col(top=400)]
+    ink = _ink((2200, W))
+    ink[360:400, 130:170] = True                       # 首格上方 40px 连续墨（0.4×格高）
+    real = SA.scan_tail_overrun("01", 5, cols, ink, W)
+    assert [h.tier for h in real] == ["P0"]
+    rng = np.random.default_rng(0)
+    for _ in range(40):                                # 首格上方 150px 带里撒 40 个 2×2 小点
+        y, x = rng.integers(250, 345), rng.integers(105, 195)
+        ink[y:y + 2, x:x + 2] = True
+    ink[360:400, 130:170] = True
+    sp = SA.scan_tail_overrun("01", 5, cols, ink, W)
+    assert [h.tier for h in sp] == ["P1"] and "斑点密度" in sp[0].note

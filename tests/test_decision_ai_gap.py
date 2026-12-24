@@ -27,7 +27,8 @@ def test_ai_hold(monkeypatch):
 
 def test_ai_hold_file_empty_now():
     from guji_manager import ai_hold
-    assert ai_hold.hold_rules() == []        # 12-22 QTW 抽查报完，名单撤空
+    # 12-22 QTW 抽查报完名单撤空；12-24 起只剩一类：by=claude-zuzi 来源不明的 zuzi-ai 批（Book/Agent 12-24）
+    assert ai_hold.hold_rules() and all("-zuzi-ai-" in r[1] for r in ai_hold.hold_rules())
 
 
 def test_reviewed_batches_file():
@@ -37,3 +38,14 @@ def test_reviewed_batches_file():
     assert ai_hold.is_reviewed("995ejelvk0", "R-qtw-yiyi-1216") and not ai_hold.is_reviewed("995ejelvk0", "M-qtw-yiyi-1215")
     assert not ai_hold.is_reviewed("99k3i35yww", "R-qtw-jys-1215")
     assert ai_hold.held_vols("988g25ri0x") == {} and ai_hold.held_vols("988g89tszv") == {}   # 12-22 暂缓册已清空
+
+
+def test_classify_nochar_held():
+    """最新人裁是无字（figure）：AI 的字不盖，不算漏写；人裁字在 figure 之后才算有字人裁；AI 比 figure 新也一样挡。"""
+    cells = {1: {"c": "偩"}, 2: {"c": "甲"}, 3: {"c": "□", "lacuna": True}}
+    ai = [_r(1, "傊", ts="2026-12-02"), _r(2, "乙"), _r(3, "丙")]
+    nochar = [_r(1, "", "human", ts="2026-11-30", kind="figure"), _r(3, "", "human", ts="2026-11-30", kind="unrec")]
+    hum = [_r(3, "丙", "human", ts="2026-12-03")]          # 3 号 figure 之后用户自己点了字：照常算人裁盖
+    out = classify(ai, hum, ["1"], lambda v, u: cells.get(u), lambda v: (lambda a, b: a == b), nochar=nochar)["1"]
+    assert out["nochar_held"] == 1 and out["nochar_cells"][0]["u"] == 1
+    assert out["human_covered"] == 1 and out["gap"] == 1

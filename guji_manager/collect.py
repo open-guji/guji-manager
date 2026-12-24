@@ -2104,6 +2104,22 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     want.pop(k_, None)
         except Exception as e:  # noqa: BLE001
             notes.append(f"切分档旧人裁跳过表没读成（{type(e).__name__}: {str(e)[:120]}），这次不挡")
+        try:                                       # 页闸（12-24 GM2）：账与书文这页有真错位格就整页不落，其余页照常；跳过的不写事件、页对上后下一趟补落
+            from . import page_gate as _pgt
+            _bad_pg, _gn = _pgt.gate_vol(book, _pgt.load_local_ledger(book), char)
+        except Exception as e:  # noqa: BLE001
+            _bad_pg, _gn = None, f"{book}：页闸读账失败（{type(e).__name__}: {str(e)[:120]}），整册不落"
+        if _gn:
+            notes.append(_gn)
+        if _bad_pg is None:
+            notes.append(f"页闸：{book} 整册这次不落（{len(want)} 格晚落）")
+            want = {}
+        elif _bad_pg:
+            want, _held_pg = _pgt.apply_to_cells(want, _bad_pg)
+            for _p, _ks in sorted(_held_pg.items()):
+                _usr = [k_ for k_ in _ks if k_ in votes_now]
+                notes.append(f"页闸跳过：册{book} 页{_p} 账与书文错位 {_bad_pg[_p]['n']} 格（{dict(_bad_pg[_p]['classes'])}），这次晚落 {len(_ks)} 格"
+                             + (f"；其中本轮票 {len(_usr)} 格（含用户本人票须单看）：{_usr[:6]}" if _usr else ""))
         plan = plan_edits(char, want, box, same)
         rep = {k: [list(x) for x in v] for k, v in plan.items()}
         (out / "落文本.json").write_text(json.dumps({"plan": rep, "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")

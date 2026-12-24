@@ -548,3 +548,26 @@ def test_machine_picked_cut_vote_char_not_counted():
         assert vote_char(v) == "古"
         assert vote_payload(v)["shape"] == "古"
     assert vote_char({"choice": "char", "char": "古", "pick_src": "machine"}) == "古"     # 选字档不受影响
+
+
+def test_nochar_blocks_ai():
+    from guji_manager.land_web import nochar_blocks_ai
+    ai = {"_level": "ai"}
+    assert nochar_blocks_ai({"v": "figure", "shape": ""}, ai)
+    assert nochar_blocks_ai({"v": "unrec"}, ai) and nochar_blocks_ai({"v": "damaged"}, ai)
+    assert not nochar_blocks_ai({"v": "confirm", "shape": "甲"}, ai)          # 有字的人裁走原来的「人裁优先」分支
+    assert not nochar_blocks_ai(None, ai)
+    assert not nochar_blocks_ai({"v": "figure"}, {"_level": "human"})           # 只管 AI 级
+
+
+def test_event_votes_ai_only_reviewed_batch(monkeypatch):
+    """AI 级补落只认已复核批（zuzi 69 格 12-23 没过复核就落进书文，GM2 12-24）：未列入的批挡下、记进 drops；人裁照落。"""
+    rows = [{"id": "a1", "book": "24", "u": 1, "ts": "2026-12-23T11:00:00Z", "shape": "已", "k": "24:68:4:5", "level": "ai", "batch": "R-ws-zuzi-ai-20261223"},
+            {"id": "a2", "book": "24", "u": 2, "ts": "2026-12-23T11:00:00Z", "shape": "千", "k": "24:68:4:6", "level": "ai", "batch": "R-ws-ok"},
+            {"id": "h1", "book": "24", "u": 3, "ts": "2026-12-23T11:00:00Z", "shape": "玉", "k": "24:68:4:7", "level": "human", "batch": "R-ws-zuzi-ai-20261223"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    import guji_manager.ai_hold as H
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: b == "R-ws-ok")
+    out = L.event_votes(None, "ws", ["R-ws-zuzi-ai-20261223", "R-ws-ok"], include_ai=True)
+    assert sorted(v["u"] for v in out) == [2, 3]
+    assert L.event_votes.last_drops["AI批次未列入已复核批"] == ["a1"]

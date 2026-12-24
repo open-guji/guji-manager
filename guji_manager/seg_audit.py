@@ -32,6 +32,7 @@ P0, P1, P2 = "P0", "P1", "P2"
 SCANNERS = ("tail_overrun", "all_cut", "wide_col", "seam", "t3", "premain", "cellq")
 IMAGE_SCANNERS = ("tail_overrun", "all_cut", "seam", "t3")      # 要原图；wide_col／premain 只读产物
 TAIL_FLAG, TAIL_FIX = 0.18, 0.4        # e／格高：打旗、要修
+SPECK_DEMOTE = 0.6                     # 框外斑点密度（面积<25px 的墨点个数／千像素）≥此值：钤印／污渍斑页，P0 只降 P1，不删（GM1 12-24）
 WIDE_RATIO = 1.6
 CQ_P0, CQ_P1 = 0.99, 0.8
 SKIP_PAGES_LE = {"tail_overrun": 6, "all_cut": 3}   # 封面、序跋页不扫（同书仓脚本）
@@ -87,6 +88,23 @@ def _slot(c: dict) -> str:
 
 # ---------------------------------------------------------------- 逐页扫描器
 
+def speck_density(ink, x0: int, x1: int, ya: int, yb: int) -> float | None:
+    """框外带（ya..yb 行、x0..x1 列）里小斑点（8 连通、面积<25px）的个数／千像素；印章噪点、污渍斑 ≥0.98，
+    真截字（框外是大字形笔画）≤0.23。校准（本函数口径，原图框外带）：假 0.98–2.86（三国志 06:139×2、12:141×2、13:99，后汉书 30:151，汉书 01:38 共 7 条）、真 0–0.23（8 条）；阈值取 0.6。
+    cv2 不可用或带太小返回 None（不降级）。"""
+    ya, yb = max(0, ya), min(ink.shape[0], yb)
+    if yb - ya < 40 or x1 - x0 < 20:
+        return None
+    try:
+        import cv2
+    except ImportError:
+        return None
+    m = ink[ya:yb, max(0, x0):x1].astype("uint8")
+    n, _, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    small = int((st[1:, cv2.CC_STAT_AREA] < 25).sum())
+    return small / (m.shape[0] * m.shape[1] / 1000)
+
+
 def scan_tail_overrun(vol: str, page: int, cols: list[dict], ink, W: int) -> list[Hit]:
     """列首/列尾格被截字（同 tail_overrun_scan.py）：对每列最首、最末格看框外紧邻连续墨。"""
     H = ink.shape[0]
@@ -121,8 +139,14 @@ def scan_tail_overrun(vol: str, page: int, cols: list[dict], ink, W: int) -> lis
                         break
             if TAIL_FLAG * h <= e <= 0.8 * h and e < lim - 6:
                 tier = P0 if e >= TAIL_FIX * h else P1
-                hits.append(Hit(vol, page, c["col"], _slot(x), "tail_overrun", tier, round(e / h, 2),
-                                f"{tag}格框外连续墨 {e}px＝{e / h:.2f}×格高 {h}（≥{TAIL_FIX}要修、≥{TAIL_FLAG}打旗）"))
+                note = f"{tag}格框外连续墨 {e}px＝{e / h:.2f}×格高 {h}（≥{TAIL_FIX}要修、≥{TAIL_FLAG}打旗）"
+                if tier == P0:
+                    band = (y1, y1 + int(1.5 * h)) if tag == "末" else (y0 - int(1.5 * h), y0)
+                    sd = speck_density(ink, x0, x1, *band)
+                    if sd is not None and sd >= SPECK_DEMOTE:
+                        tier = P1
+                        note += f"；框外斑点密度 {sd:.2f}≥{SPECK_DEMOTE}（疑钤印／污渍斑页）P0 降 P1，仍须看图"
+                hits.append(Hit(vol, page, c["col"], _slot(x), "tail_overrun", tier, round(e / h, 2), note))
     return hits
 
 
