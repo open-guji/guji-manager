@@ -3127,7 +3127,7 @@ def drop_legacy_cache_vols(root: Path) -> int:
             n += 1
     return n
 
-_sec_note: list[str] = [""]      # 心跳 note 里带的密钥仓状况（提交号、名单有无，不含值）；领单循环每 10 分钟刷新
+from .secrets_age import LAST_NOTE as _sec_note      # 同一个列表对象
 
 
 def jobs_cache_dir(spec: dict) -> Path:

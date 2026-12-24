@@ -1013,7 +1013,9 @@ def cmd_job(a) -> None:
     elif act == "selfcheck":
         sys.exit(_selfcheck())
     elif act == "update":
-        sys.exit(_update_self())
+        rc = _update_self()
+        _secrets_line(force=True)
+        sys.exit(rc)
     elif act == "reap":
         done = db(S.reap)
         for jid, st in done:
@@ -1064,12 +1066,15 @@ def cmd_job(a) -> None:
         else:
             GD.guard(a.minutes, a.idle, say)
     elif act == "run-one-wait":
+        _secrets_line()
         sys.exit(_run_one_wait(a.id, a.minutes))
     elif act == "run-one" and a.detach:
         _require_worker_name()
+        _secrets_line(a.id)                   # 子进程继承本进程环境，先取最新密钥
         sys.exit(_run_one_detach(a.id, a.token))
     elif act == "run-one":
         _require_worker_name()
+        _secrets_line(a.id)
         from .runner import work
         n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
         if not n:
@@ -1089,6 +1094,22 @@ def cmd_job(a) -> None:
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,
              dry=a.dry_run, say=lambda m: print(m, flush=True))
+
+
+def _secrets_line(jid: int | None = None, force: bool = False) -> None:
+    """派单模式的取密钥：每个命令是新进程，领单前取一次（10 分钟内取过就只用本地已有的 origin/main 重导），打一行有/无，
+    给了单号就写进该单的事件记录（派单机也能统计）。取不到只告警，不拦单、不打印值。"""
+    try:
+        from .secrets_age import refresh_throttled
+        _res, note = refresh_throttled(force=force)
+        print(f"密钥仓：{note}", flush=True)
+        if jid is not None:
+            try:
+                S.DB()(S.event, jid, None, "secrets", f"密钥仓（{S.who()}）：{note}", level="info" if _res.get("owner") else "warn")
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
+    except Exception as e:  # noqa: BLE001
+        print(f"密钥仓刷新没跑成（{type(e).__name__}）", flush=True)
 
 
 def _selfcheck() -> int:

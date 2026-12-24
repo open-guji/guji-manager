@@ -21,3 +21,27 @@ def test_note_has_no_value(monkeypatch):
     monkeypatch.setenv("GUJI_OWNER_IDS", "SECRETVALUE")
     n = SA.refresh_note({"ok": True, "sha": "abc1234", "owner": True, "why": ""})
     assert n == "密钥abc1234 名单有" and "SECRETVALUE" not in n
+
+
+def test_throttled_and_dispatch_path(monkeypatch, tmp_path):
+    """派单路径：cli._secrets_line 打一行、写单子事件；10 分钟内第二次不再 fetch。"""
+    import sys
+    from guji_manager.jobs import cli
+    monkeypatch.setattr(SA, "_STAMP", tmp_path / "st.json")
+    calls = []
+
+    def fake(repo=None, fetch=True):
+        calls.append(fetch)
+        return {"ok": True, "sha": "abc1234", "owner": False, "why": ""}
+    monkeypatch.setattr(SA, "refresh_env", fake)
+    ev = []
+
+    class _DB:
+        def __call__(self, fn, *a, **k):
+            ev.append((a, k))
+    monkeypatch.setattr(cli.S, "DB", lambda: _DB())
+    monkeypatch.setattr(cli.S, "who", lambda: "m1")
+    cli._secrets_line(77)
+    cli._secrets_line(77)
+    assert calls == [True, False]                 # 第二次 10 分钟内：不 fetch
+    assert ev and ev[0][0][0] == 77 and "名单无" in ev[0][0][3] and ev[0][1]["level"] == "warn"

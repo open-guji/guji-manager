@@ -94,7 +94,7 @@ def _classify_git_err(err: str) -> str:
     return "fetch 失败（原因不明）"
 
 
-def refresh_env(repo: Path | None = None) -> dict:
+def refresh_env(repo: Path | None = None, fetch: bool = True) -> dict:
     """领单前取一次密钥仓最新 origin/main，解密后把环境变量导进**本进程**（子进程继承）；不改密钥仓的工作分支、不推任何东西，
     全程不打印值、不回传值。返回 {"ok", "sha", "owner", "why"}：``owner`` 是 GUJI_OWNER_IDS 现在有没有。
     取不到时 ``why`` 写清是没网、没权限、分支问题还是解密失败。第一版只告警不拒单（调用方负责）。"""
@@ -108,11 +108,13 @@ def refresh_env(repo: Path | None = None) -> dict:
     if repo is None:
         return {"ok": False, "sha": None, "owner": owner(), "why": "本机没有密钥仓克隆"}
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    try:
-        r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "main"], capture_output=True, text=True, timeout=60, env=env)
-    except (OSError, subprocess.SubprocessError) as e:
-        return {"ok": False, "sha": None, "owner": owner(), "why": f"fetch 没跑成（{type(e).__name__}）"}
-    why_fetch = "" if r.returncode == 0 else _classify_git_err(r.stderr)
+    why_fetch = ""
+    if fetch:
+        try:
+            r = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "main"], capture_output=True, text=True, timeout=60, env=env)
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"ok": False, "sha": None, "owner": owner(), "why": f"fetch 没跑成（{type(e).__name__}）"}
+        why_fetch = "" if r.returncode == 0 else _classify_git_err(r.stderr)
     rc, sha = _git(repo, "rev-parse", "refs/remotes/origin/main")
     if rc or not sha:
         return {"ok": False, "sha": None, "owner": owner(), "why": why_fetch or "本地没有 origin/main"}
@@ -154,3 +156,34 @@ def refresh_note(res: dict) -> str:
     if res.get("ok"):
         return f"密钥{res.get('sha')} 名单{ow}" + (f"（fetch 有问题：{res['why']}）" if res.get("why") else "")
     return f"密钥刷新失败：{res.get('why')}；名单{ow}" + (f"（本地 {res['sha']}）" if res.get("sha") else "")
+
+
+LAST_NOTE: list[str] = [""]
+_STAMP = Path("~/.cache/guji/secrets-refresh.json")
+
+
+def refresh_throttled(min_gap: float = 600.0, force: bool = False) -> tuple[dict, str]:
+    """派单模式（run-one／run-one-wait／update）用：距上次刷新不到 min_gap 秒就不再取（环境仍要重导，因为每个命令是新进程，
+    所以跳过的是 fetch，不是导出——但导出要先 fetch 才有新内容，故这里只在到点时整套做，没到点读上次的结果记录）。
+    返回 (结果, 一句话)；同时把一句话放进 runner 的心跳 note。"""
+    import json
+    import time
+    p = _STAMP.expanduser()
+    last = None
+    try:
+        last = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if not force and last and time.time() - float(last.get("t", 0)) < min_gap:
+        # 没到点：不 fetch；用本地已有的 origin/main 重导环境（上次已取过），子进程照样拿到较新环境
+        res = refresh_env(fetch=False)
+    else:
+        res = refresh_env()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({"t": time.time()}), encoding="utf-8")
+        except OSError:
+            pass
+    note = refresh_note(res)
+    LAST_NOTE[0] = note                       # runner 心跳读这里（runner 已依赖本模块，反向不 import，免循环）
+    return res, note
