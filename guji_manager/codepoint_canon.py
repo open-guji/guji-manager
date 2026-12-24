@@ -81,11 +81,14 @@ def hold_pairs() -> frozenset:
 def canon_release(ch: str | None, norm: CharNorm, *, level: str | None = "ai",
                   exempt: Callable[[str, str], bool] | None = None) -> str | None:
     """放行字 ``ch`` → 写进裁定／文本的规范字。``level`` 是人裁（human／reader）则原样返回。"""
-    if not ch or level in HUMAN_LEVELS or not norm:
+    if not ch or not norm:
         return ch
     target = norm.map.get(ch)
     if target is None or target == ch:
         return ch
+    if level in HUMAN_LEVELS:
+        # 人裁原样，唯一例外：用户定过「全书归一」的对（书码位优先于拆判豁免.tsv）且本书码位表列了，人裁也过（QTW／CV0 12-24：別→别）
+        return target if (ch, target) in force_pairs() else ch
     if (ch, target) in hold_pairs():
         return ch
     if (ch, target) in force_pairs():
