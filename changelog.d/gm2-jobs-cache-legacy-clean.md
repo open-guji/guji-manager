@@ -1,1 +1,0 @@
-- 执行机：缓存按书 ID 分之后，开跑时清掉旧布局 guji-jobs-cache/<册号>/ 目录（不再读、白占盘）；单子结束的清理日志说明清的是工作区里的 cache／products／data_full，不含共享的 guji-jobs-cache。
