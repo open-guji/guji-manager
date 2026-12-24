@@ -1,2 +1,0 @@
-换包干跑新增「排除名单清空旧字」检查（`swap/excluded_check.py`，CV2 三史归因）：新包 char_decide 里被 pipeline 排除名单排掉（admit=False、doubts 含 excluded、evidence.excluded 以 pipeline 开头；人排的 human: 不算）的格，若旧书文同格号有真字、且对照表里该格是「删」或新字空／□，按（页，列）汇总，进 problems 拦下待核（整列会丢）。放行：`GUJI_SWAP_EXCLUDED_OK="页:列=理由;…"`（理由必填，记 stderr）。要新包产物在本机 `<ws>/products/<册>/char_decide`，没有就在 notes 里说没查。按格号对不比坐标（包坐标与 cord 不同系）。验证：三国志 01 册 ★main 包对旧书文，命中 5、51、179 页 col1「欽定四庫全書」各 6 格。
-12-24 补：人点的排除（evidence.excluded 以 human 开头，史記／全唐文「无法识别／破损」）旧书文有字的单列在 notes 提示（不拦）：重跑后这些格在 cv 里被排除名单采信（human,gate,pipeline 三档），文本层不出字，换包会丢。
