@@ -848,3 +848,10 @@ def test_undo_hist_check_accepts_landweb_title_when_over_40_cells():
     assert not L.undo_hist_check([hand, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]        # 别人手改成同字：不认
     early = {**big, "ts": "2026-12-24T07:00:00+00:00"}
     assert not L.undo_hist_check([early, par], "顏", "顔", pair_ts=pair_ms, item="pi_9", a="55:5:5")[0]       # 时间早于 pair 票：不认
+
+
+def test_nochar_unlanded_ignores_placeholder_chars(monkeypatch):
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
+    for ph in ("□", "〓", "▣"):
+        assert not L.nochar_unlanded({"choice": "unrec"}, {"c": ph})              # 书文已是无字占位：一致，不列
+    assert L.nochar_unlanded({"choice": "unrec"}, {"c": "一"})
