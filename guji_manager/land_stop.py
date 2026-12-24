@@ -235,7 +235,8 @@ def box_match(b, l, sh=(0.0, 0.0), others=(), iou_min: float = 0.5) -> tuple[boo
     if io >= iou_min:
         return True, io, ""
     cx, cy = sb[0] + sb[2] / 2, sb[1] + sb[3] / 2
-    if l[0] <= cx <= l[0] + l[2] and l[1] <= cy <= l[1] + l[3] and io >= 0.15:
+    thin = min(sb[2], sb[3]) < 0.45 * max(sb[2], sb[3]) or min(l[2], l[3]) < 0.45 * max(l[2], l[3])   # 只对扁薄框（单横「一」）：正常方格偏了半格不能算框偏
+    if thin and l[0] <= cx <= l[0] + l[2] and l[1] <= cy <= l[1] + l[3] and io >= 0.15:
         if all(_iou(sb, o) <= io for o in others if o is not l and list(o) != list(l)):
             return True, io, "框偏"
     return False, io, ""
