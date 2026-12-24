@@ -544,6 +544,8 @@ def _backfill_meta(p: dict) -> dict:
     meta = {k: p.get(k) for k in ("channel", "tier", "verdict", "cov", "verify") if k != "tier" or p.get(k)}
     if "ocr_channel" in p:
         meta["channel"] = p["ocr_channel"]
+    if p.get("seg_flags"):       # 切分旗（lib_backfill.seg_flags，只记旗不跳过）：事件重放时也进入库证据
+        meta["seg_flags"] = p["seg_flags"]
     return meta
 
 
@@ -728,6 +730,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                   withdraws=(), ts_of=lambda _i: None, frame_on: bool | None = None) -> ConsumeResult:
     """`glyphdb_admit` 的逐条进库（拆出来只为外面能包一层 `_OCC_BOOKS`）。按人裁时间顺序处理，同一格以最后一票为准。"""
     bind_memo: dict = {}
+    seg_memo: dict = {}
     if frame_on is None:
         frame_on = _frame_on()
     import cv2
@@ -999,12 +1002,16 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             from .._cv import evict_instance
             evict_instance(db, twin)
             res.updated += 1
+        # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
+        # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
+        sf = _seg_flag_of(book, patch_from, seg_memo)
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
             evidence={"event": e.id, "batch": e.batch, "ts": e.ts,
                       "conversion": bool(e.payload.get("conversion")),
-                      "shape": shape, "level": lv, **_cluster_evidence(e)},
+                      "shape": shape, "level": lv, **_cluster_evidence(e),
+                      **({"seg_flags": sf} if sf else {})},
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids
@@ -1043,6 +1050,19 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             res.skipped += 1        # admit_instance 的幂等闸：已进过库
         _apply_approx(db, db_id, shape, e)
     return res
+
+
+def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
+    """某格（现行格键）的切分旗；只读页产物，同一格只算一次。读不到页产物、装的 cv 太旧、键不规范：返回 {}。"""
+    k = (book, key)
+    if k not in memo:
+        try:
+            from .._cv import products_root
+            from ..seg_flags import seg_flags
+            memo[k] = seg_flags(Path(products_root()), book, [key]).get(key, {})
+        except Exception:      # noqa: BLE001
+            memo[k] = {}
+    return memo[k]
 
 
 def _ai_variant_pool_on() -> bool:

@@ -41,6 +41,9 @@ from __future__ import annotations
 from ..products_io import DECIDE_STEPS
 from ..products_io import decide_pages, is_decide_step
 from ..products_io import RULING_STEP
+from ..seg_flags import seg_flags  # noqa: F401  （原在本模块，搬到 seg_flags.py 避免 consumers 反向依赖 ops 成环）
+
+
 from ..variant_pool import has_variant_partner  # noqa: F401  （叶子模块：consumers 也用，放这里会成环）
 
 import collections
@@ -690,6 +693,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
             stat["前册已拦"] += len(cand.pop(ch))
         if not cand:
             continue
+        flags_b = seg_flags(root, b, [k for ks in cand.values() for k in ks])
         verifier = verifier or Verifier()
         ctx = RunContext(load_book(b), ProductStore(), cache, log=lambda *_: None)
         n0 = len(picks)
@@ -721,6 +725,9 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
                 is_weak = r.get("channel") in tier_c
                 meta = {"channel": r.get("channel"), "tier": "c" if is_weak else "b", "verdict": ev.get("verdict"),
                         "cov": ev.get("cov"), "patch_key": pk}
+                if k in flags_b:      # 只记旗不跳过（CV0 12-24）：写进事件和入库证据，报告里单列，要查随时能捞
+                    meta["seg_flags"] = flags_b[k]
+                    stat["切分旗命中(只记旗)"] += 1
                 if not v.pop("ok"):
                     stat["核验不过"] += 1
                     rejected.append({"key": k, "char": ch, **meta, **v})
@@ -786,6 +793,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
            "variant_flag_list": [[v[0].split(":", 1)[0], k.split("|")[0], k.split("|")[1], len(v)] for k, v in sorted(variant_flag.items()) if len(v) >= 5],   # 出单：书、字、伴字、枚数；只看入库满 5 枚的字对
            "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
            "lib_before": {"instances": n_before, "chars": chars_before},
+           "seg_flagged": [{"key": k, "char": ch, **meta.get("seg_flags", {})} for ch, k, _p, meta, _v in picks if meta.get("seg_flags")],
            "rejected": rejected, "picked": [{"key": k, "char": ch, **meta, **v} for ch, k, _p, meta, v in picks]}
     if pool:
         import pickle
@@ -913,7 +921,8 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
         n += bool(db.admit_instance(
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
-                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v},
+                      **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v,
+                      **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {})},
             page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
     rep["admitted"] = n
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）
