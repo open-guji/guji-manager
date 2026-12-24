@@ -363,3 +363,13 @@ def test_measure_for_variant_reads_only_the_cv3_passlist(monkeypatch, tmp_path):
     assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="X")
     monkeypatch.setattr(G, "_stopped", lambda b, p: True)                          # 被停放
     assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W")
+
+
+def test_measure_class_only_keeps_landed_cells_new_release_blocked(monkeypatch):
+    """CV0 12-24：户/戸 33 格按「机器测量」补依据，只认已落字（现字已是 AI 字）；新放要过关清单，名单空＝放不了。"""
+    from guji_manager import ai_hold as H
+    monkeypatch.setattr(H, "pair_clf_listed", lambda book, a, b: False)
+    assert H.ai_overwrite_hold("戸", "戸", "vision", book="全唐文", basis_class="机器测量") is None      # 已落字：不退
+    assert H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量")              # 新放：挂待审
+    monkeypatch.setattr(H, "pair_clf_listed", lambda book, a, b: True)
+    assert "只认已落字" not in (H.ai_overwrite_hold("户", "戸", "vision", book="全唐文", basis_class="机器测量") or "")

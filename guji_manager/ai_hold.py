@@ -868,6 +868,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
             return None
         return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
+    if (basis_class == BC.MEASURE and new and cur != new and not (same is not None and cur and same(cur, new)) and not nod
+            and not (cur and pair_clf_listed(book, cur, new))):
+        # 机器测量只认已落字的格（户／戸 33 格，CV0 12-24）：已落＝书文现字已是这个字，上面 cur==new 就放过了；新放要这本书过了 CV3 过关清单、含这个字（名单现为空＝新格放不了）
+        return f"机器测量只认已落字的格：这本书的 CV3 过关清单里没有「{cur}」→「{new}」这一对，不能新放，挂待审"
     if nod:                                          # 用户逐批点过头的逐格例外：只免「AI 文意不改现字」这一道
         return None
     if basis_class in NOT_VISION_ONLY_CLASS and basis in vision_only_basis():
