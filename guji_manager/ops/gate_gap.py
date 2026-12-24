@@ -54,8 +54,11 @@ def scan_ws(ws: str) -> dict:
                 if not more:
                     break
                 since = nxt
-    dang = [v for k, v in dropped.items() if k not in live_ids and v[4] not in live_u[v[0]]]
-    return {"ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang),
+    from ..ai_hold import blocked_human
+    dang_all = [v for k, v in dropped.items() if k not in live_ids and v[4] not in live_u[v[0]]]
+    held = [v for v in dang_all if v[4] is not None and blocked_human(ws, v[0], int(v[4]))]     # 在不落人裁格.tsv 里＝有意挡住，不报
+    dang = [v for v in dang_all if v not in held]
+    return {"有意挡住（不落人裁格.tsv）": len(held), "ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang),
             "by_batch": dict(collections.Counter(v[1] for v in dang).most_common(15))}
 
 

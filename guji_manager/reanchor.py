@@ -33,6 +33,10 @@ def build(ws: str, old_ids: list[str], space: str | None = None) -> tuple[list[d
         if rev is None:
             skip.append((oid, f"册 {book} 没设 source_rev，不用补"))
             continue
+        from .ai_hold import blocked_human
+        if row.get("u") is not None and blocked_human(ws, book, int(row["u"])):
+            skip.append((oid, "这格在不落人裁格.tsv（有意不补锚）"))
+            continue
         e = decision_row_to_event(row)
         t = e.setdefault("target", {})
         a = t.setdefault("anchor", {}) if isinstance(t.get("anchor"), (dict, type(None))) else {}
