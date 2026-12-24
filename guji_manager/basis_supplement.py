@@ -69,6 +69,16 @@ class Ctx:
         from . import ai_hold as H
         return H.pack_machine_char(self.ws, vol, key, u)
 
+    def pack_problem(self, vol) -> str | None:
+        """这册的现行包为什么不能信（None＝可信）；带取包命令，让书线照做。"""
+        from . import ai_hold as H
+        d = H._pack_vol_dir(self.ws, vol)
+        fetch = f"guji products pack fetch {vol} -w <工作区目录，目录名以 {self.ws} 开头>"
+        if d is None:
+            return f"本机没有该册包（products/{vol}）。请先取现行包：{fetch}"
+        why = H._pack_main_problem(self.ws, d)
+        return f"{why}。请先取现行包：{fetch}（取回后别再跑这一册）" if why else None
+
     def clf_ok(self, pair: str) -> bool:
         from . import pair_clf_gate as G
         fp, ok = G._read_passlist()
@@ -114,10 +124,14 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     key = str(old.target.key)
     ref = ctx.pack_ref(vol, key, u)
     mach = ctx.pack_machine(vol, key, u)
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME) and (ref if cls == BC.REF_SAME else mach) is None:
+        pp = ctx.pack_problem(vol) if hasattr(ctx, "pack_problem") else None
+        if pp:
+            return "跳过", f"{cls}要对现行包核，但包不能信：{pp}", old.id, None
     if cls == BC.REF_SAME and ref != ai:
-        return "跳过", f"整理本字（取自现行包）「{ref or '取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
+        return "跳过", f"整理本字（取自现行包）「{ref or '包里这格取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
     if cls == BC.MACHINE_SAME and mach != ai:
-        return "跳过", f"机器首选（取自现行包）「{mach or '取不到'}」≠ AI 字「{ai}」", old.id, None
+        return "跳过", f"机器首选（取自现行包）「{mach or '包里这格取不到'}」≠ AI 字「{ai}」", old.id, None
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     if var:

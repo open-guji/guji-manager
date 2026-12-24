@@ -134,3 +134,14 @@ def test_read_list_needs_columns(tmp_path):
     p.write_text("书\t册\tu\n史記\t2\t5\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         BS.read_list(p)
+
+
+def test_untrusted_pack_says_fetch_current_pack():
+    class C(Ctx):
+        def pack_problem(self, vol):
+            return "本机没有该册包（products/02）。请先取现行包：guji products pack fetch 02 -w X"
+    for cls, kw in (("整理本同字", dict(ref=None)), ("机器首选同字", dict(mach=None))):
+        r, why, *_ = one(_row(cls=cls, expl="说明", src="a.json"), [_ai()], C(**kw))
+        assert r == "跳过" and "请先取现行包" in why and "guji products pack fetch" in why
+    r, why, *_ = one(_row(), [_ai()], C(ref="髙"))              # 包可读、字不同：不是包的问题
+    assert "只认同一个字" in why
