@@ -37,14 +37,15 @@ on:
         default: false
 
 env:
+  GUJI_DB_NO_GLYPH: "1"   # 12-24 GM2 急件：汉书 26/52、史記、康熙整簇点选的册，not_gold 修好（GM2 通知版本号）前不让事件消费进字形库；db push/sync 一概不碰字形库。恢复=GM2 通知新版本后去掉这行
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（仓外，见 owner_ids；仓库 secret 没设时为空，走过渡期退路）
   CV_TAG: v0.10.69
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: ""   # 全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）；12-22 03:11Z 曾因 QTW 裁图工具疑错位暂停，03:27Z QTW 核清放开（总管转）
+  COLLECT_EXCLUDE: "96mid1ogzk,993dm79nup,988g89tszv,99k3i35yww"   # 12-23 13:05Z 脉经也暂不收（切分档带字人裁 1:48:8:13、3:41:4:11 等用户点卡，收单人裁路径会落回）； 12-23 殿本暂不收（等 ZM 落完归一表还原 125 格、总管令；写完后改回空）； 全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）；12-22 03:11Z 曾因 QTW 裁图工具疑错位暂停，03:27Z QTW 核清放开（总管转）
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
-  GUJI_COLLECT_SKIP_VOLS: "96mid1ogzk:01,02,03,05;995ejelvk0:046"   # 殿本 1.x 册（01/02/03/05，text_version 主版本≠0）：收单推 swap/<书>-1x 要开 PR，12-05 与 land-web 抢同一分支卡死册01；这几册网站票改只走 guji land-web（总管 12-05 定）。1.x 册升 0.x 以外的新册出现时要补进来
+  GUJI_COLLECT_SKIP_VOLS: "96mid1ogzk:01,02,03,05;995ejelvk0:046;98y6h42f41:1"   # 殿本 1.x 册（01/02/03/05，text_version 主版本≠0）：收单推 swap/<书>-1x 要开 PR，12-05 与 land-web 抢同一分支卡死册01；这几册网站票改只走 guji land-web（总管 12-05 定）。1.x 册升 0.x 以外的新册出现时要补进来
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
@@ -140,8 +141,8 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
-          restore-keys: collect-all-v2-${{ matrix.book }}-
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v3' || 'v2' }}-${{ matrix.book }}-${{ github.run_id }}
+          restore-keys: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v3' || 'v2' }}-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
         id: bt
         if: steps.gate.outputs.skip != 'true'
@@ -207,7 +208,7 @@ jobs:
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
         # 12-23 08:05Z 总管/GM2 令：settle-sync 误把 admin 自确认的读者票当落定裁定关卡（MJ 脉经 1 册 6 张），修 plan() 前整步跳过；修好、GM2 发版后删这个 false
-        if: false && always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        if: always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
@@ -264,7 +265,7 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v3' || 'v2' }}-${{ matrix.book }}-${{ github.run_id }}
       - name: 删该书旧缓存（只留本轮这份）
         if: success() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
@@ -272,8 +273,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          keep="collect-all-v2-${{ matrix.book }}-${{ github.run_id }}"
-          gh cache list --key "collect-all-v2-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
+          keep="collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v3' || 'v2' }}-${{ matrix.book }}-${{ github.run_id }}"
+          gh cache list --key "collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v3' || 'v2' }}-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
             [ "$k" = "$keep" ] && continue
             gh cache delete "$k" || echo "删不动 $k（忽略）"
           done
