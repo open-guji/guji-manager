@@ -39,7 +39,7 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si():
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
         assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字") is None             # 有整理本／参校本同字这条独立依据才放
-        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇")       # 登记的同义异体对：不论通道
+        assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇", basis_class="整理本同字")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）
     assert H.ai_overwrite_hold("己", "已", "", selfrev=True) is None           # 自审里混用字组照放
@@ -90,7 +90,7 @@ def test_vision_only_table_only_tightens(monkeypatch):
 def test_vision_only_unbacked_shared_helper():
     assert H.vision_only_unbacked("vision", "本", None) and H.vision_only_unbacked("blind2", "本", "木")
     assert not H.vision_only_unbacked("vision", "本", "本", basis_class="整理本同字") and H.vision_only_unbacked("vision", "本", "本") and H.vision_only_unbacked("vision", "本", "异", basis_class="整理本同字") and not H.vision_only_unbacked("wenyi", "本", None)
-    assert not H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True)
+    assert H.vision_only_unbacked("vision", "本", "木", same=lambda a, b: True, basis_class="整理本同字")      # 整理本同字只认同一个字，登记同义不算（CV0 22:50Z）
 
 
 def test_settle_does_not_close_card_for_vision_only_ai_event():
@@ -111,7 +111,7 @@ def test_selfrev_batch_also_goes_through_keep_existing_gate():
         assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, selfrev=True, ref="摇", basis_class="整理本同字")      # 登记的同义异体对：任何依据都不改现字
     assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
     assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
-    assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
+    assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子", basis_class="整理本同字") is None          # 补 □ 有整理本同字：可
 
 
 def test_replay_dianben_17_carved_variants_all_held():
