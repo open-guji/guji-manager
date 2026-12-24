@@ -78,7 +78,7 @@ def test_unreadable_passlist_logs_reason(tmp_path, monkeypatch, caplog):
 
 
 def test_merged_upper_across_pairs(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(n=150), _row(pair="德徳", n=150)]))   # 合并 N=300
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(n=150), _row(pair="吕呂", n=150)]))   # 合并 N=300
     assert not G.unaccepted(_rec(), "B1")
 
 
@@ -141,3 +141,16 @@ def test_data_dir_and_cv_repo_must_agree(tmp_path, monkeypatch):
     assert G.unaccepted(_rec(), "B1")                     # 两份不一致：一律不放
     (d / G.PASS_REL).write_text(open(new,encoding="utf-8").read(), encoding="utf-8")
     assert not G.unaccepted(_rec(), "B1")                 # 一致：放
+
+
+def test_only_user_allowed_pairs(tmp_path, monkeypatch, caplog):
+    for pair in ("髙高", "吕呂", "从從", "黃黄", "彙彚", "卽即", "増增"):
+        monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(pair=pair)]))
+        assert not G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": pair}}), "B1"), pair
+    for pair in ("徳德", "逺遠", "別别", "壯莊"):                     # 先不接的两对、清单里混进的名单外字对
+        monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(pair=pair)]))
+        with caplog.at_level("WARNING"):
+            assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "pair": pair}}), "B1"), pair
+    assert "不在用户准许的名单里" in caplog.text
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(), _row(pair="別别")]))     # 名单外的行不放，名单内的不受影响
+    assert not G.unaccepted(_rec(), "B1")
