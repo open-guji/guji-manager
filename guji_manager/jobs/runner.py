@@ -3093,6 +3093,34 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+
+def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
+    """没推的改动全是 feedback/uid/*.jsonl，且这些文件里「库里没有的行」都是执行机跑单自己写的本机账（rerun／ab 的 uid 步
+    ``--no-push`` 只入本机、不推中心库，12-24 史記副本 cc-B-33 因此一直报「有没推的改动」）：不算没推。
+    真有别人写的、库里没有的行（by 不是 cc- 开头的执行机名），仍判没推。读库失败按没推处理。"""
+    if not dirty or not all(re.fullmatch(r"feedback/uid/[^/]+\.jsonl", d) for d in dirty):
+        return False
+    try:
+        from ..char_track import _http_query as Q
+        wsid = json.loads((Path(ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+        for rel in dirty:
+            rows = []
+            for ln in (Path(data) / rel).read_bytes().splitlines():
+                if ln.strip():
+                    rows.append(json.loads(ln))
+            ids = [r["id"] for r in rows if r.get("id")]
+            have: set[str] = set()
+            for i in range(0, len(ids), 70):
+                ch = ids[i:i + 70]
+                have |= {r[0] for r in Q(f"SELECT id FROM uid_ledger WHERE ws=? AND src_path=? AND id IN ({','.join('?' * len(ch))})",
+                                         [wsid, rel] + ch)}
+            for r in rows:
+                if r.get("id") not in have and not str(r.get("by") or "").startswith("cc-"):
+                    return False
+        return True
+    except Exception:  # noqa: BLE001 —— 判不清就按没推
+        return False
+
 def _central_unsaved(ws: Path) -> str | None:
     """中心库检出 ``ws`` 有没推回中心库的东西（相对基准的本地改动、glyph.db 没导出的改动）就返回原因；都没有返回 None。
     读不出同步状态或判不清也返回原因（判不清就不删）。"""
@@ -3101,8 +3129,14 @@ def _central_unsaved(ws: Path) -> str | None:
         data = data_dir(ws)
         st = read_state(data)
         if st is None:
+            try:
+                if data.is_dir() and not any(f.is_file() for f in data.rglob("*")):
+                    return None               # 空目录：没有任何东西可丢（12-24 cc-B-26 993dm79nup），直接可清
+            except OSError:
+                pass
             return "没有同步状态，判不清"
-        if local_changes(ws, None):
+        dirty = local_changes(ws, None)
+        if dirty and not _uid_leftover_only(ws, data, dirty):
             return "有没推的改动"
         db = ws / "output" / "glyph.db"
         if db.exists():
