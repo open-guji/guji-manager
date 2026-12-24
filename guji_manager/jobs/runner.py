@@ -652,24 +652,6 @@ class Job:
                                     "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
 
-    def warm_after_base(self) -> None:
-        """铺好底包后再预热字块图：准备脚本里的 `cache warm` 跑在底包铺好之前，没有切分产物，每页都是「0 个字块」且不报错
-        （12-23 #31516 全上古文 001：23 条人裁拿不到现格字块图，char_decide 才失败）。这里用本单自己的环境（缓存目录同 char_decide）
-        在产物就位后重热；册里有人裁、却一个字块都没渲出来，当场停下（不等到 char_decide）。"""
-        sp = self.spec
-        if self.dry or not sp.get("book") or not self.ws:
-            return
-        if not (self.prep_human_n or 0):
-            self.ev("册里没有人裁，不预热字块")
-            return
-        out = self.guji("cache", "warm", "--book", sp["book"], "-w", self.ws, "--jobs", "4", write=True)
-        n = warm_blocks(out)
-        line = (out.strip().splitlines() or [""])[-1]
-        self.ev(f"预热字块（底包就位后）：{redact(line)[:200]}", data={"warm_blocks": n})
-        if n == 0:
-            raise StageError("failed", f"册里有 {self.prep_human_n} 条人裁，但预热字块一个都没渲出来（0 个字块）：底包产物没就位或路径／标签对不上；"
-                                       f"不往下跑，免得 char_decide 才报认不了格。输出末行：{redact(line)[:200]}")
-
     def pin_book_code(self) -> None:
         """spec `book_code`：把书仓 code/ 换成钉的提交、核与 k<N> 清单一致（`book_code_pin.swap`）；收尾 `unpin_book_code` 还原。"""
         bc = self.spec["book_code"]
@@ -1840,7 +1822,6 @@ class Job:
                         self.step("uid", self.uid_sync)
                     if (sp.get("steps") or {}).get("from"):
                         self.step("basecheck", self.base_check)
-                    self.step("warm", self.warm_after_base)
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
@@ -3112,12 +3093,6 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
-
-
-def warm_blocks(out: str) -> int | None:
-    """`guji cache warm` 输出里的字块总数（各页「N 个字块」相加；读不出返回 None）。"""
-    nums = [int(x) for x in re.findall(r"(\d+)\s*个字块", out or "")]
-    return sum(nums) if nums else None
 
 def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
     """没推的改动全是 feedback/uid/*.jsonl，且这些文件里「库里没有的行」都是执行机跑单自己写的本机账（rerun／ab 的 uid 步
