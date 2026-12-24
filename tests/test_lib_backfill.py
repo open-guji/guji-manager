@@ -575,3 +575,15 @@ def test_select_pair_form_changed_char_never_exemplar():
     pool: list = []
     cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
     assert pool == ["001:1:1:1"] and cand == {"樹": ["001:1:2:1", "001:1:3:1"]} and stat["pair_form分类器改字→不入刻例"] == 1
+
+
+def test_select_released_by_pair_form_blocked_even_if_char_unchanged():
+    """CV0 12-24 22:15Z：放行靠 pair_form（字没被改，只是它放行的待审格／缺字格）也挡；与「字被改过」两种情况都要有。"""
+    cells = {"001:1:1:1": {**_cell("樹", channel="match_ref"), "evidence": {"cov": 0.9, "lane": {"lane": "pair_form", "via": "pair_clf"}}},
+             "001:1:2:1": {**_cell("樹", channel="pair_form"), "evidence": {"cov": 0.9}},
+             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "尌", "to": "樹"}}},
+             "001:1:4:1": _cell("樹", channel="rare_ref")}
+    pool: list = []
+    cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert sorted(pool) == ["001:1:1:1", "001:1:2:1", "001:1:3:1"] and cand == {"樹": ["001:1:4:1"]}
+    assert stat["pair_form分类器改字→不入刻例"] == 3

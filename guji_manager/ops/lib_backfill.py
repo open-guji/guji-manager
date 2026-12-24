@@ -360,6 +360,17 @@ class LibInfo:
         return self._src[iid]
 
 
+def released_by_pair_form(r: dict) -> bool:
+    """这格是不是靠异体分类器（cv `pair_form`／`pair_clf`）放行或改字的：`evidence.pair_form`（改了字）、通道名、`evidence.lane` 的 lane／via／why 里带 pair_form／pair_clf（放待审格、缺字格的新通道）。
+    CV0 12-24 22:15Z：「放行靠 pair_form」和「字被 pair_form 改过」两种都挡；新通道的字段名以 cv 为准，这里按名字里带 pair_form／pair_clf 认。"""
+    ev = r.get("evidence") or {}
+    if ev.get("pair_form"):
+        return True
+    lane = ev.get("lane") if isinstance(ev.get("lane"), dict) else {}
+    names = (str(r.get("channel") or ""), str(lane.get("lane") or ""), str(lane.get("via") or ""), str(lane.get("why") or ""), str(ev.get("via") or ""))
+    return any(("pair_form" in n or "pair_clf" in n) and n for n in names)
+
+
 def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
            channels=CHANNELS, cap: int = CAP, tier_c=TIER_C, thin: int = THIN,
            gm: dict[str, dict] | None = None, match_ref_gap: float = MATCH_REF_GAP,
@@ -373,7 +384,7 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
     - `match_ref` 且给了 `gm`（这一册 `glyph_match` 的格记录）：放行字领先别的候选字不到 `match_ref_gap` 的不选；
     - 夹注半格靠看图裁定放行的格（`evidence.half`，cv `vis_ruling_half`）不选，有人裁的另走人裁入库；
     - 字形对照判「异」的格（`evidence.verdict == "diff"`）不选；
-    - 异体分类器 pair_form 改了放行字的格（`evidence.pair_form`）不选（不能拿分类器自己的判断当刻例）；
+    - 异体分类器 pair_form 改了放行字、或靠它放行的格（`released_by_pair_form`）不选（不能拿分类器自己的判断当刻例）；
     - 同义异体字、放行字＝整理本字（`ref_of` 读 align_ref；`REF_ONLY_CHANNELS` 兜底）的格不选，进待核池（`pool`；书层归一字对 `fold_chars` 除外）；
     - 按文意定的字组（`CONTEXT_CHARS`）不选；该格已在库、已有人裁、曾被撤过库的不选。"""
     check_channels(channels)
@@ -389,7 +400,7 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
         if (r.get("evidence") or {}).get("verdict") == "diff":
             stat["对照判异"] += 1          # 定字时字形对照判「异」：多是切坏、带框线或邻字的格（史记 11-19 抽查 11/11 是坏格）
             continue
-        if (r.get("evidence") or {}).get("pair_form"):
+        if released_by_pair_form(r):
             # cv 第 7 步 pair_form（异体分类器）改了放行字：这是分类器自己的判断，不能当刻例再去训练、佐证它自己（CV0 12-24 22:11Z）；
             # 不管伴字有没有出现、有没有人裁，一律不自动入库（人裁另走人裁入库）。
             stat["pair_form分类器改字→不入刻例"] += 1
