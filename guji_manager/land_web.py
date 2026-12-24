@@ -1597,6 +1597,7 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     from .collect import apply_edits, reconcile_char_edits
     from .formats.guji_char_cord import dumps
     from .swap.booktext import do_book
+    sparse_vols(wt, text_id, [], write=sorted({s for _c, _v, s, *_ in todo}))      # 改字要整册文件（cord、实体、标点跟着）
     stamp = dt.datetime.now(dt.timezone.utc)
     ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = root / "runs" / f"{text_id}-revert-{time.strftime('%Y%m%dT%H%M%S')}"
