@@ -5,7 +5,7 @@
 GM4 出类定义/抽样页/回收进 dataset（char-groups/release-audit/）。方案文档：ai-team domain/GM/GM4/形近字组benchmark-A实施清单-1206.md。
 
 框：中心库 events 里 stream=events、kind=confirm、level∈(ai,machine)、带 u、选定字属某形近组、该格没有 level=human 的 confirm。
-层＝组类型（wenyi／near／variant，一字多组取 wenyi>near>variant）×放行通道（ref／rare／w3／ai／other）。
+层＝组类型（wenyi／near／variant，一字多组取 wenyi>near>variant）×放行通道（ref／rare／w3／pclf（异体分类器）／ai／other）。
 抽法：固定种子，按 sha1(种子|ws|册|u) 取最小 k 个——同框同种子逐位相同；已抽过的格走 --ledger 不再抽。
 汇总：每层累计 n、错数、95% 上界（0 错＝3/n）；门槛＝每层累计 300 格 0 错（证 ≤1%）；任何层错放>0 立刻标红。
 金标只收 level=human；AI 预判是银标，不进汇总。只读中心库，不写任何东西。令牌 GUJI_DATA_TOKEN_READ，不打印。
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 SQL_URL = "https://data.open-guji.com/v1/sql?branch=main"
-CH = {"match_ref": "ref", "rare_ref": "rare", "witness3": "w3"}
+CH = {"match_ref": "ref", "rare_ref": "rare", "witness3": "w3", "pair_clf": "pclf"}
 RANK = {"wenyi": 0, "near": 1, "variant": 2}
 TARGET_N = 300          # 每层累计格数门槛：0 错证错误率 ≤ 3/300 = 1%
 DEFAULT_SEED = "20261207"
@@ -38,7 +38,8 @@ CHCOND = {
     "ref": "level='machine' AND source='match_ref'",
     "rare": "level='machine' AND source='rare_ref'",
     "w3": "level='machine' AND source='witness3'",
-    "other": "level='machine' AND ifnull(source,'') NOT IN ('match_ref','rare_ref','witness3')",
+    "pclf": "level='machine' AND source='pair_clf'",      # 异体分类器放行（cv dev 988b3b65）：自成一层抽样，不混进 other
+    "other": "level='machine' AND ifnull(source,'') NOT IN ('match_ref','rare_ref','witness3','pair_clf')",
 }
 
 Query = Callable[[str, list | None], list[list]]

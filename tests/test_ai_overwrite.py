@@ -211,3 +211,20 @@ def test_settle_vision_only_respects_basis_class():
     rest = lambda p: ["本", None, json.dumps(p), None, None, None, None, None, None, None, None, "blind2"]   # noqa: E731
     assert _vision_only_event(rest({"basis_class": "文意不明"})) and _vision_only_event(rest({"note": "文意"}))
     assert not _vision_only_event(rest({"basis_class": "文意"})) and not _vision_only_event(rest({"basis_class": "全书固定写法"}))
+
+
+def test_pair_clf_is_machine_release_not_ref_evidence():
+    """CV4 pair_clf 通道（provenance=match）：按机器放行对待，不是整理本同字的独立依据；冲突写成一句人话。"""
+    from guji_manager import pair_clf_note as N
+    from guji_manager.ops.lib_backfill import released_by_pair_form
+    ch = {"channel": "pair_clf", "provenance": "match", "evidence": {"pair_clf_admit": {"pair": "髙高", "char": "髙"}}}
+    assert N.is_pair_clf(ch) and released_by_pair_form({"channel": "pair_clf", "evidence": {}})       # 不入刻例
+    # 事件载荷没有 ref（整理本字）时，basis 是看图类的不会因为 channel／provenance 变成有依据
+    assert H.vision_only_unbacked("vision", "髙", None) and H.ai_overwrite_hold("高", "髙", "vision", ref=None) is not None
+    note = N.conflict_note({"pair_clf_admit_conflict": {"pair": "髙高", "model": "髙", "ref": "高", "coord": "高", "lib_top": "高"}})
+    assert "髙" in note and "整理本是「高」" in note and "没有自动放行" in note and "坐标" not in note   # 坐标＝整理本不重复写
+    assert N.conflict_note({}) is None and N.conflict_note({"pair_clf_admit_conflict": "x"}) is None
+    from guji_manager.review.cands_attach import add_tie_partners
+    final = {"cands": [{"char": "髙", "p": 0.9, "evidence": {}}]}
+    add_tie_partners(final, {"pair_clf_admit_conflict": {"model": "髙", "ref": "高", "lib_top": "𩫖"}})
+    assert {c["char"] for c in final["cands"]} == {"髙", "高", "𩫖"}                                 # 分类器字、整理本字、库首位都摆出来

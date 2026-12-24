@@ -104,7 +104,8 @@ def add_tie_partners(final: dict, card: dict) -> int:
     """平票／铁形近对退待审时把该在候选里的字并进 cands（不在才加，``p`` 为 None、没有 a／c 证据、不进池、不改已有候选的次序与分，
     排在最后），免得人看不到该在这几个字里挑：
     - 异体平票（cv v0.12.13 ``evidence.variant_tie={char, lib_top, …}``）：char、lib_top；
-    - 铁形近对降级（cv v0.12.16 ``evidence.iron_near_pair={partner, gap, ref}``）：放行字（卡的 ``char``）、partner、ref。
+    - 铁形近对降级（cv v0.12.16 ``evidence.iron_near_pair={partner, gap, ref}``）：放行字（卡的 ``char``）、partner、ref；
+    - 异体分类器冲突留审（cv dev 988b3b65 ``evidence.pair_clf_admit_conflict={pair, model, ref, coord, lib_top}``）：model、ref、coord、lib_top。
     一个候选都没有（多半是权重／向量包故障）时不并，免得把故障顶成「有候选」。返回并进几个。"""
     if not final["cands"]:
         return 0
@@ -115,6 +116,9 @@ def add_tie_partners(final: dict, card: dict) -> int:
     inp = card.get("iron_near_pair")
     if isinstance(inp, dict):
         want += [card.get("char"), inp.get("partner"), inp.get("ref")]
+    pc = card.get("pair_clf_admit_conflict")
+    if isinstance(pc, dict):                 # 异体分类器的字与整理本字／库首位冲突：这几个字都要摆出来让人挑
+        want += [pc.get("model"), pc.get("ref"), pc.get("coord"), pc.get("lib_top")]
     have = {fc["char"] for fc in final["cands"]}
     n = 0
     for c in want:

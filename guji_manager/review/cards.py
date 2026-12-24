@@ -479,6 +479,9 @@ def cards(book: str, pages: str = "dev_set", limit: int = 400,
                     "approx": (r.evidence or {}).get("approx"),
                     # 异体平票退待审（cv v0.12.16 evidence.variant_tie={char,lib_top,channel,gap,side}）：候选要带这两个字；没有就不带这个键
                     **({"variant_tie": r.evidence["variant_tie"]} if (r.evidence or {}).get("variant_tie") else {}),
+                    # 异体分类器放行时与整理本／库首位冲突、留待审（cv dev 988b3b65 evidence.pair_clf_admit_conflict={pair,model,ref,coord,lib_top}）：
+                    # 候选要带分类器的字和整理本字；没有就不带这个键。放行了的（evidence.pair_clf_admit）不在这里，按机器放行对待。
+                    **({"pair_clf_admit_conflict": r.evidence["pair_clf_admit_conflict"]} if (r.evidence or {}).get("pair_clf_admit_conflict") else {}),
                     # 铁形近对降级（cv v0.12.16 evidence.iron_near_pair={partner,gap,ref}）：候选要带放行字、partner、ref；没有就不带这个键
                     **({"iron_near_pair": r.evidence["iron_near_pair"]} if (r.evidence or {}).get("iron_near_pair") else {}),
                     # 失效老裁决（overview#403 缺口 A）：当时裁的（定字台裁决形状）+ 时间/批次/绑定状态，
