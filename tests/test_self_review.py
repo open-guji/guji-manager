@@ -117,3 +117,17 @@ def test_selfrev_env_one_is_not_open(tmp_path, monkeypatch):
 def test_ji_yi_si_never_self_reviewed(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, [ROW.replace("甲", "已")])
     assert not H.self_reviewed("ws1", "4", 123, "已")[0]
+
+
+def test_cell_file_rows_are_marked_selfrev(monkeypatch):
+    """点名表路径（MJ 用的写法）也打 _selfrev 标：AI 级且批未复核→打；批已复核／人裁级→不打。打了标就过同一段 route_event_vote（三种冲突都不落）。"""
+    from guji_manager import land_web as L
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: b == "R-ok")
+    assert L.cell_is_selfrev("ws", {"level": "ai", "batch": "mj-selfrev-1"}) is True
+    assert L.cell_is_selfrev("ws", {"level": "ai", "batch": None}) is True
+    assert L.cell_is_selfrev("ws", {"level": "ai", "batch": "R-ok"}) is False
+    assert L.cell_is_selfrev("ws", {"level": "human", "batch": "x"}) is False
+    # 点名行进主循环时就是 _from_event=True 的票，带 _selfrev，和 --from-batch 同一分流：遇读者票不落
+    v = _ai_vote(_cell_file=True, _cf_level="ai", _selfrev=True)
+    assert _route(v, reader_prior={("4", 123): {"乙"}})[0] is False
+    assert _route(v, prior={("4", 123): {"ts": "2026-12-01T00:00:00Z", "shape": "乙", "v": "confirm"}})[0] is False

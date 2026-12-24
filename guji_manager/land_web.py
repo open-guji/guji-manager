@@ -1065,6 +1065,13 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
     return False
 
 
+def cell_is_selfrev(ws: str, c: dict) -> bool:
+    """点名表（--cell-file）的一格是不是靠本书自审放行的：AI 级、且批没登进已复核批（_run 前面已核过它在自审清单里）。点名路径也打 ``_selfrev``，
+    和 --from-batch 过同一段 ``route_event_vote``（不盖人裁、不盖读者票）。"""
+    from .ai_hold import is_reviewed
+    return bool(c.get("level") == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"])))
+
+
 def reader_conflict(v: dict, reader_prior: dict) -> str | None:
     """同 u 已有读者票（level=reader，不论确认与否、不论本人还是会员）而字与这张 AI 票不同：返回原因。读者票高于 AI（总负责 12-24：本书自审不盖人裁、本人未收单票、会员票）。"""
     key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
@@ -1117,7 +1124,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
-                         "_cell_file": True, "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"),
+                         "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"),
                          "_cf_batch": c.get("batch") or f"cf-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{dt.datetime.now(dt.timezone.utc):%Y%m%d}"} for c in cell_votes]
     elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
