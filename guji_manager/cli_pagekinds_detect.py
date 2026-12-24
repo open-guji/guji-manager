@@ -93,6 +93,16 @@ def cmd_pagekinds_detect(args) -> int:
             left = {k: v for k, v in left.items() if v}
             if left:
                 print("低信心页没写（看联系表后用 --write-all，或手工加）：" + "；".join(f"{k} {PKD.fmt_ranges(v)}" for k, v in left.items()))
+            gx_pages = todo.get("guanxian") or []
+            if gx_pages:
+                recipe, bad = PKD.guanxian_recipe(book, gx_pages)
+                new2, n = PKD.merge_params_into_yaml(f.read_text(encoding="utf-8"), recipe)
+                if new2:
+                    f.write_text(new2, encoding="utf-8")
+                    print(f"官衔页列窗等页级参数已写（{n} 项；vline_overrides、各步 expected_cols_pages、col_kind_pages 全 body）。"
+                          "官衔页还要走职名页分支（page_kinds.roster 同页，需 cv 放宽 guanxian 与 roster 同页）。")
+                if bad:
+                    print(f"✗ 官衔页 {bad} 算不出列窗（认不出书名框或框外没有衔名列），请看图手写。")
             print("写完后：看联系表或叠图确认，再重跑受影响的步（页型进 Step 参数指纹，旧产物会过期）。")
     return 1 if (res["new_pages"] or res["disagree"]) else 0
 
