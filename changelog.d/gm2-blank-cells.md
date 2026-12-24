@@ -1,0 +1,1 @@
+- `uid_book_diff --products <包产物根>`：账有书无的格按包产物分成 空格 BLANK_CELL（包标无墨／整页空／列首列尾）、有墨无字 INK_NO_TEXT（真缺字，列清单）、挪格 U_MOVED_OTHER_END，剩下的 LEDGER_ONLY／PAGE_BOOK_SHORT 就是判不出；新指标 BLANK_CELLS、INK_NO_TEXT_CELLS、U_MOVED_OTHER_END_CELLS，真错位不再含空格。不给 --products 行为不变。新模块 `ops/blank_cells.py`。
