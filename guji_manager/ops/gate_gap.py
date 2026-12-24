@@ -58,7 +58,15 @@ def scan_ws(ws: str) -> dict:
     dang_all = [v for k, v in dropped.items() if k not in live_ids and v[4] not in live_u[v[0]]]
     held = [v for v in dang_all if v[4] is not None and blocked_human(ws, v[0], int(v[4]))]     # 在不落人裁格.tsv 里＝有意挡住，不报
     dang = [v for v in dang_all if v not in held]
-    return {"有意挡住（不落人裁格.tsv）": len(held), "ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang),
+    per = collections.defaultdict(lambda: [0, 0, 0])               # 册 → [被丢, 悬空, 有意挡住]
+    for v in dropped.values():
+        per[v[0]][0] += 1
+    for v in dang:
+        per[v[0]][1] += 1
+    for v in held:
+        per[v[0]][2] += 1
+    return {"按册（被丢,悬空,有意挡住；只列有被丢的册）": {b: x for b, x in sorted(per.items())},
+            "有意挡住（不落人裁格.tsv）": len(held), "ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang),
             "by_batch": dict(collections.Counter(v[1] for v in dang).most_common(15))}
 
 
