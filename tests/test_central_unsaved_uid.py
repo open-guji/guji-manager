@@ -45,3 +45,10 @@ def test_empty_copy_dir_is_clean(tmp_path, monkeypatch):
     assert R._central_unsaved(ws) is None
     (d / "x").write_text("1")
     assert "判不清" in (R._central_unsaved(ws) or "")
+
+
+def test_jobs_cache_dir_split_by_book_id():
+    a = R.jobs_cache_dir({"book": "001", "ws_glob": "98y4ks162q-*"})
+    b = R.jobs_cache_dir({"book": "001", "ws_glob": "995ejelvk0-*"})
+    assert a != b and a.name == "98y4ks162q" and b.name == "995ejelvk0" and a.parent == b.parent
+    assert R.jobs_cache_dir({}).name == "guji-jobs-cache"      # 没带书：仍用根目录

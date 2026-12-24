@@ -416,7 +416,7 @@ class Job:
         # 同机各单共享一个持久缓存目录（CV0 12-08）：缺省 ~/.cache/guji-jobs-cache，免得每单冷启动重建派生特征／稀见字索引；
         # 放 ~/.cache 下，低盘时 `_clean_dotcache` 照样能清。环境或单上已设 GUJI_CACHE_DIR 的不覆盖。
         if not e.get("GUJI_CACHE_DIR") and not (self.spec.get("env") or {}).get("GUJI_CACHE_DIR"):
-            e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
+            e["GUJI_CACHE_DIR"] = str(jobs_cache_dir(self.spec))
         if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
         # 文意 L2 编码器加载不了时一律报错、不悄悄弃权（12-22 CV0：不依赖自检探针的结果——探针过了之后 torch 被升级、cv<0.12.12／0.12.13–14 没有开跑前检查，
@@ -1105,7 +1105,7 @@ class Job:
 
     def _log_cache_dir(self) -> None:
         """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
-        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
+        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(jobs_cache_dir(self.spec))
         try:
             from . import cold_dirs
             cold_dirs.mark(d, self.id, getattr(self, "n", None))      # guji-cold-* 目录写单号标记，之后才清得了
@@ -3093,6 +3093,18 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+
+
+def jobs_cache_dir(spec: dict) -> Path:
+    """缺省持久缓存目录：~/.cache/guji-jobs-cache/<书 ID>。cv 的字块缓存只按册号分目录（<缓存>/<册>/…），不同书的 001 共用一处会
+    被 cv 里按册号直读、不验页戳的几处（铁证、刻例缓存兜底、anchor、rare_panel）读到别的书的字图（12-24 CV0 急件，拦 cv v0.12.21）。
+    按书 ID 分一层就不再混书。任务没带书（command／eval）仍用根目录。"""
+    base = _DOTCACHE / "guji-jobs-cache"
+    try:
+        bid = SP.book_id(spec)
+    except Exception:  # noqa: BLE001
+        bid = None
+    return base / bid if bid and spec.get("book") else base
 
 def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
     """没推的改动全是 feedback/uid/*.jsonl，且这些文件里「库里没有的行」都是执行机跑单自己写的本机账（rerun／ab 的 uid 步
