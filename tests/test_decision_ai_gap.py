@@ -27,7 +27,8 @@ def test_ai_hold(monkeypatch):
 
 def test_ai_hold_file_empty_now():
     from guji_manager import ai_hold
-    assert ai_hold.hold_rules() == []        # 12-22 QTW 抽查报完，名单撤空
+    # 12-22 QTW 抽查报完名单撤空；12-24 起只剩一类：by=claude-zuzi 来源不明的 zuzi-ai 批（Book/Agent 12-24）
+    assert ai_hold.hold_rules() and all("-zuzi-ai-" in r[1] for r in ai_hold.hold_rules())
 
 
 def test_reviewed_batches_file():
