@@ -20,24 +20,28 @@ def test_is_pair_clf_by_channel_or_evidence():
     assert not G.is_pair_clf(None)
 
 
-HDR = "\t".join(G.PASSLIST_COLS)
+import json
 
 
-def _pl(tmp_path, rows, hdr=HDR):
-    p = tmp_path / "passlist.tsv"
-    p.write_text(hdr + "\n" + "\n".join("\t".join(map(str, r)) for r in rows) + "\n", encoding="utf-8")
+def _row(pair="髙高", book="B1", n=300, k=0, clf="x", **kw):
+    return {"clf": clf, "pair": pair, "book": book, "n_exam": n, "n_err": k, "upper95": 0.0099, "exam_list": "exam/a.tsv",
+            "exam_sha256": "ab", "basis": "KX 转述", "passed": n >= 30 and k == 0, **kw}
+
+
+def _pl(tmp_path, rows, clf="x"):
+    p = tmp_path / "pair_clf_pass.json"
+    p.write_text(json.dumps({"clf": clf, "rows": rows}, ensure_ascii=False), encoding="utf-8")
     return str(p)
 
 
-def test_unaccepted_without_passlist(monkeypatch):
-    monkeypatch.delenv("GUJI_PAIR_CLF_PASSLIST", raising=False)
-    assert G.unaccepted(_rec(), "988g89tszv")            # 没有清单＝没验收
+def test_unaccepted_without_passlist(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.json"))        # 读不到
+    assert G.unaccepted(_rec(), "988g89tszv")
     assert not G.unaccepted({"channel": "match_ref"}, "988g89tszv")
 
 
 def test_passlist_accepts_only_listed_book_pair_and_fingerprint(tmp_path, monkeypatch):
-    f = _pl(tmp_path, [("x", "髙高", "B1", 300, 0, 0.0099, "exam/b1.tsv")])
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", f)
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row()]))
     assert not G.unaccepted(_rec(), "B1")
     assert G.unaccepted(_rec(), "B2")                    # 别的书
     assert G.unaccepted(_rec(), None)
@@ -45,33 +49,34 @@ def test_passlist_accepts_only_listed_book_pair_and_fingerprint(tmp_path, monkey
     assert G.unaccepted(_rec(evidence={"pair_clf_admit": {**PCA, "clf": "y"}}), "B1")         # 权重换了旧验收作废
 
 
-def test_passlist_rejects_thin_wrong_missing_cols_and_mixed_fingerprints(tmp_path, monkeypatch):
-    for rows, hdr in [
-        ([("x", "髙高", "B1", 29, 0, 0.1, "e")], HDR),                          # 考题不足 30
-        ([("x", "髙高", "B1", 300, 1, 0.02, "e")], HDR),                        # 有错
-        ([("x", "髙高", "B1", 100, 0, 0.03, "e")], HDR),                        # 合并上界 >1%（N=100）
-        ([("x", "髙高", "B1", 300, 0, 0.01, "")], HDR),                         # 考题清单位置空
-        ([("x", "髙高", "B1", 300, 0, 0.01, "e"), ("y", "德徳", "B1", 300, 0, 0.01, "e")], HDR),   # 指纹不止一个
-        ([("x", "髙高", "B1", 300, 0)], "clf\tpair\tbook\tn_exam\tn_wrong"),    # 缺列
-    ]:
-        monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, rows, hdr))
+def test_passlist_rejects_thin_wrong_missing_fields_and_row_fingerprint(tmp_path, monkeypatch):
+    for rows in ([_row(n=29)], [_row(k=1)], [_row(n=100)],                    # 不足 30／有错／合并 N=100 上界>1%
+                 [_row(exam_sha256="")], [_row(basis="")], [_row(exam_list="")],   # 缺项不收
+                 [_row(clf="y")], [{"pair": "髙高"}]):
+        monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, rows))
         assert G.unaccepted(_rec(), "B1"), rows
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(tmp_path / "none.tsv"))              # 读不到
+    p = tmp_path / "bad.json"
+    p.write_text("not json", encoding="utf-8")
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", str(p))
     assert G.unaccepted(_rec(), "B1")
 
 
 def test_merged_upper_across_pairs(tmp_path, monkeypatch):
-    f = _pl(tmp_path, [("x", "髙高", "B1", 150, 0, 0.02, "e"), ("x", "德徳", "B1", 150, 0, 0.02, "e")])   # 合并 N=300，上界≈0.0099
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", f)
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(n=150), _row(pair="德徳", n=150)]))   # 合并 N=300
     assert not G.unaccepted(_rec(), "B1")
 
 
 def test_stopped_pair_is_not_accepted(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [("x", "髙高", "B1", 300, 0, 0.0099, "e")]))
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row()]))
     st = tmp_path / "stopped.json"
     st.write_text('{"B1": ["髙高"]}', encoding="utf-8")
     monkeypatch.setenv("GUJI_PAIR_CLF_STOPPED", str(st))
-    assert G.unaccepted(_rec(), "B1")                    # 落过后用户点出不同字，该对在该书停放
+    assert G.unaccepted(_rec(), "B1")                    # 停用名单只能减
+
+
+def test_default_off_without_cv_passlist(monkeypatch):
+    monkeypatch.delenv("GUJI_PAIR_CLF_PASSLIST", raising=False)
+    assert G.unaccepted(_rec(), "B1")                    # 缺省关（cv 仓里没有过关清单也不放）
 
 
 def test_conflict_code_counts_as_variant_reason():
