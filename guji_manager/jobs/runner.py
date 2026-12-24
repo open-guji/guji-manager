@@ -79,6 +79,12 @@ class StageError(Exception):
         self.outcome, self.code, self.env = outcome, code, env
 
 
+#: cv pipeline 某步这批页全失败（或 --strict-pages 下有页失败）的退出码（cv #2322 `cli_v2.EXIT_STEP_FAILED`）
+EXIT_STEP_FAILED = 4
+#: cv 逐步失败行「✗ row_segment：188/188 页失败（p1、p2…）；首条错误：…」（汇总行「✗ 有步骤整步失败…」不算）
+_STEP_ALL_FAILED = re.compile(r"^✗ (?!有步骤)\S+：\d+/\d+ 页失败")
+
+
 def _why(lines: list[str], code: int | None = None) -> str:
     """失败输出里最能说明原因的一行。有 traceback 取它最后一行异常；没有 traceback 只认 ✗／SystemExit 行；
     都没有就直说「返回码 N，无 traceback」并带最后一行（#31211：输出里表头「RuntimeError: 字按通道」被当成了真错）。全文在日志里。"""
@@ -454,6 +460,7 @@ class Job:
                 raise StageError(outcome, f"{abort_on[1]}（本单已提前停止，不再跑后面的页）：{msg}", 1)
         code = self.proc.wait()
         self.proc = None
+        self.last_code = code
         if self.cancel.is_set():
             raise Cancelled()
         out = "".join(buf)
@@ -1452,7 +1459,7 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        return self.guji(*args, abort_on=STALE_ABORT)
+        return self.guji(*args, abort_on=STALE_ABORT, ok=(0, EXIT_STEP_FAILED))
 
     def _check_pipeline_out(self, out: str) -> None:
         sp = self.spec
@@ -1467,6 +1474,10 @@ class Job:
                     data={"lines": [redact(x) for x in first]})
             self.log.write("[run] 各步第一条失败页：\n  " + "\n  ".join(first) + "\n")
             self.log.flush()
+        if getattr(self, "last_code", 0) == EXIT_STEP_FAILED:
+            bad = [redact(ln.strip())[:300] for ln in out.splitlines() if _STEP_ALL_FAILED.match(ln.strip())]
+            raise StageError("failed", "pipeline 有步骤这批页全失败（退出码 4）：" + ("；".join(bad[:4]) or _why(out.splitlines())),
+                             EXIT_STEP_FAILED)
         m = re.search(r"⚠ (\d+) 页失败[^\n]*", out)
         if m:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
