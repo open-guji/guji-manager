@@ -31,6 +31,9 @@ EXTENT_MIN = 0.45        # 墨段横向跨度占列带宽的下限
 LCC_MIN = 0.05           # 最大连通体占墨段框的比例下限（字的笔画连成大块，污渍不会）
 MISSING_W = 0.6         # 竖带宽度 ≥ 这么多倍列宽才算「一列」
 MISSING_INK = 0.75      # 竖带墨量 ≥ 这么多倍「中位列」墨量（真缺一列约 1 倍；书口边缘字约 0.5–0.7）
+BAR_FILL = 0.70          # 剪掉黑条行后，原图里墨段框的整体墨占比仍 ≥ 此值：黑块，不算丢字（字框一般 0.15–0.6）
+BAR_PAD = 41             # ① 抹条时纵向多放宽的像素（黑条毛边）
+BAR_ROW_COV = 0.92       # 一行里墨占列带宽 ≥ 此值算「黑条行」（版框上下黑条，字的横画远不到这么宽）
 EDGE_MARGIN = 0.12      # 列的横向范围两侧各放宽这么多倍列宽再判「在外」
 
 
@@ -79,6 +82,24 @@ def _charlike(box: np.ndarray) -> bool:
     return big / box.size >= LCC_MIN
 
 
+def _trim_frame_bar(raw: np.ndarray, r0: int, r1: int, period: float) -> tuple[int, int] | None:
+    """墨段 [r0, r1) 在原图（抹条前）里，上下两头连着的版框黑条行（整行墨占列带宽 ≥ BAR_ROW_COV）先剪掉，
+    剩下的还够一个字高、墨占比也不是黑块，才算丢字；返回剪后的 (r0, r1)，没了返回 None。
+    列框纵向范围伸进版框黑条时，抹条后的残边会被当成「丢字」；黑条旁真有字没接住的，字本身仍留着。"""
+    cov = raw[r0:r1].mean(axis=1)
+    bar = cov >= BAR_ROW_COV
+    a, b = 0, len(cov)
+    while a < b and bar[a]:
+        a += 1
+    while b > a and bar[b - 1]:
+        b -= 1
+    if b - a < SEG_LO * period:
+        return None
+    if float(raw[r0 + a:r0 + b].mean()) >= BAR_FILL:
+        return None                      # 半透明的黑块（黑条被刷淡、粗点密布），也不是字
+    return r0 + a, r0 + b
+
+
 def _column_geometry(cols: list[dict], width: int) -> list[dict]:
     """每列在原图上的横向范围与有字格的 y 区间（非 blank 的格：正文与夹注）。
 
@@ -124,17 +145,27 @@ def check_page(gray: np.ndarray, page: int, step3: dict) -> list[Finding]:
     # ① 丢字：列带内的单字墨段没被字格接住。先抹掉横向粗条（版框折角、界行横线），不然框条会被当成一个字
     bars = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (int(cw * 0.9), 5)))
     blobs = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((THICK, THICK), np.uint8))   # 比笔画粗得多的黑块：版框折角
-    ink = ink & (1 - cv2.dilate(np.maximum(bars, blobs), np.ones((9, 9), np.uint8)))
+    ink0 = ink                                  # 抹条前的原图墨，判「是不是版框黑条」用
+    barmask = np.maximum(bars, blobs)
+    ink = ink & (1 - cv2.dilate(barmask, np.ones((9, 9), np.uint8)))
+    # 丢字（①）另用纵向放宽的抹条：黑条被刷淡、边缘毛糙，抹条后留下一圈残边，会被当成半个字
+    wide = cv2.morphologyEx(ink0, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (int(cw * 0.5), 25)))   # 又宽又厚的黑块（刷淡的黑条）；字的横画没有这么厚
+    ink_d = ink & (1 - cv2.dilate(np.maximum(bars, wide), np.ones((BAR_PAD, 9), np.uint8)))
     for g in geo:
         x0, x1 = int(max(0, g["x0"])) + 4, int(min(W, g["x1"])) - 4
         if x1 - x0 < 8:
             continue
-        proj = ink[:, x0:x1].sum(axis=1).astype(float)
+        proj = ink_d[:, x0:x1].sum(axis=1).astype(float)
         cov = np.zeros(H, dtype=bool)
         for a, b in g["chars"]:
             cov[int(max(0, a)):int(min(H, b))] = True
-        lost = [r for r in _runs(proj, float(x1 - x0), period)
-                if cov[r[0]:r[1]].mean() < COVER and _charlike(ink[r[0]:r[1], x0:x1])]
+        lost = []
+        for r in _runs(proj, float(x1 - x0), period):
+            if cov[r[0]:r[1]].mean() >= COVER or not _charlike(ink_d[r[0]:r[1], x0:x1]):
+                continue
+            t = _trim_frame_bar(ink0[:, x0:x1], r[0], r[1], period)
+            if t is not None and cov[t[0]:t[1]].mean() < COVER:
+                lost.append(t)
         if lost:
             out.append(Finding("dropped", page, g["col"], {"n": len(lost), "runs": [list(map(int, r)) for r in lost[:8]]}))
 

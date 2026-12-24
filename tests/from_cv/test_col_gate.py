@@ -70,3 +70,15 @@ def test_stain_and_frame_bar_are_not_characters():
     patch[rng.random(patch.shape) < 0.12] = 0                                            # 污渍碎点
     cv2.rectangle(img, (425, 410), (535, 450), 0, -1)                                    # 版框折角的粗黑块
     assert check_page(img, 1, _step3(blank={(1, 2)})) == []
+
+
+def test_frame_bar_inside_column_band_is_not_dropped():
+    """列框纵向范围伸进版框下黑条（刷淡、毛边）时，黑条残边不算丢字；同页真有字没接住的仍报。"""
+    rng = np.random.default_rng(1)
+    bar = np.full((70, 700), 255, np.uint8)
+    bar[rng.random(bar.shape) < 0.88] = 0                                                # 刷淡：粗点密布
+    bar[:6] = 0
+    img = _page()
+    img[705:775, 150:850] = bar
+    assert check_page(img, 1, _step3()) == []
+    assert ("dropped", 2) in _kinds(check_page(img, 1, _step3(blank={(1, 3)})))
