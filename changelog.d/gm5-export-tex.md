@@ -1,0 +1,1 @@
+- **新增 `guji output export tex`**（GM5）：book-text 的 char 排成 luatex-cn `.tex`（`output/tex_export.py`，转交 open-guji/book-text-util 的 `python -m book_text_util luatex gen|check`）。`--mode full|digital`，`--check` 另编译并核对「逐列对齐原书」；生成器位置用 `--util-src` 或环境变量 `GUJI_BOOK_TEXT_UTIL_SRC`。史記 99.8%、脈經 92.0% 等整书逐列对齐数见 GUJI-807。

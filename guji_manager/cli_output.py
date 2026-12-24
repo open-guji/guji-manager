@@ -4,6 +4,7 @@
 - `export format <册>`：lines.md／pages.json／norm.json（`output/guji_format_export.py`；章号、meta、拆页表按约定自动填）。
 - `export wikisource <书> -w <工作区>`：维基文库 wikitext（`output/wikisource_export.py`，书名用它自己的表，如 bxgb）。
 - `export reflow <md>`：分行 md 重排成段落（`output/reflow.py`）。
+- `export tex <book-text 版本目录>`：book-text 的 char 排成 luatex-cn `.tex`，`--check` 另编译并核对逐列对齐（`output/tex_export.py`，生成器在 book-text-util）。
 - `collation-report`：整册与整理本对勘的 HTML 报告（`output/collation_report.py`）。
 
 全部只读产物。原来 cv 起子进程跑 `scripts/` 下的脚本，现在同进程调本包模块，口径不变。
@@ -35,15 +36,17 @@ def _export_pages(book: str, pipeline: str, spec: str) -> tuple[str, list[int]]:
 
 def cmd_export(args) -> None:
     from ._cv import reports_root
-    if args.action in ("reflow", "wikisource"):     # 自带参数：reflow 输入是 md 文件，wikisource 用自己的书名表与页范围
+    if args.action in ("reflow", "wikisource", "tex"):     # 自带参数：reflow 输入是 md 文件，wikisource 用自己的书名表与页范围，tex 读 book-text 版本目录
         if args.action == "reflow":
             from .output.reflow import main
+        elif args.action == "tex":
+            from .output.tex_export import main
         else:
             from .output.wikisource_export import main
         argv = [args.book, *args.rest]
         if args.out:
             argv += ["--out", args.out]
-        if args.action == "wikisource" and args.pages != "all":
+        if args.action in ("wikisource", "tex") and args.pages != "all":
             argv += ["--pages", args.pages]
         sys.exit(main(argv) or 0)
     book, pages = _export_pages(args.book, args.pipeline, args.pages)
@@ -81,9 +84,9 @@ def cmd_collation_report(args) -> None:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     from ._cv import DEFAULT_PIPELINE
     p = sub.add_parser("export", help="排版输出（第五步 output）：md 逐列文本／format lines.md、pages.json、norm.json／"
-                                      "wikisource 维基文库文本／reflow 分行 md 重排成段（只读产物）")
-    p.add_argument("action", choices=["md", "format", "wikisource", "reflow"])
-    p.add_argument("book", help="册 id（reflow：输入 md 文件；wikisource：书名，如 bxgb）")
+                                      "wikisource 维基文库文本／reflow 分行 md 重排成段／tex book-text 排成 luatex-cn .tex（只读产物）")
+    p.add_argument("action", choices=["md", "format", "wikisource", "reflow", "tex"])
+    p.add_argument("book", help="册 id（reflow：输入 md 文件；wikisource：书名，如 bxgb；tex：book-text 版本目录）")
     p.add_argument("--pipeline", default=DEFAULT_PIPELINE)
     p.add_argument("--pages", default="all")
     p.add_argument("--out", default=None, help="输出目录；缺省 reports/<册>/")

@@ -9,6 +9,7 @@
 | 5a 导出 | `guji output export md <册>` | 有 seed_admit 产物的页 | `reports/<册>/<册>.md` 逐列文本 | `output/markdown.py` |
 | 5a 导出 | `guji output export format <册>` | 同上；meta、拆页表 | `lines.md`、`pages.json`、`norm.json`（加 `--format char-cord` 出 char 格式） | `output/guji_format_export.py` |
 | 5a 导出 | `guji output export wikisource <书> -w <工作区>` | 产物，或 `--md` 手改稿 | `reports/<书>/wikisource/` 逐页 wikitext | `output/wikisource_export.py` |
+| 5a 导出 | `guji output export tex <book-text 版本目录> --chapter NN --mode full --out x.tex`（`--check` 另编译核对逐列对齐，`--out` 给工作目录） | book-text 的 char、index.json | luatex-cn `.tex`（full 语义版／digital 逐格版） | `output/tex_export.py`（转交 open-guji/book-text-util 的 `python -m book_text_util luatex`；`--util-src` 或环境变量 `GUJI_BOOK_TEXT_UTIL_SRC` 指生成器的 `python/src`） |
 | 5a 导出 | `guji output export reflow <md> --out …` | 分行 md | 段落 md（可加 LLM 标点） | `output/reflow.py` |
 | 5b 对勘报告 | `guji output collation-report --book <册>` | 产物、整理本 | `reports/book/collation_<册>.html` | `output/collation_report.py` |
 
