@@ -65,7 +65,7 @@ def _parse_title(t: str):
     sf = m["suf"] or ""
     kind = "目錄" if sf.startswith("目") else ("終" if sf in ("終", "终") else ("考證" if sf else "正文"))
     n = parse_num(re.sub(r"(之?[上中下])+$", "", num))      # 「卷二十七下之上」按 27 记，同一卷分上下相等不算断
-    return {"text": t, "pre": m["pre"], "num": n, "kind": kind, "unparsed": n is None}
+    return {"text": t, "pre": m["pre"], "num": n, "numtxt": num, "kind": kind, "unparsed": n is None}
 
 
 def titles(char: dict) -> list[dict]:
@@ -87,9 +87,68 @@ def titles(char: dict) -> list[dict]:
     return out
 
 
+def _pre_dist(pre: str, top: str) -> int:
+    """前缀编辑距离，□（缺字）与任何字相等（不计代价）。"""
+    m, n = len(pre), len(top)
+    d = list(range(n + 1))
+    for i in range(1, m + 1):
+        prev, d[0] = d[0], i
+        for j in range(1, n + 1):
+            cur = d[j]
+            same = pre[i - 1] == top[j - 1] or pre[i - 1] == "□" or top[j - 1] == "□"
+            d[j] = min(d[j] + 1, d[j - 1] + 1, prev + (0 if same else 1))
+            prev = cur
+    return d[n]
+
+
 def _pre_match(pre: str, top: str) -> bool:
-    """前缀对得上最常见前缀；前缀里的 □（缺字）当通配。"""
-    return len(pre) == len(top) and all(a == b or a == "□" or b == "□" for a, b in zip(pre, top))
+    """前缀对得上最常见前缀：编辑距离 ≤1（缺字 □ 当通配，不计）；「魏□心」对「魏志」距离 1，「欽定仝唐文」对「欽定全唐文」距离 1。
+    最常见前缀只有 2 个字时，只有带 □ 的才放宽（两字前缀随便差一字会把正文里含「卷」的行放进来）。"""
+    if sum(1 for c in pre if c != "□") * 2 < len(pre):      # 前缀大半是 □（没识别出的卷题列）：没有可核的字，不收
+        return False
+    if len(top) <= 2 and pre[:1] not in (top[:1], "□"):      # 两字前缀（魏志／蜀志／吳志是三部分）：首字必须对上，免得把別部分的卷题收进来
+        return False
+    tol = 1 if (len(top) >= 3 or "□" in pre) else 0
+    return abs(len(pre) - len(top)) <= tol and _pre_dist(pre, top) <= tol
+
+
+def cn_forms(n: int) -> list[str]:
+    """卷号 n 的常见中文写法（一百十一／一百一十一），给含 □ 的卷号配数用。"""
+    dg = "〇一二三四五六七八九"
+    out = set()
+    if n < 10:
+        out.add(dg[n])
+    elif n < 100:
+        t, o = divmod(n, 10)
+        out.add(("" if t == 1 else dg[t]) + "十" + (dg[o] if o else ""))
+        out.add(dg[t] + "十" + (dg[o] if o else ""))
+        out.add(dg[t] + dg[o])
+    else:
+        h, r = divmod(n, 100)
+        base = dg[h] + "百"
+        if r == 0:
+            out.add(base)
+        elif r < 10:
+            out.update({base + dg[r], base + "〇" + dg[r], base + "零" + dg[r]})
+        else:
+            for x in cn_forms(r):
+                out.add(base + x)
+            out.add(base + dg[r // 10] + "十" + (dg[r % 10] if r % 10 else ""))
+    return sorted(out)
+
+
+def _fits(num_txt: str, n: int) -> bool:
+    """含 □ 的卷号文本能不能配上卷号 n：不是 □ 的字都在 n 的某个中文写法里，且长度不超过写法长度 +1。"""
+    known = [c for c in num_txt if c != "□"]
+    for f in cn_forms(n):
+        if len(num_txt) <= len(f) + 1 and all(c in f for c in known):
+            return True
+    return False
+
+
+def _strip_suf(num_txt: str) -> str:
+    import re as _re
+    return _re.sub(r"(之?[上中下])+$", "", num_txt)
 
 
 def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_titles: int = 3) -> dict:
@@ -124,10 +183,25 @@ def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_
         prev = None
         slack = 0                      # 刚报过一个「像读错」的题，它占了一卷的位置：下一题允许多跳一卷
         for i, t in enumerate(seq):
+            if t["pre"] != top and "□" not in t["pre"]:        # 书名前缀单字不符（仝／全 之类）：提示
+                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft",
+                                 "why": f"书名前缀「{t['pre']}」与「{top}」不符（疑错字）"})
             if t["unparsed"]:
-                unread = "□" in t["text"].split("卷", 1)[-1]          # 卷号里有 □＝没识别出来（待审里），提示级
-                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft" if unread else "hard",
-                                 "why": "卷号含 □（没识别出）" if unread else "卷号读不成数"})
+                numtxt = t.get("numtxt") or t["text"].split("卷", 1)[-1]
+                if "□" in numtxt and prev is not None:
+                    # 卷号含 □：按能配上的数对前后——配得上前一题的同号或下一号＝待补（提示），配不上才是硬错
+                    fit = next((c for c in (prev["num"] + 1, prev["num"]) if _fits(_strip_suf(numtxt).strip("□") or "□", c)), None)
+                    if fit is not None:
+                        findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft",
+                                         "why": f"卷号含 □，配得上卷 {fit}（待补）"})
+                        prev, slack = {**t, "num": fit, "unparsed": False}, 0
+                        continue
+                    findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "hard",
+                                     "why": f"卷号含 □ 且配不上前后（前一题 {prev['num']}，应是 {prev['num']} 或 {prev['num'] + 1}）"})
+                    slack = 1
+                    continue
+                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft" if "□" in numtxt else "hard",
+                                 "why": "卷号含 □（没识别出）" if "□" in numtxt else "卷号读不成数"})
                 slack = 1                  # 读不成数的题也占一卷的位置
                 continue
             if prev is None or _ok(prev["num"], t["num"], kind, slack) or (slack and t["num"] - prev["num"] <= 1 + slack):
@@ -144,6 +218,12 @@ def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_
                              "why": f"卷号 {t['num']} 接不上前一题 {prev['num']}（{prev['vol']}册{prev['page']}页）"
                                     + (("，回到第一卷（总目后正文开始？）" if t["num"] <= prev["num"] else f"，往前跳 {t['num'] - prev['num']} 卷（疑漏卷题）") if soft else "，倒退")})
             prev = t
+    # 有目錄题、却没有同号正文卷首题：多半是原书缺卷首叶（QTW 12-24：全唐文卷四十六、四百三），提示
+    heads = {x["num"] for x in allt if x["kind"] == "正文" and not x["unparsed"]}
+    for x in allt:
+        if x["kind"] == "目錄" and not x["unparsed"] and x["num"] not in heads and x["num"] not in missing:
+            findings.append({"vol": x["vol"], "page": x["page"], "text": x["text"], "level": "soft",
+                             "why": f"卷 {x['num']} 有目錄题、没有卷首题（缺卷首叶？）"})
     return {"skipped": False, "n_titles": len(allt), "prefix": top, "findings": findings}
 
 

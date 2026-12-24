@@ -68,3 +68,29 @@ def test_reset_to_first_volume_and_unread_digits_are_soft():
     u = _ch("尚書卷一", "尚書卷二", "尚書卷□", "尚書卷四")
     f = J.check([("1", u)])["findings"]
     assert f and all(x["level"] == "soft" for x in f)                              # 卷号里有 □：没识别出，提示级
+
+
+def test_fuzzy_prefix_and_partial_digits_wyg_cases():
+    """WYG 三国志人工扫出的两处：魏□心卷十七（应为二十七，前缀里有认错字）、魏志卷□五□（应为二十五）。"""
+    ts = ["魏志卷二十六", "魏志卷二十六", "魏□心卷十七", "魏志卷二十七", "魏志卷二十八"]
+    f = J.check([("09", _ch(*ts))])["findings"]
+    assert any(x["page"] == 3 and x["level"] == "hard" for x in f)                    # 前缀容错后整行被当卷题，号 17 与前后接不上
+    g = J.check([("08", _ch("魏志卷二十四", "魏志卷□五□", "魏志卷二十六", "魏志卷二十六"))])["findings"]
+    assert [(x["page"], x["level"]) for x in g] == [(2, "soft")] and "25" in g[0]["why"]   # 含 □ 配得上卷 25：待补（提示）
+    h = J.check([("08", _ch("魏志卷二十四", "魏志卷□九□", "魏志卷二十六", "魏志卷二十六"))])["findings"]
+    assert h and h[0]["level"] == "hard"                                               # 配不上才硬错
+
+
+def test_single_char_prefix_mismatch_and_missing_head_leaf_soft():
+    t = _ch("欽定全唐文卷四十五", "欽定仝唐文卷四十六", "欽定全唐文卷四十七", "欽定全唐文卷四十七目錄", "欽定全唐文卷四十八目錄", "欽定全唐文卷四十八")
+    f = J.check([("1", t)])["findings"]
+    assert any("前缀" in x["why"] and x["level"] == "soft" for x in f)                # 全→仝 单字不符：提示
+    t2 = _ch("欽定全唐文卷一", "欽定全唐文卷一目錄", "欽定全唐文卷二目錄", "欽定全唐文卷三", "欽定全唐文卷三目錄")
+    f2 = J.check([("1", t2)])["findings"]
+    assert any("缺卷首叶" in x["why"] and "2" in x["why"] for x in f2)                # 卷二有目錄无卷首题：缺叶提示
+
+
+def test_short_prefix_other_part_not_mixed():
+    """魏志／蜀志／吳志：最常见前缀魏志，首字不同的不收（呉□ 不能被当成魏志的缺字前缀）。"""
+    t = _ch("魏志卷二十", "魏志卷二十一", "呉□卷五", "魏志卷二十二")
+    assert J.check([("1", t)])["findings"] == []
