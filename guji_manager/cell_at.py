@@ -19,7 +19,8 @@ from pathlib import Path
 
 BOOK_IDS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww", "史記": "988g3f0wsu",
             "康熙": "988mhdsvsz", "全唐文": "995ejelvk0", "朱楓林集": "98y6h42f41", "殿本": "96mid1ogzk", "全上古文": "98y4ks162q"}
-OUT_COLS = ["书", "册", "u", "source_rev", "页图sha256", "现址", "框x", "框y", "框w", "框h", "现书文字", "结论", "原因"]
+OUT_COLS = ["书", "册", "u", "source_rev", "页图sha256", "现址", "框x", "框y", "框w", "框h", "现书文字", "切法", "结论", "原因"]
+CUT_IOU_MIN = 0.5      # cord 框与某一份切法的框重叠到这个比例才算「书文用的是这一份」
 
 
 def book_id(b: str) -> str:
@@ -64,10 +65,67 @@ class Vol:
         self.page: dict[int, dict] = {}
         for p in (co or {}).get("pages", []):
             self.page[int(p["page"])] = {"rev": ((p.get("producers") or {}).get("cv") or {}).get("rev"),
-                                         "sha": (p.get("image") or {}).get("sha256")}
+                                         "sha": (p.get("image") or {}).get("sha256"),
+                                         "width": (p.get("image") or {}).get("width")}
             for c in p.get("cells", []):
                 self.box[c["a"]] = c.get("box")
         self.has_cord = co is not None
+        self.products: Path | None = None        # 一册的产物目录（含 cell_shrink/、char_decide/）；给了才能认备选切法
+        self._cuts: dict[int, tuple] = {}
+
+    def cut_boxes(self, page: int):
+        """(主切法 {(列,格,半格): [x0,y0,x1,y1]}, 备选切法 {同}, 备选列 AltCols)；读不到 cell_shrink 返回 None。"""
+        if page in self._cuts:
+            return self._cuts[page]
+        r = None
+        f = self.products / "cell_shrink" / f"p{page:04d}.json" if self.products else None
+        if f is not None and f.exists():
+            from .alt_cut import page_alt_cols
+            j = json.loads(f.read_text(encoding="utf-8"))
+            j = j.get("cell_shrink", j)
+            ci = j.get("char_index", j)
+
+            def boxes(cols):
+                return {(c["col"], ch["slot"], ch.get("sub") or ""): ch.get("bbox_page")
+                        for c in cols or [] for ch in c.get("chars") or []}
+            r = (boxes(ci.get("columns")), boxes(ci.get("alt_columns")), page_alt_cols(self.products, page))
+        self._cuts[page] = r
+        return r
+
+
+def _iou_xywh(cord: list, b: list | None, width: float | None = None) -> float:
+    """cord 框 [x,y,w,h] 与产物框 [x0,y0,x1,y1] 的 IoU；没有框＝0。
+    cell_shrink 的 bbox_page 与 cord 的 x 轴方向相反（cord 以页宽右缘起算：x_cord ＝ 页宽 − x_产物），给了页宽就先翻一次。"""
+    if not cord or not b:
+        return 0.0
+    if width:
+        b = [width - b[2], b[1], width - b[0], b[3]]
+    x0, y0, x1, y1 = cord[0], cord[1], cord[0] + cord[2], cord[1] + cord[3]
+    iw, ih = min(x1, b[2]) - max(x0, b[0]), min(y1, b[3]) - max(y0, b[1])
+    i = max(0.0, iw) * max(0.0, ih)
+    u = (x1 - x0) * (y1 - y0) + (b[2] - b[0]) * (b[3] - b[1]) - i
+    return i / u if u > 0 else 0.0
+
+
+def which_cut(v: Vol, addr: str, box: list) -> tuple[str, str]:
+    """这格书文用的是哪份切法。→ (切法, 原因)：切法＝主／备选／未核（没给产物目录）／核不上（两份都对不上，不猜）。
+    这一列收尾定下改用备选（alt_cols）就拿 alt_columns 的框比，否则拿 columns 的框；cord 框只和「这一列该用的那一份」比，
+    比不上就换另一份比一次，两份都比不上（IoU<CUT_IOU_MIN）按核不上报，不猜。"""
+    pg, col, slot = addr.split(":")
+    import re
+    m = re.fullmatch(r"(\d+)([ab]*)", slot)
+    key = (int(col), int(m[1]), m[2])
+    cuts = v.cut_boxes(int(pg))
+    if cuts is None:
+        return "未核", "没给产物目录（或没有这一页的 cell_shrink），不知道这一列用的是主切法还是备选切法"
+    main, alt, alt_cols = cuts
+    want_alt = int(col) in alt_cols
+    first, second = (("备选", alt), ("主", main)) if want_alt else (("主", main), ("备选", alt))
+    for name, bx in (first, second):
+        if _iou_xywh(box, bx.get(key), (v.page.get(int(pg)) or {}).get("width")) >= CUT_IOU_MIN:
+            return name, ""
+    return "核不上", (f"cord 框与这一格的主切法框、备选切法框都对不上（IoU<{CUT_IOU_MIN}；收尾定的是"
+                    f"{'备选' if want_alt else '主'}切法），不猜")
 
 
 def locate(v: Vol, u: int) -> dict:
@@ -84,7 +142,10 @@ def locate(v: Vol, u: int) -> dict:
             return {**out, "结论": "错误", "原因": "书文没有这一册的 cord.json，取不到框"}
         if not box:
             return {**out, "结论": "错误", "原因": f"现址 {a} 在 cord 里没有框"}
-        return {**out, "结论": "一致", "框": box}
+        cut, why = which_cut(v, a, box)
+        if cut == "核不上":
+            return {**out, "框": box, "切法": cut, "结论": "错误", "原因": why}
+        return {**out, "框": box, "切法": cut, "结论": "一致", **({"原因": ""})}
     if u in v.retired:
         r = v.retired[u]
         return {"结论": "错误", "原因": f"u 已退役（并入 u{r['into']}）" if r.get("into") is not None else "u 已退役（gone）"}
@@ -112,7 +173,7 @@ def from_old_address(v: Vol, addr: str, source_rev: str | None) -> tuple[int | N
     return v.by_addr[addr][0], ""
 
 
-def resolve_rows(rows: list[dict], loader=_show) -> list[dict]:
+def resolve_rows(rows: list[dict], loader=_show, products: str | Path | None = None) -> list[dict]:
     cache: dict = {}
     out = []
     for r in rows:
@@ -122,6 +183,7 @@ def resolve_rows(rows: list[dict], loader=_show) -> list[dict]:
         key = (bid, vol)
         if key not in cache:
             cache[key] = Vol(bid, vol, loader)
+            cache[key].products = _prod_dir(products, vol)
         v = cache[key]
         base = {"书": b, "册": vol, "u": r.get("u") or ""}
         u_raw = str(r.get("u") or "").strip()
@@ -137,9 +199,20 @@ def resolve_rows(rows: list[dict], loader=_show) -> list[dict]:
                 base["u"] = u2
         box = res.get("框") or ["", "", "", ""]
         out.append({**base, "source_rev": res.get("source_rev", ""), "页图sha256": res.get("页图sha256", ""), "现址": res.get("现址", ""),
-                    "框x": box[0], "框y": box[1], "框w": box[2], "框h": box[3], "现书文字": res.get("现书文字", ""),
+                    "框x": box[0], "框y": box[1], "框w": box[2], "框h": box[3], "现书文字": res.get("现书文字", ""), "切法": res.get("切法", ""),
                     "结论": res["结论"], "原因": res.get("原因", "")})
     return out
+
+
+def _prod_dir(products, vol) -> Path | None:
+    """产物根下这一册的目录（册号两位／不补零都认）；没给或不存在 → None。"""
+    if not products:
+        return None
+    for n in (str(vol), str(vol).zfill(2), str(vol).zfill(3)):
+        d = Path(products) / n
+        if d.is_dir():
+            return d
+    return None
 
 
 def resolve_gaps(rows: list[dict], loader=_show) -> list[dict]:
@@ -200,12 +273,13 @@ def add_parser(sub) -> None:
     p.add_argument("action", choices=["at", "gap"])
     p.add_argument("list", help="清单 tsv（at：书、册、u[、页:列:格、source_rev]；gap：book、vol、prev_u、next_u…）")
     p.add_argument("-o", "--out", default=None)
+    p.add_argument("--products", default=None, help="产物根（<册>/cell_shrink、<册>/char_decide）：给了就按这一列用的切法核框、结果带「切法」列；核不上报错")
 
 
 def cmd_cell(a) -> int:
     rows = _read(a.list)
     if a.action == "at":
-        res = resolve_rows(rows)
+        res = resolve_rows(rows, products=getattr(a, 'products', None))
         _write(res, OUT_COLS, a.out)
     else:
         res = resolve_gaps(rows)
