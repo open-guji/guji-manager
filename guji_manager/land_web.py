@@ -480,6 +480,10 @@ def latest_votes(rows: list[dict]) -> list[dict]:
             by_item.setdefault(v["item"], []).append(v)
     out = []
     for vs in by_item.values():
+        from .feedback.web_votes import drop_undone_pair_votes
+        vs = drop_undone_pair_votes(vs)           # 先按投票人处理整簇撤销：甲撤自己的 pair 票，不盖乙的票（总管 12-24）
+        if not vs:
+            continue
         vs.sort(key=lambda x: (int(x.get("ts") or 0), 1 if x.get("via") == "pair_undo" else 0))     # 同一时刻时「撤销整簇点选」排在后面（Web 12-24）；fetch_ballots 已把 t（点选时刻）换进 ts；没有 t 的旧票照旧
         mine = [x for x in vs if _landable_voter(x)]
         out.append((mine or vs)[-1])

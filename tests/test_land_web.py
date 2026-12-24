@@ -738,8 +738,17 @@ def test_pair_undo_wins_tie_and_is_not_nochar(monkeypatch):
     pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": 5, "via": "pair", "grp": "g1"}
     undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": 5, "via": "pair_undo", "grp": "g1"}
     for rows in ([{"value": pair}, {"value": undo}], [{"value": undo}, {"value": pair}]):
-        got = L.latest_votes(rows)
-        assert len(got) == 1 and got[0]["via"] == "pair_undo"
+        assert L.latest_votes(rows) == []          # 同刻乱序也一样：同一人撤销了自己的 pair 票，没有票可落
     assert "unsure" not in L.NOCHAR_CHOICES and "unsure" not in L.FAST_CHOICES
     monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
     assert not L.nochar_unlanded(undo, {"c": "達"})
+
+
+def test_latest_votes_undo_by_a_keeps_b_vote():
+    """甲撤销自己的整簇票，不盖乙先前的有效票（总管 12-24）。"""
+    b = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": 3}
+    a_pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "逹", "voter": "OTHERA", "ts": 4, "via": "pair"}
+    a_undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "char": "逹", "voter": "OTHERA", "ts": 5, "via": "pair_undo"}
+    got = L.latest_votes([{"value": b}, {"value": a_pair}, {"value": a_undo}])
+    assert [v["voter"] for v in got] == [MEM] and got[0]["char"] == "達"
+    assert L.latest_votes([{"value": a_pair}, {"value": a_undo}]) == []        # 只有被撤的 pair：没有票可落

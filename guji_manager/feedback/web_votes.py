@@ -377,6 +377,7 @@ def drop_undone_pair_votes(votes: list[dict]) -> list[dict]:
     undo: dict[tuple, int] = {}
     for v in votes:
         if v.get("via") == "pair_undo":
+            v.pop("char", None)                # 撤销票的意思是「回到点选之前」，带了字也忽略（不当 unsure 带字挂 guess）
             k = (v.get("item"), v.get("voter"))
             undo[k] = max(undo.get(k, 0), int(v.get("ts") or 0))
     if not undo:
