@@ -15,6 +15,7 @@ _REAL_PAIR = H.pair_blocked
 @pytest.fixture(autouse=True)
 def _no_pair(monkeypatch):
     monkeypatch.setattr(H, "pair_blocked", lambda a, b: None)       # 默认不拦；专门的用例单测 pair_blocked
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "")                # 默认不要求独立依据列（旧用例）；独立依据的用例自己设 vision
 
 
 def _setup(tmp_path, monkeypatch, rows, enabled=True):
@@ -201,4 +202,40 @@ def test_char_not_in_cand_blocks_even_when_ref_empty(tmp_path, monkeypatch):
     ok, why = H.self_reviewed("ws1", "4", 123, "甲")
     assert ok is False and "不在候选" in why
     _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t甲乙丙")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+
+
+# ── 12-24 用户「AI 只看图认字不算放行依据」：自审登记要另有独立依据（第 13、14 列），与 vision_only_basis 表同源 ──
+ROWB = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t甲\t甲乙{b}"
+
+
+def test_independent_basis_required_when_vision_is_vision_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision,carved_form")
+    _setup(tmp_path, monkeypatch, [ROWB.format(b="")])
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲")
+    assert ok is False and "缺独立依据" in why
+    _setup(tmp_path, monkeypatch, [ROWB.format(b="\t看图\t")])                  # 「看图」不是独立依据
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False
+
+
+def test_basis_ref_same_needs_ref_equal_char(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
+    _setup(tmp_path, monkeypatch, [ROWB.format(b="\t整理本同字\t")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True                      # 登记表 ref 列＝甲＝放行字
+    _setup(tmp_path, monkeypatch, [ROWB.replace("\t甲\t甲乙", "\t丙\t甲乙丙").format(b="\t整理本同字\t")])
+    ok, why = H.self_reviewed("ws1", "4", 123, "甲")
+    assert ok is False and "整理本" in why                                         # 写「整理本同字」但整理本是丙
+
+
+def test_basis_wenyi_needs_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
+    _setup(tmp_path, monkeypatch, [ROWB.replace("\t甲\t甲乙", "\t丙\t甲乙丙").format(b="\t上下文文意\t")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                     # 没写出处
+    _setup(tmp_path, monkeypatch, [ROWB.replace("\t甲\t甲乙", "\t丙\t甲乙丙").format(b="\t上下文文意\tai-team/x/文意.tsv 第3行")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
+
+
+def test_basis_not_required_when_table_drops_vision(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "carved_form")                   # 表里不含 vision：范围放宽，不要求
+    _setup(tmp_path, monkeypatch, [ROWB.format(b="")])
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True
