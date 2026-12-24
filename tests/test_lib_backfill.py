@@ -443,3 +443,18 @@ def test_seg_flags_missing_cv_function_is_silent(tmp_path, monkeypatch):
     _page(tmp_path, "bk", 3, [100, 100, 160, 100, 100, 100])
     monkeypatch.setattr(_cv, "_FALLBACK", {k: v for k, v in _cv._FALLBACK.items() if k not in ("tall_box_defects", "SCRATCH_FLAG")})
     assert LB.seg_flags(tmp_path, "bk", ["bk:3:1:3"]) == {}
+
+
+def test_glyphdb_admit_seg_flag_helper_records_and_is_silent(monkeypatch, tmp_path):
+    """人裁入库路径用的 _seg_flag_of：命中记旗、读不到页产物返回 {}、同格只算一次。"""
+    from guji_manager.feedback import consumers as C
+    from guji_manager.ops import lib_backfill as L
+    calls = []
+    monkeypatch.setattr(L, "seg_flags", lambda root, b, ks: calls.append(ks) or {"b:1:2:3": {"scratch_suspect": True}})
+    memo = {}
+    assert C._seg_flag_of("b", "b:1:2:3", memo) == {"scratch_suspect": True}
+    assert C._seg_flag_of("b", "b:1:2:3", memo) == {"scratch_suspect": True}
+    assert len(calls) == 1
+    assert C._seg_flag_of("b", "b:9:9:9", memo) == {}
+    monkeypatch.setattr(L, "seg_flags", lambda *a: (_ for _ in ()).throw(OSError("x")))
+    assert C._seg_flag_of("b", "b:5:5:5", memo) == {}
