@@ -401,3 +401,17 @@ def test_look_event_not_current_or_unreadable():
 
 def test_look_no_row_no_message():
     assert LS.look_release(SGZ, "16", {**V, "u": 9}, "human", [1, 1, 1, 1], "S", _ok, _look_rows()) == (None, None)
+
+
+def test_third_char_release_only_char_reason():
+    assert LS.third_char_release({"char_only": True, "ledger_char": "為"}, "账现行行记的字≠书文现字（為→爲）", "為")
+    assert not LS.third_char_release({"char_only": True, "ledger_char": "為"}, "账现行行记的字≠书文现字（為→爲）", "爲")   # 票字≠账现行字
+    assert not LS.third_char_release({"ledger_char": "為"}, "书文该格框与账现行框对不上", "為")                                   # 别的原因不跳
+
+
+def test_bt_frame_check_marks_char_only():
+    row = {"map": {"1": 5}, "boxes": {"1": [0, 0, 100, 100]}, "chars": {"1": "為"}}
+    why, det = LS.bt_frame_check("1:1:1", 5, [{"a": "1:1:1", "box": [0, 0, 100, 100]}], row, text_char="爲")
+    assert why and det.get("char_only") and det.get("ledger_char") == "為"
+    why, det = LS.bt_frame_check("1:1:1", 5, [{"a": "1:1:1", "box": [500, 500, 100, 100]}], row, text_char="爲")
+    assert not det.get("char_only")

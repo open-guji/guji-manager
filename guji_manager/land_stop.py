@@ -407,9 +407,11 @@ def bt_frame_check(a: str, u: int, cord_cells: list[dict], cur_row: dict | None,
     if not ok:
         return f"书文该格框与账现行框对不上（IoU {det['iou']}＜{iou_min}，平移 {sh}）", det
     ch = (cur_row.get("chars") or {}).get(key)
+    det["ledger_char"] = ch
     if ch and text_char and text_char not in "□〓▣○" and ch not in "□〓▣○":
         eq = (ch == text_char) if same is None else bool(same(ch, text_char))
         if not eq:
+            det["char_only"] = True
             return f"账现行行记的字≠书文现字（{ch}→{text_char}）", det
     return None, det
 
@@ -560,3 +562,14 @@ def look_release(ws: str, vol, v: dict, level: str | None, now_box, now_sha: str
             why = f"事件核不过：{e}"; continue
         return r, None
     return None, why
+
+
+def third_char_release(det3: dict, why3: str | None, vote_char: str | None, same=None) -> bool:
+    """第三道只因「账现行行记的字≠书文现字」拦、框已对上（走到字这一步＝框 box_match 过了）、且票字＝账现行字（书文还没跟上账）：
+    放行行可以跳这一个原因（GM2 12-24 21:43Z）。其他原因（框、无行、无框……）一律不跳。调用方另须 look_release 命中。"""
+    if not why3 or not det3.get("char_only"):
+        return False
+    lc = det3.get("ledger_char")
+    if not lc or not vote_char:
+        return False
+    return (lc == vote_char) if same is None else bool(same(lc, vote_char))

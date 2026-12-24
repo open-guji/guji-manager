@@ -1535,6 +1535,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _why3 and _cp3 is not None and _row3 is not None and _row3.get("cells_sha") \
                         and _land_stop.geom_page_ok(ws, vol, _pg3, _row3["cells_sha"], _geom_pages, cord_page=_cp3):
                     _why3 = None          # 框几何不同、u 都对的名单页（CV4 102 页，GM4 geom_page_ok）：不因框几何不同拦
+                if _why3 and (v.get("_cf_level") or v.get("_level")) in (None, "human") and _land_stop.third_char_release(_det3, _why3, v.get("char"), same=lambda _a, _b: same(vol, _a, _b)):
+                    _hit3, _ = _land_stop.look_release(ws, vol, v, "human", _det3.get("ledger_box"), (_row3 or {}).get("cells_sha"), lambda w_, vo_, u_, e_, c_: _look_event_ok(w_, vo_, u_, e_, c_))
+                    if _hit3:             # 看图放行表也可跳第三道「账现行字≠书文现字」这一个原因（票字＝账现行字，书文还没跟上账；GM2 12-24 21:43Z）
+                        print(f"  ⓘ 看图放行：{vol} u={v.get('u')} 跳过第三道「{_why3}」，按放行行「{_hit3['事件id']}」")
+                        look_used.append((vol, v.get("u"), v.get("char"), _hit3["事件id"], _why3))
+                        _why3 = None
                 if _why3 and not (_cp3 is None and _row3 is None):
                     slow["第三道（书文框比账现行框）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
