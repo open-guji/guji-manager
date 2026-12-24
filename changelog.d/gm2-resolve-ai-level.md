@@ -1,1 +1,0 @@
-- pending resolve 加 --resolved-level ai：AI 放行后关卡在条目 doc 里记 resolved_level=ai（要同时给 --event 和以「AI 放行」开头的 --why），网站／筛选可和人裁区分（GM2 12-24，汉书 72 格口径 B）。
