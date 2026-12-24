@@ -219,7 +219,7 @@ def cmd_prep(a) -> int:
     import argparse
     from . import wenyi_batch as _wb
     rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
-                                     wenyi_json=None, width=a.width, products=getattr(a, "products", None)))
+                                     wenyi_json=None, width=a.width, products=getattr(a, "products", None), book_id=getattr(a, "bookid", None)))
     if rc:
         return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
@@ -283,7 +283,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
             if cand_gate.neighbor_gate_on() and not c.get("nbr"):
                 stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
             why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
-                                       ref_src=c.get("ref_src"), policy=True)
+                                       ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"))
             if why:
                 hold_code = why.split("：")[0]
                 stat[f"候选／对位闸 {hold_code}（留待审）"] += 1
@@ -298,7 +298,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
                          same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group"),
-                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "", ref_src=c.get("ref_src") or "unknown",
+                         cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "", ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}))
         stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat
@@ -496,7 +496,7 @@ def cmd_apply(a) -> int:
         mi = d / "majority_in.jsonl"
         mi.write_text("\n".join(json.dumps({"book": r["vol"], "cell": r["cell"], "u": r["u"], "group": r["group"],
                                             "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])],
-                                            "ref": r.get("ref"), "machine": r.get("machine"), "cand": r.get("cand"), "nbr": r.get("nbr") or {}, "lib1": r.get("lib1") or ""}, ensure_ascii=False)
+                                            "ref": r.get("ref"), "machine": r.get("machine"), "cand": r.get("cand"), "nbr": r.get("nbr") or {}, "lib1": r.get("lib1") or "", "ref_src": r.get("ref_src") or "", "book_id": r.get("book_id") or ""}, ensure_ascii=False)
                                 for r in maj) + "\n", encoding="utf-8")
         argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]
         if a.book_name:

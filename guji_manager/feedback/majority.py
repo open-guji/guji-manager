@@ -486,7 +486,7 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             # 12-24 候选／对位闸（CV3／CV4，只拦不放；行里没带 ref／cand／nbr 的旧行不受影响）：参校字不在候选里且放行字≠参校；放行字等于邻格整理本字
             from .. import cand_gate
             why = cand_gate.check_cell(value=ch, ref=r.get("ref"), lib1=r.get("lib1") or r.get("machine"), cand=r.get("cand") or "", nbr=r.get("nbr"),
-                                       ref_src=r.get("ref_src"), policy="ref" in r)
+                                       ref_src=r.get("ref_src"), policy="ref" in r, book_id=r.get("book_id"))
             if why:
                 skipped.append((r, why))
                 continue
