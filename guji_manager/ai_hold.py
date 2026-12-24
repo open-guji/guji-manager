@@ -645,8 +645,17 @@ def registered_variant(a: str, b: str) -> bool:
     """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
     try:
         from ._cv import are_variants
-        from .near_pairs import registry_variant_pairs
-        return bool(are_variants(a, b) or frozenset((a, b)) in registry_variant_pairs())
+        from .near_pairs import registry_variant_pairs, non_variant_pairs
+        pr = frozenset((a, b))
+        if pr in registry_variant_pairs():
+            return True
+        if pr in non_variant_pairs():                    # 通假／异义：cv 关系图有边但不是同义异体（CV0 12-24 22:14Z），不拦
+            return False
+        if len(a) == 1 and len(b) == 1:
+            from .cand_gate import in_wenyi_group
+            if in_wenyi_group(a, b):                     # 混用字组内字对只按文意，不当同义异体
+                return False
+        return bool(are_variants(a, b))
     except Exception:  # noqa: BLE001
         return True
 

@@ -1,0 +1,1 @@
+- PATCH（12-24，GM3）：`ai_hold.registered_variant` 不再把通假／异义当同义异体：混用字组内字对（已巳）不算；新增 `config/non_variant_pairs.json`（解懈、渴竭、醫翳、液掖等 18 对，出处 MJ 重算表）不算；登记表 variant 组与 variant_pairs_extra 仍拦。界线：同义、只是写法不同才算同义异体（CV0／协调者 12-24 22:14Z）。

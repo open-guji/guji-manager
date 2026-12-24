@@ -152,3 +152,12 @@ def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
     monkeypatch.setattr(H, "_NOD", f)
     assert H.user_nod("WS", "evt_t", "36", 7270, "漢", "□") and H.user_nod("WS", "evt_t", "36", 7270, "漢", "")
     assert not H.user_nod("WS", "evt_t", "36", 7270, "漢", "漠")        # 现字是别的字：不免闸，拦下来看
+
+
+def test_registered_variant_excludes_tongjia_and_wenyi_group():
+    """通假／异义（已巳 解懈 渴竭 醫翳）不当同义异体；真异体照拦（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
+    from guji_manager import ai_hold as H
+    for a, b in ("已巳", "解懈", "渴竭", "醫翳"):
+        assert not H.registered_variant(a, b)
+    for a, b in ("鐵鐡", "賓賔", "會㑹"):
+        assert H.registered_variant(a, b)
