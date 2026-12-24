@@ -1025,6 +1025,97 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
     return res
 
 
+# ── bench 单的 --params（12-24 #31466 read-3b-near 写了 glyph_near、#31470 read-final 根本不吃 params，都是派到机器才失败）──
+BENCH_PROBE = r"""
+import json, sys, re, inspect
+req = json.loads(sys.stdin.read())
+out = {}
+try:
+    from open_guji_cv.eval import bench as B
+    specs = B.expand([req["id"]])
+    res = []
+    for s in specs:
+        d = {"id": s.id, "mode": "unknown"}
+        keys = getattr(s, "params_keys", None)                 # cv 以后若在 BenchSpec 里写明（None 不是「不吃」）
+        accepts = getattr(s, "accepts_params", None)
+        if accepts is False:
+            d.update(mode="refuse", why="BenchSpec.accepts_params=False")
+        elif keys:
+            d.update(mode="keys", keys=sorted(keys), why="BenchSpec.params_keys")
+        else:
+            try:
+                fn = inspect.getsource(s.run)
+            except Exception:
+                fn = ""
+            if re.search(r"if ctx\.params:\s*\n\s*raise NotImplementedError", fn):
+                d.update(mode="refuse", why="run 里 `if ctx.params: raise NotImplementedError`")
+            else:
+                ks = []
+                for v in (s.args or {}).values():
+                    ks += re.findall(r"--params\s*认\s*([A-Za-z_][A-Za-z0-9_]*)", str(v))
+                if ks:
+                    d.update(mode="keys", keys=sorted(set(ks)), why="bench args 说明里「--params 认 …」")
+        res.append(d)
+    out["specs"] = res
+except KeyError as e:
+    out["unknown_bench"] = str(e)[:200]
+except Exception as e:
+    out["fatal"] = f"{type(e).__name__}: {e}"[:300]
+print("@@BENCH@@" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def bench_params_check(spec: dict) -> GateResult:
+    """kind=bench 且写了 bench.params：在单子钉的 cv 工作树里读 bench 登记表，看这个 bench 吃不吃 --params、认哪些键
+    （只读 cv 版本里的信息：BenchSpec.accepts_params／params_keys、run 里拒收 params 的写法、args 说明里「--params 认 X」，
+    manager 不另抄支持表）。拒收或键不认 → problems；读不到、cv 没写明 → 只告警，不拦。"""
+    res = GateResult()
+    b = spec.get("bench") or {}
+    params = b.get("params")
+    if spec.get("kind") != "bench" or not params or not isinstance(params, dict):
+        return res
+    commit = str(spec.get("cv") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        res.warnings.append("bench 带 params，但单子 cv 不是 40 位提交，没核 bench 认不认这些参数")
+        return res
+    repo = local_cv_repo()
+    if repo is None or not ensure_commit(str(repo), commit):
+        res.warnings.append(f"未核：读不到单子钉的 cv {commit[:10]}（本机没有 cv 仓或取不到该提交），bench {b.get('id')} 认不认 params 没查")
+        return res
+    d = worktree(Path(repo), commit)
+    if d is None:
+        res.warnings.append("未核：建不了目标 cv 工作树，bench params 没查")
+        return res
+    import tempfile
+    env = {**os.environ, "PYTHONPATH": str(d) + os.pathsep + os.environ.get("PYTHONPATH", ""), "GUJI_CV_ROOT": str(d),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("GUJI_BOOK_OVERRIDE", None)
+    with tempfile.TemporaryDirectory() as ws:
+        env["GUJI_WORKSPACE"] = ws
+        try:
+            r = subprocess.run([sys.executable, "-c", BENCH_PROBE], input=json.dumps({"id": b.get("id")}), capture_output=True,
+                               text=True, env=env, timeout=300, cwd=ws)
+        except Exception as e:  # noqa: BLE001
+            res.warnings.append(f"未核：读 cv 的 bench 登记表没跑成（{type(e).__name__}），bench params 没查")
+            return res
+    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("@@BENCH@@")), None)
+    out = json.loads(line[len("@@BENCH@@"):]) if line else {"fatal": (r.stderr or r.stdout).strip()[-300:] or f"退出码 {r.returncode}"}
+    if out.get("fatal") or out.get("unknown_bench"):
+        res.warnings.append(f"未核：{out.get('fatal') or out.get('unknown_bench')}（bench params 没查）")
+        return res
+    for sp in out.get("specs") or []:
+        if sp["mode"] == "refuse":
+            res.problems.append(f"bench {sp['id']} 不吃 --params（{sp.get('why')}），单子写了 params {sorted(params)}：去掉 params，"
+                                "改代码前后比用 --against")
+        elif sp["mode"] == "keys":
+            bad = sorted(set(params) - set(sp["keys"]))
+            if bad:
+                res.problems.append(f"bench {sp['id']} 的 --params 只认 {sp['keys']}（{sp.get('why')}），单子里有不认的键 {bad}")
+        else:
+            res.warnings.append(f"未核：cv 没写明 bench {sp['id']} 认哪些 params 键（BenchSpec 没有支持表），params {sorted(params)} 没查")
+    return res
+
+
 def render(res: GateResult, vol: str) -> str:
     L = []
     if res.checked:

@@ -375,3 +375,38 @@ def test_base_check_bug_gate():
     assert not run(None).problems                                   # 这个 cv 没有 base_check
     assert not run(b"def stale_upstream(): ...", frm="border_detect").problems
     assert not run(b"def stale_upstream(): ...", frm=None).problems
+
+
+def _bench_gate(monkeypatch, tmp_path, probe_out, params):
+    """bench_params_check：把本机 cv 仓、工作树、探针子进程都换成假的，只看对探针结果的判断。"""
+    import json as _j
+    import subprocess as _sp
+    from guji_manager.jobs import submit_gate as SG
+    monkeypatch.setattr(SG, "local_cv_repo", lambda: tmp_path)
+    monkeypatch.setattr(SG, "ensure_commit", lambda *a, **k: True)
+    monkeypatch.setattr(SG, "worktree", lambda repo, commit: tmp_path)
+
+    class R:
+        returncode = 0
+        stderr = ""
+        stdout = "@@BENCH@@" + _j.dumps(probe_out, ensure_ascii=False)
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    return SG.bench_params_check({"kind": "bench", "cv": "a" * 40, "bench": {"id": "x", "params": params}})
+
+
+def test_bench_params_refuse_and_bad_key(monkeypatch, tmp_path):
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-final", "mode": "refuse", "why": "w"}]}, {"glyph_analyzer": {}})
+    assert r.problems and "不吃 --params" in r.problems[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-3b-near", "mode": "keys", "keys": ["near_knn_pick"], "why": "w"}]},
+                    {"glyph_near": {}})
+    assert r.problems and "near_knn_pick" in r.problems[0] and "glyph_near" in r.problems[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-3b-near", "mode": "keys", "keys": ["near_knn_pick"], "why": "w"}]},
+                    {"near_knn_pick": "vote"})
+    assert not r.problems and not r.warnings
+
+
+def test_bench_params_unknown_only_warns(monkeypatch, tmp_path):
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "cut-2d", "mode": "unknown"}]}, {"column_band": {}})
+    assert not r.problems and r.warnings and "未核" in r.warnings[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"fatal": "ImportError: x"}, {"a": 1})
+    assert not r.problems and "未核" in r.warnings[0]
