@@ -19,6 +19,7 @@ from typing import Callable
 REF_NOT_IN_CAND = "ref_not_in_cand"
 NEIGHBOR_SHIFT = "neighbor_shift"
 MISALIGN_NOTE = "书文与整理本对位不一致"
+U_CELL_NOTE = "书文这一格与现行包、整理本对不上（地址或对位待查）"    # u_cell_mismatch 的提示语（CV0 12-24 定）
 OFFSETS = (-3, -2, -1, 1, 2, 3)
 WIN_W = 6                     # 窗口比对：中心格左右各取几个字
 WIN_MIN_COMPARABLE = 4        # 窗口比对：某个偏移下至少这么多对可比字才下结论
@@ -136,7 +137,7 @@ def u_cell_mismatch(text_char, ref, lib1, related=None, canon=None) -> str | Non
         refs = [canon(c) or c for c in refs]
     if any(rel(text_char, c) or _fold(text_char) == _fold(c) for c in refs):
         return None
-    return f"{NEIGHBOR_SHIFT}：u 对不上账现格（书文字「{text_char}」≠账现格整理本字／库首位「{''.join(refs)}」），{MISALIGN_NOTE}，不送判"
+    return f"{NEIGHBOR_SHIFT}：{U_CELL_NOTE}（书文字「{text_char}」≠账现格整理本字／库首位「{''.join(refs)}」），不送判"
 
 
 # ---------------------------------------------------------------- 闸 3：书文窗口对整理本窗口

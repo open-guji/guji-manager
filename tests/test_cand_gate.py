@@ -281,3 +281,9 @@ def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
     sk = json.loads((d / "skipped.json").read_text())
     assert sk[0]["kind"] == "u_cell" and sk[0]["code"] == "neighbor_shift"
     assert "065:1:1:3" in (d / "u_cell_pages.tsv").read_text(encoding="utf-8")
+
+
+def test_u_cell_mismatch_uses_cv0_wording():
+    from guji_manager import cand_gate as G
+    why = G.u_cell_mismatch("甲", "乙", "丙")
+    assert why and G.U_CELL_NOTE in why and "地址或对位待查" in why
