@@ -1,0 +1,29 @@
+{
+ "_doc": "cv 异体关系（are_variants）认、但形近字组登记表没有 type=variant 组的同义异体字对；registry_variant_pairs 并入，使写入闸的同义异体拦（hold_reason）拦得到。每条写出处。码位归一类（codepoints.yaml 映射）不在此登，要用户定。",
+ "pairs": [
+  {
+   "pair": "汩汨",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  },
+  {
+   "pair": "鐵鐡",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  },
+  {
+   "pair": "蚪虯",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  },
+  {
+   "pair": "沫沬",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  },
+  {
+   "pair": "賓賔",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  },
+  {
+   "pair": "兒皃",
+   "source": "cv are_variants=True（GM3 12-24 核）；REF_ONLY 字不同档白拦核查表里出现，登记表无对应 variant 组"
+  }
+ ]
+}

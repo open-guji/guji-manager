@@ -15,4 +15,16 @@ def registry_variant_pairs(path=None) -> frozenset:
     else:
         from ._cv import near_registry_mod
         chars = [list(g.chars) for g in near_registry_mod.load().by_type("variant")]
-    return frozenset(frozenset(p) for cs in chars for p in itertools.combinations(cs, 2))
+    out = {frozenset(p) for cs in chars for p in itertools.combinations(cs, 2)}
+    if not path:
+        out |= extra_variant_pairs()
+    return frozenset(out)
+
+
+def extra_variant_pairs() -> frozenset:
+    """``config/variant_pairs_extra.json``：cv 认是异体、登记表没有 variant 组的字对（每条带出处）。"""
+    try:
+        cfg = json.loads((Path(__file__).parent / "config" / "variant_pairs_extra.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2 and it.get("source"))
