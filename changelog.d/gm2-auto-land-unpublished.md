@@ -1,0 +1,1 @@
+- PATCH（GM2）：标 main 自动 land 按发布状态判——书文仓（GUJI_BOOK_TEXT）里没有这本书目录的册缺省不自动 land（新书漏登记暂缓表也不会被带上站）；本机没有书文仓则判不了、不拦；暂缓表与 GUJI_AUTO_LAND_HOLD 照旧。\n
