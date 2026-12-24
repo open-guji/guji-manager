@@ -2,7 +2,8 @@
 
     guji pending-parity [--site https://www.openguji.com] [--books a,b] [--json]
 
-按（书, 册）比：中心库 ``pending_current`` 里 ``state='open'`` 的条目数，对网站 ``/api/pending-index?book=`` 给的各章待审数。
+按（书, 册）比：中心库 ``pending_current`` 里 ``state='open'`` 的条目数，对 Worker ``/v1/web/pending-live-index?book=`` 给的各章待审数（网站 /api/pending-index 原样转发它；12-24 起直读 Worker，很重、无缓存：脉经一次约 55.6 万行，
+每本书每次运行只读一次，**这条命令每天最多跑一次，别挂高频定时／CI**，缺省不加 --books 会读全部有开着条目的书，大书多时用 --books 抽小书）。
 网站读时现算（落定的格不显示），``pending-settle`` 把落定的开着条目标 resolved——两边应该相等；
 中心库比网站多＝落定了没标（跑 ``guji pending-settle --apply``）；网站比中心库多＝条目表里没有、网站却在显示（查 Worker）。
 有任何一册不等就退出码 1，可挂 CI／定时。只读，用 GUJI_DATA_TOKEN_READ 之类的只读令牌即可，不打印令牌。
@@ -11,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .volkey import label_key
@@ -46,14 +49,36 @@ def db_open_counts(conn, books: list[str] | None = None) -> dict[tuple[str, str]
     return out
 
 
+_COUNTS_MEMO: dict[str, dict] = {}     # 书 id → 待审数表；每本书每次运行只读一次（口很重，脉经一次约 55.6 万行）
+
+
+def worker_counts(book: str, timeout: float = 120) -> dict:
+    """Worker `/v1/web/pending-live-index?book=`（12-24 起取代网站 /api/pending-index，网站口原样转发它）：{章: 还剩几格}。
+    **很重且无缓存**：同一进程里每本书只读一次（本函数记忆），别放循环、别轮询；跑 pending-parity 每天最多一次。
+    网站不认的书 id（HTTP 400）抛 HTTPError(400)，由调用方记 skipped。"""
+    if book in _COUNTS_MEMO:
+        return _COUNTS_MEMO[book]
+    tok = os.environ.get("GUJI_DATA_TOKEN_READ") or os.environ.get("GUJI_DATA_TOKEN") or ""
+    if not tok:
+        raise SystemExit("缺 GUJI_DATA_TOKEN_READ，读不了 pending-live-index")
+    from .datastore.d1conn import query_src
+    base = (os.environ.get("GUJI_DATA_URL") or "https://data.open-guji.com").rstrip("/")
+    req = urllib.request.Request(f"{base}/v1/web/pending-live-index?" + urllib.parse.urlencode({"book": book}),
+                                 headers={"Authorization": "Bearer " + tok, "x-guji-src": query_src(),
+                                          "User-Agent": "guji-pending-parity"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        counts = json.load(r).get("counts") or {}
+    _COUNTS_MEMO[book] = counts
+    return counts
+
+
 def site_counts(site: str, books: list[str], skipped: list[str] | None = None) -> dict[tuple[str, str], int]:
-    """网站各书各册待审数。网站不认的书 id（HTTP 400，如不足 4 位的 ``mai``）不算不等，记进 ``skipped``。"""
+    """网站各书各册待审数（读 Worker pending-live-index；`site` 参数保留兼容，不再使用）。网站不认的书 id（HTTP 400，如不足 4 位的 ``mai``）
+    不算不等，记进 ``skipped``。"""
     out: dict[tuple[str, str], int] = {}
     for b in books:
-        req = urllib.request.Request(f"{site.rstrip('/')}/api/pending-index?book={b}", headers={"User-Agent": "guji-pending-parity"})
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                counts = json.load(r).get("counts") or {}
+            counts = worker_counts(b)
         except urllib.error.HTTPError as e:
             if e.code != 400:
                 raise
@@ -68,7 +93,7 @@ def site_counts(site: str, books: list[str], skipped: list[str] | None = None) -
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending-parity", help="对账：网站待审数＝中心库 open 条目数（不等退出码 1）")
-    p.add_argument("--site", default="https://www.openguji.com")
+    p.add_argument("--site", default="https://www.openguji.com", help="（已不使用，保留兼容）")
     p.add_argument("--books", default=None, help="只比这些书 id（逗号分隔）；缺省比中心库里有 open 条目的全部书")
     p.add_argument("--json", action="store_true")
 

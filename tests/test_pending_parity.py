@@ -28,9 +28,31 @@ def test_db_open_counts_merges_vol_spellings():
 
 
 def test_site_counts_skips_zero(monkeypatch):
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "t")
+    P._COUNTS_MEMO.clear()
+    monkeypatch.setattr("guji_manager.datastore.d1conn.query_src", lambda: "x/y")
     class R:
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def read(self): return json.dumps({"counts": {"001": 4, "002": 0}}).encode()
     monkeypatch.setattr(P.urllib.request, "urlopen", lambda req, timeout=0: R())
     assert P.site_counts("https://x", ["b"]) == {("b", "1"): 4}
+
+
+def test_worker_counts_memo_reads_once(monkeypatch):
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "t")
+    P._COUNTS_MEMO.clear()
+    monkeypatch.setattr("guji_manager.datastore.d1conn.query_src", lambda: "x/y")
+    calls = []
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, *a): return b'{"counts": {"001": 2}}'
+
+    def op(req, timeout=0):
+        calls.append(req.full_url)
+        return R()
+    monkeypatch.setattr(P.urllib.request, "urlopen", op)
+    assert P.site_counts("x", ["b"]) == {("b", "1"): 2} and P.site_counts("x", ["b"]) == {("b", "1"): 2}
+    assert len(calls) == 1 and "pending-live-index?book=b" in calls[0]

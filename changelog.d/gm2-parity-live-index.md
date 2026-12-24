@@ -1,0 +1,1 @@
+- pending-parity 改读 Worker /v1/web/pending-live-index（网站 /api/pending-index 的真源）；每本书每次运行只读一次、进程内复用；口很重，命令每天最多跑一次（Web 12-24，GM2）。
