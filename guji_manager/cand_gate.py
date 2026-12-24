@@ -446,8 +446,8 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     global _MIXED_GROUPS, _MIXED_OVERRIDES
     if book:                                    # 调用方常传书 id（land-web 的 ws）：先换成登记表里的书名，否则按书覆盖（全唐文日曰＝partial）对 id 不生效（GM2 12-24）
         try:
-            from .collect import WENYI_BOOK_NAMES
-            book = WENYI_BOOK_NAMES.get(book, book)
+            import importlib
+            book = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(book, book)    # 晚绑定：免得 cand_gate 并进 collect 的老 import 环
         except Exception:  # noqa: BLE001
             pass
     if _MIXED_GROUPS is None:
