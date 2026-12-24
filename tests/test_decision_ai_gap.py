@@ -49,3 +49,15 @@ def test_classify_nochar_held():
     out = classify(ai, hum, ["1"], lambda v, u: cells.get(u), lambda v: (lambda a, b: a == b), nochar=nochar)["1"]
     assert out["nochar_held"] == 1 and out["nochar_cells"][0]["u"] == 1
     assert out["human_covered"] == 1 and out["gap"] == 1
+
+
+def test_reviewed_batches_need_consent_columns(tmp_path, monkeypatch):
+    """已复核批.tsv 第 6、7 列（书线同意人、依据位置）空着或缺列不生效；旧行标「旧例」照常生效。"""
+    from guji_manager import ai_hold
+    f = tmp_path / "已复核批.tsv"
+    f.write_text("w1\tA\tGM3\t2026-12-24\t备注\t旧例\t旧例\n"
+                 "w1\tB\tGM3\t2026-12-24\t备注\n"
+                 "w1\tC\tGM3\t2026-12-24\t备注\tZM\t\n"
+                 "w1\tD\tGM3\t2026-12-24\t备注\tZM\tai-team 某文件\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_REV", f)
+    assert set(ai_hold.reviewed_batches("w1")) == {"A", "D"}

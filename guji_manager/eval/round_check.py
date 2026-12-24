@@ -85,7 +85,7 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
     也要说清楚是**哪个目录**空的，不能悄悄回一个空字典让人当成「零人审」。
     """
     import sys as _sys
-    from ..feedback.levels import is_human_truth
+    from ..feedback.levels import is_cluster_click, is_human_truth
     if root is not None:
         d, src = root / "feedback" / "events", str(root / "feedback" / "events")
     else:
@@ -109,6 +109,8 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
         pl = e.get("payload") or {}
         key = ((e.get("target") or {}).get("key") or "")
         if not (key[3:] if key.startswith("v2:") else key).startswith(prefix):
+            continue
+        if is_cluster_click(e):      # 整簇点选不是逐格真值（12-24，CV0 定；放行和人裁级别不变，只影响评测取数）
             continue
         if is_human_truth(e) and e.get("kind") == "confirm" and pl.get("v") == "confirm" and pl.get("shape"):   # 按 level 认人裁（12-22）
             evs.append((e.get("ts") or "", e.get("batch") or "",

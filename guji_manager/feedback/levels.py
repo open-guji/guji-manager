@@ -167,6 +167,23 @@ def is_human_truth(e) -> bool:
     return legacy_event_level(e) == "human"
 
 
+def is_cluster_click(e) -> bool:
+    """整簇点选事件（用户点一簇、没逐格看图；不当逐格真值／金标）。认几种写法（GM2 12-24，CV0 定：level=human 加 not_gold）：
+    payload.not_gold 或 payload.extra.not_gold 为真；payload.source／channel 是 cluster_judge；
+    payload.evidence／extra 的 selection 是「整簇点选」；label_level 是 cluster_click_silver。`e` 可以是 Event 或事件 dict。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    p = g("payload") or {}
+    if not isinstance(p, dict):
+        return False
+    subs = [p] + [x for x in (p.get("extra"), p.get("evidence")) if isinstance(x, dict)]
+    for d in subs:
+        if d.get("not_gold") is True or d.get("selection") == "整簇点选" or d.get("label_level") == "cluster_click_silver":
+            return True
+        if d.get("source") == "cluster_judge" or d.get("channel") == "cluster_judge":
+            return True
+    return False
+
+
 def settles_cell(e) -> bool:
     """这条事件算不算**把这一格落定**（网站待审读时现算、后台对账 resolved 都按它）：
     `kind=confirm`、单位是格、`payload.v ∈ SETTLED_VS`、且 `counts_as_pin`。`e` 可以是 Event 或事件 dict。

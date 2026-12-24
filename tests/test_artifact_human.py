@@ -1,0 +1,40 @@
+import pytest
+
+from guji_manager import artifact_human as A
+
+HEAD = "册\t格号\tu\t字\t点选时间\t页面链接\t点选记录\t线名\n"
+ROW = "50\t50:195:2:20\t31466\t壽\t2026-12-24T06:16:37Z\thttps://claude.ai/artifacts/x\tzm_2b:rec_17\tZM\n"
+
+
+def _w(tmp_path, body):
+    f = tmp_path / "t.tsv"
+    f.write_text(body, encoding="utf-8")
+    return str(f)
+
+
+def test_build_standard_human_row(tmp_path):
+    rows = A.read_table(_w(tmp_path, HEAD + ROW))
+    (d,) = A.build(rows, today="20261224")
+    assert (d["level"], d["by"], d["source"], d["confirmed"], d["kind"]) == ("human", "sheldon", "artifact", True, "confirm")
+    assert d["ts"] == "2026-12-24T06:16:37Z" and d["batch"] == "H-ZM-artifact-20261224" and d["id"] == "evt_H-ZM-artifact-20261224_50_31466"
+    assert d["extra"]["artifact"] == {"url": "https://claude.ai/artifacts/x", "record": "zm_2b:rec_17", "clicked_at": "2026-12-24T06:16:37Z", "writer": "ZM"}
+
+
+def test_needs_evidence_and_ascii_writer(tmp_path):
+    for bad in (ROW.replace("https://claude.ai/artifacts/x", ""), ROW.replace("zm_2b:rec_17", ""), ROW.replace("\tZM\n", "\tanon:ZM\n"),
+                ROW.replace("\tZM\n", "\tmember:1\n"), ROW.replace("壽", "壽壽"), ROW.replace("2026-12-24T06:16:37Z", "12-24")):
+        with pytest.raises(SystemExit):
+            A.read_table(_w(tmp_path, HEAD + bad))
+    with pytest.raises(SystemExit):
+        A.read_table(_w(tmp_path, "册\t格号\tu\t字\n50\t50:1:1:1\t1\t字\n"))
+
+
+def test_cluster_click_adds_not_gold(tmp_path):
+    rows = A.read_table(_w(tmp_path, "册\t格号\tu\t字\t点选时间\t页面链接\t点选记录\t线名\t整簇gid\n" + ROW.rstrip("\n") + "\tg1\n"))
+    (d,) = A.build(rows, today="20261224")
+    assert d["extra"]["selection"] == "整簇点选" and d["extra"]["gid"] == "g1" and d["extra"]["not_gold"] is True
+
+
+def test_duplicate_cell_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        A.build(A.read_table(_w(tmp_path, HEAD + ROW + ROW)), today="20261224")

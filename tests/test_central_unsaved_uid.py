@@ -52,3 +52,12 @@ def test_jobs_cache_dir_split_by_book_id():
     b = R.jobs_cache_dir({"book": "001", "ws_glob": "995ejelvk0-*"})
     assert a != b and a.name == "98y4ks162q" and b.name == "995ejelvk0" and a.parent == b.parent
     assert R.jobs_cache_dir({}).name == "guji-jobs-cache"      # 没带书：仍用根目录
+
+
+def test_drop_legacy_cache_vols(tmp_path):
+    (tmp_path / "001").mkdir()
+    (tmp_path / "vol12").mkdir()
+    (tmp_path / "98y4ks162q" / "001").mkdir(parents=True)
+    (tmp_path / "_judge").mkdir()
+    assert R.drop_legacy_cache_vols(tmp_path) == 2
+    assert not (tmp_path / "001").exists() and (tmp_path / "98y4ks162q" / "001").is_dir() and (tmp_path / "_judge").is_dir()

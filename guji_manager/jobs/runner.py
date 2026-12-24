@@ -1042,6 +1042,12 @@ class Job:
         if (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR"):
             return
         try:
+            n_old = drop_legacy_cache_vols(_DOTCACHE / "guji-jobs-cache")
+            if n_old:
+                self.ev(f"清掉旧布局的按册号缓存目录 {n_old} 个（0.8.127 起缓存按书 ID 分，旧目录不再读）")
+        except OSError as e:
+            self.ev(f"清旧缓存目录出错（忽略）：{e}", level="warn")
+        try:
             cap = float(os.environ.get("GUJI_JOBS_CACHE_CAP_GB") or 8)
             p = _DOTCACHE / "guji-jobs-cache"
             if cap <= 0 or not p.is_dir() or p.is_symlink():
@@ -1079,7 +1085,7 @@ class Job:
             def book():
                 freed = _clean_book_artifacts(self.ws, sp["book"])
                 if freed:
-                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机 {sp['book']} 的缓存、产物副本和原图，释放 {freed / 2**20:.0f} MB")
+                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机工作区里 {sp['book']} 的 cache／products／data_full（不含执行机共享的 guji-jobs-cache），释放 {freed / 2**20:.0f} MB")
                 return freed
             steps.append(book)
         if sp.get("kind") == "bench" and (sp.get("bench") or {}).get("book"):
@@ -2310,9 +2316,11 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_pre = None
     warned_sec = None
     secrets_chk = 0.0
+    secrets_rf = 0.0
+    warned_rf = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
-    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
     if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
         try:
@@ -2340,7 +2348,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                             warned_loop = True
                     elif what == "exec":
                         say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                         lock.close()                                    # 释放本机锁，新进程自己拿
                         sys.stdout.flush()
                         if new_key:
@@ -2349,6 +2357,17 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
+                if time.time() - secrets_rf >= 600:           # 取密钥仓最新 main 重新导出环境（只告警不拒单；不打印值），十分钟一次
+                    secrets_rf = time.time()
+                    try:
+                        from . import secrets_age as _SA
+                        _res = _SA.refresh_env()
+                        _sec_note[0] = _SA.refresh_note(_res)
+                        if _sec_note[0] != warned_rf:
+                            say(f"密钥仓：{_sec_note[0]}" + ("" if _res.get("ok") and _res.get("owner") else "（⚠ 取不到或没有本人名单）"))
+                            warned_rf = _sec_note[0]
+                    except Exception as e:  # noqa: BLE001 —— 刷新本身出错不影响领单
+                        _sec_note[0] = f"密钥刷新出错（{type(e).__name__}）"
                 if time.time() - secrets_chk >= 3600:         # 密钥仓落后检查（只告警不拦单，只报天数不碰值）：每小时一次
                     secrets_chk = time.time()
                     try:
@@ -2392,7 +2411,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if warned:
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                 if _ml_caps and _ml_caps != shown_caps:
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
@@ -2445,7 +2464,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(ENV_PAUSE_MIN * 60)
                     env_streak = 0
                     idle_since = time.time()
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
             except Exception as e:  # noqa: BLE001 —— 连库断了（DB 重试也耗尽）不能让执行方整个退出
                 if not _is_conn_error(e):
                     raise
@@ -3093,6 +3112,22 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+
+
+
+def drop_legacy_cache_vols(root: Path) -> int:
+    """0.8.127 前缓存按册号直接放在 guji-jobs-cache/<册>/；现在在 guji-jobs-cache/<书 ID>/<册>/，旧目录不再读，白占盘。
+    只删名字像册号的子目录（纯数字或 vol 加数字），其它（书 ID 目录、_judge 等非册目录）不动。返回删掉几个。"""
+    n = 0
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    for d in root.iterdir():
+        if d.is_dir() and not d.is_symlink() and re.fullmatch(r"(vol)?\d{1,4}", d.name):
+            shutil.rmtree(d, ignore_errors=True)
+            n += 1
+    return n
+
+from .secrets_age import LAST_NOTE as _sec_note      # 同一个列表对象
 
 
 def jobs_cache_dir(spec: dict) -> Path:

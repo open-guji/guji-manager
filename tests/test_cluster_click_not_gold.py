@@ -1,0 +1,20 @@
+"""整簇点选（not_gold）识别：consumers._cluster_evidence、round_check.load_verdicts、exp/labels.load_human_events。"""
+from guji_manager.feedback.levels import is_cluster_click
+
+
+def test_forms():
+    for p in ({"not_gold": True}, {"extra": {"not_gold": True}}, {"channel": "cluster_judge"}, {"source": "cluster_judge"},
+              {"evidence": {"selection": "整簇点选"}}, {"extra": {"selection": "整簇点选"}}, {"label_level": "cluster_click_silver"}):
+        assert is_cluster_click({"payload": p}), p
+    for p in ({}, {"shape": "爲"}, {"not_gold": False}, {"channel": "human"}):
+        assert not is_cluster_click({"payload": p}), p
+
+
+def test_cluster_evidence_text_decision_form():
+    from guji_manager.feedback.consumers import _cluster_evidence
+
+    class E:
+        payload = {"channel": "cluster_judge", "not_gold": True, "doc_id": "g1"}
+    assert _cluster_evidence(E())["not_gold"] is True
+    E.payload = {"shape": "爲"}
+    assert _cluster_evidence(E()) == {}

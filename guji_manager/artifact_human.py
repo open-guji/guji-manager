@@ -1,0 +1,89 @@
+"""用户在 artifact 审阅页点选后，书线把结果写成人裁（level=human）的标准入口（GM2 12-24，ZM 殿本 2b 页 5 条被「anon:线名非人裁」挡掉的教训）。
+
+表（tsv，制表符）：册、格号、u、字、点选时间、页面链接、点选记录、线名、批名（可空）、备注（可空）
+- 页面链接（https）和点选记录（集合名:记录 id，或导出文件路径＋行）必填：这是「真是用户点过」的凭证，写进 extra.artifact；缺则整表拒收。
+- 线名＝写这批的线（ASCII，如 ZM），只记 extra.artifact.writer，不当提交人；提交人 by 一律写 ``sheldon``（用户本人的标准写法，land-web 认）。
+- ts 用点选时间（不是写入时间），次序才对得上之后的裁定。批名缺省 ``H-<线名>-artifact-<日期>``。
+- 拦截规则不变：脚本线名（anon:ZM 之类）、没有凭证的行照旧不算人裁。整簇点选另在 extra 加 selection=整簇点选、gid、not_gold=true（CV0 规定）。
+默认只演练；--apply 才写。
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+import sys
+from datetime import datetime, timezone
+
+COLS = ("册", "格号", "u", "字", "点选时间", "页面链接", "点选记录", "线名")
+SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+URL_RE = re.compile(r"^https://\S+$")
+
+
+def read_table(path: str) -> list[dict]:
+    out = []
+    with open(path, encoding="utf-8", newline="") as f:
+        rd = csv.DictReader(f, delimiter="\t")
+        miss = [c for c in COLS if c not in (rd.fieldnames or [])]
+        if miss:
+            raise SystemExit(f"点选表缺列：{miss}（需要 {'、'.join(COLS)}；批名、备注、整簇gid 可选）")
+        for n, r in enumerate(rd, 2):
+            who = f"第 {n} 行"
+            if not URL_RE.match((r["页面链接"] or "").strip()):
+                raise SystemExit(f"{who}：「页面链接」要 https 链接（用户点的那张页），现为 {r['页面链接']!r}")
+            if not (r["点选记录"] or "").strip():
+                raise SystemExit(f"{who}：「点选记录」必填（ArtifactData 集合名:记录 id，或导出文件路径＋行号），这是真是用户点过的凭证")
+            src = (r["线名"] or "").strip()
+            if not SRC_RE.match(src) or src.lower().startswith(("member", "anon")):
+                raise SystemExit(f"{who}：「线名」写写入线的 ASCII 名（如 ZM），不是会员号／匿名号，现为 {src!r}")
+            ch = (r["字"] or "").strip()
+            if len(ch) != 1:
+                raise SystemExit(f"{who}：「字」要一个字，现为 {ch!r}")
+            try:
+                ts = datetime.strptime(r["点选时间"].strip(), "%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                raise SystemExit(f"{who}：「点选时间」写 UTC，形如 2026-12-24T06:16:37Z，现为 {r['点选时间']!r}")
+            if not re.fullmatch(r"\d+:\d+:\d+:\d+[ab]?(\.\d+)?", (r["格号"] or "").strip().replace("-", "")) and not re.fullmatch(r"\d+:\d+:\d+:-?\d+[ab]?", (r["格号"] or "").strip()):
+                raise SystemExit(f"{who}：「格号」写 册:页:列:格（如 50:195:2:20），现为 {r['格号']!r}")
+            out.append({"book": r["册"].strip(), "cell_key": r["格号"].strip(), "u": int(r["u"]), "char": ch, "ts": r["点选时间"].strip(),
+                        "url": r["页面链接"].strip(), "record": r["点选记录"].strip(), "writer": src,
+                        "batch": (r.get("批名") or "").strip() or None, "note": (r.get("备注") or "").strip(),
+                        "gid": (r.get("整簇gid") or "").strip() or None})
+    return out
+
+
+def build(rows: list[dict], today: str | None = None) -> list[dict]:
+    """点选行 → submit-many 的决定（level=human、confirmed、by=sheldon、source=artifact）。id 由 批名＋册＋u 定，重写同 id 幂等。"""
+    today = today or datetime.now(timezone.utc).strftime("%Y%m%d")
+    out = []
+    for r in rows:
+        batch = r["batch"] or f"H-{r['writer']}-artifact-{today}"
+        ex = {"u": r["u"], "artifact": {"url": r["url"], "record": r["record"], "clicked_at": r["ts"], "writer": r["writer"]}}
+        if r["gid"]:
+            ex.update(selection="整簇点选", gid=r["gid"], not_gold=True)
+        out.append({"book": r["book"], "unit": "cell", "u": r["u"], "kind": "confirm", "value": r["char"], "cellKey": r["cell_key"],
+                    "batch": batch, "source": "artifact", "note": r["note"] or f"用户在 artifact 页点选（{r['writer']} 照页写）；页 {r['url']}",
+                    "extra": ex, "id": f"evt_{batch}_{r['book']}_{r['u']}", "ts": r["ts"], "level": "human", "confirmed": True,
+                    "confirmedBy": "auto", "by": "sheldon"})
+    ids = [d["id"] for d in out]
+    if len(set(ids)) != len(ids):
+        raise SystemExit("同一批里同一格（册,u）写了不止一行，请先去重")
+    return out
+
+
+def run(ws: str, path: str, apply: bool = False, today: str | None = None) -> int:
+    from .decisions_client import DecisionsClient
+    decs = build(read_table(path), today)
+    for d in decs:
+        d["ws"] = ws
+    print(f"点选行 {len(decs)}：" + "、".join(f"{d['cellKey']} {d['value']}" for d in decs[:12]) + ("…" if len(decs) > 12 else ""))
+    if not apply:
+        print("（演练，没写；加 --apply 才写）")
+        return 0
+    res = DecisionsClient().submit_many(decs, by="sheldon", caller_kind="script")
+    print(json.dumps({k: res.get(k) for k in ("submitted", "inserted", "rejected")}, ensure_ascii=False))
+    return 1 if res.get("rejected") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1], sys.argv[2], "--apply" in sys.argv))

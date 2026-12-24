@@ -6,6 +6,17 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.128] - 2026-12-24
+
+> 发版说明（GM2）：①整簇点选（channel=cluster_judge／extra.not_gold）消费时带标记、评测真值跳过，线上全量收单不再丢标记；②已复核批登记（已复核批.tsv）加两列必填「书线同意人」「依据位置」，空着不生效，**登记＝定时收单自动落书文**，汉书标题 72 格（hs-title-imgblind-1224）已登，GM4 先演练 1 格；③执行机领单前取密钥仓最新；④decision from-artifact；32c3c81b（放行闸异体对文意只拦不放，改指纹）暂撤，0.8.129 再带。
+
+- 文档：任务 spec 的 db_rev 写明是「交单时的中心库 rev，不是运行时的」，执行机 db pull 不按它钉版本，只用来防判重。
+- 新增 `guji decision from-artifact <ws> <点选表.tsv> [--apply]`：用户在 artifact 审阅页点选后，书线照页写人裁的标准入口（level=human、by=sheldon、source=artifact、ts=点选时间；页面链接、点选记录必填，写进 extra.artifact；整簇点选另带 selection／gid／not_gold）；缺省演练。ZM 殿本 2b 页 5 条被「anon:线名非人裁」挡掉的教训。（GM2 12-24）
+- 执行机：缓存按书 ID 分之后，开跑时清掉旧布局 guji-jobs-cache/<册号>/ 目录（不再读、白占盘）；单子结束的清理日志说明清的是工作区里的 cache／products／data_full，不含共享的 guji-jobs-cache。
+- PATCH（GM2）：已复核批.tsv 加两列必填「书线同意人」「依据位置」，空着或缺列不生效（登记＝定时收单自动落书文，要有书线点头的出处）；旧行标「旧例」照常生效。暂缓：hanshu_title_wenyi_1224、zm-ai-confirm-20261223 i/j/k/l、R-qtw-rishi-1224 等补上同意人再取消注释。
+- 执行机（含派单模式的 run-one、run-one-wait、update，领单前取一次、10 分钟内不重复 fetch，结果写进该单事件）领单循环每 10 分钟取一次密钥仓 origin/main 并重新导出环境（不动工作分支、不推、不打印值），心跳 note 带「密钥<提交号> 名单有/无」，取不到写明没网／没权限／分支问题；只告警不拒单。
+- 测试：把用到本人号片段的几处投票人名换成假号（退路名单本身等各处确认有 GUJI_OWNER_IDS 后再删）。
+
 ## [0.8.127] - 2026-12-24
 
 > 发版说明（GM2，急版）：执行机缺省缓存目录按书 ID 分（~/.cache/guji-jobs-cache/<书 ID>），防不同书同册号混字块图（CV0 拦下 cv v0.12.21 的原因）。同批带：land-web --revert-file 单格撤回、标 main 自动 land 按发布状态判、cands 缺原图自动补取、执行机清理判断、pending 读口走 Worker 等。
