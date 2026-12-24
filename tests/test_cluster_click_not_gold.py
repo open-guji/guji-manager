@@ -43,3 +43,10 @@ def test_no_lib_batch_wildcard(tmp_path, monkeypatch):
     assert LV.is_no_lib_batch({"batch": "R-988g89tszv-zuzi-ai-20261223c"})
     assert LV.is_no_lib_batch({"id": "evt_zuzi-ai-20261224_000001"})
     assert not LV.is_no_lib_batch({"batch": "R-kx-requery-1224"})      # 裸 * 不生效
+
+
+def test_kx_cluster_batch_names_exact():
+    from guji_manager.feedback.levels import is_no_lib_batch
+    for b, want in (("R-kx-cluster-1224", True), ("R-kx-cluster-1224r", True), ("R-kx-cluster-1224rb", False), ("R-kx-cluster-1223", False)):
+        assert is_no_lib_batch({"batch": b}) is want, b
+        assert is_no_lib_batch({"id": f"evt_{b}_000251"}) is want, b

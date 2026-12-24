@@ -17,5 +17,8 @@ R-96mid1ogzk-zuzi-ai-
 R-988g44mdch-zuzi-ai-
 zuzi-ai-20261224
 R-*-zuzi-ai-*
-R-kx-cluster-1224
-R-kx-cluster-1223
+# 康熙整簇点选：只精确挡作废的旧批 R-kx-cluster-1224 和 1224r（含 evt_<批名>_NNNNNN 事件号）；不挡有效的 1224rb、也不挡已入库的 1223（KX 12-24 10:13Z）。不含 * 才是前缀，这里故意用通配做精确匹配。
+*-kx-cluster-1224
+*-kx-cluster-1224_*
+*-kx-cluster-1224r
+*-kx-cluster-1224r_*
