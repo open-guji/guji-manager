@@ -145,3 +145,12 @@ def test_ai_vision_only_not_admitted(lib, pl, ok, basis):
         assert row[2]["ai_basis"] == basis
     else:
         assert r.ai_vision_pool == 1 and r.ai_auto == 0
+
+
+def test_ai_evidence_agrees_with_vision_only_unbacked():
+    """入库的「只看图」与 ai_hold.vision_only_unbacked 共用 vision_only_basis 表：表里的 basis，两边对「有没有整理本同字」判得一致。"""
+    from guji_manager.ai_evidence import ai_evidence
+    from guji_manager.ai_hold import vision_only_basis, vision_only_unbacked
+    for b in sorted(vision_only_basis()):
+        assert vision_only_unbacked(b, "十", "十") is False and ai_evidence({"basis": b, "ref": "十"}, "十") == "整理本同字"
+        assert vision_only_unbacked(b, "十", "干") is True and ai_evidence({"basis": b, "ref": "干"}, "十") is None

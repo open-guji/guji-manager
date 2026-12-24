@@ -29,6 +29,9 @@ def ai_evidence(payload, shape: str, batch: str | None = None) -> str | None:
         return "文意"
     # basis 是 ai_hold.vision_only_basis()（vision／carved_form／blind2／jiazhu_song，同一张表）或缺失：只能看整理本／机器首选同字
     ref, mach = str(p.get("ref") or ""), str(p.get("machine") or "")
+    # 只看图的判法与 ai_hold.vision_only_unbacked／vision_only_basis（同一张表，land-web、collect 共用）一致：
+    # 表里的 basis（vision／carved_form／blind2／jiazhu_song…）没有整理本／参校同字＝只看图。入库比落字严：
+    # basis 不在表里（也不是文意类）同样要求三项依据之一，basis 缺失按没有算（CV0 12-24 21:53Z），所以不套「不在表里按非只看图」。
     if ref and ref == shape:
         return "整理本同字"
     if mach and mach == shape:
