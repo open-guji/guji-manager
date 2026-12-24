@@ -562,7 +562,7 @@ def latest_votes(rows: list[dict]) -> list[dict]:
 
 def undone_pair_votes(rows: list[dict]) -> list[dict]:
     """被同一投票人撤销的整簇票（via=pair，之后有同人同条目的 pair_undo）：已落字的要撤回，所以单独列出。"""
-    from .feedback.web_votes import drop_undone_pair_votes
+    from .feedback.web_votes import drop_undone_pair_votes, is_cluster_vote
     by_item: dict[str, list[dict]] = {}
     for r in rows:
         v = r.get("value") or {}
@@ -571,7 +571,7 @@ def undone_pair_votes(rows: list[dict]) -> list[dict]:
     out = []
     for vs in by_item.values():
         kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
-        out += [x for x in vs if x.get("via") == "pair" and id(x) not in kept]
+        out += [x for x in vs if is_cluster_vote(x) and id(x) not in kept]
     return out
 
 
@@ -1480,10 +1480,16 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
-                from .ai_hold import ai_overwrite_hold, registry_ref_trusted
+                from .ai_hold import ai_overwrite_hold, registry_ref_trusted, registry_machine_trusted, user_nod
+                _nod = user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
-                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None))
+                                            ref=_pj_dict(v.get("pj")).get("ref") or (registry_ref_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
+                                            nod=_nod,
+                                            machine=(registry_machine_trusted(ws, str(v.get("vol")), v.get("u"), v.get("a")) if v.get("_selfrev") else None),
+                                            basis_class=_pj_dict(v.get("pj")).get("basis_class"))
+                if _nod and not _why_ow:
+                    print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
                 if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
@@ -2248,7 +2254,7 @@ def run_undo_pairs(text_id: str, *, apply: bool = False, root: Path = Path.home(
     from .textid import require_text_id
     from .decisions_client import DecisionsClient
     from .volkey import spellings
-    from .feedback.web_votes import drop_undone_pair_votes
+    from .feedback.web_votes import drop_undone_pair_votes, is_cluster_vote
     from .feedback import web_inbox
     text_id = require_text_id(text_id, what="书 ID")
     db = _d1()
@@ -2267,7 +2273,7 @@ def run_undo_pairs(text_id: str, *, apply: bool = False, root: Path = Path.home(
             continue
         kept = {id(x) for x in drop_undone_pair_votes(list(vs))}
         for x in vs:
-            if x.get("via") == "pair" and id(x) not in kept:
+            if is_cluster_vote(x) and id(x) not in kept:
                 u_ = max((y for y in undos if y.get("voter") == x.get("voter")), key=lambda y: int(y.get("ts") or 0), default=None)
                 pairs.append((x, u_ or {}))
     res: dict = {"checked": len(pairs), "cells": [], "skipped": [], "applied": False}

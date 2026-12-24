@@ -28,3 +28,12 @@ def extra_variant_pairs() -> frozenset:
     except (OSError, ValueError):
         return frozenset()
     return frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2 and it.get("source"))
+
+
+def non_variant_pairs() -> frozenset:
+    """``config/non_variant_pairs.json``：cv 异体关系图有边、但实为通假／异义的字对（每条带出处）；不当同义异体拦。"""
+    try:
+        cfg = json.loads((Path(__file__).parent / "config" / "non_variant_pairs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2 and it.get("source"))

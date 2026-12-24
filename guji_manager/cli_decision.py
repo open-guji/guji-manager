@@ -28,6 +28,7 @@ def add_parser(sub):
     p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
+    p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
     p.add_argument("--book")
     p.add_argument("--u", type=int)
     p.add_argument("--level")
@@ -110,7 +111,7 @@ def cmd_decision(args) -> int:
         return reanchor.run(a[0], list(a[1:]), apply=args.apply)
     elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
         from . import artifact_human
-        return artifact_human.run(a[0], a[1], apply=args.apply)
+        return artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
     elif args.action == "from-events":
         from . import decisions_sync
         print(json.dumps(decisions_sync.divert_event_files(a[0], a[1:], branch=args.branch, client=dc, dry_run=args.dry_run), ensure_ascii=False))

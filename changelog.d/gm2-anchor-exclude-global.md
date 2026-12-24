@@ -1,0 +1,2 @@
+- `guji uid anchor-fill --ai`：补框排除规则读名单文件（`<工作区>/config/anchor_fill_exclude.json` 或 env `GUJI_ANCHOR_EXCLUDE_FILE`：batches 批名／前缀*、events、books），已作废事件一并排除；排除的和「无框无 u 的 AI 事件」在干跑结果里单列（`排除`／`无框无u的AI事件`）并写进 `-o` 文件，一律不补、退回待审（GM2，CV4／CV0 12-24）。
+- `uid anchor-fill --ai` 的排除名单改读全局一份（中心库 `files` 表 ws=`corpus-base`、`config/anchor_fill_exclude.json`），对所有书生效；过渡期 env `GUJI_ANCHOR_EXCLUDE_FILE` 指本地合并文件；读不到仍拒写（GM2，CV0 12-24）。

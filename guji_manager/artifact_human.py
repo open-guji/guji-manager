@@ -102,9 +102,26 @@ def build(rows: list[dict], today: str | None = None) -> list[dict]:
     return out
 
 
-def run(ws: str, path: str, apply: bool = False, today: str | None = None) -> int:
+def readback_missing(decs: list[dict], fetch) -> list[tuple[str, str]]:
+    """写完逐条读回（点选页漏写人裁的根治，康熙 03 点 54 只收 36、殿本 7 格点了没写）：返回「库里没有这条 id、或值不是点选字」的 (格键, 原因)。
+    ``fetch(book, u)`` 返回该格现有决定行列表（DecisionsClient.list_page 的第一个返回值）。"""
+    bad = []
+    for d in decs:
+        rows = fetch(d["book"], d["u"]) or []
+        hit = [r for r in rows if r.get("id") == d["id"]]
+        if not hit:
+            bad.append((d["cellKey"], "库里没有这条"))
+        elif (hit[0].get("value") or "") != d["value"]:
+            bad.append((d["cellKey"], f"库里值「{hit[0].get('value')}」≠点选字「{d['value']}」"))
+    return bad
+
+
+def run(ws: str, path: str, apply: bool = False, today: str | None = None, expect: int | None = None) -> int:
+    """``expect``＝点选页导出里的点选条数：表行数对不上就拒写（页上点了、表里漏了，等于漏写人裁）。"""
     from .decisions_client import DecisionsClient
     decs = build(read_table(path), today)
+    if expect is not None and expect != len(decs):
+        raise SystemExit(f"点选表 {len(decs)} 行，点选页导出是 {expect} 条，对不上：先补全再写（漏写的格不会有人裁）")
     revs = book_source_revs(ws)
     for d in decs:
         d["ws"] = ws
@@ -118,8 +135,15 @@ def run(ws: str, path: str, apply: bool = False, today: str | None = None) -> in
         return 0
     res = DecisionsClient().submit_many(decs, by="sheldon", caller_kind="script")
     print(json.dumps({k: res.get(k) for k in ("submitted", "inserted", "rejected")}, ensure_ascii=False))
-    return 1 if res.get("rejected") else 0
+    cli = DecisionsClient()
+    bad = readback_missing(decs, lambda b, u: cli.list_page(ws, book=b, u=u, level="human")[0])
+    if bad:
+        print(f"读回失败：{len(bad)} 条没落库或值不对：{bad[:10]}", file=sys.stderr)
+    else:
+        print(f"读回：{len(decs)} 条全部在库、值相符")
+    return 1 if res.get("rejected") or bad else 0
 
 
 if __name__ == "__main__":
-    sys.exit(run(sys.argv[1], sys.argv[2], "--apply" in sys.argv))
+    _exp = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--expect=")), None)
+    sys.exit(run(sys.argv[1], sys.argv[2], "--apply" in sys.argv, expect=_exp))

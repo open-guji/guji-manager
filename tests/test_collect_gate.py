@@ -40,3 +40,11 @@ def test_mark_and_check_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "max_seq", lambda book: 6)
     G.cmd_check("988g3f0wsu")
     assert out.read_text().splitlines() == ["skip=true", "skip=false"]
+
+
+def test_stale_alarm():
+    assert G.stale(st(100, hours_ago=6), 105, NOW, 4)          # 有新票、6 小时没跑通：告警
+    assert G.stale(st(100, pending=["03"], hours_ago=5), 100, NOW, 4)   # 有欠收的册
+    assert not G.stale(st(100, hours_ago=6), 100, NOW, 4)      # 没票等着：不告警
+    assert not G.stale(st(100, hours_ago=1), 105, NOW, 4)      # 刚跑过
+    assert not G.stale(None, 105, NOW, 4) and not G.stale(st(100, hours_ago=9), None, NOW, 4)

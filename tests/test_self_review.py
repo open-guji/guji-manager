@@ -249,6 +249,7 @@ def test_independent_basis_fixed_requirement_even_if_table_relaxed(tmp_path, mon
 
 def test_wenyi_basis_does_not_clear_synonym_variants(tmp_path, monkeypatch):
     """GM3 12-24：「上下文文意」只对含义不同的字有效；同义异体对（放行字与现字、或与整理本字）填文意也不算独立依据，转待审。真闸 pair_blocked。"""
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("宮宫"))      # 真表里宮宫已不算同义异体（7a948b24），这里只测闸的逻辑，用替身
     monkeypatch.setattr(H, "pair_blocked", lambda a, b: "是异体对" if frozenset((a, b)) == frozenset("宮宫") else None)
     monkeypatch.setenv("GUJI_VISION_ONLY_BASIS", "vision")
     row = "ws1\t004\t123\t宫\t宮\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t宮\t宮宫\t上下文文意\tai-team/x/文意.tsv"
@@ -270,13 +271,13 @@ def test_registry_ref_only_trusted_when_pack_agrees(tmp_path, monkeypatch):
     """GM3 12-24：登记表手填的整理本字要和现行包里的整理本字机械比对，一致才当依据；包里没有或不一致一律不信（留待审）。"""
     _setup(tmp_path, monkeypatch, [ROW])                                           # 登记表整理本字＝甲
     assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 包里读不到（默认）：不信
-    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "甲")
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key, u=None: "甲")
     assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") == "甲"               # 一致：信
-    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "乙")
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key, u=None: "乙")
     assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 不一致：不放
     assert H.registry_ref_trusted("ws1", "4", 999, "9:1:1") is None                # 不在登记表
     _setup(tmp_path, monkeypatch, [ROW.replace("\t甲\t甲乙", "\t-\t")])
-    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key: "甲")
+    monkeypatch.setattr(H, "pack_ref_char", lambda ws, book, key, u=None: "甲")
     assert H.registry_ref_trusted("ws1", "4", 123, "9:1:1") is None                # 登记「-」没字：不当依据
 
 
@@ -292,9 +293,78 @@ def test_basis_machine_first_same_needs_pack_match(tmp_path, monkeypatch):
     row = "ws1\t004\t123\t甲\t乙\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t丙\t甲乙丙\t机器首选同字\t\t甲"
     _setup(tmp_path, monkeypatch, [row])
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 包里读不到：不信
-    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key: "乙")
+    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key, u=None: "乙")
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 与包不一致
-    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key: "甲")
+    monkeypatch.setattr(H, "pack_machine_char", lambda ws, book, key, u=None: "甲")
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is True                       # 与包一致且＝放行字
     _setup(tmp_path, monkeypatch, [row.replace("机器首选同字\t\t甲", "机器首选同字\t\t乙")])
     assert H.self_reviewed("ws1", "4", 123, "甲")[0] is False                      # 机器首选≠放行字
+
+def _fake_pack(tmp_path, monkeypatch, ref_id="04:9:1:1a", ref="甲", machine="乙", mid="04:9:1:1a", main_ok=True):
+    """GM3 12-24：造一个最小的产物包（align_ref 一页＋glyph_match 一页）和工作区，按 u 取现址用 _cur_addr 的替身。"""
+    import json
+    d = tmp_path / "wsX-book" / "products" / "04"
+    (d / "align_ref").mkdir(parents=True)
+    (d / "glyph_match").mkdir()
+    (d / "align_ref" / "p0009.json").write_text(json.dumps({"align_ref": {"page": 9, "chars": [{"id": ref_id, "align_char": ref}], "coord": []}}), encoding="utf-8")
+    (d / "glyph_match" / "p0009.json").write_text(json.dumps({"glyph_match": {"page": 9, "columns": [{"col": 1, "chars": [{"id": mid, "candidates": [{"char": machine}, {"char": "丙"}]}]}]}}), encoding="utf-8")
+    monkeypatch.setenv("GUJI_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    monkeypatch.setattr(H, "_cur_addr", lambda ws, book, u: {123: "9:1:1a", 124: "9:1:1b"}.get(int(u)))
+    if main_ok:
+        monkeypatch.setattr(H, "_pack_main_problem", lambda ws, d: None)   # main 包核对另有专门的测试
+
+
+def test_pack_ref_char_by_u_current_address(tmp_path, monkeypatch):
+    _fake_pack(tmp_path, monkeypatch)
+    assert H.pack_ref_char("wsX", "4", "9:1:1a", 123) == "甲"          # 夹注半格 a：按 u 的现址取对
+    assert H.pack_ref_char("wsX", "4", "04:9:1:1a", 123) == "甲"       # 带册前缀的格键同样认
+    assert H.pack_ref_char("wsX", "4", "9:1:1a", 124) is None         # u 的现址是 b，事件却写 a：取反，不信
+    assert H.pack_ref_char("wsX", "4", "9:1:1b", 123) is None         # 格键与 u 现址不同：错格不信
+    assert H.pack_ref_char("wsX", "4", "9:1:1b", 124) is None         # 包里没有 b 格：不信
+    assert H.pack_ref_char("wsOther", "4", "9:1:1a", 123) is None     # 没有这本书的包
+    assert H.pack_ref_char("wsX", "4", "9:1:1a", 999) is None         # u 查不到现址
+
+
+def test_pack_machine_char_and_registry_machine_trusted(tmp_path, monkeypatch):
+    _fake_pack(tmp_path, monkeypatch)
+    assert H.pack_machine_char("wsX", "4", "9:1:1a", 123) == "乙"
+    assert H.pack_machine_char("wsX", "4", "9:1:1a", 124) is None
+    row = "wsX\t004\t123\t乙\t甲\t看清\tMJ会话\tcmsg_x 01:05 PST\t2026-12-24\t\t甲\t甲乙\t机器首选同字\t\t乙"
+    _setup(tmp_path, monkeypatch, [row])
+    assert H.registry_machine_trusted("wsX", "4", 123, "9:1:1a") == "乙"          # 登记＝包：一致才信
+    _setup(tmp_path, monkeypatch, [row.replace("\t乙", "\t丁").replace("\t机器首选同字\t\t丁", "\t机器首选同字\t\t丁")])
+    assert H.registry_machine_trusted("wsX", "4", 123, "9:1:1a") is None          # 不一致不信
+    _setup(tmp_path, monkeypatch, [row.rsplit("\t", 1)[0]])
+    assert H.registry_machine_trusted("wsX", "4", 123, "9:1:1a") is None          # 没有机器首选列：不信
+    monkeypatch.setattr(H, "pack_machine_char", lambda *a, **k: None)
+    _setup(tmp_path, monkeypatch, [row])
+    assert H.registry_machine_trusted("wsX", "4", 123, "9:1:1a") is None          # 包里没有：不信
+
+
+def test_overwrite_hold_machine_same_char_is_independent_evidence(monkeypatch):
+    monkeypatch.delenv("GUJI_VISION_ONLY_BASIS", raising=False)
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    # 看图通道只有「机器首选同字」也算独立依据；登记同义异体对照拦
+    assert H.ai_overwrite_hold("□", "乙", "vision", machine="乙") is None
+    assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", machine="丙")
+    assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision")
+
+
+def test_basis_class_field_not_free_text(monkeypatch):
+    """GM4 实测漏洞（12-24）：说明文字含「文意」就放过是子串匹配，「文意不明」也放。改成只认结构化字段 basis_class（文意／全书固定写法），自由文本一概不认。"""
+    monkeypatch.delenv("GUJI_VISION_ONLY_BASIS", raising=False)
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "jiazhu_song")
+    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class="文意") is None
+    assert H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class="全书固定写法") is None
+    assert "留现字" in H.ai_overwrite_hold("木", "本", "jiazhu_song", basis_class="文意")        # 改现字仍按文意规矩留现字
+    assert H.ai_overwrite_hold("己", "已", "jiazhu_song", basis_class="文意") is None            # 混用字组照放
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "jiazhu_song", basis_class="文意")      # 登记的同义异体对仍拦
+    for bad in ("文意不明", "未看文意，只看图", "文意无法判", "没有全书固定写法可依", "", None, "wenyi"):
+        assert H.vision_only_unbacked("jiazhu_song", "乙", "", basis_class=bad) is True, bad
+        assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "jiazhu_song", basis_class=bad), bad
+    # 说明文字（basis_note／note／reason）不是 ai_overwrite_hold 的参数：旧事件只有说明文字＝只看图
+    import inspect
+    assert "note" not in inspect.signature(H.ai_overwrite_hold).parameters
+    assert H.vision_only_unbacked("jiazhu_song", "乙", "", basis_class="文意") is False

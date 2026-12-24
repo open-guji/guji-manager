@@ -4,6 +4,9 @@ import pytest
 from guji_manager import ai_hold as H
 
 
+_REAL_REGISTERED_VARIANT = H.registered_variant       # autouse 夹具会换掉它，要测真函数的用例用这个
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
@@ -109,3 +112,102 @@ def test_selfrev_batch_also_goes_through_keep_existing_gate():
     assert "留现字" in H.ai_overwrite_hold("未", "末", "wenyi", selfrev=True, ref="末")      # 其他形近异义字：文意不改现字
     assert H.ai_overwrite_hold("千", "干", "wenyi", selfrev=True) is None                   # 混用字组照旧豁免
     assert H.ai_overwrite_hold("□", "子", "vision", selfrev=True, ref="子") is None          # 补 □ 有整理本同字：可
+
+
+def test_replay_dianben_17_carved_variants_all_held():
+    """真实错例回放（12-24 ZM 根治核查）：殿本 12-21 起 AI 级落字改掉书文现字、图上其实是改前字的 17 格（王→主、春→舂、木→本…），
+    不论依据是文意还是看图，现在都必须留现字挂待审。同批 359 条改现字记录整表回放：文意依据拦 350、其余 9 条是己已巳组（按口径放）；看图依据 359/359 拦。"""
+    import csv
+    from pathlib import Path
+    from guji_manager.ai_hold import ai_overwrite_hold
+    p = Path(__file__).parent / "fixtures" / "dianben_ai_overwrite_17.tsv"
+    rows = list(csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"))
+    assert len(rows) == 17
+    for r in rows:
+        assert ai_overwrite_hold(r["改前"], r["改后"], "wenyi", book="96mid1ogzk"), r
+        assert ai_overwrite_hold(r["改前"], r["改后"], "vision", book="96mid1ogzk"), r
+
+def test_user_nod_exception_is_per_event_and_cell(monkeypatch, tmp_path):
+    """用户点头的逐格例外：事件 id＋册＋u＋AI 字＋书文现字全对上才放；不是前缀通配；异体对要单独标 1。"""
+    f = tmp_path / "nod.tsv"
+    f.write_text("# c\nWS\tevt_a\t84\t9147\t允\t尤\tb\tGUJI-878#15366\tt\t0\n"
+                 "WS\tevt_v\t01\t4416\t摇\t搖\tb\tGUJI-878#15366\tt\t1\n"
+                 "WS\tevt_any\t05\t7\t本\t*\tb\tGUJI-878#15363\tt\t0\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_NOD", f)
+    assert H.user_nod("WS", "evt_a", "84", 9147, "允", "尤")
+    assert not H.user_nod("WS", "evt_a", "84", 9147, "允", "九")        # 现字变了
+    assert not H.user_nod("WS", "evt_a", "85", 9147, "允", "尤")        # 册不同（u 跨册重号）
+    assert not H.user_nod("WS", "evt_a", "84", 9147, "尢", "尤")        # AI 字变了
+    assert not H.user_nod("WS", "evt_other", "84", 9147, "允", "尤")    # 别的事件，哪怕批名一样
+    assert not H.user_nod("OTHER", "evt_a", "84", 9147, "允", "尤")
+    assert H.user_nod("WS", "evt_any", "5", 7, "本", "任何字")          # 现字写 * 不限
+    n = H.user_nod("WS", "evt_a", "84", 9147, "允", "尤")
+    assert "留现字" in H.ai_overwrite_hold("尤", "允", "", ref="允") and H.ai_overwrite_hold("尤", "允", "", ref="允", nod=n) is None
+    v = H.user_nod("WS", "evt_v", "01", 4416, "摇", "搖")
+    assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "", nod=n)      # 没标异体对放行的例外不放同义异体
+    assert H.ai_overwrite_hold("搖", "摇", "", nod=v) is None
+    assert "看图" in H.ai_overwrite_hold("尤", "允", "vision", nod=n)    # 例外不免「只看图不算依据」
+
+
+def test_user_nod_hanshu_title_only_placeholder_cur(monkeypatch, tmp_path):
+    f = tmp_path / "nod.tsv"
+    f.write_text("WS\tevt_t\t36\t7270\t漢\t□\tb\tGUJI-878#15363\tt\t0\n", encoding="utf-8")
+    monkeypatch.setattr(H, "_NOD", f)
+    assert H.user_nod("WS", "evt_t", "36", 7270, "漢", "□") and H.user_nod("WS", "evt_t", "36", 7270, "漢", "")
+    assert not H.user_nod("WS", "evt_t", "36", 7270, "漢", "漠")        # 现字是别的字：不免闸，拦下来看
+
+
+def test_registered_variant_excludes_tongjia_and_wenyi_group(monkeypatch):
+    """通假／异义（已巳 解懈 渴竭 醫翳）不当同义异体；真异体照拦（CV0 12-24 22:14Z，MJ 重算表 97 格）。用真函数，不用夹具里的替身。"""
+    monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
+    assert not H.registered_variant("已", "巳")           # 混用字组（己已巳）：只按文意，放行
+    import json
+    from guji_manager.near_pairs import non_variant_pairs
+    for a, b in ("解懈", "渴竭", "醫翳", "液掖", "薑姜", "齊齋"):
+        assert H.registered_variant(a, b)               # 通假／异义对 0.8.141 整类照旧拦（CV0 22:29Z；带机器首选的放法 0.8.142）
+    for pr in non_variant_pairs():                      # 清单里每一对（除混用字组）都照拦
+        a, b = sorted(pr)
+        if (a, b) != ("已", "巳") and (b, a) != ("已", "巳"):
+            assert H.registered_variant(a, b), (a, b)
+    for a, b in ("鐵鐡", "賓賔", "会㑹".replace("会", "會"), "増增"):
+        assert H.registered_variant(a, b)
+    for a, b in ("薑姜", "齊齋"):                         # 依据不足（有 yitizi／unihan 边）：不在 non_variant_pairs，照旧拦
+        assert H.registered_variant(a, b)
+    monkeypatch.setattr("guji_manager.near_pairs.registry_variant_pairs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("读不到")))
+    assert H.registered_variant("鐵", "鐡")                # 读不到登记表：偏严，当同义异体拦
+
+def test_collect_basis_of_src_strict():
+    """collect 按来源标签分依据：只有收单自己生成的「AI文意/…」才算文意；写成「AI文意」没斜杠、别的 AI 来源、空，一律按看图从严。"""
+    from guji_manager.collect import ai_basis_of_src as f
+    assert f("AI文意/G1/按格") == "wenyi"
+    assert f("AI文意/G1/改版重键") == "wenyi"
+    assert f("AI文意") == "vision"            # 标签写文意但不是收单生成的格式
+    assert f("AI看图/x") == "vision"
+    assert f("") == "vision" and f(None) == "vision"
+
+
+def test_plan_edits_ai_label_without_basis_is_strict():
+    """标签写「AI文意」但没有生成格式（等于读不到 basis）：按看图处理，整理本字不同就留现字挂待审。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "天"}]}]}]}
+    plan = C.plan_edits(char, {"1:1:1": ("夭", "AI文意")}, None, None, book="988g25ri0x")
+    assert plan["ai_keep"] and not plan["apply"]
+
+
+def test_non_variant_pairs_config():
+    """通假／异义（已巳 解懈 渴竭 醫翳）在 non_variant_pairs 里，真异体（鐵鐡 賓賔 會㑹）不在（CV0 12-24 22:14Z，MJ 重算表 97 格）。"""
+    from guji_manager.near_pairs import non_variant_pairs
+    nv = non_variant_pairs()
+    for p in ("已巳", "解懈", "渴竭", "醫翳"):
+        assert frozenset(p) in nv
+    for p in ("鐵鐡", "賓賔", "會㑹"):
+        assert frozenset(p) not in nv
+
+
+def test_settle_vision_only_respects_basis_class():
+    """对账与 land-web 同口径：载荷 basis_class＝文意／全书固定写法才不算只看图；说明文字不算。"""
+    import json
+    from guji_manager.review.settle_sync import _vision_only_event
+    rest = lambda p: ["本", None, json.dumps(p), None, None, None, None, None, None, None, None, "blind2"]   # noqa: E731
+    assert _vision_only_event(rest({"basis_class": "文意不明"})) and _vision_only_event(rest({"note": "文意"}))
+    assert not _vision_only_event(rest({"basis_class": "文意"})) and not _vision_only_event(rest({"basis_class": "全书固定写法"}))

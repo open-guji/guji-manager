@@ -565,3 +565,27 @@ def test_book_text_chars_reads_whole_text(tmp_path):
     (d / "1.char.json").write_text('{"pages":[{"page":1,"columns":[{"col":1,"cells":[{"a":"5:1:1","c":"陰","u":1},{"a":"5:1:2","c":"隂","u":2}]}]}]}', encoding="utf-8")
     assert LB.book_text_chars("99k3i35yww", tmp_path) == frozenset("陰隂")
     assert LB.book_text_chars("99k3i35yww", tmp_path / "none") == frozenset()
+
+
+def test_select_pair_form_changed_char_never_exemplar():
+    """cv pair_form（异体分类器）改了放行字的格不进刻例：伴字出没出现、通道是什么都一样；别的格不受影响。"""
+    cells = {"001:1:1:1": {**_cell("為", channel="match_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "爲", "to": "為", "pair": "爲為"}}},
+             "001:1:2:1": _cell("樹", channel="match_ref"),
+             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form_review": {"from": "樹", "to": "尌"}}}}
+    pool: list = []
+    cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert pool == ["001:1:1:1"] and cand == {"樹": ["001:1:2:1", "001:1:3:1"]} and stat["pair_form分类器改字→不入刻例"] == 1
+
+
+def test_select_released_by_pair_form_blocked_even_if_char_unchanged():
+    """CV0 12-24 22:15Z：放行靠 pair_clf（字没被改，是它放行的待审格）与字被 pair_form 改过，两种都挡；字段按 CV4 给的真实写法；冲突没放的不算。"""
+    pf = {"from": "尌", "to": "樹", "pair": "尌樹", "tier": 2, "p": 0.9, "rank": 1, "via": "pair_clf_admit"}
+    cells = {"001:1:1:1": {**_cell("樹", channel="pair_clf"), "evidence": {"cov": 0.9, "pair_clf_admit": {"pair": "尌樹", "char": "樹"}, "pair_form": pf}},   # pair_clf_admit 放行（同形写 pair_form）
+             "001:1:2:1": {**_cell("樹", channel="match_ref"), "evidence": {"cov": 0.9, "pair_clf_admit": {"pair": "尌樹", "char": "樹"}}},          # 只有 pair_clf_admit
+             "001:1:3:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_form": {"from": "尌", "to": "樹"}}},                  # 字被 pair_form 改过
+             "001:1:4:1": {**_cell("樹", channel="rare_ref"), "evidence": {"cov": 0.9, "pair_clf_admit_conflict": {"pair": "尌樹"}}},                # 冲突没放：不算
+             "001:1:5:1": _cell("樹", channel="rare_ref")}
+    pool: list = []
+    cand, stat = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert sorted(pool) == ["001:1:1:1", "001:1:2:1", "001:1:3:1"] and cand == {"樹": ["001:1:4:1", "001:1:5:1"]}
+    assert stat["pair_form分类器改字→不入刻例"] == 3

@@ -380,10 +380,15 @@ def pair_hold_min() -> float:
         return 60.0
 
 
+def is_cluster_vote(v: dict) -> bool:
+    """整簇类的票：via=pair，或「同字逐图确认组」via=group 且带 grp（Web 12-24 22:14Z；不带 grp 的普通同字归并 via=group 不算，照旧）。"""
+    return v.get("via") == "pair" or (v.get("via") == "group" and bool(v.get("grp")))
+
+
 def pair_hold_due_ms(v: dict, now_ms: int | None = None) -> int | None:
     """这张票若是整簇票且还在缓落期内：返回到期时刻（毫秒，按点选时刻 ts／t）；不缓返回 None。"""
     import time
-    if v.get("via") != "pair":
+    if not is_cluster_vote(v):
         return None
     m = pair_hold_min()
     t = int(v.get("ts") or v.get("t") or 0)
@@ -394,19 +399,25 @@ def pair_hold_due_ms(v: dict, now_ms: int | None = None) -> int | None:
 
 
 def drop_undone_pair_votes(votes: list[dict]) -> list[dict]:
-    """同一投票人、同一条目：``via=pair_undo`` 的票之前（含同刻）的 ``via=pair`` 票作废，撤销票本身也不再往下走
-    （它的意思是「回到点选之前」，不是「看不出」）。只撤 pair 票，不碰同格的单格票（via 不是 pair）。"""
-    undo: dict[tuple, int] = {}
+    """同一投票人、同一条目：``via=pair_undo`` 的票之前（含同刻）的整簇票（``via=pair``，或 ``via=group`` 且带 grp）作废，
+    撤销票本身也不再往下走（它的意思是「回到点选之前」，不是「看不出」）。只撤整簇票，不碰同格的单格票和不带 grp 的 group 票。
+    撤销票带 grp 时只撤同 grp 的组票（pair 票照旧不看 grp）；每格各补一张撤销票，所以只撤部分格就只撤那几格（按条目＋投票人）。"""
+    undo: dict[tuple, list[tuple[int, str]]] = {}
     for v in votes:
         if v.get("via") == "pair_undo":
             v.pop("char", None)                # 撤销票的意思是「回到点选之前」，带了字也忽略（不当 unsure 带字挂 guess）
-            k = (v.get("item"), v.get("voter"))
-            undo[k] = max(undo.get(k, 0), int(v.get("ts") or 0))
+            undo.setdefault((v.get("item"), v.get("voter")), []).append((int(v.get("ts") or 0), str(v.get("grp") or "")))
     if not undo:
         return votes
-    return [v for v in votes if v.get("via") != "pair_undo"
-            and not (v.get("via") == "pair" and (v.get("item"), v.get("voter")) in undo
-                     and int(v.get("ts") or 0) <= undo[(v.get("item"), v.get("voter"))])]
+
+    def _undone(v: dict) -> bool:
+        if not is_cluster_vote(v):
+            return False
+        for ts, g in undo.get((v.get("item"), v.get("voter")), ()):
+            if int(v.get("ts") or 0) <= ts and (v.get("via") == "pair" or not g or g == str(v.get("grp") or "")):
+                return True
+        return False
+    return [v for v in votes if v.get("via") != "pair_undo" and not _undone(v)]
 
 
 def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool = True,

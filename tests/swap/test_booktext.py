@@ -1700,3 +1700,16 @@ def test_fill_pending_blanks_skips_u_mismatch():
     out = bt.fill_pending_blanks(new_c, {"1:1:1": dict(item, u=99), "1:1:2": dict(item, u=6)}, kept=kept)
     chars = {a: x["c"] for a, x in bt._chars(new_c)}
     assert chars["1:1:1"] == "□" and any("u 与新格 u 不符" in str(k) for k in kept)
+
+
+def test_replay_dianben_collation_fixes_not_reverted_by_swap():
+    """真实错例回放（12-24 ZM 根治核查）：殿本参校改字（11-15 直接改 char.json、没有裁定行）被后来的换包／精校一轮改回旧字——
+    王→主、春→舂、川→用、木→本、曰→臼、其→共、光→先、目→昌、又→艾（各取现字＝参校改后的字、新包字＝被冲回的旧字）。
+    现在换包必须保书文（没有用户本人的逐格裁定），并出 keep_text 清单。"""
+    pairs = [("主", "王"), ("舂", "春"), ("用", "川"), ("本", "木"), ("臼", "曰"), ("共", "其"), ("先", "光"), ("昌", "目"), ("艾", "又")]
+    cur, pack = "".join(p[0] for p in pairs), "".join(p[1] for p in pairs)
+    old_c, new_c = _char({1: cur}), _char({1: pack})
+    rows = bt.cell_table(old_c, _cord({1: cur}), new_c, _cord({1: pack}))
+    rep = bt.merge_chars(old_c, new_c, rows)                      # 缺省参数＝线上用的口径（keep_text=True）
+    assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == list(cur)
+    assert len(rep["keep_text"]) == len(pairs)

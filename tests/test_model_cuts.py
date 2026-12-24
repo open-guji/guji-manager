@@ -69,3 +69,42 @@ def test_model_pin_is_recognisable():
     assert mc.is_model_pin({"status": "active", "input": {"cut_source": {"kind": "model"}}})
     assert not mc.is_model_pin({"status": "active", "input": {}})
     assert not mc.is_model_pin({"status": "retired", "input": {"cut_source": {"kind": "model"}}})
+
+
+@pytest.mark.parametrize("model,ws,vol,page,stop", [
+    ("g5", "988g25ri0x", "05", 213, True),
+    ("g5.pt", "988g25ri0x", "5", 225, True),
+    ("colnet-g5", "988g25ri0x", "05", 220, True),
+    ("g4", "988g25ri0x", "05", 220, False),
+    ("g51", "988g25ri0x", "05", 220, False),
+    ("g5", "988g25ri0x", "05", 212, False),
+    ("g5", "988g25ri0x", "05", 226, False),
+    ("g5", "988g44mdch", "05", 220, False),
+])
+def test_某版模型不许用的页(model, ws, vol, page, stop):
+    if stop:
+        with pytest.raises(mc.CutsError, match="第四版"):
+            mc.check_model_page(model, ws, vol, page)
+    else:
+        mc.check_model_page(model, ws, vol, page)
+
+
+def test_单行小注与整字略叠在正中分开_叠多了不转():
+    cells = mc.to_cells([["char", 100, 200], ["a", 190, 290], ["char", 286, 386]], _mapper(), CX, gap_x=52.0)
+    ys = [(c["y0"], c["y1"]) for c in cells]
+    assert ys[0][1] == ys[1][0] == pytest.approx(145, abs=0.2) and ys[1][1] == ys[2][0]
+    assert [c["slot"] for c in cells] == [1, 2, 3]
+    with pytest.raises(mc.CutsError, match="叠住"):
+        mc.to_cells([["char", 100, 200], ["a", 160, 260]], _mapper(), CX, gap_x=52.0)
+
+
+def test_单行小注的写法跟现行产物走():
+    cuts = [["char", 100, 200], ["a", 200, 290], ["a", 290, 380]]
+    m = _mapper()
+    ys = [(c["y0"], c["y1"]) for c in mc.to_cells(cuts, m, CX, gap_x=52.0)]
+    cur = [dict(slot=i + 1, sub=s, kind=k, y0=y[0] + 5, y1=y[1] + 5)
+           for i, (y, s, k) in enumerate(zip(ys, (None, "a", None), ("char", "jiazhu_a", "char")))]
+    cur.append(dict(slot=2, sub="b", kind="jiazhu_b", y0=ys[2][0], y1=ys[2][1]))
+    cells = mc.to_cells(cuts, m, CX, gap_x=52.0, cur=cur)
+    assert [(c["slot"], c["sub"], c["kind"]) for c in cells] == [
+        (1, None, "char"), (2, "a", "jiazhu_a"), (3, None, "jiazhu_solo")]

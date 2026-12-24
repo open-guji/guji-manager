@@ -763,9 +763,15 @@ def _cmd_model_cuts(args) -> None:
         print("❌ --write 要同时给 --only（看过图的列）、--model、--why", file=sys.stderr)
         raise SystemExit(2)
 
+    if args.alt_table and not args.model.strip():
+        print("❌ --alt-table 要同时给 --model（哪一版模型切的；有的页不许用某一版，靠它拦）", file=sys.stderr)
+        raise SystemExit(2)
+
     from ._cv import ColumnMapper, ProductStore, page_key
     from ._cv import steps as _s  # noqa: F401 —— 先注册 Step，store.read 才认得产物种类
     from .colview import merged_windows
+    from .datastore.pull import workspace_id
+    ws = workspace_id(Path(os.environ.get("GUJI_WORKSPACE") or "."))
     raw = Path(args.cuts).read_bytes()
     table = {r["id"]: r["cells"] for r in (json.loads(l) for l in raw.decode("utf-8").splitlines() if l.strip())}
     ids = args.only or list(table)
@@ -777,6 +783,7 @@ def _cmd_model_cuts(args) -> None:
             if i not in table:
                 raise mcu.CutsError("切线表里没有这一列")
             book, page, col = sp.parse_target(i)
+            mcu.check_model_page(args.model, ws, book, page)
             if i in pins and not mcu.is_model_pin(pins[i]) and not (args.replace and args.only):
                 raise mcu.CutsError("已有人钉，不动")
             wins = merged_windows(st, book, page_key(page))
@@ -788,7 +795,9 @@ def _cmd_model_cuts(args) -> None:
             if cur is None or not cur.content_x:
                 raise mcu.CutsError("现行产物里没有这一列")
             mapper = ColumnMapper.of(wins.page_size[0], wrec)
-            cells = mcu.to_cells(table[i], mapper, tuple(cur.content_x), mcu.gap_of(cur))
+            before = [{"slot": int(c.slot), "sub": c.sub, "kind": c.kind, "x0": float(c.x0), "x1": float(c.x1),
+                       "y0": float(c.y0), "y1": float(c.y1)} for c in cur.cells if c.kind != "blank"]
+            cells = mcu.to_cells(table[i], mapper, tuple(cur.content_x), mcu.gap_of(cur), before)
             errs, _ = sp.lint_cells(cells)
             if errs:
                 raise mcu.CutsError("；".join(errs))
@@ -796,8 +805,6 @@ def _cmd_model_cuts(args) -> None:
             bad += 1
             rows.append((i, "不转", "", "", str(e)))
             continue
-        before = [{"slot": int(c.slot), "sub": c.sub, "kind": c.kind, "x0": float(c.x0), "x1": float(c.x1),
-                   "y0": float(c.y0), "y1": float(c.y1)} for c in cur.cells if c.kind != "blank"]
         d = sp.Draft(book, page, col, cells, tuple(cur.content_x), "model")
         stem = f"{book}-{page}-{col}"
         sp.overlay(d, before, out / f"{stem}.png")
