@@ -288,11 +288,23 @@ def lib_patches(db_path: Path | str, ch: str) -> list[bytes]:
 
 
 def _seed_cells(root: Path, book: str, step: str) -> dict[str, dict]:
+    """一册某步产物里的格记录 {格号: 记录}。**非收尾步**（cell_shrink／glyph_match）改用备选切法的列取 `alt_columns` 那份
+    （收尾 `alt_cols`）：备选列与主切法格号同号不同格，直接读 `columns` 会在这些列上拿到邻格的 patch_key（脉经 3／5 册，MJ 12-24）。"""
+    from ..alt_cut import page_alt_cols, pick_columns
     out: dict[str, dict] = {}
-    for f in sorted(decide_pages(root, book) if is_decide_step(step) else (root / book / step).glob("p*.json")):
+    decide = is_decide_step(step)
+    for f in sorted(decide_pages(root, book) if decide else (root / book / step).glob("p*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         pm = d[next(iter(d))]
-        for col in (pm.get("columns") or pm.get("char_index", {}).get("columns") or []):
+        if decide:
+            cols = pm.get("columns") or pm.get("char_index", {}).get("columns") or []
+        else:
+            ci = pm if pm.get("columns") is not None else pm.get("char_index", {})
+            try:
+                cols = pick_columns(ci, page_alt_cols(root / book, int(f.stem[1:])))
+            except ValueError:
+                cols = ci.get("columns") or []
+        for col in cols:
             for r in col.get("chars") or []:
                 out[r["id"]] = r
     return out

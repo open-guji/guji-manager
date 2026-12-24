@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 from ..products_io import read_decide
+from ..alt_cut import cell_patch_key, page_alt_view
 
 from .._cv import load_book
 from .._cv import cell_key, page_key
@@ -53,6 +54,7 @@ def jiazhu_segments(book: str = "vol02", pages: str = "jz",
         for c in (cells.columns if cells else []):
             for cell in c.cells:
                 cellmap[(c.col, cell.slot, cell.sub or "")] = cell
+        alt = page_alt_view(book, st, pg)       # 备选切法列的字块键带 alt 后缀（MJ 12-24）
         for cc in a.columns:
             jz = [r for r in cc.chars if r.sub]
             if not jz:
@@ -78,7 +80,7 @@ def jiazhu_segments(book: str = "vol02", pages: str = "jz",
                         "char": r.char, "admit": r.admit, "channel": r.channel,
                         "ref": g.ref if g else None,
                         "patch": (f"/api/cache/{book}/char_patch/"
-                                  f"{cell_key(pg, cc.col, r.slot)}{r.sub or ''}.png"),
+                                  f"{cell_patch_key(pg, cc.col, r.slot, r.sub or '', alt)}.png"),
                         "done": done.get(r.id),
                         # 型 1 疑似标记（jiazhu_split.suspect_full_width_cells）：
                         # 这一格可能是被缝位骗过的整宽正文字，不是真夹注。
