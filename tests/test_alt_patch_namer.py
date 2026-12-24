@@ -43,3 +43,11 @@ def test_triage_patch_path_alt(tmp_path):
     assert patch_path(cache, "m:7:2:1", "cache", nm).name == "p0007c02s1alt.png"
     with pytest.raises(AltUnknown):
         namer_for(cache, "flat")                      # 导出包没给 --products：不出图
+
+
+def test_char_review_sheet_uses_alt_namer():
+    """char_review.cmd_sheet 的图名一律过 PatchNamer（备选切法列带 alt 后缀），不再用格号直拼的 patch_name。"""
+    import inspect
+    from guji_manager.review_pages import char_review as cr
+    src = inspect.getsource(cr.cmd_sheet)
+    assert "PatchNamer" in src and "patch_name(" not in src
