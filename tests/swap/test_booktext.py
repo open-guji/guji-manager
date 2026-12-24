@@ -800,7 +800,7 @@ def test_lost_chars_exempt_from_real_uid_advance_ledger_line():
     led.lines.append(make_line("b", 5, "s0", prev, boxes={k: [n * 60, 0, 50, 50] for n, k in enumerate(prev)},
                                chars={k: "丶" if k.endswith("a") else "乙" for k in prev}, lineage=[], via={}, src="t"))
     led.page = lambda pg: led.lines[-1]
-    new = [Cell(f"b:5:3:{i}b", (n * 60 + 60 * 0, 0, n * 60 + 50, 50), "乙") for n, i in enumerate(range(9, 13))]
+    new = [Cell(f"b:5:3:{i}b", ((2 * n + 1) * 60, 0, (2 * n + 1) * 60 + 50, 50), "乙") for n, i in enumerate(range(9, 13))]
     cut = PageCut(5, "s1", new, {c.id: [0, 0, 1, 1] for c in new}, left_solo={3: parse_left_solo(["jiazhu_left_solo:9-12"])})
     ctr = iter(range(100, 200))
     led.lines.append(enter_page(led, cut, lambda: next(ctr), src="t"))
