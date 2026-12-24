@@ -1,1 +1,0 @@
-- 新增 `python -m guji_manager.ops.jiazhu_placeholder`：扫书文里 □（lacuna）占位而包 char_decide 同地址已有字的格，按册、页出清单（含包是否放行）。只读，只看地址，不看墨量。

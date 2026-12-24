@@ -6,6 +6,19 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.124] - 2026-12-24
+
+> 发版说明（GM2）：①推库闸：手跑 `uid advance` 不带 --label 会被拦，各书线注意；②land-web --cell-file 点名表多了必填「级别」「来源」两列（GM4 注意）；③切分档本人点选字同时落 confirm，并附存量补账工具。
+
+新增：bench 单交单预检——单子写了 bench.params 时，在单子钉的 cv 里读 bench 登记表，bench 不吃 --params 或键不认就当场拒并列可用键；读不到、cv 没写明只告警「未核」，不拦（#31466、#31470 回放通过）。
+- `uid_book_diff --products <包产物根>`：账有书无的格按包产物分成 空格 BLANK_CELL（包标无墨／整页空／列首列尾）、有墨无字 INK_NO_TEXT（真缺字，列清单）、挪格 U_MOVED_OTHER_END，剩下的 LEDGER_ONLY／PAGE_BOOK_SHORT 就是判不出；新指标 BLANK_CELLS、INK_NO_TEXT_CELLS、U_MOVED_OTHER_END_CELLS，真错位不再含空格。不给 --products 行为不变。新模块 `ops/blank_cells.py`。
+- land-web --cell-file：点名表加必填「级别（ai／human）」「来源（线名/用途，ASCII，不许会员号／匿名号）」，可选「批」；level=human 必须有出处。落字同时写带 u 的 text_decision 事件（channel=cell_file，by=来源，同点名重跑同 id 幂等；书文已是该字的格也写事件）；事件写不成功就不落书文。（GM2 12-24）
+- 新增 `python -m guji_manager.ops.jiazhu_placeholder`：扫书文里 □（lacuna）占位而包 char_decide 同地址已有字的格，按册、页出清单（含包是否放行）。只读，只看地址，不看墨量。
+- **切分档本人点选／填的字同时落一条 confirm**（land-web `event_rows`，SJ 报的缺口、GM4 定）：用户本人在切分档（cut／jiazhu／main）自己点选（cand／alt／custom／symbol）或填的字，除原来的 seg_defect 事件外，再写一条同格 level=human 的 confirm（`shape`＝那个字，`via_seg_choice` 记原档），有效裁定取得到、重放不会把书文盖回；机器字／预勾（machine／preselect）不算，damaged 的「最像的字」不算（GM4 逐格定）。同格有更晚裁定的票仍由 classify 让位。存量走同一条路补，先出干跑清单。（GM2）
+推账闸：`db push`／`db sync` 推字格身份账时，本次新增的 `src=advance` 行必须带 `label` 且等于该册现行 main 包标签，否则拒推（脉经 5 册 12-23 本机重算入账后被推上去，账先于书文前进）。promote、首次建账、compact、rehome 等别的 src 与旧行不拦；读不到 main 指针、这册没有 main 包不拦。`guji uid advance` 加 `--label`：包已标 main 后续账请带 `--products <main 包根> --label <main 标签>`；本机试算设 `GUJI_NO_UID_ADVANCE=1`。放行：`GUJI_UID_PUSH_UNMAIN_OK=<册>:<页,页>[;<册>:*]` ＋ `GUJI_UID_PUSH_UNMAIN_WHY=<理由>`（只放点名页，记 `~/.guji/uid_push_unmain_waive.log`）。注意：此前所有 advance 行都没有标签，旧行不追，但今后手跑 advance 不带 `--label` 的会被拦。
+- 新增 `python -m guji_manager.seg_confirm_backfill`：切分档本人点选字缺 confirm 的存量补账（只补票字≠显示字且 pick_src 为 cand/alt/custom/symbol 的本人票；缺省干跑，--write 才写并读回；12-24 已对脉经、殿本、史記、全唐文、康熙写完）。
+- 来路改正为 AI 批样本的读口放宽（void_retire／ruling_void／glyph_ledger／AI 审计，48e37c09、f95efcb1）。
+
 ## [0.8.123] - 2026-12-23
 
 > 发版说明（GM2）：①**页闸**（page_gate，e7587a78）：land-web 和收单遇到书文与账错位的页自动跳过，票不标已消费——这会让部分册的票晚落（如后汉书 30 册有 17 页、汉书 12 册有 10 页等），不是漏落，页修好后会照常落；②**并格闸**（GUJI_SWAP_MERGE_OK，50dbaa75）：换包遇并格先拦，放行才并，脉经 4、5 册用；③**人裁无字守卫**（figure／unrec／damaged，2e73a9c2）扩到 land-web 与漏落检查：AI 字不盖书文、留待审，之后用户点字照落；④**AI 补落只认已复核批**（f93d7229）：手动 land-web --from-batch --include-ai 时，AI 批不在「已复核批.tsv」里就挡下（来源不明的 zuzi 批 69 格就是从这个口子改进书文的）——**GM3 复核过要落的批，得先登进已复核批.tsv**；⑤ ai_hold 暂不落 by=claude-zuzi 的 zuzi-ai 批（44ae1eb1）。
