@@ -202,15 +202,52 @@ def check_page(gray: np.ndarray, page: int, step3: dict) -> list[Finding]:
             w = x - s
             mass = float(xproj[s:x].sum())
             if w >= MISSING_W * cw and mass >= MISSING_INK * med_mass:
-                out.append(Finding("col_missing", page, None, {"x0": s, "x1": x, "mass_ratio": round(mass / med_mass, 2)}))
+                out.append(Finding("col_missing", page, None, {"x0": s, "x1": x, "mass_ratio": round(mass / med_mass, 2), "page_w": W}))
             s = None
     return out
 
 
-def scan_book(book: str, pages: list[int] | None = None, store=None) -> tuple[list[dict], int]:
+EDGE_BAND_MIN = 6        # 书口带：同一位置的窄条至少在这么多页出现
+EDGE_BAND_FRAC = 0.05    # 且至少占扫描页数的这个比例
+EDGE_BAND_TOL = 0.7      # 位置容差（占条宽的比例；各页扫描偏移不一，书口 x 会飘约半个条宽）
+
+
+def drop_stable_edge_bands(found: list[dict], n_pages: int) -> tuple[list[dict], list[dict]]:
+    """整册里反复出现在同一位置的「整列没切出」窄条＝书口、版框外墨等版面结构，不是漏列：→ (留下的, 排除的)。
+
+    漏列是个别页的事，位置跟着那页的列走；书口／框外墨在整册里 x 位置固定、几十页都有。
+    只排除位置稳定的（左右各自聚类，条的 x0、x1 都落在簇中位数 ±EDGE_BAND_TOL×条宽内），簇太小的一律保留；
+    条所在页有切出字的列落在条里则本来就不会报，所以「那些页里没有切出字」已由判法保证。"""
+    cm = [f for f in found if f["kind"] == "col_missing" and f.get("page_w")]
+    need = max(EDGE_BAND_MIN, int(EDGE_BAND_FRAC * n_pages))
+    drop: set[int] = set()
+    for side in (0, 1):
+        items = sorted([f for f in cm if (((f["x0"] + f["x1"]) / 2) > f["page_w"] / 2) == bool(side)], key=lambda f: f["x0"])
+        i = 0
+        while i < len(items):
+            j = i
+            w = items[i]["x1"] - items[i]["x0"]
+            while j + 1 < len(items) and items[j + 1]["x0"] - items[i]["x0"] <= EDGE_BAND_TOL * max(w, 1):
+                j += 1
+            grp = items[i:j + 1]
+            xs0 = sorted(f["x0"] for f in grp)
+            xs1 = sorted(f["x1"] for f in grp)
+            m0, m1 = xs0[len(xs0) // 2], xs1[len(xs1) // 2]
+            tol = EDGE_BAND_TOL * max(m1 - m0, 1)
+            core = [f for f in grp if abs(f["x0"] - m0) <= tol and abs(f["x1"] - m1) <= tol]
+            if len({f["page"] for f in core}) >= need:
+                drop |= {id(f) for f in core}
+            i = j + 1
+    keep = [f for f in found if id(f) not in drop]
+    return keep, [f for f in found if id(f) in drop]
+
+
+def scan_book(book: str, pages: list[int] | None = None, store=None, *, edge_bands: bool | None = None) -> tuple[list[dict], int]:
     """整册（或指定页）扫一遍：→ (findings 的 dict 列表, 扫了几页)。读 Step3 `row_segment` 产物与原图。"""
     from .._cv import load_book
     from .._cv import ProductStore
+    if edge_bands is None:
+        edge_bands = not pages          # 只扫几页时样本太少，不聚类
     bk = load_book(book)
     st = store or ProductStore()
     keys = [f"p{p:04d}" for p in pages] if pages else st.keys(book, "row_segment")
@@ -230,4 +267,6 @@ def scan_book(book: str, pages: list[int] | None = None, store=None) -> tuple[li
             continue
         n += 1
         found += [f.as_dict() for f in check_page(img, page, prod["cells"])]
+    if edge_bands:
+        found, _ = drop_stable_edge_bands(found, n)
     return found, n

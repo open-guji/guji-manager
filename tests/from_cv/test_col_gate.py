@@ -82,3 +82,16 @@ def test_frame_bar_inside_column_band_is_not_dropped():
     img[705:775, 150:850] = bar
     assert check_page(img, 1, _step3()) == []
     assert ("dropped", 2) in _kinds(check_page(img, 1, _step3(blank={(1, 3)})))
+
+
+def test_stable_edge_band_is_dropped_but_lone_missing_column_stays():
+    """整册里反复出现在同一位置的窄条是书口／框外墨，排除；只在个别页出现的整列没切出照报。"""
+    from guji_manager.ops.col_gate import drop_stable_edge_bands
+    mk = lambda page, x0, x1: {"kind": "col_missing", "page": page, "col": None, "x0": x0, "x1": x1, "page_w": 4000}
+    band = [mk(p, 420 + (p % 3) * 20, 650 + (p % 3) * 20) for p in range(1, 21)]      # 20 页左侧同一位置
+    lone = mk(7, 1800, 2030)                                                          # 只在 p7 的中间
+    dropped_char = {"kind": "dropped", "page": 3, "col": 2, "n": 1, "runs": [[1, 2]]}
+    keep, gone = drop_stable_edge_bands(band + [lone, dropped_char], 100)
+    assert lone in keep and dropped_char in keep and len(gone) == 20
+    keep2, gone2 = drop_stable_edge_bands(band[:5] + [lone], 100)                      # 簇太小（<6 页）不排除
+    assert gone2 == [] and len(keep2) == 6
