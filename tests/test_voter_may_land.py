@@ -41,3 +41,22 @@ def test_collect_latest_votes_drops_reader_votes():
     got, dropped = latest_votes(rows, "b", "r1")
     assert sorted(v["a"] for v in got) == ["1:1:2", "1:1:4"]
     assert dropped["读者票（匿名／reader，不自动落字，等 editor 确认）"] == 2
+
+
+def test_anon_old_land_switch_and_window(monkeypatch):
+    """无 role 的匿名老票：缺省暂停；GUJI_ANON_OLD_LAND=1 放开，但 12-10 01:39–01:51Z 的票（非用户本人）仍不落；会员票不受影响。"""
+    from guji_manager.voter import NOT_OWNER_WINDOW_MS as W_, anon_old_blocked
+    monkeypatch.delenv("GUJI_ANON_OLD_LAND", raising=False)
+    assert "等用户定" in anon_old_blocked(vote(voter=ANON))
+    assert not may_land(vote(voter=ANON))
+    assert anon_old_blocked(vote()) is None                                   # 会员票
+    monkeypatch.setenv("GUJI_ANON_OLD_LAND", "1")
+    assert anon_old_blocked(vote(voter=ANON, ts=W_[0] - 1)) is None
+    assert may_land(vote(voter=ANON, ts=W_[1] + 1))
+    for t in (W_[0], (W_[0] + W_[1]) // 2, W_[1]):
+        assert "01:39" in anon_old_blocked(vote(voter=ANON, ts=t))
+        assert not may_land(vote(voter=ANON, ts=t))
+    assert anon_old_blocked(vote(voter=ANON, role="reader", ts=W_[0])) is None   # 有 role 的不归这条管（may_land 另判）
+    assert not may_land(vote(voter=ANON, role="reader"))
+    monkeypatch.setenv("GUJI_ANON_OLD_LAND", "0")
+    assert not may_land(vote(voter=ANON, ts=W_[0] - 1))

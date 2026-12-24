@@ -84,11 +84,38 @@ def is_unvetted_anon(v: dict) -> bool:
     return voter not in owner_anon_map()
 
 
+ANON_OLD_LAND_ENV = "GUJI_ANON_OLD_LAND"       # =1 才放开「无 role 的匿名老票」落字（缺省关；用户 12-24 20:13／20:27Z 答复：不冲突的落、冲突的列单；GM4 跑批时显式给）
+#: 12-10 01:39–01:51Z 的票不是用户本人投的（用户 12-24 答复），不当本人票；放开后也不自动落，由 GM4 逐票核对后点名落
+NOT_OWNER_WINDOW_MS = (1796866740000, 1796867519999)
+ANON_WINDOW_WHY = "匿名票：12-10 01:39–01:51Z 的票不是用户本人投的，不自动落，逐票核对（用户 12-24）"
+
+
+def anon_old_open() -> bool:
+    import os
+    return os.environ.get(ANON_OLD_LAND_ENV, "").strip() == "1"
+
+
+def anon_old_blocked(v: dict) -> str | None:
+    """无 role 的匿名老票现在能不能自动落：能＝None，不能＝原因。没放开（缺省）＝等用户定；放开后仍排除 12-10 01:39–01:51Z 窗口的票。
+    放开只放「能不能进快道」；与库里人裁冲突的票照旧由 classify 的「匿名票与已有人裁不一致，不覆盖」拦下并列单，停落名单、AI 不盖人裁等闸不变。"""
+    if "role" in v or not is_unvetted_anon(v):
+        return None
+    if not anon_old_open():
+        return ANON_WAIT_WHY
+    try:
+        ts = int(float(v.get("ts") or 0))
+    except (TypeError, ValueError):
+        ts = 0
+    if NOT_OWNER_WINDOW_MS[0] <= ts <= NOT_OWNER_WINDOW_MS[1]:
+        return ANON_WINDOW_WHY
+    return None
+
+
 def may_land(v: dict) -> bool:
     """这一票能不能不经 editor 确认直接落字（写人裁事件、改 book-text）。
 
     票上没有 ``role``＝12-12 以前的老票，照旧（行为不变，已落的不回头改）；有 ``role``＝只有会员且角色是 reviewer／editor／admin 才算。
     AI 名的票（``voter_by`` 是 AI 名）不在这里管：它们本来就不经网站落，由 collect 的放行闸挂起。"""
     if "role" not in v:
-        return not is_unvetted_anon(v)                 # 12-23：无 role 的匿名号老票暂停自动落（等用户定），本人匿名号照旧
+        return anon_old_blocked(v) is None              # 12-23：无 role 的匿名号老票暂停自动落；12-24 起 GUJI_ANON_OLD_LAND=1 才放开（排除 12-10 01:39–01:51Z），本人匿名号照旧
     return v.get("role") in STAFF_ROLES and is_member(str(v.get("voter") or ""))
