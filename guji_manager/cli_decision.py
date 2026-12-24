@@ -11,6 +11,7 @@
     guji decision consumed-audit <书ID> [--reset] [--vols 册,册]            # 兜底核对：标了 consumed 的格 book-text 里是不是真是那个字（--reset 撤回对不上的标记）
     guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
     guji decision exclusions <ws> [--apply] [--add] [--by-key]   # 排除名单对账：同格最新人裁字裁撤掉较早的图片格／非字／破损排除行（缺省只演练）
+    guji decision reanchor <ws> <旧id…> [--apply]   # 给已有人裁补 source_rev 另写一份（新 id <旧id>~ra），不改字／level／时间；缺省演练
     guji decision from-artifact <ws> <点选表.tsv> [--apply]   # 用户在 artifact 页点选 → 人裁（必带页面链接＋点选记录；缺省演练）
     guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
@@ -24,7 +25,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--book")
@@ -102,6 +103,9 @@ def cmd_decision(args) -> int:
                else DC.audit(a[0], reset=args.reset, vols=vols))
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 1 if args.action == "consumed-audit" and res["bad"] and not args.reset else 0
+    elif args.action == "reanchor":           # 给已有人裁补锚（source_rev）另写一份，只补锚不改字；缺省演练
+        from . import reanchor
+        return reanchor.run(a[0], list(a[1:]), apply=args.apply)
     elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
         from . import artifact_human
         return artifact_human.run(a[0], a[1], apply=args.apply)

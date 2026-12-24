@@ -48,3 +48,22 @@ def test_envelope_carries_source_rev(tmp_path):
     (d2,) = A.build(A.read_table(_w(tmp_path, HEAD + ROW)), today="20261224")
     A.with_envelope(d2, {})                       # 这册没设 source_rev：不加
     assert d2["extra"]["_ev"]["target"]["anchor"] == {"u": 31466}
+
+
+def test_check_source_rev_fills_anchor(monkeypatch):
+    from guji_manager import decisions_client as D
+    monkeypatch.setitem(D._SRC_REVS, "w1", {"03": 7})
+    d = {"id": "x", "ws": "w1", "book": "03", "unit": "cell", "level": "human",
+         "extra": {"_ev": {"target": {"anchor": {"u": 1}}}}}
+    D.check_source_rev(d)
+    assert d["extra"]["_ev"]["target"]["anchor"] == {"u": 1, "source_rev": 7}
+    d2 = {"id": "y", "ws": "w1", "book": "04", "unit": "cell", "extra": {"_ev": {"target": {"anchor": {"u": 1}}}}}
+    D.check_source_rev(d2)                       # 这册没设 source_rev：不动
+    assert "source_rev" not in d2["extra"]["_ev"]["target"]["anchor"]
+
+
+def test_reanchor_check_same():
+    from guji_manager import reanchor as R
+    old = {"value": "商", "level": "human", "ts": "t", "u": 1, "cell_key": "a", "submitted_by": "s"}
+    assert R.check_same(old, dict(old)) == []
+    assert R.check_same(old, {**old, "value": "啇"}) == ["value"]
