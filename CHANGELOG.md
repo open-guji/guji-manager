@@ -6,6 +6,13 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.126] - 2026-12-24
+
+> 发版说明（GM2）：补 0.8.125 的口子——标 main 后自动 land 新增按册暂缓表，全上古文和换包暂停的三史缺省不自动 land。
+
+- PATCH（GM2，补 0.8.125 的口子）：标 main 后自动 land 新增按册暂缓表 `config/auto_land_hold.json`（全上古文 98y4ks162q＝GUJI-862 不上网站；后汉书、汉书、三国志＝换包暂停）：在表里的册标 main 一律不自动 land，即使数据目录里有待审条目文件；临时加／放行用 `GUJI_AUTO_LAND_HOLD=<ws>,-<ws>`；`GUJI_AUTO_ONLINE_LISTS=0` 仍是总开关。\n
+- cands：取不到字块图时日志带上现切失败的原因（如缺 data_full 原图），不再只说「取不到」（SGW 全上古文 001 四格 no_patch 例，GM2）。
+
 ## [0.8.125] - 2026-12-24
 
 > 发版说明（GM2）：①land-web --cell-file 的 AI 级点名必须写批且该批已在已复核批名单，否则拒落（补 0.8.124 的口子）；②换包干跑新增排除名单清空旧字检查、卷号检查（guji juanti-check，只告警）；③交单预检提示 force:false／no_reuse:false 会格级复用旧识字结果；④执行方认 cv 退出码 4；⑤标 main 后自动 land 补漏。

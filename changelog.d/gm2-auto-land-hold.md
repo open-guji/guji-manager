@@ -1,1 +1,0 @@
-- PATCH（GM2，补 0.8.125 的口子）：标 main 后自动 land 新增按册暂缓表 `config/auto_land_hold.json`（全上古文 98y4ks162q＝GUJI-862 不上网站；后汉书、汉书、三国志＝换包暂停）：在表里的册标 main 一律不自动 land，即使数据目录里有待审条目文件；临时加／放行用 `GUJI_AUTO_LAND_HOLD=<ws>,-<ws>`；`GUJI_AUTO_ONLINE_LISTS=0` 仍是总开关。\n
