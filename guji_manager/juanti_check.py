@@ -1,0 +1,134 @@
+"""卷号连续性检查（QTW 12-24 提，GM2 做成跨书通用，只告警不拦）。
+
+做法：每册 char.json 里，每页第 1 列的文字若形如 ``<书名前缀>卷<数>[目錄|終|考證]``（整列很短），就是一个卷题行；
+把卷题按（册，页）读序排，数解析成整数，相邻题须相等或差 1，读不成数的也报。全唐文 1–120 册靠它查出 9 处
+（「百」被拆成「一＋白」、卷题后多一格墨点等，见全唐文书仓 经验/卷题连续性检查-2026-12-24.md）。
+
+放过：``卷上/中/下``、``卷首``、``附卷``、``卷之…`` 前缀里的「之」「第」、缺卷（书仓给 ``missing`` 集合，或整册只有一个题）；没有卷题的书
+（卷题行少于 3 个）整体跳过。目錄题与正文题分开各自排序（目錄题的数应等于紧随其后的正文题）。
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+_DIG = {"〇": 0, "零": 0, "○": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_UNIT = {"十": 10, "百": 100, "千": 1000}
+_TITLE = re.compile(r"^(?P<pre>[^卷]{0,14}?)卷(?P<mid>[之第]?)(?P<num>[^目録錄终終考證证]{1,8}?)(?P<suf>目錄|目录|終|终|考證|考证)?$")
+_SKIP_NUM = re.compile(r"^(上|中|下|首|末|附|附錄|附录|序)")
+
+
+def parse_num(s: str) -> int | None:
+    """「一百十一」→111；「一一一」（逐位）→111；「十」→10；读不成数 → None。"""
+    if not s:
+        return None
+    if any(ch in _UNIT for ch in s):
+        total, cur = 0, None
+        for ch in s:
+            if ch in _DIG:
+                cur = _DIG[ch] if cur is None else cur * 10 + _DIG[ch]
+            elif ch in _UNIT:
+                total += (1 if cur is None else cur) * _UNIT[ch]
+                cur = None
+            else:
+                return None
+        return total + (cur or 0)
+    if all(ch in _DIG for ch in s):
+        v = 0
+        for ch in s:
+            v = v * 10 + _DIG[ch]
+        return v
+    return None
+
+
+def column1_text(page: dict) -> str:
+    for col in page.get("columns") or []:
+        if col.get("col") == 1:
+            return "".join(x.get("c", "") for x in col.get("cells") or [])
+    return ""
+
+
+def titles(char: dict) -> list[dict]:
+    """一册里的卷题行：[{page, text, num, kind(正文|目錄|終), unparsed}]；不是卷题形的列不收，上/中/下／首等放过不收。"""
+    out = []
+    for pg in char.get("pages") or []:
+        t = column1_text(pg)
+        if "卷" not in t or len(t) > 24:
+            continue
+        m = _TITLE.match(t)
+        if not m:
+            continue
+        if len(m["pre"]) < 2:        # 要有书名前缀（「欽定全唐文卷…」）；总目里单列的「卷十四」不是卷题
+            continue
+        num = m["num"]
+        if _SKIP_NUM.match(num):
+            continue
+        sf = m["suf"] or ""
+        kind = "目錄" if sf.startswith("目") else ("終" if sf in ("終", "终") else ("考證" if sf else "正文"))
+        n = parse_num(re.sub(r"(之?[上中下])+$", "", num))      # 「卷二十七下之上」按 27 记，同一卷分上下相等不算断
+        out.append({"page": int(pg.get("page", 0)), "pre": m["pre"], "text": t, "num": n, "kind": kind, "unparsed": n is None})
+    return out
+
+
+def check(vols: list[tuple[str, dict]], *, missing: set[int] | None = None, min_titles: int = 3) -> dict:
+    """``vols``：[(册, char.json 内容)]，按册序。返回 {"skipped": bool, "n_titles": int, "prefix": str, "findings": [{vol, page, text, why}]}。
+
+    只认出现最多的书名前缀（如「欽定全唐文」）的卷题，正文里恰好含「卷」字的行（舒卷、三十卷）前缀不同，不收。
+    前一题与后一题对得上、中间一题对不上的，只报中间那题（不把后面连着的好题也报成错）。目錄题不是每卷都有，
+    间隔恰为 2 的不报。分级：hard＝读不成数、倒退、与前后题都接不上（像读错）；soft＝往前跳（疑漏卷题、缺卷、总目页）。"""
+    from collections import Counter
+    missing = missing or set()
+    allt = []
+    for vol, ch in vols:
+        for t in titles(ch):
+            allt.append({**t, "vol": vol})
+    pre_n = Counter(t["pre"] for t in allt)
+    top = pre_n.most_common(1)[0][0] if pre_n else ""
+    allt = [t for t in allt if t["pre"] == top]
+    if len(allt) < min_titles:
+        return {"skipped": True, "n_titles": len(allt), "prefix": top, "findings": []}
+    findings = []
+
+    def _ok(prev, n, kind, slack=0):
+        if n == prev or n == prev + 1 + slack:
+            return True
+        if kind == "目錄" and n == prev + 2:
+            return True
+        return n > prev and set(range(prev + 1, n)) <= missing
+
+    for kind in ("正文", "目錄", "終", "考證"):
+        seq = [x for x in allt if x["kind"] == kind]
+        prev = None
+        slack = 0                      # 刚报过一个「像读错」的题，它占了一卷的位置：下一题允许多跳一卷
+        for i, t in enumerate(seq):
+            if t["unparsed"]:
+                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "why": "卷号读不成数", "level": "hard"})
+                slack = 1                  # 读不成数的题也占一卷的位置
+                continue
+            if prev is None or _ok(prev["num"], t["num"], kind, slack) or (slack and t["num"] - prev["num"] <= 1 + slack):
+                prev, slack = t, 0
+                continue
+            nxt = next((x for x in seq[i + 1:] if not x["unparsed"]), None)
+            if nxt is not None and 0 <= nxt["num"] - prev["num"] <= 3 and not _ok(t["num"], nxt["num"], kind):
+                why = f"卷号 {t['num']} 与前后题（{prev['num']}、{nxt['num']}）都接不上，像读错"
+                findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "why": why, "level": "hard"})
+                slack = 1
+                continue                      # 只报这一题，prev 不动
+            soft = t["num"] > prev["num"]          # 往前跳：多半是那几卷的题行没识别出来／缺卷／总目页，提示级；倒退才算硬错
+            findings.append({"vol": t["vol"], "page": t["page"], "text": t["text"], "level": "soft" if soft else "hard",
+                             "why": f"卷号 {t['num']} 接不上前一题 {prev['num']}（{prev['vol']}册{prev['page']}页）"
+                                    + (f"，往前跳 {t['num'] - prev['num']} 卷（疑漏卷题）" if soft else "，倒退")})
+            prev = t
+    return {"skipped": False, "n_titles": len(allt), "prefix": top, "findings": findings}
+
+
+def check_dir(vdir: Path, **kw) -> dict:
+    """book-text 一个版本目录（含 NNN.char.json）整册对一遍。"""
+    vs = []
+    for f in sorted(Path(vdir).glob("*.char.json"), key=lambda p: (len(p.name.split(".")[0]), p.name)):
+        try:
+            vs.append((f.name.split(".")[0], json.loads(f.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            continue
+    return check(vs, **kw)

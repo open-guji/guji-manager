@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap
 from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
 from .jobs import cli as _jobs_cli
@@ -46,6 +46,7 @@ COMMANDS: dict = {
     **cli_publish.COMMANDS,     # publish-batch（带节流、可重复调用的发站，GM4 12-06）
     **cli_cut_health.COMMANDS,  # cut-health／cut-flip（只读产物包的切字体检，CV2 12-22）
     **cli_page_edges.COMMANDS,  # page-edges（页首末列字级比对，GM1 12-06）
+    **cli_juanti.COMMANDS,            # juanti-check：卷号连续性检查（QTW／GM2 12-24）
     **cli_pagekinds_detect.COMMANDS,  # pagekinds-detect（开书体检自动探测目录页／表页，GM1 12-08）
     **cli_code.COMMANDS,       # code（书级代码，2026-11-09，cv v0.7.0）
     # P3 jobs（2026-11-04），原 cv jobs/cli.py

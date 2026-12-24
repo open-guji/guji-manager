@@ -37,7 +37,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "job", "rerun", "cache", "products", "product", "snapshot",
         "seg", "round-check", "close-check", "progress", "iterate", "collate",
         "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font", "recompute", "family", "cut-health",
+        "groups", "promote", "pair-attr", "model", "font", "recompute", "family", "cut-health", "juanti-check",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
         "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "near-wenyi", "crops", "cluster", "punct", "entity",

@@ -1873,6 +1873,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
+    try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
+        from ..juanti_check import check as _jt_check
+        _jt = [f for f in _jt_check([(chapter, new_char)], min_titles=2)["findings"] if f.get("level") == "hard"]
+        if _jt:
+            notes.append(f"卷题检查：新包这章 {len(_jt)} 个卷题行读不成数或接不上（只告警，请对图）：" + "；".join(
+                f"第{f['page']}页「{f['text']}」" for f in _jt[:6]))
+    except Exception:  # noqa: BLE001 —— 告警项不拖垮换包
+        pass
     prot_old, human_pre = protected_cells(old["char"], human, edits, same)
     skip = _text_skip_off_new(bk, prot_old, new_char)
     if skip:          # 不出正文的页（册配置 text_skip_pages，#1763）：这几页整页离开文本，上面的人裁／手改不算丢（人裁事件不动）
