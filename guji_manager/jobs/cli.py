@@ -1112,6 +1112,26 @@ def _secrets_line(jid: int | None = None, force: bool = False) -> None:
         print(f"密钥仓刷新没跑成（{type(e).__name__}）", flush=True)
 
 
+def _rebuild_tools_missing() -> list[str]:
+    """页图从源件现做要的外部工具（datastore/sources.py）：ddjvu、djvused（djvulibre-bin）、pdfimages（poppler-utils）。"""
+    import shutil
+    return [t for t in ("ddjvu", "djvused", "pdfimages") if shutil.which(t) is None]
+
+
+def _try_install_rebuild_tools() -> bool:
+    """root 且有 apt-get 才自动装（限时 300 秒），否则不动，由调用方报「装不上」。"""
+    import os
+    import shutil
+    import subprocess
+    if os.geteuid() != 0 or not shutil.which("apt-get"):
+        return False
+    try:
+        r = subprocess.run("apt-get install -y -qq djvulibre-bin poppler-utils", shell=True, capture_output=True, text=True, timeout=300)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _selfcheck() -> int:
     """给「重新启用的机器」核现状用，不清盘、不补装依赖；只有文意编码器分片缺时跑一次 `guji model fetch`（只下模型文件，与领单前的闸同）。
     查：manager 版本、管线 venv 的依赖版本（缺什么）、文意 L2 编码器能否加载、盘余对 MIN_FREE_GB、可用内存。"""
@@ -1145,6 +1165,22 @@ def _selfcheck() -> int:
         print(f"文意 L2 编码器 {name}：{last or f'rc {rc}'}（{'可加载' if ok else '加载不了'}）", flush=True)
         if not ok:
             bad.append("L2")
+    miss_tools = _rebuild_tools_missing()
+    if miss_tools:
+        print(f"页图现做要的工具缺：{' '.join(miss_tools)}（djvulibre-bin 给 ddjvu／djvused，poppler-utils 给 pdfimages）", flush=True)
+        if _try_install_rebuild_tools():
+            miss_tools = _rebuild_tools_missing()
+        print("  已自动装上" if not miss_tools else f"  装不上，仍缺 {' '.join(miss_tools)}：这台机器不能从源件现做页图（guji source restore／页图被删的册会报缺图），请 apt 装 djvulibre-bin poppler-utils", flush=True)
+        if miss_tools:
+            bad.append("页图现做工具")
+    else:
+        print("页图现做工具：ddjvu、djvused、pdfimages 都在", flush=True)
+    try:
+        import zlib
+        import PIL
+        print(f"编码库：Pillow {PIL.__version__}  zlib {zlib.ZLIB_VERSION}（现做页图要与登记的 sha 逐字节一致，版本须与 cc-B／cc-C 验过的一致）", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"编码库版本读不到（{type(e).__name__}）", flush=True)
     free = R._free_gb()
     print(f"盘余 {free:.1f} GB（下限 {R.MIN_FREE_GB:g}）", flush=True)
     if free < R.MIN_FREE_GB:

@@ -4,6 +4,14 @@ import pytest
 from guji_manager import decisions_client as DC
 from guji_manager.jobs import d1, store_d1 as SD, submit_light as L
 
+@pytest.fixture(autouse=True)
+def _no_rebuild_tools_check(monkeypatch):
+    """selfcheck 新增的「页图现做工具」检查依赖本机装没装 ddjvu／pdfimages，也不许在测试里真 apt 安装。"""
+    from guji_manager.jobs import cli
+    monkeypatch.setattr(cli, "_rebuild_tools_missing", lambda: [])
+    monkeypatch.setattr(cli, "_try_install_rebuild_tools", lambda: False)
+
+
 
 def test_old_cv_blocked_only_after_v01():
     sp = {"kind": "rerun", "book": "01"}

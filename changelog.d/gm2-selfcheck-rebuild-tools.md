@@ -1,0 +1,1 @@
+- selfcheck 新增「页图现做工具」检查：缺 ddjvu、djvused、pdfimages 时 root 且有 apt-get 就自动装（限时 300 秒），装不上算没过并说明；同时打印 Pillow／zlib 版本（现做页图要与登记 sha 逐字节一致）。(GM2)
