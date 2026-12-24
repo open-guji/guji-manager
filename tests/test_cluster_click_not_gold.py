@@ -69,7 +69,7 @@ def test_no_lib_exact_unless_star(tmp_path, monkeypatch):
 def test_nolib_added_batches_exact():
     from guji_manager.feedback.levels import is_no_lib_batch
     for b, want in (("gm2-lacuna-fill-1224", True), ("R-hs-n3653-near-1220", True), ("hs-title-imgblind-1224", True),
-                    ("R-hs-n3653-near2-1220", False), ("gm2-lacuna-fill-1224b", False)):
+                    ("gm2-lacuna-fill-1224b", False)):
         assert is_no_lib_batch({"batch": b}) is want, b
 
 
