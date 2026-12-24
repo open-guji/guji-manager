@@ -11,7 +11,7 @@ def _setup(tmp_path, monkeypatch, rows, enabled=True):
     f.write_text("\n".join(rows) + "\n", encoding="utf-8")
     monkeypatch.setattr(H, "_SELF", f)
     if enabled:
-        monkeypatch.setenv(H.SELF_REVIEW_ENV, "1")
+        monkeypatch.setenv(H.SELF_REVIEW_ENV, "ws1")
     else:
         monkeypatch.delenv(H.SELF_REVIEW_ENV, raising=False)
 
@@ -38,3 +38,11 @@ def test_bad_rows_ignored(tmp_path, monkeypatch):
                                    "ws1\t004\t7\t甲\t乙\t看清\tMJ\t\td"])             # 缺出处
     for u in (5, 6, 7):
         assert not H.self_reviewed("ws1", "4", u, "甲")[0]
+
+
+def test_per_book_switch(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, [ROW, ROW.replace("ws1", "ws2")])
+    assert H.self_reviewed("ws1", "4", 123, "甲")[0]
+    assert not H.self_reviewed("ws2", "4", 123, "甲")[0]          # 开关只开了 ws1
+    monkeypatch.setenv(H.SELF_REVIEW_ENV, "1")
+    assert not H.self_reviewed("ws1", "4", 123, "甲")[0]          # 「1」不是全开

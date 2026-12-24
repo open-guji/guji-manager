@@ -304,13 +304,13 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
 
 # ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──
 _SELF = _F.with_name("书线看图放行格.tsv")
-SELF_REVIEW_ENV = "GUJI_SELF_REVIEW"       # =1 才启用；不设＝清单有行也不生效
+SELF_REVIEW_ENV = "GUJI_SELF_REVIEW"       # 逗号分隔的书 ID（ws），只对这些书启用；不设＝清单有行也不生效；没有「全开」写法（Book／协调者 12-24：先只试脉经）
 SELF_REVIEW_OK = "看清"                     # 看图结论只认这一个；看不清／存疑的不放，进待审
 
 
-def self_review_enabled() -> bool:
+def self_review_enabled(ws: str) -> bool:
     import os
-    return os.environ.get(SELF_REVIEW_ENV, "") == "1"
+    return ws in {x.strip() for x in os.environ.get(SELF_REVIEW_ENV, "").split(",") if x.strip()}
 
 
 def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
@@ -331,8 +331,8 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
 def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur: str | None = None) -> tuple[bool, str]:
     """这个 AI 字（册 book 的 u、字 char）有没有书线看图登记。启用开关没开、夹注格、u 不是整数、字对不上、结论不是「看清」、
     给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
-    if not self_review_enabled():
-        return False, "本书自审没启用"
+    if not self_review_enabled(ws):
+        return False, "本书自审没对这本书启用"
     if is_jiazhu_key(key):
         return False, "夹注半格不走本书自审（等第二证据口径）"
     try:
