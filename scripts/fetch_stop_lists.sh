@@ -10,6 +10,12 @@ for f in 停落名单-页.tsv 停落名单-u.tsv 框几何不同页.tsv; do
   gh api "repos/$repo/contents/tools/dianjiao/ai_hold/$f?ref=$sha" -H "Accept: application/vnd.github.raw" > "$dir/$f.tmp" 2>/dev/null \
     && [ -s "$dir/$f.tmp" ] && mv "$dir/$f.tmp" "$dir/$f" || { rm -f "$dir/$f.tmp"; echo "[fetch_stop_lists] 取不到 $f"; }
 done
+# 本机额外拦页（GM4 14:40Z，CV4 点名 51 页，GM2 未明说撤拦前先拦着）：并入页名单（去重，只增不减）
+extra="$(dirname "$0")/../tools/dianjiao/ai_hold/额外拦页-CV4-51页.tsv"
+if [ -s "$dir/停落名单-页.tsv" ] && [ -s "$extra" ]; then
+  [ -n "$(tail -c1 "$dir/停落名单-页.tsv")" ] && echo >> "$dir/停落名单-页.tsv"
+  awk -F'\t' 'NR==FNR{if($0!~/^#/)seen[$2"\t"$3+0"\t"$4+0]=1;next} FNR>1 && $0!~/^#/ && !(($2"\t"$3+0"\t"$4+0) in seen){print}' "$dir/停落名单-页.tsv" "$extra" >> "$dir/停落名单-页.tsv"
+fi
 echo "guji-manager dev $sha $(date -u +%FT%TZ)" > "$dir/.source"
 echo "[fetch_stop_lists] 取自 dev $sha：$(ls "$dir" | tr '\n' ' ')"
 exit 0
