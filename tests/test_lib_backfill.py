@@ -29,7 +29,7 @@ def test_select_tiers_and_caps():
         "001:8:1:1": _cell("鄲", channel="context"),        # 文意通道不在名单
         "001:9:1:1": _cell("已", channel="match_ref"),      # 按文意定的字组不进
     }
-    cand, stat = LB.select(cells, _state({"之": 3, "以": 20}), set())
+    cand, stat = LB.select(cells, _state({"之": 3, "以": 20}), set(), ref_pool=False)
     assert cand == {"樹": ["001:2:1:1", "001:1:1:1"], "之": ["001:3:1:1"], "瘞": ["001:7:2:1", "001:7:1:1"]}
     assert stat["放行格"] == 10 and stat["不是单个汉字"] == 1 and stat["文意字组"] == 1
 
@@ -39,7 +39,7 @@ def test_select_match_ref_gap():
     gm = {"001:1:1:1": {"candidates": [["郎", 0.99], ["郞", 0.989]]},       # 两形贴得近：不进
           "001:2:1:1": {"candidates": [["郎", 0.99], ["朗", 0.95]]},
           "001:3:1:1": {"candidates": [["朗", 0.99]]}}                      # 放行字不在候选里：不进；第 4 格没有记录：不进
-    cand, stat = LB.select(cells, _state(), set(), gm=gm)
+    cand, stat = LB.select(cells, _state(), set(), gm=gm, ref_pool=False)
     assert cand == {"郎": ["001:2:1:1"]} and stat["match_ref 分差不足"] == 3
     assert LB.match_gap({"candidates": [["郎", 0.99]]}, "郎") == pytest.approx(0.99)
 
@@ -82,7 +82,7 @@ def test_pick_diverse_outlier_and_empty_lib():
 
 def test_select_skips_in_lib_human_and_evicted_cells():
     cells = {k: _cell("樹") for k in ("001:1:1:1", "001:2:1:1", "001:3:1:1", "001:4:1:1")}
-    cand, stat = LB.select(cells, _state(in_lib={"v2:001:1:1:1"}, evicted={"v2:001:3:1:1"}), {"001:2:1:1"})
+    cand, stat = LB.select(cells, _state(in_lib={"v2:001:1:1:1"}, evicted={"v2:001:3:1:1"}), {"001:2:1:1"}, ref_pool=False)
     assert cand == {"樹": ["001:4:1:1"]}
     assert (stat["已在库"], stat["已有人裁"], stat["曾撤过库"]) == (1, 1, 1)
 
@@ -91,7 +91,7 @@ def test_select_skips_half_cell_vis_ruling():
     """夹注半格看图放行（evidence.half）默认不回库，即使通道被配置进名单。"""
     half = {"admit": True, "char": "必", "channel": "rare_ref", "evidence": {"cov": 0.9, "half": True}}
     cells = {"001:1:1:1a": half, "001:1:2:1": _cell("必")}
-    cand, stat = LB.select(cells, _state(), set())
+    cand, stat = LB.select(cells, _state(), set(), ref_pool=False)
     assert cand == {"必": ["001:1:2:1"]} and stat["半格看图放行"] == 1
 
 
@@ -99,7 +99,7 @@ def test_select_skips_verdict_diff():
     """定字时字形对照判「异」的格多是切坏的，不回库。"""
     bad = {"admit": True, "char": "八", "channel": "match_ref", "evidence": {"cov": 0.83, "verdict": "diff"}}
     cells = {"001:1:1:1": bad, "001:1:2:1": _cell("八", channel="match_ref")}
-    cand, stat = LB.select(cells, _state(), set())
+    cand, stat = LB.select(cells, _state(), set(), ref_pool=False)
     assert cand == {"八": ["001:1:2:1"]} and stat["对照判异"] == 1
 
 
@@ -390,3 +390,110 @@ def test_ensure_book_edition_keeps_existing(tmp_path, monkeypatch):
     db = _glyph_db(tmp_path)
     assert db.book_edition() == "abc"
     db.close()
+
+
+def test_select_variant_ref_only_goes_to_pool():
+    """同义异体字、放行字＝整理本字（或参校通道兜底）的格不入刻例、进待核池；归一字对、无伴字、关开关不受影响。"""
+    cells = {
+        "001:1:1:1": _cell("為", channel="match_ref"),       # 有登记异体（爲）且站在参校上：进池
+        "001:1:2:1": _cell("為", channel="coord_fallback"),  # 通道名不在兜底名单，但整理本字＝放行字：按证据进池
+        "001:1:3:1": _cell("爲", channel="witness3"),        # 整理本写「為」、放行「爲」＝图自证：照旧入
+        "001:2:1:1": _cell("為", channel="match_ref"),       # 书层归一字对（测试里传入）：不适用
+        "001:3:1:1": _cell("蟲", channel="match_ref"),       # 无登记异体：照旧
+    }
+    ref = {"001:1:2:1": "為", "001:1:3:1": "為", "001:3:1:1": "蟲"}
+    pool: list = []
+    cand, stat = LB.select({k: v for k, v in cells.items() if k != "001:2:1:1"}, _state(), set(), pool=pool,
+                           ref_of=lambda k: ref.get(k))
+    assert sorted(pool) == ["001:1:1:1", "001:1:2:1"]
+    assert stat["同义异体只凭参校→待核池"] == 2
+    assert cand == {"爲": ["001:1:3:1"], "蟲": ["001:3:1:1"]}
+    pool2: list = []
+    cand2, _ = LB.select({"001:2:1:1": cells["001:2:1:1"]}, _state(), set(), pool=pool2, fold_chars=frozenset("為爲"))
+    assert not pool2 and cand2 == {"為": ["001:2:1:1"]}
+    cand3, stat3 = LB.select(cells, _state(), set(), ref_pool=False)     # 开关关：旧行为
+    assert "同义异体只凭参校→待核池" not in stat3 and "為" in cand3
+
+
+def test_select_variant_pool_does_not_touch_human_cells():
+    cells = {"001:1:1:1": _cell("為", channel="match_ref")}
+    pool: list = []
+    cand, stat = LB.select(cells, _state(), {"001:1:1:1"}, pool=pool)    # 已有人裁：走人裁入库，不进池
+    assert not pool and not cand and stat["已有人裁"] == 1
+
+
+class _Lib:
+    def __init__(self, human=None, src=None):
+        self._h, self._s = human or {}, src or {}
+
+    def human(self, ch):
+        return self._h.get(ch, 0)
+
+    def matched_src(self, iid):
+        return self._s.get(iid)
+
+
+def test_select_variant_pool_narrowing_rules():
+    """CV0 19:00Z 收窄：伴字库里没有、整理本也没出现→照常入库（记旗）；库首位来自人裁／底库且领先伴字过门槛→照常入库；否则进池。"""
+    gm = {
+        "001:1:1:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "h1"},     # ②：首位人裁例、领先 0.05
+        "001:1:2:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "a1"},     # 首位是本书自动例：不算
+        "001:1:3:1": {"candidates": [["為", 0.901], ["爲", 0.90]], "matched_id": "h1"},    # 分差不足
+    }
+    cells = {k: _cell("為", channel="match_ref") for k in gm}
+    lib = _Lib(src={"h1": "human", "a1": "auto"})
+    pool: list = []
+    notes: dict = {}
+    # 伴字「爲」在库里有刻例
+    cand, stat = LB.select(cells, _state({"爲": 5}), set(), pool=pool, gm=gm, match_ref_gap=0, lib_info=lib, notes=notes)
+    assert cand == {"為": ["001:1:1:1"]} and sorted(pool) == ["001:1:2:1", "001:1:3:1"] and notes["indep"] == ["001:1:1:1"]
+    assert stat["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] == 0          # 5 枚，不是 1～2 枚
+    # 伴字在库里一枚都没有：全部照常入库
+    pool2: list = []
+    cand2, stat2 = LB.select(cells, _state(), set(), pool=pool2, gm=gm, match_ref_gap=0, lib_info=lib)
+    assert not pool2 and len(cand2["為"]) == 3 and stat2["伴字库里没有、整理本也没出现→照常入库（记旗）"] == 3
+    # 伴字只有 1 枚无人裁刻例：按真对手算并单列
+    pool3: list = []
+    _c, stat3 = LB.select(cells, _state({"爲": 1}), set(), pool=pool3, gm=gm, match_ref_gap=0, lib_info=lib)
+    assert stat3["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] == 3 and len(pool3) == 2
+
+
+def test_select_variant_partner_in_ref_text_is_real_opponent():
+    """CV4 19:25Z：伴字库里没有、但本书整理本里出现过，也算真对手（朱楓林集 為×4 那类：库里只有一形）。"""
+    cells = {"001:1:1:1": _cell("為", channel="match_ref")}
+    pool: list = []
+    LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib())
+    assert not pool                                   # 库里没有伴字、整理本也没有：照常入库
+    pool2: list = []
+    LB.select(cells, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(), ref_chars=frozenset("爲"))
+    assert pool2 == ["001:1:1:1"]                     # 整理本里出现过「爲」：按真对手算，进池
+
+
+def test_select_variant_pair_review_table():
+    """书线看图结果表：「进池」的字整对不入库；记旗的字对（不论满几枚）照常入库、记旗（CV0 20:24Z）。"""
+    cells = {"001:1:1:1": _cell("黑", channel="match_ref"), "001:1:2:1": _cell("為", channel="match_ref"),
+             "001:1:3:1": _cell("於", channel="match_ref")}
+    review = {("黑", "黒"): "进池", ("為", "爲"): "通过"}
+    pool: list = []
+    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), review=review)
+    assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"], "於": ["001:1:3:1"]}   # 黑 进池；其余记旗照常入库
+    pool2: list = []
+    cand2, _ = LB.select({"001:1:3:1": cells["001:1:3:1"]}, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(),
+                         review={})
+    assert not pool2 and cand2 == {"於": ["001:1:3:1"]}                                       # 只有 4 枚：照常入库记旗
+
+
+def test_load_pair_review_reads_only_this_book(tmp_path):
+    f = tmp_path / "r.tsv"
+    f.write_text("书\t字\t伴字\t结论\t看图人\t日期\nB1\t於\t扵\t通过\tMBJ\t2026-12-24\nB2\t於\t扵\t进池\tMJ\t2026-12-24\n", encoding="utf-8")
+    assert LB.load_pair_review("B1", f) == {("於", "扵"): "通过"} and LB.load_pair_review("B3", f) == {}
+    assert LB.load_pair_review("B1", tmp_path / "none.tsv") == {}
+
+
+def test_book_text_chars_reads_whole_text(tmp_path):
+    """整理本全文里的字：book-text 仓 Book/<id 倒数三位>/<id>/default/*.char.json 的 cells.c；缺仓返回空集。"""
+    d = tmp_path / "Book" / "y" / "w" / "w" / "99k3i35yww" / "default"
+    d.mkdir(parents=True)
+    (d / "1.char.json").write_text('{"pages":[{"page":1,"columns":[{"col":1,"cells":[{"a":"5:1:1","c":"陰","u":1},{"a":"5:1:2","c":"隂","u":2}]}]}]}', encoding="utf-8")
+    assert LB.book_text_chars("99k3i35yww", tmp_path) == frozenset("陰隂")
+    assert LB.book_text_chars("99k3i35yww", tmp_path / "none") == frozenset()
