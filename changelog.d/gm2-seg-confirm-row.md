@@ -1,1 +1,0 @@
-- **切分档本人点选／填的字同时落一条 confirm**（land-web `event_rows`，SJ 报的缺口、GM4 定）：用户本人在切分档（cut／jiazhu／main）自己点选（cand／alt／custom／symbol）或填的字，除原来的 seg_defect 事件外，再写一条同格 level=human 的 confirm（`shape`＝那个字，`via_seg_choice` 记原档），有效裁定取得到、重放不会把书文盖回；机器字／预勾（machine／preselect）不算，damaged 的「最像的字」不算（GM4 逐格定）。同格有更晚裁定的票仍由 classify 让位。存量走同一条路补，先出干跑清单。（GM2）
