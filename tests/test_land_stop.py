@@ -361,7 +361,9 @@ def test_ab_ok_neighbor_same_blocks_only_that_cell(lists, monkeypatch):
     assert LS.ab_blocked(HS, "5:2:2a", "戊", d) is None                    # 票字与相邻格都不同：照落
     assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "甲", d)                   # 与上一格同字：整列差位嫌疑，先不落
     assert "相邻" in LS.ab_blocked(HS, "5:2:2a", "丙", d)                   # 与下一格（夹注另一半）同字
-    assert LS.ab_blocked(HS, "5:2:3", "甲", d) is None                      # 正文格（不带 a/b）不查这道
+    assert LS.ab_blocked(HS, "5:2:3", "甲", d) is None                      # 正文格：票字与相邻格（丙、无下一格）不同，照落
+    assert "相邻" in LS.ab_blocked(HS, "5:2:1", "乙", d)                    # 正文大字格也查：与下一格（夹注半格 乙）同字
+    assert LS.ab_blocked(HS, "5:2:1", "戊", d) is None
     assert LS.ab_blocked(QTW, "5:2:2a", "甲", d) is None                    # 不是四本不管
     monkeypatch.delenv("GUJI_LAND_STOP_AB_OK")
     assert "先收着" in LS.ab_blocked(HS, "5:2:2a", "戊", d)                 # 开关没开仍整体收着

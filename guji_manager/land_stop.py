@@ -132,7 +132,11 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
     if not active() or ws not in COVERED:
         return None
     a = str(addr or "")
-    if not a or a[-1] not in "ab" or a.rstrip("ab") == a:
+    if not a:
+        return None
+    if a[-1] not in "ab" or a.rstrip("ab") == a:      # 正文大字格（GM2 12-24 14:48Z）：不看 a/b 开关，只查「票字与同列相邻格的字相同」
+        if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
+            return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
         return None
     if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
         return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
