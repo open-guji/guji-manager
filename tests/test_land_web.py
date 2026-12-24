@@ -731,3 +731,15 @@ def test_nochar_unlanded_flags_owner_nochar_vote_on_real_char(monkeypatch):
     assert not L.nochar_unlanded({"voter": "ME", "choice": "unrec"}, {"c": "□", "lacuna": True})
     assert not L.nochar_unlanded({"voter": "OTHER", "choice": "unrec"}, {"c": "摇"})   # 别人的票不算
     assert not L.nochar_unlanded({"voter": "ME", "choice": "char"}, {"c": "摇"})
+
+
+def test_pair_undo_wins_tie_and_is_not_nochar(monkeypatch):
+    """整簇点选撤销（Web 12-24）：同一时刻的 pair 与 pair_undo，undo 排在后；unsure 档快道不收、不算无字类。"""
+    pair = {"item": "pi_1", "ver": 1, "choice": "char", "char": "達", "voter": MEM, "ts": 5, "via": "pair", "grp": "g1"}
+    undo = {"item": "pi_1", "ver": 1, "choice": "unsure", "voter": MEM, "ts": 5, "via": "pair_undo", "grp": "g1"}
+    for rows in ([{"value": pair}, {"value": undo}], [{"value": undo}, {"value": pair}]):
+        got = L.latest_votes(rows)
+        assert len(got) == 1 and got[0]["via"] == "pair_undo"
+    assert "unsure" not in L.NOCHAR_CHOICES and "unsure" not in L.FAST_CHOICES
+    monkeypatch.setattr(L, "is_owner_vote", lambda v: True)
+    assert not L.nochar_unlanded(undo, {"c": "達"})
