@@ -48,7 +48,7 @@ WEAK_MEAN_END = 0.85
 #: 高信心自动写入：强目录／表页（不含弱特征并入页、补洞页、孤页、短列页）连成至少这么多页的段
 MIN_RUN = 3
 #: 建议写进 `page_kinds` 的哪一类（目录页走职名页分支，不定字数；cv `row_segment.roster_pages`）
-KIND_OF = {"table": "table", "toc": "roster", "short": "roster", "zhiming": "roster"}
+KIND_OF = {"table": "table", "toc": "roster", "short": "roster", "zhiming": "roster", "juanti": "juanti", "guanxian": "guanxian"}
 
 
 def _special():
@@ -61,12 +61,17 @@ def is_spread(gate: dict | None) -> bool:
     return any("page_size_odd" in str(f) and "双叶" in str(f) for f in ((gate or {}).get("flags") or []))
 
 
-def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0) -> tuple[str, str]:
+def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0, sparse: dict | None = None,
+               gx: dict | None = None) -> tuple[str, str]:
     """一页的特征（cv `page_features` 输出）＋页闸 manifest＋整页墨比例 → (类, 依据)。类：table／toc／short／body。
 
     `feat` 为 None（版框不足 3 条竖线或框高 <500px，校官职名页常如此）时 table／toc 判不了，只剩 short 这一条看页闸。
     """
     sp = _special()
+    # 官衔页（欽定四庫全書书名框＋校官衔名，无版框，双叶拼页，cv special_page.classify_guanxian，GM2 12-24）：先于 spread 判，
+    # 否则被一刀当封面跳过、一字不出。旧 cv 没有就跳过。
+    if gx is not None and getattr(sp, "classify_guanxian", None) and sp.classify_guanxian(gx):
+        return "guanxian", f"双叶拼页＋书名框＋框外 {gx['short_cols']} 条衔名短列"
     if is_spread(gate):
         return "spread", "页闸旗 page_size_odd：双叶横拼（两叶拼一张，版心列数对不上）"
     n_cols = int((feat or {}).get("n_cols") or 0)
@@ -82,6 +87,10 @@ def page_class(feat: dict | None, gate: dict | None, ink: float = 0.0) -> tuple[
     if (got == "body" and feat and n_cols >= MIN_COLS and feat["n_filled"] >= n_cols
             and feat["n_full"] <= WEAK_FULL_MAX and feat["mean_end"] < WEAK_MEAN_END):
         return "toc_weak", f"弱目录特征：墨到底的列 {feat['n_full']}、墨尾均值 {feat['mean_end']:.2f}（只在紧挨强目录页时并入）"
+    # 卷题页（版框齐、只 1–2 列有字，cv special_page.classify_juanti）：该出字，不能判 cover／blank 跳过
+    cj = getattr(sp, "classify_juanti", None)
+    if cj and sparse is not None and cj(sparse):
+        return "juanti", f"{sparse['n_cols']} 列版框、只有 {sparse['n_text']} 列有字（有字列占比和 {sparse['fill_sum']:.2f}）"
     if gate:
         rej = [str(r) for r in (gate.get("reject") or [])]
         exp = gate.get("expected_cols")
@@ -172,10 +181,13 @@ def scan(book, store, pages: list[int]) -> dict:
         w = gray.shape[1]
         xs = [w - v["x_at_top"] for v in b.get("verticals") or []]          # x_at_top：右上原点
         feat = sp.page_features(gray, b["top"]["y_at_right"], b["bottom"]["y_at_right"], xs)
+        sparse_fn, gx_fn = getattr(sp, "sparse_col_features", None), getattr(sp, "guanxian_features", None)
+        sparse = sparse_fn(gray, b["top"]["y_at_right"], b["bottom"]["y_at_right"], xs) if sparse_fn else None
+        gx = gx_fn(gray) if gx_fn and gray.shape[1] / gray.shape[0] >= getattr(sp, "GX_SPREAD_WH", 9) else None
         gate = ((store.read_raw(book.id, "border_detect_gate", page_key(p)) or {}).get("border_detect_gate_manifest"))
         h = gray.shape[0]
         ink = float(sp._binarize(gray)[int(.06 * h):int(.94 * h), int(.05 * w):int(.95 * w)].mean())
-        cls, why = page_class(feat, gate, ink)
+        cls, why = page_class(feat, gate, ink, sparse, gx)
         rows[p] = {"class": cls, "why": why, "feat": feat, "ink": round(ink, 4)}
     return {"rows": rows, "missing": missing, "declared": _declared(book)}
 
@@ -215,6 +227,12 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         keep = [a for a, b in to_ranges(core) if b - a + 1 >= MIN_RUN for a in range(a, b + 1)]
         if keep:
             confident.setdefault(KIND_OF[k], []).extend(keep)
+    for k, sure in (("guanxian", True), ("juanti", False)):
+        ps = sorted(p for p, c in classes.items() if c == k and p not in named)
+        if ps:
+            page_kinds[k] = ps
+            if sure:                                  # 官衔页：双叶拼＋书名框＋短列三条同时成立；卷题页先看联系表再 --write-all
+                confident[k] = ps
     spread = sorted(p for p, c in classes.items() if c == "spread" and p not in named)
     if spread:
         page_kinds["cover"] = sorted(set(page_kinds.get("cover", [])) | set(spread))
@@ -279,6 +297,10 @@ def print_report(res: dict, *, show: int = 40) -> None:
     names = {"table": "表页（建议 page_kinds.table）", "toc": "卷首目录页（建议 page_kinds.roster）",
              "short": "校官职名／卷题短列页（建议 page_kinds.roster，**必须看图**）",
              "zhiming": "疏字职名页（建议 page_kinds.roster，**必须看图**；SGW 封面可能误报）"}
+    for k, label in (("guanxian", "官衔页（欽定四庫全書＋校官衔名，建议 page_kinds.guanxian，按正文出字）"),
+                     ("juanti", "卷题页（只有 1–2 列有字，建议 page_kinds.juanti，按正文出字，先看联系表）")):
+        if res["page_kinds"].get(k):
+            print(f"\n{label}：{len(res['page_kinds'][k])} 页 {res['page_kinds'][k]}")
     if res["page_kinds"].get("cover"):
         print(f"\n双叶横拼页（建议 page_kinds.cover）：{len(res['page_kinds']['cover'])} 页 {fmt_ranges(res['page_kinds']['cover'])}")
     for k in ("table", "toc", "short", "zhiming"):
