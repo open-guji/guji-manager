@@ -1717,7 +1717,7 @@ class Job:
         mz = re.search(r"待核 0 字页 (\d+) 页（([^）]*)）", out)
         if mz:                                            # 包存了但有待核 0 字页：不标 main／换包，单子里记一笔
             self.ev(f"⚠ 待核 0 字页 {mz.group(1)} 页（{mz.group(2)}）：包已存，不能标 main／换包，先看原图登记空白或重切")
-            self.db(S.add_result, self.id, self.aid, "pending_zero", label, data={"pages": mz.group(2)})
+            self.db(S.add_result, self.id, self.aid, "check", "pending_zero", data={"pack": label, "pages": mz.group(2)})   # kind 只能是 pack/diff/check/output/file（任务库约束，0.8.128 #31547 栽过）
         self.pushed = True
         self.pack_label = label
 
