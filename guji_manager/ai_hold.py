@@ -425,3 +425,42 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
             if why:
                 return False, f"{why}（与{'整理本字' if nm == 'ref' else '机器首选'}），自审不放，转待审"
     return True, ""
+
+
+# ── AI 不改书文已有字（CV0 12-24 21:17Z；21:20Z 补：己已巳放开、同义异体不论通道都留现字）──
+#: 这几种看图／刻形通道本来就是要改字（异义字）；但碰到登记过的同义异体对时一样留现字
+AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})
+#: 己已巳：用户 12-23 定「含义不同的形近字，文意高把握就放」（ai-team 通用/待审与裁定-现行口径.md「用户原话要点」，所有书一样）；CV0 12-24 21:20Z 只放这一组，日曰等其他字组不放
+OVERWRITE_WENYI_GROUP = frozenset("己已巳")
+
+
+def _is_placeholder_char(ch: str) -> bool:
+    return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
+
+
+def registered_variant(a: str, b: str) -> bool:
+    """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
+    try:
+        from ._cv import are_variants
+        from .near_pairs import registry_variant_pairs
+        return bool(are_variants(a, b) or frozenset((a, b)) in registry_variant_pairs())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None) -> str | None:
+    """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
+    ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
+    看图／刻形／两路盲看／夹注宋／本书自审通道的异义字照旧可改；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
+    import os
+    if os.environ.get("GUJI_AI_OVERWRITE"):
+        return None
+    if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
+        return None
+    if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
+        return f"「{cur}」「{new}」是登记过的同义异体对，AI 不改书文现字，留现字挂待审"
+    if selfrev or basis in AI_OVERWRITE_OK_BASIS:
+        return None
+    if cur in OVERWRITE_WENYI_GROUP and new in OVERWRITE_WENYI_GROUP:
+        return None
+    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"

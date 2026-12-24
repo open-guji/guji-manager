@@ -495,10 +495,6 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
     return out
 
 
-#: AI 级事件碰到书文已有字而字不同时不改（CV0 12-24 21:17Z）；这几种看图／刻形通道本来就是要改字，不在此列
-AI_OVERWRITE_OK_BASIS = frozenset({"vision", "carved_form", "blind2", "jiazhu_song"})
-
-
 def _pj_basis(pj) -> str:
     if isinstance(pj, str):
         try:
@@ -506,10 +502,6 @@ def _pj_basis(pj) -> str:
         except ValueError:
             return ""
     return str((pj or {}).get("basis") or "") if isinstance(pj, dict) else ""
-
-
-def _placeholder_text(ch: str) -> bool:
-    return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
 
 
 def iso(ms) -> str:
@@ -1457,13 +1449,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if is_owner_vote(v):
                     gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
                 continue
-            if (v.get("_cf_level") or v.get("_level")) == "ai" and not v.get("_selfrev") and not os.environ.get("GUJI_AI_OVERWRITE"):
-                _cur_c, _b_ow = cell.get("c") or "", (v.get("_basis") or _pj_basis(v.get("pj")))
-                if (_b_ow not in AI_OVERWRITE_OK_BASIS and _cur_c and not _placeholder_text(_cur_c) and v.get("char")
-                        and not same(vol, _cur_c, v["char"])):        # CV0 12-24 21:17Z：AI 文意批不改书文已有字，留现字挂待审（人裁、读者票、本书自审、看图／刻形通道不在此列）
+            if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
+                from .ai_hold import ai_overwrite_hold
+                _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
+                                            selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b))
+                if _why_ow:                                     # CV0 12-24 21:17Z：AI 不改书文已有字，留现字挂待审（人裁、读者票不在此列）
                     slow["AI 不改书文已有字（留现字挂待审）"] += 1
-                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"),
-                                      f"AI 级不改书文已有字：现字「{_cur_c}」≠ AI 字「{v.get('char')}」，留现字挂待审（CV0 12-24）"))
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
                     continue
             _why_stop = _land_stop.check(ws, vol, _pg, cell.get("u", v["u"]))     # 页／u 停落名单（GM4 12-24，land_stop）：按现行书文该格所在页判；不写事件、不标已消费，名单行撤掉后下一趟补落
             if _why_stop:

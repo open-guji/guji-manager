@@ -1092,9 +1092,9 @@ def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     """CV0 12-24 21:17Z：AI 文意只给待审、缺字（□）格定字；书文已有真字而字不同的格留现字（ai_keep）；人裁／看图照落。"""
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     char = {"pages": [{"columns": [{"cells": [
-        {"a": "1:1:1", "c": "己", "u": 1}, {"a": "1:1:2", "c": "□", "u": 2}, {"a": "1:1:3", "c": "甲", "u": 3},
+        {"a": "1:1:1", "c": "木", "u": 1}, {"a": "1:1:2", "c": "□", "u": 2}, {"a": "1:1:3", "c": "甲", "u": 3},
         {"a": "1:1:4", "c": "乙", "u": 4}, {"a": "1:1:5", "c": "丙", "u": 5}]}]}]}
-    want = {"1:1:1": ("已", "AI文意/g1"), "1:1:2": ("子", "AI文意/g1"), "1:1:3": ("甲", "AI文意/g1"),
+    want = {"1:1:1": ("本", "AI文意/g1"), "1:1:2": ("子", "AI文意/g1"), "1:1:3": ("甲", "AI文意/g1"),
             "1:1:4": ("丁", "AI看图/v1"), "1:1:5": ("戊", "H-web-1")}
     plan = C.plan_edits(char, want)
     assert [x[0] for x in plan["ai_keep"]] == ["1:1:1"]
@@ -1102,3 +1102,12 @@ def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     assert [x[0] for x in plan["already"]] == ["1:1:3"]
     monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
     assert not C.plan_edits(char, want)["ai_keep"]
+
+
+def test_plan_edits_ai_ji_yi_si_and_variant(monkeypatch):
+    from guji_manager import ai_hold as H
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: frozenset((a, b)) == frozenset("搖摇"))
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "己", "u": 1}, {"a": "1:1:2", "c": "搖", "u": 2}]}]}]}
+    plan = C.plan_edits(char, {"1:1:1": ("已", "AI文意/g"), "1:1:2": ("摇", "AI看图/v1")})
+    assert [x[0] for x in plan["apply"]] == ["1:1:1"] and [x[0] for x in plan["ai_keep"]] == ["1:1:2"]
