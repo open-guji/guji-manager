@@ -38,3 +38,16 @@ def test_blank_open_pending(tmp_path, monkeypatch):
     assert ch["001:5:1:3"]["admit"] is True and ch["001:5:1:4"]["admit"] is True
     tsv = (tmp_path / "out" / "blank_by_pending.tsv").read_text(encoding="utf-8")
     assert "变□\t5:1:1" in tsv and "对不上\t5:1:3" in tsv and "没动\t5:1:2" in tsv
+
+
+def test_step9_passes_w_before_subcommand(monkeypatch, tmp_path):
+    calls = []
+
+    class R:
+        returncode = 0
+
+    monkeypatch.setattr(V.subprocess, "run", lambda cmd, env=None: calls.append(cmd) or R())
+    V.step9("py", "001", tmp_path, {})
+    exp = calls[0]
+    assert exp[exp.index("export") + 1] == "-w" and exp[exp.index("-w") + 2:exp.index("-w") + 4] == ["md", "001"]   # -w 在 md 之前（rest 是 REMAINDER）
+    assert "-w" in calls[1]

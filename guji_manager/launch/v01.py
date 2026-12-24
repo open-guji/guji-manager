@@ -337,8 +337,9 @@ def step9(py: str, book: str, ws: Path, env: dict) -> None:
 
     任务库包里不带这些产物（它跨页、不进 products/），出 0.1.0 前在取包这台机器上补（A31 11-16 定口径）。
     只读产物；对勘证人读书配置 `references:`。失败不拦导出，末尾 close-check 会报第 12 项。"""
-    for cmd in (["export", "md", book], ["collate", book, "--console", ""]):
-        rc = subprocess.run([py, "-m", "open_guji_cv.cli_v2", *cmd, "-w", str(ws)], env=env).returncode
+    # export 的 rest 是 REMAINDER：-w 写在册 id 之后会被吞进 rest，报「缺 -w」（12-24 001 v0.1 踩到）；-w 要写在 md 之前
+    for cmd in (["export", "-w", str(ws), "md", book], ["collate", book, "--console", "", "-w", str(ws)]):
+        rc = subprocess.run([py, "-m", "open_guji_cv.cli_v2", *cmd], env=env).returncode
         if rc:
             print(f"⚠ 第五步产物 `guji {' '.join(cmd)}` 退出码 {rc}：close-check 第 12 项会挂，修好后单跑这条补上")
 
