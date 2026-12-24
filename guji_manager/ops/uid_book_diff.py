@@ -14,6 +14,10 @@ book-text 走 raw.githubusercontent.com；按册分段、册与册之间错峰�
   BOOK_NO_U          书里这格没有 u
   PAGE_BOOK_SHORT_CELL 账有、书里没有，且这页书文不到账的一半（页没落或被换包清了；按页数看 PAGES_BOOK_SHORT，不混进格差）
   FORM_ONLY          只是口径不同：册名写法（01／1）、叠格后缀 .n 两边写法不一致——**不算真错位**
+  BLANK_CELL         （--products 才有）账有书无但是空格：包标无墨／整页空／列首列尾——不算真错位，依据见 blank_cells.py
+  U_MOVED_OTHER_END  （--products 才有）账有书无，但这个 u 书文在别的格有字（字没缺，是挪格，书侧已按 U_MOVED 计）
+  INK_NO_TEXT        （--products 才有）账有书无且包里这格有字：有墨无字，真缺字，进真错位并列清单
+  给了 --products 后，LEDGER_ONLY_CELL／PAGE_BOOK_SHORT_CELL 里剩下的就是「判不出」（要看图），不并进空格。
 真错位 = 前五类（含 LEDGER_ONLY/BOOK_ONLY 的是「格有无」差，单独计），口径差 FORM_ONLY 单独计。
 
 指标（tag ``BOOK.<ws>.<册>.UID.<名>``，window=``all``，只告警）：
@@ -48,7 +52,7 @@ from ..uid.ledger import Ledger
 SRC = "uid_book_diff@v1"
 _STACK = re.compile(r"\.[1-9]$")
 CLASSES = ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF", "LEDGER_ONLY_CELL", "BOOK_ONLY_CELL",
-           "BOOK_NO_U", "PAGE_BOOK_SHORT_CELL", "FORM_ONLY")
+           "BOOK_NO_U", "PAGE_BOOK_SHORT_CELL", "FORM_ONLY", "BLANK_CELL", "INK_NO_TEXT", "U_MOVED_OTHER_END")
 
 
 def pull_ledger(ws: str, vol: str, work: Path) -> Path:
@@ -98,7 +102,7 @@ def _form(a: str) -> str:
     return _STACK.sub("", a)
 
 
-def diff_vol(led: Ledger, char: dict) -> dict:
+def diff_vol(led: Ledger, char: dict, judge=None) -> dict:
     """账（各页最新行）与书（char）对账。返回 {counts, rows, u_max_ledger, u_max_book}。"""
     cells, bt_ret, bt_umax = bt_cells(char)
     book_a2u: dict[str, int] = {}
@@ -147,11 +151,21 @@ def diff_vol(led: Ledger, char: dict) -> dict:
             rows.append(("CELL_U_DIFF", a, str(lu), str(bu)))
     for a, lu in sorted(led_a2u.items()):
         if a not in book_a2u and a not in book_no_u:
+            kind = None
             if a.split(":")[0] in short_set:                   # 整页书文几乎空：多半页没落或被换包清了，单列，不混进格差
-                rows.append(("PAGE_BOOK_SHORT_CELL", a, str(lu), ""))
+                kind = "PAGE_BOOK_SHORT_CELL"
+            elif _form(a) in book_form and lu in {book_a2u[b] for b in book_a2u if _form(b) == _form(a)}:
+                kind = "FORM_ONLY"
             else:
-                rows.append(("FORM_ONLY" if _form(a) in book_form and lu in {book_a2u[b] for b in book_a2u if _form(b) == _form(a)}
-                             else "LEDGER_ONLY_CELL", a, str(lu), ""))
+                kind = "LEDGER_ONLY_CELL"
+            why = ""
+            if judge is not None and kind != "FORM_ONLY":      # 用包产物把「账有书无」里的空格／有墨无字分出来（SJ 12-24）
+                if lu in book_u2a:                             # 这个 u 书文在别的格有字：字没缺，是挪格（书侧已按 U_MOVED 计）
+                    kind, why = "U_MOVED_OTHER_END", f"u 在书文 {book_u2a[lu]}"
+                else:
+                    v, why = judge(a)
+                    kind = {"blank": "BLANK_CELL", "ink": "INK_NO_TEXT"}.get(v, kind)
+            rows.append((kind, a, str(lu), why))
     for a in book_no_u:
         rows.append(("BOOK_NO_U", a, str(led_a2u.get(a, "")), ""))
     counts = Counter(r[0] for r in rows)
@@ -216,7 +230,7 @@ def page_slices(led: Ledger, char: dict, book_ts: str) -> list[dict]:
 
 def tvq(ws: str, vol: str, res: dict, ts: str, branch: str) -> list[dict]:
     c = res["counts"]
-    real = sum(c.get(k, 0) for k in ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF", "LEDGER_ONLY_CELL", "BOOK_ONLY_CELL", "BOOK_NO_U"))
+    real = sum(c.get(k, 0) for k in ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF", "LEDGER_ONLY_CELL", "BOOK_ONLY_CELL", "BOOK_NO_U", "INK_NO_TEXT"))
     n = res["n_book"]
     base = {"ts": ts, "window": "all", "unit": "cells", "quality": "GOOD", "src": SRC, "n": n}
 
@@ -229,7 +243,7 @@ def tvq(ws: str, vol: str, res: dict, ts: str, branch: str) -> list[dict]:
     out = [one("LEDGER_BOOK_DIFF_CELLS", real)]
     for k, name in (("U_RETIRED_REUSED", "U_RETIRED_REUSED_CELLS"), ("BOOK_U_UNLEDGERED", "BOOK_U_UNLEDGERED_CELLS"),
                     ("U_MOVED", "U_MOVED_CELLS"), ("CELL_U_DIFF", "CELL_U_DIFF_CELLS"), ("LEDGER_ONLY_CELL", "LEDGER_ONLY_CELLS"),
-                    ("BOOK_ONLY_CELL", "BOOK_ONLY_CELLS"), ("BOOK_NO_U", "BOOK_NO_U_CELLS"), ("PAGE_BOOK_SHORT_CELL", "PAGE_BOOK_SHORT_CELLS"), ("FORM_ONLY", "FORM_ONLY_CELLS")):
+                    ("BOOK_ONLY_CELL", "BOOK_ONLY_CELLS"), ("BOOK_NO_U", "BOOK_NO_U_CELLS"), ("PAGE_BOOK_SHORT_CELL", "PAGE_BOOK_SHORT_CELLS"), ("FORM_ONLY", "FORM_ONLY_CELLS"), ("BLANK_CELL", "BLANK_CELLS"), ("INK_NO_TEXT", "INK_NO_TEXT_CELLS"), ("U_MOVED_OTHER_END", "U_MOVED_OTHER_END_CELLS")):
         out.append(one(name, c.get(k, 0)))
     sl = res.get("slices") or []
     for kind, name in (("SLICE_DIFF", "SLICE_DIFF_PAGES"), ("SLICE_BLANK_ONLY", "SLICE_BLANK_ONLY_PAGES"), ("SLICE_DIFF_NO_CHARS", "SLICE_DIFF_NO_CHARS_PAGES"), ("LEDGER_PAGE_EMPTY_BOOK_HAS", "LEDGER_EMPTY_BOOK_HAS_PAGES"), ("BOOK_PAGE_SHORT", "BOOK_PAGE_SHORT_PAGES")):
@@ -251,6 +265,7 @@ def main(argv=None) -> int:
     ap.add_argument("--jsonl", default=None, help="TVQ jsonl 追加到这个文件（缺省只写 --out 里的）")
     ap.add_argument("--sleep", type=float, default=3.0, help="册与册之间的间隔秒数（错峰，缺省 3）")
     ap.add_argument("--work", default=None, help="账拉取的临时目录（缺省建一个）")
+    ap.add_argument("--products", default=None, help="包产物根目录（<根>/<册>/<步骤>/pNNNN.json）；给了就把账有书无的格分成 空格 BLANK_CELL／有墨无字 INK_NO_TEXT／判不出（原类）")
     a = ap.parse_args(argv)
     work = Path(a.work or tempfile.mkdtemp(prefix="uid_book_diff_"))
     out = Path(a.out)
@@ -277,7 +292,11 @@ def main(argv=None) -> int:
         if char is None:
             print(f"{vol}：book-text {a.branch} 没有这册，跳过", file=sys.stderr)
             continue
-        res = diff_vol(led, char)
+        judge = None
+        if a.products:
+            from .blank_cells import judge_fn
+            judge = judge_fn(a.products, vol)
+        res = diff_vol(led, char, judge)
         res["slices"] = page_slices(led, char, book_commit_ts(char.get("_path", ""), a.branch))
         with open(out / f"{a.ws}-{vol}-{a.branch}-slices.tsv", "w", encoding="utf-8") as f:
             f.write("页\t类\t账格数\t书格数\t仅账\t仅书\t账最新行ts\t来源\t包标签\t谁新\n")
@@ -289,7 +308,7 @@ def main(argv=None) -> int:
             for r in res["rows"]:
                 f.write("\t".join(r) + "\n")
         c = res["counts"]
-        real = sum(v for k, v in c.items() if k not in ("FORM_ONLY", "PAGE_BOOK_SHORT_CELL"))
+        real = sum(v for k, v in c.items() if k not in ("FORM_ONLY", "PAGE_BOOK_SHORT_CELL", "BLANK_CELL", "U_MOVED_OTHER_END"))
         summary.append((vol, res["n_ledger"], res["n_book"], real, dict(c), res["u_max_ledger"], res["u_max_book"]))
         print(f"{vol}：账 {res['n_ledger']} 格 书 {res['n_book']} 格 差 {real}（{dict(c)}） u_max 账 {res['u_max_ledger']} 书 {res['u_max_book']}")
     p = out / f"{a.ws}-{a.branch}-metrics.jsonl"

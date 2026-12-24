@@ -129,3 +129,10 @@ def test_rehung_copy_ok_when_stale_but_not_when_real(tmp_path):
     st, data = _hung(_sub(tmp_path, "r"), "用户判错，撤")
     p = V.plan_local(st, data, ["evt_a_0"])
     assert p["retire"] or p["reattach"] or p["stale_cell"]
+
+
+def test_ai_fixed_marker_found_for_retire():
+    """来路已改正为 auto 的 AI 批样本（evidence.prov_fix）撤事件时仍要能找出来（GM2 12-24）。"""
+    from guji_manager.ops.void_retire import _ai_fixed
+    assert _ai_fixed({"provenance": "auto", "evidence": '{"event": "e1", "level": "ai", "prov_fix": "GM2-1224"}'})
+    assert not _ai_fixed({"provenance": "auto", "evidence": '{"event": "e1", "level": "ai"}'})

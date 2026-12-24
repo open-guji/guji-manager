@@ -328,7 +328,7 @@ def _human_exemplars_on(cur, ws: str, ids: list[str], reason: str = "", by: str 
     n, samples = 0, []
     for k in range(0, len(bases), 40):
         part = bases[k:k + 40]
-        cur.execute("SELECT instance_id FROM glyph_admissions WHERE ws = %s AND provenance = 'human' AND json_extract(evidence, '$.stale') IS NULL AND json_extract(evidence, '$.event') IN ("
+        cur.execute("SELECT instance_id FROM glyph_admissions WHERE ws = %s AND (provenance = 'human' OR json_extract(evidence, '$.prov_fix') IS NOT NULL) AND json_extract(evidence, '$.stale') IS NULL AND json_extract(evidence, '$.event') IN ("
                     + ",".join(["%s"] * len(part)) + ")", [ws, *part])
         rows = cur.fetchall()
         n += len(rows)

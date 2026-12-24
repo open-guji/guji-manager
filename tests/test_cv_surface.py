@@ -93,6 +93,7 @@ CODE_STRING_SITES = {
     ("jobs/submit_gate.py", "open_guji_cv.core.book_config"),
     ("jobs/submit_gate.py", "open_guji_cv.core.pipeline"),
     ("jobs/submit_gate.py", "open_guji_cv.core.step"),
+    ("jobs/submit_gate.py", "open_guji_cv.eval"),                 # bench 单预检：子进程在单子钉的 cv 工作树里读 bench 登记表（GM2 12-24）
 }
 
 #: _cv._FALLBACK 里指向 cv 私有名（模块或属性以 `_` 开头）的目标，"模块:属性"。cv 改名不会经 manager_api 的测试报出来

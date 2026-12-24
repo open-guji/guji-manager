@@ -107,7 +107,7 @@ def cmd_advance(a) -> None:
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
-                    strict_shift_pins=_strict_pins(a))
+                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print(r)
@@ -767,6 +767,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None, help="只入这些页（如 1-20,33）")
     q.add_argument("--dry-run", action="store_true", help="只算不写")
     q.add_argument("--force", action="store_true", help="cells_sha 没变也重入一行")
+    q.add_argument("--label", default=None, help="--products 指的包的标签（要是已标 main 的包）；账行记 label，推库闸（uid_push_gate）凭它认是 main 包入的账；不给的行推库会被拦")
     q.add_argument("--book-text", default=None, metavar="仓",
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")

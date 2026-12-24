@@ -604,11 +604,14 @@ def evict_shadow_duplicates(db_path: str | Path, dry_run: bool = True) -> dict:
         pairs = shadow_duplicates(c)
         v1pairs = v1_shadow_duplicates(c)
         prov = {iid: p for iid, p in c.execute("SELECT instance_id, provenance FROM admissions")}
+        # 来路已由 human 改正为 auto 的 AI 批样本（evidence.prov_fix）不当「待处理机器刻例」配对撤掉（GM2 12-24）
+        fixed = {iid for iid, e in c.execute("SELECT instance_id, evidence FROM admissions WHERE evidence LIKE '%prov_fix%'")
+                 if "prov_fix" in (e or "")}
     finally:
         c.close()
     pairs = pairs + [(d["v1"], d["v2"]) for d in v1pairs]
     # 机器那份才撤；两份都是人裁（v1 时代也有人裁）而字不同的，是人与人的分歧，留给体检
-    todo = [(m, h) for m, h in pairs if not _prov_class(prov.get(m)).startswith("human")]
+    todo = [(m, h) for m, h in pairs if not _prov_class(prov.get(m)).startswith("human") and m not in fixed]
     if not dry_run and todo:
         db = GlyphDB(str(db_path))
         try:
