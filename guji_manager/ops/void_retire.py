@@ -165,6 +165,11 @@ def _u_of(a: dict):
     return u if isinstance(u, int) else None
 
 
+def _ai_fixed(a: dict) -> bool:
+    """来路由 human 改正为 auto 的 AI 批样本：evidence 带 prov_fix（来路改正的留痕）。"""
+    return bool(_ev_of(a).get("prov_fix"))
+
+
 def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = None) -> dict:
     voided = {base_id(i) for i in void_ids} | set(void_ids)
     if reasons is None:
@@ -173,7 +178,7 @@ def plan_local(store: Path, data_dir: Path, void_ids, reasons: dict | None = Non
     ex_char = {r["instance_id"]: r["char"] for r in _read(Path(store) / "exemplars.jsonl")}
     reattach, retire_ids, stale = [], [], []
     for a in adm:
-        if not _is_human(a.get("provenance")):
+        if not (_is_human(a.get("provenance")) or _ai_fixed(a)):   # 来路已改 auto 的 AI 批样本（evidence.prov_fix，GM2 12-24）撤事件时也要找出来退
             continue
         if _rehung_valid(a, data_dir, reasons):
             continue
