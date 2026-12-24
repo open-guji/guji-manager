@@ -475,12 +475,11 @@ def test_select_variant_pair_review_table():
              "001:1:3:1": _cell("於", channel="match_ref")}
     review = {("黑", "黒"): "进池", ("為", "爲"): "通过"}
     pool: list = []
-    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), review=review,
-                        pair_total={("為", "爲"): 9, ("於", "扵"): 9})
+    cand, _ = LB.select(cells, _state(), set(), pool=pool, match_ref_gap=0, lib_info=_Lib(), review=review)
     assert pool == ["001:1:1:1"] and cand == {"為": ["001:1:2:1"], "於": ["001:1:3:1"]}   # 黑 进池；其余记旗照常入库
     pool2: list = []
     cand2, _ = LB.select({"001:1:3:1": cells["001:1:3:1"]}, _state(), set(), pool=pool2, match_ref_gap=0, lib_info=_Lib(),
-                         review={}, pair_total={("於", "扵"): 4})
+                         review={})
     assert not pool2 and cand2 == {"於": ["001:1:3:1"]}                                       # 只有 4 枚：照常入库记旗
 
 
