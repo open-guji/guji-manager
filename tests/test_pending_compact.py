@@ -55,3 +55,21 @@ def test_merge_keeps_concurrent_appends():
 
 def test_merge_keeps_new_items_and_unreadable_lines():
     assert _merge_items(_b(L("x", 1), "not json"), _b(L("a", 1))) == _b(L("a", 1), L("x", 1), "not json")
+
+
+def test_merge_items_stale_local_copy_does_not_regress_resolved_cards():
+    """GM2 12-24 模拟（康熙04/汉书26）：库里压缩后每卡一行最新；本地旧副本含旧版本。
+    老追加合并会把 resolved 退回 open；这里本地更晚的编辑与本地新卡须保留。"""
+    remote = ("\n".join([L("a", 3, "resolved"), L("b", 2, "closed")]) + "\n").encode()
+    local = ("\n".join([L("a", 1), L("b", 1), L("b", 2, "closed", at="2026-12-01T00:00:00Z"),
+                        L("c", 1), L("a", 4, "open", at="2026-12-30T00:00:00Z")]) + "\n").encode()
+    rows = {}
+    for ln in _merge_items(local, remote).decode().splitlines():
+        r = json.loads(ln); rows[r["id"]] = r
+    assert rows["b"]["state"] == "closed"
+    assert rows["c"]["state"] == "open"
+    assert rows["a"]["ver"] == 4
+    remote2 = ("\n".join([L("a", 3, "resolved")]) + "\n").encode()
+    local2 = ("\n".join([L("a", 1), L("a", 2)]) + "\n").encode()
+    last = [json.loads(x) for x in _merge_items(local2, remote2).decode().splitlines()][-1]
+    assert last["state"] == "resolved"
