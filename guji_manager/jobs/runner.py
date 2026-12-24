@@ -71,6 +71,17 @@ def resolve_ws_repo(sp: dict) -> str | None:
     return sp.get("ws_repo") or SP.ws_repo_of(SP.book_id(sp) or "") or None
 
 
+def _resolve_commit(repo, ref: str) -> str:
+    """把 cv 钉（可能是 tag 对象号，如 v0.12.20 的 81352b14，而提交号是 55d2f19a）解成提交号再与 HEAD 比（EXE1 #31559）；解不出原样返回。"""
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ref
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else ref
+
+
 class StageError(Exception):
     """一段没过。`env` 为真表示多半是网络／库的毛病，换个会话重试；否则是配置或代码问题，等人看。"""
 
@@ -716,8 +727,9 @@ class Job:
         if self.dry:
             return
         head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        if head != self.spec["cv"]:
-            raise StageError("failed", f"cv 没切对：要 {self.spec['cv'][:12]}，装的是 {head[:12]}")
+        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        if head != want:
+            raise StageError("failed", f"cv 没切对：要 {want[:12]}，装的是 {head[:12]}")
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
                               "from open_guji_cv.core.cv_version import describe;print(describe()[0] or '')"],
                              capture_output=True, text=True, env=self.env(), cwd=str(self.dir)).stdout.strip()
