@@ -1091,8 +1091,8 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
         return True
     elif pr and v.get("_level") == "ai" and pr.get("shape") and pr.get("shape") != v["char"]:   # AI 级就算比人裁晚也不盖，带 override_human／放行批次也一样（12-23，同 cv human_chars）
         slow["AI 字与已有人裁不同（人裁优先）"] += 1
-    elif v.get("_selfrev") and (why_rd := reader_conflict(v, reader_prior)):
-        slow["自审 AI 字遇读者票（本人未收单票／会员票），不落"] += 1
+    elif v.get("_level") == "ai" and (why_rd := reader_conflict(v, reader_prior)):
+        slow["AI 字遇读者票（含未收单的本人票／会员票），不落"] += 1
         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_rd))
     else:
         return True
@@ -1110,7 +1110,7 @@ def reader_conflict(v: dict, reader_prior: dict) -> str | None:
     """同 u 已有读者票（level=reader，不论确认与否、不论本人还是会员）而字与这张 AI 票不同：返回原因。读者票高于 AI（总负责 12-24：本书自审不盖人裁、本人未收单票、会员票）。"""
     key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
     bad = sorted({r for r in (reader_prior.get(key) or ()) if r and r != v.get("char") and r != v.get("_raw_char")})
-    return f"同 u 已有读者票「{'、'.join(bad)}」，与自审 AI 字「{v.get('char')}」不同，读者票优先，不落" if bad else None
+    return f"同 u 已有读者票「{'、'.join(bad)}」，与 AI 字「{v.get('char')}」不同，读者票优先，不落（列出，不静默）" if bad else None
 
 
 def reader_votes_by_u(db, ws: str, us, names=None) -> dict[tuple, set]:
@@ -1214,8 +1214,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
     owner_prior = (human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int) and is_reader_vote(v)}, names, only_owner=True)
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
-    reader_prior = (reader_votes_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_selfrev") and isinstance(v.get("u"), int)}, names)
-                    if any(v.get("_selfrev") for v in votes) else {})        # 本书自审的票才读（读量小：只读自审登记的 u）
+    reader_prior = (reader_votes_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)}, names)
+                    if any(v.get("_level") == "ai" for v in votes) else {})        # 所有 AI 票都对读者票（12-24 CV0 定：AI 批不盖用户／会员票，含未收单）；按 u 索引分批读
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
