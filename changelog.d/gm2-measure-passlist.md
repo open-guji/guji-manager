@@ -1,1 +1,0 @@
-- 机器测量用于同义异体改读 CV3 过关清单（pair_clf_gate，唯一一份），删掉读 config/groups/pair_clf.json 的另一份名单。（GM2）
