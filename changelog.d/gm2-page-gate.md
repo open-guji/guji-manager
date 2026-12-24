@@ -1,0 +1,1 @@
+- 新增「按页跳过错位页」（`guji_manager/page_gate.py`）：land-web 每册入口和 collect 落字前，用只读对账（`ops.uid_book_diff.diff_vol`）取 U_RETIRED_REUSED／BOOK_U_UNLEDGERED／U_MOVED／CELL_U_DIFF 四类真错位格，有错位的页整页不落，其余页照常；账或书文没取到整册跳过并报；被跳过的票不写事件、不标已消费，页对上后下一趟补落；用户本人票单列；日志与结果 `res["page_gate"]` 写「册 页 错位格数 晚落票数」。`GUJI_PAGE_GATE_OFF=1` 关。

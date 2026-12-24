@@ -29,6 +29,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from . import page_gate
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
@@ -170,7 +171,7 @@ def ledger_retired_sets(db, ws: str, vols) -> dict[str, set[int]]:
     return out
 
 
-def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
+def ledger_cells(db, ws: str, vols, lines_out: dict | None = None) -> dict[str, dict[int, str]]:
     """各册身份账现行的 u → 格号（页:列:格，不带册前缀）：每页取最后一行（不算别名行），同 ``Ledger.current``。
     12-22 后汉书 01 撤回换包后账与 book-text 有 12 格键位错位：u 同、格号不同，票按哪边认格都可能错位（GM4/GM2）。读不到账的册不进结果。"""
     import json as _json
@@ -183,6 +184,8 @@ def ledger_cells(db, ws: str, vols) -> dict[str, dict[int, str]]:
                 d = _json.loads(r["raw"])
             except (ValueError, TypeError):
                 continue
+            if isinstance(d, dict) and d.get("kind") == "uid_ledger" and lines_out is not None:
+                lines_out.setdefault(vol, []).append(d)            # 页闸（page_gate）要整册账行，顺手留下，不多读库
             if isinstance(d, dict) and d.get("kind") == "uid_ledger" and not d.get("view") and int(d.get("page") or 0) > 0:
                 last[int(d["page"])] = d
         cells: dict[int, str] = {}
@@ -1044,6 +1047,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
+    gate_all: dict[str, tuple] = {}              # 页闸（page_gate）：册 → (错位页表｜None＝整册不落, 说明)
+    gate_held: dict[tuple, int] = {}             # (册, 页) → 因页闸晚落的票数
+    gate_user: list[tuple] = []                  # 页闸跳过的用户本人票，报告单列
+    gate_report: list[str] = []
     ready: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
@@ -1079,7 +1086,19 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
         if vol not in led_cells_all:
-            led_cells_all.update(ledger_cells(db, ws, {vol}))
+            _ll: dict = {}
+            try:
+                led_cells_all.update(ledger_cells(db, ws, {vol}, lines_out=_ll))
+                gate_all[vol] = page_gate.gate_vol(vol, page_gate.ledger_from_lines(vol, _ll[vol]) if _ll.get(vol) else None, char)
+            except Exception as e:  # noqa: BLE001
+                gate_all[vol] = (None, f"{vol}：读账失败（{type(e).__name__}: {str(e)[:120]}），整册跳过")
+        _bad, _gnote = gate_all[vol]
+        if _gnote:
+            print(f"  {_gnote}")
+        if _bad is None:
+            slow["页闸：账或书文没取到，整册跳过"] += len(vs)
+            gate_report.append(f"{text_id} 册{vol}：{_gnote}（{len(vs)} 票晚落）")
+            continue
         for v in vs:
             cell = ui.get(int(v["u"]))
             if cell is None:
@@ -1090,6 +1109,15 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
+            _pg = page_gate.page_of(cell["a"])
+            if _bad and _pg in _bad:                  # 账与书文这一页有真错位格：整页不落，不写事件、不标已消费，页对上后下一趟自然补落
+                slow["页闸：账与书文错位页（整页晚落）"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"),
+                                  f"页闸：{vol} 页{_pg} 账与书文错位 {_bad[_pg]['n']} 格，整页晚落"))
+                gate_held[(vol, _pg)] = gate_held.get((vol, _pg), 0) + 1
+                if is_owner_vote(v):
+                    gate_user.append((vol, _pg, v.get("a"), v.get("item"), v.get("char")))
+                continue
             why_stale = stale_sheet(v, cell["a"], retired_u.get(vol))
             if why_stale:                         # 旧包的单上投的票：不落字、不写事件，留给人（根治 12-20 史記 30 册「第第六」）
                 slow["票所见是旧包的单（重切后格变了）"] += 1
@@ -1135,6 +1163,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
            "events_new": sum(1 for v in ready if not v.get("_no_event")),
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
            "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T}
+    res["page_gate"] = {"held": {f"{k[0]}:{k[1]}": n for k, n in sorted(gate_held.items())}, "held_votes": sum(gate_held.values()),
+                        "bad_pages": {vol: {pg: o["n"] for pg, o in sorted(b[0].items())} for vol, b in gate_all.items() if b[0]},
+                        "vol_skipped": gate_report, "owner_votes_held": [list(x) for x in gate_user]}
+    for (_gv, _gp), _gn in sorted(gate_held.items()):
+        print(f"页闸跳过：{text_id} 册{_gv} 页{_gp} 错位格 {gate_all[_gv][0][_gp]['n']}，这次晚落 {_gn} 票")
+    if gate_user:
+        print(f"⚠ 页闸跳过了用户本人的票 {len(gate_user)} 条：{gate_user[:8]}", file=sys.stderr)
     res["readback"] = readback_counts(_n0 if _decided is None else _decided,
                                       _filtered, len(ready), dict(slow), dict(skipped), _drops)
     if not res["readback"]["ok"]:
