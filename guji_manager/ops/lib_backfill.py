@@ -208,10 +208,74 @@ def check_channels(channels) -> None:
         raise SystemExit(f"放行格回库只收机器通道 {'、'.join(CHANNELS)}；不收 {bad}（AI 定的字要过放行闸，不经回库进字形库）")
 
 
+VARIANT_TIE_GAP = 0.003      # 与 cv `variant_tie_gap` 同量级：放行字的库覆盖度领先伴字不到这么多，不算有独立字形证据
+
+
+def _ref_pool_verdict(ch, gm_rec, state, lib_info, k, tie_gap, stat, notes) -> str:
+    """同义异体、放行字＝整理本字的格，收不收（CV0 19:00Z 收窄）：返回 "pool" 或 "admit"。两条里满足任一条就照常入库：
+    ① 伴字不是真对手：伴字在字形库刻例里从没出现过；
+    ② 有独立字形证据：库首位就是放行字，首位刻例来自人裁或底库（不是本书自动入库的），且领先伴字不少于 `tie_gap`。
+    `lib_info`（`LibInfo`）缺省 None＝不看库，一律按「真对手、无独立证据」→ pool（旧行为，单测用）。"""
+    from .._cv import variant_partners
+    partners = sorted(variant_partners(ch))
+    counts = state["counts"]
+    real = [p for p in partners if counts.get(p, 0) > 0]
+    if lib_info is not None and not real:
+        stat["伴字在库里没有刻例→照常入库"] += 1
+        return "admit"
+    if lib_info is not None and all(lib_info.human(p) == 0 and counts.get(p, 0) <= 2 for p in real):
+        stat["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] += 1
+    if lib_info is not None and gm_rec:
+        cand = [(x, float(c)) for x, c in (gm_rec.get("candidates") or [])]
+        if cand and cand[0][0] == ch:
+            gap = cand[0][1] - max([c for x, c in cand if x in partners], default=0.0)
+            src = lib_info.matched_src(gm_rec.get("matched_id"))
+            if src in ("human", "base") and gap >= tie_gap:
+                stat["有独立字形证据（库首位来自人裁／底库）→照常入库"] += 1
+                if notes is not None:
+                    notes.setdefault("indep", []).append(k)
+                return "admit"
+    return "pool"
+
+
+class LibInfo:
+    """回库选格要的库里信息：伴字有几枚（人裁几枚）刻例、某例属于哪类来源。`own` 是本书的实例号前缀（`v2:<册>:`）。"""
+
+    def __init__(self, dbp, own_prefixes=()):
+        self.c = sqlite3.connect(str(dbp))
+        self.own = tuple(own_prefixes)
+        self._h = None
+        self._src: dict = {}
+
+    def human(self, ch: str) -> int:
+        if self._h is None:
+            self._h = dict(self.c.execute(
+                "SELECT g.char, COUNT(*) FROM exemplars e JOIN glyphs g USING(glyph_id) "
+                "JOIN admissions a ON a.instance_id = e.instance_id WHERE a.provenance LIKE 'human%' "
+                "AND a.provenance NOT LIKE 'human_revoked%' GROUP BY g.char"))
+        return self._h.get(ch, 0)
+
+    def matched_src(self, iid) -> str | None:
+        """"human"＝人裁刻例；"auto"＝本书自动入库的；"base"＝其余（底库、字体、别书的）；查不到 None。"""
+        if not iid:
+            return None
+        if iid not in self._src:
+            r = self.c.execute("SELECT provenance FROM admissions WHERE instance_id = ?", (iid,)).fetchone()
+            prov = str(r[0]) if r and r[0] else ""
+            if prov.startswith("human") and not prov.startswith("human_revoked"):
+                self._src[iid] = "human"
+            elif any(iid.startswith(p) for p in self.own) and r is not None:
+                self._src[iid] = "auto"
+            else:
+                self._src[iid] = "base" if (r is not None or iid) else None
+        return self._src[iid]
+
+
 def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
            channels=CHANNELS, cap: int = CAP, tier_c=TIER_C, thin: int = THIN,
            gm: dict[str, dict] | None = None, match_ref_gap: float = MATCH_REF_GAP,
            pool: list | None = None, fold_chars: frozenset = frozenset(), ref_pool: bool = True, ref_of=None,
+           lib_info=None, notes: dict | None = None, tie_gap: float = VARIANT_TIE_GAP,
            ) -> tuple[dict[str, list[str]], collections.Counter]:
     """从一批 `seed_admit` 格记录（格键 → 记录）里选候选：字 → 格键（乙档在前，档内覆盖度从高到低）。纯函数。
 
@@ -256,7 +320,8 @@ def select(cells: dict[str, dict], state: dict, human_keys: set[str], *,
         elif iid in state["evicted"]:
             stat["曾撤过库"] += 1
         elif (ref_pool and ch not in fold_chars and (chan in REF_ONLY_CHANNELS or (ref_of is not None and ref_of(k) == ch))
-              and has_variant_partner(ch)):
+              and has_variant_partner(ch)
+              and _ref_pool_verdict(ch, gm.get(k) if gm else None, state, lib_info, k, tie_gap, stat, notes) == "pool"):
             stat["同义异体只凭参校→待核池"] += 1      # 不入刻例；列进报告 variant_ref_pool
             if pool is not None:
                 pool.append(k)
@@ -491,6 +556,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     chars_before = sum(1 for v in state["counts"].values() if v > 0)
     stat: collections.Counter = collections.Counter()
     picks, rejected, steal = [], [], []
+    variant_indep: dict[str, list[str]] = {}   # 册 → 靠「独立字形证据」照常入库的同义异体格
     variant_pool: dict[str, list[str]] = {}    # 册 → 待核池格键（同义异体只凭参校放行的，不入库）
     blocked: set[str] = set()      # 抢首位核验拦下的字：同一次跑后面的册不再选
     cache = ImageCache()
@@ -502,11 +568,16 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
         cs = _seed_cells(root, b, "cell_shrink")
         gm = _seed_cells(root, b, "glyph_match") if match_ref_gap > 0 and "match_ref" in channels else None
         ref_pool_b: list = []
+        notes_b: dict = {}
+        lib_info_b = LibInfo(dbp, (f"v2:{b}:", f"v2:{b.zfill(2)}:"))
         cand, st = select(sa, state, human, channels=channels, cap=cap, tier_c=tier_c, thin=thin,
                           gm=gm, match_ref_gap=match_ref_gap, pool=ref_pool_b, fold_chars=_book_fold_chars(),
-                          ref_of=ref_char_reader(root, b))
+                          ref_of=ref_char_reader(root, b),
+                          lib_info=lib_info_b, notes=notes_b)
         if ref_pool_b:
             variant_pool.setdefault(b, []).extend(ref_pool_b)
+        if notes_b.get("indep"):
+            variant_indep.setdefault(b, []).extend(notes_b["indep"])
         stat.update(st)
         for ch in blocked & set(cand):
             stat["前册已拦"] += len(cand.pop(ch))
@@ -604,7 +675,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None,
     rep = {"db": str(dbp), "books": books, "batch": batch, "apply": apply, "channels": list(channels), "cap": cap,
            "tier_c": list(tier_c), "thin": thin, "per_book": per_book, "dup_sim": dup_sim, "far_sim": far_sim,
            "match_ref_gap": match_ref_gap,
-           "variant_ref_pool": variant_pool, "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
+           "variant_ref_pool": variant_pool, "variant_indep": variant_indep, "stat": dict(stat), "picks": len(picks), "chars": len({p[0] for p in picks}), "steal_check": steal if steal_check else None,
            "lib_before": {"instances": n_before, "chars": chars_before},
            "rejected": rejected, "picked": [{"key": k, "char": ch, **meta, **v} for ch, k, _p, meta, v in picks]}
     if pool:

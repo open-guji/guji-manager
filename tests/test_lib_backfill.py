@@ -420,3 +420,39 @@ def test_select_variant_pool_does_not_touch_human_cells():
     pool: list = []
     cand, stat = LB.select(cells, _state(), {"001:1:1:1"}, pool=pool)    # 已有人裁：走人裁入库，不进池
     assert not pool and not cand and stat["已有人裁"] == 1
+
+
+class _Lib:
+    def __init__(self, human=None, src=None):
+        self._h, self._s = human or {}, src or {}
+
+    def human(self, ch):
+        return self._h.get(ch, 0)
+
+    def matched_src(self, iid):
+        return self._s.get(iid)
+
+
+def test_select_variant_pool_narrowing_rules():
+    """CV0 19:00Z 收窄：伴字在库里没有刻例→照常入库；库首位来自人裁／底库且领先伴字过门槛→照常入库；否则进池。"""
+    gm = {
+        "001:1:1:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "h1"},     # ②：首位人裁例、领先 0.05
+        "001:1:2:1": {"candidates": [["為", 0.95], ["爲", 0.90]], "matched_id": "a1"},     # 首位是本书自动例：不算
+        "001:1:3:1": {"candidates": [["為", 0.901], ["爲", 0.90]], "matched_id": "h1"},    # 分差不足
+    }
+    cells = {k: _cell("為", channel="match_ref") for k in gm}
+    lib = _Lib(src={"h1": "human", "a1": "auto"})
+    pool: list = []
+    notes: dict = {}
+    # 伴字「爲」在库里有刻例
+    cand, stat = LB.select(cells, _state({"爲": 5}), set(), pool=pool, gm=gm, match_ref_gap=0, lib_info=lib, notes=notes)
+    assert cand == {"為": ["001:1:1:1"]} and sorted(pool) == ["001:1:2:1", "001:1:3:1"] and notes["indep"] == ["001:1:1:1"]
+    assert stat["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] == 0          # 5 枚，不是 1～2 枚
+    # 伴字在库里一枚都没有：全部照常入库
+    pool2: list = []
+    cand2, stat2 = LB.select(cells, _state(), set(), pool=pool2, gm=gm, match_ref_gap=0, lib_info=lib)
+    assert not pool2 and len(cand2["為"]) == 3 and stat2["伴字在库里没有刻例→照常入库"] == 3
+    # 伴字只有 1 枚无人裁刻例：按真对手算并单列
+    pool3: list = []
+    _c, stat3 = LB.select(cells, _state({"爲": 1}), set(), pool=pool3, gm=gm, match_ref_gap=0, lib_info=lib)
+    assert stat3["（单列）伴字只有1～2枚无人裁刻例，按真对手算"] == 3 and len(pool3) == 2
