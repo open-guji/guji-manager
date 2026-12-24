@@ -591,7 +591,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     nonbody = nonbody or {}
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
-    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
+    out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "jiazhu_lump_cells": [], "jiazhu_lump_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
            "ink_pages": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
@@ -644,6 +644,12 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             out["wide_window_checked"] += 1
             for x in ww:
                 out["wide_window_pages"].append({"页": pg, **x})
+        if img is not None:                       # 夹注列一格盖多行（只告警）
+            jl = jiazhu_lump_cells(_read(vol_dir / "row_segment" / f.name), np_asarray_orig(img), thr)
+            if jl is not None:
+                out["jiazhu_lump_checked"] += 1
+                for x in jl:
+                    out["jiazhu_lump_cells"].append({"页": pg, **x})
         if img is not None:                       # 边外字：最外线外条带有整条字（只记，不拦；「同侧」是版心外邻叶不算）
             os_ = outer_strip(_read(vol_dir / "border_detect" / f.name), np_asarray_orig(img), geom, thr)
             if os_ is not None:
@@ -704,6 +710,77 @@ def wide_window_cols(bd_doc: dict | None, geom: dict[int, dict], thr: dict) -> l
         if is_exempt(g.get("col_kind"), g.get("col_kind_src")):
             continue
         out.append({"列": col, "宽": int(round(wd)), "中位": int(round(med)), "倍数": round(wd / med, 2)})
+    return out
+
+
+def jiazhu_lump_cells(rs_doc: dict | None, gray_orig, thr: dict) -> list[dict] | None:
+    """夹注列里「一格盖了多行字」（023:150:2 型：列尾 slot25 是一个整宽单格，实际盖住 24–26 三对夹注，6 个字只出 1 格）。
+    两步：①几何（row_segment 产物，不看图）：列里有夹注格（jiazhu_a／b ≥ ``min_jz``），某非空格高 ≥ ``h_min`` 倍页周期，且是整宽单格（kind 非夹注、宽 ≥0.8 列宽）
+    或夹注半格；②墨（要原图）：格框内去掉黑条（行墨占比 > ``bar_frac``）后，文字行数 ≥ ``min_rows``——压在下框黑条上的单字高格、空格不算。
+    返回命中清单 ``{列, 格, 子, 类, 高比, 墨行}``；没有 row_segment 返回 None；有原图才做第②步，没原图返回 None（几何候选不报，避免误报）。
+    不改切分、不加规则，只告警；全上古文★包 24 册命中 10 格、看图真 8（另 2 个是压黑条的字，已被去黑条挡掉前的候选）。"""
+    c = thr.get("jiazhu_lump") or {"h_min": 1.5, "min_rows": 2, "min_jz": 1, "bar_frac": 0.55}
+    cells_doc = (rs_doc or {}).get("cells") or {}
+    cols = cells_doc.get("columns")
+    if not cols or gray_orig is None:
+        return None
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    H, W = gray_orig.shape[:2]
+    P0 = float(cells_doc.get("period") or 0)
+    out = []
+    for col in cols:
+        cells = col.get("cells") or []
+        P = P0 or float(col.get("period") or 0)
+        if not cells or not P:
+            continue
+        if sum(1 for x in cells if x.get("kind") in ("jiazhu_a", "jiazhu_b")) < int(c.get("min_jz", 1)):
+            continue
+        cx = col.get("content_x") or [0, 0]
+        cw = (cx[1] - cx[0]) or 1.0
+        for x in cells:
+            k = x.get("kind")
+            if k in ("blank", "jiazhu_solo") or (x["y1"] - x["y0"]) < float(c.get("h_min", 1.5)) * P:
+                continue
+            half = k in ("jiazhu_a", "jiazhu_b")
+            if not half and ((x.get("x1") or 0) - (x.get("x0") or 0)) / cw < 0.8:
+                continue
+            q = x.get("quad_page") or []
+            if not q:
+                continue
+            xs = [pt[0] for pt in q]
+            ys = [pt[1] for pt in q]
+            xa, xb, ya, yb = int(min(xs)), int(max(xs)), max(0, int(min(ys))), min(H, int(max(ys)))
+            cr = gray_orig[ya:yb, max(0, W - 1 - xb):max(0, W - 1 - xa)]       # quad_page 的 x 是离页右缘的距离
+            if cr.size == 0 or cr.shape[0] < 5 or cr.shape[1] < 5:
+                continue
+            _, b = cv2.threshold(np.ascontiguousarray(cr), 0, 1, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+            b = cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            rf = b.mean(axis=1)
+            ink = (rf > 0.03) & (rf <= float(c.get("bar_frac", 0.55)))
+            runs, i, n = [], 0, len(ink)
+            while i < n:
+                if ink[i]:
+                    j = i
+                    while j < n and ink[j]:
+                        j += 1
+                    runs.append([i, j])
+                    i = j
+                else:
+                    i += 1
+            m = []
+            for r in runs:
+                if m and r[0] - m[-1][1] < 0.10 * P:
+                    m[-1][1] = r[1]
+                else:
+                    m.append(r)
+            rows = sum(1 for r in m if r[1] - r[0] >= 0.25 * P)
+            if rows >= int(c.get("min_rows", 2)):
+                out.append({"列": col.get("col"), "格": x.get("slot"), "子": x.get("sub"), "类": "半格" if half else "整宽",
+                            "高比": round((x["y1"] - x["y0"]) / P, 2), "墨行": rows})
     return out
 
 
@@ -845,4 +922,11 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
             ww_lines.append({"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.WIDE_WINDOW_PAGES", "value": len({x["页"] for x in wwp}), "n": wwn, "window": window, "unit": "pages", "src": src,
                              "quality": "UNCERTAIN" if wwn < 20 else "GOOD",
                              "detail": {"pages": [f"{x['页']}:{x['列']}×{x['倍数']}" for x in wwp[:20]]}})
-    return out + [bl, wl, ol, il] + ww_lines
+    # 夹注一格盖多行（只告警，要原图）：value＝命中格数；没读到原图／row_segment＝MISSING
+    jl_n = res.get("jiazhu_lump_checked", 0)
+    jlc = res.get("jiazhu_lump_cells", [])
+    jl_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.JIAZHU_LUMP_CELLS", "value": None if (n == 0 or jl_n == 0) else len(jlc), "n": jl_n, "window": window, "unit": "cells", "src": src,
+               "quality": "MISSING" if (n == 0 or jl_n == 0) else ("UNCERTAIN" if jl_n < 20 else "GOOD"),
+               "detail": ({"missing": "没读到原图或 row_segment"} if (n == 0 or jl_n == 0)
+                          else {"cells": [f"{x['页']}:{x['列']}:{x['格']}{x['子'] or ''}×{x['高比']}/{x['墨行']}行" for x in jlc[:20]]})}
+    return out + [bl, wl, ol, il] + ww_lines + [jl_line]

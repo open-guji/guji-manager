@@ -499,3 +499,50 @@ def test_wide_window_metric_skips_han_and_shiji_books_and_missing_is_null():
     m = tags("98y4ks162q")
     m2 = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("98y4ks162q", "01", res2, "2026-12-24T00:00:00Z")}
     assert m2["WIDE_WINDOW_PAGES"]["value"] is None and m2["WIDE_WINDOW_PAGES"]["quality"] == "MISSING"
+
+
+def _rs_doc(lump_h=300, jz=True):
+    """合成 row_segment：一列 content_x [0,100]、周期 100；前 6 格夹注半格对，末格整宽单格 y 700..700+lump_h。"""
+    cells = []
+    for i in range(6 if jz else 0):
+        y0, y1 = 100 * i, 100 * (i + 1)
+        for sub, kind in (("a", "jiazhu_a"), ("b", "jiazhu_b")):
+            cells.append({"slot": i + 1, "sub": sub, "kind": kind, "y0": y0, "y1": y1, "x0": 0, "x1": 50, "quad_page": [[80, y0], [20, y0], [20, y1], [80, y1]]})
+    cells.append({"slot": 7, "sub": None, "kind": "char", "y0": 700, "y1": 700 + lump_h, "x0": 0, "x1": 100,
+                  "quad_page": [[80, 700], [20, 700], [20, 700 + lump_h], [80, 700 + lump_h]]})
+    return {"cells": {"period": 100.0, "columns": [{"col": 2, "content_x": [0, 100], "cells": cells}]}}
+
+
+def _page(rows_y, bar_y=None, W=400, H=1200):
+    import numpy as np
+    g = np.full((H, W), 255, np.uint8)
+    for y in rows_y:                                 # 每行字：占格宽约 1/3 的墨块（quad x 20..80 ↔ 图 x W-1-80..W-1-20）
+        g[y:y + 40, W - 1 - 60:W - 1 - 40] = 0
+    if bar_y is not None:                            # 下框黑条：整宽
+        g[bar_y:bar_y + 60, :] = 0
+    return g
+
+
+def test_jiazhu_lump_cells_hits_multirow_cell():
+    __import__("pytest").importorskip("cv2")
+    r = CL.jiazhu_lump_cells(_rs_doc(300), _page([720, 820, 920]), {})
+    assert r and r[0]["列"] == 2 and r[0]["格"] == 7 and r[0]["墨行"] == 3 and r[0]["类"] == "整宽" and r[0]["高比"] == 3.0
+
+
+def test_jiazhu_lump_cells_single_char_on_bar_not_hit():
+    """压在下框黑条上的单字高格：黑条不算行，只 1 行字 → 不报；矮格（<1.5 倍周期）、没夹注格的列不看；没原图返回 None。"""
+    __import__("pytest").importorskip("cv2")
+    assert CL.jiazhu_lump_cells(_rs_doc(300), _page([720], bar_y=850), {}) == []
+    assert CL.jiazhu_lump_cells(_rs_doc(120), _page([720, 820]), {}) == []
+    assert CL.jiazhu_lump_cells(_rs_doc(300, jz=False), _page([720, 820, 920]), {}) == []
+    assert CL.jiazhu_lump_cells(_rs_doc(300), None, {}) is None
+    assert CL.jiazhu_lump_cells(None, _page([720]), {}) is None
+
+
+def test_metric_jiazhu_lump_cells_line():
+    base = {"checked_pages": 30, "ink_pages": 30, "uncovered_cols": [], "interior_zero_cols": [], "zero_cell_ink_pages": [], "banxin_by_cut": []}
+    ln = [x for x in CL.metric_lines("988x", "01", {**base, "jiazhu_lump_checked": 30, "jiazhu_lump_cells": [{"页": 5, "列": 2, "格": 7, "子": None, "类": "整宽", "高比": 2.4, "墨行": 3}]}, "t")
+          if x["tag"].endswith("CUT.JIAZHU_LUMP_CELLS")][0]
+    assert ln["value"] == 1 and ln["quality"] == "GOOD" and ln["detail"]["cells"] == ["5:2:7×2.4/3行"]
+    ln = [x for x in CL.metric_lines("988x", "01", {**base, "jiazhu_lump_checked": 0}, "t") if x["tag"].endswith("CUT.JIAZHU_LUMP_CELLS")][0]
+    assert ln["value"] is None and ln["quality"] == "MISSING"           # 没读到原图：不写 0

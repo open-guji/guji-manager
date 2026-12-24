@@ -1,0 +1,1 @@
+- col_leak：新增 jiazhu_lump_cells（夹注列一格盖多行，全上古文 023:150:2 型）与指标 CUT.JIAZHU_LUMP_CELLS，只告警，名字待 CV0 登记；阈值见 config/cut_conservation.json jiazhu_lump。(CV2)
