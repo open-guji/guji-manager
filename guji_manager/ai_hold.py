@@ -432,7 +432,7 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     from .near_pairs import non_variant_chars
     if char in non_variant_chars():                  # 通假／异义对（0.8.142）：文意之外机器首选也必须是放行字；整理本同字不算依据；读不到首选不放（CV0 12-24 22:29Z）
         _mc = pd.get("machine") or registry_machine_trusted(ws, book, u, key) or ""
-        why = tongjia_hold(char, _mc)
+        why = tongjia_hold(char, _mc, cur if cur is not None else row.get('cur'))
         if why:
             return False, f"{why}，自审不放，转待审"
     if is_real(ref) and ref != char and not cand:
@@ -670,7 +670,7 @@ def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
         return True
 
 
-def tongjia_hold(new: str, machine: str | None) -> str | None:
+def tongjia_hold(new: str, machine: str | None, cur: str | None = None) -> str | None:
     """通假／异义对（non_variant_pairs：解懈、渴竭、醫翳、薑姜、齊齋…）的放行（CV0 12-24 22:29Z，0.8.142）：AI 字 ``new`` 只要是这张表里某一对的成员，
     文意之外**机器识字首选（``machine``）也必须是这个字**才放；首选是另一个字＝按刻的字挂待审；读不到首选也不放。整理本同字只作参考、不算依据
     （整理本常改成本字）。混用字组（己已巳等，cv wenyi.json mixed）不在此表，照旧文意高把握就放。返回不放原因，None＝可放。
@@ -679,10 +679,15 @@ def tongjia_hold(new: str, machine: str | None) -> str | None:
         return None
     try:
         from .near_pairs import non_variant_chars
-        if new not in non_variant_chars():
-            return None
+        chars = non_variant_chars()
     except Exception:  # noqa: BLE001
-        return "通假／异义表读不到，不放"
+        chars = frozenset()
+    if not chars:      # 两份清单（cv 的、本仓的）都读不到／为空：未登记为异体的通假对会只凭文意放过，所以从严——改现有字的 AI 决定一律不放（补 □ 不受影响）
+        if cur is None or (cur and cur != new and not _is_placeholder_char(cur)):
+            return "通假／异义清单读不到，AI 改书文已有的字一律不放，挂待审"
+        return None
+    if new not in chars:
+        return None
     if not machine:
         return f"「{new}」在通假／异义对里：读不到机器首选，不放，挂待审（首选须与文意同字才放）"
     if machine != new:
@@ -747,7 +752,7 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         # 补 □ 也一样。没有（``ref`` 空或与 AI 字不同）＝留现字／留 □ 挂待审。
         return f"AI 只看图认字不算放行依据：整理本／参校本字「{ref or '空'}」≠ AI 字「{new}」，没有独立依据，挂待审（用户 12-24）"
     if new and cur != new and not (same is not None and cur and same(cur, new)) and not nod:
-        _why_tj = tongjia_hold(new, machine)           # 通假／异义对：机器首选也必须同字（0.8.142）；用户点头的逐格例外免
+        _why_tj = tongjia_hold(new, machine, cur)           # 通假／异义对：机器首选也必须同字（0.8.142）；用户点头的逐格例外免
         if _why_tj:
             return _why_tj
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):

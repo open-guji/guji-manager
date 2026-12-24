@@ -275,3 +275,13 @@ def test_swap_holds_unaccepted_pair_clf_cells():
     got = {x["a"]: x["c"] for x in new["pages"][0]["columns"][0]["cells"]}
     assert got == {"1:1:1": "高", "1:1:2": "□", "1:1:3": "髙", "1:1:4": "甲"}
     assert [a for a, _o, _c in out] == ["1:1:1", "1:1:2"]
+
+
+def test_tongjia_unreadable_list_blocks_ai_changes(monkeypatch):
+    """两份通假清单都读不到：AI 改书文已有的字一律不放（不能只凭文意放过未登记的通假对）；补 □ 与没改字不受影响。"""
+    from guji_manager import near_pairs
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(near_pairs, "non_variant_pairs", lambda: frozenset())
+    assert "清单读不到" in H.ai_overwrite_hold("甲", "乙", "wenyi", machine="乙")
+    assert H.ai_overwrite_hold("□", "乙", "wenyi") is None
+    assert H.ai_overwrite_hold("乙", "乙", "wenyi") is None
