@@ -16,12 +16,22 @@ from datetime import datetime, timedelta, timezone
 _PICTURE_CHARS = {"", "〓", "□", "○", "◇", "▢", "■", "●"}
 
 
+def no_lib(e) -> bool:
+    """用户/来源标了不建库：payload.no_glyph_lib（含 extra 透传）或备注写「不建库」。查缺口要先剔掉（12-24 史記「解」两格教训）。"""
+    p = e.payload or {}
+    if p.get("no_glyph_lib") or (p.get("extra") or {}).get("no_glyph_lib"):
+        return True
+    return "不建库" in str(p.get("note") or "")
+
+
 def triage(e, have: dict, ledger_cell_of_u) -> str:
     """一条待入库的 human confirm 事件按该不该补归类（日报用，GM2/ZM 12-23 殿本 200 条核对口径）：
     图片字／已在库／无 u（旧格号）／键过期／（用户本人的键过期单列）／真缺口。
     ``have``：{实例号: 字}（本机 glyph.db 入库行；没有 db 就给 {}）；``ledger_cell_of_u(book, page, u)``：账里 u 现指的格键。"""
     p = e.payload or {}
     shape = str(p.get("shape") or p.get("v_char") or "")
+    if no_lib(e):
+        return "标了不建库"
     if shape in _PICTURE_CHARS:
         return "图片字"
     key = e.target.key or ""
