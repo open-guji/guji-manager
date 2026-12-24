@@ -520,8 +520,11 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
         if not pc:
             return None
         d, cid = pc
-        from .final_review import pack
-        _seed, _align, _anch, gm = pack._load_steps(d.parent, d.name)
+        import json as _json
+        from .alt_cut import page_alt_cols, pick_columns          # 备选切法的列同 final_review.pack._load_steps 的读法（不 import 它，免得拉进 import 环）
+        pg = int(cid.split(":")[1])
+        ci = _json.loads((d / "glyph_match" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+        gm = {c["id"]: c for col in pick_columns(ci, page_alt_cols(d, pg)) for c in col.get("chars", [])}
         cands = (gm.get(cid) or {}).get("candidates") or []
         x = cands[0] if cands else None
         ch = (x.get("char") if isinstance(x, dict) else x[0]) if x else None
