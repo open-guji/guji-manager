@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """日报：人裁写了但被 cv 换图源闸（RevGate）丢掉、同 u 又没有别的行顶着的格数（GM2 12-24）。只读。
 
-用法：python -m guji_manager.ops.gate_gap [<工作区ID>…]   不给就查所有设了 source_rev 的书（现为康熙、史記、殿本）。不为 0 退出码 1。
+用法：python -m guji_manager.ops.gate_gap [<工作区ID>…]   不给就查所有设了 source_rev 的书（现为康熙、史記、殿本）。退出码：cv 口径的「带字悬空」或「顶替字不同冲突」不为 0 才是 1（dropped／dangling 含页级事件，不是丢裁定数）。
 口径：对每册设了 source_rev 的册，读 level=human／reader 的 confirm 行，用 cv 的 row_to_event_dict 还原，再过 RevGate；
 被丢的按事件 id（去 ``~`` 后缀）和 u 看有没有别的行放行（衍生行 ~q~r／~u／~ra 算顶替）。悬空＝一条都没放行。"""
 from __future__ import annotations
@@ -63,7 +63,8 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
     live_ids: set = set()
     live_u: dict = collections.defaultdict(lambda: collections.defaultdict(set))   # 册 → u → {(v, shape)}
     dropped: dict = {}                                                              # base id → (册, 批, 格键, 种类, 字, u, 来源)
-    def feed(e: dict, src: str, book_hint: str | None = None):
+    live_ts: dict = {}                                                              # (册, u, 种类, 字) → 过闸行最晚时间
+    def feed(e: dict, src: str, book_hint: str | None = None, tier: str = ""):
         p = e.get("payload") or {}
         if p.get("level") != "human":
             return
@@ -79,8 +80,10 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
             live_ids.add(base)
             if u is not None:
                 live_u[b][u].add(_shape(e))
+                k = (b, u) + _shape(e)
+                live_ts[k] = max(live_ts.get(k, ""), str(e.get("ts") or ""))
         else:
-            dropped[base] = (b, e.get("batch"), t.get("key"), p.get("v"), p.get("shape"), u, src)
+            dropped[base] = (b, e.get("batch"), t.get("key"), p.get("v"), p.get("shape"), u, src, str(e.get("ts") or ""), tier, p.get("level"))
     for b in bks:
         for lv in ("human", "reader"):
             since = 0
@@ -88,7 +91,8 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
                 rows, nxt, more = c.rows_page(ws, since_seq=since, level=lv, book=b, limit=1000)
                 for x in rows:
                     try:
-                        feed(row_to_event_dict(x), "text_decision", b)
+                        from ..decision_ai_gap import human_tier
+                        feed(row_to_event_dict(x), "text_decision", b, human_tier(x) if x.get("level") == "human" else "读者票")
                     except Exception:  # noqa: BLE001
                         continue
                 if not more:
@@ -99,7 +103,7 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
             feed(e, "events")
     dang, diff, same, held = [], [], 0, []
     for base, v in dropped.items():
-        b, batch, key, kind, shape, u, src = v
+        b, batch, key, kind, shape, u, src = v[:7]
         if u is not None and blocked_human(ws, b, int(u)):
             held.append(v)
             continue
@@ -109,7 +113,8 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
             if (kind, shape) in live_u[b][u]:
                 same += 1
             else:
-                diff.append(v + (sorted(map(str, live_u[b][u])),))
+                lv = sorted(live_u[b][u])
+                diff.append(v + ([f"{k[0]}:{k[1]}@{live_ts.get((b, u) + k, '')}" for k in lv],))
         else:
             dang.append(v)
     per = collections.defaultdict(lambda: [0, 0, 0, 0])
@@ -121,7 +126,21 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
         per[v[0]][2] += 1
     for v in held:
         per[v[0]][3] += 1
-    return {"ws": ws, "gated_books": len(bks), "dropped": len(dropped), "dangling": len(dang), "covered_diff": len(diff),
+    # cv 口径（CV0/CV4 12-24）：只算「有字 confirm＋格级无字类」，按格去重；被丢票严格早于顶替行＝用户后来改了主意，不算；
+    # 切线、seg_defect、skip、collate 等页级／切分意见只提示。总数 dropped／dangling 含所有种类，**不是丢裁定数**，别对外引用。
+    counted_kinds = {"confirm", "figure", "unrec", "not_a_char", "damaged"}
+    cell = lambda v: (v[0], v[5] if v[5] is not None else v[2])
+    real_dang = {cell(v) for v in dang if v[3] in counted_kinds and v[4] is not None or v[3] in counted_kinds - {"confirm"}}
+    def _later(v):                                            # 被丢票不早于所有过闸顶替行（同时、更晚、没时间）才算冲突
+        lts = [x.split("@", 1)[1] for x in v[10]]
+        return not (v[7] and lts and all(v[7] < t for t in lts if t))
+    conflict = [v for v in diff if v[3] in counted_kinds and _later(v)]
+    changed_mind = [v for v in diff if v[3] in counted_kinds and not _later(v)]
+    return {"ws": ws, "gated_books": len(bks),
+            "cv口径_带字及格级无字悬空_格数": len(real_dang),
+            "cv口径_顶替字不同_冲突（被丢票不早于顶替行）": len(conflict),
+            "cv口径_顶替字不同_用户后改主意（不算）": len(changed_mind),
+            "dropped": len(dropped), "dangling": len(dang), "covered_diff": len(diff),
             "covered_same": same, "held": len(held),
             "按册[被丢,悬空,顶替字不同,有意挡住]": {b: x for b, x in sorted(per.items())},
             "悬空_按种类": dict(collections.Counter(v[3] for v in dang).most_common(10)),
@@ -141,7 +160,7 @@ def main(argv=None) -> int:
     for o in out:
         o_ = {k: v for k, v in o.items() if not k.startswith("_")}
         print(json.dumps(o_, ensure_ascii=False, indent=1))
-    return 1 if any(o["dangling"] or o.get("covered_diff") for o in out) else 0
+    return 1 if any(o.get("cv口径_带字及格级无字悬空_格数") or o.get("cv口径_顶替字不同_冲突（被丢票不早于顶替行）") for o in out) else 0
 
 
 if __name__ == "__main__":
