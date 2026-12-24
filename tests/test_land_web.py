@@ -615,3 +615,20 @@ def test_cell_file_ai_needs_reviewed_batch(monkeypatch):
     assert "未复核" in str(e.value) and "已复核批.tsv" in str(e.value)
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=False, cell_votes=[{**cv[0], "batch": None}])
+
+
+def test_ai_card_after(monkeypatch):
+    """开着待审卡：卡最后动作晚于 AI 裁定→不落；早于→照落；卡时间读不出→不落；人裁级不管（WYG 12-24）。"""
+    from guji_manager import land_web as LW
+    ts = 1_766_448_000_000          # 2025-12-23 00:00:00Z
+    ai = {"_level": "ai", "u": 8200, "_vol": "028", "ts": ts}
+    cards = {("28", 8200): {"t": "2099-01-01T00:00:00Z", "id": "pi_x"}}
+    assert "之后" in LW.ai_card_after(ai, cards)
+    assert LW.ai_card_after(ai, {("28", 8200): {"t": "2000-01-01T00:00:00Z", "id": "pi_x"}}) is None
+    assert "分不清" in LW.ai_card_after(ai, {("28", 8200): {"t": "", "id": "pi_x"}})
+    assert LW.ai_card_after({**ai, "_level": "human"}, cards) is None
+    assert LW.ai_card_after({**ai, "u": 1}, cards) is None
+    rows = [{"item_id": "pi_a", "vol": "28", "u": 8200, "at": "2026-12-24T02:13:52Z", "recheck_since": "2026-12-24T02:11:58Z"},
+            {"item_id": "pi_b", "vol": "028", "u": 8200, "at": "2026-12-20T00:00:00Z", "recheck_since": None}]
+    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
+    assert LW.open_cards(None, "ws", [8200]) == {("28", 8200): {"t": "2026-12-24T02:13:52Z", "id": "pi_a"}}

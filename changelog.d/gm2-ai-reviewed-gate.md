@@ -1,0 +1,1 @@
+- land-web（--from-batch／--cell-file 同走）：AI 级的字遇到格上开着的待审卡——卡的最后动作（max(at, recheck_since)，开／重开／补候选）晚于 AI 裁定，或时间读不出——不落、进 slow 并列原因；卡早于 AI 裁定（且批已复核）照落。人裁级不受影响。收单 collect 路没接（现各书 --no-ai）。（GM2 12-24，WYG 后汉书 28:46:5:19）

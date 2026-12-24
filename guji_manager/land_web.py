@@ -59,6 +59,42 @@ FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
 
+def _vnorm(vol) -> str:
+    return str(vol or "").lstrip("0") or "0"
+
+
+def open_cards(db, ws: str, us) -> dict[tuple[str, int], dict]:
+    """格上开着的待审卡 → {(册, u): {at, since, id}}（pending_live state=open，小表；按 u 分批）。卡「最后动作时间」＝max(at, recheck_since)：
+    pending add 会把旧卡同 id 重开、src 不变，所以按最后动作（重开）时间判，不看建卡时间或来源（QTW 12-24）。"""
+    out: dict = {}
+    want = sorted({int(u) for u in us if u is not None})
+    for ch in chunks(want, 500):
+        for r in q(db, "SELECT item_id, vol, u, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' "
+                       "AND u IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+            if r.get("u") is None:
+                continue
+            k = (_vnorm(r["vol"]), int(r["u"]))
+            t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
+            if k not in out or t > out[k]["t"]:
+                out[k] = {"t": t, "id": r["item_id"]}
+    return out
+
+
+def ai_card_after(v: dict, cards: dict) -> str | None:
+    """AI 级的字遇到开着的待审卡：卡的最后动作（开／重开／补候选）晚于 AI 裁定＝有人看过、拿不准，AI 字不落；
+    卡早于 AI 裁定（且批已复核，别处核）照落；卡时间读不出＝分不清，也不落。返回理由或 None（WYG 12-24）。"""
+    if v.get("_level") != "ai" or not isinstance(v.get("u"), int):
+        return None
+    c = cards.get((_vnorm(v.get("_vol")), int(v["u"])))
+    if not c:
+        return None
+    if not c["t"]:
+        return f"格上开着待审卡 {c['id']}，时间分不清，AI 字不落，待核"
+    if c["t"] > iso(v["ts"]):
+        return f"待审卡 {c['id']} 在 AI 裁定之后开／重开／动过（{c['t']}），AI 字不落，等卡上定"
+    return None
+
+
 #: 「这条是人裁」：level=human，或会员读者票被 editor 确认过（level=reader 且 confirmed=1，按 human 算）。text_decision 的口径在 Worker service/decision.ts
 HUMAN_COND = "(level = 'human' OR (level = 'reader' AND confirmed = 1))"
 OWNER_COND = "level = 'human'"          # 本人人裁（不含读者被 editor 确认的行）
@@ -1047,6 +1083,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                    if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
+        if any(v.get("_level") == "ai" for v in votes) else {}                # 开着的待审卡（AI 字不盖有人拿不准的格）
     cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
     from . import fold_hold as _FH
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
@@ -1065,6 +1103,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
             elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
                 slow["有更晚的别的人裁"] += 1
+            elif (why_c := ai_card_after(v, ai_cards)):
+                slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
+                slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_c))
             elif nochar_blocks_ai(pr, v):
                 slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
