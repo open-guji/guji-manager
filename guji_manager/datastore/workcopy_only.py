@@ -30,6 +30,7 @@ from .workcopy import (
     _diff,
     _local,
     _merge_append,
+    _merge_items,
     _merge_events,
     _partial_guard,
     data_dir,
@@ -594,7 +595,7 @@ def sync_only(src, conn, ws_dir: Path, only, *, actor: str | None, cache=None, b
             merged[rel] = b
             continue
         if classify(rel) in APPEND_ONLY or rel.endswith(".items.jsonl"):
-            m = _merge_append(lp.read_bytes(), texts[rel])
+            m = (_merge_items if rel.endswith(".items.jsonl") else _merge_append)(lp.read_bytes(), texts[rel])
             if m is not None:
                 merged[rel] = m
                 continue

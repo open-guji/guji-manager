@@ -161,6 +161,53 @@ def has_ledger(chapter: str) -> bool:
         return False
 
 
+#: 压缩时为 ``char_track`` 多留的版本：它按待审原因读「同格最后一个带 lib_top 的版本」（缺省这两个原因）。
+COMPACT_TOP_REASONS = ("ref_gap", "ref_lacuna")
+
+
+def compact_lines(lines: list[str], keep_ids: set[str] | frozenset = frozenset()) -> list[str]:
+    """条目文件压缩（12-24，Sheldon「主库压缩：都可以做」）：每个条目只留现行版（文件里最后一行），顺序不变。
+
+    另外整条历史保留的：``keep_ids``（讨论过的条目）、任何一版是复审（``doc.recheck``）的条目——复审开出时刻
+    要按全部版本算。``COMPACT_TOP_REASONS`` 各自最后一个带 ``lib_top`` 的版本也留着。压掉的版本要先另存。"""
+    rows = [(x, json.loads(x)) for x in lines if x.strip()]
+    keep: set[int] = set()
+    last: dict[str, int] = {}
+    top: dict[tuple[str, str], int] = {}
+    full = set(keep_ids)
+    for i, (_, r) in enumerate(rows):
+        last[r["id"]] = i
+        doc = r.get("doc") or {}
+        if doc.get("recheck"):
+            full.add(r["id"])
+        if doc.get("lib_top") and doc.get("pending_reason") in COMPACT_TOP_REASONS:
+            top[(r["id"], doc["pending_reason"])] = i
+    keep.update(last.values())
+    keep.update(top.values())
+    return [x for i, (x, r) in enumerate(rows) if i in keep or r["id"] in full]
+
+
+def compact_data(data: Path, keep_ids: set[str] | frozenset = frozenset(), *, apply: bool = False) -> dict:
+    """数据目录里全部条目文件过一遍 ``compact_lines``；``apply`` 才改文件。返回行数、字节数与改到的文件。"""
+    out = {"files": 0, "changed": [], "rows_before": 0, "rows_after": 0, "bytes_before": 0, "bytes_after": 0}
+    root = Path(data) / "feedback" / "lists" / "pending"
+    for f in sorted(root.glob("*/*.items.jsonl")) if root.is_dir() else []:
+        raw = f.read_bytes()
+        lines = [x for x in raw.decode("utf-8").split("\n") if x.strip()]     # 不用 splitlines：正文里可能有 U+2028
+        new = compact_lines(lines, keep_ids)
+        b = "".join(x + "\n" for x in new).encode("utf-8")
+        out["files"] += 1
+        out["rows_before"] += len(lines)
+        out["rows_after"] += len(new)
+        out["bytes_before"] += len(raw)
+        out["bytes_after"] += len(b)
+        if len(new) < len(lines):
+            out["changed"].append(f.relative_to(data).as_posix())
+            if apply:
+                f.write_bytes(b)
+    return out
+
+
 class ItemStore:
     """一章的条目：读日志、追加新版本。"""
 
