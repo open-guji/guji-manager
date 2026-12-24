@@ -770,14 +770,15 @@ BASIS_CLASSES = BC.ALL_CLASSES
 VARIANT_OK_CLASSES = frozenset(BC.ALL_CLASSES) - frozenset(BC.NOT_FOR_SYNONYM_VARIANT)
 
 
-def pair_clf_listed_pairs() -> frozenset:
-    """cv 异体字对分类器（pair_clf）放行名单里的字对（cv config/groups/pair_clf.json 的 ``admit``，字串或二字串列表）；读不到或名单为空＝空（现为空，不放任何对）。"""
+def pair_clf_listed(book: str | None, a: str, b: str) -> bool:
+    """机器测量用于同义异体：这本书这一对在 CV3 过关清单（cv config/groups/pair_clf_passlist.tsv，**唯一一份**，由 pair_clf_gate 读）里过了关、没被停放。
+    读不到清单／没书号／没过关＝False（CV0 22:37Z 规矩①：manager 不另存名单）。"""
     try:
-        from . import _cv
-        d = json.loads((Path(_cv.near_registry_mod.REPO) / "config" / "groups" / "pair_clf.json").read_text(encoding="utf-8"))
-        return frozenset(frozenset(x) for x in (d.get("admit") or []) if isinstance(x, str) and len(x) == 2)
+        from . import pair_clf_gate as G
+        fp, ok = G._read_passlist()
+        return bool(book and fp and not G._stopped(book, a + b) and (str(book), G._pairkey(a + b)) in ok)
     except Exception:  # noqa: BLE001
-        return frozenset()
+        return False
 
 
 def basis_class_backed(basis_class: str | None, new: str, ref: str | None = None, machine: str | None = None, basis_note: str | None = None) -> bool:
@@ -857,7 +858,7 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
         if basis_class == BC.USER_RULE and basis_class_backed(basis_class, new, basis_note=basis_note):
             return None                                # 用户定口径（附原话出处）：同义异体也有效
-        if basis_class == BC.MEASURE and frozenset((cur, new)) in pair_clf_listed_pairs():
+        if basis_class == BC.MEASURE and pair_clf_listed(book, cur, new):
             return None                                # 机器测量里过了 pair_clf 名单的分类器：可用于同义异体
         if nod and nod.get("variant"):               # 用户点头里明确点到这批异体对（逐格登记，CV0 21:51Z）：才放
             return None

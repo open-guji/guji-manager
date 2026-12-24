@@ -347,3 +347,19 @@ def test_supplement_batch_suffix_keeps_registration(tmp_path, monkeypatch):
     assert H.base_batch("x~basis") == "x" and H.base_batch("x") == "x" and H.base_batch(None) is None
     monkeypatch.setattr(H, "hold_rules", lambda: [("WS", "hold-*", "暂不落")])
     assert H.held("WS", "hold-1~basis") and H.held("WS", "other~basis") is None
+
+
+def test_measure_for_variant_reads_only_the_cv3_passlist(monkeypatch, tmp_path):
+    """机器测量用于同义异体：只认 CV3 过关清单（pair_clf_gate 读的那一份），读不到／该书该对没过关＝不放；不另读别的名单。"""
+    from guji_manager import pair_clf_gate as G
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    monkeypatch.setattr(H, "registered_variant", lambda a, b: True)
+    assert H.pair_clf_listed("W", "高", "髙") is False                              # 清单读不到
+    assert "同义异体" in H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W")
+    monkeypatch.setattr(G, "_read_passlist", lambda path=None: ("fp", {("W", frozenset("髙高")): 60}))
+    monkeypatch.setattr(G, "_stopped", lambda b, p: False)
+    assert H.pair_clf_listed("W", "高", "髙") and not H.pair_clf_listed("X", "高", "髙")
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W") is None
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="X")
+    monkeypatch.setattr(G, "_stopped", lambda b, p: True)                          # 被停放
+    assert H.ai_overwrite_hold("高", "髙", "x", basis_class="机器测量", book="W")
