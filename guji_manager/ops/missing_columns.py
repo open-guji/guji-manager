@@ -5,6 +5,9 @@
   墨带 col_ink_check：页图字墨竖带 对 cord 框；
   E    本模块：书文整册连成字串 对 整书参校本（``<ws>/corpus/*_wyg_daizhige.txt``），参校多出 ≥12 字、书文同处没有的记一处；
   （第五条，书文 cord 图 sha 不等于现页表，在 ai-team domain/GM/GM2/补整列-图sha口径-1223/。）
+F    列首小缺口（GUJI-885 第二部分，CV2 12-24）：书文整册对参校本，缺在**某列列首**、参校有 1–3 字、前后各 ≥6 字完全一致的位置记一处
+     （殿本 14:87:3:1「俯」、94:3:1:1「聖」这类列首漏字，E 要 ≥12 字抓不到）。与 E 同一次对齐，缺省就算、只告警，不拦发版、不改字。
+     误报来源：参校本异文（多出的「一」「先」「舊」等，书文本来没有）；抬头列首 2 格空白本来就该空，「缺」的字若落在抬头空格里要看图。
 E 的特点：不需要包、不需要页图，只要书文 char.json 和参校本，整册一次算完；定位只到「前后两格所在页列」（缺在 prev 与 next 之间）。
 没有参校本、或锚点 <5 的册报 quality=MISSING（value null，**未查，不能当通过**）。
 误报来源（人看图归因，机器只给位置）：参校本异文、书衣／目录／题署页项目口径不出字、缺页、卷次划分不同。
@@ -29,13 +32,19 @@ SRC = "missing_columns@v1"
 
 KEEP = re.compile(r'[\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff\U000f0000-\U000fffff□○]')
 MIN_DEFICIT = 12
+HEAD_MAX = 3       # F：缺口最多几字
+HEAD_CTX = 6       # F：缺口前后各至少连续几字完全一致
 
-def load_ref(data, ws):
+def load_ref(data, ws, bt=None):
+    """参校本全文（只留汉字）。优先 corpus/*_wyg_daizhige.txt；没有就读 book-text 里的 wyg-cd 版本（殿本：<bt>/Book/*/*/*/<ws>/wyg-cd/*.md）。"""
     fs = sorted(glob.glob(f'{data}/{ws}/corpus/*_wyg_daizhige.txt'))
+    if not fs and bt:
+        fs = sorted(glob.glob(f'{bt}/Book/*/*/*/{ws}/wyg-cd/*.md'))
     if not fs: return None
     t = []
-    for l in open(fs[0], encoding='utf-8'):
-        if not l.startswith('#'): t += KEEP.findall(l)
+    for fp in fs if 'wyg-cd' in fs[0] else fs[:1]:
+        for l in open(fp, encoding='utf-8'):
+            if not l.startswith('#'): t += KEEP.findall(l)
     return ''.join(t)
 
 def load_book(path):
@@ -56,8 +65,8 @@ def anchors(s, R):
         if j >= 0 and R.find(g, j + 1) < 0: pos.append((i, j))
     return pos
 
-def scan_vol(s, where, R):
-    """返回 (gaps, 锚点数)；锚点<5 → None。"""
+def _align_ops(s, R):
+    """书文 s 对参校本 R 整册对齐 → (opcodes 列表 [(t, a1, a2, b1, b2) 绝对下标], 锚点数)；锚点<5 → (None, 锚点数)。E、F 共用。"""
     A = anchors(s, R)
     if len(A) < 5: return None, len(A)
     tails = []; ti = []; prev = [-1] * len(A)
@@ -76,6 +85,13 @@ def scan_vol(s, where, R):
         sm = difflib.SequenceMatcher(None, s[i0:i1], R[j0:j1], autojunk=False)
         for t, a1, a2, b1, b2 in sm.get_opcodes():
             ops.append((t, i0 + a1, i0 + a2, j0 + b1, j0 + b2))
+    return ops, len(A)
+
+
+def scan_vol(s, where, R):
+    """返回 (gaps, 锚点数)；锚点<5 → None。"""
+    ops, na = _align_ops(s, R)
+    if ops is None: return None, na
     G = []
     for t, a1, a2, b1, b2 in ops:
         if t == 'equal' and a2 - a1 >= 3: continue
@@ -86,7 +102,39 @@ def scan_vol(s, where, R):
         d = (b2 - b1) - (a2 - a1)
         if d >= MIN_DEFICIT and a1 > 0 and a2 < len(s):
             gaps.append(dict(prev=where[a1 - 1], next=where[min(a2, len(s) - 1)], deficit=d, ref=R[b1:b2][:120], before=s[max(0, a1 - 12):a1], after=s[a2:a2 + 12]))
-    return gaps, len(A)
+    return gaps, na
+
+
+def head_gaps(s, where, R):
+    """口径 F：缺在列首的 1–`HEAD_MAX` 字。返回 (gaps, 锚点数)；锚点<5 → (None, n)。
+    条件：对齐里一段纯「参校多出」（insert，1–3 字），前后紧挨的相同段各 ≥`HEAD_CTX` 字，且缺口后第一格是某页某列的第一格
+    （where 与前一格不同）。不要求缺口前是上一列末（列首之前可以是抬头空白）。"""
+    ops, na = _align_ops(s, R)
+    if ops is None: return None, na
+    out = []
+    for n in range(1, len(ops) - 1):
+        t, a1, a2, b1, b2 = ops[n]
+        if t != 'insert' or not (1 <= b2 - b1 <= HEAD_MAX): continue
+        pe, ne = ops[n - 1], ops[n + 1]
+        if pe[0] != 'equal' or ne[0] != 'equal' or pe[2] - pe[1] < HEAD_CTX or ne[2] - ne[1] < HEAD_CTX: continue
+        if a1 <= 0 or a1 >= len(s) or where[a1] == where[a1 - 1]: continue
+        out.append(dict(prev=where[a1 - 1], next=where[a1], ref=R[b1:b2], before=s[max(0, a1 - 8):a1], after=s[a1:a1 + 8]))
+    return out, na
+
+
+def check_head(s, where, R):
+    """口径 F 的对外函数（GM2 接进收尾检查／标 main 前／换包干跑）。入参：书文整册字串 s、逐字 (页, 列) 的 where（`load_book` 的输出）、
+    参校本字串 R（`load_ref`；没有参校本传 None）。返回 {"checked": 是否已核, "why": 没核的原因, "hits": [...], "anchors": 锚点数}。
+    **没有参校本、或锚点不足 5＝checked False（显示「未核」，不能显示 0 命中）**。hits 每项 prev／next（页, 列）、ref（参校多出的字）、before／after。
+    精度（12-24 实测）：殿本 13 处全报出；三国志、汉书多数是参校异文误报（见 CHANGELOG），所以只进明细、不进告警数。"""
+    if not R:
+        return {"checked": False, "why": "无参校本", "hits": [], "anchors": 0}
+    if not s:
+        return {"checked": False, "why": "无书文", "hits": [], "anchors": 0}
+    hits, na = head_gaps(s, where, R)
+    if hits is None:
+        return {"checked": False, "why": f"锚点不足 {na}", "hits": [], "anchors": na}
+    return {"checked": True, "why": "", "hits": hits, "anchors": na}
 
 
 def classify(g: dict, first_page: int, last_page: int) -> dict:
@@ -132,7 +180,7 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
     """一册：返回 (TVQ 行, 明细)。"""
     vol = vol.zfill(2)
     if ws not in refs:
-        refs[ws] = load_ref(data, ws)
+        refs[ws] = load_ref(data, ws, bt)
     R = refs[ws]
     fs = glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{vol}.char.json")
     base = f"BOOK.{ws}.{vol}.MISSCOL"
@@ -143,12 +191,13 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
 
     if R is None or not fs:
         why = "无参校本" if R is None else "无书文 char.json"
-        return [row(m, None, None, "MISSING", {"why": why, "ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws)}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW")], det
+        return [row(m, None, None, "MISSING", {"why": why, "ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws)}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW", "HEADGAPS")], det
     s, where, ver = load_book(fs[0])
     gaps, na = scan_vol(s, where, R)
-    ref_info = {"ref_file": ref_name(data, ws), "ref_lines": ref_lines(data, ws), "ref_chars": len(R)}
+    ref_info = {"ref_file": ref_name(data, ws) or "wyg-cd（book-text）", "ref_lines": ref_lines(data, ws), "ref_chars": len(R)}
     if gaps is None:
-        return [row(m, None, len(s), "MISSING", {"why": f"锚点不足 {na}"}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW")], det
+        return [row(m, None, len(s), "MISSING", {"why": f"锚点不足 {na}"}) for m in ("GAPS", "CHARS", "GAPS_HIGH", "GAPS_REVIEW", "HEADGAPS")], det
+    heads = check_head(s, where, R)["hits"]
     q = "GOOD" if len(s) >= 20 else "UNCERTAIN"
     fp, lp = where[0][0], where[-1][0]
     for g in gaps:
@@ -161,8 +210,9 @@ def check_vol(ws: str, vol: str, bt: str, data: str, refs: dict, ts: str):
     rows = [row("GAPS", len(gaps), len(s), q, {"book_text_version": ver, "min_deficit": MIN_DEFICIT, **ref_info, "by_cls": by_cls}),
             row("GAPS_HIGH", n_high, len(s), q, {"cls": "整列+其他"}),
             row("GAPS_REVIEW", len(gaps) - n_high, len(s), q, {"cls": "缺页+卷次不同+异文?，待看图"}),
-            row("CHARS", sum(g["deficit"] for g in gaps), len(s), q, {"book_text_version": ver})]
-    det = [dict(ws=ws, vol=vol, **g) for g in gaps]
+            row("CHARS", sum(g["deficit"] for g in gaps), len(s), q, {"book_text_version": ver}),
+            row("HEADGAPS", len(heads), len(s), "UNCERTAIN", {"cls": "F 列首缺 1–3 字（只告警，待看图；参校异文会误报）", "head_max": HEAD_MAX, "head_ctx": HEAD_CTX})]
+    det = [dict(ws=ws, vol=vol, kind="E", **g) for g in gaps] + [dict(ws=ws, vol=vol, kind="F", **g) for g in heads]
     return rows, det
 
 
@@ -173,6 +223,8 @@ def merge_sources(gaps: list, pack_pages: list) -> list:
     E 抓不到「每列缺首字」（缺字 <12），pack 的 C 补；「包里也缺列」只有 E 抓得到，A／B 抓不到——所以两路都保留，不互相覆盖。"""
     pages: dict = {}
     for g in gaps:
+        if g.get("kind", "E") != "E":      # F（列首小缺口）没有 cls／deficit，不并进缺页命中
+            continue
         for pg in range(g["prev"][0], g["next"][0] + 1):
             d = pages.setdefault(pg, {"page": pg, "sources": [], "e_cls": []})
             if "E" not in d["sources"]:
