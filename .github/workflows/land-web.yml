@@ -20,7 +20,7 @@ env:
   CV_TAG: v0.10.69
   GUJI_LAND_STOP: "list"   # 12-24 14:50Z 开：四本按停落名单（运行时取 dev）＋夹注 a/b 先收着＋四道；AI 不开、机器／□补字不开（GM2/CV0 令）
   GUJI_LAND_STOP_AB_OK: "1"   # 12-24 15:52Z 重开：四本夹注用户票照落，相邻同字先不落（CV0 15:38Z 令撤整本停、改按名单停；名单 dev 95782fa0 页588/u708）
-  MANAGER_TAG: gm4-v135   # land-web 用的 guji-manager 版本（tag v0.8.127＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
+  MANAGER_TAG: gm4-v139   # land-web 用的 guji-manager 版本（tag v0.8.127＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
