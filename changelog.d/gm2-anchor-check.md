@@ -1,1 +1,2 @@
 - 新增 anchor_check：写入口（decisions_sync.submit_events）按现行切分产物核事件锚框：对不上／框落在别格（镜像框典型）；GUJI_ANCHOR_CHECK=warn（缺省）／reject／off；没有产物不核。
+- anchor_check 加整批规矩：同批对不上占多数或 ≥3 条左右镜像，缺省整批拒写；补写旧框的旧人裁用 GUJI_ANCHOR_CHECK_ALLOW=<理由> 放行（reanchor 自带）。

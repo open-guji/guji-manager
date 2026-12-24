@@ -93,6 +93,8 @@ def run(ws: str, ids: list[str], apply: bool = False, space: str | None = None) 
         return 0
     if not evs:
         return 0
+    import os
+    os.environ.setdefault("GUJI_ANCHOR_CHECK_ALLOW", "reanchor 补锚照抄旧行的框，旧框本来就可能与现行切分不同")
     res = submit_events(ws, [copy.deepcopy(e) for e in evs], by="GM2-reanchor")
     print(json.dumps(res, ensure_ascii=False))
     return 0
