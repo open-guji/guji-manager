@@ -38,3 +38,13 @@ def test_cluster_click_adds_not_gold(tmp_path):
 def test_duplicate_cell_rejected(tmp_path):
     with pytest.raises(SystemExit):
         A.build(A.read_table(_w(tmp_path, HEAD + ROW + ROW)), today="20261224")
+
+
+def test_envelope_carries_source_rev(tmp_path):
+    (d,) = A.build(A.read_table(_w(tmp_path, HEAD + ROW)), today="20261224")
+    A.with_envelope(d, {"50": 5})
+    t = d["extra"]["_ev"]["target"]
+    assert t["anchor"] == {"u": 31466, "source_rev": 5} and t["key"] == "50:195:2:20" and t["step"] == "char_decide"
+    (d2,) = A.build(A.read_table(_w(tmp_path, HEAD + ROW)), today="20261224")
+    A.with_envelope(d2, {})                       # 这册没设 source_rev：不加
+    assert d2["extra"]["_ev"]["target"]["anchor"] == {"u": 31466}

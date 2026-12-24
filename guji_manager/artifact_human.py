@@ -52,6 +52,31 @@ def read_table(path: str) -> list[dict]:
     return out
 
 
+def book_source_revs(ws: str) -> dict[str, int]:
+    """中心库 books 表里各册 yaml 的 source_rev（没写的册不在返回里＝cv 读口不设换图源闸）。读不到中心库就抛错，不静默当「没有」。"""
+    import re
+    from .land_web import _d1, q
+    out = {}
+    for r in q(_d1(), "SELECT book, raw FROM books WHERE ws = ?", [ws]):
+        m = re.search(r"^source_rev:\s*(\d+)", r.get("raw") or "", re.M)
+        if m:
+            out[str(r["book"])] = int(m.group(1))
+    return out
+
+
+def with_envelope(d: dict, revs: dict[str, int]) -> dict:
+    """补事件信封 extra._ev（cv 读口按它还原事件；12-24 康熙整簇 295 格教训：锚缺 source_rev，有 source_rev 的册会被换图源闸静默丢掉）。
+    这册 yaml 有 source_rev 就必写进锚；锚里一定带 u。"""
+    anchor = {"u": d["u"]}
+    if d["book"] in revs:
+        anchor["source_rev"] = revs[d["book"]]
+    d["extra"]["_ev"] = {"actor": "user", "reviewer": d["by"], "source_format": None,
+                         "target": {"anchor": anchor, "book": d["book"], "col": None, "key": d["cellKey"], "page": None, "slot": None,
+                                    "step": "char_decide", "unit": "cell"},
+                         "p": {"v": "confirm", "shape": d["value"], "level": "human", "by": d["by"], "channel": d["source"], "note": d["note"]}}
+    return d
+
+
 def build(rows: list[dict], today: str | None = None) -> list[dict]:
     """点选行 → submit-many 的决定（level=human、confirmed、by=sheldon、source=artifact）。id 由 批名＋册＋u 定，重写同 id 幂等。"""
     today = today or datetime.now(timezone.utc).strftime("%Y%m%d")
@@ -74,8 +99,13 @@ def build(rows: list[dict], today: str | None = None) -> list[dict]:
 def run(ws: str, path: str, apply: bool = False, today: str | None = None) -> int:
     from .decisions_client import DecisionsClient
     decs = build(read_table(path), today)
+    revs = book_source_revs(ws)
     for d in decs:
         d["ws"] = ws
+        with_envelope(d, revs)
+        a = d["extra"]["_ev"]["target"]["anchor"]
+        if d["book"] in revs and a.get("source_rev") != revs[d["book"]]:
+            raise SystemExit(f"{d['cellKey']}：册 {d['book']} 有 source_rev，锚没带，拒收")
     print(f"点选行 {len(decs)}：" + "、".join(f"{d['cellKey']} {d['value']}" for d in decs[:12]) + ("…" if len(decs) > 12 else ""))
     if not apply:
         print("（演练，没写；加 --apply 才写）")
