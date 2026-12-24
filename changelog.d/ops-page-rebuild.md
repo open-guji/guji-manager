@@ -1,1 +1,0 @@
-- PATCH（12-24，用量总览；Sheldon 定「页图按需重建、删冷册」）：`guji source pull` 遇到 R2 上没有的页图，从源件现做并逐页对 sha（`text-crops`、`col_ink_check`、页面范围检测同）；新增 `guji source restore <书id> <册> [--out 清单] [--upload]` 核对／传回。要装 djvulibre、poppler-utils。人工处理过的页不能现做，不删。

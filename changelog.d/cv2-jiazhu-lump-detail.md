@@ -1,1 +1,0 @@
-- close-check 2f 整列漏切自检：夹注一格盖多行（jiazhu_lump_cells）在 detail 里列出 页:列:格×高比/墨行（前 60 个），`--json` 的 data.jiazhu_lump_cells 给全量（≤500）；只告警。(CV2)

@@ -1,7 +1,0 @@
-- 换包保字（CV0 12-24，所有书）：书文有实字、新包字不同时，依据只是读者票／AI 级／会员网站票的逐格裁定不再把书文改成包字，保现字、进 keep_text 清单（报告另记 ruling_not_user）；只认用户本人的裁定。书文 □ 时裁定仍可落字。`GUJI_SWAP_USER_ONLY=0` 恢复旧行为。
-- 换包保字例外通道：env `GUJI_SWAP_FIX_LIST=清单.tsv`（表头 书／册／u／现字／新字／依据，逐格、不收通配），现字、新字都对得上才放行改字（报告 fix_list）；会员票字与书文现字不同的格单列 `member_vs_text_volNN.tsv`，不算换字依据。
-- `GUJI_SWAP_USER_ONLY=0` 会关掉整道保现字门：必须同时给 `GUJI_SWAP_USER_ONLY_WHY=理由`，执行机（有 GUJI_JOB_ID）不许设，否则整册不换；关掉时打印醒目告警并写进换包记录。
-- `land --text`（text_plan）也走同一套逐格裁定：用户本人裁定、包字＝裁定字才改书文实字，读者票／AI／会员不改；认 `GUJI_SWAP_FIX_LIST`；读不到裁定（无令牌）退回只认人裁保护。换包报告里「网站票（会员已确认、或读者／用户本人没收单）与书文现字不同」的格单列 `member_vs_text_volNN.tsv`。
-- 读不到逐格裁定（中心库不可达／令牌缺／读到一半失败）：`land --text` 的计划带 `rulings_unread`、醒目写「这份计划不能拿去落」，带 `--text-apply` 时不落；换包（含 land-text 落书文、finish-merged）原有的「读不到就不换」不变，执行机（有 GUJI_JOB_ID）上也不许用 `GUJI_SWAP_NO_AI_HOLD_REASON` 强行换。读到空（这册确实没有裁定）照常放行。
-- 换包：同一列里被保现字门留住的格（新包字≠书文）≥4 格时单独报警（notes＋stderr，`⚠ 整列新包字与书文现字不同`），像对位错位或读字整列跑偏，交 CV 查（脉经 5:34:9）。
-- 换包：有改号格（含旧半格并成整格）时提示换完跑 `guji pending remap <册> --apply`，让站上开着的待审卡按 u 跟到新格（脉经 5:46:3:2b→46:3:2）。
