@@ -1,0 +1,1 @@
+- 工作流（collect-all、recompute、cv-guard-auto）env 加 GUJI_DATA_SNAPSHOT=0：用写令牌拉库不再存快照（land-web 已有）。

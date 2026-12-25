@@ -20,6 +20,9 @@ on:
 permissions:
   contents: write
 
+env:
+  GUJI_DATA_SNAPSHOT: "0"   # 12-25 总管令：快照放公开桶，不存不读；0.8.148 起存快照缺省关，这行作双保险
+
 concurrency:
   group: cv-guard-auto
   cancel-in-progress: false
