@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.166] - 2026-12-25
+
+> 发版说明（GM2）：0.8.166 ＝ dev 头整体。要点：①对账结案前核卡格号＝书文里 u 所在格，对不上不结案、记进 cell_u_held（GUJI_SETTLE_CELL_U_CHECK=0 可关；书文章文件读不到就整章不结案，重开对账步前先干跑一轮）；②land-web 格号闸：卡与书文只差夹注后缀写法、书文这位次没有另一半且框同处才放行；③ops.ledger_booktext_check 只读核对；④对账读书文根回退 GUJI_BOOK_TEXT。
+
+- 新增只读核对 python -m guji_manager.ops.ledger_booktext_check --ledger <feedback/uid/<册>.jsonl> --book-text <NN.char.json> [--out tsv] [--pages]：账里每个现行 u 的现格 vs 书文该格的 u，分 suffix／shift1／shift_n／other_col／bt_renumbered／bt_no_cell／bt_no_col／bt_no_page／bt_has_retired；只列不拦，固定列格式（册、u、账现格、书文里该u的格、书文在账现格上的u、类别）。进下一版（0.8.166），不挤 0.8.165。(GM2 12-25，协调者令)
+- 对账（settle_sync）结案前核「卡格号在书文里是不是这个 u」：书文这格的 u ≠ 卡的 u、或书文没有这个格号，不结案，记进 `res["cell_u_held"]`（和 land-web 的 `vote_cell_mismatch` 同口径；夹注 a/b 半格不放宽）。要 `GUJI_BOOK_TEXT_ROOT`，没设只在 stderr 提一句；`GUJI_SETTLE_CELL_U_CHECK=0` 关。
+- land-web 格号闸细化：卡 `8:21a`、书文 `8:21`（一边有夹注后缀、一边没有，只是写法不同）仅当书文这个位次没有另一半格、且卡的框与书文这格是同一处才放行；a 对 b、框对不上、比不了框一律拦。
+- 对账：book-text 根没设 GUJI_BOOK_TEXT_ROOT 时退回 GUJI_BOOK_TEXT（收单 workflow 只设后者，之前对账的书文核对会悄悄不做，7e4792a3）。
+
 ## [0.8.165] - 2026-12-25
 
 > 发版说明（GM2）：0.8.165 ＝ dev 头整体。要点：①land-web 落票时票上格号≠书文里该 u 现格号就不落、单列进不落报告、不标已消费（急修，GUJI_LAND_VOTE_A_CHECK=0 可关；史記 640 票、殿本 5077 票近 4 天回放 0 误拦）；②uid remap-page 按明列映射单整页改账（含 !框同格 例外，图路径必须存在）；③出库闸可选排除来源已作废的人裁（缺省关）；④seg model-check 少字列修正。

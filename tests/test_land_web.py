@@ -1000,3 +1000,17 @@ def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
     assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3"), "9:1:1")
     monkeypatch.setenv("GUJI_LAND_VOTE_A_CHECK", "0")
     assert L.vote_cell_mismatch(v, "127:7:2") is None
+
+
+def test_vote_cell_mismatch_suffix_only_rules(monkeypatch):
+    """夹注后缀（12-25 待审线补充）：a 对 b 一律拦；一边有后缀一边没有，仅当位次没有另一半格且框同一处才放行。"""
+    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    sib = {"8:21", "8:22"}
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=True) is None           # 卡有后缀、书文没有，没有另一半、框同 → 放
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=False)                 # 框不同 → 拦
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=None)                  # 比不了框 → 拦
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21")                                               # 没给书文格号集合 → 拦
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21"), "8:21a", siblings={"8:21a", "8:21b"}, box_same=True)   # 书文有另一半（b）→ 拦
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21"), "8:21a", siblings={"8:21a"}, box_same=True) is None    # 反向：卡没后缀、书文有，另一半不在 → 放
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21b", siblings={"8:21a", "8:21b"}, box_same=True)  # a 对 b 一律拦
+    assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:22", siblings=sib, box_same=True)                  # 不是同一位次 → 拦

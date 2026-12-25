@@ -290,17 +290,29 @@ def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
     return None
 
 
-def vote_cell_mismatch(v: dict, bt_a: str | None) -> str | None:
+def _suffix(a: str) -> tuple[str, str]:
+    """格号末段的夹注后缀：``8:21a`` → (``8:21``, ``a``)；没有后缀 → (原样, "")。"""
+    m = re.match(r"^(.*?\d)([a-z]?)$", a)
+    return (m.group(1), m.group(2)) if m else (a, "")
+
+
+def vote_cell_mismatch(v: dict, bt_a: str | None, *, siblings=None, box_same: bool | None = None) -> str | None:
     """票上的格号 ≠ book-text 里这个 u 现在所在的格号：不落、列出来看、票不标已消费（GM2 12-25，协调者令；后汉书 03:127 卡 u22463 在 7:3，
     书文里 u22463 现在在 7:2、7:3 是 u22464——用户看的是 7:3 的图，字却会落到 7:2）。字档、切分档一视同仁；不自动改落到 u 所在格，先列出来人看。
-    格号可带册前缀（册:页:列:格）；票没带格号的不核。``GUJI_LAND_VOTE_A_CHECK=0`` 关（缺省开）。"""
+    格号可带册前缀（册:页:列:格）；票没带格号的不核。``GUJI_LAND_VOTE_A_CHECK=0`` 关（缺省开）。
+    夹注后缀：a 对 b 一律拦（左右半格是两个字）；**一边有后缀、一边没有**（卡 ``8:21a``、书文 ``8:21``，只是写法不同）仅当 ``siblings``（书文这册全部格号）
+    里这个位次没有另一半格、且 ``box_same``（卡的框与书文这格的框是同一处）为真才放行，否则拦（12-25 待审线补充）。"""
     if os.environ.get("GUJI_LAND_VOTE_A_CHECK", "1") == "0" or not v.get("a") or not bt_a:
         return None
     a = str(v["a"])
     a = a.split(":", 1)[-1] if a.count(":") == 3 else a
-    if a != bt_a:
-        return f"票的格号 {v['a']} ≠ book-text 里 u {v.get('u')} 现在的格号 {bt_a}（票所见的格和 u 现在指的格不是同一个，不落、不标已消费，列出来看）"
-    return None
+    if a == bt_a:
+        return None
+    (va, vs), (ba, bs) = _suffix(a), _suffix(bt_a)
+    if va == ba and bool(vs) != bool(bs) and siblings is not None and box_same:
+        if not any(x != bt_a and _suffix(x)[0] == ba for x in siblings):
+            return None
+    return f"票的格号 {v['a']} ≠ book-text 里 u {v.get('u')} 现在的格号 {bt_a}（票所见的格和 u 现在指的格不是同一个，不落、不标已消费，列出来看）"
 
 
 def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
@@ -1737,7 +1749,19 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if not why_led:
                 why_led = cell_file_a_mismatch(v, cell["a"])
             if not why_led:
-                why_led = vote_cell_mismatch(v, cell["a"])
+                _sib = {c_["a"] for c_ in ui.values() if c_.get("a")}
+                _same_box = None
+                if v.get("a") and _suffix(str(v["a"]).split(":", 1)[-1] if str(v["a"]).count(":") == 3 else str(v["a"]))[0] == _suffix(cell["a"])[0]:
+                    try:         # 只差后缀写法时才比框：卡自带投票时的框 vs 书文这格的 cord 框（同 card_frame_check）
+                        _cb5 = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
+                        if vol not in _cord_cache:
+                            _cord_cache[vol] = json.loads((wt / bt_dir(text_id) / f"{s}.cord.json").read_text(encoding="utf-8"))
+                        _cp5 = next((p_ for p_ in _cord_cache[vol].get("pages", []) if p_.get("page") == page_gate.page_of(cell["a"])), None)
+                        _w5, _d5 = _land_stop.card_frame_check(_cb5, _cp5, cell["a"], cell.get("u", v["u"]))
+                        _same_box = (_w5 is None and _d5.get("basis") == "card")
+                    except Exception:  # noqa: BLE001 —— 比不了就当不是同一处（拦）
+                        _same_box = None
+                why_led = vote_cell_mismatch(v, cell["a"], siblings=_sib, box_same=_same_box)
             if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
                 slow["票的格号≠书文里 u 的格号（不落、不标已消费）" if why_led.startswith("票的格号") else "身份账与 book-text 格号不一致"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))

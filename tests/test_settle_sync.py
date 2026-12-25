@@ -694,3 +694,34 @@ def test_nod_blocks_on_pack_guard_or_missing_pack(monkeypatch, tmp_path):
     d = tmp_path / "empty"; d.mkdir()
     monkeypatch.setattr("guji_manager.ai_hold._pack_vol_dir", lambda ws, vol: d)
     assert "读不到包" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+
+
+def test_hold_cell_u_mismatch_before_closing(tmp_path, monkeypatch):
+    """卡格号在书文里不是这个 u（u 挪到别格）就不结案；一致的照结；夹注 a/b 半格不放宽（GM2 12-25）。"""
+    import json as _j
+    from guji_manager.review import settle_sync as S
+    root = tmp_path
+    d = root / "Book" / "6" / "6" / "6" / "w666" / "default"
+    d.mkdir(parents=True)
+    cells = [{"a": "127:7:2", "c": "□", "u": 22463}, {"a": "127:7:3", "c": "為", "u": 22464}, {"a": "5:1:1a", "c": "甲", "u": 7}, {"a": "5:1:1b", "c": "乙", "u": 8}]
+    (d / "03.char.json").write_text(_j.dumps({"pages": [{"columns": [{"cells": cells}]}]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(root))
+    monkeypatch.delenv("GUJI_SETTLE_CELL_U_CHECK", raising=False)
+
+    def t(cell, u):
+        return {"item": {"id": f"pi_{cell}", "cell": cell, "u": u, "_text_id": "w666"}, "event": {"id": "e"}, "recheck": 0}
+    todo = [t("127:7:3", 22463), t("127:7:3", 22464), t("5:1:1a", 8), t("9:9:9", 1)]
+    res: dict = {}
+    keep = S._hold_cell_u_mismatch(todo, "03", res)
+    assert [(x["item"]["cell"], x["item"]["u"]) for x in keep] == [("127:7:3", 22464)]
+    assert len(res["cell_u_held"]) == 3 and "没有这个格号" in res["cell_u_held"][2]["why"]
+    monkeypatch.setenv("GUJI_SETTLE_CELL_U_CHECK", "0")
+    assert S._hold_cell_u_mismatch(todo, "03", {}) == todo
+
+
+def test_bt_root_falls_back_to_guji_book_text(monkeypatch):
+    monkeypatch.delenv("GUJI_BOOK_TEXT_ROOT", raising=False)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", "/x/bt")
+    assert S._bt_root() == "/x/bt"
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", "/y/bt")
+    assert S._bt_root() == "/y/bt"
