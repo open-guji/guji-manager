@@ -152,13 +152,39 @@ def check(ws: str, vol, page, u=None) -> str | None:
         return f"{err}，不许当空名单，这本书这次不落"
     if ws in _bad:
         return f"{_bad[ws]}，这本书一律不落"
-    if ws not in COVERED and err:
-        return None                                   # 名单整份读不出：四本已整本不落；其他书照旧（不能让名单文件的问题停了没登记的书）
+    if err and ws in BOOKS.values():
+        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：登记过的书一律停（CV0 12-25 1063 第 4 条）；没登记的书照旧
+    if err:
+        return None
     vol = _vol(vol)
     if page is not None and (ws, vol, int(page)) in pages:
         return f"在停落名单-页.tsv／换图待核.tsv（册{vol} 页{page}）"
     if u is not None and (ws, vol, int(u)) in us:
         return f"在停落名单-u.tsv（册{vol} u{u}）"
+    return None
+
+
+def check_by_u(ws: str, vol, u, addr: str | None = None) -> str | None:
+    """按 u 取格的入口（补依据、关卡、定字等）的一道闸：u → 书文现址的页，再过 :func:`check`。
+    现址取不到（u 对不上书文）而这本书这一册在页名单里有行：不放（页判不了，不能当没在名单上）。未启用／名单没有这本书：None。"""
+    if not active():
+        return None
+    if addr is None:
+        try:
+            from . import ai_hold as _H
+            addr = _H._cur_addr(ws, str(vol), u)
+        except Exception:  # noqa: BLE001
+            addr = None
+    try:
+        pg = int(str(addr).split(":")[0]) if addr else None
+    except ValueError:
+        pg = None
+    why = check(ws, vol, pg, u)
+    if why or pg is not None:
+        return why
+    pages, _us, err = load()
+    if not err and any(w == ws and v == _vol(vol) for w, v, _p in pages):
+        return f"册{_vol(vol)} u{u} 对不上书文现址，而这一册有停落页：判不了页，不放"
     return None
 
 
