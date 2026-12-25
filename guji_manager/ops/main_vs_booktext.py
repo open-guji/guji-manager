@@ -67,7 +67,11 @@ def main(argv=None) -> int:
     rows = []
     for v in a.vols.split(","):
         vol = v.strip()
-        stamp = read_pack_stamp(version_dir(Path(a.book_text), a.text_id), vol.zfill(3 if a.ws == "995ejelvk0" else 2))
+        stamp = None
+        for nm in dict.fromkeys([vol, str(int(vol)), vol.zfill(2), vol.zfill(3)]):      # 册号写法：2／02／002
+            stamp = read_pack_stamp(version_dir(Path(a.book_text), a.text_id), nm)
+            if stamp:
+                break
         lab = None
         with query_source("GM2/main_vs_booktext"):
             lab = P.main_label(vol, ws=a.ws)
