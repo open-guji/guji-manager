@@ -60,3 +60,14 @@ def test_restore_rows_into_checkout_without_stopping_everything(monkeypatch, tmp
     f.write_text(_t(17), encoding="utf-8"); monkeypatch.setattr(G, "_cache", {})
     monkeypatch.setattr(G, "_gh", lambda *a: "aaaaaaa1 已核")                    # 登记了提交号
     assert G.problem(tmp_path) is None and "行18" not in f.read_text(encoding="utf-8")
+
+
+def test_landed_only_event_is_unbacked_for_first_release_and_swap():
+    """首发闸（blank_unbacked_ai）和换包（unbacked_ai）共用 is_unbacked_ai_char：landed_only 补记事件按没依据算；普通补了依据的照常放。"""
+    import json
+    from guji_manager.launch.v01 import is_unbacked_ai_char
+    mk = lambda p: {"value": "户", "extra": json.dumps({"_ev": {"p": p}})}      # noqa: E731
+    assert is_unbacked_ai_char(mk({"basis_class": "机器首选同字", "landed_only": True, "keep_only": True}), "户", 5, set())
+    assert is_unbacked_ai_char(mk({"basis_class": "机器测量", "landed_only": True}), "户", 5, set())
+    assert not is_unbacked_ai_char(mk({"basis_class": "机器首选同字"}), "户", 5, set())
+    assert not is_unbacked_ai_char(mk({"basis_class": "机器首选同字", "landed_only": True}), "户", 5, {5})     # 有人裁的格不算
