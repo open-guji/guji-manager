@@ -227,6 +227,11 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
     for p in declared.get("body", []):
         if p in got_kind:
             disagree.append({"page": p, "declared": "body", "detected": got_kind[p]})
+    cover_swap: dict[str, list[int]] = {}
+    for p in declared.get("cover", []):          # 点名 cover 却是卷题页／官衔页：这类页该出字，不是封面（用户 12-24）
+        if classes.get(p) in ("guanxian", "juanti"):
+            cover_swap.setdefault(classes[p], []).append(p)
+            disagree.append({"page": p, "declared": "cover", "detected": classes[p]})
     counts = Counter(c for c in classes.values())
     confident: dict[str, list[int]] = {}
     for k in ("table", "toc"):
@@ -259,6 +264,7 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
         "confident_pages": confident,
         "disagree": disagree,
         "declared": declared,
+        "cover_swap": {k: sorted(v) for k, v in cover_swap.items()},
     }
 
 
@@ -278,8 +284,10 @@ def merge_into_yaml(text: str, add: dict[str, list[int]]) -> tuple[str | None, d
     if pk is None:
         data["page_kinds"] = pk = {}
     named = {p for v in pk.values() if isinstance(v, (list, tuple)) for p in _expand_pages(list(v))}
+    roster_named = {p for p in _expand_pages(list(pk.get("roster") or []))} if hasattr(pk, "get") else set()
     for kind, pages in add.items():
-        fresh = [p for p in sorted(set(pages)) if p not in named]
+        # 职名页分支可以和官衔页／卷题页同页（cv ≥ v0.12.33），其余页型一页一种
+        fresh = [p for p in sorted(set(pages)) if p not in (roster_named if kind == "roster" else named)]
         if not fresh:
             continue
         cur = pk.get(kind)
@@ -290,7 +298,10 @@ def merge_into_yaml(text: str, add: dict[str, list[int]]) -> tuple[str | None, d
         else:
             cur.extend(new_items)
         added[kind] = fresh
-        named.update(fresh)
+        if kind == "roster":
+            roster_named.update(fresh)
+        else:
+            named.update(fresh)
     if not added:
         return None, {}
     buf = io.StringIO()
@@ -392,3 +403,29 @@ def merge_params_into_yaml(text: str, add: dict[str, dict]) -> tuple[str | None,
     buf = io.StringIO()
     y.dump(data, buf)
     return buf.getvalue(), n
+
+
+def remove_pages_from_kind(text: str, kind: str, pages: list[int]) -> tuple[str | None, list[int]]:
+    """把 `pages` 从册 yaml `page_kinds.<kind>` 里拿掉（区间串展开后重写）。返回 (新文本 | None 无变化, 实际拿掉的页)。"""
+    from .page_kinds_migrate import _rt
+    from .._cv import _expand_pages
+    import io
+    from ruamel.yaml.scalarstring import DoubleQuotedScalarString as Q
+    y = _rt()
+    data = y.load(text)
+    pk = data.get("page_kinds") if hasattr(data, "get") else None
+    cur = None if pk is None else pk.get(kind)
+    if not isinstance(cur, (list, tuple)):
+        return None, []
+    have = sorted(set(_expand_pages(list(cur))))
+    gone = [p for p in sorted(set(pages)) if p in have]
+    if not gone:
+        return None, []
+    left = [p for p in have if p not in set(gone)]
+    cur.clear()
+    cur.extend(Q(x) if isinstance(x, str) else x for x in fmt_ranges(left))
+    if not left:
+        del pk[kind]
+    buf = io.StringIO()
+    y.dump(data, buf)
+    return buf.getvalue(), gone
