@@ -438,7 +438,8 @@ def guard_ref_exempt(c: Cell) -> str | None:
     if not comps:
         return None
     try:
-        from open_guji_cv.groups.registry import GROUPS
+        from .._cv import groups_registry_mod
+        GROUPS = groups_registry_mod.GROUPS
     except Exception:  # noqa: BLE001 —— 没装 cv 就不豁免
         return None
     for gid in GUARD_EXEMPT_GROUPS:
