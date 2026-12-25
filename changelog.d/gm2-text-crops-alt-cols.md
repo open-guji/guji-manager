@@ -1,1 +1,0 @@
-- text crops：裁图的字框改走 `pick_columns(cell_shrink.char_index, page_alt_cols)`，备选切法列（char_decide.alt_cols）读 alt_columns；原先读 columns，备选列上框会落到邻格（CV0／CV4 12-25；三史 287 格抽看里 5 格「框落邻格」全是这个）。机器首选、整理本对齐字原本就走 glyph_match_columns／align_ref_alt，不受影响。
