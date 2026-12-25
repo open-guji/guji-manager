@@ -1,0 +1,1 @@
+- 新命令 `guji products pack formalize <册> --label <标签> --accepted-by <谁> --record <验收记录>`：用 --no-main 存的试跑／回放（整册重跑候选）包，验收后转正：写旁文件 accepted.json（验收人、记录必填），换包／land 预检不再报它是试跑包、标 main 不再要 --allow-replay；包本身与 main 指针不动。
