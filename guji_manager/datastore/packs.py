@@ -556,7 +556,8 @@ def _splice_human(book: str, pages: list[int]) -> tuple[set[int], set[int]]:
     """页单页上有人裁（level=human）的 u 集合，和账里现行的 u 集合。读不到抛异常（调用方记不通过）。"""
     import tempfile
     from ..decisions_client import DecisionsClient
-    from ..ops import uid_book_diff as UBD
+    import importlib
+    UBD = importlib.import_module("guji_manager.ops.uid_book_diff")      # 晚绑定：直接 import 会把 packs 拉进 uid.booktext／online_lists 的老环
     from ..uid.ledger import Ledger
     ws = _ws_name()
     with tempfile.TemporaryDirectory(prefix="splice_led_") as td:
