@@ -144,3 +144,19 @@ def test_vote_events():
     got = {f["key"]: (f["set"]["u"], f["how"]) for f in r["fills"]}
     assert got == {"k1": (3, "人裁事件"), "k2": (3, "人裁事件（账上按字配的是另一个 u）"), "k3": (10, "该页只切过一次")}
     assert r["清单"][0]["理由"].startswith("已导成人裁 evt_A_9")
+
+
+def test_load_ledger_via_http_backend_read():
+    """land-web 的 db 是 HttpBackend（只有 read、占位符 ?）：load_ledger 也要能读（12-25 ZM：框图自检每格 AttributeError）。"""
+    be = SqliteBackend()
+    be.db.execute("PRAGMA foreign_keys=OFF")
+    for i, ln in enumerate(_lines()):
+        be.db.execute("INSERT INTO uid_ledger (ws, src_path, id, book, src_line, raw, rev) VALUES (?,?,?,?,?,?,?)",
+                      ["w", f"feedback/uid/{V}.jsonl", ln["id"], V, i, json.dumps(ln, ensure_ascii=False), 1])
+
+    class _HttpLike:                       # 只有 read(sql, params) -> (cols, rows)，没有 execute
+        def read(self, sql, params):
+            cur = be.db.execute(sql, params)
+            return [d[0] for d in cur.description], [tuple(r) for r in cur.fetchall()]
+    led = B.load_ledger(_HttpLike(), "w", V)
+    assert len(led.lines) == 3
