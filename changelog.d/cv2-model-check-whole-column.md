@@ -1,0 +1,1 @@
+- `guji seg model-check` 同时报整列没有框的页（最外列线之外有整列字、有列窗却 0 字），沿用 `col_leak` 的 `outer_ink`／`check_page` 判据；清单类型「整列没框」进先看，字少的另放，出整页看图；包里缺 border_detect／column_warp 的页写明没查。只告警。

@@ -199,3 +199,41 @@ def test_cuts_row_feeds_model_cuts():
     """报警列的模型格写成 model-cuts 收的格式。"""
     r = mk.cuts_row("37", 51, 7, [("char", 100.04, 210.0), ("a", 210, 300)])
     assert r == {"id": "37:51:7", "cells": [["char", 100.0, 210.0], ["a", 210.0, 300.0]]}
+
+
+def _ink_pack(tmp_path, with_text=True, windows=True, decided=True):
+    """一页 7 个列窗，最左列线之外还有一整列字（网格外整列）；第 3 列有窗有墨却 0 字。"""
+    from test_col_leak import _ink_page
+    bd, wins, a = _ink_page(with_text=with_text)
+    for c, w in wins.items():
+        x = 1000 - 1 - (800 - 100 * (c - 1))
+        w.update(col=c, right_line={"x_at_top": x, "slope": 0.0}, left_line={"x_at_top": x + 100, "slope": 0.0}, top_y=100, bottom_y=1300)
+    vol = _pack(tmp_path, [])
+    docs = {"border_detect": bd}
+    if windows:
+        docs["column_warp"] = {"column_windows": {"columns": list(wins.values())}}
+    for step, doc in docs.items():
+        (vol / step).mkdir()
+        (vol / step / "p0005.json").write_text(json.dumps(doc), encoding="utf-8")
+    if not decided:
+        (vol / "char_decide" / "p0005.json").unlink()
+    return vol, a
+
+
+def test_whole_column_outside_grid_is_reported(tmp_path):
+    """整列落在列窗外：逐列比对没有这一列可比，要单独报；没字的页不报。"""
+    vol, a = _ink_pack(tmp_path, decided=False)
+    seen = []
+    r = mk.check_volume(vol, lambda p: a, lambda img: [], book="bk", vol="01", on_page=lambda *x: seen.append(x[:2]))
+    row, = r["rows"]
+    assert (row["类型"], row["页:列"], row["现址"], row["source_rev"]) == (mk.WHOLE, "5:左缘外", "5:左缘外（无格）", "abcdef01")
+    assert row["框x"] < 125 and row["框x"] + row["框w"] > 175        # 框盖住那一列字（原图左上原点）
+    assert seen[0][0] == 5 and mk.page_tile(a, seen[0][1], "t").shape == (1026, 760, 3)
+    vol, a = _ink_pack(tmp_path / "b", with_text=False, decided=False)
+    assert mk.check_volume(vol, lambda p: a, lambda img: [])["rows"] == []
+
+
+def test_missing_steps_are_not_counted_as_clean(tmp_path):
+    vol, a = _ink_pack(tmp_path, windows=False)
+    r = mk.check_volume(vol, lambda p: a, lambda img: [])
+    assert (r["whole_unchecked"], r["rows"]) == ([5], [])
