@@ -77,3 +77,21 @@ def test_swap_ok_false_rejects():
     assert pl["reject"] and not pl["todo"]
     pl, _ = _plan(ws, book, key, ch, u, swap_ok=lambda o, uu: True)
     assert pl["todo"]
+
+
+def test_approved_recorded_in_copy_and_read_approved(tmp_path):
+    ws, book, key, ch, u = CASES[0]
+    ident = "evt_x_000001"
+    o = _row(ws, book, ident, key, ch)
+    ap = {ident: {"by": "CV0", "basis": "link"}}
+    pl = F.plan([{"id": ident, "u": u, "char": ch, "key": key}], {ident: o}, {}, None, approved=ap, **META)
+    assert pl["todo"][0]["extra"]["u_fill"]["page_stamp_waived"] == ap[ident]
+    pl = F.plan([{"id": ident, "u": u, "char": ch, "key": key}], {ident: o}, {}, None, **META)
+    assert "page_stamp_waived" not in pl["todo"][0]["extra"]["u_fill"]
+    t = tmp_path / "a.tsv"
+    t.write_text("事件\t点头人\t依据\ne1\tCV0\tlink\n", encoding="utf-8")
+    assert F.read_approved(str(t)) == {"e1": {"by": "CV0", "basis": "link"}}
+    t.write_text("事件\t点头人\t依据\ne1\tCV0\t\n", encoding="utf-8")
+    import pytest
+    with pytest.raises(SystemExit):
+        F.read_approved(str(t))

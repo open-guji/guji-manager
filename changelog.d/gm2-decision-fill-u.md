@@ -1,1 +1,2 @@
 - 新增 `python -m guji_manager.ops.decision_fill u`：给中心库已写决定补空 u（抄写法：原行不动，追加 id~u 抄件；干跑缺省、写前备份原行、写后读回；书文该格 u 与字不符整次拒）。GM2 12-25，KX 康熙 03 册 30 条。
+- decision_fill 补 u：按页判页图（账页现行行 cells_sha 全等＋账 u＋框 IoU≥0.98）；`--approved 点头清单.tsv`（事件／点头人／依据）可只跳「页状态戳不同」一条，点头记进抄件 extra.u_fill.page_stamp_waived。
