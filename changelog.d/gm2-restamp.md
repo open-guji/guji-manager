@@ -1,1 +1,0 @@
-- ops.item_reframe 新增 --restamp：开着、顶层 page_sha 为空的条目按 u 取现行框补页状态戳（同时留一份在 doc.page_sha；没框的顺带补框）；条目旧戳与现行不同（开卡后换过切分）的不补、列 _stale.tsv；缺框列 _miss.tsv；缺省干跑、--apply 写＋推＋读回。不动 state／u／候选／卡号，不看有没有票（GM2 12-25）。

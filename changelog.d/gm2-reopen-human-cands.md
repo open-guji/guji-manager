@@ -1,3 +1,0 @@
-- pending add 重开复审卡（--recheck，或同格有过落定旧条目自动标复审）：候选字里补入该格现行人裁字（text_decision level=human 最新一条，按 u；放第一个，src.human=1）；读不到人裁（查库失败、认不出中心库工作区）拒绝重开。普通新卡不查。避免点旧候选盖掉人裁（史記 03 114:2:20 u26306 人裁「𬺢」，GM2 12-25，SJ）。
-- pending add 新增 --cand 字（可重复）＋ --cand-by 谁给的：手工指定候选字，记明是人给的（cands.by=manual@…，候选 src.manual=1），有手工候选就不再现算自动候选；没给 --cand-by 拒。用于自动候选算不出的格（史記 34 册 u17471、u17515 装／裝，SJ，GM2 12-25）。
-- pending add 新开卡并入候选：不再清掉同一刻 _frame_added 打的页状态戳（merge_cands 新参数 fresh），也就不多写一行 op=stamp（doc.cands 原样重复）。原先新卡 page_sha 被清成 None，网站对不回页图（SJ 史記 34 册 pi_91c009705462／pi_6b0f45706205，GM2 12-25）。

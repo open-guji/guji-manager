@@ -2,6 +2,32 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.161] - 2026-12-25
+
+> 发版说明（GM2）：0.8.161 ＝ dev 头整体（总管令）。dev 上 94f7b2d7（字形库落库）已撤回，不在本版。cv 钉 v0.12.38。含 GM4 的 land-web 三项（框检查缺省全书：史記／全唐文干跑落字量一格不差，只多拦 2 票；读回「书文已是票字但框不符」会使 ok=false，只是警告，0.8.162 改单列）、换包 --only-pages 与填 □ 收紧、对账放行夹注格等。
+
+- PATCH（12-25，CV2）：`guji seg model-check` 多写一份 `<册>-切线.jsonl`：先看档各列的模型切线，看图认定模型对的列用 `guji seg model-cuts <册>-切线.jsonl --only 册:页:列 …` 直接转整列钉草稿。
+- PATCH（12-25，CV2）：`guji seg model-check` 的漏框行，包里其实有格但判成空格的（如汉书正文「日」被当墨团），现址写到那一格并标「判空」、说明里给旗。只看叠框图会误当成「有框、误报」。
+- 字形库落库：不满足就不记已消费、入库后读回；admit_cells 备份／读回／首次字拒绝。**已从 dev 撤回（0.8.160 未带）**，待 CV0／CV3 条件齐（auto_admit 首次字闸、跟随格、dry-run 列改标）后重上。
+夹注首批 b01（三史 6 格，GM3 最终版表）：批名登夹注格AI放行批、已复核批，6 格登 AI单格放行（页状态戳取账）。CV0 12-25 09:02Z 令，0.8.160 后。
+- ai_hold._pack_cell：备选切法列有身份账且账这页现行行是备选切法（cells_sha 切分部分带 @alt）时按 u 取账里的格号（＝包里备选号），不再一律停；册没账或账这页不是备选切法照旧停。三国志 01 215:4 实测 u45241（书文 2a）→包 1a「嶽」。取字／整理本字／字形匹配等读口都经 _pack_cell，一并生效（GM2 12-25，CV4 1159、GM3 b7f79386）。
+- pending add 重开复审卡（--recheck，或同格有过落定旧条目自动标复审）：候选字里补入该格现行人裁字（text_decision level=human 最新一条，按 u；放第一个，src.human=1）；读不到人裁（查库失败、认不出中心库工作区）拒绝重开。普通新卡不查。避免点旧候选盖掉人裁（史記 03 114:2:20 u26306 人裁「𬺢」，GM2 12-25，SJ）。
+- pending add 新增 --cand 字（可重复）＋ --cand-by 谁给的：手工指定候选字，记明是人给的（cands.by=manual@…，候选 src.manual=1），有手工候选就不再现算自动候选；没给 --cand-by 拒。用于自动候选算不出的格（史記 34 册 u17471、u17515 装／裝，SJ，GM2 12-25）。
+- pending add 新开卡并入候选：不再清掉同一刻 _frame_added 打的页状态戳（merge_cands 新参数 fresh），也就不多写一行 op=stamp（doc.cands 原样重复）。原先新卡 page_sha 被清成 None，网站对不回页图（SJ 史記 34 册 pi_91c009705462／pi_6b0f45706205，GM2 12-25）。
+- ops.item_reframe 新增 --restamp：开着、顶层 page_sha 为空的条目按 u 取现行框补页状态戳（同时留一份在 doc.page_sha；没框的顺带补框）；条目旧戳与现行不同（开卡后换过切分）的不补、列 _stale.tsv；缺框列 _miss.tsv；缺省干跑、--apply 写＋推＋读回。不动 state／u／候选／卡号，不看有没有票（GM2 12-25）。
+### 新增
+- `guji swap book-text --only-pages 4,128,139,140`：页单换包。范围外的页按 book-text 现行不动（用 `land_text.restrict_export`），待审首选字也只填范围内；此前页单换包会把页单外的 □ 按待审卡首选字填掉（后汉书29 干跑一次填了 29 格）。一次一册。
+- 换包「待审首选字填 □」收紧（CV0／A20 12-25）：只认字形库首位（机器从字图量出的首选）；整理本／上下文／相似字／旧人裁字、〓 不填；有人裁／读者票／AI 逐格裁定、卡曾关闭或撤回、卡带 stale 的格不填；卡保持开；换包出 `fill_first_choice_volNN.tsv`（册、格号、u、字、卡号、来源）和同名 `.keep.tsv`（保留清单格式，可单独撤回）。
+- 换包填字清单进 manager 仓：`guji_manager/data/fill_first_choice/<书 id>/fill_first_choice_volNN.tsv`（列：书、册、格号、u、填的字、卡号、卡状态、换包批或提交号）；`swap book-text` 提交后自动并入（同册同格号换新行，没填也写只含表头的文件），要和换包同一次推 manager 仓；读用 `swap.booktext.read_fill_list`（读不到抛错，不当空）。已放入历史清单（三国志14 51 格、史記 844 批卡开着 23 格）。
+- GM3 只读工具（text_crops、frame_char_check、ops/pack_vs_booktext）的本机缓存加总量上限（GM3_CACHE_MAX_GB，缺省 4，超了先删最久没用的、在用的不删）与磁盘余量保护（GM3_CACHE_MIN_FREE_GB，缺省 3，不够就不写缓存并提示）；QTW 容器 /tmp/gm3_cache 曾涨到 12G 写满盘。
+- 补依据／backing_verdict：待审卡还开着的格，书文现字不算「已落」（换包填的占位），「只保留不新放」两条例外不适用（CV0 12-25）；Ctx.card_open 读 pending_live，读不到中心库当开着。
+- 盲判（wenyi-batch／near-wenyi prep）上下文：换包填进 □、待审卡还开着的邻格按 □ 给（--fill-list 填字清单，可多个文件逗号隔开／通配符；--fill-book 书名；没清单用「卡开着且现字＝包里机器首选」替代并读开卡表；--ws 必给，确实不需要才 --no-nbr-mask）；补依据的开卡判断改用 land_web._d1()（原先误用 connect()）。
+- 盲判邻格按 □ 缺省读 manager 仓换包填字清单（data/fill_first_choice/<书id>/，swap.booktext.read_fill_list）：按卡号现查卡状态，卡开着／查不到／卡关了但没人裁或 AI 定字的按 □；这册没清单文件但书目录在＝没填过（提示后放行），书目录都没有或表头不对＝停下。
+- 这本书在填字清单里还没有目录时：明显提示后按没填过放行，不停；只有清单根目录缺失、表头不对才停。
+- land-web 循环：停落名单行数比上次整跑少了（撤停）就不管票号没变、整册重跑；状态里记每册停落指纹（只认减少）。
+- land-web 框检查：缺省对所有书开（原只 汉书/后汉书/三国志/脉经）；`GUJI_LAND_FRAME_BOOKS` 可加减（`-书ID` 排除、`off` 只留四本）；读不出的只挡相关格并提示；AI 放行范围（COVERED）不变。
+- collect：册没有 ★main 产物包就跳过该册并记「册 N 无产物包，跳过」，其余册照收（`GUJI_COLLECT_NOPACK_SKIP=0` 关）；collect_all 的 rc≠0 报错带堆栈尾。
+
 ## [0.8.160] - 2026-12-25
 
 > 发版说明（GM2）：0.8.160 ＝ dev 头 2ee48c76 整体（总管令：发版从 dev 头直接切，别人的改动一起发）。要点：三史五组 3a 豁免默认清空（23bf0692），豁免判据缺 img_self／空列表不豁免（a5523163、269d1a98，开关仍全关）；补格前三项检查 ops/cell_add_gate（cb74280c，缺省开，GUJI_CELL_ADD_GATE=0 关）；MJ 指定旧 u 接回 uid/pin.py（GUJI_UID_PIN_LIST，缺省不设行为不变）；人裁「跟随格」标记（缺省干跑）；ops/revert_blank_cells；jobs_cache_dir：试跑／实验配置任务自动用独立缓存目录；94f7b2d7（字形库自动落库）**本版不带**（CV0＋CV3：auto_admit 路径没有首次字闸、跟随格没接，某字第一次入库必须用户定），在 rc 上回退，改好后随 0.8.161（含 CV0 的三处改进：干跑单列「改标 旧→新」、--u 只取 human、写前备份写后逐格读回）。**cv 钉升到 v0.12.38**（CV0 08:42Z：tag 3a526d1d，底库 b49，指纹对 v0.12.37 零变化）。注意：纳兰词 172:6 脏列图的根治在 cv 缓存层（v0.12.38 起读列图核摘要）。
