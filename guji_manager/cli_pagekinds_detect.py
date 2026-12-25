@@ -75,6 +75,16 @@ def _cmd_title_pin(args) -> int:
     return rc
 
 
+#: guanxian／juanti 页型要的最低 cv（CV1 #2882，v0.12.33）
+NEED_CV = (0, 12, 33)
+
+
+def _yaml_cv_pin(f: Path):
+    import re
+    m = re.search(r'^cv_version:\s*"?v?(\d+)\.(\d+)\.(\d+)', f.read_text(encoding="utf-8"), re.M) if f.exists() else None
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
 def cmd_pagekinds_detect(args) -> int:
     if getattr(args, "title_pin", None):
         return _cmd_title_pin(args)
@@ -114,6 +124,16 @@ def cmd_pagekinds_detect(args) -> int:
         todo = {k: [p for p in v if p not in bad] for k, v in todo.items()}
         todo = {k: v for k, v in todo.items() if v}
     swap = res.get("cover_swap") or {}
+    if (args.write or args.write_all) and (todo.get("guanxian") or todo.get("juanti") or swap.get("guanxian")) \
+            and not getattr(args, "allow_old_cv", False):
+        from ._cv import books_dir
+        pin = _yaml_cv_pin(Path(books_dir()) / f"{book.id}.yaml")
+        if pin is not None and pin < NEED_CV:
+            print(f"✗ 不写：册 yaml 钉的 cv 是 {'.'.join(map(str, pin))}，低于 {'.'.join(map(str, NEED_CV))}，认不得 guanxian／juanti 页型；"
+                  "写进去后旧 cv 一读配置就报「未知页型」，连拉原图都失败（史記 05 12-25）。"
+                  "这册的页型随换包一起写：先换钉 cv ≥ v" + ".".join(map(str, NEED_CV)) + "（或这张单子 --cv 指定）再写；"
+                  "确要现在写加 --allow-old-cv。", file=sys.stderr)
+            return 2
     if getattr(args, "swap_cover", False) and (args.write or args.write_all) and swap.get("guanxian"):
         from ._cv import books_dir
         f = Path(books_dir()) / f"{book.id}.yaml"
