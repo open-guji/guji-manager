@@ -1,1 +1,0 @@
-- 新增只读命令 python3 -m guji_manager.ops.stale_check <工作区id> <数据目录> <out.tsv> [--all] [--looks 看图.tsv]：用户最晚人裁 vs 在用刻例（CV4 脚本并入）。一律按「书＋册＋u」；整簇带出（via=cluster_follow/cluster_unknown）单列，不下算不算人裁的结论；--looks 给了才判库标＝图／≠图。(GM2 12-25)
