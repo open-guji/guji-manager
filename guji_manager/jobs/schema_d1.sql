@@ -72,6 +72,8 @@ CREATE INDEX IF NOT EXISTS job_finished ON job (finished_at DESC, id DESC) WHERE
 CREATE INDEX IF NOT EXISTS attempt_succeeded ON attempt (finished_at DESC) WHERE outcome = 'succeeded';
 CREATE INDEX IF NOT EXISTS attempt_live ON attempt (lease_until) WHERE finished_at IS NULL;
 CREATE INDEX IF NOT EXISTS attempt_mark ON attempt (mark) WHERE mark IS NOT NULL;
+-- 12-25：派单脚本按「最近收尾」查（finished_at > ?），原来每次扫全表约 3 万行
+CREATE INDEX IF NOT EXISTS attempt_finished ON attempt (finished_at) WHERE finished_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS event (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
