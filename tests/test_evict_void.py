@@ -89,3 +89,14 @@ def test_cli_dry_run_writes_nothing(tmp_path, capsys):
     bad.write_text("ws\tinstance_id\torig_at\twhy\tby\nW1\tv2:a\t2026-12-25T01:00:00Z\t\tKX\n", encoding="utf-8")
     assert V.main(["--store", str(tmp_path), "--ws", "W1", "--sheet", str(bad), "--apply"]) == 2
     assert p.read_text(encoding="utf-8") == before
+
+
+def test_void_must_point_at_real_eviction_not_another_void_row():
+    """作废记录指向另一条作废记录（链式／互指）不算：目标必须是真撤例行（GM2 12-25 复审）。"""
+    from guji_manager.ops.evict_void import make_reason, voided_instances
+    real = ("i1", "20261220000000", "wrong")
+    v1 = ("i1", "20261222000000", make_reason("20261220000000", "x", "y"))
+    assert voided_instances([real, v1]) == {"i1"}
+    v2 = ("i1", "20261224000000", make_reason("20261222000000", "x", "y"))          # 指向 v1（作废记录）
+    assert voided_instances([real, v1, v2]) == set()
+    assert voided_instances([("i1", "20261224000000", make_reason("20261299000000", "x", "y"))]) == set()   # 指向不存在的行

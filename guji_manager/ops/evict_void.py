@@ -58,7 +58,7 @@ def voided_instances(rows) -> set[str]:
         lst.sort(key=lambda x: x[0])
         at, reason = lst[-1]
         tgt = void_of(reason)
-        if tgt and tgt != at and any(a == tgt for a, _ in lst[:-1]):
+        if tgt and tgt != at and any(a == tgt and not void_of(r_) for a, r_ in lst[:-1]):      # 目标必须是真撤例行，不能指向另一条作废记录（GM2 12-25 复审）
             out.add(iid)
     return out
 
