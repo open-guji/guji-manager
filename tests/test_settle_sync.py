@@ -486,3 +486,12 @@ def test_pick_time_accepts_verbal_correction_only_when_complete_and_human():
     assert S.pick_time("human", None, f(vc), ts, shape="増") is None                    # 字对不上
     assert S.pick_time("human", None, f(vc), "2026-12-24T20:00:00Z", shape="增") is None  # 更正时间晚于事件写入
     assert S.pick_time("human", None, f(vc), ts) is None                                # 没给字
+
+
+def test_events_route_all_alias_and_default_stays_dry():
+    """events route：不给批次名缺省只演练；要全入得明写 --all（=--all-batches）。"""
+    import argparse
+    from guji_manager import cli_feedback
+    ap = argparse.ArgumentParser(); sub = ap.add_subparsers(); cli_feedback.add_parser(sub)
+    a = ap.parse_args(["events", "route", "--all"]); b = ap.parse_args(["events", "route", "--all-batches"]); c = ap.parse_args(["events", "route"])
+    assert a.all_batches and b.all_batches and not c.all_batches and not c.batch
