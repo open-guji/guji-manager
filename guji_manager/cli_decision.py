@@ -76,7 +76,7 @@ def _none_declared(args, table: str) -> int:
         if n:
             raise SystemExit("--none-count 只能写 0；有「都不是／看不清」点选就给 --none-tsv")
     else:
-        raise SystemExit("✗ 没交代「都不是／看不清」：页上点了这两项的格要用 --none-tsv 交一张表（挂待审），确实没有就显式写 --none-count 0")
+        raise SystemExit("✗ 没交代「都不是／看不清」：页上点了这两项的格要用 --none-tsv 交一张表（挂待审），确实没有就显式写 --none-count 0\n  例：guji decision from-artifact <ws> 点选表.tsv --none-count 0 --apply   （有就 --none-tsv 都不是看不清.tsv；表由 check_cluster.py --none-out 出）")
     if args.expect is not None:
         got = len(artifact_human.read_table(table)) + n
         if got != args.expect:
