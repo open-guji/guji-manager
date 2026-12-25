@@ -626,9 +626,26 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         bad = _pack_main_problem(ws, d)
     if bad:                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
         return None
-    if _alt_col_of(d, a):   # 备选切法列：包里这列的格号和书文（主切）差一格（首格 slot=-1），按号取会取到邻格；先停，等位置映射（CV4 1159，GM3 12-25）
-        return None
+    if _alt_col_of(d, a):
+        # 备选切法列：包里这列的格号（首格 slot=-1）和书文（主切号）差一格，按书文地址取会取到邻格（CV4 1159，GM3 12-25）。
+        # 有身份账时 a 已是账现行行（定字后 @altN 那份）里这个 u 的格号＝包里的备选号，位置映射就是 u；只要账这页现行行确实是
+        # 备选切法（cells_sha 的切分部分带 @alt）就放行；册没账（按书文地址取）或账这页不是备选切法一律照旧停（GM2 12-25）。
+        if led is None or "@alt" not in (_uid_page_sha(book, a) or ""):
+            return None
     return d, f"{d.name}:{a}"
+
+
+def _uid_page_sha(book: str, a: str) -> str | None:
+    """账现行行（该页）的 cells_sha 切分部分（「+」前）；读不到＝None。a＝页:列:格。"""
+    try:
+        import importlib
+        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
+        ledger_book_name = importlib.import_module("guji_manager.uid.ledger").ledger_book_name
+        led = _ledger(ledger_book_name(str(book)))
+        line = led.page(int(a.split(":")[0])) if led is not None else None
+        return str((line or {}).get("cells_sha") or "").split("+", 1)[0] or None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _alt_col_of(d, a: str) -> bool:
