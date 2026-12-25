@@ -55,6 +55,8 @@
 
 **「磨损、污渍」勾选（12-15）**：精校页字框图下的可选复选框＝票里 `no_glyph_lib: true`（整张票在 `extra._vote`）。`land-web`／`cellvotes` 落人裁事件时写进 `payload.no_glyph_lib`（只对 confirm／seg_defect／damaged；figure、unrec、nochar_ack 本来不进库不写），随 `extra` 原样进 text_decision。字形库消费者（`glyphdb_admit`、cv `book_lib_sync`、重放）认它：照常算已裁、不进字形库；book-text 里的字照常。已有同字人裁没标、新票勾了，算不同票、补写一条带标记的人裁；新票没勾不撤旧标记。
 
+**「异体字形」勾选（12-25，Sheldon）**：字认得出，但这个写法 Unicode 未收，所选的是最相近的字。票里 `approx: true`（edge 只认布尔 true）；`land-web`／`cellvotes` 落人裁事件时写 `payload.approx`（只对 confirm／seg_defect），即既有的「近似字」标记（overview#276）：书文里照填所选的字，近似说明出在侧表（`render.approx`），字形库 `consumers._apply_approx` 记近似标注（像某字但不是，不当该字的标准刻例）。与「磨损、污渍」可同时勾，互相独立。已有同字人裁没标而新票勾了，算不同票、补写。
+
 会员票规则（Sheldon 12-12）：匿名与 reader 的票**不自动落字**；reviewer／editor／admin 的票自动落——「自动」由 manager `land-web` 核完再做（见下），不是网站写入时直接当人裁。
 
 ## 五、落地流程（票 → 文本）

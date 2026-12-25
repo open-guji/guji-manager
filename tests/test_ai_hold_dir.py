@@ -60,6 +60,14 @@ def test_dev_404_means_absent_not_refuse(wheel_like, monkeypatch):
         D.read_text(p)
 
 
+def test_guard_problem_reports_missing(wheel_like, monkeypatch):
+    from guji_manager import ai_hold_guard as G
+    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")
+    G._cache.clear()
+    assert "取不到" in (G.problem() or "")
+
+
 def test_collocation_and_carve_refuse(wheel_like, monkeypatch):
     from guji_manager import collect, release_write_guard as W
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")

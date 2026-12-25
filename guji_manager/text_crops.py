@@ -173,7 +173,9 @@ def run(argv: list[str]) -> int:
             continue
         cs = load(d, "cell_shrink", pg)
         chars = None
-        for c in (cs or {}).get("char_index", {}).get("columns", []):
+        from .alt_cut import page_alt_cols, pick_columns
+        # 备选切法的列（char_decide.alt_cols）框要读 alt_columns，不能读 columns（CV0／CV4 12-25：框落邻格的根因）
+        for c in pick_columns((cs or {}).get("char_index", {}), page_alt_cols(d, pg), want=[key]):
             if any(ch["id"] == key for ch in c["chars"]):
                 chars = c["chars"]
         i = next((k for k, ch in enumerate(chars or []) if ch["id"] == key), None)

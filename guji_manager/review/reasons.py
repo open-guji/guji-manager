@@ -169,6 +169,8 @@ class Context:
     lib_split: Callable[[str], tuple[int, int]] | None = None   # 字 → (本书刻例数, 借来刻例数)，给 lib_missing 细分
     lib_own: Callable[[str], int] | None = None         # 字 → 本书版本的刻例数（n_confirmed）；L01–L03 边界用它
     gap_chars: dict = field(default_factory=dict)               # 字 → 缺件 detail（group_prompt:<组>／group_model:<组>）：书层缺文意提示词／字组模型时，该组的字没法判（见 `stage_gap_chars`）；没给＝空
+    ws: str | None = None                                       # 本批格所在书的 ws（护栏豁免按书开放，认不出＝全关）
+    cells_by_id: dict = field(default_factory=dict)             # id → Cell；guard_ref_exempt 查邻格用（整理本错位排除）
     glyph_pending: frozenset[str] = frozenset()                 # 私用码表里登记为「已判定待收」的永久编号；没给＝一个都不算
 
 
@@ -211,9 +213,10 @@ def _col(cid: str) -> str:
 
 
 def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=None, glyph_pending=(), edge_tier=None,
-                  lib_own=None, same_writing=None, gap_chars=None) -> Context:
-    ctx = Context(lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
+                  lib_own=None, same_writing=None, gap_chars=None, ws=None) -> Context:
+    ctx = Context(ws=ws, lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
                   edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing, gap_chars=dict(gap_chars or {}))
+    ctx.cells_by_id = {c.id: c for c in cells}
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
@@ -418,13 +421,93 @@ def _iron_near(c: Cell) -> bool:
     return "iron_near_pair" in c.codes or (isinstance(d, dict) and d.get("by") == "iron_near_pair")
 
 
+#: 3a 库护栏豁免（CV4 12-25，CV0 令「放宽 3a 护栏」）：护栏只看字形库、不看整理本，大／太 这类整理本字高度一边倒的登记形近对，
+#: 「整理本对齐字＝机器字＝库首位」时库护栏不再当形近存疑。范围＝cv 登记组里这几个**非同义形近组**；千干于子（zy）、己已巳（jys，
+#: ref_free）、傳傅（fc，盲看 3 路读成傅）、异体组不在内。证据：guard 拦的 144 格两模型盲看（二选＋开放读）大太 76 格全对、人眼核零错。
+#: **已开放字组名单，按书（ws）开**（CV0 12-25 定：只对三史开 dt rr wyu yr wm 五组；kou 不开；己已巳、千干、日曰、登记异体不开）。
+#: 别的书要用，先按同一标准量（每组「由拦变放」格看过 ≥30 格零错，不足 30 全看零错）再加一行。缺省（ws 不在表里／认不出 ws）＝全关。
+#: 回放／评测可用环境变量 `GUJI_GUARD_EXEMPT_GROUPS=dt,rr`（逗号分隔，对所有书）覆盖此表。
+#: 后四组样本小（rr 8、wyu 6、yr 3、wm 1 格），累计看图表与关组办法见 ai-team domain/CV/CV4/3a护栏放宽-1225/分组累计表.md。
+SANSHI_WS = ("988g25ri0x", "988g44mdch", "988g89tszv")     # 后汉书、三国志、汉书
+GUARD_EXEMPT_OPEN: dict = {w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
+
+
+def _ws_of_products(products_dir) -> str | None:
+    """`<工作区>/products` → ws（工作区目录名 `<ws>` 或 `<ws>-<书名>`）；认不出＝None。"""
+    try:
+        return Path(products_dir).resolve().parent.name.split("-")[0] or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _ws_from_env() -> str | None:
+    import os
+    w = os.environ.get("GUJI_WORKSPACE")
+    return Path(w).resolve().name.split("-")[0] if w else None
+
+
+def guard_exempt_groups(ws: str | None = None) -> tuple:
+    import os
+    v = os.environ.get("GUJI_GUARD_EXEMPT_GROUPS")
+    if v is not None:
+        return tuple(g.strip() for g in v.split(",") if g.strip())
+    ws = ws or _ws_from_env()
+    return tuple(GUARD_EXEMPT_OPEN.get(ws, ())) if ws else ()
+
+
+def _cell_neighbors(cid: str, by_id: dict) -> list:
+    """同列同子格（a／b）前后各一格（slot±1）的 Cell，没有的跳过。id＝「册:页:列:格号[a|b]」。"""
+    import re
+    m = re.match(r"^(.*:)(\d+)([ab]?)$", cid or "")
+    if not m:
+        return []
+    pre, slot, sub = m.group(1), int(m.group(2)), m.group(3)
+    return [by_id[k] for k in (f"{pre}{slot + d}{sub}" for d in (1, -1)) if k in by_id]
+
+
+def guard_ref_exempt(c: Cell, nbrs: list | None = None, ws: str | None = None) -> str | None:
+    """库护栏（LIB_GUARDS）能不能豁免：返回豁免所依的组 id，不能返回 None。条件全满足才豁免：
+    ①护栏值在 LIB_GUARDS；②整理本字存在、对位是 equal（不是 replace）、机器字＝整理本字＝库首位；
+    ③库第二名（≠机器字；护栏由它而起）与机器字同属 `guard_exempt_groups(ws)`（该书已开放的字组，缺省空＝全关；ws 不给就取环境变量 GUJI_WORKSPACE）里的同一个组（登记的非同义形近对）。
+    不含 coord_fallback／seal 等 lane 疑点（那些走自己的原因）：evidence.lane 非空的不豁免。
+    ④整理本错位排除（CV0 12-25，GM3 汉书夹注○：整理本少了圈、把「宋」对到圈格上，机器首选因圆圈刻例也读「宋」，「整理本＝机器首选」一起错）：
+    `nbrs`＝同列同子格前后各一格的 Cell（`_cell_neighbors`）。任一邻格整理本空着、而它的机器字＝本格机器字 → 不豁免。
+    **不传 nbrs 就没有这道检查**，调用方要传（GM2 判法、N01 判法都传；对位修好前必须传）。
+    注意：三者同字（整理本、机器首选、AI 字）不是三个独立证据，整理本错位时会一起错。"""
+    opened = guard_exempt_groups(ws)
+    if not opened:
+        return None
+    ev = c.evidence or {}
+    if ev.get("guard") not in LIB_GUARDS or ev.get("lane") or c.stage_gap:       # stage_gap（备选列键对不上等）：库候选不一定是本格的，不豁免
+        return None
+    for n in (nbrs or ()):
+        if n is not None and not n.has_ref and n.char and n.char == c.char:       # ④ 邻格整理本空、机器字与本格同字：疑整理本错位
+            return None
+    if not (c.has_ref and c.ref_op in ("equal", None) and c.char and c.char == c.ref and c.top == c.char):
+        return None
+    comps = [c.cands[1][0]] if len(c.cands) > 1 and c.cands[1] and c.cands[1][0] != c.char else []   # 引起护栏的是库第二名（第三名以后分差更远，大太 的 天／犬／夭 就在这里）
+    if not comps:
+        return None
+    try:
+        from .._cv import groups_registry_mod
+        GROUPS = groups_registry_mod.GROUPS
+    except Exception:  # noqa: BLE001 —— 没装 cv 就不豁免
+        return None
+    for gid in opened:
+        g = GROUPS.get(gid)
+        if g is not None and c.char in g.members and all(o in g.members for o in comps):
+            return gid
+    return None
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
+    exempt = guard_ref_exempt(c, _cell_neighbors(c.id, x.cells_by_id), x.ws)       # 整理本＝机器字＝库首位的登记形近对：库护栏豁免（CV4 12-25；邻格整理本空且机器字同字的不豁免，CV0 12-25）；铁形近对／近字组冲突照算
+    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
         return True
-    if not c.has_ref:
+    if not c.has_ref or exempt:
         return False
     pairs = _near_pairs()
     others = {c.char, *(cd[0] for cd in c.cands[:3] if cd)}
@@ -1305,7 +1388,7 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
     ctx = build_context(cells, lib_n=lib_counts(glyph_db) if glyph_db else None, are_variants=are_variants,
                         lib_split=lib_split_counts(glyph_db) if glyph_db else None, glyph_pending=glyph_pending,
                         lib_own=lib_own_counts(glyph_db) if glyph_db else None,
-                        edge_tier=tier, same_writing=same_writing, gap_chars=gap_chars)
+                        edge_tier=tier, same_writing=same_writing, gap_chars=gap_chars, ws=_ws_of_products(products_dir))
     out = {}
     for x, c in zip(doc.get("cells", []), cells):
         r = classify(c, ctx)

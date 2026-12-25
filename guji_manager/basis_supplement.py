@@ -278,6 +278,11 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         pp = ctx.pack_problem(vol) if hasattr(ctx, "pack_problem") else None
         if pp:
             return "跳过", f"{cls}要对现行包核，但包不能信：{pp}", old.id, None
+    if cls == BC.REF_SAME and ref is None:
+        from . import ai_hold as H
+        _sh = H.pack_shift_suspect(ctx.ws, vol, key, u) if hasattr(ctx, "ws") else None
+        if _sh:
+            return "跳过", _sh + "（整理本、机器首选、AI 字会一起错，不是三个独立依据；CV0 12-25）", old.id, None
     if cls == BC.REF_SAME and ref != ai:
         return "跳过", f"整理本字（取自现行包）「{ref or '包里这格取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
     if cls == BC.MACHINE_SAME and mach != ai:

@@ -296,7 +296,7 @@ def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
     # 注：末尾「五对在现有 are_variants 下也拦」的断言用自造的异体数据，不依赖本机 cv 的异体表版本
     """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
     import sys, types
-    monkeypatch.undo()
+    monkeypatch.undo(); monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
     assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
     from guji_manager import _cv
     monkeypatch.setitem(_cv.__dict__, "is_variant_hold_pair", lambda a, b: {a, b} == {"賓", "賔"})

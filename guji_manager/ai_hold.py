@@ -184,9 +184,21 @@ def _same_vol(a: str, b: str) -> bool:
     return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
 
 
+def guard_problem() -> str | None:
+    """放行／不落表删行闸（``ai_hold_guard``）的结论；没问题 None。读不出来（含模块出错）＝按有问题处理，不放。"""
+    try:
+        from . import ai_hold_guard as G
+        return G.problem()
+    except Exception as e:  # noqa: BLE001
+        return f"删行闸出错（{type(e).__name__}: {str(e)[:60]}），不落"
+
+
 def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
     """换包／land 落文本前的拦字表 {u: {不许从新包写进来的字}}：①已撤放行的旧字（``retracted``）；
     ②该 ws 在暂不落名单里有规则时，本册命中名单批次的 AI 级 confirm 值（同 u 无人裁才拦）。名单为空、读不到库就只剩①。"""
+    _g = guard_problem()
+    if _g:
+        raise RuntimeError(f"放行／不落表删行闸：{_g}；换包／落字停下，等人核")     # 换包、落字取拦字表时同一道闸
     out = {u: set(v) for u, v in retracted(ws, book).items()}
     if any(w == ws for w, _p, _r in hold_rules()):
         try:
@@ -391,6 +403,9 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
     if not self_review_enabled(ws):
         return False, "本书自审没对这本书启用"
+    _g = guard_problem()
+    if _g:
+        return False, f"放行／不落表删行闸：{_g}"
     if is_jiazhu_key(key):
         return False, "夹注半格不走本书自审（等第二证据口径）"
     if char in "己已巳":                    # 图上分不出（脉经 AI 格核查 12-24：抽 76 格，己／已／巳 7 格看不出），走文意，不走自审
@@ -618,12 +633,49 @@ def _pack_main_problem(ws: str, d) -> str | None:
     return None
 
 
+def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None = None) -> str | None:
+    """整理本错位疑（圈号格，CV0／GM3 12-25）：校记开头「○」整理本没有，对位把后一格的字对到了圈格上，机器首选又把圈读成同一个字，
+    于是「整理本同字＋机器首选同字」两条都假（汉书 39:60:8:9a、41:147:5:7b、31:87:5:16a，图上是圈）。
+    判法：本格整理本字＝机器首选字＝X，而同列相邻一格（前或后，夹注同 a／b 侧）整理本无字、机器首选也读成 X ⇒ 返回原因，否则 None。
+    只收紧：命中的格，整理本同字和机器首选同字都不当依据（pack_ref_char／pack_machine_char 返回 None）。真叠字（往往、○○）相邻格整理本有字，不命中。"""
+    try:
+        ref = ref_char_in_dir(d, cid) if ref is None else ref
+        mach = machine_char_in_dir(d, cid) if mach is None else mach
+        if not ref or ref != mach:
+            return None
+        head, pg, col, tail = cid.split(":")[0], cid.split(":")[1], cid.split(":")[2], cid.split(":")[3]
+        m = _re.match(r"(\d+)([ab]?)$", tail)
+        if not m:
+            return None
+        slot, sub = int(m.group(1)), m.group(2)
+        for dlt in (1, -1):
+            if slot + dlt < 1:
+                continue
+            nid = f"{head}:{pg}:{col}:{slot + dlt}{sub}"
+            if ref_char_in_dir(d, nid) is None and machine_char_in_dir(d, nid) == mach:
+                return f"整理本错位疑：本格整理本、机器首选都是「{ref}」，相邻格 {pg}:{col}:{slot + dlt}{sub} 整理本无字、机器首选也读「{mach}」（圈号格被对成邻格的字）"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def pack_shift_suspect(ws: str, book: str, key: str | None, u=None) -> str | None:
+    """这格是不是「整理本错位疑」（见 shift_suspect_in_dir）；读不到包＝None。"""
+    try:
+        pc = _pack_cell(ws, book, key, u)
+        return shift_suspect_in_dir(*pc) if pc else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
     """现行产物包里该格的整理本字（align_ref：chars→coord，备选切法按 alt 列换格）。格按 u 取书文现址对到包里的格 id（夹注半格带 a/b 后缀，同一把尺）；
     包没有、格对不上、u 与格键对不上、没字，一律 None（当不信）。"""
     try:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
+            return None
+        if shift_suspect_in_dir(*pc):          # 圈号格错位：这个「整理本字」是邻格的，当不信（12-25）
             return None
         return ref_char_in_dir(*pc)
     except Exception:  # noqa: BLE001
@@ -645,6 +697,8 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
     try:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
+            return None
+        if shift_suspect_in_dir(*pc):          # 圈号格错位：机器把圈读成邻格字，两条依据都不当（12-25）
             return None
         return machine_char_in_dir(*pc)
     except Exception:  # noqa: BLE001
@@ -761,7 +815,7 @@ def exemplar_is_self(matched_id: str | None, cell_key: str | None) -> bool:
 
 def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
     """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
-    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None
+    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None and not pack_shift_suspect(ws, book, key, u)   # 错位疑的格包读得到，不算「读不到」
 
 
 def registry_basis_class(ws: str, book: str, u) -> str | None:
@@ -1028,6 +1082,9 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
+    _g = guard_problem()
+    if _g:
+        return f"放行／不落表删行闸：{_g}"          # 「挡」类表被大量删行或取不到基线：AI 级落字整轮不落（人裁、读者票不走这里）
     if landed_only and new and cur != new and not (same is not None and cur and same(cur, new)):
         # 「只补记已落的字」的补写事件（GM4 basis-supplement landed_only，户/戸类机器测量）：书文现字≠AI 字时绝不靠它放行，补 □ 也不行
         return f"补记事件只认已落的字（landed_only）：书文现字「{cur or '空'}」≠ AI 字「{new}」，不能靠它放行，挂待审"

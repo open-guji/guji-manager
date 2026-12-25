@@ -477,6 +477,62 @@ def test_open_set_guard_is_near_form():
     assert _cls(cells, lib=lambda ch: 50) == [R.NEAR_FORM_GUARD, R.NEAR_FORM_GUARD]
 
 
+def test_guard_ref_exempt(monkeypatch):
+    """3a 库护栏豁免（CV4 12-25）：整理本对齐字＝机器字＝库首位、第二名与它同属登记的非同义形近组（大太 等）→ 不算形近护栏；
+    千干（zy）、傳傅（fc）、异体、lane 疑点、对位 replace、机器字≠整理本字 都不豁免。"""
+    from guji_manager.review.reasons import guard_ref_exempt
+
+    monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS", raising=False)
+    dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    assert guard_ref_exempt(dt0) is None                  # 认不出 ws＝全关
+    assert guard_ref_exempt(dt0, ws="988g25ri0x") == "dt"           # 三史（后汉书）开放 dt
+    assert guard_ref_exempt(dt0, ws="988g89tszv") == "dt"           # 汉书
+    assert guard_ref_exempt(dt0, ws="995ejelvk0") is None           # 全唐文：没开
+    monkeypatch.setenv("GUJI_WORKSPACE", "/x/988g44mdch-san-guo-zhi-wen-yuan-ge")
+    assert guard_ref_exempt(dt0) == "dt"                            # ws 取环境变量工作区目录名（三国志）
+    monkeypatch.delenv("GUJI_WORKSPACE")
+    kou = Cell(id="v:1:1:10", char="國", ref="國", ref_op="equal", cands=[["國", .999], ["園", .985]], evidence={"guard": "conflict"})
+    assert guard_ref_exempt(kou, ws="988g25ri0x") is None           # kou 不开
+    from guji_manager.review.reasons import _ws_of_products
+    assert _ws_of_products("/home/user/guji-workspace/988g44mdch-san-guo-zhi-wen-yuan-ge/products") == "988g44mdch"
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt,wyu,rr,kou,wm,yr,zy,fc")      # 测试：开全部候选组（连 zy／fc 也开，验证自身的排除条件）
+    assert guard_ref_exempt(dt0) == "dt"
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "rr")
+    assert guard_ref_exempt(dt0) is None                  # 只开 rr：dt 不放
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt,wyu,rr,kou,wm,yr")
+
+    def mk(ch, ref, cands, guard="conflict", **kw):
+        return Cell(id="v:1:1:1", char=ch, ref=ref, ref_op=kw.pop("ref_op", "equal"), cands=cands, evidence={"guard": guard, **kw.pop("ev", {})}, **kw)
+
+    dt = mk("大", "大", [["大", .999], ["太", .985], ["天", .971]])
+    assert guard_ref_exempt(dt) == "dt"
+    assert _cls([dt], lib=lambda ch: 50) != [R.NEAR_FORM_GUARD]
+    # ④ 整理本错位排除：邻格整理本空、机器字与本格同字 → 不豁免（汉书夹注○：宋）
+    from guji_manager.review.reasons import _cell_neighbors
+    nb_bad = Cell(id="v:1:1:9", char="大", ref=None)
+    nb_ok = Cell(id="v:1:1:11", char="太", ref="太")
+    by = {c.id: c for c in (nb_bad, nb_ok)}
+    me = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    assert [n.id for n in _cell_neighbors("v:1:1:10", by)] == ["v:1:1:11", "v:1:1:9"]
+    assert guard_ref_exempt(me, _cell_neighbors(me.id, by)) is None
+    assert guard_ref_exempt(me, [nb_ok]) == "dt"
+    assert guard_ref_exempt(me, [Cell(id="v:1:1:9", char="天", ref=None)]) == "dt"          # 邻格整理本空但机器字不同：不算
+    assert _cls([me, nb_bad], lib=lambda ch: 50)[0] == R.NEAR_FORM_GUARD      # N01 经 Context 取邻格：错位嫌疑不放
+    assert _cls([me, nb_ok], lib=lambda ch: 50)[0] != R.NEAR_FORM_GUARD
+    assert guard_ref_exempt(mk("人", "人", [["人", .99], ["入", .98]], "never_match")) == "rr"
+    assert guard_ref_exempt(mk("千", "千", [["千", .999], ["干", .998]])) is None                 # zy：千干混用，不豁免
+    assert guard_ref_exempt(mk("傳", "傳", [["傳", .999], ["傅", .99]], "never_match")) is None     # fc
+    assert guard_ref_exempt(mk("大", "太", [["大", .999], ["太", .985]])) is None                   # 机器字≠整理本字
+    assert guard_ref_exempt(mk("大", "大", [["太", .999], ["大", .985]])) is None                   # 库首位≠机器字
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], ref_op="replace")) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["天", .985]])) is None                   # 第二名不在登记组
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], ev={"lane": {"lane": "coord_fallback"}})) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], guard=None)) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], stage_gap="alt_cols")) is None
+    # 铁形近对降级照算
+    assert _cls([mk("大", "大", [["大", .999], ["太", .985]], doubts=["iron_near_pair"])], lib=lambda ch: 50) == [R.NEAR_FORM_GUARD]
+
+
 def test_ref_suspect_unit():
     """ref_suspect（A32 D01 11-06）：只比库首位与整理本字在整理本上下文里的相邻二字次数，整理本这一格自己不算。"""
     from collections import Counter

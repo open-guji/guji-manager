@@ -591,8 +591,8 @@ def classify_undone(p: dict, cur: str | None, prior: dict | None, same=lambda a,
 def vote_payload(v: dict) -> dict:
     from .feedback.web_votes import payload_of
     from .feedback.web_votes import vote_char
-    from .feedback.web_votes import vote_worn
-    return payload_of(v.get("choice") or "char", vote_char(v), v.get("alt") or "", v.get("unk") or "", vote_worn(v)) or {}
+    from .feedback.web_votes import vote_approx, vote_worn
+    return payload_of(v.get("choice") or "char", vote_char(v), v.get("alt") or "", v.get("unk") or "", vote_worn(v), vote_approx(v)) or {}
 
 
 def is_reader_vote(v: dict) -> bool:
@@ -621,6 +621,8 @@ def same_ruling(prior: dict, v: dict) -> bool:
     if v.get("choice") in NOCHAR_CHOICES:
         return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
     if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
+        return False
+    if v.get("approx") is True and not prior.get("approx"):                  # 新票勾了「异体字形」，已有人裁没标：补写
         return False
     return prior.get("shape") == v.get("char")
 
@@ -793,7 +795,7 @@ def seg_char_confirm_payload(v: dict, base: dict) -> dict | None:
     ch = v.get("char") or ""
     if v.get("choice") not in W.SEG_CHOICES or len(ch) != 1 or v.get("pick_src") not in W.SEG_PICK_LAND or not W._is_owner_vote(v):
         return None
-    cp = {k: base[k] for k in base if k not in ("v", "quality", "reason", "shape", "guess", "alt", "unk", "no_glyph_lib")}
+    cp = {k: base[k] for k in base if k not in ("v", "quality", "reason", "shape", "guess", "alt", "unk", "no_glyph_lib", "approx")}
     cp.update({"v": "confirm", "shape": ch, "note": (base.get("note") or ""), "via_seg_choice": v.get("choice")})
     return cp
 

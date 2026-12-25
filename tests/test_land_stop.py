@@ -506,8 +506,7 @@ def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, mo
     L._bad.clear()                                           # 前面的用例留下的坏行记录别带进来
     (tmp_path / L.PAGES_F.name).write_text("书\tws\t册\t页\n史記\t988g3f0wsu\t12\t99\n", encoding="utf-8")
     (tmp_path / L.US_F.name).write_text("书\tws\t册\t页\tu\n", encoding="utf-8")
-    assert L.check("988g3f0wsu", "12", 99) is None or "缺失" in (L.check("988g3f0wsu", "12", 99) or "")   # 换图待核缺 → 读不出
-    assert "缺失" in (L.check("988g3f0wsu", "12", 5) or "")
+    assert "缺失" in (L.check("988g3f0wsu", "12", 5) or "")                  # 缺换图待核 → 读不出，登记过的书不落
     (tmp_path / L.HOLD_F.name).write_text("书\tws\t册\t页\n", encoding="utf-8")
     (tmp_path / L.REVIEWED_F.name).write_text("书\tws\t册\n", encoding="utf-8")
     L._cache.clear()

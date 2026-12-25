@@ -70,6 +70,16 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
         (d / (f.name + ".part")).write_bytes(r.stdout)
+    from . import ai_hold_guard as _G
+    if _G.enabled():                       # 停落名单也是「挡」类：删行闸（掉半＝整轮不落；取不到基线＝不落；掉一成以上的被删行补回）
+        for f in (PAGES_F, US_F):
+            r = _G.check(f.name, (d / (f.name + ".part")).read_text(encoding="utf-8"))
+            if r["stop"]:
+                return None, f"{_FETCH_ERR}：{r['stop']}"
+            if r["restore"]:
+                with open(d / (f.name + ".part"), "a", encoding="utf-8") as fh:
+                    fh.write("\n" + "\n".join(r["restore"]) + "\n")
+                print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
     for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))

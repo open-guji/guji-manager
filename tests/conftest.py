@@ -16,7 +16,8 @@ def _allow_anon_submit(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_ai_hold_guard_network(monkeypatch):
-    """tools/dianjiao 名单测试默认只读本机检出，不联网取 dev。"""
+    """放行表删行闸（ai_hold_guard）要连 dev 取历史；测试默认关，专测它的用例自己 setenv 开。"""
+    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
     monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")   # 名单只读本机检出，不联网取 dev（专测 ai_hold_dir 的用例自己改）
 

@@ -140,12 +140,14 @@ def latest_votes(votes: list[dict], site_book: str, rev: str, *, u_any_rev: bool
     return sorted(best.values(), key=lambda v: (cell_order(v["a"]), v.get("ts") or 0)), dict(dropped)
 
 
-def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "", no_glyph_lib: bool = False) -> dict | None:
+def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "", no_glyph_lib: bool = False, approx: bool = False) -> dict | None:
     """``no_glyph_lib``：网站「磨损、污渍」勾选（12-15）。字认得出、照常定字，只是这张图不进字形库、不当训练样本；
     只对带图块的定字类（confirm／seg_defect／damaged）有意义，其余档（figure、unrec、nochar_ack…）本来就不进库，不写。"""
     p = _payload_of(choice, char, alt, unk)
     if p is not None and no_glyph_lib and p.get("v") in ("confirm", "seg_defect", "damaged"):
         p["no_glyph_lib"] = True
+    if p is not None and approx and p.get("v") in ("confirm", "seg_defect"):
+        p["approx"] = True     # 「异体字形」勾选（12-25）：Unicode 没收这个字形，所定的字是最相近的；正文照填，近似侧表／字形库近似标注认它（render.approx、consumers._apply_approx）
     return p
 
 
@@ -188,6 +190,11 @@ def vote_char(v: dict) -> str:
         # 字与现字相同的落了也是原字，照旧
         return ""
     return ch
+
+
+def vote_approx(v: dict) -> bool:
+    """票上「异体字形」勾选（edge `approx`，只认 True）。"""
+    return v.get("approx") is True
 
 
 def vote_worn(v: dict) -> bool:
@@ -268,6 +275,8 @@ def same_verdict(p: dict, q: dict, same=None) -> bool:
     """``same``：同字判定（charnorm）；``shape`` 归一后相同算一致（别／別），其余字段照旧字面比。"""
     eq = same or (lambda a, b: a == b)
     keys = ("v", "quality", "reason")
+    if q.get("approx") and not p.get("approx"):                 # 新票勾了「异体字形」而已有人裁没标：同理补写
+        return False
     if q.get("no_glyph_lib") and not p.get("no_glyph_lib"):     # 新票勾了「磨损、污渍」而已有人裁没标：要补写（反过来旧标记不因新票没勾而撤，免得老事件全被重写）
         return False
     if bool(p.get("unk")) != bool(q.get("unk")):      # 图片格 vs 无法识别字（同是 v=figure）：不算一致；描述改了不算推翻
@@ -474,7 +483,7 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         unk = next((str(v["unk"]).strip() for v in sorted(real, key=lambda v: v.get("ts") or 0, reverse=True)
                     if (v.get("unk") or "").strip()), "") if choice == "unrec" else ""
         worn = any(vote_worn(v) for v in sorted(real, key=lambda v: v.get("ts") or 0, reverse=True)[:1])   # 同格取最新一票的勾选
-        p = payload_of(choice, char, alt, unk, worn)
+        p = payload_of(choice, char, alt, unk, worn, any(vote_approx(v) for v in sorted(real, key=lambda v: v.get("ts") or 0, reverse=True)[:1]))
         if p is None:
             out.skipped.append((a, f"{choice} 档不写"))
             continue
