@@ -138,11 +138,6 @@ def test_nbr_mask_fill_list_and_substitute(tmp_path, monkeypatch):
     fl.write_text("书\t册\tu\t卡状态\n三国志\t1\t3\t开着\n三国志\t1\t5\t已关/撤\n三国志\t1\t6\t关\n史記\t1\t2\t开着\n", encoding="utf-8")
     m = WB._NbrMask("ws", str(tmp_path / "fill_first_choice_vol*.tsv"), "三国志")
     assert m.mask_for("1", seq, 4, 3) == {3, 5}               # 开着、含「撤」的按 □；明写「关」的（6）照给；别的书（史記 u2）不算
-    from guji_manager import ai_hold as H
-    monkeypatch.setattr(H, "pack_machine_char", lambda ws, vol, cid, u: {"5": "己", "6": "X"}.get(cid.split(":")[-1]))
-    m2 = WB._NbrMask("ws")
-    assert m2.mask_for("1", seq, 4, 3) == {5}                 # 替代条件：卡开着且现字＝机器首选（6 的机器首选≠现字，不动）
-    assert m2.stat["换成□"] == 1
 
 
 def test_nbr_mask_default_list_live_card_state(monkeypatch, tmp_path):
@@ -172,8 +167,13 @@ def test_nbr_mask_missing_list_distinguishes_never_filled_from_unreadable(monkey
     m = WB._NbrMask("wsY")
     assert m._auto_us("07") == set()                         # 书目录在、这册没文件＝没填过：放行并提示
     monkeypatch.setattr(BT, "fill_list_path", lambda t, v: tmp_path / "nope" / "f.tsv")
+    root = tmp_path / "nope"; root.mkdir()                   # 根目录在、这本书还没有目录：明显提示后放行，不停
+    monkeypatch.setattr(BT, "fill_list_path", lambda t, v: root / t / "f.tsv")
     m2 = WB._NbrMask("wsZ")
-    assert m2._auto_us("07") is None                         # 书目录都没有：该有读不到 → 走替代条件（读开卡表，读不到就停）
+    assert m2._auto_us("07") == set()
+    monkeypatch.setattr(BT, "fill_list_path", lambda t, v: tmp_path / "gone" / t / "f.tsv")   # 根目录整个缺失：停
+    with pytest.raises(SystemExit):
+        WB._NbrMask("wsQ")._auto_us("07")
     monkeypatch.setattr(BT, "read_fill_list", lambda t, v: (_ for _ in ()).throw(ValueError("表头不对")))
     with pytest.raises(SystemExit):
         WB._NbrMask("wsY")._auto_us("08")

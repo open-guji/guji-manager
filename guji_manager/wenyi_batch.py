@@ -184,9 +184,9 @@ class _NbrMask:
     缺省读 manager 仓的换包填字清单 ``guji_manager/data/fill_first_choice/<书 id>/fill_first_choice_volNN.tsv``（``swap.booktext.read_fill_list``，GM2 12-25，
     换包提交后自动并入）：清单里的格，**按卡号现查**卡还开着、或查不到（读不到库也算）、或卡已关但这格没有人裁／AI 的 confirm（只是流程关卡，字没定）→ 按 □；
     卡已关且有人裁／AI 的 confirm 定了字的才照给。清单里的「卡状态」是出清单时的，不信。
-    这册没有清单文件：书目录在（别的册填过）＝这册没填过，放行并提示一句；书目录都没有＝该有读不到，停下。表头不对也停。
+    这册没有清单文件：书目录在（别的册填过）＝这册没填过，放行并提示；这本书还没有目录＝明显提示后放行（GM2 补目录前不卡书线）；只有清单根目录整个缺失、表头不对才停。
     ``fill_list``（--fill-list，可多个文件逗号隔开／通配符，表头 书／册／u 即可，可带「卡状态」列）只在手工给时用，覆盖缺省，不现查卡。
-    没清单也没有书目录时才用替代条件：卡开着且书文现字＝包里机器首选（读开卡表，读不到就停）。"""
+    手工 --fill-list 才不读缺省清单；替代条件（卡开着且书文现字＝包里机器首选）已不再用。"""
 
     def __init__(self, ws: str, fill_list: str | None = None, book: str | None = None):
         self.ws = ws
@@ -249,11 +249,15 @@ class _NbrMask:
         try:
             rows = read_fill_list(self.ws, v)
         except FileNotFoundError:
-            if fill_list_path(self.ws, v).parent.is_dir():
+            d = fill_list_path(self.ws, v).parent
+            if d.is_dir():
                 print(f"ℹ 册 {v}：manager 填字清单里没有这册（别的册填过），按没填过处理", file=sys.stderr)
-                self._auto[v] = set()
+            elif d.parent.is_dir():
+                print(f"⚠⚠ 书 {self.ws}：manager 填字清单（data/fill_first_choice）里还没有这本书的目录——"
+                      f"不知道这本书换包时填没填过首选字，本次按「没填过」放行；请找 GM2 确认并补目录或放空目录", file=sys.stderr)
             else:
-                self._auto[v] = None
+                raise SystemExit(f"✗ manager 里没有填字清单根目录 {d.parent}（版本不带 data/fill_first_choice？）：升到带它的版本再 prep")
+            self._auto[v] = set()
             return self._auto[v]
         except ValueError as e:
             raise SystemExit(f"✗ 填字清单读不了（{e}）；不默默照旧，请找 GM2")
