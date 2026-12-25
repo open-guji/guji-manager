@@ -76,3 +76,27 @@ def message(lost: list[dict]) -> str:
             + "\n  ".join(parts)
             + "\n先别推：guji db pull --force 把这几册待审重新拉下来（或从备份合并回来），再重做你的改动；"
               "确要删卡才加 --allow-delete。")
+
+
+#: 按行号当主键、没有卡 id 可核的逐行日志表（读者反馈、意见池、AI 分析摘要等）：一个文件一次被删掉一半以上、
+#: 且至少删 LOG_SHRINK_MIN 行，视同被小文件覆盖（门槛取宽，压缩／整理不误拦；pending_items 另按卡 id 精确核）。
+LOG_SHRINK_MIN = 20
+LOG_SHRINK_TABLES = ("list_rows", "ai_notes")
+
+
+def shrunk_log_files(existing_keys, deletes) -> list[dict]:
+    """``existing_keys``＝库里这张表现有行的主键 (src_path, src_line)，``deletes``＝这次要删的主键。"""
+    n_old: dict[str, int] = defaultdict(int)
+    n_del: dict[str, int] = defaultdict(int)
+    for k in existing_keys:
+        n_old[k[0]] += 1
+    for k in deletes:
+        n_del[k[0]] += 1
+    return [{"file": rel, "old": n_old[rel], "deleted": n}
+            for rel, n in sorted(n_del.items()) if n >= LOG_SHRINK_MIN and n * 2 >= n_old[rel]]
+
+
+def log_message(tbl: str, shrunk: list[dict]) -> str:
+    shown = "；".join(f"{PurePosixPath(x['file']).name}：库里 {x['old']} 行、这次要删 {x['deleted']} 行" for x in shrunk[:8])
+    return (f"{tbl} 有文件被删掉一半以上的行，拒推（本地文件像是被换成了小文件）：{shown}。"
+            "先 guji db pull --force 重新拉下来或从备份合并回来再重做改动；确要删才加 --allow-delete。")

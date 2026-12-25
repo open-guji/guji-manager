@@ -596,6 +596,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         uid_unmain: list[dict] = []
         pending_nc: list[dict] = []
         pending_lost: list[dict] = []
+        log_shrunk: list[str] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -620,6 +621,10 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                 if tbl == "pending_items" and not allow_delete and (plan.deletes or plan.updates):
                     pending_lost += _pending_shrink.check_push(
                         cur, sc.ws, {k[0] for k in plan.deletes} | {r.src_path for r in plan.updates}, by_tbl[tbl])
+                if tbl in _pending_shrink.LOG_SHRINK_TABLES and not allow_delete and plan.deletes:
+                    _sh = _pending_shrink.shrunk_log_files(existing, plan.deletes)
+                    if _sh:
+                        log_shrunk.append(_pending_shrink.log_message(tbl, _sh))
                 if tbl == "file_chunks":
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
                 elif tbl == "glyph_admissions" and (plan.inserts or plan.updates):
@@ -690,6 +695,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     f"{' …' if len(voids) > 20 else ''}。\n"
                     f"该保留人裁的格改用 guji glyph-db keep-human；确要作废，先 --dry-run 演练、把清单给用户看，"
                     f"用户点头后带 --approve-voids {fp}（或 {APPROVE_VOIDS_ENV}={fp}）实推。清单变了指纹就变，要重新演练。")
+        if log_shrunk:
+            raise DeleteRefused("\n".join(log_shrunk))
         if pending_lost:
             raise DeleteRefused(_pending_shrink.message(pending_lost))
         if refused:
