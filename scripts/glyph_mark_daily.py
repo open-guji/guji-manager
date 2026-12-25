@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+#: 已知待核（不报警、也不算一致）：书 → 说明。殿本 approx 1,414 条（事件库有、book-text 标注层没有）由拆字线核含义后再定补不补（12-25）。
+KNOWN_PENDING = {"96mid1ogzk": "approx 约 1,414 条事件未进标注层，拆字线核含义中"}
 DEFAULT_BOOKS = ["988g3f0wsu", "995ejelvk0", "96mid1ogzk", "988mhdsvsz", "98y6h42f41", "988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"]
 
 
@@ -52,7 +54,8 @@ def main(argv=None) -> int:
             dc = decision_counts(db, b)
         except Exception as e:  # noqa: BLE001
             dc = {"err": str(e)[:80]}
-        print(f"{b}：勾选票的条目 {res.get('glyph_votes', 0)}；决定事件 {dc}；对不上 {len(lines)}")
+        known = f"；已知待核：{KNOWN_PENDING[b]}" if b in KNOWN_PENDING else ""
+        print(f"{b}：勾选票的条目 {res.get('glyph_votes', 0)}；决定事件 {dc}；对不上 {len(lines)}{known}")
         bad += lines
     for ln in bad:
         print("⚠", ln)
