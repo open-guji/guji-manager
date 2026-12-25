@@ -471,3 +471,13 @@ def test_recheck_closes_on_page_pick_newer_than_recheck_but_keeps_older():
 def test_cell_file_derived_event_takes_pick_time_of_its_source(monkeypatch):
     # load_events 里「点名落字」事件（note=evt_<批>）取出处点选事件的点选时间；这里只测 pick_time 对重问页的识别，派生匹配走集成干跑
     assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", "{}"), "2026-12-24T06:43:47Z") == "2026-12-24T06:43:47Z"
+
+
+def test_recheck_not_closed_by_vote_without_char():
+    """复审卡只认给出字的票：unrec／空确认不关，有字的票照关（GM2 12-25，aed0b161 的最小并入）。"""
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-11-25T00:00:00Z")
+    late = "2026-11-26T00:00:00Z"
+    assert S.plan([it], [dict(_ev("a", 9, "46:5:1:1", late), v="unrec")]) == []
+    assert S.plan([it], [dict(_ev("b", 9, "46:5:1:1", late), v="confirm")]) == []              # 空确认：没有 shape
+    out = S.plan([it], [dict(_ev("c", 9, "46:5:1:1", late), v="confirm", shape="甲")])
+    assert out and out[0]["event"]["id"] == "c"

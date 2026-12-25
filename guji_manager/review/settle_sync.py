@@ -97,6 +97,12 @@ HOLD_FP = "settle_hold_fp"
 HOLD_OFF = "settle_hold_off"
 
 
+def _no_answer(e: dict) -> bool:
+    """这条票没给出字：v 是 unrec／seg_defect／damaged，或 confirm 却没有字（空值）。（照 manager dev aed0b161，GM4 12-25 单独并入）"""
+    v = e.get("v")
+    return v in KEEP_PREFIX or (v == "confirm" and not e.get("shape"))
+
+
 def _cands_fp(doc: dict) -> str:
     return json.dumps([doc.get("cands"), doc.get("alt")], ensure_ascii=False, sort_keys=True, default=str)
 
@@ -238,6 +244,15 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 why_open("命中的裁定都被夹注 AI 闸挡下")
         if not hits:
             continue
+        if bool((it.get("doc") or {}).get("recheck")):
+            # 复审卡只认「给出了字」的新票：看不清（unrec）、切坏、残坏、空值票不是答案，不能把复审单关掉（票本身留着；GM2 12-25）
+            ans = [e for e in hits if not _no_answer(e)]
+            if not ans:
+                if stats is not None:
+                    stats["noanswer_kept"] = stats.get("noanswer_kept", 0) + 1
+                why_open("复审卡：只有没给出字的票（看不清／切坏／残坏／空值），不关")
+                continue
+            hits = ans
         ev = max(hits, key=_ev_rank)
         rc = bool((it.get("doc") or {}).get("recheck"))
         if it.get("id") in skip_items():
