@@ -1,1 +1,0 @@
-- 测试：存包相关 7 个用例（test_pack_purity、test_pack_unchanged、test_products_diff_pack_p5）改用假包，干净 CI 机拉不到发布版向量包也不再红（cv v0.12.41 CI）；出包前检查本身没改、不放松，新增一条单测钉住「拉不到发布版向量包必停」。

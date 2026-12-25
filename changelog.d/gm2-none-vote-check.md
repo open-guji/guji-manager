@@ -1,1 +1,0 @@
-- 新增只读检查 ops/none_vote_check.py：点选页（pick2／refvotes／整簇页）点了『都不是／看不清』后，书文仍是被否的字、又没有开着的待审卡、也没有点选之后的人裁＝漏挂；输入 --events 事件.jsonl 或 --tsv 点选表，--out 出清单，漏挂>0 退出码 3；--open --apply 对漏挂格调 reopen_cards 开卡。reopen_cards 加 note／src 参数。GM4 收票后调用并报警。(GM2 12-25，CV0 代 A20 要求)
