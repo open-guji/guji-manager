@@ -6,10 +6,11 @@ def _t(n):
     return "\n".join(f"行{i}" for i in range(n))
 
 
-def test_analyze_half_drop_stops_ten_percent_restores_verified_skips():
+def test_analyze_half_drop_restores_empty_stops_verified_skips():
     hist = [("aaaaaaa1", _t(8)), ("bbbbbbb2", _t(20))]                       # 20→8：掉一半以上
     r = G.analyze("AI不落格.tsv", _t(8), hist)
-    assert r["stop"] and "aaaaaaa1"[:8] in r["stop"]
+    assert not r["stop"] and len(r["restore"]) == 12 and "aaaaaaa1" in r["msgs"][0]      # 掉一半以上也只补回被删行、不停整轮
+    assert G.analyze("AI不落格.tsv", "", hist)["stop"]                                    # 表读成空才整轮停
     hist = [("aaaaaaa1", _t(17)), ("bbbbbbb2", _t(20))]                      # 20→17：掉一成以上、不到一半
     r = G.analyze("AI不落格.tsv", _t(17), hist)
     assert not r["stop"] and r["restore"] == ["行17", "行18", "行19"]

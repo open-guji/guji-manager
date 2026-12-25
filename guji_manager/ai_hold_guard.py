@@ -2,7 +2,8 @@
 
 「挡」类表（删了行就等于放行）：AI不落格、不落人裁格、暂不落AI批次、撤放行格、不进字形库批名、停落名单-页、停落名单-u、暂缓册、夹注格AI暂停。
 看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
-- 一次提交让行数掉一半以上（原来 >10 行）→ 疑误删／截断，**整轮不落**（stop）；
+- 掉一成以上（含一半以上，原来 >10 行）：被删的行补回照旧挡，只影响涉及的书和册（协调者 12-25 01:29Z：不再因掉一半整轮停）；
+- 整轮不落只留给：取不到基线、表读成空；
 - 掉一成以上、不到一半 → 被删的行仍当作还在（restore；本机检出副本里补回、照旧挡着，**不停整轮**）并报是哪次提交删的；不设期限，没登记就一直挡；
 - 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
 - 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
@@ -53,15 +54,14 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         if any(sha.startswith(v) for v in verified if len(v) >= 7):
             continue
         n, o = len(_lines(new)), len(_lines(old))
-        if o > 10 and n * 2 < o:
-            out["stop"] = f"{name} 提交 {sha[:8]} 让行数掉了一半以上（{o}→{n}），疑误删／截断，这一轮不落，等人核（核过把提交号登进 {VERIFIED}）"
-            return out
-        if o > 10 and n * 10 < o * 9:
+        if o > 10 and n * 10 < o * 9:        # 掉一成以上（含掉一半以上）：这些表都是按行（书、册、格）的，知道删了哪几行——只把被删的行补回照旧挡，只影响涉及的书和册，不停整轮
             newset = set(_lines(new))
             gone = [l for l in _lines(old) if l not in newset and l not in cur and l.strip() and not l.startswith("#")]
             out["msgs"].append(f"{name} 提交 {sha[:8]} 删了 {len(gone)} 行（{o}→{n}）")
             if name in BLOCKS:
                 out["restore"] += gone
+    if not cur_text.strip() and history and len(_lines(history[-1][1])) > 10:
+        out["stop"] = f"{name} 现在是空表（历史上有 {len(_lines(history[-1][1]))} 行），疑被清空／截断，这一轮不落"
     return out
 
 
