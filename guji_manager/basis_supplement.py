@@ -70,6 +70,11 @@ class Ctx:
             self._vols[vol] = Vol(self.ws, vol)
         return self._vols[vol].by_u.get(int(u))          # (址, 字) 或 None
 
+    def vol_unlanded(self, vol: str) -> bool:
+        """这册在 book-text 里一格都没有（还没首发入库）。"""
+        self.cur(vol, -1)
+        return not self._vols[vol].by_u
+
     def pack_ref(self, vol, key, u):
         from . import ai_hold as H
         return H.pack_ref_char(self.ws, vol, key, u)
@@ -146,6 +151,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
     got = ctx.cur(vol, u)
     if got is None:
+        if ctx.vol_unlanded(vol):
+            return "跳过", "本册未入书文，首发前再补（首发导出不读 AI 事件、开着待审的格出 □；首发后 AI 字照样过依据闸，没补依据的挂待审）", old.id, None
         return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
     addr, cur = got
     key = str(old.target.key)

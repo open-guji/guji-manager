@@ -197,3 +197,10 @@ def test_measure_on_unlisted_variant_only_when_already_landed_and_three_items(mo
     # 过了清单的照收，不带 landed_only，也不要求三样
     r, _, _, plan = one(_row(**base), [_ai(shape="户")], Ctx(cur="戸", ref="戸", mach=None, clf=True))
     assert r == "写" and "landed_only" not in plan["payload"]
+
+
+def test_unlanded_volume_hint():
+    from guji_manager import basis_supplement as BS
+    class V:  by_u = {}
+    ctx = BS.Ctx.__new__(BS.Ctx); ctx._vols = {"2": V()}
+    assert ctx.vol_unlanded("2")
