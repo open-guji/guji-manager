@@ -571,13 +571,43 @@ def _bare_key(key: str | None) -> str | None:
     return ":".join(parts) if len(parts) == 3 else None
 
 
+_UID_INV: dict = {}
+
+
+def _uid_ledger(book: str) -> dict | None:
+    """册的身份账现行切分的 {u: 格号（不带册前缀）}；册没账＝None（调用方走按格号的老路）。按账文件修改时间缓存。"""
+    try:
+        import importlib       # 晚绑定：ai_hold 不能静态 import cell_ref／uid.ledger（会拉进 import 环，test_import_cycles）
+        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
+        ledger_book_name = importlib.import_module("guji_manager.uid.ledger").ledger_book_name
+        led = _ledger(ledger_book_name(str(book)))
+        if led is None or not led.exists:
+            return None
+        k = (led.book, getattr(led, "path", None) and led.path.stat().st_mtime_ns)
+        hit = _UID_INV.get(k)
+        if hit is None:
+            hit = _UID_INV[k] = {int(u): c for c, u in led.u_map().items()}
+        return hit
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
     """(册产物目录, 包里的格 id)。u 给了：书文现址（按 u）必须＝事件的格键，否则 None（防 a/b 取反、错格、换包后串格）；没给 u 不核（只供测试）。"""
     a = _bare_key(key)
     d = _pack_vol_dir(ws, book)
     if not a or d is None:
         return None
-    if u is not None and _cur_addr(ws, book, u) != a and not _unlanded_u_ok(ws, book, a, u):
+    # 按 u 对包（CV0 12-25 1094）：有些册书文是旧切分、包已重切，格号对不上。册有身份账：包里的格 ＝ 账现行切分里这个 u 的格号，
+    # 取不到 u、账里没有这个 u 一律停（None），不退回按格号。册没有账的书照旧按格号＋书文现址核。
+    led = _uid_ledger(book)
+    if led is not None:
+        if u is None:
+            return None
+        a = led.get(int(u))
+        if not a:
+            return None
+    elif u is not None and _cur_addr(ws, book, u) != a and not _unlanded_u_ok(ws, book, a, u):
         return None
     if _PACK_SESSION is not None:
         k = ("main", ws, str(d))

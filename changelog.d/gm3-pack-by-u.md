@@ -1,0 +1,1 @@
+- 取包里的格改按 u（CV0 12-25 1094）：册有身份账时 pack_ref_char／pack_machine_char／pack_candidates／pack_matched_id 取账现行切分里这个 u 的格，取不到 u、账里没有就停，不退回按格号；册没账的书照旧。补依据命令、land-web、圈号错位闸、自审登记核对都走这里。

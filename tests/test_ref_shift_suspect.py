@@ -42,3 +42,17 @@ def test_pack_readers_return_none_when_suspect(monkeypatch):
     assert H.pack_ref_char("ws", "39", "60:8:9a", 1) is None
     assert H.pack_machine_char("ws", "39", "60:8:9a", 1) is None
     assert H.pack_unreadable("ws", "39", "60:8:9a", 1) is False                   # 包读得到，不算「读不到」
+
+
+def test_pack_cell_goes_by_u_not_key(monkeypatch, tmp_path):
+    """CV0 12-25 1094：册有身份账时按 u 取包里的格（账现行切分的格号），取不到 u／账里没有这个 u 一律停，不退回按格号。"""
+    d = tmp_path / "products" / "9"; d.mkdir(parents=True)
+    monkeypatch.setattr(H, "_pack_vol_dir", lambda ws, book: d)
+    monkeypatch.setattr(H, "_pack_main_problem", lambda ws, dd: None)
+    monkeypatch.setattr(H, "_uid_ledger", lambda book: {7: "3:2:5", 8: "3:2:6"})
+    assert H._pack_cell("ws", "9", "1:1:1", 7) == (d, "9:3:2:5")        # 书文旧切分格键 1:1:1，包里是 3:2:5：按 u
+    assert H._pack_cell("ws", "9", "1:1:1", None) is None                # 取不到 u 就停
+    assert H._pack_cell("ws", "9", "1:1:1", 99) is None                  # 账里没有这个 u
+    monkeypatch.setattr(H, "_uid_ledger", lambda book: None)             # 册没账：老路（按格键＋书文现址）
+    monkeypatch.setattr(H, "_cur_addr", lambda ws, book, u: "1:1:1")
+    assert H._pack_cell("ws", "9", "1:1:1", 7) == (d, "9:1:1:1")
