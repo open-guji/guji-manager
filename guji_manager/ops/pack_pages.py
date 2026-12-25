@@ -110,7 +110,7 @@ def uncut_cells(root: Path | str, book: str) -> list[str]:
             continue
         try:
             cols = (json.loads(f.read_text(encoding="utf-8")).get("cells") or {}).get("columns") or []
-            have = {m.groups() for m in re.finditer(r'"id":\s*"[^":]*:(\d+):(\d+):(\d+[ab]{0,2})"', g.read_text(encoding="utf-8"))}
+            have = {m.groups() for m in re.finditer(r'"id":\s*"[^":]*:(\d+):(\d+):(-?\d+[ab]{0,2})(?:\.\d)?"', g.read_text(encoding="utf-8"))}
         except (OSError, ValueError, AttributeError):
             continue
         pg = str(_pno(f.stem))

@@ -113,6 +113,17 @@ def cmd_pagekinds_detect(args) -> int:
         bad = set(_expand_pages(args.exclude))
         todo = {k: [p for p in v if p not in bad] for k, v in todo.items()}
         todo = {k: v for k, v in todo.items() if v}
+    swap = res.get("cover_swap") or {}
+    if getattr(args, "swap_cover", False) and (args.write or args.write_all) and swap.get("guanxian"):
+        from ._cv import books_dir
+        f = Path(books_dir()) / f"{book.id}.yaml"
+        new, gone = PKD.remove_pages_from_kind(f.read_text(encoding="utf-8"), "cover", swap["guanxian"])
+        if new:
+            f.write_text(new, encoding="utf-8")
+            print(f"已把 {PKD.fmt_ranges(gone)} 从 page_kinds.cover 拿掉（识别为官衔页，要出字；本机，不推库）")
+            todo = {**todo, "guanxian": sorted(set(todo.get("guanxian", [])) | set(gone))}
+    if todo.get("guanxian"):                       # 官衔页走职名页分支（不定字数），与 guanxian 同页（cv ≥ v0.12.33 允许）
+        todo = {**todo, "roster": sorted(set(todo.get("roster", [])) | set(todo["guanxian"]))}
     if (args.write or args.write_all) and todo:
         from ._cv import books_dir
         f = Path(books_dir()) / f"{book.id}.yaml"
@@ -131,7 +142,7 @@ def cmd_pagekinds_detect(args) -> int:
                 if new2:
                     f.write_text(new2, encoding="utf-8")
                     print(f"官衔页列窗等页级参数已写（{n} 项；vline_overrides、各步 expected_cols_pages、col_kind_pages 全 body）。"
-                          "官衔页还要走职名页分支（page_kinds.roster 同页，需 cv 放宽 guanxian 与 roster 同页）。")
+                          "已同时点名 page_kinds.roster（cv ≥ v0.12.33 允许与 guanxian 同页）。")
                 if bad:
                     print(f"✗ 官衔页 {bad} 算不出列窗（认不出书名框或框外没有衔名列），请看图手写。")
             print("写完后：看联系表或叠图确认，再重跑受影响的步（页型进 Step 参数指纹，旧产物会过期）。")
@@ -149,6 +160,7 @@ def add_parser(sub) -> None:
     p.add_argument("--sheet", default=None, help="把每类抽样页拼成联系表 PNG 存到这个目录，给人看图确认")
     p.add_argument("--blind", action="store_true", help="验证用：当作册里没点名页型（拿手工声明当金标比对时用；不要和 --write 一起）")
     p.add_argument("--write", action="store_true", help="只把高信心页（强目录／表页连成 ≥3 页的段）并进本机册 yaml 的 page_kinds（只加页，不改已有项；不推库）；弱特征并入、补洞、孤页、短列页留给联系表看图")
+    p.add_argument("--swap-cover", action="store_true", help="与 --write 同用：册里点名 cover、却被识别为官衔页的页（如每册 p1），从 cover 拿掉改点名 guanxian（并走 roster 分支＋自动列窗）；本机改，不推库")
     p.add_argument("--exclude", nargs="*", default=None, help="写入时剔除这些页（看联系表判成误报的页，如 48-50），写法同页范围")
     p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
     p.add_argument("--allow-old-cv", action="store_true", help="cv 太旧、没有卷题页／官衔页判据时仍要跑（这两类页会漏掉，只给旧三类用）")

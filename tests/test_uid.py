@@ -1349,3 +1349,19 @@ def test_split_keeps_u_on_largest_overlap_kid():
     new = [Cell(f"{B}:62:3:15", (1836, 3015, 1988, 3037), None), Cell(f"{B}:62:3:16", (1836, 3063, 1993, 3228), "針")]
     m = match_page(old, {old[0].id: 14298}, new, Ctr(19857))
     assert m.map[f"{B}:62:3:16"] == 14298 and m.map[f"{B}:62:3:15"] == 19858
+
+
+def test_split_halves_thin_one_before_real_char():
+    """脉经 6:11:9：旧夹注半格 17a「云」（高 135），新切分在它位置补出细「一」17a（高 15）、「云」挪到 18a：旧号跟「云」，不给先读的细「一」。"""
+    old = [Cell(f"{B}:11:9:17a", (710, 3253, 797, 3388), "云")]
+    new = [Cell(f"{B}:11:9:17a", (727, 3253, 796, 3268), None), Cell(f"{B}:11:9:18a", (711, 3308, 795, 3388), "云")]
+    m = match_page(old, {old[0].id: 1617}, new, Ctr(10545))
+    assert m.map[f"{B}:11:9:18a"] == 1617 and m.map[f"{B}:11:9:17a"] == 10546
+
+
+def test_split_halves_equal_keeps_first_read():
+    """寻常整格拆成两个夹注半格（大小相当）：照规范先读的一半沿用，不受上一条影响。"""
+    old = [Cell(f"{B}:5:3:7", (100, 100, 200, 300), "甲")]
+    new = [Cell(f"{B}:5:3:7a", (150, 100, 200, 300), "甲"), Cell(f"{B}:5:3:7b", (100, 100, 148, 300), "乙")]
+    m = match_page(old, {old[0].id: 77}, new, Ctr(1000))
+    assert m.map[f"{B}:5:3:7a"] == 77

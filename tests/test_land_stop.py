@@ -130,6 +130,9 @@ def test_frame_check_cases(monkeypatch):
     # 字：比「投票时所见字」与「书文现字」，不比票字；改字票（票字≠书文）本来就该落
     assert LS.frame_check(v, led, text_char="甲")[0] is None
     assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="乙")[0]
+    w_, d_ = LS.frame_check(v, led, text_char="乙")
+    assert d_.get("char_only") is True            # 框和列都对得上、只差账里记的字：land-web 据此记「账字待更新」，不判框不符
+    assert not LS.frame_check(v, moved, text_char="乙")[1].get("char_only")      # 框／列真挪了不带 char_only
     assert LS.frame_check(v, led, text_char="□")[0] is None            # 书文现在是 □：字不比
     assert LS.frame_check({**v, "char": "丙"}, led, text_char="甲")[0] is None   # 票字是新字，不拦
     assert "page_sha" in LS.frame_check({"u": 7, "a": "5:1:1"}, led)[0]                    # 老票没记戳
@@ -423,3 +426,42 @@ def test_ab_blocked_adjacent_same(monkeypatch):
     assert LS.ab_blocked(SGZ, "1:1:2", "甲", doc) and "相邻" in LS.ab_blocked(SGZ, "1:1:2", "甲", doc)
     assert LS.ab_blocked(SGZ, "1:1:2", "丁", doc) is None
     assert LS.ab_blocked("别的书", "1:1:2", "甲", doc) is None
+
+
+def test_ab_half_default_lands_unless_ab_ok_0(monkeypatch):
+    """夹注半格缺省照落（只查邻格同字）；GUJI_LAND_STOP_AB_OK=0 才一律收着（12-25）。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1a", "c": "洪"}, {"a": "1:1:1b", "c": "類"}, {"a": "1:1:2", "c": "相"}]}]}]}
+    assert LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) is None
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:1b", "洪", doc) or "")
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    assert LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) is None
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "0")
+    assert "先收着" in (LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) or "")
+
+
+def test_ab_half_gate_only_covers_scanned_books(monkeypatch):
+    """夹注半格这道只管 COVERED 四本（都已过 CV4 夹注反位扫描 12-24）；以后往 COVERED 加书，须先扫夹注差位再改这里。
+    四本以外的书这道一律不管（不收着也不放）——它们本来就不经这道，缺省改动不会让它们跟着放开。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    assert LS.COVERED == frozenset({"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"})
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1a", "c": "甲"}, {"a": "1:1:1b", "c": "乙"}]}]}]}
+    for v in ("0", "1", None):
+        if v is None:
+            monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+        else:
+            monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", v)
+        assert LS.ab_blocked("96mid1ogzk", "1:1:1b", "丙", doc) is None      # 殿本：在名单书里但不在 COVERED
+
+
+def test_ab_half_checks_other_side_of_same_number(monkeypatch):
+    """book-text 同列先排全部 a 再排全部 b：b 的上下邻格不是同号另一半，a/b 取反要看同号另一侧（CV4 12-25）。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    cells = [{"a": "1:1:1a", "c": "甲"}, {"a": "1:1:2a", "c": "乙"}, {"a": "1:1:3a", "c": "丙"},
+             {"a": "1:1:1b", "c": "丁"}, {"a": "1:1:2b", "c": "戊"}, {"a": "1:1:3b", "c": "己"}]
+    doc = {"pages": [{"columns": [{"cells": cells}]}]}
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2b", "乙", doc) or "")     # 票字＝同号 a 半格的字（取反）
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2a", "戊", doc) or "")
+    assert LS.ab_blocked(SGZ, "1:1:2b", "庚", doc) is None

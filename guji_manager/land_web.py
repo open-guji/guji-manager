@@ -1389,6 +1389,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
     look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
     frame_stat: dict[str, int] = {}              # 第二道统计：「有戳比／无戳按时间比／比不了」× 对上／对不上，AI 排后单列
+    ledger_char_stale: list[tuple] = []          # 书文已是票字、框对得上，只是编号账现行行记的字旧了（只计数、不判失败）
     same_frame_bad: list[tuple] = []             # 书文现字已是票字（归一后）、但框／号对不上：已落、框不符，另列给 CV4 看图时优先抽
     frame_bad: list[tuple] = []                  # 框对不上／比不了的票（票号、两边的字和框、原因），单列报告，不落、不标已消费
     card_stat: dict[str, int] = {}               # 第四道统计：卡框 对上／对不上／页图版本不同／卡无框（老卡）
@@ -1558,6 +1559,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                         look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv, _why2))
                 _fk, _dest = _land_stop.classify(_ai_hold, _samech, _why2, _det2.get("basis"))
                 frame_stat[_fk] = frame_stat.get(_fk, 0) + 1
+                if _dest == "samechar" and _det2.get("char_only"):     # 书文已是票字、框和列都对得上，只是账里记的字旧了：已同字，另列「账字待更新」，只计数、不判失败（GM2 12-25）
+                    skipped["已同字已落（账字待更新，框对得上）"] += 1
+                    ledger_char_stale.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _det2.get("then_char"), cell.get("c"), _det2.get("now_cell")))
+                    continue
                 if _dest == "samechar":        # 字碰巧相同也可能落在了挪号的格上：给 CV4 看图时优先抽，不当作被压的票，也不写事件、不标已消费
                     same_frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
                                            _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c"), _det2.get("basis")))
@@ -1713,6 +1718,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                                   + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in card_bad), encoding="utf-8")
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)
+    res["ledger_char_stale"] = len(ledger_char_stale)
+    if ledger_char_stale:
+        (wd / f"{text_id}.账字待更新.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t账里记的字\t书文现字\t现行格号\n"
+                                                  + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in ledger_char_stale), encoding="utf-8")
     if same_frame_bad:
         (wd / f"{text_id}.已落框不符.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t原因\t投票时格号\t投票时字\t投票时框\t现行格号\t现行字\t现行框\t书文现字\t比对依据\n"
                                                       + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in same_frame_bad), encoding="utf-8")

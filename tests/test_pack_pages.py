@@ -223,3 +223,16 @@ def test_promote_refuses_replay_pack_and_nonformal_reason(monkeypatch):
     monkeypatch.setattr(P2, "pack_manifest", lambda b, l, ws=None: (_ for _ in ()).throw(RuntimeError("查不到")))
     monkeypatch.delenv("GUJI_ALLOW_REPLAY_MAIN")
     nonformal_main_block(["bk"], what="swap run")                       # 查不到不挡
+
+
+def test_uncut_cells_negative_slot_and_stack_ids_not_false_alarm(tmp_path):
+    """列首多出的字格槽号是负的（-1、-2）、叠格 id 带 .N：cell_shrink 收了就不能报没收（Qing 12-25，纳兰词 01 册 16 格误报）；没收的负槽仍报。"""
+    _book(tmp_path)
+    base = tmp_path / "bk"
+    (base / "cell_shrink").mkdir()
+    cells = [{"slot": -2, "sub": None, "kind": "char"}, {"slot": -1, "sub": None, "kind": "char"}, {"slot": 1, "sub": None, "kind": "char"},
+             {"slot": 2, "sub": None, "kind": "char"}]
+    (base / "row_segment" / "p0001.json").write_text(json.dumps({"cells": {"columns": [{"col": 2, "cells": cells}]}}), encoding="utf-8")
+    ids = [{"id": "001:1:2:-2"}, {"id": "001:1:2:1"}, {"id": "001:1:2:2.1"}, {"id": "001:1:2:2.2"}]      # -1 没收
+    (base / "cell_shrink" / "p0001.json").write_text(json.dumps({"char_index": ids}), encoding="utf-8")
+    assert PG.check(tmp_path, "bk")["uncut"] == ["1:2:-1"]

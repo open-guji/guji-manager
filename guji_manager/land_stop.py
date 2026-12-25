@@ -173,15 +173,25 @@ def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
                     for j in (i - 1, i + 1):
                         if 0 <= j < len(cells) and cells[j].get("c"):
                             out.append(str(cells[j]["c"]))
+                    # 夹注半格：book-text 里同列先排全部 a 再排全部 b，b 的上下邻格不是同号的另一半；a/b 取反（CV4 12-25）要看同号另一侧
+                    if addr and addr[-1] in "ab" and addr.rstrip("ab") != addr:
+                        other = addr.rstrip("ab") + ("b" if addr[-1] == "a" else "a")
+                        for y in cells:
+                            if y.get("a") == other and y.get("c"):
+                                out.append(str(y["c"]))
                     return out
     return []
 
 
 def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
     """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
-    GUJI_LAND_STOP_AB_OK 没设＝一律先收着不落（整列差位时单改对一格，旁边仍错位）；
-    GUJI_LAND_STOP_AB_OK=1＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
-    不是这四本、list 没开、地址不带 a/b：None。"""
+    缺省（GUJI_LAND_STOP_AB_OK 没设或=1）＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    （12-25 MJ 改缺省：CV4 夹注反位扫描 12-24 已扫完四本＋殿本，名单外整列错位 0，原「等 CV4 扫进名单」的前提已了；
+    land-web.yml 12-24 15:52Z 起就设 =1，本地缺省与它对齐，免得手跑 land-web 把夹注半格用户票白白挡下。）
+    GUJI_LAND_STOP_AB_OK=0＝回到一律先收着不落（整列差位时单改对一格，旁边仍错位）。
+    不是这四本、list 没开、地址不带 a/b：None。
+    **注意：这道闸不分票级**（用户票、AI、机器都走这里）。AI 现在没被它放开，靠的是「夹注格AI暂停」(on)、已按页核过册和第二道；
+    GM3 把夹注暂停关掉之前，要先给 AI 单独加这一道（12-25 总管定）。"""
     if not active() or ws not in COVERED:
         return None
     a = str(addr or "")
@@ -191,7 +201,7 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
         if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
             return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
         return None
-    if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
+    if os.environ.get("GUJI_LAND_STOP_AB_OK", "1").strip() == "0":
         return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
     if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
         return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
@@ -362,6 +372,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
     if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○":
         eq = (o[2] == text_char) if same is None else bool(same(o[2], text_char))
         if not eq:
+            det["char_only"] = True        # 框、列都对得上，只差账里记的字（账字旧了）：书文已是票字时不算「框不符」（GM2 12-25，MJ 脉经 5 格）
             return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
     return None, det
 

@@ -122,7 +122,7 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, reti
             "flags": flags, "A_only": a and not b, "E_cells": e_cells, "E2_cells": e2_cells, "E3_cells": e3_cells}
 
 
-def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path) -> list[dict]:
+def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path, skip_pages: frozenset | set = frozenset()) -> list[dict]:
     """逐页对；返回每页结果（含未命中的页，调用方按 flags 筛）。"""
     u2cell = {x["u"]: x["c"] for p in char["pages"] for c in p["columns"] for x in c["cells"] if "u" in x}
     bt_cols = {int(p["page"]): sum(1 for c in p["columns"] if any((x.get("c") or "") not in ("", "□") for x in c["cells"])) for p in char["pages"]}
@@ -133,9 +133,13 @@ def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path) -> list[dict
             last[int(d["page"])] = d
     retired = {int(u) for u in (char.get("u_retired") or []) if str(u).lstrip("-").isdigit()}
     out = []
-    for f in sorted((pack_dir / "char_decide").glob("p*.json")):
+    # 旧管线包（殿本、史記一部分册）没有 char_decide，字在 seed_admit（同样的 columns／chars／admit 形状）；两个都没有＝0 页＝调用方印「未核」
+    src, key = ("char_decide", "char_decide") if (pack_dir / "char_decide").exists() else ("seed_admit", "seed_admit")
+    for f in sorted((pack_dir / src).glob("p*.json")):
         pg = int(f.stem[1:])
-        cols = json.loads(f.read_text(encoding="utf-8"))["char_decide"]["columns"]
+        if pg in skip_pages:          # 册配置 text_skip_pages（重复半叶等，按设计不出正文）：书文没有这几页是对的，不报
+            continue
+        cols = json.loads(f.read_text(encoding="utf-8"))[key]["columns"]
         r = page_report(cols, (last.get(pg) or {}).get("map") or {}, u2cell, bt_cols.get(pg, 0), retired)
         r["page"] = pg
         out.append(r)
@@ -146,9 +150,9 @@ def ensure_pack(ws: str, vol: str, root: Path) -> Path:
     from .. import cli_source
     from ..datastore import packs
     d = root / vol
-    if not (d / "char_decide").exists():
+    if not (d / "char_decide").exists() and not (d / "seed_admit").exists():
         os.environ.setdefault("GUJI_WORKSPACE", str(_tmp_ws(ws)))
-        packs.fetch_products(vol, root, src=cli_source._src(), steps=["char_decide"])
+        packs.fetch_products(vol, root, src=cli_source._src(), steps=["char_decide", "seed_admit"])
     return d
 
 
@@ -172,6 +176,23 @@ def tvq(ws: str, vol: str, pages: list[dict], ts: str, branch: str) -> list[dict
              "detail": {"branch": branch, "cells": [f"{p['page']}:{e['id']}" for p in pages for e in p.get("E_cells") or []][:80]}}]
 
 
+def _skip_pages(vol: str, manual: list[str]) -> set[int]:
+    out: set[int] = set()
+    for t in manual:
+        v, _, rng = t.partition(":")
+        if v.lstrip("0") != str(vol).lstrip("0") or not rng:
+            continue
+        for part in rng.split(","):
+            lo, _, hi = part.partition("-")
+            out.update(range(int(lo), int(hi or lo) + 1))
+    try:
+        from ..text_skip import skip_pages
+        out |= set(skip_pages(vol))
+    except (Exception, SystemExit):  # noqa: BLE001  取不到册配置就只认手给的
+        pass
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ws", required=True)
@@ -181,6 +202,7 @@ def main(argv=None) -> int:
     ap.add_argument("--jsonl", default=None)
     ap.add_argument("--pack-root", default=None, help="包缓存根（缺省 /tmp/gm3_cache/prod/<ws>）")
     ap.add_argument("--sleep", type=float, default=3.0)
+    ap.add_argument("--skip", nargs="*", default=[], help="册:页范围，按设计不出正文的页（如 058:76-99 059:86-87），另自动取册配置 text_skip_pages（取得到时）")
     ap.add_argument("--work", default=None)
     a = ap.parse_args(argv)
     from ..uid.ledger import Ledger
@@ -201,7 +223,10 @@ def main(argv=None) -> int:
             if char is None:
                 print(f"{vol}：book-text {a.branch} 没有这册，跳过", file=sys.stderr)
                 continue
-            pages = check_vol(char, led.lines, ensure_pack(a.ws, vol, proot))
+            skip = _skip_pages(vol, a.skip)
+            pages = check_vol(char, led.lines, ensure_pack(a.ws, vol, proot), skip)
+            if skip:
+                print(f"{vol}：按设计不出正文的 {len(skip)} 页不核（text_skip_pages／--skip）")
         except Exception as e:  # noqa: BLE001
             print(f"{vol}：读不到（{type(e).__name__}：{e}）→ MISSING，不写 0", file=sys.stderr)
             recs.append({"ts": ts, "tag": f"BOOK.{a.ws}.{vol}.PACKBT.PAGES_FLAGGED", "value": None, "unit": "pages", "window": "all",
