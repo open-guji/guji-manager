@@ -16,6 +16,9 @@ for f in 停落名单-页.tsv 停落名单-u.tsv 框几何不同页.tsv; do
   [ -f "$dir/$f" ] || continue
   python3 "$(dirname "$0")/ai_hold_guard.py" "$repo" "$f" "$dir/$f" "$dir/.verified" || { rm -f "$dir/$f"; echo "[fetch_stop_lists] $f 删行闸不放行，已删除该文件（四本整本不落）"; }
 done
+# AI 单格放行表（0.8.160 起 land_stop.cell_ai_rows 读 GUJI_LAND_STOP_DIR 下的它；GM3/CV0 12-25，夹注首批 b01 6 格）：取不到就当没有（该表缺＝一格都不放，不影响别的名单）
+f=AI单格放行.tsv
+gh api "repos/$repo/contents/tools/dianjiao/ai_hold/$f?ref=$sha" -H "Accept: application/vnd.github.raw" > "$dir/$f.tmp" 2>/dev/null && [ -s "$dir/$f.tmp" ] && mv "$dir/$f.tmp" "$dir/$f" || { rm -f "$dir/$f.tmp"; echo "[fetch_stop_lists] 取不到 $f（AI 单格一格都不放）"; }
 echo "guji-manager dev $sha $(date -u +%FT%TZ)" > "$dir/.source"
 echo "[fetch_stop_lists] 取自 dev $sha：$(ls "$dir" | tr '\n' ' ')"
 exit 0

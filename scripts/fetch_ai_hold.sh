@@ -12,6 +12,9 @@ for f in AI不落格.tsv 不落人裁格.tsv 暂不落AI批次.tsv 已复核批.
   # 删行闸（GM4 12-25，协调者定）：看最近 5 次提交的删行，细则见 ai_hold_guard.py；掉一半以上整轮不落，掉一成以上的被删行本轮照旧挡着
   python3 "$(dirname "$0")/ai_hold_guard.py" "$repo" "$f" "$tmp/$f" "$tmp/删行已核.txt" || exit 1
 done
+# 夹注格 AI 放行批名单（0.8.160 后 GM2 12-25 ff26a8a8 登 R-sanshi-jz-1225-b01）：检出里没有这份就取；取不到当没有（不放行）
+f=夹注格AI放行批.txt
+gh api "repos/$repo/contents/tools/dianjiao/ai_hold/$f?ref=$sha" -H "Accept: application/vnd.github.raw" > "$tmp/$f" 2>/dev/null && [ -s "$tmp/$f" ] || { rm -f "$tmp/$f"; echo "[fetch_ai_hold] 取不到 $f（当没有）"; }
 rm -f "$tmp/删行已核.txt"
 for f in "$tmp"/*; do cp "$f" "$d/$(basename "$f")"; done
 if [ "${GUJI_AI_PAUSE:-}" = "1" ]; then        # AI 批暂停自动落（GM3/协调者 12-24 21:18Z：「库首位＝书文现字」闸做好前）：只清本轮检出副本里的已复核批登记（保留注释），dev 上的表不动；人裁照落
