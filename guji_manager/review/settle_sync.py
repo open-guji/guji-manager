@@ -110,6 +110,11 @@ def is_plain_char(cell: dict | None) -> bool:
     return bool(c) and c not in ("□", "■") and not cell.get("fig") and not cell.get("lacuna")
 
 
+def _bt_root():
+    """book-text 检出根：GUJI_BOOK_TEXT_ROOT，没设退回收单 workflow 一直在设的 GUJI_BOOK_TEXT（GM4 12-25：workflow 只设后者，前者没设时对账的书文核对会悄悄不做）。"""
+    return os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")
+
+
 def book_text_reader(book_text_root: str | Path):
     """``text_of(item)`` 工厂：按条目 (text_id, vol, cell) 读 book-text default/<册>.char.json 里该格，返回格 dict 或 None。
     册文件读不到时返回 None（按旧口径结案，不猜）。"""
@@ -781,7 +786,7 @@ def _hold_cell_u_mismatch(todo: list[dict], chapter: str, res: dict) -> list[dic
     import sys
     if not todo or os.environ.get("GUJI_SETTLE_CELL_U_CHECK", "1") == "0":
         return todo
-    root = os.environ.get("GUJI_BOOK_TEXT_ROOT")
+    root = _bt_root()
     if not root:
         print("⚠ 对账没设 GUJI_BOOK_TEXT_ROOT，没核「卡格号＝书文里 u 所在格」", file=sys.stderr)
         return todo
@@ -815,23 +820,23 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
-    text_of = book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
+    text_of = book_text_reader(_bt_root()) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and _bt_root() else None
     rt_ok = rt_why = None
-    if os.environ.get("GUJI_BOOK_TEXT_ROOT") and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
+    if _bt_root() and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
         from ..charnorm import codepoints_of, load_norm
         try:
             _same = load_norm(None, codepoints_of(data, "")).same
         except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
             _same = None
-        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
-    if os.environ.get("GUJI_BOOK_TEXT_ROOT"):
+        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(_bt_root()), _same)
+    if _bt_root():
         import subprocess, sys   # 读书文前报检出的 commit（GM2 12-25：旧检出会让「书文现字＝事件字」一直不成立）
         try:
-            _h = subprocess.run(["git", "-C", os.environ["GUJI_BOOK_TEXT_ROOT"], "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
+            _h = subprocess.run(["git", "-C", _bt_root(), "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
             print(f"对账读的 book-text 检出：{_h or '读不到 commit'}（不会自动拉；请先 git pull origin dev）", file=sys.stderr)
         except Exception:  # noqa: BLE001
             pass
-    nu_ok = make_nu_text_ok(os.environ["GUJI_BOOK_TEXT_ROOT"], book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"])) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
+    nu_ok = make_nu_text_ok(_bt_root(), book_text_reader(_bt_root())) if _bt_root() else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     for s, hist, chapter in stores:
@@ -841,7 +846,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None)))
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(_bt_root()) if _bt_root() else None)))
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）

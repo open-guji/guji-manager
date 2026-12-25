@@ -717,3 +717,11 @@ def test_hold_cell_u_mismatch_before_closing(tmp_path, monkeypatch):
     assert len(res["cell_u_held"]) == 3 and "没有这个格号" in res["cell_u_held"][2]["why"]
     monkeypatch.setenv("GUJI_SETTLE_CELL_U_CHECK", "0")
     assert S._hold_cell_u_mismatch(todo, "03", {}) == todo
+
+
+def test_bt_root_falls_back_to_guji_book_text(monkeypatch):
+    monkeypatch.delenv("GUJI_BOOK_TEXT_ROOT", raising=False)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", "/x/bt")
+    assert S._bt_root() == "/x/bt"
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", "/y/bt")
+    assert S._bt_root() == "/y/bt"
