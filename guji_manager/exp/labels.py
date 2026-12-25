@@ -79,6 +79,8 @@ def _sel(spec: dict, default: str) -> str:
 # ── 三种来源 ─────────────────────────────────────────────────────────────
 #: 本次读标签时遇到的「no_glyph_lib 但来源分不清」的人裁格数（不排除，只计数；CV0 12-25 定：机器默认写的不等于用户说别用）。
 glyph_unsure_count = 0
+#: 备注里写了这些理由的 no_glyph_lib 也排（残字、糊、拼接：确有理由不入库，CV0 12-25）。
+NO_LIB_REASONS = ("残损", "残字", "模糊", "拼接")
 
 
 def glyph_flagged(payload) -> bool:
@@ -90,7 +92,7 @@ def glyph_flagged(payload) -> bool:
     if p.get("approx") is True:
         return True
     if p.get("no_glyph_lib") is True:
-        if p.get("channel") == "web_vote":
+        if p.get("channel") == "web_vote" or any(w in str(p.get("note") or "") for w in NO_LIB_REASONS):
             return True
         glyph_unsure_count += 1
     return False
