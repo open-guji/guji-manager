@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 
 _ID_PAT = re.compile(r"(member|anon|匿名号|会员号)\s*[:：]", re.I)
+#: 票行号（cr:i:…:<投票人号>~ts 里带投票人号）、裸的长数字／长十六进制号（会员号、匿名号的样子）：闸本身拒，不靠调用方自觉
+_BARE_PAT = re.compile(r"(?<![A-Za-z0-9])cr:|(?<![0-9])[0-9]{9,}(?![0-9])|(?<![0-9a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])", re.I)
 
 
 class HardDeleteRefused(ValueError):
@@ -22,8 +24,8 @@ def _clean(name: str, v) -> str:
     s = str(v or "").strip()
     if len(s) < 3:
         raise HardDeleteRefused(f"硬删人裁必须给{name}（至少 3 个字）：没有{name}不删")
-    if _ID_PAT.search(s):
-        raise HardDeleteRefused(f"{name}里不能写会员号／匿名号（写代称）：{s[:40]}")
+    if _ID_PAT.search(s) or _BARE_PAT.search(s):
+        raise HardDeleteRefused(f"{name}里不能写会员号／匿名号／票行号（cr:…、长数字或长十六进制号；写条目号或代称）：{s[:40]}")
     return s
 
 
