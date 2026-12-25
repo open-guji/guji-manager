@@ -463,3 +463,24 @@ def test_extra_variant_pairs_reach_write_hold():
         assert frozenset(p) not in ex
     why = hold_reason("03:1:1:1", "03", "鐵", {"鐡"}, {}, lambda v: {}, registry_variant_pairs(), machine="鐡", ref="鐡")
     assert why
+
+
+def test_ctx_doubt_holds_when_neighbors_misread():
+    """史記 34 册夹注错例：机器读「狐綱以馬有何庭後馬不細」，整理本「小顔以為有何廹促而不如漢」——邻字相同率低，不送判。"""
+    from guji_manager import cand_gate as G
+    ref = list("小顔以為有何廹促而不如漢")
+    txt = list("狐綱以馬有何庭後馬不細")
+    n = 5                                                        # 中心格＝「何」旁的某格
+    win = {j: (txt[n + j] if 0 <= n + j < len(txt) else None) for j in range(-6, 7) if j}
+    r = G.ctx_doubt(win, ref, n)
+    assert r["hold"] and r["rate"] < 0.6
+    good = {j: ref[n + j] if 0 <= n + j < len(ref) else None for j in range(-6, 7) if j}
+    assert not G.ctx_doubt(good, ref, n)["hold"]                  # 邻字都对：不拦
+    one_bad = dict(good); one_bad[2] = "□"
+    assert not G.ctx_doubt(one_bad, ref, n)["hold"]                # 个别邻字存疑：不拦
+    import os
+    os.environ["GUJI_CTX_DOUBT_RATE"] = "0"
+    try:
+        assert not G.ctx_doubt(win, ref, n)["hold"]                # 关
+    finally:
+        del os.environ["GUJI_CTX_DOUBT_RATE"]
