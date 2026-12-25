@@ -440,3 +440,31 @@ def test_old_event_without_level_book_not_guessed():
     old = _old_nolevel("17", "18:91:8:1")
     r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx({old.id}), "now")
     assert r == "跳过"
+
+
+def _nokey(vol, u=U, shape="高"):
+    """~u 批老事件：按 u 写的，target.key 为空。"""
+    p = {"v": "confirm", "shape": shape, "level": "ai", "by": "x", "channel": "llm", "u": u}
+    return make_event("r59-ctx2~u", 1, "confirm", EventTarget(step="feedback", unit="cell", key="", book=vol, anchor={"u": u, "v": 1}), p, actor="model", ts="2026-12-24T00:00:00Z")
+
+
+@pytest.mark.parametrize("vol", ["01", "17"])
+def test_old_u_batch_without_key_gets_current_addr_from_ledger(vol):
+    """两本书回放：老事件 target.key 为空→按 u 取现行格号填上（带册前缀）；写出的事件过 key 非空检查。"""
+    old = _nokey(vol)
+    r, why, oid, plan = BS.check_row(_row(vol=vol), [old], Ctx(), "now")
+    assert r == "写", why
+    assert plan["key"] == f"{vol}:5:3:7"
+    ev = make_event("r59-ctx2~u~basis", 1, "confirm", old.target.model_copy(update=BS._target_update_for_key(plan["key"])), plan["payload"], actor="model", ts="now")
+    assert ev.target.key and BS._write_check(FakeLog([]), ev) is None
+
+
+def test_old_u_batch_without_key_and_no_current_addr_is_refused():
+    r, why, *_ = BS.check_row(_row(), [_nokey("02")], type("C", (Ctx,), {"cur": lambda s, v, u: ("", "高"), "vol_unlanded": lambda s, v: False})(), "now")
+    assert r in ("拒收", "跳过")
+
+
+def test_write_check_rejects_empty_key():
+    old = _nokey("02")
+    ev = make_event("r59-ctx2~u~basis", 1, "confirm", old.target, {"v": "confirm", "shape": "高", "level": "ai", "by": "x", "channel": "llm", "u": U}, actor="model", ts="2026-12-25T00:00:00Z")
+    assert "key 为空" in (BS._write_check(FakeLog([]), ev) or "")

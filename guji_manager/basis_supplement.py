@@ -315,6 +315,25 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             key_from, _k = _k, _nk
         got = (_k, "")
     addr, cur = got
+    fill_key = None
+    if not str(getattr(old.target, "key", "") or "").strip():
+        # 老事件（~u 批，按 u 写的）target.key 为空：按 u 到现行账取当前格号填上，别抄行里的旧 cell_key；取不到就单列不写（SJ 12-25：from-events 缺 cellKey）
+        if not addr:
+            return "拒收", "老事件 target.key 为空，且按 u 在现行账里取不到当前格号，不写（先查这个 u 在现行 book-text 的位置）", old.id, None
+        a = str(addr)
+        if a.count(":") == 2:
+            pre = next((str(e.target.key).split(":")[0] for e in events if getattr(e.target, "key", None) and str(e.target.key).count(":") == 3
+                        and _same_vol(_ev_vol(e, _ws_of(ctx)), vol)), None)
+            if not pre:                                                  # 同册没有带前缀的旧键：册前缀写法跟包目录名（史記 01、全唐文 001），再不行用清单行的册写法
+                try:
+                    from . import ai_hold as _H
+                    _d = _H._pack_vol_dir(_ws_of(ctx), vol)
+                    pre = _d.name if _d is not None else None
+                except Exception:  # noqa: BLE001
+                    pre = None
+            pre = pre or str(row.get("册") or vol)
+            a = f"{pre}:{a}"
+        fill_key = a
     card_open = bool((getattr(ctx, "card_open", None) or (lambda *a: False))(vol, u))      # 卡开着：现字不当「已落」（CV0 12-25）
     key = str(old.target.key) if got[0] == str(old.target.key) or not str(got[0]) else str(got[0])
     ref = ctx.pack_ref(vol, key, u)
@@ -397,7 +416,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         pl["vol_from"] = f"老事件 book 字段为空或是书 ID，册号按格键／anchor／清单行取得：{fixed}"
     if key_from:
         pl["key_from"] = key_from
-    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": key if key_from else None}
+    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": (key if key_from else None) or fill_key}
 
 
 #: 决定接口（worker service/decision.ts ID_RE）的 id 规则：ASCII、≤80 字符。老批名带汉字／过长时补写件的 id 用批名短哈希代替
@@ -424,6 +443,8 @@ def safe_event_id(batch: str, seq: int, fp: str | None = None) -> str:
 
 def _write_check(log, e) -> str | None:
     """新事件写入前的校验（同 ``EventLog.append``：严格来源三字段；同 datastore.event_check：模型／级别组合）；不过返回原因。"""
+    if str(getattr(e.target, "unit", "cell") or "cell") == "cell" and not str(getattr(e.target, "key", "") or "").strip():
+        return "单字决定的 target.key 为空（写进去 from-events 会缺 cellKey 整批报错）"         # 干跑与真写同一道检查（SJ 12-25）
     if not _ID_OK.match(str(e.id)):
         return f"事件 id「{e.id}」不合决定接口规则（ASCII、≤80）"
     try:
