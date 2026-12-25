@@ -1,0 +1,1 @@
+- GM3 只读工具（text_crops、frame_char_check、ops/pack_vs_booktext）的本机缓存加总量上限（GM3_CACHE_MAX_GB，缺省 4，超了先删最久没用的、在用的不删）与磁盘余量保护（GM3_CACHE_MIN_FREE_GB，缺省 3，不够就不写缓存并提示）；QTW 容器 /tmp/gm3_cache 曾涨到 12G 写满盘。

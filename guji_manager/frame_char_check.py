@@ -78,7 +78,8 @@ class FrameChecker:
     def __init__(self, ws: str, *, conn=None, cache: str | Path | None = None):
         self.ws = ws
         self.conn = conn
-        self.cache = Path(cache or os.environ.get("GM3_CACHE", "/tmp/gm3_cache"))
+        from . import gm3_cache
+        self.cache = Path(cache) if cache else gm3_cache.cache_root()
         self._rev: dict[str, dict[int, str]] = {}
         self._dirs: dict[str, Path | None] = {}
         self._pages: dict[tuple, dict] = {}
@@ -97,7 +98,8 @@ class FrameChecker:
         if vol not in self._dirs:
             root = self.cache / "prod" / self.ws
             d = root / vol
-            if not d.exists():
+            from . import gm3_cache
+            if not d.exists() and gm3_cache.room(self.cache, keep={x for x in self._dirs.values() if x}, need_gb=0.5):
                 import tempfile
                 prev = os.environ.get("GUJI_WORKSPACE")
                 try:
