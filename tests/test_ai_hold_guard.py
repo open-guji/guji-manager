@@ -9,7 +9,7 @@ def fake(history, versions):
     def gh(*a):
         u = a[0]
         if "/commits?" in u:
-            return json.dumps([{"sha": s} for s in history])
+            return json.dumps([{"sha": s, "commit": {"committer": {"date": "2099-01-01T00:00:00Z" if s != "old" else "2000-01-01T00:00:00Z"}}} for s in history])
         ref = u.split("ref=")[1]
         return versions.get(ref)
     return gh
@@ -53,6 +53,11 @@ def test_verified_commit_not_added_back(tmp_path):
     assert rc == 0 and back == []
 
 
+def test_allow_table_half_drop_not_fatal(tmp_path):
+    rc, back, *_ = run(tmp_path, "框几何不同页.tsv", ["c2", "c1"], {"c2": "\n".join(ROWS[:5]), "c1": "\n".join(ROWS)}, ROWS[:5])
+    assert rc == 0 and back == []
+
+
 def test_allow_table_not_added_back(tmp_path):
     rc, back, lines, _ = run(tmp_path, "已复核批.tsv", ["c2", "c1"], {"c2": "\n".join(ROWS[:17]), "c1": "\n".join(ROWS)}, ROWS[:17])
     assert rc == 0 and back == []
@@ -66,3 +71,9 @@ def test_small_table_single_row_removal_blocked(tmp_path):
 def test_small_normal_drop_ok(tmp_path):
     rc, back, *_ = run(tmp_path, "不落人裁格.tsv", ["c2", "c1"], {"c2": "\n".join(ROWS[:19]), "c1": "\n".join(ROWS)}, ROWS[:19])
     assert rc == 0 and back == []                   # 20→19 不到一成
+
+
+def test_old_commit_outside_window_ignored(tmp_path):
+    import datetime as dt
+    rc, back, *_ = run(tmp_path, "不落人裁格.tsv", ["old", "c1"], {"old": "\n".join(ROWS[:5]), "c1": "\n".join(ROWS)}, ROWS[:5])
+    assert rc == 0 and back == []
