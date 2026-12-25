@@ -68,6 +68,7 @@ def _fake_void_log(monkeypatch):
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_DECISIONS_CHANGES", "0")      # 本文件验旧路（rowid 增量＋撤销留档＋整刷读者票）；变更流见 test_decisions_changes.py
     s = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     TABLE.clear(); CALLS.clear()

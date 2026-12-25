@@ -3391,6 +3391,44 @@ def stamp_records(records: list[str], prov: str | None) -> list[str]:
     return [r if PROVENANCE_RE.search(r) else f"{r} | {prov}" for r in records]
 
 
+
+def record_punct_pending(wt: Path, vdir: Path, ch: str, old_char: dict) -> list[int]:
+    """原本 0 格的页换进新字后还没有标点：记进 book-text ``scripts/punct_pending.tsv``（册路径／页／记于／理由），
+    让「整段漏标」检查对这些页不拦（先换字、后补标点；GM2 12-25）。只记换包新进格的页，不整册豁免；返回记入的页。"""
+    import datetime as _dt
+    pf = Path(vdir) / f"{ch}.punct.json"
+    cf = Path(vdir) / f"{ch}.char.json"
+    if not (pf.exists() and cf.exists()):
+        return []                                  # 册还没有标点层：检查本来就不查
+    new = json.loads(cf.read_text(encoding="utf-8"))
+    old_pages = {int(g["page"]): sum(len(c["cells"]) for c in g["columns"]) for g in old_char.get("pages") or []}
+    puncts = json.loads(pf.read_text(encoding="utf-8")).get("punctuations") or []
+    marked = set()
+    for m in puncts:
+        try:
+            marked.add(int(str(m.get("anchor")).split(":")[0]))
+        except (ValueError, AttributeError):
+            pass
+    pages = []
+    for g in new.get("pages") or []:
+        n = int(g["page"])
+        if sum(len(c["cells"]) for c in g["columns"]) > 0 and old_pages.get(n, 0) == 0 and n not in marked:
+            pages.append(n)
+    if not pages:
+        return []
+    rel = (Path(vdir) / ch).relative_to(wt).as_posix()
+    tsv = Path(wt) / "scripts" / "punct_pending.tsv"
+    head = "册路径\t页\t记于\t理由\n"
+    cur = tsv.read_text(encoding="utf-8") if tsv.exists() else head
+    have = {tuple(ln.split("\t")[:2]) for ln in cur.splitlines()[1:] if ln.strip()}
+    today = _dt.date.today().isoformat()
+    add = "".join(f"{rel}\t{n}\t{today}\t原本 0 格，换包新进字，标点待补\n" for n in pages if (rel, str(n)) not in have)
+    if add:
+        tsv.parent.mkdir(parents=True, exist_ok=True)
+        tsv.write_text(cur + add, encoding="utf-8", newline="\n")
+    return pages
+
+
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
@@ -3481,6 +3519,18 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from ..ops import pack_purity as _PPh
         mixed_keep_outside(old_char, None, new_char, None,
                            set(_PPh.load_page_list(_mlh, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, ch)["pages"]))
+    from . import u_loss_gate as _ULG      # 旧号在新包里没有了（账作废／换号）：拦并列清单，不静默改公开号（GM2 12-25 补登线）
+    _ul_why, _ul_rows = _ULG.block(old_char, new_char)
+    if _ul_rows:
+        try:
+            (out_dir or Path(tempfile.gettempdir())).mkdir(parents=True, exist_ok=True)
+            ((out_dir or Path(tempfile.gettempdir())) / "swap_u_loss.tsv").write_text(_ULG.tsv(_ul_rows), encoding="utf-8")
+        except OSError:
+            pass
+    if _ul_why:
+        return {"status": "blocked", "why": f"{book}：{_ul_why}"}
+    if _ul_rows:
+        print(f"   ⚠ 换包放行：{len(_ul_rows)} 格旧 u 在新包里没有了，GUJI_SWAP_U_LOSS_WAIVE 放行（{os.environ.get('GUJI_SWAP_U_LOSS_WAIVE')}）", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -3671,6 +3721,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             stamp = store_pack_stamp(vdir, book, pack_dir_of(ws, ch), _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
         except Exception as e:  # noqa: BLE001
             print(f"  包指纹没记：{e}", file=sys.stderr)
+    try:
+        _pp = record_punct_pending(wt, vdir, ch, old_char)
+        if _pp:
+            print(f"   待补标点页 {_pp} 记入 scripts/punct_pending.tsv（原本 0 格、换后还没标点；补完要删行）", file=sys.stderr)
+    except Exception as _e:  # noqa: BLE001
+        print(f"  待补标点清单没记：{type(_e).__name__}: {_e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
     if lc.returncode and (stored is not None or stamp is not None):
         if stamp is not None:

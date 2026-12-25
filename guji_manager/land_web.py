@@ -413,6 +413,11 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     return out
 
 
+def nothing_to_write(apply: bool, ready: list, cf_same: list) -> bool:
+    """干跑，或既没有要落的票、也没有「书文已是这个字、事件照写」的点名格：不写事件、直接返回结果。"""
+    return not apply or not (ready or any(v.get("_vol") for v in cf_same))
+
+
 human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 
 
@@ -1900,7 +1905,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\t票上填的字\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
-    if not apply or not ready:
+    if nothing_to_write(apply, ready, cf_same):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）：别在这里提前返回（QTW 12-25 查实：20 格 AI 放行事件一直没写出）
         res["out"] = str(out)
         (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         return res

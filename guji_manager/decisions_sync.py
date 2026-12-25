@@ -150,6 +150,113 @@ def _drop_ids(root: Path, ids: set[str]) -> int:
     return n
 
 
+def _changes_enabled(branch: str) -> bool:
+    """用 Worker 的变更流（/v1/decision/changes）增量拉；只在 main 上，GUJI_DECISIONS_CHANGES=0 关（回到 rowid 增量＋撤销留档＋整刷读者票）。"""
+    return branch == "main" and os.environ.get("GUJI_DECISIONS_CHANGES", "1") != "0"
+
+
+def _probe_changes(client: DecisionsClient, ws: str) -> tuple[str, int] | None:
+    """变更流现在的 (epoch, max_seq)；接口不可用（旧 Worker、404、读失败、回的不是变更流形状）返回 None，调用方走旧路。"""
+    try:
+        j = client.changes(ws, since=0, limit=1)
+    except DecisionError:
+        return None
+    if not isinstance(j, dict) or not isinstance(j.get("changes"), list) or "max_seq" not in j or "epoch" not in j:
+        return None
+    return str(j["epoch"]), int(j["max_seq"])
+
+
+def _files_containing(root: Path, ids) -> list[Path]:
+    """文本里出现过这些 id 的 decisions/<册>.jsonl（先按子串筛，免得每次把全部册都解析一遍）。"""
+    import re
+    ids = [i for i in ids if i]
+    if not ids:
+        return []
+    rx = re.compile("|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True)))
+    out = []
+    for path in sorted(root.glob("*.jsonl")):
+        try:
+            if rx.search(path.read_text(encoding="utf-8")):
+                out.append(path)
+        except OSError:
+            continue
+    return out
+
+
+def _remove_from_other_books(root: Path, want: dict[str, str]) -> int:
+    """want：{id: 应在的文件名}。别的册文件里留着的同 id 旧行剔掉（改册名：同 id、新册）。返回剔了几行。"""
+    n = 0
+    for path in _files_containing(root, want):
+        have = _read_lines(path)
+        keep = [r for r in have if not (r.get("id") in want and want[r["id"]] != path.name)]
+        if len(keep) != len(have):
+            n += len(have) - len(keep)
+            if keep:
+                _write_rows(path, keep)
+            else:
+                path.unlink()
+    return n
+
+
+def _drop_ids_fast(root: Path, ids: set[str]) -> int:
+    n = 0
+    for path in _files_containing(root, ids):
+        have = _read_lines(path)
+        keep = [r for r in have if r.get("id") not in ids]
+        if len(keep) != len(have):
+            n += len(have) - len(keep)
+            if keep:
+                _write_rows(path, keep)
+            else:
+                path.unlink()
+    return n
+
+
+def _apply_changes(root: Path, changes: list[dict]) -> tuple[int, int]:
+    """按 seq 先后把一批变更落到本机：同 id 以最后一条为准；i／u 整行覆盖（同时剔别册文件里的旧行），d 或 row 为空就删。→（写入行数，剔除行数）。"""
+    final: dict[str, dict | None] = {}
+    for c in sorted(changes, key=lambda c: int(c["seq"])):
+        i = str(c["id"])
+        row = c.get("row")
+        if c.get("op") == "d" or not row:
+            final[i] = None
+        else:
+            r = dict(row)
+            r.pop("seq", None)
+            final[i] = r
+    deletes = {i for i, r in final.items() if r is None}
+    ups = {i: r for i, r in final.items() if r is not None}
+    dropped = _drop_ids_fast(root, deletes) if deletes else 0
+    if ups:
+        dropped += _remove_from_other_books(root, {i: f"{_safe_book(r['book'])}.jsonl" for i, r in ups.items()})
+        by_book: dict[str, list[dict]] = defaultdict(list)
+        for r in ups.values():
+            by_book[r["book"]].append(r)
+        _merge_into_files(root, by_book)
+    return len(ups), dropped
+
+
+def _chase_changes(root: Path, ws: str, st: dict, client: DecisionsClient, since: int, epoch: str) -> dict | None:
+    """从 since 起一页页取变更并落盘，游标（chg_cursor）每页后存盘。返回统计；要整拉重来（epoch 变了、游标早于 purged_upto、游标超过 max_seq）返回 None。
+    读失败直接抛（和 rows_page 一样，不静默用旧数）。"""
+    pages = ups = drops = 0
+    while True:
+        j = client.changes(ws, since=since, limit=1000)
+        if str(j.get("epoch")) != epoch or since < int(j.get("purged_upto") or 0) or int(j.get("max_seq") or 0) < since:
+            return None
+        ch = j.get("changes") or []
+        u_, d_ = _apply_changes(root, ch) if ch else (0, 0)
+        ups += u_
+        drops += d_
+        pages += 1
+        since = int(j["cursor"])
+        st["chg_epoch"], st["chg_cursor"] = epoch, since
+        _save_state(root, st)
+        if not j.get("has_more"):
+            break
+    return {"pages": pages, "upserts": ups, "dropped": drops, "cursor": since}
+
+
 def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
     """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。
 
@@ -160,6 +267,20 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
     client = client or DecisionsClient(branch=branch)
     root, _ = _dirs(ws_dir, ws, branch)
     st = {"ws": ws, "branch": branch, "seq": 0} if full else _load_state(root, ws, branch)
+    # 变更流增量（12-25，CV0 Worker v0.2.0）：本机记过 chg_epoch／chg_cursor 就只取之后的变更（新增、改动、撤销一次取完），不再整刷读者票、不读撤销留档。
+    # 三种情况整拉重来：epoch 不同、游标早于 purged_upto、游标超过 max_seq。首次接入（本机没有游标）：先记变更流 max_seq 当 S，再整拉，再从 S 追。
+    chg_probe = None
+    if _changes_enabled(branch):
+        if not full and st.get("chg_epoch") is not None and st.get("chg_cursor") is not None:
+            got = _chase_changes(root, ws, st, client, int(st["chg_cursor"]), str(st["chg_epoch"]))
+            if got is not None:
+                return {"ws": ws, "mode": "changes", "new_rows": got["upserts"], "dropped": got["dropped"], "pages": got["pages"],
+                        "chg_cursor": got["cursor"], "files_written": None, "seq": st.get("seq"), "reader_rows": 0, "pruned": 0, "void_dropped": 0}
+            full = True                                    # 要整拉重来
+            st = {"ws": ws, "branch": branch, "seq": 0}
+        chg_probe = _probe_changes(client, ws)             # 整拉之前先记 S（整拉期间的变更之后从 S 追回来）
+        if chg_probe is not None:
+            full = True                                    # 首次接入：整拉并剔本机多出来的旧行
     # 撤销留档做增量删除（0.8.116）：中心库撤决定是硬删，rowid 只增不减，增量取不到；留档表有递增 seq，按本机记的 void_seq 取新留档剔本机旧行。
     # 新工作区（seq=0，执行机每单清缓存就是这种）和 full：先取留档最大 seq 再拉表，拉下来的表已不含这些撤销，不用剔，也不整表重拉。
     # 旧工作区没有 void_seq：从头重放整张留档（全库至多一两千行，只读两三页），不做整表；12-22 23:00Z 前的撤销没有留档，要核请手动 --full。
@@ -220,7 +341,13 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
             break
     files += _merge_into_files(root, readers)
     pruned = _prune_local(root, alive) if full else 0
-    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned,
+    chase = None
+    if chg_probe is not None:
+        chase = _chase_changes(root, ws, st, client, chg_probe[1], chg_probe[0])
+        if chase is None:                                  # 整拉期间 epoch 变了：不记游标，下次再整拉
+            st.pop("chg_epoch", None); st.pop("chg_cursor", None)
+            _save_state(root, st)
+    return {"ws": ws, "mode": "full+changes" if chg_probe is not None else "rows", "chase": chase, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned,
             "void_dropped": void_dropped, "void_seq": st.get("void_seq"), "void_note": void_note}
 
 

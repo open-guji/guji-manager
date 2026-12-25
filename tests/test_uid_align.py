@@ -189,3 +189,54 @@ def test_retarget_into(tmp_path):
     led.append([d])
     led = Ledger.load(B, tmp_path)
     assert led.retired()[20]["into"] == 11 and verify(led) == []
+
+
+def _into_setup(tmp_path, real: bool):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11},
+                          boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10]})])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 20, "into": 10}])])
+    return Ledger.load(B, tmp_path)
+
+
+def test_into_blank_covered_retires_and_uncovered_rejects(tmp_path):
+    led = _into_setup(tmp_path, False)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (20, "□")}      # □ 用着已并入 u10 的号 u20
+    bb = {"5:2:1": [100, 0, 10, 20], "5:2:2": [100, 8, 10, 8]}
+    r = plan(led, 5, bt, {"5:1:1": "甲"}, cut_boxes={"5:1:1": [100, 0, 10, 20]}, bt_boxes=bb)
+    assert r["probs"] == [] and r["into_retired"][0][:2] == ("5:2:2", 20), r["probs"]
+    r = plan(led, 5, bt, {"5:1:1": "甲"}, cut_boxes={"5:1:1": [100, 0, 10, 10]}, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [500, 500, 10, 10]})
+    assert any("没被新框盖住" in x for x in r["probs"])
+
+
+def test_into_real_char_final_rules(tmp_path):
+    led = _into_setup(tmp_path, True)
+    bt = {"5:2:2": (20, "乙")}                          # 实字用着已并入 u10 的号；最终号 u10 现行在同页 5:2:1，书文没有别的格用它
+    bb = {"5:2:2": [100, 20, 10, 10]}
+    cb = {"5:1:1": [100, 20, 10, 10]}
+    r = plan(led, 5, bt, {"5:1:1": "乙"}, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and r["into_final"] == [("5:2:2", 20, 10)] and r["map_after"]["5:1:1"] == 10, r["probs"]
+    # 字不同：拒
+    r = plan(led, 5, bt, {"5:1:1": "丙"}, cut_boxes=cb, bt_boxes=bb)
+    assert any("≠包字" in x for x in r["probs"])
+    # 书文别的格也在用最终号：拒
+    r = plan(led, 5, {"5:2:2": (20, "乙"), "5:2:1": (10, "乙")}, {"5:1:1": "乙", "5:1:2": "乙"},
+             cut_boxes={"5:1:1": [100, 20, 10, 10], "5:1:2": [100, 0, 10, 10]}, bt_boxes={"5:2:2": [100, 20, 10, 10], "5:2:1": [100, 0, 10, 10]})
+    assert any("别的格也在用最终号" in x for x in r["probs"])
+    # 最终号上有人裁／卡：拒
+    r = plan(led, 5, bt, {"5:1:1": "乙"}, cut_boxes=cb, bt_boxes=bb, decided_u={10})
+    assert any("人裁" in x for x in r["probs"])
+
+
+def test_into_final_keeps_jump(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10]})])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 30, "into": 11}, {"u": 20, "into": 30}])])   # 20→30→11
+    led = Ledger.load(B, tmp_path)
+    bt = {"5:2:1": (20, "乙")}
+    r = plan(led, 5, bt, {"5:1:1": "乙"}, cut_boxes={"5:1:1": [100, 0, 10, 10]}, bt_boxes={"5:2:1": [100, 0, 10, 10]})
+    assert r["probs"] == [] and r["into_final"] == [("5:2:1", 20, 11)], r["probs"]
+    assert r["map_after"]["5:1:1"] == 11 and r["jump"] == [(20, 11)]
+    led.append(r["lines"])
+    led = Ledger.load(B, tmp_path)
+    assert led.retired()[20]["into"] == 11 and 20 not in led.current().values() and verify(led) == []
