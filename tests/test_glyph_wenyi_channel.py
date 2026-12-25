@@ -91,4 +91,6 @@ def test_land_web_reads_evidence_from_extra():
     def pj(extra):
         return db.execute(f"SELECT {expr} FROM (SELECT ? AS extra)", [json.dumps(extra)]).fetchone()[0]
     assert jiazhu_ai_allowed("矢", pj({**top, **ev}))[0]
-    assert "ctx" not in json.loads(pj({**top, **ev, "basis": "wenyi_mixed"}))
+    # c78bf337 起：别的 basis 也把 extra 顶层证据并进 _ev.p（同名键以 _ev.p 为准）；_ev.p 的 level 不被顶层覆盖
+    other = json.loads(pj({**top, **ev, "basis": "wenyi_mixed"}))
+    assert other["ctx"] == top["ctx"] and other["level"] == "ai"

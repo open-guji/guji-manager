@@ -1767,3 +1767,27 @@ def test_pending_empty_note_warns_only_when_no_items():
     assert bt.pending_empty_note({}) and "0 条" in bt.pending_empty_note({})
     assert bt.pending_empty_note(frozenset()) is not None
     assert bt.pending_empty_note({"1:1:1": {"u": 1}}) is None
+
+
+def test_fill_pending_blanks_skips_seg_cards(monkeypatch):
+    """切分类待审卡是对旧切框出的：换包后不写它的首选字（三国志 14 6:2:1 普／洗）；开关放行。"""
+    pend = {"1:1:1": {"cell": "1:1:1", "pending_reason": "seg_defect", "lib_top": [{"c": "普", "s": 0.7}]}}
+    kept = []
+    nc = _char({1: "□"})
+    assert bt.fill_pending_blanks(nc, pend, kept=kept) == []
+    assert nc["pages"][0]["columns"][0]["cells"][0]["c"] == "□" and kept[0][2] == "seg_card_stale"
+    monkeypatch.setenv("GUJI_SWAP_FILL_TOP_DIFF", "1")
+    nc2 = _char({1: "□"})
+    assert bt.fill_pending_blanks(nc2, pend)[0][3] == "普"
+
+
+def test_fill_pending_blanks_skips_when_pack_top_differs(monkeypatch):
+    """首选字与新包该格首位不一致不写（CV0 12-25，三国志 14 6:2:1 普／洗）；一致、异体登记对照写；开关放行。"""
+    pend = {"1:1:1": {"cell": "1:1:1", "lib_top": [{"c": "普"}]}, "1:1:2": {"cell": "1:1:2", "lib_top": [{"c": "別"}]},
+            "1:1:3": {"cell": "1:1:3", "lib_top": [{"c": "日"}]}}
+    nc = _char({1: "□□□"}); kept = []
+    out = bt.fill_pending_blanks(nc, pend, kept=kept, tops={"1:1:1": "洗", "1:1:2": "别", "1:1:3": "日"},
+                                 same=lambda a, b: {a, b} == {"別", "别"} or a == b)
+    assert [o[0] for o in out] == ["1:1:2", "1:1:3"] and kept[0][2].startswith("pack_top_differs")
+    monkeypatch.setenv("GUJI_SWAP_FILL_TOP_DIFF", "1")
+    assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1": pend["1:1:1"]}, tops={"1:1:1": "洗"})[0][3] == "普"

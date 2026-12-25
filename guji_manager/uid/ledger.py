@@ -60,6 +60,21 @@ def ledger_path(book: str, root: Path | str | None = None) -> Path:
     return Path(root) / f"{book}.jsonl" if root else default_root() / f"{book}.jsonl"
 
 
+def ledger_book_name(book: str, root: Path | str | None = None) -> str:
+    """账里实际的册名：``book`` 原样有账就用原样；否则按数值找同号的唯一一本（001／01／1 混写，12-25 SGW：三位册号的书
+    basis-supplement 全跳，因 ``_vol`` 归一成 1、账键是 001）。同号有两本以上＝册名混用，报错不猜；没有账＝原样返回（调用方走「册没账」旧路）。"""
+    b = str(book)
+    d = Path(root) if root else default_root()
+    if (d / f"{b}.jsonl").exists():
+        return b
+    if not b.isdigit() or not d.is_dir():
+        return b
+    same = sorted(f.stem for f in d.glob("*.jsonl") if f.stem.isdigit() and int(f.stem) == int(b))
+    if len(same) > 1:
+        raise ValueError(f"册 {book} 在账目录里有多个同号账 {same}，册名混用，不猜")
+    return same[0] if same else b
+
+
 def line_id(book: str, page: int, cells_sha: str | None, umap: dict) -> str:
     h = hashlib.sha256(json.dumps([cells_sha, umap], ensure_ascii=False, sort_keys=False).encode()).hexdigest()[:12]
     return f"uid-{book}-p{page:04d}-{h}"

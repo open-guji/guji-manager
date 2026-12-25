@@ -2,3 +2,8 @@
 # 点名只决定「哪批可以走」，每格仍过代码检查：basis=carved_form 过 carved_form_problem＋上下文；其余过 jiazhu_ai_allowed。
 kx-jz-wenyi04-1224a
 kx-jz-wenyi04-1224b
+kx-jz-wenyi-1225a
+kx-jz-wenyi-1225b
+kx-wenyi04-1224c
+kx-wenyi04-1225c
+kx-wenyi04-1225d

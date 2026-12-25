@@ -98,6 +98,27 @@ def conflicts(inputs: list[dict], idx_by_book: dict, require_u: bool = False) ->
         if hits:
             out.append({"id": i.get("id"), "book": i.get("book"), "cellKey": key, "u": u, "value": v,
                         "why": "同册同号同字，库里同一票早已在另一个 u 上裁过（疑按旧格号重录）", "with": [f"u{h[0]} {h[2]}" for h in hits[:3]]})
+    return _siblings(inputs, out)
+
+
+SIBLING_MIN = 2          # 同一张单（request_id）里已判重录的条数 ≥ 这个数，同单其余的也算疑重录
+
+
+def _siblings(inputs: list[dict], hit: list[dict]) -> list[dict]:
+    """整张单被按旧号再录一遍时，个别格在库里找不到更早同票（rekey 记录断了、或原先没有 u）：同一张单（extra.request_id）里已判重录的
+    有 SIBLING_MIN 条以上，同单其余带 u／确认空的事件也一并拒（殿本 06 册 11-13 批 06:41:3:12，ZM 12-25）。"""
+    from collections import Counter
+    rid = lambda i: str(((i.get("extra") or {}) if isinstance(i.get("extra"), dict) else {}).get("request_id") or "")   # noqa: E731
+    byid = {str(i.get("id")): i for i in inputs}
+    cnt = Counter(rid(byid[str(h["id"])]) for h in hit if str(h["id"]) in byid and rid(byid[str(h["id"])]))
+    bad = {r for r, n in cnt.items() if n >= SIBLING_MIN}
+    done = {str(h["id"]) for h in hit}
+    out = list(hit)
+    for i in inputs:
+        if str(i.get("id")) in done or rid(i) not in bad or i.get("unit", "cell") != "cell" or i.get("level") not in LEVELS or i.get("kind") not in (None, *KINDS):
+            continue
+        out.append({"id": i.get("id"), "book": i.get("book"), "cellKey": str(i.get("cellKey") or ""), "u": i.get("u"), "value": _val(i),
+                    "why": f"同一张单（{rid(i)}）里已有 {cnt[rid(i)]} 条判为旧号重录，整张单疑重录", "with": []})
     return out
 
 

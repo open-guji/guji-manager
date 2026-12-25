@@ -136,6 +136,76 @@ def book_text_reader(book_text_root: str | Path):
     return text_of
 
 
+def make_nu_text_ok(book_text_root, text_of):
+    """无 u 票行配上的复审单（nu_vote）的最后一道：同时满足才关——
+    ①卡现在的 u＝书文该格的 u；②书文现字＝事件字（＝票字）；
+    ③点票时那一版 book-text 里该格键的 u ＝ 卡现在的 u（直接比点票当时与现在，不靠提交说明关键词；补格、改址、改格号、三史 50 页那类推送都会让格号挪动，这里一并挡住）；
+    ④再加一道关键词保险：点票之后该册文件有「换包｜重放｜swap｜replay｜补格｜改址｜改格号｜增删格」提交也不关。
+    任何一项读不到（没有历史、浅克隆取不到点票时的版本）＝不关。"""
+    import subprocess
+    root = Path(book_text_root)
+    sw: dict[str, str] = {}
+    old_u: dict[tuple, dict] = {}
+
+    def fpath(tid, vol):
+        return f"Book/{tid[-3]}/{tid[-2]}/{tid[-1]}/{tid}/default/{vol}.char.json"
+
+    def git(*a):
+        r = subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, timeout=180)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def last_swap(tid, vol):
+        k = f"{tid}/{vol}"
+        if k not in sw:
+            t = git("log", "-1", "--format=%cI", "-E", "--grep=换包|重放|swap|replay|补格|改址|改格号|增删格", "HEAD", "--", fpath(tid, vol))
+            sw[k] = "?" if t is None else t
+        return sw[k]
+
+    def u_at_vote(tid, vol, voted_ts, cell):
+        k = (tid, vol, voted_ts)
+        if k not in old_u:
+            m: dict = {}
+            rev = git("rev-list", "-1", f"--before={voted_ts}", "HEAD", "--", fpath(tid, vol))
+            raw = git("show", f"{rev}:{fpath(tid, vol)}") if rev else None
+            if raw:
+                try:
+                    for pg in json.loads(raw).get("pages", []):
+                        for col in pg.get("columns", []):
+                            for c in col.get("cells", []):
+                                m[c.get("a")] = c.get("u")
+                except ValueError:
+                    m = {}
+            old_u[k] = m
+        return old_u[k].get(str(cell))
+
+    def ok(it, ev):
+        cell = text_of(it)
+        if not cell or cell.get("u") is None or it.get("u") is None or int(cell["u"]) != int(it["u"]):
+            return False
+        if cell.get("c") != ev.get("shape"):
+            return False
+        tid, vol = it.get("_text_id") or it.get("text_id"), str(it.get("_vol") or it.get("vol"))
+        vt = str(ev.get("voted_ts") or "")
+        if not vt:
+            return False
+        ou = u_at_vote(tid, vol, vt, it.get("cell"))
+        if ou is None or int(ou) != int(it["u"]):
+            return False
+        t = last_swap(tid, vol)
+        if t == "?":
+            return False
+        if t:
+            import datetime as _dt
+            try:
+                st = _dt.datetime.fromisoformat(t).astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                return False
+            if st >= vt:
+                return False
+        return True
+    return ok
+
+
 def make_recheck_text_rule(text_of, same=None):
     """复审卡的「票字＝书文」放行（GM4 12-23：殿本 9 张复审卡，票和书文都是同一个字，对账却一直不关）。
     条件：卡是复审卡、命中裁定都不晚于复审开出；最新裁定是 confirm 带字；书文该格是普通实字且与它同字（``same(a, b)`` 按本书码位表算同字，缺省字面比）；
@@ -201,7 +271,7 @@ def skip_items() -> frozenset:
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
-         recheck_text_ok=None, recheck_text_why=None) -> list[dict]:
+         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
@@ -279,6 +349,10 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
             if ev.get("pick_ts") and not ev.get("voted_ts"):
                 ev = {**ev, "voted_ts": ev["pick_ts"]}      # 页面点选事件：点选时间就是 voted_ts，下面照常和重挂时间比（早于重挂的继续留）
+            if ev.get("nu_vote") and not (nu_text_ok is not None and nu_text_ok(it, ev)):
+                if stats is not None:
+                    stats["nu_ballot_kept"] = stats.get("nu_ballot_kept", 0) + 1       # 配的是无 u 票行：核不出格号没挪过就不关
+                continue
             if ev.get("voter") and not ev.get("voted_ts"):
                 # 网站票（有投票人）却找不到原始读者票：不能证明是重挂后的新票，复审单保持开着并计数（Web 12-22，不静默退回写入时间）
                 if stats is not None:
@@ -450,7 +524,7 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     取**同册（册号归一，038＝38）**同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（plan 对复审单保持开着并计数）。
     u 是每册各自编号，跨册会撞（汉书 01 册与 25 册都有 u11927）：不比册号会配到别册的票。"""
     us = sorted({e["u"] for e in events if e.get("u") is not None and e.get("voter")})
-    if not us:
+    if not us and not any(e.get("voter") for e in events):
         return
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
@@ -465,13 +539,39 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
             ms = vote_time({"t": bt, "ts": ms})            # 优先点选时刻 t（网站 12-22 起带），旧票用 ts
             if voter and ms and bvol is not None:
                 ball.setdefault((norm_vol(str(bvol)), int(u), str(voter)), []).append(_ms_iso(ms))
+    # 缺 u 的老读者票（后来才用 `guji uid items-u` 补 u 的卡，票行 u 仍是空；康熙 04 的 42 张，KX 12-25）：按（册、格键余段、投票人）配；
+    # 只配 u 为空的票行，且仍须是同册同格同一投票人、不晚于事件写入——有 u 的票照旧只按 u 配，不放宽
+    keys = sorted({str(e.get("key")) for e in events if e.get("voter") and e.get("key") and len(str(e["key"]).split(":")) >= 4})
+    nu_ball: dict[tuple, list[str]] = {}
+    for i in range(0, len(keys), 1500):
+        try:
+            rows = conn.execute("""SELECT e.cell_key, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t'), e.value
+  FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IS NULL AND e.cell_key IN (SELECT value FROM json_each(?))""",
+                                (ws, json.dumps(keys[i:i + 1500]))).fetchall()
+        except Exception:  # noqa: BLE001
+            rows = []
+        from ..feedback.web_inbox import vote_time
+        for ck, voter, ms, bvol, bt, bval in rows:
+            ms = vote_time({"t": bt, "ts": ms})
+            cp = str(ck or "").split(":")
+            if voter and ms and bvol is not None and len(cp) >= 4 and norm_vol(str(bvol)) == norm_vol(cp[0]):
+                nu_ball.setdefault((norm_vol(cp[0]), ":".join(cp[1:]), str(voter)), []).append((_ms_iso(ms), str(bval or "")))
     for e in events:
         parts = str(e.get("key") or "").split(":")
         evol = norm_vol(parts[0]) if len(parts) >= 4 else None            # 事件格键的册段（缺册段的格键配不了票：保持开着）
         ts = ([t for t in ball.get((evol, int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")]
               if e.get("u") is not None and evol is not None else [])
+        nu = None
+        if not ts and evol is not None:
+            # 无 u 的票行没有身份证：点票后这册若换过包、格号挪过，同一格键可能已是另一个字。所以这类票只配「票字＝事件字」的，
+            # 并标 nu_vote，由 plan 的 nu_text_ok 再核：卡现 u＝书文该格 u、书文现字＝票字、点票后该册没有换包／重放（GM2 12-25，协调者）
+            hit = [(t, v) for t, v in nu_ball.get((evol, ":".join(parts[1:]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "") and v and v == str(e.get("shape") or "")]
+            ts = [t for t, _ in hit]
+            nu = bool(ts)
         if ts:
             e["voted_ts"] = max(ts)
+            if nu:
+                e["nu_vote"] = True
 
 
 def read_histories(path: Path) -> dict[str, list[dict]]:
@@ -524,6 +624,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
             _same = None
         rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
+    nu_ok = make_nu_text_ok(os.environ["GUJI_BOOK_TEXT_ROOT"], book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"])) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     for s, hist, chapter in stores:
@@ -533,10 +634,11 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why)
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
+        res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
         res["recheck_kept"] += st.get("recheck_kept", 0)
         done_ids = {t["item"]["id"] for t in todo}
         for r_ in opens:

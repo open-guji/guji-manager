@@ -543,7 +543,8 @@ def _unlanded_u_ok(ws: str, book: str, bare: str, u) -> bool:
         return False
     try:
         from .u_stamp import u_map
-        return int(u_map(str(book), [bare]).get(bare)) == int(u)
+        from .uid.ledger import ledger_book_name
+        return int(u_map(ledger_book_name(str(book)), [bare]).get(bare)) == int(u)
     except Exception:  # noqa: BLE001
         return False
 

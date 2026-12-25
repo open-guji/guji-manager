@@ -23,3 +23,9 @@ def test_older_cv_and_unknown_pass():
     assert _run("v0.12.30", 47) == []
     assert _run("deadbeef", 40) == []              # 认不出版本不核（逐文件 sha 比对兜底）
     assert _run("v0.12.32", None) == []            # 读不出底库号不核
+
+
+def test_v01234_needs_b49():
+    p = _run("v0.12.34", 48)
+    assert p and "b49" in p[0] and "b48" in p[0]
+    assert _run("v0.12.34", 49) == [] and _run("v0.12.33", 48) == []
