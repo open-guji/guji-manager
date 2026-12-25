@@ -2267,7 +2267,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             pass            # 页单读不了：后面照旧报「GUJI_SWAP_MIXED_LIST 读不了」
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
-        notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
+        _why_ok = os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip()
+        if merge and not _why_ok:
+            # 读到空的码位表不当「没有表」继续跑（GM2 12-25，和名单读不到就拒同一做法）：空表会把只差码位的格按字面比、当成机器改字。
+            # 本书确实没有码位表时，设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 放行；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
+            raise SystemExit(f"{bk} 读到的码位归一表是空的，换包拒跑：只差码位的格会按字面比、当成机器改字。"
+                             f"先确认工作区已 guji db pull（码位表在 config/codepoints.yaml 与 books/{bk}.yaml）；本书确实没有码位表就设 "
+                             f"GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 再跑。")
+        notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）" + (f"（已放行：{_why_ok}）" if _why_ok else ""))
     try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
         from ..juanti_check import check as _jt_check
         _jt = [f for f in _jt_check([(chapter, new_char)], min_titles=2)["findings"] if f.get("level") == "hard"]
@@ -2457,6 +2464,17 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             chars["pending_first_choice"] = filled
         if ref_only:
             notes.append(f"待审首选字只有整理本对位／上下文、没有图像证据，{len(ref_only)} 格留 □ 挂待审：" + "、".join(f"{a}「{c}」" for a, c, _ in ref_only[:8]))
+        # 「先核再填」清单（GM2 12-25）：清单里的 □ 格不自动填，包放行字、待审首选字都一样；对位同才填的格看整理本对位字
+        from ..verify_fill import apply_verify_fill, read_verify_list
+        _vl = read_verify_list(ws_id, chapter) if ws_id else {}
+        if _vl:
+            _vd: list = []
+            _vh = apply_verify_fill(new_char, old["char"], _vl, pack_ref_chars(export, ws, bk) if (export and ws) else {}, prot_new, _vd)
+            if _vh:
+                chars["verify_before_fill"] = _vh
+                _vs = {d["格"] for d in _vd}
+                fill_detail[:] = [d for d in fill_detail if d.get("格") not in _vs]
+                notes.append(f"先核再填清单：{len(_vh)} 格包字不落、留 □ 挂待审（{len(_vl)} 条清单）：" + "、".join(f"{a}「{n}」" for a, _o, n, _b in _vh[:8]))
     if merge:
         # 整列新包字与书文大面积不同（像整理本对位错位／读字整列跑偏，脉经 5:34:9）：保现字门已把这些格留住，但整列都变要单独报警，交 CV 看原因
         _held: dict[str, list[str]] = {}

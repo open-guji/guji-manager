@@ -250,6 +250,7 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
     ev_at: dict[str, str] = {}
     ev_chars: dict[str, set[str]] = {}          # 在 ev_at 那个时刻及之后的撤例行的字（None 记成 ""）
     rows_ev: list[tuple[str, str, str]] = []    # (instance_id, at, char)
+    row_reason: list[tuple[str, str, str]] = []  # (instance_id, at, reason)：每行各自的说明，判「撤例作废」用（ev_reason 是拼起来的）
     ev_reason: dict[str, str] = {}              # 撤例说明（本机撤例行＋中心库撤例行，拼起来只用来判断是不是图的问题）
     for k in load_existing(cur, "glyph_evictions", ws):
         if k[0] in new:
@@ -262,18 +263,22 @@ def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str,
         for iid, at, ch, why in cur.fetchall():
             central_char[(iid, _ts_digits(at))] = ch or ""
             ev_reason[iid] = ev_reason.get(iid, "") + " " + (why or "")
+            row_reason.append((iid, _ts_digits(at), why or ""))
     rows_ev = [(i, at, central_char.get((i, at), "")) for i, at, _ in rows_ev]
     if only_paths is None or GS_EVICTIONS in only_paths:
         for r in by_tbl["glyph_evictions"]:
             if r.key[0] in new:
                 rows_ev.append((r.key[0], _ts_digits(r.key[1]), (r.cols or {}).get("char") or ""))
                 ev_reason[r.key[0]] = ev_reason.get(r.key[0], "") + " " + ((r.cols or {}).get("reason") or "")
+                row_reason.append((r.key[0], _ts_digits(r.key[1]), (r.cols or {}).get("reason") or ""))
     for iid, at, ch in rows_ev:
         if iid not in ev_at or at > ev_at[iid]:
             ev_at[iid], ev_chars[iid] = at, {ch}        # 取最晚的撤例行
         elif at == ev_at[iid]:
             ev_chars[iid].add(ch)
-    cand = sorted(i for i in new if i in ev_at)
+    from ..ops.evict_void import voided_instances       # 撤例作废（GM2 12-25）：最晚一条撤例行是单上登记的作废记录、且指向的原撤例行在，才放这一个
+    voided = voided_instances(row_reason)
+    cand = sorted(i for i in new if i in ev_at and i not in voided)
     if not cand:
         return []
     adm: dict[str, str] = {}

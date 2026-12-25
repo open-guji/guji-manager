@@ -472,3 +472,19 @@ def test_admit_cells_pick_events():
     assert [e.id for e in pick_events(evs, ids=["c"])] == ["c"]
     got = {e.id for e in pick_events(evs, book="02", us={5, 6})}
     assert got == {"b", "c"}
+
+
+def test_evicted_repush_void_record_exempts_only_listed(repo, conn):
+    """撤例作废记录（ops.evict_void）：单上那条放行，单外撤过例的照旧拦（GM2 12-25）。"""
+    from guji_manager.datastore.importer import EvictedRepushRefused, import_commit
+    from guji_manager.ops.evict_void import make_reason
+
+    f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
+    orig = "2026-12-02T00:00:00Z"
+    f["W/output/glyph_store/evictions.jsonl"] = (
+        _line(instance_id=IDS[0], char="曰", reason="误停", at=orig) + "\n"
+        + _line(instance_id=IDS[1], char="曰", reason="误停", at=orig) + "\n"
+        + _line(instance_id=IDS[0], char="曰", reason=make_reason(orig, "KX", "误停"), at="2026-12-25T13:00:00Z") + "\n").encode()
+    with pytest.raises(EvictedRepushRefused) as ei:
+        import_commit(conn, repo, _commit(repo, f, "c1"), dry_run=True)
+    assert IDS[1] in str(ei.value) and IDS[0] not in str(ei.value)

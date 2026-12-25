@@ -234,6 +234,21 @@ def test_whole_column_outside_grid_is_reported(tmp_path):
     assert mk.check_volume(vol, lambda p: a, lambda img: [])["rows"] == []
 
 
+def test_empty_column_is_reported_without_char_decide(tmp_path):
+    """只重切到切字步、没有定字层的产物：有列窗有墨却 0 字的列照样要报，不能不声不响漏掉。"""
+    vol, a = _ink_pack(tmp_path, with_text=False, decided=False)
+    a = a.copy()
+    for c in range(1, 8):                                     # 每列都有字墨
+        x = 1000 - 1 - (199 + 100 * (c - 1)) - 100
+        for y in range(110, 1190, 90):
+            a[y:y + 45, x + 20:x + 80:4] = 0      # 每条竖纹占列高不到六成，不会被当成长竖线去掉
+    cell = lambda i, x: {"id": f"c{i}", "slot": i, "cell_type": "char", "bbox_page": [x, 100.0 + i * 90, x + 80, 185.0 + i * 90]}
+    cols = [{"col": c, "chars": [] if c == 3 else [cell(i, 210.0 + 100 * (c - 1)) for i in range(1, 12)]} for c in range(1, 8)]
+    cols[2]["error"] = "未过交接闸: non_body_column：疑是一列被假竖线劈开"
+    (vol / "cell_shrink" / "p0005.json").write_text(json.dumps({"char_index": {"columns": cols}}), encoding="utf-8")
+    assert "5:3" in [x["页:列"] for x in mk.check_volume(vol, lambda p: a, lambda img: [])["rows"] if x["类型"] == mk.WHOLE]
+
+
 def test_missing_steps_are_not_counted_as_clean(tmp_path):
     vol, a = _ink_pack(tmp_path, windows=False)
     r = mk.check_volume(vol, lambda p: a, lambda img: [])

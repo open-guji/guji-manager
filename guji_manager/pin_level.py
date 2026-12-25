@@ -9,6 +9,7 @@ cv 的 char_decide 把 AI 钉和人裁都标成 provenance=human（evidence 里�
 from __future__ import annotations
 
 import json
+import os
 
 from . import reader_vote as RV
 
@@ -167,6 +168,15 @@ def workspace_ai_pins(ws_dir=None) -> frozenset[str] | None:
         ws_id = str((yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("id") or "")
         if not ws_id:
             return None
-        return ai_pin_keys(ws_id, events_dir=data_dir(ws) / "feedback" / "events")
+        ev = data_dir(ws) / "feedback" / "events"
+        ai = ai_pin_keys(ws_id, events_dir=ev)
+        if ai is None or os.environ.get("GUJI_VOIDED_NONHUMAN", "1") in ("0", "false", "no"):
+            return ai
+        # 事件已作废（decision_void_log）且没有现行人裁的格：不当人裁、也不当 AI 依据——读口按「非人裁」处理，
+        # 并进这张名单（名单里的格＝产物标 human 也不算人裁）。查不到作废日志或人裁名单就不并（老行为）。
+        vd, hk = voided_cell_keys(ws_id), human_pin_keys(ws_id, events_dir=ev)
+        if vd is None or hk is None:
+            return ai
+        return frozenset(ai | (vd - hk))
     except Exception:  # noqa: BLE001
         return None
