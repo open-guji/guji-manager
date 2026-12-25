@@ -5,7 +5,7 @@
 差分只看到「行号 1..n 内容变了、n+1.. 行被删」，没有任何一道闸拦——085／086／102／115 四册原有的待审卡
 一次被覆盖掉（共 222 条，12-25 23:30 从本地备份合并还原）。
 
-判法：这次推库涉及的条目文件里，库里原有的卡（按 id）在本地文件中一张也找不到了 → 拒推并列出少了哪些。
+判法：这次推库涉及的条目文件里，库里原有的卡（按 id）**少一张**（本地该文件里找不到、且这次推库的别的条目文件里也没带）→ 拒推并列出少了哪些。
 压缩（``compact_lines``）、追加新版本、撤回／关卡都保留每个 id，所以不会误拦；确要删卡走 ``--allow-delete``
 （新版要带删单与批准）。
 """
@@ -33,9 +33,11 @@ def _ids(rows) -> dict[str, dict]:
     return {i: d for i, (_, d) in last.items()}
 
 
-def lost_cards(existing: list[tuple[str, int, str]], incoming: list[tuple[str, int, str]]) -> list[dict]:
+def lost_cards(existing: list[tuple[str, int, str]], incoming: list[tuple[str, int, str]],
+               elsewhere: set[str] | frozenset = frozenset()) -> list[dict]:
     """``existing``／``incoming``：(文件相对路径, 行号, 原文) 列表，各是库里现有的行、本次要推的行（只含同一批文件）。
-    返回库里有、本地没有的卡：[{"file", "id", "cell", "state"}]。"""
+    ``elsewhere``：这次推库里在别的条目文件里出现的卡 id（册文件改名／并册：卡挪到了新文件，不算丢）。
+    返回库里有、本地没有的卡：[{"file", "id", "cell", "state"}]——**少一张就算**，不是「全不在才拒」。"""
     old: dict[str, list] = defaultdict(list)
     new: dict[str, list] = defaultdict(list)
     for rel, line, raw in existing:
@@ -46,7 +48,7 @@ def lost_cards(existing: list[tuple[str, int, str]], incoming: list[tuple[str, i
     for rel in sorted(old):
         have = _ids(new.get(rel, []))
         for iid, d in _ids(old[rel]).items():
-            if iid not in have:
+            if iid not in have and iid not in elsewhere:
                 out.append({"file": rel, "id": iid, "cell": d.get("cell"), "state": d.get("state")})
     return out
 
@@ -60,7 +62,10 @@ def check_push(cur, ws: str, paths: set[str], incoming_rows) -> list[dict]:
                 [ws, sorted(paths)])
     existing = [(r[0], r[1], r[2]) for r in cur.fetchall()]
     incoming = [(r.src_path, r.src_line, r.raw) for r in incoming_rows if r.src_path in paths]
-    return lost_cards(existing, incoming)
+    # 本次推库在别的条目文件里带着的卡（册文件改名、并册）不算丢
+    elsewhere = set(_ids([(r.src_line, r.raw) for r in incoming_rows
+                          if r.src_path.endswith(".items.jsonl") and r.src_path not in paths]))
+    return lost_cards(existing, incoming, elsewhere)
 
 
 def message(lost: list[dict]) -> str:

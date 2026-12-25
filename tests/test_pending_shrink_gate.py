@@ -74,3 +74,28 @@ def test_log_file_shrunk_by_half_refused_small_trim_ok():
     assert G.shrunk_log_files(existing, [("f.jsonl", i) for i in range(81, 101)]) == []     # 删 20 行但不到一半
     assert G.shrunk_log_files(existing, [("g.jsonl", i) for i in range(1, 11)]) == []       # 小文件删光但不足 20 行
     assert "f.jsonl" in G.log_message("list_rows", G.shrunk_log_files(existing, [("f.jsonl", i) for i in range(41, 101)]))
+
+
+def test_only_one_card_missing_is_refused_not_only_all_missing():
+    old = [line(1, id="a", state="open"), line(2, id="b", state="open"), line(3, id="c", state="open")]
+    new = [line(1, id="a", state="open"), line(2, id="c", state="open")]       # 本地还剩两张旧卡，少了 b
+    assert [x["id"] for x in G.lost_cards(old, new)] == ["b"]
+
+
+def test_cards_moved_to_other_file_in_same_push_not_lost():
+    old = [line(1, id="a", state="open"), line(2, id="b", state="open")]
+    assert G.lost_cards(old, [], elsewhere={"a", "b"}) == []                     # 册文件改名／并册
+    assert [x["id"] for x in G.lost_cards(old, [], elsewhere={"a"})] == ["b"]
+
+
+def test_check_push_counts_cards_in_other_files_as_present():
+    class Cur:
+        def execute(self, sql, args):
+            pass
+
+        def fetchall(self):
+            return [(REL, 1, json.dumps({"id": "a", "cell": "1:1:1", "state": "open"}))]
+
+    other = "ws/feedback/lists/pending/b/85.items.jsonl"
+    inc = [R(src_path=other, src_line=1, raw=json.dumps({"id": "a", "state": "open"}))]
+    assert G.check_push(Cur(), "ws", {REL}, inc) == []
