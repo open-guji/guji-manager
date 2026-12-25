@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.173] - 2026-12-25
+
+> 发版说明（GM2）：0.8.173 ＝ 0.8.172＋三笔：训练标签排除异体字形／磨损污渍勾选格（只影响训练）、跟随格.tsv 最新名单、首次字放行殿本 𨼆。出包前检查（罕见字索引）还差真执行机试跑和第二本书，不在本版。仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- 训练标签（exp/labels）与建字形库同口径：排除勾了「异体字形」(approx)／「磨损、污渍」(no_glyph_lib) 的人裁格；新增 scripts/glyph_mark_daily.py 每日对票／决定事件／book-text 标注三处的标记数（只读，对不上退出码 1）。
+- 首次字放行表加殿本 𨼆（只此一字：用户 12-25 19:48:59Z 在 ZM 线答「都同意，选完」，对应 ZM 列的第 1 项「『𨼆』第一次进字形库」）。
+- 跟随格.tsv：12-08 cl 批 985 格转查实（b1–b3 932 图块逐块对过），2 格 12-10 sheng 页展示过移出；字形库线确认是最新名单。
+
 ## [0.8.172] - 2026-12-25
 
 > 发版说明（GM2）：0.8.172 ＝ 0.8.171＋两笔：①land-web 里 editor／reviewer／admin 会员票默认也不盖用户本人的人裁（ZM，用户 12-25 定）；②basis-supplement 收尾提示改 decision push，from-events 读到决定行格式的文件直接说明。仍请设 GUJI_DATA_SNAPSHOT=0。
