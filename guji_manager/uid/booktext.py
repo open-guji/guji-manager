@@ -266,6 +266,39 @@ def ledger_u_max(book: str, root=None) -> int:
         return 0
 
 
+def _adopt_allowed(line: dict) -> bool:
+    """核过图、点名放行的页（与入账字对照闸同一对环境变量）。"""
+    ok = {p.strip() for p in os.environ.get("GUJI_UID_CHAR_OK", "").split(",") if p.strip()}
+    return str(line.get("page")) in ok and bool(os.environ.get("GUJI_UID_CHAR_WHY"))
+
+
+def _check_adopt_shift(line: dict, cut, cand) -> None:
+    """认领前核平移：book-text 的框可能是换图前的坐标，整页对新切分有系统平移时不许按框认领（12-25）。"""
+    from .match import Cell
+    from .shift import suspect_shift
+    if _adopt_allowed(line):
+        return
+    est = suspect_shift([Cell(str(u), b, c) for u, b, c in cand if b], cut.cells)
+    if est:
+        raise SystemExit(f"✗ {line.get('book')}：第 {line.get('page')} 页 book-text 的框对现行切分整页平移 dx={est[0]:g} dy={est[1]:g}"
+                         "（页图换过、书文还在旧图上），按框认领会绑到邻格；这页没入账。先按平移量对位，核过图确实无误才设 "
+                         "GUJI_UID_CHAR_OK=<页> 和 GUJI_UID_CHAR_WHY=<理由>")
+
+
+def _check_adopt_chars(line: dict, new_chars: dict, book_chars: dict, adopted_us: set) -> None:
+    """认领来的号抽字比对：号上的书文字与格上认出的字不一致过多就拒（阈值同 ``char_gate``）。"""
+    from .char_gate import CharMismatch, page_mismatch
+    if not adopted_us or os.environ.get("GUJI_UID_CHAR_GATE") == "0" or _adopt_allowed(line):
+        return
+    from types import SimpleNamespace
+    cut = SimpleNamespace(cells=[SimpleNamespace(id=k, c=v) for k, v in new_chars.items()])
+    sub = {"map": {k: u for k, u in line["map"].items() if u in adopted_us}}
+    bad, n, ex = page_mismatch(sub, cut, {u: c for u, c in book_chars.items() if c})
+    from . import char_gate as G
+    if n >= G.MIN_CMP and bad >= G.MIN_BAD and bad / n >= G.FRAC:
+        raise CharMismatch(str(line.get("book")), {line.get("page"): (bad, n, ex)})
+
+
 def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
     """把本行里要发新号的格，换成 book-text 已发、账上还没有的 u（框对得上的）。就地改 ``line``，返回认领格数。"""
     cand = [(u, b, c) for u, b, c in bt.cells.get(int(line["page"]), []) if u not in known]
@@ -277,6 +310,7 @@ def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
     cell_of_u = {u: k for k, u in line["map"].items()}
     box = {c.id: c.box for c in cut.cells}
     ch = {c.id: c.c for c in cut.cells}
+    _check_adopt_shift(line, cut, cand)
     pairs = []
     for nu in fresh:
         k = cell_of_u.get(nu)
@@ -306,6 +340,7 @@ def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
         x["u"] = bu
         x["src"] = "book-text"
         n += 1
+    _check_adopt_chars(line, ch, {bu: bc for bu, _bb, bc in cand}, {line["map"][cell_of_u[nu]] for nu in used_n})
     if n:
         v = line.setdefault("via", {})
         v["book_text"] = v.get("book_text", 0) + n

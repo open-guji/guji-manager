@@ -77,15 +77,57 @@ def _matched_frac(prev: list[Cell], new: list[Cell]) -> float:
     return hit / len(pb)
 
 
+SHIFT_GAIN = 0.15    # 不平移已配上 ≥50% 时，平移后要多配上这么多才算整页平移
+
+
+def char_shift(prev: list[Cell], new: list[Cell]) -> tuple[float, float] | None:
+    """按「同一个字挪到哪」估整页平移。挪动正好约一列宽时几何对得上邻列、看不出来，只有字能分辨。
+
+    同字两格的位移投票取峰值；峰值平移超过半个字框、按它配上且字相同的格 ≥10、且是不平移时的两倍以上，才算。"""
+    from collections import defaultdict
+    by_c: dict = defaultdict(list)
+    for c in new:
+        if c.box and c.c:
+            by_c[c.c].append(c.box)
+    olds = [c for c in prev if c.box and c.c in by_c]
+    if len(olds) < 10:
+        return None
+    w = sorted(c.box[2] - c.box[0] for c in olds)[len(olds) // 2]
+    h = sorted(c.box[3] - c.box[1] for c in olds)[len(olds) // 2]
+    votes: dict = defaultdict(list)
+    for c in olds:
+        for b in by_c[c.c]:
+            dx, dy = b[0] - c.box[0], b[1] - c.box[1]
+            votes[(round(2 * dx / w), round(2 * dy / h))].append((dx, dy))
+    peak = max(votes.values(), key=len)
+    dx = sorted(v[0] for v in peak)[len(peak) // 2]
+    dy = sorted(v[1] for v in peak)[len(peak) // 2]
+    if abs(dx) <= w / 2 and abs(dy) <= h / 2:
+        return None
+
+    def same(ox: float, oy: float) -> int:
+        return sum(any(abs(b[0] - c.box[0] - ox) <= w / 4 and abs(b[1] - c.box[1] - oy) <= h / 4 for b in by_c[c.c])
+                   for c in olds)
+
+    at, zero = same(dx, dy), same(0, 0)
+    return (dx, dy) if at >= 10 and at >= 2 * max(zero, 1) else None
+
+
 def suspect_shift(prev: list[Cell], new: list[Cell], *, bin_px: int = 8, min_cells: int = 10) -> tuple[float, float] | None:
     """旧框与新框整页系统性平移时返回估计的 (dx, dy)，否则 None。
 
-    条件：不平移时配得上的旧格 < 50%，而按直方图峰值（≥10 格、≥40% 的格同一平移量）平移后 ≥ 60%。"""
+    按直方图峰值（≥10 格、≥40% 的格同一平移量）估平移，平移后配得上 ≥ 60%，且：不平移配得上 < 50%，
+    或平移后比不平移多配上 ≥ ``SHIFT_GAIN``。后一条是 12-25 加的：页图左右挪约一列宽时，旧框正好压在邻列上，
+    不平移也能配上 50–67%，只看「< 50%」会放过去，u 整列绑到邻格（后汉书换图页 18 页）。"""
     pb = [c.box for c in prev if c.box]
     nb = [c.box for c in new if c.box]
     if len(pb) < min_cells or len(nb) < min_cells:
         return None
-    if _matched_frac(prev, new) >= 0.5:
+    by_char = char_shift(prev, new)
+    if by_char:
+        return by_char
+    f0 = _matched_frac(prev, new)
+    if f0 > 1 - SHIFT_GAIN:            # 不平移已配上大半，平移再好也多不出 SHIFT_GAIN
         return None
     import numpy as np
     pc = np.array([((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in pb])
@@ -108,7 +150,8 @@ def suspect_shift(prev: list[Cell], new: list[Cell], *, bin_px: int = 8, min_cel
         return None
     sel = d[(np.abs(np.round(d[:, 0] / bin_px) - best[0]) <= 1) & (np.abs(np.round(d[:, 1] / bin_px) - best[1]) <= 1)]
     dx, dy = float(np.median(sel[:, 0])), float(np.median(sel[:, 1]))
-    if _matched_frac(shifted(prev, dx, dy), new) < 0.6:
+    f1 = _matched_frac(shifted(prev, dx, dy), new)
+    if f1 < 0.6 or (f0 >= 0.5 and f1 - f0 < SHIFT_GAIN):
         return None
     return round(dx, 1), round(dy, 1)
 
