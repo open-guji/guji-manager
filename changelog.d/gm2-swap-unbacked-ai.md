@@ -1,0 +1,2 @@
+- 换包不再把 □ 填成「没依据的 AI 字」：书文 □／空、新包字就是该 u 最新 AI 事件的字、该事件没有合法 basis_class、该 u 无人裁／读者票 → 保 □、单列 `ai_unbacked_volNN.tsv` 与说明（⚠ 没依据的 AI 字 N 格）。判断函数与 v0.1 首发 `blank_unbacked_ai` 共用（`launch/v01.latest_ai_confirms`／`is_unbacked_ai_char`），不另写一份；认法按中心库事件级别，不看包里的 channel／provenance（旧包把 AI 钉记成 human）。三国志 14 实测：135 个无依据 AI u，包里同字格 134，其中书文 □ 的 117 格原会被换包填上。有字的格本来就保现字，不受影响（GM2，CV0／GM3 12-25）。
+- ai_hold：整理本字／机器首选字的取字核心拆出 `ref_char_in_dir`／`machine_char_in_dir`（纯重构，行为不变）。

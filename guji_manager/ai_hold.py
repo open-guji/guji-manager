@@ -597,7 +597,14 @@ def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
             return None
-        d, cid = pc
+        return ref_char_in_dir(*pc)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def ref_char_in_dir(d, cid: str) -> str | None:
+    """包目录 ``d`` 里格 ``cid`` 的整理本字（pack_ref_char 的取字核心；换包用它读**新包**，不要求新包已是 main）。读不到＝None。"""
+    try:
         from .alt_cut import align_ref_alt
         from .ref_read import ref_chars
         return ref_chars(align_ref_alt(d, f"p{int(cid.split(':')[1]):04d}.json"), [cid]).get(cid) or None
@@ -611,7 +618,14 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
         pc = _pack_cell(ws, book, key, u)
         if not pc:
             return None
-        d, cid = pc
+        return machine_char_in_dir(*pc)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def machine_char_in_dir(d, cid: str) -> str | None:
+    """包目录 ``d`` 里格 ``cid`` 的机器首选字（pack_machine_char 的取字核心，换包读新包用）；读不到＝None。"""
+    try:
         import json as _json
         from .alt_cut import page_alt_cols, pick_columns          # 备选切法的列同 final_review.pack._load_steps 的读法（不 import 它，免得拉进 import 环）
         pg = int(cid.split(":")[1])

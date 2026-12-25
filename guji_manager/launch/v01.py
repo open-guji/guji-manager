@@ -210,6 +210,26 @@ def _row_basis_class(r: dict) -> str | None:
     return pl.get("basis_class") or ex.get("basis_class") or r.get("basis_class")
 
 
+def latest_ai_confirms(ai) -> dict[int, dict]:
+    """各 u 最新的 AI 级单字 confirm 事件（blank_unbacked_ai 与换包 swap 共用，GM2 12-25：别各写一份判断）。"""
+    latest: dict[int, dict] = {}
+    for r in ai:
+        if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
+            continue
+        u = int(r["u"])
+        if u not in latest or (str(r.get("ts")), int(r.get("seq") or 0)) > (str(latest[u].get("ts")), int(latest[u].get("seq") or 0)):
+            latest[u] = r
+    return latest
+
+
+def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
+    """这格的字是不是「没依据的 AI 字」：该 u 最新 AI 事件 ``r`` 的字＝``char``、事件没有合法 basis_class、该 u 没有 human／reader 级裁定。"""
+    from guji_manager.basis_class import valid_class
+    if r is None or u is None or int(u) in human_u:
+        return False
+    return char == r.get("value") and not valid_class(_row_basis_class(r))
+
+
 def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_ai=None, rows_human=None, umap=None) -> dict:
     """首次导出 v0.1 必做（CV0／GM3 12-25，朱楓林集册 2 实测）：包里放行、字就是 AI 事件的字，而 AI 事件没有 basis_class（也没补过依据）
     ——一律出 □、挂待审（pending_reason=ai_unbacked）。起因：cv 把 AI 钉直接当已放行写进包（channel=human、provenance=human、
@@ -249,13 +269,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     except Exception as e:  # noqa: BLE001
         sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
     human_u = {int(r["u"]) for r in hum if r.get("u") is not None}
-    latest: dict[int, dict] = {}
-    for r in ai:
-        if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
-            continue
-        u = int(r["u"])
-        if u not in latest or (str(r.get("ts")), int(r.get("seq") or 0)) > (str(latest[u].get("ts")), int(latest[u].get("seq") or 0)):
-            latest[u] = r
+    latest = latest_ai_confirms(ai)
     hit, kept = [], 0
     for u, r in sorted(latest.items()):
         key = key_of.get(u)
@@ -264,7 +278,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         fp, d, x = cells[key]
         if x.get("admit") is False or x.get("char") != r["value"]:
             continue                                    # 本来就是 □／包字不是这个 AI 字：不是这条 AI 事件放进来的
-        if valid_class(_row_basis_class(r)):
+        if not is_unbacked_ai_char(r, x["char"], u, human_u):
             kept += 1
             continue
         hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))

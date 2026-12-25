@@ -1713,3 +1713,17 @@ def test_replay_dianben_collation_fixes_not_reverted_by_swap():
     rep = bt.merge_chars(old_c, new_c, rows)                      # 缺省参数＝线上用的口径（keep_text=True）
     assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == list(cur)
     assert len(rep["keep_text"]) == len(pairs)
+
+
+def test_merge_chars_blank_not_filled_by_unbacked_ai_char():
+    """书文 □、新包字就是没依据的 AI 字（该 u 最新 AI 事件无 basis_class）：保 □、单列 ai_unbacked；有依据的／有字的格不受影响（GM2 12-25，CV0／GM3 首发口子在换包路上的同款）。"""
+    old = _char({1: "甲□□乙"})
+    new = _char({1: "甲丙丁乙"})
+    for k, c in enumerate(new["pages"][0]["columns"][0]["cells"], 1):
+        c["u"] = 100 + k
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in (1, 2, 3, 4)]
+    rep = bt.merge_chars(old, new, rows, set(), {}, None, frozenset(), None, None, None, True, False,
+                         frozenset(), frozenset(), frozenset(), None, None, {102: "丙"})      # 只有 u102 的 AI 字没依据
+    cells = new["pages"][0]["columns"][0]["cells"]
+    assert [c["c"] for c in cells] == ["甲", "□", "丁", "乙"]
+    assert rep["ai_unbacked"] == [("1:1:2", "□", "丙", "□")]
