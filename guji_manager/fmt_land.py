@@ -129,7 +129,7 @@ def run(text_id: str, *, apply: bool = False, vols: set[str] | None = None, root
         old = json.loads(ann_p.read_text(encoding="utf-8")) if ann_p.exists() else None
         new, rep = apply_decisions(old, char, decisions_from_votes(vs))
         new, grep = apply_glyph_marks(new, char, glyph_marks_from_votes(gby_vol.get(vol, [])))
-        rep = {**rep, "glyph_added": grep["added"], "glyph_unchanged": grep["unchanged"], "glyph_skipped": grep["skipped"][:5]}
+        rep = {**rep, "glyph_added": grep["added"], "glyph_unchanged": grep["unchanged"], "glyph_removed": grep["removed"], "glyph_skipped": grep["skipped"][:5]}
         if new == old:
             res["vols"][vol] = {**rep, "status": "无变化"}
             continue

@@ -622,7 +622,7 @@ def same_ruling(prior: dict, v: dict) -> bool:
         return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
     if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
         return False
-    if v.get("approx") is True and not prior.get("approx"):                  # 新票勾了「异体字形」，已有人裁没标：补写
+    if (v.get("approx") is True) != bool(prior.get("approx")):               # 「异体字形」勾选与已有人裁不一致：勾了补写，去掉勾选＝撤标记（12-25）
         return False
     return prior.get("shape") == v.get("char")
 

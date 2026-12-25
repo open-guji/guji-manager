@@ -74,8 +74,9 @@ GLYPH_KINDS = {"variant": "approx", "worn": "no_glyph_lib"}
 def glyph_marks_from_votes(votes: list[dict]) -> list[dict]:
     """网站票 → 字形标记 [{u, kinds:[variant|worn…], by, ts}]。调用方先筛好投票人（会员／本人）并补好 `u`、`by`。
 
-    规则（与 manager 事件「新票没勾不撤旧标记」一致：卡不回显旧勾选，没勾不等于改口）：每个 u 取最新一票 L；L 不是「定字」档（choice=char）就不标；
-    标记看**与 L 同字**的所有定字票，任一票勾了就算勾（前面票定的是别的字，那张票的勾选说的是别的字形，不算）。"""
+    **以最新一票为准**（12-25 总管：用户重投同一格、去掉勾选＝撤掉，与「字外的框」选「无」一致）：每个 u 取最新一票 L，
+    L 是定字票（choice=char）就按 L 自己的勾选算——没勾的种类 `kinds` 里没有，落地时撤掉该格的同类标注（`apply_glyph_marks`）；
+    L 不是定字票（改判认不出等）不动。标记里 kinds 为空表示「最新票没勾任何一项」，仍然返回，让落地端撤旧条目。"""
     by_u: dict[int, list[dict]] = {}
     for v in votes:
         u = v.get("u")
@@ -87,11 +88,8 @@ def glyph_marks_from_votes(votes: list[dict]) -> list[dict]:
         last = vs[-1]
         if last.get("choice") != "char" or not last.get("char"):
             continue
-        same = [x for x in vs if x.get("choice") == "char" and x.get("char") == last["char"]]
-        kinds = [k for k, f in GLYPH_KINDS.items() if any(x.get(f) is True for x in same)]
-        if kinds:
-            tick = [x for x in same if any(x.get(GLYPH_KINDS[k]) is True for k in kinds)][-1]
-            out.append({"u": u, "kinds": kinds, "by": str(tick.get("by") or tick.get("voter") or ""), "ts": int(tick.get("ts") or 0)})
+        kinds = [k for k, f in GLYPH_KINDS.items() if last.get(f) is True]
+        out.append({"u": u, "kinds": kinds, "by": str(last.get("by") or last.get("voter") or ""), "ts": int(last.get("ts") or 0)})
     return sorted(out, key=lambda d: (d["ts"], d["u"]))
 
 
@@ -108,11 +106,11 @@ def human_glyph_marks(old_doc: dict | None) -> list[dict]:
 
 def apply_glyph_marks(doc: dict | None, char: dict, marks: list[dict]) -> tuple[dict | None, dict]:
     """把字形标记合进标注层：每格每种至多一条，已有同 kind 条目（不论谁写的）不动、不改号；
-    阙文 □、图片格、没有 u 的不标。只加不撤（撤销走专门命令）。frame 条目一概不碰。"""
+    阙文 □、图片格、没有 u 的不标。标记里没有的种类，撤掉该格**人写的**（source=human:*）同类条目（cv 写的、frame 不碰）。"""
     items: list[dict] = [dict(x) for x in ((doc or {}).get("annotations") or [])]
     flat = flat_cells(char)
     pos = {c["u"]: i for i, c in enumerate(flat) if isinstance(c.get("u"), int)}
-    rep = {"added": 0, "unchanged": 0, "skipped": []}
+    rep = {"added": 0, "unchanged": 0, "removed": 0, "skipped": []}
     next_id = max([int(x["id"][1:]) for x in items if re.fullmatch(r"n\d{5}", str(x.get("id")))] + [0]) + 1
     for m in sorted(marks, key=lambda d: (d.get("ts") or 0, d["u"])):
         i = pos.get(m["u"])
@@ -120,6 +118,11 @@ def apply_glyph_marks(doc: dict | None, char: dict, marks: list[dict]) -> tuple[
             rep["skipped"].append((m["u"], "u 不在 book-text 现文本"))
             continue
         c = flat[i]
+        gone = [it for it in items if it.get("type") == "glyph" and it.get("u_start") == m["u"] and it.get("kind") not in m["kinds"]
+                and str(it.get("source", "")).startswith(HUMAN)]
+        if gone:
+            items = [it for it in items if it not in gone]
+            rep["removed"] += len(gone)
         if c["c"] in SKIP_CHARS or c.get("fig") is not None:
             rep["skipped"].append((m["u"], "阙文或图片格"))
             continue

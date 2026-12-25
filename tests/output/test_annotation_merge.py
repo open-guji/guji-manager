@@ -120,11 +120,19 @@ def gv(u, ts, char="字", **kw):
 
 
 def test_glyph_marks_latest_same_char_and_no_retract():
-    # 先勾异体字形、后来同字没勾：不撤（卡不回显旧勾选）；后来改了字：先前那张票的勾选说的是别的字形，不算
+    # 最新一票为准：先勾后没勾＝撤；改了字也看最新票；最新票不是定字档不动
     ms = glyph_marks_from_votes([gv(100, 1, approx=True), gv(100, 2), gv(103, 1, char="二", approx=True), gv(103, 2, char="三"),
                                  gv(104, 1, approx=True, no_glyph_lib=True), {"u": 105, "ts": 1, "choice": "unrec", "approx": True}])
     got = {m["u"]: m["kinds"] for m in ms}
-    assert got == {100: ["variant"], 104: ["variant", "worn"]}
+    assert got == {100: [], 103: [], 104: ["variant", "worn"]}
+
+
+def test_glyph_retract_on_latest_unticked_vote():
+    doc, _ = apply_glyph_marks(CV, CHAR, [{"u": 100, "kinds": ["variant", "worn"], "by": "m", "ts": 1}])
+    out, rep = apply_glyph_marks(doc, CHAR, [{"u": 100, "kinds": ["worn"], "by": "m", "ts": 2}])
+    assert [x["kind"] for x in out["annotations"] if x["type"] == "glyph"] == ["worn"] and rep["removed"] == 1
+    out2, _ = apply_glyph_marks(out, CHAR, [{"u": 100, "kinds": [], "by": "m", "ts": 3}])
+    assert not [x for x in out2["annotations"] if x["type"] == "glyph"] and any(x["type"] == "frame" for x in out2["annotations"])
 
 
 def test_apply_glyph_marks_idempotent_keeps_frames_and_skips_lacuna():
