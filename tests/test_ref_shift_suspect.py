@@ -68,3 +68,49 @@ def test_only_listed_chars_are_suspect(monkeypatch):
     monkeypatch.setenv("GUJI_SHIFT_SUSPECT_CHARS", "氊宋")
     _fake(monkeypatch, {"1:1:5": "氊"}, {"1:1:5": "氊", "1:1:6": "氊"})
     assert H.shift_suspect_in_dir(Path("/x/9"), "9:1:1:5")
+
+
+def _col(chars, refs, head="9:1:1", sub=""):
+    mach = {f"{head}:{i + 1}{sub}": c for i, c in enumerate(chars)}
+    ref = {f"{head}:{i + 1}{sub}": c for i, c in enumerate(refs)}
+    return mach, ref
+
+
+def test_column_shift_runs_both_directions_and_two_cells():
+    # 机器：甲乙丙丁戊；整理本整段错后一格（ref[s]＝mach[s-1]）→ e=-1：mach[s]＝ref[s+1]
+    mach, ref = _col("甲乙丙丁戊己", "子甲乙丙丁戊")
+    got = H.shift_run_cells(mach, ref)
+    assert set(got) == {"9:1:1:1", "9:1:1:2", "9:1:1:3", "9:1:1:4", "9:1:1:5"} and set(got.values()) == {1}
+    mach, ref = _col("甲乙丙丁戊己", "乙丙丁戊己子")                         # 反方向
+    assert set(H.shift_run_cells(mach, ref).values()) == {-1}
+    mach, ref = _col("甲乙丙丁戊己", "子丑甲乙丙丁")                         # 错开两格
+    assert set(H.shift_run_cells(mach, ref).values()) == {2}
+
+
+def test_column_shift_swap_pair_and_short_run_not_flagged():
+    mach, ref = _col("甲翟瞿乙丙", "甲瞿翟乙丙")                              # 两字互换（汉书 02 册 翟／瞿）：只 2 格、方向相反
+    assert H.shift_run_cells(mach, ref) == {}
+    mach, ref = _col("甲乙丙丁", "甲乙丙丁")
+    assert H.shift_run_cells(mach, ref) == {}
+    mach, ref = _col("甲乙丙丁", "甲甲乙丁")                                  # 连续只 2 格
+    assert H.shift_run_cells(mach, ref) == {}
+
+
+def test_column_shift_jiazhu_sides_are_separate():
+    machA, refA = _col("甲乙丙丁", "子甲乙丙", sub="a")
+    machB, refB = _col("戊己庚辛", "戊己庚辛", sub="b")
+    got = H.shift_run_cells({**machA, **machB}, {**refA, **refB})
+    assert got and all(k.endswith("a") for k in got)
+
+
+def test_pack_ref_none_in_shift_column_but_machine_kept(monkeypatch):
+    mach, ref = _col("甲乙丙丁戊己", "子甲乙丙丁戊")
+    monkeypatch.setattr(H, "_page_streams", lambda d, pg: (mach, ref))
+    monkeypatch.setattr(H, "_final_stream", lambda d, pg, fb: fb)
+    monkeypatch.setattr(H, "_coord_ref", lambda d, pg: ref)
+    monkeypatch.setattr(H, "ref_char_in_dir", lambda d, cid: ref.get(cid))
+    monkeypatch.setattr(H, "machine_char_in_dir", lambda d, cid: mach.get(cid))
+    monkeypatch.setattr(H, "_pack_cell", lambda ws, book, key, u: (Path("/x/9"), "9:1:1:3"))
+    assert H.pack_ref_char("ws", "9", "1:1:3", 1) is None
+    assert H.pack_machine_char("ws", "9", "1:1:3", 1) == "丙"                  # 机器首选本身是对的，不动
+    assert "错位" in H.pack_shift_suspect("ws", "9", "1:1:3", 1)

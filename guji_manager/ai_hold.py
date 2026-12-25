@@ -685,6 +685,104 @@ def shift_suspect_chars() -> frozenset:
         return frozenset("宋")
 
 
+def shift_run_cells(mach: dict, ref: dict, min_run: int = 3, max_shift: int = 2) -> dict:
+    """列平移（CV0 12-25 1126）：整理本整段相对包里错开一两格。mach／ref：{格 id: 字}（同一页，id 形如 册:页:列:格[ab]）。
+    判法按列（页、列、a／b 侧同组）：把格按格序排；某格 s 的包字（放行字流，读不到才用机器首选流）≠整理本，且包字＝整理本里 s+e 格的字（e 是 ±1、±2，前后都认）；
+    同一 e、格序相邻、连续 ≥ min_run 格才算一段平移。短于 min_run（两字互换这类，如 翟／瞿）不算。→ {格 id: 方向 e}。只数两边都有字的格。"""
+    cols: dict = {}
+    for cid in mach:
+        m = _re.match(r"(.*):(\d+):(\d+):(\d+)([ab]?)$", cid)
+        if m:
+            cols.setdefault((m.group(1), m.group(2), m.group(3), m.group(5)), {})[int(m.group(4))] = cid
+    out: dict = {}
+    for (head, pg, col, sub), slots in cols.items():
+        def rc(s):
+            return ref.get(f"{head}:{pg}:{col}:{s}{sub}") or None
+        flag: dict = {}
+        for s, cid in slots.items():
+            mc, rr = mach.get(cid), rc(s)
+            if not mc or not rr or mc == rr:
+                continue
+            for e in range(-max_shift, max_shift + 1):
+                if e and rc(s + e) == mc:
+                    flag.setdefault(s, set()).add(e)
+        for e in range(-max_shift, max_shift + 1):
+            if not e:
+                continue
+            run: list = []
+            for s in sorted(flag) + [None]:
+                if s is not None and e in flag[s] and (not run or s == run[-1] + 1):
+                    run.append(s)
+                    continue
+                if len(run) >= min_run:
+                    for x in run:
+                        out[slots[x]] = e
+                run = [s] if s is not None and e in flag[s] else []
+    return out
+
+
+def _page_streams(d, pg: int):
+    """一页的 ({格 id: 机器首选字}, {格 id: 整理本字})；读不到抛异常。"""
+    import json as _json
+    from .alt_cut import page_alt_cols, pick_columns, align_ref_alt
+    from .ref_read import ref_chars
+    gm = _json.loads((Path(d) / "glyph_match" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+    mach: dict = {}
+    for col in pick_columns(gm, page_alt_cols(Path(d), pg)):
+        for c in col.get("chars", []):
+            cands = c.get("candidates") or []
+            x = cands[0] if cands else None
+            ch = (x.get("char") if isinstance(x, dict) else x[0]) if x else None
+            mach[c["id"]] = ch if isinstance(ch, str) and len(ch) == 1 else None
+    ref = ref_chars(align_ref_alt(Path(d), f"p{pg:04d}.json"), list(mach))
+    return mach, ref
+
+
+def _coord_ref(d, pg: int) -> dict:
+    """包里 align_ref 的坐标对位整理本字流 {格 id: 字}（cv 的 p_ref／context 用的就是它；公共读法 ref_chars 会按 chars 路径修正，所以平移要看这一份）。"""
+    import json as _json
+    raw = _json.loads((Path(d) / "align_ref" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["align_ref"]
+    return {x["id"]: x.get("ref_char") for x in raw.get("coord") or [] if x.get("id")}
+
+
+def _final_stream(d, pg: int, fallback: dict) -> dict:
+    """包里 char_decide 的放行字流 {格 id: 字}（平移判的是放行字相对整理本错开；读不到就退回机器首选流）。"""
+    import json as _json
+    try:
+        raw = _json.loads((Path(d) / "char_decide" / f"p{pg:04d}.json").read_text(encoding="utf-8"))
+        out = {}
+        for c in (raw.get("char_decide") or raw).get("columns") or []:
+            for ch in c.get("chars") or []:
+                v = ch.get("char")
+                if ch.get("id") and isinstance(v, str) and len(v) == 1:
+                    out[ch["id"]] = v
+        return out or fallback
+    except Exception:  # noqa: BLE001
+        return fallback
+
+
+def col_shift_in_dir(d, cid: str) -> str | None:
+    """列平移（整理本整段错开一两格，CV0 12-25 1126）：本格在平移段里 ⇒ 返回原因，整理本字不当依据（机器首选本身是对的，不动）。读不到＝None。"""
+    try:
+        pg = int(cid.split(":")[1])
+        m, r = _page_streams(d, pg)
+        fin = _final_stream(d, pg, m)
+        hits = shift_run_cells(fin, _coord_ref(d, pg))
+        if cid not in hits:
+            hits = shift_run_cells(fin, r)
+        e = hits.get(cid)
+        pre = cid.rsplit(":", 1)[0]
+        side = cid[-1] if cid[-1] in "ab" else ""
+        nums = [int("".join(ch for ch in k.rsplit(":", 1)[1] if ch.isdigit())) for k in hits
+                if k.rsplit(":", 1)[0] == pre and (k[-1] if k[-1] in "ab" else "") == side]
+        start = min(nums) if nums else None
+    except Exception:  # noqa: BLE001
+        return None
+    if not e:
+        return None
+    return f"整理本整段错位（从第{start}格起错开，可能是该格附近切分错）：本列连续 ≥3 格机器首选＝整理本{'后' if e > 0 else '前'}{abs(e)}格的字，整理本这一段错开了，不当依据"
+
+
 def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None = None) -> str | None:
     """整理本错位疑（圈号格，CV0／GM3 12-25）：校记开头「○」整理本没有，对位把后一格的字对到了圈格上，机器首选又把圈读成同一个字，
     于是「整理本同字＋机器首选同字」两条都假（汉书 39:60:8:9a、41:147:5:7b、31:87:5:16a，图上是圈）。
@@ -808,6 +906,12 @@ def shift_suspect_cells(d) -> set[str]:
                 mm0 = _re.match(r"(.*:\d+:\d+):(\d+)([ab]?)$", cid)
                 if mm0 and (mm0.group(1) + (":" + mm0.group(3) if mm0.group(3) else "")) in shcols:
                     out.add(cid.split(":", 1)[1])
+        _fin = _final_stream(d, pg, mach)
+        out.update(c.split(":", 1)[1] for c in shift_run_cells(_fin, rf))
+        try:
+            out.update(c.split(":", 1)[1] for c in shift_run_cells(_fin, _coord_ref(d, pg)))
+        except Exception:  # noqa: BLE001
+            pass
         for cid, m in mach.items():
             r = rf.get(cid) or None
             if not r or r != m or r not in chars:
@@ -827,7 +931,7 @@ def pack_shift_suspect(ws: str, book: str, key: str | None, u=None) -> str | Non
     """这格是不是「整理本错位疑」（见 shift_suspect_in_dir）；读不到包＝None。"""
     try:
         pc = _pack_cell(ws, book, key, u)
-        return shift_suspect_in_dir(*pc) if pc else None
+        return (shift_suspect_in_dir(*pc) or col_shift_in_dir(*pc)) if pc else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -839,7 +943,7 @@ def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
             return None
-        if shift_suspect_in_dir(*pc):          # 圈号格错位：这个「整理本字」是邻格的，当不信（12-25）
+        if shift_suspect_in_dir(*pc) or col_shift_in_dir(*pc):          # 圈号格错位／整列平移：这个「整理本字」是邻格的，当不信（12-25）
             return None
         if ref_shift_col_of(pc[0], pc[1]):     # 整列整理本错开一两格（纳兰词 v0.12.36，CV0 12-25）：本列的「整理本字」当不信
             return None
