@@ -26,8 +26,16 @@ def _base(b) -> str:
     return str(b or "").split("~", 1)[0]
 
 
+KINDS = ("confirm", "figure", "damaged")      # 单字人裁：有字的 confirm，和「确认空」类（以图代字、残损）
+
+
 def _val(r: dict) -> str:
-    return str(r.get("value") or "").strip()
+    """这条人裁的「字」：有字就是字；确认空的（figure／damaged 等无字）用 <kind> 当签名，同类才算同一个结论。"""
+    v = str(r.get("value") or "").strip()
+    if v:
+        return v
+    k = r.get("kind")
+    return f"<{k}>" if k in KINDS and k != "confirm" else ""
 
 
 def _from_key(r: dict) -> str | None:
@@ -42,6 +50,8 @@ def _same(a: str, b: str) -> bool:
     """同字：一样，或在异体表里登记为同义异体（别／別：keep-human 改标会把老字换成规范字）。"""
     if a == b:
         return True
+    if a.startswith("<") or b.startswith("<"):      # 一边是「确认空」一边是字：不是同一个结论
+        return False
     try:
         from ._cv import are_variants          # 叶子依赖（不导入 ai_hold，免得成 import 环）
         from .near_pairs import non_variant_pairs, registry_variant_pairs
@@ -57,7 +67,7 @@ def index_rows(rows) -> dict:
     """已有人裁行 → {cellKey: [(u, 批基名, id, 字)]}；rekey 链上的旧号也进（migrated_from.key）。"""
     idx: dict = defaultdict(list)
     for r in rows:
-        if r.get("kind") not in (None, "confirm") or r.get("unit", "cell") != "cell" or r.get("level") not in LEVELS:
+        if r.get("kind") not in (None, *KINDS) or r.get("unit", "cell") != "cell" or r.get("level") not in LEVELS:
             continue
         v = _val(r)
         if not v or r.get("u") is None:
@@ -74,7 +84,7 @@ def conflicts(inputs: list[dict], idx_by_book: dict, require_u: bool = False) ->
     """新写的事件 inputs 对已有行索引（按册）逐条核。→ [{id, book, cellKey, u, value, why, with}]。"""
     out = []
     for i in inputs:
-        if i.get("unit", "cell") != "cell" or i.get("kind") not in (None, "confirm") or i.get("level") not in LEVELS:
+        if i.get("unit", "cell") != "cell" or i.get("kind") not in (None, *KINDS) or i.get("level") not in LEVELS:
             continue
         v, key, u = _val(i), str(i.get("cellKey") or ""), i.get("u")
         if not v or not key:
@@ -96,7 +106,7 @@ def check(ws: str, inputs: list[dict], client=None, *, require_u: bool = False, 
     m = mode()
     if m == "off":
         return []
-    cand = [i for i in inputs if i.get("unit", "cell") == "cell" and i.get("kind") in (None, "confirm") and i.get("level") in LEVELS and _val(i)]
+    cand = [i for i in inputs if i.get("unit", "cell") == "cell" and i.get("kind") in (None, *KINDS) and i.get("level") in LEVELS and _val(i)]
     if not cand:
         return []
     books = sorted({str(i.get("book") or "") for i in cand})
