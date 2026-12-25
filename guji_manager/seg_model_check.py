@@ -27,8 +27,9 @@ INK_LEVEL = 0.35       # 比纸暗出本列明暗差的这么多就算墨
 COVER = 0.5            # 盖住对方这么多算盖着
 MIXED_COVER = 0.8      # 整格＋半格两种写法的模型格，都被盖住这么多才算并字
 OVERRUN = 0.3          # 框边越过模型的格边这么多个格高才报「框带进邻字」
-FIRST = ("漏框", "并字", "一字两框")
-SECOND = ("框带进邻字", "版框线", "多框", "整格半格写法不同")
+WHOLE, WHOLE_WEAK = "整列没框", "整列没框？字少"      # 逐列比对看不见的：整列落在列窗外，或有列窗却一个字都没有
+FIRST = (WHOLE, "漏框", "并字", "一字两框")
+SECOND = (WHOLE_WEAK, "框带进邻字", "版框线", "多框", "整格半格写法不同")
 COLS = ["书", "册", "页:列", "类型", "u", "source_rev", "现址", "框x", "框y", "框w", "框h", "包里的字", "前格u", "后格u", "列文字", "说明"]
 
 
@@ -140,6 +141,20 @@ def column_boxes(col: dict) -> list[Box]:
             for q in col.get("chars") or [] if q.get("bbox_page") and q.get("cell_type") == "char"]
 
 
+def emptied_at(col: dict, a: Alarm) -> tuple[Box, list[str]] | None:
+    """漏框的地方包里其实有格、却判了空（`cell_type: empty`）→ (那格, 旗)。
+    叠框图照样画得出它的框，但它不出字块、不识字，字进不了书文：只看框会误判成「有框，误报」（汉书 9 处「日」，12-25）。"""
+    best, got = COVER, None
+    for q in col.get("chars") or []:
+        b = q.get("bbox_page")
+        if not b or q.get("cell_type") != "empty" or a.side != "f" and (q.get("sub") or a.side) != a.side:
+            continue
+        c = _cover(a.y0, a.y1, float(b[1]), float(b[3]))
+        if c >= best:
+            best, got = c, (Box(q.get("sub") or "f", [float(v) for v in b], int(q["slot"]), q.get("sub") or "", q.get("id") or ""), list(q.get("flags") or []))
+    return got
+
+
 def _span(col: dict) -> tuple[np.ndarray, float, float] | None:
     """一列格框的 (框数组, 左边, 右边)，左右取稳健分位；没有框返回 None。"""
     a = np.array([q["bbox_page"] for q in col.get("chars") or [] if q.get("bbox_page")], float)
@@ -237,12 +252,13 @@ def _texts(vol_dir: Path, page: int) -> dict[str, str]:
 
 def check_volume(vol_dir: Path, get_image: Callable[[int], object | None], predict: Callable, *, book: str = "", vol: str = "",
                  nonbody: dict[str, str] | None = None, pages: set[int] | None = None, uids: UidIndex | None = None,
-                 on_column: Callable | None = None) -> dict:
-    """一册 → {rows: [清单行], checked, short, no_image: [页], skipped: [页]}。`on_column(页, 列字典, 报警, 灰度图, 模型的格)` 给出图用。"""
+                 on_column: Callable | None = None, on_page: Callable | None = None) -> dict:
+    """一册 → {rows: [清单行], checked, short, no_image: [页], skipped: [页], whole_unchecked: [页]}。
+    `on_column(页, 列字典, 报警, 灰度图, 模型的格)`、`on_page(页, 整列没框的命中, 灰度图)` 给出图用。"""
     from .alt_cut import cell_shrink_columns
     from .page_leak import page_types
     ptypes, revs = page_types(vol_dir), _source_revs(vol_dir)
-    res: dict = {"rows": [], "checked": 0, "short": 0, "alarmed": 0, "no_image": [], "skipped": []}
+    res: dict = {"rows": [], "checked": 0, "short": 0, "alarmed": 0, "no_image": [], "skipped": [], "whole_unchecked": []}
     for f in sorted((vol_dir / "cell_shrink").glob("p*.json")):
         page = int(f.stem[1:5])
         if pages and page not in pages:
@@ -255,6 +271,13 @@ def check_volume(vol_dir: Path, get_image: Callable[[int], object | None], predi
             res["no_image"].append(page)
             continue
         gray = np.asarray(im.convert("L") if hasattr(im, "convert") else im)
+        whole = whole_columns(vol_dir, page, gray)
+        if whole is None:
+            res["whole_unchecked"].append(page)
+        elif whole:
+            res["rows"] += [_whole_row(q, book, vol, page, revs.get(page, "")) for q in whole]
+            if on_page:
+                on_page(page, whole, gray)
         text = _texts(vol_dir, page)
         cols = cell_shrink_columns(json.loads(f.read_text(encoding="utf-8")), vol_dir, page)
         width = page_width(cols)
@@ -299,10 +322,93 @@ def _row(a: Alarm, col: dict, width: int, book: str, vol: str, page: int, rev: s
     if a.also:
         note += "；另一框 u " + "、".join(u_of(b)[0] or "无" for b in a.also)
     here = f"{page}:{col['col']}:{a.at.slot}{a.at.sub}" if a.at else f"{page}:{col['col']}（无格）"
+    emp = emptied_at(col, a) if a.at is None else None
+    if emp:
+        here = f"{page}:{col['col']}:{emp[0].slot}{emp[0].sub}（判空）"
+        note = f"包里有这格的框，但判成空格（旗 {'、'.join(emp[1]) or '无'}），字进不了书文"
     return {"书": book, "册": vol, "页:列": f"{page}:{col['col']}", "类型": a.kind, "u": u, "source_rev": rev, "现址": addr or here,
             "框x": cord[0], "框y": cord[1], "框w": cord[2], "框h": cord[3],
             "包里的字": text.get(a.at.cid, "") if a.at else "", "前格u": u_of(a.prev)[0], "后格u": u_of(a.next)[0],
             "列文字": "".join(text.get(q.get("id") or "", "") for q in col["chars"]), "说明": note}
+
+
+def whole_columns(vol_dir: Path, page: int, gray: np.ndarray) -> list[dict] | None:
+    """这一页整列没有框的地方：[{类型, 列, 框 [x0,y0,x1,y1]（原图左上原点）, 说明}]；缺 border_detect／column_warp 算不出返回 None（没查，不是没有）。
+
+    判据全用 `col_leak` 现成的两项，不另立：网格外整列墨 `outer_ink`（A 档进先看；B 档条里有鱼尾，多半是版心，也进先看由人看；C 档字少，另放）、
+    有列窗却 0 字的 `check_page` uncovered（版心、邻叶残字不算）。"""
+    from . import col_leak as cl
+    f = f"p{page:04d}.json"
+    win_dir = next((vol_dir / d for d in cl.WIN_DIRS if (vol_dir / d / f).is_file()), None)
+    bd = _json(vol_dir / "border_detect" / f)
+    if bd is None or win_dir is None:
+        return None
+    wins = {c["col"]: c for c in ((_json(win_dir / f) or {}).get("column_windows") or {}).get("columns") or []}
+    thr = cl.load_thresholds()
+    oi = cl.outer_ink(bd, wins, gray, thr)
+    if oi is None:
+        return None
+    w, out = gray.shape[1], []
+    vs = bd["borders"]["verticals"]
+    top, bot = (float(statistics.median(c[k] for c in wins.values())) for k in ("border_top_y", "border_bottom_y"))
+    if oi["档"]:
+        side = [k for k in "RL" if (oi[k]["rows"] >= 1 and oi[k]["frame"] is not None) or oi[k]["rows"] >= 3]
+        weak = oi["档"] == "C"
+        for k in side:
+            x = w - float(cl._xat(vs[0] if k == "R" else vs[-1], (top + bot) / 2))
+            x0, x1 = (x, x + oi["pit"]) if k == "R" else (x - oi["pit"], x)
+            out.append({"类型": WHOLE_WEAK if weak else WHOLE, "列": "右缘外" if k == "R" else "左缘外", "框": [max(0.0, x0), top, min(float(w), x1), bot],
+                        "说明": f"最外一条列线之外还有字墨 {oi[k]['rows']} 行（{oi['档']} 档）" + ("；条里有鱼尾，可能是版心" if oi[k]["tail"] else "")
+                        + "。补不了钉，要改这页的列线"})
+    f_dec = vol_dir / "char_decide" / f
+    if f_dec.is_file():
+        from .products_io import layer_strict
+        try:
+            cols = layer_strict(json.loads(f_dec.read_text(encoding="utf-8"))).get("columns") or []
+        except (ValueError, KeyError):
+            cols = []
+        geom = {c["col"]: c for c in ((_json(vol_dir / "column_geometry" / f) or {}).get("column_geometry") or {}).get("columns") or []}
+        seals = [tuple(q["bbox"]) for q in ((_json(vol_dir / "seal_detect" / f) or {}).get("seals") or {}).get("seals") or []]
+        for r in cl.check_page(cols, geom, wins, cl.canonical_gray(gray), seals, thr)["uncovered"] if cols else []:
+            if r["原因"] in ("banxin_by_cut", "neighbor_leaf"):
+                continue
+            c = wins[r["列"]]
+            xs = [w - float(cl._xat(c[k], (top + bot) / 2)) for k in ("left_line", "right_line")] if "left_line" in c else [0.0, float(w)]
+            out.append({"类型": WHOLE, "列": r["列"], "框": [min(xs), top, max(xs), bot], "说明": f"有列窗，一个字都没有（{r['原因']}）"})
+    return out
+
+
+def _json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _whole_row(q: dict, book: str, vol: str, page: int, rev: str) -> dict:
+    x0, y0, x1, y1 = q["框"]
+    return dict.fromkeys(COLS, "") | {"书": book, "册": vol, "页:列": f"{page}:{q['列']}", "类型": q["类型"], "source_rev": rev, "现址": f"{page}:{q['列']}（无格）",
+                                      "框x": round(x0, 1), "框y": round(y0, 1), "框w": round(x1 - x0, 1), "框h": round(y1 - y0, 1), "说明": q["说明"]}
+
+
+def page_tile(gray: np.ndarray, hits: list[dict], title: str) -> np.ndarray:
+    """整页小图，没框的那一列画红框（先看档）或橙框（字少）。"""
+    import cv2
+    k = 1000 / gray.shape[0]
+    im = cv2.cvtColor(cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR)
+    for q in hits:
+        p = [int(v * k) for v in q["框"]]
+        cv2.rectangle(im, (p[0], p[1]), (p[2], p[3]), (0, 0, 230) if q["类型"] == WHOLE else (0, 140, 255), 3)
+    out = np.full((1026, 760, 3), 255, np.uint8)
+    im = im[:1000, :754]
+    out[26:26 + im.shape[0], :im.shape[1]] = im
+    cv2.putText(out, title, (2, 18), cv2.FONT_HERSHEY_SIMPLEX, .6, (0, 0, 0), 1, cv2.LINE_AA)
+    return out
+
+
+def cuts_row(vol: str, page: int, col: int, model: list[tuple[str, float, float]]) -> dict:
+    """模型的格 → `guji seg model-cuts` 收的切线行：书线看图认定模型对的列，`--only` 点名就能转成整列钉草稿。"""
+    return {"id": f"{vol}:{page}:{col}", "cells": [[k, round(float(a), 1), round(float(b), 1)] for k, a, b in model]}
 
 
 def write_rows(rows: list[dict], path: Path) -> None:

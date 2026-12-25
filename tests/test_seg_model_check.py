@@ -147,6 +147,14 @@ def test_row_carries_address_and_uid(tmp_path, predict7):
     assert row["框x"] == 200 and row["框w"] == 80            # cord 框左上原点，x 与产物框镜像
 
 
+def test_emptied_cell_is_named(tmp_path, predict7):
+    """格子在、框也在，却判了空（汉书正文「日」被当墨团）：说明里写明判空和旗，现址给到那一格，免得看框的人当误报。"""
+    chars = _chars(7)
+    chars[2] |= {"cell_type": "empty", "flags": ["ink_blob", "lost_patch"]}
+    row, = mk.check_volume(_pack(tmp_path, chars), lambda p: _gray(), predict7)["rows"]
+    assert row["类型"] == "漏框" and row["现址"] == "5:3:3（判空）" and "ink_blob" in row["说明"]
+
+
 def test_uid_needs_matching_box():
     class Led:
         def latest(self):
@@ -185,3 +193,47 @@ def test_short_column_borrows_page_width():
 def test_pad_short_does_not_cross_neighbour():
     got = _pad_short([("char", 0, 40), ("char", 60, 70), ("char", 72, 112)])
     assert got[1][1] >= 40 and got[1][2] <= 72
+
+
+def test_cuts_row_feeds_model_cuts():
+    """报警列的模型格写成 model-cuts 收的格式。"""
+    r = mk.cuts_row("37", 51, 7, [("char", 100.04, 210.0), ("a", 210, 300)])
+    assert r == {"id": "37:51:7", "cells": [["char", 100.0, 210.0], ["a", 210.0, 300.0]]}
+
+
+def _ink_pack(tmp_path, with_text=True, windows=True, decided=True):
+    """一页 7 个列窗，最左列线之外还有一整列字（网格外整列）；第 3 列有窗有墨却 0 字。"""
+    from test_col_leak import _ink_page
+    bd, wins, a = _ink_page(with_text=with_text)
+    for c, w in wins.items():
+        x = 1000 - 1 - (800 - 100 * (c - 1))
+        w.update(col=c, right_line={"x_at_top": x, "slope": 0.0}, left_line={"x_at_top": x + 100, "slope": 0.0}, top_y=100, bottom_y=1300)
+    vol = _pack(tmp_path, [])
+    docs = {"border_detect": bd}
+    if windows:
+        docs["column_warp"] = {"column_windows": {"columns": list(wins.values())}}
+    for step, doc in docs.items():
+        (vol / step).mkdir()
+        (vol / step / "p0005.json").write_text(json.dumps(doc), encoding="utf-8")
+    if not decided:
+        (vol / "char_decide" / "p0005.json").unlink()
+    return vol, a
+
+
+def test_whole_column_outside_grid_is_reported(tmp_path):
+    """整列落在列窗外：逐列比对没有这一列可比，要单独报；没字的页不报。"""
+    vol, a = _ink_pack(tmp_path, decided=False)
+    seen = []
+    r = mk.check_volume(vol, lambda p: a, lambda img: [], book="bk", vol="01", on_page=lambda *x: seen.append(x[:2]))
+    row, = r["rows"]
+    assert (row["类型"], row["页:列"], row["现址"], row["source_rev"]) == (mk.WHOLE, "5:左缘外", "5:左缘外（无格）", "abcdef01")
+    assert row["框x"] < 125 and row["框x"] + row["框w"] > 175        # 框盖住那一列字（原图左上原点）
+    assert seen[0][0] == 5 and mk.page_tile(a, seen[0][1], "t").shape == (1026, 760, 3)
+    vol, a = _ink_pack(tmp_path / "b", with_text=False, decided=False)
+    assert mk.check_volume(vol, lambda p: a, lambda img: [])["rows"] == []
+
+
+def test_missing_steps_are_not_counted_as_clean(tmp_path):
+    vol, a = _ink_pack(tmp_path, windows=False)
+    r = mk.check_volume(vol, lambda p: a, lambda img: [])
+    assert (r["whole_unchecked"], r["rows"]) == ([5], [])

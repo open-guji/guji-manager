@@ -884,28 +884,43 @@ def _cmd_model_check(args) -> None:
             continue
         led = None if args.no_uid else mk.ledger_for(book, vol)
         tiles = {True: [], False: []}
+        cuts: list[dict] = []
 
         def keep(page, col, alarms, gray, model):
             first = [a for a in alarms if a.kind in mk.FIRST]
+            if first:
+                cuts.append(mk.cuts_row(vol, page, col["col"], model))
+            if args.no_sheets:
+                return
             tiles[bool(first)].append(mk.tile(col, first or alarms, gray, model, f"{vol} {page}:{col['col']}"))
 
+        pages_out: list = []
+
+        def keep_page(page, hits, gray):
+            if not args.no_sheets and any(q["类型"] == mk.WHOLE for q in hits):
+                pages_out.append(mk.page_tile(gray, hits, f"{vol} {page}"))
+
         r = mk.check_volume(root / vol, raw_image_fn(ws, _book_yaml(vol)), predict, book=book, vol=vol, nonbody=nonbody_pages(vol)[0],
-                            pages=pages, uids=None if led is None else mk.UidIndex(led), on_column=None if args.no_sheets else keep)
+                            pages=pages, uids=None if led is None else mk.UidIndex(led), on_column=keep, on_page=keep_page)
         for name, kinds in (("先看", mk.FIRST), ("另放", mk.SECOND)):
             mk.write_rows([x for x in r["rows"] if x["类型"] in kinds], out / f"{vol}-{name}.tsv")
         for first, name in ((True, "先看"), (False, "另放")):
             mk.write_sheets(tiles[first], out / "看图", f"{vol}-{name}")
+        mk.write_sheets(pages_out, out / "看图", f"{vol}-整列没框", per=5)
+        (out / f"{vol}-切线.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cuts), encoding="utf-8")
         n = {k: sum(x["类型"] == k for x in r["rows"]) for k in mk.FIRST + mk.SECOND}
         summary = {"book": book, "vol": vol, "model": args.model, "checked": r["checked"], "alarmed": r["alarmed"], "first_cols": len(
             {x["页:列"] for x in r["rows"] if x["类型"] in mk.FIRST}), "kinds": n, "short_cols": r["short"], "skipped_pages": r["skipped"],
+            "whole_pages": sorted({int(x["页:列"].split(":")[0]) for x in r["rows"] if x["类型"] == mk.WHOLE}), "whole_unchecked": r["whole_unchecked"],
             "no_image": r["no_image"], "uid": led is not None}
         (out / f"{vol}-汇总.json").write_text(json.dumps(summary, ensure_ascii=False) + "\n", encoding="utf-8")
-        print(f"{vol}：查 {r['checked']} 列，先看 {summary['first_cols']} 列（" + "、".join(f"{k} {n[k]}" for k in mk.FIRST)
+        print(f"{vol}：整列没框 {len(summary['whole_pages'])} 页" + (f"（⚠ {len(r['whole_unchecked'])} 页没查：包里缺 border_detect／column_warp）" if r["whole_unchecked"] else "")
+              + f"；逐列查 {r['checked']} 列，先看 {summary['first_cols']} 列（" + "、".join(f"{k} {n[k]}" for k in mk.FIRST)
               + f"），另放 {len({x['页:列'] for x in r['rows'] if x['类型'] in mk.SECOND})} 列；格太少没查 {r['short']} 列，"
               f"非正文页没查 {len(r['skipped'])} 页" + (f"；⚠ 缺原图 {len(r['no_image'])} 页没查" if r["no_image"] else "")
               + ("" if led is not None or args.no_uid else "；⚠ 没有身份账，清单没有 u"))
         failed = failed or bool(r["no_image"])
-    print("只是复核提示：看图定真假，漏框、并字的补整列钉（guji seg pin）", file=sys.stderr)
+    print("只是复核提示：看图定真假，真切错且模型格对的列，用 <册>-切线.jsonl 转整列钉（guji seg model-cuts … --only 册:页:列）", file=sys.stderr)
     if failed:
         raise SystemExit(3)
 

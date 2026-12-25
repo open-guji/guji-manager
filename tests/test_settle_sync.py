@@ -593,3 +593,104 @@ def test_recheck_not_closed_by_vote_without_char():
     assert S.plan([it], [old, ok])[0]["event"]["id"] == "n3"                                  # 给出字的新票照旧关
     nac = {"id": "n4", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "not_a_char", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
     assert S.plan([it], [old, nac])[0]["event"]["id"] == "n4"                                 # 明确「不是字」有结论
+
+
+def _nod_ev(i="e1", shape="墐", ts="2026-12-25T09:05:00Z", **kw):
+    return {"id": i, "u": 24594, "key": "04:77:6:12a", "ts": ts, "v": "confirm", "lv": "ai", "shape": shape, "nod": True, **kw}
+
+
+def _nod_item(**doc):
+    return {"id": "pi_x", "u": 24594, "cell": "77:6:12a", "state": "open", "at": "2026-12-24T00:00:00Z", "_vol": "04", "doc": doc}
+
+
+def _txt(ch):
+    return lambda it: {"c": ch}
+
+
+def _pack(tmp_path, monkeypatch, guard=None, doubts=()):
+    """假包：册 04 第 77 页 char_decide，含格 04:77:6:12a。"""
+    d = tmp_path / "pk"
+    (d / "char_decide").mkdir(parents=True, exist_ok=True)
+    (d / "char_decide" / "p0077.json").write_text(json.dumps({"cells": [{"id": "04:77:6:12a", "doubts": list(doubts), "evidence": {"guard": guard}}]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr("guji_manager.ai_hold._pack_vol_dir", lambda ws, vol: d)
+    return d
+
+
+def test_nod_settle_closes_when_text_equals_event_and_no_other_opinion(monkeypatch, tmp_path):
+    from guji_manager import land_stop
+    monkeypatch.setattr(land_stop, "check", lambda *a, **k: None)
+    _pack(tmp_path, monkeypatch)
+    it, ev = _nod_item(), _nod_ev()
+    assert S.nod_settle_block(it, ev, [ev], _txt("墐"), "ws") is None
+    out = S.plan([it], [ev], text_of=_txt("墐"), ws="ws")
+    assert [o["event"]["id"] for o in out] == ["e1"]
+
+
+def test_nod_settle_keeps_open_on_each_blocker(monkeypatch, tmp_path):
+    from guji_manager import land_stop
+    monkeypatch.setattr(land_stop, "check", lambda *a, **k: None)
+    _pack(tmp_path, monkeypatch)
+    ev = _nod_ev()
+    assert "书文现字" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("瑾"), "ws")            # 书文不是事件字
+    assert "读不到书文" in S.nod_settle_block(_nod_item(), ev, [ev], None, "ws")
+    human = {"id": "h", "u": 24594, "key": "04:77:6:12a", "ts": "2026-12-25T10:00:00Z", "v": "confirm", "lv": "human", "shape": "墐"}
+    assert "以人的为准" in S.nod_settle_block(_nod_item(), ev, [ev, human], _txt("墐"), "ws")      # 有人的意见
+    unrec = {"id": "r", "u": 24594, "key": "04:77:6:12a", "ts": "2026-12-25T10:00:00Z", "v": "unrec", "lv": "ai"}
+    assert S.nod_settle_block(_nod_item(), ev, [ev, unrec], _txt("墐"), "ws")                    # 看不清票
+    other = {"id": "o", "u": 24594, "key": "04:77:6:12a", "ts": "2026-12-25T10:00:00Z", "v": "confirm", "lv": "ai", "shape": "瑾"}
+    assert "相反" in S.nod_settle_block(_nod_item(), ev, [ev, other], _txt("墐"), "ws")
+    assert "疑点" in S.nod_settle_block(_nod_item(note="护栏:conflict 旧首选"), ev, [ev], _txt("墐"), "ws")
+    assert "复审" in S.nod_settle_block(_nod_item(recheck=True), ev, [ev], _txt("墐"), "ws")
+    monkeypatch.setattr(land_stop, "check", lambda *a, **k: "换图页 u 待核")
+    assert "停落名单" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+
+
+def test_nod_row_requires_event_id_vol_u_char_and_changed_text(monkeypatch):
+    from guji_manager import ai_hold
+    rows = {"e1": {"vol": "04", "u": "24594", "ch": "墐", "cur": "瑾"}, "e2": {"vol": "04", "u": "24594", "ch": "墐", "cur": "墐"},
+            "e3": {"vol": "04", "u": "24594", "ch": "墐", "cur": "□"}}
+    monkeypatch.setattr(ai_hold, "user_nod_rows", lambda ws: rows)
+    assert S._nod_row_for_event("ws", "e1", "04:77:6:12a", 24594, "墐")
+    assert not S._nod_row_for_event("ws", "e1", "05:77:6:12a", 24594, "墐")      # 册不对
+    assert not S._nod_row_for_event("ws", "e1", "04:77:6:12a", 1, "墐")         # u 不对
+    assert not S._nod_row_for_event("ws", "e1", "04:77:6:12a", 24594, "瑾")     # 字不对
+    assert not S._nod_row_for_event("ws", "e2", "04:77:6:12a", 24594, "墐")     # 原字＝新字：换包填进 □ 碰巧同字，不算
+    assert not S._nod_row_for_event("ws", "e3", "04:77:6:12a", 24594, "墐")
+    assert not S._nod_row_for_event("ws", "nope", "04:77:6:12a", 24594, "墐")
+
+
+def test_nod_fill_list_excludes_cell(monkeypatch, tmp_path):
+    from guji_manager import land_stop
+    monkeypatch.setattr(land_stop, "check", lambda *a, **k: None)
+    _pack(tmp_path, monkeypatch)
+    f = tmp_path / "fill.tsv"
+    f.write_text("书\t册\tu\t格号\n三国志\t04\t24594\t77:6:12a\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_SETTLE_FILL_LISTS", str(f))
+    ev = _nod_ev()
+    assert "填字清单" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+    monkeypatch.delenv("GUJI_SETTLE_FILL_LISTS")
+    assert S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws") is None
+
+
+def test_batch_has_no_nod_table_semantics(monkeypatch):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(ai_hold, "user_nod_rows", lambda ws: {"e1": {"batch": "kx-1j"}})
+    assert S._batch_has_no_nod_table("ws", "R-sanshi-b01") is True        # 点头表没这批：按批名认（逐格条件另核）
+    assert S._batch_has_no_nod_table("ws", "kx-1j~basis") is False        # 点头表有这批：只认表里点名的事件
+
+
+def test_nod_blocks_on_pack_guard_or_missing_pack(monkeypatch, tmp_path):
+    from guji_manager import land_stop
+    monkeypatch.setattr(land_stop, "check", lambda *a, **k: None)
+    ev = _nod_ev()
+    _pack(tmp_path, monkeypatch, guard="conflict")
+    assert "护栏 conflict" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+    _pack(tmp_path, monkeypatch, doubts=["护栏:never_match"])
+    assert "疑点" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+    _pack(tmp_path, monkeypatch, doubts=["库 unsure(cov=0.997)"])                       # 非护栏疑点不拦
+    assert S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws") is None
+    monkeypatch.setattr("guji_manager.ai_hold._pack_vol_dir", lambda ws, vol: None)
+    assert "找不到该册产物目录" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")
+    d = tmp_path / "empty"; d.mkdir()
+    monkeypatch.setattr("guji_manager.ai_hold._pack_vol_dir", lambda ws, vol: d)
+    assert "读不到包" in S.nod_settle_block(_nod_item(), ev, [ev], _txt("墐"), "ws")

@@ -149,11 +149,18 @@ def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path, skip_pages: 
     return out
 
 
+_IN_USE: set = set()
+
+
 def ensure_pack(ws: str, vol: str, root: Path) -> Path:
     from .. import cli_source
     from ..datastore import packs
     d = root / vol
     if not (d / "char_decide").exists() and not (d / "seed_admit").exists():
+        from .. import gm3_cache
+        if not gm3_cache.room(root.parent.parent if root.parent.name == "prod" else root, keep={root / v for v in _IN_USE}, need_gb=0.5):
+            raise SystemExit("磁盘剩余太少，不拉包（见上面 [gm3_cache] 提示）")
+        _IN_USE.add(vol)
         os.environ.setdefault("GUJI_WORKSPACE", str(_tmp_ws(ws)))
         packs.fetch_products(vol, root, src=cli_source._src(), steps=["char_decide", "seed_admit"])
     return d

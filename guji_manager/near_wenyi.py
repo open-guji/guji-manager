@@ -219,7 +219,8 @@ def cmd_prep(a) -> int:
     import argparse
     from . import wenyi_batch as _wb
     rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
-                                     wenyi_json=None, width=a.width, products=getattr(a, "products", None), book_id=getattr(a, "bookid", None)))
+                                     wenyi_json=None, width=a.width, products=getattr(a, "products", None), book_id=getattr(a, "bookid", None),
+                                     ws=getattr(a, "ws", None), fill_list=getattr(a, "fill_list", None), fill_book=getattr(a, "fill_book", None), no_nbr_mask=getattr(a, "no_nbr_mask", False)))
     if rc:
         return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
@@ -575,6 +576,9 @@ def _coord_ref(products, vol, cell) -> str:
         from .alt_cut import align_ref_alt
         from .ref_read import ref_chars
         pg = int(str(cell).split(":")[1])
+        from .ai_hold import _alt_col_of
+        if _alt_col_of(Path(products) / vol, ":".join(str(cell).split(":")[1:4])):
+            return ""          # 备选切法列：这里只有书文格号没有 u，号可能差一格，不取（CV0 12-25）
         return ref_chars(align_ref_alt(Path(products) / vol, f"p{pg:04d}.json"), [cell]).get(cell) or ""
     except Exception:  # noqa: BLE001
         return ""
@@ -671,7 +675,7 @@ def add_parser(sub) -> None:
     p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck", "readback"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
-    p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text")
+    p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text"); p.add_argument("--ws", default=None); p.add_argument("--fill-list", dest="fill_list", default=None); p.add_argument("--fill-book", dest="fill_book", default=None); p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)

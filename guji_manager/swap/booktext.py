@@ -858,7 +858,8 @@ def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
 
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
                         blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None,
-                        tops: dict[str, str] | None = None, same=None) -> list:
+                        tops: dict[str, str] | None = None, same=None, ruled: set[str] | frozenset[str] | None = None,
+                        detail: list | None = None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
@@ -867,27 +868,44 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 
     12-22 起（用户定，MJ 脉经 12-12 换包把 1826 格 □ 填成整理本对位字、其中对位错位填成同列邻字）：首选字只来自整理本对位（``ref``／``refc``）
     或上下文（``ctx``）、字形库／相似字候选里没有这个字（＝没有图像证据）的，不写进书文，留 □ 挂待审；跳过的记进 ``kept``
-    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。"""
+    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。
+
+    12-25 CV0／A20 口径（协调者定，不是用户原话）：**只认机器从字图量出的首选（字形库首位 ``lib_top[0]``）**；只有整理本／上下文、相似字、旧人裁字（stale）、
+    〓 的都不填；``ruled``（有人裁／读者票／AI 逐格裁定的新格号）、待审卡曾关闭或撤回过（``_ever_closed``）、卡带 stale 的格不填；卡保持开着。
+    填的字不是放行依据、金标、刻例，也不是「书文同字」佐证（本函数结果只进 ``chars["pending_first_choice"]``，不进 ai_hold／签认表）。
+    ``detail`` 收 {格,u,字,卡号,来源} 供换包出填字清单。"""
     if not isinstance(pending, dict) or not pending:
         return []
-    from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
+    from ..formats.guji_char_cord import LACUNA_CHAR, PLACEHOLDER_CHARS, first_choice
     out = []
     for _, x in _chars(new_char):
         a = x.get("a")
         e = pending.get(a)
         if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
             continue
-        if e.get("u") is not None and x.get("u") is not None and int(e["u"]) != int(x["u"]):
+        if e.get("u") is None or x.get("u") is None or int(e["u"]) != int(x["u"]):
+            # 12-25 CV0：卡和字形库首位都按页:列:格取，两边同偏一格就查不出——要求卡的 u＝书文格的 u；不等或缺 u 一律不填（备选切法列／换包改了格号、卡还挂旧号）
             if kept is not None:
-                kept.append((a, None, "待审卡的 u 与新格 u 不符（换包改了格号、卡还挂在旧格号上，待 pending remap），不写首选字"))
+                kept.append((a, None, "待审卡的 u 与新格 u 不符或缺 u（换包改了格号、卡还挂在旧格号上，或备选切法列错一格），不写首选字"))
             continue
         if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
             continue
         if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
             continue
+        if (ruled and a in ruled) or e.get("_ever_closed") or e.get("stale"):
+            if kept is not None:
+                kept.append((a, None, "ruled_or_card_closed_before"))
+            continue
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        _lib1 = next((c["c"] for c in e.get("lib_top") or [] if isinstance(c, dict) and isinstance(c.get("c"), str) and len(c["c"]) == 1
+                      and c["c"] not in PLACEHOLDER_CHARS), None)
+        if _lib1 is None:
+            if kept is not None:
+                kept.append((a, ch, f"not_machine_glyph:{_src}"))
+            continue               # 只认字形库首位（机器从字图量出的首选）
+        ch, _src = _lib1, "lib_top"
         _top = (tops or {}).get(a)
         if _top is not None:
             # 12-25（CV0 要求，三国志 14 6:2:1 u685 卡首选「普」、新包首位「洗」）：首选字与新包该格首位不一致不写，留 □ 挂待审
@@ -916,6 +934,8 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         x.pop("lacuna", None)
         x.pop("guess_c", None)
         out.append((a, None, LACUNA_CHAR, ch))
+        if detail is not None:
+            detail.append({"格": a, "u": x.get("u"), "字": ch, "卡号": e.get("item_id") or e.get("id"), "来源": _src})
     return out
 
 
@@ -974,6 +994,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
                         if b == ws_id and b not in names and (want is None or _row_vol(r) != want):
                             continue        # 书 ID 写错的行只收键首段对得上本册的
                         if r.get("u") is None:      # 没有 u 认不出是哪格：不静默跳过，报出来（report["no_u"]）
+                            if report is not None and r.get("cell_key") and r.get("kind") == "confirm":
+                                report.setdefault("no_u_keys", set()).add(str(r["cell_key"]).split(":", 1)[-1])     # 首选字填 □ 也要避开（按格号）
                             if report is not None and level in ("human", "reader") and r.get("value"):
                                 report.setdefault("no_u", []).append((level, r.get("cell_key"), r.get("value")))
                             continue
@@ -2425,8 +2447,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
+        _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
+        _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
+        fill_detail = []
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
-                                     tops=pack_top_chars(ws, chapter), same=same)
+                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled, detail=fill_detail)
         if filled:
             chars["pending_first_choice"] = filled
         if ref_only:
@@ -2511,6 +2536,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         n_mig = sum(1 for x in rulings_migrated if x["结果"] == "迁")
         if n_mig:
             notes.append(f"裁定迁移 {n_mig} 条（{'已写' if migrate_rulings.get('write') else '干跑'}）；改完要显式 force 重放 seed_admit")
+    _fd = locals().get("fill_detail") or []
+    if _fd:     # 12-25 CV0／A20：每次换包出填字清单（册、格、u、字、卡号），列头同保留清单，整份交 GUJI_SWAP_KEEP_LIST 重跑就把这些格留回 □（action=drop_new→new_blank）
+        _ff = out_dir / f"fill_first_choice_vol{vol:02d}.tsv"
+        _ff.write_text("册\t格号\tu\t填的字\t卡号\t来源\n" + "".join(f"{vol:02d}\t{d['格']}\t{d['u']}\t{d['字']}\t{d['卡号']}\t{d['来源']}\n" for d in _fd), encoding="utf-8")
+        _fk = out_dir / f"fill_first_choice_vol{vol:02d}.keep.tsv"      # 保留清单格式：整份（或挑行）交 GUJI_SWAP_KEEP_LIST 重跑，这些格就留回 □（单独撤回）
+        _fk.write_text("# u\t新格键\t理由\tkeep_human\taction\t依据\n" + "".join(f"{d['u']}\t{d['格']}\t撤回换包填的首选字（卡 {d['卡号']}）\t\tkeep_cur\t\n" for d in _fd), encoding="utf-8")
+        notes.append(f"待审首选字填 □ {len(_fd)} 格（只认字形库首位；卡保持开、不当放行依据），清单 {_ff.name}；要单独撤回交 {_fk.name} 的行给 GUJI_SWAP_KEEP_LIST 重跑")
     kt = (chars.get("keep_text") or []) if merge else []
     if kt:      # 书文有字、没有生效逐格裁定、包是另一字：保书文。清单随干跑报告出（GM2 12-23，I2/B6 缺口①：直接改过书文又没写裁定的格，换包前要看得见）
         ktf = out_dir / f"keep_text_vol{vol:02d}.tsv"
@@ -2760,7 +2792,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             OV.dump_json(str(ef), res["entity"])
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
-    return {"ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
+    return {"fill_detail": list(locals().get("fill_detail") or []), "ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
             "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
@@ -3770,10 +3802,49 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
                     since[v["id"]] = str(v.get("at") or "")
     except (OSError, ValueError):
         since = {}
-    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"),
+    _ever = {r["cell"] for r in store.items.values() if r["state"] in ("closed", "withdrawn")}     # 曾关闭／撤回过卡的格（首选字不填）
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"), "item_id": r.get("id"),
+                        **({"_ever_closed": True} if r["cell"] in _ever else {}),
                         **({"recheck_since": since[r["id"]]} if r.get("id") in since and (r.get("doc") or {}).get("recheck") else {})}
             for r in store.items.values() if r["state"] == "open"}
 
+
+
+FILL_LIST_COLS = ("书", "册", "格号", "u", "填的字", "卡号", "卡状态", "换包批或提交号")
+
+
+def fill_list_path(text_id: str, vol: int | str) -> Path:
+    """换包填字清单在 manager 仓里的位置（CV0／GM3 12-25 定）：guji_manager/data/fill_first_choice/<书 id>/fill_first_choice_volNN.tsv。"""
+    return Path(__file__).resolve().parent.parent / "data" / "fill_first_choice" / text_id / f"fill_first_choice_vol{int(vol):02d}.tsv"
+
+
+def read_fill_list(text_id: str, vol: int | str) -> list[dict]:
+    """读填字清单（GM3 用）。目录／文件读不到抛错，不当空：这册没填过也要有（空）文件才算读到。"""
+    p = fill_list_path(text_id, vol)
+    if not p.exists():
+        raise FileNotFoundError(f"填字清单不存在：{p}（没填过的册也应有只含表头的文件，或先确认 manager 版本带了 data/fill_first_choice）")
+    lines = p.read_text(encoding="utf-8").splitlines()
+    head = lines[0].split("\t") if lines else []
+    if tuple(head) != FILL_LIST_COLS:
+        raise ValueError(f"填字清单表头不对：{p}")
+    return [dict(zip(head, ln.split("\t"))) for ln in lines[1:] if ln.strip()]
+
+
+def _write_fill_list(text_id: str, vol: int | str, detail: list, commit: str) -> None:
+    """换包提交后把这次填的格并进清单（同册同格号的旧行换成新行；没填也写出只含表头的文件）。要和换包同一次推 manager 仓。"""
+    p = fill_list_path(text_id, vol)
+    try:
+        old = read_fill_list(text_id, vol) if p.exists() else []
+    except ValueError:
+        old = []
+    new_keys = {d["格"] for d in detail}
+    rows = [r for r in old if r["格号"] not in new_keys]
+    for d in detail:
+        rows.append({"书": text_id, "册": f"{int(vol):02d}", "格号": d["格"], "u": str(d["u"]), "填的字": d["字"], "卡号": str(d["卡号"]),
+                     "卡状态": "开着", "换包批或提交号": commit[:10]})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\t".join(FILL_LIST_COLS) + "\n" + "".join("\t".join(r[c] for c in FILL_LIST_COLS) + "\n" for r in rows), encoding="utf-8")
+    print(f"填字清单写到 {p}（{len(detail)} 格新填；要和这次换包一起推 manager 仓）", file=sys.stderr)
 
 def cmd_book_text(a, books: list[str]) -> int:
     ws = Path(a.workspace).resolve()
@@ -3789,13 +3860,21 @@ def cmd_book_text(a, books: list[str]) -> int:
             continue
         _worktree(src, wt)
         ch = _chapter(b)
+        fill_pages = None
+        if getattr(a, "only_pages", None):          # 页单换包：范围外的页不动、待审首选字也只填范围内（land --only-pages 同口径）
+            if len(books) != 1:
+                raise SystemExit("✗ --only-pages 一次只能换一册")
+            from .. import land_text as _LT
+            fill_pages = _LT.parse_scope(a.only_pages)
+            export = _LT.restrict_export(export, book_text=src, text_id=a.text_id, chapter=ch, pages=fill_pages)
         r = do_book(wt, ws, b, a.text_id, export, note=a.note or f"{b} 换包（{export.parent.name}），增删格按格级对照表落 book-text",
                     push=a.push, pending=pending_cells_of(ws, a.text_id, ch), out_dir=out_root / b,
                     glyph_db=Path(a.glyph_db) if getattr(a, "glyph_db", None) else None, open_pr_=not getattr(a, "no_pr", False),
                     cv=Path(a.cv) if getattr(a, "cv", None) else None,
-                    provenance=getattr(a, "provenance", None))
-        res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
+                    provenance=getattr(a, "provenance", None), fill_pages=fill_pages)
+        res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review", "fill_detail")}
         if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
+            _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
             # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
             try:
                 from ..ops import blank_cards as _BC

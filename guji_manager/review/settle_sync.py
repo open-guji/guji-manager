@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Iterable
 
@@ -262,6 +263,155 @@ def jiazhu_ai_gate_block(it: dict, ev: dict) -> str | None:
     return None if tier == "B" else f"夹注格 AI 字不在放行 B 档（{tier}）"
 
 
+def _batch_has_no_nod_table(ws: str, batch) -> bool:
+    """该批在点头放行表里一行都没有（三史首批 b01 这类只登已复核批＋夹注放行批名单的）：按批名认，逐格条件在 nod_settle_block 里核。
+    点头表里有该批的行时，只认表里逐格点名的事件（防同批里没点名的格被顺带关）。"""
+    from ..ai_hold import user_nod_rows
+    b = str(batch or "").split("~", 1)[0]
+    return not any(str(r.get("batch") or "").split("~", 1)[0] == b for r in user_nod_rows(ws).values())
+
+
+def _nod_row_for_event(ws: str, eid, key, u, shape) -> dict | None:
+    """用户点头放行格表（用户点头放行格.tsv）里有没有这条事件：事件 id＋册＋u＋AI 字全对上（不比书文现字：落字后现字已是 AI 字）。
+    且表里记的原字≠AI 字（＝这次落字确实改了书文，不是换包填进 □ 碰巧同字）。"""
+    from ..ai_hold import user_nod_rows
+    row = user_nod_rows(ws).get(str(eid or ""))
+    if not row:
+        return None
+    norm = lambda x: str(int(x)) if str(x).isdigit() else str(x)   # noqa: E731
+    vol = str(key or "").split(":", 1)[0]
+    if norm(row["vol"]) != norm(vol) or str(row["u"]) != str(u) or row["ch"] != str(shape or ""):
+        return None
+    if row["cur"] in ("", "*", "□") or row["cur"] == row["ch"]:
+        return None
+    return row
+
+
+#: 卡面上出现这些词＝卡还有别的疑点（切字、框错、换图、冲突），点头放行规则不关（GM3 12-25）
+_CARD_DOUBT_WORDS = ("护栏:conflict", "护栏：conflict", "冲突", "切错", "切字", "框错", "换图", "错位")
+
+
+def _fill_excluded(ws, vol, u) -> bool:
+    """换包填字清单里的格不算「这批落的字」（GM3 12-25）：缺省读 manager 仓 data/fill_first_choice/<书id>/（swap.booktext.read_fill_list），
+    不看清单里的「卡状态」。书目录在、这册没清单＝没填过（提示后放行）；这本书还没目录＝明显提示后放行；清单根目录缺失或表头不对＝停。
+    环境变量 GUJI_SETTLE_FILL_LISTS（冒号分隔、表头含「册」「u」列的 TSV）可额外追加。"""
+    import csv
+    import sys
+    norm = lambda x: str(int(x)) if str(x).strip().isdigit() else str(x).strip()   # noqa: E731
+    from ..swap.booktext import read_fill_list, fill_list_path
+    try:
+        rows = read_fill_list(ws, norm(vol))
+    except FileNotFoundError:
+        d = fill_list_path(ws, norm(vol)).parent
+        if d.is_dir():
+            print(f"ℹ 册 {vol}：填字清单里没有这册，按没填过放行", file=sys.stderr)
+        elif d.parent.is_dir():
+            print(f"⚠⚠ 书 {ws}：填字清单（data/fill_first_choice）还没有这本书的目录，按没填过放行；请 GM2 补目录", file=sys.stderr)
+        else:
+            raise SystemExit(f"✗ manager 没有填字清单根目录 {d.parent}：版本不带 data/fill_first_choice，对账停")
+        rows = []
+    except ValueError as e:
+        raise SystemExit(f"✗ 填字清单读不了（{e}），对账停")
+    if any(str(r.get("u", "")).strip() == str(u) for r in rows):
+        return True
+    for f in (os.environ.get("GUJI_SETTLE_FILL_LISTS") or "").split(":"):
+        if not f.strip():
+            continue
+        try:
+            with open(f, encoding="utf-8") as fh:
+                for r in csv.DictReader(fh, delimiter="\t"):
+                    if norm(r.get("册", "")) == norm(vol) and str(r.get("u", "")).strip() == str(u):
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def _pack_guard_doubt(d, vol, cell) -> str | None:
+    """包里该格（char_decide／seed_admit 页文件里 id＝<册>:<页:列:格>）的护栏标记：evidence.guard 属 conflict／never_match／open_set，
+    或 doubts 里有「护栏」字样，返回说明；没有返回 None；读不到包／页／格＝也返回说明（不能核就不关，GM3 12-25）。"""
+    from ..products_io import decide_page_dir
+    from .reasons import LIB_GUARDS
+    try:
+        pg = int(str(cell).split(":")[0])
+        f = decide_page_dir(Path(d), None, f"p{pg:04d}") / f"p{pg:04d}.json"
+        raw = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return "读不到包里这一页，核不了护栏"
+    want = f"{str(vol).zfill(2)}:{cell}"
+    found = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("id") == want:
+                found.append(o)
+            else:
+                for v in o.values():
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(raw)
+    if not found:
+        return "包里找不到这一格，核不了护栏"
+    for c in found:
+        ev = c.get("evidence") or {}
+        if ev.get("guard") in LIB_GUARDS:
+            return f"包里该格护栏 {ev.get('guard')}"
+        for w in c.get("doubts") or []:
+            if "护栏" in str(w):
+                return f"包里该格疑点 {w}"
+    return None
+
+
+def nod_settle_block(it: dict, ev: dict, hits: list[dict], text_of, ws: str | None = None) -> str | None:
+    """已复核批里「用户点头」的 AI 夹注格事件能不能关卡（GM2／GM3 12-25）。全部满足才关，返回不关原因，能关返回 None：
+    ①按（册＋u＋批名＋事件 id）逐格对上点头放行表（load_events 已核，事件带 nod 标记）；
+    ②书文该格现字读回＝事件字；
+    ③没有人裁、读者票、看不清/切坏等任何非 AI 的意见（有人的以人的为准，不由这条关）；没有更晚的 AI 相反事件；
+    ④卡上没有别的疑点（切字、框错、换图页、冲突、复审、挂标记）；
+    ⑤格所在页不在停落名单；备选切法列上的格暂不关。
+    只影响关卡，不改 counts_as_pin 在落字／人裁优先／字形库里的含义。"""
+    if text_of is None:
+        return "读不到书文，不能核现字"
+    cell = text_of(it)
+    if not is_plain_char(cell) or str(cell.get("c") or "") != str(ev.get("shape") or ""):
+        return "书文现字≠事件字（或读不到实字）"
+    if any(e is not ev and (e.get("lv") != "ai" or e.get("v") in KEEP_PREFIX) for e in hits):
+        return "该格另有人裁／读者票／看不清等非 AI 意见，以人的为准"
+    if any(e is not ev and e.get("shape") != ev.get("shape") and _ev_rank(e) > _ev_rank(ev) for e in hits):
+        return "有更晚的相反裁定"
+    if _fill_excluded(ws, it.get("_vol") or it.get("vol") or "", it.get("u")):
+        return "换包填字清单里的格（书文字可能是填进去的，不算这批落的）"
+    doc = it.get("doc") or {}
+    if doc.get("recheck") or doc.get(HOLD_FIELD):
+        return "卡是复审卡或已挂标记"
+    blob = json.dumps(doc, ensure_ascii=False)
+    for w in _CARD_DOUBT_WORDS:
+        if w in blob or w in str(it.get("why") or ""):
+            return f"卡上有疑点（{w}）"
+    if ws:
+        from .. import land_stop
+        vol = it.get("_vol") or it.get("vol") or ""
+        try:
+            pg = int(str(it["cell"]).split(":")[0])
+        except (ValueError, KeyError):
+            return "格号读不出页"
+        why = land_stop.check(ws, vol, pg, it.get("u"))
+        if why:
+            return f"停落名单页：{why}"
+        from ..ai_hold import _alt_col_of, _pack_vol_dir
+        d = _pack_vol_dir(ws, vol)
+        if d is None:
+            return "找不到该册产物目录，核不了护栏／备选列"
+        g = _pack_guard_doubt(d, vol, it["cell"])
+        if g:
+            return g
+        if _alt_col_of(d, str(it["cell"])):
+            return "备选切法列，暂不关"
+    return None
+
+
 SKIP_FILE = Path(__file__).resolve().parent.parent / "config" / "settle_skip_items.json"
 
 
@@ -277,7 +427,7 @@ def skip_items() -> frozenset:
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
-         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None) -> list[dict]:
+         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None) -> list[dict]:
     """要标 resolved 的条目。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
@@ -306,7 +456,14 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             n_u = len(by_u.get(int(it["u"]), []))
             why_open(f"该 u 的落定裁定 {n_u} 条，格键都对不上 {vol}:{it['cell']}" if n_u else "该 u 在决定表里没有已确认的落定裁定")
         if hits:
-            ok = [e for e in hits if not jiazhu_ai_gate_block(it, e)]
+            def _gate(e):
+                if e.get("nod"):
+                    why = nod_settle_block(it, e, hits, nod_text_of or text_of, ws)
+                    if why and stats is not None:
+                        stats.setdefault("nod_kept", {})[it["id"]] = why
+                    return why
+                return jiazhu_ai_gate_block(it, e)
+            ok = [e for e in hits if not _gate(e)]
             if len(ok) < len(hits) and stats is not None:
                 stats["jiazhu_gate_kept"] = stats.get("jiazhu_gate_kept", 0) + (0 if ok else 1)
             hits = ok
@@ -436,7 +593,7 @@ def _vision_only_event(rest) -> bool:
 def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     """这批 u 的够格裁定事件（按 `levels.settles_cell` 再过一遍：库里 `level` 列与 manager 口径的已知分歧不在此放行）。"""
     out: list[dict] = []
-    from ..ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_batch_open, jiazhu_batch_cell_ok
+    from ..ai_hold import is_jiazhu_key, is_reviewed, jiazhu_ai_paused, jiazhu_batch_open, jiazhu_batch_cell_ok
     paused = jiazhu_ai_paused()
     derived: dict[str, str] = {}
     us = sorted(set(int(u) for u in us))
@@ -455,7 +612,9 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 if level == "ai" and _vision_only_event(rest):
                     # AI 只看图认字不算放行依据（用户 12-24）：这类决定落不了字，也就不能把卡关掉；卡留在待审（GM2 12-24，CV0 令）
                     continue
-                if level == "ai" and is_jiazhu_key(key) and paused and not (
+                nod = bool(level == "ai" and is_jiazhu_key(key) and paused and jiazhu_batch_open(batch) and is_reviewed(ws, batch)
+                           and (_nod_row_for_event(ws, eid, key, u, rest[0] if rest else "") or _batch_has_no_nod_table(ws, batch)))
+                if level == "ai" and is_jiazhu_key(key) and paused and not nod and not (
                         jiazhu_batch_open(batch) and jiazhu_batch_cell_ok(str(rest[0] or "") if rest else "", rest[2] if len(rest) > 2 else None, batch=batch)[0]):
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
@@ -464,7 +623,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 pnote = rest[10] if len(rest) > 10 else None
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
-                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"shape": rest[0]} if rest and rest[0] else {}),
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
@@ -641,6 +800,13 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
             _same = None
         rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
+    if os.environ.get("GUJI_BOOK_TEXT_ROOT"):
+        import subprocess, sys   # 读书文前报检出的 commit（GM2 12-25：旧检出会让「书文现字＝事件字」一直不成立）
+        try:
+            _h = subprocess.run(["git", "-C", os.environ["GUJI_BOOK_TEXT_ROOT"], "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
+            print(f"对账读的 book-text 检出：{_h or '读不到 commit'}（不会自动拉；请先 git pull origin dev）", file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
     nu_ok = make_nu_text_ok(os.environ["GUJI_BOOK_TEXT_ROOT"], book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"])) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
@@ -651,7 +817,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok)
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None)))
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）

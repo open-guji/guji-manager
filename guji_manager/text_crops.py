@@ -128,8 +128,10 @@ def run(argv: list[str]) -> int:
     cv2, np, cli_source, S, packs, crop_cell, to_tl_box = _env()
     (outd / "crops").mkdir(parents=True, exist_ok=True)
     (outd / "clean").mkdir(parents=True, exist_ok=True)
-    cache = Path(os.environ.get("GM3_CACHE", "/tmp/gm3_cache"))
+    from . import gm3_cache
+    cache = gm3_cache.cache_root()
     (cache / "pages").mkdir(parents=True, exist_ok=True)
+    _in_use: set = set()          # 本次在用的包目录／页图：清缓存时不删
     src = cli_source._src()
     P = a.ext
 
@@ -139,11 +141,14 @@ def run(argv: list[str]) -> int:
         for b in (vol, "vol" + vol):
             d = prod_root / b
             if not d.exists():
+                if not gm3_cache.room(cache, keep=_in_use, need_gb=0.5):
+                    continue
                 try:
                     packs.fetch_products(b, prod_root, src=src)
                 except Exception:
                     continue
             if d.exists():
+                _in_use.add(d)
                 return d
         return None
 
@@ -170,6 +175,11 @@ def run(argv: list[str]) -> int:
         d = prods[x["_vol"]]
         if not d:
             x["备注"] = "；".join(note + ["无产物包"])
+            continue
+        from .ai_hold import alt_key_ok
+        if not alt_key_ok(d, vol, ":".join(key.split(":")[1:4])):
+            # 备选切法列：key 取自账现行行，只有账这页现行行是备选切法（@alt）时才和包里的备选号同格；否则不取（CV0 12-25，同 pack_cell_id_of_u）
+            x["备注"] = "；".join(note + ["备选切法列但账这页现行行不是备选切法：账与包的格号可能差一格，不取图"])
             continue
         cs = load(d, "cell_shrink", pg)
         chars = None
@@ -199,9 +209,14 @@ def run(argv: list[str]) -> int:
         pgrec = [p for p in tables[d]["pages"] if int(p["page"]) == pg][0]
         sha = pgrec["sha256"]
         f = cache / "pages" / f"{sha[:16]}.png"
-        if not f.exists():
-            f.write_bytes(S.page_bytes(src, tables[d], sha))
-        im = cv2.imread(str(f))
+        if f.exists():
+            im = cv2.imread(str(f))
+        else:
+            raw_png = S.page_bytes(src, tables[d], sha)
+            if gm3_cache.room(cache, keep=_in_use | {f}, need_gb=0.1):
+                f.write_bytes(raw_png)
+                _in_use.add(f)
+            im = cv2.imdecode(np.frombuffer(raw_png, np.uint8), cv2.IMREAD_COLOR)     # 盘太满时不落缓存，只在内存里用
         W = im.shape[1]
         fr = [bb[0] - P, bb[1] - P, bb[2] + P, bb[3] + P]
         ctx = [[b[0] - P, b[1] - P, b[2] + P, b[3] + P] for b in nb]

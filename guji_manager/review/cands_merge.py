@@ -25,9 +25,12 @@ def _same(a: dict | None, b: dict | None) -> bool:
 
 
 def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
-                stamps: dict[str, str] | None = None, us_now: dict[str, int] | None = None) -> dict:
+                stamps: dict[str, str] | None = None, us_now: dict[str, int] | None = None,
+                fresh: set[str] | None = None) -> dict:
     """返回计数字典：{追加, 已有, 无卡, 无候选, 记原因, u 不符, open}。调用方负责 `store.save()`。
 
+    `fresh`（GM2 12-25）：刚由 `pending add` 开出、页状态戳是同一刻 `_frame_added` 打上的条目 id——候选和戳同源，不清戳
+    （原先会多写一行 op=stamp、doc 里 cands 原样重复，还把新卡的 page_sha 清成 None；SJ 史記 34 册 pi_91c009705462）。
     `stamps`／`us_now`（2026-12-22，page_sha）：{格号: 这次现算候选那一刻的页状态戳}、{格号: 现行账里这一格的 u}。给了才动戳：
     条目**已经有** `page_sha`（旧卡不补戳）、且新戳不同时，只在条目有 u 且＝现行账里这格的 u（确认还是同一格）才把条目顶层
     `page_sha` 换成新戳（戳要和读者看到的图一致）；确认不了的不刷，格号进返回的 `戳未刷`（列表）；但本轮给这格追加了候选（候选已按新状态现算）而新戳给不出／对不上同一格时，
@@ -88,7 +91,7 @@ def merge_cands(store: ItemStore, cards: list[dict], *, by: str, why: str = WHY,
             if new and same_cell:
                 store.put(r, op="stamp", by=by, why="页状态戳换成这次出卡的（同一格，u 对得上）", page_sha=new)
                 n["戳刷新"] += 1
-            elif r["id"] in touched:
+            elif r["id"] in touched and r["id"] not in (fresh or ()):
                 # 候选已按这次的状态现算追加了，戳却给不出新的／确认不了是同一格：旧戳配新候选，清掉
                 store.put(r, op="stamp", by=by, why="候选已重算但给不出新戳或对不上同一格：清掉旧页状态戳", page_sha=None)
                 n["戳已清"].append(r["cell"])

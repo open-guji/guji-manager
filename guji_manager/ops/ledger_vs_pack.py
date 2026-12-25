@@ -29,11 +29,32 @@ def pack_cell_keys(products, vol) -> set[str]:
     return out
 
 
+def row_segment_keys(products, vol) -> set[str]:
+    """row_segment 里的全部格（含 kind=blank 的空列／空格）：账按它入号，cell_shrink 的 char_index 只列有墨的字块，不能拿它当格集
+    （12-25 后汉书29 真换后「终包没有、账现行 2,782 格」全是空列的 blank 格，误报）。键同账：页:列:格（夹注带 a/b）。"""
+    d = Path(products) / vol / "row_segment"
+    out: set[str] = set()
+    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+        try:
+            page = int(f.stem[1:])
+            raw = json.loads(f.read_text(encoding="utf-8"))
+            cols = ((raw.get("cells") if isinstance(raw.get("cells"), dict) else raw) or {}).get("columns") or []
+        except (OSError, ValueError):
+            continue
+        for col in cols:
+            for c in col.get("cells") or []:
+                slot = c.get("slot", c.get("pos"))
+                if slot is not None:
+                    out.add(f"{page}:{col.get('col')}:{slot}{c.get('sub') or ''}")
+    return out
+
+
 def uncovered(led, products, vol, char: dict | None = None) -> dict:
     """返回 {"cells": {格: u}, "book_uses": [格…], "free": [格…], "pages": {页: 数}}；包里一格都没有（没取到）时返回 {"error": …}。"""
     pk = pack_cell_keys(products, vol)
     if not pk:
         return {"error": "包里没有 cell_shrink 格，没比"}
+    pk = pk | row_segment_keys(products, vol)          # 空列／空格（kind=blank）账里有号、cell_shrink 没有：不算「终包没有」
     n = lambda k: k.split(":", 1)[1] if k.count(":") >= 3 else k
     cur = {n(k): int(u) for k, u in led.current().items()}
     miss = {k: u for k, u in cur.items() if k not in pk}

@@ -5,6 +5,8 @@
 - 只给格号（没有 u）时按位置精确找；找不到时尾字母（a／b）去掉再找只当退路，且要原字对得上（给了 ``expect``）才用——a、b 是左右两半格，去掉后可能取到另一半。
 - 前后字数太少（左右合计 < ``MIN_CTX``）的格不送判。
 
+``mask_us``：这些 u 的邻格按 □ 给（见上）。
+
 ``window()`` → (窗口 dict, None) 或 (None, 不送判的原因)。"""
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ def _addr(cell: str) -> str:
 
 
 def window(seq: list[dict], *, u=None, cell: str | None = None, width: int = 20, expect: str | None = None,
-           min_ctx: int = MIN_CTX) -> tuple[dict | None, str | None]:
+           min_ctx: int = MIN_CTX, mask_us=None) -> tuple[dict | None, str | None]:
     idx = None
     how = ""
     if u is not None:
@@ -48,8 +50,10 @@ def window(seq: list[dict], *, u=None, cell: str | None = None, width: int = 20,
                 return None, f"格号 {cell} 在书文里找不到（夹注格 a／b 要按 u 取）"
     else:
         return None, "没给 u 也没给格号"
-    left = "".join(x.get("c", "") for x in seq[max(0, idx - width):idx])
-    right = "".join(x.get("c", "") for x in seq[idx + 1:idx + width + 1])
+    mask = frozenset(mask_us or ())          # 换包填进 □、待审卡还开着的邻格：按 □ 给，不把未定的字当上下文（CV0 12-25）
+    ch = lambda x: "□" if mask and x.get("u") in mask and x.get("u") != u else x.get("c", "")   # noqa: E731
+    left = "".join(ch(x) for x in seq[max(0, idx - width):idx])
+    right = "".join(ch(x) for x in seq[idx + 1:idx + width + 1])
     real = lambda s: "".join(ch for ch in s if ch not in _PLACEHOLDER)
     if len(real(left)) + len(real(right)) < min_ctx:
         return None, f"上下文太少（左 {len(real(left))}＋右 {len(real(right))} 字 < {min_ctx}），不送判"

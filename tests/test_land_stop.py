@@ -537,3 +537,30 @@ def test_ai_allowed_same_page_other_cell_still_held(tmp_path, monkeypatch):
     assert not ls.ai_allowed("988g89tszv", 34, 26689, "太", "SHA1")     # 字不符
     assert not ls.ai_allowed("988g89tszv", 34, 26689, "大", "OTHER")    # 页状态戳变了
     assert ls.ai_allowed("988gnotcovered", 34, 1, "大")                  # 四本之外不受此限
+
+
+def test_fingerprint_rows_by_ws(monkeypatch):
+    from guji_manager import land_stop as S
+    monkeypatch.setattr(S, "active", lambda: True)
+    monkeypatch.setattr(S, "load", lambda: ({("w1", "1", 3), ("w2", "2", 5)}, {("w1", "1", 9)}, None))
+    assert S.fingerprint("w1") == ["u|1|9", "页|1|3"]
+    monkeypatch.setattr(S, "load", lambda: (set(), set(), "读不出"))
+    assert S.fingerprint("w1") is None
+    monkeypatch.setattr(S, "active", lambda: False)
+    assert S.fingerprint("w1") == []
+
+
+def test_frame_on_default_all_books_and_switches(monkeypatch):
+    from guji_manager import land_stop as S
+    cov, other = next(iter(S.COVERED)), "995ejelvk0"
+    monkeypatch.setattr(S, "active", lambda: True)
+    monkeypatch.delenv("GUJI_LAND_FRAME_BOOKS", raising=False)
+    assert S.frame_on(cov) and S.frame_on(other)                 # 缺省：所有书
+    monkeypatch.setenv("GUJI_LAND_FRAME_BOOKS", "off")
+    assert S.frame_on(cov) and not S.frame_on(other)             # 紧急关：只剩 COVERED 四本
+    monkeypatch.setenv("GUJI_LAND_FRAME_BOOKS", "-995ejelvk0,-" + cov)
+    assert not S.frame_on(other) and S.frame_on(cov) and S.frame_on("988g3f0wsu")   # 减一本；COVERED 关不掉
+    monkeypatch.setenv("GUJI_LAND_FRAME_BOOKS", "988g3f0wsu")
+    assert S.frame_on("988g3f0wsu") and not S.frame_on(other)    # 只开列出的（加 COVERED）
+    monkeypatch.setattr(S, "active", lambda: False)
+    assert not S.frame_on(cov)                                   # 名单模式整体关（GUJI_LAND_STOP=off）：仍是关

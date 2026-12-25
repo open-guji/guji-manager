@@ -544,6 +544,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--state", default=None)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--export", help="book-text：导出目录（缺省取 reports/<册>/_cycle/ 下最新的 export）")
+    p.add_argument("--only-pages", help="book-text：只换这几页或这几列（如 4,128,139,140；页:列 如 12:12）。范围外的页（char＋cord）按 book-text 现行不动，"
+                   "待审首选字也只在范围内填（12-25 868 后汉书29 干跑：页单换包把页单外 29 格 □ 填了首选字）。一次一册")
     p.add_argument("--worktree", help="book-text：独立 worktree 路径（缺省 <book-text>-swap，每册重置到 origin/dev）")
     p.add_argument("--note", help="book-text：文本线版本记录的说明")
     p.add_argument("--provenance", default=None, help="book-text：提交信息版本记录行的出处（GUJI 卡号／evt_／op_／r 号，缺省取 GUJI_PROVENANCE；换包没有就拒落库）")

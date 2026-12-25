@@ -283,7 +283,7 @@ def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "cand": "先光", "ref": "光", "machine": "光"},     # 书文先，账现格整理本／库首位光：对不上，不送判
                               {"vol": "065", "cell": "1:1:5", "u": 5, "cand": "之乏", "ref": "之", "machine": "之"}], ensure_ascii=False), encoding="utf-8")
     d = tmp_path / "run"
-    assert wenyi_batch.prep(argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=3)) == 0
+    assert wenyi_batch.prep(argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=3, no_nbr_mask=True)) == 0
     assert [c["u"] for c in json.loads((d / "ctx.json").read_text())] == [5]
     sk = json.loads((d / "skipped.json").read_text())
     assert sk[0]["kind"] == "u_cell" and sk[0]["code"] == "neighbor_shift"

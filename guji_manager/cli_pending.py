@@ -61,6 +61,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--from-void", action="store_true",
                    help="add：这批是『裁定已撤→重开待审』；每个格号都必须带 --expect-u 格号=u（册由位置参数给），只给 u 或只给格号都拒")
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
+    p.add_argument("--cand", action="append", default=[], metavar="字",
+                   help="add：手工指定候选字（可重复，按给出的次序）；自动候选算不出（字块墨淡、笔画断开）时用。必须同时给 --cand-by 说明谁给的候选；有手工候选就不再现算自动候选")
+    p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
     p.add_argument("--unknown-why", default=None, help="add --allow-unknown 时必填：为什么说不清原因（写进 pending_reason_detail，结果里报数）")
@@ -170,7 +173,7 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
     return us or None
 
 
-def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | None:
+def _alt_from_products(ws, book: str, cell: str, k: int = 10, u=None) -> list[dict] | None:
     """手挂的卡补 `alt`（相似字候选；网站读 alt、不读 cands，GM4 12-06）：取本机产物包里这一格 3a（glyph_match）的候选。
 
     没有产物包／没有这一格返回 None（调用方提示先 `guji products pack fetch <册>`）。只排 3a 候选，不现算字块图相似度
@@ -181,6 +184,10 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
         if not p.is_file():
             return None
         cid = f"{book}:{P.norm_cell(cell)}"
+        from .ai_hold import pack_id_for
+        cid = pack_id_for(book, cell, u, Path(ws) / "products" / book)
+        if cid is None:
+            return None            # 备选列或账里取不到这个 u：不取候选（CV0 12-25）
         from .alt_cut import page_alt_cols, pick_columns
         ci = json.loads(p.read_text(encoding="utf-8"))["glyph_match"]
         # 备选切法列取 alt_columns 那份（CV3 12-22）：同号的备选格和主切法格不是同一格，只读 columns 会取到别格的候选
@@ -220,7 +227,47 @@ def _warn_cands_missing(a, store, done: list[dict]) -> None:
               file=sys.stderr)
 
 
-def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
+def _manual_cands(a) -> dict | None:
+    """--cand 手工候选 → cands/1（记明是人给的：by＝``manual@<谁>``，每个候选 src.manual=1、src.by）。没给返回 None。"""
+    chars = [c.strip() for c in (getattr(a, "cand", None) or []) if c and c.strip()]
+    if not chars:
+        return None
+    who = (getattr(a, "cand_by", None) or "").strip()
+    if not who:
+        sys.exit("✗ --cand 手工候选要同时给 --cand-by \"谁给的、凭什么\"（记进 cands.by，网站和复盘靠它分清人给的与算出来的）")
+    bad = [c for c in chars if len(c) != 1]
+    if bad:
+        sys.exit(f"✗ --cand 每个候选必须是单个字：{bad}")
+    seen: list[str] = []
+    for c in chars:
+        if c not in seen:
+            seen.append(c)
+    return {"v": "cands/1", "by": f"manual@{who}", "top": len(seen), "p_other": None,
+            "list": [{"c": c, "p": None, "fam": c, "src": {"manual": 1, "by": who}} for c in seen]}
+
+
+def _human_for_reopen(a, ws, store, us: dict) -> dict:
+    """重开复审卡（--recheck，或同格有过落定旧条目会自动标复审）时取这些格的现行人裁字，候选里要带上它（SJ 12-25）。
+    读不到（查库失败、认不出中心库工作区）＝不许重开：不带人裁字的候选一点就盖掉人裁。普通新卡不查。"""
+    cells = [r for r in a.refs if a.recheck or any(x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed") for x in store.items.values())]
+    if not cells or getattr(a, "dry_run", False):
+        return {}
+    u_of = [us.get(P.norm_cell(r)) for r in cells]
+    u_of = [u for u in u_of if u is not None]
+    if not u_of:
+        return {}
+    try:
+        from ._cv import central_marker
+        from .review.cands_human import human_chars_by_u
+        wsid = str((central_marker(ws) or {}).get("ws") or "") if ws else ""
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        return human_chars_by_u(wsid, u_of)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到这些格的现行人裁字（{type(e).__name__}: {e}），不重开复审卡：不带人裁字的候选一点就会盖掉人裁；查好再重开")
+
+
+def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = None) -> None:
     """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
 
     只算这次新开的条目；前置条件（CNN 权重、全字表向量包）缺了或现算出错都只告警、不拦 add（同 land 的自动口径）。"""
@@ -238,7 +285,13 @@ def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
         items = [r for r in store.by_state("open") if r["id"] in {d["id"] for d in done}]
         cards = cards_of_items(a.book, items)
         attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
-        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）")
+        if human:
+            from .review.cands_human import inject_human
+            k = inject_human(cards, human)
+            if k:
+                print(f"ⓘ {k} 张卡的候选里补入了现行人裁字（重开复审卡，GM2 12-25）")
+        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）",
+                          fresh={d["id"] for d in done})
         print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
     except Exception as e:                      # 候选是附加信息：算不出不拦开卡
         print(f"⚠ 没并入候选字 cands/1（{type(e).__name__}: {e}）；之后可 guji pending cands {a.book}", file=sys.stderr)
@@ -560,9 +613,13 @@ def cmd_pending(a) -> int:
                 doc["pending_reason"] = "unknown"
                 doc["pending_reason_detail"] = "手挂说不清：" + a.unknown_why.strip()
                 print(f"⚠ 本次 {len(a.refs)} 张待审卡以 unknown 挂上（理由：{a.unknown_why.strip()}）——请尽快归到已有原因", file=sys.stderr)
+            manual = _manual_cands(a)
+            if manual:
+                doc["cands"] = manual
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
+            human_now = _human_for_reopen(a, ws, store, us)
             done = []
             no_alt = []
             for r in a.refs:
@@ -572,7 +629,7 @@ def cmd_pending(a) -> int:
                     d["recheck"] = True
                     d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
                     print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
-                alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
+                alt = _alt_from_products(ws, a.book, r, u=us.get(P.norm_cell(r))) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt
                 else:
@@ -584,8 +641,10 @@ def cmd_pending(a) -> int:
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             if not a.dry_run:
                 _frame_added(a, ws, store, done, us, by)
-            if not getattr(a, "no_cands", False) and not a.dry_run:
-                _attach_cands_to_added(a, store, done, by)
+            if manual and not a.dry_run:
+                print(f"ⓘ 手工候选字 {''.join(c['c'] for c in manual['list'])}（{manual['by']}）；不再现算自动候选")
+            elif not getattr(a, "no_cands", False) and not a.dry_run:
+                _attach_cands_to_added(a, store, done, by, human_now)
                 _warn_cands_missing(a, store, done)
             elif getattr(a, "no_cands", False) and not a.dry_run:
                 print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)

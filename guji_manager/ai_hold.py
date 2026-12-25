@@ -626,9 +626,71 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         bad = _pack_main_problem(ws, d)
     if bad:                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
         return None
-    if _alt_col_of(d, a):   # 备选切法列：包里这列的格号和书文（主切）差一格（首格 slot=-1），按号取会取到邻格；先停，等位置映射（CV4 1159，GM3 12-25）
-        return None
+    if _alt_col_of(d, a):
+        # 备选切法列：包里这列的格号（首格 slot=-1）和书文（主切号）差一格，按书文地址取会取到邻格（CV4 1159，GM3 12-25）。
+        # 有身份账时 a 已是账现行行（定字后 @altN 那份）里这个 u 的格号＝包里的备选号，位置映射就是 u；只要账这页现行行确实是
+        # 备选切法（cells_sha 的切分部分带 @alt）就放行；册没账（按书文地址取）或账这页不是备选切法一律照旧停（GM2 12-25）。
+        if led is None or "@alt" not in (_uid_page_sha(book, a) or ""):
+            return None
     return d, f"{d.name}:{a}"
+
+
+def _uid_page_sha(book: str, a: str) -> str | None:
+    """账现行行（该页）的 cells_sha 切分部分（「+」前）；读不到＝None。a＝页:列:格。"""
+    try:
+        import importlib
+        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
+        ledger_book_name = importlib.import_module("guji_manager.uid.ledger").ledger_book_name
+        led = _ledger(ledger_book_name(str(book)))
+        line = led.page(int(a.split(":")[0])) if led is not None else None
+        return str((line or {}).get("cells_sha") or "").split("+", 1)[0] or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def pack_cell_id_of_u(ws: str, book: str, u) -> str | None:
+    """唯一的「册＋u → 包里格 id」换算（CV0 12-25）：u 经身份账现行行取格号（备选列＝备选号），再加产物目录名作前缀；
+    没 u、册没账、账里没这个 u、读的包不是现行 main、备选列但账这页不是备选切法 → None（停，不取邻格，不退回书文地址）。"""
+    if u is None:
+        return None
+    led = _uid_ledger(book)
+    if led is None:
+        return None
+    a = led.get(int(u))
+    d = _pack_vol_dir(ws, book)
+    if not a or d is None:
+        return None
+    if _alt_col_of(d, a) and "@alt" not in (_uid_page_sha(book, a) or ""):
+        return None
+    return f"{d.name}:{a}"
+
+
+def pack_id_for(vol: str, cell: str, u, d) -> str | None:
+    """工具读包用：（册，格号 cell＝页:列:格 或 册:页:列:格，u）→ 包里的格 id（册:页:列:格）；None＝停（不猜）。
+    有 u 且册有身份账：取账现行行里这个 u 的格号（备选页＝备选号），备选列还要账这页现行行确实是备选切法；账里没有这个 u → None。
+    没 u／册没账：按给的格号，但在备选列上一律停（号可能差一格）。d＝包的册目录（GM3 12-25，判据同 pack_cell_id_of_u）。"""
+    vol = str(vol)
+    parts = str(cell).split(":")
+    bare = ":".join(parts[-3:])
+    led = _uid_ledger(vol)
+    if led is None:
+        return f"{vol}:{bare}"      # 册没账：书文地址＝包地址，保持原行为（取包的一方照旧按号并认备选列）
+    if u is not None:
+        a = led.get(int(u))
+        if not a:
+            return None
+    else:
+        a = bare
+        if _alt_col_of(d, a):
+            return None         # 册有账但没 u：备选列上的号不能当包里的号用（CV0 12-25）
+    if not alt_key_ok(d, vol, a):
+        return None
+    return f"{vol}:{a}"
+
+
+def alt_key_ok(d, vol: str, a: str) -> bool:
+    """账现行行取来的格号 a（页:列:格）能不能直接拿去查包 d：不在备选列＝能；在备选列，只有账这页现行行确实是备选切法（@alt）才能。"""
+    return (not _alt_col_of(d, a)) or "@alt" in (_uid_page_sha(vol, a) or "")
 
 
 def _alt_col_of(d, a: str) -> bool:
@@ -1004,7 +1066,7 @@ def machine_char_in_dir(d, cid: str) -> str | None:
 
 
 
-def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: str | None, cands, *, variant=None, tongjia_chars=None, tongjia_pair=None) -> dict:
+def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: str | None, cands, *, variant=None, tongjia_chars=None, tongjia_pair=None, card_open: bool = False) -> dict:
     """「整理本同字」「机器首选同字」两类依据能不能收：补依据命令、到期后重挂前的干跑、首发检查**共用这一个判断**（GM3 12-25，GM4 ff4031d5＋CV0 定稿）。
     输入都是闸自己从现行包取的：``ref`` 整理本字、``mach`` 机器首选、``cands`` 机器候选前 4（读不到＝None）、``cur`` 书文现字（未首发的册＝空）。
     返回 ``{ok, landed_only, reason}``：
@@ -1013,6 +1075,7 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
       · 候选前 4 里有 new 的登记异体／通假对字，或 ref／mach／cur 里有与 new 的同义异体：同字说明不了刻的是哪个形，不收；
         唯一例外（CV0）：cls=机器首选同字、mach==new 且书文现字 cur==new（已落）→ ok 且 landed_only=True（只保留不新放；到期时本格机器首选仍是这个字就不退，重跑后变了按没依据）。
         未首发的册 cur 为空，没有「已落」，不适用这条例外；
+        ``card_open``：这格的待审卡还开着（CV0 12-25：换包会把有字图证据的机器首选填进 □，卡保持打开，填的字不是定下的字）→ 现字不算「已落」，两条例外都不适用；
       · ``TOPK_MIN_SCORE`` 预留：机器首选单独作依据可能偏松，GM4 在按分数分档查，现不加分数线。"""
     from .basis_class import REF_SAME, MACHINE_SAME
     if cls not in (REF_SAME, MACHINE_SAME):
@@ -1028,14 +1091,15 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
     got = ref if cls == REF_SAME else mach
     if got != new:
         return {"ok": False, "landed_only": False, "reason": f"{'整理本字' if cls == REF_SAME else '机器首选'}（取自现行包）「{got or '包里这格取不到'}」≠ AI 字「{new}」"}
-    if new in tongjia_chars and cls == MACHINE_SAME and mach == new and cur == new:
+    landed = cur == new and not card_open          # 卡还开着＝现字只是换包填的占位，不算已落
+    if new in tongjia_chars and cls == MACHINE_SAME and mach == new and landed:
         return {"ok": True, "landed_only": True, "reason": "机器首选同字（通假／异义表字，只保留不新放）"}
     if new in tongjia_chars:
         return {"ok": False, "landed_only": False, "reason": f"「{new}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字"}
     close = [c for c in (cands or []) if c != new and (variant(new, c) or tongjia_pair(new, c))]
     var = sorted({x for x in (cur, ref, mach) if x and x != new and variant(new, x)})
     if close or var:
-        if cls == MACHINE_SAME and mach == new and cur == new:
+        if cls == MACHINE_SAME and mach == new and landed:
             return {"ok": True, "landed_only": True, "reason": "机器首选同字（同义异体，只保留不新放）"}
         who = "、".join(close + var)
         return {"ok": False, "landed_only": False, "reason": f"「{new}」与「{who}」是登记的同义异体或通假对字（候选前 4 或整理本／机器首选／现字里有）：{cls}不收，请书线看图重判"}

@@ -329,6 +329,26 @@ def test_codepoints_of_reads_data_dir(tmp_path):
     assert codepoints_of(tmp_path / "nope") == {}
 
 
+@pytest.fixture(autouse=True)
+def _auto_u(request, monkeypatch):
+    """旧测试的格／卡都没写 u：给「双方都没有 u」的格配同一个 u，让它们照旧测各自的规则；新规则（卡 u＝格 u）有专门的测试自己写 u。"""
+    if "equal_u" in request.node.name or "machine_glyph" in request.node.name:
+        return
+    orig = bt.fill_pending_blanks
+
+    def wrapped(new_char, pending, *a, **k):
+        if isinstance(pending, dict):
+            cells = {x["a"]: x for pg in new_char["pages"] for col in pg["columns"] for x in col["cells"]}
+            for i, (key, e) in enumerate(pending.items()):
+                x = cells.get(key)
+                if x is not None and isinstance(e, dict) and x.get("u") is None:
+                    if e.get("u") is None:
+                        e["u"] = 1000 + i
+                    x["u"] = e["u"]
+        return orig(new_char, pending, *a, **k)
+    monkeypatch.setattr(bt, "fill_pending_blanks", wrapped)
+
+
 def test_fill_pending_blanks_writes_first_choice_not_lacuna():
     """待审格换完还是 □（现行、新包都没字）：写首选字、去 lacuna；人裁保护格、图片格、没候选的不动（sheldon 11-18）。"""
     new_c = _char({1: "□□□□"})
@@ -341,7 +361,7 @@ def test_fill_pending_blanks_writes_first_choice_not_lacuna():
                "1:1:4": {"cell": "1:1:4"}}
     out = bt.fill_pending_blanks(new_c, pending, protected={"1:1:2": "□"})
     assert out == [("1:1:1", None, "□", "日")]
-    assert cells[0] == {"a": "1:1:1", "c": "日"}
+    assert {k: v for k, v in cells[0].items() if k != "u"} == {"a": "1:1:1", "c": "日"}
     assert cells[1]["c"] == "□" and cells[2]["c"] == "□" and cells[3]["c"] == "□"
     assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1"}) == []       # 只给格号集合：取不到首选字，不动
 
@@ -356,8 +376,8 @@ def test_fill_pending_blanks_ref_only_stays_blank():
                "1:1:5": {"stale": {"c": "歳"}, "ref": {"c": "歲"}}}                    # 旧人裁字：写
     kept: list = []
     out = bt.fill_pending_blanks(new_c, pending, kept=kept)
-    assert sorted(o[0] for o in out) == ["1:1:2", "1:1:5"] and {o[0]: o[3] for o in out}["1:1:5"] == "歳"
-    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4"]
+    assert sorted(o[0] for o in out) == ["1:1:2"]            # 12-25：旧人裁字（stale）也不填，只认字形库首位
+    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4", "1:1:5"]
 
 
 def test_merge_fig_cell_and_placeholder_take_new_blank():
@@ -461,7 +481,7 @@ def test_fill_pending_blanks_never_writes_placeholders():
     pending = {"1:1:1": {"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}]},
                "1:1:2": {"lib_top": [{"c": "▣"}], "alt": [{"c": "纏"}]}}
     out = bt.fill_pending_blanks(new_c, pending)
-    assert [o[0] for o in out] == ["1:1:2"] and out[0][3] == "纏"
+    assert out == []            # 12-25：只认 lib_top 首位；〓▣ 不算，相似字 alt 也不填
 
 
 def _seat_cord(cols, seats):
@@ -1814,3 +1834,33 @@ def test_merge_shift_hold_keeps_blank_and_keeps_circle():
     rep = bt.merge_chars(old_c, new_c, rows, shift_hold={"1:1:1", "1:1:2"})
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□○甲"
     assert rep["shift_suspect"] and rep["keep_text"]
+
+
+def test_fill_pending_blanks_machine_glyph_only_rules():
+    """12-25 CV0／A20：只认字形库首位；人裁/裁定过（ruled）、卡曾关闭/撤回、带 stale 的格不填；detail 出清单。"""
+    new_c = _char({1: "□□□□□"})
+    for i, c in enumerate(new_c["pages"][0]["columns"][0]["cells"]):
+        c["u"] = 100 + i
+    pending = {"1:1:1": {"lib_top": [{"c": "日"}], "item_id": "pi_a", "u": 100},
+               "1:1:2": {"lib_top": [{"c": "月"}], "u": 101},
+               "1:1:3": {"lib_top": [{"c": "星"}], "_ever_closed": True, "u": 102},
+               "1:1:4": {"alt": [{"c": "雲"}], "u": 103},
+               "1:1:5": {"ref": {"c": "雨"}, "lib_top": [{"c": "雪"}], "u": 104}}
+    kept: list = []
+    detail: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept, ruled={"1:1:2"}, detail=detail)
+    assert {o[0]: o[3] for o in out} == {"1:1:1": "日", "1:1:5": "雪"}      # 整理本≠字形库首位时取字形库首位
+    assert {d["格"]: d["卡号"] for d in detail}["1:1:1"] == "pi_a"
+    assert {k[0] for k in kept} >= {"1:1:2", "1:1:3", "1:1:4"}
+
+
+def test_fill_pending_blanks_requires_equal_u():
+    new_c = _char({1: "□□□"})
+    cs = new_c["pages"][0]["columns"][0]["cells"]
+    cs[0]["u"] = 10; cs[1]["u"] = 11   # 第三格没有 u
+    pending = {"1:1:1": {"lib_top": [{"c": "日"}], "u": 10},      # u 相等：填
+               "1:1:2": {"lib_top": [{"c": "月"}], "u": 99},      # u 不等：不填
+               "1:1:3": {"lib_top": [{"c": "星"}], "u": 12}}      # 书文格缺 u：不填
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    assert [o[0] for o in out] == ["1:1:1"] and {k[0] for k in kept} == {"1:1:2", "1:1:3"}
