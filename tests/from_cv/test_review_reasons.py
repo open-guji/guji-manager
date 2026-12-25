@@ -828,3 +828,11 @@ def test_lib_tie_pair_v03_own_reason_and_beats_variant_and_near_form():
     assert R.LIB_TIE_PAIR not in _cls([plain], var=lambda a, b: True)             # 没有疑问码不命中
     doc = {"cells": [{"cell": "v:1:1:1", "why": ["lib_tie_pair"], "ref": {"c": "㑹"}}]}
     assert specs()[R.LIB_TIE_PAIR].next
+
+
+def test_solo_gate_doubt_codes_are_accepted_like_other_4c_codes():
+    """4c 放行闸（match_solo 系）的疑问码——solo_coord_dissent、solo_self_exemplar、solo_circle_rival（CV4 12-25：放行字不是「○」、
+    第二名是「○」、分差<0.02 退待审）——原因表不专设条目：这一格退待审、有字有候选，走兜底 L01（库没认出），不报错、不落 unknown。"""
+    for code in ("solo_coord_dissent", "solo_self_exemplar", "solo_circle_rival"):
+        c = Cell(id="v:1:1:1", char="宋", ref="宋", cands=[["宋", 0.5], ["○", 0.49]], doubts=[code])
+        assert _cls([c]) == [R.LIB_UNRECOGNIZED], code
