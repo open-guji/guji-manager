@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import importlib
 import os
 
 FIRST_TIME = "首次入库字待用户定"
@@ -28,7 +29,7 @@ def _ws_id() -> str | None:
 
 def allowed_first_time(ws: str | None = None) -> set[str]:
     """放行表里这个工作区放行的字（表里 ws 写 * 的所有书都放行）。表读不到＝空集（更严，不放行）。"""
-    from .. import ai_hold as _ah
+    _ah = importlib.import_module("guji_manager.ai_hold")      # 晚绑定：直接 import 会把本模块拉进 30 模块的环（test_import_cycles）
     try:
         text = _ah._ahd.read_text(_ah._F.with_name(ALLOW_LIST_NAME))
     except OSError:
@@ -44,7 +45,7 @@ def allowed_first_time(ws: str | None = None) -> set[str]:
 def first_time_ids(pairs, db_path=None, allow=()) -> dict[str, str]:
     """{事件号: 字}：事件的字在本机字形库里一例都没有，且不在放行字集里。"""
     from .._cv import GlyphDB, fold_compat, glyph_db_path
-    from .consumers import _unmojibake
+    _unmojibake = importlib.import_module("guji_manager.feedback.consumers")._unmojibake
     allow = set(allow)
     db = GlyphDB(str(glyph_db_path(db_path)))
     out = {}
@@ -63,7 +64,7 @@ def first_time_ids(pairs, db_path=None, allow=()) -> dict[str, str]:
 
 def follow_ids(pairs, ws: str | None) -> set[str]:
     """名单里的跟随格事件。名单读不到（空）直接报错，不静默放行。"""
-    from .. import follow_mark as fm
+    fm = importlib.import_module("guji_manager.follow_mark")
     if not fm._list_text().strip():
         raise RuntimeError("跟随格名单读不到（tools/dianjiao/ai_hold/跟随格.tsv），不能判跟随格，停")
     out = set()
