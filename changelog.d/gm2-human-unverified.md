@@ -1,0 +1,1 @@
+- 假人裁标记（包里标 human、中心库／本机事件查不到人裁或 AI 事件）：pin_level 新增 human_pin_keys（text_decision 人裁／确认 reader 的 cell_key＋按 u 经账换的现址＋本机事件）与 UNVERIFIED 类；human_kind 给了 human_keys 时，不在 AI 钉名单也不在人裁名单的格＝来源不明，不当人裁。machine_audit 把它们按机器改字分档并单列 n_human_unverified；human_bind 读回统计单列 human_unverified。没写 level 的旧事件在 text_decision 里是回填后的现算级别（与用户本人同级），不降级。cv 侧口径由 CV2 定（GM2 12-25，CV2／CV0）。

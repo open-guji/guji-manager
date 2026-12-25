@@ -102,20 +102,22 @@ def pack_signals(products_dir: Path, book: str, ws_id: str | None = None) -> dic
 
 
 def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[str, dict], are_variants=None,
-                ai_pins: frozenset[str] | None = None) -> dict:
+                ai_pins: frozenset[str] | None = None, human_keys: frozenset[str] | None = None) -> dict:
     """``{"rows": [...], "n_changed", "n_human", "n_human_unsplit", "n_ai_pin", "n_same_ref", "n_variant"}``；rows 只含 A–D 档的机器改字。
 
     产物把 AI 钉也标 provenance=human。``ai_pins``（``pin_level.ai_pin_keys``，键同产物格 id）给了：AI 钉不算人裁，按机器改字分档；
     没给：标 human 的格记 ``n_human_unsplit``（分不出 AI 钉）、不计入 ``n_human``，也不列档。"""
     rows: list[dict] = []
-    n_changed = n_human = n_same = n_var = n_unsplit = n_ai = 0
+    n_changed = n_human = n_same = n_var = n_unsplit = n_ai = n_unver = 0
     from .pin_level import HUMAN_UNSPLIT, human_kind
     for a in sorted(set(old) & set(new)):
         if old[a] == new[a]:
             continue
         n_changed += 1
         s = sig.get(a) or {}
-        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"))
+        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"), human_keys)
+        if k == "human_unverified":
+            n_unver += 1                    # 标 human 但中心库／事件里查不到人裁或 AI 事件：不当人裁，往下按机器改字分档
         if k == "human":
             n_human += 1
             continue
@@ -133,7 +135,7 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             continue
         rows.append({"book": book, "cell": a, "tier": t, "old": old[a] or "□", "new": new[a] or "□",
                      "ref": s.get("ref") or "", "channel": s.get("channel", "")})
-    return {"rows": rows, "n_changed": n_changed, "n_human": n_human, "n_human_unsplit": n_unsplit, "n_ai_pin": n_ai,
+    return {"rows": rows, "n_changed": n_changed, "n_human": n_human, "n_human_unsplit": n_unsplit, "n_ai_pin": n_ai, "n_human_unverified": n_unver,
             "n_same_ref": n_same, "n_variant": n_var}
 
 
@@ -162,9 +164,10 @@ def audit_book(ws: Path, book: str, book_text: Path, text_id: str) -> dict | Non
     old = old_char_from_git(Path(book_text), bt.relative_to(book_text))
     if old is None:
         return None
-    from .pin_level import ai_pin_keys
+    from .pin_level import ai_pin_keys, human_pin_keys
     res = audit_cells(book, _cells(old), _cells(json.loads(new_path.read_text(encoding="utf-8"))),
-                      pack_signals(pack_dir, book), _default_are_variants(), ai_pin_keys(text_id, events_dir=_events_dir(ws)))
+                      pack_signals(pack_dir, book), _default_are_variants(), ai_pin_keys(text_id, events_dir=_events_dir(ws)),
+                      human_pin_keys(text_id, events_dir=_events_dir(ws)))
     res["rev"] = plan.get("rev")
     return res
 
@@ -181,13 +184,16 @@ def render(results: dict[str, dict], title: str = "机器改字抽检表") -> st
         L.append(f"| {book} | {r['n_changed']} | {r['n_human']} | {r['n_same_ref']} | {r['n_variant']} | "
                  + " | ".join(str(c[t]) for t in TIERS) + " |")
         allrows += r["rows"]
-        tot.update({"n_human_unsplit": r.get("n_human_unsplit", 0), "n_ai_pin": r.get("n_ai_pin", 0)})
+        tot.update({"n_human_unsplit": r.get("n_human_unsplit", 0), "n_ai_pin": r.get("n_ai_pin", 0),
+                    "n_human_unverified": r.get("n_human_unverified", 0)})
         tot.update({"n_changed": r["n_changed"], "n_human": r["n_human"], "n_same_ref": r["n_same_ref"],
                     "n_variant": r["n_variant"], **{t: c[t] for t in TIERS}})
     L.append(f"| **合计** | {tot['n_changed']} | {tot['n_human']} | {tot['n_same_ref']} | {tot['n_variant']} | "
              + " | ".join(str(tot[t]) for t in TIERS) + " |")
     if tot["n_human_unsplit"]:
         L += ["", f"> 另有 {tot['n_human_unsplit']} 格产物标人裁，**分不出其中的 AI 钉**（没读到中心库裁定），未计入「人裁定」也未列档。"]
+    if tot["n_human_unverified"]:
+        L += ["", f"> 另有 {tot['n_human_unverified']} 格产物标人裁，但中心库／事件里查不到人裁或 AI 事件（来源不明），不当人裁，已按机器改字分档。"]
     if tot["n_ai_pin"]:
         L += ["", f"> 其中 {tot['n_ai_pin']} 格产物标人裁、实为 AI 钉（level=ai），已按机器改字分档。"]
     for t in TIERS:
