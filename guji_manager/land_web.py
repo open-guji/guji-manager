@@ -294,7 +294,7 @@ def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | No
 
 
 def _lvl_ok(v: dict, ws: str | None = None) -> bool:
-    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed(ws, v.get("vol"))
+    return (v.get("_cf_level") or v.get("_level")) != "ai" or _land_stop.ai_allowed(ws, v.get("vol"), v.get("u"), v.get("char"))
 
 
 def card_boxes(db, ws: str, pairs) -> dict[tuple, dict | None]:
@@ -1580,11 +1580,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
                 _lvl = v.get("_cf_level") or v.get("_level")
                 _why2, _det2 = (None, {})
-                if _lvl == "ai" and not _land_stop.ai_allowed(ws, vol):
+                _stamp_ai = ((_land_stop.cur_row(led_lines_all.get(vol), int(str(v.get("a") or "0").split(":")[0] or 0)) or {}).get("cells_sha"))
+                _ai_ok = _land_stop.ai_allowed(ws, vol, v.get("u"), v.get("char"), _stamp_ai)
+                if _lvl == "ai" and not _ai_ok:
                     _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
                     _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
-                _ai_hold = _lvl == "ai" and not _land_stop.ai_allowed(ws, vol)
+                _ai_hold = _lvl == "ai" and not _ai_ok
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
                 if _why2 and _lvl != "ai":     # 看图确认放行表（GM4 12-24，GM2 同意）：这票有放行行才跳第二道；其余闸（停落名单、第三四道、页闸、人裁优先）照跑

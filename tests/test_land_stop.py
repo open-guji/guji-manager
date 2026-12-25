@@ -513,3 +513,27 @@ def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, mo
     L._bad.clear()
     assert "停落名单-页" in (L.check("988g3f0wsu", "12", 99) or "")        # 目录里的名单生效
     assert L.check("988g3f0wsu", "12", 5) is None
+
+
+def test_ai_cell_allowed_needs_row_and_stamp(tmp_path, monkeypatch):
+    from guji_manager import land_stop as ls
+    d = tmp_path
+    (d / "AI单格放行.tsv").write_text("书\tws\t册\tu\t字\t页\t页状态戳\t依据\t复核人\n汉书\t988g89tszv\t34\t26689\t大\t134\tSHA1\t看图\tCV0\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list"); monkeypatch.setenv("GUJI_LAND_STOP_DIR", str(d))
+    assert ls.ai_cell_allowed("988g89tszv", 34, 26689, "大", "SHA1")
+    assert not ls.ai_cell_allowed("988g89tszv", 34, 26689, "太", "SHA1")      # 字不符
+    assert not ls.ai_cell_allowed("988g89tszv", 34, 26689, "大", "SHA2")      # 页上格号集合变了
+    assert not ls.ai_cell_allowed("988g89tszv", 34, 26690, "大", "SHA1")      # 别的格
+    assert not ls.ai_allowed("988g89tszv", 35, 26689, "大", "SHA1")           # 别的册
+
+
+def test_ai_allowed_same_page_other_cell_still_held(tmp_path, monkeypatch):
+    from guji_manager import land_stop as ls
+    (tmp_path / "AI单格放行.tsv").write_text("书\tws\t册\tu\t字\t页\t页状态戳\t依据\t复核人\n汉书\t988g89tszv\t34\t26689\t大\t134\tSHA1\t看图\tCV0\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list"); monkeypatch.setenv("GUJI_LAND_STOP_DIR", str(tmp_path))
+    (tmp_path / "已按页核过册.tsv").write_text("书\tws\t册\t依据\n", encoding="utf-8")
+    assert ls.ai_allowed("988g89tszv", 34, 26689, "大", "SHA1")
+    assert not ls.ai_allowed("988g89tszv", 34, 26690, "大", "SHA1")     # 同册同页别的格：照拦
+    assert not ls.ai_allowed("988g89tszv", 34, 26689, "太", "SHA1")     # 字不符
+    assert not ls.ai_allowed("988g89tszv", 34, 26689, "大", "OTHER")    # 页状态戳变了
+    assert ls.ai_allowed("988gnotcovered", 34, 1, "大")                  # 四本之外不受此限

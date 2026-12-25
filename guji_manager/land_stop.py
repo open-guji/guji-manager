@@ -21,6 +21,7 @@ PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
 HOLD_F = _DIR / "换图待核.tsv"   # 12-25 CV0 换过页图清单：临时页停落，强度同停落名单-页（任何来源任何级别都拦），撤行凭 CV0 核对记录；不进删行闸
 REVIEWED_F = _DIR / "已按页核过册.tsv"
+CELL_AI_F = _DIR / "AI单格放行.tsv"   # 12-25 CV0 07:28Z：册没按页核过时，AI 级可对单格放行（不登整册）；列：书 ws 册 u 字 页 页状态戳 依据 复核人
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
@@ -61,7 +62,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
                                 "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
@@ -80,7 +81,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                 with open(d / (f.name + ".part"), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -313,12 +314,63 @@ def reviewed_vols() -> set[tuple[str, str]]:
         return set()
 
 
-def ai_allowed(ws: str | None = None, vol=None) -> bool:
+def cell_ai_rows() -> list[dict]:
+    """AI 单格放行表（``AI单格放行.tsv``）：读不出一行＝那行不放行。mode auto 读 dev 最新。"""
+    f = CELL_AI_F
+    if mode() == "auto":
+        d, err = _fetch_latest()
+        if err:
+            return []
+        f = d / CELL_AI_F.name
+    elif os.environ.get("GUJI_LAND_STOP_DIR"):
+        f = Path(os.environ["GUJI_LAND_STOP_DIR"]) / CELL_AI_F.name
+    out: list[dict] = []
+    try:
+        hdr = None
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            if not ln.strip() or ln.startswith("#"):
+                continue
+            c = ln.split("\t")
+            if hdr is None:
+                hdr = c
+                continue
+            r = dict(zip(hdr, c))
+            try:
+                r["_u"] = int(r["u"]); r["_vol"] = _vol(r["册"])
+                if not (r.get("字") and r.get("页状态戳") and r.get("依据") and r.get("复核人")):
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            out.append(r)
+    except OSError:
+        pass
+    return out
+
+
+def ai_cell_allowed(ws: str, vol, u, ch=None, stamp: str | None = "*") -> bool:
+    """这一格有没有 AI 单格放行行：u、字对得上；stamp 给了（页状态戳＝账里该页现行行的 cells_sha）就还要与行一致，页上格号集合有变就不放；
+    stamp 缺省 "*" 只做预筛（不比戳），真正放行处必须传现行戳。"""
+    if u is None:
+        return False
+    for r in cell_ai_rows():
+        if r.get("ws") != ws or r["_vol"] != _vol(vol) or r["_u"] != int(u):
+            continue
+        if ch is not None and r["字"] != ch:
+            continue
+        if stamp != "*" and (not stamp or stamp != r["页状态戳"]):
+            continue
+        return True
+    return False
+
+
+def ai_allowed(ws: str | None = None, vol=None, u=None, ch=None, stamp: str | None = "*") -> bool:
     if ws is None or vol is None:
         return False
     if ws not in COVERED:          # 停落范围只有这四本；史記、全唐文、朱楓林集、殿本、康熙等不受此限，已登已复核批的 AI 字照落
         return True
-    return (ws, _vol(vol)) in reviewed_vols()
+    if (ws, _vol(vol)) in reviewed_vols():
+        return True
+    return ai_cell_allowed(ws, vol, u, ch, stamp)       # 单格放行（CV0 12-25 07:28Z）：只对表里这一格、这个字、页状态戳没变时
 
 
 def _iou(a, b) -> float:
