@@ -98,9 +98,10 @@ def test_write_403_tries_next_token(server):
 
 def test_void_sends_by_and_reason_and_log_restore_paths(server):
     dc = DecisionsClient(base=server, token="tok")
-    dc.void("w1", ids=["a"], dry_run=False, by="QTW", reason="抽查撤放行")
+    dc.void("w1", ids=["a"], dry_run=False, by="QTW", reason="抽查撤放行", ticket="GUJI-900", approval="用户卡 cmsg_x")
     assert CALLS[0]["path"] == "/v1/decision/void"
-    assert CALLS[0]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": False, "by": "QTW", "reason": "抽查撤放行"}
+    assert CALLS[0]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": False, "by": "QTW",
+                                "reason": "抽查撤放行｜删单 GUJI-900｜批准 用户卡 cmsg_x"}     # 删单号、批准出处随原因进留档（CV0 12-25）
     dc.void("w1", ids=["a"])                                    # 缺省演练、不带 by／reason
     assert CALLS[1]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": True}
     dc.restore("w1", void_batch="v-1")
