@@ -8,9 +8,11 @@
 
 ## [0.8.147] - 2026-12-25
 
-> 发版说明（GM2）：小版。①AI不落格：脉经第 6 册换包新格 236 个（u10546–10781，□ 待审，人审定字后可删；15672c80）、claude-zuzi 批没经 GM3 复核的 7 格（93cfbd94，随这笔一起带进）②停落名单撤三国志 1:102、13:78（用户 12-24 17:04 PST 同意，9b2f9857）③已复核批脉经 V-mj-ctx-1225m 3 格补□（11cb74d1）④补依据命令改调 ai_hold.backing_verdict，不留两份判断（01f7753c）；老事件 book 字段写成书 ID 时从格键取册号（535b5bdc）。cv 钉不变（v0.12.33）。
+> 发版说明（GM2）：小版。①AI不落格：脉经第 6 册换包新格 236 个（u10546–10781，□ 待审，人审定字后可删；15672c80）、claude-zuzi 批没经 GM3 复核的 7 格（93cfbd94，随这笔一起带进）②停落名单撤三国志 1:102、13:78（用户 12-24 17:04 PST 同意，9b2f9857）③已复核批脉经 V-mj-ctx-1225m 3 格补□（11cb74d1）④补依据命令改调 ai_hold.backing_verdict，不留两份判断（01f7753c）；老事件 book 字段写成书 ID 时从格键取册号（535b5bdc）。⑤打包与配置：config/*.json 等漏进 package-data，装好的包里没有 blank_pages.json（0.8.146 空白页登记在安装环境没生效），现已补；config 每个文件必须进包的测试、auto_land_hold 读不到就不自动落、通假表为空时补依据命令不写（SGW 73ef95a6、GM4 93642d23）；页型写入时查 cv 版本（f1303f8f）。**已知未解（0.8.148）：tools/dianjiao/ai_hold 下的拦截表不在包里，非可编辑安装时静默当空；land-web 是 pip install -e 不受影响。**cv 钉不变（v0.12.33）。
 
 - `guji basis-supplement`：老事件 `target.book` 误写成书 ID（汉书 R-hanshu-gemini-maj-1220，26 册 93 格）时容错：改从格键首段（4 段）或 anchor.vol／book 取册，仍逐项核 u、现字、AI 字；取不出册的单列不写；补写件写正确册号并在 payload.vol_from 注明取法。不改老事件。
+打包修复：pyproject package-data 加 config/*.json、*.toml、*.tsv。此前 blank_pages.json、zero_text_known.json、auto_land_hold.json、non_variant_pairs.json、pair_clf_stopped.json 没进安装包（装好的 manager 读不到，0 字页闸的空白页登记、已知 0 字页清单一直是空）。
+- 装包缺 config 文件时不再漏拦（SGW 12-25 查出 0.8.146 及以前安装包缺 auto_land_hold／non_variant_pairs／pair_clf_stopped／blank_pages／zero_text_known）：`auto_land_held` 读不到暂缓表＝不自动 land（原来当空表放过）；`basis-supplement` 通假／异义表读不到或为空＝一律不写（原来通假那一条被跳过）；新增 CI 测试 `tests/test_package_config_files.py`：config 下每个文件都必须被 pyproject package-data 收进安装包，逐个比对，不手写名单。
 
 ## [0.8.146] - 2026-12-25
 

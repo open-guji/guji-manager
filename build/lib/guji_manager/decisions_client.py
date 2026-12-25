@@ -1,0 +1,559 @@
+"""文本决定（单字、一段）的薄客户端：只转发 guji-data Worker 的 ``/v1/decision/*``，**规则不在这里**。
+
+Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 ``text_decision`` 表，「落定」口径、谁算人裁、是否确定
+全写在 Worker ``worker/src/service/decision.ts`` 一处。manager／cv 里要读写决定的代码一律调本文件，**不要再写**
+``FROM events``、``kind='confirm'``、``level IN (...)``。
+
+    from guji_manager.decisions_client import DecisionsClient
+    dc = DecisionsClient()                                   # 缺省连 main；实验分支 DecisionsClient(branch="exp/GUJI-…")
+    for d in dc.iter(ws="siku-zongmu", book="02", confirmed=True):   # 自动翻页，d 是 dict（驼峰键，同 Worker）
+        ...
+    dc.submit(ws, book, u=123, kind="confirm", value="於", by="land-web", source="web_vote")   # 脚本身份：level=machine，自动确定
+    dc.submit(..., caller_kind="model", by="claude-sgw")                                       # 模型：level=ai
+    dc.to_land(ws, book)                                     # 已确定、还没落进 book-text 的（consumed=0）
+    dc.mark_consumed(ws, ids, ver="book-text@<sha>")         # 落到 dev 之后才调
+
+鉴权：``Authorization: Bearer <令牌>``，令牌取 ``databases.toml`` 的 [central]（``GUJI_DATA_TOKEN`` 等，401 自动换下一把）；
+写要正式令牌（main 令牌），读 ``GUJI_DATA_TOKEN_READ`` 够。请求要带 User-Agent（本文件已带）。
+幂等：``submit`` 带 ``id`` 重发不会重复（同 (ws, id) 返回已有行）；不带 id 由 Worker 生成。
+翻页：``list_page`` 回 ``(rows, next)``，``next`` 填进下次的 ``after``；``iter`` 帮你循环。
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Iterator
+
+UA = "guji-manager-decisions"
+PAGE = 1000
+
+
+def _src_header() -> str:
+    """请求来源标签（读护栏要求 x-guji-src；12-23 04Z decision/list 首页拆不出来源，GM4）：命令名＋线名（GUJI_ACTOR），≤64 字符。"""
+    import re
+    try:
+        from .datastore.d1conn import query_src
+        base = query_src()
+    except Exception:  # noqa: BLE001
+        base = "manager"
+    who = os.environ.get("GUJI_ACTOR") or ""
+    return re.sub(r"[^A-Za-z0-9_.:/-]", "", f"{who}/{base}" if who else base)[:64] or "manager"
+
+
+class DecisionError(RuntimeError):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(f"决定接口 {status} {code}：{message}")
+        self.status, self.code = status, code
+
+
+def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
+    """AI／脚本写的决定禁填 ``source=human``（SCADA 12-20：source 是「谁判的」的自述，填 human 会让下游把机器裁定当人裁读）。
+    ``level`` 显式是 human（人裁，经 main 令牌代落）不在此限；其余（没带 level 时按 caller_kind：script→machine、model→ai；
+    或 level 为 ai／machine／model）带 source=human 一律拒。"""
+    if str(d.get("source") or "").strip().lower() != "human":
+        return
+    lv = d.get("level")
+    if lv == "human" or (lv is None and caller_kind == "human"):
+        return
+    raise ValueError(f"决定 id={d.get('id')!r} 的 source=human 但写入者是 {lv or caller_kind}（脚本／AI）：机器写的 text_decision 不能自称 human；"
+                     f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
+
+
+def check_target_ints(d: dict) -> None:
+    """``extra._ev.target`` 里的 page／col／slot 必须是整数（或没有）：夹注的 a／b 在 key 里，不进 slot；字符串写进去，
+    cv 读事件时 Event 校验过不了，整本书的重跑会卡在「人裁自检」（12-23 后汉书／汉书 5 条 sanshi-gold-1222，CV1 报）。"""
+    ex = d.get("extra")
+    t = ((ex.get("_ev") or {}).get("target")) if isinstance(ex, dict) and isinstance(ex.get("_ev"), dict) else None
+    if not isinstance(t, dict):
+        return
+    for k in ("page", "col", "slot"):
+        v = t.get(k)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target.{k}={v!r} 不是整数（夹注 a／b 只放 key，不进 slot）")
+
+
+def check_target_required(d: dict) -> None:
+    """``extra._ev.target`` 有信封就必须带 cv EventTarget 的必填字段 ``step`` 和 ``key``：缺了，cv 读决定还原事件时
+    ``EventTarget`` 校验抛 ValidationError，整本书的收单停掉（12-24 殿本 collect 连败四次：target 只剩 ``{anchor: {u, source_rev}}``，
+    Field required）。写入口就拒，报出前 5 个 id；没信封（网站票）的不查。"""
+    ex = d.get("extra")
+    ev = ex.get("_ev") if isinstance(ex, dict) else None
+    t = ev.get("target") if isinstance(ev, dict) else None
+    if not isinstance(t, dict):
+        return
+    miss = [k for k in ("step", "key") if t.get(k) is None]
+    if miss:
+        raise ValueError(f"决定 {d.get('id') or d.get('cellKey')} 的 extra._ev.target 缺必填字段 {miss}（cv 读口还原事件会失败，整本书收单停摆）")
+
+
+def check_book_matches_key(d: dict) -> None:
+    """book 必须等于 cellKey 首段（12-22：汉书 174 条 book 写成三位补零／书 ID，按册读漏裁定；全库普查 40 万行只有这类 211 条不符）。
+    只比字面，不假定位数（康熙等书三位、两位并存）；没有 cellKey 或格键里没有「:」的（非单字格）不查。"""
+    key = str(d.get("cellKey") or d.get("cell_key") or "")
+    if ":" not in key:
+        return
+    head = key.split(":", 1)[0]
+    book = str(d.get("book") if d.get("book") is not None else "")
+    if book != head:
+        raise ValueError(f"决定 id={d.get('id')!r} 的 book={book!r} 与 cellKey={key!r} 首段 {head!r} 不一致：book 填册号（同格键首段），不是书 ID、也不要补零")
+
+
+def fix_book_from_key(d: dict) -> bool:
+    """批量写用：book 与 cellKey 首段不符时不整批拒，改成首段并告警（12-22：事件 target.book 填了书 ID，cv/console 的正常推库不该被一条卡住）。
+    返回是否改了。单条 ``submit`` 仍直接拒（脚本直写，错了当场知道）。"""
+    try:
+        check_book_matches_key(d)
+        return False
+    except ValueError as e:
+        key = str(d.get("cellKey") or d.get("cell_key") or "")
+        old = d.get("book")
+        d["book"] = key.split(":", 1)[0]
+        print(f"⚠ {e}；批量写已把 book 自动改成 {d['book']!r}（原 {old!r}）")
+        return True
+
+
+_SRC_REVS: dict[str, dict[str, int]] = {}
+_BOOK_NAMES: dict[str, list[str]] = {}
+
+
+def _norm_book(b: str) -> str:
+    b = str(b)
+    return str(int(b)) if b.isdigit() else b
+
+
+def normalize_book(d: dict, ws: str | None = None, names: list[str] | None = None) -> bool:
+    """旧册名（002 而不是 2）归一成现行册名（12-24 脉经 c8-own-vote-backfill-1223 写成旧名；cv 虽按数值认名，别的读口不一定）。
+    book 不在该工作区现行册名里、但按数字恰对上一个现行册 → 改 book、cellKey 首段、extra._ev.target.book／key，并出声（stderr）。
+    对不上或查不到册名（没令牌）不动。GUJI_NO_BOOK_NORM=1 关闭。返回是否改了。"""
+    import os
+    import sys
+    if os.environ.get("GUJI_NO_BOOK_NORM"):
+        return False
+    ws = d.get("ws") or ws
+    book = str(d.get("book") or "")
+    if not ws or not book:
+        return False
+    if names is None:
+        if ws not in _BOOK_NAMES:
+            try:
+                import importlib
+                _BOOK_NAMES[ws] = importlib.import_module("guji_manager.artifact_human").book_names(ws)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                _BOOK_NAMES[ws] = []
+                print(f"⚠ 查不到 {ws} 的现行册名（{type(e).__name__}），本次写入没做册名归一", file=sys.stderr)
+        names = _BOOK_NAMES[ws]
+    if not names or book in names:
+        return False
+    hit = [n for n in names if _norm_book(n) == _norm_book(book)]
+    if len(hit) != 1:
+        return False
+    new = hit[0]
+    d["book"] = new
+    for k in ("cellKey", "cell_key"):
+        key = d.get(k)
+        if isinstance(key, str) and key.split(":", 1)[0] == book:
+            d[k] = new + key[len(book):]
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else None
+    tg = ((ex or {}).get("_ev") or {}).get("target") if ex else None
+    if isinstance(tg, dict):
+        if tg.get("book") == book:
+            tg["book"] = new
+        if isinstance(tg.get("key"), str) and tg["key"].split(":", 1)[0] == book:
+            tg["key"] = new + tg["key"][len(book):]
+    print(f"⚠ {d.get('id')}：旧册名 {book!r} 已归一成现行册名 {new!r}", file=sys.stderr)
+    return True
+
+
+def check_source_rev(d: dict, ws: str | None = None) -> None:
+    """册 yaml 设了 source_rev 的书：带事件信封（extra._ev）的决定，锚缺 source_rev 就补当前值并出声（stderr）；没信封的人裁／读者决定只出声。
+    cv 读口换图源闸（RevGate）会静默丢掉锚缺 source_rev 的事件（12-24 康熙整簇 295 格、殿本 690 格悬空）；写入口不再默不作声。
+    查不到册配置（没令牌／连不上）不拦写入，只提示一次。GUJI_NO_SRCREV_CHECK=1 关闭。"""
+    import os
+    import sys
+    if os.environ.get("GUJI_NO_SRCREV_CHECK") or d.get("unit", "cell") != "cell":
+        return
+    ws = d.get("ws") or ws
+    book = str(d.get("book") or "")
+    if not ws or not book:
+        return
+    if ws not in _SRC_REVS:
+        try:
+            import importlib
+            # 晚绑定：artifact_human 拉进一大串模块，静态 import 会把 decisions_client 并进老环（tests/test_import_cycles）
+            _SRC_REVS[ws] = importlib.import_module("guji_manager.artifact_human").book_source_revs(ws)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  没令牌时 _d1 会 SystemExit
+            _SRC_REVS[ws] = {}
+            print(f"⚠ 查不到 {ws} 的册 source_rev（{type(e).__name__}），本次写入没做锚检查", file=sys.stderr)
+    rev = _SRC_REVS[ws].get(book)
+    if rev is None:
+        return
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else None
+    ev = ex.get("_ev") if ex else None
+    if isinstance(ev, dict) and isinstance(ev.get("target"), dict):
+        a = ev["target"].setdefault("anchor", {}) if isinstance(ev["target"].get("anchor", {}), dict) else None
+        if a is not None and a.get("source_rev") is None:
+            a["source_rev"] = rev
+            print(f"⚠ {d.get('id')}：册 {book} 的 source_rev={rev}，锚缺，已补（否则 cv 换图源闸会静默丢掉这条人裁）", file=sys.stderr)
+    elif str(d.get("level") or "") in ("human", "reader"):
+        print(f"⚠ {d.get('id')}：册 {book} 设了 source_rev，这条决定没有事件信封，cv 读口按锚 {{u}} 还原，可能被换图源闸丢掉；请改用带信封的写法（guji decision from-artifact）", file=sys.stderr)
+
+
+
+def cv_actors() -> frozenset[str]:
+    """cv 读口认的事件 actor 取值（从 cv 的 Event 模型读，不另抄一份）；读不到 cv 返回空集（不检查）。"""
+    try:
+        import typing
+        from ._cv import Event  # type: ignore
+        return frozenset(typing.get_args(Event.model_fields["actor"].annotation))
+    except Exception:  # noqa: BLE001
+        try:
+            import typing
+            from ._cv import feedback_events_mod as _fe
+            Event = _fe.Event
+            return frozenset(typing.get_args(Event.model_fields["actor"].annotation))
+        except Exception:  # noqa: BLE001
+            return frozenset()
+
+
+#: 决定行（text_decision.kind）的合法取值：cv 的事件 Kind，加上决定行自己用的网站／无字类（figure、unrec、seg_defect、nochar_ack；
+#: 12-24 近两日 9 本书实测都在用，cv 读口按 payload.v 还原、事件 kind 恒为 confirm，不会因它们失败）。
+ROW_KINDS_EXTRA = frozenset({"figure", "unrec", "seg_defect", "nochar_ack"})
+#: level 合法取值（CV0 12-24）：human／ai／machine／reader；入口还收 model（Worker 当 ai），不拒。
+LEVELS_OK = frozenset({"human", "ai", "machine", "reader", "model"})
+
+
+def cv_kinds() -> frozenset[str]:
+    try:
+        import typing
+        from ._cv import feedback_events_mod as _fe
+        Event = _fe.Event
+        return frozenset(typing.get_args(Event.model_fields["kind"].annotation)) | ROW_KINDS_EXTRA
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def check_values(decisions: list[dict]) -> None:
+    """写入口取值检查（CV0 12-24：不认的值直接拒收，报错里写明合法值）：``extra._ev.actor``（user／model／align）、``level``、``kind``。
+    cv 读口见到不认的值整步失败（汉书 hs-title-imgblind-1224 的 actor="ai"）。target 的 page／col／slot 整数检查见 ``check_target_ints``。
+    没带的键不查（旧行、没写 level 的不拒）。取值从 cv 读，读不到 cv 就跳过那一项。"""
+    check_actor(decisions)
+    kinds = cv_kinds()
+    bad = []
+    for d in decisions:
+        if d.get("level") not in (None, "") and d["level"] not in LEVELS_OK:
+            bad.append((d.get("id"), "level", d["level"]))
+        if kinds and d.get("kind") not in (None, "") and d["kind"] not in kinds:
+            bad.append((d.get("id"), "kind", d["kind"]))
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定取值不合法（cv 读口会整步失败）：{bad[:5]}；level 合法值 {sorted(LEVELS_OK)}；kind 合法值 {sorted(kinds)}")
+
+
+def check_actor(decisions: list[dict]) -> None:
+    """决定里 ``extra._ev.actor`` 必须是 cv 认的取值（user／model／align）：写成别的（如 "ai"），cv 读口 ``Event.model_validate`` 会让
+    整步失败（12-24 汉书批 hs-title-imgblind-1224 的 72 条 actor="ai"，从切字起重跑整步失败）。写入口就拒，列前 5 条。"""
+    ok = cv_actors()
+    if not ok:
+        return
+    bad = []
+    for d in decisions:
+        ex = d.get("extra")
+        ev = ex.get("_ev") if isinstance(ex, dict) else None
+        if isinstance(ev, dict) and "actor" in ev and ev["actor"] not in ok:
+            bad.append((d.get("id"), ev["actor"]))
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定的 extra._ev.actor 不在 cv 认的取值 {sorted(ok)} 里（cv 读口会整步失败）：{bad[:5]}；人写 user，模型／AI 写 model")
+
+
+
+class DecisionsClient:
+    def __init__(self, branch: str = "main", base: str | None = None, token: str | None = None):
+        from . import dbconfig
+        self.branch = branch
+        self.base = (base or dbconfig.url("central") or "https://data.open-guji.com").rstrip("/")
+        self.tokens = [token] if token else dbconfig.tokens("central", branch=branch)
+        if not self.tokens:
+            names = "／".join(dbconfig.token_names("central", branch=branch))
+            raise SystemExit(f"连中心库要令牌（{names}；见 databases.toml [central]）")
+        self.token = self.tokens[0]
+        self.more = False
+
+    # ── 底层 ────────────────────────────────────────────────────────────────
+    def _call(self, method: str, path: str, *, query: dict | None = None, body: dict | None = None, retry: bool = True) -> dict:
+        q = {"branch": self.branch, **{k: v for k, v in (query or {}).items() if v is not None}}
+        url = f"{self.base}{path}?{urllib.parse.urlencode(q)}"
+        data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+        tries = 5 if retry else 1
+        i = 0
+        while True:
+            req = urllib.request.Request(url, data=data, method=method, headers={
+                "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": UA,
+                "x-guji-src": _src_header()})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                try:
+                    j = json.loads(e.read())
+                except ValueError:
+                    j = {}
+                if (e.code == 401 or (e.code == 403 and method == "POST")) and self._next_token():  # 只读令牌写会 403，换下一把
+                    continue
+                if (e.code == 429 or e.code >= 500) and i + 1 < tries:
+                    time.sleep(min(30.0, 2.0 * 2 ** i)); i += 1; continue
+                raise DecisionError(e.code, j.get("error", ""), j.get("message", "")) from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if i + 1 < tries:
+                    time.sleep(min(30.0, 2.0 * 2 ** i)); i += 1; continue
+                raise DecisionError(0, "network", str(e)) from e
+
+    def _next_token(self) -> bool:
+        i = self.tokens.index(self.token)
+        if i + 1 >= len(self.tokens):
+            return False
+        self.token = self.tokens[i + 1]
+        return True
+
+    # ── 读 ──────────────────────────────────────────────────────────────────
+    def list_page(self, ws: str, *, book: str | None = None, u: int | None = None, item: str | None = None, by: str | None = None,
+                  level: str | None = None, confirmed: bool | None = None, consumed: bool | None = None,
+                  limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
+        if u is not None and not book:      # u 是每册各自编号：只传 ws＋u 会把别册同号的决定串进来（CV4 12-24 踩的坑）；带 u 必须带册
+            raise ValueError("DecisionsClient.list_page：带 u 必须同时给 book（u 每册各自编号，不带册会串册）")
+        j = self._call("GET", "/v1/decision/list", query={
+            "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
+            "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
+        return j["decisions"], j.get("next")
+
+    # 按册取（book=…）：服务端是「(ws,level) 索引按 rowid 扫、book 在回表后才滤」，每页都可能扫完该 ws 该级别的全部行
+    # （12-23 04Z decision/list 首页 612 次×约 6 万行的来源，GM4）。所以按册取改成：同一进程内把 (ws,level) 整本不带 book
+    # 拉一遍缓存起来（页界走 rowid 索引，每页只读 1000 行），之后各册在本机筛；缓存 45 秒（多册循环够用，又不至于读到太旧的）。
+    _WS_CACHE: dict = {}
+    _WS_CACHE_TTL = 45.0
+
+    def _ws_level_rows(self, ws: str, level: str) -> list[dict]:
+        import time as _t
+        key = (self.base if hasattr(self, "base") else "", ws, level, getattr(self, "branch", None))
+        hit = DecisionsClient._WS_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < self._WS_CACHE_TTL:
+            return hit[1]
+        rows: list[dict] = []
+        cur = 0
+        while True:
+            j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": cur, "level": level, "limit": PAGE})
+            rows += j["rows"]
+            nxt = int(j["next_seq"])
+            if not j["more"]:
+                break
+            if nxt <= cur:
+                raise DecisionError(0, "no_progress", f"since_seq 翻页不前进（{cur}）")
+            cur = nxt
+            _t.sleep(0.2)
+        DecisionsClient._WS_CACHE.clear()          # 只留一份，省内存
+        DecisionsClient._WS_CACHE[key] = (_t.monotonic(), rows)
+        return rows
+
+    def rows_page(self, ws: str, *, since_seq: int = 0, level: str | None = None, book: str | None = None,
+                  limit: int = PAGE, cache: bool = False) -> tuple[list[dict], int, bool]:
+        """原始表行（snake_case，extra 已解成对象，带 ``seq``＝落库序号）按落库先后翻页：``db pull`` 落本地 decisions/ 用。
+        返回 (rows, next_seq, more)；下一页把 next_seq 当 since_seq。
+
+        ``cache=True``（缺省关）且给了 ``book``＋``level`` 时走进程内缓存（见上），结果与服务端按册取逐行一致，最长旧 45 秒。
+        只给「同进程内连着查很多册、读到旧一点无妨」的只读统计用；凡是先查有没有人裁再决定写的，一律不要开。"""
+        if cache and book and level and limit > 1:
+            allr = self._ws_level_rows(ws, level)
+            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
+            page = out[:limit]
+            more = len(out) > limit
+            nxt = int(page[-1]["seq"]) if page else since_seq
+            return page, nxt, more
+        j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
+        return j["rows"], int(j["next_seq"]), bool(j["more"])
+
+    def iter_since_ingested(self, ws: str, since: str, *, backoff_ms: int = 2000, limit: int = PAGE, **filters) -> Iterator[dict]:
+        """按入库时间（``ingestedAt``，Worker v0.1.32）晚于 ``since``（ISO）翻页；同毫秒多行会在页界上漏，所以每次下一页回退 ``backoff_ms``
+        重取、按 id 去重。行带 ``ingestedAt``、``book``、``cellKey``、``u``。"""
+        from datetime import datetime, timedelta, timezone
+        seen: set[str] = set()
+        cur = since
+        while True:
+            q = {"ws": ws, "since_ingested": cur, "limit": limit, **{k: v for k, v in filters.items() if v is not None}}
+            j = self._call("GET", "/v1/decision/list", query=q)
+            rows = j["decisions"]
+            for r in rows:
+                if r["id"] not in seen:
+                    seen.add(r["id"])
+                    yield r
+            nxt = j.get("next_ingested") or j.get("nextIngested")
+            if not (j.get("more") and nxt):
+                return
+            t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00")) - timedelta(milliseconds=backoff_ms)
+            new = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+            if new <= cur:
+                # 一整页都落在回退窗口内（批量导入同一两秒入库很多行）：回退会原地踏步，改按页尾时刻本身往前走；
+                # 页尾那一毫秒若还有没取完的行会漏，只在这种批量页发生，且比整趟抛错好（12-14 全唐文回放 6 天窗口实测撞到）
+                new = str(nxt)
+                if new <= cur:
+                    raise DecisionError(0, "no_progress", f"since_ingested 翻页不前进（{cur}）")
+            cur = new
+
+    def iter_ballots(self, ws: str, since_seq: int = 0) -> Iterator[dict]:
+        """网站精校票（Worker v0.1.37 起存 text_decision：source=web_ballot、level=reader 的读者行，整张票在 ``extra._vote``，原键在 ``extra._key``）。
+        按落库序号 ``seq`` 翻页；每行是原始表行（snake_case）。"""
+        cur = since_seq
+        while True:
+            rows, cur, more = self.rows_page(ws, since_seq=cur, level="reader")
+            for r in rows:
+                if r.get("source") == "web_ballot":
+                    yield r
+            if not more:
+                return
+
+    def iter(self, ws: str, *, cache: bool = False, ttl: float | None = None, **filters) -> Iterator[dict]:
+        """按条件翻页取决定（驼峰键）。``cache=True``（缺省关）且只给了 book（没给 u／item）时：服务端「ws＋book 按 ts 排序」没有
+        对应索引，每页都要先扫该 ws 再滤册（12-23 04Z decision/list 首页 ~1030 次、每次 ~6 万行，逐册遍历的来源，GM4）；
+        改成同进程内把这个 ws（同样的其余过滤）不带 book 按 ts 索引整本拉一遍缓存 45 秒、本机按册筛。
+        结果与服务端一致，最长旧 45 秒；先查有没有人裁再决定写的调用点不要开。"""
+        if cache and filters.get("book") and filters.get("u") is None and not filters.get("item"):
+            book = str(filters["book"])
+            rest = {k: v for k, v in filters.items() if k != "book" and v is not None}
+            for d in self._ws_decisions(ws, rest, ttl):
+                if str(d.get("book")) == book:
+                    yield d
+            return
+        after = None
+        while True:
+            rows, after = self.list_page(ws, after=after, **filters)
+            yield from rows
+            if not after:
+                return
+
+    _DEC_CACHE: dict = {}
+
+    def _ws_decisions(self, ws: str, rest: dict, ttl: float | None = None) -> list[dict]:
+        import time as _t
+        key = (self.base, ws, self.branch, tuple(sorted(rest.items())))
+        hit = DecisionsClient._DEC_CACHE.get(key)
+        if hit and _t.monotonic() - hit[0] < (ttl if ttl is not None else self._WS_CACHE_TTL):
+            return hit[1]
+        out, after = [], None
+        while True:
+            rows, after = self.list_page(ws, after=after, **rest)
+            out += rows
+            if not after:
+                break
+            _t.sleep(0.2)
+        DecisionsClient._DEC_CACHE.clear()
+        DecisionsClient._DEC_CACHE[key] = (_t.monotonic(), out)
+        return out
+
+    def to_land(self, ws: str, book: str) -> list[dict]:
+        """已确定、还没落进 book-text 的决定（consumed=0）。存量（consumed 为空）不在内，存量仍靠逐格比对落地。
+        Worker 单次最多回 5000 条；回满时 ``self.more`` 为 True——落完这批、``mark_consumed`` 之后再调一次取下一批。"""
+        j = self._call("GET", "/v1/decision/to-land", query={"ws": ws, "book": book})
+        self.more = bool(j.get("more"))
+        return j["decisions"]
+
+    # ── 写 ──────────────────────────────────────────────────────────────────
+    def submit(self, ws: str, book: str, *, u: int | None, kind: str, value: str = "", unit: str = "cell", by: str = "manager",
+               caller_kind: str = "script", u2: int | None = None, sub: str | None = None, cell_key: str | None = None,
+               item: dict | None = None, note: str = "", source: str = "", batch: str = "", extra: dict | None = None,
+               id: str | None = None, ts: str | None = None, level: str | None = None, confirmed: bool | None = None,
+               confirmed_by: str | None = None) -> dict:
+        """写一条决定。``caller_kind``：script（level=machine）、model（level=ai）；人（会员）的票由网站边缘函数带会员身份写，不走这里。
+        ``id``／``ts`` 只给搬迁与重放用（沿用原事件 id 与时间）；带 id 重发幂等。
+        ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
+        不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
+        check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
+        _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
+        if normalize_book(_nb, ws):
+            book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
+        check_book_matches_key({"id": id, "book": book, "cellKey": cell_key})
+        check_target_ints({"id": id, "cellKey": cell_key, "extra": extra})
+        check_target_required({"id": id, "cellKey": cell_key, "extra": extra})
+        extra = dict(extra) if extra else extra
+        _d = {"id": id, "ws": ws, "book": book, "unit": unit, "level": level, "extra": extra}
+        check_source_rev(_d)
+        extra = _d["extra"]
+        _d["kind"] = kind
+        check_values([_d])
+        body = {"caller": {"kind": caller_kind, "id": by}, "ws": ws, "book": book, "unit": unit, "u": u, "kind": kind, "value": value,
+                "u2": u2, "sub": sub, "cellKey": cell_key, "item": item, "note": note, "source": source, "batch": batch,
+                "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
+        if level is not None or confirmed is not None:
+            body["by"] = by          # 显式级别时，提交人如实写 by；否则 by 只是 caller.id
+        return self._call("POST", "/v1/decision/submit", body={k: v for k, v in body.items() if v is not None},
+                          retry=id is not None)["decision"]
+
+    def submit_many(self, decisions: list[dict], *, by: str = "manager", caller_kind: str = "script") -> dict:
+        """批量写（每批 ≤500，自动切）。``decisions`` 每项同 Worker 入参（ws、book、unit、u、kind、value、cellKey、extra、id、ts、level、confirmed、by…）；
+        带 id 同 id 幂等，可放心重发。返回 {submitted, inserted}。"""
+        tot = {"submitted": 0, "inserted": 0}
+        check_values(decisions)
+        for d in decisions:
+            check_no_fake_human(d, caller_kind)
+            check_target_ints(d)
+            check_target_required(d)
+            normalize_book(d)
+            fix_book_from_key(d)
+            check_source_rev(d)
+        for i in range(0, len(decisions), 500):
+            r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
+                           retry=all(d.get("id") for d in decisions[i:i + 500]))
+            tot["submitted"] += r["submitted"]; tot["inserted"] += r["inserted"]
+            if r.get("rejected"):            # Worker 对「不合格的行」列在 rejected（PR 261，partial 模式）：调用方必须处理，不能当成功
+                tot.setdefault("rejected", []).extend(r["rejected"])
+        return tot
+
+    def confirm(self, ws: str, id: str, *, member_id: str, role: str) -> dict:
+        """reviewer 以上确认一条未确定的意见（已被确认回 409）。"""
+        return self._call("POST", "/v1/decision/confirm", body={"caller": {"kind": "member", "id": member_id, "role": role}, "ws": ws, "id": id},
+                          retry=False)["decision"]
+
+    def mark_consumed(self, ws: str, ids: list[str], ver: str) -> int:
+        """落到 dev 之后才调。一次最多 500 个；返回实际更新条数。"""
+        n = 0
+        for i in range(0, len(ids), 500):
+            n += self._call("POST", "/v1/decision/consumed", body={"ws": ws, "ids": ids[i:i + 500], "ver": ver}, retry=False)["updated"]
+        return n
+
+    def reset_consumed(self, ws: str, ids: list[str]) -> int:
+        """撤回「已落地」标记（兜底核对发现标了但 book-text 里没有）。返回实际改回的条数。"""
+        n = 0
+        for i in range(0, len(ids), 500):
+            n += self._call("POST", "/v1/decision/consumed", body={"ws": ws, "ids": ids[i:i + 500], "reset": True}, retry=False)["reset"]
+        return n
+
+    def confirm_many(self, ws: str, items: list[dict]) -> int:
+        """脚本替会员确认读者行（Worker v0.1.38，只认 main 令牌）：``items=[{id, by}]``，by＝投票人会员号。
+        只改还没确认的读者行，返回实际确认的条数。一次最多 500 条。"""
+        n = 0
+        for i in range(0, len(items), 500):
+            n += self._call("POST", "/v1/decision/confirm-many", body={"ws": ws, "items": items[i:i + 500]}, retry=False)["confirmed"]
+        return n
+
+    def void(self, ws: str, *, ids: list[str] | None = None, book: str | None = None, keys: list[str] | None = None,
+             us: list[int] | None = None, batch: str | None = None, dry_run: bool = True,
+             by: str | None = None, reason: str | None = None) -> dict:
+        """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。
+
+        ``by``／``reason`` 随请求送去，记进 Worker 的撤销留档 decision_void_log（Worker ≥ 留档版起，删前先留整行，
+        可 ``void_log``／``restore`` 查与恢复）。真删（dry_run=False）时强烈建议都给：谁撤的、为什么。"""
+        body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run, "by": by, "reason": reason}
+        return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)
+
+    def void_log(self, ws: str, *, id: str | None = None, void_batch: str | None = None, book: str | None = None,
+                 u: int | None = None, include_restored: bool = False, limit: int | None = None) -> dict:
+        """查撤销留档（只读，main 令牌）：``{count, rows:[{id, row, void_by, reason, void_batch, at, restored_at}]}``。"""
+        q = {"ws": ws, "id": id, "void_batch": void_batch, "book": book, "u": u, "limit": limit,
+             "include_restored": "1" if include_restored else None}
+        return self._call("GET", "/v1/decision/void-log", query=q)
+
+    def restore(self, ws: str, *, ids: list[str] | None = None, void_batch: str | None = None, dry_run: bool = True) -> dict:
+        """把撤销留档里的行放回 text_decision（main 令牌）：``{matched, restored, skipped_existing, ids}``。**缺省只演练**。
+        放回的是原样有效的决定（含当时的 level／confirmed），要不要恢复由调用方判断。"""
+        body = {"ws": ws, "ids": ids, "void_batch": void_batch, "dry_run": dry_run}
+        return self._call("POST", "/v1/decision/restore", body={k: v for k, v in body.items() if v is not None}, retry=False)

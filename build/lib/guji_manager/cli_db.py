@@ -1,0 +1,728 @@
+"""`guji db`：中心库客户端（GUJI-606/608）。代码在 `open_guji_cv/datastore/`，不进任何 Step 的 code_deps。
+
+写入切换（GUJI-608）后中心库是这些数据唯一的家：册 yaml、人裁事件、台账、批次、人工配置、字形库。
+工作区里只留 workspace.yaml（身份）与 `.central.json` 标记；数据在工作区外的数据目录
+（`$GUJI_DATA_HOME`，缺省 `~/.guji-data`，下面按 <分支>/<工作区 id>/）。
+
+    guji db init    -w <工作区> [--dry-run]                   # 新开一部书：库里还没有的工作区，数据挪进数据目录，再 db push
+    guji db migrate -w <工作区> [--keep-local] [--dry-run]   # 一次性：工作区里的数据挪进数据目录
+    guji db pull    -w <工作区> [--force]                     # 中心库 → 数据目录（有新字形库才重建 glyph.db）
+    guji db push    -w <工作区> [--dry-run] [--allow-delete] [--approve-voids 指纹]  # 数据目录 → 中心库，先比版本号；会作废人裁的缺省拒推
+    guji db sync    -w <工作区> [--dry-run] [--watch 秒] [--no-admit]  # 拉＋合并＋顺带落库＋推；--watch 定时反复做
+    guji db status  [-w <工作区>]                             # rev、令牌角色、本地落后几条、没推的文件
+    guji db branch  list | create <exp/GUJI-号-说明> [--from-rev N] | indexes <名> | delete <名>
+    guji db import  --from exp/<名> -w <工作区> [--events ids.txt] [--to main] [--dry-run]
+    guji db diff    -w <工作区> --branch exp/<名> [--against main]   # 实验分支与正式库逐文件比
+    guji db where                                            # 各库（中心库、网站收件箱、任务库、目录库）解析出的连法
+    guji db history (-w <工作区> | --ws <id>) <文件>… [--tables files,source_files] [--limit N]  # 谁、哪一次改过这个文件（只读，走索引）
+
+连接：databases.toml 的 `[central]`（见 doc/数据库/README.md）；老环境变量 `GUJI_DATA_URL`、`GUJI_DATA_TOKEN`、
+`GUJI_DATA_BRANCH`（缺省 main）照旧能盖。
+push 写中心库（2026-11-18 起 Cloudflare D1）：经 Worker `/v1/sql`（同一个 `GUJI_DATA_TOKEN`）；新图经 Worker 传正式桶。
+
+实验分支（`--branch exp/GUJI-号-说明` 或 `GUJI_DATA_BRANCH`）：数据目录换成 `$GUJI_DATA_HOME/exp__GUJI-…/<工作区>/`，
+glyph.db 与 products 也放进去；pull／push／sync 都对那个分支（D1 上每个实验分支是独立的库，开分支时按工作区从 main 复制），
+新图传实验桶。只许 main 与 `exp/*`；ci 只给测试。
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=1, default=str))
+
+
+def _ws_dir(args) -> Path | None:
+    w = getattr(args, "workspace", None) or os.environ.get("GUJI_WORKSPACE")
+    return Path(w).expanduser().resolve() if w else None
+
+
+def _db_path(ws_dir: Path | None) -> Path | None:
+    if ws_dir is None:
+        return None
+    os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+    from ._cv import glyph_db_path
+    return Path(glyph_db_path())
+
+
+from ._cv import export_db, glyph_hooks, rebuild_db  # noqa: E402,F401  （旧入口）
+
+
+# 按分支连中心库挪到了 datastore/connect.py（12-07 拆反指边：cli_glyph 等不再 import CLI 模块）；旧名留着
+from .datastore.connect import branch_conn as _pg_conn  # noqa: E402
+from .datastore.connect import check_write_branch as _check_write_branch  # noqa: E402
+from .datastore.connect import current_branch as _branch  # noqa: E402
+
+
+def _bucket(branch: str) -> str:
+    return "main" if branch == "main" else "exp"
+
+
+def require_actor(dry_run: bool = False) -> str | None:
+    """推库的操作人：``GUJI_ACTOR``，没有就用 ``USER``（``root`` 不算）。都没有就拒推——
+    imports.actor 为空查不出谁推的（2026-11-04 殿本账本被清空，近 3 天 91 次推库 actor 为空）。
+    干跑不要求。"""
+    actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
+    if actor == "root":
+        actor = None
+    if not actor and not dry_run:
+        raise SystemExit("推中心库要有操作人：设 GUJI_ACTOR=<你的 Project／会话名>（imports.actor 为空，出事查不到是谁推的）")
+    return actor
+
+
+NO_GLYPH_ENV = "GUJI_DB_NO_GLYPH"
+WITH_GLYPH_ENV = "GUJI_DB_WITH_GLYPH"
+
+
+def with_glyph_wanted(flag: bool = False) -> bool:
+    """``guji db push`` 要连字形库账本一起推：``--with-glyph`` 或 ``GUJI_DB_WITH_GLYPH=1``。缺省不推
+    （2026-11-10 史記推 glyph_pin 时连带导出本机旧 glyph.db，中心库字形库 6,465→3,554；11-02、11-04 同类）。
+    ``db sync`` 不受这个影响（它先合进库里的新行再推，且落库后要导出）。"""
+    return bool(flag) or os.environ.get(WITH_GLYPH_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def no_glyph_wanted(flag: bool = False) -> bool:
+    """``--no-glyph`` 或环境变量 ``GUJI_DB_NO_GLYPH=1``：这次 push／sync 一概不碰字形库账本。"""
+    return bool(flag) or os.environ.get(NO_GLYPH_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _glyph_args(ws_dir: Path, no_glyph: bool) -> dict:
+    """不碰字形库时：不导出 glyph.db，字形库目录下的文件不推、基准也不动（换单、批量发布等只改待审单的流程用）。"""
+    if not no_glyph:
+        return {"glyph": glyph_hooks(ws_dir)}
+    from .datastore.scope import GS
+    return {"glyph": None, "skip_prefixes": (GS,)}
+
+
+def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = False,
+                   no_glyph: bool = False, with_glyph: bool = False) -> dict:
+    """``guji db push`` 的实现（0.6.0 删掉的 ``guji store commit`` 原先在已迁移的工作区上也走这里）。
+
+    缺省不导出本机 glyph.db、字形库账本不推（只推册 yaml／glyph_pin／人裁等）；要推字形库账本显式
+    ``with_glyph``（``--with-glyph``／``GUJI_DB_WITH_GLYPH=1``）。``no_glyph`` 优先。"""
+    from ._cv import upload_files
+    from ._cv import workcopy_push as push
+    actor = require_actor(dry_run)
+    branch = _branch()
+    _check_write_branch(branch)
+    with _pg_conn(branch) as conn:
+        res = push(conn, ws_dir, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
+                   uploader=lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext),
+                   **_glyph_args(ws_dir, no_glyph_wanted(no_glyph) or not with_glyph_wanted(with_glyph)))
+    res["decisions"] = _decisions_push(ws_dir, branch, dry_run)
+    return res
+
+
+def _decisions_push(ws_dir: Path, branch: str, dry_run: bool) -> dict:
+    """本机 decisions/pending（cv 新写的单字决定）→ 中心库 text_decision。失败只记在结果里，不让整次 push 失败（重跑即可，同 id 幂等）。"""
+    from . import decisions_sync
+    try:
+        res = decisions_sync.push_pending(ws_dir, branch=branch, dry_run=dry_run)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        return {"error": f"推决定失败：{e}"}
+    if res.get("failed"):
+        print(f"⚠️  有 {len(res['failed'])} 个决定文件没推上去（留在 decisions/pending，重跑 guji db push 即可）：{res['failed'][0]['error']}", file=sys.stderr)
+    return res
+
+
+def _decisions_pull(ws_dir: Path, branch: str) -> dict:
+    """中心库 text_decision → 本机 decisions/<册>.jsonl（只读缓存，增量）。"""
+    from . import decisions_sync
+    try:
+        return decisions_sync.pull(ws_dir, branch=branch)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        if isinstance(e, ImportError) or "decision_rows" in str(e):
+            # 本单钉的 cv 太旧（< 单字决定表那版，没有 core.decision_rows）：它本来就读不到 text_decision，拉了也没用。
+            # 不当「拉库失败」：没人裁的册照跑；有人裁的册由执行机准备段的闸（runner._gate_old_cv_decisions：读到 0 条人裁而
+            # 决定表里有）拦下并给人话理由，不在这里露出缺模块（12-22 #30517 钉 cv v0.10.57，白白重试两次）
+            print("⚠️  本单钉的 cv 太旧，读不到单字人裁（决定表）：跳过拉决定；这册若有人裁，请升 cv 钉到 ≥0.10.68 再交", file=sys.stderr)
+            return {"error": "cv_too_old", "skipped": True}
+        print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
+        if os.environ.get("GUJI_DECISIONS_STRICT") == "1":
+            # 执行机（runner 的 env 带它）：拉决定失败＝拉库失败，不许只警告，否则 cv 少读人裁还照跑
+            # （12-22 #30289：中心库 CPU 超限，decisions/ 0 个文件）；退出码 1 让准备段失败、单子退回重排
+            raise SystemExit(f"拉决定失败（GUJI_DECISIONS_STRICT=1，按失败处理）：{e}") from None
+        return {"error": str(e)}
+
+
+def only_workspace(action: str, ws_dir: Path, only, *, dry_run: bool = False, force: bool = False,
+                   allow_delete: bool = False, bucket: str = "main", src=None, vol=None) -> dict:
+    """``guji db pull|push|sync --only <路径>…``：只碰这些路径（``datastore/workcopy_only.py``），不碰字形库、不落库、
+    不重建 glyph.db（换包按条目对账，GM4 11-24）。"""
+    from ._cv import BlobCache, WorkerSource, upload_files
+    from .datastore import workcopy_only as wo
+    branch = _branch()
+    # 单字决定（text_decision）跟着「feedback/events」走：--only 碰到事件目录、decisions 目录（或没限定）就一并拉／推决定；
+    # 只碰 feedback/uid/、feedback/rulings/ 这类别的子目录不拉（12-14：身份账压缩时每次白读 ws 全部决定行，读量收费）
+    with_dec = (not only) or any(str(o).startswith(("feedback/events", "feedback/decisions")) or str(o) in ("feedback", "feedback/") for o in only) or bool(vol)
+    if action == "pull":
+        if vol:
+            res = wo.pull_vol(src or WorkerSource(branch=branch), ws_dir, vol, only or (), cache=BlobCache(),
+                              bucket=bucket, force=force)
+        else:
+            res = wo.pull_only(src or WorkerSource(branch=branch), ws_dir, only, cache=BlobCache(), bucket=bucket,
+                               force=force)
+        if with_dec and isinstance(res, dict):
+            res["decisions"] = _decisions_pull(ws_dir, branch)
+        return res
+    actor = require_actor(dry_run)
+    _check_write_branch(branch)
+    up = lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext)  # noqa: E731
+    with _pg_conn(branch) as conn:
+        if action == "push":
+            res = wo.push_only(conn, ws_dir, only, actor=actor, dry_run=dry_run, allow_delete=allow_delete,
+                               uploader=up)
+        else:
+            res = wo.sync_only(src or WorkerSource(branch=branch), conn, ws_dir, only, actor=actor, cache=BlobCache(),
+                               bucket=bucket, uploader=up, dry_run=dry_run)
+    if with_dec and isinstance(res, dict):
+        res["decisions_push"] = _decisions_push(ws_dir, branch, dry_run)
+        if action == "sync" and not dry_run:
+            res["decisions_pull"] = _decisions_pull(ws_dir, branch)
+    return res
+
+
+def _build_indexes(src, name: str) -> dict:
+    """``POST /v1/branches/indexes {name}``：按 schema 一次补齐实验分支的二级索引（幂等）。旧 Worker 没有这个接口：报一行不抛。"""
+    try:
+        return src._call("POST", "/v1/branches/indexes", body={"name": name})
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"补建索引失败（旧 Worker 没有这个接口，或网络错）：{e}；之后可 guji db branch indexes {name} 重跑"}
+
+
+def _ensure_glyph_pins(ws_dir: Path, res: dict) -> None:
+    """拉完以后，各册钉的字形库版本（有快照的）本机没建库就建（GUJI-727）。建不成只记一行，不让拉取失败。"""
+    from ._cv import ensure_pins
+    try:
+        built = [r for r in ensure_pins(ws_dir, log=lambda s: print(s, file=sys.stderr)) if not r.get("reused")]
+    except SystemExit as e:
+        res["glyph_pins_error"] = str(e)
+        return
+    if built:
+        res["glyph_pins_built"] = [r["pin"] for r in built]
+
+
+def sync_workspace(ws_dir: Path, *, dry_run: bool = False, src=None, admit: bool = True,
+                   no_glyph: bool = False) -> dict:
+    """``guji db sync`` 一轮：库里有新改动先合进来（只追加台账两边的新行都留），再推本地的。
+
+    合完之后把还没落库的人裁落进字形库（``feedback/auto_admit.py``，``admit=False`` 或 ``GUJI_AUTO_ADMIT=0`` 关），
+    落了就再推一次，结果记在 ``glyph_admit``／``after_admit``。
+
+    ``no_glyph``（或 ``GUJI_DB_NO_GLYPH=1``）：不碰字形库——不导出 glyph.db、字形库账本不推、不落库（换单用）。"""
+    from ._cv import BlobCache, WorkerSource
+    from ._cv import upload_files
+    from ._cv import workcopy_sync as sync
+    from .feedback import auto_admit
+    actor = require_actor(dry_run)
+    branch = _branch()
+    _check_write_branch(branch)
+    src = src or WorkerSource(branch=branch)
+    no_glyph = no_glyph_wanted(no_glyph)
+    if no_glyph:
+        admit = False
+
+    def once() -> dict:
+        with _pg_conn(branch) as conn:
+            return sync(src, conn, ws_dir, actor=actor, cache=BlobCache(), dry_run=dry_run,
+                        uploader=lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext),
+                        replay=lambda ids: _reconsume(ws_dir, ids), **_glyph_args(ws_dir, no_glyph))
+
+    res = once()
+    res["decisions_push"] = _decisions_push(ws_dir, branch, dry_run)
+    if not dry_run:
+        res["decisions_pull"] = _decisions_pull(ws_dir, branch)
+    if admit and auto_admit.enabled():
+        res["glyph_admit"] = _admit_pending(ws_dir, dry_run)
+        if not dry_run and auto_admit.touched(res["glyph_admit"]):
+            res["after_admit"] = once()
+    if not dry_run:
+        note = _exclusion_hint(ws_dir)
+        if note:
+            res["exclusion_reconcile"] = note
+            print(note, file=sys.stderr)
+    return res
+
+
+def _exclusion_hint(ws_dir: Path) -> str:
+    """只演练：有「更新的人裁字被旧图片格排除压着」的格就提醒一行和要跑的命令，**不改名单**（改名单会让整个工作区 seed_admit 过期，由书线定何时撤）。
+    读库失败不影响同步，返回空串。"""
+    try:
+        os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+        from ._cv import exclusions_path, workspace_id
+        from .ops import exclusion_reconcile as XR
+        ws = workspace_id(ws_dir)
+        n = len(XR.run(ws, exclusions_path())["plan"]["retire"])
+    except (Exception, SystemExit):        # noqa: BLE001 —— workspace_id 不是工作区时抛 SystemExit
+        return ""
+    return (f"⚠ 排除名单里有 {n} 格被旧的图片格／非字／破损排除压着，而同格有更新的人裁字（导出会是 □）；"
+            f"先演练看清单：guji decision exclusions {ws} -w {ws_dir}；书线定好时机再加 --apply 并 guji db push"
+            f"（名单一变本工作区各册 seed_admit 会过期）") if n else ""
+
+
+# 漏消费报告挪到了 feedback/unconsumed.py（12-07 拆反指边：collect 不再 import CLI 模块）；旧名留着
+from .feedback.unconsumed import unconsumed_report, unconsumed_warning  # noqa: E402,F401
+
+
+def _admit_pending(ws_dir: Path, dry_run: bool) -> dict:
+    """本工作区待落库的人裁跑一遍字形库两个消费者（消费者按 ``GUJI_WORKSPACE`` 找 glyph.db、产物与字块缓存）。"""
+    from ._cv import feedback_root
+    from .feedback.auto_admit import admit_pending
+    from ._cv import EventLog
+    os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+    try:
+        return admit_pending(EventLog(feedback_root()), dry_run=dry_run)
+    except Exception as e:                  # noqa: BLE001 —— 落库失败不挡同步本身，报出来、下一轮再试
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def _carry_relevel(log) -> None:
+    """新行认旧号（``payload.relevel_of``）：旧号各消费者已记账的，新号替它记，不重复消费（12-22 史記改记 AI）。"""
+    try:
+        from .feedback.relevel_consume import carry
+        n = carry(log)
+        if n:
+            print(f"relevel_of 承接记账：{n}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001      承接失败不挡 sync，报出来
+        print(f"⚠️ relevel_of 承接记账失败：{type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _reconsume(ws_dir: Path, ids: set[str]) -> dict:
+    """sync 取了库里的字形库后，本地新人裁事件在它上面重新过一遍消费者（只有字形库消费者的记账被删了，别的跳过）。"""
+    from ._cv import feedback_root, verdicts_root
+    from ._cv import route_and_consume
+    from ._cv import EventLog
+    from ._cv import RouteTable
+    from ._cv import GoldStore
+    os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
+    log = EventLog(feedback_root())
+    _carry_relevel(log)
+    out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
+                            event_ids=ids)
+    return {"events": len(ids), "results": [str(r) for r in out["results"]], "unrouted": len(out["unrouted"])}
+
+
+def route_imported(ws_dir: Path, ids: set[str], *, branch: str) -> dict:
+    """导回的事件经 Worker 直写进库，没走控制台「写完就 route」（规范 §9 F-7）：拉下来、只对这几条跑消费者、再推。
+
+    本机副本不是 ``branch`` 那个分支的就不跑（消费者要写的是那个分支的工作区），返回里说明，留给那边补跑。"""
+    from ._cv import feedback_root, verdicts_root
+    from ._cv import route_and_consume
+    from ._cv import EventLog
+    from ._cv import RouteTable
+    from ._cv import GoldStore
+    if _branch() != branch:
+        return {"skipped": f"本机副本在分支 {_branch()}，事件导进了 {branch}；到 {branch} 的副本上 guji db sync 后 "
+                           f"guji events route"}
+    pulled = sync_workspace(ws_dir, admit=False)     # 这几条下面连同别的消费者一起跑
+    os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
+    log = EventLog(feedback_root())
+    _carry_relevel(log)
+    out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
+                            event_ids=ids)
+    pushed = sync_workspace(ws_dir)
+    return {"pulled": pulled.get("action"), "results": out["results"], "unrouted": len(out["unrouted"]),
+            "pushed": pushed.get("action")}
+
+
+def _watch(ws_dir: Path, interval: int, dry_run: bool) -> None:
+    """定时 sync（替代旧的 guji-glyph-store-sync.timer）。冲突、网络错都只记一行，下一轮再试。"""
+    import sys
+    import time
+    from datetime import datetime
+
+    from ._cv import SyncConflict
+    while True:
+        at = datetime.now().isoformat(timespec="seconds")
+        try:
+            res = sync_workspace(ws_dir, dry_run=dry_run)
+            admitted = {c: r.get("marked", r.get("events")) for c, r in (res.get("glyph_admit") or {}).items()
+                        if isinstance(r, dict)}
+            print(json.dumps({"at": at, "action": res["action"], "local": len(res["local_changes"]),
+                              "merged": res.get("merged", []), "rev": res.get("rev_remote"),
+                              **({"glyph_admit": admitted} if admitted else {})},
+                             ensure_ascii=False), flush=True)
+        except SyncConflict as e:
+            print(json.dumps({"at": at, "conflict": str(e)}, ensure_ascii=False), file=sys.stderr, flush=True)
+        except (Exception, SystemExit) as e:  # noqa: BLE001  断网、连库失败、读到一半有人写都下一轮再试
+            print(json.dumps({"at": at, "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False),
+                  file=sys.stderr, flush=True)
+        time.sleep(interval)
+
+
+def _rev_gate_dropped(ws_dir: Path | None) -> dict[str, int]:
+    """本地数据目录的人裁事件里，因换图源页表 rev 判据不采信的条数，按册（GUJI-748 §六：不静默丢）。"""
+    from ._cv import EventLog
+    try:
+        from ._cv import data_root
+        d = data_root(ws_dir) if ws_dir is not None else None
+        log = EventLog(d / "feedback" if d is not None else None)
+        for _ in log.iter_all():
+            pass
+    except Exception:                   # 没设工作区、日志读不了：status 照常出
+        return {}
+    out: dict[str, int] = {}
+    for per_book in log.dropped.values():
+        for b, n in per_book.items():
+            out[b] = out.get(b, 0) + n
+    return out
+
+
+def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
+    """写中心库前读 ai-team 的写库锁（全唐文、殿本；判法在 write_lock.py，与收单逐册闸 scripts/vol_gate.py 一致）。
+
+    12-23 起缺省硬拦（用户线 GM2／CV0 定）：别人持锁且没过期就退出码 75（临时失败，批跑遇到应跳过这本、下次再推，不算失败），
+    报错写清谁锁的、锁到几点。持锁人（GUJI_ACTOR 与锁里「谁：」相等或按 - 切首段相等）照推；
+    锁写了「至 HH:MM」按时刻过期，没写的按锁文件最后一次提交起 2 小时过期（过期只提醒不拦）。
+    状态写法认不出按已锁处理并报原文。放行：GUJI_LOCK_WAIVE=<理由>（必须写理由，记进 ~/.guji/lock_waive.log）；
+    GUJI_LOCK_SKIP=1 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
+    if dry_run or action not in ("push", "sync"):
+        return
+    try:
+        from . import write_lock as WL
+        from ._cv import workspace_id
+        wid = workspace_id(ws_dir)
+        if wid not in WL.LOCKS:
+            return
+        text, err = WL.fetch_lock(wid)
+        if text is None:
+            print(f"⚠️  读不到写库锁（{err}），这次不拦", file=sys.stderr)
+            return
+        why = WL.locked(text, committed_at=WL.fetch_commit_time(wid)) if text else ""
+    except Exception as e:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        print(f"⚠️  写库锁检查出错（{type(e).__name__}），这次不拦", file=sys.stderr)
+        return
+    if not why:
+        return
+    holder = WL.holder_of(text)
+    if WL.is_holder(holder, os.environ.get("GUJI_ACTOR", "")):
+        return
+    msg = f"写库锁：{why}（持锁：{holder or '未写'}）；本次 db {action} 会写中心库"
+    waive = os.environ.get("GUJI_LOCK_WAIVE", "").strip()
+    if waive or os.environ.get("GUJI_LOCK_SKIP") == "1":
+        _log_lock_waive(wid, action, waive or "GUJI_LOCK_SKIP=1（收单自带逐册闸）", msg)
+        print(f"⚠️  {msg}；已放行（理由：{waive or '收单逐册闸'}）", file=sys.stderr)
+        return
+    print(f"✗ {msg}。别人持锁，这本书先跳过、等锁解除或过期后再推（退出码 75＝临时失败，不算失败、结果不丢）；"
+          f"确需越过：GUJI_LOCK_WAIVE=\"理由\" 再跑（记日志）。", file=sys.stderr)
+    raise SystemExit(75)
+
+
+def _log_lock_waive(ws: str, action: str, why: str, msg: str) -> None:
+    """越过写库锁的记录：~/.guji/lock_waive.log（时间、工作区、动作、操作人、理由、当时锁的状态）。"""
+    import datetime as dt
+    try:
+        p = Path(os.environ.get("GUJI_LOCK_WAIVE_LOG") or Path.home() / ".guji" / "lock_waive.log")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}\t{ws}\t{action}\t"
+                    f"{os.environ.get('GUJI_ACTOR', '?')}\t{why}\t{msg}\n")
+    except OSError:
+        pass
+
+
+def cmd_db(args) -> None:
+    if args.action == "where":
+        from . import dbconfig
+        _print(dbconfig.describe())
+        return
+    if args.action == "history":
+        _print(history_cmd(args))
+        return
+    if args.args and args.action in ("pull", "push", "sync", "status", "diff", "migrate", "init"):
+        # 多出的位置参数原先被静默吞掉：`--only A B C`（老写法只认 A）时 B、C 没推也不报（11-26 全唐文救回人裁漏推）
+        raise SystemExit(f"db {args.action} 不收这些参数：{args.args[:3]}（路径请放在 --only 后）")
+    from ._cv import BlobCache, WorkerSource
+    ws_dir = _ws_dir(args)
+    need_ws = {"pull", "push", "sync", "migrate", "import", "init"}
+    if args.action in need_ws | {"diff"} and ws_dir is None:
+        raise SystemExit(f"db {args.action} 要 -w <工作区>（或 GUJI_WORKSPACE）")
+    if getattr(args, "approve_voids", None):
+        os.environ["GUJI_APPROVE_VOIDS"] = args.approve_voids.strip()
+    if args.branch and args.action not in ("branch", "import"):
+        # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
+        os.environ["GUJI_DATA_BRANCH"] = args.branch
+
+    if args.dry_run and args.action in ("pull", "branch"):
+        # 这两个动作不支持干跑，收了 --dry-run 却照做会让人以为没动（12-23 decision push 同类事故）
+        raise SystemExit(f"db {args.action} 不支持 --dry-run（支持的：init、migrate、push、sync、import）")
+    _write_lock_guard(ws_dir, args.action, args.dry_run)
+    if args.vol and args.action != "pull":
+        raise SystemExit("--vol 只用于 pull")
+    if (args.only or args.vol) and args.action in ("pull", "push", "sync"):
+        _print(only_workspace(args.action, ws_dir, args.only, dry_run=args.dry_run, force=args.force,
+                              allow_delete=args.allow_delete, bucket=args.bucket, vol=args.vol))
+        return
+    if args.only:
+        raise SystemExit("--only 只用于 pull／push／sync")
+
+    if args.action == "push":
+        res = push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
+                             no_glyph=args.no_glyph, with_glyph=args.with_glyph)
+        _print(res)
+        if with_glyph_wanted(args.with_glyph) and not args.no_glyph and not args.dry_run and not res.get("glyph_exported"):
+            print("⚠️  --with-glyph 但没导出字形库账本：本机 glyph.db 与上次记录的指纹一致（没有变化），字形库表没推。"
+                  "要确认写进了中心库，请从中心库读回，别读本机工作区。", file=sys.stderr)
+        return
+
+    if args.action == "sync":
+        if args.watch:
+            _watch(ws_dir, args.watch, args.dry_run)
+        res = sync_workspace(ws_dir, dry_run=args.dry_run, admit=not args.no_admit, no_glyph=args.no_glyph)
+        if not args.dry_run:
+            _ensure_glyph_pins(ws_dir, res)
+        _print(res)
+        left = {c: r.get("left") for c, r in (res.get("glyph_admit") or {}).items() if isinstance(r, dict) and r.get("left")}
+        if left:
+            print(f"⚠️  还有人裁没落进字形库（多为本机没有那一页的产物和字块缓存）：{json.dumps(left, ensure_ascii=False)}"
+                  "——到有产物的机器上 guji db sync，或交 CV3 扫尾", file=sys.stderr)
+        warn = unconsumed_warning(ws_dir)
+        if warn:
+            print(warn, file=sys.stderr)
+        return
+
+    src = WorkerSource(branch=args.branch)
+
+    if args.action == "diff":
+        from ._cv import diff_branches, workspace_id
+        if src.branch == args.against:
+            raise SystemExit("db diff 要 --branch exp/<名>（与 --against 不同的分支）")
+        other = WorkerSource(token=src.token, branch=args.against)
+        _print(diff_branches(src, other, workspace_id(ws_dir), show=args.show))
+        return
+
+    if args.action == "status":
+        from ._cv import pull_status as status
+        res = status(src, ws_dir)
+        dropped = _rev_gate_dropped(ws_dir)
+        if dropped:
+            res["rev_gate_dropped"] = dropped
+            print(f"⚠️  本地人裁事件里有 {sum(dropped.values())} 条因页表 rev 不符不采信（换图源前的旧页号）："
+                  f"{json.dumps(dropped, ensure_ascii=False)}", file=sys.stderr)
+        _print(res)
+        return
+
+    if args.action == "pull":
+        from ._cv import workcopy_pull as pull, pull_exclude
+        res = pull(src, ws_dir, cache=BlobCache(), bucket=args.bucket, force=args.force,
+                   glyph=None if args.no_rebuild else glyph_hooks(ws_dir), exclude=pull_exclude(args.exclude or ()),
+                   repair_gaps=args.repair_gaps)
+        res["worker_requests"] = src.requests
+        if not args.no_rebuild:
+            _ensure_glyph_pins(ws_dir, res)
+        res["decisions"] = _decisions_pull(ws_dir, _branch())
+        _print(res)
+        return
+
+    if args.action == "init":
+        from ._cv import workcopy_init as init
+        res = init(src, ws_dir, dry_run=args.dry_run)
+        if not args.dry_run:
+            print(f"✓ {res['ws']}：{res['pending']} 个文件待推；接着 guji db push -w {ws_dir}（要正式令牌）", file=sys.stderr)
+        _print(res)
+        return
+
+    if args.action == "migrate":
+        from ._cv import workcopy_migrate as migrate
+        res = migrate(src, ws_dir, cache=BlobCache(), bucket=args.bucket, keep_local=args.keep_local,
+                      dry_run=args.dry_run, glyph=glyph_hooks(ws_dir))
+        res["worker_requests"] = src.requests
+        _print(res)
+        return
+
+    if args.action == "branch":
+        op = args.args[0] if args.args else "list"
+        if op == "list":
+            _print(src.branches())
+        elif op == "local-copy":
+            # 把工作区从 main 复制进「本机节点」（worker/local/serve.mjs 起的本机 Worker＋SQLite，写入不计费）
+            wss = list(args.ws or [])
+            if ws_dir is not None:
+                from ._cv import workspace_id
+                wss.append(workspace_id(ws_dir))
+            if not wss:
+                raise SystemExit("用法：guji db branch local-copy --ws <工作区 id>…（或 -w 工作区；还要带上它依赖的 corpus-base、group-*、字形库）")
+            import os as _os
+            from .datastore.branchcopy import copy_workspaces
+            from .datastore.d1conn import Conn, HttpBackend
+            url = _os.environ.get("GUJI_LOCAL_URL", "http://127.0.0.1:8787")
+            tok = _os.environ.get("GUJI_LOCAL_TOKEN")
+            if not tok:
+                raise SystemExit("要设 GUJI_LOCAL_TOKEN（和 serve.mjs 用的是同一串）")
+            with _pg_conn("main") as main:
+                dst = Conn(HttpBackend("main", base=url, token=tok), "main")
+                _print({"local": url, "copied": copy_workspaces(main, dst, sorted(set(wss)), with_changes=args.with_changes)})
+        elif op == "create" and len(args.args) == 2:
+            from .datastore.branchcopy import check_branch_name
+            check_branch_name(args.args[1])
+            if not (args.remote or os.environ.get("GUJI_ALLOW_REMOTE_EXP") == "1"):
+                # 12-19 用户定：实验写入一律走本地（线上实验库每写 1 行计费，11-18 以来实验占总写入近一半）
+                raise SystemExit("实验默认走本机节点，不再建线上实验分支：\n"
+                                 "  1) 起本机节点：guji-workspace-data/worker 里 node local/serve.mjs（见 doc/数据库/本机节点.md）\n"
+                                 "  2) guji db branch local-copy --ws <工作区> --ws corpus-base …（把工作区复制进本机）\n"
+                                 "  3) export GUJI_DATA_URL=http://127.0.0.1:8787 GUJI_DATA_TOKEN=$GUJI_LOCAL_TOKEN 后照常 guji db pull／sync\n"
+                                 "确实要线上实验库（别的会话要读它等）：加 --remote，复制超 200 万行还要 --yes-cost")
+            if args.reuse:                      # 已有分支只补差异（不新建）
+                from ._cv import workspace_id
+                wss = list(args.ws or [])
+                if ws_dir is not None:
+                    wss.append(workspace_id(ws_dir))
+                if not wss:
+                    raise SystemExit("--reuse 要同时给 --ws／-w（和第一次复制时一样的工作区）")
+                from .datastore.branchcopy import copy_workspaces
+                with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
+                    _print({"reused": args.args[1],
+                            "copied": copy_workspaces(main, exp, sorted(set(wss)), reuse=True)})
+                return
+            # D1：新分支是空库，按工作区从 main 复制（-w 的工作区，加上 --ws 给的）
+            wss = list(args.ws or [])
+            if ws_dir is not None:
+                from ._cv import workspace_id
+                wss.append(workspace_id(ws_dir))
+            if wss and not args.yes_cost:
+                # 12-19：实验写入一律优先本机（guji db branch local-copy）；远程分支复制要写这么多行，超线先停
+                from .datastore.branchcopy import REMOTE_COPY_MAX_ROWS, estimate_copy_rows
+                with _pg_conn("main") as _m:
+                    est = estimate_copy_rows(_m, sorted(set(wss)), with_changes=args.with_changes)
+                total = sum(est.values())
+                print(f"预计复制 {total} 行到远程实验库（D1 每写 1 行计费，约 ${total / 1e6:.2f}，索引另算）；"
+                      "实验请优先用本机节点：guji db branch local-copy（见 doc/数据库/本机节点.md）", file=sys.stderr)
+                if total > REMOTE_COPY_MAX_ROWS:
+                    raise SystemExit(f"超过 {REMOTE_COPY_MAX_ROWS} 行，拒绝建远程实验库；确认要花这笔写入费请加 --yes-cost，"
+                                     "或改用本机节点。各表行数：" + json.dumps(est, ensure_ascii=False))
+            # 要复制数据：建库带 indexes:false（新 Worker 只建表不建二级索引），灌完再一次补建（D1 写入计费，CV0 12-06）；
+            # 旧 Worker 忽略这个字段、返回里没有 indexes，就当没这回事
+            body = {"name": args.args[1], **({"from_rev": int(args.from_rev)} if args.from_rev is not None else {}),
+                    **({"indexes": False} if wss else {})}
+            res = src._call("POST", "/v1/branches", body=body) if wss else src.create_branch(args.args[1], from_rev=args.from_rev)
+            if wss and res.get("empty"):
+                from .datastore.branchcopy import copy_workspaces
+                with _pg_conn("main") as main, _pg_conn(args.args[1]) as exp:
+                    res["copied"] = copy_workspaces(main, exp, sorted(set(wss)), with_changes=args.with_changes)
+                if "indexes" in res:                       # 新 Worker：缺省不补建（索引写入是 D1 计费大头，CV0 12-07）；--with-indexes 才补
+                    if args.with_indexes:
+                        res["indexes_built"] = _build_indexes(src, args.args[1])
+                    else:
+                        res["indexes_hint"] = ("没建二级索引（缺省）。要整套：guji db branch indexes <名>；"
+                                               "只要某条：经 /v1/sql 发 CREATE INDEX IF NOT EXISTS …，见 doc/数据库/中心库.md「实验分支」")
+            elif res.get("empty"):
+                res["hint"] = "新分支是空库：加 -w <工作区> 或 --ws <工作区 id> 从 main 复制数据（--ws 可重复，如 --ws 99k3i35yww --ws corpus-base）"
+            elif wss:
+                # 已有的分支不补复制：分支上自己推过的 rev／import_id 会和 main 撞号。要多带工作区就删了重开，一次给齐 --ws。
+                res["hint"] = ("分支不是空库，没复制 --ws 的工作区；要多带工作区请 branch delete 后重开，"
+                               "一次给齐（--ws 可重复）")
+            _print(res)
+        elif op == "indexes" and len(args.args) == 2:       # 补建二级索引（可重跑；旧 Worker 没这接口）
+            _print(_build_indexes(src, args.args[1]))
+        elif op == "delete" and len(args.args) == 2:
+            _print(src.delete_branch(args.args[1]))
+        else:
+            raise SystemExit("用法：guji db branch list | create <exp/GUJI-号-说明> [--ws <工作区 id>]...（--ws 可重复，一次带多个工作区）"
+                             " [--with-changes] [--with-indexes] | create <已有分支> --ws … --reuse | delete <名>")
+        return
+
+    if args.action == "import":
+        if not args.from_branch:
+            raise SystemExit("db import 要 --from exp/<名>")
+        from ._cv import import_events, workspace_id
+        ids = None
+        if args.events:
+            ids = {x.strip() for x in Path(args.events).read_text(encoding="utf-8").splitlines()
+                   if x.strip() and not x.startswith("#")}
+        src_from = WorkerSource(token=src.token, branch=args.from_branch)
+        res = import_events(src_from, src, workspace_id(ws_dir), ids, dst_branch=args.to, dry_run=args.dry_run)
+        if not args.dry_run and res["ids"] and not args.no_route:
+            res["route"] = route_imported(ws_dir, set(res["ids"]), branch=args.to)
+        res.pop("ids")
+        _print(res)
+        return
+
+
+def history_cmd(args) -> dict:
+    """``guji db history``：文件改动记录（只读；见 datastore/history.py）。"""
+    from .datastore.history import DEFAULT_TABLES, file_history
+    wss = list(args.ws or [])
+    ws_dir = _ws_dir(args)
+    if ws_dir is not None:
+        from ._cv import workspace_id
+        wss.append(workspace_id(ws_dir))
+    wss = sorted(set(wss))
+    if len(wss) != 1:
+        raise SystemExit("db history 要且只要一个工作区：-w <工作区> 或 --ws <工作区 id>（如 siku-zongmu）")
+    tables = tuple(t.strip() for t in args.tables.split(",") if t.strip()) if args.tables else DEFAULT_TABLES
+    with _pg_conn(args.branch) as conn:
+        return file_history(conn, wss[0], list(args.args), tables=tables, limit=args.limit)
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；where 看各库连到哪")
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history"])
+    p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
+    p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
+    p.add_argument("--branch", default=None,
+                   help="读写哪个分支（缺省 GUJI_DATA_BRANCH 或 main）；exp/* 时数据目录、glyph.db、products 换到该分支自己的")
+    p.add_argument("--against", default="main", help="diff：和哪个分支比（缺省 main）")
+    p.add_argument("--show", type=int, default=20, help="diff：每类最多列几个路径")
+    p.add_argument("--repair-gaps", action="store_true",
+                   help="pull：库里某逐行文件缺了几行（旧 push 把同主键重复行覆盖丢了）、还原后 sha 对不上时，按库里现有的行还原并列在 "
+                        "repaired；之后 db push 会把修好的文件推回去（史記 anchors/04.jsonl，2026-11-10）")
+    p.add_argument("--only", action="extend", nargs="+", default=None, metavar="路径",
+                   help="pull/push/sync：只碰这些路径（一个 --only 后可跟多个，也可多次；目录以 / 结尾，否则是单个文件），范围外库里本机都不动，"
+                        "不碰字形库、不重建 glyph.db（例 feedback/lists/pending/<书>/001.items.jsonl）")
+    p.add_argument("--vol", action="extend", nargs="+", default=None, metavar="册",
+                   help="pull：只拉这几册的数据（册 yaml、uid／notes／anchors／wenyi、待审条目、锚图；轻量单册模式，"
+                        "不碰字形库、不重建 glyph.db，范围外本机不动）。事件／裁定按批名存、不分册，要的另加 --only")
+    p.add_argument("--no-rebuild", action="store_true", help="pull：不重建 glyph.db")
+    p.add_argument("--force", action="store_true", help="pull：丢掉本地没推的改动")
+    p.add_argument("--exclude", action="append", default=None, metavar="前缀",
+                   help="pull：这个路径前缀下的文件不拉（可多次；`run` = 只跑 pipeline 用不着的那组，"
+                        "现为 feedback/lists/proofing/）。也读 GUJI_PULL_EXCLUDE（逗号分隔）。"
+                        "这样拉的是部分副本，之后 push／sync 拒绝")
+    p.add_argument("--bucket", choices=["main", "exp"], default="main", help="pull/migrate：图从哪个桶拉")
+    p.add_argument("--keep-local", action="store_true",
+                   help="migrate：工作区里与库不一致的文件以本地为准，迁完成为待推改动")
+    p.add_argument("--allow-delete", action="store_true",
+                   help="push：允许删库里的文件、只追加台账里的行（确认是真删）")
+    p.add_argument("--approve-voids", default=None, metavar="指纹",
+                   help="push／sync：这次推库会作废人裁（stale_verdicts.tsv 新增行）时缺省拒推；先 --dry-run 演练看 "
+                        "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
+    p.add_argument("--with-changes", action="store_true",
+                   help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--remote", action="store_true",
+                   help="branch create：真要建线上（D1）实验分支才加；缺省拒绝，实验请用本机节点（branch local-copy，doc/数据库/本机节点.md）。也可设 GUJI_ALLOW_REMOTE_EXP=1")
+    p.add_argument("--yes-cost", action="store_true",
+                   help="branch create：要复制的行数超过 200 万时必须加（远程实验库每写 1 行计费；实验请优先用本机节点，见 branch local-copy）")
+    p.add_argument("--with-indexes", action="store_true",
+                   help="branch create 灌完后补建全部二级索引（缺省不建：索引写入贵，按需经 /v1/sql 建单条）")
+    p.add_argument("--reuse", action="store_true",
+                   help="branch create <已有分支> --ws …：只把 main 上复制点之后的行补进去（分支上推过库则拒绝）")
+    p.add_argument("--from-rev", type=int, default=None, help="branch create：从哪个 rev 开（D1 起停用）")
+    p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
+                   help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"
+                        "PUA 码表、配置组——不用复制，分支里没有时自动读 main；"
+                        "已建好的分支不补复制，要加工作区就删了重开）；history：查哪个工作区")
+    p.add_argument("--tables", default=None,
+                   help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
+    p.add_argument("--limit", type=int, default=200, help="history：每个文件最多列几条（新的在前）")
+    p.add_argument("--from", dest="from_branch", default=None, help="import：实验分支名")
+    p.add_argument("--to", default="main", help="import：导入到哪个分支（缺省 main）")
+    p.add_argument("--events", default=None, help="import：事件 id 清单文件（一行一个）；不给就导入目标没有的全部")
+    p.add_argument("--no-route", action="store_true",
+                   help="import：导完不在本机副本上跑消费者（缺省会拉下来、只对导入的事件 route、再推）")
+    p.add_argument("--dry-run", action="store_true", help="migrate/push/sync/import：只列计划不写")
+    p.add_argument("--watch", type=int, default=None, metavar="秒", help="sync：每隔这么多秒做一轮，不退出")
+    p.add_argument("--no-glyph", action="store_true",
+                   help="push／sync：不碰字形库——不导出 glyph.db、字形库账本不推（也可设 GUJI_DB_NO_GLYPH=1）；换单用这个")
+    p.add_argument("--with-glyph", action="store_true",
+                   help="push：连字形库账本一起推（缺省 push 不导出 glyph.db、不推字形库；也可设 GUJI_DB_WITH_GLYPH=1）；"
+                        "推前必须 db pull 重建并 --dry-run 核对账本没有成批 delete")
+    p.add_argument("--no-admit", action="store_true",
+                   help="sync：不顺带把待落库的人裁落进字形库（缺省落；也可设 GUJI_AUTO_ADMIT=0）")
+
+
+#: 并进 `guji` 的子命令（同插件接口 `guji.commands`；cv 侧由 `cli_v2.MANAGER_CLI_MODULES` 登记，拆分 P1）
+COMMANDS = {"db": (add_parser, cmd_db)}

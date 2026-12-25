@@ -1,0 +1,201 @@
+"""「同一个字」的唯一判法（ai-team 字的等价与归一-全流程审视 2026-11-10，建议 1）。
+
+manager 里凡是比两个字是不是同一个，一律过这里，不再各自 ``==``：``same(a, b)`` ／ ``canon(c)``。
+归一只认书级 `codepoints`（{另一码位: 本书码位}，如 别→別、釆→采）：真归一／暂归一。
+形近字组（日／曰、己／已／巳）、照录刻形（即、歷）不在表里，仍是不同字；官／宮 不归一，宮→宫 归一，由表自己定。
+
+映射来源（后者覆盖前者）：cv 书配置（``load_book(book)``，没装 cv 或读不到就空）→ 调用方给的 dict。
+表为空时 ``same`` 退化成 ``==``，行为与旧代码完全一致。
+"""
+from __future__ import annotations
+
+from typing import Mapping
+
+
+_BLANK = frozenset({"unrec", "unk"})
+
+
+class CharNorm:
+    """{另一码位: 本书码位} 的只读包装；``canon`` 先归一，``same`` 归一后相等才算同字。"""
+
+    def __init__(self, mapping: Mapping[str, str] | None = None):
+        m = {k: v for k, v in (mapping or {}).items() if isinstance(k, str) and isinstance(v, str) and k and v}
+        # 链式映射（甲→乙、乙→丙）折到终点，防环
+        def end(c: str) -> str:
+            seen = set()
+            while c in m and c not in seen:
+                seen.add(c)
+                c = m[c]
+            return c
+        self.map = {k: end(k) for k in m}
+
+    def __bool__(self) -> bool:
+        return bool(self.map)
+
+    def canon(self, c: str | None) -> str | None:
+        if c in _BLANK:                      # unrec／unk 都是「认不出」，与 □ 同义（QTW 12-03：票 unrec 对现行 □ 是假冲突）
+            return "□"
+        return self.map.get(c, c) if c else c
+
+    def same(self, a: str | None, b: str | None) -> bool:
+        if a == b:
+            return True
+        if not a or not b:
+            return False
+        return self.canon(a) == self.canon(b)
+
+
+_T2S = None
+
+
+def fold_trad_simp(c: str) -> str:
+    """繁→简折叠（opencc t2s；没装 opencc 就原样）。**只用于「放行字是不是本格某候选的繁体写法」这一项比对**（机器首选常是简体、
+    AI 录正字，如 单→單，不算候选外）；刻形字对、异体形、须看图几道拦不折叠，免得放宽。写入的字不变。
+    ``tools/dianjiao/gm3_metrics.py`` 与 ``release_write_guard`` 共用这一个函数（GM3 12-22）。"""
+    global _T2S
+    if _T2S is None:
+        try:
+            from opencc import OpenCC
+            _T2S = OpenCC("t2s").convert
+        except Exception:  # noqa: BLE001
+            _T2S = lambda x: x  # noqa: E731
+    return _T2S(c)
+
+
+IDENT = CharNorm()      # 不归一：same 即 ==
+
+
+_STRONG_SIMP: frozenset[str] | None = None
+
+
+def strong_simplified() -> frozenset[str]:
+    """「强简体字」清单（现代简体字，古籍刻本不刻这个形）：读 cv 的 `config/dicts/simplified_strong.txt`，**与 cv 第四步
+    `seed_admit.ref_simplified_veto` 共用同一份清单、同一个判法**（CV4 2026-12-17，GM3 评审：简繁判定单一处，改一边必须同改另一边）。
+    读不到（没装 cv／文件不在）返回空集＝闸不起作用，行为同旧代码。"""
+    global _STRONG_SIMP
+    if _STRONG_SIMP is None:
+        try:
+            from ._cv import cv_repo
+            f = cv_repo() / "config" / "dicts" / "simplified_strong.txt"
+            _STRONG_SIMP = frozenset(
+                ln.split("\t")[0].strip() for ln in f.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#"))
+        except Exception:
+            _STRONG_SIMP = frozenset()
+    return _STRONG_SIMP
+
+
+def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = None, vision: bool = False, same=None) -> str | None:
+    """放行闸的简繁硬拦：放行字 ``ch`` 就是整理本（参校本）字 ``ref``、它是强简体字、且库首位（机器首选）``machine`` 是别的字（多半是对应繁体）
+    → 返回不放的原因，否则 None。
+
+    只拦「照抄参校本简体」：AI 字≠整理本字、或整理本字不在强简体清单，都不管。机器首选也是这个简体字本身（字形库被回填污染）时，
+    只有这一格有看图路（``vision``）才放——刻形本就是简俗写（脉经粮、热）要看图认，不能靠「AI 同意参校本」放。"""
+    if not ch or ch != ref or ch not in strong_simplified():
+        return None
+    if machine and machine != ch:
+        if same is not None and same(ch, machine):
+            return None                      # 书层 codepoints 已把这对字统一（殿本 删→刪，CV3／ZM 12-17）：书级已定，不拦
+        return f"参校本简体字「{ref}」，库首位繁体「{machine}」，不照抄简体，留人看图"
+    if not vision:
+        return f"参校本简体字「{ref}」，库首位也是它（库可能被回填污染），没有看图路，留人看图"
+    return None
+
+
+def codepoints_of(data_dir, book: str | None = None) -> dict[str, str]:
+    """直接读数据目录里的码位表：``config/codepoints.yaml`` < ``book_defaults.yaml`` 的 codepoints < 册 yaml（同 cv
+    ``core.book`` 与 cv ``proof_cycle.codepoint_map`` 的优先级）。不靠 cv 找工作区——``load_book`` 找不到册时会静默
+    退成字面比较（ZM 11-18 vol01 1.x 换包把只差码位的 26 格改了字）。读不到返回空。"""
+    from pathlib import Path
+    import yaml
+    d = Path(data_dir)
+    out: dict[str, str] = {}
+    files = [d / "config" / "codepoints.yaml", d / "config" / "book_defaults.yaml"]
+    if book:
+        files.append(d / "books" / f"{book}.yaml")
+    for f in files:
+        try:
+            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {} if f.exists() else {}
+        except (OSError, yaml.YAMLError):
+            continue
+        cps = y.get("codepoints") if isinstance(y, dict) else None
+        if isinstance(cps, Mapping):
+            out.update({str(k): str(v) for k, v in cps.items()})
+    return out
+
+
+class CodepointTableError(RuntimeError):
+    """写 AI 级放行前读本书码位表失败（有表但读不出来／没给工作区）：不能当「没有表」继续写，否则非规范字形照样落进文本（GM3／协调者 12-22）。"""
+
+
+def codepoints_strict(data_dir, book: str | None = None) -> dict[str, str]:
+    """同 ``codepoints_of``，但**区分「没有表」和「有表读失败」**：文件不存在＝没有这张表（跳过）；文件在而读不出／YAML 坏／codepoints 不是映射＝抛
+    ``CodepointTableError``。三张表都不存在返回空（这本书确实没有码位表，可继续）。"""
+    from pathlib import Path
+    import yaml
+    if data_dir is None or not str(data_dir):
+        raise CodepointTableError("没有给工作区／数据目录，读不到本书码位表（写 AI 级放行要 -w <工作区>）")
+    d = Path(data_dir)
+    out: dict[str, str] = {}
+    files = [d / "config" / "codepoints.yaml", d / "config" / "book_defaults.yaml"]
+    if book:
+        files.append(d / "books" / f"{book}.yaml")
+    for f in files:
+        if not f.exists():
+            continue
+        try:
+            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            raise CodepointTableError(f"码位表 {f} 读不出（{type(e).__name__}: {e}）：有表但读失败，不能当没有表继续写") from e
+        cps = y.get("codepoints") if isinstance(y, dict) else None
+        if cps is None:
+            continue
+        if not isinstance(cps, Mapping):
+            raise CodepointTableError(f"码位表 {f} 的 codepoints 不是映射（{type(cps).__name__}）")
+        out.update({str(k): str(v) for k, v in cps.items()})
+    return out
+
+
+def load_norm_strict(data_dir, book: str | None = None) -> CharNorm:
+    """写 AI 级放行前取本书归一表：只认数据目录里的码位表（``codepoints_strict``），读失败抛 ``CodepointTableError``。"""
+    return CharNorm(codepoints_strict(data_dir, book))
+
+
+def load_norm(book: str | None = None, extra: Mapping[str, str] | None = None) -> CharNorm:
+    """取本书的归一表。cv 读不到时只用 ``extra``（永不抛错：归一是增强，拿不到就按字面比，和旧行为一致）。"""
+    m: dict[str, str] = {}
+    if book:
+        try:
+            from ._cv import load_book
+            spec = load_book(book)
+            cps = getattr(spec, "codepoints", None)      # BookSpec.codepoints（cv core/book.py；工作区 config < book_defaults < 册 yaml < 运行覆盖）
+            if isinstance(cps, Mapping):
+                m.update(cps)
+        except Exception:  # noqa: BLE001
+            pass
+    if not m and not extra and book:       # cv 找不到册时直接读数据目录的码位表（戶→戸 这类不再退成字面比）
+        try:
+            from ._cv import feedback_root
+            m.update(codepoints_of(feedback_root().parent, book))
+        except BaseException:  # noqa: BLE001
+            pass
+    m.update(extra or {})
+    return CharNorm(m)
+
+
+def simplified_to_trad(ch: str | None, cand: str | None) -> bool:
+    """``ch`` 是强简体字、``cand`` 是它的繁体（cv variants 语义正字，如 实→實）？待审格取首选字时用：参校本简体字不抄，取库首位繁体
+    （CV4 2026-12-17，R05 ref_simplified）。cv 读不到时 False＝行为同旧代码。"""
+    if not ch or not cand or ch == cand or ch not in strong_simplified():
+        return False
+    try:
+        from ._cv import simp_pairs      # (繁, 简) 对：edges.tsv relation=simp 且 ≥2 个来源（与 cv 闸同一判法）
+        if (cand, ch) in simp_pairs():
+            return True
+    except Exception:
+        pass
+    try:
+        from ._cv import VariantMap
+        return VariantMap.load().semantic(ch) == cand
+    except Exception:
+        return False

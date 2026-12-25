@@ -1,0 +1,59 @@
+<title>字框形态标注</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>/*COMMON_CSS*/
+.card{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.imgs{display:flex;gap:10px;align-items:flex-start}
+.imgs figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.imgs img{background:#fff;border:1px solid var(--line);border-radius:4px;image-rendering:pixelated;height:var(--ih,200px);width:auto;max-width:44vw}
+.imgs figcaption{font-size:11px;color:var(--muted)}
+.ctl2{flex:1 1 320px;min-width:280px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.row>b{font-size:12px;color:var(--muted);min-width:3.6em;font-weight:600}
+.row button{padding:4px 10px}.row button.sel{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.row button.none.sel{background:var(--ok);border-color:var(--ok)}
+.row button.dmg.sel{background:var(--bad);border-color:var(--bad)}
+.row button:disabled{opacity:.35}
+.hd{font:600 14px var(--font-ui)}.hd small{color:var(--muted);font-weight:400}
+.card.done{border-color:var(--ok)}
+</style>
+/*SHELL*/
+<script>
+const D=/*DATA*/null;
+/*COMMON_JS*//*STORE_JS*//*PAGER_JS*/
+// 每格一张卡：左图是字块（带框），有「去框后」图就并排显示。标：①框的形状（无框也要点）②四边哪几边画出③在多字框里的位置④框线是否与字笔画连成一块；
+// 有去框后图再多一行⑤去框结果：干净／残框／伤字。每点一下就存后台。没标完的格不能翻页（翻页不替人认）。
+const SHAPES=[["none","无框","none"],["circle","圆圈"],["octagon","八角"],["rounded_rect","圆角方框"],["rect","方框"],["bracket","拐角括框（只画部分边）"],["dashed","虚线框"],["rule","单条线"],["other","其他"],["unsure","看不清"]];
+const SIDES=[["L","左"],["R","右"],["T","上"],["B","下"]];
+const ROLES=[["whole","单字整框"],["first","多字框·首"],["middle","多字框·中"],["last","多字框·尾"],["na","说不清"]];
+const TOUCH=[["1","连成一块"],["0","分开"]];
+const AFTER=[["clean","干净","none"],["residual","残框"],["damaged","伤字","dmg"]];
+const framed=v=>v.shape&&v.shape!=="none"&&v.shape!=="unsure";
+function complete(it,v){
+  if(!v.shape)return false;
+  if(!framed(v))return true;
+  if(!(v.sides&&v.sides.length)||!v.role||v.touch==null)return false;
+  if(it.after&&!v.after)return false;
+  return true}
+function btn(row,val,txt,cur,cls,on){const b=document.createElement("button");b.type="button";b.textContent=txt;if(cls)b.classList.add(cls);b.classList.toggle("sel",cur);b.onclick=()=>on(val);row.appendChild(b);return b}
+const R=makePager({key:"frame-shape",prefix:"f",all:D.items,per:D.per_page,
+  hintText:D.hint||"左图是字块（含框）。每格先点框的形状；无框点「无框」。有框再点：画出了哪几边（可多选）、这格在多字框里的位置、框线与字是否连成一块。若有「去框后」图，再判去框结果：干净／残框／伤字（笔画被削也算伤字）。拿不准选「看不清」，不要猜。",
+  legacy:[],
+  gate:(its,V)=>{const n=its.filter(x=>!complete(x,V(x.id))).length;return n?`还有 ${n} 格没标完`:null},
+  stats:(done,V)=>{const c={};for(const x of done){const s=V(x.id).shape||"";c[s]=(c[s]||0)+1}return SHAPES.filter(s=>c[s[0]]).map(s=>s[1]+" "+c[s[0]]).join(" · ")},
+  draw(it,box,v,save,refresh){
+    box.classList.toggle("done",complete(it,v));
+    const imgs=document.createElement("div");imgs.className="imgs";if(D.img_h)imgs.style.setProperty("--ih",D.img_h+"px");
+    const mk=(src,cap)=>{const f=document.createElement("figure");const im=document.createElement("img");im.src=src;im.alt=cap;const c=document.createElement("figcaption");c.textContent=cap;f.append(im,c);return f};
+    imgs.appendChild(mk(it.img,it.after?"原字块":"字块"));if(it.after)imgs.appendChild(mk(it.after,"去框后"));
+    const c=document.createElement("div");c.className="ctl2";
+    const hd=document.createElement("div");hd.className="hd";hd.textContent=it.id;if(it.note){const s=document.createElement("small");s.textContent="  "+it.note;hd.appendChild(s)}c.appendChild(hd);
+    const row=(lab)=>{const r=document.createElement("div");r.className="row";const b=document.createElement("b");b.textContent=lab;r.appendChild(b);c.appendChild(r);return r};
+    const r1=row("形状");for(const [val,t,cls] of SHAPES)btn(r1,val,t,v.shape===val,cls,x=>{v.shape=(v.shape===x?undefined:x);if(!framed(v)){delete v.sides;delete v.role;delete v.touch;delete v.after}save();refresh()});
+    const on=framed(v);
+    const r2=row("画出的边");for(const [val,t] of SIDES){const b=btn(r2,val,t,(v.sides||[]).includes(val),"",x=>{const s=new Set(v.sides||[]);s.has(x)?s.delete(x):s.add(x);v.sides=[...s];save();refresh()});b.disabled=!on}
+    const r3=row("位置");for(const [val,t] of ROLES){const b=btn(r3,val,t,v.role===val,"",x=>{v.role=(v.role===x?undefined:x);save();refresh()});b.disabled=!on}
+    const r4=row("与字");for(const [val,t] of TOUCH){const b=btn(r4,val,t,v.touch===val,"",x=>{v.touch=(v.touch===x?undefined:x);save();refresh()});b.disabled=!on}
+    if(it.after){const r5=row("去框结果");for(const [val,t,cls] of AFTER){const b=btn(r5,val,t,v.after===val,cls,x=>{v.after=(v.after===x?undefined:x);save();refresh()});b.disabled=!on}}
+    const nt=document.createElement("input");nt.type="text";nt.placeholder="备注（可空）";nt.value=v.note||"";nt.oninput=()=>{v.note=nt.value;if(v.shape)save()};c.appendChild(nt);
+    box.append(imgs,c)},
+  doc(it,v){return {key:it.id,shape:v.shape||"",sides:(v.sides||[]).slice().sort().join(""),role:v.role||"",touch:v.touch==null?null:Number(v.touch),after:v.after||"",note:v.note||"",vol:it.vol,src:it.src||""}}});
+</script>

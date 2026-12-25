@@ -1,0 +1,606 @@
+"""字格永久编号 u 的身份账（CV0「字格永久编号 u」T1，2026-11-24）。
+
+- ``ledger``：账文件 ``<feedback>/uid/<册>.jsonl`` 的读写与自洽核对；
+- ``match``：一页两份切分之间的 u 继承（IoU → 中心距 → 拆 → 并 → 字序列 → 新号／消失）；
+- ``source``：一页的切分从 cv 产物或 book-text char＋cord 取；
+- 本模块：``advance``（切字后入账）、``init_from_book_text``（用现行文本重建账）；
+- 命令 ``guji uid advance|init|show|verify``（``cli``）。
+
+格式与口径：``doc/参考/字格身份账.md``；对外格式（char 的 ``u``、``u_max``、``u_retired``）：guji-format spec 02 §4.10。
+"""
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter
+from collections.abc import Iterable
+
+from .ledger import _CELL, Ledger, UidMissing, ledger_path, make_line, parse_cell, verify  # noqa: F401
+from .names import canon_book  # noqa: F401
+from .match import Cell, PageMatch, fresh, match_page, xywh_to_box  # noqa: F401
+from .source import PageCut
+
+
+class _Counter:
+    def __init__(self, start: int):
+        self.n = start
+
+    def __call__(self) -> int:
+        self.n += 1
+        return self.n
+
+
+class StrictShiftPinsFail(SystemExit):
+    """严格模式：跳过的平移页上有带 u 不带框的钉。退出码 4（执行机 runner 认它：char_decide 前停下、存上游包、单标失败）。"""
+
+    def __init__(self, msg: str, pages: list[int], pins: list[dict]):
+        import sys as _sys
+        print(msg, file=_sys.stderr)
+        print(f"✗ 退出码 4：严格模式停，平移页 {sorted(int(p) for p in pages)}，带 u 不带框的钉 {sorted({x['key'] for x in pins})}", file=_sys.stderr)
+        super().__init__(4)
+        self.msg, self.pages, self.pins = msg, list(pages), list(pins)
+
+
+class ShiftSuspect(SystemExit):
+    """整页旧框与新切分系统性平移（拆页重拆换了图）却没给平移表：停，不入账。"""
+
+    def __init__(self, book: str, pages: dict):
+        lst = "；".join(f"第 {p} 页 dx≈{dx} dy≈{dy}" for p, (dx, dy) in sorted(pages.items())[:12])
+        super().__init__(f"✗ {book}：{len(pages)} 页的旧账框与新切分整体平移了（大批格对不上、平移后对得上）：{lst}。"
+                         "这是拆页重拆换了页图的迹象，直接入账会让格丢号、裁定掉绑；请补 --shift <平移表.tsv>（册 页 dx dy，"
+                         "或 CV0 的已换页表）再跑。确认不是平移（如整页真重切了）才设 GUJI_UID_SKIP_SHIFT_CHECK=1")
+
+
+def _prev_cells(line: dict) -> tuple[list[Cell], dict[str, int]]:
+    boxes = line.get("boxes") or {}
+    chars = line.get("chars") or {}
+    cells = [Cell(k, xywh_to_box(boxes.get(k)), chars.get(k)) for k in line["map"]]
+    return cells, {k: int(v) for k, v in line["map"].items()}
+
+
+def _cut_part(sha: str | None) -> str | None:
+    """cells_sha 的切分部分（「+」前，含 ``@alt``）：同一份 Step3 切分、只是字块重跑时这部分不变。"""
+    return sha.split("+", 1)[0] if sha else None
+
+
+def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None, list[dict]]:
+    """对照底：该页最后一个切分部分与本次不同的行，以及它之后、切分部分与本次相同的那几行（同一份切分先前入过的）。
+
+    同一份 Step3 切分可能连着入账几次（12-02 脉经第 2 册 p17：pipeline 末尾钩子、9 秒后推包又一次，只是字块戳不同）。
+    后一次要和上一份**不同的**切分对照，不拿前一次自己写的行当底：前一次若入错（字块没重跑、框张冠李戴），以它为底会把错固化，
+    还会给没动的格再发新号。"""
+    from .ledger import is_view
+    rows = [d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]
+    part = _cut_part(cut_sha)
+    same: list[dict] = []
+    while rows and part and _cut_part(rows[-1].get("cells_sha")) == part:
+        same.insert(0, rows.pop())
+    return (rows[-1] if rows else None), same
+
+
+def _with_text(prev: list[Cell], pu: dict[str, int], text_by_u: dict | None, ruling_by_u: dict | None) -> list[Cell]:
+    """旧格补字：账行没记字的，取 book-text 那个 u 的字（c）和该 u 现行裁定字（r）。以前 c／r 一直是空的，并号闸（merge_conflict）读不到字、从来没触发过（12-24）。"""
+    if not text_by_u and not ruling_by_u:
+        return prev
+    out = []
+    for c in prev:
+        u = pu.get(c.id)
+        t = (text_by_u or {}).get(u)
+        r = (ruling_by_u or {}).get(u)
+        out.append(Cell(c.id, c.box, c.c if c.c else (t or c.c), r[0] if r else c.r))
+    return out
+
+
+_LEVEL_RANK = {"human": 3, "reader": 2, "ai": 1}
+
+
+_RULINGS_STATUS: dict[str, str] = {}
+
+
+def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
+    """{u: (裁定字, level)}：中心库该册现行点字决定（人裁 > 读者票 > AI，同级取最新）。取不到（没令牌、没工作区、网络）返回空，只在 stderr 提一句。
+    GUJI_UID_RULINGS=0 关。并号闸（match.merge_conflict／merge_notes）靠它认出「旧格已有裁定」。"""
+    if os.environ.get("GUJI_UID_RULINGS", "") == "0":
+        _RULINGS_STATUS[book] = "没比：GUJI_UID_RULINGS=0"
+        return {}
+    if not os.environ.get("GUJI_DATA_TOKEN"):
+        _RULINGS_STATUS[book] = "没比：没有 GUJI_DATA_TOKEN，没读中心库裁定"
+        return {}
+    import sys as _sys
+    try:
+        from ..decisions_client import DecisionsClient
+        from .archive import ws_id
+        ws = ws_id()
+        best: dict[int, tuple[int, str, str, str]] = {}
+        for d in DecisionsClient().iter(ws, book=str(book).lstrip("0") or "0"):
+            v, u = d.get("value"), d.get("u")
+            if u is None or not v or len(v) != 1 or d.get("kind") not in ("confirm", "set", "char", "pick"):
+                continue
+            lv = d.get("level") or ""
+            key = (_LEVEL_RANK.get(lv, 0), d.get("ts") or "")
+            if int(u) not in best or key > best[int(u)][:2]:
+                best[int(u)] = (key[0], key[1], v, lv)
+        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定"
+        return {u: (b[2], b[3]) for u, b in best.items() if b[0] > 0}
+    except Exception as e:  # noqa: BLE001
+        _RULINGS_STATUS[book] = f"没比：读中心库裁定失败（{type(e).__name__}）"
+        print(f"⚠ {book}：读不到中心库裁定（{type(e).__name__}），并号闸只看书文字", file=_sys.stderr)
+        return {}
+
+
+def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
+               shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
+               ruling_by_u: dict | None = None) -> dict | None:
+    """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。
+
+    同一份切分（cells_sha 的切分部分相同）已入过账、只是字块戳变了：对照底取上一份不同的切分（``_base_line``），
+    前几次入账发出、这次仍要发新号的格优先沿用前次给同一格号的号；前次记了 gone、这次又配回来的 u 记 ``revived``，
+    前次在用、这次没了的记 gone——相对现行最后一行，谱系仍然自洽（``verify``）。
+
+    ``shift=(dx, dy)``：拆页重拆后新图坐标＝旧坐标＋(dx, dy)，旧账框先平移再配（账行记 ``shift``）。"""
+    last = led.page(cut.page)
+    if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
+        return None
+    if last is None:
+        m = fresh(cut.cells, nxt)
+    else:
+        base, same = _base_line(led, cut.page, cut.cells_sha)
+        if same and base is not None:
+            m = _rematch(led, base, last, cut, nxt, shift)
+        else:
+            _row = _nonempty_row(led, cut.page, last)
+            prev, pu = _prev_cells(_row)
+            if shift:
+                from .shift import shifted
+                prev = shifted(prev, *shift)
+            prev, pu, dropped = _drop_fake_a(prev, pu, cut)
+            prev = _with_text(prev, pu, text_by_u, ruling_by_u)
+            m = match_page(prev, pu, cut.cells, nxt)
+            m.lineage += dropped
+            if _row is not last:
+                _revive_zero_cell(led, m)
+        if (last.get("cells_sha") is None and cut.cells_sha is None and not force
+                and m.map == {k: int(v) for k, v in last["map"].items()}):
+            return None
+    chars = {c.id: c.c for c in cut.cells if c.c}
+    d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
+                  lineage=m.lineage, via=m.via, src=src)
+    if getattr(m, "merge_conflicts", None) or getattr(m, "merge_notes", None):
+        d["_merge_report"] = {"page": cut.page, "conflicts": m.merge_conflicts, "notes": m.merge_notes}   # advance 取走并删掉，不入账
+    if shift:
+        d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
+    return d
+
+
+
+def _nonempty_row(led: Ledger, page: int, last: dict) -> dict:
+    """现行行是「0 格」行（promote 按 0 格进账，旧 u 全记 gone）时，对照底取该页上一份有格的行，免得旧号被退、重发新号
+    （12-24 三国志 14 p2／p54 题名页，退了 u317–321、u13024–13029 要人工复活）。找不到有格的行就照旧用 ``last``。"""
+    if last.get("map"):
+        return last
+    if last.get("src") == "retire-blank":       # 我们自己退的空白页（uid retire-pages）：空行是有意的，不当 promote 的 0 格行回退（史記 12 页，12-25 SJ 核出）
+        return last
+    from .ledger import is_view
+    for d in reversed([d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]):
+        if d.get("map"):
+            return d
+    return last
+
+
+def _revive_zero_cell(led: Ledger, m) -> None:
+    """配回了 0 格行里记 gone 的旧号：记 ``revived``；这次谱系里对已退役号的重复 gone 去掉。"""
+    ret = led.retired()
+    back = {int(u) for u in m.map.values() if int(u) in ret}
+    m.lineage[:] = [x for x in m.lineage if not (x.get("gone") and int(x["u"]) in ret and int(x["u"]) not in back)]
+    m.lineage += [{"u": u, "revived": True} for u in sorted(back)]
+
+
+def _drop_fake_a(prev: list[Cell], pu: dict[str, int], cut: PageCut) -> tuple[list[Cell], dict[str, int], list[dict]]:
+    """左行单行小注（cv 列旗 ``jiazhu_left_solo:<首>-<末>``）：旗标格段里、新页这个 slot 确实没有 a 格的旧 a 格是假 a，
+    匹配前先拿掉——不让 match 第 5 档字序列兜底把它的 u 按同字配给别的未配格（错继承）。拿掉的记 ``{u, gone, why}``
+    （``why`` 可选字段，旧读口忽略；GM4 换包拦截读它）。段外丢的 a、新页仍有 a 的 slot 不动，照旧匹配、照旧拦。"""
+    if not cut.left_solo:
+        return prev, pu, []
+    new_a = {(m["col"], int(m["slot"])) for c in cut.cells if (m := _CELL.match(c.id)) and m["sub"] == "a"}
+    drop: list[str] = []
+    for c in prev:
+        m = _CELL.match(c.id)
+        if not (m and m["sub"] == "a"):
+            continue
+        col, slot = m["col"], int(m["slot"])
+        if (col, slot) in new_a:
+            continue
+        if any(lo <= slot <= hi for lo, hi in cut.left_solo.get(int(col), [])):
+            drop.append(c.id)
+    if not drop:
+        return prev, pu, []
+    ds = set(drop)
+    return ([c for c in prev if c.id not in ds], {k: v for k, v in pu.items() if k not in ds},
+            [{"u": int(pu[k]), "gone": True, "why": "jiazhu_left_solo"} for k in drop])
+
+
+def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None) -> PageMatch:
+    """对照底换成 ``base``（上一份不同的切分），再把结果接回现行最后一行 ``last``（见 ``enter_page``）。"""
+    tmp = iter(range(-1, -10**9, -1))                 # 先发占位号，能沿用前次号的格不再耗新号
+    prev, pu = _prev_cells(base)
+    if shift:
+        from .shift import shifted
+        prev = shifted(prev, *shift)
+    prev, pu, dropped = _drop_fake_a(prev, pu, cut)
+    m = match_page(prev, pu, cut.cells, lambda: next(tmp))
+    m.lineage += dropped
+    base_u = set(pu.values())
+    last_map = {k: int(v) for k, v in last["map"].items()}
+    used = {u for u in m.map.values() if u > 0}
+    swap: dict[int, int] = {}
+    for k, u in m.map.items():                        # 占位号：前次给同一格号发的号（底里没有、这次没在用）就沿用
+        if u < 0:
+            v = last_map.get(k)
+            if v is not None and v not in base_u and v not in used:
+                swap[u] = v
+                used.add(v)
+    for k, u in m.map.items():
+        if u < 0 and u not in swap:
+            swap[u] = nxt()
+    umap = {k: swap.get(u, u) for k, u in m.map.items()}
+    retired = led.retired()
+    lineage: list[dict] = []
+    via = Counter({k: v for k, v in m.via.items() if k not in ("new", "gone")})
+    reused = {swap[u] for u in swap if swap[u] in last_map.values()}
+    for x in m.lineage:                               # 新号、拆出：占位号换成真号；沿用前次号的不再记 new
+        if "new" in x or "split_from" in x:
+            u = swap.get(x["u"], x["u"])
+            if u in reused:
+                via["kept"] += 1
+                continue
+            lineage.append({**x, "u": u})
+            via["new"] += 1
+        elif "into" in x and x["u"] in last_map.values():
+            lineage.append(dict(x))                   # 并：相对 last 仍在用的才记（已作废的不重记）
+    now = set(umap.values())
+    for u in sorted(now):
+        if u in retired:
+            lineage.append({"u": u, "revived": True})
+            via["revived"] += 1
+    noted = {x["u"] for x in lineage}
+    for u in sorted(set(last_map.values()) - now - noted):
+        lineage.append({"u": u, "gone": True})
+        via["gone"] += 1
+    return PageMatch(map=umap, lineage=lineage, via=via)
+
+
+def _alt_states(store, book: str, page: int, main_sha: str) -> list[tuple[str, frozenset]]:
+    """有备选切法列的页（``main_sha`` 带 ``@alt``），cv 定字步内会以哪些状态查账：主切法（空列）、候选列全换（align_ref ``alt_cand``）。
+    与主行同一状态的不算。"""
+    if "@alt" not in (main_sha or "").split("+", 1)[0]:
+        return []
+    out: list[tuple[str, frozenset]] = [("alt_base", frozenset())]
+    try:
+        from .._cv import page_key, read_view
+        ref = read_view(store, book, "align_ref", page_key(page), "align_ref")
+        cand = frozenset(int(c) for c in (getattr(ref, "alt_cand", None) or ()))
+    except Exception:  # noqa: BLE001 —— 读不到 align_ref：只登记主切法状态
+        cand = frozenset()
+    if cand:
+        out.append(("alt_cand", cand))
+    return out
+
+
+def alt_view_lines(led: Ledger, store, book: str, page: int, main: dict) -> list[dict]:
+    """主行 ``main``（定字后 @altN 那份）的别名行：每个查账状态读一遍那个状态下的切分与 cells_sha，格按框配回主行的 u
+    （``match_page``，配不上的格不给 u、**不发新号**）。账里已有同 (页, cells_sha) 的行就不再登记。"""
+    from .ledger import make_line
+    from . import source
+    try:
+        from .._cv import alt_override
+    except (ImportError, AttributeError):
+        return []
+    prev, pu = _prev_cells(main)
+    out: list[dict] = []
+    seen = {main.get("cells_sha")}
+    main_u = {int(u) for u in (main.get("map") or {}).values()}
+    for view, cols in _alt_states(store, book, page, main.get("cells_sha")):
+        with alt_override(book, page, cols):
+            cut = source.from_products(store, book, page, with_chars=False)
+        if cut is None or cut.stale or not cut.cells_sha or cut.cells_sha in seen:
+            continue
+        seen.add(cut.cells_sha)
+        hit = led.by_sha(page, cut.cells_sha)     # 已有同 sha 的别名行且指向同一主行就不再登记；旧的非别名行（早先按主切法入的账）
+        if (hit is not None and hit.get("view") and hit.get("for_sha") == main.get("cells_sha")   # u 可能已作废，照样登记新别名行盖过它
+                and {int(u) for u in (hit.get("map") or {}).values()} <= main_u):
+            continue                              # 主行重入账换了号（脉经 1:12 切回原切分，1125/1126 记 gone，12-04）：旧别名行的 u 主行已没有，重登盖过它
+        tmp = iter(range(-1, -10**9, -1))
+        m = match_page(prev, pu, cut.cells, lambda: next(tmp))
+        umap = {k: u for k, u in m.map.items() if u > 0}
+        d = make_line(book, page, cut.cells_sha, umap, boxes={k: cut.boxes[k] for k in umap if k in cut.boxes},
+                      via={"view": len(umap), "no_u": len(m.map) - len(umap)}, src="alt-view")
+        d["view"] = view
+        d["for_sha"] = main.get("cells_sha")
+        d["id"] = d["id"] + "-" + view
+        out.append(d)
+    return out
+
+
+def _known_u(led: Ledger) -> set[int]:
+    out: set[int] = set()
+    for d in led.lines:
+        out.update(int(u) for u in (d.get("map") or {}).values())
+        out.update(int(x["u"]) for x in d.get("lineage") or [])
+    return out
+
+
+_STACK_KEY = re.compile(r"\.[1-9]$")
+
+
+def _stack_cells_gone(last: dict, cut) -> bool:
+    """账里这页现行行有叠格（格号带 .n），而这份切分里已经没有这些格号（叠格被并回整格）。"""
+    have = {c.id for c in (cut.cells or [])}
+    return any(_STACK_KEY.search(k) and k not in have for k in (last.get("map") or {}))
+
+
+def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
+            force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
+            shift: dict | None = None, skip_shift_suspect: bool = False, strict_shift_pins=None) -> dict:
+    """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
+
+    ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
+    参考时新号从 book-text 已发的最大号之上发，且要发新号的格若对得上 book-text 已发、账上没有的 u，就认领它（见 ``booktext``）。
+
+    ``strict_shift_pins``：严格模式的回调 ``f(页号列表) -> 带 u 不带框的钉列表``；跳过了平移页、且回调返回非空 → 整次失败（不写账）。
+    ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
+    （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
+    p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
+    from . import booktext as BT
+    from . import source
+    from .ledger import line_id
+    book = canon_book(book, root)      # 旧册名（01）按册 yaml 规整成现名（1），不然账里键与 id 两种写法并存
+    led = Ledger.load(book, root)
+    try:
+        bt = BT.load(book) if booktext == "auto" else booktext
+    except BT.BookTextUnreadable as e:                 # 读不到（网络、5xx、文件坏）≠ 没有这章：停，不发号（12-22 总管令）
+        raise SystemExit(f"✗ {book}：{e}")
+    if booktext == "auto" and bt is None:
+        if BT.required(led):
+            raise SystemExit(f"✗ {book} 的账是从 book-text 建的，但找不到这册的 char.json（GUJI_BOOK_TEXT、书 id／章号按册配置，"
+                             "章号两位三位都试过）；不参考 book-text 入账可能发出它已用过的号。设好 GUJI_BOOK_TEXT 或 --book-text <仓> 再跑，"
+                             "确认不要参考就加 --no-book-text")
+        import sys as _sys
+        print(f"ⓘ {book}：book-text 的 main、dev 都确认没有这册（没出过书文的新书），只看账发号", file=_sys.stderr)
+    elif booktext is None:
+        import sys as _sys
+        print(f"⚠ {book}：--no-book-text／booktext=None，只看账发号（人为跳过 book-text 下限）", file=_sys.stderr)
+    text_by_u = {int(u): ch for cs in (bt.cells.values() if bt else []) for u, _b, ch in cs if ch and ch not in ("□", "〓")}
+    ruling_by_u = _rulings_by_u(book)
+    merge_report: list[dict] = []
+    merge_check = {"书文字": (f"已比：{len(text_by_u)} 个 u 的书文字" if text_by_u else "没比：没读到 book-text 的字（旧格字只靠账行 chars）"),
+                   "裁定": _RULINGS_STATUS.get(book, "没比")}
+    nxt = _Counter(BT.issue_floor(led, bt))
+    u_gap = (bt.floor() - led.u_max()) if bt else 0
+    if u_gap > 0:
+        import sys as _sys
+        _msg = (f"{book}：book-text 里的号（最大 {bt.floor()}）超过账 u_max {led.u_max()}（差 {u_gap}）。发号已按 book-text 下限取大，不会重号；"
+                f"但换了不看 book-text 的机器会重发这些号，先 guji uid set-umax {book} {bt.floor()} --write 把账 u_max 抬上去")
+        if os.environ.get("GUJI_UID_STRICT_UMAX") == "1":
+            raise SystemExit("✗ " + _msg)
+        print("⚠ " + _msg, file=_sys.stderr)
+    known = _known_u(led) if bt else set()
+    adopted = 0
+    todo = sorted(set(pages)) if pages is not None else source.product_pages(store, book)
+    new: list[dict] = []
+    via: Counter = Counter()
+    skipped = missing = 0
+    stale: list[int] = []
+    no_manifest: list[int] = []
+    blank_pages: list[int] = []
+    reverted: list[int] = []
+    stack_kept: list[int] = []
+    seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
+    views = 0
+    shift_suspect: dict[int, tuple[float, float]] = {}
+    shift_bad: dict[int, tuple] = {}
+    first_cuts: dict[int, object] = {}
+    for pg in todo:
+        if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
+            sha = source.cells_sha(store, book, pg)
+            last = led.page(pg)
+            if sha and last is not None and last.get("cells_sha") == sha:
+                skipped += 1
+                vs = alt_view_lines(led, store, book, pg, last) if "@alt" in sha.split("+", 1)[0] else []
+                for v in vs:                 # 已入账的有备选列页：补登别名行（12-02 修法 A 之前入的账没有）
+                    new.append(v)
+                    led.lines.append(v)
+                views += len(vs)
+                continue
+        cut = source.from_products(store, book, pg)
+        if cut is None or not cut.cells_sha:
+            missing += 1
+            continue
+        if cut.stale:
+            stale.append(pg)
+            continue
+        if getattr(cut, "no_manifest", False):
+            no_manifest.append(pg)
+        _last = led.page(pg)
+        # 整页没有一个字（切出了格、每格都标空）且账里还没这页：不发号（12-23 殿本／全唐文／史記等 191 页空白栏框页被发了近整页的号）。
+        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。GUJI_UID_BLANK_GATE=0 关。
+        if (not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells)
+                and os.environ.get("GUJI_UID_BLANK_GATE") != "0"):
+            blank_pages.append(pg)
+            continue
+        if not force and _last and _stack_cells_gone(_last, cut):
+            stack_kept.append(pg)        # 账里现行是叠格（.1/.2），包里是整格：不并回，只提示（12-22 康熙 03）
+        if not force and (pg, cut.cells_sha) in seen_sha:
+            reverted.append(pg)          # 这份切分账里这页早入过、后来又换了新的：现在是在把账退回旧切分（12-22 康熙 03）
+        sh = (shift or {}).get(int(pg))
+        if sh and (sh[0] or sh[1]) and _last and not force:
+            from .shift import _matched_frac, shifted as _sft
+            _pv, _ = _prev_cells(_last)
+            f0, f1 = _matched_frac(_pv, cut.cells), _matched_frac(_sft(_pv, *sh), cut.cells)
+            if f1 < 0.5 and f1 <= f0:
+                shift_bad[int(pg)] = (sh, f0, f1)
+                continue
+        if sh is None and not force and _last and os.environ.get("GUJI_UID_SKIP_SHIFT_CHECK") != "1":
+            from .shift import suspect_shift
+            _prev, _ = _prev_cells(_last)
+            est = suspect_shift(_prev, cut.cells)
+            if est:
+                shift_suspect[int(pg)] = est
+                continue
+        if _last is None:
+            first_cuts[int(pg)] = cut
+        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh, text_by_u=text_by_u, ruling_by_u=ruling_by_u)
+        if d is None:
+            skipped += 1
+            continue
+        rep = d.pop("_merge_report", None)
+        if rep:
+            for x in rep["conflicts"] + rep["notes"]:
+                x["page"] = rep["page"]
+                if "ruling" in x or "u" in x:
+                    lv = (ruling_by_u.get(x.get("u")) or ("", ""))[1]
+                    if lv:
+                        x["level"] = lv
+            merge_report.append(rep)
+        if bt:
+            k = BT.adopt(d, cut, bt, known)
+            if k:
+                adopted += k
+                d["id"] = line_id(book, cut.page, d.get("cells_sha"), d["map"])
+            known.update(int(u) for u in d["map"].values())
+        if label:
+            d["label"] = label       # 哪个产物包的切分（标 main 钩子／sync 记；自检按它判断 main 包入过没有）
+        new.append(d)
+        led.lines.append(d)          # 同一页多次出现时后面的按新行对照（内存里）
+        if d.get("cells_sha"):
+            seen_sha.add((int(d["page"]), d["cells_sha"]))
+        via.update(d.get("via") or {})
+        for v in alt_view_lines(led, store, book, pg, d):
+            new.append(v)
+            led.lines.append(v)
+            views += 1
+    if first_cuts:
+        from .first_bind_gate import FirstBindSuspect, check as _first_bind_check
+        _fb = _first_bind_check(book, first_cuts)
+        if _fb:
+            raise FirstBindSuspect(book, _fb)
+    if shift_bad:
+        lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
+        raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
+                         "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
+    if shift_suspect and not skip_shift_suspect:
+        raise ShiftSuspect(book, shift_suspect)
+    if shift_suspect and strict_shift_pins:
+        bad = strict_shift_pins(sorted(shift_suspect))
+        if bad:
+            lst = "；".join(f"{x['key']}（u{x['u']}，{x['event']}）" for x in bad[:12])
+            raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
+                                      "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
+    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
+    if no_manifest and not dry_run and not os.environ.get("GUJI_UID_NO_MANIFEST_WHY", "").strip():
+        raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
+                         "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；确要放行设 GUJI_UID_NO_MANIFEST_WHY=<理由>")
+    from .retired_hang import gone_us as _gone_us
+    _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
+    if not dry_run and new:
+        led.lines = led.lines[:len(led.lines) - len(new)]
+        led.append(new)
+    from .retired_hang import gone_us, into_us
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
+            "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
+            "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run, "gone_with_text": [list(x) for x in _gwt], "no_manifest_pages": sorted(no_manifest),
+            "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
+
+
+def init_from_book_text(book: str, char: dict, cord: dict | None, *, root=None, dry_run: bool = False,
+                        store=None) -> dict:
+    """用 book-text 现行 char＋cord 建该册的第一份账：char 已带 u（v0.6）就照抄、u_max 取 char 顶层；
+    没带就按读序 1..N 发号。``store`` 给了且该页现行产物切分与 char 同（格号集合一致）时记上 cells_sha，
+    否则 cells_sha 为 null（之后 ``advance`` 按框对照接上）。账里已有行 → 拒绝（不覆盖）。"""
+    from . import source
+    book = canon_book(book, root)
+    led = Ledger.load(book, root)
+    if led.exists:
+        raise SystemExit(f"{led.path} 已有 {len(led.lines)} 行，init 只给没账的册用（要接着入账用 advance）")
+    cuts, have_u = source.from_book_text(book, char, cord)
+    n_cells = sum(len(c.cells) for c in cuts)
+    if have_u and len(have_u) != n_cells:
+        raise SystemExit(f"char 里 {len(have_u)}/{n_cells} 格有 u：要么都有要么都没有")
+    from .first_bind_gate import FirstBindSuspect, check as _first_bind_check
+    _fb = _first_bind_check(book, {int(c.page): c for c in cuts})      # 首次建账闸：从书文建账也不许把错位的按格号裁定绑上
+    if _fb:
+        raise FirstBindSuspect(book, _fb)
+    nxt = _Counter(0)
+    lines = []
+    for cut in cuts:
+        sha = None
+        if store is not None:
+            try:
+                cur = source.from_products(store, book, cut.page, with_chars=False)
+            except Exception:  # noqa: BLE001
+                cur = None
+            if cur is not None and [c.id for c in cur.cells] == [c.id for c in cut.cells]:
+                sha = cur.cells_sha
+        if have_u:
+            umap = {c.id: have_u[c.id] for c in cut.cells}
+            lineage = []
+        else:
+            umap = {c.id: nxt() for c in cut.cells}
+            lineage = [{"u": u, "new": True} for u in umap.values()]
+        chars = {c.id: c.c for c in cut.cells if c.c}
+        lines.append(make_line(book, cut.page, sha, umap, boxes=cut.boxes, chars=chars or None,
+                               lineage=lineage, via={"init": len(umap)}, src="init"))
+    retired = []
+    if have_u:
+        top = int(char.get("u_max") or 0)
+        retired = char.get("u_retired") or []
+        if retired or top > max(have_u.values()):
+            # 册级记录（page=0，没有格）：char 的作废号进谱系，顶层 u_max 照抄（改字工具删过尾号时 u_max 比现存最大号大）
+            meta = make_line(book, 0, None, {}, lineage=[dict(x) for x in retired], src="init")
+            meta["u_max"] = top
+            lines.append(meta)
+    if not dry_run:
+        led.append(lines)
+    return {"book": book, "pages": len(cuts), "cells": n_cells, "copied_u": bool(have_u),
+            "u_max": led.u_max() if not dry_run else max([nxt.n, *have_u.values()], default=0),
+            "retired": len(retired), "with_cells_sha": sum(1 for d in lines if d.get("cells_sha")),
+            "path": str(led.path), "dry_run": dry_run}
+
+
+def enabled(book: str, root=None) -> bool:
+    """这册启用了 u（有身份账）。"""
+    return ledger_path(book, root).exists()
+
+
+def mark_synced(book: str, label: str, *, root=None, src: str = "sync", reconfirm: bool = False) -> bool:
+    """记一笔「main 包 ``label`` 已对过账、没有要入的页」（page 0、空 map 的册级行），自检就不再重取这个包。
+    已有同一笔 → 不写，返回 False。``reconfirm``：已有也再记一笔带时间的（同一个包撤回又重标 main 时，
+    main 指针比账里最晚一行新，自检按时间比会一直报缺、一直交 uidsync 单；11-25 殿本 9 册撤回 r15frame）。"""
+    import datetime as dt
+    import hashlib
+    led = Ledger.load(book, root)
+    lid = f"uid-{book}-sync-{hashlib.sha256(label.encode()).hexdigest()[:12]}"
+    if any(d.get("id") == lid for d in led.lines) or any(d.get("label") == label for d in led.lines):
+        if not reconfirm:
+            return False
+    # 12-13 後汉书 27／30：两台机器各自没见到对方的标记就都写同一个 id（label 的哈希）、内容（ts／by）不同，推库撞「同主键内容不同」。
+    # 所以新写的标记 id 一律带时间＋写者尾巴，不同机器不会撞键；「已有同一笔」仍按老 id（无尾巴）或同 label 判。
+    from .ledger import default_by, make_line
+    lid += "-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + hashlib.sha256(default_by().encode()).hexdigest()[:4]
+    taken = {d.get("id") for d in led.lines}
+    n, base = 2, lid
+    while lid in taken:                  # 同一秒同一写者再记一笔（reconfirm）：加序号
+        lid, n = f"{base}-{n}", n + 1
+    d = make_line(book, 0, None, {}, src=src)
+    d["id"] = lid
+    d["label"] = label
+    led.append([d])
+    return True
+
+
+def book_enabled(root=None) -> bool:
+    """这部书启用了 u：书的账目录（``<feedback>/uid``，一个工作区一部书）里已有任一册账。
+    没 book-text 的册（如全唐文 031 起）没法从 book-text init，靠它判断标 main 时要不要按 main 包首次入账。"""
+    from pathlib import Path
+    from .ledger import default_root
+    r = Path(root) if root else default_root()
+    return r.is_dir() and any(r.glob("*.jsonl"))
