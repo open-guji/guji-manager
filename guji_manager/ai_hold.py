@@ -39,6 +39,8 @@ def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
     if level in ("human", "reader") or not batch:
         return None
     batch = base_batch(batch)
+    if batch and batch.endswith("~u"):          # decision_fill／u-migrate 的补 u 抄件（批名＋~u）：按老批名认暂不落，免得精确批名的行被抄件绕过（GM2 12-25）
+        batch = batch[:-2]
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
             return why or "暂不落"
@@ -571,13 +573,43 @@ def _bare_key(key: str | None) -> str | None:
     return ":".join(parts) if len(parts) == 3 else None
 
 
+_UID_INV: dict = {}
+
+
+def _uid_ledger(book: str) -> dict | None:
+    """册的身份账现行切分的 {u: 格号（不带册前缀）}；册没账＝None（调用方走按格号的老路）。按账文件修改时间缓存。"""
+    try:
+        import importlib       # 晚绑定：ai_hold 不能静态 import cell_ref／uid.ledger（会拉进 import 环，test_import_cycles）
+        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
+        ledger_book_name = importlib.import_module("guji_manager.uid.ledger").ledger_book_name
+        led = _ledger(ledger_book_name(str(book)))
+        if led is None or not led.exists:
+            return None
+        k = (led.book, getattr(led, "path", None) and led.path.stat().st_mtime_ns)
+        hit = _UID_INV.get(k)
+        if hit is None:
+            hit = _UID_INV[k] = {int(u): c for c, u in led.u_map().items()}
+        return hit
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
     """(册产物目录, 包里的格 id)。u 给了：书文现址（按 u）必须＝事件的格键，否则 None（防 a/b 取反、错格、换包后串格）；没给 u 不核（只供测试）。"""
     a = _bare_key(key)
     d = _pack_vol_dir(ws, book)
     if not a or d is None:
         return None
-    if u is not None and _cur_addr(ws, book, u) != a and not _unlanded_u_ok(ws, book, a, u):
+    # 按 u 对包（CV0 12-25 1094）：有些册书文是旧切分、包已重切，格号对不上。册有身份账：包里的格 ＝ 账现行切分里这个 u 的格号，
+    # 取不到 u、账里没有这个 u 一律停（None），不退回按格号。册没有账的书照旧按格号＋书文现址核。
+    led = _uid_ledger(book)
+    if led is not None:
+        if u is None:
+            return None
+        a = led.get(int(u))
+        if not a:
+            return None
+    elif u is not None and _cur_addr(ws, book, u) != a and not _unlanded_u_ok(ws, book, a, u):
         return None
     if _PACK_SESSION is not None:
         k = ("main", ws, str(d))
@@ -633,6 +665,20 @@ def _pack_main_problem(ws: str, d) -> str | None:
     return None
 
 
+def shift_suspect_chars() -> frozenset:
+    """圈号错位疑只认的字（config ref_coord_tier.json 的 shift_suspect_chars，缺省「宋」；env GUJI_SHIFT_SUSPECT_CHARS=甲乙 覆盖，空串＝关闭）。
+    全书扫描 185 格命中里 178 格是「宋」，其余 7 格是真重复字（氊、主…），不能拦。"""
+    import os as _os
+    v = _os.environ.get("GUJI_SHIFT_SUSPECT_CHARS")
+    if v is not None:
+        return frozenset(v.strip())
+    try:
+        import json as _json
+        return frozenset("".join(_json.loads((Path(__file__).resolve().parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8")).get("shift_suspect_chars", ["宋"])))
+    except Exception:  # noqa: BLE001
+        return frozenset("宋")
+
+
 def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None = None) -> str | None:
     """整理本错位疑（圈号格，CV0／GM3 12-25）：校记开头「○」整理本没有，对位把后一格的字对到了圈格上，机器首选又把圈读成同一个字，
     于是「整理本同字＋机器首选同字」两条都假（汉书 39:60:8:9a、41:147:5:7b、31:87:5:16a，图上是圈）。
@@ -641,7 +687,7 @@ def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None =
     try:
         ref = ref_char_in_dir(d, cid) if ref is None else ref
         mach = machine_char_in_dir(d, cid) if mach is None else mach
-        if not ref or ref != mach:
+        if not ref or ref != mach or ref not in shift_suspect_chars():
             return None
         head, pg, col, tail = cid.split(":")[0], cid.split(":")[1], cid.split(":")[2], cid.split(":")[3]
         m = _re.match(r"(\d+)([ab]?)$", tail)
@@ -657,6 +703,45 @@ def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None =
     except Exception:  # noqa: BLE001
         return None
     return None
+
+
+def shift_suspect_cells(d) -> set[str]:
+    """整册包里所有「整理本错位疑」的格（不带册前缀的格号 页:列:格），按页批量读（换包用，逐格读太慢）。读不到的页跳过。"""
+    import json as _json
+    from .alt_cut import page_alt_cols, pick_columns, align_ref_alt
+    from .ref_read import ref_chars
+    d = Path(d)
+    chars = shift_suspect_chars()
+    out: set[str] = set()
+    if not chars:
+        return out
+    for gm in sorted((d / "glyph_match").glob("p*.json")):
+        try:
+            pg = int(gm.stem[1:])
+            ci = _json.loads(gm.read_text(encoding="utf-8"))["glyph_match"]
+            mach: dict = {}
+            for col in pick_columns(ci, page_alt_cols(d, pg)):
+                for c in col.get("chars", []):
+                    cands = c.get("candidates") or []
+                    x = cands[0] if cands else None
+                    ch = (x.get("char") if isinstance(x, dict) else x[0]) if x else None
+                    mach[c["id"]] = ch if isinstance(ch, str) and len(ch) == 1 else None
+            rf = ref_chars(align_ref_alt(d, f"p{pg:04d}.json"), list(mach))
+        except Exception:  # noqa: BLE001
+            continue
+        for cid, m in mach.items():
+            r = rf.get(cid) or None
+            if not r or r != m or r not in chars:
+                continue
+            mm = _re.match(r"(.*):(\d+)([ab]?)$", cid)
+            if not mm:
+                continue
+            for dl in (1, -1):
+                nid = f"{mm.group(1)}:{int(mm.group(2)) + dl}{mm.group(3)}"
+                if nid in mach and not (rf.get(nid) or None) and mach[nid] == m:
+                    out.add(cid.split(":", 1)[1])
+                    break
+    return out
 
 
 def pack_shift_suspect(ws: str, book: str, key: str | None, u=None) -> str | None:

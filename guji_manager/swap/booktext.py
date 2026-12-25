@@ -640,7 +640,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset(),
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
-                unbacked_ai: dict[int, str] | None = None) -> dict:
+                unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset()) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -749,6 +749,12 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             x.pop("lacuna", None)
             x.pop("guess_c", None)
             rep["fix_list"].append((a, cur, new, new))
+            continue
+        if (shift_hold and a in shift_hold and cur in (None, BLANK, PLACEHOLDER) and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and new and new != BLANK and new != PLACEHOLDER):
+            # 圈号错位疑（校记「○」被对成邻格字「宋」、机器也读宋）：书文 □／空，包字不落，留 □ 挂待审（书文已是「○」等实字的走上面的保书文）
+            rep["shift_suspect"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
             continue
         if (unbacked_ai and cur in (None, BLANK, PLACEHOLDER) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and new and new != BLANK and new != PLACEHOLDER and x.get("u") is not None
@@ -2361,11 +2367,22 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge:
         fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"], ws_id=ws_id)
         notes.extend(_fx_notes)
+    _shift_hold: set[str] = set()
+    if merge:
+        try:                                    # 圈号错位疑格（12-25）：整册新包按页批量扫，书文 □ 的不让包里的「宋」填进去
+            _spd = pack_dir_of(ws, chapter) if ws is not None else None
+            if _spd is not None:
+                from .. import ai_hold as _AHS
+                _shift_hold = _AHS.shift_suspect_cells(_spd)
+                if _shift_hold:
+                    notes.append(f"圈号错位疑 {len(_shift_hold)} 格（整理本＝机器首选＝宋、邻格整理本无字且机器读宋）：书文是 □ 的不拿包字填")
+        except Exception as e_:  # noqa: BLE001
+            notes.append(f"圈号错位疑扫描没做成（{type(e_).__name__}: {str(e_)[:80]}），换包不据此拦")
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
-                        fix_ok, hold_report.get("unbacked_ai") or None) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold) if merge else {}
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
@@ -3630,7 +3647,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if push:
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
-        dest = f"swap/{book}-1x" if one_x else "dev"
+        # land-web 落 1.x 册定字（人裁在账、local_check 已过，用户 12-05「落，按小版本升」）：GUJI_LAND_1X_DIRECT=1 时直接推 dev，不走 swap 分支＋PR。
+        # 起因：12-25 CI 令牌无 createPullRequest 权限，分支留着未合提交、殿本 01/02 册被整册跳过。换包（merge=True）仍走 PR。
+        one_x_direct = bool(one_x and not merge and source == "land-web" and os.environ.get("GUJI_LAND_1X_DIRECT") == "1")
+        dest = f"swap/{book}-1x" if (one_x and not one_x_direct) else "dev"
         rb_err = ""
         for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
@@ -3661,10 +3681,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             except Exception:  # noqa: BLE001
                 pass
             return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
-        out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
+        out = {"status": "pr-needed" if (one_x and not one_x_direct) else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
         if merge:
             out["swap_record"] = write_swap_record(ws, text_id, book, out["commit"], r.get("gate"))
-        if one_x and open_pr_:
+        if one_x and not one_x_direct and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))
             if not out["pr"].startswith("failed"):
                 out["status"] = "pr-opened"

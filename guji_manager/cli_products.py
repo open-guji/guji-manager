@@ -164,7 +164,9 @@ def _cmd_splice(args) -> None:
         bi = PK.fetch_products(args.book, b, label=getattr(args, "base", None), force=True)
         ci = PK.fetch_products(args.book, c, label=args.label, force=True)
         st = SP.splice(Path(bi["dest"]) if "dest" in bi else b / args.book, Path(ci["dest"]) if "dest" in ci else c / args.book,
-                       pages, out_root / args.book)
+                       pages, out_root / args.book,
+                       meta={"base_label": str(bi["name"]).rsplit("/", 1)[-1], "base_cv": bi.get("cv_version"),
+                             "cand_label": str(ci["name"]).rsplit("/", 1)[-1], "cand_cv": ci.get("cv_version")})
         bad = SP.verify(Path(bi["dest"]) if "dest" in bi else b / args.book, out_root / args.book, pages)
     print(f"底包 {bi['name']}；候选 {ci['name']}；拼出 {out_root / args.book}")
     print(f"覆盖：{st['replaced']}；删掉旧步这几页：{st['dropped']}；新增步：{st['added_steps']}")

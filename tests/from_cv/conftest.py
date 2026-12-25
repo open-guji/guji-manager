@@ -23,3 +23,12 @@ if HAVE_CV_TESTS:
 else:
     warnings.warn("tests/from_cv 跳过：cv 不是可编辑安装，找不到 cv 的 tests/（pip install -e <open-guji-cv 检出>）")
     collect_ignore_glob = ["*"]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_fetch_disk_guard(monkeypatch):
+    """git fetch 的盘余量护栏（默认 10 GiB）是执行机用的；测试里的本地小仓不受机器剩余盘影响（12-25）。"""
+    monkeypatch.setenv("GUJI_FETCH_MIN_FREE_GB", "0")

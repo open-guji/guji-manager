@@ -257,6 +257,12 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
     if purpose:                         # 试跑／回放包（--no-main 声明、对照单、没跑到定字）：promote 默认拒，换包／land 预检也拦（12-23 字貫 vol01）
         man["purpose"] = "replay"
         man["purpose_why"] = purpose
+    _sp = Path(root) / book / "_splice.json"
+    if _sp.is_file():                   # 拼接包：记录进 manifest，标 main 时 ops/splice_gate 核（12-25）
+        try:
+            man["splice"] = json.loads(_sp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            man["splice"] = {"kind": "unreadable"}
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
     if unchanged:
@@ -484,6 +490,11 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
                          f"正式结果要另跑一版再存；验收过的先 guji products pack formalize 转正，或确要标加 --allow-replay \"<理由>\"")
     pur = man.get("purity")
     mixed = (pur or {}).get("code_mixed") or {}
+    if man.get("splice") is not None and _bucket(src) == "main":
+        probs = _splice_problems(book, label, man, src)       # 拼接包：只认 splice 出的、过四条检查的；--why 也不放行
+        if probs:
+            raise ValueError(f"包 {label} 是拼接包，不能标 main：" + "；".join(probs))
+        mixed = {}                       # 页单内外各自同版 cv（都是 tag），不算代码混版本
     if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":
         bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
         raise ValueError(f"包 {label} 存包时记了代码混版本（{bits} 的产物不是存包那版 cv 跑的），不能标 main："
@@ -515,6 +526,62 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     _call(src, "PUT", f"{pre}/{MAIN_DIR}/{ts}-{label}.json", data=json.dumps(rec, ensure_ascii=False).encode("utf-8"),
           content_type="application/json", tries=3)
     return f"{pre}/{label}"
+
+
+def _splice_problems(book: str, label: str, man: dict, src) -> list[str]:
+    """拼接包标 main 的检查（ops/splice_gate）：现场取本包和现 ★main 重算，不只信记录。查不成的项当不通过。"""
+    import tempfile
+    from ..ops import splice_gate as SG
+    rec = man.get("splice")
+    ml = main_label(book, src)
+    pack_dir = main_dir = None
+    human = cur = None
+    with tempfile.TemporaryDirectory(prefix="splice_gate_") as td:
+        try:
+            if ml:
+                fetch_products(book, Path(td) / "main", label=ml, force=True, src=src)
+                main_dir = Path(td) / "main" / book
+            fetch_products(book, Path(td) / "pack", label=label, force=True, src=src)
+            pack_dir = Path(td) / "pack" / book
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            human, cur = _splice_human(book, (rec or {}).get("pages") or [])
+        except Exception:  # noqa: BLE001
+            human = cur = None
+        return SG.check(rec, ml, pack_dir, main_dir, human, cur)
+
+
+def _splice_human(book: str, pages: list[int]) -> tuple[set[int], set[int]]:
+    """页单页上有人裁（level=human）的 u 集合，和账里现行的 u 集合。读不到抛异常（调用方记不通过）。"""
+    import tempfile
+    from ..decisions_client import DecisionsClient
+    import importlib
+    UBD = importlib.import_module("guji_manager.ops.uid_book_diff")      # 晚绑定：直接 import 会把 packs 拉进 uid.booktext／online_lists 的老环
+    from ..uid.ledger import Ledger
+    ws = _ws_name()
+    with tempfile.TemporaryDirectory(prefix="splice_led_") as td:
+        r0 = UBD.pull_ledger(ws, book, Path(td))
+        led = Ledger.load(book, Path(r0) / "feedback" / "uid")
+        cur_map = led.current()
+        cur = {int(u) for u in cur_map.values()}
+        ps = {int(p) for p in pages}
+        page_of: dict[int, int] = {}
+        for ln in led.lines:
+            for u in (ln.get("map") or {}).values():
+                page_of[int(u)] = int(ln.get("page"))
+        dc = DecisionsClient()
+        human: set[int] = set()
+        cur_seq = 0
+        while True:
+            rows, cur_seq, more = dc.rows_page(ws, since_seq=cur_seq, level="human", book=str(book))
+            for r in rows:
+                u = r.get("u")
+                if u is not None and page_of.get(int(u)) in ps:
+                    human.add(int(u))
+            if not more:
+                break
+    return human, cur
 
 
 def fetch_products(book: str, dest_root: Path, label: str | None = None, force: bool = False, src=None,

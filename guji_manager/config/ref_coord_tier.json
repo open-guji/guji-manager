@@ -29,5 +29,9 @@
   "blind2",
   "jiazhu_song"
  ],
- "note3": "vision_only_basis：只靠 AI 看图的依据类别（用户 12-24 13:44 PST A20 答「AI 只看图认字不算放行依据」，CV0 转述；范围等 CV0 给原文）。这些类别的 AI 字没有整理本／参校本同字就不改现字、不补 □。改这里或 GUJI_VISION_ONLY_BASIS 即可调。"
+ "note3": "vision_only_basis：只靠 AI 看图的依据类别（用户 12-24 13:44 PST A20 答「AI 只看图认字不算放行依据」，CV0 转述；范围等 CV0 给原文）。这些类别的 AI 字没有整理本／参校本同字就不改现字、不补 □。改这里或 GUJI_VISION_ONLY_BASIS 即可调。",
+ "shift_suspect_chars": [
+  "宋"
+ ],
+ "note_shift": "shift_suspect_chars：圈号错位疑只认这些字（校记「○」被机器读成它）。全书扫描 185 格命中里 178 格是「宋」，其余 7 格是真重复字（氊、主等），不拦；有新的圈号误读字再加（GM3/总管 12-25）。"
 }

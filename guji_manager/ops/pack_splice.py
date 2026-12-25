@@ -27,7 +27,7 @@ def _write_manifest(f: Path, rows: list[dict]) -> None:
     f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
 
-def splice(base: Path, cand: Path, pages: list[int], out: Path) -> dict:
+def splice(base: Path, cand: Path, pages: list[int], out: Path, meta: dict | None = None) -> dict:
     """base／cand／out 都是「<产物根>/<册>」目录（含各步子目录）。out 必须不存在。返回统计。"""
     if out.exists():
         raise ValueError(f"输出目录已存在：{out}")
@@ -68,6 +68,10 @@ def splice(base: Path, cand: Path, pages: list[int], out: Path) -> dict:
     for f in cand.iterdir():
         if f.is_file() and not (out / f.name).exists():
             shutil.copy2(f, out / f.name)
+    if meta is not None:       # 12-25：拼接记录（标 main 时 ops/splice_gate 核；包存进 manifest.splice）
+        rec = {"kind": "splice", **meta, "pages": sorted(int(p) for p in pages)}
+        (out / "_splice.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        stat["record"] = rec
     return stat
 
 

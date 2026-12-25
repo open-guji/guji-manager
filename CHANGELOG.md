@@ -2,7 +2,23 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.156] - 2026-12-25
+
+> 发版说明（GM2）：0.8.156 ＝ dev 4ba5184c 头整体（含 0.8.154 去掉的两批已复核批 QTW chalou-1225a、殿本 zm-ai-confirm-20261225m）。拼接包标 main 的闸（87071fca＋6601f512）、import 环修（4ba5184c）、GM4 land-web 1.x 直推 dev（缺省不变，GUJI_LAND_1X_DIRECT=1 才开）、GM3 圈号闸更新与取格按 u、held 认 ~u 抄件、停落名单更新。**删行闸本版仍缺省关**（GUJI_AI_HOLD_GUARD=on 才开）：干跑显示 c39a0fe9 删的 170 行按提交号还没登记（bce524b5 不覆盖它），登记齐后改缺省开。
+
 ## [未发版]
+- 删行已核：登记 bce524b5（停落名单-页撤换图页 616 行；用户 12-25 06:05Z 点头，逐行核对记录见依据）。
+- ai_hold.held()：批名带 ~u 的补 u 抄件按老批名认暂不落（原先只还原 ~basis，精确批名的暂不落行会被 ~u 抄件绕过）。GM2 12-25。
+- 暂不落AI批次：补回 50b1562d 撤掉的 5 行 R-<ws>-zuzi-ai-*（全唐文／史記／脉经／殿本／siku-zongmu）。held() 先于已复核批，补回后整批挡落字（含已复核批登记的 53 格）；无独立依据的格走补依据或挂待审。GM2 12-25，协调者令。
+### 新增
+- 拼接包标 main 的检查（`ops/splice_gate`）：`products pack splice` 写 `_splice.json`，存包进 manifest.splice；`promote` 对拼接包要求两边 cv 都是正式 tag、底包就是现 ★main、页单外页文件与 ★main 逐字节相同、页单页人裁 u 拼完仍现行；现场取包重算，`--why` 不放行。
+停落名单-u 加 19 格（三史「不落-仅我有 GM3 无」里框对得上之外的格，CV4 12-25 05:46Z）：CV4 重做护栏闸前一律不落；撤行凭 CV4 通知。
+- 停落名单-页：补回 164 行换图页 u 待核（c39a0fe9 撤得过早，用户未答复，协调者令），撤停待用户点头后一次做。
+- 停落名单-页：撤「换图页 u 待核」行（用户 12-25 06:05Z 卡上答复放开，核对记录见 ai-team domain/GM/GM2/换图页待撤总清单-1225/）；他因停落行不动。
+- 取包里的格改按 u（CV0 12-25 1094）：册有身份账时 pack_ref_char／pack_machine_char／pack_candidates／pack_matched_id 取账现行切分里这个 u 的格，取不到 u、账里没有就停，不退回按格号；册没账的书照旧。补依据命令、land-web、圈号错位闸、自审登记核对都走这里。
+- 圈号错位疑只认「宋」（config shift_suspect_chars；全书扫描 185 格命中 178 宋、7 格真重复字不拦）；换包 merge_chars 对这类格：书文 □ 不拿包字填，书文已是「○」的原本就保书文（keep_text）。
+### 新增
+- `GUJI_LAND_1X_DIRECT=1`：land-web 落 1.x 册的网站票定字时直接推 dev（人裁在账、local_check 照旧先过），不再推 `swap/<册>-1x` 分支开 PR；旧 PR／分支状态不再挡册。起因：12-25 CI 令牌没有 createPullRequest 权限，殿本 01/02 册分支留着未合提交、整册被跳过。换包（merge=True）仍走 PR。缺省关。
 
 ## [0.8.155] - 2026-12-25
 
@@ -11,8 +27,6 @@
 - 标注层新增 `type=glyph`（`kind=variant` 异体字形、`worn` 磨损污渍，guji-format spec 11 已登记，book-text `annotation_check` 同步）：`fmt-land` 把网站票里的 `approx`／`no_glyph_lib` 勾选按 u 落进标注层（`source=human:web`，以最新一票为准（重投去掉勾选＝撤掉该格人写的同类条目；事件侧 `same_ruling` 对 `approx` 也按「勾了补写、去掉撤标记」；`no_glyph_lib` 事件侧仍不撤，老事件来由杂））；重导（`annotation_export.build`、`preserve_human`）带回旧文件里的字形条目；`human_entries_as_decisions` 只收 frame。史記 01 册干跑待写 2 条、康熙 03/04 无变化。档位：MINOR（标注层新类型）。
 
 - 网站精校卡新增「异体字形」勾选 → 票 `approx: true` → `web_votes.payload_of(..., approx)`／`land_web.vote_payload` 写进人裁事件 `payload.approx`（沿用既有近似字标记，overview#276；只对 confirm／seg_defect）；`same_verdict`／`same_ruling` 已有人裁没标而新票勾了算不同、补写。配网站 PR（kaiyuanguji-web）。档位：PATCH。
-
-## [未发版]
 
 ## [0.8.154] - 2026-12-25
 
