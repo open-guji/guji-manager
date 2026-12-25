@@ -6,6 +6,22 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.146] - 2026-12-25
+
+> 发版说明（GM2）：小版。①口头更正关单：pending-settle 认「用户口头更正」（evidence.verbal_correction 写全消息号、时间、原话、字才关；0afa9779，KX 康熙 増/增 61 张卡用）；events route 缺省只演练、全入要明写 --all（be860ac5）②无 role 老票缺省不落、本人票照落，网页票非本人匿名号不升 human 并记投票人，拆 voter↔web_votes import 环（2bd3e112、d2898c75、d7ae27df、d02a6595；GUJI_NOROLE_OLD_LAND=1 可放开）③补依据：补写件事件 id 带汉字或过长时改 ASCII 短哈希（65c24c89，SJ 13 格卡在这）；共用判断函数 backing_verdict（干跑工具用）④uid：撤销误退役时别名行同次换号、有待审卡不动、数不符拒写（72bc0811）；故意退的空白页不当空行回退（6b09773f）；拼整册包命令（157a1db2）⑤殿本改现字闸（缺省关，ai_overwrite_wenyi_books 空列表；431f3b4f 等）⑥登记全上古文 001 第 27 页空白页（SGW 1188994a）；停落名单加回三国志 6:112、7:185（3784d09c）。未带：删行闸、停落名单撤三国志 1:102／13:78（9b2f9857）、已复核批脉经 3 格补□（11cb74d1）、补依据命令改调 backing_verdict（01f7753c）。cv 钉不变（v0.12.33）。
+
+- PATCH（12-25，CV0）：网页票投票人不是本人的，事件 `reviewer` 记投票人本身、不再记 sheldon；非本人登记的匿名号票经 cellvotes／pick2 写事件时记 `level=reader`（land-web 此前已如此），不升 human。会员票照旧算人裁（用户 12-06）。已有裁定不动。指纹变更：无。
+- guji events route：不给批次名缺省只演练并先列批名条数；要全部路由明写 --all（同 --all-batches）；定时任务（collect）都带批名，无不带筛选的写法。（GM2）
+- 拆 voter↔feedback.web_votes 的 import 环（d2898c75 引入，test_import_cycles 红）：本人票判断放到 `voter.is_owner_vote`，web_votes 的 `_is_owner_vote` 转调它。新增 `scripts/install_pre_push.sh`（装 pre-push 钩子，推送前自动跑 import 环检查）。（GM2）
+- uid rebind：别名行（alt-view）里的旧号同次换成换回的号（verify 不再报「别名行有主行没有的 u」）；账里该格的号挂着开着的待审卡就不动；换回格数与记下的换回数对不上直接拒写。
+- uid advance：账里有意退的空白页（src=retire-blank）的空行不再当 promote 的 0 格行回退（旧号不复活）；史記 12 页误当「被写坏的空行」的教训。
+- pending-settle 认「用户口头更正」：事件 evidence.verbal_correction 写全 {msg_id, at, quote, char}（char＝该格字、逐格）才当可靠的时间，缺一样不关；只认人裁级。（GM2，KX 康熙増/增）
+共用判断函数 ai_hold.backing_verdict（整理本同字／机器首选同字能不能收，补依据命令、到期干跑、首发检查同用；CV0 定稿：已落＝AI字＝机器首选才「只保留不新放」）；cand_gate 对 near_pairs 晚绑定，修 import 环；干跑工具 tools/dianjiao/auto_basis_dryrun.py。
+殿本改现字：AI 文意改书文已有字的五条件闸（ai_hold.wenyi_overwrite_why，缺省没有书开，配置 ai_overwrite_wenyi_books）；「字不同」档按书关（ref_diff_off_books，殿本，仅现字空/□/已是该字、非同义异体非通假）。
+- `guji basis-supplement`：补写件的事件 id 必须合决定接口规则（ASCII、≤80）。老批名带汉字或过长（史記 SJ-L4-文意r1~u 等，0.8.145 写 13 格被拒「400 id 无效」）时，id 改成 `evt_h<批名sha1前12位>~basis_<序号>`，同批同序号重跑不变；batch 字段和 supplement_of 照旧指老批，撤批连带仍按它们认。合规的 id 一律不变（已写的不动）；干跑也校验 id。
+登记空白页：全上古文 001 册第 27 页（空叶带书签条，看原图确认；#31925 包 0 字页检查）。
+- 网站票无 role 缺省不落（`voter.may_land`）：服务端 12-12 起按登录身份写 role，之后无 role 的新票为 0（Web 12-25 答），所以无 role 的老票不再自动落、不能再被批量升成人裁（根治核查 14.6：同来源 2,014 格错率约 1.6%）。要对账落老票的一趟显式设 `GUJI_NOROLE_OLD_LAND=1`（GM4）。已落的老批不回头改。测试 conftest 缺省按 1 跑，`tests/test_voter_may_land.py` 专测缺省。
+
 ## [0.8.145] - 2026-12-25
 
 > 发版说明（GM2）：补依据最终口径版。①`guji basis-supplement`：通假／异义字要文意（附引文）＋包里机器首选同字；候选前 4 含异体／通假对字的整理本同字和机器首选同字不收；已落＝AI 字＝机器首选才标 landed_only／keep_only，未落字（含未首发）的不标；通假清单读入时剔除混用字组（己已巳），并拆掉 cand_gate↔near_pairs 的 import 环（ff4031d5、b278f444、76f8261a、5d93d856）②首发闸与换包把 landed_only／keep_only 补记事件按没依据算（b1fa1bfc）③pair_clf 停放名单改中心库 corpus-base 一份（读不到或格式坏＝全部不放、本地只增）并加 120 秒缓存（0cf5ace2、882695d6）④包对书文检查：E3 只排空墨、排除名单格，印章区放行空字单列「E3印章」（191147e7、9e1c37de，只影响告警）。**补依据期限从这版（0.8.145）起算：发出后 48 小时，且不早于 12-26 18:00 PST；「机器首选同字」错率数清前别的书都不要 --apply；已写过的由 GM4 重扫。**未带：删行闸 a31adce4／6e8379c6、殿本改现字闸。cv 钉不变（v0.12.33）。
