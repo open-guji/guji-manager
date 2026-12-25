@@ -453,3 +453,15 @@ def test_ab_half_gate_only_covers_scanned_books(monkeypatch):
         else:
             monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", v)
         assert LS.ab_blocked("96mid1ogzk", "1:1:1b", "丙", doc) is None      # 殿本：在名单书里但不在 COVERED
+
+
+def test_ab_half_checks_other_side_of_same_number(monkeypatch):
+    """book-text 同列先排全部 a 再排全部 b：b 的上下邻格不是同号另一半，a/b 取反要看同号另一侧（CV4 12-25）。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    cells = [{"a": "1:1:1a", "c": "甲"}, {"a": "1:1:2a", "c": "乙"}, {"a": "1:1:3a", "c": "丙"},
+             {"a": "1:1:1b", "c": "丁"}, {"a": "1:1:2b", "c": "戊"}, {"a": "1:1:3b", "c": "己"}]
+    doc = {"pages": [{"columns": [{"cells": cells}]}]}
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2b", "乙", doc) or "")     # 票字＝同号 a 半格的字（取反）
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2a", "戊", doc) or "")
+    assert LS.ab_blocked(SGZ, "1:1:2b", "庚", doc) is None
