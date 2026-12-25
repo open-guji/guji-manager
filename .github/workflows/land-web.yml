@@ -15,6 +15,7 @@ on:
         default: ""
 
 env:
+  GUJI_DATA_SNAPSHOT: "0"   # 12-25 总管令：快照放公开桶、含形似会员号的值，0.8.148 前拉库推库都不用快照
   LAND_WEB_NO_GLYPH_BOOKS: "988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch"   # 12-24 GM2 急件：not_gold 修好前不消费进字形库；恢复=GM2 通知新版本后去掉
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.69
