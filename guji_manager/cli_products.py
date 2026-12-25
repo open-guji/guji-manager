@@ -149,6 +149,30 @@ def _record(book: str, info: dict, base_label: str | None, report: str | None,
     print(f"实验记录：{p}（在工作区仓里，记得提交）")
 
 
+def _cmd_splice(args) -> None:
+    """pack splice <册> --label <候选标签> --pages 1,5 --to <新目录> [--base <标签，缺省 main>]：拼整册包目录，不存包。"""
+    import tempfile
+    from ._cv import packs as PK
+    from .ops import pack_splice as SP
+    if not (args.book and args.label and args.to and args.pages and args.pages != "all"):
+        print("✗ 用法：guji products pack splice <册> --label <候选包标签> --pages 1,5 --to <新目录> [--base <底包标签，缺省 main>]", file=sys.stderr)
+        sys.exit(2)
+    pages = [int(x) for x in args.pages.split(",") if x.strip()]
+    out_root = Path(args.to)
+    with tempfile.TemporaryDirectory() as td:
+        b, c = Path(td) / "base", Path(td) / "cand"
+        bi = PK.fetch_products(args.book, b, label=getattr(args, "base", None), force=True)
+        ci = PK.fetch_products(args.book, c, label=args.label, force=True)
+        st = SP.splice(Path(bi["dest"]) if "dest" in bi else b / args.book, Path(ci["dest"]) if "dest" in ci else c / args.book,
+                       pages, out_root / args.book)
+        bad = SP.verify(Path(bi["dest"]) if "dest" in bi else b / args.book, out_root / args.book, pages)
+    print(f"底包 {bi['name']}；候选 {ci['name']}；拼出 {out_root / args.book}")
+    print(f"覆盖：{st['replaced']}；删掉旧步这几页：{st['dropped']}；新增步：{st['added_steps']}")
+    print("除指定页外与底包逐字节不同的页文件：" + (str(bad) if bad else "0"))
+    if bad:
+        sys.exit(1)
+
+
 def cmd_pack(args) -> None:
     from ._cv import packs as PK
     if args.pack_action in ("push-index", "fetch-index"):
@@ -167,6 +191,8 @@ def cmd_pack(args) -> None:
                   f"字形 {v.get('glyph_pin') if v.get('glyph_pin') is not None else (v.get('human_fp') or '-')}") if v else ""
             print(f"{star} {row['name']}\t{row.get('bytes', '')}\t{row.get('created', '')}\t{vs}\t{row.get('note', '')}")
         return
+    if args.pack_action == "splice":
+        return _cmd_splice(args)
     if args.pack_action == "promote":
         if not (args.book and args.label):
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
@@ -455,6 +481,7 @@ def add_parser(sub) -> None:
     p.add_argument("--mixed-list", default=None,
                    help="pack push：混版本页单文件（TSV，书 册 页 …；GUJI-868）。只有单里本册的页允许与整册不是同一版 cv，其余照旧算混版本、标 main 会拦；文件名和哈希记进包 manifest")
     p.add_argument("--mixed-book", default=None, help="pack push：页单里按这个书名（如 三国志）取行；不给取所有书的本册号行")
+    p.add_argument("--base", default=None, help="pack splice：底包标签，缺省 main")
     p.add_argument("--no-purity", action="store_true",
                    help="pack push：不查纯净性（混版本、图源，见 ops/pack_purity）")
     p.add_argument("--no-record", action="store_true",
@@ -473,8 +500,8 @@ def cmd_products_entry(args) -> None:
             print(f"✗ {args.action} 要 --a（前一份产物根，如 guji snapshot make 出的目录、产物包取回的目录）", file=sys.stderr)
             sys.exit(2)
     else:
-        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "push-index", "fetch-index"):
-            print("✗ 用法：guji products pack push|fetch|list|promote [<册>]｜push-index｜fetch-index", file=sys.stderr)
+        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "splice", "push-index", "fetch-index"):
+            print("✗ 用法：guji products pack push|fetch|list|promote|splice [<册>]｜push-index｜fetch-index", file=sys.stderr)
             sys.exit(2)
         args.pack_action, args.book = pos[0], (pos[1] if len(pos) > 1 else None)
     cmd_products(args)

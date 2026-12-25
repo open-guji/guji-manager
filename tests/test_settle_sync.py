@@ -471,3 +471,27 @@ def test_recheck_closes_on_page_pick_newer_than_recheck_but_keeps_older():
 def test_cell_file_derived_event_takes_pick_time_of_its_source(monkeypatch):
     # load_events 里「点名落字」事件（note=evt_<批>）取出处点选事件的点选时间；这里只测 pick_time 对重问页的识别，派生匹配走集成干跑
     assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", "{}"), "2026-12-24T06:43:47Z") == "2026-12-24T06:43:47Z"
+
+
+def test_pick_time_accepts_verbal_correction_only_when_complete_and_human():
+    """用户口头更正（KX 康熙増/增）：evidence.verbal_correction 写全且逐格字相符才认；缺项、AI 级、字对不上、时间在事件之后都不认。"""
+    import json
+    vc = {"msg_id": "cmsg_x", "at": "2026-12-24T21:46:00Z", "quote": "所有都是 增", "char": "增"}
+    f = lambda v: (None, None, None, None, json.dumps({"verbal_correction": v}))      # noqa: E731
+    ts = "2026-12-25T00:10:00Z"
+    assert S.pick_time("human", None, f(vc), ts, shape="增") == "2026-12-24T21:46:00Z"
+    for k in vc:
+        assert S.pick_time("human", None, f({x: y for x, y in vc.items() if x != k}), ts, shape="增") is None   # 缺一样不认
+    assert S.pick_time("ai", None, f(vc), ts, shape="增") is None                       # AI 级带标记也不认
+    assert S.pick_time("human", None, f(vc), ts, shape="増") is None                    # 字对不上
+    assert S.pick_time("human", None, f(vc), "2026-12-24T20:00:00Z", shape="增") is None  # 更正时间晚于事件写入
+    assert S.pick_time("human", None, f(vc), ts) is None                                # 没给字
+
+
+def test_events_route_all_alias_and_default_stays_dry():
+    """events route：不给批次名缺省只演练；要全入得明写 --all（=--all-batches）。"""
+    import argparse
+    from guji_manager import cli_feedback
+    ap = argparse.ArgumentParser(); sub = ap.add_subparsers(); cli_feedback.add_parser(sub)
+    a = ap.parse_args(["events", "route", "--all"]); b = ap.parse_args(["events", "route", "--all-batches"]); c = ap.parse_args(["events", "route"])
+    assert a.all_batches and b.all_batches and not c.all_batches and not c.batch

@@ -43,8 +43,12 @@ def cmd_events(args) -> None:
         from ._cv import verdict_store
         if not args.batch and not args.dry_run and not getattr(args, "all_batches", False):
             # 不带批次名会路由全部待回流批次，把别人的批消费掉（反馈清单 A1）：缺省只演练
-            print("（未给批次名：只演练，列出会被路由的全部批次；要真路由请给批次名，或确要全部时加 --all-batches）", file=sys.stderr)
+            print("（未给批次名：只演练，列出会被路由的全部批次；要真路由请给批次名，或确要全部时明写 --all／--all-batches）", file=sys.stderr)
             args.dry_run = True
+        if not args.batch:       # 不给批次名＝全部批次：先列出批名和条数（协调者 12-25：要全入得明写 --all，并先看清楚）
+            _bs = sorted(log.batches())
+            _cnt = {b: len(log.read(b)) for b in _bs}
+            print(f"全部 {len(_bs)} 个批次、{sum(_cnt.values())} 条事件（含已消费的）；前 30 个批名：" + "、".join(f"{b}({_cnt[b]})" for b in _bs[:30]), file=sys.stderr)
         table = RouteTable.load(log.root / "routes.yaml")
         from .feedback.relevel_consume import carry
         carried = carry(log, dry_run=args.dry_run)      # 新行认旧号：旧号已消费的不再重复消费（payload.relevel_of）
@@ -199,7 +203,7 @@ def add_parser(sub) -> None:
     p.add_argument("--unit", default="page")
     p.add_argument("--kind", default="verdict")
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--all-batches", action="store_true", help="route：不给批次名时真路由全部待回流批次（缺省只演练）")
+    p.add_argument("--all-batches", "--all", dest="all_batches", action="store_true", help="route：不给批次名时真路由全部待回流批次（缺省只演练）")
     p.add_argument("--limit", type=int, default=30)
     # import-vision（overview#428）：看图结论 jsonl → feedback/vision/
     p.add_argument("--book", default=None, help="list：只列 target.key 以 <册>: 开头的事件（批次名可带通配 *）；import-vision：只认这一册的格（给了就校验 books/<册>.yaml）")

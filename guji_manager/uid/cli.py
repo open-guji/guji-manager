@@ -538,6 +538,24 @@ def cmd_revive(a) -> None:
         sys.exit(1)
 
 
+def _open_pending_u(book: str) -> dict[int, str]:
+    """本册开着待审卡的 u → 卡 id（pending_live state=open）。读不到中心库（没令牌）＝空表，并提示。"""
+    try:
+        from ..datastore.connect import connect
+        from .._cv import workspace_id
+        ws = workspace_id(Path(os.environ["GUJI_WORKSPACE"]))
+        conn = connect()
+        out: dict[int, str] = {}
+        for vol in {str(book), str(book).lstrip("0") or "0", str(book).zfill(2), str(book).zfill(3)}:
+            for r in conn.execute("SELECT u, item_id FROM pending_live WHERE ws = %s AND vol = %s AND state = 'open'", [ws, vol]).fetchall():
+                if r[0] is not None:
+                    out[int(r[0])] = r[1]
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 读不到待审卡（{type(e).__name__}），不能核换回的格上有没有开着的卡", file=sys.stderr)
+        return {}
+
+
 def cmd_rebind(a) -> None:
     """书文用的号被账换成了别的号、原号在账里记 gone 且没人用 → 追加行把原号换回（缺省只报，--write 才写）。"""
     from . import booktext as _BT
@@ -550,7 +568,11 @@ def cmd_rebind(a) -> None:
     r = _BT.load_raw(a.book, repo=a.book_text)
     if r is None:
         sys.exit("✗ 找不到 book-text char.json")
-    lines, rep = _RB.plan(led, r[0], _pages(a.pages))
+    pend = _open_pending_u(a.book)
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend)
+    _n_rb = sum(int((d.get("via") or {}).get("rebind") or 0) for d in lines if d.get("src") == "rebind")
+    if _n_rb != len(rep["换回"]):         # 写的行与要换的格数对不上：直接拒写（三国志 13 册 6 格写了 5 行，WYG 12-25）
+        sys.exit(f"✗ 要换回 {len(rep['换回'])} 格，账行里只记了 {_n_rb} 个换回，不写")
     bt = _BT.from_char(*r)
     try:
         _BT.check_revive(led.book, {int(x["u"]) for d in lines for x in d["lineage"] if x.get("revived")}, bt)

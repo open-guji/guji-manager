@@ -383,7 +383,39 @@ def ref_known_wrong() -> dict[tuple[str, str], str]:
     return out
 
 
-def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None) -> str | None:
+def ref_diff_off_books() -> frozenset:
+    """关掉「字不同」档（对含义不同的字对）的书（按书配置）：``config/ref_coord_tier.json`` 的 ``ref_diff_off_books``；env ``GUJI_REF_DIFF_OFF_BOOKS=书id,书id`` 整个替换。
+    依据：用户 12-24 16:20 PST 答「『己/已』『日/曰』这类意思不同的形近字，AI 按文意很有把握、但和整理本不同时，能直接进正文吗」＝都按建议（建议：可以，拿不准的仍挂网站；
+    经 ZM 转述、协调者 12-25 核定范围：只用于书文现字是空、□ 或已是该字的格；通假、异义对和同义异体照旧）。"""
+    env = os.environ.get("GUJI_REF_DIFF_OFF_BOOKS")
+    if env is not None:
+        return frozenset(x.strip() for x in env.split(",") if x.strip())
+    return frozenset(str(x) for x in (_tier_cfg().get("ref_diff_off_books") or []))
+
+
+def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
+    """这格「字不同」档对 (放行字, 整理本字) 要不要关：书在名单里；书文现字 ``cur`` 明确给了且是空／占位／已等于放行字（不给＝不知道＝不关）；
+    这一对不是登记的同义异体，也不是通假／异义对（这两类照旧拦）。"""
+    if not (book_id and str(book_id) in ref_diff_off_books()) or cur is None:
+        return False
+    if cur and cur != value and is_real(cur):
+        return False
+    if len(value) != 1 or len(ref) != 1:
+        return False
+    try:
+        import importlib                                 # 晚绑定：ai_hold 反向依赖本模块，静态 import 会多出一个环
+        registered_variant = importlib.import_module("guji_manager.ai_hold").registered_variant
+        non_variant_pairs = importlib.import_module("guji_manager.near_pairs").non_variant_pairs
+        if registered_variant(value, ref):               # 同义异体、通假／异义（non_variant）、读不到＝都当「是」：registered_variant 含 include_tongjia=True
+            return False
+        if frozenset((value, ref)) in non_variant_pairs():
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None, cur=None) -> str | None:
     """三档（CV0 12-24 20:10）：
     - 「字不同」缺省开：整理本有字但≠放行字 → ref_differs，说明带两边的字（文意字组内字对、``ref_known_wrong`` 里的字对除外）；
     - 「整理本空」缺省关（``GUJI_REF_EMPTY=1`` 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
@@ -402,7 +434,7 @@ def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id
             return None                              # 整理本空也按字组分（CV0 723/728）：放行字与候选同在文意字组内，不归本开关管，仍须过候选缺字闸等
         return "ref_empty：整理本没有字，新格先进待审（暂定，CV0 12-24）"
     if not (value == ref or _fold(value) == _fold(ref)):
-        if not ref_diff_on(book_id) or (value, ref) in ref_known_wrong():
+        if not ref_diff_on(book_id) or (value, ref) in ref_known_wrong() or ref_diff_off_for(book_id, value, ref, cur):
             return None
         return f"ref_differs：放行字「{value}」≠整理本字「{ref}」，两边打架，进待审并带两边的字（CV0 12-24 20:10）"
     if not full:
@@ -414,7 +446,7 @@ def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id
     return None
 
 
-def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None) -> str | None:
+def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
     ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。"""
     if value:
@@ -422,7 +454,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
         if why:
             return why
         if policy:
-            why = ref_policy_hold(value, ref, ref_src, book_id, cand)
+            why = ref_policy_hold(value, ref, ref_src, book_id, cand, cur)
             if why:
                 return why
         if nbr and neighbor_gate_on():

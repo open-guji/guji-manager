@@ -665,6 +665,44 @@ def machine_char_in_dir(d, cid: str) -> str | None:
         return None
 
 
+
+def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: str | None, cands, *, variant=None, tongjia_chars=None, tongjia_pair=None) -> dict:
+    """「整理本同字」「机器首选同字」两类依据能不能收：补依据命令、到期后重挂前的干跑、首发检查**共用这一个判断**（GM3 12-25，GM4 ff4031d5＋CV0 定稿）。
+    输入都是闸自己从现行包取的：``ref`` 整理本字、``mach`` 机器首选、``cands`` 机器候选前 4（读不到＝None）、``cur`` 书文现字（未首发的册＝空）。
+    返回 ``{ok, landed_only, reason}``：
+      · 整理本同字要 ref==new，机器首选同字要 mach==new；
+      · new 在通假／异义表里：两类都不收（要文意附引文＋机器首选也是该字）；
+      · 候选前 4 里有 new 的登记异体／通假对字，或 ref／mach／cur 里有与 new 的同义异体：同字说明不了刻的是哪个形，不收；
+        唯一例外（CV0）：cls=机器首选同字、mach==new 且书文现字 cur==new（已落）→ ok 且 landed_only=True（只保留不新放；到期时本格机器首选仍是这个字就不退，重跑后变了按没依据）。
+        未首发的册 cur 为空，没有「已落」，不适用这条例外；
+      · ``TOPK_MIN_SCORE`` 预留：机器首选单独作依据可能偏松，GM4 在按分数分档查，现不加分数线。"""
+    from .basis_class import REF_SAME, MACHINE_SAME
+    if cls not in (REF_SAME, MACHINE_SAME):
+        return {"ok": True, "landed_only": False, "reason": ""}
+    variant = variant or (lambda a, b: len(a) == 1 and len(b) == 1 and a != b and registered_variant(a, b))
+    if tongjia_chars is None:
+        from .near_pairs import non_variant_chars
+        tongjia_chars = non_variant_chars()
+    if tongjia_pair is None:
+        from .near_pairs import non_variant_pairs
+        _tp = non_variant_pairs()
+        tongjia_pair = lambda a, b: frozenset((a, b)) in _tp or any(set(p) == {a, b} for p in _tp)   # noqa: E731
+    got = ref if cls == REF_SAME else mach
+    if got != new:
+        return {"ok": False, "landed_only": False, "reason": f"{'整理本字' if cls == REF_SAME else '机器首选'}（取自现行包）「{got or '包里这格取不到'}」≠ AI 字「{new}」"}
+    if new in tongjia_chars and cls == MACHINE_SAME and mach == new and cur == new:
+        return {"ok": True, "landed_only": True, "reason": "机器首选同字（通假／异义表字，只保留不新放）"}
+    if new in tongjia_chars:
+        return {"ok": False, "landed_only": False, "reason": f"「{new}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字"}
+    close = [c for c in (cands or []) if c != new and (variant(new, c) or tongjia_pair(new, c))]
+    var = sorted({x for x in (cur, ref, mach) if x and x != new and variant(new, x)})
+    if close or var:
+        if cls == MACHINE_SAME and mach == new and cur == new:
+            return {"ok": True, "landed_only": True, "reason": "机器首选同字（同义异体，只保留不新放）"}
+        who = "、".join(close + var)
+        return {"ok": False, "landed_only": False, "reason": f"「{new}」与「{who}」是登记的同义异体或通假对字（候选前 4 或整理本／机器首选／现字里有）：{cls}不收，请书线看图重判"}
+    return {"ok": True, "landed_only": False, "reason": ""}
+
 def pack_candidates(ws: str, book: str, key: str | None, u=None, n: int = 4) -> list[str] | None:
     """现行产物包里该格机器候选的前 n 个字（glyph_match）；读不到＝None。补依据命令用它看候选里有没有登记异体／通假对字。"""
     try:
@@ -905,7 +943,51 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False) -> str | None:
+_QUOTE_RE = _re.compile(r"「[^」]{4,}」")
+
+
+def wenyi_overwrite_books() -> frozenset:
+    """开了「AI 文意改书文已有字」的书（按书配置，缺省空＝没有书开）：``config/ref_coord_tier.json`` 的 ``ai_overwrite_wenyi_books``；
+    env ``GUJI_AI_OVERWRITE_WENYI_BOOKS=书id,书id`` 整个替换（空串＝全关）。书 id 与 land-web 传给闸的 ``book`` 同口径（工作区书号）。
+    用户 12-24 只答了「含义不同的形近字、AI 文意很有把握、和整理本不同」，没明说可改掉书文已有的字——要用户在 GUJI-886 明确后才开（协调者 12-25）。"""
+    import os
+    env = os.environ.get("GUJI_AI_OVERWRITE_WENYI_BOOKS")
+    if env is not None:
+        return frozenset(x.strip() for x in env.split(",") if x.strip())
+    try:
+        from .cand_gate import _tier_cfg
+        return frozenset(str(x) for x in (_tier_cfg().get("ai_overwrite_wenyi_books") or []))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def wenyi_overwrite_why(cur, new, *, book=None, basis_class=None, basis_note=None, machine=None, ow_ev=None, human=None) -> str | None:
+    """这本书开了「文意改现字」时，AI 文意字 ``new`` 能不能改掉书文现字 ``cur``：**None＝可以改**；否则返回第一个不满足的条件。
+    五个条件缺一不可（读不到＝不满足，宁拦不放）：
+    ① 不是同义异体、通假／异义对（这两类在调用本函数前已拦，机器首选不同字的通假对也已拦）；
+    ② ``basis_class=文意``，依据说明里带原文引句（「…」≥4 字）——文意要能被复核；
+    ③ 多路一致且高把握：文意路 conf=high 且字＝new，语言模型路字＝new 且 p≥0.9，有看图读法的每一路也都读 new（没有看图读法不扣）；
+    ④ 本格没有人裁／读者票（``human`` 必须明确是 False；None＝不知道＝不放）；
+    ⑤ 图上不是清楚的现字：现行包里机器首选字≠现字（机器首选就是现字＝整理本、参校本、机器都读成现字时，刻本本身就是这个字的可能最大，
+       那是刻本异文，不是认错；读不到机器首选＝不放）。"""
+    if not (book and str(book) in wenyi_overwrite_books()):
+        return "该书没开「文意改现字」"
+    if basis_class != BC.WENYI or not _QUOTE_RE.search(basis_note or ""):
+        return "文意改现字要 basis_class=文意且依据里带原文引句「…」"
+    ev = ow_ev or {}
+    w, lm = ev.get("wenyi") or {}, ev.get("lm") or {}
+    if not (w.get("char") == new and w.get("conf") == "high" and lm.get("char") == new and isinstance(lm.get("p"), (int, float)) and lm["p"] >= 0.9):
+        return "文意路、语言模型路没有都在高把握下读出同一个字"
+    if any(r.get("char") != new for r in (ev.get("vision_reads") or []) if isinstance(r, dict)):
+        return "有看图读法与 AI 字不同"
+    if human is not False:
+        return "本格有人裁／读者票（或查不到）"
+    if not machine or machine == cur:
+        return "图上是清楚的现字（机器首选＝现字或读不到）：疑刻本异文，留现字挂待审"
+    return None
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
@@ -943,7 +1025,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         basis = "wenyi"                    # 依据说明写了文意／全书固定写法：改现字按文意的规矩走（混用字组可改，其余留现字）
     if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
+    _ow = wenyi_overwrite_why(cur, new, book=book, basis_class=basis_class, basis_note=basis_note, machine=machine, ow_ev=ow_ev, human=human)
+    if _ow is None:
+        return None                                    # 按书开的「文意改现字」：条件全齐才放（缺省没有书开，见 wenyi_overwrite_why）
     from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
     if keep_existing_exempt(cur, new, book=book):
         return None
-    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"
+    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）" + (f"；文意改现字未过：{_ow}" if book and str(book) in wenyi_overwrite_books() else "")

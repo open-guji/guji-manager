@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..formats.guji_char_cord import UNK_DEFAULT
-from ..voter import anon_old_blocked, is_member, may_land, voter_by, voter_ident, voter_tag
+from ..voter import anon_old_blocked, is_member, is_reader_anon, may_land, voter_by, voter_ident, voter_tag
 from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
@@ -159,12 +159,9 @@ def _allowed_cards() -> set[str]:
 
 
 def _is_owner_vote(v: dict) -> bool:
-    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份。"""
-    from .. import owner_ids as O
-    from ..voter import is_owner_by
-    voter = str(v.get("voter") or "")
-    return voter in O.member_codes() or voter in O.anon_ids() or voter in O.owner_anon_map() or is_owner_by(v.get("_by")) \
-        or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
+    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份；实现在 voter.is_owner_vote（避免 voter↔web_votes 循环引用）。"""
+    from ..voter import is_owner_vote
+    return is_owner_vote(v)
 
 
 # 切分档票里字算数的点选来源（kaiyuanguji-web ProofingPanel：cand 候选按钮、alt 相似字、custom 自己写、symbol 旧版特殊符号行）；
@@ -342,7 +339,9 @@ class Draft:
         n_mem = sum(1 for v in self.votes if is_member(str(v.get("voter") or "")))
         # level 按 by 定（用户 2026-11-30）：至少一位投票人是真人账号（会员／匿名读者）＝human；全是 AI 名（如 anon:SJ-lac-1129-AI）＝ai。
         # 11-30 前这里硬编码 human，SJ-lac／pua-1129 的 13 条 AI 道写入因此被标 human。
-        level = "human" if any(not is_ai_by(voter_by(v)) for v in self.votes) else "ai"
+        # 真人票全是非本人匿名号的只记读者级（CV0 12-25），不当人裁。
+        people = [v for v in self.votes if not is_ai_by(voter_by(v))]
+        level = "ai" if not people else ("reader" if all(is_reader_anon(v) for v in people) else "human")
         prov = {"level": level, "channel": "web_vote", **({"by": by} if by else {}),
                 "voters": {"member": n_mem, "anon": len(self.votes) - n_mem}}
         return {"id": self.key, **self.payload, "note": note, "source": f"{source}；意见来源 {ids}", **prov}
