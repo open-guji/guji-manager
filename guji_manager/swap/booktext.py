@@ -858,7 +858,8 @@ def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
 
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
                         blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None,
-                        tops: dict[str, str] | None = None, same=None) -> list:
+                        tops: dict[str, str] | None = None, same=None, ruled: set[str] | frozenset[str] | None = None,
+                        detail: list | None = None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
@@ -867,10 +868,15 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 
     12-22 起（用户定，MJ 脉经 12-12 换包把 1826 格 □ 填成整理本对位字、其中对位错位填成同列邻字）：首选字只来自整理本对位（``ref``／``refc``）
     或上下文（``ctx``）、字形库／相似字候选里没有这个字（＝没有图像证据）的，不写进书文，留 □ 挂待审；跳过的记进 ``kept``
-    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。"""
+    [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。
+
+    12-25 CV0／A20 口径（协调者定，不是用户原话）：**只认机器从字图量出的首选（字形库首位 ``lib_top[0]``）**；只有整理本／上下文、相似字、旧人裁字（stale）、
+    〓 的都不填；``ruled``（有人裁／读者票／AI 逐格裁定的新格号）、待审卡曾关闭或撤回过（``_ever_closed``）、卡带 stale 的格不填；卡保持开着。
+    填的字不是放行依据、金标、刻例，也不是「书文同字」佐证（本函数结果只进 ``chars["pending_first_choice"]``，不进 ai_hold／签认表）。
+    ``detail`` 收 {格,u,字,卡号,来源} 供换包出填字清单。"""
     if not isinstance(pending, dict) or not pending:
         return []
-    from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
+    from ..formats.guji_char_cord import LACUNA_CHAR, PLACEHOLDER_CHARS, first_choice
     out = []
     for _, x in _chars(new_char):
         a = x.get("a")
@@ -885,9 +891,21 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
             continue
         if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
             continue
+        if (ruled and a in ruled) or e.get("_ever_closed") or e.get("stale"):
+            if kept is not None:
+                kept.append((a, None, "ruled_or_card_closed_before"))
+            continue
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        _lib1 = next((c["c"] for c in e.get("lib_top") or [] if isinstance(c, dict) and isinstance(c.get("c"), str) and len(c["c"]) == 1
+                      and c["c"] not in PLACEHOLDER_CHARS), None)
+        if _lib1 is None:
+            if kept is not None:
+                kept.append((a, ch, f"not_machine_glyph:{_src}"))
+            continue               # 只认字形库首位（机器从字图量出的首选）
+        if ch != _lib1:
+            ch, _src = _lib1, "lib_top"
         _top = (tops or {}).get(a)
         if _top is not None:
             # 12-25（CV0 要求，三国志 14 6:2:1 u685 卡首选「普」、新包首位「洗」）：首选字与新包该格首位不一致不写，留 □ 挂待审
@@ -916,6 +934,8 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         x.pop("lacuna", None)
         x.pop("guess_c", None)
         out.append((a, None, LACUNA_CHAR, ch))
+        if detail is not None:
+            detail.append({"格": a, "u": x.get("u"), "字": ch, "卡号": e.get("item_id") or e.get("id"), "来源": _src})
     return out
 
 
@@ -2425,8 +2445,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
+        _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {})
+        _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
+        fill_detail = []
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
-                                     tops=pack_top_chars(ws, chapter), same=same)
+                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled, detail=fill_detail)
         if filled:
             chars["pending_first_choice"] = filled
         if ref_only:
@@ -2511,6 +2534,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         n_mig = sum(1 for x in rulings_migrated if x["结果"] == "迁")
         if n_mig:
             notes.append(f"裁定迁移 {n_mig} 条（{'已写' if migrate_rulings.get('write') else '干跑'}）；改完要显式 force 重放 seed_admit")
+    _fd = locals().get("fill_detail") or []
+    if _fd:     # 12-25 CV0／A20：每次换包出填字清单（册、格、u、字、卡号），列头同保留清单，整份交 GUJI_SWAP_KEEP_LIST 重跑就把这些格留回 □（action=drop_new→new_blank）
+        _ff = out_dir / f"fill_first_choice_vol{vol:02d}.tsv"
+        _ff.write_text("册\t格号\tu\t填的字\t卡号\t来源\n" + "".join(f"{vol:02d}\t{d['格']}\t{d['u']}\t{d['字']}\t{d['卡号']}\t{d['来源']}\n" for d in _fd), encoding="utf-8")
+        _fk = out_dir / f"fill_first_choice_vol{vol:02d}.keep.tsv"      # 保留清单格式：整份（或挑行）交 GUJI_SWAP_KEEP_LIST 重跑，这些格就留回 □（单独撤回）
+        _fk.write_text("# u\t新格键\t理由\tkeep_human\taction\t依据\n" + "".join(f"{d['u']}\t{d['格']}\t撤回换包填的首选字（卡 {d['卡号']}）\t\tkeep_cur\t\n" for d in _fd), encoding="utf-8")
+        notes.append(f"待审首选字填 □ {len(_fd)} 格（只认字形库首位；卡保持开、不当放行依据），清单 {_ff.name}；要单独撤回交 {_fk.name} 的行给 GUJI_SWAP_KEEP_LIST 重跑")
     kt = (chars.get("keep_text") or []) if merge else []
     if kt:      # 书文有字、没有生效逐格裁定、包是另一字：保书文。清单随干跑报告出（GM2 12-23，I2/B6 缺口①：直接改过书文又没写裁定的格，换包前要看得见）
         ktf = out_dir / f"keep_text_vol{vol:02d}.tsv"
@@ -3770,7 +3800,9 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
                     since[v["id"]] = str(v.get("at") or "")
     except (OSError, ValueError):
         since = {}
-    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"),
+    _ever = {r["cell"] for r in store.items.values() if r["state"] in ("closed", "withdrawn")}     # 曾关闭／撤回过卡的格（首选字不填）
+    return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src"), "u": r.get("u"), "item_id": r.get("id"),
+                        **({"_ever_closed": True} if r["cell"] in _ever else {}),
                         **({"recheck_since": since[r["id"]]} if r.get("id") in since and (r.get("doc") or {}).get("recheck") else {})}
             for r in store.items.values() if r["state"] == "open"}
 

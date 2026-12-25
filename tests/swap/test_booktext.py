@@ -356,8 +356,8 @@ def test_fill_pending_blanks_ref_only_stays_blank():
                "1:1:5": {"stale": {"c": "歳"}, "ref": {"c": "歲"}}}                    # 旧人裁字：写
     kept: list = []
     out = bt.fill_pending_blanks(new_c, pending, kept=kept)
-    assert sorted(o[0] for o in out) == ["1:1:2", "1:1:5"] and {o[0]: o[3] for o in out}["1:1:5"] == "歳"
-    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4"]
+    assert sorted(o[0] for o in out) == ["1:1:2"]            # 12-25：旧人裁字（stale）也不填，只认字形库首位
+    assert sorted(k[0] for k in kept) == ["1:1:1", "1:1:3", "1:1:4", "1:1:5"]
 
 
 def test_merge_fig_cell_and_placeholder_take_new_blank():
@@ -461,7 +461,7 @@ def test_fill_pending_blanks_never_writes_placeholders():
     pending = {"1:1:1": {"lib_top": [{"c": "〓"}], "alt": [{"c": "▣"}]},
                "1:1:2": {"lib_top": [{"c": "▣"}], "alt": [{"c": "纏"}]}}
     out = bt.fill_pending_blanks(new_c, pending)
-    assert [o[0] for o in out] == ["1:1:2"] and out[0][3] == "纏"
+    assert out == []            # 12-25：只认 lib_top 首位；〓▣ 不算，相似字 alt 也不填
 
 
 def _seat_cord(cols, seats):
@@ -1814,3 +1814,21 @@ def test_merge_shift_hold_keeps_blank_and_keeps_circle():
     rep = bt.merge_chars(old_c, new_c, rows, shift_hold={"1:1:1", "1:1:2"})
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□○甲"
     assert rep["shift_suspect"] and rep["keep_text"]
+
+
+def test_fill_pending_blanks_machine_glyph_only_rules():
+    """12-25 CV0／A20：只认字形库首位；人裁/裁定过（ruled）、卡曾关闭/撤回、带 stale 的格不填；detail 出清单。"""
+    new_c = _char({1: "□□□□□"})
+    for i, c in enumerate(new_c["pages"][0]["columns"][0]["cells"]):
+        c["u"] = 100 + i
+    pending = {"1:1:1": {"lib_top": [{"c": "日"}], "item_id": "pi_a", "u": 100},
+               "1:1:2": {"lib_top": [{"c": "月"}], "u": 101},
+               "1:1:3": {"lib_top": [{"c": "星"}], "_ever_closed": True, "u": 102},
+               "1:1:4": {"alt": [{"c": "雲"}], "u": 103},
+               "1:1:5": {"ref": {"c": "雨"}, "lib_top": [{"c": "雪"}], "u": 104}}
+    kept: list = []
+    detail: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept, ruled={"1:1:2"}, detail=detail)
+    assert {o[0]: o[3] for o in out} == {"1:1:1": "日", "1:1:5": "雪"}      # 整理本≠字形库首位时取字形库首位
+    assert {d["格"]: d["卡号"] for d in detail}["1:1:1"] == "pi_a"
+    assert {k[0] for k in kept} >= {"1:1:2", "1:1:3", "1:1:4"}
