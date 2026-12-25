@@ -54,6 +54,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
+    "ctx_ngram_mod": ("clustering.ctx_ngram", None),   # 语料上下文模型（4b context_layered 同一份索引；cand_gate.ctx_model_hold，Model 12-25）
+    "admit_risks_mod": ("steps.admit_risks", None),    # ctx_oppose_pairs：模型可以拦的字对（同上）
     "uni_ocr_mod": ("clustering.uni_ocr", None),   # 3f 单字 OCR（cands 现算并进 ocr_fuse，12-17）
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups

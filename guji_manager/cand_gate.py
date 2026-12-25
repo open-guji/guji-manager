@@ -1,13 +1,14 @@
 """AI 文意判字的「候选与对位」闸（GM3 12-24，起因：CV3 查出汉书 46 格、后汉书 16 格、三国志 9 格的文意放行，正确字根本不在候选里，
 三票一致也会一致地错；CV4 查出另一类：出题时书文窗口与整理本差了一两格，AI 读的是邻格的上下文，答出邻格字）。
 
-三道闸，**全部只拦不放**，转待审，所有书、所有 AI 文意放行通道（wenyi-batch、near-wenyi、majority、写入一致闸）共用这一个文件：
+四道闸，**全部只拦不放**，转待审，所有书、所有 AI 文意放行通道（wenyi-batch、near-wenyi、majority、写入一致闸）共用这一个文件：
 
 1. ``ref_missing_hold``：整理本字（参校字）不在候选里、放行字又不等于整理本字 → 不放（原因码 ``ref_not_in_cand``）。
    库首位不在候选里不另拦，只在出题时补进候选（``wenyi_batch.merge_extra_cand``，CV3 D 方案：原候选＋整理本字＋库首位＋登记组＋無字）。
 2. ``neighbor_shift_hold``（邻格错位闸，CV4）：放行字既不近本格整理本字、也不近库首位，却等于读序上前后 1–3 格的整理本字 → 不放。
 3. ``window_shift``（出题前窗口比对闸，CV4）：书文窗口与整理本窗口逐字比，偏 0 格相同率低（<30%）、偏 ±1／±2 格相同率高（≥70%）→ 不送判。
-   两条的原因码都是 ``neighbor_shift``，说明一律写「书文与整理本对位不一致」（不写「书文错位」：错的是格号标签还是书文，CV4 另有结论）。
+4. ``ctx_model_hold``（Model 12-25）：cv 语料上下文模型以 ≥0.99 的把握选同组另一个字 → 不放（原因码 ``ctx_model_oppose``）。
+   2、3 两条的原因码都是 ``neighbor_shift``，说明一律写「书文与整理本对位不一致」（不写「书文错位」：错的是格号标签还是书文，CV4 另有结论）。
 
 参考实现与用例：ai-team domain/CV/CV4/错位查-1224/neighbor_shift.py、用例.tsv（68 例）；domain/CV/CV4/文意选项补全-1224/options.py。
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -499,9 +501,63 @@ def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id
     return None
 
 
-def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None) -> str | None:
+# ---------------------------------------------------------------- 闸 4：语料上下文模型旁证（Model 12-25）
+
+CTX_MODEL_OPPOSE = "ctx_model_oppose"
+CTX_MODEL_P = 0.99                 # 与 cv ``admit_risks.CTX_OPPOSE_P`` 同值
+#: 按刻形录、上下文说了不算的字对：人裁里模型反对几乎都不成立（12-25 量：刺剌 66 格、大太 7 格、官宮 3 格人裁都照刻形）
+CTX_MODEL_SHAPE_PAIRS = frozenset(frozenset(p) for p in ("刺剌", "大太", "官宮", "官宫", "侯候"))
+_CTX_MODEL_TOLD = False
+
+
+def ctx_model_gate_on() -> bool:
+    """缺省开；``GUJI_CTX_MODEL_GATE=0`` 关。"""
+    return os.environ.get("GUJI_CTX_MODEL_GATE", "1") != "0"
+
+
+def _ctx_model():
+    """→ (语料模型, 可拦的字对)；装的 cv 没有这个模型、或索引没取回 → None，并在 stderr 说一次「这道没核」（没核不等于没问题）。"""
+    global _CTX_MODEL_TOLD
+    why = ""
+    try:
+        from . import _cv
+        lm, pairs = _cv.ctx_ngram_mod.shared(), _cv.admit_risks_mod.ctx_oppose_pairs()
+        if lm is not None:
+            return lm, pairs
+        why = "索引没取回，先 `guji model fetch`"
+    except (ImportError, AttributeError) as e:
+        why = f"装的 cv 没有这个模型（{type(e).__name__}）"
+    if not _CTX_MODEL_TOLD:
+        _CTX_MODEL_TOLD = True
+        print(f"⚠ 语料上下文模型这道没核：{why}", file=sys.stderr)
+    return None
+
+
+def ctx_model_hold(value: str | None, left: str | None, right: str | None) -> str | None:
+    """AI 文意定的字，语料上下文模型（cv 4b ``context_layered`` 同一份索引）以 ≥0.99 的把握选了同组另一个字 → 不放、留待审。
+    **只拦不放、不改字**；只管 cv ``ctx_oppose_pairs`` 里的对（看上下文的近形组＋混用字组，异体不算），再去掉按刻形录的对。
+    ``left``／``right``：本格前后的字（阅读顺序，不含本格）。
+    依据（12-25，10 部书中心库已有的 AI 级裁定）：落在字组里的 7,491 格会拦 36 格，逐格读上下文约 15 格确是错的或该再看
+    （如「戊戌晦」判成戍、「太傅」判成太傳、「鮑士恭」判成土）。"""
+    if not value or len(value) != 1 or not ctx_model_gate_on() or not (left or right):
+        return None
+    m = _ctx_model()
+    if m is None:
+        return None
+    lm, pairs = m
+    for g in lm.groups_of([value]):
+        o = lm.judge(g, (left or "")[-2:], (right or "")[:2])
+        pair = frozenset((value, o.char))
+        if o.char != value and o.p >= CTX_MODEL_P and pair in pairs and pair not in CTX_MODEL_SHAPE_PAIRS:
+            return f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
+    return None
+
+
+def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None,
+               around: tuple | None = None) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
-    ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。"""
+    ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。
+    ``around``＝(前文, 后文)：给了就再核语料上下文模型（``ctx_model_hold``）。"""
     if value:
         why = ref_missing_hold(value, ref, cand)
         if why:
@@ -514,6 +570,8 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
             hold, hits = neighbor_shift_hold(value, ref, lib1, nbr, related or make_related())
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"
+        if around:
+            return ctx_model_hold(value, *around)
     return None
 
 

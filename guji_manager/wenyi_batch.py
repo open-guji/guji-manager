@@ -455,7 +455,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         lt = c.get("lib_top")
         lib1 = (lt[0] if lt else None) or c.get("machine")
         hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
-                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur")) if same else None
+                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur"),
+                                    around=(c.get("L"), c.get("R"))) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
         if hold:
