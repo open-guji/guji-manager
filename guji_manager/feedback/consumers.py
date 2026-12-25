@@ -1385,13 +1385,14 @@ def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> 
 
     触发（两种，且必须晚于该排除行的来源事件）：
     - 人裁有字（`confirm`，`payload.v=confirm` 有 `shape`，`event_level`=human）；
-    - AI 有字裁定且带 `payload.override_human=true`（AI 不压人裁的规则对它放行，同 cv `ai_may_override_human`）。
+    只认人裁；AI 有字裁定一律不撤排除（用户 12-24 20:05 PST 取消「让 AI 压过人裁的名单」，GM4 转述，GM3 12-25 改；
+    原先带 `payload.override_human=true` 的 AI 事件可以撤，现在不行。已经撤掉、挪进 retired 文件的行不受影响，不会变回被排除）。
     被撤的行不删，挪进同目录 `crop_exclusions_retired.jsonl`（`retired_by=consume:char_confirm`，记事件 id），
     那格回到正常流程。计入 `res.withdrawn`。"""
     import json
     import time
 
-    from .._cv import ai_may_override_human, event_level
+    from .._cv import event_level
 
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
     idx = {r.get("instance_id"): i for i, r in enumerate(rows)}
@@ -1405,7 +1406,7 @@ def _lift_exclusions(lifts, path, res: ConsumeResult, dry_run: bool, events) -> 
         if r.get("origin") != "human" or r.get("reason") not in _LIFTABLE_REASONS:
             continue
         lv = event_level(e)
-        if not (lv == "human" or (lv == "ai" and ai_may_override_human(e))):
+        if lv != "human":
             continue
         src_ts = ts_of(r.get("source_event"))
         if src_ts:
