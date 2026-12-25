@@ -923,7 +923,7 @@ def _block_new(ws_id, book):
 
 
 #: 不是「定字」的裁定（无法识别、图形、跳过、判无字）：这一级说了「不是字」，盖过更低级别的字裁定（史記 04 u1862/u1870：用户裁 figure、模型写 垣，结果保 □）
-NONCHAR_KINDS = ("figure", "fig", "unrec", "skip", "nochar")
+NONCHAR_KINDS = ("figure", "fig", "unrec", "skip", "nochar", "not_a_char", "damaged")   # 12-25 加 not_a_char／damaged（用户在网站点「不是字」「残损」；以前只认前五种，这两种裁定被当成没有裁定）
 
 
 def _row_vol(r: dict) -> int | None:
