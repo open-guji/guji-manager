@@ -60,3 +60,10 @@ def test_without_products_cut_is_unchecked(tmp_path):
     v = C.Vol("b", "1", _loader({"7:1:1": _x([100, 0, 200, 100]), "7:2:1": _x([300, 0, 400, 100])}))
     r = C.locate(v, 1)
     assert r["结论"] == "一致" and r["切法"] == "未核"
+
+
+def test_negative_slot_address_is_accepted(tmp_path):
+    """列首补插的格号是负数（后汉书 19:8:-1a），不能在解析格号时报错退出。"""
+    v = _vol(tmp_path, {"7:1:-1a": _x([100, 0, 200, 100])})
+    cut, why = C.which_cut(v, "7:1:-1a", v.box["7:1:-1a"])
+    assert cut == "核不上" and "不猜" in why
