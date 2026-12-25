@@ -458,3 +458,33 @@ def test_nonchar_ticket_superseded_by_later_user_char(tmp_path):
     (d / "3.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     got = H.nonchar_tickets_local(tmp_path, "3")
     assert (("3", 4622) not in got) and (("3", 5) in got)
+
+
+def test_ledger_recut_compares_cell_box_not_page_sha(monkeypatch):
+    """票后账里多一行但这个 u 的框没变：不算重切（KX 康熙03 u2860）；框变了或 u 没了才算（GM3 12-25）。"""
+    from guji_manager import human_follow as H
+    import guji_manager.cell_ref as CR
+    import guji_manager.uid.ledger as LB
+
+    def line(ts, sha, box, m=None):
+        return {"page": "5", "ts": ts, "cells_sha": sha, "map": m if m is not None else {"3:5:1:1": 7}, "boxes": {"3:5:1:1": box}}
+
+    class Led:
+        def __init__(self, lines):
+            self.lines = lines
+    cases = {
+        "same": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [11, 10, 50, 51])],
+        "moved": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [10, 40, 50, 50])],
+        "gone": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [10, 10, 50, 50], m={})],
+    }
+    cur = {}
+    monkeypatch.setattr(CR, "_ledger", lambda b: Led(cur["l"]))
+    monkeypatch.setattr(LB, "ledger_book_name", lambda v: v)
+    monkeypatch.setattr(LB, "is_view", lambda d: False)
+    out = {}
+    for k, ls in cases.items():
+        cur["l"] = ls
+        out[k] = H.ledger_recut_after("3", 5, "2026-12-10", 7)
+    assert out == {"same": False, "moved": True, "gone": True}
+    cur["l"] = cases["same"]
+    assert H.ledger_recut_after("3", 5, "2026-12-10") is True      # 没给 u：退回比页指纹

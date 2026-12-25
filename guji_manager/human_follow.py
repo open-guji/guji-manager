@@ -102,8 +102,22 @@ def rehung_ok(evidence, decision_valid: bool, cause: str) -> bool:
 NONCHAR_TICKET_KINDS = ("seg_defect", "unrec", "damaged")
 
 
-def ledger_recut_after(vol: str, page: int | None, ts: str) -> bool:
-    """这一页在 ts 之后重切过（账里 ts 之后有一行切分指纹和之前的现行行不同）。读不到账／页＝False（按没重切算，保守）。"""
+BOX_TOL = 3     # 框四个数（x,y,w,h，像素）任一变化超过它才算框变了（KX 12-25：账里有新切分行≠框真的变了）
+
+
+def _box_of_u(line: dict, u: int):
+    """账行里这个 u 的框 [x,y,w,h]；行里没有这个 u（格作废／合并）返回 None。"""
+    m = line.get("map") or {}
+    bx = line.get("boxes") or {}
+    for addr, uu in m.items():
+        if uu == u:
+            return bx.get(addr)
+    return None
+
+
+def ledger_recut_after(vol: str, page: int | None, ts: str, u: int | None = None) -> bool:
+    """这一格在 ts 之后重切过。给了 u：比票时现行行与之后各行里**这个 u 的框**（任一数变化超过 BOX_TOL 像素，或这个 u 在之后某行没了＝重切；
+    账里只多一行、框没变不算）。没给 u、或票时行里找不到这个 u 的框：退回比页的切分指纹。读不到账／页＝False（按没重切算，保守）。"""
     try:
         import importlib
         _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
@@ -116,6 +130,14 @@ def ledger_recut_after(vol: str, page: int | None, ts: str) -> bool:
         after = [d for d in rows if str(d.get("ts") or "") > ts]
         if not after:
             return False
+        if u is not None and before:
+            b0 = _box_of_u(before[-1], int(u))
+            if b0 is not None:
+                for d in after:
+                    b1 = _box_of_u(d, int(u))
+                    if b1 is None or any(abs(float(x) - float(y)) > BOX_TOL for x, y in zip(b0, b1)):
+                        return True
+                return False
         base = str((before[-1] if before else {}).get("cells_sha") or "").split("+", 1)[0]
         return any(str(d.get("cells_sha") or "").split("+", 1)[0] != base for d in after)
     except Exception:  # noqa: BLE001
@@ -125,7 +147,10 @@ def ledger_recut_after(vol: str, page: int | None, ts: str) -> bool:
 def nonchar_ticket_block(v: dict, nc_prior: dict, recut=None) -> str | None:
     """同 u 有用户切坏／认不出／残坏票、且票之后这一页没重切过：AI 字不落，留待审（只认字票的闸漏了这三种）。返回原因或 None。"""
     key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
-    recut = recut or ledger_recut_after
+    u = int(v["u"]) if isinstance(v.get("u"), int) else None
+    if recut is None:
+        def recut(vol, page, ts):                       # noqa: E306
+            return ledger_recut_after(vol, page, ts, u)
     for t in (nc_prior or {}).get(key) or ():
         if not recut(v.get("_vol"), t.get("page"), t.get("ts") or ""):
             return f"同 u 有用户「{t['kind']}」票（{str(t.get('ts') or '')[:10]}）且之后没有重切，AI 字不落，留待审"
