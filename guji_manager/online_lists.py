@@ -249,8 +249,9 @@ def auto_land_held(ws: str | None) -> str | None:
     hold: dict = {}
     try:
         hold = dict(json.loads((Path(__file__).parent / "config" / "auto_land_hold.json").read_text(encoding="utf-8")).get("hold") or {})
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as e:
+        # 暂缓表读不到（安装包缺 config/auto_land_hold.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
+        return f"config/auto_land_hold.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
     for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
         if tok.startswith("-"):
             hold.pop(tok[1:], None)

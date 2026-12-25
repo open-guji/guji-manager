@@ -378,3 +378,11 @@ def test_run_writes_fixed_book_on_new_event(tmp_path):
     assert res[0]["结果"] == "写", res
     new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
     assert new[0].target.book == "2" and new[0].payload["supplement_of"] == ev.id
+
+
+def test_run_refuses_when_tongjia_table_unreadable(monkeypatch):
+    """装包缺 non_variant_pairs.json：通假那一条没法核，命令一律不写（不当空表放过）。"""
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    with pytest.raises(SystemExit):
+        B.run([_row()], FakeLog([_ai()]), WS, Ctx(), apply=False)
