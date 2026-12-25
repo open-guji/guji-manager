@@ -425,3 +425,18 @@ def test_old_event_without_level_refused_when_central_has_none():
     for ids in (set(), None):
         r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx(ids), "now")
         assert r == "跳过" and "对不上" in why
+
+
+def test_old_event_without_level_actor_user_never_ai():
+    """actor=user 的无级别老事件按人裁看：即使中心库同格有 level=ai 的行，也不当 AI 补依据。"""
+    old = _old_nolevel("17", "17:91:8:1")
+    old.actor = "user"
+    r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx({old.id}), "now")
+    assert r == "跳过"
+
+
+def test_old_event_without_level_book_not_guessed():
+    """book 为空而格键首段与清单行册号对不上：不补册号、不放。"""
+    old = _old_nolevel("17", "18:91:8:1")
+    r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx({old.id}), "now")
+    assert r == "跳过"

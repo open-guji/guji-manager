@@ -1,0 +1,1 @@
+- basis-supplement：无 level 的老事件若 actor=user，不借中心库同格 level=ai 升成 AI，一律按人裁看、跳过（GM2 复审 657f662f，总管 12-25）；补测 book 为空而格键册号对不上时不补册号、不放。

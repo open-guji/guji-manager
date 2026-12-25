@@ -286,7 +286,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     central_ai = False
     if not ais:
         # 老事件（如 11-27 史記 SJ-ai-release，actor=model、payload 没有 level）本地认不出 AI 级：以中心库同格 level=ai 为准；两边都没有仍拒
-        cand = [e for e in mine if (e.payload or {}).get("shape") == ai and not (e.payload or {}).get("level") and event_level(e) != "human"]
+        cand = [e for e in mine if (e.payload or {}).get("shape") == ai and not (e.payload or {}).get("level") and event_level(e) != "human" and getattr(e, "actor", None) != "user"]      # actor=user 的无级别老事件按人裁看，不借中心库级别升成 AI（总管 12-25）
         cids = ctx.central_ai_ids(vol) if cand and hasattr(ctx, "central_ai_ids") else None
         ais = sorted((e for e in cand if cids and e.id in cids), key=lambda e: e.ts)
         central_ai = bool(ais)
