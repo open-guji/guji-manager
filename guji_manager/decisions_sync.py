@@ -258,6 +258,7 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
     if not files:
         return out
     client = client or DecisionsClient(branch=branch)
+    from . import old_key_guard
     for f in files:
         rows = _read_lines(f)
         out["rows"] += len(rows)
@@ -271,12 +272,20 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
                     r["ws"] = ws
                 inputs.append(decision_submit_input(r))
             check_keys(inputs)
-            res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
+            conf = old_key_guard.check(ws, inputs, client, raise_=False)   # 旧格号重录／keep-human 没有 u：这几条不写，列单（12-25 殿本 06 册）
+            conf_ids = {str(b["id"]) for b in conf}
+            if conf:
+                lst = f.with_name(f.name + ".旧号重录.tsv")
+                lst.write_text("id\t册\t格号\tu\t字\t原因\t已有\n" + "".join(
+                    f"{b['id']}\t{b['book']}\t{b['cellKey']}\t{b['u']}\t{b['value']}\t{b['why']}\t{';'.join(b['with'])}\n" for b in conf), encoding="utf-8")
+                out.setdefault("old_key_conflicts", []).extend(conf)
+            inputs = [i for i in inputs if str(i.get("id")) not in conf_ids]
+            res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"]) if inputs else {"inserted": 0, "rejected": []}
         except (DecisionError, KeyError, ValueError) as e:
             out["failed"].append({"file": f.name, "error": str(e)[:300]})
             continue
         out["inserted"] += res["inserted"]
-        bad = rejected_ids(res)
+        bad = rejected_ids(res) | conf_ids
         ok_rows = [r for r in rows if str(r.get("id")) not in bad]
         by_book: dict[str, list[dict]] = defaultdict(list)
         for r in ok_rows:
@@ -284,8 +293,8 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
         _merge_into_files(root, by_book)
         if bad:                              # 被拒的行不并进本机、不丢：pending 文件只留这几行，报出原因，改好再推
             _write_rows(f, [r for r in rows if str(r.get("id")) in bad])
-            out.setdefault("rejected", []).extend(res["rejected"])
-            out["failed"].append({"file": f.name, "error": f"{len(bad)} 行被中心库拒收（见 rejected），其余已写入；被拒行留在 pending"})
+            out.setdefault("rejected", []).extend(res.get("rejected") or [])
+            out["failed"].append({"file": f.name, "error": f"{len(bad)} 行被拒（中心库拒收见 rejected；旧号重录见 old_key_conflicts 与 .旧号重录.tsv），其余已写入；被拒行留在 pending"})
         else:
             f.unlink()
     return out
@@ -300,6 +309,8 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
     check_keys(inputs)
+    from . import old_key_guard
+    old_key_guard.check(ws, inputs, client)      # 旧格号重录：拒写（抛 OldKeyConflict，列单在消息里）
     res = client.submit_many(inputs, by=by, caller_kind="script")
     if res.get("rejected"):                  # 不静默丢行：调用方（land-web、divert）见异常就不动原文件
         raise ValueError(f"{len(res['rejected'])} 条决定被中心库拒收：{res['rejected'][:5]}")
