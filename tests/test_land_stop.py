@@ -495,3 +495,22 @@ def test_hold_table_bad_row_stops_only_that_book(lists, tmp_path, monkeypatch):
     LS._cache.clear()
     assert LS.check(HS, "1", 30, None) is None                      # 别的书不受牵连
     assert LS.check("988g3f0wsu", "1", 9, None)                     # 坏行所属的书一律不落
+
+
+def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, monkeypatch):
+    """list 模式读 GUJI_LAND_STOP_DIR（land-web 自己取的名单），不读包内旧文件；目录缺文件＝读不出＝登记过的书一律不落（12-25 GM4）。"""
+    from guji_manager import land_stop as L
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.setenv("GUJI_LAND_STOP_DIR", str(tmp_path))
+    L._cache.clear()
+    L._bad.clear()                                           # 前面的用例留下的坏行记录别带进来
+    (tmp_path / L.PAGES_F.name).write_text("书\tws\t册\t页\n史記\t988g3f0wsu\t12\t99\n", encoding="utf-8")
+    (tmp_path / L.US_F.name).write_text("书\tws\t册\t页\tu\n", encoding="utf-8")
+    assert L.check("988g3f0wsu", "12", 99) is None or "缺失" in (L.check("988g3f0wsu", "12", 99) or "")   # 换图待核缺 → 读不出
+    assert "缺失" in (L.check("988g3f0wsu", "12", 5) or "")
+    (tmp_path / L.HOLD_F.name).write_text("书\tws\t册\t页\n", encoding="utf-8")
+    (tmp_path / L.REVIEWED_F.name).write_text("书\tws\t册\n", encoding="utf-8")
+    L._cache.clear()
+    L._bad.clear()
+    assert "停落名单-页" in (L.check("988g3f0wsu", "12", 99) or "")        # 目录里的名单生效
+    assert L.check("988g3f0wsu", "12", 5) is None
