@@ -248,6 +248,9 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": note,
            "files": nfiles, "steps": per, "bytes": len(data), "parts": parts,
            "pack_sha256": hashlib.sha256(data).hexdigest()}
+    if not steps or any(x in steps for x in ("rare_candidates", "glyph_candidate", "glyph_candidate_late")):
+        from ..ops import index_gate        # 罕见字索引版本进包记录，验收可核（CV0 12-25）
+        man["rare_index"] = index_gate.stamp(book)
     if purity is not None:
         man["purity"] = purity
     if page_check is not None:

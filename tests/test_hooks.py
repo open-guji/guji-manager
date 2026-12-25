@@ -18,6 +18,7 @@ def test_register_fills_all_points():
 
 
 def test_prepare_skips_rare_index_unless_step_runs(monkeypatch):
+    monkeypatch.setenv("GUJI_INDEX_GATE", "0")
     calls = []
     for name in ("ensure_glyph_pin", "ensure_model_pin", "ensure_corpus_files"):
         monkeypatch.setattr(H.prep, name, lambda book, n=name: calls.append(n))
@@ -95,6 +96,7 @@ def test_products_dir_same_as_workspace_is_not_scratch(monkeypatch, tmp_path):
 def test_prepare_pulls_emb_pack_for_on_demand_3c(monkeypatch):
     """按需 3c（glyph_candidate_late，CV3 12-22）同样要全字表向量包。"""
     calls = []
+    monkeypatch.setenv("GUJI_INDEX_GATE", "0")
     for name in ("ensure_glyph_pin", "ensure_model_pin", "ensure_corpus_files"):
         monkeypatch.setattr(H.prep, name, lambda book: None)
     monkeypatch.setattr(H.prep, "ensure_emb_pack", lambda: calls.append("emb"))
