@@ -3789,11 +3789,18 @@ def cmd_book_text(a, books: list[str]) -> int:
             continue
         _worktree(src, wt)
         ch = _chapter(b)
+        fill_pages = None
+        if getattr(a, "only_pages", None):          # 页单换包：范围外的页不动、待审首选字也只填范围内（land --only-pages 同口径）
+            if len(books) != 1:
+                raise SystemExit("✗ --only-pages 一次只能换一册")
+            from .. import land_text as _LT
+            fill_pages = _LT.parse_scope(a.only_pages)
+            export = _LT.restrict_export(export, book_text=src, text_id=a.text_id, chapter=ch, pages=fill_pages)
         r = do_book(wt, ws, b, a.text_id, export, note=a.note or f"{b} 换包（{export.parent.name}），增删格按格级对照表落 book-text",
                     push=a.push, pending=pending_cells_of(ws, a.text_id, ch), out_dir=out_root / b,
                     glyph_db=Path(a.glyph_db) if getattr(a, "glyph_db", None) else None, open_pr_=not getattr(a, "no_pr", False),
                     cv=Path(a.cv) if getattr(a, "cv", None) else None,
-                    provenance=getattr(a, "provenance", None))
+                    provenance=getattr(a, "provenance", None), fill_pages=fill_pages)
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
         if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
             # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
