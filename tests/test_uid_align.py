@@ -65,3 +65,24 @@ def test_revive_gone_used_by_book(tmp_path):
     led.append(r["lines"])
     led2 = Ledger.load(B, tmp_path)
     assert verify(led2) == [] and led2.cell_of(10) == f"{B}:5:1:1" and 50 in led2.retired() and 10 not in led2.retired()
+
+
+def _led_boxes(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10]})])
+    return led
+
+
+def test_tail_blank_retired_when_covered(tmp_path):
+    led = _led_boxes(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}
+    pk = {"5:1:1": "甲"}
+    # 旧 5:2:2 的位置被新格盖住 → 退役 u11，不拒
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, decided_u=set(), carded_u=set())
+    assert r["probs"] == [] and r["tail_retired"] == [("5:2:2", 11)] and 11 in r["gone"]
+    # 有卡：照旧拒
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, carded_u={11})
+    assert any("没配上" in x for x in r["probs"])
+    # 没盖住／算不出位置：拒
+    assert plan(led, 5, bt, pk, cut_boxes={"5:1:1": [50, 50, 5, 5]})["probs"]
+    assert plan(led, 5, bt, pk)["probs"]

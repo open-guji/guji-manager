@@ -86,8 +86,14 @@ def _cols(cells: dict[str, str]) -> dict[int, list[tuple[str, str]]]:
     return {col: [(a, c) for _, a, c in sorted(v, key=lambda x: (x[0][2], x[0][3]))] for col, v in out.items()}
 
 
+def _center_in(b, boxes) -> bool:
+    cx, cy = b[0] + b[2] / 2, b[1] + b[3] / 2
+    return any(x[0] <= cx <= x[0] + x[2] and x[1] <= cy <= x[1] + x[3] for x in boxes)
+
+
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
-         *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, by: str = "GM2") -> dict:
+         *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
+         by: str = "GM2") -> dict:
     """纯函数。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
     ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
@@ -150,6 +156,18 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
             probs.append(f"新格 {k} 被配了 {n} 次（不一对一）")
     # 3. 闸
     miss = [a for a in bt_u if a not in p_of_a]
+    # □ 尾格（无字、无裁定、无卡）新包没有对应格：旧位置中心被已配上的新格盖住 → 号退役（记录进清单）；
+    # 其余（有没有字墨要看图、位置算不出）一律照旧拒，不硬判（CV0/协调者 12-25 口径，保守）
+    tail_retired: list[tuple[str, int]] = []
+    old_cell = {u: a for a, u in old.items()}
+    new_boxes = [v for k, v in (cut_boxes or {}).items() if k in {kk for _, kk in pairs}]
+    for a in list(miss):
+        u, c = bt_u[a], bt_chars.get(a)
+        if _real(c) or u in (decided_u or set()) or u in (carded_u or set()):
+            continue
+        ob = (row.get("boxes") or {}).get(f"{book}:{old_cell.get(u)}") if u in old_cell else None
+        if ob and new_boxes and _center_in(ob, new_boxes):
+            tail_retired.append((a, u)); miss.remove(a)
     for a in miss:
         c = bt_chars.get(a)
         probs.append(f"{'实字丢' if _real(c) else '空位'}：书文 {a}（u{bt_u[a]}，字 {c}）没配上包里的格：公开号会丢，不写")
@@ -173,8 +191,9 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
             new[f"{book}:{k}"] = bt_u[a]
     paired_k = {k for _, k in pairs}
     # 账里不在书文的号：原址没被占就保留，被占就退役
-    gone: list[int] = []
-    bt_us = set(bt_u.values())
+    revive -= {u for _, u in tail_retired}
+    gone: list[int] = [u for _, u in tail_retired if u not in ret]
+    bt_us = set(bt_u.values()) - {u for _, u in tail_retired}
     keep_extra: dict[str, int] = {}
     for a, u in old.items():
         if u in bt_us:
@@ -216,7 +235,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired,
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 
