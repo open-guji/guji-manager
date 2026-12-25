@@ -790,6 +790,8 @@ def disk_report(ws: Path, book_text: str | None) -> None:
 def cmd_land(a) -> int:
     from .swap import chapter_of, parse_books
     ws = Path(a.workspace).resolve()
+    if getattr(a, "book_text", None) and not os.environ.get("GUJI_BOOK_TEXT"):
+        os.environ["GUJI_BOOK_TEXT"] = str(a.book_text)      # land 自己拿着书文仓路径（--text 带的），对账关卡前核书文 □ 用它，不用每台机器另设
     if a.disk_report:
         disk_report(ws, a.book_text)
         return 0
