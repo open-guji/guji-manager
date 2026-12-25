@@ -297,7 +297,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         lt = c.get("lib_top")
         lib1 = (lt[0] if lt else None) or c.get("machine")
         hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
-                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id")) if same else None
+                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur")) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
         if hold:
@@ -307,7 +307,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
                          **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
-                         ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "",
+                         ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
@@ -327,7 +327,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     from .codepoint_canon import canon_release
     payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
                "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
-    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag") if r.get(k)})
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur") if r.get(k)})
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹

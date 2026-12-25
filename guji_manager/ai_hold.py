@@ -905,7 +905,51 @@ def user_nod(ws: str, event_id, vol, u, new: str, cur: str) -> dict | None:
     return row
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False) -> str | None:
+_QUOTE_RE = _re.compile(r"「[^」]{4,}」")
+
+
+def wenyi_overwrite_books() -> frozenset:
+    """开了「AI 文意改书文已有字」的书（按书配置，缺省空＝没有书开）：``config/ref_coord_tier.json`` 的 ``ai_overwrite_wenyi_books``；
+    env ``GUJI_AI_OVERWRITE_WENYI_BOOKS=书id,书id`` 整个替换（空串＝全关）。书 id 与 land-web 传给闸的 ``book`` 同口径（工作区书号）。
+    用户 12-24 只答了「含义不同的形近字、AI 文意很有把握、和整理本不同」，没明说可改掉书文已有的字——要用户在 GUJI-886 明确后才开（协调者 12-25）。"""
+    import os
+    env = os.environ.get("GUJI_AI_OVERWRITE_WENYI_BOOKS")
+    if env is not None:
+        return frozenset(x.strip() for x in env.split(",") if x.strip())
+    try:
+        from .cand_gate import _tier_cfg
+        return frozenset(str(x) for x in (_tier_cfg().get("ai_overwrite_wenyi_books") or []))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def wenyi_overwrite_why(cur, new, *, book=None, basis_class=None, basis_note=None, machine=None, ow_ev=None, human=None) -> str | None:
+    """这本书开了「文意改现字」时，AI 文意字 ``new`` 能不能改掉书文现字 ``cur``：**None＝可以改**；否则返回第一个不满足的条件。
+    五个条件缺一不可（读不到＝不满足，宁拦不放）：
+    ① 不是同义异体、通假／异义对（这两类在调用本函数前已拦，机器首选不同字的通假对也已拦）；
+    ② ``basis_class=文意``，依据说明里带原文引句（「…」≥4 字）——文意要能被复核；
+    ③ 多路一致且高把握：文意路 conf=high 且字＝new，语言模型路字＝new 且 p≥0.9，有看图读法的每一路也都读 new（没有看图读法不扣）；
+    ④ 本格没有人裁／读者票（``human`` 必须明确是 False；None＝不知道＝不放）；
+    ⑤ 图上不是清楚的现字：现行包里机器首选字≠现字（机器首选就是现字＝整理本、参校本、机器都读成现字时，刻本本身就是这个字的可能最大，
+       那是刻本异文，不是认错；读不到机器首选＝不放）。"""
+    if not (book and str(book) in wenyi_overwrite_books()):
+        return "该书没开「文意改现字」"
+    if basis_class != BC.WENYI or not _QUOTE_RE.search(basis_note or ""):
+        return "文意改现字要 basis_class=文意且依据里带原文引句「…」"
+    ev = ow_ev or {}
+    w, lm = ev.get("wenyi") or {}, ev.get("lm") or {}
+    if not (w.get("char") == new and w.get("conf") == "high" and lm.get("char") == new and isinstance(lm.get("p"), (int, float)) and lm["p"] >= 0.9):
+        return "文意路、语言模型路没有都在高把握下读出同一个字"
+    if any(r.get("char") != new for r in (ev.get("vision_reads") or []) if isinstance(r, dict)):
+        return "有看图读法与 AI 字不同"
+    if human is not False:
+        return "本格有人裁／读者票（或查不到）"
+    if not machine or machine == cur:
+        return "图上是清楚的现字（机器首选＝现字或读不到）：疑刻本异文，留现字挂待审"
+    return None
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
@@ -943,7 +987,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         basis = "wenyi"                    # 依据说明写了文意／全书固定写法：改现字按文意的规矩走（混用字组可改，其余留现字）
     if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
+    _ow = wenyi_overwrite_why(cur, new, book=book, basis_class=basis_class, basis_note=basis_note, machine=machine, ow_ev=ow_ev, human=human)
+    if _ow is None:
+        return None                                    # 按书开的「文意改现字」：条件全齐才放（缺省没有书开，见 wenyi_overwrite_why）
     from .cand_gate import keep_existing_exempt        # 混用字组：cv wenyi.json wenyi_kind=mixed 的 global 组（未末 partial、其他形近异义组不算）
     if keep_existing_exempt(cur, new, book=book):
         return None
-    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）"
+    return f"AI 文意不改书文已有字：现字「{cur}」≠ AI 字「{new}」，留现字挂待审（CV0 12-24）" + (f"；文意改现字未过：{_ow}" if book and str(book) in wenyi_overwrite_books() else "")
