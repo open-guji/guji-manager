@@ -3753,6 +3753,18 @@ def cmd_book_text(a, books: list[str]) -> int:
                         print(f"{b}\t⚠包里 {len(_gw)} 页有重影格／空栏切成格（{' '.join(str(x) for x in sorted(_gw)[:20])}），先只告警；明细 python3 -m guji_manager.ops.ghost_cells", file=sys.stderr)
             except Exception as _e3:  # noqa: BLE001
                 res[b]["重影空栏"] = f"没查成：{type(_e3).__name__}: {_e3}"
+            try:      # 12-25：终包须盖住账现行格（只告警；ops/ledger_vs_pack）
+                from ..ops import ledger_vs_pack as _LP
+                from .. import page_gate as _PG2
+                _led2 = _PG2.load_local_ledger(ch)
+                _pd2 = pack_dir_of(ws, ch)
+                if _led2 is not None and _pd2 is not None:
+                    _u = _LP.uncovered(_led2, _pd2.parent, _pd2.name, json.loads((_bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json").read_text(encoding="utf-8")))
+                    res[b]["终包未盖账现行格"] = _u if "error" in _u else {"格数": len(_u["cells"]), "书文在用": len(_u["book_uses"]), "可退": len(_u["free"]), "页": list(_u["pages"])[:40]}
+                    if "error" not in _u and _u["cells"]:
+                        print(f"{b}\t⚠终包没有、账里仍现行的格 {len(_u['cells'])} 个（书文在用 {len(_u['book_uses'])}、可退 {len(_u['free'])}）：先 uid advance 用终包再入一次退号才算收尾", file=sys.stderr)
+            except Exception as _e4:  # noqa: BLE001
+                res[b]["终包未盖账现行格"] = f"没查成：{type(_e4).__name__}: {_e4}"
             res[b]["blank_cards"] = _t
             res[b]["收尾"] = "完成" if _t["done"] else "未收尾（□ 卡没补齐或检查没做成）"
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)
