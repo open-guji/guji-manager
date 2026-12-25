@@ -273,6 +273,9 @@ def cmd_align_page(a) -> None:
     from . import align as _al, booktext, source
     from .adopt import bt_cells
     from .ledger import Ledger, verify
+    if a.write and not os.environ.get("GUJI_ALIGN_PAGE_WRITE_OK", "").strip():
+        sys.exit("✗ align-page --write 现在只许干跑：正式写账要等用户点头（账改了而书文还没按对照表换，两边格号会暂时对不上）。"
+                 "用户答复后设 GUJI_ALIGN_PAGE_WRITE_OK=<答复的出处> 再写（GM2 12-25，总管令）。")
     _ws(a)
     led = Ledger.load(a.book)
     if not led.exists:

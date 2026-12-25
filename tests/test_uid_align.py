@@ -86,3 +86,15 @@ def test_tail_blank_retired_when_covered(tmp_path):
     # 没盖住／算不出位置：拒
     assert plan(led, 5, bt, pk, cut_boxes={"5:1:1": [50, 50, 5, 5]})["probs"]
     assert plan(led, 5, bt, pk)["probs"]
+
+
+def test_align_page_write_refused_without_ok(monkeypatch):
+    """--write 在用户答复前一律拒（GM2 12-25，总管令）：没设 GUJI_ALIGN_PAGE_WRITE_OK 就退出，一行都不写。"""
+    import argparse
+    import pytest
+    from guji_manager.uid import cli
+    monkeypatch.delenv("GUJI_ALIGN_PAGE_WRITE_OK", raising=False)
+    a = argparse.Namespace(book="28", page=1, book_text=None, products="/nope", out=None, by=None, write=True, workspace=None)
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_align_page(a)
+    assert "只许干跑" in str(e.value)
