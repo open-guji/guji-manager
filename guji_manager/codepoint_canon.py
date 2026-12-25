@@ -40,7 +40,8 @@ _FORCE: frozenset | None = None
 
 def _read_pairs(name: str) -> frozenset:
     from pathlib import Path
-    f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / name
+    from . import ai_hold_dir as _ahd
+    f = _ahd.resolve(Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / name)   # 读不到名单目录＝抛 TablesUnavailable，不当空表
     pairs = set()
     try:
         for ln in f.read_text(encoding="utf-8").splitlines():
@@ -65,7 +66,8 @@ def hold_pairs() -> frozenset:
     global _HOLD
     if _HOLD is None:
         from pathlib import Path
-        f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / "暂不归一.tsv"
+        from . import ai_hold_dir as _ahd
+        f = _ahd.resolve(Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "canon_hold" / "暂不归一.tsv")
         pairs = set()
         try:
             for ln in f.read_text(encoding="utf-8").splitlines():

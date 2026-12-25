@@ -15,6 +15,12 @@ def _allow_anon_submit(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_ai_hold_guard_network(monkeypatch):
+    """tools/dianjiao 名单测试默认只读本机检出，不联网取 dev。"""
+    monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")   # 名单只读本机检出，不联网取 dev（专测 ai_hold_dir 的用例自己改）
+
+
+@pytest.fixture(autouse=True)
 def _fake_owner_ids(monkeypatch):
     """本人名单一律用假号（真名单不进仓，见 owner_ids）。"""
     from guji_manager import owner_ids
