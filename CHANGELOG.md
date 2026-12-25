@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.175] - 2026-12-25
+
+> 发版说明（GM2）：0.8.175 ＝ 0.8.174＋六笔，主要是**对账误关待审卡的修复**（84c4bc6a）。⚠️ 跑对账（guji pending-settle、执行机上 GUJI_PENDING_SETTLE_S）的机器请升到本版；未升前开着对账会把已撤回的落定当落定、误关待审卡。另：出包前检查（罕见字索引，70cdcd99＋7d84f41c）随本版：出包机缺字体、或罕见字索引对不上发布版时会停单并写明原因，GUJI_INDEX_GATE=0 可临时关；存包前再核内容不符不存包。测试改动（79468ab8）只改用例，不影响行为。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- 测试：存包相关 7 个用例（test_pack_purity、test_pack_unchanged、test_products_diff_pack_p5）改用假包，干净 CI 机拉不到发布版向量包也不再红（cv v0.12.41 CI）；出包前检查本身没改、不放松，新增一条单测钉住「拉不到发布版向量包必停」。
+- 出包前检查（CV0 12-25）：跑罕见字候选／3c 的单，起跑前核字体齐全（缺的先 `guji font fetch`）、本机罕见字索引版本在 cv 发布清单里；对不上就停单（退出码 2），不再拿残缺字体现建索引。索引备好后再按内容核：条数＝字表−渲染失败字、行向量与发布包差 ≤0.02，否则停单。存包 manifest 记 `rare_index`（版本、各表条数与校验值）。`GUJI_INDEX_GATE=0` 关闭。
+- 索引表盘上缺时先从发布版向量包拉取落成（没有 torch 也行）；有字不在包里的留给 cv 现建，存包前再核一次内容，不符不存包。manifest `rare_index.tables[]` 记每张表的条数、校验值、来路（拉取／现建）。
+- 新增只读检查 ops/none_vote_check.py：点选页（pick2／refvotes／整簇页）点了『都不是／看不清』后，书文仍是被否的字、又没有开着的待审卡、也没有点选之后的人裁＝漏挂；输入 --events 事件.jsonl 或 --tsv 点选表，--out 出清单，漏挂>0 退出码 3；--open --apply 对漏挂格调 reopen_cards 开卡。reopen_cards 加 note／src 参数。GM4 收票后调用并报警。(GM2 12-25，CV0 代 A20 要求)
+- `uid rewrite-from-book-text`：包比书文多的只是空位格（slot<0）不再整页拒；账里有、书文没有、原址仍是包里空位格的号留在原址（不退役不改号），只把框和 cells_sha 换成 main 包的；stat 加「号变」「框变」「包空位格忽略」。(GM2 12-25，后汉书32 p51 第 6 列框比号晚一格)
+- 对账（settle_sync，GM4）：判「已落定」时丢掉被更晚的撤回（kind=skip＋retract，同 u、同格键）覆盖的裁定，所有类型一样；此前撤回后的认不出裁定仍被当落定，会误关待审卡（史記 17 张）。已被误关的卡由 GM4 重开。
+
 ## [0.8.174] - 2026-12-25
 
 > 发版说明（GM2）：0.8.174 ＝ 0.8.173＋两笔，**取代 0.8.172 的会员票口径**：用户 12-25 20:14:51Z 在 GM4 项目卡上选「所有书都按最新的走」（cmsg_011JpjHKnSssr3vWRrBWnBVd1zyy2ahDqKuEWCisinhzZh），editor／reviewer／admin 会员票与本人人裁不同按时间最新的一票走；读者票、匿名号的票仍不盖本人人裁。比时间用原票时刻（vote_ts），不用行的落库时刻。**0.8.172 别拿来跑收单和 land-web，请用 0.8.174**（执行机派单不涉及收票的照跑）。已按最新票改好的格不退回；0.8.172 期间被拦进待核的票，新版上线后照常落。仍请设 GUJI_DATA_SNAPSHOT=0。
