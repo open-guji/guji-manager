@@ -8,7 +8,7 @@
 
 ## [0.8.150] - 2026-12-25
 
-> 发版说明（GM2）：**0.8.150**——康熙复审卡关单（settle_sync 认无 u 老票）、旧格号重录闸整单连坐、换包首选字与新包不一致不写、□ 卡覆盖检查与换包收尾必做、land-web 读夹注载荷、cv v0.12.34 底库下限 b49（CV_PIN 升 v0.12.34）。关卡规则（--book-text／GUJI_BOOK_TEXT）缺省不启用。删行闸仍未带。
+> 发版说明（GM2）：**0.8.150**——康熙复审卡关单（settle_sync 认无 u 老票）、旧格号重录闸整单连坐、换包首选字与新包不一致不写、□ 卡覆盖检查与换包收尾必做、land-web 读夹注载荷、cv v0.12.34 起底库下限 b49（CV_PIN 仍是 v0.12.33，等 CV0 的 v0.12.35）、三位册号 basis-supplement 误跳修复、basis-supplement 事件 book 空时取册。关卡规则（--book-text／GUJI_BOOK_TEXT）缺省不启用。删行闸仍未带。
 
 - 新增只读检查 `python3 -m guji_manager.ops.blank_cards`：书文里的 □ 格逐格分类（标记／有卡／卡格号错／已落定／无卡，无卡再按卡史「机器关卡／从无卡」与新包「包有字未放行／包已放行书文仍□／包无此格」分），`--cmds` 按包的待审原因分组打出 `guji pending add` 命令；读不到卡不当 0。页单换包后新增 □ 不会自动开卡（三国志 14 全册 □ 423、无卡 300），换包后跑一遍。
 - 新增 `python3 -m guji_manager.ops.blank_cards_watch`：「□ 没卡」按册计数并与基线比，涨了列格（换包后、每班 dev→main 合并后各跑一次，先只告警）。人裁／读者票裁定为残损、无字、图符的 □ 不算没卡，另列只计数；`swap/booktext.NONCHAR_KINDS` 加 `not_a_char`／`damaged`（以前只认 figure／fig／unrec／skip／nochar，网站点「不是字」「残损」的裁定被当成没有裁定）。
@@ -21,6 +21,8 @@
 - land-web：AI 事件载荷里 extra 顶层证据并进 `_ev.p`（同名键以 `_ev.p` 为准，只补缺的键），夹注点名批的 ctx／machine 读得到（c78bf337）。
 - 人裁残损／不是字等空值排除（NONCHAR_KINDS），`blank_cards_watch` 按册计数时不把它们算「□ 没卡」（098c065f）。
 - 夹注放行批、已复核批、康熙 04 点名批等数据表更新（tools/dianjiao/ai_hold）。
+- 修：三位册号的书（全上古文 001 等）basis-supplement 全部误跳——`ai_hold._unlanded_u_ok` 用归一后的册名「1」查 u_map，账键是「001」。新增 `uid.ledger.ledger_book_name(book)`：按账目录里实际的册名解析（原样有账用原样；否则按数值找唯一同号账；同号多本＝册名混用报错不猜），`_unlanded_u_ok` 改用它。manager 里其余自己归一册号的地方（basis_supplement._vol、land_stop._vol、pending_stats.vol_key 等）放 0.8.151 统一。
+- 补依据命令：事件 target.book 为空时册号也从格键首段／anchor 取（史記旧事件 395 格误报「u 对不上」）；加两位／三位／空册号测试。
 
 ## [0.8.149] - 2026-12-25
 

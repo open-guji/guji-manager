@@ -1,1 +1,0 @@
-修：三位册号的书（全上古文 001 等）basis-supplement 全部误跳——`ai_hold._unlanded_u_ok` 用归一后的册名「1」查 u_map，账键是「001」。新增 `uid.ledger.ledger_book_name(book)`：按账目录里实际的册名解析（原样有账用原样；否则按数值找唯一同号账；同号多本＝册名混用报错不猜），`_unlanded_u_ok` 改用它。manager 里其余自己归一册号的地方（basis_supplement._vol、land_stop._vol、pending_stats.vol_key 等）放 0.8.151 统一。
