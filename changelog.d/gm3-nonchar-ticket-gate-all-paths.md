@@ -1,1 +1,0 @@
-- AI 落字各路径统一判断：同 u 有用户切坏／认不出／残坏票、且票后该页没重切的格，collect 的 AI 落字与换包填 □ 也不落（与 land-web 同一函数 `human_follow.nonchar_held_cells`）。
