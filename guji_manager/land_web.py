@@ -381,7 +381,7 @@ human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
-WS_ALIAS = {"siku-zongmu": "96mid1ogzk"}       # 旧工作区名 → 书 ID（12-18 中心库殿本工作区改名为书 ID，旧名折成新名）
+from .textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
 
 
 def ws_of(db, text_id: str) -> str:
