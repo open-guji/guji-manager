@@ -3874,7 +3874,8 @@ def cmd_book_text(a, books: list[str]) -> int:
                     provenance=getattr(a, "provenance", None), fill_pages=fill_pages)
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review", "fill_detail")}
         if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
-            _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
+            if a.push:      # 干跑（不 --push）不写 manager 仓里的清单，免得干跑污染
+                _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
             # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
             try:
                 from ..ops import blank_cards as _BC
