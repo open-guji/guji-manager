@@ -36,7 +36,9 @@ def plan(led: Ledger, char: dict, cuts: dict, pages: list[int]) -> dict:
             continue
         want = {f"{book}:{a}" for a in bt}
         have = {c.id for c in cut.cells}
-        if want != have:
+        extra = have - want
+        blank_only = bool(extra) and not (want - have) and all(int(_CELL.match(k)["slot"]) < 0 for k in extra if _CELL.match(k))
+        if want != have and not blank_only:      # 包多的只是空位格（slot<0：列首尾空座）→ 书文本来就没有这些格，不算不一致（GM2 12-25，后汉书32 p51）
             skip[p] = f"书文格与 main 包切分不一致：书文多 {len(want - have)}、包多 {len(have - want)}（例 {sorted(want - have)[:2]}／{sorted(have - want)[:2]}）"
             continue
         new_map = {f"{book}:{a}": u for a, (u, _) in bt.items()}
@@ -53,6 +55,11 @@ def plan(led: Ledger, char: dict, cuts: dict, pages: list[int]) -> dict:
                 probs.append(f"u{u} 同时出现在第 {seen_new[u]} 页和第 {p} 页")
             seen_new[u] = p
         old = dict(row["map"])
+        # 账里有、书文没有的号，原址仍是包里的空位格（slot<0）且没被书文占：号留在原址（不退役、不改号），只换框（GM2 12-25，后汉书32 p51）
+        keep = {k: u for k, u in old.items() if u not in us and k in have and k not in new_map and (_CELL.match(k) and int(_CELL.match(k)["slot"]) < 0)}
+        for k, u in keep.items():
+            new_map[k] = u
+        us = list(new_map.values())
         lin, gone, rev, newn = [], [], [], []
         for u in sorted(set(old.values()) - set(us)):
             if u not in ret:
@@ -67,10 +74,10 @@ def plan(led: Ledger, char: dict, cuts: dict, pages: list[int]) -> dict:
                 newn.append(u)
         m = dict(sorted(new_map.items(), key=lambda kv: _key(kv[0])))
         chars = {f"{book}:{a}": c for a, (u, c) in bt.items() if c}
-        d = make_line(book, p, cut.cells_sha, m, boxes=cut.boxes or None, chars=chars or None, lineage=lin,
+        d = make_line(book, p, cut.cells_sha, m, boxes={k: v for k, v in (cut.boxes or {}).items() if k in m} or None, chars=chars or None, lineage=lin,
                       src=SRC, via={"rewrite_book_text": 1, "from": row["id"]})
         d["why"] = "撤回换包后按 book-text 重写本页账行（GM2 12-22）"
         lines.append(d)
         moved = sum(1 for k, u in new_map.items() if old.get(k) != u and u in old.values())
-        stat[p] = {"书格": len(m), "换格": moved, "退役": len(gone), "复活": rev, "补登新号": newn}
+        stat[p] = {"书格": len(m), "换格": moved, "号变": sum(1 for k, u in m.items() if old.get(k) != u), "退役": len(gone), "复活": rev, "补登新号": newn, "框变": sum(1 for k in m if (row.get("boxes") or {}).get(k) != (cut.boxes or {}).get(k)), "包空位格忽略": len(extra) if blank_only else 0}
     return {"lines": lines, "probs": probs, "skip": skip, "stat": stat}
