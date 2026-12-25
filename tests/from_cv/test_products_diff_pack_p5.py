@@ -3,6 +3,8 @@ import json
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("fake_rare_index_gate")   # 存包不核罕见字索引（见 tests/conftest.py）
+
 
 
 def _cell(page, col, pos, y, ch, state="admit", h=90):
