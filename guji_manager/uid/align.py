@@ -401,12 +401,13 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
             chars[f"{book}:{k}"] = c
         for a, k in mism:
             chars[f"{book}:{k}"] = bt_chars[a]
-        lin = [{"u": u, "revived": True} for u in sorted(revive)] + [{"u": u, "gone": True} for u in sorted(set(gone))] + [{"u": u, "new": True, "src": SRC} for u in add_u.values()]
+        jump = [{"u": u, "into": f, "was": f"into:{ret[u]['into']}"} for _, u, f in into_final if int(ret[u]["into"]) != f]   # 旧号留跳转：直接指向最终号（旧号不删、不再分给别的格）
+        lin = jump + [{"u": u, "revived": True} for u in sorted(revive)] + [{"u": u, "gone": True} for u in sorted(set(gone))] + [{"u": u, "new": True, "src": SRC} for u in add_u.values()]
         d = make_line(book, page, row.get("cells_sha"), m, boxes=boxes, chars=chars or None, lineage=lin, src=SRC,
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "into_retired": into_retired, "mism": mism, "pos": locals().get("shift_info"),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 
