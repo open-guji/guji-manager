@@ -186,7 +186,6 @@ def check_column(col: dict, gray: np.ndarray, predict: Callable, width: float | 
         return None
     lo, hi = np.percentile(gray[y0:y1:2, l0:l1:2], [2, 85])
     dark = hi - INK_LEVEL * max(30.0, float(hi - lo))      # 墨色阈按本列明暗定：淡印页的字也算墨
-    core_dark = hi - CORE_LEVEL * max(30.0, float(hi - lo))
 
     def ink(yy0: float, yy1: float, xx0: float, xx1: float, dark: float = dark) -> float:
         z = gray[int(max(0, yy0)):int(yy1), int(max(0, xx0)):int(xx1)]
@@ -195,6 +194,11 @@ def check_column(col: dict, gray: np.ndarray, predict: Callable, width: float | 
     cells = column_boxes(col)
     for c in cells:
         c.ink = ink(c.y0, c.y1, w - c.box[2], w - c.box[0])
+    # 大半空白的列，列内暗端取不到字墨（只取到界行、纸斑），空白会被当成有字；拿包里已有字框里的墨色作底（字貫 29:9 整列空白报 15 条）
+    px = [gray[int(max(0, c.y0)):int(c.y1):2, int(max(0, w - c.box[2])):int(w - c.box[0]):2].ravel() for c in cells if c.ink > INK_MIN]
+    px = np.concatenate(px) if px else np.empty(0)
+    lo_in = min(float(lo), float(np.percentile(px, 2))) if px.size else float(lo)
+    core_dark = hi - CORE_LEVEL * max(30.0, float(hi) - lo_in)
     model = [(k, u + y0, v + y0) for k, u, v in predict(gray[y0:y1, l0:l1])]
     # 模型画在空白上的格不算字。只量格的中间一块、按更深的墨色算：四边是界行、书名框线，灰度页的空半格里还有背面透过来的淡墨（康熙）
     left, right = w - x1, w - x0

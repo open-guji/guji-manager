@@ -240,6 +240,24 @@ def test_missing_steps_are_not_counted_as_clean(tmp_path):
     assert (r["whole_unchecked"], r["rows"]) == ([5], [])
 
 
+def test_mostly_blank_column_does_not_take_smudge_for_ink():
+    """只有几个字、下面全空的长列（字貫 29:9）：列内暗端取不到字墨，空白处的纸斑不算漏框；真有字的照报。"""
+    g = np.full((6000, 300), 190, np.uint8)
+    g[:, ::6] = 183                                          # 全页淡纹
+    boxes = []
+    for i in range(6):
+        y = 100 + i * 100
+        g[y + 30:y + 70, 145:152] = 40
+        boxes.append({"id": f"c{i}", "slot": i + 1, "cell_type": "char", "bbox_page": [101.0, y + 5.0, 199.0, y + 95.0]})
+    boxes.append({"id": "e", "slot": 7, "cell_type": "char", "bbox_page": [101.0, 5805.0, 199.0, 5895.0]})
+    g[2000:2100, 110:190:8] = 150                            # 纸斑
+    g[3030:3070, 145:152] = 40                               # 真漏的字
+    top = max(0, int(105 - 98 * 1.15))
+    ys = [100 + i * 100 for i in range(6)] + [2000, 3000]
+    r = mk.check_column({"col": 1, "chars": boxes}, g, lambda img: [("char", y - top, y - top + 100) for y in ys])
+    assert [(a.kind, round(a.y0)) for a in r[0] if a.kind == "漏框"] == [("漏框", 3000)]
+
+
 def test_blank_half_with_frame_line_or_bleed_is_not_missing(monkeypatch):
     """灰度页（康熙）：右半有字、左半是空的，空半格里只有边上的框线和背面透过来的淡墨，不算漏框；真有字的照报。"""
     g = np.full((1000, 300), 190, np.uint8)
