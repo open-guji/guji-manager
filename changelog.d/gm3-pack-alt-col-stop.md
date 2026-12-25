@@ -1,0 +1,1 @@
+- text_crops／frame_char_check 遇备选切法列先不取包（等 GM2 的 u→包格换算函数，CV0 12-25）。
