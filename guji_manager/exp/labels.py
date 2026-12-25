@@ -77,6 +77,13 @@ def _sel(spec: dict, default: str) -> str:
 
 
 # ── 三种来源 ─────────────────────────────────────────────────────────────
+def glyph_flagged(payload) -> bool:
+    """事件带「异体字形」（approx）或「磨损、污渍」（no_glyph_lib）勾选＝这格字形不当该字的标准字形：字形库建库（approx 例排除、no_glyph_lib 不入库）
+    已排除，训练标签用同一判断（只认布尔 true，同网站票）。"""
+    p = payload or {}
+    return p.get("approx") is True or p.get("no_glyph_lib") is True
+
+
 def load_human_events(spec: dict, books: list[str]) -> list[Label]:
     from ..feedback.levels import is_cluster_click, is_human_truth        # 按 level 认人裁，不看 actor（12-22）
     from .._cv import feedback_root
@@ -93,6 +100,8 @@ def load_human_events(spec: dict, books: list[str]) -> list[Label]:
             if r.get("kind") not in ("confirm", "verdict") or not is_human_truth(r) or is_cluster_click(r):
                 continue
             if (r.get("payload") or {}).get("source") == "vision":
+                continue
+            if glyph_flagged(r.get("payload")):      # 勾了「异体字形／磨损污渍」：字形不是该字的标准字形，字形库不收，训练标签也不要（12-25，与建字形库同口径）
                 continue
             key = t.get("key")
             if not key:
