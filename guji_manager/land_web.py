@@ -413,7 +413,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
@@ -643,7 +643,7 @@ def classify_undone(p: dict, cur: str | None, prior: dict | None, same=lambda a,
         return "书文里找不到这格（格号变了？），不动"
     if not same(cur, p.get("char") or ""):
         return "书文现字不是点选的字（没落或已被改），不用撤回"
-    if prior and (prior.get("ts") or "") > iso(p.get("ts") or 0) and prior.get("shape") != p.get("char"):
+    if prior and ruling_ts(prior) > iso(p.get("ts") or 0) and prior.get("shape") != p.get("char"):
         return "其后有更晚的别的人裁，不动"
     return "待撤回"
 
@@ -669,12 +669,13 @@ def is_owner_vote(v: dict) -> bool:
 
 
 def owner_gated_vote(v: dict) -> bool:
-    """要对本人人裁的票：读者票，以及 editor／reviewer／admin 的会员票（用户 12-25 19:48 PT 定「别的会员的票不能盖过他本人的裁定」，缺省开；
-    ``GUJI_STAFF_NO_OVERRIDE_OWNER=0`` 才关，只给回放对照用）。本人的票（is_owner_vote）不受这条管。"""
+    """要对本人人裁的票：读者票；另加 ``GUJI_STAFF_NO_OVERRIDE_OWNER=1`` 时，editor／reviewer／admin 的会员票也一律不盖本人人裁（缺省关）。
+    用户 12-25 20:14Z 在 GM4 项目卡上选「所有书都按最新的走」（cmsg_011JpjHKnSssr3vWRrBWnBVd1zyy2ahDqKuEWCisinhzZh）：editor 票与本人裁定不同时按时间最新的一票走，
+    取代 19:48Z 那条；所以缺省不拦 staff 票，由 classify 的「票早于已有人裁，让位」按时间判（用户后投盖会员先投，会员后投盖用户先投）。"""
     if is_reader_vote(v):
         return True
     from .voter import STAFF_ROLES
-    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") != "0" and v.get("role") in STAFF_ROLES
+    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") == "1" and v.get("role") in STAFF_ROLES
 
 
 def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
@@ -683,6 +684,13 @@ def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
     if prior and owner_gated_vote(v) and not is_owner_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
         return f"读者票与 Sheldon 本人人裁 {prior.get('id')}（{prior.get('shape') or prior.get('v')}）不同，不落，待核"
     return None
+
+
+def ruling_ts(pr: dict | None) -> str:
+    """已有人裁「是什么时候定的」：用原票时刻（事件载荷 vote_ts，land-web 写的人裁带它），没有才用行的 ts。
+    行 ts 是落库／写事件的时刻，代恢复、重写、补依据生成的行更晚，拿它和后来的票比会把先投的裁定当成更晚的（用户 12-25 20:14Z「按最新的走」，GM2 复审补）。"""
+    pr = pr or {}
+    return str(pr.get("vts") or pr.get("ts") or "")
 
 
 def same_ruling(prior: dict, v: dict) -> bool:
@@ -747,7 +755,7 @@ def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, pri
         return f"票的 u {v['u']} 与条目 u {item['u']} 不一致"
     if (why_sha := page_sha_not_in_ledger(v, vol, ledger_sha)):
         return why_sha
-    if prior and (prior.get("ts") or "") >= iso(v["ts"]) and not same_ruling(prior, v):
+    if prior and ruling_ts(prior) >= iso(v["ts"]) and not same_ruling(prior, v):
         return f"票早于已有人裁 {prior['id']}，让位"
     return None
 
@@ -916,7 +924,7 @@ def same_char_owner_events(ready: list[dict], batch: str, reviewer: str, ts: str
         return bool(pr and pr.get("level") == "human" and pr.get("shape") == v.get("char") and pr.get("src_rev") is not None)
     def _superseded(v):      # 同（册,u）已有更晚、字不同的人裁：旧票不补事件（票的字已被后来裁定取代）
         pr = (prior or {}).get((v.get("_vol"), int(v["u"]))) if isinstance(v.get("u"), int) else None
-        return bool(pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v.get("char"))
+        return bool(pr and ruling_ts(pr) > iso(v["ts"]) and pr.get("shape") != v.get("char"))
     same = [v for v in ready if isinstance(v.get("_td"), dict) and not v.get("_changed") and not v.get("_no_event")
             and v.get("choice") == "char" and v.get("char") and is_owner_vote(v) and v.get("_vol") and gate.rev(v["_vol"]) is not None
             and not _has_ev(v) and not _superseded(v)]
@@ -1258,7 +1266,7 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
     elif (why_r := reader_vs_owner(v, owner_prior.get((v["_vol"], int(v["u"]))))):
         slow[why_r.split("（")[0] if "（" in why_r else why_r] += 1
         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_r))
-    elif pr and (pr.get("ts") or "") > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
+    elif pr and ruling_ts(pr) > iso(v["ts"]) and pr.get("shape") != v["char"] and pr.get("shape") != v.get("_raw_char"):
         slow["有更晚的别的人裁"] += 1
     elif (why_c := ai_card_after(v, ai_cards)):
         slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
@@ -1440,7 +1448,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "册名折叠名单：旧票不落"))
             continue
         landed_ev = bool(pr and v.get("choice") in FAST_CHOICES + NOCHAR_CHOICES and same_ruling(pr, v)
-                         and (pr.get("ts") or "") >= iso(v["ts"]))
+                         and ruling_ts(pr) >= iso(v["ts"]))
         why = classify(v, v["_vol"], leds, cur.get(v["item"]), pr, led_u, led_sha)
         if landed_ev:                            # 事件已在：不重写，但 book-text 还要核（以前收单写了事件没落字的格）
             v["_prior_lvl"] = str((pr or {}).get("level") or "?")
