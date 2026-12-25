@@ -859,6 +859,12 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
+        if str(e.get("pending_reason") or "").startswith("seg_") and not os.environ.get("GUJI_SWAP_FILL_SEG_CARDS"):
+            # 12-25（三国志 14 6:2:1 u685「普」，图是「洗」）：切分类待审卡（seg_defect／seg_col_unaligned…）是对**旧切框**出的，
+            # 换包后这格框已换，卡上的首选字是旧框的字，不写进新格，留 □ 挂待审（放行：GUJI_SWAP_FILL_SEG_CARDS=1）
+            if kept is not None:
+                kept.append((a, ch, "seg_card_stale"))
+            continue
         if e.get("recheck") or e.get("pending_reason") == "recheck":
             # 12-23：换包填字全检标过「原填字不对、待复审」（脉经 3 四格月旁吕被填胎/脂）：首选字不写，保书文 □ 挂待审，
             # land --text／swap 两条路都走这里
