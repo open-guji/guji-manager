@@ -70,6 +70,9 @@ def _stack_aligned(cols: list[dict], id2u: dict, u2cell: dict, retired) -> dict:
     return out
 
 
+E3_BENIGN = frozenset({"lane_seal", "blank_ink", "excluded"})
+
+
 def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset()) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
     u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
@@ -84,7 +87,7 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, reti
         got = 0
         for x in c.get("chars") or []:
             ch = x.get("char")
-            if not ch:
+            if not ch and not (set(x.get("doubts") or ()) & E3_BENIGN):   # 印章区放行空字／空墨／排除名单＝设计上的空格，书文不留（殿本 206、全唐文 1,213 格抽 20 看图全是印章或列末空）
                 u3 = id2u.get(x["id"])
                 if u3 is not None and u3 not in u2cell and u3 not in retired:   # E3：包有格、账有号、没读出字，书文连格都没有（漏认，全唐文 106:78 列尾 8 格）
                     e3_cells.append({"id": x["id"], "u": u3, "char": "", "why": "包未读出字，书文无此u"})
