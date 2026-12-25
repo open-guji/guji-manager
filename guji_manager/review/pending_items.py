@@ -156,8 +156,38 @@ def has_ledger(chapter: str) -> bool:
     try:
         from ..cell_ref import _ledger
         led = _ledger(str(chapter))
-        return bool(led is not None and led.exists)
+        if led is not None and led.exists:
+            return True
     except Exception:                                   # noqa: BLE001 —— 查不到账就不拦（不因探测挡写）
+        return False
+    return _central_has_ledger(chapter)
+
+
+_CENTRAL_LEDGER: dict = {}
+
+
+def _central_has_ledger(chapter: str) -> bool:
+    """本机没拉这册的账（没 ``db pull --only feedback/uid/``）时，问中心库有没有：有就当「册有账」，开无 u 的卡要拦
+    （QTW 12-25 全唐文 049 22:9:4 的卡没盖上 u：本机没账 → 原来静默放过）。连不上、没设中心库工作区＝False（不因探测挡写）。"""
+    import os
+    w = os.environ.get("GUJI_WORKSPACE")
+    if not w:
+        return False
+    try:
+        from .._cv import central_marker
+        ws = str((central_marker(Path(w)) or {}).get("ws") or "")
+        if not ws:
+            return False
+        from ..datastore.d1conn import HttpBackend
+        ch = str(chapter)
+        if (ws, ch) in _CENTRAL_LEDGER:
+            return _CENTRAL_LEDGER[(ws, ch)]
+        names = {f"feedback/uid/{ch}.jsonl", f"feedback/uid/{ch.lstrip('0') or '0'}.jsonl", f"feedback/uid/{ch.zfill(2)}.jsonl", f"feedback/uid/{ch.zfill(3)}.jsonl"}
+        cols, rows = HttpBackend().read("SELECT 1 FROM uid_ledger WHERE ws = ? AND src_path IN (SELECT value FROM json_each(?)) LIMIT 1",
+                                        [ws, json.dumps(sorted(names))])
+        _CENTRAL_LEDGER[(ws, ch)] = bool(rows)
+        return bool(rows)
+    except Exception:                                   # noqa: BLE001
         return False
 
 
@@ -258,7 +288,7 @@ class ItemStore:
         """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。"""
         at = at or now()
         if prev is None and fields.get("u") is None and need_u(self.chapter):
-            raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji uid advance／补 u，不许无 u 写入）")
+            raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji db pull --only feedback/uid/ 取账再开（本机没账、中心库有账也拦）／guji uid advance／补 u，不许无 u 写入）")
         if prev is None and fields.get("u") is None and has_ledger(self.chapter) and not need_u(self.chapter):
             import os
             if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):

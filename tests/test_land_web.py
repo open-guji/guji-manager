@@ -1014,3 +1014,22 @@ def test_vote_cell_mismatch_suffix_only_rules(monkeypatch):
     assert L.vote_cell_mismatch(_v(u=1, a="8:21"), "8:21a", siblings={"8:21a"}, box_same=True) is None    # 反向：卡没后缀、书文有，另一半不在 → 放
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21b", siblings={"8:21a", "8:21b"}, box_same=True)  # a 对 b 一律拦
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:22", siblings=sib, box_same=True)                  # 不是同一位次 → 拦
+
+
+def test_open_cards_without_u_matched_by_cell(monkeypatch):
+    """u 为空的开着的卡（开卡时本机没拉账没盖上 u）：AI 字也要被拦，按 (册, 格址) 认（QTW 12-25 全唐文 049 22:9:4）。"""
+    from guji_manager import land_web as LW
+    calls = []
+
+    def fake_q(db, sql, params=()):
+        calls.append(sql)
+        if "u IS NULL" in sql:
+            return [{"item_id": "pi_n", "vol": "049", "cell": "22:9:4", "at": "2026-12-25T19:38:16Z", "recheck_since": None},
+                    {"item_id": "pi_o", "vol": "050", "cell": "22:9:4", "at": "2026-12-25T19:38:16Z", "recheck_since": None}]
+        return []
+    monkeypatch.setattr(LW, "q", fake_q)
+    cards = LW.open_cards(None, "ws", [4339], [("049", "049:22:9:4"), ("049", "22:9:4")])
+    assert cards == {("49", "22:9:4"): {"t": "2026-12-25T19:38:16Z", "id": "pi_n"}}
+    ai = {"_level": "ai", "u": 4339, "_vol": "049", "a": "22:9:4", "ts": 1_766_448_000_000}
+    assert "之后" in LW.ai_card_after(ai, cards)
+    assert LW.ai_card_after({**ai, "a": "22:9:5"}, cards) is None
