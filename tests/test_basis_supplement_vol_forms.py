@@ -49,3 +49,9 @@ def test_ledger_key_of_u_same_page_unique(monkeypatch):
     monkeypatch.setattr(L, "ledger_book_name", lambda b, root=None: b)
     assert BS._ledger_key_of_u("1", "001:49:11:16a", 8506) == "001:49:10:16a"
     assert BS._ledger_key_of_u("1", "001:50:11:16a", 8506) is None          # 不同页不认
+
+
+def test_target_update_for_key_moves_page_col_slot():
+    u = BS._target_update_for_key("001:49:10:16a")
+    assert u == {"key": "001:49:10:16a", "page": 49, "col": 10, "slot": 16}
+    assert BS._target_update_for_key("x") == {"key": "x"}
