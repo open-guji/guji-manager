@@ -114,3 +114,14 @@ def test_pack_ref_none_in_shift_column_but_machine_kept(monkeypatch):
     assert H.pack_ref_char("ws", "9", "1:1:3", 1) is None
     assert H.pack_machine_char("ws", "9", "1:1:3", 1) == "丙"                  # 机器首选本身是对的，不动
     assert "错位" in H.pack_shift_suspect("ws", "9", "1:1:3", 1)
+
+
+def test_pack_cell_stops_on_alt_cut_column(monkeypatch, tmp_path):
+    """备选切法列：包里的格号和书文（主切）差一格（首格 slot=-1），按号取会取到邻格 → 先停（CV4 1159）。"""
+    monkeypatch.setattr(H, "_pack_vol_dir", lambda ws, book: tmp_path)
+    monkeypatch.setattr(H, "_uid_ledger", lambda book: {7: "142:1:1", 8: "142:2:1"})
+    monkeypatch.setattr(H, "_pack_main_problem", lambda ws, d: None)
+    import guji_manager.alt_cut as AC
+    monkeypatch.setattr(AC, "page_alt_cols", lambda root, page: {1})
+    assert H._pack_cell("ws", "24", "142:1:1", 7) is None
+    assert H._pack_cell("ws", "24", "142:2:1", 8) == (tmp_path, f"{tmp_path.name}:142:2:1")

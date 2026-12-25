@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
+import hashlib
 import json
 import os
 import random
@@ -3151,7 +3152,18 @@ def jobs_cache_dir(spec: dict) -> Path:
         bid = SP.book_id(spec)
     except Exception:  # noqa: BLE001
         bid = None
-    return base / bid if bid and spec.get("book") else base
+    d = base / bid if bid and spec.get("book") else base
+    exp = _exp_key(spec)
+    return d / f"exp-{exp}" if exp and d != base else d
+
+
+def _exp_key(spec: dict) -> str | None:
+    """试跑／实验配置的任务：book_overrides、pin_args、params、glyph_diff、book_code 任一非空，就按它们的哈希分一层独立缓存目录，不和常规单共用该书的缓存（CV0 令「自动、别让人手设」）。
+    常规单（这些都空）返回 None，仍用书目录。注：12-25 纳兰词 172:6 脏列图的真因（CV2 查）是列图不读 seg pin、页戳只比字符串不核图字节，修法在 cv 的缓存层，不在这里。"""
+    parts = {k: spec.get(k) for k in ("book_overrides", "pin_args", "params", "glyph_diff", "book_code") if spec.get(k)}
+    if not parts:
+        return None
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:8]
 
 def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
     """没推的改动全是 feedback/uid/*.jsonl，且这些文件里「库里没有的行」都是执行机跑单自己写的本机账（rerun／ab 的 uid 步

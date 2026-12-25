@@ -25,7 +25,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "follow", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
@@ -52,6 +52,8 @@ def add_parser(sub):
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
     p.add_argument("--add", action="store_true", help="exclusions：也报告「最新人裁是图片格／非字／破损，名单里却没有行」的格（只报告）")
+    p.add_argument("--u-file", help="follow：u 清单（每行一个 u，tab／逗号后可有备注）")
+    p.add_argument("--batch", help="follow：只标这个批名的人裁行")
     p.add_argument("--by-key", action="store_true", help="exclusions：来源事件没有 u、只能按格号对的也撤（缺省只列待核）")
     return p
 
@@ -112,6 +114,11 @@ def cmd_decision(args) -> int:
     elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
         from . import artifact_human
         return artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
+    elif args.action == "follow":             # 跟随格标记：只加 follow 标，字／级别／锚点不变；缺省干跑
+        from . import follow_mark
+        if not (args.book and args.u_file):
+            raise SystemExit("decision follow <ws> --book 册 --u-file 清单 [--batch 批名] [--apply]")
+        return follow_mark.run(dc, a[0], args.book, args.u_file, batch=args.batch, apply=args.apply)
     elif args.action == "from-events":
         from . import decisions_sync
         print(json.dumps(decisions_sync.divert_event_files(a[0], a[1:], branch=args.branch, client=dc, dry_run=args.dry_run), ensure_ascii=False))

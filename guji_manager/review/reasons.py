@@ -429,7 +429,11 @@ def _iron_near(c: Cell) -> bool:
 #: 回放／评测可用环境变量 `GUJI_GUARD_EXEMPT_GROUPS=dt,rr`（逗号分隔，对所有书）覆盖此表。
 #: 后四组样本小（rr 8、wyu 6、yr 3、wm 1 格），累计看图表与关组办法见 ai-team domain/CV/CV4/3a护栏放宽-1225/分组累计表.md。
 SANSHI_WS = ("988g25ri0x", "988g44mdch", "988g89tszv")     # 后汉书、三国志、汉书
-GUARD_EXEMPT_OPEN: dict = {w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
+#: 12-25 08:34Z CV0 令：三史五组豁免临时全关（CV3 剔本格刻例重比、cv 能标出自证之前不开）；要开回：把下一行换成注释里的写法。
+#: 原写法：{w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
+GUARD_EXEMPT_OPEN: dict = {}
+#: 摘了本格刻例后，库首位分要不低于这个数才豁免；None＝不设（CV3 重放量数后定）。
+GUARD_EXEMPT_POST_MIN: float | None = None
 
 
 def _ws_of_products(products_dir) -> str | None:
@@ -485,6 +489,18 @@ def guard_ref_exempt(c: Cell, nbrs: list | None = None, ws: str | None = None) -
             return None
     if not (c.has_ref and c.ref_op in ("equal", None) and c.char and c.char == c.ref and c.top == c.char):
         return None
+    # ⑤ 首选靠本格自己的刻例的不豁免（CV0 12-25 08:35Z；cv #2935 起 glyph_match 同图摘自证）：
+    #   证据里的 `img_self`（列表）缺＝没查（旧包），一律不豁免；**空列表 [] 也暂按未判、不豁免**：CV3 说 [] 只表示库里没有同图的本格刻例，
+    #   不表示没有自证（重切／换图后旧刻例没 u、按图也可能认不出），等 CV3 的「可能有认不出的刻例」新标记出来再按标记判（12-25 08:50Z 协调者转）。
+    #   所以眼下只有「摘掉了同图自证、摘后首位仍＝机器字」的格才可能豁免。「首位＝机器字」看的是摘后候选（c.top／c.cands），
+    #   不再查「摘掉的刻例号在不在候选里」（恒真）。摘后首位分要 ≥ GUARD_EXEMPT_POST_MIN（None＝不设，等 CV3 回放量数再定）。
+    img_self = ev.get("img_self")
+    if not isinstance(img_self, list) or not img_self:
+        return None
+    if GUARD_EXEMPT_POST_MIN is not None:
+        top_score = c.cands[0][1] if c.cands and c.cands[0] and len(c.cands[0]) > 1 else None
+        if top_score is None or top_score < GUARD_EXEMPT_POST_MIN:
+            return None
     comps = [c.cands[1][0]] if len(c.cands) > 1 and c.cands[1] and c.cands[1][0] != c.char else []   # 引起护栏的是库第二名（第三名以后分差更远，大太 的 天／犬／夭 就在这里）
     if not comps:
         return None

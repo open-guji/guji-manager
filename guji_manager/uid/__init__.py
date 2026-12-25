@@ -162,9 +162,17 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         if (last.get("cells_sha") is None and cut.cells_sha is None and not force
                 and m.map == {k: int(v) for k, v in last["map"].items()}):
             return None
+    pinned: list[dict] = []
+    if last is not None:                 # 人定接号（GUJI_UID_PIN_LIST，见 uid/pin.py）：配完对再改，照常过后面的闸
+        from . import pin as _pin
+        _pins = _pin.from_env(led.book).get(int(cut.page))
+        if _pins:
+            pinned = _pin.apply(m, int(cut.page), {int(v) for v in last["map"].values()}, _pins)
     chars = {c.id: c.c for c in cut.cells if c.c}
     d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
                   lineage=m.lineage, via=m.via, src=src)
+    if pinned:
+        d["pins"] = pinned
     if getattr(m, "merge_conflicts", None) or getattr(m, "merge_notes", None):
         d["_merge_report"] = {"page": cut.page, "conflicts": m.merge_conflicts, "notes": m.merge_notes}   # advance 取走并删掉，不入账
     if shift:

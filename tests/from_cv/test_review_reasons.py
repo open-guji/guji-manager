@@ -483,15 +483,19 @@ def test_guard_ref_exempt(monkeypatch):
     from guji_manager.review.reasons import guard_ref_exempt
 
     monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS", raising=False)
-    dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict", "img_self": ["v2:x"]})
     assert guard_ref_exempt(dt0) is None                  # 认不出 ws＝全关
-    assert guard_ref_exempt(dt0, ws="988g25ri0x") == "dt"           # 三史（后汉书）开放 dt
-    assert guard_ref_exempt(dt0, ws="988g89tszv") == "dt"           # 汉书
+    # 12-25 08:34Z CV0 令：三史五组豁免临时全关（默认空表）；要开回改 GUARD_EXEMPT_OPEN
+    assert guard_ref_exempt(dt0, ws="988g25ri0x") is None           # 三史（后汉书）暂关
+    assert guard_ref_exempt(dt0, ws="988g89tszv") is None           # 汉书
     assert guard_ref_exempt(dt0, ws="995ejelvk0") is None           # 全唐文：没开
     monkeypatch.setenv("GUJI_WORKSPACE", "/x/988g44mdch-san-guo-zhi-wen-yuan-ge")
-    assert guard_ref_exempt(dt0) == "dt"                            # ws 取环境变量工作区目录名（三国志）
+    assert guard_ref_exempt(dt0) is None                            # 三国志也关
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt")             # 环境变量仍可对回放／评测打开
+    assert guard_ref_exempt(dt0) == "dt"
+    monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS")
     monkeypatch.delenv("GUJI_WORKSPACE")
-    kou = Cell(id="v:1:1:10", char="國", ref="國", ref_op="equal", cands=[["國", .999], ["園", .985]], evidence={"guard": "conflict"})
+    kou = Cell(id="v:1:1:10", char="國", ref="國", ref_op="equal", cands=[["國", .999], ["園", .985]], evidence={"guard": "conflict", "img_self": ["v2:x"]})
     assert guard_ref_exempt(kou, ws="988g25ri0x") is None           # kou 不开
     from guji_manager.review.reasons import _ws_of_products
     assert _ws_of_products("/home/user/guji-workspace/988g44mdch-san-guo-zhi-wen-yuan-ge/products") == "988g44mdch"
@@ -502,7 +506,7 @@ def test_guard_ref_exempt(monkeypatch):
     monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt,wyu,rr,kou,wm,yr")
 
     def mk(ch, ref, cands, guard="conflict", **kw):
-        return Cell(id="v:1:1:1", char=ch, ref=ref, ref_op=kw.pop("ref_op", "equal"), cands=cands, evidence={"guard": guard, **kw.pop("ev", {})}, **kw)
+        return Cell(id="v:1:1:1", char=ch, ref=ref, ref_op=kw.pop("ref_op", "equal"), cands=cands, evidence={"guard": guard, "img_self": ["v2:x"], **kw.pop("ev", {})}, **kw)
 
     dt = mk("大", "大", [["大", .999], ["太", .985], ["天", .971]])
     assert guard_ref_exempt(dt) == "dt"
@@ -512,7 +516,7 @@ def test_guard_ref_exempt(monkeypatch):
     nb_bad = Cell(id="v:1:1:9", char="大", ref=None)
     nb_ok = Cell(id="v:1:1:11", char="太", ref="太")
     by = {c.id: c for c in (nb_bad, nb_ok)}
-    me = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    me = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict", "img_self": ["v2:x"]})
     assert [n.id for n in _cell_neighbors("v:1:1:10", by)] == ["v:1:1:11", "v:1:1:9"]
     assert guard_ref_exempt(me, _cell_neighbors(me.id, by)) is None
     assert guard_ref_exempt(me, [nb_ok]) == "dt"
@@ -531,7 +535,16 @@ def test_guard_ref_exempt(monkeypatch):
     assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], stage_gap="alt_cols")) is None
     # 铁形近对降级照算
     assert _cls([mk("大", "大", [["大", .999], ["太", .985]], doubts=["iron_near_pair"])], lib=lambda ch: 50) == [R.NEAR_FORM_GUARD]
-
+    # ⑤ 摘自证（cv #2935）：旧包没有 img_self＝未判；空列表 [] 暂也按未判（CV3 说 [] 不等于没有自证）；只有摘掉了同图自证的才可能豁免；摘后首位分够
+    old = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    assert guard_ref_exempt(old) is None
+    empty = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict", "img_self": []})
+    assert guard_ref_exempt(empty) is None
+    ok = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .93], ["太", .90]], evidence={"guard": "conflict", "img_self": [["v2:v:1:1:10", "machine"]]})
+    assert guard_ref_exempt(ok) == "dt"                                                          # 默认不设下限
+    monkeypatch.setattr("guji_manager.review.reasons.GUARD_EXEMPT_POST_MIN", 0.95)
+    assert guard_ref_exempt(ok) is None                                                          # 摘了刻例、摘后分低：首选靠本格刻例
+    assert guard_ref_exempt(Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .99], ["太", .90]], evidence={"guard": "conflict", "img_self": [["v2:x", "other"]]})) == "dt"
 
 def test_ref_suspect_unit():
     """ref_suspect（A32 D01 11-06）：只比库首位与整理本字在整理本上下文里的相邻二字次数，整理本这一格自己不算。"""

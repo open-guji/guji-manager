@@ -61,3 +61,16 @@ def test_drop_legacy_cache_vols(tmp_path):
     (tmp_path / "_judge").mkdir()
     assert R.drop_legacy_cache_vols(tmp_path) == 2
     assert not (tmp_path / "001").exists() and (tmp_path / "98y4ks162q" / "001").is_dir() and (tmp_path / "_judge").is_dir()
+
+
+def test_jobs_cache_dir_experiment_gets_own_dir():
+    """试跑／实验钉（book_overrides、pin_args、params、glyph_diff、book_code 非空）自动用独立缓存目录；常规单不变；同一实验同目录、不同实验不同目录。"""
+    base = {"book": "001", "ws_glob": "995ejelvk0-*"}
+    normal = R.jobs_cache_dir(base)
+    a = R.jobs_cache_dir({**base, "book_overrides": {"glyph_pin": 5}})
+    b = R.jobs_cache_dir({**base, "book_overrides": {"glyph_pin": 6}})
+    assert a != normal and a.parent == normal and a.name.startswith("exp-")
+    assert a != b
+    assert R.jobs_cache_dir({**base, "book_overrides": {"glyph_pin": 5}}) == a
+    assert R.jobs_cache_dir({**base, "book_overrides": {}, "pin_args": None}) == normal
+    assert R.jobs_cache_dir({"book_overrides": {"glyph_pin": 5}}).name == "guji-jobs-cache"      # 没带书：仍用根目录
