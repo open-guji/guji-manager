@@ -1,0 +1,1 @@
+新增 `python3 -m guji_manager.ops.blank_cards_watch`：「□ 没卡」按册计数并与基线比，涨了列格（换包后、每班 dev→main 合并后各跑一次，先只告警）。人裁／读者票裁定为残损、无字、图符的 □ 不算没卡，另列只计数；`swap/booktext.NONCHAR_KINDS` 加 `not_a_char`／`damaged`（以前只认 figure／fig／unrec／skip／nochar，网站点「不是字」「残损」的裁定被当成没有裁定）。
