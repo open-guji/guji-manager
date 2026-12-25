@@ -521,6 +521,32 @@ def _cur_addr(ws: str, book: str, u) -> str | None:
         return None
 
 
+def vol_unlanded(ws: str, book: str) -> bool:
+    """这册在 book-text 里一格都没有（还没首发入库）。读不到＝False（按已入书文处理，更严）。"""
+    try:
+        from .cell_at import Vol, book_id
+        if _PACK_SESSION is not None:
+            v = _PACK_SESSION.get(("vol", ws, str(book)))
+            if v is None:
+                v = _PACK_SESSION[("vol", ws, str(book))] = Vol(book_id(ws), str(book))
+        else:
+            v = Vol(book_id(ws), str(book))
+        return not v.by_u
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _unlanded_u_ok(ws: str, book: str, bare: str, u) -> bool:
+    """未首发的册没有书文现址可对：改按身份账（u_map）核「格键↔u」，对不上＝False，绝不取邻格。"""
+    if not vol_unlanded(ws, book):
+        return False
+    try:
+        from .u_stamp import u_map
+        return int(u_map(str(book), [bare]).get(bare)) == int(u)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _bare_key(key: str | None) -> str | None:
     parts = str(key or "").split(":")
     if len(parts) == 4:
@@ -534,7 +560,7 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
     d = _pack_vol_dir(ws, book)
     if not a or d is None:
         return None
-    if u is not None and _cur_addr(ws, book, u) != a:
+    if u is not None and _cur_addr(ws, book, u) != a and not _unlanded_u_ok(ws, book, a, u):
         return None
     if _PACK_SESSION is not None:
         k = ("main", ws, str(d))

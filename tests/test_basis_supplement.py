@@ -204,3 +204,59 @@ def test_unlanded_volume_hint():
     class V:  by_u = {}
     ctx = BS.Ctx.__new__(BS.Ctx); ctx._vols = {"2": V()}
     assert ctx.vol_unlanded("2")
+
+
+@pytest.mark.parametrize("suffix", ["~u", "~r"])
+def test_supplement_of_copy_event_carries_provenance_and_passes_strict_write(tmp_path, suffix):
+    """SJ 12-25：老事件是 ~u／~r 抄件、payload 没有 by／channel；补写件必须自己带齐三字段，干跑和真写都过严格校验。"""
+    from guji_manager._cv import Event
+    old = _ai(batch="r62-ctx2e" + suffix)
+    pl = {k: v for k, v in (old.payload or {}).items() if k not in ("by", "channel")}
+    old = Event.model_validate({**old.model_dump(mode="json"), "payload": pl})
+    log = EventLog(tmp_path)
+    log.append([old])                       # ~u／~r 豁免写入
+    res = BS.run([_row()], log, WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert len(new) == 1
+    p = new[0].payload
+    assert p["level"] == "ai" and p["channel"] == "script" and p["by"].startswith("basis-supplement/")
+    assert p["supplement_of"] == old.id
+
+
+def test_dry_run_rejects_what_write_would_reject(monkeypatch):
+    class StrictLog(FakeLog):
+        def _strict_provenance(self, evs):
+            raise ValueError("来源三字段不合格")
+    res = BS.run([_row()], StrictLog([_ai()]), WS, Ctx(), apply=False)
+    assert res[0]["结果"] == "拒收" and "写入校验不过" in res[0]["原因"]
+
+
+class UnlandedCtx(Ctx):
+    """册还没首发入库：书文里没有这格；按身份账＋现行包对 u。"""
+    ok = True
+
+    def cur(self, vol, u):
+        return None
+
+    def vol_unlanded(self, vol):
+        return True
+
+    def unlanded_ok(self, vol, key, u):
+        return self.ok
+
+
+def test_unlanded_volume_writes_basis_only_by_identity_ledger():
+    r, why, oid, plan = one(_row(), [_ai()], UnlandedCtx())
+    assert r == "写" and plan["payload"]["basis_class"] == "整理本同字" and plan["payload"]["shape"] == "高"
+    c = UnlandedCtx(); c.ok = False
+    r, why, *_ = one(_row(), [_ai()], c)
+    assert r == "跳过" and "身份账" in why
+
+
+def test_unlanded_volume_never_landed_only_measure():
+    """未首发册没有「已落的字」：同义异体的机器测量（户/戸 类，不在清单）不收。"""
+    ev = _ai(shape="户")
+    row = {**_row(cls="机器测量", ai="户", expl="分类器测得", src="cv 核数表"), "分类器版本": "v1", "概率": "0.99", "核数表": "t"}
+    r, why, *_ = one(row, [ev], UnlandedCtx(ref="戸", mach="戸"))
+    assert r == "跳过"
