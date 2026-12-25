@@ -1803,7 +1803,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), why_led))
                 continue
             if v.get("char") and v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" \
-                    and (v.get("_cf_level") or v.get("_level")) in (None, "", "ai") and _fcc.mode() != "off":
+                    and (v.get("_cf_level") or v.get("_level")) == "ai" and _fcc.mode() != "off":      # 只核 AI 级落字；网页点选票（本人／会员，_level 为空）是人的判断，不拿机器首选去比（12-25 MJ：脉经 4 格本人人裁被当 AI 级误报）
                 try:
                     if fc_checker is None:
                         fc_checker = _fcc.FrameChecker(ws, conn=db)
