@@ -626,7 +626,19 @@ def _pack_cell(ws: str, book: str, key: str | None, u) -> tuple | None:
         bad = _pack_main_problem(ws, d)
     if bad:                 # 读的包必须是中心库现行 main 包原样（CV0／协调者 12-24 22:13Z）：副本包、旧包、读不到标签一律不信
         return None
+    if _alt_col_of(d, a):   # 备选切法列：包里这列的格号和书文（主切）差一格（首格 slot=-1），按号取会取到邻格；先停，等位置映射（CV4 1159，GM3 12-25）
+        return None
     return d, f"{d.name}:{a}"
+
+
+def _alt_col_of(d, a: str) -> bool:
+    """格 ``a``（页:列:格，不带册号）所在列在包里是不是改用备选切法的列。读不到页＝False（不影响没有备选的册）。"""
+    try:
+        from .alt_cut import page_alt_cols
+        parts = a.split(":")
+        return int(parts[1]) in page_alt_cols(Path(d), int(parts[0]))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 _MAIN_LABEL_CACHE: dict = {}
