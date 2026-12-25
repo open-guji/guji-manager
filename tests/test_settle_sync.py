@@ -576,3 +576,20 @@ def test_make_nu_text_ok_compares_u_at_vote_time_not_keywords(tmp_path):
     ev = {"shape": "收", "voted_ts": "2026-12-24T23:40:43Z"}
     assert not ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, ev)      # 现 u＝卡 u，但点票时是 100：不关
     assert ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})   # 点票在推送之后：可以
+
+
+def test_recheck_not_closed_by_vote_without_char():
+    """复审卡：看不清（unrec）／切坏／残坏／空值的新票不是答案，不能关单；有字的新票、用户明确结论（not_a_char）照旧关（KX 康熙 03:68:3:9b，GM2 12-25）。"""
+    it = _it("r", 9, "68:3:9b", vol="003", recheck=True, at="2026-12-24T11:20:00Z")
+    old = {"id": "old", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-09T21:02:24Z", "v": "confirm", "shape": "丼", "lv": "human"}
+    for v, shape in (("unrec", ""), ("seg_defect", ""), ("damaged", ""), ("confirm", "")):
+        new = {"id": "new", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": v, "lv": "human", "voted_ts": "2026-12-25T03:10:02Z", **({"shape": shape} if shape else {})}
+        st = {}
+        assert S.plan([it], [old, new], stats=st) == [], v
+        assert st["recheck_kept"] == 1 or st.get("noanswer_kept") == 1
+    st = {}
+    assert S.plan([it], [new := {"id": "n2", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "unrec", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}], stats=st) == [] and st["noanswer_kept"] == 1
+    ok = {"id": "n3", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "confirm", "shape": "井", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
+    assert S.plan([it], [old, ok])[0]["event"]["id"] == "n3"                                  # 给出字的新票照旧关
+    nac = {"id": "n4", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "not_a_char", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
+    assert S.plan([it], [old, nac])[0]["event"]["id"] == "n4"                                 # 明确「不是字」有结论
