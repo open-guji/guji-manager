@@ -103,6 +103,20 @@ def test_break_follows_heading_over_added_cells():
     assert out == [("1:1:1", "1:1:3")] and b["anchor"] == "1:1:3" and b["pre_char"] == "丙" and b["char_offset"] == 2
 
 
+def test_break_closing_a_heading_stays_when_body_is_added():
+    """页尾「##标题」＋断段，下一页整页补回（032:68，12-25）：断段是标题结束，不能挪到下一个标题前（否则标题吞掉整段正文）。"""
+    new_c = _char({1: "甲乙标题", 2: "正文一二", 3: "丁"})
+    rows = [dict(old="1:1:1", new="1:1:1", kind="同格"), dict(old="1:1:2", new="1:1:2", kind="同格"),
+            dict(old="1:1:3", new="1:1:3", kind="同格"), dict(old="1:1:4", new="1:1:4", kind="同格")]
+    rows += [dict(old="", new=f"1:2:{k}", kind="新增") for k in range(1, 5)]
+    rows += [dict(old="1:3:1", new="1:3:1", kind="同格")]
+    p = {"punctuations": [{"anchor": "1:1:2", "kind": "heading", "pos": "before"},
+                          {"anchor": "1:1:4", "kind": "break", "pos": "after", "pre_char": "题"},
+                          {"anchor": "1:3:1", "kind": "heading", "pos": "before"}]}
+    out = bt._breaks_follow_headings(p, new_c, rows)
+    assert out == [] and p["punctuations"][1]["anchor"] == "1:1:4"
+
+
 def test_protected_cells_and_ledger():
     old_c = _char({1: "刪行苞"})
     human = {"1:1:1": "删", "1:1:2": "行"}            # 1:1:1 原先就不同（异体），1:1:2 有效
