@@ -50,3 +50,18 @@ def test_gate_reject_only_in_reject_mode(monkeypatch):
 def test_unknown_key_not_blocked(monkeypatch):
     monkeypatch.setenv("GUJI_FRAMECHECK", "reject")
     assert f.gate(_Fake(None, "", ""), "01", 5, "害") is None
+
+
+def test_machine_is_self_by_coordinate_and_score():
+    assert f.machine_is_self("01:3:4:9", "v2:01:3:4:9", 0.97) is True        # 赢的刻例就是本格
+    assert f.machine_is_self("01:3:4:9", "v2:1:3:4:9", 0.97) is True         # 册名数字按数值
+    assert f.machine_is_self("01:3:4:9", "v2:02:162:4:3", 0.999) is False    # 赢的是别格：不算自证
+    assert f.machine_is_self("01:3:4:9", None, 0.9991) is True               # 查不出赢家、分近 1.0：当自证
+    assert f.machine_is_self("01:3:4:9", None, 0.98) is False
+
+
+def test_self_match_machine_does_not_count_as_evidence():
+    # 机器首选是自证（读成空）、整理本又不同 → 只剩一路，不是 ok（weak）
+    assert f.verdict("害", "", "永") == "weak"
+    # 自证读成空、整理本同字 → ok（靠整理本）
+    assert f.verdict("害", "", "害") == "ok"

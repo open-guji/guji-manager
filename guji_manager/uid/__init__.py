@@ -398,6 +398,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     views = 0
     shift_suspect: dict[int, tuple[float, float]] = {}
     shift_bad: dict[int, tuple] = {}
+    char_bad: dict[int, tuple] = {}
     first_cuts: dict[int, object] = {}
     for pg in todo:
         if not force:                # 先只算 sha：没变的页不读产物（pipeline 跑完每次都会过一遍全册）
@@ -452,6 +453,10 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if d is None:
             skipped += 1
             continue
+        _cg = __import__("guji_manager.uid.char_gate", fromlist=["bad_page"]).bad_page(d, cut, text_by_u)
+        if _cg:
+            char_bad[int(pg)] = _cg
+            continue
         rep = d.pop("_merge_report", None)
         if rep:
             for x in rep["conflicts"] + rep["notes"]:
@@ -487,6 +492,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
         raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
                          "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
+    if char_bad:
+        from .char_gate import CharMismatch
+        raise CharMismatch(book, char_bad)
     if shift_suspect and not skip_shift_suspect:
         raise ShiftSuspect(book, shift_suspect)
     if shift_suspect and strict_shift_pins:

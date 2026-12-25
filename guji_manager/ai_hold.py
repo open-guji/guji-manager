@@ -727,6 +727,38 @@ def pack_candidates(ws: str, book: str, key: str | None, u=None, n: int = 4) -> 
         return None
 
 
+def pack_matched_id(ws: str, book: str, key: str | None, u=None) -> str | None:
+    """现行产物包里该格机器首选认出时命中的刻例 id（glyph_match.matched_id）；读不到或没有＝None。刻例自证检查用（CV0 12-25）。"""
+    try:
+        pc = _pack_cell(ws, book, key, u)
+        if not pc:
+            return None
+        d, cid = pc
+        import json as _json
+        from .alt_cut import page_alt_cols, pick_columns
+        pg = int(cid.split(":")[1])
+        ci = _json.loads((d / "glyph_match" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+        gm = {c["id"]: c for col in pick_columns(ci, page_alt_cols(d, pg)) for c in col.get("chars", [])}
+        return (gm.get(cid) or {}).get("matched_id") or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def exemplar_is_self(matched_id: str | None, cell_key: str | None) -> bool:
+    """刻例 id（v2:<册>:<页>:<列>:<格>[a|b]）是不是这一格自己：册号按数值、页列格相同（子格 a/b 不分）。"""
+    if not matched_id or not cell_key:
+        return False
+    m = str(matched_id).split(":")
+    c = str(cell_key).split(":")
+    if len(m) != 5 or m[0] != "v2" or len(c) != 4:
+        return False
+    norm = lambda x: (str(int(x)) if str(x).isdigit() else str(x).rstrip("ab"))  # noqa: E731
+    try:
+        return int(m[1]) == int(c[0]) and int(m[2]) == int(c[1]) and int(m[3]) == int(c[2]) and norm(m[4].rstrip("ab")) == norm(c[3].rstrip("ab"))
+    except ValueError:
+        return False
+
+
 def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
     """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
     return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None

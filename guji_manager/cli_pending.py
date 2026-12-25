@@ -595,6 +595,20 @@ def cmd_pending(a) -> int:
         elif act == "resolve":
             if a.resolved_level == "ai" and not (a.event and str(a.why or "").startswith("AI 放行")):
                 raise SystemExit("✗ --resolved-level ai 要同时给 --event <裁定事件 id> 和以「AI 放行」开头的 --why")
+            from . import land_stop as _ls
+            _held = []
+            for r in a.refs:                  # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不关卡（关卡＝按 u 认定已落）
+                _it = store._one(r)
+                _pp = str(_it.get("cell") or "").split(":")
+                try:
+                    _pg = int(_pp[1] if len(_pp) >= 4 else _pp[0])     # 带册号的 4 段格号：页是第二段
+                except ValueError:
+                    _pg = None
+                _w = _ls.check(text_id, chapter.lstrip("0") or "0", _pg, _it.get("u"))
+                if _w:
+                    _held.append(f"{_it.get('cell')}：{_w}")
+            if _held:
+                raise SystemExit("✗ 停落名单拦住，这些卡不关（页核过、名单行撤掉后再关）：" + "；".join(_held[:10]))
             done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)

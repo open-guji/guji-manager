@@ -2155,10 +2155,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                              + (f"；其中本轮票 {len(_usr)} 格（含用户本人票须单看）：{_usr[:6]}" if _usr else ""))
         try:                                       # 页／u 停落名单（GM4 12-24，land_stop；GUJI_LAND_STOP=list 才生效）：任何来源、任何级别都不落，名单读不出这四本整本不落
             from . import land_stop as _lst
-            if _lst.active() and text_id in _lst.COVERED:
+            if _lst.active() and text_id in _lst.BOOKS.values():       # 名单里登记过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
                 _uu2 = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
                 want, _held_st = _lst.filter_cells(text_id, book, want, _uu2)
-                if want and os.environ.get("GUJI_LAND_STOP_COLLECT", "") != "1":        # 第二道（CV0 12-24）：收单这条路没有「投票时的框」可比，比不了就当对不上；四本改走 land-web 逐格比框（GUJI_LAND_STOP_COLLECT=1 才放收单落字）
+                if want and text_id in _lst.COVERED and os.environ.get("GUJI_LAND_STOP_COLLECT", "") != "1":        # 第二道（CV0 12-24）：收单这条路没有「投票时的框」可比，比不了就当对不上；四本改走 land-web 逐格比框（GUJI_LAND_STOP_COLLECT=1 才放收单落字）
                     notes.append(f"停落名单第二道：册{book} 收单路没有投票时的框，比不了，{len(want)} 格不落（走 land-web 逐格比框落）：{sorted(want)[:8]}")
                     want = {}
                 if _held_st:

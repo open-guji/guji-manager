@@ -17,7 +17,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
+
+#: 机器首选分达到这个值，又说不清是哪条刻例赢的，就当「可能是这一格自己（或同图副本）的刻例」：自己证明自己，不算依据（CV0 12-25）。
+#: 同格同图的切图比对分≈1.00；三史 1916 格可落里首选分≥0.995 的 453 格。
+SELF_SCORE = 0.995
+_COORD = re.compile(r"(\d+)[:~](\d+)[:~](-?\d+)[:~](-?\d+)[ab]*$")
 
 
 def mode() -> str:
@@ -35,6 +41,20 @@ def same_char(a: str, b: str) -> bool:
         return bool(are_variants(a, b))
     except Exception:  # noqa: BLE001
         return False
+
+
+def _coord(x: str):
+    m = _COORD.search(str(x or "").replace("vol", ""))
+    return (int(m[1]), int(m[2]), int(m[3]), int(m[4])) if m else None
+
+
+def machine_is_self(key: str, matched_id: str | None, score: float | None) -> bool:
+    """机器首选是不是「自己证明自己」：赢的刻例就是本格（按册页列格坐标）；或赢的刻例查不出来而首选分≥SELF_SCORE（可能是同图副本）。
+    赢的刻例是别格、坐标不同 → 不算自证。"""
+    if matched_id:
+        a, b = _coord(key), _coord(matched_id)
+        return bool(a and b and a == b)
+    return score is not None and score >= SELF_SCORE
 
 
 def verdict(want: str, machine: str, ref: str) -> str:
@@ -78,12 +98,22 @@ class FrameChecker:
             root = self.cache / "prod" / self.ws
             d = root / vol
             if not d.exists():
+                import tempfile
+                prev = os.environ.get("GUJI_WORKSPACE")
                 try:
                     from .datastore import packs
                     from . import cli_source
+                    tmp = Path(tempfile.mkdtemp(prefix="fcc-ws-"))       # 每个书显式指定，不用 setdefault（否则串到别的书的源，GM2 12-25 踩过）
+                    (tmp / "workspace.yaml").write_text(f"id: {self.ws}\n", encoding="utf-8")
+                    os.environ["GUJI_WORKSPACE"] = str(tmp)
                     packs.fetch_products(vol, root, src=cli_source._src(), steps=self.STEPS)
                 except Exception:  # noqa: BLE001
                     pass
+                finally:
+                    if prev is None:
+                        os.environ.pop("GUJI_WORKSPACE", None)
+                    else:
+                        os.environ["GUJI_WORKSPACE"] = prev
             self._dirs[vol] = d if d.exists() else None
         return self._dirs[vol]
 
@@ -100,10 +130,14 @@ class FrameChecker:
             return json.load(open(f, encoding="utf-8")) if f.exists() else None
         gm, al = load("glyph_match"), load("align_ref")
         machine = ""
+        self.last_self = False
         for c in glyph_match_columns(gm, d, pg) if gm else []:
             for ch in c["chars"]:
                 if ch["id"] == key and ch.get("candidates"):
                     machine = ch["candidates"][0][0]
+                    self.last_self = machine_is_self(key, ch.get("matched_id"), ch["candidates"][0][1])
+        if self.last_self:
+            machine = ""            # 自证不算依据：当机器这一路读不到，只看整理本对齐字
         ref = ""
         if al:
             ref = ref_chars(align_ref_alt(d, f"p{pg:04d}.json", al.get("align_ref", {})), [key]).get(key) or ""
@@ -115,6 +149,7 @@ class FrameChecker:
             return {"vol": vol, "u": u, "want": want, "key": "", "status": "unknown", "why": "u 不在现行账"}
         machine, ref = self.machine_and_ref(vol, key)
         return {"vol": vol, "u": u, "want": want, "key": key, "machine": machine, "ref": ref,
+                "machine_self": bool(getattr(self, "last_self", False)),
                 "status": verdict(want, machine, ref), "why": ""}
 
 

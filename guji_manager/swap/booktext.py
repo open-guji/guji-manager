@@ -1020,10 +1020,28 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["member_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "human" and _is_member_row(r)}
         # 还没收单的读者票（含用户本人在网站上点的）：换包不替他落，要靠 land-web；字与书文现字不同的单列出来，别看着像没事
         report["reader_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "reader"}
+    # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不按 u 套用裁定（人裁记录不动，只是换包时不带字）；整页换包本身不拦。
+    # 名单读不出／格式坏，登记过的书停下（不当空名单）。
+    from .. import land_stop as _ls
+    if _ls.active() and ws_id in _ls.BOOKS.values():
+        _pages, _us, _err = _ls.load()
+        if _err:
+            raise SystemExit(f"✗ 换包按 u 套用裁定前核停落名单失败：{_err}；一律停下（不当空名单）")
+        _held = {u for u in best if u in by_u and _ls.check(ws_id, book, int(str(by_u[u]).split(":")[0]), u)}
+        if _held:
+            if report is not None:
+                report["stop_held"] = {by_u[u]: u for u in _held}
+                for k in ("levels", "ts", "member_val", "reader_val"):
+                    if isinstance(report.get(k), dict):
+                        report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
+                for k in ("nonchar", "auto", "nonuser", ):
+                    if isinstance(report.get(k), set):
+                        report[k] = {a for a in report[k] if a not in report["stop_held"]}
+            best = {u: r for u, r in best.items() if u not in _held}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
-def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
+def load_fix_list(path: str | None, book: str, vol: int, old_char: dict, ws_id: str | None = None) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
     """书线给的「已确认错字」放行清单（env GUJI_SWAP_FIX_LIST）：TSV，表头 书／册／u／现字／新字／依据，一行一格，不收通配；
     →（{旧格号: (现字, 新字)}, 本册放行说明, 错误）。只取册号对得上本册的行；字段缺、含 * 或＊、现字／新字不是单字、依据空都算错误（整册不换）。
     u 在旧 char 里找不到、或现字与书文现字不符的行报「没对上」（不放行、不拦）。"""
@@ -1040,7 +1058,7 @@ def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tupl
     if not rows or [c.strip() for c in rows[0][:6]] != ["书", "册", "u", "现字", "新字", "依据"]:
         return {}, [], [f"已确认错字清单表头须是 书／册／u／现字／新字／依据（制表符分隔）：{path}"]
     by_u = {x.get("u"): (a, x.get("c")) for a, x in _chars(old_char) if x.get("u") is not None}
-    hit = miss = 0
+    hit = miss = held = 0
     for i, r in enumerate(rows[1:], 2):
         r = [c.strip() for c in r] + [""] * (6 - len(r))
         b, v, u, cur, new, why = r[:6]
@@ -1056,10 +1074,21 @@ def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tupl
         if not cell or cell[1] != cur:
             miss += 1
             continue
+        if ws_id:                      # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不按 u 放行改字；名单读不出登记过的书停下
+            from .. import land_stop as _ls
+            if _ls.active() and ws_id in _ls.BOOKS.values():
+                _e = _ls.load()[2]
+                if _e:
+                    raise SystemExit(f"✗ 已确认错字清单按 u 放行前核停落名单失败：{_e}；一律停下（不当空名单）")
+                _w = _ls.check(ws_id, str(vol), int(str(cell[0]).split(":")[0]), int(u))
+                if _w:
+                    held += 1
+                    notes.append(f"已确认错字清单第 {i} 行（u{u}）不放行：{_w}")
+                    continue
         out[cell[0]] = (cur, new)
         hit += 1
-    if hit or miss:
-        notes.append(f"已确认错字清单 {Path(path).name}：本册 {hit} 格放行改字" + (f"，{miss} 行没对上书文现字（不放行）" if miss else ""))
+    if hit or miss or held:
+        notes.append(f"已确认错字清单 {Path(path).name}：本册 {hit} 格放行改字" + (f"，{miss} 行没对上书文现字（不放行）" if miss else "") + (f"，{held} 行在停落名单页上（不放行）" if held else ""))
     return out, notes, errs
 
 
@@ -2330,7 +2359,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         print("!" * 60 + "\n!! 警告：换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0）：读者票／AI／会员票也能改书文实字 !!\n" + "!" * 60, file=sys.stderr)
         notes.append(f"⚠⚠ 换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0），理由：{_why or '（未写）'}")
     if merge:
-        fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"])
+        fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"], ws_id=ws_id)
         notes.extend(_fx_notes)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
@@ -3545,10 +3574,22 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             stored = store_table(vdir, r["table"], book, _git(wt, "rev-parse", "--short", "HEAD").strip())
     except OSError as e:  # noqa: BLE001
         print(f"  对照表入库跳过：{e}", file=sys.stderr)
+    stamp = None
+    if store_lineage:      # 12-25：记下据以落书文的包切分指纹（审计「书文是否跟着 ★main」用；公开仓，不写标签）
+        try:
+            from .finish import store_pack_stamp
+            import datetime as _dt
+            stamp = store_pack_stamp(vdir, book, pack_dir_of(ws, ch), _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
+        except Exception as e:  # noqa: BLE001
+            print(f"  包指纹没记：{e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
-    if lc.returncode and stored is not None:
+    if lc.returncode and (stored is not None or stamp is not None):
+        if stamp is not None:
+            _t0 = Path(stamp).read_text(encoding="utf-8").splitlines()
+            Path(stamp).write_text("\n".join(_t0[:-1]) + ("\n" if len(_t0) > 1 else ""), encoding="utf-8", newline="\n") if len(_t0) > 1 else Path(stamp).unlink(missing_ok=True)
         # book-text 校验器还不认 lineage/ 目录时（需 book-text 把 lineage 加进 ORIGINAL_SIDECAR_FILES）：不带对照表再核一遍，别因此整册落不了
-        drop_stored_table(stored)
+        if stored is not None:
+            drop_stored_table(stored)
         lc2 = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
         if lc2.returncode == 0:
             print("  对照表入库跳过：book-text 校验器不认 lineage/ 目录，已不带对照表落文本（对照表仍在 reports/_swap/book-text/）", file=sys.stderr)
@@ -3743,6 +3784,28 @@ def cmd_book_text(a, books: list[str]) -> int:
                     res[b]["账书对账"] = "没读到本机账，没对"
             except Exception as _e2:  # noqa: BLE001
                 res[b]["账书对账"] = f"没对成：{type(_e2).__name__}: {_e2}"
+            try:      # 12-25：重影格／空栏切成格（只告警；ops/ghost_cells）
+                from ..ops import ghost_cells as _GC
+                _pdg = pack_dir_of(ws, ch)
+                _gw = _GC.scan(_pdg.parent, _pdg.name) if _pdg else None
+                if _gw is not None:
+                    res[b]["重影空栏"] = {"页数": len(_gw), "页": sorted(_gw)[:40]}
+                    if _gw:
+                        print(f"{b}\t⚠包里 {len(_gw)} 页有重影格／空栏切成格（{' '.join(str(x) for x in sorted(_gw)[:20])}），先只告警；明细 python3 -m guji_manager.ops.ghost_cells", file=sys.stderr)
+            except Exception as _e3:  # noqa: BLE001
+                res[b]["重影空栏"] = f"没查成：{type(_e3).__name__}: {_e3}"
+            try:      # 12-25：终包须盖住账现行格（只告警；ops/ledger_vs_pack）
+                from ..ops import ledger_vs_pack as _LP
+                from .. import page_gate as _PG2
+                _led2 = _PG2.load_local_ledger(ch)
+                _pd2 = pack_dir_of(ws, ch)
+                if _led2 is not None and _pd2 is not None:
+                    _u = _LP.uncovered(_led2, _pd2.parent, _pd2.name, json.loads((_bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json").read_text(encoding="utf-8")))
+                    res[b]["终包未盖账现行格"] = _u if "error" in _u else {"格数": len(_u["cells"]), "书文在用": len(_u["book_uses"]), "可退": len(_u["free"]), "页": list(_u["pages"])[:40]}
+                    if "error" not in _u and _u["cells"]:
+                        print(f"{b}\t⚠终包没有、账里仍现行的格 {len(_u['cells'])} 个（书文在用 {len(_u['book_uses'])}、可退 {len(_u['free'])}）：先 uid advance 用终包再入一次退号才算收尾", file=sys.stderr)
+            except Exception as _e4:  # noqa: BLE001
+                res[b]["终包未盖账现行格"] = f"没查成：{type(_e4).__name__}: {_e4}"
             res[b]["blank_cards"] = _t
             res[b]["收尾"] = "完成" if _t["done"] else "未收尾（□ 卡没补齐或检查没做成）"
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)

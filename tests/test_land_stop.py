@@ -35,14 +35,15 @@ def test_page_and_u_hit(lists, monkeypatch):
     assert LS.check(MJ, "1", 29, None) is None
 
 
-def test_missing_or_bad_file_blocks_four_books_only(lists, monkeypatch):
+def test_missing_or_bad_file_blocks_all_registered_books(lists, monkeypatch):
     pf, _uf = lists
     monkeypatch.setenv("GUJI_LAND_STOP", "list")
     pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\n", encoding="utf-8")        # 列数不够
     LS._cache.clear()
     for ws in (HS, HHS, SGZ, MJ):
         assert "一律不落" in LS.check(ws, "9", 1, 1)
-    assert LS.check(QTW, "9", 1, 1) is None
+    assert "不许当空名单" in LS.check(QTW, "9", 1, 1)      # 12-25 CV0：名单读不出／格式坏，登记过的书都停（原先只停四本）
+    assert LS.check("not-registered-ws", "9", 1, 1) is None
     pf.unlink()
     LS._cache.clear()
     assert "缺失" in LS.check(MJ, "1", 1, 1)
@@ -465,3 +466,51 @@ def test_ab_half_checks_other_side_of_same_number(monkeypatch):
     assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2b", "乙", doc) or "")     # 票字＝同号 a 半格的字（取反）
     assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2a", "戊", doc) or "")
     assert LS.ab_blocked(SGZ, "1:1:2b", "庚", doc) is None
+
+
+def test_hold_table_blocks_like_pages(lists, tmp_path, monkeypatch):
+    """换图待核.tsv（CV0 换过页图清单，12-25）：与停落名单-页同强度，任何书、任何来源都拦；表缺失不报错；撤行即放。"""
+    hf = tmp_path / "待核.tsv"
+    hf.write_text("书\tws\t册\t页\t原因\n史記\t988g3f0wsu\t01\t5\t换过页图\n汉书\t988g89tszv\t12\t36\t书文图落后\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "HOLD_F", hf)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert "换图待核" in LS.check("988g3f0wsu", "1", 5, None)      # 册 01 与 1 同册
+    assert "换图待核" in LS.check(HS, "12", 36, 99)
+    assert LS.check(HS, "12", 37, 99) is None and LS.check("988g3f0wsu", "1", 6, None) is None
+    assert LS.check(HS, "1", 29, None)                              # 原停落名单照旧
+    hf.write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")      # 撤行
+    LS._cache.clear()
+    assert LS.check("988g3f0wsu", "1", 5, None) is None
+    hf.unlink()                                                      # 文件缺失（旧检出）不当错误
+    LS._cache.clear()
+    assert LS.check(HS, "1", 29, None) and LS.check("988g3f0wsu", "1", 5, None) is None
+
+
+def test_hold_table_bad_row_stops_only_that_book(lists, tmp_path, monkeypatch):
+    hf = tmp_path / "待核.tsv"
+    hf.write_text("书\tws\t册\t页\t原因\n史記\t988mhdsvsz\t01\t5\t书名与 ws 不符\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "HOLD_F", hf)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.check(HS, "1", 30, None) is None                      # 别的书不受牵连
+    assert LS.check("988g3f0wsu", "1", 9, None)                     # 坏行所属的书一律不落
+
+
+def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, monkeypatch):
+    """list 模式读 GUJI_LAND_STOP_DIR（land-web 自己取的名单），不读包内旧文件；目录缺文件＝读不出＝登记过的书一律不落（12-25 GM4）。"""
+    from guji_manager import land_stop as L
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.setenv("GUJI_LAND_STOP_DIR", str(tmp_path))
+    L._cache.clear()
+    L._bad.clear()                                           # 前面的用例留下的坏行记录别带进来
+    (tmp_path / L.PAGES_F.name).write_text("书\tws\t册\t页\n史記\t988g3f0wsu\t12\t99\n", encoding="utf-8")
+    (tmp_path / L.US_F.name).write_text("书\tws\t册\t页\tu\n", encoding="utf-8")
+    assert L.check("988g3f0wsu", "12", 99) is None or "缺失" in (L.check("988g3f0wsu", "12", 99) or "")   # 换图待核缺 → 读不出
+    assert "缺失" in (L.check("988g3f0wsu", "12", 5) or "")
+    (tmp_path / L.HOLD_F.name).write_text("书\tws\t册\t页\n", encoding="utf-8")
+    (tmp_path / L.REVIEWED_F.name).write_text("书\tws\t册\n", encoding="utf-8")
+    L._cache.clear()
+    L._bad.clear()
+    assert "停落名单-页" in (L.check("988g3f0wsu", "12", 99) or "")        # 目录里的名单生效
+    assert L.check("988g3f0wsu", "12", 5) is None
