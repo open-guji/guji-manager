@@ -40,3 +40,40 @@ def test_ev_vol_book_is_ws_id():
 def test_ev_vol_empty_book():
     assert BS._ev_vol(_ev("", "02:15:3:4"), "988g3f0wsu") == "2"
     assert BS._ev_vol(_ev("", "075:3:2:1")) == "75"
+
+
+def test_ledger_key_of_u_same_page_unique(monkeypatch):
+    import guji_manager.u_stamp as U
+    import guji_manager.uid.ledger as L
+    monkeypatch.setattr(U, "export_uids", lambda b: {"map": {"49:10:16a": 8506, "49:11:16a": 9999}})
+    monkeypatch.setattr(L, "ledger_book_name", lambda b, root=None: b)
+    assert BS._ledger_key_of_u("1", "001:49:11:16a", 8506) == "001:49:10:16a"
+    assert BS._ledger_key_of_u("1", "001:50:11:16a", 8506) is None          # 不同页不认
+
+
+def test_target_update_for_key_moves_page_col_slot():
+    u = BS._target_update_for_key("001:49:10:16a")
+    assert u == {"key": "001:49:10:16a", "page": 49, "col": 10, "slot": 16}
+    assert BS._target_update_for_key("x") == {"key": "x"}
+
+
+def test_event_id_has_content_fingerprint_no_collision():
+    a = BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_1", "整理本同字", "千"))
+    b = BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_2", "整理本同字", "千"))
+    assert a != b and a == BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_1", "整理本同字", "千"))
+    assert BS._ID_OK.match(a) and BS._ID_OK.match(BS.safe_event_id("中文批~basis", 3, "ab12cd34"))
+
+
+def test_is_ai_level_reads_llm_source_with_basis_class(monkeypatch):
+    from guji_manager.feedback import levels
+    monkeypatch.setattr(levels, "event_level", lambda e: None)
+    mk = lambda p: NS(payload=p)
+    assert BS._is_ai_level(mk({"level": "ai", "basis_class": "文意"}))
+    assert BS._is_ai_level(mk({"level": "ai"}))                          # 待补的老事件没有 basis_class，只看 level=ai
+    assert not BS._is_ai_level(mk({"channel": "llm"}))
+    assert not BS._is_ai_level(mk({"level": "human", "basis_class": "文意"}))
+
+
+def test_supplement_payload_does_not_carry_llm_source():
+    import inspect
+    assert '"source": "basis_supplement"' in inspect.getsource(BS.check_row)      # CV0 12-25：补写件不带老行的 source=llm，用补依据命令自己的 source

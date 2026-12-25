@@ -453,6 +453,8 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
                                  f"快照要与中心库的某个 rev 对得上")
         rev = (read_state(data_dir(ws)) or {}).get("rev")
     items, borrow = collect(ws)
+    if m and borrow and not os.environ.get("GUJI_SNAPSHOT_SKIP_PATCH_SHA"):
+        _check_borrow_patch_sha(items, gate_waive)
     how = borrow_how(ws)
     digest = items_digest(items)
     if how:         # 借法（只借人裁、钉号）不改文件、改结果：进内容指纹，同一批文件换借法不算「空升」
@@ -519,6 +521,23 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
     mk.parent.mkdir(parents=True, exist_ok=True)
     mk.write_text(man["created"], encoding="utf-8")
     return out
+
+
+def _check_borrow_patch_sha(items: list[dict], gate_waive: str) -> None:
+    """借库刻例图对中心库现行 patch_sha：不一致拒出号（12-25 稾刻例：g14 拍在修图前，修后钉版不变）。读不到中心库只告警。"""
+    import sys
+    from .._cv import WorkerSource
+    from .pin_sha_check import central_diff, refuse_text
+    try:
+        res = central_diff(items, WorkerSource(), prefix=BORROW_ROOT)
+    except Exception as e:  # noqa: BLE001 — 连不上中心库：不拦，但说清没核
+        print(f"⚠ 没能核借库刻例图与中心库现行 patch_sha（{type(e).__name__}: {e}）；出号照旧", file=sys.stderr)
+        return
+    if any(v["diff"] for v in res.values()):
+        msg = refuse_text(res, "出号")
+        if not gate_waive:
+            raise SystemExit(msg)
+        print("⚠ " + msg + f"（gate_waive：{gate_waive}）", file=sys.stderr)
 
 
 def _keep_local(ws: Path, items: list[dict]) -> None:

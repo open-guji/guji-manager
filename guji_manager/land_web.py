@@ -30,6 +30,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import page_gate
+from . import frame_char_check as _fcc
 from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
@@ -381,7 +382,7 @@ human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
-WS_ALIAS = {"siku-zongmu": "96mid1ogzk"}       # 旧工作区名 → 书 ID（12-18 中心库殿本工作区改名为书 ID，旧名折成新名）
+from .textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
 
 
 def ws_of(db, text_id: str) -> str:
@@ -1391,6 +1392,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
+    fc_checker = None                            # 框图自检（frame_char_check）：AI 级落字前核「要落的字与 u 现行格的机器首选／整理本对齐字」；GUJI_FRAMECHECK=off|warn|reject（缺省 warn）
+    fc_warns: list[str] = []
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
     look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
     look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
@@ -1656,6 +1659,23 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), why_led))
                 continue
+            if v.get("char") and v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" \
+                    and (v.get("_cf_level") or v.get("_level")) in (None, "", "ai") and _fcc.mode() != "off":
+                try:
+                    if fc_checker is None:
+                        fc_checker = _fcc.FrameChecker(ws, conn=db)
+                    _fc_why = _fcc.gate(fc_checker, vol, v.get("u"), v["char"])
+                    _fc_note = None if _fc_why else _fcc.note(fc_checker, vol, v.get("u"), v["char"])
+                except Exception as e:  # noqa: BLE001 —— 自检读不到包不挡落字，只记一笔
+                    _fc_why, _fc_note = None, None
+                    if len(fc_warns) < 20:
+                        fc_warns.append(f"框图自检读不到（{type(e).__name__}）：{vol} u{v.get('u')}")
+                if _fc_why:
+                    slow["框图自检不过（字与 u 现行格对不上）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _fc_why))
+                    continue
+                if _fc_note and len(fc_warns) < 200:
+                    fc_warns.append(_fc_note)
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
                 to = "□"
@@ -1741,6 +1761,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)
     res["ledger_char_stale"] = len(ledger_char_stale)
+    if fc_warns:
+        res["frame_char_warn"] = len(fc_warns)
+        print(f"  框图自检提示 {len(fc_warns)} 条（GUJI_FRAMECHECK={_fcc.mode()}；reject 时对不上的不落）：")
+        for _w in fc_warns[:20]:
+            print("   ", _w)
     if ledger_char_stale:
         (wd / f"{text_id}.账字待更新.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t账里记的字\t书文现字\t现行格号\n"
                                                   + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in ledger_char_stale), encoding="utf-8")
@@ -1920,6 +1945,7 @@ def add_parser(sub) -> None:
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
     p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批 可选；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
+    p.add_argument("--void-extra", action="store_true", help="配合 --revert-file：同意作废指定批（撤回表「批」列）以外、同样落下现字的 AI 事件；不加就整格拒、并醒目列出这些事件")
     p.add_argument("--anon-landed", action="store_true", help="配合 --revert-file：要撤的字是非本人的匿名／读者票经 land-web「网站人裁定字」提交落的（不是 AI 行）：窄口只核书文提交史，不作废任何决定行")
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
@@ -1939,6 +1965,7 @@ def add_parser(sub) -> None:
 
 # ---- 单格撤回（--revert-file）：把一格书文改回改前的字；不是落票（GM2 12-24，GM4／QTW 全唐文 086／088）----
 REVERT_COLS = ("册", "格号", "u", "现字", "原字", "原因", "出处", "线名")
+# 可选列「批」：要撤的那批名（可多个，逗号分隔，前缀匹配）。落下现字的 AI 行不在这些批里的，单独醒目列出，加 --void-extra 才作废（GM3 12-25，KX 1225b 事件）
 
 
 def read_revert_file(path, max_cells: int = 20) -> list[dict]:
@@ -1959,7 +1986,8 @@ def read_revert_file(path, max_cells: int = 20) -> list[dict]:
             if len(r["现字"].strip()) != 1 or len(r["原字"].strip()) != 1 or r["现字"].strip() == r["原字"].strip():
                 raise SystemExit(f"撤回表第 {n} 行：现字、原字各一个字且不同")
             out.append({"vol": r["册"].strip(), "a": r["格号"].strip(), "u": int(r["u"]), "cur": r["现字"].strip(), "old": r["原字"].strip(),
-                        "why": r["原因"].strip(), "prov": r["出处"].strip(), "src": src})
+                        "why": r["原因"].strip(), "prov": r["出处"].strip(), "src": src,
+                        "batches": [x.strip() for x in re.split(r"[,，、\s]+", (r.get("批") or "").strip()) if x.strip()]})
     if len(out) > max_cells:
         raise SystemExit(f"撤回表 {len(out)} 格超过上限 {max_cells}（--max-cells 可调）")
     return out
@@ -2117,7 +2145,7 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
 
 
 def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None,
-               undo_ctx: dict | None = None) -> dict:
+               undo_ctx: dict | None = None, void_extra: bool = False) -> dict:
     """单格撤回：书文改回原字（号不变；cord／实体／标点和落字走同一套 do_book）、作废落下现字的那条 AI 行（void 留档可 restore）、
     写一条带 u 的撤回事件（level=ai、批 revert-…，land-web 不当落字票）；待审卡不动。有本人裁定、对不上历史的格一律拒。默认只干跑。"""
     from .textid import require_text_id
@@ -2183,6 +2211,19 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
             if not more:
                 break
         landing = [x for x in rows if x.get("value") == c["cur"]]
+        want = c.get("batches") or []
+        _bs = lambda x: str(x.get("batch") or "")
+        if want:
+            extra = [x for x in landing if not any(_bs(x).startswith(w) for w in want)]
+        else:                                   # 没写「批」列：落下现字的 AI 行来自多个批就分不清要撤哪批，全算额外
+            extra = list(landing) if len({_bs(x) for x in landing}) > 1 else []
+        if extra:
+            r["extra_void"] = [{"id": x["id"], "batch": x.get("batch"), "value": x.get("value")} for x in extra]
+            res.setdefault("extra_void_WARNING", []).append(f"{c['vol']} {c['a']}：除指定批外，还有 {len(extra)} 条落下现字的 AI 事件会被一并作废（"
+                                                            + "；".join(f"{x['id']}@{x.get('batch')}" for x in extra[:5]) + "）；要连它们一起作废请加 --void-extra")
+            if not void_extra:
+                r["why"] = "要作废指定批以外的 AI 事件，见 extra_void；确认要作废请加 --void-extra（或在撤回表「批」列写全这些批）"
+                continue
         ok, why, sha = revert_check(cell_history(wt, rel, c["u"]), c["cur"], c["old"], [x["id"] for x in landing], [x.get("batch") for x in landing])
         r.update(ok=ok, why=why, commit=sha, void_ids=[x["id"] for x in landing], card_note="待审卡不动（保持开着）")
         if ok:
@@ -2379,7 +2420,7 @@ def cmd_land_web(a) -> int:
         _ctx = None
         if getattr(a, "anon_landed", False):      # 落字的是非本人的匿名／读者票（land-web 网站人裁定字提交），不是 AI：只核书文提交史（提交信息有「格号 原字→现字」、时间不早于 12-10 票），不查 AI 行
             _ctx = {(c["vol"], c["u"]): {"ballot_ids": [], "item": None, "pair_ts": NOT_OWNER_WINDOW_MS[0], "anon": True} for c in _cells}
-        res = run_revert(a.text_id, _cells, apply=a.apply, root=Path(a.root), ws=a.ws, undo_ctx=_ctx)
+        res = run_revert(a.text_id, _cells, apply=a.apply, root=Path(a.root), ws=a.ws, undo_ctx=_ctx, void_extra=getattr(a, 'void_extra', False))
         print(json.dumps(res, ensure_ascii=False, indent=1))
         bad = [c for c in res["cells"] if not c["ok"]]
         if a.apply and (res.get("readback_errors") or bad):

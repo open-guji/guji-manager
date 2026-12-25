@@ -340,7 +340,7 @@ def test_chinese_batch_name_gets_ascii_id_and_roundtrips(tmp_path):
     assert len(new) == 1 and ID_RE.match(new[0].id) and new[0].batch == "SJ-L4-文意r1~u~basis"
     assert new[0].payload["supplement_of"] == old.id
     # 同一格重跑：id 不变（幂等）
-    assert BS.safe_event_id("SJ-L4-文意r1~u~basis", 1) == new[0].id
+    assert new[0].id.startswith(BS.safe_event_id("SJ-L4-文意r1~u~basis", 1) + "-") and ID_RE.match(new[0].id)    # id 末尾带内容指纹（防撞号，MJ 12-25）
     # 撤批连带：按 supplement_of 认，不靠 id
     from guji_manager.datastore import ruling_void as RV
     r_old = (0, 0, {"id": old.id, "batch": old.batch, "payload": {}})

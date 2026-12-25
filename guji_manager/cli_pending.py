@@ -365,20 +365,9 @@ def _frame_added(a, ws, store, done, us, by) -> None:
     miss = len(done) - n
     print(f"ⓘ 页图框：{n}/{len(done)} 张卡带了框" + (f"（{miss} 张没取到，原因多半是本机没有该册现行产物或账里没有这个 u）" if miss else ""), file=sys.stderr)
 
-def _blank_cells_in_book_text(repo, text_id: str, chapter: str) -> frozenset:
-    """书文里仍是 □（非图／标记）的格号；读不到不拦，只提醒（关卡前核书文 □ 的口径没生效）。"""
-    if not repo:
-        print("⚠ 没给 --book-text（也没有 GUJI_BOOK_TEXT）：关卡前没核书文里的 □，仍是 □ 的卡可能被关", file=sys.stderr)
-        return frozenset()
-    try:
-        from .online_lists import book_text_dir
-        f = Path(book_text_dir(str(repo), text_id)) / "default" / f"{chapter}.char.json"
-        d = json.loads(f.read_text(encoding="utf-8"))
-        return frozenset(x["a"] for p in d.get("pages", []) for c in p.get("columns", []) for x in c.get("cells", [])
-                         if x.get("c") == "□" and x.get("fig") is None and x.get("unk") is None)
-    except (OSError, ValueError, KeyError, SystemExit) as e:
-        print(f"⚠ 读不到书文 {text_id}/{chapter}（{type(e).__name__}）：关卡前没核书文里的 □", file=sys.stderr)
-        return frozenset()
+def _blank_cells_in_book_text(repo, text_id: str, chapter: str):
+    from .review.blank_guard import blank_cells_in_book_text
+    return blank_cells_in_book_text(repo, text_id, chapter)
 
 
 def cmd_pending(a) -> int:
@@ -434,7 +423,10 @@ def cmd_pending(a) -> int:
             us = _item_us(a, doc)
             keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
-                              by=by, close_missing=not a.keep_missing, us=us, keep_blank=keep_blank)
+                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None, us=us,
+                              keep_blank=keep_blank or frozenset())
+            if keep_blank is None and not a.keep_missing:
+                print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
         if res.get("撤下仍判待审"):
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")

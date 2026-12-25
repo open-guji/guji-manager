@@ -16,6 +16,7 @@ from typing import Any
 #: 名字 → (cv 内模块, 属性名；None 表示模块本身)。cv 有 `manager_api` 时先查它；不在 `manager_api` 里的名字
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
+    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # 撤排除判断（cv manager_api 门面已有，cv 12-25 dev）：test_cv_surface 要求本包兜底表登记
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
     "stale_upstream": ("base_check", "stale_upstream"),   # 底包预检（CV2 12-23，cv dev）：铺底包的上游步产物相对本单 cv 过期没有；jobs/base_probe 在子进程里调
     # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
@@ -169,7 +170,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),
     "U_BIND_ANON_ALLOW": ("feedback.events", "U_BIND_ANON_ALLOW"),   # ops/exclusion_reconcile 认「人裁」时 anon: 号白名单（旧 cv 没有时退回本人号）
-    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
     "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
     "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),

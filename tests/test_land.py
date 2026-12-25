@@ -911,3 +911,13 @@ def test_text_plan_flags_unread_rulings(tmp_path, monkeypatch):
     assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is True
     monkeypatch.setattr(B, "load_ai_hold", lambda *a, **k: {})
     assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is False
+
+
+def test_plan_book_keep_blank_and_skip_close(tmp_path):
+    """书文仍是 □ 的格卡不关；close_missing=False（书文读不到）整步不关（GM2 12-25）。"""
+    st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
+    land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3")], src="land")["_store"].save()
+    st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
+    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}))
+    assert r["关"] == ["1:2:3"] and r["留（书文仍□）"] == ["1:1:1"]
+    assert land.plan_book(st, [], src="land", close_missing=False)["关"] == []

@@ -16,7 +16,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from .decisions_client import DecisionsClient, DecisionError
+from .decisions_client import DecisionsClient, DecisionError, IdCollision
 
 PAGE = 1000
 FLUSH_ROWS = 20000                  # 内存里攒这么多行就落一次盘（殿本约 7.5 万行、每行约 1.5 KB）
@@ -280,7 +280,20 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
                     f"{b['id']}\t{b['book']}\t{b['cellKey']}\t{b['u']}\t{b['value']}\t{b['why']}\t{';'.join(b['with'])}\n" for b in conf), encoding="utf-8")
                 out.setdefault("old_key_conflicts", []).extend(conf)
             inputs = [i for i in inputs if str(i.get("id")) not in conf_ids]
-            res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"]) if inputs else {"inserted": 0, "rejected": []}
+            try:
+                res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"]) if inputs else {"inserted": 0, "rejected": []}
+            except IdCollision as ic:                  # 同 id 不同内容：这几条换成带内容指纹的新 id 再交，其余照旧（幂等）
+                from .event_ids import fp_id, row_content
+                bad_ids = set(map(str, ic.ids))
+                rid = {str(r_.get("id")): r_ for r_ in rows}
+                for i_ in inputs:
+                    if str(i_.get("id")) in bad_ids:
+                        old_ = str(i_["id"]); nid = fp_id(old_, *row_content(i_))
+                        i_["id"] = nid
+                        if old_ in rid:
+                            rid[old_]["id"] = nid
+                out.setdefault("reid", []).extend(sorted(bad_ids))
+                res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
         except (DecisionError, KeyError, ValueError) as e:
             out["failed"].append({"file": f.name, "error": str(e)[:300]})
             continue

@@ -67,9 +67,10 @@ def ledger_book_name(book: str, root: Path | str | None = None) -> str:
     d = Path(root) if root else default_root()
     if (d / f"{b}.jsonl").exists():
         return b
-    if not b.isdigit() or not d.is_dir():
+    from ..volkey import cmp_key           # 册号比较统一走 volkey（GM4 12-25），这里只管「账目录里实际叫什么」
+    if not d.is_dir() or cmp_key(b) == b and not b.isdigit():
         return b
-    same = sorted(f.stem for f in d.glob("*.jsonl") if f.stem.isdigit() and int(f.stem) == int(b))
+    same = sorted(f.stem for f in d.glob("*.jsonl") if cmp_key(f.stem) == cmp_key(b))
     if len(same) > 1:
         raise ValueError(f"册 {book} 在账目录里有多个同号账 {same}，册名混用，不猜")
     return same[0] if same else b

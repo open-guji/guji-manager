@@ -246,18 +246,28 @@ def test_borrow_stores_pin_on_path_entry_refused(tmp_path):
         wc.borrow_stores({"manifests": {}}, ws)
 
 
-def test_borrow_stores_empty_lender_is_skipped(tmp_path):
-    """被借库在中心库里没有字形库文件（如 siku-zongmu）：当空借库，不拦 prep（全上古文 003 #29184）。"""
+def _empty_lender(tmp_path):
     from guji_manager.datastore.materialize import MaterializeError
     ws = _ws(tmp_path, ["lend"])
 
     def boom(*a, **k):
         raise MaterializeError("库里工作区 lend 没有 output/glyph_store/ 下的文件")
+    return ws, boom
 
-    orig = wc.readonly_copy
-    wc.readonly_copy = boom
-    try:
-        dirs, sig = wc.borrow_stores(object(), ws)
-    finally:
-        wc.readonly_copy = orig
+
+def test_borrow_stores_empty_lender_errors_by_default(tmp_path, monkeypatch):
+    """借到 0 行（旧名、借库没推字形库）默认报错，不当成「没有刻例」（12-25 稾刻例：新机器借到空库）。"""
+    monkeypatch.delenv("GUJI_BORROW_ALLOW_EMPTY", raising=False)
+    ws, boom = _empty_lender(tmp_path)
+    monkeypatch.setattr(wc, "readonly_copy", boom)
+    with pytest.raises(SystemExit, match="借到 0 行"):
+        wc.borrow_stores(object(), ws)
+
+
+def test_borrow_stores_empty_lender_allowed_with_env(tmp_path, monkeypatch):
+    """GUJI_BORROW_ALLOW_EMPTY=1 才当空借库（全上古文 003 #29184 旧做法）。"""
+    monkeypatch.setenv("GUJI_BORROW_ALLOW_EMPTY", "1")
+    ws, boom = _empty_lender(tmp_path)
+    monkeypatch.setattr(wc, "readonly_copy", boom)
+    dirs, sig = wc.borrow_stores(object(), ws)
     assert sig == ["lend@empty"] and dirs[0].is_dir() and [x.name for x in dirs[0].iterdir()] == ["admissions.jsonl"]

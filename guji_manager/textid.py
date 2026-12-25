@@ -11,6 +11,8 @@ import re
 TEXT_ID_RE = re.compile(r"[0-9a-z]{10}")
 #: 已知的「中心库工作区 id → 书 id」别名（同 land_web.WS_ALIAS 的反向），只用来把报错说得更具体
 WS_TO_BOOK = {"siku-zongmu": "96mid1ogzk"}
+#: 旧工作区名 → 书 ID（12-18 中心库殿本工作区改名为书 ID；land-web、网站收件、借库名都认它，别各写一份）
+WS_ALIAS = dict(WS_TO_BOOK)
 
 
 def is_text_id(x: object) -> bool:

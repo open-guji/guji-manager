@@ -25,7 +25,7 @@ def test_older_cv_and_unknown_pass():
     assert _run("v0.12.32", None) == []            # 读不出底库号不核
 
 
-def test_v01234_needs_b49():
-    p = _run("v0.12.34", 48)
-    assert p and "b49" in p[0] and "b48" in p[0]
-    assert _run("v0.12.34", 49) == [] and _run("v0.12.33", 48) == []
+def test_v01234_is_skipped_use_v01235():
+    p = _run("v0.12.34", 49)
+    assert p and "v0.12.35" in p[0] and "夹注读序" in p[0]
+    assert _run("v0.12.35", 49) == [] and "b49" in _run("v0.12.35", 48)[0]

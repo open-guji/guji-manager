@@ -74,6 +74,46 @@ def _same_vol(a, b) -> bool:
     return cmp_key(a) == cmp_key(b)
 
 
+
+def _ledger_key_of_u(vol: str, old_key: str, u) -> str | None:
+    """身份账里 u 现在对应的格键（和旧键同页才认；账里该 u 不唯一或不在同页＝None）。键形与旧键一致（带不带册前缀）。"""
+    try:
+        from .u_stamp import export_uids
+        from .uid.ledger import ledger_book_name
+        ex = export_uids(ledger_book_name(str(vol))) or {}
+        parts = str(old_key).split(":")
+        pg = parts[-3] if len(parts) >= 3 else None
+        hit = [k for k, v in (ex.get("map") or {}).items() if str(v) == str(u)]
+        out = []
+        for k in hit:
+            kp = str(k).split(":")
+            if len(kp) >= 3 and kp[-3] == pg:
+                bare = ":".join(kp[-3:])
+                out.append(bare if len(parts) == 3 else f"{parts[0]}:{bare}")
+        return out[0] if len(out) == 1 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _target_update_for_key(key: str) -> dict:
+    """改用现行格键时目标要一起改的字段：key，以及能从键里取出的 page／col／slot（只改 key 会留旧列号，SGW 12-25）。"""
+    kp = str(key).split(":")
+    upd = {"key": key}
+    if len(kp) == 4 and kp[1].isdigit() and kp[2].isdigit() and kp[3].rstrip("ab").isdigit():
+        upd.update(page=int(kp[1]), col=int(kp[2]), slot=int(kp[3].rstrip("ab")))
+    return upd
+
+
+def _is_ai_level(e) -> bool:
+    """补依据命令读 AI 级事件：``event_level`` 认 ai，或事件自带 ``level=ai``（source=llm 的老事件 event_level 一律当模型判断返回 None，
+    12-24 按 CV0 清单改级的 187 行脉经事件就是这样，补依据读口认不出；CV0 12-25 定：只改这个读口，basis_class 仍过现行核验）。"""
+    from .feedback.levels import event_level
+    if event_level(e) == "ai":
+        return True
+    p = getattr(e, "payload", None) or {}
+    return str(p.get("level") or "") == "ai"          # 待补的老事件本来没有 basis_class，所以只看 payload.level=ai（脉经 8 格；补写件仍过现行核验）
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -197,7 +237,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
-    ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
+    ais = sorted((e for e in mine if _is_ai_level(e) and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
     if not ais:
         nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is None and event_level(e) == "ai"
                and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
@@ -206,6 +246,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
     old = ais[-1]
     op = old.payload or {}
+    key_from = None
     if op.get("basis_class") == cls and op.get("supplement_of"):
         return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
     got = ctx.cur(vol, u)
@@ -213,11 +254,16 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         if not ctx.vol_unlanded(vol):
             return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
         # 本册还没首发入库：没有书文现字，改按现行 main 包＋身份账对 u；只写依据、不放字（书文现字记为空）
-        if not ctx.unlanded_ok(vol, str(old.target.key), u):
-            return "跳过", "本册未入书文，且按身份账对不上这个 u 的格（或现行包不能信），先 guji products pack fetch 再核", old.id, None
-        got = (str(old.target.key), "")
+        _k = str(old.target.key)
+        if not ctx.unlanded_ok(vol, _k, u):
+            # 抄件格键旧（同页同 u，列号差 ±1 等）：按身份账 u→现行格键，同页、唯一、且现行格键过身份账核，才改用现行键（SGW 12-25 001 册 41 格；payload 记 key_from）
+            _nk = _ledger_key_of_u(vol, _k, u)
+            if not _nk or not ctx.unlanded_ok(vol, _nk, u):
+                return "跳过", "本册未入书文，且按身份账对不上这个 u 的格（或现行包不能信），先 guji products pack fetch 再核", old.id, None
+            key_from, _k = _k, _nk
+        got = (_k, "")
     addr, cur = got
-    key = str(old.target.key)
+    key = str(old.target.key) if got[0] == str(old.target.key) or not str(got[0]) else str(got[0])
     ref = ctx.pack_ref(vol, key, u)
     mach = ctx.pack_machine(vol, key, u)
     if cls in (BC.REF_SAME, BC.MACHINE_SAME) and (ref if cls == BC.REF_SAME else mach) is None:
@@ -273,7 +319,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
     prov = provenance(event_level(old), f"basis-supplement/{who}", "script")
-    pl = {**op, **landed_only, **prov, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
+    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
+          "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:
@@ -283,21 +330,31 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     fixed = _ev_vol(old, _ws_of(ctx)) if str(getattr(old.target, "book", "")) == str(_ws_of(ctx) or "\0") else None
     if fixed:
         pl["vol_from"] = f"老事件 book 字段是书 ID，册号按格键／anchor 取得：{fixed}"
-    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed}
+    if key_from:
+        pl["key_from"] = key_from
+    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": key if key_from else None}
 
 
 #: 决定接口（worker service/decision.ts ID_RE）的 id 规则：ASCII、≤80 字符。老批名带汉字／过长时补写件的 id 用批名短哈希代替
 _ID_OK = __import__("re").compile(r"^[A-Za-z0-9_.:~-]{1,80}$")
 
 
-def safe_event_id(batch: str, seq: int) -> str:
+def content_fp(old_id: str, cls: str, ai: str) -> str:
+    """补写件的内容指纹（老事件 id＋依据类别＋AI 字）。序号来自本机镜像的 latest_seq，别的会话也往同一批写，会撞号，库按同 id 静默忽略（MJ 12-25 脉经 13 格）；
+    id 里带这个指纹后，不同内容不会同号，同内容重写＝同 id（幂等）。"""
+    import hashlib
+    return hashlib.sha1(f"{old_id}|{cls}|{ai}".encode("utf-8")).hexdigest()[:8]
+
+
+def safe_event_id(batch: str, seq: int, fp: str | None = None) -> str:
     """补写件的事件 id：``evt_<批>_<序号>`` 合接口规则就照旧；不合（批名含汉字或太长）改成 ``evt_h<批名 sha1 前 12 位>~basis_<序号>``，
     同一批同一序号重跑 id 不变。批名（batch 字段）和 supplement_of 照旧指向老批，撤批连带撤补写仍按 batch／supplement_of 认，不靠 id。"""
-    eid = f"evt_{batch}_{seq:06d}"
+    sfx = f"-{fp}" if fp else ""
+    eid = f"evt_{batch}_{seq:06d}{sfx}"
     if _ID_OK.match(eid):
         return eid
     import hashlib
-    return f"evt_h{hashlib.sha1(batch.encode('utf-8')).hexdigest()[:12]}~basis_{seq:06d}"
+    return f"evt_h{hashlib.sha1(batch.encode('utf-8')).hexdigest()[:12]}~basis_{seq:06d}{sfx}"
 
 
 def _write_check(log, e) -> str | None:
@@ -341,8 +398,11 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                 seq_of[b] = log.latest_seq(b)
             seq_of[b] += 1
             _tg = old.target.model_copy(update={"book": plan["book"]}) if plan.get("book") else old.target      # 老事件 book 写成书 ID：补写件写正确册号
+            if plan.get("key"):                                                                                  # 抄件格键旧、按身份账改用现行格键（payload.key_from 记旧键）
+                _upd = _target_update_for_key(plan["key"])
+                _tg = _tg.model_copy(update=_upd)
             e = make_event(b, seq_of[b], "confirm", _tg, plan["payload"], actor=old.actor, ts=now)
-            _sid = safe_event_id(b, seq_of[b])
+            _sid = safe_event_id(b, seq_of[b], content_fp(old.id, plan['payload'].get('basis_class', ''), str(plan['payload'].get('shape', ''))))
             if _sid != e.id:
                 e = e.model_copy(update={"id": _sid})
             bad = _write_check(log, e)               # 干跑也过写入时的同一道来源／模型校验，免得干跑说可写、真写才拒

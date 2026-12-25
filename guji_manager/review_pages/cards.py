@@ -60,13 +60,17 @@ def build_cards(rows: list[dict], k: int = 5, solo: bool = False, need_click: bo
     for (ch, cl), items in groups.items():
         samples = pick_samples(items, k)
         sid = {s["id"] for s in samples}
-        cards.append({"char": ch, "key": card_key(ch, cl), **({"cluster": cl} if cl not in (None, "") else {}),
+        order = min((r.get("card_order") for r in items if r.get("card_order") is not None), default=0)
+        cards.append({"_order": order, "char": ch, "key": card_key(ch, cl), **({"cluster": cl} if cl not in (None, "") else {}),
                       **({"need_click": True} if need_click else {}), "n": len(items), "samples": samples,
                       "followers": sorted(r["id"] for r in items if r["id"] not in sid),
                       "kinds": sorted({r.get("kind") for r in items if r.get("kind")}),
                       "kind_of": {r["id"]: r["kind"] for r in items if r.get("kind")},
                       "u_of": _u_of(items)})
-    cards.sort(key=lambda c: (-c["n"], c["key"]))
+    # 行上带 card_order（数，小的在前）时按它排卡（边界不清的卡排前）；都不带＝0，行为不变（QTW 12-25）
+    cards.sort(key=lambda c: (c.get("_order", 0), -c["n"], c["key"]))
+    for c in cards:
+        c.pop("_order", None)
     return cards
 
 

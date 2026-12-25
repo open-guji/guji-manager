@@ -846,6 +846,8 @@ def parse_borrow(x) -> BorrowSpec:
         name, scope, pin = str(x["from"]), str(x.get("scope") or "all"), x.get("pin")
     else:
         name, scope, pin = str(x), "all", None
+    from ..textid import WS_ALIAS
+    name = WS_ALIAS.get(name, name)             # siku-zongmu 12-18 改名 96mid1ogzk，旧名折成新名（否则新机器借到空库）
     if scope not in ("all", "human", "human+auto"):
         raise SystemExit(f"glyph_lib.borrow {name}：scope 只能是 all、human 或 human+auto，不是 {scope!r}")
     if pin is not None:
@@ -1056,7 +1058,10 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 except MaterializeError as ex:
                     # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
                     # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
-                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理：{ex}", file=sys.stderr)
+                    if not os.environ.get("GUJI_BORROW_ALLOW_EMPTY"):
+                        raise SystemExit(f"借库 {e} 在中心库里没有字形库文件（借到 0 行）：{ex}。多半是借库名写旧了（siku-zongmu 已改名 96mid1ogzk）"
+                                         f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，设 GUJI_BORROW_ALLOW_EMPTY=1") from ex
+                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（GUJI_BORROW_ALLOW_EMPTY）：{ex}", file=sys.stderr)
                     d.mkdir(parents=True, exist_ok=True)
                     (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
                     rev = "empty"
