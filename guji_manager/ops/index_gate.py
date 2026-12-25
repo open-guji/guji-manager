@@ -147,6 +147,53 @@ def verify_table(f, cs, pack, tol: float = ROW_TOL) -> dict:
     return out
 
 
+def table_source(f, pack) -> str:
+    """索引表怎么来的：旁边 `.source.json` 记着发布版向量包版本 → 「拉取」；没有 → 「现建」（cv 现算的）。"""
+    import json
+    from pathlib import Path
+    try:
+        side = json.loads(Path(str(f) + ".source.json").read_text(encoding="utf-8"))
+        if side.get("emb") == pack.version:
+            return "拉取"
+    except (OSError, ValueError):
+        pass
+    return "现建"
+
+
+def pull_missing(book: str, pack=None, log=print) -> list[str]:
+    """盘上缺的索引表先从发布版向量包落成（fp32，与现建逐位相同；没有 torch 的机器也能做）。
+    字表里有包外的字（要现算）→ 这张不落，留给 cv 现建，建完出包前再核。返回落成的表名。"""
+    import json
+    from .._cv import book_charsets, book_corpus
+    from .._cv import clustering_cnn_candidates as cc
+    from .._cv import clustering_emb_pack as emb_pack
+    pack = pack or emb_pack.load_current(precision="fp32")
+    if pack is None:
+        return []
+    inst = cc.CnnCandidates(ckpt=cc.DEFAULT_CKPT)
+    cs_base, cs_esc, _ = book_charsets(book, book_corpus(book))
+    done = []
+    for name, cs in (("base", cs_base), ("escalate", cs_esc)):
+        if not cs:
+            continue
+        _k, f, _x = inst.emb_index_key(cs)
+        if f.exists():
+            continue
+        try:
+            mat, names = pack.materialize(cs, None)
+        except KeyError as e:
+            log(f"  罕见字索引 {name}：有字不在发布包里，留给 cv 现建，出包前再核（{str(e)[:60]}）", flush=True)
+            continue
+        if not len(names):
+            continue
+        cc._save_emb_index(f, mat, names)
+        f.with_name(f.name + ".source.json").write_text(
+            json.dumps({"emb": pack.version, "precision": "fp32"}, ensure_ascii=False) + "\n", encoding="utf-8")
+        log(f"  罕见字索引 {name}：从发布包 {pack.version} 拉取落成 {len(names)} 字", flush=True)
+        done.append(name)
+    return done
+
+
 def verify_book(book: str, pack=None) -> list[dict]:
     """某册要用的两档罕见字索引（base／escalate）逐张核；盘上还没有的不核（返回 why=索引文件不在）。"""
     from .._cv import book_charsets, book_corpus
@@ -165,6 +212,7 @@ def verify_book(book: str, pack=None) -> list[dict]:
         _k, f, _x = inst.emb_index_key(cs)
         r = verify_table(f, cs, pack)
         r["table"] = name
+        r["source"] = table_source(f, pack)
         res.append(r)
     return res
 
@@ -173,6 +221,10 @@ def check_book(book: str, log=print) -> list[dict]:
     """起跑前（索引已备好之后）调：内容对不上发布包 → 抛 IndexGateError。不用罕见字索引或关了闸另算。"""
     if not enabled():
         return []
+    try:
+        pull_missing(book, log=log)
+    except Exception as e:  # noqa: BLE001 —— 拉不成就留给 cv 现建，出包前再核
+        log(f"  罕见字索引：拉取失败（{type(e).__name__}: {e}），留给 cv 现建，出包前再核", flush=True)
     res = verify_book(book)
     bad = [r for r in res if not r["ok"] and r["why"] != "索引文件不在"]
     for r in res:
@@ -181,7 +233,21 @@ def check_book(book: str, log=print) -> list[dict]:
     if bad:
         raise IndexGateError("罕见字索引内容与发布包不符，不出包：" + "；".join(f"{r['table']} {r['why']}" for r in bad)
                              + "。删掉该 emb_*.npz 后 guji cache pull-rare-index --book 重落，或报 CV0")
-    _BOOK_STAMP[book] = [{k: r[k] for k in ("table", "n", "expect", "digest")} for r in res if r["ok"]]
+    return res
+
+
+def verify_for_pack(book: str, log=print) -> list[dict]:
+    """存包前（跑完之后）再核一次内容：真由 cv 现建的表、跑批中途被换掉的表都在这里拦。
+    不符 → IndexGateError（不存包）；表不在盘上不算错（没用到）。记 `_BOOK_STAMP`，manifest 写条数、校验值、来路。"""
+    if not enabled():
+        return []
+    res = verify_book(book)
+    bad = [r for r in res if not r["ok"] and r["why"] != "索引文件不在"]
+    if bad:
+        raise IndexGateError("存包前核罕见字索引内容不符，不存包：" + "；".join(
+            f"{r['table']}（{r['source']}）{r['why']}" for r in bad))
+    _BOOK_STAMP[book] = [{k: r[k] for k in ("table", "n", "expect", "digest", "source")}
+                         for r in res if r["ok"]]
     return res
 
 
