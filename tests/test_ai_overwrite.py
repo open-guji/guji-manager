@@ -412,3 +412,13 @@ def test_mixed_group_never_counts_as_tongjia_even_if_listed(tmp_path, monkeypatc
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     assert H.ai_overwrite_hold("□", "已", "wenyi") is None                 # 补 □：不要机器首选
     assert H.ai_overwrite_hold("己", "已", "wenyi", basis_class="文意") is None   # 混用字组按文意可改
+
+
+def test_fill_placeholder_variant_pair_needs_more_than_wenyi():
+    """补 □ 也守「异体照字形」（CV0 12-25）：AI 字与整理本字／机器首选是登记同义异体对时，文意不算依据；整理本同字（非异体）照放。"""
+    q = "「搖手擺動不止」"
+    why = H.ai_overwrite_hold("□", "搖", "wenyi", ref="摇", basis_class="文意", basis_note=q)
+    assert why and "同义异体" in why
+    assert H.ai_overwrite_hold("", "搖", "wenyi", machine="摇", basis_class="文意", basis_note=q)
+    assert H.ai_overwrite_hold("□", "搖", "wenyi", ref="搖", basis_class="文意", basis_note=q) is None
+    assert H.ai_overwrite_hold("□", "子", "wenyi", ref="丑", basis_class="文意", basis_note="「子丑寅卯辰」") is None
