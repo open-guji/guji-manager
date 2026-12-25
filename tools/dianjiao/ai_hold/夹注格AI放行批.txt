@@ -4,3 +4,5 @@ kx-jz-wenyi04-1224a
 kx-jz-wenyi04-1224b
 kx-jz-wenyi-1225a
 kx-jz-wenyi-1225b
+kx-wenyi04-1224c
+kx-wenyi04-1225c
