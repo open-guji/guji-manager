@@ -412,3 +412,18 @@ def test_no_pack_does_not_block_wenyi_backed_fill(monkeypatch):
     src = inspect.getsource(land_web._run)
     i_ai = src.index('== "ai" and v.get("char")')
     assert src.index("pack_unreadable(ws") > i_ai and src.count("pack_unreadable(ws") == 1      # 只出现在 AI 级分支里（人裁、读者票之后、不在其外）
+
+
+def test_ai_vote_blocked_by_user_nonchar_ticket_unless_recut():
+    """用户切坏／认不出／残坏票之后没重切的格，AI 字不落；重切过才放（GM3 12-25）。"""
+    from collections import Counter
+    from guji_manager import land_web as L
+    v = {"_vol": "4", "u": 2180, "_level": "ai", "char": "字", "vol": "4", "a": "14:6:23a", "item": "x", "choice": "confirm"}
+    nc = {("4", 2180): [{"kind": "seg_defect", "ts": "2026-12-21T04:37:56Z", "page": 14}]}
+    slow, rows = Counter(), []
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, slow, rows, nc, lambda vol, pg, ts: False) is False
+    assert any("切坏" in k for k in slow) and rows
+    slow2, rows2 = Counter(), []
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, slow2, rows2, nc, lambda vol, pg, ts: True) is True       # 之后重切过：照常
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, Counter(), [], {}, None) is True                          # 没有非字票：不拦
+    assert L.nonchar_ticket_block({"_vol": "4", "u": 1}, nc) is None                                                         # 别的 u 不受影响
