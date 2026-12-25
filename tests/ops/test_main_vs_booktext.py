@@ -32,3 +32,9 @@ def test_unknown_not_consistent(tmp_path):
 
 def test_exceptions_file():
     assert "5" in M.exceptions("988g3f0wsu")
+
+
+def test_basis_oral_not_consistent():
+    assert M.judge({"cut_sha": "x", "basis": "书线口述"}, "x").startswith("口述一致")
+    assert M.judge({"cut_sha": "x", "basis": "逐页核过"}, "x") == "一致"
+    assert M.judge({"cut_sha": "x"}, "x") == "一致"

@@ -4,6 +4,7 @@
 本命令取 ★main 包的 cell_shrink 算同一指纹，三态：
   一致    最近一次换包的包与 ★main 切分文件逐页相同；
   不一致  书文据以落的包与 ★main 不同（忘了标 main，或真有差别：另看 ★ 包和书文哪个新）；
+  口述一致（未核） 指纹一致但记录来自书线口述，不算一致；
   不知道  这册没有换包记录（旧册、或换包早于 12-25），**不报一致也不报不一致**。
 例外（有意不标 main 的）写在 ``tools/dianjiao/main_audit_例外.tsv``（书、ws、册、原因），单列。
 取代 ``guji swap main-audit`` 按 cord 页产物 sha 的比法（口径对不上，结论不可信）。
@@ -42,7 +43,10 @@ def judge(stamp: dict | None, main_sha: str | None) -> str:
         return "不知道"
     if main_sha is None:
         return "不知道"
-    return "一致" if stamp.get("cut_sha") == main_sha else "不一致"
+    if stamp.get("cut_sha") != main_sha:
+        return "不一致"
+    # 只有换包时自己记的、或书线逐页核过的才算一致；书线口述的只说「口述一致」（证明不了书文真跟着这个包）
+    return "一致" if stamp.get("basis", "换包时记录") in ("换包时记录", "逐页核过") else "口述一致（未核）"
 
 
 def main(argv=None) -> int:

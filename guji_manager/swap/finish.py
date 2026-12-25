@@ -54,10 +54,10 @@ def pack_cut_sha(pack_dir: Path) -> tuple[str, int] | None:
     return h.hexdigest(), len(fs)
 
 
-def store_pack_stamp(vdir: Path, book: str, pack_dir: Path | None, at: str) -> Path | None:
+def store_pack_stamp(vdir: Path, book: str, pack_dir: Path | None, at: str, basis: str = "换包时记录") -> Path | None:
     """换包落书文时记下「据以落的包」的切分指纹：``<版本目录>/lineage/packs/<册>.jsonl`` 追加一行 {cut_sha, pages, cv, at}。
     book-text 是公开仓：只写指纹、页数、cv 版本号（取自包标签的 ``cvX.Y.Z`` 前缀）和时间，**不写包标签**（标签里可能带人员代码）。
-    与上一行指纹相同不重复写。读不到包返回 None（审计报「不知道」，不猜）。"""
+    ``basis``：「换包时记录」（swap 自己记的，可信）、「逐页核过」（书线逐页比过书文与包）、「书线口述」（只凭书线说用了哪个包，审计不算一致）。与上一行指纹相同不重复写。读不到包返回 None（审计报「不知道」，不猜）。"""
     if pack_dir is None:
         return None
     r = pack_cut_sha(pack_dir)
@@ -80,7 +80,7 @@ def store_pack_stamp(vdir: Path, book: str, pack_dir: Path | None, at: str) -> P
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     with open(dst, "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps({"cut_sha": r[0], "pages": r[1], "cv": cv, "at": at}, ensure_ascii=False) + "\n")
+        fh.write(json.dumps({"cut_sha": r[0], "pages": r[1], "cv": cv, "at": at, "basis": basis}, ensure_ascii=False) + "\n")
     return dst
 
 
