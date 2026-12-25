@@ -1,0 +1,187 @@
+"""中心库：给已写的决定事件补空字段（目前只补 u；GM2 12-25，KX 康熙 03 册 30 条 AI 看图事件缺 u）。
+
+为什么不直接改行：Worker 没有改已有行的接口（只有 submit／void／restore），原行是有效的决定，抄一份会变成同格两条。
+所以沿用 11-25 u-migrate 的抄写法：**原行一字不动**；追加一条同内容、id 加 ``~u``、batch 加 ``~u``、ts 不变、level／confirmed／by／confirmedBy 不变的新行，
+只多两样：``u``（以及 ``extra._ev.target.anchor.u``）和 ``extra.u_fill``（谁、何时、凭哪张表、原事件 id）。读口按 ``~`` 前的根批次、``~u`` 同源件合并（和 u-migrate 同口径）。
+
+白名单：只补 ``u``；原行 u 非空且不同→拒；原行字／kind 与表里事件字不同→拒；书文该格的 u 或字与表不符→拒；
+已有 ``~u`` 抄件：u 相同算已补（跳过），不同→拒。缺省干跑；``--apply`` 前备份原行到 ``--backup``；写后逐条读回比字段。
+「能落」闸：补 u 会让这些事件在有账的册里开始作数，所以写前核书文该格现字＝事件字（落字是空操作），有不等的整次拒（``--allow-landable`` 才放，先用 land-web 干跑）。
+
+表（tsv）：默认列 事件／格键／事件字／书文现字／书文u／三样对得上；只取「三样对得上」＝是 的行。
+
+    python -m guji_manager.ops.decision_fill u --ws 988mhdsvsz --table 补u表.tsv --by GM2 --backup /mnt/project-files/GM2备份/x.json            # 干跑
+    python -m guji_manager.ops.decision_fill u --ws 988mhdsvsz --table 补u表.tsv --by GM2 --backup … --apply
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+
+SUFFIX = "~u"
+COLS = ("ws", "id", "book", "unit", "u", "u2", "cell_key", "sub", "kind", "value", "item", "item_ver", "level", "submitted_by", "source",
+        "batch", "ts", "note", "extra", "confirmed", "confirmed_by")
+_SQL = "SELECT " + ", ".join(COLS) + " FROM text_decision WHERE ws = ? AND id IN ({})"
+
+
+def read_table(path: str, ev_col="事件", u_col="书文u", ok_col="三样对得上", ok_val="是", ch_col="事件字", key_col="格键") -> list[dict]:
+    lines = open(path, encoding="utf-8").read().splitlines()
+    head = lines[0].split("\t")
+    ix = {h: i for i, h in enumerate(head)}
+    out = []
+    for ln in lines[1:]:
+        f = ln.split("\t")
+        if len(f) <= max(ix[ev_col], ix[u_col], ix[ok_col]):
+            continue
+        if f[ix[ok_col]].strip() != ok_val:
+            continue
+        out.append({"id": f[ix[ev_col]].strip(), "u": int(f[ix[u_col]]), "char": f[ix[ch_col]], "key": f[ix[key_col]], "text_char": f[ix["书文现字"]] if "书文现字" in ix else None})
+    return out
+
+
+def fetch(q, ws: str, ids: list[str]) -> dict[str, dict]:
+    out = {}
+    for i in range(0, len(ids), 40):
+        part = ids[i:i + 40]
+        for r in q(_SQL.format(",".join("?" * len(part))), [ws, *part]):
+            d = dict(zip(COLS, r))
+            out[d["id"]] = d
+    return out
+
+
+def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: str) -> dict:
+    """原行 → 抄件（Worker submit-many 入参形状）。只改 u、id、batch，并在 extra 记 u_fill。"""
+    extra = row.get("extra")
+    extra = json.loads(extra) if isinstance(extra, str) else dict(extra or {})
+    ev = extra.get("_ev")
+    if isinstance(ev, dict):
+        ev = json.loads(json.dumps(ev))
+        t = ev.setdefault("target", {})
+        t["anchor"] = {**(t.get("anchor") or {}), "u": int(u)}
+        extra["_ev"] = ev
+    extra["u_fill"] = {"from": row["id"], "u": int(u), "by": by, "at": at, "table": table_name, "table_sha256": table_sha}
+    item = None
+    if row.get("item"):
+        item = {"id": row["item"], "ver": row.get("item_ver")}
+    d = {"ws": row["ws"], "book": row["book"], "unit": row["unit"], "u": int(u), "u2": row.get("u2"), "sub": row.get("sub"),
+         "cellKey": row.get("cell_key"), "kind": row["kind"], "value": row.get("value") or "", "item": item, "note": row.get("note") or "",
+         "source": row.get("source") or "", "batch": str(row.get("batch") or "") + SUFFIX, "extra": extra, "id": row["id"] + SUFFIX,
+         "ts": row["ts"], "level": row["level"], "confirmed": bool(row.get("confirmed")), "by": row.get("submitted_by"),
+         "confirmedBy": row.get("confirmed_by")}
+    return {k: v for k, v in d.items() if v is not None}
+
+
+def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_of=None, *, allow_landable=False, **meta) -> dict:
+    """纯函数：返回 {todo:[抄件入参], skip:[…], reject:[…]}。reject 非空就整次不写。"""
+    todo, skip, reject = [], [], []
+    for r in rows:
+        o = orig.get(r["id"])
+        if o is None:
+            reject.append((r["id"], "库里没有这条事件"))
+            continue
+        if o["kind"] != "confirm":
+            reject.append((r["id"], f"kind={o['kind']}，不是 confirm"))
+            continue
+        if (o.get("value") or "") != r["char"]:
+            reject.append((r["id"], f"事件字 {o.get('value')!r} ≠ 表里 {r['char']!r}"))
+            continue
+        if o.get("u") is not None and int(o["u"]) != r["u"]:
+            reject.append((r["id"], f"原行已有 u={o['u']}，和要补的 {r['u']} 不同"))
+            continue
+        if o.get("u") is not None:
+            skip.append((r["id"], "原行已有同值 u"))
+            continue
+        c = copies.get(r["id"] + SUFFIX)
+        if c is not None:
+            (skip if c.get("u") is not None and int(c["u"]) == r["u"] else reject).append((r["id"], "已有 ~u 抄件" + ("" if c.get("u") is not None and int(c["u"]) == r["u"] else f"但 u={c.get('u')}≠{r['u']}")))
+            continue
+        if text_of is not None:
+            cell = text_of(o)
+            if not cell or cell.get("u") is None or int(cell["u"]) != r["u"]:
+                reject.append((r["id"], f"书文该格 u={None if not cell else cell.get('u')}，不是 {r['u']}"))
+                continue
+            if cell.get("c") != r["char"] and not allow_landable:
+                reject.append((r["id"], f"书文现字 {cell.get('c')!r}≠事件字 {r['char']!r}：补 u 后可能落字，先用 land-web 干跑"))
+                continue
+        todo.append(build(o, r["u"], **meta))
+    return {"todo": todo, "skip": skip, "reject": reject}
+
+
+def verify(orig: dict[str, dict], after: dict[str, dict], todo: list[dict]) -> list[str]:
+    """写后读回：原行不变；抄件除 u／id／batch／extra 外与原行一致。"""
+    bad = []
+    for d in todo:
+        oid = d["id"][:-len(SUFFIX)]
+        o, c = orig[oid], after.get(d["id"])
+        if c is None:
+            bad.append(f"{d['id']} 读不回")
+            continue
+        for k in ("ws", "book", "unit", "cell_key", "kind", "value", "level", "submitted_by", "source", "ts", "confirmed", "confirmed_by", "note"):
+            if (o.get(k) or None) != (c.get(k) or None):
+                bad.append(f"{d['id']} {k} 不同：{o.get(k)!r} → {c.get(k)!r}")
+        if c.get("u") != d["u"]:
+            bad.append(f"{d['id']} u={c.get('u')}≠{d['u']}")
+        if str(c.get("batch")) != str(o.get("batch")) + SUFFIX:
+            bad.append(f"{d['id']} batch 不对")
+    return bad
+
+
+def main(argv=None) -> int:
+    import argparse
+    import sys
+    from pathlib import Path
+    ap = argparse.ArgumentParser(prog="python -m guji_manager.ops.decision_fill", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("u", help="补 u（抄写法，原行不动）")
+    p.add_argument("--ws", required=True)
+    p.add_argument("--table", required=True)
+    p.add_argument("--by", required=True)
+    p.add_argument("--backup", required=True, help="写前把原行存到这个 json（--apply 才写，干跑只检查路径可写）")
+    p.add_argument("--book-text", default=os.environ.get("GUJI_BOOK_TEXT_ROOT"), help="book-text 检出根；给了就核书文该格 u 与字")
+    p.add_argument("--allow-landable", action="store_true")
+    p.add_argument("--apply", action="store_true")
+    a = ap.parse_args(argv)
+    from ..char_track import _http_query as q
+    from ..decisions_client import DecisionsClient
+    rows = read_table(a.table)
+    sha = hashlib.sha256(Path(a.table).read_bytes()).hexdigest()[:16]
+    orig = fetch(q, a.ws, [r["id"] for r in rows])
+    copies = fetch(q, a.ws, [r["id"] + SUFFIX for r in rows])
+    text_of = None
+    if a.book_text:
+        from ..review.settle_sync import book_text_reader
+        rd = book_text_reader(a.book_text)
+
+        def text_of(o, _rd=rd, _ws=a.ws):
+            ck = str(o.get("cell_key") or "")
+            parts = ck.split(":")
+            if len(parts) < 4:
+                return None
+            return _rd({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:])})
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
+    rep = {"ws": a.ws, "table": Path(a.table).name, "sha256": sha, "表里要补": len(rows), "待写抄件": len(pl["todo"]), "跳过": pl["skip"], "拒绝": pl["reject"], "apply": a.apply}
+    if pl["reject"]:
+        rep["结论"] = "有拒绝项，整次不写"
+        json.dump(rep, sys.stdout, ensure_ascii=False, indent=1); print()
+        return 2
+    if a.apply and pl["todo"]:
+        Path(a.backup).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.backup).write_text(json.dumps({"ws": a.ws, "at": at, "by": a.by, "rows": [orig[d["id"][:-len(SUFFIX)]] for d in pl["todo"]]}, ensure_ascii=False, indent=1), encoding="utf-8")
+        res = DecisionsClient().submit_many(pl["todo"], by=a.by, caller_kind="script")
+        rep["写入"] = res
+        after = fetch(q, a.ws, [d["id"] for d in pl["todo"]])
+        orig2 = fetch(q, a.ws, [d["id"][:-len(SUFFIX)] for d in pl["todo"]])
+        bad = verify(orig, after, pl["todo"]) + [f"{k} 原行被改动" for k, v in orig.items() if k in orig2 and v != orig2[k]]
+        rep["读回"] = {"不符": bad, "读回条数": len(after)}
+        if bad:
+            json.dump(rep, sys.stdout, ensure_ascii=False, indent=1); print()
+            return 3
+    json.dump(rep, sys.stdout, ensure_ascii=False, indent=1); print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
