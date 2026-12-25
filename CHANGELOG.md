@@ -16,7 +16,7 @@
 - 新命令 `guji products pack formalize <册> --label <标签> --accepted-by <谁> --record <验收记录>`：用 --no-main 存的试跑／回放（整册重跑候选）包，验收后转正：写旁文件 accepted.json（验收人、记录必填），换包／land 预检不再报它是试跑包、标 main 不再要 --allow-replay；包本身与 main 指针不动。
 - 换包：本册读到的待审条目是 0 条时 notes 里报警（没拉条目文件时「待审保持现字」「待审首选字」两步等于没做，干跑数会和有条目的机器不同）。
 - 工作流（collect-all、recompute、cv-guard-auto）env 加 GUJI_DATA_SNAPSHOT=0：用写令牌拉库不再存快照（land-web 已有）。
-- 文意盲判上下文存疑闸：邻字（书文）与整理本相同率低于 0.6（占位算存疑）就不送判、留待审，原因码 ctx_doubt；缺省开，GUJI_CTX_DOUBT_RATE=0 关。cand_gate.ctx_doubt，wenyi-batch prep 接入。
+- 文意盲判上下文存疑闸（ctx_doubt，不送判，原因码 ctx_doubt）：邻近 12 字里书文与整理本相同率低于 0.6（书文占位算存疑；0、±1、±2 偏移取最好的一个，登记近形／同义异体对算相同）就留待审；可比字少于 4 不下结论；没有整理本的书这道闸不起作用；缺省开，GUJI_CTX_DOUBT_RATE=0 关。回放：脉经 3 册、殿本 28 册（含夹注 508）、全唐文 004 册 0 拦；三国志 01–02 册 4.5 万格拦 254（246 个窗口里有 □，余 8）。
 
 ## [0.8.148] - 2026-12-25
 
