@@ -23,6 +23,13 @@ def _no_ai_hold_guard_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_land_blank_guard(monkeypatch):
+    """land 对账关卡前核书文 □（GUJI_BOOK_TEXT）；测试默认关，专测它的用例自己 setenv GUJI_LAND_BLANK_GUARD=1 并给书文。"""
+    monkeypatch.setenv("GUJI_LAND_BLANK_GUARD", "0")
+    monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _fake_owner_ids(monkeypatch):
     """本人名单一律用假号（真名单不进仓，见 owner_ids）。"""
     from guji_manager import owner_ids
