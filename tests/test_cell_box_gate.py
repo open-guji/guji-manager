@@ -66,3 +66,12 @@ def test_missing_box_falls_back_to_which_cut(monkeypatch):
     assert G.check_cell(v, "1:1:1", None)["结论"] == "一致"                          # 夹注半格备选没有同号框
     monkeypatch.setattr(C, "which_cut", lambda *_a: ("核不上", "x"))
     assert G.check_cell(v, "1:1:1", None)["结论"] == "不符"
+
+
+def test_event_u_must_match_addr_u():
+    cells = {"1:1:1": (100, [100, 100, 80, 80])}
+    v = Vol("bid", "01", _loader(cells))
+    ok = G.check_cell(v, "1:1:1", _pack_box([100, 100, 80, 80]), expect_u=100)
+    assert ok["结论"] == "一致"
+    bad = G.check_cell(v, "1:1:1", _pack_box([100, 100, 80, 80]), expect_u=555)      # 框对得上，但事件的 u 是别的格（旧号错位）
+    assert bad["结论"] == "不符" and "不是同一格" in bad["原因"]
