@@ -1,0 +1,46 @@
+from guji_manager import ai_hold as H
+from guji_manager import ai_hold_guard as G
+
+
+def _t(n):
+    return "\n".join(f"行{i}" for i in range(n))
+
+
+def test_analyze_half_drop_stops_ten_percent_restores_verified_skips():
+    hist = [("aaaaaaa1", _t(8)), ("bbbbbbb2", _t(20))]                       # 20→8：掉一半以上
+    r = G.analyze("AI不落格.tsv", _t(8), hist)
+    assert r["stop"] and "aaaaaaa1"[:8] in r["stop"]
+    hist = [("aaaaaaa1", _t(17)), ("bbbbbbb2", _t(20))]                      # 20→17：掉一成以上、不到一半
+    r = G.analyze("AI不落格.tsv", _t(17), hist)
+    assert not r["stop"] and r["restore"] == ["行17", "行18", "行19"]
+    assert G.analyze("已复核批.tsv", _t(17), hist)["restore"] == []         # 「放」类表不补
+    assert not G.analyze("AI不落格.tsv", _t(17), hist, {"aaaaaaa"})["restore"]  # 提交号（≥7 位）登了＝核过
+    assert G.analyze("AI不落格.tsv", _t(19), [("c1", _t(19)), ("c2", _t(20))])["restore"] == []   # 不到一成：不管
+
+
+def test_no_baseline_stops_not_passes():
+    assert "无基线" in G.analyze("AI不落格.tsv", _t(5), None)["stop"]
+
+
+def test_stop_lists_and_nolib_names_are_block_tables():
+    for n in ("不进字形库批名.txt", "停落名单-页.tsv", "停落名单-u.tsv", "撤放行格.tsv"):
+        assert n in G.BLOCKS
+
+
+def test_guard_blocks_ai_landing_swap_and_selfreview(monkeypatch, tmp_path):
+    """同一道闸：AI 级落字、换包取拦字表、自审都停；闸关掉（测试缺省）不影响。"""
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    assert H.ai_overwrite_hold("□", "乙", "wenyi") is None                    # 测试缺省关
+    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    monkeypatch.setattr(G, "_cache", {})
+    monkeypatch.setattr(G, "_gh", lambda *a: None)                            # gh 取不到＝无基线
+    assert "删行闸" in H.ai_overwrite_hold("□", "乙", "wenyi")
+    try:
+        H.block_new("W", "1")
+        assert False
+    except RuntimeError as e:
+        assert "删行闸" in str(e)
+    monkeypatch.setattr(G, "_cache", {})
+    monkeypatch.setattr(H, "self_review_enabled", lambda ws: True)
+    ok, why = H.self_reviewed("W", "1", 1, "乙")
+    assert not ok and "删行闸" in why

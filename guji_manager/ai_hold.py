@@ -183,9 +183,21 @@ def _same_vol(a: str, b: str) -> bool:
     return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
 
 
+def guard_problem() -> str | None:
+    """放行／不落表删行闸（``ai_hold_guard``）的结论；没问题 None。读不出来（含模块出错）＝按有问题处理，不放。"""
+    try:
+        from . import ai_hold_guard as G
+        return G.problem()
+    except Exception as e:  # noqa: BLE001
+        return f"删行闸出错（{type(e).__name__}: {str(e)[:60]}），不落"
+
+
 def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
     """换包／land 落文本前的拦字表 {u: {不许从新包写进来的字}}：①已撤放行的旧字（``retracted``）；
     ②该 ws 在暂不落名单里有规则时，本册命中名单批次的 AI 级 confirm 值（同 u 无人裁才拦）。名单为空、读不到库就只剩①。"""
+    _g = guard_problem()
+    if _g:
+        raise RuntimeError(f"放行／不落表删行闸：{_g}；换包／落字停下，等人核")     # 换包、落字取拦字表时同一道闸
     out = {u: set(v) for u, v in retracted(ws, book).items()}
     if any(w == ws for w, _p, _r in hold_rules()):
         try:
@@ -390,6 +402,9 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     给了现字而与登记的现字对不上（换包／改字后过期），一律不放，原因写回。返回 (放行?, 原因)。"""
     if not self_review_enabled(ws):
         return False, "本书自审没对这本书启用"
+    _g = guard_problem()
+    if _g:
+        return False, f"放行／不落表删行闸：{_g}"
     if is_jiazhu_key(key):
         return False, "夹注半格不走本书自审（等第二证据口径）"
     if char in "己已巳":                    # 图上分不出（脉经 AI 格核查 12-24：抽 76 格，己／已／巳 7 格看不出），走文意，不走自审
@@ -956,6 +971,9 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     import os
     if os.environ.get("GUJI_AI_OVERWRITE"):
         return None
+    _g = guard_problem()
+    if _g:
+        return f"放行／不落表删行闸：{_g}"          # 「挡」类表被大量删行或取不到基线：AI 级落字整轮不落（人裁、读者票不走这里）
     if landed_only and new and cur != new and not (same is not None and cur and same(cur, new)):
         # 「只补记已落的字」的补写事件（GM4 basis-supplement landed_only，户/戸类机器测量）：书文现字≠AI 字时绝不靠它放行，补 □ 也不行
         return f"补记事件只认已落的字（landed_only）：书文现字「{cur or '空'}」≠ AI 字「{new}」，不能靠它放行，挂待审"

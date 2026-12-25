@@ -1,0 +1,127 @@
+"""放行／不落表的删行闸（GM4 的 scripts/ai_hold_guard.py 并入 manager，GM2 12-25；协调者定：本地落字、换包、自审也走同一道，不只定时任务有）。
+
+「挡」类表（删了行就等于放行）：AI不落格、不落人裁格、暂不落AI批次、撤放行格、不进字形库批名、停落名单-页、停落名单-u、暂缓册、夹注格AI暂停。
+看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
+- 一次提交让行数掉一半以上（原来 >10 行）→ 疑误删／截断，**整轮不落**（stop）；
+- 掉一成以上、不到一半 → 被删的行本轮仍当作还在（restore，调用方补回）并报是哪次提交删的；
+- 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
+- 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
+纯逻辑在 ``analyze``，取数在 ``fetch_history``（gh api，测试里替换）。本机检出副本不读 git 历史（检出常是浅克隆）。
+开关：``GUJI_AI_HOLD_GUARD=off`` 关（仅测试／明确关）；缺省开。"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+REPO = "open-guji/guji-manager"
+DIR_REL = "tools/dianjiao/ai_hold"
+VERIFIED = "删行已核.txt"
+BLOCKS = frozenset({"AI不落格.tsv", "不落人裁格.tsv", "暂不落AI批次.tsv", "撤放行格.tsv", "不进字形库批名.txt",
+                    "停落名单-页.tsv", "停落名单-u.tsv", "暂缓册.tsv", "夹注格AI暂停.txt"})
+_LOCAL = Path(__file__).resolve().parent.parent / DIR_REL
+TTL = 300
+_cache: dict = {}
+
+
+def enabled() -> bool:
+    return os.environ.get("GUJI_AI_HOLD_GUARD", "").strip().lower() not in ("off", "0", "no", "false")
+
+
+def _lines(t: str) -> list[str]:
+    return t.splitlines()
+
+
+def verified_set(text: str | None) -> set[str]:
+    return {x.split()[0] for x in (text or "").splitlines() if x.strip() and not x.startswith("#")}
+
+
+def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, verified: set[str] | frozenset = frozenset()) -> dict:
+    """``history``：该文件在 dev 上最近提交的 [(sha, 文本)]，新→旧（至少两个才有「上一版」）；None＝取不到。
+    → {"stop": 原因或 None, "restore": [被删的行], "msgs": [...]}。"""
+    out = {"stop": None, "restore": [], "msgs": []}
+    if history is None:
+        out["stop"] = f"{name}：取不到 dev 上的提交历史（无基线），这一轮不落"
+        return out
+    cur = set(_lines(cur_text))
+    for i in range(min(5, len(history) - 1)):
+        sha, new = history[i]
+        old = history[i + 1][1]
+        if any(sha.startswith(v) for v in verified if len(v) >= 7):
+            continue
+        n, o = len(_lines(new)), len(_lines(old))
+        if o > 10 and n * 2 < o:
+            out["stop"] = f"{name} 提交 {sha[:8]} 让行数掉了一半以上（{o}→{n}），疑误删／截断，这一轮不落，等人核（核过把提交号登进 {VERIFIED}）"
+            return out
+        if o > 10 and n * 10 < o * 9:
+            newset = set(_lines(new))
+            gone = [l for l in _lines(old) if l not in newset and l not in cur and l.strip() and not l.startswith("#")]
+            out["msgs"].append(f"{name} 提交 {sha[:8]} 删了 {len(gone)} 行（{o}→{n}）")
+            if name in BLOCKS:
+                out["restore"] += gone
+    return out
+
+
+def _gh(*a) -> str | None:
+    try:
+        r = subprocess.run(["gh", "api", *a], capture_output=True, timeout=60)
+    except Exception:  # noqa: BLE001
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def fetch_history(name: str, n: int = 6) -> list[tuple[str, str]] | None:
+    """dev 上该表最近 n 次提交的 [(sha, 文本)]，新→旧；任何一步取不到＝None。只有一次提交（新建的表）＝只有一项。"""
+    path = f"{DIR_REL}/{name}"
+    cm = _gh(f"repos/{REPO}/commits?sha=dev&path={quote(path)}&per_page={n}")
+    try:
+        shas = [c["sha"] for c in json.loads(cm or "")]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not shas:
+        return None
+    hist = []
+    for sha in shas[:n]:
+        t = _gh(f"repos/{REPO}/contents/{quote(path)}?ref={sha}", "-H", "Accept: application/vnd.github.raw")
+        if t is None:
+            return None
+        hist.append((sha, t))
+    return hist
+
+
+def check(name: str, cur_text: str, history=None, verified_text: str | None = None) -> dict:
+    """单张表的闸；``history``／``verified_text`` 不给就去 dev 取。非「挡」类表也看（只报不补）。"""
+    if history is None:
+        history = fetch_history(name)
+    if verified_text is None:
+        verified_text = _gh(f"repos/{REPO}/contents/{DIR_REL}/{VERIFIED}?ref=dev", "-H", "Accept: application/vnd.github.raw") or ""
+    return analyze(name, cur_text, history, verified_set(verified_text))
+
+
+def problem(root: Path | None = None) -> str | None:
+    """本机检出里的「挡」类表过一遍删行闸；有问题返回原因（调用方：AI 级落字／换包／自审一律不落），没问题 None。5 分钟内复用。
+    表的当前文本读本机检出副本（本机版本比 dev 旧也算：旧副本里还留着的行不算被删）。"""
+    if not enabled():
+        return None
+    now = time.time()
+    if _cache.get("t") and now - _cache["t"] < TTL:
+        return _cache["v"]
+    base = Path(root) if root else _LOCAL
+    verified = _gh(f"repos/{REPO}/contents/{DIR_REL}/{VERIFIED}?ref=dev", "-H", "Accept: application/vnd.github.raw") or ""
+    v = None
+    for name in sorted(BLOCKS):
+        f = base / name
+        if not f.exists():
+            continue
+        r = check(name, f.read_text(encoding="utf-8"), verified_text=verified)
+        if r["stop"]:
+            v = r["stop"]
+            break
+        if r["restore"]:
+            v = f"{r['msgs'][0] if r['msgs'] else name}：被删的 {len(r['restore'])} 行本机检出里已没有，本轮不落，等人核（登进 {VERIFIED}）"
+            break
+    _cache["t"], _cache["v"] = now, v
+    return v

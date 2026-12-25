@@ -395,7 +395,7 @@ def test_pack_unreadable_counts_cell_without_pack(tmp_path, monkeypatch):
     monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: "甲")
     assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is False                     # 读得到整理本字：不算读不到
     # 没有包时，只看图、没有 basis_class 的 AI 改字照拦（不会放过）
-    monkeypatch.undo()
+    monkeypatch.undo(); monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="整理本同字")
 
 
