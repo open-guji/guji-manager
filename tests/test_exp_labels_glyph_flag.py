@@ -11,14 +11,15 @@ def _row(key, shape, **p):
 
 
 def test_glyph_flagged_only_true():
-    assert glyph_flagged({"approx": True}) and glyph_flagged({"no_glyph_lib": True})
+    assert glyph_flagged({"approx": True}) and glyph_flagged({"no_glyph_lib": True, "channel": "web_vote"})
+    assert not glyph_flagged({"no_glyph_lib": True, "channel": "opinion"}) and not glyph_flagged({"no_glyph_lib": True})
     assert not glyph_flagged({"approx": False, "no_glyph_lib": "yes"}) and not glyph_flagged(None)
 
 
 def test_load_human_events_skips_flagged(tmp_path):
     d = tmp_path / "events"
     d.mkdir()
-    rows = [_row("vol01:1:1:1", "甲"), _row("vol01:1:1:2", "乙", approx=True), _row("vol01:1:1:3", "丙", no_glyph_lib=True)]
+    rows = [_row("vol01:1:1:1", "甲"), _row("vol01:1:1:2", "乙", approx=True), _row("vol01:1:1:3", "丙", no_glyph_lib=True, channel="web_vote"), _row("vol01:1:1:4", "丁", no_glyph_lib=True, channel="opinion")]
     (d / "vol01-x-decide.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
     labs = load_human_events({"path": str(d)}, ["vol01"])
-    assert [l.truth for l in labs] == ["甲"]
+    assert [l.truth for l in labs] == ["甲", "丁"]

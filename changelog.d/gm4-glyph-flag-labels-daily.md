@@ -1,1 +1,1 @@
-- 训练标签（exp/labels）与建字形库同口径：排除勾了「异体字形」(approx)／「磨损、污渍」(no_glyph_lib) 的人裁格；新增 scripts/glyph_mark_daily.py 每日对票／决定事件／book-text 标注三处的标记数（只读，对不上退出码 1）。
+- 训练标签（exp/labels）与建字形库同口径：排除勾了「异体字形」(approx) 的、以及网站卡上勾「磨损、污渍」(no_glyph_lib，channel=web_vote) 的人裁格；来源分不清的 no_glyph_lib 不排除、只计数；新增 scripts/glyph_mark_daily.py 每日对票／决定事件／book-text 标注三处的标记数（只读，对不上退出码 1）。
