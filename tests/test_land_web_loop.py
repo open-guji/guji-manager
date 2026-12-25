@@ -143,3 +143,13 @@ def test_unchanged_wakes_when_pair_hold_due():
     assert L.unchanged("b", 5, st, now, 6) == ""
     st["b"]["hold_due"] = "2026-12-24T12:30:00Z"
     assert L.unchanged("b", 5, st, now, 6) != ""
+
+
+def test_needs_retry_not_recorded_as_full_run():
+    """分支／PR 挡着或书文没推成的一轮不算整跑（12-25 殿本 01/02）：下轮照跑，不等 6 小时。"""
+    assert L.needs_retry({"slow": {"swap/01-1x 分支有未合提交（本轮跳过）": 49}})
+    assert L.needs_retry({"slow": {"上个 1.x PR 未合": 3}})
+    assert L.needs_retry({"slow": {}, "book_text": {"01": {"status": "pr-needed"}}})
+    assert L.needs_retry({"slow": {}, "book_text": {"01": {"status": "push-fail"}}})
+    assert not L.needs_retry({"slow": {"停落名单（页／u）": 15, "票没带 u": 9}, "book_text": {"01": {"status": "pushed"}}})
+    assert not L.needs_retry({})

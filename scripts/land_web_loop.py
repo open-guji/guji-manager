@@ -114,6 +114,18 @@ def gate(book: str, now: dt.datetime | None = None) -> str:
     return ""
 
 
+#: 一轮里出现这些情形＝「没真跑完」：不记整跑状态，下轮（10 分钟后）照跑，不等 6 小时（12-25 殿本 01/02 册分支挡着那轮被记成整跑，修好后 4 格也不重试）
+RETRY_SLOW = ("本轮跳过", "上个 1.x PR")
+RETRY_TEXT = ("pr-needed", "pr-opened", "push-fail", "blocked", "local-check-fail")
+
+
+def needs_retry(d: dict) -> list[str]:
+    """land-web 结果里哪些事说明这一轮没真跑完（书文没推成、1.x 分支／PR 状态挡着）。空＝可以记整跑。"""
+    why = [k for k in (d.get("slow") or {}) if any(x in k for x in RETRY_SLOW)]
+    why += [f"册{v}:{(r or {}).get('status')}" for v, r in (d.get("book_text") or {}).items() if (r or {}).get("status") in RETRY_TEXT]
+    return why
+
+
 def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None) -> dict:
     cmd = ["guji", "land-web", book, "--apply"] + (["--skip-vols", *skips] if skips else []) \
         + (["--allow-1x", *allow_1x, "--merge-1x"] if allow_1x else [])
@@ -127,6 +139,9 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     i = out.find("{")
     try:
         d = json.JSONDecoder().raw_decode(out[i:])[0] if i >= 0 else {}
+        _rt = needs_retry(d)
+        if _rt:
+            res["retry"] = _rt[:4]
         res.update(pair_hold_due=d.get("pair_hold_due"), fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
                    text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
                    prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
@@ -248,7 +263,7 @@ def main(argv=None) -> int:
                 print(f"[consume-sweep] {b}: {json.dumps(sw, ensure_ascii=False)}", flush=True)
                 if sw.get("status") == "ok":
                     last_sweep = now.isoformat()
-            if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
+            if r.get("rc") == 0 and b in cur and not r.get("retry"):         # 跑通才记（有「本轮跳过」／书文没推成的不记整跑，下轮照跑）；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
                 state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
