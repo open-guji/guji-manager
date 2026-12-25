@@ -136,6 +136,12 @@ def book_text_reader(book_text_root: str | Path):
     return text_of
 
 
+def _no_answer(e: dict) -> bool:
+    """这条票没给出字：v 是 unrec／seg_defect／damaged，或 confirm 却没有字（空值）。"""
+    v = e.get("v")
+    return v in KEEP_PREFIX or (v == "confirm" and not e.get("shape"))
+
+
 def make_nu_text_ok(book_text_root, text_of):
     """无 u 票行配上的复审单（nu_vote）的最后一道：同时满足才关——
     ①卡现在的 u＝书文该格的 u；②书文现字＝事件字（＝票字）；
@@ -308,8 +314,19 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 why_open("命中的裁定都被夹注 AI 闸挡下")
         if not hits:
             continue
-        ev = max(hits, key=_ev_rank)
         rc = bool((it.get("doc") or {}).get("recheck"))
+        if rc:
+            # 复审卡只认「给出了字」的新票：看不清（unrec）、切坏、残坏、空值票不是答案，不能把复审单关掉（票本身留着；GM2 12-25，KX 康熙 03:68:3:9b 被看不清票关单）。
+            # 用户明确的结论（not_a_char／figure／nochar_ack）照旧算有结论
+            ans = [e for e in hits if not _no_answer(e)]
+            if not ans:
+                if stats is not None:
+                    stats["noanswer_kept"] = stats.get("noanswer_kept", 0) + 1
+                    stats.setdefault("noanswer_cards", {})[it["id"]] = [e["id"] for e in hits]
+                why_open("复审卡：只有没给出字的票（看不清／切坏／残坏／空值），不关")
+                continue
+            hits = ans
+        ev = max(hits, key=_ev_rank)
         if it.get("id") in skip_items():
             if stats is not None:
                 stats["skip_list_kept"] = stats.get("skip_list_kept", 0) + 1

@@ -1,0 +1,1 @@
+pending-settle：复审卡不再被「没给出字」的新票关掉——看不清（unrec）、切坏（seg_defect）、残坏（damaged）、空值 confirm 都不算答案，复审单保持开着（票本身留着，stats noanswer_kept）；用户明确的结论（not_a_char／figure／nochar_ack）和给出字的票照旧能关。康熙 03:68:3:9b 被看不清票关单的毛病（GM2，KX 12-25）。
