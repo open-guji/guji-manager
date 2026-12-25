@@ -1,0 +1,1 @@
+- 整理本整列错开检测（ai_hold.column_ref_shifts／ref_shift_cols_in_dir／ref_shift_col_of）：一列里机器首选与整理本相差 1–2 格整体错位（纳兰词 v0.12.36）时，本列「整理本字」当不信：pack_ref_char 返回 None（整理本同字依据不收），shift_suspect_cells（换包）把整列算疑。回放 21 个本地包目录（三国志、汉书、康熙、脉经；约 3500 页）0 误报；人为错开第 6 列在三国志、汉书、脉经页上都能识别。GM2 12-25。

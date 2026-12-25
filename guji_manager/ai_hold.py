@@ -711,6 +711,75 @@ def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None =
     return None
 
 
+COLSHIFT_MIN_N = 6          # 一列至少这么多格两边都有字才判
+COLSHIFT_MIN_RATE = 0.6     # 错开 s 格后整理本＝机器首选的比例至少这么高
+COLSHIFT_MIN_GAIN = 0.3     # 且比不错开（s=0）高出这么多
+
+
+def column_ref_shifts(pairs: dict[int, tuple[str | None, str | None]]) -> int:
+    """一列里整理本相对机器首选整体错开几格：``pairs`` ＝ {格序号: (整理本字, 机器首选字)}。
+    对 s∈{-2,-1,1,2} 算「第 i 格机器首选 == 第 i+s 格整理本」的比例，同 s=0 比：最好的 s 比例 ≥COLSHIFT_MIN_RATE 且比 s=0 高 ≥COLSHIFT_MIN_GAIN、
+    且参与比较的格 ≥COLSHIFT_MIN_N ⇒ 返回 s（≠0）；否则 0。纳兰词 v0.12.36（12-25 CV0）：整页第 6 列整理本位置错开一两格，p_ref／context 放了错字。"""
+    def rate(sh):
+        n = ok = 0
+        for i, (_r, m) in pairs.items():
+            r2 = (pairs.get(i + sh) or (None, None))[0]
+            if m and r2:
+                n += 1
+                ok += (m == r2)
+        return n, (ok / n if n else 0.0)
+    n0, r0 = rate(0)
+    best, bs, bn = 0.0, 0, 0
+    for sh in (-2, -1, 1, 2):
+        n, r = rate(sh)
+        if n >= COLSHIFT_MIN_N and r > best:
+            best, bs, bn = r, sh, n
+    return bs if bs and best >= COLSHIFT_MIN_RATE and best - r0 >= COLSHIFT_MIN_GAIN else 0
+
+
+def ref_shift_cols_in_dir(d, pg: int) -> dict[str, int]:
+    """包目录 ``d`` 第 ``pg`` 页里「整理本整列错开」的列：{格号前缀 页:列: 错开格数}。读不到＝空。夹注半格（a／b）按各自一侧分列比。"""
+    out: dict[str, int] = {}
+    try:
+        import json as _json
+        from .alt_cut import page_alt_cols, pick_columns, align_ref_alt
+        from .ref_read import ref_chars
+        d = Path(d)
+        ci = _json.loads((d / "glyph_match" / f"p{int(pg):04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+        mach: dict[str, str | None] = {}
+        for col in pick_columns(ci, page_alt_cols(d, int(pg))):
+            for c in col.get("chars", []):
+                cands = c.get("candidates") or []
+                x = cands[0] if cands else None
+                ch = (x.get("char") if isinstance(x, dict) else x[0]) if x else None
+                mach[c["id"]] = ch if isinstance(ch, str) and len(ch) == 1 else None
+        rf = ref_chars(align_ref_alt(d, f"p{int(pg):04d}.json"), list(mach))
+        cols: dict[tuple, dict] = {}
+        for cid, m in mach.items():
+            mm = _re.match(r"(.*:\d+:\d+):(\d+)([ab]?)$", cid)
+            if not mm:
+                continue
+            cols.setdefault((mm.group(1), mm.group(3)), {})[int(mm.group(2))] = ((rf.get(cid) or None), m)
+        for (pre, side), pairs in cols.items():
+            sh = column_ref_shifts(pairs)
+            if sh:
+                out[pre + (":" + side if side else "")] = sh
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
+def ref_shift_col_of(d, cid: str) -> int:
+    """格 ``cid`` 所在列整理本整列错开几格（0＝没错开或读不到）。"""
+    try:
+        parts = cid.split(":")
+        mm = _re.match(r"(\d+)([ab]?)$", parts[3])
+        key = ":".join(parts[:3]) + (":" + mm.group(2) if mm and mm.group(2) else "")
+        return ref_shift_cols_in_dir(d, int(parts[1])).get(key, 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def shift_suspect_cells(d) -> set[str]:
     """整册包里所有「整理本错位疑」的格（不带册前缀的格号 页:列:格），按页批量读（换包用，逐格读太慢）。读不到的页跳过。"""
     import json as _json
@@ -719,8 +788,6 @@ def shift_suspect_cells(d) -> set[str]:
     d = Path(d)
     chars = shift_suspect_chars()
     out: set[str] = set()
-    if not chars:
-        return out
     for gm in sorted((d / "glyph_match").glob("p*.json")):
         try:
             pg = int(gm.stem[1:])
@@ -735,6 +802,12 @@ def shift_suspect_cells(d) -> set[str]:
             rf = ref_chars(align_ref_alt(d, f"p{pg:04d}.json"), list(mach))
         except Exception:  # noqa: BLE001
             continue
+        shcols = ref_shift_cols_in_dir(d, pg)          # 整列整理本错开：整列都算疑（换包不拿它当整理本依据）
+        if shcols:
+            for cid in mach:
+                mm0 = _re.match(r"(.*:\d+:\d+):(\d+)([ab]?)$", cid)
+                if mm0 and (mm0.group(1) + (":" + mm0.group(3) if mm0.group(3) else "")) in shcols:
+                    out.add(cid.split(":", 1)[1])
         for cid, m in mach.items():
             r = rf.get(cid) or None
             if not r or r != m or r not in chars:
@@ -767,6 +840,8 @@ def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
         if not pc:
             return None
         if shift_suspect_in_dir(*pc):          # 圈号格错位：这个「整理本字」是邻格的，当不信（12-25）
+            return None
+        if ref_shift_col_of(pc[0], pc[1]):     # 整列整理本错开一两格（纳兰词 v0.12.36，CV0 12-25）：本列的「整理本字」当不信
             return None
         return ref_char_in_dir(*pc)
     except Exception:  # noqa: BLE001
