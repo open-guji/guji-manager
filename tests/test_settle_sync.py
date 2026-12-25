@@ -497,22 +497,61 @@ def test_events_route_all_alias_and_default_stays_dry():
     assert a.all_batches and b.all_batches and not c.all_batches and not c.batch
 
 
-def test_stamp_voted_null_u_ballot_matched_by_cell_key():
-    """缺 u 的老读者票（后补 u 的卡）：票行 u 为空时按（册、格键余段、投票人）配；别的投票人／别册／晚于事件写入的票不配；有 u 的票不走这条（康熙 04 的 42 张，KX 12-25）。"""
+def _nu_db(rows):
     import sqlite3
     c = sqlite3.connect(":memory:")
-    c.execute("CREATE TABLE text_decision (ws, u, cell_key, level, extra)")
+    c.execute("CREATE TABLE text_decision (ws, u, cell_key, level, value, extra)")
     ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
-    def ins(u, ck, voter, iso, vol="004", level="reader"):
-        c.execute("INSERT INTO text_decision VALUES ('w',?,?,?,?)", (u, ck, level, json.dumps({"_vote": {"voter": voter, "ts": ms(iso), "vol": vol}})))
-    ins(None, "04:50:5:3a", "K", "2026-12-24T23:40:43Z")
-    ins(None, "04:116:3:12a", "Z", "2026-12-24T23:40:43Z")             # 别的投票人
-    ins(None, "04:9:1:1", "K", "2026-12-26T00:00:00Z")                  # 晚于事件写入
-    ins(None, "05:50:5:3a", "K", "2026-12-24T23:40:43Z", vol="005")    # 别册
-    evs = [{"id": "a", "u": 14983, "key": "04:50:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
-           {"id": "b", "u": 38276, "key": "04:116:3:12a", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
-           {"id": "c", "u": 1, "key": "04:9:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
-           {"id": "d", "u": 2, "key": "04:60:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K"}]    # 没有票
+    for u, ck, voter, iso, val in rows:
+        c.execute("INSERT INTO text_decision VALUES ('w',?,?,'reader',?,?)", (u, ck, val, json.dumps({"_vote": {"voter": voter, "ts": ms(iso), "vol": ck.split(":")[0]}})))
+    return c
+
+
+def test_stamp_voted_null_u_ballot_matched_by_cell_key():
+    """缺 u 的老读者票（后补 u 的卡）：票行 u 为空时按（册、格键余段、投票人）配且票字＝事件字，并标 nu_vote；
+    别的投票人／别册／晚于事件写入／票字不同的不配；有 u 的票不走这条（康熙 04 的 42 张，KX 12-25）。"""
+    c = _nu_db([(None, "04:50:5:3a", "K", "2026-12-24T23:40:43Z", "收"), (None, "04:116:3:12a", "Z", "2026-12-24T23:40:43Z", "收"),
+                (None, "04:9:1:1", "K", "2026-12-26T00:00:00Z", "收"), (None, "05:50:5:3a", "K", "2026-12-24T23:40:43Z", "收"),
+                (None, "04:70:1:1", "K", "2026-12-24T23:40:43Z", "牧")])
+    evs = [{"id": "a", "u": 14983, "key": "04:50:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "b", "u": 38276, "key": "04:116:3:12a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "c", "u": 1, "key": "04:9:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "d", "u": 2, "key": "04:60:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "e", "u": 3, "key": "04:70:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"}]   # 票字不同
     S._stamp_voted(c, "w", evs)
-    assert evs[0]["voted_ts"] == "2026-12-24T23:40:43Z"
+    assert evs[0]["voted_ts"] == "2026-12-24T23:40:43Z" and evs[0]["nu_vote"]
     assert not any("voted_ts" in e for e in evs[1:])
+
+
+def test_plan_nu_vote_needs_text_check_after_swap():
+    """无 u 票行配上的复审单：换过包／格号挪过（卡 u≠书文格 u、书文现字≠票字、点票后有换包提交）一律不关（协调者 12-25，脉经 6／殿本 06 型）。"""
+    it = _it("r", 9, "5:1:1", vol="004", recheck=True, at="2026-12-22T11:20:00Z")
+    ev = {**_ev("web", 9, "04:5:1:1", "2026-12-25T02:06:40Z"), "voter": "K", "voted_ts": "2026-12-24T23:40:43Z", "nu_vote": True, "shape": "收"}
+    st = {}
+    assert S.plan([it], [ev], stats=st) == [] and st["nu_ballot_kept"] == 1                       # 没有核对函数：不关
+    assert S.plan([it], [ev], nu_text_ok=lambda i, e: False) == []                                # 核不过：不关
+    assert S.plan([it], [ev], nu_text_ok=lambda i, e: True)[0]["event"]["id"] == "web"            # 核过才关
+
+
+def test_make_nu_text_ok_checks_u_char_and_swap(tmp_path):
+    import subprocess
+    tid = "988mhdsvsz"
+    d = tmp_path / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+    d.mkdir(parents=True)
+    f = d / "04.char.json"
+    def wr(c, u):
+        f.write_text(json.dumps({"pages": [{"columns": [{"cells": [{"a": "50:5:3a", "c": c, "u": u}]}]}]}, ensure_ascii=False), encoding="utf-8")
+    def git(*a, date="2026-12-24T00:00:00+00:00"):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, env={**__import__("os").environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+    git("init", "-q"); wr("收", 14983); git("add", "-A"); git("commit", "-qm", "初版")
+    text_of = S.book_text_reader(tmp_path)
+    ok = S.make_nu_text_ok(tmp_path, text_of)
+    it = {"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 14983}
+    ev = {"shape": "收", "voted_ts": "2026-12-24T23:40:43Z"}
+    assert ok(it, ev)
+    assert not ok({**it, "u": 14984}, ev)                              # 卡 u≠书文格 u
+    assert not ok(it, {**ev, "shape": "牧"})                           # 书文现字≠票字
+    f.write_text(f.read_text(encoding="utf-8") + "\n", encoding="utf-8"); git("add", "-A"); git("commit", "-q", "-m", "换包 04 册", date="2026-12-25T01:00:00+00:00")
+    S_ok = S.make_nu_text_ok(tmp_path, S.book_text_reader(tmp_path))
+    assert not S_ok(it, ev)                                            # 点票（12-24 23:40）之后换过包：不关
+    assert S_ok(it, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})        # 换包在点票之前：可以
