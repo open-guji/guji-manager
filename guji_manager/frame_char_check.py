@@ -124,6 +124,10 @@ class FrameChecker:
         if d is None:
             return "", ""
         pg = int(key.split(":")[1])
+        from .ai_hold import alt_key_ok
+        if not alt_key_ok(d, vol, ":".join(key.split(":")[1:4])):
+            self.last_self = False
+            return "", ""          # 备选切法列但账这页现行行不是备选切法：账与包的格号可能差一格，不取（CV0 12-25，同 pack_cell_id_of_u）
         from .alt_cut import align_ref_alt, glyph_match_columns
         from .ref_read import ref_chars
 

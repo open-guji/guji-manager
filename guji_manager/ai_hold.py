@@ -648,6 +648,49 @@ def _uid_page_sha(book: str, a: str) -> str | None:
         return None
 
 
+def pack_cell_id_of_u(ws: str, book: str, u) -> str | None:
+    """唯一的「册＋u → 包里格 id」换算（CV0 12-25）：u 经身份账现行行取格号（备选列＝备选号），再加产物目录名作前缀；
+    没 u、册没账、账里没这个 u、读的包不是现行 main、备选列但账这页不是备选切法 → None（停，不取邻格，不退回书文地址）。"""
+    if u is None:
+        return None
+    led = _uid_ledger(book)
+    if led is None:
+        return None
+    a = led.get(int(u))
+    d = _pack_vol_dir(ws, book)
+    if not a or d is None:
+        return None
+    if _alt_col_of(d, a) and "@alt" not in (_uid_page_sha(book, a) or ""):
+        return None
+    return f"{d.name}:{a}"
+
+
+def pack_id_for(vol: str, cell: str, u, d) -> str | None:
+    """工具读包用：（册，格号 cell＝页:列:格 或 册:页:列:格，u）→ 包里的格 id（册:页:列:格）；None＝停（不猜）。
+    有 u 且册有身份账：取账现行行里这个 u 的格号（备选页＝备选号），备选列还要账这页现行行确实是备选切法；账里没有这个 u → None。
+    没 u／册没账：按给的格号，但在备选列上一律停（号可能差一格）。d＝包的册目录（GM3 12-25，判据同 pack_cell_id_of_u）。"""
+    vol = str(vol)
+    parts = str(cell).split(":")
+    bare = ":".join(parts[-3:])
+    led = _uid_ledger(vol)
+    if led is not None and u is not None:
+        a = led.get(int(u))
+        if not a:
+            return None
+    else:
+        a = bare
+        if _alt_col_of(d, a):
+            return None         # 没 u／册没账：备选列上的号不能当包里的号用
+    if not alt_key_ok(d, vol, a):
+        return None
+    return f"{vol}:{a}"
+
+
+def alt_key_ok(d, vol: str, a: str) -> bool:
+    """账现行行取来的格号 a（页:列:格）能不能直接拿去查包 d：不在备选列＝能；在备选列，只有账这页现行行确实是备选切法（@alt）才能。"""
+    return (not _alt_col_of(d, a)) or "@alt" in (_uid_page_sha(vol, a) or "")
+
+
 def _alt_col_of(d, a: str) -> bool:
     """格 ``a``（页:列:格，不带册号）所在列在包里是不是改用备选切法的列。读不到页＝False（不影响没有备选的册）。"""
     try:

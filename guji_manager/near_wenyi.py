@@ -576,6 +576,9 @@ def _coord_ref(products, vol, cell) -> str:
         from .alt_cut import align_ref_alt
         from .ref_read import ref_chars
         pg = int(str(cell).split(":")[1])
+        from .ai_hold import _alt_col_of
+        if _alt_col_of(Path(products) / vol, ":".join(str(cell).split(":")[1:4])):
+            return ""          # 备选切法列：这里只有书文格号没有 u，号可能差一格，不取（CV0 12-25）
         return ref_chars(align_ref_alt(Path(products) / vol, f"p{pg:04d}.json"), [cell]).get(cell) or ""
     except Exception:  # noqa: BLE001
         return ""

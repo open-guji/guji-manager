@@ -34,3 +34,15 @@ def test_alt_col_without_ledger_stays_stopped(monkeypatch):
 def test_non_alt_col_unchanged(monkeypatch):
     _setup(monkeypatch, ledger={7: "10:1:1"}, sha=None)
     assert H._pack_cell("ws", "01", "01:10:1:1", 7) == (Path("/x/products/01"), "01:10:1:1")
+
+
+def test_pack_cell_id_of_u_ignores_book_text_address(monkeypatch):
+    """三国志01 215:4：u45241 账 1a、书文 2a——只按 u 取账里的格号，不看书文地址；没 u／没账停（CV0 12-25）。"""
+    _setup(monkeypatch, ledger={45241: "215:4:1a"}, sha="abc@alt4")
+    assert H.pack_cell_id_of_u("ws", "01", 45241) == "01:215:4:1a"
+    assert H.pack_cell_id_of_u("ws", "01", None) is None
+    assert H.pack_cell_id_of_u("ws", "01", 999) is None
+    _setup(monkeypatch, ledger=None, sha=None)
+    assert H.pack_cell_id_of_u("ws", "01", 45241) is None
+    _setup(monkeypatch, ledger={45241: "215:4:1a"}, sha="abc")
+    assert H.pack_cell_id_of_u("ws", "01", 45241) is None       # 备选列但账这页不是备选切法

@@ -28,6 +28,11 @@
 - land-web 框检查：缺省对所有书开（原只 汉书/后汉书/三国志/脉经）；`GUJI_LAND_FRAME_BOOKS` 可加减（`-书ID` 排除、`off` 只留四本）；读不出的只挡相关格并提示；AI 放行范围（COVERED）不变。
 - collect：册没有 ★main 产物包就跳过该册并记「册 N 无产物包，跳过」，其余册照收（`GUJI_COLLECT_NOPACK_SKIP=0` 关）；collect_all 的 rc≠0 报错带堆栈尾。
 
+- ai_hold.pack_cell_id_of_u(ws, 册, u)：唯一的「册＋u→包格 id」换算（只按账 u 取格号，不看书文地址；没 u／没账／读的包非 main／备选列但账页非备选切法 → None）。_pack_cell 在有账时走同一口径；三国志01 215:4 u45241（书文 2a）→包 01:215:4:1a 加测试（GM2 12-25，CV0）。
+- 首选字填 □ 要求待审卡的 u＝书文格的 u，不等或缺 u 不填、记进 kept（CV0 12-25：卡和字形库首位都按页:列:格取，同偏一格查不出，备选切法列会错一格）。
+- text_crops／frame_char_check 遇备选切法列先不取包（等 GM2 的 u→包格换算函数，CV0 12-25）。
+- 读包的工具（text_crops、frame_char_check、wenyi_batch 整理本流、cli_pending 候选）备选切法列按 u 经账换成包里的备选号（ai_hold.pack_id_for，判据同 pack_cell_id_of_u），换不到就停；near_wenyi 只有格号没有 u，备选列不取。
+
 ## [0.8.160] - 2026-12-25
 
 > 发版说明（GM2）：0.8.160 ＝ dev 头 2ee48c76 整体（总管令：发版从 dev 头直接切，别人的改动一起发）。要点：三史五组 3a 豁免默认清空（23bf0692），豁免判据缺 img_self／空列表不豁免（a5523163、269d1a98，开关仍全关）；补格前三项检查 ops/cell_add_gate（cb74280c，缺省开，GUJI_CELL_ADD_GATE=0 关）；MJ 指定旧 u 接回 uid/pin.py（GUJI_UID_PIN_LIST，缺省不设行为不变）；人裁「跟随格」标记（缺省干跑）；ops/revert_blank_cells；jobs_cache_dir：试跑／实验配置任务自动用独立缓存目录；94f7b2d7（字形库自动落库）**本版不带**（CV0＋CV3：auto_admit 路径没有首次字闸、跟随格没接，某字第一次入库必须用户定），在 rc 上回退，改好后随 0.8.161（含 CV0 的三处改进：干跑单列「改标 旧→新」、--u 只取 human、写前备份写后逐格读回）。**cv 钉升到 v0.12.38**（CV0 08:42Z：tag 3a526d1d，底库 b49，指纹对 v0.12.37 零变化）。注意：纳兰词 172:6 脏列图的根治在 cv 缓存层（v0.12.38 起读列图核摘要）。

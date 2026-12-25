@@ -176,6 +176,11 @@ def run(argv: list[str]) -> int:
         if not d:
             x["备注"] = "；".join(note + ["无产物包"])
             continue
+        from .ai_hold import alt_key_ok
+        if not alt_key_ok(d, vol, ":".join(key.split(":")[1:4])):
+            # 备选切法列：key 取自账现行行，只有账这页现行行是备选切法（@alt）时才和包里的备选号同格；否则不取（CV0 12-25，同 pack_cell_id_of_u）
+            x["备注"] = "；".join(note + ["备选切法列但账这页现行行不是备选切法：账与包的格号可能差一格，不取图"])
+            continue
         cs = load(d, "cell_shrink", pg)
         chars = None
         from .alt_cut import page_alt_cols, pick_columns
