@@ -2,6 +2,19 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.169] - 2026-12-25
+
+> 发版说明（GM2）：0.8.169 ＝ dev 头摘掉「揚楊、熊能、侯候、嘗當」四对通假（b8edc4b5、91f613df 等，等 GM3 扫完多放格逐格看图零错才带，仍在 dev，**别用 dev 头跑落字**）。要点：①decisions_sync 改用 Worker 变更流 `/v1/decision/changes`增量拉，接口不可用自动退回旧路，GUJI_DECISIONS_CHANGES=0 关；②换包放行 u 闸（GUJI_SWAP_U_LOSS_WAIVE 放行）；③换包原 0 格页自动记待补标点清单；④align-page 并号规则与旧号跳转（写入路仍关）；⑤land-web 同字点名格照写事件、MANAGER_TAG 换 gm4-v168t；⑥切字模型矮格罚分上限 8→4。仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- decisions_sync 改用 Worker 变更流 `GET /v1/decision/changes`（CV0 Worker v0.2.0）：本机记 `chg_epoch`／`chg_cursor` 后，每次只取之后的变更（新增、改动、撤销一次取完，同 id 以最后一条为准，改册名会剔别册旧行），不再整刷读者票、不读撤销留档。首次接入（本机没有游标）：先记变更流 max_seq 当 S，整拉并剔本机多出来的旧行，再从 S 追；epoch 不同、游标早于 purged_upto、游标超过 max_seq 三种情况整拉重来；接口不可用自动退回旧路（rowid 增量＋撤销留档）。`GUJI_DECISIONS_CHANGES=0` 关。执行机每单清缓存仍整拉。小 ws 实测：整拉结果与旧路逐行相等，第二次拉 0.4 秒（整拉 4 秒）。
+- 换包「原本 0 格的页」换进新字后标点检查死结：book-text `scripts/punct_pending.tsv`（册路径／页／记于／理由）列出的页不触发「整段漏标」失败、只提示待补；补完仍留在清单里就失败要求删行；`swap book-text` 在这些页自己记清单（`record_punct_pending`），只限换包新进格的页，不整册豁免。检查脚本已推 book-text dev（3fd1309fb2）。
+- 换包放行新闸 swap/u_loss_gate.py：书文现行某格的 u 在新包里没有了（账已作废、或账在该格给了别号）就拦整册换包并写 swap_u_loss.tsv（页、旧格、旧u、新包该格的u、类别），不再由 u_handoff 静默补记 gone；旧 u 只是格址挪了不算；放行 GUJI_SWAP_U_LOSS_WAIVE=<理由>。（GM2 12-25 补登线 273 页）
+- `uid align-page` 并号规则（CV0／总管 12-25）：书文用了账里已并入别号的 u 不再一律拒——□ 被新框盖住就退役（列进 `-并号清单.tsv`）、没盖住拒；实字顺并入记录找最终号，最终号有效、同页、书文别处没用、位置配得上、书文字＝包字才改用最终号（并列清单），否则整页拒；旧号或最终号上有人裁／读者票／开卡一律拒。写入仍受写闸（GUJI_ALIGN_PAGE_WRITE_OK）管着。
+- `uid align-page`：实字改用最终号时旧号留跳转（账行 lineage 把旧号直接记「已并入最终号」，旧号不删、不再分给别的格；清单列出跳转）。写入路仍关。(CV0 12-25)
+- 切字模型出切线：矮格罚分上限 8→4，免得「一」并进邻字（CV2 12-25，第五版权重不变：训练料「一」并进邻字 113→12，1,500 列旧料列数全对；考题 870 题 851→852；没训过的四本整册动 25 列、看图 21 列变好 2 列变差；拒用页脉经、后汉书 05 重验仍不解除。数与脚本见 ai-team domain/CV/A22/重新规划切分-1222/第六版增量-1225/；4da83203、a26cec29）。
+- land-web `--cell-file`：点名格书文已是这个字时也写事件，判断抽成 `nothing_to_write` 并补回归测试（8b7cdd9a、2bb34d46，GM4）。
+- 已复核批登记 QTW 待审压缩批 V-qtw-ref-machine-same-1225（a27950cb）；land-web MANAGER_TAG 换 gm4-v168t（55d7b36a）。
+
 ## [0.8.168] - 2026-12-25
 
 > 发版说明（GM2）：0.8.168 ＝ dev 头整体。要点：①字形库入库加两道闸（自动入库与 ops/admit_cells 共用）：首次入库的字（本库一例都没有）只能用户定，有人裁来源的也不例外；跟随格不入库；被挡的只记跳过账、不记已消费，每轮重判；放行表 tools/dianjiao/ai_hold/首次字放行.tsv（ws、字、依据）；脉经 24 字、史記 12 字回放会被挡，字表在 ai-team 之外的项目文件夹 GM2；②admit_cells 改标列「旧→新」，--u 只认人裁级；③刻形／两路盲看通道写 AI 放行事件要带 basis_class（6afa6932）；④字形库自动落库「现在进不去」的不记已消费、入库后读回。
