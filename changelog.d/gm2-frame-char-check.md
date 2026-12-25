@@ -1,0 +1,1 @@
+- land-web：落字前加「框图自检」（`frame_char_check.py`，`GUJI_FRAMECHECK=off|warn|reject`，缺省 warn）。AI 级落字（含 --cell-file ai 级）核：要落的字是不是 u **现行字格**的 glyph_match 首选或 align_ref 对齐字（含登记同义异体），两者都不是＝书文格号与现行账错位，reject 时不落、进报告，warn 时只在报告里提示。人裁／读者级不核。三史 599 格（145 页）格号漂移回放：后汉书 38/40、汉书 37/40 旧字被拦，现行格字全过。

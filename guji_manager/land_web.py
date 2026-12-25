@@ -30,6 +30,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import page_gate
+from . import frame_char_check as _fcc
 from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
@@ -1391,6 +1392,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     tick(f"取 book-text（{len(by_vol)} 册）")
     plan: dict[str, list] = {}
     led_cells_all: dict[str, dict[int, str]] = {}
+    fc_checker = None                            # 框图自检（frame_char_check）：AI 级落字前核「要落的字与 u 现行格的机器首选／整理本对齐字」；GUJI_FRAMECHECK=off|warn|reject（缺省 warn）
+    fc_warns: list[str] = []
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
     look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
     look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
@@ -1656,6 +1659,23 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), why_led))
                 continue
+            if v.get("char") and v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" \
+                    and (v.get("_cf_level") or v.get("_level")) in (None, "", "ai") and _fcc.mode() != "off":
+                try:
+                    if fc_checker is None:
+                        fc_checker = _fcc.FrameChecker(ws, conn=db)
+                    _fc_why = _fcc.gate(fc_checker, vol, v.get("u"), v["char"])
+                    _fc_note = None if _fc_why else _fcc.note(fc_checker, vol, v.get("u"), v["char"])
+                except Exception as e:  # noqa: BLE001 —— 自检读不到包不挡落字，只记一笔
+                    _fc_why, _fc_note = None, None
+                    if len(fc_warns) < 20:
+                        fc_warns.append(f"框图自检读不到（{type(e).__name__}）：{vol} u{v.get('u')}")
+                if _fc_why:
+                    slow["框图自检不过（字与 u 现行格对不上）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _fc_why))
+                    continue
+                if _fc_note and len(fc_warns) < 200:
+                    fc_warns.append(_fc_note)
             ch = v.get("choice")
             if ch == "figure":                   # 图片格：同 collect 落 □（去阙文／猜字标记）；已是以图代字格的不动
                 to = "□"
@@ -1741,6 +1761,11 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)
     res["ledger_char_stale"] = len(ledger_char_stale)
+    if fc_warns:
+        res["frame_char_warn"] = len(fc_warns)
+        print(f"  框图自检提示 {len(fc_warns)} 条（GUJI_FRAMECHECK={_fcc.mode()}；reject 时对不上的不落）：")
+        for _w in fc_warns[:20]:
+            print("   ", _w)
     if ledger_char_stale:
         (wd / f"{text_id}.账字待更新.tsv").write_text("册\tu\t票上格号\t票号\t票字\t级别\t账里记的字\t书文现字\t现行格号\n"
                                                   + "".join("\t".join("" if x is None else str(x) for x in r) + "\n" for r in ledger_char_stale), encoding="utf-8")
