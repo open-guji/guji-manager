@@ -1,1 +1,0 @@
-- 圈号错位疑只认「宋」（config shift_suspect_chars；全书扫描 185 格命中 178 宋、7 格真重复字不拦）；换包 merge_chars 对这类格：书文 □ 不拿包字填，书文已是「○」的原本就保书文（keep_text）。

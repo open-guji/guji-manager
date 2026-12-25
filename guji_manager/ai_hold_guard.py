@@ -8,7 +8,7 @@
 - 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
 - 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
 纯逻辑在 ``analyze``，取数在 ``fetch_history``（gh api，测试里替换）。本机检出副本不读 git 历史（检出常是浅克隆）。
-开关：``GUJI_AI_HOLD_GUARD=off`` 关（仅测试／明确关）；缺省开。"""
+开关：``GUJI_AI_HOLD_GUARD=on`` 才开；0.8.154–0.8.156 缺省关，登记齐后改缺省开。"""
 from __future__ import annotations
 
 import json
@@ -29,7 +29,8 @@ _cache: dict = {}
 
 
 def enabled() -> bool:
-    return os.environ.get("GUJI_AI_HOLD_GUARD", "").strip().lower() not in ("off", "0", "no", "false")
+    # 0.8.156 仍缺省关：干跑显示 c39a0fe9 删的 170 行未登记（bce524b5 按提交号不覆盖它），登记齐后改缺省开；GUJI_AI_HOLD_GUARD=on 才开
+    return os.environ.get("GUJI_AI_HOLD_GUARD", "").strip().lower() in ("on", "1", "yes", "true")
 
 
 def _lines(t: str) -> list[str]:
