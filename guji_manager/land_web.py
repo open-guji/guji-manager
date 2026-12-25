@@ -58,7 +58,50 @@ def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
     """AI 级的字遇到「格上最新人裁是无字（认不出／图片格／破损）」：不盖书文，这格留待审（SJ 12-24，史記 21 u14993／u14995）。
     按 u 认格、看 level 不看 actor；``pr`` 是 ``human_by_book_u`` 取到的该格最新人裁（含读者已确认票），它之后用户或读者自己点了字，
     ``pr`` 就是那条有字的行，不走这里（照常落）。收单、land-web、换包、每日漏落检查同一口径。"""
+    if is_unrec_vote(pr) and unrec_fill_on():       # 「看不清」＝没结论，不算人裁无字：交给下面的□填字闸（CV0 12-25 收件箱 1047）
+        return False
     return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
+
+
+def unrec_fill_on() -> bool:
+    """「看不清」票的□可填 AI 字（整理本、机器首选都同字才填）；GUJI_UNREC_AI_FILL=0 关，缺省开。"""
+    return os.environ.get("GUJI_UNREC_AI_FILL", "1").strip().lower() not in ("0", "off", "false", "")
+
+
+def is_unrec_vote(pr: dict | None) -> bool:
+    """库里的「看不清」：kind=unrec 且值为空（网站「认不出的字」；GM2 12-25 对库查实）。figure（符号篆字）、damaged、无字确认、seg_defect 都不是。"""
+    return bool(pr) and str(pr.get("v") or "") == "unrec" and not str(pr.get("shape") or "").strip()
+
+
+def unrec_fill_why(cell_c: str | None, lacuna: bool, new: str, ref: str | None, mach: str | None) -> str | None:
+    """「看不清」票的格 AI 字要不要填：书文必须是 □（或阙文占位），整理本字、机器首选（字形匹配第一名）都等于新字，缺一不填。返回不填的理由或 None。"""
+    if (cell_c or "") not in NOCHAR_CELL_CHARS and not lacuna:
+        return f"看不清票：书文已是「{cell_c}」，不因看不清去改"
+    if not ref or ref != new:
+        return f"看不清票：整理本字{'读不到' if not ref else '是「' + ref + '」'}，不是「{new}」，要整理本和机器首选都同字才填"
+    if not mach or mach != new:
+        return f"看不清票：机器首选{'读不到' if not mach else '是「' + mach + '」'}，不是「{new}」，要整理本和机器首选都同字才填"
+    return None
+
+
+def earlier_char_votes(db, ws: str, pairs: dict, names=None) -> set:
+    """（册, u）里「先点过字、后点看不清」的格：最新是看不清票，它之前还有人点过具体字（human／reader 的 confirm、值非空）。pairs＝{(册,u): 最新看不清行}。"""
+    out = set()
+    if not pairs:
+        return out
+    if names is None:
+        names = book_names(db, ws)
+    us = sorted({u for _, u in pairs})
+    for ch in chunks(us):
+        sql = ("SELECT u, ts, value, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision "
+               f"WHERE ws = ? AND kind = 'confirm' AND level IN ('human','reader') AND value <> '' AND u IN ({','.join('?' * len(ch))})")
+        for r in q(db, sql, [ws, *ch]):
+            pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
+            vol = (book_of_prefix(pre, names) if names else None) or pre
+            pr = pairs.get((vol, int(r["u"])))
+            if pr and str(r.get("ts") or "") < str(pr.get("ts") or ""):
+                out.add((vol, int(r["u"])))
+    return out
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
 
@@ -1143,7 +1186,7 @@ def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dic
             os.environ["GUJI_DATA_HOME"] = old
 
 
-def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list) -> bool:
+def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list, unrec_earlier: set | None = None) -> bool:
     """事件票（--from-batch／点名）逐票分流：True＝进快道落字，False＝留着（原因记进 slow／slow_rows）。从 _run 主循环原样挪出来，好直接测。
     本书自审的 AI 票（``_selfrev``）另加一条：同 u 已有读者票（本人未收单的、会员的）字不同就不落，读者票高于 AI。"""
     pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
@@ -1160,6 +1203,9 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
     elif (why_c := ai_card_after(v, ai_cards)):
         slow["AI 字遇待审卡（卡在 AI 裁定之后动过或时间不清），不落"] += 1
         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_c))
+    elif v.get("_level") == "ai" and is_unrec_vote(pr) and unrec_fill_on() and (v["_vol"], int(v["u"])) in (unrec_earlier or ()):
+        slow["看不清票之前有人点过字：AI 字不自动填（单列）"] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新是「看不清」，但更早有人点过具体字：不自动填，交书线／ZM 看"))
     elif nochar_blocks_ai(pr, v):
         slow["AI 字不盖人裁无字（认不出／图片格／破损），留待审"] += 1
         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", "最新人裁是" + str(pr.get("v")) + "（无字），AI 字不盖"))
@@ -1301,6 +1347,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     if any(v.get("_level") == "ai" for v in votes) else {})        # 所有 AI 票都对读者票（12-24 CV0 定：AI 批不盖用户／会员票，含未收单）；按 u 索引分批读
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
+    unrec_earlier = earlier_char_votes(db, ws, {k: r for k, r in prior.items() if is_unrec_vote(r) and any(
+        isinstance(v.get("u"), int) and v.get("_vol") == k[0] and int(v["u"]) == k[1] and v.get("_level") == "ai" for v in votes)}, names) if unrec_fill_on() else set()
     ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
         if any(v.get("_level") == "ai" for v in votes) else {}                # 开着的待审卡（AI 字不盖有人拿不准的格）
     cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
@@ -1318,7 +1366,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             slow[f"整簇票缓落（点选后 {pair_hold_min():g} 分钟内可撤销）"] += 1
             continue
         if v.get("_from_event"):
-            if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows):
+            if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows, unrec_earlier):
                 fast.append(v)
             continue
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None
@@ -1499,6 +1547,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                         or (user_nod(ws, _pj_dict(v.get("pj")).get("supplement_of"), vol, v.get("u"), v["char"], cell.get("c") or "") if _pj_dict(v.get("pj")).get("supplement_of") else None))     # 补依据的新事件认老事件的点头例外     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _pjd = _pj_dict(v.get("pj"))
                 _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
+                _pru = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v.get("_vol") else None
+                if is_unrec_vote(_pru) and unrec_fill_on():       # 最新人票是「看不清」：□ 格整理本和机器首选都同字才填（CV0 12-25 1047）；填的是 AI 级，票和待审记录原样留着
+                    _why_un = unrec_fill_why(cell.get("c"), bool(cell.get("lacuna")), v["char"], pack_ref_char(ws, _vn, _ak, _au), pack_machine_char(ws, _vn, _ak, _au))
+                    if _why_un:
+                        slow["看不清票的格：依据不够，不填（整理本和机器首选都同字才填）"] += 1
+                        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_un))
+                        continue
                 # 依据：只看 payload.basis_class（自审的格没有载荷字段时取登记表依据折成的类）；整理本字、机器首选**闸自己从现行包按 u 取现址读**，不信事件自称的 ref／machine
                 # （CV0 12-24 22:50Z）；读不到＝None＝不认依据、通假对不放。
                 _why_ow = ai_overwrite_hold(cell.get("c") or "", v["char"], (v.get("_basis") or _pj_basis(v.get("pj"))),
