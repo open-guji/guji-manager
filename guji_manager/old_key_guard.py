@@ -139,7 +139,7 @@ def check(ws: str, inputs: list[dict], client=None, *, require_u: bool = False, 
         rows = []
         try:
             for lv in LEVELS:
-                rows.extend(client.iter(ws, book=b, level=lv, cache=True))
+                rows.extend(client.iter(ws, book=b, level=lv, cache=True, ttl=600))      # 一次核完所有册，中途不因 45 秒过期重拉
         except Exception as e:  # noqa: BLE001 —— 读不到已有人裁就没法核，不放行
             raise ValueError(f"读不到 {ws} {b} 册已有人裁（{type(e).__name__}: {str(e)[:80]}），旧格号重录核不了，这一批不写") from e
         idx_by_book[b] = index_rows(rows)

@@ -457,7 +457,8 @@ class DecisionsClient:
             if not after:
                 break
             _t.sleep(0.2)
-        DecisionsClient._DEC_CACHE.clear()
+        for k in [k for k in DecisionsClient._DEC_CACHE if k[:3] != key[:3]]:      # 只清别的工作区：同一 ws 的 human／reader 两份要并存，否则逐册轮流读两级时每册都整本重拉（ZM 12-25，31 册跑了 5 分钟没完）
+            del DecisionsClient._DEC_CACHE[k]
         DecisionsClient._DEC_CACHE[key] = (_t.monotonic(), out)
         return out
 
