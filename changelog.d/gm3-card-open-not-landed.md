@@ -1,0 +1,1 @@
+- 补依据／backing_verdict：待审卡还开着的格，书文现字不算「已落」（换包填的占位），「只保留不新放」两条例外不适用（CV0 12-25）；Ctx.card_open 读 pending_live，读不到中心库当开着。

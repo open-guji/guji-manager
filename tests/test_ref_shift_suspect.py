@@ -125,3 +125,15 @@ def test_pack_cell_stops_on_alt_cut_column(monkeypatch, tmp_path):
     monkeypatch.setattr(AC, "page_alt_cols", lambda root, page: {1})
     assert H._pack_cell("ws", "24", "142:1:1", 7) is None
     assert H._pack_cell("ws", "24", "142:2:1", 8) == (tmp_path, f"{tmp_path.name}:142:2:1")
+
+
+def test_backing_verdict_card_open_cur_is_not_landed():
+    """换包把有字图证据的机器首选填进 □、卡保持打开：现字不算「已落」，「只保留不新放」两条例外不适用（CV0 12-25）。"""
+    kw = dict(variant=lambda a, b: {a, b} == {"戸", "户"}, tongjia_chars=frozenset(), tongjia_pair=lambda a, b: False)
+    from guji_manager.basis_class import MACHINE_SAME
+    ok = H.backing_verdict(MACHINE_SAME, "戸", "戸", "户", "戸", ["戸", "户"], **kw)
+    assert ok["ok"] and ok["landed_only"]                                   # 卡已关、书文已落：照旧只保留
+    bad = H.backing_verdict(MACHINE_SAME, "戸", "戸", "户", "戸", ["戸", "户"], card_open=True, **kw)
+    assert not bad["ok"]                                                    # 卡开着：不收
+    tj = H.backing_verdict(MACHINE_SAME, "鼓", "鼓", None, "鼓", ["鼓"], variant=lambda a, b: False, tongjia_chars=frozenset("鼓"), tongjia_pair=lambda a, b: False, card_open=True)
+    assert not tj["ok"]

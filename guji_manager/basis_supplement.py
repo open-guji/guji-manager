@@ -134,12 +134,24 @@ class Ctx:
         self.ws = ws
         self._vols: dict = {}
         self._pp: dict = {}
+        self._db = None
 
     def cur(self, vol: str, u: int):
         from .cell_at import Vol
         if vol not in self._vols:
             self._vols[vol] = Vol(self.ws, vol)
         return self._vols[vol].by_u.get(int(u))          # (址, 字) 或 None
+
+    def card_open(self, vol: str, u: int) -> bool:
+        """这格的待审卡还开着吗（开着＝书文现字可能只是换包填的占位，不能当「已落」）。读不到中心库＝当开着（宁可挡）。"""
+        try:
+            if self._db is None:
+                from .datastore.connect import connect
+                self._db = connect()
+            from .land_web import open_cards, _vnorm
+            return (_vnorm(vol), int(u)) in open_cards(self._db, self.ws, [u])
+        except Exception:  # noqa: BLE001
+            return True
 
     def vol_unlanded(self, vol: str) -> bool:
         """这册在 book-text 里一格都没有（还没首发入库）。"""
@@ -271,6 +283,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             key_from, _k = _k, _nk
         got = (_k, "")
     addr, cur = got
+    card_open = bool((getattr(ctx, "card_open", None) or (lambda *a: False))(vol, u))      # 卡开着：现字不当「已落」（CV0 12-25）
     key = str(old.target.key) if got[0] == str(old.target.key) or not str(got[0]) else str(got[0])
     ref = ctx.pack_ref(vol, key, u)
     mach = ctx.pack_machine(vol, key, u)
@@ -298,7 +311,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         # 整理本同字／机器首选同字能不能收：和到期干跑、首发检查共用 ai_hold.backing_verdict（GM3 12-25，GM2 要求不留两份内联逻辑）
         from . import ai_hold as H
         cands = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u)
-        vd = H.backing_verdict(cls, ai, cur, ref, mach, cands, variant=_variant, tongjia_chars=tj, tongjia_pair=_tongjia_pair)
+        vd = H.backing_verdict(cls, ai, cur, ref, mach, cands, variant=_variant, tongjia_chars=tj, tongjia_pair=_tongjia_pair, card_open=card_open)
         if not vd["ok"]:
             return "跳过", vd["reason"], old.id, None
         keep_only = vd["landed_only"]
@@ -312,13 +325,13 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     var = sorted(x for x in others if _variant(ai, x))
     landed_only: dict = {}
     if var:
-        if cls == BC.MACHINE_SAME and mach == ai and cur == ai and not keep_only:
+        if cls == BC.MACHINE_SAME and mach == ai and cur == ai and not card_open and not keep_only:
             keep_only = True                          # 同义异体而 AI 字＝机器首选、书文已落：只保留不新放（CV0 12-25）
         elif cls in BC.NOT_FOR_SYNONYM_VARIANT and not keep_only:
             return "跳过", f"「{ai}」与「{'、'.join(var)}」是登记过的同义异体对，{cls}不收（只有机器测量过 pair_clf 清单、或用户定口径附出处）", old.id, None
         if cls == BC.MEASURE and not any(ctx.clf_ok(ai + x) for x in var):
             # 没过清单的同义异体（户/戸 类）：只收「书文现字已经是 AI 字」的、版本／概率／核数表三样齐的；这条记录不让闸放行任何新格（landed_only）
-            if cur != ai:
+            if cur != ai or card_open:
                 return "跳过", f"同义异体对「{ai}{var[0]}」不在 pair_clf 过关清单里，且书文现字「{cur}」不是 AI 字，机器测量不收（只认已落字的格）", old.id, None
             miss = [c for c in MEAS_COLS if not (row.get(c) or "").strip()]
             if miss:

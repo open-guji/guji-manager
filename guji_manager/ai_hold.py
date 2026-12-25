@@ -1004,7 +1004,7 @@ def machine_char_in_dir(d, cid: str) -> str | None:
 
 
 
-def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: str | None, cands, *, variant=None, tongjia_chars=None, tongjia_pair=None) -> dict:
+def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: str | None, cands, *, variant=None, tongjia_chars=None, tongjia_pair=None, card_open: bool = False) -> dict:
     """「整理本同字」「机器首选同字」两类依据能不能收：补依据命令、到期后重挂前的干跑、首发检查**共用这一个判断**（GM3 12-25，GM4 ff4031d5＋CV0 定稿）。
     输入都是闸自己从现行包取的：``ref`` 整理本字、``mach`` 机器首选、``cands`` 机器候选前 4（读不到＝None）、``cur`` 书文现字（未首发的册＝空）。
     返回 ``{ok, landed_only, reason}``：
@@ -1013,6 +1013,7 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
       · 候选前 4 里有 new 的登记异体／通假对字，或 ref／mach／cur 里有与 new 的同义异体：同字说明不了刻的是哪个形，不收；
         唯一例外（CV0）：cls=机器首选同字、mach==new 且书文现字 cur==new（已落）→ ok 且 landed_only=True（只保留不新放；到期时本格机器首选仍是这个字就不退，重跑后变了按没依据）。
         未首发的册 cur 为空，没有「已落」，不适用这条例外；
+        ``card_open``：这格的待审卡还开着（CV0 12-25：换包会把有字图证据的机器首选填进 □，卡保持打开，填的字不是定下的字）→ 现字不算「已落」，两条例外都不适用；
       · ``TOPK_MIN_SCORE`` 预留：机器首选单独作依据可能偏松，GM4 在按分数分档查，现不加分数线。"""
     from .basis_class import REF_SAME, MACHINE_SAME
     if cls not in (REF_SAME, MACHINE_SAME):
@@ -1028,14 +1029,15 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
     got = ref if cls == REF_SAME else mach
     if got != new:
         return {"ok": False, "landed_only": False, "reason": f"{'整理本字' if cls == REF_SAME else '机器首选'}（取自现行包）「{got or '包里这格取不到'}」≠ AI 字「{new}」"}
-    if new in tongjia_chars and cls == MACHINE_SAME and mach == new and cur == new:
+    landed = cur == new and not card_open          # 卡还开着＝现字只是换包填的占位，不算已落
+    if new in tongjia_chars and cls == MACHINE_SAME and mach == new and landed:
         return {"ok": True, "landed_only": True, "reason": "机器首选同字（通假／异义表字，只保留不新放）"}
     if new in tongjia_chars:
         return {"ok": False, "landed_only": False, "reason": f"「{new}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字"}
     close = [c for c in (cands or []) if c != new and (variant(new, c) or tongjia_pair(new, c))]
     var = sorted({x for x in (cur, ref, mach) if x and x != new and variant(new, x)})
     if close or var:
-        if cls == MACHINE_SAME and mach == new and cur == new:
+        if cls == MACHINE_SAME and mach == new and landed:
             return {"ok": True, "landed_only": True, "reason": "机器首选同字（同义异体，只保留不新放）"}
         who = "、".join(close + var)
         return {"ok": False, "landed_only": False, "reason": f"「{new}」与「{who}」是登记的同义异体或通假对字（候选前 4 或整理本／机器首选／现字里有）：{cls}不收，请书线看图重判"}
