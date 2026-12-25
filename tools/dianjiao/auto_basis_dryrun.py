@@ -54,22 +54,35 @@ def main(argv=None) -> int:
                 if ref is None and mach is None:
                     c["缺包核不了"] += 1
                     continue
-                others = {x for x in (ref, mach) if x and x != new}
-                if any(H.registered_variant(new, x) for x in others):
-                    c["同义异体"] += 1
-                elif ref == new:
-                    c["可补整理本同字"] += 1
-                    lst.append((a.ws, book, u, new, "整理本同字"))
-                elif mach == new:
-                    c["可补机器首选同字"] += 1
-                    lst.append((a.ws, book, u, new, "机器首选同字"))
+                cands = H.pack_candidates(a.ws, book, key, u)
+                got = H._cur_addr(a.ws, book, u)
+                cur = None
+                try:
+                    from guji_manager.cell_at import Vol, book_id
+                    cur = Vol(book_id(a.ws), str(book)).by_u.get(int(u), (None, None))[1]
+                except Exception:  # noqa: BLE001
+                    pass
+                cls = "整理本同字" if ref == new else ("机器首选同字" if mach == new else None)
+                if cls is None:
+                    others = {x for x in (ref, mach) if x and x != new}
+                    c["同义异体（整理本/机器首选里有登记异体，同字依据不适用）" if any(H.registered_variant(new, x) for x in others) else "没有任何依据"] += 1
+                    continue
+                vd = H.backing_verdict(cls, new, cur, ref, mach, cands)
+                if vd["ok"] and vd["landed_only"]:
+                    c["只保留不新放（已落＝AI字＝机器首选）"] += 1
+                elif vd["ok"]:
+                    c["可补" + cls] += 1
+                    lst.append((a.ws, book, u, new, cls))
                 else:
-                    c["没有任何依据"] += 1
+                    loose = H.backing_verdict(cls, new, cur, ref, mach, [], variant=lambda *_: False, tongjia_chars=frozenset(), tongjia_pair=lambda *_: False)
+                    c["②多出来的不收（候选前4/现字/整理本里有异体或通假伴字，或通假表字）"] += 1 if loose["ok"] else 0
+                    c["同义异体／通假伴字不收（本来就不收）"] += 0 if loose["ok"] else 1
         tot += c
-    print("册\t" + "\t".join(["可补整理本同字", "可补机器首选同字", "同义异体", "没有任何依据", "缺包核不了"]))
+    keys = sorted({k for c in per.values() for k in c})
+    print("册\t" + "\t".join(keys))
     for b, c in per.items():
-        print(b + "\t" + "\t".join(str(c[k]) for k in ["可补整理本同字", "可补机器首选同字", "同义异体", "没有任何依据", "缺包核不了"]))
-    print("合计\t" + "\t".join(str(tot[k]) for k in ["可补整理本同字", "可补机器首选同字", "同义异体", "没有任何依据", "缺包核不了"]))
+        print(b + "\t" + "\t".join(str(c[k]) for k in keys))
+    print("合计\t" + "\t".join(str(tot[k]) for k in keys))
     if a.out:
         with open(a.out, "w", encoding="utf-8", newline="") as f:
             w = csv.writer(f, delimiter="\t")
