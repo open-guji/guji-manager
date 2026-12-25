@@ -100,3 +100,33 @@ def test_void_must_point_at_real_eviction_not_another_void_row():
     v2 = ("i1", "20261224000000", make_reason("20261222000000", "x", "y"))          # 指向 v1（作废记录）
     assert voided_instances([real, v1, v2]) == set()
     assert voided_instances([("i1", "20261224000000", make_reason("20261299000000", "x", "y"))]) == set()   # 指向不存在的行
+
+
+def test_cli_writes_glyph_db_and_survives_reexport(tmp_path):
+    """作废→（push 按 glyph.db 重导 store）→读回：作废记录仍在，闸仍认；jsonl 与 glyph.db 对账一致（GM2 12-25）。"""
+    from guji_manager.ops import glyph_export as GE
+    from open_guji_cv.clustering.glyph_db import GlyphDB
+    out = tmp_path / "output"
+    store = out / "glyph_store"
+    store.mkdir(parents=True)
+    db = GlyphDB(out / "glyph.db")
+    db.conn.execute("INSERT INTO evictions (instance_id, char, reason, at) VALUES (?,?,?,?)",
+                    ("v2:a", "曰", "误停", "2026-12-25T01:00:00Z"))
+    db.conn.commit()
+    GE.export_store(db, store)                         # 先导出一次，jsonl 与 db 一致
+    sheet = tmp_path / "s.tsv"
+    sheet.write_text("ws\tinstance_id\torig_at\twhy\tby\nW1\tv2:a\t2026-12-25T01:00:00Z\t误停\tKX\n", encoding="utf-8")
+    db.conn.close()
+    assert V.main(["--store", str(store), "--ws", "W1", "--sheet", str(sheet), "--apply"]) == 0
+    assert V.reconcile(store, out / "glyph.db") == []
+    db2 = GlyphDB(out / "glyph.db")                    # 模拟 push：按 glyph.db 重导 store（会冲掉只追加的 jsonl）
+    GE.export_store(db2, store)
+    rows = V.read_evictions(store / "evictions.jsonl")
+    assert V.voided_instances([(e["instance_id"], e["at"], e["reason"]) for e in rows]) == {"v2:a"}
+    assert V.reconcile(store, out / "glyph.db") == []
+    # 反例：只写 jsonl（老做法）重导后就没了
+    db2.conn.execute("DELETE FROM evictions WHERE reason LIKE 'restored%'")
+    db2.conn.commit()
+    GE.export_store(db2, store)
+    rows = V.read_evictions(store / "evictions.jsonl")
+    assert V.voided_instances([(e["instance_id"], e["at"], e["reason"]) for e in rows]) == set()
