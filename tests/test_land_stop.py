@@ -465,3 +465,32 @@ def test_ab_half_checks_other_side_of_same_number(monkeypatch):
     assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2b", "乙", doc) or "")     # 票字＝同号 a 半格的字（取反）
     assert "相邻" in (LS.ab_blocked(SGZ, "1:1:2a", "戊", doc) or "")
     assert LS.ab_blocked(SGZ, "1:1:2b", "庚", doc) is None
+
+
+def test_hold_table_blocks_like_pages(lists, tmp_path, monkeypatch):
+    """换图待核.tsv（CV0 换过页图清单，12-25）：与停落名单-页同强度，任何书、任何来源都拦；表缺失不报错；撤行即放。"""
+    hf = tmp_path / "待核.tsv"
+    hf.write_text("书\tws\t册\t页\t原因\n史記\t988g3f0wsu\t01\t5\t换过页图\n汉书\t988g89tszv\t12\t36\t书文图落后\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "HOLD_F", hf)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert "换图待核" in LS.check("988g3f0wsu", "1", 5, None)      # 册 01 与 1 同册
+    assert "换图待核" in LS.check(HS, "12", 36, 99)
+    assert LS.check(HS, "12", 37, 99) is None and LS.check("988g3f0wsu", "1", 6, None) is None
+    assert LS.check(HS, "1", 29, None)                              # 原停落名单照旧
+    hf.write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")      # 撤行
+    LS._cache.clear()
+    assert LS.check("988g3f0wsu", "1", 5, None) is None
+    hf.unlink()                                                      # 文件缺失（旧检出）不当错误
+    LS._cache.clear()
+    assert LS.check(HS, "1", 29, None) and LS.check("988g3f0wsu", "1", 5, None) is None
+
+
+def test_hold_table_bad_row_stops_only_that_book(lists, tmp_path, monkeypatch):
+    hf = tmp_path / "待核.tsv"
+    hf.write_text("书\tws\t册\t页\t原因\n史記\t988mhdsvsz\t01\t5\t书名与 ws 不符\n", encoding="utf-8")
+    monkeypatch.setattr(LS, "HOLD_F", hf)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.check(HS, "1", 30, None) is None                      # 别的书不受牵连
+    assert LS.check("988g3f0wsu", "1", 9, None)                     # 坏行所属的书一律不落
