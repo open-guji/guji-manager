@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-guji.org/schema/annotation/v0.1.json",
   "title": "GujiAnnotation",
-  "description": "标注层 (guji-annotation v0.1，草案)：外挂在一段字上的标记（现登记 type=frame：圈、书名框、方框），book-text original 每章一份（有标注的章才有）；字本身写在 char，标注只记锚点（字格永久编号 u）与校验字 text",
+  "description": "标注层 (guji-annotation v0.1，草案)：外挂在一段字上的标记（现登记 type=frame：圈、书名框、方框；type=glyph：异体字形、磨损污渍），book-text original 每章一份（有标注的章才有）；字本身写在 char，标注只记锚点（字格永久编号 u）与校验字 text",
   "type": "object",
   "required": [
     "$schema",
@@ -42,7 +42,8 @@
           "type": {
             "type": "string",
             "enum": [
-              "frame"
+              "frame",
+              "glyph"
             ],
             "description": "大类，白名单；新类型先登记到规范再加"
           },
@@ -166,6 +167,30 @@
                     "zeng"
                   ]
                 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "glyph"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "variant",
+                    "worn"
+                  ]
+                },
+                "role": false,
+                "parts": false
               }
             }
           },
