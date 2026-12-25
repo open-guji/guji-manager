@@ -1044,6 +1044,9 @@ def ai_blocked_by_skip(cell: str, hc_skip: dict | None, ai_ts: dict | None = Non
     return not (t and sk_ts and t > sk_ts)
 
 
+_AI_TS_BOOK_CACHE: dict[str, dict] = {}      # {书: {格: 最新 AI 裁定 ts}}，进程内整本书只读一次
+
+
 def ai_ruling_ts(book: str, store=None) -> dict[str, str]:
     """本书每个格（无册前缀）最新一条裁定事件（RULING_KIND）的 ts。只给 ``ai_blocked_by_skip`` 比先后用。"""
     from ._cv import RULING_KIND, RulingStore
@@ -1061,7 +1064,28 @@ def ai_ruling_ts(book: str, store=None) -> dict[str, str]:
     return out
 
 
-def ai_card_held(ai: dict, char: dict, ch: str, book: str, ai_ts, skip=(), open_cards_fn=None) -> dict[str, str]:
+def ai_event_ts_by_u(data, ch: str) -> dict[int, str]:
+    """本册决定表里 level=ai 的事件（含 evt_ 放行批、AI 放行行）每个 u 最新的 ts。补 ``ai_ruling_ts`` 只读裁定库的缺口：
+    从放行行来的 AI 字不在裁定库里，只看裁定库会按「读不到 AI 裁定时间」把有卡的格全停（GM4 12-25 复审）。读不到返回 {}。"""
+    out: dict[int, str] = {}
+    try:
+        from .human_follow import spelling_files
+        for f, _other in spelling_files(data, ch):
+            for line in f.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                if r.get("level") != "ai" or not isinstance(r.get("u"), int):
+                    continue
+                t = str(r.get("ts") or "")
+                if t > out.get(int(r["u"]), ""):
+                    out[int(r["u"])] = t
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
+def ai_card_held(ai: dict, char: dict, ch: str, book: str, ai_ts, skip=(), open_cards_fn=None, data=None) -> dict[str, str]:
     """开着的待审卡在 AI 裁定之后开／重开／动过的格：AI 字不落（与 land-web 共用 ``land_web.card_blocks_ai``；GM2 12-25，
     ZM 殿本 43 u130）。→ {格: 原因}；读不到卡时这批 AI 字全不落（原因空串，下一趟再收）。``ai_ts``：返回 {格: AI 裁定 ISO 时间} 的函数。"""
     try:
@@ -1072,11 +1096,14 @@ def ai_card_held(ai: dict, char: dict, ch: str, book: str, ai_ts, skip=(), open_
         us = {u_cell[k] for k in ai if k in u_cell and k not in skip}
         cards = ((open_cards_fn or (lambda us_: _LW.open_cards(_LW._d1(), book, us_)))(us)) if us else {}
         out: dict[str, str] = {}
+        ev_ts = ai_event_ts_by_u(data, ch) if (data is not None and us) else {}
+        rts = ai_ts() if us else {}
         for k in ai:
             if k in skip or k not in u_cell:
                 continue
             cd = cards.get((_LW._vnorm(ch), int(u_cell[k])))
-            why = _LW.card_blocks_ai(cd, ai_ts().get(k)) if cd else None
+            t_ai = max(str(rts.get(k) or ""), ev_ts.get(int(u_cell[k]), "")) or None      # 裁定库与放行行取最晚的 AI 时间
+            why = _LW.card_blocks_ai(cd, t_ai) if cd else None
             if why:
                 out[k] = why
         return out
@@ -2077,15 +2104,13 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                           + f"：文意路 {n_gate - n_vis}、看图路 {n_vis}"
                           + (f"；其中 {n_nonote} 格{NO_NOTE_TAG}" if n_nonote else ""))
                 skip_ai = ai_exclude_cells(book) | ai_exclude_file_cells(text_id, ch)
-                _ts_cache: list = []
-
-                def _ai_ts():       # 只在真有人跳过的格要比先后时才读裁定库
-                    if not _ts_cache:
+                def _ai_ts():       # 整本书一级缓存（GM4 12-25：别每章重读事件库）；读失败记空表，这一趟不再重试
+                    if book not in _AI_TS_BOOK_CACHE:
                         try:
-                            _ts_cache.append(ai_ruling_ts(book))
+                            _AI_TS_BOOK_CACHE[book] = ai_ruling_ts(book)
                         except Exception:  # noqa: BLE001
-                            _ts_cache.append({})
-                    return _ts_cache[0]
+                            _AI_TS_BOOK_CACHE[book] = {}
+                    return _AI_TS_BOOK_CACHE[book]
                 ai_stats.update({"cand": len(ai), "by_human": 0, "skip_person": 0, "excluded": 0})
                 try:
                     _pin_held = ai_overrides_pin(data_dir(ws), ch, char, {k: v for k, v in ai.items() if k not in hc and k not in want and k not in cells})
@@ -2100,7 +2125,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     notes.append(f"AI 落字前查用户非字票失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收")
                     _nc_held = {k: "" for k in ai}
                 ai_stats["nc_held"] = len(_nc_held)
-                _cd_held = ai_card_held(ai, char, ch, book, _ai_ts, skip=set(_pin_held) | set(_nc_held))
+                _cd_held = ai_card_held(ai, char, ch, book, _ai_ts, skip=set(_pin_held) | set(_nc_held), data=data_dir(ws))
                 ai_stats["card_held"] = len(_cd_held)
                 ai_stats["pin_held"] = len(_pin_held)
                 for k, v in ai.items():

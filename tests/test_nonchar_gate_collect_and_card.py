@@ -72,3 +72,20 @@ def test_collect_ai_card_held_u130_timeline_and_normal_release():
     assert C.ai_card_held(ai, char, "43", "x", lambda: ts, open_cards_fn=boom) == {k: "" for k in ai}
     # AI 裁定时间读不出：有卡的格不落（分不清）
     assert list(C.ai_card_held(ai, char, "43", "x", lambda: {}, open_cards_fn=lambda us: cards)) == ["1:9:20", "1:9:21"]
+
+
+def test_collect_ai_card_held_uses_decision_events_when_ruling_ts_missing(tmp_path):
+    """AI 字来自 evt_ 放行行（裁定库里没有时间）：取决定表里 level=ai 事件的 ts；卡早于放行行照落、晚于放行行才拦（GM4 12-25 复审）。"""
+    import json
+    from guji_manager import collect as C
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "confirm", "level": "ai", "u": 131, "ts": "2026-12-24T00:00:00Z", "value": "甲"},
+            {"kind": "confirm", "level": "ai", "u": 130, "ts": "2026-12-24T00:00:00Z", "value": "乙"}]
+    (d / "43.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:9:20", "u": 130}, {"a": "1:9:21", "u": 131}]}]}]}
+    ai = {"1:9:20": ("乙", "AI"), "1:9:21": ("甲", "AI")}
+    cards = {("43", 130): {"id": "late", "t": "2026-12-25T00:00:00Z"},      # 放行行之后：拦
+             ("43", 131): {"id": "early", "t": "2026-12-20T00:00:00Z"}}     # 放行行之前：放（先开卡、后由 AI 放行，正常流程）
+    got = C.ai_card_held(ai, char, "43", "x", lambda: {}, open_cards_fn=lambda us: cards, data=tmp_path)
+    assert list(got) == ["1:9:20"] and "late" in got["1:9:20"]
