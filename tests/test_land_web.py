@@ -1074,3 +1074,20 @@ def test_reader_and_anon_votes_still_never_override_owner(monkeypatch):
     anon = _v(voter="0123456789abcdef", char="之", ts=4102444800000)
     item = {"id": "i1", "u": 19, "ver": 3, "state": "open"}
     assert L.classify(anon, "1", {"1"}, item, owner)                                            # 匿名号的票不落（不覆盖人裁）
+
+
+def test_staff_vote_end_to_end_without_monkeypatch(monkeypatch):
+    """真会员号（校验位对）＋role=editor：不 monkeypatch may_land／is_member，会员票晚于本人人裁可落，早于则让位（12-25 ZM 疑似漏改，核查结论：
+    may_land 对有效会员号的 editor 票放行；ZM 回放用的 voter 不是有效会员号才落到「读者票」）。"""
+    from guji_manager import voter as V
+    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
+    body = "ABCDEFG"
+    code = body + V._CODE_ALPHABET[sum(w * V._CODE_ALPHABET.index(ch) for w, ch in zip(V._CODE_WEIGHTS, body)) % 32]
+    assert V.is_member_code(code)
+    v = _v(u=19, a="2:2:8", char="之", role="editor", voter=code, ts=4102444800000)       # 晚
+    item = {"id": "i1", "u": 19, "ver": 1, "state": "open"}
+    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
+    assert V.may_land(v) and not L.owner_gated_vote(v)
+    assert L.classify(v, "1", {"1"}, item, owner) is None and L.reader_vs_owner(v, owner) is None
+    assert "让位" in L.classify({**v, "ts": 1000}, "1", {"1"}, item, owner)               # 早于本人裁定
+    assert "读者票" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner) or "匿名" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner)   # 无效号才落「读者票／匿名」
