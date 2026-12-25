@@ -495,3 +495,24 @@ def test_events_route_all_alias_and_default_stays_dry():
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(); cli_feedback.add_parser(sub)
     a = ap.parse_args(["events", "route", "--all"]); b = ap.parse_args(["events", "route", "--all-batches"]); c = ap.parse_args(["events", "route"])
     assert a.all_batches and b.all_batches and not c.all_batches and not c.batch
+
+
+def test_stamp_voted_null_u_ballot_matched_by_cell_key():
+    """缺 u 的老读者票（后补 u 的卡）：票行 u 为空时按（册、格键余段、投票人）配；别的投票人／别册／晚于事件写入的票不配；有 u 的票不走这条（康熙 04 的 42 张，KX 12-25）。"""
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, cell_key, level, extra)")
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
+    def ins(u, ck, voter, iso, vol="004", level="reader"):
+        c.execute("INSERT INTO text_decision VALUES ('w',?,?,?,?)", (u, ck, level, json.dumps({"_vote": {"voter": voter, "ts": ms(iso), "vol": vol}})))
+    ins(None, "04:50:5:3a", "K", "2026-12-24T23:40:43Z")
+    ins(None, "04:116:3:12a", "Z", "2026-12-24T23:40:43Z")             # 别的投票人
+    ins(None, "04:9:1:1", "K", "2026-12-26T00:00:00Z")                  # 晚于事件写入
+    ins(None, "05:50:5:3a", "K", "2026-12-24T23:40:43Z", vol="005")    # 别册
+    evs = [{"id": "a", "u": 14983, "key": "04:50:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
+           {"id": "b", "u": 38276, "key": "04:116:3:12a", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
+           {"id": "c", "u": 1, "key": "04:9:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K"},
+           {"id": "d", "u": 2, "key": "04:60:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K"}]    # 没有票
+    S._stamp_voted(c, "w", evs)
+    assert evs[0]["voted_ts"] == "2026-12-24T23:40:43Z"
+    assert not any("voted_ts" in e for e in evs[1:])
