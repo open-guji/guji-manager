@@ -484,3 +484,19 @@ def test_ctx_doubt_holds_when_neighbors_misread():
         assert not G.ctx_doubt(win, ref, n)["hold"]                # 关
     finally:
         del os.environ["GUJI_CTX_DOUBT_RATE"]
+
+
+def test_ctx_doubt_tolerates_shift_and_variants():
+    """夹注行序与整理本差一两格、异体写法不同，都不是读错：不拦。"""
+    from guji_manager import cand_gate as G
+    ref = list("甲乙丙丁戊己庚辛壬癸子丑寅卯辰")
+    n = 6
+    shifted = {j: (ref[n + 1 + j] if 0 <= n + 1 + j < len(ref) else None) for j in range(-6, 7) if j}   # 书文比整理本错一位
+    assert not G.ctx_doubt(shifted, ref, n)["hold"]
+    variant = {j: (ref[n + j] if 0 <= n + j < len(ref) else None) for j in range(-6, 7) if j}
+    for j in (-3, -2, 1, 2, 3):
+        variant[j] = "Ⅹ"                                            # 5/12 邻字写法不同
+    assert G.ctx_doubt(variant, ref, n)["hold"]                      # 不登记异体：拦
+    assert not G.ctx_doubt(variant, ref, n, related=lambda a, b: a == "Ⅹ" or a == b)["hold"]   # 登记成异体：不拦
+    few = {1: "甲", 2: "乙"}
+    assert G.ctx_doubt(few, ref, n)["rate"] is None and not G.ctx_doubt(few, ref, n)["hold"]   # 可比字少于 4 不下结论
