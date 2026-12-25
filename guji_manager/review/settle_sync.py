@@ -654,6 +654,21 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
+        from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
+        if todo and _ls.active():
+            _keep = []
+            for t in todo:
+                _pp = str(t["item"].get("cell") or "").split(":")
+                try:
+                    _pg = int(_pp[1] if len(_pp) >= 4 else _pp[0])
+                except ValueError:
+                    _pg = None
+                _w = _ls.check(s.text_id, chapter.lstrip("0") or "0", _pg, t["item"].get("u"))
+                if _w:
+                    res.setdefault("stop_held", []).append({"vol": chapter, "cell": t["item"].get("cell"), "u": t["item"].get("u"), "item": t["item"]["id"], "why": _w})
+                else:
+                    _keep.append(t)
+            todo = _keep
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
         res["recheck_kept"] += st.get("recheck_kept", 0)

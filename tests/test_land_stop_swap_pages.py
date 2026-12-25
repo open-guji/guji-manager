@@ -40,3 +40,30 @@ def test_basis_supplement_rejects_listed_page(lst, monkeypatch):
     row = {"册": "08", "u": "5", "AI字": "甲", "basis_class": "整理本同字", "说明": "x", "出处": "y"}
     out = B.check_row(row, [], C(), "2026-12-25T00:00:00Z")
     assert out[0] == "拒收" and "停落名单" in out[1]
+
+
+def test_swap_load_ai_hold_skips_listed_page(lst, monkeypatch):
+    """换包按 u 套用裁定：名单页上的格不带字，名单外照旧；名单读不出就停。"""
+    from guji_manager.swap import booktext as B
+    old = {"pages": [{"columns": [{"cells": [{"a": "120:1:1", "c": "甲", "u": 1}, {"a": "121:1:1", "c": "乙", "u": 2}]}]}]}
+
+    class DC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None):
+            if level != "human" or since_seq:
+                return [], 0, False
+            rows = [{"unit": "cell", "kind": "confirm", "u": 1, "value": "丙", "ts": "1", "cell_key": "08:120:1:1", "book": "08", "level": "human", "actor": "user"},
+                    {"unit": "cell", "kind": "confirm", "u": 2, "value": "丁", "ts": "1", "cell_key": "08:121:1:1", "book": "08", "level": "human", "actor": "user"}]
+            return rows, 1, False
+    got = B.load_ai_hold("988g25ri0x", "08", old, client=DC())
+    assert got == {"121:1:1": "丁"}
+    (lst / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n后汉书\t988g25ri0x\t08\n", encoding="utf-8")
+    LS._cache.clear()
+    with pytest.raises(SystemExit):
+        B.load_ai_hold("988g25ri0x", "08", old, client=DC())
+
+
+def test_settle_sync_does_not_close_cards_on_listed_pages(lst, monkeypatch, tmp_path):
+    from guji_manager.review import settle_sync as SS
+    from guji_manager import land_stop
+    assert land_stop.check("988g25ri0x", "8", 120, 5)        # 名单页
+    assert land_stop.check("988g25ri0x", "8", 121, 5) is None

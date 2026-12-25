@@ -1020,6 +1020,24 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["member_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "human" and _is_member_row(r)}
         # 还没收单的读者票（含用户本人在网站上点的）：换包不替他落，要靠 land-web；字与书文现字不同的单列出来，别看着像没事
         report["reader_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "reader"}
+    # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不按 u 套用裁定（人裁记录不动，只是换包时不带字）；整页换包本身不拦。
+    # 名单读不出／格式坏，登记过的书停下（不当空名单）。
+    from .. import land_stop as _ls
+    if _ls.active() and ws_id in _ls.BOOKS.values():
+        _pages, _us, _err = _ls.load()
+        if _err:
+            raise SystemExit(f"✗ 换包按 u 套用裁定前核停落名单失败：{_err}；一律停下（不当空名单）")
+        _held = {u for u in best if u in by_u and _ls.check(ws_id, book, int(str(by_u[u]).split(":")[0]), u)}
+        if _held:
+            if report is not None:
+                report["stop_held"] = {by_u[u]: u for u in _held}
+                for k in ("levels", "ts", "member_val", "reader_val"):
+                    if isinstance(report.get(k), dict):
+                        report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
+                for k in ("nonchar", "auto", "nonuser", ):
+                    if isinstance(report.get(k), set):
+                        report[k] = {a for a in report[k] if a not in report["stop_held"]}
+            best = {u: r for u, r in best.items() if u not in _held}
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
