@@ -95,6 +95,15 @@ def _ledger_key_of_u(vol: str, old_key: str, u) -> str | None:
         return None
 
 
+def _target_update_for_key(key: str) -> dict:
+    """改用现行格键时目标要一起改的字段：key，以及能从键里取出的 page／col／slot（只改 key 会留旧列号，SGW 12-25）。"""
+    kp = str(key).split(":")
+    upd = {"key": key}
+    if len(kp) == 4 and kp[1].isdigit() and kp[2].isdigit() and kp[3].rstrip("ab").isdigit():
+        upd.update(page=int(kp[1]), col=int(kp[2]), slot=int(kp[3].rstrip("ab")))
+    return upd
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -371,7 +380,8 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
             seq_of[b] += 1
             _tg = old.target.model_copy(update={"book": plan["book"]}) if plan.get("book") else old.target      # 老事件 book 写成书 ID：补写件写正确册号
             if plan.get("key"):                                                                                  # 抄件格键旧、按身份账改用现行格键（payload.key_from 记旧键）
-                _tg = _tg.model_copy(update={"key": plan["key"]})
+                _upd = _target_update_for_key(plan["key"])
+                _tg = _tg.model_copy(update=_upd)
             e = make_event(b, seq_of[b], "confirm", _tg, plan["payload"], actor=old.actor, ts=now)
             _sid = safe_event_id(b, seq_of[b])
             if _sid != e.id:
