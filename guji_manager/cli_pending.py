@@ -286,7 +286,8 @@ def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = 
             k = inject_human(cards, human)
             if k:
                 print(f"ⓘ {k} 张卡的候选里补入了现行人裁字（重开复审卡，GM2 12-25）")
-        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）")
+        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）",
+                          fresh={d["id"] for d in done})
         print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
     except Exception as e:                      # 候选是附加信息：算不出不拦开卡
         print(f"⚠ 没并入候选字 cands/1（{type(e).__name__}: {e}）；之后可 guji pending cands {a.book}", file=sys.stderr)

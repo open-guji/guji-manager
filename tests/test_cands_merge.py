@@ -70,3 +70,15 @@ def test_cands_missing_cells_after_add(tmp_path):
     s.add("2:1:1", {"cands": _cands()}, by="t", src="script:t", u=21)
     done = [s.find(c)[0] for c in ("1:1:1", "2:1:1")]
     assert cands_missing_cells(s, done) == ["1:1:1"]
+
+
+def test_fresh_card_keeps_stamp_and_adds_one_row(tmp_path):
+    """pending add 新开卡：页状态戳是同一刻打的，并入候选不清戳、不多写一行 stamp（GM2 12-25，SJ 史記 34 pi_91c009705462）。"""
+    s = _store(tmp_path)
+    r0 = s.find("1:1:1")[0]
+    s.put(r0, op="frame", by="t", why="f", page_sha="sha1")
+    cards = [{"id": "vol04:1:1:1", "u": 11, "cands": _cands()}]
+    ver0 = s.find("1:1:1")[0]["ver"]
+    r = merge_cands(s, cards, by="t", fresh={r0["id"]})
+    it = s.find("1:1:1")[0]
+    assert r["追加"] == 1 and it["page_sha"] == "sha1" and it["ver"] == ver0 + 1 and it["op"] == "cands"
