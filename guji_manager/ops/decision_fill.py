@@ -51,7 +51,7 @@ def fetch(q, ws: str, ids: list[str]) -> dict[str, dict]:
     return out
 
 
-def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: str) -> dict:
+def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: str, approval: dict | None = None) -> dict:
     """原行 → 抄件（Worker submit-many 入参形状）。只改 u、id、batch，并在 extra 记 u_fill。"""
     extra = row.get("extra")
     extra = json.loads(extra) if isinstance(extra, str) else dict(extra or {})
@@ -61,7 +61,7 @@ def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: st
         t = ev.setdefault("target", {})
         t["anchor"] = {**(t.get("anchor") or {}), "u": int(u)}
         extra["_ev"] = ev
-    extra["u_fill"] = {"from": row["id"], "u": int(u), "by": by, "at": at, "table": table_name, "table_sha256": table_sha}
+    extra["u_fill"] = {"from": row["id"], "u": int(u), "by": by, "at": at, "table": table_name, "table_sha256": table_sha, **({"page_stamp_waived": approval} if approval else {})}
     item = None
     if row.get("item"):
         item = {"id": row["item"], "ver": row.get("item_ver")}
@@ -73,7 +73,7 @@ def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: st
     return {k: v for k, v in d.items() if v is not None}
 
 
-def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_of=None, *, allow_landable=False, swap_ok=None, **meta) -> dict:
+def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_of=None, *, allow_landable=False, swap_ok=None, approved: dict | None = None, **meta) -> dict:
     """纯函数：返回 {todo:[抄件入参], skip:[…], reject:[…]}。reject 非空就整次不写。"""
     todo, skip, reject = [], [], []
     for r in rows:
@@ -108,7 +108,7 @@ def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_
         if swap_ok is not None and not swap_ok(o, r["u"]):
             reject.append((r["id"], "页图可能换过："+getattr(swap_ok, "why", {}).get(r["id"], "未通过页状态核对")))
             continue
-        todo.append(build(o, r["u"], **meta))
+        todo.append(build(o, r["u"], approval=(approved or {}).get(r["id"]), **meta))
     return {"todo": todo, "skip": skip, "reject": reject}
 
 
@@ -131,7 +131,23 @@ def verify(orig: dict[str, dict], after: dict[str, dict], todo: list[dict]) -> l
     return bad
 
 
-def page_checker(q, ws: str, rows: list[dict], min_iou: float = 0.98):
+def read_approved(path: str) -> dict[str, dict]:
+    """点头清单 tsv：事件／点头人／依据（链接或原话出处），三列都必填，缺一行整次拒。"""
+    lines = open(path, encoding="utf-8").read().splitlines()
+    ix = {h: i for i, h in enumerate(lines[0].split("\t"))}
+    out = {}
+    for n, ln in enumerate(lines[1:], 2):
+        f = ln.split("\t")
+        if not ln.strip():
+            continue
+        ev, who, why = (f[ix[c]].strip() if len(f) > ix[c] else "" for c in ("事件", "点头人", "依据"))
+        if not (ev and who and why):
+            raise SystemExit(f"点头清单第 {n} 行缺 事件／点头人／依据")
+        out[ev] = {"by": who, "basis": why}
+    return out
+
+
+def page_checker(q, ws: str, rows: list[dict], min_iou: float = 0.98, approved: dict | None = None):
     """按页判「页图换没换」（CV0 04:30Z，总管 04:32Z 改窄）。三样都满足才许补，否则拒并写原因：
     ①页状态戳：事件锚的 cells_sha 与身份账里该页**现行行**的 cells_sha 完全相同（页图／切分从事件到现在没变；账从中心库 uid_ledger 现取）；
     ②账里该页现行行 map[格键] == 要补的 u；③表里的框 IoU ≥ min_iou（事件框对现行 u 的框，由书线核，这里只认记录，没有记录＝拒）。
@@ -166,8 +182,11 @@ def page_checker(q, ws: str, rows: list[dict], min_iou: float = 0.98):
             why[i] = f"中心库没有 {parts[0]} 册身份账：查不到页图记录"
             return False
         line = led.page(int(parts[1]))
-        if not line or line.get("cells_sha") != sha:
-            why[i] = "页状态戳与账里该页现行行不同：页图／切分变过"
+        if not line:
+            why[i] = "账里没有该页现行行"
+            return False
+        if line.get("cells_sha") != sha and i not in (approved or {}):
+            why[i] = "页状态戳与账里该页现行行不同：页图／切分变过（不在点头清单里）"
             return False
         if (line.get("map") or {}).get(key) != int(u):
             why[i] = f"账里该页现行行该格 u={(line.get('map') or {}).get(key)}，不是 {u}"
@@ -192,6 +211,7 @@ def main(argv=None) -> int:
     p.add_argument("--by", required=True)
     p.add_argument("--backup", required=True, help="写前把原行存到这个 json（--apply 才写，干跑只检查路径可写）")
     p.add_argument("--book-text", default=os.environ.get("GUJI_BOOK_TEXT_ROOT"), help="book-text 的 git 克隆根（要有历史；核书文该格 u、字、事件当时的 u、事件后有无换包提交）")
+    p.add_argument("--approved", help="点头清单 tsv（列：事件／点头人／依据）：清单内的事件可跳过「页状态戳不同」这一条，其余三条照旧；清单外一条不放")
     p.add_argument("--allow-landable", action="store_true")
     p.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
@@ -212,12 +232,13 @@ def main(argv=None) -> int:
             if len(parts) < 4:
                 return None
             return _rd({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:])})
-    swap_ok = page_checker(q, a.ws, rows)
+    approved = read_approved(a.approved) if a.approved else None
+    swap_ok = page_checker(q, a.ws, rows, approved=approved)
     if a.book_text is None and a.apply:
         print("没给 --book-text（核书文该格 u 与字），--apply 被拒", file=sys.stderr)
         return 2
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, swap_ok=swap_ok, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
+    pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, swap_ok=swap_ok, approved=approved, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
     rep = {"ws": a.ws, "table": Path(a.table).name, "sha256": sha, "表里要补": len(rows), "待写抄件": len(pl["todo"]), "跳过": pl["skip"], "拒绝": pl["reject"], "apply": a.apply}
     if pl["reject"]:
         rep["结论"] = "有拒绝项，整次不写"
