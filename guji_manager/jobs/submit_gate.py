@@ -663,8 +663,8 @@ def layout_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> Non
         res.warnings.append(msg + "。（册配置没明写 layout，只告警；建议在册配置写 layout:）")
 
 
-#: 某个 cv 版本起要求的语料底库下限（CV0 12-24：v0.12.32 配 b48）；底库低于它，执行机语料对不上，交单就拦
-CV_BASE_FLOOR = {(0, 12, 32): 48}
+#: 某个 cv 版本起要求的语料底库下限（CV0：v0.12.32 配 b48，v0.12.34 配 b49）；底库低于它，执行机语料对不上，交单就拦
+CV_BASE_FLOOR = {(0, 12, 32): 48, (0, 12, 34): 49}
 #: 不能用的 cv 版本 → 该换的版本（v0.12.31 没有配套底库）
 CV_SKIP = {(0, 12, 31): "v0.12.32"}
 
