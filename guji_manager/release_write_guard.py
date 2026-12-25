@@ -328,9 +328,11 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
     和 ``collect.collocation_conflict`` 同一张表；这里单独加载是因为 collect 已（懒）导入本模块，反过来导入会成环。"""
     global _COLLOC
     if _COLLOC is None:
-        _COLLOC = False
         from pathlib import Path
         f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        from . import ai_hold_dir as _ahd
+        f = _ahd.resolve(f)           # 读不到＝抛 TablesUnavailable（不检查＝偏松，所以拒）
+        _COLLOC = False       # 解析过了才记「没加载」，抛错时下次还会重试
         if f.exists():
             try:
                 import importlib.util

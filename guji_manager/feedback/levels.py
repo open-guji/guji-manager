@@ -244,9 +244,12 @@ HUMAN_PROV_SQL = "{col} LIKE 'human%' AND {col} NOT LIKE 'human\\_revoked\\_%' E
 _NOLIB_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "ai_hold" / "不进字形库批名.txt"
 
 
+from .. import ai_hold_dir as _ahd
+
+
 def _nolib_prefixes() -> tuple:
     try:
-        return tuple(x.strip() for x in _NOLIB_F.read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#"))
+        return tuple(x.strip() for x in _ahd.read_text(_NOLIB_F).splitlines() if x.strip() and not x.startswith("#"))
     except OSError:
         return ()
 

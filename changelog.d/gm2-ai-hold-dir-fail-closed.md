@@ -1,0 +1,1 @@
+tools/dianjiao 下的名单（ai_hold 全部、canon_hold、glyph_exclude、cv_floor_by_ws）读不到不再当空表：新增 ai_hold_dir，缺省联网取 dev 最新名单、取不到用本机检出、都没有就拒（land-web 落字、标 main 自动 land、AI 放行、不进字形库、归一表、刻形／搭配守卫、常驻排除、cv 下限都接上）；纯文意字组读不到只告警（内置缺省表偏严）；README 写明落字／标 main／入库必须用检出目录 -e 装的 manager，不用 wheel／旧 seed。

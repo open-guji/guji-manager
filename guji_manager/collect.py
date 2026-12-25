@@ -296,6 +296,12 @@ def context_pairs(book: str | None = None, series: str | None = None, vol=None) 
     book, series = _wenyi_scope(book, series)
     m: dict[str, set[str]] = {}
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "context_pairs.py"
+    from . import ai_hold_dir as _ahd
+    try:
+        f = _ahd.resolve(f)
+    except _ahd.TablesUnavailable as e:        # 缺省表 CONTEXT_PAIRS_DEFAULT 比 tsv 窄＝偏严，只告警
+        import sys
+        print(f"⚠ {e}；纯文意字组改用内置缺省表（偏严）", file=sys.stderr)
     loaded = False
     if f.exists():
         try:
@@ -325,8 +331,10 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
     """前后字搭配硬检查（``tools/dianjiao/collocation_guard.conflict``）；装包后没有 tools/ 或读失败＝不检查（只拦不放，缺了不会多放）。"""
     global _COLLOC
     if _COLLOC is None:
-        _COLLOC = False
         f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "collocation_guard.py"
+        from . import ai_hold_dir as _ahd
+        f = _ahd.resolve(f)           # 读不到＝抛 TablesUnavailable（不检查＝偏松，所以拒）
+        _COLLOC = False       # 解析过了才记「没加载」，抛错时下次还会重试
         if f.exists():
             try:
                 import importlib.util
@@ -361,6 +369,8 @@ def carve_pairs_env(book: str | None = None, vol=None) -> dict[str, set[str]]:
     if not tsv_env and not name:
         return m
     f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "carve_pairs.py"
+    from . import ai_hold_dir as _ahd
+    f = _ahd.resolve(f)      # 读不到＝抛 TablesUnavailable：刻形守卫缺了偏松，不当空
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location("_guji_carve_pairs", f)

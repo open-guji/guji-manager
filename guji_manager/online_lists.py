@@ -280,6 +280,12 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
         bid, ch = ident(book, ws)
         if not (bid and ch):      # 认不出的册（试验册等）静默跳过，同 record_main
             return
+        try:
+            from . import ai_hold_dir as _ahd
+            _ahd.require()
+        except Exception as e:  # noqa: BLE001 —— 名单读不到（安装包／旧 seed）＝不自动 land
+            print(f"（{book}：{e}；这一轮不自动 land，装检出版 manager 后手跑）")
+            return
         why = auto_land_held(ws)
         if why:
             print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑，或设 GUJI_AUTO_LAND_HOLD=-<工作区号> 放行）")

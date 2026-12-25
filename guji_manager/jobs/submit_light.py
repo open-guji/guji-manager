@@ -59,7 +59,10 @@ def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
         return None
     bid = str(spec.get("ws_glob") or spec.get("ws_repo") or "").split("-", 1)[0]
     try:
-        floors = json.loads(_FLOOR_F.read_text(encoding="utf-8"))
+        from .. import ai_hold_dir as _ahd
+        floors = json.loads(_ahd.read_text(_FLOOR_F))
+    except _ahd.TablesUnavailable as e:        # 读不到＝不知道有没有 cv 下限，不放过
+        return f"读不到 cv 下限表 cv_floor_by_ws.json：{e}"
     except (OSError, ValueError):
         return None
     floor = floors.get(bid)

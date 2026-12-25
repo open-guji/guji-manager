@@ -6,6 +6,7 @@ from __future__ import annotations
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
+from . import ai_hold_dir as _ahd
 
 from . import reader_vote as RV
 
@@ -15,7 +16,7 @@ _F = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" /
 def hold_rules() -> list[tuple[str, str, str]]:
     out = []
     try:
-        for ln in _F.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_F).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 2:
                 out.append((c[0], c[1], c[2] if len(c) > 2 else ""))
@@ -51,7 +52,7 @@ def jiazhu_ai_hard_stop() -> bool:
     """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
     ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
     try:
-        return any(ln.strip().lower() == "stop" for ln in _J.read_text(encoding="utf-8").splitlines() if not ln.strip().startswith("#"))
+        return any(ln.strip().lower() == "stop" for ln in _ahd.read_text(_J).splitlines() if not ln.strip().startswith("#"))
     except OSError:
         return False
 
@@ -61,7 +62,7 @@ def jiazhu_ai_paused() -> bool:
     ``tools/dianjiao/ai_hold/夹注格AI暂停.txt`` 里有一行 ``off``（或 ``解除``）就恢复。land-web 落字、pending-settle 对账关卡
     都问这一个函数，GM3 解除时只改这个文件。人裁／读者票不受影响。"""
     try:
-        for ln in _J.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_J).splitlines():
             t = ln.strip().lower()
             if t and not t.startswith("#"):
                 return t not in ("off", "解除")      # stop 也算暂停（另见 jiazhu_ai_hard_stop）
@@ -140,7 +141,7 @@ def ai_no_land_cells(ws: str, vol: str) -> set[str]:
     和 ``撤放行格.tsv`` 不同：这里按格号排除，不管 AI 给什么字。"""
     out: set[str] = set()
     try:
-        for ln in _N.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_N).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], vol):
                 out.add(c[2].strip())
@@ -154,7 +155,7 @@ def ai_no_land_us(ws: str, vol: str) -> set[int]:
     没有第 5 列的旧行只靠格号。册号 '4'／'04'／'004' 按数字对。"""
     out: set[int] = set()
     try:
-        for ln in _N.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_N).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 5 and c[0] == ws and _same_vol(c[1], vol) and c[4].strip().isdigit():
                 out.add(int(c[4]))
@@ -170,7 +171,7 @@ def retracted(ws: str, book: str) -> dict[int, frozenset]:
     """已撤放行的 AI 字 {u: {旧字}}（``撤放行格.tsv``：ws、册、u、旧字逗号分隔）。册号 '60'／'060' 按数字对。"""
     out: dict[int, set] = {}
     try:
-        for ln in _R.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_R).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 4 and c[0] == ws and _same_vol(c[1], book):
                 out.setdefault(int(c[2]), set()).update(x for x in c[3].split(",") if x)
@@ -235,7 +236,7 @@ def reviewed_batches(ws: str) -> dict[str, str]:
     """已复核的 AI 放行批 {批名: 复核人}（``已复核批.tsv``，精确批名）。定时收单只对这些批带 --include-ai。"""
     out = {}
     try:
-        for ln in _REV.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_REV).splitlines():
             c = ln.split("\t")
             # 第 6、7 列＝书线同意人、依据位置，空着不生效（旧行标「旧例」）：登记＝定时收单自动落书文，要有书线点头的出处
             if ln.strip() and not ln.startswith("#") and len(c) >= 7 and c[0] == ws and c[5].strip() and c[6].strip():
@@ -253,7 +254,7 @@ def held_vols(ws: str) -> dict[str, str]:
     """暂缓册 {册: 原因}（``暂缓册.tsv``）。"""
     out = {}
     try:
-        for ln in _HOLDV.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_HOLDV).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 2 and c[0] == ws:
                 out[c[1]] = c[2] if len(c) > 2 else "暂缓"
@@ -268,7 +269,7 @@ _BH = _F.with_name("不落人裁格.tsv")
 def blocked_human(ws: str, book: str, u: int) -> str | None:
     """这格的人裁不许 land-web 落（``不落人裁格.tsv``：ws、册、u、原因）：人裁记录本身不改，只拦落字。解除＝删那一行。命中返回原因。"""
     try:
-        for ln in _BH.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_BH).splitlines():
             c = ln.split("\t")
             if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], book) and c[2].strip() == str(u):
                 return c[3] if len(c) > 3 else "不落"
@@ -379,7 +380,7 @@ def self_review_rows(ws: str) -> dict[tuple[str, int], dict]:
     列必须齐全（缺任何一列不生效）；没有通配、不按批；同 (册, u) 以最后一行为准。夹注格（a/b）这一类不进（等 CV0 第二证据口径）。"""
     out: dict[tuple[str, int], dict] = {}
     try:
-        for ln in _SELF.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_SELF).splitlines():
             c = [x.strip() for x in ln.split("\t")]
             if not ln.strip() or ln.startswith("#") or len(c) < 8 or c[0] != ws or not all(c[:8]) or not c[2].isdigit() or len(c[3]) != 1:
                 continue
@@ -931,7 +932,7 @@ def user_nod_rows(ws: str) -> dict[str, dict]:
     """用户逐批点过头的逐格例外（``用户点头放行格.tsv``，GM2 12-24）：``{事件id: 行}``。不用前缀通配，只认事件 id＋册＋u＋AI 字＋书文现字全对上的那一行。"""
     out: dict[str, dict] = {}
     try:
-        for ln in _NOD.read_text(encoding="utf-8").splitlines():
+        for ln in _ahd.read_text(_NOD).splitlines():
             if not ln.strip() or ln.startswith("#"):
                 continue
             c = ln.split("\t")

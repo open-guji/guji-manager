@@ -109,7 +109,15 @@ def problem(root: Path | None = None) -> str | None:
     now = time.time()
     if _cache.get("t") and now - _cache["t"] < TTL:
         return _cache["v"]
-    base = Path(root) if root else _LOCAL
+    if root:
+        base = Path(root)
+    else:
+        from . import ai_hold_dir as _D
+        base = _D.table_dir()      # auto：dev 最新名单（取不到用本机检出）；都没有＝名单读不到，不落
+        if base is None:
+            v = "取不到 tools/dianjiao/ai_hold 名单（安装包／旧 seed 里没有，联网也取不到 dev 的）：这一轮不落"
+            _cache["t"], _cache["v"] = now, v
+            return v
     verified = _gh(f"repos/{REPO}/contents/{DIR_REL}/{VERIFIED}?ref=dev", "-H", "Accept: application/vnd.github.raw") or ""
     v = None
     for name in sorted(BLOCKS):

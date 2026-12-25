@@ -531,7 +531,8 @@ def load_geom_pages(path=None) -> dict[tuple[str, str, int], tuple[str, str, str
     都在名单里：账里页状态戳变了、或书文 cord 这页的包版本变了（换包），名单对这页就失效。读不到＝空（不放过任何页）。"""
     import csv
     from pathlib import Path
-    p = Path(path) if path else Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST
+    from . import ai_hold_dir as _ahd
+    p = Path(path) if path else _ahd.resolve(Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / GEOM_LIST)
     out: dict = {}
     try:
         for r in csv.DictReader(p.open(encoding="utf-8"), delimiter="\t"):
