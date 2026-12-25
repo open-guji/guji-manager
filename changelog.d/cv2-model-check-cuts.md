@@ -1,1 +1,0 @@
-- PATCH（12-25，CV2）：`guji seg model-check` 多写一份 `<册>-切线.jsonl`：先看档各列的模型切线，看图认定模型对的列用 `guji seg model-cuts <册>-切线.jsonl --only 册:页:列 …` 直接转整列钉草稿。

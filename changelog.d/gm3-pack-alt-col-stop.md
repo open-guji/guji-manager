@@ -1,3 +1,0 @@
-- text_crops／frame_char_check 遇备选切法列先不取包（等 GM2 的 u→包格换算函数，CV0 12-25）。
-- 读包的工具（text_crops、frame_char_check、wenyi_batch 整理本流、cli_pending 候选）备选切法列按 u 经账换成包里的备选号（ai_hold.pack_id_for，判据同 pack_cell_id_of_u），换不到就停；near_wenyi 只有格号没有 u，备选列不取。
-- pack_id_for：册没账保持原行为（按号取，认备选列）；册有账没 u 在备选列才停。
