@@ -774,6 +774,30 @@ def pending_files(data: Path, skipped: list | None = None) -> list[Path]:
     return out
 
 
+def _hold_cell_u_mismatch(todo: list[dict], chapter: str, res: dict) -> list[dict]:
+    """对账结案前核「卡上的格号在书文里是不是这个 u」：书文这格的 u ≠ 卡的 u、或书文没有这个格号，就不结案（落字没落到卡上那格，
+    结案会让卡消失而字没落对）。要 ``GUJI_BOOK_TEXT_ROOT``（book-text 检出根）；没设就只在 stderr 提一句、照旧（缺省开，``GUJI_SETTLE_CELL_U_CHECK=0`` 关）。
+    夹注 a／b 半格是两个字，不放宽。结果记在 ``res["cell_u_held"]``。"""
+    import sys
+    if not todo or os.environ.get("GUJI_SETTLE_CELL_U_CHECK", "1") == "0":
+        return todo
+    root = os.environ.get("GUJI_BOOK_TEXT_ROOT")
+    if not root:
+        print("⚠ 对账没设 GUJI_BOOK_TEXT_ROOT，没核「卡格号＝书文里 u 所在格」", file=sys.stderr)
+        return todo
+    reader = book_text_reader(root)
+    keep = []
+    for t in todo:
+        it = t["item"]
+        c = reader(dict(it, _vol=chapter, _text_id=it.get("_text_id") or it.get("text_id")))
+        if c is not None and c.get("u") is not None and it.get("u") is not None and int(c["u"]) == int(it["u"]):
+            keep.append(t)
+            continue
+        why = ("书文里没有这个格号" if c is None else f"书文里 {it.get('cell')} 是 u{c.get('u')}，卡的 u 是 {it.get('u')}")
+        res.setdefault("cell_u_held", []).append({"vol": chapter, "cell": it.get("cell"), "u": it.get("u"), "item": it["id"], "why": why})
+    return keep
+
+
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
                    only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
@@ -835,6 +859,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                 else:
                     _keep.append(t)
             todo = _keep
+        todo = _hold_cell_u_mismatch(todo, chapter, res)          # 卡格号≠书文里这个 u 所在格：不结案（GM2 12-25，和 land-web 的 vote_cell_mismatch 同口径）
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
         res["recheck_kept"] += st.get("recheck_kept", 0)
