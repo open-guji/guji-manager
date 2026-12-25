@@ -1,1 +1,0 @@
-- 撤排除（`consumers._lift_exclusions`）只认人裁有字裁定，AI 有字裁定即使带 `override_human=true` 也不撤（用户 12-24 20:05 PST 取消「让 AI 压过人裁的名单」，GM4 转述；GM3 12-25）。已撤进 retired 文件的行不变。去掉 `_cv` 里的 `ai_may_override_human` 映射，cv 侧同步删 `AI_OVERRIDE_BATCH_PREFIXES`、`-codepoint-unify-`、`override_human` 判断（CV0 改）。

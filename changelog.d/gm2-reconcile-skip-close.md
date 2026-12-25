@@ -1,2 +1,0 @@
-`guji pending reconcile`：没给 --book-text／GUJI_BOOK_TEXT 或读不到书文时，跳过「新单没列就关卡」这一步（只报出来，宁可少关不误关）；配好后重跑即可补关。回放（后汉书 32 册、汉书 33 册、三国志 18 册，当前包＋现开卡）：旧规则共关 114 张、新规则关 76 张、留 38 张，留的全是书文仍 □，没有多关、被关的卡书文都有字。
-land 同口径：`land.plan_book` 的对账关卡前也核书文（读环境 GUJI_BOOK_TEXT 指向 book-text dev 检出；`review/blank_guard.py` 与 `pending reconcile` 共用）：书文仍 □ 的格卡不关，读不到书文整步跳过关卡并打提示。land 带了 --book-text（--text 步）时自动用它，不用另设；没带 --book-text 又没设 GUJI_BOOK_TEXT 才整步不关卡（只会多留不会误关）；核的是落字前的书文（仍 □ 的卡多留一轮，下次 land 再关）；`GUJI_LAND_BLANK_GUARD=0` 可关此检查。
