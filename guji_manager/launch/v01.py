@@ -314,6 +314,39 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept}
 
 
+def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path) -> dict:
+    """首次导出 v0.1 时拦未验收的异体分类器（pair_clf）放行格（CV4 12-25 P0-3 读口核查）：
+    没过 `pair_clf_gate.accepted()`（不在过关清单／权重指纹不符／合并上界超 1%／已停放）的格在沙箱产物包里改为未放行，
+    防止首次落字绕过 `swap.booktext.hold_unaccepted_pair_clf` 直接写入书文。"""
+    import glob
+    from guji_manager.pair_clf_gate import unaccepted as unaccepted_pair_clf
+    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    hit: list[tuple[str, str, str]] = []
+    for fp in files:
+        d = json.loads(Path(fp).read_text(encoding="utf-8"))
+        changed = False
+        for col in (d.get("char_decide") or {}).get("columns") or []:
+            for x in col.get("chars") or []:
+                if not x.get("admit") or not unaccepted_pair_clf(x, text_id):
+                    continue
+                pair = ((x.get("evidence") or {}).get("pair_clf_admit") or {}).get("pair") or ""
+                if isinstance(pair, (list, tuple)):
+                    pair = "".join(pair)
+                hit.append((str(x.get("id") or ""), str(x.get("char") or ""), str(pair)))
+                x["admit"] = False
+                x["pending_reason"] = "pair_clf_unaccepted"
+                changed = True
+        if changed:
+            Path(fp).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    if hit:
+        out.mkdir(parents=True, exist_ok=True)
+        with (out / "blank_unaccepted_pair_clf.tsv").open("w", encoding="utf-8") as fh:
+            fh.write("格号\t包字\t字对\n")
+            for row in hit:
+                fh.write("\t".join(row) + "\n")
+    return {"blanked": len(hit)}
+
+
 def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
     by = Counter(x["reason"] for x in rows)
     L = [f"# 第 {book} 册 v0.1 交接单（{date.today()}，出v01.py 生成）", "",
@@ -539,6 +572,9 @@ def main(argv: list[str] | None = None) -> int:
               f"本人裁定过没动 {_r['skipped_human']}")
     _u = blank_unbacked_ai(products, book, text_id, out)          # 必做，没有开关（CV0／GM3 12-25）
     print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}")
+    _pc = blank_unaccepted_pair_clf(products, book, text_id, out)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
+    if _pc["blanked"]:
+        print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")
     g = gate(products, book, ws, text_id, out)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")

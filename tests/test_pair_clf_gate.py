@@ -151,3 +151,58 @@ def test_only_user_allowed_pairs(tmp_path, monkeypatch, caplog):
     assert "不在用户准许的名单里" in caplog.text
     monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(), _row(pair="別别")]))
     assert not G.unaccepted(_rec(), "B1")
+
+
+def test_v01_blank_unaccepted_pair_clf_blocks_unaccepted_and_keeps_accepted(tmp_path, monkeypatch):
+    import json
+    from guji_manager.launch.v01 import blank_unaccepted_pair_clf
+    pd = tmp_path / "01" / "char_decide"
+    pd.mkdir(parents=True)
+    doc = {"char_decide": {"columns": [{"col": 1, "chars": [
+        _rec(id="01:1:1:1"),
+        {"id": "01:1:1:2", "char": "天", "admit": True, "channel": "match_ref", "evidence": {}},
+    ]}]}}
+    (pd / "p0001.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(book="B1")]))
+    r1 = blank_unaccepted_pair_clf(tmp_path, "01", "B2", tmp_path / "out_b2")
+    assert r1["blanked"] == 1
+    got = json.loads((pd / "p0001.json").read_text(encoding="utf-8"))["char_decide"]["columns"][0]["chars"]
+    assert got[0]["admit"] is False and got[0]["pending_reason"] == "pair_clf_unaccepted"
+    assert got[1]["admit"] is True
+    # 过关书 B1 上不拦
+    (pd / "p0001.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    r2 = blank_unaccepted_pair_clf(tmp_path, "01", "B1", tmp_path / "out_b1")
+    assert r2["blanked"] == 0
+
+
+def test_lacuna_fill_plan_holds_unaccepted_pair_clf(tmp_path, monkeypatch):
+    import json
+    from guji_manager.ops import lacuna_fill_plan as LF
+    cj = tmp_path / "01.char.json"
+    cj.write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "□", "lacuna": True, "u": 1},
+        {"a": "1:1:2", "c": "□", "lacuna": True, "u": 2},
+    ]}]}]}, ensure_ascii=False), encoding="utf-8")
+    pd = tmp_path / "pack" / "char_decide"
+    pd.mkdir(parents=True)
+    (pd / "p0001.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 1, "chars": [
+        _rec(id="01:1:1:1"),
+        {"id": "01:1:1:2", "char": "天", "admit": True, "channel": "match_ref", "evidence": {}},
+    ]}]}}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(LF, "_near_chars", lambda: set())
+    monkeypatch.setattr(LF, "_decisions", lambda ws, vol, us: {})
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(book="B1")]))
+    rows = {r["u"]: r for r in LF.build("B2", "01", cj, tmp_path / "pack")}
+    assert rows[1]["plan"] == "PENDING" and "pair_clf" in rows[1]["note"]
+    assert rows[2]["plan"] == "PACK_ADMIT"
+
+
+def test_lib_text_check_and_pack_vs_booktext_forward_book(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row(book="B1")]))
+    lib = {"1:1:1": {"label": "髙", "provenance": "machine", "at": "", "via": ""}}
+    assert LT.classify(lib, {"1:1:1": _rec()}, book="B1")[0]["cat"] != "pending"
+    assert LT.classify(lib, {"1:1:1": _rec()}, book="B2")[0]["cat"] == "pending"
+    cols = [{"col": 1, "chars": [_rec(id="1:1:1")]}]
+    assert PB.page_report(cols, {"1:1:1": 1}, {1: "高"}, 1, book="B1")["n"] == 1
+    assert PB.page_report(cols, {"1:1:1": 1}, {1: "高"}, 1, book="B2")["n"] == 0
+
