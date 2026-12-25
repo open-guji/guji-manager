@@ -47,6 +47,7 @@ def non_variant_pairs() -> frozenset:
         except (OSError, ValueError):
             continue
         out = frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2)
+        out = frozenset(p for p in out if not _mixed(p))          # 混用字组（己已巳等）只按文意，不是通假／异义：共用文件里万一带了也剔掉
         if out:
             return out
     return frozenset()
@@ -55,3 +56,12 @@ def non_variant_pairs() -> frozenset:
 def non_variant_chars() -> frozenset:
     """通假／异义表里出现过的所有字。"""
     return frozenset(c for pr in non_variant_pairs() for c in pr)
+
+
+def _mixed(pr) -> bool:
+    try:
+        from .cand_gate import keep_existing_exempt
+        a, b = sorted(pr)
+        return bool(keep_existing_exempt(a, b))
+    except Exception:  # noqa: BLE001
+        return False
