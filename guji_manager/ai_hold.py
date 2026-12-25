@@ -39,6 +39,8 @@ def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
     if level in ("human", "reader") or not batch:
         return None
     batch = base_batch(batch)
+    if batch and batch.endswith("~u"):          # decision_fill／u-migrate 的补 u 抄件（批名＋~u）：按老批名认暂不落，免得精确批名的行被抄件绕过（GM2 12-25）
+        batch = batch[:-2]
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
             return why or "暂不落"
