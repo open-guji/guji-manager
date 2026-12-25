@@ -34,7 +34,7 @@ from . import land_stop as _land_stop
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .owner_ids import anon_ids, member_codes, owner_anon_map
-from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag
+from .voter import NOT_OWNER_WINDOW_MS, ANON_LOOKUP_WHY, ANON_NUMBER_WHY, ANON_WAIT_WHY, ANON_WINDOW_WHY, anon_old_blocked, is_member, is_owner_by, may_land, voter_by, voter_tag, vote_reviewer
 from .reader_vote import anon_self_confirmed
 from .feedback.web_votes import vote_char
 from .volkey import cmp_key
@@ -820,7 +820,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
             p["overrides"] = v["_overrides"]
         def _row(pl, eid, seq):
             return {"actor": "user", "batch": batch, "id": eid, "kind": "confirm", "payload": pl,
-                    "reviewer": reviewer, "seq": seq, "source_format": "server",
+                    "reviewer": vote_reviewer(pl.get("by"), reviewer), "seq": seq, "source_format": "server",
                     "target": {"anchor": {"u": int(v["u"]), **({"source_rev": (source_revs or {})[v["_vol"]]}
                                                               if (source_revs or {}).get(v["_vol"]) is not None else {}),
                                           **vote_page_sha(v)},

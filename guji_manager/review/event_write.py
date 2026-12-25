@@ -19,6 +19,7 @@ from .._cv import enrich_events
 from .._cv import route_and_consume
 from .._cv import EventTarget, make_event
 from ..feedback.harvest import parse_card_id
+from ..voter import vote_reviewer
 from .._cv import RouteTable
 from .batches import Batch
 from .label_batches import is_label_batch
@@ -159,7 +160,8 @@ def write_events(log, batches, verdicts, products, *, batch: str, step: str, uni
         evs.append(make_event(batch, base + i, kind,   # type: ignore[arg-type]
                               EventTarget(step=step, unit=unit, key=row["id"],
                                           anchor=product_anchor(products, step, ids), **ids),
-                              payload, source_format="server", reviewer=reviewer))
+                              payload, source_format="server",
+                              reviewer=vote_reviewer(payload.get("by"), reviewer) if payload.get("channel") == "web_vote" else reviewer))
     enrich_events(evs)   # 人裁带锚：重切后靠它找回是哪个字（总览/15）
     from ..u_stamp import stamp_strict
     stamp_strict(evs)  # 盖 u 并核：册有账写不出 u 整批报错（log 不一定是 manager 的守卫子类）

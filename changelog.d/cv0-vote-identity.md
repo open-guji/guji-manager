@@ -1,0 +1,1 @@
+- PATCH（12-25，CV0）：网页票投票人不是本人的，事件 `reviewer` 记投票人本身、不再记 sheldon；非本人登记的匿名号票经 cellvotes／pick2 写事件时记 `level=reader`（land-web 此前已如此），不升 human。会员票照旧算人裁（用户 12-06）。已有裁定不动。指纹变更：无。
