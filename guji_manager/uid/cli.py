@@ -518,10 +518,16 @@ def cmd_retarget_into(a) -> None:
         return
     if not os.environ.get("GUJI_ALIGN_PAGE_WRITE_OK", "").strip():
         sys.exit("✗ 写账要等用户点头：设 GUJI_ALIGN_PAGE_WRITE_OK=<答复的出处>（同 align-page 写闸，GM2 12-25，总管令）")
+    import datetime as _dt
+    import shutil
+    bak = led.path.with_name(led.path.name + ".bak-retarget-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
     led.append([d])
-    errs = verify(Ledger.load(a.book))
-    print(json.dumps({"写": 1, "改": len(d["lineage"]), "verify": errs[:5]}, ensure_ascii=False))
-    if errs:
+    led2 = Ledger.load(a.book)
+    errs = verify(led2)
+    back = all((led2.retired().get(x["u"]) or {}).get("into") == x["into"] for x in d["lineage"])
+    print(json.dumps({"写": 1, "改": len(d["lineage"]), "备份": str(bak), "退回": f"cp {bak} {led.path}", "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    if errs or not back:
         sys.exit(1)
 
 
