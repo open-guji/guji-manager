@@ -410,3 +410,32 @@ def test_cli_pending_visible_lists_open_cards_site_cannot_read(tmp_path, monkeyp
     rc = C.cmd_pending(ns)
     out = capsys.readouterr().out
     assert rc == 1 and "读不到 1 张" in out and "3:1:3" in out and "已标复审" in out
+
+
+def test_has_ledger_falls_back_to_central(monkeypatch, tmp_path):
+    """本机没拉账、中心库有账：has_ledger 为真（开无 u 的卡要拦）；连不上＝假（QTW 12-25）。"""
+    from guji_manager.review import pending_items as PI
+    from guji_manager import cell_ref
+    monkeypatch.setattr(cell_ref, "_ledger", lambda *a, **k: None)
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    (tmp_path / ".central.json").write_text('{"ws":"995ejelvk0","branch":"main"}')
+
+    class B:
+        def __init__(self, rows=True, boom=False):
+            self.rows, self.boom = rows, boom
+
+        def read(self, sql, params):
+            if self.boom:
+                raise OSError("down")
+            assert params[0] == "995ejelvk0" and "feedback/uid/049.jsonl" in params[1]
+            return ["1"], ([[1]] if self.rows else [])
+    import guji_manager.datastore.d1conn as D
+    monkeypatch.setattr(D, "HttpBackend", lambda: B())
+    PI._CENTRAL_LEDGER.clear()
+    assert PI.has_ledger("049") is True
+    monkeypatch.setattr(D, "HttpBackend", lambda: B(rows=False))
+    PI._CENTRAL_LEDGER.clear()
+    assert PI.has_ledger("049") is False
+    monkeypatch.setattr(D, "HttpBackend", lambda: B(boom=True))
+    PI._CENTRAL_LEDGER.clear()
+    assert PI.has_ledger("049") is False

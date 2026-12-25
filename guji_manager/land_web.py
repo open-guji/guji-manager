@@ -67,7 +67,12 @@ def _vnorm(vol) -> str:
     return str(vol or "").lstrip("0") or "0"
 
 
-def open_cards(db, ws: str, us) -> dict[tuple[str, int], dict]:
+def _cell_norm(a) -> str:
+    a = str(a or "").strip()
+    return a.split(":", 1)[1] if a.count(":") == 3 else a
+
+
+def open_cards(db, ws: str, us, cells=None) -> dict[tuple[str, int], dict]:
     """格上开着的待审卡 → {(册, u): {at, since, id}}（pending_live state=open，小表；按 u 分批）。卡「最后动作时间」＝max(at, recheck_since)：
     pending add 会把旧卡同 id 重开、src 不变，所以按最后动作（重开）时间判，不看建卡时间或来源（QTW 12-24）。"""
     out: dict = {}
@@ -81,6 +86,20 @@ def open_cards(db, ws: str, us) -> dict[tuple[str, int], dict]:
             t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
             if k not in out or t > out[k]["t"]:
                 out[k] = {"t": t, "id": r["item_id"]}
+    # u 为空的开着的卡（QTW 12-25 全唐文 049 22:9:4：开卡时本机没拉账，没盖上 u）：按 (册, 格址) 也认，键为 (册, "a:列:格")
+    want_cells: dict[str, set] = {}
+    for vol, a in (cells or ()):
+        want_cells.setdefault(_vnorm(vol), set()).add(_cell_norm(a))
+    for vol, cs in want_cells.items():
+        for ch in chunks(sorted(cs), 400):
+            for r in q(db, "SELECT item_id, vol, cell, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' AND u IS NULL "
+                           "AND cell IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+                if _vnorm(r["vol"]) != vol:
+                    continue
+                k = (vol, _cell_norm(r["cell"]))
+                t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
+                if k not in out or t > out[k]["t"]:
+                    out[k] = {"t": t, "id": r["item_id"]}
     return out
 
 
@@ -104,7 +123,7 @@ def ai_card_after(v: dict, cards: dict) -> str | None:
     卡早于 AI 裁定（且批已复核，别处核）照落；卡时间读不出＝分不清，也不落。返回理由或 None（WYG 12-24）。"""
     if v.get("_level") != "ai" or not isinstance(v.get("u"), int):
         return None
-    c = cards.get((_vnorm(v.get("_vol")), int(v["u"])))
+    c = cards.get((_vnorm(v.get("_vol")), int(v["u"]))) or cards.get((_vnorm(v.get("_vol")), _cell_norm(v.get("a"))))
     if not c:
         return None
     return card_blocks_ai(c, iso(v["ts"]))
@@ -1389,7 +1408,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if any(v.get("_level") == "ai" for v in votes) else {})            # 用户切坏／认不出／残坏票：AI 字不盖（之后没重切的）
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
-    ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
+    ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)],
+                          [(v.get("_vol"), v.get("a")) for v in votes if v.get("_level") == "ai" and v.get("_vol") and v.get("a")]) \
         if any(v.get("_level") == "ai" for v in votes) else {}                # 开着的待审卡（AI 字不盖有人拿不准的格）
     cf_same: list = []              # 点名落字里书文已是这个字的格（不改文本，事件照写）
     nochar_open: list = []          # 用户本人选了认不出／破损／确认无字、书文却还是字的格：不自动落，每轮列出（12-24 总管）
