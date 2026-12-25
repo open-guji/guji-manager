@@ -1209,6 +1209,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
+    if apply:
+        from . import ai_hold_dir as _ahd
+        try:
+            _ahd.require()
+        except _ahd.TablesUnavailable as e:        # 安装包／旧 seed 里没有名单：不落，不当空表（12-25）
+            raise SystemExit(f"不落：{e}。用检出目录 pip install -e 装的 manager（或联网取 dev 名单）再跑。")
     if cell_votes and apply and not (provenance or os.environ.get("GUJI_PROVENANCE") or all(c.get("prov") for c in cell_votes)):
         raise SystemExit("点名格落字要给出处：--provenance GUJI-n／evt_…（或设 GUJI_PROVENANCE，或点名表加「出处」列），book-text check_cell_provenance 要看提交信息")
     text_id = require_text_id(text_id, what="书 ID")        # 不收工作区 id（siku-zongmu）／册名；中心库工作区另用 --ws

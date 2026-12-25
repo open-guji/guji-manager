@@ -344,7 +344,8 @@ def _with_standing_exclude(ws, ex, G):
         wid = workspace_id(Path(ws))
     except Exception:  # noqa: BLE001
         return ex
-    f = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "glyph_exclude" / f"{wid}.tsv"
+    from . import ai_hold_dir as _ahd
+    f = _ahd.resolve(Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "glyph_exclude" / f"{wid}.tsv")   # 常驻排除名单读不到＝抛 TablesUnavailable，不当没有
     if not f.exists():
         return ex
     st = G.load_exclude(f, "")

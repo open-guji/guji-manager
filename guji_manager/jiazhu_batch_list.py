@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import ai_hold_dir as _ahd
+
 LIST_FILE = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / "夹注格AI放行批.txt"
 
 
@@ -11,7 +13,7 @@ def batch_listed(batch, path: Path | None = None) -> bool:
     """批名精确匹配，``~`` 之后的分片后缀不计；一行一个批名，# 注释；读不到文件＝不在名单。"""
     b = str(batch or "").split("~", 1)[0]
     try:
-        lines = (path or LIST_FILE).read_text(encoding="utf-8").splitlines()
+        lines = (Path(path) if path else _ahd.resolve(LIST_FILE)).read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
     return any(ln.strip() == b for ln in lines if ln.strip() and not ln.strip().startswith("#"))

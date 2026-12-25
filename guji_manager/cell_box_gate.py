@@ -38,7 +38,7 @@ def pack_box(products: Path | str, page: int, col: int, slot, sub: str = "") -> 
     return None
 
 
-def check_cell(v, addr: str, box) -> dict:
+def check_cell(v, addr: str, box, expect_u=None) -> dict:
     """一格的核：`v`＝cell_at.Vol。→ {结论: 一致|未核|不符, u, iou, 原因}。"""
     from .cell_at import _iou_xywh
     if not v.ok or not v.has_cord:
@@ -46,6 +46,9 @@ def check_cell(v, addr: str, box) -> dict:
     if addr not in v.by_addr:
         return {"结论": "不符", "原因": f"书文现行版本里没有这一格 {addr}"}
     u = v.by_addr[addr][0]
+    if expect_u is not None and int(expect_u) != int(u):
+        # 事件自己带的 u 与这个格号现在的 u 不是一个：旧格号错位（殿本 刻例改指，205 条「号≠址」），图取自这个号就是别的格
+        return {"结论": "不符", "u": u, "原因": f"事件的 u={int(expect_u)} 与格号 {addr} 现在的 u={u} 不是同一格（重切后旧号错位）"}
     cord = v.box.get(addr)
     if not cord:
         return {"结论": "不符", "u": u, "原因": "现址在 cord 里没有框"}

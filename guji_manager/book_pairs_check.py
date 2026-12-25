@@ -44,7 +44,12 @@ def check(data_dir: str | os.PathLike | None = None, book: str | None = None) ->
                     errs.append(f"ref_carved_pairs「{a}{b}」放行闸（carve_pairs_env）看不见")
     if book:
         for kind, mod, have in (("context_pairs", "context_pairs", bp.pure), ("carve_pairs", "carve_pairs", bp.carve)):
-            f = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / kind / f"{book}.tsv"
+            from . import ai_hold_dir as _ahd
+            try:
+                f = _ahd.resolve(Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / kind / f"{book}.tsv")
+            except _ahd.TablesUnavailable:
+                notes.append(f"tools/dianjiao/{kind}/{book}.tsv 读不到（安装包里没有），这项对照没做")
+                continue
             if not f.exists():
                 continue
             import csv

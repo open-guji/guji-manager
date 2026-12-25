@@ -78,7 +78,8 @@ def test_image_error_surfaces_after_text(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
-def test_read_token_skips_snapshot(tmp_path):
+def test_read_token_skips_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUJI_DATA_SNAPSHOT_PUBLISH", "1")      # 自动存快照缺省关（12-25 e84e06f4，公开桶）：测「写令牌才存」要显式开
     put = []
 
     class S:
@@ -97,3 +98,22 @@ def test_read_token_skips_snapshot(tmp_path):
     base = {"x/a.txt": hashlib.sha256(b"hi").hexdigest()}
     assert W._publish_snapshot(S("read"), "w", 3, tmp_path, data, base) is None and put == []
     assert W._publish_snapshot(S("write"), "w", 4, tmp_path, data, base) > 0 and put == [4]
+
+
+def test_snapshot_publish_default_off(tmp_path, monkeypatch):
+    """12-25 公开桶事故：缺省不存快照，写令牌也不存。"""
+    monkeypatch.delenv("GUJI_DATA_SNAPSHOT_PUBLISH", raising=False)
+    put = []
+
+    class S:
+        def whoami(self):
+            return {"name": "write", "role": "write"}
+
+        def put_snapshot(self, ws, rev, data):
+            put.append(rev)
+            return {}
+    data = tmp_path / "data"
+    (data / "x").mkdir(parents=True)
+    (data / "x" / "a.txt").write_bytes(b"hi")
+    base = {"x/a.txt": hashlib.sha256(b"hi").hexdigest()}
+    assert W._publish_snapshot(S(), "w", 5, tmp_path, data, base) is None and put == []

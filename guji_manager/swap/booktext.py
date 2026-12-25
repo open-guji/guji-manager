@@ -1384,6 +1384,47 @@ def _och_get(old_char: dict, addr: str):
     return None
 
 
+def unread_ok() -> str:
+    """换包闸「读不到就不放」的统一放行口：env GUJI_SWAP_GATE_UNREAD_OK=理由（理由必填）。设了才允许闸读不到时只记一行继续；缺省读不到就拦（GM2 12-25，CV4 指出 pair_clf 闸出错静默失效）。"""
+    return os.environ.get("GUJI_SWAP_GATE_UNREAD_OK", "").strip()
+
+
+def pack_dir_of(ws, chapter: str) -> Path | None:
+    """本册新包产物目录（含 char_decide）。先看 GUJI_PRODUCTS_DIR（land_text._products 同口径），再看 <ws>/products；都没有给 None。
+    以前只看 <ws>/products，设了 GUJI_PRODUCTS_DIR 的机器上 pair_clf／排除名单两道闸都会静默跳过。"""
+    roots = []
+    env = os.environ.get("GUJI_PRODUCTS_DIR")
+    if env:
+        roots.append(Path(env).expanduser())
+    roots.append(Path(ws) / "products")
+    for root in roots:
+        for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)]):
+            if (root / c / "char_decide").is_dir():
+                return root / c
+    return None
+
+
+def hold_all_pack_fills(new_char: dict, rows: list[dict], old_char: dict, prot_new: dict | None) -> list[tuple[str, str | None, str]]:
+    """闸读不到包信号时的兜底：没法分辨哪些包字是异体分类器放行的，一律按未验收——凡新字与旧书文字不同、没有人裁手改（``prot_new``）的格，
+    改回旧书文字（旧格是 □／没有就留 □）。就地改 new_char，返回 [(新格号, 旧书文字, 被挡的包字)]。"""
+    n2o = {r["new"]: r["old"] for r in rows if r.get("new") and r.get("old")}
+    out: list[tuple[str, str | None, str]] = []
+    for a, x in _chars(new_char):
+        if a in (prot_new or {}):
+            continue
+        c = x.get("c")
+        if not c or c in PLACEHOLDER_SET:
+            continue
+        old_c = _och_get(old_char, n2o[a]) if a in n2o else None
+        if old_c == c:
+            continue
+        x["c"] = old_c if (old_c and old_c not in PLACEHOLDER_SET) else BLANK
+        if x["c"] == BLANK:
+            x.pop("guess_c", None)
+        out.append((a, old_c, c))
+    return out
+
+
 def hold_unaccepted_pair_clf(new_char: dict, rows: list[dict], old_char: dict, prot_new: dict | None, signals: dict[str, dict]) -> list[tuple[str, str | None, str]]:
     """异体分类器（pair_clf）放行、用户未验收的格不落书文（CV4 12-24 pair_clf，协调者 22:33Z）：它放行的包字若已被合并写进 ``new_char``，
     改回旧书文字（旧格是 □／没有就留 □）；该格有人裁／手改（``prot_new``）不动。``signals``＝``machine_audit.pack_signals`` 的结果
@@ -2268,17 +2309,28 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     _n2cell[n].pop("guess_c", None)
                     chars.setdefault("put_char", []).append((n, _och_get(old["char"], o), ch, ch))
     if merge and ws is not None:      # 异体分类器放行、用户没验收的格不落书文（pair_clf，CV4 12-24；名单 config/pair_clf_accepted.json 缺省空＝全未验收）
+        _pc_why = None
         try:
             from ..machine_audit import pack_signals as _psig
-            _pdc = next((Path(ws) / "products" / c for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)])
-                         if (Path(ws) / "products" / c / "char_decide").is_dir()), None)
-            if _pdc is not None:
+            _pdc = pack_dir_of(ws, chapter)
+            if _pdc is None:
+                _pc_why = "本机没有这册新包产物（products/<册>/char_decide，也没有 GUJI_PRODUCTS_DIR 指到的）"
+            else:
                 _held_pc = hold_unaccepted_pair_clf(new_char, rows, old["char"], prot_new, _psig(_pdc.parent, _pdc.name, ws_id))
                 if _held_pc:
                     chars["pair_clf_unaccepted"] = _held_pc
                     notes.append(f"异体分类器放行、用户未验收，{len(_held_pc)} 格包字不落、保书文现字：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_pc[:8]))
         except Exception as _e:  # noqa: BLE001
-            notes.append(f"异体分类器未验收检查没做（{type(_e).__name__}）：本册包里没有 pair_clf 格时不影响；有的话请人核")
+            _pc_why = f"读包信号出错（{type(_e).__name__}: {_e}）"
+        if _pc_why:       # 读不到就不放（GM2 12-25，CV4）：分不出哪些包字是分类器放行的，包字一律不落、保 □／现字并单列；GUJI_SWAP_GATE_UNREAD_OK=理由 才放行
+            if unread_ok():
+                notes.append(f"异体分类器未验收检查没做：{_pc_why}；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+            else:
+                _held_all = hold_all_pack_fills(new_char, rows, old["char"], prot_new)
+                chars["pair_clf_unread"] = _held_all
+                notes.append(f"⚠异体分类器未验收检查读不到（{_pc_why}）→ 按未验收处理：{len(_held_all)} 格包字不落、保书文现字或 □"
+                             + ("：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_all[:8]) if _held_all else "")
+                             + "。装好包（GUJI_PRODUCTS_DIR）再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
@@ -2379,6 +2431,12 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         uaf = out_dir / f"ai_unbacked_vol{vol:02d}.tsv"
         uaf.write_text("格号\t书文现字\t新包字(无依据AI字)\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t保□\n" for a, cur, n, _c in _ua), encoding="utf-8")
         notes.append(f"⚠ 没依据的 AI 字 {len(_ua)} 格（书文 □、新包字来自无 basis_class 的 AI 事件、无人裁／读者票）：已保 □、不落，清单 {uaf.name}；包里无待审卡，补依据或另出待审后下次换包再落")
+    for _k, _fn in (("pair_clf_unread", "pair_clf_unread"), ("pair_clf_unaccepted", "pair_clf_unaccepted")):
+        _lst = (chars.get(_k) or []) if merge else []
+        if _lst:        # 异体分类器未验收／闸读不到包信号而保住的格：单列清单，别丢（GM2 12-25）
+            _lf = out_dir / f"{_fn}_vol{vol:02d}.tsv"
+            _lf.write_text("格号\t书文现字\t被挡的包字\n" + "".join(f"{a}\t{o or '□'}\t{c}\n" for a, o, c in _lst), encoding="utf-8")
+            notes.append(f"{_fn} {len(_lst)} 格清单 {_lf.name}")
     _mv = {**(hold_report.get("reader_val") or {}), **(hold_report.get("member_val") or {})}
     if merge and _mv:
         # 会员（网站）最新点的字与书文现字不同：不算放行依据（CV0 12-24 只认用户本人），单列进待核，别丢
@@ -2443,10 +2501,12 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge and ws is not None:      # 排除名单清空旧字（GM2 12-24，三国志 15 col1 欽定四庫全書）：旧书文有字、新包有格却被 pipeline 排除名单排掉
         try:
             from . import excluded_check as _EX
-            _pd = next((Path(ws) / "products" / c for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)])
-                        if (Path(ws) / "products" / c / "char_decide").is_dir()), None)
+            _pd = pack_dir_of(ws, chapter)
             if _pd is None:
-                notes.append("排除名单检查没做：本机没有这册新包产物（products/<册>/char_decide）")
+                if unread_ok():
+                    notes.append(f"排除名单检查没做：本机没有这册新包产物；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+                else:
+                    problems.append("排除名单检查读不到新包产物（products/<册>/char_decide，或 GUJI_PRODUCTS_DIR 指的目录）：不换；装好包再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
             else:
                 _exg = _EX.excluded_lost(rows, _EX.load_excluded(_pd))
                 _bad, _ok, _hum = _EX.summarize(_exg)
@@ -2458,8 +2518,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     problems.append(f"排除名单清空旧字 {len(_bad)} 列（旧书文有字、新包切分层有格，却被 pipeline 排除名单排成不出字，"
                                     "整列会丢）：" + "；".join(_bad[:8]) + "。先改排除名单（crop_exclusions）重算；"
                                     "确认该列本来就不要，GUJI_SWAP_EXCLUDED_OK=\"页:列=理由\" 点名放行")
-        except Exception as _e:  # noqa: BLE001 —— 检查本身出错不拖垮换包，但要说出来
-            notes.append(f"排除名单检查出错没做完：{type(_e).__name__}: {_e}")
+        except Exception as _e:  # noqa: BLE001 —— 检查本身出错：不放（GM2 12-25），要放行写理由
+            if unread_ok():
+                notes.append(f"排除名单检查出错没做完：{type(_e).__name__}: {_e}；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+            else:
+                problems.append(f"排除名单检查出错没做完（{type(_e).__name__}: {_e}）：不换；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
     mc = [r for r in rows if r.get("merge_conflict")]
     if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
         problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))
@@ -3246,7 +3309,9 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             except SystemExit:
                 raise
             except Exception as _e:  # noqa: BLE001
-                print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），请人核账与书文是否一致", file=sys.stderr)
+                if not unread_ok():
+                    return {"status": "blocked", "why": f"{book}：保旧页后核编号账失败（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行"}
+                print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）", file=sys.stderr)
     _mlh = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
     if merge and _mlh:      # 混版整册包：页单外的页保旧书文（char 在这里先换回，u 交接才不把它们记成「没导出」作废；cord 之后同样处理）
         from ..ops import pack_purity as _PPh
@@ -3282,8 +3347,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                     print(f"   {_ok}", file=sys.stderr)
         except SystemExit:
             raise
-        except Exception as _e:  # noqa: BLE001 —— 读不到事件就不拦（只记一行）
-            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}）", file=sys.stderr)
+        except Exception as _e:  # noqa: BLE001 —— 读不到事件：不放（GM2 12-25）；要放行写理由
+            if not unread_ok():
+                return {"status": "blocked", "why": f"{book}：人裁挂空核对读不到事件（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行"}
+            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}），GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）", file=sys.stderr)
     old_cord = _load(vdir / f"{ch}.cord.json")
     why = _copy_cord(export / f"{ch}.cord.json", vdir / f"{ch}.cord.json", cv)     # 换过图源的书换到网站页图坐标
     if why:

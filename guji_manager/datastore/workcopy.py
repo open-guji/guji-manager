@@ -405,6 +405,7 @@ def _reuse_home_data(m: dict, data: Path) -> Path | None:
 # ---- 工作区快照（新机器整拉殿本走中心库约 50 MB、读行多；快照包约 6–7 MB 走 R2，不计 D1 读行）----
 
 SNAPSHOT_ENV = "GUJI_DATA_SNAPSHOT"      # 设 0 关掉快照（不下也不传）
+SNAPSHOT_PUBLISH_ENV = "GUJI_DATA_SNAPSHOT_PUBLISH"   # 设 1 才存快照（缺省关，12-25 快照桶公开事故；私有位置就位后再开）
 SNAPSHOT_SKIP_EXT = (".png",)            # 图另有 R2 缓存，不进快照
 
 
@@ -448,6 +449,10 @@ def _publish_snapshot(src, ws: str, rev: int, ws_dir: Path, data: Path, base: di
     import sys
     import tarfile
     if not hasattr(src, "put_snapshot"):
+        return None
+    if os.environ.get(SNAPSHOT_PUBLISH_ENV) != "1":
+        # 12-25 总管令：快照现在放在公开桶里，史記／康熙／脉经／全唐文四份含形如会员号／匿名号的字段；CV0 把快照移到私有位置前，
+        # 自动存快照缺省关（只加开关，不删代码；读快照 GUJI_DATA_SNAPSHOT 不动）。私有桶就位、CV0 点头后设 GUJI_DATA_SNAPSHOT_PUBLISH=1 才存。
         return None
     if _read_only(src):
         # 读令牌存不上（403），先问一句，省得白打一个包（殿本约 9 s；云端新机器拉库都是读令牌）
@@ -1316,8 +1321,9 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
-    why = ("new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
-           else "gap" if repair_gaps else "seed" if seed_rev is not None else "d")
+    # seed 放最前：新机器（st 为 None）用到快照时来源后缀写 .seed（原来 new 在前，seed 永远出不来，用量页看不出快照有没有命中；GM4 12-25）
+    why = ("seed" if seed_rev is not None else "new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
+           else "gap" if repair_gaps else "d")
     _set_src_ctx(f"{ws}.{why}")
     # 排除前缀和上次拉库时一样（含都没有）才能增量：基准清单与这次要的范围一致。执行机每单都带 run 排除，
     # 原先 exclude 非空一律整拉＝同册每张小单重复整拉（CV0 12-21：近 4 天 db-pull 94h）

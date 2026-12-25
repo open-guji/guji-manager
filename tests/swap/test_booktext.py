@@ -1727,3 +1727,37 @@ def test_merge_chars_blank_not_filled_by_unbacked_ai_char():
     cells = new["pages"][0]["columns"][0]["cells"]
     assert [c["c"] for c in cells] == ["甲", "□", "丁", "乙"]
     assert rep["ai_unbacked"] == [("1:1:2", "□", "丙", "□")]
+
+
+def test_pack_dir_of_honors_products_env_and_ws(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    (ws / "products" / "14" / "char_decide").mkdir(parents=True)
+    monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
+    assert bt.pack_dir_of(ws, "14") == ws / "products" / "14"
+    other = tmp_path / "packs"
+    (other / "014" / "char_decide").mkdir(parents=True)
+    monkeypatch.setenv("GUJI_PRODUCTS_DIR", str(other))
+    assert bt.pack_dir_of(ws, "014") == other / "014"          # 设了 GUJI_PRODUCTS_DIR 的机器上不再漏看
+    assert bt.pack_dir_of(tmp_path / "none", "99") is None
+
+
+def test_hold_all_pack_fills_keeps_old_or_blank_and_skips_protected():
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "甲"}, {"a": "1:1:2", "c": "乙"}, {"a": "1:1:3", "c": "丙"}, {"a": "1:1:4", "c": "□"}]}]}]}
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "甲"}, {"a": "1:1:2", "c": "□"}, {"a": "1:1:3", "c": "子"}]}]}]}
+    rows = [{"old": "1:1:1", "new": "1:1:1"}, {"old": "1:1:2", "new": "1:1:2"}, {"old": "1:1:3", "new": "1:1:3"}]
+    out = bt.hold_all_pack_fills(new, rows, old, {"1:1:3": "丙"})
+    got = {x["a"]: x["c"] for p in new["pages"] for c in p["columns"] for x in c["cells"]}
+    assert got["1:1:1"] == "甲" and got["1:1:3"] == "丙"          # 同字不动、有人裁手改的不动
+    assert got["1:1:2"] == bt.BLANK                                # 旧 □、包字不放
+    assert [a for a, _o, _c in out] == ["1:1:2"]
+
+
+def test_unread_ok_needs_reason(monkeypatch):
+    monkeypatch.delenv("GUJI_SWAP_GATE_UNREAD_OK", raising=False)
+    assert bt.unread_ok() == ""
+    monkeypatch.setenv("GUJI_SWAP_GATE_UNREAD_OK", "  ")
+    assert bt.unread_ok() == ""
+    monkeypatch.setenv("GUJI_SWAP_GATE_UNREAD_OK", "本机没包，已人核")
+    assert bt.unread_ok() == "本机没包，已人核"
