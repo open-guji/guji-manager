@@ -3743,6 +3743,16 @@ def cmd_book_text(a, books: list[str]) -> int:
                     res[b]["账书对账"] = "没读到本机账，没对"
             except Exception as _e2:  # noqa: BLE001
                 res[b]["账书对账"] = f"没对成：{type(_e2).__name__}: {_e2}"
+            try:      # 12-25：重影格／空栏切成格（只告警；ops/ghost_cells）
+                from ..ops import ghost_cells as _GC
+                _pdg = pack_dir_of(ws, ch)
+                _gw = _GC.scan(_pdg.parent, _pdg.name) if _pdg else None
+                if _gw is not None:
+                    res[b]["重影空栏"] = {"页数": len(_gw), "页": sorted(_gw)[:40]}
+                    if _gw:
+                        print(f"{b}\t⚠包里 {len(_gw)} 页有重影格／空栏切成格（{' '.join(str(x) for x in sorted(_gw)[:20])}），先只告警；明细 python3 -m guji_manager.ops.ghost_cells", file=sys.stderr)
+            except Exception as _e3:  # noqa: BLE001
+                res[b]["重影空栏"] = f"没查成：{type(_e3).__name__}: {_e3}"
             try:      # 12-25：终包须盖住账现行格（只告警；ops/ledger_vs_pack）
                 from ..ops import ledger_vs_pack as _LP
                 from .. import page_gate as _PG2
