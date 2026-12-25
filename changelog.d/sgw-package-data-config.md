@@ -1,0 +1,1 @@
+打包修复：pyproject package-data 加 config/*.json、*.toml、*.tsv。此前 blank_pages.json、zero_text_known.json、auto_land_hold.json、non_variant_pairs.json、pair_clf_stopped.json 没进安装包（装好的 manager 读不到，0 字页闸的空白页登记、已知 0 字页清单一直是空）。
