@@ -275,7 +275,7 @@ def same_verdict(p: dict, q: dict, same=None) -> bool:
     """``same``：同字判定（charnorm）；``shape`` 归一后相同算一致（别／別），其余字段照旧字面比。"""
     eq = same or (lambda a, b: a == b)
     keys = ("v", "quality", "reason")
-    if q.get("approx") and not p.get("approx"):                 # 新票勾了「异体字形」而已有人裁没标：同理补写
+    if bool(q.get("approx")) != bool(p.get("approx")):          # 「异体字形」勾选与已有人裁不一致：勾了要补写，去掉勾选＝撤标记（12-25 总管；consumers._apply_approx 见不带 approx 的人裁就撤）
         return False
     if q.get("no_glyph_lib") and not p.get("no_glyph_lib"):     # 新票勾了「磨损、污渍」而已有人裁没标：要补写（反过来旧标记不因新票没勾而撤，免得老事件全被重写）
         return False

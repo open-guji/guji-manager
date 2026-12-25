@@ -970,4 +970,4 @@ def test_variant_form_approx_payload():
     (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
     assert "approx" not in e["payload"]
     assert not L.same_ruling({"shape": "天"}, _v(approx=True))
-    assert L.same_ruling({"shape": "天", "approx": True}, _v())
+    assert not L.same_ruling({"shape": "天", "approx": True}, _v())     # 重投去掉勾选＝撤标记：要写不带 approx 的新人裁
