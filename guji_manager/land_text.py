@@ -419,7 +419,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         ai_hold = None
     rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）
     user_only = os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0"
-    fix_ok, _fx_notes, _fx_errs = B.load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), book, int(ch) if str(ch).isdigit() else 0, old)
+    fix_ok, _fx_notes, _fx_errs = B.load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), book, int(ch) if str(ch).isdigit() else 0, old, ws_id=text_id)
     if _fx_errs:
         return {"status": "blocked", "why": "；".join(_fx_errs)}
     chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm, ai_hold, _AH.block_new(text_id, book) or None,

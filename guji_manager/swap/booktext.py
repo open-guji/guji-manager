@@ -1041,7 +1041,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     return {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"]}
 
 
-def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
+def load_fix_list(path: str | None, book: str, vol: int, old_char: dict, ws_id: str | None = None) -> tuple[dict[str, tuple[str, str]], list[str], list[str]]:
     """书线给的「已确认错字」放行清单（env GUJI_SWAP_FIX_LIST）：TSV，表头 书／册／u／现字／新字／依据，一行一格，不收通配；
     →（{旧格号: (现字, 新字)}, 本册放行说明, 错误）。只取册号对得上本册的行；字段缺、含 * 或＊、现字／新字不是单字、依据空都算错误（整册不换）。
     u 在旧 char 里找不到、或现字与书文现字不符的行报「没对上」（不放行、不拦）。"""
@@ -1058,7 +1058,7 @@ def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tupl
     if not rows or [c.strip() for c in rows[0][:6]] != ["书", "册", "u", "现字", "新字", "依据"]:
         return {}, [], [f"已确认错字清单表头须是 书／册／u／现字／新字／依据（制表符分隔）：{path}"]
     by_u = {x.get("u"): (a, x.get("c")) for a, x in _chars(old_char) if x.get("u") is not None}
-    hit = miss = 0
+    hit = miss = held = 0
     for i, r in enumerate(rows[1:], 2):
         r = [c.strip() for c in r] + [""] * (6 - len(r))
         b, v, u, cur, new, why = r[:6]
@@ -1074,10 +1074,21 @@ def load_fix_list(path: str | None, book: str, vol: int, old_char: dict) -> tupl
         if not cell or cell[1] != cur:
             miss += 1
             continue
+        if ws_id:                      # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不按 u 放行改字；名单读不出登记过的书停下
+            from .. import land_stop as _ls
+            if _ls.active() and ws_id in _ls.BOOKS.values():
+                _e = _ls.load()[2]
+                if _e:
+                    raise SystemExit(f"✗ 已确认错字清单按 u 放行前核停落名单失败：{_e}；一律停下（不当空名单）")
+                _w = _ls.check(ws_id, str(vol), int(str(cell[0]).split(":")[0]), int(u))
+                if _w:
+                    held += 1
+                    notes.append(f"已确认错字清单第 {i} 行（u{u}）不放行：{_w}")
+                    continue
         out[cell[0]] = (cur, new)
         hit += 1
-    if hit or miss:
-        notes.append(f"已确认错字清单 {Path(path).name}：本册 {hit} 格放行改字" + (f"，{miss} 行没对上书文现字（不放行）" if miss else ""))
+    if hit or miss or held:
+        notes.append(f"已确认错字清单 {Path(path).name}：本册 {hit} 格放行改字" + (f"，{miss} 行没对上书文现字（不放行）" if miss else "") + (f"，{held} 行在停落名单页上（不放行）" if held else ""))
     return out, notes, errs
 
 
@@ -2348,7 +2359,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         print("!" * 60 + "\n!! 警告：换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0）：读者票／AI／会员票也能改书文实字 !!\n" + "!" * 60, file=sys.stderr)
         notes.append(f"⚠⚠ 换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0），理由：{_why or '（未写）'}")
     if merge:
-        fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"])
+        fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"], ws_id=ws_id)
         notes.extend(_fx_notes)
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
