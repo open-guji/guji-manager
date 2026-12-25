@@ -1329,6 +1329,20 @@ def test_enter_page_zero_cell_row_falls_back(tmp_path):
     assert {"u": 321, "revived": True} in d["lineage"] and not any(x.get("gone") for x in d["lineage"])
 
 
+def test_enter_page_retire_blank_row_is_not_fallen_back(tmp_path):
+    """uid retire-pages 有意退的空白页（src=retire-blank，map 空）：不当 promote 的 0 格行回退，旧号不复活（史記 12 页，12-25 SJ 核出）。"""
+    from guji_manager.uid import enter_page
+    from guji_manager.uid.source import PageCut
+    led = Ledger.load("9", tmp_path)
+    cid = "9:2:8:1"
+    box = {cid: [100, 100, 50, 50]}
+    led.lines.append(make_line("9", 2, "s1", {cid: 321}, boxes=box, chars={cid: "題"}))
+    led.lines.append(make_line("9", 2, "s0", {}, lineage=[{"u": 321, "gone": True, "why": "blank_page"}], src="retire-blank"))
+    cut = PageCut(2, "s2", [Cell(cid, (100, 100, 150, 150), "題")], box)
+    d = enter_page(led, cut, Ctr(40000))
+    assert d["map"] == {cid: 40001} and not any(x.get("revived") for x in d["lineage"])
+
+
 def test_rebind_plan_unretire_conditions(tmp_path):
     """撤销误退役（uid rebind）：格、字没变、旧号 gone 且无人用 → 换回；字不同 → 不动。"""
     from guji_manager.uid import rebind

@@ -178,6 +178,8 @@ def _nonempty_row(led: Ledger, page: int, last: dict) -> dict:
     （12-24 三国志 14 p2／p54 题名页，退了 u317–321、u13024–13029 要人工复活）。找不到有格的行就照旧用 ``last``。"""
     if last.get("map"):
         return last
+    if last.get("src") == "retire-blank":       # 我们自己退的空白页（uid retire-pages）：空行是有意的，不当 promote 的 0 格行回退（史記 12 页，12-25 SJ 核出）
+        return last
     from .ledger import is_view
     for d in reversed([d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]):
         if d.get("map"):
