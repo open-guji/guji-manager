@@ -23,3 +23,8 @@ def test_load_human_events_skips_flagged(tmp_path):
     (d / "vol01-x-decide.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
     labs = load_human_events({"path": str(d)}, ["vol01"])
     assert [l.truth for l in labs] == ["甲", "丁"]
+
+
+def test_reason_in_note_excluded():
+    assert glyph_flagged({"no_glyph_lib": True, "channel": "script", "note": "用户本人残损票点选字，不入字形库"})
+    assert not glyph_flagged({"no_glyph_lib": True, "channel": "script", "note": "整簇口头答复"})
