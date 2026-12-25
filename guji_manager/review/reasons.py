@@ -432,6 +432,8 @@ SANSHI_WS = ("988g25ri0x", "988g44mdch", "988g89tszv")     # 后汉书、三国�
 #: 12-25 08:34Z CV0 令：三史五组豁免临时全关（CV3 剔本格刻例重比、cv 能标出自证之前不开）；要开回：把下一行换成注释里的写法。
 #: 原写法：{w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
 GUARD_EXEMPT_OPEN: dict = {}
+#: 摘了本格刻例后，库首位分要不低于这个数才豁免；None＝不设（CV3 重放量数后定）。
+GUARD_EXEMPT_POST_MIN: float | None = None
 
 
 def _ws_of_products(products_dir) -> str | None:
@@ -487,6 +489,16 @@ def guard_ref_exempt(c: Cell, nbrs: list | None = None, ws: str | None = None) -
             return None
     if not (c.has_ref and c.ref_op in ("equal", None) and c.char and c.char == c.ref and c.top == c.char):
         return None
+    # ⑤ 首选靠本格自己的刻例的不豁免（CV0 12-25 08:35Z；cv #2935 起 glyph_match 同图摘自证）：
+    #   证据里要有 `img_self`（列表，被摘的同图刻例，可为空）才算「已判」；旧包没有这个字段＝未判，一律不豁免。
+    #   「首位＝机器字」看的是摘后的候选（c.top／c.cands），所以不再另查「摘掉的刻例号在不在候选里」（恒真）。
+    #   摘了刻例的（img_self 非空），摘后首位分要 ≥ GUARD_EXEMPT_POST_MIN（None＝不设，等 CV3 的回放量数再定）。
+    if not isinstance(ev.get("img_self"), list):
+        return None
+    if ev["img_self"] and GUARD_EXEMPT_POST_MIN is not None:
+        top_score = c.cands[0][1] if c.cands and c.cands[0] and len(c.cands[0]) > 1 else None
+        if top_score is None or top_score < GUARD_EXEMPT_POST_MIN:
+            return None
     comps = [c.cands[1][0]] if len(c.cands) > 1 and c.cands[1] and c.cands[1][0] != c.char else []   # 引起护栏的是库第二名（第三名以后分差更远，大太 的 天／犬／夭 就在这里）
     if not comps:
         return None
