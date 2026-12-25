@@ -44,6 +44,11 @@ def _src_header() -> str:
     return re.sub(r"[^A-Za-z0-9_.:/-]", "", f"{who}/{base}" if who else base)[:64] or "manager"
 
 
+class IdCollision(ValueError):
+    """同 id 不同内容：库里已有这个 id，这次的内容不同，没写进去。``ids`` 是撞号的 id。"""
+    ids: list = []
+
+
 class DecisionError(RuntimeError):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(f"决定接口 {status} {code}：{message}")
@@ -485,8 +490,15 @@ class DecisionsClient:
                 "extra": extra or {}, "id": id, "ts": ts, "level": level, "confirmed": confirmed, "confirmedBy": confirmed_by}
         if level is not None or confirmed is not None:
             body["by"] = by          # 显式级别时，提交人如实写 by；否则 by 只是 caller.id
-        return self._call("POST", "/v1/decision/submit", body={k: v for k, v in body.items() if v is not None},
-                          retry=id is not None)["decision"]
+        got = self._call("POST", "/v1/decision/submit", body={k: v for k, v in body.items() if v is not None},
+                         retry=id is not None)["decision"]
+        if id is not None and isinstance(got, dict) and str(got.get("id")) == str(id):     # 同 id 幂等＝已有的原样返回：内容不同要报错，不能当写成了
+            diff = [f for f in ("kind", "value", "u") if f in got and self._norm_val(got.get(f)) != self._norm_val({"kind": kind, "value": value, "u": u}[f])]
+            if diff:
+                ex = IdCollision(f"决定 {id} 与库里同 id 但内容不同（{diff}），没有写进去")
+                ex.ids = [id]
+                raise ex
+        return got
 
     def submit_many(self, decisions: list[dict], *, by: str = "manager", caller_kind: str = "script") -> dict:
         """批量写（每批 ≤500，自动切）。``decisions`` 每项同 Worker 入参（ws、book、unit、u、kind、value、cellKey、extra、id、ts、level、confirmed、by…）；
@@ -504,9 +516,44 @@ class DecisionsClient:
             r = self._call("POST", "/v1/decision/submit-many", body={"caller": {"kind": caller_kind, "id": by}, "decisions": decisions[i:i + 500]},
                            retry=all(d.get("id") for d in decisions[i:i + 500]))
             tot["submitted"] += r["submitted"]; tot["inserted"] += r["inserted"]
+            if r["inserted"] < r["submitted"]:                  # 有行没进：同 id 幂等＝库里已有。内容必须相同才算重复写，否则报错（12-25 脉经 13 格被静默吞）
+                self.check_same_id_same_content(decisions[i:i + 500])
             if r.get("rejected"):            # Worker 对「不合格的行」列在 rejected（PR 261，partial 模式）：调用方必须处理，不能当成功
                 tot.setdefault("rejected", []).extend(r["rejected"])
         return tot
+
+    #: 比「同一条决定」用的字段（库里 list 回的是 camelCase，提交入参也是；两边缺省都按空）
+    _SAME_FIELDS = ("book", "u", "u2", "kind", "value", "cellKey", "level")
+
+    @staticmethod
+    def _norm_val(v):
+        return "" if v is None else (int(v) if isinstance(v, bool) is False and isinstance(v, (int, float)) else str(v))
+
+    def check_same_id_same_content(self, decisions: list[dict]) -> int:
+        """提交后核一遍：同 id 在库里已有时，内容（册、u、种类、字、格键、级别）必须与这次提交的相同，不同就抛 ``IdCollision``，
+        不许静默当成重复写。序号来自本机镜像、别的会话同时写同一批时会算出同一个 id（脉经 13 格被吞）。返回核对过的条数。"""
+        from collections import defaultdict
+        by_key: dict[tuple, list[dict]] = defaultdict(list)
+        for d in decisions:
+            if d.get("id") and d.get("ws") and d.get("book") and d.get("u") is not None:
+                by_key[(d["ws"], d["book"], int(d["u"]))].append(d)
+        clash, checked = [], 0
+        for (ws, book, u), ds in by_key.items():
+            have = {str(x.get("id")): x for x in self.list_page(ws, book=book, u=u)[0]}
+            for d in ds:
+                x = have.get(str(d["id"]))
+                if x is None:
+                    continue
+                checked += 1
+                diff = [f for f in self._SAME_FIELDS if f in d and self._norm_val(d.get(f)) != self._norm_val(x.get(f))]
+                if diff:
+                    clash.append((d["id"], d.get("cellKey"), diff))
+        if clash:
+            ex = IdCollision(f"{len(clash)} 条决定与库里同 id 但内容不同，没有写进去（库按同 id 静默忽略）：{clash[:5]}。"
+                              f"换 id 再写（id 里带内容指纹，见 event_ids.fp_id）")
+            ex.ids = [c[0] for c in clash]
+            raise ex
+        return checked
 
     def confirm(self, ws: str, id: str, *, member_id: str, role: str) -> dict:
         """reviewer 以上确认一条未确定的意见（已被确认回 409）。"""
