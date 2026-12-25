@@ -12,6 +12,7 @@ def test_classify():
     assert c(v("都不是", "熹"), "熹", False, False, True) == "漏挂"
     assert c(v("都不是", "熹"), "熹", True, False, True) == "已挂待审"
     assert c(v("都不是", "熹"), "熹", False, True, True) == "后来有人裁"
+    assert c(v("都不是", "熹"), "熹", False, "?", True).startswith("时间不明")
     assert c(v("都不是", "熹"), "喜", False, False, True) == "书文已换字，没挂"
     assert c(v("都不是", "熹"), "□", False, False, True) == "书文空／□"
     assert c(v("看不清"), "丰", False, False, True) == "漏挂-看不清"
@@ -47,3 +48,14 @@ def test_check_flags_missing_card(monkeypatch):
 
 def test_cluster_table_current_char_outside_family():
     assert N.classify(v("都不是本族字", "*已换"), "析", False, False, True) == "书文已换字，没挂"
+
+
+def test_check_real_time_compare(monkeypatch):
+    from guji_manager import land_web as LW
+    monkeypatch.setattr(N, "_book_chars", lambda root, ws, vol: {7: ("1:1:1", "熹")})
+    monkeypatch.setattr(LW, "open_cards", lambda db, ws, us, cells=None: {})
+    monkeypatch.setattr(N, "_later_human", lambda db, ws, votes: {("5", 7): "2026-12-20T00:00:00Z"})
+    base = {"vol": "05", "cell": "1:1:1", "u": 7, "choice": "都不是", "rejected": "熹"}
+    assert N.check("w", [{**base, "ts": "2026-12-19T00:00:00Z"}], "/x", db=object())[0][7] == "后来有人裁"
+    assert N.check("w", [{**base, "ts": "2026-12-21T00:00:00Z"}], "/x", db=object())[0][7] == "漏挂"
+    assert N.check("w", [{**base, "ts": ""}], "/x", db=object())[0][7].startswith("时间不明")

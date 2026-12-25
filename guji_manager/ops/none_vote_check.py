@@ -9,7 +9,7 @@
   被否字（一串字；整簇页填页上展示的全部候选字）或 现字在本族（是＝书文现字就是被否的）、ws（可无，用 ``--ws``）、点选时间 ts（可无）。
 逐格查：书文该 (册,u) 现字（book-text 检出）、pending_live 有没有开着的卡（按 u、无 u 的卡按格址）、有没有点选之后的人裁／读者票字。
 类别：``漏挂``（都不是，书文仍是被否字，无卡无后续人裁）、``漏挂-看不清``（看不清／切分，书文有字非 □，无卡无后续人裁）；
-其余不报警：``已挂待审``、``后来有人裁``、``书文空／□``、``书文已换字，没挂``（都不是，书文现字已不是被否字：单列、不算漏）、``读不到书文／没有该 u``。
+其余不报警：``已挂待审``、``后来有人裁``（点选时间比人裁早）、``时间不明（有人裁，点选时间缺）``（单列要人查时间）、``书文空／□``、``书文已换字，没挂``（都不是，书文现字已不是被否字：单列、不算漏）、``读不到书文／没有该 u``。
 ``--open --apply`` 对漏挂格调 ``land_web.reopen_cards`` 开卡并读回（带 u、候选；默认只列不开）。退出码：0 没有漏挂，3 有漏挂（供报警）。"""
 from __future__ import annotations
 
@@ -84,6 +84,8 @@ def votes_from_tsv(path: str) -> list[dict]:
 def classify(v: dict, book_char, has_card: bool, later_human: bool, found: bool) -> str:
     if not found:
         return "读不到书文／没有该 u"
+    if later_human == "?":
+        return "时间不明（有人裁，点选时间缺）"
     if later_human:
         return "后来有人裁"
     if has_card:
@@ -112,7 +114,7 @@ def _book_chars(root: str, ws: str, vol: str) -> dict[int, tuple[str, str]] | No
 
 
 def _later_human(db, ws: str, votes: list[dict]) -> dict[tuple[str, int], str]:
-    """点选之后有人裁／读者票的字（value 非空、level human／reader）：{(册, u): ts}。没有点选时间就不比时间（任何人裁都算）。"""
+    """点选之后有人裁／读者票的字（value 非空、level human／reader）：{(册, u): ts}。没有点选时间时返回人裁时间，由调用方标「时间不明」。"""
     from ..land_web import chunks, q
     out: dict = {}
     us = sorted({v["u"] for v in votes})
@@ -139,7 +141,8 @@ def check(ws: str, votes: list[dict], root: str, db=None, no_cards: bool = False
         got = (chars[vk] or {}).get(v["u"])
         has = (vk, v["u"]) in cards or (vk, _cell_norm(v["cell"])) in cards
         lt = later.get((vk, v["u"]))
-        lh = bool(lt) and (not v.get("ts") or lt > v["ts"])
+        # 点选时间有：真实时间比（点选更晚＝否定算数，照常查卡）；点选时间缺但有人裁＝时间不明，单列，不默认算「后来有人裁」
+        lh = ("?" if not v.get("ts") else lt > v["ts"]) if lt else False
         cat = classify(v, got[1] if got else None, has, lh, got is not None)
         rows.append((ws, v["vol"], v["cell"], v["u"], v["choice"], v.get("rejected") or "", got[1] if got else "", cat))
     return rows
