@@ -90,3 +90,94 @@ def build(book: str, page: int, col: int, runs, store=None):
              f"短列 x {bx0}–{bx1}，按 {'，'.join(f'{n}{k}' for n, k in runs)} 分出 {len(cells)} 格（总长均分＋谷底吸附，要看叠图）"]
     cxr = (min(c["x0"] for c in cells), max(c["x1"] for c in cells))
     return Draft(book, page, col, cells, cxr, "roster_text_fit", [c["slot"] for c in cells]), notes
+
+
+def build_title(book: str, page: int, col: int, nbig: int, na: int, nb: int, store=None):
+    """书名叶一栏（拼页的右半，或单叶）：大字 nbig 个（自上而下）＋小字右行 a na 个＋左行 b nb 个（夹注形态，a／b 共格位）。
+    大字区与小字区的分界取「墨宽度明显变窄」处；小字两行按 x 投影的谷底分开，每行内按字数均分＋谷底吸附。"""
+    import cv2
+    import numpy as np
+    from .._cv import ColumnMapper, ProductStore, load_book, page_key, special_page_mod as sp
+    from .._cv import steps as _s  # noqa: F401
+    from ..colview import merged_windows
+    from ..seg_pin import Draft, PinError
+    from .title_leaf_pin import _affine_page_to_col
+    st = store or ProductStore()
+    gray = cv2.imread(str(load_book(book).raw_path(page)), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        raise PinError(f"{book} p{page} 读不到原图")
+    pw = merged_windows(st, book, page_key(page))
+    rec = None if pw is None else pw.column(col)
+    if rec is None:
+        raise PinError(f"{book} p{page} 没有第 {col} 列的 column_warp 产物：先跑到 column_warp")
+    mp = ColumnMapper.of(pw.page_size[0], rec)
+    M, res = _affine_page_to_col(mp, int(mp.out_w), int(mp.out_h))
+    lay = sp.guanxian_layout(gray)
+    if not lay or not lay.get("frame_x"):
+        raise PinError(f"{book} p{page} 量不出书名框（guanxian_layout 无 frame_x）")
+    H = gray.shape[0]
+    fx0, fx1 = int(lay["frame_x"][0]) + 30, int(lay["frame_x"][1]) - 30
+    ink = (gray[:, fx0:fx1] < 128).astype(np.uint8)
+    ink[:int(0.04 * H)] = 0
+    ink[int(0.93 * H):] = 0
+    ink[:, ink.mean(0) > 0.5] = 0
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, k)
+    rows = ink.sum(1).astype(np.float32)
+    ys = np.where(cv2.GaussianBlur(rows.reshape(-1, 1), (1, 9), 0).ravel() > 2)[0]
+    if len(ys) == 0:
+        raise PinError(f"{book} p{page} 书名框里没有墨")
+    top, bot = int(ys[0]), int(ys[-1]) + 1
+    # 大字区／小字区分界：连通块（膨胀后）宽 ≥ 0.45 框内宽的算大字，取其最低的 y1 当分界（高过 0.4 页高的是框线残留，不算）
+    inner_w = fx1 - fx0
+    n_, _, stt, _ = cv2.connectedComponentsWithStats(cv2.dilate(ink, np.ones((9, 9), np.uint8)))
+    bigs = [(int(y), int(y + h)) for x, y, w, h, a in stt[1:] if w >= 0.45 * inner_w and h < 0.4 * H and a > 800]
+    if len(bigs) < max(2, nbig // 2):
+        raise PinError(f"{book} p{page} 量不出大字区（宽块 {len(bigs)} 个，要 ≥ {max(2, nbig // 2)}）")
+    top = min(y0 for y0, _ in bigs)
+    split = max(y1 for _, y1 in bigs)
+    small_top = split + 1
+    n2, lab, st2, _ = cv2.connectedComponentsWithStats(ink)
+    keep = np.zeros(n2, bool)
+    for i in range(1, n2):
+        x, y, w, h, ar = st2[i]
+        keep[i] = ar >= 450 and w < 0.8 * inner_w          # 去污点碎块和底下的框线横条
+    ink = (keep[lab] & (ink > 0)).astype(np.uint8)
+    ys2 = np.where(ink[small_top:].sum(1) > 0)[0]
+    if len(ys2) == 0:
+        raise PinError(f"{book} p{page} 大字区之下没有小字（去污点后）")
+    bot = small_top + int(ys2[-1]) + 1
+    sub = ink[small_top:bot]
+    cols = sub.sum(0).astype(np.float32)
+    cs = cv2.GaussianBlur(cols.reshape(1, -1), (21, 1), 0).ravel()
+    xs = np.where(cs > 2)[0]
+    if len(xs) == 0:
+        raise PinError(f"{book} p{page} 大字区之下没有小字")
+    xa, xb = int(xs[0]), int(xs[-1]) + 1
+    mid = int(xa + (xb - xa) * 0.5)
+    lo, hi = int(xa + 0.3 * (xb - xa)), int(xa + 0.7 * (xb - xa))
+    mid = lo + int(np.argmin(cs[lo:hi]))
+    lines = {"b": (xa, mid), "a": (mid, xb)}          # 左行 b、右行 a
+    cells: list[dict] = []
+
+    def add(slot, sub_, kind, x0, x1, y0, y1):
+        p0 = [fx0 + x0, y0, 1.0] @ M
+        p1 = [fx0 + x1, y1, 1.0] @ M
+        cells.append({"slot": slot, "sub": sub_, "kind": kind,
+                      "x0": round(float(min(p0[0], p1[0])), 1), "x1": round(float(max(p0[0], p1[0])), 1),
+                      "y0": round(float(min(p0[1], p1[1])), 1), "y1": round(float(max(p0[1], p1[1])), 1)})
+    bx = np.where(ink[top:split].sum(0) > 0)[0]
+    bprof = cv2.GaussianBlur(ink[:, :].sum(1).astype(np.float32)[top:split].reshape(-1, 1), (1, 9), 0).ravel()
+    for i, (a, b) in enumerate(zip(*(lambda c: (c[:-1], c[1:]))(fit_cuts(bprof, [(nbig, "big")]))), 1):
+        add(i, None, "char", int(bx[0]), int(bx[-1]) + 1, top + a, top + b)
+    for name, n, kind in (("a", na, "jiazhu_a"), ("b", nb, "jiazhu_b")):
+        x0, x1 = lines[name]
+        seg = ink[small_top:bot, x0:x1].sum(1).astype(np.float32)
+        prof = cv2.GaussianBlur(seg.reshape(-1, 1), (1, 9), 0).ravel()
+        cuts = fit_cuts(prof, [(n, "big")])
+        for j in range(n):
+            add(nbig + j + 1, name, kind, x0, x1, small_top + cuts[j], small_top + cuts[j + 1])
+    notes = [f"页→列图仿射拟合最大残差 {res:.1f}px" + ("（偏大，叠图要细看）" if res > 6 else ""),
+             f"大字 {nbig}（y {top}–{split}）＋右行 a {na}＋左行 b {nb}（小字区 y {small_top}–{bot}，两行分界 x={fx0 + mid}）；{len(cells)} 格，要看叠图"]
+    cxr = (min(c["x0"] for c in cells), max(c["x1"] for c in cells))
+    return Draft(book, page, col, cells, cxr, "title_text_fit", [c["slot"] for c in cells]), notes
