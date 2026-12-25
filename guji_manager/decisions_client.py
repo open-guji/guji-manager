@@ -378,6 +378,12 @@ class DecisionsClient:
         j = self._call("GET", "/v1/decision/list", query={"ws": ws, "format": "row", "since_seq": since_seq, "level": level, "book": book, "limit": limit})
         return j["rows"], int(j["next_seq"]), bool(j["more"])
 
+    def changes(self, ws: str, since: int = 0, *, limit: int = 1000, compact: bool = True) -> dict:
+        """决定行变更流（Worker v0.2.0，CV0 12-25）：``GET /v1/decision/changes``，按 ws 取 ``seq > since`` 的变更。
+        返回 ``{epoch, purged_upto, min_seq, first_seq, max_seq, cursor, has_more, changes:[{seq, op=i/u/d, id, row}]}``；
+        i／u 带现行整行（同 rows_page 的行形、无 seq），d 或 row=null 是删；游标是单独的变更序号，不是 rowid；没有 book 参数。"""
+        return self._call("GET", "/v1/decision/changes", query={"ws": ws, "since": since, "limit": min(int(limit), 1000), "compact": 1 if compact else None})
+
     def iter_since_ingested(self, ws: str, since: str, *, backoff_ms: int = 2000, limit: int = PAGE, **filters) -> Iterator[dict]:
         """按入库时间（``ingestedAt``，Worker v0.1.32）晚于 ``since``（ISO）翻页；同毫秒多行会在页界上漏，所以每次下一页回退 ``backoff_ms``
         重取、按 id 去重。行带 ``ingestedAt``、``book``、``cellKey``、``u``。"""
