@@ -88,6 +88,10 @@ class Ctx:
         from . import ai_hold as H
         return H._unlanded_u_ok(self.ws, vol, H._bare_key(key) or "", u)
 
+    def pack_cands(self, vol, key, u):
+        from . import ai_hold as H
+        return H.pack_candidates(self.ws, vol, key, u)
+
     def pack_ref(self, vol, key, u):
         from . import ai_hold as H
         return H.pack_ref_char(self.ws, vol, key, u)
@@ -133,6 +137,22 @@ class Ctx:
 def _variant(a: str, b: str) -> bool:
     from . import ai_hold as H
     return len(a) == 1 and len(b) == 1 and a != b and H.registered_variant(a, b)
+
+
+def _tongjia_chars() -> frozenset:
+    try:
+        from .near_pairs import non_variant_chars
+        return non_variant_chars()
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def _tongjia_pair(a: str, b: str) -> bool:
+    try:
+        from .near_pairs import non_variant_pairs
+        return any(set(p) == {a, b} for p in non_variant_pairs())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def check_row(row: dict, events: list, ctx: Ctx, now: str):
@@ -186,6 +206,19 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", f"整理本字（取自现行包）「{ref or '包里这格取不到'}」≠ AI 字「{ai}」，整理本同字只认同一个字", old.id, None
     if cls == BC.MACHINE_SAME and mach != ai:
         return "跳过", f"机器首选（取自现行包）「{mach or '包里这格取不到'}」≠ AI 字「{ai}」", old.id, None
+    # 收紧口径（MJ 脉经2 抽样 12-25，GM4 拟、CV0／GM2／GM3 定）：
+    # ① 通假／异义表里的字：整理本同字、机器首选同字都不够，要「文意」附引文，且包里机器首选也是该字（两样齐）；
+    # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
+    tj = _tongjia_chars()
+    if ai in tj and cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        return "跳过", f"「{ai}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字，两样齐", old.id, None
+    if ai in tj and cls == BC.WENYI and mach != ai:
+        return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        cands = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u)
+        close = [c for c in (cands or []) if c != ai and (_variant(ai, c) or _tongjia_pair(ai, c))]
+        if close:
+            return "跳过", f"现行包机器候选前 4 里有「{'、'.join(close)}」（与「{ai}」是登记异体或通假对字）：{cls}不收，请书线看图重判", old.id, None
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     landed_only: dict = {}

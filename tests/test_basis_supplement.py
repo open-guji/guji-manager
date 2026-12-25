@@ -267,3 +267,28 @@ def test_no_u_old_event_reports_anchor_fill_hint():
     ev = ev.model_copy(update={"target": ev.target.model_copy(update={"anchor": {}})})     # 老事件没有 u
     r, why, *_ = one(_row(), [ev], Ctx())
     assert r == "跳过" and "因没 u 跳过" in why and "anchor-fill --ai" in why
+
+
+def test_tongjia_char_needs_wenyi_plus_machine(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset("液掖"))
+    monkeypatch.setattr(B, "_variant", lambda a, b: False)
+    ev = _ai(shape="液")
+    r, why, *_ = one(_row(ai="液"), [ev], Ctx(cur="液", ref="液", mach="液"))
+    assert r == "跳过" and "通假" in why                                   # 整理本同字不够
+    row = _row(cls="文意", ai="液", expl="上文「津液」下文「所生」", src="事件备注")
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="液"))[0] == "写"       # 文意＋机器首选同字
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="掖"))[0] == "跳过"      # 机器首选不是该字
+
+
+def test_candidates_with_variant_or_tongjia_block_machine_same(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"衞", "衛"})
+    class C(Ctx):
+        def pack_cands(self, *a):
+            return ["衞", "衛", "衝"]
+    ev = _ai(shape="衞")
+    row = _row(cls="机器首选同字", ai="衞", expl="机器首选", src="事件备注")
+    r, why, *_ = one(row, [ev], C(cur="衞", ref="衞", mach="衞"))
+    assert r == "跳过" and "候选前 4" in why

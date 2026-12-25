@@ -665,6 +665,28 @@ def machine_char_in_dir(d, cid: str) -> str | None:
         return None
 
 
+def pack_candidates(ws: str, book: str, key: str | None, u=None, n: int = 4) -> list[str] | None:
+    """现行产物包里该格机器候选的前 n 个字（glyph_match）；读不到＝None。补依据命令用它看候选里有没有登记异体／通假对字。"""
+    try:
+        pc = _pack_cell(ws, book, key, u)
+        if not pc:
+            return None
+        d, cid = pc
+        import json as _json
+        from .alt_cut import page_alt_cols, pick_columns
+        pg = int(cid.split(":")[1])
+        ci = _json.loads((d / "glyph_match" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+        gm = {c["id"]: c for col in pick_columns(ci, page_alt_cols(d, pg)) for c in col.get("chars", [])}
+        out = []
+        for x in ((gm.get(cid) or {}).get("candidates") or [])[:n]:
+            ch = x.get("char") if isinstance(x, dict) else x[0]
+            if isinstance(ch, str) and len(ch) == 1:
+                out.append(ch)
+        return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
     """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
     return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None
