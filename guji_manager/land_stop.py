@@ -588,6 +588,61 @@ def load_look(path=None) -> list[dict]:
     return out
 
 
+DOUBLE_F = _DIR / "叠字看图放行表.tsv"
+DOUBLE_COLS = ("ws", "册", "u", "字", "现行框", "页状态戳", "核框人", "依据")
+
+
+def load_double(path=None) -> list[dict]:
+    """叠字看图放行表（MJ 12-25 提，GM2 做）：票字与同列相邻格同字、但已按 u 核过现址框、看图确认是叠字（脾中風者翕翕發熱）的格。
+    表头一行，``#`` 注释；读不出的行不放行。随 dev 取（ai_hold_dir），登了不用发版。"""
+    out: list[dict] = []
+    try:
+        if path:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        else:
+            from . import ai_hold_dir as _ahd
+            lines = _ahd.read_text(DOUBLE_F).splitlines()
+    except OSError:
+        return out
+    hdr = None
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.split("\t")
+        if hdr is None:
+            hdr = c
+            continue
+        r = dict(zip(hdr, c))
+        try:
+            r["_u"] = int(r["u"]); r["_vol"] = _vol(r["册"]); r["_box"] = json.loads(r["现行框"])
+            if not (r.get("核框人") or "").strip() or not (r.get("依据") or "").strip():
+                continue                              # 没写核框人／依据的行不算
+        except Exception:  # noqa: BLE001
+            continue
+        out.append(r)
+    return out
+
+
+def double_release(ws: str, vol, v: dict, now_box, now_sha: str | None, rows: list[dict] | None = None) -> tuple[dict | None, str | None]:
+    """(命中的行｜None, 有行但失效的原因｜None)。只跳「票字与相邻格同字」这一道（调用方只在这个原因时调），不分票级；
+    u、字、现行框、页状态戳任一对不上就失效（框或 u 变了＝换包／重切，要重看图）。其余闸调用方照跑。"""
+    rows = load_double() if rows is None else rows
+    u, ch = v.get("u"), v.get("char")
+    mine = [r for r in rows if r.get("ws") == ws and r["_vol"] == _vol(vol) and r["_u"] == u]
+    if not mine:
+        return None, None
+    why = "字与放行行不符"
+    for r in mine:
+        if r["字"] != ch:
+            continue
+        if not (isinstance(now_box, (list, tuple)) and list(now_box) == r["_box"]):
+            why = f"现行框与放行行不一致（现为 {list(now_box) if now_box else None}，框变了要重看图）"; continue
+        if not now_sha or now_sha != r.get("页状态戳"):
+            why = f"页状态戳变了（现为 {now_sha}，换包／重切要重看图）"; continue
+        return r, None
+    return None, why
+
+
 def look_release(ws: str, vol, v: dict, level: str | None, now_box, now_sha: str | None, event_ok, rows: list[dict] | None = None) -> tuple[dict | None, str | None]:
     """(命中的行｜None, 该票有行但失效的原因｜None)。只对 level=human 有效；只管第二道和邻格同字，其余闸调用方照跑。
     失效：字／事件号对不上、现行框变了、页状态戳变了、库里读不到或不是该格当前有效的 human 事件（有更晚人裁）。读不到按不放行。"""
