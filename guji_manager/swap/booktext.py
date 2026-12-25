@@ -3545,10 +3545,22 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             stored = store_table(vdir, r["table"], book, _git(wt, "rev-parse", "--short", "HEAD").strip())
     except OSError as e:  # noqa: BLE001
         print(f"  对照表入库跳过：{e}", file=sys.stderr)
+    stamp = None
+    if store_lineage:      # 12-25：记下据以落书文的包切分指纹（审计「书文是否跟着 ★main」用；公开仓，不写标签）
+        try:
+            from .finish import store_pack_stamp
+            import datetime as _dt
+            stamp = store_pack_stamp(vdir, book, pack_dir_of(ws, ch), _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"))
+        except Exception as e:  # noqa: BLE001
+            print(f"  包指纹没记：{e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
-    if lc.returncode and stored is not None:
+    if lc.returncode and (stored is not None or stamp is not None):
+        if stamp is not None:
+            _t0 = Path(stamp).read_text(encoding="utf-8").splitlines()
+            Path(stamp).write_text("\n".join(_t0[:-1]) + ("\n" if len(_t0) > 1 else ""), encoding="utf-8", newline="\n") if len(_t0) > 1 else Path(stamp).unlink(missing_ok=True)
         # book-text 校验器还不认 lineage/ 目录时（需 book-text 把 lineage 加进 ORIGINAL_SIDECAR_FILES）：不带对照表再核一遍，别因此整册落不了
-        drop_stored_table(stored)
+        if stored is not None:
+            drop_stored_table(stored)
         lc2 = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
         if lc2.returncode == 0:
             print("  对照表入库跳过：book-text 校验器不认 lineage/ 目录，已不带对照表落文本（对照表仍在 reports/_swap/book-text/）", file=sys.stderr)
