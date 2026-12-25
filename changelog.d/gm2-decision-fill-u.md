@@ -1,0 +1,1 @@
+- 新增 `python -m guji_manager.ops.decision_fill u`：给中心库已写决定补空 u（抄写法：原行不动，追加 id~u 抄件；干跑缺省、写前备份原行、写后读回；书文该格 u 与字不符整次拒）。GM2 12-25，KX 康熙 03 册 30 条。
