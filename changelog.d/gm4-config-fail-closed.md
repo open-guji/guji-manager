@@ -1,0 +1,1 @@
+- 装包缺 config 文件时不再漏拦（SGW 12-25 查出 0.8.146 及以前安装包缺 auto_land_hold／non_variant_pairs／pair_clf_stopped／blank_pages／zero_text_known）：`auto_land_held` 读不到暂缓表＝不自动 land（原来当空表放过）；`basis-supplement` 通假／异义表读不到或为空＝一律不写（原来通假那一条被跳过）；新增 CI 测试 `tests/test_package_config_files.py`：config 下每个文件都必须被 pyproject package-data 收进安装包，逐个比对，不手写名单。

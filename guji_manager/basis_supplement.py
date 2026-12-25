@@ -317,8 +317,14 @@ def _write_check(log, e) -> str | None:
         return f"校验器出错：{ex}"[:200]
 
 
+def _require_tongjia_table() -> None:
+    if not _tongjia_chars():
+        raise SystemExit("✗ 通假／异义表（non_variant_pairs）读不到或为空：补依据的通假字那一条没法核，一律不写。装包缺 config/non_variant_pairs.json？请升到带 package-data 修复的 manager（0.8.147）")
+
+
 def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | None = None, now: str | None = None) -> list[dict]:
     from ._cv import make_event
+    _require_tongjia_table()
     now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     events = list(log.iter_all())
     res, new_evs, seq_of = [], [], {}
