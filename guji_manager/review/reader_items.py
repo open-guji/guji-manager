@@ -105,7 +105,7 @@ def sync(store, ops, statuses: dict[str, str], *, by: str = "", dry_run: bool = 
     return res
 
 
-def writeback(pool, rows: list[dict], *, by: str = "") -> int:
+def writeback(pool, rows: list[dict], *, by: str = "", vol: str | None = None) -> int:
     """条目落定后，把结果记回池里同格还没定的读者改字意见（log ``decided``）。
 
     ``rows``＝``settle_sync`` 的结果行 ``{u, event, v, shape}``：
@@ -113,10 +113,15 @@ def writeback(pool, rows: list[dict], *, by: str = "") -> int:
     - 落定成别的字 → ``reject``；
     - 落定的不是字（切坏、图形、认不出等，没有 ``shape``）→ ``discuss``，留给人看。
     之后 ``opinions webstatus`` 把它推成网站上的「已采纳／未采纳／讨论中」。返回记了几条。"""
+    if vol is None:
+        raise ValueError("writeback 要带 vol：u 跨册会撞号，池里是整本书各册的意见")
+    from ..opinions.ingest import vol3
     by_u = {int(r["u"]): r for r in rows if r.get("u") is not None}
     statuses = pool.statuses()
     n = 0
     for op in list(pool.opinions.values()):
+        if vol3(op.vol) != vol3(vol):               # 只记回本册的意见（别册同 u 的不碰，GM3 12-25）
+            continue
         r = by_u.get((op.extra or {}).get("u")) if isinstance((op.extra or {}).get("u"), int) else None
         c = (op.proposal or {}).get("text")
         if r is None or op.channel != "charfix" or op.category != "wrong" or statuses.get(op.id, "new") not in OPEN_STATUSES:

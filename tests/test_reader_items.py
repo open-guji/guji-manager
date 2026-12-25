@@ -70,8 +70,11 @@ def test_writeback_decides_by_settled_shape(tmp_path):
     a, b, c = _op(1, "提", 7, "a"), _op(2, "是", 7, "b"), _op(3, "提", 8, "c", cell="1:1:2")
     for o in (a, b, c):
         pool.add(o)
-    n = R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}])
-    assert n == 3
+    other = _op(9, "提", 7, "z")                      # 别册（002）同 u 7 的意见：不能被本册（001）的落定带走（GM3 12-25，两册同 u）
+    other.vol = "002"
+    pool.add(other)
+    n = R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}], vol="001")
+    assert n == 3 and pool.statuses()[other.id] == "new"
     st = pool.statuses()
     assert st[a.id] == "accepted" and st[b.id] == "rejected" and st[c.id] == "discussing"
-    assert R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}]) == 0     # 已定的、已记「再看」的不再记
+    assert R.writeback(pool, [{"u": 7, "event": "ev1", "shape": "提"}, {"u": 8, "event": "ev2", "shape": None}], vol="001") == 0     # 已定的、已记「再看」的不再记
