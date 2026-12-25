@@ -2303,6 +2303,14 @@ def pair_undo_ticket(ids: list[str], undo_ctx: dict | None) -> str:
     return f"pair_undo:{len(ids)}:{items[0] if items else 'anon-batch'}"
 
 
+def revert_void_args(todo: list, ids: list[str]) -> tuple[str, str]:
+    """单格撤回作废 AI 行的 (删单号, 批准出处)：删单号只放条数和这批 id 的短摘要，不放条目原号（票行号里可能带投票人号）。"""
+    import hashlib
+    digest = hashlib.sha1("\n".join(sorted(ids)).encode("utf-8")).hexdigest()[:8]
+    prov = " ".join(sorted({c["prov"] for c, *_ in todo}))[:100]
+    return f"revert:{len(ids)}:h{digest}", f"单格撤回（出处 {prov}）"
+
+
 def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None,
                undo_ctx: dict | None = None, void_extra: bool = False) -> dict:
     """单格撤回：书文改回原字（号不变；cord／实体／标点和落字走同一套 do_book）、作废落下现字的那条 AI 行（void 留档可 restore）、
@@ -2391,6 +2399,16 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         return res
     from . import dryguard
     dryguard.guard("land-web 单格撤回")
+    if not undo_ctx:                             # 硬删闸提到改书文之前：删单号／批准出处不合格就整批不动（免得书文改了、决定行没作废）
+        from .hard_delete import HardDeleteRefused, record_text
+        _pre = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
+        if _pre:
+            try:
+                _t, _a = revert_void_args(todo, _pre)
+                record_text("单格撤回：改回改前字，作废落下现字的 AI 行", _t, _a)
+            except HardDeleteRefused as e:
+                res["stopped"] = f"硬删闸拒绝（{e}），书文不动；补好删单号／批准出处后重跑"
+                return res
     from . import decisions_sync
     from .collect import apply_edits, reconcile_char_edits
     from .formats.guji_char_cord import dumps
@@ -2474,8 +2492,8 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     if ids and _all_ok and not res.get("readback_errors"):
         from .hard_delete import HardDeleteRefused
         try:
-            vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）",
-                         ticket=f"revert:{len(ids)}:{ids[0]}", approval=f"单格撤回（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:100]}）")
+            vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:100]}）",
+                         ticket=revert_void_args(todo, ids)[0], approval=revert_void_args(todo, ids)[1])
             res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
         except HardDeleteRefused as e:            # 书文已改回，只是没作废那几行：报出来，别抛（抛了命令中断、结果丢失）
             res["void_refused"] = f"书文已改回，但硬删闸拒绝作废决定行（{e}）；补删单号／批准出处后用 ruling_void 补作废"

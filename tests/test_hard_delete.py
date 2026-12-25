@@ -80,3 +80,21 @@ def test_pair_undo_ticket_has_no_voter_id():
     assert tk == "pair_undo:1:pi_abc123" and "ABCDEFGH" not in tk
     assert "ABCDEFGH" not in record_text("原因文字", tk, "批准出处文字")
     assert L.pair_undo_ticket(ids, {("1", 7): {"item": None, "anon": True}}).startswith("pair_undo:1:")
+
+
+def test_gate_refuses_bare_ids_and_ballot_row_ids():
+    """闸本身拒票行号（cr:…，里面带投票人号）和裸的长数字／长十六进制号；条目号、卡号、消息号不受影响。"""
+    for bad in ("cr:i:pi_x:abcdef0123456789~2026-12-25", "revert:1:12345678901", "revert:1:0123456789abcdef0123"):
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", bad, "批准出处")
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", "GUJI-900", bad)
+    H.record_text("原因原因", "pair_undo:3:pi_ab12cd", "用户卡 cmsg_01Nn4MTLbD2GEMPDfDbGczf1 GUJI-900")
+
+
+def test_revert_void_args_never_carry_raw_ids():
+    from guji_manager.land_web import revert_void_args
+    ids = ["cr:i:pi_x:abcdef0123456789~2026-12-25", "evt_b"]
+    t, a = revert_void_args([({"prov": "ai-batch-1"},)], ids)
+    assert t.startswith("revert:2:h") and "cr:" not in t and "abcdef" not in t
+    H.record_text("单格撤回", t, a)             # 自己拼的删单号、出处必须过闸
