@@ -44,6 +44,22 @@ def test_jiazhu_pair_in_one_whole_box():
     assert _kinds(_col(), model) == ["并字"]
 
 
+def test_two_chars_in_one_box_counts_as_missing_char():
+    """两字并一框，书文只出一个字：要算少 1 字；框只是偏了、数得平的不算（脉经「當溫之」，12-25）。"""
+    def miss(cells, model):
+        for a in compare(cells, model):
+            if a.kind in ("并字", "漏框"):
+                return mk.missing(a, cells, model)
+    cells = _col()
+    cells[2:4] = [Box("f", [0, 205, 80, 395], 3, "")]
+    assert miss(cells, _model()) == 1
+    shifted = _col()
+    shifted[2:4] = [Box("f", [0, 205, 80, 355], 3, ""), Box("f", [0, 360, 80, 395], 4, "")]
+    assert miss(shifted, _model()) == 0
+    assert miss(_col()[1:], _model()) == 1
+    assert miss(_col(), [("a", 0, 100), ("b", 0, 100)] + _model()[1:]) == 1
+
+
 def test_split_char_and_jiazhu_pair_is_not_split():
     cells = _col()
     cells[2:3] = [Box("f", [0, 205, 80, 245], 3, ""), Box("f", [0, 250, 80, 295], 4, "")]
