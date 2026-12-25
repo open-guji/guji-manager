@@ -904,8 +904,7 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
             if kept is not None:
                 kept.append((a, ch, f"not_machine_glyph:{_src}"))
             continue               # 只认字形库首位（机器从字图量出的首选）
-        if ch != _lib1:
-            ch, _src = _lib1, "lib_top"
+        ch, _src = _lib1, "lib_top"
         _top = (tops or {}).get(a)
         if _top is not None:
             # 12-25（CV0 要求，三国志 14 6:2:1 u685 卡首选「普」、新包首位「洗」）：首选字与新包该格首位不一致不写，留 □ 挂待审
@@ -994,6 +993,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
                         if b == ws_id and b not in names and (want is None or _row_vol(r) != want):
                             continue        # 书 ID 写错的行只收键首段对得上本册的
                         if r.get("u") is None:      # 没有 u 认不出是哪格：不静默跳过，报出来（report["no_u"]）
+                            if report is not None and r.get("cell_key") and r.get("kind") == "confirm":
+                                report.setdefault("no_u_keys", set()).add(str(r["cell_key"]).split(":", 1)[-1])     # 首选字填 □ 也要避开（按格号）
                             if report is not None and level in ("human", "reader") and r.get("value"):
                                 report.setdefault("no_u", []).append((level, r.get("cell_key"), r.get("value")))
                             continue
@@ -2445,7 +2446,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
-        _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {})
+        _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
         _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
         fill_detail = []
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
