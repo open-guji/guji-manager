@@ -848,8 +848,8 @@ def parse_borrow(x) -> BorrowSpec:
         name, scope, pin = str(x), "all", None
     from ..textid import WS_ALIAS
     name = WS_ALIAS.get(name, name)             # siku-zongmu 12-18 改名 96mid1ogzk，旧名折成新名（否则新机器借到空库）
-    if scope not in ("all", "human", "human+auto"):
-        raise SystemExit(f"glyph_lib.borrow {name}：scope 只能是 all、human 或 human+auto，不是 {scope!r}")
+    if scope not in ("all", "human", "human+auto", "human+ai"):
+        raise SystemExit(f"glyph_lib.borrow {name}：scope 只能是 all、human、human+auto 或 human+ai，不是 {scope!r}")
     if pin is not None:
         if isinstance(pin, bool) or not isinstance(pin, int) or pin < 1:
             raise SystemExit(f"glyph_lib.borrow {name}：pin 要写被借库的字形库快照号（正整数），不是 {pin!r}")

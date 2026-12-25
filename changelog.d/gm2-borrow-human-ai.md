@@ -1,0 +1,1 @@
+- PATCH（GM2 12-25）：`glyph_lib.borrow` 的 `scope` 认 `human+ai`（cv dev 289baa2cc 起的借库新档：人裁，再加来源 human、level=ai、准入证据 confirmed=claude_vision 且未撤的刻例）。此前 manager 解析处只认 all／human／human+auto，写 human+ai 会被拒。
