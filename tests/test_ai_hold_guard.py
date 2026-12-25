@@ -44,3 +44,19 @@ def test_guard_blocks_ai_landing_swap_and_selfreview(monkeypatch, tmp_path):
     monkeypatch.setattr(H, "self_review_enabled", lambda ws: True)
     ok, why = H.self_reviewed("W", "1", 1, "乙")
     assert not ok and "删行闸" in why
+
+
+def test_restore_rows_into_checkout_without_stopping_everything(monkeypatch, tmp_path):
+    """掉一成以上：被删行补回本机副本照旧挡着，不停整轮（problem 返回 None）；不设期限（旧提交也补）；登记提交号才放。"""
+    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    monkeypatch.setattr(G, "_cache", {})
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text(_t(17), encoding="utf-8")
+    hist = [("aaaaaaa1", _t(17)), ("bbbbbbb2", _t(20))]
+    monkeypatch.setattr(G, "fetch_history", lambda name, n=6: hist if name == "AI不落格.tsv" else [("c1", "x"), ("c2", "x")])
+    monkeypatch.setattr(G, "_gh", lambda *a: "")
+    assert G.problem(tmp_path) is None
+    assert {"行17", "行18", "行19"} <= set(f.read_text(encoding="utf-8").splitlines())
+    f.write_text(_t(17), encoding="utf-8"); monkeypatch.setattr(G, "_cache", {})
+    monkeypatch.setattr(G, "_gh", lambda *a: "aaaaaaa1 已核")                    # 登记了提交号
+    assert G.problem(tmp_path) is None and "行18" not in f.read_text(encoding="utf-8")

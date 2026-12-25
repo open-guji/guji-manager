@@ -3,7 +3,7 @@
 「挡」类表（删了行就等于放行）：AI不落格、不落人裁格、暂不落AI批次、撤放行格、不进字形库批名、停落名单-页、停落名单-u、暂缓册、夹注格AI暂停。
 看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
 - 一次提交让行数掉一半以上（原来 >10 行）→ 疑误删／截断，**整轮不落**（stop）；
-- 掉一成以上、不到一半 → 被删的行本轮仍当作还在（restore，调用方补回）并报是哪次提交删的；
+- 掉一成以上、不到一半 → 被删的行仍当作还在（restore；本机检出副本里补回、照旧挡着，**不停整轮**）并报是哪次提交删的；不设期限，没登记就一直挡；
 - 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
 - 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
 纯逻辑在 ``analyze``，取数在 ``fetch_history``（gh api，测试里替换）。本机检出副本不读 git 历史（检出常是浅克隆）。
@@ -103,7 +103,7 @@ def check(name: str, cur_text: str, history=None, verified_text: str | None = No
 
 def problem(root: Path | None = None) -> str | None:
     """本机检出里的「挡」类表过一遍删行闸；有问题返回原因（调用方：AI 级落字／换包／自审一律不落），没问题 None。5 分钟内复用。
-    表的当前文本读本机检出副本（本机版本比 dev 旧也算：旧副本里还留着的行不算被删）。"""
+    表的当前文本读本机检出副本；掉一成以上的被删行补回副本（不停整轮），只有掉一半以上或取不到基线才返回原因。"""
     if not enabled():
         return None
     now = time.time()
@@ -120,8 +120,13 @@ def problem(root: Path | None = None) -> str | None:
         if r["stop"]:
             v = r["stop"]
             break
-        if r["restore"]:
-            v = f"{r['msgs'][0] if r['msgs'] else name}：被删的 {len(r['restore'])} 行本机检出里已没有，本轮不落，等人核（登进 {VERIFIED}）"
-            break
+        if r["restore"]:                   # 只补回被删的行照旧挡，不停整轮（协调者 12-25）：补到本机检出副本里，未核的删行只影响那几格；不设期限，登了提交号才放
+            have = set(_lines(f.read_text(encoding="utf-8")))
+            add = [x for x in r["restore"] if x not in have]
+            if add:
+                with open(f, "a", encoding="utf-8") as fh:
+                    fh.write("\n" + "\n".join(add) + "\n")
+                import sys
+                print(f"⚠ 删行闸：{'；'.join(r['msgs'])}；被删的 {len(add)} 行补回本机检出的 {name}，照旧挡着，核过把提交号登进 {VERIFIED} 才放", file=sys.stderr)
     _cache["t"], _cache["v"] = now, v
     return v
