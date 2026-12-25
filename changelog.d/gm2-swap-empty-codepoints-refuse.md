@@ -1,1 +1,0 @@
-- 修：换包（merge）读到空的码位归一表时直接拒跑（原来只在说明里记一句、按字面比继续跑，把只差码位的格当机器改字）。本书确实没有码位表时设 `GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>` 放行；collect／land-web（merge=False）不受影响。先确认工作区已 `guji db pull`（码位表在 `config/codepoints.yaml` 与 `books/<册>.yaml`）。
