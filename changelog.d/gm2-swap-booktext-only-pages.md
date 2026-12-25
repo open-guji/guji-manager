@@ -1,1 +1,0 @@
-- 换包「原本 0 格的页」换进新字后标点检查死结：book-text `scripts/punct_pending.tsv`（册路径／页／记于／理由）列出的页不触发「整段漏标」失败、只提示待补；补完仍留在清单里就失败要求删行；`swap book-text` 在这些页自己记清单（`record_punct_pending`），只限换包新进格的页，不整册豁免。检查脚本已推 book-text dev（3fd1309fb2）。
