@@ -159,12 +159,9 @@ def _allowed_cards() -> set[str]:
 
 
 def _is_owner_vote(v: dict) -> bool:
-    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份。"""
-    from .. import owner_ids as O
-    from ..voter import is_owner_by
-    voter = str(v.get("voter") or "")
-    return voter in O.member_codes() or voter in O.anon_ids() or voter in O.owner_anon_map() or is_owner_by(v.get("_by")) \
-        or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
+    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份；实现在 voter.is_owner_vote（避免 voter↔web_votes 循环引用）。"""
+    from ..voter import is_owner_vote
+    return is_owner_vote(v)
 
 
 # 切分档票里字算数的点选来源（kaiyuanguji-web ProofingPanel：cand 候选按钮、alt 相似字、custom 自己写、symbol 旧版特殊符号行）；

@@ -94,9 +94,9 @@ def test_anon_blocked_by_number_and_lookup_failure(monkeypatch):
 def test_norole_owner_vote_still_lands_by_default(monkeypatch):
     """无 role 缺省不落，但用户本人（登记的本人会员号／匿名号）的老票照落（GM4 12-25：殿本本人票 488＋983 张）；别人的无 role 票不落。"""
     monkeypatch.delenv("GUJI_NOROLE_OLD_LAND", raising=False)
-    from guji_manager.feedback import web_votes as WV
-    monkeypatch.setattr(WV, "_is_owner_vote", lambda v: v.get("voter") == MEM)
+    from guji_manager import voter as VV0
+    monkeypatch.setattr(VV0, "is_owner_vote", lambda v: v.get("voter") == MEM)
     assert may_land(vote())                                   # 本人会员号，无 role：照落
     assert not may_land(vote(voter=_code("ABCDEFG")))         # 别的会员，无 role：缺省不落
-    monkeypatch.setattr(WV, "_is_owner_vote", lambda v: (_ for _ in ()).throw(RuntimeError("名单读不到")))
+    monkeypatch.setattr(VV0, "is_owner_vote", lambda v: (_ for _ in ()).throw(RuntimeError("名单读不到")))
     assert not may_land(vote())                               # 认不出本人＝不落

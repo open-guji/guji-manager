@@ -165,6 +165,15 @@ def anon_old_blocked(v: dict) -> str | None:
     return None
 
 
+def is_owner_vote(v: dict) -> bool:
+    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。本人名单读不到会抛错，调用方按「认不出」处理。
+    放在 voter 里、web_votes 去调它：反过来 voter 调 web_votes 会成 import 环（test_import_cycles）。"""
+    from . import owner_ids as O
+    voter = str(v.get("voter") or "")
+    return voter in O.member_codes() or voter in O.anon_ids() or voter in O.owner_anon_map() or is_owner_by(v.get("_by")) \
+        or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
+
+
 def may_land(v: dict) -> bool:
     """这一票能不能不经 editor 确认直接落字（写人裁事件、改 book-text）。
 
@@ -174,9 +183,8 @@ def may_land(v: dict) -> bool:
         # 无 role＝网站 12-12 以前的老票。服务端 12-12 起按登录身份写 role（请求体不采信、只有 /v1/web/vote 一条写路径，Web 12-25 答），之后无 role 的新票为 0，
         # 所以「无 role 不落」改成缺省（根治核查 14.6：读者单人意见不得批量升人裁）；要对账落老票的一趟显式设 GUJI_NOROLE_OLD_LAND=1（GM4）。
         if os.environ.get("GUJI_NOROLE_OLD_LAND") != "1":
-            from .feedback.web_votes import _is_owner_vote      # 用户本人的会员号／匿名号的老票也没有 role：先按提交者认本人，本人照旧（GM4 12-25：殿本 488＋983 张）
-            try:
-                if not _is_owner_vote(v):
+            try:                                                 # 用户本人的会员号／匿名号的老票也没有 role：先按提交者认本人，本人照旧（GM4 12-25：殿本 488＋983 张）
+                if not is_owner_vote(v):
                     return False
             except Exception:                                    # noqa: BLE001  本人名单读不到＝认不出本人，宁拦不放
                 return False
