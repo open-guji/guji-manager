@@ -261,8 +261,24 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     return "写", "", old.id, {"old": old, "payload": pl}
 
 
+#: 决定接口（worker service/decision.ts ID_RE）的 id 规则：ASCII、≤80 字符。老批名带汉字／过长时补写件的 id 用批名短哈希代替
+_ID_OK = __import__("re").compile(r"^[A-Za-z0-9_.:~-]{1,80}$")
+
+
+def safe_event_id(batch: str, seq: int) -> str:
+    """补写件的事件 id：``evt_<批>_<序号>`` 合接口规则就照旧；不合（批名含汉字或太长）改成 ``evt_h<批名 sha1 前 12 位>~basis_<序号>``，
+    同一批同一序号重跑 id 不变。批名（batch 字段）和 supplement_of 照旧指向老批，撤批连带撤补写仍按 batch／supplement_of 认，不靠 id。"""
+    eid = f"evt_{batch}_{seq:06d}"
+    if _ID_OK.match(eid):
+        return eid
+    import hashlib
+    return f"evt_h{hashlib.sha1(batch.encode('utf-8')).hexdigest()[:12]}~basis_{seq:06d}"
+
+
 def _write_check(log, e) -> str | None:
     """新事件写入前的校验（同 ``EventLog.append``：严格来源三字段；同 datastore.event_check：模型／级别组合）；不过返回原因。"""
+    if not _ID_OK.match(str(e.id)):
+        return f"事件 id「{e.id}」不合决定接口规则（ASCII、≤80）"
     try:
         if hasattr(log, "_strict_provenance"):
             log._strict_provenance([e])
@@ -294,6 +310,9 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                 seq_of[b] = log.latest_seq(b)
             seq_of[b] += 1
             e = make_event(b, seq_of[b], "confirm", old.target, plan["payload"], actor=old.actor, ts=now)
+            _sid = safe_event_id(b, seq_of[b])
+            if _sid != e.id:
+                e = e.model_copy(update={"id": _sid})
             bad = _write_check(log, e)               # 干跑也过写入时的同一道来源／模型校验，免得干跑说可写、真写才拒
             if bad:
                 seq_of[b] -= 1
