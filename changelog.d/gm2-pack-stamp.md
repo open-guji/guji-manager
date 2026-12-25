@@ -1,1 +1,0 @@
-- `swap book-text` 落书文时在 `<版本目录>/lineage/packs/<册>.jsonl` 记下据以落的包切分指纹（cut_sha、页数、cv 版本、时间；不写包标签）。新增 `ops/main_vs_booktext`：比该指纹与 ★main 包切分指纹，三态 一致／不一致／不知道（无记录的旧册），例外册见 `tools/dianjiao/main_audit_例外.tsv`。`guji swap main-audit`（按 cord 页产物 sha）加不可靠警告。

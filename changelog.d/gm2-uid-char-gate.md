@@ -1,1 +1,0 @@
-- `uid advance` 加入账字对照闸（`uid/char_gate.py`）：一页接了旧号的格里，旧字（book-text）与新切分认出的字不一致 ≥12% 且 ≥6 格，整次不入账并列页号。补 12-14／15 换图重裁包按框就近绑号、无字核对的缺口（后汉书 11:201、30:123 等 18 页错绑）。放行：`GUJI_UID_CHAR_OK=<页,页>`＋`GUJI_UID_CHAR_WHY`；`GUJI_UID_CHAR_GATE=0` 全关。

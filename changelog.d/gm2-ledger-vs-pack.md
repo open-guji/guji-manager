@@ -1,1 +1,0 @@
-- 新增 `ops/ledger_vs_pack.py`：终包 cell_shrink 没有、账里仍现行的格（按「书文在用／可退」分）；`swap book-text` 收尾只告警（结果键 `终包未盖账现行格`）。

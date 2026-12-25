@@ -49,9 +49,11 @@ CELL_MAIN_ONLY = {
     "family_cmd.py": "只查有没有产物文件",
     "feedback/figures.py": "插图页按列字框的并取列的横向范围，主切法",
     "ops/cache_verify.py": "抽查字块缓存在不在，不按格号对字",
+    "ops/ledger_vs_pack.py": "终包的格对账里现行格（终包主切法的格号集合，终包没有备选切法这一说；GM2 12-25）",
     "ops/pack_pages.py": "比切分与 cell_shrink 页文件的格数（漏格），主切法对主切法",
     "ops/products_diff.py": "两个包的主切法格逐列对比",
     "review/cell_shrink_rand.py": "旧版抽样（vol01／vol02）",
+    "swap/finish.py": "只对 cell_shrink/p*.json 文件内容取 sha256 作包指纹，不读格（GM2 12-25）",
     "seg_pin_recheck.py": "整列钉对主切法格的检查（钉打在主切法上）",
     "seg_premain.py": "主切法 SHORT／TALL 质检",
 }

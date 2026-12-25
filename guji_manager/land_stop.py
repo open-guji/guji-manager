@@ -114,6 +114,11 @@ def load() -> tuple[set, set, str | None]:
             _cache.clear()
             return set(), set(), err
         pf, uf, hf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name
+    elif os.environ.get("GUJI_LAND_STOP_DIR"):               # list 模式（land-web 自己先取名单）：读这个目录，不读包内旧文件；缺文件＝读不出＝登记过的书一律不落
+        sd = Path(os.environ["GUJI_LAND_STOP_DIR"])
+        pf, uf, hf = sd / PAGES_F.name, sd / US_F.name, sd / HOLD_F.name
+        if not hf.exists():
+            return set(), set(), f"停落名单文件缺失（GUJI_LAND_STOP_DIR={sd} 里没有 {HOLD_F.name}）"
     try:
         key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, str(pf), str(uf), str(hf))
     except OSError as e:
@@ -300,6 +305,8 @@ def reviewed_vols() -> set[tuple[str, str]]:
         if err:
             return set()
         f = d / REVIEWED_F.name
+    elif os.environ.get("GUJI_LAND_STOP_DIR"):
+        f = Path(os.environ["GUJI_LAND_STOP_DIR"]) / REVIEWED_F.name
     try:
         return {(c[1], _vol(c[2])) for c in _read(f, 3)}
     except Exception:  # noqa: BLE001 —— 读不出＝没有核过的册＝AI 不落
