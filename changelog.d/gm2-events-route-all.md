@@ -1,1 +1,0 @@
-- guji events route：不给批次名缺省只演练并先列批名条数；要全部路由明写 --all（同 --all-batches）；定时任务（collect）都带批名，无不带筛选的写法。（GM2）

@@ -1,1 +1,0 @@
-- `guji basis-supplement`：补写件的事件 id 必须合决定接口规则（ASCII、≤80）。老批名带汉字或过长（史記 SJ-L4-文意r1~u 等，0.8.145 写 13 格被拒「400 id 无效」）时，id 改成 `evt_h<批名sha1前12位>~basis_<序号>`，同批同序号重跑不变；batch 字段和 supplement_of 照旧指老批，撤批连带仍按它们认。合规的 id 一律不变（已写的不动）；干跑也校验 id。
