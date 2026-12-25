@@ -62,7 +62,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
                                 "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
@@ -81,7 +81,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                 with open(d / (f.name + ".part"), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
