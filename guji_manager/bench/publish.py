@@ -185,8 +185,33 @@ def history(bench: str, book: str, conn=None, limit: int = 20, all_status: bool 
     return [dict(zip(keys, row)) for row in cur.fetchall()]
 
 
+def _gold_change_ok(d: dict, c: dict, e: dict, version: str, conn, gold_change: dict | None) -> str:
+    """「不可比」只因 n 不同、且是金标变更的重基线时放行（CV2 12-25，选 A）。返回写进 note 的说明；不满足就抛 ValueError。
+    条件（都要）：①调用方带了 `--gold-change-old`（gold_change 给出旧 cv 臂同金标的样本数）；②不可比只有 n 相差一项（册集合不同照拒）；
+    ③本次金标与基线金标确实不同；④旧、新两臂在同一金标下样本数一致。"""
+    why = str(c.get("reason") or "")
+    if not gold_change:
+        raise ValueError(f"不可比的结果不升基线（{why}）")
+    if "册集合不同" in why:
+        raise ValueError(f"不可比的结果不升基线（{why}；册集合不同不属金标变更放行）")
+    try:
+        from .baseline import find, gold_changed
+        base = find(d["bench"], d["book"], version, conn=conn)
+        gch = gold_changed(e, base or {}, None) if base else None
+        if gch is None and base:
+            gch = bool(str(e.get("dataset") or "") and str(e.get("dataset")) != str(base.get("dataset") or ""))
+    except (Exception, SystemExit):  # noqa: BLE001
+        gch = None
+    if not gch:
+        raise ValueError(f"不可比的结果不升基线（{why}；金标没变或核不了，不按金标变更放行）")
+    n, n_old = d.get("n"), gold_change.get("n_old_arm")
+    if n is None or n_old is None or n != n_old:
+        raise ValueError(f"不可比的结果不升基线（{why}；新旧两臂同金标样本数不一致：新 {n}，旧臂 {n_old}）")
+    return f"；金标变更重基线（样本数 {c.get('n_base')}→{n}，新旧 cv 两臂同金标样本数一致）"
+
+
 def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = None,
-                   accept_regressed: bool = False) -> tuple[str, str, list]:
+                   accept_regressed: bool = False, gold_change: dict | None = None) -> tuple[str, str, list]:
     """一张 ok 结果升为 `version` 基线要写的语句（只读库、不写）：→ (run_id, 改／新写, [(sql, params)…])。
     语句可重放：UPDATE 的 note 已含本条说明就不再追加，INSERT 撞 run_id 不动——单批失败整批重试不会写重。"""
     from .baseline import is_formal
@@ -207,12 +232,13 @@ def _promote_stmts(d: dict, version: str, job: int, conn, ran_at: str | None = N
             _c = comparability(d, find(d["bench"], d["book"], version, conn=conn))
         except (Exception, SystemExit):  # noqa: BLE001 —— 查不到基线不拦（旧行没有这个判断）
             _c = None
-    if isinstance(_c, dict) and _c.get("state") == "不可比":       # 无基线的可以升（首个基线）；册集合／n 对不上的不升
-        raise ValueError(f"不可比的结果不升基线（{_c.get('reason')}）")
     e = d.get("env") or {}
+    gc_note = ""
+    if isinstance(_c, dict) and _c.get("state") == "不可比":       # 无基线的可以升（首个基线）；册集合／n 对不上的不升
+        gc_note = _gold_change_ok(d, _c, e, version, conn, gold_change)     # 金标变更重基线的明确放行（CV2 12-25）；不满足就抛
     who = os.environ.get("GUJI_ACTOR") or "?"
     note = (f" [由护栏单 #{job} 升为 v{version} 基线（{who}），原 cv {e.get('cv')}"
-            + ("；变差经用户点卡认可" if st == "regressed" else "") + "]")
+            + ("；变差经用户点卡认可" if st == "regressed" else "") + gc_note + "]")
     cur = conn.cursor()
     cur.execute(f"SELECT run_id FROM {TABLE} WHERE bench = %s AND book = %s AND cv_git = %s AND status = %s "
                 f"ORDER BY ran_at DESC LIMIT 1", (d["bench"], d["book"], e.get("cv_git"), d.get("status")))
@@ -308,7 +334,8 @@ def mark_set(conn, version: str, status: str, *, tag_tree: str | None = None, n:
 
 
 def promote_many(items: list[tuple[dict, int]], version: str, *, tag_tree: str | None = None, conn=None,
-                 batch: int | None = None, sleep=None, accept_regressed: bool = False) -> list[tuple[int, str, str]]:
+                 batch: int | None = None, sleep=None, accept_regressed: bool = False,
+                 gold_change: dict | None = None) -> list[tuple[int, str, str]]:
     """整批升基线（CV0 12-01：D1 overloaded 两次让整批回滚）：先记 v<version> 标记 writing，每 `batch` 张一批写、
     单批失败只重试该批（语句可重放），全部写完才把标记改 done（护栏只认 done 的版本）。→ [(单号, run_id, 改／新写)]。"""
     if conn is None:
@@ -320,7 +347,8 @@ def promote_many(items: list[tuple[dict, int]], version: str, *, tag_tree: str |
     out = []
     for k in range(0, len(items), batch):
         part = items[k:k + batch]
-        plan = [(job, *_promote_stmts(d, version, job, conn, accept_regressed=accept_regressed)) for d, job in part]
+        plan = [(job, *_promote_stmts(d, version, job, conn, accept_regressed=accept_regressed,
+                                      gold_change=(gold_change or {}).get(job))) for d, job in part]
 
         def go():
             with conn.transaction():
