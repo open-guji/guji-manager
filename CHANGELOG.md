@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.172] - 2026-12-25
+
+> 发版说明（GM2）：0.8.172 ＝ 0.8.171＋两笔：①land-web 里 editor／reviewer／admin 会员票默认也不盖用户本人的人裁（ZM，用户 12-25 定）；②basis-supplement 收尾提示改 decision push，from-events 读到决定行格式的文件直接说明。仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- basis-supplement --apply 的收尾提示改成实际写出的文件路径＋`guji decision push <ws>`（写的是决定行，不走 from-events）；`guji decision from-events` 读到决定行格式的文件时直接说明「请用 decision push」，不再报缺 cellKey。
+- PATCH（12-25，ZM）：land-web 的「别人的票不盖本人人裁」默认也管 editor／reviewer／admin 的会员票（用户 12-25 定）；不落的票进 slow／待核清单。`GUJI_STAFF_NO_OVERRIDE_OWNER=0` 可关（仅回放对照）。
+
 ## [0.8.171] - 2026-12-25
 
 > 发版说明（GM2）：0.8.171 ＝ 0.8.170＋三笔：①开着的待审卡不落 AI 字，对 u 为空的卡也认（按册＋格址匹配；land-web／collect 都读）；②pending add 查不到身份账的格缺省拒绝开卡（加 --allow-no-u 才开）；③basis-supplement 对 ~u 批老事件缺 target.key 的，按 u 到现行 book-text 取当前格号填上（取不到、或页在停落名单就拒收单列，不照抄旧键）。仍请设 GUJI_DATA_SNAPSHOT=0。
