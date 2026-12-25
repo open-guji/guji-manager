@@ -828,8 +828,31 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     return dict(rep)
 
 
+def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
+    """新包每格 char_decide 的首位字 {格号(不带册号): 字}（不论放没放行）；读不到包返回 None。"""
+    try:
+        pd = pack_dir_of(ws, chapter) if ws is not None else None
+    except (TypeError, ValueError):
+        pd = None
+    if pd is None:
+        return None
+    out: dict[str, str] = {}
+    try:
+        for f in sorted((pd / "char_decide").glob("p*.json")):
+            raw = json.loads(f.read_text(encoding="utf-8"))
+            for c in (raw.get("char_decide") or raw).get("columns") or []:
+                for ch in c.get("chars") or []:
+                    i, v = str(ch.get("id") or ""), ch.get("char")
+                    if v and i.count(":") >= 3:
+                        out[i.split(":", 1)[1]] = v
+    except (OSError, ValueError):
+        return None
+    return out or None
+
+
 def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | None = None,
-                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None) -> list:
+                        blank_seats: set[str] | frozenset[str] = frozenset(), norm=None, kept: list | None = None,
+                        tops: dict[str, str] | None = None, same=None) -> list:
     """新单上的待审格落完还是 □（现行和新包都没字）：写首选字、去 lacuna（sheldon 11-09／11-18 定：book-text 只录首选字，
     待审格不显示阙文；只有审过定阙的格才是阙文）。``pending`` 是 {格号: 待审条目}（``pending_cells_of``）才做；
     只给格号集合（旧调用方、测试）时无从取首选字，不动。人裁／手改保护的格不动。
@@ -859,9 +882,16 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         ch, _src = first_choice(e)
         if ch is None:
             continue
-        if str(e.get("pending_reason") or "").startswith("seg_") and not os.environ.get("GUJI_SWAP_FILL_SEG_CARDS"):
-            # 12-25（三国志 14 6:2:1 u685「普」，图是「洗」）：切分类待审卡（seg_defect／seg_col_unaligned…）是对**旧切框**出的，
-            # 换包后这格框已换，卡上的首选字是旧框的字，不写进新格，留 □ 挂待审（放行：GUJI_SWAP_FILL_SEG_CARDS=1）
+        _top = (tops or {}).get(a)
+        if _top is not None:
+            # 12-25（CV0 要求，三国志 14 6:2:1 u685 卡首选「普」、新包首位「洗」）：首选字与新包该格首位不一致不写，留 □ 挂待审
+            # （卡可能是旧框的；异体登记对按 ``same`` 算一致）；放行 GUJI_SWAP_FILL_TOP_DIFF=1
+            if not (ch == _top or (same is not None and same(ch, _top))) and not os.environ.get("GUJI_SWAP_FILL_TOP_DIFF"):
+                if kept is not None:
+                    kept.append((a, ch, f"pack_top_differs:{_top}"))
+                continue
+        elif str(e.get("pending_reason") or "").startswith("seg_") and not os.environ.get("GUJI_SWAP_FILL_TOP_DIFF"):
+            # 包里读不到这格首位时，切分类卡（seg_*）是对旧框出的，保守不写
             if kept is not None:
                 kept.append((a, ch, "seg_card_stale"))
             continue
@@ -2349,7 +2379,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
-        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only)
+        filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
+                                     tops=pack_top_chars(ws, chapter), same=same)
         if filled:
             chars["pending_first_choice"] = filled
         if ref_only:
