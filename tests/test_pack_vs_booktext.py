@@ -127,11 +127,12 @@ def test_stacked_cells_align_with_subcells_both_ways():
     assert P.page_report(cols2, {"03:35:3:14": 9}, {9: "十"}, 1)["E_cells"] == []
 
 
-def test_e3_skips_seal_blank_ink_excluded_cells():
+def test_e3_skips_blank_ink_excluded_keeps_seal_cells():
     cols = [{"col": 1, "chars": [
         {"id": "1:1:1", "char": None, "admit": False, "doubts": ["lane_seal"]},
         {"id": "1:1:2", "char": None, "admit": False, "doubts": ["blank_ink"]},
         {"id": "1:1:3", "char": None, "admit": False, "doubts": ["excluded"]},
         {"id": "1:1:4", "char": None, "admit": False, "doubts": ["occluded"]}]}]
     r = P.page_report(cols, {"1:1:1": 1, "1:1:2": 2, "1:1:3": 3, "1:1:4": 4}, {}, 0)
-    assert [c["id"] for c in r["E3_cells"]] == ["1:1:4"]
+    assert [c["id"] for c in r["E3_cells"]] == ["1:1:1", "1:1:4"]
+    assert r["E3_cells"][0]["why"].startswith("印章")
