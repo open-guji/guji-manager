@@ -973,17 +973,24 @@ def test_variant_form_approx_payload():
     assert not L.same_ruling({"shape": "天", "approx": True}, _v())     # 重投去掉勾选＝撤标记：要写不带 approx 的新人裁
 
 
-def test_staff_vote_vs_owner_gate_off_by_default(monkeypatch):
-    """editor 票与本人人裁不同：缺省不拦（editor 按人裁同级、最新为准）；GUJI_STAFF_NO_OVERRIDE_OWNER=1 才拦、挂待核（12-25，等用户定）。"""
+def test_staff_vote_vs_owner_gate_on_by_default(monkeypatch):
+    """editor／reviewer／admin 的会员票与本人人裁不同：缺省不落、挂待核（用户 12-25 定，别的会员的票不能盖本人人裁）；本人票照旧最新为准；
+    GUJI_STAFF_NO_OVERRIDE_OWNER=0 才关（回放对照用）。"""
+    from guji_manager.owner_ids import member_codes as _m
+    OWNER_MEMBER_CODES = _m()
     owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
     staff = _v(u=19, a="2:2:8", char="之", role="editor", voter="fake01HX")
     monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
-    assert L.reader_vs_owner(staff, owner) is None
-    monkeypatch.setenv("GUJI_STAFF_NO_OVERRIDE_OWNER", "1")
     why = L.reader_vs_owner(staff, owner)
     assert why and "待核" in why
+    for role in ("reviewer", "editor", "admin"):
+        assert L.reader_vs_owner({**staff, "role": role}, owner)
     assert L.reader_vs_owner({**staff, "char": "天"}, owner) is None                        # 字相同不算冲突
-    assert L.reader_vs_owner({**staff, "role": "member"}, owner) is None                   # 非 staff 角色这条开关不管
+    assert L.reader_vs_owner({**staff, "role": "member"}, owner) is None                   # 非 staff 角色这条不管
+    assert L.reader_vs_owner({**staff, "voter": next(iter(OWNER_MEMBER_CODES))}, owner) is None   # 本人的号（即使是 editor）照旧以最新为准
+    assert L.reader_vs_owner(staff, {**owner, "level": "reader"}) is None                  # 对方不是本人人裁
+    monkeypatch.setenv("GUJI_STAFF_NO_OVERRIDE_OWNER", "0")
+    assert L.reader_vs_owner(staff, owner) is None
 
 
 def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
