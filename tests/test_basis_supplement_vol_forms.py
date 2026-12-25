@@ -69,5 +69,6 @@ def test_is_ai_level_reads_llm_source_with_basis_class(monkeypatch):
     monkeypatch.setattr(levels, "event_level", lambda e: None)
     mk = lambda p: NS(payload=p)
     assert BS._is_ai_level(mk({"level": "ai", "basis_class": "文意"}))
-    assert not BS._is_ai_level(mk({"level": "ai"}))                      # 没 basis_class 不认
+    assert BS._is_ai_level(mk({"level": "ai"}))                          # 待补的老事件没有 basis_class，只看 level=ai
+    assert not BS._is_ai_level(mk({"channel": "llm"}))
     assert not BS._is_ai_level(mk({"level": "human", "basis_class": "文意"}))

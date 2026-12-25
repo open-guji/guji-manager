@@ -105,13 +105,13 @@ def _target_update_for_key(key: str) -> dict:
 
 
 def _is_ai_level(e) -> bool:
-    """补依据命令读 AI 级事件：``event_level`` 认 ai，或事件自带 ``level=ai`` 且有 basis_class（source=llm 的老事件 event_level 一律当模型判断返回 None，
+    """补依据命令读 AI 级事件：``event_level`` 认 ai，或事件自带 ``level=ai``（source=llm 的老事件 event_level 一律当模型判断返回 None，
     12-24 按 CV0 清单改级的 187 行脉经事件就是这样，补依据读口认不出；CV0 12-25 定：只改这个读口，basis_class 仍过现行核验）。"""
     from .feedback.levels import event_level
     if event_level(e) == "ai":
         return True
     p = getattr(e, "payload", None) or {}
-    return str(p.get("level") or "") == "ai" and bool(p.get("basis_class"))
+    return str(p.get("level") or "") == "ai"          # 待补的老事件本来没有 basis_class，所以只看 payload.level=ai（脉经 8 格；补写件仍过现行核验）
 
 
 def _ev_u(e):
