@@ -68,7 +68,8 @@ def audit_books(ws: str, book_text: Path, text_id: str, books: list[str], root: 
 def write_report(ws: str, rows: list[dict]) -> Path:
     out = Path(ws) / "reports" / "_main_audit.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["册\t★main包\t状态\t页数\t不一致页数\t不一致页\t不一致页上格数"]
+    lines = ["# 口径不可靠（cord 页产物 sha），仅供参考，见 ops/main_vs_booktext",
+             "册\t★main包\t状态\t页数\t不一致页数\t不一致页\t不一致页上格数"]
     for r in rows:
         lines.append("\t".join(map(str, (r["book"], r["label"], r["status"], r["pages"], len(r["bad_pages"]),
                                             ",".join(map(str, r["bad_pages"])), r["bad_cells"]))))
@@ -77,6 +78,8 @@ def write_report(ws: str, rows: list[dict]) -> Path:
 
 
 def cmd_main_audit(a, books: list[str]) -> int:
+    print("⚠ main-audit 按 cord 页产物 sha 比，口径与包文件对不上，「不一致」不等于切分不同、「一致」也不保证（GM2 12-25 核过）；"
+          "要判书文是否跟着 ★main，用 python3 -m guji_manager.ops.main_vs_booktext（比换包时记下的包切分指纹，旧册报「不知道」）", file=sys.stderr)
     root = Path(os.environ.get("GUJI_MAIN_AUDIT_ROOT") or (Path.home() / "main-audit"))
     rows = audit_books(str(Path(a.workspace).resolve()), Path(a.book_text), a.text_id, books, root)
     for r in rows:

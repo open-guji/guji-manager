@@ -37,6 +37,64 @@ def store_table(vdir: Path, tsv: Path, book: str, run: str) -> Path:
     return dst
 
 
+PACK_DIR = "lineage/packs"
+
+
+def pack_cut_sha(pack_dir: Path) -> tuple[str, int] | None:
+    """包切分的内容指纹：cell_shrink/p*.json 各文件 sha256 按文件名排序后再取 sha256；返回 (指纹, 页数)。没有 cell_shrink 返回 None。
+    只看切分文件内容，不含标签、时间，所以「书文据以落的包」和「★ main 包」只要切分文件逐页相同就得同一个值。"""
+    import hashlib
+    d = Path(pack_dir) / "cell_shrink"
+    fs = sorted(d.glob("p*.json")) if d.is_dir() else []
+    if not fs:
+        return None
+    h = hashlib.sha256()
+    for f in fs:
+        h.update(f.name.encode() + b":" + hashlib.sha256(f.read_bytes()).hexdigest().encode() + b"\n")
+    return h.hexdigest(), len(fs)
+
+
+def store_pack_stamp(vdir: Path, book: str, pack_dir: Path | None, at: str) -> Path | None:
+    """换包落书文时记下「据以落的包」的切分指纹：``<版本目录>/lineage/packs/<册>.jsonl`` 追加一行 {cut_sha, pages, cv, at}。
+    book-text 是公开仓：只写指纹、页数、cv 版本号（取自包标签的 ``cvX.Y.Z`` 前缀）和时间，**不写包标签**（标签里可能带人员代码）。
+    与上一行指纹相同不重复写。读不到包返回 None（审计报「不知道」，不猜）。"""
+    if pack_dir is None:
+        return None
+    r = pack_cut_sha(pack_dir)
+    if r is None:
+        return None
+    import json, re
+    cv = ""
+    try:
+        lab = json.loads((Path(pack_dir) / ".pack.json").read_text(encoding="utf-8")).get("label") or ""
+        m = re.match(r"cv(\d+\.\d+\.\d+)", lab)
+        cv = m.group(1) if m else ""
+    except (OSError, ValueError):
+        pass
+    dst = Path(vdir) / PACK_DIR / f"{book}.jsonl"
+    last = None
+    if dst.exists():
+        ls = [x for x in dst.read_text(encoding="utf-8").splitlines() if x.strip()]
+        last = json.loads(ls[-1]) if ls else None
+    if last and last.get("cut_sha") == r[0]:
+        return dst
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with open(dst, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps({"cut_sha": r[0], "pages": r[1], "cv": cv, "at": at}, ensure_ascii=False) + "\n")
+    return dst
+
+
+def read_pack_stamp(vdir: Path, book: str) -> dict | None:
+    """最近一次换包记下的包指纹；旧册没记（或读不了）返回 None。"""
+    import json
+    f = Path(vdir) / PACK_DIR / f"{book}.jsonl"
+    try:
+        ls = [x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        return json.loads(ls[-1]) if ls else None
+    except (OSError, ValueError):
+        return None
+
+
 def read_table(path: Path) -> list[dict]:
     with open(path, encoding="utf-8") as fh:
         return list(csv.DictReader(fh, delimiter="\t"))
