@@ -67,3 +67,13 @@ def test_settle_sync_does_not_close_cards_on_listed_pages(lst, monkeypatch, tmp_
     from guji_manager import land_stop
     assert land_stop.check("988g25ri0x", "8", 120, 5)        # 名单页
     assert land_stop.check("988g25ri0x", "8", 121, 5) is None
+
+
+def test_fix_list_skips_listed_page(lst, tmp_path):
+    from guji_manager.swap import booktext as B
+    old = {"pages": [{"columns": [{"cells": [{"a": "120:1:1", "c": "甲", "u": 1}, {"a": "121:1:1", "c": "乙", "u": 2}]}]}]}
+    f = tmp_path / "fix.tsv"
+    f.write_text("书\t册\tu\t现字\t新字\t依据\n后汉书\t8\t1\t甲\t丙\t依据A\n后汉书\t8\t2\t乙\t丁\t依据B\n", encoding="utf-8")
+    ok, notes, errs = B.load_fix_list(str(f), "后汉书", 8, old, ws_id="988g25ri0x")
+    assert ok == {"121:1:1": ("乙", "丁")} and not errs and any("停落名单" in n for n in notes)
+    assert B.load_fix_list(str(f), "后汉书", 8, old)[0].keys() == {"120:1:1", "121:1:1"}      # 不给 ws_id＝旧行为
