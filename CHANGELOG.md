@@ -2,6 +2,18 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.164] - 2026-12-25
+
+> 发版说明（GM2）：0.8.164 ＝ dev 头整体。要点：①basis-supplement 老事件无 level 时以中心库级别为准、book 为空补册号（actor=user 的按人裁、不升 AI）；②换包空码位表要书里明写 no_codepoints 才放行；③stale_check 只读核对；④换包保旧页建目录修复。
+
+- basis-supplement：无 level 的老事件若 actor=user，不借中心库同格 level=ai 升成 AI，一律按人裁看、跳过（GM2 复审 657f662f，总管 12-25）；补测 book 为空而格键册号对不上时不补册号、不放。
+- 新增只读命令 python3 -m guji_manager.ops.stale_check <工作区id> <数据目录> <out.tsv> [--all] [--looks 看图.tsv]：用户最晚人裁 vs 在用刻例（CV4 脚本并入）。一律按「书＋册＋u」；整簇带出（via=cluster_follow/cluster_unknown）单列，不下算不算人裁的结论；--looks 给了才判库标＝图／≠图。(GM2 12-25)
+- evict_void 撤例作废：同时写 glyph.db 的 evictions 表（push 按 glyph.db 重导 store，只写 jsonl 会被冲掉）并与 jsonl 对账（--db，缺省 store 上一级的 glyph.db）；端到端测试 作废→重导→读回仍在。防重推闸不变。(GM2 12-25，CV0)
+- seg model-check：清单加「少字」列，两字并一框也算丢字（94a0a79b）。
+- 换包保旧页（kept_old_pages）：out_dir 还没建就写 kept_old_pages.tsv 会 FileNotFoundError，先建目录（12-25 汉书 07 整册干跑发现）。
+- 空码位表闸：书里明写「本书无码位表」才长期放行（`config/book_defaults.yaml` 或 `books/<册>.yaml` 加 `no_codepoints: <理由>`，`charnorm.no_codepoints_declared` 读）；读不到、没写一律照拒；单次放行仍用 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>（也同时满足旧的 NO_NORM_REASON 那道闸，不用设两个）。
+- basis-supplement：老事件（actor=model、payload 无 level，如史記 11-27 SJ-ai-release）本地认不出 AI 级时，以中心库同格 level=ai 为准，两边都没有仍拒；老事件 book 为空时补写件的册号取格键／anchor／清单行（原先空册号让写前核包整批拒写）；apply 后提示改为 guji decision from-events。
+
 ## [0.8.163] - 2026-12-25
 
 > 发版说明（GM2）：0.8.163 ＝ dev 头整体。要点：①collect 的 AI 落字也过开着的待审卡闸（与 land-web 共用 card_blocks_ai，卡最后动作晚于 AI 裁定才拦；AI 时间取裁定库与决定表放行行的最晚者；真数据：卡早于 AI 的照落，殿本 6／脉经 25／史記 12 格属此类，晚于 AI 才拦）；②撤例作废命令（evict_void）与推库闸只放单上、指向真撤例行的作废记录（CV0 核过 cv lookup 与 Worker 不把作废行当新撤例）；③换包「先核再填」清单与对照闸；④pin_level 并入「已作废且无现行人裁」的格（只影响检查与报告读口，GUJI_VOIDED_NONHUMAN=0 可关）；⑤换包读到空的码位归一表就拒跑（换包前先 guji db pull，本书确实没有码位表才设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=理由；只在单测和模拟书上验过，真册干跑由「让换包落地」线跟进）。

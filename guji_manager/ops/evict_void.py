@@ -7,7 +7,7 @@
 
 单（TSV，带表头）：``ws  instance_id  orig_at  why  by``——按刻例号逐条，写明原停用记录（orig_at）、作废理由、操作人，五列都必填；
 任何一行缺字段、ws 与 ``--ws`` 不同、找不到那条原撤例行、已经作废过——**整批拒，一行都不写**。缺省干跑；``--apply`` 才写：
-写前整份备份 ``evictions.jsonl``，写后读回核对（原行一字不变、新增行与计划一致）。只写本机文件，推库由别的线走 ``guji db push --with-glyph``。
+写前整份备份 ``evictions.jsonl``，写后读回核对（原行一字不变、新增行与计划一致）。只写本机文件，推库由别的线走 ``guji db push --with-glyph``。**同时写 glyph.db 的 evictions 表**（push 按 glyph.db 重导 store，只写 jsonl 会被冲掉）并对账。
 
 CLI：``python -m guji_manager.ops.evict_void --store <glyph_store 目录> --ws <ws> --sheet <单.tsv> [--apply] [--backup-dir <目录>]``
 """
@@ -82,6 +82,48 @@ def read_evictions(path) -> list[dict]:
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+def read_db_evictions(db_path) -> list[dict]:
+    """本机 glyph.db 的 evictions 表（``guji db push --with-glyph`` 按它重导 store，只写 jsonl 会被冲掉，GM2 12-25 实测）。"""
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
+        return [{"instance_id": a, "char": b, "reason": r, "at": t}
+                for a, b, r, t in c.execute("SELECT instance_id, char, reason, at FROM evictions ORDER BY at")]
+
+
+def merge_evictions(jsonl_rows: list[dict], db_rows: list[dict]) -> list[dict]:
+    """两边撤例行并集（按 实例号＋at 数字串去重）：规划按并集看，写时两边都写。"""
+    seen, out = set(), []
+    for e in list(jsonl_rows) + list(db_rows):
+        k = (e.get("instance_id"), _digits(e.get("at")))
+        if k not in seen:
+            seen.add(k)
+            out.append(e)
+    return out
+
+
+def apply_db(db_path, adds: list[dict]) -> dict:
+    """把作废行也写进 glyph.db 的 evictions 表（``INSERT OR IGNORE``，主键 instance_id+at），写后读回核对。"""
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(str(db_path))) as c:
+        c.executemany("INSERT OR IGNORE INTO evictions (instance_id, char, reason, at) VALUES (?,?,?,?)",
+                      [(a["instance_id"], a.get("char"), a["reason"], a["at"]) for a in adds])
+        c.commit()
+    got = {(e["instance_id"], _digits(e["at"]), e["reason"]) for e in read_db_evictions(db_path)}
+    miss = [a["instance_id"] for a in adds if (a["instance_id"], _digits(a["at"]), a["reason"]) not in got]
+    if miss:
+        raise RuntimeError(f"读回核对不过：glyph.db evictions 里缺 {miss[:5]}")
+    return {"written_db": len(adds)}
+
+
+def reconcile(store_dir, db_path) -> list[str]:
+    """对账：jsonl 与 glyph.db 的作废记录必须一一对应；返回不一致的实例号清单（空＝一致）。"""
+    j = {(e["instance_id"], _digits(e.get("at"))) for e in read_evictions(Path(store_dir) / "evictions.jsonl") if void_of(e.get("reason"))}
+    d = {(e["instance_id"], _digits(e.get("at"))) for e in read_db_evictions(db_path) if void_of(e.get("reason"))}
+    return sorted({i for i, _ in j ^ d})
+
+
 def plan(rows: list[dict], evictions: list[dict], ws: str, *, now: str | None = None) -> list[dict]:
     """逐条核对单；任何一条不对整批抛 ``VoidSheetRefused``。返回要追加的撤例行（instance_id／char／reason／at）。"""
     bad: list[str] = []
@@ -149,9 +191,15 @@ def main(argv=None) -> int:
     ap.add_argument("--sheet", required=True)
     ap.add_argument("--apply", action="store_true", help="缺省干跑")
     ap.add_argument("--backup-dir", default=None)
+    ap.add_argument("--db", default=None, help="本机 glyph.db（缺省取 store 上一级的 glyph.db，有就两边都写；push 按它重导 store）")
     a = ap.parse_args(argv)
+    db = Path(a.db) if a.db else (Path(a.store).parent / "glyph.db")
+    use_db = db.exists()
     try:
-        adds = plan(read_sheet(a.sheet), read_evictions(Path(a.store) / "evictions.jsonl"), a.ws)
+        ev = read_evictions(Path(a.store) / "evictions.jsonl")
+        if use_db:
+            ev = merge_evictions(ev, read_db_evictions(db))
+        adds = plan(read_sheet(a.sheet), ev, a.ws)
     except VoidSheetRefused as e:
         print(f"✗ {e}", file=sys.stderr)
         return 2
@@ -161,7 +209,16 @@ def main(argv=None) -> int:
         print(f"（干跑，没写；单上 {len(adds)} 条都对得上）")
         return 0
     res = apply(a.store, adds, a.backup_dir or Path(a.store) / "evict_void_backup")
-    print(f"已写 {res['written']} 行，备份 {res['backup']}")
+    if use_db:
+        shutil.copy2(db, Path(res["backup"]).with_name(f"glyph.db.{Path(res['backup']).suffixes[-2].lstrip('.')}.bak"))
+        apply_db(db, adds)
+        bad = reconcile(a.store, db)
+        if bad:
+            print(f"✗ jsonl 与 glyph.db 作废记录对不上：{bad[:5]}", file=sys.stderr)
+            return 3
+    else:
+        print("（没找到 glyph.db：只写了 jsonl，push 会按 glyph.db 重导 store 冲掉它，请用 --db 指定）", file=sys.stderr)
+    print(f"已写 {res['written']} 行（jsonl{'＋glyph.db' if use_db else ''}），备份 {res['backup']}")
     return 0
 
 

@@ -199,3 +199,24 @@ def simplified_to_trad(ch: str | None, cand: str | None) -> bool:
         return VariantMap.load().semantic(ch) == cand
     except Exception:
         return False
+
+
+def no_codepoints_declared(data_dir, book: str | None = None) -> str:
+    """本书是否明写了「没有码位表」：``config/book_defaults.yaml`` 或册 yaml 里有非空的 ``no_codepoints: <理由>``。
+    返回理由；没写、读不到、读失败一律返回空串（换包闸照拒，GM2 12-25：只有书里明写才放，读不到不算）。"""
+    from pathlib import Path
+    import yaml
+    if data_dir is None or not str(data_dir):
+        return ""
+    d = Path(data_dir)
+    files = [d / "config" / "book_defaults.yaml"] + ([d / "books" / f"{book}.yaml"] if book else [])
+    why = ""
+    for f in files:
+        try:
+            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {} if f.exists() else {}
+        except (OSError, yaml.YAMLError):
+            continue
+        v = y.get("no_codepoints") if isinstance(y, dict) else None
+        if isinstance(v, str) and v.strip():
+            why = v.strip()
+    return why

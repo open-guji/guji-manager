@@ -5,6 +5,7 @@
 - 产物的框取终裁视图：`char_decide.alt_cols` 有该列就读备选切分（`alt_cut.pick_columns`）。没墨的空框不算。
 - 比位置，不比格数：多一个框线空格、少一个字，格数正好抵消（17 列真切错，比位置抓 16，比格数抓 8）。
 - 不查：非正文页（目录、职名、表格页，`page_kinds`＋版面闸页型）、不到 `MIN_SHORT` 格的列（列窗量不准）。
+- 「少字」列＝这里书文少几个字：漏框和两字并一框都算，先补这些。
 - 类型分两档。**先看**：漏框、并字、一字两框。**另放**（误报多，不催）：框带进邻字、版框线、多框、整格半格写法不同。
 - 每行带 u、现址、现址框（cord 坐标 [x,y,w,h]，左上原点）、source_rev（该页 cell_shrink 的 cv 提交）。漏框的地方本来没有格，u 留空，
   另给前后格的 u，现址框是模型认为该有字的位置。u 从身份账来，且账里的框要与产物的框对得上才写，对不上写明原因。
@@ -32,7 +33,7 @@ OVERRUN = 0.3          # 框边越过模型的格边这么多个格高才报「�
 WHOLE, WHOLE_WEAK = "整列没框", "整列没框？字少"      # 逐列比对看不见的：整列落在列窗外，或有列窗却一个字都没有
 FIRST = (WHOLE, "漏框", "并字", "一字两框")
 SECOND = (WHOLE_WEAK, "框带进邻字", "版框线", "多框", "整格半格写法不同")
-COLS = ["书", "册", "页:列", "类型", "u", "source_rev", "现址", "框x", "框y", "框w", "框h", "包里的字", "前格u", "后格u", "列文字", "说明"]
+COLS = ["书", "册", "页:列", "类型", "u", "source_rev", "现址", "框x", "框y", "框w", "框h", "包里的字", "少字", "前格u", "后格u", "列文字", "说明"]
 
 
 @dataclass
@@ -65,6 +66,7 @@ class Alarm:
     prev: Box | None = None
     next: Box | None = None
     also: list[Box] = field(default_factory=list)
+    missing: int = 0                     # 这里少几个字
 
 
 def _cover(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -126,6 +128,29 @@ def compare(cells: list[Box], model: list[tuple[str, float, float]]) -> list[Ala
             edge = (up > OVERRUN * h and m[1] <= top + 1) or (dn > OVERRUN * h and m[2] >= bot - 1)
             out.append(Alarm("版框线" if edge else "框带进邻字", p, p.y0, p.y1, p.side, f"上边多 {max(0, up):.0f}、下边多 {max(0, dn):.0f} 像素"))
     return sorted(out, key=lambda a: (a.y0, a.side))
+
+
+def missing(a: Alarm, cells: list[Box], model: list[tuple[str, float, float]]) -> int:
+    """报警处少几个字：并字、漏框的地方连上下各一格，模型有几格、包里只有几框。字挤在一框里也是丢字（书文一框只出一个字），
+    不能只看漏框（脉经「當溫之」的「之」、夹注「寸寸」，12-25）。框只是偏了的数得平，记 0。"""
+    if a.kind not in ("并字", "漏框"):
+        return 0
+    prod = [c for c in cells if c.ink > INK_MIN]
+    mod = [({"char": "f"}.get(k, k), u, v) for k, u, v in model]
+    hit = [m for m in mod if _cover(a.y0, a.y1, m[1], m[2]) >= COVER and (a.side == "f" or m[0] in ("f", a.side))]
+    if not hit:
+        return 0
+    pair = 1 if a.at is not None and a.at.side == "f" and {"a", "b"} <= {m[0] for m in hit} else 0
+    best = 0
+    for s in ("a", "b") if a.side == "f" else (a.side,):
+        ms = sorted((m for m in mod if m[0] in ("f", s)), key=lambda m: m[1])
+        idx = [i for i, m in enumerate(ms) if m in hit]
+        if not idx:
+            continue
+        near = ms[max(0, idx[0] - 1):idx[-1] + 2]
+        y0, y1 = near[0][1], near[-1][2]
+        best = max(best, len(near) - sum(p.side in ("f", s) and y0 <= (p.y0 + p.y1) / 2 <= y1 for p in prod))
+    return max(0, best) + pair
 
 
 def _side(s: str) -> str:
@@ -210,7 +235,10 @@ def check_column(col: dict, gray: np.ndarray, predict: Callable, width: float | 
         return ink(u + dy, v - dy, a0 + dx, a1 - dx, core_dark) > INK_MIN
 
     model = [m for m in model if has_ink(*m)]
-    return compare(cells, model), model
+    got = compare(cells, model)
+    for q in got:
+        q.missing = missing(q, cells, model)
+    return got, model
 
 
 class UidIndex:
@@ -341,7 +369,7 @@ def _row(a: Alarm, col: dict, width: int, book: str, vol: str, page: int, rev: s
         note = f"包里有这格的框，但判成空格（旗 {'、'.join(emp[1]) or '无'}），字进不了书文"
     return {"书": book, "册": vol, "页:列": f"{page}:{col['col']}", "类型": a.kind, "u": u, "source_rev": rev, "现址": addr or here,
             "框x": cord[0], "框y": cord[1], "框w": cord[2], "框h": cord[3],
-            "包里的字": text.get(a.at.cid, "") if a.at else "", "前格u": u_of(a.prev)[0], "后格u": u_of(a.next)[0],
+            "包里的字": text.get(a.at.cid, "") if a.at else "", "少字": a.missing or "", "前格u": u_of(a.prev)[0], "后格u": u_of(a.next)[0],
             "列文字": "".join(text.get(q.get("id") or "", "") for q in col["chars"]), "说明": note}
 
 

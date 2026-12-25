@@ -142,6 +142,31 @@ class Ctx:
             self._vols[vol] = Vol(self.ws, vol)
         return self._vols[vol].by_u.get(int(u))          # (址, 字) 或 None
 
+    def central_ai_ids(self, vol: str) -> set | None:
+        """中心库该册 level=ai 的事件 id 集（本地老事件没写 level 时，以中心库同格级别为准；读不到＝None，不猜）。"""
+        cache = self.__dict__.setdefault("_cai", {})
+        if vol in cache:
+            return cache[vol]
+        out = None
+        try:
+            from .decisions_client import DecisionsClient
+            dc = DecisionsClient()
+            ids: set = set()
+            ok = False
+            for bk in dict.fromkeys([str(vol), str(vol).zfill(2), str(vol).zfill(3)]):
+                cur = 0
+                while True:
+                    rows, cur, more = dc.rows_page(self.ws, since_seq=cur, level="ai", book=bk)
+                    ok = True
+                    ids.update(str(r.get("id")) for r in rows)
+                    if not more:
+                        break
+            out = ids if ok else None
+        except Exception:  # noqa: BLE001
+            out = None
+        cache[vol] = out
+        return out
+
     def card_open(self, vol: str, u: int) -> bool:
         """这格的待审卡还开着吗（开着＝书文现字可能只是换包填的占位，不能当「已落」）。读不到中心库＝当开着（宁可挡）。"""
         try:
@@ -258,6 +283,13 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if _is_ai_level(e) and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
+    central_ai = False
+    if not ais:
+        # 老事件（如 11-27 史記 SJ-ai-release，actor=model、payload 没有 level）本地认不出 AI 级：以中心库同格 level=ai 为准；两边都没有仍拒
+        cand = [e for e in mine if (e.payload or {}).get("shape") == ai and not (e.payload or {}).get("level") and event_level(e) != "human" and getattr(e, "actor", None) != "user"]      # actor=user 的无级别老事件按人裁看，不借中心库级别升成 AI（总管 12-25）
+        cids = ctx.central_ai_ids(vol) if cand and hasattr(ctx, "central_ai_ids") else None
+        ais = sorted((e for e in cand if cids and e.id in cids), key=lambda e: e.ts)
+        central_ai = bool(ais)
     if not ais:
         nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is None and event_level(e) == "ai"
                and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
@@ -350,7 +382,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # 补写件自己带齐来源三字段（老事件可能是 ~u／~r 抄件、没有三字段；批名 ~basis 不在豁免里）：级别照老事件、不升级；
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
-    prov = provenance(event_level(old), f"basis-supplement/{who}", "script")
+    prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
     pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     if ref:
@@ -359,9 +391,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         pl.pop("ref", None)               # 手填的整理本字不当依据；包里取不到就不留
     if mach and cls == BC.MACHINE_SAME:
         pl["machine"] = mach
-    fixed = _ev_vol(old, _ws_of(ctx)) if str(getattr(old.target, "book", "")) == str(_ws_of(ctx) or "\0") else None
+    _ob = str(getattr(old.target, "book", "") or "")
+    fixed = (_ev_vol(old, _ws_of(ctx)) or vol) if (not _ob or _ob == str(_ws_of(ctx) or "\0")) else None      # book 空或写成书 ID：补写件写正确册号（取不出就用清单行的册）
     if fixed:
-        pl["vol_from"] = f"老事件 book 字段是书 ID，册号按格键／anchor 取得：{fixed}"
+        pl["vol_from"] = f"老事件 book 字段为空或是书 ID，册号按格键／anchor／清单行取得：{fixed}"
     if key_from:
         pl["key_from"] = key_from
     return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": key if key_from else None}
@@ -467,7 +500,7 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
         miss = [e.id for e in new_evs if e.id not in back]
         if miss:
             raise SystemExit(f"✗ 读回缺 {len(miss)} 条：{miss[:3]}…（备份在 {bdir}）")
-        print(f"已写 {len(new_evs)} 条新事件，读回核对通过；备份 {bdir}；下一步 guji db sync --only " + " ".join(f"feedback/events/{f.name}" for f in files))
+        print(f"已写 {len(new_evs)} 条新事件，读回核对通过；备份 {bdir}；下一步 guji decision from-events <工作区> " + " ".join(f"feedback/events/{f.name}" for f in files) + "（db push 会被 confirm_moved 拒；先 --dry-run 数一下）")
     if out_path:
         with open(out_path, "w", encoding="utf-8", newline="") as f:
             w = csv.DictWriter(f, fieldnames=OUT_COLS, delimiter="\t")

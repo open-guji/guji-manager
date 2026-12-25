@@ -393,3 +393,50 @@ def test_exemplar_is_self_helper():
     assert H.exemplar_is_self("v2:02:5:1:3", "2:5:1:3")
     assert not H.exemplar_is_self("v2:02:5:2:14", "2:5:2:20")
     assert H.exemplar_is_self("v2:02:5:1:3a", "2:5:1:3b")
+
+
+def _old_nolevel(vol, ws_key, book="", u=U, shape="高"):
+    """11-27 老事件：actor=model、payload 没有 level，book 可能为空。"""
+    p = {"v": "confirm", "shape": shape, "u": u}
+    return make_event("SJ-ai-release-1127b", 1, "confirm", EventTarget(step="feedback", unit="cell", key=ws_key, book=book, anchor={"u": u, "v": 1}), p, actor="model", ts="2026-11-27T00:00:00Z")
+
+
+class CentralCtx(Ctx):
+    def __init__(self, ids, **k):
+        super().__init__(**k)
+        self.ids = ids
+
+    def central_ai_ids(self, vol):
+        return self.ids
+
+
+@pytest.mark.parametrize("vol,key", [("17", "17:91:8:1"), ("31", "31:5:3:7")])
+def test_old_event_without_level_uses_central_level(vol, key):
+    """本地认不出 AI 级的老事件：中心库同格 level=ai 就当 AI 级；book 为空时补写件写清单行的册号（两本书回放）。"""
+    old = _old_nolevel(vol, key)
+    row = _row(vol=vol)
+    r, why, oid, plan = BS.check_row(row, [old], CentralCtx({old.id}), "now")
+    assert r == "写", why
+    assert plan["payload"]["level"] == "ai" and plan["book"] == vol
+
+
+def test_old_event_without_level_refused_when_central_has_none():
+    old = _old_nolevel("17", "17:91:8:1")
+    for ids in (set(), None):
+        r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx(ids), "now")
+        assert r == "跳过" and "对不上" in why
+
+
+def test_old_event_without_level_actor_user_never_ai():
+    """actor=user 的无级别老事件按人裁看：即使中心库同格有 level=ai 的行，也不当 AI 补依据。"""
+    old = _old_nolevel("17", "17:91:8:1")
+    old.actor = "user"
+    r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx({old.id}), "now")
+    assert r == "跳过"
+
+
+def test_old_event_without_level_book_not_guessed():
+    """book 为空而格键首段与清单行册号对不上：不补册号、不放。"""
+    old = _old_nolevel("17", "18:91:8:1")
+    r, why, *_ = BS.check_row(_row(vol="17"), [old], CentralCtx({old.id}), "now")
+    assert r == "跳过"
