@@ -17,7 +17,7 @@ import json
 import re
 from pathlib import Path
 
-from .annotation_merge import apply_decisions, human_entries_as_decisions, stroke_value  # noqa: F401 —— stroke_value 在 merge 里定义（避免 export↔merge 成环），这里原名转出
+from .annotation_merge import apply_decisions, apply_glyph_marks, human_entries_as_decisions, human_glyph_marks, stroke_value  # noqa: F401 —— stroke_value 在 merge 里定义（避免 export↔merge 成环），这里原名转出
 
 _KEY = re.compile(r"^(\d+):(\d+):(-?[1-9]\d*)([ab]{0,2})(?:\.([1-9]))?$")
 
@@ -124,7 +124,8 @@ def build(char: dict, frames_by_page: dict[int, list[dict]], *, source: str = "c
     if old_doc is None and not decisions:
         return doc
     ds = human_entries_as_decisions(old_doc, char) + list(decisions or [])
-    return apply_decisions(doc, char, ds)[0] if ds else doc
+    doc = apply_decisions(doc, char, ds)[0] if ds else doc
+    return apply_glyph_marks(doc, char, human_glyph_marks(old_doc))[0]       # 字形标注（异体字形／磨损污渍）重导带回
 
 
 def refresh_by_u(old_doc: dict | None, char: dict) -> dict | None:

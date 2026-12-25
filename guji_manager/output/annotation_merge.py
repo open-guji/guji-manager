@@ -67,6 +67,84 @@ def decisions_from_votes(votes: list[dict]) -> list[dict]:
     return sorted(best.values(), key=lambda d: (d["ts"], d["u"]))
 
 
+#: 字形标注（type=glyph，spec 11 §3.3，2026-12-25）：kind → 票上的勾选字段（也是人裁事件 payload 的同名字段）
+GLYPH_KINDS = {"variant": "approx", "worn": "no_glyph_lib"}
+
+
+def glyph_marks_from_votes(votes: list[dict]) -> list[dict]:
+    """网站票 → 字形标记 [{u, kinds:[variant|worn…], by, ts}]。调用方先筛好投票人（会员／本人）并补好 `u`、`by`。
+
+    **以最新一票为准**（12-25 总管：用户重投同一格、去掉勾选＝撤掉，与「字外的框」选「无」一致）：每个 u 取最新一票 L，
+    L 是定字票（choice=char）就按 L 自己的勾选算——没勾的种类 `kinds` 里没有，落地时撤掉该格的同类标注（`apply_glyph_marks`）；
+    L 不是定字票（改判认不出等）不动。标记里 kinds 为空表示「最新票没勾任何一项」，仍然返回，让落地端撤旧条目。"""
+    by_u: dict[int, list[dict]] = {}
+    for v in votes:
+        u = v.get("u")
+        if isinstance(u, int) and not isinstance(u, bool) and u > 0:
+            by_u.setdefault(u, []).append(v)
+    out = []
+    for u, vs in by_u.items():
+        vs.sort(key=lambda x: int(x.get("ts") or 0))
+        last = vs[-1]
+        if last.get("choice") != "char" or not last.get("char"):
+            continue
+        kinds = [k for k, f in GLYPH_KINDS.items() if last.get(f) is True]
+        out.append({"u": u, "kinds": kinds, "by": str(last.get("by") or last.get("voter") or ""), "ts": int(last.get("ts") or 0)})
+    return sorted(out, key=lambda d: (d["ts"], d["u"]))
+
+
+def human_glyph_marks(old_doc: dict | None) -> list[dict]:
+    """旧标注层里人写的字形条目 → 标记（重导时带回）。"""
+    by_u: dict[int, dict] = {}
+    for it in (old_doc or {}).get("annotations") or []:
+        if it.get("type") != "glyph" or not str(it.get("source", "")).startswith(HUMAN) or it.get("kind") not in GLYPH_KINDS:
+            continue
+        m = by_u.setdefault(int(it["u_start"]), {"u": int(it["u_start"]), "kinds": [], "by": str(it["source"])[len(HUMAN):], "ts": 0})
+        m["kinds"].append(it["kind"])
+    return list(by_u.values())
+
+
+def apply_glyph_marks(doc: dict | None, char: dict, marks: list[dict]) -> tuple[dict | None, dict]:
+    """把字形标记合进标注层：每格每种至多一条，已有同 kind 条目（不论谁写的）不动、不改号；
+    阙文 □、图片格、没有 u 的不标。标记里没有的种类，撤掉该格**人写的**（source=human:*）同类条目（cv 写的、frame 不碰）。"""
+    items: list[dict] = [dict(x) for x in ((doc or {}).get("annotations") or [])]
+    flat = flat_cells(char)
+    pos = {c["u"]: i for i, c in enumerate(flat) if isinstance(c.get("u"), int)}
+    rep = {"added": 0, "unchanged": 0, "removed": 0, "skipped": []}
+    next_id = max([int(x["id"][1:]) for x in items if re.fullmatch(r"n\d{5}", str(x.get("id")))] + [0]) + 1
+    for m in sorted(marks, key=lambda d: (d.get("ts") or 0, d["u"])):
+        i = pos.get(m["u"])
+        if i is None:
+            rep["skipped"].append((m["u"], "u 不在 book-text 现文本"))
+            continue
+        c = flat[i]
+        gone = [it for it in items if it.get("type") == "glyph" and it.get("u_start") == m["u"] and it.get("kind") not in m["kinds"]
+                and str(it.get("source", "")).startswith(HUMAN)]
+        if gone:
+            items = [it for it in items if it not in gone]
+            rep["removed"] += len(gone)
+        if c["c"] in SKIP_CHARS or c.get("fig") is not None:
+            rep["skipped"].append((m["u"], "阙文或图片格"))
+            continue
+        for kind in m["kinds"]:
+            if any(it.get("type") == "glyph" and it.get("kind") == kind and it.get("u_start") == c["u"] for it in items):
+                rep["unchanged"] += 1
+                continue
+            items.append({"id": f"n{next_id:05d}", "type": "glyph", "kind": kind, "text": c["c"],
+                          "anchor": {"start": c["a"], "end": c["a"]}, "u_start": int(c["u"]), "u_end": int(c["u"]),
+                          "source": f"{HUMAN}{public_who(m.get('by'))}"})
+            next_id += 1
+            rep["added"] += 1
+    for it in items:
+        if it.get("type") == "glyph" and it.get("u_start") in pos:
+            it["text"] = flat[pos[it["u_start"]]]["c"]
+    items.sort(key=lambda it: ((pos.get(it.get("u_start"), 10 ** 9)), it.get("type") != "frame", it.get("kind", "")))
+    if not items:
+        return None, rep
+    from ..formats.guji_char_cord import ANNOTATION_SCHEMA_URL
+    return {"$schema": ANNOTATION_SCHEMA_URL, "book_id": char["book_id"], "volume": char["volume"], "annotations": items}, rep
+
+
 def _span_of(flat: list[dict], i: int, fmt: dict) -> tuple[int, int]:
     """决定落在第 i 格上：框住 [i0, i1]（下标，含两端）。圈：叠写的整组（k.1、k.2…）；别的：从本格起 span 格（过了章尾截断）。"""
     kind = fmt["kind"]
@@ -192,7 +270,7 @@ def human_entries_as_decisions(old_doc: dict | None, char: dict) -> list[dict]:
     pos = {c["u"]: i for i, c in enumerate(flat_cells(char)) if isinstance(c.get("u"), int)}
     out = []
     for it in (old_doc or {}).get("annotations") or []:
-        if not str(it.get("source", "")).startswith(HUMAN):
+        if it.get("type") != "frame" or not str(it.get("source", "")).startswith(HUMAN):
             continue
         a, b = pos.get(it.get("u_start")), pos.get(it.get("u_end"))
         if a is None or b is None or b < a:
@@ -205,4 +283,6 @@ def human_entries_as_decisions(old_doc: dict | None, char: dict) -> list[dict]:
 
 def preserve_human(new_doc: dict | None, old_doc: dict | None, char: dict) -> tuple[dict | None, dict]:
     """重导（cv 重新找框）后，把旧文件里人写的条目带回新文档（人＞cv：压过重叠的 cv 条目）。"""
-    return apply_decisions(new_doc, char, human_entries_as_decisions(old_doc, char))
+    out, rep = apply_decisions(new_doc, char, human_entries_as_decisions(old_doc, char))
+    out, grep = apply_glyph_marks(out, char, human_glyph_marks(old_doc))      # 字形标注（glyph）重导也要带回
+    return out, {**rep, "glyph_added": grep["added"]}
