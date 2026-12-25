@@ -1,1 +1,0 @@
-- uid align-page：--write 在用户答复前拒写，须设 GUJI_ALIGN_PAGE_WRITE_OK=<答复出处> 才写（缺省只许干跑；GM2 12-25，总管令）。
