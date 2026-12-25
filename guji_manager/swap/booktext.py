@@ -2457,6 +2457,17 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             chars["pending_first_choice"] = filled
         if ref_only:
             notes.append(f"待审首选字只有整理本对位／上下文、没有图像证据，{len(ref_only)} 格留 □ 挂待审：" + "、".join(f"{a}「{c}」" for a, c, _ in ref_only[:8]))
+        # 「先核再填」清单（GM2 12-25）：清单里的 □ 格不自动填，包放行字、待审首选字都一样；对位同才填的格看整理本对位字
+        from ..verify_fill import apply_verify_fill, read_verify_list
+        _vl = read_verify_list(ws_id, chapter) if ws_id else {}
+        if _vl:
+            _vd: list = []
+            _vh = apply_verify_fill(new_char, old["char"], _vl, pack_ref_chars(export, ws, bk) if (export and ws) else {}, prot_new, _vd)
+            if _vh:
+                chars["verify_before_fill"] = _vh
+                _vs = {d["格"] for d in _vd}
+                fill_detail[:] = [d for d in fill_detail if d.get("格") not in _vs]
+                notes.append(f"先核再填清单：{len(_vh)} 格包字不落、留 □ 挂待审（{len(_vl)} 条清单）：" + "、".join(f"{a}「{n}」" for a, _o, n, _b in _vh[:8]))
     if merge:
         # 整列新包字与书文大面积不同（像整理本对位错位／读字整列跑偏，脉经 5:34:9）：保现字门已把这些格留住，但整列都变要单独报警，交 CV 看原因
         _held: dict[str, list[str]] = {}
