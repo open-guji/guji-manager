@@ -137,22 +137,46 @@ def book_text_reader(book_text_root: str | Path):
 
 
 def make_nu_text_ok(book_text_root, text_of):
-    """无 u 票行配上的复审单（nu_vote）的最后一道：同时满足才关——①卡现在的 u＝书文该格的 u；②书文现字＝事件字（＝票字）；
-    ③点票之后这册 book-text 文件没有「换包｜重放｜swap｜replay」提交（格号可能挪过）。任何一项读不到＝不关。"""
+    """无 u 票行配上的复审单（nu_vote）的最后一道：同时满足才关——
+    ①卡现在的 u＝书文该格的 u；②书文现字＝事件字（＝票字）；
+    ③点票时那一版 book-text 里该格键的 u ＝ 卡现在的 u（直接比点票当时与现在，不靠提交说明关键词；补格、改址、改格号、三史 50 页那类推送都会让格号挪动，这里一并挡住）；
+    ④再加一道关键词保险：点票之后该册文件有「换包｜重放｜swap｜replay｜补格｜改址｜改格号｜增删格」提交也不关。
+    任何一项读不到（没有历史、浅克隆取不到点票时的版本）＝不关。"""
     import subprocess
     root = Path(book_text_root)
     sw: dict[str, str] = {}
+    old_u: dict[tuple, dict] = {}
+
+    def fpath(tid, vol):
+        return f"Book/{tid[-3]}/{tid[-2]}/{tid[-1]}/{tid}/default/{vol}.char.json"
+
+    def git(*a):
+        r = subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, timeout=180)
+        return r.stdout.strip() if r.returncode == 0 else None
 
     def last_swap(tid, vol):
         k = f"{tid}/{vol}"
         if k not in sw:
-            f = f"Book/{tid[-3]}/{tid[-2]}/{tid[-1]}/{tid}/default/{vol}.char.json"
-            try:
-                r = subprocess.run(["git", "log", "-1", "--format=%cI", "-E", "--grep=换包|重放|swap|replay", "HEAD", "--", f], cwd=root, capture_output=True, text=True, timeout=120)
-                sw[k] = r.stdout.strip() if r.returncode == 0 else "?"
-            except Exception:  # noqa: BLE001
-                sw[k] = "?"
+            t = git("log", "-1", "--format=%cI", "-E", "--grep=换包|重放|swap|replay|补格|改址|改格号|增删格", "HEAD", "--", fpath(tid, vol))
+            sw[k] = "?" if t is None else t
         return sw[k]
+
+    def u_at_vote(tid, vol, voted_ts, cell):
+        k = (tid, vol, voted_ts)
+        if k not in old_u:
+            m: dict = {}
+            rev = git("rev-list", "-1", f"--before={voted_ts}", "HEAD", "--", fpath(tid, vol))
+            raw = git("show", f"{rev}:{fpath(tid, vol)}") if rev else None
+            if raw:
+                try:
+                    for pg in json.loads(raw).get("pages", []):
+                        for col in pg.get("columns", []):
+                            for c in col.get("cells", []):
+                                m[c.get("a")] = c.get("u")
+                except ValueError:
+                    m = {}
+            old_u[k] = m
+        return old_u[k].get(str(cell))
 
     def ok(it, ev):
         cell = text_of(it)
@@ -160,7 +184,14 @@ def make_nu_text_ok(book_text_root, text_of):
             return False
         if cell.get("c") != ev.get("shape"):
             return False
-        t = last_swap(it.get("_text_id") or it.get("text_id"), str(it.get("_vol") or it.get("vol")))
+        tid, vol = it.get("_text_id") or it.get("text_id"), str(it.get("_vol") or it.get("vol"))
+        vt = str(ev.get("voted_ts") or "")
+        if not vt:
+            return False
+        ou = u_at_vote(tid, vol, vt, it.get("cell"))
+        if ou is None or int(ou) != int(it["u"]):
+            return False
+        t = last_swap(tid, vol)
         if t == "?":
             return False
         if t:
@@ -169,7 +200,7 @@ def make_nu_text_ok(book_text_root, text_of):
                 st = _dt.datetime.fromisoformat(t).astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             except ValueError:
                 return False
-            if st >= str(ev.get("voted_ts") or ""):
+            if st >= vt:
                 return False
         return True
     return ok
