@@ -98,3 +98,15 @@ def test_revert_void_args_never_carry_raw_ids():
     t, a = revert_void_args([({"prov": "ai-batch-1"},)], ids)
     assert t.startswith("revert:2:h") and "cr:" not in t and "abcdef" not in t
     H.record_text("单格撤回", t, a)             # 自己拼的删单号、出处必须过闸
+
+
+def test_hard_delete_gate_allows_event_ids_but_rejects_voter_ids():
+    """事件号（evt_cf_／evt_rv_ + 20 位十六进制）是正常的删单号／出处，不能被「长十六进制号」规则误拒；匿名号、票行号、长数字仍拒。"""
+    from guji_manager.hard_delete import HardDeleteRefused, record_text
+    assert "evt_cf_4fea426412fa3e1960f2" in record_text("撤回落下现字的行", "revert:1:evt_cf_4fea426412fa3e1960f2", "单格撤回（出处 evt_rv_0123456789abcdef0123）")
+    for bad in ("0123456789abcdef", "cr:i:w:pi_x:ABCDEFGH~1", "1798172912345", "x evt_cf_4fea426412fa3e1960f2 0123456789abcdef"):
+        try:
+            record_text("原因文字", bad, "批准出处文字")
+            assert False, bad
+        except HardDeleteRefused:
+            pass

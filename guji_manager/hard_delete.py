@@ -14,6 +14,7 @@ import re
 _ID_PAT = re.compile(r"(member|anon|匿名号|会员号)\s*[:：]", re.I)
 #: 票行号（cr:i:…:<投票人号>~ts 里带投票人号）、裸的长数字／长十六进制号（会员号、匿名号的样子）：闸本身拒，不靠调用方自觉
 _BARE_PAT = re.compile(r"(?<![A-Za-z0-9])cr:|(?<![0-9])[0-9]{9,}(?![0-9])|(?<![0-9a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])", re.I)
+_EVT_PAT = re.compile(r"evt_[A-Za-z]{1,6}_[0-9a-f]{16,}")
 
 
 class HardDeleteRefused(ValueError):
@@ -24,7 +25,8 @@ def _clean(name: str, v) -> str:
     s = str(v or "").strip()
     if len(s) < 3:
         raise HardDeleteRefused(f"硬删人裁必须给{name}（至少 3 个字）：没有{name}不删")
-    if _ID_PAT.search(s) or _BARE_PAT.search(s):
+    s_chk = _EVT_PAT.sub("evt_x", s)                 # 事件号 evt_cf_<20 位十六进制>／evt_rv_… 是正常的删单号／出处，不当投票人号拒
+    if _ID_PAT.search(s) or _BARE_PAT.search(s_chk):
         raise HardDeleteRefused(f"{name}里不能写会员号／匿名号／票行号（cr:…、长数字或长十六进制号；写条目号或代称）：{s[:40]}")
     return s
 
