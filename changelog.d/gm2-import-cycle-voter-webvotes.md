@@ -1,0 +1,1 @@
+- 拆 voter↔feedback.web_votes 的 import 环（d2898c75 引入，test_import_cycles 红）：本人票判断放到 `voter.is_owner_vote`，web_votes 的 `_is_owner_vote` 转调它。新增 `scripts/install_pre_push.sh`（装 pre-push 钩子，推送前自动跑 import 环检查）。（GM2）
