@@ -1,0 +1,1 @@
+- land-web --revert-file：撤回表可加可选列「批」；落下现字的 AI 事件不在指定批里（或没写批而来自多批）时，整格拒并在输出 extra_void／extra_void_WARNING 醒目列出，加 --void-extra 才一并作废。
