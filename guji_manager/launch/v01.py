@@ -254,7 +254,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     def pull(level):
         from guji_manager.decisions_client import DecisionsClient
         dc, out_, cur = DecisionsClient(), [], 0
-        names = {str(book), str(int(book))} if str(book).isdigit() else {str(book)}
+        names = ({str(book), str(int(book)), str(int(book)).zfill(2), str(int(book)).zfill(3)} if str(book).isdigit() else {str(book)})   # 册号混写 2／02／002
         for b in names:
             cur = 0
             while True:
@@ -268,7 +268,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         hum = rows_human if rows_human is not None else pull("human") + pull("reader")
     except Exception as e:  # noqa: BLE001
         sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
-    human_u = {int(r["u"]) for r in hum if r.get("u") is not None}
+    human_u = {int(r["u"]) for r in hum if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}   # 只算下了字结论的人裁；切分不好（seg_defect）等不是字裁定，不护 AI 字
     latest = latest_ai_confirms(ai)
     hit, kept = [], 0
     for u, r in sorted(latest.items()):

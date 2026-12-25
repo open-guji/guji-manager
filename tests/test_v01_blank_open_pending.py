@@ -65,7 +65,7 @@ def test_blank_unbacked_ai(tmp_path):
           ev(22, "乙"), ev(22, "乙", "整理本同字", ts="2026-12-25", seq=2),     # 补了依据（更新的 AI 事件）→ 放
           ev(33, "丙"),                       # 但本人裁定过 → 不动
           ev(44, "X")]                        # 包字是丁，不是这条 AI 事件的字 → 不动
-    r = V.blank_unbacked_ai(tmp_path, "001", "ws", tmp_path / "out", rows_ai=ai, rows_human=[{"u": 33, "level": "human"}], umap=umap)
+    r = V.blank_unbacked_ai(tmp_path, "001", "ws", tmp_path / "out", rows_ai=ai, rows_human=[{"u": 33, "level": "human", "kind": "confirm", "value": "丙"}, {"u": 11, "level": "human", "kind": "seg_defect", "value": None}], umap=umap)
     assert r == {"ai_cells": 4, "blanked": 1, "backed_kept": 1}
     ch = {x["id"]: x for c in json.loads(fp.read_text(encoding="utf-8"))["char_decide"]["columns"] for x in c["chars"]}
     assert ch["001:5:1:1"]["admit"] is False and ch["001:5:1:1"]["pending_reason"] == "ai_unbacked"
