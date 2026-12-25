@@ -1,1 +1,0 @@
-- `guji basis-supplement`：①补写件自己带齐来源三字段（level 照老事件、by=`basis-supplement/<谁>`、channel=script），修 0.8.142 在老 ~u／~r 抄件上 --apply 被严格模式拒（史記 SJ）；干跑也过同一道写入校验。②支持还没首发入库的册：书文里没有这册时改按现行 main 包＋身份账核 u，其他核对照旧，只写依据不放字；提示改为「身份账对不上…」。
