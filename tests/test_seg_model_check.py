@@ -147,6 +147,14 @@ def test_row_carries_address_and_uid(tmp_path, predict7):
     assert row["框x"] == 200 and row["框w"] == 80            # cord 框左上原点，x 与产物框镜像
 
 
+def test_emptied_cell_is_named(tmp_path, predict7):
+    """格子在、框也在，却判了空（汉书正文「日」被当墨团）：说明里写明判空和旗，现址给到那一格，免得看框的人当误报。"""
+    chars = _chars(7)
+    chars[2] |= {"cell_type": "empty", "flags": ["ink_blob", "lost_patch"]}
+    row, = mk.check_volume(_pack(tmp_path, chars), lambda p: _gray(), predict7)["rows"]
+    assert row["类型"] == "漏框" and row["现址"] == "5:3:3（判空）" and "ink_blob" in row["说明"]
+
+
 def test_uid_needs_matching_box():
     class Led:
         def latest(self):

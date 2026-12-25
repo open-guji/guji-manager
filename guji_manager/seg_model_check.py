@@ -140,6 +140,20 @@ def column_boxes(col: dict) -> list[Box]:
             for q in col.get("chars") or [] if q.get("bbox_page") and q.get("cell_type") == "char"]
 
 
+def emptied_at(col: dict, a: Alarm) -> tuple[Box, list[str]] | None:
+    """漏框的地方包里其实有格、却判了空（`cell_type: empty`）→ (那格, 旗)。
+    叠框图照样画得出它的框，但它不出字块、不识字，字进不了书文：只看框会误判成「有框，误报」（汉书 9 处「日」，12-25）。"""
+    best, got = COVER, None
+    for q in col.get("chars") or []:
+        b = q.get("bbox_page")
+        if not b or q.get("cell_type") != "empty" or a.side != "f" and (q.get("sub") or a.side) != a.side:
+            continue
+        c = _cover(a.y0, a.y1, float(b[1]), float(b[3]))
+        if c >= best:
+            best, got = c, (Box(q.get("sub") or "f", [float(v) for v in b], int(q["slot"]), q.get("sub") or "", q.get("id") or ""), list(q.get("flags") or []))
+    return got
+
+
 def _span(col: dict) -> tuple[np.ndarray, float, float] | None:
     """一列格框的 (框数组, 左边, 右边)，左右取稳健分位；没有框返回 None。"""
     a = np.array([q["bbox_page"] for q in col.get("chars") or [] if q.get("bbox_page")], float)
@@ -299,6 +313,10 @@ def _row(a: Alarm, col: dict, width: int, book: str, vol: str, page: int, rev: s
     if a.also:
         note += "；另一框 u " + "、".join(u_of(b)[0] or "无" for b in a.also)
     here = f"{page}:{col['col']}:{a.at.slot}{a.at.sub}" if a.at else f"{page}:{col['col']}（无格）"
+    emp = emptied_at(col, a) if a.at is None else None
+    if emp:
+        here = f"{page}:{col['col']}:{emp[0].slot}{emp[0].sub}（判空）"
+        note = f"包里有这格的框，但判成空格（旗 {'、'.join(emp[1]) or '无'}），字进不了书文"
     return {"书": book, "册": vol, "页:列": f"{page}:{col['col']}", "类型": a.kind, "u": u, "source_rev": rev, "现址": addr or here,
             "框x": cord[0], "框y": cord[1], "框w": cord[2], "框h": cord[3],
             "包里的字": text.get(a.at.cid, "") if a.at else "", "前格u": u_of(a.prev)[0], "后格u": u_of(a.next)[0],
