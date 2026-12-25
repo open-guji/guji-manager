@@ -984,3 +984,19 @@ def test_staff_vote_vs_owner_gate_off_by_default(monkeypatch):
     assert why and "待核" in why
     assert L.reader_vs_owner({**staff, "char": "天"}, owner) is None                        # 字相同不算冲突
     assert L.reader_vs_owner({**staff, "role": "member"}, owner) is None                   # 非 staff 角色这条开关不管
+
+
+def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
+    """票上格号≠书文里这个 u 现在的格号：不落（字档也拦）；格号一致、带册前缀、没带格号的都不拦（GM2 12-25，后汉书 03:127 卡 u22463 在 7:3，书文里在 7:2）。"""
+    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    v = _v(u=22463, a="127:7:3", choice="char")
+    why = L.vote_cell_mismatch(v, "127:7:2")
+    assert why and "127:7:3" in why and "127:7:2" in why and "不标已消费" in why
+    assert L.vote_cell_mismatch(_v(u=22463, a="03:127:7:3", choice="char"), "127:7:3") is None     # 册前缀
+    assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3"), "127:7:3") is None                      # 一致
+    assert L.vote_cell_mismatch(_v(u=22463, a=None), "127:7:2") is None                            # 票没带格号不核
+    assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3", choice="cut", _from_event=True), "127:7:2")     # 事件补落、切分档也核
+    # 同号 u 在另一本书（另一册）里是别的格：按本册书文现行格号比，互不串
+    assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3"), "9:1:1")
+    monkeypatch.setenv("GUJI_LAND_VOTE_A_CHECK", "0")
+    assert L.vote_cell_mismatch(v, "127:7:2") is None
