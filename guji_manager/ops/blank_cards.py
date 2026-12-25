@@ -104,6 +104,26 @@ def summary(rows: list[dict]) -> str:
             + ("；无卡分（卡史）：" + "、".join(f"{k}{v}" for k, v in sorted(hist.items())) if hist else ""))
 
 
+def tail_check(ws, text_id: str, vol: str, char_path: str | Path, products_dir=None) -> dict:
+    """换包收尾必做：读本机待审条目（含卡史）与落好的书文，返回 {n_blank, n_missing, summary, cmds, done}。
+    n_missing＝无卡的 □（不含「包无此格」＝空位）；>0 则 done=False（这次换包标「未收尾」，书线跑完 cmds 再复查到 0）。
+    读不到条目／书文时 done=False、summary 写原因（不当 0）。products_dir：本册包目录（含 char_decide）。"""
+    from ..review import pending_items as P
+    from ..datastore.workcopy import data_dir
+    try:
+        items = P.ItemStore.open(data_dir(Path(ws)), text_id, vol).items
+        doc = json.loads(Path(char_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, SystemExit) as e:
+        return {"n_blank": None, "n_missing": None, "summary": f"□ 卡检查没做成：{e}", "cmds": [], "done": False}
+    if not items:
+        return {"n_blank": None, "n_missing": None, "summary": "□ 卡检查没做成：本机待审条目 0 条（先 guji db pull），不当 0", "cmds": [], "done": False}
+    pack = pack_info(Path(products_dir).parent, Path(products_dir).name) if products_dir else {}
+    rows = classify(doc, items, pack)
+    miss = [r for r in rows if r["cls"] in ("无卡", "卡格号错") and not r["sub"].startswith("包无此格")]
+    return {"n_blank": len(rows), "n_missing": len(miss), "summary": summary(rows), "cmds": commands(rows, vol, str(ws)),
+            "done": not miss}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--char", required=True)
