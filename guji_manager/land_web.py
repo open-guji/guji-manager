@@ -2243,7 +2243,8 @@ def undo_gate(p: dict, undo: dict, cur: str | None, others: list[dict]) -> str:
     return ""
 
 
-def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path) -> list[dict]:
+def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path, *, note: str = "整簇点选已被撤销，请再看一次",
+                 src: str = "script:pair-undo") -> list[dict]:
     """整簇撤销后把待审卡重开：对每格 ``guji pending add --recheck --recheck-intent ask_again``（备注「整簇点选已被撤销」），再 db sync。
     已经是开着的复审卡就跳过（幂等）。在 root 下建干净的本地工作区（只拉册配置与该册待审清单）。"""
     import subprocess
@@ -2277,7 +2278,7 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
                 out.append({"vol": v, "cell": a, "ok": True, "why": "卡已是开着的复审卡，跳过"})
                 continue
             r = run("pending", "add", vol, a, "-w", str(wsd), "--text-id", text_id, "--chapter", vol.zfill(3), "--recheck", "--recheck-intent", "ask_again",
-                    "--note", "整簇点选已被撤销，请再看一次", "--src", "script:pair-undo")
+                    "--note", note, "--src", src)
             out.append({"vol": v, "cell": a, "ok": r.returncode == 0, "why": (r.stderr or r.stdout)[-120:] if r.returncode else "已重开"})
         if any(o["ok"] for o in out if o["vol"] == vol):
             r = run("db", "sync", "-w", str(wsd), "--only", rel)
