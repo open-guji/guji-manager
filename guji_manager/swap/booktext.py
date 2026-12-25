@@ -870,6 +870,8 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
     [(格, 字, 来源)]。旧人裁字（``stale``）、字形库首位、相似字有图像依据，照旧写。"""
     if not isinstance(pending, dict) or not pending:
         return []
+    if os.environ.get("GUJI_SWAP_FILL_PENDING") != "1":
+        return []       # 12-25 缺省关（协调者／用户口径）：没有人裁、没有够格依据的 □ 留 □ 挂待审，不写待审卡首选字；要填 GUJI_SWAP_FILL_PENDING=1
     from ..formats.guji_char_cord import LACUNA_CHAR, first_choice
     out = []
     for _, x in _chars(new_char):

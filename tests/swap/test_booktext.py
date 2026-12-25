@@ -1,5 +1,6 @@
 import pytest
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
+import pytest
 import json
 
 from guji_manager.swap import booktext as bt
@@ -327,6 +328,18 @@ def test_codepoints_of_reads_data_dir(tmp_path):
     (tmp_path / "books" / "vol01.yaml").write_text("codepoints:\n  别: 另\n", encoding="utf-8")
     assert codepoints_of(tmp_path, "vol01") == {"宮": "宫", "别": "另"}
     assert codepoints_of(tmp_path / "nope") == {}
+
+
+@pytest.fixture(autouse=True)
+def _fill_pending_on(request, monkeypatch):
+    if "default_off" not in request.node.name:
+        monkeypatch.setenv("GUJI_SWAP_FILL_PENDING", "1")
+
+
+def test_fill_pending_blanks_default_off():
+    new_c = _char({1: "□"})
+    assert bt.fill_pending_blanks(new_c, {"1:1:1": {"cell": "1:1:1", "lib_top": [{"c": "日"}]}}) == []
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
 
 
 def test_fill_pending_blanks_writes_first_choice_not_lacuna():
