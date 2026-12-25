@@ -193,7 +193,17 @@ def cmd_remap_page(a) -> None:
     pack_chars = None
     if a.products:
         pack_chars = _pack_chars(Path(a.products), a.book, a.page)
-    pl = _rm.plan(led, a.page, sheet, r[0], pack_chars=pack_chars, blockers=lambda us: _retire_blockers(a.book, us))
+    cut_boxes = None
+    if sheet.get("same_box"):
+        from . import source
+        cut = source.from_products(_store(a), led.book, a.page)
+        if cut is None or getattr(cut, "stale", None):
+            sys.exit(f"✗ 读不到第 {a.page} 页包里的框（{getattr(cut, 'stale', None) or '没有 Step3 产物'}），!框同格 没法核（--products 给完整产物根）")
+        cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()}
+    pl = _rm.plan(led, a.page, sheet, r[0], pack_chars=pack_chars, blockers=lambda us: _retire_blockers(a.book, us),
+                  cut_boxes=cut_boxes, decisions=lambda us: _retire_blockers(a.book, us, cards=False))
+    for x in pl.get("overlaps") or []:
+        print("框同格：" + x)
     for k in sorted(set(pl["map_before"]) | set(pl["map_after"])):
         b, f = pl["map_before"].get(k), pl["map_after"].get(k)
         if b != f:
@@ -226,7 +236,7 @@ def _pack_chars(root: Path, book: str, page: int) -> dict:
     sys.exit(f"✗ 包里没有第 {page} 页的 char_decide（--products 给产物根）")
 
 
-def _retire_blockers(book: str, us: list[int]) -> list[str]:
+def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
     """作废 u 的人裁／待审卡（中心库，按 ws＋册＋u；pending_live 只数 open）。查不到库算不过。"""
     from ..datastore.connect import connect
     from .._cv import workspace_root
@@ -247,7 +257,7 @@ def _retire_blockers(book: str, us: list[int]) -> list[str]:
         qu = ",".join(["%s"] * len(us)); qv = ",".join(["%s"] * len(vols))
         for u, lv, kd in c.execute(f"SELECT u,level,kind FROM text_decision WHERE ws = %s AND book IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall():
             out.append(f"u{u} 有{lv}决定（{kd}），不能作废")
-        for u, cell, st in c.execute(f"SELECT u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall():
+        for u, cell, st in (c.execute(f"SELECT u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall() if cards else []):
             if st == "open":
                 out.append(f"u{u} 在 {cell} 有开着的待审卡，不能作废")
     except Exception as e:  # noqa: BLE001

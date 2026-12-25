@@ -18,6 +18,8 @@ adopt-book-text 不挪号、rewrite-from-book-text 被「包多切分格」闸�
 - 书文在用的号一个不能少：book-text 本页每个带 u 的格，写后账里必须同格同号（单子给的格还要与书文一致）；
 - 作废的 u：书文里（任何页）没在用、没有人裁、没有开着的待审卡（``blockers`` 按书＋册＋u 查，CLI 读中心库）；
 - 三方字一致：书文字、账里这个 u 记的旧字、包里这格的字（``pack_chars``）三者都是真字时必须相同。
+- 明列例外（逐格在单子行尾写 ``!框同格``，12-25 协调者定）：书文是 □（或空）、这个 u 没有任何裁定、旧格的框与新格的框重合 ≥0.5 且高于新格附近所有别的格——
+  三条都满足才免核该格的三方字，重合数写进账行的依据；任何一条不过整页拒。
 只追加一行账（本页新行）；缺省干跑，``--write`` 先备份、写后 verify、读回；推库另跑 ``db push --only``。
 """
 from __future__ import annotations
@@ -35,7 +37,7 @@ _CELL_RE = re.compile(r"^(-?\d+):(\d+):(-?\d+[ab]?)$")
 
 def parse_sheet(text: str) -> dict:
     """→ {"assign": {格号: u}, "retire": [u], "why": 依据, "by": 经手人, "probs": [...]}"""
-    out = {"assign": {}, "retire": [], "why": "", "by": "", "probs": []}
+    out = {"assign": {}, "retire": [], "why": "", "by": "", "probs": [], "same_box": set()}
     for raw in text.splitlines():
         s = raw.strip()
         m = re.match(r"^#\s*(依据|经手人)\s*[:：]\s*(.+)$", s)
@@ -49,18 +51,33 @@ def parse_sheet(text: str) -> dict:
         if m:
             out["retire"].append(int(m[1]))
             continue
-        m = re.match(r"^(\S+?)\s*=\s*(\d+)$", s)
+        m = re.match(r"^(\S+?)\s*=\s*(\d+)\s*(!框同格)?$", s)
         if m and _CELL_RE.match(m[1]):
             if m[1] in out["assign"]:
                 out["probs"].append(f"格 {m[1]} 写了两次")
             out["assign"][m[1]] = int(m[2])
+            if m[3]:
+                out["same_box"].add(m[1])
             continue
         out["probs"].append(f"看不懂这一行：{raw.strip()}")
     return out
 
 
+MIN_OVERLAP = 0.5
+
+
+def _iou(a, b) -> float:
+    ax1, ay1, bx1, by1 = a[0] + a[2], a[1] + a[3], b[0] + b[2], b[1] + b[3]
+    iw, ih = min(ax1, bx1) - max(a[0], b[0]), min(ay1, by1) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    i = iw * ih
+    return i / (a[2] * a[3] + b[2] * b[3] - i)
+
+
 def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | None = None,
-         blockers: Callable[[list[int]], list[str]] | None = None) -> dict:
+         blockers: Callable[[list[int]], list[str]] | None = None,
+         cut_boxes: dict | None = None, decisions: Callable[[list[int]], list[str]] | None = None) -> dict:
     """试算。→ {"lines": [账行], "probs": [...], "map_before": {...}, "map_after": {...}}。pack_chars：{页:列:格 → 字}，None＝没比（拒绝）。"""
     book = led.book
     probs: list[str] = list(sheet.get("probs") or [])
@@ -152,12 +169,41 @@ def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | 
         probs.append("没给包里的字（--products），三方字没比，拒绝")
     else:
         for a, u in assign.items():
+            if a in (sheet.get("same_box") or ()):
+                continue                      # 明列例外：下面按框同格另核
             bc = (bt_page.get(a) or (None, None))[1]
             lc = next((chars[k] for k, v in old.items() if v == u and k in chars), None)   # 这个号在账里旧格记的字
             pc = pack_chars.get(a)
             reals = {x for x in (bc, lc, pc) if x not in _BLANK}
             if len(reals) > 1:
                 probs.append(f"{a} u{u} 三方字不一致：书文 {bc}、账旧字 {lc}、包 {pc}")
+    overlaps: list[str] = []
+    sb = sorted(sheet.get("same_box") or ())
+    if sb:
+        rows_boxes = row.get("boxes") or {}
+        for a in sb:
+            u = assign.get(a)
+            if u is None:
+                probs.append(f"{a} 标了 !框同格 但没有分配 u")
+                continue
+            bc = (bt_page.get(a) or (None, None))[1]
+            if bc not in _BLANK:
+                probs.append(f"{a} !框同格：书文是「{bc}」不是 □，不能免核三方字")
+            oldk = next((k for k, v in old.items() if v == u), None)
+            ob = rows_boxes.get(oldk) if oldk else None
+            nb = (cut_boxes or {}).get(a)
+            if ob is None or nb is None:
+                probs.append(f"{a} !框同格：缺框（旧格 {oldk} 框 {ob}，新格框 {nb}），没法核重合")
+                continue
+            ov = _iou(ob, nb)
+            others = max((_iou(ob, b) for k, b in (cut_boxes or {}).items() if k != a), default=0.0)
+            overlaps.append(f"{a} u{u}：旧格 {oldk} 与新格框重合 {ov:.2f}，邻格最高 {others:.2f}")
+            if ov < MIN_OVERLAP or ov <= others:
+                probs.append(f"{a} u{u} !框同格不成立：重合 {ov:.2f}（要 ≥{MIN_OVERLAP}）、邻格最高 {others:.2f}（要更低）")
+        if decisions is not None:
+            probs += list(decisions([assign[a] for a in sb if a in assign]))
+        else:
+            probs.append("!框同格 没查裁定（decisions 没给）")
     after = dict(sorted(new.items(), key=lambda kv: _read_key(kv[0])))
     lines: list[dict] = []
     if not probs:
@@ -170,9 +216,9 @@ def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | 
         lin = [{"u": u, "gone": True} for u in sorted(retire)]
         d = make_line(book, page, row.get("cells_sha"), after, boxes=keep_boxes or None, chars=ch or None,
                       lineage=lin, src=SRC, via={"remap_page": len(assign), "by": sheet["by"]}, by=sheet["by"])
-        d["why"] = "按明列映射单改账：" + sheet["why"]
+        d["why"] = "按明列映射单改账：" + sheet["why"] + ("；框同格例外：" + "；".join(overlaps) if overlaps else "")
         lines.append(d)
-    return {"lines": lines, "probs": probs, "map_before": old, "map_after": after}
+    return {"lines": lines, "probs": probs, "map_before": old, "map_after": after, "overlaps": overlaps}
 
 
 def _read_key(k: str):
