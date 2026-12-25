@@ -48,3 +48,11 @@ def test_voided_cell_keys():
         calls.append(p)
         return rows if p[1] == 0 else []
     assert PL.voided_cell_keys("ws", query=q, addr_of_u=lambda b, u: "2:2:2") == {"01:1:1:1", "01:2:2:2"}
+
+
+def test_same_u_other_volume_not_confused():
+    """u 只在册内唯一：另一册的同 u 作废行/人裁行不影响本册格（键带册号）。"""
+    rows = [[1, '{"kind":"confirm","unit":"cell","book":"25","u":5969}']]
+    q = lambda sql, p: rows if p[1] == 0 else []
+    keys = PL.voided_cell_keys("ws", query=q, addr_of_u=lambda b, u: {"25": "34:4:2a", "05": "37:1:7"}[b])
+    assert "05:37:1:7" not in keys and "25:34:4:2a" in keys
