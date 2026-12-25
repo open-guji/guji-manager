@@ -488,6 +488,18 @@ def test_guard_ref_exempt():
     dt = mk("大", "大", [["大", .999], ["太", .985], ["天", .971]])
     assert guard_ref_exempt(dt) == "dt"
     assert _cls([dt], lib=lambda ch: 50) != [R.NEAR_FORM_GUARD]
+    # ④ 整理本错位排除：邻格整理本空、机器字与本格同字 → 不豁免（汉书夹注○：宋）
+    from guji_manager.review.reasons import _cell_neighbors
+    nb_bad = Cell(id="v:1:1:9", char="大", ref=None)
+    nb_ok = Cell(id="v:1:1:11", char="太", ref="太")
+    by = {c.id: c for c in (nb_bad, nb_ok)}
+    me = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    assert [n.id for n in _cell_neighbors("v:1:1:10", by)] == ["v:1:1:11", "v:1:1:9"]
+    assert guard_ref_exempt(me, _cell_neighbors(me.id, by)) is None
+    assert guard_ref_exempt(me, [nb_ok]) == "dt"
+    assert guard_ref_exempt(me, [Cell(id="v:1:1:9", char="天", ref=None)]) == "dt"          # 邻格整理本空但机器字不同：不算
+    assert _cls([me, nb_bad], lib=lambda ch: 50)[0] == R.NEAR_FORM_GUARD      # N01 经 Context 取邻格：错位嫌疑不放
+    assert _cls([me, nb_ok], lib=lambda ch: 50)[0] != R.NEAR_FORM_GUARD
     assert guard_ref_exempt(mk("人", "人", [["人", .99], ["入", .98]], "never_match")) == "rr"
     assert guard_ref_exempt(mk("千", "千", [["千", .999], ["干", .998]])) is None                 # zy：千干混用，不豁免
     assert guard_ref_exempt(mk("傳", "傳", [["傳", .999], ["傅", .99]], "never_match")) is None     # fc
