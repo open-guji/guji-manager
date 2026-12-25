@@ -34,8 +34,27 @@ function noDbBanner(why){
     b.style.cssText="background:#b3372c;color:#fff;padding:10px 14px;font-weight:700;font-size:15px;line-height:1.5";
     b.textContent=D.font_warn;(document.body||document.documentElement).prepend(b)};
   if(document.body)put();else addEventListener("DOMContentLoaded",put)})();
+function openGujiDB(){
+  const m=/^\/review\/([A-Za-z0-9][A-Za-z0-9_-]{1,79})\/?$/.exec(location.pathname);
+  const sp=new URLSearchParams(location.search);
+  const slug=sp.get("slug")||(m&&m[1])||"",coll=sp.get("coll")||"",exp=sp.get("exp")||"",sig=sp.get("sig")||"";
+  if(!slug||!coll||!exp||!sig)return null;
+  const qs=`?slug=${encodeURIComponent(slug)}&exp=${encodeURIComponent(exp)}&sig=${encodeURIComponent(sig)}`;
+  const req=async(method,path,body)=>{
+    const r=await fetch(path+qs,{method,headers:body!==undefined?{"content-type":"application/json"}:undefined,body:body!==undefined?JSON.stringify(body):undefined,credentials:"omit"});
+    if(!r.ok)throw new Error("HTTP "+r.status);return r.json()};
+  const wrap=(id,d)=>({id,exists:d!=null,data:()=>d});
+  return {
+    doc(p){const i=p.indexOf("/"),c=i>0?p.slice(0,i):coll,id=i>0?p.slice(i+1):p;
+      const u=`/v1/review-docs/${encodeURIComponent(c)}/${encodeURIComponent(id)}`;
+      return {set:doc=>req("PUT",u,doc),get:async()=>{const r=await req("GET",u);return wrap(id,r.exists?r.data:null)},delete:()=>req("DELETE",u)}},
+    collection(c){const u=`/v1/review-docs/${encodeURIComponent(c||coll)}`;
+      return {get:async()=>{const r=await req("GET",u);return {docs:(r.docs||[]).map(x=>wrap(x.id,x.data))}}}}
+  };
+}
 async function initDB(onReady){
-  try{DB=await claude.use("db")}catch(e){DB=null;noDbBanner(e&&(e.code||e.message)||"");return}
+  DB=openGujiDB();
+  if(!DB){try{DB=await claude.use("db")}catch(e){DB=null;noDbBanner(e&&(e.code||e.message)||"");return}}
   if(!DB){noDbBanner("");return}
   try{if(onReady)await onReady()}catch(e){}}
 // 后台 db 的文档 id 只认 ASCII：字母、数字、下划线原样，其余（中文书名、- 等）按 UTF-8 字节写成 -xx，一一对应不撞号
