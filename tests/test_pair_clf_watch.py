@@ -90,3 +90,20 @@ def test_write_central_reads_back_after_sync(monkeypatch, tmp_path):
     box["raw"] = '{"B1": ["吕呂"]}'
     with pytest.raises(SystemExit):                                             # 读回对不上
         W._write({"B1": ["吕呂", "髙高"]}, {"B1": ["吕呂"]}, sync=lambda ws, v, p: 0)
+
+
+def test_central_stop_list_cache_expires(monkeypatch):
+    """长跑进程里中心停放名单有 TTL：过期重读，新停放几分钟内生效；读不到＝None（全部停放）。"""
+    import time
+    from guji_manager import pair_clf_gate as G
+    G._CENTRAL.clear()
+    box = {"raw": '{"W": []}'}
+    monkeypatch.setattr(G, "_central_raw", lambda: box["raw"])
+    assert G.central_stopped() == {"W": []}
+    box["raw"] = '{"W": ["髙高"]}'
+    assert G.central_stopped() == {"W": []}                         # 缓存内
+    G._CENTRAL["t"] = time.time() - G.CENTRAL_TTL - 1
+    assert G.central_stopped() == {"W": ["髙高"]}                   # 过期重读
+    G._CENTRAL["t"] = 0; box["raw"] = None
+    assert G.central_stopped() is None
+    G._CENTRAL.clear()

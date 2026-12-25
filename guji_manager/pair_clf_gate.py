@@ -123,6 +123,7 @@ def _read_passlist(path: str | None = None) -> tuple[str | None, dict]:
 STOP_WS = "corpus-base"                       # 全局一份放共享工作区（同补框排除名单，GM2 12-24）
 STOP_PATH = "config/pair_clf_stopped.json"
 _CENTRAL: dict = {}
+CENTRAL_TTL = 120                              # 秒；缓存过期就重读中心库
 
 
 def _central_raw() -> str | None:
@@ -141,7 +142,9 @@ def _central_raw() -> str | None:
 
 def central_stopped(fresh: bool = False) -> dict | None:
     """中心库的停放名单 {书: [字对…]}；读不到或格式坏返回 None（调用方一律当全部停放，不能当空名单）。进程内缓存。"""
-    if fresh or "v" not in _CENTRAL:
+    import time
+    if fresh or "v" not in _CENTRAL or time.time() - _CENTRAL.get("t", 0) > CENTRAL_TTL:      # 长跑进程也要在几分钟内看到新停放（用户点错后立刻停放）
+        _CENTRAL["t"] = time.time()
         raw = _central_raw()
         try:
             d = json.loads(raw) if raw else None
