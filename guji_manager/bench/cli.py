@@ -1095,6 +1095,7 @@ def _gold_change_map(db, S, man: dict, old_path) -> dict[int, dict]:
     旧臂清单与本清单的金标（arms.*.gold）不一致、旧臂单不是 ok／没有 n，都不给（该单仍按不可比拒升）。"""
     if not old_path:
         return {}
+    from . import baseline as BL
     old = json.loads(Path(old_path).read_text(encoding="utf-8"))
     golds = {str(v.get("gold")) for v in (man.get("arms") or {}).values()} | {str(v.get("gold")) for v in (old.get("arms") or {}).values()}
     if len(golds) != 1 or "None" in golds:
