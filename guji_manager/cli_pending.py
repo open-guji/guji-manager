@@ -74,6 +74,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--fps", default=None, help="reconcile：{格号: 图块指纹} 的 json")
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
+    p.add_argument("--book-text", default=None, help="reconcile：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；给了，书文里仍是 □ 的格不关卡")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
     p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
     p.add_argument("--keep", default=None, help="compact：整条历史保留的条目 id，一行一个")
@@ -364,6 +365,22 @@ def _frame_added(a, ws, store, done, us, by) -> None:
     miss = len(done) - n
     print(f"ⓘ 页图框：{n}/{len(done)} 张卡带了框" + (f"（{miss} 张没取到，原因多半是本机没有该册现行产物或账里没有这个 u）" if miss else ""), file=sys.stderr)
 
+def _blank_cells_in_book_text(repo, text_id: str, chapter: str) -> frozenset:
+    """书文里仍是 □（非图／标记）的格号；读不到不拦，只提醒（关卡前核书文 □ 的口径没生效）。"""
+    if not repo:
+        print("⚠ 没给 --book-text（也没有 GUJI_BOOK_TEXT）：关卡前没核书文里的 □，仍是 □ 的卡可能被关", file=sys.stderr)
+        return frozenset()
+    try:
+        from .online_lists import book_text_dir
+        f = Path(book_text_dir(str(repo), text_id)) / "default" / f"{chapter}.char.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return frozenset(x["a"] for p in d.get("pages", []) for c in p.get("columns", []) for x in c.get("cells", [])
+                         if x.get("c") == "□" and x.get("fig") is None and x.get("unk") is None)
+    except (OSError, ValueError, KeyError, SystemExit) as e:
+        print(f"⚠ 读不到书文 {text_id}/{chapter}（{type(e).__name__}）：关卡前没核书文里的 □", file=sys.stderr)
+        return frozenset()
+
+
 def cmd_pending(a) -> int:
     if a.action == "compact":
         return _compact(a)
@@ -415,8 +432,9 @@ def cmd_pending(a) -> int:
                 sys.exit("✗ reconcile 要 --sheet <新出的 pending.json>")
             doc = json.loads(Path(a.sheet).read_text(encoding="utf-8"))
             us = _item_us(a, doc)
+            keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
-                              by=by, close_missing=not a.keep_missing, us=us)
+                              by=by, close_missing=not a.keep_missing, us=us, keep_blank=keep_blank)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
         if res.get("撤下仍判待审"):
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")
