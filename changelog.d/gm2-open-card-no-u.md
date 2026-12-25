@@ -1,2 +1,0 @@
-- land-web／collect 的「开着待审卡不落 AI 字」对 u 为空的卡也认：open_cards 加 cells 参数，按 (册, 格址) 匹配 pending_live 里 u 为空的开着的卡（全唐文 049 22:9:4 pi_554f51165805 开卡时本机没拉账、没盖 u，原闸按 u 查拦不住）。
-- 开待审卡无 u 的源头检查：本机没拉这册的身份账、但中心库 uid_ledger 有账时，pending_items.has_ledger／need_u 也当作「册有账」，开无 u 的卡被拦（原来静默放过：全唐文 049 22:9:4 pi_554f51165805）。要开请先 guji db pull --only feedback/uid/。

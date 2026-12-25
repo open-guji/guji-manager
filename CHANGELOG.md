@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.171] - 2026-12-25
+
+> 发版说明（GM2）：0.8.171 ＝ 0.8.170＋三笔：①开着的待审卡不落 AI 字，对 u 为空的卡也认（按册＋格址匹配；land-web／collect 都读）；②pending add 查不到身份账的格缺省拒绝开卡（加 --allow-no-u 才开）；③basis-supplement 对 ~u 批老事件缺 target.key 的，按 u 到现行 book-text 取当前格号填上（取不到、或页在停落名单就拒收单列，不照抄旧键）。仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- land-web／collect 的「开着待审卡不落 AI 字」对 u 为空的卡也认：open_cards 加 cells 参数，按 (册, 格址) 匹配 pending_live 里 u 为空的开着的卡（全唐文 049 22:9:4 pi_554f51165805 开卡时本机没拉账、没盖 u，原闸按 u 查拦不住）。
+- 开待审卡无 u 的源头检查：本机没拉这册的身份账、但中心库 uid_ledger 有账时，pending_items.has_ledger／need_u 也当作「册有账」，开无 u 的卡被拦（原来静默放过：全唐文 049 22:9:4 pi_554f51165805）。要开请先 guji db pull --only feedback/uid/。
+- basis-supplement：老事件是 ~u 批（按 u 写的）、target.key 为空时，补依据不再照抄空键——按 u 到现行账取当前格号填上（册前缀跟同册旧键／包目录名），取不到就拒收单列；干跑和真写共用同一道「单字决定 target.key 非空」检查，免得干跑过、`guji decision from-events` 才报缺 cellKey（SJ 史記 12-25）。
+- `guji pending add`：身份账里查不到的格缺省拒绝开卡（报「先 db pull --only feedback/uid/」），确实没账的才加 `--allow-no-u`。此前本机没取身份账时会悄悄开成无 u 的卡，对账（settle 只取有 u 条目的事件）与落票都配不上；全唐文 46 张已用 `guji uid items-u --write` 补齐。
+
 ## [0.8.170] - 2026-12-25
 
 > 发版说明（GM2）：0.8.170 带 GM3 的通假两对（揚楊、熊能）：只调整文意放行条件，进 non_variant_pairs，没动 registry／GROUPS，没新增混用字组。**不带**：侯候（GM3 12-25 收回，第一遍有 6 格读法与 AI 字不合，等别人重新盲看，过了再加回）、嘗當（只有 1 格，等 CV0 定带不带，发版时没回就先摘）；候/𠋫、侯/𠋫 仍按异体对拦。放行依据：GM3 扫「会多放」格，揚楊 24 格、熊能 18 格共 42 格逐格看图，图上字与 AI 字一致 42、不一致 0（后汉书、全唐文、史記、汉书、三国志，脉经、殿本 0；AI 看图，只决定这两对能不能开，不当单格放行依据；清单 ai-team domain/GM/GM3/四对会多放格看图-1225/）。**康熙、朱楓林集没扫**：这两本书上这两对的新放行路径没有看图核过，书线要用请先自己抽看。另带换包 --only-pages 孤图修复、borrow human+ai 档。仍请设 GUJI_DATA_SNAPSHOT=0。
