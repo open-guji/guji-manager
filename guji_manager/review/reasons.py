@@ -490,12 +490,14 @@ def guard_ref_exempt(c: Cell, nbrs: list | None = None, ws: str | None = None) -
     if not (c.has_ref and c.ref_op in ("equal", None) and c.char and c.char == c.ref and c.top == c.char):
         return None
     # ⑤ 首选靠本格自己的刻例的不豁免（CV0 12-25 08:35Z；cv #2935 起 glyph_match 同图摘自证）：
-    #   证据里要有 `img_self`（列表，被摘的同图刻例，可为空）才算「已判」；旧包没有这个字段＝未判，一律不豁免。
-    #   「首位＝机器字」看的是摘后的候选（c.top／c.cands），所以不再另查「摘掉的刻例号在不在候选里」（恒真）。
-    #   摘了刻例的（img_self 非空），摘后首位分要 ≥ GUARD_EXEMPT_POST_MIN（None＝不设，等 CV3 的回放量数再定）。
-    if not isinstance(ev.get("img_self"), list):
+    #   证据里的 `img_self`（列表）缺＝没查（旧包），一律不豁免；**空列表 [] 也暂按未判、不豁免**：CV3 说 [] 只表示库里没有同图的本格刻例，
+    #   不表示没有自证（重切／换图后旧刻例没 u、按图也可能认不出），等 CV3 的「可能有认不出的刻例」新标记出来再按标记判（12-25 08:50Z 协调者转）。
+    #   所以眼下只有「摘掉了同图自证、摘后首位仍＝机器字」的格才可能豁免。「首位＝机器字」看的是摘后候选（c.top／c.cands），
+    #   不再查「摘掉的刻例号在不在候选里」（恒真）。摘后首位分要 ≥ GUARD_EXEMPT_POST_MIN（None＝不设，等 CV3 回放量数再定）。
+    img_self = ev.get("img_self")
+    if not isinstance(img_self, list) or not img_self:
         return None
-    if ev["img_self"] and GUARD_EXEMPT_POST_MIN is not None:
+    if GUARD_EXEMPT_POST_MIN is not None:
         top_score = c.cands[0][1] if c.cands and c.cands[0] and len(c.cands[0]) > 1 else None
         if top_score is None or top_score < GUARD_EXEMPT_POST_MIN:
             return None
