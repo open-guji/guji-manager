@@ -1,1 +1,0 @@
-- PATCH（12-25，ZM）：land-web 的「别人的票不盖本人人裁」默认也管 editor／reviewer／admin 的会员票（用户 12-25 定）；不落的票进 slow／待核清单。`GUJI_STAFF_NO_OVERRIDE_OWNER=0` 可关（仅回放对照）。
