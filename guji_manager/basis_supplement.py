@@ -88,7 +88,8 @@ def _ledger_key_of_u(vol: str, old_key: str, u) -> str | None:
         for k in hit:
             kp = str(k).split(":")
             if len(kp) >= 3 and kp[-3] == pg:
-                out.append(":".join(kp[-3:]) if len(parts) == 3 else str(k))
+                bare = ":".join(kp[-3:])
+                out.append(bare if len(parts) == 3 else f"{parts[0]}:{bare}")
         return out[0] if len(out) == 1 else None
     except Exception:  # noqa: BLE001
         return None

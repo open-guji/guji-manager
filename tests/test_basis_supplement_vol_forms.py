@@ -45,7 +45,7 @@ def test_ev_vol_empty_book():
 def test_ledger_key_of_u_same_page_unique(monkeypatch):
     import guji_manager.u_stamp as U
     import guji_manager.uid.ledger as L
-    monkeypatch.setattr(U, "export_uids", lambda b: {"map": {"001:49:10:16a": 8506, "001:49:11:16a": 9999}})
+    monkeypatch.setattr(U, "export_uids", lambda b: {"map": {"49:10:16a": 8506, "49:11:16a": 9999}})
     monkeypatch.setattr(L, "ledger_book_name", lambda b, root=None: b)
     assert BS._ledger_key_of_u("1", "001:49:11:16a", 8506) == "001:49:10:16a"
     assert BS._ledger_key_of_u("1", "001:50:11:16a", 8506) is None          # 不同页不认
