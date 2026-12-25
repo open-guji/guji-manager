@@ -436,6 +436,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
 
 _MIXED_GROUPS: list[frozenset] | None = None
 _MIXED_OVERRIDES: list[dict] = []
+_BOOK_MIXED: list = []
 
 
 def mixed_groups(book: str | None = None) -> list[frozenset]:
@@ -443,7 +444,7 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     现登记：己已巳、日曰、千干、戍戌、汨汩、冑胄、天夭；各组用户出处见该文件每组 why）。``wenyi_kind=partial``（未末）不算。
     按书覆盖（顶层 overrides，``book`` 是书名，如全唐文日曰＝partial）：``book`` 字串里含该书名就按覆盖改（wenyi_kind 改了或 drop）。
     ``config/ref_coord_tier.json`` 的 ``keep_exempt_drop`` 列组名可临时撤豁免。读不到登记表→空（不豁免、更严）。"""
-    global _MIXED_GROUPS, _MIXED_OVERRIDES
+    global _MIXED_GROUPS, _MIXED_OVERRIDES, _BOOK_MIXED
     if book:                                    # 调用方常传书 id（land-web 的 ws）：先换成登记表里的书名，否则按书覆盖（全唐文日曰＝partial）对 id 不生效（GM2 12-24）
         try:
             import importlib
@@ -453,6 +454,7 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     if _MIXED_GROUPS is None:
         out: list[tuple[str, frozenset]] = []
         ov: list[dict] = []
+        bk: list[tuple[str, frozenset]] = []
         try:
             from . import _cv
             p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
@@ -462,14 +464,25 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
                 if g.get("wenyi_kind") == "mixed" and g.get("layer", "global") == "global" and gid not in drop:
                     out.append((gid, frozenset(_fold(c) for c in g.get("chars") or [])))
             ov = [o for o in (doc.get("overrides") or []) if o.get("book")]
+            for gid, g in (doc.get("groups") or {}).items():       # 书级混用字组（layer=book，如殿本士土）：只对 book 字段里的书生效
+                if g.get("wenyi_kind") == "mixed" and g.get("layer") == "book" and g.get("book") and gid not in drop:
+                    bk.append((str(g["book"]), frozenset(_fold(c) for c in g.get("chars") or [])))
         except Exception:  # noqa: BLE001
-            out, ov = [], []
+            out, ov, bk = [], [], []
         _MIXED_GROUPS = out
         _MIXED_OVERRIDES = ov
+        _BOOK_MIXED = bk
     if _MIXED_GROUPS and _MIXED_GROUPS and isinstance(_MIXED_GROUPS[0], tuple):
         names = {o["group"] for o in _MIXED_OVERRIDES if o.get("book") and str(o["book"]) in str(book or "") and (o.get("drop") or o.get("wenyi_kind", "mixed") != "mixed")}
-        return [g for gid, g in _MIXED_GROUPS if gid not in names]
+        return [g for gid, g in _MIXED_GROUPS if gid not in names] + _book_mixed(book)
     return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
+
+
+def _book_mixed(book: str | None) -> list[frozenset]:
+    """书级混用字组（layer=book）：书名（登记里的 book 字段）出现在传入的书名里才算；没传书＝不算（别的书、没传书都不变）。"""
+    if not book:
+        return []
+    return [g for bn, g in (_BOOK_MIXED or []) if bn in str(book)]
 
 
 def keep_existing_exempt(cur: str | None, new: str | None, same=None, book: str | None = None) -> bool:

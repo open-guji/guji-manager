@@ -383,3 +383,16 @@ def test_landed_only_event_does_not_close_cards():
     assert "已落字" in H.ai_overwrite_hold("戸", "户", "x", basis_class="机器测量", book="W")
     assert "landed_only" in H.ai_overwrite_hold("□", "户", "x", basis_class="机器测量", book="W", landed_only=True)   # 补 □ 也不行
     assert H.ai_overwrite_hold("户", "户", "x", basis_class="机器测量", book="W", landed_only=True) is None
+
+
+def test_book_layer_mixed_group_only_for_that_book(monkeypatch):
+    """书级混用字组（cv wenyi.json layer=book，如殿本士土）只对登记的书生效；别的书、没传书都不变（0.8.143）。"""
+    from guji_manager import cand_gate as CG
+    monkeypatch.setattr(CG, "_MIXED_GROUPS", [("p:己已巳", frozenset("己已巳"))])
+    monkeypatch.setattr(CG, "_MIXED_OVERRIDES", [])
+    monkeypatch.setattr(CG, "_BOOK_MIXED", [("殿本", frozenset("士土"))])
+    assert CG.keep_existing_exempt("土", "士", book="96mid1ogzk")      # 殿本 ws id → 书名「殿本」
+    assert CG.keep_existing_exempt("土", "士", book="殿本")
+    assert not CG.keep_existing_exempt("土", "士", book="988g3f0wsu")  # 史記：不变
+    assert not CG.keep_existing_exempt("土", "士")                     # 没传书：不变
+    assert CG.keep_existing_exempt("己", "已", book="988g3f0wsu")      # 全局组照旧
