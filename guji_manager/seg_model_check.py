@@ -374,10 +374,14 @@ def whole_columns(vol_dir: Path, page: int, gray: np.ndarray) -> list[dict] | No
                         "说明": f"最外一条列线之外还有字墨 {oi[k]['rows']} 行（{oi['档']} 档）" + ("；条里有鱼尾，可能是版心" if oi[k]["tail"] else "")
                         + "。补不了钉，要改这页的列线"})
     f_dec = vol_dir / "char_decide" / f
-    if f_dec.is_file():
+    if f_dec.is_file() or (vol_dir / "cell_shrink" / f).is_file():
         from .products_io import layer_strict
         try:
-            cols = layer_strict(json.loads(f_dec.read_text(encoding="utf-8"))).get("columns") or []
+            if f_dec.is_file():
+                cols = layer_strict(json.loads(f_dec.read_text(encoding="utf-8"))).get("columns") or []
+            else:      # 只重切到切字步的试跑没有定字层：用切字的列，不然整列 0 字会不声不响地漏报（新唐書 02 试切丢 7 列没报）
+                cols = [{**c, "chars": [q for q in c.get("chars") or [] if q.get("cell_type") != "empty"]}
+                        for c in (_json(vol_dir / "cell_shrink" / f) or {}).get("char_index", {}).get("columns") or []]
         except (ValueError, KeyError):
             cols = []
         geom = {c["col"]: c for c in ((_json(vol_dir / "column_geometry" / f) or {}).get("column_geometry") or {}).get("columns") or []}
