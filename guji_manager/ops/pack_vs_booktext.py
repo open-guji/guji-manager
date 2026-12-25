@@ -133,11 +133,13 @@ def check_vol(char: dict, ledger_lines: list[dict], pack_dir: Path, skip_pages: 
             last[int(d["page"])] = d
     retired = {int(u) for u in (char.get("u_retired") or []) if str(u).lstrip("-").isdigit()}
     out = []
-    for f in sorted((pack_dir / "char_decide").glob("p*.json")):
+    # 旧管线包（殿本、史記一部分册）没有 char_decide，字在 seed_admit（同样的 columns／chars／admit 形状）；两个都没有＝0 页＝调用方印「未核」
+    src, key = ("char_decide", "char_decide") if (pack_dir / "char_decide").exists() else ("seed_admit", "seed_admit")
+    for f in sorted((pack_dir / src).glob("p*.json")):
         pg = int(f.stem[1:])
         if pg in skip_pages:          # 册配置 text_skip_pages（重复半叶等，按设计不出正文）：书文没有这几页是对的，不报
             continue
-        cols = json.loads(f.read_text(encoding="utf-8"))["char_decide"]["columns"]
+        cols = json.loads(f.read_text(encoding="utf-8"))[key]["columns"]
         r = page_report(cols, (last.get(pg) or {}).get("map") or {}, u2cell, bt_cols.get(pg, 0), retired)
         r["page"] = pg
         out.append(r)
@@ -148,9 +150,9 @@ def ensure_pack(ws: str, vol: str, root: Path) -> Path:
     from .. import cli_source
     from ..datastore import packs
     d = root / vol
-    if not (d / "char_decide").exists():
+    if not (d / "char_decide").exists() and not (d / "seed_admit").exists():
         os.environ.setdefault("GUJI_WORKSPACE", str(_tmp_ws(ws)))
-        packs.fetch_products(vol, root, src=cli_source._src(), steps=["char_decide"])
+        packs.fetch_products(vol, root, src=cli_source._src(), steps=["char_decide", "seed_admit"])
     return d
 
 
