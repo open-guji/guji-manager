@@ -369,7 +369,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                     # 夹注格（a/b）AI 放行暂停期间不算落定、不关卡（GM2 12-22，WYG：后汉书 123 张被 AI 文意放行误关）；
                     # 开关与 land-web 落字共用 ai_hold.jiazhu_ai_paused()；人裁／读者票（plevel=human）照常
                     continue
-                pick = pick_time(level, source, rest[5:10], ts) if len(rest) >= 10 else None
+                pick = pick_time(level, source, rest[5:10], ts, shape=(rest[0] if rest else None)) if len(rest) >= 10 else None
                 pnote = rest[10] if len(rest) > 10 else None
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
@@ -389,7 +389,27 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     return out
 
 
-def pick_time(level, source, flags, ts) -> str | None:
+def verbal_correction_time(evd, shape, ts) -> str | None:
+    """用户口头更正（不是页面点选，单独的来路标记，不冒充点选；KX 康熙 増/增 61 张复审卡，协调者 12-25）：事件 ``evidence.verbal_correction`` 要写全
+    {msg_id 原话消息号, at 更正时间, quote 原文摘录, char 这格的字}，且 char＝事件这格的字（逐格写明，不是一句话盖一片）、at 不晚于事件写入时间；
+    缺一样返回 None（卡继续开着）。只给 human 级用（pick_time 开头已挡 AI 级）。返回更正时间；是不是晚于开卡时间由复审卡的比较决定。"""
+    try:
+        evd = json.loads(evd) if isinstance(evd, str) else (evd or {})
+    except Exception:  # noqa: BLE001
+        return None
+    vc = evd.get("verbal_correction") if isinstance(evd, dict) else None
+    if not isinstance(vc, dict):
+        return None
+    msg, at, quote, ch = (str(vc.get(k) or "").strip() for k in ("msg_id", "at", "quote", "char"))
+    if not (msg and at and quote and len(ch) == 1 and shape and ch == shape and len(at) >= 19):
+        return None
+    t = at[:19] + "Z" if not at.endswith("Z") else at
+    if ts and str(ts)[:19] < t[:19]:
+        return None                                    # 更正时间晚于事件写入：不可能，不认
+    return t
+
+
+def pick_time(level, source, flags, ts, shape=None) -> str | None:
     """人在页面上点选（artifact 页／整簇点选）的事件：返回可靠的点选时间，否则 None。
 
     这类事件由 console 账号写入，`extra._ev.p.by` 是点选的人（如 sheldon），不是网站投票人，也没有读者票可配 `voted_ts`；
@@ -400,6 +420,9 @@ def pick_time(level, source, flags, ts) -> str | None:
     if level != "human":
         return None
     chd, sel, art, chn, evd = (list(flags) + [None] * 5)[:5]
+    vc = verbal_correction_time(evd, shape, ts)
+    if vc:
+        return vc
     if not (source == "artifact" or art or chd in ("cluster_judge", "requery_page") or sel in ("整簇点选", "逐格点选")):
         return None
     times = []
