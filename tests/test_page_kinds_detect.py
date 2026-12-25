@@ -196,3 +196,17 @@ def test_merge_params_into_yaml_adds_only_new_pages():
                                                                  "col_kind_pages": {1: {1: "body"}}}})
     assert n == 2 and "9:" in new and "[7]" not in new          # 已写过的页不动
     assert PKD.merge_params_into_yaml(new, {"border_detect": {"vline_overrides": {1: [0]}}})[0] is None
+
+
+def test_remove_pages_and_roster_with_guanxian():
+    text = "id: '05'\npage_kinds:\n  cover: [1, '3-5']\n"
+    new, gone = PKD.remove_pages_from_kind(text, "cover", [1, 4])
+    assert gone == [1, 4]
+    import yaml
+    from guji_manager._cv import _expand_pages
+    assert sorted(_expand_pages(yaml.safe_load(new)["page_kinds"]["cover"])) == [3, 5]
+    text2 = "id: '05'\npage_kinds:\n  guanxian: [1]\n"
+    n2, added = PKD.merge_into_yaml(text2, {"roster": [1]})          # 职名页分支可与官衔页同页
+    assert added == {"roster": [1]}
+    n3, added3 = PKD.merge_into_yaml(text2, {"table": [1]})          # 其余页型一页一种
+    assert added3 == {}
