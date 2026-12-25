@@ -961,3 +961,13 @@ def test_vol_cmp_key_mixed_spellings():
 def test_basis_supplement_same_vol_mixed():
     from guji_manager.basis_supplement import _same_vol
     assert _same_vol("vol01", "1") and _same_vol("001", "01") and not _same_vol("vol02", "1")
+
+
+def test_variant_form_approx_payload():
+    """网站「异体字形」勾选 → 事件 payload.approx（近似字侧表／字形库近似标注认它）；没勾不带；已有人裁没标算不同票。"""
+    (e,) = L.event_rows([_v(_vol="1", approx=True)], "b", "r", "t")
+    assert e["payload"]["approx"] is True and e["payload"]["shape"] == "天"
+    (e,) = L.event_rows([_v(_vol="1")], "b", "r", "t")
+    assert "approx" not in e["payload"]
+    assert not L.same_ruling({"shape": "天"}, _v(approx=True))
+    assert L.same_ruling({"shape": "天", "approx": True}, _v())
