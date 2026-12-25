@@ -1525,6 +1525,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
     changed = set(_diff(st.get("base", {}), cur_manifest))
     if skip_prefixes:
         changed = {c for c in changed if not c.startswith(skip_prefixes)}
+    ws_yaml_changed = WS_YAML in changed
     incr = (not creating and not shared_writer and bool(changed) and incremental_ok(changed)
             and os.environ.get(FULL_SCAN_ENV) != "1")
     sc = scan(ws_dir, data, only=changed if incr else None)
@@ -1570,7 +1571,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (sc.ws, base))
         if cur.fetchone():
             raise StaleBase(f"工作区 {sc.ws} 在 rev {base} 之后已有别人写入；先 guji db pull 再推")
-        if WS_YAML in changed and not creating and not shared_writer and os.environ.get(SHRINK_OK_ENV) != "1":
+        if ws_yaml_changed and not creating and not shared_writer and os.environ.get(SHRINK_OK_ENV) != "1":
             cur.execute("SELECT raw FROM workspaces WHERE ws = %s", (sc.ws,))
             row = cur.fetchone()
             if row and row[0]:
