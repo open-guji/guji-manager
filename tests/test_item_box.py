@@ -83,3 +83,17 @@ def test_reconcile_keeps_card_open_when_book_text_still_blank(tmp_path):
     r = P.reconcile(st, [], src="pipeline", keep_blank={"1:1:1"})
     assert r["关"] == ["1:1:2"] and r["留（书文仍□）"] == ["1:1:1"]
     assert {i["cell"]: i["state"] for i in st.items.values()} == {"1:1:1": "open", "1:1:2": "closed"}
+
+
+def test_cli_blank_cells_none_when_book_text_unreadable(tmp_path):
+    """没给书文路径／读不到：返回 None（调用方跳过关卡）；读得到返回 □ 格集合。"""
+    import json
+    from guji_manager import cli_pending as C
+    assert C._blank_cells_in_book_text(None, "ws", "01") is None
+    assert C._blank_cells_in_book_text(tmp_path, "988g44mdch", "01") is None
+    from guji_manager.online_lists import book_text_dir
+    d = Path(book_text_dir(str(tmp_path), "988g44mdch")) / "default"
+    d.mkdir(parents=True)
+    (d / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "□"}, {"a": "1:1:2", "c": "字"}, {"a": "1:1:3", "c": "□", "fig": ""}]}]}]}), encoding="utf-8")
+    assert C._blank_cells_in_book_text(tmp_path, "988g44mdch", "01") == frozenset({"1:1:1"})
