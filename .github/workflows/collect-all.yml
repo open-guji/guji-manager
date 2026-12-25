@@ -235,7 +235,7 @@ jobs:
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
         # 12-23 08:05Z 总管/GM2 令：settle-sync 误把 admin 自确认的读者票当落定裁定关卡（MJ 脉经 1 册 6 张），修 plan() 前整步跳过；修好、GM2 发版后删这个 false
-        if: matrix.book == '988g3f0wsu' && always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        if: false && always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
