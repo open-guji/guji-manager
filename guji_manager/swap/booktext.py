@@ -2791,7 +2791,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             OV.dump_json(str(ef), res["entity"])
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
-    return {"ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
+    return {"fill_detail": list(locals().get("fill_detail") or []), "ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
             "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
@@ -3808,6 +3808,43 @@ def pending_cells_of(ws: Path, text_id: str, ch: str) -> dict[str, dict]:
             for r in store.items.values() if r["state"] == "open"}
 
 
+
+FILL_LIST_COLS = ("书", "册", "格号", "u", "填的字", "卡号", "卡状态", "换包批或提交号")
+
+
+def fill_list_path(text_id: str, vol: int | str) -> Path:
+    """换包填字清单在 manager 仓里的位置（CV0／GM3 12-25 定）：guji_manager/data/fill_first_choice/<书 id>/fill_first_choice_volNN.tsv。"""
+    return Path(__file__).resolve().parent.parent / "data" / "fill_first_choice" / text_id / f"fill_first_choice_vol{int(vol):02d}.tsv"
+
+
+def read_fill_list(text_id: str, vol: int | str) -> list[dict]:
+    """读填字清单（GM3 用）。目录／文件读不到抛错，不当空：这册没填过也要有（空）文件才算读到。"""
+    p = fill_list_path(text_id, vol)
+    if not p.exists():
+        raise FileNotFoundError(f"填字清单不存在：{p}（没填过的册也应有只含表头的文件，或先确认 manager 版本带了 data/fill_first_choice）")
+    lines = p.read_text(encoding="utf-8").splitlines()
+    head = lines[0].split("\t") if lines else []
+    if tuple(head) != FILL_LIST_COLS:
+        raise ValueError(f"填字清单表头不对：{p}")
+    return [dict(zip(head, ln.split("\t"))) for ln in lines[1:] if ln.strip()]
+
+
+def _write_fill_list(text_id: str, vol: int | str, detail: list, commit: str) -> None:
+    """换包提交后把这次填的格并进清单（同册同格号的旧行换成新行；没填也写出只含表头的文件）。要和换包同一次推 manager 仓。"""
+    p = fill_list_path(text_id, vol)
+    try:
+        old = read_fill_list(text_id, vol) if p.exists() else []
+    except ValueError:
+        old = []
+    new_keys = {d["格"] for d in detail}
+    rows = [r for r in old if r["格号"] not in new_keys]
+    for d in detail:
+        rows.append({"书": text_id, "册": f"{int(vol):02d}", "格号": d["格"], "u": str(d["u"]), "填的字": d["字"], "卡号": str(d["卡号"]),
+                     "卡状态": "开着", "换包批或提交号": commit[:10]})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\t".join(FILL_LIST_COLS) + "\n" + "".join("\t".join(r[c] for c in FILL_LIST_COLS) + "\n" for r in rows), encoding="utf-8")
+    print(f"填字清单写到 {p}（{len(detail)} 格新填；要和这次换包一起推 manager 仓）", file=sys.stderr)
+
 def cmd_book_text(a, books: list[str]) -> int:
     ws = Path(a.workspace).resolve()
     src = Path(a.book_text).resolve()
@@ -3834,8 +3871,9 @@ def cmd_book_text(a, books: list[str]) -> int:
                     glyph_db=Path(a.glyph_db) if getattr(a, "glyph_db", None) else None, open_pr_=not getattr(a, "no_pr", False),
                     cv=Path(a.cv) if getattr(a, "cv", None) else None,
                     provenance=getattr(a, "provenance", None), fill_pages=fill_pages)
-        res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
+        res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review", "fill_detail")}
         if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
+            _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
             # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
             try:
                 from ..ops import blank_cards as _BC
