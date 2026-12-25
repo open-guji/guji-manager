@@ -210,7 +210,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # ① 通假／异义表里的字：整理本同字、机器首选同字都不够，要「文意」附引文，且包里机器首选也是该字（两样齐）；
     # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
     tj = _tongjia_chars()
-    if ai in tj and cls in (BC.REF_SAME, BC.MACHINE_SAME):
+    keep_only = False
+    if ai in tj and cls == BC.MACHINE_SAME and mach == ai and cur == ai:
+        keep_only = True                              # 通假表字、书文已落＝AI 字＝机器首选：只保留不新放（CV0 12-25 最终口径）
+    elif ai in tj and cls in (BC.REF_SAME, BC.MACHINE_SAME):
         return "跳过", f"「{ai}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字，两样齐", old.id, None
     if ai in tj and cls == BC.WENYI and mach != ai:
         return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
@@ -218,12 +221,19 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         cands = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u)
         close = [c for c in (cands or []) if c != ai and (_variant(ai, c) or _tongjia_pair(ai, c))]
         if close:
-            return "跳过", f"现行包机器候选前 4 里有「{'、'.join(close)}」（与「{ai}」是登记异体或通假对字）：{cls}不收，请书线看图重判", old.id, None
+            # CV0 12-25：候选前 4 里有登记异体、机器首选＝AI 字、且书文已落这个字的，标「只保留不新放」（landed_only＋keep_only），到期不退；
+            # 没落字（含未首发册）的不标、照旧不收；通假对字同样可标（CV0 最终口径）
+            if cls == BC.MACHINE_SAME and mach == ai and cur == ai:
+                keep_only = True
+            else:
+                return "跳过", f"现行包机器候选前 4 里有「{'、'.join(close)}」（与「{ai}」是登记异体或通假对字）：{cls}不收，请书线看图重判", old.id, None
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     landed_only: dict = {}
     if var:
-        if cls in BC.NOT_FOR_SYNONYM_VARIANT:
+        if cls == BC.MACHINE_SAME and mach == ai and cur == ai and not keep_only:
+            keep_only = True                          # 同义异体而 AI 字＝机器首选、书文已落：只保留不新放（CV0 12-25）
+        elif cls in BC.NOT_FOR_SYNONYM_VARIANT and not keep_only:
             return "跳过", f"「{ai}」与「{'、'.join(var)}」是登记过的同义异体对，{cls}不收（只有机器测量过 pair_clf 清单、或用户定口径附出处）", old.id, None
         if cls == BC.MEASURE and not any(ctx.clf_ok(ai + x) for x in var):
             # 没过清单的同义异体（户/戸 类）：只收「书文现字已经是 AI 字」的、版本／概率／核数表三样齐的；这条记录不让闸放行任何新格（landed_only）
@@ -239,6 +249,9 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             if not (0 <= pr <= 1):
                 return "拒收", "概率要在 0~1", old.id, None
             landed_only = {"landed_only": True, "classifier_version": row["分类器版本"], "prob": pr, "check_table": row["核数表"]}
+    if keep_only:
+        landed_only = {**landed_only, "landed_only": True, "keep_only": True}
+        expl = "（同义异体／候选含异体，只保留不新放）" + expl
     from .feedback.levels import provenance
     # 补写件自己带齐来源三字段（老事件可能是 ~u／~r 抄件、没有三字段；批名 ~basis 不在豁免里）：级别照老事件、不升级；
     # by 写明是补依据命令、谁补的；channel=script
