@@ -15,8 +15,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
+STALE_TRIES = 3
+STALE_WAIT_S = 5
 MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main"
 
 #: git 报这些＝读不了这个仓（私有仓没凭据、或没这个仓），换会话重试也一样
@@ -66,18 +69,74 @@ def remote_main(url: str) -> str | None:
     return out[0] if r.returncode == 0 and out else None
 
 
+#: 陈旧锁的最小年龄（秒）：太新的锁可能是刚起的 git，不动
+STALE_LOCK_AGE = 120
+_LOCK_NAMES = ("shallow.lock", "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock")
+
+
+def _git_busy(d: Path) -> bool:
+    """本机有没有 git 进程在这个仓里干活（扫 /proc，cwd 在仓内或命令行带仓路径）。读不了 /proc 按「在忙」算，不删锁。"""
+    root = os.fspath(d.resolve())
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return True
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            comm = (p / "comm").read_text().strip()
+            if not comm.startswith("git"):
+                continue
+            cwd = os.readlink(p / "cwd")
+            cmd = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if cwd == root or cwd.startswith(root + os.sep) or root in cmd:
+            return True
+    return False
+
+
+def clear_stale_locks(d: Path, min_age: float = STALE_LOCK_AGE) -> list[str]:
+    """清 `.git` 下陈旧的锁文件（上次 git 被杀留下的 shallow.lock／index.lock 等，12-20 cc-C-29 前漢書自 12-16 起每单
+    「File exists」）：没有 git 进程在这个仓里、锁又老于 ``min_age`` 秒才删。返回删掉的锁文件名。"""
+    g = d / ".git"
+    locks = [g / n for n in _LOCK_NAMES if (g / n).exists()]
+    if not locks or _git_busy(d):
+        return []
+    import time
+    gone = []
+    for f in locks:
+        try:
+            if time.time() - f.stat().st_mtime >= min_age:
+                f.unlink()
+                gone.append(f.name)
+        except OSError:
+            continue
+    return gone
+
+
+#: 最近一次 `git fetch` 的命令、退出码和原始输出（只 stderr／stdout 尾部，不含凭据：远端地址里的 token 先遮掉）。
+#: 「fetch 成功但 origin/main 仍落后」时写进错误，原来只说「fetch 没拿到新提交」，看不出 git 到底说了什么（EXE1 12-24 #31888）。
+LAST_FETCH: list[str] = [""]
+
+
 def fetch_main(d: Path) -> str:
     """按显式引用取 `d` 的远端 main，返回 `refs/remotes/origin/main` 的提交；取不到抛 RepoError。
     浅克隆的仓照样浅取（`--depth 1`），不把整段历史拉下来。"""
     shallow = (d / ".git" / "shallow").exists()
     argv = ["git", "fetch", "-q"] + (["--depth", "1"] if shallow else []) + ["origin", MAIN_REFSPEC]
     err = ""
+    clear_stale_locks(d)
     for _ in range(3):                                   # 网络抖动重试（同准备脚本 ws_fetch）；缺凭据不重试
         r = _run(argv, d)
+        raw = re.sub(r"://[^/@\s]+@", "://***@", (r.stderr or r.stdout or "").strip())
+        LAST_FETCH[0] = f"git {' '.join(argv[1:])} → 退出码 {r.returncode}，输出：{raw[-300:] or '（空）'}"
         if r.returncode == 0:
             err = ""
             break
         err = (r.stderr or r.stdout).strip()
+        if re.search(r"\.lock'?: File exists", err) and clear_stale_locks(d, min_age=0):
+            continue                                     # 陈旧锁清掉后立刻重试
         if kind_of(err) == "auth":
             break
     if err:
@@ -95,7 +154,7 @@ def check_fresh(d: Path, want: str) -> None:
     remote = remote_main(url) if "://" in url and not url.startswith("file://") else None
     if remote and want != remote:
         raise RepoError("stale", f"书仓 {d} 的 origin/main {want[:10]} 落后远端 main {remote[:10]}"
-                                 f"（fetch 没拿到新提交，查执行机网络／凭据）")
+                                 f"（fetch 没拿到新提交，查执行机网络／凭据）；最近一次 {LAST_FETCH[0]}")
 
 
 #: 每次 ensure 成功后刷新的「最近使用」戳（在 .git 里，不进工作树）。runner 空间紧时按它的时间从旧往新清长期不用的书仓检出。
@@ -124,8 +183,17 @@ def ensure(ws_repo: str, d: Path | None = None) -> tuple[Path, str]:
     origin/main 是远端最新。返回 (目录, 是 'cloned' 还是 'fetched')。失败抛 RepoError。"""
     d = d or home_dir(ws_repo)
     if (d / ".git").exists():
-        want = fetch_main(d)
-        check_fresh(d, want)
+        # fetch 返回成功但 origin/main 仍落后远端（12-21 cc-B-53 #30146 取汉书书仓一次性出现，手动再 fetch 即好）：
+        # 隔几秒重取再对一次，最多 3 轮；网络／凭据错照旧在 fetch_main 里抛，不在这里重试
+        for i in range(STALE_TRIES):
+            want = fetch_main(d)
+            try:
+                check_fresh(d, want)
+                break
+            except RepoError as e:
+                if e.kind != "stale" or i == STALE_TRIES - 1:
+                    raise
+                time.sleep(STALE_WAIT_S * (i + 1))
         touch_used(d)
         return d, "fetched"
     if d.exists() and any(d.iterdir()):

@@ -82,6 +82,25 @@ def test_bt_add_chapter_no_gaps(tmp_path):
     assert not (dd / "009.gaps.json").exists()
 
 
+def test_bt_add_chapter_copies_annotation(tmp_path):
+    """标注层（圈、书名框）：章有 NNN.annotation.json 就拷进版本目录、条目写 annotation_file。"""
+    bt, tid, dd, ex = _bt(tmp_path)
+    body = '{"schema": "guji-annotation/0.1", "annotations": []}'
+    (ex / "009.annotation.json").write_text(body, encoding="utf-8")
+    _mod().bt_add_chapter(bt, tid, "009", ex, "卷九", "t")
+    assert _entry(dd)["annotation_file"] == "009.annotation.json"
+    assert (dd / "009.annotation.json").read_text(encoding="utf-8") == body
+
+
+def test_bt_add_chapter_no_annotation(tmp_path):
+    """没有标注就不写 annotation_file；重出时标注已撤，旧文件删掉。"""
+    bt, tid, dd, ex = _bt(tmp_path)
+    (dd / "009.annotation.json").write_text("{}", encoding="utf-8")
+    _mod().bt_add_chapter(bt, tid, "009", ex, "卷九", "t")
+    assert "annotation_file" not in _entry(dd)
+    assert not (dd / "009.annotation.json").exists()
+
+
 def test_no_retired_cv_scripts():
     """cv #1974 删了 republish／proof_cycle／auto_cycle 等整张换单脚本：出v01 不再以子进程调它们，导出走 land_text.export_cmd。"""
     src = _P.read_text(encoding="utf-8")

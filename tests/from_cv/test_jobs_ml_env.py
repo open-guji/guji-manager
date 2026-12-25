@@ -15,6 +15,7 @@ def _setup(monkeypatch, results):
     monkeypatch.setattr(R, "_ml_fail", None)
     monkeypatch.setattr(R, "SKLEARN_PIN", "")                  # 缺省测试不管 scikit-learn；钉版本单独测
     monkeypatch.setattr(R, "_find_uv", lambda: "uv")
+    monkeypatch.setattr(R, "_encoder_gate", lambda *a, **k: "")        # 编码器真构造另在 test_jobs_runner_encoder_gate 测
     monkeypatch.setattr(R, "_run_bounded", lambda cmd, timeout, env=None: (calls.append(cmd), next(it))[1])
     return calls
 
@@ -28,7 +29,7 @@ def test_ok(monkeypatch):
 def test_missing_installs(monkeypatch):
     calls = _setup(monkeypatch, [(0, "transformers anthropic"), (0, ""), (0, "/x")])
     assert R._ml_env_gate(lambda *_: None) is None
-    assert any(c[0] == "uv" and "transformers>=4.40" in c for c in calls)
+    assert any(c[0] == "uv" and "transformers>=4.40,<5.28" in c for c in calls)
 
 
 def test_install_fail_blocks_and_backs_off(monkeypatch):

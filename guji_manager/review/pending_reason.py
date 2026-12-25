@@ -46,6 +46,7 @@ class PendingReason(str, Enum):
     GROUP_UNCONFIRMED = "group_unconfirmed"  # Z07 2026-11-07 新增：一个字，缺规定的第二路确认
     NEAR_FORM_GUARD = "near_form_guard"
     VARIANT_PAIR = "variant_pair"
+    LIB_TIE_PAIR = "lib_tie_pair"        # V03 2026-12-23（CV4）：本书登记的「分不开字对」表命中，两形平局退待审（cv seed_admit admit_risks.tie_pair_pass；书层 char_decide.tie_pairs 缺省空＝不生效）
     VARIANT_FORM_OPEN = "variant_form_open"  # V02 写法待定；旧名 group_form_open（Z06，2026-11-07 改归异体类）
     LIB_MISSING = "lib_missing"
     LIB_SPARSE_DISSENT = "lib_sparse_dissent"
@@ -55,10 +56,13 @@ class PendingReason(str, Enum):
     GLYPH_PENDING = "glyph_pending"
     REF_LACUNA = "ref_lacuna"
     REF_GAP = "ref_gap"
+    REF_SIMPLIFIED = "ref_simplified"    # R05 2026-12-17：放行字是参校本的现代简体字（强简体清单），库首位不是对应繁体，退回待审（seed_admit.ref_simplified_veto）
+    TABLE_UNREVIEWED = "table_unreviewed"   # T01 2026-12-22：表格格（col≥100000）机器只识字、不放行，人审（预填字另走 table_pre）
     REF_NONE_SOLO = "ref_none_solo"      # R04 2026-12-10：本页／列没配参校本、机器字单证据（原落 lib_unrecognized 细分 no_ref）
     REF_OCR_DIFF = "ref_ocr_diff"        # P01 Step6 对位时识别字（字形库首位）就≠参校字（replace 段）；旧名 ref_replaced
     REF_FINAL_DIFF = "ref_final_diff"    # P02 文本对位没给标签、整理本字只来自坐标对位，机器字≠参校字；旧名 ref_mismatch
     RULING_CONFLICT = "ruling_conflict"
+    AI_PIN_ALONE = "ai_pin_alone"   # X07 2026-12-22：夹注半格 AI 级钉无第二证据，退待审（CV4 写）
     VISION_FLAGGED = "vision_flagged"
     MACHINE_CHANGED = "machine_changed"
     RECHECK = "recheck"
@@ -91,6 +95,7 @@ class Category(str, Enum):
     REVIEW = "review"
     ANCHOR = "anchor"
     STAGE = "stage"
+    TABLE = "table"
 
 
 class Route(str, Enum):

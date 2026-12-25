@@ -19,6 +19,8 @@
 """
 from __future__ import annotations
 
+from ..feedback.levels import HUMAN_PROV_SQL
+
 import base64
 import csv
 import json
@@ -29,7 +31,7 @@ COLS = ["instance", "book", "char", "event", "admitted_at", "key", "bound", "sta
 
 def _window_rows(db, after: str, before: str, books: set[str] | None):
     q = ("SELECT instance_id, char, provenance, evidence, admitted_at FROM admissions "
-         " WHERE admitted_at >= ? AND admitted_at < ? AND provenance LIKE 'human%'")
+         " WHERE admitted_at >= ? AND admitted_at < ? AND " + HUMAN_PROV_SQL.format(col="provenance"))
     for iid, ch, _prov, ev, at in db.conn.execute(q, (after, before)):
         try:
             evid = (json.loads(ev) if isinstance(ev, str) else (ev or {})).get("event")

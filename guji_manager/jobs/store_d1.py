@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import socket
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from .d1 import NOW
 
@@ -44,6 +47,37 @@ def init(conn) -> None:
     text = resources.files(__package__).joinpath("schema_d1.sql").read_text(encoding="utf-8")
     stmts = [s.strip() for s in text.split(";\n") if s.strip() and not s.strip().startswith("--")]
     conn.batch([(s, []) for s in stmts])
+    machine_add_ml_columns(conn)
+
+
+#: 心跳可选字段（SCADA 12-20）：老库 machine 表没有这两列，init 补；没补之前心跳不写它们（不报错）
+_MACHINE_OPT_COLS = ("sklearn_ver", "ml_deps")
+
+
+def machine_add_ml_columns(conn) -> list[str]:
+    """machine 表缺 sklearn_ver／ml_deps 就 ALTER ADD COLUMN（幂等）；表还没建就不动。返回新加的列。生产表：只由 init 调，init 须用户点头。"""
+    if not conn.q("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'machine'"):
+        return []
+    have = {r["name"] for r in conn.q("SELECT name FROM pragma_table_info('machine')")}
+    add = [c for c in _MACHINE_OPT_COLS if c not in have]
+    for c in add:
+        conn.batch([(f"ALTER TABLE machine ADD COLUMN {c} TEXT", [])])
+    _OPT_COLS_OK.clear()
+    return add
+
+
+_OPT_COLS_OK: dict[int, tuple[bool, float]] = {}
+_OPT_COLS_RECHECK_S = 120      # 没有列时隔这么久再查一次（常驻执行方进程里，列后来才补上要能自己发现，12-20 补列后心跳没写的教训）
+
+
+def _has_opt_cols(conn) -> bool:
+    import time
+    k = id(conn)
+    hit = _OPT_COLS_OK.get(k)
+    if hit is None or (not hit[0] and time.time() - hit[1] > _OPT_COLS_RECHECK_S):
+        have = {r["name"] for r in conn.q("SELECT name FROM pragma_table_info('machine')")}
+        hit = _OPT_COLS_OK[k] = (all(c in have for c in _MACHINE_OPT_COLS), time.time())
+    return hit[0]
 
 
 def _now(conn):
@@ -74,7 +108,75 @@ def submit(conn, spec: dict, h: str, *, by: str, why: str | None, priority: int 
     ])
     row = res[0][0]
     row["dup_status"] = res[2][0]["status"] if res[2] else None
+    row["superseded"] = 0 if row.get("status") != "queued" else supersede_blocked(conn, row["id"], spec, by, book_id)
     return row
+
+
+def _step_idx(name) -> int:
+    from ..recompute.triggers import DEFAULT_ORDER
+    try:
+        return DEFAULT_ORDER.index(str(name))
+    except ValueError:
+        return -1
+
+
+def _page_set(p):
+    """页范围 → 页号集合；all／auto:… 等认不全的返回 None。"""
+    p = str(p or "all").strip()
+    if p == "all":
+        return "all"
+    if p.startswith("auto") or not re.fullmatch(r"[\d,\s-]+", p):
+        return None
+    out: set[int] = set()
+    for part in p.replace(" ", "").split(","):
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        out |= set(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def _covers(new_pages, old_pages) -> bool:
+    n, o = _page_set(new_pages), _page_set(old_pages)
+    if n == "all":
+        return True
+    if n is None or o is None or o == "all":
+        return str(new_pages) == str(old_pages)
+    return o <= n
+
+
+def supersede_blocked(conn, new_id: int, spec: dict, by: str, book_id: str | None) -> int:
+    """12-23：新单排上后，同册（book＋book_id）、同 kind 的旧「拦下」单自动标「已被新单取代」，免得拦下的旧单越攒越多
+    （11 月起攒了 84 张）。条件：新单起步不晚于旧单、页范围覆盖旧单——被 basecheck 拦下的单重交时起步必然改早，
+    所以不要求同一起步；只重跑部分页的新单不取代整册旧单。只取代 blocked，不碰排队／在跑／失败的单。返回取代了几张。"""
+    new_from = (spec.get("steps") or {}).get("from")
+    ni = _step_idx(new_from)
+    if ni < 0 or spec.get("book") is None:
+        return 0
+    rows = conn.batch([("SELECT id, spec FROM job WHERE status = 'blocked' AND kind = ?1 AND book = ?2"
+                        " AND coalesce(book_id, '') = coalesce(?3, '') AND id < ?4 LIMIT 50",
+                        [spec["kind"], spec["book"], book_id, new_id])])[0]
+    ids = []
+    for r in rows:
+        try:
+            osp = json.loads(r["spec"]) if isinstance(r["spec"], str) else (r["spec"] or {})
+        except ValueError:
+            continue
+        oi = _step_idx((osp.get("steps") or {}).get("from"))
+        if oi < 0 or ni > oi or not _covers(spec.get("pages"), osp.get("pages")):
+            continue
+        ids.append(r["id"])
+    n = 0
+    for jid in ids:
+        t = _tag()
+        res = conn.batch([
+            (f"UPDATE job SET status = 'cancelled', finished_at = {NOW}, updated_at = {NOW}, mark = ?2"
+             " WHERE id = ?1 AND status = 'blocked' RETURNING id", [jid, t]),
+            (_ev("id", "NULL", "cancel", "info", "'已被新单 #' || ?2 || ' 取代（同册同类、起步不晚于它、页范围覆盖它；' || ?3 || ' 重交）'",
+                 "FROM job WHERE mark = ?1"), [t, new_id, by]),
+        ])
+        n += 1 if res[0] else 0
+    return n
 
 
 def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by: str, msg: str) -> bool:
@@ -91,26 +193,44 @@ def merge_pages(conn, job_id: int, old_hash: str, spec: dict, new_hash: str, by:
 
 
 def list_jobs(conn, *, status=None, book=None, limit=30, mine=None, book_id=None) -> list[dict]:
-    q = ["SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
-         " FROM job j WHERE 1"]
-    a: list = []
+    """列任务：在跑的在前、排队的（按优先级、号）次之、其余按号倒序，至多 limit 条。
+
+    12-22 任务库 D1 CPU 超限（CV0：这条每次读约 5.9 万行、3–6 秒）：原写法 ORDER BY 里用 (status='running') 等表达式，
+    要把全表（含每行的大 spec）读出来排序，j.* 和相关子查询也跟着对全表算。改成：先按三段各取至多 limit 个号（只碰
+    status／priority 索引或主键倒序，不读 spec），合并取前 limit 个，再按号取整行。顺序与原来一致。"""
+    flt, a = [], []
     if status:
-        q.append("AND j.status IN (SELECT value FROM json_each(?))")
+        flt.append("AND j.status IN (SELECT value FROM json_each(?))")
         a.append(json.dumps(list(status)))
     if book:
-        q.append("AND j.book = ?")
+        flt.append("AND j.book = ?")
         a.append(book)
     if book_id:
-        q.append("AND j.book_id = ?")
+        flt.append("AND j.book_id = ?")
         a.append(book_id)
     if mine:
-        q.append("AND j.submitted_by = ?")
+        flt.append("AND j.submitted_by = ?")
         a.append(mine)
-    q.append("ORDER BY (j.status = 'running') DESC, (j.status = 'queued') DESC,"
-             " CASE WHEN j.status = 'queued' THEN j.priority END, CASE WHEN j.status = 'queued' THEN j.id END,"
-             " j.id DESC LIMIT ?")
-    a.append(limit)
-    return conn.q(" ".join(q), a)
+    f = " ".join(flt)
+    seg = lambda cond, g, k, ordr: (   # noqa: E731
+        f"SELECT * FROM (SELECT j.id AS id, {g} AS g, {k} AS k FROM job j WHERE {cond} {f} ORDER BY {ordr} LIMIT ?)")
+    ids_sql = (" UNION ALL ".join([
+        seg("j.status = 'running'", 0, "-j.id", "j.id DESC"),
+        seg("j.status = 'queued'", 1, "j.priority * 1000000000 + j.id", "j.priority, j.id"),
+        seg("j.status NOT IN ('running', 'queued')", 2, "-j.id", "j.id DESC"),
+    ]) + " ORDER BY g, k LIMIT ?")
+    # 参数顺序：三段各一份过滤参数加自己的 limit，最后总 limit
+    args = []
+    for _ in range(3):
+        args += a + [limit]
+    args.append(limit)
+    ids = [r["id"] for r in conn.q(ids_sql, args)]
+    if not ids:
+        return []
+    rows = conn.q("SELECT j.*, (SELECT a.worker FROM attempt a WHERE a.job_id = j.id ORDER BY a.n DESC LIMIT 1) AS worker"
+                  " FROM job j WHERE j.id IN (SELECT value FROM json_each(?))", [json.dumps(ids)])
+    by = {r["id"]: r for r in rows}
+    return [by[i] for i in ids if i in by]
 
 
 def get(conn, job_id: int) -> dict | None:
@@ -166,6 +286,18 @@ def bump(conn, job_id: int, priority: int, by: str) -> bool:
     return bool(res[0])
 
 
+def set_manager_min(conn, job_id: int, ver: str, n: int, by: str) -> bool:
+    """改还在排队的单的最低 manager 版本（spec.manager_min／manager_min_n；它们不进 spec_hash，指纹不变）。
+    12-22 康熙 03 #30900：修复在 0.8.100，旧版执行机领到又退回。已被领走（不是 queued）的不动。"""
+    t = _tag()
+    res = conn.batch([
+        ("UPDATE job SET spec = json_set(spec, '$.manager_min', ?2, '$.manager_min_n', ?3), updated_at = " + NOW + ", mark = ?4"
+         " WHERE id = ?1 AND status = 'queued' RETURNING id", [job_id, ver, n, t]),
+        (_ev("id", "NULL", "set-min", "info", "?2 || ' 把最低 manager 版本改成 ' || ?3", "FROM job WHERE mark = ?1"), [t, by, ver]),
+    ])
+    return bool(res[0])
+
+
 def retry(conn, job_id: int, by: str) -> bool:
     t = _tag()
     res = conn.batch([
@@ -179,24 +311,54 @@ def retry(conn, job_id: int, by: str) -> bool:
 
 # ── 执行方 ────────────────────────────────────────────────────────────────
 
+#: 同一次收回里过期的领单数达到这个数，多半是任务库卡了（心跳写不进去），不是机器同时死：再缓这么多秒收。MASS_REAP_N=0 关
+#: 失联一次的单转只派单（优先级 1000）；设 GUJI_JOBS_LOST_TO_DISPATCH=0 关
+LOST_TO_DISPATCH = os.environ.get("GUJI_JOBS_LOST_TO_DISPATCH", "1") != "0"
+#: 失联满这么多次就停下报人（12-22 数据回放：失联满 8 次的 161 张单只有 49% 最后跑成，3 次的 82% 会跑成，所以不早停，只在 8 次收口）；0＝不设
+LOST_STOP_N = int(os.environ.get("GUJI_JOBS_LOST_STOP_N") or 8)
+MASS_REAP_N = int(os.environ.get("GUJI_JOBS_MASS_REAP_N") or 5) or 10**9
+MASS_REAP_GRACE_S = int(os.environ.get("GUJI_JOBS_MASS_REAP_GRACE_S") or 180)
+
+
 def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
     """收回过期领单＋依赖失败拦下，一批语句（单独调或并进领单那一批）。"""
     lost_n = "(SELECT count(*) FROM attempt l WHERE l.job_id = job.id AND l.outcome = 'lost')"
-    exhausted = f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts)"
+    exhausted = (f"(attempts - min(max({lost_n}, 0), ?2) >= max_attempts"
+                 + (f" OR {lost_n} >= {int(LOST_STOP_N)}" if LOST_STOP_N > 0 else "") + ")")
     return [
-        (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1"
-         f" WHERE finished_at IS NULL AND lease_until < {NOW} RETURNING id, job_id, worker", [t]),
+        # 失联原因（阶段、最后心跳、静默秒数、派单还是自领）写进 attempt.log_tail 的 JSON {"lost": {...}}，不加列（CV0 12-22）。
+        # 大批同时过期（≥ MASS_REAP_N 条）多半是任务库自己卡了、心跳写不进去，不是这么多机器同时死：缓 MASS_REAP_GRACE_S 秒
+        # 再收，期间机器的心跳续上就不会被判失联（12-22 03:19 大查询那几分钟，#30334 在好端端的机器上被收回）
+        (f"UPDATE attempt SET finished_at = {NOW}, outcome = 'lost', mark = ?1,"
+         " log_tail = json_object('lost', json_object('code', 'LEASE_LOST',"
+         "   'stage', (SELECT j.stage FROM job j WHERE j.id = attempt.job_id),"
+         "   'progress', substr((SELECT j.progress FROM job j WHERE j.id = attempt.job_id), 1, 160),"
+         "   'last_heartbeat', heartbeat_at,"
+         "   'silent_s', CAST(round((julianday('now') - julianday(heartbeat_at)) * 86400) AS INTEGER),"
+         "   'ran_s', CAST(round((julianday(heartbeat_at) - julianday(started_at)) * 86400) AS INTEGER),"
+         "   'worker', worker, 'session', session,"
+         "   'mode', CASE WHEN (SELECT j.priority FROM job j WHERE j.id = attempt.job_id) >= 1000 THEN 'dispatch' ELSE 'self' END,"
+         "   'turn_ended', 'unknown'))"
+         f" WHERE finished_at IS NULL AND lease_until < strftime('%Y-%m-%dT%H:%M:%fZ','now',"
+         f" CASE WHEN (SELECT count(*) FROM attempt x WHERE x.finished_at IS NULL AND x.lease_until < {NOW}) >= {MASS_REAP_N}"
+         f" THEN '-{MASS_REAP_GRACE_S} seconds' ELSE '+0 seconds' END)"
+         " RETURNING id, job_id, worker", [t]),
         # 已有人要求停下（cancel_requested）的单失联：记 cancelled，不退回排队（11-26 全唐文撤单后又被领走）
         (f"UPDATE job SET status = CASE WHEN cancel_requested THEN 'cancelled' WHEN {exhausted} THEN 'failed' ELSE 'queued' END,"
+         # 失联一次的单转「只派单」（优先级 1000）：自领会话（cc-C）跑 8 分钟以上的长单必丢（12-22 一小时丢约 47 次、cc-B 派单 0 次）
+         f" priority = CASE WHEN ?3 = 1 AND NOT cancel_requested AND NOT {exhausted} AND priority < 1000 THEN 1000 ELSE priority END,"
          f" finished_at = CASE WHEN cancel_requested OR {exhausted} THEN {NOW} ELSE finished_at END,"
          f" error = CASE WHEN cancel_requested THEN '有人要求停下（执行会话失联，租约过期后记取消）'"
          f" WHEN {exhausted} THEN '执行会话失联 ' || attempts || ' 次（租约过期）' ELSE error END,"
          f" stage = CASE WHEN cancel_requested OR {exhausted} THEN stage ELSE NULL END, updated_at = {NOW}, mark = ?1"
          " WHERE status = 'running' AND id IN (SELECT job_id FROM attempt WHERE mark = ?1)"
-         " RETURNING id, status", [t, free]),
+         " RETURNING id, status", [t, free, 1 if LOST_TO_DISPATCH else 0]),
         (_ev("a.job_id", "a.id", "reap", "warn",
              "a.worker || CASE WHEN j.status = 'queued' THEN ' 失联，租约过期，退回排队'"
-             " WHEN j.status = 'cancelled' THEN ' 失联，已有人要求停下，记取消' ELSE ' 失联，次数用完' END",
+             " WHEN j.status = 'cancelled' THEN ' 失联，已有人要求停下，记取消' ELSE ' 失联，次数用完' END"
+             " || '（' || CASE json_extract(a.log_tail, '$.lost.mode') WHEN 'dispatch' THEN '派单' ELSE '自领' END"
+             " || '，阶段 ' || coalesce(json_extract(a.log_tail, '$.lost.stage'), '？')"
+             " || '，跑了 ' || coalesce(json_extract(a.log_tail, '$.lost.ran_s'), '？') || ' 秒后没了心跳）'",
              "FROM attempt a JOIN job j ON j.id = a.job_id AND j.mark = ?1 WHERE a.mark = ?1"), [t]),
         (f"UPDATE job SET status = 'blocked', finished_at = {NOW}, updated_at = {NOW}, mark = ?1,"
          " error = (SELECT '依赖 ' || group_concat('#' || d.id || '（' || d.status || '）', '、') || ' 没成功，不跑'"
@@ -207,6 +369,15 @@ def _reap_stmts(t: str, free: int) -> list[tuple[str, list]]:
          " RETURNING id", [t]),
         (_ev("id", "NULL", "reap", "warn", "'依赖的任务没成功，不跑'", "FROM job WHERE mark = ?1 AND status = 'blocked'"),
          [t]),
+        # 收回过期领单的同时，把那台执行方（还显示 busy、挂着已收回单的）置 stopped、清 job_id；没有进行中领单、24 小时没报到的僵尸行一并清
+        # （SCADA 12-21：63 行 >24h 无租约的 worker 行手工置 stopped；它们醒来再报到时 worker_seen 会改回 idle/busy，不会误杀活机）。
+        # 必须放在最后：claim 批按 len(stmts) 取偏移，reap 返回值读的是 0..4 号
+        ("UPDATE worker SET state = 'stopped', job_id = NULL,"
+         " note = coalesce(note, '') || CASE WHEN note IS NULL OR note = '' THEN '' ELSE '；' END || '租约过期收回，自动置 stopped'"
+         " WHERE state <> 'stopped'"
+         " AND NOT EXISTS (SELECT 1 FROM attempt x WHERE x.worker = worker.name AND x.finished_at IS NULL)"
+         " AND (name IN (SELECT worker FROM attempt WHERE mark = ?1)"
+         f"      OR seen_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')) RETURNING name", [t]),
     ]
 
 
@@ -226,7 +397,15 @@ def reclaim_own(conn, worker: str, *, session: str | None = None, free: int | No
               " WHERE finished_at IS NULL AND worker = ?1 AND (?2 IS NULL OR session = ?2)"
               " RETURNING id", [worker, session])
     res = conn.batch([expire] + _reap_stmts(t, LOST_FREE if free is None else free))
-    return [(r["id"], r["status"]) for r in res[2]]
+    return own_reaped(res, worker)
+
+
+def own_reaped(res: list, worker: str) -> list[tuple[int, str]]:
+    """reclaim_own 那批的返回里只留**本执行方自己**的单。收回语句顺带把全库所有过期租约一起收了（别家冻结醒来前被收的也在内），
+    res[1] 是被收的领单（id, job_id, worker），res[2] 是对应的单（id, status）；以前整个 res[2] 都报成「本执行方上个进程的」，
+    12-22 cc-B-13 上线时把 srv-gcp-1 的 #30328 报成自己的（日志误导，库里没误收：那条租约确实过期了）。"""
+    mine = {r["job_id"] for r in res[1] if r.get("worker") == worker}
+    return [(r["id"], r["status"]) for r in res[2] if r["id"] in mine]
 
 #: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
 #: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
@@ -304,6 +483,39 @@ def _heavy_args(worker: str, heavy: bool | None = None) -> list:
     return out
 
 
+#: 派单模式（用户 12-21 定；12-22 协调者补）：交单缺省走派单（优先级 1000，自领不领），但 1000 的单排了 DISPATCH_WAIT_MIN 分钟
+#: 还没被派出去（没有 dispatch 事件），就放给自领机领——由领单这侧按排队时间判断，派单器停了单子也不会卡死。
+#: 单上 spec.dispatch_only＝真的只要派单（钉了 dispatch.TARGET 的机器）：不降。0＝关闭降级（回到纯 1000＝只派单）。
+#: 总开关：GUJI_JOBS_DISPATCH_WAIT_MIN（领单侧）与 jobs/cli.py 的 DEFAULT_PRIORITY（交单侧，GUJI_JOBS_DEFAULT_PRIORITY 可改回 100）。
+#: 暂缓（hold，如换包暂缓的册）＝把排队中的单 bump 到优先级 2000：兜底条件只认 =1000，2000 永远不放给自领；解除 bump 回 1000。GUJI_JOBS_DISPATCH_WAIT_MIN=0＝不放给自领（纯派单），不是立即可领。
+DISPATCH_WAIT_MIN = float(os.environ.get("GUJI_JOBS_DISPATCH_WAIT_MIN") or 10)      # 0＝不放给自领（纯派单）；每台执行机各读各的
+
+
+def _fallback_cond() -> str:
+    if DISPATCH_WAIT_MIN <= 0:
+        return "0"
+    cut = f"strftime('%Y-%m-%dT%H:%M:%fZ','now','-{int(DISPATCH_WAIT_MIN * 60)} seconds')"
+    return (f"(j.priority = 1000 AND j.updated_at <= {cut}"
+            f" AND coalesce(json_extract(j.spec, '$.dispatch_only'), 0) = 0"
+            f" AND NOT EXISTS (SELECT 1 FROM event e WHERE e.job_id = j.id AND e.stage = 'dispatch' AND e.at > {cut}))")
+
+
+#: 同册抢单（12-23 Ops 查到的竞态：#31052/#31053、#31039/#31041、#30931）：派单器派出的单在被领走前不算「在跑」，
+#: 自领机会先领走同册的另一张，派出去的那张到了机器上就领不到。自领（不指定单号）时，同书同册有一张「queued 且 N 分钟内有
+#: dispatch 事件」的别的单，就不领这一张；超过 N 分钟没被领走就放开（派单机失联等）。派单领自己那张（指定单号）不受影响。
+#: GUJI_JOBS_DISPATCH_HOLD_MIN 改分钟数，0＝关闭。
+DISPATCH_HOLD_MIN = float(os.environ.get("GUJI_JOBS_DISPATCH_HOLD_MIN") or 10)
+
+
+def _hold_cond() -> str:
+    if DISPATCH_HOLD_MIN <= 0:
+        return "1"
+    cut = f"strftime('%Y-%m-%dT%H:%M:%fZ','now','-{int(DISPATCH_HOLD_MIN * 60)} seconds')"
+    return ("(?4 IS NOT NULL OR j.book IS NULL OR NOT EXISTS (SELECT 1 FROM job r WHERE r.status = 'queued' AND r.id <> j.id"
+            " AND r.book = j.book AND coalesce(r.book_id, '') = coalesce(j.book_id, '')"
+            f" AND EXISTS (SELECT 1 FROM event e WHERE e.job_id = r.id AND e.stage = 'dispatch' AND e.at > {cut})))")
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -312,17 +524,46 @@ WHERE j.status = 'queued'
        AND coalesce(r.book_id, '') = coalesce(j.book_id, '')))
   AND (?3 IS NULL OR j.kind IN (SELECT value FROM json_each(?3)))
   AND (?4 IS NULL OR j.id = ?4)
+  AND (j.priority < 1000 OR ?4 IS NOT NULL OR {fallback})   -- 优先级 ≥1000＝只接派单（run-one 指定单号）；排了 N 分钟没派出去的放给自领
   AND (?7 IS NULL OR coalesce(j.book_id, ?8) NOT IN (SELECT value FROM json_each(?7)))
   AND (j.run_after IS NULL OR j.run_after <= {now} OR ?4 IS NOT NULL)
   AND coalesce(json_extract(j.spec, '$.manager_min_n'), 0) <= ?6
   AND coalesce(json_extract(j.spec, '$.manager_max_n'), 999999999999) >= ?6
+  AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(json_extract(j.spec, '$.needs_deps'), '[]')) nd
+                  WHERE nd.value IN (SELECT value FROM json_each(?{deps})))   -- 单要的包（spec.needs_deps）本机没装就不领
+  AND coalesce(json_extract(j.spec, '$.disk_min_gb'), 0) <= ?{free}   -- 单要的磁盘下限（GB）：本机现有空闲不够就不领（#30311 整库嵌入写满盘）
   AND (?9 = 1 OR j.kind NOT IN ('rerun', 'ab', 'bench', 'roundcheck')
        OR (j.kind IN ('rerun', 'ab') AND NOT ({heavy})))
+  AND {hold}   -- 同册有刚派出去、还没被领走的单：自领不抢（见 DISPATCH_HOLD_MIN）
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
   (j.book IS ?5) DESC, j.created_at, j.id
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond())
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), deps=11 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
+
+
+#: 单上 spec.needs_deps 里可能出现的包（见 submit_gate.STEP_NEEDS）：本机 find_spec 找不到＝没装，领单／派单跳过这类单。
+
+def _local_missing_deps() -> list[str]:
+    import importlib.util
+    from .spec import known_deps
+    out = []
+    for p in known_deps():
+        try:
+            if importlib.util.find_spec(p) is None:
+                out.append(p)
+        except Exception:  # noqa: BLE001
+            out.append(p)
+    return out
+
+
+def _local_free_gb() -> float:
+    """本机家目录所在盘现有空闲 GiB（=字节/2^30；名字里的「gb」都是这个口径，机器表 disk_free_gb、单上 disk_min_gb、本闸一致；领单闸比 spec.disk_min_gb 用）；量不出就当无限，不拦。"""
+    try:
+        import shutil
+        return shutil.disk_usage(os.path.expanduser("~")).free / 2**30
+    except OSError:
+        return 1e9
 
 
 def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None,
@@ -331,7 +572,8 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
     from .. import __version__
     from .spec import book_id
     pick_args = [t, worker, json.dumps(kinds) if kinds else None, only, affinity, version_n(__version__),
-                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy)]
+                 json.dumps(skip_books) if skip_books else None, book_id({}) or "", *_heavy_args(worker, heavy),
+                 _local_free_gb(), json.dumps(_local_missing_deps())]
     return [
         (f"UPDATE job SET status = 'running', attempts = attempts + 1, started_at = coalesce(started_at, {NOW}),"
          f" stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = {NOW}, mark = ?1"
@@ -350,6 +592,182 @@ def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_book
 #: 重型／轻型也不再区分（同日 Sheldon 定「以后不分轻重单」），见 machine_heavy。
 
 
+def why_unclaimable(conn, job_id: int) -> list[str]:
+    """指定单号（派单 run-one）领不到时，逐条列出没过的条件，让派单服务据此换机或跳过。
+    条件与 `_PICK` 对应：状态、依赖、同册互斥、manager 版本上下限；排空与 run_after 对指定单号不挡。"""
+    from .spec import version_n
+    from .. import __version__
+    why: list[str] = []
+    rows = conn.q("SELECT status, book, book_id, depends_on, spec, priority FROM job WHERE id = ?", [job_id])
+    if not rows:
+        return [f"#{job_id} 不存在"]
+    j = rows[0]
+    if j["status"] != "queued":
+        why.append(f"状态是 {j['status']}，不是 queued（已被领走或已结束）")
+        return why
+    try:
+        deps = j["depends_on"] if isinstance(j["depends_on"], list) else json.loads(j["depends_on"] or "[]")
+    except ValueError:
+        deps = []
+    if deps:
+        bad = conn.q("SELECT id, status FROM job WHERE id IN (SELECT value FROM json_each(?)) AND status <> 'succeeded'",
+                     [json.dumps(deps)])
+        if bad:
+            why.append("依赖没成功：" + "、".join(f"#{b['id']}({b['status']})" for b in bad))
+    if j["book"] is not None:
+        run = conn.q("SELECT id, kind FROM job WHERE status = 'running' AND book = ? AND coalesce(book_id, '') = coalesce(?, '')"
+                     " AND id <> ?", [j["book"], j["book_id"], job_id])
+        if run:
+            why.append("同册互斥：同书同册已有在跑的单 " + "、".join(f"#{r['id']}({r['kind']})" for r in run))
+    spec = j["spec"] if isinstance(j["spec"], dict) else json.loads(j["spec"] or "{}")
+    mine = version_n(__version__)
+    lo, hi = spec.get("manager_min_n") or 0, spec.get("manager_max_n") or 999999999999
+    if lo > mine:
+        why.append(f"本机 manager {__version__} 低于单要求（需 ≥{spec.get('manager_min')}）")
+    if hi < mine:
+        why.append(f"本机 manager {__version__} 高于单允许的上限")
+    miss = [d for d in (spec.get("needs_deps") or []) if d in _local_missing_deps()]
+    if miss:
+        why.append(f"本机没装 {'、'.join(miss)}（单要跑到需要它的步）")
+    need = spec.get("disk_min_gb") or 0
+    if need and _local_free_gb() < need:
+        why.append(f"本机磁盘空闲 {_local_free_gb():.1f} GB，低于单要求（需 ≥{need:g} GB）")
+    return why
+
+
+# ── 自领机失联退避（用户 12-22 定，恢复 12-16 取消的规则）──────────────────────
+#: 自领机 2 小时内失联 ≥N 次且这段时间没有一张跑成 → 停领 PAUSE_H 小时。只管自领机（enabled=1 且不指定单号），派单机不受影响。
+#: N=0 关闭。解除：`guji job machine unbackoff <机器>`（备注里记一个时间戳，之前的失联不再算），或 GUJI_JOBS_BACKOFF_N=0。
+BACKOFF_N = int(os.environ.get("GUJI_JOBS_BACKOFF_N") or 3)
+BACKOFF_WINDOW_H = float(os.environ.get("GUJI_JOBS_BACKOFF_WINDOW_H") or 2)
+BACKOFF_PAUSE_H = float(os.environ.get("GUJI_JOBS_BACKOFF_PAUSE_H") or 4)
+BACKOFF_CHECK_S = 60
+_BACKOFF_RE = re.compile(r"\[退避已解除@(\d{4}-\d\d-\d\dT[\d:.]+Z?)\]")
+#: 下限：没在退避的在线自领机（enabled=1、5 分钟内报过到）扣掉这一台后少于 BACKOFF_MIN_LEFT 台，就不让它进退避（失联高发时别把自领机全停光）
+BACKOFF_MIN_LEFT = int(os.environ.get("GUJI_JOBS_BACKOFF_MIN_LEFT") or 5)
+_backoff_cache: dict[str, tuple[float, dict | None]] = {}
+_floor_noted: set[str] = set()
+
+
+def self_claim_free_n(conn) -> int:
+    """在线、没在退避的自领机数（machine.enabled=1 且 worker 5 分钟内报过到、备注不是「退避到…」）。表只几十行。"""
+    r = conn.q("SELECT count(*) AS n FROM worker w JOIN machine m ON m.id = w.name WHERE m.enabled = 1 AND w.state <> 'stopped'"
+               " AND w.seen_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes') AND coalesce(w.note, '') NOT LIKE '退避到%'")
+    return int(r[0]["n"]) if r else 0
+
+
+def _iso(ts) -> datetime | None:
+    if not ts:
+        return None
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    try:
+        d = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def backoff_decide(rows: list[dict], now: datetime, *, note: str | None = None, n: int | None = None,
+                   window_h: float | None = None, pause_h: float | None = None) -> dict | None:
+    """纯函数。rows＝这台机器近期收尾的 attempt（outcome、finished_at）。返回 None＝不退避；
+    否则 {until, lost_n, last_lost, job_id}。以最近一次失联 L 为准：L 之前 window_h 小时内失联 ≥n 次，
+    且 L 前 window_h 小时起到现在没有一张跑成，且 now < L+pause_h → 退避。备注里 [退避已解除@时间] 之前的失联不算。"""
+    n = BACKOFF_N if n is None else n
+    window_h = BACKOFF_WINDOW_H if window_h is None else window_h
+    pause_h = BACKOFF_PAUSE_H if pause_h is None else pause_h
+    if n <= 0:
+        return None
+    m = _BACKOFF_RE.findall(note or "")
+    clear = max((c for c in (_iso(x) for x in m) if c), default=None)
+    lost = []
+    for r in rows:
+        t = _iso(r.get("finished_at"))
+        if t and r.get("outcome") == "lost" and (clear is None or t > clear):
+            lost.append((t, r))
+    if not lost:
+        return None
+    lost.sort(key=lambda x: x[0])
+    last, lr = lost[-1]
+    lo = last - timedelta(hours=window_h)
+    k = sum(1 for t, _ in lost if t >= lo)
+    if k < n:
+        return None
+    if any(r.get("outcome") == "succeeded" and (_iso(r.get("finished_at")) or lo) >= lo for r in rows):
+        return None
+    until = last + timedelta(hours=pause_h)
+    if now >= until:
+        return None
+    return {"until": until, "lost_n": k, "last_lost": last, "job_id": lr.get("job_id")}
+
+
+def backoff_rows(conn, worker: str, hours: float = 8) -> list[dict]:
+    """只读小查询：按 attempt 主键最近一段（约 4000 条）取这台机器的收尾记录，不全表扫。"""
+    lo = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    return conn.q(
+        "SELECT job_id, outcome, finished_at FROM attempt WHERE id > coalesce((SELECT max(id) FROM attempt), 0) - 4000"
+        " AND worker = ?1 AND finished_at > ?2 AND outcome IN ('lost', 'succeeded')", [worker, lo])
+
+
+def backoff_state(conn, worker: str, pol: dict | None = None, *, now: datetime | None = None, note: str | None = None) -> dict | None:
+    """带缓存（每机每 BACKOFF_CHECK_S 秒查一次库）的退避判断。"""
+    if BACKOFF_N <= 0:
+        return None
+    t = time.time()
+    hit = _backoff_cache.get(worker)
+    if hit and t - hit[0] < BACKOFF_CHECK_S:
+        return hit[1]
+    if note is None:
+        try:
+            r = conn.q("SELECT note FROM machine WHERE id = ?", [worker]) if machine_table_exists(conn) else []
+            note = (r[0]["note"] if r else None)
+        except Exception:
+            note = None
+    try:
+        st = backoff_decide(backoff_rows(conn, worker), now or datetime.now(timezone.utc), note=note)
+        if st and not (hit and hit[1]) and BACKOFF_MIN_LEFT > 0:      # 新进退避前看下限
+            left = self_claim_free_n(conn) - 1
+            if left < BACKOFF_MIN_LEFT:
+                if worker not in _floor_noted and st.get("job_id"):
+                    _floor_noted.add(worker)
+                    conn.batch([("INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'backoff', 'warn', ?)",
+                                 [st["job_id"], f"{worker} 本该退避（{BACKOFF_WINDOW_H:g} 小时内失联 {st['lost_n']} 次、没跑成），"
+                                                f"但没在退避的在线自领机只剩 {left + 1} 台，扣掉它不足 {BACKOFF_MIN_LEFT} 台，这次不退避"])])
+                st = None
+    except Exception:                                   # 查不到就不退避（别因为退避判断把机器全停了）
+        st = None
+    _backoff_cache[worker] = (t, st)
+    return st
+
+
+def _backoff_event(conn, worker: str, st: dict | None, was: dict | None) -> None:
+    """进入／结束退避各记一条事件（挂在最近那张失联单上，stage=backoff），workers 的备注里也写。"""
+    if st and not was and st.get("job_id"):
+        msg = (f"{worker} 自领机退避：{BACKOFF_WINDOW_H:g} 小时内失联 {st['lost_n']} 次、没有跑成，"
+               f"停领到 {st['until']:%Y-%m-%dT%H:%MZ}（解除：guji job machine unbackoff {worker}）")
+    elif was and not st and was.get("job_id"):
+        msg = f"{worker} 自领机退避结束，恢复领单"
+        st = was
+    else:
+        return
+    try:
+        conn.batch([("INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'backoff', 'warn', ?)",
+                     [st["job_id"], msg])])
+    except Exception:
+        pass
+
+
+def machine_unbackoff(conn, mid: str) -> bool:
+    """手动解除退避：在机器备注里记 [退避已解除@时间]，此前的失联不再算。"""
+    _need_machine_table(conn)
+    stamp = f"[退避已解除@{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}]"
+    got = conn.batch([("UPDATE machine SET note = trim(coalesce(note, '') || ' ' || ?2) WHERE id = ?1 RETURNING id",
+                       [mid, stamp])])[0]
+    _backoff_cache.pop(mid, None)
+    return bool(got)
+
+
+
 def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=None,
           seen: dict | None = None, reap_too: bool = False, skip_books: list[str] | None = None) -> tuple[dict, dict] | None:
     """领一条可跑的单，返回 (job, attempt)；没有就 None。
@@ -358,11 +776,24 @@ def claim(conn, worker: str, *, session=None, affinity=None, kinds=None, only=No
     执行方空闲轮询一次只发一个请求（D1 按请求和读行计费）。"""
     from .store import LEASE_MIN, LOST_FREE
     pol = machine_policy(conn, worker)
-    if pol is not None and not pol["enabled"]:
-        # 排空中的机器：不领新单，但照常报到（看板上显示在线、没领）
+    if pol is not None and not pol["enabled"] and only is None:
+        # 排空中的机器：不领新单（指定单号的派单 run-one 例外：派单模式的机器排空＝不自领，只接派来的单），但照常报到（看板上显示在线、没领）
         if seen is not None:
             conn.batch([_seen_stmt(worker, **{"state": "idle", **{k: v for k, v in seen.items() if k != "job_id"}})])
         return None
+    if only is None and pol is not None and pol["enabled"] and BACKOFF_N > 0:
+        was = (_backoff_cache.get(worker) or (0, None))[1]
+        st = backoff_state(conn, worker, pol)
+        if bool(st) != bool(was):
+            _backoff_event(conn, worker, st, was)
+        if st:
+            if seen is not None:
+                sn = {k: v for k, v in seen.items() if k not in ("job_id", "note")}
+                conn.batch([_seen_stmt(worker, **{"state": "idle", **sn,
+                                                  "note": f"退避到{st['until']:%m-%d %H:%MZ}（失联{st['lost_n']}次）"})])
+            return None
+        if was and seen is not None:
+            seen = {**seen, "note": "退避已结束"}
     t = _tag()
     stmts = _reap_stmts(_tag(), LOST_FREE) if reap_too else []
     off = len(stmts)
@@ -418,7 +849,9 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
     transient = 1 if (error or "").startswith(TRANSIENT) else 0
     delay = TRANSIENT_DELAY_S[0] + int(random.random() * (TRANSIENT_DELAY_S[1] - TRANSIENT_DELAY_S[0]))
     tail = (log_tail or "")[-8000:] or None
-    st = "CASE WHEN ?3 = 'failed' AND attempts < max_attempts AND ?4 = 1 THEN 'queued' ELSE ?3 END"
+    # 同一条单连续两次报同一个环境错（error 与上次一字不差，瞬时超时除外）＝不是机器的毛病：停派，落 failed 通知提交方（12-22 #30776 在两台机器上报同样的错、又自动退回再派）
+    st = ("CASE WHEN ?3 = 'failed' AND attempts < max_attempts AND ?4 = 1 AND (?7 = 1 OR error IS NOT ?5)"
+          " THEN 'queued' ELSE ?3 END")
     conn.batch([
         # 已被收回：只记事件
         (_ev("?1", "a.id", "finish", "warn",
@@ -588,7 +1021,7 @@ def machine_register(conn, m: dict) -> str:
     _need_machine_table(conn)
     import re
     row = _machine_row(m)
-    if not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
+    if not re.fullmatch(r"(srv|wsl|cc|gemini)-[A-Za-z0-9]+-[0-9]+", row["id"] or ""):
         raise ValueError(f"机器 id 格式不对：{row['id']!r}")
     if not row["machine_uuid"]:
         raise ValueError("缺 uuid")
@@ -624,6 +1057,9 @@ def machine_report(conn, m: dict) -> None:
          m.get("bootstrap_ver"), uid])])[0]
     if not got:
         raise MachineUnknown(m.get("id"))
+    if (m.get("ml_deps") is not None or m.get("sklearn_ver") is not None) and _has_opt_cols(conn):
+        conn.batch([(f"UPDATE machine SET ml_deps = coalesce(?2, ml_deps), sklearn_ver = coalesce(?3, sklearn_ver)"
+                     f" WHERE id = ?1 AND machine_uuid = ?4", [m.get("id"), m.get("ml_deps"), m.get("sklearn_ver"), uid])])
 
 
 def machine_ls(conn, minutes: int = 5) -> list[dict]:

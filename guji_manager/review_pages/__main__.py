@@ -6,13 +6,16 @@
   seg-cards  --per-page 逐页.tsv --per-cell 逐格.tsv --out items.json   review/seg_causes.py 的输出 → 切分归因卡片
   build ... --exclude landed.json            撤掉已录入的格（点过即录入、不再上页；可给多个文件）
   expand     --cards page.cards.json --results DIR  把卡片页结果展开成逐格决定（ok/pick/seg/unclear/bad/follow/audit）
+  rare-merge --src 书名=cells.tsv…（多本书）--out DIR                       少见字全套合并（合并表＋页池；≥5 格的字归库问题）
+  rare-items --pool pool.jsonl --book 书名 --shrink-dir D --pages-dir D --out DIR   页池→cell_shrink 紧框裁图、排除 cut-gate≥0.5、每页≤80 格 items_pN.jsonl
+  char pull-card dump --cards X.cards.json --book 45 --out result.json         char_card 难认字页读回（未按「完成」的页单列）
   crop       --cells ids.txt --shrink-dir D --pages-dir D --out DIR [--pack-dir '<包>/{vol}'] [--white]   按 cell_shrink 字框裁审页图（认备选切法列）
   char sheet|pull|ingest ...                冷启动快审页的生成与落库（char_grid；原 ai-team 冷启动快审流程模板）
   ledger     add|summary                    用时与改判台账（--from-results DIR 从结果文档入账）
   cp-items   --groups groups.json --cache DIR --out items.jsonl   按组看图的 groups.json → 码位定夺页 items
   unconfirmed --items items.jsonl --results DIR   列出还没确认的项（逐项文档里没有、也没翻过去的）
   closeout-sum --results DIR                  收口单：各去向的格数合计
-  pair-events TYPE --items X.items.json --results DIR --book B --out events.jsonl [--apply --batch 批名 --reviewer 名]
+  pair-events TYPE --items X.items.json --results DIR --book 册号（不是书 ID；与键首段不一致会报错）--out events.jsonl [--apply --batch 批名 --reviewer 名]
                                             形近字对比卡（near_pair）/库内刻例审阅卡（lib_audit）结果 → relabel/evict/near_form/ok/confirm 事件；
                                             lib_audit 翻过的页上没点的刻例出 ok（--no-ok 关）；撤库保留字（evict_keep）单列
                                             <out>.keep_human.jsonl，--apply 时自动跑 keep-human（人裁不作废；--no-keep-human 关）；
@@ -21,14 +24,18 @@
   ref-check-items --cells c.jsonl --shrink-dir D --pages-dir D --out items.jsonl   整理本真错复核页 items（疑整理本错排最前，带邻格条）
   ref-check-apply --results DIR --out 改字.tsv   复核页结果 → 改字的格（格号、旧字、新字、备注）
   punct-judge-items --tsv 待判清单.tsv --out items.jsonl [--status 待用户判]   ZM 4d 待判清单（类＝标点）→ 标点判断页 items
+  entity-dynasty-items --tsv 审表.tsv --out items.jsonl   A12 无朝代人物审表 → 实体朝代审页 items
+  entity-dynasty-apply --results DIR --out 判定.tsv   实体朝代审页结果 → 判定 tsv（不写库）
   punct-judge-apply --results DIR --out 判定.tsv   标点判断页结果 → 判定 tsv ＋ .book.tsv/.pt.tsv（ZM apply.py 判定表格式）
   pair-items --cells cells.jsonl --out items.jsonl [-n 30] [--seed S]   字对白名单抽样：每组稳定抽 n 格带前后文 → pair_whitelist items
   pair-apply --results DIR [--min-rate 1.0] [--min-judged 30]            白名单页结果 → 每组同字率＋可入白名单的组
   cp-apply   --results DIR [--who 名] [--items items.jsonl]         码位定夺页结果 → codepoints.yaml 片段＋follow_ref＋分开/未定清单
   build glyph_quality --items <分片>/items.jsonl --root <分片> ...   字块质量页；可直接吃 dataset 金标信封（--all-crops 连已标的也上）
   build seg_cut --items 人裁切线候选.jsonl --root <放列图的目录> ...   人裁切线页（小字并成一格，点图画切线）
+  build line_check --items 行.jsonl ...                            按行判页（整列原图画格框，整行对／逐格改字；见 line_check.py）
   build col_check --items 列.jsonl ...                             整列切分抽查页（一页书一屏，点切错的格）
   ab-items   --old <旧产物>/<册> --new <新产物>/<册> --pages-dir D --out-dir O [--flag 前缀]   切分 A/B：只收切法变了的列 → col_check items（框＝新、红线＝旧，见 col_ab.py）
+  linecheck-apply --results DIR --out F                            按行判页结果 → jsonl（每格一条：对/不对(填字)/看不清，带 ws/vol/page/u/bbox_page/rev/sha256）
   colcheck-apply --results DIR --out F                             整列抽查结果 → jsonl（列号、全对/有错/看不出、错格）
   cutcheck-apply --results DIR --out F                             逐格切线结果 → jsonl（格号、全对/有错/看不出、错的切线 top/bottom）
   segcut-apply --results DIR --out F                               人裁切线结果 → jsonl（格号、结论、列图/页图切线坐标）
@@ -73,6 +80,10 @@ def main(argv=None):
     p.add_argument("--mode", choices=["check"], help="gold_sample：check＝核对模式（显示机器答案，只点对/错填字/看不清）")
     p.add_argument("--exclude", nargs="*", default=[], help="已录入格号文件（json 列表/jsonl/每行一个）")
     p.add_argument("--no-rest-ok", action="store_true", help="char_card：不要「本页其余都对」，没点的格不算对（难认字页）")
+    p.add_argument("--need-click", action="store_true", help="char_card（簇卡／字头卡）：没点的卡不算回答——页头显示还剩几张卡、按钮改「保存」、页文档不写「其余记对」，收结果（expand）也只认点过的格与卡头改字（1.7.0）")
+    p.add_argument("--next-ok", action="store_true", help="char_card 难认字页（配 --no-rest-ok）：点「下一页」时本页没点过的格算对（1.6.10，用户 12-19 定）")
+    p.add_argument("--no-cq-exclude", action="store_true", help="char_card／char_grid：不排除 cut-gate 高分格（缺省排除 seg-hardgate/cq/<册>.tsv 里 max≥--cq-min 的格）")
+    p.add_argument("--cq-min", type=float, default=0.5, help="char_card／char_grid：cut-gate 最大分 ≥ 此值的格不上页（缺省 0.5）")
     p.add_argument("--skip-seg-gate", default="", metavar="理由",
                    help="char_card／char_grid：越过出页前切分硬闸（要写理由，记进工作区 seg-hardgate/skipped.log）；硬闸见 guji pipeline seg hardgate")
     p.add_argument("--allow-missing-u", action="store_true",
@@ -82,6 +93,9 @@ def main(argv=None):
     p.add_argument("--root", help="glyph_quality：items 里图路径的相对根（dataset 分片目录）")
     p.add_argument("--all-crops", action="store_true", help="glyph_quality：信封里已有标签的字块也上页（复核用）")
     p.add_argument("--skip-groups", default="wenyi", help="按文意判字组不上人工页：wenyi（缺省，cv 登记表全部组）／none（关）／组 id 逗号列表如 jys,ry")
+    p.add_argument("--sections", help="char_grid：分段「标题:格数,标题:格数」，一段＝一页，按钮写「本段看完」（1.5，三史金标快审页）")
+    p.add_argument("--big", action="store_true", help="char_grid：字图放大（一格约 150×130）")
+    p.add_argument("--hint-only", action="store_true", help="char_grid：预填字只作「机器较有把握」提示，不默认选中、点了才算人裁（表格页用；不加则行为不变）")
     p.add_argument("--series", help="书所属本子系列（书配置 series，如 wenyuange）：按书取混用字组，文渊阁多出戍戌（cv ≥#2613）")
     p.add_argument("--box", type=int, help="glyph_quality：字块放大框边长（px，缺省 120）；cut_check：卡片图高（px，缺省 220，一屏放更多格就调小）")
     p = sub.add_parser("ab-items"); p.add_argument("--old", required=True); p.add_argument("--new", required=True)
@@ -92,6 +106,8 @@ def main(argv=None):
     p.add_argument("--per-cell", required=True, help="seg_causes 逐格.tsv"); p.add_argument("--out", required=True)
     p = sub.add_parser("expand"); p.add_argument("--cards", required=True); p.add_argument("--results", required=True)
     p.add_argument("--out", required=True)
+    from . import rare_merge
+    rare_merge.add_parsers(sub)
     p = sub.add_parser("crop"); p.add_argument("--cells", required=True, help="格号文件（每行一个，或 jsonl 带 id）")
     p.add_argument("--shrink-dir", required=True, help="cell_shrink 目录（pNNNN.json）；多册用 {vol} 占位")
     p.add_argument("--pages-dir", required=True, help="原页图目录；文件名用 --page-name 定")
@@ -107,6 +123,7 @@ def main(argv=None):
     p.add_argument("--shard", help="dataset 金标信封 items.jsonl；给了就回写成同样格式")
     p.add_argument("--why", default="字块质量页（glyph_quality）人点")
     p = sub.add_parser("segcut-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("linecheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("colcheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("cutcheck-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("ref-check-items"); p.add_argument("--cells", required=True)
@@ -116,6 +133,8 @@ def main(argv=None):
     p = sub.add_parser("ref-check-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("punct-judge-items"); p.add_argument("--tsv", required=True); p.add_argument("--out", required=True)
     p.add_argument("--status")
+    p = sub.add_parser("entity-dynasty-items"); p.add_argument("--tsv", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("entity-dynasty-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("punct-judge-apply"); p.add_argument("--results", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("pair-items"); p.add_argument("--cells", required=True); p.add_argument("--out", required=True)
     p.add_argument("-n", type=int, default=30); p.add_argument("--seed", default="pair-whitelist")
@@ -184,14 +203,21 @@ def main(argv=None):
         from .. import seg_hardgate
         seg_hardgate.enforce(a.type, a.book, seg_hardgate.ws_from_env(), a.skip_seg_gate, say=lambda m: print(m, file=sys.stderr))
         items, n_wenyi = wenyi.drop_items(a.type, build_mod.read_items(a.items), wenyi.resolve(a.skip_groups, a.book, a.series))
+        if a.type in ("char_card", "char_grid") and not a.no_cq_exclude:   # P0-E：默认排除 cut-gate≥0.5 的 P-SEG／P-MISS 格
+            from . import cq_exclude
+            items, _cq = cq_exclude.exclude_items(items, seg_hardgate.ws_from_env(), a.cq_min, say=lambda m: print(m, file=sys.stderr))
         if n_wenyi:
             print(f"按文意判字组撤掉 {n_wenyi} 项（--skip-groups {a.skip_groups}）", file=sys.stderr)
         print(json.dumps(build_mod.build(a.type, items, a.book, a.out,
                                          a.per_page, a.per_card, a.hint,
-                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok,
+                                         build_mod.read_ids(a.exclude), a.mode, a.root, a.all_crops, a.box, rest_ok=not a.no_rest_ok, next_ok=a.next_ok, need_click=a.need_click,
                                          fonts=((list(a.font or []) + (build_mod.default_fonts(a.font_dir) if a.font_dir else [])) or None),
-                                         ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u),
+                                         ink_fit=a.ink_fit, allow_missing_u=a.allow_missing_u,
+                                         sections=[(t, int(n)) for t, n in (x.rsplit(":", 1) for x in a.sections.split(","))] if a.sections else None,
+                                         big=a.big, hint_only=a.hint_only),
                          ensure_ascii=False))
+    elif a.cmd in ("rare-merge", "rare-items"):
+        return rare_merge.run(a)
     elif a.cmd == "cold-items":
         from . import cold_start
         rows = cold_start._read_rows(a.cells)
@@ -248,15 +274,18 @@ def main(argv=None):
         print(json.dumps({"cropped": len(res["ok"]), "missing": len(res["missing"]),
                           "missing_head": res["missing"][:10]}, ensure_ascii=False))
     elif a.cmd == "expand":
-        cs = {c["char"]: c for c in json.loads(Path(a.cards).read_text(encoding="utf-8"))}
+        cs = {c.get("key") or c["char"]: c for c in json.loads(Path(a.cards).read_text(encoding="utf-8"))}
         docs = _docs(a.results)
-        pages = {c["char"]: c for d in docs for c in d.get("cards", [])}
-        cells: dict[str, dict] = {}                  # 卡字 → {格号: v}（逐格文档，比页文档新）
+        # 页文档按卡身份键认（旧页键＝字头）；need_click 卡不认页文档（页文档里的「其余记对」一律忽略）
+        pages = {c["char"]: c for d in docs for c in d.get("cards", []) if not (cs.get(c["char"]) or {}).get("need_click")}
+        cells: dict[str, dict] = {}                  # 卡键 → {格号: v}（逐格文档，比页文档新）
         for d in docs:
             if "id" in d and "v" in d and d.get("card") in cs:
                 cells.setdefault(d["card"], {})[d["id"]] = d["v"]
+        heads: dict[str, str] = {}                   # 卡键 → 卡头改字
         for d in docs:                               # 卡头改字文档 k_<卡字>（1.2 起每改即存）
             if "id" not in d and "pick" in d and d.get("card") in cs:
+                heads[d["card"]] = d["pick"]
                 pg = pages.setdefault(d["card"], None)
                 if pg is None:
                     cells.setdefault(d["card"], {})
@@ -267,7 +296,8 @@ def main(argv=None):
         rows = []
         for ch in pages.keys() | cells.keys():
             if ch in cs:
-                rows += cards.expand_card_result(cs[ch], pages.get(ch), cells.get(ch))
+                rows += cards.expand_card_result(cs[ch], pages.get(ch), cells.get(ch), heads.get(ch))
+        unanswered = [k for k, c in cs.items() if c.get("need_click") and k not in cells and k not in heads]
         nl = {d["id"] for d in docs if d.get("no_glyph_lib") and "id" in d}   # 1.6「不入库」勾选
         for r in rows:
             if r["id"] in nl:
@@ -275,11 +305,18 @@ def main(argv=None):
         _write_jsonl(a.out, rows)
         from collections import Counter
         print(dict(Counter(r["status"] for r in rows)), f"不入库 {sum(1 for r in rows if r.get('no_glyph_lib'))} 格" if nl else "")
+        if unanswered:
+            print(f"⚠ 没点的卡 {len(unanswered)} 张（--need-click 页：没点不算答，不落库，留待审）：{' '.join(unanswered[:12])}{' …' if len(unanswered) > 12 else ''}")
     elif a.cmd == "cp-items":
         from . import codepoint as cp
         its = cp.items_from_groups(json.loads(Path(a.groups).read_text(encoding="utf-8")), a.cache)
         _write_jsonl(a.out, its)
         print(f"{len(its)} 组，{sum(len(r['tiles']) for g in its for r in g['rows'].values())} 格图 → {a.out}")
+    elif a.cmd == "linecheck-apply":
+        from . import line_check as lc
+        rows = lc.label_rows(lc.labels_from_docs(_docs(a.results)))
+        _write_jsonl(a.out, rows)
+        print(f"{len(rows)} 格 → {a.out}")
     elif a.cmd == "colcheck-apply":
         from . import col_check as cc
         rows = cc.label_rows(cc.labels_from_docs(_docs(a.results)))
@@ -323,6 +360,15 @@ def main(argv=None):
         rows = ref_check.apply_results(_docs(a.results))
         Path(a.out).write_text("cell\told\tnew\tnote\n" + "".join(f"{r['cell']}\t{r['old']}\t{r['new']}\t{r['note']}\n" for r in rows), encoding="utf-8")
         print(f"{len(rows)} 格改字 → {a.out}")
+    elif a.cmd == "entity-dynasty-items":
+        from . import entity_dynasty
+        its = entity_dynasty.read_items(a.tsv)
+        _write_jsonl(a.out, its)
+        print(f"{len(its)} 条 → {a.out}")
+    elif a.cmd == "entity-dynasty-apply":
+        from . import entity_dynasty
+        st = entity_dynasty.write_outputs(entity_dynasty.apply_results(_docs(a.results)), a.out)
+        print(json.dumps(st, ensure_ascii=False) + f" → {a.out}")
     elif a.cmd == "punct-judge-items":
         from . import punct_judge
         its = punct_judge.read_items(a.tsv, a.status)

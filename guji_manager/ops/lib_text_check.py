@@ -89,13 +89,29 @@ def lib_rows(db_path: Path | str, book: str) -> dict[str, dict]:
     return out
 
 
+from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
+
+
 def _is_human(cell: dict) -> bool:
     return cell.get("channel") == "human" or cell.get("provenance") == "human"
 
 
+def _lv(cell: dict):
+    from ..pin_level import known_level
+    return known_level((cell.get("evidence") or {}).get("pin_level"))
+
+
+def _is_ai_pin(cell: dict, key: str, ai_pins) -> bool:
+    from ..pin_level import known_level
+    lv = known_level((cell.get("evidence") or {}).get("pin_level"))      # 产物自带 human／ai 优先；没有（含 library）才查名单
+    return lv == "ai" or (lv is None and ai_pins is not None and key in ai_pins)
+
+
 def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
-             page_at: dict[int, str] | None = None) -> list[dict]:
-    """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。"""
+             page_at: dict[int, str] | None = None, ai_pins: frozenset[str] | None = None) -> list[dict]:
+    """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。
+    `ai_pins`（``pin_level.ai_pin_keys``）：产物标 human 的格里属于 AI 钉的不算人裁（按机器格分类）；没给＝分不出，
+    标 human 的格照旧归 follow_human，但行里加 ``human_unsplit=True``（可能含 AI 钉）。"""
     canon = canon or (lambda c: c)
     page_at = page_at or {}
     rows = []
@@ -116,12 +132,14 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "ok"           # 己／已／巳 字形本就不分，库记刻形、文本记读法，不算不一致
         elif r["at"] and page_at.get(page) and r["at"][:19] > page_at[page][:19]:
             row["cat"] = "text_stale"
-        elif not cell.get("admit"):
+        elif not cell.get("admit") or unaccepted_pair_clf(cell):
             row["cat"] = "pending"
         elif any(canon((cells.get(n) or {}).get("char") or "") == canon(r["label"]) for n in _neighbors(k)):
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过
-        elif _is_human(cell):
+        elif _is_human(cell) and not _is_ai_pin(cell, k, ai_pins):
             row["cat"] = "follow_human"
+            if ai_pins is None and _lv(cell) is None:
+                row["human_unsplit"] = True
         elif r["provenance"] in HUMAN:
             row["cat"] = "human_unapplied"
         else:
@@ -316,6 +334,8 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
     skipped: list[str] = []
     pk_map = _probe_key_map(probe_keys, books)
     probe: dict[str, float | None] = {}      # probe_keys 里的格：不管哪一类，都量一下库图与现格字块的 drift_iou（只量不改类，校阈值用）
+    from ..pin_level import workspace_ai_pins
+    ai_pins = workspace_ai_pins()           # 产物标 human 的格里哪些是 AI 钉；取不到＝None＝分不出（行里标 human_unsplit）
     for b in books:
         cells, page_at = _seed(root, b)
         if not cells:
@@ -327,7 +347,7 @@ def run(books: list[str], *, apply: bool = False, batch: str | None = None, top1
         except Exception as e:      # noqa: BLE001 —— 取不到现格图就不查键漂（和旧行为一样），报在日志里
             say(f"  {b}: 现格字块取不到，不查键漂（{type(e).__name__}: {e}）")
             get_img = None
-        rows = classify(lib_rows(dbp, b), cells, canon, page_at)
+        rows = classify(lib_rows(dbp, b), cells, canon, page_at, ai_pins)
         for r in rows:
             stat[r["cat"]] += 1
             if pk_map and r["key"] in pk_map:

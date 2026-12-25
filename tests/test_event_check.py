@@ -86,6 +86,10 @@ def lenient(monkeypatch, tmp_path):
     from guji_manager._cv import EventLog
     from guji_manager.feedback import lenient_events as LE
     monkeypatch.setattr(EventLog, "read", EventLog.read)          # 测完还原 cv 原版
+    if hasattr(EventLog, "_read_file"):
+        monkeypatch.setattr(EventLog, "_read_file", EventLog._read_file)
+    if hasattr(EventLog, "_decision_events"):
+        monkeypatch.setattr(EventLog, "_decision_events", EventLog._decision_events)
     monkeypatch.setattr(LE, "_INSTALLED", False)
     rp = tmp_path / "runs" / "x.skipped_events.jsonl"
     monkeypatch.setenv(LE.SKIP_ENV, "1")
@@ -189,3 +193,69 @@ def test_admit_candidate_verdict_needs_level():
     d2 = json.loads(_ev(2, nolevel=True, kind="admit_candidate"))
     d2["payload"]["v"] = "note"
     assert check_event(d2) is None
+
+
+def test_lenient_keeps_cv_read_so_decisions_still_merge(lenient):
+    """12-17：整个换掉 EventLog.read 会丢 decisions/（text_decision）的人裁，collect 的 draft 看不见上一趟写的网站票、每趟重写
+    （脉經第2册 H-web-2 重复批）。cv 有 _read_file 时只换「读 events 文件」这一层，read 仍是 cv 原版。"""
+    from guji_manager._cv import EventLog
+    from guji_manager.feedback import lenient_events as LE
+    if not hasattr(EventLog, "_read_file"):
+        pytest.skip("旧 cv 没有 _read_file")
+    orig_read = EventLog.read
+    assert LE.install() is True
+    assert EventLog.read is orig_read
+
+
+def _dec_row(i, *, bad=False):
+    """一行决定表行（decisions/pending/）：好的带完整信封；bad＝信封 target 只剩 anchor（12-24 殿本 collect 连败的形状）。"""
+    from guji_manager._cv import decision_event_to_row
+    e = json.loads(_ev(i, batch="H-web-vol03"))
+    e["payload"].update(level="human", by="sheldon", channel="web_vote")
+    row = decision_event_to_row(e, "ws1")
+    if bad:
+        # 12-24 殿本的形状是 target 只剩 anchor（cv 0.10.x 读口缺 step／key 抛，新版 cv 会补默认）；这里用任何版本都过不了的 actor="ai"（汉书 12-24 同类）
+        row["extra"]["_ev"]["actor"] = "ai"
+    return row
+
+
+def _dec_book(tmp_path, n_bad):
+    fb = tmp_path / "fbd"
+    pend = fb / "decisions" / "pending"
+    pend.mkdir(parents=True)
+    rows = [_dec_row(1)] + [_dec_row(10 + k, bad=True) for k in range(n_bad)]
+    (pend / "H-web-vol03.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return fb
+
+
+def test_decision_row_bad_target_skipped_not_whole_book(tmp_path, lenient, capsys, monkeypatch):
+    """决定行信封 target 缺 step／key：cv 原版整本抛；lenient 跳过这一条、报进跳过报告、其余照读。"""
+    from guji_manager._cv import EventLog
+    from guji_manager.feedback import lenient_events as LE
+    from guji_manager._cv import feedback_events_mod as fe
+    fe._DECISION_CACHE.clear()
+    fb = _dec_book(tmp_path, 1)
+    with pytest.raises(Exception):
+        list(EventLog(fb).iter_all(raw=True))
+    fe._DECISION_CACHE.clear()
+    assert LE.install() is True
+    evs = list(EventLog(fb).iter_all(raw=True))
+    assert [e.id for e in evs] == [_dec_row(1)["id"]]
+    assert "⚠⚠ 决定行 1 条格式不全" in capsys.readouterr().err
+    rows = LE.load_report(lenient)
+    assert len(rows) == 1 and rows[0]["id"] == "evt_H-web-vol03_000010" and "决定行还原事件失败" in rows[0]["why"]
+    list(EventLog(fb).iter_all(raw=True))                          # 缓存命中，不再重复报
+    assert len(LE.load_report(lenient)) == 1
+
+
+def test_decision_row_bad_over_limit_stops(tmp_path, lenient, monkeypatch):
+    """坏条数超过上限仍整本停，免得成片坏了没人知道。"""
+    from guji_manager._cv import EventLog
+    from guji_manager._cv import feedback_events_mod as fe
+    from guji_manager.feedback import lenient_events as LE
+    fe._DECISION_CACHE.clear()
+    monkeypatch.setenv(LE.DEC_MAX_ENV, "2")
+    fb = _dec_book(tmp_path, 3)
+    assert LE.install() is True
+    with pytest.raises(RuntimeError, match="超过上限 2"):
+        list(EventLog(fb).iter_all(raw=True))

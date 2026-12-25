@@ -11,6 +11,7 @@ from __future__ import annotations
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -25,6 +26,7 @@ from . import board as BOARD
 from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
+from . import guard as GD
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
 from .._cv import jobs_store as S
@@ -39,6 +41,10 @@ HEARTBEAT_S = 60
 REAP_EVERY = int(os.environ.get("GUJI_JOBS_REAP_EVERY", "5"))
 IDLE_BOARD_S = 300           # 空闲执行方刷新看板的节流（秒）
 #: rerun_prep.sh 里失败多半是网络／库的段（失败了换个会话重试）；其余段（钉子账、建字形库、语料校验…）是配置问题
+#: 准备 db-pull 段遇 D1 过载的重试次数／基础等待秒（第 n 次等 n×基础×抖动）；GUJI_PREP_OVERLOAD_RETRIES=0 关
+PREP_OVERLOAD_RETRIES = int(os.environ.get("GUJI_PREP_OVERLOAD_RETRIES") or 3)
+PREP_OVERLOAD_WAIT_S = float(os.environ.get("GUJI_PREP_OVERLOAD_WAIT_S") or 30)
+_D1_OVERLOAD = re.compile(r"overloaded|too many resources|CPU time limit|\b50[0-4]\b|\b429\b|d1_overloaded|internal", re.I)
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
 _CONFIG_ERR = re.compile(r"\bBookConfigError\b|/books/[^/'\s]+\.yaml'?: No such file")
@@ -65,6 +71,17 @@ def resolve_ws_repo(sp: dict) -> str | None:
     return sp.get("ws_repo") or SP.ws_repo_of(SP.book_id(sp) or "") or None
 
 
+def _resolve_commit(repo, ref: str) -> str:
+    """把 cv 钉（可能是 tag 对象号，如 v0.12.20 的 81352b14，而提交号是 55d2f19a）解成提交号再与 HEAD 比（EXE1 #31559）；解不出原样返回。"""
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ref
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else ref
+
+
 class StageError(Exception):
     """一段没过。`env` 为真表示多半是网络／库的毛病，换个会话重试；否则是配置或代码问题，等人看。"""
 
@@ -73,13 +90,28 @@ class StageError(Exception):
         self.outcome, self.code, self.env = outcome, code, env
 
 
-def _why(lines: list[str]) -> str:
-    """失败输出里最能说明原因的一行：最后一条异常／✗ 行，没有就最后一行非空的。全文在日志里。"""
-    keep = [ln.strip() for ln in lines if ln.strip()]
-    for ln in reversed(keep[-200:]):
-        if re.match(r"^([\w.]+(Error|Exception|Drift|Exit)\b|✗|SystemExit)", ln) or "错误" in ln:
-            return redact(ln)[:1500]
-    return redact(keep[-1])[:1500] if keep else "（没有输出）"
+#: cv pipeline 某步这批页全失败（或 --strict-pages 下有页失败）的退出码（cv #2322 `cli_v2.EXIT_STEP_FAILED`）
+EXIT_STEP_FAILED = 4
+#: cv 逐步失败行「✗ row_segment：188/188 页失败（p1、p2…）；首条错误：…」（汇总行「✗ 有步骤整步失败…」不算）
+_STEP_ALL_FAILED = re.compile(r"^✗ (?!有步骤)\S+：\d+/\d+ 页失败")
+
+
+def _why(lines: list[str], code: int | None = None) -> str:
+    """失败输出里最能说明原因的一行。有 traceback 取它最后一行异常；没有 traceback 只认 ✗／SystemExit 行；
+    都没有就直说「返回码 N，无 traceback」并带最后一行（#31211：输出里表头「RuntimeError: 字按通道」被当成了真错）。全文在日志里。"""
+    keep = [ln.rstrip() for ln in lines if ln.strip()]
+    tb = max((i for i, ln in enumerate(keep) if ln.startswith("Traceback (most recent call last)")), default=None)
+    if tb is not None:
+        for ln in reversed(keep[tb + 1:]):
+            if not ln.startswith((" ", "\t")):
+                return redact(ln.strip())[:1500]
+    else:
+        for ln in reversed(keep[-200:]):
+            t = ln.strip()
+            if re.match(r"^(✗|SystemExit)", t):
+                return redact(t)[:1500]
+    last = f"；末行：{redact(keep[-1].strip())[:300]}" if keep else "（没有输出）"
+    return (f"返回码 {code}，无 traceback" if code is not None else "无 traceback") + last
 
 
 # 连库、连桥断了（Neon 休眠、443 桥掉线）：DB 包装层重连 6 次仍不通时异常会冒到这里，算环境类，换个会话再试
@@ -100,12 +132,19 @@ def _is_transient_timeout(msg: str) -> bool:
     return bool(_TRANSIENT_RE.search(msg or ""))
 
 
+class StrictPinStop(StageError):
+    """收尾前补账严格停（退出码 4）：平移页没补上账而页上有带 u 不带框的钉。上游产物照常存包，单标失败，补锚后从 char_decide 重交。"""
+
+
 class Cancelled(Exception):
     pass
 
 
 def redact(s: str) -> str:
-    return _TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s)
+    """进日志、事件、任务库前打码：先走老规则（保持原输出形状），再走 secret_mask（按值的形状和变量名补漏：
+    github_pat_／ghp_、JWT、URL 里的 user:令牌@、GUJI_API 这类名字不含 TOKEN 的；GUJI-846）。"""
+    from ..secret_mask import mask
+    return mask(_TOKEN_RE.sub(lambda m: m.group(0).split("=")[0] + "=***" if "=" in m.group(0) else "***", s))
 
 
 def _token(name: str) -> str | None:
@@ -133,6 +172,53 @@ UID_SPLIT_PROBE = (
     "pl = pipeline_for(load_book(b), pid)\n"
     "print(json.dumps({'enabled': bool(enabled(b)), 'ledger': str(ledger_path(b)), 'steps': list(pl.steps),"
     " 'stages': {k: list(v) for k, v in (getattr(pl, 'stages', None) or {}).items()}}))\n")
+
+
+def _uid_stash_path(ledger: Path) -> Path:
+    import hashlib
+    return HOME / "uid-prejob" / (hashlib.sha1(str(ledger).encode()).hexdigest()[:16] + ".bin")
+
+
+def uid_ledger_restore_stale(ledger: Path) -> bool:
+    """上一单在临时改字格身份账期间被杀（没走到 finally 还原）：用暂存的原账放回。有暂存才动，返回有没有还原。
+    暂存放在 ~/.guji-jobs/uid-prejob/（不在数据目录里，不会被当成本机改动）。2026-12-22 三国志册 16：账留着本单的临时改动。"""
+    st = _uid_stash_path(ledger)
+    none = st.with_suffix(".none")
+    if st.is_file():
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_bytes(st.read_bytes())
+        st.unlink()
+        return True
+    if none.is_file():
+        ledger.unlink(missing_ok=True)
+        none.unlink()
+        return True
+    return False
+
+
+def uid_ledger_stash(ledger: Path) -> bytes | None:
+    """临时改账之前把原账暂存（先还原上一单没还原的）；返回原账字节（没有账为 None）。"""
+    uid_ledger_restore_stale(ledger)
+    backup = ledger.read_bytes() if ledger.is_file() else None
+    st = _uid_stash_path(ledger)
+    st.parent.mkdir(parents=True, exist_ok=True)
+    if backup is None:
+        st.with_suffix(".none").write_bytes(b"")
+    else:
+        tmp = st.with_suffix(".tmp")
+        tmp.write_bytes(backup)
+        os.replace(tmp, st)
+    return backup
+
+
+def uid_ledger_put_back(ledger: Path, backup: bytes | None) -> None:
+    if backup is None:
+        ledger.unlink(missing_ok=True)
+    else:
+        ledger.write_bytes(backup)
+    st = _uid_stash_path(ledger)
+    st.unlink(missing_ok=True)
+    st.with_suffix(".none").unlink(missing_ok=True)
 
 
 def uid_split_plan(steps: list[str], stages: dict, frm: str | None, to: str | None,
@@ -188,12 +274,86 @@ class Job:
         self.prep_override: dict = {}     # 准备脚本记进运行覆盖的改值（corpus／glyph_pin／cv_version；旧 tag 改本机册 yaml 时为空）
         self._stop = threading.Event()
         self.lease_lost = False           # 心跳发现租约已被收回（失联后单已退回排队），不是有人叫停
+        self._resume_lock = threading.Lock()
+        self.resumed = 0                  # 冻结醒来后重新领回、接着跑的次数
+
+    def _try_resume(self, db) -> bool:
+        """租约过期（整机冻结醒来）但单还在排队、没被别的执行方领走：本机按单号重新领回，换成新的领单号接着跑，
+        不杀正在跑的子进程、不从准备段从头来（12-17 CV0，EXE2 报 cc-C 每轮冻结、单子反复从头跑到失联次数用完）。
+        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。`GUJI_JOBS_NO_RESUME=1` 关。"""
+        lock = getattr(self, "_resume_lock", None)
+        if lock is None or getattr(self, "dry", False) or os.environ.get("GUJI_JOBS_NO_RESUME") == "1":
+            return False
+        with lock:
+            try:
+                if db(S.heartbeat, self.aid, stage=self.stage, progress=self.progress) != "lost":
+                    return True             # 另一条线程刚续上
+                got = db(S.claim, S.who(), session=cloud_session_id(), only=self.id)
+            except Exception as e:  # noqa: BLE001 —— 领不回就照旧停手
+                self._w(f"[续跑] 重新领回 #{self.id} 失败：{e}")
+                return False
+            if not (isinstance(got, (tuple, list)) and len(got) == 2):
+                return False
+            _job, att = got
+            old = self.att.get("n")
+            self.att, self.aid = att, att["id"]
+            self.resumed += 1
+            try:
+                self.ev(f"整机冻结醒来：上次领单（第 {old} 次）租约已过期，单还在排队、没人领走，本机重新领回（第 {att['n']} 次）"
+                        f"接着跑，不从头来", level="warn", data={"resumed_from": old, "attempt": att["n"]})
+            except Exception:       # noqa: BLE001
+                pass
+            return True
 
     # ── 心跳 ──
+    def _res_sample(self) -> None:
+        """每拍心跳读一次资源，记峰值（可用内存最低、cgroup 内存最高、盘余最低）；低于阈值写 warn（每 10 分钟最多一条）。
+        12-22 脉经 6 #30810 在派单机上整机重启、日志停在「进行中 27 分钟」查不出原因：原来每 3 拍才采一次，尖峰落在两次采样之间。"""
+        try:
+            d = _resources()
+        except Exception:  # noqa: BLE001 —— 只是观测
+            return
+        pk = self.__dict__.setdefault("_res_peak", {})
+        for k, f in (("mem_avail_mb", min), ("disk_free_gb", min), ("cg_mem_mb", max)):
+            if k in d:
+                pk[k] = f(pk[k], d[k]) if k in pk else d[k]
+        low = []
+        if "mem_avail_mb" in d and d["mem_avail_mb"] < RES_WARN_MEM_MB:
+            low.append(f"可用内存 {d['mem_avail_mb']} MB（低于 {RES_WARN_MEM_MB}）")
+        if "disk_free_gb" in d and d["disk_free_gb"] < RES_WARN_DISK_GB:
+            low.append(f"盘余 {d['disk_free_gb']} GB（低于 {RES_WARN_DISK_GB:g}）")
+        now = time.monotonic()
+        if low and now - self.__dict__.get("_res_warn_at", -1e9) > 600:
+            self._res_warn_at = now
+            self.ev("资源告警：" + "；".join(low) + f"；本单至今峰值 {pk}", level="warn", data={**d, "peak": dict(pk)})
+
+    def _res_log_start(self) -> None:
+        """密采样（每 20 秒落盘，见 res_log）；开机后第一张单顺带把上一次开机的最后采样读出来记进事件。"""
+        if self.dry:
+            return
+        try:
+            from . import res_log as RL
+            global _BOOT_TAIL_DONE
+            if not _BOOT_TAIL_DONE:
+                _BOOT_TAIL_DONE = True
+                tail = RL.last_boot_tail(HOME / "res-log.jsonl")
+                if tail:
+                    self.ev("整机重启前的资源：" + RL.summarize(tail) + "；" + RL.wait_gap_text(HOME / "wait-log.jsonl", tail), level="warn",
+                            data={"boot_tail": tail["tail"], "kernel": RL.kernel_hint()})
+            smp = RL.Sampler(HOME / "res-log.jsonl", _resources, lambda: (self.id, self.stage))
+            self._res_smp = smp.start()
+        except Exception as e:  # noqa: BLE001 —— 只是观测
+            self._w(f"[资源] 密采样没起来（忽略）：{e}")
+
     def _res_report(self) -> None:
         """记一条本机资源现状（盘剩余、可用内存、cgroup 内存用量／上限）进事件，失联后在任务库读得到最后一次值（12-16，Ops 要）。"""
         try:
             d = _resources()
+            pk = self.__dict__.get("_res_peak") or {}
+            if pk:
+                d = {**d, "min_mem_avail_mb": pk.get("mem_avail_mb"), "min_disk_free_gb": pk.get("disk_free_gb"),
+                     "peak_cg_mem_mb": pk.get("cg_mem_mb")}
+                d = {k: v for k, v in d.items() if v is not None}
             self.ev("资源 " + "，".join(f"{k} {v}" for k, v in d.items()), data=d)
         except Exception as e:  # noqa: BLE001 —— 只是观测
             self._w(f"[资源] 读取失败（忽略）：{e}")
@@ -210,14 +370,19 @@ class Job:
                          seen={"name": S.who(), "state": "busy", "job_id": self.id})   # 续租＋报到（D1 上一次请求）
                 if why != "lost":
                     BOARD.publish(db)
+                    self._res_sample()
                     if n == 1 or n % RES_EVERY == 0:
                         self._res_report()
+                    # 派单机没有空闲轮询（work() 里的机器表心跳不跑），在跑单时顺手刷新机器表的磁盘／版本（本身每 10 分钟才发一次）
+                    _machine_beat(db, S.who(), say=lambda *_a, **_k: None)
                 if REAP_EVERY > 0 and n % REAP_EVERY == 0 and why != "lost":
                     try:
                         for jid, st in db(S.reap):
                             self._w(f"[心跳] 顺手收回过期领单 #{jid} → {st}")
                     except Exception as e:      # noqa: BLE001 —— 收回失败不影响本单
                         self._w(f"[心跳] 收回过期领单失败：{e}")
+                if why == "lost" and self._try_resume(db):
+                    continue
                 if why:
                     self.lease_lost = self.lease_lost or why == "lost"
                     self.cancel.set()
@@ -262,10 +427,15 @@ class Job:
         # 同机各单共享一个持久缓存目录（CV0 12-08）：缺省 ~/.cache/guji-jobs-cache，免得每单冷启动重建派生特征／稀见字索引；
         # 放 ~/.cache 下，低盘时 `_clean_dotcache` 照样能清。环境或单上已设 GUJI_CACHE_DIR 的不覆盖。
         if not e.get("GUJI_CACHE_DIR") and not (self.spec.get("env") or {}).get("GUJI_CACHE_DIR"):
-            e["GUJI_CACHE_DIR"] = str(_DOTCACHE / "guji-jobs-cache")
+            e["GUJI_CACHE_DIR"] = str(jobs_cache_dir(self.spec))
         if getattr(self, "allow_no_events", False):   # 新册中心库无 events 目录：当空事件照跑（12-09，Book 要）
             e["GUJI_ALLOW_NO_EVENTS"] = "1"
+        # 文意 L2 编码器加载不了时一律报错、不悄悄弃权（12-22 CV0：不依赖自检探针的结果——探针过了之后 torch 被升级、cv<0.12.12／0.12.13–14 没有开跑前检查，
+        # 都会静默少一路文意，且弃权后否决放行通道失效、可能误放）。只在真走到 L2 小头判字时才会抛，没配 L2 的书不受影响；单上 env 写 0 可显式关
+        e["GUJI_CV_L2_STRICT"] = "1"
+        e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
+        e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
         e.update(self.spec.get("env") or {})
         # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
         # 单上／环境里写的一律不认（12-10，KX #23479：单上带了它，人裁读不到也照跑，体检不报）
@@ -276,7 +446,7 @@ class Job:
             e["GUJI_ACTOR"] = os.environ["GUJI_JOBS_WHO"]
         return e
 
-    def sh(self, argv: list[str], *, write: bool = False, ok=(0,), outcome: str = "failed") -> str:
+    def sh(self, argv: list[str], *, write: bool = False, ok=(0,), outcome: str = "failed", abort_on=None) -> str:
         """跑一条命令（不经 shell），输出进日志，最后一行当进展。返回全部输出。"""
         if self.cancel.is_set():
             raise Cancelled()
@@ -293,15 +463,58 @@ class Job:
             self._w(line)
             if line.strip():
                 self.progress = redact(line.strip())[:300]
+            if abort_on is not None and abort_on[0].search(line):
+                # 页级失败整单不算成功、不存包：这一类失败（底包产物过期）是确定的，继续跑只是白占机器（12-22 #31150 一张 20 分钟）
+                self._abort_proc()
+                msg = redact(line.strip())[:300]
+                self.ev(f"提前停止：{abort_on[1]}；触发行：{msg}", level="warn")
+                raise StageError(outcome, f"{abort_on[1]}（本单已提前停止，不再跑后面的页）：{msg}", 1)
         code = self.proc.wait()
         self.proc = None
+        self.last_code = code
         if self.cancel.is_set():
             raise Cancelled()
         out = "".join(buf)
+        self._last_out = out
         if code not in ok:
-            raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf)}",
+            self._fail_tail(argv, code, buf)
+            raise StageError(outcome, f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}：{_why(buf, code)}",
                              code)
         return out
+
+    def _abort_proc(self) -> None:
+        try:
+            if self.proc and self.proc.poll() is None:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                try:
+                    self.proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+        self.proc = None
+
+    def _fail_tail(self, argv: list[str], code: int, buf: list[str]) -> None:
+        """命令失败时把输出尾部（最后 20 行非空）和退出信号记进单子事件（12-22 #30599 OOM 只剩一行「返回码 1」，查不出）。
+        负的退出码＝被信号杀（-9＝SIGKILL，OOM 常见）；128+N 也提示。完整日志仍只在执行方机器上。"""
+        try:
+            import signal as _sig
+            sig = -code if code < 0 else (code - 128 if 128 < code < 160 else None)
+            name = _sig.Signals(sig).name if sig else None
+            tail = [ln.rstrip() for ln in buf if ln.strip()][-20:]
+            head = f"{argv[0].rsplit('/', 1)[-1]} {' '.join(argv[1:3])} 退出码 {code}" + (f"（被信号 {name} 杀，常见是内存不够）" if name else "")
+            res = _resources()
+            self.ev(head + f"；资源 {res}；输出尾 20 行：\n" + redact("\n".join(tail))[-3500:], level="warn")
+        except Exception:  # noqa: BLE001 —— 记不上不碍失败流程
+            pass
+
+    def _tail_event(self, title: str, text: str, n: int = 40) -> None:
+        try:
+            tail = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()][-n:]
+            if tail:
+                self.ev(f"{title}（共 {len(tail)} 行）：\n" + redact("\n".join(tail))[-4000:], level="warn")
+        except Exception:  # noqa: BLE001
+            pass
 
     def guji(self, *args: str, **kw) -> str:
         return self.sh([str(VENV / "bin" / "guji"), *args], **kw)
@@ -313,6 +526,8 @@ class Job:
         try:
             why = self.db(S.heartbeat, self.aid, stage=name, progress=None)
         except Exception:               # noqa: BLE001
+            why = ""
+        if why == "lost" and self._try_resume(self.db):
             why = ""
         if why:
             # 租约已被收回（整机暂停后醒来，单已退回排队或在别的执行方上重跑）或有人叫停：这一步不再开跑，
@@ -342,6 +557,26 @@ class Job:
             return int(WorkerSource().status())
         except Exception:               # noqa: BLE001
             return None
+
+    def _prep_sh(self, argv: list[str]) -> str:
+        """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
+        退回排队等于换一台机器整个准备重来、还给库再加一轮压力（12-22 #30342 一晚三次）。db pull 按本机副本增量拉，
+        重跑接着已落下的继续，不是整库重来。每次重试写 warn 事件（好统计过载次数）。"""
+        for i in range(PREP_OVERLOAD_RETRIES + 1):
+            try:
+                return self.sh(argv, outcome="failed")
+            except StageError as e:
+                try:
+                    log = (self.dir / "run.log").read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    log = ""
+                heads = re.findall(r"^== (\S+)", log, re.M)
+                if i >= PREP_OVERLOAD_RETRIES or (heads[-1:] != ["db-pull"]) or not _D1_OVERLOAD.search(f"{e}\n{log[-1500:]}"):
+                    raise
+                wait = PREP_OVERLOAD_WAIT_S * (i + 1) * random.uniform(0.7, 1.4)       # 抖动：别让一批机器同一秒重试
+                self.ev(f"准备 db-pull 遇中心库过载，{wait:.0f} 秒后重试（第 {i + 1}/{PREP_OVERLOAD_RETRIES} 次）", level="warn")
+                time.sleep(wait)
+        raise AssertionError("unreachable")          # pragma: no cover
 
     def prep(self) -> None:
         sp = self.spec
@@ -385,7 +620,7 @@ class Job:
         if not self.dry:                # 先记「改过了」：准备半路失败，下一张单也要先还原
             mark.write_text(json.dumps({"sig": None, "ws": None}), encoding="utf-8")
         try:
-            out = self.sh(argv, outcome="failed")
+            out = self._prep_sh(argv)
         except StageError as e:
             # 准备脚本每段先打「== 段名」：拉库、取图这类是环境问题（换会话重试），钉子账、建库、语料校验是配置问题（不重试）
             log = (self.dir / "run.log").read_text(encoding="utf-8", errors="replace")
@@ -415,9 +650,15 @@ class Job:
         if human:
             self.ev(human.group(0)[:500])
         self.prep_human_n = prep_human_count(out)
+        self.prep_cv_old = "本单钉的 cv 太旧，读不到单字人裁" in out      # cli_db._decisions_pull 在旧 cv 上跳过拉决定时的话
         parts = prep_parts(out)
         if parts:            # 准备分段耗时进任务库（`guji perf top --remote` 拆 prep 用；prep 占执行机时约三成，11-25）
             self.ev("准备分段：" + "，".join(f"{k} {v}s" for k, v in parts.items()), data={"prep_parts": parts})
+        pi = prep_pull_info(out)
+        if pi:
+            self.ev("拉库：" + ("增量" if pi.get("scan") == "incremental" else f"整拉（{pi.get('pull_why') or '?'}）")
+                    + (f"，取了 {pi['fetched']} 个文件" if "fetched" in pi else "")
+                    + (f"，改动 {pi['changed_files']} 个" if "changed_files" in pi else ""), data={"prep_pull": pi})
         mark.write_text(json.dumps({"sig": sig, "ws": self.ws, "override": self.prep_override, "human_n": self.prep_human_n,
                                     "at": time.time()},
                                    ensure_ascii=False), encoding="utf-8")
@@ -477,6 +718,7 @@ class Job:
             raise Cancelled()
         self._w(f"$ safe_checkout {SEED} {cv}")
         try:
+            SC.clean_tracked(SEED, say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
             SC.checkout(SEED, cv, say=lambda m: self.ev(m[:500]))
         except SC.CheckoutError as e:
             raise StageError("failed", f"git checkout {cv} 失败：{redact(str(e))[-500:]}") from None
@@ -485,11 +727,13 @@ class Job:
         if self.dry:
             return
         head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        if head != self.spec["cv"]:
-            raise StageError("failed", f"cv 没切对：要 {self.spec['cv'][:12]}，装的是 {head[:12]}")
+        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        if head != want:
+            raise StageError("failed", f"cv 没切对：要 {want[:12]}，装的是 {head[:12]}")
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
                               "from open_guji_cv.core.cv_version import describe;print(describe()[0] or '')"],
                              capture_output=True, text=True, env=self.env(), cwd=str(self.dir)).stdout.strip()
+        self.cv_ver = ver
         self.ev(f"cv {head[:12]}（{ver or '版本未知'}）", data={"commit": head, "version": ver})
 
     def base(self) -> None:
@@ -504,6 +748,48 @@ class Job:
         n = _clear_local_derived(prod, fb, self.spec["book"])
         if n:
             self.ev(f"清本机派生物 {n} 处（人裁绑定缓存、切分旧备份），按刚铺的底重算")
+
+    def base_check(self) -> None:
+        """铺好底包、开算之前：用本单的 cv 判底包上游产物过期没有（`cv base_check.stale_upstream`，CV2 12-23）。
+        过期 → 失败，原因写页号和该从哪步重交，不自动改步骤（#31045／#31049／#31150／#31080 StaleRenderError）；
+        cv 没有这个函数、预检自己出错（含超时）→ 只告警，照常跑。耗时随这一步的「完成 secs」记进事件。"""
+        if self.dry:
+            return
+        sp = self.spec
+        prod, _fb = self._cv_roots()
+        argv = [str(VENV / "bin" / "python"), "-m", "guji_manager.jobs.base_probe", sp["book"], "--base", prod,
+                "--from", sp["steps"]["from"], "--pages", str(sp.get("pages") or "")]
+        if sp.get("pipeline"):
+            argv += ["--pipeline", sp["pipeline"]]
+        t0 = time.time()
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=BASE_CHECK_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ev(f"底包预检没跑成（{type(e).__name__}），照常跑", level="warn")
+            return
+        secs = round(time.time() - t0, 1)
+        try:
+            d = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+        except ValueError:
+            d = {}
+        if r.returncode == 0:
+            self.ev(f"底包预检：全部新鲜（{secs} 秒）", secs=secs)
+            return
+        if r.returncode == 3 or "skipped" in d:
+            self.ev(f"底包预检跳过：{d.get('skipped') or '本 cv 没有该函数'}", level="info")
+            return
+        if r.returncode != 1 or not d.get("stale_pages") and not d.get("size_mismatch") and not d.get("steps"):
+            err = d.get("error") or redact(r.stderr.strip()[-300:])
+            self.ev(f"底包预检出错（{secs} 秒），照常跑：{err}", level="warn")
+            return
+        first = d.get("first_stale_step") or "（未定）"
+        pages = d.get("stale_pages") or sorted(int(k) for k in (d.get("size_mismatch") or {}))
+        msg = (f"底包过期：铺底包的上游产物与本单 cv 不符，有问题的页 {len(pages)} 页（{pages[:20]}{'…' if len(pages) > 20 else ''}），"
+               f"最早出问题的步 {first}，请从 {first} 起重交（本单不自动改步骤）；预检用了 {secs} 秒")
+        self.ev(msg, level="warn", data={"base_check": {k: d.get(k) for k in ("first_stale_step", "stale_pages", "steps", "size_mismatch")}, "secs": secs})
+        # 12-23：这是单子的问题（起步步骤选得太晚），不是这台机器的毛病：记成「拦下」而不是「失败」，
+        # 派单器看近 30 分钟 failed 的短 attempt 给机器冷却，#31227 把 cc-B-27 冷却了，同册下一张只好去别台整拉。
+        raise StageError("blocked", msg, 1)
 
     def _cv_roots(self) -> tuple[str, str]:
         """按本单环境问 cv 这台机器的产物根、人裁根（11-27：迁到中心库的工作区有 ``.central.json``，
@@ -528,10 +814,13 @@ class Job:
 
     def uid_sync(self, strict: bool = False) -> None:
         """刚铺的底是 main 包：这册字格身份账要是没入过这份切分，就入账并推中心库（标 main 钩子会漏，11-25）。
-        rerun／ab 里失败只记一笔、不挡；uidsync 单（``strict``）失败即单失败。"""
+        rerun／ab 里失败只记一笔、不挡，**只入本机账、不推中心库**；uidsync 单（``strict``）失败即单失败，入账后推库。"""
         label = self.spec["base"] if self.spec["base"] != "main" else None
         args = (["uid", "sync", self.spec["book"], "-w", self.ws or "", "--local"] + (["--label", label] if label else [])
-                + (["--reconfirm"] if strict else []))      # uidsync 单：包已对过也记一笔，自检才不重复交单
+                + (["--reconfirm"] if strict else [])       # uidsync 单：包已对过也记一笔，自检才不重复交单
+                # 试验单（rerun／ab）只在本机对账、不拉不推中心库：中心账只由标 main、uidsync 单、人工 advance 写
+                # （12-22 康熙 03：A20 的对照单 base=main，用旧 main 包把 KX 补好的 8 页盖回去）
+                + ([] if strict else ["--no-push"]))
         try:
             out = self.guji(*args, write=True)
         except StageError as e:
@@ -619,11 +908,29 @@ class Job:
                     data={"book": sp["book"], "keys": miss})
             self.ev(PN.message(sp["book"], miss), level="warn")
 
+    def _central_events_rows(self) -> int | None:
+        """中心库里本工作区 events 表有没有行（只取 1 行；按本单环境的分支）：1／0，问不到 None。
+        db pull 会把有行的工作区落成 ``feedback/events/``；本机目录缺而库里有＝没拉全（12-17 EXE2）。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        try:
+            from .._cv import WorkerSource
+            e = self.env()
+            src = WorkerSource(token=e.get("GUJI_DATA_TOKEN"), branch=e.get("GUJI_DATA_BRANCH") or None)
+            r = src._call("GET", "/v1/tables/events", query=src._q(ws=str(ws_id), limit=1, cols="src_path"))
+            return len((r or {}).get("rows") or [])
+        except Exception:  # noqa: BLE001 —— 问不到按 None（调用方退回重排）
+            return None
+
     def _allow_no_events_if_missing(self) -> None:
-        """新书／新册中心库没有 feedback/events 目录：当「没人裁过」照跑，只记警告（cv char_decide 的 _require_events_dir
-        会整步失败，WYG 14 单、KX #23267 都中；Book 12-09）。**由这里按目录有无判，不看单上／环境里的 GUJI_ALLOW_NO_EVENTS**
-        （12-10 改：单上带了它等于关掉「读不到人裁就停」的保险，KX #23479；env() 会把它剔掉）。
-        该册其实有人裁而目录没拉到时，先 guji db pull。"""
+        """本机没有 feedback/events 目录时，先问中心库这个工作区到底有没有事件，再决定（12-17 CV0，EXE2 报后汉书／三国志）：
+        - 库里有事件而本机没落下 → 先 ``guji db pull`` 补拉一次；还没有就记环境类失败、退回重排，**不空跑**；
+        - 库里确实没有（新书／新册；或 12-12 起人裁全在 decisions/、events 表本来就空）→ 照跑，`GUJI_ALLOW_NO_EVENTS=1`
+          只在这时由执行方自己放（单上／环境里带的一律不认，12-10 KX #23479；env() 会剔掉）；
+        - 问不到中心库 → 环境类失败退回重排（宁可换个会话再试，也不赌「没有」）。
+        原有的「准备段报人裁 N 条却连 decisions/ 也没有」照旧退回重排（#27278，12-16）。"""
         if self.dry:
             return
         sp_env = (self.spec.get("env") or {})
@@ -644,8 +951,66 @@ class Job:
             # 记成环境类失败，换个会话重排（env=True）
             raise StageError("failed", f"准备段报人裁 {n} 条，但 {ev_dir} 不存在（decisions/ 也没有）：多半 db-pull 没落完整，"
                                        f"不当空事件照跑，退回重排", env=True)
+        rows = self._central_events_rows()
+        if rows:
+            if not self.ws:
+                raise StageError("failed", f"中心库这个工作区有事件，本机却没有 {ev_dir}，又没有工作区可补拉：退回重排", env=True)
+            self.ev(f"中心库这个工作区有事件，本机却没有 {ev_dir}：先补拉一次（guji db pull）", level="warn")
+            try:
+                self.guji("db", "pull", "-w", self.ws, outcome="failed")
+            except StageError as e:
+                raise StageError("failed", f"中心库有事件而本机没有 events 目录，补拉失败：{e}；不空跑，退回重排",
+                                 env=True) from None
+            if ev_dir.is_dir():
+                self.ev(f"补拉后 {ev_dir} 有 {_count_files(ev_dir)} 个文件，照常跑")
+                return
+            raise StageError("failed", f"中心库这个工作区有事件，补拉后本机仍没有 {ev_dir}：不空跑，退回重排", env=True)
+        if rows is None:
+            raise StageError("failed", f"本机没有 {ev_dir}，又问不到中心库这个工作区有没有事件：不赌「没有」，退回重排",
+                             env=True)
         self.allow_no_events = True
-        self.ev(f"人裁事件目录不存在（{fb}/events）：当空事件照跑（新书／新册无人裁；若本该有人裁，先 guji db pull）", level="warn")
+        if n_dec:
+            self.ev(f"中心库这个工作区没有事件表行（本机无 events/ 属正常）；人裁在 decisions/（{n_dec} 个文件）照常读")
+        else:
+            self.ev(f"中心库这个工作区没有任何事件、本机也没有 decisions/：按新书／新册无人裁照跑", level="warn")
+
+    def _report_decide_noop(self, out: str) -> None:
+        """定字收尾几步全是「新鲜，跳过」、而该册在现行 main 包之后有新裁定 → warn 并记结果 decide_noop：这一单没有吃进新裁定
+        （新裁定不进指纹，没带 force 的重放会空跑，包与上一版一字不差，12-22 康熙 03 #29125）。只报告，不挡单。"""
+        if self.dry:
+            return
+        try:
+            hit = _stale_rulings(out)
+            unj = _stale_unjudged(out)
+            failed = _stale_read_failed(out)
+            if hit:                               # cv 自己认出的：页清单直接取它
+                pages = {k: sorted(v) for k, v in hit.items()}
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": sum(len(v) for v in pages.values()), "stale_ruling_pages": pages,
+                              "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev("没有吃进新裁定（cv 报）：" + "；".join(f"{k} 页 {compress_pages(v)}" for k, v in pages.items())
+                        + " 判新鲜跳过，而本机有晚于这些页产物的定字裁定；重放要带 force（交单别用 --no-force）"
+                        + (f"；另有 {unj} 条判不了，需人看" if unj else ""), level="warn")
+                return
+            if unj:                               # 只有判不了的：不算空跑，也不能不报
+                self.db(S.add_result, self.id, self.aid, "check", "decide_noop",
+                        data={"stale_rulings": 0, "stale_rulings_unjudged": unj, "force": bool(self.spec.get("force")), "source": "cv"})
+                self.ev(f"有 {unj} 条晚于产物的定字裁定判不了是否吃进（格号对不上产物，重切或按 u 绑），需人看；不算空跑", level="warn")
+                return
+            if failed:
+                self.ev("cv 读裁定失败、本册跳过警告不可用，退回按「定字收尾全跳过＋中心库有新裁定」判", level="warn")
+            steps = _decide_all_skipped(out)           # 旧 cv 没有这条警告：按「定字收尾全跳过＋中心库该册有新裁定」兜底
+            if not steps:
+                return
+            from . import submit_light as SL
+            n = SL._new_decisions_since_main(self.spec)
+            if not n:
+                return
+            self.db(S.add_result, self.id, self.aid, "check", "decide_noop", data={"steps": steps, "force": bool(self.spec.get("force"))})
+            self.ev("没有吃进新裁定：" + "、".join(steps) + " 全部「新鲜，跳过」，而该册在现行 main 包之后有新裁定；"
+                    "包与上一版一字不差，不能只当成功看。重放要带 force（交单别用 --no-force）", level="warn")
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            self.ev(f"新裁定空跑检查失败（忽略）：{e}", level="warn")
 
     def _report_human_bind(self) -> None:
         """跑完读回：人裁事件读到几条、char_decide 里绑上几格、没绑上的按状态数（12-10，KX #23479：479 条全 unanchored、
@@ -655,10 +1020,28 @@ class Job:
         from . import human_bind as HB
         try:
             prod, fb = self._cv_roots()
-            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"])
+            _pg = str(self.spec.get("pages") or "all")
+            from ..ops.pack_pages import parse_allow as _pa
+            ran = None if _pg == "all" else (_pa(_pg) or None)      # 只跑部分页的单：只数本单页上的人裁
+            st = HB.stats(Path(prod) / self.spec["book"], Path(fb) / "events", self.spec["book"], pages=ran)
         except Exception as e:  # noqa: BLE001 —— 只是读回
             self.ev(f"人裁绑定读回失败（忽略）：{e}", level="warn")
             return
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", HB.REVGATE_PROBE], capture_output=True, text=True,
+                               env=self.env(), cwd=str(self.dir), timeout=120)
+            mode = HB.mode_from_probe(r.stdout) if r.returncode == 0 else None
+            gd = HB.revgate_dropped(mode, Path(prod) / self.spec["book"] / "char_decide", Path(fb) / "events", self.spec["book"])
+            if mode == "stamped":
+                self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data={"unknown": True})
+                self.ev("页表闸丢人裁条数：未知。目标 cv 有补锚但没有丢弃清单（_revgate_dropped.json），按原件数会把已补锚的也算丢；"
+                        "要看丢票请用带清单的 cv", level="warn")
+        except Exception as e:  # noqa: BLE001 —— 只是读回
+            gd = None
+            self.ev(f"页表修订闸丢人裁读回失败（忽略）：{e}", level="warn")
+        if gd:
+            self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data=gd)
+            self.ev(HB.gate_message(gd), level="warn")
         if st is None:
             return
         self.db(S.add_result, self.id, self.aid, "check", "human_bind", data=st)
@@ -671,6 +1054,12 @@ class Job:
         if (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR"):
             return
         try:
+            n_old = drop_legacy_cache_vols(_DOTCACHE / "guji-jobs-cache")
+            if n_old:
+                self.ev(f"清掉旧布局的按册号缓存目录 {n_old} 个（0.8.127 起缓存按书 ID 分，旧目录不再读）")
+        except OSError as e:
+            self.ev(f"清旧缓存目录出错（忽略）：{e}", level="warn")
+        try:
             cap = float(os.environ.get("GUJI_JOBS_CACHE_CAP_GB") or 8)
             p = _DOTCACHE / "guji-jobs-cache"
             if cap <= 0 or not p.is_dir() or p.is_symlink():
@@ -682,9 +1071,64 @@ class Job:
         except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍跑
             self.ev(f"缓存上限检查出错（忽略）：{e}", level="warn")
 
+    def _clean_after_job(self, outcome: str) -> None:
+        """单子结束就清大头（用户 12-22：跑完一张单应把大部分内容删掉，机器有问题靠重建不靠手修）。结果已落库，下面都是可重建的：
+        本单冷启动缓存目录、该册 cache／products／data_full、bench 的中间目录、图缓存修剪到留量。每一项出错只记不拦。
+        不动：工作区仓、册 yaml、feedback、output、``~/.guji-data`` 里的中心库副本（热启动用；盘紧时领单前另清）。
+        原先只在「成功且存包」时清册产物、冷缓存要等下一轮领单才清、失败单什么都不清。GUJI_JOBS_KEEP_ARTIFACTS=1 不清（调试）。"""
+        if os.environ.get("GUJI_JOBS_KEEP_ARTIFACTS") == "1":
+            return
+        sp = self.spec
+        steps = []
+        def cold():
+            from . import cold_dirs
+            d = (sp.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR")
+            return cold_dirs.drop_own(d, self.id, _say_clean)
+        steps.append(cold)
+        steps.append(lambda: __import__("guji_manager.jobs.cold_dirs", fromlist=["x"]).sweep_all(_say_clean, _cold_lookup[0]))
+        wants_pack = bool((sp.get("output") or {}).get("pack"))
+        pushed = bool(getattr(self, "pushed", False))
+        hold = bool(self.ws and sp.get("book") and wants_pack and not pushed and outcome != "cancelled")
+        if self.ws and sp.get("book") and hold:
+            _kept_add(self.ws, sp["book"])          # 要存包却没存成：产物留给重试，满 KEPT_HOURS 小时没人用再清（_clean_kept_artifacts）
+            _say_clean(f"单 #{self.id} 结束（{outcome}）但包没存成，保留 {sp['book']} 的产物 {KEPT_HOURS:g} 小时给重试")
+        elif self.ws and sp.get("book"):
+            _kept_drop(self.ws, sp["book"])
+            def book():
+                freed = _clean_book_artifacts(self.ws, sp["book"])
+                if freed:
+                    _say_clean(f"单 #{self.id} 结束（{outcome}），清本机工作区里 {sp['book']} 的 cache／products／data_full（不含执行机共享的 guji-jobs-cache），释放 {freed / 2**20:.0f} MB")
+                return freed
+            steps.append(book)
+        if sp.get("kind") == "bench" and (sp.get("bench") or {}).get("book"):
+            def bench():
+                b = sp["bench"]
+                root = _bench_cache_root() / "work" / str(b.get("id")) / str(b["book"])
+                if root.is_dir() and not root.is_symlink():
+                    sz = _du(root)
+                    shutil.rmtree(root, ignore_errors=True)
+                    _say_clean(f"单 #{self.id} 结束，清 bench 中间目录 {root}（{sz / 2**20:.0f} MB）")
+                    return sz
+                return 0
+            steps.append(bench)
+        steps.append(_clean_blob_cache)
+        if self.ws and sp.get("book"):
+            steps.append(lambda: _prune_data_home(_say_clean, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
+        steps.append(_prune_cold_keep)
+        for fn in steps:
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 —— 清理出错不碍单子结局
+                _say_clean(f"单 #{self.id} 结束清理出错（忽略）：{e}")
+
     def _log_cache_dir(self) -> None:
         """开跑记一行持久缓存目录现状（有无、几项、多大），读回「GUJI_CACHE_DIR 是否持久」不必上机器 ls（T2，12-09）。"""
-        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(_DOTCACHE / "guji-jobs-cache")
+        d = (self.spec.get("env") or {}).get("GUJI_CACHE_DIR") or os.environ.get("GUJI_CACHE_DIR") or str(jobs_cache_dir(self.spec))
+        try:
+            from . import cold_dirs
+            cold_dirs.mark(d, self.id, getattr(self, "n", None))      # guji-cold-* 目录写单号标记，之后才清得了
+        except Exception as e:  # noqa: BLE001
+            self.ev(f"写冷启动目录标记出错（忽略）：{e}", level="warn")
         try:
             p = Path(d)
             if not p.is_dir():
@@ -696,9 +1140,206 @@ class Job:
         except Exception as e:  # noqa: BLE001 —— 只是读回，出错不碍跑
             self.ev(f"缓存目录 {d} 读不了（忽略）：{e}", level="warn")
 
+    def _central_human_decisions(self, book: str) -> int | None:
+        """中心库决定表里这一册 level=human 的行数（只问有没有：取 1 行，有就报 1）；问不到回 None。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            from ..decisions_client import DecisionsClient
+            e = self.env()
+            rows, _nxt, _more = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main",
+                                                token=e.get("GUJI_DATA_TOKEN")).rows_page(str(ws_id), level="human",
+                                                                                           book=book, limit=1)
+            return len(rows)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _gate_old_cv_decisions(self) -> None:
+        """准备段读到 0 条人裁、决定表里却有人裁就不许跑（12-22，QTW 全唐文 040/037/051 钉 cv v0.10.57：#30306 准备段
+        「人裁 0 条」，decisions/040.jsonl 有 168 条 human confirm——12-12 起单字人裁搬进 text_decision，cv ≤0.10.67 只读
+        events/，人判的格回成机器字，单子还 succeeded）。
+
+        按实际读到的条数判，不看 cv 版本（CV0 12-22：中间版本没核全）：准备段报 0，且本机 ``decisions/<册>.jsonl`` 有
+        level=human 的 confirm 行；本机没有这个文件（拉决定失败或执行机 manager 太旧没拉，#30179/#30222 decisions/ 0 个文件）
+        就问中心库有没有。拦住记成配置类失败。豁免：单上 ``env.GUJI_ALLOW_OLD_CV_DECISIONS=1``（确认这些人裁与本单无关）。"""
+        if self.dry:
+            return
+        sp = self.spec
+        book = sp.get("book")
+        if not book or str(((sp.get("env") or {}).get("GUJI_ALLOW_OLD_CV_DECISIONS")) or "") == "1":
+            return
+        if getattr(self, "prep_human_n", None) != 0 and not getattr(self, "prep_cv_old", False):
+            return                                         # None＝没读到数；非 0＝cv 读得到人裁；旧 cv 跳过了拉决定则一律往下核
+        _prod, fb = self._cv_roots()
+        f = Path(fb) / "decisions" / f"{book}.jsonl"
+        n = 0
+        where = str(f)
+        if f.is_file():
+            with f.open(encoding="utf-8") as fh:
+                for ln in fh:
+                    if '"human"' in ln and '"confirm"' in ln:
+                        try:
+                            r = json.loads(ln)
+                        except ValueError:
+                            continue
+                        if r.get("level") == "human" and r.get("kind") == "confirm":
+                            n += 1
+        else:
+            c = self._central_human_decisions(str(book))
+            if c is None:
+                if getattr(self, "prep_cv_old", False):
+                    # 旧 cv 跳过了拉决定，「没人裁」只能由中心库答；问不到不能当 0 条照跑，按环境类失败重排
+                    raise StageError("failed", f"本单钉的 cv 太旧读不到决定表，又问不到中心库 {book} 有没有人裁（网络或 D1 报错）：不照跑，退回重排", env=True)
+                self.ev(f"本机没有 {f}，也问不到中心库决定表有没有人裁（准备段报 0 条）：不拦，请人核", level="warn")
+                return
+            n, where = c, "中心库决定表"
+            if n and getattr(self, "prep_cv_old", False):
+                # 不是拉库失败：钉的 cv 本来就读不到决定表。必败的配置错误，不要当环境类重排（12-22 #30517 白排两次）
+                raise StageError("failed", f"册 {book} 中心库决定表里有人裁，而本单钉的 cv（{str(sp.get('cv'))[:12]}）太旧、读不到人裁"
+                                           f"（需要 cv ≥0.10.68）：请升 cv 钉后重新交单；确认这些人裁与本单无关再在单上加 env.GUJI_ALLOW_OLD_CV_DECISIONS=1")
+            if n:
+                # 本机没有这册的决定文件而库里有人裁＝这次 db pull 没把决定拉下来（`cli_db._decisions_pull` 失败只警告：
+                # 12-22 03:3x 中心库 CPU 超限，#30289 康熙 04：同册 01:51 那次拉到 6 个文件、人裁 953）。不是旧 cv 的毛病：
+                # 记成环境类失败换个会话重排（重排会重做准备段），不要当配置错误等人看
+                raise StageError("failed", f"准备段读到人裁 0 条，本机没有 {f}，而中心库决定表里有人裁：多半这次 db pull 没把决定拉下来"
+                                           f"（拉决定失败只警告），退回重排；若重排后文件在、仍读 0 条才按旧 cv 拦", env=True)
+        if n:
+            raise StageError("failed", f"准备段读到人裁 0 条，但 {book} 的{where if where.startswith('中心库') else '决定表（' + where + '）'}里有人裁"
+                                       f"（{n}{'+' if where.startswith('中心库') else ''} 条）：这版 cv（{str(sp.get('cv'))[:12]}）"
+                                       f"多半不认决定表（cv ≤0.10.67 只读 events/），会把人判过的格当没人裁。换认决定表的 cv 重跑"
+                                       f"（等 CV0 定哪个版本）；确认与本单无关再在单上加 env.GUJI_ALLOW_OLD_CV_DECISIONS=1")
+
+    def _central_human_all(self, book: str) -> int | None:
+        """中心库决定表这一册 level=human 的全部行数（翻页数；人裁一册通常几百到几千行）；问不到回 None。"""
+        try:
+            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            from ..decisions_client import DecisionsClient
+            e = self.env()
+            dc = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main", token=e.get("GUJI_DATA_TOKEN"))
+            n, seq = 0, 0
+            while True:
+                rows, seq, more = dc.rows_page(str(ws_id), since_seq=seq, level="human", book=book)
+                n += len(rows)
+                if not more:
+                    return n
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _verify_decisions_complete(self) -> None:
+        """本机 decisions/<册>.jsonl 的人裁行数要不少于中心库该册的（12-22 #30289：只漏一部分、读到的不是 0 时，
+        「读 0 条」闸放得过去）。少了：先整刷一次（decision pull --full）再数，仍少或没拉成就记环境类失败退回重排——
+        准备段已按旧的数跑过，整刷后也得重排才能重做准备段，所以整刷只为让下一次不再缺。"""
+        if self.dry or not self.ws:
+            return
+        book = self.spec.get("book")
+        if not book:
+            return
+        central = self._central_human_all(str(book))
+        if central is None:
+            self.ev("问不到中心库决定表，没法核对本机决定条数（不拦）", level="warn")
+            return
+        _prod, fb = self._cv_roots()
+        f = Path(fb) / "decisions" / f"{book}.jsonl"
+
+        def local_n() -> int:
+            n = 0
+            if f.is_file():
+                with f.open(encoding="utf-8") as fh:
+                    for ln in fh:
+                        if '"human"' in ln:
+                            try:
+                                n += json.loads(ln).get("level") == "human"
+                            except ValueError:
+                                continue
+            return n
+        n = local_n()
+        if n >= central:
+            return
+        self.ev(f"本机决定文件里人裁 {n} 条，中心库 {central} 条：少了，整刷一次再看", level="warn")
+        try:
+            ws_id = json.loads((Path(self.ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+            self.guji("decision", "pull", str(ws_id), "--full", outcome="failed")
+        except (StageError, OSError, ValueError, KeyError) as e:
+            self.ev(f"整刷决定失败：{e}", level="warn")
+        else:
+            # 12-22 #30776（康熙 03）：中心库把 36 条人裁就地改了册名（003→03），rowid 不变，增量游标取不到，
+            # 每次退回重排都换一台旧游标的机器、又缺同样 36 条，反复失败。整刷成功后再数一遍：齐了（本机≥中心库）就往下跑——
+            # 这一步在 cv 起跑前，cv 读 decisions/ 是在后面各步，准备段只做环境准备，用不到决定行数；仍少才退回重排。
+            n2 = local_n()
+            if n2 >= central:
+                self.ev(f"整刷后本机人裁 {n2} 条、中心库 {central} 条：齐了，继续（整刷前 {n} 条）", level="warn")
+                return
+            n = n2
+        raise StageError("failed", f"本机决定文件人裁 {n} 条、中心库 {central} 条（{book}）：db pull 没把决定拉全，"
+                                   f"已整刷一次，退回重排（重排会重做准备段）", env=True)
+
+    def gate_glyph_store(self) -> None:
+        """准备段之后：册钉了字形库（glyph_pin: N，单子 book_overrides 或册配置）却没有建出 ``output/glyph-g<N>.db``，就马上失败并写清缺什么、
+        怎么补（SGW 12-20：工作区字形库缺了到跑起来才报）。新书没钉字形库的不拦；读不到钉子、读不到工作区只告警。"""
+        if self.dry:
+            return
+        sp = self.spec
+        book = sp.get("book")
+        if not book or not self.ws:
+            return
+        try:
+            n = (sp.get("book_overrides") or {}).get("glyph_pin")
+            if n is None:
+                from .precheck import pins_of
+                with _scoped_env(GUJI_WORKSPACE=self.ws):
+                    n = pins_of(str(book)).get("glyph_pin", (None, ""))[0]
+            if n is None:
+                return
+            n = int(str(n).lstrip("gG"))
+            db = Path(self.ws) / "output" / f"glyph-g{n}.db"
+            if db.is_file() and db.stat().st_size > 0:
+                return
+        except Exception as e:  # noqa: BLE001 —— 检查自己出错只告警
+            self.ev(f"字形库检查没做（不拦）：{type(e).__name__}: {e}", level="warn")
+            return
+        raise StageError("failed", f"册 {book} 钉了字形库 g{n}，但工作区没有 {db}（或是 0 字节）：准备段「建字形库」没成。"
+                                   f"补法：在这台机器 guji db pull -w {self.ws} --force 重拉中心库后重建，或查 run.log 里 == 建字形库 那段的报错；"
+                                   f"新书还没有字形库就把册 yaml 的 glyph_pin 去掉", env=True)
+
+    def gate_no_geom(self) -> None:
+        """准备段之后、铺底包之前：按单子的页范围核「缺 geom 的整列钉」，有就马上失败，不白跑前面各步（12-22 #30712：脉经 p47 两条钉
+        没 geom，旧版 manager 交单没预检）。判据同交单预检 ``submit_light.nogeom_check``；带 manual_nogeom: allow／waivers.no_geom 的放行；
+        检查自己出错（读不到钉文件、问不到中心库）只告警不拦。"""
+        if self.dry:
+            return
+        sp = self.spec
+        try:
+            from . import submit_light as SL
+            if not SL.replay_hits_row_segment(sp) or SL.allows_nogeom(sp) or (sp.get("waivers") or {}).get("no_geom"):
+                return
+            rows = None
+            _prod, fb = self._cv_roots()
+            f = Path(fb) / SL.MANUAL_CELLS_PATH.split("feedback/", 1)[-1]
+            if f.is_file():
+                rows = []
+                for ln in f.read_text(encoding="utf-8").splitlines():
+                    if ln.strip():
+                        try:
+                            rows.append(json.loads(ln))
+                        except ValueError:
+                            continue
+            else:
+                rows = SL._central_manual_cells(sp)
+            if rows is None:
+                self.ev("无 geom 钉检查没做：本机没有 manual-cells 文件、也问不到中心库", level="warn")
+                return
+            msg = SL.nogeom_check(sp, getattr(self, "cv_ver", None) or str(sp.get("cv_ref") or ""), rows, None)
+        except Exception as e:  # noqa: BLE001 —— 检查自己出错只告警
+            self.ev(f"无 geom 钉检查出错（不拦）：{type(e).__name__}: {e}", level="warn")
+            return
+        if msg:
+            raise StageError("failed", msg + "。（本单交单时没拦住：交单方 manager 旧于 0.8.87 或没写 submitted_with，请升级 manager 再交；"
+                                              "补 geom 或带 manual_nogeom: allow 重交）")
+
     def run_pipeline(self) -> None:
         sp = self.spec
         self._allow_no_events_if_missing()
+        self._gate_old_cv_decisions()
+        self._verify_decisions_complete()
         self._cap_cache_dir()
         self._log_cache_dir()
         self._migrate_decide_name()
@@ -711,7 +1352,7 @@ class Job:
             # 切分变了的页 cells_sha 不在账上，带 u 的无框人裁在 char_decide 里悄悄丢、看着像「少放行」。
             # 只写本机账、跑完原样放回：本单不推中心库，下一张单 db pull 也不见本地改动。
             prev, split, ledger = plan
-            backup = ledger.read_bytes() if ledger.is_file() else None
+            backup = uid_ledger_stash(ledger)
             try:
                 out = self._pipeline_once(frm, prev) if split else ""
                 if not split or not re.search(r"⚠ (\d+) 页失败", out):
@@ -719,12 +1360,42 @@ class Job:
                     out += "\n" + self._pipeline_once(DECIDE_STEP if split else frm, to)
             finally:
                 if not self.dry:
-                    if backup is None:
-                        ledger.unlink(missing_ok=True)
-                    else:
-                        ledger.write_bytes(backup)
+                    uid_ledger_put_back(ledger, backup)
         self._check_pipeline_out(out)
+        self._check_unbound_human(out)
+        self._clear_strict_stop_if_done(to)
         self._report_human_bind()
+        self._report_decide_noop(out)
+
+    def _check_unbound_human(self, out: str) -> None:
+        """cv 报「人裁过半没绑上现格」（本机缺这册切分产物）：整册单的结果不可用，不报成功（#31329 12-23：警告只在日志里，单子 succeeded）。
+        只跑部分页的单，别的页没有产物、人裁本来就绑不上（#31329 是 62,157 两页），只记一笔提示，不拦。"""
+        from . import human_bind as HB
+        w = HB.unbound_warning(out)
+        if not w or self.dry:
+            return
+        book, n, bad = w
+        if str(self.spec.get("pages") or "all") != "all":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：本单只跑 {self.spec.get('pages')} 页，其余页没有产物，属正常，不影响本单页", level="info")
+            return
+        if os.environ.get("GUJI_JOBS_ALLOW_UNBOUND_HUMAN") == "1":
+            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：已设 GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1，不拦", level="warn")
+            return
+        self.db(S.add_result, self.id, self.aid, "check", "human_unbound", data={"book": book, "events": n, "unbound": bad})
+        raise StageError("blocked", f"结果不可用：整册单里 {n} 条人裁有 {bad} 条没绑上现格（超过一半），多半是本机缺这册的切分产物"
+                                    f"（row_segment／cells）；先补齐产物再重跑，不要用这单的结果放行或打分", 2)
+
+    def _clear_strict_stop_if_done(self, to) -> None:
+        """底包铺回来的 _strict_stop.json：本次一直跑到收尾（to 为空）、_check_pipeline_out 通过、补账没严格停（严格停会抛 StrictPinStop、到不了这里）才删；
+        没跑到收尾（to 给了）、跑失败、又严格停都不删（CV0 12-23：不删则补锚重交的新包永远标不了 main）。"""
+        if to or self.dry:
+            return
+        try:
+            from ..ops import pack_pages as _PG
+            if _PG.clear_strict_stop(self._cv_roots()[0], self.spec["book"]):
+                self.ev("底包带的严格停标记已清（本次跑完收尾、补账没再严格停）")
+        except Exception as e:  # noqa: BLE001
+            self.ev(f"清严格停标记出错（新包仍会被拦标 main）：{type(e).__name__}: {e}", level="error")
 
     def _uid_split(self, frm, to):
         """→ None（照旧一次跑完）或 (收尾前一步, 要不要拆两段, 账文件)。册没启用 u、这段不含收尾、问不到 cv 都是 None。"""
@@ -753,12 +1424,35 @@ class Job:
 
     def _uid_advance_local(self) -> None:
         sp = self.spec
-        args = ["uid", "advance", sp["book"], "-w", self.ws or ""]
+        # 疑似换图平移的页只跳过那几页，不让一页拖得整册不入账（CV0 12-23：汉书12 p36 一页可疑，p20 带 u 裁定绑丢）
+        args = ["uid", "advance", sp["book"], "-w", self.ws or "", "--skip-shift-suspect", "--strict-shift-pins"]
+        sr = (sp.get("shift_revs") or {}).get(str(sp["book"]))
+        if sr:                                  # 单子写了「册：旧rev:新rev」：平移从两版页表算，一趟跑完（0.8.111）
+            args += ["--shift-revs", sr]
         if sp.get("pages") and sp["pages"] != "all":
             args += ["--pages", sp["pages"]]
         try:
             out = self.guji(*args)
         except StageError as e:
+            if e.code == 4 and "严格模式停" in str(e):
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "strict_stop": True, "error": redact(str(e))[-1000:]})
+                try:                       # 机器可读标记：存包记进 page_check.strict_stop，promote／标 main 同一个 pack_pages.blocks 拒绝
+                    from ..ops import pack_pages as _PG
+                    _m = re.search(r"平移页 \[([\d, ]*)\]，带 u 不带框的钉 \[([^\]]*)\]", str(e))
+                    _pgs = [int(x) for x in re.findall(r"\d+", _m.group(1))] if _m else []
+                    _pins = re.findall(r"'([^']+)'", _m.group(2)) if _m else []
+                    _PG.write_strict_stop(self._cv_roots()[0], sp["book"], _pgs, _pins, redact(str(e))[-300:])
+                except Exception as e2:  # noqa: BLE001
+                    self.ev(f"严格停标记没写成（存包后 promote 就拦不住）：{type(e2).__name__}: {e2}", level="error")
+                self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
+                        "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
+                raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)
+            if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
+                m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
+                pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
+                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）。这一步只写本机、跑完还原，没进正式账", level="warn")
+                return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
             return
@@ -783,7 +1477,7 @@ class Job:
         ov = {**self.prep_override, **(sp.get("book_overrides") or {})}
         if ov:
             args += ["--override", json.dumps(ov, ensure_ascii=False)]
-        return self.guji(*args)
+        return self.guji(*args, abort_on=STALE_ABORT, ok=(0, EXIT_STEP_FAILED))
 
     def _check_pipeline_out(self, out: str) -> None:
         sp = self.spec
@@ -798,6 +1492,10 @@ class Job:
                     data={"lines": [redact(x) for x in first]})
             self.log.write("[run] 各步第一条失败页：\n  " + "\n  ".join(first) + "\n")
             self.log.flush()
+        if getattr(self, "last_code", 0) == EXIT_STEP_FAILED:
+            bad = [redact(ln.strip())[:300] for ln in out.splitlines() if _STEP_ALL_FAILED.match(ln.strip())]
+            raise StageError("failed", "pipeline 有步骤这批页全失败（退出码 4）：" + ("；".join(bad[:4]) or _why(out.splitlines())),
+                             EXIT_STEP_FAILED)
         m = re.search(r"⚠ (\d+) 页失败[^\n]*", out)
         if m:
             head = f"；最先：{redact(first[0])[:300]}" if first else ""
@@ -863,6 +1561,10 @@ class Job:
         self.db(S.add_result, self.id, self.aid, "output", "pending_layers", data={"text": text(out / "layers.tsv", 400_000)})
         if (out / "cells.tsv").is_file():                  # 逐格待审表（同 pending-stats cells.tsv，suggest --cells 用）
             self.db(S.add_result, self.id, self.aid, "output", "pending_cells", data={"text": text(out / "cells.tsv", 800_000)})
+        # 逐列清单与人裁掉格明细也写回结果（原来只有汇总，清单留在执行机本地取不回，SGW 12-20 要逐列核）
+        for name, rel in (("columns_tsv", "diff/columns.tsv"), ("human_lost", "人裁掉格.tsv")):
+            if (out / rel).is_file():
+                self.db(S.add_result, self.id, self.aid, "output", name, data={"text": text(out / rel, 800_000)})
         line = verdict_line(s)
         self.db(S.add_result, self.id, self.aid, "output", "roundcheck", data={"summary": s, "line": line})
         self.ev(line)
@@ -892,16 +1594,26 @@ class Job:
         """跑一个 benchmark（`guji bench run`），结果写回任务结果；不存包、不推库（`--publish` 只写 bench_runs 一张表）。
 
         退出码 0＝ok／no_gold／skipped，1＝regressed 或跑崩：两者都先把结果写回，再按 result.json 的 status 定单的结局——
-        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。"""
+        ok／regressed／no_gold 算成功（结论照实在结果里），skipped（本机缺资源）记 blocked，failed 记 failed。
+        例外：出的结果**全是** no_gold（这本书没有金标）记 blocked「无数据」，免得被当成跑过、两臂无差（CV0 2026-12-23）。"""
         b = self.spec["bench"]
-        self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        root = self.dir / "bench-results"
+        try:
+            out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+        except StageError as e:
+            self._bench_keep(root, getattr(self, "_last_out", ""), f"失败（{e}）")   # 失败也先留 score 输出和 bench-*.jsonl，再清目录
+            if e.code == 3:
+                m = self._bench_counts(getattr(self, "_last_out", ""))
+                raise StageError("failed", "bench 跑完、判定不过（返回码 3，不是跑崩）" + (f"：{m}" if m else "")
+                                 + f"；{str(e)[:300]}", 3) from e
+            raise
         if self.dry:
             return
-        root = self.dir / "bench-results"
         outs = sorted(root.glob("*/*/*/result.json"), key=lambda p: p.stat().st_mtime)
         if not outs:
             raise StageError("failed", f"guji bench run 没写出 result.json（{root}）")
         worst = None
+        states = set()
         rank = {"ok": 0, "no_gold": 1, "regressed": 2, "skipped": 3, "failed": 4}
         for rj in outs:                                     # @套名会出好几份
             d = json.loads(rj.read_text(encoding="utf-8"))
@@ -915,12 +1627,47 @@ class Job:
             pv = (d.get("primary") or {})
             self.ev(f"{d['bench']} · {d['book']}：{d['status']}  {pv.get('name')}={pv.get('value')}  n={d.get('n')}"
                     + (f"（{d['reason'][:200]}）" if d.get("reason") else ""))
+            states.add(d["status"])
             if worst is None or rank.get(d["status"], 4) > rank.get(worst["status"], 4):
                 worst = d
+        if states == {"no_gold"}:
+            raise StageError("blocked", f"无数据：没有金标，什么也没量（{worst.get('reason', '')[:300]}；结果已写回）")
         if worst["status"] == "skipped":
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
+            # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
+            self._tail_event("guji bench run 输出尾 40 行", out, 40)
+            self._bench_keep(root, out, "跑崩")
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
+
+    @staticmethod
+    def _bench_counts(text: str) -> str:
+        """从 bench 输出里取 wrong_admit、缺格两个数（取不到就空）。"""
+        out = []
+        m = re.search(r"wrong_admit\D{0,4}(\d+)", text or "")
+        if m:
+            out.append(f"wrong_admit={m.group(1)}")
+        m = re.search(r"缺格\D{0,4}(\d+)", text or "")
+        if m:
+            out.append(f"缺格={m.group(1)}")
+        return "、".join(out)
+
+    def _bench_keep(self, root: Path, text: str, tag: str) -> None:
+        """bench 类单不论成败，清目录前先把完整 score 输出和 bench-*.jsonl 写进任务结果（先过令牌遮盖，随任务结果保留）。"""
+        if self.dry:
+            return
+        try:
+            files = {}
+            for pat in ("**/bench-*.jsonl", "**/score*.txt", "**/score*.json"):
+                for f in sorted(root.glob(pat))[:20] + sorted(self.dir.glob(pat.replace("**/", "")))[:5]:
+                    if f.is_file() and f.name not in files:
+                        files[f.name] = redact(f.read_text(encoding="utf-8", errors="replace"))
+            d = {"tag": tag, "score_output": bench_items.pack(redact(text or ""))}
+            for n, t in list(files.items())[:10]:
+                d.setdefault("files", {})[n] = bench_items.pack(t)
+            self.db(S.add_result, self.id, self.aid, "output", f"bench 现场（{tag[:40]}）", data=d)
+        except Exception as e:  # noqa: BLE001 —— 留不上不碍原来的结局
+            self.ev(f"bench 现场没留上：{type(e).__name__}", level="warn")
 
     def _compare_label(self) -> str:
         c = self.spec["compare_to"]
@@ -962,13 +1709,27 @@ class Job:
         args = ["products", "pack", "push", sp["book"], "--change", change, "--note", note, "-w", self.ws or ""]
         if getattr(self, "diff_dir", None):
             args += ["--report", str(self.diff_dir)]
-        out = self.guji(*args, write=True, outcome="failed")
+        if sp.get("pages") and sp["pages"] != "all":
+            args += ["--pages", str(sp["pages"])]             # 只重跑部分页：存包检查只拦本单跑的页（12-23 #31235）
+        nm = _no_main_reason(sp)
+        if nm:
+            args += ["--no-main", nm]                         # 试跑／回放／没跑到定字：新册首包也不自动标 main（12-23 字貫 vol01）
+        try:
+            out = self.guji(*args, write=True, outcome="failed")
+        except StageError as e:
+            if e.code == 2 and "不存：" in str(e):             # 存包页检查没过＝数据问题，重跑不会变好：记 blocked、不自动回队
+                raise StageError("blocked", f"存包页检查没过（数据问题，不自动重跑）：{str(e)[:600]}", 2) from e
+            raise
         m = re.search(r"已存：(\S+?)（([^）]*)）", out)
         name = m.group(1) if m else None
         label = name.rsplit("/", 1)[-1] if name else f"?-{change}"
         self.db(S.add_result, self.id, self.aid, "pack", label, location=name and f"r2:{name}",
                      data={"change": change, "info": m.group(2) if m else None})
         self.ev(f"已存包 {label}" + (f"（{m.group(2)}）" if m else ""))
+        mz = re.search(r"待核 0 字页 (\d+) 页（([^）]*)）", out)
+        if mz:                                            # 包存了但有待核 0 字页：不标 main／换包，单子里记一笔
+            self.ev(f"⚠ 待核 0 字页 {mz.group(1)} 页（{mz.group(2)}）：包已存，不能标 main／换包，先看原图登记空白或重切")
+            self.db(S.add_result, self.id, self.aid, "check", "pending_zero", data={"pack": label, "pages": mz.group(2)})   # kind 只能是 pack/diff/check/output/file（任务库约束，0.8.128 #31547 栽过）
         self.pushed = True
         self.pack_label = label
 
@@ -1054,6 +1815,7 @@ class Job:
     def run(self) -> str:
         hb = threading.Thread(target=self._beat, daemon=True)
         hb.start()
+        self._res_log_start()
         sp = self.spec
         outcome, err, code = "succeeded", None, None
         from .. import __version__ as mver
@@ -1068,12 +1830,16 @@ class Job:
                 self.step("base", self.base)
                 self.step("uid", lambda: self.uid_sync(strict=True))
             elif sp["kind"] in ("rerun", "ab"):
+                self.step("nogeom", self.gate_no_geom)
+                self.step("glyphstore", self.gate_glyph_store)
                 if sp.get("book_code"):
                     self.step("code", self.pin_book_code)
                 if sp["base"]:
                     self.step("base", self.base)
                     if sp["base"] == "main":
                         self.step("uid", self.uid_sync)
+                    if (sp.get("steps") or {}).get("from"):
+                        self.step("basecheck", self.base_check)
                 self.step("check", self.checks)
                 if sp.get("glyph_diff") is not None:
                     self.step("recheck", self.glyph_recheck)
@@ -1096,12 +1862,26 @@ class Job:
                     self.step("judgepush", self.push_judge)
                 if sp["kind"] == "rerun" and sp.get("finish") and getattr(self, "pushed", False):
                     self.step("finish", self.auto_finish)
+        except StrictPinStop as e:
+            outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            try:                                    # 上游产物照常存包，标明不可标 main／换包；单仍标失败
+                if sp["output"].get("pack") and sp.get("book"):
+                    sp["output"]["note"] = "【严格停·缺 char_decide 起各步，不可标 main／换包】" + str(sp["output"].get("note") or "")
+                    self.step("push", self.push)
+            except Exception as e2:  # noqa: BLE001
+                self.ev(f"严格停后存上游包失败：{type(e2).__name__}: {e2}", level="warn")
         except Cancelled:
             outcome, err = "cancelled", ("租约已失：失联后这次领单已被收回，单已退回排队" if self.lease_lost
                                          else self._cancel_reason())
         except StageError as e:
             outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
-            if e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
+            if _is_encoder_failure(str(e)):
+                # 文意 L2 编码器在本机加载不了（严格模式抛的）：本会话的毛病，换个会话重排；并让下一轮自检立刻重试探针、不等 30 分钟缓存
+                e.env = True
+                _forget_ml_ok()
+            if _is_missing_pack(self.stage, str(e)) or _is_pack_exists(self.stage, str(e)):
+                pass                # R2 里没有这册的底包：重排到哪台机器都一样，算终态失败，不当环境失败（#31095 会一直换机器重试）
+            elif e.env or (self.stage in ("base", "push") and e.outcome == "failed"):
                 # 取包、存包、拉库多是网络／库的毛病，换个会话再试；读超时是中心库一时慢，另记瞬时，不计入连续环境失败
                 err = (S.TRANSIENT if _is_transient_timeout(str(e)) else "环境：") + err
         except Exception as e:          # noqa: BLE001 —— 执行方自己的错也要落库，不能让单永远挂着
@@ -1110,6 +1890,9 @@ class Job:
                 err = "环境：" + err        # 连库断了不是 pipeline 的错，换个会话再试
         finally:
             self._stop.set()
+            smp = self.__dict__.get("_res_smp")
+            if smp:
+                smp.stop()
             if self.proc and self.proc.poll() is None:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
@@ -1121,14 +1904,7 @@ class Job:
         self.db(S.finish, self.id, self.aid, outcome, error=err and redact(err)[:4000], exit_code=code,
                  log_tail=tail)
         _retire_dir(self.dir, outcome, self.id, self.att["n"])     # 结果（含日志尾巴）已落库、产物已推完
-        if outcome == "succeeded" and getattr(self, "pushed", False) and self.ws and sp.get("book"):
-            freed = _clean_book_artifacts(self.ws, sp["book"])      # 包已进中心库，本机该册缓存和产物副本可重建
-            if freed:
-                _say_clean(f"单 #{self.id} 已存包，清本机 {sp['book']} 的缓存、产物副本和原图，释放 {freed / 2**20:.0f} MB")
-        if getattr(self, "pushed", False):                          # 只在 pack push 成功后才清（失败、没推到的不清）
-            freed = _clean_blob_cache()
-            if freed:
-                _say_clean(f"单 #{self.id} 已存包，修剪本机图缓存 guji-data，释放 {freed / 2**20:.0f} MB（留最近用到的 {BLOB_CACHE_KEEP_GB:g} GB）")
+        self._clean_after_job(outcome)
         return outcome
 
 
@@ -1152,6 +1928,27 @@ def _count_files(d: Path) -> int:
         return sum(1 for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
     except OSError:
         return 0
+
+
+def prep_pull_info(out: str) -> dict:
+    """准备脚本输出里「== db-pull」段 `guji db pull` 打的报告：增量还是整拉（scan）、整拉的原因（pull_why）、取了多少文件
+    （fetched）、库里改了多少个（changed_files）。没有就回空表。12-22 读回 db-pull 段时 98y4ks162q 看不出为什么没走增量。"""
+    i = out.find("== db-pull")
+    if i < 0:
+        return {}
+    seg = out[i:]
+    j = seg.find("\n== ", 3)
+    seg = seg[:j] if j > 0 else seg
+    got: dict = {}
+    for key in ("scan", "pull_why"):
+        m = re.search(rf'"{key}":\s*"([^"]*)"', seg)
+        if m:
+            got[key] = m.group(1)
+    for key in ("fetched", "changed_files", "patched", "reused"):
+        m = re.search(rf'"{key}":\s*(\d+)', seg)
+        if m:
+            got[key] = int(m.group(1))
+    return got if "scan" in got else {}
 
 
 def prep_parts(out: str) -> dict[str, int]:
@@ -1259,6 +2056,27 @@ def _remember_loaded_manager() -> None:
         _LOADED_MANAGER_TREE = _tree_of("HEAD")
 
 
+def _fetch_release(env: dict) -> None:
+    """把最新正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+
+    12-22：manager v0.8.73 合 main 到打 tag 之间，执行机跟 main 的 HEAD 不在任何 tag 上，cv 的 ensure_manager.sh 里
+    `git describe --exact-match` 退出 128（四台准备「cv」段失败）。现在只认已打的正式 tag，发版合并到打 tag 的空档里
+    执行机停在上一版。显式取这个 tag（种子仓平时不跟着拉 tag，本机最新 tag 常停在很旧的版本）。
+    失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
+    r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
+                       capture_output=True, text=True, timeout=120, env=env, check=True)
+    best, best_key = None, ()
+    for ln in r.stdout.splitlines():
+        m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
+        if m:
+            key = tuple(int(x) for x in m.groups()[1:])
+            if key > best_key:
+                best, best_key = m.group(1), key
+    ref = f"refs/tags/{best}" if best else "main"
+    subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", ref],
+                   capture_output=True, timeout=120, env=env, check=True)
+
+
 def _manager_outdated() -> bool:
     """本进程载入的 manager 代码落后 origin/main 没有（ensure_manager 可编辑安装的那份；别的装法如开发机检出、wheel 不管）。
 
@@ -1267,8 +2085,7 @@ def _manager_outdated() -> bool:
         return False
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
     except (OSError, subprocess.SubprocessError):
         return False
     cur = _LOADED_MANAGER_TREE or _tree_of("HEAD")
@@ -1303,8 +2120,7 @@ def _refresh_manager() -> bool:
         return True
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
-        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "main"],
-                       capture_output=True, timeout=120, env=env, check=True)
+        _fetch_release(env)
         r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "checkout", "-q", "--detach", "FETCH_HEAD"],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -1410,6 +2226,48 @@ def _machine_uuid() -> str | None:
     return None
 
 
+_ML_REPORT_PKGS = ("torch", "paddleocr", "paddlepaddle", "onnxruntime", "transformers")
+
+
+def _no_main_reason(sp: dict) -> str | None:
+    """本单的包不该由「新册首包」规则自动标 main 的原因：输出里 no_main、没跑到定字（steps.to 早于 char_decide）、对照／比较单。"""
+    out = sp.get("output") or {}
+    if out.get("no_main"):
+        return str(out["no_main"]) if isinstance(out["no_main"], str) else "单子声明 output.no_main"
+    if sp.get("compare_to"):
+        return "对照单"
+    to = (sp.get("steps") or {}).get("to")
+    if to:
+        try:
+            from ..recompute.triggers import step_order, norm_step
+            order = list(step_order(sp.get("pipeline")))
+            if norm_step(to) in order and "char_decide" in order and order.index(norm_step(to)) < order.index("char_decide"):
+                return f"没跑到定字（止于 {to}）"
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _ml_report() -> dict:
+    """心跳可选字段（SCADA 12-20）：ml_deps（torch／paddleocr 等版本，没装记 -）、sklearn_ver。读包元数据、不 import 重库；
+    派单侧据此避开缺依赖或旧版本的机器。任何一步出错都只少报，不影响心跳。"""
+    from importlib import metadata as md
+
+    def ver(pkg: str) -> str | None:
+        try:
+            return md.version(pkg)
+        except md.PackageNotFoundError:
+            return None
+        except Exception:  # noqa: BLE001
+            return "?"
+    try:
+        from .spec import known_deps
+        deps = ",".join(f"{p}={ver(p) or '-'}" for p in dict.fromkeys((*_ML_REPORT_PKGS, *known_deps())))
+        return {"ml_deps": deps, "sklearn_ver": ver("scikit-learn")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     """机器表心跳：刷新 machine.manager_version（＋磁盘），让机器表始终跟本机实际运行的版本一致。
     只在 D1 任务库、执行方名是机器 id（srv-／wsl-／cc-N）且本机已有 uuid 时报；未登记或报不上只记一行，下一轮再报。"""
@@ -1418,7 +2276,7 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     if not force and now < _machine_beat_next:
         return
     _machine_beat_next = now + MACHINE_BEAT_S
-    if S.backend() != "d1" or not re.fullmatch(r"(srv|wsl|cc)-[A-Za-z0-9]+-[0-9]+", worker or ""):
+    if S.backend() != "d1" or not re.fullmatch(r"(srv|wsl|cc|gemini)-[A-Za-z0-9]+-[0-9]+", worker or ""):
         return
     uid = _machine_uuid()
     if not uid:
@@ -1429,13 +2287,14 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     except OSError:
         free = None
     try:
-        db(S.machine_report, {"id": worker, "uuid": uid, "manager_version": mver, "disk_free_gb": free})
+        db(S.machine_report, {"id": worker, "uuid": uid, "manager_version": mver, "disk_free_gb": free, **_ml_report()})
     except Exception as e:  # noqa: BLE001 —— 心跳失败不影响领单
         say(f"机器表心跳没成（{type(e).__name__}），下一轮再报")
 
 
 def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 0, poll_s: int | None = None,
-         only: int | None = None, kinds: list[str] | None = None, dry: bool = False, say=print) -> int:
+         only: int | None = None, kinds: list[str] | None = None, dry: bool = False, say=print,
+         token: str | None = None) -> int:
     """领单跑单。缺省跑到队列空就退出；`idle_minutes` 给了就空闲这么久才退（常驻执行方用，见 doc 第「执行方」节）。
 
     每个执行方一个名字（GUJI_JOBS_WHO），在 jobs.worker 登记：空闲时每次轮询报到一次，领到单记 busy 和单号，
@@ -1453,7 +2312,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
         say("本机已有一个执行方在跑（~/.guji-jobs/worker.lock），不另起")
         return 0
     worker = S.who()
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    session = cloud_session_id()                      # 派单用：云端会话号（session_…）写进 worker.session
     db = S.DB()
     d1 = S.backend() == "d1"
     if poll_s is None:
@@ -1467,9 +2326,13 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
     warned_pre = None
+    warned_sec = None
+    secrets_chk = 0.0
+    secrets_rf = 0.0
+    warned_rf = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
-    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note="")
+    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
     if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
         try:
@@ -1497,7 +2360,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                             warned_loop = True
                     elif what == "exec":
                         say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                        db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                         lock.close()                                    # 释放本机锁，新进程自己拿
                         sys.stdout.flush()
                         if new_key:
@@ -1506,6 +2369,27 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     else:
                         say("执行方代码在 dev 上有更新，但拉不动（本地有改动或分叉），退出让执行方线程重新 start")
                         return done
+                if time.time() - secrets_rf >= 600:           # 取密钥仓最新 main 重新导出环境（只告警不拒单；不打印值），十分钟一次
+                    secrets_rf = time.time()
+                    try:
+                        from . import secrets_age as _SA
+                        _res = _SA.refresh_env()
+                        _sec_note[0] = _SA.refresh_note(_res)
+                        if _sec_note[0] != warned_rf:
+                            say(f"密钥仓：{_sec_note[0]}" + ("" if _res.get("ok") and _res.get("owner") else "（⚠ 取不到或没有本人名单）"))
+                            warned_rf = _sec_note[0]
+                    except Exception as e:  # noqa: BLE001 —— 刷新本身出错不影响领单
+                        _sec_note[0] = f"密钥刷新出错（{type(e).__name__}）"
+                if time.time() - secrets_chk >= 3600:         # 密钥仓落后检查（只告警不拦单，只报天数不碰值）：每小时一次
+                    secrets_chk = time.time()
+                    try:
+                        from .secrets_age import warning as _sec_warn
+                        w = _sec_warn()
+                        if w and w != warned_sec:
+                            say(f"⚠️ {w}")
+                        warned_sec = w
+                    except Exception as e:  # noqa: BLE001 —— 检查本身出错不影响领单
+                        say(f"密钥仓落后检查没跑成（{type(e).__name__}）")
                 skip_books = None
                 pre = _preflight()                  # 读不了缺省书私仓：只不领那部书的单，别的书照领（12-06 w2-2/4/15 空转 11 小时）
                 if pre:
@@ -1515,26 +2399,38 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                         warned_pre = pre[1]
                 else:
                     warned_pre = None
+                _cold_lookup[0] = lambda i: db(S.get, i)        # 冷启动缓存清理按单号问任务库
                 bad = _ml_env_gate(say) or _font_gate(say) or _disk_gate(say)
+                if not bad and not (once or only or dry):
+                    # 用过 guard 的机器：会话没在守着（本轮快结束、马上冻结）就不领新单（12-17，EXE2 cc-C 领单后中位 5 分钟失联）
+                    g_ok, g_why = GD.guard_ok(worker=worker)
+                    bad = None if g_ok else g_why
+                if bad and only:
+                    say(f"不领 #{only}：{bad}")       # 派单（run-one）不空等：立刻退出让中转站改派
+                    return done
                 if bad:
                     # 本会话缺东西（多半是没挂 guji-workspace 私仓）：不领单，免得把每条单的重试次数在几秒内耗光
                     if bad != warned:
                         say(f"不领单：{bad}")
                         warned = bad
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=bad)
+                    # 自检已过、只是被 guard 等挡着时也把能力串报上去（cc-C-6 12-22：guard 停了，caps 一直空，看上去像没自检）
+                    caps_kw = {"runner": f"{rc} {_ml_caps}"} if _ml_caps and _ml_caps != shown_caps else {}
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=bad, **caps_kw)
+                    if caps_kw:
+                        shown_caps = _ml_caps
                     time.sleep(poll_s)
                     continue
                 if warned:
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
                 if _ml_caps and _ml_caps != shown_caps:
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
                     shown_caps = _ml_caps
                 _machine_beat(db, worker, say)              # 每 MACHINE_BEAT_S 秒一次，平时不发请求
                 got = db(S.claim, worker, session=session, affinity=_last_book(), kinds=kinds, only=only,
-                         seen={"session": session, "done": done, "note": pre[1] if pre else ""},
+                         seen={"session": session, "done": done, "note": f"token={token}" if token else (pre[1] if pre else "")},
                          reap_too=d1 and slow_tick, skip_books=skip_books)
                 if got is None:
                     _maybe_uid_audit(say)
@@ -1551,6 +2447,10 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     continue
                 job, att = got                  # 领单那次已报到 busy＋单号
                 say(f"领到 #{job['id']} {job['kind']} {job['book'] or ''}：{SP.summary(job['spec'])}")
+                if token:                       # 派单确认：中转站读这条事件（或 worker.note）确认执行机真的接了单
+                    db(S.event, job["id"], att["id"], "claim", f"派单确认 token={token}")
+                if only:
+                    _progress_ticker(db, job["id"], say)
                 BOARD.publish(db, force=True)
                 jobrun = Job(job, att, db, dry=dry)
                 outcome = jobrun.run()
@@ -1576,7 +2476,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(ENV_PAUSE_MIN * 60)
                     env_streak = 0
                     idle_since = time.time()
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note="")
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
             except Exception as e:  # noqa: BLE001 —— 连库断了（DB 重试也耗尽）不能让执行方整个退出
                 if not _is_conn_error(e):
                     raise
@@ -1592,6 +2492,38 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
             BOARD.publish(db, force=True)
         except Exception:       # noqa: BLE001 —— 断网时退出就不报了，过几分钟自然算离线
             pass
+
+
+def cloud_session_id() -> str | None:
+    """本会话在云端的会话号（`session_…`，中转站 `--cloud` 只认这个）。
+    优先 GUJI_SESSION_ID；云端容器里取 CLAUDE_CODE_REMOTE_SESSION_ID（`cse_…`，与 `session_…` 同号只换前缀）；
+    都没有才退到本地会话号 CLAUDE_CODE_SESSION_ID（UUID，发不了消息，只作标识）。"""
+    e = os.environ
+    v = e.get("GUJI_SESSION_ID") or e.get("CLAUDE_CODE_REMOTE_SESSION_ID")
+    if v:
+        return "session_" + v[4:] if v.startswith("cse_") else v
+    return e.get("CLAUDE_CODE_SESSION_ID")
+
+
+PROGRESS_TICK_S = int(os.environ.get("GUJI_RUNONE_TICK_S") or 540)
+
+
+def _progress_ticker(db, job_id: int, say) -> None:
+    """派单跑单（run-one）时每约 9 分钟在前台打一行进度，让执行机会话看得到、保持本轮不结束。"""
+    import threading
+
+    def loop():
+        t0 = time.time()
+        while True:
+            time.sleep(PROGRESS_TICK_S)
+            try:
+                j = db(S.get, job_id)
+                if not j or j.get("status") != "running":
+                    return
+                say(f"#{job_id} 进行中 {int((time.time() - t0) / 60)} 分钟：{j.get('stage') or ''} {j.get('progress') or ''}")
+            except Exception:       # noqa: BLE001 —— 读不到就下一轮再打
+                pass
+    threading.Thread(target=loop, daemon=True).start()
 
 
 #: 空闲执行方几秒做一次字格身份账自检（``guji uid audit --submit``：有账书的 main 包没入账就交 uidsync 单）；0 关
@@ -1715,6 +2647,85 @@ def _retire_dir(d: Path, outcome: str, job_id: int, n: int) -> None:
 BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
 
 
+#: 要存包却没存成的单，产物留这么多小时给重试，之后（没人用）再清
+KEPT_HOURS = float(os.environ.get("GUJI_JOBS_KEPT_HOURS") or 24)
+#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本只留最近用到的几份（含本单的）；有没推改动的不删、报出来
+DATA_HOME_KEEP = int(os.environ.get("GUJI_JOBS_DATA_HOME_KEEP") or 2)
+
+
+def _kept_file() -> Path:
+    return HOME / "kept-artifacts.json"
+
+
+def _kept_load() -> list[dict]:
+    try:
+        v = json.loads(_kept_file().read_text(encoding="utf-8"))
+        return v if isinstance(v, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _kept_save(rows: list[dict]) -> None:
+    try:
+        _kept_file().parent.mkdir(parents=True, exist_ok=True)
+        _kept_file().write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _kept_add(ws, book: str) -> None:
+    rows = [r for r in _kept_load() if not (r.get("ws") == str(ws) and r.get("book") == book)]
+    rows.append({"ws": str(ws), "book": book, "at": time.time()})
+    _kept_save(rows)
+
+
+def _kept_drop(ws, book: str) -> None:
+    rows = _kept_load()
+    keep = [r for r in rows if not (r.get("ws") == str(ws) and r.get("book") == book)]
+    if len(keep) != len(rows):
+        _kept_save(keep)
+
+
+def _clean_kept_artifacts(say=print) -> int:
+    """领单前：保留满 KEPT_HOURS 小时的未存包产物清掉（期间重试成功存包的，那张单结束时已 _kept_drop）。"""
+    rows, left, freed = _kept_load(), [], 0
+    for r in rows:
+        if time.time() - float(r.get("at") or 0) < KEPT_HOURS * 3600:
+            left.append(r)
+            continue
+        try:
+            freed += _clean_book_artifacts(r["ws"], r["book"])
+        except Exception as e:  # noqa: BLE001
+            say(f"清保留产物 {r.get('book')} 出错（忽略）：{e}")
+    if len(left) != len(rows):
+        _kept_save(left)
+        say(f"保留的未存包产物已满 {KEPT_HOURS:g} 小时，清 {len(rows) - len(left)} 册，释放 {freed / 2**20:.0f} MB")
+    return freed
+
+
+def _prune_cold_keep() -> int:
+    from . import cold_dirs
+    return cold_dirs.prune_keep(_say_clean)
+
+
+@__import__("contextlib").contextmanager
+def _scoped_env(**kv):
+    old = {k: os.environ.get(k) for k in kv}
+    os.environ.update({k: str(v) for k, v in kv.items()})
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _bench_cache_root() -> Path:
+    return Path(os.environ.get("GUJI_DATA_HOME") or (Path.home() / ".guji-data")) / "bench-cache"
+
+
 def _clean_blob_cache() -> int:
     """存包成功后修剪本机图缓存（``$GUJI_DATA_CACHE``，缺省 ``~/.cache/guji-data``：按 sha 去重的图副本），返回释放的字节数。
 
@@ -1762,6 +2773,55 @@ def _say_clean(msg: str) -> None:
 
 
 _STEP_PAGES = re.compile(r"^== \S+ .*?：(\d+) 页", re.MULTILINE)
+_STEP_PAGE_LINE = re.compile(r"^\[\d+/\d+\]\s+\d+%\s+(\S+) p\d+: (.*)$", re.MULTILINE)
+def compress_pages(pages) -> str:
+    from .auto_pages import compress
+    return compress(pages)
+
+
+_STALE_RULINGS = re.compile(r"\[stale_rulings\]\s+(\S+)\s+p(\d+)")     # cv（CV2 38a7b453）新鲜跳过时的警告行首关键字
+_DECIDE_STEP_IDS = ("char_decide", "seed_admit", "context_decide", "cell_state", "group_decision", "decide_gate")
+
+
+def _stale_rulings(out: str) -> dict[str, list[int]]:
+    """cv 的 `[stale_rulings] <步> pN: … 条晚于这页产物的定字裁定没进产物` 警告行 → {步: [页…]}（页被判新鲜跳过、本机有晚于产物的裁定、
+    产物里没吃进才报）。只数「判出没吃进」的行；只有「另有 N 条…未判」的行不算（见 _stale_unjudged）。
+    正式接口是 cv 报告的 stale_rulings／stale_ruling_pages，但 pipeline 跑批不开 --json（会改收尾钩子），这里认同关键字的日志行。"""
+    got: dict[str, list[int]] = {}
+    for ln in out.splitlines():
+        m = _STALE_RULINGS.search(ln)
+        if m and "晚于这页产物" in ln:
+            got.setdefault(m.group(1), [])
+            if int(m.group(2)) not in got[m.group(1)]:
+                got[m.group(1)].append(int(m.group(2)))
+    return got
+
+
+def _stale_unjudged(out: str) -> int:
+    """cv 警告行里「另有 N 条…未判」（格号对不上产物、判不了是否吃进的裁定）的条数合计。"""
+    n = 0
+    for ln in out.splitlines():
+        if "[stale_rulings]" in ln and "未判" in ln:
+            m = re.search(r"另有\s*(\d+)\s*条", ln)
+            n += int(m.group(1)) if m else 0
+    return n
+
+
+def _stale_read_failed(out: str) -> bool:
+    """cv 读裁定出错、本册警告不可用（`[stale_rulings] 读裁定失败，本册警告不可用`）。"""
+    return "[stale_rulings] 读裁定失败" in out
+
+
+def _decide_all_skipped(out: str) -> list[str]:
+    """pipeline 输出里定字收尾那几步（char_decide／cell_state／group_decision／decide_gate…）的页行：
+    出现过、且全是「新鲜，跳过」→ 返回这些步名（排序）；有一页真跑过、或没出现这几步 → []。"""
+    seen: dict[str, bool] = {}
+    for sid, rest in _STEP_PAGE_LINE.findall(out):
+        if sid in _DECIDE_STEP_IDS:
+            seen[sid] = seen.get(sid, True) and ("新鲜，跳过" in rest)
+    return sorted(seen) if seen and all(seen.values()) else []
+
+
 _PAGE_FAIL = re.compile(r"^(?:\[\d+/\d+\]\s+\d+%\s+)?(\S+) (p\d+): ((?:失败|阻塞|✗|出错|报错).*)$")
 
 
@@ -1851,7 +2911,25 @@ _CACHES = (Path.home() / ".cache" / "uv", Path.home() / ".cache" / "guji-data",
 _DOTCACHE = Path.home() / ".cache"
 
 
+RES_WARN_MEM_MB = int(os.environ.get("GUJI_JOBS_WARN_MEM_MB") or 1500)       # 可用内存低于它写资源告警
+RES_WARN_DISK_GB = float(os.environ.get("GUJI_JOBS_WARN_DISK_GB") or 3)      # 盘余低于它写资源告警
+_BOOT_TAIL_DONE = False
+BASE_CHECK_TIMEOUT_S = int(os.environ.get("GUJI_BASE_CHECK_TIMEOUT_S") or 1200)   # 底包预检最长等多久，超时只告警照常跑
+#: 底包产物与现在的代码／册配置对不上（cv 的 StaleRenderError）：出现一次就停，别跑完整册再失败
+STALE_ABORT = (re.compile(r"StaleRenderError"),
+               "铺底包里 column_warp 产物与本单 cv 不符（StaleRenderError），要从 column_warp 起整册重跑，不能只跑 char_decide")
 RES_EVERY = int(os.environ.get("GUJI_JOBS_RES_EVERY") or 3)    # 每几拍心跳记一次资源事件
+
+
+
+def _is_missing_pack(stage: str, msg: str) -> bool:
+    """铺底时 R2 里根本没有这册（这个标签）的包：确定性的缺料，换机器重排没用。"""
+    return stage == "base" and "R2 里没有" in msg and "产物包" in msg
+
+
+def _is_pack_exists(stage: str, msg: str) -> bool:
+    """存包 409「已存在，只增不改」：同名包早就存过（多半是同参数的重复单），重排还是同一个名字，算终态失败，不当环境失败。"""
+    return stage == "push" and "409 exists" in msg and "已存在" in msg
 
 
 def _resources() -> dict:
@@ -1918,10 +2996,17 @@ def _free_gb() -> float:
 
 
 def _clean_job_dirs() -> None:
-    """删本机所有 job 工作目录（每台机同时只一个执行方，不在跑的都是旧的）。"""
+    """删本机所有 job 工作目录（每台机同时只一个执行方，不在跑的都是旧的）；checkout-bak 里超过 14 天的备份一并删。"""
     for d in HOME.glob("job*-a*"):
         if d.is_dir():
             shutil.rmtree(d, ignore_errors=True)
+    cut = time.time() - 14 * 86400
+    for d in (HOME / "checkout-bak").glob("*"):
+        try:
+            if d.is_dir() and not d.is_symlink() and d.stat().st_mtime < cut:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _glyph_pin_dbs() -> list[tuple[Path, Path, int]]:
@@ -1993,7 +3078,7 @@ def _prune_glyph_dbs(say=print, keep_recent: int | None = None) -> int:
 
 
 #: 领单前空间低于这么多 GB 时，扫掉各工作区里所有册的 cache／products／data_full（缺省 8；0＝不扫）
-SWEEP_FREE_GB = float(os.environ.get("GUJI_JOBS_SWEEP_GB") or 8)
+SWEEP_FREE_GB = float(os.environ.get("GUJI_JOBS_SWEEP_GB") or 10)   # 12-20 由 8 提到 10：cc-C 机跑 roundcheck 时盘余掉到 5.8–6.8G（Ops，#29735/#29778）
 #: 扫一遍后（不论清出多少）这么多秒内不再扫；空闲执行方每个轮询周期都过 _disk_gate
 SWEEP_COOLDOWN_S = int(os.environ.get("GUJI_JOBS_SWEEP_COOLDOWN_S") or 600)
 _sweep_at = 0.0
@@ -2039,21 +3124,83 @@ def _sweep_book_dirs(say=print) -> int:
     return freed
 
 
+
+
+
+def drop_legacy_cache_vols(root: Path) -> int:
+    """0.8.127 前缓存按册号直接放在 guji-jobs-cache/<册>/；现在在 guji-jobs-cache/<书 ID>/<册>/，旧目录不再读，白占盘。
+    只删名字像册号的子目录（纯数字或 vol 加数字），其它（书 ID 目录、_judge 等非册目录）不动。返回删掉几个。"""
+    n = 0
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    for d in root.iterdir():
+        if d.is_dir() and not d.is_symlink() and re.fullmatch(r"(vol)?\d{1,4}", d.name):
+            shutil.rmtree(d, ignore_errors=True)
+            n += 1
+    return n
+
+from .secrets_age import LAST_NOTE as _sec_note      # 同一个列表对象
+
+
+def jobs_cache_dir(spec: dict) -> Path:
+    """缺省持久缓存目录：~/.cache/guji-jobs-cache/<书 ID>。cv 的字块缓存只按册号分目录（<缓存>/<册>/…），不同书的 001 共用一处会
+    被 cv 里按册号直读、不验页戳的几处（铁证、刻例缓存兜底、anchor、rare_panel）读到别的书的字图（12-24 CV0 急件，拦 cv v0.12.21）。
+    按书 ID 分一层就不再混书。任务没带书（command／eval）仍用根目录。"""
+    base = _DOTCACHE / "guji-jobs-cache"
+    try:
+        bid = SP.book_id(spec)
+    except Exception:  # noqa: BLE001
+        bid = None
+    return base / bid if bid and spec.get("book") else base
+
+def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
+    """没推的改动全是 feedback/uid/*.jsonl，且这些文件里「库里没有的行」都是执行机跑单自己写的本机账（rerun／ab 的 uid 步
+    ``--no-push`` 只入本机、不推中心库，12-24 史記副本 cc-B-33 因此一直报「有没推的改动」）：不算没推。
+    真有别人写的、库里没有的行（by 不是 cc- 开头的执行机名），仍判没推。读库失败按没推处理。"""
+    if not dirty or not all(re.fullmatch(r"feedback/uid/[^/]+\.jsonl", d) for d in dirty):
+        return False
+    try:
+        from ..char_track import _http_query as Q
+        wsid = json.loads((Path(ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+        for rel in dirty:
+            rows = []
+            for ln in (Path(data) / rel).read_bytes().splitlines():
+                if ln.strip():
+                    rows.append(json.loads(ln))
+            ids = [r["id"] for r in rows if r.get("id")]
+            have: set[str] = set()
+            for i in range(0, len(ids), 70):
+                ch = ids[i:i + 70]
+                have |= {r[0] for r in Q(f"SELECT id FROM uid_ledger WHERE ws=? AND src_path=? AND id IN ({','.join('?' * len(ch))})",
+                                         [wsid, rel] + ch)}
+            for r in rows:
+                if r.get("id") not in have and not str(r.get("by") or "").startswith("cc-"):
+                    return False
+        return True
+    except Exception:  # noqa: BLE001 —— 判不清就按没推
+        return False
+
 def _central_unsaved(ws: Path) -> str | None:
     """中心库检出 ``ws`` 有没推回中心库的东西（相对基准的本地改动、glyph.db 没导出的改动）就返回原因；都没有返回 None。
     读不出同步状态或判不清也返回原因（判不清就不删）。"""
-    from ..datastore.workcopy import data_dir, local_changes, read_state
+    from ..datastore.workcopy import data_dir, fp_same, local_changes, read_state
     try:
         data = data_dir(ws)
         st = read_state(data)
         if st is None:
+            try:
+                if data.is_dir() and not any(f.is_file() for f in data.rglob("*")):
+                    return None               # 空目录：没有任何东西可丢（12-24 cc-B-26 993dm79nup），直接可清
+            except OSError:
+                pass
             return "没有同步状态，判不清"
-        if local_changes(ws, None):
+        dirty = local_changes(ws, None)
+        if dirty and not _uid_leftover_only(ws, data, dirty):
             return "有没推的改动"
         db = ws / "output" / "glyph.db"
         if db.exists():
             from ..ops.central_glyph import glyph_hooks
-            if glyph_hooks(ws).fingerprint(db) != st.get("glyph_db_fp"):
+            if not fp_same(glyph_hooks(ws).fingerprint(db), st.get("glyph_db_fp")):
                 return "glyph.db 有没导出的改动"
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 判不清就不删
         return f"判不清（{type(e).__name__}: {str(e)[:120]}）"
@@ -2062,6 +3209,8 @@ def _central_unsaved(ws: Path) -> str | None:
 
 #: 书仓检出超过这么多天没被领单／取资源用到，空间紧时可删（能从远端原样重克隆、本机没有未推内容的才删）
 REPO_STALE_DAYS = float(os.environ.get("GUJI_JOBS_REPO_STALE_DAYS") or 14)
+#: 盘余仍低于门槛时第二轮清书仓检出的年龄下限（天）：只清这么久没用的，仍须没有未推内容
+REPO_STALE_DAYS_TIGHT = float(os.environ.get("GUJI_JOBS_REPO_STALE_DAYS_TIGHT") or 2)
 
 
 def _repo_unsaved(d: Path) -> str | None:
@@ -2107,7 +3256,7 @@ def _book_repo_clones() -> list[Path]:
     return out
 
 
-def _prune_stale_repos(say=print, target_gb: float | None = None) -> int:
+def _prune_stale_repos(say=print, target_gb: float | None = None, min_days: float | None = None) -> int:
     """空间不够时，按最近使用时间从旧往新删长期不用的书仓检出（``~/<仓名>``），到 ``target_gb`` 为止；返回删了几个。
     只删 ``REPO_STALE_DAYS`` 天以上没用到、且 `_repo_unsaved` 判定没有未推内容的。下一张用到这本书的单准备时会重新浅克隆。
     领单前才跑，本机没有在跑的单，不会删到在用的检出。"""
@@ -2116,7 +3265,7 @@ def _prune_stale_repos(say=print, target_gb: float | None = None) -> int:
     cands = []
     for d in _book_repo_clones():
         used = BR.last_used(d)
-        if now - used >= REPO_STALE_DAYS * 86400:
+        if now - used >= (REPO_STALE_DAYS if min_days is None else min_days) * 86400:
             cands.append((used, d))
     n = 0
     for used, d in sorted(cands):
@@ -2163,13 +3312,16 @@ def _rotate_worker_log(say=print) -> int:
     return size - len(tail)
 
 
-def _prune_data_home(say=print, target_gb: float | None = None) -> int:
+def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
     """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
 
     只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
     没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
     按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
-    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。"""
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。
+
+    ``keep_recent``（单子结束后调，用户 12-22）：不看盘余量，只留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
+    有没推改动的、判不清的不删，并在日志里点名报出来。"""
     from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
     cands = []
@@ -2181,8 +3333,13 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
         if data.is_dir():
             cands.append((data.stat().st_mtime, ws, data))
     n = 0
-    for _, ws, data in sorted(cands, key=lambda c: c[0]):
-        if _free_gb() >= target:
+    order = sorted(cands, key=lambda c: c[0])
+    if keep_recent is not None:
+        newest = sorted(order, key=lambda c: c[0], reverse=True)
+        keep_ids = {id(c) for c in newest[:max(keep_recent, 0)]}
+        order = [c for c in order if id(c) not in keep_ids and not (protect is not None and Path(c[1]) == Path(protect))]
+    for _, ws, data in order:
+        if keep_recent is None and _free_gb() >= target:
             break
         why = _central_unsaved(ws)
         if why:
@@ -2195,14 +3352,33 @@ def _prune_data_home(say=print, target_gb: float | None = None) -> int:
             size += db.stat().st_size
             db.unlink()
         n += 1
-        say(f"磁盘不够：清中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+        say(f"{'清' if keep_recent is not None else '磁盘不够：清'}中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
     return n
+
+
+def _clean_cold(say, lookup) -> None:
+    """临时目录 /tmp/guji-cold-* 等：没进程在用、对应单不在排队／在跑就清（不分成败、不看有没有标记）；盘紧(<15 GiB)再清默认持久缓存（可重建）。"""
+    from . import cold_dirs
+    try:
+        cold_dirs.sweep_all(say, lookup)         # 所有不在用的 guji-cold-*（含没标记的旧目录）和登记过的临时目录，不分单状态
+        if _free_gb() < cold_dirs.PRESSURE_GB:
+            p = _DOTCACHE / "guji-jobs-cache"
+            if p.is_dir() and not p.is_symlink():
+                say(f"磁盘剩余 {_free_gb():.1f} GiB，低于 {cold_dirs.PRESSURE_GB:g}，清默认持久缓存 {p}（派生特征，可重建）")
+                shutil.rmtree(p, ignore_errors=True)
+    except Exception as e:  # noqa: BLE001 —— 清缓存失败不碍领单
+        say(f"清冷启动缓存出错（忽略）：{e}")
+
+
+_cold_lookup: list = [None]      # work() 每轮放进来的 单号→job 行 查询（测试里不设＝不清冷启动缓存）
 
 
 def _disk_gate(say=print) -> str | None:
     """领单前查剩余空间：先清旧的 job 目录和没人钉的旧字形库；还不够依次清 uv、guji-data、bench-cache 缓存，再清 ~/.cache 其余
     可重下的（大的先）；都清了还不够就返回原因（不领单）。"""
     _clean_job_dirs()
+    _clean_kept_artifacts(say)
+    _clean_cold(say, _cold_lookup[0])
     try:
         _rotate_worker_log(say)
     except OSError as e:        # noqa: BLE001 —— 截日志失败不碍领单
@@ -2231,6 +3407,8 @@ def _disk_gate(say=print) -> str | None:
         if _free_gb() < SWEEP_FREE_GB:
             try:
                 _prune_stale_repos(say, SWEEP_FREE_GB)      # 长期不用、无未推内容的书仓检出：可重克隆，先于 bench 缓存清
+                if _free_gb() < SWEEP_FREE_GB:              # 还不够：放宽到 2 天没用的（别的书的检出，下次用到再浅克隆）
+                    _prune_stale_repos(say, SWEEP_FREE_GB, min_days=REPO_STALE_DAYS_TIGHT)
             except Exception as e:  # noqa: BLE001
                 say(f"清长期不用的书仓检出出错（忽略）：{e}")
         if _free_gb() < SWEEP_FREE_GB:
@@ -2300,15 +3478,29 @@ SKLEARN_PIN = os.environ.get("GUJI_JOBS_SKLEARN_PIN", "1.9.1")
 _ML_IMPORT = {"scikit-learn": "sklearn"}      # 包名（pip／元数据）与 import 名不同的：find_spec 要用 import 名，版本才用包名（0.8.0 用 find_spec("scikit-learn") 永远判缺，每轮重装）
 _ml_ok_at = 0.0
 _ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
+_ctx_env: dict[str, str] = {}                 # 自检得出、要加进每个单子进程的环境变量（见 _encoder_gate）
 _ml_fail: tuple[float, str] | None = None     # (时间, 原因)：失败后 10 分钟内不再重试，直接复用这条原因，免得每个轮询周期都重跑安装
 ML_INSTALL_TIMEOUT_S = 600
 ML_RETRY_S = 600
 
 
+ENCODER_FAIL_MARKS = ("EncoderUnavailable", "GUJI_CV_L2_STRICT 已开", "文意 L2 编码器不可用", "Cannot use weights_only=True")
+
+
+def _is_encoder_failure(text: str) -> bool:
+    return any(m in text for m in ENCODER_FAIL_MARKS)
+
+
+def _forget_ml_ok() -> None:
+    """让下一轮领单前自检重新探测（清掉 30 分钟通过缓存和失败退避）。"""
+    global _ml_ok_at, _ml_fail
+    _ml_ok_at, _ml_fail = 0.0, None
+
+
 def _ml_probe_src() -> str:
     """管线 venv 里跑的探测脚本：缺的只印包名，有的印「包名=版本」（读包元数据，不 import torch）。"""
     return ("import importlib.util as u,importlib.metadata as md\n"
-            "def v(m):\n try: return md.version(m)\n except Exception: return '?'\n"
+            "def v(m):\n try: return md.version(m) or '?'\n except Exception: return '?'\n"
             "I=%r\n"
             "print(' '.join(m if u.find_spec(I.get(m, m)) is None else m+'='+v(m) for m in %r))" % (_ML_IMPORT, _ML_PKGS))
 
@@ -2334,6 +3526,87 @@ def _run_bounded(cmd: list[str], timeout: int, env: dict | None = None) -> tuple
 
 def _find_uv() -> str | None:
     return shutil.which("uv") or next((str(x) for x in (Path.home() / ".local/bin/uv", Path("/usr/local/bin/uv")) if x.exists()), None)
+
+
+def _encoder_probe_src(name: str, rev: str, fix: bool) -> str:
+    """管线 venv 里试构造文意 L2 编码器（`open_guji_cv.groups.ctx_l2.Encoder`，ctx_l2 实际用的就是它）。
+    印最后一行：SKIP（这版 cv 没有该模块，不算失败）／OK／OK_DIR <目录>（fix 时：官方权重加载失败，改用 R2 safetensors 分片目录才行）／FAIL <原因>。
+    背景（12-22 CV0）：官方仓只有旧 .bin，torch≥2.6 默认 weights_only 读不了，ctx_l2 会整批悄悄弃权 abstain:no_encoder，
+    弃权后「否决放行」的通道也不起作用，文意组里本该拦的字可能被放；HF 缓存里有权重不等于能加载，所以自检要真构造一次。"""
+    return (
+        "import sys\n"
+        "try:\n"
+        " from open_guji_cv.groups import ctx_l2 as M\n"
+        "except Exception:\n"
+        " print('SKIP'); sys.exit(0)\n"
+        "NAME, REV, FIX = %r, %r, %r\n"
+        "def t(d=None):\n"
+        " try:\n"
+        "  M.Encoder(NAME, REV, local_dir=d) if d else M.Encoder(NAME, REV)\n"
+        "  return None\n"
+        " except Exception as e:\n"
+        "  return type(e).__name__ + ': ' + ' '.join(str(e).split())[:160]\n"
+        "e = t()\n"
+        "if e is None:\n"
+        " if FIX:\n"
+        "  try:\n"
+        "   from open_guji_cv.clustering import ctx_fill\n"
+        "   d = ctx_fill._local_dir()\n"
+        "   if d and t(str(d)) is None:\n"
+        "    print('OK_DIR ' + str(d)); sys.exit(0)\n"
+        "  except Exception:\n"
+        "   pass\n"
+        " print('OK'); sys.exit(0)\n"
+        "if FIX:\n"
+        " d = None\n"
+        " try:\n"
+        "  from open_guji_cv.clustering import ctx_fill\n"
+        "  d = ctx_fill._local_dir()\n"
+        " except Exception as x:\n"
+        "  e += ' | 取分片失败 ' + type(x).__name__ + ': ' + ' '.join(str(x).split())[:80]\n"
+        " if not d and ' | 取分片失败' not in e:\n"
+        "  e += ' | 无分片'\n"
+        " if d:\n"
+        "  e2 = t(str(d))\n"
+        "  if e2 is None:\n"
+        "   print('OK_DIR ' + str(d)); sys.exit(0)\n"
+        "  e += ' | 分片也不行 ' + e2\n"
+        "print('FAIL ' + e)\n" % (name, rev, fix))
+
+
+def _encoder_gate(py: str, say, tok: str | None) -> str:
+    """试构造文意 L2 编码器，补好／记下要传给单子进程的环境变量。返回能力串后缀（空＝没问题或这版 cv 没有该模块）。
+    官方权重加载不了但 R2 分片可以：自动设 GUJI_CTX_ENCODER_DIR（权重逐位相同，不改判定）；
+    都不行：设 GUJI_CV_L2_STRICT=1——用到文意 L2 的书整步报错而不是悄悄弃权（可能误放），不用 L2 的书不受影响。
+    永不挡领单。"""
+    global _ctx_env
+    name, rev = CTX_ENCODER
+    env = {"GUJI_DATA_TOKEN": tok} if tok else {}
+    if os.environ.get("GUJI_CTX_ENCODER_DIR"):
+        env["GUJI_CTX_ENCODER_DIR"] = os.environ["GUJI_CTX_ENCODER_DIR"]
+    rc, out = _run_bounded([py, "-c", _encoder_probe_src(name, rev, True)], ML_INSTALL_TIMEOUT_S, env)
+    last = (out.strip().splitlines() or [""])[-1]
+    if rc == 0 and last.startswith("FAIL ") and "无分片" in last:
+        # 本机没有 models/ctx_siku_v1 的 safetensors 分片（cc-C-16／cc-C-20 12-22 实测：第一版只会「取」不会「下」）：
+        # 按 cv 自带模型表补一次（不带 -w），再试
+        guji = VENV / "bin" / "guji"
+        if guji.exists():
+            rc2, out2 = _run_bounded([str(guji), "model", "fetch"], ML_INSTALL_TIMEOUT_S, env)
+            say(f"补 ctx_siku 分片 `guji model fetch`：rc {rc2} {out2[-120:]}")
+            rc, out = _run_bounded([py, "-c", _encoder_probe_src(name, rev, True)], ML_INSTALL_TIMEOUT_S, env)
+            last = (out.strip().splitlines() or [""])[-1]
+    if rc == 0 and last in ("OK", "SKIP"):
+        _ctx_env = {}
+        return ""
+    if rc == 0 and last.startswith("OK_DIR "):
+        d = last[len("OK_DIR "):].strip()
+        _ctx_env = {"GUJI_CTX_ENCODER_DIR": d}
+        say(f"文意 L2 编码器官方权重加载不了，已改用 R2 分片目录 {d}（GUJI_CTX_ENCODER_DIR 随单传给 pipeline）")
+        return "+dir"
+    _ctx_env = {"GUJI_CV_L2_STRICT": "1"}
+    why = last[len("FAIL "):] if last.startswith("FAIL ") else f"rc {rc} {out[-160:]}"
+    say(f"文意 L2 编码器加载不了：{why}；用到 L2 的单会报错（GUJI_CV_L2_STRICT=1），不再悄悄弃权")
+    return "!noload"
 
 
 def _ml_env_gate(say=print) -> str | None:
@@ -2372,7 +3645,7 @@ def _ml_env_gate(say=print) -> str | None:
                 return fail(f"管线环境缺 {' '.join(miss)}，且找不到 uv、装 uv 也失败：{out}")
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
-        spec = {"transformers": "transformers>=4.40", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0",
+        spec = {"transformers": "transformers>=4.40,<5.28", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0,<2.17",   # 上限同 cv/manager pyproject（12-22 CV0：torch 2.16 读不了官方旧 .bin）；只在缺时才装，已装的不因上限重装
                 "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17",
                 "scikit-learn": f"scikit-learn=={SKLEARN_PIN}" if SKLEARN_PIN else "scikit-learn"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
@@ -2387,14 +3660,14 @@ def _ml_env_gate(say=print) -> str | None:
         r2 = "from guji_manager.datastore.packs import fetch_hf_model as f;raise SystemExit(0 if f(%r, %r) else 1)" % (name, rev)
         rc, out = _run_bounded([py, "-c", r2], ML_INSTALL_TIMEOUT_S, {"GUJI_DATA_TOKEN": tok, "PYTHONPATH": str(_cv.cv_repo())})
         if not rc:
-            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
+            _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev) + _encoder_gate(py, say, tok)
             return None
         say(f"R2 上没取到 {name} 权重镜像（rc {rc}）{out}，改走 huggingface.co")
     dl = "from huggingface_hub import snapshot_download as d;print(d(%r, revision=%r))" % (name, rev)
     rc, out = _run_bounded([py, "-c", dl], ML_INSTALL_TIMEOUT_S, {"HF_HUB_DOWNLOAD_TIMEOUT": "60", "HF_HUB_ETAG_TIMEOUT": "30"})
     if rc:
         return fail(f"拉不到文意 L2 权重 {name}（rc {rc}，查网络 huggingface.co）：{out}")
-    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev)
+    _ml_ok_at, _ml_fail, _ml_caps = time.time(), None, _caps(vers, miss, rev) + _encoder_gate(py, say, tok)
     return None
 
 

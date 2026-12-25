@@ -149,6 +149,30 @@ def _record(book: str, info: dict, base_label: str | None, report: str | None,
     print(f"实验记录：{p}（在工作区仓里，记得提交）")
 
 
+def _cmd_splice(args) -> None:
+    """pack splice <册> --label <候选标签> --pages 1,5 --to <新目录> [--base <标签，缺省 main>]：拼整册包目录，不存包。"""
+    import tempfile
+    from ._cv import packs as PK
+    from .ops import pack_splice as SP
+    if not (args.book and args.label and args.to and args.pages and args.pages != "all"):
+        print("✗ 用法：guji products pack splice <册> --label <候选包标签> --pages 1,5 --to <新目录> [--base <底包标签，缺省 main>]", file=sys.stderr)
+        sys.exit(2)
+    pages = [int(x) for x in args.pages.split(",") if x.strip()]
+    out_root = Path(args.to)
+    with tempfile.TemporaryDirectory() as td:
+        b, c = Path(td) / "base", Path(td) / "cand"
+        bi = PK.fetch_products(args.book, b, label=getattr(args, "base", None), force=True)
+        ci = PK.fetch_products(args.book, c, label=args.label, force=True)
+        st = SP.splice(Path(bi["dest"]) if "dest" in bi else b / args.book, Path(ci["dest"]) if "dest" in ci else c / args.book,
+                       pages, out_root / args.book)
+        bad = SP.verify(Path(bi["dest"]) if "dest" in bi else b / args.book, out_root / args.book, pages)
+    print(f"底包 {bi['name']}；候选 {ci['name']}；拼出 {out_root / args.book}")
+    print(f"覆盖：{st['replaced']}；删掉旧步这几页：{st['dropped']}；新增步：{st['added_steps']}")
+    print("除指定页外与底包逐字节不同的页文件：" + (str(bad) if bad else "0"))
+    if bad:
+        sys.exit(1)
+
+
 def cmd_pack(args) -> None:
     from ._cv import packs as PK
     if args.pack_action in ("push-index", "fetch-index"):
@@ -167,12 +191,25 @@ def cmd_pack(args) -> None:
                   f"字形 {v.get('glyph_pin') if v.get('glyph_pin') is not None else (v.get('human_fp') or '-')}") if v else ""
             print(f"{star} {row['name']}\t{row.get('bytes', '')}\t{row.get('created', '')}\t{vs}\t{row.get('note', '')}")
         return
+    if args.pack_action == "splice":
+        return _cmd_splice(args)
+    if args.pack_action == "formalize":
+        if not (args.book and args.label):
+            print("✗ 用法：guji products pack formalize <册> --label <标签> --accepted-by <谁> --record <验收记录>", file=sys.stderr)
+            sys.exit(2)
+        try:
+            rec = PK.mark_accepted(args.book, args.label, getattr(args, "accepted_by", None) or "", getattr(args, "record", None) or "")
+        except ValueError as e:
+            print(f"✗ {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"已转正：{args.book}/{args.label}（验收人 {rec['accepted_by']}；记录 {rec['record']}）。换包／land 预检不再报它是试跑包；标 main 不再要 --allow-replay")
+        return
     if args.pack_action == "promote":
         if not (args.book and args.label):
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
             sys.exit(2)
         try:
-            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why)}")
+            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why, allow_replay=getattr(args, 'allow_replay', None))}")
             _warn_impure(args.book, args.label)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
@@ -191,19 +228,33 @@ def cmd_pack(args) -> None:
         except Exception:      # noqa: BLE001 —— 列不到指针不挡存包
             base_label = None
         vers = book_versions(args.book, root)
+        incomplete = _incomplete_reason(args, root)
+        if args.main and getattr(args, "no_main", None):
+            print("✗ 不存：--main 和 --no-main 不能一起给", file=sys.stderr)
+            sys.exit(2)
+        if args.main and incomplete:
+            print(f"✗ 不存：这是没跑完的包（{incomplete}），不能标 main；去掉 --main 只存", file=sys.stderr)
+            sys.exit(2)
         if args.main and not _main_ok(vers.get("cv"), args.why):
             sys.exit(2)
-        auto_main = _auto_main_first(first_run, args.main, vers.get("cv"))
-        purity = None if (args.steps or args.no_purity) else _purity(args.book, root)
+        nomain = _no_auto_main_reason(args)
+        auto_main = False if (incomplete or nomain) else _auto_main_first(first_run, args.main, vers.get("cv"))
+        if nomain and first_run and not args.main:
+            print(f"ⓘ {nomain}：新册首跑也不自动标 main（要标用 guji products pack promote）", file=sys.stderr)
+        if incomplete and first_run:
+            print(f"ⓘ 没跑完的包（{incomplete}）：新册首跑也不自动标 main", file=sys.stderr)
+        purity = None if (args.steps or args.no_purity) else _purity(args.book, root, getattr(args, "mixed_list", None), getattr(args, "mixed_book", None))
+        page_check = _page_check(args, root)
         info = PK.push_products(args.book, root, label=args.label, change=args.change,
-                                vers=vers, purity=purity,
-                                steps=args.steps.split(",") if args.steps else None, note=args.note or "")
+                                vers=vers, purity=purity, page_check=page_check, incomplete=incomplete,
+                                steps=args.steps.split(",") if args.steps else None, note=args.note or "",
+                                purpose=(str(args.no_main).strip() if isinstance(args.no_main, str) and args.no_main.strip() else "存包时声明不标 main") if getattr(args, "no_main", None) else None)
         print(f"已存：{info['name']}（{info['bytes'] / 1e6:.1f} MB，{info['files']} 个文件，{len(info['parts'])} 段）")
         if not args.no_record:
             _record(args.book, info, base_label, args.report, _summary_text(args.summary), root)
         if args.main or auto_main:
             try:
-                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why)}"
+                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why)}"
                       + ("（新册首跑，还没有 main，自动标）" if auto_main else ""))
             except ValueError as e:
                 print(f"✗ 包已存，没标 main：{e}", file=sys.stderr)
@@ -216,14 +267,68 @@ def cmd_pack(args) -> None:
         print(f"已取：{info['name']} → {info['dest']}（{info['files']} 个文件）")
 
 
-def _purity(book: str, root: Path) -> dict:
+def _incomplete_reason(args, root: Path) -> str | None:
+    """没跑完的包：--incomplete 手给原因，或产物根里有严格停标记（ops/pack_pages.write_strict_stop）。"""
+    if getattr(args, "incomplete", None):
+        return str(args.incomplete).strip() or None
+    from .ops import pack_pages as PG
+    ss = PG.read_strict_stop(root, args.book)
+    if ss:
+        return f"严格停：平移页 {ss.get('pages')} 上有带 u 不带框的钉，缺 {ss.get('missing') or 'char_decide 起各步'}"
+    return None
+
+
+def _page_check(args, root: Path) -> dict:
+    """存包前查失败页和 0 字页（ops/pack_pages）：有就拒存（退出码 2），放行要 --allow-pages 加 --allow-why，记进包的 page_check。
+    包里没有定字层 → 写「没算 0 字页」，不拦；失败页照查。"""
+    from .ops import pack_pages as PG
+    try:
+        from .round_check import nonbody_pages
+        nonbody = nonbody_pages(args.book)[0]
+    except Exception:  # noqa: BLE001 —— 读不到册配置就不扣登记的非正文页（0 字页会报得多，不是少）
+        nonbody = {}
+    steps = [x.strip() for x in args.steps.split(",") if x.strip()] if args.steps else None
+    from .col_leak import ws_id
+    pg = str(getattr(args, "pages", "all") or "all")
+    ran = None if pg == "all" else (PG.parse_allow(pg) or None)      # 只重跑部分页的单：只拦本单跑的页
+    try:
+        from .ops import stale_human as SH
+        hrows = SH.local_rows(ws_id(), args.book)
+    except Exception:  # noqa: BLE001
+        hrows = None
+    pc = PG.check(root, args.book, nonbody, steps, ws=ws_id(), ran_pages=ran, human_rows=hrows)
+    if hrows is None:
+        pc["stale_human"] = {"error": "没读到本机决定表（先 guji db pull），人裁是否晚于产物没核"}
+    allow = PG.parse_allow(args.allow_pages)
+    bad = PG.blocks(pc, allow, args.allow_why, for_push=True)
+    if bad:
+        print(f"✗ 不存：{'；'.join(bad)}。重跑这些页后再存；确要存，写明放行哪几页和理由：--allow-pages <页> --allow-why \"<理由>\"",
+              file=sys.stderr)
+        sys.exit(2)
+    if allow or pc["failed"] or pc["zero_text"]:
+        pc["allowed"], pc["allow_why"] = sorted(allow), (args.allow_why or "").strip()
+    n = PG.note(pc)
+    if n:
+        print(f"ⓘ {n}", file=sys.stderr)
+    return pc
+
+
+def _purity(book: str, root: Path, mixed_list: str | None = None, mixed_book: str | None = None) -> dict:
     """存包前查纯净性（`ops/pack_purity`，A32 精校前移 A2/A3）：混版本、图源对不上。只读；查不成记 error，不挡存包。"""
     from .ops import pack_purity as PP
     from ._cv import default_products_root
     if Path(root).resolve() != Path(default_products_root()).resolve():
         return {"pure": None, "error": "产物根不是本机缺省的（--root），引擎看不到它，没查"}
+    page_list = None
+    if mixed_list:                      # GUJI-868：只有页单文件里的页允许混版本；文件名与哈希记进 manifest
+        try:
+            page_list = PP.load_page_list(mixed_list, mixed_book, book)
+        except (OSError, ValueError) as e:
+            print(f"✗ --mixed-list 读不了：{e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"ⓘ 页单 {page_list['file']}（sha256 {page_list['sha256'][:12]}…）本册 {len(page_list['pages'])} 页允许混版本", file=sys.stderr)
     try:
-        pur = PP.check(book, root)
+        pur = PP.check(book, root, **({"page_list": page_list} if page_list else {}))
     except Exception as e:  # noqa: BLE001
         pur = {"pure": None, "error": f"{type(e).__name__}: {e}"[:300]}
     print(f"纯净性：{PP.describe(pur)}", file=sys.stderr if pur.get("pure") is False else sys.stdout)
@@ -242,6 +347,19 @@ def _warn_impure(book: str, label: str) -> None:
     pur = man.get("purity")
     if pur and pur.get("pure") is False:
         print(f"⚠ 这份 main 包{describe(pur)}（指针里已记一笔）", file=sys.stderr)
+
+
+def _no_auto_main_reason(args) -> str | None:
+    """新册首包缺省自动标 main，但试跑、回放、只跑部分页、没跑到定字的包不是正式结果（12-23 字貫 vol01 回放包 2,940 格全待审被自动标了 main）：
+    --no-main 明说，或只存了部分步（--steps）、只重跑部分页（--pages 非 all）就不自动标。"""
+    if getattr(args, "no_main", None):
+        return str(args.no_main).strip() if isinstance(args.no_main, str) and args.no_main.strip() else "存包时声明了不标 main"
+    pg = getattr(args, "pages", None)
+    if pg and str(pg).strip() not in ("", "all"):
+        return f"只重跑了部分页（{pg}）"
+    if getattr(args, "steps", None):
+        return f"只存了部分步（{args.steps}）"
+    return None
 
 
 def _auto_main_first(first_run: bool, main_flag: bool, cv: str | None) -> bool:
@@ -362,9 +480,21 @@ def add_parser(sub) -> None:
                    help="pack push：存完顺手标成该册 main（正式结果；只收正式版 cv 出的包，见 --why）")
     p.add_argument("--why", default=None,
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
+    p.add_argument("--no-main", nargs="?", const=True, default=None, metavar="原因",
+                   help="pack push：这个包不是正式结果（试跑／回放），新册首包也不自动标 main；只重跑部分页（--pages）或只存部分步（--steps）时自动如此")
+    p.add_argument("--accepted-by", default=None, help="pack formalize：验收人")
+    p.add_argument("--record", default=None, help="pack formalize：验收记录（路径／卡号／验收结论，必填）")
+    p.add_argument("--allow-replay", default=None, metavar="理由", help="pack promote／push --main：放行把试跑／回放包（manifest.purpose=replay）标成 main，理由记进单子")
+    p.add_argument("--incomplete", default=None, metavar="原因", help="pack push：标这是没跑完的包（写进 manifest.incomplete；promote 一律拒，不自动标 main）。产物根有 _strict_stop.json 时自动带")
+    p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
+    p.add_argument("--allow-why", default=None, help="pack push／promote：放行页的理由，记进包的 page_check")
     p.add_argument("--report", default=None, help="pack push：这次 diff 的报告目录（含 report.md），抄进实验记录")
     p.add_argument("--summary", default=None,
                    help="pack push：实验记录开头的摘要（目的、改了什么、怎么跑、结论）；@文件 读文件")
+    p.add_argument("--mixed-list", default=None,
+                   help="pack push：混版本页单文件（TSV，书 册 页 …；GUJI-868）。只有单里本册的页允许与整册不是同一版 cv，其余照旧算混版本、标 main 会拦；文件名和哈希记进包 manifest")
+    p.add_argument("--mixed-book", default=None, help="pack push：页单里按这个书名（如 三国志）取行；不给取所有书的本册号行")
+    p.add_argument("--base", default=None, help="pack splice：底包标签，缺省 main")
     p.add_argument("--no-purity", action="store_true",
                    help="pack push：不查纯净性（混版本、图源，见 ops/pack_purity）")
     p.add_argument("--no-record", action="store_true",
@@ -383,8 +513,8 @@ def cmd_products_entry(args) -> None:
             print(f"✗ {args.action} 要 --a（前一份产物根，如 guji snapshot make 出的目录、产物包取回的目录）", file=sys.stderr)
             sys.exit(2)
     else:
-        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "push-index", "fetch-index"):
-            print("✗ 用法：guji products pack push|fetch|list|promote [<册>]｜push-index｜fetch-index", file=sys.stderr)
+        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "formalize", "splice", "push-index", "fetch-index"):
+            print("✗ 用法：guji products pack push|fetch|list|promote|formalize|splice [<册>]｜push-index｜fetch-index", file=sys.stderr)
             sys.exit(2)
         args.pack_action, args.book = pos[0], (pos[1] if len(pos) > 1 else None)
     cmd_products(args)

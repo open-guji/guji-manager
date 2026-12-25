@@ -48,6 +48,7 @@ from .._cv import ProductStore
 from .._cv import strip_column_rules
 from .._cv import column_row_profile, column_text_band, denoise_column
 from .._cv import page_column_windows
+from ..table_cols import is_table_col
 from .._cv import effective_raw_path
 from ..colview import read_gate
 from .._cv import imread as cv_imread
@@ -55,6 +56,11 @@ from .._cv import imread as cv_imread
 HEAD_UP, HEAD_DN = 250, 45
 STRIP_W, STRIP_PAD = 480, 42
 CROP_ROWS = 220
+
+
+def body_windows(res) -> list:
+    """`page_column_windows` 去掉表格格（表格列）；正文页结果不变。"""
+    return [w for w in page_column_windows(res) if not is_table_col(w.col)]
 
 
 def _borders(store: ProductStore, book: str, page: int):
@@ -204,7 +210,7 @@ def headcol_cards(store: ProductStore, book: str, pages: list[int]) -> list[dict
         gcols = {c.col: c for c in (gate.columns if gate else [])}
         ccols = {c.col: c for c in (cells.columns if cells else [])}
         gray = _read_gray(book, pg)     # 量「内边框上方字墨行数」用，一页读一次
-        for win in page_column_windows(res):
+        for win in body_windows(res):
             gc, cc = gcols.get(win.col), ccols.get(win.col)
             # 首字是什么：给人一个「这列第一个字」的参照，好判断有没有被切掉
             first = None
@@ -275,7 +281,7 @@ def colborder_cards(store: ProductStore, book: str, pages: list[int]) -> list[di
         res = _borders(store, book, pg)
         if res is None:
             continue
-        for win in page_column_windows(res):
+        for win in body_windows(res):
             for end in ("top", "bot"):
                 out.append(dict(
                     id=f"colborder:{book}:{pg}:{win.col}:{end}", kind="colborder",

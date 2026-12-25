@@ -97,4 +97,4 @@ def test_db_mode_requires_ws_and_text(tmp_path, capsys):
         pending_stats.main(["--out", str(tmp_path / "o")])
     assert e.value.code == 2
     err = capsys.readouterr().err
-    assert "--ws" in err and "siku-zongmu" in err and "96mid1ogzk" in err
+    assert "--ws" in err and "96mid1ogzk" in err   # 12-18 殿本工作区改名为书 ID，提示里写新名

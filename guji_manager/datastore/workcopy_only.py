@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -29,12 +30,15 @@ from .workcopy import (
     _diff,
     _local,
     _merge_append,
+    _merge_items,
     _merge_events,
     _partial_guard,
     data_dir,
     dup_key_problems,
     incremental_ok,
+    pending_pull_guard,
     read_state,
+    state_diff,
     write_state,
 )
 
@@ -44,6 +48,8 @@ STALE_WAIT_S = float(os.environ.get("GUJI_DB_STALE_WAIT_S") or 2)
 
 #: 不许 ``--only`` 的前缀：字形库（行在文件间挪、要重建 glyph.db）、已发布版本清单（推时要核不可改）
 ONLY_DENY = (GS, "config/glyph-pack/", "config/corpus-pack/")
+#: 钉子账目录例外：``--only`` 可推，但推前核「只追加新行、旧行逐字不变」（`pins_append_only`）；已发布版本清单仍不许
+PINS_PREFIX = "config/corpus-pack/pins/"
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/")
 
 
@@ -55,7 +61,9 @@ def norm_only(only) -> tuple[str, ...]:
             x = x[2:]
         if not x or x.startswith("/") or ".." in x.split("/") or x == WS_YAML:
             raise SystemExit(f"--only 不能是 {x!r}（要数据目录里的相对路径，目录以 / 结尾）")
-        if x.startswith(ONLY_DENY) or any(d.startswith(x) for d in ONLY_DENY):
+        if x.startswith(PINS_PREFIX):
+            pass
+        elif x.startswith(ONLY_DENY) or any(d.startswith(x) for d in ONLY_DENY):
             raise SystemExit(f"--only {x!r} 覆盖了字形库或已发布的语料库／字形库清单，这些要整体 sync")
         if not x.startswith(SCOPE):
             raise SystemExit(f"--only {x!r} 不在中心库管的目录里（{'、'.join(SCOPE)}）")
@@ -202,6 +210,12 @@ def _save(data: Path, st: dict, only, remote_in: dict[str, str], rev: int, *, ad
     write_state(data, **kw, base=base, rev=g, **({"only_revs": revs} if revs else {}))
 
 
+def _only_dirty(st: dict, base_in: dict, local: dict) -> list[str]:
+    """范围内相对基准的本地改动；认待生效基准（见 workcopy.PENDING_PULL）。"""
+    ch = (st.get("pending_pull") or {}).get("changed") or {}
+    return [k for k in _diff(base_in, local) if not (k in ch and local.get(k) == ch[k])]
+
+
 def _partial_only_guard(st: dict, only, what: str) -> None:
     """部分副本（``pull --exclude``）也能 ``--only`` 推／同步，只要范围和没拉的前缀不相交：范围内本机就是全的，
     guard 也只按范围比（2026-11-25：执行机按 ``run`` 排除拉的副本上补身份账推不上去）。相交才拒。"""
@@ -283,7 +297,7 @@ def pull_only(src, ws_dir: Path, only, *, cache=None, bucket: str = "main", forc
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
-    dirty = _diff(base_in, local)
+    dirty = _only_dirty(st, base_in, local)
     if dirty and not force:
         raise SystemExit(f"范围内本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
                          f"先 guji db push --only，或 sync --only，或加 --force 丢掉")
@@ -366,6 +380,100 @@ def pull_vol(src, ws_dir: Path, vols, only=(), **kw) -> dict:
     return res
 
 
+def corpus_pin_gaps(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
+    """单推册 yaml（books/<册>.yaml）时：它写的 ``corpus: N``（没写 corpus_dev）在语料钉子账（config/corpus-pack/pins/<册>.json）里没有 n==N 的行就报缺。
+    账取这次一起推的本地文件，否则取中心库现行；账里没有任何行（老做法，N 即书库版本）不查。0.8.115，脉经 3–6 册 corpus 7 漏推钉子账致 db sync 失败。"""
+    import yaml
+    out: list[str] = []
+    for rel in changed:
+        m = re.fullmatch(r"books/([^/]+)\.yaml", rel)
+        p = data / rel
+        if not m or not p.is_file():
+            continue
+        try:
+            y = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            n = int(y.get("corpus"))
+        except (OSError, ValueError, TypeError, yaml.YAMLError, AttributeError):
+            continue
+        if y.get("corpus_dev"):
+            continue
+        vol = m.group(1)
+        pins = f"config/corpus-pack/pins/{vol}.json"
+        raw = None
+        if pins in changed and (data / pins).is_file():
+            raw = (data / pins).read_text(encoding="utf-8")
+        else:
+            raw, _why = central_file_text(cur, ws, pins)
+        try:
+            rows = (json.loads(raw) or {}).get("rows") or [] if raw else []
+        except ValueError:
+            rows = []
+        if rows and not any(str(r.get("n")) == str(n) for r in rows):
+            out.append(f"books/{vol}.yaml 写 corpus: {n}，钉子账 {pins} 里没有这一行（有 {[r.get('n') for r in rows]}）：先把钉子账推上去（guji corpus pin --vol {vol} …，再 db push --only {pins}），或和 yaml 一起推")
+    return out
+
+
+def central_file_text(cur, ws: str, rel: str) -> tuple[str | None, str]:
+    """库里这个文件现行的**正文**。→ (正文, 原因)；库里没有这个文件 → (None, "")；取不到或 sha 对不上 → (None, 原因)，调用方要拒推，不放行。
+
+    ``source_files.raw`` 存的是整文件 sha256 指纹，不是正文（12-24 纳兰词 01 册钉子账推不上去：``json.loads`` 读指纹失败）。
+    正文在 ``source_files.tbl`` 指的表里：``files``＝一行整文件（``body_r2`` 时原文在 R2，按 sha 取），``file_chunks``＝按块号拼；
+    别的表（逐行表、R2 大文件表）这里不取。取回后核整文件 sha256 与 ``source_files.sha256``，不符就报错，不用。"""
+    import hashlib
+    cur.execute("SELECT tbl, sha256 FROM source_files WHERE ws = %s AND src_path = %s", (ws, rel))
+    r = cur.fetchone()
+    if not r:
+        return None, ""
+    tbl, sha = r[0], r[1]
+    if tbl == "files":
+        cur.execute("SELECT raw, body_r2 FROM files WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+        got = cur.fetchall()
+        if not got:
+            return None, f"{rel} 在 source_files 里登记了，files 表里没有正文"
+        parts = []
+        for raw, r2 in got:
+            if r2:
+                try:
+                    raw = cur.conn.backend.get_body(sha)
+                except Exception as e:           # noqa: BLE001
+                    return None, f"{rel} 的正文在 R2，取不到（{type(e).__name__}）"
+            parts.append(raw)
+        text = "".join(parts)
+    elif tbl == "file_chunks":
+        cur.execute("SELECT raw FROM file_chunks WHERE ws = %s AND src_path = %s ORDER BY src_line", (ws, rel))
+        text = "".join(x[0] for x in cur.fetchall())
+    else:
+        return None, f"{rel} 在库里存成 {tbl} 表，这里不会取正文"
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != sha:
+        return None, f"{rel} 取回的正文 sha256 与库里登记的不符，不用"
+    return text, ""
+
+
+def pins_append_only(cur, ws: str, data: Path, changed: list[str]) -> list[str]:
+    """推钉子账（config/corpus-pack/pins/<册>.json）前：库里现行的每一行必须在本地文件里逐字不变（同位置），本地只许在后面多出新行。
+    库里没有这个文件（新册账）放行。返回问题清单。"""
+    out: list[str] = []
+    for rel in changed:
+        if not rel.startswith(PINS_PREFIX) or not (data / rel).is_file():
+            continue
+        text, why = central_file_text(cur, ws, rel)
+        if text is None and not why:
+            continue                                   # 库里没有这个文件（新册账）
+        if text is None:
+            out.append(f"{rel}：读不到库里现行的钉子账正文，不能核「只许追加」，拒推（{why}）")
+            continue
+        try:
+            old = (json.loads(text) or {}).get("rows") or []
+            new = (json.loads((data / rel).read_text(encoding="utf-8")) or {}).get("rows") or []
+        except ValueError:
+            out.append(f"{rel} 读不出 JSON")
+            continue
+        if len(new) < len(old) or any(json.dumps(a, sort_keys=True, ensure_ascii=False) != json.dumps(b, sort_keys=True, ensure_ascii=False)
+                                      for a, b in zip(old, new)):
+            out.append(f"{rel}：旧行有改动或少了行（库里 {len(old)} 行，本地 {len(new)} 行）；钉子账单推只许在后面追加新行，改旧行要整体 sync")
+    return out
+
+
 def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = False, allow_delete: bool = False,
               uploader=None) -> dict:
     """本机范围内改了的文件推进库。要求这些路径在各自基准 rev 之后库里没人改过（否则先 sync --only）。"""
@@ -374,6 +482,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     only = norm_only(only)
     data, st = _state(ws_dir)
     _partial_only_guard(st, only, "push")
+    pending_pull_guard(st, "push")
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
@@ -425,6 +534,12 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
             raise StaleBase(f"范围内这些文件库里有人改过（如 {sorted(set(stale))[:3]}）；先 guji db sync --only")
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, g))
         others["any"] = cur.fetchone() is not None
+        pbad = pins_append_only(cur, ws, data, changed)
+        if pbad:
+            raise SystemExit("；".join(pbad))
+        gaps = corpus_pin_gaps(cur, ws, data, changed) if os.environ.get("GUJI_PIN_GAP_OK") != "1" else []
+        if gaps:
+            raise SystemExit("；".join(gaps))
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
             new_nu = sorted(set(no_u) - known_event_ids(cur, ws, no_u))
             if new_nu:
@@ -482,6 +597,7 @@ def sync_only(src, conn, ws_dir: Path, only, *, actor: str | None, cache=None, b
     only = norm_only(only)
     data, st = _state(ws_dir)
     _partial_only_guard(st, only, "sync")
+    pending_pull_guard(st, "sync")
     ws = str(st["ws"])
     base_in = {k: v for k, v in (st.get("base") or {}).items() if in_only(k, only)}
     local = _local_under(data, only)
@@ -515,7 +631,7 @@ def sync_only(src, conn, ws_dir: Path, only, *, actor: str | None, cache=None, b
             merged[rel] = b
             continue
         if classify(rel) in APPEND_ONLY or rel.endswith(".items.jsonl"):
-            m = _merge_append(lp.read_bytes(), texts[rel])
+            m = (_merge_items if rel.endswith(".items.jsonl") else _merge_append)(lp.read_bytes(), texts[rel])
             if m is not None:
                 merged[rel] = m
                 continue

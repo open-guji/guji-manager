@@ -123,3 +123,23 @@ def test_sweep_after_only_after_ok_round_and_never_raises(monkeypatch):
     monkeypatch.delenv("LAND_WEB_SWEEP")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout="", stderr="炸了"))
     assert L.sweep_after("b1", {"rc": 0})["status"] == "fail"
+
+
+def test_sweep_due_throttle():
+    import datetime as dt
+    L = __import__("land_web_loop")
+    now = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+    assert L.sweep_due(None, now, 6)                                   # 没做过 → 到期
+    assert not L.sweep_due((now - dt.timedelta(hours=1)).isoformat(), now, 6)
+    assert L.sweep_due((now - dt.timedelta(hours=7)).isoformat(), now, 6)
+    assert L.sweep_due((now - dt.timedelta(minutes=1)).isoformat(), now, 0)   # 0＝每轮都做（旧行为）
+    assert L.sweep_due("坏时间", now, 6)
+
+
+def test_unchanged_wakes_when_pair_hold_due():
+    """整簇票缓落到点了：票号没变也要再跑一轮（缓着的票不能因游标没前进被跳过）；没到点照旧跳过。"""
+    now = dt.datetime(2026, 12, 24, 12, 0, tzinfo=dt.timezone.utc)
+    st = {"b": {"seq": 5, "full": "2026-12-24T11:30:00+00:00", "skips": [], "hold_due": "2026-12-24T11:59:00Z"}}
+    assert L.unchanged("b", 5, st, now, 6) == ""
+    st["b"]["hold_due"] = "2026-12-24T12:30:00Z"
+    assert L.unchanged("b", 5, st, now, 6) != ""

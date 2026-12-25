@@ -38,6 +38,15 @@
 - 点名跳过、卷首页：书配置点名的页、卷首几页单列（SJ 第 3 条）；
 - 书级提示：书级口径里只当提示的旗（`BOOK_HINT_FLAGS`／`seg_check.hint_flags`，史記写本的 BLOCK），只有这类旗的列。
 
+分档（CV2 2026-12-22，文渊阁列级切错概率；`列清单.tsv` 多两列「档」「切对概率」）：
+- 切对概率＝cut_gate 落的 `col_score`（`row_segment_gate_manifest.columns[].col_score`；`quality_calib: wenyuange` 时是 W 型列表
+  `col_wenyuange.json`，其余系数表的 col_score 未按此口径验过，同样读出但分档阈值按文渊阁表标定）；没有 col_score 的列留空。
+- 档 A「必处置」：处置是结构类（`STRUCT_ACTS`：需钉子、格号不符、版式不符、钉子未生效、cv丢笔），或切错概率 ≥ `TIER_A_P`（0.30）；
+  档 B「优先看」：其余需看图的处置（`LOOK`），或切错概率 ≥ `TIER_B_P`（0.10）；档 C「抽看」：其余有旗的列（公用清格、提示类、已钉）。
+  非正文页「−」。档内：A 档按原处置顺序、再按切错概率降序；B／C 档先按切错概率降序，再按原处置顺序（想抽样就从 B、C 档头上取）。
+- 书配置 `seg_check.score_look: 0.10`（缺省关）：没有任何旗、但切错概率 ≥ 该值的列另记一行，处置「分数·看图」（进 `LOOK`，硬闸要处置或放行）。
+  只在有文渊阁列表的册上开；阈值怎么取见 ai-team domain/CV/A22/文渊阁切分质量模型-2026-12-22/（≥0.10 召回约 72%，≥0.30 查准约 67%）。
+
 书配置（工作区 `workspace.yaml`）：
 
 ```yaml
@@ -46,6 +55,7 @@ seg_check:
   skip: {"01": "39-52,54,121,127,138-139", "04": "124"}   # 点名跳过的页：年表、卷首题署、整页御题印…
   clip_end_low: true                  # 末格 CLIP 且边线压墨 0 只当提示（缺省关；殿本）
   hint_flags: [BLOCK]                 # 这本书只当提示的旗（缺省按 BOOK_HINT_FLAGS：史記 BLOCK；[] 全按结构）
+  score_look: 0.10                    # 无旗但切错概率 ≥ 此值的列也出一行「分数·看图」（缺省关；要 cut_gate 开 quality_calib: wenyuange）
 ```
 
 同字对照切坏检测（2026-11-12 并进来，`--no-defect` 关）：`review/seg_defect.book_flags`，殿本尺子
@@ -80,22 +90,91 @@ RULER_SHARDS = {
     "touching-cuts": "char-segmentation/touching-cuts",
     "solo-notes": "char-segmentation/solo-notes",
 }
-LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "带框线·看图")
-ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "带框线·看图": 1.9, "已钉·复核": 2, "对位（○）": 3,
+LOOK = ("钉子未生效", "格号不符", "版式不符", "cv丢笔", "需钉子", "已钉·复核", "原因码·看图", "单旗CLIP·看图", "带框线·看图", "分数·看图")
+ORDER = {"钉子未生效": -1, "格号不符": 0, "版式不符": 0.5, "cv丢笔": 0.8, "需钉子": 1, "原因码·看图": 1.7, "单旗CLIP·看图": 1.8, "带框线·看图": 1.9, "分数·看图": 1.95, "已钉·复核": 2, "对位（○）": 3,
          "公用清格": 4, "格高·参校证实": 4.5, "非正文页（不处理）": 4.55, "对位串错·整页": 4.6, "对位串错·无逐列参校": 4.65, "劈字弱·笔画相触": 4.7, "书级提示": 4.8, "已钉": 5}
 
 
 STRUCT_ACTS = ("需钉子", "格号不符", "版式不符", "钉子未生效", "cv丢笔")
+#: 无旗、只靠列级切错概率挑出的列（`seg_check.score_look`，缺省关）
+SCORE_ACT = "分数·看图"
+#: 分档阈值＝切错概率（1−col_score）；按文渊阁列表 col_wenyuange.json 的先验校准标定（见模块说明）
+TIER_A_P = 0.30
+TIER_B_P = 0.10
 NONBODY_ACT = "非正文页（不处理）"
+
+
+def col_scores(prod: Path | str, book: str, pages: set[int] | None = None) -> dict[tuple[int, int], float]:
+    """{(页, 列): 本列切对的概率}：读 `<产物根>/<册>/cut_gate/p*.json` 里 `row_segment_gate_manifest.columns[].col_score`。
+    没有 cut_gate 产物、或页上没落 col_score（没开列级判官、整列人钉）的列不在里头。"""
+    out: dict[tuple[int, int], float] = {}
+    d = Path(prod) / book / "cut_gate"
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("p*.json")):
+        try:
+            pg = int(f.stem[1:])
+        except ValueError:
+            continue
+        if pages and pg not in pages:
+            continue
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for c in ((doc.get("row_segment_gate_manifest") or {}).get("columns") or []):
+            v = c.get("col_score")
+            if isinstance(v, (int, float)) and c.get("col") is not None:
+                out[(pg, int(c["col"]))] = float(v)
+    return out
+
+
+def tier_of(act: str, p_wrong: float | None) -> str:
+    """分档：A 必处置（结构类处置或切错概率 ≥ TIER_A_P）、B 优先看（其余需看图处置或切错概率 ≥ TIER_B_P）、C 抽看（其余有旗的列）；非正文页、点名跳过页、卷首页「−」。"""
+    if act in (NONBODY_ACT, "点名跳过", "卷首页"):
+        return "−"
+    if act in STRUCT_ACTS or (p_wrong is not None and p_wrong >= TIER_A_P):
+        return "A"
+    if act in LOOK or (p_wrong is not None and p_wrong >= TIER_B_P):
+        return "B"
+    return "C"
+
+
+def apply_tiers(rows: list[dict], scores: dict[str, float], score_look: float | None = None,
+                no_add: set[str] | frozenset = frozenset()) -> list[dict]:
+    """给每行加「档」「切对概率」，并重排；`score_look` 给了就把无旗但切错概率 ≥ 它的列补成「分数·看图」行。
+    `scores`＝{"册:页:列": 切对概率}；`no_add`＝不凭分数补行的列（卷首页、非正文页）。"""
+    have = {r["列"] for r in rows}
+    if score_look is not None:
+        for key, sc in scores.items():
+            if key in have or key in no_add or 1.0 - sc < score_look:
+                continue
+            rows.append({"列": key, "类": "结构", "处置": SCORE_ACT, "结构分": 0, "装饰分": 0, "各项": "{}",
+                         "例格": f"列级切错概率 {1.0 - sc:.2f}（col_score {sc:.3f}）"})
+    for r in rows:
+        sc = scores.get(r["列"])
+        r["切对概率"] = "" if sc is None else f"{sc:.3f}"
+        r["档"] = tier_of(r["处置"], None if sc is None else 1.0 - sc)
+
+    def key(r):
+        sc = scores.get(r["列"])
+        pw = -1.0 if sc is None else 1.0 - sc
+        t = r["档"]
+        base = (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"])
+        return ("ABC−".index(t), base[0], -pw, *base[1:]) if t == "A" else ("ABC−".index(t), -pw, *base)
+    rows.sort(key=key)
+    return rows
 
 
 def mark_nonbody(rows: list[dict], nonbody: set[tuple[str, int]]) -> int:
     """册配置 `page_kinds` 声明的非正文页（roster／table／cover）上的列：处置改「非正文页（不处理）」，不进需看图、不算结构列
     （Agent 12-15：汉书 32:120 职名页被 seg check 报需钉子；`seg gate` 早就按 page_kinds 不挡，seg check 自己却没认）。
-    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类的行，改前的处置记进「各项」之外的 `原处置` 字段。返回改了几列。"""
+    `nonbody`＝{(册, 页)}。只动处置为结构类／看图类、以及「公用清格」（只有装饰旗 Lh／Lv／FOR 等：表格页的表线、职名页的格线
+    必然落进格框，是整页型误报，不再逐列标；Agent／GM1-B 12-16，新唐书 12 补声明 table 页）的行，改前的处置记进 `原处置` 字段。
+    返回改了几列。"""
     n = 0
     for r in rows:
-        if r["处置"] not in LOOK:
+        if r["处置"] not in LOOK and r["处置"] != "公用清格":
             continue
         b, pg, _ = str(r["列"]).split(":")
         if (b.lstrip("0") or b, int(pg)) in nonbody or (b, int(pg)) in nonbody:
@@ -237,11 +316,12 @@ def seg_causes(products_dir: Path, book: str) -> dict[tuple[int, int], list[tupl
 
 def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], causes: dict, skip: set[int],
               head_pages: int = 0, hint_flags: tuple[str, ...] = (), noref_pages: set[int] | frozenset = frozenset(),
-              clip_end_low: bool = False) -> list[dict]:
+              clip_end_low: bool = False, clip_only_look: bool = True) -> list[dict]:
     """cv 筛查的各张表＋原因码 → 按列一行（列、类、处置、结构分、装饰分、各项、例格）。
     `hint_flags`：这本书只当提示的旗（书级口径，`book_hint_flags`），计数改记 `<旗>_HINT`、不算结构分。
     `clip_end_low`（`seg_check.clip_end_low`，缺省关）：末格 CLIP 且边线压墨为 0 的记 CLIP_LOW、只当提示（殿本 85 册 12 处末格 CLIP 看图全误报；
     真切笔在殿本多不穿墨、边线压墨门槛量过会掉召回，所以不删旗，只降档，CV0 12-02 定）。
+    `clip_only_look`（缺省开，`seg_check.clip_only_look: false` 关）：只有 CLIP（无任何其他结构旗）的列处置改「单旗CLIP·看图」，不排进需钉子（汉书35 人核 7/7 好）。
     `noref_pages`：册配置声明没有逐列参校的页（`noref_pages`），这些页上只有 pair 的对位串错记 ALIGN_NOREF、只当提示。"""
     col: dict = collections.defaultdict(collections.Counter)
     ex: dict = collections.defaultdict(list)
@@ -392,6 +472,9 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
             cls, act = "结构", "cv丢笔"
         elif struct and k in pinned:
             cls, act = "结构", "已钉·复核"
+        elif clip_only_look and cn["CLIP"] and struct - cause_n * 2 - cn["CLIP"] * 2 <= 0:
+            # 只带 CLIP（可带 FOR 等装饰旗）的列降档：汉书35 人核 7/7 好（Agent 12-16，CV2 同意只降档不删；CLIP＋任何几何类旗仍走需钉子）
+            cls, act = "结构", "单旗CLIP·看图"
         elif struct - cause_n * 2 > 0:
             cls, act = "结构", "需钉子"
         elif struct:
@@ -422,6 +505,64 @@ def aggregate(book: str, rows: dict[str, list], pinned: set[tuple[int, int]], ca
                     "各项": json.dumps(dict(cn), ensure_ascii=False), "例格": " ".join(ex[k][:14])})
     out.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
     return out
+
+
+# ── 受影响页检测器（GUJI-792，批 D 定点重放；Agent 12-17 提）────────────────────────
+#: 几何类旗：格高／格宽／字块／夹注半格宽类，与 CLIP（切笔，同字对照）区分；`aggregate` 里「CLIP＋任何几何类旗仍走需钉子」的「几何类」就是这批
+GEOM_FLAGS = ("TALL", "CTALL", "SHORT", "PITCH", "HALF", "JZW", "JZN", "JZFLAT", "CUT", "BLOCK")
+#: 检测器名 → 谓词（输入：列清单行的「各项」计数字典）。要加新检测器往这里加
+AFFECTED_DETECTORS = {
+    "clip_geom": lambda cn: bool(cn.get("CLIP")) and any(cn.get(f) for f in GEOM_FLAGS),
+}
+
+
+def _compress_pages(pages) -> list:
+    """升序页号 → `[3, "10-14", 20]`（连续 ≥3 页写区间；同 cv scripts/affected_pages._compress）。"""
+    ps = sorted(set(pages))
+    out, i = [], 0
+    while i < len(ps):
+        j = i
+        while j + 1 < len(ps) and ps[j + 1] == ps[j] + 1:
+            j += 1
+        if j - i >= 2:
+            out.append(f"{ps[i]}-{ps[j]}")
+        else:
+            out.extend(ps[i:j + 1])
+        i = j + 1
+    return out
+
+
+def affected_pages(allrows: list[dict], detectors=None) -> dict[str, dict[str, set[int]]]:
+    """列清单行（`aggregate` 输出）→ {检测器: {册: {页}}}。**按列判、按页报**：该页任一列命中就报整页（超集，同 cv affected_pages）。
+    不含点名跳过／卷首页／非正文页的列（处置是这些的列 `各项` 仍有旗，但这些页不重放，故排除）。"""
+    dets = {k: AFFECTED_DETECTORS[k] for k in (detectors or AFFECTED_DETECTORS)}
+    skip_acts = {"点名跳过", "卷首页", NONBODY_ACT}
+    out: dict[str, dict[str, set[int]]] = {k: {} for k in dets}
+    for r in allrows:
+        if r.get("处置") in skip_acts:
+            continue
+        try:
+            cn = json.loads(r.get("各项") or "{}")
+            book, pg, _col = str(r["列"]).rsplit(":", 2)
+            pg = int(pg)
+        except (ValueError, KeyError):
+            continue
+        for name, pred in dets.items():
+            if pred(cn):
+                out[name].setdefault(book, set()).add(pg)
+    return out
+
+
+def affected_jsonl_lines(found: dict[str, dict[str, set[int]]], why: str = "seg check") -> list[str]:
+    """`affected_pages` 的结果 → 页级开关表同格式的 jsonl 行（cv `core/page_switch.py`：{"book","step","pages","set","why"}）。
+    step 固定 `seg_check`（不是流水线步骤，只表示由 seg check 检出）；`set` 写 `{"detector": 名}`，转页级开关时由用的人按修复项改写。"""
+    lines = []
+    for name, books in found.items():
+        for b, pages in sorted(books.items()):
+            if pages:
+                lines.append(json.dumps({"book": b, "step": "seg_check", "pages": _compress_pages(pages),
+                                         "set": {"detector": name}, "why": f"{name} 检测器 {why}"}, ensure_ascii=False))
+    return lines
 
 
 def montage(rows: list[dict], out: Path, limit: int = 60) -> int:
@@ -781,6 +922,7 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
                 cols = json.loads(f.read_text(encoding="utf-8"))["cells"]["columns"]
             except Exception:  # noqa: BLE001
                 continue
+            cover_cols = {col["col"] for col in cols if "cover_tpl" in (col.get("flags") or [])}   # 卷首题列（cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查
             for col in cols:
                 cw = {}
                 for k in col.get("cells", []):
@@ -803,6 +945,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
             except Exception:  # noqa: BLE001
                 continue
             for c2 in cs:
+                if c2["col"] in cover_cols:
+                    continue
                 for ch in c2.get("chars", []):
                     if ch.get("cell_type", "char") != "char" or ch.get("sub"):
                         continue
@@ -904,15 +1048,30 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         stale = {(int(r[1]), int(r[2])) for r in rows.get("pin_stale", []) if r[0] == b}
         pinned = {k for k in pinned_all[b] if (not pages or k[0] in pages) and k not in stale}
         allrows += aggregate(b, rows, pinned, cz, _skip_for(b, skip), head_pages, hint, noref_all.get(b, set()),
-                             clip_end_low=bool(book_config(ws).get("clip_end_low")))
-    n_nb = mark_nonbody(allrows, read_nonbody_for(books, ws))
-    allrows.sort(key=lambda r: (ORDER.get(r["处置"], 9), -r["结构分"], -r["装饰分"]))
-    fields = ["列", "类", "处置", "结构分", "装饰分", "各项", "例格"]
+                             clip_end_low=bool(book_config(ws).get("clip_end_low")),
+                             clip_only_look=book_config(ws).get("clip_only_look", True) is not False)
+    nonbody = read_nonbody_for(books, ws)
+    n_nb = mark_nonbody(allrows, nonbody)
+    scores: dict[str, float] = {}
+    no_add: set[str] = set()          # 点名跳过页、卷首页、非正文页上无旗的列不凭分数补行
+    for b in books:
+        sk = _skip_for(b, skip)
+        for (pg, c), v in col_scores(prod, b, pages).items():
+            if pg in sk:
+                continue
+            scores[f"{b}:{pg}:{c}"] = v
+            if pg <= head_pages or (b, pg) in nonbody:
+                no_add.add(f"{b}:{pg}:{c}")
+    score_look = book_config(ws).get("score_look")
+    allrows = apply_tiers(allrows, scores, float(score_look) if score_look not in (None, False, "") else None, no_add=no_add)
+    fields = ["列", "类", "处置", "档", "切对概率", "结构分", "装饰分", "各项", "例格"]
     with open(out / "列清单.tsv", "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, delimiter="\t", extrasaction="ignore")
         w.writeheader()
         w.writerows(allrows)
     write_col_geometry(books, pages, out / "格几何.tsv")
+    found = affected_pages(allrows)
+    (out / "受影响页.jsonl").write_text("\n".join(affected_jsonl_lines(found)) + ("\n" if any(v for d in found.values() for v in d.values()) else ""), encoding="utf-8")
     look = [r for r in allrows if r["处置"] in LOOK]
     n_img = montage(look, out, montage_limit) if look else 0
     cnt = collections.Counter(r["处置"] for r in allrows)
@@ -925,6 +1084,7 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
              "- 处置计数（按列）：" + ("，".join(f"{k} {v}" for k, v in cnt.most_common()) or "无"),
              "- 逐格 flags：" + ("，".join(f"{k} {v}" for k, v in flags.most_common()) or "无"),
              f"- 版式格数同、编号不同（判过）：{same} 列",
+             "- 受影响页（`受影响页.jsonl`，页级开关表格式）：" + ("，".join(f"{n} {sum(len(p) for p in d.values())} 页" for n, d in found.items()) or "无"),
              f"- 需看图列缩略图 {n_img} 列：`需看图_*.png`；各项检查原表在 `筛查/`", ""]
     if ruler_tsv:
         rl = list(csv.DictReader(open(ruler_tsv, encoding="utf-8"), delimiter="\t"))

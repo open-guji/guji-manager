@@ -27,6 +27,8 @@ def no_geom_pins(items: list[dict], books=None) -> list[dict]:
             continue
         if books and str(a.get("book")) not in books:
             continue
+        if (r.get("expected") or {}).get("layout") == "free":      # 页面坐标，格网链不读，也就没有「缺 geom」
+            continue
         g = ((r.get("input") or {}).get("column_basis") or {}).get("geom")
         if not isinstance(g, dict):
             out.append(r)

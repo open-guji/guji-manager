@@ -187,7 +187,8 @@ def plan_nochar(rows: list[dict], held: dict, notes_idx: dict[str, dict | None])
     return ok, skipped
 
 
-def build_nochar_events(rows: list[dict], *, batch: str, model: str, source_rev=None, seq0: int = 0, ts: str | None = None) -> list:
+def build_nochar_events(rows: list[dict], *, batch: str, model: str, source_rev=None, seq0: int = 0, ts: str | None = None,
+                        page_sha=None) -> list:
     """AI 判无字结案事件：`confirm`／`v=nochar_ack`／`level=ai`／`channel=llm`／`basis=ai_nochar`；只结案，不写 □、不删格、不进排除名单（Sheldon 12-06）。"""
     from ._cv import EventTarget, make_event
     from .feedback.majority import STEP
@@ -198,6 +199,9 @@ def build_nochar_events(rows: list[dict], *, batch: str, model: str, source_rev=
         payload = {"v": "nochar_ack", "level": "ai", "by": str(model), "channel": "llm", "basis": NOCHAR_BASIS,
                    "note": (r.get("why") or r.get("note_s") or "AI 两次独立判断都认为这格没有字")[:80]}
         anchor = {"v": 1, **({"source_rev": source_rev(book)} if source_rev and source_rev(book) is not None else {})}
+        ps = page_sha(r["id"]) if page_sha else None          # 本页产物戳串（page_cells_sha）；取不到不带
+        if ps:
+            anchor["page_sha"] = ps
         evs.append(make_event(batch, seq0 + i, "confirm", EventTarget(step=STEP, unit="cell", key=r["id"], book=book, anchor=anchor),
                               payload, actor="model", ts=ts))
     return evs
@@ -233,7 +237,12 @@ def cmd_nochar(a) -> int:
     if not ok:
         return 1
     gate = log._rev_gate()
-    evs = build_nochar_events(ok, batch=a.batch, model=a.model, source_rev=gate.rev)
+    _ps = None
+    if getattr(a, "products", None):          # 给了产物根才带页状态戳（--nochar 缺省不用产物根：照旧不带）
+        from .ruling_anchor import page_sha_of
+        _psc: dict = {}
+        _ps = lambda cell: page_sha_of(a.products, cell, _psc)  # noqa: E731
+    evs = build_nochar_events(ok, batch=a.batch, model=a.model, source_rev=gate.rev, page_sha=_ps)
     from .u_stamp import stamp_strict
     stamp_strict(evs)
     n = log.append(evs)

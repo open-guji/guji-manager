@@ -1,5 +1,6 @@
 """字格身份账（字格永久编号 u，CV0 T1）：对照、账、init／advance、cell_ref。"""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -95,11 +96,46 @@ def test_split_half_cells_first_read_keeps_u():
 
 
 def test_merge_keeps_smaller_u():
-    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "小"),
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "注"),
            Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "注")]
     new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "注")]
     m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
     assert m.map == {f"{B}:2:3:5": 8}
+    assert m.lineage == [{"u": 12, "into": 8}] and not m.merge_conflicts
+
+
+def test_merge_blank_blank_still_into():
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "□"), Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "□")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "□")]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
+    assert m.lineage == [{"u": 12, "into": 8}] and not m.merge_conflicts
+
+
+def test_merge_different_char_is_gone_and_reported():
+    """旧格有字、并进去的新格字不同：不记 into，记 gone，报出来（换包丢字，汉书 29 欽定四庫全書）。"""
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "定"),
+           Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "欽")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), "欽")]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
+    assert m.map == {f"{B}:2:3:5": 8}
+    assert m.lineage == [{"u": 12, "gone": True}]
+    assert m.merge_conflicts == [{"old": old[0].id, "char": "定", "into": f"{B}:2:3:5", "new_char": "欽", "u": 12}]
+
+
+def test_merge_ruling_on_blank_book_text_counts_as_char():
+    """书文 □ 但裁定有字（汉书 15 26:1:12：旧 11a「土」、11b「加」）：并成大字格，新字与某旧格裁定不同的那格不并。"""
+    old = [Cell(f"{B}:26:1:11a", (1020, 100, 1040, 150), "□", "土"),
+           Cell(f"{B}:26:1:11b", (1000, 100, 1020, 150), "□", "加")]
+    new = [Cell(f"{B}:26:1:12", (1000, 100, 1040, 150), "土")]
+    m = match_page(old, {old[0].id: 5267, old[1].id: 5278}, new, Ctr(20))
+    assert m.map == {f"{B}:26:1:12": 5267}
+    assert [x["u"] for x in m.merge_conflicts] == [5278] and m.merge_conflicts[0]["char"] == "加"
+
+
+def test_merge_unknown_new_char_not_judged():
+    old = [Cell(f"{B}:2:3:5a", (1020, 100, 1040, 150), "定"), Cell(f"{B}:2:3:5b", (1000, 100, 1020, 150), "欽")]
+    new = [Cell(f"{B}:2:3:5", (1000, 100, 1040, 150), None)]
+    m = match_page(old, {old[0].id: 12, old[1].id: 8}, new, Ctr(20))
     assert m.lineage == [{"u": 12, "into": 8}]
 
 
@@ -422,6 +458,7 @@ def test_sync_marks_unchanged_pack_and_labels_lines(fb, monkeypatch):
     from guji_manager.uid import promote
     monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
     calls = []
+    monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: "L1")   # 12-22 起推库的 sync 要核标签＝现行 main 包
     monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
     uid.init_from_book_text(B, *_char_cord({1: [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天")]}))
     import guji_manager.uid as U
@@ -438,7 +475,9 @@ def test_sync_marks_unchanged_pack_and_labels_lines(fb, monkeypatch):
     r = promote.sync(B, "L1", str(fb), products="local", reconfirm=True)
     assert r["status"] == "synced" and calls == ["pull", "push"]
     d2 = uid.Ledger.load(B).lines[-1]
-    assert d2["id"].startswith(d["id"] + "-") and d2["label"] == "L1" and d2["ts"] >= d["ts"]
+    # id＝uid-<册>-sync-<label 哈希>-<时间到秒>-<写者尾巴>[-<序号>]：同一秒才会多出序号，跨秒时间戳不同，所以只比到 label 哈希为止
+    base = d["id"].rsplit("-", 2)[0]
+    assert d2["id"].startswith(base + "-") and d2["id"] != d["id"] and d2["label"] == "L1" and d2["ts"] >= d["ts"]
     assert uid.verify(uid.Ledger.load(B)) == []
     assert promote.sync("volZ", "L1", None, products="local")["status"] in ("synced", "disabled")
 
@@ -521,9 +560,13 @@ def test_retire_into_maps_old_cell(tmp_path):
     old = ch([{"a": "164:3:1", "c": "三", "u": 1}, {"a": "164:3:2", "c": "經", "u": 2}])
     new = {**ch([{"a": "164:3:1", "c": "一", "u": 3}, {"a": "164:3:2", "c": "經", "u": 2}]),
            "u_retired": [{"u": 1, "into": 3}]}
+    # 12-22 起：并进去的旧格有真字、新格是别的字（三→一）不再当同格悄悄改字，旧格删并带 merge_conflict，新格新增
     t = cell_table_by_u(old, new)
     r = [x for x in t if x["old"] == "164:3:1"][0]
-    assert r["new"] == "164:3:1" and r["kind"] == "同格" and not [x for x in t if x["kind"] == "新增"]
+    assert r["kind"] == "删" and r["merge_conflict"] and [x for x in t if x["kind"] == "新增"]
+    # 字相同（或 same 判同字）照旧并成同格
+    new2 = {**ch([{"a": "164:3:1", "c": "叁", "u": 3}, {"a": "164:3:2", "c": "經", "u": 2}]), "u_retired": [{"u": 1, "into": 3}]}
+    assert [x for x in cell_table_by_u(old, new2, lambda a, b: {a, b} == {"三", "叁"}) if x["old"] == "164:3:1"][0]["kind"] == "同格"
     assert retire_into_line(led, [(1, 3)])[0] is None             # 重记不重复
 
 
@@ -740,3 +783,628 @@ def test_normalize_keeps_different_rows(fb):
     led = Ledger("1", fb / "1.jsonl", [a, b])
     r = normalize_ledger(led)
     assert len(led.lines) == 2 and not r["dropped"] and led.lines[1]["map"] == {"1:5:1:1": 1}
+
+
+def test_ledger_memo_follows_append_and_matches_scan():
+    """12-17：账的 current／cell_of／page 记住表（收单 draft 每条事件查一次，原来每次扫全册）；账行有增就得跟着变。"""
+    led = Ledger(B, Path("/nonexistent/uid.jsonl"), [])
+    l1 = make_line(B, 1, "sha1", {f"{B}:1:1:1": 10, f"{B}:1:1:2": 11}, ts="t1")
+    led.lines.append(l1)
+    assert led.cell_of(10) == f"{B}:1:1:1" and led.cell_of(99) is None
+    assert led.page(1) is l1 and led.current() == {f"{B}:1:1:1": 10, f"{B}:1:1:2": 11}
+    l2 = make_line(B, 1, "sha2", {f"{B}:1:1:1": 10, f"{B}:1:1:3": 12}, ts="t2")        # 同页换了切分：末行说了算
+    led.lines.append(l2)
+    assert led.cell_of(11) is None and led.cell_of(12) == f"{B}:1:1:3" and led.page(1) is l2
+    cur = led.current()
+    cur["x"] = 1                                                                      # 返回的是副本，改它不污染记住的表
+    assert "x" not in led.current() and "x" not in led.latest().get(1, {}).get("map", {})
+
+
+def test_verify_catches_stale_tail_row(fb):
+    """旧行（ts 更早）被追加到文件尾，会盖过同页较新的行：verify 要报（MBJ 册1 p113，12-16）。"""
+    led = Ledger.load(B)
+    new = make_line(B, 1, "s2", {f"{B}:1:1:1": 1})
+    old = make_line(B, 1, "s1", {f"{B}:1:1:1": 1})
+    new["ts"], old["ts"] = "2026-12-07T19:25:28Z", "2026-11-27T19:43:17Z"
+    led.append([new, old])
+    assert any("比同页更晚的行" in e for e in verify(Ledger.load(B)))
+
+
+def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
+    """12-22 康熙 03：旧 main 包（叠圈格并成单格）去 sync，会让较新切分里已有的号并掉／消失 → 停下，什么都不写不推；放行口 allow_retire。"""
+    from guji_manager.uid import promote
+    monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
+    monkeypatch.delenv("GUJI_UID_SYNC_ALLOW_RETIRE", raising=False)
+    MAINL = {"v": "Lnew"}
+    calls = []
+    monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: MAINL["v"])   # 12-22 起推库的 sync 要核标签＝现行 main 包：新旧两个包各自当 main 时轮流设
+    monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
+    import guji_manager._cv as _cv
+    monkeypatch.setattr(_cv, "ProductStore", lambda *a, **k: FakeStore())
+    monkeypatch.setattr("guji_manager.uid.booktext.required", lambda led: False)
+    two = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 250), "玄")]
+    uid.init_from_book_text(B, *_char_cord({1: two}))
+    split = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+             Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    sp_boxes = {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in split}
+    state = {"cells": split, "boxes": sp_boxes, "sha": "shaNew+p1"}
+
+    def cut(store, book, pg, with_chars=True):
+        c = state["cells"]
+        return source.PageCut(pg, state["sha"], c, {x.id: [x.box[0], x.box[1], x.box[2] - x.box[0], x.box[3] - x.box[1]] for x in c})
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: state["sha"])
+    monkeypatch.setattr(source, "from_products", cut)
+    r = promote.sync(B, "Lnew", str(fb), products="local")             # 新切分：拆格（split_from，没有合并）→ 正常入账
+    assert r["status"] == "entered" and r["entered"] == 1
+    before = len(uid.Ledger.load(B).lines)
+    calls.clear()
+    state.update(cells=two, sha="shaOld+p1")                           # 旧包：把拆开的并回单格
+    MAINL["v"] = "Lold"
+    r = promote.sync(B, "Lold", str(fb), products="local")
+    assert r["status"] == "blocked_retire" and (r["gone_u"] or r["into_u"])
+    assert len(uid.Ledger.load(B).lines) == before and calls == ["pull"]          # 没写账、没推
+    MAINL["v"] = "Lold"
+    r = promote.sync(B, "Lold", str(fb), products="local", allow_retire=True)     # 人工放行
+    assert r["status"] == "entered" and len(uid.Ledger.load(B).lines) == before + 1
+
+
+def test_advance_reports_reverted_pages(fb, monkeypatch):
+    """页已从切分 A 换到 B，再拿 A 入账＝退回旧切分：advance 报 reverted_pages（sync 据此停下）。"""
+    one = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    uid.init_from_book_text(B, *_char_cord({1: one}))
+    st = {"sha": "shaA+p1"}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(
+        pg, st["sha"], one, {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in one}))
+    assert uid.advance(B, FakeStore(), booktext=None)["reverted_pages"] == []
+    st["sha"] = "shaB+p1"
+    assert uid.advance(B, FakeStore(), booktext=None)["reverted_pages"] == []
+    st["sha"] = "shaA+p1"
+    assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["reverted_pages"] == [1]
+
+
+def test_advance_reports_stack_cells_merged_back(fb, monkeypatch):
+    """叠格保护：账里现行是叠格（.1/.2），包里是整格 → stack_pages 报出（sync 据此停下），不并回。"""
+    stacked = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2.1", (1000, 150, 1040, 175), "地"),
+               Cell(f"{B}:1:1:2.2", (1000, 175, 1040, 200), "玄")]
+    whole = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    st = {"cells": stacked, "sha": "shaS+p1"}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(
+        pg, st["sha"], st["cells"], {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in st["cells"]}))
+    uid.init_from_book_text(B, *_char_cord({1: stacked}))
+    assert uid.advance(B, FakeStore(), booktext=None)["stack_pages"] == []
+    st.update(cells=whole, sha="shaW+p1")
+    assert uid.advance(B, FakeStore(), booktext=None, dry_run=True)["stack_pages"] == [1]
+
+
+def test_retire_remaining_only_listed_u_pass(tmp_path):
+    from guji_manager.uid import promote as P
+    f = tmp_path / "r.tsv"
+    f.write_text("u\t理由\n# x\n5\t空号\n7 空号\n", encoding="utf-8")
+    allowed = P.load_retire_list(f)
+    assert allowed == {5, 7}
+    ok = P.retire_remaining({"gone_u": [5, 7], "into_u": [{"u": 5, "into": 9}]}, allowed)
+    assert not any(ok.values())
+    bad = P.retire_remaining({"gone_u": [5, 8], "into_u": [[9, 1]], "reverted_pages": [3]}, allowed)
+    assert bad["gone_u"] == [8] and bad["into_u"] == [[9, 1]] and bad["reverted_pages"] == [3]
+
+
+# ── 12-22 作废号不许复活：账里写 revived 之前查 book-text 的 u_retired（后汉书 03:127 的 12 格、04:120 的 u39616 撞过）──
+
+def _revive_scenario(fb, monkeypatch):
+    """账：旧切分（C0）入「天地玄」（1..3），换成新切分（C1）的一行少了「地」（u2 记 gone，同后汉书 adopt 退役后留下的行）；
+    同一份切分（C1）字块戳变了、cv 又切出「地」→ 以 C0 为底，advance 把 u2 配回来，记 revived。"""
+    cells3 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+              Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(cells3)}, boxes=bx(cells3)),
+                make_line(B, 1, "C1+p2", {cells3[0].id: 1, cells3[2].id: 3},
+                          boxes=bx([cells3[0], cells3[2]]), lineage=[{"u": 2, "gone": True}])])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p3")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p3", cells3, bx(cells3)))
+    return led
+
+
+def _bt(retired):
+    from guji_manager.uid import booktext as BT
+    return BT.BookTextState(path="fake", u_max=3, retired=set(retired))
+
+
+def test_advance_revive_refused_when_in_book_text_retired(fb, monkeypatch):
+    """后汉书 03:127：要复活的号在书文 u_retired 里 → 拒写（账一行不加），提示发新号。"""
+    from guji_manager.uid.booktext import ReviveInRetired
+    led = _revive_scenario(fb, monkeypatch)
+    n = len(led.lines)
+    for dry in (True, False):
+        with pytest.raises(ReviveInRetired, match="u_retired"):
+            uid.advance(B, FakeStore(), booktext=_bt({2}), dry_run=dry)
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_advance_revive_passes_when_not_retired_in_book_text(fb, monkeypatch):
+    """康熙 03 的正常复活：书文没作废这个号 → 照常记 revived。"""
+    _revive_scenario(fb, monkeypatch)
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    assert r["entered"] == 1 and r["via"].get("revived") == 1
+    led = Ledger.load(B)
+    assert led.page(1)["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True} in led.page(1)["lineage"]
+    assert verify(led) == []
+
+
+def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
+    from guji_manager.uid.booktext import ReviveInRetired
+    led = _revive_scenario(fb, monkeypatch)
+    n = len(led.lines)
+    with pytest.raises(ReviveInRetired, match="读不到 book-text"):
+        uid.advance(B, FakeStore(), booktext=None)
+    assert len(Ledger.load(B).lines) == n
+    monkeypatch.setenv("GUJI_UID_SKIP_RETIRED_CHECK", "1")        # 逃生口
+    assert uid.advance(B, FakeStore(), booktext=None)["entered"] == 1
+
+
+def test_check_revive_unit():
+    from guji_manager.uid.booktext import ReviveInRetired, check_revive
+    check_revive("x", [], None)                                   # 没有要复活的：不查
+    check_revive("x", [5], _bt({6}))
+    with pytest.raises(ReviveInRetired, match="发新号"):
+        check_revive("x", [5, 6], _bt({6}))
+
+
+# ── 12-22 拆页重拆换图：平移表 --shift（汉书 13/23、新唐书；CV0 提案，GM2 实现）──
+
+def _shift_scenario(monkeypatch, dx=106.0, grid=14):
+    """旧账一页 grid 格（竖排一列），新图把整页框右移 dx（旧坐标 + dx = 新坐标）；新切分是同样的格、框已在新坐标。"""
+    old = [Cell(f"{B}:1:1:{i + 1}", (1000, 100 + 60 * i, 1040, 150 + 60 * i), "天地玄黃宇宙洪荒日月盈昃"[i % 12]) for i in range(grid)]
+    new = [Cell(c.id, (c.box[0] - dx, c.box[1], c.box[2] - dx, c.box[3]), c.c) for c in old]   # 旧左−新左＝dx → 新＝旧−dx
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(old)}, boxes=bx(old))])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C9+p9")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "C9+p9", new, bx(new)))
+    return led
+
+
+def test_advance_stops_on_systematic_shift_without_table(fb, monkeypatch):
+    """整页框平移 106px、没给平移表：停（ShiftSuspect），账一行不加，提示补 --shift。"""
+    led = _shift_scenario(monkeypatch)
+    n = len(led.lines)
+    with pytest.raises(uid.ShiftSuspect, match="--shift"):
+        uid.advance(B, FakeStore(), booktext=None)        # 缺省（正式入账路径）整册停
+    assert len(Ledger.load(B).lines) == n
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)               # 执行机路径：只跳过该页、列出
+    assert list(r["shift_suspect"]) == [1] and len(Ledger.load(B).lines) == n
+
+
+def test_advance_with_shift_inherits_all_u_and_records_shift(fb, monkeypatch):
+    """给了平移表：旧框先平移再配，14 格全继承原号，账行记 shift；verify 过。"""
+    _shift_scenario(monkeypatch)
+    r = uid.advance(B, FakeStore(), booktext=None, shift={1: (-106.0, 0.0)})
+    assert r["entered"] == 1 and not r["gone_u"]
+    d = Ledger.load(B).page(1)
+    assert sorted(d["map"].values()) == list(range(1, 15)) and d["shift"]["dx"] == -106.0
+    assert verify(Ledger.load(B)) == []
+
+
+def test_advance_skip_shift_check_env(fb, monkeypatch):
+    _shift_scenario(monkeypatch)
+    monkeypatch.setenv("GUJI_UID_SKIP_SHIFT_CHECK", "1")
+    r = uid.advance(B, FakeStore(), booktext=None)
+    assert r["entered"] == 1                      # 逃生口：照旧入账（不平移，格会发新号）
+
+
+def test_load_shift_table_both_formats(tmp_path):
+    from guji_manager.uid.shift import load_shift_table
+    a = tmp_path / "a.tsv"
+    a.write_text("册\t页\tdx\tdy\n13\t2\t106\t0\n23\t6\t-5\t3\n", encoding="utf-8")
+    assert load_shift_table(a, "13") == {2: (106.0, 0.0)}
+    b = tmp_path / "b.tsv"
+    b.write_text("书\t册\t新页表\t页号\t页序\t类\t旧crop\t新crop\t旧sha\t新sha\n"
+                 "汉书\t13\tr1\t2\t0002a\t中缝\t[300, 10, 1, 1]\t[194, 10, 1, 1]\tx\ty\n"
+                 "新唐书\t13\tr1\t2\t0002a\t中缝\t[1, 1, 1, 1]\t[2, 2, 1, 1]\tx\ty\n", encoding="utf-8")
+    assert load_shift_table(b, "13", "汉书") == {2: (106.0, 0.0)}
+
+
+def test_load_shift_table_duplicate_page_errors(tmp_path):
+    """同页先后换过几次裁切框（汉书 13:0482b）：一页只许一行，出现第二行报错，并给出合成值供核对。"""
+    from guji_manager.uid.shift import load_shift_table
+    f = tmp_path / "c.tsv"
+    f.write_text("书\t册\t页\t旧crop\t新crop\n汉书\t13\t3\t[300, 10, 1, 1]\t[202, 10, 1, 1]\n汉书\t13\t3\t[202, 10, 1, 1]\t[66, 10, 1, 1]\n",
+                 encoding="utf-8")
+    with pytest.raises(SystemExit, match="一页只许一行") as e:
+        load_shift_table(f, "13", "汉书")
+    assert "dx=234" in str(e.value)
+    g = tmp_path / "d.tsv"
+    g.write_text("册\t页\tdx\tdy\n13\t3\t98\t0\n13\t3\t136\t0\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="第 3 页 2 行"):
+        load_shift_table(g, "13")
+
+
+def test_advance_shift_that_does_not_align_errors(fb, monkeypatch):
+    """平移量没让旧框对上新切分（如只给了最后一次的 98、真实是 234）：停，账一行不加。"""
+    led = _shift_scenario(monkeypatch, dx=106.0)
+    n = len(led.lines)
+    with pytest.raises(SystemExit, match="没让旧框对上"):
+        uid.advance(B, FakeStore(), booktext=None, shift={1: (-30.0, 0.0)})
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_advance_reports_book_text_u_over_ledger_umax(fb, monkeypatch, capsys):
+    """book-text 号（u_max 7）高过账 u_max（3）：发号照取大、结果带 u_max_gap，stderr 提示 set-umax；GUJI_UID_STRICT_UMAX=1 则停。"""
+    bt = _bt_scenario(fb, monkeypatch)
+    with monkeypatch.context() as m:
+        m.setenv("GUJI_UID_STRICT_UMAX", "1")
+        with pytest.raises(SystemExit, match="set-umax"):
+            uid.advance(B, FakeStore(), booktext=bt)
+    r = uid.advance(B, FakeStore(), booktext=bt)
+    assert r["u_max_gap"] == 4
+    assert "set-umax" in capsys.readouterr().err
+
+
+def test_set_umax_line_raises_ledger_umax(fb):
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    top = led.u_max()
+    line = make_line(B, 0, None, {}, lineage=[], src="set-umax")
+    line["u_max"] = top + 50
+    led.append([line])
+    led2 = Ledger.load(B)
+    assert led2.u_max() == top + 50 and verify(led2) == []
+    assert led2.current() == led.current()
+
+
+def test_rebind_restores_book_text_u_when_original_is_gone(fb):
+    """书文用 u1，账把该格换成 u9、u1 记 gone 没人用 → rebind 追加一行换回 u1、u9 记 gone；u1 在 u_retired 里则不动。"""
+    from guji_manager.uid import rebind
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 200, 1040, 250), "玄")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    last = led.page(1)
+    umap = dict(last["map"])
+    book_u = umap[f"{B}:1:1:2"]
+    for c_, k_ in zip(char["pages"][0]["columns"][0]["cells"], (f"{B}:1:1:1", f"{B}:1:1:2")):
+        c_["u"] = umap[k_]
+    umap[f"{B}:1:1:2"] = 99
+    led.append([make_line(B, 1, last["cells_sha"], umap, boxes=last.get("boxes"), chars=last.get("chars"),
+                          lineage=[{"u": book_u, "gone": True}, {"u": 99, "new": True}])])
+    lines, rep = rebind.plan(Ledger.load(B), char)
+    assert [x["cell"] for x in rep["换回"]] == [f"{B}:1:1:2"] and lines[0]["map"][f"{B}:1:1:2"] == book_u
+    char2 = dict(char, u_retired=[{"u": book_u, "gone": True}])
+    lines2, rep2 = rebind.plan(Ledger.load(B), char2)
+    assert not lines2 and "u_retired" in rep2["不动"][0]["why"]
+
+
+def test_verify_ignores_superseded_alias_row(fb):
+    """同页同 for_sha 的别名行有更新的一行取代它时，旧别名行里主行已没有的 u 不再报（脉经 2 册 p42，12-23）。"""
+    cells = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 200, 1040, 250), "玄")]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    led = Ledger.load(B)
+    main = led.page(1)
+    k1, k2 = list(main["map"])
+    old = make_line(B, 1, "X@alt1", {k1: main["map"][k1], k2: 99}, src="alt-view", ts="2026-12-05T00:00:00Z")
+    old.update(view="alt_cand", for_sha=main["cells_sha"])
+    led.append([old])
+    assert any("别名行有主行没有" in e for e in verify(Ledger.load(B)))
+    new = make_line(B, 1, "X@alt1", {k1: main["map"][k1], k2: main["map"][k2]}, src="alt-view", ts="2026-12-11T00:00:00Z")
+    new.update(view="alt_cand", for_sha=main["cells_sha"])
+    led2 = Ledger.load(B)
+    led2.append([new])
+    assert verify(Ledger.load(B)) == []
+
+
+def test_retire_plan_classify_keeps_used_and_referenced():
+    from guji_manager.uid.retire_plan import classify
+    r = classify([5, 6, 7, 8], {6}, {"决定": {7}, "待审": {7, 8}, "事件锚": set()})
+    assert r["可退"] == [5]
+    assert r["保留"] == {6: ["书文在用"], 7: ["决定", "待审"], 8: ["待审"]}
+
+
+def test_advance_skip_shift_suspect_enters_other_pages(fb, monkeypatch):
+    """疑似平移的页只跳过它自己（执行机收尾前本机入账用，CV0 12-23 汉书12 p36 一页拖得整册不入账、p20 带 u 裁定绑丢）。"""
+    led = _shift_scenario(monkeypatch)
+    old2 = [Cell(f"{B}:2:1:{i + 1}", (1000, 100 + 60 * i, 1040, 150 + 60 * i), "天地玄黃"[i % 4]) for i in range(4)]
+    new2 = old2[:1] + [Cell(f"{B}:2:1:{i + 1}", c.box, c.c) for i, c in enumerate(old2[1:], start=1)]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led.append([make_line(B, 2, "D0+p0", {c.id: 100 + i for i, c in enumerate(old2)}, boxes=bx(old2))])
+    prev_from = source.from_products
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1, 2])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C9+p9" if pg == 1 else "D9+p9")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: prev_from(store, book, pg) if pg == 1
+                        else source.PageCut(pg, "D9+p9", new2, bx(new2)))
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, dry_run=True)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True)
+    assert list(r["shift_suspect"]) == [1] and r["entered"] == 1
+    led2 = Ledger.load(B)
+    assert led2.page(1)["cells_sha"] == "C0+p0"                       # 可疑页没入
+    assert led2.page(2)["cells_sha"] == "D9+p9" and sorted(led2.page(2)["map"].values()) == [100, 101, 102, 103]
+
+
+def _pt(*rows):
+    return {"pages": [{"seq": s, "page": p, "sha256": sh, "src": src, "ops": ops} for s, p, sh, src, ops in rows]}
+
+
+def test_shift_from_tables():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("0462a", 36, "a", "s1:x", [{"crop": [2150, 368, 1802, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    new = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}]), ("0462b", 37, "b", "s1:x", [{"crop": [348, 368, 1802, 2608]}]))
+    assert shift_from_tables(old, new) == {36: (92.0, 0.0)}
+    assert shift_from_tables(old, new, {37}) == {}
+    new2 = _pt(("0462a", 36, "a2", "s1:x", [{"crop": [2058, 368, 1894, 2608]}, {"manual": "重裁", "by": "x"}]))
+    assert shift_from_tables(old, new2) == {36: (92.0, 0.0)}      # manual 只是说明
+
+
+def test_shift_from_tables_refuses_resize_and_new_source():
+    from guji_manager.uid.shift import shift_from_tables
+    old = _pt(("1a", 1, "a", "s1:x", [{"crop": [0, 0, 10, 10]}]))
+    with pytest.raises(ValueError, match="缩放"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:x", [{"crop": [5, 0, 10, 10]}, {"resize": [5, 5]}])))
+    with pytest.raises(ValueError, match="来源图变了"):
+        shift_from_tables(old, _pt(("1a", 1, "b", "s1:y", [{"crop": [5, 0, 10, 10]}])))
+
+
+
+
+def test_promote_path_stops_on_shifted_page(fb, monkeypatch):
+    """标 main／uidsync／hooks 不带旗调 advance：遇平移页必须停（不能只跳过照样标 main）。"""
+    _shift_scenario(monkeypatch)
+    import inspect
+    assert inspect.signature(uid.advance).parameters["skip_shift_suspect"].default is False
+    with pytest.raises(uid.ShiftSuspect):
+        uid.advance(B, FakeStore(), booktext=None, src="promote", label="x")
+
+
+def test_strict_shift_pins_fails_when_boxless_pin_on_skipped_page(fb, monkeypatch):
+    """严格模式：跳过平移页、页上有带 u 不带框的钉 → 失败且账不动；没有这类钉照常只跳过。"""
+    led = _shift_scenario(monkeypatch)
+    n = len(led.lines)
+    r = uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: [])
+    assert list(r["shift_suspect"]) == [1]
+    pin = [{"event": "evt_x", "key": f"{B}:1:1:3", "u": 3, "page": 1}]
+    with pytest.raises(uid.StrictShiftPinsFail) as ei:
+        uid.advance(B, FakeStore(), booktext=None, skip_shift_suspect=True, strict_shift_pins=lambda pg: pin if pg == [1] else [])
+    assert ei.value.code == 4 and ei.value.pages == [1] and "带 u 不带框" in ei.value.msg
+    assert len(Ledger.load(B).lines) == n
+
+
+def test_boxless_u_pins_on_pages_unit(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor, kind="confirm"):
+        return NS(id=i, kind=kind, target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "12:36:2:2", {"u": 6, "bbox": [1, 2, 3, 4]}),
+           ev("c", "12:20:8:15", {"u": 9}), ev("d", "13:36:2:1", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", lambda s, t: {})
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert [x["event"] for x in r] == ["a"]
+
+
+def test_boxless_u_pins_alias_book_segment(monkeypatch, tmp_path):
+    """册段是旧名（012）、别名时也要认到现册名；册段先收齐再一次 prefix_books（12-23 CV0）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import u_migrate as M, _cv
+    from guji_manager.uid import shift_pins as SP
+    def ev(i, key, anchor):
+        return NS(id=i, kind="confirm", target=NS(unit="cell", key=key, anchor=anchor))
+    evs = [ev("a", "12:36:2:1", {"u": 5}), ev("b", "012:36:2:2", {"u": 6}), ev("c", "99:36:2:3", {"u": 7})]
+    class FakeLog:
+        events_dir = tmp_path / "events"
+        def iter_all(self, raw=False): return iter(evs)
+    calls = []
+    def pb(segs, tbl):
+        calls.append(set(segs)); return {"012": "12", "12": "12"}
+    monkeypatch.setattr(_cv, "EventLog", FakeLog)
+    monkeypatch.setattr(M, "anchor_patch_ids", lambda fb, b: set())
+    monkeypatch.setattr(M, "books_table", lambda fb: {})
+    monkeypatch.setattr(M, "prefix_books", pb)
+    import guji_manager.feedback.levels as L
+    monkeypatch.setattr(L, "counts_as_pin", lambda e: True)
+    r = SP.boxless_u_pins_on_pages("12", [36])
+    assert sorted(x["event"] for x in r) == ["a", "b"] and len(calls) == 1 and calls[0] == {"12", "012", "99"}
+
+
+def test_advance_skips_blank_page_without_ledger(fb, monkeypatch):
+    """整页每格都标空（c=""）且账里没这页：不发号，记进 blank_pages；有字的页照常发号；c=None（没识字）不算空。"""
+    blank = [Cell("volQ:1:1:1", (1000, 100, 1040, 150), ""), Cell("volQ:1:1:2", (1000, 200, 1040, 250), "")]
+    text = [Cell("volQ:2:1:1", (1000, 100, 1040, 150), "天"), Cell("volQ:2:1:2", (1000, 200, 1040, 250), "")]
+    unknown = [Cell("volQ:3:1:1", (1000, 100, 1040, 150), None)]
+    cuts = {1: blank, 2: text, 3: unknown}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1, 2, 3])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: f"sha{pg}")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, f"sha{pg}", cuts[pg], {}))
+    r = uid.advance("volQ", FakeStore(), booktext=None, src="promote")
+    assert r["blank_pages"] == [1] and r["entered"] == 2
+    led = uid.Ledger.load("volQ")
+    assert led.page(1) is None and led.page(2) is not None and led.page(3) is not None
+    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")
+    assert uid.advance("volQ", FakeStore(), booktext=None, src="promote")["entered"] == 1
+
+
+def test_retire_pages_marks_gone_keeps_sha_and_blocks_in_use(fb):
+    from guji_manager.uid.cli import retire_pages_lines
+    from guji_manager.uid.ledger import verify
+    one = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    two = [Cell(f"{B}:2:1:1", (1000, 100, 1040, 150), "玄"), Cell(f"{B}:2:1:2", (1000, 150, 1040, 200), "黃")]
+    uid.init_from_book_text(B, *_char_cord({1: one, 2: two}))
+    led = uid.Ledger.load(B)
+    before = led.u_max()
+    us2 = set(led.page(2)["map"].values())
+    lines, probs = retire_pages_lines(led, [2], "看图空白", set(), {"决定": set()})
+    assert not probs and len(lines) == 1 and lines[0]["map"] == {} and {x["u"] for x in lines[0]["lineage"]} == us2
+    led.append(lines)
+    led = uid.Ledger.load(B)
+    assert verify(led) == [] and led.u_max() == before and us2 <= set(led.retired()) and led.page(1)["map"]
+    # 书文在用／有裁定挂着：整页不退
+    lines, probs = retire_pages_lines(led, [1], "x", {next(iter(led.page(1)["map"].values()))}, {})
+    assert lines == [] and "不退" in probs[0]
+
+
+def test_init_from_book_text_runs_first_bind_gate(fb, monkeypatch):
+    from guji_manager.uid import first_bind_gate as G
+    cells = [Cell(f"{B}:1:2:{i}", (1000, 100 * i, 1040, 100 * i + 50), c) for i, c in enumerate("甲乙丙丁", 1)]
+    char, cord = _char_cord({1: cells})
+    # 按格号记的裁定其实是隔壁一列的字（整页错一列）
+    monkeypatch.setattr(G, "load_rulings", lambda book: [(f"{B}:1:1:{i}", c) for i, c in enumerate("甲乙丙丁", 1)])
+    with pytest.raises(SystemExit):
+        uid.init_from_book_text(B, char, cord)
+    monkeypatch.setenv("GUJI_UID_FIRST_BIND_OK", "1")
+    monkeypatch.setenv("GUJI_UID_FIRST_BIND_WHY", "测试")
+    assert uid.init_from_book_text(B, char, cord)["cells"] == 4
+
+
+def test_mixed_pack_columns_detected():
+    """字块有 8 列有字、切分只有 7 列有格（候选包只盖了 cell_shrink／char_decide，row_segment 还是旧的）→ 拒入账。"""
+    assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7}, {1, 2, 3, 4, 5, 6, 7, 8})
+    assert source.mixed_columns({1, 2, 3}, {1, 2, 3}) is None
+    assert source.mixed_columns(set(), {1}) is None          # 没有一边的信息不拦
+    assert source.mixed_columns({1, 2, 3, 4, 5, 6, 7, 8}, {8}) is None   # 封面页：只有一列有字，不算混拼（三国志 14 p2／p54）
+
+
+def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch):
+    """cell_shrink 没有 manifest 上游记录：干跑只报 no_manifest_pages，真推账拒，写理由的环境变量可放行。"""
+    import pytest
+    cells = [Cell("2:3:1:1", (0, 0, 10, 10), "甲")]
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "shaZ")
+    monkeypatch.setattr(source, "from_products",
+                        lambda store, book, pg, with_chars=True: source.PageCut(pg, "shaZ", cells, {"2:3:1:1": [0, 0, 10, 10]}, no_manifest=True))
+    monkeypatch.delenv("GUJI_UID_NO_MANIFEST_WHY", raising=False)
+    r = uid.advance("2", object(), [3], root=tmp_path, booktext=None, dry_run=True)
+    assert r["no_manifest_pages"] == [3]
+    with pytest.raises(SystemExit):
+        uid.advance("2", object(), [3], root=tmp_path, booktext=None)
+    monkeypatch.setenv("GUJI_UID_NO_MANIFEST_WHY", "老产物无 manifest，已核过")
+    assert uid.advance("2", object(), [3], root=tmp_path, booktext=None)["entered"] == 1
+
+
+def test_text_fallback_needs_position():
+    """字兜底只凭字相同不挂：版心格 u19873「全」与正文 85:1:19b「全」两框不重叠、不同列 → 退旧发新（12-24 三国志 14）。"""
+    old = [Cell(f"{B}:85:8:5", (0, 0, 10, 10), "全")]
+    new = [Cell(f"{B}:85:1:19b", (500, 500, 510, 510), "全")]
+    m = match_page(old, {old[0].id: 19873}, new, Ctr(30000))
+    assert m.map == {f"{B}:85:1:19b": 30001} and {"u": 19873, "gone": True} in m.lineage
+    assert not m.via.get("text")
+    # 同列相邻、框没对上（补字后整列顺移）仍可兜底
+    old = [Cell(f"{B}:1:1:{i}", (0, i * 20, 10, i * 20 + 10), c) for i, c in enumerate("天地玄", 1)]
+    new = [Cell(f"{B}:1:1:{i}", (0, i * 20 + 500, 10, i * 20 + 510), c) for i, c in enumerate("天玄", 1)]
+    m = match_page(old, {c.id: 10 + i for i, c in enumerate(old)}, new, Ctr(30000))
+    assert m.map[f"{B}:1:1:1"] == 10
+
+
+def test_enter_page_zero_cell_row_falls_back(tmp_path):
+    """promote 按 0 格进账（旧号全记 gone）后再 advance：对照底取上一份有格的行，旧号复活，不重发新号（三国志 14 p2／p54）。"""
+    from guji_manager.uid import enter_page
+    from guji_manager.uid.source import PageCut
+    led = Ledger.load("9", tmp_path)
+    cid = "9:2:8:1"
+    box = {cid: [100, 100, 50, 50]}
+    led.lines.append(make_line("9", 2, "s1", {cid: 321}, boxes=box, chars={cid: "題"}))
+    led.lines.append(make_line("9", 2, "s0", {}, lineage=[{"u": 321, "gone": True}], src="promote"))
+    cut = PageCut(2, "s2", [Cell(cid, (100, 100, 150, 150), "題")], box)
+    d = enter_page(led, cut, Ctr(40000))
+    assert d["map"] == {cid: 321}
+    assert {"u": 321, "revived": True} in d["lineage"] and not any(x.get("gone") for x in d["lineage"])
+
+
+def test_rebind_alias_rows_follow_and_pending_blocks(tmp_path):
+    """uid rebind：主行 B→A 时别名行（alt-view）里的 B 同次换成 A，否则 verify 报「别名行有主行没有的 u」（三国志 9:104:1:8）；
+    账里该格的 B 挂着待审卡就不动（卡跟 u 走，WYG 12-25）。"""
+    from guji_manager.uid import rebind
+    from guji_manager.uid.ledger import verify
+    led = Ledger.load("9", tmp_path)
+    c1, c2 = "9:2:8:1", "9:2:8:2"
+    led.lines.append(make_line("9", 2, "s0", {c1: 5, c2: 6}, chars={c1: "題", c2: "目"}))
+    main = make_line("9", 2, "s1", {c1: 50, c2: 60}, chars={c1: "題", c2: "目"},
+                     lineage=[{"u": 5, "gone": True}, {"u": 6, "gone": True}])
+    led.lines.append(main)
+    v = make_line("9", 2, "s1@alt", {c1: 50, c2: 60}, src="alt-view")
+    v["view"] = "alt_cand"
+    v["for_sha"] = "s1"
+    v["ts"] = "2026-01-01T00:00:00Z"
+    v["id"] = v["id"] + "-alt_cand"
+    led.lines.append(v)
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:8:1", "u": 5, "c": "題"}, {"a": "2:8:2", "u": 6, "c": "目"}]}]}]}
+    lines, rep = rebind.plan(led, char)
+    assert len(rep["换回"]) == 2 and len(lines) == 2 and lines[1].get("view") == "alt_cand"
+    assert set(lines[1]["map"].values()) == {5, 6}
+    led.lines.extend(lines)
+    assert verify(led) == []
+    led2 = Ledger.load("9", tmp_path)
+    led2.lines.extend([led.lines[0], main, v])
+    lines3, rep3 = rebind.plan(led2, char, pending_u={50: "pi_x"})
+    assert [x["cell"] for x in rep3["换回"]] == [c2] and "待审卡" in rep3["不动"][0]["why"]
+
+
+def test_enter_page_retire_blank_row_is_not_fallen_back(tmp_path):
+    """uid retire-pages 有意退的空白页（src=retire-blank，map 空）：不当 promote 的 0 格行回退，旧号不复活（史記 12 页，12-25 SJ 核出）。"""
+    from guji_manager.uid import enter_page
+    from guji_manager.uid.source import PageCut
+    led = Ledger.load("9", tmp_path)
+    cid = "9:2:8:1"
+    box = {cid: [100, 100, 50, 50]}
+    led.lines.append(make_line("9", 2, "s1", {cid: 321}, boxes=box, chars={cid: "題"}))
+    led.lines.append(make_line("9", 2, "s0", {}, lineage=[{"u": 321, "gone": True, "why": "blank_page"}], src="retire-blank"))
+    cut = PageCut(2, "s2", [Cell(cid, (100, 100, 150, 150), "題")], box)
+    d = enter_page(led, cut, Ctr(40000))
+    assert d["map"] == {cid: 40001} and not any(x.get("revived") for x in d["lineage"])
+
+
+def test_rebind_plan_unretire_conditions(tmp_path):
+    """撤销误退役（uid rebind）：格、字没变、旧号 gone 且无人用 → 换回；字不同 → 不动。"""
+    from guji_manager.uid import rebind
+    led = Ledger.load("9", tmp_path)
+    c1, c2 = "9:2:8:1", "9:2:8:2"
+    led.lines.append(make_line("9", 2, "s0", {c1: 5, c2: 6}, chars={c1: "題", c2: "目"}))
+    led.lines.append(make_line("9", 2, "s1", {c1: 50, c2: 60}, chars={c1: "題", c2: "目"},
+                               lineage=[{"u": 5, "gone": True}, {"u": 6, "gone": True}]))
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:8:1", "u": 5, "c": "題"}, {"a": "2:8:2", "u": 6, "c": "日"}]}]}]}
+    lines, rep = rebind.plan(led, char)
+    assert [x["cell"] for x in rep["换回"]] == [c1] and "字不同" in rep["不动"][0]["why"]
+    assert lines[0]["map"][c1] == 5 and lines[0]["map"][c2] == 60
+
+
+def test_split_keeps_u_on_largest_overlap_kid():
+    """旧格一个整框，新切分补出细「一」在前、真字在后：旧号跟与旧框重叠最大的真字，不给读序最先的细条（脉经 4:62:3）。"""
+    old = [Cell(f"{B}:62:3:15", (1830, 2998, 2005, 3244), "針")]
+    new = [Cell(f"{B}:62:3:15", (1836, 3015, 1988, 3037), None), Cell(f"{B}:62:3:16", (1836, 3063, 1993, 3228), "針")]
+    m = match_page(old, {old[0].id: 14298}, new, Ctr(19857))
+    assert m.map[f"{B}:62:3:16"] == 14298 and m.map[f"{B}:62:3:15"] == 19858
+
+
+def test_split_halves_thin_one_before_real_char():
+    """脉经 6:11:9：旧夹注半格 17a「云」（高 135），新切分在它位置补出细「一」17a（高 15）、「云」挪到 18a：旧号跟「云」，不给先读的细「一」。"""
+    old = [Cell(f"{B}:11:9:17a", (710, 3253, 797, 3388), "云")]
+    new = [Cell(f"{B}:11:9:17a", (727, 3253, 796, 3268), None), Cell(f"{B}:11:9:18a", (711, 3308, 795, 3388), "云")]
+    m = match_page(old, {old[0].id: 1617}, new, Ctr(10545))
+    assert m.map[f"{B}:11:9:18a"] == 1617 and m.map[f"{B}:11:9:17a"] == 10546
+
+
+def test_split_halves_equal_keeps_first_read():
+    """寻常整格拆成两个夹注半格（大小相当）：照规范先读的一半沿用，不受上一条影响。"""
+    old = [Cell(f"{B}:5:3:7", (100, 100, 200, 300), "甲")]
+    new = [Cell(f"{B}:5:3:7a", (150, 100, 200, 300), "甲"), Cell(f"{B}:5:3:7b", (100, 100, 148, 300), "乙")]
+    m = match_page(old, {old[0].id: 77}, new, Ctr(1000))
+    assert m.map[f"{B}:5:3:7a"] == 77

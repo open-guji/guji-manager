@@ -179,7 +179,7 @@ def add_causes(cells: list[dict], products: Path, book: str, glyph_db: Path | No
                 c["pending_reason_kind"] = kd
         if r.get("detail"):
             c["pending_reason_cause_detail"] = r["detail"]
-        for k in ("grp", "refc"):
+        for k in ("grp", "refc", "refh"):
             if r.get(k):
                 c[k] = r[k]
     return doc["cells"]

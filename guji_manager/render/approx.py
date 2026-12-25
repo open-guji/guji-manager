@@ -20,6 +20,7 @@
 没勾）就撤掉——与 `feedback/lookup.human_chars` 同一套口径（不过绑定表，按编号认格）。
 """
 from __future__ import annotations
+from ..feedback.levels import counts_as_pin, is_human_truth
 from ..products_io import read_decide
 
 APPROX_MODES = ("sidecar", "inline_ids", "off")
@@ -47,7 +48,7 @@ def approx_marks(book: str, log=None) -> dict[str, dict]:
         if p.get("approx"):
             out[e.target.key] = {"shape": str(p["shape"]), "ids": (p.get("ids") or "").strip(),
                                  "note": (p.get("note") or "").strip(), "source": "human"}
-        elif e.actor == "user":
+        elif is_human_truth(e):
             out.pop(e.target.key, None)          # 人再定一次没勾近似 = 改口
     return out
 

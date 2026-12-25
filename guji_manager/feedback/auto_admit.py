@@ -79,14 +79,78 @@ def split_stale(pairs, db_path: str | None = None) -> tuple[list, list]:
     return keep, skip
 
 
+SKIP_LEDGER = "glyphdb_admit_skipped.jsonl"
+
+
+def _ledger_sig(log: EventLog, book: str, page: str) -> str:
+    """该册该页身份账最后一版的时间（跳过后账变了才值得再试）；读不到给空串。"""
+    import json
+    from pathlib import Path
+    p = Path(log.root) / "uid" / f"{book}.jsonl"
+    last = ""
+    try:
+        if p.exists():
+            for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if str(r.get("page")) == str(page):
+                    last = str(r.get("ts") or "")
+    except OSError:
+        pass
+    return last
+
+
+def _cell_of(e) -> tuple[str, str]:
+    parts = (e.target.key or "").split(":")
+    if parts and parts[0] == "v2":
+        parts = parts[1:]
+    return (e.target.book or (parts[0] if parts else "")), (parts[1] if len(parts) > 1 else "")
+
+
+def read_skips(log: EventLog) -> dict[str, dict]:
+    import json
+    from pathlib import Path
+    p = Path(log.root) / "consumed" / SKIP_LEDGER
+    out: dict[str, dict] = {}
+    if p.exists():
+        for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            out[r["event"]] = r
+    return out
+
+
+def record_skips(log: EventLog, events: dict[str, object], reasons: dict[str, str]) -> int:
+    """没绑上、没入库的事件：不记已消费，记进跳过账（原因＋当时的账版本），账没变就不每趟重试（GM2 12-23）。"""
+    import json
+    from datetime import datetime, timezone
+    from pathlib import Path
+    p = Path(log.root) / "consumed" / SKIP_LEDGER
+    p.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with p.open("a", encoding="utf-8") as f:
+        for eid, e in events.items():
+            b, pg = _cell_of(e)
+            f.write(json.dumps({"event": eid, "reason": reasons.get(eid, ""), "sig": _ledger_sig(log, b, pg), "ts": now},
+                               ensure_ascii=False) + "\n")
+    return len(events)
+
+
 def pending_pairs(log: EventLog, table) -> dict[str, list]:
-    """两个字形库消费者各自未记账的 (事件, 去向)，按时间序。"""
+    """两个字形库消费者各自未记账的 (事件, 去向)，按时间序。跳过账里记过、且那页身份账没变的不再重试。"""
     evs = sorted(log.iter_all(), key=replay_key)
+    skips = read_skips(log)
     out: dict[str, list] = {}
     for consumer in CONSUMER_IDS:
         done = log.consumed_ids(consumer)
-        out[consumer] = [(e, d) for e in evs if e.id not in done
-                         for d in table.destinations(e) if d.consumer == consumer]
+        pend = [e for e in evs if e.id not in done]
+        if consumer == "glyphdb_admit" and skips:
+            pend = [e for e in pend if e.id not in skips or skips[e.id].get("sig") != _ledger_sig(log, *_cell_of(e))]
+        out[consumer] = [(e, d) for e in pend for d in table.destinations(e) if d.consumer == consumer]
     return out
 
 
@@ -121,9 +185,12 @@ def admit_pending(log: EventLog | None = None, *, dry_run: bool = False, consume
                 continue
             res = fns[consumer](pairs, **consumer_kw)
             bad = _failed_ids(consumer, pairs, res.errors)
+            skip_why = {i: w for i, w in (getattr(res, "skip_ids", None) or [])}
+            if skip_why:
+                record_skips(log, {e.id: e for e, _ in pairs if e.id in skip_why}, skip_why)
             seen: dict = {}
             for e, _ in pairs:
-                if e.id not in bad:
+                if e.id not in bad and e.id not in skip_why:
                     seen.setdefault(e.id, e)
             n = log.mark_consumed(consumer, seen.values(), note=NOTE) if seen else 0
             out[consumer] = {**res.to_dict(), "marked": n, "left": sorted(bad),

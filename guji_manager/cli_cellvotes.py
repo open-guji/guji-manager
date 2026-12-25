@@ -483,6 +483,17 @@ def cmd_draft(args) -> None:
     if unbound:
         _print(f"旧人裁在现行产物上没生效（绑定不是 valid／rebound 到本格）{len(unbound)} 格：不算「已有人裁」，这些格的票照写新事件"
                + "（" + "、".join(f"{a} {why}" for a, why in unbound[:8]) + ("…" if len(unbound) > 8 else "") + "）")
+    try:                                      # 册名折叠名单：点名格的旧票不写事件（脉经 1:14:9:16b，12-23）；对所有书生效
+        from . import fold_hold as _FH
+        from .config_lint import data_dir as _dd
+        _hold = _FH.load(_dd(None))
+    except Exception:  # noqa: BLE001
+        _hold = {}
+    if _hold:
+        _held = [v for v in votes if _FH.blocks(_hold, _FH.cell_key(args.book, str(v.get("a") or "")), v.get("ts"))]
+        if _held:
+            _print(f"册名折叠名单挡下旧票 {len(_held)} 张（不写事件）：" + "、".join(sorted({str(v.get('a')) for v in _held})[:8]))
+            votes = [v for v in votes if v not in _held]
     check = _box_checker(args.book, Path(args.cord), args.tol) if args.cord else None
     from .charnorm import load_norm
     ai_exempt = None
@@ -580,6 +591,26 @@ def ai_voter_gate(meta: dict, rows: list[dict]) -> list[str]:
     return bad
 
 
+from .decision_consume import drop_already_written, drop_unchanged_confirms  # noqa: E402
+
+
+def _existing_decisions(book: str, confirms: bool = False) -> list[dict]:
+    """中心库该册的决定行（读失败返回空＝不去重，宁可重写不漏写）。"""
+    try:
+        from pathlib import Path as _P
+        from ._cv import workspace_id
+        from .decisions_client import DecisionsClient
+        ws = workspace_id(_P(os.environ.get("GUJI_WORKSPACE") or "."))
+        dc = DecisionsClient()
+        out = []
+        for b in {book, book.lstrip("0") or book, book.zfill(2)}:
+            out += [d for d in dc.iter(ws, book=b) if confirms or d.get("kind") != "confirm"]
+        return out
+    except BaseException as e:  # noqa: BLE001
+        _print(f"⚠ 跨批去重读不到中心库决定（{type(e).__name__}）：不去重")
+        return []
+
+
 def cmd_write(args) -> None:
     from ._cv import batches_root, feedback_root, verdicts_root
     from ._cv import EventLog
@@ -604,6 +635,24 @@ def cmd_write(args) -> None:
     if not rows:
         _print("没有可写的格")
         return
+    if any((r.get("v") or (r.get("payload") or {}).get("v")) not in (None, "confirm") for r in rows):
+        rows, dup = drop_already_written(args.book, rows, _existing_decisions(args.book))
+        if dup:
+            _print(f"（跨批去重：{len(dup)} 格的同类同字票中心库已有，不重写：{'、'.join(dup[:6])}{'…' if len(dup) > 6 else ''}）")
+        if not rows:
+            _print("没有可写的格（都已在库）")
+            return
+    if os.environ.get("GUJI_CELLVOTES_REWRITE_CONFIRM") != "1" and any(
+            (r.get("v") or (r.get("payload") or {}).get("v")) == "confirm" for r in rows):
+        ex = _existing_decisions(args.book, confirms=True)
+        if ex:                                   # 读不到库就不去重（宁可重写）
+            rows, dup = drop_unchanged_confirms(rows, ex)
+            if dup:
+                _print(f"（confirm 兜底去重：{len(dup)} 格中心库最新人裁已是同字，不重写：{'、'.join(dup[:6])}{'…' if len(dup) > 6 else ''}；"
+                       "要带新锚重写设 GUJI_CELLVOTES_REWRITE_CONFIRM=1）")
+            if not rows:
+                _print("没有可写的格（都已在库）")
+                return
     bad = ai_voter_gate(meta, rows)
     if bad and not os.environ.get(ALLOW_HUMAN_FILE_ENV):
         raise SystemExit(f"AI 会话从票文件写票，{len(bad)} 格的投票人名不带 -AI（会被记成人裁）：{'、'.join(bad[:10])}"
@@ -739,6 +788,51 @@ def cmd_migrate(args) -> None:
            f"票 {res.n_votes_in} → 迁出 {len(res.votes)}、没迁 {sum(res.reasons('票').values())}  → {args.out}/report.md")
 
 
+def cmd_ledger(args) -> None:
+    """换图页人裁出账：新旧两版页表里图变了的页，其上每条人裁都要有去处（迁到／回待审／作废），合计须等于原条数；对不上 exit 1。
+    只读。先 `cellvotes migrate --out <目录>`，再 `cellvotes ledger vol04 --book-id <书> --old-rev A --source-rev B --report <目录>`。"""
+    import re
+    from ._cv import feedback_root
+    from ._cv import EventLog
+    from .datastore import sources as S
+    from .feedback import page_ledger as L
+    miss = [k for k in ("book_id", "old_rev", "source_rev") if not getattr(args, k)]
+    if miss:
+        raise SystemExit("ledger 要 " + "、".join("--" + k.replace("_", "-") for k in miss))
+    m = re.fullmatch(r"vol(\d+)", args.book)
+    if not m:
+        raise SystemExit(f"ledger 的册 id 要像 vol05：{args.book}")
+    vol, src = S.norm_vol(m[1]), S._client()
+    old = S.read_table(src, args.book_id, vol, int(args.old_rev))
+    new = S.read_table(src, args.book_id, vol, int(args.source_rev))
+    changed = L.changed_pages(old, new)
+    if args.events:
+        events = [json.loads(line) for f in args.events for line in Path(f).read_text(encoding="utf-8").splitlines() if line.strip()]
+    else:
+        events = [e.model_dump(mode="json") for e in EventLog(feedback_root()).iter_all(raw=True)]
+    hits = L.human_on_changed(events, args.book, changed)
+    moved, pend = L.read_report(Path(args.report)) if args.report else (None, None)
+    led = L.account(hits, moved, pend)
+    msg = L.message(args.book, changed, led, bool(args.report))
+    oth = L.others_on_changed(events, args.book, changed)
+    if oth:
+        msg += "；另有非人裁事件（不计入出账）：" + "、".join(f"{k} {n}" for k, n in sorted(oth.items()))
+    if args.pins:
+        pins = [json.loads(x) for x in Path(args.pins).read_text(encoding="utf-8").splitlines() if x.strip()]
+        msg += f"；整列手钉落在换图页上 {L.pins_on_changed(pins, changed)} 条（按列号绑，换图后要整体改号）"
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        with open(out / "ledger.tsv", "w", encoding="utf-8") as f:
+            f.write("事件id\t旧格键\t页\t去处\t锚特征\t理由\n")
+            for r in led["rows"]:
+                f.write(f"{r['id']}\t{r['key']}\t{r['page']}\t{r['dest']}\t{r['锚特征']}\t{r['理由']}\n")
+        (out / "changed_pages.json").write_text(json.dumps(changed, ensure_ascii=False, indent=1), encoding="utf-8")
+    _print(msg)
+    if led["total"] and (not args.report or not led["ok"]):
+        raise SystemExit(1)
+
+
 def cmd_rebase(args) -> None:
     """换图源（页号格号不变）后的人裁事件换算提案（逻辑在 `feedback/source_rebase.py`）。只读：不写事件、不写库。"""
     import re
@@ -786,7 +880,7 @@ def cmd_rebase(args) -> None:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("cellvotes", help="网站精校页投票 → 人裁事件：draft（只读出草稿）| write（写入并消费）| migrate（换图源迁票提案，只读）| rebase（页号不变的换图源：人裁锚换算提案，只读）")
-    p.add_argument("action", choices=["draft", "write", "migrate", "rebase"])
+    p.add_argument("action", choices=["draft", "write", "migrate", "rebase", "ledger"])
     p.add_argument("book", help="cv 册 id，如 vol04")
     p.add_argument("dir", nargs="?", default=None, help="write：draft 的输出目录")
     p.add_argument("--site-book", help="draft：网站书 id，如 96mid1ogzk")
@@ -825,6 +919,9 @@ def add_parser(sub) -> None:
     p.add_argument("--min-iou", type=float, default=0.5, help="migrate：IoU 门槛，低于它的不迁（缺省 0.5）")
     p.add_argument("--new-rev", default=None, help="migrate：迁出的票改写成这个待审单 rev（缺省不改）")
     p.add_argument("--book-id", default=None, help="rebase：网站书 id（页表在 R2 的 <书>/<册>/r<rev>.json），如 96mid1ogzk")
+    p.add_argument("--old-rev", default=None, help="ledger：旧页表 rev（新的用 --source-rev）")
+    p.add_argument("--pins", default=None, help="ledger：manual-cells 的 items.jsonl，单列落在换图页上的整列手钉条数")
+    p.add_argument("--report", default=None, help="ledger：migrate --out 的输出目录（读 id_map.tsv、pending.tsv）；不给＝还没迁，有人裁就停")
     p.add_argument("--no-consume", action="store_true", help="write：只写不消费")
     p.add_argument("--no-cache-check", action="store_true",
                    help="write：不核本地字块缓存（缺省对草稿涉及的页跑 cache verify --fix，缓存与产物根对不上就拒写）")
@@ -844,6 +941,8 @@ def cmd_cellvotes(args) -> None:
         cmd_migrate(args)
     elif args.action == "rebase":
         cmd_rebase(args)
+    elif args.action == "ledger":
+        cmd_ledger(args)
     else:
         if not args.dir or not args.batch or not args.reviewer:
             _print("错误：write 要 <目录> --batch --reviewer（缺：" + "、".join(

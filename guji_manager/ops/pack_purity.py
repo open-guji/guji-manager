@@ -41,6 +41,80 @@ def code_mixed(status: dict) -> dict[str, int]:
     return out
 
 
+def _page_no(k) -> int | None:
+    try:
+        return int(str(k).lstrip("pP"))
+    except ValueError:
+        return None
+
+
+def code_mixed_pages(status: dict) -> dict[str, list[int]]:
+    """同 ``code_mixed``，但给页号：{步: [代码对不上的页]}（页单放行要按页分）。"""
+    out: dict[str, list[int]] = {}
+    for sid, d in (status.get("steps") or {}).items():
+        pg = sorted(n for k, p in (d.get("pages") or {}).items()
+                    if p.get("status") == "stale" and not p.get("upstream_stale")
+                    and str(p.get("reason") or "").startswith(CODE_REASONS)
+                    and (n := _page_no(k)) is not None)
+        if pg:
+            out[sid] = pg
+    return out
+
+
+def load_page_list(path: str | Path, book_name: str | None = None, vol: str | None = None) -> dict:
+    """页单文件（TSV，表头「书 册 页 …」，如 ai-team domain/CV/A22/重跑前必补钉清单-1224/868漏字页-册页-定稿.tsv）
+    → {file, sha256, pages: [本册的页]}。放宽「同一册不能混用新旧 cv 版本」只认这份文件里的页，不写死名单、
+    交单时带文件和哈希（GUJI-868，用户 12-23 22:15 PST 答「只重认漏字页」）。
+    ``book_name`` 给了只取该书的行（册号两种写法按数值认）；``vol`` 给了只取该册。"""
+    import hashlib
+    p = Path(path)
+    raw = p.read_bytes()
+    rows = [ln.rstrip("\n").split("\t") for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+    if not rows or rows[0][:3] != ["书", "册", "页"]:
+        raise ValueError(f"页单 {p.name} 表头应以「书 册 页」开头，现在是 {rows[0][:3] if rows else '空'}")
+    def _v(x: str) -> str:
+        return str(int(x)) if x.strip().isdigit() else x.strip()
+    pages = sorted({int(r[2]) for r in rows[1:]
+                    if len(r) >= 3 and r[2].strip().isdigit()
+                    and (book_name is None or r[0].strip() == book_name)
+                    and (vol is None or _v(r[1]) == _v(str(vol)))})
+    return {"file": p.name, "sha256": hashlib.sha256(raw).hexdigest(), "pages": pages}
+
+
+def split_by_list(mixed_pages: dict[str, list[int]], allowed: set[int] | frozenset[int]) -> tuple[dict[str, int], dict[str, list[int]]]:
+    """代码对不上的页按页单分：→ ({步: 名单外页数}, {步: [名单内页]})。名单外的仍算混版本（照旧拦）。"""
+    outside: dict[str, int] = {}
+    inside: dict[str, list[int]] = {}
+    for sid, pgs in mixed_pages.items():
+        out_n = sum(1 for g in pgs if g not in allowed)
+        in_p = [g for g in pgs if g in allowed]
+        if out_n:
+            outside[sid] = out_n
+        if in_p:
+            inside[sid] = in_p
+    return outside, inside
+
+
+def page_versions(book_dir: Path, pages) -> dict[str, str]:
+    """各页产物是哪版 cv 跑的：读 ``<册>/*/_manifest.jsonl`` 里该页各步行的 ``cv_version``，取定字步（char_decide／seed_admit）优先。
+    → {页号: 版本}；读不到的页不写。"""
+    want = {int(g) for g in pages}
+    out: dict[str, str] = {}
+    for step in ("char_decide", "seed_admit", "context_decide"):
+        mp = Path(book_dir) / step / "_manifest.jsonl"
+        if not mp.exists():
+            continue
+        for ln in mp.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            n = _page_no(r.get("key"))
+            if n in want and r.get("cv_version") and str(n) not in out:
+                out[str(n)] = str(r["cv_version"])
+    return out
+
+
 def _read_json(p: Path):
     try:
         return json.loads(p.read_text(encoding="utf-8"))
@@ -80,9 +154,12 @@ def verdict(mixed: dict[str, int], src: dict) -> bool:
     return not mixed and src.get("status") not in ("mismatch", "unknown")
 
 
-def check(book_id: str, products_root: Path, src=None) -> dict:
+def check(book_id: str, products_root: Path, src=None, page_list: dict | None = None) -> dict:
     """存包前的整册检查（只读）。要装着跑这份产物的 cv、本机有册 yaml 与数据目录；
-    页表取不到（离线）就只比 rev。返回写进产物包 manifest 的 `purity`。"""
+    页表取不到（离线）就只比 rev。返回写进产物包 manifest 的 `purity`。
+
+    ``page_list``（``load_page_list`` 的结果）：只有名单里的页允许与整册不是同一版 cv（GUJI-868 混版整册包）。
+    名单内的页记进 ``purity.mixed_allowed``（文件名、哈希、页、各页版本），名单外照旧算混版本（``code_mixed``、会拦标 main）。"""
     from .._cv import core_cv_version as CV
     from .._cv import load_book
     from .._cv import Engine
@@ -91,7 +168,16 @@ def check(book_id: str, products_root: Path, src=None) -> dict:
     book = load_book(book_id)
     eng = Engine(book, load_pipeline(default_pipeline_id(book)), log=lambda s: None)
     pages = book.resolve_pages("all")
-    mixed = code_mixed(eng.status(pages=pages, code_ok=False))
+    st = eng.status(pages=pages, code_ok=False)
+    mixed = code_mixed(st)
+    allowed_info = None
+    if page_list and page_list.get("pages"):
+        mixed, inside = split_by_list(code_mixed_pages(st), set(page_list["pages"]))
+        if inside:
+            allow_pgs = sorted({g for v in inside.values() for g in v})
+            allowed_info = {"file": page_list.get("file"), "sha256": page_list.get("sha256"), "pages": allow_pgs,
+                            "steps": {k: len(v) for k, v in inside.items()},
+                            "versions": page_versions(Path(products_root) / book_id, allow_pgs)}
 
     table = None
     yaml_rev = getattr(book, "source_rev", None)
@@ -105,9 +191,12 @@ def check(book_id: str, products_root: Path, src=None) -> dict:
             table = None
     srcc = source_check(Path(products_root) / book_id, yaml_rev, table,
                         raw_name=lambda pg: book.raw_path(pg).name)
-    return {"pure": verdict(mixed, srcc), "code_mixed": mixed, "source": srcc,
-            "pages": len(pages), "cv_version": CV.describe()[0],
-            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    out = {"pure": verdict(mixed, srcc), "code_mixed": mixed, "source": srcc,
+           "pages": len(pages), "cv_version": CV.describe()[0],
+           "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if allowed_info:
+        out["mixed_allowed"] = allowed_info
+    return out
 
 
 from .._cv import describe_purity as describe  # noqa: E402,F401  —— 再导出：cli_products 标 main／存包打印用 PP.describe；实现在低层 datastore.packs（标 main 也要用，不能反向依赖 ops）

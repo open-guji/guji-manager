@@ -17,6 +17,7 @@
 .cell .opts button.sel{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .cell .pk{width:3em;font:600 18px/1 var(--font-glyph);text-align:center}
 .cell.v-a,.cell.v-b{border-color:var(--ok)}.cell.v-neither{border-color:var(--bad);background:var(--bad-bg)}
+.batch{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}.batch .lab{color:var(--muted);font-size:13px}.batch button{padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}.batch button.ch{font-weight:600}
 .cell.v-unclear{border-style:dashed}.cell.v-seg{border-color:#b7791f}
 </style>
 /*SHELL*/
@@ -49,7 +50,15 @@ function paint(box,c){
 function render(){
   st.page=Math.min(Math.max(0,st.page),NP-1);
   const L=$("list");L.textContent="";
-  for(const pr of D.pairs.slice(st.page*P,(st.page+1)*P)){
+  const pg=D.pairs.slice(st.page*P,(st.page+1)*P);
+  // 整页批量：本页所有没点过的格一键同判（A＝各对的左字，B＝右字；不动已点的格）
+  {const tb=document.createElement("div");tb.className="batch pgbatch";
+   const lab=document.createElement("span");lab.className="lab";lab.textContent="本页没点的格：";tb.appendChild(lab);
+   const mkp=(v,t)=>{const b=document.createElement("button");b.type="button";b.textContent=t;
+     b.onclick=()=>{for(const pr of pg)for(const c of pr.cells)if(!S.raw(c.id))setV(c.id,v,"");render()};return b};
+   tb.append(mkp("a","全选 A（各对左字）"),mkp("b","全选 B（各对右字）"),mkp("unclear","全看不清"));
+   L.appendChild(tb);}
+  for(const pr of pg){
     const box=document.createElement("div");box.className="card";
     const hd=document.createElement("div");hd.className="ph";
     const pa=document.createElement("div");pa.className="pair";pa.append(document.createTextNode(pr.a),(()=>{const i=document.createElement("i");i.textContent="对";return i})(),document.createTextNode(pr.b));
@@ -57,6 +66,15 @@ function render(){
     hd.append(pa,mt);
     if(pr.diff){const d=glyphBox(pr.diff,{size:64,label:"差异区",dims:false});d.title="两字刻例差异最大的区域";hd.appendChild(d)}
     box.append(hd,strip("A",pr.a,pr.ex_a||[]),strip("B",pr.b,pr.ex_b||[]));
+    // 整组批量：这一对的所有格一键同判（只动没点过的格；「清除整组」撤掉这一对全部点选）
+    if(pr.cells.length>1){
+      const bt=document.createElement("div");bt.className="batch";
+      const lab=document.createElement("span");lab.className="lab";lab.textContent=`整组 ${pr.cells.length} 格：`;bt.appendChild(lab);
+      const mkb=(v,t,cls)=>{const b=document.createElement("button");b.type="button";b.textContent=t;if(cls)b.className=cls;
+        b.onclick=()=>{for(const c of pr.cells){const x=S.raw(c.id);if(v==="clear"){if(x)setV(c.id,null)}else if(!x)setV(c.id,v,"")}render()};return b};
+      bt.append(mkb("a","全是 "+pr.a,"ch"),mkb("b","全是 "+pr.b,"ch"),mkb("neither","全都不是"),mkb("unclear","全看不清"),mkb("clear","清除整组"));
+      box.appendChild(bt);
+    }
     const g=document.createElement("div");g.className="cells";
     for(const c of pr.cells){
       const b=document.createElement("div");b.title=c.id;

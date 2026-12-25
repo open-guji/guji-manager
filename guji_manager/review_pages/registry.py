@@ -20,16 +20,19 @@ class PageType:
 
 
 PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
-    PageType("char_card", "一字一卡（第一次进库字确认）", "char_card.tpl.html", "1.6.9",
+    PageType("char_card", "一字一卡（第一次进库字确认）", "char_card.tpl.html", "1.7.0",
              "L01、L03 冷启动；同字头一张卡，看 3–5 个样例，其余跟随；逐格点选（切分/改字/看不清/对），每点即存"),
-    PageType("char_grid", "字形快审表（全对点错）", "char_grid.tpl.html", "1.4.3",
+    PageType("char_grid", "字形快审表（全对点错）", "char_grid.tpl.html", "1.5.0",
              "参校字＝库首位的格；默认全对只点不对（史记冷启动 GUJI-750）"),
     PageType("pair_whitelist", "字对白名单抽样", "group_decide.tpl.html", "1.3.3",
              "N01、V01、越过参校本；按字组各抽 30 格带前后文，逐格点同字/不同字/看不清，每组页尾显示同字率，再定组结论（pair.py）",
              options=("同字", "不同字", "不确定"), doc_prefix="review_pair"),
-    PageType("variant_compare", "异体/差异对比（终稿 vs 另一版本，按字对聚类）", "group_decide.tpl.html", "1.1.1",
+    PageType("variant_compare", "异体/差异对比（终稿 vs 另一版本，按字对聚类）", "group_decide.tpl.html", "1.2.0",
              "拿另一版本（如维基文库 Page: 版）逐字对比终稿后的差异；按（终稿字，另本字）聚类，每格看图点 终稿对／另本对／都可以（异体不分）／看不清，也可整组一键标记（全唐文 11-19）",
              options=("终稿对", "另本对", "异体都可", "要逐格看"), doc_prefix="review_vc"),
+    PageType("class_pick", "异体整簇判（每组先选这一类是哪个字，再挑例外）", "group_decide.tpl.html", "1.0.0",
+             "一组一类（如某异体对的放行格）：段首两张对照字形，先选「这一类是两个字中的哪一个」（可预选、可选混着／看不清），再把个别不同的格点成例外／看不清；"
+             "结果每组一份 {key,pick,marks:{格号:exc|unclear}}；复用 group_decide 模板（康熙异体方向 12-22）", options=("A", "B", "混着", "看不清"), doc_prefix="review_cp2"),
     PageType("codepoint", "码位定夺", "codepoint.tpl.html", "2.3.1",
              "V02（原 Z06）、V01、M 类；按组看图定夺：每字一行原书字块＋已认/整理本数，定统一作某字／分开·互认（follow_ref 双向）"
              "／分开·不同字／合并到别的字（全唐文码位页 11-01–11-04 并入，见 codepoint.py）；2.2 起字体缺字的候选可带字形图 glyphs",
@@ -46,6 +49,10 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "判 照维基改／我方是／手改（填目标文本）／看不清；没判的不能翻页；结果 `punct-judge-apply` 出判定 tsv，"
              "并按 ZM apply.py 的 dec_book／dec_pt 格式各出一份（见 punct_judge.py）",
              options=("wiki", "ours", "edit", "unclear"), doc_prefix="review_punct"),
+    PageType("entity_dynasty", "实体朝代审（AI 推定朝代只作参考，逐条人判）", "entity_dynasty.tpl.html", "1.0.0",
+             "A12 无朝代人物（GUJI-831）：每条一卡，显示名、所系 Work 与著录、AI 推定朝代＋依据＋把握档（仅参考）；"
+             "用户判 采纳／改为（选朝代）／非人物／外国人／无法判；非人物与外国人单列；不判不能翻页；结果 `entity-dynasty-apply` 出判定 tsv，不写库",
+             options=("adopt", "edit", "nonperson", "foreign", "unknown"), doc_prefix="review_entdyn"),
     PageType("seg_cause", "切分归因看图", "seg_cause.tpl.html", "1.3.0",
              "S01–S04；按页成卡，列该页待审格，定切分错/切对了不是切分/特殊页型/看不出；输入来自 review/seg_causes.py（切分归因）",
              options=("切分错", "切对了不是切分", "特殊页型", "看不出"), doc_prefix="review_seg"),
@@ -57,6 +64,11 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "切字 benchmark 银标抽查、整列验收；各列从右到左叠格框，点并字/劈字/框歪的格标红，整列没问题翻页记全对；"
              "结果用 colcheck-apply 导出（见 col_check.py）",
              options=("ok", "bad", "unsure"), doc_prefix="review_colcheck"),
+    PageType("line_check", "按行判（整列原图画格框，整行对／逐格改字）", "line_check.tpl.html", "1.0.0",
+             "一行一条：整列原图叠各格框，旁边写这一行该读的整句（如全上古文卷首署名行「烏程嚴可均校輯」）；点「整行对」给每格各记一条人裁，"
+             "哪格不对点那格填字、看不清点看不清；改字行置前并标「原字→新字」；每格结果带 ws/vol/page/u(或原因)/bbox_page/页表 rev/原图 sha256；"
+             "结果用 linecheck-apply 导出（见 line_check.py）",
+             options=("ok", "wrong", "unclear"), doc_prefix="review_linecheck"),
     PageType("cut_check", "逐格切线审查（一格一图带上下半格，点不准的切线）", "cut_check.tpl.html", "1.5.0",
              "切字 benchmark L2 层：字与字之间的切点；一屏原书一列，每格上下各带半个邻格、画上下切线，点图上半/下半标那条切线不准，"
              "列首尾与边框之间、左右宽窄不审；结果用 cutcheck-apply 导出（见 cut_check.py）",
@@ -65,7 +77,7 @@ PAGE_TYPES: dict[str, PageType] = {p.key: p for p in [
              "cv 2e 框形态识别与去框的评测集（CV2 12-08）：每格一张字块图，标形状、四边、位置、连字；有「去框后」图再标 干净／残框／伤字；"
              "结果 `doc` 字段 shape/sides/role/touch/after，收回后进 dataset cut-frame-shape",
              options=("shape", "sides", "role", "touch", "after"), doc_prefix="review_frameshape"),
-    PageType("near_pair", "形近字对比卡（两字各摆库刻例，待审格居中）", "near_pair.tpl.html", "1.1.1",
+    PageType("near_pair", "形近字对比卡（两字各摆库刻例，待审格居中）", "near_pair.tpl.html", "1.2.0",
              "L4 同字聚合后的形近对（畫/書、全/今、文/又…）；选 A/B/都不是/看不清/切分有问题，点即存；"
              "可带 near_shape 差异区高亮；结果经 `pair_audit` 出 relabel/confirm 事件",
              options=("a", "b", "neither", "unclear", "seg"), doc_prefix="review_np"),

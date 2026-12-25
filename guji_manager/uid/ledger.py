@@ -31,7 +31,7 @@ from pathlib import Path
 
 KIND = "uid_ledger"
 VERSION = 1
-_CELL = re.compile(r"^(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[a-z]*)$")
+_CELL = re.compile(r"^(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[a-z]*)(?:\.(?P<stack>[1-9]))?$")
 
 
 class UidMissing(KeyError):
@@ -58,6 +58,22 @@ def default_root() -> Path:
 
 def ledger_path(book: str, root: Path | str | None = None) -> Path:
     return Path(root) / f"{book}.jsonl" if root else default_root() / f"{book}.jsonl"
+
+
+def ledger_book_name(book: str, root: Path | str | None = None) -> str:
+    """账里实际的册名：``book`` 原样有账就用原样；否则按数值找同号的唯一一本（001／01／1 混写，12-25 SGW：三位册号的书
+    basis-supplement 全跳，因 ``_vol`` 归一成 1、账键是 001）。同号有两本以上＝册名混用，报错不猜；没有账＝原样返回（调用方走「册没账」旧路）。"""
+    b = str(book)
+    d = Path(root) if root else default_root()
+    if (d / f"{b}.jsonl").exists():
+        return b
+    from ..volkey import cmp_key           # 册号比较统一走 volkey（GM4 12-25），这里只管「账目录里实际叫什么」
+    if not d.is_dir() or cmp_key(b) == b and not b.isdigit():
+        return b
+    same = sorted(f.stem for f in d.glob("*.jsonl") if cmp_key(f.stem) == cmp_key(b))
+    if len(same) > 1:
+        raise ValueError(f"册 {book} 在账目录里有多个同号账 {same}，册名混用，不猜")
+    return same[0] if same else b
 
 
 def line_id(book: str, page: int, cells_sha: str | None, umap: dict) -> str:
@@ -244,16 +260,37 @@ class Ledger:
     def exists(self) -> bool:
         return bool(self.lines)
 
+    def _memo(self) -> dict:
+        """按账行（条数＋最后一行）记住「页→末行」「现行格号→u」「u→格号」三张表。
+
+        收单（``guji collect`` 的 draft）对每条人裁事件调一次 ``cell_of``／``page``，原来每次都从头排序、合并整册的账
+        （殿本册 01 一趟约 2.3 万次、每次扫全册）；12-17 起 text_decision 的人裁并进事件（约 6 倍），一册 draft 从 2 分钟变 5 分钟，
+        殿本整趟超 55 分钟被杀（GM4 查出、GM2 修）。账行有增减（``append``、换 ``lines``）就重算，同一账多次查只算一次。"""
+        lines = self.lines
+        key = (id(lines), len(lines), id(lines[-1]) if lines else 0)
+        m = self.__dict__.get("_memo_")
+        if m is not None and m["key"] == key:
+            return m
+        latest: dict[int, dict] = {}
+        for d in lines:
+            if not is_view(d):
+                latest[int(d["page"])] = d
+        cur: dict[str, int] = {}
+        for _, d in sorted(latest.items()):
+            cur.update({k: int(v) for k, v in d["map"].items()})
+        rev: dict[int, str] = {}
+        for k, v in cur.items():
+            rev.setdefault(v, k)
+        m = {"key": key, "latest": latest, "current": cur, "rev": rev}
+        self.__dict__["_memo_"] = m
+        return m
+
     def latest(self) -> dict[int, dict]:
         """页 → 该页最后一行（不算 ``view`` 别名行，见 ``is_view``）。"""
-        out: dict[int, dict] = {}
-        for d in self.lines:
-            if not is_view(d):
-                out[int(d["page"])] = d
-        return out
+        return dict(self._memo()["latest"])
 
     def page(self, page: int) -> dict | None:
-        return self.latest().get(int(page))
+        return self._memo()["latest"].get(int(page))
 
     def by_sha(self, page: int, cells_sha: str) -> dict | None:
         hit = None
@@ -285,12 +322,24 @@ class Ledger:
                     out[int(x["u"])] = {"u": int(x["u"]), "gone": True}
         return out
 
+    def retired_why(self) -> dict[int, str]:
+        """作废号的可选原因码：u → why（lineage 行 ``{u, gone:true, why}``，取最后一次记的；后来复活／改记无 why 的不算）。
+        不进 ``retired()``（它直接写进 char 的 u_retired，char 不许加字段）。旧账没有 why → 空。"""
+        out: dict[int, str] = {}
+        for d in self.lines:
+            for x in d.get("lineage") or []:
+                if x.get("revived") or "into" in x:
+                    out.pop(int(x["u"]), None)
+                elif x.get("gone"):
+                    if x.get("why"):
+                        out[int(x["u"])] = str(x["why"])
+                    else:
+                        out.pop(int(x["u"]), None)
+        return out
+
     def current(self) -> dict[str, int]:
         """全册现行 格号 → u（各页最后一行合起来）。"""
-        out: dict[str, int] = {}
-        for _, d in sorted(self.latest().items()):
-            out.update({k: int(v) for k, v in d["map"].items()})
-        return out
+        return dict(self._memo()["current"])
 
     def u_map(self, page: int | None = None, *, full: bool = False) -> dict[str, int]:
         """现行 格号 → u；``page`` 给了只取那一页。格号缺省是 book-text 的 ``a``（``页:列:格[ab]``，不带册前缀），
@@ -310,10 +359,9 @@ class Ledger:
         return (ds[-2] if len(ds) > 1 else None), ds[-1]
 
     def cell_of(self, u: int) -> str | None:
-        for k, v in self.current().items():
-            if v == int(u):
-                return k
-        return None
+        """u 的现址（册:页:列:格）。只认主切法（advance/promote）行：``view``（alt-view 备选切法）行的格号整体偏 1–3 格，
+        不进这里；写 evidence.cell_now／刻例改键一律用它，不要自己 order by ts 取每页最新一行（12-23 脉经 75 条写错的原因）。"""
+        return self._memo()["rev"].get(int(u))
 
     def history(self, u: int) -> list[dict]:
         """u 的来历：在哪些行出现过、谱系里的事。"""
@@ -385,6 +433,9 @@ def verify(led: Ledger) -> list[str]:
     by_page: dict[int, list[dict]] = {}
     for d in led.lines:
         if is_view(d):                   # 别名行不进前后链；它的 u 必须都是同页主行在用的
+            if any(x is not d and is_view(x) and int(x["page"]) == int(d["page"]) and x.get("view") == d.get("view")
+                   and x.get("for_sha") == d.get("for_sha") and (x.get("ts") or "") > (d.get("ts") or "") for x in led.lines):
+                continue                 # 同页同种同 for_sha 已有更新的别名行：旧的被取代，不再核（脉经 2 册 p42，12-23）
             main = next((x for x in reversed(led.lines) if not is_view(x) and int(x["page"]) == int(d["page"])
                          and x.get("cells_sha") == d.get("for_sha")), None)
             if main is None:
@@ -402,4 +453,9 @@ def verify(led: Ledger) -> list[str]:
             lost = sorted({int(v) for v in a["map"].values()} - keep - gone)
             if lost:
                 errs.append(f"第 {pg} 页 {a['id']} → {b['id']}：{len(lost)} 个 u 没有去处 {lost[:5]}")
+    for pg, ds in by_page.items():       # 末行必须是同页 ts 最大的：旧行被合并追加到文件尾会让账错取旧切分（MBJ 册1 p113，12-16）
+        newest = max(d.get("ts") or "" for d in ds)
+        if (ds[-1].get("ts") or "") < newest:
+            errs.append(f"第 {pg} 页末行 {ds[-1]['id']}（ts {ds[-1].get('ts')}）比同页更晚的行（ts {newest}）早："
+                        f"旧行排在文件尾，现行被错取；按 ts 稳定排序后重压缩（见 memory uid-ledger-tail-order）")
     return errs

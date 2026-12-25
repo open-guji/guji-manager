@@ -6,9 +6,13 @@
     guji decision consumed <ws> <ver> <id> [<id> ...]   # 落到 dev 之后标记
     guji decision pull <ws> [--full]                    # 中心库 → 本机 decisions/<册>.jsonl（cv 读的缓存；db pull 也会做）
     guji decision push <ws>                             # 本机 decisions/pending → 中心库（db push 也会做）
-    guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
+    guji decision consumed-sweep <书ID> [--apply] [--vols 册,册] [--legacy] [--ai]   # 待落地的决定同 book-text 现文本逐格比，一致的标 consumed（land-web 落完字自己会标，这是补标）
+    guji decision ai-gap <书ID…> [--vols 册,册] [--out f.json]              # 只读：AI 放行格数／漏落进 book-text 格数（按 seq 拉 ai／human／reader 行到本机再算）
     guji decision consumed-audit <书ID> [--reset] [--vols 册,册]            # 兜底核对：标了 consumed 的格 book-text 里是不是真是那个字（--reset 撤回对不上的标记）
     guji decision from-events <ws> <事件文件…> [--dry-run]   # 旧写法的出口：feedback/events/*.jsonl 里的 confirm 行交 text_decision 并从文件拿掉（db push 因此拒收时跑）
+    guji decision exclusions <ws> [--apply] [--add] [--by-key]   # 排除名单对账：同格最新人裁字裁撤掉较早的图片格／非字／破损排除行（缺省只演练）
+    guji decision reanchor <ws> <旧id…> [--apply]   # 给已有人裁补 source_rev 另写一份（新 id <旧id>~ra），不改字／level／时间；缺省演练
+    guji decision from-artifact <ws> <点选表.tsv> [--apply]   # 用户在 artifact 页点选 → 人裁（必带页面链接＋点选记录；缺省演练）
     guji decision submit <ws> <book> --u N --kind confirm --value 字 --cell-key 册:页:列:行 --by 名 [--model]   # 脚本写一条
 """
 from __future__ import annotations
@@ -21,9 +25,10 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
+    p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
     p.add_argument("--book")
     p.add_argument("--u", type=int)
     p.add_argument("--level")
@@ -35,18 +40,37 @@ def add_parser(sub):
     p.add_argument("--full", action="store_true", help="pull：不看上次进度，整表重取")
     p.add_argument("--cell-key", help="submit：单字决定必带（Worker v0.1.33 起缺则 400），如 02:51:2:3")
     p.add_argument("--model", action="store_true", help="submit：以模型身份写（level=ai）")
-    p.add_argument("--dry-run", action="store_true", help="from-events：只数不写")
+    p.add_argument("--dry-run", action="store_true", help="from-events／push：只数不写（其余子命令不支持，给了直接报错）")
     p.add_argument("--apply", action="store_true", help="consumed-sweep：真标（缺省只演练，只数）")
+    p.add_argument("--ai", action="store_true", help="consumed-sweep：连 AI 级放行一起查，只读提醒（强制不标；看 waiting＝推库后没落进 book-text 的 AI 放行，补落走 land-web --include-ai）")
+    p.add_argument("--out", help="ai-gap：完整结果（含漏落明细）写到这个 json")
+    p.add_argument("--fill-ids", help="ai-gap：空位可补的决定行 id 写到这个文件")
+    p.add_argument("--reviewed-list", help="ai-gap：已复核批干跑清单（tsv）")
+    p.add_argument("--skip-vols", help="ai-gap／consumed-sweep --ai：跳过这些册（暂缓册，逗号分隔）")
+    p.add_argument("--revoked-dir", action="append", default=[], help="ai-gap／consumed-sweep --ai：已撤放行存档目录")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
+    p.add_argument("--add", action="store_true", help="exclusions：也报告「最新人裁是图片格／非字／破损，名单里却没有行」的格（只报告）")
+    p.add_argument("--by-key", action="store_true", help="exclusions：来源事件没有 u、只能按格号对的也撤（缺省只列待核）")
     return p
 
 
+#: 支持 --dry-run 的子命令；其余收到 --dry-run 一律报错（12-23 04:05Z push 没传干跑、真推了 988g25ri0x 3 条）
+DRY_RUN_ACTIONS = ("from-events", "push")
+
+
 def cmd_decision(args) -> int:
+    if getattr(args, "dry_run", False) and args.action not in DRY_RUN_ACTIONS:
+        raise SystemExit(f"decision {args.action} 不支持 --dry-run（只有 {'、'.join(DRY_RUN_ACTIONS)} 支持）；"
+                         "consumed-sweep 等用 --apply 控制，缺省只演练")
     dc = DecisionsClient(branch=args.branch)
     a = args.args
+    if args.action == "exclusions":
+        return _exclusions(args, a[0])
     if args.action == "list":
+        if args.u is not None and not args.book:
+            raise SystemExit("decision list --u 必须同时给 --book：u 每册各自编号，不带册会串册")
         n = 0
         for d in dc.iter(a[0], book=args.book, u=args.u, level=args.level, confirmed=False if args.unconfirmed else None):
             print(json.dumps(d, ensure_ascii=False))
@@ -63,13 +87,31 @@ def cmd_decision(args) -> int:
             print(json.dumps(d, ensure_ascii=False))
     elif args.action == "consumed":
         print(dc.mark_consumed(a[0], a[2:], a[1]))
+    elif args.action == "ai-gap":
+        from . import decision_ai_gap as G
+        return G.main(list(a) + (["--vols", args.vols] if args.vols else []) + (["--out", args.out] if getattr(args, "out", None) else [])
+                      + (["--fill-ids", args.fill_ids] if args.fill_ids else []) + (["--skip-vols", args.skip_vols] if args.skip_vols else [])
+                      + (["--reviewed-list", args.reviewed_list] if args.reviewed_list else [])
+                      + [x for d in args.revoked_dir for x in ("--revoked-dir", d)])
     elif args.action in ("consumed-sweep", "consumed-audit"):
         from . import decision_consume as DC
         vols = {x.strip() for x in (args.vols or "").split(",") if x.strip()} or None
-        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy) if args.action == "consumed-sweep"
+        if args.ai and args.action == "consumed-sweep":      # AI 级：不看 consumed，按 seq 全量比；--apply 只标「现文本已是这个字」的现行 AI 行
+            from . import decision_ai_gap as G
+            sk = {x.strip() for x in (args.skip_vols or "").split(",") if x.strip()}
+            res = G.sweep_ai(a[0], apply=args.apply, vols=vols, skip_vols=sk, revoked=G.load_revoked(*args.revoked_dir))
+            print(json.dumps(res, ensure_ascii=False, indent=1))
+            return 0
+        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy, **({"levels": ("human", "reader", "ai")} if args.ai else {})) if args.action == "consumed-sweep"
                else DC.audit(a[0], reset=args.reset, vols=vols))
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 1 if args.action == "consumed-audit" and res["bad"] and not args.reset else 0
+    elif args.action == "reanchor":           # 给已有人裁补锚（source_rev）另写一份，只补锚不改字；缺省演练
+        from . import reanchor
+        return reanchor.run(a[0], list(a[1:]), apply=args.apply)
+    elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
+        from . import artifact_human
+        return artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
     elif args.action == "from-events":
         from . import decisions_sync
         print(json.dumps(decisions_sync.divert_event_files(a[0], a[1:], branch=args.branch, client=dc, dry_run=args.dry_run), ensure_ascii=False))
@@ -77,11 +119,33 @@ def cmd_decision(args) -> int:
         from pathlib import Path
         from . import decisions_sync
         res = (decisions_sync.pull(Path("."), a[0], branch=args.branch, client=dc, full=args.full) if args.action == "pull"
-               else decisions_sync.push_pending(Path("."), a[0], branch=args.branch, client=dc))
+               else decisions_sync.push_pending(Path("."), a[0], branch=args.branch, client=dc, dry_run=args.dry_run))
         print(json.dumps(res, ensure_ascii=False))
     else:
         d = dc.submit(a[0], a[1], u=args.u, kind=args.kind, value=args.value, cell_key=args.cell_key, by=args.by, caller_kind="model" if args.model else "script")
         print(json.dumps(d, ensure_ascii=False))
+    return 0
+
+
+def _exclusions(args, ws: str) -> int:
+    """排除名单对账（``ops/exclusion_reconcile``）：名单取当前工作区（``-w`` 或 ``GUJI_WORKSPACE``）的 ``config/crop_exclusions.jsonl``。"""
+    from ._cv import exclusions_path
+    from .ops import exclusion_reconcile as XR
+    ex = exclusions_path()
+    res = XR.run(ws, ex, apply_=args.apply, add=args.add, by_key=args.by_key)
+    pl = res.pop("plan")
+    print(f"{ws} 排除名单 {res['rows']} 行（{ex}）：撤 {res['retire']}、待核（按格号）{res['review']}、保留 {res['keep']}、"
+          f"无法比较 {res['skipped']}" + (f"、缺行 {res['missing']}" if args.add else ""))
+    for k, tag in (("retire", "撤"), ("review", "待核")):
+        for p in pl[k]:
+            print(f"  {tag} {XR.brief(p)}")
+    for p in pl["missing"]:
+        w = p["winner"]
+        print(f"  缺行 {w.get('book')} u{w.get('u')} {w.get('cell_key')} 最新人裁 {w.get('kind')}（{w.get('id')} {w.get('ts')}）")
+    if args.apply:
+        print(f"已改本机名单（撤到 crop_exclusions_retired.jsonl）：{res.get('retired', 0)} 行；之后 guji db push 推回中心库，名单一变各册 seed_admit 会按指纹过期")
+    elif res["retire"]:
+        print("（只是演练；加 --apply 才改）")
     return 0
 
 

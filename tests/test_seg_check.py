@@ -96,7 +96,7 @@ def test_defect_and_uniform_rows():
             "page_pitch": [("b", 4, 1, 0.85, " 本页格高 100px")],
             "half_width": [("b", 4, 2, 1, "6ab 差0.6 本册半格宽 50px")]}
     agg = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
-    assert agg == {"b:3:1": "需钉子", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
+    assert agg == {"b:3:1": "单旗CLIP·看图", "b:3:2": "带框线·看图", "b:3:3": "公用清格", "b:4:1": "需钉子", "b:4:2": "需钉子"}
 
 
 def test_cut_through_is_structural():
@@ -249,9 +249,9 @@ def test_clip_end_low_only_demotes_when_switched_on():
                        ("b", 5, 3, "clipped", "1 同字墨高 0.78 宽 0.98（参照 16 个） 边线压墨 0.00 端首")],
         "edge_ink": [], "edge_frame_only": [],
     }
-    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_only_look=False)}
     assert off == {"b:5:1": "需钉子", "b:5:2": "需钉子", "b:5:3": "需钉子"}
-    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True)}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_end_low=True, clip_only_look=False)}
     assert on == {"b:5:1": "末格切笔·边线无墨", "b:5:2": "需钉子", "b:5:3": "需钉子"}
 
 
@@ -296,6 +296,26 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
         {"slot": 7, "sub": None, "char": "好", "admit": False}]}]}}))
     rows = seg_check.jz_geo_rows(["068"], None, tmp_path)
     assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
+
+
+def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
+    """卷首题列（cv cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查；同页非题列照查（汉书38:2:2、40:2:1，P1）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "038"
+    for d in ("row_segment", "cell_shrink", "char_decide"):
+        (b / d).mkdir(parents=True)
+    (b / "row_segment" / "p0002.json").write_text(json.dumps({"cells": {"columns": [
+        {"col": 2, "flags": ["roster", "cover_tpl"], "cells": []}, {"col": 3, "flags": ["roster"], "cells": []}]}}))
+    chars = [{"slot": 5, "sub": None, "cell_type": "char", "bbox_col": [10, 0, 330, 170]}]
+    (b / "cell_shrink" / "p0002.json").write_text(json.dumps({"char_index": {"columns": [
+        {"col": 2, "chars": chars}, {"col": 3, "chars": chars}]}}))
+    adm = {"slot": 5, "sub": None, "char": "翔", "admit": False}
+    (b / "char_decide" / "p0002.json").write_text(json.dumps({"char_decide": {"columns": [
+        {"col": 2, "chars": [adm]}, {"col": 3, "chars": [adm]}]}}))
+    rows = seg_check.jz_geo_rows(["038"], None, tmp_path)
+    assert [(r[1], r[2], r[3]) for r in rows] == [(2, 3, "JZFLAT")]
+
 
 
 def test_frame_flags_not_cosmetic():
@@ -361,10 +381,68 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
 def test_mark_nonbody_and_page_suspects():
     from guji_manager import seg_check as sc
     rows = [{"列": "32:120:1", "处置": "需钉子"}, {"列": "32:120:2", "处置": "版式不符"}, {"列": "32:120:3", "处置": "需钉子"},
-            {"列": "32:121:1", "处置": "需钉子"}, {"列": "32:5:1", "处置": "公用清格"}]
+            {"列": "32:121:1", "处置": "需钉子"}, {"列": "32:5:1", "处置": "公用清格"}, {"列": "32:120:4", "处置": "公用清格"}]
     sus = sc.page_suspects(rows)
     assert sus == [("32", 120, 3, ["1", "2", "3"])]       # 同页 3 列结构类才算整页型
-    assert sc.mark_nonbody(rows, {("32", 120)}) == 3
+    assert sc.mark_nonbody(rows, {("32", 120)}) == 4      # 含 120 页只有装饰旗（Lh 等）的公用清格列
     assert [r["处置"] for r in rows[:3]] == [sc.NONBODY_ACT] * 3 and rows[0]["原处置"] == "需钉子"
+    assert rows[5]["处置"] == sc.NONBODY_ACT and rows[5]["原处置"] == "公用清格"
     assert rows[3]["处置"] == "需钉子" and rows[4]["处置"] == "公用清格"
     assert sc.page_suspects(rows) == []                    # 非正文页不再算结构列
+
+
+def test_clip_only_column_is_downgraded_to_look():
+    """只带 CLIP 的列降成「单旗CLIP·看图」（汉书35 人核 7/7 好）；CLIP＋任何几何类旗仍是需钉子；关了开关回到需钉子。"""
+    rows = {"seg_defect": [("b", 6, 1, "clipped", "21 同字墨高 0.77"),
+                           ("b", 6, 2, "clipped", "21 同字墨高 0.77"), ("b", 6, 2, "merged", "3 同字墨高 1.6")]}
+    on = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set())}
+    assert on == {"b:6:1": "单旗CLIP·看图", "b:6:2": "需钉子"}
+    off = {r["列"]: r["处置"] for r in sc.aggregate("b", rows, set(), {}, skip=set(), clip_only_look=False)}
+    assert off == {"b:6:1": "需钉子", "b:6:2": "需钉子"}
+
+
+def test_affected_pages_clip_geom():
+    import json as _j
+    rows = [
+        {"列": "b:5:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "PITCH": 1})},
+        {"列": "b:6:2", "处置": "单旗CLIP·看图", "各项": _j.dumps({"CLIP": 1, "FOR": 1})},      # 单旗：不算
+        {"列": "b:7:3", "处置": "需钉子", "各项": _j.dumps({"HALF": 1})},                      # 无 CLIP：不算
+        {"列": "b:8:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},
+        {"列": "b:9:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},
+        {"列": "b:10:1", "处置": "需钉子", "各项": _j.dumps({"CLIP": 1, "CUT": 1})},
+        {"列": "b:11:1", "处置": "卷首页", "各项": _j.dumps({"CLIP": 1, "TALL": 1})},            # 卷首页排除
+    ]
+    found = sc.affected_pages(rows)
+    assert found == {"clip_geom": {"b": {5, 8, 9, 10}}}
+    lines = [_j.loads(x) for x in sc.affected_jsonl_lines(found)]
+    assert lines == [{"book": "b", "step": "seg_check", "pages": [5, "8-10"], "set": {"detector": "clip_geom"},
+                      "why": "clip_geom 检测器 seg check"}]
+
+
+def test_col_scores_reads_cut_gate_pages(tmp_path):
+    d = tmp_path / "b" / "cut_gate"
+    d.mkdir(parents=True)
+    (d / "p0003.json").write_text(json.dumps({"row_segment_gate_manifest": {"columns": [
+        {"col": 1, "col_score": 0.62}, {"col": 2}, {"col": 3, "col_score": 0.995}]}}), encoding="utf-8")
+    (d / "p0004.json").write_text(json.dumps({"row_segment_gate_manifest": {"columns": [{"col": 1, "col_score": 0.9}]}}), encoding="utf-8")
+    assert sc.col_scores(tmp_path, "b") == {(3, 1): 0.62, (3, 3): 0.995, (4, 1): 0.9}
+    assert sc.col_scores(tmp_path, "b", {4}) == {(4, 1): 0.9}
+    assert sc.col_scores(tmp_path, "nope") == {}
+
+
+def test_tiers_and_ranked_order():
+    assert sc.tier_of("需钉子", None) == "A" and sc.tier_of("公用清格", 0.35) == "A"
+    assert sc.tier_of("带框线·看图", 0.02) == "B" and sc.tier_of("公用清格", 0.12) == "B"
+    assert sc.tier_of("公用清格", 0.02) == "C" and sc.tier_of("已钉", None) == "C"
+    assert sc.tier_of("非正文页（不处理）", 0.9) == "−" and sc.tier_of("卷首页", 0.9) == "−"
+    rows = [{"列": "b:1:1", "类": "结构", "处置": "公用清格", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""},
+            {"列": "b:1:2", "类": "结构", "处置": "带框线·看图", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""},
+            {"列": "b:1:3", "类": "结构", "处置": "需钉子", "结构分": 3, "装饰分": 0, "各项": "{}", "例格": ""},
+            {"列": "b:1:4", "类": "结构", "处置": "公用清格", "结构分": 0, "装饰分": 1, "各项": "{}", "例格": ""}]
+    scores = {"b:1:1": 0.88, "b:1:2": 0.97, "b:1:3": 0.99, "b:1:4": 0.99, "b:1:5": 0.70, "b:1:6": 0.95, "b:1:7": 0.60}
+    out = sc.apply_tiers([dict(r) for r in rows], scores, score_look=0.10, no_add={"b:1:7"})
+    assert [(r["列"], r["档"]) for r in out] == [("b:1:3", "A"), ("b:1:5", "A"), ("b:1:1", "B"), ("b:1:2", "B"), ("b:1:4", "C")]
+    assert next(r for r in out if r["列"] == "b:1:5")["处置"] == "分数·看图"
+    assert next(r for r in out if r["列"] == "b:1:3")["切对概率"] == "0.990"
+    # 不开 score_look：只加字段不补行
+    assert len(sc.apply_tiers([dict(r) for r in rows], scores)) == 4

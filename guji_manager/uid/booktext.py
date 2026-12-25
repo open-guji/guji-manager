@@ -26,16 +26,82 @@ class BookTextState:
     retired: set[int] = field(default_factory=set)
     # 页 → [(u, box x0y0x1y1 或 None, 字)]
     cells: dict[int, list[tuple[int, tuple | None, str | None]]] = field(default_factory=dict)
+    #: 从 GitHub 取（本机没有仓）时，dev 分支这一章的发号下限；dev 上已发的号 main 里还没有，只看 main 会发出同一个号
+    dev_floor: int = 0
 
     def floor(self) -> int:
         top = max((u for cs in self.cells.values() for u, _, _ in cs), default=0)
-        return max(self.u_max, top, max(self.retired, default=0))
+        return max(self.u_max, top, max(self.retired, default=0), self.dev_floor)
+
+
+class ReviveInRetired(RuntimeError):
+    """要在账里复活的号在 book-text 的 u_retired 里（book-text 校验 check_u_continuity：作废号不许复活）。拒写，要发新号。"""
+
+
+def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "") -> None:
+    """账里写 revived（作废号复活）之前必须过这一关（advance／uid revive／sync 经 advance）。
+
+    - 复活的号在 book-text（main 的 ``u_retired``，取远程时并上 dev 的）里 → 抛 ``ReviveInRetired``，提示发新号；
+    - 读不到 book-text（``bt is None``）而又要复活 → 一样停（同发号：不知道书文作废了谁，不悄悄放行）。
+    逃生口：``GUJI_UID_SKIP_RETIRED_CHECK=1``（只在确认这册没有书文时用）。"""
+    us = {int(u) for u in us}
+    if not us or os.environ.get("GUJI_UID_SKIP_RETIRED_CHECK", "").strip() in ("1", "true", "yes"):
+        return
+    tag = f"{book}{where}"
+    if bt is None:
+        raise ReviveInRetired(f"{tag}：要复活 {sorted(us)[:8]}，但读不到 book-text，没法确认它们不在 u_retired 里（作废号不许复活）：停下；"
+                              "读到书文再跑，确认这册没有书文才设 GUJI_UID_SKIP_RETIRED_CHECK=1")
+    bad = sorted(us & bt.retired)
+    if bad:
+        raise ReviveInRetired(f"{tag}：这 {len(bad)} 个号在 book-text 的 u_retired 里（作废号不许复活）：{bad[:12]}{'…' if len(bad) > 12 else ''}；"
+                              "这些格要发新号（发号下限取账、dev、main 的最大值），不要复活")
+
+
+class GoneWithText(ReviveInRetired):
+    """这次入账要退役的 u 在书文里还挂着字，又没有逐格写明原因的放行清单：拒推（三史 12-24 错号：同一个字没配上就换了新号）。"""
+
+
+def gone_with_text(book: str, gone, bt: "BookTextState | None", *, listed: dict[int, str] | None = None) -> list[tuple[int, int, str]]:
+    """要退役的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
+    if bt is None:
+        return []
+    have = {u: (pg, c) for pg, cs in bt.cells.items() for u, _b, c in cs if c and c not in ("□", "〓", "▣", "？")}
+    listed = listed or {}
+    return sorted((u, have[u][0], have[u][1]) for u in {int(x) for x in gone} if u in have and not (listed.get(u) or "").strip())
+
+
+def load_gone_list(path: str | None) -> dict[int, str]:
+    """放行清单 TSV：u<TAB>理由（理由必填；有表头行也行）。env ``GUJI_UID_GONE_LIST``。"""
+    out: dict[int, str] = {}
+    if not path:
+        return out
+    for ln in open(path, encoding="utf-8").read().splitlines():
+        f = ln.split("\t")
+        if len(f) >= 2 and f[0].strip().isdigit() and f[1].strip():
+            out[int(f[0])] = f[1].strip()
+    return out
+
+
+def check_gone_with_text(book: str, gone, bt: "BookTextState | None", *, dry_run: bool = False) -> list[tuple[int, int, str]]:
+    """推账前：退役 u 在书文里挂着字就逐格列出并拒推（dry_run 只返回，不抛）。只有 ``GUJI_UID_GONE_LIST`` 逐格写明理由的才放行。"""
+    bad = gone_with_text(book, gone, bt, listed=load_gone_list(os.environ.get("GUJI_UID_GONE_LIST")))
+    if bad and not dry_run:
+        lst = "、".join(f"u{u}（第 {pg} 页「{c}」）" for u, pg, c in bad[:15])
+        raise GoneWithText(f"{book}：这次要退役 {len(bad)} 个 u，书文里还挂着字：{lst}{'…' if len(bad) > 15 else ''}。"
+                           "同一个字没配上就换新号会让书文错位；先补配（书文字序＋整列对齐）把旧 u 接到新格，"
+                           "确要退的，用 GUJI_UID_GONE_LIST=<TSV：u<TAB>理由> 逐格写明原因再推")
+    return bad
+
+
+class BookTextUnreadable(RuntimeError):
+    """book-text 的 main 或 dev 有一边取不到：发号下限不全，停下，不悄悄只用账或只用一边。"""
 
 
 def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
     box_of = {x["a"]: x["box"] for pg in (cord or {}).get("pages") or [] for x in pg.get("cells") or [] if x.get("box")}
-    st = BookTextState(path=path, u_max=int(char.get("u_max") or 0),
-                       retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []})
+    st = BookTextState(path=path, u_max=int(char.get("u_max") or 0), dev_floor=int(char.get("_dev_floor") or 0),
+                       retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []}
+                       | {int(u) for u in char.get("_dev_retired") or []})
     for pg in char.get("pages") or []:
         out = []
         for col in pg.get("columns") or []:
@@ -69,12 +135,14 @@ def _cache_dir() -> Path:
     return Path(os.environ.get("GUJI_BOOK_TEXT_CACHE") or Path.home() / ".cache" / "guji" / "book-text")
 
 
-def _fetch(rel: str, timeout: float = 30) -> bytes | None:
-    """取 ``<RAW>/<rel>``：每次先上网取（u_max 要新），成功写缓存；404 → None；网络失败退回缓存（没有也 None）。"""
+def _fetch(rel: str, timeout: float = 30, *, base: str | None = None, strict: bool = False) -> bytes | None:
+    """取 ``<RAW>/<rel>``：每次先上网取（u_max 要新），成功写缓存；404 → None；网络失败退回缓存（没有也 None）。
+
+    ``strict``：网络失败不退缓存，抛 ``BookTextUnreadable``（取 dev 下限用，取不到不能悄悄少一边）。"""
     import urllib.error
     import urllib.request
-    cache = _cache_dir() / rel
-    url = f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{rel}"
+    cache = _cache_dir() / (f"{base.rsplit('/', 1)[-1]}/{rel}" if base else rel)
+    url = f"{base or os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{rel}"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "guji-manager"}), timeout=timeout) as r:
             data = r.read()
@@ -85,6 +153,8 @@ def _fetch(rel: str, timeout: float = 30) -> bytes | None:
     except (urllib.error.URLError, OSError):
         data = None
     if data is None:
+        if strict:
+            raise BookTextUnreadable(f"取不到 {url}（网络失败）：发号下限要同时取 dev 和 main，缺一边就停")
         return cache.read_bytes() if cache.exists() else None
     cache.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_suffix(cache.suffix + ".tmp")
@@ -93,15 +163,53 @@ def _fetch(rel: str, timeout: float = 30) -> bytes | None:
     return data
 
 
+def _dev_state(rel: str) -> tuple[int, list[int]]:
+    """同 ``_dev_floor``，另给 dev 上 u_retired 的号（复活检查要并上 dev 的作废名单）。"""
+    if os.environ.get("GUJI_BOOK_TEXT_RAW"):
+        return 0, []
+    base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+    raw = _fetch(rel, base=base, strict=True)
+    if raw is None:
+        return 0, []
+    c = json.loads(raw)
+    return from_char(c, None).floor(), sorted(from_char(c, None).retired)
+
+
+def _dev_floor(rel: str) -> int:
+    """同一章在 dev 分支的发号下限（顶层 u_max、最大 u、u_retired 最大）。dev 没有这章返回 0；取不到抛 ``BookTextUnreadable``。
+    ``GUJI_BOOK_TEXT_RAW`` 改了源（测试／镜像）时不另取。"""
+    if os.environ.get("GUJI_BOOK_TEXT_RAW"):
+        return 0
+    base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+    raw = _fetch(rel, base=base, strict=True)
+    if raw is None:
+        return 0
+    return from_char(json.loads(raw), None).floor()
+
+
 def _remote(bid: str, ch: str, edition: str) -> tuple[dict, dict | None, str] | None:
     from ..online_lists import book_text_dir
     d = f"{book_text_dir('', bid).lstrip('/')}/{edition}"
+    # 网络失败（含 5xx）一律抛 BookTextUnreadable：取不到不等于「没有这章」，不能悄悄只看账发号（12-22 总管令，17 格撞号同类）。
+    # 只有 404（main 和 dev 都没有这章）才算确认没出过书文。GUJI_BOOK_TEXT_RAW 改了源（测试／镜像）时沿用旧行为。
+    strict = not os.environ.get("GUJI_BOOK_TEXT_RAW")
     for c in chapter_names(ch):
-        raw = _fetch(f"{d}/{c}.char.json")
+        raw = _fetch(f"{d}/{c}.char.json", strict=strict)
         if raw is None:
             continue
-        kraw = _fetch(f"{d}/{c}.cord.json")
-        return json.loads(raw), (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
+        kraw = _fetch(f"{d}/{c}.cord.json", strict=strict)
+        char = json.loads(raw)
+        char["_dev_floor"], char["_dev_retired"] = _dev_state(f"{d}/{c}.char.json")
+        return char, (json.loads(kraw) if kraw else None), f"{os.environ.get('GUJI_BOOK_TEXT_RAW') or RAW_BASE}/{d}/{c}.char.json"
+    if strict:                                          # main 没有：dev 上有（还没合进 main）也要当下限，不能当「没书文」
+        dev_base = RAW_BASE.rsplit("/", 1)[0] + "/dev"
+        for c in chapter_names(ch):
+            raw = _fetch(f"{d}/{c}.char.json", base=dev_base, strict=True)
+            if raw is None:
+                continue
+            kraw = _fetch(f"{d}/{c}.cord.json", base=dev_base, strict=True)
+            char = json.loads(raw)
+            return char, (json.loads(kraw) if kraw else None), f"{dev_base}/{d}/{c}.char.json"
     return None
 
 
@@ -125,8 +233,11 @@ def load_raw(book: str, ws: str | None = None, repo: str | None = None,
         kp = d / f"{ch}.cord.json"
         cord = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else None
         return char, cord, str(cp)
-    except Exception:  # noqa: BLE001 —— 参考不到就照旧只看账（账从 book-text 建的册由 advance 报错）
-        return None
+    except BookTextUnreadable:
+        raise
+    except Exception as e:  # noqa: BLE001 —— 读不到不等于没有：不再悄悄返回 None 让调用方只看账发号（12-22 总管令）
+        raise BookTextUnreadable(f"{book} 的 book-text 读不到（{type(e).__name__}：{e}）：发号下限不全，停下；"
+                                 "确认这册没出过书文才可以 --no-book-text") from e
 
 
 def load(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default") -> BookTextState | None:
@@ -137,6 +248,55 @@ def load(book: str, ws: str | None = None, repo: str | None = None, edition: str
     这样标 main 的机器不用另配 book-text（主线程 11-25）。"""
     r = load_raw(book, ws, repo, edition)
     return from_char(*r) if r else None
+
+
+def issue_floor(led, bt: "BookTextState | None") -> int:
+    """发号下限的唯一入口：账 u_max 与 book-text（main＋dev）下限取大。advance 发号、换包／落书文写 char 顶层 u_max 都走它，
+    各处不再各算各的（17 格撞号：书侧只看书、账侧只看账）。"""
+    return max(led.u_max(), bt.floor() if bt else 0)
+
+
+def ledger_u_max(book: str, root=None) -> int:
+    """这册账的 u_max；本机没有账（或读不出）返回 0（不挡，只是不帮着抬）。换包／落书文用它抬 char 顶层 u_max。"""
+    try:
+        from .ledger import Ledger
+        led = Ledger.load(book, root)
+        return led.u_max() if led.exists else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _adopt_allowed(line: dict) -> bool:
+    """核过图、点名放行的页（与入账字对照闸同一对环境变量）。"""
+    ok = {p.strip() for p in os.environ.get("GUJI_UID_CHAR_OK", "").split(",") if p.strip()}
+    return str(line.get("page")) in ok and bool(os.environ.get("GUJI_UID_CHAR_WHY"))
+
+
+def _check_adopt_shift(line: dict, cut, cand) -> None:
+    """认领前核平移：book-text 的框可能是换图前的坐标，整页对新切分有系统平移时不许按框认领（12-25）。"""
+    from .match import Cell
+    from .shift import suspect_shift
+    if _adopt_allowed(line):
+        return
+    est = suspect_shift([Cell(str(u), b, c) for u, b, c in cand if b], cut.cells)
+    if est:
+        raise SystemExit(f"✗ {line.get('book')}：第 {line.get('page')} 页 book-text 的框对现行切分整页平移 dx={est[0]:g} dy={est[1]:g}"
+                         "（页图换过、书文还在旧图上），按框认领会绑到邻格；这页没入账。先按平移量对位，核过图确实无误才设 "
+                         "GUJI_UID_CHAR_OK=<页> 和 GUJI_UID_CHAR_WHY=<理由>")
+
+
+def _check_adopt_chars(line: dict, new_chars: dict, book_chars: dict, adopted_us: set) -> None:
+    """认领来的号抽字比对：号上的书文字与格上认出的字不一致过多就拒（阈值同 ``char_gate``）。"""
+    from .char_gate import CharMismatch, page_mismatch
+    if not adopted_us or os.environ.get("GUJI_UID_CHAR_GATE") == "0" or _adopt_allowed(line):
+        return
+    from types import SimpleNamespace
+    cut = SimpleNamespace(cells=[SimpleNamespace(id=k, c=v) for k, v in new_chars.items()])
+    sub = {"map": {k: u for k, u in line["map"].items() if u in adopted_us}}
+    bad, n, ex = page_mismatch(sub, cut, {u: c for u, c in book_chars.items() if c})
+    from . import char_gate as G
+    if n >= G.MIN_CMP and bad >= G.MIN_BAD and bad / n >= G.FRAC:
+        raise CharMismatch(str(line.get("book")), {line.get("page"): (bad, n, ex)})
 
 
 def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
@@ -150,6 +310,7 @@ def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
     cell_of_u = {u: k for k, u in line["map"].items()}
     box = {c.id: c.box for c in cut.cells}
     ch = {c.id: c.c for c in cut.cells}
+    _check_adopt_shift(line, cut, cand)
     pairs = []
     for nu in fresh:
         k = cell_of_u.get(nu)
@@ -179,6 +340,7 @@ def adopt(line: dict, cut, bt: BookTextState, known: set[int]) -> int:
         x["u"] = bu
         x["src"] = "book-text"
         n += 1
+    _check_adopt_chars(line, ch, {bu: bc for bu, _bb, bc in cand}, {line["map"][cell_of_u[nu]] for nu in used_n})
     if n:
         v = line.setdefault("via", {})
         v["book_text"] = v.get("book_text", 0) + n

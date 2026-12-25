@@ -47,3 +47,26 @@ def test_pick2_never_released_and_zi_evidence():
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.3)) is None
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.4, 0.3)) is not None
     assert release_gate("槖", "", "", r2, {}, carve={}, groups={}, zi=("槖", 0.6, 0.1)) is not None
+
+
+def test_ref_simplified_hold_release_gate():
+    """R05（CV4 12-17）：AI 字＝整理本简体字、库首位是繁体 → 硬拦；库首位也是它自己时要有看图路；非强简体字不管。"""
+    from guji_manager.collect import release_gate
+    r = {"conf": "high", "ab": ["实", "实"], "conf_ab": ["high", "high"]}
+    why = release_gate("实", "實", "实", r, {})
+    assert why and "参校本简体字" in why and "實" in why
+    assert release_gate("實", "實", "实", {**r, "ab": ["實", "實"]}, {}) is None          # AI 字是繁体：不管
+    rl = {"conf": "high", "ab": ["粮", "粮"], "conf_ab": ["high", "high"]}
+    assert "没有看图路" in (release_gate("粮", "粮", "粮", rl, {}) or "")
+    assert release_gate("粮", "粮", "粮", {**rl, "prompt_ver": "vis-o1"}, {}) is None      # 刻形本就是简俗写：看图认
+    rh = {"conf": "high", "ab": ["黄", "黄"], "conf_ab": ["high", "high"]}
+    assert release_gate("黄", "黃", "黄", rh, {}) is None                                 # 不在强简体清单
+
+
+def test_ref_simplified_hold_folds_book_codepoints():
+    """CV3／ZM 12-17：殿本书层 codepoints 删→刪，AI 字＝整理本 删、库首位 刪 经码位表同字 → 不拦。"""
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.collect import release_gate
+    r = {"conf": "high", "ab": ["删", "删"], "conf_ab": ["high", "high"]}
+    assert "参校本简体字" in (release_gate("删", "刪", "删", r, {}) or "")
+    assert release_gate("删", "刪", "删", r, {}, CharNorm({"删": "刪"}).same) is None

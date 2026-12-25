@@ -187,6 +187,29 @@ def cmd_pull(args) -> None:
             print(f"  删掉页表外的残留页 {len(gone)} 张：{gone[:10]}")
 
 
+def cmd_restore(args) -> None:
+    """页图从源件现做并对 sha；缺省只核对（`--out` 落清单），`--upload` 把做出来的传回 R2（已有的跳过）。"""
+    from ._cv import sources as S
+    src = _src()
+    table = S.read_table(src, args.book_id, S.norm_vol(args.vol), args.rev)
+    pages = table["pages"]
+    can = [p for p in pages if S.rebuildable(p)]
+    got = S.rebuild_pages(src, table, {p["sha256"] for p in can})
+    bad = [p["seq"] for p in can if p["sha256"] not in got]
+    print(f"{args.book_id}/{table['vol']} r{table['rev']:03d}：{len(pages)} 页，可从源件做 {len(can)}，"
+          f"逐字节一致 {len(can) - len(bad)}，对不上 {len(bad)}{'：' + '、'.join(bad[:8]) if bad else ''}，"
+          f"人工处理过（不能做）{len(pages) - len(can)}")
+    if args.out:
+        Path(args.out).write_text(json.dumps(
+            {"book_id": args.book_id, "vol": table["vol"], "rev": table["rev"], "pages": len(pages),
+             "rebuilt": sorted(got), "failed": bad}, ensure_ascii=False), encoding="utf-8")
+    if args.upload and got:
+        S._upload_main(got)
+        print(f"  已传回 R2：{len(got)} 张（原有的跳过）")
+    if bad:
+        raise SystemExit(1)
+
+
 def cmd_show(args) -> None:
     from ._cv import sources as S
     t = S.read_table(_src(), args.book_id, S.norm_vol(args.vol), args.rev)
@@ -236,7 +259,7 @@ def _finish(src, args, table, blobs, why, *, pagemeta: bool = True) -> None:
     pages = None
     if pagemeta and table.get("status", "final") == "final" and not getattr(args, "no_pagemeta", False):
         # 标 final 要同时有页面范围（旁车 pagemeta，规范：没有 page 对象不让标 final）；先算好，算不出来就不发页表
-        pages = PM.build_pages(table, src_size=_src_size_of(args), gray_of=_gray_of_blobs(blobs, args))
+        pages = PM.build_pages(table, src_size=_src_size_of(args), gray_of=_gray_of_blobs(blobs, args, src, table))
     out = S.publish(src, table, blobs, by=_actor(args), why=why)
     if table.get("ws") and table.get("book"):
         S.write_pointer(src, table["ws"], table["book"], table["book_id"], table["vol"])
@@ -330,7 +353,7 @@ def cmd_commons(args) -> None:
         from ._cv import BlobCache
         cache = BlobCache()
         need = [p["sha256"] for p in prev["pages"] if not cache.has(p["sha256"])]
-        if need and cache.ensure(src, need, bucket="main")["missing"]:
+        if need and S.ensure_pages(src, prev, need, cache):
             raise SystemExit("✗ R2 上缺旧页表的页图")
 
         def same(o, n) -> bool:
@@ -468,10 +491,9 @@ def cmd_commons_pack(args) -> None:
         raise SystemExit(f"✗ 根 {rp} 的 sha256 与页表记的不符")
     cache = BlobCache()
     need = [p["sha256"] for p in t["pages"] if S.is_fix(p) and not cache.has(p["sha256"])]
-    if need:
-        res = cache.ensure(src, need, bucket="main")
-        if res["missing"]:
-            raise SystemExit(f"✗ R2 上缺 {len(res['missing'])} 张页图")
+    left = S.ensure_pages(src, t, need, cache)
+    if left:
+        raise SystemExit(f"✗ R2 上缺 {len(left)} 张页图，源件也做不出")
     out = out_dir / root["file"]
     res = S.pack_for_commons(t, rp, lambda sha: cache.path(sha).read_bytes(), out)
     comment = S.commons_comment(t, res)
@@ -536,8 +558,8 @@ def _src_size_of(args):
     return lambda sid: d.get(sid)
 
 
-def _gray_of_blobs(blobs, args):
-    """单页扫描检测 content 要读页图灰度：先看手边的 blobs，没有就从公开的 blob.open-guji.com 取。"""
+def _gray_of_blobs(blobs, args, src=None, table=None):
+    """单页扫描检测 content 要读页图灰度：先看手边的 blobs，没有就从公开的 blob.open-guji.com 取（删过的从源件现做）。"""
     if getattr(args, "no_detect", False):
         return None
     from PIL import Image
@@ -547,7 +569,8 @@ def _gray_of_blobs(blobs, args):
         data = blobs.get(row["sha256"]) if blobs else None
         if data is None:
             from ._cv import sources as S
-            data = S._http(f"https://blob.open-guji.com/sha256/{row['sha256'][:2]}/{row['sha256']}.png")
+            data = (S.page_bytes(src, table, row["sha256"]) if table is not None else
+                    S._http(f"https://blob.open-guji.com/sha256/{row['sha256'][:2]}/{row['sha256']}.png"))
         return np.asarray(Image.open(io.BytesIO(data)).convert("L"))
     return gray
 
@@ -626,15 +649,15 @@ def _book_cfg(table: dict) -> dict:
         return {}
 
 
-def _page_png_fn(src):
+def _page_png_fn(src, table):
     from ._cv import BlobCache
+    from ._cv import sources as S
     cache = BlobCache()
 
     def get(sha: str) -> bytes:
         if not cache.has(sha):
-            res = cache.ensure(src, [sha], bucket="main")
-            if res["missing"]:
-                raise FileNotFoundError(f"R2 上缺页图 {sha}")
+            if S.ensure_pages(src, table, [sha], cache):
+                raise FileNotFoundError(f"R2 上缺页图 {sha}，源件也做不出")
         return cache.path(sha).read_bytes()
     return get
 
@@ -670,7 +693,7 @@ def cmd_cos_tier(args) -> None:
         cache = Path(args.cache or Path.home() / ".cache" / "guji-source")
         out = Path(args.out) if args.out else None
         up = C.Cos() if args.upload else None
-        objects = C.build(src, table, meta, width, cache=cache, page_png=_page_png_fn(src), out=out, upload=up,
+        objects = C.build(src, table, meta, width, cache=cache, page_png=_page_png_fn(src, table), out=out, upload=up,
                           force=args.force, jobs=max(1, getattr(args, "jobs", None) or 1))
         how_built = "upload" if up else "local"
     total = sum(o["bytes"] for o in objects.values())
@@ -694,7 +717,7 @@ def cmd_cos_check(args) -> None:
     table = S.read_table(src, args.book_id, vol, args.rev)
     meta = PM.read_pagemeta(src, args.book_id, vol, int(table["rev"]))
     led = C.read_ledger(src, args.book_id, vol, int(table["rev"]))
-    errs = C.check(table, meta, led, online=args.online, iou=args.iou, page_png=_page_png_fn(src),
+    errs = C.check(table, meta, led, online=args.online, iou=args.iou, page_png=_page_png_fn(src, table),
                    iou_min=args.iou_min or _book_cfg(table).get("cos_iou_min"))
     tag = f"{args.book_id}/{vol} r{table['rev']:03d}"
     if errs:
@@ -705,7 +728,7 @@ def cmd_cos_check(args) -> None:
           f"（线上抽 {args.online}、IoU 抽 {args.iou} 都过）")
 
 
-ACTIONS = {"pull": cmd_pull, "show": cmd_show, "list": cmd_list, "check": cmd_check,
+ACTIONS = {"pull": cmd_pull, "restore": cmd_restore, "show": cmd_show, "list": cmd_list, "check": cmd_check,
             "ia": cmd_ia, "commons": cmd_commons, "commons-pack": cmd_commons_pack, "spreads": cmd_spreads, "register": cmd_register, "replace": cmd_replace,
             "pagemeta": cmd_pagemeta, "pagemeta-check": cmd_pagemeta_check,
             "cos-tier": cmd_cos_tier, "cos-check": cmd_cos_check}
@@ -714,7 +737,7 @@ ACTIONS = {"pull": cmd_pull, "show": cmd_show, "list": cmd_list, "check": cmd_ch
 def add_parser(sub) -> None:
     p = sub.add_parser("source", help="[v2] 原图：源件存档、页图、页表（R2），云会话取原图")
     p.add_argument("action", choices=sorted(ACTIONS))
-    p.add_argument("pos", nargs="*", help="pull：<册>；spreads：<源件>；show/check/pagemeta/pagemeta-check/ia/commons/commons-pack/register：<书id> <册>；list：<书id>；replace：<书id> <册> <页序> <png>")
+    p.add_argument("pos", nargs="*", help="pull：<册>；spreads：<源件>；show/check/restore/pagemeta/pagemeta-check/ia/commons/commons-pack/register：<书id> <册>；list：<书id>；replace：<书id> <册> <页序> <png>")
     p.add_argument("-w", "--workspace", default=None, help="pull：工作区（定册配置里的原图目录）")
     p.add_argument("--rev", type=int, default=None, help="页表版本，缺省最新")
     p.add_argument("--to", default=None, help="pull：落到这个目录（<页>.png），不按册配置")
@@ -758,7 +781,7 @@ def add_parser(sub) -> None:
     p.add_argument("--save", help="pagemeta：把算出的逐页记录存成 json（出审查图用）")
     p.add_argument("--no-pagemeta", action="store_true", help="register／ia／commons：标 final 也不产页面范围（只给过渡期用，会被验收脚本点名）")
     p.add_argument("--width", type=int, default=None, help="cos-tier：国内书影宽，盖过书配置 src_w（缺省文淵閣 1600、其他 3840）")
-    p.add_argument("--upload", action="store_true", help="cos-tier：传 COS srcbw（要 COS_* 令牌）并记账")
+    p.add_argument("--upload", action="store_true", help="cos-tier：传 COS srcbw（要 COS_* 令牌）并记账；restore：把现做出来的页图传回 R2")
     p.add_argument("--adopt", action="store_true", help="cos-tier：已由网站仓脚本传过的册，线上取回过闸后补账，不重出")
     p.add_argument("--force", action="store_true", help="cos-tier：桶里内容相同也重传")
     p.add_argument("--jobs", type=int, default=None, help="cos-tier：册内并发数（取图、压图、上传并行；缺省 1）")
@@ -772,7 +795,7 @@ def add_parser(sub) -> None:
 def cmd_source(args) -> None:
     pos = list(args.pos or [])
     a = args.action
-    need = {"pull": 1, "list": 1, "spreads": 1, "show": 2, "check": 2, "ia": 2, "commons": 2, "commons-pack": 2, "register": 2, "replace": 4, "pagemeta": 2, "pagemeta-check": 2, "cos-tier": 2, "cos-check": 2}[a]
+    need = {"pull": 1, "list": 1, "spreads": 1, "show": 2, "check": 2, "ia": 2, "commons": 2, "commons-pack": 2, "register": 2, "replace": 4, "pagemeta": 2, "pagemeta-check": 2, "cos-tier": 2, "cos-check": 2, "restore": 2}[a]
     if a == "pull" and args.book_id:
         need = 0
     if len(pos) < need:

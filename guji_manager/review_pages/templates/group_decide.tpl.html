@@ -7,7 +7,8 @@
 .gk{font:600 24px/1.2 var(--font-glyph)}
 .tiles.ctx{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 .ctxl{font:13px/1.35 var(--font-glyph);text-align:center;word-break:break-all;min-height:2.7em}.ctxl b{background:var(--accent);color:var(--accent-fg);border-radius:3px;padding:0 2px}
-.mk{display:flex;gap:3px;width:100%}.mk button{flex:1;padding:3px 0;font-size:12px;min-height:30px}
+.mk button.on.hui,.mk button.on.kui{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.mk{display:flex;gap:3px;width:100%}.mk button{flex:1;padding:3px 0;font-size:14px;min-height:32px}
 .mk button.on.same{background:var(--ok);border-color:var(--ok);color:#fff}.mk button.on.diff{background:var(--bad);border-color:var(--bad);color:#fff}.mk button.on.unclear{background:var(--muted);border-color:var(--muted);color:#fff}
 .mk button.on.fin{background:var(--ok);border-color:var(--ok);color:#fff}.mk button.on.alt{background:var(--bad);border-color:var(--bad);color:#fff}.mk button.on.both{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .tile.m-fin{border-color:var(--ok)}.tile.m-alt{border-color:var(--bad)}.tile.m-both{border-color:var(--accent)}.bulk{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0}.tile.m-same{border-color:var(--ok)}.tile.m-diff{border-color:var(--bad)}
@@ -26,7 +27,7 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
     const hd=document.createElement("div");hd.className="gk";hd.textContent=g.label||g.key;
     const meta=document.createElement("div");meta.className="stat";meta.textContent=(g.hint||"")+(g.n?`　共 ${g.n} 格，抽 ${g.tiles.length} 格`:"");
     const hasCtx=!!D.marks||g.tiles.some(t=>t[3]);
-    const tl=document.createElement("div");tl.className="tiles"+(hasCtx?" ctx":"");
+    const tl=document.createElement("div");tl.className="tiles"+(hasCtx?" ctx":"");if((g.tile||D.tile)&&!g.ref)tl.style.gridTemplateColumns=`repeat(auto-fill,minmax(${g.tile||D.tile}px,1fr))`;else if(D.big&&!g.ref)tl.style.gridTemplateColumns="repeat(auto-fill,minmax(300px,1fr))";
     v.marks=v.marks||{};
     const rate=document.createElement("div");rate.className="rate";
     const MK=D.marks||[["same","同字"],["diff","不同字"],["unclear","看不清"]];
@@ -41,7 +42,8 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       rate.textContent="";const b=document.createElement("b");b.textContent=j?Math.round(c.same/j*100)+"%":"—";
       rate.append("本组同字率 ",b,`（同字 ${c.same} / 已判 ${j}；不同字 ${c.diff}，看不清 ${c.unclear}，未判 ${left}，共抽 ${g.tiles.length} 格`+(g.n?`／全组 ${g.n} 格`:"")+"）")}
     for(const [id,img,cap,ctx] of g.tiles){const t=document.createElement("div");t.className="tile";t.style.cursor="default";t.title=id;
-      const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=img;im.alt=cap||"";im.loading="lazy";w.appendChild(im);
+      const w=document.createElement("div");w.className="img";const im=document.createElement("img");im.src=img;im.alt=cap||"";im.loading="lazy";if((g.tile||D.tile)&&!g.ref){w.style.height="auto";w.style.padding="3px";im.style.maxHeight=Math.round((g.tile||D.tile)*0.9)+"px";im.style.width="auto";im.style.maxWidth="100%"}
+      else if(D.big&&!g.ref){w.style.height="auto";w.style.padding="6px";im.style.maxHeight="400px";im.style.width="auto";im.style.maxWidth="100%"}w.appendChild(im);
       t.appendChild(w);
       if(g.options&&!hasCtx){   // 聚类定名页：点一格＝剔除（变红），再点恢复；剔除的格不跟本类的答案
         const paintX=()=>{const o=v.marks[id]==="out";t.style.outline=o?"3px solid #c62828":"";t.style.background=o?"#ffd6d6":"";w.style.opacity=o?".45":"1"};
@@ -49,26 +51,27 @@ makePager({key:"group-"+D.page_type,prefix:"g",all:D.groups.map(g=>Object.assign
       if(ctx&&typeof ctx==="object"){const c=document.createElement("div");c.className="ctxl";
         c.append(ctx.left||"");const b=document.createElement("b");b.textContent=ctx.ref_char?"【"+ctx.ref_char+"】":"〔　〕";c.append(b,ctx.right||"");t.appendChild(c)}
       else{const m=document.createElement("div");m.className="m";m.textContent=cap||"";t.appendChild(m)}
-      if(hasCtx){const mk=document.createElement("div");mk.className="mk";
+      if(hasCtx&&!g.ref&&!String(id).startsWith("ref:")){const mk=document.createElement("div");mk.className="mk";
         const paint=()=>{t.className="tile"+(v.marks[id]?" m-"+v.marks[id]:"");for(const x of mk.children)x.classList.toggle("on",v.marks[id]===x.dataset.m)};
-        for(const [k,lab] of MK){const bt=document.createElement("button");bt.type="button";bt.dataset.m=k;bt.className=k;bt.textContent=lab;
+        for(const [k,lab,ic] of MK){const bt=document.createElement("button");bt.type="button";bt.dataset.m=k;bt.className=k;if(ic){const ii=document.createElement("img");ii.src=ic;ii.style.cssText="height:26px;vertical-align:middle;margin-right:4px";bt.appendChild(ii)}bt.append(lab);
           bt.onclick=()=>{if(v.marks[id]===k)delete v.marks[id];else v.marks[id]=k;save();paint();drawRate()};mk.appendChild(bt)}
         paint();t.appendChild(mk)}
       tl.appendChild(t)}
     drawRate();
-    if(D.marks){const bk=document.createElement("div");bk.className="bulk";bk.append("整组一键：");
+    if(D.marks&&!D.no_bulk&&!g.ref){const bk=document.createElement("div");bk.className="bulk";bk.append("整组一键：");
       for(const [k,lab] of MK){const bt=document.createElement("button");bt.type="button";bt.textContent="全部 "+lab;
         bt.onclick=()=>{for(const [id] of g.tiles)v.marks[id]=k;save();refresh&&refresh()};bk.appendChild(bt)}
       const cl=document.createElement("button");cl.type="button";cl.textContent="清除本组";cl.onclick=()=>{v.marks={};save();refresh&&refresh()};bk.appendChild(cl);
       box.appendChild(bk)}
     const op=document.createElement("div");op.className="opts";
-    for(const o of (g.options||D.options)){
+    for(const o of (g.options||D.options||[])){
       const lb=document.createElement("label");const r=document.createElement("input");r.type="radio";r.name="g_"+g.key;r.checked=cur()===o;
       lb.className=(r.checked?"sel":"")+(g.pre===o?" pre":"");lb.append(r,o);
       r.onchange=()=>{v.pick=o;save();for(const l of op.querySelectorAll("label"))l.classList.remove("sel");lb.classList.add("sel")};
       op.appendChild(lb);
     }
     const nt=document.createElement("input");nt.type="text";nt.placeholder="备注";nt.value=v.note||"";nt.oninput=()=>{v.note=nt.value;save()};op.appendChild(nt);
+    if(g.ref){box.append(hd,meta,tl);return}
     box.append(hd,meta,tl,rate,op);
   },
   doc(g,v){const mk=v.marks||{},cnt=k=>Object.values(mk).filter(x=>x===k).length,s=cnt("same"),f=cnt("diff");

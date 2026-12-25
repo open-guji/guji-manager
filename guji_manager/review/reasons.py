@@ -21,6 +21,7 @@ from typing import Callable
 
 from .cards import doubt_codes
 from .pending_reason import PendingReason as R, specs
+from ..table_cols import is_table_col
 
 #: 极难形近：机器字、整理本字、库首选全落在这几个字里（sheldon 11-03：留到标点、专名阶段）
 HARD_CHARS = frozenset("日曰己已巳")
@@ -49,7 +50,7 @@ MACHINE_CHANGED_NOTE = "机器改判"
 MACHINE_OVERRULE_MARK = "推翻人裁"
 
 _GARBLE = {"ctx_garble_shape", "shadow_veto", "ctx_garble_rare"}
-_VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off"}
+_VARIANT = {"ref_lib_variant", "variant_indirect", "replace_form", "channel_off", "variant_tie", "pair_clf_admit_conflict"}   # variant_tie：cv v0.12.16 异体平票退待审（CV4）；pair_clf_admit_conflict：异体分类器放行时整理本字／对位字／库首位是该对另一个字，留审（cv 988b3b65）
 
 
 def _same_sem(a: str | None, b: str | None) -> bool:
@@ -100,7 +101,9 @@ class Cell:
     page_kind: str | None = None                       # 非正文页型（border_detect_gate page_type≠body，或职名页分支 roster）；正文页是 None。非正文页不判 S01
     col_agree: float | None = None                     # 本列（含已放行格）有参校字的格里机器字＝参校字的比例；不知道是 None（照旧算弱证据）
     bleed: bool = False                                # cell_shrink 给这格打了 boundary_ink 旗（框线／邻字墨溢进格框，A22 11-08 L04 残片判据第 2 条）；没读到就是 False
+    gap_fill: bool = False                             # 参校本这一位有字、只是没对进链（cv align_ref gap_hint：两侧实锚、格数＝参校字数，cell_ref_kind=gap），且本列没有夹注格／切分疑问信号：不是整页／整列没对上，不判 S01／S02，落 R02；字只作候选
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
+    table_cell: bool = False                           # 格在表格列（col≥100000，table_cols.is_table_col）：T01 表格格未审，排在所有原因之前
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect、整页/整列对不上（S01/S02，12-15 框已看图核对、真因是整理本对不上）不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
@@ -214,7 +217,7 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
-        if not c.has_ref and not c.ref_by_design:
+        if not c.has_ref and not c.ref_by_design and not c.gap_fill:
             if c.ref is None or not ref_missing(c.ref):      # 〓 是整理本缺字（R01），不算「无对位」（S01 深挖 11-06，与列一支同口径）
                 ctx.page_noref[_page(c.id)] += 1
                 ctx.col_noref[_col(c.id)] += 1
@@ -405,11 +408,21 @@ _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
 LIB_GUARDS = ("conflict", "never_match", "open_set")
 
 
+_IRON_OVER = frozenset({R.REF_LACUNA, R.LIB_MISSING, R.GARBLE_GATE, R.REF_GAP, R.REF_SIMPLIFIED, R.VARIANT_PAIR})
+
+
+def _iron_near(c: Cell) -> bool:
+    """铁形近对降级：疑问码 iron_near_pair，或码缺失但 ``evidence.demoted_from.by == "iron_near_pair"``（cv v0.12.16）。
+    不看参校本、不看 guard（39:5:9a 这类格 guard 为空、也没有参校字）。"""
+    d = (c.evidence or {}).get("demoted_from")
+    return "iron_near_pair" in c.codes or (isinstance(d, dict) and d.get("by") == "iron_near_pair")
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in LIB_GUARDS:
+    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
         return True
     if not c.has_ref:
         return False
@@ -440,6 +453,7 @@ def gap_of(c: Cell, x: Context) -> str:
 RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.STAGE_MISSING: lambda c, x: bool(gap_of(c, x)),
     R.RULING_CONFLICT: lambda c, x: "src_code_conflict" in c.codes,
+    R.AI_PIN_ALONE: lambda c, x: "ai_pin_alone" in c.codes,
     R.VISION_FLAGGED: lambda c, x: "vision_flag" in c.codes,
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
     R.RECHECK: lambda c, x: c.recheck,
@@ -452,15 +466,16 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
             or (c.wide and not c.strong_agree and not c.top_clear)
             or (c.frag and not c.ref and not is_symbol_cell(c)))),
     # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
+    R.TABLE_UNREVIEWED: lambda c, x: c.table_cell,
     R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
-    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.evict_verified and (
+    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and (
         (not c.has_ref and not ref_missing(c.ref) and x.page_noref[_page(c.id)] >= PAGE_MIN)
         or (c.has_ref and c.char != c.ref and not c.group and (c.col_agree is None or c.col_agree < COL_AGREE_MAX)
             and x.page_weak[_page(c.id)] >= PAGE_MIN)),
-    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.evict_verified and x.col_noref[_col(c.id)] >= COL_MIN,
+    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.gap_fill and not c.evict_verified and x.col_noref[_col(c.id)] >= COL_MIN,
     R.HARD_PAIR: _hard_pair,
     R.GROUP_ABSTAIN: lambda c, x: _group_kind(c, x) is R.GROUP_ABSTAIN,
     R.GROUP_CONFLICT: lambda c, x: _group_kind(c, x) is R.GROUP_CONFLICT,
@@ -468,6 +483,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.GROUP_REF_DISSENT: lambda c, x: _group_kind(c, x) is R.GROUP_REF_DISSENT,
     R.GROUP_UNCONFIRMED: lambda c, x: _group_kind(c, x) is R.GROUP_UNCONFIRMED,
     R.GROUP_WEAK: lambda c, x: False,                       # Z05 11-06 停用
+    R.LIB_TIE_PAIR: lambda c, x: "lib_tie_pair" in c.codes,             # V03 12-23（CV4）：书层 tie_pairs 分不开字对表命中；priority 48
     R.VARIANT_FORM_OPEN: lambda c, x: "form_open" in c.codes,
     R.GLYPH_PENDING: lambda c, x: bool(c.pua_code) and c.pua_code in x.glyph_pending,
     R.REF_LACUNA: lambda c, x: ref_missing(c.ref),
@@ -475,6 +491,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     # 要有整理本字才算 L05（A24 L05 深挖 11-06，sheldon 同意）：无对位的糊格（框线碎片、并格、圈点）不是「库首位错」，落到后面的 R02
     R.GARBLE_GATE: lambda c, x: bool(c.codes & _GARBLE) and c.has_ref,
     R.REF_GAP: lambda c, x: not c.ref and not c.ref_by_design,
+    R.REF_SIMPLIFIED: lambda c, x: "ref_simplified" in c.codes,           # R05 12-17：cv seed_admit.ref_simplified_veto 的疑问码；priority 54（R02 之后、V01 之前）
     R.REF_NONE_SOLO: lambda c, x: c.ref_by_design and not c.has_ref and lib_unrecognized_kind(c, x) != "human_unbound",
     R.VARIANT_PAIR: _variant_with_ref,
     R.NEAR_FORM_GUARD: _near_form,
@@ -679,6 +696,11 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
         return f"{lib_unrecognized_kind(c, ctx)}:{c.ref or ''}"
     if reason is R.REF_NONE_SOLO:
         return c.char or ""
+    if reason is R.REF_SIMPLIFIED:
+        ev = (c.evidence or {}).get("ref_simplified") or {}
+        return f"{ev.get('char') or c.ref or c.char or ''}/{ev.get('lib_top') or c.top or ''}"
+    if reason is R.LIB_TIE_PAIR:
+        return str((c.evidence or {}).get("lib_tie_pair", {}).get("pair") or "".join(sorted({v for v in (c.char, c.top) if v})))
     if reason is R.LIB_SPARSE_AGREE:
         return c.ref or ""
     if reason is R.REF_LACUNA and c.ref and any(0xE000 <= ord(x) <= 0xF8FF or ord(x) >= 0xF0000 for x in c.ref):
@@ -728,6 +750,8 @@ def classify(c: Cell, ctx: Context) -> R:
         rule = RULES.get(r)
         if not (rule and rule(c, ctx)):
             continue
+        if r in _IRON_OVER and _iron_near(c):
+            return R.NEAR_FORM_GUARD      # 铁形近对降级（cv v0.12.16）：根因是形近对，不归参校缺件／库缺字／异体等排在它前面的后落原因
         if r is R.LIB_SPARSE_DISSENT and _first_entry(c, ctx):
             if _equiv_in_lib(c, ctx):
                 continue                                      # 同字异码位库里有刻例：不是第一次进库，往后落（V01／P01 codepoint）
@@ -900,7 +924,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         for c in align.get("coord") or []:
             if c.get("ref_char") and c["id"] not in ref:
                 ref[c["id"]] = (c["ref_char"], "coord")
-        cands = {c["id"]: c.get("candidates") or [] for col in gm.get("columns", []) for c in col.get("chars", [])}
+        from ..alt_cut import glyph_match_columns      # 备选切法列取 alt_columns 那份（CV3 12-22）
+        cands = {c["id"]: c.get("candidates") or [] for col in glyph_match_columns(gm, root, int(f.name[1:5])) for c in col.get("chars", [])}
         kind = _page_kind(root, f.name)
         by_design = _ref_by_design(root, f.name)
         none_cols = _none_cols(root, f.name)
@@ -909,6 +934,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
         bleeds = _bleed_ids(root, f.name)
         rs = _load_layer(root / "row_segment" / f.name, "cells") or {}
         remap_cols = {int(c["col"]) for c in rs.get("columns") or [] if PIN_REMAPPED_DOUBT in (c.get("flags") or [])}
+        gap_ids = {k for k, v in (align.get("cell_ref_kind") or {}).items() if v == "gap"}
         seq = [(ch["id"], (ref.get(ch["id"], (None, None))[0] or "□")) for col in seed.get("columns", [])
                for ch in col.get("chars", []) if "excluded" not in (ch.get("doubts") or [])]
         at = {cid: i for i, (cid, _) in enumerate(seq)}
@@ -921,6 +947,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                    and not ref_missing(ref[ch["id"]][0])]
             agree = sum(hit) / len(hit) if hit else None
             remap = int(col.get("col", -1)) in remap_cols
+            gap_ok = _gap_ok_ids(col, gap_ids, frags, bleeds, wides) if gap_ids else set()
             for ch in col.get("chars", []):
                 if (ch.get("admit") and not remap) or "excluded" in (ch.get("doubts") or []):
                     continue
@@ -930,7 +957,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
-                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
+                                                 ref_by_design=by_design or int(col.get("col", -1)) in none_cols or is_table_col(int(col.get("col", -1))), table_cell=is_table_col(int(col.get("col", -1))), gap_fill=cid in gap_ok and not r, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
                                                  evict_verified=cid.split(":", 1)[1] in verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in verified,
                                                  stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
@@ -938,6 +965,35 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])
                     out[cid.split(":", 1)[1]].ref_right = "".join(c for _, c in seq[i + 1:i + 21])
     return out
+
+
+#: 本列有这些切分疑问信号就不认 `gap_fill`（整列仍按 S01／S02 报）：切歪、夹注不匀、切分类细分。
+_GAP_SEG_CODES = frozenset({"seg_defect", JIAZHU_UNEVEN})
+_GAP_SEG_KINDS = (JIAZHU_UNEVEN, "merged", "clipped", "bleed", "frame_residue")
+
+
+def _is_sub(ch: dict) -> bool:
+    return bool(ch.get("sub")) or ch["id"].rsplit(":", 1)[-1][-1:].isalpha()
+
+
+def _gap_ok_ids(col: dict, gap_ids, frags, bleeds, wides) -> set[str]:
+    """`gap_fill` 认的格（本列里 `cell_ref_kind=gap` 的格中）：①本列没有切分疑问信号（含已放行的格：seg_defect／jiazhu_uneven 码、seg_kind 细分）；
+    ②本格不是夹注半格、列内前后各一格也不是夹注（夹注段不认）；③本格和前后各一格没有半截格／宽扁格／溢墨旗。同 cv `char_decide_reasons._gap_ok_ids`。"""
+    chars = col.get("chars", [])
+    for ch in chars:
+        if _GAP_SEG_CODES & set(doubt_codes(ch.get("doubts") or [])) or ((ch.get("evidence") or {}).get("seg_kind")) in _GAP_SEG_KINDS:
+            return set()
+    order = sorted(range(len(chars)), key=lambda i: (chars[i].get("slot") or 0, chars[i].get("sub") or ""))
+    ok: set[str] = set()
+    for k, i in enumerate(order):
+        ch = chars[i]
+        if ch["id"] not in gap_ids:
+            continue
+        near = [chars[j] for j in order[max(0, k - 1):k + 2]]
+        if any(_is_sub(c) or c["id"] in frags or c["id"] in bleeds or c["id"] in wides for c in near):
+            continue
+        ok.add(ch["id"])
+    return ok
 
 
 def lib_counts(glyph_db) -> Callable[[str], int] | None:

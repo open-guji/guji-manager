@@ -67,3 +67,24 @@ def test_reads_params_char_decide(tmp_path, monkeypatch):
     BP._CACHE.clear()
     bp = BP.load(d)
     assert "圗" in bp.carve.get("圖", set()) and "兾" in bp.carve.get("冀", set())
+
+
+def test_carve_pairs_env_unions_tsv_when_book_given(tmp_path, monkeypatch):
+    """GM2 12-22：给了书名时书层配置与 tools/dianjiao/carve_pairs/<书名>.tsv 取并集（此前书层一读到 TSV 就被忽略）；不给书名不读 TSV。"""
+    monkeypatch.setenv("GUJI_BOOK_CONFIG_DIR", str(_ws(tmp_path, DEF)))
+    monkeypatch.delenv("GUJI_CARVE_PAIRS", raising=False)
+    m = C.carve_pairs_env(book="全唐文")
+    assert "鼻" in m["𮮲"] and "剌" in m["刺"]            # 书层＋TSV
+    assert "刺" not in C.carve_pairs_env()               # 不给书名：只书层
+
+
+
+def test_gate_callers_pass_book_to_carve_pairs_env(monkeypatch):
+    """GM2 12-22：admit_gate／gate_check 要把书传给 carve_pairs_env，否则书名 TSV 在放行闸里读不到。"""
+    seen = []
+    monkeypatch.setattr(C, "carve_pairs_env", lambda book=None, vol=None: seen.append(book) or {})
+    C.admit_gate("刺", "剌", "", None, book="995ejelvk0")
+    assert seen == ["995ejelvk0"]
+    from guji_manager.ops import glyph_audit_ai as G
+    G.gate_check("刺", "剌", "", None, "995ejelvk0")
+    assert seen[-1] == "995ejelvk0"

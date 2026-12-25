@@ -129,3 +129,467 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     s.save()
     conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])
     assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1
+
+
+def test_recheck_old_vote_replayed_later_does_not_close():
+    """旧票事后补落：事件 ts（写入）晚于复审重挂，但原始点票时间早于重挂 → 不关（史記 38 u26833，GM4 12-22）。"""
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    old = {**_ev("replay", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-05T01:41:22Z"}
+    assert S.plan([it], [old]) == []
+    new = {**_ev("fresh", 9, "46:5:1:1", "2026-12-22T12:20:43Z"), "voted_ts": "2026-12-22T12:00:00Z"}
+    assert S.plan([it], [new])[0]["event"]["id"] == "fresh"
+
+
+def test_stamp_voted_uses_latest_ballot_not_after_event():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
+    for iso in ("2026-12-05T01:41:22Z", "2026-12-23T00:00:00Z"):
+        c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": ms(iso), "vol": "038"}}),))
+    evs = [{"id": "e", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "K"},
+           {"id": "f", "u": 9, "key": "38:5:1:1", "ts": "2026-12-22T12:20:43Z", "voter": "Z"}]
+    S._stamp_voted(c, "w", evs)
+    assert evs[0]["voted_ts"] == "2026-12-05T01:41:22Z" and "voted_ts" not in evs[1]
+
+
+def test_recheck_kept_open_when_original_ballot_not_found_and_counted():
+    it = _it("r", 9, "5:1:1", recheck=True, at="2026-12-22T11:20:00Z")
+    st = {}
+    ev = {**_ev("web", 9, "046:5:1:1", "2026-12-22T12:20:43Z"), "voter": "K"}          # 有投票人、没找到原始读者票：不能证明是新票
+    assert S.plan([it], [ev], stats=st) == [] and st["no_ballot_kept"] == 1
+    assert S.plan([_it("r2", 9, "5:1:1", recheck=False)], [ev])                          # 非复审单照关
+
+
+def test_stamp_voted_ignores_volume_spelling_038_vs_38():
+    """配票按 (u, 投票人)，册号写法（读者票 038／落字行 38）不参与比较；key 里的册段只在 key_is_cell 里归一。"""
+    assert S.key_is_cell("38:113:6:8", "038", "113:6:8") and S.key_is_cell("038:113:6:8", "38", "113:6:8")
+
+
+def test_stamp_voted_same_u_different_volume_not_matched():
+    """同 u 不同册（汉书 01 与 25 册都有 u11927）：别册的票不能配上；038 对 38 要配上。"""
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, level, extra)")
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "025"}}),))
+    c.execute("INSERT INTO text_decision VALUES ('w',9,'reader',?)", (json.dumps({"_vote": {"voter": "K", "ts": 1796434882787, "vol": "038"}}),))
+    evs = [{"id": "a", "u": 9, "key": "01:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},     # 01 册没有这张票
+           {"id": "b", "u": 9, "key": "vol38:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"},  # 038 对 vol38
+           {"id": "c", "u": 9, "key": "25:1:1:1", "ts": "2026-12-22T12:00:00Z", "voter": "K"}]
+    S._stamp_voted(c, "w", evs)
+    assert "voted_ts" not in evs[0] and "voted_ts" in evs[1] and "voted_ts" in evs[2]
+
+
+def test_load_events_jiazhu_ai_paused_not_settle(monkeypatch, tmp_path):
+    """夹注格（a/b）AI 放行暂停期间不算落定（WYG 12-22：后汉书 123 张被 AI 文意放行误关）；人裁／非夹注格照常；开关关了恢复。"""
+    from guji_manager import ai_hold
+    flag = tmp_path / "flag.txt"
+    flag.write_text("on\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", flag)
+    rows = [("ai_ab", 1, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:4a", "cell", "confirm", None, "ai"),
+            ("ai_plain", 2, "t", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:5", "cell", "confirm", None, "ai"),
+            ("human_ab", 3, "t", "confirm", "user", "H-x", "human", "46:1:1:6b", "cell", "confirm", None, "human"),
+            ("click_ab", 4, "t", "confirm", "user", "SJ-ai2", "human", "46:1:1:7a", "cell", "confirm", None, "human")]
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_plain", "human_ab", "click_ab"}
+    flag.write_text("off\n", encoding="utf-8")
+    assert {e["id"] for e in S.load_events(_Conn(rows), "ws", [1, 2, 3, 4])} == {"ai_ab", "ai_plain", "human_ab", "click_ab"}
+
+
+def test_jiazhu_switch_default_paused_and_shared(monkeypatch, tmp_path):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(ai_hold, "_J", tmp_path / "none.txt")
+    assert ai_hold.jiazhu_ai_paused() is True                       # 没文件＝暂停（同原先写死的行为）
+    f = tmp_path / "j.txt"
+    f.write_text("# x\n解除\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_J", f)
+    assert ai_hold.jiazhu_ai_paused() is False
+    assert ai_hold.is_jiazhu_key("1:2:3:4a") and not ai_hold.is_jiazhu_key("1:2:3:4")
+
+
+# ---- 切坏／认不出／残坏票不结案（GM2 12-22 口径）----
+
+def _evv(i, u, key, v, ts="2026-11-27T10:00:00Z"):
+    return {"id": i, "u": u, "key": key, "ts": ts, "v": v}
+
+
+def test_keep_open_when_text_still_has_char():
+    items = [_it("a", 1, "13:8:2b", vol="004"), _it("b", 2, "14:6:23a", vol="004"), _it("c", 3, "15:6:2a", vol="004")]
+    evs = [_evv("e1", 1, "4:13:8:2b", "seg_defect"), _evv("e2", 2, "4:14:6:23a", "unrec"), _evv("e3", 3, "4:15:6:2a", "damaged")]
+    st = {}
+    out = S.plan(items, evs, stats=st, text_of=lambda it: {"c": "天"})
+    assert out == []
+    assert (st["kept_seg_fix"], st["kept_unrec"], st["kept_damaged"]) == (1, 1, 1)
+    assert {k: v[:2] for k, v in st["hold_set"].items()} == {"a": ("seg_defect", "待切分修·切坏票书文未改"), "b": ("unrec", "认不出·待识字补候选"), "c": ("damaged", "残坏·书文未改")}
+
+
+def test_close_when_text_is_box_fig_lacuna_or_missing():
+    for cell in ({"c": "□"}, {"c": "天", "fig": "x"}, {"c": "天", "lacuna": 1}, None):
+        out = S.plan([_it("a", 1, "13:8:2b", vol="004")], [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={}, text_of=lambda it, c=cell: c)
+        assert [o["item"]["id"] for o in out] == ["a"]
+
+
+def test_close_when_other_ruling_present_or_text_of_absent():
+    it = [_it("a", 1, "13:8:2b", vol="004")]
+    # 有 confirm：照常结案
+    out = S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect", ts="2026-11-01T00:00:00Z"), _evv("e2", 1, "4:13:8:2b", "confirm")], stats={}, text_of=lambda x: {"c": "天"})
+    assert len(out) == 1 and out[0]["event"]["id"] == "e2"
+    # 不传 text_of：看不出书文改没改，切坏／认不出／残坏票缺省不关（12-23）；GUJI_SETTLE_NOCHAR_CLOSE=1 退回旧行为
+    st = {}
+    assert S.plan(it, [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats=st) == [] and st["kept_nochar_no_text"] == 1
+
+
+def test_book_text_reader(tmp_path):
+    d = tmp_path / "Book" / "c" / "d" / "e" / "abcdefgcde" / "default"
+    d.mkdir(parents=True)
+    (d / "04.char.json").write_text(json.dumps({"pages": [{"page": 13, "columns": [{"cells": [{"a": "13:8:2b", "c": "天", "u": 1}, {"a": "13:8:3", "c": "□", "u": 2}]}]}]}), encoding="utf-8")
+    rd = S.book_text_reader(tmp_path)
+    assert S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:2b"}))
+    assert not S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:3"}))
+    assert rd({"_text_id": "abcdefgcde", "_vol": "05", "cell": "13:8:3"}) is None
+
+
+def test_hold_cleared_when_conditions_change():
+    ev = [_evv("e1", 1, "4:13:8:2b", "seg_defect")]
+    base = _it("a", 1, "13:8:2b", vol="004")
+    held = dict(base, doc={S.HOLD_FIELD: "seg_defect", S.HOLD_FP: S._cands_fp({}), "note": "待切分修·切坏票书文未改"})
+    plain = lambda it: {"c": "天"}
+    # 条件不变：保持，且不重复清
+    st = {}
+    assert S.plan([held], ev, stats=st, text_of=plain) == [] and not st.get("hold_clear")
+    # 书文已是 □：结案，同时清标记
+    st = {}
+    out = S.plan([held], ev, stats=st, text_of=lambda it: {"c": "□"})
+    assert len(out) == 1 and st["hold_clear"] == {"a": "条件已变"}
+    # 来了 confirm：结案，清标记
+    st = {}
+    assert len(S.plan([held], ev + [_evv("e2", 1, "4:13:8:2b", "confirm", ts="2026-11-28T00:00:00Z")], stats=st, text_of=plain)) == 1
+    assert "a" in st["hold_clear"]
+    # 挂了复审：标记清掉，走复审口径（裁定早于复审开出 → 复审单保持开着）
+    rc = dict(held, doc=dict(held["doc"], recheck=True), at="2026-12-01T00:00:00Z")
+    st = {}
+    assert S.plan([rc], ev, stats=st, text_of=plain) == [] and st["hold_clear"] == {"a": "挂了复审"} and not st.get("hold_set")
+    # 补了新候选：清标记，卡重新显示；同一套新候选下不再重挂
+    # 切坏／残坏：候选变了也不放开（标记仍在、不摆给用户）
+    for kind in ("seg_defect", "damaged"):
+        h2 = dict(held, doc=dict(held["doc"], **{S.HOLD_FIELD: kind}, cands={"list": ["千"]}))
+        st = {}
+        assert S.plan([h2], [_evv("e1", 1, "4:13:8:2b", kind)], stats=st, text_of=plain) == []
+        assert "a" in st["hold_set"] and not st.get("hold_clear")
+    # 认不出：补了新候选才放开，之后同一套候选下不再重挂
+    uev = [_evv("e1", 1, "4:13:8:2b", "unrec")]
+    uheld = dict(held, doc={S.HOLD_FIELD: "unrec", S.HOLD_FP: S._cands_fp({}), "cands": {"list": ["千"]}})
+    st = {}
+    assert S.plan([uheld], uev, stats=st, text_of=plain) == []
+    assert st["hold_clear"] == {"a": "候选已变"} and not st.get("hold_set") and st["hold_off"]["a"] == S._cands_fp(uheld["doc"])
+    off = dict(base, doc={"cands": {"list": ["千"]}, S.HOLD_OFF: S._cands_fp({"cands": {"list": ["千"]}})})
+    st = {}
+    assert S.plan([off], uev, stats=st, text_of=plain) == [] and not st.get("hold_set")
+
+
+# ---- 网站票 t（点选时刻）与同字歸並（同组 t 相同）----
+
+def test_vote_time_prefers_t_and_tolerates_formats():
+    from guji_manager.feedback.web_inbox import vote_time
+    assert vote_time({"ts": 1000}) == 1000                                   # 旧票：ts
+    assert vote_time({"ts": 1000, "t": 1797968323978}) == 1797968323978      # 毫秒
+    assert vote_time({"ts": 1000, "t": 1797968323}) == 1797968323000         # 秒
+    import datetime as _dt
+    assert vote_time({"ts": 1000, "t": "2026-12-22T22:00:00Z"}) == int(_dt.datetime(2026, 12, 22, 22, tzinfo=_dt.timezone.utc).timestamp() * 1000)
+    assert vote_time({"ts": 1000, "t": "x"}) == 1000                         # 读不出退回 ts
+    assert vote_time({"ts": 5, "t": None}) == 5
+
+
+def test_group_votes_same_t_all_kept_and_via_copied():
+    from guji_manager import land_web as LW
+    rows = [{"value": {"item": f"pi_{i}", "ver": 1, "ts": 1797968323978, "voter": "member:KP00ABC1", "char": "千", "choice": "char",
+                       "via": "group", "u": 100 + i, "a": f"1:1:{i + 1}", "_vol": "04"}} for i in range(40)]
+    out = LW.latest_votes(rows)
+    assert len(out) == 40 and len({v["item"] for v in out}) == 40               # 同一时刻 40 张不同条目的票一张不丢
+    ev = LW.event_rows(out, "H-web-x", "r", "2026-12-22T22:00:00Z")
+    assert len(ev) == 40 and len({e["id"] for e in ev}) == 40
+    assert all(e["payload"].get("via") == "group" for e in ev)
+    # 同条目新旧两张：新的盖旧的（同组 t 相同不影响）
+    two = [{"value": {"item": "pi_a", "ts": 1, "voter": "member:KP00ABC1", "char": "甲"}}, {"value": {"item": "pi_a", "ts": 2, "voter": "member:KP00ABC1", "char": "乙"}}]
+    assert LW.latest_votes(two)[0]["char"] == "乙"
+
+
+def _jz(i, u, cell, ch, ref="", mach="", doc_extra=None):
+    d = {"ref": {"c": ref}, "lib_top": [{"c": mach}]}
+    return {"id": i, "u": u, "cell": cell, "state": "open", "at": "2026-11-20T00:00:00Z", "_vol": "003", "doc": d}
+
+
+def _jev(i, u, key, ch, lv="ai"):
+    return {"id": i, "u": u, "key": key, "ts": "2026-12-20T00:00:00Z", "lv": lv, "shape": ch}
+
+
+def test_jiazhu_ai_gate_b_closes_mixed_group_and_non_b_keep_open():
+    # 夹注格 AI 级事件：字＝整理本字（B 档）且非混用字组 → 结案
+    ok = S.plan([_jz("a", 1, "9:1:2a", "傳", ref="傳", mach="傳")], [_jev("e1", 1, "3:9:1:2a", "傳")])
+    assert [o["item"]["id"] for o in ok] == ["a"]
+    # 混用字组（曰）即使＝整理本字也留人审
+    assert S.plan([_jz("b", 2, "9:1:3a", "曰", ref="曰", mach="曰")], [_jev("e2", 2, "3:9:1:3a", "曰")]) == []
+    # 不在 B 档（AI 字既非机器首选也非整理本字）留人审
+    assert S.plan([_jz("c", 3, "9:1:4b", "冠", ref="寇", mach="寇")], [_jev("e3", 3, "3:9:1:4b", "冠")]) == []
+    # 人裁照常结案；正文格（无 a/b）不受影响
+    assert len(S.plan([_jz("d", 4, "9:1:5a", "曰", ref="日")], [_jev("e4", 4, "3:9:1:5a", "曰", lv="human")])) == 1
+    assert len(S.plan([_jz("e", 5, "9:1:6", "曰", ref="日")], [_jev("e5", 5, "3:9:1:6", "曰")])) == 1
+
+
+def test_sync_workspace_filters_cells_vols_batch(tmp_path):
+    """GM4 12-23：只关指定的格／册／批次（康熙 04 只关 88 格从，不连带关别的已落定格）；过滤外的条目不碰。"""
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
+    b = s.add("1:1:2", {}, by="t", src="script:x", u=8)
+    s.save()
+    rows = [("evt_H-a_1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-a", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+            ("evt_H-b_1", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-b", "human", "46:1:1:2", "cell", "confirm", None, "human")]
+    conn = _Conn(rows)
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 2
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_cells={"1:1:1"})["resolved"] == 1
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_vols={"47"})["resolved"] == 0
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False, only_vols={"46"}, only_batch="H-b")["resolved"] == 1
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True, only_cells={"1:1:2"})
+    assert res["resolved"] == 1 and res["rows"][0]["cell"] == "1:1:2"
+    s2 = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    assert s2.items[a["id"]]["state"] == "open" and s2.items[b["id"]]["state"] == "resolved"
+
+
+def test_nochar_close_switch_restores_old(monkeypatch):
+    monkeypatch.setenv("GUJI_SETTLE_NOCHAR_CLOSE", "1")
+    assert len(S.plan([_it("a", 1, "13:8:2b", vol="004")], [_evv("e1", 1, "4:13:8:2b", "seg_defect")], stats={})) == 1
+
+
+def _evc(i, u, key, shape, lv, ts):
+    return {"id": i, "u": u, "key": key, "ts": ts, "v": "confirm", "shape": shape, "lv": lv}
+
+
+def test_conflict_old_human_vs_new_vote_not_closed_but_flagged():
+    it = [_it("a", 4670, "28:10:10", vol="001")]
+    evs = [_evc("old", 4670, "1:28:10:10", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 4670, "1:28:10:10", "下", "reader", "2026-12-23T05:50:00Z")]
+    st = {}
+    assert S.plan(it, evs, stats=st) == []
+    assert st["conflict_kept"] == 1 and st["conflict_cards"]["a"]["old"] == [("old", "卜")]
+
+
+def test_same_value_or_recheck_still_closes():
+    it = [_it("a", 1, "1:1:1", vol="001")]
+    same = [_evc("old", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "卜", "reader", "2026-12-23T05:50:00Z")]
+    assert len(S.plan(it, same, stats={})) == 1
+    rc = [_it("a", 1, "1:1:1", vol="001", recheck=True, at="2026-12-01T00:00:00Z")]
+    diff = [_evc("old", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "下", "reader", "2026-12-23T05:50:00Z")]
+    assert len(S.plan(rc, diff, stats={})) == 1                # 复审卡的新票本来就是为了解分歧
+    assert len(S.plan(it, [_evc("a1", 1, "1:1:1:1", "卜", "ai", "2026-11-20T00:00:00Z"), _evc("new", 1, "1:1:1:1", "下", "reader", "2026-12-23T05:50:00Z")], stats={})) == 1   # 只和旧「人裁」比，AI 不算
+
+
+def test_latest_nochar_vote_not_closed_even_with_old_confirm():
+    it = [_it("a", 8113, "48:8:13", vol="001")]
+    evs = [_evc("old", 8113, "1:48:8:13", "疾", "human", "2026-11-20T00:00:00Z"), _evv("new", 8113, "1:48:8:13", "seg_defect", ts="2026-12-23T05:50:00Z")]
+    st = {}
+    assert S.plan(it, evs, stats=st) == [] and st["kept_nochar_no_text"] == 1
+
+
+def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
+    f = tmp_path / "skip.json"
+    f.write_text(json.dumps({"items": {"a": "测试"}}), encoding="utf-8")
+    monkeypatch.setenv("GUJI_SETTLE_SKIP_FILE", str(f))
+    st = {}
+    out = S.plan([_it("a", 1, "1:1:1", vol="001"), _it("b", 2, "1:1:2", vol="001")], [_evc("e1", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st)
+    assert [o["item"]["id"] for o in out] == ["b"] and st["skip_list_kept"] == 1
+
+
+def test_recheck_card_closes_when_vote_equals_book_text_and_reports_why():
+    """GM4 12-23：殿本 9 张复审卡，票字＝书文现字，裁定早于复审开出，对账一直不关且不说原因。"""
+    from guji_manager.review import settle_sync as S
+    it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": {"recheck": True, "recheck_intent": "verify_landed"}, "at": "2026-12-22T06:00:00Z"}
+    hist = {"i1": [dict(it, at="2026-12-22T06:00:00Z")]}
+    ev = [{"id": "e_old", "u": 5, "key": "01:50:6:2", "ts": "2026-09-07T00:00:00Z", "v": "confirm", "lv": "human", "shape": "八"},
+          {"id": "e_new", "u": 5, "key": "01:50:6:2", "ts": "2026-11-10T00:00:00Z", "v": "confirm", "lv": "human", "shape": "人"}]
+    text = lambda item: {"c": "人"}      # noqa: E731
+    ok, why = S.make_recheck_text_rule(text)
+    st = {}
+    out = S.plan([it], ev, hist, {}, stats=st, recheck_text_ok=ok, recheck_text_why=why)
+    assert len(out) == 1 and out[0]["event"]["id"] == "e_new"
+    # 书文是别的字：不关，并说明原因
+    st = {}
+    ok2, why2 = S.make_recheck_text_rule(lambda item: {"c": "八"})
+    assert S.plan([it], ev, hist, {}, stats=st, recheck_text_ok=ok2, recheck_text_why=why2) == []
+    assert "≠书文现字" in st["why_open"]["i1"] and st["recheck_kept"] == 1
+    # 更晚的相反裁定：不关
+    ev2 = ev + [{"id": "e_late", "u": 5, "key": "01:50:6:2", "ts": "2026-11-11T00:00:00Z", "v": "confirm", "lv": "human", "shape": "八"}]
+    ok3, why3 = S.make_recheck_text_rule(lambda item: {"c": "人"})
+    assert S.plan([it], ev2, hist, {}, recheck_text_ok=ok3, recheck_text_why=why3) == []
+    # 没有书文读口：保持旧行为并说明
+    st = {}
+    assert S.plan([it], ev, hist, {}, stats=st) == [] and "规则没开" in st["why_open"]["i1"]
+
+
+def test_no_hit_reports_reason():
+    from guji_manager.review import settle_sync as S
+    it = {"id": "i2", "u": 9, "cell": "1:1:1", "state": "open", "_vol": "01", "doc": {}}
+    st = {}
+    S.plan([it], [{"id": "x", "u": 9, "key": "02:1:1:1", "ts": "t", "v": "confirm", "lv": "human", "shape": "字"}], {}, {}, stats=st)
+    assert "格键都对不上" in st["why_open"]["i2"]
+    st = {}
+    S.plan([it], [], {}, {}, stats=st)
+    assert "没有已确认" in st["why_open"]["i2"]
+
+
+def test_recheck_without_intent_or_ask_again_never_closed_by_text():
+    """复审卡可能是有人带着疑问挂的：存量卡没有 recheck_intent 一律当 ask_again，票字＝书文也不关（GM4／总管 12-23）。"""
+    from guji_manager.review import settle_sync as S
+    ev = [{"id": "e", "u": 5, "key": "01:50:6:2", "ts": "2026-11-10T00:00:00Z", "v": "confirm", "lv": "human", "shape": "人"}]
+    ok, why = S.make_recheck_text_rule(lambda item: {"c": "人"})
+    for doc in ({"recheck": True}, {"recheck": True, "recheck_intent": "ask_again"}):
+        it = {"id": "i1", "u": 5, "cell": "50:6:2", "state": "open", "_vol": "01", "doc": doc, "at": "2026-12-22T06:00:00Z"}
+        st = {}
+        assert S.plan([it], ev, {"i1": [it]}, {}, stats=st, recheck_text_ok=ok, recheck_text_why=why) == []
+        assert "开卡意图" in st["why_open"]["i1"]
+
+
+def test_pick_time_recognizes_artifact_cluster_picks_only_for_human():
+    f = ("cluster_judge", "整簇点选", None, "console", json.dumps({"clicked_at": "2026-12-23T22:47:38.657Z",
+                                                                  "recheck_page": {"at": "2026-12-24T00:05:24.211Z"}}))
+    assert S.pick_time("human", None, f, "2026-12-24T01:00:00Z") == "2026-12-24T00:05:24.211Z"     # 取 evidence 里最晚的点选时间
+    assert S.pick_time("human", "artifact", (None,) * 5, "2026-12-24T01:00:00Z") == "2026-12-24T01:00:00Z"  # 没 evidence 时间退回事件 ts
+    assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", None), "2026-12-24T01:00:00Z") == "2026-12-24T01:00:00Z"   # 重问页逐格点选
+    assert S.pick_time("human", None, (None,) * 5, "2026-12-24T01:00:00Z") is None                  # 不是点选事件
+    assert S.pick_time("reader", "artifact", f, "2026-12-24T01:00:00Z") is None                     # 读者票不走这条
+    assert S.pick_time("human", "artifact", (None,) * 5, None) is None                              # 没有可靠时间继续留
+
+
+def test_recheck_closes_on_page_pick_newer_than_recheck_but_keeps_older():
+    since = "2026-12-24T00:00:00Z"
+    it = _it("r", 9, "5:1:1", recheck=True, at=since)
+    new = {**_ev("p", 9, "046:5:1:1", "2026-12-24T03:00:00Z"), "voter": "sheldon", "pick_ts": "2026-12-24T00:07:02Z"}
+    old = {**_ev("p", 9, "046:5:1:1", "2026-12-24T03:00:00Z"), "voter": "sheldon", "pick_ts": "2026-12-23T22:47:38Z"}   # 点选早于重挂
+    st = {}
+    assert len(S.plan([it], [new], stats=st)) == 1 and not st.get("no_ballot_kept")
+    st = {}
+    assert S.plan([it], [old], stats=st) == [] and not st.get("no_ballot_kept")
+
+
+def test_cell_file_derived_event_takes_pick_time_of_its_source(monkeypatch):
+    # load_events 里「点名落字」事件（note=evt_<批>）取出处点选事件的点选时间；这里只测 pick_time 对重问页的识别，派生匹配走集成干跑
+    assert S.pick_time("human", None, ("requery_page", "逐格点选", None, "console", "{}"), "2026-12-24T06:43:47Z") == "2026-12-24T06:43:47Z"
+
+
+def test_pick_time_accepts_verbal_correction_only_when_complete_and_human():
+    """用户口头更正（KX 康熙増/增）：evidence.verbal_correction 写全且逐格字相符才认；缺项、AI 级、字对不上、时间在事件之后都不认。"""
+    import json
+    vc = {"msg_id": "cmsg_x", "at": "2026-12-24T21:46:00Z", "quote": "所有都是 增", "char": "增"}
+    f = lambda v: (None, None, None, None, json.dumps({"verbal_correction": v}))      # noqa: E731
+    ts = "2026-12-25T00:10:00Z"
+    assert S.pick_time("human", None, f(vc), ts, shape="增") == "2026-12-24T21:46:00Z"
+    for k in vc:
+        assert S.pick_time("human", None, f({x: y for x, y in vc.items() if x != k}), ts, shape="增") is None   # 缺一样不认
+    assert S.pick_time("ai", None, f(vc), ts, shape="增") is None                       # AI 级带标记也不认
+    assert S.pick_time("human", None, f(vc), ts, shape="増") is None                    # 字对不上
+    assert S.pick_time("human", None, f(vc), "2026-12-24T20:00:00Z", shape="增") is None  # 更正时间晚于事件写入
+    assert S.pick_time("human", None, f(vc), ts) is None                                # 没给字
+
+
+def test_events_route_all_alias_and_default_stays_dry():
+    """events route：不给批次名缺省只演练；要全入得明写 --all（=--all-batches）。"""
+    import argparse
+    from guji_manager import cli_feedback
+    ap = argparse.ArgumentParser(); sub = ap.add_subparsers(); cli_feedback.add_parser(sub)
+    a = ap.parse_args(["events", "route", "--all"]); b = ap.parse_args(["events", "route", "--all-batches"]); c = ap.parse_args(["events", "route"])
+    assert a.all_batches and b.all_batches and not c.all_batches and not c.batch
+
+
+def _nu_db(rows):
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, u, cell_key, level, value, extra)")
+    ms = lambda iso: int(__import__("datetime").datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)   # noqa: E731
+    for u, ck, voter, iso, val in rows:
+        c.execute("INSERT INTO text_decision VALUES ('w',?,?,'reader',?,?)", (u, ck, val, json.dumps({"_vote": {"voter": voter, "ts": ms(iso), "vol": ck.split(":")[0]}})))
+    return c
+
+
+def test_stamp_voted_null_u_ballot_matched_by_cell_key():
+    """缺 u 的老读者票（后补 u 的卡）：票行 u 为空时按（册、格键余段、投票人）配且票字＝事件字，并标 nu_vote；
+    别的投票人／别册／晚于事件写入／票字不同的不配；有 u 的票不走这条（康熙 04 的 42 张，KX 12-25）。"""
+    c = _nu_db([(None, "04:50:5:3a", "K", "2026-12-24T23:40:43Z", "收"), (None, "04:116:3:12a", "Z", "2026-12-24T23:40:43Z", "收"),
+                (None, "04:9:1:1", "K", "2026-12-26T00:00:00Z", "收"), (None, "05:50:5:3a", "K", "2026-12-24T23:40:43Z", "收"),
+                (None, "04:70:1:1", "K", "2026-12-24T23:40:43Z", "牧")])
+    evs = [{"id": "a", "u": 14983, "key": "04:50:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "b", "u": 38276, "key": "04:116:3:12a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "c", "u": 1, "key": "04:9:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "d", "u": 2, "key": "04:60:5:3a", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"},
+           {"id": "e", "u": 3, "key": "04:70:1:1", "ts": "2026-12-25T02:06:40Z", "voter": "K", "shape": "收"}]   # 票字不同
+    S._stamp_voted(c, "w", evs)
+    assert evs[0]["voted_ts"] == "2026-12-24T23:40:43Z" and evs[0]["nu_vote"]
+    assert not any("voted_ts" in e for e in evs[1:])
+
+
+def test_plan_nu_vote_needs_text_check_after_swap():
+    """无 u 票行配上的复审单：换过包／格号挪过（卡 u≠书文格 u、书文现字≠票字、点票后有换包提交）一律不关（协调者 12-25，脉经 6／殿本 06 型）。"""
+    it = _it("r", 9, "5:1:1", vol="004", recheck=True, at="2026-12-22T11:20:00Z")
+    ev = {**_ev("web", 9, "04:5:1:1", "2026-12-25T02:06:40Z"), "voter": "K", "voted_ts": "2026-12-24T23:40:43Z", "nu_vote": True, "shape": "收"}
+    st = {}
+    assert S.plan([it], [ev], stats=st) == [] and st["nu_ballot_kept"] == 1                       # 没有核对函数：不关
+    assert S.plan([it], [ev], nu_text_ok=lambda i, e: False) == []                                # 核不过：不关
+    assert S.plan([it], [ev], nu_text_ok=lambda i, e: True)[0]["event"]["id"] == "web"            # 核过才关
+
+
+def test_make_nu_text_ok_checks_u_char_and_swap(tmp_path):
+    import subprocess
+    tid = "988mhdsvsz"
+    d = tmp_path / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+    d.mkdir(parents=True)
+    f = d / "04.char.json"
+    def wr(c, u):
+        f.write_text(json.dumps({"pages": [{"columns": [{"cells": [{"a": "50:5:3a", "c": c, "u": u}]}]}]}, ensure_ascii=False), encoding="utf-8")
+    def git(*a, date="2026-12-24T00:00:00+00:00"):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, env={**__import__("os").environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+    git("init", "-q"); wr("收", 14983); git("add", "-A"); git("commit", "-qm", "初版")
+    text_of = S.book_text_reader(tmp_path)
+    ok = S.make_nu_text_ok(tmp_path, text_of)
+    it = {"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 14983}
+    ev = {"shape": "收", "voted_ts": "2026-12-24T23:40:43Z"}
+    assert ok(it, ev)
+    assert not ok({**it, "u": 14984}, ev)                              # 卡 u≠书文格 u
+    assert not ok(it, {**ev, "shape": "牧"})                           # 书文现字≠票字
+    f.write_text(f.read_text(encoding="utf-8") + "\n", encoding="utf-8"); git("add", "-A"); git("commit", "-q", "-m", "换包 04 册", date="2026-12-25T01:00:00+00:00")
+    S_ok = S.make_nu_text_ok(tmp_path, S.book_text_reader(tmp_path))
+    assert not S_ok(it, ev)                                            # 点票（12-24 23:40）之后换过包：不关
+    assert S_ok(it, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})        # 换包在点票之前：可以
+
+
+def test_make_nu_text_ok_compares_u_at_vote_time_not_keywords(tmp_path):
+    """点票后用不含关键词的提交（如「三史 50 页推送」）把格号挪了：靠比点票时与现在该格键的 u 挡住（协调者 12-25）。"""
+    import subprocess, os
+    tid = "988mhdsvsz"
+    d = tmp_path / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+    d.mkdir(parents=True)
+    f = d / "04.char.json"
+    env = lambda date: {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}   # noqa: E731
+    def commit(u, msg, date):
+        f.write_text(json.dumps({"pages": [{"columns": [{"cells": [{"a": "50:5:3a", "c": "收", "u": u}]}]}]}, ensure_ascii=False), encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True, capture_output=True, env=env(date))
+        subprocess.run(["git", "commit", "-qm", msg], cwd=tmp_path, check=True, capture_output=True, env=env(date))
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    commit(100, "初版", "2026-12-20T00:00:00+00:00")
+    commit(200, "04：推送一批页", "2026-12-25T01:00:00+00:00")           # 点票后，u 变了，说明里没有任何关键词
+    ok = S.make_nu_text_ok(tmp_path, S.book_text_reader(tmp_path))
+    ev = {"shape": "收", "voted_ts": "2026-12-24T23:40:43Z"}
+    assert not ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, ev)      # 现 u＝卡 u，但点票时是 100：不关
+    assert ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})   # 点票在推送之后：可以
+
+
+def test_recheck_not_closed_by_vote_without_char():
+    """复审卡：看不清（unrec）／切坏／残坏／空值的新票不是答案，不能关单；有字的新票、用户明确结论（not_a_char）照旧关（KX 康熙 03:68:3:9b，GM2 12-25）。"""
+    it = _it("r", 9, "68:3:9b", vol="003", recheck=True, at="2026-12-24T11:20:00Z")
+    old = {"id": "old", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-09T21:02:24Z", "v": "confirm", "shape": "丼", "lv": "human"}
+    for v, shape in (("unrec", ""), ("seg_defect", ""), ("damaged", ""), ("confirm", "")):
+        new = {"id": "new", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": v, "lv": "human", "voted_ts": "2026-12-25T03:10:02Z", **({"shape": shape} if shape else {})}
+        st = {}
+        assert S.plan([it], [old, new], stats=st) == [], v
+        assert st["recheck_kept"] == 1 or st.get("noanswer_kept") == 1
+    st = {}
+    assert S.plan([it], [new := {"id": "n2", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "unrec", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}], stats=st) == [] and st["noanswer_kept"] == 1
+    ok = {"id": "n3", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "confirm", "shape": "井", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
+    assert S.plan([it], [old, ok])[0]["event"]["id"] == "n3"                                  # 给出字的新票照旧关
+    nac = {"id": "n4", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "not_a_char", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
+    assert S.plan([it], [old, nac])[0]["event"]["id"] == "n4"                                 # 明确「不是字」有结论

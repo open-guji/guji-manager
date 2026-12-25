@@ -1,10 +1,18 @@
 """wenyi-batch：gate 汇总两路盲判；ctx-ruling --wenyi-2lu 不再提示「只有一路」。"""
+import pytest
 import argparse, json
 from guji_manager import wenyi_batch, ctx_ruling
 
+@pytest.fixture(autouse=True)
+def _ref_only_off(monkeypatch):
+    """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
+    monkeypatch.setenv("GUJI_REF_ONLY", "0")
+    monkeypatch.setenv("GUJI_REF_DIFF", "0")
+
+
 
 def _mk(tmp_path, A, B):
-    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1}, {"vol": "001", "cell": "001:1:1:2", "u": 2}]))
+    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1, "cand": "己已巳"}, {"vol": "001", "cell": "001:1:1:2", "u": 2, "cand": "己已巳"}]))
     (tmp_path / "outA.json").write_text(json.dumps(A)); (tmp_path / "outB.json").write_text(json.dumps(B))
 
 
@@ -36,7 +44,7 @@ def test_wenyi_2lu_no_one_path_note():
 def test_prep_adds_vol_to_cell(tmp_path):
     """pending-stats 的 cells.tsv 只有「页:列:格」：prep 补成「册:页:列:格」，否则 finish 写 rel.tsv 报「要格号<TAB>字」。"""
     bt = tmp_path / "bt"; bt.mkdir()
-    cells = [{"a": f"1:1:{i}", "c": "汩", "u": i} for i in range(1, 6)]
+    cells = [{"a": f"1:1:{i}", "c": "汩", "u": i} for i in range(1, 9)]
     (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}]))
@@ -44,3 +52,69 @@ def test_prep_adds_vol_to_cell(tmp_path):
     a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="汩汨", width=2)
     assert wenyi_batch.prep(a) == 0
     assert json.loads((d / "ctx.json").read_text())[0]["cell"] == "065:1:1:3"
+
+
+def test_gate_char_outside_cand_not_released(tmp_path):
+    """12-19：AI 只能在该格形近组里选；答候选外的字（如己已巳格答「輕」）不放行。"""
+    _mk(tmp_path, [_r(0, "輕"), _r(1, "已")], [_r(0, "輕"), _r(1, "已")])
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="", require_machine=False)) == 0
+    g = json.loads((tmp_path / "gate.json").read_text())
+    assert [x["same"] for x in g] == [False, True]
+    rows = wenyi_batch._note_rows(g)["001"]
+    assert rows[0]["状态"] == "unsure" and "輕" not in rows[0]["一句话"]
+
+
+def test_prep_skips_cells_without_cand(tmp_path):
+    """没有候选字（不在登记形近组）的格不交 AI 判。"""
+    bt = tmp_path / "bt"; bt.mkdir()
+    cells = [{"a": f"1:1:{i}", "c": "椿", "u": i} for i in range(1, 9)]
+    (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
+    cj = tmp_path / "cells.json"
+    cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}, {"vol": "065", "cell": "1:1:4", "u": 4, "cand": "己已巳"}]))
+    d = tmp_path / "run"
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2)
+    assert wenyi_batch.prep(a) == 0
+    ctx = json.loads((d / "ctx.json").read_text())
+    assert [c["u"] for c in ctx] == [4] and "候选:己已巳" in (d / "blindA.txt").read_text()
+
+
+def test_prep_auto_cand_from_wenyi_json(tmp_path):
+    bt = tmp_path / "bt"; bt.mkdir()
+    cells = [{"a": f"1:1:{i}", "c": "己", "u": i} for i in range(1, 9)]
+    (bt / "065.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": cells}]}]}))
+    wj = tmp_path / "wenyi.json"; wj.write_text(json.dumps({"groups": {"jys": {"chars": ["己", "已", "巳"]}}}))
+    cj = tmp_path / "cells.json"
+    cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "machine": "已"}, {"vol": "065", "cell": "1:1:4", "u": 4, "machine": "椿"}]))
+    d = tmp_path / "run"
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2, wenyi_json=str(wj))
+    assert wenyi_batch.prep(a) == 0
+    ctx = json.loads((d / "ctx.json").read_text())
+    assert [(c["u"], c["cand"]) for c in ctx] == [(3, "己已巳")]
+
+
+def test_resolve_vol_pads_or_strips(tmp_path):
+    """cells.json 写 `8` 而书文本是 `08.char.json`（P0-F）：补零找到；反过来 `065`／`65` 也认。"""
+    import pytest
+    (tmp_path / "08.char.json").write_text("{}")
+    (tmp_path / "065.char.json").write_text("{}")
+    assert wenyi_batch._resolve_vol(tmp_path, "8") == "08"
+    assert wenyi_batch._resolve_vol(tmp_path, "08") == "08"
+    assert wenyi_batch._resolve_vol(tmp_path, "65") == "065"
+    assert wenyi_batch._resolve_vol(tmp_path, "vol8") == "08"
+    with pytest.raises(SystemExit):
+        wenyi_batch._resolve_vol(tmp_path, "9")
+
+
+def test_norm_for_write_aborts_on_unreadable_table_when_applying(tmp_path):
+    import pytest
+    from guji_manager.charnorm import CodepointTableError
+    from guji_manager.wenyi_batch import norm_for_write
+    assert norm_for_write(tmp_path, "01", apply=True).map == {}            # 没有任何码位表：这本书没有表，可继续
+    with pytest.raises(CodepointTableError):
+        norm_for_write(None, "01", apply=True)                              # 真写没给工作区：中止
+    assert norm_for_write(None, "01", apply=False).map == {}                # 干跑只是看看
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "codepoints.yaml").write_text("codepoints: [1, 2\n", encoding="utf-8")
+    with pytest.raises(CodepointTableError):
+        norm_for_write(tmp_path, "01", apply=True)                          # 有表但读失败：真写中止，不当空表
+    assert norm_for_write(tmp_path, "01", apply=False).map == {}

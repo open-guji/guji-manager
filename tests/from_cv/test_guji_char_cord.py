@@ -147,7 +147,8 @@ def test_handmade_pages_json(keys):
     assert cc.check(char, cord) == []
     md = LINES_MD if multi else LINES_MD.replace("卅一", "卅")
     assert cc.char_to_lines_md(char, guess_c_as_qz=True) == md                          # 与 9.1 的 lines.md 逐字相同
-    assert cc.char_to_lines_md(char) == md.replace("□{guess=春}", "[[]]")              # spec 03：照阙文写
+    # spec 03：照阙文写；只有左行的夹注写 <|字>（CV0 12-22，往返才认得出是左行；核 9.1 往返模式仍写 <字>，与 cv 逐字相同）
+    assert cc.char_to_lines_md(char) == md.replace("□{guess=春}", "[[]]").replace("<注>", "<|注>")
     p7 = char["pages"][0]
     assert p7["label"] == "五" and char["pages"][1] == {"page": 8, "columns": []}
     by = {c["c"]: c for c in _cells(char)}
@@ -174,8 +175,8 @@ def test_handmade_pages_json(keys):
     else:
         assert [c["col"] for c in p7["columns"]] == [1, 2]                   # 空列、无字版心不编号
         assert [c["a"] for c in _cells(char)] == ["7:1:-1", "7:1:1", "7:1:2a", "7:1:3a", "7:1:2b", "7:1:4",
-                                                  "7:1:5a", "7:1:6", "7:2:3", "7:2:4", "7:2:5", "7:2:6"]
-        assert by["注"]["lane"] == "jz_l"                                    # 单边夹注后缀记 a，左右靠 lane
+                                                  "7:1:5b", "7:1:6", "7:2:3", "7:2:4", "7:2:5", "7:2:6"]
+        assert by["注"]["a"] == "7:1:5b" and "lane" not in by["注"]       # 左行单边夹注写 <|注>，后缀就是 b，不用 lane 补（CV0 12-22；以前后缀记 a，左右靠 lane）
         assert [c["col"] for c in cord["pages"][0]["columns"]] == [1, 2]
         blank = next(m for m in cord["pages"][0]["marks"] if m["kind"] == "blank")
         assert blank["col"] == 2 and "slot" not in blank
@@ -444,6 +445,17 @@ def test_uids_prev_char_keeps_u_continuity():
     assert "u_retired" not in files3["003.char.json"]                      # 不给 prev_char、账上无作废：照旧不写
 
 
+def test_uids_stacked_ledger_but_product_unsplit_gives_clear_error():
+    """康熙 03:35:3:14：账里是叠格 .1/.2，产物没拆成叠格——不静默发号、不并号，报错说清（指向圈内读字 ring_read）。"""
+    import pytest
+    pj = _pj(True)
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as[1:])}
+    umap[f"{cv_as[0]}.1"], umap[f"{cv_as[0]}.2"] = 7, 99
+    with pytest.raises(ValueError, match="叠格.*没拆.*ring"):
+        cc.from_pages_json(pj, version="1.0.0", uids={"map": umap, "u_max": 99, "u_retired": []})
+
+
 def test_uids_absent_is_byte_identical():
     a, _ = cc.from_pages_json(_pj(True), version="1.0.0")
     b, _ = cc.from_pages_json(_pj(True), version="1.0.0", uids=None)
@@ -514,3 +526,26 @@ def test_nested_note_roundtrip_mode_also_nested():
     char = {"pages": [{"page": 17, "columns": [{"col": 1, "cells": [{"a": k, "c": c} for k, c in zip(a, "正右右沙一作又作妙文")]}]}]}
     assert gcc.char_to_lines_md(char) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
     assert gcc.char_to_lines_md(char, guess_c_as_qz=True) == "<!-- p17 -->\n正<右右|沙<一作|又作>妙>文\n"
+
+
+def test_cord_cells_sha_and_alt_u():
+    """cells_sha（GM2 12-23）：每页 cord 写 cells_sha；带 @alt 的页，其 cord 格才加 u；不给＝逐字节不变；cord 过 schema。"""
+    pj = _pj(True)
+    base, _ = cc.from_pages_json(pj, version="1.0.0")
+    cv_as = [c["a"] for p in pj["pages"] for c in p["cells"]]
+    umap = {a: 10 + i for i, a in enumerate(cv_as)}
+    uids = {"map": umap, "u_max": 99, "u_retired": []}
+    nosha, _ = cc.from_pages_json(pj, version="1.0.0", uids=uids)
+    pages = [p["page"] for p in nosha["003.cord.json"]["pages"]]
+    assert all("cells_sha" not in p and all("u" not in c for c in p["cells"]) for p in nosha["003.cord.json"]["pages"])
+    shas = {pages[0]: "aa@alt3+bb"}
+    if len(pages) > 1:
+        shas[pages[1]] = "cc+dd"
+    files, _ = cc.from_pages_json(pj, version="1.0.0", uids=uids, cells_sha=shas)
+    cord = files["003.cord.json"]
+    assert cc.validate(cord, "cord") == []
+    p0 = cord["pages"][0]
+    assert p0["cells_sha"] == "aa@alt3+bb" and all(isinstance(c.get("u"), int) for c in p0["cells"])
+    if len(pages) > 1:
+        assert cord["pages"][1]["cells_sha"] == "cc+dd" and all("u" not in c for c in cord["pages"][1]["cells"])
+    assert files["003.char.json"] == nosha["003.char.json"]                      # char 不受影响

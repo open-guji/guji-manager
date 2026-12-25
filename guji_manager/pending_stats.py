@@ -37,27 +37,30 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import sys
 from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
+from typing import Iterable
 
 from . import diagnose
+from . import volkey
 from .volkey import label_key
 from .taxonomy import BIG, FIX, SUBS, _c, _grp_id, _ref, _tok, cause_of, cell_pos, classify, conc_tag
 
-DEFAULT_WS, DEFAULT_TEXT = "siku-zongmu", "96mid1ogzk"
+DEFAULT_WS, DEFAULT_TEXT = "96mid1ogzk", "96mid1ogzk"
 
 
 def parse_vols(spec: str | None) -> set[int] | None:
+    """`--vols 20-50,56`：认 `vol08`、`08`、`8`、`01-09`、全角逗号（走 `volkey`，不再 `int()` 直转）。"""
     if not spec:
         return None
     out: set[int] = set()
-    for part in spec.split(","):
-        a, _, b = part.partition("-")
-        out.update(range(int(a), int(b or a) + 1))
+    for key in volkey.parse_vol_spec(spec):
+        out.add(int(volkey.label_key(key)))
     return out
 
 
@@ -154,7 +157,7 @@ def _recheck_histories(conn, ws: str, ids: list) -> dict[str, list[dict]]:
 
 
 def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, conn=None) -> dict:
-    """待审条目表（`pending_current`，state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
+    """待审条目表（`pending_live`，没有时退回视图 `pending_current`；state=open）→ {册号三位: {"cells": [卡片…]}}。11-28 整张单撤后的现行取数口。
 
     卡片＝条目 `raw.doc`（网站卡片字段：pending_reason、ref、lib_top、ctx…）＋ `cell`、`u`、`id`；
     `settled`（缺省开）按 `guji pending-settle` 同口径扣掉已有落定事件的格——＝网站 `/api/pending` 的 `cells`。关掉＝库里全部 open 条目。
@@ -164,7 +167,8 @@ def load_items(ws: str, text: str, vols: set[int] | None, settled: bool = True, 
         from .datastore.connect import connect
         dbconfig.apply_env()
         conn = connect()
-    rows = conn.execute("SELECT item_id, ver, vol, cell, state, at, raw FROM pending_current "
+    from .review.pending_items import live_table
+    rows = conn.execute(f"SELECT item_id, ver, vol, cell, state, at, raw FROM {live_table(conn)} "
                         "WHERE ws = ? AND book = ? AND state = 'open'", (ws, text)).fetchall()
     items = []
     for iid, ver, vol, cell, state, at, raw in rows:
@@ -230,10 +234,13 @@ def load_dir(path: Path, vols: set[int] | None):
 #: 文意多数票事件的认法（混用字组 v3 第 10 节；GM4 写，字段名与 GM4 对过再改这里）
 MAJORITY_KEY, MAJORITY_VAL = "release", "majority"
 
+# 12-22 GM4：加 level='ai' 走 text_decision_ws_level 索引（原来只用 ws，每次读该 ws 的整张表；全唐文／汉书的多数票行都在 ai 级，
+# 汉书 994／全唐文 198 行改前改后集合逐行一致，其余书 0 行）。多数票是 AI 级放行，不会出现在别的级别。
 # 12-12 起读 text_decision（老 events 的 confirm 已回填）：payload 里没搬进专列的键（release、group、basis…）在 extra 顶层
 _MAJ_SQL = f"""SELECT e.u, COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k, json_extract(e.extra, '$.group') AS g
   FROM text_decision e
  WHERE e.ws = ? AND e.unit = 'cell'
+   AND e.level = 'ai'
    AND json_extract(e.extra, '$.{MAJORITY_KEY}') = ?"""
 
 
@@ -352,12 +359,59 @@ CUT_QUALITY_PREFIX = "cut_quality:"
 
 def seg_residue(pending_reason: str, detail: str, cause: str) -> str:
     """seg_defect 残留（QTW 12-10 随机看图，guji-agent 2b6b866／8cfc19f）：evict_review 闸降下来的（人已核过图）记 `evict_review`；
-    机器字＝参校字（成因 H）的格（多是 bleed 闸降级，字框都对）记 `ref_agree`；其余真待切分线看的记空串。先判 evict_review。"""
+    机器字＝参校字（成因 H）的格（多是 bleed 闸降级，字框都对）记 `ref_agree`；
+    成因 G（对齐改字层，整理本这位是 replace 段）的格记 `ref_replace`：成因判据里几何类（A1／A6 字形像框线／墨点等）排在 G 前面，走到 G
+    说明几何上没有问题，这格是整理本改字、不是切分（GUJI-792 第 4 项，汉书 32:1:7 lane_witness3 框是对的，Agent 12-15）；
+    其余真待切分线看的记空串。先判 evict_review。"""
     if pending_reason != "seg_defect":
         return ""
     if str(detail or "").split(" | ")[0].strip().startswith("evict_review"):
         return "evict_review"
+    if cause == "G":
+        return "ref_replace"
     return "ref_agree" if cause == "H" else ""
+
+
+CQ_MISS = 0.5   # P-MISS 门槛：cut-gate（cellq）最大分 ≥0.5 且待审原因不是 seg_*（切分坏格没被标成切分类、混在别的原因里）
+
+
+def load_cq(cq_dir: Path, vols: Iterable[str]) -> dict[str, dict[str, float]]:
+    """读 `seg audit` 的 cellq-<册>.tsv（或 <册>.tsv，cv scripts/cellq_scan.py 的输出）→ {册键: {页:列:格: 最大分}}。
+    没有这个 tsv 的册不在返回里（＝「没扫」，和「扫了零命中」分开）。manual（人钉）格记 0。"""
+    out: dict[str, dict[str, float]] = {}
+    for v in vols:
+        k = vol_key(v)
+        for name in (f"cellq-{v}.tsv", f"{v}.tsv", f"cellq-{k.zfill(2)}.tsv", f"{k.zfill(2)}.tsv", f"cellq-{k.zfill(3)}.tsv", f"{k.zfill(3)}.tsv"):
+            f = Path(cq_dir) / name
+            if f.exists():
+                d: dict[str, float] = {}
+                with f.open(encoding="utf-8", newline="") as fh:
+                    for r in csv.DictReader(fh, delimiter="\t"):
+                        mx = 0.0 if str(r.get("manual") or "0") == "1" else float(r["max"])
+                        d[f"{r['page']}:{r['col']}:{r['slot']}{r.get('sub') or ''}"] = mx
+                out[k] = d
+                break
+    return out
+
+
+def attach_cq(rows: list[dict], cq: dict[str, dict[str, float]]) -> None:
+    """每行加 `cq`：该格 cut-gate 最大分（扫了但没进 tsv＝低于扫描下限，记 0；整册没扫＝空串）。"""
+    for r in rows:
+        d = cq.get(vol_key(r["vol"]))
+        r["cq"] = "" if d is None else d.get(str(r["cell"]).split(":", 1)[-1] if str(r["cell"]).count(":") == 3 else str(r["cell"]), 0.0)
+
+
+def seg_split(rows: list[dict]) -> dict:
+    """待审里的切分类占比（用户 12-20：阶段 A 口径不能只数 seg_defect）。
+    P-SEG＝待审原因 seg_*；P-MISS＝cut-gate≥0.5 且原因非 seg_*（切分坏格混在别的原因里，看板原本数不到）。只算正文格。
+    `cq_missing_vols`＝没有 cellq 扫描结果的册（这些册的 P-MISS 数不可信，不能当 0）。"""
+    body = [r for r in rows if r.get("kind", "body") == "body"]
+    p_seg = [r for r in body if str(r["pending_reason"]).startswith("seg_")]
+    p_miss = [r for r in body if not str(r["pending_reason"]).startswith("seg_") and r.get("cq") not in ("", None) and float(r["cq"]) >= CQ_MISS]
+    missing = sorted({r["vol"] for r in body if r.get("cq") in ("", None)}, key=lambda v: vol_key(v).zfill(4))
+    n = len(body)
+    return {"n": n, "p_seg": len(p_seg), "p_miss": len(p_miss), "share": (len(p_seg) + len(p_miss)) / n if n else 0.0,
+            "cq_missing_vols": missing}
 
 
 def _tag_of(c: dict) -> str:
@@ -406,6 +460,7 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
                          "ref": _ref(c) or "", "top": next((_c(x) for x in c.get("lib_top") or []), "") or "",
                          "tok": ",".join(sorted(_tok(c))),
                          "wenyi": wenyi_of(c, wgroups or {}),
+                         "hold": str(c.get("settle_hold") or ""),       # 结案口径（GM4 12-22）：seg_defect／unrec／damaged＝用户已判、书文仍有字、不结案；不再摆给用户
                          "slim": not any(k in c for k in ("ref", "ctx", "lib", "lib_top"))})   # 瘦单只有成因码（cls 11-04 起不出单，不能再拿它判）
     return rows
 
@@ -417,6 +472,8 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
     `majority` 为 None（离线）时这两项记 None。ai 级无字（`load_ai_nochar`）同理另记 n_ai_nochar，不进 n、n_net。"""
     nonbody = Counter(r["vol"] for r in rows if r.get("kind", "body") != "body")
     rows = [r for r in rows if r.get("kind", "body") == "body"]
+    held = Counter(r["hold"] for r in rows if r.get("hold"))      # 用户已判但书文仍有字、保持 open 的卡：单列，不算「等用户看」（旧数据没有 settle_hold 字段＝空，结果不变）
+    rows = [r for r in rows if not r.get("hold")]
     by_sub, by_vol, keys, conc = Counter(), defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     by_reason = Counter(r["pending_reason"] for r in rows)
     gaps = Counter((r.get("detail") or "").split(":")[0] or "?" for r in rows if r["pending_reason"] == "stage_missing")   # 缺什么（detail 冒号前）
@@ -443,7 +500,7 @@ def summarize(rows: list[dict], lists: dict, total: dict, majority: dict | None 
                    "slim": sum(1 for r in rows if r["vol"] == v and r["slim"]), "n_nonbody": nonbody[v],
                    "n_wenyi": wv[v], "n_majority": None if majority is None else sum((majority.get(v) or {}).values()),
                    "n_ai_nochar": None if ai_nochar is None else int(ai_nochar.get(v) or 0)}
-    return {"n": len(rows), "n_nonbody": sum(nonbody.values()),
+    return {"n": len(rows), "n_nonbody": sum(nonbody.values()), "n_hold": sum(held.values()), "by_hold": dict(held),
             "n_wenyi": sum(by_wenyi.values()), "by_wenyi": dict(by_wenyi),
             "n_ai_nochar": None if ai_nochar is None else sum(ai_nochar.values()),
             "n_majority": None if majority is None else sum(by_maj.values()), "n_net": None if majority is None else len(rows) + sum(by_maj.values()), "by_majority": None if majority is None else dict(by_maj), "by_reason": dict(by_reason), "stage_missing_by": dict(gaps), "seg_defect_gross": n_seg, "seg_defect_resid": dict(seg_resid),
@@ -490,7 +547,8 @@ def render_reasons(s: dict, prev: dict | None) -> list[str]:
     if g:
         rs = s.get("seg_defect_resid") or {}
         out += ["", f"切分工作量口径：seg_defect {g} 格，扣掉残留 evict_review {rs.get('evict_review', 0)}（人已核图）、"
-                    f"机器字＝参校字 {rs.get('ref_agree', 0)}（多为 bleed 闸降级、字框无误），净 **{s.get('seg_defect_net', g)}** 格才是切分线要看的。"]
+                    f"机器字＝参校字 {rs.get('ref_agree', 0)}（多为 bleed 闸降级、字框无误）、整理本改字段 {rs.get('ref_replace', 0)}（成因 G，几何无问题），"
+                    f"净 **{s.get('seg_defect_net', g)}** 格才是切分线要看的。"]
     if sp:
         out += ["", "按去向：" + "；".join(f"{r} {k}（{k / n:.0%}）" for r, k in route_n.most_common())]
     return out + [""]
@@ -561,6 +619,22 @@ def render_gaps(s: dict) -> list[str]:
         f"{k} {v}（{GAP_NAMES.get(k, k)}）" for k, v in sorted(by.items(), key=lambda kv: -kv[1])), ""]
 
 
+def render_seg_split(s: dict) -> list[str]:
+    """阶段 A 报告里写死的两个数：切分类占比、「全册已跑」覆盖行（没扫的册要点名，不能当 0）。"""
+    sp = s.get("seg_split")
+    if not sp:
+        return ["## 切分类占比", "", "没给 `--cq-dir`（cellq 扫描结果）：**P-SEG／P-MISS 没算**，阶段 A 报告不能用这份当切分口径。", ""]
+    nv = len(s["vols"])
+    miss = sp["cq_missing_vols"]
+    return ["## 切分类占比（阶段 A 口径，不能只数 seg_defect）", "",
+            f"- P-SEG（待审原因 seg_*）**{sp['p_seg']}**；P-MISS（cut-gate≥{CQ_MISS} 且原因非 seg_*）**{sp['p_miss']}**；"
+            f"待审正文 {sp['n']} 格，**切分类占比 {sp['share']:.1%}**。",
+            f"- 全册已跑覆盖：cellq 扫描结果覆盖 **{nv - len(miss)}/{nv} 册**" + (f"，**没扫：{'、'.join(miss)}**（这些册的 P-MISS 不可信，补扫后再报数）" if miss else "（全册已跑）"), ""]
+
+
+HOLD_NAMES = {"seg_defect": "切坏·待切分修", "unrec": "认不出·待识字补候选", "damaged": "残坏·书文未改"}
+
+
 def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) -> str:
     n = s["n"]
     ps = (prev or {}).get("by_sub", {})
@@ -573,7 +647,9 @@ def render(s: dict, prev: dict | None, top: int, diag: list[str] | None = None) 
            + (f"；另有非正文页（职名、表格）待审 {s['n_nonbody']} 格，单列、不计入" if s.get("n_nonbody") else "")
            + "。分类规则 `guji_manager/taxonomy.py`；跟进方见 guji-manager `doc/参考/待审原因/待审分类规范.md`。"
            + ("括号里是比上一份的增减。" if prev else ""), "",
+           *([f"另有用户已判、书文仍有字而保持开着的卡 {s['n_hold']} 格（" + "；".join(f"{HOLD_NAMES.get(k, k)} {v}" for k, v in sorted(s["by_hold"].items())) + "），单列、不计入待审", ""] if s.get("n_hold") else []),
            *render_calibers(s),
+           *render_seg_split(s),
            *render_reasons(s, prev),
            *render_wenyi(s, prev),
            *render_ai_nochar(s, prev),
@@ -670,7 +746,7 @@ def read_cells_tsv(path: Path) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本是 siku-zongmu）。连库时必给：缺省不再默认殿本")
+    ap.add_argument("--ws", default=None, help="中心库工作区 id（书 ID；殿本 96mid1ogzk，12-18 起不再叫 siku-zongmu）。连库时必给：缺省不再默认殿本")
     ap.add_argument("--text", default=None, help="文本号（线上单目录名；殿本 96mid1ogzk）。连库时必给")
     ap.add_argument("--vols", help="册号范围，如 20-50,56；缺省全部")
     ap.add_argument("--from-dir", type=Path, help="离线：读目录里的 <册号>.pending.json（`{\"cells\":[…]}`，可直接存网站 /api/pending?book=&vol= 的返回），不连库")
@@ -680,6 +756,8 @@ def main(argv=None) -> int:
     ap.add_argument("--prev", type=Path, help="上一份 summary.json，报告里写增减")
     ap.add_argument("--glyph-db", type=Path, help="字形库 db（<工作区>/output/glyph-gN.db）：给了就把「整理本字库样本≤2」的成因 I 单列成 L4 库样本过少")
     ap.add_argument("--relabel-from", type=Path, help="旧的 cells.tsv：本次与它按格（册＋u）对照，另写 relabel-matrix.md／.json（改标／未变／真减少／新增）")
+    ap.add_argument("--cq-dir", type=Path, help="cellq 扫描结果目录（`guji pipeline seg audit` 写的 cellq-<册>.tsv，或 cv scripts/cellq_scan.py 的 <册>.tsv）："
+                    "给了就在 cells.tsv 加 cq 列（该格 cut-gate 最大分），报告加「切分类占比」（P-SEG＋P-MISS）；没有 tsv 的册单列为「没扫」，不当 0")
     ap.add_argument("--top", type=int, default=15)
     ap.add_argument("--no-block", action="store_true", help="「文意 L3 未运行」「书层字对不一致」只警告不阻断（缺省退出码 2，书线跑 3a 前必须先清掉）")
     ap.add_argument("--nonbody-dir", type=Path, help="离线：册 yaml 所在目录（判非正文页）；连库时缺省读中心库 books 表")
@@ -722,8 +800,10 @@ def main(argv=None) -> int:
     elif not a.from_dir:
         nonbody = load_nonbody(a.ws)
     rows = analyse(lists, cp, extra, lib_n, nonbody, wenyi_groups(a.book, a.series))
+    attach_cq(rows, load_cq(a.cq_dir, lists) if a.cq_dir else {})
     s = summarize(rows, lists, total, None if a.from_dir else load_majority(a.ws, vols),
                   None if a.from_dir else load_ai_nochar(a.ws, vols))
+    s["seg_split"] = seg_split(rows) if a.cq_dir else None
     if not a.from_dir and not a.legacy_files and not a.all_open:
         lists_all, _t, _c = load_db(a.ws, a.text, vols, False, False)       # 同一批条目不扣落定：并列第二种口径
         cnt = lambda ls: sum(len((d or {}).get("cells") or []) for d in ls.values())   # noqa: E731
@@ -744,7 +824,7 @@ def main(argv=None) -> int:
     (a.out / "report.md").write_text(render(s, prev, a.top, diagnose.render(body_rows, lib_n)), encoding="utf-8")
     s["signals"] = diagnose.signals(body_rows, lib_n)
     (a.out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi"]
+    cols = ["vol", "cell", "u", "pending_reason", "big", "sub", "key", "owner", "fix", "conc", "cause", "kind", "ref", "top", "tok", "detail", "reason_kind", "wenyi", "cq"]
     (a.out / "cells.tsv").write_text("\n".join(["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]) + "\n", encoding="utf-8")
     if a.relabel_from:
         m = relabel_matrix(read_cells_tsv(a.relabel_from), rows)

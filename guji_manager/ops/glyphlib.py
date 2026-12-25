@@ -71,12 +71,18 @@ def _confirm_batches(events_dir: Path) -> tuple[dict[tuple[str, str], set[str]],
     return conf, bad
 
 
+def gold_pending_ids(store: Path) -> set[str]:
+    """准入证据带 ``gold_pending: true``（待更正、暂不参与匹配，12-23 CV3 定）的实例：组库不收。"""
+    return {r["instance_id"] for r in _read(Path(store) / "admissions.jsonl") if _evidence(r).get("gold_pending") is True}
+
+
 def select(store: Path, events_dir: Path, *, min_batches: int = 2, per_char: int = 3) -> tuple[list[dict], dict]:
     """按门槛从字形库真源 ``store`` 里挑刻例。返回 (选中的 [{instance_id, char, batches}], 统计)。"""
     store = Path(store)
     conf, bad = _confirm_batches(events_dir)
     approx = {r["instance_id"] for r in _read(store / "approx_labels.jsonl")}
     shape = {r["instance_id"]: r["char"] for r in _read(store / "exemplars.jsonl")}
+    pending = gold_pending_ids(store)
     stats: Counter = Counter()
     cands: dict[str, list[tuple[int, str]]] = defaultdict(list)
     for f in sorted((store / "instances").glob("*.jsonl")):
@@ -91,6 +97,9 @@ def select(store: Path, events_dir: Path, *, min_batches: int = 2, per_char: int
                 continue
             if iid in bad or iid in approx:
                 stats["audit_or_approx"] += 1
+                continue
+            if iid in pending:
+                stats["gold_pending"] += 1
                 continue
             n = len(conf.get((cell_key(iid), ch), ()))
             if n < min_batches:
@@ -124,6 +133,7 @@ def select_auto(store: Path, events_dir: Path, *, skip: set[str] = frozenset()) 
     from .glyph_evicted import evicted_now
     evicted = evicted_now(_read(store / "evictions.jsonl"), _read(store / "admissions.jsonl"))   # evict 后又 admit 的算在库（12-04）
     shape = {r["instance_id"]: r["char"] for r in _read(store / "exemplars.jsonl")}
+    pending = gold_pending_ids(store)
     live = {}
     for f in sorted((store / "instances").glob("*.jsonl")):
         for r in _read(f):
@@ -147,6 +157,9 @@ def select_auto(store: Path, events_dir: Path, *, skip: set[str] = frozenset()) 
             continue
         if iid in bad or iid in approx:
             stats["audit_or_approx"] += 1
+            continue
+        if iid in pending:
+            stats["gold_pending"] += 1
             continue
         ch = shape.get(iid)
         if ch is None or ch != r.get("char"):

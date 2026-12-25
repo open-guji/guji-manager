@@ -113,6 +113,14 @@ def test_runner_bench_skipped_is_blocked(tmp_path):
     assert j.res and j.calls[0][1]["write"] is False                   # 结果照样写回；不发布就用读令牌
 
 
+def test_runner_bench_no_gold_is_blocked_no_data(tmp_path):
+    from guji_manager.jobs import runner as R
+    j = _job(tmp_path, {"id": "cut-2d", "book": "988g3f0wsu"}, _write("no_gold", items=0))
+    with pytest.raises(R.StageError) as e:
+        j.run_bench()
+    assert e.value.outcome == "blocked" and "无数据" in str(e.value) and j.res
+
+
 def test_runner_bench_failed(tmp_path):
     from guji_manager.jobs import runner as R
     j = _job(tmp_path, {"id": "cut-2d", "book": "988g3f0wsu"}, _write("failed"))
@@ -195,3 +203,18 @@ def test_manager_pin_sets_min_and_max_not_hashed(monkeypatch):
     assert b["manager_min_n"] == b["manager_max_n"] == 7015 and b["manager_min"] == "0.7.15"
     assert SP.spec_hash(a) == SP.spec_hash(b)
     assert "钉 manager==0.7.15" in SP.summary(b)
+
+
+def test_prune_stale_work_only_old_runs(tmp_path):
+    import os, time
+    from guji_manager.bench import resources as R
+    old = tmp_path / "work" / "decide" / "99k" / "20261219-1"
+    new = tmp_path / "work" / "cut-2d" / "99k" / "20261220-1"
+    fetch = tmp_path / "work" / "cut-2d" / "99k" / "fetch"
+    other = tmp_path / "work" / "decide" / "other" / "x"
+    for d in (old, new, fetch, other):
+        d.mkdir(parents=True)
+    t = time.time() - 7200
+    os.utime(old, (t, t)); os.utime(other, (t, t))
+    assert R.prune_stale_work(tmp_path, "99k") == 1
+    assert not old.exists() and new.exists() and fetch.exists() and other.exists()

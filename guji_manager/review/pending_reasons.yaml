@@ -44,6 +44,7 @@ categories:
   review:       {code: X, label: 复审与其他}
   anchor:       {code: A, label: 标点专名重挂}
   stage:        {code: C, label: 管线缺件}
+  table:        {code: T, label: 表格格}
 
 routes:
   human:    {label: 一定人审}
@@ -265,7 +266,7 @@ reasons:
     label: 形近字
     hint: 有长得很像的字（十士、西酉…），要结合前后文看
     ui: pick
-    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）
+    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）；疑问码 iron_near_pair（cv v0.12.16 铁形近对降级，evidence.iron_near_pair={partner,gap,ref}）直接算
     legacy: {cls: [near_form], cause: [C], taxonomy: [Z4], v2: "N 形近护栏拦下"}
     next: "CV4：同字组流程；出现 ≥3 次的形近对做专门判别器；其余人裁"
 
@@ -280,10 +281,23 @@ reasons:
     label: 异体字
     hint: 两个字是异体，要确认本书刻的是哪个
     ui: pick
-    detect: 整理本字与库首选或机器字是异体对（边分型 T1／T2；T3 通假、简繁不算；前五里其它候选不看，A24 V01 深挖 11-06），且不在字组里；或 why 含 ref_lib_variant/variant_indirect/replace_form/channel_off
+    detect: 整理本字与库首选或机器字是异体对（边分型 T1／T2；T3 通假、简繁不算；前五里其它候选不看，A24 V01 深挖 11-06），且不在字组里；或 why 含 ref_lib_variant/variant_indirect/replace_form/channel_off/variant_tie（cv v0.12.16 异体平票退待审，evidence.variant_tie={char,lib_top,channel,gap,side}）
     legacy: {cause: [B], cls: [variant], taxonomy: [M1, M2], v2: "V 组外异体对"}
     next: "用户定码位口径（一页定一对）→CV3 落码位表→重标；已定的直接重标"
 
+  lib_tie_pair:
+    code: V03
+    category: variant
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 48
+    label: 分不开的字对
+    hint: 本书登记过「这两个字刻例分不开」，这一格库里两形平局，请看图定本书刻的是哪个
+    ui: pick
+    detect: 疑问码 lib_tie_pair（cv seed_admit 证据计分 admit_risks.tie_pair_pass，CV4 12-23）：书层 char_decide.tie_pairs（active 的无序字对，缺省空＝不生效）命中，库首位与次位恰是这一对字、分差小于 TIE_PAIR_GAP（0.02）。人裁、种子格、已出版放行格不动。detail 写「字对」（按码位排序，如 㑹會）；evidence.lib_tie_pair={pair,gap,ref,basis}。priority 48：在形近字组／极难形近（≤46）之后、参校本缺位和 V01 异体字之前——命中的格以这一条为准，不再落到 V01 或 N01。与 V01 的区别：V01 是整理本字与库首位是异体对（写法口径问题）；V03 是库本身给不出两形的先后（刻例证据不足以分开），表由人定、只对登记的字对生效。
+    legacy: {v2: "V 登记字对平局"}
+    next: "人看图定本书刻的是哪个（一页定一对）→ 定了的写刻例；CV4 维护 tie_pairs 表（candidate 人定 active 才进书层）"
   variant_form_open:
     code: V02
     category: variant
@@ -419,6 +433,19 @@ reasons:
     detect: 整理本这位没字，且不成片（不属 S01/S02）
     legacy: {cause: [A9, A1], v2: "R 整理本这位没字·上下文不足"}
     next: "GM4：先判对位没接上还是真无参校；没接上→页级补位重标，真无→人审（库首位分高也不放）"
+  ref_simplified:
+    code: R05
+    category: reference
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 54
+    label: 参校本简体字
+    hint: 参校本这里是简体字，刻本应是繁体（或刻形本就是简俗写），请看图定字
+    ui: pick
+    detect: cv 第四步放行闸 seed_admit.ref_simplified_veto（缺省开，CV4 12-17）：放行字就是整理本（参校本）字、它在强简体字清单（cv config/dicts/simplified_strong.txt）里，而库首位不是对应繁体（库没认出、库判 diff、或库首位就是它自己且没判 same）→ 退回待审，疑问码 ref_simplified，detail 写「简体字/库首位」如 实/實。库首位是对应繁体且没判 diff 的格不进待审，直接换成繁体放行（evidence.ref_simplified.via=lib_swap）。起因：脉经 2:29:2:13a、4:36:11:4b 参校简体「实」被写进文本，GM2 12-17 全库扫出 186 格现代简体（史汉后三国参校本是殆知阁简体语料）
+    legacy: {}
+    next: "书线／网站待审：看图——刻本是繁体就选繁体；刻形本就是简俗写（脉经粮、热）就认简体；拿不准留着，不要照参校本抄简体"
   ref_none_solo:
     code: R04
     category: reference
@@ -432,6 +459,21 @@ reasons:
     detect: 本页／本列没配参校本或参校本读不到（ref_by_design，align_ref ref_kind none／note「未配置整理本」「整理本读不到」、none_cols）、没有参校字，且不是旧人裁绑丢（human_unbound 仍归 X01）。原落 L04 lib_unrecognized 细分 no_ref（全唐文 12-10 看图 6/7 机器字清楚且对，不是库认不出）；放行靠看图第二路（12-10 Sheldon 口径：机器≥0.95＋图清楚＋另一模型盲读同字，先剔切分嫌疑格）
     legacy: {cause: [A5], v2: "R 无参校本·单证据"}
     next: "书线：找第二文字证人（别的本子）；没有就人审，预填库首选"
+
+  # ── T 表格格 ───────────────────────────────────────────
+  table_unreviewed:
+    code: T01
+    category: table
+    route: human
+    owner: CV3
+    reviewer: human
+    priority: 3
+    label: 表格格·未审
+    hint: 表格页（声明为 table 的页，列号≥100000）上的格：机器只识字、不放行；有「机器较有把握」标记的是预填字，不默认选中，点了才算人裁
+    ui: page
+    detect: 格所在列 col≥100000（is_table_col）。排在所有原因之前：表格格没有参校本对位、没有 u 账，借 ref_none_solo／lib_unrecognized 会混进正文待审统计（GM2 12-22，CV4 问）。预填字（cv table_pre 的 pass_v3／候选字／置信度）是独立产物，不进原因表；审页读它做预填，不放行、不写书文
+    legacy: {cause: [], v2: "T 表格格未审"}
+    next: "审页整页看：人点字（预填字只作提示）；CV3 的身份方案定、CV0 放开前，表格格不进 u 账、不落书文、不推网站待审"
 
   # ── P 与整理本不一致 ──────────────────────────────────
   # P01 与 P02 的区别在「哪一步和参校本不同」：
@@ -490,6 +532,19 @@ reasons:
     hint: 模型看图认为放行的字可能不对，请确认
     ui: pick
     detect: vision_check v=wrong 捞回（doubt vision_flag）
+    legacy: {}
+    next: "网站人审：看图定字"
+  ai_pin_alone:
+    code: X07
+    category: review
+    route: human
+    owner: CV4
+    reviewer: human
+    priority: 100
+    label: AI钉无第二证据
+    hint: 夹注半格只有 AI 级钉、没有第二个独立证据（用户 12-10「C 全放开」口径），退待审，请人看图定字
+    ui: pick
+    detect: doubt ai_pin_alone（CV4 写；evidence.ai_pin_alone、pin_basis 供审页显示）
     legacy: {}
     next: "网站人审：看图定字"
   machine_changed:

@@ -59,6 +59,24 @@ def _numeric_twin(p: Path, chapter: str, suffix: str) -> Path:
     return p
 
 
+def has_table(conn, name: str) -> bool:
+    """库里有没有这张表（各后端「没有这张表」的报错类型不同，一律当没有）。"""
+    try:
+        cur = conn.cursor() if hasattr(conn, "cursor") else conn
+        cur.execute(f'SELECT 1 FROM "{name}" LIMIT 0')
+        cur.fetchall()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def live_table(conn) -> str:
+    """读「开着的条目」用哪张表：中心库 12-20 起有 `pending_live`（每条一行，只放最后一版是 open／resolved 的，触发器维护，
+    guji-workspace-data d1/migrations/2026-12-20-pending-live.sql）；老的实验分支库、本机旧库没有它，退回视图 `pending_current`
+    （每次扫全部历史）。两者在 state ∈ {open, resolved} 上逐行一致。"""
+    return "pending_live" if has_table(conn, "pending_live") else "pending_current"
+
+
 def text_id_of_ws(ws: Path | str) -> str:
     """工作区对应的 book-text 书 id（待审条目文件目录名）：先认 workspace.yaml 的 id，没有再取目录名 `<id>-<书名>` 的 id。
 
@@ -119,6 +137,77 @@ def _cell_doc(c: dict) -> dict:
     return {k: v for k, v in c.items() if k not in ("id", "ver", "withdrawn", "cell", "a", "u")}
 
 
+class NoUError(ValueError):
+    """册有字格身份账，开条目却没有 u（用户 12-23：u 一定要全，不许静默写入）。"""
+
+
+def need_u(chapter: str) -> bool:
+    """这一章（册）要不要求新条目必带 u：本机能找到这册的字格身份账就要求（找不到账＝没开账的册，不拦）。
+    `GUJI_ITEM_NEED_U=0` 或 `GUJI_ALLOW_PENDING_NO_U=1`（明知故犯，应急用）关；放行开的无 u 条目带记号 `no_u_override`。"""
+    import os
+    if os.environ.get("GUJI_ITEM_NEED_U", "1") == "0" or not os.environ.get("GUJI_WORKSPACE"):
+        return False
+    if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+        return False
+    return has_ledger(chapter)
+
+
+def has_ledger(chapter: str) -> bool:
+    try:
+        from ..cell_ref import _ledger
+        led = _ledger(str(chapter))
+        return bool(led is not None and led.exists)
+    except Exception:                                   # noqa: BLE001 —— 查不到账就不拦（不因探测挡写）
+        return False
+
+
+#: 压缩时为 ``char_track`` 多留的版本：它按待审原因读「同格最后一个带 lib_top 的版本」（缺省这两个原因）。
+COMPACT_TOP_REASONS = ("ref_gap", "ref_lacuna")
+
+
+def compact_lines(lines: list[str], keep_ids: set[str] | frozenset = frozenset()) -> list[str]:
+    """条目文件压缩（12-24，Sheldon「主库压缩：都可以做」）：每个条目只留现行版（文件里最后一行），顺序不变。
+
+    另外整条历史保留的：``keep_ids``（讨论过的条目）、任何一版是复审（``doc.recheck``）的条目——复审开出时刻
+    要按全部版本算。``COMPACT_TOP_REASONS`` 各自最后一个带 ``lib_top`` 的版本也留着。压掉的版本要先另存。"""
+    rows = [(x, json.loads(x)) for x in lines if x.strip()]
+    keep: set[int] = set()
+    last: dict[str, int] = {}
+    top: dict[tuple[str, str], int] = {}
+    full = set(keep_ids)
+    for i, (_, r) in enumerate(rows):
+        last[r["id"]] = i
+        doc = r.get("doc") or {}
+        if doc.get("recheck"):
+            full.add(r["id"])
+        if doc.get("lib_top") and doc.get("pending_reason") in COMPACT_TOP_REASONS:
+            top[(r["id"], doc["pending_reason"])] = i
+    keep.update(last.values())
+    keep.update(top.values())
+    return [x for i, (x, r) in enumerate(rows) if i in keep or r["id"] in full]
+
+
+def compact_data(data: Path, keep_ids: set[str] | frozenset = frozenset(), *, apply: bool = False) -> dict:
+    """数据目录里全部条目文件过一遍 ``compact_lines``；``apply`` 才改文件。返回行数、字节数与改到的文件。"""
+    out = {"files": 0, "changed": [], "rows_before": 0, "rows_after": 0, "bytes_before": 0, "bytes_after": 0}
+    root = Path(data) / "feedback" / "lists" / "pending"
+    for f in sorted(root.glob("*/*.items.jsonl")) if root.is_dir() else []:
+        raw = f.read_bytes()
+        lines = [x for x in raw.decode("utf-8").split("\n") if x.strip()]     # 不用 splitlines：正文里可能有 U+2028
+        new = compact_lines(lines, keep_ids)
+        b = "".join(x + "\n" for x in new).encode("utf-8")
+        out["files"] += 1
+        out["rows_before"] += len(lines)
+        out["rows_after"] += len(new)
+        out["bytes_before"] += len(raw)
+        out["bytes_after"] += len(b)
+        if len(new) < len(lines):
+            out["changed"].append(f.relative_to(data).as_posix())
+            if apply:
+                f.write_bytes(b)
+    return out
+
+
 class ItemStore:
     """一章的条目：读日志、追加新版本。"""
 
@@ -168,10 +257,26 @@ class ItemStore:
     def put(self, prev: dict | None, *, op: str, by: str = "", why: str = "", at: str | None = None, **fields) -> dict:
         """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。"""
         at = at or now()
+        if prev is None and fields.get("u") is None and need_u(self.chapter):
+            raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji uid advance／补 u，不许无 u 写入）")
+        if prev is None and fields.get("u") is None and has_ledger(self.chapter) and not need_u(self.chapter):
+            import os
+            if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+                fields = {**fields, "no_u_override": True}   # 应急放行开的无 u 条目留记号，之后好清
         base = dict(prev) if prev else {"ver": 0}
         for k in ("op", "by", "why", "at", "fp_changed", "fp_prev"):
             base.pop(k, None)
         rec = {**base, **fields, "ver": int(base.get("ver") or 0) + 1, "op": op, "by": by, "at": at}
+        if isinstance(rec.get("doc"), dict) and isinstance(rec["doc"].get("cands"), dict):
+            from .cands_field import fix_top      # 写入口统一：list 非空而 top 缺／0 → min(3, 候选数)（QTW 12-23）
+            c2, ch = fix_top(rec["doc"]["cands"])
+            if ch:
+                rec["doc"] = {**rec["doc"], "cands": c2}
+        if (rec.get("state") == "open" and isinstance(rec.get("doc"), dict) and rec["doc"].get("review") == "human"
+                and op != "machine:doc+reopen"):       # 这一种由 land.repair_reopened 认记号还原成已裁，别抹掉
+            # 写入口统一：开着的条目不许留着 review=human（关卡 resolve 写的）——重开卡（pending add --recheck、对账重开、补候选）会被网页当成已裁藏起来
+            # （Web 12-24：17 张重开卡被藏）。清回待审，并去掉 resolved_level。
+            rec["doc"] = {k: v for k, v in rec["doc"].items() if k != "resolved_level"} | {"review": "pending"}
         if why:
             rec["why"] = why
         assert rec.get("state") in STATES, rec.get("state")
@@ -254,9 +359,13 @@ class ItemStore:
         return self.put(None, op="open", by=by, why=why, at=at, id=new_id(self.text_id, self.chapter, cell, at, src),
                         cell=cell, fp=fp, state=state, doc=doc, src=src, **extra)
 
-    def resolve(self, ref: str, *, by: str, event: str = "", why: str = "") -> dict:
+    def resolve(self, ref: str, *, by: str, event: str = "", why: str = "", level: str = "") -> dict:
+        """关卡。`level="ai"`（AI 放行后关卡，GM2 12-24 口径 B）：在 doc 里另记 ``resolved_level="ai"``，网站／筛选能和人裁区分；
+        其余照旧（review 仍写 human，导出、放行闸按已裁处理）。不给 level＝人裁关卡，不带 resolved_level。"""
         r = self._one(ref)
         doc = {**(r.get("doc") or {}), "review": "human"}
+        if level:
+            doc["resolved_level"] = level
         return self.put(r, op="resolve", by=by, why=why, state="resolved", doc=doc, **({"event": event} if event else {}))
 
 
@@ -297,6 +406,9 @@ def plan_remap(store: ItemStore, cell_of_u) -> dict:
     return out
 
 
+REF_BY_CELL_KEYS = ("refc", "ref", "refh")      # 条目 doc 里按「格号」对位取的整理本字／参校字
+
+
 def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重切后格号变了，按 u 撤老开新") -> list[tuple[str, str, str]]:
     """撤老开新：老条目关成 closed（格号已不是它），新格开同 u 的条目，doc／fp 之外原样带过去，状态沿用（撤下的仍撤下，
     机器下一轮不会把人撤的放回）。返回 [(老 id, 新 id, 新格)]。不碰已有占位的格（conflict 只报）。"""
@@ -304,8 +416,11 @@ def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重�
     res = []
     for r, new in plan["move"]:
         nid = new_id(store.text_id, store.chapter, new, at, "remap:" + r["id"])
+        doc = dict(r.get("doc") or {})
+        for k in REF_BY_CELL_KEYS:      # 整理本字是按旧格号对位取的，格号变了会成邻格的字（汉书 2:1:4 候选排错，12-24）：不带过去，等下一轮按新格重取
+            doc.pop(k, None)
         store.put(None, op="open", by=by, why=f"{why}（自 {r['cell']}／{r['id']}）", at=at, id=nid, cell=new, fp="",
-                  state=r["state"], doc=dict(r.get("doc") or {}), src=f"remap:{r['id']}", u=r["u"])
+                  state=r["state"], doc=doc, src=f"remap:{r['id']}", u=r["u"])
         store.put(r, op="close", by=by, why=f"{why}（→ {new}／{nid}）", at=at, state="closed")
         res.append((r["id"], nid, new))
     for r, new in plan["done"]:
@@ -330,7 +445,10 @@ def _backfill(old_doc: dict, c: dict, new_doc: dict) -> dict:
         v = c.get(k) or new_doc.get(k)
         if not v:
             continue
-        if old_doc.get(k) in (None, [], (), "", {}) or (k in AI_REFRESH_KEYS and old_doc.get(k) != v):
+        old = old_doc.get(k)
+        if k == "cands" and isinstance(old, dict) and not old.get("list"):
+            old = None                  # 只有 why 没有候选的空表（none／no_patch）不算「已有」，真候选来了要补上
+        if old in (None, [], (), "", {}) or (k in AI_REFRESH_KEYS and old_doc.get(k) != v):
             add[k] = v
     return {**old_doc, **add} if add else old_doc
 
@@ -350,7 +468,9 @@ def _keep_resolved(r: dict, doc: dict, fp: str, fp_reopen: bool = True) -> bool:
 
 def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[str, str] | None = None,
               by: str = "", at: str | None = None, close_missing: bool = True,
-              keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None) -> dict:
+              keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None,
+              stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
+              keep_blank: frozenset[str] | set[str] = frozenset()) -> dict:
     """机器跑完一轮（或导入旧单）：新单上的每一格对到条目，只动有变化的。
 
     - `us`：{格号: u}（`u_stamp.u_map`，册有字格身份账才给）。给了就**最先按 u 认**（重切、补删字后格号变了也认得上），
@@ -362,6 +482,14 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `close_missing`：开着的条目在新单上没有了 → `closed`（机器放行或不再要人看）。撤下、已裁的不动。
     - `fp_reopen`：False 时已裁条目只因指纹变不重开（指纹只记，换包收尾用：判定信息变不算图变）。
     - `keep_src`：来源以这些前缀开头的条目（如 `human:`、`script:`，人工加的格、手加格）不被机器关掉。
+    - `stamps`：{格号: 出卡时的页状态戳}（`pending_cells` 的 `stamps`，2026-12-22）。写成条目**顶层**键 `page_sha`（同 `u`／`fp`，
+      **不进 doc**、不影响键、去重、指纹）：开新条目时带上；已有条目只在这次本来就要动（挪格、图变、重开）时换成新戳，
+      单为补戳不重写任何条目（已有卡没戳＝投票不带戳，走无戳的老路）。没给戳的格什么都不写。
+    - `boxes`：{格号: 框}（`review.item_frame.frame_of_u`，按 u 取现行切分的框，CV0 12-23）。写成条目**顶层**键 `box`
+      （同 `u`／`fp`，不进 doc、不影响键、去重、指纹）：开新条目时带上；已有条目只在**已经带框**（重切后换成新框）或这次本来就要
+      挪格／图变／重开时才写，单为补框不重写任何条目（旧条目补框走 `ops/item_reframe`）。没给框的格什么都不写。
+    - `keep_blank`：书文里仍是 □ 的格号集合（12-25 GM2，三国志 14 有 240 格「卡被按新单关了、书文仍 □」没卡没字）：这些格的开着条目不因
+      「新单没有了」而关，计入「留（书文仍□）」。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -376,7 +504,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             by_fp.setdefault(r["fp"], r)
         by_cell.setdefault(r["cell"], []).append(r)
     rank = {"open": 0, "withdrawn": 1, "resolved": 2, "closed": 3}
-    out = {"开": [], "改": [], "挪格": [], "图变": [], "重开": [], "关": [], "不变": 0, "撤下仍判待审": [], "保持已裁": []}
+    out = {"开": [], "改": [], "挪格": [], "图变": [], "重开": [], "关": [], "不变": 0, "撤下仍判待审": [], "保持已裁": [], "无u": [], "无u明细": []}
+    strict_u = need_u(store.chapter)                      # 册有账：新条目必须有 u，没有的不开、列在「无u」里报出（12-23）
     seen: set[str] = set()
     for c in cells:
         cell = norm_cell(c.get("cell") or c.get("a") or "")
@@ -403,9 +532,21 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             cands.sort(key=lambda x: (rank.get(x["state"], 9), -int(x.get("ver") or 0)))
             # 按格号认：指纹都有且不同 → 还是认（两个都记，sheldon 11-10），只标图变
             r = cands[0] if cands else None
+        _stamp = (stamps or {}).get(c.get("cell") or "") or None
+        if _stamp and (r is None or (r.get("doc") or {}).get("page_sha")):
+            doc = {**doc, "page_sha": _stamp}      # 页状态戳也写一份进 doc 顶层（网站票带卡 id＋ver，回卡里取；Web 12-24）。旧卡原来没有的不补（免得下一轮整册判「改」）
+        if r is None and u is None and strict_u:
+            out["无u"].append(cell)
+            cd = doc.get("cands")
+            lst = (cd.get("list") if isinstance(cd, dict) else cd) or []
+            out["无u明细"].append({"cell": cell, "cands": "".join(str(x.get("c") if isinstance(x, dict) else (x[0] if isinstance(x, (list, tuple)) else x)) for x in lst[:6]),
+                                 "why": str(doc.get("why") or doc.get("pending_reason") or "")[:80], "reason": "册有字格身份账，这一格没有 u"})
+            continue
         if r is None:
             new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
-                            cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}))
+                            cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),
+                            **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}),
+                            **({"box": boxes[cell]} if boxes and boxes.get(cell) else {}))
             seen.add(new["id"])
             out["开"].append(cell)
             continue
@@ -463,6 +604,17 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     if r.get("event"):
                         d2.setdefault("prior", {"id": r["event"]})
                     upd["doc"] = d2
+        nb = (boxes or {}).get(cell)
+        if nb and nb != r.get("box") and (r["state"] == "open" or "reopen" in ops) and (
+                r.get("box") or any(o in ops for o in ("move", "fp", "reopen"))):
+            upd["box"] = nb
+            ops.append("box")
+        if upd and (r["state"] != "resolved" or "reopen" in ops):
+            new_sha = (stamps or {}).get(c.get("cell") or "") or None
+            card_moved = any(o in ops for o in ("move", "fp", "reopen"))      # 卡重新摆出来了（挪格／图变／重开）：有戳没戳都按这次的
+            if card_moved or (r.get("page_sha") and "doc" in ops):             # 只改字段：原来没戳的不补（旧卡不补戳），有戳的换新或清掉
+                if new_sha != r.get("page_sha") and (new_sha or r.get("page_sha")):
+                    upd["page_sha"] = new_sha                                   # 给不出新戳＝清掉旧戳（旧戳配新卡，票会按旧页状态找 u）
         if not upd:
             out["不变"] += 1
             continue
@@ -472,7 +624,11 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
             out["改"].append(cell)
     if close_missing:
         for r in list(store.items.values()):
-            if r["id"] not in seen and r["state"] == "open" and not (keep_src and str(r.get("src") or "").startswith(keep_src)):
+            if (r["id"] not in seen and r["state"] == "open" and not (keep_src and str(r.get("src") or "").startswith(keep_src))
+                    and not ((r.get("doc") or {}).get("recheck") or (r.get("doc") or {}).get("pending_reason") == "recheck")):   # 复审单程序不替人关
+                if r["cell"] in keep_blank:
+                    out.setdefault("留（书文仍□）", []).append(r["cell"])
+                    continue
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out
@@ -528,6 +684,8 @@ def export_sheet(store: ItemStore, head: dict | None = None) -> dict:
         c = {"cell": r["cell"], **(r.get("doc") or {}), "id": r["id"], "ver": r["ver"]}
         if r.get("u") is not None:
             c["u"] = r["u"]
+        if r.get("page_sha"):
+            c["page_sha"] = r["page_sha"]
         c.setdefault("review", "human" if r["state"] == "resolved" else "pending")
         cells.append(c)
     doc["cells"] = cells

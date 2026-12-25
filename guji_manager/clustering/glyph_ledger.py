@@ -33,6 +33,8 @@ CLI `glyph-db stats`、控制台字形库页、体检共用这一份口径，别
 
 from __future__ import annotations
 
+from ..feedback.levels import is_human_prov
+
 import json
 import sqlite3
 from collections import Counter, defaultdict
@@ -101,7 +103,7 @@ def _prov_class(p: str | None) -> str:
     """来路归类：human_stale_* 这类历史标记并回 human。"""
     if not p:
         return "unknown"
-    return "human" if p.startswith("human") else p
+    return "human" if is_human_prov(p) else p
 
 
 def shadow_duplicates(c: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -602,11 +604,14 @@ def evict_shadow_duplicates(db_path: str | Path, dry_run: bool = True) -> dict:
         pairs = shadow_duplicates(c)
         v1pairs = v1_shadow_duplicates(c)
         prov = {iid: p for iid, p in c.execute("SELECT instance_id, provenance FROM admissions")}
+        # 来路已由 human 改正为 auto 的 AI 批样本（evidence.prov_fix）不当「待处理机器刻例」配对撤掉（GM2 12-24）
+        fixed = {iid for iid, e in c.execute("SELECT instance_id, evidence FROM admissions WHERE evidence LIKE '%prov_fix%'")
+                 if "prov_fix" in (e or "")}
     finally:
         c.close()
     pairs = pairs + [(d["v1"], d["v2"]) for d in v1pairs]
     # 机器那份才撤；两份都是人裁（v1 时代也有人裁）而字不同的，是人与人的分歧，留给体检
-    todo = [(m, h) for m, h in pairs if not _prov_class(prov.get(m)).startswith("human")]
+    todo = [(m, h) for m, h in pairs if not _prov_class(prov.get(m)).startswith("human") and m not in fixed]
     if not dry_run and todo:
         db = GlyphDB(str(db_path))
         try:
@@ -730,7 +735,7 @@ def crosscheck(db_path: str | Path, *, book: str | None = None, drift: bool = Fa
             if book and not cell.startswith(f"{book}:"):
                 continue
             n_lib += 1
-            human = (prov or "").startswith("human")
+            human = is_human_prov(prov)
             base = {"instance_id": iid, "cell": cell, "char": ch, "provenance": prov, "admitted_at": at,
                     "v1_guess": iid in v1 and iid not in v1_map}
             x = excl.get(cell)

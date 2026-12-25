@@ -44,6 +44,20 @@ class UnkDesc(str):
     cv 的导出脚本只认 ``figure_alts`` 这一个参数，用子类就不用改它。"""
 
 
+
+def frame_geom(in_frame, width: int) -> dict | None:
+    """cv `in_frame`（kind＝shuming 带 `poly` 八点／circle 带 `circ`＝[圆心x, 圆心y, 半径]，右上原点）→ cord `fr`：
+    `{"k": "s", "p": [x1,y1,…x8,y8]}`／`{"k": "c", "p": [cx, cy, r]}`，左上原点 canvas 坐标（x_tl＝(W-1)-x_tr，同 `tr_bbox_to_xywh`），一位小数。
+    产物里没有几何（没开框检测、旧产物）→ None。"""
+    if not isinstance(in_frame, dict):
+        return None
+    poly, circ = in_frame.get("poly"), in_frame.get("circ")
+    if in_frame.get("kind") == "shuming" and isinstance(poly, list) and len(poly) == 8:
+        return {"k": "s", "p": [round(v, 1) for x, y in poly for v in ((width - 1) - float(x), float(y))]}
+    if in_frame.get("kind") == "circle" and isinstance(circ, list) and len(circ) == 3:
+        return {"k": "c", "p": [round((width - 1) - float(circ[0]), 1), round(float(circ[1]), 1), round(float(circ[2]), 1)]}
+    return None
+
 def _candidates(store: ProductStore, book: str, key: str) -> dict[str, dict[str, str]]:
     """字位 id → `{lib, rare, ref}` 各路首位字（只读已有产物，缺件留空）。"""
     out: dict[str, dict[str, str]] = {}
@@ -107,8 +121,13 @@ def _rules(borders, W: int) -> list[list[list[int]]]:
 def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                      glyph_ids: dict[str, str] | None = None,
                      pending_ids: frozenset[str] | set[str] | None = None,
-                     figure_alts: dict[str, str] | None = None) -> dict:
-    """`glyph_ids`：字位 id → 刻例 id（查字形库 instances 得来）。CV 总管 §八·2 定了两者
+                     figure_alts: dict[str, str] | None = None,
+                     stack_rulings: dict | None = None,
+                     force_stack: frozenset[str] | set[str] | None = None,
+                     stack_notes: list | None = None) -> dict:
+    """`force_stack`：账里已是叠格（.1/.2）的 CV 格 id：这些格即使人给过整格字也拆成叠格，整格上的字不落进这两格；
+    `stack_notes`（给了就往里追加）列：「拆了、整格人字未落」和「叠写但没登账、有人给字、保持单格」两类，不自动改人裁（康熙 03，KX 12-22）。
+    `glyph_ids`：字位 id → 刻例 id（查字形库 instances 得来）。CV 总管 §八·2 定了两者
     「格式同构、值不保证相等」，所以不传就一律记 null，**不拿字位 id 冒充**。
 
     `pending_ids`：放行了、但被看图判错送回人审、人还没裁的字位 id（`feedback.vision.vision_pending`，
@@ -141,6 +160,9 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
     admit_raw = read_decide(store, book, key)
     admit_by_id = {r.id: r for c in admit_raw.columns for r in c.chars} if admit_raw else {}
     cands = _candidates(store, book, key)
+    from ..stacked import stacks_of           # 叠格：圈内读出叠写（十五）的格导成 .1/.2 两个字；没开圈内读字时表恒空
+    stacks = stacks_of(chars, W) if chars is not None else {}
+    rulings = stack_rulings or {}       # `.n` 上的人裁／看图确认（`stacked.stack_rulings`）：有就用它的字，不用圈读数
 
     # ── 图像与来历 ──
     rows = {s: _manifest_row(store, book, s, key) for s in STEPS}
@@ -176,6 +198,13 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             for ch in col.chars:
                 if ch.bbox_page is not None and ch.cell_type != "empty":
                     box_by_id[ch.id] = tr_bbox_to_xywh(ch.bbox_page, W)
+    fr_by_id: dict[str, dict] = {}              # 框几何（cv frame_detect 的 in_frame.poly／circ，右上原点）→ 左上原点 canvas 坐标，进 cord cells[].fr
+    if chars is not None:
+        for col in chars.columns:
+            for ch in col.chars:
+                fg = frame_geom(getattr(ch, "in_frame", None), W)
+                if fg:
+                    fr_by_id[ch.id] = fg
     quad_by_key: dict[tuple[int, int, str], list] = {}
     for col in cells.columns:
         for c in col.cells:
@@ -232,6 +261,36 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             # 人钉整列把夹注格 kind 写成裸 jiazhu（带 sub a/b）时按 sub 认回（全唐文 115 p113，同 render_page）
             kind = f"jiazhu_{s.sub[-1]}" if s.kind == "jiazhu" and s.sub and s.sub[-1] in ("a", "b") else s.kind   # 两字母子列（嵌套小注）按最里一层
             lane = LANE_OF_KIND.get(kind, "main")
+            st = stacks.get(s.id)
+            if st is not None and s.human and stack_notes is not None and not any(k in rulings for k in st.ids()):
+                stack_notes.append((s.id, "拆格·整格人字未落" if s.id in (force_stack or ()) else "叠写但没登账、人给过字：保持单格",
+                                    "".join(st.glyphs), getattr(s, "char", None)))
+            if st is not None and (not s.human or s.id in (force_stack or ()) or any(k in rulings for k in st.ids())):   # 整格人已给字的不动（人裁优先）；但账里已是叠格、或 .n 上有确认的按叠格出
+                for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
+                    rl = rulings.get(kid)
+                    ruled = rl is not None
+                    if ruled:
+                        kg = rl.char
+                    i = len(text)
+                    text.append(kg)
+                    runs = col["runs"]
+                    if runs and runs[-1]["lane"] == lane and runs[-1]["text"][1] == i:
+                        runs[-1]["text"][1] = i + 1
+                    else:
+                        runs.append({"lane": lane, "text": [i, i + 1]})
+                    gk = {"id": mint_id("g", page_id, kid, cells_sha), "text": [i, i + 1],
+                          "box": kb, "col": cid, "lane": lane, "slot": s.slot,
+                          "cv_id": kid, "glyph_id": glyph_ids.get(kid),
+                          "by": {"box": "cv" if kb else None, "text": "cv"},
+                          "method": ("human" if rl.level in ("human", "reader") else "ai:vision") if ruled else "cv:ring_read",
+                          "review": ("human" if rl.level in ("human", "reader") else "auto") if ruled else "pending",
+                          "conf": None, "channel": "ring_read",
+                          "flags": ["ring_read"] + (["ring_unsure"] if st.unsure and not ruled else []),
+                          "ext": {"cv": {"channel": "ring_read", "doubts": [],
+                                         "ring": {"text": "".join(st.glyphs), "score": st.score, "margin": st.margin,
+                                                  "alts": [list(a) for a in st.alts]}}}}
+                    glyphs.append(gk)
+                continue
             i = len(text)
             if s.char is None:                 # 不知道原字：v0.2 写可见的「□」并记进页上 lacuna
                 text.append(LACUNA_CHAR)
@@ -261,6 +320,8 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                  "cv_id": s.id, "glyph_id": glyph_ids.get(s.id),
                  "by": {"box": "cv" if box else None, "text": "cv"},
                  "method": method, "review": review, "conf": None, "channel": s.channel}
+            if s.id in fr_by_id:
+                g["fr"] = fr_by_id[s.id]
             if cands.get(s.id):
                 g["cand"] = {k: cands[s.id][k] for k in ("lib", "ocr", "rare", "ref") if k in cands[s.id]}
             if box and s.id not in box_by_id:
@@ -383,6 +444,9 @@ def _canvas(meta: dict, page: int, image: dict, warnings: list, page_obj: dict) 
 def export_page(products_root: Path | str | None, book: str, page: int, meta: dict,
                 glyph_ids: dict[str, str] | None = None,
                 pending_ids: frozenset[str] | set[str] | None = None,
-                figure_alts: dict[str, str] | None = None) -> dict:
+                figure_alts: dict[str, str] | None = None,
+                stack_rulings: dict | None = None,
+                force_stack: frozenset[str] | set[str] | None = None,
+                stack_notes: list | None = None) -> dict:
     store = ProductStore(Path(products_root)) if products_root else ProductStore()
-    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts)
+    return from_cv_products(store, book, page, meta, glyph_ids, pending_ids, figure_alts, stack_rulings, force_stack, stack_notes)

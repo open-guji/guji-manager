@@ -218,7 +218,8 @@ def page_queries(ctx, page: int, chars, normalize_patch) -> tuple[list[np.ndarra
 def page_affected(ctx, page: int, pm, p, old: LibView, new: LibView) -> dict[str, list[str]]:
     """一页里该重算的格：{格 id: 理由}。`pm` 是这页现有的 `PageMatch`（上次对旧库判的）。"""
     from .._cv import normalize_patch as _np
-    chars = ctx.product("char_index", page)
+    from ..alt_cut import alt_product
+    chars = alt_product(ctx.book.id, ctx, "char_index", page)      # 备选列读备选那份（格 id 同号不同格，CV4 12-22）
 
     def norm(img, punct=False):
         return _np(img, stroke_width=p.norm_stroke, isotropic=punct)

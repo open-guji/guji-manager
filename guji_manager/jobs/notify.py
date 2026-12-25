@@ -88,8 +88,14 @@ def _warn_lines(j: dict) -> list[str]:
     return out
 
 
+#: 提交时用的旧 Project 名 → 现名（花名册里只有现名；旧名发过去是 404、通知就丢了）。11-23 起 A21 改名 CV1，
+#: 其余 A 系列改名见 ai-team 通用/通讯录.md。新改名在这里加一行。
+RENAMED = {"A21": "CV1"}
+
+
 def _send(to: str, text: str) -> str:
     """返回 'ok' | 'gone'（名字不在花名册，别再试）| 'retry'。"""
+    to = RENAMED.get(to, to)
     tok = _token()
     if not tok:
         return "gone"

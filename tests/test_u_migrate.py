@@ -355,3 +355,34 @@ def test_stamp_ai_bbox():
     assert S.stamp_ai_bbox([a, h, k], idx) == 1
     assert a.target.anchor["bbox"] == [10.0, 20.0, 30.0, 40.0] and "bbox" not in h.target.anchor and k.target.anchor["bbox"] == [1, 2, 3, 4]
     assert S.stamp_ai_bbox([ev("ai", key="1:3:9:9")], idx) == 0      # 现行切分里没这格：不补、不报错
+
+
+def test_append_anchor_lines_is_idempotent(tmp_path):
+    from guji_manager import u_migrate as M
+    f = tmp_path / "anchors" / "001.jsonl"
+    lines = [{"event": "e1~u", "u": 1}, {"event": "e2~u", "u": 2}, {"event": "e1~u", "u": 3}]
+    assert M.append_anchor_lines(f, lines) == 2                    # 同批里同一事件只留最后一行
+    assert M.append_anchor_lines(f, lines) == 0                    # 重复跑不再追加
+    ids = [json.loads(x)["event"] for x in f.read_text(encoding="utf-8").splitlines()]
+    assert sorted(ids) == ["e1~u", "e2~u"] and json.loads(f.read_text(encoding="utf-8").splitlines()[0])["u"] == 3
+    assert M.append_anchor_lines(f, [{"event": "e3~u", "u": 4}]) == 1
+
+
+def test_anchor_fill_alt_column_guard(tmp_path, monkeypatch):
+    """补框：这一列改用备选切法时，主切法格框要和备选列同号格的字框对得上，对不上（或备选列没有这格）拒写；非备选列照旧。"""
+    import json as _j
+    from types import SimpleNamespace as NS
+    from guji_manager import alt_cut, u_migrate as M2
+    book = "14"
+    (tmp_path / book / "cell_shrink").mkdir(parents=True)
+    ci = {"char_index": {"columns": [], "alt_columns": []}}
+    (tmp_path / book / "cell_shrink" / "p0033.json").write_text(_j.dumps(ci), encoding="utf-8")
+    store = NS(root=tmp_path)
+    monkeypatch.setattr(alt_cut, "page_alt_cols", lambda root, page: {1})
+    alt_chars = [{"id": "14:33:1:1", "bbox_page": [10, 10, 30, 30]}, {"id": "14:33:1:2", "bbox_page": [100, 100, 120, 120]}]
+    monkeypatch.setattr(alt_cut, "cell_shrink_columns", lambda ci_, root, page: [{"col": 1, "chars": alt_chars}])
+    assert M2._alt_col_why(book, 33, "14:33:1:1", [5, 5, 35, 35], store) is None                  # 字框落在格框内：放行
+    assert "对不上" in M2._alt_col_why(book, 33, "14:33:1:2", [5, 5, 35, 35], store)              # 框落到别处：拒
+    assert "没有" in M2._alt_col_why(book, 33, "14:33:1:3", [5, 5, 35, 35], store)                # 备选列里没这格：拒
+    assert M2._alt_col_why(book, 33, "14:33:2:1", [5, 5, 35, 35], store) is None                  # 不在备选列：照旧
+    assert M2._alt_col_why(book, 33, "14:33:1:1", [5, 5, 35, 35], None if False else NS(root=tmp_path / "nope")) is None   # 读不到：照旧

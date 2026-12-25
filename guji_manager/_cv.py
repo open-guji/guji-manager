@@ -16,22 +16,44 @@ from typing import Any
 #: 名字 → (cv 内模块, 属性名；None 表示模块本身)。cv 有 `manager_api` 时先查它；不在 `manager_api` 里的名字
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
+    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # 撤排除判断（cv manager_api 门面已有，cv 12-25 dev）：test_cv_surface 要求本包兜底表登记
+    "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
+    "stale_upstream": ("base_check", "stale_upstream"),   # 底包预检（CV2 12-23，cv dev）：铺底包的上游步产物相对本单 cv 过期没有；jobs/base_probe 在子进程里调
+    # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
+    "faint_ink_mod": ("utils.faint_ink", None),                   # 淡墨二值化（faint_read 用，GM3 12-24 补登记：直接 import cv 内部过不了 test_cv_surface）
+    "daizhige_mod": ("utils.daizhige", None),                   # 殿本语料读取（layout_pins_check 按页钉对账用，CV2 12-22）
+    "row_segment_pagemap_mod": ("steps.row_segment_pagemap", None),   # shifted_pin_rows（同上）
+    "seg_set_mod": ("core.seg_set", None),                      # 旧链 id→版式（layout_check 用，GM2 12-23；cv manager_api 待登记）
+    "data_cutovers_min_manager": ("core.data_cutovers", "min_manager"),
+    "data_cutovers_violations": ("core.data_cutovers", "violations"),
     # 册名按数值认的唯一实现（cv #2700，v0.10.35）：manager 不再自己猜 02≡2
     "resolve_volume": ("core.volume_alias", "resolve_volume"),
     "same_number": ("core.volume_alias", "same_number"),
     "WorkerSource": ("datastore.client", "WorkerSource"),
     # 单字决定（text_decision 表，2026-12-12，cv#2799）：表行 ↔ 事件互转、本地落盘路径、submit 入参
     "decision_rows": ("core.decision_rows", None),
+    "anon_allowed": ("core.voters", "anon_allowed"),                    # 读者票自确认判法（CV0 12-23，cv 0f4054b3；旧 cv 没有，reader_vote 退回 feedback.events）
+    "feedback_events_mod": ("feedback.events", None),
     "decision_row_to_event": ("core.decision_rows", "row_to_event_dict"),
     "decision_event_to_row": ("core.decision_rows", "event_dict_to_row"),
     "is_decision_event": ("core.decision_rows", "is_decision_event"),
     "decision_submit_input": ("datastore.client", "decision_submit_input"),
     # 候选字线（CV3 2026-11-28）：`guji audit cands`
     "glyph_candidate_mod": ("steps.glyph_candidate", None),
+    "glyph_candidate_late_mod": ("steps.glyph_candidate_late", None),   # 按需 3c（CV3 12-22，定字后只给未放行＋弱通道格算；cv 带它的版本才有）
+    "glyph_analyzer_mod": ("steps.glyph_analyzer", None),               # 收尾（现算读它的 cand_src／carve 参数，12-22）
+    "carve_pairs_table": ("groups.release_gate", "carve_pairs"),        # 刻形字对表 {字: 伙伴集合}（cv config/carve_pairs/<名>.tsv）
+    "patch_renderer": ("feedback.bindings", "patch_renderer"),   # 缓存没有的字块现切（GM2 12-23；名字待登记进 cv manager_api，先走兜底）
+    "SHAPE_GROUPS": ("groups.registry", "SHAPE_GROUPS"),               # 拆判字组表（codepoint_canon 的豁免判定读它；CV4 12-22：名字待登记进 cv manager_api，先走兜底）
+    "near_registry_mod": ("groups.near_registry", None),                # 形近字组登记表读口（异体型字对，near-wenyi／多数票的「异体形不同」拦读它）
+    "glyph_final_mod": ("steps.glyph_final", None),                     # 并进收尾（产物同 glyph_analyzer 的 FinalRec）
+    "cut_merge_results": ("eval.benches.cut", "merge_results"),   # cut-2d 页段结果合并（cv 5884d81b／v0.11.41 起）：guji bench merge
+    "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测纯函数（CV3 12-21，cv manager_api 登记；manager eval/read_progress 用）
     "bench_mod": ("eval.bench", None),   # benchmark 统一接口（cv #2083，`guji bench`）
     "frozen_pack_mod": ("eval.frozen_pack", None),   # 按步冻结包（cv #2379，12-01）：bench 起跑前取包、has_step
     "context_rank_mod": ("steps.context_rank", None),
     "ctx_fill_mod": ("clustering.ctx_fill", None),
+    "uni_ocr_mod": ("clustering.uni_ocr", None),   # 3f 单字 OCR（cands 现算并进 ocr_fuse，12-17）
     "groups_of": ("groups.registry", "groups_of"),
     "wenyi_groups": ("groups.wenyi", "groups"),   # 按文意判字组登记表（cv #2278，11-30）：review-pages --skip-groups
     "wenyi_no_human_groups": ("groups.wenyi", "no_human_groups"),   # 拿不准也不出人工页的组（cv #2291，11-30，己已巳）
@@ -103,6 +125,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
+    "tall_box_defects": ("steps.seed_admit_cell_state", "tall_box_defects"),
+    "SCRATCH_FLAG": ("steps.seed_admit_cell_state", "SCRATCH_FLAG"),
     "clustering_glyph_db": ("clustering.glyph_db", None),
     "assert_workspace_declared": ("core.workspace", "assert_workspace_declared"),
     "glyph_store_path": ("core.workspace", "glyph_store_path"),
@@ -130,6 +154,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 配置组层（CV0 2026-11-28，cv #2064）：书级生效配置、解析 groups:、组配置禁写检查
     "effective_defaults": ("core.book_config", "effective_defaults"),
     "check_group_layer": ("core.book_config", "check_group_layer"),
+    "group_config_path": ("core.book_config", "group_config_path"),   # config lint：读组配置里写的 cv 要求（WYG 12-20 P0-H）
     "lib_pins_expand": ("core.lib_pins", "expand_layer"),
     "core_font_files": ("core.font_files", None),
     "groups_registry": ("groups.registry", None),
@@ -144,7 +169,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "counts_as_human": ("feedback.events", "counts_as_human"),
     "counts_as_pin": ("feedback.events", "counts_as_pin"),   # cv b161293 事件分级（GM4）
     "event_level": ("feedback.events", "event_level"),
-    "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # crop_exclude 撤排除（#1613，12-02）：AI 有字裁定带 override_human
+    "U_BIND_ANON_ALLOW": ("feedback.events", "U_BIND_ANON_ALLOW"),   # ops/exclusion_reconcile 认「人裁」时 anon: 号白名单（旧 cv 没有时退回本人号）
     "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
     "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),
@@ -195,8 +220,11 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "read_view": ("products.alt_view", "read_view"),
     "alt_override": ("products.alt_view", "alt_override"),
     "alt_cols_of": ("products.alt_view", "alt_cols_of"),
+    "is_table_col": ("core.table_cols", "is_table_col"),         # 表格页大列号（旧 cv 没有，manager.table_cols 回退 col≥100000）
+    "alt_patch_key": ("products.alt_view", "alt_patch_key"),
     "with_alt_ref": ("products.alt_view", "with_alt_ref"),
     "alt_ids_of": ("products.alt_id", "alt_ids_of"),
+    "alt_view_view": ("products.alt_view", "view"),
     "page_slots": ("report.slots", "page_slots"),
     "Borders": ("products.kinds.borders", "Borders"),
     "GoldItem": ("gold.item", "GoldItem"),
@@ -316,6 +344,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "KINDS": ("core.step", "KINDS"),
     "hanzi_build_data_root": ("hanzi.build", "data_root"),
     "VariantMap": ("clustering.variants", "VariantMap"),
+    "variant_partners": ("steps.seed_admit_pick", "variant_partners"),
+    "is_variant_hold_pair": ("steps.seed_admit_pick", "is_variant_hold_pair"),   # cv v0.12.32 起；旧版没有时取不到，调用处降级
+    "simp_pairs": ("steps.seed_admit_lanes", "simp_pairs"),   # 简繁对 {(繁, 简)}（CV4 12-17，R05）
     "is_legal_shape": ("feedback.mojibake", "is_legal_shape"),
     "reset_workspace_override": ("core.workspace", "reset_workspace_override"),
     "set_workspace_override": ("core.workspace", "set_workspace_override"),

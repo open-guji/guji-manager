@@ -44,7 +44,9 @@ STEP_ALIASES = {"seed_admit": "char_decide"}
 DEFAULT_ORDER = ("page_survey", "invert_detect", "border_detect", "seal_detect", "column_warp", "column_band",
                  "column_end", "column_geometry", "row_segment", "cell_shrink", "glyph_match", "glyph_near",
                  "rare_candidates", "glyph_candidate", "cell_traits", "glyph_vis", "glyph_analyzer", "align_ref",
-                 "context_decide", "context_rank", "cell_state", "group_decision", "char_decide")
+                 "context_decide", "context_rank", "cell_state", "group_decision", "char_decide",
+                 # 按需 3c（cv 12-22）：定字之后只给触发格算 3c，再并进收尾；旧包／全格书没有这两步
+                 "glyph_candidate_late", "glyph_final")
 
 KIND_PIN = "manual_cells"
 KIND_PIN_STATE = "pin_state"
@@ -52,8 +54,10 @@ KIND_RULING = "ruling"
 KIND_CTX = "ctx_ruling"
 KIND_YAML = "book_yaml_page_key"
 KIND_GLYPH = "glyph_lib"
-#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）
-FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib"})
+#: 要 force 的事件类：切分钉（重切）、钉状态（不进指纹）、字形库（库指纹算法各 cv 版不一，宁可强跑）；
+#: 人裁／AI 裁定（ruling）与文意裁定（ctx_ruling）12-22 起也要：新裁定不进定字收尾各步的指纹，不带 force 会全部「新鲜，跳过」、
+#: 包与上一版一字不差而单子 succeeded（CV2：#29125 康熙 03，带 force 的 #29983 才吃进去）
+FORCE_KINDS = frozenset({"manual_cells", "pin_state", "glyph_lib", "ruling", "ctx_ruling"})
 ALL_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_RULING, KIND_CTX, KIND_YAML, KIND_GLYPH})
 DEFAULT_KINDS = frozenset({KIND_PIN, KIND_PIN_STATE, KIND_YAML, KIND_GLYPH})
 #: 字形库改动看这两张表（glyph_instances／admissions 是每趟放行都会大量增的实例，不认）
@@ -495,7 +499,8 @@ def glyph_hits(conn, ws: str, after: int, upto: int, *, keep=lambda b: True) -> 
     if not chars:
         return []
     hits = []
-    for r in _rows(conn, "SELECT vol, cell, raw FROM pending_current WHERE ws = %s AND state = 'open'", (ws,)):
+    from ..review.pending_items import live_table
+    for r in _rows(conn, f"SELECT vol, cell, raw FROM {live_table(conn)} WHERE ws = %s AND state = 'open'", (ws,)):
         b = str(r.get("vol") or "")
         pg = _page_of_key(r.get("cell"), b)
         if not b or pg is None:

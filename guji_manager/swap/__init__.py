@@ -32,13 +32,13 @@ from pathlib import Path
 
 WEB_REPO = "open-guji/kaiyuanguji-web"
 LIVE = "https://data.openguji.com/proof/{text_id}/{n:03d}.pending.json"      # 仅 collect 的旧核线上还在用（整张单 11-27 起已不再发 COS，待 collect 改按条目后删）
-SITE_PENDING = "https://www.openguji.com/api/pending?book={text_id}&vol={n:03d}"      # 读者侧：网站由条目现拼待审格
 DIANBEN_ID = "96mid1ogzk"
 
 
 def site_pending_url(text_id: str, n: int) -> str:
-    """网站待审接口地址。殿本册号 11-30 起迁成两位（01–99，超 99 自然是三位），其余书三位。"""
-    return SITE_PENDING.replace("{n:03d}", "{n:02d}" if text_id == DIANBEN_ID else "{n:03d}").format(text_id=text_id, n=int(n))
+    """待审接口地址（12-24 起走 Worker /v1/web/pending-doc；读用 pending_doc.fetch_pending_doc，不要自己拼请求）。"""
+    from ..pending_doc import pending_doc_url, vol_of
+    return pending_doc_url(text_id, vol_of(text_id, n))
 LEDGER_FILES = ("glyphs.jsonl", "exemplars.jsonl", "admissions.jsonl")
 MIN_FREE_GB = 3.0
 LEDGER_FLOOR = 0.9          # 账本行数低于开跑时的这个比例就拒绝往下做
@@ -334,14 +334,11 @@ def publish_batch(books: list[str], text_id: str, retries: int = 2) -> str:
     return concl
 
 
-def progress_script(cv: Path | None) -> Path | None:
-    """progress_report.py 在哪：先找本仓 `tools/zhengli/`（2026-12-04 从 cv `scripts/zhengli/` 搬来），
-    没有（manager 不是源码检出）再退回旧 cv 路径；过渡期两边都能跑。"""
-    for p in (Path(__file__).resolve().parents[2] / "tools" / "zhengli" / "progress_report.py",
-              cv / "scripts" / "zhengli" / "progress_report.py" if cv else None):
-        if p is not None and p.exists():
-            return p
-    return None
+def progress_script(cv: Path | None = None) -> Path | None:
+    """progress_report.py 在哪：本仓 `tools/zhengli/`（2026-12-04 从 cv `scripts/zhengli/` 搬来；
+    cv 旧路径转发壳 12-18 起不再回退）。manager 不是源码检出时找不到，返回 None。"""
+    p = Path(__file__).resolve().parents[2] / "tools" / "zhengli" / "progress_report.py"
+    return p if p.exists() else None
 
 
 def refresh_progress(books: list[str], text_id: str, cv: Path | None, state: dict) -> None:
@@ -529,8 +526,9 @@ def cmd_run(a) -> int:
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("swap", help="换单 driver：出新单→同步→分批发布→核线上→清盘（断点续跑）")
-    p.add_argument("action", choices=["run", "audit", "book-text", "finish-merged", "doctor"],
+    p.add_argument("action", choices=["run", "audit", "book-text", "finish-merged", "doctor", "main-audit"],
                    help="run 换单；audit 机器改字抽检；book-text 把已导出的新包落 book-text（格号变了按格级对照表走，见 swap/booktext.py）；"
+                        "main-audit 只读核对★main包与book-text现行cord是否同一切分（逐页比产物sha，列不一致册/页/格数）；"
                         "doctor 开跑前自检（令牌、-w、cv、book-text 稀疏检出、CNN 权重、磁盘；--fix 补模型与稀疏检出，--env 打印 export 行）")
     p.add_argument("--books", default=None, help="如 vol20-vol99 或 vol23,vol24（doctor 可不给：给了才核各册引擎的模型）")
     p.add_argument("-w", "--workspace", required=True)
@@ -549,6 +547,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--worktree", help="book-text：独立 worktree 路径（缺省 <book-text>-swap，每册重置到 origin/dev）")
     p.add_argument("--note", help="book-text：文本线版本记录的说明")
     p.add_argument("--provenance", default=None, help="book-text：提交信息版本记录行的出处（GUJI 卡号／evt_／op_／r 号，缺省取 GUJI_PROVENANCE；换包没有就拒落库）")
+    p.add_argument("--waive-hold", default=None, metavar="理由", help="放行换包暂缓（GUJI_SWAP_HOLD 缺省 *，12-22 起所有书暂缓）；理由必填，只给手动盯着的单册")
     p.add_argument("--push", action="store_true", help="book-text：过了守卫和 local_check 就推（0.x 推 dev；1.x 推 swap/<册>-1x 分支待开 PR）")
     p.add_argument("--glyph-db", help="book-text：字形库 sqlite（R1 前置闸：库里刻例的格键须都在新包里，否则停 r1-stop；不给则只标「R1 未核」）")
     p.add_argument("--ack-unlanded-votes", metavar="原因", default=None,
@@ -559,6 +558,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--table", help="finish-merged：指定对照表 tsv（缺省取 book-text lineage/revisions/<册>-*.tsv 最新一张）")
     p.add_argument("--commit", help="finish-merged：合并提交号（记进 metrics）")
     p.add_argument("--fix", action="store_true", help="doctor：取缺的模型（cv 与各册引擎 worktree）、book-text 稀疏检出补本书目录")
+    p.add_argument("--fix-text", dest="fix", action="store_true", help="main-audit：对不一致的 0.x 册自动换包（land --text 出导出＋swap book-text --push）；1.x 只报")
     p.add_argument("--env", action="store_true", help="doctor：打印可 eval 的 export 行（PATH、PYTHONPATH、GUJI_CV、GUJI_WORKSPACE）")
 
 
@@ -582,14 +582,24 @@ def cmd_swap(args) -> int:
     if not args.text_id:                      # 按工作区取，取不到报缺，不再缺省殿本（别的书误用）
         from ..collect import default_text_id
         args.text_id = default_text_id(Path(args.workspace).resolve())
+    if getattr(args, "waive_hold", None):
+        os.environ["GUJI_SWAP_HOLD_WAIVE"] = args.waive_hold          # 子进程（land --text-apply）也继承
     if args.action == "doctor":
         from .doctor import cmd_doctor
         return cmd_doctor(args, parse_books(args.books) if args.books else [])
     if not args.books:
         raise SystemExit(f"swap {args.action} 要给 --books")
+    if args.action == "main-audit":
+        from .main_audit_cli import cmd_main_audit
+        return cmd_main_audit(args, parse_books(args.books))
     if args.action == "finish-merged":
         from .booktext import cmd_finish_merged
         return cmd_finish_merged(args, parse_books(args.books))
+    if args.action in ("run", "book-text", "finish-merged") and not getattr(args, "dry_run", False):
+        from ..replay_main import nonformal_main_block
+        nonformal_main_block(parse_books(args.books), what=f"swap {args.action}")
+        from ..replay_main import stale_main_block
+        stale_main_block(parse_books(args.books), f"swap {args.action}")
     if args.action == "book-text":
         from .booktext import cmd_book_text
         return cmd_book_text(args, parse_books(args.books))

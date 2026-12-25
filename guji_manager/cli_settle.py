@@ -30,7 +30,21 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--rows", default=None, help="把明细写成 TSV")
     p.add_argument("--force-window", action="store_true", dest="force_window",
                    help="--apply 时越过写库窗口闸（殿本 :16–:21／:46–:51、全唐文 :45–:05 默认拒绝；越过会记日志）")
+    p.add_argument("--cells", default=None, help="只对账这些格（空格/逗号分隔的『页:列:格』，不带册前缀；或 @文件 每行一个）")
+    p.add_argument("--vol", default=None, help="只对账这一册（如 04；可逗号分隔）")
+    p.add_argument("--batch", default=None, help="只收落定事件 id 含这个批次名的（如 kx-cong85-1223）")
     p.add_argument("--by", default=None, help="记在条目上的操作者（缺省 settle-sync）")
+
+
+def _cells_arg(v: str | None) -> set[str] | None:
+    if not v:
+        return None
+    txt = Path(v[1:]).read_text(encoding="utf-8") if v.startswith("@") else v
+    return {c.strip().split(":", 1)[-1] if c.count(":") >= 3 else c.strip() for c in txt.replace(",", " ").split()} - {""}
+
+
+def _vols_arg(v: str | None) -> set[str] | None:
+    return {x.strip() for x in v.split(",") if x.strip()} if v else None
 
 
 def _one(ws_dir: Path, a, conn) -> dict:
@@ -46,8 +60,17 @@ def _one(ws_dir: Path, a, conn) -> dict:
     if a.apply:
         from .write_window import check
         check(ws, what="pending-settle --apply", force=getattr(a, "force_window", False))
-    res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY)
+    res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
+                           only_cells=_cells_arg(a.cells), only_vols=_vols_arg(a.vol), only_batch=a.batch)
     res["ws"] = ws
+    given = _cells_arg(a.cells)
+    if given is not None:        # 命不中不能静悄悄：给了几格、命中几格、没命中的为什么（GM4 12-23 殿本 9 张复审卡）
+        closed = {str(r["cell"]) for r in res["rows"]}
+        kept = {str(r["cell"]): r for r in res.get("not_closed", [])}
+        res["cells_report"] = {"given": len(given), "closed": len(closed & given),
+                               "open_not_closed": len(set(kept) & given),
+                               "no_open_card": sorted(given - closed - set(kept)),
+                               "why": {c: kept[c]["why"] for c in sorted(set(kept) & given)}}
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):
@@ -80,7 +103,14 @@ def cmd_pending_settle(a) -> int:
         if not a.json:
             print(f"{r['ws']}：条目文件 {r['files']}，开着 {r['open']}，"
                   f"{'已标' if a.apply else '待标'} resolved {r['resolved']}（其中复审格 {r['recheck_resolved']}），"
-                  f"复审格有裁定、但裁定不晚于复审开出，保持开着 {r['recheck_kept']}")
+                  f"复审格有裁定、但裁定不晚于复审开出，保持开着 {r['recheck_kept']}"
+                  + (f"；不关卡：非字票 {r.get('kept_nochar_no_text', 0)}、新旧人裁不一致 {r.get('conflict_kept', 0)}、点名保护 {r.get('skip_list_kept', 0)}" if (r.get('kept_nochar_no_text') or r.get('conflict_kept') or r.get('skip_list_kept')) else "")
+                  + (f"；{r['owner_ids_legacy']}" if r.get("owner_ids_legacy") else ""))
+    for r in out:
+        cr = r.get("cells_report")
+        if cr and not a.json:
+            print(f"  给了 {cr['given']} 格：关 {cr['closed']}、开着没关 {cr['open_not_closed']}、没有开着的卡 {len(cr['no_open_card'])}"
+                  + ("".join(f"\n    {c}：{w}" for c, w in cr["why"].items())) + (f"\n    没有开着的卡：{'、'.join(cr['no_open_card'])}" if cr["no_open_card"] else ""))
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     if a.rows:

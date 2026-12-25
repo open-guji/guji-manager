@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS machine (
   gpu           TEXT,
   python_ver    TEXT,
   torch_ver     TEXT,
+  sklearn_ver   TEXT,     -- 心跳可选：执行方 venv 的 scikit-learn 版本（影子模型钉 1.9.1）
+  ml_deps       TEXT,     -- 心跳可选：ML 依赖串，如 'torch=2.5.1,paddleocr=2.9.1,paddlepaddle=-'（-＝没装）
   cv_version    TEXT,
   manager_version TEXT,
   bootstrap_ver TEXT,

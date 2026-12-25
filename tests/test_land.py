@@ -862,3 +862,62 @@ def test_land_apply_refuses_without_glyph_db(tmp_path, monkeypatch):
     from guji_manager import land
     src = inspect.getsource(land.prepare)
     assert "GUJI_LAND_ALLOW_NO_GLYPHDB" in src and "SystemExit" in src
+
+
+def _text_plan_with_rulings(tmp_path, monkeypatch, nonuser):
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲"), ("1:1:2", "乙")])
+    new = _char([("1:1:1", "甲"), ("1:1:2", "丙")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(new), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+
+    def fake_hold(ws_id, book, old_char, client=None, report=None):
+        if report is not None:
+            report["nonuser"] = {"1:1:2"} if nonuser else set()
+        return {"1:1:2": "丙"}
+    monkeypatch.setattr(B, "load_ai_hold", fake_hold)
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    return T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
+
+
+def test_text_plan_ruling_needs_user(tmp_path, monkeypatch):
+    """保现字门（CV0 12-24）：land --text 也一样——包字＝裁定字但依据不是用户本人（读者票／AI／会员），书文有实字不改；用户本人裁定照改。"""
+    plan = _text_plan_with_rulings(tmp_path, monkeypatch, nonuser=True)
+    assert "1:1:2" not in {c[0] for c in plan["changes"]}
+    plan2 = _text_plan_with_rulings(tmp_path / "u", monkeypatch, nonuser=False) if (tmp_path / "u").mkdir() is None else None
+    assert {c[0]: c[3] for c in plan2["changes"]}.get("1:1:2") == "丙"
+
+
+def test_text_plan_flags_unread_rulings(tmp_path, monkeypatch):
+    """读不到逐格裁定（返回 None／令牌缺）：计划带 rulings_unread，land 不拿去落；读到空裁定（这册确实没有）不算。"""
+    from guji_manager import land_text as T
+    from guji_manager.swap import booktext as B
+    old = _char([("1:1:1", "甲")])
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    (exp / "001.char.json").write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(B, "_git", lambda *a, **k: "")
+    monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
+    monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
+    monkeypatch.setattr(B, "load_human", lambda book: {})
+    (tmp_path / "bt" / "t").mkdir(parents=True)
+    monkeypatch.setattr(B, "load_ai_hold", lambda *a, **k: None)
+    assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is True
+    monkeypatch.setattr(B, "load_ai_hold", lambda *a, **k: {})
+    assert T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)["rulings_unread"] is False
+
+
+def test_plan_book_keep_blank_and_skip_close(tmp_path):
+    """书文仍是 □ 的格卡不关；close_missing=False（书文读不到）整步不关（GM2 12-25）。"""
+    st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
+    land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3")], src="land")["_store"].save()
+    st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
+    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}))
+    assert r["关"] == ["1:2:3"] and r["留（书文仍□）"] == ["1:1:1"]
+    assert land.plan_book(st, [], src="land", close_missing=False)["关"] == []

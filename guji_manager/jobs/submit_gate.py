@@ -97,6 +97,17 @@ class CentralView:
             self._lists[k] = got
         return bool(self._lists[k])
 
+    def config_paths(self, ws: str) -> set[str]:
+        """中心库 ``ws`` 里 config／models 下的全部文件路径（探针报「找不到」时认「配置里没写、cv 代码缺省引用」的文件，如 glyph_match.stages.pair 缺省的
+        config/groups/pair_clf.json；refs_check 只扫配置里写出来的路径，看不到这类）。"""
+        k = (ws, "\0config_paths")
+        if k not in self._lists:
+            got: set[str] = set()
+            for pre in ("config/", "models/"):
+                got |= {x[0] for x in _rows(self.cur, "SELECT src_path FROM files WHERE ws = ? AND src_path LIKE ? LIMIT 20000", (ws, pre + "%"))}
+            self._lists[k] = got
+        return self._lists[k]
+
     def vol_yaml(self, vol: str) -> dict | None:
         import yaml
         r = _rows(self.cur, "SELECT raw FROM books WHERE ws = ? AND book = ?", (self.ws, vol))
@@ -119,7 +130,11 @@ class CentralView:
 
     def corpus_files(self) -> dict[str, str]:
         if not hasattr(self, "_cf"):
-            self._cf = dict(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
+            # 书库／册层清单的 ws 条目有两处：整理本等在 corpus_files；config/groups/*.json 等小文件在 files（sha 记在 source_files）。
+            # 只查前者会把 groups 条目都报「中心库里没有」（殿本 12-20 重落 28 p5 交单预检误拦）
+            sf = _rows(self.cur, "SELECT src_path, sha256 FROM source_files WHERE ws = ? AND src_path LIKE 'config/%'", (self.ws,))
+            self._cf = dict(sf)
+            self._cf.update(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
         return self._cf
 
 
@@ -216,10 +231,19 @@ class CvTree:
         return any(r == p or r.startswith(p + "/") for r in self.registry_paths())
 
     def corpus_files(self) -> dict[str, str]:
-        from ..ops.corpus_repo_drift import _ref_files
+        from ..ops.corpus_repo_drift import ItemsUnreadable, _ref_files
         if not hasattr(self, "_cf"):
-            self._cf = _ref_files(self.repo, self.commit)
+            self.items_unreadable = False
+            try:
+                self._cf = _ref_files(self.repo, self.commit, strict=True)
+            except ItemsUnreadable:
+                self._cf, self.items_unreadable = {}, True      # 读不出目标自己的 ITEMS：不报缺文件，提示升本机 cv
         return self._cf
+
+
+def _near_hint(bad: list[str]) -> str:
+    from ..ops.corpus_repo_drift import near_hint
+    return near_hint(bad)
 
 
 @lru_cache(maxsize=8)
@@ -247,8 +271,18 @@ def ensure_commit(repo: str, commit: str) -> bool:
         return r.returncode == 0
     if have():
         return True
-    vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    # 全量克隆按 sha 取要连祖先一起取：--depth 1 会把整个仓标成浅克隆，之后 seg_fix_check 的 merge-base 在目标提交处断掉，
+    # 修复明明是祖先也判「不含」（12-17 三国志线交 v0.11.26 被拒：4cb9af5/db0a0ff/9fd4508a 都在 v0.11.26 祖先里；CV0）
+    if _shallow(repo):
+        vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", commit, check=False, timeout=600)
+    else:
+        vcs.git(repo, "fetch", "-q", "origin", commit, check=False, timeout=600)
     return have()
+
+
+def _shallow(repo) -> bool:
+    from ..util import vcs
+    return vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
 
 
 # ---------------------------------------------------------------- 0. 切分修复版本下限
@@ -264,6 +298,13 @@ SEG_FIXES: list[tuple[str, str, str]] = [
 #: 各组切分修复的「含这些修复的最早 cv 版本 tag」：发版时修复常是 cherry-pick（哈希不同、内容等价，12-16 v0.11.16 误报），
 #: 目标 cv 含该 tag 即视为修复齐；不含才逐个按提交哈希核（没发版的 dev 提交）。
 SEG_MIN_TAG = {"wenyuange": "v0.11.15"}
+#: 各修复的内容标志（文件, 代码里的名字）：rc 分支摘来的修复 sha 与 dev 不同，按祖先认会误拒，按内容认（12-22，同补锚）。
+#: 标志在目标 cv 的这个文件里就算带；没有再按 tag／祖先认。新修复往 SEG_FIXES 加一行时，有可认的名字就在这里加一行。
+SEG_MARKERS: dict[str, tuple[str, bytes]] = {
+    "4cb9af5": ("open_guji_cv/seg/profile.py", b"frame_edge_rules"),
+    "db0a0ff": ("open_guji_cv/seg/profile.py", b"end_band_clamp"),
+    "9fd4508a": ("open_guji_cv/eval/seg_screen.py", b"jiazhu_ref_mismatch"),
+}
 _PRE_SEG_STEPS = ("border_detect", "border_detect_gate", "column_gate", "cell_shrink", "row_segment")
 
 
@@ -290,15 +331,22 @@ def _is_ancestor(repo: Path, fix: str, commit: str) -> bool | None:
                 vcs.git(repo, "fetch", "-q", "--depth", "1", "origin", fix, check=False, timeout=600)
             if not have():
                 return None
-        if vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0:
+        def anc() -> bool:
+            return vcs.git(repo, "merge-base", "--is-ancestor", fix, commit, check=False, timeout=120).returncode == 0
+        if anc():
             return True
-        shallow = vcs.git(repo, "rev-parse", "--is-shallow-repository", check=False, timeout=60).stdout.strip() == "true"
-        return None if shallow else False
+        if _shallow(repo):
+            # 浅克隆（多半是旧版 ensure_commit 按 --depth 1 取过目标提交）：补全历史再判一次，补不全才只提示（CV0 12-17）
+            vcs.git(repo, "fetch", "-q", "--unshallow", "origin", check=False, timeout=900)
+            if anc():
+                return True
+            return None if _shallow(repo) else False
+        return False
     except Exception:  # noqa: BLE001
         return None
 
 
-def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, spec: dict, res: GateResult) -> None:
+def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, spec: dict, res: GateResult, tree: "CvTree | None" = None) -> None:
     if not gws or not _spans_row_segment(spec):
         return
     group = gws.removeprefix("group-")
@@ -311,6 +359,11 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         return
     missing = []
     for fix, desc, _g in todo:
+        mk = SEG_MARKERS.get(fix)
+        if mk and tree is not None:
+            blob = tree.blob(mk[0])
+            if blob is not None and mk[1] in blob:
+                continue                                   # 按内容认：摘来的修复也算带
         r = _is_ancestor(repo, fix, commit)
         if r is None:
             res.warnings.append(f"本机认不出切分修复提交 {fix}（{desc}），没核目标 cv {ref} 含不含")
@@ -325,10 +378,317 @@ def seg_fix_check(repo: Path, commit: str, ref: str, vol: str, gws: str | None, 
         res.checked.append("切分修复齐")
 
 
+# ---------------------------------------------------------------- 0c. 底包预检误判（cv base_check 切片）
+
+#: base_check 误判修复的内容标志（cv dev 28bf789d9／57084d51，12-23；v0.12.20 起带）：切片含「本步之前的全部步」
+BASE_CHECK_FIX_MARKERS = (b"order_all", b"slice_steps")
+_BASE_GATE_UPSTREAM = ("border_detect", "border_detect_gate")
+
+
+def base_check_bug_check(tree, ref: str, spec: dict, vol: str, res: GateResult) -> None:
+    """目标 cv 带 base_check（v0.12.18 起）却没带切片修复，又从 border_detect_gate 之后的步起跑：执行机的底包预检会把整册底包判成
+    「上游产物变了」而失败（出口闸 border_detect_gate 的可选上游 page_survey 被切掉、指纹变了；12-23 汉书 #31349／#31352 等，
+    #31403／#31414）。按内容认（文件里有没有 order_all／slice_steps），不按 sha。cv 带修复的正式版发出后这条可以去掉。"""
+    frm = (spec.get("steps") or {}).get("from")
+    if not frm or frm in _BASE_GATE_UPSTREAM or tree is None:
+        return
+    blob = tree.blob("open_guji_cv/base_check.py")
+    if blob is None or any(m in blob for m in BASE_CHECK_FIX_MARKERS):
+        return                                   # 这个 cv 没有 base_check（预检自己会跳过），或已带修复
+    res.problems.append(
+        f"{vol}：目标 cv {ref} 的底包预检（base_check）有已知误判——从 {frm} 起跑要铺底包，执行机上会把整册底包判成「上游产物变了」而失败。"
+        f"换带修复的 cv（dev 含 28bf789d／57084d51，或之后的正式版），或从 border_detect 起、不带底包交")
+
+
+# ---------------------------------------------------------------- 0b. 网站票补锚（页表修订闸）
+
+#: 补锚修复的内容标志：cv 里有这个函数就是带了补锚（rc 分支摘来的提交 sha 与 dev 上不同，不能按 sha 认，12-22 #30938／#30939 误拒）
+REV_ANCHOR_MARKER = ("open_guji_cv/core/decision_rows.py", b"_stamp_web_rev")
+#: 退一步：认不出标志文件时，目标 cv 版本不低于它（rc/v0.12.16 补锚小版）就当带了
+REV_ANCHOR_MIN = (0, 12, 16)
+
+
+def has_rev_anchor(tree: "CvTree | None", ref: str | None, commit: str | None) -> tuple[bool | None, str]:
+    """目标 cv 带不带补锚修复，按内容认：→（True/False/None＝认不出, 依据）。
+    ①标志函数在 `core/decision_rows.py` 里 → 带；②标志文件读得到却没有标志：版本 ≥ 0.12.16 仍算带（函数可能改过名），更旧才算不带；
+    ③标志文件读不到（旧 cv 没有这个文件、或没有本机 cv 仓）：版本 ≥ 0.12.16 算带，更旧或认不出版本 → 认不出。"""
+    from . import submit_light as SL
+    path, needle = REV_ANCHOR_MARKER
+    blob = tree.blob(path) if tree is not None else None
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if blob is not None and needle in blob:
+        return True, f"cv 里有 {needle.decode()}"
+    if ver and ver >= REV_ANCHOR_MIN:
+        return True, f"cv 版本 {'.'.join(map(str, ver))} ≥ 0.12.16"
+    if blob is not None:
+        return False, "cv 的 decision_rows 里没有补锚函数，版本也低于 0.12.16"
+    return (False, f"cv 版本 {'.'.join(map(str, ver))} 低于 0.12.16，且读不到 decision_rows") if ver else (None, "读不到 decision_rows，也认不出 cv 版本")
+
+
+_BEFORE_DECIDE = _PRE_SEG_STEPS + ("column_warp", "column_band", "column_end", "column_geometry", "page_survey", "invert_detect",
+                                   "seal_detect", "glyph_match")
+
+
+def _reaches_decide(spec: dict) -> bool:
+    """单子的步区间含定字收尾（char_decide）：从更早的步起跑也算（#30778 是 border_detect→尾）；只跑到更早的步为止才不算。"""
+    to = (spec.get("steps") or {}).get("to")
+    return not (to and to in _BEFORE_DECIDE)
+
+
+def central_no_rev_n(ws: str, vol: str) -> int | None:
+    """中心库决定表里该册人裁行中，锚里（extra._ev.target.anchor）没有 source_rev 的条数；按 ws＋册分页读（索引），问不到 → None。"""
+    try:
+        from ..decisions_client import DecisionsClient
+        dc, n, seq = DecisionsClient(), 0, 0
+        while True:
+            rows, seq, more = dc.rows_page(str(ws), since_seq=seq, level="human", book=str(vol), cache=True)
+            for r in rows:
+                an = ((((r.get("extra") or {}).get("_ev") or {}).get("target") or {}).get("anchor") or {})
+                if an.get("source_rev") is None:
+                    n += 1
+            if not more:
+                return n
+    except BaseException:  # noqa: BLE001
+        return None
+
+
+def rev_anchor_check(tree, commit: str, ref: str, vol: str, spec: dict, res: GateResult,
+                     view: CentralView | None = None, vol_yaml: dict | None = None) -> None:
+    """册 yaml 写了 source_rev、本册有锚里没 source_rev 的人裁（网站票），而目标 cv 不含补锚修复 → 拒。交单时现查，对所有书生效；
+    补锚按内容认（`has_rev_anchor`），不按 sha；查不到只警告不拦。"""
+    if view is None or not _reaches_decide(spec) or (vol_yaml or {}).get("source_rev") is None:
+        return
+    ok, why = has_rev_anchor(tree, ref, commit)
+    if ok is None:
+        res.warnings.append(f"{vol}：认不出目标 cv {ref} 带不带网站票补锚修复（{why}），册 yaml 写了 source_rev，本册网站票可能被页表修订闸丢")
+        return
+    if ok:
+        res.checked.append(f"网站票补锚修复齐（{why}）")
+        return
+    n = central_no_rev_n(view.ws, vol)
+    if n is None:
+        res.warnings.append(f"{vol}：册 yaml 写了 source_rev，目标 cv {ref} 不含补锚修复，问不到中心库有几条人裁没带 source_rev（没核，不拦）")
+    elif n == 0:
+        res.checked.append("本册人裁都带 source_rev，补锚不影响")
+    elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复（{why}），本册至少 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
+    else:
+        res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{why}）：本册至少有 {n} 条人裁锚里没 source_rev（按决定表信封估的下限，闸实际丢的更多，康熙 03 估 43、实丢 185），会被页表修订闸整批丢，"
+                            "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（≥ v0.12.16 或 rc/v0.12.16 补锚小版）；"
+                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck（会连别的预检一起跳过）")
+
+
 # ---------------------------------------------------------------- 1. 语料钉
 
 
-def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult) -> None:
+def reslope_check(spec: dict, ref: str, layers, extra, vol: str, res: GateResult) -> None:
+    """cv v0.12.17 的 border_detect.bottom_bar_reslope 缺省开会丢正文（全上古文 001 有 5 页 12 列末字被切掉），v0.12.18 改回缺省关（CV0 12-23）。
+    目标 cv 是 0.12.17、本单会重跑 border_detect、而册配置／单子都没把它写成 false → 提醒（只提醒，不拦）。"""
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(ref or ""))
+    if not m or tuple(int(x) for x in m.groups()) != (0, 12, 17):
+        return
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in ("layout", "page_split", "border_detect"):
+        return
+    to = st.get("to")
+    if to and to in ("layout", "page_split"):
+        return
+    off = False
+    for _n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        bd = (((ly or {}).get("params") or {}).get("border_detect") if isinstance(ly, dict) else None) or {}
+        if isinstance(bd, dict) and "bottom_bar_reslope" in bd:
+            off = bd["bottom_bar_reslope"] is False
+    if not off:
+        res.warnings.append(f"{vol}：目标 cv {ref} 的 border_detect.bottom_bar_reslope 缺省开，会把列末字切掉（全上古文 001 有 5 页 12 列）：册配置或单子 params 先写 "
+                            f"params.border_detect.bottom_bar_reslope: false，或等 0.12.18（缺省已改回关）；不写也能交，只提醒")
+
+
+#: border_detect.vline_overrides 每页列表元素可写 [x_上, x_下] 两点的第一个 cv 版本（CV 12-24 说 v0.12.25；以实际发版为准，发了再核）
+VLINE_PAIR_MIN = (0, 12, 25)
+
+
+def vline_pair_check(spec: dict, ref: str, commit: str, layers, extra, vol: str, res: GateResult) -> None:
+    """册 yaml／单子里 vline_overrides 用了两点写法（元素是 [x_上, x_下]），而目标 cv 低于认这种写法的版本：旧 cv 把它当单个数字，
+    要么报错要么取错线。只在本单会重跑 border_detect 时拦（从后面步起跑不读这个键）。"""
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in ("layout", "page_split", "border_detect"):
+        return
+    from . import submit_light as SL
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if ver and ver >= VLINE_PAIR_MIN:
+        return
+    for n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        bd = (((ly or {}).get("params") or {}).get("border_detect") if isinstance(ly, dict) else None) or {}
+        vo = bd.get("vline_overrides") if isinstance(bd, dict) else None
+        if not isinstance(vo, dict):
+            continue
+        pages = sorted(str(k) for k, v in vo.items() if isinstance(v, (list, tuple)) and any(isinstance(e, (list, tuple)) for e in v))
+        if pages:
+            vtxt = ".".join(map(str, ver)) if ver else "认不出版本"
+            res.problems.append(
+                f"{vol}：{n} 的 border_detect.vline_overrides 用了两点写法 [x_上, x_下]（页 {','.join(pages[:6])}{'…' if len(pages) > 6 else ''}），"
+                f"目标 cv {ref}（{vtxt}）低于 {'.'.join(map(str, VLINE_PAIR_MIN))}，旧版本不认两点、会当单个数字读错线；"
+                f"换 ≥{'.'.join(map(str, VLINE_PAIR_MIN))} 的 cv，或把这几页改回单个数字")
+            return
+
+
+_EARLY_PM = ("layout", "page_split", "border_detect", "row_segment")
+
+
+def pagemap_check(spec: dict, layers, extra, vol: str, res: GateResult) -> None:
+    """册配置开了 row_segment.page_map: strict（自动配页）、而本单只交很少几页（<3）并要重跑 row_segment：自动配页要拿前后页的列窗口
+    对齐参照文本，只交一页容易配不上（12-23 CV0：全唐文 104 p132 单页补跑 0/1 失败，要带前后页）。只提醒、不拦、不自动补页——
+    自动带上的页不改它们的产物和编号，这一点现在没有 cv 选项能保证，做不到就不替人加页。"""
+    pg = str(spec.get("pages") or "all")
+    if pg == "all":
+        return
+    from ..ops.pack_pages import parse_allow
+    pages = parse_allow(pg)
+    if not pages or len(pages) >= 3:
+        return
+    st = spec.get("steps") or {}
+    if st.get("from") and st["from"] not in _EARLY_PM:
+        return
+    pm = None
+    for _n, ly in list(layers) + [(n, {"params": (y.get("params") if n == "单子 override" else y)}) for n, y in extra]:
+        rs = (((ly or {}).get("params") or {}).get("row_segment") if isinstance(ly, dict) else None) or {}
+        if isinstance(rs, dict) and "page_map" in rs:
+            pm = rs["page_map"]
+    if pm != "strict":
+        return
+    lo, hi = min(pages), max(pages)
+    res.warnings.append(f"{vol}：册配置 row_segment.page_map 是 strict（自动配页），本单只交 {len(pages)} 页（{pg}）要重跑 row_segment；"
+                        f"自动配页要用前后页的列窗口对齐参照文本，单页容易 0/1 配不上而失败。建议 pages 带上前后各 2 页（如 {max(1, lo - 2)}-{hi + 2}）；"
+                        f"多带的页会被重跑、产物和编号可能变，要不动它们就得等 cv 出「只配页不重切」的选项（没有）")
+
+
+from .spec import STEP_NEEDS  # noqa: E402
+
+
+def needs_deps_for(spec: dict, layout: str | None) -> list[str]:
+    """本单区间（steps.from→to）里会跑到的步需要哪些包。自由版式缺省管线链里才有 line_ocr；从 glyph_match 等后面步起跑的不需要。"""
+    from ..recompute.triggers import step_order
+    pipe = str(spec.get("pipeline") or "guji_default")
+    if "@" not in pipe and layout and pipe == "guji_default":
+        pipe = f"guji_default@{layout}"
+    order = list(step_order(pipe))
+    st = spec.get("steps") or {}
+    lo = order.index(st["from"]) if st.get("from") in order else 0
+    hi = order.index(st["to"]) if st.get("to") in order else len(order) - 1
+    out: list[str] = []
+    for step in order[lo:hi + 1]:
+        for pkg in STEP_NEEDS.get(step, ()):
+            if pkg not in out:
+                out.append(pkg)
+    return out
+
+
+def needs_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> None:
+    """把会跑的步要的包写进 spec.needs_deps（不进 spec_hash）；机器表里没有一台装了就告警（12-23 #31341 字貫自由版式 line_ocr：执行机没装 paddleocr）。"""
+    lay, _src = effective(layers, "layout", ov)
+    try:
+        from .._cv import seg_set_mod
+        pl = seg_set_mod.split_ref(spec.get("pipeline"))[1]
+    except Exception:  # noqa: BLE001
+        pl = None
+    try:
+        need = needs_deps_for(spec, pl or lay)
+    except Exception:  # noqa: BLE001 —— 步序读不到就不加（不拦）
+        return
+    if not need:
+        spec.pop("needs_deps", None)
+        return
+    spec["needs_deps"] = need
+    have = machines_with_deps(need)
+    if have is not None and not have:
+        res.warnings.append(
+            f"{vol}：这单要跑 {'、'.join(s for s, p in STEP_NEEDS.items() if set(p) & set(need))}，需要装了 {'、'.join(need)} 的执行机，"
+            f"任务库机器表里一台都没有（没记录的按没有算）：交了也会一直排队。先装好一台，或从识字步（glyph_match）起交")
+
+
+def machines_with_deps(need: list[str]):
+    """机器表 ml_deps 里装了全部 need 的机器名；读不到机器表返回 None。ml_deps 形如 torch=2.1,paddleocr=-（- 或缺＝没装）。"""
+    try:
+        from .store import connect
+        conn = connect()
+        rows = conn.q("SELECT id, ml_deps FROM machine WHERE ml_deps IS NOT NULL", [])
+    except Exception:  # noqa: BLE001
+        return None
+    out = []
+    for r in rows:
+        d = dict(kv.split("=", 1) for kv in str(r["ml_deps"]).split(",") if "=" in kv)
+        if all(d.get(p, "-") not in ("-", "", "?") for p in need):
+            out.append(r["id"])
+    return out
+
+
+def layout_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> None:
+    """交单的 --pipeline（旧链 id 或 guji_default@版式）定的版式，和册配置的版式不一致：拒交（12-23 CV0：拿 keben_body_v2 交字貫 vol01，
+    册配置 layout: free 被静默盖掉，走了 grid 链，有的页报错、有的页悄悄切错）。缺省管线就是 keben_body_v2，所以不写 --pipeline 的单也会撞。
+    册配置没明写 layout、只靠旧 `pipeline:`／seg_set 推出的版式：只告警不拒。确要覆盖：--waive-layout "理由"（记进单子 waivers）。"""
+    try:
+        from .. import _cv
+        SEG_SET_LAYOUT, split_ref = _cv.seg_set_mod.SEG_SET_LAYOUT, _cv.seg_set_mod.split_ref
+        _base, pl = split_ref(spec.get("pipeline"))
+    except Exception:  # noqa: BLE001 —— 管线引用不认得由别处报
+        return
+    if pl is None:
+        return
+    lay, lsrc = effective(layers, "layout", ov)
+    derived = None
+    if not lay:
+        for key in ("pipeline", "seg_set"):
+            v, vsrc = effective(layers, key, ov)
+            if not v:
+                continue
+            try:
+                derived = split_ref(v)[1] if key == "pipeline" else SEG_SET_LAYOUT.get(str(v))
+            except Exception:  # noqa: BLE001
+                derived = None
+            if derived:
+                lsrc = f"{vsrc} 的 {key}: {v}"
+                break
+    book_lay = lay or derived
+    if not book_lay or book_lay == pl:
+        return
+    msg = (f"{vol}：--pipeline {spec.get('pipeline')}（缺省也是它）定的版式是 {pl}，而册配置{'写的' if lay else '推出的'}版式是 {book_lay}（{lsrc}）："
+           f"两边不一致，册配置会被静默盖掉、走错链。改成 --pipeline guji_default（版式取册配置）或 guji_default@{book_lay}；"
+           f"确要用 {pl} 版式跑，加 --waive-layout \"理由\"")
+    w = (spec.get("waivers") or {}).get("layout")
+    if w:
+        res.warnings.append(msg + f"。已放行：{w.get('why')}（{w.get('by')}）")
+    elif lay:
+        res.problems.append(msg)
+    else:
+        res.warnings.append(msg + "。（册配置没明写 layout，只告警；建议在册配置写 layout:）")
+
+
+#: 某个 cv 版本起要求的语料底库下限（CV0：v0.12.32 配 b48，v0.12.34 配 b49）；底库低于它，执行机语料对不上，交单就拦
+CV_BASE_FLOOR = {(0, 12, 32): 48, (0, 12, 34): 49}
+#: 不能用的 cv 版本 → 该换的版本（v0.12.31 没有配套底库）
+CV_SKIP = {(0, 12, 31): "v0.12.32", (0, 12, 34): "v0.12.35"}
+
+
+def cv_base_floor_check(ref: str, commit: str, g, vol: str, n, res: GateResult) -> None:
+    """目标 cv 版本对底库的硬要求：v0.12.31 直接提示换 v0.12.32；≥v0.12.32 而册的语料钉指向的底库 < b48，给一句明白的报错（而不是等执行机报 CorpusDrift）。
+    认不出 cv 版本（只有提交号）就不核——其余对版由逐文件 sha 比对兜底。"""
+    from . import submit_light as SL
+    ver = SL.cv_tuple(ref) or SL.cv_tuple(SL._cv_tag(ref, commit))
+    if not ver:
+        return
+    vtxt = ".".join(map(str, ver))
+    if ver in CV_SKIP:
+        res.problems.append(f"{vol}：目标 cv {vtxt} 不能用它交单（v0.12.31 没有配套语料底库；v0.12.34 夹注读序有错，CV0 12-25）；换 {CV_SKIP[ver]}（并把册的语料钉改到配套底库）")
+        return
+    need = [b for v, b in CV_BASE_FLOOR.items() if ver >= v]
+    if need and g is not None and g < max(need):
+        fv = ".".join(map(str, max(v for v in CV_BASE_FLOOR if ver >= v)))
+        res.problems.append(
+            f"{vol}：目标 cv {vtxt} 要配语料底库 ≥b{max(need)}（v{fv} 起），而册的语料总号 {n} 指的是底库 b{g}：执行机起跑会语料对不上（CorpusDrift）。"
+            f"先 guji db pull --force 拿到 b{max(need)}，guji corpus pin --vol {vol} --global-ver {max(need)} 并改册 yaml corpus、推库；或换一个与 b{g} 对版的 cv")
+
+
+def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: dict, res: GateResult, ref: str = "") -> None:
     n_raw, src = effective(layers, "corpus", overrides)
     dev, _ = effective(layers, "corpus_dev", overrides)
     n = _int(n_raw)
@@ -351,6 +711,7 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
         bm = view.json_file(view.ws, f"config/corpus-pack/v{n}/manifest.json")
         g = _int((bm or {}).get("base"))
     from .._cv import _not_corpus
+    cv_base_floor_check(ref, tree.commit, g, vol, n, res)
     # 底库：随 cv 仓走的条目对目标 cv 提交
     if g is not None:
         man = view.json_file("corpus-base", f"config/corpus-base/b{g}/manifest.json")
@@ -360,7 +721,9 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
             want = {it["path"]: it["sha256"] for it in man.get("items", [])
                     if it.get("root") == "repo" and not _not_corpus("repo", it["path"])}
             have = tree.corpus_files()
-            if want and not have:
+            if want and not have and getattr(tree, "items_unreadable", False):
+                res.warnings.append(f"{vol}：本机 cv 旧于目标版本（读不出目标 {tree.commit[:10]} 的语料清单 ITEMS），底库 b{g} 没核；先把本机 cv 升到目标版本再交")
+            elif want and not have:
                 res.warnings.append(f"{vol}：读不出目标 cv {tree.commit[:10]} 的仓内语料文件，底库 b{g} 没核")
             else:
                 changed = sorted(p for p, s in want.items() if p in have and have[p] != s)
@@ -370,7 +733,7 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
                     res.problems.append(
                         f"{vol}：语料总号 {n}（底库 b{g}）与目标 cv {tree.commit[:10]} 的仓内语料文件对不上"
                         f"（改了 {len(changed)}、缺 {len(missing)}：{'、'.join(bad[:6])}{' …' if len(bad) > 6 else ''}），"
-                        f"执行机起跑必撞 CorpusDrift。先 guji db pull --force 拿到与这版 cv 对应的新底库，"
+                        f"{_near_hint(bad)}执行机起跑必撞 CorpusDrift。先 guji db pull --force 拿到与这版 cv 对应的新底库，"
                         f"guji corpus pin --vol {vol} --global-ver <新底库号> 并改册 yaml corpus、推库；或换一个与 b{g} 对版的 cv")
     # 书库／册层：工作区条目对中心库现行文件
     cur = view.corpus_files()
@@ -466,12 +829,16 @@ try:
 except Exception as e:
     out["fatal"] = f"{type(e).__name__}: {e}"
     print("@@PROBE@@" + json.dumps(out, ensure_ascii=False)); sys.exit(0)
+try:    # 收尾步新旧键（seed_admit／char_decide）每层先各自并成现在生效的名字再叠，同 cv 自己合层（book_config._fold_admit_layer）；老 cv 没有这个函数就不折叠
+    from open_guji_cv.core.decide_names import fold_admit_params
+except Exception:
+    fold_admit_params = lambda p: p
 eff = {}
-for name, ly in inp["layers"]:
-    eff = merge(eff, {"params": ly or {}})
 try:
+    for name, ly in inp["layers"]:
+        eff = merge(eff, {"params": fold_admit_params(ly or {})})
     params = rehome_params(eff.get("params") or {})
-    for sid, kv in rehome_params(inp.get("overrides") or {}).items():
+    for sid, kv in rehome_params(fold_admit_params(inp.get("overrides") or {})).items():
         tgt = params.setdefault(sid, {})
         for k, v in kv.items():
             if v is None: tgt.pop(k, None)
@@ -664,14 +1031,32 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         layers, gws, notes = config_layers(view, vol)
         res.problems += [f"{vol}：{x}" for x in notes]
         ov = dict(spec.get("book_overrides") or {})
-        corpus_check(view, tree, vol, layers, ov, res)
-        seg_fix_check(repo, commit, ref, vol, gws, spec, res)
+        corpus_check(view, tree, vol, layers, ov, res, ref)
+        seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
+        rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
+        base_check_bug_check(tree, ref, spec, vol, res)
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))
         if isinstance(spec.get("params"), dict):
             extra.append(("单子 params", spec["params"]))
+        from . import submit_light as SL        # 同层并写 char_decide／seed_admit（SCADA 12-20）
+        _bad = SL.dual_decide([(n, (ly or {}).get("params")) for n, ly in layers]
+                              + [(n, (ly.get("params") if n == "单子 override" else ly)) for n, ly in extra])
+        if _bad:
+            res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
+                                f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
+        layout_check(spec, layers, ov, vol, res)
+        needs_check(spec, layers, ov, vol, res)
+        reslope_check(spec, ref, layers, extra, vol, res)
+        pagemap_check(spec, layers, extra, vol, res)
+        vline_pair_check(spec, ref, commit, layers, extra, vol, res)
         found = refs_check(view, tree, gws, vol, layers, extra, res)
+        # 配置里没写、cv 代码缺省引用的文件（探针构造参数时才报「找不到」）：中心库这部书／组里有就算已核到
+        for _ws in (view.ws, gws):
+            if _ws:
+                for _p in view.config_paths(_ws):
+                    found.setdefault(_p, f"中心库 {_ws}")
     except BaseException as e:  # noqa: BLE001 —— 没配连库（SystemExit）也接住
         res.warnings.append(f"连不上中心库或读配置出错（{type(e).__name__}: {str(e)[:200]}），对版预检没做完")
         return res
@@ -693,6 +1078,193 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
                     if isinstance(kv, dict):
                         overrides.setdefault(sid, {}).update(kv)
             probe_check(td, vol, layers, overrides, found, res, ref)
+    return res
+
+
+# ── bench 单的 --params（12-24 #31466 read-3b-near 写了 glyph_near、#31470 read-final 根本不吃 params，都是派到机器才失败）──
+BENCH_PROBE = r"""
+import json, sys, re, inspect
+req = json.loads(sys.stdin.read())
+out = {}
+try:
+    from open_guji_cv.eval import bench as B
+    specs = B.expand([req["id"]])
+    res = []
+    for s in specs:
+        d = {"id": s.id, "mode": "unknown"}
+        keys = getattr(s, "params_keys", None)                 # cv 以后若在 BenchSpec 里写明（None 不是「不吃」）
+        accepts = getattr(s, "accepts_params", None)
+        if accepts is False:
+            d.update(mode="refuse", why="BenchSpec.accepts_params=False")
+        elif keys:
+            d.update(mode="keys", keys=sorted(keys), why="BenchSpec.params_keys")
+        else:
+            try:
+                fn = inspect.getsource(s.run)
+            except Exception:
+                fn = ""
+            if re.search(r"if ctx\.params:\s*\n\s*raise NotImplementedError", fn):
+                d.update(mode="refuse", why="run 里 `if ctx.params: raise NotImplementedError`")
+            else:
+                ks = []
+                for v in (s.args or {}).values():
+                    ks += re.findall(r"--params\s*认\s*([A-Za-z_][A-Za-z0-9_]*)", str(v))
+                if ks:
+                    d.update(mode="keys", keys=sorted(set(ks)), why="bench args 说明里「--params 认 …」")
+        res.append(d)
+    out["specs"] = res
+except KeyError as e:
+    out["unknown_bench"] = str(e)[:200]
+except Exception as e:
+    out["fatal"] = f"{type(e).__name__}: {e}"[:300]
+print("@@BENCH@@" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def bench_params_check(spec: dict) -> GateResult:
+    """kind=bench 且写了 bench.params：在单子钉的 cv 工作树里读 bench 登记表，看这个 bench 吃不吃 --params、认哪些键
+    （只读 cv 版本里的信息：BenchSpec.accepts_params／params_keys、run 里拒收 params 的写法、args 说明里「--params 认 X」，
+    manager 不另抄支持表）。拒收或键不认 → problems；读不到、cv 没写明 → 只告警，不拦。"""
+    res = GateResult()
+    b = spec.get("bench") or {}
+    params = b.get("params")
+    if spec.get("kind") != "bench" or not params or not isinstance(params, dict):
+        return res
+    commit = str(spec.get("cv") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        res.warnings.append("bench 带 params，但单子 cv 不是 40 位提交，没核 bench 认不认这些参数")
+        return res
+    repo = local_cv_repo()
+    if repo is None or not ensure_commit(str(repo), commit):
+        res.warnings.append(f"未核：读不到单子钉的 cv {commit[:10]}（本机没有 cv 仓或取不到该提交），bench {b.get('id')} 认不认 params 没查")
+        return res
+    d = worktree(Path(repo), commit)
+    if d is None:
+        res.warnings.append("未核：建不了目标 cv 工作树，bench params 没查")
+        return res
+    import tempfile
+    env = {**os.environ, "PYTHONPATH": str(d) + os.pathsep + os.environ.get("PYTHONPATH", ""), "GUJI_CV_ROOT": str(d),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("GUJI_BOOK_OVERRIDE", None)
+    with tempfile.TemporaryDirectory() as ws:
+        env["GUJI_WORKSPACE"] = ws
+        try:
+            r = subprocess.run([sys.executable, "-c", BENCH_PROBE], input=json.dumps({"id": b.get("id")}), capture_output=True,
+                               text=True, env=env, timeout=300, cwd=ws)
+        except Exception as e:  # noqa: BLE001
+            res.warnings.append(f"未核：读 cv 的 bench 登记表没跑成（{type(e).__name__}），bench params 没查")
+            return res
+    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("@@BENCH@@")), None)
+    out = json.loads(line[len("@@BENCH@@"):]) if line else {"fatal": (r.stderr or r.stdout).strip()[-300:] or f"退出码 {r.returncode}"}
+    if out.get("fatal") or out.get("unknown_bench"):
+        res.warnings.append(f"未核：{out.get('fatal') or out.get('unknown_bench')}（bench params 没查）")
+        return res
+    for sp in out.get("specs") or []:
+        if sp["mode"] == "refuse":
+            res.problems.append(f"bench {sp['id']} 不吃 --params（{sp.get('why')}），单子写了 params {sorted(params)}：去掉 params，"
+                                "改代码前后比用 --against")
+        elif sp["mode"] == "keys":
+            bad = sorted(set(params) - set(sp["keys"]))
+            if bad:
+                res.problems.append(f"bench {sp['id']} 的 --params 只认 {sp['keys']}（{sp.get('why')}），单子里有不认的键 {bad}")
+        else:
+            res.warnings.append(f"未核：cv 没写明 bench {sp['id']} 认哪些 params 键（BenchSpec 没有支持表），params {sorted(params)} 没查")
+    return res
+
+
+BENCH_GOLD_PROBE = r"""
+import json, sys
+from pathlib import Path
+req = json.loads(sys.stdin.read())
+out = {}
+try:
+    from open_guji_cv.eval import bench as B
+    book, vols, ds = req["book"], req.get("vols") or [], req.get("ds")
+    res = []
+    for s in B.expand([req["id"]]):
+        d = {"id": s.id, "nogold": bool(getattr(s, "nogold", False))}
+        rels = [r for r in ([s.gold_rel(book, v) for v in vols] if vols else [s.gold_rel(book)]) if r]
+        if isinstance(s.gold, dict) and isinstance(s.gold.get(book), dict) and not vols:
+            rels = list(s.gold[book].values())
+        d["rels"] = rels
+        d["rel_none"] = (s.gold_rel(book, vols[0] if vols else None) is None)
+        if ds is not None and not d["nogold"]:
+            g = None if d["rel_none"] else Path(ds) / s.gold_rel(book, vols[0] if vols else None)
+            d["gold_exists"] = bool(g and g.exists())
+            if d["gold_exists"] and getattr(s, "plan", None):
+                try:
+                    plan = s.plan(g, book, vols)
+                    d["plan_n"] = len(plan) if plan is not None else None
+                except Exception as e:
+                    d["plan_err"] = type(e).__name__
+        res.append(d)
+    out["specs"] = res
+except Exception as e:
+    out["fatal"] = type(e).__name__ + ": " + str(e)[:200]
+print("@@GOLD@@" + json.dumps(out, ensure_ascii=False))
+"""
+
+
+def bench_gold_check(spec: dict) -> GateResult:
+    """kind=bench：这本书有没有这个 bench 要的金标，没有就不收单（EXE1 12-24：#31895／#31891 的 cut-2d、cut-2e-frame 跑到执行机上才被
+    「无数据：没有金标」拦下，白占一台机）。在单子钉的 cv 工作树里读 bench 登记表算出金标路径，再看测试集仓（稀疏取，只取这几个分片）里有没有、
+    按册分片的 bench 点名的册能不能配上分片。bench 自己标 nogold 的不查。读不到（没 cv 仓、取不到测试集仓）只告警不拦。"""
+    res = GateResult()
+    b = spec.get("bench") or {}
+    book = b.get("book")
+    if spec.get("kind") != "bench" or not b.get("id") or not book:
+        return res
+    commit = str(spec.get("cv") or "")
+    repo = local_cv_repo() if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+    if repo is None or not ensure_commit(str(repo), commit):
+        res.warnings.append(f"未核：读不到单子钉的 cv {commit[:10]}，bench {b.get('id')} 在 {book} 上有没有金标没查")
+        return res
+    d = worktree(Path(repo), commit)
+    if d is None:
+        res.warnings.append("未核：建不了目标 cv 工作树，bench 金标没查")
+        return res
+    import tempfile
+
+    def probe(ds):
+        env = {**os.environ, "PYTHONPATH": str(d) + os.pathsep + os.environ.get("PYTHONPATH", ""), "GUJI_CV_ROOT": str(d),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        env.pop("GUJI_BOOK_OVERRIDE", None)
+        with tempfile.TemporaryDirectory() as ws:
+            env["GUJI_WORKSPACE"] = ws
+            r = subprocess.run([sys.executable, "-c", BENCH_GOLD_PROBE], capture_output=True, text=True, env=env, timeout=300, cwd=ws,
+                               input=json.dumps({"id": b["id"], "book": book, "vols": b.get("vols") or [], "ds": ds}))
+        line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("@@GOLD@@")), None)
+        return json.loads(line[len("@@GOLD@@"):]) if line else {"fatal": (r.stderr or r.stdout).strip()[-200:] or f"退出码 {r.returncode}"}
+
+    try:
+        first = probe(None)
+        if first.get("fatal"):
+            res.warnings.append(f"未核：{first['fatal']}（bench 金标没查）")
+            return res
+        rels = sorted({r for sp in first.get("specs") or [] if not sp.get("nogold") for r in sp.get("rels") or []})
+        if not rels and not any(sp.get("rel_none") and not sp.get("nogold") for sp in first.get("specs") or []):
+            return res
+        from ..bench import resources as R
+        ds = None
+        if rels:
+            ds = str(R.dataset_root(None, cache=R.cache_root(None), rels=rels, ref=b.get("dataset") or None))
+        second = probe(ds or str(Path(tempfile.gettempdir()) / "_no_dataset_"))
+    except BaseException as e:  # noqa: BLE001 —— 查不到（含 SystemExit、网络）只告警
+        res.warnings.append(f"未核：查 bench 金标没跑成（{type(e).__name__}: {str(e)[:120]}）")
+        return res
+    if second.get("fatal"):
+        res.warnings.append(f"未核：{second['fatal']}（bench 金标没查）")
+        return res
+    for sp in second.get("specs") or []:
+        if sp.get("nogold"):
+            continue
+        if sp.get("rel_none"):
+            res.problems.append(f"bench {sp['id']} 在书 {book} 上没有金标（登记表里没有这本书／这些册），不收单：换有金标的书，或先建金标")
+        elif not sp.get("gold_exists"):
+            res.problems.append(f"bench {sp['id']} 在书 {book} 的金标目录在测试集仓里不存在（{', '.join(sp.get('rels') or [])}），不收单")
+        elif sp.get("plan_n") == 0:
+            res.problems.append(f"bench {sp['id']} 在书 {book} 的金标里配不上点名的册 {b.get('vols') or '（整书）'}（plan 为空），"
+                                "跑到执行机上会报「无数据：没有金标」，不收单")
     return res
 
 

@@ -144,3 +144,49 @@ def test_r2_registered_external_not_missing(fake_cv, monkeypatch, tmp_path):
     _manifest(monkeypatch, [{"root": "repo", "path": ext, "sha256": "0" * 64}])   # 清单 sha 与登记不同才算改了
     D.cv_files.cache_clear()
     assert D.drift(tmp_path, 12, "01", "9.9.8")["changed"] == [ext]
+
+
+def test_near_groups_only_hint_and_old_base_extra_silent():
+    """cv v0.12.16 起形近字组登记表进底库清单：旧底库（b42 及以前）遇到新 cv 的登记表文件＝新增，不报；
+    新底库遇到旧 cv＝缺／改，只有登记表对不上时提示改钉底库号或换 cv。"""
+    ng = ["config/near_groups/v2.json", "config/near_groups/wenyi.json"]
+    assert D.message("01", 7, {"changed": [], "missing": [], "extra": ng, "against": "cv 0.12.16", "n_repo": 60}) is None
+    m = D.message("01", 7, {"changed": [], "missing": ng, "extra": [], "against": "cv 0.12.11", "n_repo": 66})
+    assert "形近字组登记表" in m and "--global-ver" in m and "缺 2" in m
+    m2 = D.message("01", 7, {"changed": ["config/variants/variants.json"], "missing": ng, "extra": [], "against": "x", "n_repo": 66})
+    assert "形近字组登记表" not in m2          # 混着别的文件对不上：不套这句，照旧
+    assert D.near_hint([]) == "" and D.near_hint(["repo:config/near_groups/v2.json"]) != ""
+
+
+def _target_repo(tmp_path, with_pin_py=True, pin_src=None):
+    repo = tmp_path / "tgt"
+    (repo / "config" / "near_groups").mkdir(parents=True)
+    (repo / "config" / "near_groups" / "v2.json").write_bytes(b"{}\n")
+    (repo / "config" / "near_groups" / "wenyi.json").write_bytes(b"{}\n")
+    if with_pin_py:
+        (repo / "open_guji_cv" / "core").mkdir(parents=True)
+        (repo / "open_guji_cv" / "core" / "corpus_pin.py").write_text(
+            pin_src or 'ITEMS: tuple = (\n    ("near_groups", "repo", "config/near_groups/*.json"),\n    ("ws", "ws", "corpus/**/*.txt"),\n)\n', encoding="utf-8")
+    g = ["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run(g[:3] + ["init", "-q"], check=True)
+    subprocess.run(g + ["add", "-A"], check=True)
+    subprocess.run(g + ["commit", "-qm", "v"], check=True)
+    return repo, subprocess.run(g[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_target_items_filter_not_installed_cv(tmp_path, monkeypatch):
+    """装的 cv（0.12.16）的 ITEMS 没有 near_groups，目标（0.12.19）有：按目标自己的 ITEMS 过滤，near_groups 文件不算缺。"""
+    repo, commit = _target_repo(tmp_path)
+    monkeypatch.setattr(CV, "ITEMS", (("variants", "repo", "config/variants/*.json"),), raising=False)
+    got = D._ref_files(repo, commit, strict=True)
+    assert set(got) == {"config/near_groups/v2.json", "config/near_groups/wenyi.json"}
+
+
+def test_unreadable_target_items_says_upgrade_not_missing(tmp_path, monkeypatch):
+    repo, commit = _target_repo(tmp_path, pin_src="ITEMS = build_items()\n")
+    monkeypatch.setattr(CV, "ITEMS", (("variants", "repo", "config/variants/*.json"),), raising=False)
+    with pytest.raises(D.ItemsUnreadable):
+        D._ref_files(repo, commit, strict=True)
+    from guji_manager.jobs.submit_gate import CvTree
+    t = CvTree(repo, commit)
+    assert t.corpus_files() == {} and t.items_unreadable is True

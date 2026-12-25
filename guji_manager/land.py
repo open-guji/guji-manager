@@ -33,13 +33,34 @@ HAND_SRC = ("human:", "script:")          # 人工加的格、手加格（swap-h
 CHANGE_KEYS = ("开", "改", "挪格", "图变", "重开", "关")
 
 
+def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
+    """{格号: 框}：本次各格按 u 取现行切分的框（条目顶层 `box`，CV0 12-23）。取不到的格不给（不猜）；册没账、取框出错＝不给，不挡 land。
+    `GUJI_ITEM_BOX=0` 关。"""
+    if not us or os.environ.get("GUJI_ITEM_BOX", "1") == "0":
+        return {}
+    try:
+        from .review.item_frame import frame_of_u
+        memo: dict = {}
+        out = {}
+        for cell, u in us.items():
+            b = frame_of_u(book, int(u), memo)
+            if b:
+                out[P.norm_cell(cell)] = b
+        return out
+    except Exception:                                   # noqa: BLE001 —— 取框是附带的，不挡对账
+        return {}
+
+
 def plan_book(store: P.ItemStore, cells: list[dict], *, src: str, fps: dict[str, str] | None = None, by: str = "",
-              us: dict[str, int] | None = None) -> dict:
-    """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。"""
+              us: dict[str, int] | None = None, stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
+              keep_blank=frozenset(), close_missing: bool = True) -> dict:
+    """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。
+    ``keep_blank``：书文仍是 □ 的格，卡不因新单没列而关；``close_missing=False``：书文读不到时整步跳过关卡（宁可少关）。"""
     work = P.ItemStore(store.path, store.text_id, store.chapter)
     work.items = copy.deepcopy(store.items)
     work.pending = list(store.pending)             # 对账前已追加的行（如还原误重开）一并写出
-    res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us)
+    res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps, boxes=boxes,
+                      keep_blank=keep_blank, close_missing=close_missing)
     res["changed"] = any(res[k] for k in CHANGE_KEYS)
     res["_store"] = work
     return res
@@ -76,6 +97,16 @@ def write_detail(ws: Path, book: str, rows: list[dict]) -> Path:
     f.parent.mkdir(parents=True, exist_ok=True)
     cols = ["cell", "action", "id", "old_state", "new_state", "old_fp", "new_fp", "old_cell", "src", "doc_keys"]
     f.write_text("\t".join(cols) + "\n" + "".join("\t".join(str(r[c]) for c in cols) + "\n" for r in rows), encoding="utf-8")
+    return f
+
+
+def write_no_u(ws: Path, book: str, text_id: str, rows: list[dict]) -> Path:
+    """册有身份账而没 u、被拦下没开条目的格的清单（书、册、格、候选、原因）。每趟 land 重写：这些格只要还在单上就会再列，不会丢；
+    给「补登撤回换包后的字格编号」线补 u 后再开单。"""
+    f = ws / "reports" / book / "_land" / "no_u.tsv"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("书\t册\t格\t候选\t待审原因\t拦下原因\n" + "".join(
+        f"{text_id}\t{book}\t{r['cell']}\t{r['cands']}\t{r['why']}\t{r['reason']}\n" for r in rows), encoding="utf-8")
     return f
 
 
@@ -308,6 +339,12 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         kept, skipped = drop_cells(res["cells"], skip_pages(book))
         if skipped:
             res = {**res, "cells": kept}
+    table_held: list[str] = []
+    if res and res.get("cells"):        # 表格格（col≥100000）整类挂起：不出待审、不进网站队列，挂起格数单列报（CV4/CV0 12-22）
+        from .table_cols import drop_table_cells
+        kept_t, table_held = drop_table_cells(res["cells"])
+        if table_held:
+            res = {**res, "cells": kept_t}
     deducted: list[str] = []
     if human is not None and res and res.get("cells"):
         from .u_stamp import u_map_lenient
@@ -319,10 +356,21 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         res = {**res, "cells": kept}
     from .u_stamp import u_map
     us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])   # 册有字格身份账才有（T2），没账空
+    boxes = frames_of(book, us)
     base = P.ItemStore(store.path, store.text_id, store.chapter)
     base.items = copy.deepcopy(store.items)
     restored = repair_reopened(base, by)
-    plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us)
+    from .review.blank_guard import blank_cells_in_book_text
+    _kb = blank_cells_in_book_text(None, text_id, store.chapter) if os.environ.get("GUJI_LAND_BLANK_GUARD", "1") != "0" else frozenset()
+    plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
+                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
+    if _kb is None:
+        print(f"ⓘ {book}：书文 □ 核不了，本次 land 没关任何「新单没列」的卡（配好 GUJI_BOOK_TEXT 后下次 land 会补关）", file=sys.stderr)
+    if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）
+        nu_file = write_no_u(ws, book, text_id, plan.get("无u明细") or [])
+        print(f"   无 u 清单：{nu_file}", file=sys.stderr)
+        print(f"⚠ {book} 有 {len(plan['无u'])} 格没有 u，没开条目：{' '.join(plan['无u'][:12])}{' …' if len(plan['无u']) > 12 else ''}"
+              f"（先 guji uid advance {book} 入账；明知如此才设 GUJI_ALLOW_PENDING_NO_U=1）", file=sys.stderr)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
@@ -330,9 +378,9 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if restored:
         structural.append("restore")
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
-    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored,
+    out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [], "no_u_file": str(ws / "reports" / book / "_land" / "no_u.tsv") if plan.get("无u") else None,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
-           "doc_only": [] if structural else plan["改"], "text_skipped": skipped}
+           "doc_only": [] if structural else plan["改"], "text_skipped": skipped, "table_held": len(table_held)}
     if apply:
         if not APPLY_READY:
             raise SystemExit("✗ --apply 暂不开放：卡片字段还有没并进条目 doc 的步（见 land_enrich.PENDING_STEPS）")
@@ -353,15 +401,13 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
 def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: float = 6.0) -> bool:
     """发站后从读者侧看：网站 ``/api/pending`` 取得到这一章（由条目现拼，只含开着、没落定的格，数目不必等于本地条目数，所以不比格数）。"""
     import time
-    import urllib.request
-    from .swap import site_pending_url
+    from .pending_doc import PendingDocError, fetch_pending_doc_n
     end = time.time() + minutes * 60
     while True:
         try:
-            with urllib.request.urlopen(site_pending_url(text_id, n) + f"&x={int(time.time())}", timeout=30) as r:
-                if isinstance(json.load(r).get("cells"), list):
-                    return True
-        except Exception:  # noqa: BLE001
+            if isinstance(fetch_pending_doc_n(text_id, n, timeout=30).get("cells"), list):
+                return True
+        except PendingDocError:
             pass
         if time.time() > end:
             return False
@@ -553,7 +599,7 @@ def hand_without_alt(ws: Path, book: str, text_id: str, chapter: str) -> list[st
     # 已裁（resolved）但仍是复审格（doc.recheck）：照旧显示在单上，网站也要有候选字（QTW 11-25 004:92:4:14）
     return sorted(r["cell"] for r in store.items.values()
                   if (r["state"] == "open" or (r["state"] == "resolved" and (r.get("doc") or {}).get("recheck")))
-                  and not (r.get("doc") or {}).get("alt"))
+                  and (not (r.get("doc") or {}).get("alt") or not ((r.get("doc") or {}).get("cands") or {}).get("list")))   # 12-21 CV3：缺 cands 的手加／复审格也并进 extra，由 ensure_cands 现算
 
 
 def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
@@ -563,6 +609,10 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
     out_dir = ws / "reports" / book / "_land"
     products = products_of(ws)
     rc = _E.read_recheck(Path(a.recheck), book) if a.recheck else {}
+    if rc:                                                     # 开卡意图必填（GM4 12-23）：verify_landed＝只为核对落没落；ask_again＝请人再看
+        if getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
+            raise SystemExit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落，票字＝书文时对账可自动关）或 ask_again（请人再看，对账不自动关）")
+        rc = {c: {**info, "recheck_intent": a.recheck_intent} for c, info in rc.items()}
     rows, kinds = _E.read_seg_flags(Path(a.seg_flags), products, book) if a.seg_flags else ([], [])
     hand = hand_without_alt(ws, book, a.text_id, chapter_of(book))          # 手加格没有候选字：补 alt（只补这一个键）
     res = cv_pending_cells(ws, book, out_dir, extra=list(rc) + hand)
@@ -617,6 +667,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--text-id", default=None, help="book-text 条目 id（缺省按工作区取）；（全唐文 995ejelvk0、史記 988g3f0wsu、殿本 96mid1ogzk）")
     p.add_argument("--pending-json", help="直接给新待审格 json（{cells:[…]} 或数组）；只对一册用。缺省调 cv pending-cells")
     p.add_argument("--recheck", help="复审格清单 tsv（格号<TAB>说明<TAB>旧人裁 id<TAB>旧字<TAB>时间），并进条目 doc")
+    p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="配 --recheck 必填：这批复审卡的开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看）")
     p.add_argument("--no-pull", action="store_true", help="不先 db pull --only 拉这一册的条目文件")
     p.add_argument("--seg-flags", help="同字对照自检旗表 tsv（seg_defect --gate 出的，旁边要有 .meta.json）")
     p.add_argument("--export-char", help="本次导出的 <章>.char.json（算锚点类待审原因 A01–A03 用）")
@@ -678,6 +729,11 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
             desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))
             print(f"{b}\ttext\t只看 {desc}（页或页:列）：范围外按 book-text 现行（--only-pages）")
         plan = T.text_plan(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages)
+        if plan.get("status") == "planned" and not (plan.get("n") or plan.get("structure")):
+            nbox = T.cord_box_changes(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch)
+            if nbox:
+                plan["box_changed"] = nbox
+                print(f"{b}\ttext\t字没变，格框变了 {nbox} 格（钉子修切分）：照样落 cord")
         r = by.get(b) or {}
         r["text"] = {k: v for k, v in plan.items() if k != "changes"}
         if plan.get("status") == "blocked":
@@ -687,7 +743,13 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
               + f"\t{plan.get('table', plan.get('why', ''))}")
         if plan.get("conflicts"):
             print(f"  ⚠ {b} 新包与人裁冲突（保人裁，交书线确认）{len(plan['conflicts'])} 格：{plan['conflicts'][:5]}", file=sys.stderr)
-        if a.text_apply and (plan.get("n") or plan.get("structure")):
+        if plan.get("rulings_unread"):
+            print("!" * 60 + f"\n!! {b} 没读到逐格裁定（中心库不可达／读失败／无令牌）：这份计划不能拿去落书文 !!\n" + "!" * 60, file=sys.stderr)
+            r["text"]["rulings_unread"] = True
+            if a.text_apply:
+                print(f"✗ {b} 读不到逐格裁定，不落书文（只看计划可以）；恢复后重跑", file=sys.stderr)
+                continue
+        if a.text_apply and (plan.get("n") or plan.get("structure") or plan.get("box_changed")):
             res = T.text_apply(ws, b, text_id=a.text_id, book_text=Path(a.book_text), pending=T.open_pending(store), export=exp, fill_pages=pages, provenance=getattr(a, "provenance", None),
                                note=f"{b} land：包放行字写回文本（{plan['counts']}）")
             r["text"]["apply"] = res
@@ -728,6 +790,8 @@ def disk_report(ws: Path, book_text: str | None) -> None:
 def cmd_land(a) -> int:
     from .swap import chapter_of, parse_books
     ws = Path(a.workspace).resolve()
+    if getattr(a, "book_text", None) and not os.environ.get("GUJI_BOOK_TEXT"):
+        os.environ["GUJI_BOOK_TEXT"] = str(a.book_text)      # land 自己拿着书文仓路径（--text 带的），对账关卡前核书文 □ 用它，不用每台机器另设
     if a.disk_report:
         disk_report(ws, a.book_text)
         return 0
@@ -747,6 +811,11 @@ def cmd_land(a) -> int:
         raise SystemExit("land 要给册名")
     if a.pending_json and len(books) != 1:
         raise SystemExit("--pending-json 只能配一册")
+    if a.apply or a.text_apply:
+        from .replay_main import nonformal_main_block
+        nonformal_main_block(books, what="land 落库")
+        from .replay_main import stale_main_block
+        stale_main_block(books, "land 落库")
     by = os.environ.get("GUJI_ACTOR", "")
     results = []
     for b in books:
@@ -765,7 +834,7 @@ def cmd_land(a) -> int:
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清
             if freed > 0.01:
                 print(f"  {b} 清理释放 {freed:.2f} GB", file=sys.stderr)
-        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t不出正文的页上 {len(r['text_skipped'])} 格不出待审 {r['text_skipped'][:5]}" if r.get("text_skipped") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
+        print(f"{b}\t{'有变' if r['changed'] else '没变'}\t{r['summary']}\t明细 {r.get('detail', '')}" + (f"\t按人裁扣掉 {len(r['deducted'])} 格 {r['deducted'][:5]}" if r.get("deducted") else "") + (f"\t不出正文的页上 {len(r['text_skipped'])} 格不出待审 {r['text_skipped'][:5]}" if r.get("text_skipped") else "") + (f"\t表格格挂起 {r['table_held']} 格（不出待审，单列）" if r.get("table_held") else "") + (f"\t已写 {r.get('written', 0)} 行" if a.apply else ""))
     if (a.text or a.text_apply) and not a.pending_json:
         text_step(ws, a, books, results)
         if not a.keep_files and a.apply:

@@ -273,6 +273,9 @@ def finish_verdict(state: State, ver: str, r: dict, rows: list[dict], table: Pat
         msg = (f"{head}有 {len(v['new_bad'])} 张新不过，请看是不是 cv 引起的、要不要下一个 PATCH 修：\n" + "\n".join(lines)
                + (f"\n另 manager 真全套红：{'、'.join(suite.get('failed_names') or [])[:400]}" if suite_red else "")
                + f"\n已知不过 {len(v['known_bad'])} 张。{st}。总表：{web(state, table)}")
+    if v.get("unchecked"):
+        msg += (f"\n其中 {len(v['unchecked'])} 张主指标护栏没带 --against 对照（primary_drop／flip_worse 未判，不当过）："
+                + "、".join(f"{x['bench']}·{x['book']}" for x in v["unchecked"][:12]))
     notify("CV0", msg, a.dry_run)
     r["notified_at"] = now()
 
@@ -281,6 +284,9 @@ def append_verdict(table: Path, v: dict, prev_ver: str | None, stale: list | Non
     L = ["", "## 自动判定（cv_guard_auto）", "",
          f"比对上一轮：{('v' + prev_ver) if prev_ver else '无（首轮，只认 known.json）'}；「同前已知」＝同 bench＋书＋状态＋五类＋原因类（CV0 12-01）。", "",
          f"- 新不过 {len(v['new_bad'])} 张" + ("：" + "、".join(f"{x['id']} {x['bench']}·{x['book']}" for x in v["new_bad"]) if v["new_bad"] else "")]
+    na = [r for r in (v.get("unchecked") or [])]
+    if na:
+        L += [f"- 未对照 {len(na)} 张（主指标有方向、没带 --against，primary_drop 没判，不当过）：" + "、".join(f"{x['id']} {x['bench']}·{x['book']}" for x in na)]
     if v["known_bad"]:
         L += [f"- 已知不过 {len(v['known_bad'])} 张：", ""]
         L += [f"  - {x['id']} {x['bench']}·{x['book']} {x['status']}【{x['cls']}】{x.get('rcls') or ''}：{why}"
@@ -292,6 +298,49 @@ def append_verdict(table: Path, v: dict, prev_ver: str | None, stale: list | Non
               for e, now in stale]
     with table.open("a", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
+
+
+PRIMARY_YAML = "guards/primary.yaml"
+PRIMARY_HEAD = """# 主指标绝对下限护栏（GM2 cv_guard_auto 升基线时写，CV2 12-20）：下限＝baseline−margin（比例类 margin 缺省 0.05）。
+# 同 bench+ws+metric 一行，升基线覆盖。不手改；要改在 cv_guard_auto 升基线或 PR 里写理由。
+guards:
+"""
+
+
+def write_primary_guards(ds: Path, promoted: list[dict], ver: str, dry: bool, push: bool = True) -> int:
+    """自动升基线成功的单里，主指标有方向 min 的，把 {bench, ws, metric, dir: min, baseline, margin} 写进 dataset guards/primary.yaml，
+    commit 并推（dataset 直接 commit，先 pull --rebase）。返回写／改的行数。"""
+    import yaml
+    rows: dict[tuple, dict] = {}
+    f = ds / PRIMARY_YAML
+    if f.exists():
+        for g in (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("guards") or []:
+            rows[(g["bench"], g["ws"], g["metric"])] = g
+    n = 0
+    for x in promoted:
+        pv = x.get("primary") or {}
+        if pv.get("dir") != "min" or not pv.get("name") or not isinstance(pv.get("value"), (int, float)):
+            continue
+        k = (x["bench"], x["book"], pv["name"])
+        new = {"bench": x["bench"], "ws": x["book"], "metric": pv["name"], "dir": "min", "baseline": pv["value"],
+               "margin": 0.02 if x["bench"] == "cut-2d" else 0.05, "since": f"{now()[:10]} cv v{ver}"}
+        if rows.get(k) != new:
+            rows[k] = new
+            n += 1
+    if not n or dry:
+        return n
+    body = PRIMARY_HEAD + "".join("  - " + json.dumps(g, ensure_ascii=False) + "\n"
+                                  for _, g in sorted(rows.items()))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(body, encoding="utf-8")
+    if not push:
+        return n
+    run(["git", "-C", str(ds), "add", PRIMARY_YAML])
+    run(["git", "-C", str(ds), "commit", "-qm",
+         f"guards/primary.yaml：cv v{ver} 升基线写主指标下限 {n} 行（cv_guard_auto）\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"])
+    run(["git", "-C", str(ds), "pull", "-q", "--rebase", "origin", "main"])
+    run(["git", "-C", str(ds), "push", "-q", "origin", "HEAD"])
+    return n
 
 
 def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
@@ -323,6 +372,12 @@ def promote(state: State, ver: str, r: dict, tag_sha: str, a) -> None:
         print(f"[只看] 会升 {len(p['promoted'])}、留卡 {len(p['held'])}")
         return
     r["promote"] = {"at": now(), "promoted": len(p["promoted"]), "held": len(p["held"]), "file": str(out.relative_to(state.root))}
+    if True:   # 没给 --dataset（Actions 里推不了 dataset 仓）：写到状态目录 primary-guards/guards/primary.yaml，GM2 再搬进 dataset
+        try:
+            ds, push = (Path(a.dataset), True) if getattr(a, "dataset", None) else (state.root / "primary-guards", False)
+            r["promote"]["primary_guard_rows"] = write_primary_guards(ds, p["promoted"], ver, a.dry_run, push)
+        except Exception as e:  # noqa: BLE001 —— 写不上不挡升基线，下轮升基线时覆盖补写
+            r["promote"]["primary_guard_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     msg = f"【自动护栏】cv v{ver} 已发：自动升基线 {len(p['promoted'])} 张（持平或变好）"
     if p["held"]:
         ids = " ".join(str(h["id"]) for h in p["held"])
@@ -454,6 +509,7 @@ def main(argv=None) -> int:
     t = sub.add_parser("tick", help="看一轮：交单／收单／升基线")
     t.add_argument("--state", required=True, help="状态目录（guard-auto 分支检出）")
     t.add_argument("--cv", required=True, help="cv 仓检出（会切到 rc 头并 pip install -e）")
+    t.add_argument("--dataset", default=None, help="open-guji-dataset 检出：自动升基线后把主指标下限写进 guards/primary.yaml 并推（不给就不写）")
     t.add_argument("--manager", default=str(Path(__file__).resolve().parents[1]), help="manager 检出（跑全套）")
     t.add_argument("--work", default=os.path.expanduser("~/guard-auto-work"))
     t.add_argument("--since", default=os.environ.get("GUARD_AUTO_SINCE", "0.10.14"), help="只管 ≥ 这版")

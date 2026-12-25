@@ -135,7 +135,17 @@ def _decisions_pull(ws_dir: Path, branch: str) -> dict:
     try:
         return decisions_sync.pull(ws_dir, branch=branch)
     except (Exception, SystemExit) as e:  # noqa: BLE001
+        if isinstance(e, ImportError) or "decision_rows" in str(e):
+            # 本单钉的 cv 太旧（< 单字决定表那版，没有 core.decision_rows）：它本来就读不到 text_decision，拉了也没用。
+            # 不当「拉库失败」：没人裁的册照跑；有人裁的册由执行机准备段的闸（runner._gate_old_cv_decisions：读到 0 条人裁而
+            # 决定表里有）拦下并给人话理由，不在这里露出缺模块（12-22 #30517 钉 cv v0.10.57，白白重试两次）
+            print("⚠️  本单钉的 cv 太旧，读不到单字人裁（决定表）：跳过拉决定；这册若有人裁，请升 cv 钉到 ≥0.10.68 再交", file=sys.stderr)
+            return {"error": "cv_too_old", "skipped": True}
         print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
+        if os.environ.get("GUJI_DECISIONS_STRICT") == "1":
+            # 执行机（runner 的 env 带它）：拉决定失败＝拉库失败，不许只警告，否则 cv 少读人裁还照跑
+            # （12-22 #30289：中心库 CPU 超限，decisions/ 0 个文件）；退出码 1 让准备段失败、单子退回重排
+            raise SystemExit(f"拉决定失败（GUJI_DECISIONS_STRICT=1，按失败处理）：{e}") from None
         return {"error": str(e)}
 
 
@@ -230,7 +240,28 @@ def sync_workspace(ws_dir: Path, *, dry_run: bool = False, src=None, admit: bool
         res["glyph_admit"] = _admit_pending(ws_dir, dry_run)
         if not dry_run and auto_admit.touched(res["glyph_admit"]):
             res["after_admit"] = once()
+    if not dry_run:
+        note = _exclusion_hint(ws_dir)
+        if note:
+            res["exclusion_reconcile"] = note
+            print(note, file=sys.stderr)
     return res
+
+
+def _exclusion_hint(ws_dir: Path) -> str:
+    """只演练：有「更新的人裁字被旧图片格排除压着」的格就提醒一行和要跑的命令，**不改名单**（改名单会让整个工作区 seed_admit 过期，由书线定何时撤）。
+    读库失败不影响同步，返回空串。"""
+    try:
+        os.environ["GUJI_WORKSPACE"] = str(ws_dir)
+        from ._cv import exclusions_path, workspace_id
+        from .ops import exclusion_reconcile as XR
+        ws = workspace_id(ws_dir)
+        n = len(XR.run(ws, exclusions_path())["plan"]["retire"])
+    except (Exception, SystemExit):        # noqa: BLE001 —— workspace_id 不是工作区时抛 SystemExit
+        return ""
+    return (f"⚠ 排除名单里有 {n} 格被旧的图片格／非字／破损排除压着，而同格有更新的人裁字（导出会是 □）；"
+            f"先演练看清单：guji decision exclusions {ws} -w {ws_dir}；书线定好时机再加 --apply 并 guji db push"
+            f"（名单一变本工作区各册 seed_admit 会过期）") if n else ""
 
 
 # 漏消费报告挪到了 feedback/unconsumed.py（12-07 拆反指边：collect 不再 import CLI 模块）；旧名留着
@@ -249,6 +280,17 @@ def _admit_pending(ws_dir: Path, dry_run: bool) -> dict:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def _carry_relevel(log) -> None:
+    """新行认旧号（``payload.relevel_of``）：旧号各消费者已记账的，新号替它记，不重复消费（12-22 史記改记 AI）。"""
+    try:
+        from .feedback.relevel_consume import carry
+        n = carry(log)
+        if n:
+            print(f"relevel_of 承接记账：{n}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001      承接失败不挡 sync，报出来
+        print(f"⚠️ relevel_of 承接记账失败：{type(e).__name__}: {e}", file=sys.stderr)
+
+
 def _reconsume(ws_dir: Path, ids: set[str]) -> dict:
     """sync 取了库里的字形库后，本地新人裁事件在它上面重新过一遍消费者（只有字形库消费者的记账被删了，别的跳过）。"""
     from ._cv import feedback_root, verdicts_root
@@ -258,6 +300,7 @@ def _reconsume(ws_dir: Path, ids: set[str]) -> dict:
     from ._cv import GoldStore
     os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
     log = EventLog(feedback_root())
+    _carry_relevel(log)
     out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
                             event_ids=ids)
     return {"events": len(ids), "results": [str(r) for r in out["results"]], "unrouted": len(out["unrouted"])}
@@ -278,6 +321,7 @@ def route_imported(ws_dir: Path, ids: set[str], *, branch: str) -> dict:
     pulled = sync_workspace(ws_dir, admit=False)     # 这几条下面连同别的消费者一起跑
     os.environ["GUJI_WORKSPACE"] = str(ws_dir)          # 消费者（glyph.db、排除名单）都按工作区找路径
     log = EventLog(feedback_root())
+    _carry_relevel(log)
     out = route_and_consume(log, table=RouteTable.load(log.root / "routes.yaml"), store=GoldStore(verdicts_root()),
                             event_ids=ids)
     pushed = sync_workspace(ws_dir)
@@ -331,9 +375,12 @@ def _rev_gate_dropped(ws_dir: Path | None) -> dict[str, int]:
 def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     """写中心库前读 ai-team 的写库锁（全唐文、殿本；判法在 write_lock.py，与收单逐册闸 scripts/vol_gate.py 一致）。
 
-    缺省只提醒（stderr）；GUJI_LOCK_ENFORCE=1 时锁住就退出 2；锁文件里「谁：X」与 GUJI_ACTOR 相等（或 X 按 - 切首段相等）
-    的是持锁人，放行；GUJI_LOCK_SKIP=1 跳过检查（收单自有逐册闸时用）。读不到锁（没网／没令牌）不拦。"""
-    if dry_run or action not in ("push", "sync") or os.environ.get("GUJI_LOCK_SKIP") == "1":
+    12-23 起缺省硬拦（用户线 GM2／CV0 定）：别人持锁且没过期就退出码 75（临时失败，批跑遇到应跳过这本、下次再推，不算失败），
+    报错写清谁锁的、锁到几点。持锁人（GUJI_ACTOR 与锁里「谁：」相等或按 - 切首段相等）照推；
+    锁写了「至 HH:MM」按时刻过期，没写的按锁文件最后一次提交起 2 小时过期（过期只提醒不拦）。
+    状态写法认不出按已锁处理并报原文。放行：GUJI_LOCK_WAIVE=<理由>（必须写理由，记进 ~/.guji/lock_waive.log）；
+    GUJI_LOCK_SKIP=1 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
+    if dry_run or action not in ("push", "sync"):
         return
     try:
         from . import write_lock as WL
@@ -341,9 +388,13 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
         wid = workspace_id(ws_dir)
         if wid not in WL.LOCKS:
             return
-        text, _err = WL.fetch_lock(wid)
-        why = WL.locked(text) if text else ""
-    except Exception:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        text, err = WL.fetch_lock(wid)
+        if text is None:
+            print(f"⚠️  读不到写库锁（{err}），这次不拦", file=sys.stderr)
+            return
+        why = WL.locked(text, committed_at=WL.fetch_commit_time(wid)) if text else ""
+    except Exception as e:  # noqa: BLE001 — 读不到锁就不拦，不能让检查本身挡住写库
+        print(f"⚠️  写库锁检查出错（{type(e).__name__}），这次不拦", file=sys.stderr)
         return
     if not why:
         return
@@ -351,9 +402,27 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     if WL.is_holder(holder, os.environ.get("GUJI_ACTOR", "")):
         return
     msg = f"写库锁：{why}（持锁：{holder or '未写'}）；本次 db {action} 会写中心库"
-    if os.environ.get("GUJI_LOCK_ENFORCE") == "1":
-        raise SystemExit(f"✗ {msg}。等锁解除，或让持锁人先放。")
-    print(f"⚠️  {msg}。确需写请先问持锁人（GUJI_LOCK_ENFORCE=1 可改成硬拦）", file=sys.stderr)
+    waive = os.environ.get("GUJI_LOCK_WAIVE", "").strip()
+    if waive or os.environ.get("GUJI_LOCK_SKIP") == "1":
+        _log_lock_waive(wid, action, waive or "GUJI_LOCK_SKIP=1（收单自带逐册闸）", msg)
+        print(f"⚠️  {msg}；已放行（理由：{waive or '收单逐册闸'}）", file=sys.stderr)
+        return
+    print(f"✗ {msg}。别人持锁，这本书先跳过、等锁解除或过期后再推（退出码 75＝临时失败，不算失败、结果不丢）；"
+          f"确需越过：GUJI_LOCK_WAIVE=\"理由\" 再跑（记日志）。", file=sys.stderr)
+    raise SystemExit(75)
+
+
+def _log_lock_waive(ws: str, action: str, why: str, msg: str) -> None:
+    """越过写库锁的记录：~/.guji/lock_waive.log（时间、工作区、动作、操作人、理由、当时锁的状态）。"""
+    import datetime as dt
+    try:
+        p = Path(os.environ.get("GUJI_LOCK_WAIVE_LOG") or Path.home() / ".guji" / "lock_waive.log")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}\t{ws}\t{action}\t"
+                    f"{os.environ.get('GUJI_ACTOR', '?')}\t{why}\t{msg}\n")
+    except OSError:
+        pass
 
 
 def cmd_db(args) -> None:
@@ -378,6 +447,9 @@ def cmd_db(args) -> None:
         # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
         os.environ["GUJI_DATA_BRANCH"] = args.branch
 
+    if args.dry_run and args.action in ("pull", "branch"):
+        # 这两个动作不支持干跑，收了 --dry-run 却照做会让人以为没动（12-23 decision push 同类事故）
+        raise SystemExit(f"db {args.action} 不支持 --dry-run（支持的：init、migrate、push、sync、import）")
     _write_lock_guard(ws_dir, args.action, args.dry_run)
     if args.vol and args.action != "pull":
         raise SystemExit("--vol 只用于 pull")
@@ -389,8 +461,12 @@ def cmd_db(args) -> None:
         raise SystemExit("--only 只用于 pull／push／sync")
 
     if args.action == "push":
-        _print(push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
-                                   no_glyph=args.no_glyph, with_glyph=args.with_glyph))
+        res = push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
+                             no_glyph=args.no_glyph, with_glyph=args.with_glyph)
+        _print(res)
+        if with_glyph_wanted(args.with_glyph) and not args.no_glyph and not args.dry_run and not res.get("glyph_exported"):
+            print("⚠️  --with-glyph 但没导出字形库账本：本机 glyph.db 与上次记录的指纹一致（没有变化），字形库表没推。"
+                  "要确认写进了中心库，请从中心库读回，别读本机工作区。", file=sys.stderr)
         return
 
     if args.action == "sync":
@@ -462,9 +538,34 @@ def cmd_db(args) -> None:
         op = args.args[0] if args.args else "list"
         if op == "list":
             _print(src.branches())
+        elif op == "local-copy":
+            # 把工作区从 main 复制进「本机节点」（worker/local/serve.mjs 起的本机 Worker＋SQLite，写入不计费）
+            wss = list(args.ws or [])
+            if ws_dir is not None:
+                from ._cv import workspace_id
+                wss.append(workspace_id(ws_dir))
+            if not wss:
+                raise SystemExit("用法：guji db branch local-copy --ws <工作区 id>…（或 -w 工作区；还要带上它依赖的 corpus-base、group-*、字形库）")
+            import os as _os
+            from .datastore.branchcopy import copy_workspaces
+            from .datastore.d1conn import Conn, HttpBackend
+            url = _os.environ.get("GUJI_LOCAL_URL", "http://127.0.0.1:8787")
+            tok = _os.environ.get("GUJI_LOCAL_TOKEN")
+            if not tok:
+                raise SystemExit("要设 GUJI_LOCAL_TOKEN（和 serve.mjs 用的是同一串）")
+            with _pg_conn("main") as main:
+                dst = Conn(HttpBackend("main", base=url, token=tok), "main")
+                _print({"local": url, "copied": copy_workspaces(main, dst, sorted(set(wss)), with_changes=args.with_changes)})
         elif op == "create" and len(args.args) == 2:
             from .datastore.branchcopy import check_branch_name
             check_branch_name(args.args[1])
+            if not (args.remote or os.environ.get("GUJI_ALLOW_REMOTE_EXP") == "1"):
+                # 12-19 用户定：实验写入一律走本地（线上实验库每写 1 行计费，11-18 以来实验占总写入近一半）
+                raise SystemExit("实验默认走本机节点，不再建线上实验分支：\n"
+                                 "  1) 起本机节点：guji-workspace-data/worker 里 node local/serve.mjs（见 doc/数据库/本机节点.md）\n"
+                                 "  2) guji db branch local-copy --ws <工作区> --ws corpus-base …（把工作区复制进本机）\n"
+                                 "  3) export GUJI_DATA_URL=http://127.0.0.1:8787 GUJI_DATA_TOKEN=$GUJI_LOCAL_TOKEN 后照常 guji db pull／sync\n"
+                                 "确实要线上实验库（别的会话要读它等）：加 --remote，复制超 200 万行还要 --yes-cost")
             if args.reuse:                      # 已有分支只补差异（不新建）
                 from ._cv import workspace_id
                 wss = list(args.ws or [])
@@ -482,6 +583,17 @@ def cmd_db(args) -> None:
             if ws_dir is not None:
                 from ._cv import workspace_id
                 wss.append(workspace_id(ws_dir))
+            if wss and not args.yes_cost:
+                # 12-19：实验写入一律优先本机（guji db branch local-copy）；远程分支复制要写这么多行，超线先停
+                from .datastore.branchcopy import REMOTE_COPY_MAX_ROWS, estimate_copy_rows
+                with _pg_conn("main") as _m:
+                    est = estimate_copy_rows(_m, sorted(set(wss)), with_changes=args.with_changes)
+                total = sum(est.values())
+                print(f"预计复制 {total} 行到远程实验库（D1 每写 1 行计费，约 ${total / 1e6:.2f}，索引另算）；"
+                      "实验请优先用本机节点：guji db branch local-copy（见 doc/数据库/本机节点.md）", file=sys.stderr)
+                if total > REMOTE_COPY_MAX_ROWS:
+                    raise SystemExit(f"超过 {REMOTE_COPY_MAX_ROWS} 行，拒绝建远程实验库；确认要花这笔写入费请加 --yes-cost，"
+                                     "或改用本机节点。各表行数：" + json.dumps(est, ensure_ascii=False))
             # 要复制数据：建库带 indexes:false（新 Worker 只建表不建二级索引），灌完再一次补建（D1 写入计费，CV0 12-06）；
             # 旧 Worker 忽略这个字段、返回里没有 indexes，就当没这回事
             body = {"name": args.args[1], **({"from_rev": int(args.from_rev)} if args.from_rev is not None else {}),
@@ -580,6 +692,10 @@ def add_parser(sub) -> None:
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")
     p.add_argument("--with-changes", action="store_true",
                    help="branch create：连 changes 历史一起复制（缺省不带：D1 写入计费，殿本约 26 万行；本机副本遇占位记录会整拉）")
+    p.add_argument("--remote", action="store_true",
+                   help="branch create：真要建线上（D1）实验分支才加；缺省拒绝，实验请用本机节点（branch local-copy，doc/数据库/本机节点.md）。也可设 GUJI_ALLOW_REMOTE_EXP=1")
+    p.add_argument("--yes-cost", action="store_true",
+                   help="branch create：要复制的行数超过 200 万时必须加（远程实验库每写 1 行计费；实验请优先用本机节点，见 branch local-copy）")
     p.add_argument("--with-indexes", action="store_true",
                    help="branch create 灌完后补建全部二级索引（缺省不建：索引写入贵，按需经 /v1/sql 建单条）")
     p.add_argument("--reuse", action="store_true",

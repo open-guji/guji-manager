@@ -127,3 +127,43 @@ def test_coverage():
     assert pe.coverage(dict(scanned=9, no_product=0, skipped=1)) == 0.9
     assert pe.coverage(dict(scanned=3, no_product=0, skipped=7)) < pe.COVERAGE_MIN
     assert pe.coverage(dict(scanned=0, no_product=0, skipped=0)) == 0.0
+
+
+def test_row_offset_pin_shifts_reference_leaf(tmp_path):
+    """钉位 row_offset=1：页上三列＝整理本 H1 第 2、3 行＋H2 第 1 行；不带偏移报错位，带了无候选。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    c = "閏餘成歲律呂調陽雲騰致雨"
+    d = "露結為霜金生麗水玉出崑岡"
+    (data / "g.txt").write_text(f"#@ H1\n{a}\n{b}\n{c}\n#@ H2\n{d}\n{a}\n{b}\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, [b, c, d])
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1"}) + "\n", encoding="utf-8")
+    rows, _ = pe.scan(str(prod), str(data), str(books))
+    assert rows and rows[0][1] == 1                    # 不带偏移：差一整行，报候选（含「偏1行」）
+    (data / "page_pins.jsonl").write_text(json.dumps({"book": "001", "page": 1, "head": "H1", "row_offset": 1}) + "\n",
+                                          encoding="utf-8")
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert rows == [] and stat["001"]["scanned"] == 1
+
+
+def test_row_offset_counts_empty_leading_column(tmp_path):
+    """页首有空列（汉书23 p6）：偏N行是首个有字列的行号，要填 row_offset＝N−首个有字列的列序；填对后无候选。"""
+    prod, data, books = tmp_path / "prod", tmp_path / "corpus", tmp_path / "books"
+    data.mkdir(); books.mkdir()
+    a = "天地玄黃宇宙洪荒日月盈昃"
+    b = "辰宿列張寒來暑往秋收冬藏"
+    c = "閏餘成歲律呂調陽雲騰致雨"
+    d = "露結為霜金生麗水玉出崑岡"
+    (data / "g.txt").write_text(f"#@ H1\n{a}\n{b}\n{c}\n{d}\n", encoding="utf-8")
+    (books / "001.yaml").write_text("references:\n  - file: g.txt\n", encoding="utf-8")
+    _page(prod, "001", 1, ["", c, d])                       # 首列空；第 2 列＝整理本第 3 行（偏 2 行），row_offset 应为 1
+    pin = {"book": "001", "page": 1, "head": "H1"}
+    (data / "page_pins.jsonl").write_text(json.dumps(pin) + "\n", encoding="utf-8")
+    rows, _ = pe.scan(str(prod), str(data), str(books))
+    assert [r[1] for r in rows] == [1]
+    (data / "page_pins.jsonl").write_text(json.dumps({**pin, "row_offset": 1}) + "\n", encoding="utf-8")
+    rows, stat = pe.scan(str(prod), str(data), str(books))
+    assert rows == [] and stat["001"]["scanned"] == 1

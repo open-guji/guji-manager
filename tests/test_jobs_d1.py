@@ -124,6 +124,20 @@ def test_env_failure_requeues_with_backoff(conn):
     assert S.claim(conn, "w1", only=a["id"]) is not None   # 指名领不受退避
 
 
+def test_same_env_error_twice_stops_requeue(conn):
+    """12-22 #30776：同一张单在两台机器报一字不差的环境错，不再自动退回再派，落 failed 通知提交方；不同的错仍退回。"""
+    a = _sub(conn, "h1")
+    j, att = S.claim(conn, "w1")
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：run：本机决定 501 条")
+    assert S.get(conn, a["id"])["status"] == "queued"
+    j, att = S.claim(conn, "w2", only=a["id"])
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：别的错")
+    assert S.get(conn, a["id"])["status"] == "queued"
+    j, att = S.claim(conn, "w3", only=a["id"])
+    S.finish(conn, j["id"], att["id"], "failed", error="环境：别的错")
+    assert S.get(conn, a["id"])["status"] == "failed"
+
+
 def test_stale_finish_after_reap_only_logs(conn):
     a = _sub(conn, "h1")
     j, att = S.claim(conn, "w1")
@@ -135,7 +149,9 @@ def test_stale_finish_after_reap_only_logs(conn):
     assert g["status"] == "queued"
     ev = S.detail(conn, a["id"])["events"]
     assert "已被收回（lost）" in ev[-1]["msg"] and "失联，租约过期" in ev[-2]["msg"]
-    j2, att2 = S.claim(conn, "w2")
+    assert S.claim(conn, "w2") is None                  # 失联一次转只派单（优先级 1000）：自领领不到
+    assert S.get(conn, a["id"])["priority"] == 1000
+    j2, att2 = S.claim(conn, "w2", only=a["id"])
     assert att2["n"] == 2 and j2["attempts"] == 2
 
 
@@ -154,13 +170,27 @@ def test_reap_cancel_requested_becomes_cancelled(conn):
 def test_reap_exhausts_after_free_lost(conn):
     a = _sub(conn, "h1")
     for i in range(4):
-        _, att = S.claim(conn, f"w{i}")
+        _, att = S.claim(conn, f"w{i}", only=a["id"])
         _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
         out = store_d1.reap(conn, free=1)
         if i < 3:
             assert out == [(a["id"], "queued")]
     assert out == [(a["id"], "failed")]
     assert "失联 4 次" in S.get(conn, a["id"])["error"]
+
+
+def test_reap_stops_after_8_lost_even_if_free(conn):
+    """12-22 数据回放：失联满 8 次不再无限重排，停下报人（免费失联额度再大也一样）。"""
+    a = _sub(conn, "h8")
+    out = None
+    for i in range(8):
+        _, att = S.claim(conn, f"w{i}", only=a["id"])
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+        out = store_d1.reap(conn, free=100)
+        if i < 7:
+            assert out == [(a["id"], "queued")]
+    assert out == [(a["id"], "failed")]
+    assert "失联 8 次" in S.get(conn, a["id"])["error"]
 
 
 def test_blocked_by_failed_dependency(conn):
@@ -445,3 +475,334 @@ def test_manager_pin_only_exact_version_claims(conn, monkeypatch):
     _set(conn, "INSERT INTO worker (name, runner) VALUES (?, ?)", "w-eq", "b7a637c7 m9.0.0")
     j, _ = S.claim(conn, "w-eq")
     assert j["id"] == pin["id"]
+
+
+def test_drained_machine_self_claim_blocked_but_dispatch_ok(conn):
+    """排空（enabled=0）的机器不自领，但指定单号（派单 run-one）照领。"""
+    a = _sub(conn, "h1")
+    _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, enabled, pool) VALUES ('wd', 'wd', 'u', 'wsl', 0, 'heavy')")
+    assert S.claim(conn, "wd") is None
+    got = S.claim(conn, "wd", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]
+
+
+def test_priority_1000_is_dispatch_only(conn):
+    """优先级 ≥1000 的单自领领不到，指定单号（派单 run-one）才领得到。"""
+    a = S.submit(conn, _spec("vol01"), "hx", by="A20", why="测", priority=1000)
+    assert S.claim(conn, "w1") is None
+    got = S.claim(conn, "w1", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]
+
+
+def test_why_unclaimable_same_book_and_status(conn):
+    """run-one 领不到时能说出具体条件：同册互斥（哪张在跑）、状态不是 queued。"""
+    a = _sub(conn, "h1")
+    b = S.submit(conn, _spec("vol01", kind="roundcheck"), "h2", by="A20", why="测")
+    S.claim(conn, "w1", only=a["id"])
+    why = S.why_unclaimable(conn, b["id"])
+    assert any("同册互斥" in x and f"#{a['id']}" in x for x in why), why
+    why2 = S.why_unclaimable(conn, a["id"])
+    assert any("不是 queued" in x for x in why2), why2
+    assert S.why_unclaimable(conn, 99999) == ["#99999 不存在"]
+
+
+def test_list_jobs_order_and_limit_without_full_sort(conn):
+    """12-22 list_jobs 改成按段取号再取整行：在跑在前、排队按优先级再号、其余号倒序；limit、过滤照旧。"""
+    ids = []
+    for i in range(6):
+        ids.append(_sub(conn, f"h{i}", book=f"v{i}", priority=100 if i % 2 else 50)["id"])
+    _set(conn, "UPDATE job SET status='succeeded' WHERE id = ?", ids[0])
+    _set(conn, "UPDATE job SET status='running' WHERE id = ?", ids[1])
+    got = [j["id"] for j in S.list_jobs(conn, limit=10)]
+    assert got == [ids[1], ids[2], ids[4], ids[3], ids[5], ids[0]]   # 在跑；排队（优先级 50 先，再 100，各按号）；其余
+    assert len(S.list_jobs(conn, limit=2)) == 2
+    assert [j["id"] for j in S.list_jobs(conn, status=["succeeded"])] == [ids[0]]
+    assert [j["id"] for j in S.list_jobs(conn, book="v3")] == [ids[3]]
+
+
+def test_slow_log_records_head_without_params(tmp_path, monkeypatch):
+    """12-22 慢语句本地记录：超阈值只记语句头（空白合并）、条数、耗时、Worker 回报的 meta，不记参数。"""
+    import json as _json
+    log = tmp_path / "slow.log"
+    monkeypatch.setenv("GUJI_JOBS_SLOW_LOG", str(log))
+    monkeypatch.setattr(d1, "SLOW_S", 3.0)
+    monkeypatch.setattr(d1, "SLOW_ROWS", 20000)
+    d1._slow_log("read", ["SELECT  *\n FROM job WHERE token = 'secret'"], 0.2, None)        # 不够慢、没 meta：不记
+    assert not log.exists()
+    d1._slow_log("read", ["SELECT  a\n FROM job"], 0.2, {"rows_read": 50000, "duration": 1.5})
+    d1._slow_log("batch-fail", ["UPDATE job SET x = 1", "INSERT INTO event VALUES (1)"], 9.0, None)
+    rows = [_json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["stmts"] == ["SELECT a FROM job"] and rows[0]["rows_read"] == 50000
+    assert rows[1]["kind"] == "batch-fail" and rows[1]["n"] == 2 and rows[1]["secs"] == 9.0
+
+
+def test_reap_defers_when_many_leases_expire_at_once(conn):
+    """同一次有 ≥5 条领单刚过期：多半是任务库卡了，缓 3 分钟再收（心跳续上就不判失联）；过期很久的照收；少量过期立即收。"""
+    ids = []
+    for i in range(6):
+        a = _sub(conn, f"hm{i}", book=f"vol1{i}")
+        _, att = S.claim(conn, f"w{i}")
+        ids.append((a["id"], att["id"]))
+    for _, aid in ids:      # 刚过期 10 秒
+        _set(conn, "UPDATE attempt SET lease_until = strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 seconds') WHERE id = ?", aid)
+    assert S.reap(conn) == []                                # 6 条同时过期、都没过 3 分钟：缓一轮
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", ids[0][1])
+    out = S.reap(conn)                                       # 过期很久的那条照收
+    assert out == [(ids[0][0], "queued")]
+
+
+def test_lost_job_becomes_dispatch_only(conn, monkeypatch):
+    """12-22：cc-C 自领 8 分钟以上的长单必丢（一小时约 47 次，cc-B 派单 0 次）：失联一次的单转优先级 1000（只派单）；
+    取消中的单不改；已是 1000 的不动；GUJI_JOBS_LOST_TO_DISPATCH=0 关。"""
+    a = _sub(conn, "h1", book="vol01")
+    b = _sub(conn, "h2", book="vol02")
+    for _ in (a, b):
+        j, att = S.claim(conn, "w1")
+        _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+        S.reap(conn)
+    assert S.get(conn, a["id"])["priority"] == 1000 and S.get(conn, b["id"])["priority"] == 1000
+    monkeypatch.setattr(store_d1, "LOST_TO_DISPATCH", False)
+    c = _sub(conn, "h3", book="vol03")
+    j, att = S.claim(conn, "w2", only=c["id"])
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+    S.reap(conn)
+    assert S.get(conn, c["id"])["priority"] == 100
+
+
+def test_reap_writes_lost_reason(conn):
+    """CV0 12-22：失联原因由收回租约的一方写进 attempt.log_tail（JSON，不加列）：阶段、静默秒数、机器、派单还是自领。"""
+    import json as _j
+    a = _sub(conn, "h1", book="vol01")
+    j, att = S.claim(conn, "cc-C-3")
+    S.progress(conn, a["id"], att["id"], "run", "[3/9] 30% row_segment p12: 完成 3.2s") if hasattr(S, "progress") else None
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z', heartbeat_at = '2000-01-01T00:04:00.000Z',"
+               " started_at = '2000-01-01T00:00:00.000Z' WHERE id = ?", att["id"])
+    S.reap(conn)
+    row = S.detail(conn, a["id"])["attempts_rows"][0]
+    lost = _j.loads(row["log_tail"])["lost"]
+    assert row["outcome"] == "lost" and lost["code"] == "LEASE_LOST" and lost["worker"] == "cc-C-3"
+    assert lost["mode"] == "self" and lost["ran_s"] == 240 and lost["silent_s"] > 1000 and lost["turn_ended"] == "unknown"
+    ev = S.detail(conn, a["id"])["events"]
+    assert any("失联，租约过期，退回排队" in e["msg"] and "自领" in e["msg"] and "跑了 240 秒" in e["msg"] for e in ev)
+    # 派单（优先级 1000）的失联标 dispatch
+    b = _sub(conn, "h2", book="vol02")
+    S.bump(conn, b["id"], 1000, "T") if hasattr(S, "bump") else _set(conn, "UPDATE job SET priority = 1000 WHERE id = ?", b["id"])
+    j2, att2 = S.claim(conn, "cc-B-9", only=b["id"])
+    _set(conn, "UPDATE attempt SET lease_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", att2["id"])
+    S.reap(conn)
+    assert _j.loads(S.detail(conn, b["id"])["attempts_rows"][0]["log_tail"])["lost"]["mode"] == "dispatch"
+
+
+# ── 12-22：缺省走派单＋排满 N 分钟没派出去放给自领 ───────────────────────────────
+
+def _age(conn, jid, minutes):
+    _set(conn, "UPDATE job SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes') WHERE id = ?",
+         minutes, jid)
+
+
+def test_p1000_falls_back_to_self_claim_after_wait(conn):
+    a = S.submit(conn, _spec("vol01"), "fa", by="A20", why="测", priority=1000)
+    assert S.claim(conn, "w1") is None                  # 刚交：只接派单
+    _age(conn, a["id"], 5)
+    assert S.claim(conn, "w1") is None                  # 5 分钟还没到
+    _age(conn, a["id"], 11)
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == a["id"]  # 排满 10 分钟没派出去，自领可领
+
+
+def test_p1000_dispatched_recently_not_stolen(conn):
+    a = S.submit(conn, _spec("vol01"), "fb", by="A20", why="测", priority=1000)
+    _age(conn, a["id"], 30)
+    _set(conn, "INSERT INTO event (job_id, stage, level, msg) VALUES (?, 'dispatch', 'info', '派单 → cc-B-1')", a["id"])
+    assert S.claim(conn, "w1") is None                  # 刚派出去（10 分钟内有 dispatch 事件）：不抢
+
+
+def test_p1000_dispatch_only_never_falls_back(conn):
+    a = S.submit(conn, {**_spec("vol01"), "dispatch_only": True}, "fc", by="A20", why="测", priority=1000)
+    _age(conn, a["id"], 120)
+    assert S.claim(conn, "w1") is None                  # 钉了 TARGET：排再久也不降
+
+
+def test_p1000_fallback_switch_off(monkeypatch):
+    monkeypatch.setattr(store_d1, "DISPATCH_WAIT_MIN", 0)
+    assert store_d1._fallback_cond() == "0"
+
+
+def test_default_submit_priority():
+    import argparse
+    from guji_manager.jobs import cli
+    assert cli.submit_priority(argparse.Namespace(priority=None, self_claim=False)) == cli.DEFAULT_PRIORITY == 1000
+    assert cli.submit_priority(argparse.Namespace(priority=None, self_claim=True)) == 100
+    assert cli.submit_priority(argparse.Namespace(priority=10, self_claim=False)) == 10
+
+
+# ── 12-22：自领机失联退避 ─────────────────────────────────────────────────────
+
+from datetime import datetime, timedelta, timezone
+
+
+def _row(now, mins_ago, outcome, job_id=1):
+    return {"job_id": job_id, "outcome": outcome,
+            "finished_at": (now - timedelta(minutes=mins_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+
+
+def test_backoff_decide():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    lost3 = [_row(now, 30, "lost"), _row(now, 60, "lost"), _row(now, 90, "lost")]
+    st = store_d1.backoff_decide(lost3, now)
+    assert st and st["lost_n"] == 3 and st["until"] == now - timedelta(minutes=30) + timedelta(hours=4)
+    assert store_d1.backoff_decide(lost3[:2], now) is None                       # 只 2 次
+    assert store_d1.backoff_decide(lost3 + [_row(now, 100, "succeeded")], now) is None   # 窗口内有跑成
+    old = [_row(now, 300, "lost"), _row(now, 330, "lost"), _row(now, 360, "lost")]
+    assert store_d1.backoff_decide(old, now) is None                              # 4 小时已过
+    spread = [_row(now, 30, "lost"), _row(now, 200, "lost"), _row(now, 400, "lost")]
+    assert store_d1.backoff_decide(spread, now) is None                           # 不在同一个 2 小时内
+    clr = (now - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert store_d1.backoff_decide(lost3, now, note=f"x [退避已解除@{clr}]") is None  # 解除后此前的失联不算
+    assert store_d1.backoff_decide(lost3, now, n=0) is None
+
+
+def _lost_attempts(conn, worker, n):
+    for i in range(n):
+        a = _sub(conn, f"b{worker}{i}", book=f"vol{i + 1:02d}")
+        j, att = S.claim(conn, worker)
+        _set(conn, "UPDATE attempt SET outcome = 'lost', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes') WHERE id = ?", att["id"])
+        _set(conn, "UPDATE job SET status = 'failed' WHERE id = ?", j["id"])
+
+
+def test_claim_backs_off_self_claim_machine(conn, monkeypatch):
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 0)     # 下限另测
+    _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES ('wb','wb','u','claude-cloud','auto',1)")
+    _lost_attempts(conn, "wb", 3)
+    store_d1._backoff_cache.clear()
+    _sub(conn, "bnew", book="vol09")
+    spec_ok = S.claim(conn, "wb", seen={"session": "s", "done": 0})
+    assert spec_ok is None                                                       # 退避：不领
+    w = [x for x in S.workers(conn) if x["name"] == "wb"][0]
+    assert "退避到" in (w["note"] or "")
+    assert any(e["stage"] == "backoff" for e in conn.q("SELECT stage FROM event"))
+    # 手动解除
+    assert store_d1.machine_unbackoff(conn, "wb")
+    store_d1._backoff_cache.clear()
+    assert S.claim(conn, "wb") is not None
+    # 其他机器不受影响
+    store_d1._backoff_cache.clear()
+
+
+def test_backoff_floor_keeps_min_self_claim(conn, monkeypatch):
+    for m in ("wb", "o1", "o2"):
+        _set(conn, "INSERT INTO machine (id, name, machine_uuid, env_kind, pool, enabled) VALUES (?,?,'u','claude-cloud','auto',1)", m, m)
+        _set(conn, "INSERT INTO worker (name, state) VALUES (?, 'idle')", m)
+    _lost_attempts(conn, "wb", 3)
+    store_d1._backoff_cache.clear(); store_d1._floor_noted.clear()
+    _sub(conn, "fl", book="vol09")
+    # 在线自领机只有 3 台，扣掉 wb 剩 2 < 5：不退避，照常领，并记一条说明
+    assert S.claim(conn, "wb") is not None
+    assert any("不退避" in e["msg"] for e in conn.q("SELECT msg FROM event WHERE stage = 'backoff'"))
+    # 下限放到 1：剩 2 ≥ 1，退避
+    monkeypatch.setattr(store_d1, "BACKOFF_MIN_LEFT", 1)
+    store_d1._backoff_cache.clear()
+    _sub(conn, "fl2", book="vol10")
+    assert S.claim(conn, "wb") is None
+
+
+def test_backoff_counts_restart_after_release():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    old = [_row(now, 300, "lost"), _row(now, 310, "lost"), _row(now, 320, "lost")]    # 退避早已结束
+    assert store_d1.backoff_decide(old, now) is None
+    assert store_d1.backoff_decide(old + [_row(now, 5, "lost")], now) is None          # 放出来后新失联 1 次，从头算
+
+
+def test_p2000_hold_never_falls_back(conn):
+    """暂缓（hold）＝优先级 2000：领单兜底只放 1000，2000 排再久自领也不领；lost 转 1000 不降它。"""
+    a = S.submit(conn, _spec("vol01"), "hd", by="A20", why="测", priority=2000)
+    _age(conn, a["id"], 600)
+    assert S.claim(conn, "w1") is None
+    assert S.get(conn, a["id"])["priority"] == 2000
+
+
+def test_set_manager_min_only_queued_keeps_hash(conn):
+    a = _sub(conn, "h1")
+    assert S.set_manager_min(conn, a["id"], "0.0.0", 0, "GM2")
+    g = S.get(conn, a["id"])
+    assert g["spec"]["manager_min"] == "0.0.0" and int(g["spec"]["manager_min_n"]) == 0 and g["spec_hash"] == "h1"
+    j, att = S.claim(conn, "w1")
+    assert not S.set_manager_min(conn, j["id"], "0.8.101", 8101, "GM2")      # 已被领走：不动
+
+
+# ── 12-23：同册抢单（派单器派出、还没被领走的单也算占用）────────────────────────────
+
+def _dispatched(conn, jid, minutes_ago=0):
+    _set(conn, "INSERT INTO event (job_id, stage, level, msg, at) VALUES (?, 'dispatch', 'info', '派单 → cc-B-1',"
+               " strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' minutes'))", jid, minutes_ago)
+
+
+def test_self_claim_skips_book_with_dispatched_unclaimed_sibling(conn):
+    a = S.submit(conn, _spec("vol01"), "ha", by="A20", why="测", priority=1000)       # 派出去的那张
+    b = S.submit(conn, _spec("vol01"), "hb", by="A20", why="测", priority=100)        # 同册自领单
+    _dispatched(conn, a["id"], 1)
+    assert S.claim(conn, "w1") is None                       # 同册有刚派出的单：不抢
+    c = S.submit(conn, _spec("vol02"), "hc", by="A20", why="测", priority=100)        # 别的册不受影响
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == c["id"]
+
+
+def test_dispatched_job_itself_still_claimable_by_id(conn):
+    a = S.submit(conn, _spec("vol01"), "hd", by="A20", why="测", priority=1000)
+    b = S.submit(conn, _spec("vol01"), "he", by="A20", why="测", priority=1000)
+    _dispatched(conn, a["id"], 1)
+    _dispatched(conn, b["id"], 1)
+    got = S.claim(conn, "cc-B-1", only=a["id"])
+    assert got is not None and got[0]["id"] == a["id"]       # 指定单号（派单）自己那张能领
+
+
+def test_hold_released_after_window(conn):
+    a = S.submit(conn, _spec("vol01"), "hf", by="A20", why="测", priority=1000)
+    b = S.submit(conn, _spec("vol01"), "hg", by="A20", why="测", priority=100)
+    _dispatched(conn, a["id"], 11)                           # 派出去超过 10 分钟没被领走：放开
+    got = S.claim(conn, "w1")
+    assert got is not None and got[0]["id"] == b["id"]
+
+
+def test_hold_switch_off(monkeypatch):
+    monkeypatch.setattr(store_d1, "DISPATCH_HOLD_MIN", 0)
+    assert store_d1._hold_cond() == "1"
+
+
+def _sub2(conn, h, frm, book="vol01", pages="all"):
+    return S.submit(conn, _spec(book, steps={"from": frm, "to": "glyph_final"}, pages=pages), h, by="A20", why="测")
+
+
+def test_submit_supersedes_blocked_when_new_starts_earlier_or_same_and_covers_pages(conn):
+    late = _sub2(conn, "hb1", "char_decide")                        # 旧单起步晚（被 basecheck 拦下）
+    same = _sub2(conn, "hb1b", "border_detect")
+    part = _sub2(conn, "hb1c", "char_decide", pages="3-5")
+    other_book = _sub2(conn, "hb2", "char_decide", book="vol02")
+    earlier_than_new = _sub2(conn, "hb3", "page_survey")            # 旧单起步比新单还早 → 不取代
+    for j in (late, same, part, other_book, earlier_than_new):
+        _set(conn, "UPDATE job SET status='blocked' WHERE id = ?", j["id"])
+    new = _sub2(conn, "hb4", "border_detect")                       # 重交：起步改早
+    assert new["status"] == "queued" and new["superseded"] == 3
+    st = {k: S.get(conn, j["id"])["status"] for k, j in dict(late=late, same=same, part=part, ob=other_book, early=earlier_than_new).items()}
+    assert st == {"late": "cancelled", "same": "cancelled", "part": "cancelled", "ob": "blocked", "early": "blocked"}
+    ev = S.detail(conn, late["id"])["events"]
+    assert any(f"已被新单 #{new['id']} 取代" in e["msg"] for e in ev)
+    dup = _sub2(conn, "hb4", "border_detect")                       # 重复单不取代任何东西
+    assert dup["status"] == "duplicate" and dup["superseded"] == 0
+
+
+def test_partial_pages_new_job_does_not_supersede_whole_book_blocked(conn):
+    whole = _sub2(conn, "hp1", "char_decide")
+    _set(conn, "UPDATE job SET status='blocked' WHERE id = ?", whole["id"])
+    new = _sub2(conn, "hp2", "border_detect", pages="3-5")
+    assert new["superseded"] == 0 and S.get(conn, whole["id"])["status"] == "blocked"
+
+
+def test_submit_does_not_touch_running_or_failed(conn):
+    a = _sub(conn, "hc1")
+    b = _sub(conn, "hc2", book="vol01")
+    _set(conn, "UPDATE job SET status='failed' WHERE id = ?", a["id"])
+    _set(conn, "UPDATE job SET status='running' WHERE id = ?", b["id"])
+    _sub(conn, "hc3")
+    assert S.get(conn, a["id"])["status"] == "failed"
+    assert S.get(conn, b["id"])["status"] == "running"

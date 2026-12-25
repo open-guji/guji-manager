@@ -54,6 +54,7 @@ def db():
     c.executescript("""
         CREATE TABLE files (ws TEXT, src_path TEXT, raw TEXT);
         CREATE TABLE corpus_files (ws TEXT, src_path TEXT, sha256 TEXT);
+        CREATE TABLE source_files (ws TEXT, src_path TEXT, sha256 TEXT);
         CREATE TABLE books (ws TEXT, book TEXT, raw TEXT);
         CREATE TABLE workspaces (ws TEXT, dir TEXT);
     """)
@@ -237,3 +238,183 @@ def test_seg_fix_min_tag_covers_cherry_pick(cv_repo, db, monkeypatch):
     _git(cv_repo.repo, "tag", "-f", "v0.11.15", cv_repo.b)
     r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)          # a 在 tag 之前
     assert any("切分修复" in w for w in r.warnings) or any("切分修复" in p for p in r.problems)
+
+
+def test_seg_fix_target_fetched_with_history(cv_repo, db, monkeypatch, tmp_path):
+    """本机 cv 仓没有目标提交、要现取：须连祖先一起取，不能 --depth 1 把仓变浅，否则修复明明是祖先也判「不含」
+    （12-17 三国志线交 v0.11.26 被拒，CV0）。"""
+    _git(cv_repo.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    local = tmp_path / "local"
+    _git(tmp_path, "clone", "-q", str(cv_repo.repo), str(local))
+    (cv_repo.repo / "c.txt").write_text("c")
+    _git(cv_repo.repo, "add", "-A")
+    _git(cv_repo.repo, "commit", "-qm", "C")
+    c = _git(cv_repo.repo, "rev-parse", "HEAD")
+    _git(cv_repo.repo, "checkout", "-q", "--detach", cv_repo.b)
+    _git(cv_repo.repo, "branch", "-qf", "side", c)
+    monkeypatch.setattr(CV, "core_corpus_pin_REPO_ROOT", local, raising=False)
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.a[:7], "测试修复", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MIN_TAG", {})
+    G.ensure_commit.cache_clear()
+    r = G.check(_spec("05", c), conn=db, probe=False)
+    G.ensure_commit.cache_clear()
+    assert not any("切分修复" in p for p in r.problems), r.problems
+    assert "切分修复齐" in r.checked, (r.checked, r.warnings)
+    assert _git(local, "rev-parse", "--is-shallow-repository") == "false"
+
+
+def test_probe_folds_admit_keys_per_layer(tmp_path):
+    """基础层写旧键 seed_admit、册层写新键 char_decide：探针每层先折叠再叠，不报「同时写了」（QTW 全唐文 063，2026-12-17）。
+    同一层两个键都写仍报错。"""
+    td = tmp_path / "tree"
+    pkg = td / "open_guji_cv"
+    (pkg / "core").mkdir(parents=True)
+    (pkg / "steps").mkdir()
+    for f in (pkg / "__init__.py", pkg / "steps" / "__init__.py", pkg / "core" / "__init__.py"):
+        f.write_text("")
+    (pkg / "core" / "book_config.py").write_text(
+        "def merge(b, o, _in_params=False):\n"
+        "    out = dict(b)\n"
+        "    for k, v in o.items():\n"
+        "        if isinstance(v, dict) and isinstance(out.get(k), dict):\n"
+        "            out[k] = merge(out[k], v, True)\n"
+        "        else: out[k] = v\n"
+        "    return out\n")
+    (pkg / "core" / "decide_names.py").write_text(
+        "def fold_admit_params(p):\n"
+        "    if 'seed_admit' in p and 'char_decide' in p: raise ValueError('同时写了')\n"
+        "    return {('char_decide' if k == 'seed_admit' else k): v for k, v in p.items()}\n")
+    (pkg / "core" / "pipeline.py").write_text(
+        "def rehome_params(x):\n"
+        "    if 'seed_admit' in x and 'char_decide' in x: raise ValueError('同时写了')\n"
+        "    return {k: dict(v) for k, v in x.items()}\n")
+    (pkg / "core" / "step.py").write_text(
+        "from pydantic import BaseModel\n"
+        "class P(BaseModel):\n    a: int = 1\n    b: int = 1\n"
+        "class S:\n    class spec:\n        params = P\n"
+        "STEPS = {'char_decide': S}\n")
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["基础配置", {"seed_admit": {"a": 2}}], ["册 yaml", {"char_decide": {"b": 3}}]], {})
+    assert out["errors"] == {} and out["n"] == 1, out
+    G._PROBE_CACHE.clear()
+    out = G.run_probe(td, [["册 yaml", {"seed_admit": {"a": 2}, "char_decide": {"b": 3}}]], {})
+    assert "(合层)" in out["errors"], out
+
+
+def test_config_paths_lists_central_config_and_models(db):
+    """探针报「找不到」的文件若配置里没写、是 cv 代码缺省引用（pair_clf.json），中心库有就算已核到（QTW 063，2026-12-17）。"""
+    c = db.cursor()
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "config/groups/pair_clf.json", "{}"))
+    c.execute("INSERT INTO files VALUES (?,?,?)", (WS, "feedback/x.json", "{}"))
+    v = G.CentralView(c, WS)
+    got = v.config_paths(WS)
+    assert "config/groups/pair_clf.json" in got and "config/book_defaults.yaml" in got and "feedback/x.json" not in got
+
+
+def _tree_with(blob):
+    return types.SimpleNamespace(blob=lambda path: blob)
+
+
+def test_has_rev_anchor_by_content_not_sha():
+    """rc 分支摘来的补锚提交 sha 不同：按内容（函数标志）认；真没有的旧版（v0.12.15、#30776 那版 v0.12.11）仍判不含。"""
+    has = G.has_rev_anchor
+    assert has(_tree_with(b"def _stamp_web_rev(e):\n"), "7c1dab96703301fc17fa392d3b525c41e93cf1be", "7c1dab9")[0] is True   # 摘来的 rc 提交
+    assert has(_tree_with(b"def other():\n"), "v0.12.15", None)[0] is False                                                   # 旧版有文件、没标志
+    assert has(_tree_with(b"def other():\n"), "v0.12.11", None)[0] is False
+    assert has(_tree_with(b"def other():\n"), "v0.12.16", None)[0] is True                                                   # 函数改名但版本够
+    assert has(_tree_with(None), "v0.12.16", None)[0] is True                                                                 # 读不到文件，版本够
+    assert has(_tree_with(None), "v0.12.11", None)[0] is False                                                                # 读不到，版本低
+    assert has(None, "7c1dab9", None)[0] is None                                                                              # 没文件没版本：认不出
+
+
+def test_rev_anchor_check_gate(monkeypatch):
+    view = types.SimpleNamespace(ws="988mhdsvsz")
+    cnt = {"n": 7}
+    monkeypatch.setattr(G, "central_no_rev_n", lambda ws, vol: cnt["n"])
+
+    def run(blob, ref, vy=None, **kw):
+        res = G.GateResult()
+        spec = {"kind": "rerun", "book": "03", "steps": {"from": "border_detect", "to": None}, **kw}
+        G.rev_anchor_check(_tree_with(blob), "c" * 40, ref, "03", spec, res, view, {"source_rev": 1} if vy is None else vy)
+        return res
+    assert any("补锚修复" in p and "7 条" in p for p in run(b"x", "v0.12.15").problems)      # 旧版：拦
+    assert not run(b"def _stamp_web_rev", "rc-sha").problems                                  # 摘来的 rc：过
+    assert not run(b"x", "v0.12.15", vy={}).problems                                          # 册没写 source_rev
+    assert not run(b"x", "v0.12.15", steps={"from": "border_detect", "to": "column_end"}).problems
+    cnt["n"] = 0
+    assert not run(b"x", "v0.12.15").problems
+    cnt["n"] = None
+    r = run(b"x", "v0.12.15")
+    assert not r.problems and any("没核" in w for w in r.warnings)
+    cnt["n"] = 7
+    monkeypatch.setenv("GUJI_REV_ANCHOR_WAIVE", "1")
+    r = run(b"x", "v0.12.15")
+    assert not r.problems and any("已豁免" in w for w in r.warnings)
+
+
+def test_seg_fix_by_content_marker(cv_repo, db, monkeypatch):
+    """rc 摘来的切分修复 sha 不同：目标 cv 里有标志就算带；没有标志又不含 sha 才拒。"""
+    monkeypatch.setattr(G, "SEG_FIXES", [(cv_repo.b, "摘来的修复", "wenyuange")])
+    monkeypatch.setattr(G, "SEG_MARKERS", {cv_repo.b: ("config/dicts/variants.tsv", b"c\td")})   # 提交 B 的文件里有这行
+    monkeypatch.setattr(G, "_is_ancestor", lambda *a, **k: False)                                 # 当成「sha 不是祖先」（rc 摘来的）
+    r = G.check(_spec("05", cv_repo.b), conn=db, probe=False)
+    assert not any("切分修复" in p for p in r.problems)
+    r = G.check(_spec("05", cv_repo.a), conn=db, probe=False)                                    # 提交 A 没有标志、也没有 sha
+    assert any("不含 wenyuange 组已知的切分修复" in p for p in r.problems)
+
+
+def test_base_check_bug_gate():
+    """cv 带 base_check 却没带切片修复、从 border_detect_gate 之后起跑：交单就拦（12-23 #31403／#31414）；已带修复、没有 base_check、从 border_detect 起都过。"""
+    def run(blob, frm="glyph_match"):
+        res = G.GateResult()
+        G.base_check_bug_check(_tree_with(blob), "v0.12.19", {"steps": {"from": frm, "to": None}}, "01", res)
+        return res
+    assert any("底包预检" in p and "border_detect" in p for p in run(b"def stale_upstream(): ...").problems)
+    assert not run(b"order_all = list(pl.steps)").problems          # 28bf789d 之后
+    assert not run(b"def slice_steps(): ...").problems              # 57084d51 之后
+    assert not run(None).problems                                   # 这个 cv 没有 base_check
+    assert not run(b"def stale_upstream(): ...", frm="border_detect").problems
+    assert not run(b"def stale_upstream(): ...", frm=None).problems
+
+
+def _bench_gate(monkeypatch, tmp_path, probe_out, params):
+    """bench_params_check：把本机 cv 仓、工作树、探针子进程都换成假的，只看对探针结果的判断。"""
+    import json as _j
+    import subprocess as _sp
+    from guji_manager.jobs import submit_gate as SG
+    monkeypatch.setattr(SG, "local_cv_repo", lambda: tmp_path)
+    monkeypatch.setattr(SG, "ensure_commit", lambda *a, **k: True)
+    monkeypatch.setattr(SG, "worktree", lambda repo, commit: tmp_path)
+
+    class R:
+        returncode = 0
+        stderr = ""
+        stdout = "@@BENCH@@" + _j.dumps(probe_out, ensure_ascii=False)
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: R())
+    return SG.bench_params_check({"kind": "bench", "cv": "a" * 40, "bench": {"id": "x", "params": params}})
+
+
+def test_bench_params_refuse_and_bad_key(monkeypatch, tmp_path):
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-final", "mode": "refuse", "why": "w"}]}, {"glyph_analyzer": {}})
+    assert r.problems and "不吃 --params" in r.problems[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-3b-near", "mode": "keys", "keys": ["near_knn_pick"], "why": "w"}]},
+                    {"glyph_near": {}})
+    assert r.problems and "near_knn_pick" in r.problems[0] and "glyph_near" in r.problems[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "read-3b-near", "mode": "keys", "keys": ["near_knn_pick"], "why": "w"}]},
+                    {"near_knn_pick": "vote"})
+    assert not r.problems and not r.warnings
+
+
+def test_bench_params_unknown_only_warns(monkeypatch, tmp_path):
+    r = _bench_gate(monkeypatch, tmp_path, {"specs": [{"id": "cut-2d", "mode": "unknown"}]}, {"column_band": {}})
+    assert not r.problems and r.warnings and "未核" in r.warnings[0]
+    r = _bench_gate(monkeypatch, tmp_path, {"fatal": "ImportError: x"}, {"a": 1})
+    assert not r.problems and "未核" in r.warnings[0]
+
+
+def test_reuse_warn_only_when_force_false():
+    from guji_manager.jobs import cli
+    assert cli._reuse_warn({"force": False})
+    assert cli._reuse_warn({"force": True, "no_reuse": False})
+    assert cli._reuse_warn({"force": True, "no_reuse": True}) is None
+    assert cli._reuse_warn({}) is None

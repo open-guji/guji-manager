@@ -21,7 +21,7 @@ DYN1 = set('宋明元魏新舊隋唐漢晉周齊梁陳遼金清')
 # 子书同名人物：指书时（老子、孟子…）wiki 标书名而我方挂人物
 ZISHU = {'老子', '莊子', '孟子', '荀子', '列子', '墨子', '管子', '韓非子', '孫子', '商子', '晏子', '尹文子', '鬼谷子'}
 DEFER_TXT = re.compile(r'文字疑|疑當作|疑当作|疑作|需查原書|查原書|查原书|需查|待查|拿不準|拿不准|不知哪|費解|无法定界|無法定界')
-ENT_TYPES = ('people', 'place', 'office', 'dynasty')
+ENT_TYPES = ('people', 'place', 'office', 'collective', 'dynasty')
 
 
 def n_sib(ctx, span, r=14):

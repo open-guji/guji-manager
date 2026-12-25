@@ -40,6 +40,7 @@ def _job(tmp_path, plan, fail_first=False):
     led.parent.mkdir(parents=True)
     led.write_text("orig\n")
     j._migrate_decide_name = lambda: None
+    j._central_events_rows = lambda: 0          # 中心库这工作区没有事件（不走网络）
     j._uid_split = lambda frm, to: (*plan, led) if plan else None
     j.db = lambda *a, **k: None
     j.ev = lambda msg, **k: j.events.append(msg)
@@ -161,3 +162,31 @@ def test_untrusted_reason_uid_gone_ruled():
     from guji_manager.bench import baseline as BL
     assert BL.untrusted_reason({"metrics": {"uid_gone_ruled": 0, "uid_gone_cells": 80}}) is None
     assert "uid_gone_ruled" in BL.untrusted_reason({"metrics": {"uid_gone_ruled": 2}})
+
+
+def test_uid_ledger_stash_restores_after_killed_job(tmp_path, monkeypatch):
+    """单内临时改字格身份账：被杀没还原，下一单开头先用暂存放回原账（2026-12-22 三国志册 16）。"""
+    monkeypatch.setattr(R, "HOME", tmp_path / "jobs")
+    ledger = tmp_path / "data" / "feedback" / "uid" / "16.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_bytes(b"orig\n")
+    b = R.uid_ledger_stash(ledger)
+    assert b == b"orig\n"
+    ledger.write_bytes(b"orig\ntemp\n")                      # 临时改动，然后进程被杀（没调 put_back）
+    assert R.uid_ledger_stash(ledger) == b"orig\n"            # 下一单：先放回原账再暂存
+    assert ledger.read_bytes() == b"orig\n"
+    ledger.write_bytes(b"orig\ntemp2\n")
+    R.uid_ledger_put_back(ledger, b"orig\n")                   # 正常收尾
+    assert ledger.read_bytes() == b"orig\n"
+    assert not R.uid_ledger_restore_stale(ledger)              # 没有残留暂存
+
+
+def test_uid_ledger_stash_absent_ledger_removed_after_kill(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "HOME", tmp_path / "jobs")
+    ledger = tmp_path / "d" / "uid" / "x.jsonl"
+    assert R.uid_ledger_stash(ledger) is None
+    ledger.parent.mkdir(parents=True)
+    ledger.write_bytes(b"temp\n")
+    assert R.uid_ledger_stash(ledger) is None                  # 原本没有账：被杀后残留的临时账删掉
+    assert not ledger.exists()
+    R.uid_ledger_put_back(ledger, None)

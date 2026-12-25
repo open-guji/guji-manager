@@ -10,7 +10,7 @@ ai-team `domain/CV/新书登记/全唐文/收轮脚本/`：tot.py、cls36.py、g
      换图页（两包 `_raw_index.json` 原图 sha 不同：重拆页／换图源）对照包不查（旧几何对新图再生不出列图），
      闸收 `--resourced`：结构列不算回退、页级错照挡（12-14，后汉书 21／22／28 重拆页）
   4. `guji products diff`（候选对 main）→ diff/（report.md、summary.json 里的翻转数）
-  5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv
+  5. `guji seg premain <册> --products <候选>` [--allow 放行.tsv] → premain.tsv（同一份放行清单也给第 3 步的闸：册页列写死的回退列算「看图放行」）
   6. 候选包待审格（seed_admit `admit` 假且 `channel` 不是 excluded，同 QTW tot.py）：
        - 按四层分层（同 QTW cls36.py，判序与阈值书级可配，见 `LayerConfig`）→ layers.tsv（逐格）
        - 按 `pending_reason` 计数（同出单判法 `review/reasons`）→ pending_by_reason.tsv
@@ -229,9 +229,10 @@ def pending_facts(products: Path, book: str) -> tuple[int, dict[str, dict]]:
                 if c.get("id") in pend:
                     gm[c["id"]] = c.get("candidates") or []
     for d in _align_layer(root):
-        for c in d.get("chars") or []:
-            if c.get("id") in pend:
-                al[c["id"]] = c.get("align_char") or ""
+        from .ref_read import ref_chars
+        for _id, _ch in ref_chars(d).items():
+            if _id in pend:
+                al[_id] = _ch
     out = {}
     for i, p in pend.items():
         cd = gm.get(i) or []
@@ -257,9 +258,10 @@ def _cells(root: Path) -> dict[str, dict]:
 def _refs(root: Path, ids: set[str]) -> dict[str, str]:
     out = {}
     for d in _align_layer(root):
-        for c in d.get("chars") or []:
-            if c.get("id") in ids:
-                out[c["id"]] = c.get("align_char") or ""
+        from .ref_read import ref_chars
+        for _id, _ch in ref_chars(d).items():
+            if _id in ids:
+                out[_id] = _ch
     return out
 
 
@@ -383,6 +385,30 @@ def body_counts(products: Path, book: str, nonbody: dict[str, str]) -> dict:
     rate = round(1 - pend / cells, 6) if cells else None
     return {"cells": cells, "total": pend, "pass_rate": rate, "nonbody_cells": nb_cells, "nonbody_pending": nb_pend,
             "nonbody_pages": sorted(pages, key=int)}
+
+
+def cover_lost(pm: Path, pc: Path, book: str, nonbody: dict[str, str]) -> list[dict]:
+    """册配置 cover 名单页（书衣）：main 包里该页有放行字、候选新包该页 0 格＝新包把正文页当书衣丢了（三国志 P1 12-22）。
+    返回 [{页, main格, main放行, 候选格}]，空表＝没有。只看 cover（roster／table 本来就是另一套切法，格数不同不奇怪）。"""
+    pages = {k for k, v in nonbody.items() if v == "cover"}
+    if not pages:
+        return []
+
+    def count(root: Path) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for sa in _layer(Path(root) / book, "seed_admit"):
+            for col in sa.get("columns") or []:
+                for c in col.get("chars") or []:
+                    parts = str(c.get("id", "")).split(":")
+                    pg = str(int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else None
+                    if pg in pages:
+                        n = out.setdefault(pg, [0, 0])
+                        n[0] += 1
+                        n[1] += bool(c.get("admit"))
+        return out
+    m, c = count(pm), count(pc)
+    return [{"页": int(pg), "main格": m[pg][0], "main放行": m[pg][1], "候选格": c.get(pg, [0, 0])[0]}
+            for pg in sorted(m, key=int) if m[pg][1] and not c.get(pg, [0, 0])[0]]
 
 
 # ── pending_reason 计数 ──
@@ -581,6 +607,31 @@ def resourced_pages(pm: Path, pc: Path, book: str) -> list[int]:
     return sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
 
 
+def _warp_sizes(vol_dir: Path) -> dict[int, list]:
+    out: dict[int, list] = {}
+    d = vol_dir / "column_warp"
+    if not d.is_dir():
+        return out
+    for f in d.glob("p*.json"):
+        m = re.match(r"p(\d+)$", f.stem)
+        if not m:
+            continue
+        try:
+            out[int(m.group(1))] = re.findall(r'"warped_size":\s*\[(\d+),\s*(\d+)\]', f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+    return out
+
+
+def warp_changed_pages(pm: Path, pc: Path, book: str) -> list[int]:
+    """列几何变页：两包 column_warp 的 warped_size 不同的页（组配置换了 column_warp 参数，如 @25 head_extend；P1 整册重放常见）。
+    对照包这些页的列图要按**现行**配置再生，尺寸对不上（cv StaleRenderError），seg check 报「N 列没有列图」拒跑
+    （三国志 14 #30118 3 列、13 #30167 10 列，12-21）。同换图页处理：对照包这些页不查，闸里结构列不算回退、页级错照挡。
+    只比尺寸，宁多不漏（多出的页只是对照包少查几页）。"""
+    a, b = _warp_sizes(pm / book), _warp_sizes(pc / book)
+    return sorted(p for p in a.keys() & b.keys() if a[p] != b[p])
+
+
 def _ranges(pages: list[int]) -> str:
     out, i = [], 0
     while i < len(pages):
@@ -707,14 +758,14 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     s["main"] = _fetch(book, main, ws, pm_dir)
     s["pack_got"] = _fetch(book, pack, ws, pc_dir)
     s["unchanged"] = unchanged_vs_main(pm_dir, pc_dir, book, s["main"], s["pack_got"])
-    rs = resourced_pages(pm_dir, pc_dir, book)
+    rs = sorted(set(resourced_pages(pm_dir, pc_dir, book)) | set(warp_changed_pages(pm_dir, pc_dir, book)))
     if pages and rs:
         from .seg_check import parse_pages
         want = parse_pages(pages)
         rs = [p for p in rs if p in want]
     s["resourced_pages"] = rs
     if rs:
-        print(f"ℹ️ {book}：{len(rs)} 页候选包原图与对照包不同（换图／重拆）：{_ranges(rs)}——对照包这些页不查，闸里结构列不算回退、页级错照挡",
+        print(f"ℹ️ {book}：{len(rs)} 页候选包与对照包的原图或列几何（column_warp 尺寸）不同（换图／重拆／组配置换了切列参数）：{_ranges(rs)}——对照包这些页不查，闸里结构列不算回退、页级错照挡",
               file=sys.stderr)
         base_pages = sorted(set(parse_pages_or_all(pages, pm_dir / book)) - set(rs))
         if base_pages:
@@ -734,6 +785,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
     yml = _book_yaml(book, None if body in (None, "auto") else Path(body))
     if yml is not None:                 # 册配置声明的非正文页（roster／table／cover）上的结构列不挡（seg_gate 模块头，12-14）
         gate += ["--nonbody-yaml", str(yml)]
+    if allow:                           # 同一份放行清单：premain 与闸都读（闸只认册页列写死的行，12-21）
+        gate += ["--allow", str(allow)]
     if rs:
         gate += ["--resourced", *(f"{book}:{r}" for r in _ranges(rs).split(","))]
     _sh(gate, ok=(0, 3))
@@ -825,8 +878,32 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
             s["pending_body"] = {**body_counts(pc_dir, book, nb), "page_kinds_src": src}
         except Exception as e:  # noqa: BLE001 —— 正文口径是附带的，算不出不挡收轮
             s["pending_body"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+    try:      # cover 页在 main 有放行字、候选 0 格：只报不挡（落册前必须看图：有正文字→移出 cover 名单重放）
+        s["cover_lost"] = cover_lost(pm_dir, pc_dir, book, nonbody_pages(book)[0])
+    except Exception as e:  # noqa: BLE001 —— 附带检查，读不到册配置不挡
+        s["cover_lost"] = None
+        s["cover_lost_error"] = f"{type(e).__name__}: {e}"[:200]
+    try:      # 整页漏切（0 格而原图有正文）挡标 main；半页漏切（格数<同册中位 30% 而墨量正常）只告警（汉书 14:141，12-22）
+        from . import page_leak as PL
+        nb_pages = nonbody_pages(book)[0]
+        s["page_leak"] = PL.check_pack(pc_dir / book, ws, _book_yaml(book), nb_pages)
+        if pages:                # 只查了部分页（页级重放）：只报这些页
+            from .seg_check import parse_pages
+            want = {str(x) for x in parse_pages(pages)}
+            for k in ("block", "warn", "rejected_cols"):
+                s["page_leak"][k] = [x for x in s["page_leak"].get(k, []) if str(x["页"]) in want]
+            for k in ("uncovered_cols", "interior_zero_cols", "banxin_by_cut", "zero_cell_ink_pages", "edge_strip_pages"):
+                if (s["page_leak"].get("col_leak") or {}).get(k):
+                    s["page_leak"]["col_leak"][k] = [x for x in s["page_leak"]["col_leak"][k] if str(x["页"] if isinstance(x, dict) else x) in want]
+        from . import col_leak as _CL
+        s["col_leak_counts"] = _CL.counts((s["page_leak"] or {}).get("col_leak"))       # 指标口径的计数（SCADA／回归闸读这个；没读到原图的图像侧项是 null，不是 0）
+    except Exception as e:  # noqa: BLE001 —— 附带检查，读不到原图／册配置不挡
+        s["page_leak"] = None
+        s["page_leak_error"] = f"{type(e).__name__}: {e}"[:200]
     s["pass"] = (not s["gate"]["blocked"] and s["premain"]["pass"] and not s.get("human_lost")   # 人裁掉格不许标 main（K6）
-                 and not s.get("unchanged"))   # 候选与 main 一字不差＝空跑换名，不许标 main
+                 and not s.get("unchanged")   # 候选与 main 一字不差＝空跑换名，不许标 main
+                 and not (s.get("page_leak") or {}).get("block")   # 整页漏切不许标 main
+                 and not _col_leak_blocks(s.get("page_leak"), s.get("book")))     # 有墨 0 格列：阈值表 uncovered.mode＝block 才挡（缺省只报警）
     # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
     s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
@@ -853,6 +930,12 @@ def unchanged_vs_main(pm: Path, pc: Path, book: str, main: str, got: str) -> str
     return f"候选包 {got} 与 {main} 各步产物一字不差（存包前一页都没重跑，多半是执行方空跑 0 页）"
 
 
+def _col_leak_blocks(pl: dict | None, book: str | None = None) -> bool:
+    from . import col_leak as CL
+    cl = (pl or {}).get("col_leak") or {}
+    return cl.get("mode") == "block" and bool(CL.blocking_cols(book or "", cl)[0])
+
+
 def verdict_line(s: dict) -> str:
     g, p, ps, df = s["gate"], s["premain"], s["pending"], s.get("diff") or {}
     lay = "，".join(f"{k} {v}" for k, v in ps["by_layer"].items() if v)
@@ -867,6 +950,30 @@ def verdict_line(s: dict) -> str:
             + (f"｜放行字变 {fl.get('放行字变', 0)}、admit→review {fl.get('admit→review', 0)}、review→admit {fl.get('review→admit', 0)}"
                if df else "")
             + (f"｜人裁掉格 {s['human_lost']}" if s.get("human_lost") else "")
+            + ((f"｜⚠cover 页丢格：" + "、".join(f"p{x['页']}（main {x['main格']} 格含放行 {x['main放行']}，候选 0 格）" for x in cl)
+                + "——落册前必须看图，有正文字就移出 page_kinds.cover 重放")
+               if (cl := s.get("cover_lost")) else "")
+            + ((f"｜⛔整页漏切：" + "、".join(f"p{x['页']}" for x in pl["block"])
+                + "（0 格而原图有正文，不是表页／非正文页）——看叠框图查断在哪一步，修好前不许标 main")
+               if (pl := s.get("page_leak")) and pl.get("block") else "")
+            + ((f"｜⚠半页漏切候选：" + "、".join(f"p{x['页']}（{x['格']} 格，同册中位 {x['中位格']}）" for x in pl["warn"][:12])
+                + ("…" if len(pl["warn"]) > 12 else "") + "——落册前看图")
+               if (pl := s.get("page_leak")) and pl.get("warn") else "")
+            + ((f"｜⚠整列被闸拒 {len(rc)} 列（页:列 " + "、".join(f"{x['页']}:{x['列']}" for x in rc[:10]) + ("…" if len(rc) > 10 else "")
+                + "，含 non_body_column 假竖线劈列）——该列字整列没进文本，落册前看图")
+               if (rc := (s.get("page_leak") or {}).get("rejected_cols")) else "")
+            + ((f"｜{'⛔' if cll['mode'] == 'block' and _col_leak_blocks(s.get('page_leak'), s.get('book')) else '⚠'}有墨 0 格列 {len(uc)} 列（页:列 "
+                + "、".join(f"{x['页']}:{x['列']}" for x in uc[:10]) + ("…" if len(uc) > 10 else "")
+                + "；原因 " + "、".join(sorted({x['原因'] for x in uc})) + "）——原图这列有字而一格没切，落册前看图")
+               if (cll := ((s.get("page_leak") or {}).get("col_leak") or {})) and (uc := cll.get("uncovered_cols")) else "")
+            + ((f"｜⚠页缘外有半列字未切 {len(es)} 页（" + "、".join(f"{x['页']}{x['缘']}缘" for x in es[:10]) + ("…" if len(es) > 10 else "")
+                + "）——一侧最外列是空的，另一侧页缘外有字，落册前看图")
+               if (es := ((s.get("page_leak") or {}).get("col_leak") or {}).get("edge_strip_pages")) else "")
+            + (f"｜{_CLW['text']}" if s.get("page_leak") is not None and (_CLW := __import__("guji_manager.col_leak", fromlist=["x"]).three_way((s["page_leak"] or {}).get("col_leak")))
+               and (_CLW["state"] != "ok" or _CLW.get("hit") or _CLW.get("odd_cols")) else "")
+            + ((f"｜⚠有墨 0 格列已按页豁免 {len(wv)} 页（" + "、".join(f"{x['页']}（{(x['豁免'] or {}).get('原因', '')}）" for x in wv[:8]) + "）——豁免留痕，仍要在换图／重拆后复核")
+               if (wv := __import__("guji_manager.col_leak", fromlist=["x"]).blocking_cols(s.get("book") or "", (s.get("page_leak") or {}).get("col_leak"))[1]) else "")
+            + ("｜⚠漏列自检没跑（页漏切检查本身出错）——不代表没漏列" if s.get("page_leak") is None and s.get("page_leak_error") else "")
             + (f"｜空跑：{s['unchanged']}" if s.get("unchanged") else "")
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
@@ -913,6 +1020,36 @@ def _data(r: dict) -> dict:
     return json.loads(d) if isinstance(d, str) else d
 
 
+#: 分段合并时求和的数值列（各段页范围不交叠时，合计就是整册的数）
+_SUM_COLS = ["回退列", "新页级错", "已知未清", "未挂台账", "premain命中", "premain列", "全册格", "待审", *LAYERS, "放行字变",
+             "admit→review", "review→admit", "人裁翻转", "人裁掉格", "正文格", "正文待审", "C01", "unknown", "无落点"]
+
+
+def merge_segments(rows: list[dict], say=print) -> list[dict]:
+    """同一册交了多张 roundcheck 单（`--pages` 分段交，SGW 12-20）→ 每册追加一行「合并」：数值列求和，
+    结论＝所有段都成功且都「通过」才「通过」，否则「不能标main」。段与段页范围别交叠（交叠的页会重复计）。"""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r["册"], []).append(r)
+    out = []
+    for book, rs in by.items():
+        if len(rs) < 2:
+            continue
+        m: dict = {"册": book, "任务": "+".join(str(r["任务"]) for r in rs), "状态": "合并" + str(len(rs)) + "段"}
+        for c in _SUM_COLS:
+            vals = [r[c] for r in rs if isinstance(r.get(c), (int, float))]
+            if vals:
+                m[c] = sum(vals)
+        ok = all(r.get("状态") == "succeeded" and r.get("结论") == "通过" for r in rs)
+        m["结论"] = "通过" if ok else "不能标main"
+        m["gate"] = "过" if all(r.get("gate") == "过" for r in rs) else "挡"
+        m["候选包"] = "、".join(sorted({str(r.get("候选包")) for r in rs if r.get("候选包")}))
+        m["main"] = "、".join(sorted({str(r.get("main")) for r in rs if r.get("main")}))
+        out.append(m)
+        say(f"册 {book} 分 {len(rs)} 段：合并结论 {m['结论']}（回退列 {m.get('回退列', 0)}，人裁掉格 {m.get('人裁掉格', 0)}，待审 {m.get('待审', 0)}）")
+    return out
+
+
 def collect(db, ids: list[int], out: Path, say=print) -> int:
     """任务库里这些 roundcheck 单的结果 → out/汇总.tsv、待审按原因-合计.tsv，各册 gate.md／切分未定.tsv／premain.tsv／pending_by_reason.tsv。"""
     from .jobs import store as S
@@ -940,6 +1077,7 @@ def collect(db, ids: list[int], out: Path, say=print) -> int:
                 (d / fn).write_text(t, encoding="utf-8")
         for r in (s["pending"].get("by_reason") or []):
             reason_tot[(r["码"], r["pending_reason"])] += r["格数"]
+    rows = rows + merge_segments(rows, say)
     _write_tsv(out / "汇总.tsv", SUMMARY_COLS, rows)
     _write_tsv(out / "待审按原因-合计.tsv", ["码", "pending_reason", "格数"],
                [{"码": c, "pending_reason": p, "格数": n} for (c, p), n in sorted(reason_tot.items())])
@@ -958,7 +1096,7 @@ def add_parser(sub) -> None:
     p.add_argument("--main", default="main", help="对照包：main（缺省，取 ★main）或包标签")
     p.add_argument("--ledger", default="", help="切分根因台账 TSV；写 auto 从 ai-team main 取最新")
     p.add_argument("--ledger-book", default="", help="台账里的书名（殿本／史記／全唐文），给了 --ledger 必给")
-    p.add_argument("--allow", default="", help="seg premain 的放行清单 TSV")
+    p.add_argument("--allow", default="", help="放行清单 TSV（册\\t页\\t列[\\t原因]）：seg premain 与 seg gate 共用；闸只认册页列写死的行")
     p.add_argument("--pages", default="", help="只查这些页（各步同范围）")
     p.add_argument("--out", default="", help="输出目录（缺省 ./round-check/<册>）")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",

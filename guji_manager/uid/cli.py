@@ -57,6 +57,14 @@ def _print(d, as_json: bool = True) -> None:
     print(json.dumps(d, ensure_ascii=False, indent=None if as_json else 1))
 
 
+def _strict_pins(a):
+    """严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：跳过平移页而页上有带 u 不带框的钉 → 失败。"""
+    if not (getattr(a, "strict_shift_pins", False) or os.environ.get("GUJI_REVGATE_STRICT") == "1"):
+        return None
+    from .shift_pins import boxless_u_pins_on_pages
+    return lambda pages: boxless_u_pins_on_pages(a.book, pages)
+
+
 def cmd_advance(a) -> None:
     from . import advance
     _ws(a)
@@ -68,8 +76,104 @@ def cmd_advance(a) -> None:
         bt = booktext.load(a.book, repo=a.book_text)
         if bt is None:
             sys.exit(f"✗ {a.book_text} 里找不到 {a.book} 的 char.json（书 id／章号按册配置）")
-    r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt)
-    _print(r)
+    from .booktext import ReviveInRetired
+    sh = None
+    if getattr(a, "shift", None):
+        from .shift import load_shift_table
+        sh = load_shift_table(a.shift, a.book, getattr(a, "shift_book", None))
+        if not sh:
+            sys.exit(f"✗ {a.shift} 里没有册 {a.book} 的平移行")
+    if getattr(a, "shift_revs", None):
+        if sh:
+            sys.exit("✗ --shift 和 --shift-revs 只能给一个")
+        from .shift import auto_shifts, rev_history
+        from .archive import ws_id, book_id as _bid
+        from ..datastore import sources as S
+        from .ledger import Ledger as _L
+        o, _, n = a.shift_revs.partition(":")
+        src_ = S._client()
+        bid_, vol_ = _bid(ws_id()), S.norm_vol(str(a.book))
+        nrev = int(n.lstrip("rR")) if n else S.revisions(src_, bid_, vol_)[-1]
+        # 旧 rev 不靠人填：每页按账行时间对页表 rev 历史自动算；人填的数字（auto 以外）只用来核对，对不上就停（CV0 12-23）
+        hist = rev_history(src_, bid_, vol_, extra_rev=nrev)
+        _led = _L.load(a.book)
+        page_ts = {int(d["page"]): d.get("ts") for d in (_led.page(p) for p in sorted({int(x["page"]) for x in _led.lines if x.get("page")})) if d}
+        try:
+            sh, used = auto_shifts(hist, nrev, page_ts, right=False, expect_old=None if o in ("auto", "") else int(o.lstrip("rR")))
+        except ValueError as e:
+            sys.exit(f"✗ {e}")
+        from collections import Counter as _C
+        print(f"ⓘ 平移按页表 rev 历史自动算（旧 rev 按各页账行时间）→ r{nrev:03d}：{len(sh)} 页有平移，旧 rev 分布 {dict(_C(used.values()))}", file=sys.stderr)
+    try:
+        r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
+                    skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
+                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
+    except ReviveInRetired as e:
+        sys.exit(f"✗ {e}")
+    _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
+    _mc = r.get("merge_check") or {}
+    if any(str(v).startswith("没比") for v in _mc.values()):
+        print(f"⚠ {r['book']} 并号闸有项没比（不是通过）：{_mc}", file=sys.stderr)
+    for rep in r.get("merge_report") or []:
+        for x in rep["conflicts"]:
+            print(f"⚠ {r['book']} 第 {rep['page']} 页并号被拦：旧格 u{x['u']}「{x['char']}」不并进 {x['into']}（新格字「{x.get('new_char')}」"
+                  f"{('，裁定级别 ' + x['level']) if x.get('level') else ''}），记 gone", file=sys.stderr)
+        for x in rep["notes"]:
+            print(f"ⓘ {r['book']} 第 {rep['page']} 页并号：幸存号 u{x['u']} 的裁定「{x['ruling']}」≠ 新格字「{x['new_char']}」"
+                  f"（{x['into']}，并进 {x['absorbed']}{('，级别 ' + x['level']) if x.get('level') else ''}）：只报不拦", file=sys.stderr)
+    if r.get("shift_suspect"):
+        lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
+        print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
+              "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
+        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
+        sys.exit(3)
+    if r.get("no_manifest_pages"):
+        print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物或设 GUJI_UID_NO_MANIFEST_WHY=<理由>）", file=sys.stderr)
+    if r.get("gone_with_text"):
+        print(f"⚠ {r['book']}：退役 u 里有 {len(r['gone_with_text'])} 个在书文里挂着字（干跑只报；真推会拒，要 GUJI_UID_GONE_LIST 逐格写理由）："
+              + "、".join(f"u{u}(第{pg}页「{c}」)" for u, pg, c in r["gone_with_text"][:12]), file=sys.stderr)
+    from .retired_hang import report as _hang
+    h = _hang(r["book"], r.get("gone_u") or [])
+    if h and h["gone"]:
+        print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
+              "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
+
+
+def cmd_rewrite(a) -> None:
+    """按 book-text 重写点名页的账行（要 main 包产物；缺省只试算）。"""
+    import json as _json
+    from . import booktext, rewrite as _rw, source
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json")
+    char = r[0]
+    pages = _pages(a.pages)
+    store = _store(a)
+    cuts = {p: source.from_products(store, led.book, p) for p in pages}
+    pl = _rw.plan(led, char, cuts, pages)
+    print(_json.dumps({"stat": pl["stat"], "skip": pl["skip"]}, ensure_ascii=False))
+    for x in pl["probs"]:
+        print(f"⚠ 拒绝：{x}", file=sys.stderr)
+    if pl["probs"] or not a.write:
+        if not a.write:
+            print("（干跑；加 --write 真写本地账，先备份）")
+        sys.exit(1 if pl["probs"] else 0)
+    if not pl["lines"]:
+        print("没有要写的")
+        return
+    import datetime as _dt, shutil
+    bak = led.path.with_name(led.path.name + ".bak-rewrite-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    errs = verify(Ledger.load(a.book))
+    print(_json.dumps({"写": len(pl["lines"]), "备份": str(bak), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
 
 
 def cmd_init(a) -> None:
@@ -156,6 +260,59 @@ def cmd_retire_into(a) -> None:
         sys.exit(1)
 
 
+def cmd_adopt(a) -> None:
+    """以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号，12-22）。缺省只试算；--write 追加行并读回核对。"""
+    from . import adopt as _ad
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.char:
+        from .source import load_json
+        char = load_json(a.char)
+    else:
+        from . import booktext
+        r = booktext.load_raw(a.book, repo=a.book_text)
+        if r is None:
+            sys.exit(f"✗ 找不到 {a.book} 的 book-text char.json（--book-text 给仓目录，或 --char 给文件）")
+        char = r[0]
+    only = None
+    if a.cell:
+        try:
+            only = {c.split("=")[0]: int(c.split("=")[1]) for c in a.cell}
+        except (ValueError, IndexError):
+            sys.exit("✗ --cell 写成 页:列:格=u，如 29:4:11=27837")
+    pages = set(_pages(a.pages)) if a.pages else None
+    pl = _ad.plan(led, char, only=only, pages=pages, allow_gone={int(x) for x in a.allow_gone.split(',') if x.strip()} if a.allow_gone else None)
+    for k, u in pl["new"]:
+        print(f"新号 u{u} → {k}")
+    for u, k in pl["moved"]:
+        print(f"挪号 u{u} → {k}")
+    print(f"退役 {len(pl['gone'])}：{pl['gone']}；追加账行 {len(pl['lines'])}；其余账与 book-text 不一致的格 {pl['other_diff']}（不动）")
+    for p in pl["probs"]:
+        print(f"⚠ 拒绝：{p}", file=sys.stderr)
+    if pl["probs"]:
+        sys.exit(1)
+    if not pl["lines"]:
+        print("没有要补的")
+        return
+    if not a.write:
+        print("（干跑；加 --write 真写本地账，先备份；推库另跑 db push --only feedback/uid/<册>.jsonl）")
+        return
+    import datetime as _dt
+    import shutil
+    bak = led.path.with_name(led.path.name + ".bak-adopt-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    led2 = Ledger.load(a.book)
+    errs = verify(led2)
+    after = {"u_max": led2.u_max(), "写": len(pl["lines"]), "备份": str(bak), "verify": errs[:5]}
+    print(json.dumps(after, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | None = None,
                 why: str = "", by: str | None = None) -> tuple[dict | None, list[str]]:
     """复活：已作废（gone）的 u 回到 ``cell``（新切分漏切了这格，看图确认后人工补回）。抄这一页现行最后一行
@@ -203,6 +360,151 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
     return d, []
 
 
+def cmd_retire_plan(a) -> None:
+    """按现行 main 包重算要退的号（只标 gone）：缺省干跑出名单；--write 先备份、写后 verify，推库另跑。见 retire_plan.py。"""
+    from pathlib import Path as _P
+
+    from .._cv import ProductStore
+    from . import retire_plan as RP
+    from .ledger import Ledger, verify
+    _ws(a)
+    ws_root = Ledger.load(a.book).path.parent.parent.parent          # <数据目录>/main/<ws>
+    store = ProductStore(_P(a.products)) if a.products else ProductStore()
+    r = RP.plan(a.book, store, ws_root, a.label)
+    dry = r.pop("_dry")
+    print(json.dumps({k: (len(v) if isinstance(v, (list, dict)) and k in ("可退", "保留") else v) for k, v in r.items()},
+                     ensure_ascii=False))
+    if a.out:
+        out = _P(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "可退.tsv").write_text("u\n" + "".join(f"{u}\n" for u in r["可退"]), encoding="utf-8")
+        (out / "保留.tsv").write_text("u\t理由\n" + "".join(f"{u}\t{'、'.join(w)}\n" for u, w in sorted(r["保留"].items())), encoding="utf-8")
+    if not a.write:
+        print("（干跑；加 --write 真写，需 --glyph-checked）")
+        return
+    if not a.glyph_checked:
+        sys.exit("✗ 刻例（字形库实例）按 u 的引用本命令没核，人核完加 --glyph-checked 再写")
+    if r["保留"] or r["into_u"] or r["reverted_pages"] or r["stack_pages"] or r["notes"]:
+        sys.exit("✗ 有被挡住的号／并号／退页／叠格并回／没读到的来源，先人看，不写")
+    from .promote import sync
+    led = Ledger.load(a.book)
+    bak = RP.backup(led.path)
+    tmp = _P(a.out or ".") / "可退.tsv"
+    res = sync(a.book, a.label, os.environ.get("GUJI_WORKSPACE"), products=a.products or "local", src="retire-plan",
+               push=False, retire_list=tmp if a.out else None, allow_retire=not a.out)
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": res.get("entered"), "备份": str(bak), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
+def retire_pages_lines(led, pages: list[int], why: str, in_use: set[int], refs: dict[str, set[int]]) -> tuple[list[dict], list[str]]:
+    """空白页退号：每页追加一行，map 空、cells_sha 同现行行（之后 advance 认「没变」，不会重发），lineage 把现行每个 u 记 gone。
+    页上任何一个号书文在用／有决定、待审、事件锚挂着就整页不退。→ (账行, 问题)。上限 u_max 不动（只追加 gone，不改号的发放）。"""
+    from .ledger import make_line
+    probs, out = [], []
+    for pg in pages:
+        last = led.page(pg)
+        if last is None:
+            probs.append(f"第 {pg} 页账里没有行")
+            continue
+        us = sorted({int(u) for u in (last.get("map") or {}).values()})
+        if not us:
+            probs.append(f"第 {pg} 页现行行已没有号，不用退")
+            continue
+        hit = sorted(u for u in us if u in in_use)
+        for name, st in refs.items():
+            hit += sorted(u for u in us if u in st)
+        if hit:
+            probs.append(f"第 {pg} 页有 {len(set(hit))} 个号被书文／裁定／待审／事件挂着，不退：{sorted(set(hit))[:6]}")
+            continue
+        d = make_line(led.book, pg, last.get("cells_sha"), {}, lineage=[{"u": u, "gone": True, "why": "blank_page"} for u in us],
+                      src="retire-blank", via={"retire_blank": len(us), "from": last.get("id")})
+        d["id"] = d["id"] + "-rb"
+        if why:
+            d["why"] = why
+        out.append(d)
+    return out, probs
+
+
+def cmd_retire_pages(a) -> None:
+    """空白页退号（12-23 总管放行：史記 12 页）：只标 gone、不删行、写前备份、写后 verify；推库另跑 guji db push --only。"""
+    from . import booktext as BT
+    from . import retire_plan as RP
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.write and not (a.why or "").strip():
+        sys.exit("✗ --write 要给 --why（看图依据和放行人）")
+    try:
+        pages = sorted({int(x) for x in a.pages})
+    except ValueError:
+        sys.exit("✗ 页号写整数")
+    ws_root = led.path.parent.parent.parent
+    refs, notes = RP.collect_refs(a.book, ws_root)
+    if a.central_checked:       # 决定已在中心库 text_decision／pending_live 按（册,u）查过（本机不再有 feedback/decisions）
+        notes = [n for n in notes if not n.startswith("没读到决定")]
+    for n in notes:
+        print(f"⚠ {n}", file=sys.stderr)
+    try:
+        bt = BT.load(a.book)
+    except BT.BookTextUnreadable as e:
+        sys.exit(f"✗ {e}")
+    if bt is None:
+        sys.exit(f"✗ 找不到 {a.book} 的 book-text（GUJI_BOOK_TEXT／册配置）：不核书文在用的号不敢退。设好再跑")
+    bt_us = {u for cs in bt.cells.values() for u, _, _ in cs}
+    lines, probs = retire_pages_lines(led, pages, a.why or "", bt_us, refs)
+    for p in probs:
+        print(f"⚠ {p}", file=sys.stderr)
+    for d in lines:
+        print(f"第 {d['page']} 页：退 {len(d['lineage'])} 个号（{d['lineage'][0]['u']}…{d['lineage'][-1]['u']}）")
+    if notes and a.write:
+        sys.exit("✗ 有没读到的来源（决定／待审），先 guji db pull 补齐再写")
+    if probs and a.write:
+        sys.exit("✗ 有被挡住的页，先人看，不写（整批都不写）")
+    if not a.write:
+        print(f"（干跑；共 {len(lines)} 页可退；加 --write --why 真写）")
+        return
+    bak = RP.backup(led.path)
+    before = led.u_max()
+    led.append(lines)
+    after = Ledger.load(a.book)
+    errs = verify(after)
+    print(json.dumps({"写": len(lines), "退号": sum(len(d['lineage']) for d in lines), "备份": str(bak),
+                      "u_max": f"{before}→{after.u_max()}", "verify": errs[:5]}, ensure_ascii=False))
+    if errs or after.u_max() != before:
+        sys.exit(1)
+
+
+def cmd_set_umax(a) -> None:
+    """把账的 u_max 抬到 N（追加一条册级 page=0 行，只增不改；N 不得低于现有 u_max；缺省只报，--write 才写）。
+    用于 book-text 里已发的号高过账 u_max（adopt 之前、或这些号不登账只占号）时，让不看 book-text 的机器也不会重发。"""
+    from .ledger import Ledger, make_line, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    cur = led.u_max()
+    if a.n < cur:
+        sys.exit(f"✗ {a.book} 账 u_max 已是 {cur}，不能降到 {a.n}")
+    if a.n == cur:
+        print(f"{a.book} u_max 已是 {cur}，不用动")
+        return
+    print(json.dumps({"册": a.book, "u_max": f"{cur}→{a.n}"}, ensure_ascii=False))
+    if not a.write:
+        print("（干跑；加 --write 真写）")
+        return
+    line = make_line(led.book, 0, None, {}, lineage=[], src="set-umax", via={"why": a.why or "按 book-text 已发号抬 u_max"})
+    line["u_max"] = a.n
+    led.append([line])
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": 1, "u_max": Ledger.load(a.book).u_max(), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
 def cmd_revive(a) -> None:
     from .ledger import Ledger, verify
     _ws(a)
@@ -215,6 +517,11 @@ def cmd_revive(a) -> None:
         box = [int(x) for x in a.box.split(",")] if a.box else None
     except ValueError:
         sys.exit("✗ 参数写成 u:页:列:格，如 37207:229:1:1；--box 写 x,y,w,h")
+    from . import booktext as _BT
+    try:
+        _BT.check_revive(led.book, [u], _BT.load(a.book, repo=getattr(a, "book_text", None)))
+    except (_BT.ReviveInRetired, _BT.BookTextUnreadable) as e:
+        sys.exit(f"✗ {e}")
     d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why)
     for p in probs:
         print(f"⚠ {p}", file=sys.stderr)
@@ -227,6 +534,70 @@ def cmd_revive(a) -> None:
     led.append([d])
     errs = verify(Ledger.load(a.book))
     print(json.dumps({"写": 1, "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
+def _open_pending_u(book: str) -> dict[int, str]:
+    """本册开着待审卡的 u → 卡 id（pending_live state=open）。读不到中心库（没令牌）＝空表，并提示。"""
+    try:
+        from ..datastore.connect import connect
+        from .._cv import workspace_id
+        ws = workspace_id(Path(os.environ["GUJI_WORKSPACE"]))
+        conn = connect()
+        out: dict[int, str] = {}
+        for vol in {str(book), str(book).lstrip("0") or "0", str(book).zfill(2), str(book).zfill(3)}:
+            for r in conn.execute("SELECT u, item_id FROM pending_live WHERE ws = %s AND vol = %s AND state = 'open'", [ws, vol]).fetchall():
+                if r[0] is not None:
+                    out[int(r[0])] = r[1]
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 读不到待审卡（{type(e).__name__}），不能核换回的格上有没有开着的卡", file=sys.stderr)
+        return {}
+
+
+def cmd_rebind(a) -> None:
+    """书文用的号被账换成了别的号、原号在账里记 gone 且没人用 → 追加行把原号换回（缺省只报，--write 才写）。"""
+    from . import booktext as _BT
+    from . import rebind as _RB
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = _BT.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json")
+    pend = _open_pending_u(a.book)
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend)
+    _n_rb = sum(int((d.get("via") or {}).get("rebind") or 0) for d in lines if d.get("src") == "rebind")
+    if _n_rb != len(rep["换回"]):         # 写的行与要换的格数对不上：直接拒写（三国志 13 册 6 格写了 5 行，WYG 12-25）
+        sys.exit(f"✗ 要换回 {len(rep['换回'])} 格，账行里只记了 {_n_rb} 个换回，不写")
+    bt = _BT.from_char(*r)
+    try:
+        _BT.check_revive(led.book, {int(x["u"]) for d in lines for x in d["lineage"] if x.get("revived")}, bt)
+    except _BT.ReviveInRetired as e:
+        sys.exit(f"✗ {e}")
+    print(json.dumps({"换回": len(rep["换回"]), "不动": len(rep["不动"]), "页": len(lines)}, ensure_ascii=False))
+    for x in rep["不动"][:20]:
+        print(f"  不动 {x['cell']} 书u{x['书u']} 账u{x['账u']}：{x['why']}", file=sys.stderr)
+    if a.out:
+        Path(a.out).write_text("格\t书u\t账u\t字\t去向\n" + "".join(
+            f"{x['cell']}\t{x['书u']}\t{x['账u']}\t{x['字']}\t换回\n" for x in rep["换回"]) + "".join(
+            f"{x['cell']}\t{x['书u']}\t{x['账u']}\t{x['字']}\t不动：{x['why']}\n" for x in rep["不动"]), encoding="utf-8")
+    if not a.write:
+        print("（干跑；加 --write 真写）")
+        return
+    if not lines:
+        return
+    import shutil
+    if getattr(led, "path", None) and Path(led.path).exists():
+        _bak = f"{led.path}.pre-rebind.{__import__('time').strftime('%Y%m%dT%H%M%S')}"
+        shutil.copyfile(led.path, _bak)
+        print(f"备份 {_bak}")
+    led.append(lines)
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": len(lines), "verify": errs[:5]}, ensure_ascii=False))
     if errs:
         sys.exit(1)
 
@@ -422,6 +793,12 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--local", action="store_true", help="用本机现行产物（已铺好这份包），不另取")
     q.add_argument("--no-push", action="store_true", help="只入本机账，不拉不推中心库")
     q.add_argument("--reconfirm", action="store_true", help="这个包已对过账也再记一笔带时间的（重标 main 后自检才不报缺）")
+    q.add_argument("--retire-list", default=None,
+                   help="只放行清单里的 u（每行第一列是 u）退号；清单外还有要退的号／页就照旧停（比 --allow-retire 整册放行稳）")
+    q.add_argument("--allow-non-main", action="store_true",
+                   help="包标签不是现行 main 包也入账（备选包入账用；行的 src 带 +non-main 留记录）。缺省拦下")
+    q.add_argument("--allow-retire", action="store_true",
+                   help="放行：这份包会让账里已有的号合并／消失（缺省停下，防旧包盖新账；人工核过再加）")
 
     q = s.add_parser("audit", help="自检：有账的书每册现行 main 包入过账没有；--submit 给缺的交 uidsync 单")
     q.add_argument("--submit", action="store_true", help="给缺的册交 uidsync 单（同册同标签只跑一次）")
@@ -432,9 +809,17 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None, help="只入这些页（如 1-20,33）")
     q.add_argument("--dry-run", action="store_true", help="只算不写")
     q.add_argument("--force", action="store_true", help="cells_sha 没变也重入一行")
+    q.add_argument("--label", default=None, help="--products 指的包的标签（要是已标 main 的包）；账行记 label，推库闸（uid_push_gate）凭它认是 main 包入的账；不给的行推库会被拦")
     q.add_argument("--book-text", default=None, metavar="仓",
                    help="参考这份 book-text 已发的号（缺省按 GUJI_BOOK_TEXT 找，找不到就不参考）")
     q.add_argument("--no-book-text", action="store_true", help="不参考 book-text，只看账")
+    q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
+    q.add_argument("--skip-shift-suspect", action="store_true",
+                   help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
+    q.add_argument("--strict-shift-pins", action="store_true",
+                   help="严格模式（单子带 GUJI_REVGATE_STRICT=1 也开）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
+    q.add_argument("--shift-revs", metavar="auto|旧rev[:新rev]", help="平移直接从页表算：旧 rev 按各页账行时间自动对页表 rev 历史（auto），人填数字只核对、对不上就停；新缺省取最新正式版；只认单一 crop，缩放旋转报错")
+    q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 
     q = s.add_parser("init", help="用 book-text 现行 char＋cord 建第一份账")
     common(q)
@@ -453,6 +838,24 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("pairs", nargs="+", metavar="旧u:新u", help="如 26626:34455（可多对）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
     q.add_argument("--write", action="store_true", help="真写（只追加一行册级记录 page=0）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("adopt-book-text", help="以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号：新号格、被顶掉的旧号去向、u_retired）；缺省只试算")
+    q.add_argument("book", help="cv 册（如 01）")
+    q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（要检出到要对的提交）")
+    q.add_argument("--char", default=None, help="直接给 char.json")
+    q.add_argument("--cell", action="append", metavar="页:列:格=u", help="只补点名的格（须与 book-text 一致）；缺省自动找账上没有的 u")
+    q.add_argument("--pages", default=None, help="只看这些页，如 29,31,71-80")
+    q.add_argument("--allow-gone", default=None, metavar="u,u", help="被顶掉的旧号在 book-text 里没去处、也没记作废，人看图确认可退役的（逗号分隔）；缺省这种情况拒绝")
+    q.add_argument("--write", action="store_true", help="真写本地账（先备份、写后 verify）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rewrite-from-book-text", help="按 book-text 重写点名页的账行（撤回换包后同 u 换格／账有书无；要 main 包产物 --products；缺省只试算）")
+    q.add_argument("book", help="cv 册（如 04）")
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--pages", required=True, help="如 1,19,48")
+    q.add_argument("--products", default=None, help="main 包产物根（缺省按工作区）")
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("dedup-ids", help="本地账里 id 重复的行改名加 -r<n>（切回旧切分时旧版本入账写出的重复 id，推库被拦时用；缺省只报）")
@@ -496,7 +899,40 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--box", default=None, help="这格的框 x,y,w,h（cord 空间，可取旧 cord）")
     q.add_argument("--char", default=None, help="这格的字（记进账行 chars，字序列兜底用）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
+    q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("retire-plan", help="按现行 main 包重算要退的号，剔掉书文在用、还有裁定／待审／事件挂着的，出名单；缺省干跑，--write 只标 gone")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--label", default=None, help="包标签（缺省现行 main）")
+    q.add_argument("--products", default=None, help="产物根（缺省本机产物根）")
+    q.add_argument("-o", "--out", default=None, help="名单目录（可退.tsv、保留.tsv）")
+    q.add_argument("--write", action="store_true")
+    q.add_argument("--glyph-checked", action="store_true", help="刻例按 u 的引用人核过了（本命令没核）")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("retire-pages", help="空白页退号：点名页的现行号全记 gone（map 清空、cells_sha 不变，之后不重发）；书文在用／有裁定待审事件挂着的整页不退；缺省干跑，--write 先备份、写后 verify")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("pages", nargs="+", help="页号，可多个")
+    q.add_argument("--why", default="", help="看图依据、放行人（--write 时必给）")
+    q.add_argument("--central-checked", action="store_true", help="这些号在中心库 text_decision／pending_live 里按（册,u）查过没有挂着的（本命令只读本机文件，读不到中心库）")
+    q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("set-umax", help="把账 u_max 抬到 N（册级行，只增不改；book-text 已发的号高过账 u_max 时用，缺省只报）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("n", type=int)
+    q.add_argument("--why", default="")
+    q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rebind", help="书文的号被账换成了别的号、原号在账里记 gone 且没人用：追加行把原号换回（殿本抬头格，缺省只报）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--pages", default=None)
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("-o", "--out", default=None, help="清单 tsv")
+    q.add_argument("--write", action="store_true", help="真写（每页追加一行）；推库另跑 db push --only")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("show", help="看账：全册概况／一页／一格／一个 u 的来历")
@@ -571,6 +1007,23 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
     q.add_argument("-o", "--out", default=None, help="补不了的清单（jsonl）")
     q.add_argument("--ai", action="store_true", help="另补 AI 钉（level=ai 的 confirm、带 u、无框无档）：切分类升版整册重切后用，防按时间戳掉绑")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("anchor-shift", help="换图重拆后给平移页上带框的确认补新图坐标的锚（先 advance --shift-revs；缺省只报数）")
+    q.add_argument("book", help="册")
+    q.add_argument("--shift-revs", required=True, metavar="auto|旧rev[:新rev]", help="同 advance：旧 rev 按各条事件的裁决时间自动对页表 rev 历史（auto）；人填数字只核对，对不上就停")
+    q.add_argument("--write", action="store_true", help="真写 feedback/anchors/<册>.jsonl（只追加）")
+    q.add_argument("--count-only", action="store_true", help="只数：带框确认里锚还停在换图前坐标的条数（不互核、不写；-o 写清单）")
+    q.add_argument("-o", "--out", default=None, help="对不上、没写的清单（jsonl）；--count-only 时是需补锚的清单")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rehome-pins", help="换包前：把挂在并入别号／作废号上的人裁挪到新号（对旧、新 char 的对照表；缺省只报，--write 写迁移事件）")
+    q.add_argument("book", help="册")
+    q.add_argument("--old", required=True, help="现行 book-text 的 NN.char.json")
+    q.add_argument("--new", required=True, help="新包的 NN.char.json")
+    q.add_argument("--write", action="store_true", help="真写：挪的追加迁移事件（事件根加 ~h，原事件不动）")
+    q.add_argument("--pending", default=None, help="待审格址清单（每行一个 页:列:格），裁定字≠新格字但新格在待审里的也挪")
+    q.add_argument("-o", "--out", default=None, help="清单 tsv（含挪、不挪、没找到格、已挪）")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("check-u-report", help="本机各工作区跑 check-u，非 0 通知 CV0 和该书项目（只报不改；执行方定时用）")
@@ -1047,6 +1500,11 @@ def cmd_anchor_fill(a) -> None:
     books = a.books or sorted(set(pmap.values()) or {str(e.target.key).split(":", 1)[0] for e in raw if str(e.id).endswith(M.SUFFIX)})
     store = ProductStore()
     out, bads = {}, []
+    _r0 = M.anchor_exclude_rules(fb) if getattr(a, "ai", False) else None      # 全局名单读一次，对所有册用
+    if a.write and _r0 is not None:          # 写之前先核名单读得到（早于任何写入）
+        if _r0.get("missing"):
+            sys.exit(f"✗ 读不到补框排除名单 {_r0['missing']}：不写（不能把『没读到』当『没有要排除的』）。"
+                     "名单全局一份放中心库 corpus-base:config/anchor_fill_exclude.json（要令牌与网）；过渡期可用 env GUJI_ANCHOR_EXCLUDE_FILE 指到本地合并文件；名单存在但这本书没条目是正常的。")
     for b in books:
         mine = [e for e in raw if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
         if a.write:
@@ -1056,23 +1514,186 @@ def cmd_anchor_fill(a) -> None:
         if getattr(a, "ai", False):
             aipins = [e for e in log.iter_all(raw=True)
                       if pmap.get(str(e.target.key).split(":", 1)[0], str(e.target.key).split(":", 1)[0]) == b]
-            todo += M.boxless_ai_pins(aipins, patched, counts_as_pin)
+            from ..feedback.glyph_audit import voided_event_ids
+            _rules, _void = _r0, voided_event_ids()
+            if _rules.get("missing"):
+                print(f"⚠ 读不到补框排除名单 {_rules['missing']}：干跑照出，但 --write 会拒写", file=sys.stderr)
+            _ai = M.boxless_ai_pins(aipins, patched, counts_as_pin)
+            _skip = [(e, M.why_anchor_excluded(e, b, _rules, _void)) for e in _ai]
+            todo += [e for e, w in _skip if not w]
+            nou = M.boxless_ai_nou(aipins, patched, counts_as_pin)
+            for e, w in _skip:
+                if w:
+                    bads.append({"book": b, "event": e.id, "key": str(e.target.key), "u": (e.target.anchor or {}).get("u"), "why": f"排除：{w}"})
+            for e in nou:
+                bads.append({"book": b, "event": e.id, "key": str(e.target.key), "u": None, "why": "无框无 u 的 AI 事件：不补，退回待审（不要按旧格号 uid stamp）"})
+            if nou or any(w for _, w in _skip):
+                out.setdefault(b, {}).update({"无框无u的AI事件": len(nou), "排除": sum(1 for _, w in _skip if w)})
+        todo = list({e.id: e for e in todo}.values())          # 同一事件只补一次（人裁抄件和 AI 钉两路、重复读出都会让它出现两遍）
         if not todo:
             continue
         lines, bad = M.u_anchor_fill(b, todo, Ledger.load(b), store)
         bads += [{"book": b, **x} for x in bad]
         if a.write and lines:
-            f = fb / "anchors" / f"{b}.jsonl"
-            f.parent.mkdir(parents=True, exist_ok=True)
-            raw_txt = f.read_text(encoding="utf-8") if f.exists() else ""
-            with open(f, "a", encoding="utf-8") as fh:
-                if raw_txt and not raw_txt.endswith("\n"):
-                    fh.write("\n")
-                fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in lines)
-        out[b] = {"补": len(lines), "补不了": len(bad), **({"why": dict(Counter(x["why"] for x in bad))} if bad else {})}
+            M.append_anchor_lines(fb / "anchors" / f"{b}.jsonl", lines)
+        out.setdefault(b, {}).update({"补": len(lines), "补不了": len(bad), **({"why": dict(Counter(x["why"] for x in bad))} if bad else {})})
     if a.out and bads:
         Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bads), encoding="utf-8")
     _print(out)
+
+
+def cmd_rehome_pins(a) -> None:
+    """换包前对旧、新 char：挂在并入别号／作废号上的人裁挪到新号（swap/u_rehome.py；缺省只报，--write 写 ~h 迁移事件）。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog
+    from ..swap import booktext as B
+    from ..swap import u_rehome as RH
+    _ws(a)
+    old, new = json.loads(Path(a.old).read_text(encoding="utf-8")), json.loads(Path(a.new).read_text(encoding="utf-8"))
+    rows = B.cell_table_by_u(old, new)
+    if rows is None:
+        raise SystemExit("旧或新 char 有格没带 u，不能按 u 对（先 uid advance／adopt）")
+    new_by_addr = {x_a: x for x_a, x in B._chars(new)}
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True)]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs if e.kind == "confirm"}, M.books_table(fb))
+    pins = RH.pins_of(evs, lambda k: pmap.get(k.split(":", 1)[0], k.split(":", 1)[0]) == str(a.book))
+    pend = set(Path(a.pending).read_text(encoding="utf-8").split()) if a.pending else set()
+    res = RH.plan(rows, pins, new_by_addr, pend, B._same_fn() if hasattr(B, "_same_fn") else None)
+    cnt = {}
+    for x in res:
+        cnt[x["结果"]] = cnt.get(x["结果"], 0) + 1
+    print(f"{a.book}：挂空人裁 {len(res)} 条（{cnt}），用户人裁未处理 {len(RH.unresolved(res))}")
+    for x in RH.unresolved(res)[:20]:
+        print(f"  {x['old_cell']} u{x['u']} 「{x['shape']}」→ {x['new'] or '无格'} {x['原因']}")
+    if a.out:
+        Path(a.out).write_text(RH.tsv(res), encoding="utf-8")
+    if a.write:
+        r = RH.apply(res, {e.id: e for e in evs if e.kind == "confirm"}, log)
+        print(f"已写迁移事件 {r['挪']} 条：{r['files'][:3]}")
+
+
+def _fresh_chars(book: str, page: int, store) -> dict[str, str]:
+    """现行 char_decide 的 {"列:格": 字}；产物比现行切分旧（或没有）→ 空，不拿旧读数认格。"""
+    from .._cv import cells_step, page_key
+    key = page_key(page)
+    cut, dec = store.manifest(book, cells_step(book)).get(key), store.manifest(book, "char_decide").get(key)
+    if cut is None or dec is None or float(dec.ts) < float(cut.ts):
+        return {}
+    raw = store.read_raw(book, "char_decide", key) or {}
+    cols = (raw.get("char_decide") or raw).get("columns") or []
+    return {str(c["id"]).split(":", 2)[2]: c.get("char") for col in cols for c in col.get("chars") or [] if c.get("id")}
+
+
+def cmd_anchor_shift(a) -> None:
+    """换图重拆后：给平移页上带框的确认事件（人裁、AI 钉）补新图坐标的锚（先 `uid advance --shift-revs` 入账，再跑这个）。
+    框按两版页表的平移（右上原点：右缘、上缘）挪；再与 u 在新账行里对应的格互核，对不上不写、报出来。缺省只报数，--write 追加 feedback/anchors/<册>.jsonl。"""
+    from .. import u_migrate as M
+    from .._cv import EventLog, ProductStore, _cell_index, _cells_versions
+    from ..datastore import sources as S
+    from ..feedback.levels import counts_as_pin
+    from . import anchor_shift as AS
+    from .archive import ws_id, book_id as _bid
+    from .ledger import Ledger
+    from .source import page_cells_sha
+    _ws(a)
+    from .shift import auto_shifts, rev_history
+    o, _, n = a.shift_revs.partition(":")
+    expect = None if o in ("auto", "") else int(o.lstrip("rR"))
+    src = S._client()
+    bid, vol = _bid(ws_id()), S.norm_vol(str(a.book))
+    new_rev = int(n.lstrip("rR")) if n else S.revisions(src, bid, vol)[-1]
+    hist = rev_history(src, bid, vol, extra_rev=new_rev)
+    shifts, old_rev = {}, "auto"
+    log = EventLog()
+    fb = Path(log.events_dir).parent
+    evs = [e for e in log.iter_all(raw=True) if e.kind == "confirm" and e.target.unit == "cell" and counts_as_pin(e)]
+    pmap = M.prefix_books({str(e.target.key).split(":", 1)[0] for e in evs}, M.books_table(fb))
+    patch_box: dict[str, list] = {}
+    pf = fb / "anchors" / f"{a.book}.jsonl"
+    if pf.exists():
+        for ln in pf.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                d = json.loads(ln)
+                if (d.get("anchor") or {}).get("bbox"):
+                    patch_box[d["event"]] = d["anchor"]["bbox"]      # 后者覆盖（cv 同口径）
+    items = []
+    for e in evs:
+        k = str(e.target.key).split(":")
+        if len(k) != 4 or pmap.get(k[0], k[0]) != str(a.book):
+            continue
+        an = e.target.anchor or {}
+        bb = patch_box.get(e.id) or an.get("bbox")
+        if bb:
+            pg = int(k[1])
+            try:      # 按这条事件自己的裁决时间定旧 rev（12-22 已换过图的页，现行版不是裁决当时那版）
+                sh, used = auto_shifts(hist, new_rev, {pg: e.ts}, right=True, expect_old=expect)
+            except ValueError as ex:
+                sys.exit(f"✗ {e.id}：{ex}")
+            if pg in sh:
+                items.append({"event": e.id, "key": str(e.target.key), "ts": e.ts, "shape": (e.payload or {}).get("shape"),
+                              "u": an.get("u"), "page": pg, "bbox": bb, "shift": sh[pg], "old_rev": used[pg], "level": str((e.payload or {}).get("level") or "")})
+    led, store, memo = Ledger.load(a.book), ProductStore(), {}
+
+    def cells_of(page):
+        """现行切分的 {(列, 格, 左右): (框, 类)}；没有现行产物 → None。按框认格不靠账。"""
+        if page not in memo:
+            vs = _cells_versions(a.book, page, store)
+            memo[page] = _cell_index(vs[-1][3]) if vs and vs[-1][0] == "current" else None
+        return memo[page]
+
+    def cell_box(page, u):
+        idx = cells_of(page)
+        sha = page_cells_sha(a.book, page, store)
+        line = led.by_sha(page, sha) if sha else None
+        if line is None or idx is None:
+            return None, "本页没有现行切分产物或账里没有这份切分（先 uid advance --shift-revs）"
+        inv = {int(v): c for c, v in line["map"].items()}
+        cell = inv.get(int(u))
+        if cell is None:
+            return None, f"u{u} 不在本页现行账行"
+        _, _, col, rest = cell.split(":")
+        slot = rest.rstrip("abcdefghijklmnopqrstuvwxyz")
+        hit = idx.get((int(col), int(slot), rest[len(slot):]))
+        return (hit[0], cell) if hit else (None, f"现行切分里没有 {cell} 的框")
+
+    def match_box(page, bbox):
+        """现行切分里和这个框重合的格（按 iou 降序）＋现行读字；读字只认比现行切分新的 char_decide。"""
+        idx = cells_of(page)
+        if idx is None:
+            return []
+        hits = sorted(((AS._iou(bbox, box), col, slot, sub) for (col, slot, sub), (box, _k) in idx.items()), reverse=True)
+        chars = _fresh_chars(a.book, page, store)
+        out = []
+        for v, col, slot, sub in hits[:2]:
+            cid = f"{a.book}:{page}:{col}:{slot}{sub}"
+            out.append((v, cid, chars.get(f"{col}:{slot}{sub}")))
+        return out
+
+    if getattr(a, "count_only", False):      # 只数：哪些带框确认的锚还停在换图前的坐标（不互核、不写）
+        from collections import Counter as _C0
+        _print({"book": a.book, "new_rev": new_rev, "需补锚的带框确认": len(items), "按旧rev": dict(_C0(x["old_rev"] for x in items)),
+                "按级别": dict(_C0(str((x.get("level") or "")) for x in items)), "页数": len({x["page"] for x in items}),
+                "样例": [f"{x['key']} {x['event']} 旧r{x['old_rev']} 平移{x['shift']}" for x in items[:10]]})
+        if a.out:
+            Path(a.out).write_text("".join(json.dumps({k: v for k, v in x.items()}, ensure_ascii=False) + "\n" for x in items), encoding="utf-8")
+        return
+    rows, bad = AS.plan(items, shifts, cell_box, new_rev, old_rev, match_box=match_box)
+    if a.write and rows:
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        raw = pf.read_text(encoding="utf-8") if pf.exists() else ""
+        with open(pf, "a", encoding="utf-8") as fh:
+            if raw and not raw.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in rows)
+    if a.out and bad:
+        Path(a.out).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in bad), encoding="utf-8")
+    from collections import Counter as _C
+    _print({"book": a.book, "shift_pages": len({x["page"] for x in items}), "旧rev分布": dict(_C(x["old_rev"] for x in items)), "boxed_events": len(items), "补": len(rows), "对不上": len(bad),
+            "write": a.write, "new_rev": new_rev})
+    for x in bad[:20]:
+        print(f"⚠ {x['key']} {x['event']}：{x['why']}", file=sys.stderr)
 
 
 def cmd_checku_report(a) -> None:
@@ -1112,9 +1733,10 @@ def cmd_sync(a) -> None:
     from .promote import sync
     ws = str(Path(a.workspace).resolve()) if a.workspace else os.environ.get("GUJI_WORKSPACE")
     r = sync(a.book, a.label, ws, products="local" if a.local else a.products, push=not a.no_push,
-             reconfirm=a.reconfirm)
+             reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None),
+             allow_non_main=getattr(a, "allow_non_main", False))
     _print(r)
-    if r["status"] in ("pull_failed", "push_failed"):
+    if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main", "blocked_main_unreadable"):
         sys.exit(1)
 
 
@@ -1125,7 +1747,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "revive": cmd_revive, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

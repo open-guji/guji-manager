@@ -171,7 +171,7 @@ def char_boxes(page_chars, key_or_parts, ctx: int = 0):
 
 def crop_cell_by_key(key: str, page_img: np.ndarray, *, store=None, ctx: int = 0, pad: int = 0,
                      ink_fit: bool = False, mark: bool = False, out_h: int | None = None,
-                     box: str = "cell") -> np.ndarray | None:
+                     box: str = "cell", alt: bool = True) -> np.ndarray | None:
     """格号 `册:页:列:格` → 读产物取框 → `crop_cell`。取不到格 → None。
 
     `box`：画哪种框（Book 12-03 定：出标注页一律用 `'char'`；缺省 `'cell'` 保持旧行为，manager_api 与各线出页工具都在用）。
@@ -179,7 +179,9 @@ def crop_cell_by_key(key: str, page_img: np.ndarray, *, store=None, ctx: int = 0
     都按 W−1−x 镜像；`'char'` 读不到字框（没有 char_index 或这格无 `bbox_page`）→ None，不退回 cell。
 
     `page_img` 由调用方给，必须是**这一页的原图坐标系**的图（raw 原图，或与原图同尺寸的页图）；宽度 W 取它自己。
-    `ctx`：同列上下各取几格作上下文（>0 时 `mark` 缺省建议开，否则看不出哪格是本格）。"""
+    `ctx`：同列上下各取几格作上下文（>0 时 `mark` 缺省建议开，否则看不出哪格是本格）。
+    `alt`：缺省开——这一页收尾定下改用备选切法（row_segment `alt_cut`）的列，取备选格网的框（格号同号、位置不同；不开会裁到主切法同号格）。
+    关掉只为专门看主切法（切分复核对比两套格网）。"""
     from .._cv import steps  # noqa: F401  注册产物种类（单独用本函数时 store.read 才认得 cells）
     from .._cv import page_key
     from .._cv import parse_cell_key
@@ -192,12 +194,16 @@ def crop_cell_by_key(key: str, page_img: np.ndarray, *, store=None, ctx: int = 0
     store = store or ProductStore()
     if box == "char":
         from .._cv import chars_PageChars as PageChars  # noqa: F401
-        chars = store.read(book, "cell_shrink", page_key(page), "char_index")
+        from .._cv import read_view as _read_view      # alt_cut：备选列读备选那份（CV4 12-22）
+        chars = (_read_view(store, book, "cell_shrink", page_key(page), "char_index") if alt
+                 else store.read(book, "cell_shrink", page_key(page), "char_index"))
         if chars is None:
             return None
         own, near = char_boxes(chars, key, ctx)
     elif box == "cell":
-        cells = store.read(book, cells_step(book), page_key(page), CELLS_KIND)
+        from .._cv import read_view as _read_view
+        cells = (_read_view(store, book, cells_step(book), page_key(page), CELLS_KIND) if alt
+                 else store.read(book, cells_step(book), page_key(page), CELLS_KIND))
         if cells is None:
             return None
         own, near = cell_boxes(cells, key, ctx)

@@ -27,9 +27,9 @@ from .review.reasons import _default_are_variants, _load_layer, align_for_seed, 
 FOLD_GROUPS = ("己已巳", "日曰")
 #: 易混形近组（B 档）。取自 X03 报告里实测出现的对；A 档的折叠组先判，不在这里重复。
 NEAR_GROUPS = ("人入八", "一二三", "十士土干", "木本末未", "戊戌戍", "上卜", "宫官", "目日", "未末")
-TIERS = ("A", "B", "C", "D")
-TIER_NAME = {"A": "极难形近改了整理本", "B": "形近误读", "C": "其它不同字（多为异体表漏）", "D": "整理本无字"}
-TIER_CAP = {"A": 40, "B": 90, "C": 40, "D": 153}      # 报告里每档最多列几格（B、D 全列，A、C 抽头部）
+TIERS = ("A", "B", "C", "D", "E")
+TIER_NAME = {"A": "极难形近改了整理本", "B": "形近误读", "C": "其它不同字（多为异体表漏）", "D": "整理本无字", "E": "异体分类器放行（pair_clf，用户未验收，按待审）"}
+TIER_CAP = {"A": 40, "B": 90, "C": 40, "D": 153, "E": 100}      # 报告里每档最多列几格（B、D 全列，A、C 抽头部）
 
 
 def _same_group(groups, a: str, b: str) -> bool:
@@ -74,7 +74,10 @@ def book_text_char(book_text: Path, text_id: str, chapter: str) -> Path | None:
     return hits[0] if hits else None
 
 
-def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
+from .pair_clf_gate import unaccepted as unaccepted_pair_clf
+
+
+def pack_signals(products_dir: Path, book: str, ws_id: str | None = None) -> dict[str, dict]:
     """产物包里每格的整理本字、本次放行字、通道、来源：``{cell: {ref, char, channel, prov}}``（cell 不带册前缀）。"""
     root = Path(products_dir) / book
     out: dict[str, dict] = {}
@@ -89,24 +92,39 @@ def pack_signals(products_dir: Path, book: str) -> dict[str, dict]:
                 ref[c["id"]] = c["ref_char"]
         for col in seed.get("columns", []):
             for ch in col.get("chars", []):
-                out[ch["id"].split(":", 1)[1]] = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
-                                                  "channel": ch.get("channel") or "", "prov": ch.get("provenance") or ""}
+                sg = {"ref": ref.get(ch["id"]), "char": ch.get("char"),
+                      "channel": ch.get("channel") or "", "prov": ch.get("provenance") or "",
+                      "pin_level": (ch.get("evidence") or {}).get("pin_level")}
+                if unaccepted_pair_clf(ch, ws_id):         # 没给书 id＝一律未验收（名单空时的保守口径）；给了才认该书该对过关清单
+                    sg["pair_clf"] = True
+                out[ch["id"].split(":", 1)[1]] = sg
     return out
 
 
-def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[str, dict], are_variants=None) -> dict:
-    """``{"rows": [...], "n_changed", "n_human", "n_same_ref", "n_variant"}``；rows 只含 A–D 档的机器改字。"""
+def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[str, dict], are_variants=None,
+                ai_pins: frozenset[str] | None = None) -> dict:
+    """``{"rows": [...], "n_changed", "n_human", "n_human_unsplit", "n_ai_pin", "n_same_ref", "n_variant"}``；rows 只含 A–D 档的机器改字。
+
+    产物把 AI 钉也标 provenance=human。``ai_pins``（``pin_level.ai_pin_keys``，键同产物格 id）给了：AI 钉不算人裁，按机器改字分档；
+    没给：标 human 的格记 ``n_human_unsplit``（分不出 AI 钉）、不计入 ``n_human``，也不列档。"""
     rows: list[dict] = []
-    n_changed = n_human = n_same = n_var = 0
+    n_changed = n_human = n_same = n_var = n_unsplit = n_ai = 0
+    from .pin_level import HUMAN_UNSPLIT, human_kind
     for a in sorted(set(old) & set(new)):
         if old[a] == new[a]:
             continue
         n_changed += 1
         s = sig.get(a) or {}
-        if s.get("prov") == "human":
+        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"))
+        if k == "human":
             n_human += 1
             continue
-        t = tier(old[a], new[a], s.get("ref"), are_variants)
+        if k == HUMAN_UNSPLIT:
+            n_unsplit += 1
+            continue
+        if k == "ai":
+            n_ai += 1                       # AI 钉不是人裁：往下按机器改字分档
+        t = "E" if s.get("pair_clf") else tier(old[a], new[a], s.get("ref"), are_variants)   # 分类器放行未验收：不当机器放行，单列一档
         if t is None:
             if new[a] == s.get("ref"):
                 n_same += 1
@@ -115,7 +133,17 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             continue
         rows.append({"book": book, "cell": a, "tier": t, "old": old[a] or "□", "new": new[a] or "□",
                      "ref": s.get("ref") or "", "channel": s.get("channel", "")})
-    return {"rows": rows, "n_changed": n_changed, "n_human": n_human, "n_same_ref": n_same, "n_variant": n_var}
+    return {"rows": rows, "n_changed": n_changed, "n_human": n_human, "n_human_unsplit": n_unsplit, "n_ai_pin": n_ai,
+            "n_same_ref": n_same, "n_variant": n_var}
+
+
+def _events_dir(ws: Path):
+    try:
+        from .datastore.workcopy import data_dir
+        d = data_dir(Path(ws)) / "feedback" / "events"
+        return d if d.is_dir() else None
+    except SystemExit:
+        return None
 
 
 def audit_book(ws: Path, book: str, book_text: Path, text_id: str) -> dict | None:
@@ -134,8 +162,9 @@ def audit_book(ws: Path, book: str, book_text: Path, text_id: str) -> dict | Non
     old = old_char_from_git(Path(book_text), bt.relative_to(book_text))
     if old is None:
         return None
+    from .pin_level import ai_pin_keys
     res = audit_cells(book, _cells(old), _cells(json.loads(new_path.read_text(encoding="utf-8"))),
-                      pack_signals(pack_dir, book), _default_are_variants())
+                      pack_signals(pack_dir, book), _default_are_variants(), ai_pin_keys(text_id, events_dir=_events_dir(ws)))
     res["rev"] = plan.get("rev")
     return res
 
@@ -152,10 +181,15 @@ def render(results: dict[str, dict], title: str = "机器改字抽检表") -> st
         L.append(f"| {book} | {r['n_changed']} | {r['n_human']} | {r['n_same_ref']} | {r['n_variant']} | "
                  + " | ".join(str(c[t]) for t in TIERS) + " |")
         allrows += r["rows"]
+        tot.update({"n_human_unsplit": r.get("n_human_unsplit", 0), "n_ai_pin": r.get("n_ai_pin", 0)})
         tot.update({"n_changed": r["n_changed"], "n_human": r["n_human"], "n_same_ref": r["n_same_ref"],
                     "n_variant": r["n_variant"], **{t: c[t] for t in TIERS}})
     L.append(f"| **合计** | {tot['n_changed']} | {tot['n_human']} | {tot['n_same_ref']} | {tot['n_variant']} | "
              + " | ".join(str(tot[t]) for t in TIERS) + " |")
+    if tot["n_human_unsplit"]:
+        L += ["", f"> 另有 {tot['n_human_unsplit']} 格产物标人裁，**分不出其中的 AI 钉**（没读到中心库裁定），未计入「人裁定」也未列档。"]
+    if tot["n_ai_pin"]:
+        L += ["", f"> 其中 {tot['n_ai_pin']} 格产物标人裁、实为 AI 钉（level=ai），已按机器改字分档。"]
     for t in TIERS:
         rows = [x for x in allrows if x["tier"] == t]
         if not rows:

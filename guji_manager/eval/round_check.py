@@ -35,6 +35,7 @@ from functools import lru_cache
 
 from collections import Counter
 from pathlib import Path
+import re
 
 from .._cv import default_dataset_root
 from .._cv import imread as cv_imread
@@ -63,7 +64,7 @@ def _light(v: float | None, green: float, yellow: float) -> str:
 
 
 def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
-    """用户 confirm 事件 → {字位: 字形}，后裁覆盖先裁。
+    """人裁 confirm 事件（按 level 认，`levels.is_human_truth`）→ {字位: 字形}，后裁覆盖先裁。
 
     ⚠️ **按事件 `ts` 排，不按文件名**（2026-09-07 修）。批次文件名是
     `<book>-<页段>-decide.jsonl`，字典序里数字排在字母前：
@@ -84,6 +85,7 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
     也要说清楚是**哪个目录**空的，不能悄悄回一个空字典让人当成「零人审」。
     """
     import sys as _sys
+    from ..feedback.levels import is_cluster_click, is_human_truth
     if root is not None:
         d, src = root / "feedback" / "events", str(root / "feedback" / "events")
     else:
@@ -108,7 +110,9 @@ def load_verdicts(book: str, root: Path | None = None) -> dict[str, str]:
         key = ((e.get("target") or {}).get("key") or "")
         if not (key[3:] if key.startswith("v2:") else key).startswith(prefix):
             continue
-        if e.get("actor") == "user" and e.get("kind") == "confirm"                     and pl.get("v") == "confirm" and pl.get("shape"):
+        if is_cluster_click(e):      # 整簇点选不是逐格真值（12-24，CV0 定；放行和人裁级别不变，只影响评测取数）
+            continue
+        if is_human_truth(e) and e.get("kind") == "confirm" and pl.get("v") == "confirm" and pl.get("shape"):   # 按 level 认人裁（12-22）
             evs.append((e.get("ts") or "", e.get("batch") or "",
                         e.get("seq") or 0, key, pl["shape"]))
     out: dict[str, str] = {}
@@ -214,6 +218,31 @@ def accuracy(book: str, pages: list[int], store=None) -> dict:
             "self_evident": ng - ni, "errors": errors[:10]}
 
 
+from ..uid.source import LEFT_SOLO_FLAG, parse_left_solo   # noqa: E402,F401  列旗格式只在 uid.source 一处定义
+
+
+def _left_solo_cols(st, book: str, pk: str) -> dict[int, list[tuple[int, int]]]:
+    """这一页各列的只左行格段（列号 → [(首, 末)]）。读不到切分产物、旧 cv 没有这面旗都返回空表（照旧按 a／b 格数差查）。"""
+    try:
+        cells = st.read(book, "row_segment", pk, "cells")
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict[int, list[tuple[int, int]]] = {}
+    for c in (getattr(cells, "columns", None) or []):
+        rs = parse_left_solo(getattr(c, "flags", None))
+        if rs:
+            out[c.col] = rs
+    return out
+
+
+def is_left_solo_seg(ranges, slots, na: int, nb: int) -> bool:
+    """真的只有左行的段：这段所有格都落在列旗标的格段里、右行一格都没有、左行有格。
+    只限旗标的那几段，不是整列豁免；右行本该有却整段丢了的（没旗）仍按丢字报。"""
+    if not ranges or na != 0 or nb <= 0:
+        return False
+    return all(any(lo <= int(x) <= hi for lo, hi in ranges) for x in slots)
+
+
 def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
     """夹注（雙行小注）两把尺子：**人审率**与**丢字率**。
 
@@ -260,6 +289,7 @@ def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
         a = read_decide(st, book, page_key(pg))
         if a is None:
             continue
+        left_solo = _left_solo_cols(st, book, page_key(pg))
         for cc in a.columns:
             jz = [r for r in cc.chars if r.sub]
             if not jz:
@@ -286,6 +316,8 @@ def jiazhu_rates(book: str, pages: list[int], store=None) -> dict:
                     # a/b 两半的格数差 >1 = 漏了半格（正常奇数字尾差 1）
                     na = sum(1 for r in rs if r.sub == "a")
                     nb = sum(1 for r in rs if r.sub == "b")
+                    if is_left_solo_seg(left_solo.get(cc.col), seg, na, nb):     # 左行单行小注：cv 标了列旗，右半本来就空，不是漏半格
+                        continue
                     if abs(na - nb) > 1:
                         n_lost += 1
                         lost.append({"page": pg, "col": cc.col,

@@ -23,6 +23,7 @@ def test_on_promote_skips_non_volume(capsys, monkeypatch):
 
 
 def test_on_promote_reports_missing_env(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(OL, "auto_land_held", lambda ws: None)      # 本测试不看暂缓表
     monkeypatch.delenv("GUJI_DATA_TOKEN_PROD", raising=False)
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
     _landed(tmp_path)
@@ -58,6 +59,42 @@ def test_on_promote_skips_never_landed_book(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
     OL.on_promote("vol13", "lbl", ws=str(tmp_path))
     assert called
+
+
+def test_on_promote_lands_when_items_on_site_without_local_landed(tmp_path, monkeypatch, capsys):
+    """本机没 landed.json（上次 land 在别的机器），但数据目录里已有这册待审条目：算上过站，照常自动 land（ZM 12-03 殿本 43 册）。"""
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
+    monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
+    monkeypatch.delenv("GUJI_AUTO_LAND_FIRST", raising=False)
+    monkeypatch.setattr(OL, "items_on_site", lambda bid, ch, ws: True)
+    called = []
+    monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
+    OL.on_promote("vol13", "lbl", ws=str(tmp_path))
+    assert called and "不自动 land" not in capsys.readouterr().out
+
+
+def test_items_on_site_reads_data_dir(tmp_path, monkeypatch):
+    import sys
+    import types
+    fake = types.ModuleType("guji_manager.datastore.workcopy")
+    fake.data_dir = lambda ws: tmp_path / "data"
+    monkeypatch.setitem(sys.modules, "guji_manager.datastore.workcopy", fake)
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False
+    p = tmp_path / "data" / "feedback" / "lists" / "pending" / "bid0000000" / "13.items.jsonl"
+    p.parent.mkdir(parents=True)
+    p.write_text("", encoding="utf-8")
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False          # 空文件不算
+    p.write_text('{"id": "pi_1"}\n', encoding="utf-8")
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is True
+    fake.data_dir = lambda ws: (_ for _ in ()).throw(SystemExit("没有 .central.json"))
+    assert OL.items_on_site("bid0000000", "13", str(tmp_path)) is False           # 认不出工作区：当没上过站，不抛
+
+
+def test_relanding_hint_order():
+    h = OL.relanding_hint("43", "96mid1ogzk", "/ws")
+    assert h.index("guji uid sync 43") < h.index("guji land 43") and "--apply" in h and "--audit 43" in h
 
 
 def test_on_promote_starts_detached_job(tmp_path, monkeypatch, capsys):
@@ -132,10 +169,13 @@ def _follow_env(monkeypatch, tmp_path, rows, landed=None):
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r"); monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
     monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path)); monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
     monkeypatch.delenv("GUJI_AUTO_LAND_TEXT", raising=False)
+    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "0")     # 这组测只看条目对账；book-text 跟包另有专测
     monkeypatch.setattr(OL, "ident", lambda v, w=None: ("bid0000000", "005"))
     monkeypatch.setattr(OL, "_packs", lambda *a: rows)
     monkeypatch.setattr(OL, "landed_pack", lambda v, w: landed)
     calls = []
+    import guji_manager.uid.promote as UP
+    monkeypatch.setattr(UP, "sync", lambda v, label, ws, **k: (calls.append(["uid-sync", v, label]), {"status": "synced"})[1])
     class R:
         returncode = 0
     monkeypatch.setattr(OL.subprocess, "run", lambda cmd, **k: (calls.append(cmd), R())[1])
@@ -150,6 +190,7 @@ def test_follow_main_lands_instead_of_republish(capsys, monkeypatch, tmp_path):
     assert any("pack fetch 005 --label L2" in f for f in flat)
     land = [c for c in calls if "land" in c]
     assert land and "--apply" in land[0] and "--text-id" in land[0] and "bid0000000" in land[0] and "--text-apply" not in land[0]
+    assert calls.index(["uid-sync", "005", "L2"]) < calls.index(land[0])        # 先按新 main 入账再 land（ZM 12-03）
     assert not any("republish" in f or "proof_cycle" in f or "proofing-sync" in f for f in flat)
 
 
@@ -191,3 +232,62 @@ def test_landed_pack_same_path_as_land(tmp_path):
     assert OL.landed_pack("vol13", str(tmp_path)) == "p1"
     f.write_text("", encoding="utf-8")                  # 0 字节当没落过
     assert OL.landed_pack("vol13", str(tmp_path)) is None
+
+
+def test_follow_main_swaps_text_and_reports_gap(capsys, monkeypatch, tmp_path):
+    """标 main 后 book-text 没跟上：自动换包；换不了就打 ⚠、写 text_gap.json、退出码 5（12-20 史記 30 册）。"""
+    import json as _json
+    from guji_manager.swap import main_audit as MA
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}], landed="L2")
+    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "1")
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "synced", "why": "pushed；1 页 100 格"})
+    assert OL.follow_main("005", str(ws)) == 0 and "对账 synced" in capsys.readouterr().out
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "blocked", "why": "guard-stop"})
+    assert OL.follow_main("005", str(ws)) == 5
+    out = capsys.readouterr().out
+    assert "⚠ 005: book-text 没跟上 main 包 L2" in out
+    assert _json.loads((ws / "reports" / "005" / "_land" / "text_gap.json").read_text())["status"] == "blocked"
+    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "ok", "why": ""})
+    assert OL.follow_main("005", str(ws)) == 0 and not (ws / "reports" / "005" / "_land" / "text_gap.json").exists()
+
+
+def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
+    """全上古文（GUJI-862）和换包暂停的三史：标 main 不自动 land，即使数据目录里有待审条目文件。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: 98y4ks162q\n", encoding="utf-8")
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD", raising=False)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "none"))     # 本机没书文仓：只看暂缓表
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r")
+    monkeypatch.setattr(OL, "items_on_site", lambda bid, ch, w: True)
+    monkeypatch.setattr(OL, "ident", lambda book, w=None: ("bid0000000", "01"))
+    called = []
+    monkeypatch.setattr(OL.subprocess, "Popen", lambda *a, **k: called.append(a))
+    OL.on_promote("001", "lbl", ws=str(ws))
+    assert not called and "暂缓表" in capsys.readouterr().out
+    assert OL.auto_land_held(str(ws))
+    monkeypatch.setenv("GUJI_AUTO_LAND_HOLD", "-98y4ks162q")
+    assert OL.auto_land_held(str(ws)) is None
+    (ws / "workspace.yaml").write_text("id: 988g25ri0x\n", encoding="utf-8")
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD")
+    assert OL.auto_land_held(str(ws))
+    (ws / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
+    assert OL.auto_land_held(str(ws)) is None
+
+
+def test_auto_land_held_when_book_not_in_book_text(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: 96mid1ogzk\n", encoding="utf-8")
+    bt = tmp_path / "bt"
+    (bt / "Book").mkdir(parents=True)
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(bt))
+    monkeypatch.delenv("GUJI_AUTO_LAND_HOLD", raising=False)
+    assert "没发布" in OL.auto_land_held(str(ws))           # 书文仓没这本书：缺省不自动 land
+    (bt / "Book" / "g" / "z" / "k" / "96mid1ogzk").mkdir(parents=True)
+    assert OL.auto_land_held(str(ws)) is None               # 已在书文仓：照旧
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "none"))
+    assert OL.auto_land_held(str(ws)) is None               # 本机没书文仓：判不了，不拦

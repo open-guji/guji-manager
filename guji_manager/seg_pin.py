@@ -392,7 +392,8 @@ def make_item(d: Draft, why: str, prev: dict | None = None) -> dict:
     hist.append({"ts": ts, "change": "updated" if prev else "created", "why": why})
     item = dict(prev or {})
     item.update({"id": d.item_id, "anchor": {"book": d.book, "page": d.page, "col": d.col},
-                 "expected": {**((prev or {}).get("expected") or {}), "cells": d.cells},
+                 # seg pin 写的一律是列图坐标的格网钉：原条目若是 layout=free（页面坐标），这个标记不能带过来，否则写完仍被格网链跳过
+                 "expected": {**{k: v for k, v in ((prev or {}).get("expected") or {}).items() if k != "layout"}, "cells": d.cells},
                  "status": "active", "label_origin": "human", "history": hist})
     item.setdefault("input", {})
     try:
@@ -524,6 +525,8 @@ def pin_shift(cells: list[dict], old_geom: dict, new_geom: dict) -> float | None
 def backfill_geom(item: dict, store=None) -> tuple[dict | None, str]:
     """一次性回填（11-26 CV0）：没有 geom 的老钉子，**现行列窗记录与钉子当时的底一致**（col_sha 相同）才补 geom
     ——这时现行几何就是当时的几何。→ (补好的新条目或 None, 说明)。不一致的不补（补了就把错坐标认成对的）。"""
+    if (item.get("expected") or {}).get("layout") == "free":
+        return None, "layout=free 钉（页面坐标），不需要 geom，跳过"
     old = (item.get("input") or {}).get("column_basis")
     if not old:
         return None, "没记上游底"
@@ -606,7 +609,8 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
     content_x = tuple(cc.content_x) if cc is not None and cc.content_x else None
     prev = next((r for r in read_items(items_path())
                  if r.get("id") == f"{book}:{page}:{col}" and r.get("status") == "active"), None)
-    if prev is not None:
+    free_prev = prev is not None and (prev.get("expected") or {}).get("layout") == "free"
+    if prev is not None and not free_prev:
         cells = [dict(c) for c in prev["expected"]["cells"]]
         if content_x is None:
             content_x = (min(c["x0"] for c in cells), max(c["x1"] for c in cells))
@@ -615,16 +619,60 @@ def draft_from_data(book: str, page: int, col: int, store=None) -> tuple[Draft, 
         if cc is None:
             raise PinError(f"{book} p{page} 没有 row_segment 产物或没有第 {col} 列：先 products pack fetch，或用 --ys 从零写")
         cells = [{"slot": int(c.slot), "sub": c.sub,
-                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo") else "char",
+                  "kind": c.kind if c.kind in ("char", "jiazhu_a", "jiazhu_b", "jiazhu_solo", "blank") else "char",
                   "x0": round(float(c.x0), 1), "x1": round(float(c.x1), 1),
                   "y0": round(float(c.y0), 1), "y1": round(float(c.y1), 1)}
-                 for c in cc.cells if c.kind != "blank"]
+                 for c in cc.cells]          # 含 blank：整列钉列全这一列的格，cv 照钉子的格表切、钉里没有的格就没了
+        # （12-23 全上古文：草稿只列非 blank 格被照抄成整列钉，列从 25 格截成 15 格丢字，CV2／SGW）
         cells = _renumber(_groups(cells)) if cells else []
         src = "row_segment" + alt_note
+        if free_prev:
+            src += "（现有钉是 layout=free 页面坐标，不能拿来起稿；写下去会换成列图坐标钉）"
     if content_x is None:
         raise PinError("拿不到本列内容宽：没有产物也没有已写的钉子")
     d = Draft(book, page, col, cells, content_x, src, [int(c["slot"]) for c in cells])
     return d, prev
+
+
+def product_cells(book: str, page: int, col: int, store=None) -> tuple[list[dict], bool] | None:
+    """现行 row_segment 产物里这一列的格 → (格表, 这一列产物本身是不是照钉子切的)；没有产物返回 None。给 `extent_problem` 用。"""
+    from ._cv import ProductStore, page_key
+    from ._cv import steps as _s  # noqa: F401
+    try:
+        st = store or ProductStore()
+        pc = st.read(book, "row_segment", page_key(page), "cells")
+        cc = None if pc is None else next((c for c in pc.columns if c.col == col), None)
+    except Exception:  # noqa: BLE001
+        return None
+    if cc is None:
+        return None
+    cells = [{"slot": int(c.slot), "kind": c.kind, "y0": float(c.y0), "y1": float(c.y1)} for c in cc.cells]
+    return cells, "manual_cells" in (getattr(cc, "flags", None) or [])
+
+
+MIDDLE_GAP_MIN = 3             # 钉格表中间没盖住的产物格 ≥ 这个数就当缺格（删一两个多切格不算）
+
+
+def extent_problem(pin_cells: list[dict], prod_cells: list[dict]) -> str | None:
+    """钉子的格表没盖住产物里这一列的范围：整列钉是「这一列就这些格」，cv 只出钉里有的格，钉外的格（含 blank）整个丢掉
+    （12-23 全上古文 001:121:11 只钉第 25 格 blank，列从 25 格截成 1 格，CV2／SGW）。
+    产物里格心落在钉子范围（最上沿到最下沿）之外的格，就返回「缺哪些格」；合并、删中间的格不改范围，不报。"""
+    if not pin_cells or not prod_cells:
+        return None
+    top, bot = min(c["y0"] for c in pin_cells), max(c["y1"] for c in pin_cells)
+    out = [c for c in prod_cells if not (top <= (c["y0"] + c["y1"]) / 2 <= bot)]
+    if not out:
+        # 范围盖住了，但中间整段格没写（头几格＋末格 blank，中间 slot5–24 的 blank 丢了：12-24 全上古文 023:145:4 手写稿的老毛病）：
+        # 产物格心不落在任何钉格的 y 范围里、且这样的格 ≥3 个才报（删一两个多切的格、合并格不报）
+        gap = [c for c in prod_cells if not any(p["y0"] - 1.0 <= (c["y0"] + c["y1"]) / 2 <= p["y1"] + 1.0 for p in pin_cells)]
+        if len(gap) < MIDDLE_GAP_MIN:
+            return None
+        desc = "、".join(f"第 {c['slot']} 格（{c['kind']}）" for c in sorted(gap, key=lambda c: c["y0"])[:8]) + ("…" if len(gap) > 8 else "")
+        return (f"钉子的格表中间缺一整段：产物这一列有 {len(gap)} 格的位置没被钉里任何一格盖住：{desc}。整列钉要把这一列的格都写全"
+                f"（含 blank；--kind N=blank 标空格），cv 只出钉里有的格；确属有意加 --allow-partial \"理由\"")
+    desc = "、".join(f"第 {c['slot']} 格（{c['kind']}）" for c in sorted(out, key=lambda c: c["y0"]))
+    return (f"钉子只盖 y={round(top)}–{round(bot)}，产物这一列在范围外还有 {len(out)} 格：{desc}。整列钉要把这一列的格都写全"
+            f"（含 blank；--kind N=blank 标空格）；cv 只出钉里有的格，漏写的会丢。确属有意（如删掉列尾多切的格）加 --allow-partial \"理由\"")
 
 
 def overlay(d: Draft, before: list[dict], out: Path) -> Path | None:
@@ -653,4 +701,28 @@ def overlay(d: Draft, before: list[dict], out: Path) -> Path | None:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 220), 1)
     out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), img)
+    return out
+
+
+# ── 钉的格数多于真实字数（12-23 全上古文 001 25:5/7/9「按坐标换号」模型钉，空白处放了空格） ──
+INK_EMPTY = 0.03            # 格内墨占比低于它算空
+EMPTY_MIN = 4               # 空格至少这么多才提
+EMPTY_FRAC = 0.3            # 且占非 blank 格的这个比例以上
+INKED_MIN = 4               # 且至少有这么多有墨格（整列全空多半是白页／印章页，那是钉成 blank 的事）
+
+
+def empty_cell_pin_columns(columns: list[dict]) -> list[tuple[int, int, int]]:
+    """row_segment 产物里套了人钉（flags 含 manual_cells）的列，非 blank 格里墨占比<INK_EMPTY 的格太多：返回 [(列, 格数, 空格数)]。
+    产物里没有「不带钉」的格数（cv 整列替换，n_body_slots 取自钉），用格内墨比近似「钉比实际多放了格」；两本书回放（全上古文 001、全唐文 054／115）
+    阈值下：001 恰好抓出 25:5／7／9 三条已知坏钉，全唐文 054 0 条、115 2 条（待看图），所以只告警不拦。"""
+    out = []
+    for c in columns:
+        if "manual_cells" not in (c.get("flags") or []):
+            continue
+        cs = [x for x in c.get("cells") or [] if x.get("kind") != "blank"]
+        if not cs:
+            continue
+        lo = sum(1 for x in cs if (x.get("ink_ratio") or 0) < INK_EMPTY)
+        if lo >= EMPTY_MIN and lo / len(cs) >= EMPTY_FRAC and len(cs) - lo >= INKED_MIN:
+            out.append((c.get("col"), len(cs), lo))
     return out

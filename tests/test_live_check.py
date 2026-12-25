@@ -18,26 +18,30 @@ OKFILES = {"index.json", "1.char.json", "1.cord.json"}
 
 def _tbl(k=3):
     return {L.MANIFEST.format(text_id="x", vol="01"): (200, json.dumps({"items": [0] * k}).encode()),
-            L.SITE_PENDING.format(text_id="x", vol="001"): (200, b'{"success":true,"items":[1,2]}')}
+            }
+
+
+def _pending(text_id, vol):
+    return {"found": True, "cells": [1, 2]} if vol == "001" else {"found": False, "cells": []}
 
 
 def test_all_ok():
-    r = L.check_vol("x", CH, {"chapters": [{"n": 1, "text_version": "0.1.0"}]}, OKFILES, _get(_tbl()))
+    r = L.check_vol("x", CH, {"chapters": [{"n": 1, "text_version": "0.1.0"}]}, OKFILES, _get(_tbl()), _pending)
     assert all(ok for _, ok, _ in r), r
 
 
 def test_only_in_dev():
-    r = L.check_vol("x", CH, None, set(), _get(_tbl()))
+    r = L.check_vol("x", CH, None, set(), _get(_tbl()), _pending)
     assert not r[0][1] and "只在 dev" in r[0][2]
 
 
 def test_missing_files_and_chapter():
-    r = L.check_vol("x", CH, {"chapters": []}, {"index.json"}, _get(_tbl()))
+    r = L.check_vol("x", CH, {"chapters": []}, {"index.json"}, _get(_tbl()), _pending)
     assert not r[0][1] and "缺文件" in r[0][2] and "没登记" in r[0][2]
 
 
 def test_manifest_short_and_missing():
-    r = L.check_vol("x", CH, {"chapters": [{"n": 1}]}, OKFILES, _get(_tbl(k=2)))
+    r = L.check_vol("x", CH, {"chapters": [{"n": 1}]}, OKFILES, _get(_tbl(k=2)), _pending)
     assert not dict((n, ok) for n, ok, _ in r)["manifest"]
     r = L.check_vol("x", CH, {"chapters": [{"n": 1}]}, OKFILES, _get({}))
     d = {n: ok for n, ok, _ in r}

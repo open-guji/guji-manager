@@ -147,10 +147,13 @@ def test_step_payload_carries_pin_only_for_corpus_steps(tmp_path, monkeypatch):
     (tmp_path / "corpus" / "ref.txt").write_text("甲乙丙丁", encoding="utf-8")
     cp.build(tmp_path)                                  # v2：内容不同于 v1
     for sid in ("glyph_match", "rare_candidates", "context_decide", "align_ref", "seed_admit"):
-        assert "corpus" not in _self_payload(_step(sid), make_book(), "x")          # 没钉：键都不出现
+        # 没钉：旧 cv 键不出现；新 cv（fa8a88201，12-23）带活表内容哈希 unpinned-…（pairkind／形近字组登记表一改产物就过期）
+        up = _self_payload(_step(sid), make_book(), "x").get("corpus")
+        assert up is None or str(up).startswith("unpinned-")
         assert _self_payload(_step(sid), make_book(corpus=2), "x")["corpus"] == "corpus-v2"
     for sid in ("border_detect", "row_segment", "cell_shrink", "column_gate"):
         assert "corpus" not in _self_payload(_step(sid), make_book(corpus=2), "x")  # 几何步不受语料库升级影响
+        assert "corpus" not in _self_payload(_step(sid), make_book(), "x")          # 没钉的册，几何步也不带
     a = _self_payload(_step("glyph_match"), make_book(corpus=1), "x")
     b = _self_payload(_step("glyph_match"), make_book(corpus=2), "x")
     assert a != b

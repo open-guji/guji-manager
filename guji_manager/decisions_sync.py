@@ -16,7 +16,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from .decisions_client import DecisionsClient, DecisionError
+from .decisions_client import DecisionsClient, DecisionError, IdCollision
 
 PAGE = 1000
 FLUSH_ROWS = 20000                  # 内存里攒这么多行就落一次盘（殿本约 7.5 万行、每行约 1.5 KB）
@@ -97,6 +97,59 @@ def _save_state(root: Path, st: dict) -> None:
     os.replace(tmp, root / STATE)
 
 
+def _void_conn(branch: str):
+    from .datastore import d1conn
+    return d1conn, d1conn.connect(branch)
+
+
+def _void_max(ws: str, branch: str = "main") -> int | None:
+    """撤销留档（decision_void_log）里这个工作区现有的最大 seq；读不到返回 None。"""
+    try:
+        d1, conn = _void_conn(branch)
+        with d1.query_source("gm2/decisions-pull-void"):
+            r = conn.execute("SELECT max(seq) FROM decision_void_log WHERE ws = ?", (ws,)).fetchone()
+        return int(r[0] or 0)
+    except Exception:
+        return None
+
+
+def _void_since(ws: str, since: int, branch: str = "main") -> tuple[list[str], int] | None:
+    """seq > since 的撤销留档：返回（未恢复的被撤 id 列表，读到的最大 seq）；读不到返回 None（调用方不前进游标）。
+    恢复过的（restored_at 非空）不剔：restore 把行放回表里，会以新的 rowid 被增量取到。"""
+    ids: list[str] = []
+    last = since
+    try:
+        d1, conn = _void_conn(branch)
+        with d1.query_source("gm2/decisions-pull-void"):
+            while True:
+                rows = conn.execute("SELECT seq, id, restored_at FROM decision_void_log WHERE ws = ? AND seq > ? ORDER BY seq LIMIT 1000",
+                                    (ws, last)).fetchall()
+                for sq, i, rest in rows:
+                    last = max(last, int(sq))
+                    if not rest:
+                        ids.append(i)
+                if len(rows) < 1000:
+                    break
+    except Exception:
+        return None
+    return ids, last
+
+
+def _drop_ids(root: Path, ids: set[str]) -> int:
+    """把这些 id 的行从本机 decisions/<册>.jsonl 剔掉（整册空了删文件）；pending/ 不动。返回剔了几行。"""
+    n = 0
+    for path in sorted(root.glob("*.jsonl")):
+        have = _read_lines(path)
+        keep = [r for r in have if r.get("id") not in ids]
+        if len(keep) != len(have):
+            n += len(have) - len(keep)
+            if keep:
+                _write_rows(path, keep)
+            else:
+                path.unlink()
+    return n
+
+
 def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
     """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。
 
@@ -107,6 +160,29 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
     client = client or DecisionsClient(branch=branch)
     root, _ = _dirs(ws_dir, ws, branch)
     st = {"ws": ws, "branch": branch, "seq": 0} if full else _load_state(root, ws, branch)
+    # 撤销留档做增量删除（0.8.116）：中心库撤决定是硬删，rowid 只增不减，增量取不到；留档表有递增 seq，按本机记的 void_seq 取新留档剔本机旧行。
+    # 新工作区（seq=0，执行机每单清缓存就是这种）和 full：先取留档最大 seq 再拉表，拉下来的表已不含这些撤销，不用剔，也不整表重拉。
+    # 旧工作区没有 void_seq：从头重放整张留档（全库至多一两千行，只读两三页），不做整表；12-22 23:00Z 前的撤销没有留档，要核请手动 --full。
+    void_dropped = 0
+    void_note = ""
+    if branch == "main":
+        if full or int(st.get("seq") or 0) == 0:
+            mx = _void_max(ws, branch)
+            if mx is not None:
+                st["void_seq"] = mx
+        else:
+            legacy = st.get("void_seq") is None
+            got = _void_since(ws, int(st.get("void_seq") or 0), branch)
+            if got is None:
+                void_note = "读撤销留档失败，本次不前进游标"
+            else:
+                vids, vlast = got
+                if vids:
+                    void_dropped = _drop_ids(root, set(vids))
+                st["void_seq"] = vlast
+                _save_state(root, st)
+                if legacy:
+                    void_note = "旧工作区首次按留档重放；12-22 23:00Z 前的撤销没有留档，要核请 decision pull --full"
     new = files = 0
     buf: dict[str, list[dict]] = defaultdict(list)
     buffered = 0
@@ -144,7 +220,8 @@ def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: D
             break
     files += _merge_into_files(root, readers)
     pruned = _prune_local(root, alive) if full else 0
-    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned}
+    return {"ws": ws, "new_rows": new, "reader_rows": nreaders, "files_written": files, "seq": seq, "pruned": pruned,
+            "void_dropped": void_dropped, "void_seq": st.get("void_seq"), "void_note": void_note}
 
 
 def _prune_local(root: Path, alive: dict[str, set]) -> int:
@@ -164,6 +241,12 @@ def _prune_local(root: Path, alive: dict[str, set]) -> int:
     return n
 
 
+def _row_has_page_sha(r: dict) -> bool:
+    """pending 行／事件里有没有页状态戳（anchor.page_sha 或字符串形 cells_sha）。只用来在推库时报「无戳」的数，不拦。"""
+    a = ((r.get("target") or {}).get("anchor")) or r.get("anchor") or {}
+    return isinstance(a, dict) and bool(a.get("page_sha") or isinstance(a.get("cells_sha"), str) and a.get("cells_sha"))
+
+
 def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None,
                  dry_run: bool = False) -> dict:
     """本机 pending → 中心库。同 id 幂等，失败的文件原样留着，重跑即可。成功的行并进 decisions/<册>.jsonl（立刻可读），pending 文件删掉。"""
@@ -171,13 +254,15 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
     ws = ws or workspace_id(ws_dir)
     root, pend = _dirs(ws_dir, ws, branch)
     files = sorted(pend.glob("*.jsonl")) if pend.is_dir() else []
-    out = {"ws": ws, "files": len(files), "rows": 0, "inserted": 0, "failed": []}
+    out = {"ws": ws, "files": len(files), "rows": 0, "inserted": 0, "failed": [], "no_page_sha": 0}
     if not files:
         return out
     client = client or DecisionsClient(branch=branch)
+    from . import old_key_guard
     for f in files:
         rows = _read_lines(f)
         out["rows"] += len(rows)
+        out["no_page_sha"] += sum(1 for r in rows if isinstance(r, dict) and not _row_has_page_sha(r))
         if dry_run or not rows:
             continue
         try:
@@ -187,16 +272,44 @@ def push_pending(ws_dir: Path, ws: str | None = None, *, branch: str = "main", c
                     r["ws"] = ws
                 inputs.append(decision_submit_input(r))
             check_keys(inputs)
-            res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
+            conf = old_key_guard.check(ws, inputs, client, raise_=False)   # 旧格号重录／keep-human 没有 u：这几条不写，列单（12-25 殿本 06 册）
+            conf_ids = {str(b["id"]) for b in conf}
+            if conf:
+                lst = f.with_name(f.name + ".旧号重录.tsv")
+                lst.write_text("id\t册\t格号\tu\t字\t原因\t已有\n" + "".join(
+                    f"{b['id']}\t{b['book']}\t{b['cellKey']}\t{b['u']}\t{b['value']}\t{b['why']}\t{';'.join(b['with'])}\n" for b in conf), encoding="utf-8")
+                out.setdefault("old_key_conflicts", []).extend(conf)
+            inputs = [i for i in inputs if str(i.get("id")) not in conf_ids]
+            try:
+                res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"]) if inputs else {"inserted": 0, "rejected": []}
+            except IdCollision as ic:                  # 同 id 不同内容：这几条换成带内容指纹的新 id 再交，其余照旧（幂等）
+                from .event_ids import fp_id, row_content
+                bad_ids = set(map(str, ic.ids))
+                rid = {str(r_.get("id")): r_ for r_ in rows}
+                for i_ in inputs:
+                    if str(i_.get("id")) in bad_ids:
+                        old_ = str(i_["id"]); nid = fp_id(old_, *row_content(i_))
+                        i_["id"] = nid
+                        if old_ in rid:
+                            rid[old_]["id"] = nid
+                out.setdefault("reid", []).extend(sorted(bad_ids))
+                res = client.submit_many(inputs, by=CALLER["id"], caller_kind=CALLER["kind"])
         except (DecisionError, KeyError, ValueError) as e:
             out["failed"].append({"file": f.name, "error": str(e)[:300]})
             continue
         out["inserted"] += res["inserted"]
+        bad = rejected_ids(res) | conf_ids
+        ok_rows = [r for r in rows if str(r.get("id")) not in bad]
         by_book: dict[str, list[dict]] = defaultdict(list)
-        for r in rows:
+        for r in ok_rows:
             by_book[str(r.get("book") or "")].append(r)
         _merge_into_files(root, by_book)
-        f.unlink()
+        if bad:                              # 被拒的行不并进本机、不丢：pending 文件只留这几行，报出原因，改好再推
+            _write_rows(f, [r for r in rows if str(r.get("id")) in bad])
+            out.setdefault("rejected", []).extend(res.get("rejected") or [])
+            out["failed"].append({"file": f.name, "error": f"{len(bad)} 行被拒（中心库拒收见 rejected；旧号重录见 old_key_conflicts 与 .旧号重录.tsv），其余已写入；被拒行留在 pending"})
+        else:
+            f.unlink()
     return out
 
 
@@ -204,10 +317,25 @@ def submit_events(ws: str, events: list[dict], *, branch: str = "main", client: 
     """脚本直接交事件（不经本机 pending 文件）：事件 dict（cv 的 Event 信封）→ 表行 → ``submit-many``。给 land-web 这类「读票→写人裁」的快道用。
     同 id 幂等：重跑不会重复写。返回 {submitted, inserted}。"""
     from ._cv import decision_event_to_row, decision_submit_input
+    from .anchor_check import check_events
+    check_events(events)                     # 锚框对现行切分产物核一次（缺省告警，GUJI_ANCHOR_CHECK=reject 拒写；12-24 康熙镜像框教训）
     client = client or DecisionsClient(branch=branch)
     inputs = [decision_submit_input(decision_event_to_row(e, ws)) for e in events]
     check_keys(inputs)
-    return client.submit_many(inputs, by=by, caller_kind="script")
+    from . import old_key_guard
+    old_key_guard.check(ws, inputs, client)      # 旧格号重录：拒写（抛 OldKeyConflict，列单在消息里）
+    res = client.submit_many(inputs, by=by, caller_kind="script")
+    if res.get("rejected"):                  # 不静默丢行：调用方（land-web、divert）见异常就不动原文件
+        raise ValueError(f"{len(res['rejected'])} 条决定被中心库拒收：{res['rejected'][:5]}")
+    return res
+
+
+def rejected_ids(res: dict) -> set[str]:
+    """submit_many 回应里被拒行的 id（rejected 项可以是 {id, reason} 或直接是 id）。"""
+    out: set[str] = set()
+    for x in (res.get("rejected") or []):
+        out.add(str(x.get("id") if isinstance(x, dict) else x))
+    return out
 
 
 def check_keys(inputs: list[dict]) -> None:
@@ -215,6 +343,29 @@ def check_keys(inputs: list[dict]) -> None:
     miss = [i.get("id") for i in inputs if i.get("unit", "cell") == "cell" and not i.get("cellKey")]
     if miss:
         raise ValueError(f"{len(miss)} 条单字决定缺 cellKey（事件 target.key 为空）：{miss[:5]}")
+    check_target_ints(inputs)
+    from .decisions_client import check_target_required
+    for i in inputs:
+        check_target_required(i)
+
+
+def check_target_ints(inputs: list[dict]) -> None:
+    """信封里 ``extra._ev.target`` 的 page／col／slot 必须是整数（或没有）。夹注半格的 ``8a`` 只能在 key 里，
+    不能整个写进 slot：cv 读口 ``Event.model_validate`` 会炸，整本书的「准备人裁自检」都失败
+    （12-23 后汉书 sanshi-gold-1222 批，#31105 等）。提交前就拒，报出前 5 个 id。"""
+    bad = []
+    for i in inputs:
+        ev = (i.get("extra") or {}).get("_ev") if isinstance(i.get("extra"), dict) else None
+        t = ev.get("target") if isinstance(ev, dict) else None
+        if not isinstance(t, dict):
+            continue
+        for k in ("page", "col", "slot"):
+            v = t.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                bad.append(f"{i.get('id')}（target.{k}={v!r}）")
+                break
+    if bad:
+        raise ValueError(f"{len(bad)} 条决定的 target.page／col／slot 不是整数（夹注半格字母只能放 key，不能写进 slot）：{bad[:5]}")
 
 
 def refuse_events_path(out: str) -> None:

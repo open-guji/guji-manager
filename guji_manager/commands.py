@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_page_edges, cli_pagekinds_detect, cli_pins_sample, cli_book_check, cli_book_effective, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
-from . import pin_state, cli_launch, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, human_conflicts, land, round_check, ruling_hits, swap
-from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, land_web
+from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap
+from . import basis_supplement, pair_clf_watch
+from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
 from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
 from .uid import cli as _uid_cli
@@ -21,6 +22,9 @@ COMMANDS: dict = {
     **cli_cellvotes.COMMANDS,  # cellvotes（P2 第二批，原 cv cli_cellvotes：网站格级投票落事件）
     **cli_pick2.COMMANDS,      # pick2（二选一卡数据与收票，GM4 12-11）
     **cli_refvotes.COMMANDS,   # refvotes（参校本复核页点选落人裁事件，GM4 12-03）
+    **fmt_land.COMMANDS,      # fmt-land（网站判字卡「字外的框」票落进标注层，GM4 12-20）
+    **pair_clf_watch.COMMANDS,  # pair-clf-watch（异体分类器放行格被用户点成别字时自动停放，CV0 12-24，GM4）
+    **basis_supplement.COMMANDS,  # basis-supplement（给 AI 级事件补依据，CV0 12-24 令，GM4）
     **land_web.COMMANDS,       # land-web（网站待审票快道落定，GM4 12-05）
     **cli_decision.COMMANDS,   # decision（文本决定 text_decision 的薄命令行，Web 12-12）
     **cli_freeze.COMMANDS,     # freeze（P2 第二批，原 cv cli_freeze：冻结登记）
@@ -39,9 +43,14 @@ COMMANDS: dict = {
     **cli_new.COMMANDS,        # new（1b 新书仓初始文件）
     **cli_pins_sample.COMMANDS,  # pins-sample／pins-ingest（页钉位抽样与读回，GM1 12-06）
     **cli_book_check.COMMANDS,  # book-check（开书体检单自检，GM1 12-06）
+    **cli_config_lint.COMMANDS,  # config lint／new-book check（配置体检与开书首跑清单，WYG 12-20 P0-H）
     **cli_book_effective.COMMANDS,  # book-effective（云端导出册生效配置，GM2 12-09）
+    **cli_env_check.COMMANDS,   # env-check（只列环境变量有/无，GUJI-846，GM2 12-23）
     **cli_publish.COMMANDS,     # publish-batch（带节流、可重复调用的发站，GM4 12-06）
+    **cli_cut_health.COMMANDS,  # cut-health／cut-flip（只读产物包的切字体检，CV2 12-22）
     **cli_page_edges.COMMANDS,  # page-edges（页首末列字级比对，GM1 12-06）
+    **cli_juanti.COMMANDS,            # juanti-check：卷号连续性检查（QTW／GM2 12-24）
+    **cli_page_zero.COMMANDS,         # page-zero-check：整页清零检查（GM2 12-24）
     **cli_pagekinds_detect.COMMANDS,  # pagekinds-detect（开书体检自动探测目录页／表页，GM1 12-08）
     **cli_code.COMMANDS,       # code（书级代码，2026-11-09，cv v0.7.0）
     # P3 jobs（2026-11-04），原 cv jobs/cli.py
@@ -51,6 +60,7 @@ COMMANDS: dict = {
     **cli_runs.COMMANDS,       # rerun、pagekinds、cache、product（拆分 P4）
     **cli_launch.COMMANDS,     # launch（新书首发 prepare，GM4 11-28）
     **recut_precheck.COMMANDS,  # recut-precheck（重切前预检，GM4 12-06）
+    **cell_at.COMMANDS,        # cell at／cell gap（统一取格，GM2 12-24）
     **live_check.COMMANDS,     # live-check（「已上站」自检，GM4 12-06）
     **cli_closeout.COMMANDS,   # closeout（标 main 后收尾，A32 11-09）
     **swap.COMMANDS,           # swap（换单 driver，A32 11-05）
@@ -63,6 +73,8 @@ COMMANDS: dict = {
     **collect.COMMANDS,        # collect（收单快路：人裁直接落 book-text，不重放，A31 11-19）
     **land.COMMANDS,           # land（出包后收尾：待审条目对账，GM4 11-24）
     **ctx_ruling.COMMANDS,     # ctx-ruling（按格号＋字写终审文意裁定，原 ZM 会话脚本，A31 11-21）
+    **volkey.COMMANDS,         # vol-key（册号写法→两位册键＋发站 only 参数，WYG P0-F 12-21）
+    **near_wenyi.COMMANDS,   # near-wenyi（退回待审的形近易混对格一条龙，CV4 12-22）
     **wenyi_batch.COMMANDS,    # wenyi-batch（小批文意判字一条龙：prep／gate／finish，QTW 12-13）
     **human_conflicts.COMMANDS,  # human-conflicts（推库前跨批次人裁冲突，SJ 11-21）
     **ruling_hits.COMMANDS,    # rulings-hits（AI 文意裁定命中核对，A31 11-20）

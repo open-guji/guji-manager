@@ -9,6 +9,7 @@
     guji job wait <号>                       # 等到它结束（成功退出码 0）
     guji job cancel <号> | bump <号> [--priority 10] | retry <号>
     guji job work [--once] [--idle 分钟]     # 执行方：领单跑单（只在云端执行会话里用）
+    guji job guard [--minutes 9.5]          # 执行会话每轮唤醒跑：没执行方就起、前台守着（守着时才领新单）
     guji job init                            # 建表（幂等）
 
 连库：美国机任务库（JOBSDB_TOKEN＋JOBSDB_PASSWORD，guji_jobs 会自动载入）。提交人名字取 GUJI_JOBS_WHO（如 A24）。
@@ -30,8 +31,45 @@ _ICON = {"queued": "…", "running": "▶", "succeeded": "✓", "failed": "✗",
          "duplicate": "="}
 
 
-def _actor() -> str:
+#: 云会话、本机默认的主机名：不算「明确的名字」
+_DEFAULT_WHO = {"vm", "localhost", "localhost.localdomain", "ubuntu", "root"}
+
+
+def _require_worker_name() -> None:
+    """run-one（含 --detach）领单前要有明确的执行方名：GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名就退出码 4。
+    12-22：cc-B-9 起 run-one 没带名字，任务库里 worker 记成「vm」，派单器忙闲判断和同机检查对不上。
+    只管 run-one；自领的 `work`／守护起法不受影响。真要用默认名：GUJI_ALLOW_DEFAULT_WHO=1。"""
+    import socket
+    if os.environ.get("GUJI_ALLOW_DEFAULT_WHO") == "1":
+        return
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        print("✗ run-one 没有明确的执行方名（GUJI_JOBS_WHO 没设，或只是 vm／主机名），不领单。"
+              "先 export GUJI_JOBS_WHO=<本机名，如 cc-B-9> 再起（派单命令里要带 GUJI_JOBS_WHO 和 GUJI_SESSION_ID）", file=sys.stderr, flush=True)
+        sys.exit(4)
+
+
+def _cancel_actor(why: str, *, running: bool) -> str:
+    """取消／停下一张单的署名。没明确名字（GUJI_JOBS_WHO 没设、或只是 vm／localhost／本机主机名这类默认值）就拒绝；
+    撤在跑的单还要理由。名字和理由一起记进单子的 cancel 事件（12-22：#30283、#30381 在跑时被「vm」取消，查不出是谁）。"""
+    import socket
+    w = os.environ.get("GUJI_JOBS_WHO", "").strip()
+    if not w or w.lower() in _DEFAULT_WHO or w == socket.gethostname():
+        sys.exit("✗ 取消要有明确的名字：先 export GUJI_JOBS_WHO=<你的名字>（如 GM2、QTW），不能留空或用 vm／主机名；"
+                 "撤掉的是谁的单、谁撤的要查得到")
+    why = (why or "").strip()
+    if running and not why:
+        sys.exit("✗ 撤在跑的单要写理由：guji job cancel <号> --why \"一句话理由\"")
+    by = _actor()
+    return f"{by}（理由：{why}）" if why else by
+
+
+def _actor(strict: bool = False) -> str:
     """写操作（交单、取消、插队、重排）的署名；没设 GUJI_JOBS_WHO 时记成主机名（云会话都是「vm」，事后查不出是谁），提醒一句。"""
+    if strict and not os.environ.get("GUJI_JOBS_WHO") and os.environ.get("GUJI_ALLOW_ANON_SUBMIT") != "1":
+        # 12-22 近 600 张单里 87 张提交方记成「vm」（云会话主机名），完成通知发不出去、事后也查不出是谁（#30792／#30793／#30818）
+        sys.exit(f"✗ 没设 GUJI_JOBS_WHO，交单会记成主机名「{S.who()}」：完成通知发不出去、事后查不出是谁交的。"
+                 "请先 export GUJI_JOBS_WHO=<你在花名册里的名字>（如 CV2）再交；确实要匿名交（脚本、测试）设 GUJI_ALLOW_ANON_SUBMIT=1")
     if not os.environ.get("GUJI_JOBS_WHO"):
         print("⚠ 没设 GUJI_JOBS_WHO：这次操作在任务库里记成主机名「%s」，事后看不出是谁；"
               "请先 export GUJI_JOBS_WHO=<你的名字>（如 QTW）" % S.who(), file=sys.stderr)
@@ -85,8 +123,11 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--env", action="append", default=[], help="K=V，只收 GUJI_ 开头")
     s.add_argument("--params", default=None, help="guji pipeline --params 的 JSON")
     s.add_argument("--override", default=None, help='册配置片段 JSON（写进 book_overrides，运行时叠在册 yaml 上，不改文件不推库），如 \'{"cv_version":"0.5.21","corpus":23}\'')
+    s.add_argument("--shift-revs", action="append", default=[], metavar="册=旧rev[:新rev]",
+                   help="换图重拆的册：收尾补账按两版页表算平移（写进单子 shift_revs；runner 传 uid advance --shift-revs），如 12=5:6；可重复")
     s.add_argument("--compare-to", default=None, help="main｜包标签｜job:<号>")
     s.add_argument("--change", default=None, help="存包改动名（缺省 job<号>）")
+    s.add_argument("--no-main", default=None, metavar="原因", help="试跑／回放：新册首包也不自动标 main（只跑部分页、没跑到定字的单自动如此）")
     s.add_argument("--note", default=None)
     s.add_argument("--no-pack", action="store_true", help="跑完不存包")
     s.add_argument("--run", action="append", default=[], help="command／eval：一条 guji 命令（引号括起，可多次）")
@@ -104,13 +145,18 @@ def fill(p: argparse.ArgumentParser) -> None:
                    help="收轮检查：台账来源，缺省 auto＝交单时从 ai-team main 取最新（本机要有 ai-team 克隆或 gh）；也可给本地 TSV；none 不带")
     s.add_argument("--rc-set", action="append", default=None, metavar="KEY=VAL",
                    help="收轮检查：盖过执行机 workspace.yaml 的 round_check 段（可多次）：seg_defect=true、order=seg,group,lib、cov_min=0.9、lib_min=5")
-    s.add_argument("--rc-allow", default=None, help="收轮检查：seg premain 放行清单 TSV（本地文件，随单带上）")
+    s.add_argument("--rc-allow", default=None, help="收轮检查：放行清单 TSV（本地文件，随单带上；seg premain 与 seg gate 共用，闸只认册页列写死的行）")
     s.add_argument("--rc-body", action="store_true", default=None,
                    help="收轮检查：另出正文口径（按执行机 cv 册 YAML 的 page_kinds 扣非正文页，summary 多 pending_body）；缺省口径不变")
     s.add_argument("--batch", default=None,
                    help="批次名（缺省取环境变量 GUJI_JOBS_BATCH）：同一提交人同一批次的单全部结束后汇总通知一次；"
                         "任一条失败／拦下，收尾约 5 分钟即单独通知，不等整批。不进指纹")
-    s.add_argument("--priority", type=int, default=100, help="越小越先，缺省 100；插队给 10")
+    s.add_argument("--priority", type=int, default=None,
+                   help=f"越小越先；缺省走派单（{DEFAULT_PRIORITY}＝只接派单，排满 10 分钟没派出去放给自领机）；插队给 10；"
+                        "要让自领机立刻领给 100（或加 --self-claim）")
+    s.add_argument("--self-claim", action="store_true", help="明确只能自领：优先级 100，不等派单（同 --priority 100）")
+    s.add_argument("--dispatch-only", action="store_true",
+                   help="真的只要派单（你已建 dispatch.TARGET.<单号>）：排再久也不降给自领机")
     s.add_argument("--after", type=int, action="append", default=[], help="等这条任务成功后再跑（可多次）")
     s.add_argument("--again", action="store_true", help="同配置已跑过也再跑一次")
     s.add_argument("--no-base-check", action="store_true", help="不核 base 包在不在（缺省交单前查 R2，查到没有就拒）")
@@ -122,6 +168,17 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--waive-seg-fix", action="store_true",
                    help="豁免对版预检里的「切分修复版本下限」（文渊阁组 cv 低于 v0.11.15 也放行，只提示；其余对版项照核。"
                         "用于新修复带来别的回退、整批升不了的书；也可设环境变量 GUJI_SEG_FIX_WAIVE=1）")
+    s.add_argument("--waive-old-cv", action="store_true",
+                   help="豁免交单预检「已出 v0.1 的册拦 cv < 0.11」（旧 cv 只读 events、会丢 text_decision 里的人裁；确要用旧 cv 重放老册才加）")
+    s.add_argument("--waive-old-decisions", nargs="?", const="（没写理由）", default=None, metavar="理由",
+                   help="豁免交单预检「cv < 0.10.68 且中心库该册决定表有人裁」（旧 cv 读不到决定表、人判过的格回成机器字；确认这些人裁与本单无关才加；请写理由，记进单子的 waivers）")
+    s.add_argument("--waive-layout", default=None, metavar="理由",
+                   help="放行交单预检「--pipeline（缺省 keben_body_v2）的版式与册配置 layout 不一致」：确要覆盖册配置版式才用；请写理由，记进单子 waivers")
+    s.add_argument("--waive-no-geom", default=None, metavar="理由",
+                   help="放行交单预检「起跑步含 row_segment、本册有缺 geom 的整列钉」（row_segment 缺省拒切这些页）：已在册配置写 manual_nogeom: allow 或已补 geom 才用；请写理由，记进单子 waivers")
+    s.add_argument("--allow-noforce-replay", default=None, metavar="理由",
+                   help="放行交单预检「从 char_decide 起重放、没带 force、而该册在现行 main 后有新裁定」：新裁定不进指纹、"
+                        "定字收尾几步会整步跳过、包一字不差；确实不需要吃新裁定才写明理由放行")
     s.add_argument("--dry-run", action="store_true", help="只打印规整后的定义和指纹，不交（对版预检照做）")
 
     s = js.add_parser("ls", help="列任务")
@@ -137,6 +194,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("id", type=int)
     s.add_argument("--json", action="store_true")
     s.add_argument("--log", action="store_true", help="带最后一次的日志尾巴")
+    s.add_argument("--result", metavar="名字", default=None,
+                   help="把名叫这个的结果的 text 原样打出来（如 roundcheck 单的 columns_tsv、human_lost、pending_cells）")
     s.add_argument("--items", metavar="文件", default=None,
                    help="bench 单：把逐条结果（items.jsonl 全量）写到这个文件（- 为标准输出）；多份结果按顺序接在一起")
 
@@ -147,6 +206,11 @@ def fill(p: argparse.ArgumentParser) -> None:
     for name, h in (("cancel", "取消／停下"), ("retry", "失败、拦下、取消的重新排队")):
         s = js.add_parser(name, help=h)
         s.add_argument("id", type=int)
+        if name == "cancel":
+            s.add_argument("--why", default="", help="理由（撤在跑的单必填；记进单子记录）")
+    s = js.add_parser("set-min", help="改排队单的最低 manager 版本（X.Y.Z；不进指纹，只有排队中的能改）")
+    s.add_argument("id", type=int)
+    s.add_argument("version")
     s = js.add_parser("bump", help="改优先级（插队）")
     s.add_argument("id", type=int)
     s.add_argument("--priority", type=int, default=10)
@@ -158,8 +222,25 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--kinds", default=None, help="只接这些 kind，逗号分隔")
     s.add_argument("--dry-run", action="store_true", help="只打印要跑的命令（仍会领单、记库，测试分支上用）")
 
+    s = js.add_parser("run-one", help="派单：前台只认领并跑指定一单，跑完写回退出；领不到退出码 3（给中转站派单用）")
+    s.add_argument("id", type=int)
+    s.add_argument("--token", default=None, help="派单一次性确认码，领到后写进事件与 worker.note")
+    s.add_argument("--detach", action="store_true",
+                   help="脱离前台：后台起进程（新会话组、不受前台命令时限影响），立刻返回；之后用 run-one-wait 守到结束")
+    s = js.add_parser("run-one-wait", help="守 run-one --detach 起的单：最多等 --minutes 分钟；退出码 10＝还在跑（再调一次），0＝单成功，1＝单没成功，3＝没领到，11＝没找到这次 run-one")
+    s.add_argument("id", type=int)
+    s.add_argument("--minutes", type=float, default=5.0, help="最多等几分钟（缺省 5；超过 8 分钟按 8 算，留在会话前台命令时限内，环境变量 GUJI_RUNONE_WAIT_MAX_MIN 可改上限）")
+
+    s = js.add_parser("guard", help="执行方守护：没执行方就起一个，前台守着（会话每轮唤醒跑一次；守着时才领新单）")
+    s.add_argument("--minutes", type=float, default=9.5, help="前台守多久（缺省 9.5，留在单次命令 10 分钟内）")
+    s.add_argument("--idle", type=float, default=1440, help="自动起的执行方空闲几分钟退出（缺省 1440）")
+    s.add_argument("--ensure-only", action="store_true", help="只确保执行方在跑，立即返回")
+
     s = js.add_parser("board", help="把任务整理成表写进后台「重跑任务」栏（progress.metric）；--dry-run 只打印")
     s.add_argument("--dry-run", action="store_true")
+    js.add_parser("selfcheck", help="本机自检（不领单）：manager 版本、盘余、ML 环境和能力串（L2 编码器能否加载）、字体；退出码 0＝都过，1＝有没过的")
+    js.add_parser("update", help="把本机 manager／runner 检出更新到最新（受管检出才动；派单模式没有空闲轮询自更新，靠它或 run-one --detach 起前自动更新）")
+    js.add_parser("reap", help="收回租约过期的领单（失联的单回队列、改写 worker 为 stopped）；派单模式下没有自领机器顺带做，由派单服务定时跑")
     s = js.add_parser("workers", help="列执行方：谁在线、空闲还是在跑哪条")
     s.add_argument("--all", action="store_true", help="连已离线的也列")
 
@@ -179,6 +260,8 @@ def fill(p: argparse.ArgumentParser) -> None:
     x = ms.add_parser("drain", help="管理员：排空（不再领新单，跑完手上的）")
     x.add_argument("id")
     x = ms.add_parser("undrain", help="管理员：恢复领单")
+    x.add_argument("id")
+    x = ms.add_parser("unbackoff", help="管理员：解除自领机失联退避（2 小时内失联 ≥3 次且没跑成会停领 4 小时；此前的失联不再算）")
     x.add_argument("id")
     x = ms.add_parser("retire", help="管理员：退役（置排空并记备注，不删行）")
     x.add_argument("id")
@@ -206,6 +289,18 @@ def fill(p: argparse.ArgumentParser) -> None:
     s.add_argument("--limit", type=int, default=2000, help="最多取多少单")
     s.add_argument("--from-json", default=None, help="读 `guji_jobs ls --all --json` 的导出（不连库；没有逐次领单，退回任务级时间）")
     s.add_argument("--json", action="store_true")
+
+
+#: 交单缺省优先级（12-22 起走派单；出问题一处改回 100，或设 GUJI_JOBS_DEFAULT_PRIORITY=100）
+DEFAULT_PRIORITY = int(os.environ.get("GUJI_JOBS_DEFAULT_PRIORITY") or 1000)
+
+
+def submit_priority(a) -> int:
+    """--priority 明给就用（插队 10 等保持原样）；--self-claim＝100；否则 DEFAULT_PRIORITY。"""
+    p = getattr(a, "priority", None)
+    if p is not None:
+        return p
+    return 100 if getattr(a, "self_claim", False) else DEFAULT_PRIORITY
 
 
 def _spec_from_args(a) -> dict:
@@ -254,6 +349,8 @@ def _spec_from_args(a) -> dict:
     ov = {k: v for k, v in (("corpus", a.corpus), ("glyph_pin", a.glyph_pin)) if v is not None}
     if ov:
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **ov}
+    if getattr(a, "shift_revs", None):
+        raw["shift_revs"] = dict(x.split("=", 1) for x in a.shift_revs if "=" in x)
     if getattr(a, "override", None):
         raw["book_overrides"] = {**raw.get("book_overrides", {}), **json.loads(a.override)}
     if a.human_chars is not None:
@@ -275,6 +372,8 @@ def _spec_from_args(a) -> dict:
         out["note"] = a.note
     if a.no_pack:
         out["pack"] = False
+    if getattr(a, "no_main", None):
+        out["no_main"] = a.no_main
     if out:
         raw["output"] = out
     if a.run:
@@ -401,21 +500,174 @@ def _line(j: dict) -> str:
     return head if why is None else f"{head}\n      ↳ {_TAG[j['status']]}：{why}"
 
 
+def _spec_ws(spec: dict) -> str | None:
+    """单上写的书仓（ws_repo／ws_glob）名的首段（书 id）＝R2 产物包键里的工作区名（R2 里是 products/<书id>/<册>/…）；交单机没配工作区时靠它查包（#31095：交单机没有工作区，
+    预检只提示「没核」就放过，到执行机才「R2 里没有产物包」）。"""
+    r = spec.get("ws_repo") or spec.get("ws_glob")
+    return str(r).rstrip("/*-").rsplit("/", 1)[-1].split("-", 1)[0] or None if r else None
+
+
 def _base_missing(spec: dict) -> str | None:
     """base 写了具体包标签的，交单前查 R2 有没有这个包；没有就拒（殿本 #5278 base 写成 c35、实为 c36，
     到执行机才 404 一直冷却重试，11-20 痛点 D13）。main／没给 base、查不了（本机没工作区、连不上）都放过，只提示。"""
     base, book = spec.get("base"), spec.get("book")
+    ws = _spec_ws(spec)
+    if base == "main" and book and (spec.get("steps") or {}).get("from"):
+        # main 没标过（新册首跑探测、从没出过包）：从中间步起要铺底却无底可铺，到执行机 prep 才 FileNotFoundError「R2 里没有产物包」
+        # 然后被取消（12-19 汉书 43–51 首跑探测 #28964–#28975）。交单时就拦；首跑要从头跑（--from 留空）或 base 写具体包标签
+        try:
+            from ..datastore.packs import main_label, pack_labels
+            if main_label(book, ws=ws) is None:
+                near = ""
+                try:
+                    near = "；这个书仓下 R2 里有包的册：" + (" ".join(sorted(_vols_with_packs(ws))) or "无") if ws else ""
+                except BaseException:  # noqa: BLE001
+                    pass
+                return (f"这册 {book} 的 R2 里还没有 main 包，--from {spec['steps']['from']} 没有底可铺：首跑请从头跑"
+                        f"（不给 --from，也不给 base），或 --base 写已存在的包标签；册名写法也核一下（vol02／02／2）{near}")
+        except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+            print(f"提示：没核 {book} 有没有 main 包（{str(e)[:120]}）", file=sys.stderr)
+        return None
     if not base or base == "main" or not book:
         return None
     try:
-        from ..datastore.packs import list_packs
-        names = {r["name"].rsplit("/", 1)[-1] for r in list_packs(book)}
+        from ..datastore.packs import pack_labels
+        names = set(pack_labels(book, ws=ws))
     except BaseException as e:  # noqa: BLE001 —— 没配工作区（SystemExit）也接住
         print(f"提示：没核 base 包 {book}/{base} 在不在（{str(e)[:120]}）", file=sys.stderr)
         return None
     if names and base not in names:
         near = sorted(n for n in names if n[:1] == base[:1])[-5:]
         return f"base 包 {book}/{base} 在 R2 里没有；这册最近的同类包：{' '.join(near) or '无'}"
+    return None
+
+
+def _pack_name_taken(spec: dict) -> str | None:
+    """交单时查：这张单要存的包名（…-<output.change>，同 cv）R2 里是不是已经有了（12-22 后汉书 #31127／#31140 等：同名包已由别的单存过，
+    存包 409 后被当环境失败反复重派）。包名里带 cv 提交前 12 位和 `-<change>` 结尾；查不了（没配置、连不上）放过。"""
+    out = spec.get("output") or {}
+    change, book, cv = out.get("change"), spec.get("book"), str(spec.get("cv") or "")
+    if not (out.get("pack") and change and book) or spec.get("kind") not in ("rerun", "ab"):
+        return None
+    try:
+        from ..datastore.packs import pack_labels
+        labels = pack_labels(book, ws=_spec_ws(spec))
+    except BaseException:  # noqa: BLE001
+        return None
+    cv12 = cv[:12]
+    from . import submit_light as SL
+    tag = SL.exact_tag(cv)                                  # cv 正好在版本标签上：包名是 cv<版本>-c…，不带提交号（12-24 三国志 05 #31841 漏查）
+    tagp = f"cv{tag.lstrip('v')}-" if tag else None
+    hit = [l for l in labels if l.endswith("-" + str(change))
+           and ((not cv12 or f"pg{cv12}" in l or cv12 in l) or (tagp and l.startswith(tagp)))]
+    if hit:
+        return (f"同名包已存在：{book}/{hit[0]}（output.change={change}，同 cv）。多半是同参数的重复单；"
+                f"要重出请换 --change 名（包只增不改，重名存包会 409）")
+    return _pack_name_queued(spec, change, book, cv)
+
+
+def _pack_name_queued(spec: dict, change: str, book: str, cv: str) -> str | None:
+    """已有同册、同 cv、同 output.change 的单在排队或在跑：交了也会在存包时 409，一并拒（查不了放过）。"""
+    try:
+        rows = S.DB()(S.list_jobs, status=list(SP.ACTIVE), book_id=spec.get("book_id"), book=None if spec.get("book_id") else book, limit=200)
+    except BaseException:  # noqa: BLE001
+        return None
+    for r in rows or []:
+        sp = r.get("spec") or {}
+        if isinstance(sp, str):
+            try:
+                sp = json.loads(sp)
+            except ValueError:
+                continue
+        o = sp.get("output") or {}
+        if o.get("pack") and o.get("change") == change and str(sp.get("cv") or "") == cv and sp.get("book") == book:
+            return (f"已有同名单在{'跑' if r.get('status') == 'running' else '排队'}：#{r.get('id')}（{book}，output.change={change}，同 cv），"
+                    f"两张都存包会有一张 409；换一个 --change 名再交")
+    return None
+
+
+def _vols_with_packs(ws: str) -> set[str]:
+    """这个工作区在 R2 里有产物包的册名（只列键，一次请求）；给拒单提示用。"""
+    from ..datastore import packs as P
+    src = P._client()
+    pre = f"products/{P.R2_WS.get(ws, ws)}/"
+    rows = src._call("GET", "/v1/packs", query={"bucket": P._bucket(src), "prefix": pre})["packs"]
+    return {r["key"][len(pre):].split("/", 1)[0] for r in rows if r["key"].endswith("/manifest.json")}
+
+
+_EARLY_STEPS = ("layout", "page_split", "border_detect")
+
+
+def _reuse_warn(spec: dict) -> str | None:
+    """只提醒不拦：单子显式写了 force:false／no_reuse:false 时，cv 的格级复用（glyph_match、rare_candidates 两步）
+    会照搬旧识字结果；图变框不变（清边）或只换了字形库就会中（CV0 12-24：9 月下旬起各版有，
+    dev bb9b87ea3 随 v0.12.21 加图摘要闸、旧条目补丁在做）。缺省单（force 缺省 true）不复用，不提示。
+    修复版发出后在这里加版本比较，修复版起不提示。"""
+    if spec.get("force") is not False and spec.get("no_reuse") is not False:
+        return None
+    return ("⚠ 本单 force/no_reuse 为 false：glyph_match、rare_candidates 两步会复用底包的旧识字结果；"
+            "若本次切分或图变了（清边、补页、换字形库），识字会照旧。要重算请去掉 --no-force／写 force:true。")
+
+
+def _pin_empty_warn(spec: dict) -> str | None:
+    """只提醒不拦：本单跑 row_segment 时，底包里套了人钉的列有多少空格（钉的格数多于实际字数，12-23 全上古文 001 25:5／7／9）。
+    读不到底包（没配工作区、R2 取不到、册没有 main 包）一律静默放过，不拦单。"""
+    try:
+        from .submit_light import replay_hits_row_segment
+        book = spec.get("book")
+        if not book or not replay_hits_row_segment(spec):
+            return None
+        import json, tempfile
+        from pathlib import Path
+        from ..datastore import packs as P
+        from ..seg_pin import empty_cell_pin_columns
+        ws = _spec_ws(spec)
+        base = spec.get("base") or "main"
+        label = P.main_label(book, ws=ws) if base == "main" else base
+        if not label:
+            print(f"未核：读不到底包（{book} 没有 main 包），人钉空格没查", file=sys.stderr)
+            return None
+        bad = []
+        with tempfile.TemporaryDirectory(prefix="guji-pinwarn-") as td:
+            P.fetch_products(book, Path(td), label=label, force=True, steps=["row_segment"])
+            for f in sorted((Path(td) / book / "row_segment").glob("p*.json")):
+                try:
+                    cols = json.loads(f.read_text())["cells"]["columns"]
+                except (OSError, ValueError, KeyError):
+                    continue
+                pg = int(f.stem[1:])
+                bad += [f"{pg}:{c}（{n} 格里 {e} 个空）" for c, n, e in empty_cell_pin_columns(cols)]
+        if not bad:
+            return None
+        return (f"提示：底包 {book}/{label} 里有 {len(bad)} 条人钉列空格多（钉的格数可能多于实际字数）：{'、'.join(bad[:8])}{'…' if len(bad) > 8 else ''}；"
+                "重切会照钉出空格，先请钉作者对图核（不拦单）")
+    except BaseException as e:  # noqa: BLE001 —— 读不到底包只告警，不拦
+        print(f"未核：读不到底包，人钉空格没查（{str(e)[:100]}）", file=sys.stderr)
+        return None
+
+
+def _base_cv_warn(spec: dict) -> str | None:
+    """只提醒不拦：起步不是最早的几步、底包的 cv 提交和本单 cv 不同——底包的上游产物可能被本单 cv 的代码改过，
+    到执行机 basecheck 才报「底包过期」（12-22 98y6h42f41 #31175／#31176／#31183／#31184 同一路径连失败四单）。
+    精确判断要下底包跑 cv（执行机预检做），交单这边只比提交号；查不了放过。"""
+    st = spec.get("steps") or {}
+    frm, book, cv = st.get("from"), spec.get("book"), str(spec.get("cv") or "")
+    if spec.get("kind") not in ("rerun", "ab") or not frm or frm in _EARLY_STEPS or not book or not re.fullmatch(r"[0-9a-f]{7,40}", cv):
+        return None
+    base = spec.get("base") or "main"
+    try:
+        from ..datastore import packs as P
+        ws = _spec_ws(spec)
+        label = P.main_label(book, ws=ws) if base == "main" else base
+        if not label:
+            return None
+        have = str(P.pack_manifest(book, label, ws=ws).get("cv_commit") or "")
+    except BaseException:  # noqa: BLE001 —— 没配工作区（SystemExit）、连不上都放过
+        return None
+    if have and not (have.startswith(cv) or cv.startswith(have)):
+        return (f"⚠底包可能过期：铺底包 {book}/{label} 是 cv {have[:12]} 出的，本单 cv {cv[:12]}，起步是 {frm}。"
+                f"两个 cv 若改过上游步（border_detect 等），执行机 basecheck 会停单（单子会被拦下，要重交）。"
+                f"建议起步改成 border_detect：把 --from {frm} 改成 --from border_detect；或改用本单 cv 出的底包。只提醒，不拦")
     return None
 
 
@@ -520,10 +772,12 @@ def _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown) -> None:
             print(json.dumps(m, ensure_ascii=False, default=str, indent=2))
         else:
             for k in ("id", "env_kind", "provider", "pool", "enabled", "cpu_cores", "mem_gb", "disk_gb", "disk_free_gb",
-                      "gpu", "os", "python_ver", "torch_ver", "cv_version", "manager_version", "bootstrap_ver", "caps",
+                      "gpu", "os", "python_ver", "torch_ver", "sklearn_ver", "ml_deps", "cv_version", "manager_version", "bootstrap_ver", "caps",
                       "registered_at", "seen_at", "note"):
                 print(f"{k:<16} {m.get(k)}")
             print(f"{'收尾结果':<16} {m.get('attempts') or '（无）'}")
+    elif ma == "unbackoff":
+        print("已解除退避" if db(MS.machine_unbackoff, a.id) else f"✗ 没有机器 {a.id}")
     elif ma in ("set", "drain", "undrain", "retire"):
         kw = {}
         if ma == "set":
@@ -557,6 +811,12 @@ def cmd_job(a) -> None:
                 bad = _book_check(raw, default_glob=SP.DEFAULT_WS_GLOB)
                 if bad:
                     sys.exit(f"✗ {bad}（确定要交加 --no-book-check）")
+            from .pin_min import raise_manager_min as _pin_min
+            _pin_min(raw)               # 钉的字形库清单带排除名单（min_manager）→ 抬 manager_min，旧执行机不领（GM2 12-22）
+            from .cv_manager_min import raise_for_cv as _cv_min
+            _cv_min(raw)                # 钉的 cv 版本要求更高的 manager（如 cv≥0.12.13 要 manager≥0.8.80，表在 cv_manager_min.py）
+            if getattr(a, "dispatch_only", False):
+                raw["dispatch_only"] = True    # 只要派单：领单侧不把它降给自领机（不进指纹）
             from .auto_pages import resolve as _auto_pages
             _auto_pages(raw)            # 缺省只重放受影响的页（用户 11-20 定）；--pages all 整册
             if raw.get("db_rev") is None:
@@ -567,19 +827,52 @@ def cmd_job(a) -> None:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         if not getattr(a, "no_base_check", False):
-            bad = _base_missing(spec) or _base_cv_mismatch(spec)
+            bad = _base_missing(spec) or _base_cv_mismatch(spec) or _pack_name_taken(spec)
             if bad:
                 sys.exit(f"✗ {bad}（确定要交加 --no-base-check）")
+        if not getattr(a, "no_base_check", False):
+            warn = _base_cv_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
+            warn = _pin_empty_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
+            warn = _reuse_warn(spec)
+            if warn:
+                print(warn, file=sys.stderr)
         if not getattr(a, "no_precheck", False):
             from . import submit_gate as SG
             if getattr(a, "waive_seg_fix", False):
                 os.environ["GUJI_SEG_FIX_WAIVE"] = "1"
+            if getattr(a, "waive_layout", None):
+                spec.setdefault("waivers", {})["layout"] = {"by": _actor(), "why": str(a.waive_layout)}
             g = SG.check(spec)
+            if spec.get("kind") == "bench":
+                for gb in (SG.bench_params_check(spec), SG.bench_gold_check(spec)):
+                    g.warnings += gb.warnings
+                    g.problems += gb.problems
             text = SG.render(g, str(spec.get("book") or ""))
             if g.problems:          # 细节随退出信息走（submit-round 逐册收的是退出信息）
                 sys.exit(f"{text}\n✗ 对版预检不过，没交（修好再交；确定要交加 --no-precheck）")
             if text:
                 print(text, file=sys.stderr)
+            from . import submit_light as SL
+            from .. import __version__ as _mv
+            spec["submitted_with"] = {"manager": _mv, "by": _actor(),     # 查「谁用哪版交的」（12-22 #30517 查不出）；不进指纹
+                                      "session": os.environ.get("GUJI_SESSION_ID") or os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or None}
+            if getattr(a, "waive_old_decisions", None):      # 谁、什么理由豁免，记进单子（协调者 12-22：以后查得到）
+                spec.setdefault("waivers", {})["old_decisions"] = {"by": _actor(), "why": str(a.waive_old_decisions)}
+            if getattr(a, "waive_no_geom", None):
+                spec.setdefault("waivers", {})["no_geom"] = {"by": _actor(), "why": str(a.waive_no_geom)}
+            _lp, _ln = SL.check(spec, waive_old_cv=getattr(a, "waive_old_cv", False),
+                                      waive_no_geom=getattr(a, "waive_no_geom", None),
+                                      waive_old_decisions=getattr(a, "waive_old_decisions", False),
+                                      allow_noforce_replay=getattr(a, "allow_noforce_replay", None))
+            for _n in _ln:
+                print(f"⚠ {_n}", file=sys.stderr)
+            if _lp:
+                sys.exit("✗ 交单预检不过，没交：\n" + "\n".join(f"  - {x}" for x in _lp)
+                         + "\n（确定要交加 --no-precheck）")
         if spec.get("params") and spec.get("book"):
             # 单子 params 覆盖了书层没写的键：交单时提示（不拦，CV0 12-01）；交单机读不到书层就不提示，执行方会再核、记进结果
             from . import params_note as PN
@@ -593,14 +886,14 @@ def cmd_job(a) -> None:
                 or getattr(a, "no_merge_pages", False)):
             from . import merge_pages as MP
             if MP.eligible(spec):
-                spec, merged = MP.merge_into_queued(db0 := S.DB(), S, spec, by=_actor())
+                spec, merged = MP.merge_into_queued(db0 := S.DB(), S, spec, by=_actor(strict=True))
         h = SP.spec_hash(spec)
         if a.dry_run:
             print(json.dumps(spec, ensure_ascii=False, indent=1))
             print("指纹", h)
             return
         db = db0 if merged is not None else S.DB()
-        row = db(S.submit, spec, h, by=_actor(), why=spec.get("why"), priority=a.priority,
+        row = db(S.submit, spec, h, by=_actor(strict=True), why=spec.get("why"), priority=submit_priority(a),
                  depends_on=a.after, again=a.again)
         if merged:
             print(f"⇢ 并入排队中的 #{merged['id']}：页号 {merged['old_pages']} → {merged['new_pages']}"
@@ -610,6 +903,8 @@ def cmd_job(a) -> None:
                   f"看结果：guji job show {row['duplicate_of']}（确要再跑加 --again）")
         else:
             print(f"已排队 #{row['id']}：{SP.summary(spec)}；看进展：guji job show {row['id']}")
+            if row.get("superseded"):
+                print(f"（同册同类同起步步骤的 {row['superseded']} 张旧「拦下」单已标成「已被新单取代」）")
             try:        # 空闲执行方不再刷新看板，交单时补一次，新单才会出现在后台表里
                 from . import board
                 board.publish(db, force=True)
@@ -657,6 +952,12 @@ def cmd_job(a) -> None:
         j = db(S.detail, a.id)
         if j is None:
             sys.exit(f"✗ 没有 #{a.id}")
+        if getattr(a, "result", None):
+            hit = [r for r in j["results"] if r["name"] == a.result and (r.get("data") or {}).get("text") is not None]
+            if not hit:
+                sys.exit(f"✗ #{a.id} 没有带 text 的结果「{a.result}」（有：{'、'.join(sorted({r['name'] for r in j['results']}))}）")
+            sys.stdout.write(hit[-1]["data"]["text"])
+            return
         if a.items:
             from . import items as bench_items
             parts, partial = [], []
@@ -733,6 +1034,17 @@ def cmd_job(a) -> None:
             for r in t["rows"]:
                 print(f"#{r['id']:<4} {r['status']:<4} {r['bookid']:<10} {r['book']:<6} {r['elapsed']:<8} {r['eta']:<14} {r['config']}")
         print(f"{'（只看，没写）' if a.dry_run else '已写入 progress.metric jobs/board'}：共 {len(t['rows'])} 行")
+    elif act == "selfcheck":
+        sys.exit(_selfcheck())
+    elif act == "update":
+        rc = _update_self()
+        _secrets_line(force=True)
+        sys.exit(rc)
+    elif act == "reap":
+        done = db(S.reap)
+        for jid, st in done:
+            print(f"收回 #{jid} → {st}")
+        print(f"共收回 {len(done)} 条")
     elif act == "workers":
         rows = db(S.workers)
         for w in rows:
@@ -748,7 +1060,13 @@ def cmd_job(a) -> None:
     elif act == "machine":
         _cmd_machine(a, db)
     elif act == "cancel":
-        print(db(S.cancel, a.id, _actor()))
+        j = db(S.get, a.id)
+        by = _cancel_actor(a.why, running=bool(j and j.get("status") == "running"))
+        print(db(S.cancel, a.id, by))
+    elif act == "set-min":
+        from . import spec as _spec_mod
+        n = _spec_mod.version_n(a.version)
+        print("已改" if db(S.set_manager_min, a.id, a.version, n, _actor()) else "✗ 只有排队中的能改最低版本")
     elif act == "bump":
         print("已改" if db(S.bump, a.id, a.priority, _actor()) else "✗ 只有排队中的能改优先级")
     elif act == "retry":
@@ -764,10 +1082,344 @@ def cmd_job(a) -> None:
             sys.exit(f"✗ #{a.id} 的 bench.dataset 是缩写 sha {ds!r}，执行方取不到，重排也会再 blocked："
                      "git rev-parse 展开成 40 位后重新 submit")
         print("已重新排队" if db(S.retry, a.id, _actor()) else "✗ 只有失败、拦下、取消的能重排")
+    elif act == "guard":
+        from . import guard as GD
+        say = lambda m: print(m, flush=True)  # noqa: E731
+        if a.ensure_only:
+            print("执行方" + ("已在跑" if GD.ensure(a.idle, say) == "running" else "已起"))
+        else:
+            GD.guard(a.minutes, a.idle, say)
+    elif act == "run-one-wait":
+        _secrets_line()
+        sys.exit(_run_one_wait(a.id, a.minutes))
+    elif act == "run-one" and a.detach:
+        _require_worker_name()
+        _secrets_line(a.id)                   # 子进程继承本进程环境，先取最新密钥
+        sys.exit(_run_one_detach(a.id, a.token))
+    elif act == "run-one":
+        _require_worker_name()
+        _secrets_line(a.id)
+        from .runner import work
+        n = work(once=True, only=a.id, token=a.token, say=lambda m: print(m, flush=True))
+        if not n:
+            why = []
+            try:
+                why = S.DB()(S.why_unclaimable, a.id)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 —— 查不到原因（含连不上库）也要退出码 3
+                why = [f"（查原因失败：{type(e).__name__}）"]
+            why = why or ["库里条件都满足但没领到：多半是本机自检没过（缺 ML 依赖／字体／磁盘），见上面的『不领 #…』一行"]
+            print(f"#{a.id} 没领到：" + "；".join(why), flush=True)
+            try:
+                S.DB()(S.event, a.id, None, "dispatch", f"派单 run-one 没领到（{S.who()}）：" + "；".join(why), level="warn")
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
+            sys.exit(3)
     elif act == "work":
         from .runner import work
         work(once=a.once, only=a.id, idle_minutes=a.idle, kinds=a.kinds.split(",") if a.kinds else None,
              dry=a.dry_run, say=lambda m: print(m, flush=True))
+
+
+def _secrets_line(jid: int | None = None, force: bool = False) -> None:
+    """派单模式的取密钥：每个命令是新进程，领单前取一次（10 分钟内取过就只用本地已有的 origin/main 重导），打一行有/无，
+    给了单号就写进该单的事件记录（派单机也能统计）。取不到只告警，不拦单、不打印值。"""
+    try:
+        from .secrets_age import refresh_throttled
+        _res, note = refresh_throttled(force=force)
+        print(f"密钥仓：{note}", flush=True)
+        if jid is not None:
+            try:
+                S.DB()(S.event, jid, None, "secrets", f"密钥仓（{S.who()}）：{note}", level="info" if _res.get("owner") else "warn")
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
+    except Exception as e:  # noqa: BLE001
+        print(f"密钥仓刷新没跑成（{type(e).__name__}）", flush=True)
+
+
+def _rebuild_tools_missing() -> list[str]:
+    """页图从源件现做要的外部工具（datastore/sources.py）：ddjvu、djvused（djvulibre-bin）、pdfimages（poppler-utils）。"""
+    import shutil
+    return [t for t in ("ddjvu", "djvused", "pdfimages") if shutil.which(t) is None]
+
+
+def _try_install_rebuild_tools() -> bool:
+    """root 且有 apt-get 才自动装（限时 300 秒，先 apt-get update），否则不动，由调用方报「装不上」。"""
+    import os
+    import shutil
+    import subprocess
+    if os.geteuid() != 0 or not shutil.which("apt-get"):
+        return False
+    try:
+        r = subprocess.run("apt-get update -qq && apt-get install -y -qq djvulibre-bin poppler-utils", shell=True, capture_output=True, text=True, timeout=300)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _selfcheck() -> int:
+    """给「重新启用的机器」核现状用，不清盘、不补装依赖；只有文意编码器分片缺时跑一次 `guji model fetch`（只下模型文件，与领单前的闸同）。
+    查：manager 版本、管线 venv 的依赖版本（缺什么）、文意 L2 编码器能否加载、盘余对 MIN_FREE_GB、可用内存。"""
+    from . import runner as R
+    from .. import __version__ as ver
+    bad = []
+    print(f"manager {ver}  python {sys.executable}", flush=True)
+    py = str(R.VENV / "bin" / "python")
+    rc, out = R._run_bounded([py, "-c", R._ml_probe_src()], 60)
+    if rc:
+        print(f"管线 venv 的 python 跑不了（{R.VENV}）：{out[-200:]}", flush=True)
+        bad.append("venv")
+    else:
+        vers = dict(t.split("=", 1) for t in out.split() if "=" in t)
+        miss = [t for t in out.split() if "=" not in t]
+        print(f"依赖：{' '.join(f'{k}={v}' for k, v in vers.items()) or '（无）'}；缺：{' '.join(miss) or '无'}", flush=True)
+        if miss:
+            bad.append("缺依赖")
+        name, rev = R.CTX_ENCODER
+        rc, out = R._run_bounded([py, "-c", R._encoder_probe_src(name, rev, True)], R.ML_INSTALL_TIMEOUT_S)
+        last = (out.strip().splitlines() or [""])[-1]
+        if rc == 0 and last.startswith("FAIL ") and "无分片" in last:
+            # 新容器没有 ctx_siku 分片：领单前的闸会 `guji model fetch`，自检也补一次（只下模型文件，不清盘不装依赖），免得首次自检必红
+            guji = R.VENV / "bin" / "guji"
+            if guji.exists():
+                rc2, out2 = R._run_bounded([str(guji), "model", "fetch"], R.ML_INSTALL_TIMEOUT_S)
+                print(f"本机无 ctx_siku 分片，已跑 guji model fetch：rc {rc2} {out2[-120:]}", flush=True)
+                rc, out = R._run_bounded([py, "-c", R._encoder_probe_src(name, rev, True)], R.ML_INSTALL_TIMEOUT_S)
+                last = (out.strip().splitlines() or [""])[-1]
+        ok = rc == 0 and (last in ("OK", "SKIP") or last.startswith("OK_DIR "))
+        print(f"文意 L2 编码器 {name}：{last or f'rc {rc}'}（{'可加载' if ok else '加载不了'}）", flush=True)
+        if not ok:
+            bad.append("L2")
+    miss_tools = _rebuild_tools_missing()
+    if miss_tools:
+        print(f"页图现做要的工具缺：{' '.join(miss_tools)}（djvulibre-bin 给 ddjvu／djvused，poppler-utils 给 pdfimages）", flush=True)
+        if _try_install_rebuild_tools():
+            miss_tools = _rebuild_tools_missing()
+        print("  已自动装上" if not miss_tools else f"  装不上，仍缺 {' '.join(miss_tools)}：这台机器不能从源件现做页图（guji source restore／页图被删的册会报缺图），请 apt 装 djvulibre-bin poppler-utils", flush=True)
+        if miss_tools:
+            bad.append("页图现做工具")
+    else:
+        print("页图现做工具：ddjvu、djvused、pdfimages 都在", flush=True)
+    try:
+        import zlib
+        import PIL
+        print(f"编码库：Pillow {PIL.__version__}  zlib {zlib.ZLIB_VERSION}（现做页图要与登记的 sha 逐字节一致，版本须与 cc-B／cc-C 验过的一致）", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"编码库版本读不到（{type(e).__name__}）", flush=True)
+    free = R._free_gb()
+    print(f"盘余 {free:.1f} GB（下限 {R.MIN_FREE_GB:g}）", flush=True)
+    if free < R.MIN_FREE_GB:
+        bad.append("盘")
+    print(f"可用内存 {R._resources().get('mem_avail_mb')} MB", flush=True)
+    from .secrets_age import warning as _sec_warn
+    w = _sec_warn()
+    print(f"密钥仓：{w or '不落后（≤1 天）'}", flush=True)          # 只告警，不算没过
+    print("自检：" + ("全部通过" if not bad else "没过：" + "、".join(bad)), flush=True)
+    return 1 if bad else 0
+
+
+def _managed_version() -> str:
+    """磁盘上那份 manager 现在是哪个版本（新起一个进程读，当前进程载入的是旧代码）。"""
+    import subprocess
+    try:
+        r = subprocess.run([sys.executable, "-c", "import guji_manager;print(guji_manager.__version__)"],
+                           capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() or "?"
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+
+
+def _update_self(quiet: bool = False) -> int:
+    """派单模式的执行机不跑空闲轮询，没人自更新：这里补上。受管检出（ensure_manager 那份）落后 origin/main 或 runner 落后
+    origin/dev 才动；已是最新就什么都不做。返回 0＝已最新或更新成功，1＝想更新但拉不动。"""
+    from . import runner as R
+    from .. import __version__ as cur
+    try:
+        outdated = R._runner_outdated() if R.RUNNER_ROOT.joinpath(".git").exists() else R._manager_outdated()
+        if not outdated and R.RUNNER_ROOT.joinpath(".git").exists():
+            outdated = R._manager_outdated()
+    except Exception as e:  # noqa: BLE001 —— 判不了就不更新，不拦派单
+        print(f"判过期失败（{type(e).__name__}），不更新", flush=True)
+        return 0
+    if not outdated:
+        if not quiet:
+            print(f"已是最新（本进程 manager {cur}）", flush=True)
+        return 0
+    ok = R._refresh_runner()
+    new = _managed_version()
+    print(f"更新{'成功' if ok else '失败（拉不动，保持原样）'}：manager {cur} → 磁盘上现在是 {new}", flush=True)
+    return 0 if ok else 1
+
+
+def _wait_note(jid: int, what: str, t: float) -> None:
+    """每次 run-one-wait 的开始／返回时刻追加写 HOME/wait-log.jsonl（并带距上一次返回的间隔）：整机重启后与资源采样一起读，
+    看断机是不是落在两次 wait 之间（会话空档，12-22 #30966／#30978 的线索）。写不下就算了。"""
+    try:
+        from .runner import HOME
+        from . import res_log as RL
+        f = HOME / "wait-log.jsonl"
+        rec = {"t": round(t, 1), "job": jid, "what": what, "boot": RL.boot_id()}
+        if what == "start":
+            try:
+                last = [json.loads(x) for x in f.read_text().splitlines()[-40:] if x.strip()]
+                prev = [r for r in last if r.get("what") == "end" and r.get("job") == jid and r.get("boot") == rec["boot"]]
+                if prev:
+                    rec["gap_s"] = round(t - prev[-1]["t"], 1)
+            except (OSError, ValueError):
+                pass
+        RL.append(f, rec)
+    except Exception:  # noqa: BLE001 —— 只是观测
+        pass
+
+
+def _run_one_files(jid: int):
+    from .runner import HOME
+    HOME.mkdir(parents=True, exist_ok=True)
+    return HOME / f"run-one-{jid}.log", HOME / f"run-one-{jid}.pid"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:                                   # 僵尸进程（已退出未被收）不算活
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0] != "Z"
+    except OSError:
+        return True
+
+
+def _run_one_detach(jid: int, token: str | None) -> int:
+    """后台起 `guji job run-one`（新会话组、输出进日志），立刻返回；前台命令超时被杀也不会带走它。"""
+    import subprocess
+    log, pidf = _run_one_files(jid)
+    _update_self(quiet=True)                 # 起前先更新到最新：派单模式没有空闲轮询自更新（子进程是更新后才起的，载入新代码）
+    if pidf.exists():
+        try:
+            if _alive(int(pidf.read_text().strip())):
+                print(f"#{jid} 的 run-one 已在后台跑（pid {pidf.read_text().strip()}），用 run-one-wait 守", flush=True)
+                return 0
+        except ValueError:
+            pass
+    from shutil import which
+    import shlex
+    import time
+    # 不依赖 PATH 里的 guji（cc-B-53 等机没有这个命令，只能 python -m）：一律用当前解释器起 guji_manager.jobs
+    argv = [sys.executable, "-m", "guji_manager.jobs", "run-one", str(jid)] + (["--token", token] if token else [])
+    wait_s = float(os.environ.get("GUJI_RUNONE_START_WAIT_S") or 25)
+
+    def started() -> bool:
+        """进程活着且日志里已有执行方上线（或已打出领不到的结论）才算起来了。"""
+        t_end = time.time() + wait_s
+        while time.time() < t_end:
+            txt = log.read_text(errors="replace") if log.exists() else ""
+            if pidf.exists():
+                try:
+                    alive = _alive(int(pidf.read_text().strip()))
+                except ValueError:
+                    alive = False
+            else:
+                alive = False
+            if alive and ("上线" in txt or "领到" in txt):
+                return True
+            if "没领到" in txt:                      # 已经有结论（领不到）：进程退出也算起来过，交给 wait 报 3
+                return True
+            if pidf.exists() and not alive and txt:
+                return False
+            if pidf.exists() and not alive and time.time() > t_end - wait_s + 3:
+                return False                         # 进程已死（3 秒后还没写出一个字也算死了）
+            time.sleep(0.5)
+        # 到时进程还活着：算起来了。启动检查（升级、查中心库、磁盘下限、补装依赖）可能比窗口慢，日志里暂时没「上线」很正常；
+        # 把活着的进程当失败再起一个，会让同一张单有两个进程（0.8.69/70 在 cc-B-53 #30311 的隐患）
+        try:
+            return pidf.exists() and _alive(int(pidf.read_text().strip()))
+        except ValueError:
+            return False
+    # 第一招：Popen 新会话组；第二招：setsid -f ＋ nohup（脱离更彻底，防会话收尾时按进程树清理）
+    with log.open("w") as f:
+        p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    pidf.write_text(str(p.pid))
+    ok = started()
+    how = "Popen 新会话组"
+    if not ok and which("setsid"):
+        try:                                         # 第二招前先确认第一招的进程已不在：不留两个进程同时跑一张单
+            old_pid = int(pidf.read_text().strip()) if pidf.exists() else 0
+        except ValueError:
+            old_pid = 0
+        if old_pid and _alive(old_pid):
+            os.kill(old_pid, 15)
+            time.sleep(1)
+        how = "setsid -f ＋ nohup"
+        pidf.unlink(missing_ok=True)
+        cmd = f"echo $$ > {shlex.quote(str(pidf))}; exec nohup {shlex.join(argv)} >> {shlex.quote(str(log))} 2>&1 < /dev/null"
+        with log.open("a") as f:
+            f.write("\n--- 第一招起不来，改 setsid -f ＋ nohup 重起 ---\n")
+        subprocess.run(["setsid", "-f", "sh", "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20)
+        ok = started()
+    if not ok:
+        txt = log.read_text(errors="replace")[-800:] if log.exists() else ""
+        print(f"#{jid} run-one 后台起不来（两种方式都试了）。日志 {log} 末尾：\n{txt or '（空）'}\n"
+              f"→ 请改用前台：guji job run-one {jid} --token …（会占前台，注意 400 秒时限），并把本条原样报给 GM2", flush=True)
+        return 1
+    pid = pidf.read_text().strip() if pidf.exists() else "?"
+    txt = log.read_text(errors="replace") if log.exists() else ""
+    if "没领到" in txt and pid.isdigit():
+        # 日志里刚出现「没领到」时子进程常还差几毫秒才退出（echo 之后、exit 之前）：等它退出再判，别在这几毫秒里报成「已在后台起」
+        # （12-23 两次在 main 合并后的 CI 上偶发 assert 0 == 3：慢机器上这几毫秒被拉长）
+        for _ in range(50):
+            if not _alive(int(pid)):
+                break
+            time.sleep(0.1)
+        txt = log.read_text(errors="replace") if log.exists() else txt
+    if "没领到" in txt and not _alive(int(pid) if pid.isdigit() else -1):
+        # 子进程很快以 3 退出＝这单领不到（别的机器占着、同册互斥、条件不符）：把原因原样带回、退出码 3，不报「起不来」
+        print("\n".join(txt.strip().splitlines()[-4:]), flush=True)
+        return 3
+    print(f"#{jid} run-one 已在后台起（{how}，pid {pid}，日志 {log}）。接着循环调 guji job run-one-wait {jid}，退出码 10 就再调，其余退出码才是结果", flush=True)
+    return 0
+
+
+def _run_one_wait(jid: int, minutes: float) -> int:
+    """守到 run-one 退出或到时。10＝还在跑（再调一次）；0／1＝单成功／没成功；3＝没领到；11＝没找到这次 run-one。"""
+    import time
+    log, pidf = _run_one_files(jid)
+    if not pidf.exists():
+        print(f"没找到 #{jid} 的 run-one（先 guji job run-one {jid} --detach）", flush=True)
+        return 11
+    try:
+        pid = int(pidf.read_text().strip())
+    except ValueError:
+        return 11
+    cap = float(os.environ.get("GUJI_RUNONE_WAIT_MAX_MIN") or 8)       # 云会话前台命令有时限（实测 ~400 s 被杀、600 s 转后台），单次等待不许顶到
+    if minutes > cap:
+        print(f"--minutes {minutes:g} 超过上限 {cap:g}，按 {cap:g} 分钟算（单次不顶会话前台时限；到时返回 10 再调即可）", flush=True)
+        minutes = cap
+    t_start = time.time()
+    t_end = t_start + max(1.0, minutes * 60)
+    _wait_note(jid, "start", t_start)
+    try:
+        while _alive(pid) and time.time() < t_end:
+            time.sleep(max(0.05, min(2.0, t_end - time.time())))
+    finally:
+        _wait_note(jid, "end", time.time())
+    tail = ""
+    if log.exists():
+        lines = log.read_text(errors="replace").splitlines()
+        tail = "\n".join(lines[-4:])
+    if _alive(pid):
+        print(f"#{jid} 还在跑（run-one pid {pid}）。最近日志：\n{tail}\n→ 再调一次 guji job run-one-wait {jid}", flush=True)
+        return 10
+    print(f"#{jid} run-one 已退出。最近日志：\n{tail}", flush=True)
+    if "没领到" in tail:
+        return 3
+    from . import store as S
+    try:
+        j = S.DB()(S.get, jid)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return 1
+    st = (j or {}).get("status")
+    print(f"#{jid} 状态：{st}", flush=True)
+    return 0 if st == "succeeded" else 1
 
 
 def main(argv=None) -> None:

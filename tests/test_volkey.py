@@ -60,3 +60,39 @@ def test_resolve_and_display():
     assert volkey.display("vol01", books) == "01"
     assert volkey.display("9", books) == "9"
     assert volkey.display("001") == "001"
+
+
+# ---- P0-F（WYG 12-21）：册号入口统一补零 ----
+@pytest.mark.parametrize(("spec", "want"), [
+    ("8", ["08"]), ("08", ["08"]), ("vol8", ["08"]), ("1-3", ["01", "02", "03"]), ("01-03", ["01", "02", "03"]),
+    ("8,10-11,3", ["03", "08", "10", "11"]), ("8，08、9 9", ["08", "09"]), ("25", ["25"]), ("32,1", ["01", "32"]),
+])
+def test_parse_vol_spec(spec, want):
+    assert volkey.parse_vol_spec(spec) == want
+
+
+def test_parse_vol_spec_width3_and_errors():
+    assert volkey.parse_vol_spec("1,248", 3) == ["001", "248"]
+    with pytest.raises(ValueError):
+        volkey.parse_vol_spec("abc")
+    with pytest.raises(ValueError):
+        volkey.parse_vol_spec("5-2")
+
+
+def test_only_arg_pads_and_merges_books():
+    assert volkey.only_arg("988g25ri0x", "8,25") == "988g25ri0x/08,988g25ri0x/25"
+    assert volkey.only_arg("988g44mdch", [14, 5]) == "988g44mdch/05,988g44mdch/14"
+    assert volkey.only_arg("x", "") == ""
+    assert volkey.only_arg("", {"988g25ri0x": "2", "988g89tszv": "32"}) == "988g25ri0x/02,988g89tszv/32"
+
+
+def test_pending_stats_parse_vols_accepts_padded_and_prefixed():
+    assert pending_stats.parse_vols("20-22,vol08,03") == {3, 8, 20, 21, 22}
+    assert pending_stats.parse_vols("") is None
+
+
+def test_vol_key_command(capsys):
+    from guji_manager import commands
+    commands.run(["vol-key", "8,10", "--book-id", "988g25ri0x"])
+    out = capsys.readouterr().out.split()
+    assert out == ["08,10", "988g25ri0x/08,988g25ri0x/10"]

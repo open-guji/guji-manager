@@ -22,9 +22,57 @@ import re
 import sys
 
 from . import at_least
+from . import recipe as _recipe_mod
 from . import ledger as L
 from . import level as _level
 from .model import PlannedJob
+
+
+_V01_CACHE: dict[str, dict[str, str]] = {}
+
+
+def _vol_version(vers: dict[str, str], vol: str) -> str | None:
+    """book-text index 的章文件名各书位数不同（殿本／史記 '01'，全唐文 '001'，脉经 '1'）：按去前导零的数字比，不猜位数。
+    （旧写法只试 zfill(3)，只有全唐文对得上，其余书一律「没出过 v0.1」而被自动重算——12-23 查出。）"""
+    from ..volkey import number_key
+    key = str(vol).strip()
+    if key in vers:
+        return vers[key]
+    nk = number_key(key)
+    return next((v for k, v in vers.items() if number_key(k) == nk), None)
+
+
+def released_v01(ws: str, vol: str) -> str | None:
+    """已出 v0.1 的册自动重算一律跳过并记原因（用户 11-25、11-30「出过 v0.1 的册不重跑」；CV0、QTW 12-22 确认适用所有书）。
+
+    以 book-text main 现行 ``index.json`` 里这一册的 ``text_version`` ≥ 0.1.0 为准，不靠名单。只拦自动重算；用户批准的重跑照旧手动交单。
+    读不到 book-text 时**抛 ``BookTextUnreadable``**：这趟不建单、不动游标，等下趟再试（读不到就放行等于已出 v0.1 的册又被自动重跑，用户不许）。``GUJI_RECOMPUTE_SKIP_V01=0`` 关。"""
+    if os.environ.get("GUJI_RECOMPUTE_SKIP_V01", "1") == "0":
+        return None
+    if ws not in _V01_CACHE:
+        vers: dict[str, str] = {}
+        import json
+
+        from ..online_lists import book_text_dir
+        from ..uid.booktext import BookTextUnreadable, _fetch
+        try:
+            raw = _fetch(f"{book_text_dir('', ws).lstrip('/')}/default/index.json", strict=True)   # 404 → None（这书没有 book-text 章目录）；网络失败 → 抛
+            for c in (json.loads(raw).get("chapters") or []) if raw else []:
+                if c.get("text_version"):
+                    vers[str(c.get("file"))] = str(c["text_version"])
+        except BookTextUnreadable:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise BookTextUnreadable(f"读不到 {ws} 的 book-text index（{type(e).__name__}: {e}）") from e
+        _V01_CACHE[ws] = vers
+    v = _vol_version(_V01_CACHE[ws], vol)
+    if v:
+        try:
+            if tuple(int(x) for x in v.split(".")[:3]) >= (0, 1, 0):
+                return f"已出 v0.1（文本 {v}），自动重算一律跳过；用户批准的重跑手动交单并写明出处"
+        except ValueError:
+            return None
+    return None
 
 
 def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=None) -> tuple[list[PlannedJob], dict]:
@@ -42,7 +90,9 @@ def _jobs_for(ws: str, *, conn=None, now=None, upto: int | None = None, ws_path=
 
     def excluded(vol):
         r = L.excluded(ws, vol)
-        return (r or {}).get("reason") or ("排除名单" if r else None)
+        if r:
+            return (r or {}).get("reason") or "排除名单"
+        return released_v01(ws, vol)
     kinds = kinds_from_env()
     dsince, dseen = None, frozenset()
     if triggers.KIND_RULING in kinds:      # 12-12 起单字人裁在 text_decision（无 rev）：按游标 rev 的入库时刻另读一路
@@ -294,7 +344,7 @@ def _go_b(ws: str, jobs: list[PlannedJob], info: dict, *, submit_fn=submit, conn
                         recipe=_recipe_json(j), base_tag=j.recipe.main_label, manager=__version__, cv=j.recipe.cv,
                         conn=conn)
         if not j.ok():
-            L.advance(rid, "stopped", conn=conn, stop_gate="recipe", stop_reason="；".join(j.recipe.problems)[:900])
+            L.advance(rid, "stopped", conn=conn, stop_gate=_recipe_mod.drift_gate(j.recipe.problems), stop_reason="；".join(j.recipe.problems)[:900])
             done.append({"vol": j.vol, "state": "stopped", "why": j.recipe.problems})
             continue
         jid, msg = submit_fn(j)

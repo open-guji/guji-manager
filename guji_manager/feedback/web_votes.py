@@ -63,13 +63,13 @@ from pathlib import Path
 from typing import Callable
 
 from ..formats.guji_char_cord import UNK_DEFAULT
-from ..voter import is_member, may_land, voter_by, voter_ident, voter_tag
+from ..voter import anon_old_blocked, is_member, is_reader_anon, may_land, voter_by, voter_ident, voter_tag
 from .levels import SETTLED_VS, event_level, is_ai_by, settles_cell
 
 CHOICES = ("char", "unsure", "cut", "jiazhu", "main", "figure", "unrec", "damaged", "ai_confirm_none", "released_unsure")
 #: 已停用的取值（Book 12-04 定：网站不再发 choice=none，它会删格；判无字改发 ai_confirm_none）。读到的票一律不收、计数。
 RETIRED_CHOICES = ("none",)
-A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})$")
+A_RE = re.compile(r"^(\d+):(\d+):(-?\d+)([ab]{0,2})(?:\.([1-9]))?$")   # 末尾 .n＝叠格（char v0.8：圈十五＝.1 十、.2 五），第 5 组
 #: 人裁里算「定了这一格」的 payload.v
 HUMAN_VS = SETTLED_VS  # 口径只在 feedback/levels.py 定义一处（清理计划 1.8）
 BOX_TOL = 8.0
@@ -96,7 +96,7 @@ def load_votes(path: Path) -> list[dict]:
 
 def cell_order(a: str) -> tuple:
     m = A_RE.match(a)
-    return (int(m[1]), int(m[2]), int(m[3]), m[4]) if m else (10**9, 0, 0, a)
+    return (int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5] or 0)) if m else (10**9, 0, 0, a, 0)
 
 
 def vote_u(v: dict) -> int | None:
@@ -118,6 +118,9 @@ def latest_votes(votes: list[dict], site_book: str, rev: str, *, u_any_rev: bool
             continue
         if is_test(v):
             dropped["测试票"] += 1
+            continue
+        if (_aw := anon_old_blocked(v)):
+            dropped[f"匿名票（无 role 的老票）：{_aw}"] += 1
             continue
         if not may_land(v) and not is_ai_by(voter_by(v)):
             dropped["读者票（匿名／reader，不自动落字，等 editor 确认）"] += 1   # 用户 12-12：reviewer／editor／admin 才自动落；AI 名的票照旧进来由放行闸挂起
@@ -144,6 +147,47 @@ def payload_of(choice: str, char: str = "", alt: str = "", unk: str = "", no_gly
     if p is not None and no_glyph_lib and p.get("v") in ("confirm", "seg_defect", "damaged"):
         p["no_glyph_lib"] = True
     return p
+
+
+SEG_CHOICES = ("cut", "jiazhu", "main")
+
+
+def _allowed_cards() -> set[str]:
+    """用户已答「照落」的卡（config/seg_shown_pending.json 的 allow；feedback/seg_shown.py）。"""
+    from .seg_shown import allowed_cards
+    return allowed_cards()
+
+
+def _is_owner_vote(v: dict) -> bool:
+    """票是用户本人投的（登记的本人会员号／匿名号，或事件提交人记成本人）。口径与 land_web.is_owner_vote 同一份；实现在 voter.is_owner_vote（避免 voter↔web_votes 循环引用）。"""
+    from ..voter import is_owner_vote
+    return is_owner_vote(v)
+
+
+# 切分档票里字算数的点选来源（kaiyuanguji-web ProofingPanel：cand 候选按钮、alt 相似字、custom 自己写、symbol 旧版特殊符号行）；
+# machine（机器读字按钮）、preselect（「以前有人判为 X」的预勾确认按钮）是页面默认给的字，不算
+SEG_PICK_LAND = ("cand", "alt", "custom", "symbol")
+SEG_PICK_NOLAND = ("machine", "preselect")
+
+
+def vote_char(v: dict) -> str:
+    """票上算数的字。切分档（cut／jiazhu／main）：
+    ① ``pick_src`` 是 machine／preselect（页面默认给的字）→ 不算字，只当切坏；
+    ② ``pick_src`` 是 cand／alt／custom／symbol 且带字、**投票人是用户本人** → 照落，不再因「字≠页面现字」挡掉
+       （12-23 用户在卡上选「照落」；早于已有人裁的票仍由 land_web.classify 让位，不会盖更晚的裁定）；
+    ③ 其余（非本人的点选票、没有 pick_src 的旧票）仍按 0.8.110 的规矩：字≠页面现字就不落（跳过表见 seg_shown）。"""
+    ch = v.get("char") or ""
+    if v.get("choice") in SEG_CHOICES:
+        src = v.get("pick_src")
+        if src in SEG_PICK_NOLAND:
+            return ""
+        if ch and src in SEG_PICK_LAND and _is_owner_vote(v):
+            return ch
+    if v.get("choice") in SEG_CHOICES and ch and v.get("shown") and ch != v.get("shown") and str(v.get("item") or "") not in _allowed_cards():
+        # 用户 12-23 01:10 PST 答：切分档票带的字与页面现字不同＝页面默认选中的候选，不落字、转人看（脉经 48:8:13 疾→㗋 事件）；
+        # 字与现字相同的落了也是原字，照旧
+        return ""
+    return ch
 
 
 def vote_worn(v: dict) -> bool:
@@ -295,7 +339,9 @@ class Draft:
         n_mem = sum(1 for v in self.votes if is_member(str(v.get("voter") or "")))
         # level 按 by 定（用户 2026-11-30）：至少一位投票人是真人账号（会员／匿名读者）＝human；全是 AI 名（如 anon:SJ-lac-1129-AI）＝ai。
         # 11-30 前这里硬编码 human，SJ-lac／pua-1129 的 13 条 AI 道写入因此被标 human。
-        level = "human" if any(not is_ai_by(voter_by(v)) for v in self.votes) else "ai"
+        # 真人票全是非本人匿名号的只记读者级（CV0 12-25），不当人裁。
+        people = [v for v in self.votes if not is_ai_by(voter_by(v))]
+        level = "ai" if not people else ("reader" if all(is_reader_anon(v) for v in people) else "human")
         prov = {"level": level, "channel": "web_vote", **({"by": by} if by else {}),
                 "voters": {"member": n_mem, "anon": len(self.votes) - n_mem}}
         return {"id": self.key, **self.payload, "note": note, "source": f"{source}；意见来源 {ids}", **prov}
@@ -324,6 +370,55 @@ def all_ai_voters(vs: list[dict]) -> bool:
     return bool(vs) and all(is_ai_by(voter_by(v)) for v in vs)
 
 
+def pair_hold_min() -> float:
+    """整簇点选（via=pair）的票缓落分钟数（Web 12-24：留出撤销时间；0＝不缓）。逐格票不缓。"""
+    import os
+    try:
+        return float(os.environ.get("GUJI_PAIR_HOLD_MIN") or 60)
+    except ValueError:
+        return 60.0
+
+
+def is_cluster_vote(v: dict) -> bool:
+    """整簇类的票：via=pair，或「同字逐图确认组」via=group 且带 grp（Web 12-24 22:14Z；不带 grp 的普通同字归并 via=group 不算，照旧）。"""
+    return v.get("via") == "pair" or (v.get("via") == "group" and bool(v.get("grp")))
+
+
+def pair_hold_due_ms(v: dict, now_ms: int | None = None) -> int | None:
+    """这张票若是整簇票且还在缓落期内：返回到期时刻（毫秒，按点选时刻 ts／t）；不缓返回 None。"""
+    import time
+    if not is_cluster_vote(v):
+        return None
+    m = pair_hold_min()
+    t = int(v.get("ts") or v.get("t") or 0)
+    if m <= 0 or not t:
+        return None
+    due = t + int(m * 60000)
+    return due if due > (int(time.time() * 1000) if now_ms is None else now_ms) else None
+
+
+def drop_undone_pair_votes(votes: list[dict]) -> list[dict]:
+    """同一投票人、同一条目：``via=pair_undo`` 的票之前（含同刻）的整簇票（``via=pair``，或 ``via=group`` 且带 grp）作废，
+    撤销票本身也不再往下走（它的意思是「回到点选之前」，不是「看不出」）。只撤整簇票，不碰同格的单格票和不带 grp 的 group 票。
+    撤销票带 grp 时只撤同 grp 的组票（pair 票照旧不看 grp）；每格各补一张撤销票，所以只撤部分格就只撤那几格（按条目＋投票人）。"""
+    undo: dict[tuple, list[tuple[int, str]]] = {}
+    for v in votes:
+        if v.get("via") == "pair_undo":
+            v.pop("char", None)                # 撤销票的意思是「回到点选之前」，带了字也忽略（不当 unsure 带字挂 guess）
+            undo.setdefault((v.get("item"), v.get("voter")), []).append((int(v.get("ts") or 0), str(v.get("grp") or "")))
+    if not undo:
+        return votes
+
+    def _undone(v: dict) -> bool:
+        if not is_cluster_vote(v):
+            return False
+        for ts, g in undo.get((v.get("item"), v.get("voter")), ()):
+            if int(v.get("ts") or 0) <= ts and (v.get("via") == "pair" or not g or g == str(v.get("grp") or "")):
+                return True
+        return False
+    return [v for v in votes if v.get("via") != "pair_undo" and not _undone(v)]
+
+
 def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool = True,
            check: Callable[[str], str | None] | None = None, sheet_prior: dict[str, str] | None = None,
            same: Callable[[str | None, str | None], bool] | None = None,
@@ -342,6 +437,12 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         if kind_ not in AI_EXEMPT_KINDS or not str(basis_ or "").strip():
             raise ValueError(f"ai_exempt 类型只认 {AI_EXEMPT_KINDS}，且要写依据；收到 {ai_exempt!r}")
     out = Triage()
+    _held = [(v, pair_hold_due_ms(v)) for v in votes]
+    for v, due in _held:
+        if due:
+            out.skipped.append((v.get("a"), "整簇票缓落（点选后 %d 分钟内可撤销）" % pair_hold_min()))
+    votes = [v for v, due in _held if not due]               # 缓着的票不写事件、不进字形库，也不标消费，到期后下一趟自然落
+    votes = drop_undone_pair_votes(votes)                   # 整簇点选被同一人撤销（pair_undo，Web 12-24）：被撤的 pair 票不写
     votes, gone = resolve_u(votes, cv_book)                 # 带 u 的票按字格身份账挂到现在的格（T2）
     for v, why in gone:
         out.drafts.append(Draft(f"{cv_book}:{v['a']}", v["a"], {}, [v], held=f"格位对不上：{why}", kind="moved"))
@@ -361,7 +462,7 @@ def triage(votes: list[dict], cv_book: str, human: dict, *, include_none: bool =
         if not real:
             out.skipped.append((a, f"只有「看不出」×{len(vs)}"))
             continue
-        kinds = {(v["choice"], v.get("char") or "") for v in real}
+        kinds = {(v["choice"], vote_char(v)) for v in real}
         key = f"{cv_book}:{a}"
         if len(kinds) > 1:
             out.drafts.append(Draft(key, a, {}, real, held="意见不一致：" + "、".join(

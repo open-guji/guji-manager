@@ -689,7 +689,8 @@ def test_pull_fetches_only_changed_files(repo, conn, tmp_path):  # noqa: F811
 
     cs = _Counting(src)
     out = pull(cs, a, cache=cache, force=True)
-    assert out["fetched"] == 2 and out["reused"] >= 1
+    # --force 在排除前缀不变时增量还原（本机改坏的 other 重取、库里新改的 rel 补行），不再整拉
+    assert out["scan"] == "incremental" and out["fetched"] + out["patched"] == 2
     assert (da / rel).read_bytes() == files2["W/" + rel]
     assert (da / other).read_bytes() == good                               # 改坏的照样从库里取回
     line_calls = [c for c in cs.calls if c[1] == LINE_COLS]
@@ -749,6 +750,7 @@ def test_fresh_pull_seeds_from_snapshot(repo, conn, tmp_path, monkeypatch):  # n
     src, files, cache, _ = _setup(repo, conn, tmp_path)
     store: dict = {}
     sa = _WithSnapshots(src, store)
+    monkeypatch.setenv("GUJI_DATA_SNAPSHOT_PUBLISH", "1")                  # 存快照缺省关（12-25 公开桶事故），这里测开着的行为
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
     a = _fresh(files, tmp_path / "a", sa, cache)
     assert "tws" in store                                                  # 第一台整拉后存了快照
@@ -884,3 +886,168 @@ def test_incremental_pull_falls_back_on_bulk_changes(repo, conn, tmp_path, monke
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
     monkeypatch.setattr(workcopy, "_change_rows", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("old worker")))
     assert workcopy._remote_delta(src, "tws", int(st["rev"])) is None
+
+
+def test_incremental_pull_with_same_exclude_matches_full_exclude_pull(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """执行机每单都带 run 排除：排除前缀与上次一样时也走增量（原先 exclude 非空一律整拉），结果与整拉逐字节同；
+    排除前缀变了仍整拉；排除前缀下的改动不取。"""
+    from guji_manager.datastore.workcopy import data_dir, pull, push, read_state
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ex = ("books/",)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True, exclude=ex)
+    da = data_dir(a)
+    assert not any(p.startswith("books/") for p in _data_files(da))
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+    rel = "feedback/events/b.jsonl"
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_x_7", batch="b", seq=7) + "\n").encode())
+    (db_ / "books" / "vol09.yaml").write_bytes(b"id: vol09\n")
+    push(conn, b, actor="b")
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache, exclude=ex)
+    assert out["scan"] == "incremental" and out["changed_files"] == 1
+    assert not (da / "books" / "vol09.yaml").exists()
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    c = _fresh(files, tmp_path / "c", src, cache)
+    pull(src, c, cache=cache, force=True, exclude=ex)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    out2 = pull(src, a, cache=cache, exclude=ex)           # rev 没变：不取任何文件
+    assert out2["scan"] == "incremental" and out2["changed_files"] == 0 and out2["fetched"] == 0
+    out3 = pull(src, a, cache=cache, exclude=("books/", "feedback/lists/"))   # 前缀变了：整拉
+    assert out3["scan"] == "full"
+
+
+def test_force_pull_restores_only_local_changes_and_matches_full(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """``--force``（执行机准备脚本的 --reset）排除前缀不变时增量还原：本机改的文件换回库里版本、本机新加的删掉、
+    库里 rev 之后的改动取下来；结果与整拉逐字节同；GUJI_DB_FORCE_FULL=1 退回整拉。"""
+    from guji_manager.datastore.workcopy import data_dir, local_changes, pull, push, read_state
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    ex = ("books/",)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    pull(src, a, cache=cache, force=True, exclude=ex)
+    da = data_dir(a)
+    rel = "feedback/events/b.jsonl"
+    orig = (da / rel).read_bytes()
+    (da / rel).write_bytes(orig + (_line(id="evt_local_1", batch="b", seq=99) + "\n").encode())   # 本机改（准备脚本改钉子账之类）
+    (da / "config").mkdir(exist_ok=True)
+    (da / "config" / "local_only.yaml").write_bytes(b"x: 1\n")                                      # 本机新加
+    assert local_changes(a) != []
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))
+    b = _fresh(files, tmp_path / "b", src, cache)
+    db_ = data_dir(b)
+    (db_ / rel).write_bytes((db_ / rel).read_bytes() + (_line(id="evt_remote_7", batch="b", seq=7) + "\n").encode())
+    push(conn, b, actor="b")                                                                         # 库里 rev 之后也有改动
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    out = pull(src, a, cache=cache, force=True, exclude=ex)
+    assert out["scan"] == "incremental"
+    assert not (da / "config" / "local_only.yaml").exists() and local_changes(a) == []
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    c = _fresh(files, tmp_path / "c", src, cache)
+    pull(src, c, cache=cache, force=True, exclude=ex)
+    assert _data_files(da) == _data_files(data_dir(c))
+    assert read_state(da)["base"] == read_state(data_dir(c))["base"]
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    monkeypatch.setenv("GUJI_DB_FORCE_FULL", "1")
+    assert pull(src, a, cache=cache, force=True, exclude=ex)["scan"] == "full"
+
+
+# ---- 拉取被杀：待生效基准（2026-12-22 三国志册 16／17：已装的库里新文件对着旧基准被当成「未推」）----
+
+def _interrupted_world(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore.importer import import_commit
+    from guji_manager.datastore.workcopy import data_dir
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    a = _fresh(files, tmp_path / "a", src, cache)
+    rel = "feedback/events/b.jsonl"
+    files2 = dict(files)
+    files2["W/" + rel] = files["W/" + rel] + (_line(id="evt_b_9", batch="b", seq=9) + "\n").encode()
+    import_commit(conn, repo, _commit(repo, files2, "c2"))
+    return src, cache, a, data_dir(a), rel, files2["W/" + rel]
+
+
+class _Killed(BaseException):
+    """模拟进程被杀（不被 except Exception 吞）。"""
+
+
+@pytest.mark.parametrize("point", ["before_install", "mid_install", "after_install"])
+def test_killed_pull_does_not_look_unpushed(repo, conn, tmp_path, monkeypatch, point):  # noqa: F811
+    from guji_manager.datastore import workcopy as wc
+    src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
+    old = (da / rel).read_bytes()
+    # 只撤本测试自己打的补丁：不能用 monkeypatch.undo()——它连 autouse 夹具（_event_stub_files 的 GUJI_ALLOW_INVALID_EVENTS）
+    # 一起撤，夹具收尾时状态乱了，同进程后面的测试读到残留的放行开关（12-22 test_ctx_ruling_table 在 CI 里 DID NOT RAISE）
+    with monkeypatch.context() as m:
+        if point == "before_install":
+            m.setattr(wc, "_install_delta", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        elif point == "mid_install":
+            real = wc._move
+
+            def move(src_, dst):
+                real(src_, dst)
+                raise _Killed()                                       # 第一个文件装上就被杀
+            m.setattr(wc, "_move", move)
+        else:
+            m.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        with pytest.raises(_Killed):
+            wc.pull(src, a, cache=cache)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    st = wc.read_state(da)
+    assert st.get(wc.PENDING_PULL)                                    # 标记在、正式基准没动
+    assert (da / rel).read_bytes() in (old, new)
+    assert wc.local_changes(a, None) == []                            # 旧文件、新文件都不算「未推」
+    with pytest.raises(SystemExit, match="没做完"):                    # 有标记不许推
+        wc.push(conn, a, actor="t")
+    # force 拉：没有可备份的（不吓人），拉完文件是库里的、标记没了
+    wc.pull(src, a, cache=cache, force=True)
+    assert not [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    assert (da / rel).read_bytes() == new and not wc.read_state(da).get(wc.PENDING_PULL)
+    assert wc.local_changes(a, None) == []
+
+
+def test_killed_pull_real_local_edit_still_detected(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore import workcopy as wc
+    src, cache, a, da, rel, new = _interrupted_world(repo, conn, tmp_path, monkeypatch)
+    with monkeypatch.context() as m:
+        m.setattr(wc, "refresh_corpus_base", lambda *x, **k: (_ for _ in ()).throw(_Killed()))
+        with pytest.raises(_Killed):
+            wc.pull(src, a, cache=cache)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    other = next(p for p in _data_files(da) if p.endswith(".jsonl") and p != rel)
+    (da / other).write_bytes(b"my real edit\n")                        # 与旧基准、待生效基准都不等：真改动
+    (da / rel).write_bytes(new + b"x\n")
+    assert sorted(wc.local_changes(a, None)) == sorted([other, rel])
+    wc.pull(src, a, cache=cache, force=True)
+    bk = [d for d in da.parent.iterdir() if ".pull-backup-" in d.name]
+    assert len(bk) == 1 and (bk[0] / other).read_bytes() == b"my real edit\n"
+
+
+def test_pull_reports_why_it_was_full(repo, conn, tmp_path):  # noqa: F811
+    """执行机 prep 事件要写「增量还是整拉、为什么整拉」：新副本 new；排除前缀变了 excl；同前缀增量没有 pull_why。"""
+    from guji_manager.datastore.workcopy import data_dir, pull
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    d = tmp_path / "w"
+    d.mkdir()
+    (d / "workspace.yaml").write_bytes(files["W/workspace.yaml"])
+    (d / ".central.json").write_text('{"ws": "tws", "branch": "main"}')
+    first = pull(src, d, cache=cache)
+    assert first["scan"] == "full" and first["pull_why"] == "new"
+    again = pull(src, d, cache=cache)
+    assert again["scan"] == "incremental" and "pull_why" not in again
+    other = pull(src, d, cache=cache, exclude=("run/",))
+    assert other["scan"] == "full" and other["pull_why"] == "excl"
+
+
+def test_snapshot_publish_off_by_default(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """12-25 总管令：快照桶公开、含会员号形字段，自动存快照缺省关；读快照不受影响。"""
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    store: dict = {}
+    monkeypatch.delenv("GUJI_DATA_SNAPSHOT_PUBLISH", raising=False)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    _fresh(files, tmp_path / "a", _WithSnapshots(src, store), cache)
+    assert store == {}

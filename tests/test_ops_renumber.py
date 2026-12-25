@@ -78,3 +78,34 @@ def test_conflict_blocks(tmp_path):
 
 def test_new_label():
     assert R.new_label("001", 1) == "1" and R.new_label("001", 2) == "01" and R.new_label("7", 3) == "007"
+
+
+def _prog_conn():
+    from guji_manager.datastore.d1conn import Conn, SqliteBackend
+    c = Conn(SqliteBackend())
+    c.execute("INSERT INTO progress_section (section, title) VALUES ('review', '人审')")
+    return c
+
+
+def test_progress_purge_old_rows():
+    from guji_manager.datastore.progress import put_metric, put_volume
+    c = _prog_conn()
+    put_volume(c, "b", "001", {"stage": "rough", "note": "旧", "extra": {"k1": 1, "both": "old"}}, "x")
+    put_volume(c, "b", "01", {"extra": {"both": "new"}}, "y")
+    put_volume(c, "b", "002", {"stage": "fine"}, "x")           # 没有新号行：改名
+    put_volume(c, "b", "03", {"stage": "fine"}, "x")            # 已是两位：不动
+    put_volume(c, "other", "001", {"stage": "fine"}, "x")       # 别的书不动
+    put_metric(c, "b", "001", "review", "m", "m", 1, None, "x")
+    put_metric(c, "b", "01", "review", "m", "m", 2, None, "x")
+    put_metric(c, "b", "002", "review", "m", "m", 3, None, "x")
+    plan = R.plan_progress(c, "b", 2)
+    assert [(i["old"], i["action"]) for i in plan["volume"]] == [("001", "delete"), ("002", "rename")]
+    assert c.execute("SELECT count(*) FROM progress_volume").fetchone()[0] == 5      # 干跑没动
+    R.apply_progress(c, "b", 2)
+    assert sorted(r[0] for r in c.execute("SELECT vol FROM progress_volume WHERE book_id = 'b'").fetchall()) == ["01", "02", "03"]
+    row = c.execute("SELECT stage, note, extra FROM progress_volume WHERE book_id = 'b' AND vol = '01'").fetchone()
+    assert row[0] is None and row[1] is None and row[2] == {"both": "new"}   # 新行原样保留，旧值不拷进来
+    assert c.execute("SELECT count(*) FROM progress_volume WHERE book_id = 'other' AND vol = '001'").fetchone()[0] == 1
+    m = dict(c.execute("SELECT vol, value FROM progress_metric WHERE book_id = 'b'").fetchall())
+    assert m == {"01": 2.0, "02": 3.0}
+    assert R.plan_progress(c, "b", 2) == {"volume": [], "metric": []}

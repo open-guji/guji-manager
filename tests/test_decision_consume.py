@@ -4,12 +4,12 @@ from guji_manager import land_web as LW
 
 
 def _v(i, vol="003", choice="char", changed=False, **kw):
-    return {"item": f"pi_{i}", "ver": 1, "_vol": vol, "choice": choice, "char": "曹", "voter": f"KPMPK8H{i}", "_changed": changed, **kw}
+    return {"item": f"pi_{i}", "ver": 1, "_vol": vol, "choice": choice, "char": "曹", "voter": f"fake01H{i}", "_changed": changed, **kw}
 
 
 def test_ballot_confirms_only_ballot_votes_grouped_by_ws():
     r = [_v(1, _td={"ws": "w1", "id": "a~1"}), _v(2), _v(3, _td={"ws": "w2", "id": "b~1"}), _v(4, _td={"ws": "w1", "id": "c~1"}, voter="")]
-    assert LW.ballot_confirms(r) == {"w1": [{"id": "a~1", "by": "KPMPK8H1"}], "w2": [{"id": "b~1", "by": "KPMPK8H3"}]}
+    assert LW.ballot_confirms(r) == {"w1": [{"id": "a~1", "by": "fake01H1"}], "w2": [{"id": "b~1", "by": "fake01H3"}]}
 
 
 def test_consume_plan_marks_only_what_really_landed():
@@ -122,3 +122,52 @@ def test_ws_books_uses_skip_scan_once_per_process():
         LW.q = orig
         DC._BOOKS.clear()
     assert len(calls) == 1 and "RECURSIVE" in calls[0][0] and "DISTINCT" not in calls[0][0] and calls[0][1] == ["w", "w"]
+
+
+def test_orphan_superseded_flags_stale_marks():
+    """12-17 脉經 實×2：标了 superseded，这格现行人裁却是自己（赢家后来没了），字没人落。"""
+    rows = [
+        {"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 现行就是自己 → 过时
+        {"id": "b", "book": "02", "u": 2, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 真有更新人裁 → 正常
+        {"id": "c", "book": "02", "u": 3, "kind": "confirm", "value": "實", "consumedVer": DC.SUPERSEDED},   # 这格没有现行人裁 → 过时
+        {"id": "d", "book": "02", "u": 4, "kind": "confirm", "value": "實", "consumedVer": "0.1.1"},         # 不是 superseded
+    ]
+    bad = DC.orphan_superseded(rows, {("02", 1): "a", ("02", 2): "b2", ("02", 4): "d"})
+    assert [b["id"] for b in bad] == ["a", "c"]
+
+
+def test_to_land_rows_includes_zero_padded_book_spellings():
+    class FakeDC:
+        def to_land(self, ws, book):
+            return {"02": [{"id": "a", "book": "02"}], "2": [{"id": "b", "book": "2"}]}.get(book, [])
+
+    import guji_manager.land_web as LW
+    orig = LW.q
+    LW.q = lambda db, sql, params=(): [{"book": "02"}, {"book": "2"}]
+    DC._BOOKS.clear()
+    try:
+        rows = DC.to_land_rows(None, FakeDC(), "ws", ["1", "2", "3"], "2")
+    finally:
+        LW.q = orig
+    assert sorted((r["id"], r["book"]) for r in rows) == [("a", "2"), ("b", "2")]
+
+
+def test_cellvotes_write_drops_cross_batch_duplicates():
+    from guji_manager.decision_consume import drop_already_written
+    existing = [{"cellKey": "2:29:2:13a", "kind": "seg_defect", "value": "死", "source": "web_vote"},
+                {"cellKey": "2:30:1:1", "kind": "seg_defect", "value": "死", "source": "console"}]
+    rows = [{"id": "vol02:29:2:13a", "v": "seg_defect", "shape": "死"},      # 已有 → 丢
+            {"id": "02:29:2:13a", "v": "seg_defect", "shape": "生"},         # 字不同 → 留
+            {"id": "02:30:1:1", "v": "seg_defect", "shape": "死"},           # 来源不是网站票 → 留
+            {"id": "02:29:2:13a", "v": "confirm", "shape": "死"}]            # confirm 不在此列 → 留
+    kept, dropped = drop_already_written("02", rows, existing)
+    assert dropped == ["vol02:29:2:13a"] and len(kept) == 3
+
+
+def test_drop_unchanged_confirms_keeps_flip_back():
+    row = lambda i, c: {"id": f"vol01:11:12:2{i}", "v": "confirm", "level": "human", "shape": c}   # noqa: E731
+    ex = [{"kind": "confirm", "level": "human", "cellKey": "1:11:12:20", "value": "虚", "ts": "2026-11-30"},
+          {"kind": "confirm", "level": "human", "cellKey": "1:11:12:21", "value": "甲", "ts": "2026-11-30"},
+          {"kind": "confirm", "level": "human", "cellKey": "1:11:12:21", "value": "乙", "ts": "2026-12-01"}]
+    kept, dup = DC.drop_unchanged_confirms([row(0, "虚"), row(1, "甲")], ex)
+    assert [r["id"] for r in kept] == ["vol01:11:12:21"] and dup == ["vol01:11:12:20"]   # 甲→乙 后再投甲：照写

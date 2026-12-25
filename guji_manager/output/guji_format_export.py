@@ -79,6 +79,22 @@ def _clip_boxes(page: dict) -> None:
             if x1 > x0 and y1 > y0:
                 o["box"] = [x0, y0, x1 - x0, y1 - y0]
 
+def page_shas(book: str, pages, products: Path | None) -> dict[int, str]:
+    """各页现行切分的页状态戳（带 cv 的「@alt」后缀＝该页有两套切分），写进 cord 页的 `cells_sha`。取不到的页不给。"""
+    from .._cv import ProductStore
+    from ..uid import source
+    st = ProductStore(products) if products else ProductStore()
+    out: dict[int, str] = {}
+    for p in pages:
+        try:
+            sha = source.cells_sha(st, book, int(p))
+        except Exception:  # noqa: BLE001 —— 取不到戳不拦（老产物）
+            continue
+        if sha:
+            out[int(p)] = sha
+    return out
+
+
 def stale_uid_pages(book: str, pages, products: Path | None) -> list[int]:
     """账上现行行带 cells_sha、而产物这一页的切分戳不同 → 这页没入账（11-26 殿本 vol07／vol20 换包：
     新包切分没 advance 就导，u 按格号照抄旧切分，丢格的旧 u 也没进作废）。取不到戳的页不算。"""
@@ -130,6 +146,7 @@ def main(argv=None) -> int:
     ap.add_argument("--prev-char", default=None,
                     help="char-cord 有身份账时：book-text 现行的同章 char.json，保 u 连续（旧版有、本次没导出的 u 记进 u_retired）；"
                          "缺省按册配置自动找（GUJI_BOOK_TEXT 本机仓，没有就取 GitHub main）")
+    ap.add_argument("--no-cord-sha", action="store_true", help="char-cord：cord 页不写 cells_sha、两套切分页的格不加 u（旧口径，逐字节同以前）")
     ap.add_argument("--no-prev-char", action="store_true", help="不参考 book-text 现行 char（首次出、或明知不要连续）")
     ap.add_argument("--no-text-skip", action="store_true",
                     help="不理册配置 text_skip_pages（重装重复页等「留格不出正文」的页照出正文；只给排查用）")
@@ -158,9 +175,24 @@ def main(argv=None) -> int:
         from ..feedback.figures import figure_cells, resolved_figure_regions
         figure_alts = figure_cells(a.book)
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
+    force_stack: set[str] = set()
+    stack_notes: list = []
+    if a.format == "char-cord" and not a.no_uid:
+        # 账里已是叠格（.1/.2）的格：导出一律拆，整格上人给的字不落进这两格（康熙 03:35:3:14，KX 12-22）
+        from ..u_stamp import export_uids as _eu
+        _u = _eu(a.book)
+        for k in ((_u or {}).get("map") or {}):
+            kk = k.split(":", 1)[1] if k.startswith(f"{a.book}:") and k.count(":") >= 3 else k
+            if "." in kk:
+                force_stack.add(f"{a.book}:{kk.rsplit('.', 1)[0]}")
+    from ..stacked import stack_rulings
+    srul = stack_rulings(a.book)          # 叠格 .n 上的人裁／看图确认（cv 包里没有 .n 格，导出时补读；没有就是空）
+    if srul:
+        print(f"   叠格上有 {len(srul)} 条确认（人 {sum(r.level in ('human', 'reader') for r in srul.values())}）：优先于圈读数")
     for p in plist:
         try:
-            page = export_page(a.products, a.book, p, page_meta(meta, p), pending_ids=pend, figure_alts=figure_alts)
+            page = export_page(a.products, a.book, p, page_meta(meta, p), pending_ids=pend, figure_alts=figure_alts,
+                               stack_rulings=srul, force_stack=force_stack, stack_notes=stack_notes)
         except Exception as e:  # noqa: BLE001 — 缺产物的页报出来、不中断整章
             print(f"   ✗ p{p}: {type(e).__name__}: {e}")
             bad += 1
@@ -171,6 +203,8 @@ def main(argv=None) -> int:
             print(f"   ✗ p{p} 检查不过：{errs[:3]}")
             bad += 1
         pages.append(page)
+    for sid, why, glyphs, hc in stack_notes:
+        print(f"   叠格：{sid}（读数「{glyphs}」，人给的整格字「{hc}」）：{why}")
     load = (lambda x: json.loads(Path(x).read_text(encoding="utf-8")) if x else None)
     files = gf.to_guji_format(pages, chapter=a.chapter, punct=load(a.punct), entity=load(a.entity))
     pj, md = files[f"{a.chapter}.pages.json"], files[f"{a.chapter}.lines.md"]
@@ -203,8 +237,11 @@ def main(argv=None) -> int:
                 prev_char = got[0] if got else None
                 print(f"   保 u 连续：参考 book-text 现行 {got[2]}" if got
                       else "   保 u 连续：找不到 book-text 现行 char（首次出？），不参考")
+        shas = None if a.no_cord_sha else page_shas(a.book, plist, products)
+        if shas:
+            print(f"   cord 页状态戳：{len(shas)} 页，其中两套切分（@alt）{sum('@alt' in v for v in shas.values())} 页（这些页的 cord 格加 u）")
         new, rep = cc.from_pages_json(pj, **conv, figure_regions=regions, prev_fig=load(a.prev_fig), uids=uids,
-                                      prev_char=prev_char)
+                                      prev_char=prev_char, cells_sha=shas)
         pre = None
         if a.pending:
             import copy
@@ -229,6 +266,21 @@ def main(argv=None) -> int:
             print(f"   ⚠ 旧版已作废、本次又出现在格里的 u {len(rv)} 个（账与 book-text 不一致，请报 CV0）："
                   + "、".join(map(str, rv[:20])))
         cc.write_files(new, a.out)
+        if uids is not None:        # 标注层（圈、书名框；没开框检测的册没有 in_frame，不出文件）
+            from . import annotation_export as ae
+            from .._cv import ProductStore
+            char_doc = new[f"{a.chapter}.char.json"]
+            ann_path = Path(a.out) / f"{a.chapter}.annotation.json"
+            old_ann = json.loads(ann_path.read_text(encoding="utf-8")) if ann_path.exists() else None    # 输出目录里已有的标注层：人写的条目（source=human:*）重导不丢
+            ruled = {k.rsplit(".", 1)[0] for k in srul}      # 叠格上有确认的整格 id：圈读数分低也进标注层
+            opt = ae.options()      # 按书开关（workspace.yaml annotation:，缺省＝旧口径）
+            ann = ae.build(char_doc, ae.read_frames(ProductStore(products) if products else ProductStore(), a.book,
+                                                    [p["page"] for p in char_doc["pages"]], ruled, keep_all=opt["keep_all"]),
+                           old_doc=old_ann, keep_all=opt["keep_all"], exclude=opt["exclude"], weak_ok=opt["weak_ok"])
+            wrote = ae.write(Path(a.out) / f"{a.chapter}.annotation.json", ann)
+            if wrote:
+                print(f"   标注层：{len(ann['annotations'])} 条（圈 {sum(x['kind'] == 'circle' for x in ann['annotations'])}、"
+                      f"书名框 {sum(x['kind'] == 'shuming' for x in ann['annotations'])}）→ {a.chapter}.annotation.json")
         _write_gaps(a, plist)
         st = cc.stats(new[f"{a.chapter}.char.json"], new[f"{a.chapter}.cord.json"])
         fr = rep["figures"]

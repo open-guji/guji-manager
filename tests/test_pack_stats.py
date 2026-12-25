@@ -14,7 +14,7 @@ def mk(root, book, pages):
 
 def test_count(tmp_path):
     mk(tmp_path, "vol1", [[True, True, False], [False, True]])
-    assert PS.count(tmp_path, "vol1") == {"cells": 5, "review": 2}
+    assert PS.count(tmp_path, "vol1") == {"cells": 5, "review": 2, "judged": 0, "pages": 2}
     assert PS.count(tmp_path, "nope") is None
     (tmp_path / "vol1" / "seed_admit" / "p009.json").write_text("{坏", encoding="utf-8")
     assert PS.count(tmp_path, "vol1") is None       # 有一页读不了，数不准就不写
@@ -80,3 +80,28 @@ def test_push_hook_defaults_to_record(monkeypatch):
     monkeypatch.setattr(PK, "AFTER_PUSH", [lambda *a: calls.append(("x",) + a)])
     PK._after_push("vol01", "g2", "/r", ["seed_admit"])
     assert calls[-1] == ("x", "vol01", "g2", "/r", ["seed_admit"])
+
+
+def test_partial_page_pack_not_written(tmp_path, monkeypatch):
+    """12-20 巡检：局部页包（定字页数＜原图页数）不写看板，cells 只认全册口径。"""
+    mk(tmp_path, "vol1", [[True, False]])
+    (tmp_path / "vol1" / "_raw_index.json").write_text(json.dumps({"1.png": {}, "2.png": {}, "3.png": {}}), encoding="utf-8")
+    assert PS.raw_pages(tmp_path, "vol1") == 3
+    st = PS.count(tmp_path, "vol1")
+    assert PS.partial(st, 3) and not PS.partial(st, 1) and not PS.partial(st, None)
+    monkeypatch.setenv("GUJI_DATA_SQLITE", "x")
+    monkeypatch.setattr(PS, "human_ruled_keys", lambda b, **k: set())
+    called = []
+    import guji_manager.online_lists as OL
+    monkeypatch.setattr(OL, "board_ident", lambda *a, **k: called.append(1) or ("b", "01"))
+    assert PS.record("vol1", "x", tmp_path) is False and not called
+
+
+def test_board_ident_uses_volume_width(monkeypatch):
+    """看板册号按全书册号位数（史記 01），不用 book-text 章号（001）。"""
+    import guji_manager.online_lists as OL
+    import guji_manager._cv as CV
+    from types import SimpleNamespace
+    monkeypatch.setattr(OL, "ident", lambda b, ws=None: ("abcdefghij", "001"))
+    monkeypatch.setattr(CV, "volume_of", lambda b: SimpleNamespace(label="01"), raising=False)
+    assert OL.board_ident("01") == ("abcdefghij", "01")

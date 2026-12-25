@@ -132,12 +132,13 @@ def align_page(book: str, page: int, store, corpus: str, corpus_index: "dict | C
     from .._cv import page_key
     from .._cv import slots_from_decision
 
-    dec = store.read(book, "context_decide", page_key(page), "context_decision")
+    from .._cv import read_view as _read_view      # alt_cut：备选列读备选那份（主切法同号格不是同一格，CV4 12-22）
+    dec = _read_view(store, book, "context_decide", page_key(page), "context_decision")
     if dec is None:
         return PageGold(book=book, page=page, anchored=False, note="没有定字产物")
     # 库供弃权位兜底（见 slots_from_decision）；缺了也能跑，只是覆盖低。
     # OCR 那一路（原 Step5-c）2026-10-18 已删，恒传 None。
-    match = store.read(book, "glyph_match", page_key(page), "glyph_match")
+    match = _read_view(store, book, "glyph_match", page_key(page), "glyph_match")
     slots, meta = slots_from_decision(dec, match, None)
     if len(slots) < 12:
         return PageGold(book=book, page=page, anchored=False,

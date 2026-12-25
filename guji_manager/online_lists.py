@@ -86,22 +86,50 @@ def ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
         return (None, None)
 
 
+def board_ident(book: str, ws: str | None = None) -> tuple[str | None, str | None]:
+    """看板（中心库 progress.volume）用的 (书 id, 册号)：册号按全书册号位数（`VolumeId.label`，如史記 01–42），
+    不用 book-text 章号——12-20 巡检：章号曾是三位（001），看板同册两行并存。"""
+    bid, ch = ident(book, ws)
+    if not (bid and ch):
+        return bid, ch
+    try:
+        from ._cv import volume_of
+        lab = volume_of(book).label
+        return bid, (lab or ch)
+    except Exception:  # noqa: BLE001
+        return bid, ch
+
+
 def book_text_dir(book_text: str, book_id: str) -> str:
     """book-text 条目目录：Book/<id 倒数第三>/<倒数第二>/<末字>/<id>。"""
     return f"{book_text}/Book/{book_id[-3]}/{book_id[-2]}/{book_id[-1]}/{book_id}"
+
+
+def _main_cv_version(book: str, label: str, ws: str | None) -> str | None:
+    """这个包 manifest 里的 cv 正式版（三段数字）；读不到、非正式版（dev 版）→ None。"""
+    try:
+        from .datastore import packs
+        v = str((packs.pack_manifest(book, label, ws=ws) or {}).get("cv_version") or "")
+        return v if v and v.replace(".", "").isdigit() else None
+    except BaseException:  # noqa: BLE001 —— 附加信息，取不到不挡标 main
+        return None
 
 
 def record_main(book: str, label: str, ws: str | None = None) -> None:
     """把「这册现在的 ★ main 标签」记到后台看板（progress.volume.extra 的 a31.main），页面据此标出线上单有没有追上 main。
     只写看板、永远不抛；连不上库（没有 GUJI_DATA_TOKEN／没装 cv）就静默跳过。"""
     try:
-        bid, ch = ident(book, ws)
+        bid, ch = board_ident(book, ws)
         if not (bid and ch):
             return
         if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
             return
         from ._cv import connect
-        payload = json.dumps({"extra": {"a31.main": {"label": label, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}})
+        body: dict = {"extra": {"a31.main": {"label": label, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}
+        cvv = _main_cv_version(book, label, ws)           # 契约第 7 项：标 main 时顺手写 progress_volume.cv_version（取不到就不写，不推算）
+        if cvv:
+            body["cv_version"] = cvv
+        payload = json.dumps(body)
         with connect() as con:
             con.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, payload, "A31"))
     except Exception as e:  # noqa: BLE001
@@ -126,13 +154,17 @@ def _promote_from_packs(bid: str, ch: str, label: str) -> bool:
         from .iterate.progress_rounds import auto_round
         from .pack_stats import pack_of
         with connect() as conn:
-            row = conn.execute("SELECT extra FROM progress.volume WHERE book_id = %s AND vol = %s", (bid, ch)).fetchone()
+            row = conn.execute("SELECT extra, cells_total, human_judged, stage, frozen_version FROM progress.volume "
+                               "WHERE book_id = %s AND vol = %s", (bid, ch)).fetchone()
             st = pack_of((row[0] if row else None), label)
             if not st:
                 return False
+            from .pack_stats import board_fields
+            cur = dict(zip(("cells_total", "human_judged", "stage", "frozen_version"), row[1:])) if row else {}
             pack = {"label": label, "cells": st["cells"], "review": st["review"], "rate": round(st["review"] / st["cells"], 5),
                     "pick": "main", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, json.dumps({"extra": {"cv.pack": pack}}, ensure_ascii=False), "A31"))
+            conn.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)",
+                         (bid, ch, json.dumps({"extra": {"cv.pack": pack}, **board_fields(row[0], label, cur)}, ensure_ascii=False), "A31"))
         auto_round(bid, label)
         print(f"包口径人审率取自存包时的统计：{label} 待审 {st['review']} / {st['cells']} 格，已写看板并收轮")
         return True
@@ -152,7 +184,7 @@ def push_pack_rate(book: str, ws: str | None, label: str | None = None) -> None:
             return
         if label:
             _note_round(bid, label)   # 先占位：后面的统计跑不成，看板也看得到这一轮
-            if _promote_from_packs(bid, ch, label):
+            if _promote_from_packs(bid, board_ident(book, ws)[1] or ch, label):
                 return                # 存包时已随包算好待审数：直接用，不用再下包重算（也不再依赖 ai-team 检出）
         from .progress_sync import RUN_PY, ensure_ai_team
         team = ensure_ai_team()     # 没有检出就自己浅克隆一份；以前这里缺检出静默跳过，看板包口径就此停住（11-08）
@@ -203,6 +235,39 @@ def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
     return out
 
 
+def auto_land_held(ws: str | None) -> str | None:
+    """工作区在「标 main 不自动 land」暂缓表里就返回原因（config/auto_land_hold.json；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
+    import json
+    from pathlib import Path
+    wid = ""
+    if ws:
+        try:
+            import importlib   # 晚绑定，免得拉进 import 环
+            wid = importlib.import_module("guji_manager.datastore.pull").workspace_id(Path(ws))
+        except (Exception, SystemExit):  # noqa: BLE001
+            wid = Path(ws).name
+    hold: dict = {}
+    try:
+        hold = dict(json.loads((Path(__file__).parent / "config" / "auto_land_hold.json").read_text(encoding="utf-8")).get("hold") or {})
+    except (OSError, ValueError) as e:
+        # 暂缓表读不到（安装包缺 config/auto_land_hold.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
+        return f"config/auto_land_hold.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
+    for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
+        if tok.startswith("-"):
+            hold.pop(tok[1:], None)
+        else:
+            hold[tok] = "GUJI_AUTO_LAND_HOLD"
+    if wid in hold:
+        return hold[wid]
+    # 按发布状态判：书文仓里没有这本书的目录＝没发布过（全上古文 GUJI-862 就是不推 book-text），缺省不自动 land；
+    # 本机没有书文仓就判不了，不拦（拿不准不挡已出版的书）
+    bt = os.environ.get("GUJI_BOOK_TEXT", "/home/user/book-text")
+    if wid and len(wid) >= 3 and os.path.isdir(os.path.join(bt, "Book")):
+        if not os.path.isdir(os.path.join(bt, "Book", wid[-3], wid[-2], wid[-1], wid)):
+            return "书文仓里还没有这本书（没发布过）"
+    return None
+
+
 def on_promote(book: str, label: str, ws: str | None = None) -> None:
     """cv 标 main 后调用。永远不抛：自动对账失败不能挡标 main。"""
     record_main(book, label, ws)
@@ -215,9 +280,22 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
         bid, ch = ident(book, ws)
         if not (bid and ch):      # 认不出的册（试验册等）静默跳过，同 record_main
             return
+        try:
+            from . import ai_hold_dir as _ahd
+            _ahd.require()
+        except Exception as e:  # noqa: BLE001 —— 名单读不到（安装包／旧 seed）＝不自动 land
+            print(f"（{book}：{e}；这一轮不自动 land，装检出版 manager 后手跑）")
+            return
+        why = auto_land_held(ws)
+        if why:
+            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑，或设 GUJI_AUTO_LAND_HOLD=-<工作区号> 放行）")
+            return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
-        if ws and landed_pack(book, ws) is None and os.environ.get("GUJI_AUTO_LAND_FIRST") != "1":
+        # 「没上过站」不能只看本机 landed.json（只记在上次 land 的那台机器上）：数据目录里已有这册待审条目文件＝上过站
+        # （ZM 12-03 殿本 43 册：p1 单页重切标 main 后没重新 land，网站 14 条仍是旧框旧图）
+        if ws and landed_pack(book, ws) is None and not items_on_site(bid, ch, ws) \
+                and os.environ.get("GUJI_AUTO_LAND_FIRST") != "1":
             print(f"（{book} 还没上过站，标 main 不自动 land；首发走 `guji launch {book}`，或设 GUJI_AUTO_LAND_FIRST=1 开自动）")
             return
         c = _cfg()
@@ -226,7 +304,8 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
                                    ("工作区", bool(ws)),
                                    ("book-text", os.environ.get("GUJI_AUTO_LAND_TEXT") != "1" or os.path.isdir(c["book_text"]))) if not ok]
         if missing:
-            print(f"（线上单没自动对账：缺 {'、'.join(missing)}；换到有这些的机器上跑 `python -m guji_manager.online_lists --vol {book} -w <工作区>`）")
+            print(f"⚠ 线上待审条目没自动对到新 main（缺 {'、'.join(missing)}），网站还是旧框旧图。"
+                  f"{relanding_hint(book, bid, ws)}；或换到有这些的机器上跑 `python -m guji_manager.online_lists --vol {book} -w <工作区>`")
             return
         log_dir = os.path.join(ws, "reports", book, "_publish")
         os.makedirs(log_dir, exist_ok=True)
@@ -236,7 +315,27 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
                              stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         print(f"线上单自动对账（guji land）已在后台起（5–10 分钟），日志 {log}")
     except Exception as e:  # noqa: BLE001
-        print(f"（线上单自动对账没起来：{e}）")
+        print(f"⚠ 线上待审条目自动对账没起来（{e}）。{relanding_hint(book, None, ws)}")
+
+
+def relanding_hint(book: str, bid: str | None, ws: str | None) -> str:
+    """标 main 后没能自动 land 时的手跑次序（ZM 12-03：单页重切升 main 后须 uid 入账→推库→land）。"""
+    w = ws or "<工作区>"
+    return (f"手跑：guji uid sync {book} -w {w}（入账并推库）→ guji land {book} -w {w} --text-id {bid or '<书id>'} --apply；"
+            f"核对：python -m guji_manager.online_lists --audit {book} -w {w}")
+
+
+def items_on_site(bid: str, ch: str, ws: str) -> bool:
+    """数据目录里这册的待审条目文件在且非空（随 db pull 从中心库来，不分机器）＝这册上过站。取不到数据目录当 False。"""
+    try:
+        from pathlib import Path
+
+        from .datastore.workcopy import data_dir
+        from .review.pending_items import items_path
+        p = items_path(data_dir(Path(ws)), bid, ch)
+        return p.exists() and p.stat().st_size > 0
+    except (Exception, SystemExit):  # noqa: BLE001  data_dir 认不出工作区时 SystemExit
+        return False
 
 
 def _pypath(cv: str) -> str:
@@ -268,6 +367,44 @@ def landed_pack(vol: str, ws: str) -> str | None:
     return (read_json(Path(ws) / "reports" / vol / "_land" / "landed.json", {}) or {}).get("pack")
 
 
+def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dict, write_env: dict, *, fetch: bool, rc: int) -> int:
+    """根治 12-20 史記 30 册：条目对账（land）不碰 book-text 的 cord，标 main 后 book-text 一直停在旧包的框、没人发现。
+    这里补上：book-text 与 ★main 包不是同一切分就自动换包（0.x 推 dev，1.x 只报）；换不了的写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。
+    ``GUJI_AUTO_SWAP_TEXT=0`` 关闭。永远不抛。"""
+    if os.environ.get("GUJI_AUTO_SWAP_TEXT", "1") == "0" or not os.path.isdir(c["book_text"]):
+        return rc
+    try:
+        from .snap.importer import products_root_for
+        from .swap.main_audit import sync_text
+        if fetch:
+            pj = products_root_for(Path(ws)) / vol / ".pack.json"
+            have = None
+            try:
+                have = json.loads(pj.read_text(encoding="utf-8")).get("label")
+            except (OSError, ValueError):
+                pass
+            if have != label:
+                subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", label, "-w", ws, "--force"], env=read_env, capture_output=True)
+        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident)
+    except Exception as e:  # noqa: BLE001
+        res = {"status": "blocked", "why": f"对账换包异常：{e}"}
+    print(f"{vol}: book-text 对账 {res['status']} {res['why']}".rstrip())
+    gp = Path(ws) / "reports" / vol / "_land" / "text_gap.json"
+    if res["status"] in ("ok", "synced"):
+        try:
+            gp.unlink()
+        except OSError:
+            pass
+        return rc
+    print(f"⚠ {vol}: book-text 没跟上 main 包 {label}（{res['status']}）：{res['why']}；手动 `guji swap main-audit --fix-text` 或按 guji-agent 经验页处理")
+    try:
+        gp.parent.mkdir(parents=True, exist_ok=True)
+        gp.write_text(json.dumps({"label": label, **res}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return rc or 5
+
+
 def follow_main(vol: str, ws: str) -> int:
     """前台跑完整流程；返回 0＝已对账或无需对账，非 0＝该人工处理（原因已打印）。
     ★ main 包已对过 → 跳过；否则补原图、取 main 包、`guji land --apply`（对账＋推库＋发站，没变的册不发）。"""
@@ -287,8 +424,18 @@ def follow_main(vol: str, ws: str) -> int:
         print(f"{vol}: 没有 ★ main 包"); return 1
     done = landed_pack(vol, ws)
     if done == star["label"]:
-        print(f"{vol}: 条目已对到 main 包 {star['label']}"); return 0
+        print(f"{vol}: 条目已对到 main 包 {star['label']}")
+        return _text_follow(vol, ws, bid, star["label"], c, read_env, write_env, fetch=True, rc=0)
     print(f"{vol}: 条目上次对到 {done or '（没对过）'}，main 是 {star['label']}，走 guji land 对账")
+    # 先按新 main 入账（幂等；同进程的标 main 入账钩子可能还没跑完）：land 给条目盖 u、格号闸都按账（ZM 12-03 次序：入账→推库→land）
+    try:
+        import importlib   # 晚绑定：直接 import uid.promote 会把本模块拉进 uid 的老环
+        uid_sync = importlib.import_module("guji_manager.uid.promote").sync
+        r = uid_sync(vol, star["label"], ws, src="promote")
+        if r.get("status") in ("pull_failed", "push_failed"):
+            print(f"{vol}: ⚠ 身份账入账／推库没成（{r['status']}：{r.get('msg', '')}），land 可能被格号闸拦")
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        print(f"{vol}: ⚠ 身份账入账没成（{e}），照旧 land")
     subprocess.run([*GUJI, "source", "pull", vol, "-w", ws], env=read_env, capture_output=True)
     rc = subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", star["label"], "-w", ws, "--force"], env=read_env).returncode
     if rc:
@@ -301,8 +448,11 @@ def follow_main(vol: str, ws: str) -> int:
         if rc in (0, 3, 4):
             break
         time.sleep(60)
+    if rc in (0, 3):
+        rc = _text_follow(vol, ws, bid, star["label"], c, read_env, write_env, fetch=False, rc=rc)
     print(f"{vol}: land 退出码 {rc}" + {3: "（发站没成或线上格数对不上，见上面日志；修好后手动触发 proofing-sync only=…）",
-                                      4: "（land 拒绝：挪格且章上还有按旧 rev 记的票，先 guji collect 落票）"}.get(rc, ""))
+                                      4: "（land 拒绝：挪格且章上还有按旧 rev 记的票，先 guji collect 落票）",
+                                      5: "（land 成了，但 book-text 没跟上 main 包，见上面 ⚠）"}.get(rc, ""))
     return rc
 
 
@@ -351,7 +501,9 @@ def audit(vols: list[str], ws: str, fix: bool = False) -> int:
             print(f"{vol}: 线上没有单子（{e}）"); bad += 1; continue
         rev = doc.get("rev")
         cells = doc.get("cells") or []
-        no_alt = sum(1 for x in cells if not x.get("alt"))
+        # 12-23（QTW）：候选看 cands.list（新字段），旧 alt 只在没有 cands 时才算；cands 有候选而 top 缺／0 另报
+        no_alt = sum(1 for x in cells if not x.get("alt") and not (x.get("cands") or {}).get("list"))
+        top0 = sum(1 for x in cells if (x.get("cands") or {}).get("list") and not int((x.get("cands") or {}).get("top") or 0))
         # 条目化后线上单 rev 不再随 main 升（land 就地改），不能比 rev 包；看这册上次 land 对到的包＝★ main 包。
         done = landed_pack(vol, ws)
         stale = done != star["label"]
@@ -359,9 +511,11 @@ def audit(vols: list[str], ws: str, fix: bool = False) -> int:
         if stale:
             msgs.append(f"落后于 main {star['label']}（条目上次对到 {done or '（没对过）'}，线上 {rev}）")
         if no_alt:
-            msgs.append(f"{no_alt}/{len(cells)} 格没有备选字 alt")
+            msgs.append(f"{no_alt}/{len(cells)} 格没有候选字（cands／alt 都空）")
+        if top0:
+            msgs.append(f"{top0}/{len(cells)} 格 cands 有候选而 top=0（卡面只剩「还有 N 个」；guji pending cands-top）")
         if not msgs:
-            print(f"{vol}: ok（{rev}，{len(cells)} 格，alt 齐）"); continue
+            print(f"{vol}: ok（{rev}，{len(cells)} 格，候选齐）"); continue
         bad += 1
         print(f"{vol}: ✗ " + "；".join(msgs))
         if fix and stale:

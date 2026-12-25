@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import statistics
+import os
 import time
 from zoneinfo import ZoneInfo
 
@@ -148,6 +149,57 @@ def _read_pg(conn, S):
     return jobs, done, now
 
 
+
+_TITLES_TTL_S = 3600          # 书名表一小时读一次
+_TITLES_FAIL_S = 900          # 读失败退避 15 分钟，不每拍重试
+_titles: dict = {"at": 0.0, "ok": False, "v": {}}
+
+
+def _central_db():
+    global _central
+    if _central is None:
+        from .._cv import jobs_store as S
+        _central = S.DB(S.connect_central)
+    return _central
+
+
+def _fetch_titles(t: float) -> None:
+    c = _titles
+    try:
+        from .._cv import jobs_store as S
+        rows = _central_db()(lambda conn: S._rows(conn.execute(
+            "SELECT book_id, min(book_title) AS t FROM progress.volume WHERE book_title IS NOT NULL GROUP BY book_id")))
+        c.update(at=t, ok=True, v={r["book_id"]: r["t"] for r in rows})
+    except BaseException as e:  # noqa: BLE001  读不到进度表（含没配中心库令牌的 SystemExit）就只用登记的简称
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        c.update(at=t, ok=False, v={})
+
+
+def _book_titles(now: float | None = None, *, sync: bool = True) -> dict:
+    """book_id → 书名。书名在中心库 progress.volume，**不在任务库**：以前拿任务库连接去读，任务库是 D1 guji-jobs 时每拍一次
+    「no such table: progress_volume」500（12-23 Web：每 10 分钟 510 次；5xx 还会重试 5 次、每次白等约 30 秒，拖慢 run-one／work／submit）。
+    现在走中心库连接，读到缓存 1 小时，失败缓存空表 15 分钟（退避），读不到就只用登记的简称。
+    ``sync=False``（看板渲染用）：缓存过期只在后台线程刷新，本次立刻用旧的，不让 run-one／work／submit 等它。"""
+    t = time.time() if now is None else now
+    c = _titles
+    if c["at"] and t - c["at"] < (_TITLES_TTL_S if c["ok"] else _TITLES_FAIL_S):
+        return c["v"]
+    if sync:
+        _fetch_titles(t)
+        return c["v"]
+    if not c.get("busy"):
+        c["busy"] = True
+
+        def go():
+            try:
+                _fetch_titles(time.time())
+            finally:
+                c["busy"] = False
+        import threading
+        threading.Thread(target=go, daemon=True).start()
+    return c["v"]
+
 def _table(conn, S, jobs, done_rows, now) -> dict:
     done = [{"kind": d["kind"], "spec": {"steps": d["steps"], "pages": d["pages"]}, "secs": d["secs"]}
             for d in done_rows]
@@ -160,11 +212,7 @@ def _table(conn, S, jobs, done_rows, now) -> dict:
     for r in S._rows(conn.execute("SELECT job_id, name FROM jobs.result WHERE kind = 'pack' AND job_id = ANY(%s)"
                                   " ORDER BY id", ([j["id"] for j in jobs],))):   # 只取看板上这些任务的，不再整表读
         results.setdefault(r["job_id"], r["name"])
-    try:
-        titles = {r["book_id"]: r["t"] for r in S._rows(conn.execute(
-            "SELECT book_id, min(book_title) AS t FROM progress.volume WHERE book_title IS NOT NULL GROUP BY book_id"))}
-    except Exception:  # noqa: BLE001  读不到进度表就只用登记的简称
-        titles = {}
+    titles = _book_titles(sync=False)
     ahead = 0
     rows = []
     for j in jobs:
@@ -211,6 +259,36 @@ def _table(conn, S, jobs, done_rows, now) -> dict:
                     "已结束的任务这一列显示结束时间。每次领单、收尾和执行方心跳时更新，网站再按同步节奏搬过来。" % RECENT}
 
 
+BOARD_TRIES = 3                                   # 看板写入遇 D1 overloaded 最多试几次
+BOARD_BACKOFF_S = float(os.environ.get("GUJI_BOARD_BACKOFF_S") or 4)
+_fails = 0                                        # 本进程看板写失败累计（写进 worker note，guji job workers 能看到，统计过载次数用）
+
+
+def _overloaded(e: Exception) -> bool:
+    t = str(e).lower()
+    return any(k in t for k in ("overloaded", "too many resources", "cpu time limit", " 500 ", " 502 ", " 503 ", " 504 ", "429", "internal"))
+
+
+
+def _snapshot_age(now=None) -> float | None:
+    """中心库里看板快照现有多旧（秒）：主键点查一行 `at`，很轻。读不到（没这行、连不上、时间认不出）→ None，调用方照旧发布。"""
+    try:
+        from .._cv import jobs_store as S
+        rows = _central_db()(lambda conn: S._rows(conn.execute(
+            "SELECT at FROM progress.metric WHERE book_id = '' AND vol = '' AND section = %s AND key = %s", (SECTION, KEY))))
+        if not rows:
+            return None
+        from datetime import datetime, timezone
+        at = datetime.fromisoformat(str(rows[0]["at"]).replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        return max(0.0, (now or datetime.now(timezone.utc)).timestamp() - at.timestamp())
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+
+
 def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None) -> dict | None:
     """整理并写进 progress.metric。`db` 是 `store.DB`；失败只返回 None，不影响跑单。
     `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。"""
@@ -218,6 +296,10 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
     if not force and time.time() - _last < (_MIN_GAP_S if min_gap is None else min_gap):
         return None
     _last = time.time()
+    if not force and not dry:
+        age = _snapshot_age()
+        if age is not None and age < (_MIN_GAP_S if min_gap is None else min_gap):
+            return None             # 别的执行方刚发过：谁先到谁发，这次不重复发布（也省一次大查询）；读不到时间就照旧发
     try:
         table = db(build)
         running = sum(1 for r in table["rows"] if r["status"] == "在跑")
@@ -229,10 +311,21 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
         if _central is None:
             from .._cv import jobs_store as S
             _central = S.DB(S.connect_central)
-        _central(_put, table, f"在跑 {running}、排队 {queued}")
+        for i in range(BOARD_TRIES):
+            try:
+                _central(_put, table, f"在跑 {running}、排队 {queued}")
+                break
+            except Exception as e:      # noqa: BLE001
+                # D1 一时 overloaded（12-22 #30286：整批已回滚）：退避重试几次再放弃；看板是快照，下一拍还会重写
+                if i + 1 >= BOARD_TRIES or not _overloaded(e):
+                    raise
+                time.sleep(BOARD_BACKOFF_S * (i + 1))
         return table
     except Exception as e:      # noqa: BLE001 —— 看板写不上不能拖垮执行方；进展以任务库为准，但原因要留下来
-        _report(db, f"看板写不上：{type(e).__name__}: {str(e)[:150]}")
+        global _fails
+        _fails += 1
+        _last = 0.0            # 没写成就不吃节流：下一拍马上再试
+        _report(db, f"看板写不上（本进程累计 {_fails} 次）：{type(e).__name__}: {str(e)[:150]}")
         return None
 
 

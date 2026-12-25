@@ -29,7 +29,7 @@ import sys
 #: 步 → (中文名, 一句话, 成员命令)。成员命令名就是 `guji` 的子命令名（cv 的或本包的）。
 STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "start": ("第一步 新书启动", "1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动", (
-        "new", "book-check", "book-effective", "page-edges", "pagekinds-detect", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
+        "new", "new-book", "book-check", "book-effective", "page-edges", "pagekinds-detect", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
     )),
     "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1", (
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
@@ -37,14 +37,14 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "job", "rerun", "cache", "products", "product", "snapshot",
         "seg", "round-check", "close-check", "progress", "iterate", "collate",
         "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font", "recompute", "family",
+        "groups", "promote", "pair-attr", "model", "font", "recompute", "family", "cut-health", "juanti-check",
     )),
     "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
-        "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "crops", "punct", "entity",
+        "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "near-wenyi", "crops", "cluster", "punct", "entity",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
-        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "decision", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
-        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats",
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "fmt-land", "decision", "basis-supplement", "pair-clf-watch", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
+        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats", "page-zero-check", "cell",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
         "export", "collation-report",
@@ -56,7 +56,7 @@ STEP_OF: dict[str, str] = {c: s for s, (_, _, cs) in STEPS.items() for c in cs}
 
 #: 不属于哪一步的公共命令：直接 `guji <命令>`，不加步前缀。
 PUBLIC: tuple[str, ...] = (
-    "db", "version", "archive", "snap", "central-gc", "datastore", "console",
+    "db", "version", "vol-key", "config", "archive", "snap", "central-gc", "datastore", "console", "env-check",
     "uid", "review-pages", "events", "bench", "eval", "exp", "perf", "check", "gold",     # sheldon 12-03 17:35 从第二步挪出
 )
 
@@ -83,6 +83,7 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
     "family": ("guji_manager.family_cmd:main", "形近字族流水（cluster→name-page→train→register，薄包装 family_flow.py）"),
     "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
+    "cluster": ("guji_manager.text_cluster:main", "按字图重聚类＋对库刻例：crops 之后出「每簇一卡」的 char_card 清单（少见字头待审格新流程，QTW 12-21）"),
     "punct": ("guji_manager.text_sample:punct_main", "3b 标点：sample 抽样清单／record 记验收（Wilson 上界写顶层 review）／check 机检"),
     "entity": ("guji_manager.text_sample:entity_main", "3c 专名：按类型抽样、记验收、机检（同 punct）"),
     "crops": ("guji_manager.text_crops:main", "按（册,u）清单出单字图：字框红框、上下各一邻格、外扩4px、1倍＋拼图＋items.tsv"),

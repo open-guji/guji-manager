@@ -36,7 +36,8 @@ def unconsumed_report(ws_dir: Path, days: float | None = None) -> dict[tuple[str
         mine = [e for e in evs if any(d.consumer == consumer for d in dests[e.id])]
         if not mine:
             continue
-        done = log.consumed_ids(consumer)
+        from .relevel_consume import carried_ids
+        done = set(log.consumed_ids(consumer)) | carried_ids(log, mine, consumer)     # 新行认旧号：旧号已记的不算漏
         for e in mine:
             if e.id not in done:
                 out[(e.batch, consumer)] = out.get((e.batch, consumer), 0) + 1

@@ -28,7 +28,7 @@
                     缺省 steps.from=glyph_match、force=false（定字层增量跟进，A32 精校前移 A4，2026-10-30）
 
     roundcheck      kind=roundcheck 用：{"pack": 候选包标签（必给）, "main": "main"｜包标签, "ledger_book": 台账书名,
-                    "ledger": 台账 TSV 全文（交单时从 ai-team main 取、只留本书行）, "ledger_src": 来源, "allow": premain 放行清单 TSV 全文,
+                    "ledger": 台账 TSV 全文（交单时从 ai-team main 取、只留本书行）, "ledger_src": 来源, "allow": 放行清单 TSV 全文（premain 与 seg gate 共用）,
                     "config": 分层配置覆盖 {order, cov_min, lib_min, seg_defect}（盖过执行机 workspace.yaml 的 round_check 段；
                     执行机的 workspace.yaml 是 db pull 落的中心库版本，不是书仓检出的）}。
                     执行方：取 main 包 seg check → 取候选包 seg check → seg gate → seg premain → 待审按 pending_reason 计数归四层，
@@ -39,13 +39,14 @@
                     "publish": 写中心库 bench_runs, "baseline": 配 publish 标基线, "note": 配 publish 一句话}。
                     执行方跑 `guji bench run`（资源自动备齐，见 guji_manager/bench/resources.py），把 result.json、report.md、
                     items.jsonl（截断）写回任务结果。**不存包、不推库、永不标 main**：task 的 book 留空、不收 base／compare_to／run，
-                    output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里），skipped（执行机缺资源）
+                    output.pack 强制 false。状态 ok／regressed／no_gold 算成功（结论照实写在结果里；结果全是 no_gold 时记 blocked「无数据」），skipped（执行机缺资源）
                     记 blocked，跑崩记 failed
 
     book_code       rerun／ab：{"k": N, "rev": 书仓提交 40 位}：执行方准备后把书仓 code/ 换成该提交里的样子、核与 k<N> 清单一致再跑，
                     收尾还原（老 main 包按原 k 号补跑；见 jobs/book_code_pin.py）。不给就不出这个键
 
-    db_rev          提交时中心库的 rev（整数）；`guji job submit` 自动填（连不上库就不填）。进指纹：册 yaml 等改了、spec 没变的单
+    db_rev          **交单时**的中心库 rev（整数），不是运行时的：执行机跑单时 db pull 拉的是当时最新的库，并不按它钉版本
+                    （12-24 CV0：#31507 单上 3288371、产物记 345605x）；只用来防判重。`guji job submit` 自动填（连不上库就不填）。进指纹：册 yaml 等改了、spec 没变的单
                     不再被判成重复（11-05 史記 #831/#833）。不给就不出这个键：老任务的指纹不变
 
 不进指纹：why、priority、output（换个包名也是同一次计算）、cv_ref（已解析成提交）。
@@ -58,6 +59,7 @@ import json
 import re
 import subprocess
 
+DECIDE_DISK_MIN_GB = 15.0   # decide 类 bench 的领单磁盘下限（GB），见 normalize
 KINDS = ("rerun", "ab", "eval", "command", "roundcheck", "uidsync", "bench")   # bench：跑一个 benchmark（只读，结果写回任务库）   # uidsync：只把 base 包入字格身份账（自检交的单）
 STATUSES = ("queued", "running", "succeeded", "failed", "blocked", "cancelled", "duplicate")
 ACTIVE = ("queued", "running")
@@ -160,8 +162,8 @@ def _override_keys() -> set[str]:
     return {f.name for f in dataclasses.fields(BookSpec)} - FORBIDDEN_IN_OVERRIDE
 _KEYS = {"kind", "book", "cv", "cv_ref", "pipeline", "steps", "pages", "force", "no_reuse", "book_overrides",
          "pin_args", "base", "checks", "env", "params", "compare_to", "output", "run", "ws_glob", "ws_repo", "why",
-         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch"}
-_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
+         "glyph_diff", "db_rev", "roundcheck", "finish", "bench", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "book_code", "batch", "disk_min_gb", "shift_revs", "needs_deps"}
+_NOT_HASHED = ("why", "finish", "output", "cv_ref", "ws_repo", "manager_min", "manager_min_n", "manager_pin", "manager_max_n", "batch", "disk_min_gb", "needs_deps", "waivers", "submitted_with", "dispatch_only")      # ws_repo 只是去哪个仓取工作区，不改计算（册 ID 由 ws_glob 定）
 
 
 class SpecError(ValueError):
@@ -260,6 +262,18 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     if pa is not None and (not isinstance(pa, str) or re.search(r"[;&|`$<>\n]", pa)):
         raise SpecError("pin_args 是一串普通参数，不能带 shell 符号")
     s["pin_args"] = pa or None
+    sr = s.get("shift_revs")
+    if sr is not None:
+        if not isinstance(sr, dict) or not sr:
+            raise SpecError('shift_revs 要是 {"<册>": "<旧rev>[:<新rev>]"}，如 {"12": "5:6"}')
+        norm = {}
+        for k, v in sr.items():
+            if not re.fullmatch(r"(auto|r?\d+)(:r?\d+)?", str(v)):
+                raise SpecError(f"shift_revs[{k}]={v!r} 要写成 auto、旧rev 或 旧rev:新rev（整数）；auto＝按各页账行时间自动算")
+            norm[str(k)] = str(v).replace("r", "")
+        if str(s.get("book")) not in norm and len(norm) == 1 and s.get("book"):
+            raise SpecError(f"shift_revs 写的册 {sorted(norm)} 不是本单的册 {s.get('book')}")
+        s["shift_revs"] = norm
 
     base = s.get("base", "main" if s["steps"]["from"] else None)
     if base is not None and not (isinstance(base, str) and _LABEL.match(base)):
@@ -299,12 +313,14 @@ def normalize(raw: dict, *, resolve=None) -> dict:
     s["compare_to"] = cmp_
 
     out = s.get("output") or {}
-    if not isinstance(out, dict) or set(out) - {"change", "note", "pack"}:
-        raise SpecError("output 只收 change、note、pack")
+    if not isinstance(out, dict) or set(out) - {"change", "note", "pack", "no_main"}:
+        raise SpecError("output 只收 change、note、pack、no_main")
     if out.get("change") is not None and not _LABEL.match(str(out["change"])):
         raise SpecError(f"output.change 只能用 ASCII 字母数字和 ._-：{out['change']!r}")
     s["output"] = {"change": out.get("change"), "note": out.get("note"),
                    "pack": bool(out.get("pack", kind in ("rerun", "ab")))}
+    if out.get("no_main"):
+        s["output"]["no_main"] = out["no_main"] if isinstance(out["no_main"], str) else True
 
     run = s.get("run")
     if kind in ("command", "eval"):
@@ -352,6 +368,15 @@ def normalize(raw: dict, *, resolve=None) -> dict:
             raise SpecError(f"batch 不合规（1–80 字、不含空白和引号）：{s['batch']!r}")
     else:
         s.pop("batch", None)                  # 没给就不写进单子：旧单的标准形不变
+    if kind == "bench" and str((s.get("bench") or {}).get("id") or "").startswith("decide") and s.get("disk_min_gb") is None:
+        s["disk_min_gb"] = DECIDE_DISK_MIN_GB  # decide／decide-groups 整库嵌入要吃 5–6GB，只剩 5GB 的机器领了会写满盘（#30311）
+    if s.get("disk_min_gb") is None:
+        s.pop("disk_min_gb", None)
+    else:
+        try:
+            s["disk_min_gb"] = float(s["disk_min_gb"])
+        except (TypeError, ValueError):
+            raise SpecError(f"disk_min_gb 要写数字（GiB＝2^30 字节，与 machine.disk_free_gb、领单闸同一口径）：{s['disk_min_gb']!r}")
     s.pop("manager_min_n", None)              # 由 manager_min 推，不收手填
     s.pop("manager_max_n", None)              # 由 manager_pin 推
     if s.get("manager_pin"):                  # 钉死执行方 manager 版本：只有恰好这一版的执行方才领（下限、上限都是它）
@@ -531,7 +556,32 @@ def resolve_cv(ref: str, repo: str = CV_REPO, local: str | None = "/opt/guji-cv-
                 break
             if r.returncode == 0 and _HEX40.match(r.stdout.strip()):
                 return r.stdout.strip()
-    raise SpecError(f"cv {ref!r} 在 {repo} 找不到（tag、分支名，或已推上去的提交）")
+    if re.match(r"^[0-9a-f]{7,39}$", ref):          # 本机没有 cv 仓（云端会话）：问 GitHub 把短提交展开成 40 位
+        full = _expand_short_sha(repo, ref)
+        if full:
+            return full
+    raise SpecError(f"cv {ref!r} 在 {repo} 找不到（tag、分支名，或已推上去的提交；短提交要在 cv 仓里能查到）")
+
+
+def _expand_short_sha(repo: str, ref: str) -> str | None:
+    """GitHub API 展开短提交；用环境里的 GH_TOKEN／GITHUB_TOKEN（有就带）。查不到或没网返回 None。"""
+    import json as _json
+    import os
+    import urllib.request
+    m = re.match(r"^https://github\.com/([^/]+/[^/]+?)(?:\.git)?/?$", repo)
+    if not m:
+        return None
+    req = urllib.request.Request(f"https://api.github.com/repos/{m.group(1)}/commits/{ref}",
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "guji-manager"})
+    tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if tok:
+        req.add_header("Authorization", f"Bearer {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            sha = str(_json.load(r).get("sha") or "")
+    except Exception:  # noqa: BLE001  网络、404、限流都当查不到
+        return None
+    return sha if _HEX40.match(sha) else None
 
 
 def summary(spec: dict) -> str:
@@ -564,3 +614,12 @@ def summary(spec: dict) -> str:
     elif spec.get("manager_min"):
         body += f" 需 manager≥{spec['manager_min']}"
     return f"cv {spec['cv_ref']}({spec['cv'][:7]}) {body}"
+
+
+#: 某步要跑起来机器上必须装的包（步名→包名）：通用能力表。交单按「实际会跑的步」写进 spec.needs_deps，领单／派单只给装了的机器
+#: （本机用跑单所用的解释器 find_spec 看，心跳 ml_deps 报的也是同一个解释器）。以后换依赖只改这张表。
+STEP_NEEDS = {"line_ocr": ("paddleocr",)}
+
+
+def known_deps() -> tuple[str, ...]:
+    return tuple(sorted({p for ps in STEP_NEEDS.values() for p in ps}))

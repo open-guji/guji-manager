@@ -1,0 +1,395 @@
+"""basis-supplement：给 AI 级事件补依据（CV0 12-24 令）：六类、同义异体、对包核 ref、已有人裁跳过、可重复跑、干跑不写。"""
+import pytest
+
+from guji_manager import basis_supplement as BS
+from guji_manager._cv import EventLog, EventTarget, make_event
+
+WS, VOL, U = "988g3f0wsu", "02", 777
+
+
+def _ai(shape="高", u=U, vol=VOL, batch="B-ai", seq=1, **pl):
+    p = {"v": "confirm", "shape": shape, "level": "ai", "by": "x", "channel": "llm", "u": u, **pl}
+    return make_event(batch, seq, "confirm", EventTarget(step="feedback", unit="cell", key=f"{vol}:5:3:7", book=vol, anchor={"u": u, "v": 1}), p, actor="model", ts="2026-12-24T00:00:00Z")
+
+
+def _human(shape="髙", u=U, vol=VOL):
+    p = {"v": "confirm", "shape": shape, "level": "human", "by": "sheldon", "channel": "web_vote", "u": u}
+    return make_event("H-web", 1, "confirm", EventTarget(step="feedback", unit="cell", key=f"{vol}:5:3:7", book=vol, anchor={"u": u, "v": 1}), p, actor="user", ts="2026-12-24T01:00:00Z")
+
+
+class FakeLog:
+    def __init__(self, evs):
+        self.evs = list(evs)
+        self.appended = []
+
+    def iter_all(self):
+        return iter(self.evs)
+
+    def latest_seq(self, b):
+        return max((e.seq for e in self.evs if e.batch == b), default=0)
+
+
+class Ctx:
+    def __init__(self, cur="高", ref="高", mach="高", clf=False):
+        self.cur_, self.ref_, self.mach_, self.clf = cur, ref, mach, clf
+
+    def cur(self, vol, u):
+        return ("5:3:7", self.cur_) if self.cur_ else None
+
+    def pack_ref(self, *a):
+        return self.ref_
+
+    def pack_machine(self, *a):
+        return self.mach_
+
+    def clf_ok(self, pair):
+        return self.clf
+
+
+def _row(cls="整理本同字", ai="高", expl="整理本册2第5页同字「高」", src="products/02/align_ref/p0005.json", u=U, vol=VOL):
+    return {"书": "史記", "册": vol, "u": str(u), "AI字": ai, "basis_class": cls, "说明": expl, "出处": src}
+
+
+def one(row, evs, ctx, **k):
+    return BS.check_row(row, evs, ctx, "now")
+
+
+def test_ref_same_writes_with_ref_from_pack():
+    r, why, oid, plan = one(_row(), [_ai()], Ctx())
+    assert r == "写" and plan["payload"]["basis_class"] == "整理本同字" and plan["payload"]["ref"] == "高" and plan["payload"]["shape"] == "高"
+    assert plan["payload"]["supplement_of"] == oid and plan["payload"]["level"] == "ai"        # 不改字、不改级别
+
+
+def test_hand_filled_ref_is_dropped_and_pack_ref_wins():
+    _, _, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai(ref="手填")], Ctx(ref=None))
+    assert "ref" not in plan["payload"]
+    _, _, _, plan = one(_row(), [_ai(ref="手填")], Ctx(ref="高"))
+    assert plan["payload"]["ref"] == "高"
+
+
+def test_rejects_unknown_class_and_missing_fields():
+    assert one(_row(cls="看图"), [_ai()], Ctx())[0] == "拒收"
+    assert one(_row(expl=""), [_ai()], Ctx())[0] == "拒收"
+    assert one(_row(src=""), [_ai()], Ctx())[0] == "拒收"
+    assert one(_row(cls="文意", expl="没有引文只有话"), [_ai()], Ctx())[0] == "拒收"
+    assert one(_row(cls="用户定口径", src="用户说的"), [_ai()], Ctx())[0] == "拒收"      # 出处没有路径或消息号
+    assert one(_row(cls="用户定口径", src="ai-team/process/x.md"), [_ai()], Ctx())[0] == "写"
+
+
+def test_ref_must_equal_same_char_not_registered_synonym():
+    r, why, *_ = one(_row(ai="高"), [_ai()], Ctx(ref="髙"))
+    assert r == "跳过" and "只认同一个字" in why                  # 髙高登记同义也不算同字
+    assert one(_row(ai="高"), [_ai()], Ctx(ref=None))[0] == "跳过"       # 包里取不到
+
+
+def test_machine_same_checks_pack():
+    assert one(_row(cls="机器首选同字", expl="首选高", src="a.json"), [_ai()], Ctx(mach="高"))[0] == "写"
+    assert one(_row(cls="机器首选同字", expl="首选高", src="a.json"), [_ai()], Ctx(mach="髙"))[0] == "跳过"
+    assert one(_row(cls="机器首选同字", expl="首选高", src="a.json"), [_ai()], Ctx(mach=None))[0] == "跳过"
+
+
+def test_synonym_variant_only_measure_with_clf_or_user_rule():
+    c = Ctx(cur="髙", ref="髙", mach="髙")
+    for cls in ("文意", "全书固定写法", "整理本同字", "机器首选同字"):
+        r, why, *_ = one(_row(cls=cls, expl="「高」说明" if cls == "文意" else "说明", ai="高"), [_ai()], Ctx(cur="髙", ref="高", mach="高"))
+        assert r == "跳过" and "同义异体" in why, cls
+    assert one(_row(cls="机器测量", ai="高"), [_ai()], Ctx(cur="髙", ref=None, mach=None, clf=False))[0] == "跳过"
+    assert one(_row(cls="机器测量", ai="高"), [_ai()], Ctx(cur="髙", ref=None, mach=None, clf=True))[0] == "写"
+    assert one(_row(cls="用户定口径", ai="高", src="ai-team/process/x.md"), [_ai()], c)[0] == "写"
+
+
+def test_skips_human_ruling_wrong_u_wrong_char_and_wrong_vol():
+    assert one(_row(), [_ai(), _human()], Ctx())[0] == "跳过"
+    assert "对不上" in one(_row(u=999), [_ai()], Ctx())[2:] or one(_row(u=999), [_ai()], Ctx())[0] == "跳过"
+    assert one(_row(ai="低"), [_ai()], Ctx())[0] == "跳过"                          # AI 字对不上
+    assert one(_row(vol="03"), [_ai()], Ctx())[0] == "跳过"                         # u 只在同册内唯一：别册同 u 不算
+
+
+def test_dry_run_writes_nothing_and_is_idempotent(tmp_path):
+    log = FakeLog([_ai()])
+    res = BS.run([_row()], log, WS, Ctx(), apply=False, out_path=tmp_path / "o.tsv")
+    assert res[0]["结果"] == "写" and res[0]["新事件"].startswith("evt_B-ai~basis_") and log.appended == []
+    assert (tmp_path / "o.tsv").read_text(encoding="utf-8").startswith("书\t册")
+    res2 = BS.run([_row(), _row()], FakeLog([_ai()]), WS, Ctx(), apply=False)
+    assert [r["结果"] for r in res2] == ["写", "跳过"] and "已补" in res2[1]["原因"]
+
+
+def test_apply_appends_backs_up_and_reads_back(tmp_path):
+    log = EventLog(tmp_path / "feedback")
+    log.append([_ai()])
+    res = BS.run([_row()], log, WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "写"
+    evs = list(EventLog(tmp_path / "feedback").iter_all())
+    new = [e for e in evs if e.payload.get("supplement_of")]
+    assert len(new) == 1 and new[0].payload["shape"] == "高" and new[0].payload["basis_class"] == "整理本同字"
+    assert [e for e in evs if e.id == "evt_B-ai_000001"][0].payload.get("basis_class") is None       # 老事件原样
+    # 再跑一遍：不重写
+    res = BS.run([_row()], EventLog(tmp_path / "feedback"), WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "跳过" and "已补" in res[0]["原因"]
+    assert len([e for e in EventLog(tmp_path / "feedback").iter_all() if e.payload.get("supplement_of")]) == 1
+
+
+def test_read_list_needs_columns(tmp_path):
+    p = tmp_path / "a.tsv"
+    p.write_text("书\t册\tu\n史記\t2\t5\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        BS.read_list(p)
+
+
+def test_untrusted_pack_says_fetch_current_pack():
+    class C(Ctx):
+        def pack_problem(self, vol):
+            return "本机没有该册包（products/02）。请先取现行包：guji products pack fetch 02 -w X"
+    for cls, kw in (("整理本同字", dict(ref=None)), ("机器首选同字", dict(mach=None))):
+        r, why, *_ = one(_row(cls=cls, expl="说明", src="a.json"), [_ai()], C(**kw))
+        assert r == "跳过" and "请先取现行包" in why and "guji products pack fetch" in why
+    r, why, *_ = one(_row(), [_ai()], C(ref="髙"))              # 包可读、字不同：不是包的问题
+    assert "只认同一个字" in why
+
+
+def test_session_caches_vol_index_and_main_label(monkeypatch):
+    from guji_manager import ai_hold as H
+    calls = {"vol": 0, "main": 0}
+
+    class V:
+        def __init__(self, *a):
+            calls["vol"] += 1
+            self.by_u = {5: ("1:1:1", "高")}
+    import guji_manager.cell_at as CA
+    monkeypatch.setattr(CA, "Vol", V)
+    monkeypatch.setattr(H, "_pack_vol_dir", lambda ws, b: __import__("pathlib").Path("/x/products/02"))
+    monkeypatch.setattr(H, "_pack_main_problem", lambda ws, d: calls.__setitem__("main", calls["main"] + 1))
+    with H.pack_session():
+        for _ in range(5):
+            assert H._pack_cell("w", "02", "02:1:1:1", 5) is not None
+    assert calls == {"vol": 1, "main": 1}
+    H._pack_cell("w", "02", "02:1:1:1", 5)
+    H._pack_cell("w", "02", "02:1:1:1", 5)
+    assert calls["vol"] == 3 and calls["main"] == 3                  # 会话外照旧每次核
+
+
+def test_apply_rechecks_pack_before_writing(tmp_path):
+    class C(Ctx):
+        def recheck(self, vols):
+            return ["02：本机包是 a，中心 main 是 b（旧包或副本）"]
+    log = EventLog(tmp_path / "feedback")
+    log.append([_ai()])
+    with pytest.raises(SystemExit) as ei:
+        BS.run([_row()], log, WS, C(), apply=True)
+    assert "写之前再核包" in str(ei.value)
+    assert not [e for e in EventLog(tmp_path / "feedback").iter_all() if e.payload.get("supplement_of")]
+
+
+def test_measure_on_unlisted_variant_only_when_already_landed_and_three_items(monkeypatch):
+    monkeypatch.setattr(BS, "_variant", lambda a, b: {a, b} == {"户", "戸"})
+    base = dict(cls="机器测量", ai="户", expl="分类器测得", src="ai-team/x.md")
+    c_landed = Ctx(cur="户", ref="戸", mach=None, clf=False)      # 现字＝AI 字户，整理本是戸
+    row = {**_row(**base), "分类器版本": "v1", "概率": "0.97", "核数表": "ai-team/tbl.tsv"}
+    r, why, oid, plan = one(row, [_ai(shape="户")], c_landed)
+    assert r == "写" and plan["payload"]["landed_only"] is True and plan["payload"]["prob"] == 0.97     # 记录标明不让闸放行新格
+    # 书文现字不是 AI 字：新放行，不收
+    assert one(row, [_ai(shape="户")], Ctx(cur="戸", ref="戸", mach=None, clf=False))[0] == "跳过"
+    # 三样缺一不收
+    for k in ("分类器版本", "概率", "核数表"):
+        assert one({**row, k: ""}, [_ai(shape="户")], c_landed)[0] == "拒收", k
+    assert one({**row, "概率": "高"}, [_ai(shape="户")], c_landed)[0] == "拒收"
+    assert one({**row, "概率": "1.5"}, [_ai(shape="户")], c_landed)[0] == "拒收"
+    # 过了清单的照收，不带 landed_only，也不要求三样
+    r, _, _, plan = one(_row(**base), [_ai(shape="户")], Ctx(cur="戸", ref="戸", mach=None, clf=True))
+    assert r == "写" and "landed_only" not in plan["payload"]
+
+
+def test_unlanded_volume_hint():
+    from guji_manager import basis_supplement as BS
+    class V:  by_u = {}
+    ctx = BS.Ctx.__new__(BS.Ctx); ctx._vols = {"2": V()}
+    assert ctx.vol_unlanded("2")
+
+
+@pytest.mark.parametrize("suffix", ["~u", "~r"])
+def test_supplement_of_copy_event_carries_provenance_and_passes_strict_write(tmp_path, suffix):
+    """SJ 12-25：老事件是 ~u／~r 抄件、payload 没有 by／channel；补写件必须自己带齐三字段，干跑和真写都过严格校验。"""
+    from guji_manager._cv import Event
+    old = _ai(batch="r62-ctx2e" + suffix)
+    pl = {k: v for k, v in (old.payload or {}).items() if k not in ("by", "channel")}
+    old = Event.model_validate({**old.model_dump(mode="json"), "payload": pl})
+    log = EventLog(tmp_path)
+    log.append([old])                       # ~u／~r 豁免写入
+    res = BS.run([_row()], log, WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert len(new) == 1
+    p = new[0].payload
+    assert p["level"] == "ai" and p["channel"] == "script" and p["by"].startswith("basis-supplement/")
+    assert p["supplement_of"] == old.id
+
+
+def test_dry_run_rejects_what_write_would_reject(monkeypatch):
+    class StrictLog(FakeLog):
+        def _strict_provenance(self, evs):
+            raise ValueError("来源三字段不合格")
+    res = BS.run([_row()], StrictLog([_ai()]), WS, Ctx(), apply=False)
+    assert res[0]["结果"] == "拒收" and "写入校验不过" in res[0]["原因"]
+
+
+class UnlandedCtx(Ctx):
+    """册还没首发入库：书文里没有这格；按身份账＋现行包对 u。"""
+    ok = True
+
+    def cur(self, vol, u):
+        return None
+
+    def vol_unlanded(self, vol):
+        return True
+
+    def unlanded_ok(self, vol, key, u):
+        return self.ok
+
+
+def test_unlanded_volume_writes_basis_only_by_identity_ledger():
+    r, why, oid, plan = one(_row(), [_ai()], UnlandedCtx())
+    assert r == "写" and plan["payload"]["basis_class"] == "整理本同字" and plan["payload"]["shape"] == "高"
+    c = UnlandedCtx(); c.ok = False
+    r, why, *_ = one(_row(), [_ai()], c)
+    assert r == "跳过" and "身份账" in why
+
+
+def test_unlanded_volume_never_landed_only_measure():
+    """未首发册没有「已落的字」：同义异体的机器测量（户/戸 类，不在清单）不收。"""
+    ev = _ai(shape="户")
+    row = {**_row(cls="机器测量", ai="户", expl="分类器测得", src="cv 核数表"), "分类器版本": "v1", "概率": "0.99", "核数表": "t"}
+    r, why, *_ = one(row, [ev], UnlandedCtx(ref="戸", mach="戸"))
+    assert r == "跳过"
+
+
+def test_no_u_old_event_reports_anchor_fill_hint():
+    ev = _ai(u=U)
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"anchor": {}})})     # 老事件没有 u
+    r, why, *_ = one(_row(), [ev], Ctx())
+    assert r == "跳过" and "因没 u 跳过" in why and "anchor-fill --ai" in why
+
+
+def test_tongjia_char_needs_wenyi_plus_machine(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset("液掖"))
+    monkeypatch.setattr(B, "_variant", lambda a, b: False)
+    ev = _ai(shape="液")
+    r, why, *_ = one(_row(ai="液"), [ev], Ctx(cur="液", ref="液", mach="液"))
+    assert r == "跳过" and "通假" in why                                   # 整理本同字不够
+    r2, _w, _o, plan2 = one(_row(ai="液", cls="机器首选同字", expl="机器首选", src="事件备注"), [ev], Ctx(cur="液", ref="液", mach="液"))
+    assert r2 == "写" and plan2["payload"]["keep_only"] is True            # 已落＝AI字＝机器首选：只保留不新放
+    assert one(_row(ai="液", cls="机器首选同字", expl="机器首选", src="事件备注"), [ev], Ctx(cur="掖", ref="液", mach="液"))[0] == "跳过"
+    row = _row(cls="文意", ai="液", expl="上文「津液」下文「所生」", src="事件备注")
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="液"))[0] == "写"       # 文意＋机器首选同字
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="掖"))[0] == "跳过"      # 机器首选不是该字
+
+
+def test_candidates_with_variant_or_tongjia_block_machine_same(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"衞", "衛"})
+    class C(Ctx):
+        def pack_cands(self, *a):
+            return ["衞", "衛", "衝"]
+    ev = _ai(shape="衞")
+    row = _row(cls="机器首选同字", ai="衞", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], C(cur="衞", ref="衞", mach="衞"))
+    assert r == "写" and plan["payload"]["keep_only"] is True           # 已落＝AI字＝机器首选：只保留不新放
+    r, why, *_ = one(row, [ev], C(cur="衛", ref="衞", mach="衞"))        # 书文现字不是它：不收
+    assert r == "跳过" and "候选前 4" in why
+
+
+def test_keep_only_marks_landed_only_for_candidates_with_variant(monkeypatch):
+    """候选前4含登记异体、机器首选＝AI字、书文已落：写，但标 landed_only＋keep_only（只保留不新放）；没落字（未首发）不标、不收。"""
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"虚", "虛"})
+
+    class C(Ctx):
+        def pack_cands(self, *a):
+            return ["虚", "虛"]
+    ev = _ai(shape="虚")
+    row = _row(cls="机器首选同字", ai="虚", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], C(cur="虚", ref="虚", mach="虚"))
+    assert r == "写" and plan["payload"]["landed_only"] is True and plan["payload"]["keep_only"] is True
+    r, *_ = one(row, [ev], C(cur="虛", ref="虚", mach="虚"))              # 书文现字不是 AI 字：不收
+    assert r == "跳过"
+
+
+def test_keep_only_for_synonym_variant_same_as_machine(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"數", "数"})
+    ev = _ai(shape="數")
+    row = _row(cls="机器首选同字", ai="數", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], Ctx(cur="數", ref="数", mach="數"))
+    assert r == "写" and plan["payload"]["keep_only"] is True
+    assert one(row, [ev], Ctx(cur="数", ref="數", mach="數"))[0] == "跳过"
+
+
+def test_chinese_batch_name_gets_ascii_id_and_roundtrips(tmp_path):
+    """SJ 12-25：老批名带汉字（SJ-L4-文意r1~u 等），补写件 id 必须是 ASCII（决定接口 ID_RE），批名／supplement_of 仍指老批；写入、读回、撤批连带都管用。"""
+    import re
+    ID_RE = re.compile(r"^[A-Za-z0-9_.:~-]{1,80}$")
+    old = _ai(batch="SJ-L4-文意r1~u")
+    log = EventLog(tmp_path)
+    log.append([old])
+    res = BS.run([_row()], log, WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert len(new) == 1 and ID_RE.match(new[0].id) and new[0].batch == "SJ-L4-文意r1~u~basis"
+    assert new[0].payload["supplement_of"] == old.id
+    # 同一格重跑：id 不变（幂等）
+    assert new[0].id.startswith(BS.safe_event_id("SJ-L4-文意r1~u~basis", 1) + "-") and ID_RE.match(new[0].id)    # id 末尾带内容指纹（防撞号，MJ 12-25）
+    # 撤批连带：按 supplement_of 认，不靠 id
+    from guji_manager.datastore import ruling_void as RV
+    r_old = (0, 0, {"id": old.id, "batch": old.batch, "payload": {}})
+    r_new = (0, 0, {"id": new[0].id, "batch": new[0].batch, "payload": {"supplement_of": old.id}})
+    assert RV._linked_supplements([r_old, r_new], [r_old]) == [r_new]
+
+
+def test_safe_event_id_keeps_valid_ids_and_shortens_long_ones():
+    assert BS.safe_event_id("MJ-ai-1210-v2-jz~basis", 7) == "evt_MJ-ai-1210-v2-jz~basis_000007"      # 合规的不变，已写的 id 不动
+    long = BS.safe_event_id("x" * 90 + "~basis", 1)
+    assert len(long) <= 80 and long.startswith("evt_h")
+
+
+def test_old_event_book_field_is_ws_id_vol_taken_from_key():
+    """WYG 12-25：汉书老批 book 字段写成书 ID，按册找不到；改从格键首段取册，仍核 u／AI 字；补写件写正确册号并注明。"""
+    ev = _ai()
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"book": WS})})       # key 仍是「02:5:3:7」
+    c = Ctx(); c.ws = WS
+    r, why, oid, plan = BS.check_row(_row(), [ev], c, "now")
+    assert r == "写" and plan["book"] == "2" and "册号按格键" in plan["payload"]["vol_from"]
+    # 键首段取不出册（3 段）→ 单列不写，不猜
+    ev2 = ev.model_copy(update={"target": ev.target.model_copy(update={"key": "5:3:7"})})
+    assert BS.check_row(_row(), [ev2], c, "now")[0] == "跳过"
+    # u 对不上仍不写
+    assert BS.check_row(_row(u=999), [ev], c, "now")[0] == "跳过"
+
+
+def test_run_writes_fixed_book_on_new_event(tmp_path):
+    ev = _ai()
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"book": WS})})
+    log = EventLog(tmp_path)
+    log.append([ev])
+    c = Ctx(); c.ws = WS
+    res = BS.run([_row()], log, WS, c, apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert new[0].target.book == "2" and new[0].payload["supplement_of"] == ev.id
+
+
+def test_run_refuses_when_tongjia_table_unreadable(monkeypatch):
+    """装包缺 non_variant_pairs.json：通假那一条没法核，命令一律不写（不当空表放过）。"""
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    with pytest.raises(SystemExit):
+        B.run([_row()], FakeLog([_ai()]), WS, Ctx(), apply=False)
+
+
+def test_exemplar_is_self_helper():
+    from guji_manager import ai_hold as H
+    assert H.exemplar_is_self("v2:02:5:1:3", "2:5:1:3")
+    assert not H.exemplar_is_self("v2:02:5:2:14", "2:5:2:20")
+    assert H.exemplar_is_self("v2:02:5:1:3a", "2:5:1:3b")

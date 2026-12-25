@@ -17,7 +17,8 @@ from .spec import book_id as _book_id
 
 LEASE_MIN = int(os.environ.get("GUJI_JOBS_LEASE_MIN", "4"))
 #: 执行机整机暂停导致的失联（租约过期）不是任务的错：每条单最多这么多次失联不占重试额度，超过的才占。0＝恢复旧行为。
-LOST_FREE = int(os.environ.get("GUJI_JOBS_LOST_FREE", "5"))
+#: 12-17 由 5 提到 10（后汉书 #27871 失联 7 次＋1 次 prep 失败就记失败；冻结醒来能续跑后失联本该更少）。
+LOST_FREE = int(os.environ.get("GUJI_JOBS_LOST_FREE", "10"))
 
 
 def lost_exhausted(attempts: int, max_attempts: int, lost: int, free: int | None = None) -> bool:
@@ -217,6 +218,12 @@ def list_jobs(conn, *, status: list[str] | None = None, book: str | None = None,
 
 
 @_routed
+def why_unclaimable(conn, job_id: int) -> list[str]:
+    """指定单号领不到时，逐条说没过的条件（旧 Postgres 库已删，这里不实现）。"""
+    return []
+
+
+@_routed
 def get(conn, job_id: int) -> dict | None:
     return _one(conn.execute("SELECT * FROM jobs.job WHERE id=%s", (job_id,)))
 
@@ -268,6 +275,15 @@ def bump(conn, job_id: int, priority: int, by: str) -> bool:
         if r.rowcount:
             _event(conn, job_id, None, "bump", f"{by} 把优先级改成 {priority}（越小越先）")
         return bool(r.rowcount)
+
+
+@_routed
+def set_manager_min(conn, job_id: int, ver: str, n: int, by: str) -> bool:
+    """改排队单的最低 manager 版本（只有 D1 路径）。"""
+    if _d1(conn):
+        from . import store_d1
+        return store_d1.set_manager_min(conn, job_id, ver, n, by)
+    raise SystemExit("任务库已在 D1，旧 Postgres 路径不支持改最低版本")
 
 
 @_routed
@@ -486,9 +502,10 @@ def finish(conn, job_id: int, attempt_id: int, outcome: str, *, error: str | Non
             return
         conn.execute("UPDATE jobs.attempt SET finished_at=now(), outcome=%s, exit_code=%s, log_tail=%s"
                      " WHERE id=%s", (outcome, exit_code, (log_tail or "")[-8000:] or None, attempt_id))
-        j = _one(conn.execute("SELECT attempts, max_attempts FROM jobs.job WHERE id=%s FOR UPDATE", (job_id,)))
+        j = _one(conn.execute("SELECT attempts, max_attempts, error FROM jobs.job WHERE id=%s FOR UPDATE", (job_id,)))
         status = outcome
-        if outcome == "failed" and j and j["attempts"] < j["max_attempts"] and (error or "").startswith(("环境：", TRANSIENT)):
+        same_env = bool(j) and (error or "").startswith("环境：") and j.get("error") == error   # 连续两次同一环境错：停派（12-22 #30776）
+        if outcome == "failed" and j and j["attempts"] < j["max_attempts"] and not same_env and (error or "").startswith(("环境：", TRANSIENT)):
             status = "queued"      # 环境类故障（断网、库连不上、拉库超时）换个会话再试；配置或代码错不重试
         transient = bool(error) and error.startswith(TRANSIENT)
         # 退回排队的：普通环境类隔 5×已领次数 分钟再领；瞬时超时随机隔一段，错峰不一起撞回去。都优先让别的执行方领（见 _CLAIM 排序）
@@ -601,4 +618,9 @@ def machine_show(conn, mid: str) -> dict | None:
 @_routed
 def machine_set(conn, mid: str, *, pool: str | None = None, note: str | None = None,
                 enabled: int | None = None) -> bool:
+    raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")
+
+
+@_routed
+def machine_unbackoff(conn, mid: str) -> bool:
     raise SystemExit("machine 表只在 D1 任务库（databases.toml 的 [jobs]）")

@@ -68,16 +68,24 @@ def load_state(p: Path) -> dict:
         return {}
 
 
-def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float) -> str:
+def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float, skips: list[str] | None = None) -> str:
     """非空＝最大票号与上次跑通时相同、且没到整跑间隔：这本书整本跳过（写原因）。"""
     st = state.get(book) or {}
     if seq is None or st.get("seq") != seq:
+        return ""
+    if sorted(st.get("skips") or []) != sorted(skips or []):     # 暂停册名单变了（册被排除期间游标照样前进的毛病，GM4 12-24 康熙 03 漏跑）：整本重跑
         return ""
     try:
         last = dt.datetime.fromisoformat(str(st.get("full")))
     except ValueError:
         return ""
     if (now - last).total_seconds() >= full_hours * 3600:
+        return ""
+    try:
+        hd = st.get("hold_due")                    # 整簇票缓落（land-web 报 pair_hold_due）：到点了就算票号没变也要再跑一轮，缓着的票自己落
+        if hd and dt.datetime.fromisoformat(str(hd).replace("Z", "+00:00")) <= now:
+            return ""
+    except ValueError:
         return ""
     return f"票号没变（{seq}，上次整跑 {last:%H:%MZ}）"
 
@@ -119,7 +127,7 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     i = out.find("{")
     try:
         d = json.JSONDecoder().raw_decode(out[i:])[0] if i >= 0 else {}
-        res.update(fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
+        res.update(pair_hold_due=d.get("pair_hold_due"), fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
                    text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
                    prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
     except ValueError:
@@ -127,6 +135,18 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
     if p.returncode:
         res["err"] = (p.stderr or out)[-600:]
     return res
+
+
+def sweep_due(last: str | None, now: dt.datetime, hours: float) -> bool:
+    """consumed-sweep 是整册逐册遍历（每册按 ws＋book 读决定表），land-web 自己落的字当场已标，这步只补别的路径的欠账：
+    缺省每 6 小时一次（``LAND_WEB_SWEEP_HOURS``，0＝每轮都做，同旧行为）。上次时间读不出也算到期。"""
+    if hours <= 0 or not last:
+        return True
+    try:
+        t = dt.datetime.fromisoformat(last)
+    except ValueError:
+        return True
+    return (now - t).total_seconds() >= hours * 3600
 
 
 def sweep_after(book: str, r: dict, timeout: int = 900) -> dict | None:
@@ -169,6 +189,19 @@ def settle_after(book: str, r: dict) -> dict | None:
     return {"status": st, "msg": msg}
 
 
+def glyph_env(book: str) -> None:
+    """按书开关字形库入口（GM4 12-24）：LAND_WEB_NO_GLYPH_BOOKS＝all 或书ID逗号表；表里的书这一本带 GUJI_DB_NO_GLYPH=1，别的书不带。
+    变量没设就不动环境里已有的 GUJI_DB_NO_GLYPH（旧行为）。"""
+    spec = os.environ.get("LAND_WEB_NO_GLYPH_BOOKS")
+    if spec is None:
+        return
+    books = {x.strip() for x in spec.split(",") if x.strip()}
+    if "all" in books or book in books:
+        os.environ["GUJI_DB_NO_GLYPH"] = "1"
+    else:
+        os.environ.pop("GUJI_DB_NO_GLYPH", None)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=330, help="跑多久就退出（Actions job 上限 360）")
@@ -184,6 +217,7 @@ def main(argv=None) -> int:
     sp = state_path()
     state = load_state(sp)
     full_hours = float(os.environ.get("LAND_WEB_FULL_HOURS") or 6)
+    sweep_hours = float(os.environ.get("LAND_WEB_SWEEP_HOURS") or 6)
     skips = skip_vols(os.environ.get("LAND_WEB_SKIP_VOLS", ""))
     allow_1x = skip_vols(os.environ.get("LAND_WEB_ALLOW_1X", ""))
     end = time.time() + a.minutes * 60
@@ -194,21 +228,28 @@ def main(argv=None) -> int:
             if time.time() > end:
                 break
             now = dt.datetime.now(dt.timezone.utc)
-            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours)
+            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours, skips.get(b, []))
             why = why or gate(b)
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
+                continue
+            glyph_env(b)
+            if "*" in skips.get(b, []):                       # 整本暂停（LAND_WEB_SKIP_VOLS 写「书ID:*」）：不落、不动游标，恢复后名单变了会整本重跑
+                print(f"[land-web 第{rnd}轮] {b} 跳过：整本暂停（SKIP_VOLS 书ID:*）", flush=True)
                 continue
             r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
             sr = settle_after(b, r)
             if sr:
                 print(f"[settle-step] {b}: {sr['status']} {sr['msg']}", flush=True)
-            sw = sweep_after(b, r)
+            last_sweep = (state.get(b) or {}).get("sweep")
+            sw = sweep_after(b, r) if sweep_due(last_sweep, now, sweep_hours) else None     # 补标是整册遍历，每 N 小时一次（12-23 04Z 读量）
             if sw:
                 print(f"[consume-sweep] {b}: {json.dumps(sw, ensure_ascii=False)}", flush=True)
+                if sw.get("status") == "ok":
+                    last_sweep = now.isoformat()
             if r.get("rc") == 0 and b in cur:         # 跑通才记；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
-                state[b] = {"seq": cur[b], "full": now.isoformat()}
+                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:

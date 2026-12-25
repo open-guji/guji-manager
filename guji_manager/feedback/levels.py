@@ -19,6 +19,8 @@ manager 写入点统一取这三个键的入口（`review/event_write.fill_prove
 
 from __future__ import annotations
 
+from pathlib import Path
+
 #: 「模型的判断」类来源（同 cv `events.MODEL_JUDGMENT_SOURCES`）：不算钉。
 MODEL_JUDGMENT_SOURCES = frozenset({"vision", "llm", "knn_infer", "auto"})
 
@@ -149,6 +151,49 @@ def counts_as_human(e) -> bool:
     return event_level(e) == "human"
 
 
+def is_human_truth(e) -> bool:
+    """这条事件能不能当**人裁真值**（金标 label_origin、round_check／rate_history 的 truth、exp 人标）：按 level 认，
+    **来源不明的当人裁**（项目规矩，12-22）。
+
+    - `event_level` 是 human → 是；是 ai → 不是（AI 写成 actor=user 的不再当人裁：字貫 5.7 万、康熙 1,228 等，CV0 12-22）；
+    - `event_level` 给 None（看图结论、模型判断来源、machine、非裁定类）→ 不是；
+    - 没写 level 的老事件（`event_level` 对它给 None，但 `legacy_event_level` 按 actor 推得出）→ 按旧口径：
+      非 model 的当人裁，免得把真人裁漏掉。
+    `e` 可以是 Event 或事件 dict。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    lv = event_level(e)
+    if lv is not None:
+        return lv == "human"
+    if ((g("payload") or {}).get("level")) in ("machine",) or g("kind") in ("needs_review", "cell_review"):
+        return False
+    return legacy_event_level(e) == "human"
+
+
+CLUSTER_BATCH_PREFIXES = ("cluster2-1223-", "sanshi-bigpair-1223-", "R-hs-cluster-1222", "R-kx-cluster-1223", "R-kx-cluster-1224",
+                          "H-sheldon-sj-yinv-cluster-20261207", "H-sheldon-sj-guanm-cluster-20261207", "H-yao-cluster-1127", "H-variant-cluster-1124")
+
+
+def is_cluster_click(e) -> bool:
+    """整簇点选事件（用户点一簇、没逐格看图；不当逐格真值／金标）。认几种写法（GM2 12-24，CV0 定：level=human 加 not_gold）：
+    payload.not_gold 或 payload.extra.not_gold 为真；payload.source／channel 是 cluster_judge；
+    payload.evidence／extra 的 selection 是「整簇点选」；label_level 是 cluster_click_silver。`e` 可以是 Event 或事件 dict。"""
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    for k in ("batch", "id"):           # 老整簇批没写 not_gold（12-23 的 cluster2-1223-*、sanshi-bigpair-1223-*）：按批名／事件号前缀认
+        v = str(g(k) or "")
+        if v.startswith(CLUSTER_BATCH_PREFIXES) or v.startswith(tuple("evt_" + x for x in CLUSTER_BATCH_PREFIXES)):
+            return True
+    p = g("payload") or {}
+    if not isinstance(p, dict):
+        return False
+    subs = [p] + [x for x in (p.get("extra"), p.get("evidence")) if isinstance(x, dict)]
+    for d in subs:
+        if d.get("not_gold") is True or d.get("selection") == "整簇点选" or d.get("label_level") == "cluster_click_silver":
+            return True
+        if d.get("source") == "cluster_judge" or d.get("channel") == "cluster_judge":
+            return True
+    return False
+
+
 def settles_cell(e) -> bool:
     """这条事件算不算**把这一格落定**（网站待审读时现算、后台对账 resolved 都按它）：
     `kind=confirm`、单位是格、`payload.v ∈ SETTLED_VS`、且 `counts_as_pin`。`e` 可以是 Event 或事件 dict。
@@ -178,3 +223,58 @@ def provenance(level: str, by: str, channel: str) -> dict:
     if level == "human" and is_ai_by(by):
         raise ValueError(f"level=human 时 by 必须是点按钮的人的账号，不能是 AI 名：{by!r}（AI 自己写入的用 level=ai）")
     return {"level": level, "by": str(by), "channel": channel}
+
+
+#: 字形库 admissions.provenance 里「已退出样本」的前缀：人裁被撤后刻例退样本，来路改 human_revoked_<日期>（方案 C，12-22）。
+#: 它以 "human" 开头，但**不是人裁**——凡「以 human 开头就当人裁」的判断都改走 is_human_prov／HUMAN_PROV_SQL。
+#: human_stale_* 沿用旧口径（并回 human），要改先问 GM2。
+REVOKED_PROV_PREFIX = "human_revoked_"
+
+
+def is_human_prov(p) -> bool:
+    """字形库来路是不是人裁：human、human_stale_* 算；human_revoked_*（已退样本）不算。"""
+    s = str(p or "")
+    return s.startswith("human") and not s.startswith(REVOKED_PROV_PREFIX)
+
+
+#: 同上的 SQL 片段（列名按需 .format(col=...)）：provenance 是人裁。
+HUMAN_PROV_SQL = "{col} LIKE 'human%' AND {col} NOT LIKE 'human\\_revoked\\_%' ESCAPE '\\'"
+
+
+_NOLIB_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "ai_hold" / "不进字形库批名.txt"
+
+
+from .. import ai_hold_dir as _ahd
+
+
+def _nolib_prefixes() -> tuple:
+    try:
+        return tuple(x.strip() for x in _ahd.read_text(_NOLIB_F).splitlines() if x.strip() and not x.startswith("#"))
+    except OSError:
+        return ()
+
+
+def is_no_lib_batch(e) -> bool:
+    """批名（或事件号 evt_<批名>_…）命中「不进字形库批名.txt」→ True。
+
+    **不带 ``*`` 的条目＝整批名全等**（2026-12-24 起，CV0／KX：旧规矩是前缀，``R-kx-cluster-1224`` 会连有效的 ``1224rb`` 一起挡）；
+    要按前缀挡，条目里明写 ``*``（fnmatch 通配，如 ``zm-ai-confirm-20261223*``、``R-*-zuzi-ai-*``）。
+    事件号 ``evt_<批名>_<序号>`` 先还原批名再比：有 ``batch`` 字段就用它；只有事件号时，不带 ``*`` 的条目认 ``<批名>_`` 开头（序号接在批名后的下划线之后），
+    所以 ``evt_R-kx-cluster-1224_000251`` 命中 ``R-kx-cluster-1224``，``evt_R-kx-cluster-1224r_000251`` 不命中。
+    **裸 ``*``（整本通配）一律忽略**：不许一条名单把所有批都挡了（方案 A，12-24）。已写入的行改不了标记，走这份名单。"""
+    import fnmatch
+    g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
+    pre = [x for x in _nolib_prefixes() if x.strip("*") and x != "*"]
+    if not pre:
+        return False
+    batch = str(g("batch") or "")
+    i = str(g("id") or "")
+    eid = i[4:] if i.startswith("evt_") else ""      # 事件号去掉 evt_，剩 <批名>_<序号…>
+    for x in pre:
+        if "*" in x:
+            if any(nm and fnmatch.fnmatchcase(nm, x) for nm in (batch, eid)):
+                return True
+        else:
+            if batch == x or (eid and (eid == x or eid.startswith(x + "_"))):
+                return True
+    return False

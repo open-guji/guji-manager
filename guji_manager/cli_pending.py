@@ -14,6 +14,8 @@
     guji pending readers vol04 -w <工作区> [--dry-run]            # 把意见池里待定的读者改字意见并进条目（同 u 的并候选，没有的开一条，src=human:reader）；land 之后再跑一次
     guji pending notes vol04 -w <工作区> [--dry-run]              # 按（册，u）把中心库 ai_notes 的 AI 摘要重挂到开着的条目（notes 后写、没再 land 的册）
     guji pending remap vol04 [--apply] -w <工作区>                # 重切后老条目→新格：按身份账 u 反查，默认只列；--apply 撤老开新（不动人裁、不绕 u 闸）
+    guji pending compact all -w <工作区> [--keep <条目 id 表>] [--apply]
+                                                                  # 压缩条目历史（全部章）：每条只留现行版，复审过的和表里（讨论过的）整条留；缺省只报
     guji pending audit vol04 -w <工作区> [--sheet <候选单.json>] [--norm <码位归一.json>]
                                                                   # 单子体检：不该进判字单的格（机器无字当推翻人裁、失效旧人裁当被推翻、
                                                                   # 锚点格混在判字单…）；有「拦」的类退出码 1。republish push 上线前也跑它
@@ -39,9 +41,10 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
-    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands",
-                                      "notes", "readers", "import", "reconcile", "audit"])
-    p.add_argument("book", help="册号（如 vol04）")
+    p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
+                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible"])
+    # compact 整个工作区一起做，位置写 all：解析成空串，入口的「带册号要有 books/<册>.yaml」检查才不会拦它
+    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact 写 all")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
     p.add_argument("--chapter", default=None, help="章号 NNN（缺省按册配置推）")
@@ -52,19 +55,29 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="add --recheck 必填：开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看，对账不自动关）")
+    p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
+                   help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
+    p.add_argument("--from-void", action="store_true",
+                   help="add：这批是『裁定已撤→重开待审』；每个格号都必须带 --expect-u 格号=u（册由位置参数给），只给 u 或只给格号都拒")
+    p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
-    p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown）")
+    p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
+    p.add_argument("--unknown-why", default=None, help="add --allow-unknown 时必填：为什么说不清原因（写进 pending_reason_detail，结果里报数）")
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
     p.add_argument("--event", default="", help="resolve：落成的人裁事件 id")
+    p.add_argument("--resolved-level", default="", choices=["", "ai"], help="resolve：AI 放行后关卡写 ai（doc.resolved_level=ai，网站可区分「AI 放行」与人裁；--why 要以「AI 放行」开头）")
     p.add_argument("--pipeline", default=None, help="cands：管线（缺省同 `guji audit`）")
     p.add_argument("--cards", default=None, help="cands：并入现成的 `guji audit cands` 输出；不给就对本章开着的条目现算")
     p.add_argument("--sheet", default=None, help="reconcile：新出的整张 pending.json")
     p.add_argument("--fps", default=None, help="reconcile：{格号: 图块指纹} 的 json")
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
+    p.add_argument("--book-text", default=None, help="reconcile：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；给了，书文里仍是 □ 的格不关卡")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
-    p.add_argument("--apply", action="store_true", help="remap：真写（缺省只列计划）")
+    p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
+    p.add_argument("--keep", default=None, help="compact：整条历史保留的条目 id，一行一个")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
 
@@ -168,7 +181,10 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
         if not p.is_file():
             return None
         cid = f"{book}:{P.norm_cell(cell)}"
-        for col in json.loads(p.read_text(encoding="utf-8"))["glyph_match"]["columns"]:
+        from .alt_cut import page_alt_cols, pick_columns
+        ci = json.loads(p.read_text(encoding="utf-8"))["glyph_match"]
+        # 备选切法列取 alt_columns 那份（CV3 12-22）：同号的备选格和主切法格不是同一格，只读 columns 会取到别格的候选
+        for col in pick_columns(ci, page_alt_cols(Path(ws) / "products" / book, page)):
             for ch in col["chars"]:
                 if ch.get("id") == cid:
                     cand = ch.get("candidates") or []
@@ -179,6 +195,73 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
+
+
+def cands_missing_cells(store, done: list[dict]) -> list[str]:
+    """这次新开的条目里仍没有候选（`doc.cands.list` 空）的格号：叠格无读字照推库闸的例外不算。"""
+    ids = {d["id"] for d in done}
+    out = []
+    for r in store.by_state("open"):
+        if r["id"] not in ids:
+            continue
+        doc = r.get("doc") or {}
+        if "." in str(r.get("cell") or "") and not (doc.get("stack") or {}).get("ring_char"):
+            continue
+        if not (doc.get("cands") or {}).get("list"):
+            out.append(r["cell"])
+    return out
+
+
+def _warn_cands_missing(a, store, done: list[dict]) -> None:
+    miss = cands_missing_cells(store, done)
+    if miss:
+        print(f"✗ 新开的 {len(miss)} 格没有候选字 cands/1：{' '.join(miss[:8])}{' …' if len(miss) > 8 else ''}；"
+              f"推库闸会拒推（空表一律拒）。先查 r5 权重／向量包／字体或格号漂移，再 guji pending cands {a.book}，补好再 db sync",
+              file=sys.stderr)
+
+
+def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
+    """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
+
+    只算这次新开的条目；前置条件（CNN 权重、全字表向量包）缺了或现算出错都只告警、不拦 add（同 land 的自动口径）。"""
+    if not getattr(a, "book", None) or not done:
+        return
+    try:
+        from ._cv import cands_prereq_missing, cli_v2
+        why = cands_prereq_missing()
+        if why:
+            print(f"ⓘ 不现算候选字 cands/1：{why}；之后可 guji pending cands {a.book}", file=sys.stderr)
+            return
+        from .review.cands_attach import attach, cands_for_cards, cards_of_items
+        from .review.cands_merge import merge_cands
+        eng = cli_v2._engine(a.book, getattr(a, "pipeline", None) or cli_v2.DEFAULT_PIPELINE, quiet=True)
+        items = [r for r in store.by_state("open") if r["id"] in {d["id"] for d in done}]
+        cards = cards_of_items(a.book, items)
+        attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+        res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）")
+        print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
+    except Exception as e:                      # 候选是附加信息：算不出不拦开卡
+        print(f"⚠ 没并入候选字 cands/1（{type(e).__name__}: {e}）；之后可 guji pending cands {a.book}", file=sys.stderr)
+
+
+def check_expect_u(refs, us: dict, expect: list[str], from_void: bool) -> None:
+    """重开待审的防呆（GM4 12-23）：u 每册自己编号，不同册会撞号，只按 u 找卡会开到别册的格上。
+    ``--from-void`` 时每个格号都得给 ``--expect-u 格号=u``；给了就要和现行身份账里这格的 u 相等，缺账也拒。违规抛 SystemExit。"""
+    want: dict[str, int] = {}
+    for e in expect or []:
+        cell, sep, u = str(e).rpartition("=")
+        if not sep or not cell or not u.strip().isdigit():
+            raise SystemExit(f"✗ --expect-u 要写成 格号=u（如 27:6:13=5527），收到 {e!r}")
+        want[P.norm_cell(cell)] = int(u)
+    for r in refs:
+        c = P.norm_cell(r)
+        if from_void and c not in want:
+            raise SystemExit(f"✗ --from-void 重开必须同时给册和 u：{r} 没有 --expect-u {r}=<u>（u 每册自编，只按 u 会撞到别册）")
+        if c in want and us.get(c) != want[c]:
+            raise SystemExit(f"✗ {r}：现行身份账里这格的 u 是 {us.get(c)}，不是你要的 {want[c]}——册或格号可能给错了，不开卡")
+    extra = set(want) - {P.norm_cell(r) for r in refs}
+    if extra:
+        raise SystemExit(f"✗ --expect-u 给了不在本次格号里的格：{sorted(extra)[:5]}")
 
 
 def _add_us(a) -> dict[str, int]:
@@ -230,7 +313,68 @@ def _remap(a, store, ws, chapter, data, by) -> int:
     return 0
 
 
+def _compact(a) -> int:
+    w = getattr(a, "workspace", None) or os.environ.get("GUJI_WORKSPACE")
+    if a.data:
+        data = Path(a.data)
+    elif w:
+        from ._cv import data_root
+        data = Path(data_root(Path(w).resolve()) or w)
+    else:
+        sys.exit("✗ 要 -w <工作区> 或 --data <数据目录>")
+    if a.book:
+        sys.exit("✗ compact 是整个工作区一起做的：册号位置写 all")
+    keep = {x.strip() for x in Path(a.keep).read_text(encoding="utf-8").split() if x.strip()} if a.keep else set()
+    rep = P.compact_data(data, keep, apply=a.apply and not a.dry_run)
+    print(f"条目文件 {rep['files']} 个，要改 {len(rep['changed'])} 个；行 {rep['rows_before']} → {rep['rows_after']}，"
+          f"{rep['bytes_before'] / 1e6:.1f} MB → {rep['bytes_after'] / 1e6:.1f} MB")
+    if a.apply and not a.dry_run:
+        print("已改本地文件。还要：guji db sync（先确认被压掉的版本已另存）")
+    else:
+        print("只是试算；加 --apply 才改本地文件")
+    return 0
+
+
+
+def _frame_added(a, ws, store, done, us, by) -> None:
+    """手挂的卡也带页图框 `box`（bbox、wh、cells_sha）和 `page_sha`（GM2 12-24，GM4：256 张待落网站票对不回页图位置）。
+    按 u 取现行切分的框（同 land 的 frames_of／item_reframe），取不到的格不写、不猜；只加顶层字段，不动 doc、状态、卡号。
+    `GUJI_ITEM_BOX=0` 关。"""
+    import os
+    if os.environ.get("GUJI_ITEM_BOX", "1") == "0" or not getattr(a, "book", None):
+        return
+    try:
+        from .land import frames_of
+        boxes = frames_of(a.book, {r["cell"]: r["u"] for r in done if isinstance(r.get("u"), int)})
+    except Exception as e:  # noqa: BLE001 —— 框是附带信息，取不到不挡挂卡
+        print(f"ⓘ 页图框没取到，卡上不带框（{type(e).__name__}: {e}）", file=sys.stderr)
+        return
+    n = 0
+    for r in done:
+        box = boxes.get(P.norm_cell(r["cell"]))
+        if not box:
+            continue
+        extra = {"box": box}
+        if box.get("cells_sha"):
+            extra["page_sha"] = box["cells_sha"]
+        cur = store.items[r["id"]]
+        if extra.get("page_sha"):
+            extra["doc"] = {**(cur.get("doc") or {}), "page_sha": extra["page_sha"]}      # doc 里也留一份（Web 12-24）
+        store.put(cur, op="frame", by=by, why="手挂卡带页图框（按 u，现行切分）", **extra)
+        n += 1
+    miss = len(done) - n
+    print(f"ⓘ 页图框：{n}/{len(done)} 张卡带了框" + (f"（{miss} 张没取到，原因多半是本机没有该册现行产物或账里没有这个 u）" if miss else ""), file=sys.stderr)
+
+def _blank_cells_in_book_text(repo, text_id: str, chapter: str):
+    from .review.blank_guard import blank_cells_in_book_text
+    return blank_cells_in_book_text(repo, text_id, chapter)
+
+
 def cmd_pending(a) -> int:
+    if a.action == "compact":
+        return _compact(a)
+    if not a.book:
+        sys.exit("✗ 只有 compact 能写 all，别的动作要给册号")
     data, text_id, chapter, ws = _loc(a)
     a.text_id_resolved = text_id
     if a.action == "audit":
@@ -277,8 +421,12 @@ def cmd_pending(a) -> int:
                 sys.exit("✗ reconcile 要 --sheet <新出的 pending.json>")
             doc = json.loads(Path(a.sheet).read_text(encoding="utf-8"))
             us = _item_us(a, doc)
+            keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
-                              by=by, close_missing=not a.keep_missing, us=us)
+                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None, us=us,
+                              keep_blank=keep_blank or frozenset())
+            if keep_blank is None and not a.keep_missing:
+                print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
         if res.get("撤下仍判待审"):
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")
@@ -303,6 +451,33 @@ def cmd_pending(a) -> int:
         print(f"条目追加 {store.save()} 行 → {store.path}")
         _publish(a, ws, chapter, data)
         return 0
+    if act == "visible":
+        # 本机开着的卡网站读口读得到吗（Web 12-24：同格有过落定决定的普通卡不显示，要标 recheck）：db sync 之后跑，读不到逐张列出
+        from .pending_doc import fetch_pending_doc_n
+        site = fetch_pending_doc_n(text_id, int(chapter), timeout=40)
+        shown = {str(c.get("cell") or c.get("id")) for c in site.get("cells") or []}
+        want = [r for r in store.by_state("open") if not a.refs or r["cell"] in a.refs or r["id"] in a.refs]
+        miss = [r for r in want if r["cell"] not in shown]
+        print(f"{a.book} {text_id}/{chapter}：本机开着 {len(want)} 张，网站读得到 {len(want) - len(miss)} 张，读不到 {len(miss)} 张")
+        for r in miss:
+            print(f"  ✗ {r['cell']}\t{r['id']}\t{'已标复审' if (r.get('doc') or {}).get('recheck') else '没标复审（旧落定决定盖住了？补标：guji pending add 同格 --recheck --recheck-intent ask_again）'}")
+        return 1 if miss else 0
+    if act == "cands-top":
+        # 候选表有候选而 top 缺／0（卡面只剩「还有 N 个」）：只改 top=min(3, 候选数)，别的字段不动（QTW 12-23）
+        from .review.cands_field import fix_top
+        n = 0
+        for r in store.by_state("open"):
+            c2, ch = fix_top((r.get("doc") or {}).get("cands"))
+            if ch:
+                n += 1
+                if not a.dry_run:
+                    store.set_fields(r["id"], {"cands": c2}, by=by or "script:cands-top", why=a.why or "cands.top 缺／0 改成 min(3, 候选数)")
+        print(f"{a.book} {text_id}/{chapter}：top 缺或 0 而有候选 {n} 张" + ("（--dry-run，没写）" if a.dry_run else ""))
+        if a.dry_run or not n:
+            return 0
+        print(f"条目追加 {store.save()} 行 → {store.path}")
+        _publish(a, ws, chapter, data)
+        return 0
     if act == "cands":
         from .review.cands_merge import merge_cands
         if a.cards:
@@ -311,13 +486,39 @@ def cmd_pending(a) -> int:
         else:
             # 缺省：对本章开着的条目现算（要工作区、该册 main 包、r5 全字表向量包：guji cache pull-rare-index）
             from .review.cands_attach import attach, cands_for_cards, cards_of_items
-            from ._cv import cli_v2
+            from ._cv import cands_prereq_missing, cli_v2
+            try:
+                why_missing = cands_prereq_missing()
+            except Exception:  # noqa: BLE001 —— 旧 cv 没这个名字：不预查，照旧往下走
+                why_missing = None
+            if why_missing:
+                sys.exit(f"✗ 现算候选字的前置条件不齐：{why_missing}")
             eng = cli_v2._engine(a.book, a.pipeline or cli_v2.DEFAULT_PIPELINE, quiet=True)
             cards = cards_of_items(a.book, store.by_state("open"))
             attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+            from .review.cands_attach import ring_cards
+            cards += ring_cards(a.book, store.by_state("open"))      # 叠格卡：圈内读字作候选
+        stamps = us_now = None
+        if not a.cards and ws is not None:
+            # 现算那一刻的页状态戳（只给「条目已有 page_sha」的旧卡换戳用，merge_cands 里确认还是同一格才换）
+            try:
+                from .feedback.pending_cells import page_stamps
+                from .land import products_of
+                from .u_stamp import u_map_lenient
+                cells_o = [r["cell"] for r in store.by_state("open") if r.get("page_sha")]
+                pages = {int(c.split(":")[0]) for c in cells_o}
+                by_pg = page_stamps(products_of(ws), a.book, pages) if pages else {}
+                stamps = {c: by_pg[int(c.split(":")[0])] for c in cells_o if int(c.split(":")[0]) in by_pg}
+                us_now = u_map_lenient(a.book, cells_o)[0] if stamps else None
+            except Exception as e:  # noqa: BLE001 —— 戳是附加信息：取不到就不刷，不挡候选字
+                print(f"ⓘ 页状态戳没取到，不刷戳（{type(e).__name__}: {e}）", file=sys.stderr)
+                stamps = us_now = None
         res = merge_cands(store, cards, by=by or "script:cands-merge",
-                          why=a.why or "补候选字 cands/1（CV3）")
-        print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res.items()))
+                          why=a.why or "补候选字 cands/1（CV3）", stamps=stamps, us_now=us_now)
+        res_show = {k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}
+        print(f"{a.book} {text_id}/{chapter}：" + "、".join(f"{k} {v}" for k, v in res_show.items()))
+        if res.get("戳未刷"):
+            print(f"ⓘ {len(res['戳未刷'])} 格页状态戳没刷（条目没 u、或 u 与现行账里这格不同，不确定还是同一格）：{' '.join(res['戳未刷'][:20])}")
         if a.dry_run:
             print("（--dry-run，没写）")
             return 0
@@ -341,7 +542,9 @@ def cmd_pending(a) -> int:
                 fields[k.strip()] = json.loads(v) if v.strip() else None
             done = [store.set_fields(r, fields, by=by, why=a.why) for r in a.refs]
         elif act == "add":
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck"} if a.recheck else {})}
+            if a.recheck and getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
+                sys.exit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落）或 ask_again（请人再看，对账不自动关）")
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck", "recheck_intent": a.recheck_intent} if a.recheck else {})}
             if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
                 from .review.pending_reason import PendingReason
                 try:
@@ -351,12 +554,24 @@ def cmd_pending(a) -> int:
             if "pending_reason" not in doc and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
+            if "pending_reason" not in doc:
+                if not (getattr(a, "unknown_why", None) or "").strip():
+                    sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
+                doc["pending_reason"] = "unknown"
+                doc["pending_reason_detail"] = "手挂说不清：" + a.unknown_why.strip()
+                print(f"⚠ 本次 {len(a.refs)} 张待审卡以 unknown 挂上（理由：{a.unknown_why.strip()}）——请尽快归到已有原因", file=sys.stderr)
             us = _add_us(a)
+            check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             done = []
             no_alt = []
             for r in a.refs:
                 d = dict(doc)
+                _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
+                if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
+                    d["recheck"] = True
+                    d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
+                    print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
                 alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt
@@ -367,11 +582,34 @@ def cmd_pending(a) -> int:
             if no_alt:
                 print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
+            if not a.dry_run:
+                _frame_added(a, ws, store, done, us, by)
+            if not getattr(a, "no_cands", False) and not a.dry_run:
+                _attach_cands_to_added(a, store, done, by)
+                _warn_cands_missing(a, store, done)
+            elif getattr(a, "no_cands", False) and not a.dry_run:
+                print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
                 if r["id"] in was_out:
                     print(f"ℹ {r['cell']} 原有已撤条目 {r['id']}，已重开（沿用旧 id）")
         elif act == "resolve":
-            done = [store.resolve(r, by=by, event=a.event, why=a.why) for r in a.refs]
+            if a.resolved_level == "ai" and not (a.event and str(a.why or "").startswith("AI 放行")):
+                raise SystemExit("✗ --resolved-level ai 要同时给 --event <裁定事件 id> 和以「AI 放行」开头的 --why")
+            from . import land_stop as _ls
+            _held = []
+            for r in a.refs:                  # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不关卡（关卡＝按 u 认定已落）
+                _it = store._one(r)
+                _pp = str(_it.get("cell") or "").split(":")
+                try:
+                    _pg = int(_pp[1] if len(_pp) >= 4 else _pp[0])     # 带册号的 4 段格号：页是第二段
+                except ValueError:
+                    _pg = None
+                _w = _ls.check(text_id, chapter.lstrip("0") or "0", _pg, _it.get("u"))
+                if _w:
+                    _held.append(f"{_it.get('cell')}：{_w}")
+            if _held:
+                raise SystemExit("✗ 停落名单拦住，这些卡不关（页核过、名单行撤掉后再关）：" + "；".join(_held[:10]))
+            done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
     except (KeyError, ValueError) as e:

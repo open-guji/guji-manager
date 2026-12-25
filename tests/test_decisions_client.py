@@ -94,3 +94,71 @@ def test_write_403_tries_next_token(server):
     dc.tokens = ["ro", "main"]
     dc.submit("w1", "02", u=3, kind="confirm", value="己", id="e1")
     assert dc.token == "main"
+
+
+def test_void_sends_by_and_reason_and_log_restore_paths(server):
+    dc = DecisionsClient(base=server, token="tok")
+    dc.void("w1", ids=["a"], dry_run=False, by="QTW", reason="抽查撤放行")
+    assert CALLS[0]["path"] == "/v1/decision/void"
+    assert CALLS[0]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": False, "by": "QTW", "reason": "抽查撤放行"}
+    dc.void("w1", ids=["a"])                                    # 缺省演练、不带 by／reason
+    assert CALLS[1]["body"] == {"ws": "w1", "ids": ["a"], "dry_run": True}
+    dc.restore("w1", void_batch="v-1")
+    assert CALLS[2]["path"] == "/v1/decision/restore" and CALLS[2]["body"] == {"ws": "w1", "void_batch": "v-1", "dry_run": True}
+
+
+def test_book_must_match_cell_key_head():
+    import pytest
+    from guji_manager.decisions_client import check_book_matches_key as chk
+    chk({"id": "a", "book": "26", "cellKey": "26:3:1:2"})
+    chk({"id": "a", "book": "003", "cellKey": "003:3:1:2"})      # 位数不假定
+    chk({"id": "a", "book": "05"})                              # 无格键不查
+    for bad in ({"book": "988g89tszv", "cellKey": "26:3:1:2"}, {"book": "004", "cellKey": "04:63:1:8"}):
+        with pytest.raises(ValueError, match="不一致"):
+            chk({"id": "a", **bad})
+
+
+def test_submit_many_autofixes_book(capsys):
+    from guji_manager.decisions_client import fix_book_from_key
+    d = {"id": "a", "book": "988g89tszv", "cellKey": "26:3:1:2"}
+    assert fix_book_from_key(d) and d["book"] == "26"
+    assert "自动改成" in capsys.readouterr().out
+    assert not fix_book_from_key({"id": "b", "book": "26", "cellKey": "26:3:1:2"})
+
+
+def test_check_target_ints():
+    """12-23：extra._ev.target 的 page／col／slot 必须是整数，字符串（如 '8a'）拒写；没有 _ev 的照常。"""
+    import pytest
+    from guji_manager.decisions_client import check_target_ints
+    check_target_ints({"extra": {}})
+    check_target_ints({"extra": {"_ev": {"target": {"page": 1, "col": 2, "slot": 8}}}})
+    for bad in ("8a", "7", True):
+        with pytest.raises(ValueError):
+            check_target_ints({"id": "x", "extra": {"_ev": {"target": {"slot": bad}}}})
+
+
+def test_normalize_book_old_name_to_current():
+    from guji_manager.decisions_client import normalize_book
+    d = {"ws": "w", "id": "x", "book": "002", "cellKey": "002:5:4:9",
+         "extra": {"_ev": {"target": {"book": "002", "key": "002:5:4:9"}}}}
+    assert normalize_book(d, names=["1", "2", "3"]) is True
+    assert d["book"] == "2" and d["cellKey"] == "2:5:4:9"
+    assert d["extra"]["_ev"]["target"] == {"book": "2", "key": "2:5:4:9"}
+
+
+def test_normalize_book_leaves_current_and_unknown():
+    from guji_manager.decisions_client import normalize_book
+    for names, book in ((["001", "002"], "002"), (["1", "2"], "9"), (["02", "2"], "002")):
+        d = {"ws": "w", "id": "x", "book": book, "cellKey": f"{book}:1:1:1"}
+        assert normalize_book(d, names=names) is False and d["book"] == book
+
+
+def test_check_target_required():
+    """信封 target 缺 step／key 拒写（12-24 殿本 collect 连败：target 只剩 anchor，cv 读口 EventTarget 校验失败）。"""
+    from guji_manager.decisions_client import check_target_required
+    check_target_required({"extra": {}})
+    check_target_required({"id": "a", "extra": {"x": 1}})                            # 没信封（网站票）不查
+    check_target_required({"id": "b", "extra": {"_ev": {"target": {"step": "web", "key": "05:1:1:1"}}}})
+    for t in ({"anchor": {"u": 9187, "source_rev": 5}}, {"step": "web"}, {"key": "05:1:1:1"}, {}):
+        with pytest.raises(ValueError, match="缺必填字段"):
+            check_target_required({"id": "x", "extra": {"_ev": {"target": t}}})

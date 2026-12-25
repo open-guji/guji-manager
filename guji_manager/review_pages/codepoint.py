@@ -37,20 +37,26 @@ def parse_pick(pick: str | None) -> tuple[str | None, str | None]:
     return kind, (target or None)
 
 
-def patch_path(cache: str | Path, cell_id: str) -> Path:
-    """格号 册:页:列:字 → 工作区 cache 里 render.py 渲好的字块。"""
+def patch_path(cache: str | Path, cell_id: str, namer=None) -> Path:
+    """格号 册:页:列:字 → 工作区 cache 里 render.py 渲好的字块。``namer``（alt_cut.PatchNamer）给了就认备选切法列（带 alt 后缀的图名）；
+    不给＝只按主切法拼名，只给没有备选列的场合用（人看的图一律要给，见 `items_from_groups`）。"""
     b, p, c, k = cell_id.split(":")
-    return Path(cache) / b / "char_patch" / f"p{int(p):04d}c{int(c):02d}s{int(k)}.png"
+    name = namer.name(cell_id) if namer is not None else f"p{int(p):04d}c{int(c):02d}s{int(k)}.png"
+    return Path(cache) / b / "char_patch" / name
 
 
-def items_from_groups(groups: list[dict], cache: str | Path) -> list[dict]:
-    """find_groups.py 的 groups.json → 出页 items（缺图的格跳过；参考表建议 → 预选 unify）。"""
+def items_from_groups(groups: list[dict], cache: str | Path, products: str | Path | None | bool = None) -> list[dict]:
+    """find_groups.py 的 groups.json → 出页 items（缺图的格跳过；参考表建议 → 预选 unify）。
+    字块图名按收尾 alt_cols 认备选切法列（`products`＝产物根，缺省取 cache 同级的 products/）；读不到产物就不出图（AltUnknown，
+    写明原因），不出错一格的图。``products=False`` 明确不查（只给测试用）。"""
+    from ..alt_cut import PatchNamer
+    namer = None if products is False else (PatchNamer(products) if products else PatchNamer.beside_cache(cache))
     out = []
     for g in groups:
         rows = {}
         for ch in g["chars"]:
-            tiles = [[i, str(patch_path(cache, i))] for i in g.get("sample", {}).get(ch, [])
-                     if patch_path(cache, i).exists()]
+            tiles = [[i, str(patch_path(cache, i, namer))] for i in g.get("sample", {}).get(ch, [])
+                     if patch_path(cache, i, namer).exists()]
             rows[ch] = {"adm": g.get("adm", {}).get(ch, 0), "kr": g.get("kr", {}).get(ch, 0), "tiles": tiles}
         s = g.get("suggest")
         gl = {c: str(p) for c, p in (g.get("glyphs") or {}).items() if Path(p).exists()}

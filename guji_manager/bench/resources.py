@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -117,6 +118,24 @@ def prune_work(d: Path, keep: int | None = None) -> int:
     for p in old:
         shutil.rmtree(p, ignore_errors=True)
     return len(old)
+
+
+def prune_stale_work(cache: Path, book: str, min_age_s: float = 1800) -> int:
+    """开工前清这本书在 `work/*/<书>/` 下所有 bench 已结束的旧中间文件（目录 mtime 老于 `min_age_s`，缺省 30 分钟，免得动同机
+    正在跑的别的 bench）。任务库单失败／regressed 留下的 work 不再等 `evict`（它不动当前这本书）：12-20 脉经 99k3i35yww 四台执行机
+    复制借库 glyph_store／data_full 时 Errno 28，满的正是这本书自己上次失败留下的 pred 副本。`fetch` 不动。返回删掉几个。"""
+    import time
+    n = 0
+    now = time.time()
+    for d in (cache / "work").glob(f"*/{book}"):
+        for p in d.iterdir() if d.is_dir() else ():
+            try:
+                if p.is_dir() and p.name != "fetch" and now - p.stat().st_mtime >= min_age_s:
+                    shutil.rmtree(p, ignore_errors=True)
+                    n += 1
+            except OSError:
+                continue
+    return n
 
 
 #: bench-cache 自己占的空间上限（GB）：缺省按盘大小取 35%（14G 小盘约 5G、40G 盘 14G），与「盘剩余」两条哪条不满足都淘汰
@@ -634,6 +653,10 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     return bd
 
 
+#: 拉库标记超过这么多分钟没动就当死了（全唐文冷拉实测几分钟；会话被暂停后进程可能“活着”却永远拉不完）
+PULL_MARK_STALE_MIN = int(os.environ.get("GUJI_BENCH_PULL_MARK_STALE_MIN", "45") or 45)
+
+
 def _mark_text() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
@@ -650,6 +673,11 @@ def _mark_state(mark: Path) -> str:
     if host and host != socket.gethostname():
         return "foreign"
     if pid == os.getpid():
+        return "dead"
+    try:                                                    # 标记老于 PULL_MARK_STALE_MIN 分钟：拉库不该这么久，主人多半被暂停／失联后成了孤儿（12-21 #30139），当死标记清
+        if time.time() - mark.stat().st_mtime > PULL_MARK_STALE_MIN * 60:
+            return "dead"
+    except OSError:
         return "dead"
     try:
         os.kill(pid, 0)

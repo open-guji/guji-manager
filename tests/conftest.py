@@ -9,6 +9,37 @@ if str(_P(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(_P(__file__).resolve().parent))
 
 @pytest.fixture(autouse=True)
+def _allow_anon_submit(monkeypatch):
+    """交单要有 GUJI_JOBS_WHO（12-22 起）；测试里不设名字，统一放行匿名（专测匿名拦截的用例自己 delenv）。"""
+    monkeypatch.setenv("GUJI_ALLOW_ANON_SUBMIT", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_ai_hold_guard_network(monkeypatch):
+    """tools/dianjiao 名单测试默认只读本机检出，不联网取 dev。"""
+    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
+    monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")   # 名单只读本机检出，不联网取 dev（专测 ai_hold_dir 的用例自己改）
+
+
+@pytest.fixture(autouse=True)
+def _no_land_blank_guard(monkeypatch):
+    """land 对账关卡前核书文 □（GUJI_BOOK_TEXT）；测试默认关，专测它的用例自己 setenv GUJI_LAND_BLANK_GUARD=1 并给书文。"""
+    monkeypatch.setenv("GUJI_LAND_BLANK_GUARD", "0")
+    monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _fake_owner_ids(monkeypatch):
+    """本人名单一律用假号（真名单不进仓，见 owner_ids）。"""
+    from guji_manager import owner_ids
+    monkeypatch.setenv("GUJI_OWNER_IDS", '{"member": ["FAKEMAAJ"], "anon": ["ab12cd34ef56ab78"]}')
+    monkeypatch.delenv("GUJI_OWNER_IDS_FILE", raising=False)
+    owner_ids.reset()
+    yield
+    owner_ids.reset()
+
+
+@pytest.fixture(autouse=True)
 def _guji_env_restore():
     """每个测试收尾把 ``GUJI_*`` 环境变量还原成开跑前的样子（排在最前：最先建、最后拆）。
 
@@ -34,6 +65,12 @@ _LIVE = ("GUJI_DATA_TOKEN", "GUJI_DATA_TOKEN_PROD", "GUJI_DATA_TOKEN_READ", "GUJ
 def _no_live_central_db(monkeypatch):
     for k in _LIVE:
         monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _swap_no_hold(monkeypatch):
+    """换包暂缓缺省全书（12-22 起）；老测试要走 do_book 换包，缺省放开。专测暂缓的用例（tests/swap/test_swap_hold.py）自己 delenv。"""
+    monkeypatch.setenv("GUJI_SWAP_HOLD", "")
 
 
 @pytest.fixture(autouse=True)
@@ -120,3 +157,33 @@ def pytest_collection_modifyitems(config, items):
     for it in items:
         if "local_state" in it.keywords:
             it.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _allow_pending_no_cands(monkeypatch):
+    """推库的 cands 闸（pending_cands_gate）：既有测试的待审条目夹具不带候选字，缺省放行；闸自己的测试用 delenv 关掉它。"""
+    monkeypatch.setenv("GUJI_ALLOW_PENDING_NO_CANDS", "1")
+
+
+@pytest.fixture(autouse=True)
+def _land_stop_off_by_default(monkeypatch):
+    """停落名单缺省会去取 manager dev（auto）；测试一律关掉，要测的用例自己设 list／auto。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "off")
+
+
+@pytest.fixture(autouse=True)
+def _pair_clf_central_stopped_empty(monkeypatch):
+    """pair_clf 停放名单的中心库读口（corpus-base:config/pair_clf_stopped.json）：测试默认读到空名单 {}，不连网；
+    专测「读不到全不放」「中心名单停放」的用例自己 monkeypatch ``_central_raw``。"""
+    from guji_manager import pair_clf_gate as G
+    G._CENTRAL.clear()
+    monkeypatch.setattr(G, "_central_raw", lambda: "{}")
+    yield
+    G._CENTRAL.clear()
+
+
+@pytest.fixture(autouse=True)
+def _legacy_norole_votes_land(monkeypatch):
+    """无 role 的网站票缺省不落（12-25，voter.may_land）；其余测试里造的票大多没写 role，这里按「对账落老票」的开关跑，
+    专测缺省行为的 tests/test_voter_may_land.py 自己 delenv。"""
+    monkeypatch.setenv("GUJI_NOROLE_OLD_LAND", "1")

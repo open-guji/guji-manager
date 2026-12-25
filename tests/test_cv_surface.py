@@ -76,9 +76,13 @@ DYNAMIC_IMPORT_SITES = {
 #: (文件, cv 模块) —— 写在字符串里、交给 `python -c` 子进程跑的
 CODE_STRING_SITES = {
     ("jobs/runner.py", "open_guji_cv.core.decide_names"),
+    ("jobs/submit_gate.py", "open_guji_cv.core.decide_names"),    # 探针子进程里取 fold_admit_params（老 cv 没有就不折叠；CV4 b290fcc2）
     ("jobs/runner.py", "open_guji_cv.core.cv_version"),
     ("jobs/runner.py", "open_guji_cv.core.workspace"),
     ("jobs/runner.py", "open_guji_cv.feedback.lookup"),
+    # 12-22 CV0 定的判法：执行机自检在管线 venv 子进程里真构造文意 L2 编码器，官方权重读不了就取 R2 分片（旧 cv 没有该模块就跳过）
+    ("jobs/runner.py", "open_guji_cv.groups"),
+    ("jobs/runner.py", "open_guji_cv.clustering"),
     ("jobs/params_note.py", "open_guji_cv.core.book"),          # 取的是私有 _book_yaml_path
     ("jobs/params_note.py", "open_guji_cv.core.book_config"),
     ("swap/doctor.py", "open_guji_cv.core"),                    # from open_guji_cv.core import model_pack
@@ -89,6 +93,7 @@ CODE_STRING_SITES = {
     ("jobs/submit_gate.py", "open_guji_cv.core.book_config"),
     ("jobs/submit_gate.py", "open_guji_cv.core.pipeline"),
     ("jobs/submit_gate.py", "open_guji_cv.core.step"),
+    ("jobs/submit_gate.py", "open_guji_cv.eval"),                 # bench 单预检：子进程在单子钉的 cv 工作树里读 bench 登记表（GM2 12-24）
 }
 
 #: _cv._FALLBACK 里指向 cv 私有名（模块或属性以 `_` 开头）的目标，"模块:属性"。cv 改名不会经 manager_api 的测试报出来

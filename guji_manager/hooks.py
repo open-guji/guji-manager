@@ -54,7 +54,7 @@ def prepare(book, steps: list[str], jobs: int = 1) -> None:
     prep.ensure_glyph_pin(book)
     prep.ensure_model_pin(book)
     prep.ensure_corpus_files(book)
-    if "glyph_candidate" in steps:
+    if "glyph_candidate" in steps or "glyph_candidate_late" in steps:      # 按需 3c（glyph_candidate_late）同样要全字表向量包
         prep.ensure_emb_pack()
     if "rare_candidates" in steps:
         prep.ensure_rare_index(book.id, jobs=max(1, jobs or 1))
@@ -126,6 +126,10 @@ def _uid_advance(eng) -> None:
         if r["entered"]:
             print(f"字格身份账：{eng.book.id} 入账 {r['entered']} 页（u_max={r['u_max']}，{r['via']}）"
                   "；只是试跑不想入账就设 GUJI_NO_UID_ADVANCE=1", file=sys.stderr)
+        if r.get("blank_pages"):
+            bp = r["blank_pages"]
+            print(f"⚠ 字格身份账：{eng.book.id} 有 {len(bp)} 页整页没字，没发号（{bp[:12]}）；真空白页不用管，"
+                  "有字却没认出来的页（卷末短页被判 label、竖线跑偏）要报 GM2／CV2", file=sys.stderr)
         if r.get("stale_shrink"):
             pp = r["stale_shrink"]
             print(f"ⓘ 字格身份账：{eng.book.id} 有 {len(pp)} 页字块（cell_shrink）不是在现行切分上跑的，先不入账"

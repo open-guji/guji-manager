@@ -314,3 +314,71 @@ def test_kind_whole_cell_to_jiazhu_halves():
     assert a["x0"] == b["x1"] and a["x1"] > a["x0"] > b["x0"]
     assert (a["y0"], a["y1"]) == (100, 200) == (b["y0"], b["y1"])
     assert len(out) == len(cells) + 1
+
+
+def test_why_prefers_traceback_last_line_and_says_when_none():
+    from guji_manager.jobs.runner import _why
+    tb = ["字按通道  RuntimeError: 表头", "Traceback (most recent call last):", '  File "x.py", line 1', "ValueError: 真错"]
+    assert _why(tb, 1) == "ValueError: 真错"
+    out = _why(["RuntimeError: 字按通道 …表头", "wrong_admit=3"], 3)
+    assert out.startswith("返回码 3，无 traceback") and "wrong_admit=3" in out
+    assert _why(["✗ 缺文件"], 2) == "✗ 缺文件"
+
+
+def test_unpin_covers_column_slots_and_dry_run(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+
+    from guji_manager import cli_seg
+    mc, cs = tmp_path / "manual-cells.jsonl", tmp_path / "column-slots" / "items.jsonl"
+    cs.parent.mkdir()
+    mc.write_text(json.dumps({"id": "008:8:7", "status": "active", "history": []}) + "\n", encoding="utf-8")
+    cs.write_text(json.dumps({"id": "008:8:7", "status": "active", "history": []}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(sp, "items_path", lambda: mc)
+    import guji_manager._cv as cv
+    monkeypatch.setattr(cv, "verdicts_root", lambda: tmp_path, raising=False)
+    monkeypatch.setattr(cli_seg, "_UNPIN_SHARDS", {"manual-cells": None, "column-slots": "column-slots"})
+    args = SimpleNamespace(workspace=None, targets=["008:8:7"], why="", write=False, shard="all")
+    cli_seg._cmd_unpin(args)
+    assert json.loads(cs.read_text())["status"] == "active"           # 干跑不写
+    assert "row_segment" in capsys.readouterr().err
+    args.write, args.why = True, "实为 25 字大字正文，规则钉错了"
+    cli_seg._cmd_unpin(args)
+    for f in (mc, cs):
+        d = json.loads(f.read_text())
+        assert d["status"] == "retired" and d["history"][-1]["why"].startswith("实为")
+
+
+def test_extent_problem_partial_pin_detected():
+    """整列钉只写了列尾一个 blank 格：产物里其余 24 格在钉子范围外，报缺格；整列写全、合并中间格不报（12-23 全上古文 001:121）。"""
+    prod = [{"slot": i, "kind": "char" if i < 4 else "blank", "y0": 188.0 * (i - 1), "y1": 188.0 * i} for i in range(1, 26)]
+    pin = [{"slot": 25, "kind": "blank", "y0": 4512.0, "y1": 4700.0}]
+    msg = sp.extent_problem(pin, prod)
+    assert msg and "24 格" in msg and "第 1 格（char）" in msg
+    full = [dict(c) for c in prod]
+    assert sp.extent_problem(full, prod) is None
+    merged = [c for c in full if c["slot"] not in (10, 11)] + [{"slot": 10, "kind": "blank", "y0": 1692.0, "y1": 2068.0}]
+    assert sp.extent_problem(merged, prod) is None
+
+
+def test_extent_problem_middle_gap_detected():
+    """首尾在、中间整段格没写（023:145:4：4 个 char 加末格 blank，中间 20 格 blank 丢了）：范围盖住也要报；合并、删一两格不报。"""
+    prod = [{"slot": i, "kind": "char" if i < 5 else "blank", "y0": 188.0 * (i - 1), "y1": 188.0 * i} for i in range(1, 26)]
+    pin = [dict(c) for c in prod if c["slot"] <= 4 or c["slot"] == 25]
+    msg = sp.extent_problem(pin, prod)
+    assert msg and "中间缺一整段" in msg and "20 格" in msg
+    assert sp.extent_problem([dict(c) for c in prod], prod) is None
+    assert sp.extent_problem([c for c in prod if c["slot"] not in (10, 11)], prod) is None      # 删两格：不报
+    assert sp.extent_problem([c for c in prod if c["slot"] not in (10, 11, 12)], prod)           # 删三格：报
+
+
+def test_empty_cell_pin_columns_flags_extra_cells():
+    from guji_manager.seg_pin import empty_cell_pin_columns
+    def col(n, inked, **kw):
+        cells = [{"kind": "char", "ink_ratio": 0.2 if i < inked else 0.0} for i in range(n)]
+        return {"col": kw.get("col", 1), "flags": ["roster", "manual_cells"], "cells": cells}
+    assert empty_cell_pin_columns([col(13, 5)]) == [(1, 13, 8)]            # 25:5 型：5 个有墨、8 个空
+    assert empty_cell_pin_columns([col(13, 13)]) == []                      # 好钉
+    assert empty_cell_pin_columns([col(25, 0)]) == []                       # 整列全空（白页／印章）不提
+    c = col(13, 5); c["flags"] = []
+    assert empty_cell_pin_columns([c]) == []                                # 没套钉的列不看

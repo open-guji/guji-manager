@@ -37,10 +37,15 @@ def export_meta(book: str, out_dir: Path) -> Path | None:
     if f is not None and f.exists():
         return f
     m = re.fullmatch(r"vol(\d+)", book)
+    if not m and re.fullmatch(r"\d+", book) and f"vol{int(book)}" in (_book_dict(book).get("aliases") or []):
+        m = re.fullmatch(r"(\d+)", book)      # 12-20 殿本册号统一两位：册 yaml 带别名 volNN 的按殿本模板（cv_book 仍用 volNN）
+        book_cv = f"vol{int(book)}"
+    else:
+        book_cv = book
     if m:
         n = int(m.group(1))
         meta = {"defaults": {"book": {"id": "96mid1ogzk", "edition": "siku-zongmu", "title": "欽定四庫全書總目（武英殿刻本）"},
-                             "volume": {"index": n, "cv_book": book},
+                             "volume": {"index": n, "cv_book": book_cv},
                              "snapshot": f"guji-workspace 96mid1ogzk-欽定四庫全書總目武英殿刻本 本地产物（{book}）"}}
     else:
         from ._cv import volume_of
@@ -236,6 +241,24 @@ def _merge_cols(kind: str, old_pg: dict | None, new_pg: dict | None, cols: set[i
     return base
 
 
+def cord_box_changes(export: Path, *, book_text: Path, text_id: str, chapter: str) -> int:
+    """导出 cord 与 book-text dev 现行 cord 比，格框（cells[].box，按格号 a）变了的格数。
+    只改框、字不变（钉子修切分）时计划的改字数是 0，没有这一项框就一直落不到 book-text（网站画的是 cord）。MJ 12-22。"""
+    from .swap import booktext as B
+    src = Path(book_text).resolve()
+    rel = B._bt_dir(src, text_id).relative_to(src).as_posix() + "/default"
+    old = _show_dev(src, f"{rel}/{chapter}.cord.json")
+    new = B._load(Path(export) / f"{chapter}.cord.json")
+    if not old or not new:
+        return 0
+
+    def boxes(doc):
+        return {c.get("a"): c.get("box") for pg in doc.get("pages", []) for c in pg.get("cells", []) if c.get("a")}
+
+    bo, bn = boxes(old), boxes(new)
+    return sum(1 for a, b in bn.items() if a in bo and bo[a] != b)
+
+
 def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str,
                     pages: set[int] | dict[int, set[int] | None]) -> Path:
     """只落这几页／这几列（GM2 12-03 全唐文对齐 main 切分；12-04 加「页:列」，脉经局部落钉）：另出一份导出，
@@ -320,6 +343,17 @@ def open_pending(store: P.ItemStore) -> dict[str, dict]:
     return {r["cell"]: {**(r.get("doc") or {}), "cell": r["cell"], "src": r.get("src")} for r in store.items.values() if r["state"] == "open"}
 
 
+def table_cells_in(chars) -> list[str]:
+    """导出 char.json 里的表格格（col≥100000）格号。表格格暂不落书文（CV0 12-22：身份办法定之前，表格格只在验收链里用）。"""
+    from .table_cols import cell_col, is_table_col
+    out = []
+    for a, *_ in chars:
+        c = cell_col(a)
+        if c is not None and is_table_col(c):
+            out.append(a)
+    return out
+
+
 def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, human: dict | None = None,
               fill_pages: dict | None = None) -> dict:
     """只读计划：返回 {changes:[(格,现行字,包字,落字,类别)], counts, table}；不写 book-text。"""
@@ -340,6 +374,10 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                         f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
         return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
+    tbl = table_cells_in(B._chars(new))
+    if tbl:      # 表格格暂不落书文：导出里有就拦，不静默落、不静默丢
+        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（身份办法定之前只在验收链里用），"
+                                            f"别把开了 table_chars 的包当 ★main 落文本"}
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
     if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落
@@ -365,13 +403,30 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         extra = codepoints_of(data_dir(ws), book)          # 同 remap_in_repo：直接读数据目录的码位表，别退成字面比
     except SystemExit:
         extra = {}
-    same = load_norm(book, extra).same
+    norm = load_norm(book, extra)
+    same = norm.same
     edits = (_show_dev(src, f"{rel}/{ch}.char-edits.json") or {}).get("edits") or []
     prot_old, _pre = B.protected_cells(old, hum, edits, same)
     prot_new, _probs = B.human_ledger(rows, prot_old, new_c)      # 人裁／手改按对照表换到新格号（同 remap_in_repo）
     seats = B.blank_seat_cells(new_cord)
-    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats)
-    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats)
+    from . import ai_hold as _AH
+    # 逐格裁定（同 swap）：用户本人裁定、包字＝裁定字才改书文实字；读者票／AI／会员票只护现字不改字（CV0 12-24 保现字门）；
+    # 书线已确认错字清单（GUJI_SWAP_FIX_LIST）为例外通道。读不到裁定＝不给 ai_hold（只认人裁保护），与原先一致
+    hold_report: dict = {}
+    try:
+        ai_hold = B.load_ai_hold(text_id, book, old, report=hold_report)
+    except (SystemExit, Exception):        # 没有中心库令牌／连不上
+        ai_hold = None
+    rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）
+    user_only = os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0"
+    fix_ok, _fx_notes, _fx_errs = B.load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), book, int(ch) if str(ch).isdigit() else 0, old, ws_id=text_id)
+    if _fx_errs:
+        return {"status": "blocked", "why": "；".join(_fx_errs)}
+    chars = B.merge_chars(old, new_c, rows, set(pending), prot_new, same, seats, norm, ai_hold, _AH.block_new(text_id, book) or None,
+                          hold_auto=hold_report.get("auto") or frozenset(),
+                          nonuser=(hold_report.get("nonuser") or frozenset()) if user_only else None, fix_ok=fix_ok)
+    filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm,
+                                   tops=B.pack_top_chars(ws, ch), same=same)
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
@@ -398,7 +453,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
         structure = len(ok_ ^ nk_)
     return {"status": "planned", "half_jz_pending": [d for d, _ in half], "changes": changes, "counts": counts, "table": str(f), "n": len(changes), "structure": structure,
             "pair": pair,
-            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []]}
+            "conflicts": [(a, nw, out) for a, _c, nw, out in chars.get("protected_conflict") or []],
+            "rulings_unread": rulings_unread}
 
 
 def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: dict[str, dict], export: Path, note: str,
@@ -409,5 +465,5 @@ def text_apply(ws: Path, book: str, *, text_id: str, book_text: Path, pending: d
     sp = (B._bt_dir(Path("."), text_id).as_posix().lstrip("./"),)
     wt = B._worktree(src, Path(str(src) + "-swap").resolve(), sparse=sp)
     out_dir = ws / "reports" / "_swap" / "book-text" / book
-    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages, provenance=provenance)
+    r = B.do_book(wt, ws, book, text_id, export, note=note, push=True, pending=pending, out_dir=out_dir, fill_pages=fill_pages, provenance=provenance, source="land-text")
     return {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}

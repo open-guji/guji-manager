@@ -56,7 +56,7 @@ def _tokens(token_env: str | None = None) -> list[str]:
 
 #: 网站精校票（按条目记）12-13 起存 text_decision，seq 取 BALLOT_SEQ_BASE＋落库序号（比 web_inbox 的 seq 大得多，一个游标管两处）
 BALLOT_SEQ_BASE = 10 ** 9
-WS_ALIAS = {"96mid1ogzk": "siku-zongmu"}       # 网站书 ID → 中心库工作区（同 land_web.WS_ALIAS）
+from ..textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
 
 #: 各工作区网站票的最大落库序号（游标/闸用，只扫 text_decision_to_confirm 局部索引，几千个条目，不整表读）。
 #: 票被 editor 确认后会离开这个索引，最大值只会变小，闸只看「是否比游标大」，不受影响。
@@ -66,8 +66,24 @@ BALLOT_TOPS_SQL = ("SELECT ws, MAX(rowid) FROM text_decision "
 
 def ballot_tops(rows) -> dict[str, int]:
     """``BALLOT_TOPS_SQL`` 的结果行 ``(ws, max_rowid)`` → ``{网站书 ID: BALLOT_SEQ_BASE＋max_rowid}``（与 ``fetch`` 的 seq 同一口径）。"""
-    back = {v: k for k, v in WS_ALIAS.items()}
-    return {back.get(ws, ws): BALLOT_SEQ_BASE + int(m or 0) for ws, m in rows if ws}
+    return {ws: BALLOT_SEQ_BASE + int(m or 0) for ws, m in rows if ws}
+
+
+def vote_time(vote: dict) -> int:
+    """这张票的点选时刻（毫秒）：优先 ``t``（网站 12-22 起带，用户点选的那一刻；同字歸並一次确认的几十格 t 相同），没有 t 的旧票用 ``ts``。
+    t 容忍毫秒／秒（<1e11 当秒）／ISO 字符串；读不出就退回 ts。"""
+    t = vote.get("t")
+    try:
+        if isinstance(t, str) and not t.strip().lstrip("-").replace(".", "", 1).isdigit():
+            import datetime as _dt
+            return int(_dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() * 1000)
+        if t is not None and t != "":
+            f = float(t)
+            if f > 0:
+                return int(f * 1000) if f < 1e11 else int(f)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return int(vote.get("ts") or 0)
 
 
 def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, client=None) -> tuple[list[dict], int]:
@@ -93,8 +109,11 @@ def fetch_ballots(book: str = "", after: int = 0, token_env: str | None = None, 
                 continue
             seq = BALLOT_SEQ_BASE + int(r["seq"])
             top = max(top, seq)
-            row = {"kind": "cellreview", "key": key, "book": str(vote.get("book") or ""), "value": {**vote, "_td": {"ws": ws, "id": r["id"]}},
-                   "ts": int(vote.get("ts") or 0), "seq": seq}
+            vt = vote_time(vote)
+            row = {"kind": "cellreview", "key": key, "book": str(vote.get("book") or ""),
+                   "value": {**vote, **({"ts": vt, "ts_srv": vote.get("ts")} if vote.get("t") is not None and vt != int(vote.get("ts") or 0) else {}),
+                             "_td": {"ws": ws, "id": r["id"]}},
+                   "ts": vt, "seq": seq}
             old = latest.get(key)
             if old is None or (row["ts"], row["seq"]) >= (old["ts"], old["seq"]):
                 latest[key] = row

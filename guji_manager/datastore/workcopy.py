@@ -207,6 +207,27 @@ def _diff(base: dict[str, str], cur: dict[str, str]) -> list[str]:
                   if base.get(k) != cur.get(k) and not (k == WS_YAML and k not in cur))
 
 
+#: 状态里的「待生效基准」：拉库装文件之前先记下这次要换的文件 {路径: 新 sha（None＝要删）}，装完写正式状态时随新基准一起去掉。
+#: 拉到一半被杀时，正式基准仍是旧的（不会把旧文件当成「本机改了」盖掉库里新的），已装上的新文件等于待生效基准，也不算本机改动；
+#: 两者都不等才是真改动。有这个标记时不许推（先 guji db pull 把拉取做完）。2026-12-22 三国志册 16／17：拉取被杀，
+#: 已装的库里新文件对着旧基准被当成「未推」，下一次 pull --force 备份后丢掉（丢的是旧内容，但会吓人）。
+PENDING_PULL = "pending_pull"
+
+
+def state_diff(st: dict, cur: dict[str, str]) -> list[str]:
+    """相对状态基准的本地改动（认待生效基准：文件已等于中断拉取要换成的版本，不算改动）。"""
+    out = _diff(st.get("base") or {}, cur)
+    ch = (st.get(PENDING_PULL) or {}).get("changed")
+    if not ch:
+        return out
+    return [k for k in out if not (k in ch and cur.get(k) == ch[k])]
+
+
+def pending_pull_guard(st: dict | None, what: str) -> None:
+    if (st or {}).get(PENDING_PULL):
+        raise SystemExit(f"上次 db pull 没做完（中断过，状态里有待生效基准）：先 guji db pull -w <工作区> 把拉取做完，再{what}")
+
+
 ALLOW_GLYPH_SHRINK_ENV = "GUJI_ALLOW_GLYPH_SHRINK"      # 设 1：确要缩小字形库（人为清理）时放行
 GLYPH_SHRINK_RATIO = 0.95                                # 导出后某个账本行数 < 原来的这个比例（且少 ≥3 行）就拦：缩水超 5% 即停（2026-11-10 史記 6,465→3,554 没被「一半」拦住）
 
@@ -262,6 +283,16 @@ def glyph_shrink_problems(before: dict[str, int], after: dict[str, int], ratio: 
     return bad
 
 
+def fp_same(new: str, old) -> bool:
+    """glyph.db 指纹和状态里记的是否一致。旧状态里记的是不带 ``:`` 的 v1 指纹（不含 evidence），按 v1 部分比，
+    省得升级后每台机器的 glyph.db 都被当成改过、整库导出一次。"""
+    if not isinstance(old, str):
+        return False
+    if ":" not in old:
+        return new.split(":", 1)[0] == old
+    return new == old
+
+
 def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None) -> bool:
     """glyph.db 自上次记录后变过就导出进数据目录的字形库。返回是否导出了。
 
@@ -272,7 +303,7 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
     if glyph is None or not Path(glyph.db_path).exists():
         return False
     fp = glyph.fingerprint(glyph.db_path)
-    if state is not None and fp == state.get("glyph_db_fp"):
+    if state is not None and fp_same(fp, state.get("glyph_db_fp")):
         return False
     if state is not None and state.get(GLYPH_DB_STALE) and os.environ.get(ALLOW_STALE_GLYPH_ENV) != "1":
         # 2026-11-18（全唐文开放行格回库前查出的洞）：`db pull --no-rebuild` 拉到了新的字形账本、glyph.db 却还是旧的，
@@ -313,7 +344,7 @@ def _refresh_stale_db(glyph: GlyphHooks | None, ws_dir: Path, data: Path, st: di
     交 ``_export_if_changed`` 拦下（重建会丢掉那些改动）。"""
     if glyph is None or not st.get(GLYPH_DB_STALE) or not Path(glyph.db_path).exists():
         return st
-    if glyph.fingerprint(glyph.db_path) != st.get("glyph_db_fp"):
+    if not fp_same(glyph.fingerprint(glyph.db_path), st.get("glyph_db_fp")):
         return st
     if borrow_entries(ws_dir) and src is None:          # 借库要连库解析，拿不到就不重建（重建成不带借库的库更糟）
         return st
@@ -332,7 +363,7 @@ def local_changes(ws_dir: Path, glyph: GlyphHooks | None = None) -> list[str]:
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _export_if_changed(glyph, data, st)
-    return _diff(st["base"], manifest(ws_dir, data))
+    return state_diff(st, manifest(ws_dir, data))
 
 
 def _db_manifest(src, ws: str) -> dict[str, str]:
@@ -374,6 +405,7 @@ def _reuse_home_data(m: dict, data: Path) -> Path | None:
 # ---- 工作区快照（新机器整拉殿本走中心库约 50 MB、读行多；快照包约 6–7 MB 走 R2，不计 D1 读行）----
 
 SNAPSHOT_ENV = "GUJI_DATA_SNAPSHOT"      # 设 0 关掉快照（不下也不传）
+SNAPSHOT_PUBLISH_ENV = "GUJI_DATA_SNAPSHOT_PUBLISH"   # 设 1 才存快照（缺省关，12-25 快照桶公开事故；私有位置就位后再开）
 SNAPSHOT_SKIP_EXT = (".png",)            # 图另有 R2 缓存，不进快照
 
 
@@ -417,6 +449,10 @@ def _publish_snapshot(src, ws: str, rev: int, ws_dir: Path, data: Path, base: di
     import sys
     import tarfile
     if not hasattr(src, "put_snapshot"):
+        return None
+    if os.environ.get(SNAPSHOT_PUBLISH_ENV) != "1":
+        # 12-25 总管令：快照现在放在公开桶里，史記／康熙／脉经／全唐文四份含形如会员号／匿名号的字段；CV0 把快照移到私有位置前，
+        # 自动存快照缺省关（只加开关，不删代码；读快照 GUJI_DATA_SNAPSHOT 不动）。私有桶就位、CV0 点头后设 GUJI_DATA_SNAPSHOT_PUBLISH=1 才存。
         return None
     if _read_only(src):
         # 读令牌存不上（403），先问一句，省得白打一个包（殿本约 9 s；云端新机器拉库都是读令牌）
@@ -535,6 +571,8 @@ def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[
 
 #: 增量拉（只取基准 rev 之后库里改了的文件，11-18）：设 1 退回整拉（每次都读整个工作区的清单和文件）
 FULL_PULL_ENV = "GUJI_DB_FULL_PULL"
+#: 设 1：``--force`` 也整拉（缺省 ``--force`` 在排除前缀不变时只还原本机改了的文件＋取 rev 之后的改动）
+FORCE_FULL_ENV = "GUJI_DB_FORCE_FULL"
 #: 变更记录超过这么多条、或要取的文件超过这么多个，就整拉（按路径分批取省不了多少）
 INCR_MAX_CHANGES = 20000
 INCR_MAX_FILES = 400
@@ -651,18 +689,24 @@ def _patch_lines(src, ws: str, need: dict[str, dict], base: dict[str, str], keys
 
 def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[str, str], rev: int, *,
                        reuse=None, extra: set[str] = frozenset(), want_patch=lambda name: True,
-                       retries: int = 3):
+                       retries: int = 3, exclude: tuple[str, ...] = ()):
     """``_materialize`` 的增量版：只把基准 ``rev`` 之后库里改了的文件（加上 ``extra``，库里现在的版本）还原到 ``tmp``，
     库里清单由 ``base`` 加这些改动算出。返回 (rev, 库里清单, 统计)；不能增量就回 None（调用方整拉）。"""
     from .materialize import MaterializeError, _rows, _safe, _texts
     prefixes = (WS_YAML,) + SCOPE
     sel = lambda p: p.startswith(prefixes)          # noqa: E731
+    if exclude and any(x.startswith(GS) or GS.startswith(x) or x.startswith(WS_YAML) for x in exclude):
+        return None                                   # 排除前缀碰到字形库／工作区配置：刻例图改动不按路径分，整拉
+    skip = (lambda p: p.startswith(exclude)) if exclude else (lambda p: False)   # noqa: E731
     for _ in range(retries):
         r0 = src.status()
         d = _remote_delta(src, ws, rev, extra)
         if d is None:
             return None
         changed, inst, more, keys = d
+        if exclude:                                   # 排除前缀下的改动不取（本机本来就没有这些文件，基准里也没有）
+            changed = {p for p in changed if not skip(p)}
+            more = {p for p in more if not skip(p)}
         want = sorted(changed | more)
         if len(want) > INCR_MAX_FILES or len(inst) > INCR_MAX_CHANGES:
             return None
@@ -802,6 +846,8 @@ def parse_borrow(x) -> BorrowSpec:
         name, scope, pin = str(x["from"]), str(x.get("scope") or "all"), x.get("pin")
     else:
         name, scope, pin = str(x), "all", None
+    from ..textid import WS_ALIAS
+    name = WS_ALIAS.get(name, name)             # siku-zongmu 12-18 改名 96mid1ogzk，旧名折成新名（否则新机器借到空库）
     if scope not in ("all", "human", "human+auto"):
         raise SystemExit(f"glyph_lib.borrow {name}：scope 只能是 all、human 或 human+auto，不是 {scope!r}")
     if pin is not None:
@@ -990,6 +1036,7 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
     （``pinned_lender_copy``，读那一版、不随被借库更新），签名是 ``名@gN:digest``。返回的目录是
     ``BorrowedStore``（带 scope、tag，给 ``rebuild_from_store``）；缺省借法时与旧版同样是普通路径、同样的签名。"""
     from .._cv import borrowed_store
+    from .materialize import MaterializeError
     ws_dir = Path(ws_dir)
     m = central_marker(ws_dir) or {}
     own, branch = str(m.get("ws") or ""), str(m.get("branch") or "main")
@@ -1006,7 +1053,18 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 tag = pinned_lender_copy(src, e, b.pin, branch, cache=cache, bucket=bucket)
                 sig.append(f"{b.dir_name}:{tag}")
             else:
-                rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                try:
+                    rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                except MaterializeError as ex:
+                    # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
+                    # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
+                    if not os.environ.get("GUJI_BORROW_ALLOW_EMPTY"):
+                        raise SystemExit(f"借库 {e} 在中心库里没有字形库文件（借到 0 行）：{ex}。多半是借库名写旧了（siku-zongmu 已改名 96mid1ogzk）"
+                                         f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，设 GUJI_BORROW_ALLOW_EMPTY=1") from ex
+                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（GUJI_BORROW_ALLOW_EMPTY）：{ex}", file=sys.stderr)
+                    d.mkdir(parents=True, exist_ok=True)
+                    (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
+                    rev = "empty"
                 sig.append(f"{e}@{rev}")
         else:
             if b.pin:
@@ -1139,8 +1197,101 @@ def _partial_guard(st: dict | None, what: str) -> None:
                          f"先不带 --exclude／{PULL_EXCLUDE_ENV} 整拉一次（guji db pull），再{what}")
 
 
+def _set_src_ctx(val: str | None) -> None:
+    """给这一阵发给 Worker 的查询加来源细分（`guji.db.pull:<ws>.<拉法>`），用量页就能看出哪个工作区、整拉还是增量。"""
+    if val:
+        os.environ["GUJI_SRC_CTX"] = val[:30]
+    else:
+        os.environ.pop("GUJI_SRC_CTX", None)
+
+
 def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
          glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
+    try:
+        return _pull(src, ws_dir, cache=cache, bucket=bucket, force=force, glyph=glyph, exclude=exclude,
+                     repair_gaps=repair_gaps)
+    finally:
+        _set_src_ctx(None)
+
+
+def _lines_in_new(local: Path, new: Path) -> bool:
+    """本机 jsonl 的每一行都已在库里的新版里（按行比，不看顺序）：丢掉它不丢内容。"""
+    try:
+        if local.suffix != ".jsonl" or not new.is_file() or local.stat().st_size > 64 * 2**20:
+            return False
+        have = set(new.read_bytes().splitlines())
+        return all(ln in have for ln in local.read_bytes().splitlines() if ln.strip())
+    except OSError:
+        return False
+
+
+def _backup_unpushed(ws_dir: Path, data: Path, newdir: Path | None = None) -> Path | None:
+    """``pull --force`` 丢本地没推的改动之前，把它们原样备份到 ``<数据目录旁>/.<名>.pull-backup-<时间>/``，并在 stderr 报清单。
+
+    WYG 12-20 复盘：后汉书线 12-19、汉书02线 12-20 各被 ``db pull --force`` 冲掉过一次未推的 seg pin（manual-cells）。
+    force 的语义（丢掉本地改动）不变，只是不再丢了就找不回；备份失败不挡 pull。glyph.db 不导出（不碰库指纹）。"""
+    try:
+        dirty = local_changes(ws_dir, None)
+    except SystemExit:
+        return None                                   # 状态坏了、正是要 force 重建的场合：没法比，不挡
+    except Exception:                                  # noqa: BLE001
+        return None
+    if not dirty:
+        return None
+    home = _local(ws_dir, data)
+    dst = data.parent / f".{data.name}.pull-backup-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    kept = []
+    for rel in dirty:
+        f = home(rel)
+        if f is None:
+            continue                                   # 本地删掉的文件没有东西可备份
+        t = dst / rel
+        try:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, t)
+            kept.append(rel)
+        except OSError:
+            pass
+    # 库里的新版（newdir：这次拉下来的）已含本机 jsonl 的全部行：丢掉不丢内容（多半是被杀的拉取留下的新文件，见 PENDING_PULL），不吓人
+    same = [rel for rel in kept if newdir is not None and _lines_in_new(dst / rel, Path(newdir) / rel)]
+    real = [rel for rel in dirty if rel not in same]
+    if real:
+        print(f"⚠️  pull --force 丢掉本地 {len(real)} 个未推文件（如 {real[:3]}）；已备份 {len(kept)} 个到 {dst}"
+              f"（要找回：把里面的文件拷回数据目录再 guji db sync）", file=sys.stderr)
+    else:
+        print(f"ⓘ pull --force：本地 {len(dirty)} 个文件相对旧基准有改动，但内容已全在中心库的新版里（{same[:3]}），不丢内容；"
+              f"仍备份到 {dst}", file=sys.stderr)
+    return dst if kept else None
+
+
+def _mark_pending_pull(data: Path, st: dict | None, old_base: dict, new_base: dict, rev, exclude) -> None:
+    """装文件之前记待生效基准（见 ``PENDING_PULL``）。新机器（没有旧状态）不记：没有旧基准可比，下次本来就整拉。"""
+    if st is None:
+        return
+    nb = new_base
+    if exclude:
+        nb = {k: v for k, v in nb.items() if not any(k.startswith(x) for x in exclude)}
+    changed = {k: nb.get(k) for k in _diff(old_base, nb)}
+    kw = {k: v for k, v in st.items() if k not in ("at", PENDING_PULL)}
+    write_state(data, **kw, **{PENDING_PULL: {"rev": rev, "changed": changed}})
+
+
+def _refresh_readonly_copies(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> dict:
+    """刷新只读借来的副本：底库清单、PUA 表、配置组。各自失败只记原因、不抛（本书数据目录的拉取另有判断）。"""
+    out: dict = {}
+    for name, fn in (("corpus_base", refresh_corpus_base), ("pua_table", refresh_pua_table), ("group_configs", refresh_group_configs)):
+        try:
+            r = fn(src, ws_dir, cache=cache, bucket=bucket)
+        except BaseException as e:  # noqa: BLE001  SystemExit 也接住
+            out[name] = f"失败：{str(e)[:120]}"
+            continue
+        if r:
+            out[name] = r
+    return out
+
+
+def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
+          glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
 
     ``exclude``（路径前缀）下的文件不拉、本机已有的删掉，状态里记下，之后 push／sync 拒绝（见 ``RUN_EXCLUDE``）。"""
@@ -1154,8 +1305,12 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
     if st is not None and not force:
         dirty = local_changes(ws_dir, glyph)
         if dirty:
+            # 只读借来的副本（底库清单、PUA 表、配置组）与本书数据目录分开，本书有未推改动不该挡它们（GM4 12-23：史記 02 有未推改动，
+            # 配置组 wenyuange@9 一直借不到，补候选字缺组）。拒绝前先把它们刷新，再拒绝本书数据目录的拉取。
+            refreshed = _refresh_readonly_copies(src, ws_dir, cache=cache, bucket=bucket)
             raise SystemExit(f"本地有 {len(dirty)} 个文件改了还没推（如 {dirty[:3]}）；"
-                             f"先 guji db push，或加 --force 丢掉本地改动")
+                             f"先 guji db push，或加 --force 丢掉本地改动"
+                             + (f"（只读副本已刷新：{refreshed}；本书数据目录没动）" if refreshed else ""))
     old_base = (st or {}).get("base", {})
     tmp = data.parent / f".{data.name}.pull.tmp"
     if tmp.exists():
@@ -1171,23 +1326,70 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
-    if st is not None and not force and not exclude and not st.get("exclude") and not repair_gaps and seed_rev is None:
+    # seed 放最前：新机器（st 为 None）用到快照时来源后缀写 .seed（原来 new 在前，seed 永远出不来，用量页看不出快照有没有命中；GM4 12-25）
+    why = ("seed" if seed_rev is not None else "new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
+           else "gap" if repair_gaps else "d")
+    _set_src_ctx(f"{ws}.{why}")
+    # 排除前缀和上次拉库时一样（含都没有）才能增量：基准清单与这次要的范围一致。执行机每单都带 run 排除，
+    # 原先 exclude 非空一律整拉＝同册每张小单重复整拉（CV0 12-21：近 4 天 db-pull 94h）
+    same_excl = tuple(sorted(exclude)) == tuple(sorted((st or {}).get("exclude") or []))
+    restore: set[str] = set()                    # --force 增量：本机改了的文件（库里现在的版本重取）
+    added: set[str] = set()                      # --force 增量：本机新加、库里没有的文件（删掉）
+    backed_up = False
+    force_delta = (st is not None and force and same_excl and not repair_gaps and seed_rev is None
+                   and os.environ.get(FORCE_FULL_ENV) != "1")
+    if force_delta:
+        # 执行机同册连跑：准备脚本在第二张单起带 --reset（= --force）还原上一单改过的册 yaml、钉子账，原先每次整拉整册
+        # （12-21 CV0：近 4 天 db-pull 94h）。本机与基准的差异就是要还原的文件，加上库里 rev 之后的改动，其余不动。
+        try:
+            for rel in _diff(old_base, manifest(ws_dir, data)):
+                if any(rel.startswith(x) for x in exclude):
+                    continue
+                (restore if rel in old_base else added).add(rel)
+        except Exception:                          # noqa: BLE001 —— 本机清单算不出：整拉
+            force_delta = False
+    if st is not None and (force_delta or (not force and same_excl and not repair_gaps and seed_rev is None)):
         # 本机和基准一致（上面查过没有未推改动）：只取库里改了的文件换上去（11-18）
-        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse)
+        delta = _materialize_delta(src, ws, tmp, cache, bucket, old_base, int(st["rev"]), reuse=reuse,
+                                   exclude=exclude, extra=restore)
+    if delta is None and why == "d":
+        _set_src_ctx(f"{ws}.fb")                    # 增量没成（改动太多／整批导入／旧数据源），退回整拉
     if delta is not None:
         rev, base, stats = delta
+        if st is not None and force:
+            _backup_unpushed(ws_dir, data, tmp)
+            backed_up = True
+        _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
-    else:
+        if force_delta:
+            for rel in sorted(added):               # 本机新加的文件：整拉会按镜像删掉
+                f = (Path(ws_dir) if rel == WS_YAML else data) / rel
+                if f.is_file() and classify(rel) != "patch":
+                    f.unlink()
+                    removed += 1
+            left = [r for r in _diff(base, manifest(ws_dir, data)) if not any(r.startswith(x) for x in exclude)]
+            if left:                                # 还原后与库里清单仍不一致：不信增量，整拉
+                print(f"⚠️  --force 增量还原后仍有 {len(left)} 个文件与库不一致（如 {left[:3]}），改整拉", file=sys.stderr)
+                delta = None
+                force_delta = False
+                shutil.rmtree(tmp, ignore_errors=True)
+    if delta is None:
         try:
             rev, stats = _materialize(src, ws, tmp, cache, bucket, reuse=reuse, exclude=exclude,
                                       repair_gaps=repair_gaps)
         finally:
             shutil.rmtree(seed, ignore_errors=True)
-        written, removed = _install(tmp, ws_dir, data)
         base = _db_manifest(src, ws)
+        if st is not None and force and not backed_up:        # 增量走过一半退回整拉时，备份已做过（装过的文件不再重备）
+            _backup_unpushed(ws_dir, data, tmp)
+        _mark_pending_pull(data, st, old_base, base, rev, exclude)
+        written, removed = _install(tmp, ws_dir, data)
         if stats.get("caught_up"):
             base = _pin_base(base, _local(ws_dir, data))
-        stats = {"scan": "full", **stats}
+        # pull_why：这次为什么整拉（new 新副本／force／excl 排除前缀变了／gap／seed／fallback 增量没成退回整拉），
+        # 执行机 prep 事件据此记「增量还是整拉」（12-22 读回 db-pull 段，98y4ks162q 看不出为什么没走增量）
+        stats = {"scan": "full", "pull_why": (("fallback" if same_excl else "excl") if (st is not None and why in ("d", "force")) else why),
+                 **stats}
     if exclude:
         base = {k: v for k, v in base.items() if not any(k.startswith(x) for x in exclude)}
     store_changed = any(old_base.get(k) != base.get(k) for k in set(old_base) | set(base) if k.startswith(GS))
@@ -1210,7 +1412,10 @@ def pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = F
         extras, bsig = borrow_stores(src, ws_dir, cache=cache, bucket=bucket)
         if extras:
             out["borrow"] = bsig
-        if store_changed or not Path(glyph.db_path).exists() or force or bsig != (st or {}).get("borrow", []):
+        # --force 增量：账本没变、glyph.db 指纹还是上次记的、借库没变就不重建（原先 force 一律重建约 2 分钟）
+        keep_db = (force_delta and not store_changed and Path(glyph.db_path).exists()
+                   and bsig == (st or {}).get("borrow", []) and bool(fp) and glyph.fingerprint(glyph.db_path) == fp)
+        if store_changed or not Path(glyph.db_path).exists() or (force and not keep_db) or bsig != (st or {}).get("borrow", []):
             out["glyph_db"] = glyph.rebuild(ws_dir, data / GS.rstrip("/"), glyph.db_path, extras)
             fp = glyph.fingerprint(glyph.db_path)
             stale = False
@@ -1288,6 +1493,7 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _partial_guard(st, "push")
+    pending_pull_guard(st, "push")
     base = int(st["rev"])
     exported = _export_if_changed(glyph, data, st)
     cur_manifest = manifest(ws_dir, data)
@@ -1643,6 +1849,38 @@ def _merge_append(local: bytes, remote: bytes) -> bytes | None:
     return _join(head + tail_r + tail_l)
 
 
+def _item_stamp(line: str) -> tuple[str, tuple[int, str]] | None:
+    """待审条目一行 → (条目 id, (ver, at))；读不出返回 None（照 ``_merge_append`` 原样留）。"""
+    try:
+        r = json.loads(line)
+        return str(r["id"]), (int(r.get("ver") or 0), str(r.get("at") or ""))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _merge_items(local: bytes, remote: bytes) -> bytes:
+    """待审条目文件的合并：同 ``_merge_append``，但本地新行里**比库里同一条目旧**的版本丢掉。
+
+    当前状态取每条最后一行。库里压缩过历史（``guji pending compact``，12-24 起）之后，没拉过的工作区手里还有
+    被压掉的旧版本；照追加合并会把它们接在现行版后面，条目退回旧状态。判旧：(ver, at) 小于库里该条目最新的
+    一版，且 at 不晚于它（两台机器各自追加、本地改得更晚的照旧保留）。"""
+    head, tail_r, tail_l = _split_append(local, remote)
+    newest: dict[str, tuple[int, str]] = {}
+    for line in head + tail_r:
+        s = _item_stamp(line)
+        if s:
+            newest[s[0]] = max(newest.get(s[0], s[1]), s[1])
+
+    def stale(line: str) -> bool:
+        s = _item_stamp(line)
+        if not s or s[0] not in newest:
+            return False
+        best = newest[s[0]]
+        return s[1] < best and s[1][1] <= best[1]
+
+    return _join(head + tail_r + [x for x in tail_l if not stale(x)])
+
+
 def _merge_events(local: bytes, remote: bytes) -> tuple[bytes, dict[str, str]]:
     """人裁事件文件的合并（规范 §9 F-6）：同 ``_merge_append``，再给本地新行里与库里撞号的重新编号。
 
@@ -1777,6 +2015,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
     if st is None:
         raise SystemExit(f"数据目录 {data} 没有 {STATE}：先 guji db pull -w {ws_dir}")
     _partial_guard(st, "sync")
+    pending_pull_guard(st, "sync")
     ws = str(st["ws"])
     st = _refresh_stale_db(glyph, ws_dir, data, st, src=src, cache=cache, bucket=bucket)
     exported = _export_if_changed(glyph, data, st)
@@ -1839,8 +2078,9 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
             renamed.update(ren)
             continue
         if (classify(rel) in APPEND_ONLY or rel.endswith(".items.jsonl")) and lp.exists() and rp.exists():
-            # 待审条目（feedback/lists/pending/…/<章>.items.jsonl）也只追加：两边各自追加的版本都留，当前状态取每条最后一行
-            m = _merge_append(lp.read_bytes(), rp.read_bytes())
+            # 待审条目（feedback/lists/pending/…/<章>.items.jsonl）也只追加：两边各自追加的版本都留，当前状态取每条最后一行；
+            # 只是本地比库里旧的版本不带过去（库里压缩过历史时，见 _merge_items）
+            m = (_merge_items if rel.endswith(".items.jsonl") else _merge_append)(lp.read_bytes(), rp.read_bytes())
             if m is not None:
                 merged[rel] = m
                 continue

@@ -49,29 +49,37 @@ def is_pending(c: dict) -> bool:
 _RULED = ("confirm", "seg_defect", "damaged", "not_a_char", "figure", "unrec", "nochar_ack")
 
 
-def human_ruled_keys(book: str) -> set[str] | None:
-    """这册格上有人裁事件的格键（`vol01:87:7:4a`）；读不到事件日志返回 None（不扣）。"""
+_RULED_SQL = """SELECT COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, level, submitted_by, confirmed_by, batch FROM text_decision
+ WHERE ws = ? AND unit = 'cell' AND kind IN ({kinds}) AND ({lv})"""
+
+
+def human_ruled_keys(book: str | tuple | list | set, human_only: bool = False, ws: str | None = None) -> set[str] | None:
+    """这册（或这几册，一趟查完）格上有人裁定的格键（`vol01:87:7:4a`）；查不到返回 None（不扣）。
+    12-21 起读 `text_decision`（12-16 confirm 已从 events 切过去，老的读事件日志现在是空的，人审数全被算成待审）。
+    缺省＝算钉的（人裁＋AI 级裁定＋网站读者已确认，口径同旧 `counts_as_pin`）；`human_only`＝只要人裁（看板 human_judged 用）。"""
     try:
-        from ._cv import EventLog, iter_events_readonly
-        from .feedback.levels import counts_as_pin
-        pre, out = f"{book}:", set()
-        for e in iter_events_readonly(EventLog()):
-            t = e.target
-            if e.kind != "confirm" or t.unit != "cell" or not t.key.startswith(pre) or not counts_as_pin(e):
-                continue
-            if (e.payload or {}).get("v") in _RULED:
-                out.add(t.key)
-        return out
-    except Exception:  # noqa: BLE001 —— 统计是附带的
+        from .datastore.connect import connect
+        from .datastore.packs import _ws_name
+        pre = (f"{book}:",) if isinstance(book, str) else tuple(f"{b}:" for b in book)
+        lv = "level = 'human' OR (level = 'reader' AND confirmed = 1)" if human_only else \
+            "level IN ('human', 'ai') OR (level = 'reader' AND confirmed = 1)"
+        sql = _RULED_SQL.format(kinds=", ".join("?" * len(_RULED)), lv=lv)
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(sql, (ws or _ws_name(), *_RULED))
+            from .reader_vote import anon_self_confirmed          # 匿名号自己确认自己的读者票不算人裁（CV0 12-23）
+            return {k for (k, lvl, sb, cb, bt) in cur.fetchall()
+                    if k and str(k).startswith(pre)
+                    and not (lvl == "reader" and anon_self_confirmed({"submitted_by": sb, "confirmed_by": cb, "batch": bt}))}
+    except BaseException:  # noqa: BLE001 —— 统计是附带的（没配连库的 SystemExit 也接住）
         return None
 
 
-def count(root: Path | str, book: str, ruled: set[str] | None = None) -> dict | None:
+def count(root: Path | str, book: str, ruled: set[str] | None = None, human: set[str] | None = None) -> dict | None:
     """本机产物目录里这册 seed_admit 的 {cells, review}；没有 seed_admit 返回 None。`ruled`：人裁过的格键，不算待审。"""
     files = sorted(decide_pages(Path(root) / book))
     if not files:
         return None
-    cells = review = 0
+    cells = review = judged = 0
     for f in files:
         try:
             sa = layer_strict(json.loads(f.read_text(encoding="utf-8")))
@@ -80,9 +88,25 @@ def count(root: Path | str, book: str, ruled: set[str] | None = None) -> dict | 
         for col in sa.get("columns") or []:
             for c in col.get("chars") or []:
                 cells += 1
+                if human and c.get("id") in human:
+                    judged += 1      # 现文里人裁过的格（看板 human_judged；已不在现文的旧格不算，用户 10-25）
                 if is_pending(c) and not (ruled and c.get("id") in ruled):
                     review += 1
-    return {"cells": cells, "review": review}
+    return {"cells": cells, "review": review, "judged": judged, "pages": len(files)}
+
+
+def raw_pages(root: Path | str, book: str) -> int | None:
+    """这册原图页数（`_raw_index.json` 条目数）；没有就 None（认不出全册页数，不判局部）。"""
+    try:
+        d = json.loads((Path(root) / book / "_raw_index.json").read_text(encoding="utf-8"))
+        return len(d) if isinstance(d, (dict, list)) and d else None
+    except (OSError, ValueError):
+        return None
+
+
+def partial(stat: dict, total: int | None) -> bool:
+    """局部页包：定字页数少于原图页数（12-20 巡检：8 册局部包把局部格数写成全册口径）。"""
+    return bool(total) and int(stat.get("pages") or 0) < int(total)
 
 
 def merged(old: dict | None, label: str, stat: dict, at: str) -> dict:
@@ -90,6 +114,9 @@ def merged(old: dict | None, label: str, stat: dict, at: str) -> dict:
     d = dict(old or {})
     d[label] = {"cells": stat["cells"], "review": stat["review"],
                 "rate": round(stat["review"] / stat["cells"], 5) if stat["cells"] else None, "at": at}
+    for k in ("judged", "pages"):    # 12-21：随包记人裁格数与定字页数（页数标记＝按「新旧目录并页」口径数过，不是局部页的数）
+        if stat.get(k) is not None:
+            d[label][k] = stat[k]
     if len(d) > KEEP:
         for k in sorted(d, key=lambda k: str((d[k] or {}).get("at") or ""))[: len(d) - KEEP]:
             d.pop(k, None)
@@ -103,11 +130,15 @@ def record(book: str, label: str, root: Path | str, steps: list[str] | None = No
             return False
         if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
             return False
-        stat = count(root, book, human_ruled_keys(book))
+        stat = count(root, book, human_ruled_keys(book), human_ruled_keys(book, human_only=True))
         if not stat or not stat["cells"]:
             return False
-        from .online_lists import ident
-        bid, ch = ident(book, os.environ.get("GUJI_WORKSPACE"))
+        total = raw_pages(root, book)
+        if partial(stat, total):    # 口径（CV0 12-20）：cv.packs／cv.pack 的 cells 一律是全册格数，局部页包不写
+            print(f"  ⓘ {book} {label} 是局部页包（定字 {stat['pages']}／原图 {total} 页），人审率不写看板")
+            return False
+        from .online_lists import board_ident
+        bid, ch = board_ident(book, os.environ.get("GUJI_WORKSPACE"))
         if not (bid and ch):
             return False
         from ._cv import connect
@@ -136,3 +167,29 @@ def pack_of(extra: dict | None, label: str | None) -> dict | None:
     if old.get("label") == label and old.get("cells"):
         return {"label": label, "cells": old["cells"], "review": old.get("review", 0), "at": old.get("at")}
     return None
+
+
+def board_fields(extra: dict | None, label: str | None, cur: dict | None = None) -> dict:
+    """★main 包的统计 → progress.volume 顶层列（看板算人审率的分母／分子，12-21 SCADA 巡检）：
+    cells_total＝全册格数、human_judged＝现文里人裁过的格数（包没记 `judged` 就不写，等 `progress-sync --recount`）、
+    stage 只在空着时补（有 frozen_version 记 released，其余有 main 包记 pipeline；rough／fine 是人定的，永不覆盖）。
+    `cur`：这一行现有的 {cells_total, human_judged, stage, frozen_version}。只返回要改的列。"""
+    cur = cur or {}
+    st = pack_of(extra, label)
+    out: dict = {}
+    if not st:
+        return out
+    if st.get("cells") and cur.get("cells_total") != int(st["cells"]):
+        out["cells_total"] = int(st["cells"])
+    if st.get("judged") is not None and cur.get("human_judged") != int(st["judged"]):
+        out["human_judged"] = int(st["judged"])
+    if not cur.get("stage"):
+        out["stage"] = "released" if cur.get("frozen_version") else "pipeline"
+    return out
+
+
+def mixed_decide(man: dict | None) -> bool:
+    """包 manifest 里 seed_admit／char_decide 并存（老册局部重跑几页，新旧目录并页，口径见 `products_io.decide_pages`）。
+    旧版 `count` 只数其中一个目录，cv.pack.cells 偏小（12-21 史記 03／04／15／22／32／33／38）。"""
+    steps = (man or {}).get("steps") or {}
+    return bool(steps.get("char_decide")) and bool(steps.get("seed_admit"))

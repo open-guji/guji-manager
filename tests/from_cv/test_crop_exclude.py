@@ -153,7 +153,7 @@ def test_placeholder_shape_does_not_lift_exclusion(lst):
     assert lst.read_text(encoding="utf-8") == before
 
 
-def test_ai_char_needs_override_human(lst):
+def test_ai_char_never_lifts_even_with_override_human(lst):
     _excluded(lst)
     plain = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "ai", "by": "m", "channel": "llm"},
                    "2026-12-02T00:00:00Z", seq=10)
@@ -161,7 +161,9 @@ def test_ai_char_needs_override_human(lst):
     assert lst.read_text(encoding="utf-8").strip() != ""
     ov = _later("vol01:114:8:20", {"v": "confirm", "shape": "曰", "level": "ai", "by": "m", "channel": "llm",
                                    "override_human": True}, "2026-12-02T00:00:00Z", seq=11)
-    assert crop_exclude(_pairs(ov), list_path=str(lst)).withdrawn == 1
+    # 用户 12-24 20:05 PST 取消「让 AI 压过人裁的名单」（GM4 转述，GM3 12-25）：带 override_human 的 AI 也不撤
+    assert crop_exclude(_pairs(ov), list_path=str(lst)).withdrawn == 0
+    assert lst.read_text(encoding="utf-8").strip() != ""
 
 
 def test_older_char_does_not_lift(lst):

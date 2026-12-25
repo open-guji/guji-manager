@@ -30,6 +30,9 @@ JSON_COLS = frozenset({"spec", "data", "depends_on", "machine", "argv", "steps",
 BOOL_COLS = frozenset({"cancel_requested", "force", "stopped", "online"})
 
 
+_D1_BUSY = re.compile(r"overloaded|too many resources|exceeded its CPU time limit|was reset|D1_RESET", re.I)
+
+
 class OperationalError(Exception):
     """连不上、超时、5xx：可以重连再试（store.DB 认它）。"""
 
@@ -128,6 +131,33 @@ class Cursor:
             yield r
 
 
+#: 慢语句本地记录（12-22 任务库 D1 CPU 超限，之后不用猜）：一次请求超过这么多秒、或 Worker 回报的 rows_read 超过阈值，
+#: 在 ``GUJI_JOBS_SLOW_LOG``（缺省 ~/.guji-jobs-slow.log）记一行 JSON：时间、读／写、语句头（前 80 字、空白合并、**不含参数与令牌**）、
+#: 条数、耗时、Worker 回报的 duration／rows_read／rows_written（Worker 带 meta 才有）。0 关。
+SLOW_S = float(os.environ.get("GUJI_JOBS_SLOW_S", "3"))
+SLOW_ROWS = int(os.environ.get("GUJI_JOBS_SLOW_ROWS", "20000"))
+
+
+def _slow_log(kind: str, stmts: list[str], secs: float, meta: dict | None) -> None:
+    if SLOW_S <= 0 and SLOW_ROWS <= 0:
+        return
+    meta = meta or {}
+    rr = int(meta.get("rows_read") or 0)
+    if not ((SLOW_S > 0 and secs >= SLOW_S) or (SLOW_ROWS > 0 and rr >= SLOW_ROWS)):
+        return
+    try:
+        path = os.path.expanduser(os.environ.get("GUJI_JOBS_SLOW_LOG", "~/.guji-jobs-slow.log"))
+        heads = [re.sub(r"\s+", " ", x).strip()[:80] for x in stmts[:6]]
+        rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "kind": kind, "n": len(stmts), "secs": round(secs, 2), "stmts": heads,
+               "duration": meta.get("duration"), "rows_read": meta.get("rows_read"),
+               "rows_written": meta.get("rows_written")}
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 class _HttpBackend:
     def __init__(self, url: str, tokens: list[str]):
         import ssl
@@ -147,7 +177,7 @@ class _HttpBackend:
         i = 0
         while i < tries:
             hdr = {"authorization": f"Bearer {self.tokens[ti]}", "content-type": "application/json",
-                   "user-agent": "guji-manager-jobs"}
+                   "user-agent": "guji-manager-jobs", "x-guji-src": __import__("guji_manager.datastore.d1conn", fromlist=["query_src"]).query_src()}
             try:
                 with urllib.request.urlopen(urllib.request.Request(self.url, data=data, method="POST", headers=hdr),
                                             context=self.ctx, timeout=60) as r:
@@ -161,7 +191,11 @@ class _HttpBackend:
                     ti += 1
                     continue
                 msg = f"任务库 {e.code} {j.get('error', '')}：{j.get('message', '')}"
-                if e.code == 429 or e.code >= 500:
+                if e.code == 400 and _D1_BUSY.search(msg):      # D1 一时过载／CPU 超时被重置：以 400 sql_error 回来，也是可重试的瞬时错
+                    e_code = 503
+                else:
+                    e_code = e.code
+                if e_code == 429 or e_code >= 500:
                     last = OperationalError(msg)
                     if i + 1 < tries:
                         time.sleep(min(20, 2 * 2 ** i))
@@ -181,14 +215,22 @@ class _HttpBackend:
         raise last or OperationalError("连不上任务库 Worker")
 
     def read(self, sql, params):
+        t0 = time.time()
         j = self.post({"query": {"sql": sql, "params": params}}, retry=True)
+        _slow_log("read", [sql], time.time() - t0, j.get("meta"))
         return j.get("columns") or [], [tuple(r) for r in j.get("rows") or []]
 
     def batch(self, stmts):
         from .. import dryguard
         dryguard.guard("任务库（jobs）写")
         # 写不自动重试：断在提交之后会重复写（store_d1 的写都按 mark／条件幂等，调用方 DB 包装层会整体重试）
-        j = self.post({"batch": [{"sql": s, "params": p} for s, p in stmts]}, retry=False)
+        t0 = time.time()
+        try:
+            j = self.post({"batch": [{"sql": s, "params": p} for s, p in stmts]}, retry=False)
+        except Exception:
+            _slow_log("batch-fail", [s for s, _p in stmts], time.time() - t0, None)   # 失败的批（如 CPU 超限）一律记
+            raise
+        _slow_log("batch", [s for s, _p in stmts], time.time() - t0, j.get("meta"))
         return [(r.get("columns") or [], [tuple(x) for x in r.get("rows") or []]) for r in j["results"]]
 
     def close(self):

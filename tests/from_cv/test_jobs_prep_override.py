@@ -19,6 +19,7 @@ def _runner(tmp_path, monkeypatch, spec):
     r.ev = lambda *a, **k: None
     r.db = lambda *a, **k: None
     r.central_rev = lambda: CENTRAL["rev"]          # 中心库 rev 由测试指定，不走网络
+    r._central_events_rows = lambda: 0              # 中心库这工作区没有事件（不走网络）
     monkeypatch.setattr(R, "_ws_remote_head", lambda repo: "0" * 40)   # 书仓 origin/main 由测试指定，不走网络
     monkeypatch.setattr(R.BR, "ensure", lambda repo: (tmp_path, "fetched"))   # 取书仓不走网络
     img = tmp_path / "data_full" / spec["book"]                     # 本机原图在（跳过准备要核，#17657）

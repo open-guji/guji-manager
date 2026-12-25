@@ -98,6 +98,12 @@ def _cmd_guard(args) -> None:
     summary = GuardSummary()
     for k in ids:
         gs = guards_for(guards, k)
+        if gs and all(g.bench and g.ws for g in gs):
+            # 护栏按书配置（书的 sim_model／fuse 等）量；旧评测器不读书配置，跑了也不能对护栏（史記 advset 12-23：这里 7、bench 带书配置 2）
+            cmds = sorted({f"guji bench run {g.bench} --book {g.ws}" for g in gs})
+            print(f"– {k}：护栏口径是书配置，`guji eval run` 不带书的 sim_model／fuse，不给越线或通过的结论，记「口径不符」；改用：{'；'.join(cmds)}")
+            summary.results += [GuardResult(g, None, "unverified", why="caliber") for g in gs]
+            continue
         need = {g.lib for g in gs if g.lib}
         if len(need) > 1:
             raise SystemExit(f"{k} 的护栏要了不同书的库 {need}，护栏表写错了")

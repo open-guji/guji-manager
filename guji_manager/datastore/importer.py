@@ -39,6 +39,9 @@ PIECE_BYTES = 1_200_000
 
 
 from . import pending_u_gate as _pending_u
+from . import pending_cands_gate as _pending_cands
+from . import uid_push_gate as _uid_push
+from .uid_push_gate import UidPushUnmainRefused  # noqa: F401  （调用方从 importer 取）
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
 
 
@@ -48,6 +51,10 @@ class DeleteRefused(RuntimeError):
 
 class HumanVoidRefused(RuntimeError):
     """这次推库会把新的「人裁作废标记」推上中心库（红线硬闸，2026-12-01 CV0 要、GM2 做）。"""
+
+
+class EvictedRepushRefused(DeleteRefused):
+    """这次推库把撤过例的实例／范本又推进了库（撤例行的时间晚于它入库的时间；GM2-1223，殿本 913 个事故）。"""
 
 
 class DanglingExemplarRefused(DeleteRefused):
@@ -60,6 +67,8 @@ STALE_VERDICTS = "feedback/lists/stale_verdicts.tsv"
 APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
 #: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
 ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
+#: 撤例后又推回闸的应急放行（确认撤例记错了、这些实例本就该在，才用）
+ALLOW_EVICTED_REPUSH_ENV = "GUJI_ALLOW_EVICTED_REPUSH"
 GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
 GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
 
@@ -110,6 +119,189 @@ def _dangling_after(cur, ws: str, by_tbl: dict[str, list[Row]], inst_plan: Plan,
     if only_paths is None or GS_EVICTIONS in only_paths:
         ev |= {r.key[0] for r in by_tbl["glyph_evictions"]}
     return sorted(cand - ev)
+
+
+_RULING_KEYS = ("event", "events", "human_event", "decision", "ruling", "decision_id")
+
+
+def _evidence_events(evidence) -> list[str]:
+    """evidence 里指到的裁定事件号（event／human_event 等，可为串或串列表）。读不出 JSON 按没有。"""
+    if isinstance(evidence, str):
+        try:
+            evidence = json.loads(evidence) if evidence.strip() else {}
+        except ValueError:
+            return []
+    if not isinstance(evidence, dict):
+        return []
+    out: list[str] = []
+    for k in _RULING_KEYS:
+        v = evidence.get(k)
+        out += [str(x) for x in v if x] if isinstance(v, list) else ([str(v)] if v else [])
+    return out
+
+
+def _label_without_ruling(cur, ws: str, plan: Plan) -> list[str]:
+    """这次推库里「新增入库、或把已有入库的字改了」、却**找不到裁定**的行（只告警，不拦）：
+    evidence 没带事件号，或带了但 text_decision 里没有这个事件（直连写库，如殿本 freemdict-42/54/63-1204、
+    ZM-sheldon-pages 共 6 格，CV3 12-23：库标和书文不同，裁定表里没有对应行，按裁定做的普查看不见）。
+    改图、改来路这类不改字的更新不在内；借库物化行（provenance 以 borrow 开头）不算。
+    返回「实例号（字，来路，缘由）」说明串。"""
+    new = [r for r in plan.inserts if (r.cols or {}).get("char")]
+    upd = [r for r in plan.updates if (r.cols or {}).get("char")]
+    old: dict[str, str] = {}
+    ids = [r.key[0] for r in upd]
+    for n in range(0, len(ids), 40):
+        part = ids[n:n + 40]
+        cur.execute('SELECT instance_id, "char" FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
+        old.update({i: c for i, c in cur.fetchall()})
+    cand = [r for r in new + [u for u in upd if old.get(u.key[0]) != u.cols.get("char")]
+            if not str(r.cols.get("provenance") or "").startswith("borrow")]
+    evs = sorted({e for r in cand for e in _evidence_events(r.cols.get("evidence"))})
+    have: set[str] = set()
+    for n in range(0, len(evs), 40):
+        part = evs[n:n + 40]
+        cur.execute("SELECT id FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
+        have |= {i for (i,) in cur.fetchall()}
+    out = []
+    for r in cand:
+        c, es = r.cols, _evidence_events(r.cols.get("evidence"))
+        if es and all(e in have for e in es[:1]):
+            continue
+        out.append(f"{r.key[0]}（{c.get('char')}，{c.get('provenance') or '?'}，"
+                   f"{'事件不在裁定表' if es else '没带事件号'}）")
+    return out
+
+
+def _ts_digits(v) -> str:
+    """时间串只留数字、取前 14 位（兼容 2026-12-04T01:02:03Z 与 20261204T010203）；空串表示读不出。"""
+    return "".join(c for c in str(v or "") if c.isdigit())[:14]
+
+
+#: 撤例说明里出现这些词，说明是图本身的问题（切坏、不净、图错字）：人裁也不能让坏图进库，照拦。
+IMAGE_EVICT_WORDS = ("图", "圖", "切坏", "切壞", "不净", "不淨", "脏", "髒", "残", "殘", "遮挡", "遮擋")
+RELEASED_REPUSH: list[str] = []                 # 本进程里被「新人裁」放行的实例号（留记录，推库后由调用方读）
+
+
+def _base_event(eid: str) -> str:
+    """补记行 ``bf:<原票号>`` 与原票是同一次人裁：比「是不是同一条依据」时去掉前缀，
+    不然把当初撤掉的那张票补记一遍就算「新人裁」绕过撤例（c8-own-vote-backfill-1223，CV0 12-23）。"""
+    return eid[3:] if eid.startswith("bf:") else eid
+
+
+def _released_by_new_ruling(cur, ws: str, ids: list[str], by_tbl, ev_at: dict[str, str],
+                            ev_reason: dict[str, str]) -> set[str]:
+    """撤例只对当时那条入库事件有效：入库行带着一条**不是当初被撤样本所依据**（读不出旧事件时退回「晚于撤例」）、level=human、确认过的裁定事件号来，
+    且撤例说明不是图的问题，就算新入库，放行（GM2 12-23，康熙 04 整簇点选 12 格「閒」被撤例再推闸误拦）。
+    撤例说明提到图／切坏／不净的照拦。读不出事件时间的不放。"""
+    if not ids:
+        return set()
+    evs_of: dict[str, list[str]] = {}
+    for r in by_tbl.get("glyph_admissions", []):
+        if r.key[0] in ids:
+            evs_of[r.key[0]] = _evidence_events((r.cols or {}).get("evidence"))
+    allev = sorted({e for v in evs_of.values() for e in v})
+    info: dict[str, tuple[str, bool]] = {}
+    for n in range(0, len(allev), 40):
+        part = allev[n:n + 40]
+        cur.execute("SELECT id, ts, level, confirmed FROM text_decision WHERE ws = %s AND id = ANY(%s)", [ws, part])
+        for eid, ts, lv, conf in cur.fetchall():
+            info[eid] = (_ts_digits(ts), (lv or "human") == "human" and bool(conf))
+    old_evs: dict[str, set[str]] = {}               # 当初被撤那条样本（中心库入库行）依据的事件
+    for n in range(0, len(ids), 40):
+        part = ids[n:n + 40]
+        cur.execute("SELECT instance_id, evidence FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)", [ws, part])
+        for iid, evd in cur.fetchall():
+            old_evs[iid] = {_base_event(e) for e in _evidence_events(evd)}
+    out: set[str] = set()
+    for i in ids:
+        if any(w in ev_reason.get(i, "") for w in IMAGE_EVICT_WORDS):
+            continue
+        for e in evs_of.get(i, []):
+            ts, ok = info.get(e, ("", False))
+            # 按事件比：依据的人裁事件不是当初被撤那条所依据的，就是新入库；读不出旧事件时才退回比时间
+            fresh = (_base_event(e) not in old_evs[i]) if old_evs.get(i) else bool(ts and ts > ev_at[i])
+            if ok and ts and fresh:
+                out.add(i)
+                RELEASED_REPUSH.append(f"{ws}/{i}（新人裁 {e}）")
+                break
+    return out
+
+
+def _evicted_repush(cur, ws: str, by_tbl: dict[str, list[Row]], plans: dict[str, Plan],
+                    only_paths: set[str] | None) -> list[str]:
+    """这次新进库的实例／范本里，有撤例记录、撤例时间不早于它入库时间、**且撤例那行的字＝这次要入库的字**的 id；
+    返回「id（撤「甲」，现入「乙」）」说明串。
+
+    不看字会误拦（ZM 12-23）：改键把新样本放到被撤过的旧号上（如 v2:vol01:10:9:12 撤「曰」、现「無」）是正常的；
+    撤例行或入库行读不出字时不能判断，按拦处理、说明里写「字读不出」。任一时间读不出、没有入库行的比不了，不拦。
+    撤例之后又正常入库（入库时间晚于撤例）的不算。只看这次推库新增的行，库里已有的存量不拦（另行清理）。"""
+    ins, exs = plans["glyph_instances"].inserts, plans["glyph_exemplars"].inserts
+    new = {r.key[0] for r in ins} | {r.key[2] for r in exs}
+    if not new:
+        return []
+    now_chars: dict[str, set[str]] = {}
+    for r in exs:
+        if r.key[1]:
+            now_chars.setdefault(r.key[2], set()).add(r.key[1])
+    for r in ins:
+        lab = (r.cols or {}).get("label")
+        if lab:
+            now_chars.setdefault(r.key[0], set()).add(lab)
+    ev_at: dict[str, str] = {}
+    ev_chars: dict[str, set[str]] = {}          # 在 ev_at 那个时刻及之后的撤例行的字（None 记成 ""）
+    rows_ev: list[tuple[str, str, str]] = []    # (instance_id, at, char)
+    ev_reason: dict[str, str] = {}              # 撤例说明（本机撤例行＋中心库撤例行，拼起来只用来判断是不是图的问题）
+    for k in load_existing(cur, "glyph_evictions", ws):
+        if k[0] in new:
+            rows_ev.append((k[0], _ts_digits(k[1]), ""))
+    central_ids = sorted({i for i, _, _ in rows_ev})
+    central_char: dict[tuple[str, str], str] = {}
+    for n in range(0, len(central_ids), 40):
+        part = central_ids[n:n + 40]
+        cur.execute('SELECT instance_id, at, "char", reason FROM glyph_evictions WHERE ws = %s AND instance_id = ANY(%s)', [ws, part])
+        for iid, at, ch, why in cur.fetchall():
+            central_char[(iid, _ts_digits(at))] = ch or ""
+            ev_reason[iid] = ev_reason.get(iid, "") + " " + (why or "")
+    rows_ev = [(i, at, central_char.get((i, at), "")) for i, at, _ in rows_ev]
+    if only_paths is None or GS_EVICTIONS in only_paths:
+        for r in by_tbl["glyph_evictions"]:
+            if r.key[0] in new:
+                rows_ev.append((r.key[0], _ts_digits(r.key[1]), (r.cols or {}).get("char") or ""))
+                ev_reason[r.key[0]] = ev_reason.get(r.key[0], "") + " " + ((r.cols or {}).get("reason") or "")
+    for iid, at, ch in rows_ev:
+        if iid not in ev_at or at > ev_at[iid]:
+            ev_at[iid], ev_chars[iid] = at, {ch}        # 取最晚的撤例行
+        elif at == ev_at[iid]:
+            ev_chars[iid].add(ch)
+    cand = sorted(i for i in new if i in ev_at)
+    if not cand:
+        return []
+    adm: dict[str, str] = {}
+    local = {r.key[0]: r.cols.get("admitted_at") for r in by_tbl["glyph_admissions"]}
+    for i in cand:
+        if i in local:
+            adm[i] = _ts_digits(local[i])
+    rest = [i for i in cand if i not in adm]
+    for n in range(0, len(rest), 40):
+        part = rest[n:n + 40]
+        cur.execute("SELECT instance_id, admitted_at FROM glyph_admissions WHERE ws = %s AND instance_id = ANY(%s)",
+                    [ws, part])
+        for iid, at in cur.fetchall():
+            adm[iid] = _ts_digits(at)
+    out = []
+    released = _released_by_new_ruling(cur, ws, [i for i in cand if adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]],
+                                       by_tbl, ev_at, ev_reason)
+    for i in cand:
+        if not (adm.get(i) and ev_at[i] and adm[i] <= ev_at[i]):
+            continue
+        if i in released:
+            continue
+        evc, nowc = {c for c in ev_chars[i] if c}, now_chars.get(i, set())
+        if evc and nowc and not (evc & nowc):
+            continue                                    # 撤的是别的字：改键换样本，正常
+        what = ("字读不出" if not (evc and nowc) else "同字")
+        out.append(f"{i}（撤「{''.join(sorted(evc)) or '?'}」，现入「{''.join(sorted(nowc)) or '?'}」，{what}）")
+    return out
 
 
 #: 字形库账本表：本地一整张表突然是空的、库里却有一大批，多半是本机 glyph.db／glyph_store 被删后重建成了空壳
@@ -347,6 +539,13 @@ class ImportReport:
     voids: dict | None = None
     #: 这次新推的开着的待审条目里 u 不在身份账／格号与 u 错位的（``pending_u_gate``）；演练只报不拦
     pending_u: list | None = None
+    #: 这次新开的待审卡里没带候选字 cands/1 的（``pending_cands_gate``）；演练只报不拦
+    pending_no_cands: list | None = None
+    #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
+    label_no_ruling: list | None = None
+    #: 这次推库新增的、不是 main 包入的 advance 账行（``uid_push_gate``）；演练只报不拦
+    uid_unmain: list | None = None
+    repush_released: list | None = None       # 撤过例、但带晚于撤例的人裁事件而放行的实例（留记录）
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -385,7 +584,11 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         refused = []
         voids: list[dict] = []
         dangling: list[str] = []
+        repush: list[str] = []
+        no_ruling: list[str] = []
         pending_u: list[dict] = []
+        uid_unmain: list[dict] = []
+        pending_nc: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -394,6 +597,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     by_tbl[r.tbl].append(r)
             rep.problems[sc.ws] = sc.problems
             rep.skipped[sc.ws] = dict(Counter(_top(p) for p in sc.skipped))
+            ws_plans: dict[str, Plan] = {}
             for tbl in TABLES:
                 existing = load_existing(cur, tbl, sc.ws, only_paths)
                 plan = diff(by_tbl[tbl], existing, key_ordered=TABLES[tbl].key_ordered)
@@ -405,14 +609,27 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     refused.append(f"{sc.ws}/{tbl}: 要删 {len(plan.deletes)} 行"
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
+                ws_plans[tbl] = plan
                 if tbl == "file_chunks":
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
+                elif tbl == "glyph_admissions" and (plan.inserts or plan.updates):
+                    no_ruling += [f"{sc.ws}/{i}" for i in _label_without_ruling(cur, sc.ws, plan)]
                 elif tbl == "glyph_instances":
                     dangling += [f"{sc.ws}/{i}" for i in _dangling_after(cur, sc.ws, by_tbl, plan, only_paths)]
+                elif tbl == "uid_ledger" and plan.inserts:
+                    uid_unmain += _uid_push.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts})
                 elif tbl == "pending_items" and (plan.inserts or plan.updates):
                     pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
+                    pending_nc += _pending_cands.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+                    _tz = _pending_cands.top_zero(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts + plan.updates})
+                    if _tz:      # 只告警不拒推（写入口 ItemStore.put 已自动改正；这里兜底看绕过它的写法，QTW 12-23）
+                        import sys as _sys
+                        print(f"警告：{sc.ws} 有 {len(_tz)} 张开着的卡 cands.list 有候选而 top 缺或 0（网站卡面只剩「还有 N 个」）："
+                              f"{', '.join(str(x['cell']) for x in _tz[:8])}；用 guji pending cands-top 改正", file=_sys.stderr)
+            if "glyph_instances" in ws_plans and "glyph_exemplars" in ws_plans:
+                repush += [f"{sc.ws}/{i}" for i in _evicted_repush(cur, sc.ws, by_tbl, ws_plans, only_paths)]
         from .event_check import ALLOW_INVALID_ENV, InvalidEventRefused, bad_rows, refuse_message
         bad_ev = bad_rows(r for _ws, tbl, plan, _rows in plans if tbl in EVENT_TABLES for r in plan.inserts + plan.updates)
         if bad_ev:
@@ -423,6 +640,31 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
             raise DanglingExemplarRefused(
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
                 f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
+        if repush and os.environ.get(ALLOW_EVICTED_REPUSH_ENV) != "1":
+            raise EvictedRepushRefused(
+                f"这次推库会把 {len(repush)} 个撤过例的实例／范本又推进库（撤例时间不早于入库时间），拒推："
+                f"{repush[:10]}。本机字形库还留着撤过例的样本：先在本机撤掉（evict_instance 或删实例／范本行）再推；"
+                f"确认撤例记错了才设 {ALLOW_EVICTED_REPUSH_ENV}=1。")
+        if RELEASED_REPUSH:
+            import sys
+            rep.repush_released = list(RELEASED_REPUSH)
+            print(f"放行：{len(RELEASED_REPUSH)} 个撤过例的实例带着晚于撤例的人裁事件，按新入库处理：{RELEASED_REPUSH[:5]}",
+                  file=sys.stderr)
+            RELEASED_REPUSH.clear()
+        if no_ruling:
+            rep.label_no_ruling = no_ruling
+            import sys
+            print(f"警告：这次推库有 {len(no_ruling)} 条字形库入库（新增或改字）没带裁定事件号（evidence.event／human_event），"
+                  f"例：{no_ruling[:5]}。直连写库请带事件号，否则按裁定做的普查看不见；暂只告警，之后转拒写。",
+                  file=sys.stderr)
+        if pending_nc:
+            rep.pending_no_cands = pending_nc
+            if not dry_run and not _pending_cands.allowed():
+                raise _pending_cands.PendingCandsRefused(_pending_cands.message(pending_nc))
+        if uid_unmain:
+            rep.uid_unmain = uid_unmain
+            if not dry_run:
+                raise UidPushUnmainRefused(_uid_push.message(uid_unmain))
         if pending_u:
             rep.pending_u = pending_u
             if not dry_run and not _pending_u.allowed():

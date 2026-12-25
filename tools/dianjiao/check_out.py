@@ -34,6 +34,17 @@ def run(segdir,name,tag):
             j=next((j for j,(x,y) in enumerate(zip(s,exp)) if x!=y),min(len(s),len(exp)))
             problems.append(f'汉字流不一致 out={len(s)} exp={len(exp)} at={j} {s[max(0,j-6):j+6]!r}|{exp[max(0,j-6):j+6]!r}')
         if re.sub(r'[^⟦⟧]','',TAG.sub('',out['text'])): problems.append('标签不成对')
+        n=0;st=0;j=0   # 连续 120 字（□ 不算）没有标点＝跳过了一段没标
+        for ch in t:
+            if ch in PUNC-set('　⏎ '):
+                if n>=120: problems.append(f'连续 {n} 字没有标点，从「{s[st:st+12]}」起')
+                n=0;st=j;continue
+            if ch in PUNC: continue
+            j+=1;n+=ch!='□'
+        if n>=120: problems.append(f'连续 {n} 字没有标点，从「{s[st:st+12]}」起')
     return problems
 if __name__=='__main__':
-    p=run(sys.argv[1],sys.argv[2],sys.argv[3]);print('OK' if not p else '\n'.join(p));sys.exit(1 if p else 0)
+    p=run(sys.argv[1],sys.argv[2],sys.argv[3])
+    d=json.load(open(f'{os.environ.get("OUTDIR",sys.argv[1]+"/../out")}/{sys.argv[2]}.{sys.argv[3]}.json')).get('text','')
+    if len(d)>=800 and not TAG.search(d): print('⚠ 整段没有一个专名标签：确认这段本来就没有专名，还是漏标了',file=sys.stderr)
+    print('OK' if not p else '\n'.join(p));sys.exit(1 if p else 0)

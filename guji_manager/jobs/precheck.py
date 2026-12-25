@@ -148,12 +148,33 @@ def check(books: list[str], expect: dict, ws: Path | None = None) -> dict:
     for n in sorted({v for v in values["code"] if isinstance(v, int)}):
         problems += code_problems(n, ws)
     problems += vol_coexist_problems(ws)
+    from .layout_pins_check import check_book as _layout_pins     # 页钉位改了而格位表没重生成（CV2 12-22）
+    for b in books:
+        pr, wn = _layout_pins(b, ws)
+        problems += pr
+        warnings += [w for w in wn if w not in warnings]
     try:                                                 # 钉的语料号早于所钉 cv 的仓内语料文件：只提示不拦（GM2 11-30，CV0 要）
         from ..ops.corpus_repo_drift import check_books
         warnings += check_books(rows, ws, expect.get("cv_version"))
     except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
         warnings.append(f"语料号与 cv 仓内语料文件没核成（{type(e).__name__}: {e}）")
+    try:                                                 # 字形库实例号里册名对不上现名又没 aliases：只提示不拦（CV4 12-22）
+        warnings += _glyph_book_name_warnings(ws)
+    except Exception as e:                               # noqa: BLE001 —— 提示项算不出来不挡交单
+        warnings.append(f"字形库实例号册名没核成（{type(e).__name__}: {e}）")
     return {"rows": rows, "problems": problems, "values": values, "warnings": warnings}
+
+
+def _glyph_book_name_warnings(ws: Path | None) -> list[str]:
+    from .._cv import glyph_db_path
+    from ..ops.glyph_book_names import warnings_for
+    from ..u_migrate import books_table
+    from ..uid.ledger import default_root
+    db = Path(glyph_db_path())
+    if not db.exists():
+        return []
+    fb = (Path(ws) / "feedback") if ws else default_root().parent
+    return warnings_for(db, books_table(fb))
 
 
 def _span(bs: list[str]) -> str:

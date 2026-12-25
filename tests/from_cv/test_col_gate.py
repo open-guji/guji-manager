@@ -70,3 +70,52 @@ def test_stain_and_frame_bar_are_not_characters():
     patch[rng.random(patch.shape) < 0.12] = 0                                            # 污渍碎点
     cv2.rectangle(img, (425, 410), (535, 450), 0, -1)                                    # 版框折角的粗黑块
     assert check_page(img, 1, _step3(blank={(1, 2)})) == []
+
+
+def test_frame_bar_inside_column_band_is_not_dropped():
+    """列框纵向范围伸进版框下黑条（刷淡、毛边）时，黑条残边不算丢字；同页真有字没接住的仍报。"""
+    rng = np.random.default_rng(1)
+    bar = np.full((70, 700), 255, np.uint8)
+    bar[rng.random(bar.shape) < 0.88] = 0                                                # 刷淡：粗点密布
+    bar[:6] = 0
+    img = _page()
+    img[705:775, 150:850] = bar
+    assert check_page(img, 1, _step3()) == []
+    assert ("dropped", 2) in _kinds(check_page(img, 1, _step3(blank={(1, 3)})))
+
+
+def _mk(page, x0, x1, n_cols=13, col_w=240):
+    return {"kind": "col_missing", "page": page, "col": None, "x0": x0, "x1": x1, "page_w": 4000, "col_w": col_w, "n_cols": n_cols}
+
+
+def test_stable_edge_band_is_dropped_but_lone_missing_column_stays():
+    """整册里反复出现在同一位置、窄于列宽、且该页列数齐全的窄条是书口／框外墨，排除；个别页的整列没切出照报。"""
+    from guji_manager.ops.col_gate import drop_stable_edge_bands
+    band = [_mk(p, 420 + (p % 3) * 20, 600 + (p % 3) * 20) for p in range(1, 21)]      # 20 页左侧同一位置，条宽 180 < 列宽
+    lone = _mk(7, 1800, 1980)                                                         # 只在 p7 的中间
+    dropped_char = {"kind": "dropped", "page": 3, "col": 2, "n": 1, "runs": [[1, 2]]}
+    keep, gone = drop_stable_edge_bands(band + [lone, dropped_char], 100, 13)
+    assert lone in keep and dropped_char in keep and len(gone) == 20
+    keep2, gone2 = drop_stable_edge_bands(band[:5] + [lone], 100, 13)                  # 簇太小（<6 页）不排除
+    assert gone2 == [] and len(keep2) == 6
+
+
+def test_same_column_missing_on_every_page_is_never_called_a_band():
+    """每页同一位置都漏同一列：该页列数比版式少一列（或条宽≈整列宽），必须全报，不能当书口排除。"""
+    from guji_manager.ops.col_gate import drop_stable_edge_bands
+    miss = [_mk(p, 420, 600, n_cols=12) for p in range(1, 21)]                         # 20 页都少一列（13 列版）
+    keep, gone = drop_stable_edge_bands(miss, 100, 13)
+    assert gone == [] and len(keep) == 20
+    keep, gone = drop_stable_edge_bands([_mk(p, 420, 600) for p in range(1, 21)], 100)  # 册没写版式列数：一概不排除
+    assert gone == [] and len(keep) == 20
+    wide = [_mk(p, 420, 650, n_cols=13) for p in range(1, 21)]                         # 条宽 230≈整列宽 240：照报
+    keep, gone = drop_stable_edge_bands(wide, 100, 13)
+    assert gone == [] and len(keep) == 20
+
+
+def test_band_summary_names_pages_and_position():
+    from guji_manager.ops.col_gate import band_summary, drop_stable_edge_bands
+    band = [_mk(p, 420, 600) for p in range(1, 11)]
+    _, gone = drop_stable_edge_bands(band, 100, 13)
+    line = band_summary(gone)[0]
+    assert "左" in line and "x≈420–600" in line and "10 页" in line and "[1, 2" in line

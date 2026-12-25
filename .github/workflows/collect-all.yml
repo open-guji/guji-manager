@@ -37,17 +37,21 @@ on:
         default: false
 
 env:
+  GUJI_DATA_SNAPSHOT: "0"   # 12-25 总管令：快照放公开桶，不存不读；0.8.148 起存快照缺省关，这行作双保险
+  GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.69
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
-  COLLECT_EXCLUDE: ""   # 殿本 12-05 纳回（逐册查 ZM 写库锁、避窗口；试跑 01/03/05/18/19/20/28/38 册全 synced）；全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）
+  COLLECT_EXCLUDE: ""   # 全唐文 12-05 起纳回（按书拆分后单独 job，-j 1 --max-books 8）；12-22 03:11Z 曾因 QTW 裁图工具疑错位暂停，03:27Z QTW 核清放开（总管转）
   # 册级临时排除：殿本 38（身份账缺格 UidMissing，等 ZM 跑 uid advance 38 后移除）；全唐文 060（QTW/Book 12-04 定，暂停；不 swap/land、不推 book-text，等 QTW 解冻通知）；格式 书ID:册,册;书ID:册
   GUJI_COLLECT_SKIP_VOLS: "96mid1ogzk:01,02,03,05;995ejelvk0:046"   # 殿本 1.x 册（01/02/03/05，text_version 主版本≠0）：收单推 swap/<书>-1x 要开 PR，12-05 与 land-web 抢同一分支卡死册01；这几册网站票改只走 guji land-web（总管 12-05 定）。1.x 册升 0.x 以外的新册出现时要补进来
   # 殿本、全唐文按册分批（GM2 12-05）：-j 1（并行 4 路在大书上把 runner 拖垮被回收，exit 143／lost communication；手动 -j 1 都正常）
   # ＋ --max-books：一趟最多收几册，先收欠的；余下记进读票游标下趟接着收，票不丢。两本书仍在 COLLECT_EXCLUDE 里，
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
-  COLLECT_BOOK_ARGS: "98y6h42f41=--rev 1-r2 --pack rev-1-r2;96mid1ogzk=-j 1 --max-books 6;995ejelvk0=-j 1 --max-books 8"
+  # 【12-22 起全唐文 --no-ai，不落 AI 级裁定；只有 QTW 通知才能去掉，别人说恢复不算】等批 8 个：R-qtw-yiyi-1216、R-995ejelvk0-wenyi-1216、R-qtw-near-1216、near2、near3、near4、ry-zy-mb-rr-1215、jys-1215（字库异体线抽查中）。恢复时由 QTW 逐项核对「己/已改字、23 格上下文重判、10 格侣」都已落。
+    # 【12-22 10:30Z 总管令】所有书暂加 --no-ai（夹注格 AI 放行暂停 + AI 级只放已复核批）；GM3 的闸发版、已复核批限制对所有书生效后撤回。人裁照收。
+  COLLECT_BOOK_ARGS: "988g3f0wsu=--no-ai;98y6h42f41=--rev 1-r2 --pack rev-1-r2 --no-ai;99k3i35yww=--no-ai;96mid1ogzk=-j 1 --max-books 6 --no-ai;995ejelvk0=-j 1 --max-books 8 --no-ai"
 
 jobs:
   # 按书拆并行 job（GM4 12-05，CV0／总管批）：每本书自己的 runner、自己的缓存，一本被杀（143）不再拖垮别的书，
@@ -82,6 +86,10 @@ jobs:
       group: collect-all-${{ matrix.book }}${{ inputs.collect_dry && format('-dry-{0}', inputs.cv_tag) || '' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    permissions:
+      actions: write      # 删旧缓存用 gh cache delete
+      contents: read
+      issues: write       # 收单停摆告警开 issue
     timeout-minutes: 330
     steps:
       - name: 腾磁盘
@@ -120,18 +128,32 @@ jobs:
         run: |
           if [ -n "$BYPASS" ]; then echo "手动／全量／演练：不走闸"; echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           python guji-manager/scripts/collect_gate.py check "${{ matrix.book }}"
+      # 收单停摆告警（12-24 殿本收单连败 6 小时没人发现）：有票欠收、距上次跑通超 COLLECT_STALE_HOURS（缺省 4）小时，开／追加 issue
+      - name: 收单停摆告警
+        if: steps.gate.outputs.stale == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ steps.gate.outputs.stale_msg }}
+        run: |
+          t="收单停摆 ${{ matrix.book }}"
+          n=$(gh issue list --state open --search "$t in:title" --json number --jq '.[0].number // empty')
+          body="$MSG（run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}）"
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$t" --body "$body"; fi
       # 跨轮缓存（GM4 12-02 提速）：工作区（含 collect 进度 state.json、读票游标 reports/_collect/inbox_cursor）、
       # 中心库本地副本 ~/.guji-data（之后 db pull 只增量）、book-text 检出（之后只 fetch dev）。每轮存一份新的（键带 run_id），
       # 只在整轮成功时存；恢复取最近一份。缓存半截／没有：游标读不到回全量、数据目录没有就整拉、book-text 没有就整检出。
+      # 12-17 GM2 定：各书缓存合计要压在仓库 10 GB 上限内（目标 9 GB，脉经一份就 6.4 GB），不然每轮互相挤掉；
+      # 12-17 实测一轮 Cache 体积：全唐文 7.0GB、脉经 6.5GB、殿本 6.0GB，合计远超 10GB；book-text 不再进缓存（每轮 checkout 重取，走 GitHub 不打 blob）。
+      # 拆成 restore（轮首恢复最近一份）＋save（轮末整轮成功才存，存完删该书旧键，每书只留一份）。
       - name: 恢复跨轮缓存
         id: cache
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/ws
             ~/.guji-data
-            book-text
           key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
           restore-keys: collect-all-v2-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
@@ -198,7 +220,8 @@ jobs:
       # 收单后待审对账（Book 派单 3，GM2 12-06）：pending-settle 先演练、再 --apply --sync，明细须与演练一致、写后重算为 0，
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
-        if: always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        # 12-23 08:05Z 总管/GM2 令：settle-sync 误把 admin 自确认的读者票当落定裁定关卡（MJ 脉经 1 册 6 张），修 plan() 前整步跳过；修好、GM2 发版后删这个 false
+        if: false && always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
@@ -241,3 +264,30 @@ jobs:
           include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
+      - name: 量缓存各目录体积（诊断）
+        if: success() && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          du -sm ~/ws ~/.guji-data 2>/dev/null | sed "s/^/[缓存体积 ${{ matrix.book }}] /"
+          du -sm ~/ws/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 ws ${{ matrix.book }}] /"
+          du -sm ~/.guji-data/*/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 data ${{ matrix.book }}] /"
+      - name: 存跨轮缓存
+        if: success() && steps.gate.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/ws
+            ~/.guji-data
+          key: collect-all-v2-${{ matrix.book }}-${{ github.run_id }}
+      - name: 删该书旧缓存（只留本轮这份）
+        if: success() && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          keep="collect-all-v2-${{ matrix.book }}-${{ github.run_id }}"
+          gh cache list --key "collect-all-v2-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
+            [ "$k" = "$keep" ] && continue
+            gh cache delete "$k" || echo "删不动 $k（忽略）"
+          done

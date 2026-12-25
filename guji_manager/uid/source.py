@@ -8,10 +8,24 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .match import Cell, xywh_to_box
+
+
+LEFT_SOLO_FLAG = "jiazhu_left_solo"   # cv 列旗（CV2 方案 A）："jiazhu_left_solo:<首格>-<末格>"，格号＝slot，闭区间，几段写几条
+
+
+def parse_left_solo(flags) -> list[tuple[int, int]]:
+    """列旗字符串表 → 只左行的格段 [(首, 末)]；格式不对的条忽略。"""
+    out: list[tuple[int, int]] = []
+    for f in flags or []:
+        m = re.fullmatch(rf"{LEFT_SOLO_FLAG}:(\d+)-(\d+)", str(f))
+        if m and int(m[1]) <= int(m[2]):
+            out.append((int(m[1]), int(m[2])))
+    return out
 
 
 @dataclass
@@ -21,6 +35,8 @@ class PageCut:
     cells: list[Cell]            # 读序
     boxes: dict[str, list]       # 格号 → [x, y, w, h]（cord 空间）
     stale: str | None = None     # 不能入账的原因（如字块没在现行切分上重跑），advance 跳过这页
+    left_solo: dict[int, list[tuple[int, int]]] = field(default_factory=dict)   # 列号 → 只左行的格段（cv 列旗）
+    no_manifest: bool = False    # cell_shrink 没有 manifest 上游记录（无法核字块是否在现行切分上跑的）：干跑告警，真推账拒（见 advance）
 
 
 # ───────────────────────── cv 产物 ─────────────────────────
@@ -61,6 +77,25 @@ def chars_fresh(store, book: str, key: str) -> bool:
         return False
 
 
+def mixed_columns(cell_cols: set, ink_cols: set) -> str | None:
+    """字块里有字的列必须都在切分的有格列里：多出的列说明字块是别的切分的产物（疑似混拼的包），返回原因，否则 None。
+    反过来（切分有格而字块没墨，如封面页只有一列有字）是正常的，不拦（12-24 三国志 14 p2／p54 误拦后改）。"""
+    extra = set(ink_cols) - set(cell_cols)
+    if extra and cell_cols:
+        return (f"cell_shrink 的有字列 {sorted(ink_cols)} 里有 {sorted(extra)} 不在切分的有格列 {sorted(cell_cols)} 里"
+                "（产物不是同一次切分，疑似混拼的包）")
+    return None
+
+
+def shrink_has_manifest(store, book: str, key: str) -> bool:
+    """cell_shrink 在 manifest 里有这页的上游 cells 记录（没有就核不了字块新鲜与否）。读不到 manifest 也算没有。"""
+    try:
+        e = store.manifest(book, "cell_shrink").get(key)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(e and (getattr(e, "upstream", None) or {}).get("cells"))
+
+
 def shrink_fresh(store, book: str, key: str, cells_from: str) -> bool:
     """字块（cell_shrink）是不是在现行切分上跑的：manifest 里记的上游 ``cells`` sha＝现行 Step3 文件 sha。
     没有 manifest 记录（老产物、没跑这步）当新鲜，照旧。
@@ -89,6 +124,17 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
         return PageCut(page, sha, [], {}, stale="cell_shrink 不是在现行切分上跑的（字块没重跑），先不入账")
     bd = store.read_raw(book, "border_detect", key)
     W = Borders.model_validate(bd["borders"]).width if bd else None
+    # 混拼检查（GM2 12-24，三国志 14：候选包只有 cell_shrink／char_decide，盖在旧包的 row_segment／border_detect 上，manifest 缺就当新鲜）：
+    # 切分（cells）与字块（cell_shrink）的有格列号必须一致，否则不是同一次切分的产物，拒入账。
+    try:
+        _ci = read_view(store, book, "cell_shrink", key, "char_index")
+    except Exception:  # noqa: BLE001
+        _ci = None
+    if _ci is not None:
+        _bad = mixed_columns({c.col for c in cells.columns if c.cells},
+                             {c.col for c in _ci.columns if any(ch.cell_type != "empty" for ch in c.chars)})
+        if _bad:
+            return PageCut(page, sha, [], {}, stale=_bad)
     chars: dict[str, str | None] = {}
     if with_chars and chars_fresh(store, book, key):
         try:
@@ -111,14 +157,24 @@ def from_products(store, book: str, page: int, *, with_chars: bool = True) -> Pa
     blank = chars_idx is not None and bool(chars)
     out: list[Cell] = []
     boxes: dict[str, list] = {}
+    from ..stacked import stacks_of           # 叠格：圈内读出叠写的格拆成 .1/.2（没开圈内读字时表恒空，行为不变）
+    stacks = stacks_of(chars_idx, W) if chars_idx is not None else {}
     for col in sorted(cells.columns, key=lambda c: c.col):
         for c in sorted(col.cells, key=lambda c: c.order):
             cid = f"{book}:{page}:{col.col}:{c.slot}{c.sub or ''}"
+            st = stacks.get(cid)
+            if st is not None:
+                for kid, kb, kg in zip(st.ids(), st.boxes(), st.glyphs):
+                    if kb:
+                        boxes[kid] = kb
+                    out.append(Cell(kid, xywh_to_box(kb), kg))
+                continue
             b = ink.get(cid) or (tr_bbox_to_xywh(quad_bounds(c.quad_page), W) if (c.quad_page and W) else None)
             if b:
                 boxes[cid] = b
             out.append(Cell(cid, xywh_to_box(b), "" if blank and cid not in inked and not chars.get(cid) else chars.get(cid)))
-    return PageCut(page, sha, out, boxes)
+    left_solo = {c.col: rs for c in cells.columns if (rs := parse_left_solo(getattr(c, "flags", None)))}
+    return PageCut(page, sha, out, boxes, left_solo=left_solo, no_manifest=not shrink_has_manifest(store, book, key))
 
 
 # ───────────────────────── book-text ─────────────────────────

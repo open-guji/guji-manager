@@ -28,7 +28,7 @@ from ..products_io import DECIDE_STEPS, active_step, layer_strict
 
 SCHEMA = "guji-pending-cells/0.1"
 PATCH_KIND = "char_patch"
-_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]{0,2})")
+_CELL = re.compile(r"(\d+):(\d+):(-?\d+)([ab]{0,2})(?:\.[1-9])?")
 
 
 def _human_settled_excluded(ch: dict) -> bool:
@@ -130,7 +130,7 @@ def patch_reader(book: str, products: Path | None = None, *, render: bool = True
         return state["ctx"]
 
     def read(cell: str) -> Path | None:
-        m = _CELL.fullmatch(cell)
+        m = _CELL.fullmatch(cell)           # 叠格 `…:5.1` 与整格共用一张字块图（后缀不进图键）
         if not m:
             return None
         key = _resolved(book, patch_key(int(m[1]), int(m[2]), int(m[3]), m[4]))
@@ -142,6 +142,72 @@ def patch_reader(book: str, products: Path | None = None, *, render: bool = True
                 return None
         return cache.get(book, PATCH_KIND, key)
     return read
+
+
+def page_stamps(products: Path, book: str, pages, store=None) -> dict[int, str]:
+    """{页号: 出卡这一刻的页状态戳}（`uid.source.page_cells_sha`：切分 sha［＋`@alt…`备选列状态］＋`+`字块 sha）。
+
+    戳要对得上**这份定字产物算的时候**的页状态，不能拿当下最新状态去补：产物不新鲜（定字步不是在现行字块上跑的，
+    `uid.source.chars_fresh`）、或产物里记的备选列（`alt_cols`）与现行页状态里的备选列不同 → 这页不给戳（取不到不报错，
+    网站投票就不带戳，u 那头走无戳的老路）。有备选切法列的页，戳里带 `@alt<列>`（同 `bindings.page_state`）。
+    2026-12-22，Web／GM2／GM4 要求（land-web 把票带回的戳转抄进事件锚，u 那头只认账里同戳的行）。"""
+    from .._cv import ProductStore, page_key
+    from ..uid import source as U
+    store = store or ProductStore(Path(products))
+    seed_dir = _final_dir(Path(products), book)
+    out: dict[int, str] = {}
+    for pg in sorted({int(x) for x in pages}):
+        try:
+            key = page_key(pg)
+            f = (seed_dir / f"{key}.json") if seed_dir is not None else None
+            if f is None or not f.exists() or not U.chars_fresh(store, book, key):
+                continue
+            made = {int(c) for c in (layer_strict(json.loads(f.read_text(encoding="utf-8"))).get("alt_cols") or [])}
+            sha = U.page_cells_sha(book, pg, store)
+            if not sha:
+                continue
+            head = sha.split("+", 1)[0]
+            now = {int(c) for c in head.split("@alt", 1)[1].split(",")} if "@alt" in head else set()
+            if made != now:
+                continue
+            out[pg] = sha
+        except Exception:  # noqa: BLE001 —— 戳是附加信息：取不到就不给，不挡出单
+            continue
+    return out
+
+
+def expand_stacks(cells: list[dict], store, book: str, rulings: dict | None = None) -> list[dict]:
+    """叠写格（cv 一个大格、圈内读出两字，`stacked.page_stacks`）：一条待审行拆成 `.1/.2` 各一行（同送审原因），
+    与导出、身份账的叠格一致——站上待审单按叠格号对 u。没开圈内读字（产物无 `in_frame.ring`）→ 原样返回。
+    `rulings`（`stacked.stack_rulings`）：某层 `.n` 已有人裁／看图确认的不再上单（各层都确认＝整格不上单）。"""
+    rulings = rulings or {}
+    from ..stacked import page_stacks
+    by_page: dict[int, dict] = {}
+    out: list[dict] = []
+    for c in cells:
+        m = _CELL.fullmatch(c["cell"])
+        if not m:
+            out.append(c)
+            continue
+        page = int(m[1])
+        if page not in by_page:
+            try:
+                by_page[page] = page_stacks(store, book, page)
+            except Exception:  # noqa: BLE001 — 页上读不出字块：当没有叠写
+                by_page[page] = {}
+        st = by_page[page].get(f"{book}:{c['cell']}")
+        if st is None:
+            out.append(c)
+            continue
+        for k, g in enumerate(st.glyphs, 1):
+            if f"{book}:{c['cell']}.{k}" in rulings:
+                continue
+            row = dict(c)
+            row["cell"] = f"{c['cell']}.{k}"
+            row["stack"] = {"of": c["cell"], "n": len(st.glyphs), "k": k, "ring_char": g,
+                            "ring_unsure": st.unsure}
+            out.append(row)
+    return out
 
 
 def digest_of(cells: Iterable[dict], fps: dict[str, str]) -> str:
@@ -191,6 +257,8 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
                 continue
         have.add(cell)
         cells.append(_pending_row(cell))
+    from ..stacked import stack_rulings
+    cells = expand_stacks(cells, ProductStore(products), book, stack_rulings(book))
     cells.sort(key=lambda c: cell_sort_key(c["cell"]))
     fps: dict[str, str] = {}
     no_image: list[str] = []
@@ -201,8 +269,14 @@ def pending_cells(products: Path, book: str, *, extra: Iterable[str] = (), image
             continue
         raw = Path(p).read_bytes()
         fps[c["cell"]] = hashlib.sha1(raw).hexdigest()
+    stamps: dict[str, str] = {}                    # {格号: 页状态戳}：不进格行（格行整个进条目 doc，进了会让已有卡 doc 变、全被重写）
+    by_pg = page_stamps(products, book, {int(m[1]) for c in cells if (m := _CELL.match(c["cell"]))})
+    for c in cells:
+        m = _CELL.match(c["cell"])
+        if m and int(m[1]) in by_pg:
+            stamps[c["cell"]] = by_pg[int(m[1])]
     return {"schema": SCHEMA, "book": book, "source_rev": ProductStore(products).source_rev(book),
-            "n_review": n_review, "head_drift": head_drift, "cells": cells, "fps": fps,
+            "n_review": n_review, "head_drift": head_drift, "cells": cells, "fps": fps, "stamps": stamps,
             "missing": sorted(missing, key=cell_sort_key), "no_image": no_image,
             "digest": digest_of(cells, fps)}
 

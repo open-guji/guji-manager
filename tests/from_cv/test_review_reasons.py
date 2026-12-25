@@ -787,3 +787,52 @@ def test_none_cols_cells_by_design(tmp_path):
         (root / step / "p0018.json").write_text(json.dumps({step: layer}), encoding="utf-8")
     cells = book_cells(tmp_path, "02")
     assert cells["18:8:1"].ref_by_design and not cells["18:7:1"].ref_by_design
+
+
+def test_first_choice_skips_simplified_ref_for_library_traditional():
+    """R05（CV4 12-17）：待审格首选字——参校本是强简体字、库首位是它的繁体：取繁体不抄简体；库首位不是繁体仍取参校本。"""
+    from guji_manager.formats.guji_char_cord import first_choice
+    assert first_choice({"ref": {"c": "实"}, "lib_top": [{"c": "實"}]}) == ("實", "lib_top")
+    assert first_choice({"ref": {"c": "实"}, "lib_top": [{"c": "別"}]}) == ("实", "ref")
+    assert first_choice({"ref": {"c": "黄"}, "lib_top": [{"c": "黃"}]}) == ("黄", "ref")      # 不在强简体清单
+
+
+def test_apply_pending_fixes_held_simplified_current():
+    from guji_manager.formats.guji_char_cord import apply_pending
+    char = {"pages": [{"page": 2, "columns": [{"col": 29, "cells": [{"a": "2:29:2:13a", "c": "实"}]}]}]}
+    pending = {"cells": [{"cell": "2:29:2:13a", "ref": {"c": "实"}, "lib_top": [{"c": "實"}], "review": "pending"}]}
+    n = apply_pending(char, pending, current={"2:29:2:13a": "实"})
+    assert char["pages"][0]["columns"][0]["cells"][0]["c"] == "實" and n["simp_fixed"] == 1
+
+
+def test_strong_simplified_list_loaded_and_has_no_polysemous_chars():
+    """GM4 12-17 评审：cv 装着时强简体清单必须读得到（否则 R05 的闸与首选字取繁体静默失效），且不含有传统用法的多义字。"""
+    from guji_manager.charnorm import strong_simplified
+    s = strong_simplified()
+    assert s, "读不到 cv config/dicts/simplified_strong.txt"
+    assert {"实", "为", "说", "数"} <= s
+    assert not (set("后干发松于里出并云台面范周御向咸卷才采须制复系同升泄咽秘脉弦横将虚宫况强决冲种") & s)
+
+
+def test_lib_tie_pair_v03_own_reason_and_beats_variant_and_near_form():
+    """CV4 12-23：疑问码 lib_tie_pair（书层分不开字对表命中）归 V03，不落 V01 异体／N01 形近／unknown；detail＝字对。"""
+    from guji_manager.review.pending_reason import parse, specs
+    s = specs()[R.LIB_TIE_PAIR]
+    assert (s.code, s.category.value, s.route.value, s.reviewer.value, s.priority) == ("V03", "variant", "human", "human", 48)
+    assert parse("lib_tie_pair") is R.LIB_TIE_PAIR
+    c = Cell(id="v:1:1:1", char="會", ref="㑹", cands=[["㑹", 0.5], ["會", 0.49]], doubts=["lib_tie_pair"],
+             evidence={"lib_tie_pair": {"pair": "㑹會", "gap": 0.01, "ref": "㑹", "basis": "x"}})
+    assert _cls([c], var=lambda a, b: True) == [R.LIB_TIE_PAIR]                  # 同时是异体对也以 V03 为准
+    assert detail_of(R.LIB_TIE_PAIR, c) == "㑹會"
+    plain = Cell(id="v:1:1:2", char="會", ref="㑹", cands=[["㑹", 0.5], ["會", 0.49]])
+    assert R.LIB_TIE_PAIR not in _cls([plain], var=lambda a, b: True)             # 没有疑问码不命中
+    doc = {"cells": [{"cell": "v:1:1:1", "why": ["lib_tie_pair"], "ref": {"c": "㑹"}}]}
+    assert specs()[R.LIB_TIE_PAIR].next
+
+
+def test_solo_gate_doubt_codes_are_accepted_like_other_4c_codes():
+    """4c 放行闸（match_solo 系）的疑问码——solo_coord_dissent、solo_self_exemplar、solo_circle_rival（CV4 12-25：放行字不是「○」、
+    第二名是「○」、分差<0.02 退待审）——原因表不专设条目：这一格退待审、有字有候选，走兜底 L01（库没认出），不报错、不落 unknown。"""
+    for code in ("solo_coord_dissent", "solo_self_exemplar", "solo_circle_rival"):
+        c = Cell(id="v:1:1:1", char="宋", ref="宋", cands=[["宋", 0.5], ["○", 0.49]], doubts=[code])
+        assert _cls([c]) == [R.LIB_UNRECOGNIZED], code

@@ -26,15 +26,16 @@ def _write_rows(path, rows):
 
 
 def cmd_prepare(a):
-    from .cells import patch_path
+    from .cells import namer_for, patch_path
     from .geometry import features, read_gray
+    namer = namer_for(Path(a.patches), a.layout, a.products)     # 读不到备选切法列就不出图（AltUnknown）
     rows, out, miss = _rows(a.cells), [], 0
     ocr = None
     if not a.no_ocr:
         from .ocr import OcrScorer, ocr_features
         ocr = OcrScorer()
     for n, r in enumerate(rows):
-        p = patch_path(Path(a.patches), r["id"], a.layout)
+        p = patch_path(Path(a.patches), r["id"], a.layout, namer)
         if not p.exists():
             miss += 1; continue
         g = read_gray(p)
@@ -113,7 +114,7 @@ def cmd_route(a):
 def cmd_sheet(a):
     from .sheet import build
     routes = json.loads(Path(a.routes).read_text(encoding="utf-8"))["cells"]
-    st = build(_rows(a.cells), routes, Path(a.patches), a.book, Path(a.out), a.layout, a.per_page, a.per_char)
+    st = build(_rows(a.cells), routes, Path(a.patches), a.book, Path(a.out), a.layout, a.per_page, a.per_char, products=a.products)
     print(st)
 
 
@@ -122,6 +123,7 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare"); p.add_argument("cells"); p.add_argument("patches"); p.add_argument("out")
+    p.add_argument("--products", help="产物根（含 <册>/char_decide 等）：按收尾 alt_cols 认备选切法列的字块图名；cache 布局缺省取同级 products/，flat 必给")
     p.add_argument("--layout", choices=["cache", "flat"], default="cache",
                    help="cache＝工作区 cache 目录（<册>/char_patch/）；flat＝<册>/ 直接放图")
     p.add_argument("--no-ocr", action="store_true")
@@ -136,6 +138,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("route"); p.add_argument("features"); p.add_argument("model"); p.add_argument("out")
     p.add_argument("--threshold", type=float); p.add_argument("--col-len", type=int, default=21)
     p = sub.add_parser("sheet"); p.add_argument("cells"); p.add_argument("routes"); p.add_argument("patches")
+    p.add_argument("--products", help="产物根：按收尾 alt_cols 认备选切法列的字块图名；cache 布局缺省取同级 products/，flat 必给")
     p.add_argument("out"); p.add_argument("--book", required=True, help="页面与 db 文档里的批次名，如 01-10r3（每轮换新名）")
     p.add_argument("--layout", choices=["cache", "flat"], default="cache")
     p.add_argument("--per-page", type=int, default=40); p.add_argument("--per-char", type=int, default=3)

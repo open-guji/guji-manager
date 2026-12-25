@@ -69,8 +69,12 @@ def _ws_name() -> str:
                      "也没有 workspace.yaml 的 id")
 
 
+#: 产物包键 12-18 已随中心库工作区改名搬到 products/96mid1ogzk/（旧键已删），不再折回旧名
+R2_WS: dict[str, str] = {}
+
+
 def _prefix(ws: str, book: str) -> str:
-    return f"products/{ws}/{book}"
+    return f"products/{R2_WS.get(ws, ws)}/{book}"
 
 
 def _call(src, method: str, key: str, bucket: str | None = None, **kw):
@@ -216,7 +220,8 @@ def unpacked_note(root: Path, book: str) -> str | None:
 
 def push_products(book: str, root: Path, label: str | None = None, steps: list[str] | None = None,
                   note: str = "", src=None, change: str | None = None, vers: dict | None = None,
-                  purity: dict | None = None) -> dict:
+                  purity: dict | None = None, page_check: dict | None = None,
+                  incomplete: str | None = None, purpose: str | None = None) -> dict:
     """`label` 给了就整个用它；不给就拼 `<版本三段>-<change>`（change 缺省 UTC 时刻），如 `cv0.4.7-c1-g2-layout`。
     `vers`：三样版本（`cli_products.book_versions` 读册配置算好传进来；不传只记 cv）。
     `purity`：存包前的纯净性检查（`ops/pack_purity.check`），原样记进 manifest，标 main 时看。"""
@@ -245,6 +250,13 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
            "pack_sha256": hashlib.sha256(data).hexdigest()}
     if purity is not None:
         man["purity"] = purity
+    if page_check is not None:
+        man["page_check"] = page_check
+    if incomplete:                      # 没跑完的包（严格停等）：promote 一律拒，--why 也不放过；存包不拦
+        man["incomplete"] = incomplete
+    if purpose:                         # 试跑／回放包（--no-main 声明、对照单、没跑到定字）：promote 默认拒，换包／land 预检也拦（12-23 字貫 vol01）
+        man["purpose"] = "replay"
+        man["purpose_why"] = purpose
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
     if unchanged:
@@ -265,6 +277,9 @@ AFTER_PUSH: list = ["guji_manager.pack_stats:record"]
 
 def _after_push(book: str, label: str, root, steps) -> None:
     import importlib
+    from ..ops import pack_pages as PG
+    if PG.read_strict_stop(root, book):      # 严格停的包：char_decide 是铺底旧产物，不往看板写人审率（CV0 12-23）
+        return
     for h in AFTER_PUSH:
         if isinstance(h, str):
             mod, _, attr = h.partition(":")
@@ -275,7 +290,7 @@ def _after_push(book: str, label: str, root, steps) -> None:
 def list_packs(book: str | None = None, src=None) -> list[dict]:
     src = src or _client()
     ws = _ws_name()
-    pre = _prefix(ws, book) + "/" if book else f"products/{ws}/"
+    pre = _prefix(ws, book) + "/" if book else f"products/{R2_WS.get(ws, ws)}/"
     rows = src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
     out = []
     for r in rows:
@@ -323,6 +338,75 @@ def main_label(book: str, src=None, ws: str | None = None) -> str | None:
     return ptr[1] if ptr else None
 
 
+def nonformal_reason(book: str, src=None, ws: str | None = None) -> str | None:
+    """这册现行 main 包是试跑／回放包（manifest.purpose=replay，存包时声明；标 main 时用 --allow-replay 放过的也算）→ 原因；
+    不是、没有 main、没有标记的旧包、查不到 → None（旧包照旧放行，查不到也不挡）。换包和 land 的预检用它。"""
+    try:
+        label = main_label(book, src, ws=ws)
+        man = pack_manifest(book, label, ws=ws) if label else None
+    except Exception:  # noqa: BLE001
+        return None
+    why = None
+    if man and man.get("purpose") == "replay":
+        why = f"{label}：{man.get('purpose_why') or '试跑／回放包'}"
+    elif man:
+        side = _side_purpose(book, label, src, ws)
+        if side:
+            why = f"{label}：{side.get('purpose_why') or '试跑／回放包'}"
+    if why and _side_accepted(book, label, src, ws):      # 验收转正（pack formalize）：留了验收记录，不再当试跑包
+        return None
+    return why
+
+
+def mark_replay(book: str, label: str, why: str, src=None, ws: str | None = None) -> dict:
+    """给已存的包补「试跑／回放包」标记。包是只增不改的（manifest 重写会 409），所以标记写成旁边的 `purpose.json`（新键），
+    `nonformal_reason` 读 manifest.purpose 或这个旁文件。不动包本身、不动 main 指针；写后读回核对。"""
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/{label}"
+    json.loads(_call(src, "GET", f"{pre}/manifest.json", raw=True))          # 包得存在
+    rec = {"purpose": "replay", "purpose_why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _call(src, "PUT", f"{pre}/purpose.json", data=json.dumps(rec, ensure_ascii=False, indent=1).encode("utf-8"),
+          content_type="application/json", tries=3)
+    back = json.loads(_call(src, "GET", f"{pre}/purpose.json", raw=True))
+    if back.get("purpose") != "replay":
+        raise RuntimeError(f"读回没看到标记：{pre}/purpose.json")
+    return back
+
+
+def mark_accepted(book: str, label: str, accepted_by: str, record: str, src=None, ws: str | None = None) -> dict:
+    """试跑／回放包验收后转正（GM2 12-25，SGW）：包只增不改，转正记成旁边的 `accepted.json`（谁验收、验收记录在哪）。
+    有它，`nonformal_reason`（换包／land 预检）不再报这个包是试跑包，`promote` 也不再要 --allow-replay；包本身、main 指针不动。
+    验收人和验收记录都必填（记录写路径／卡号／一句话结论，不许空）；写后读回核对。"""
+    if not (accepted_by or "").strip() or not (record or "").strip():
+        raise ValueError("转正要写清验收人（--accepted-by）和验收记录（--record：路径／卡号／验收结论）")
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/{label}"
+    json.loads(_call(src, "GET", f"{pre}/manifest.json", raw=True))          # 包得存在
+    rec = {"accepted": True, "accepted_by": accepted_by.strip(), "record": record.strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _call(src, "PUT", f"{pre}/accepted.json", data=json.dumps(rec, ensure_ascii=False, indent=1).encode("utf-8"),
+          content_type="application/json", tries=3)
+    back = json.loads(_call(src, "GET", f"{pre}/accepted.json", raw=True))
+    if not back.get("accepted"):
+        raise RuntimeError(f"读回没看到验收记录：{pre}/accepted.json")
+    return back
+
+
+def _side_accepted(book: str, label: str, src, ws: str | None) -> dict | None:
+    try:
+        d = json.loads(_call(src or _client(), "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/accepted.json", raw=True))
+        return d if d.get("accepted") and (d.get("accepted_by") or "").strip() and (d.get("record") or "").strip() else None
+    except Exception:  # noqa: BLE001 —— 没有旁文件（404）或读不到：没验收，仍按试跑包
+        return None
+
+
+def _side_purpose(book: str, label: str, src, ws: str | None) -> dict | None:
+    try:
+        d = json.loads(_call(src or _client(), "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/purpose.json", raw=True))
+        return d if d.get("purpose") == "replay" else None
+    except Exception:  # noqa: BLE001 —— 没有旁文件（404）或读不到：当没标记
+        return None
+
+
 def pack_labels(book: str, src=None, ws: str | None = None) -> list[str]:
     """这册存过的包标签（有 manifest 的），按名字排序。只列键，不取各包 manifest（要详情逐个 `pack_manifest`）。"""
     src = src or _client()
@@ -356,7 +440,9 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
     return cur if m2.get("digest") == d else None
 
 
-def promote(book: str, label: str, note: str = "", src=None, why: str | None = None) -> str:
+def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
+            allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None,
+            allow_replay: str | None = None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
     main 是正式结果，只收正式版 cv 出的包（2026-10-23 起）：正式库里包的 `cv_version` 不是三段数字
@@ -364,7 +450,10 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     确要标给 `why`（记进指针）。实验桶里的包不查。
 
     存包时记了纯净性（`purity`，`ops/pack_purity`）且不纯（混版本、图源对不上）的，先照标、在指针里记一笔
-    `impure`（2026-10-30 起，A32 精校前移 A2）。没有改成拦：实测册 007 近期的 main 候选包（A24 全册重放）
+    `impure`（2026-10-30 起，A32 精校前移 A2）。
+    **12-17 起：代码混版本（`purity.code_mixed` 非空）的包拦**（CV0 经 GUJI-792 提、GM2 定，文渊阁批 D 按页定点重放，
+    包里旧版页与新版页并存，不能落库）；确要标给 `why`。
+    图源对不上、没查成仍只记不拦。以下是 10-30 当时没拦的理由：实测册 007 近期的 main 候选包（A24 全册重放）
     切分步、5-b 都是旧代码跑的，严格口径下全部「不纯」，拦就等于改了现行重跑做法，要用户先定（见 ops/pack_purity）。"""
     from .._cv import is_formal
     src = src or _client()
@@ -384,7 +473,36 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     if same_as:
         raise ValueError(f"包 {label} 的产物摘要与现 main {same_as} 一字不差（存包前本册一页都没重跑，"
                          f"多半是执行方空跑 0 页、旧包换了名），不能标 main：重跑后再存；确要标加 --why \"<理由>\"")
+    if man.get("incomplete"):           # 12-23 CV0：严格停的上游包（char_decide 是铺底旧产物，步骤看着不缺、code_mixed 也不报）
+        raise ValueError(f"包 {label} 是没跑完的包（incomplete：{man['incomplete']}），不能标 main，--why 也不放行：补好后以它为 base 重交，用新包标 main")
+    if man.get("purpose") != "replay":
+        side = _side_purpose(book, label, src, None)
+        if side:
+            man = {**man, "purpose": "replay", "purpose_why": side.get("purpose_why")}
+    if man.get("purpose") == "replay" and not (allow_replay or "").strip() and not _side_accepted(book, label, src, None):
+        raise ValueError(f"包 {label} 是试跑／回放包（{man.get('purpose_why') or '存包时声明不标 main'}），不是正式结果，不能标 main："
+                         f"正式结果要另跑一版再存；验收过的先 guji products pack formalize 转正，或确要标加 --allow-replay \"<理由>\"")
     pur = man.get("purity")
+    mixed = (pur or {}).get("code_mixed") or {}
+    if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":
+        bits = "、".join(f"{s} {n} 页" for s, n in list(mixed.items())[:6])
+        raise ValueError(f"包 {label} 存包时记了代码混版本（{bits} 的产物不是存包那版 cv 跑的），不能标 main："
+                         f"整册（或这些页从头）用同一版 cv 重跑后再存；确要标加 --why \"<理由>\"")
+    from ..ops import pack_pages as PG        # 存包时记的失败页／0 字页：和 push 同一个检查函数再核一遍（没记的旧包不查）
+    bad = PG.blocks(man.get("page_check"), PG.parse_allow(allow_pages), allow_why)
+    if bad:
+        raise ValueError(f"包 {label} 存包时查出：{'；'.join(bad)}，不能标 main：重跑这些页后再存；确要放行加 "
+                         f"--allow-pages <页> --allow-why \"<理由>\"")
+    if man.get("page_check") is not None:      # 存包之后才写的人裁：拿存包快照对当下决定表再核（ops/stale_human.live）；没查成明说，不当通过
+        from ..ops import stale_human as SH
+        _snap = man["page_check"].get("snapshot")
+        lv = SH.live(man.get("page_check"), SH.central_rows(_ws_name(), book) if _snap is not None else None, pages=None)
+        okp = PG.parse_allow(allow_pages) if (allow_why or "").strip() else set()
+        if lv["status"] == "stale" and set(lv["pages"]) - okp:
+            raise ValueError(f"包 {label} 存包后又有用户人裁没体现：{lv['msg']}，不能标 main；确要放行加 --allow-pages <页> --allow-why \"<理由>\"")
+        if lv["status"] == "unchecked":
+            import sys as _sys
+            print(f"⚠ 包 {label} 人裁新旧没查（{lv['msg']}）", file=_sys.stderr)
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的
@@ -699,6 +817,11 @@ def describe_purity(purity: dict | None) -> str:
     bits = []
     if purity.get("code_mixed"):
         bits.append("代码对不上（混版本）：" + "、".join(f"{s} {n} 页" for s, n in purity["code_mixed"].items()))
+    ma = purity.get("mixed_allowed")
+    if ma:
+        vs = sorted({v for v in (ma.get("versions") or {}).values()})
+        bits.append(f"页单放行的混版本页 {len(ma.get('pages') or [])} 页（页单 {ma.get('file')} sha256 {str(ma.get('sha256'))[:12]}…"
+                    + (f"，版本 {'、'.join(vs)}" if vs else "") + "；只限单内页）")
     s = purity.get("source") or {}
     st = s.get("status")
     if st == "mismatch":

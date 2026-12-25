@@ -65,12 +65,14 @@
 | R01 | [`ref_lacuna`](ref_lacuna/README.md) | 参校本缺字 | 先改算法，改完剩下的并入 llm | CV4 | 287 | 12 | 2 |
 | R02 | [`ref_gap`](ref_gap/README.md) | 参校本这里没字 | 大模型统一过一遍 | CV4 | 145 | 76 | 9 |
 | R03 | [`glyph_pending`](glyph_pending/README.md) | 待收字 | 留到标点、专名阶段 | CV4 | 0 | 0 | 0 |
+| R05 | [`ref_simplified`](ref_simplified/README.md) | 参校本简体字（12-17 新增） | 一定人审 | CV4 | — | — | — |
 | S01 | [`seg_page_unaligned`](seg_page_unaligned/README.md) | 整页对不上 | 先改算法，改完剩下的并入 llm | CV2 | 341 | 0 | 0 |
 | S02 | [`seg_col_unaligned`](seg_col_unaligned/README.md) | 整列对不上 | 先改算法，改完剩下的并入 llm | CV2 | 43 | 14 | 0 |
 | S03 | [`col_width_out_of_band`](col_width_out_of_band/README.md) | 列宽异常 | 先改算法，改完剩下的并入 llm | CV2 | 0 | 0 | 0 |
 | S04 | [`seg_defect`](seg_defect/README.md) | 切坏格 | 一定人审 | CV2 | 0 | 20 | 0 |
 | S05 | `manual_cells_remapped` | 钉子换算待核 | 一定人审 | CV2 | — | — | — |
 | V01 | [`variant_pair`](variant_pair/README.md) | 异体字 | 一定人审 | CV4 | 260 | 122 | 2 |
+| V03 | [`lib_tie_pair`](lib_tie_pair/README.md) | 分不开的字对（12-23 新增） | 一定人审 | CV4 | — | — | — |
 | V02 | [`variant_form_open`](variant_form_open/README.md) | 写法待定（原 Z06 `group_form_open`，11-07 改归异体类） | 先改算法，改完剩下的并入 llm | CV4 | 4 | 0 | 0 |
 | X01 | [`ruling_conflict`](ruling_conflict/README.md) | 裁定有冲突 | 一定人审 | CV4 | 6 | 0 | 0 |
 | X02 | [`vision_flagged`](vision_flagged/README.md) | 看图觉得不对 | 一定人审 | GM2 | 0 | 0 | 0 |

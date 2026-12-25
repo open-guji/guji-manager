@@ -16,7 +16,7 @@ def _fixes() -> list[dict]:
         {"v": 1, "kind": "char", "book_id": BOOK, "volume": "002", "text_version": "1.0.1", "cell_id": "3:2:1",
          "old_char": "經", "new_char": "经", "basis": "联系我 reader@example.com", "voter": "aaaaaa1111111111", "ts": T0},
         {"v": 1, "kind": "span", "book_id": BOOK, "volume": "002", "text_version": "1.0.1", "start": "3:1:9", "end": "3:1:9",
-         "sub": "missing", "old_text": "卷", "new_text": "卷一", "note": "后面是印章", "voter": "0100881111111111", "ts": T0 + 1},
+         "sub": "missing", "old_text": "卷", "new_text": "卷一", "note": "后面是印章", "voter": "fake011111111111", "ts": T0 + 1},
         {"v": 1, "kind": "entity", "book_id": BOOK, "volume": "002", "chapter": "002", "entity_id": "e01384",
          "entity_version": "1.10.0", "anchor": {"start": "3:7:17", "end": "3:7:18"}, "text": "王弼", "note": "不是人名",
          "voter": "bbbbbb1111111111", "ts": T0 + 2},
@@ -26,7 +26,7 @@ def _fixes() -> list[dict]:
 def _votes() -> list[dict]:
     return [
         {"v": 1, "book": BOOK, "vol": "001", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "臼", "note": "",
-         "shown": "□", "voter": "dd04f7895bf5d5d8", "ts": T0 - 200000000},
+         "shown": "□", "voter": "c1c1d2d2e3e3f4f4", "ts": T0 - 200000000},
         {"v": 1, "book": BOOK, "vol": "001", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "臼", "note": "",
          "shown": "", "voter": "827b7158c22cb788", "ts": T0 - 100000000},
         {"v": 1, "book": BOOK, "vol": "vol01", "a": "9:7:17", "rev": "001-r2", "choice": "char", "char": "曾",
@@ -83,13 +83,13 @@ def test_three_sources_acceptance(tmp_path):
 def test_public_live_read_matches_snapshot_id(tmp_path):
     """公开实时读 /api/fixes 进来的那条，日后同步进 fixes.jsonl 不会再入一次。"""
     live = {"success": True, "book": BOOK, "volumes": {"002": [
-        {"kind": "span", "at": "3:1:9", "who": "010088", "ts": T0 + 1, "tv": "1.0.1", "end": "3:1:9", "sub": "missing",
+        {"kind": "span", "at": "3:1:9", "who": "fake01", "ts": T0 + 1, "tv": "1.0.1", "end": "3:1:9", "sub": "missing",
          "old": "卷", "new": "卷一", "note": "后面是印章"}]}}
     st = _store(tmp_path)
     rep = I.ingest(st, I.incoming(I.Sources(public_fixes=[live]), BOOK))
     assert len(rep.added) == 1
     op = st.opinions[rep.added[0]]
-    assert op.raw_id == "span~3:1:9~3:1:9~missing~010088" and op.category == "missing"
+    assert op.raw_id == "span~3:1:9~3:1:9~missing~fake01" and op.category == "missing"
     assert op.proposal == {"text": "卷一"} and op.target["check"] == "卷"
     rep2 = I.ingest(st, I.incoming(I.Sources(fixes=_fixes()[1:2]), BOOK))
     assert rep2.added == [] and rep2.existing == 1
@@ -143,7 +143,7 @@ def test_figure_from_three_paths():
     plain = I.from_fix_record({**r, "figure": None, "alt": None, "new_char": "○"}, BOOK).op
     assert plain.category == "wrong" and plain.proposal == {"text": "○"}
     v = {"v": 1, "book": BOOK, "vol": "005", "a": "148:2:14", "rev": "005-r1", "choice": "figure", "alt": "圈点",
-         "note": "", "shown": "〇", "voter": "dd04f7895bf5d5d8", "ts": T0}
+         "note": "", "shown": "〇", "voter": "c1c1d2d2e3e3f4f4", "ts": T0}
     op3 = I.from_cellreview(v, BOOK).op
     assert op3.category == "figure" and op3.proposal == {"choice": "figure", "alt": "圈点"}
 

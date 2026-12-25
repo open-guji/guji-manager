@@ -5,6 +5,9 @@
   所以快照就是中心库 `rev` 那一刻的字形库；内容与最新一版相同拒绝（不空升）。出号时顺手建好 `glyph-g<N>.db`。
 - `build_pinned_db`（`guji glyph-db pin-build`）：按清单拼出那一版的真源（本机同 sha 的文件优先，缺的从 R2 按 sha 取），
   `rebuild_from_store` 建库，字体域从当前 `glyph.db` 原样拷，`meta` 记 `{n, digest, build}`。digest 与建库代码都没变就复用。
+- **排除名单**（2026-12-22，殿本 g27）：`snapshot --exclude-list FILE [--exclude-batch 批次名,…]` 把「不参与匹配」的刻例写进清单
+  `exclude`（实例号＋入库批次名＋名单文件 sha），并入 digest；建钉版库时**只在 `glyph-g<N>.db` 里**摘掉这些刻例的 `exemplars` 行
+  （字头计数、状态跟着减；实例、准入台账、人裁、真源文件、中心库都不动），所以随时可在下一版放回。`pin-build` 按清单重放，结果一致。
 - `upload_blobs`（`guji glyph-db snapshot-upload`）：清单里的文本与图按 sha 传 R2（已有跳过）；缺省演练。
 - `verify_remote`（`guji glyph-db pin-verify`）：不用本机文件，只从 R2 取，核对每个条目都取得到、sha 对得上。
 
@@ -23,6 +26,29 @@ from .._cv import BORROW_ROOT, META_KEY, OWN_ROOT, items_digest, core_glyph_pin_
 #: 建库这一路上的模块：任一改了，从同一份真源建出来的库就可能不同（派生表示），要重建
 BUILD_MODULES = ("open_guji_cv.clustering.glyph_db", "open_guji_cv.clustering.canonical",
                  "open_guji_cv.clustering.normalize", "open_guji_cv.clustering.features")
+
+
+#: 清单带 ``exclude`` 时要求的最低 manager 版本（含排除名单的版本）：旧版不认 ``exclude`` 键，会照 items 建出没摘除的库、
+#: 却把含名单的 digest 记进 meta，库看着对、里面没摘（GM2 12-22 审）。以后同类「清单新键改结果」的改动都靠 ``min_manager`` 拦旧版。
+MIN_MANAGER_EXCLUDE = "0.8.73"
+
+
+def check_min_manager(man: dict, what: str = "") -> None:
+    """清单写了 ``min_manager`` 而本机 manager 更低 → 拒（建库、核对都先过这一关）。"""
+    need = (man or {}).get("min_manager")
+    if not need:
+        return
+    from .. import __version__
+    import re      # 不用 jobs.spec.version_n：它会把 jobs.* 拉进 import 环主环（test_import_cycles）
+
+    def vt(v):
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+        if not m:
+            raise SystemExit(f"manager 版本要写 X.Y.Z，不是 {v!r}")
+        return tuple(int(x) for x in m.groups())
+    if vt(__version__) < vt(need):
+        raise SystemExit(f"{what or '这份字形库清单'}要 manager≥{need}（清单里的排除名单等新键旧版不认，会建出没摘除的库），"
+                         f"本机是 {__version__}；先升级 manager")
 
 
 class _ws:
@@ -253,6 +279,7 @@ def _build_pinned_db_locked(ws: Path, version: int, *, force: bool = False, loca
     man = load_manifest(ws, version)
     if man is None:
         raise SystemExit(f"没有字形库 g{version} 的清单：{manifest_path(ws, version)}（先 guji db pull，或 guji glyph-db snapshot）")
+    check_min_manager(man, f"字形库 g{version} 的清单")
     key = build_key()
     with _ws(ws):
         db_path = pinned_db_path(version)
@@ -277,6 +304,7 @@ def _build_pinned_db_locked(ws: Path, version: int, *, force: bool = False, loca
                else rebuild_from_store(own, part, jobs=jobs))
     db = GlyphDB(part)
     try:
+        excl = apply_exclude(db, man["exclude"]) if man.get("exclude") else None
         fonts = _copy_fonts(live_db, db)
         db.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                         (META_KEY, json.dumps({"n": version, "digest": man["digest"], "build": key,
@@ -306,7 +334,78 @@ def _build_pinned_db_locked(ws: Path, version: int, *, force: bool = False, loca
     os.replace(part, db_path)
     shutil.rmtree(tmp, ignore_errors=True)
     return {"pin": version, "db": str(db_path), "reused": False, **info, "fonts": fonts,
+            **({"exclude_applied": excl} if excl else {}),
             "rebuild": {k: v for k, v in summary.items() if isinstance(v, (int, str))}}
+
+
+def load_exclude(list_path=None, batches=()) -> dict | None:
+    """读「不参与匹配」名单 → 清单里的 ``exclude`` 字段（没给返回 None）。
+
+    ``list_path``：tsv 带表头，有 ``实例号`` 或 ``instance_id`` 列；或每行一个实例号（``#`` 开头为注释）。
+    ``batches``：准入批次名（``admissions.evidence`` 的 ``batch``），整批排除；逗号分隔的串或列表。
+    返回 ``{"instances": [...排序去重], "batches": [...], "list_sha256", "list_name"}``。"""
+    import hashlib
+    bs = sorted({b.strip() for x in ([batches] if isinstance(batches, str) else list(batches or ())) for b in x.split(",") if b.strip()})
+    ids: set[str] = set()
+    sha = name = ""
+    if list_path:
+        lp = Path(list_path)
+        raw = lp.read_bytes()
+        sha, name = hashlib.sha256(raw).hexdigest(), lp.name
+        lines = [ln for ln in raw.decode("utf-8-sig").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        head = lines[0].split("\t") if lines else []
+        col = next((head.index(c) for c in ("实例号", "instance_id") if c in head), None)
+        if col is not None:
+            for ln in lines[1:]:
+                f = ln.split("\t")
+                if len(f) > col and f[col].strip():
+                    ids.add(f[col].strip())
+        else:
+            ids = {ln.strip().split("\t")[0] for ln in lines}
+    if not ids and not bs:
+        return None
+    return {"instances": sorted(ids), "batches": bs, "list_sha256": sha, "list_name": name}
+
+
+def apply_exclude(db, ex: dict) -> dict:
+    """在（钉版）库里摘掉 ``ex`` 列的刻例：只动 ``exemplars``、``glyphs`` 的计数与状态（空字头删掉），
+    不动实例、准入台账、撤库表；被摘到一条不剩的字头列在返回的 ``emptied_glyphs``（[glyph_id, 字]，按字排序）。名单里有实例号在库里根本不存在（多半写错）→ 拒绝；在库里但本来就不是刻例 → 记 ``already_absent``。"""
+    from .._cv import K_MIN
+    cur = db.conn.cursor()
+    inst = {r[0] for r in cur.execute("SELECT instance_id FROM instances")}
+    missing = [i for i in ex.get("instances", []) if i not in inst]
+    if missing:
+        raise SystemExit(f"排除名单里有 {len(missing)} 个实例号库里没有（如 {missing[:3]}），多半写错；改好再出")
+    targets = set(ex.get("instances", []))
+    for b in ex.get("batches", []):
+        got = {r[0] for r in cur.execute("SELECT instance_id FROM admissions WHERE json_extract(evidence,'$.batch')=?", (b,))}
+        if not got:
+            raise SystemExit(f"排除批次 {b!r} 在准入台账里一条也没有，批次名写错了？")
+        targets |= got
+    removed = absent = 0
+    emptied: list[tuple[int, str]] = []
+    by_batch_total = len(targets)
+    for iid in sorted(targets):
+        rows = cur.execute("SELECT glyph_id FROM exemplars WHERE instance_id=?", (iid,)).fetchall()
+        if not rows:
+            absent += 1
+            continue
+        for (gid,) in rows:
+            cur.execute("DELETE FROM exemplars WHERE glyph_id=? AND instance_id=?", (gid, iid))
+            cur.execute("UPDATE glyphs SET n_confirmed = MAX(n_confirmed - 1, 0) WHERE glyph_id=?", (gid,))
+            left = cur.execute("SELECT 1 FROM exemplars WHERE glyph_id=?", (gid,)).fetchone()
+            if not left:
+                ch = cur.execute("SELECT char FROM glyphs WHERE glyph_id=?", (gid,)).fetchone()
+                emptied.append((gid, ch[0] if ch else ""))
+                cur.execute("DELETE FROM glyphs WHERE glyph_id=?", (gid,))
+            else:
+                cur.execute("UPDATE glyphs SET status=CASE WHEN n_confirmed >= ? THEN status ELSE 'sparse' END WHERE glyph_id=?",
+                            (K_MIN, gid))
+            removed += 1
+    db.conn.commit()
+    emptied.sort(key=lambda x: (x[1], x[0]))
+    return {"targets": by_batch_total, "removed_exemplars": removed, "already_absent": absent,
+            "emptied_glyphs": [[g, c] for g, c in emptied]}
 
 
 def _fingerprints(db_path: Path) -> dict:
@@ -330,11 +429,16 @@ def _dump(man: dict) -> str:
     return json.dumps(head, ensure_ascii=False, indent=1)[:-2] + ',\n "items": [\n' + body + "\n ]\n}\n"
 
 
-def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: bool = True, gate_waive: str = "") -> dict:
+def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: bool = True, gate_waive: str = "",
+             exclude: dict | None = None) -> dict:
     """出新号 g<N>（N = 已有最大号 + 1）。只写本机：清单在数据目录，推中心库走 ``guji db push``。
 
     出号前过出版护栏（`ops/glyph_release_gate`：多字头实例、人裁×人裁冲突），不过就拒出；``gate_waive`` 给理由可照出，
-    理由记进清单 ``gate``。``build`` 时查新建的钉版库，否则查当前 ``glyph.db``。"""
+    理由记进清单 ``gate``。``build`` 时查新建的钉版库，否则查当前 ``glyph.db``。
+
+    ``exclude``（``load_exclude`` 的结果）：不参与匹配的刻例，只在钉版库里摘，见模块头；要建库（``build``）才有意义。"""
+    if exclude and not build:
+        raise SystemExit("排除名单只在钉版库里生效，不能与 --no-build 同用")
     from .._cv import central_marker
     ws = Path(ws)
     m = central_marker(ws)
@@ -349,11 +453,16 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
                                  f"快照要与中心库的某个 rev 对得上")
         rev = (read_state(data_dir(ws)) or {}).get("rev")
     items, borrow = collect(ws)
+    if m and borrow and not os.environ.get("GUJI_SNAPSHOT_SKIP_PATCH_SHA"):
+        _check_borrow_patch_sha(items, gate_waive)
     how = borrow_how(ws)
     digest = items_digest(items)
     if how:         # 借法（只借人裁、钉号）不改文件、改结果：进内容指纹，同一批文件换借法不算「空升」
         import hashlib
         digest = "glyph-" + hashlib.sha256((digest + json.dumps(how, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()[:16]
+    if exclude:        # 排除名单改结果、不改文件：同样进内容指纹
+        import hashlib
+        digest = "glyph-" + hashlib.sha256((digest + json.dumps(exclude, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()[:16]
     have = versions(ws)
     if have:
         last = load_manifest(ws, have[-1])
@@ -365,6 +474,9 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
            "note": note, "digest": digest, "borrow": borrow, "build": build_key(), "items": items}
     if how:
         man["borrow_how"] = how
+    if exclude:
+        man["exclude"] = exclude
+        man["min_manager"] = MIN_MANAGER_EXCLUDE
     _keep_local(ws, items)
     mp = manifest_path(ws, n)
     mp.parent.mkdir(parents=True, exist_ok=True)
@@ -378,6 +490,14 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
     if build:
         try:
             out["db"] = build_pinned_db(ws, n, force=True)
+            if exclude:
+                man["exclude_applied"] = out["exclude_applied"] = out["db"].get("exclude_applied")
+                em = (man["exclude_applied"] or {}).get("emptied_glyphs") or []
+                if em:
+                    import sys
+                    print(f"⚠ 排除名单把 {len(em)} 个字头摘空了（这些字在本版没有任何刻例，匹配不到）："
+                          + "".join(c for _, c in em[:60]) + ("…" if len(em) > 60 else "")
+                          + "；逐字核对是否在上一版有刻例（有就是退步）", file=sys.stderr)
             with _ws(ws):
                 man["gate"] = enforce(pinned_db_path(n), waive=gate_waive, what=f"出 g{n}")
                 man["fingerprints"] = _fingerprints(pinned_db_path(n))
@@ -401,6 +521,23 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
     mk.parent.mkdir(parents=True, exist_ok=True)
     mk.write_text(man["created"], encoding="utf-8")
     return out
+
+
+def _check_borrow_patch_sha(items: list[dict], gate_waive: str) -> None:
+    """借库刻例图对中心库现行 patch_sha：不一致拒出号（12-25 稾刻例：g14 拍在修图前，修后钉版不变）。读不到中心库只告警。"""
+    import sys
+    from .._cv import WorkerSource
+    from .pin_sha_check import central_diff, refuse_text
+    try:
+        res = central_diff(items, WorkerSource(), prefix=BORROW_ROOT)
+    except Exception as e:  # noqa: BLE001 — 连不上中心库：不拦，但说清没核
+        print(f"⚠ 没能核借库刻例图与中心库现行 patch_sha（{type(e).__name__}: {e}）；出号照旧", file=sys.stderr)
+        return
+    if any(v["diff"] for v in res.values()):
+        msg = refuse_text(res, "出号")
+        if not gate_waive:
+            raise SystemExit(msg)
+        print("⚠ " + msg + f"（gate_waive：{gate_waive}）", file=sys.stderr)
 
 
 def _keep_local(ws: Path, items: list[dict]) -> None:
@@ -515,6 +652,7 @@ def verify_remote(ws: Path, version: int, src=None, *, full: bool = False) -> di
     man = load_manifest(Path(ws), version)
     if man is None:
         raise SystemExit(f"没有字形库 g{version} 的清单")
+    check_min_manager(man, f"字形库 g{version} 的清单")
     full_n = len(man["items"])
     mk = _pending_marker(man["ws"], version)
     if mk.exists() and os.environ.get("GUJI_VERIFY_ALLOW_UNUPLOADED") != "1":

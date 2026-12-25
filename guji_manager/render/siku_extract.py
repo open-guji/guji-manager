@@ -704,6 +704,7 @@ _SUGGEST = {
     "work": "book-index 无此书，建 Work",
     "place": "地名，book-index 暂无地名库，先登记",
     "office": "官职，非建档对象，可不建",
+    "collective": "集体（官署、机构），按 book-index 实体库 collective 登记",
     "dynasty": "朝代，非建档对象，可不建",
 }
 
@@ -714,7 +715,7 @@ def write_candidates_tsv(res: VolumeResult, path: Path) -> int:
     for e in res.entities:
         if e.target_status == "new_candidate":
             groups.setdefault((e.type, e.text), []).append(e)
-    order = ["work", "people", "place", "office", "dynasty"]
+    order = ["work", "people", "place", "office", "collective", "dynasty"]
     rows = sorted(groups.items(), key=lambda kv: (order.index(kv[0][0]) if kv[0][0] in order else 9,
                                                   -len(kv[1]), kv[1][0].start_offset))
     with path.open("w", encoding="utf-8", newline="") as f:

@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+from ..feedback.levels import is_human_prov
+
 import csv
 import random
 from contextlib import closing
@@ -104,7 +106,7 @@ def check_book(book: str, *, dbp, root, thr: float = NCC_THR, human_only: bool =
     lib = lib_rows(dbp, book)
     keys = sorted(lib)
     if human_only:
-        keys = [k for k in keys if lib[k]["provenance"].startswith("human")]
+        keys = [k for k in keys if is_human_prov(lib[k]["provenance"])]
     if sample and len(keys) > sample:
         keys = sorted(random.Random(seed).sample(keys, sample))
     get = _cell_img_provider(Path(root), book) if cell_img == "auto" else cell_img

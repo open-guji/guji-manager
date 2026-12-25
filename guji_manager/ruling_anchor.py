@@ -32,6 +32,50 @@ def anchor_fields(products: Path, book: str, page: int, ref: str | None) -> dict
     return {"cells_sha": sha, "ref": ref or ""} if sha else {}
 
 
+_PS_WARNED = False
+
+
+def page_sha_of(products, cell: str, cache: dict | None = None) -> str | None:
+    """格号 `册:页:列:格` → 本页产物戳串（`page_cells_sha`，含 @alt 状态）；老 cv 没有该函数、取不到产物、格号不全 → None（不报错，照旧不带）。
+    写 confirm 事件的一方放进 `anchor.page_sha`，写 u 时据此只认账里同页同戳的行。"""
+    parts = str(cell).split(":")
+    if products is None or len(parts) < 4 or not parts[1].isdigit():
+        return None
+    key = (parts[0], int(parts[1]))
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        sha = page_sha(Path(products), key[0], key[1])
+    except (SystemExit, ImportError, AttributeError, FileNotFoundError) as e:   # 只接：旧 cv 没有该函数／产物缺失；别的异常照抛
+        global _PS_WARNED
+        if not _PS_WARNED:
+            _PS_WARNED = True
+            print(f"（没带页状态戳 page_sha：{type(e).__name__} {str(e)[:80]}；老 cv 或产物缺失，之后不再提示）", file=sys.stderr)
+        sha = None
+    if cache is not None:
+        cache[key] = sha
+    return sha
+
+
+def stamp_page_sha(events: list[dict], products, *, book: str | None = None) -> tuple[int, int]:
+    """给自拼的人裁事件（``cli_refvotes``／``cli_pick2``）补 ``target.anchor.page_sha``。→ (补了几条, 没补上几条)。
+    ``products`` 是本批用的产物根；None／取不到戳的照旧不带（不报错、不拦人裁）。已有 page_sha 的不动。"""
+    cache: dict = {}
+    done = miss = 0
+    for e in events:
+        anchor = ((e.get("target") or {}).get("anchor"))
+        if not isinstance(anchor, dict) or anchor.get("page_sha"):
+            continue
+        cell = (e.get("target") or {}).get("key") or (e.get("payload") or {}).get("cell")
+        sha = page_sha_of(products, cell, cache) if cell else None
+        if sha:
+            anchor["page_sha"] = sha
+            done += 1
+        else:
+            miss += 1
+    return done, miss
+
+
 def _page_no(f: Path) -> int | None:
     try:
         return int(f.stem.lstrip("p"))
@@ -65,7 +109,8 @@ def backfill(products: Path, book: str, store, batch: str, *, write: bool = Fals
             from .alt_cut import align_ref_alt
             ar = align_ref_alt(Path(products) / book, f.name)
             if ar.get("anchored", True) is not False:
-                amap = {c["id"]: c.get("align_char") or "" for c in ar.get("chars") or [] if c.get("id")}
+                from .ref_read import ref_chars
+                amap = ref_chars(ar)
         except (OSError, ValueError):
             pass
         proof: dict[str, str] = {}      # 格 → 证明（窗口哈希与版本、对位字都一致）

@@ -146,7 +146,7 @@ def gate_check(ch: str, machine: str, ref: str, ruling: dict | None, book: str |
     from ..charnorm import load_norm
     same = load_norm(book).same
     pairs, groups = context_pairs(book), near_group_mates()
-    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(), groups, diff_hold=True, strict=True)      # 字形库改字不是 3a 文意判字，保持 12-03 旧口径
+    why = release_gate(ch, machine or "", ref or "", ruling, pairs, same, carve_pairs_env(book=book), groups, diff_hold=True, strict=True)      # 字形库改字不是 3a 文意判字，保持 12-03 旧口径
     return why, release_tier(ch, machine or "", ref or "", pairs, same, groups)
 
 
@@ -166,11 +166,16 @@ def plan(specs: list[dict], db, store=None) -> list[dict]:
         iid = s["instance_id"]
         r["how"], r["key"] = cell_key(iid)[1], event_key(iid, amap)
         a = db.conn.execute("SELECT char, provenance FROM admissions WHERE instance_id=?", (iid,)).fetchone()
+        fixed = db.conn.execute("SELECT 1 FROM admissions WHERE instance_id=? AND evidence LIKE '%prov_fix%'", (iid,)).fetchone()
         if a is None:
             r["why"] = "库里没有这个实例"
             rows.append(r)
             continue
         r["old_char"], r["provenance"], r["human"] = a[0], a[1], human(a[1], iid)
+        if fixed:   # 来路已由 human 改正为 auto 的 AI 批样本（prov_fix，GM2 12-24）：AI 审计先不动，不当人裁，也不被 AI 退掉
+            r["why"] = "来路已改正为 AI 批样本（evidence.prov_fix）：AI 审计先不动，要改看图核字后由人定"
+            rows.append(r)
+            continue
         if s.get("old_char") and s["old_char"] != a[0]:
             r["why"] = f"清单写的旧字 {s['old_char']!r} 和库里的 {a[0]!r} 不一样"
         elif s["v"] == "evict":

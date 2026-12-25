@@ -419,6 +419,26 @@ def anchor_patch_ids(fb_root, book: str) -> set[str]:
     return {json.loads(x).get("event") for x in f.read_text(encoding="utf-8").splitlines() if x.strip()}
 
 
+def append_anchor_lines(f, lines: list[dict]) -> int:
+    """补锚档只追加、同一个事件只留一行（GM2 12-24：anchor-fill --write 每条重复追加一份，推库报主键重复）。
+    已在档里的事件 id 不再写；这批里同一事件出现多次只留最后一行。→ 实际写入行数。"""
+    f = Path(f)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    raw = f.read_text(encoding="utf-8") if f.exists() else ""
+    have = {json.loads(x).get("event") for x in raw.splitlines() if x.strip()}
+    last: dict = {}
+    for d in lines:
+        if d.get("event") not in have:
+            last[d.get("event")] = d
+    add = list(last.values())
+    if add:
+        with open(f, "a", encoding="utf-8") as fh:
+            if raw and not raw.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n" for d in add)
+    return len(add)
+
+
 def missing_anchor_copies(copies, patched: set[str]) -> list:
     """``~u`` 抄件缺补锚档：抄件自己没框（``target.anchor.bbox``）、补锚档里没有抄件 id、原件却有 → cv 绑不上（应为 0）。"""
     out = []
@@ -449,7 +469,111 @@ def boxless_ai_pins(evs, patched: set[str], counts_as_pin) -> list:
     return out
 
 
+def boxless_ai_nou(evs, patched: set[str], counts_as_pin) -> list:
+    """AI 钉既没框、没补锚档、又没 u（``anchor.u`` 缺）：补框补不了也认不到格（没有 u 就没法按身份账找框），
+    以前干跑不提示、静默漏掉（CV4 12-24）。单列出来，一律不补、退回待审；不要先 ``uid stamp`` 按旧格号补 u。"""
+    out = []
+    for e in evs:
+        t, p, a = e.target, e.payload or {}, e.target.anchor or {}
+        if (e.kind == "confirm" and t.unit == "cell" and not a.get("bbox") and e.id not in patched
+                and not (isinstance(a.get("u"), int) and not isinstance(a.get("u"), bool))
+                and str(p.get("level") or "") == "ai" and counts_as_pin(e)):
+            out.append(e)
+    return out
+
+
+ANCHOR_EXCLUDE_WS = "corpus-base"                       # 全局一份，放共享工作区（不分书、不分工作区；CV0 12-24 定）
+ANCHOR_EXCLUDE_PATH = "config/anchor_fill_exclude.json"
+
+
+def _central_anchor_exclude() -> str | None:
+    """从中心库 ``files`` 表读全局名单（ws=corpus-base）；读不到（没令牌、没网、没有这行）返回 None。"""
+    try:
+        from .datastore.connect import connect
+        from .datastore.d1conn import query_source
+        with query_source("manager/anchor-exclude"):
+            cur = connect().cursor()
+            cur.execute("SELECT raw FROM files WHERE ws = %s AND src_path = %s", [ANCHOR_EXCLUDE_WS, ANCHOR_EXCLUDE_PATH])
+            r = cur.fetchall()
+        return r[0][0] if r else None
+    except Exception:                                    # noqa: BLE001  读不到一律当「没读到」，由调用方拒写
+        return None
+
+
+def anchor_exclude_rules(fb, central=None) -> dict:
+    """补框排除名单（CV0 定名单、manager 读，不写死在代码里）。全局一份，对所有书生效：
+    先 env ``GUJI_ANCHOR_EXCLUDE_FILE``（过渡：本地合并文件），再中心库 ``files`` 表 ws=``corpus-base``、
+    ``config/anchor_fill_exclude.json``；都读不到＝没读到（``missing`` 有值，``--write`` 拒写）。
+    形如 ``{"batches": ["批名",…], "events": ["evt_…",…], "books": ["册",…]}``（batches 全名或前缀 ``批名*``；books 整册不补）。
+    名单存在但这本书没条目是正常的。"""
+    import json as _j
+    import os as _os
+    from pathlib import Path as _P
+    f = _os.environ.get("GUJI_ANCHOR_EXCLUDE_FILE")
+    raw, src = None, None
+    if f:
+        src = f
+        try:
+            raw = _P(f).read_text(encoding="utf-8")
+        except OSError:
+            raw = None
+    else:
+        src = f"中心库 {ANCHOR_EXCLUDE_WS}:{ANCHOR_EXCLUDE_PATH}"
+        raw = (central or _central_anchor_exclude)()
+    try:
+        d = _j.loads(raw) if raw else None
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return {"batches": [], "events": [], "books": [], "file": None, "missing": src}
+    return {"batches": list(d.get("batches") or []), "events": list(d.get("events") or []),
+            "books": [str(x) for x in d.get("books") or []], "file": src}
+
+
+def why_anchor_excluded(e, book: str, rules: dict, voided) -> str | None:
+    """这条 AI 钉为什么不补框：作废事件、名单上的事件／批／整册；不排除返回 None。"""
+    from .u_exclude import split_batch
+    if e.id in voided:
+        return "事件已作废"
+    if e.id in set(rules.get("events") or []) or str(e.id).split("~")[0] in set(rules.get("events") or []):
+        return "在待退名单（事件）"
+    if str(book) in set(rules.get("books") or []):
+        return "在待退名单（整册不补）"
+    root, _ = split_batch(getattr(e, "batch", None) or (e.payload or {}).get("batch"), e.id)
+    for b in rules.get("batches") or []:
+        if root == b or (b.endswith("*") and root.startswith(b[:-1])):
+            return f"在待退名单（批 {b}）"
+    return None
+
+
 ANCHOR_SPACE = "raw_page_px@top-right"     # 同 cv feedback.anchor.SPACE（Step3 quad_page 的外接框）
+
+
+def _alt_col_why(book: str, page: int, cell: str, frame, store) -> str | None:
+    """补框取的是主切法的格框。这一页这一列若改用备选切法（alt_cols，书文按备选格出），主格框要和备选列里同号格的字框对得上
+    （字框 ≥50% 面积落在格框里），对不上就拒写（备选列上主切法的格会指到别的字，12-24 三国志 14 p33／p85）。
+    读不到（没有产物目录、没有备选列、读文件出错）→ None（照旧）；备选列里没有这一格也拒写。"""
+    try:
+        from .alt_cut import cell_shrink_columns, page_alt_cols
+        root = Path(store.root) / book
+        cols = page_alt_cols(root, page)
+        col = int(cell.split(":")[2])
+        if not cols or col not in cols:
+            return None
+        raw = json.loads((root / "cell_shrink" / f"p{page:04d}.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    ci = raw.get("char_index", raw)
+    alt = next((ch for c in cell_shrink_columns(ci, root, page) if c.get("col") == col for ch in c.get("chars", []) if ch.get("id") == cell), None)
+    b = (alt or {}).get("bbox_page")
+    if not b:
+        return f"本列（{col}）改用备选切法，备选列里没有 {cell} 的字框，主切法的格框不能当补锚"
+    ix = max(0.0, min(frame[2], b[2]) - max(frame[0], b[0]))
+    iy = max(0.0, min(frame[3], b[3]) - max(frame[1], b[1]))
+    area = max(1e-9, (b[2] - b[0]) * (b[3] - b[1]))
+    if ix * iy / area < 0.5:
+        return f"本列（{col}）改用备选切法，主切法 {cell} 的格框与备选列同号格的字框对不上（落在格框内 {ix * iy / area:.0%}），不补"
+    return None
 
 
 def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]]:
@@ -500,6 +624,10 @@ def u_anchor_fill(book: str, copies, led, store) -> tuple[list[dict], list[dict]
         hit = idx.get((int(col), int(slot), rest[len(slot):]))
         if not hit:
             bad.append({"event": e.id, "key": key, "u": u, "why": f"现行切分里没有 {cell} 的框"})
+            continue
+        _aw = _alt_col_why(book, page, cell, hit[0], store) if store is not None else None
+        if _aw:
+            bad.append({"event": e.id, "key": key, "u": u, "why": _aw})
             continue
         out.append({"event": e.id, "key": key, "ts": e.ts, "shape": (e.payload or {}).get("shape"),
                     "anchor": {"v": 1, "space": ANCHOR_SPACE, "bbox": [round(float(x), 2) for x in hit[0]],
@@ -977,7 +1105,7 @@ def add_recheck(st, cell: str, doc: dict, *, u: int | None, now_char: str | None
         merged["alt"] = recheck_alt(merged, now_char)
         return st.put(r, op="add", by=by, why="u 迁移挂不上（并入）", doc=merged, state="open",
                       **({"u": u} if u is not None and r.get("u") is None else {}))
-    doc = {**doc, "alt": recheck_alt(doc, now_char)}
+    doc = {**doc, "alt": recheck_alt(doc, now_char), "recheck_intent": "ask_again"}
     return st.add(cell, doc, by=by, src=src, why="u 迁移挂不上", u=u)
 
 

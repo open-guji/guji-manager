@@ -26,6 +26,8 @@ class Guard:
     lib: str = ""
     since: str = ""
     src: str = ""       # 来自哪个文件
+    bench: str = ""     # 护栏表里写了 bench＋ws＝这条护栏的口径是 `guji bench run <bench> --book <ws>`（按书配置，带书的 sim_model／fuse）
+    ws: str = ""
 
     def check(self, value) -> str:
         """pass | fail | missing（报告里没有这个指标）。"""
@@ -56,8 +58,10 @@ class GuardResult:
 
 # 未验证按原因分开报（GM4 11-27：史記补跑 17 条只过 2，15 条未验证混在一起看不出是缺脚本、超时还是缺库）
 WHY_LABEL = {"missing_script": "缺脚本", "timeout": "超时", "missing_lib": "缺库", "missing_asset": "缺权重或索引",
-             "precondition": "前提不齐", "error": "报错"}
+             "precondition": "前提不齐", "error": "报错", "caliber": "口径不符"}
 WHY_HINT = {
+    "caliber": ("口径不符：这条护栏按书配置量（书的 sim_model／fuse 等），旧评测器 `guji eval run` 不读书配置，数不能对护栏；"
+                 "用 `guji bench run <bench> --book <书id>`（护栏表里每条写了 bench 与 ws），`guji bench guard` 看总表"),
     "missing_script": "缺脚本：cv 太旧，没有这些评测脚本，用 cv ≥0.9.2 检出再跑（见各条报错里的建议版本）",
     "timeout": "超时：加 --timeout-for <评测器id或前缀_>=秒 放宽（如 --timeout-for rare_=3600）",
     "missing_lib": ("缺库：给 --lib <书id>=<glyph.db>；顺手先 `guji pipeline model fetch`（权重，如 glyph_cnn_r5）和 "
@@ -82,7 +86,8 @@ def load_guards(dataset_root: Path) -> list[Guard]:
                 raise ValueError(f"{f.name} 第 {i + 1} 条护栏缺 {miss} 或 dir 不是 max/min：{r}")
             out.append(Guard(eval=str(r["eval"]), metric=str(r["metric"]), dir=r["dir"], limit=float(r["limit"]),
                              baseline=r.get("baseline"), book=str(r.get("book", "")), set=str(r.get("set", "")),
-                             lib=str(r.get("lib", "") or ""), since=str(r.get("since", "") or ""), src=f.name))
+                             lib=str(r.get("lib", "") or ""), since=str(r.get("since", "") or ""), src=f.name,
+                             bench=str(r.get("bench", "") or ""), ws=str(r.get("ws", "") or "")))
     return out
 
 

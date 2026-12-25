@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -283,6 +284,8 @@ def run_one(spec, book: str, a, params: str | None = None, against: Path | None 
     stamp = time.strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     out = _results_root(a) / spec.id / book / stamp
     work = R.cache_root(a.cache) / "work" / spec.id / book / stamp
+    if getattr(a, "drop_work", False):                     # 任务库单／guard：这本书别的 bench 留下的旧中间文件也清（12-20 脉经磁盘满）
+        R.prune_stale_work(R.cache_root(a.cache), book)
     R.prune_work(work.parent)                              # 同 bench 同书只留最近几次的中间文件（原来不设上限，#18391）
     work.mkdir(parents=True, exist_ok=True)
     with R.in_use(R.cache_root(a.cache), book):           # 跑完之前同机别的单淘汰缓存时不动这本书
@@ -472,10 +475,32 @@ def job_specs(a) -> list[dict]:
     return out
 
 
+#: 整册切分类 bench 在这些书上已让 ≥3 台 16 GB 无 swap 的执行机整机重启／失联（脉经 99k3i35yww：#30810 等；后汉书 988g25ri0x：#30863，
+#: 12-22，约跑 27 分钟时停在「冻结」行之后＝进了 cut 跑段）。原因没量出来（疑内存），先拒整册、要求按页段拆；量出每页内存、改成流式后撤。
+WHOLE_VOL_HEAVY_BOOKS = frozenset({"99k3i35yww", "988g25ri0x"})
+
+
+def whole_vol_check(raws: list[dict], allow: bool = False) -> list[str]:
+    """cut- 系 bench 在大书上不带 `--arg pages=` 就是整册：→ 拒收理由（空＝放行）。`--allow-whole` 或 GUJI_ALLOW_WHOLE_BENCH=1 放行。"""
+    if allow or os.environ.get("GUJI_ALLOW_WHOLE_BENCH") == "1":
+        return []
+    bad = []
+    for r in raws:
+        b = r.get("bench") or {}
+        if str(b.get("id", "")).startswith("cut-") and str(b.get("book")) in WHOLE_VOL_HEAVY_BOOKS and not (b.get("args") or {}).get("pages"):
+            bad.append(f"{b['id']} {b['book']}" + (f" 册{','.join(map(str, b['vols']))}" if b.get("vols") else ""))
+    return bad
+
+
 def submit_jobs(a) -> None:
     if a.against or a.ws or a.dataset or a.cache or a.out or a.offline:
         sys.exit("--job 不收 --against、--ws、--dataset、--cache、--out、--offline（执行机自己备资源；对照用 guji bench ab 或事后比结果）")
     raws = job_specs(a)
+    bad = whole_vol_check(raws, getattr(a, "allow_whole", False))
+    if bad:
+        sys.exit("✗ 整册切分 bench 在这几本大书上已让多台执行机整机重启／失联：" + "；".join(bad)
+                 + "。请按页段拆交：guji bench run cut-2d --book <书> --vol <册> --arg pages=1-65 --job …（页段结果不发布、不标基线，之后 guji bench merge 合并）。"
+                 "确要整册加 --allow-whole（风险自担）")
     if a.dry_run:
         from .._cv import jobs_spec as SP
         from .. import __version__ as mver
@@ -643,10 +668,16 @@ GUARD_SKIP = {
 }
 
 
+#: 只当 A/B 工具手动跑、不进发版护栏整轮的 bench（要基线／变体两份产物当参数，护栏交单没有这些参数必失败）。CV0 12-20，MJ 报
+AB_ONLY = {"context-guard": "A/B 工具（要 base／variant 两份产物），不进发版护栏整轮"}
+
+
 def guard_skip(bench: str, book: str) -> str | None:
     """护栏清单里不跑这张的原因；None＝要跑。"""
     if (bench, book) in GUARD_SKIP:
         return GUARD_SKIP[(bench, book)]
+    if bench in AB_ONLY:
+        return AB_ONLY[bench]
     if book == "siku-zongmu" and bench not in PAGE_BENCHES:
         return "与 96mid1ogzk 重复（殿本非页面类 bench 只跑书 id）"
     return None
@@ -782,7 +813,7 @@ def _judge(d: dict | None, gold: bool, bl: _Baselines, job_status: str | None = 
     cls, reason = BL.classify(d, cmp)
     why = _guard_bad(d, gold)
     bad = bool(why)
-    if cls == BL.NOGOLD and d.get("status") in ("ok", "regressed"):
+    if cls in (BL.NOGOLD, BL.INCOMPARABLE) and d.get("status") in ("ok", "regressed"):
         bad = False                                       # 金标变化·待重标：不算 ok 也不算 regressed，不拦（CV0 11-30）
     drift = frozen_drift(d)
     if drift and d.get("status") in ("ok", "regressed"):
@@ -933,6 +964,12 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
               "| 单 | bench · 书 | 判定 | 跳过页 |", "|---|---|---|---|"]
         L += [f"| {r['id']} | {r['bench']} · {r['book']} | {r['cls']} | {r['skip']} |" for r in skipped]
         L.append("")
+    na = [r for r in rows if r.get("no_against") and not r.get("bad")]
+    if na:
+        L += [f"## 未对照（{len(na)}）", "", "> 主指标有方向（min/max）但护栏没带 --against 上一份基线结果：主指标退步护栏 primary_drop／flip_worse 没判，"
+              "上面「过」只表示没越绝对下限，不代表没退步；升基线前要补对照。", ""]
+        L += [f"- {r['id']} {r['bench']} · {r['book']}：{r['pv']}" for r in na]
+        L.append("")
     trans = [r for r in rows if r["cmp"] and (r["cmp"].get("baseline") or {}).get("kind") == "transition"]
     if trans:
         L += [f"比的是{BL.TRANSITION}的 {len(trans)} 张：" + "、".join(f"{r['bench']}·{r['book']}" for r in trans), ""]
@@ -942,7 +979,7 @@ def _write_table(path: Path, rows: list[dict], head: str) -> None:
 def _write_judged(path: Path, rows: list[dict]) -> None:
     """逐单判定写成 JSON（自动化编排读：判新回归、下一轮认「同前已知」）。"""
     from . import autoguard as AG
-    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src")
+    keep = ("id", "bench", "book", "status", "cls", "bad", "why", "reason", "pv", "skip", "drift", "joblayer", "src", "no_against")
     out = []
     for r in rows:
         x = {k: r.get(k) for k in keep}
@@ -1043,7 +1080,7 @@ def _submit_raw(a, raws: list[dict]) -> list[int]:
         except SP.SpecError as e:
             sys.exit(f"✗ {e}")
         db = db or S.DB()
-        row = db(S.submit, spec, SP.spec_hash(spec), by=_actor(), why=spec.get("why"), priority=a.priority, again=a.again)
+        row = db(S.submit, spec, SP.spec_hash(spec), by=_actor(strict=True), why=spec.get("why"), priority=a.priority, again=a.again)
         if row["status"] == "duplicate":
             print(f"= #{row['id']} 与 #{row['duplicate_of']}（{row['dup_status']}）同一配置，不另跑，用原单结果")
             ids.append(int(row["duplicate_of"]))
@@ -1080,6 +1117,14 @@ def _job_params(db, S, jid: int) -> dict:
     if isinstance(sp, str):
         sp = json.loads(sp)
     return sp.get("params") or {}
+
+
+def no_against(d: dict | None) -> bool:
+    """主指标登记了方向（cv primary.dir＝min/max，主指标退步护栏 primary_drop 要靠它判）、结果却没带 --against 对照：
+    primary_drop／flip_worse 没判，总表标「未对照」，不当作过（CV2 12-20）。护栏单目前不带 --against，所以这类单都会标。"""
+    pv = (d or {}).get("primary") or {}
+    ag = (d or {}).get("against")
+    return bool(pv.get("name")) and pv.get("dir") in ("min", "max") and (not ag or (isinstance(ag, dict) and not ag))
 
 
 def collect_guard(a, poll: int = 60) -> int:
@@ -1133,7 +1178,8 @@ def collect_guard(a, poll: int = 60) -> int:
                   + _base_note(j["cmp"]))
         bad += j["bad"]
         table.append({"id": f"#{jid}", "bench": x["bench"], "book": x["book"], "pv": pvs, "skip": skip_note(d),
-                      "src": upstream_src(d), "status": (d or {}).get("status") or st, **j})
+                      "src": upstream_src(d), "status": (d or {}).get("status") or st,
+                      "no_against": no_against(d), **j})
     print(f"共 {len(rows)} 张：不过 {bad}、没跑完 {pend}、过 {len(rows) - bad - pend}")
     if not pend and table:
         f = Path(a.collect).expanduser()
@@ -1149,7 +1195,8 @@ def cmd_show(a) -> None:
         from . import publish as P
         for x in P.history(a.bench, a.book, all_status=a.all_status):
             print(f"  {x['ran_at']}  {x['status']:9s} {x['primary_name']}={x['primary_value']}  n={x['n']}  "
-                  f"cv={x['cv']}{'  [基线]' if x['baseline'] else ''}  {x['by'] or ''}")
+                  f"cv={x['cv']}{'  [基线]' if x['baseline'] else ''}"
+                  f"{'  【' + x['comparable'] + '】' if x.get('comparable') in ('不可比', '无基线') else ''}  {x['by'] or ''}")
         return
     root = _results_root(a) / a.bench / a.book
     runs = sorted(p for p in root.glob("*") if (p / "result.json").exists()) if root.exists() else []
@@ -1162,6 +1209,58 @@ def cmd_show(a) -> None:
                   f"cv={d['env'].get('cv')}")
         return
     print((runs[-1] / "report.md").read_text(encoding="utf-8"))
+
+
+def cmd_merge(a) -> None:
+    """页段分开跑的 bench 单（如 cut-2d `--arg pages=…`）合成一条整册结果：取各段单的 result 与逐条明细，
+    调 cv 的 `cut.merge_results`；`--publish` 写进 bench_runs（`--baseline` 另要正式版 cv）。要求各段 cv 带合并入口（cv 5884d81b 起）。"""
+    from ..jobs import items as bench_items
+    from .._cv import jobs_store as JS
+    try:
+        from .._cv import cut_merge_results as merge_results
+    except (ImportError, AttributeError):
+        sys.exit("✗ 本机 cv 没有 cut.merge_results（v0.11.41 起才有）：换新 cv 再合")
+    db = JS.DB()
+    root = Path(a.out or "bench-results") / "merge" / time.strftime("%Y%m%dT%H%M%S")
+    dirs = []
+    for sid in a.bench:
+        jid = int(sid)
+        j = db(JS.detail, jid)
+        if not j:
+            sys.exit(f"✗ 没有 #{jid}")
+        if j["status"] != "succeeded":
+            sys.exit(f"✗ #{jid} 状态 {j['status']}，要都成功才能合")
+        res = next((r for r in j["results"] if str(r.get("name") or "").startswith("bench ")), None)
+        data = (res or {}).get("data") or {}
+        if isinstance(data, str):
+            data = json.loads(data)
+        if not data.get("result"):
+            sys.exit(f"✗ #{jid} 没有 bench 结果")
+        txt, full = bench_items.unpack(data)
+        if not full:
+            sys.exit(f"✗ #{jid} 的逐条明细不全（只存了开头），没法合")
+        d = root / f"job{jid}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "result.json").write_text(json.dumps(data["result"], ensure_ascii=False, indent=1), encoding="utf-8")
+        (d / "items.jsonl").write_text(txt, encoding="utf-8")
+        dirs.append(d)
+    out = root / "merged"
+    merge_results(dirs, out)
+    d = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    first = json.loads((dirs[0] / "result.json").read_text(encoding="utf-8")).get("env") or {}
+    env = d.setdefault("env", {})
+    for k in ("cv", "cv_git", "manager", "dataset", "central", "gold_tree", "params"):    # cv 的合并只留来源与评分版本，版本信息取首段
+        if env.get(k) is None and first.get(k) is not None:
+            env[k] = first[k]
+    env["merged_from"] = [f"job{x}" for x in a.bench]
+    (out / "result.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"合并 {len(dirs)} 段 → {out}：{d['bench']} {d['book']} status={d['status']} "
+          f"{d['primary']['name']}={d['primary']['value']} n={d.get('n')}")
+    if a.publish:
+        from . import publish as P
+        note = (a.note or "") + f" [合并自任务单 {','.join(str(x) for x in a.bench)}]"
+        rid = P.publish(out, baseline=bool(a.baseline), note=note.strip())
+        print(f"已发布 {rid}" + ("（基线）" if a.baseline else ""))
 
 
 def cmd_void(a) -> None:
@@ -1291,10 +1390,13 @@ def _promote(a) -> None:
         got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
                              batch=getattr(a, "promote_batch", None), accept_regressed=acc)
         by = {jid: x for _, jid, x in todo}
+        by_d = {jid: d for d, jid, _ in todo}
         for jid, rid, how in got:
             x = by[jid]
             print(f"✓ #{jid} {x['bench']} · {x['book']} → v{ver} 基线（{how} {rid}）")
-            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid})
+            pv = by_d[jid].get("primary") or {}
+            done.append({"id": jid, "bench": x["bench"], "book": x["book"], "run_id": rid,
+                         "primary": {"name": pv.get("name"), "value": pv.get("value"), "dir": pv.get("dir")}})
     for w in skipped:
         print(f"- {w}")
     print(f"{'（只看）' if a.dry_run else ''}升 {n_ok} 张、不升 {len(skipped)} 张"
@@ -1337,13 +1439,13 @@ def cmd_release_sample(a) -> None:
 
 
 def cmd_bench(a) -> None:
-    {"release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
+    {"merge": cmd_merge, "release-sample": cmd_release_sample, "baseline": cmd_baseline, "void": cmd_void, "list": cmd_list, "fetch": cmd_fetch, "run": cmd_run, "ab": cmd_ab, "guard": cmd_guard, "show": cmd_show, "rebaseline": cmd_rebaseline}[a.action](a)
 
 
 def add_parser(sub) -> None:
     p = sub.add_parser("bench", help="benchmark 统一入口：list | fetch | run | ab | guard | show | baseline | void | rebaseline | release-sample count|sample|summary（形近字放行抽样查准率）")
-    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample"])
-    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id")
+    p.add_argument("action", choices=["list", "fetch", "run", "ab", "guard", "show", "baseline", "void", "rebaseline", "release-sample", "merge"])
+    p.add_argument("bench", nargs="*", help="bench id 或 @套名（list、guard 不用）；void：要作废的 run_id；merge：各段任务单号")
     p.add_argument("--book", dest="books", action="append", default=None, help="书 id（工作区 id），可多给")
     p.add_argument("--vol", action="append", default=None, help="只跑这几册（逗号分隔或多给）")
     p.add_argument("--params", default=None, help="运行覆盖 JSON（ab：B 组参数）")
@@ -1386,6 +1488,7 @@ def add_parser(sub) -> None:
     p.add_argument("--timeout", type=int, default=900, help="老评测器超时秒数")
     p.add_argument("--job", action="store_true", help="run／guard：不在本机跑（guard 每个 bench×书一张单、各执行机并行），交任务库由执行机跑（kind=bench，结果写回任务库，"
                    "`guji job show <号>` 看）；heavy 级建议这样")
+    p.add_argument("--allow-whole", action="store_true", help="--job：脉经、后汉书的 cut- 系 bench 默认拒整册（多台执行机整机重启），确要整册才加")
     p.add_argument("--cv", default=None, help="--job：执行机用哪版 cv（tag／分支／提交；缺省本机 cv 的提交）")
     p.add_argument("--why", default=None, help="--job：交单说明")
     p.add_argument("--manager-min", default=None,
@@ -1412,6 +1515,10 @@ def add_parser(sub) -> None:
 
 def _fix(a):
     if a.action in ("baseline", "release-sample"):
+        return a
+    if a.action == "merge":
+        if len(a.bench or []) < 2:
+            sys.exit("guji bench merge <单号> <单号>… [--out 目录] [--publish [--baseline]]：至少两段")
         return a
     if a.action == "void":
         if not a.bench or not a.note:

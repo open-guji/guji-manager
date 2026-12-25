@@ -51,6 +51,21 @@ class H(BaseHTTPRequestHandler):
         self._send(200, {"submitted": len(body["decisions"]), "inserted": n, "ids": [d["id"] for d in body["decisions"]]})
 
 
+VOID: list[tuple] = []             # 假撤销留档：(seq, id, restored_at)
+
+
+@pytest.fixture(autouse=True)
+def _fake_void_log(monkeypatch):
+    """撤销留档走只读 SQL（d1conn），测试里换成本机假表。"""
+    VOID.clear()
+    monkeypatch.setattr(ds, "_void_max", lambda ws, branch="main": max([v[0] for v in VOID], default=0))
+
+    def since(ws, s, branch="main"):
+        rows = [v for v in VOID if v[0] > s]
+        return [i for _, i, rest in rows if not rest], max([v[0] for v in rows], default=s)
+    monkeypatch.setattr(ds, "_void_since", since)
+
+
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     s = HTTPServer(("127.0.0.1", 0), H)
@@ -96,7 +111,7 @@ def test_push_pending_submits_then_merges_into_book_file_and_deletes_pending(env
     dc, home = env
     root = home / "main" / "w1" / "feedback" / "decisions"
     ev = {"id": "evt_new_1", "ts": "2026-12-12T00:00:00Z", "batch": "NB", "seq": 1, "actor": "user", "kind": "confirm",
-          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "Sheldon"}}
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "Sheldon"}}
     row = dr.event_dict_to_row(ev, "w1")
     (root / "pending").mkdir(parents=True)
     (root / "pending" / "NB.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -136,7 +151,7 @@ def test_push_pending_fills_empty_ws(env):
     dc, home = env
     root = home / "main" / "w1" / "feedback" / "decisions"
     ev = {"id": "evt_new_2", "ts": "2026-12-13T00:00:00Z", "batch": "NB2", "seq": 1, "actor": "model", "kind": "confirm",
-          "target": {"unit": "cell", "key": "01:5:6:7", "anchor": {"u": 78}}, "payload": {"v": "confirm", "shape": "己", "level": "ai", "by": "x"}}
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 78}}, "payload": {"v": "confirm", "shape": "己", "level": "ai", "by": "x"}}
     row = dr.event_dict_to_row(ev, "")
     assert row["ws"] == ""
     (root / "pending").mkdir(parents=True)
@@ -160,3 +175,85 @@ def test_full_pull_prunes_rows_deleted_in_central(env):
     r = ds.pull(home, "w1", client=dc, full=True)
     assert r["pruned"] == 2
     assert [x["id"] for x in _lines(root / "01.jsonl")] == ["e1"] and not (root / "02.jsonl").exists()
+
+
+def _pend_rows(root, ids):
+    from open_guji_cv.core import decision_rows as dr
+    rows = []
+    for i, n in enumerate(ids):
+        ev = {"id": n, "ts": "2026-12-22T00:00:00Z", "batch": "RJ", "seq": i + 1, "actor": "user", "kind": "confirm",
+              "target": {"step": "web", "unit": "cell", "key": f"01:5:6:{i + 1}", "anchor": {"u": 90 + i}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+        rows.append(dr.event_dict_to_row(ev, "w1"))
+    (root / "pending").mkdir(parents=True)
+    (root / "pending" / "RJ.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_push_pending_keeps_rejected_rows(env, monkeypatch):
+    """Worker 回 rejected（PR 261 partial）：被拒行留在 pending 并报出，其余并入本机，不丢行。"""
+    dc, home = env
+    root = home / "main" / "w1" / "feedback" / "decisions"
+    _pend_rows(root, ["evt_ok", "evt_bad"])
+    monkeypatch.setattr(dc, "submit_many", lambda *a, **k: {"submitted": 2, "inserted": 1, "rejected": [{"id": "evt_bad", "reason": "book≠格键首段"}]})
+    r = ds.push_pending(home, "w1", client=dc)
+    assert r["rejected"][0]["id"] == "evt_bad" and r["failed"]
+    assert [x["id"] for x in _lines(root / "pending" / "RJ.jsonl")] == ["evt_bad"]
+    assert [x["id"] for x in _lines(root / "01.jsonl")] == ["evt_ok"]
+
+
+def test_submit_events_raises_on_rejected(env, monkeypatch):
+    dc, home = env
+    monkeypatch.setattr(dc, "submit_many", lambda *a, **k: {"submitted": 1, "inserted": 0, "rejected": [{"id": "e1"}]})
+    ev = {"id": "e1", "ts": "2026-12-22T00:00:00Z", "batch": "B", "seq": 1, "actor": "user", "kind": "confirm",
+          "target": {"step": "web", "unit": "cell", "key": "01:5:6:7", "anchor": {"u": 77}}, "payload": {"v": "confirm", "shape": "己", "level": "human", "by": "S"}}
+    with pytest.raises(ValueError, match="被中心库拒收"):
+        ds.submit_events("w1", [ev], client=dc)
+
+
+def _books(root):
+    out = set()
+    for f in root.glob("*.jsonl"):
+        out |= {json.loads(ln)["id"] for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    return out
+
+
+def test_incremental_pull_drops_rows_voided_in_log(env):
+    """撤销留档做增量删除：中心库硬删的行，增量拉库按留档剔本机旧行；恢复过的不剔；游标往前走。"""
+    client, tmp = env
+    TABLE.extend([_row(1), _row(2, book="02"), _row(3)])
+    ds.pull(tmp, "w1", client=client)
+    root, _ = ds._dirs(tmp, "w1", "main")
+    assert _books(root) == {"e1", "e2", "e3"}
+    del TABLE[0:2]                                 # 中心库硬删 e1、e2
+    VOID.extend([(1, "e1", None), (2, "e2", None), (3, "e3", "2026-12-23T00:00:00Z")])    # e3 撤了又恢复：不剔
+    CALLS.clear()
+    r = ds.pull(tmp, "w1", client=client)
+    assert _books(root) == {"e3"} and r["void_dropped"] == 2 and r["void_seq"] == 3
+    assert not (root / "02.jsonl").exists()          # 整册没了删文件
+    assert not any(c.get("q", {}).get("since_seq") == 0 for c in CALLS)     # 没有退回整表
+    assert ds.pull(tmp, "w1", client=client)["void_dropped"] == 0            # 游标已前进
+
+
+def test_old_workspace_without_void_seq_replays_log_not_full(env):
+    """没有 void_seq 的旧工作区：重放整张留档剔旧行，不整表重拉；新工作区直接记当前 seq。"""
+    client, tmp = env
+    TABLE.extend([_row(1), _row(2)])
+    VOID.append((1, "e1", None))                      # 拉库前就撤了 e1 的留档：新工作区不该再剔别的
+    ds.pull(tmp, "w1", client=client)
+    root, _ = ds._dirs(tmp, "w1", "main")
+    st = json.loads((root / ds.STATE).read_text(encoding="utf-8")); assert st["void_seq"] == 1
+    st.pop("void_seq"); (root / ds.STATE).write_text(json.dumps(st), encoding="utf-8")
+    del TABLE[0]
+    CALLS.clear()
+    r = ds.pull(tmp, "w1", client=client)
+    assert _books(root) == {"e2"} and r["void_dropped"] == 1 and "重放" in r["void_note"]
+    assert not any(c.get("q", {}).get("since_seq") == 0 and not c["q"].get("level") for c in CALLS)     # 没整表
+    assert json.loads((root / ds.STATE).read_text(encoding="utf-8"))["void_seq"] == 1
+
+
+def test_void_log_unreadable_does_not_advance_cursor(env, monkeypatch):
+    client, tmp = env
+    TABLE.append(_row(1))
+    ds.pull(tmp, "w1", client=client)
+    monkeypatch.setattr(ds, "_void_since", lambda ws, s, branch="main": None)
+    r = ds.pull(tmp, "w1", client=client)
+    assert "读撤销留档失败" in r["void_note"] and r["void_seq"] == 0

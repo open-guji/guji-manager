@@ -90,6 +90,7 @@ def test_every_template_builds(t, tmp_path):
         "frame_shape": [dict(id="1:1:1:1", img=str(img), after=str(img))],
         "pair_whitelist": [dict(key="王/玉", pre="不同字", tiles=[["1:1:1:1", str(img), "王"]])],
         "variant_compare": [dict(key="冊_册", tiles=[["1:1:1:1", str(img), "终稿「冊」/ 另本「册」", dict(left="封", right="平", ref_char="冊")]])],
+        "class_pick": [dict(key="器噐", label="器 / 噐", pre="器", options=["器", "噐", "混着", "看不清"], tiles=[["ref:器噐:器", str(img), "对照：器"], ["1:1:1:1", str(img), ""]])],
         "codepoint": [dict(key="g1", chars=["為", "爲"], pre="unify:爲",
                            rows={"為": {"adm": 3, "kr": 9, "tiles": [["1:1:1:1", str(img)]]}, "爲": {"adm": 1}})],
         "seg_cause": [dict(key="v:1", vol="v", page="1", cause="col_gate", cause_name="列", pre="切分错", cells=[{"id":"v:1:1:1","reason":"S02","img":str(img)}])],
@@ -105,6 +106,9 @@ def test_every_template_builds(t, tmp_path):
                                                                    dict(key="on", sha="bb", img=str(img))])],
         "col_check": [dict(id="053:76:3", vol="053", page=76, col=3, img=str(img),
                            cells=[dict(key="053:76:3:1", kind="char", box=[0, 0, 1, 1])])],
+        "line_check": [dict(id="w:1:2:1", ws="w", vol="1", page=2, col=1, img=str(img), phrase="烏", page_rev=3, src_sha256="ab" * 32,
+                            cells=[dict(key="w:1:2:1:1", box=[0, 0, 1, 1], ref="烏", old="鳥", u_why="未建账", bbox_page=[0, 0, 1, 1])])],
+        "entity_dynasty": [dict(id="e1", n="1", src="全唐文", name="某甲", guess="唐", basis="见某集", conf="中", note="", work="某集·作者位", flag="")],
         "cut_check": [dict(id="053:76:3:2", vol="053", page=76, col=3, img=str(img), top=0.2, bottom=0.8)],
         "seg_cut": [dict(id="06:26:2:-1", column_image=str(img), expect_chars=["東", "雍"],
                          grids={"main": [dict(id="06:26:2:-1", slot=-1, sub=None, bbox_col=[0, 0, 1, 1], bbox_page=[10, 20, 11, 21])]})],
@@ -114,7 +118,7 @@ def test_every_template_builds(t, tmp_path):
     html = out.read_text(encoding="utf-8")
     assert st["page_type"] == t and "/*DATA*/" not in html and "/*COMMON" not in html and "/*SHELL*/" not in html
     assert PAGE_TYPES[t].version in html
-    assert t in ("closeout", "punct_judge") or "data:image/png;base64," in html
+    assert t in ("closeout", "punct_judge", "entity_dynasty") or "data:image/png;base64," in html
 
 
 def test_ledger_and_hints(tmp_path):
@@ -188,7 +192,7 @@ def test_codepoint_items_from_groups_and_cli(tmp_path, capsys):
     pp.parent.mkdir(parents=True); pp.write_bytes(PNG)
     groups = [{"id": "g1", "chars": ["為", "爲"], "adm": {"為": 5}, "kr": {"爲": 7}, "suggest": "爲",
                "sample": {"為": ["005:12:3:4", "005:1:1:1"], "爲": []}}]
-    its = cp.items_from_groups(groups, tmp_path / "cache")
+    its = cp.items_from_groups(groups, tmp_path / "cache", products=False)
     assert its[0]["pre"] == "unify:爲" and len(its[0]["rows"]["為"]["tiles"]) == 1   # 缺图的格跳过
     assert its[0]["rows"]["爲"]["kr"] == 7
     st = B.build("codepoint", its, "b1", tmp_path / "p.html")
@@ -307,7 +311,7 @@ def test_char_card_cands(tmp_path):
     items = [dict(id="005:142:7:3", pre="邯", ctx="西歸【□】鄘風", cands=[["邯", "字体"], ["邸", "Paddle"], ["⿰甘阝", "IDS"]])]
     st = build("char_card", items, "995ejelvk0", tmp_path / "p.html")
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert st["tpl_version"] == "1.6.9" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
+    assert st["tpl_version"] == "1.7.0" and "Paddle" in html and "西歸【□】鄘風" in html and 's.cands||[]' in html
 
 
 def test_char_card_ref_img(tmp_path):
@@ -330,7 +334,7 @@ def test_char_card_font_subset(tmp_path):
     items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
     st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, fonts=[])
     html = (tmp_path / "p.html").read_text(encoding="utf-8")
-    assert "GujiSub" not in html and st["tpl_version"] == "1.6.9"
+    assert "GujiSub" not in html and st["tpl_version"] == "1.7.0"
     css, left = font_subset_css({"c": "卿"}, [])
     assert css == "" and left == []          # 常用字内嵌没有也不标码位（交给看页机器的系统字体）
     css, left = font_subset_css({"c": "卿\U00020001\u3401"}, [])
@@ -362,6 +366,7 @@ def test_font_warn_banner(tmp_path, monkeypatch):
     assert "20/100" in b.font_warn(100, ["x"] * 20, ["/a/Jigmo3-20250912.ttf"])
     rare = [chr(0x20000 + i) for i in range(6)]
     monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", rare))
+    monkeypatch.setattr(b, "nofont_pngs", lambda nofont, fonts, size=56: {})   # 本机有 Jigmo 时会渲成 PNG 而不报红条，测试与机器字体无关
     items = [{"id": f"001:1:1:{i}", "pre": ch, "cov": .9, "img": None, "n": 1} for i, ch in enumerate(rare + ["之"])]
     out = tmp_path / "g.html"
     b.build("char_grid", items, "b", out, fonts=["/x/Jigmo3-20250912.ttf"])
@@ -479,7 +484,7 @@ def test_near_pair_build_and_events(tmp_path):
     decs = PA.near_pair_decisions(side, docs)
     assert {d["id"]: d["status"] for d in decs} == {"v2:vol01:1:1:1": "pick", "v2:vol01:1:1:2": "pick",
                                                     "v2:vol01:1:1:3": "pick", "v2:vol01:1:1:4": "unclear"}
-    sp = PA.to_specs(decs, "b1", "t")
+    sp = PA.to_specs(decs, "vol01", "t")
     got = {s["key"]: (s["kind"], s["payload"].get("v"), s["payload"].get("char") or s["payload"].get("shape")) for s in sp}
     assert got == {"v2:vol01:1:1:2": ("confirm", "confirm", "書"), "v2:vol01:1:1:3": ("confirm", "confirm", "盡")}
 
@@ -513,7 +518,7 @@ def test_lib_audit_build_and_events(tmp_path):
             dict(id="nope", char="官", how="click", v="evict", t=1)]
     decs = PA.lib_audit_decisions(side, docs)
     assert [d["status"] for d in decs] == ["relabel", "relabel_bad", "evict", "near_form"]
-    sp = PA.to_specs(decs, "b1", "t")
+    sp = PA.to_specs(decs, "vol01", "t")
     assert [s["payload"]["v"] for s in sp] == ["relabel", "evict", "near_form"]
     ev = sp[1]["payload"]
     assert ev["review"] is True and ev["char_self"] == "官"     # 审阅页撤库 → cv evict_review 闸：文本撤下、重新人审
@@ -521,7 +526,7 @@ def test_lib_audit_build_and_events(tmp_path):
     assert all(s["kind"] == "glyph_audit" and s["payload"]["instance_id"] == s["key"] for s in sp)
     # 撤库保留字（11-28）：不出普通事件（会作废人裁），单列 keep-human 清单（keep_text，2026-12-02）
     d2 = PA.lib_audit_decisions(side, [dict(id="v2:vol01:1:1:3", char="官", how="click", v="evict_keep", t=2)])
-    assert PA.to_specs(d2, "b1", "t") == []
+    assert PA.to_specs(d2, "vol01", "t") == []
     keep = PA.keep_specs(d2, "t")
     assert keep == [{"v": "evict", "instance_id": "v2:vol01:1:1:3", "keep_text": True, "old_char": "官",
                      "note": keep[0]["note"]}]
@@ -571,7 +576,7 @@ def test_cli_pair_events(tmp_path, capsys):
     (res / "x.json").write_text(json.dumps(dict(id="v2:vol01:1:1:1", char="官", how="click", v="evict", t=1)), encoding="utf-8")
     ev = tmp_path / "ev.jsonl"
     main(["pair-events", "lib_audit", "--items", str(out.with_suffix(".items.json")), "--results", str(res),
-          "--book", "b1", "--out", str(ev)])
+          "--book", "vol01", "--out", str(ev)])
     rows = [json.loads(l) for l in ev.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["kind"] == "glyph_audit" and rows[0]["payload"]["v"] == "evict"
     assert "dry-run" in capsys.readouterr().out
@@ -903,3 +908,70 @@ def test_char_card_writes_u(tmp_path, monkeypatch):
     assert '"u_of"' in h and "uOf(c,s)!=null?{u:uOf(c,s)}:{}" in h and "{u_of:c.u_of}" in h
     cs = json.loads(out.with_suffix(".cards.json").read_text(encoding="utf-8"))
     assert cs[0]["u_of"]["vol01:1:1:1"] == 11
+
+
+def test_nofont_png_fallback(tmp_path, monkeypatch):
+    """用户 12-17：NOF 字有 Jigmo 就渲成小 PNG 内嵌（页上显图＋U+ 小字），没有字体的字仍显码位。"""
+    import pytest
+    pytest.importorskip("PIL")
+    from guji_manager.review_pages import build as b
+    fs = b._bundled_fonts()
+    if not fs:
+        pytest.skip("no bundled font")
+    j3 = "\U00031350"          # 扩展 G，自带 Jigmo3 有
+    r = b.nofont_pngs([j3, "\U0010FFFD"], fs)
+    if j3 not in r:      # 本机取到的 cv 字体里没有 Jigmo3（扩展 G）：环境缺字体，不是代码问题（GM3 12-22 报红）
+        pytest.skip("本机自带字体没有 Jigmo3（扩展 G），没法渲 NOF 小 PNG")
+    assert list(r) == [j3] and r[j3].startswith("data:image/png;base64,")
+    monkeypatch.setattr(b, "font_subset_css", lambda data, fonts: ("", [j3]))
+    out = tmp_path / "g.html"
+    b.build("char_grid", [{"id": "001:1:1:1", "pre": j3, "cov": .9, "img": None, "n": 1}], "b", out, fonts=fs)
+    html = out.read_text(encoding="utf-8")
+    assert '"nofont_png"' in html and "nofimg" in html and "SimSun-ExtB" in html
+
+
+def test_char_card_next_ok_flag(tmp_path):
+    """1.6.10：--next-ok 只在难认字页（rest_ok=False）生效；点下一页时没点过的格记对。"""
+    from guji_manager.review_pages.build import build
+    items = [dict(id="a#1", pre="卿", cands=[["卿", "v2"]], ctx="左【〓】右")]
+    st = build("char_card", items, "b", tmp_path / "p.html", rest_ok=False, next_ok=True, fonts=[])
+    html = (tmp_path / "p.html").read_text(encoding="utf-8")
+    assert '"next_ok": true' in html or '"next_ok":true' in html
+    assert "markRestOk" in html
+    st2 = build("char_card", items, "b", tmp_path / "q.html", rest_ok=True, next_ok=True, fonts=[])
+    h2 = (tmp_path / "q.html").read_text(encoding="utf-8")
+    assert '"next_ok": false' in h2 or '"next_ok":false' in h2
+
+
+def _line_item(img, **kw):
+    cells = [dict(key=f"w:1:2:{i}", box=[0, 10 * i, 10, 10 * i + 10], ref=ch, old=old, u=None, u_why="未建账",
+                  bbox_page=[1, 2, 3, 4]) for i, (ch, old) in enumerate(zip("烏程嚴", "鳥程嚴"), 1)]
+    return dict(id="w:1:2:1", ws="w", vol="1", page=2, col=1, img=str(img), phrase="烏程嚴", page_rev=7, src_sha256="ab" * 32, cells=cells, **kw)
+
+
+def test_line_check_normalize_changed_first_and_required(tmp_path):
+    from guji_manager.review_pages import line_check as lc
+    img = tmp_path / "a.png"; img.write_bytes(PNG)
+    plain = _line_item(img); plain["id"] = "w:1:3:1"
+    for c in plain["cells"]:
+        c["old"] = c["ref"]
+    rows = lc.normalize([plain, _line_item(img)])
+    assert [r["id"] for r in rows] == ["w:1:2:1", "w:1:3:1"] and [r["n_changed"] for r in rows] == [1, 0]
+    assert [c["changed"] for c in rows[0]["cells"]] == [True, False, False]
+    assert rows[0]["cells"][0]["u_why"] == "未建账" and rows[0]["cells"][0]["u"] is None and rows[0]["cells"][0]["bbox_page"] == [1.0, 2.0, 3.0, 4.0]
+    bad = _line_item(img); bad["cells"][0].pop("bbox_page"); bad["cells"][1].pop("u_why"); bad.pop("page_rev")
+    with pytest.raises(SystemExit) as e:
+        lc.normalize([bad])
+    msg = str(e.value)
+    assert "page_rev" in msg and "bbox_page" in msg and "u_why" in msg
+
+
+def test_line_check_labels(tmp_path):
+    from guji_manager.review_pages import line_check as lc
+    docs = [dict(page_type="line_check", cell="a", label="wrong", ch="", how="click", t=1),        # 不对没填字：不算确认
+            dict(page_type="line_check", cell="b", label="wrong", ch="均", how="click", t=1, ref="昀"),
+            dict(page_type="line_check", cell="c", label="ok", how="click", t=1, via="line_ok"),
+            dict(page_type="line_check", cell="c", label="unclear", how="click", t=2),
+            dict(page_type="line_check", cell="d", label="ok", how="page_ok", t=1)]            # 本页型不认 page_ok
+    out = lc.label_rows(lc.labels_from_docs(docs))
+    assert [(r["cell"], r["label"], r["ch"]) for r in out] == [("b", "wrong", "均"), ("c", "unclear", None)]
