@@ -1,0 +1,1 @@
+- 列平移闸（fcb1e572）读备选切法的号：shift_run_cells 认 slot=-1 首格并按列内次序比、_coord_ref 备选列换 alt_draft.coord、col_shift_in_dir 起点认负号（GM3 patch，GM2 接手核过：三国志01 215/87/53/242 不再误标，合成真平移照标）。
