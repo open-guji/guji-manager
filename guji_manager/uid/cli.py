@@ -176,6 +176,95 @@ def cmd_rewrite(a) -> None:
         sys.exit(1)
 
 
+def cmd_remap_page(a) -> None:
+    """按明列映射单改一页账（remap.py）。缺省干跑；--write 先备份、写后 verify。"""
+    import datetime as _dt
+    import shutil
+    from . import booktext, remap as _rm
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    sheet = _rm.parse_sheet(Path(a.list).read_text(encoding="utf-8"))
+    pack_chars = None
+    if a.products:
+        pack_chars = _pack_chars(Path(a.products), a.book, a.page)
+    cut_boxes = None
+    if sheet.get("same_box"):
+        from . import source
+        cut = source.from_products(_store(a), led.book, a.page)
+        if cut is None or getattr(cut, "stale", None):
+            sys.exit(f"✗ 读不到第 {a.page} 页包里的框（{getattr(cut, 'stale', None) or '没有 Step3 产物'}），!框同格 没法核（--products 给完整产物根）")
+        cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()}
+    pl = _rm.plan(led, a.page, sheet, r[0], pack_chars=pack_chars, blockers=lambda us: _retire_blockers(a.book, us),
+                  cut_boxes=cut_boxes, decisions=lambda us: _retire_blockers(a.book, us, cards=False))
+    for x in pl.get("overlaps") or []:
+        print("框同格：" + x)
+    for k in sorted(set(pl["map_before"]) | set(pl["map_after"])):
+        b, f = pl["map_before"].get(k), pl["map_after"].get(k)
+        if b != f:
+            print(f"{k}: {b} → {f}")
+    for x in pl["probs"]:
+        print(f"⚠ 拒绝：{x}", file=sys.stderr)
+    if pl["probs"]:
+        sys.exit(1)
+    if not a.write:
+        print("（干跑，整页检查全过；加 --write 真写本地账，先备份；推库另跑 db push --only feedback/uid/<册>.jsonl）")
+        return
+    bak = led.path.with_name(led.path.name + ".bak-remap-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    led2 = Ledger.load(a.book)
+    errs = verify(led2)
+    back = (led2.page(a.page) or {}).get("map") == {k: v for k, v in pl["map_after"].items()}
+    print(json.dumps({"写": 1, "备份": str(bak), "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    if errs or not back:
+        sys.exit(1)
+
+
+def _pack_chars(root: Path, book: str, page: int) -> dict:
+    """包里这页每格的字：{页:列:格 → 字}，读 <root>/<册>/char_decide/pNNNN.json。"""
+    for d in (root / book, root / book.lstrip("0"), root):
+        f = d / "char_decide" / f"p{page:04d}.json"
+        if f.exists():
+            j = json.loads(f.read_text(encoding="utf-8"))["char_decide"]
+            return {ch["id"].split(":", 1)[1]: ch.get("char") for col in j["columns"] for ch in col.get("chars", [])}
+    sys.exit(f"✗ 包里没有第 {page} 页的 char_decide（--products 给产物根）")
+
+
+def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
+    """作废 u 的人裁／待审卡（中心库，按 ws＋册＋u；pending_live 只数 open）。查不到库算不过。"""
+    from ..datastore.connect import connect
+    from .._cv import workspace_root
+    import yaml
+    ws = None
+    root = workspace_root()
+    if root is not None:
+        try:
+            ws = str(yaml.safe_load((Path(root) / "workspace.yaml").read_text(encoding="utf-8")).get("id"))
+        except Exception:  # noqa: BLE001
+            ws = None
+    if not ws:
+        return ["查不到工作区 id，没法查人裁／待审卡"]
+    vols = sorted({book, book.lstrip("0") or book})
+    out: list[str] = []
+    try:
+        c = connect()
+        qu = ",".join(["%s"] * len(us)); qv = ",".join(["%s"] * len(vols))
+        for u, lv, kd in c.execute(f"SELECT u,level,kind FROM text_decision WHERE ws = %s AND book IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall():
+            out.append(f"u{u} 有{lv}决定（{kd}），不能作废")
+        for u, cell, st in (c.execute(f"SELECT u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall() if cards else []):
+            if st == "open":
+                out.append(f"u{u} 在 {cell} 有开着的待审卡，不能作废")
+    except Exception as e:  # noqa: BLE001
+        return [f"查人裁／待审卡失败：{e}"]
+    return out
+
+
 def cmd_init(a) -> None:
     from . import init_from_book_text
     from .source import load_json
@@ -848,6 +937,15 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None, help="只看这些页，如 29,31,71-80")
     q.add_argument("--allow-gone", default=None, metavar="u,u", help="被顶掉的旧号在 book-text 里没去处、也没记作废，人看图确认可退役的（逗号分隔）；缺省这种情况拒绝")
     q.add_argument("--write", action="store_true", help="真写本地账（先备份、写后 verify）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("remap-page", help="按明列映射单改一页账（u 对、格址错位；整页算好一次写，占位的号可互换）；缺省干跑")
+    q.add_argument("book", help="cv 册（如 33）")
+    q.add_argument("--page", type=int, required=True)
+    q.add_argument("--list", required=True, help="映射单（每行 格号=u 或 作废 u，# 依据:／# 经手人: 必写）")
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--products", default=None, help="包产物根（<根>/<册>/char_decide），核三方字")
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("rewrite-from-book-text", help="按 book-text 重写点名页的账行（撤回换包后同 u 换格／账有书无；要 main 包产物 --products；缺省只试算）")
@@ -1747,7 +1845,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

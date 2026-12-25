@@ -290,6 +290,19 @@ def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
     return None
 
 
+def vote_cell_mismatch(v: dict, bt_a: str | None) -> str | None:
+    """票上的格号 ≠ book-text 里这个 u 现在所在的格号：不落、列出来看、票不标已消费（GM2 12-25，协调者令；后汉书 03:127 卡 u22463 在 7:3，
+    书文里 u22463 现在在 7:2、7:3 是 u22464——用户看的是 7:3 的图，字却会落到 7:2）。字档、切分档一视同仁；不自动改落到 u 所在格，先列出来人看。
+    格号可带册前缀（册:页:列:格）；票没带格号的不核。``GUJI_LAND_VOTE_A_CHECK=0`` 关（缺省开）。"""
+    if os.environ.get("GUJI_LAND_VOTE_A_CHECK", "1") == "0" or not v.get("a") or not bt_a:
+        return None
+    a = str(v["a"])
+    a = a.split(":", 1)[-1] if a.count(":") == 3 else a
+    if a != bt_a:
+        return f"票的格号 {v['a']} ≠ book-text 里 u {v.get('u')} 现在的格号 {bt_a}（票所见的格和 u 现在指的格不是同一个，不落、不标已消费，列出来看）"
+    return None
+
+
 def stale_sheet(v: dict, bt_a: str | None, retired: set[int] | None) -> str | None:
     """票所见的单是不是旧包的（不是现行 main 包／book-text 现行切分）：是就返回理由，票不落、转人审。
     ① 票的 u 已在身份账退役（重切后格没了或并进别格）——任何档都拦；
@@ -1723,8 +1736,10 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             why_led = ledger_cell_mismatch(v, cell["a"], led_cells_all.get(vol))
             if not why_led:
                 why_led = cell_file_a_mismatch(v, cell["a"])
+            if not why_led:
+                why_led = vote_cell_mismatch(v, cell["a"])
             if why_led:                           # 账与文本对这个 u 指的格号不同：不落，进报告（12-22 后汉书 01）
-                slow["身份账与 book-text 格号不一致"] += 1
+                slow["票的格号≠书文里 u 的格号（不落、不标已消费）" if why_led.startswith("票的格号") else "身份账与 book-text 格号不一致"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why_led))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), why_led))
                 continue

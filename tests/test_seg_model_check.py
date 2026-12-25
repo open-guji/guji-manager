@@ -58,6 +58,8 @@ def test_two_chars_in_one_box_counts_as_missing_char():
     assert miss(shifted, _model()) == 0
     assert miss(_col()[1:], _model()) == 1
     assert miss(_col(), [("a", 0, 100), ("b", 0, 100)] + _model()[1:]) == 1
+    gone = _col()[:1] + _col()[4:]                         # 连丢三字：每处各算 1，不把邻格的算进来
+    assert [mk.missing(a, gone, _model()) for a in compare(gone, _model())] == [1, 1, 1]
 
 
 def test_split_char_and_jiazhu_pair_is_not_split():
