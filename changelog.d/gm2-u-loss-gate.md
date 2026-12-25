@@ -1,0 +1,1 @@
+- 换包放行新闸 swap/u_loss_gate.py：书文现行某格的 u 在新包里没有了（账已作废、或账在该格给了别号）就拦整册换包并写 swap_u_loss.tsv（页、旧格、旧u、新包该格的u、类别），不再由 u_handoff 静默补记 gone；旧 u 只是格址挪了不算；放行 GUJI_SWAP_U_LOSS_WAIVE=<理由>。（GM2 12-25 补登线 273 页）

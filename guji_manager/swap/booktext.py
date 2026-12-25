@@ -3481,6 +3481,18 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         from ..ops import pack_purity as _PPh
         mixed_keep_outside(old_char, None, new_char, None,
                            set(_PPh.load_page_list(_mlh, os.environ.get("GUJI_SWAP_MIXED_BOOK", "").strip() or None, ch)["pages"]))
+    from . import u_loss_gate as _ULG      # 旧号在新包里没有了（账作废／换号）：拦并列清单，不静默改公开号（GM2 12-25 补登线）
+    _ul_why, _ul_rows = _ULG.block(old_char, new_char)
+    if _ul_rows:
+        try:
+            (out_dir or Path(tempfile.gettempdir())).mkdir(parents=True, exist_ok=True)
+            ((out_dir or Path(tempfile.gettempdir())) / "swap_u_loss.tsv").write_text(_ULG.tsv(_ul_rows), encoding="utf-8")
+        except OSError:
+            pass
+    if _ul_why:
+        return {"status": "blocked", "why": f"{book}：{_ul_why}"}
+    if _ul_rows:
+        print(f"   ⚠ 换包放行：{len(_ul_rows)} 格旧 u 在新包里没有了，GUJI_SWAP_U_LOSS_WAIVE 放行（{os.environ.get('GUJI_SWAP_U_LOSS_WAIVE')}）", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
