@@ -53,3 +53,22 @@ def test_recut_ai_char_still_blocked_by_card_opened_after_ai_ruling():
     before = {("43", 130): {"id": "card1", "t": "2026-12-01T00:00:00Z"}}
     ok2 = L.route_event_vote(dict(v), {}, {}, {"43": {130}}, before, {}, Counter(), [], nc, lambda vol, pg, ts: True)
     assert ok2 is True                                                  # 卡早于 AI 裁定：这道不挡（批已复核时照落，是现行设计）
+
+
+def test_collect_ai_card_held_u130_timeline_and_normal_release():
+    """collect 的 AI 落字也过开着的待审卡这道（与 land-web 同一函数 card_blocks_ai）：
+    殿本 43 u130：AI 12-23 09:19Z 判㕘，卡 12-25 03:08Z 之后动过 → 拦；卡早于 AI 裁定、没有卡的格 → 照常放行（不误拦）。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:9:20", "u": 130}, {"a": "1:9:21", "u": 131}, {"a": "1:9:22", "u": 132}]}]}]}
+    ai = {"1:9:20": ("㕘", "AI"), "1:9:21": ("甲", "AI"), "1:9:22": ("乙", "AI")}
+    ts = {"1:9:20": "2026-12-23T09:19:00Z", "1:9:21": "2026-12-23T09:19:00Z", "1:9:22": "2026-12-23T09:19:00Z"}
+    cards = {("43", 130): {"id": "pi_6bcad91880d3", "t": "2026-12-25T03:08:00Z"},     # AI 之后动过：拦
+             ("43", 131): {"id": "pi_old", "t": "2026-12-01T00:00:00Z"}}                # 早于 AI：放（132 没卡也放）
+    got = C.ai_card_held(ai, char, "43", "96mid1ogzk", lambda: ts, open_cards_fn=lambda us: cards)
+    assert list(got) == ["1:9:20"] and "pi_6bcad91880d3" in got["1:9:20"]
+    # 读不到卡：这批全不落（原因空串）
+    def boom(us):
+        raise RuntimeError("读不到")
+    assert C.ai_card_held(ai, char, "43", "x", lambda: ts, open_cards_fn=boom) == {k: "" for k in ai}
+    # AI 裁定时间读不出：有卡的格不落（分不清）
+    assert list(C.ai_card_held(ai, char, "43", "x", lambda: {}, open_cards_fn=lambda us: cards)) == ["1:9:20", "1:9:21"]

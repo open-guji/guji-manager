@@ -1061,6 +1061,30 @@ def ai_ruling_ts(book: str, store=None) -> dict[str, str]:
     return out
 
 
+def ai_card_held(ai: dict, char: dict, ch: str, book: str, ai_ts, skip=(), open_cards_fn=None) -> dict[str, str]:
+    """开着的待审卡在 AI 裁定之后开／重开／动过的格：AI 字不落（与 land-web 共用 ``land_web.card_blocks_ai``；GM2 12-25，
+    ZM 殿本 43 u130）。→ {格: 原因}；读不到卡时这批 AI 字全不落（原因空串，下一趟再收）。``ai_ts``：返回 {格: AI 裁定 ISO 时间} 的函数。"""
+    try:
+        import importlib
+        _LW = importlib.import_module("guji_manager.land_web")       # 晚绑定：直接 import 会把 collect 与 land_web 拉成新环
+        u_cell = {c["a"]: c["u"] for p_ in char.get("pages", []) for col in p_.get("columns", [])
+                  for c in col.get("cells", []) if c.get("a") and isinstance(c.get("u"), int)}
+        us = {u_cell[k] for k in ai if k in u_cell and k not in skip}
+        cards = ((open_cards_fn or (lambda us_: _LW.open_cards(_LW._d1(), book, us_)))(us)) if us else {}
+        out: dict[str, str] = {}
+        for k in ai:
+            if k in skip or k not in u_cell:
+                continue
+            cd = cards.get((_LW._vnorm(ch), int(u_cell[k])))
+            why = _LW.card_blocks_ai(cd, ai_ts().get(k)) if cd else None
+            if why:
+                out[k] = why
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠ AI 落字前查开着的待审卡失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收", flush=True)
+        return {k: "" for k in ai}
+
+
 def ai_ruling_chars(products_root, book: str, *a, norm=None, **kw):
     """同 ``_ai_ruling_chars_raw``，但落文本的字先按本书码位表规范化（GM3 12-22，GM4 同意：AI 级写入点归一，人裁不动；
     表外字、拆判字组原样）。放行闸（gated）仍用原字判，只改最终写出的字。"""
@@ -2076,6 +2100,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     notes.append(f"AI 落字前查用户非字票失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收")
                     _nc_held = {k: "" for k in ai}
                 ai_stats["nc_held"] = len(_nc_held)
+                _cd_held = ai_card_held(ai, char, ch, book, _ai_ts, skip=set(_pin_held) | set(_nc_held))
+                ai_stats["card_held"] = len(_cd_held)
                 ai_stats["pin_held"] = len(_pin_held)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
@@ -2088,6 +2114,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     if k in _nc_held:
                         if _nc_held[k]:
                             notes.append(f"AI 裁定 {k}：{_nc_held[k]}")
+                        continue
+                    if k in _cd_held:
+                        if _cd_held[k]:
+                            notes.append(f"AI 裁定 {k}：{_cd_held[k]}")
                         continue
                     if k in hc_skip and ai_blocked_by_skip(k, hc_skip, _ai_ts()):
                         ai_stats["skip_person"] += 1

@@ -84,6 +84,21 @@ def open_cards(db, ws: str, us) -> dict[tuple[str, int], dict]:
     return out
 
 
+def card_blocks_ai(card: dict | None, ai_iso: str | None) -> str | None:
+    """开着的待审卡对 AI 字的判断（land-web 与 collect 共用，GM2 12-25 总管定同一规则）：卡的最后动作（开／重开／补候选）晚于 AI 裁定
+    ＝有人看过、拿不准，AI 字不落；卡早于 AI 裁定（且批已复核，别处核）照落；卡或 AI 裁定的时间读不出＝分不清，也不落。
+    返回理由或 None。``ai_iso``：AI 裁定的 ISO 时间（Z 结尾字符串，可比大小）。"""
+    if not card:
+        return None
+    if not card["t"]:
+        return f"格上开着待审卡 {card['id']}，时间分不清，AI 字不落，待核"
+    if not ai_iso:
+        return f"格上开着待审卡 {card['id']}，读不到 AI 裁定的时间，AI 字不落，待核"
+    if card["t"] > ai_iso:
+        return f"待审卡 {card['id']} 在 AI 裁定之后开／重开／动过（{card['t']}），AI 字不落，等卡上定"
+    return None
+
+
 def ai_card_after(v: dict, cards: dict) -> str | None:
     """AI 级的字遇到开着的待审卡：卡的最后动作（开／重开／补候选）晚于 AI 裁定＝有人看过、拿不准，AI 字不落；
     卡早于 AI 裁定（且批已复核，别处核）照落；卡时间读不出＝分不清，也不落。返回理由或 None（WYG 12-24）。"""
@@ -92,11 +107,7 @@ def ai_card_after(v: dict, cards: dict) -> str | None:
     c = cards.get((_vnorm(v.get("_vol")), int(v["u"])))
     if not c:
         return None
-    if not c["t"]:
-        return f"格上开着待审卡 {c['id']}，时间分不清，AI 字不落，待核"
-    if c["t"] > iso(v["ts"]):
-        return f"待审卡 {c['id']} 在 AI 裁定之后开／重开／动过（{c['t']}），AI 字不落，等卡上定"
-    return None
+    return card_blocks_ai(c, iso(v["ts"]))
 
 
 #: 「这条是人裁」：level=human，或会员读者票被 editor 确认过（level=reader 且 confirmed=1，按 human 算）。text_decision 的口径在 Worker service/decision.ts
