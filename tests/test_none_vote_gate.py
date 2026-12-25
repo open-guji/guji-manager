@@ -47,3 +47,22 @@ def test_gate_events_reads_skip_retract(tmp_path, monkeypatch):
     ev = [{"ws": "w", "ts": "t", "target": {"key": "01:1:1:1", "anchor": {"u": 7}}, "payload": {"v": "skip", "retract": True, "note": "都不是", "label_origin": "（参校 甲／机器 乙）"}}]
     assert G.gate_events(ev) == 0
     assert seen["v"][0]["u"] == 7 and seen["v"][0]["choice"] == "都不是"
+
+
+def test_from_artifact_must_declare_none(tmp_path, monkeypatch):
+    import argparse, pytest
+    from guji_manager import cli_decision as C, artifact_human as AH
+    monkeypatch.setattr(AH, "read_table", lambda p: [1, 2, 3])
+    t = tmp_path / "n.tsv"
+    t.write_text("册:页:列:格\tu\t点选\t被否字\n01:1:1:1\t5\t都不是\t甲\n", encoding="utf-8")
+    ns = lambda **k: argparse.Namespace(**{"none_tsv": None, "none_count": None, "expect": None, **k})
+    with pytest.raises(SystemExit, match="没交代"):
+        C._none_declared(ns(), "x")
+    assert C._none_declared(ns(none_count=0), "x") == 0
+    with pytest.raises(SystemExit):
+        C._none_declared(ns(none_count=2), "x")
+    assert C._none_declared(ns(none_tsv=str(t), expect=4), "x") == 1
+    with pytest.raises(SystemExit, match="1 格没交代"):
+        C._none_declared(ns(none_tsv=str(t), expect=5), "x")
+    with pytest.raises(SystemExit, match="没交代"):
+        C._none_declared(ns(none_count=0, expect=4), "x")
