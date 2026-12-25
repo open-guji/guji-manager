@@ -265,6 +265,99 @@ def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
     return out
 
 
+def cmd_align_page(a) -> None:
+    """换页图后账和书文按页一起对齐（align.py）：缺省干跑，出方案、对照表、□补字清单、要移的卡；--write 写账行（先备份）。"""
+    import csv as _csv
+    import datetime as _dt
+    import shutil
+    from . import align as _al, booktext, source
+    from .adopt import bt_cells
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    bt_pg = {}
+    for pg in r[0].get("pages") or []:
+        if int(pg["page"]) == a.page:
+            for col in pg.get("columns") or []:
+                for x in col.get("cells") or []:
+                    bt_pg[x["a"]] = (x.get("u") if isinstance(x.get("u"), int) else None, x.get("c"))
+    pack = _pack_chars(Path(a.products), a.book, a.page)
+    cut = source.from_products(_store(a), led.book, a.page)
+    cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()} if cut is not None and not getattr(cut, "stale", None) else None
+    row = led.page(a.page)
+    us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
+    decided, cards = _decided_and_cards(a.book, us)
+    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, by=a.by or "GM2")
+    print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
+    print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个")
+    for x in pl["probs"]:
+        print(f"⚠ 拒绝：{x}", file=sys.stderr)
+    if a.out:
+        out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+        rows = _al.table_rows(pl, bt_pg, pack)
+        with open(out / f"{a.book}-{a.page}-对照表.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "旧字", "新字", "类别", "IoU", "标点锚", "专名锚", "说明"]); w.writerows(rows)
+        with open(out / f"{a.book}-{a.page}-□补字.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "u", "补的字"]); w.writerows(pl["fills"])
+        mv = []
+        newmap = {u: k for k, u in pl["map_after"].items()}
+        for iid, u, cell, st in cards:
+            nk = newmap.get(u)
+            mv.append([iid, u, cell, nk or "", "有裁定·不动" if u in decided else ("同格" if nk == cell else "要移")])
+        with open(out / f"{a.book}-{a.page}-卡.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["卡id", "u", "卡格", "新格", "处理"]); w.writerows(mv)
+        print(f"对照表、□补字、卡清单写到 {out}")
+    if pl["probs"]:
+        sys.exit(1)
+    if not a.write:
+        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages；推库另跑 db push --only）")
+        return
+    bak = led.path.with_name(led.path.name + ".bak-align-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    errs = verify(Ledger.load(a.book))
+    back = (Ledger.load(a.book).page(a.page) or {}).get("map") == {f"{led.book}:{k}": v for k, v in pl["map_after"].items()}
+    print(json.dumps({"写": 1, "备份": str(bak), "退回": f"cp {bak} {led.path}", "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    if errs or not back:
+        sys.exit(1)
+
+
+def _decided_and_cards(book: str, us: list[int]):
+    """页上这些 u 的人裁（level 不是 ai；AI 裁定可重生）和开着的卡。查不到库就当有（保守不退役）——返回 (有裁定的 u 集, [(卡id, u, 卡格, 状态)])。"""
+    from ..datastore.connect import connect
+    from .._cv import workspace_root
+    import yaml
+    root = workspace_root()
+    ws = None
+    if root is not None:
+        try:
+            ws = str(yaml.safe_load((Path(root) / "workspace.yaml").read_text(encoding="utf-8")).get("id"))
+        except Exception:  # noqa: BLE001
+            ws = None
+    if not ws or not us:
+        return set(us) if us else set(), []
+    vols = sorted({book, book.lstrip("0") or book})
+    dec: set[int] = set(); cards: list = []
+    try:
+        c = connect()
+        qv = ",".join(["%s"] * len(vols))
+        for i in range(0, len(us), 40):
+            ch = us[i:i + 40]
+            qu = ",".join(["%s"] * len(ch))
+            dec |= {int(u) for (u,) in c.execute(f"SELECT u FROM text_decision WHERE ws = %s AND book IN ({qv}) AND level <> %s AND u IN ({qu})", [ws] + vols + ["ai"] + ch).fetchall()}
+            cards += [(i_, int(u), cell, st) for i_, u, cell, st in c.execute(
+                f"SELECT item_id,u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND state = %s AND u IN ({qu})", [ws] + vols + ["open"] + ch).fetchall()]
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 查裁定／卡失败，保守当全部有裁定：{e}", file=sys.stderr)
+        return set(us), []
+    return dec, cards
+
+
 def cmd_init(a) -> None:
     from . import init_from_book_text
     from .source import load_json
@@ -946,6 +1039,16 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--book-text", default=None, metavar="仓")
     q.add_argument("--products", default=None, help="包产物根（<根>/<册>/char_decide），核三方字")
     q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("align-page", help="换页图后账和书文按页一起对齐（按列内顺序＋认字对位，列号整体平移；格号变、u 不变；缺省干跑，出对照表／□补字／要移的卡）")
+    q.add_argument("book", help="cv 册（如 28）")
+    q.add_argument("--page", type=int, required=True)
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--products", required=True, help="新包产物根（<根>/<册>/char_decide、cell_shrink 等）")
+    q.add_argument("--out", default=None, help="把对照表、□补字清单、卡清单写到这个目录")
+    q.add_argument("--by", default=None, help="经手人（写进账行）")
+    q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("rewrite-from-book-text", help="按 book-text 重写点名页的账行（撤回换包后同 u 换格／账有书无；要 main 包产物 --products；缺省只试算）")
@@ -1845,7 +1948,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

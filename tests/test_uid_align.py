@@ -1,0 +1,67 @@
+"""guji uid align-page：换页图后账和书文按页一起对齐（GM2 12-25）。"""
+from guji_manager.uid.align import nw_align, plan, table_rows
+from guji_manager.uid.ledger import Ledger, make_line, verify
+
+B = "28"
+
+
+def ledger(tmp_path, rows):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:{k}": u for k, u in rows.items()})])
+    return led
+
+
+def test_nw_wildcard_and_real_mismatch():
+    A = [("a", "甲"), ("b", "□"), ("c", "丙")]
+    Bx = [("x", "甲"), ("y", "乙"), ("z", "丙")]
+    pr, same = nw_align(A, Bx)
+    assert pr == [(0, 0), (1, 1), (2, 2)] and same == 2
+    pr, _ = nw_align([("a", "甲")], [("x", "乙")])
+    assert pr == []                                  # 两个不同实字不配
+
+
+def test_column_shift_fill_and_write(tmp_path):
+    # 书文 2–3 列 = 包 1–2 列（整体平移 -1）；2 列里有一个 □ 被包识出字
+    led = ledger(tmp_path, {"5:2:1": 10, "5:2:2": 11, "5:2:3": 12, "5:3:1": 20, "5:3:2": 21})
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□"), "5:2:3": (12, "丙"), "5:3:1": (20, "丁"), "5:3:2": (21, "戊")}
+    pk = {"5:1:1": "甲", "5:1:2": "乙", "5:1:3": "丙", "5:2:1": "丁", "5:2:2": "戊"}
+    r = plan(led, 5, bt, pk, decided_u=set())
+    assert r["probs"] == [], r["probs"]
+    assert r["shift"] == {-1: 2} and len(r["pairs"]) == 5
+    assert r["map_after"]["5:1:2"] == 11 and r["fills"] == [("5:2:2", "5:1:2", 11, "乙")]
+    led.append(r["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert verify(led2) == [] and led2.cell_of(11) == f"{B}:5:1:2"
+    rows = table_rows(r, bt, pk)
+    assert ["5:2:2", "5:1:2", "□", "乙", "改号", "", "", "", "按u；改字（□补字）"] in rows
+
+
+def test_rejects(tmp_path):
+    led = ledger(tmp_path, {"5:2:1": 10, "5:2:2": 11})
+    pk = {"5:1:1": "甲"}
+    # 书文有 u 的格没配上：整页拒
+    p = plan(led, 5, {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}, pk)
+    assert any("没配上" in x for x in p["probs"]) and p["lines"] == []
+    # 实字变：书文实字与包字不同
+    p = plan(led, 5, {"5:2:1": (10, "甲")}, {"5:1:1": "乙"})
+    assert any("实字" in x for x in p["probs"])
+    # 人裁丢：账里不在书文的号有人裁，要被退役
+    led2 = ledger(tmp_path / "b", {"5:1:1": 30, "5:2:1": 10})
+    p = plan(led2, 5, {"5:2:1": (10, "甲")}, {"5:1:1": "甲"}, decided_u={30})
+    assert any("人裁不能丢" in x for x in p["probs"])
+    # u 超过 u_max / 并入的号不能复活
+    p = plan(led, 5, {"5:2:1": (999, "甲")}, {"5:1:1": "甲"})
+    assert any("u_max" in x for x in p["probs"])
+
+
+def test_revive_gone_used_by_book(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:1:1": 50}, lineage=[]),
+                make_line(B, 0, None, {}, lineage=[{"u": 10, "gone": True}])])
+    # u10 gone；书文还在用它；账里该格现为 u50（错号）
+    r = plan(led, 5, {"5:1:1": (10, "甲")}, {"5:1:1": "甲"})
+    assert r["probs"] == [], r["probs"]
+    assert r["revived"] == [10] and r["gone"] == [50]
+    led.append(r["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert verify(led2) == [] and led2.cell_of(10) == f"{B}:5:1:1" and 50 in led2.retired() and 10 not in led2.retired()
