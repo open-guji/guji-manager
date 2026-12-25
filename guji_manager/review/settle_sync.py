@@ -327,6 +327,43 @@ def _fill_excluded(ws, vol, u) -> bool:
     return False
 
 
+def _pack_guard_doubt(d, vol, cell) -> str | None:
+    """包里该格（char_decide／seed_admit 页文件里 id＝<册>:<页:列:格>）的护栏标记：evidence.guard 属 conflict／never_match／open_set，
+    或 doubts 里有「护栏」字样，返回说明；没有返回 None；读不到包／页／格＝也返回说明（不能核就不关，GM3 12-25）。"""
+    from ..products_io import decide_page_dir
+    from .reasons import LIB_GUARDS
+    try:
+        pg = int(str(cell).split(":")[0])
+        f = decide_page_dir(Path(d), None, f"p{pg:04d}") / f"p{pg:04d}.json"
+        raw = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return "读不到包里这一页，核不了护栏"
+    want = f"{str(vol).zfill(2)}:{cell}"
+    found = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("id") == want:
+                found.append(o)
+            else:
+                for v in o.values():
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(raw)
+    if not found:
+        return "包里找不到这一格，核不了护栏"
+    for c in found:
+        ev = c.get("evidence") or {}
+        if ev.get("guard") in LIB_GUARDS:
+            return f"包里该格护栏 {ev.get('guard')}"
+        for w in c.get("doubts") or []:
+            if "护栏" in str(w):
+                return f"包里该格疑点 {w}"
+    return None
+
+
 def nod_settle_block(it: dict, ev: dict, hits: list[dict], text_of, ws: str | None = None) -> str | None:
     """已复核批里「用户点头」的 AI 夹注格事件能不能关卡（GM2／GM3 12-25）。全部满足才关，返回不关原因，能关返回 None：
     ①按（册＋u＋批名＋事件 id）逐格对上点头放行表（load_events 已核，事件带 nod 标记）；
@@ -365,7 +402,12 @@ def nod_settle_block(it: dict, ev: dict, hits: list[dict], text_of, ws: str | No
             return f"停落名单页：{why}"
         from ..ai_hold import _alt_col_of, _pack_vol_dir
         d = _pack_vol_dir(ws, vol)
-        if d is not None and _alt_col_of(d, str(it["cell"])):
+        if d is None:
+            return "找不到该册产物目录，核不了护栏／备选列"
+        g = _pack_guard_doubt(d, vol, it["cell"])
+        if g:
+            return g
+        if _alt_col_of(d, str(it["cell"])):
             return "备选切法列，暂不关"
     return None
 
