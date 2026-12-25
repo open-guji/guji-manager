@@ -1,1 +1,0 @@
-- pending-settle 认「用户口头更正」：事件 evidence.verbal_correction 写全 {msg_id, at, quote, char}（char＝该格字、逐格）才当可靠的时间，缺一样不关；只认人裁级。（GM2，KX 康熙増/增）
