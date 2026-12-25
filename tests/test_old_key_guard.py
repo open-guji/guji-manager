@@ -91,3 +91,18 @@ def test_push_pending_keeps_conflict_rows_and_writes_rest(monkeypatch, tmp_path)
     assert [b["id"] for b in res["old_key_conflicts"]] == ["evt_C_000001"]
     left = [json.loads(x)["id"] for x in (pend / "C.jsonl").read_text(encoding="utf-8").splitlines()]
     assert left == ["evt_C_000001"] and (pend / "C.jsonl.旧号重录.tsv").exists()
+
+
+def test_same_request_siblings_refused():
+    """整张单被按旧号再录：同单里已判重录 ≥2 条，同单其余（rekey 记录断了、认不出更早同票的）也拒；别的单不受影响。"""
+    def r(id, u, key, val, rid, kind="confirm"):
+        d = row(id, u, key, val, "C")
+        d["kind"], d["extra"] = kind, {"request_id": rid}
+        return d
+    new = [r("e1", 1457, "06:10:3:19", "別", "R1"), r("e2", 1500, "06:8:3:19", "別", "R1"),
+           r("e3", 6387, "06:41:3:12", "", "R1", kind="damaged"), r("e4", 7000, "06:50:1:1", "山", "R2")]
+    ex = G.index_rows([row("evt_A_000001", 1126, "06:10:3:19", "別", "A"), row("evt_A_000002", 1127, "06:8:3:19", "別", "A")])
+    got = {b["id"]: b for b in G.conflicts(new, {"06": ex})}
+    assert set(got) == {"e1", "e2", "e3"} and "同一张单" in got["e3"]["why"]
+    one = G.conflicts(new[:1] + new[2:], {"06": ex})          # 同单只有 1 条判重录：不连坐
+    assert [b["id"] for b in one] == ["e1"]
