@@ -35,14 +35,15 @@ def test_page_and_u_hit(lists, monkeypatch):
     assert LS.check(MJ, "1", 29, None) is None
 
 
-def test_missing_or_bad_file_blocks_four_books_only(lists, monkeypatch):
+def test_missing_or_bad_file_blocks_all_registered_books(lists, monkeypatch):
     pf, _uf = lists
     monkeypatch.setenv("GUJI_LAND_STOP", "list")
     pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\n", encoding="utf-8")        # 列数不够
     LS._cache.clear()
     for ws in (HS, HHS, SGZ, MJ):
         assert "一律不落" in LS.check(ws, "9", 1, 1)
-    assert LS.check(QTW, "9", 1, 1) is None
+    assert "不许当空名单" in LS.check(QTW, "9", 1, 1)      # 12-25 CV0：名单读不出／格式坏，登记过的书都停（原先只停四本）
+    assert LS.check("not-registered-ws", "9", 1, 1) is None
     pf.unlink()
     LS._cache.clear()
     assert "缺失" in LS.check(MJ, "1", 1, 1)

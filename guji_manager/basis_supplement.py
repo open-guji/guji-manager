@@ -231,6 +231,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     if not u.isdigit() or not vol or not ai or len(ai) != 1:
         return "拒收", "册／u／AI字（单字）填写不全", "", None
     u = int(u)
+    from . import land_stop as _ls
+    _stop = _ls.check_by_u(_ws_of(ctx), vol, u)
+    if _stop:
+        return "拒收", f"停落名单：{_stop}（按 u 补依据也拦；页核过、名单行撤掉后再补）", "", None
     if not expl or not src:
         return "拒收", "说明和出处都要有", "", None
     if cls in BC.NEEDS_QUOTE and not ("「" in expl and "」" in expl):
