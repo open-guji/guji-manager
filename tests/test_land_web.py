@@ -1045,3 +1045,32 @@ def test_open_cards_without_u_matched_by_cell(monkeypatch):
     ai = {"_level": "ai", "u": 4339, "_vol": "049", "a": "22:9:4", "ts": 1_766_448_000_000}
     assert "之后" in LW.ai_card_after(ai, cards)
     assert LW.ai_card_after({**ai, "a": "22:9:5"}, cards) is None
+
+
+def test_ruling_ts_uses_original_vote_time(monkeypatch):
+    """已有人裁的时刻用原票时刻（vts／vote_ts），不用行的落库时刻：用户 10:00 投、10:05 落库，会员 10:02 投的票是更新的一票，该落；
+    没有 vts 的老行仍按行 ts（让位）。代恢复、重写、补依据生成的行更晚，不能因为行新就算新票（用户 12-25 20:14Z「按最新的走」）。"""
+    import datetime as dt
+    def ms(s): return int(dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() * 1000)
+    monkeypatch.setattr(L, "may_land", lambda v: True)
+    monkeypatch.setattr(L, "is_member", lambda x: True)
+    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
+    item = {"id": "i1", "u": 19, "ver": 3, "state": "open"}
+    staff = _v(role="editor", voter="fake01HX", char="之", ts=ms("2026-12-25T10:02:00Z"))
+    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-25T10:05:00Z"}      # 行是 10:05 落库的
+    assert "让位" in L.classify(staff, "1", {"1"}, item, owner)                                 # 没有原票时刻：按行 ts，会员票显得更早
+    assert L.classify(staff, "1", {"1"}, item, {**owner, "vts": "2026-12-25T10:00:00Z"}) is None    # 原票 10:00 → 会员 10:02 更新，落
+    assert "让位" in L.classify(staff, "1", {"1"}, item, {**owner, "vts": "2026-12-25T10:03:00Z"})  # 原票 10:03 更晚 → 让位
+    assert L.ruling_ts({"ts": "T1", "vts": None}) == "T1" and L.ruling_ts(None) == ""
+
+
+def test_reader_and_anon_votes_still_never_override_owner(monkeypatch):
+    """会员（editor 等）票按最新的走之后，读者票仍不盖本人人裁（待核）、匿名号的票与已有人裁不一致不覆盖。"""
+    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
+    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
+    reader = _v(role="reader", voter="fake01HX", char="之", ts=4102444800000)                   # 晚多少都一样
+    assert L.reader_vs_owner(reader, owner) and "待核" in L.reader_vs_owner(reader, owner)
+    monkeypatch.setattr(L, "may_land", lambda v: True)
+    anon = _v(voter="0123456789abcdef", char="之", ts=4102444800000)
+    item = {"id": "i1", "u": 19, "ver": 3, "state": "open"}
+    assert L.classify(anon, "1", {"1"}, item, owner)                                            # 匿名号的票不落（不覆盖人裁）
