@@ -485,11 +485,15 @@ def test_guard_ref_exempt(monkeypatch):
     monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS", raising=False)
     dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
     assert guard_ref_exempt(dt0) is None                  # 认不出 ws＝全关
-    assert guard_ref_exempt(dt0, ws="988g25ri0x") == "dt"           # 三史（后汉书）开放 dt
-    assert guard_ref_exempt(dt0, ws="988g89tszv") == "dt"           # 汉书
+    # 12-25 08:34Z CV0 令：三史五组豁免临时全关（默认空表）；要开回改 GUARD_EXEMPT_OPEN
+    assert guard_ref_exempt(dt0, ws="988g25ri0x") is None           # 三史（后汉书）暂关
+    assert guard_ref_exempt(dt0, ws="988g89tszv") is None           # 汉书
     assert guard_ref_exempt(dt0, ws="995ejelvk0") is None           # 全唐文：没开
     monkeypatch.setenv("GUJI_WORKSPACE", "/x/988g44mdch-san-guo-zhi-wen-yuan-ge")
-    assert guard_ref_exempt(dt0) == "dt"                            # ws 取环境变量工作区目录名（三国志）
+    assert guard_ref_exempt(dt0) is None                            # 三国志也关
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt")             # 环境变量仍可对回放／评测打开
+    assert guard_ref_exempt(dt0) == "dt"
+    monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS")
     monkeypatch.delenv("GUJI_WORKSPACE")
     kou = Cell(id="v:1:1:10", char="國", ref="國", ref_op="equal", cands=[["國", .999], ["園", .985]], evidence={"guard": "conflict"})
     assert guard_ref_exempt(kou, ws="988g25ri0x") is None           # kou 不开

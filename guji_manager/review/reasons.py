@@ -429,7 +429,9 @@ def _iron_near(c: Cell) -> bool:
 #: 回放／评测可用环境变量 `GUJI_GUARD_EXEMPT_GROUPS=dt,rr`（逗号分隔，对所有书）覆盖此表。
 #: 后四组样本小（rr 8、wyu 6、yr 3、wm 1 格），累计看图表与关组办法见 ai-team domain/CV/CV4/3a护栏放宽-1225/分组累计表.md。
 SANSHI_WS = ("988g25ri0x", "988g44mdch", "988g89tszv")     # 后汉书、三国志、汉书
-GUARD_EXEMPT_OPEN: dict = {w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
+#: 12-25 08:34Z CV0 令：三史五组豁免临时全关（CV3 剔本格刻例重比、cv 能标出自证之前不开）；要开回：把下一行换成注释里的写法。
+#: 原写法：{w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
+GUARD_EXEMPT_OPEN: dict = {}
 
 
 def _ws_of_products(products_dir) -> str | None:
