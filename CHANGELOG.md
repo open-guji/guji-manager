@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.168] - 2026-12-25
+
+> 发版说明（GM2）：0.8.168 ＝ dev 头整体。要点：①字形库入库加两道闸（自动入库与 ops/admit_cells 共用）：首次入库的字（本库一例都没有）只能用户定，有人裁来源的也不例外；跟随格不入库；被挡的只记跳过账、不记已消费，每轮重判；放行表 tools/dianjiao/ai_hold/首次字放行.tsv（ws、字、依据）；脉经 24 字、史記 12 字回放会被挡，字表在 ai-team 之外的项目文件夹 GM2；②admit_cells 改标列「旧→新」，--u 只认人裁级；③刻形／两路盲看通道写 AI 放行事件要带 basis_class（6afa6932）；④字形库自动落库「现在进不去」的不记已消费、入库后读回。
+
+- 字形库自动落库不再把「现在进不去」的事件记已消费（框对不上、待改绑、借库同号、备选切法闸等改记跳过账）；入库后读回库里的字，不符的不记账；admit_cells 加写前备份、读回、首次字拒绝、--u-file。
+- 字形库入库加两道闸（`feedback/admit_gates.py`，自动入库与 `ops/admit_cells` 共用）：首次入库的字（本库一例都没有）须在 `tools/dianjiao/ai_hold/首次字放行.tsv` 或 `--allow-first-time`；跟随格名单里的格不当新刻例，名单读不到就报错。被挡的事件只记跳过账、不记已消费，每轮重判，放行后当轮入库。`admit_cells` 干跑列「改标（旧→新）」，`--u` 只认 level=human 的最晚 confirm，写前备份、写后读回。重新带回被撤回的 94f7b2d7。
+- 刻形（carved_form）与两路盲看（blind2）通道写 AI 放行事件，现在还要有结构化 `basis_class` 的看图以外依据（文意／全书固定写法／整理本同字／机器首选同字等），只靠看图一律不放、挂网站待审（用户 12-24 13:44 PST「AI 只看图认字不算放行依据」，GUJI-878）。落书文那边本来就拦，这里让写事件也一致；紧急放行 `GUJI_VISION_ONLY_WRITE_OK=<理由>`。（GM2）
+- admit_gates 改用 importlib 晚绑定读 ai_hold／consumers／follow_mark，避免 1a23bf9b 把它拉进 30 模块的 import 环（dev 头 test_import_cycles 红，发版时修）。
+
 ## [0.8.167] - 2026-12-25
 
 > 发版说明（GM2）：0.8.167 ＝ dev 头整体。要点：①AI 字补 □ 与整理本字／机器首选是登记同义异体对时，文意、多数票不放，挂待审（异体照字形）；②uid align-page（换页图后账和书文按页对齐，**只许干跑**：--write 要设 GUJI_ALIGN_PAGE_WRITE_OK=<用户答复出处> 才写，用户答复前不要设）、uid clean-alias（缺省只列）、uid retarget-into（缺省干跑，同一道写闸）；③land-web 轮询跳过测试书 id。

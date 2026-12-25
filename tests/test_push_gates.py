@@ -467,11 +467,13 @@ def test_admit_cells_pick_events():
     from types import SimpleNamespace as NS
     from guji_manager.ops.admit_cells import pick_events
 
-    mk = lambda i, ts, u, book="2", kind="confirm": NS(id=i, ts=ts, kind=kind, target=NS(book=book, anchor={"u": u}))
+    mk = lambda i, ts, u, book="2", kind="confirm", lv="human": NS(id=i, ts=ts, kind=kind, payload={"level": lv}, batch="", target=NS(book=book, anchor={"u": u}))
     evs = [mk("a", "t1", 5), mk("b", "t2", 5), mk("c", "t1", 6), mk("d", "t3", 5, kind="note"), mk("e", "t1", 5, book="3")]
     assert [e.id for e in pick_events(evs, ids=["c"])] == ["c"]
     got = {e.id for e in pick_events(evs, book="02", us={5, 6})}
     assert got == {"b", "c"}
+    evs.append(mk("f", "t9", 5, lv="ai"))                       # 更晚的 AI 票不能顶掉人裁（--u 只认 level=human）
+    assert {e.id for e in pick_events(evs, book="02", us={5, 6})} == {"b", "c"}
 
 
 def test_evicted_repush_void_record_exempts_only_listed(repo, conn):

@@ -27,6 +27,56 @@ from .._cv import EventLog, replay_key
 CONSUMER_IDS = ("glyphdb_admit", "glyph_audit")
 NOTE = "db sync 自动落库"
 
+#: 消费者说「这条不进库」且属于终局的原因：照旧记已消费。其余原因（备选切法闸、借库同号、框重、框对不上、待改绑…）是「现在进不去、
+#: 条件变了还能进」，不记已消费，记跳过账（12-25 GM2：史記 13 格人裁记「已入库」而刻例仍是旧字，10-31 起到 12-23 都有）。
+FINAL_REASONS = frozenset({
+    "no_glyph_lib", "no_lib_batch", "叠格不入库", "印章遮挡", "表格格暂缓", "已有更晚人裁", "已撤样本", "已撤（撤例行）",
+    "AI不覆盖人裁", "同义异体AI看图待核池", "AI只看图无其他依据不入刻例",
+})
+
+
+def retry_reasons(reasons: dict[str, str]) -> dict[str, str]:
+    """消费者给的不进库原因里，不属终局的（要重试的）。"""
+    return {i: w for i, w in (reasons or {}).items() if w not in FINAL_REASONS}
+
+
+def _lib_char(db_path, event) -> str | None:
+    """库里这格实例现在的字（读回用）；没有实例或读不到 → None（不判）。"""
+    from .._cv import GlyphDB, glyph_db_path
+    from .consumers import db_id_for
+    db = GlyphDB(str(glyph_db_path(db_path)))
+    try:
+        row = db.conn.execute("SELECT char FROM admissions WHERE instance_id=?", (db_id_for(db, event.target.key),)).fetchone()
+        return (row[0] if row else None) or None
+    finally:
+        db.close()
+
+
+def readback_mismatch(pairs, skip: set[str], db_path=None, lib_char=None) -> dict[str, str]:
+    """入库后读回：每格取最晚一条要入库的人裁，库里该格实例的字（有实例才判）≠ 事件的字 → {事件号: 原因}。
+    这类事件不记已消费（改标没成功就不许记账）。"""
+    from .._cv import fold_compat
+    from .consumers import _unmojibake
+    from .levels import counts_as_pin
+    lib_char = lib_char or _lib_char
+    last: dict[str, object] = {}
+    for e, _d in pairs:
+        if e.id in skip or e.kind != "confirm" or (e.payload or {}).get("v", "confirm") != "confirm" or not counts_as_pin(e):
+            continue
+        last[e.target.key] = e                      # pairs 已按时间序：后写的覆盖前面的
+    bad: dict[str, str] = {}
+    for key, e in last.items():
+        shape = fold_compat(_unmojibake((e.payload or {}).get("shape") or (e.payload or {}).get("char")))
+        if not shape:
+            continue
+        try:
+            cur = lib_char(db_path, e)
+        except Exception:      # noqa: BLE001 —— 读不到库不判
+            continue
+        if cur and cur != shape:
+            bad[e.id] = f"读回字不符：库里{cur}、人裁{shape}"
+    return bad
+
 
 def enabled() -> bool:
     return os.environ.get("GUJI_AUTO_ADMIT", "1") != "0"
@@ -149,7 +199,9 @@ def pending_pairs(log: EventLog, table) -> dict[str, list]:
         done = log.consumed_ids(consumer)
         pend = [e for e in evs if e.id not in done]
         if consumer == "glyphdb_admit" and skips:
-            pend = [e for e in pend if e.id not in skips or skips[e.id].get("sig") != _ledger_sig(log, *_cell_of(e))]
+            from .admit_gates import RECHECK_REASONS
+            pend = [e for e in pend if e.id not in skips or skips[e.id].get("sig") != _ledger_sig(log, *_cell_of(e))
+                    or str(skips[e.id].get("reason") or "").split("（")[0] in RECHECK_REASONS]
         out[consumer] = [(e, d) for e in pend for d in table.destinations(e) if d.consumer == consumer]
     return out
 
@@ -183,9 +235,22 @@ def admit_pending(log: EventLog | None = None, *, dry_run: bool = False, consume
             if not pairs:
                 out[consumer] = {"marked": 0, "left": [], "skipped_stale": len(stale_ids), "skipped_stale_ids": stale_ids}
                 continue
+            gate_why: dict[str, str] = {}
+            if consumer == "glyphdb_admit" and consumers is None:     # 测试替换消费者时不过闸
+                from .admit_gates import gate
+                all_pairs = pairs
+                pairs, gate_why = gate(pairs, consumer_kw.get("db_path"))
+                if gate_why:
+                    record_skips(log, {e.id: e for e, _ in all_pairs if e.id in gate_why}, gate_why)
+                if not pairs:
+                    out[consumer] = {"marked": 0, "left": [], "gated": gate_why}
+                    continue
             res = fns[consumer](pairs, **consumer_kw)
             bad = _failed_ids(consumer, pairs, res.errors)
             skip_why = {i: w for i, w in (getattr(res, "skip_ids", None) or [])}
+            if consumer == "glyphdb_admit":
+                skip_why.update(retry_reasons(getattr(res, "reasons", None)))
+                skip_why.update(readback_mismatch(pairs, set(skip_why) | bad, consumer_kw.get("db_path")))
             if skip_why:
                 record_skips(log, {e.id: e for e, _ in pairs if e.id in skip_why}, skip_why)
             seen: dict = {}

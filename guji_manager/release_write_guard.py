@@ -61,6 +61,10 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     ch = p.get("shape")
     if not ch:
         return None
+    if p.get("basis") in ("carved_form", "blind2"):      # 只看图的通道：用户 12-24 13:44 PST「AI 只看图认字不算放行依据」，本通道过了自己的核还要有看图以外的依据
+        why = vision_only_write_problem(p)
+        if why:
+            return why
     if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
         return carved_form_problem(p)
     if p.get("basis") == "jiazhu_song":     # 夹注校勘小字「宋」单独放行（CV0 12-24 四条件；第四条 CV4 12-24 改判法）：条件不全、没开关都不放
@@ -170,6 +174,30 @@ def jiazhu_song_problem(key: str, p: dict) -> str | None:
 #: 刻例来路里算「用户本人裁」的几类（CV0 12-24 775）：整簇点选（页上展示过的格）、卡片亲自看判的、脚本重落锚按原裁定且同字。
 #: 不算：点错页默认写入、卡片抽样推到整批的、重落锚对不上原裁定／查不到、待重问的疑错格。回查来源事件由写事件的脚本做，闸只认它填的 how。
 CARVED_HUMAN_HOW = frozenset({"cluster_pick", "card_self_judged", "anchor_replay_same_char"})
+
+
+def vision_only_write_problem(p: dict) -> str | None:
+    """刻形／两路盲看通道写 AI 放行事件前的总闸（用户 12-24 13:44 PST「AI 只看图认字，算不算放行的依据：不算」，GUJI-878；GM2 12-25）：
+    看图、刻形、两路盲看都算只看图；事件另须有结构化 ``basis_class`` 的看图以外依据（文意／全书固定写法／整理本同字／机器首选同字…，见 ``ai_hold.basis_class_backed``），
+    没有就不放、挂网站待审（落书文那边 ``vision_only_unbacked`` 本来就拦，这里让写事件也不放）。用户逐批点过头的批（汉书书名 72 格等）已写、不在此列；
+    要放行须 ``GUJI_VISION_ONLY_WRITE_OK=<理由>``。"""
+    import os
+    if os.environ.get("GUJI_VISION_ONLY_WRITE_OK"):
+        return None
+    from . import basis_class as BC                 # 叶子模块；不导入 ai_hold（会成环）。整理本／机器首选同字这里按事件自带的值核，落书文时 ai_hold 再对着现行包核一遍
+    bc, ch = p.get("basis_class"), p.get("shape")
+    if BC.valid_class(bc):
+        if bc == BC.REF_SAME:
+            ok = bool(p.get("ref") and p.get("ref") == ch)
+        elif bc == BC.MACHINE_SAME:
+            ok = bool(p.get("machine") and p.get("machine") == ch)
+        elif bc in BC.NEEDS_SOURCE:
+            ok = bool(re.search(r"[/\\]|\.(?:tsv|png|jpe?g|md|json|pdf|txt)\b|cmsg_\w+|evt_\w+|GUJI-\d+", str(p.get("basis_note") or ""), re.I))
+        else:
+            ok = True
+        if ok:
+            return None
+    return "只靠 AI 看图（刻形／两路盲看）不算放行依据（用户 12-24，GUJI-878）：没有 basis_class 的看图以外依据，不放，挂网站待审"
 
 
 def carved_form_problem(p: dict) -> str | None:

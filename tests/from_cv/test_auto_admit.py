@@ -146,3 +146,18 @@ def test_stale_evict_of_later_human_instance_is_skipped(tmp_path, monkeypatch):
     assert len(keep) == 3
     monkeypatch.setenv("GUJI_AUTO_ADMIT_STALE_GUARD", "0")
     assert split_stale(pairs, str(tmp_path / "g.db"))[1] == []
+
+
+def test_gated_skip_is_rechecked_each_run(tmp_path):
+    """首次字闸挡下的事件只记跳过账；账版本没变，下一轮仍重判（放行后当轮能入库）。"""
+    from guji_manager.feedback.auto_admit import pending_pairs, record_skips
+    from guji_manager.feedback.admit_gates import FIRST_TIME
+    from guji_manager._cv import RouteTable
+    log = _log(tmp_path)
+    table = RouteTable.load(log.root / "routes.yaml")
+    evs = {e.id: e for e in log.iter_all()}
+    ids = list(evs)
+    record_skips(log, {ids[0]: evs[ids[0]]}, {ids[0]: f"{FIRST_TIME}（甲）"})
+    record_skips(log, {ids[1]: evs[ids[1]]}, {ids[1]: "框重"})            # 普通跳过：账没变就不重试
+    got = {e.id for e, _ in pending_pairs(log, table)["glyphdb_admit"]}
+    assert ids[0] in got and ids[1] not in got
