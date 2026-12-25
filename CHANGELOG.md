@@ -6,6 +6,14 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.147] - 2026-12-25
+
+> 发版说明（GM2）：小版。①AI不落格：脉经第 6 册换包新格 236 个（u10546–10781，□ 待审，人审定字后可删；15672c80）、claude-zuzi 批没经 GM3 复核的 7 格（93cfbd94，随这笔一起带进）②停落名单撤三国志 1:102、13:78（用户 12-24 17:04 PST 同意，9b2f9857）③已复核批脉经 V-mj-ctx-1225m 3 格补□（11cb74d1）④补依据命令改调 ai_hold.backing_verdict，不留两份判断（01f7753c）；老事件 book 字段写成书 ID 时从格键取册号（535b5bdc）。⑤打包与配置：config/*.json 等漏进 package-data，装好的包里没有 blank_pages.json（0.8.146 空白页登记在安装环境没生效），现已补；config 每个文件必须进包的测试、auto_land_hold 读不到就不自动落、通假表为空时补依据命令不写（SGW 73ef95a6、GM4 93642d23）；页型写入时查 cv 版本（f1303f8f）。**已知未解（0.8.148）：tools/dianjiao/ai_hold 下的拦截表不在包里，非可编辑安装时静默当空；land-web 是 pip install -e 不受影响。**cv 钉不变（v0.12.33）。
+
+- `guji basis-supplement`：老事件 `target.book` 误写成书 ID（汉书 R-hanshu-gemini-maj-1220，26 册 93 格）时容错：改从格键首段（4 段）或 anchor.vol／book 取册，仍逐项核 u、现字、AI 字；取不出册的单列不写；补写件写正确册号并在 payload.vol_from 注明取法。不改老事件。
+打包修复：pyproject package-data 加 config/*.json、*.toml、*.tsv。此前 blank_pages.json、zero_text_known.json、auto_land_hold.json、non_variant_pairs.json、pair_clf_stopped.json 没进安装包（装好的 manager 读不到，0 字页闸的空白页登记、已知 0 字页清单一直是空）。
+- 装包缺 config 文件时不再漏拦（SGW 12-25 查出 0.8.146 及以前安装包缺 auto_land_hold／non_variant_pairs／pair_clf_stopped／blank_pages／zero_text_known）：`auto_land_held` 读不到暂缓表＝不自动 land（原来当空表放过）；`basis-supplement` 通假／异义表读不到或为空＝一律不写（原来通假那一条被跳过）；新增 CI 测试 `tests/test_package_config_files.py`：config 下每个文件都必须被 pyproject package-data 收进安装包，逐个比对，不手写名单。
+
 ## [0.8.146] - 2026-12-25
 
 > 发版说明（GM2）：小版。①口头更正关单：pending-settle 认「用户口头更正」（evidence.verbal_correction 写全消息号、时间、原话、字才关；0afa9779，KX 康熙 増/增 61 张卡用）；events route 缺省只演练、全入要明写 --all（be860ac5）②无 role 老票缺省不落、本人票照落，网页票非本人匿名号不升 human 并记投票人，拆 voter↔web_votes import 环（2bd3e112、d2898c75、d7ae27df、d02a6595；GUJI_NOROLE_OLD_LAND=1 可放开）③补依据：补写件事件 id 带汉字或过长时改 ASCII 短哈希（65c24c89，SJ 13 格卡在这）；共用判断函数 backing_verdict（干跑工具用）④uid：撤销误退役时别名行同次换号、有待审卡不动、数不符拒写（72bc0811）；故意退的空白页不当空行回退（6b09773f）；拼整册包命令（157a1db2）⑤殿本改现字闸（缺省关，ai_overwrite_wenyi_books 空列表；431f3b4f 等）⑥登记全上古文 001 第 27 页空白页（SGW 1188994a）；停落名单加回三国志 6:112、7:185（3784d09c）。未带：删行闸、停落名单撤三国志 1:102／13:78（9b2f9857）、已复核批脉经 3 格补□（11cb74d1）、补依据命令改调 backing_verdict（01f7753c）。cv 钉不变（v0.12.33）。

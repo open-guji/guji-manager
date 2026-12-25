@@ -42,8 +42,30 @@ def read_list(path) -> list[dict]:
         return [{k: (v or "").strip() for k, v in r.items()} for r in rd if any((v or "").strip() for v in r.values())]
 
 
-def _ev_vol(e) -> str:
-    return _vol(getattr(e.target, "book", None) or "")
+def _ws_of(ctx):
+    return getattr(ctx, "ws", None)
+
+
+def _ev_vol(e, ws: str | None = None) -> str:
+    """事件的册号。老事件 book 字段误写成书 ID（ws）时（汉书 R-hanshu-gemini-maj-1220，WYG 12-25）改从别的字段取：
+    格键首段（4 段「册:页:列:格」）、anchor.vol／book；取不出返回 ""（单列不写，不猜）。"""
+    book = str(getattr(e.target, "book", None) or "")
+    if ws and book and book == str(ws):
+        return _vol_from_fields(e) or ""
+    return _vol(book)
+
+
+def _vol_from_fields(e) -> str | None:
+    key = str(getattr(e.target, "key", None) or "")
+    parts = key.split(":")
+    if len(parts) >= 4 and parts[0].isdigit():
+        return _vol(parts[0])
+    anc = getattr(e.target, "anchor", None) or {}
+    for k in ("vol", "volume", "book"):
+        v = str(anc.get(k) or "")
+        if v.isdigit():
+            return _vol(v)
+    return None
 
 
 def _same_vol(a, b) -> bool:
@@ -172,12 +194,12 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     from .ai_hold import _SRC_OK
     if cls in BC.NEEDS_SOURCE and not _SRC_OK.search(src):
         return "拒收", "用户定口径的出处要含文件路径或消息号（原话出处）", "", None
-    mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
+    mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
     if not ais:
-        nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is None and event_level(e) == "ai"
+        nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is None and event_level(e) == "ai"
                and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
         if nou:
             return "跳过", f"因没 u 跳过：该册有 {len(nou)} 条没有 u 的 AI 事件（AI字同）；先跑 guji uid anchor-fill --ai 补 u，再补依据", "", None
@@ -211,22 +233,16 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
     tj = _tongjia_chars()
     keep_only = False
-    if ai in tj and cls == BC.MACHINE_SAME and mach == ai and cur == ai:
-        keep_only = True                              # 通假表字、书文已落＝AI 字＝机器首选：只保留不新放（CV0 12-25 最终口径）
-    elif ai in tj and cls in (BC.REF_SAME, BC.MACHINE_SAME):
-        return "跳过", f"「{ai}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字，两样齐", old.id, None
     if ai in tj and cls == BC.WENYI and mach != ai:
         return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        # 整理本同字／机器首选同字能不能收：和到期干跑、首发检查共用 ai_hold.backing_verdict（GM3 12-25，GM2 要求不留两份内联逻辑）
+        from . import ai_hold as H
         cands = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u)
-        close = [c for c in (cands or []) if c != ai and (_variant(ai, c) or _tongjia_pair(ai, c))]
-        if close:
-            # CV0 12-25：候选前 4 里有登记异体、机器首选＝AI 字、且书文已落这个字的，标「只保留不新放」（landed_only＋keep_only），到期不退；
-            # 没落字（含未首发册）的不标、照旧不收；通假对字同样可标（CV0 最终口径）
-            if cls == BC.MACHINE_SAME and mach == ai and cur == ai:
-                keep_only = True
-            else:
-                return "跳过", f"现行包机器候选前 4 里有「{'、'.join(close)}」（与「{ai}」是登记异体或通假对字）：{cls}不收，请书线看图重判", old.id, None
+        vd = H.backing_verdict(cls, ai, cur, ref, mach, cands, variant=_variant, tongjia_chars=tj, tongjia_pair=_tongjia_pair)
+        if not vd["ok"]:
+            return "跳过", vd["reason"], old.id, None
+        keep_only = vd["landed_only"]
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     landed_only: dict = {}
@@ -264,7 +280,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         pl.pop("ref", None)               # 手填的整理本字不当依据；包里取不到就不留
     if mach and cls == BC.MACHINE_SAME:
         pl["machine"] = mach
-    return "写", "", old.id, {"old": old, "payload": pl}
+    fixed = _ev_vol(old, _ws_of(ctx)) if str(getattr(old.target, "book", "")) == str(_ws_of(ctx) or "\0") else None
+    if fixed:
+        pl["vol_from"] = f"老事件 book 字段是书 ID，册号按格键／anchor 取得：{fixed}"
+    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed}
 
 
 #: 决定接口（worker service/decision.ts ID_RE）的 id 规则：ASCII、≤80 字符。老批名带汉字／过长时补写件的 id 用批名短哈希代替
@@ -298,8 +317,14 @@ def _write_check(log, e) -> str | None:
         return f"校验器出错：{ex}"[:200]
 
 
+def _require_tongjia_table() -> None:
+    if not _tongjia_chars():
+        raise SystemExit("✗ 通假／异义表（non_variant_pairs）读不到或为空：补依据的通假字那一条没法核，一律不写。装包缺 config/non_variant_pairs.json？请升到带 package-data 修复的 manager（0.8.147）")
+
+
 def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | None = None, now: str | None = None) -> list[dict]:
     from ._cv import make_event
+    _require_tongjia_table()
     now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     events = list(log.iter_all())
     res, new_evs, seq_of = [], [], {}
@@ -315,7 +340,8 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
             if b not in seq_of:
                 seq_of[b] = log.latest_seq(b)
             seq_of[b] += 1
-            e = make_event(b, seq_of[b], "confirm", old.target, plan["payload"], actor=old.actor, ts=now)
+            _tg = old.target.model_copy(update={"book": plan["book"]}) if plan.get("book") else old.target      # 老事件 book 写成书 ID：补写件写正确册号
+            e = make_event(b, seq_of[b], "confirm", _tg, plan["payload"], actor=old.actor, ts=now)
             _sid = safe_event_id(b, seq_of[b])
             if _sid != e.id:
                 e = e.model_copy(update={"id": _sid})
@@ -332,7 +358,7 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                     "basis_class": r.get("basis_class", ""), "结果": outc, "原因": why, "老事件": oid, "新事件": nid})
     _sess.__exit__(None, None, None)
     if apply and new_evs and hasattr(ctx, "recheck"):
-        need = {_ev_vol(e) for e in new_evs if (e.payload or {}).get("basis_class") in (BC.REF_SAME, BC.MACHINE_SAME)}
+        need = {_vol(getattr(e.target, 'book', None) or '') for e in new_evs if (e.payload or {}).get("basis_class") in (BC.REF_SAME, BC.MACHINE_SAME)}
         bad = ctx.recheck(need) if need else []
         if bad:
             raise SystemExit("✗ 写之前再核包：" + "；".join(bad) + "。一条都没写；请先取现行包再跑")

@@ -210,3 +210,13 @@ def test_remove_pages_and_roster_with_guanxian():
     assert added == {"roster": [1]}
     n3, added3 = PKD.merge_into_yaml(text2, {"table": [1]})          # 其余页型一页一种
     assert added3 == {}
+
+
+def test_yaml_cv_pin_guard(tmp_path):
+    from guji_manager.cli_pagekinds_detect import _yaml_cv_pin, NEED_CV
+    f = tmp_path / "05.yaml"
+    f.write_text('id: 05\ncv_version: "0.11.23"   # x\n', encoding="utf-8")
+    assert _yaml_cv_pin(f) == (0, 11, 23) and _yaml_cv_pin(f) < NEED_CV
+    f.write_text('cv_version: "0.12.33"\n', encoding="utf-8")
+    assert _yaml_cv_pin(f) >= NEED_CV
+    assert _yaml_cv_pin(tmp_path / "none.yaml") is None

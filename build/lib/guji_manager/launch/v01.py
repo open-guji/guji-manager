@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""一册出 v0.1：判停 → 收口单 → 导出 → book-text 加章 → 校验，一条命令串起来。
+
+全唐文 004（2026-11-08）手工走 S4 收口＋S14 入库时，要串 6～7 个脚本、手改 book-text 三个文件；
+本脚本把能机器做的都做了（含第五步产物 `guji output export md`＋`guji pipeline collate`，原 Step9，close-check 第 12 项要），只在两处停下：
+  1. 判停：待审格里有「算法再处理」类（切分对位、切分缺陷、列宽出带……）就停，列出格号、按页归并，
+     不往下导出——这正是 S4「还有算法再处理就不出 v0.1」。
+  2. 推东西（中心库、R2、book-text 远端、网站）一律不做，末尾打印要跑的命令。
+
+用法（cv 的 venv；PYTHONPATH 带 guji-manager；沙箱产物根）：
+  GUJI_PRODUCTS_DIR=<沙箱> python guji launch prepare（本模块） -w <工作区> --book 004 --label <main 包标签> \
+      --book-text <book-text 检出> --title 卷三至卷六 [--gate-only] [--force]
+
+产出 <工作区>/reports/<册>/_v01/：cells.tsv、summary.json、交接单.md（剩余格默认全「留人审」，
+Sheldon 11-05 定收口单只有 放行／留人审／算法再处理 三去向，机器没把握的格预选留人审）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+# 这些原因是切分／版面的毛病，算法能修（改册配置、格位表、换 cv），出 v0.1 前要再跑一轮
+ALGO = {"seg_defect", "col_width_out_of_band", "machine_changed"}
+# 参校本没对齐（用户 12-24 13:45 PST「改为只算待审、不挡首发」）：只算待审、留人审，不判停；条数单列在汇总里（算进待审率，不悄悄消失）
+UNALIGNED = {"seg_col_unaligned", "seg_page_unaligned"}
+UNALIGNED_FATE = "留人审（参校未对齐，只算待审）"
+# 单页零星残留（用户 12-08 同意）：同页算法再处理格 ≤ SOFT_MAX 且全是 seg_defect（空页墨点、残缺字）→ 转留人审，不判停；
+# 整页整列没对位（seg_col_unaligned／seg_page_unaligned 等）或同页多格仍判停
+SOFT_MAX = 3
+
+
+def first_entry_rows(rows: list) -> list:
+    """第一次进库的字：lib_missing 且本书库 0 例（detail 以 all_zero 开头）。2c 判停要求清零（12-15 复盘）。"""
+    return [x for x in rows if x["reason"] == "lib_missing" and str(x.get("detail", "")).startswith("all_zero")]
+
+
+def lib_count_fn(ws: Path, text_id: str):
+    """本书刻例数：优先中心库导出的 glyph_store/exemplars.jsonl（不含借库），没有再读 glyph.db。"""
+    home = Path(os.environ.get("GUJI_DATA_HOME", Path.home() / ".guji-data"))
+    ex = home / os.environ.get("GUJI_DATA_BRANCH", "main") / text_id / "output/glyph_store/exemplars.jsonl"
+    if ex.exists():
+        n = Counter(json.loads(l)["char"] for l in ex.open(encoding="utf-8") if l.strip())
+        return (lambda ch: n.get(ch, 0)), ex
+    db = ws / "output/glyph.db"
+    return None, (db if db.exists() else None)
+
+
+def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
+    from guji_manager.review import reasons as RS
+    from guji_manager.review.pending_reason import specs
+    fn, src = lib_count_fn(ws, text_id)
+    if src is None:     # 没有字形库：反推会把字类格标成 stage_missing、ref_ocr_diff 等也可能标偏（真库下第一命中是 lib_sparse_dissent，CV4 12-24）
+        if os.environ.get("GUJI_V01_ALLOW_NO_GLYPHDB") != "1":
+            raise SystemExit(f"✗ {book}：没有字形库（exemplars.jsonl／{ws / 'output/glyph.db'}），待审原因不可靠，不写。"
+                             "先 `guji db pull -w <工作区>` 带上字形库；确无字形库才设 GUJI_V01_ALLOW_NO_GLYPHDB=1（报表标「原因不可靠」）。")
+        print(f"⚠ {book}：缺字形库，待审原因不可靠（GUJI_V01_ALLOW_NO_GLYPHDB=1）", file=sys.stderr)
+    if fn is not None:
+        RS.lib_counts = lambda _p: fn
+    sp = specs()
+    cells = RS.book_cells(products, book)
+    doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
+    res = RS.reasons_for_pending(doc, products, book, glyph_db=src)
+    rows = []
+    for cell, (r, d) in sorted(res.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(":")]):
+        s = sp.get(r) or sp.get(r.value) or {}
+        g = (lambda k: s.get(k) if isinstance(s, dict) else getattr(s, k, None))
+        c = cells.get(cell.split(":", 1)[1]) or cells.get(cell)
+        rows.append({"cell": cell, "reason": r.value, "category": str(g("category") or ""),
+                     "owner": str(g("owner") or ""), "detail": d or "",
+                     "char": (c.char or "") if c else "", "ref": (c.ref or "") if c else "",
+                     "fate": "算法再处理" if r.value in ALGO else (UNALIGNED_FATE if r.value in UNALIGNED else "留人审")})
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "cells.tsv").open("w", encoding="utf-8") as f:
+        f.write("cell\tpending_reason\tcategory\towner\tdetail\tchar\tref\t去向\n")
+        for x in rows:
+            f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
+    if os.environ.get("GUJI_V01_ALIGN_GATE") == "1":        # 缺省关（首发口径要用户定）：未对位·待审的页（列）转留人审
+        align_relief(products, book, rows)
+    pg = defaultdict(list)
+    for x in rows:
+        if x["fate"] == "算法再处理":
+            pg[x["cell"].split(":")[1]].append(x)
+    for xs in pg.values():
+        if len(xs) <= SOFT_MAX and all(x["reason"] == "seg_defect" for x in xs):
+            for x in xs:
+                x["fate"] = "留人审（单页零星切分残留）"
+    algo = [x for x in rows if x["fate"] == "算法再处理"]
+    unal = [x for x in rows if x["reason"] in UNALIGNED]
+    by_page = defaultdict(list)
+    for x in algo:
+        by_page[int(x["cell"].split(":")[1])].append(x)
+    summ = {"book": book, "n": len(rows), "by_reason": dict(Counter(x["reason"] for x in rows).most_common()),
+            "algo": len(algo), "unaligned": len(unal), "unaligned_pages": sorted({int(x["cell"].split(":")[1]) for x in unal}),
+            "first_entry": len(first_entry_rows(rows)),
+            "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
+            "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
+            "lib_counts_from": str(src) if src else None,
+            "reasons_reliable": src is not None}
+    (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"rows": rows, "summary": summ}
+
+
+def align_relief(products: Path, book: str, rows: list) -> int:
+    """判停改认 align-gate（`seg_align_gate`，只看切分侧证据）：seg_page_unaligned／seg_col_unaligned 的格，所在页（S01）或列（S02）
+    被判「未对位·待审」（切分无恙、只是整理本对不上位）就从「算法再处理」转「留人审」；判「疑切分」的照旧停。
+    同一格号只认它自己那页／列的结论；别的算法原因（seg_defect、col_width_out_of_band 等）不动。返回转了几格。"""
+    from guji_manager import seg_align_gate as ag
+    ok_keys = {r["key"] for r in ag.run([book], products, read={}) if r.get("verdict") == "未对位·待审"}
+    n = 0
+    for x in rows:
+        if x["fate"] != "算法再处理" or x["reason"] not in ("seg_page_unaligned", "seg_col_unaligned"):
+            continue
+        parts = x["cell"].split(":")                       # 册:页:列:格
+        page_key, col_key = ":".join(parts[:2]), ":".join(parts[:3])
+        if page_key in ok_keys or col_key in ok_keys:
+            x["fate"] = "留人审（未对位·待审，align-gate）"
+            n += 1
+    return n
+
+
+def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> dict:
+    """首次导出 v0.1 时认中心库待审（GM2 12-24，总管令）：格上有开着的待审卡、又没有本人裁定的，一律出 □。
+
+    做法：在**沙箱产物包**（``GUJI_PRODUCTS_DIR`` 里取来的那份，不是 R2 上的包）的 ``char_decide`` 里把这些格改成未放行
+    （``admit=False``、``pending_reason=open_pending_card``），导出时走原来的未放行→□ 路径，阙文、往返检查都一致。
+    只用于从没发布过的册（book-text 现行里已有这一章就拒，那样仍是「待审保书文」）。
+    对卡：卡有 u 就按账里 格→u 对，卡没有 u 才按格号对；卡的 u 与格的 u 不一致、或卡指的格包里没有，列进 unmatched，不猜。
+    本人裁定（level=human／reader 的裁定）过的格不动，列进 skipped_human。报告写 ``blank_by_pending.tsv``。"""
+    import glob
+    from guji_manager.decisions_client import DecisionsClient
+    from guji_manager.pending_stats import load_items
+    from guji_manager.u_stamp import u_map
+    cards = load_items(text_id, text_id, {int(book)}, settled=True).get(f"{int(book):03d}", {}).get("cells", [])
+    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    cells: dict[str, tuple[str, dict, dict]] = {}          # 格号(不带册) → (文件, 整份 json, 格)
+    docs: dict[str, dict] = {}
+    for fp in files:
+        d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for col in d["char_decide"]["columns"]:
+            for x in col["chars"]:
+                bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
+                cells[bare] = (fp, d, x)
+    ids = u_map(book, list(cells))
+    human_u, human_key = set(), set()
+    dc = DecisionsClient()
+    for level in ("human", "reader"):
+        cur = 0
+        while True:
+            rows, cur, more = dc.rows_page(text_id, since_seq=cur, level=level, book=str(book))
+            for r in rows:
+                if r.get("u") is not None:
+                    human_u.add(int(r["u"]))
+                elif r.get("cell_key"):
+                    human_key.add(str(r["cell_key"]).split(":", 1)[-1] if str(r["cell_key"]).count(":") == 3 else str(r["cell_key"]))
+            if not more:
+                break
+    hit, unmatched, skipped = [], [], []
+    for c in cards:
+        key = str(c.get("cell") or "")
+        key = key.split(":", 1)[1] if key.count(":") == 3 else key
+        u = c.get("u")
+        if key not in cells:
+            unmatched.append((key, u, c.get("id"), "包里没有这个格"))
+            continue
+        cu = ids.get(key)
+        if u is not None and cu is not None and int(u) != int(cu):
+            unmatched.append((key, u, c.get("id"), f"卡的 u {u} 与账里这格的 u {cu} 不一致"))
+            continue
+        if (u is not None and int(u) in human_u) or (cu is not None and cu in human_u) or key in human_key:
+            skipped.append((key, cu, c.get("id"), "本人裁定过"))
+            continue
+        fp, d, x = cells[key]
+        if x.get("admit") is False or not x.get("char"):
+            continue                                   # 本来就是 □／没字，不用动
+        hit.append((key, cu, c.get("id"), x.get("char"), x.get("pending_reason") or ""))
+        x["admit"] = False
+        x["pending_reason"] = x.get("pending_reason") or "open_pending_card"
+    for fp in {cells[k[0]][0] for k in hit}:
+        Path(fp).write_text(json.dumps(docs[fp], ensure_ascii=False), encoding="utf-8")
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "blank_by_pending.tsv").open("w", encoding="utf-8") as fh:
+        fh.write("类\t格号\tu\t卡\t包字\t说明\n")
+        for k, u, i, ch, why in hit:
+            fh.write(f"变□\t{k}\t{u or ''}\t{i}\t{ch}\t{why}\n")
+        for k, u, i, why in unmatched:
+            fh.write(f"对不上\t{k}\t{u or ''}\t{i}\t\t{why}\n")
+        for k, u, i, why in skipped:
+            fh.write(f"没动\t{k}\t{u or ''}\t{i}\t\t{why}\n")
+    return {"cards": len(cards), "blanked": len(hit), "unmatched": len(unmatched), "skipped_human": len(skipped)}
+
+
+def _row_basis_class(r: dict) -> str | None:
+    """中心库事件行里的 basis_class（载荷 p.basis_class；extra 可能是 dict 或 JSON 串）。"""
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except ValueError:
+            ex = {}
+    ex = ex if isinstance(ex, dict) else {}
+    pl = ((ex.get("_ev") or {}).get("p") or {}) if isinstance(ex.get("_ev"), dict) else {}
+    return pl.get("basis_class") or ex.get("basis_class") or r.get("basis_class")
+
+
+def _row_flag(r: dict, name: str):
+    """事件行载荷里的布尔标记（如 landed_only）；读不出＝None。"""
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except ValueError:
+            ex = {}
+    ex = ex if isinstance(ex, dict) else {}
+    pl = ((ex.get("_ev") or {}).get("p") or {}) if isinstance(ex.get("_ev"), dict) else {}
+    return pl.get(name) or ex.get(name) or r.get(name)
+
+
+def latest_ai_confirms(ai) -> dict[int, dict]:
+    """各 u 最新的 AI 级单字 confirm 事件（blank_unbacked_ai 与换包 swap 共用，GM2 12-25：别各写一份判断）。"""
+    latest: dict[int, dict] = {}
+    for r in ai:
+        if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
+            continue
+        u = int(r["u"])
+        if u not in latest or (str(r.get("ts")), int(r.get("seq") or 0)) > (str(latest[u].get("ts")), int(latest[u].get("seq") or 0)):
+            latest[u] = r
+    return latest
+
+
+def human_ruled_u(rows) -> set[int]:
+    """护住 AI 字的人裁 u：只算下了字结论的（kind=confirm 且带 value）；切分不好（seg_defect）等不是字裁定，不护（GM4 02fa6e1e；首发与换包共用）。"""
+    return {int(r["u"]) for r in rows if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}
+
+
+def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
+    """这格的字是不是「没依据的 AI 字」：该 u 最新 AI 事件 ``r`` 的字＝``char``、事件没有合法 basis_class、该 u 没有 human／reader 级裁定。"""
+    from guji_manager.basis_class import valid_class
+    if r is None or u is None or int(u) in human_u:
+        return False
+    if char == r.get("value") and _row_flag(r, "landed_only"):
+        return True            # 补记事件（landed_only／keep_only，GM4 basis-supplement）只记「书文已落」的字：首发、换包带新字都不当依据（CV0 12-25）；现字＝AI 字的格换包不受影响（没有新字要放）
+    return char == r.get("value") and not valid_class(_row_basis_class(r))
+
+
+def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_ai=None, rows_human=None, umap=None) -> dict:
+    """首次导出 v0.1 必做（CV0／GM3 12-25，朱楓林集册 2 实测）：包里放行、字就是 AI 事件的字，而 AI 事件没有 basis_class（也没补过依据）
+    ——一律出 □、挂待审（pending_reason=ai_unbacked）。起因：cv 把 AI 钉直接当已放行写进包（channel=human、provenance=human、
+    没有待审卡），``blank_open_pending`` 拦不住；册 2 有 181 格这样的格。本人（human／reader 级）裁定过的格不动。
+    认法按**事件**不按包的 provenance：该 u 最新的 AI 级 confirm 事件，字＝包字、没有合法 basis_class、该 u 没有 human／reader 级裁定。
+    补了依据（``guji basis-supplement``，新 AI 事件带 basis_class）的照常放。读不到中心库＝拒绝首发（不能当没有）。"""
+    import glob
+    from guji_manager.basis_class import valid_class
+    from guji_manager.u_stamp import u_map
+    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    cells: dict[str, tuple[str, dict, dict]] = {}
+    docs: dict[str, dict] = {}
+    for fp in files:
+        d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for col in d["char_decide"]["columns"]:
+            for x in col["chars"]:
+                bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
+                cells[bare] = (fp, d, x)
+    ids = umap if umap is not None else u_map(book, list(cells))
+    key_of = {int(u): k for k, u in ids.items() if u is not None}
+
+    def pull(level):
+        from guji_manager.decisions_client import DecisionsClient
+        dc, out_, cur = DecisionsClient(), [], 0
+        names = ({str(book), str(int(book)), str(int(book)).zfill(2), str(int(book)).zfill(3)} if str(book).isdigit() else {str(book)})   # 册号混写 2／02／002
+        for b in names:
+            cur = 0
+            while True:
+                rows, cur, more = dc.rows_page(text_id, since_seq=cur, level=level, book=b)
+                out_ += rows
+                if not more:
+                    break
+        return out_
+    try:
+        ai = rows_ai if rows_ai is not None else pull("ai")
+        hum = rows_human if rows_human is not None else pull("human") + pull("reader")
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
+    human_u = human_ruled_u(hum)
+    latest = latest_ai_confirms(ai)
+    hit, kept = [], 0
+    for u, r in sorted(latest.items()):
+        key = key_of.get(u)
+        if key is None or key not in cells or u in human_u:
+            continue
+        fp, d, x = cells[key]
+        if x.get("admit") is False or x.get("char") != r["value"]:
+            continue                                    # 本来就是 □／包字不是这个 AI 字：不是这条 AI 事件放进来的
+        if not is_unbacked_ai_char(r, x["char"], u, human_u):
+            kept += 1
+            continue
+        hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))
+        x["admit"] = False
+        x["pending_reason"] = "ai_unbacked"
+    for fp in {cells[k[0]][0] for k in hit}:
+        Path(fp).write_text(json.dumps(docs[fp], ensure_ascii=False), encoding="utf-8")
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "blank_unbacked_ai.tsv").open("w", encoding="utf-8") as fh:
+        fh.write("格号\tu\t包字(AI字)\t批\t事件\n")
+        for row in hit:
+            fh.write("\t".join(str(v) for v in row) + "\n")
+    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept}
+
+
+def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
+    by = Counter(x["reason"] for x in rows)
+    L = [f"# 第 {book} 册 v0.1 交接单（{date.today()}，出v01.py 生成）", "",
+         f"- 底：产物包 `{label}`（cv {man.get('cv_version') or '?'}），须已标 main。",
+         f"- 待审 {len(rows)} 格；收口去向：全部**留人审**（放行 0、算法再处理 0），交精校。",
+         "- 逐格：同目录 `cells.tsv`。", "", "| pending_reason | 格数 |", "|---|---|"]
+    L += [f"| {k} | {n} |" for k, n in by.most_common()]
+    left = [x for x in rows if x["fate"].startswith("留人审（")]
+    if left:
+        L += ["", "## 切分残留（人定不再重跑，留人审）", "", "| 格 | 原因 | 机器字 |", "|---|---|---|"]
+        L += [f'| {x["cell"]} | {x["reason"]} {x["detail"]} | {x["char"]} |' for x in left]
+    hp = [x for x in rows if x["reason"] == "hard_pair"]
+    if hp:
+        L += ["", "## 极难字（hard_pair，要看文意）", "", "| 格 | 机器字 |", "|---|---|"]
+        L += [f'| {x["cell"]} | {x["char"]} |' for x in hp]
+    (out / "交接单.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+
+
+def chapter_for(book: str, ws: Path, given: str | None = None) -> str:
+    """册号 → book-text 章号。位数按全书册数统一（用户 11-27 定，cv ``core.volume_id``）：不到 10 册一位（1、2），
+    10–99 册两位，别处不再写死三位（脉经第 2 册曾被补成 002）。取法同 guji land：``swap.chapter_of``（读册 yaml 的
+    ``volume_width``；没写 chapter_width 就等于册号位数；老书照旧生效）。
+    ``--chapter`` 显式给的数字：能读到册配置就补到配置的位数，读不到就原样用，不再强补三位。"""
+    import re
+    os.environ.setdefault("GUJI_WORKSPACE", str(ws))
+    from guji_manager.swap import chapter_of
+    if given:
+        if not re.fullmatch(r"\d+", given):
+            sys.exit(f"✗ --chapter 要是数字：{given}")
+        try:
+            from guji_manager._cv import volume_of
+            v = volume_of(book)
+            if v.volume is not None:
+                return str(int(given)).zfill(v.chapter_width)
+        except Exception:  # noqa: BLE001  cv 太旧或册配置读不到：原样
+            pass
+        return given
+    try:
+        return chapter_of(book)
+    except SystemExit:
+        sys.exit(f"✗ {book} 推不出章号：给 --chapter N")
+
+
+def bt_dir(bt: Path, text_id: str) -> Path:
+    return bt / "Book" / text_id[-3] / text_id[-2] / text_id[-1] / text_id
+
+
+def _cn_num(s: str) -> int | None:
+    """「三十一」「百一」「二十」「7」→ 整数（1–999）；认不出返回 None"""
+    if s.isdigit():
+        return int(s)
+    D = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    tot = cur = 0
+    for ch in s:
+        if ch == "百":
+            tot, cur = tot + (cur or 1) * 100, 0
+        elif ch == "十":
+            tot, cur = tot + (cur or 1) * 10, 0
+        elif ch in D:
+            cur = D[ch]
+        else:
+            return None
+    return tot + cur or None
+
+
+def text_layout_of(ws: Path) -> dict | None:
+    """书仓 workspace.yaml 的目录模式 text_layout（guji-format spec/07 §3.3a）；没写返回 None（按 vol-juan）。"""
+    import yaml
+    t = (yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("text_layout")
+    if t is None:
+        return None
+    if not isinstance(t, dict) or t.get("mode") not in ("vol-juan", "vol-collection-juan", "hui", "juan", "pian"):
+        sys.exit(f"✗ {ws}/workspace.yaml 的 text_layout 不合规格（spec/07 §3.3a）：{t!r}")
+    return t
+
+
+def parse_collection_juan(spec: str | None) -> list[dict]:
+    """套书（vol-collection-juan）册条目的 juan：--juan「shang:12-16,qin:1」→ [{collection, juan:[首,末]}]，按册内次序。
+    卷号只在 collection 内唯一，不能从章题猜，必须给 --juan。"""
+    if not spec:
+        sys.exit("✗ 套书（text_layout.mode=vol-collection-juan）要给 --juan「<collection>:<首>-<末>,…」，卷号不能从章题猜")
+    out = []
+    for part in spec.split(","):
+        code, sep, rng = part.strip().partition(":")
+        if not sep or not re.fullmatch(r"[a-z][a-z0-9-]*", code):
+            sys.exit(f"✗ --juan 段「{part}」要写成 <collection>:<首>-<末>（collection 用小写 code）")
+        a, _, b = rng.partition("-")
+        lo, hi = int(a), int(b or a)
+        if not (1 <= lo <= hi):
+            sys.exit(f"✗ 卷号 {code}:{lo}-{hi} 不合法")
+        out.append({"collection": code, "juan": [lo, hi]})
+    return out
+
+
+def parse_juan(spec: str | None, title: str, mode: str | None = None) -> list | None:
+    """册含的原书卷号 [起, 止]：优先 --juan「3-6」；没给就从章题「卷三至卷六」「总目三、卷一至卷二」里取；取不到（序、总目）返回 None 不写。
+    index.json 的章条目 ``juan`` 是对校（book-text-util）按册取对照本卷的固定字段，不再让它解析章题。
+    套书（mode=vol-collection-juan）走 parse_collection_juan。"""
+    if mode == "vol-collection-juan":
+        return parse_collection_juan(spec)
+    if spec:
+        a, _, b = spec.partition("-")
+        lo, hi = int(a), int(b or a)
+    else:
+        m = re.search(r"卷([\d〇零一二三四五六七八九十百]+)(?:\s*[至到—–-]\s*卷?([\d〇零一二三四五六七八九十百]+))?", title)
+        if not m:
+            return None
+        lo, hi = _cn_num(m[1]), _cn_num(m[2] or m[1])
+        if lo is None or hi is None:
+            return None
+    if not (1 <= lo <= hi):
+        sys.exit(f"✗ 卷号 {lo}-{hi} 不合法")
+    return [lo, hi]
+
+
+def bt_add_chapter(bt: Path, text_id: str, chapter: str, export: Path, title: str, note: str, juan: list | None = None,
+                   text_layout: dict | None = None) -> None:
+    """book-text 条目加一章（已有同章则换文本、版本不动由调用方定）：拷文件（有 NNN.gaps.json 一并拷、写 gaps_file；有 NNN.annotation.json 同理、写 annotation_file）、改 index／manifest 章数；版本记录打印出来，调用方写进提交信息（book-text 不再有 CHANGES.md）。"""
+    d = bt_dir(bt, text_id)
+    dd = d / "default"
+    for kind in ("char", "cord", "norm"):
+        src = export / f"{chapter}.{kind}.json"
+        if not src.exists():
+            sys.exit(f"✗ 导出里没有 {src.name}")
+        shutil.copyfile(src, dd / src.name)
+    gaps = export / f"{chapter}.gaps.json"          # 缺页旁挂（guji-gaps/0.1，导出时册 yaml 有落在本章的 gaps 才有）
+    if gaps.exists():
+        shutil.copyfile(gaps, dd / gaps.name)
+    else:
+        (dd / gaps.name).unlink(missing_ok=True)    # 重出时缺页已撤：删掉旧文件，条目也不写 gaps_file
+    ann = export / f"{chapter}.annotation.json"      # 标注层（圈、书名框；导出时有 in_frame 才有，guji-annotation/0.1，spec 07 §3.3）
+    if ann.exists():
+        shutil.copyfile(ann, dd / ann.name)
+    else:
+        (dd / ann.name).unlink(missing_ok=True)     # 重出时标注已撤：删旧文件，条目也不写 annotation_file
+    cord = json.loads((export / f"{chapter}.cord.json").read_text(encoding="utf-8"))
+    pages = sorted({int(p.get("page", 0)) for p in cord.get("pages", []) if isinstance(p, dict) and p.get("page")})
+    char = json.loads((export / f"{chapter}.char.json").read_text(encoding="utf-8"))
+    tv = char.get("version") or "0.1.0"
+    idx_p = dd / "index.json"
+    idx = json.loads(idx_p.read_text(encoding="utf-8"))
+    ent = {"n": int(chapter), "file": chapter, "title": title, "char_file": f"{chapter}.char.json",
+           "cord_file": f"{chapter}.cord.json", "norm_file": f"{chapter}.norm.json",
+           "pages": f"{pages[0]}-{pages[-1]}" if pages else "", "text_version": tv, "proofing": True}
+    if gaps.exists():
+        ent["gaps_file"] = gaps.name                 # 网站／阅读包按它读缺页（Web 11-23 要），与 cord_file 同级
+    if ann.exists():
+        ent["annotation_file"] = ann.name            # 标注层文件名；book-text 校验 F-OV-21 按它核
+    if juan:
+        ent["juan"] = juan
+    if text_layout:
+        idx["text_layout"] = text_layout             # 目录模式镜像（真源 book-index Book 条目；书仓 workspace.yaml 同写）
+    chs = [c for c in idx["chapters"] if c.get("file") != chapter] + [ent]
+    idx["chapters"] = sorted(chs, key=lambda c: int(c["n"]))
+    idx["total_chapters"] = len(idx["chapters"])
+    idx_p.write_text(json.dumps(idx, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    man_p = d / "manifest.json"
+    man = json.loads(man_p.read_text(encoding="utf-8"))
+    for v in man.get("versions", []):
+        if v.get("key") == "default":
+            v["chapters_total"] = len(idx["chapters"])    # E14-2：写已入库章数，不写全书册数
+    man_p.write_text(json.dumps(man, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"版本记录: {text_id}/{chapter} | 文本 | →{tv} | {note}")
+    print(f"book-text：{d} 加章 {chapter}（{ent['pages']}，text_version {tv}），总章数 {len(idx['chapters'])}")
+
+
+def step9(py: str, book: str, ws: Path, env: dict) -> None:
+    """第五步产物（原 Step9；close-check 第 12 项，R5 要它）：从刚取的 main 包本地出 reports/<册>/<册>.md 与对勘 html。
+
+    任务库包里不带这些产物（它跨页、不进 products/），出 0.1.0 前在取包这台机器上补（A31 11-16 定口径）。
+    只读产物；对勘证人读书配置 `references:`。失败不拦导出，末尾 close-check 会报第 12 项。"""
+    # export 的 rest 是 REMAINDER：-w 写在册 id 之后会被吞进 rest，报「缺 -w」（12-24 001 v0.1 踩到）；-w 要写在 md 之前
+    for cmd in (["export", "-w", str(ws), "md", book], ["collate", book, "--console", "", "-w", str(ws)]):
+        rc = subprocess.run([py, "-m", "open_guji_cv.cli_v2", *cmd], env=env).returncode
+        if rc:
+            print(f"⚠ 第五步产物 `guji {' '.join(cmd)}` 退出码 {rc}：close-check 第 12 项会挂，修好后单跑这条补上")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-w", "--workspace", required=True)
+    ap.add_argument("--book", required=True)
+    ap.add_argument("--label", required=True, help="main 包标签（guji products pack list <册>）")
+    ap.add_argument("--book-text")
+    ap.add_argument("--title", help="章题，如「卷三至卷六」")
+    ap.add_argument("--juan", help="本册含的原书卷号「3-6」，写进章条目 juan（对校按它取对照本的卷）；不给就从 --title 取。"
+                    "套书（workspace.yaml text_layout.mode=vol-collection-juan）必给「shang:12-16,qin:1」")
+    ap.add_argument("--gate-only", action="store_true", help="只判停、出收口清单")
+    ap.add_argument("--force", action="store_true", help="有算法再处理也往下走（只在人定放行时用）")
+    ap.add_argument("--allow-first-entry", action="store_true",
+                    help="本书库 0 例的新字（lib_missing/all_zero）还有剩也往下走（2c 没做完时的人定放行，须在收口单写明）")
+    ap.add_argument("--promote", metavar="WHY", help="顺手把包标 main（写令牌），WHY 是 dev cv 包进 main 的理由")
+    ap.add_argument("--chapter", help="book-text 章号（三位，如 001）；不给按册配置 volume 推，推不出时取册号数字补成三位")
+    ap.add_argument("--no-fetch", action="store_true", help="沙箱里已有该包，不重取")
+    ap.add_argument("--blank-open-pending", action="store_true",
+                    help="首次导出：中心库里开着待审卡、又没有本人裁定的格一律出 □（只用于没发布过的册；该册 book-text 已有这一章就拒；"
+                         "报告 reports/<册>/_v01/blank_by_pending.tsv）。缺省关")
+    a = ap.parse_args(argv)
+    ws, book = Path(a.workspace).resolve(), a.book
+    if not os.environ.get("GUJI_PRODUCTS_DIR"):
+        sys.exit("✗ 先设沙箱 GUJI_PRODUCTS_DIR（取包会整册覆盖 <产物根>/<册>）")
+    products = Path(os.environ["GUJI_PRODUCTS_DIR"])
+    import yaml
+    text_id = str(yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")).get("id") or "")
+    if not text_id or text_id == "None":
+        sys.exit(f"✗ {ws}/workspace.yaml 没有 id（book-text 条目 id），出不了 v0.1")
+    py = sys.executable
+    env = {**os.environ, "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}
+    if not a.no_fetch:
+        if (products / book).exists():
+            shutil.rmtree(products / book)
+        subprocess.run([py, "-m", "open_guji_cv.cli_v2", "products", "pack", "fetch", book, "--label", a.label,
+                        "--to", str(products), "-w", str(ws)], check=True, env=env)
+    out = ws / "reports" / book / "_v01"
+    if a.blank_open_pending:
+        if not a.book_text:
+            sys.exit("✗ --blank-open-pending 要 --book-text（要核这册书文里是不是已经有这一章）")
+        _bt = Path(a.book_text).resolve()
+        if (bt_dir(_bt, text_id) / "default" / f"{chapter_for(book, ws, a.chapter)}.char.json").exists():
+            sys.exit(f"✗ {book} 在 book-text 里已有这一章（发布过）：这个开关只给首次出 v0.1，已发布的册仍是「待审保书文」，不开")
+        _r = blank_open_pending(products, book, text_id, out)
+        print(f"待审卡 {_r['cards']} 张：变 □ {_r['blanked']} 格；对不上 {_r['unmatched']}（不猜，见 {out}/blank_by_pending.tsv）；"
+              f"本人裁定过没动 {_r['skipped_human']}")
+    _u = blank_unbacked_ai(products, book, text_id, out)          # 必做，没有开关（CV0／GM3 12-25）
+    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}")
+    g = gate(products, book, ws, text_id, out)
+    s = g["summary"]
+    print(f"待审 {s['n']} 格：{s['by_reason']}")
+    if s["unaligned"]:
+        print(f"ℹ 其中参校本未对齐 {s['unaligned']} 格（{len(s['unaligned_pages'])} 页），只算待审、不挡首发（用户 12-24 定）")
+    if s["algo"]:
+        print(f"✗ 算法再处理 {s['algo']} 格（{len(s['algo_pages'])} 页），不出 v0.1：")
+        for p, v in s["algo_pages"].items():
+            print(f"  p{p}: " + "；".join(v))
+        print(f"  清单 {out}/cells.tsv；按页画框看图（tools/开书/全唐文/draw_page.py），改册配置／格位表后重跑")
+        if not a.force:
+            return 2
+        for x in g["rows"]:              # 人看过、定为修不了也不值得再跑的（如空页墨点）：转留人审，交接单单列
+            if x["fate"] == "算法再处理":
+                x["fate"] = "留人审（切分残留，--force）"
+    if s["first_entry"]:
+        chars = "".join(s["first_entry_chars"])
+        print(f"✗ 第一次进库的新字还有 {s['first_entry']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），2c 没做完：先出新字快审页入库再出 v0.1"
+              f"（guji-agent「lib_missing 新字快审」；清单 {out}/cells.tsv 里 detail=all_zero:*）")
+        if not a.allow_first_entry:
+            return 2
+    if a.gate_only:
+        return 0
+    if not (a.book_text and a.title):
+        sys.exit("✗ 往下走要 --book-text 和 --title")
+    layout = text_layout_of(ws)                        # 先验目录模式与 --juan，别等导出完才报
+    juan = parse_juan(a.juan, a.title, (layout or {}).get("mode"))
+    step9(py, book, ws, env)
+    import re
+    m = re.match(r"cv(.+?)(?:pg([0-9a-f]+))?-c", a.label)          # 包标签：cv<版本>[pg<commit>]-c<语料>-g-…
+    man = {"cv_version": (m.group(1) if m else None)}
+    if a.promote:                     # 标 main（开书授权内）；dev cv 出的包 main 要 --why
+        subprocess.run([py, "-m", "open_guji_cv.cli_v2", "products", "pack", "promote", book, "-w", str(ws),
+                        "--label", a.label, "--note", f"{book} v0.1：待审 {s['n']}，收口全留人审",
+                        "--why", a.promote], check=True, env={**env, "GUJI_AUTO_ONLINE_LISTS": "0"})
+    handoff(out, book, a.label, g["rows"], man)
+    bt = Path(a.book_text).resolve()
+    chapter = chapter_for(book, ws, a.chapter)
+    online = bt_dir(bt, text_id) / "default" / f"{chapter}.char.json"
+    tv = json.loads(online.read_text(encoding="utf-8")).get("version") if online.exists() else "0.1.0"
+    # 字块图要原图：没有就取；prep 按 data_full/*/<册> 找图，图在 data_full/<册> 的书（全唐文）补一层链接（E14-5）
+    if not (ws / "data_full" / book).is_dir():
+        subprocess.run([py, "-m", "open_guji_cv.cli_v2", "source", "pull", book, "-w", str(ws)], env=env)
+    if (ws / "data_full" / book).is_dir() and not list((ws / "data_full").glob(f"*/{book}")):
+        (ws / "data_full" / "_vol").mkdir(exist_ok=True)
+        (ws / "data_full" / "_vol" / book).symlink_to(Path("..") / book)
+    # 导出（原 cv republish.py from-pack，cv #1974 已删）：参数同 guji land 收尾的导出（land_text.export_cmd）。
+    # 首发时 book-text dev 上还没有这一章，所以文本版本取本机检出、不带 --prev-char，不走 land_text.refresh_export。
+    from guji_manager import land_text as LT
+    export = LT.export_dir(ws, book)
+    if export.exists():
+        shutil.rmtree(export)
+    export.mkdir(parents=True, exist_ok=True)
+    meta = LT.export_meta(book, export.parent / "export-input")
+    if meta is None:
+        sys.exit(f"✗ {book} 没有导出用的 meta：cv 无 meta_{book}.json，册配置也缺 book_id／volume")
+    rc = subprocess.run(LT.export_cmd(ws, book, chapter=chapter, out=export, text_version=tv, meta=meta),
+                        env={**env, "GUJI_PRODUCTS_DIR": str(products)}).returncode
+    if rc or not (export / f"{chapter}.char.json").exists():
+        print(f"✗ 导出失败（退出 {rc}），不写 book-text")
+        return rc or 1
+    note = (f"粗校 v0.1：产物包 {a.label}（cv {man.get('cv_version') or '?'}），待审 {s['n']} 格（收口全留人审），"
+            f"proofing: true")
+    bt_add_chapter(bt, text_id, chapter, export, a.title, note, juan, layout)
+    subprocess.run([py, "scripts/local_check.py", "--dev"], cwd=bt)
+    vdir = bt_dir(bt, text_id) / "default"
+    print("\n接下来（推东西，人或总览线做）：")
+    print(f"  0. 出口检查（R5）：guji close-check {book} --tier rough -w {ws}（第五步产物上面已出在 reports/{book}/）")
+    print(f"  1. book-text：git add Book/…/{text_id} && git commit && git pull --rebase origin dev && git push origin HEAD:dev")
+    print(f"  2. guji source pull {book} -w {ws}（出单格图要原图；图在 data_full/{book} 时建 data_full/_vol/{book} 链接）")
+    print(f"  3. 出待审单（原 republish.py push，已退役）：先看计划 guji land {book} -w {ws} --text-id {text_id} "
+          f"--export-char {export}/{chapter}.char.json --text-vdir {vdir}；计数合理再加 --apply"
+          "（开条目、传单格图、推条目与线上单、发站；首发上线要先问用户，不想发站加 --no-publish）")
+    print("  4. guji db pull → guji db push --dry-run（看 0 成批 delete、glyph_exported false）→ guji db push")
+    print(f"  5. 网站：pages-books.json 加 {book}（3 位册号）、触发 iiif（vols={book}）与 proofing-sync（only={text_id}）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

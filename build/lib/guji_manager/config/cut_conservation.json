@@ -1,0 +1,102 @@
+{
+  "_说明": "整列漏切自检阈值表（col_leak.py 读；12-22 汉书 53 册扫描定，见 ai-team domain/CV/A22/整列漏切与文本丢失守恒监控方案-2026-12-22/ 的量数记录）。全是占比，不写像素。　edge_strip：12-22 三国志 02/03/06/07/13 五册对 38 行核对表定（ink_rel 0.7、min_width 0.45 时 16/16 真漏召回、79 个对侧空列页里报 20 页）。",
+  "uncovered": {
+    "_mode说明": "缺省 warn（12-23 协调者：6 册回放过了再改 block）；block＝有墨 0 格列（主指标 UNCOVERED_INK_COLS，不含版心／邻叶）挡标 main；改回 warn 即只告警，也可设环境变量 GUJI_COL_LEAK_MODE=warn。按页豁免见 config/col_leak_waivers.json。12-23 CV2 整册 956 页：主指标 20 命中 17 真 3 误。",
+    "mode": "warn",
+    "ink_abs": 0.03,
+    "ink_rel": 0.5,
+    "ink_abs_nopage": 0.07,
+    "inset": 0.1,
+    "vtrim": 0.04,
+    "seal_min_keep": 0.4,
+    "line_frac": 0.6,
+    "local_len": 1.5,
+    "local_abs": 0.07,
+    "local_rel": 0.5,
+    "local_abs_nopage": 0.1,
+    "seal_pad": 0.15
+  },
+  "interior": {
+    "min_text_chars": 5
+  },
+  "edge_strip": {
+    "mode": "warn",
+    "ink_rel": 0.7,
+    "min_width": 0.45,
+    "inset": 0.05,
+    "requires_blank_opposite": true
+  },
+  "blank": {
+    "local_len": 0.8,
+    "local_abs": 0.05
+  },
+  "edge_wide": {
+    "min_ratio": 1.5,
+    "ink_rel": 0.7,
+    "_说明": "试验（12-22）：layout 判 edge 的 0 格列，窗宽≥1.5 倍正文列中位、墨≥页正文中位 0.7 倍，疑为被判成页缘的整列正文（三国志 10:165:1、13:82:1，汉书 23:6:1）。只写 check_pack 的 edge_wide_text，不进指标。"
+  },
+  "col_wide_unsplit": {
+    "flag_commit": "29e47169",
+    "capable_revs": [
+      "29e47169"
+    ],
+    "_说明": "cv border_detect 页旗 col_wide_unsplit（body 列窗宽>1.8 倍本页中位）自该提交起有；产物页 border_detect/_manifest.jsonl 的 code_rev 含它才算带旗，旧包一律 MISSING，不报 0（CV0 12-22）。"
+  },
+  "outer_strip": {
+    "min_w": 50,
+    "min_chars": 15,
+    "min_low": 8,
+    "min_span": 0.6,
+    "min_xext": 0.55,
+    "line_margin": 14,
+    "band_diff_px": 12,
+    "_说明": "边外字（12-22 CV2 边外字扫描）：最外检测竖线外条带字形块≥15、下半页大块≥8、竖向跨度≥0.6 页高、横向≥0.55 列距；侧＝对侧／同侧（版心外邻叶不算）／待看（判不出）。CV0 17 页召回 12/17。warn-only。"
+  },
+  "outer_ink": {
+    "scale": 0.25,
+    "min_pit": 10,
+    "_说明": "网格外整列墨（12-23 CV0 判据 rule.tier，CV2 移植）：最外竖线外、版框线内条带按 0.75 列距分行数有墨行（rows）、找版框线（frame，列距倍数）、数鱼尾黑块（tail）。档 A＝frame≥0.95 且 rows≥1，或 frame≥0.72 且 rows≥20，或无框 rows≥18；B＝同 A 但条内有鱼尾（版心疑似）；C＝无框 3≤rows<18 无鱼尾（稀字，低置信）。全上古文 001–011 共 243 个看过图的真漏页：A 201（82.7%）、A+B 232（95.5%）、A+B+C 241（99.2%）；名单外 1530 页中 A 5（真 2、误 3：版心在网格外）、B 4 误、C 392 噪声。warn-only：A 报警、B 告警、C 只留痕；转拦由 GM2 在全库扫完、A 档误报核过并写好按页豁免后定（只拦新出的包）。判据改动先跟 CV0 说。"
+  },
+  "banxin_decl": {
+    "admit_min": 5,
+    "_说明": "点名／判成版心的列还有已放行字（CV0 12-22 col_kind_pages 保险，与 cv core/col_kind_guard.ADMIT_MIN 同值）：三国志 17 页已核点名列最大 4，15 页无版心页误点第 1 列 21–42 或 0 格。warn-only。"
+  },
+  "seg_defect": {
+    "min_cells": 8,
+    "admit_frac": 0.6,
+    "min_run": 2
+  },
+  "wide_window": {
+    "k": 1.3,
+    "min_windows": 6,
+    "skip_books": ["988g89tszv", "988g3f0wsu"],
+    "_说明": "超宽窗只读提示（CV1 12-24 全书扫描定，CV2 接入）：border_detect 某列窗宽 > k 倍本页中位窗宽＝疑一窗并两栏（003:25、005:122、007:52 型漏栏）。命中率：全上古文 0.3%、后汉书 0.1%、三国志 0.4%、新唐书 0.4%、康熙 0.6%、全唐文／脉经 0；汉书 10.6%、史記 9.1%（列本来宽窄不齐）→ skip_books 整册不报。跳过版心／边窗／表窗与非 body 页。warn-only，指标 CUT.WIDE_WINDOW_PAGES 名字待 CV0 登记。注：只读包里的 line_index，册配置后改的 vline_overrides 要重跑 border_detect 才看得到（三国志 11:87、10:165 就是旧包命中、页开关已改）。"
+  },
+  "ink_band": {
+    "scale": 0.25,
+    "ink": 120,
+    "thick_open": 9,
+    "ext_pitch": 2.2,
+    "mask_pad": 3,
+    "thr_frac": 0.04,
+    "min_w_pitch": 0.35,
+    "min_spread": 5,
+    "min_uncfrac": 0.5,
+    "strong_spread": 9,
+    "strong_uncfrac": 0.9,
+    "alarm_uncfrac": 0.88,
+    "_说明": "未盖墨带（CV1 bandscan 12-24，CV2 接入）：版框内、网格外 2.2 列距内，没被非空格框盖住、非粗横条的墨按列累加成带。分档（CV1 12-24）：A＝未盖墨占比≥alarm_uncfrac 0.88 报警，B＝0.5–0.88 只记不报；023 85 页 A 报 39 真 31（查准 79%、查全 86%），留出 004/005/006 共 50 页 A 报 26 真 23。未分档时 023 约 42%、003 正文约 5%（版心旁白边／印／邻叶字）；两线重合、间距比、窗宽极差、odd 旗对 B 档真假无区分力（023 B 档真 5：重合 0、间距比 0、极差 1），不并档。只告警、不改产物；指标 CUT.UNCOVERED_BAND_PAGES 名字待 CV0 登记。"
+  },
+  "line_overlap": {
+    "max_gap": 0.35,
+    "min_lines": 6,
+    "_说明": "相邻两线中心距 < 0.35 倍中位窗宽＝追踪线疑锁了同一条线两次（CV1 12-24 线索），辅助信号；指标 CUT.LINE_OVERLAP_PAGES 名字待 CV0 登记。"
+  },
+  "jiazhu_lump": {
+    "h_min": 1.5,
+    "min_rows": 2,
+    "min_jz": 1,
+    "bar_frac": 0.55,
+    "_说明": "夹注列一格盖多行（CV2 12-24，全上古文 023:150:2：列尾 slot25 整宽单格盖 24–26 三对夹注，6 字出 1 格）。列里有夹注格，某格高≥h_min 倍页周期且整宽（或夹注半格），格内去黑条（行墨占比>bar_frac）后文字行数≥min_rows 才报；要原图。全上古文★包 24 册：只看高度的候选 565 格多为压下框黑条的末格，加墨行后 44 格，h≥1.5 再收到 10 格看图真 8。warn-only，指标 CUT.JIAZHU_LUMP_CELLS 名字待 CV0 登记。"
+  }
+}

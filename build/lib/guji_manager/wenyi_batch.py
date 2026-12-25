@@ -1,0 +1,511 @@
+"""`guji text wenyi-batch`：小批待审格按文意判字（3a，书线自判）的一条龙（QTW 12-13 试跑后补，Sheldon 令）。
+
+两个动作，AI 盲判那一步仍由对话里的两个子会话做（本命令不调模型）：
+
+  prep    <目录> --cells cells.json --book-text <书目录> --cand 己已巳
+          cells.json＝[{"vol","cell","u","machine","ref"}]（u 用 `guji uid show <册> --cell <格> --json`）；
+          出 ctx.json、blindA.txt（原序）、blindB.txt（打乱序）。两路材料里没有机器字、整理本字。
+  gate    <目录>
+          读 outA.json／outB.json（子会话写的 JSON 数组：idx、char、conf、both、isname、why），汇总成 gate.json；
+          同字、都 high、都不是「两读皆通」「人名」才算过闸。
+  finish  <目录> --batch <批名> --subclass A --model <名> --products <产物根>
+          读 gate.json：①过闸格写 ctx_ruling（两路文意，--wenyi-2lu）②写 confirm（单字决定，落 decisions/pending）
+          ③全部格写 ai_notes（放行与不放行都写）。缺省只演练；`--apply` 才写；`--sync` 写完 `guji db sync --only`（要 GUJI_DATA_TOKEN 写令牌）。
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CM = {"high": "高", "mid": "中", "low": "低"}
+
+
+def _prompt(n: int) -> str:
+    # 12-19 Sheldon 令：AI 判字只在「形近组」里选，不再开放填字。每条自带候选字（该格所属混用字组），只能在其中选；
+    # 不在任何登记字组里的格（如字形库缺字、参校缺字）一律不判，留网站人审。
+    return (f"任务：古籍整理。下面每条是一处文字，该处原字辨认不清。每条在「候选」列给出该处只可能的几个字（形近字组）。"
+            f"已把该处遮成【？】，前后各 {n} 字为上下文。\n\n"
+            "请只依据上下文文意（词义、语法、对句、干支、典故、固定搭配），独立判断该处是候选中的哪一个字。要求：\n"
+            "- char 只能是该条候选里的字，或「無字」（候选都说不通时）；绝不可答候选以外的字，即使你认为文意上另有更通顺的字。\n"
+            "- 不联网、不看别的文件、不猜测别人怎么判；每条独立判断。\n"
+            "- 在人名、字号、地名、书名里，isname 记 1；两读都说得通，both 记 1。\n"
+            "- conf：high（文意几乎唯一）／mid／low。why：一句白话，必须引用上下文里的原词。\n\n"
+            '只输出 JSON 数组，每项 {"idx":编号,"char":"候选字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
+
+
+def _cell_cand(c: dict, default: str) -> str:
+    """该格的候选字串：cells.json 里每格可带 cand（所属混用字组），缺省用 --cand。都没有＝不是形近组里的格，不判。"""
+    return "".join(dict.fromkeys(c.get("cand") or default or ""))
+
+
+def merge_extra_cand(base: str, c: dict) -> str:
+    """12-23 判字材料补选项（KX：康熙 7 格里 3 格与图相反，真字遫／閨不在候选里；汉书 52 册「予」被钉成「子」同因）：
+    候选＝近字组 ∪ 字库候选前 3 ∪ near_shape.pair ∪ 图识别首位（cells.json 每格可带 lib_top／near_pair／img_top，字串或列表）。
+    只当候选并入，不标哪个是机器选的（保持盲判）；「都不是」＝既有的「無字」选项。并入后只剩 1 个字不判（调用方 <2 即跳过）。"""
+    extra = []
+    for k in ("lib_top", "near_pair", "img_top"):
+        v = c.get(k)
+        if not v:
+            continue
+        extra += list(v[:3] if k == "lib_top" else v) if isinstance(v, (str, list, tuple)) else []
+    # 12-24 CV3 D 方案：整理本字也并入（CV3 查出汉书 46 格「参校字不在候选里」三票一致投错）；库首位已在 lib_top 前 3 里。不展开整个近形组。
+    ref = c.get("ref")
+    # 开关 GUJI_CAND_D=1 才并入整理本字（CV0 12-24：补候选重判数字待 CV3 重核，确认补后错字不比原来多再启用；缺省关）
+    d_on = os.environ.get("GUJI_CAND_D") == "1" and isinstance(ref, str) and len(ref) == 1
+    if d_on:
+        extra.append(ref)
+    out = "".join(dict.fromkeys(base + "".join(x for x in extra if isinstance(x, str) and len(x) == 1 and x not in "□〓▣")))
+    if d_on and len(out) > 1:
+        # 整理本字追加在末尾＝位置线索（GM3 12-24 CV0 令）：开 D 时候选随机排序；种子由格号＋盐定（可复现），记进 c["cand_seed"]，不标来源
+        import hashlib, random
+        seed = int(hashlib.sha256(f"{c.get('book') or ''}|{c.get('vol') or ''}|{c.get('u') or c.get('a') or c.get('key') or ''}|{out}|{os.environ.get('GUJI_CAND_SEED', '')}".encode()).hexdigest()[:12], 16)
+        chars = list(out)
+        random.Random(seed).shuffle(chars)
+        out = "".join(chars)
+        c["cand_seed"] = seed
+    return out
+
+
+def _cand_src(c: dict) -> dict[str, list[str]]:
+    """候选字的来路（批记录用）：{字: [来源…]}。来源：组（该格所属登记字组／批给的候选）、库前3、近形对、图首位、整理本字。"""
+    src: dict[str, list[str]] = {}
+    for ch in c.get("cand") or "":
+        src.setdefault(ch, [])
+    def tag(ch, t):
+        if isinstance(ch, str) and len(ch) == 1 and ch in src and t not in src[ch]:
+            src[ch].append(t)
+    for ch in c.get("cand") or "":
+        tag(ch, "组或批候选")
+    lt = c.get("lib_top")
+    for i, ch in enumerate(list(lt)[:3] if lt else []):
+        tag(ch, f"库第{i + 1}")
+    for ch in (c.get("near_pair") or ""):
+        tag(ch, "近形对")
+    for ch in (c.get("img_top") or ""):
+        tag(ch, "图首位")
+    tag(c.get("ref"), "整理本字")
+    return src
+
+
+def _canon_of(a, vol, cache):
+    """本书码位表归一函数（比对 u／账现格前用）：给了 workspace 读本书表，读不到用空表（只认通用归一）。"""
+    key = ("canon", vol)
+    if key not in cache:
+        try:
+            from .codepoint_canon import canon_release
+            norm = norm_for_write(getattr(a, "workspace", None), vol, apply=False)
+            cache[key] = lambda ch: canon_release(ch, norm, level="ai")
+        except Exception:  # noqa: BLE001
+            cache[key] = None
+    return cache[key]
+
+
+def _u_cell_report(skipped: list[dict], path) -> None:
+    """按页出 u／账现格不对的清单给 CV4：同页命中多、连串差一位的排前面。"""
+    import re
+    rows = [x for x in skipped if x.get("kind") == "u_cell"]
+    bypage: dict = collections.defaultdict(list)
+    for x in rows:
+        p = ":".join(str(x["cell"]).split(":")[:2])
+        bypage[p].append(x)
+    def run_len(xs):         # 同列连续格号的最长连串
+        best = 0
+        cols = collections.defaultdict(list)
+        for x in xs:
+            m = re.match(r"(\d+):(\d+):(\d+):(\d+)", str(x["cell"]))
+            if m:
+                cols[m.group(3)].append(int(m.group(4)))
+        for ns in cols.values():
+            ns.sort(); cur = 1
+            for i in range(1, len(ns)):
+                cur = cur + 1 if ns[i] == ns[i - 1] + 1 else 1
+                best = max(best, cur)
+            best = max(best, cur if ns else 0)
+        return best
+    out = sorted(((run_len(v), len(v), k, v) for k, v in bypage.items()), key=lambda t: (-t[0], -t[1], t[2]))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("页\t最长连串\t命中格数\t格号\t原因\n")
+        for rl, n, k, v in out:
+            f.write(f"{k}\t{rl}\t{n}\t{' '.join(str(x['cell']) for x in v)}\t{v[0]['why']}\n")
+
+
+def _load_groups(a) -> list[str]:
+    """登记的文意字组（cv wenyi.json 真源，读口 review_pages.wenyi.groups；--wenyi-json 可直接指文件）。返回各组成员字串。"""
+    p = getattr(a, "wenyi_json", None)
+    if p:
+        gs = json.loads(Path(p).read_text(encoding="utf-8")).get("groups", {})
+        return ["".join(dict.fromkeys(g["chars"])) for g in gs.values()]
+    from .review_pages import wenyi as _w
+    return ["".join(g) for g in _w.groups().values()]
+
+
+def _auto_cand(c: dict, groups: list[str]) -> str:
+    """cells.json 没给候选时：看该格机器首选／参校字／现字落在哪个登记字组，候选＝该组。不在任何组＝空（不判）。"""
+    for k in ("machine", "ref"):
+        ch = c.get(k)
+        hit = [g for g in groups if ch and ch in g]
+        if len(hit) == 1:
+            return hit[0]
+    return ""
+
+
+def _resolve_vol(bt: Path, v) -> str:
+    """cells.json 的册号写 `8` 而书文本是 `08.char.json`（或反过来）：按 volkey 的口径找到真实文件名，找不到抛 SystemExit。
+
+    先试原样，再试补零的册键，最后按数值比（`vol8`／`08`／`008`）扫目录——不再因 `/8` 找不到文件。"""
+    from . import volkey
+    v = str(v)
+    if (bt / f"{v}.char.json").exists():
+        return v
+    try:
+        cands = [volkey.r2_key(v), volkey.r2_key(v, 3)]
+    except ValueError:
+        cands = []
+    for c in cands:
+        if (bt / f"{c}.char.json").exists():
+            return c
+    for f in sorted(bt.glob("*.char.json")):
+        stem = f.name[:-len(".char.json")]
+        if volkey.label_key(stem) == volkey.label_key(v):
+            return stem
+    raise SystemExit(f"书文本里找不到册 {v!r} 的 {v}.char.json（试过 {cands}）")
+
+
+def prep(a) -> int:
+    d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
+    bt = Path(a.book_text)
+    cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
+    cache, res, skipped = {}, [], []
+    _ucache: dict = {}
+    from . import cand_gate
+    prods = getattr(a, "products", None)
+    streams = None
+    if prods:
+        from .final_review import pack as _pack
+        streams = cand_gate.RefStreams(prods, pack=_pack)     # 12-24 对位闸：要产物根才能取整理本读序；没给就只认 cells.json 里带的 nbr
+    try:
+        groups = _load_groups(a)
+    except Exception as e:  # cv 读口／文件读不到：只认显式 cand
+        print(f"⚠ 读不到登记字组（{e}），只认 cells.json／--cand 给的候选", file=sys.stderr); groups = []
+    for c in cells:
+        v = c["vol"] = _resolve_vol(bt, c["vol"])
+        # cell 要「册:页:列:格」（pending-stats 的 cells.tsv 只有「页:列:格」，2026-12-14 全唐文汩汨试跑踩坑）
+        n_colon = str(c["cell"]).count(":")
+        if n_colon == 2:
+            c["cell"] = f"{v}:{c['cell']}"
+        elif n_colon != 3:
+            raise SystemExit(f"cell {c['cell']!r} 不是「页:列:格」或「册:页:列:格」")
+        if v not in cache:
+            doc = json.loads((bt / f"{v}.char.json").read_text(encoding="utf-8"))
+            cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
+        seq = cache[v]
+        from .ctx_window import window
+        w, why = window(seq, u=c["u"], cell=c["cell"], width=a.width)       # 按 u 取，核 u 与格号一致；上下文太少不送判（QTW 12-22 086:21:9:4a）
+        if w is None:
+            print("SKIP 不送判（退回待审）：", c["u"], c["cell"], why, file=sys.stderr); skipped.append({"u": c["u"], "cell": c["cell"], "why": why}); continue
+        i = w["idx"]
+        if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
+            c["cell"] = f"{v}:{c['cell']}"
+        c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
+        if c["cand"]:                                   # 有近字组候选才补选项（组外格仍不判）
+            c["cand"] = merge_extra_cand(c["cand"], c)
+        if len(c["cand"]) < 2:
+            print("SKIP 不在登记的形近组里（无候选字），不交 AI 判，留网站人审：", c["u"], c["cell"], file=sys.stderr); continue
+        c["cur"] = seq[i]["c"]
+        c["L"], c["R"] = w["L"], w["R"]
+        c["cand_src"] = _cand_src(c)
+        # 12-24 邻格／窗口两道对位闸（CV4）：书文窗口与整理本窗口对不上就不送判（原因码 neighbor_shift）；邻格整理本字记进格里，gate／写入再核
+        if streams is not None:
+            c["ref_given"] = c.get("ref")                      # cells.json 原给的整理本字；以公共读法（chars→coord→备选切）为准，记来源
+            c["ref"], c["ref_src"] = streams.ref_of(c["cell"])
+            c["ref"] = c["ref"] or ""
+            nb = streams.neighbors(c["cell"])
+            if nb is not None:
+                c["nbr"] = {str(k): v for k, v in nb.items()}
+                refs, n0 = streams.locate(c["cell"])
+                tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
+                ws = cand_gate.window_shift(tw, refs, n0)
+                c["win_rate"] = {str(k): (None if v is None else round(v, 2)) for k, v in ws["rate"].items()}
+                if ws["hold"] and cand_gate.neighbor_gate_on():
+                    print(f"SKIP 不送判（退回待审，{cand_gate.NEIGHBOR_SHIFT}）：", c["u"], c["cell"], cand_gate.MISALIGN_NOTE, f"偏{ws['shift']:+d}格", file=sys.stderr)
+                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "why": f"{cand_gate.MISALIGN_NOTE}（偏 {ws['shift']:+d} 格，相同率 {c['win_rate']}）"})
+                    continue
+            else:
+                c["nbr_missing"] = streams.missing.get(c["vol"], "格不在整理本读序里")
+        if cand_gate.u_gate_on():       # 出题前核 u 与账现格（CV4 654；CV0 12-24 同意单独缺省开，GUJI_U_CELL_GATE=0 关）：书文字与账现格整理本字／库首位对不上＝u 挂在别的格上，不送判
+            _lt = c.get("lib_top")
+            if "related" not in _ucache:
+                _ucache["related"] = cand_gate.make_related()
+            why_u = cand_gate.u_cell_mismatch(c["cur"], c.get("ref"), (_lt[0] if _lt else None) or c.get("machine"), _ucache["related"],
+                                              canon=_canon_of(a, c["vol"], _ucache))
+            if why_u:
+                print("SKIP 不送判（退回待审，neighbor_shift）：", c["u"], c["cell"], why_u, file=sys.stderr)
+                skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.NEIGHBOR_SHIFT, "kind": "u_cell", "why": why_u})
+                continue
+        res.append(c)
+    if streams is None:
+        print("⚠ 没带 --products：窗口闸／邻格闸没生效，整理本字也没按公共读法（chars→coord→备选切）重读（只用 cells.json 给的 ref，来源记 unknown）", file=sys.stderr)
+    if streams is not None and streams.read_errors:
+        print(f"⚠ 整理本读口出错的页（这些格按 read_error 进待审，不当没有字）：{dict(list(streams.read_errors.items())[:5])}", file=sys.stderr)
+    if streams is not None and streams.missing:
+        print(f"⚠ 产物读不到，这些册没做对位比对（不拦不放，记进批记录）：{streams.missing}", file=sys.stderr)
+    import hashlib
+    for c in res:
+        if getattr(a, "book_id", None) and not c.get("book_id"):
+            c["book_id"] = a.book_id
+    meta = {"book_id": getattr(a, "book_id", None), "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
+            "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _u_cell_report(skipped, d / "u_cell_pages.tsv")
+    (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
+    (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
+    blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
+    idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
+    r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
+    print(f"{len(res)} 格 → {d}。下一步：两个独立子会话各只读 blindA.txt／blindB.txt，各写 outA.json／outB.json，再 `guji text wenyi-batch gate {d}`")
+    return 0
+
+
+def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 cand）
+    d = Path(a.dir)
+    L = json.loads((d / "ctx.json").read_text(encoding="utf-8"))
+    A = {x["idx"]: x for x in json.loads((d / "outA.json").read_text(encoding="utf-8"))}
+    B = {x["idx"]: x for x in json.loads((d / "outB.json").read_text(encoding="utf-8"))}
+    miss = [k for k in range(len(L)) if k not in A or k not in B]
+    if miss:
+        print(f"✗ 两路结果缺 idx {miss[:10]}…（共 {len(miss)}）：串位或漏判的格重跑", file=sys.stderr); return 2
+    rows = []
+    from . import cand_gate
+    related = cand_gate.make_related()
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
+    unchecked = 0
+    for k, c in enumerate(L):
+        x, y = A[k], B[k]
+        same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
+                and len(x["char"]) == 1 and x["char"] in c.get("cand", "")   # 必须在该格形近组候选内（无候选＝不放）
+                and (not a.require_machine or x["char"] == c.get("machine")))
+        cell = c["cell"] if str(c["cell"]).count(":") == 3 else f"{c['vol']}:{c['cell']}"
+        # 12-24 候选与对位闸（只拦不放）：参校字不在候选里且放行字≠参校；放行字等于邻格整理本字
+        lt = c.get("lib_top")
+        lib1 = (lt[0] if lt else None) or c.get("machine")
+        hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
+                                    ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur")) if same else None
+        if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
+            unchecked += 1
+        if hold:
+            same = False
+        rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
+                         pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or "",
+                         L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
+                         **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
+                         ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
+                         ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
+                         **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
+    (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    ok = [r for r in rows if r["same"]]
+    if unchecked:
+        print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")
+    nh = [r for r in rows if r.get("hold")]
+    if nh:
+        print(f"候选／对位闸拦下 {len(nh)} 格：{dict(collections.Counter(r['hold'].split('：')[0] for r in nh))}")
+    print(f"过闸 {len(ok)}／{len(rows)}；两路字不同 {sum(r['a']['char'] != r['b']['char'] for r in rows)}；"
+          f"过闸格里 AI字＝机器首选 {sum(r['ai'] == r['machine'] for r in ok)}、＝整理本字 {sum(r['ai'] == r['ref'] for r in ok)}（后两项只报数，不是放行条件）")
+    return 0
+
+
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
+    """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
+    一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
+    from .codepoint_canon import canon_release
+    payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
+               "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur") if r.get(k)})
+    if r.get("pending_reason"):
+        payload["pending_reason"] = r["pending_reason"]
+    # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id"):
+        if r.get(k):
+            payload[k] = r[k]
+    routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
+    if routes:
+        payload["routes"] = routes
+    _cx = r.get("ctx_full") or {}
+    payload["ctx"] = {"L": _cx.get("L") or r.get("L") or "", "R": _cx.get("R") or r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
+    return payload
+
+
+def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
+    by = collections.defaultdict(list)
+    for g in rows:
+        x, y = g["a"], g["b"]
+        if g["same"]:
+            st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
+        else:
+            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
+            why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
+                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"]), (g.get("hold"), bool(g.get("hold")))) if f]
+            s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
+            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）。"
+                   f"未放行原因：{'、'.join(why) or '无'}。留网站待审，人审时看上下文。")
+        by[g["vol"]].append({"册": g["vol"], "u": g["u"], "格号": g["cell"], "AI判": x["char"] if st != "unsure" else "",
+                             "置信": "high" if g["same"] else ("mid" if st == "pending" else "low"), "状态": st, "一句话": s, "详情": det,
+                             "检索": "", "出处": ""})
+    return by
+
+
+def _load_write_notes():
+    import importlib.util
+    p = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "write_notes.py"
+    if not p.is_file():
+        raise SystemExit(f"✗ 找不到 {p}（wheel 安装没带 tools/；用检出安装）")
+    spec = importlib.util.spec_from_file_location("write_notes", p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+
+def norm_for_write(workspace, vol: str, *, apply: bool):
+    """写 AI 级 confirm 前取本书码位表。真写（apply）：没给工作区／有表但读失败 → 抛 ``CodepointTableError`` 中止（不当「没有表」继续，
+    否则非规范字形照样落进文本）；三张表都不存在＝这本书没有码位表，空表可继续。干跑只是看看：读不到就用空表。"""
+    from .charnorm import load_norm, load_norm_strict
+    try:
+        return load_norm_strict(workspace, vol)
+    except Exception:
+        if apply:
+            raise
+        return load_norm(None)
+
+
+def finish(a) -> int:
+    d = Path(a.dir)
+    rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
+    rel = [r for r in rows if r["same"]]
+    print(f"gate.json {len(rows)} 格，放行 {len(rel)}，留审 {len(rows) - len(rel)}；批 {a.batch}；{'真写' if a.apply else '演练（加 --apply 才写）'}")
+    if a.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    from ._cv import EventLog, EventTarget, feedback_root, make_event
+    from .feedback.majority import STEP
+    from .feedback.web_votes import latest_human
+    files = []
+    # ① ctx_ruling（只写放行格）
+    if rel:
+        tsv = d / "rel.tsv"
+        tsv.write_text("".join(f"{r['cell']}\t{r['ai']}\thigh\t文意两路\t{r['b']['char']}\t{r['b']['conf']}\n" for r in rel), encoding="utf-8")
+        from . import ctx_ruling
+        ns = argparse.Namespace(cells=str(tsv), products=a.products, fetch=a.fetch, label=None, jobs=4, batch=a.batch, subclass=a.subclass,
+                                model=a.model, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
+                                nochar=False, dry_run=not a.apply, workspace=a.workspace, ruling_dir=None)
+        rc = ctx_ruling.cmd(ns)
+        if rc:
+            return rc
+        files.append(f"feedback/rulings/{a.batch}.jsonl")
+        # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
+        log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
+        evs, seq = [], 0
+        from .ruling_anchor import page_sha_of
+        _psc: dict = {}
+        from .codepoint_canon import canon_release
+        _norms: dict = {}
+
+        def _norm_of(vol):      # 12-22 GM3：写 confirm 前按本书码位表落规范字（AI 级；人裁在 held 已跳过）
+            if vol not in _norms:
+                _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
+            return _norms[vol]
+        for r in rel:
+            if r["cell"] in held:
+                print("SKIP 有人裁", r["cell"]); continue
+            seq += 1
+            anchor = {"u": r["u"], "v": 1}
+            _ps = page_sha_of(a.products, r["cell"], _psc)
+            if _ps:
+                anchor["page_sha"] = _ps
+            sr = gt.rev(r["vol"])
+            if sr is not None:
+                anchor["source_rev"] = sr
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
+            evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
+                                  payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        if getattr(a, "products", None):      # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写；超过 20% 整批停
+            nops = [e for e in evs if not (e.target.anchor or {}).get("page_sha")]
+            if nops:
+                print(f"✗ {len(nops)}/{len(evs)} 条取不到本页状态戳 page_sha（产物缺失或 cv 太旧），这些不写：" + "、".join(e.target.key for e in nops[:8]))
+                if len(nops) * 5 > len(evs):
+                    raise SystemExit("✗ 超过 20% 取不到页状态戳，整批不写：先查 --products 产物根和 cv 版本（要含 page_sha 函数）")
+                evs = [e for e in evs if (e.target.anchor or {}).get("page_sha")]
+        print(f"confirm {len(evs)} 条")
+        if a.apply and evs:
+            from .u_stamp import stamp_strict, u_of as _u_of
+            stamp_strict(evs)
+            from .release_write_guard import guard
+            from .feedback.majority import final_hold, registry_variant_pairs
+            from .collect import carve_pairs_env
+            _cc: dict = {}
+            _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs())
+            _ok, refused = [], []
+            for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
+                _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)
+                _ok += _o; refused += _r
+            evs = _ok
+            for e, why in refused:      # 写入一致闸（ILK-14）：不过的不写
+                print(f"  ✗ 拒写 {e.target.key}「{e.payload.get('shape')}」：{why}")
+            log.append(evs)
+    # ③ ai_notes（全部格）
+    wn = _load_write_notes()
+    by = _note_rows(rows)
+    nroot = Path(feedback_root()) / "notes"
+    for v, R in sorted(by.items()):
+        if a.apply:
+            nroot.mkdir(parents=True, exist_ok=True)
+            with open(nroot / f"{v}.jsonl", "a", encoding="utf-8") as o:
+                for r in R:
+                    o.write(json.dumps(wn.row_to_note({k: str(x) for k, x in r.items()}, "L2", a.model, a.batch, a.batch + "-confirm"), ensure_ascii=False) + "\n")
+            files.append(f"feedback/notes/{v}.jsonl")
+    print(f"notes {sum(map(len, by.values()))} 条／{len(by)} 册")
+    if a.apply and a.sync:
+        cmd = ["guji", "db", "sync", "--only", *files]
+        print("→", " ".join(cmd)); return subprocess.call(cmd)
+    if a.apply:
+        print("下一步：GUJI_DATA_TOKEN=$GUJI_DATA_TOKEN_PROD guji db sync --dry-run --only " + " ".join(files) + "（看 local_changes、remote_changes 空，再去掉 --dry-run）")
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("wenyi-batch", help="小批待审格按文意判字一条龙：prep 出盲判材料／gate 汇总两路／finish 写裁定、confirm、ai_notes")
+    p.add_argument("action", choices=["prep", "gate", "finish"])
+    p.add_argument("dir", help="工作目录（放 ctx.json、blindA/B.txt、outA/B.json、gate.json）")
+    p.add_argument("--cells", help="prep：cells.json")
+    p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
+    p.add_argument("--cand", default="", help="缺省候选字（该批全是同一形近组时用），如 己已巳；也可在 cells.json 每格带 cand。无候选的格不判（12-19：AI 只在形近组里选，不开放填字）")
+    p.add_argument("--wenyi-json", dest="wenyi_json", default=None, help="prep：cv 的 near_groups/wenyi.json 路径（缺省走 cv 读口）。cells.json 没给 cand 时按机器首选／参校字自动找所属字组")
+    p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
+    p.add_argument("--book-id", dest="book_id", default=None, help="prep：书 id（coord 档按书定要用；cells.json 每格也可带 book_id）")
+    p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
+    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
+    p.add_argument("--by", default="AI文意", help="confirm 的 by")
+    p.add_argument("--products", help="finish：产物根（缺省 --fetch 到 <目录>/prod）")
+    p.add_argument("--fetch", action="store_true", help="finish：先取各册 main 包的 seed_admit、align_ref")
+    p.add_argument("-w", "--workspace", default=None)
+    p.add_argument("--apply", action="store_true", help="finish：真写（缺省只演练 ctx_ruling）")
+    p.add_argument("--sync", action="store_true", help="finish --apply 后接 `guji db sync --only`")
+
+
+def _cmd(a) -> None:
+    if a.action == "prep":
+        if not (a.cells and a.book_text):
+            raise SystemExit("✗ prep 要 --cells --book-text（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判；缺省按机器首选／参校字自动取登记字组）")
+        sys.exit(prep(a))
+    if a.action == "gate":
+        sys.exit(gate(a))
+    if not (a.batch and a.products is not None or a.fetch):
+        raise SystemExit("✗ finish 要 --batch 和 --products（或 --fetch）")
+    a.products = a.products or str(Path(a.dir) / "prod")
+    sys.exit(finish(a))
+
+
+COMMANDS = {"wenyi-batch": (add_parser, _cmd)}

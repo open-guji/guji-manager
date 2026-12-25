@@ -352,3 +352,37 @@ def test_safe_event_id_keeps_valid_ids_and_shortens_long_ones():
     assert BS.safe_event_id("MJ-ai-1210-v2-jz~basis", 7) == "evt_MJ-ai-1210-v2-jz~basis_000007"      # 合规的不变，已写的 id 不动
     long = BS.safe_event_id("x" * 90 + "~basis", 1)
     assert len(long) <= 80 and long.startswith("evt_h")
+
+
+def test_old_event_book_field_is_ws_id_vol_taken_from_key():
+    """WYG 12-25：汉书老批 book 字段写成书 ID，按册找不到；改从格键首段取册，仍核 u／AI 字；补写件写正确册号并注明。"""
+    ev = _ai()
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"book": WS})})       # key 仍是「02:5:3:7」
+    c = Ctx(); c.ws = WS
+    r, why, oid, plan = BS.check_row(_row(), [ev], c, "now")
+    assert r == "写" and plan["book"] == "2" and "册号按格键" in plan["payload"]["vol_from"]
+    # 键首段取不出册（3 段）→ 单列不写，不猜
+    ev2 = ev.model_copy(update={"target": ev.target.model_copy(update={"key": "5:3:7"})})
+    assert BS.check_row(_row(), [ev2], c, "now")[0] == "跳过"
+    # u 对不上仍不写
+    assert BS.check_row(_row(u=999), [ev], c, "now")[0] == "跳过"
+
+
+def test_run_writes_fixed_book_on_new_event(tmp_path):
+    ev = _ai()
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"book": WS})})
+    log = EventLog(tmp_path)
+    log.append([ev])
+    c = Ctx(); c.ws = WS
+    res = BS.run([_row()], log, WS, c, apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert new[0].target.book == "2" and new[0].payload["supplement_of"] == ev.id
+
+
+def test_run_refuses_when_tongjia_table_unreadable(monkeypatch):
+    """装包缺 non_variant_pairs.json：通假那一条没法核，命令一律不写（不当空表放过）。"""
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    with pytest.raises(SystemExit):
+        B.run([_row()], FakeLog([_ai()]), WS, Ctx(), apply=False)
