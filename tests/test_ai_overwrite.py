@@ -430,11 +430,11 @@ def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
     monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
     from guji_manager.near_pairs import non_variant_pairs
     nv = non_variant_pairs()
-    for p in ("揚楊", "熊能", "嘗當"):          # 侯候 12-25 先摘出，等重新盲看（GM3）
+    for p in ("揚楊", "熊能"):          # 侯候、嘗當 12-25 摘出（CV0 1326）
         assert frozenset(p) in nv
         a, b = p
         assert not H.registered_variant(a, b, include_tongjia=False)     # 整理本／首选／候选路放开（再看机器首选）
         assert H.tongjia_hold(a, b) and H.tongjia_hold(a, None) and H.tongjia_hold(a, a) is None   # 首选≠该字或读不到仍不放；首选同字才放
-    for p in ("候𠋫", "侯𠋫", "侯候"):
+    for p in ("候𠋫", "侯𠋫", "侯候", "嘗當"):
         assert frozenset(p) not in nv
         assert H.registered_variant(p[0], p[1], include_tongjia=False)   # 异体对仍拦（汉书 49:86:4:20、49:86:6:10b 一类）
