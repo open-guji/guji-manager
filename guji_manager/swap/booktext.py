@@ -3143,6 +3143,7 @@ def _breaks_follow_headings(punct: dict | None, new_char: dict, rows: list[dict]
     pm = punct.get("punctuations", [])
     brk = {m["anchor"]: m for m in pm if m.get("kind") == "break" and m.get("pos") == "after" and m.get("anchor") in pos}
     out = []
+    heads_before = {m["anchor"] for m in pm if m.get("kind") == "heading" and m.get("pos") == "before" and m.get("anchor") in pos}
     for h in [m for m in pm if m.get("kind") == "heading" and m.get("pos") == "before" and m.get("anchor") in pos]:
         i = pos[h["anchor"]]
         if i == 0 or seq[i - 1][0] in brk:
@@ -3151,6 +3152,17 @@ def _breaks_follow_headings(punct: dict | None, new_char: dict, rows: list[dict]
         while j >= 0 and seq[j][0] in added and seq[j][0] not in brk:
             j -= 1
         if j < 0 or j == i - 1 or seq[j][0] not in brk:
+            continue
+        # 这个断段若是上一个标题的「标题结束」（标题符到它之间是标题原文，如页尾「##停迎送使臣勅」＋断段），它后面补进的新格是这篇标题
+        # 的正文，不是下一个标题的前缀：不挪，否则标题会吞掉整段正文（032:68，12-25 QTW）
+        k = j
+        while k >= 0 and (k == j or seq[k][0] not in brk):
+            if seq[k][0] in heads_before:
+                break
+            k -= 1
+        else:
+            k = -1
+        if k >= 0 and seq[k][0] in heads_before:
             continue
         m = brk.pop(seq[j][0])
         a_new, c_new = seq[i - 1]
