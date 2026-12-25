@@ -807,7 +807,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
             continue
         if patch_from == NO_U_BIND:
             res.unbound += 1
-            res.unbound_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}，现行切分绑定里没有这条事件）")
+            res.unbound_keys.append(f"{e.target.key}（u={(e.target.anchor or {}).get('u')}，现行切分绑定里没有这条事件）")
             res.skip_ids.append((e.id, "没有绑定行且 u 不在现行账"))
             continue
         if patch_from is None:
@@ -908,7 +908,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # v2 命名空间：见上面「id 必须加前缀」那节
         # 写入闸（GUJI-884）：字块图的框与书文现行格框核一次。不符：auto／ai 级不收；人裁（用户点的）先按事件里的 u 改绑到对得上的格再收，
         # 改绑也对不上的不进字形库、进「待改绑」清单（事件原样留着，点选不丢，只是暂时不当刻例）。读不到书文＝未核，记进 evidence、按批报数。
-        bg = _box_gate_of(book, patch_from, seg_memo)
+        bg = _box_gate_of(book, patch_from, seg_memo, (e.target.anchor or {}).get("u"))
         rebind_key = None
         if bg is None:
             res.box_gate_unchecked += 1
@@ -923,7 +923,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                 res.no_lib += 1
                 res.box_gate_pending += 1
                 res.reasons[e.id] = "待改绑（框对不上，同页按框也找不到字相同的唯一格）"
-                res.box_gate_pending_keys.append(f"{e.target.key}（u={e.target.anchor.get('u')}）{bg.get('原因', '')}")
+                res.box_gate_pending_keys.append(f"{e.target.key}（u={(e.target.anchor or {}).get('u')}）{bg.get('原因', '')}")
                 continue
             rebind_key, bg = rb[0], {**bg, "u": rb[1], "rebind_from": e.target.key}
             res.box_gate_rebound += 1
@@ -1119,7 +1119,7 @@ def _seg_flag_of(book: str, key: str, memo: dict) -> dict:
     return memo[k]
 
 
-def _box_gate_of(book: str, key: str, memo: dict) -> dict | None:
+def _box_gate_of(book: str, key: str, memo: dict, expect_u=None) -> dict | None:
     """刻例入库写入闸（GUJI-884，`cell_box_gate`）：这一格的字块图框与书文现行格框核一次。读不到书文／产物／关了开关＝None（不核，不拦）。"""
     from ..cell_box_gate import check_cell, gate_on, pack_box
     if not gate_on():
@@ -1136,7 +1136,7 @@ def _box_gate_of(book: str, key: str, memo: dict) -> dict | None:
             memo[vk] = Vol(book_id_of(workspace_root()), book)
             memo[vk].products = Path(products_root()) / book
         box = pack_box(Path(products_root()) / book, int(pg), int(col), int(slot.rstrip("ab")), sub)
-        g = check_cell(memo[vk], f"{pg}:{col}:{slot}", box)
+        g = check_cell(memo[vk], f"{pg}:{col}:{slot}", box, expect_u)
         return None if g["结论"] == "未核" else {**g, "pack_box": box}
     except Exception:      # noqa: BLE001
         return None
