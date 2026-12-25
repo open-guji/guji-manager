@@ -62,6 +62,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
+    part = f".{os.getpid()}.part"             # 临时名带进程号：几个 land-web 同时跑共用这个缓存目录，同名会互相挪走（ZM 12-25，FileNotFoundError 整轮中断）
     for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
@@ -70,19 +71,19 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
             return None, f"{_FETCH_ERR}（{type(e).__name__}: {str(e)[:80]}）"
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
-        (d / (f.name + ".part")).write_bytes(r.stdout)
+        (d / (f.name + part)).write_bytes(r.stdout)
     from . import ai_hold_guard as _G
     if _G.enabled():                       # 停落名单也是「挡」类：删行闸（掉半＝整轮不落；取不到基线＝不落；掉一成以上的被删行补回）
         for f in (PAGES_F, US_F):
-            r = _G.check(f.name, (d / (f.name + ".part")).read_text(encoding="utf-8"))
+            r = _G.check(f.name, (d / (f.name + part)).read_text(encoding="utf-8"))
             if r["stop"]:
                 return None, f"{_FETCH_ERR}：{r['stop']}"
             if r["restore"]:
-                with open(d / (f.name + ".part"), "a", encoding="utf-8") as fh:
+                with open(d / (f.name + part), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
     for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
-        (d / (f.name + ".part")).replace(d / f.name)
+        (d / (f.name + part)).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
 
