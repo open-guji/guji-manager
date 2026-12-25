@@ -58,14 +58,17 @@ def test_recheck_since_uses_start_of_latest_open_recheck_run():
 
 class _Conn:
     """把 load_events 的查询结果伪造成库里读出的行。"""
-    def __init__(self, rows):
+    def __init__(self, rows, retracts=()):
         self.rows = rows
+        self.retracts = list(retracts)
+        self._cur = rows
 
     def execute(self, sql, params):
+        self._cur = self.retracts if "retract" in sql else self.rows       # 撤回行另一条查询（SJ 12-25）
         return self
 
     def fetchall(self):
-        return self.rows
+        return self._cur
 
 
 def test_load_events_applies_manager_levels():
@@ -725,3 +728,26 @@ def test_bt_root_falls_back_to_guji_book_text(monkeypatch):
     assert S._bt_root() == "/x/bt"
     monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", "/y/bt")
     assert S._bt_root() == "/y/bt"
+
+
+def test_drop_retracted_unrec_after_retract():
+    """SJ 12-25：认不出 unrec 之后被 retract 撤回的格不算落定；撤回之后重新裁定的照算；别的格不动。"""
+    from guji_manager.review.settle_sync import drop_retracted
+    ev = [
+        {"id": "evt_SJ-unrec-1130_1", "u": 23777, "key": "22:124:7:17a", "ts": "2026-11-30T07:00:00Z"},
+        {"id": "evt_later", "u": 23777, "key": "22:124:7:17a", "ts": "2026-12-02T07:00:00Z"},
+        {"id": "evt_other", "u": 5, "key": "22:1:1:1", "ts": "2026-11-30T07:00:00Z"},
+        {"id": "evt_pad", "u": 9, "key": "022:3:3:3", "ts": "2026-11-30T07:00:00Z"},
+    ]
+    rts = [(23777, "22:124:7:17a", "2026-11-30T08:30:00Z"), (9, "22:3:3:3", "2026-11-30T08:30:00Z")]
+    got = [e["id"] for e in drop_retracted(ev, rts)]
+    assert got == ["evt_later", "evt_other"]
+    assert drop_retracted(ev, []) == ev
+
+
+def test_load_events_drops_event_covered_by_later_retract():
+    rows = [("e_unrec", 23777, "2026-11-30T07:00:00Z", "confirm", "user", "SJ-unrec-1130", "human", "22:124:7:17a", "cell", "unrec", None, "human"),
+            ("e_keep", 8, "2026-11-30T07:00:00Z", "confirm", "user", "H-x", "human", "22:1:1:1", "cell", "confirm", None, "human")]
+    conn = _Conn(rows, retracts=[(23777, "22:124:7:17a", "2026-11-30T08:30:00Z")])
+    got = {e["id"] for e in S.load_events(conn, "ws", [23777, 8])}
+    assert got == {"e_keep"}

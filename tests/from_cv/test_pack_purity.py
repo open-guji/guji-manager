@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from guji_manager.ops import pack_purity as PP
 from test_products_diff_pack import FakeSrc
+
+pytestmark = pytest.mark.usefixtures("fake_rare_index_gate")   # 存包不核罕见字索引（见 tests/conftest.py）
 
 
 def _st(**steps):
