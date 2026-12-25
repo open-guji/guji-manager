@@ -1,0 +1,1 @@
+- 换包 booktext 取无依据 AI 字改晚绑定 launch.v01（不拉进 import 环，test_import_cycles 恢复绿；GM2）。

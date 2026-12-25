@@ -944,7 +944,9 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         return None
     if report is not None:
         # 没依据的 AI 字（与 v0.1 首发 blank_unbacked_ai 同一判断）：{u: AI 字}，换包 merge_chars 用来拦「□ 被包里的无依据 AI 字填上」
-        from ..launch.v01 import human_ruled_u, is_unbacked_ai_char, latest_ai_confirms
+        import importlib   # 晚绑定：swap.booktext 不能直接 import launch.v01（会把 launch.v01 等五个模块拉进落定／反馈主环，test_import_cycles）
+        _v01 = importlib.import_module("guji_manager.launch.v01")
+        human_ruled_u, is_unbacked_ai_char, latest_ai_confirms = _v01.human_ruled_u, _v01.is_unbacked_ai_char, _v01.latest_ai_confirms
         _hu = human_ruled_u(lv["human"] + lv["reader"])
         report["unbacked_ai"] = {u: r["value"] for u, r in latest_ai_confirms(lv["ai"]).items() if is_unbacked_ai_char(r, r["value"], u, _hu)}
     rank = {"ai": 0, "reader": 1, "human": 2}
