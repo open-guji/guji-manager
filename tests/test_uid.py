@@ -1329,6 +1329,35 @@ def test_enter_page_zero_cell_row_falls_back(tmp_path):
     assert {"u": 321, "revived": True} in d["lineage"] and not any(x.get("gone") for x in d["lineage"])
 
 
+def test_rebind_alias_rows_follow_and_pending_blocks(tmp_path):
+    """uid rebind：主行 B→A 时别名行（alt-view）里的 B 同次换成 A，否则 verify 报「别名行有主行没有的 u」（三国志 9:104:1:8）；
+    账里该格的 B 挂着待审卡就不动（卡跟 u 走，WYG 12-25）。"""
+    from guji_manager.uid import rebind
+    from guji_manager.uid.ledger import verify
+    led = Ledger.load("9", tmp_path)
+    c1, c2 = "9:2:8:1", "9:2:8:2"
+    led.lines.append(make_line("9", 2, "s0", {c1: 5, c2: 6}, chars={c1: "題", c2: "目"}))
+    main = make_line("9", 2, "s1", {c1: 50, c2: 60}, chars={c1: "題", c2: "目"},
+                     lineage=[{"u": 5, "gone": True}, {"u": 6, "gone": True}])
+    led.lines.append(main)
+    v = make_line("9", 2, "s1@alt", {c1: 50, c2: 60}, src="alt-view")
+    v["view"] = "alt_cand"
+    v["for_sha"] = "s1"
+    v["ts"] = "2026-01-01T00:00:00Z"
+    v["id"] = v["id"] + "-alt_cand"
+    led.lines.append(v)
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:8:1", "u": 5, "c": "題"}, {"a": "2:8:2", "u": 6, "c": "目"}]}]}]}
+    lines, rep = rebind.plan(led, char)
+    assert len(rep["换回"]) == 2 and len(lines) == 2 and lines[1].get("view") == "alt_cand"
+    assert set(lines[1]["map"].values()) == {5, 6}
+    led.lines.extend(lines)
+    assert verify(led) == []
+    led2 = Ledger.load("9", tmp_path)
+    led2.lines.extend([led.lines[0], main, v])
+    lines3, rep3 = rebind.plan(led2, char, pending_u={50: "pi_x"})
+    assert [x["cell"] for x in rep3["换回"]] == [c2] and "待审卡" in rep3["不动"][0]["why"]
+
+
 def test_enter_page_retire_blank_row_is_not_fallen_back(tmp_path):
     """uid retire-pages 有意退的空白页（src=retire-blank，map 空）：不当 promote 的 0 格行回退，旧号不复活（史記 12 页，12-25 SJ 核出）。"""
     from guji_manager.uid import enter_page
