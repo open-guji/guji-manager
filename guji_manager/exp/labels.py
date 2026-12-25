@@ -77,11 +77,23 @@ def _sel(spec: dict, default: str) -> str:
 
 
 # ── 三种来源 ─────────────────────────────────────────────────────────────
+#: 本次读标签时遇到的「no_glyph_lib 但来源分不清」的人裁格数（不排除，只计数；CV0 12-25 定：机器默认写的不等于用户说别用）。
+glyph_unsure_count = 0
+
+
 def glyph_flagged(payload) -> bool:
-    """事件带「异体字形」（approx）或「磨损、污渍」（no_glyph_lib）勾选＝这格字形不当该字的标准字形：字形库建库（approx 例排除、no_glyph_lib 不入库）
-    已排除，训练标签用同一判断（只认布尔 true，同网站票）。"""
+    """这格不当训练标签：事件带「异体字形」（approx，与建字形库同口径）；或「磨损、污渍」（no_glyph_lib）且**能证明是人在网站卡上勾的**
+    （channel=web_vote）。no_glyph_lib 还有机器默认来源（意见采纳 channel=opinion、种子入库、审查卡老标记），不等于用户说别用，分不清的不排除、
+    只计入 ``glyph_unsure_count``（用户 12-24 定异体点选要进金标训练，不能因这个标记掉出去）。"""
+    global glyph_unsure_count
     p = payload or {}
-    return p.get("approx") is True or p.get("no_glyph_lib") is True
+    if p.get("approx") is True:
+        return True
+    if p.get("no_glyph_lib") is True:
+        if p.get("channel") == "web_vote":
+            return True
+        glyph_unsure_count += 1
+    return False
 
 
 def load_human_events(spec: dict, books: list[str]) -> list[Label]:
