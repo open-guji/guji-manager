@@ -89,7 +89,7 @@ def plan_rulings(led: Ledger, rulings: list[dict], same=None) -> tuple[list[dict
         if w is None:
             left.append({"类别": "裁定", "键": cell, "理由": "账行没记字，核不了窗口"})
             continue
-        ctx = p.get("ctx") or {}
+        ctx = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
         if not (ctx.get("left") or ctx.get("right")):
             # 没记窗口（src-2 私用码记录等）：裁定字＝账上字就迁；没字可比时账上该页各行这格都是同一个 u 也迁
             have = (cur.get("chars") or {}).get(cell, "")

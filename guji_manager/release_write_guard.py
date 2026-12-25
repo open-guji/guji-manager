@@ -83,7 +83,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     # ⓪'' 文意放行（wenyi_*）必须带非空上下文：空上下文下三票只凭先验投票也会「一致」（QTW 12-22，086:21:9:4a 应为紀却放了已）
     if str(p.get("basis") or "").startswith("wenyi"):
         from .ctx_window import MIN_CTX
-        cx = p.get("ctx") or {}
+        cx = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
         n = sum(1 for ch in (str(cx.get("L") or "") + str(cx.get("R") or "")) if ch not in "□〓▣")
         if n < MIN_CTX:
             return f"文意放行没带足够上下文（左右合计 {n} 字 < {MIN_CTX}），不能放，退回待审"
@@ -284,7 +284,7 @@ def blind2_event_problem(e, p: dict, *, norm, u_of=None, exempt=None, hold=None)
     if why:
         return why
     from .ctx_window import MIN_CTX
-    cx = p.get("ctx") or {}
+    cx = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
     n = sum(1 for c in (str(cx.get("L") or "") + str(cx.get("R") or "")) if c not in "□〓▣○" and not c.isspace())
     if n < MIN_CTX:
         return f"两路盲看：没带足够上下文（左右合计 {n} 字 < {MIN_CTX}），不放"
@@ -365,7 +365,7 @@ def glyph_wenyi_problem(p: dict) -> str | None:
         return "文意＋字形通道：分开做的看图读法不足两次，挂待审"
     if any(c != ch for _, c in reads):
         return f"文意＋字形通道：看图读法「{'、'.join(str(c) for _, c in reads)}」与写入字「{ch}」不一致，挂待审"
-    c = p.get("ctx") or {}
+    c = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
     if sum(1 for x in str(c.get("L") or "") + str(c.get("R") or "") if not _placeholder(x)) < MIN_CTX:
         return f"文意＋字形通道：上下文不足 {MIN_CTX} 字，挂待审"
     from .cand_gate import ref_missing_hold          # Model 12-24 建议：文意＋字形通道也核候选里有没有参校字（缺了且放行字≠参校 → 挂待审）

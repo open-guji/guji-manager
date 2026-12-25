@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.157] - 2026-12-25
+
+> 发版说明（GM2）：紧接 0.8.156 的补丁。**0.8.153–0.8.156 里殿本 AI 批（--from-batch）会在 ai_hold.jiazhu_ai_allowed 崩（事件 ctx 是字符串，AttributeError），请升到 0.8.157**（6691fa11；本版另把 u_migrate、release_write_guard、land 里同类 `p.get("ctx") or {}` 一并防住）。其余：换包补整页时标题后的断段不再被挪走、标题吞整段正文（843f742d，QTW）；删行闸**本版起缺省开**（登记已齐：d957f947、95782fa0、7e25ee77、8cda06e3、bce524b5、c39a0fe9，dev 干跑 0 条未登记；GUJI_AI_HOLD_GUARD=off 可关）；GM4 的 GUJI_STAFF_NO_OVERRIDE_OWNER（缺省关，**要等用户答复 GM4 后才由 GM4 打开，别的线不要自己开**）、land-web 1.x 直推 dev（GUJI_LAND_1X_DIRECT=1，缺省不变）。cv 钉仍 v0.12.35（CV0 12-25 06:37Z：v0.12.36 有回退在查，别退到 v0.12.33）。**各线会话请升到 0.8.148 以上，并设 GUJI_DATA_SNAPSHOT=0**（旧版 db pull 会自动往公开桶存快照，GUJI-888）。
+
 ## [0.8.156] - 2026-12-25
 
 > 发版说明（GM2）：0.8.156 ＝ dev 4ba5184c 头整体（含 0.8.154 去掉的两批已复核批 QTW chalou-1225a、殿本 zm-ai-confirm-20261225m）。拼接包标 main 的闸（87071fca＋6601f512）、import 环修（4ba5184c）、GM4 land-web 1.x 直推 dev（缺省不变，GUJI_LAND_1X_DIRECT=1 才开）、GM3 圈号闸更新与取格按 u、held 认 ~u 抄件、停落名单更新。**删行闸本版仍缺省关**（GUJI_AI_HOLD_GUARD=on 才开）：干跑显示 c39a0fe9 删的 170 行按提交号还没登记（bce524b5 不覆盖它），登记齐后改缺省开。
@@ -19,6 +23,12 @@
 - 圈号错位疑只认「宋」（config shift_suspect_chars；全书扫描 185 格命中 178 宋、7 格真重复字不拦）；换包 merge_chars 对这类格：书文 □ 不拿包字填，书文已是「○」的原本就保书文（keep_text）。
 ### 新增
 - `GUJI_LAND_1X_DIRECT=1`：land-web 落 1.x 册的网站票定字时直接推 dev（人裁在账、local_check 照旧先过），不再推 `swap/<册>-1x` 分支开 PR；旧 PR／分支状态不再挡册。起因：12-25 CI 令牌没有 createPullRequest 权限，殿本 01/02 册分支留着未合提交、整册被跳过。换包（merge=True）仍走 PR。缺省关。
+- 删行已核：登记 c39a0fe9（170 行全部包含在 bce524b5 撤的 616 行内，核对记录与用户 06:05Z 点头见依据）。
+已复核批加 3a-exempt-79-1225（三史三依据同字豁免 79 格，CV4 看图核过，CV0 05:45Z 令落）。
+### 修复
+- land_web_loop：一轮里出现「本轮跳过」（1.x 分支／PR 状态挡着）或书文没推成（pr-needed／push-fail／blocked／local-check-fail）时，不再记成整跑；下轮照跑，不等 6 小时（12-25 殿本 01/02 册修好后 4 格不重试）。
+### 新增
+- `GUJI_STAFF_NO_OVERRIDE_OWNER=1`：land-web 把 editor／reviewer／admin 的会员票也按读者票对待「本人人裁」——字不同就不落、挂待核（`reader_vs_owner`）。缺省关（现行口径是 staff 票同级、最新为准）；等用户定后再开。
 
 ## [0.8.155] - 2026-12-25
 
