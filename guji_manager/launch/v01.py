@@ -222,6 +222,11 @@ def latest_ai_confirms(ai) -> dict[int, dict]:
     return latest
 
 
+def human_ruled_u(rows) -> set[int]:
+    """护住 AI 字的人裁 u：只算下了字结论的（kind=confirm 且带 value）；切分不好（seg_defect）等不是字裁定，不护（GM4 02fa6e1e；首发与换包共用）。"""
+    return {int(r["u"]) for r in rows if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}
+
+
 def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
     """这格的字是不是「没依据的 AI 字」：该 u 最新 AI 事件 ``r`` 的字＝``char``、事件没有合法 basis_class、该 u 没有 human／reader 级裁定。"""
     from guji_manager.basis_class import valid_class
@@ -268,7 +273,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         hum = rows_human if rows_human is not None else pull("human") + pull("reader")
     except Exception as e:  # noqa: BLE001
         sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
-    human_u = {int(r["u"]) for r in hum if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}   # 只算下了字结论的人裁；切分不好（seg_defect）等不是字裁定，不护 AI 字
+    human_u = human_ruled_u(hum)
     latest = latest_ai_confirms(ai)
     hit, kept = [], 0
     for u, r in sorted(latest.items()):

@@ -34,7 +34,9 @@ def main(argv=None) -> int:
         work = Path(tempfile.mkdtemp(prefix="ubai_")) / "p"
         (work / a.book).mkdir(parents=True)
         shutil.copytree(prod / a.book / "char_decide", work / a.book / "char_decide")
-    r = blank_unbacked_ai(work, a.book, a.text_id, Path(a.out))
+    from ..datastore.d1conn import query_source
+    with query_source("GM2/blank_unbacked_cli"):
+        r = blank_unbacked_ai(work, a.book, a.text_id, Path(a.out))
     print(f"AI 事件 {r['ai_cells']} 格；包里放行且无依据 {r['blanked']} 格{'（已改包）' if a.write else '（试算，未改包）'}；补过依据照放 {r['backed_kept']}；清单 {a.out}/blank_unbacked_ai.tsv")
     return 0
 

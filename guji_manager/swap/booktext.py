@@ -917,7 +917,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     try:
         from ..decisions_client import DecisionsClient
         dc = client or DecisionsClient()
-        names = {book, book.zfill(3)} if book.isdigit() else {book}
+        names = {book, book.zfill(2), book.zfill(3), str(int(book))} if book.isdigit() else {book}      # 册号混写 2／02／002（GM4 02fa6e1e 同款）
         want = int(book) if book.isdigit() else None
 
         def pull(level):
@@ -944,8 +944,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         return None
     if report is not None:
         # 没依据的 AI 字（与 v0.1 首发 blank_unbacked_ai 同一判断）：{u: AI 字}，换包 merge_chars 用来拦「□ 被包里的无依据 AI 字填上」
-        from ..launch.v01 import is_unbacked_ai_char, latest_ai_confirms
-        _hu = {int(r["u"]) for r in lv["human"] + lv["reader"] if r.get("u") is not None}
+        from ..launch.v01 import human_ruled_u, is_unbacked_ai_char, latest_ai_confirms
+        _hu = human_ruled_u(lv["human"] + lv["reader"])
         report["unbacked_ai"] = {u: r["value"] for u, r in latest_ai_confirms(lv["ai"]).items() if is_unbacked_ai_char(r, r["value"], u, _hu)}
     rank = {"ai": 0, "reader": 1, "human": 2}
     best: dict[int, dict] = {}
