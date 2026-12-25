@@ -197,6 +197,89 @@ def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> di
     return {"cards": len(cards), "blanked": len(hit), "unmatched": len(unmatched), "skipped_human": len(skipped)}
 
 
+def _row_basis_class(r: dict) -> str | None:
+    """中心库事件行里的 basis_class（载荷 p.basis_class；extra 可能是 dict 或 JSON 串）。"""
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except ValueError:
+            ex = {}
+    ex = ex if isinstance(ex, dict) else {}
+    pl = ((ex.get("_ev") or {}).get("p") or {}) if isinstance(ex.get("_ev"), dict) else {}
+    return pl.get("basis_class") or ex.get("basis_class") or r.get("basis_class")
+
+
+def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_ai=None, rows_human=None, umap=None) -> dict:
+    """首次导出 v0.1 必做（CV0／GM3 12-25，朱楓林集册 2 实测）：包里放行、字就是 AI 事件的字，而 AI 事件没有 basis_class（也没补过依据）
+    ——一律出 □、挂待审（pending_reason=ai_unbacked）。起因：cv 把 AI 钉直接当已放行写进包（channel=human、provenance=human、
+    没有待审卡），``blank_open_pending`` 拦不住；册 2 有 181 格这样的格。本人（human／reader 级）裁定过的格不动。
+    认法按**事件**不按包的 provenance：该 u 最新的 AI 级 confirm 事件，字＝包字、没有合法 basis_class、该 u 没有 human／reader 级裁定。
+    补了依据（``guji basis-supplement``，新 AI 事件带 basis_class）的照常放。读不到中心库＝拒绝首发（不能当没有）。"""
+    import glob
+    from guji_manager.basis_class import valid_class
+    from guji_manager.u_stamp import u_map
+    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    cells: dict[str, tuple[str, dict, dict]] = {}
+    docs: dict[str, dict] = {}
+    for fp in files:
+        d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for col in d["char_decide"]["columns"]:
+            for x in col["chars"]:
+                bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
+                cells[bare] = (fp, d, x)
+    ids = umap if umap is not None else u_map(book, list(cells))
+    key_of = {int(u): k for k, u in ids.items() if u is not None}
+
+    def pull(level):
+        from guji_manager.decisions_client import DecisionsClient
+        dc, out_, cur = DecisionsClient(), [], 0
+        names = {str(book), str(int(book))} if str(book).isdigit() else {str(book)}
+        for b in names:
+            cur = 0
+            while True:
+                rows, cur, more = dc.rows_page(text_id, since_seq=cur, level=level, book=b)
+                out_ += rows
+                if not more:
+                    break
+        return out_
+    try:
+        ai = rows_ai if rows_ai is not None else pull("ai")
+        hum = rows_human if rows_human is not None else pull("human") + pull("reader")
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
+    human_u = {int(r["u"]) for r in hum if r.get("u") is not None}
+    latest: dict[int, dict] = {}
+    for r in ai:
+        if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
+            continue
+        u = int(r["u"])
+        if u not in latest or (str(r.get("ts")), int(r.get("seq") or 0)) > (str(latest[u].get("ts")), int(latest[u].get("seq") or 0)):
+            latest[u] = r
+    hit, kept = [], 0
+    for u, r in sorted(latest.items()):
+        key = key_of.get(u)
+        if key is None or key not in cells or u in human_u:
+            continue
+        fp, d, x = cells[key]
+        if x.get("admit") is False or x.get("char") != r["value"]:
+            continue                                    # 本来就是 □／包字不是这个 AI 字：不是这条 AI 事件放进来的
+        if valid_class(_row_basis_class(r)):
+            kept += 1
+            continue
+        hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))
+        x["admit"] = False
+        x["pending_reason"] = "ai_unbacked"
+    for fp in {cells[k[0]][0] for k in hit}:
+        Path(fp).write_text(json.dumps(docs[fp], ensure_ascii=False), encoding="utf-8")
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "blank_unbacked_ai.tsv").open("w", encoding="utf-8") as fh:
+        fh.write("格号\tu\t包字(AI字)\t批\t事件\n")
+        for row in hit:
+            fh.write("\t".join(str(v) for v in row) + "\n")
+    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept}
+
+
 def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
     by = Counter(x["reason"] for x in rows)
     L = [f"# 第 {book} 册 v0.1 交接单（{date.today()}，出v01.py 生成）", "",
@@ -420,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
         _r = blank_open_pending(products, book, text_id, out)
         print(f"待审卡 {_r['cards']} 张：变 □ {_r['blanked']} 格；对不上 {_r['unmatched']}（不猜，见 {out}/blank_by_pending.tsv）；"
               f"本人裁定过没动 {_r['skipped_human']}")
+    _u = blank_unbacked_ai(products, book, text_id, out)          # 必做，没有开关（CV0／GM3 12-25）
+    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}")
     g = gate(products, book, ws, text_id, out)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
