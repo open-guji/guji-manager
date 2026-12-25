@@ -133,6 +133,8 @@ def run(ws: str, path: str, apply: bool = False, today: str | None = None, expec
     if not apply:
         print("（演练，没写；加 --apply 才写）")
         return 0
+    from . import old_key_guard                       # 旧格号重录闸（GM2 9b0f71b8）：点选写入也要过，不能绕过 decisions_sync
+    old_key_guard.check(ws, decs)
     res = DecisionsClient().submit_many(decs, by="sheldon", caller_kind="script")
     print(json.dumps({k: res.get(k) for k in ("submitted", "inserted", "rejected")}, ensure_ascii=False))
     cli = DecisionsClient()

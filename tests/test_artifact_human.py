@@ -105,3 +105,13 @@ def test_expect_count_mismatch_refuses(tmp_path):
     f = _w(tmp_path, HEAD + ROW)
     with pytest.raises(SystemExit):
         A.run("ws", f, expect=2)
+
+
+def test_apply_goes_through_old_key_guard(monkeypatch, tmp_path):
+    """点选写入（--apply）也要过旧格号重录闸，不绕过 decisions_sync（根治核查 14.13）。"""
+    import guji_manager.artifact_human as AH
+    from guji_manager import old_key_guard
+    called = {}
+    monkeypatch.setattr(old_key_guard, "check", lambda ws, decs, *a, **k: called.setdefault("n", len(decs)))
+    src = open(AH.__file__, encoding="utf-8").read()
+    assert "old_key_guard.check(ws, decs)" in src and src.index("old_key_guard.check(ws, decs)") < src.index('submit_many(decs, by="sheldon"')
