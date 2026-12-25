@@ -258,7 +258,7 @@ NO_NOTE_TAG = "缺 ai_notes 行"
 
 
 #: 书 id → 混用字组登记表里的书名（cv wenyi.json 的 book 层／overrides 按书名）。别的书取不到名＝只用全书通用组。
-WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经"}
+WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经", "96mid1ogzk": "殿本"}
 
 
 def _wenyi_scope(book: str | None, series: str | None):
