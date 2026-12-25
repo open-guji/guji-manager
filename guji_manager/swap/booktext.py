@@ -3447,6 +3447,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             _kept = {}      # 缺得多＝多半包没跑全：不保页，交 u_handoff 里的 page_drop_block 整册拦
         if _kept:
             kept_pages = graft_kept_pages(old_char, new_char, _kept)
+            out_dir.mkdir(parents=True, exist_ok=True)     # 12-25 干跑：out_dir 还没建就写清单会 FileNotFoundError
             (out_dir / "kept_old_pages.tsv").write_text(
                 "页\t格号\t字\n" + "".join(f"{pg}\t{a}\t{c}\n" for pg in kept_pages for a, c in _kept[pg]), encoding="utf-8")
             print(f"   ⚠ 新包整页没有真字、现行有：{len(kept_pages)} 页 {kept_pages[:10]} 保旧页（其余页照换），清单 kept_old_pages.tsv，要看图确认", file=sys.stderr)
