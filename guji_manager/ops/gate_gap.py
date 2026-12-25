@@ -84,11 +84,13 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
                 live_ts[k] = max(live_ts.get(k, ""), str(e.get("ts") or ""))
         else:
             dropped[base] = (b, e.get("batch"), t.get("key"), p.get("v"), p.get("shape"), u, src, str(e.get("ts") or ""), tier, p.get("level"))
-    for b in bks:
-        for lv in ("human", "reader"):
+    # 12-25 读量（GM4 报：12-24 殿本逐册逐页拉 3,237 万行）：先 level 后 book——cache=True 时该 ws 的这个 level 只整本拉一遍（按 seq 索引），
+    # 本机按册筛；反过来（先 book 后 level）缓存每次换 level 都会重拉。
+    for lv in ("human", "reader"):
+        for b in bks:
             since = 0
             while True:
-                rows, nxt, more = c.rows_page(ws, since_seq=since, level=lv, book=b, limit=1000)
+                rows, nxt, more = c.rows_page(ws, since_seq=since, level=lv, book=b, limit=1000, cache=True)
                 for x in rows:
                     try:
                         from ..decision_ai_gap import human_tier
@@ -148,7 +150,22 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
             "_diff_rows": [list(map(str, v)) for v in diff], "_dang_rows": [list(map(str, v)) for v in dang]}
 
 
+def _need_actor() -> str | None:
+    """没带线名（GUJI_ACTOR）就拒跑：12-24 殿本 gate_gap 不带线名反复跑 1,929 次／3,237 万行，来源拆不出（GM4 读量报告）。
+    通过时把来源头设成「<线名>/gate_gap」（Worker 按它分组用量）。返回线名；没有返回 None。"""
+    import os
+    actor = re.sub(r"[^A-Za-z0-9_.:-]", "", (os.environ.get("GUJI_ACTOR") or "").strip())[:30]
+    if not actor:
+        return None
+    os.environ["GUJI_SRC"] = f"{actor}/gate_gap"
+    return actor
+
+
 def main(argv=None) -> int:
+    if _need_actor() is None:
+        print("✗ 没设 GUJI_ACTOR（线名）：gate_gap 拒跑，读库来源要能认出是谁（来源头写「<线名>/gate_gap」）。"
+              "用法：GUJI_ACTOR=<线名> python -m guji_manager.ops.gate_gap [<工作区ID>…]；整本会话里别反复跑，要逐册看就加工作区ID、一趟出全部。", file=sys.stderr)
+        return 2
     from ..land_web import _d1, q
     wss = list(argv if argv is not None else sys.argv[1:])
     if not wss:
