@@ -229,6 +229,7 @@ def test_whole_column_outside_grid_is_reported(tmp_path):
     assert (row["类型"], row["页:列"], row["现址"], row["source_rev"]) == (mk.WHOLE, "5:左缘外", "5:左缘外（无格）", "abcdef01")
     assert row["框x"] < 125 and row["框x"] + row["框w"] > 175        # 框盖住那一列字（原图左上原点）
     assert seen[0][0] == 5 and mk.page_tile(a, seen[0][1], "t").shape == (1026, 760, 3)
+    assert mk.page_tile(np.zeros((1000, 1000), np.uint8), [], "t")[300, 750].sum() == 0        # 宽页缩到放得下，右边不裁掉
     vol, a = _ink_pack(tmp_path / "b", with_text=False, decided=False)
     assert mk.check_volume(vol, lambda p: a, lambda img: [])["rows"] == []
 

@@ -394,13 +394,12 @@ def _whole_row(q: dict, book: str, vol: str, page: int, rev: str) -> dict:
 def page_tile(gray: np.ndarray, hits: list[dict], title: str) -> np.ndarray:
     """整页小图，没框的那一列画红框（先看档）或橙框（字少）。"""
     import cv2
-    k = 1000 / gray.shape[0]
+    k = min(1000 / gray.shape[0], 754 / gray.shape[1])
     im = cv2.cvtColor(cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR)
     for q in hits:
         p = [int(v * k) for v in q["框"]]
         cv2.rectangle(im, (p[0], p[1]), (p[2], p[3]), (0, 0, 230) if q["类型"] == WHOLE else (0, 140, 255), 3)
     out = np.full((1026, 760, 3), 255, np.uint8)
-    im = im[:1000, :754]
     out[26:26 + im.shape[0], :im.shape[1]] = im
     cv2.putText(out, title, (2, 18), cv2.FONT_HERSHEY_SIMPLEX, .6, (0, 0, 0), 1, cv2.LINE_AA)
     return out
