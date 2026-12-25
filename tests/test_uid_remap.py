@@ -73,21 +73,27 @@ def test_same_box_exception(tmp_path):
     led.append([make_line(B, 2, "S", {f"{B}:2:3:5": 20, f"{B}:2:3:6": 21}, chars={f"{B}:2:3:5": "史"},
                           boxes={f"{B}:2:3:5": [100, 100, 50, 50], f"{B}:2:3:6": [100, 160, 50, 50]})])
     bt = {"2:3:9": (20, "□"), "2:3:6": (21, "x")}
-    sheet = "# 依据: t\n# 经手人: g\n2:3:9=20 !框同格\n"
+    sheet = "# 依据: t\n# 经手人: g\n2:3:9=20 !框同格 图=/x/a.png 看图人=g\n"
     cb = {"2:3:9": [102, 102, 50, 50], "2:3:6": [100, 160, 50, 50]}
     ok = lambda us: []
     # 不带例外：史≠費 三方字拒
-    p = plan(led, 2, parse_sheet(sheet.replace(" !框同格", "")), char(bt), pack_chars={"2:3:9": "費", "2:3:6": "x"})
+    p = plan(led, 2, parse_sheet(sheet.split(" !框同格")[0] + "\n"), char(bt), pack_chars={"2:3:9": "費", "2:3:6": "x"})
     assert any("三方字不一致" in x for x in p["probs"])
     # 带例外且重合够高：过，重合数记进依据
     p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={"2:3:9": "費", "2:3:6": "x"}, cut_boxes=cb, decisions=ok)
     assert p["probs"] == [], p["probs"]
     assert "框同格例外" in p["lines"][0]["why"] and p["overlaps"]
+    # 没写看图依据：拒
+    p = plan(led, 2, parse_sheet("# 依据: t\n# 经手人: g\n2:3:9=20 !框同格\n"), char(bt), pack_chars={}, cut_boxes=cb, decisions=ok)
+    assert any("看图人" in x for x in p["probs"])
+    # 重合数低但写了看图依据、邻格为 0：过（重合数只作参考）
+    p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={}, cut_boxes={**cb, "2:3:9": [130, 130, 50, 50]}, decisions=ok)
+    assert p["probs"] == [], p["probs"]
     # 重合不够 / 比邻格低 / 书文有字 / 有裁定 / 缺框：各自拒
     p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={}, cut_boxes={**cb, "2:3:9": [100, 160, 50, 50]}, decisions=ok)
-    assert any("不成立" in x for x in p["probs"])
+    assert any("邻格要为 0" in x for x in p["probs"])
     p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={}, cut_boxes={**cb, "2:3:9": [300, 300, 50, 50]}, decisions=ok)
-    assert any("不成立" in x for x in p["probs"])
+    assert any("邻格要为 0" in x for x in p["probs"])
     p = plan(led, 2, parse_sheet(sheet), char({**bt, "2:3:9": (20, "費")}), pack_chars={}, cut_boxes=cb, decisions=ok)
     assert any("不是 □" in x for x in p["probs"])
     p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={}, cut_boxes=cb, decisions=lambda us: ["u20 有ai决定"])

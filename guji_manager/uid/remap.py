@@ -18,8 +18,9 @@ adopt-book-text 不挪号、rewrite-from-book-text 被「包多切分格」闸�
 - 书文在用的号一个不能少：book-text 本页每个带 u 的格，写后账里必须同格同号（单子给的格还要与书文一致）；
 - 作废的 u：书文里（任何页）没在用、没有人裁、没有开着的待审卡（``blockers`` 按书＋册＋u 查，CLI 读中心库）；
 - 三方字一致：书文字、账里这个 u 记的旧字、包里这格的字（``pack_chars``）三者都是真字时必须相同。
-- 明列例外（逐格在单子行尾写 ``!框同格``，12-25 协调者定）：书文是 □（或空）、这个 u 没有任何裁定、旧格的框与新格的框重合 ≥0.5 且高于新格附近所有别的格——
-  三条都满足才免核该格的三方字，重合数写进账行的依据；任何一条不过整页拒。
+- 明列例外（逐格在单子行尾写 ``!框同格 图=<叠图路径> 看图人=<名>``，12-25 协调者定）：书文是 □（或空）、这个 u 没有任何裁定、
+  **看图确认**旧框与新格框圈的是同一个字的墨迹（图路径、看图人必写；只看重合数不可靠：0.53 的一格新框圈了两个字），
+  且新格附近别的格与旧框的重合为 0 或不到它的一半——才免核该格的三方字；重合数只作参考，和看图依据一起写进账行依据；任何一条不过整页拒。
 只追加一行账（本页新行）；缺省干跑，``--write`` 先备份、写后 verify、读回；推库另跑 ``db push --only``。
 """
 from __future__ import annotations
@@ -51,19 +52,17 @@ def parse_sheet(text: str) -> dict:
         if m:
             out["retire"].append(int(m[1]))
             continue
-        m = re.match(r"^(\S+?)\s*=\s*(\d+)\s*(!框同格)?$", s)
+        m = re.match(r"^(\S+?)\s*=\s*(\d+)\s*(?:(!框同格)(?:\s+图=(\S+))?(?:\s+看图人=(\S+))?)?$", s)
         if m and _CELL_RE.match(m[1]):
             if m[1] in out["assign"]:
                 out["probs"].append(f"格 {m[1]} 写了两次")
             out["assign"][m[1]] = int(m[2])
             if m[3]:
                 out["same_box"].add(m[1])
+                out.setdefault("evidence", {})[m[1]] = (m[4] or "", m[5] or "")
             continue
         out["probs"].append(f"看不懂这一行：{raw.strip()}")
     return out
-
-
-MIN_OVERLAP = 0.5
 
 
 def _iou(a, b) -> float:
@@ -197,9 +196,12 @@ def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | 
                 continue
             ov = _iou(ob, nb)
             others = max((_iou(ob, b) for k, b in (cut_boxes or {}).items() if k != a), default=0.0)
-            overlaps.append(f"{a} u{u}：旧格 {oldk} 与新格框重合 {ov:.2f}，邻格最高 {others:.2f}")
-            if ov < MIN_OVERLAP or ov <= others:
-                probs.append(f"{a} u{u} !框同格不成立：重合 {ov:.2f}（要 ≥{MIN_OVERLAP}）、邻格最高 {others:.2f}（要更低）")
+            img, who = (sheet.get("evidence") or {}).get(a, ("", ""))
+            overlaps.append(f"{a} u{u}：旧格 {oldk} 与新格框重合 {ov:.2f}（仅参考）、邻格最高 {others:.2f}；看图确认：图 {img}，看图人 {who}")
+            if not img or not who:
+                probs.append(f"{a} !框同格 必须写「图=<叠图路径> 看图人=<名>」（看图确认旧框与新框圈的是同一个字的墨迹）")
+            if ov <= 0 or not (others == 0 or others < ov / 2):
+                probs.append(f"{a} u{u} !框同格：重合 {ov:.2f}、邻格最高 {others:.2f}（邻格要为 0 或不到它的一半）")
         if decisions is not None:
             probs += list(decisions([assign[a] for a in sb if a in assign]))
         else:
