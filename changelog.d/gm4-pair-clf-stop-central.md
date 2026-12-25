@@ -1,0 +1,1 @@
+- pair_clf 停放名单改中心库全局一份（`corpus-base:config/pair_clf_stopped.json`，同补框排除名单）：`pair_clf_gate._stopped` 读它，读不到或格式坏＝全部不放（不当空名单）；本地文件和环境变量只许再加停放、不许减。`guji pair-clf-watch <书> <册…> -w <工作区> [--apply] [--init]`：读回用户点选后，分类器放行的格被用户点成别字，该字对×书并进中心名单（只增；写前读回、写后读回，对不上就报错），并列出待撤清单；撤由人看清单，不自动撤。可调用入口 `pair_clf_watch.run_watch(书, 册列表, 工作区, apply=…, out=…)` 供定时任务调用。
