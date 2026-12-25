@@ -238,3 +238,20 @@ def test_missing_steps_are_not_counted_as_clean(tmp_path):
     vol, a = _ink_pack(tmp_path, windows=False)
     r = mk.check_volume(vol, lambda p: a, lambda img: [])
     assert (r["whole_unchecked"], r["rows"]) == ([5], [])
+
+
+def test_blank_half_with_frame_line_or_bleed_is_not_missing(monkeypatch):
+    """灰度页（康熙）：右半有字、左半是空的，空半格里只有边上的框线和背面透过来的淡墨，不算漏框；真有字的照报。"""
+    g = np.full((1000, 300), 190, np.uint8)
+    boxes = []
+    for i in range(7):
+        y = 100 + i * 100
+        g[y + 20:y + 80, 165:175] = 40                       # 右半：一竖
+        g[y + 20:y + 80, 115:125] = 40 if i != 3 else 140    # 左半：第 4 行只有透墨
+        boxes += [{"id": f"r{i}", "slot": i + 1, "sub": "a", "cell_type": "char", "bbox_page": [101.0, y + 5.0, 150.0, y + 95.0]}]
+        if i not in (3, 5):                                  # 第 6 行左半真有字、包里没框
+            boxes += [{"id": f"l{i}", "slot": i + 1, "sub": "b", "cell_type": "char", "bbox_page": [150.0, y + 5.0, 199.0, y + 95.0]}]
+    g[400:500, 100:103] = 40                                 # 空半格外缘的框线
+    top = max(0, int(105 - 98 * 1.15))
+    r = mk.check_column({"col": 1, "chars": boxes}, g, lambda img: [(k, i * 100 + 100 - top, i * 100 + 200 - top) for i in range(7) for k in "ab"])
+    assert [(a.kind, a.side, round(a.y0)) for a in r[0]] == [("漏框", "b", 600)]

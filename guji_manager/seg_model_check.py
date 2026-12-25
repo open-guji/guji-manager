@@ -24,6 +24,8 @@ MIN_CELLS = 6          # 一列至少几格才查
 MIN_SHORT = 3          # 短列（段末、题名）至少几格；列宽借同页别的列
 INK_MIN = 0.02         # 框内墨占比低于它当空框
 INK_LEVEL = 0.35       # 比纸暗出本列明暗差的这么多就算墨
+CORE = (0.12, 0.08)    # 判模型的格是不是空的，左右、上下各让开格宽、格高的这么多
+CORE_LEVEL = 0.5       # 同上，墨色要比纸暗出明暗差的这么多
 COVER = 0.5            # 盖住对方这么多算盖着
 MIXED_COVER = 0.8      # 整格＋半格两种写法的模型格，都被盖住这么多才算并字
 OVERRUN = 0.3          # 框边越过模型的格边这么多个格高才报「框带进邻字」
@@ -184,19 +186,26 @@ def check_column(col: dict, gray: np.ndarray, predict: Callable, width: float | 
         return None
     lo, hi = np.percentile(gray[y0:y1:2, l0:l1:2], [2, 85])
     dark = hi - INK_LEVEL * max(30.0, float(hi - lo))      # 墨色阈按本列明暗定：淡印页的字也算墨
+    core_dark = hi - CORE_LEVEL * max(30.0, float(hi - lo))
 
-    def ink(yy0: float, yy1: float, xx0: float, xx1: float) -> float:
+    def ink(yy0: float, yy1: float, xx0: float, xx1: float, dark: float = dark) -> float:
         z = gray[int(max(0, yy0)):int(yy1), int(max(0, xx0)):int(xx1)]
         return float((z < dark).mean()) if z.size else 0.0
 
     cells = column_boxes(col)
     for c in cells:
         c.ink = ink(c.y0, c.y1, w - c.box[2], w - c.box[0])
-    mid = (l0 + l1) / 2
-    part = {"char": (l0, l1), "a": (mid, l1), "b": (l0, mid)}
     model = [(k, u + y0, v + y0) for k, u, v in predict(gray[y0:y1, l0:l1])]
-    pad = (l1 - l0) * .1                                   # 左右边是界行，量墨时让开；模型画在空白上的格不算字
-    model = [m for m in model if ink(m[1], m[2], part[m[0]][0] + (pad if m[0] != "a" else 0), part[m[0]][1] - (pad if m[0] != "b" else 0)) > INK_MIN]
+    # 模型画在空白上的格不算字。只量格的中间一块、按更深的墨色算：四边是界行、书名框线，灰度页的空半格里还有背面透过来的淡墨（康熙）
+    left, right = w - x1, w - x0
+    half = {"char": (left, right), "a": ((left + right) / 2, right), "b": (left, (left + right) / 2)}
+
+    def has_ink(kind: str, u: float, v: float) -> bool:
+        a0, a1 = half[kind]
+        dx, dy = (a1 - a0) * CORE[0], (v - u) * CORE[1]
+        return ink(u + dy, v - dy, a0 + dx, a1 - dx, core_dark) > INK_MIN
+
+    model = [m for m in model if has_ink(*m)]
     return compare(cells, model), model
 
 
