@@ -56,7 +56,7 @@ def _tokens(token_env: str | None = None) -> list[str]:
 
 #: 网站精校票（按条目记）12-13 起存 text_decision，seq 取 BALLOT_SEQ_BASE＋落库序号（比 web_inbox 的 seq 大得多，一个游标管两处）
 BALLOT_SEQ_BASE = 10 ** 9
-WS_ALIAS = {"siku-zongmu": "96mid1ogzk"}       # 旧工作区名 → 书 ID（12-18 中心库殿本工作区改名为书 ID，旧名折成新名）
+from ..textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
 
 #: 各工作区网站票的最大落库序号（游标/闸用，只扫 text_decision_to_confirm 局部索引，几千个条目，不整表读）。
 #: 票被 editor 确认后会离开这个索引，最大值只会变小，闸只看「是否比游标大」，不受影响。
