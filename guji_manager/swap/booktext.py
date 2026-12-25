@@ -2267,7 +2267,14 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             pass            # 页单读不了：后面照旧报「GUJI_SWAP_MIXED_LIST 读不了」
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
     if not norm:
-        notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）")
+        _why_ok = os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip()
+        if merge and not _why_ok:
+            # 读到空的码位表不当「没有表」继续跑（GM2 12-25，和名单读不到就拒同一做法）：空表会把只差码位的格按字面比、当成机器改字。
+            # 本书确实没有码位表时，设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 放行；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
+            raise SystemExit(f"{bk} 读到的码位归一表是空的，换包拒跑：只差码位的格会按字面比、当成机器改字。"
+                             f"先确认工作区已 guji db pull（码位表在 config/codepoints.yaml 与 books/{bk}.yaml）；本书确实没有码位表就设 "
+                             f"GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 再跑。")
+        notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）" + (f"（已放行：{_why_ok}）" if _why_ok else ""))
     try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
         from ..juanti_check import check as _jt_check
         _jt = [f for f in _jt_check([(chapter, new_char)], min_titles=2)["findings"] if f.get("level") == "hard"]
