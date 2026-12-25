@@ -166,3 +166,10 @@ def _pair_clf_central_stopped_empty(monkeypatch):
     monkeypatch.setattr(G, "_central_raw", lambda: "{}")
     yield
     G._CENTRAL.clear()
+
+
+@pytest.fixture(autouse=True)
+def _legacy_norole_votes_land(monkeypatch):
+    """无 role 的网站票缺省不落（12-25，voter.may_land）；其余测试里造的票大多没写 role，这里按「对账落老票」的开关跑，
+    专测缺省行为的 tests/test_voter_may_land.py 自己 delenv。"""
+    monkeypatch.setenv("GUJI_NOROLE_OLD_LAND", "1")

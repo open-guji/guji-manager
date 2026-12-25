@@ -7,6 +7,7 @@ manager 多处只拿 voter 前几位当身份（意见 id 尾巴、刷票同源�
 """
 from __future__ import annotations
 
+import os
 import re
 
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -154,5 +155,9 @@ def may_land(v: dict) -> bool:
     票上没有 ``role``＝12-12 以前的老票，照旧（行为不变，已落的不回头改）；有 ``role``＝只有会员且角色是 reviewer／editor／admin 才算。
     AI 名的票（``voter_by`` 是 AI 名）不在这里管：它们本来就不经网站落，由 collect 的放行闸挂起。"""
     if "role" not in v:
+        # 无 role＝网站 12-12 以前的老票。服务端 12-12 起按登录身份写 role（请求体不采信、只有 /v1/web/vote 一条写路径，Web 12-25 答），之后无 role 的新票为 0，
+        # 所以「无 role 不落」改成缺省（根治核查 14.6：读者单人意见不得批量升人裁）；要对账落老票的一趟显式设 GUJI_NOROLE_OLD_LAND=1（GM4）。
+        if os.environ.get("GUJI_NOROLE_OLD_LAND") != "1":
+            return False
         return anon_old_blocked(v) is None              # 12-23：无 role 的匿名号老票暂停自动落；12-24 起 GUJI_ANON_OLD_LAND=1 才放开（排除 12-10 01:39–01:51Z），本人匿名号照旧
     return v.get("role") in STAFF_ROLES and is_member(str(v.get("voter") or ""))

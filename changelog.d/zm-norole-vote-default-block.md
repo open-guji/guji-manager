@@ -1,0 +1,1 @@
+- 网站票无 role 缺省不落（`voter.may_land`）：服务端 12-12 起按登录身份写 role，之后无 role 的新票为 0（Web 12-25 答），所以无 role 的老票不再自动落、不能再被批量升成人裁（根治核查 14.6：同来源 2,014 格错率约 1.6%）。要对账落老票的一趟显式设 `GUJI_NOROLE_OLD_LAND=1`（GM4）。已落的老批不回头改。测试 conftest 缺省按 1 跑，`tests/test_voter_may_land.py` 专测缺省。
