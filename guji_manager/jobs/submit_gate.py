@@ -666,7 +666,7 @@ def layout_check(spec: dict, layers, ov: dict, vol: str, res: GateResult) -> Non
 #: 某个 cv 版本起要求的语料底库下限（CV0：v0.12.32 配 b48，v0.12.34 配 b49）；底库低于它，执行机语料对不上，交单就拦
 CV_BASE_FLOOR = {(0, 12, 32): 48, (0, 12, 34): 49}
 #: 不能用的 cv 版本 → 该换的版本（v0.12.31 没有配套底库）
-CV_SKIP = {(0, 12, 31): "v0.12.32"}
+CV_SKIP = {(0, 12, 31): "v0.12.32", (0, 12, 34): "v0.12.35"}
 
 
 def cv_base_floor_check(ref: str, commit: str, g, vol: str, n, res: GateResult) -> None:
@@ -678,7 +678,7 @@ def cv_base_floor_check(ref: str, commit: str, g, vol: str, n, res: GateResult) 
         return
     vtxt = ".".join(map(str, ver))
     if ver in CV_SKIP:
-        res.problems.append(f"{vol}：目标 cv {vtxt} 没有配套的语料底库，别用它交单；换 {CV_SKIP[ver]}（并把册的语料钉改到配套底库）")
+        res.problems.append(f"{vol}：目标 cv {vtxt} 不能用它交单（v0.12.31 没有配套语料底库；v0.12.34 夹注读序有错，CV0 12-25）；换 {CV_SKIP[ver]}（并把册的语料钉改到配套底库）")
         return
     need = [b for v, b in CV_BASE_FLOOR.items() if ver >= v]
     if need and g is not None and g < max(need):
