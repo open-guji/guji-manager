@@ -1,1 +1,0 @@
-- workspace_ai_pins 并入「事件已作废且无现行人裁」的格（lib_text_check／ruling_hits／machine_audit 等读口按非人裁处理；GUJI_VOIDED_NONHUMAN=0 关）。看图来源(source=vision)的 actor=user 无 level 事件本来就不算人裁，补单测。(GM2 12-25)

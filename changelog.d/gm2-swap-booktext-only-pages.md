@@ -1,2 +1,1 @@
-- 新增「先核再填」清单与换包闸（`guji_manager/verify_fill.py`、`data/verify_before_fill/<书 id>/*.tsv`，表头 书/册/格号/u/规则/理由/出处）：规则「先核再填」＝清单里现行是 □ 的格，包放行字、待审首选字都不自动落，留 □ 挂待审；「对位同才填」＝新包字等于整理本对位字才落，不同的保 □。已带两张清单：汉书 07／13／29 由 bb6d1f0d41 改回 □ 的 14 格；12-22 整批回退 10 册（汉书 31／33／34，后汉书 02／03／04／05／07／14／32）的 651 格（GM3 清单，其余册来源未查不入）。换包报告 `chars.verify_before_fill`。格式见模块文档，GM3、GM4 读 `read_verify_list`。
 - 换包保旧页（kept_old_pages）：out_dir 还没建就写 kept_old_pages.tsv 会 FileNotFoundError，先建目录（12-25 汉书 07 整册干跑发现）。
