@@ -200,3 +200,14 @@ def _legacy_norole_votes_land(monkeypatch):
     """无 role 的网站票缺省不落（12-25，voter.may_land）；其余测试里造的票大多没写 role，这里按「对账落老票」的开关跑，
     专测缺省行为的 tests/test_voter_may_land.py 自己 delenv。"""
     monkeypatch.setenv("GUJI_NOROLE_OLD_LAND", "1")
+
+
+@pytest.fixture
+def fake_rare_index_gate(monkeypatch):
+    """存包路径上的「罕见字索引内容核对」（ops/index_gate.verify_for_pack）用假包：这些用例只测存包／对比／标 main，
+    不涉及罕见字索引；干净 CI 机没有发布版向量包缓存、拉不到，真核会抛 IndexGateError（cv v0.12.41 的 CI 因此红 7 个）。
+    这里只替存包那一处调用，返回「盘上没有索引表、无可核」（与真实新册同）；闸本身一点没放松，
+    它的行为由 tests/test_index_gate.py 单测（含「拉不到发布版向量包」必停）。"""
+    from guji_manager.ops import index_gate
+    monkeypatch.setattr(index_gate, "verify_for_pack", lambda book, log=print: [])
+    yield
