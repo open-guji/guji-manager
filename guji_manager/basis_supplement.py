@@ -162,6 +162,10 @@ class Ctx:
         from . import ai_hold as H
         return H.pack_machine_char(self.ws, vol, key, u)
 
+    def pack_ref_shift(self, vol, key, u, ref, mach):
+        from . import ai_hold as H
+        return H.ref_shift_suspect(self.ws, vol, key, u, ref, mach)
+
     def pack_matched_id(self, vol, key, u):
         from . import ai_hold as H
         return H.pack_matched_id(self.ws, vol, key, u)
@@ -297,6 +301,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         if not vd["ok"]:
             return "跳过", vd["reason"], old.id, None
         keep_only = vd["landed_only"]
+    if cls == BC.REF_SAME:
+        _sh = (getattr(ctx, "pack_ref_shift", None) or (lambda *a: None))(vol, key, u, ref, mach)
+        if _sh:
+            return "跳过", _sh + "（整理本、机器首选、AI 字会一起错，不是三个独立依据；CV0 12-25）", old.id, None
     if cls == BC.MACHINE_SAME:
         # 刻例自证（CV0 12-25）：机器首选命中的刻例就是这一格自己的 → 自己证自己，不算依据，缺省拒收
         from . import ai_hold as H

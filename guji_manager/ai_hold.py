@@ -759,6 +759,38 @@ def pack_matched_id(ws: str, book: str, key: str | None, u=None) -> str | None:
         return None
 
 
+def ref_shift_suspect(ws: str, book: str, key: str | None, u=None, ref: str | None = None, mach: str | None = None) -> str | None:
+    """整理本疑似对位错一格（CV0 12-25 05:26Z）：本格整理本有字、机器首选读同一字，而相邻格（同列前／后一格）在包里有这个格、整理本却空着
+    → 整理本、机器首选、AI 字会一起错，不能拿「整理本同字」当依据。返回说明；没有嫌疑或读不到＝None。检测同 GM3 三史□开卡分类的脚本，
+    但邻格必须在包的 glyph_match 里存在（列首尾没有邻格不算空）。"""
+    try:
+        if not ref or not mach or ref != mach:
+            return None
+        pc = _pack_cell(ws, book, key, u)
+        if not pc:
+            return None
+        d, cid = pc
+        import json as _json, re as _re
+        from .alt_cut import page_alt_cols, pick_columns
+        v, pg, col, cell = cid.split(":")
+        m = _re.match(r"(\d+)([ab]?)$", cell)
+        if not m:
+            return None
+        slot, sub = int(m.group(1)), m.group(2)
+        ci = _json.loads((d / "glyph_match" / f"p{int(pg):04d}.json").read_text(encoding="utf-8"))["glyph_match"]
+        have = {c["id"] for cc in pick_columns(ci, page_alt_cols(d, int(pg))) for c in cc.get("chars", [])}
+        empty = []
+        for dl, name in ((1, "后"), (-1, "前")):
+            k2 = f"{v}:{pg}:{col}:{slot + dl}{sub}"
+            if k2 in have and not ref_char_in_dir(d, k2):
+                empty.append(name)
+        if empty:
+            return f"整理本疑似错位：本格整理本「{ref}」＝机器首选，但{'、'.join(empty)}一格整理本是空的"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def exemplar_is_self(matched_id: str | None, cell_key: str | None) -> bool:
     """刻例 id（v2:<册>:<页>:<列>:<格>[a|b]）是不是这一格自己：册号按数值、页列格相同（子格 a/b 不分）。"""
     if not matched_id or not cell_key:
