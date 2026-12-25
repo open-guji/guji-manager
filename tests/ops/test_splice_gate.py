@@ -52,3 +52,12 @@ def test_splice_writes_record(tmp_path):
     st = SP.splice(b, c, [1], tmp_path / "o" / "5", meta={"base_label": "cv0.1.2-x", "cand_label": "cv0.1.3-y"})
     rec = json.loads((tmp_path / "o" / "5" / "_splice.json").read_text())
     assert rec["kind"] == "splice" and rec["pages"] == [1] and st["record"] == rec
+
+
+def test_splice_updates_raw_index_for_new_image_pages(tmp_path):
+    b = _pk(tmp_path / "b", "5", {"cell_shrink/p0001.json": "a", "cell_shrink/p0002.json": "b",
+                                   "_raw_index.json": json.dumps({"1.png": {"sha256": "old1"}, "2.png": {"sha256": "old2"}})})
+    c = _pk(tmp_path / "c", "5", {"cell_shrink/p0001.json": "NEW", "_raw_index.json": json.dumps({"1.png": {"sha256": "new1"}})})
+    st = SP.splice(b, c, [1], tmp_path / "o" / "5")
+    ri = json.loads((tmp_path / "o" / "5" / "_raw_index.json").read_text())
+    assert ri["1.png"]["sha256"] == "new1" and ri["2.png"]["sha256"] == "old2" and st["raw_index_updated"] == ["1.png"]
