@@ -65,6 +65,37 @@ def plan(store, book: str, pages: set[int] | None, only_alt: bool, skip_u: set[i
     return todo, same, miss, skip
 
 
+def plan_restamp(store, book: str, frame_of=None, pages: set[int] | None = None):
+    """补页状态戳（GM2 12-25）：开着、顶层 page_sha 为空的条目，按 u 取现行切分的框，戳＝框的 cells_sha。
+    条目已有 box 而 box.cells_sha 与现行不同（框是旧切分的）→ 不补，列进 stale（不猜）；没 u／取不到框 → miss。
+    → (写入清单 [(条目, box, sha)], 缺框清单, 旧框清单)。纯函数，不写任何东西。不碰 state、u、候选、卡号。"""
+    from ..review import item_frame as F
+    frame_of = frame_of or F.frame_of_u
+    todo, miss, stale = [], [], []
+    memo: dict = {}
+    for r in store.by_state("open"):
+        if r.get("page_sha"):
+            continue
+        m = re.match(r"^(-?\d+):", str(r.get("cell") or ""))
+        if not m or (pages is not None and int(m.group(1)) not in pages):
+            continue
+        u = r.get("u")
+        if not isinstance(u, int) or isinstance(u, bool):
+            miss.append((r, "条目没有 u"))
+            continue
+        ms: list = []
+        box = frame_of(book, u, memo, miss=ms)
+        if box is None or not box.get("cells_sha"):
+            miss.append((r, ms[0] if ms else "取不到框／页状态戳"))
+            continue
+        old = (r.get("box") or {}).get("cells_sha") or (r.get("doc") or {}).get("page_sha")
+        if old and old != box["cells_sha"]:
+            stale.append((r, f"条目的戳 {str(old)[:12]}… 与现行 {box['cells_sha'][:12]}… 不同（开卡后换过切分），不补"))
+            continue
+        todo.append((r, box, box["cells_sha"]))
+    return todo, miss, stale
+
+
 def voted_us(conn, ws: str, vol: str, us: list[int]) -> set[int]:
     """中心库 text_decision 里这册这些 u 有票的（按册＋u，分段查）。"""
     out: set[int] = set()
@@ -87,6 +118,7 @@ def main(argv=None) -> int:
     ap.add_argument("--cells", default=None, help="只补这些格（逗号分隔，页:列:格）")
     ap.add_argument("--limit", type=int, default=0, help="最多写几条（试写用，0＝不限）")
     ap.add_argument("--fix-existing", action="store_true", help="只纠已带框的条目（开着或已裁；框来自旧包／旧口径）：与现行产物重算的框不同就换，不管有没有票")
+    ap.add_argument("--restamp", action="store_true", help="补页状态戳：开着且顶层 page_sha 为空的条目，按 u 取现行框，戳＝cells_sha；条目旧戳与现行不同的不补（列 _stale.tsv）。不看有没有票（只加戳，不动状态、u、候选）")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--no-pull", action="store_true")
     ap.add_argument("--out", default=None)
@@ -112,6 +144,8 @@ def main(argv=None) -> int:
     pages = _pages(a.pages)
     cand = [r["u"] for r in store.by_state("open") if isinstance(r.get("u"), int)]
     conn = connect()
+    if a.restamp:
+        return _restamp_main(a, ws, data, store, rel, text_id, pages, P, land)
     voted = voted_us(conn, _ws_name(ws), a.book, cand)
     todo, same, miss, skip = plan(store, a.book, pages, a.only_alt, skip_u, voted, fix_existing=a.fix_existing)
     if a.cells:
@@ -148,6 +182,45 @@ def main(argv=None) -> int:
     ok = sum(1 for r, box in todo if (back.items.get(r["id"]) or {}).get("box") == box)
     print(f"读回本机：{ok}/{len(todo)} 条 box 一致")
     return 0 if ok == len(todo) and central == len(todo) else 1
+
+
+def _restamp_main(a, ws, data, store, rel, text_id, pages, P, land) -> int:
+    todo, miss, stale = plan_restamp(store, a.book, pages=pages)
+    if a.cells:
+        want = {P.norm_cell(x) for x in a.cells.split(",")}
+        todo = [t for t in todo if t[0]["cell"] in want]
+    if a.limit:
+        todo = todo[:a.limit]
+    print(f"{text_id}/{a.book}：开着 {len(store.by_state('open'))}，要补戳 {len(todo)}，缺框 {len(miss)}，旧戳与现行不同 {len(stale)}")
+    if a.out:
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "_miss.tsv").write_text("".join(f"{r['id']}\t{r['cell']}\tu{r.get('u')}\t{why}\n" for r, why in miss), encoding="utf-8")
+        (out / "_stale.tsv").write_text("".join(f"{r['id']}\t{r['cell']}\tu{r.get('u')}\t{why}\n" for r, why in stale), encoding="utf-8")
+        (out / "_todo.tsv").write_text("".join(f"{r['id']}\t{r['cell']}\tu{r.get('u')}\t{sha}\n" for r, box, sha in todo), encoding="utf-8")
+    if not a.apply:
+        print("（只列计划；--apply 才写）")
+        return 0
+    if not todo:
+        return 0
+    import shutil
+    bak = Path(a.out or ".") / f"备份-{a.book}.items.jsonl"
+    bak.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(store.path, bak)
+    for r, box, sha in todo:
+        extra = {"page_sha": sha, "doc": {**(r.get("doc") or {}), "page_sha": sha}}
+        if not r.get("box"):
+            extra["box"] = box
+        store.put(r, op="restamp", by=a.by, why="补页状态戳（按 u，现行切分；GM2 12-25）", **extra)
+    n = store.save()
+    print(f"写了 {n} 行，备份 {bak}")
+    if land.db_only(ws, "sync", [rel]) != 0:
+        print("✗ 推条目文件失败（已写本机，下次先补推）", file=sys.stderr)
+        return 1
+    back = P.ItemStore.open(data, text_id, a.book)
+    ok = sum(1 for r, box, sha in todo if (back.items.get(r["id"]) or {}).get("page_sha") == sha)
+    print(f"读回本机：{ok}/{len(todo)} 条戳一致")
+    return 0 if ok == len(todo) else 1
 
 
 def _central_ok(conn, ws: str, vol: str, todo) -> int:
