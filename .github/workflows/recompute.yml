@@ -16,6 +16,7 @@ on:
         default: "995ejelvk0"
 
 env:
+  GUJI_DATA_SNAPSHOT: "0"   # 12-25 总管令：快照放公开桶，不存不读；0.8.148 起存快照缺省关，这行作双保险
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.10.36
   GUJI_ACTOR: GM2-recompute
