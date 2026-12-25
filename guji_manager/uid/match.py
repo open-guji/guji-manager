@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 IOU_MIN = 0.5        # 同 swap/booktext.IOU_MIN
 IOU_SAME = 0.85      # 框几乎没动（同 cv feedback/bindings.IOU_SAME）
 MERGE_SIZE_RATIO = 1.8   # 并号：新格的高或宽比被并旧格大这么多倍，且旧格有字 → 不并（12-24 汉书 28:2:1：两个字的旧格被并进 2 倍高的新格）
+HALF_DOM_MIN = 0.3      # 拆成夹注半格：旧框重叠最大的那格至少要有这么多
+HALF_DOM_RATIO = 3.0    # 且比其余各格大这么多倍，才不按先读沿用
 CONTAIN = 0.6        # 拆并：小格面积有这么多落在大格里才算「在里面」
 NO_TEXT = frozenset({"", "□", "〓"})
 
@@ -223,6 +225,11 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
                 keep = same[0]
             elif halves:
                 keep = (inked or kids)[0]
+                # 旧格拆出一个细小的单画字（「一」）和一个大格：旧号给与旧框重叠明显最大的那格，不给先读的细格（脉经 6 册 11:9、23:5、25:9
+                # 加「一」，旧字「云／候」的号被新「一」拿走，换出来书文成「云云」）。两半大小相当（寻常夹注 a/b）仍照先读沿用。
+                _bi = sorted(((iou(p.box, N[k].box), k) for k in (inked or kids)), reverse=True)
+                if len(_bi) >= 2 and _bi[0][0] >= HALF_DOM_MIN and _bi[0][0] >= HALF_DOM_RATIO * _bi[1][0]:
+                    keep = _bi[0][1]
             else:       # 整格拆成几个新格：沿用给与旧框重叠最大的那个（真字），不按读序给最先的（脉经 4:62:3 补出细「一」，旧号被它占走）
                 _c = inked or kids
                 _best = max(_c, key=lambda k: (iou(p.box, N[k].box), -order[k]))
