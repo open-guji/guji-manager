@@ -173,6 +173,12 @@ def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
                     for j in (i - 1, i + 1):
                         if 0 <= j < len(cells) and cells[j].get("c"):
                             out.append(str(cells[j]["c"]))
+                    # 夹注半格：book-text 里同列先排全部 a 再排全部 b，b 的上下邻格不是同号的另一半；a/b 取反（CV4 12-25）要看同号另一侧
+                    if addr and addr[-1] in "ab" and addr.rstrip("ab") != addr:
+                        other = addr.rstrip("ab") + ("b" if addr[-1] == "a" else "a")
+                        for y in cells:
+                            if y.get("a") == other and y.get("c"):
+                                out.append(str(y["c"]))
                     return out
     return []
 
@@ -183,7 +189,9 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
     （12-25 MJ 改缺省：CV4 夹注反位扫描 12-24 已扫完四本＋殿本，名单外整列错位 0，原「等 CV4 扫进名单」的前提已了；
     land-web.yml 12-24 15:52Z 起就设 =1，本地缺省与它对齐，免得手跑 land-web 把夹注半格用户票白白挡下。）
     GUJI_LAND_STOP_AB_OK=0＝回到一律先收着不落（整列差位时单改对一格，旁边仍错位）。
-    不是这四本、list 没开、地址不带 a/b：None。"""
+    不是这四本、list 没开、地址不带 a/b：None。
+    **注意：这道闸不分票级**（用户票、AI、机器都走这里）。AI 现在没被它放开，靠的是「夹注格AI暂停」(on)、已按页核过册和第二道；
+    GM3 把夹注暂停关掉之前，要先给 AI 单独加这一道（12-25 总管定）。"""
     if not active() or ws not in COVERED:
         return None
     a = str(addr or "")
