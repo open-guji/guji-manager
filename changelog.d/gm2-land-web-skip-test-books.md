@@ -1,0 +1,1 @@
+- land-web 轮询（`scripts/land_web_loop.py`）：票表里明列的测试书 id（`zzaudit01`，可用 `LAND_WEB_TEST_BOOKS` 追加）跳过并记一行，不再每轮因「书 ID 不合规」rc=1 盖住真失败；票表数据不动，其他不合规的 id 照旧报错。

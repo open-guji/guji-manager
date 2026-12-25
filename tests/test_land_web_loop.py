@@ -164,3 +164,13 @@ def test_unchanged_reruns_when_stop_rows_removed():
     assert L.unchanged("b", 7, st, now, 6, [], None)                       # 读不出：不触发
     assert L.unchanged("b", 7, st, now, 6, [], ["页|1|3"]) == ""            # 撤了 u|1|9：整跑
     assert L.unchanged("b", 7, {"b": {**st["b"], "stop": None}}, now, 6, [], []) != ""   # 旧状态没存名单：不触发（下次整跑后开始记）
+
+
+def test_split_test_books_skips_only_listed_ids(monkeypatch):
+    """明列的测试书 id 跳过并记一行；别的不合规 id（如册名）照旧交给 land-web 报错（GM2 12-25）。"""
+    monkeypatch.delenv("LAND_WEB_TEST_BOOKS", raising=False)
+    real, skipped = L.split_test_books(["988g3f0wsu", "zzaudit01", "vol05"])
+    assert real == ["988g3f0wsu", "vol05"] and skipped == ["zzaudit01"]
+    monkeypatch.setenv("LAND_WEB_TEST_BOOKS", "zzaudit02, zzx")
+    real, skipped = L.split_test_books(["zzaudit02", "988g3f0wsu"])
+    assert real == ["988g3f0wsu"] and skipped == ["zzaudit02"]
