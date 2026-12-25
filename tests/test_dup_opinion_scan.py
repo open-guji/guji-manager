@@ -17,7 +17,7 @@ def test_pairs_found_and_filtered():
 
 
 def test_stale_key_events_dropped_with_u_addr():
-    rows = [ev("06:8:3:19", 1126), ev("06:10:3:19", 1457)]
+    rows = [ev("06:8:3:19", 1126, batch="H-web-a"), ev("06:10:3:19", 1457)]
     assert len(find_pairs(rows, u_addr={("06", 1126): "8:3:19", ("06", 1457): "10:3:19"})) == 1      # 两个 u 都指向自己的格：命中
     assert find_pairs(rows, u_addr={("06", 1126): "8:3:19", ("06", 1457): "8:3:19"}) == []           # 后一条的 u 指向真格＝旧 key，不算
 
