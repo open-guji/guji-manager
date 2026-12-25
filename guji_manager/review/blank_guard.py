@@ -19,7 +19,15 @@ def blank_cells_in_book_text(repo, text_id: str, chapter: str) -> frozenset | No
     try:
         from ..online_lists import book_text_dir
         f = Path(book_text_dir(str(repo), text_id)) / "default" / f"{chapter}.char.json"
-        d = json.loads(f.read_text(encoding="utf-8"))
+        d = None
+        try:                                    # 先读 origin/dev（同 land --text／swap 的口径），读不到再读检出里的文件
+            from ..swap.booktext import _show
+            rel = f.relative_to(Path(repo)).as_posix()
+            d = _show(Path(repo), "refs/remotes/origin/dev", rel)
+        except Exception:  # noqa: BLE001
+            d = None
+        if d is None:
+            d = json.loads(f.read_text(encoding="utf-8"))
         return frozenset(x["a"] for p in d.get("pages", []) for c in p.get("columns", []) for x in c.get("cells", [])
                          if x.get("c") == "□" and x.get("fig") is None and x.get("unk") is None)
     except (OSError, ValueError, KeyError, IndexError, SystemExit) as e:
