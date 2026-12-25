@@ -55,7 +55,7 @@ env:
   # 纳回定时前先手动 only=书ID exclude=none 试一轮（book_args 留空就用这里的）
   # 【12-22 起全唐文 --no-ai，不落 AI 级裁定；只有 QTW 通知才能去掉，别人说恢复不算】等批 8 个：R-qtw-yiyi-1216、R-995ejelvk0-wenyi-1216、R-qtw-near-1216、near2、near3、near4、ry-zy-mb-rr-1215、jys-1215（字库异体线抽查中）。恢复时由 QTW 逐项核对「己/已改字、23 格上下文重判、10 格侣」都已落。
     # 【12-22 10:30Z 总管令】所有书暂加 --no-ai（夹注格 AI 放行暂停 + AI 级只放已复核批）；GM3 的闸发版、已复核批限制对所有书生效后撤回。人裁照收。
-  COLLECT_BOOK_ARGS: "988g3f0wsu=--no-ai;98y6h42f41=--rev 1-r2 --pack rev-1-r2 --no-ai;99k3i35yww=--no-ai;96mid1ogzk=-j 1 --max-books 6 --no-ai;995ejelvk0=-j 1 --max-books 8 --no-ai"
+  COLLECT_BOOK_ARGS: "988g3f0wsu=--no-ai;98y6h42f41=--rev 1-r2 --pack rev-1-r2 --no-ai --books 2;99k3i35yww=--no-ai;96mid1ogzk=-j 1 --max-books 6 --no-ai;995ejelvk0=-j 1 --max-books 8 --no-ai"
 
 jobs:
   # 按书拆并行 job（GM4 12-05，CV0／总管批）：每本书自己的 runner、自己的缓存，一本被杀（143）不再拖垮别的书，
