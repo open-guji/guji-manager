@@ -8,18 +8,28 @@ from __future__ import annotations
 from typing import Callable
 
 _SQL = """SELECT u, value, ts FROM text_decision
- WHERE ws = ? AND level = 'human' AND unit = 'cell' AND kind = 'confirm' AND value <> '' AND u IN ({q})"""
+ WHERE ws = ? AND book IN ({b}) AND level = 'human' AND unit = 'cell' AND kind = 'confirm' AND value <> '' AND u IN ({q})"""
 
 
-def human_chars_by_u(ws: str, us: list[int], query: Callable | None = None) -> dict[int, str]:
-    """{u: 最新人裁字}。查库出错直接抛，由调用方决定拦不拦。"""
+def book_spellings(book) -> list[str]:
+    """册号的几种写法（'3'／'03'／'003'）：库里 book 列各来源写法不一，u 只在一册内唯一，必须带册查。"""
+    b = str(book).strip()
+    if not b:
+        raise ValueError("按 u 查人裁必须带册号（u 只在一册内唯一，别册同号会串）")
+    z = b.lstrip("0") or "0"
+    return sorted({b, z, z.zfill(2), z.zfill(3)})
+
+
+def human_chars_by_u(ws: str, us: list[int], book, query: Callable | None = None) -> dict[int, str]:
+    """{u: 最新人裁字}，只取这一册的。查库出错直接抛，由调用方决定拦不拦。``book`` 必给（GM2 12-25：别册同号 u 会串进来）。"""
+    bs = book_spellings(book)
     if query is None:
         from ..char_track import _http_query as query
     us = sorted({int(u) for u in us if u is not None})
     best: dict[int, tuple[str, str]] = {}
     for i in range(0, len(us), 200):
         part = us[i:i + 200]
-        for u, v, ts in query(_SQL.format(q=",".join("?" * len(part))), [ws, *part]):
+        for u, v, ts in query(_SQL.format(b=",".join("?" * len(bs)), q=",".join("?" * len(part))), [ws, *bs, *part]):
             if u is None or not v:
                 continue
             if int(u) not in best or str(ts or "") >= best[int(u)][1]:

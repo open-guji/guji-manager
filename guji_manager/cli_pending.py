@@ -262,7 +262,7 @@ def _human_for_reopen(a, ws, store, us: dict) -> dict:
         wsid = str((central_marker(ws) or {}).get("ws") or "") if ws else ""
         if not wsid:
             raise RuntimeError("认不出中心库工作区")
-        return human_chars_by_u(wsid, u_of)
+        return human_chars_by_u(wsid, u_of, getattr(a, "book", None))
     except Exception as e:  # noqa: BLE001
         sys.exit(f"✗ 读不到这些格的现行人裁字（{type(e).__name__}: {e}），不重开复审卡：不带人裁字的候选一点就会盖掉人裁；查好再重开")
 
