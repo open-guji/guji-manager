@@ -633,12 +633,49 @@ def _pack_main_problem(ws: str, d) -> str | None:
     return None
 
 
+def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None = None) -> str | None:
+    """整理本错位疑（圈号格，CV0／GM3 12-25）：校记开头「○」整理本没有，对位把后一格的字对到了圈格上，机器首选又把圈读成同一个字，
+    于是「整理本同字＋机器首选同字」两条都假（汉书 39:60:8:9a、41:147:5:7b、31:87:5:16a，图上是圈）。
+    判法：本格整理本字＝机器首选字＝X，而同列相邻一格（前或后，夹注同 a／b 侧）整理本无字、机器首选也读成 X ⇒ 返回原因，否则 None。
+    只收紧：命中的格，整理本同字和机器首选同字都不当依据（pack_ref_char／pack_machine_char 返回 None）。真叠字（往往、○○）相邻格整理本有字，不命中。"""
+    try:
+        ref = ref_char_in_dir(d, cid) if ref is None else ref
+        mach = machine_char_in_dir(d, cid) if mach is None else mach
+        if not ref or ref != mach:
+            return None
+        head, pg, col, tail = cid.split(":")[0], cid.split(":")[1], cid.split(":")[2], cid.split(":")[3]
+        m = _re.match(r"(\d+)([ab]?)$", tail)
+        if not m:
+            return None
+        slot, sub = int(m.group(1)), m.group(2)
+        for dlt in (1, -1):
+            if slot + dlt < 1:
+                continue
+            nid = f"{head}:{pg}:{col}:{slot + dlt}{sub}"
+            if ref_char_in_dir(d, nid) is None and machine_char_in_dir(d, nid) == mach:
+                return f"整理本错位疑：本格整理本、机器首选都是「{ref}」，相邻格 {pg}:{col}:{slot + dlt}{sub} 整理本无字、机器首选也读「{mach}」（圈号格被对成邻格的字）"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def pack_shift_suspect(ws: str, book: str, key: str | None, u=None) -> str | None:
+    """这格是不是「整理本错位疑」（见 shift_suspect_in_dir）；读不到包＝None。"""
+    try:
+        pc = _pack_cell(ws, book, key, u)
+        return shift_suspect_in_dir(*pc) if pc else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def pack_ref_char(ws: str, book: str, key: str | None, u=None) -> str | None:
     """现行产物包里该格的整理本字（align_ref：chars→coord，备选切法按 alt 列换格）。格按 u 取书文现址对到包里的格 id（夹注半格带 a/b 后缀，同一把尺）；
     包没有、格对不上、u 与格键对不上、没字，一律 None（当不信）。"""
     try:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
+            return None
+        if shift_suspect_in_dir(*pc):          # 圈号格错位：这个「整理本字」是邻格的，当不信（12-25）
             return None
         return ref_char_in_dir(*pc)
     except Exception:  # noqa: BLE001
@@ -660,6 +697,8 @@ def pack_machine_char(ws: str, book: str, key: str | None, u=None) -> str | None
     try:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
+            return None
+        if shift_suspect_in_dir(*pc):          # 圈号格错位：机器把圈读成邻格字，两条依据都不当（12-25）
             return None
         return machine_char_in_dir(*pc)
     except Exception:  # noqa: BLE001
@@ -808,7 +847,7 @@ def exemplar_is_self(matched_id: str | None, cell_key: str | None) -> bool:
 
 def pack_unreadable(ws: str, book: str, key: str | None, u=None) -> bool:
     """这格的整理本字、机器首选都读不到现行包（没取包、包不是中心 main 原样、u 与格键对不上、包里没有）：land-web 单列计数「读不到现行包（整格不落）」。"""
-    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None
+    return pack_ref_char(ws, book, key, u) is None and pack_machine_char(ws, book, key, u) is None and not pack_shift_suspect(ws, book, key, u)   # 错位疑的格包读得到，不算「读不到」
 
 
 def registry_basis_class(ws: str, book: str, u) -> str | None:
