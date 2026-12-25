@@ -177,3 +177,16 @@ def test_nbr_mask_missing_list_distinguishes_never_filled_from_unreadable(monkey
     monkeypatch.setattr(BT, "read_fill_list", lambda t, v: (_ for _ in ()).throw(ValueError("表头不对")))
     with pytest.raises(SystemExit):
         WB._NbrMask("wsY")._auto_us("08")
+
+
+def test_pack_id_for_alt_col_needs_u(monkeypatch, tmp_path):
+    from guji_manager import ai_hold as H
+    monkeypatch.setattr(H, "_uid_ledger", lambda vol: {7: "215:4:1a"})
+    monkeypatch.setattr(H, "_alt_col_of", lambda d, a: a.startswith("215:4:"))
+    monkeypatch.setattr(H, "_uid_page_sha", lambda vol, a: "x@alt4")
+    assert H.pack_id_for("01", "215:4:2a", 7, tmp_path) == "01:215:4:1a"      # 按 u 换成账里的备选号
+    assert H.pack_id_for("01", "215:4:2a", None, tmp_path) is None            # 备选列没 u：停
+    assert H.pack_id_for("01", "215:4:2a", 8, tmp_path) is None               # 账里没这个 u：停
+    assert H.pack_id_for("01", "30:1:1", None, tmp_path) == "01:30:1:1"        # 普通格照旧
+    monkeypatch.setattr(H, "_uid_page_sha", lambda vol, a: "x")
+    assert H.pack_id_for("01", "215:4:2a", 7, tmp_path) is None               # 账这页不是备选切法：停

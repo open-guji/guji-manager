@@ -173,7 +173,7 @@ def _item_us(a, doc: dict) -> dict[str, int] | None:
     return us or None
 
 
-def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | None:
+def _alt_from_products(ws, book: str, cell: str, k: int = 10, u=None) -> list[dict] | None:
     """手挂的卡补 `alt`（相似字候选；网站读 alt、不读 cands，GM4 12-06）：取本机产物包里这一格 3a（glyph_match）的候选。
 
     没有产物包／没有这一格返回 None（调用方提示先 `guji products pack fetch <册>`）。只排 3a 候选，不现算字块图相似度
@@ -184,6 +184,10 @@ def _alt_from_products(ws, book: str, cell: str, k: int = 10) -> list[dict] | No
         if not p.is_file():
             return None
         cid = f"{book}:{P.norm_cell(cell)}"
+        from .ai_hold import pack_id_for
+        cid = pack_id_for(book, cell, u, Path(ws) / "products" / book)
+        if cid is None:
+            return None            # 备选列或账里取不到这个 u：不取候选（CV0 12-25）
         from .alt_cut import page_alt_cols, pick_columns
         ci = json.loads(p.read_text(encoding="utf-8"))["glyph_match"]
         # 备选切法列取 alt_columns 那份（CV3 12-22）：同号的备选格和主切法格不是同一格，只读 columns 会取到别格的候选
@@ -625,7 +629,7 @@ def cmd_pending(a) -> int:
                     d["recheck"] = True
                     d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
                     print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
-                alt = _alt_from_products(ws, a.book, r) if getattr(a, "book", None) and ws else None
+                alt = _alt_from_products(ws, a.book, r, u=us.get(P.norm_cell(r))) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt
                 else:

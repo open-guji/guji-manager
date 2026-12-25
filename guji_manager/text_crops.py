@@ -176,10 +176,10 @@ def run(argv: list[str]) -> int:
         if not d:
             x["备注"] = "；".join(note + ["无产物包"])
             continue
-        from .ai_hold import _alt_col_of
-        if _alt_col_of(d, f"{pg}:{_col}:0"):
-            # 备选切法列：账里的页:列:格 与包里备选列的格号可能差一格（CV0 12-25）；GM2 的「册＋u→包格」换算函数出来前不取
-            x["备注"] = "；".join(note + ["备选切法列：包里格号与账可能错一格，不取图（等 GM2 的 u→包格换算）"])
+        from .ai_hold import alt_key_ok
+        if not alt_key_ok(d, vol, ":".join(key.split(":")[1:4])):
+            # 备选切法列：key 取自账现行行，只有账这页现行行是备选切法（@alt）时才和包里的备选号同格；否则不取（CV0 12-25，同 pack_cell_id_of_u）
+            x["备注"] = "；".join(note + ["备选切法列但账这页现行行不是备选切法：账与包的格号可能差一格，不取图"])
             continue
         cs = load(d, "cell_shrink", pg)
         chars = None

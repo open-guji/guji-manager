@@ -367,12 +367,17 @@ def prep(a) -> int:
         # 12-24 邻格／窗口两道对位闸（CV4）：书文窗口与整理本窗口对不上就不送判（原因码 neighbor_shift）；邻格整理本字记进格里，gate／写入再核
         if streams is not None:
             c["ref_given"] = c.get("ref")                      # cells.json 原给的整理本字；以公共读法（chars→coord→备选切）为准，记来源
-            c["ref"], c["ref_src"] = streams.ref_of(c["cell"])
-            c["ref"] = c["ref"] or ""
-            nb = streams.neighbors(c["cell"])
+            from .ai_hold import pack_id_for
+            _pid = pack_id_for(str(c["cell"]).split(":")[0], c["cell"], c.get("u"), Path(prods) / str(c["cell"]).split(":")[0]) if prods else c["cell"]
+            if _pid is None:      # 备选列或账里取不到这个 u：整理本字／邻格都不取，按读不到报（CV0 12-25）
+                c["ref"], c["ref_src"], nb = "", "read_error", None
+            else:
+                c["ref"], c["ref_src"] = streams.ref_of(_pid)
+                c["ref"] = c["ref"] or ""
+                nb = streams.neighbors(_pid)
             if nb is not None:
                 c["nbr"] = {str(k): v for k, v in nb.items()}
-                refs, n0 = streams.locate(c["cell"])
+                refs, n0 = streams.locate(_pid)
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
                 ws = cand_gate.window_shift(tw, refs, n0)
                 c["win_rate"] = {str(k): (None if v is None else round(v, 2)) for k, v in ws["rate"].items()}
