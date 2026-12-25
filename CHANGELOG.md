@@ -8,6 +8,7 @@
 
 - basis-supplement：无 level 的老事件若 actor=user，不借中心库同格 level=ai 升成 AI，一律按人裁看、跳过（GM2 复审 657f662f，总管 12-25）；补测 book 为空而格键册号对不上时不补册号、不放。
 - 新增只读命令 python3 -m guji_manager.ops.stale_check <工作区id> <数据目录> <out.tsv> [--all] [--looks 看图.tsv]：用户最晚人裁 vs 在用刻例（CV4 脚本并入）。一律按「书＋册＋u」；整簇带出（via=cluster_follow/cluster_unknown）单列，不下算不算人裁的结论；--looks 给了才判库标＝图／≠图。(GM2 12-25)
+- evict_void 撤例作废：同时写 glyph.db 的 evictions 表（push 按 glyph.db 重导 store，只写 jsonl 会被冲掉）并与 jsonl 对账（--db，缺省 store 上一级的 glyph.db）；端到端测试 作废→重导→读回仍在。防重推闸不变。(GM2 12-25，CV0)
 - seg model-check：清单加「少字」列，两字并一框也算丢字（94a0a79b）。
 - 换包保旧页（kept_old_pages）：out_dir 还没建就写 kept_old_pages.tsv 会 FileNotFoundError，先建目录（12-25 汉书 07 整册干跑发现）。
 - 空码位表闸：书里明写「本书无码位表」才长期放行（`config/book_defaults.yaml` 或 `books/<册>.yaml` 加 `no_codepoints: <理由>`，`charnorm.no_codepoints_declared` 读）；读不到、没写一律照拒；单次放行仍用 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>（也同时满足旧的 NO_NORM_REASON 那道闸，不用设两个）。
