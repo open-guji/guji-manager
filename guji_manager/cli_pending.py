@@ -220,7 +220,28 @@ def _warn_cands_missing(a, store, done: list[dict]) -> None:
               file=sys.stderr)
 
 
-def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
+def _human_for_reopen(a, ws, store, us: dict) -> dict:
+    """重开复审卡（--recheck，或同格有过落定旧条目会自动标复审）时取这些格的现行人裁字，候选里要带上它（SJ 12-25）。
+    读不到（查库失败、认不出中心库工作区）＝不许重开：不带人裁字的候选一点就盖掉人裁。普通新卡不查。"""
+    cells = [r for r in a.refs if a.recheck or any(x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed") for x in store.items.values())]
+    if not cells or getattr(a, "dry_run", False):
+        return {}
+    u_of = [us.get(P.norm_cell(r)) for r in cells]
+    u_of = [u for u in u_of if u is not None]
+    if not u_of:
+        return {}
+    try:
+        from ._cv import central_marker
+        from .review.cands_human import human_chars_by_u
+        wsid = str((central_marker(ws) or {}).get("ws") or "") if ws else ""
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        return human_chars_by_u(wsid, u_of)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到这些格的现行人裁字（{type(e).__name__}: {e}），不重开复审卡：不带人裁字的候选一点就会盖掉人裁；查好再重开")
+
+
+def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = None) -> None:
     """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
 
     只算这次新开的条目；前置条件（CNN 权重、全字表向量包）缺了或现算出错都只告警、不拦 add（同 land 的自动口径）。"""
@@ -238,6 +259,11 @@ def _attach_cands_to_added(a, store, done: list[dict], by) -> None:
         items = [r for r in store.by_state("open") if r["id"] in {d["id"] for d in done}]
         cards = cards_of_items(a.book, items)
         attach(cards, cands_for_cards(a.book, cards, ctx=eng.ctx, log=lambda m: print(m, file=sys.stderr)))
+        if human:
+            from .review.cands_human import inject_human
+            k = inject_human(cards, human)
+            if k:
+                print(f"ⓘ {k} 张卡的候选里补入了现行人裁字（重开复审卡，GM2 12-25）")
         res = merge_cands(store, cards, by=by or "script:cands-merge", why="新开卡并入候选字 cands/1（CV3）")
         print("ⓘ 候选字 cands/1：" + "、".join(f"{k} {v}" for k, v in res.items() if v))
     except Exception as e:                      # 候选是附加信息：算不出不拦开卡
@@ -563,6 +589,7 @@ def cmd_pending(a) -> int:
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
+            human_now = _human_for_reopen(a, ws, store, us)
             done = []
             no_alt = []
             for r in a.refs:
@@ -585,7 +612,7 @@ def cmd_pending(a) -> int:
             if not a.dry_run:
                 _frame_added(a, ws, store, done, us, by)
             if not getattr(a, "no_cands", False) and not a.dry_run:
-                _attach_cands_to_added(a, store, done, by)
+                _attach_cands_to_added(a, store, done, by, human_now)
                 _warn_cands_missing(a, store, done)
             elif getattr(a, "no_cands", False) and not a.dry_run:
                 print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)

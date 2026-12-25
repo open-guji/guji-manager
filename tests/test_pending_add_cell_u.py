@@ -11,6 +11,15 @@ from guji_manager.uid.ledger import UidMissing
 B = "38"
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_human_lookup(monkeypatch):
+    """重开复审卡会查现行人裁字（GM2 12-25）；这里不连库。"""
+    monkeypatch.setattr(cli_pending, "_human_for_reopen", lambda *a, **k: {})
+
+
 def _args(tmp_path, *refs):
     sub = argparse.ArgumentParser().add_subparsers()
     cli_pending.add_parser(sub)
