@@ -558,6 +558,7 @@ class DecisionsClient:
     def annotate(self, ws: str, ids: list[str], patch: dict) -> int:
         """给已有决定行的 extra 合并白名单键（目前只有 ``follow``，见 follow_mark）。不改 value／level／u／cellKey。需要 Worker
         ``/v1/decision/annotate``；返回实际改的条数。"""
+        raise RuntimeError("annotate 暂未启用：中心库不加标记接口（CV0 12-25），跟随格只用名单")
         n = 0
         for i in range(0, len(ids), 500):
             n += self._call("POST", "/v1/decision/annotate", body={"ws": ws, "ids": ids[i:i + 500], "patch": patch}, retry=True)["updated"]
