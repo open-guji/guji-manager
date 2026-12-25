@@ -62,6 +62,16 @@ def add_parser(sub) -> None:
     mc.add_argument("--replace", action="store_true", help="--only 点名的列已有钉时照样转（换掉早先手工换算的模型切线钉用；真人钉不要换）")
     mc.add_argument("--list", action="store_true", help="只列现有的模型钉（撤：guji seg unpin）")
 
+    mk = ss.add_parser("model-check", help="切字模型与现行产物逐列比字框位置：报可能漏框、并字的列给书线看图（只是复核提示，不当闸、不改切；目录、职名、表格页不查）")
+    mk.add_argument("books", nargs="+", help="册 id")
+    mk.add_argument("-w", "--workspace", default=None, help="书的工作区（同 guji 其他命令）")
+    mk.add_argument("--root", default="", help="产物根（<册>/cell_shrink、<册>/char_decide；缺省本机产物根）")
+    mk.add_argument("--pages", default="", help="只查这些页：1,5,10-20")
+    mk.add_argument("--model", default="g5", help="哪一版模型（见 colnet.WEIGHTS）")
+    mk.add_argument("--out", default="model-check", help="清单与看图的输出目录")
+    mk.add_argument("--no-sheets", action="store_true", help="不出看图")
+    mk.add_argument("--no-uid", action="store_true", help="不取身份账（清单不带 u，只供试看，不能拿去落钉）")
+
     ln = ss.add_parser("pins-lint", help="查钉子（manual-cells）格表：格式（cv check_manual_cells）＋夹注 a 在 b 右、格号自上而下、格框叠上（提示）；手改 items.jsonl 后、db sync 前跑；有错退出 3")
     ln.add_argument("targets", nargs="*", help="只查这些册或列（册、册:页:列；缺省全部 active）")
     ln.add_argument("-w", "--workspace", default=None)
@@ -214,6 +224,8 @@ def cmd_seg(args) -> None:
         _cmd_pins_lint(args)
     elif args.seg_cmd == "model-cuts":
         _cmd_model_cuts(args)
+    elif args.seg_cmd == "model-check":
+        _cmd_model_check(args)
     elif args.seg_cmd == "unpin":
         _cmd_unpin(args)
     elif args.seg_cmd == "hardgate":
@@ -843,6 +855,59 @@ def _cmd_model_cuts(args) -> None:
     if args.write:
         print("下一步：guji seg pins-lint → guji db pull --force 后 guji db sync → 交单 from=row_segment 重放这些页 → 新包再叠图核；"
               "格号有变的列按对照表走 guji swap", file=sys.stderr)
+
+
+def _cmd_model_check(args) -> None:
+    from . import colnet
+    from . import seg_model_check as mk
+    from ._cv import products_root
+    from .datastore.pull import workspace_id
+    from .page_leak import raw_image_fn
+    from .round_check import _book_yaml, nonbody_pages
+    from .seg_check import parse_pages
+    if args.workspace:
+        os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).resolve())
+    ws = Path(os.environ.get("GUJI_WORKSPACE") or ".")
+    book, root, out = workspace_id(ws), Path(args.root or products_root()), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    pages = parse_pages(args.pages) or None
+    try:
+        predict = colnet.load(args.model)
+    except (ImportError, colnet.WeightsMissing) as e:
+        print(f"❌ 模型用不了：{e}（要装 torch、能连中心库）", file=sys.stderr)
+        raise SystemExit(2)
+    failed = False
+    for vol in args.books:
+        if not (root / vol / "cell_shrink").is_dir():
+            print(f"❌ {vol}：{root / vol} 里没有 cell_shrink（先 guji products pack fetch）", file=sys.stderr)
+            failed = True
+            continue
+        led = None if args.no_uid else mk.ledger_for(book, vol)
+        tiles = {True: [], False: []}
+
+        def keep(page, col, alarms, gray, model):
+            first = [a for a in alarms if a.kind in mk.FIRST]
+            tiles[bool(first)].append(mk.tile(col, first or alarms, gray, model, f"{vol} {page}:{col['col']}"))
+
+        r = mk.check_volume(root / vol, raw_image_fn(ws, _book_yaml(vol)), predict, book=book, vol=vol, nonbody=nonbody_pages(vol)[0],
+                            pages=pages, uids=None if led is None else mk.UidIndex(led), on_column=None if args.no_sheets else keep)
+        for name, kinds in (("先看", mk.FIRST), ("另放", mk.SECOND)):
+            mk.write_rows([x for x in r["rows"] if x["类型"] in kinds], out / f"{vol}-{name}.tsv")
+        for first, name in ((True, "先看"), (False, "另放")):
+            mk.write_sheets(tiles[first], out / "看图", f"{vol}-{name}")
+        n = {k: sum(x["类型"] == k for x in r["rows"]) for k in mk.FIRST + mk.SECOND}
+        summary = {"book": book, "vol": vol, "model": args.model, "checked": r["checked"], "alarmed": r["alarmed"], "first_cols": len(
+            {x["页:列"] for x in r["rows"] if x["类型"] in mk.FIRST}), "kinds": n, "short_cols": r["short"], "skipped_pages": r["skipped"],
+            "no_image": r["no_image"], "uid": led is not None}
+        (out / f"{vol}-汇总.json").write_text(json.dumps(summary, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"{vol}：查 {r['checked']} 列，先看 {summary['first_cols']} 列（" + "、".join(f"{k} {n[k]}" for k in mk.FIRST)
+              + f"），另放 {len({x['页:列'] for x in r['rows'] if x['类型'] in mk.SECOND})} 列；格太少没查 {r['short']} 列，"
+              f"非正文页没查 {len(r['skipped'])} 页" + (f"；⚠ 缺原图 {len(r['no_image'])} 页没查" if r["no_image"] else "")
+              + ("" if led is not None or args.no_uid else "；⚠ 没有身份账，清单没有 u"))
+        failed = failed or bool(r["no_image"])
+    print("只是复核提示：看图定真假，漏框、并字的补整列钉（guji seg pin）", file=sys.stderr)
+    if failed:
+        raise SystemExit(3)
 
 
 COMMANDS = {"seg": (add_parser, cmd_seg)}
