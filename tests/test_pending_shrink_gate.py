@@ -65,3 +65,12 @@ def test_check_push_uses_db_rows_and_only_given_paths():
 def test_message_lists_cells():
     msg = G.message([{"file": REL, "id": "b", "cell": "1:1:2", "state": "open"}])
     assert "085.items.jsonl" in msg and "1:1:2" in msg and "--allow-delete" in msg
+
+
+def test_log_file_shrunk_by_half_refused_small_trim_ok():
+    existing = [("f.jsonl", i) for i in range(1, 101)] + [("g.jsonl", i) for i in range(1, 11)]
+    assert G.shrunk_log_files(existing, [("f.jsonl", i) for i in range(41, 101)]) == [
+        {"file": "f.jsonl", "old": 100, "deleted": 60}]
+    assert G.shrunk_log_files(existing, [("f.jsonl", i) for i in range(81, 101)]) == []     # 删 20 行但不到一半
+    assert G.shrunk_log_files(existing, [("g.jsonl", i) for i in range(1, 11)]) == []       # 小文件删光但不足 20 行
+    assert "f.jsonl" in G.log_message("list_rows", G.shrunk_log_files(existing, [("f.jsonl", i) for i in range(41, 101)]))
