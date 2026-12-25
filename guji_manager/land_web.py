@@ -1900,7 +1900,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\t票上填的字\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
-    if not apply or not ready:
+    if not apply or not (ready or any(v.get("_vol") for v in cf_same)):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）：别在这里提前返回（QTW 12-25 查实：20 格 AI 放行事件一直没写出）
         res["out"] = str(out)
         (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         return res
