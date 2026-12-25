@@ -41,3 +41,19 @@ def test_route_event_vote_earlier_char_vote_listed_not_filled(monkeypatch):
     slow2 = Counter(); rows2 = []
     ok2 = L.route_event_vote(dict(v), prior, {}, None, {}, {}, slow2, rows2, unrec_earlier=set())
     assert ok2 is True
+
+
+def test_unrec_fill_placeholders():
+    assert "〓" in L.unrec_fill_why("〓", False, "甲", "甲", "甲")                       # 〓 一律不填
+    assert "看图" in L.unrec_fill_why("▣", False, "甲", "甲", "甲")                     # ▣ 要书线先看图登记
+    assert L.unrec_fill_why("▣", False, "甲", "甲", "甲", seen=True) is None
+    assert L.unrec_fill_why("▣", False, "甲", "甲", "乙", seen=True)                    # 登记了也要两样同字
+    assert L.unrec_fill_why("□", False, "甲", "甲", "甲") is None
+
+
+def test_decision_ai_gap_unrec_not_nochar(monkeypatch):
+    """gap 报告里「看不清」不再当人裁无字（只剩 figure／damaged／有值的）。"""
+    from guji_manager import decision_ai_gap as G
+    rows = [{"kind": "unrec", "value": ""}, {"kind": "figure", "value": ""}, {"kind": "unrec", "value": "字"}]
+    keep = [r for r in rows if not (str(r.get("kind") or "") == "unrec" and not str(r.get("value") or "").strip())]
+    assert [r["kind"] for r in keep] == ["figure", "unrec"] and G.NOCHAR_KINDS

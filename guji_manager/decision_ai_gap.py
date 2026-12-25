@@ -22,7 +22,7 @@ from .decision_consume import Book, cell_matches
 HUMAN = ("human", "reader")
 
 
-NOCHAR_KINDS = ("figure", "unrec", "damaged")      # 人裁「认不出／图片格／破损」：没有字，但也是裁定——AI 的字不能盖它（SJ 12-24，史記 21 u14993／u14995）
+NOCHAR_KINDS = ("figure", "unrec", "damaged")   # 注：库里「看不清」(unrec 且值空)12-25 起不算人裁无字，见 land_web.is_unrec_vote／下面 _nochar_row      # 人裁「认不出／图片格／破损」：没有字，但也是裁定——AI 的字不能盖它（SJ 12-24，史記 21 u14993／u14995）
 
 
 def _pull(dc, ws: str, level: str, kinds: tuple = ("confirm",)) -> list[dict]:
@@ -193,6 +193,8 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
         return res
     human = _pull(dc, ws, "human") + _pull(dc, ws, "reader")
     nochar = _pull(dc, ws, "human", NOCHAR_KINDS) + _pull(dc, ws, "reader", NOCHAR_KINDS)
+    if LW.unrec_fill_on():          # 「看不清」(kind=unrec 且值空) 不算人裁无字（CV0 12-25 1047）
+        nochar = [r for r in nochar if not (str(r.get("kind") or r.get("v") or "") == "unrec" and not str(r.get("value") or r.get("shape") or "").strip())]
     from .charnorm import codepoints_of, load_norm
     norms: dict = {}
 

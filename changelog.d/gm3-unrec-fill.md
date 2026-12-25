@@ -1,1 +1,2 @@
 - land-web：库里「看不清」（kind=unrec、值空）不再当人裁无字拦 AI 字；书文是 □ 且整理本、机器首选都同字才填，记 ai，不进字形库；先点字后点看不清的单列不填；figure／damaged／无字确认／seg_defect 照旧拦。GUJI_UNREC_AI_FILL=0 关。
+- 「看不清」闸再改：只 □ 填（▣ 要书线看图登记「看不清▣已看图格.tsv」才填，〓 不填）；decision_ai_gap 不再把看不清当人裁无字；测试同步。

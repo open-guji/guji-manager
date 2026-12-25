@@ -556,7 +556,9 @@ def test_nochar_blocks_ai():
     from guji_manager.land_web import nochar_blocks_ai
     ai = {"_level": "ai"}
     assert nochar_blocks_ai({"v": "figure", "shape": ""}, ai)
-    assert nochar_blocks_ai({"v": "unrec"}, ai) and nochar_blocks_ai({"v": "damaged"}, ai)
+    assert nochar_blocks_ai({"v": "damaged"}, ai)
+    assert not nochar_blocks_ai({"v": "unrec", "shape": ""}, ai)               # 「看不清」不算人裁无字（CV0 12-25）：交给□填字闸
+    assert not nochar_blocks_ai({"v": "unrec"}, ai)
     assert not nochar_blocks_ai({"v": "confirm", "shape": "甲"}, ai)          # 有字的人裁走原来的「人裁优先」分支
     assert not nochar_blocks_ai(None, ai)
     assert not nochar_blocks_ai({"v": "figure"}, {"_level": "human"})           # 只管 AI 级

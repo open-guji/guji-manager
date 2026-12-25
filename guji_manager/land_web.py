@@ -73,9 +73,32 @@ def is_unrec_vote(pr: dict | None) -> bool:
     return bool(pr) and str(pr.get("v") or "") == "unrec" and not str(pr.get("shape") or "").strip()
 
 
-def unrec_fill_why(cell_c: str | None, lacuna: bool, new: str, ref: str | None, mach: str | None) -> str | None:
-    """「看不清」票的格 AI 字要不要填：书文必须是 □（或阙文占位），整理本字、机器首选（字形匹配第一名）都等于新字，缺一不填。返回不填的理由或 None。"""
-    if (cell_c or "") not in NOCHAR_CELL_CHARS and not lacuna:
+def unrec_seen_rows() -> set:
+    """「看不清」票的 ▣ 格：书线已看图、确认不是图形或残损的登记（``tools/dianjiao/ai_hold/看不清▣已看图格.tsv``：ws、册、u、登记人、依据位置）。
+    {(ws, 册, u)}；文件没有＝空；读不出（名单取不到）＝抛 TablesUnavailable，不当空表放过。"""
+    from . import ai_hold_dir as _ahd
+    out = set()
+    try:
+        txt = _ahd.read_text(Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold" / "看不清▣已看图格.tsv")
+    except OSError:
+        return out
+    for ln in txt.splitlines():
+        c = ln.split("\t")
+        if not ln.strip() or ln.startswith("#") or c[0] == "ws" or len(c) < 5 or not c[3].strip() or not c[4].strip():
+            continue
+        out.add((c[0].strip(), str(c[1]).lstrip("0") or "0", str(c[2]).strip()))
+    return out
+
+
+def unrec_fill_why(cell_c: str | None, lacuna: bool, new: str, ref: str | None, mach: str | None, *, seen: bool = False) -> str | None:
+    """「看不清」票的格 AI 字要不要填（CV0 12-25 1047／1089）：书文是 □ 才填；▣ 要书线先看图、登进「看不清▣已看图格.tsv」才填（seen）；〓 和别的字一律不填。
+    整理本字、机器首选（字形匹配第一名）都等于新字，缺一不填。返回不填的理由或 None。"""
+    c = cell_c or ""
+    if c == "〓":
+        return "看不清票：书文是〓，不填（殿本这类先由 ZM 查来历）"
+    if c == "▣" and not seen:
+        return "看不清票：书文是▣，书线先看图确认不是图形或残损、登进「看不清▣已看图格.tsv」才填"
+    if c not in ("", "□", "▣") and not lacuna:
         return f"看不清票：书文已是「{cell_c}」，不因看不清去改"
     if not ref or ref != new:
         return f"看不清票：整理本字{'读不到' if not ref else '是「' + ref + '」'}，不是「{new}」，要整理本和机器首选都同字才填"
@@ -1549,7 +1572,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
                 _pru = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v.get("_vol") else None
                 if is_unrec_vote(_pru) and unrec_fill_on():       # 最新人票是「看不清」：□ 格整理本和机器首选都同字才填（CV0 12-25 1047）；填的是 AI 级，票和待审记录原样留着
-                    _why_un = unrec_fill_why(cell.get("c"), bool(cell.get("lacuna")), v["char"], pack_ref_char(ws, _vn, _ak, _au), pack_machine_char(ws, _vn, _ak, _au))
+                    _why_un = unrec_fill_why(cell.get("c"), bool(cell.get("lacuna")), v["char"], pack_ref_char(ws, _vn, _ak, _au), pack_machine_char(ws, _vn, _ak, _au),
+                                              seen=(ws, str(vol).lstrip("0") or "0", str(v.get("u"))) in unrec_seen_rows())
                     if _why_un:
                         slow["看不清票的格：依据不够，不填（整理本和机器首选都同字才填）"] += 1
                         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_un))
