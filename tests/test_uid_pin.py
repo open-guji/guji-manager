@@ -104,3 +104,14 @@ def test_replaced_old_u_goes_into_pinned(tmp_path):
     pin.apply(m, 46, set(OLD_U.values()), [{"cell": f"{B}:46:2:1", "u": 10011, "into": [], "why": "x"}])
     assert m.map[f"{B}:46:2:1"] == 10011
     assert {"u": 13190, "into": 10011} in m.lineage and not any(x.get("u") == 10011 for x in m.lineage)
+
+
+def test_warns_when_into_is_another_pin(capsys):
+    old, new = _old_cells(), _new_cells()
+    m = match_page(old, OLD_U, new, _Counter(13300))
+    try:
+        pin.apply(m, 46, set(OLD_U.values()), [{"cell": f"{B}:46:2:1", "u": 10011, "into": [10012], "why": "x"},
+                                               {"cell": f"{B}:46:2:2", "u": 10012, "into": [], "why": "y"}])
+    except pin.PinError:
+        pass
+    assert "也是别的钉的号" in capsys.readouterr().err

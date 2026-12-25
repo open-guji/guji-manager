@@ -63,6 +63,12 @@ def apply(m, page: int, prev_us: set[int], pins: list[dict]) -> list[dict]:
         return []
     seen: set[int] = set()
     applied: list[dict] = []
+    pinned_us = {int(p["u"]) for p in pins}
+    for p in pins:                                   # 并入号又是另一条钉的号：后写的会盖掉前面的并入（GM2 12-25 建议提示）
+        clash = sorted(set(int(x) for x in p["into"]) & (pinned_us - {int(p["u"])}))
+        if clash:
+            import sys as _sys
+            print(f"⚠ 第 {page} 页钉 {p['cell']}←u{p['u']} 的并入号 {clash} 也是别的钉的号：后写的会盖掉前面的并入，核对钉单", file=_sys.stderr)
     for p in pins:
         cell, u, ins = p["cell"], int(p["u"]), [int(x) for x in p["into"]]
         if u in seen:
