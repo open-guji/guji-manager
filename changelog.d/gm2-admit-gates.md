@@ -1,0 +1,1 @@
+- 字形库入库加两道闸（`feedback/admit_gates.py`，自动入库与 `ops/admit_cells` 共用）：首次入库的字（本库一例都没有）须在 `tools/dianjiao/ai_hold/首次字放行.tsv` 或 `--allow-first-time`；跟随格名单里的格不当新刻例，名单读不到就报错。被挡的事件只记跳过账、不记已消费，每轮重判，放行后当轮入库。`admit_cells` 干跑列「改标（旧→新）」，`--u` 只认 level=human 的最晚 confirm，写前备份、写后读回。重新带回被撤回的 94f7b2d7。

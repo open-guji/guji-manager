@@ -199,7 +199,9 @@ def pending_pairs(log: EventLog, table) -> dict[str, list]:
         done = log.consumed_ids(consumer)
         pend = [e for e in evs if e.id not in done]
         if consumer == "glyphdb_admit" and skips:
-            pend = [e for e in pend if e.id not in skips or skips[e.id].get("sig") != _ledger_sig(log, *_cell_of(e))]
+            from .admit_gates import RECHECK_REASONS
+            pend = [e for e in pend if e.id not in skips or skips[e.id].get("sig") != _ledger_sig(log, *_cell_of(e))
+                    or str(skips[e.id].get("reason") or "").split("（")[0] in RECHECK_REASONS]
         out[consumer] = [(e, d) for e in pend for d in table.destinations(e) if d.consumer == consumer]
     return out
 
@@ -233,6 +235,16 @@ def admit_pending(log: EventLog | None = None, *, dry_run: bool = False, consume
             if not pairs:
                 out[consumer] = {"marked": 0, "left": [], "skipped_stale": len(stale_ids), "skipped_stale_ids": stale_ids}
                 continue
+            gate_why: dict[str, str] = {}
+            if consumer == "glyphdb_admit" and consumers is None:     # 测试替换消费者时不过闸
+                from .admit_gates import gate
+                all_pairs = pairs
+                pairs, gate_why = gate(pairs, consumer_kw.get("db_path"))
+                if gate_why:
+                    record_skips(log, {e.id: e for e, _ in all_pairs if e.id in gate_why}, gate_why)
+                if not pairs:
+                    out[consumer] = {"marked": 0, "left": [], "gated": gate_why}
+                    continue
             res = fns[consumer](pairs, **consumer_kw)
             bad = _failed_ids(consumer, pairs, res.errors)
             skip_why = {i: w for i, w in (getattr(res, "skip_ids", None) or [])}
