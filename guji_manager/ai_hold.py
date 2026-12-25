@@ -96,6 +96,8 @@ def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
         except ImportError:
             MIN_CTX = 4
         c = p.get("ctx") or {}
+        if not isinstance(c, dict):        # 12-25 殿本 AI 批有 ctx 写成字符串的事件：当没带上下文，不放（原先 .get 崩了整本）
+            c = {}
         if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
             return False, "刻形通道半格：事件没带足够上下文，不放"
         return True, "刻形通道"
@@ -109,6 +111,8 @@ def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
         except ImportError:
             MIN_CTX = 4
         c = p.get("ctx") or {}
+        if not isinstance(c, dict):        # 12-25 殿本 AI 批有 ctx 写成字符串的事件：当没带上下文，不放（原先 .get 崩了整本）
+            c = {}
         if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
             return False, "两路盲看半格：事件没带足够上下文，不放"
         if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
@@ -308,6 +312,8 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     except ImportError:
         MIN_CTX = 4
     c = p.get("ctx") or {}
+    if not isinstance(c, dict):        # 12-25 殿本 AI 批有 ctx 写成字符串的事件：当没带上下文，不放（原先 .get 崩了整本）
+        c = {}
     if _real_n(c.get("L", "")) + _real_n(c.get("R", "")) < MIN_CTX:
         return False, "事件没带足够上下文（老事件或空上下文），半格不放"
     if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
