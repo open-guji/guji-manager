@@ -325,3 +325,30 @@ def test_keep_only_for_synonym_variant_same_as_machine(monkeypatch):
     r, why, oid, plan = one(row, [ev], Ctx(cur="數", ref="数", mach="數"))
     assert r == "写" and plan["payload"]["keep_only"] is True
     assert one(row, [ev], Ctx(cur="数", ref="數", mach="數"))[0] == "跳过"
+
+
+def test_chinese_batch_name_gets_ascii_id_and_roundtrips(tmp_path):
+    """SJ 12-25：老批名带汉字（SJ-L4-文意r1~u 等），补写件 id 必须是 ASCII（决定接口 ID_RE），批名／supplement_of 仍指老批；写入、读回、撤批连带都管用。"""
+    import re
+    ID_RE = re.compile(r"^[A-Za-z0-9_.:~-]{1,80}$")
+    old = _ai(batch="SJ-L4-文意r1~u")
+    log = EventLog(tmp_path)
+    log.append([old])
+    res = BS.run([_row()], log, WS, Ctx(), apply=True)
+    assert res[0]["结果"] == "写", res
+    new = [e for e in EventLog(tmp_path).iter_all() if e.batch.endswith("~basis")]
+    assert len(new) == 1 and ID_RE.match(new[0].id) and new[0].batch == "SJ-L4-文意r1~u~basis"
+    assert new[0].payload["supplement_of"] == old.id
+    # 同一格重跑：id 不变（幂等）
+    assert BS.safe_event_id("SJ-L4-文意r1~u~basis", 1) == new[0].id
+    # 撤批连带：按 supplement_of 认，不靠 id
+    from guji_manager.datastore import ruling_void as RV
+    r_old = (0, 0, {"id": old.id, "batch": old.batch, "payload": {}})
+    r_new = (0, 0, {"id": new[0].id, "batch": new[0].batch, "payload": {"supplement_of": old.id}})
+    assert RV._linked_supplements([r_old, r_new], [r_old]) == [r_new]
+
+
+def test_safe_event_id_keeps_valid_ids_and_shortens_long_ones():
+    assert BS.safe_event_id("MJ-ai-1210-v2-jz~basis", 7) == "evt_MJ-ai-1210-v2-jz~basis_000007"      # 合规的不变，已写的 id 不动
+    long = BS.safe_event_id("x" * 90 + "~basis", 1)
+    assert len(long) <= 80 and long.startswith("evt_h")
