@@ -750,6 +750,7 @@ def test_fresh_pull_seeds_from_snapshot(repo, conn, tmp_path, monkeypatch):  # n
     src, files, cache, _ = _setup(repo, conn, tmp_path)
     store: dict = {}
     sa = _WithSnapshots(src, store)
+    monkeypatch.setenv("GUJI_DATA_SNAPSHOT_PUBLISH", "1")                  # 存快照缺省关（12-25 公开桶事故），这里测开着的行为
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
     a = _fresh(files, tmp_path / "a", sa, cache)
     assert "tws" in store                                                  # 第一台整拉后存了快照
@@ -1040,3 +1041,13 @@ def test_pull_reports_why_it_was_full(repo, conn, tmp_path):  # noqa: F811
     assert again["scan"] == "incremental" and "pull_why" not in again
     other = pull(src, d, cache=cache, exclude=("run/",))
     assert other["scan"] == "full" and other["pull_why"] == "excl"
+
+
+def test_snapshot_publish_off_by_default(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    """12-25 总管令：快照桶公开、含会员号形字段，自动存快照缺省关；读快照不受影响。"""
+    src, files, cache, _ = _setup(repo, conn, tmp_path)
+    store: dict = {}
+    monkeypatch.delenv("GUJI_DATA_SNAPSHOT_PUBLISH", raising=False)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+    _fresh(files, tmp_path / "a", _WithSnapshots(src, store), cache)
+    assert store == {}
