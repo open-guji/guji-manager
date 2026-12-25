@@ -1537,6 +1537,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 elif _inv_d:
                     print(f"  ⚠ 叠字放行行失效：{vol} u={v.get('u')}——{_inv_d}（仍按原闸拦：{_why_ab}）")
                     look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv_d, _why_ab))
+                else:
+                    print(f"  ⓘ 相邻同字被挡：{vol} u={v.get('u')} 字{v.get('char')}；若看图确认是叠字，可登叠字看图放行表：现行框={json.dumps(_rcd[1]) if _rcd else None} 页状态戳={(_crow_d or {}).get('cells_sha')}")
             if _why_ab and (v.get("_cf_level") or v.get("_level")) in (None, "human"):     # 看图确认放行表也可跳这一道（只对 human；GM2 12-24 21:47Z）
                 _pg_ab = page_gate.page_of(cell["a"])
                 _crow_ab = _land_stop.cur_row(led_lines_all.get(vol), _pg_ab)
