@@ -218,11 +218,42 @@ def cmd_remap_page(a) -> None:
     bak = led.path.with_name(led.path.name + ".bak-remap-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
     shutil.copy2(led.path, bak)
     led.append(pl["lines"])
+    from . import alias as _al2
+    al = _al2.clean_lines(Ledger.load(a.book), {a.page})     # 作废的号同页别名行里一起去掉（脉经 4:8、5:33）
+    if al:
+        led = Ledger.load(a.book); led.append([n for n, _ in al])
     led2 = Ledger.load(a.book)
     errs = verify(led2)
     back = (led2.page(a.page) or {}).get("map") == {k: v for k, v in pl["map_after"].items()}
-    print(json.dumps({"写": 1, "备份": str(bak), "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    print(json.dumps({"写": 1, "备份": str(bak), "verify": errs[:5], "读回一致": back, "别名行清理": [(n["id"][-24:], b) for n, b in al]}, ensure_ascii=False))
     if errs or not back:
+        sys.exit(1)
+
+
+def cmd_clean_alias(a) -> None:
+    """别名行里的作废号清理（alias.py）。缺省只列；--write 先备份、追加新别名行、读回。"""
+    import datetime as _dt
+    import shutil
+    from . import alias as _al2
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    pages = {a.page} if a.page else None
+    al = _al2.clean_lines(led, pages)
+    for n, b in al:
+        print(f"第 {n['page']} 页 {n.get('view')}：去掉作废号 {b}")
+    print(f"共 {len(al)} 行别名行含作废号")
+    if not al or not a.write:
+        return
+    bak = led.path.with_name(led.path.name + ".bak-alias-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append([n for n, _ in al])
+    errs = verify(Ledger.load(a.book))
+    again = _al2.clean_lines(Ledger.load(a.book), pages)
+    print(json.dumps({"写": len(al), "备份": str(bak), "verify": errs[:5], "还剩": len(again)}, ensure_ascii=False))
+    if again:
         sys.exit(1)
 
 
@@ -263,6 +294,107 @@ def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
     except Exception as e:  # noqa: BLE001
         return [f"查人裁／待审卡失败：{e}"]
     return out
+
+
+def cmd_align_page(a) -> None:
+    """换页图后账和书文按页一起对齐（align.py）：缺省干跑，出方案、对照表、□补字清单、要移的卡；--write 写账行（先备份）。"""
+    import csv as _csv
+    import datetime as _dt
+    import shutil
+    from . import align as _al, booktext, source
+    from .adopt import bt_cells
+    from .ledger import Ledger, verify
+    if a.write and not os.environ.get("GUJI_ALIGN_PAGE_WRITE_OK", "").strip():
+        sys.exit("✗ align-page --write 现在只许干跑：正式写账要等用户点头（账改了而书文还没按对照表换，两边格号会暂时对不上）。"
+                 "用户答复后设 GUJI_ALIGN_PAGE_WRITE_OK=<答复的出处> 再写（GM2 12-25，总管令）。")
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    bt_pg = {}
+    for pg in r[0].get("pages") or []:
+        if int(pg["page"]) == a.page:
+            for col in pg.get("columns") or []:
+                for x in col.get("cells") or []:
+                    bt_pg[x["a"]] = (x.get("u") if isinstance(x.get("u"), int) else None, x.get("c"))
+    pack = _pack_chars(Path(a.products), a.book, a.page)
+    cut = source.from_products(_store(a), led.book, a.page)
+    cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()} if cut is not None and not getattr(cut, "stale", None) else None
+    row = led.page(a.page)
+    us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
+    decided, cards = _decided_and_cards(a.book, us)
+    bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
+    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, bt_boxes=bt_boxes or None, by=a.by or "GM2")
+    print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
+    print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}")
+    for x in pl["probs"]:
+        print(f"⚠ 拒绝：{x}", file=sys.stderr)
+    if a.out:
+        out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+        rows = _al.table_rows(pl, bt_pg, pack)
+        with open(out / f"{a.book}-{a.page}-对照表.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "旧字", "新字", "类别", "IoU", "标点锚", "专名锚", "说明"]); w.writerows(rows)
+        with open(out / f"{a.book}-{a.page}-□尾格退役.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "u", "理由"]); w.writerows([(x, u, "无字无裁定无卡，旧位置被新包已配上的格盖住") for x, u in pl.get("tail_retired") or []])
+        with open(out / f"{a.book}-{a.page}-字不同待抽看.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "新格", "书文字", "包字"]); w.writerows([(x, k, bt_pg[x][1], pack.get(k)) for x, k in pl.get("mism") or []])
+        with open(out / f"{a.book}-{a.page}-□补字.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "u", "补的字"]); w.writerows(pl["fills"])
+        mv = []
+        newmap = {u: k for k, u in pl["map_after"].items()}
+        for iid, u, cell, st in cards:
+            nk = newmap.get(u)
+            mv.append([iid, u, cell, nk or "", "有裁定·不动" if u in decided else ("同格" if nk == cell else "要移")])
+        with open(out / f"{a.book}-{a.page}-卡.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["卡id", "u", "卡格", "新格", "处理"]); w.writerows(mv)
+        print(f"对照表、□补字、卡清单写到 {out}")
+    if pl["probs"]:
+        sys.exit(1)
+    if not a.write:
+        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages；推库另跑 db push --only）")
+        return
+    bak = led.path.with_name(led.path.name + ".bak-align-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append(pl["lines"])
+    errs = verify(Ledger.load(a.book))
+    back = (Ledger.load(a.book).page(a.page) or {}).get("map") == {f"{led.book}:{k}": v for k, v in pl["map_after"].items()}
+    print(json.dumps({"写": 1, "备份": str(bak), "退回": f"cp {bak} {led.path}", "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    if errs or not back:
+        sys.exit(1)
+
+
+def _decided_and_cards(book: str, us: list[int]):
+    """页上这些 u 的人裁（level 不是 ai；AI 裁定可重生）和开着的卡。查不到库就当有（保守不退役）——返回 (有裁定的 u 集, [(卡id, u, 卡格, 状态)])。"""
+    from ..datastore.connect import connect
+    from .._cv import workspace_root
+    import yaml
+    root = workspace_root()
+    ws = None
+    if root is not None:
+        try:
+            ws = str(yaml.safe_load((Path(root) / "workspace.yaml").read_text(encoding="utf-8")).get("id"))
+        except Exception:  # noqa: BLE001
+            ws = None
+    if not ws or not us:
+        return set(us) if us else set(), []
+    vols = sorted({book, book.lstrip("0") or book})
+    dec: set[int] = set(); cards: list = []
+    try:
+        c = connect()
+        qv = ",".join(["%s"] * len(vols))
+        for i in range(0, len(us), 40):
+            ch = us[i:i + 40]
+            qu = ",".join(["%s"] * len(ch))
+            dec |= {int(u) for (u,) in c.execute(f"SELECT u FROM text_decision WHERE ws = %s AND book IN ({qv}) AND level <> %s AND u IN ({qu})", [ws] + vols + ["ai"] + ch).fetchall()}
+            cards += [(i_, int(u), cell, st) for i_, u, cell, st in c.execute(
+                f"SELECT item_id,u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND state = %s AND u IN ({qu})", [ws] + vols + ["open"] + ch).fetchall()]
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 查裁定／卡失败，保守当全部有裁定：{e}", file=sys.stderr)
+        return set(us), []
+    return dec, cards
 
 
 def cmd_init(a) -> None:
@@ -347,6 +479,89 @@ def cmd_retire_into(a) -> None:
     print(json.dumps({"写": 1, "并": len(d["lineage"]), "verify": errs[:5]}, ensure_ascii=False))
     if errs:
         sys.exit(1)
+
+
+def cmd_retarget_into(a) -> None:
+    """改并入目标：已记 into 的旧 u 改并到另一个现行 u（并错了目标，后汉书 11:201 等，12-25 CV0）。缺省干跑，列新旧两边 u 的人裁／用户票／读者票／开着的卡
+    （按书＋册＋u；level 非 ai 都算）：有就停（退出码 1，不写）；没有也要过和 align-page 同一道写闸才许 --write。``--scan``：只列现有并号里字对不上的。"""
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.scan:
+        return _scan_into(a, led)
+    if not a.pairs:
+        sys.exit("✗ 要给 旧u:新u（或 --scan）")
+    try:
+        pairs = [tuple(int(x) for x in p.split(":")) for p in a.pairs]
+    except ValueError:
+        sys.exit("✗ 参数写成 旧u:新u，如 35500:35501")
+    ret = led.retired()
+    probs = [f"u{o} 现在不是并入记录（{ret.get(o)}），用 retire-into" for o, _ in pairs if "into" not in ret.get(o, {})]
+    d, p2 = retire_into_line(led, pairs, why=a.why or "改并入目标", by=a.by)
+    probs += p2
+    for p in probs:
+        print(f"⚠ {p}", file=sys.stderr)
+    if d is None or probs:
+        sys.exit(1)
+    us = sorted({u for pr in pairs for u in pr} | {int(ret[o]["into"]) for o, _ in pairs})
+    dec, cards = _decided_and_cards(a.book, us)
+    for x in d["lineage"]:
+        print(f"u{x['u']}（原并入 {x['was']}）→ 改并入 u{x['into']}（现 {led.cell_of(x['into'])}）")
+    if dec or cards:
+        print(f"✗ 新旧两边 u 上有人裁／用户票／读者票 {sorted(dec)}、开着的卡 {[(i, u, c) for i, u, c, _ in cards]}：停下，报总管和 CV0，不写", file=sys.stderr)
+        sys.exit(1)
+    print("新旧两边 u 上没有人裁、用户票、读者票、开着的卡。")
+    if not a.write:
+        print("（干跑；写要等这批页获准换，并过写闸 GUJI_ALIGN_PAGE_WRITE_OK）")
+        return
+    if not os.environ.get("GUJI_ALIGN_PAGE_WRITE_OK", "").strip():
+        sys.exit("✗ 写账要等用户点头：设 GUJI_ALIGN_PAGE_WRITE_OK=<答复的出处>（同 align-page 写闸，GM2 12-25，总管令）")
+    import datetime as _dt
+    import shutil
+    bak = led.path.with_name(led.path.name + ".bak-retarget-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append([d])
+    led2 = Ledger.load(a.book)
+    errs = verify(led2)
+    back = all((led2.retired().get(x["u"]) or {}).get("into") == x["into"] for x in d["lineage"])
+    print(json.dumps({"写": 1, "改": len(d["lineage"]), "备份": str(bak), "退回": f"cp {bak} {led.path}", "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    if errs or not back:
+        sys.exit(1)
+
+
+def _scan_into(a, led) -> None:
+    """列现有并号里并错目标的嫌疑：书文里旧 u 那格的字 ≠ 目标 u 现址那格的书文字，且目标同列附近有同字的现行格（只列，不写）。"""
+    from . import booktext
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    cell_of_u, ch_of = {}, {}
+    for pg in r[0].get("pages") or []:
+        for col in pg.get("columns") or []:
+            for x in col.get("cells") or []:
+                ch_of[x["a"]] = x.get("c")
+                if isinstance(x.get("u"), int):
+                    cell_of_u[x["u"]] = x["a"]
+    cur_u = {u: k for k, u in led.current().items()}
+    n = bad = 0
+    for o, rr in sorted(led.retired().items()):
+        if "into" not in rr or o not in cell_of_u:
+            continue
+        n += 1
+        oa, tk = cell_of_u[o], cur_u.get(rr["into"])
+        if tk is None:
+            continue
+        ta = tk.split(":", 1)[1]
+        oc, tc = ch_of.get(oa), ch_of.get(ta)
+        if oc in (None, "", "□") or tc in (None, "", "□") or oc == tc:
+            continue
+        pg_, col_ = ta.split(":")[0], ta.split(":")[1]
+        near = [(k.split(":", 1)[1], u) for k, u in led.current().items() if k.split(":")[1] == pg_ and k.split(":")[2] == col_ and ch_of.get(k.split(":", 1)[1]) == oc]
+        bad += 1
+        print(f"u{o}（书文 {oa}「{oc}」）并入 u{rr['into']}（{ta}「{tc}」）字不同；同列有同字现行格 {near[:3]}")
+    print(f"书文在用的并入号 {n} 个，字不同 {bad} 个（只列，没写）")
 
 
 def cmd_adopt(a) -> None:
@@ -929,6 +1144,16 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--write", action="store_true", help="真写（只追加一行册级记录 page=0）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("retarget-into", help="改并入目标：已并入的旧 u 改并到另一个现行 u（缺省干跑，列新旧两边的人裁／票／开卡，有就停；--scan 只列并错嫌疑）")
+    q.add_argument("book", help="cv 册（如 11）")
+    q.add_argument("pairs", nargs="*", metavar="旧u:新u", help="如 35500:35501（可多对）")
+    q.add_argument("--why", default="", help="说明，记进账行")
+    q.add_argument("--by", default=None, help="经手人")
+    q.add_argument("--scan", action="store_true", help="只列现有并号里书文字对不上的（要 --book-text）")
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--write", action="store_true", help="写（要过写闸 GUJI_ALIGN_PAGE_WRITE_OK）")
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("adopt-book-text", help="以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号：新号格、被顶掉的旧号去向、u_retired）；缺省只试算")
     q.add_argument("book", help="cv 册（如 01）")
     q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（要检出到要对的提交）")
@@ -945,6 +1170,22 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--list", required=True, help="映射单（每行 格号=u 或 作废 u，# 依据:／# 经手人: 必写）")
     q.add_argument("--book-text", default=None, metavar="仓")
     q.add_argument("--products", default=None, help="包产物根（<根>/<册>/char_decide），核三方字")
+    q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("align-page", help="换页图后账和书文按页一起对齐（按列内顺序＋认字对位，列号整体平移；格号变、u 不变；缺省干跑，出对照表／□补字／要移的卡）")
+    q.add_argument("book", help="cv 册（如 28）")
+    q.add_argument("--page", type=int, required=True)
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--products", required=True, help="新包产物根（<根>/<册>/char_decide、cell_shrink 等）")
+    q.add_argument("--out", default=None, help="把对照表、□补字清单、卡清单写到这个目录")
+    q.add_argument("--by", default=None, help="经手人（写进账行）")
+    q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("clean-alias", help="别名行（备选切法）里的作废号去掉：cv 按 (页, cells_sha) 读别名行不核作废，会借到已作废的 u（缺省只列，--write 先备份再追加新别名行）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--page", type=int, default=None)
     q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
@@ -1845,7 +2086,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

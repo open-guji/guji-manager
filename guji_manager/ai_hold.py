@@ -1447,6 +1447,13 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         _why_tj = tongjia_hold(new, machine, cur)           # 通假／异义对：机器首选也必须同字（0.8.142）；用户点头的逐格例外免
         if _why_tj:
             return _why_tj
+    if new and len(new) == 1 and (not cur or _is_placeholder_char(cur)):
+        # 补 □ 也守「异体照字形」（用户定；CV0 12-25 异体对历史放行 101 格收尾）：AI 字与整理本字／机器首选是登记的同义异体对时，文意、多数票都分不出刻的是哪个形，
+        # 不算依据，不新放，挂待审；只有用户定口径（附出处）、过了 pair_clf 名单的机器测量、用户逐批点头明点异体对才放。已落的格（cur==new）不走这里。
+        _vs = sorted({x for x in (ref, machine) if x and len(x) == 1 and x != new and registered_variant(new, x)})
+        if _vs and not (basis_class == BC.USER_RULE and basis_class_backed(basis_class, new, basis_note=basis_note)) \
+                and not (basis_class == BC.MEASURE and pair_clf_listed(book, new, _vs[0])) and not (nod and nod.get("variant")):
+            return f"「{new}」与{'整理本字' if ref in _vs else '机器首选'}「{'、'.join(_vs)}」是登记过的同义异体对，补 □ 只凭文意／多数票不放，挂待审（异体照字形）"
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):

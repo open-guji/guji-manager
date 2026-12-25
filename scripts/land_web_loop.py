@@ -52,6 +52,16 @@ def cursors() -> dict[str, int]:
     return cur
 
 
+#: 票表里的测试书 id：明列在这里才跳过（别的不合规 id 照旧报错，盖不住真失败）；环境变量 LAND_WEB_TEST_BOOKS（逗号分隔）可追加。
+TEST_BOOK_IDS = frozenset({"zzaudit01"})
+
+
+def split_test_books(books: list[str]) -> tuple[list[str], list[str]]:
+    extra = {x.strip() for x in os.environ.get("LAND_WEB_TEST_BOOKS", "").split(",") if x.strip()}
+    skip = TEST_BOOK_IDS | extra
+    return [b for b in books if b not in skip], [b for b in books if b in skip]
+
+
 def all_books() -> list[str]:
     return list(cursors())
 
@@ -241,6 +251,9 @@ def main(argv=None) -> int:
     forced = [b.strip() for b in a.books.split(",") if b.strip()]   # 手动点名的书照跑，不看票号
     cur = cursors()
     books = forced or list(cur)
+    books, _test_skipped = split_test_books(books)
+    if _test_skipped:
+        print(f"[land-web] 跳过测试书 id（票表数据保留，不落字）：{','.join(_test_skipped)}", flush=True)
     print(f"[land-web] 书目：{','.join(books)}", flush=True)
     sp = state_path()
     state = load_state(sp)

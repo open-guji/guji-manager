@@ -1,0 +1,191 @@
+"""guji uid align-page：换页图后账和书文按页一起对齐（GM2 12-25）。"""
+from guji_manager.uid.align import nw_align, plan, table_rows
+from guji_manager.uid.ledger import Ledger, make_line, verify
+
+B = "28"
+
+
+def ledger(tmp_path, rows):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:{k}": u for k, u in rows.items()})])
+    return led
+
+
+def test_nw_wildcard_and_real_mismatch():
+    A = [("a", "甲"), ("b", "□"), ("c", "丙")]
+    Bx = [("x", "甲"), ("y", "乙"), ("z", "丙")]
+    pr, same = nw_align(A, Bx)
+    assert pr == [(0, 0), (1, 1), (2, 2)] and same == 2
+    pr, _ = nw_align([("a", "甲")], [("x", "乙")])
+    assert pr == []                                  # 两个不同实字不配
+
+
+def test_column_shift_fill_and_write(tmp_path):
+    # 书文 2–3 列 = 包 1–2 列（整体平移 -1）；2 列里有一个 □ 被包识出字
+    led = ledger(tmp_path, {"5:2:1": 10, "5:2:2": 11, "5:2:3": 12, "5:3:1": 20, "5:3:2": 21})
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□"), "5:2:3": (12, "丙"), "5:3:1": (20, "丁"), "5:3:2": (21, "戊")}
+    pk = {"5:1:1": "甲", "5:1:2": "乙", "5:1:3": "丙", "5:2:1": "丁", "5:2:2": "戊"}
+    r = plan(led, 5, bt, pk, decided_u=set())
+    assert r["probs"] == [], r["probs"]
+    assert r["shift"] == {-1: 2} and len(r["pairs"]) == 5
+    assert r["map_after"]["5:1:2"] == 11 and r["fills"] == [("5:2:2", "5:1:2", 11, "乙")]
+    led.append(r["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert verify(led2) == [] and led2.cell_of(11) == f"{B}:5:1:2"
+    rows = table_rows(r, bt, pk)
+    assert ["5:2:2", "5:1:2", "□", "乙", "改号", "", "", "", "按u；改字（□补字）"] in rows
+
+
+def test_rejects(tmp_path):
+    led = ledger(tmp_path, {"5:2:1": 10, "5:2:2": 11})
+    pk = {"5:1:1": "甲"}
+    # 书文有 u 的格没配上：整页拒
+    p = plan(led, 5, {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}, pk)
+    assert any("没配上" in x for x in p["probs"]) and p["lines"] == []
+    # 实字变：书文实字与包字不同
+    p = plan(led, 5, {"5:2:1": (10, "甲")}, {"5:1:1": "乙"})
+    assert any("实字" in x for x in p["probs"])
+    # 人裁丢：账里不在书文的号有人裁，要被退役
+    led2 = ledger(tmp_path / "b", {"5:1:1": 30, "5:2:1": 10})
+    p = plan(led2, 5, {"5:2:1": (10, "甲")}, {"5:1:1": "甲"}, decided_u={30})
+    assert any("人裁不能丢" in x for x in p["probs"])
+    # u 超过 u_max / 并入的号不能复活
+    p = plan(led, 5, {"5:2:1": (999, "甲")}, {"5:1:1": "甲"})
+    assert any("u_max" in x for x in p["probs"])
+
+
+def test_revive_gone_used_by_book(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:1:1": 50}, lineage=[]),
+                make_line(B, 0, None, {}, lineage=[{"u": 10, "gone": True}])])
+    # u10 gone；书文还在用它；账里该格现为 u50（错号）
+    r = plan(led, 5, {"5:1:1": (10, "甲")}, {"5:1:1": "甲"})
+    assert r["probs"] == [], r["probs"]
+    assert r["revived"] == [10] and r["gone"] == [50]
+    led.append(r["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert verify(led2) == [] and led2.cell_of(10) == f"{B}:5:1:1" and 50 in led2.retired() and 10 not in led2.retired()
+
+
+def _led_boxes(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10]})])
+    return led
+
+
+def test_tail_blank_retired_when_covered(tmp_path):
+    led = _led_boxes(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}
+    pk = {"5:1:1": "甲"}
+    # 旧 5:2:2 的位置被新格盖住 → 退役 u11，不拒
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, decided_u=set(), carded_u=set())
+    assert r["probs"] == [] and r["tail_retired"] == [("5:2:2", 11)] and 11 in r["gone"]
+    # 有卡：照旧拒
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, carded_u={11})
+    assert any("没配上" in x for x in r["probs"])
+    # 没盖住／算不出位置：拒
+    assert plan(led, 5, bt, pk, cut_boxes={"5:1:1": [50, 50, 5, 5]})["probs"]
+    assert plan(led, 5, bt, pk)["probs"]
+
+
+def test_align_page_write_refused_without_ok(monkeypatch):
+    """--write 在用户答复前一律拒（GM2 12-25，总管令）：没设 GUJI_ALIGN_PAGE_WRITE_OK 就退出，一行都不写。"""
+    import argparse
+    import pytest
+    from guji_manager.uid import cli
+    monkeypatch.delenv("GUJI_ALIGN_PAGE_WRITE_OK", raising=False)
+    a = argparse.Namespace(book="28", page=1, book_text=None, products="/nope", out=None, by=None, write=True, workspace=None)
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_align_page(a)
+    assert "只许干跑" in str(e.value)
+def _pos_led(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11, f"{B}:5:2:3": 12},
+                          boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10], f"{B}:5:2:3": [0, 40, 10, 10]})])
+    return led
+
+
+def test_pos_pairing_mismatch_listed(tmp_path):
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "丁", "5:1:3": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}
+    cb = {"5:1:1": [101, 0, 10, 10], "5:1:2": [101, 20, 10, 10], "5:1:3": [101, 40, 10, 10]}
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and r["mism"] == [("5:2:2", "5:1:2")] and r["map_after"]["5:1:2"] == 11
+    # 偏差超阈值整页拒
+    cb2 = {"5:1:1": [101, 0, 10, 10], "5:1:2": [102, 20, 10, 10], "5:1:3": [105, 40, 10, 10]}
+    assert plan(led, 5, bt, pk, cut_boxes=cb2, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}, shift_tol=0.1)["probs"]
+
+
+def test_two_chars_one_box_rejected(tmp_path):
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 22, 10, 6], "5:2:3": [100, 30, 10, 10]}
+    cb = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 25]}   # 一个新框盖住乙丙
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert any("两字并一框" in x or "没配上" in x for x in r["probs"]) and r["lines"] == []
+    # 若乙是无字无裁定无卡的□：盖住就退役
+    bt2 = {"5:2:1": (10, "甲"), "5:2:2": (11, "□"), "5:2:3": (12, "□")}
+    bb2 = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 12], "5:2:3": [100, 32, 10, 12]}
+    cb2 = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 24]}
+    r = plan(led, 5, bt2, {"5:1:1": "甲", "5:1:2": "丙"}, cut_boxes=cb2, bt_boxes=bb2)
+    assert r["probs"] == [] and len(r["tail_retired"]) == 1
+
+
+def test_clean_alias_drops_retired(tmp_path):
+    from guji_manager.uid.alias import clean_lines
+    led = Ledger.load(B, tmp_path)
+    m = make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11})
+    led.append([m])
+    v = make_line(B, 5, "V", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, src="alt-view")
+    v["view"] = "alt_cand"; v["for_sha"] = "S"; v["id"] += "-alt_cand"
+    led.append([v])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 11, "gone": True}])])
+    led = Ledger.load(B, tmp_path)
+    out = clean_lines(led)
+    assert len(out) == 1 and out[0][1] == [11] and out[0][0]["map"] == {f"{B}:5:2:1": 10}
+    led.append([out[0][0]])
+    led = Ledger.load(B, tmp_path)
+    assert clean_lines(led) == []
+
+
+def _two_cols(tmp_path, off2):
+    led = Ledger.load(B, tmp_path)
+    m, bx = {}, {}
+    for c in (2, 3, 4):
+        for r in (1, 2, 3):
+            m[f"{B}:5:{c}:{r}"] = c * 10 + r
+            bx[f"{B}:5:{c}:{r}"] = [c * 300, r * 100, 50, 50]
+    led.append([make_line(B, 5, "S", m, boxes=bx)])
+    chars = {2: "甲乙丙", 3: "丁戊己", 4: "庚辛壬"}
+    bt = {f"5:{c}:{r}": (c * 10 + r, chars[c][r - 1]) for c in (2, 3, 4) for r in (1, 2, 3)}
+    # 书文框：第 2 列旧图坐标（整页平移 +100 到新图），第 3 列
+    bb = {f"5:{c}:{r}": [c * 300 - (0 if c == 3 else 100) + (off2 if c == 3 else 0), r * 100, 50, 50] for c in (2, 3, 4) for r in (1, 2, 3)}
+    new_c = {2: 1, 3: 2, 4: 3}                      # 新包列号小 1
+    cb = {f"5:{new_c[c]}:{r}": [c * 300, r * 100, 50, 50] for c in (2, 3, 4) for r in (1, 2, 3)}
+    pk = {f"5:{new_c[c]}:{r}": chars[c][r - 1] for c in (2, 3, 4) for r in (1, 2, 3)}
+    return led, bt, bb, cb, pk
+
+
+def test_per_column_shift_ok_and_bad(tmp_path):
+    led, bt, bb, cb, pk = _two_cols(tmp_path, 0)           # 第 2 列需 +100，第 3 列已是新图坐标（0）
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and len(r["pairs"]) == 9, r["probs"]
+    led, bt, bb, cb, pk = _two_cols(tmp_path / "x", 60)     # 第 3 列偏 60：既不像整页 +100 也不像 0
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert any("既不接近" in x for x in r["probs"])
+
+
+def test_retarget_into(tmp_path):
+    from guji_manager.uid.cli import retire_into_line
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11, f"{B}:5:2:3": 12})])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 20, "into": 10}])])
+    led = Ledger.load(B, tmp_path)
+    d, probs = retire_into_line(led, [(20, 11)], why="改并入目标")
+    assert probs == [] and d["lineage"][0]["into"] == 11 and d["lineage"][0]["was"] == "into:10"
+    led.append([d])
+    led = Ledger.load(B, tmp_path)
+    assert led.retired()[20]["into"] == 11 and verify(led) == []
