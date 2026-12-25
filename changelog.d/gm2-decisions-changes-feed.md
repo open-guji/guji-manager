@@ -1,0 +1,1 @@
+- decisions_sync 改用 Worker 变更流 `GET /v1/decision/changes`（CV0 Worker v0.2.0）：本机记 `chg_epoch`／`chg_cursor` 后，每次只取之后的变更（新增、改动、撤销一次取完，同 id 以最后一条为准，改册名会剔别册旧行），不再整刷读者票、不读撤销留档。首次接入（本机没有游标）：先记变更流 max_seq 当 S，整拉并剔本机多出来的旧行，再从 S 追；epoch 不同、游标早于 purged_upto、游标超过 max_seq 三种情况整拉重来；接口不可用自动退回旧路（rowid 增量＋撤销留档）。`GUJI_DECISIONS_CHANGES=0` 关。执行机每单清缓存仍整拉。小 ws 实测：整拉结果与旧路逐行相等，第二次拉 0.4 秒（整拉 4 秒）。
