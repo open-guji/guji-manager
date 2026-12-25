@@ -418,13 +418,44 @@ def _iron_near(c: Cell) -> bool:
     return "iron_near_pair" in c.codes or (isinstance(d, dict) and d.get("by") == "iron_near_pair")
 
 
+#: 3a 库护栏豁免（CV4 12-25，CV0 令「放宽 3a 护栏」）：护栏只看字形库、不看整理本，大／太 这类整理本字高度一边倒的登记形近对，
+#: 「整理本对齐字＝机器字＝库首位」时库护栏不再当形近存疑。范围＝cv 登记组里这几个**非同义形近组**；千干于子（zy）、己已巳（jys，
+#: ref_free）、傳傅（fc，盲看 3 路读成傅）、异体组不在内。证据：guard 拦的 144 格两模型盲看（二选＋开放读）大太 76 格全对、人眼核零错。
+GUARD_EXEMPT_GROUPS = ("dt", "wyu", "rr", "kou", "wm", "yr")
+
+
+def guard_ref_exempt(c: Cell) -> str | None:
+    """库护栏（LIB_GUARDS）能不能豁免：返回豁免所依的组 id，不能返回 None。条件全满足才豁免：
+    ①护栏值在 LIB_GUARDS；②整理本字存在、对位是 equal（不是 replace）、机器字＝整理本字＝库首位；
+    ③库第二名（≠机器字；护栏由它而起）与机器字同属 `GUARD_EXEMPT_GROUPS` 里的同一个组（登记的非同义形近对）。
+    不含 coord_fallback／seal 等 lane 疑点（那些走自己的原因）：evidence.lane 非空的不豁免。"""
+    ev = c.evidence or {}
+    if ev.get("guard") not in LIB_GUARDS or ev.get("lane") or c.stage_gap:       # stage_gap（备选列键对不上等）：库候选不一定是本格的，不豁免
+        return None
+    if not (c.has_ref and c.ref_op in ("equal", None) and c.char and c.char == c.ref and c.top == c.char):
+        return None
+    comps = [c.cands[1][0]] if len(c.cands) > 1 and c.cands[1] and c.cands[1][0] != c.char else []   # 引起护栏的是库第二名（第三名以后分差更远，大太 的 天／犬／夭 就在这里）
+    if not comps:
+        return None
+    try:
+        from open_guji_cv.groups.registry import GROUPS
+    except Exception:  # noqa: BLE001 —— 没装 cv 就不豁免
+        return None
+    for gid in GUARD_EXEMPT_GROUPS:
+        g = GROUPS.get(gid)
+        if g is not None and c.char in g.members and all(o in g.members for o in comps):
+            return gid
+    return None
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    if c.evidence.get("guard") in LIB_GUARDS or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
+    exempt = guard_ref_exempt(c)       # 整理本＝机器字＝库首位的登记形近对：库护栏豁免（CV4 12-25）；铁形近对／近字组冲突照算
+    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or "near_agree_conflict" in c.codes:      # iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
         return True
-    if not c.has_ref:
+    if not c.has_ref or exempt:
         return False
     pairs = _near_pairs()
     others = {c.char, *(cd[0] for cd in c.cands[:3] if cd)}

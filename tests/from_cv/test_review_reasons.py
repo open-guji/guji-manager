@@ -477,6 +477,31 @@ def test_open_set_guard_is_near_form():
     assert _cls(cells, lib=lambda ch: 50) == [R.NEAR_FORM_GUARD, R.NEAR_FORM_GUARD]
 
 
+def test_guard_ref_exempt():
+    """3a 库护栏豁免（CV4 12-25）：整理本对齐字＝机器字＝库首位、第二名与它同属登记的非同义形近组（大太 等）→ 不算形近护栏；
+    千干（zy）、傳傅（fc）、异体、lane 疑点、对位 replace、机器字≠整理本字 都不豁免。"""
+    from guji_manager.review.reasons import guard_ref_exempt
+
+    def mk(ch, ref, cands, guard="conflict", **kw):
+        return Cell(id="v:1:1:1", char=ch, ref=ref, ref_op=kw.pop("ref_op", "equal"), cands=cands, evidence={"guard": guard, **kw.pop("ev", {})}, **kw)
+
+    dt = mk("大", "大", [["大", .999], ["太", .985], ["天", .971]])
+    assert guard_ref_exempt(dt) == "dt"
+    assert _cls([dt], lib=lambda ch: 50) != [R.NEAR_FORM_GUARD]
+    assert guard_ref_exempt(mk("人", "人", [["人", .99], ["入", .98]], "never_match")) == "rr"
+    assert guard_ref_exempt(mk("千", "千", [["千", .999], ["干", .998]])) is None                 # zy：千干混用，不豁免
+    assert guard_ref_exempt(mk("傳", "傳", [["傳", .999], ["傅", .99]], "never_match")) is None     # fc
+    assert guard_ref_exempt(mk("大", "太", [["大", .999], ["太", .985]])) is None                   # 机器字≠整理本字
+    assert guard_ref_exempt(mk("大", "大", [["太", .999], ["大", .985]])) is None                   # 库首位≠机器字
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], ref_op="replace")) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["天", .985]])) is None                   # 第二名不在登记组
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], ev={"lane": {"lane": "coord_fallback"}})) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], guard=None)) is None
+    assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], stage_gap="alt_cols")) is None
+    # 铁形近对降级照算
+    assert _cls([mk("大", "大", [["大", .999], ["太", .985]], doubts=["iron_near_pair"])], lib=lambda ch: 50) == [R.NEAR_FORM_GUARD]
+
+
 def test_ref_suspect_unit():
     """ref_suspect（A32 D01 11-06）：只比库首位与整理本字在整理本上下文里的相邻二字次数，整理本这一格自己不算。"""
     from collections import Counter
