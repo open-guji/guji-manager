@@ -6,6 +6,27 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.151] - 2026-12-25
+
+> 发版说明（GM2）：**0.8.151**——复审卡不被「看不清／切坏／残坏／空值」票关掉（aed0b161，对账机器 srv-gcp-1 要先装它）、借库旧名别名＋出号核中心库 patch_sha、关卡规则（GUJI_BOOK_TEXT，缺省不启用）与 land 同口径、补依据事件号带内容指纹防撞号、决定写入撞号报错（IdCollision）、框图自检（缺省 warn）、撤排除只认人裁、import 环修复、CV_PIN 升 v0.12.35 且交单预检拒 v0.12.34。decision_fill、uid advance 账字对照闸、删行闸这版没带。
+
+- 换包收尾（swap book-text）再加「账与书文号对不上」页数报告（page_gate.bad_pages，先只告警），防「账发了新 map、书文没跟上」没人看见。
+- 借库修复（稾刻例，GM4 核查）：①借库名认旧名别名——`glyph_lib.borrow` 写 siku-zongmu 自动折成 96mid1ogzk（别名抽到 `textid.WS_ALIAS`，land-web、网站收件共用）；②借库在中心库借到 0 行（没有字形库文件）默认报错，不再当空借库（确要空借设 `GUJI_BORROW_ALLOW_EMPTY=1`）；③`guji glyph-db snapshot` 出号时按中心库现行 patch_sha 复核借库刻例图，不一致拒出（`--gate-waive` 理由放行，`GUJI_SNAPSHOT_SKIP_PATCH_SHA=1` 跳过）；新增只读检查 `python3 -m guji_manager.ops.pin_sha_check <工作区> [--pin N|--all] [--root 借库名] [--list N]`，按借库报钉版清单里刻例图与中心库现行不同几条、中心库已没有几条。
+- cv v0.12.34 夹注读序有错：交单预检拒用（换 v0.12.35），底库下限 b49 对 ≥v0.12.34 都有效；CI 钉 cv 升 v0.12.35。
+- 决定写入：同 id 不同内容必须报错（`submit_many`／`submit` 写后核库里同 id 行，不同抛 `IdCollision`），不再被中心库按同 id 静默吞掉（脉经 13 格）；`decisions_sync.push_pending` 遇撞号把那几条换成带内容指纹的新 id 再交（`event_ids.fp_id`，补依据用同一做法）。
+- land-web：落字前加「框图自检」（`frame_char_check.py`，`GUJI_FRAMECHECK=off|warn|reject`，缺省 warn）。AI 级落字（含 --cell-file ai 级）核：要落的字是不是 u **现行字格**的 glyph_match 首选或 align_ref 对齐字（含登记同义异体），两者都不是＝书文格号与现行账错位，reject 时不落、进报告，warn 时只在报告里提示。人裁／读者级不核。三史 599 格（145 页）格号漂移回放：后汉书 38/40、汉书 37/40 旧字被拦，现行格字全过。
+- 停落名单-页：后汉书换过页图、u 绑到邻格的 33 页整页停落（CV0 12-25，核清前不按 u 落字；解除由 CV0 按页说）。
+- pending-settle：复审卡不再被「没给出字」的新票关掉——看不清（unrec）、切坏（seg_defect）、残坏（damaged）、空值 confirm 都不算答案，复审单保持开着（票本身留着，stats noanswer_kept）；用户明确的结论（not_a_char／figure／nochar_ack）和给出字的票照旧能关。康熙 03:68:3:9b 被看不清票关单的毛病（GM2，KX 12-25）。
+- `guji pending reconcile`：没给 --book-text／GUJI_BOOK_TEXT 或读不到书文时，跳过「新单没列就关卡」这一步（只报出来，宁可少关不误关）；配好后重跑即可补关。回放（后汉书 32 册、汉书 33 册、三国志 18 册，当前包＋现开卡）：旧规则共关 114 张、新规则关 76 张、留 38 张，留的全是书文仍 □，没有多关、被关的卡书文都有字。
+- land 同口径：`land.plan_book` 的对账关卡前也核书文（读环境 GUJI_BOOK_TEXT 指向 book-text dev 检出；`review/blank_guard.py` 与 `pending reconcile` 共用）：书文仍 □ 的格卡不关，读不到书文整步跳过关卡并打提示。land 带了 --book-text（--text 步）时自动用它，不用另设；没带 --book-text 又没设 GUJI_BOOK_TEXT 才整步不关卡（只会多留不会误关）；核的是落字前的书文（仍 □ 的卡多留一轮，下次 land 再关）；`GUJI_LAND_BLANK_GUARD=0` 可关此检查。
+- 撤排除（`consumers._lift_exclusions`）只认人裁有字裁定，AI 有字裁定即使带 `override_human=true` 也不撤（用户 12-24 20:05 PST 取消「让 AI 压过人裁的名单」，GM4 转述；GM3 12-25）。已撤进 retired 文件的行不变。去掉 `_cv` 里的 `ai_may_override_human` 映射，cv 侧同步删 `AI_OVERRIDE_BATCH_PREFIXES`、`-codepoint-unify-`、`override_human` 判断（CV0 改）。
+- land-web --revert-file：撤回表可加可选列「批」；落下现字的 AI 事件不在指定批里（或没写批而来自多批）时，整格拒并在输出 extra_void／extra_void_WARNING 醒目列出，加 --void-extra 才一并作废。
+- 补依据：新事件 id 末尾带内容指纹（老事件 id＋类别＋AI 字），序号撞号时不再被库按同 id 静默吞掉（脉经 13 格）。
+- 补依据 key_from 改键时 page/col/slot 字段一起改（001 重绑 33 格 col 曾留旧列号）。
+- 补依据命令：未首发册抄件格键旧（同页同 u 列号差）时，按身份账 u→现行格键，新补依据事件写现行键并记 payload.key_from（SGW 全上古文 001 册 41 格）。
+- 补依据读口：level=ai 且有 basis_class 的事件即使 source=llm（event_level 返回 None）也认作 AI 级（CV0 12-25，脉经 187 行）。
+- 补依据：补写件 source 改为 basis_supplement，不再带老行的 source=llm（CV0 12-25），原事件 id 写进 note。
+
 ## [0.8.150] - 2026-12-25
 
 > 发版说明（GM2）：**0.8.150**——康熙复审卡关单（settle_sync 认无 u 老票）、旧格号重录闸整单连坐、换包首选字与新包不一致不写、□ 卡覆盖检查与换包收尾必做、land-web 读夹注载荷、cv v0.12.34 起底库下限 b49（CV_PIN 仍是 v0.12.33，等 CV0 的 v0.12.35）、三位册号 basis-supplement 误跳修复、basis-supplement 事件 book 空时取册。关卡规则（--book-text／GUJI_BOOK_TEXT）缺省不启用。删行闸仍未带。
