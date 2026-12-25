@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.163] - 2026-12-25
+
+> 发版说明（GM2）：0.8.163 ＝ dev 头整体。要点：①collect 的 AI 落字也过开着的待审卡闸（与 land-web 共用 card_blocks_ai，卡最后动作晚于 AI 裁定才拦；AI 时间取裁定库与决定表放行行的最晚者；真数据：卡早于 AI 的照落，殿本 6／脉经 25／史記 12 格属此类，晚于 AI 才拦）；②撤例作废命令（evict_void）与推库闸只放单上、指向真撤例行的作废记录（CV0 核过 cv lookup 与 Worker 不把作废行当新撤例）；③换包「先核再填」清单与对照闸；④pin_level 并入「已作废且无现行人裁」的格（只影响检查与报告读口，GUJI_VOIDED_NONHUMAN=0 可关）。
+
+- collect 的 AI 落字也过开着的待审卡这道（与 land-web 共用 `land_web.card_blocks_ai`）：卡的最后动作晚于 AI 裁定才拦（殿本 43 u130：AI 12-23 判㕘、卡 12-25 之后动过）；卡早于 AI 裁定、没有卡的格照常放行；读不到卡或读不到 AI 裁定时间就不落、下趟再收。
+- collect 开着待审卡闸的 AI 时间取裁定库与决定表 level=ai 事件（含 evt_ 放行行）的最晚者，并按整本书缓存（不再每章重读）；先开卡、后由 AI 放行的正常流程照落（真数据：殿本 6、脉经 25、史記 12 个开着卡的格属此类，晚于 AI 才拦：殿本 120、脉经 179、史記 102）。
+- 新：`python -m guji_manager.ops.evict_void`（撤例作废）：按单（ws、刻例号、原撤例时间、理由、操作人）恢复被误停的刻例——不删原撤例行，追加一条带 `restored|void_of=…` 的作废记录；推库闸 `_evicted_repush` 只放行最晚一条撤例行是作废记录的实例，单外撤过例的照旧拦，不必设 `GUJI_ALLOW_EVICTED_REPUSH=1`。缺省干跑、写前备份、写后读回、有一行不对整批拒。
+- workspace_ai_pins 并入「事件已作废且无现行人裁」的格（lib_text_check／ruling_hits／machine_audit 等读口按非人裁处理；GUJI_VOIDED_NONHUMAN=0 关）。看图来源(source=vision)的 actor=user 无 level 事件本来就不算人裁，补单测。(GM2 12-25)
+- 新增「先核再填」清单与换包闸（`guji_manager/verify_fill.py`、`data/verify_before_fill/<书 id>/*.tsv`，表头 书/册/格号/u/规则/理由/出处）：规则「先核再填」＝清单里现行是 □ 的格，包放行字、待审首选字都不自动落，留 □ 挂待审；「对位同才填」＝新包字等于整理本对位字才落，不同的保 □。已带两张清单：汉书 07／13／29 由 bb6d1f0d41 改回 □ 的 14 格；12-22 整批回退 10 册（汉书 31／33／34，后汉书 02／03／04／05／07／14／32）的 651 格（GM3 清单，其余册来源未查不入）。换包报告 `chars.verify_before_fill`。格式见模块文档，GM3、GM4 读 `read_verify_list`。
+
 ## [0.8.162] - 2026-12-25
 
 > 发版说明（GM2）：0.8.162 ＝ dev 头整体。要点：用户「切坏／认不出／残坏」票之后没重切的格，AI 字不落（land-web 的 68c004b3／8f085ea5 与 collect、换包填 □ 的 08d76e2c＋f0c0f980 两组合起来算；全唐文 land-web 干跑新旧一致落 0 格；殿本 43 册 collect 由 ZM 真跑（带 AI）正常走完、新判断拦 0 格，但 u130 的候选不在这趟里，所以只证明不报错、没证明 collect 里真能拦，该格另用同一函数单独核对只拦 u130 一格；GM4 的那趟因殿本没有新票没有真调到 collect）；重开复审卡与读者意见回写按册取人裁字；列平移闸读备选号；pin_level 新增「已作废」「来源不明」分类（缺省不改变落字，只影响抽检报告）；bench 金标变更重基线放行开关。
