@@ -1791,3 +1791,12 @@ def test_fill_pending_blanks_skips_when_pack_top_differs(monkeypatch):
     assert [o[0] for o in out] == ["1:1:2", "1:1:3"] and kept[0][2].startswith("pack_top_differs")
     monkeypatch.setenv("GUJI_SWAP_FILL_TOP_DIFF", "1")
     assert bt.fill_pending_blanks(_char({1: "□"}), {"1:1:1": pend["1:1:1"]}, tops={"1:1:1": "洗"})[0][3] == "普"
+
+
+def test_merge_shift_hold_keeps_blank_and_keeps_circle():
+    """圈号错位疑格：书文 □ 的不拿包字「宋」填；书文已是「○」的走保书文，都不被改成宋。"""
+    old_c, new_c = _char({1: "□○甲"}), _char({1: "宋宋甲"})
+    rows = bt.cell_table(old_c, _cord({1: "□○甲"}), new_c, _cord({1: "宋宋甲"}))
+    rep = bt.merge_chars(old_c, new_c, rows, shift_hold={"1:1:1", "1:1:2"})
+    assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□○甲"
+    assert rep["shift_suspect"] and rep["keep_text"]
