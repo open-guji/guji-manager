@@ -150,7 +150,8 @@ def missing(a: Alarm, cells: list[Box], model: list[tuple[str, float, float]]) -
         near = ms[max(0, idx[0] - 1):idx[-1] + 2]
         y0, y1 = near[0][1], near[-1][2]
         best = max(best, len(near) - sum(p.side in ("f", s) and y0 <= (p.y0 + p.y1) / 2 <= y1 for p in prod))
-    return max(0, best) + pair
+    # 邻格也丢了字时差数会把邻格的一起算进来（全唐文 039:54:8 半列连丢 12 字，每处都报 3）：一处最多算它自己的
+    return min(max(0, best) + pair, 1 if a.kind == "漏框" else max(1, len(hit) - 1))
 
 
 def _side(s: str) -> str:
