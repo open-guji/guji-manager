@@ -423,3 +423,16 @@ def test_ab_blocked_adjacent_same(monkeypatch):
     assert LS.ab_blocked(SGZ, "1:1:2", "甲", doc) and "相邻" in LS.ab_blocked(SGZ, "1:1:2", "甲", doc)
     assert LS.ab_blocked(SGZ, "1:1:2", "丁", doc) is None
     assert LS.ab_blocked("别的书", "1:1:2", "甲", doc) is None
+
+
+def test_ab_half_default_lands_unless_ab_ok_0(monkeypatch):
+    """夹注半格缺省照落（只查邻格同字）；GUJI_LAND_STOP_AB_OK=0 才一律收着（12-25）。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1a", "c": "洪"}, {"a": "1:1:1b", "c": "類"}, {"a": "1:1:2", "c": "相"}]}]}]}
+    assert LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) is None
+    assert "相邻" in (LS.ab_blocked(SGZ, "1:1:1b", "洪", doc) or "")
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "1")
+    assert LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) is None
+    monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "0")
+    assert "先收着" in (LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) or "")

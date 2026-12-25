@@ -179,8 +179,10 @@ def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
 
 def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
     """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
-    GUJI_LAND_STOP_AB_OK 没设＝一律先收着不落（整列差位时单改对一格，旁边仍错位）；
-    GUJI_LAND_STOP_AB_OK=1＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    缺省（GUJI_LAND_STOP_AB_OK 没设或=1）＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    （12-25 MJ 改缺省：CV4 夹注反位扫描 12-24 已扫完四本＋殿本，名单外整列错位 0，原「等 CV4 扫进名单」的前提已了；
+    land-web.yml 12-24 15:52Z 起就设 =1，本地缺省与它对齐，免得手跑 land-web 把夹注半格用户票白白挡下。）
+    GUJI_LAND_STOP_AB_OK=0＝回到一律先收着不落（整列差位时单改对一格，旁边仍错位）。
     不是这四本、list 没开、地址不带 a/b：None。"""
     if not active() or ws not in COVERED:
         return None
@@ -191,7 +193,7 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
         if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
             return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
         return None
-    if os.environ.get("GUJI_LAND_STOP_AB_OK", "").strip() != "1":
+    if os.environ.get("GUJI_LAND_STOP_AB_OK", "1").strip() == "0":
         return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
     if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
         return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
