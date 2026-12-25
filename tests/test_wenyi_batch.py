@@ -190,3 +190,5 @@ def test_pack_id_for_alt_col_needs_u(monkeypatch, tmp_path):
     assert H.pack_id_for("01", "30:1:1", None, tmp_path) == "01:30:1:1"        # 普通格照旧
     monkeypatch.setattr(H, "_uid_page_sha", lambda vol, a: "x")
     assert H.pack_id_for("01", "215:4:2a", 7, tmp_path) is None               # 账这页不是备选切法：停
+    monkeypatch.setattr(H, "_uid_ledger", lambda vol: None)
+    assert H.pack_id_for("01", "215:4:2a", None, tmp_path) == "01:215:4:2a"    # 册没账：保持原行为

@@ -673,14 +673,16 @@ def pack_id_for(vol: str, cell: str, u, d) -> str | None:
     parts = str(cell).split(":")
     bare = ":".join(parts[-3:])
     led = _uid_ledger(vol)
-    if led is not None and u is not None:
+    if led is None:
+        return f"{vol}:{bare}"      # 册没账：书文地址＝包地址，保持原行为（取包的一方照旧按号并认备选列）
+    if u is not None:
         a = led.get(int(u))
         if not a:
             return None
     else:
         a = bare
         if _alt_col_of(d, a):
-            return None         # 没 u／册没账：备选列上的号不能当包里的号用
+            return None         # 册有账但没 u：备选列上的号不能当包里的号用（CV0 12-25）
     if not alt_key_ok(d, vol, a):
         return None
     return f"{vol}:{a}"
