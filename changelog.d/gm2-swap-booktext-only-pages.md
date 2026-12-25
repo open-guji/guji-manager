@@ -1,1 +1,2 @@
 - 换包保旧页（kept_old_pages）：out_dir 还没建就写 kept_old_pages.tsv 会 FileNotFoundError，先建目录（12-25 汉书 07 整册干跑发现）。
+- 空码位表闸：书里明写「本书无码位表」才长期放行（`config/book_defaults.yaml` 或 `books/<册>.yaml` 加 `no_codepoints: <理由>`，`charnorm.no_codepoints_declared` 读）；读不到、没写一律照拒；单次放行仍用 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>（也同时满足旧的 NO_NORM_REASON 那道闸，不用设两个）。

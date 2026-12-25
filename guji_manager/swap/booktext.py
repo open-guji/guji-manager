@@ -2266,14 +2266,22 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except (OSError, ValueError):
             pass            # 页单读不了：后面照旧报「GUJI_SWAP_MIXED_LIST 读不了」
     rows = cell_table(old["char"], old["cord"], new_char, new_cord, same=same)
+    _declared = ""
+    if not norm and ws is not None:      # 书里明写「本书无码位表」（book_defaults／册 yaml 的 no_codepoints: <理由>）才放；读不到、没写一律照拒
+        from ..charnorm import no_codepoints_declared
+        from ..datastore.workcopy import data_dir as _dd
+        try:
+            _declared = no_codepoints_declared(_dd(Path(ws)), bk)
+        except SystemExit:
+            _declared = no_codepoints_declared(Path(ws), bk)
     if not norm:
-        _why_ok = os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip()
+        _why_ok = os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip() or (f"书里写明无码位表：{_declared}" if _declared else "")
         if merge and not _why_ok:
             # 读到空的码位表不当「没有表」继续跑（GM2 12-25，和名单读不到就拒同一做法）：空表会把只差码位的格按字面比、当成机器改字。
-            # 本书确实没有码位表时，设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 放行；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
+            # 本书确实没有码位表：在 config/book_defaults.yaml 或 books/<册>.yaml 写 no_codepoints: <理由>（长期），或这一单设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
             raise SystemExit(f"{bk} 读到的码位归一表是空的，换包拒跑：只差码位的格会按字面比、当成机器改字。"
-                             f"先确认工作区已 guji db pull（码位表在 config/codepoints.yaml 与 books/{bk}.yaml）；本书确实没有码位表就设 "
-                             f"GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 再跑。")
+                             f"先确认工作区已 guji db pull（码位表在 config/codepoints.yaml 与 books/{bk}.yaml）；本书确实没有码位表：在 config/book_defaults.yaml 或 books/<册>.yaml 写 no_codepoints: <理由>，"
+                             f"或这一单设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 再跑。")
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）" + (f"（已放行：{_why_ok}）" if _why_ok else ""))
     try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
         from ..juanti_check import check as _jt_check
@@ -2672,7 +2680,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if ai_hold_missing:
         problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
                         "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")
-    if merge and not norm and not os.environ.get("GUJI_SWAP_NO_NORM_REASON", "").strip():
+    if merge and not norm and not os.environ.get("GUJI_SWAP_NO_NORM_REASON", "").strip() and not os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip() and not _declared:
         problems.append("本书码位归一表读不到（config/codepoints.yaml、book_defaults.yaml、books/<册>.yaml 都没有 codepoints）：不换，免得 别／別 这类只差码位的格被当成改字或落成非规范字形（康熙 03:61:4:15b，GM2 12-22）。"
                         "确认本书确实没有码位表再设 GUJI_SWAP_NO_NORM_REASON=<理由>")
     if human_missing and require_human:
