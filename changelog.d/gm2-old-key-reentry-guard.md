@@ -1,1 +1,2 @@
 人裁写入口（push_pending／submit_events，keep-human、cellvotes write、land-web 都经过）加旧格号重录闸 old_key_guard：同册同 cellKey（含 rekey 链 migrated_from 的旧号）、同字（含登记同义异体，别／別）、批不同、u 不同的人裁已在库＝疑似按旧号重录，拒写并列单（pending 里这几行原样留着、旁边出 .旧号重录.tsv，其余行照写）；keep-human 批的事件没有 u 也不写。开关 GUJI_OLDKEY_GUARD=off|warn|reject（缺省 reject）；读不到已有人裁时整批不写。殿本 01/05/06 册回放 12 条全拦，史記 01–10 册 2.3 万行、脉经 52 行误拦 0。
+旧格号重录闸连「确认空」类人裁（figure、damaged 等无字）一起管：同册同号、同类空结论、另一个 u 已裁过＝拒写列单；有字与空不互相算同一结论。殿本 01–06 册回放（2.6 万行）拦 14＝有字 12＋空值 2，史記 2.3 万行、脉经 52 行误拦 0。
