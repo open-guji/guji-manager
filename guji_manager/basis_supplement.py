@@ -211,22 +211,16 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
     tj = _tongjia_chars()
     keep_only = False
-    if ai in tj and cls == BC.MACHINE_SAME and mach == ai and cur == ai:
-        keep_only = True                              # 通假表字、书文已落＝AI 字＝机器首选：只保留不新放（CV0 12-25 最终口径）
-    elif ai in tj and cls in (BC.REF_SAME, BC.MACHINE_SAME):
-        return "跳过", f"「{ai}」在通假／异义表里：{cls}不够，要「文意」（附引文）并且机器首选也是该字，两样齐", old.id, None
     if ai in tj and cls == BC.WENYI and mach != ai:
         return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        # 整理本同字／机器首选同字能不能收：和到期干跑、首发检查共用 ai_hold.backing_verdict（GM3 12-25，GM2 要求不留两份内联逻辑）
+        from . import ai_hold as H
         cands = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u)
-        close = [c for c in (cands or []) if c != ai and (_variant(ai, c) or _tongjia_pair(ai, c))]
-        if close:
-            # CV0 12-25：候选前 4 里有登记异体、机器首选＝AI 字、且书文已落这个字的，标「只保留不新放」（landed_only＋keep_only），到期不退；
-            # 没落字（含未首发册）的不标、照旧不收；通假对字同样可标（CV0 最终口径）
-            if cls == BC.MACHINE_SAME and mach == ai and cur == ai:
-                keep_only = True
-            else:
-                return "跳过", f"现行包机器候选前 4 里有「{'、'.join(close)}」（与「{ai}」是登记异体或通假对字）：{cls}不收，请书线看图重判", old.id, None
+        vd = H.backing_verdict(cls, ai, cur, ref, mach, cands, variant=_variant, tongjia_chars=tj, tongjia_pair=_tongjia_pair)
+        if not vd["ok"]:
+            return "跳过", vd["reason"], old.id, None
+        keep_only = vd["landed_only"]
     others = {x for x in (cur, ref, mach, op.get("ref"), op.get("machine")) if x and x != ai}
     var = sorted(x for x in others if _variant(ai, x))
     landed_only: dict = {}
