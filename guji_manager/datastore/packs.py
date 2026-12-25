@@ -346,13 +346,16 @@ def nonformal_reason(book: str, src=None, ws: str | None = None) -> str | None:
         man = pack_manifest(book, label, ws=ws) if label else None
     except Exception:  # noqa: BLE001
         return None
+    why = None
     if man and man.get("purpose") == "replay":
-        return f"{label}：{man.get('purpose_why') or '试跑／回放包'}"
-    if man:
+        why = f"{label}：{man.get('purpose_why') or '试跑／回放包'}"
+    elif man:
         side = _side_purpose(book, label, src, ws)
         if side:
-            return f"{label}：{side.get('purpose_why') or '试跑／回放包'}"
-    return None
+            why = f"{label}：{side.get('purpose_why') or '试跑／回放包'}"
+    if why and _side_accepted(book, label, src, ws):      # 验收转正（pack formalize）：留了验收记录，不再当试跑包
+        return None
+    return why
 
 
 def mark_replay(book: str, label: str, why: str, src=None, ws: str | None = None) -> dict:
@@ -368,6 +371,32 @@ def mark_replay(book: str, label: str, why: str, src=None, ws: str | None = None
     if back.get("purpose") != "replay":
         raise RuntimeError(f"读回没看到标记：{pre}/purpose.json")
     return back
+
+
+def mark_accepted(book: str, label: str, accepted_by: str, record: str, src=None, ws: str | None = None) -> dict:
+    """试跑／回放包验收后转正（GM2 12-25，SGW）：包只增不改，转正记成旁边的 `accepted.json`（谁验收、验收记录在哪）。
+    有它，`nonformal_reason`（换包／land 预检）不再报这个包是试跑包，`promote` 也不再要 --allow-replay；包本身、main 指针不动。
+    验收人和验收记录都必填（记录写路径／卡号／一句话结论，不许空）；写后读回核对。"""
+    if not (accepted_by or "").strip() or not (record or "").strip():
+        raise ValueError("转正要写清验收人（--accepted-by）和验收记录（--record：路径／卡号／验收结论）")
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/{label}"
+    json.loads(_call(src, "GET", f"{pre}/manifest.json", raw=True))          # 包得存在
+    rec = {"accepted": True, "accepted_by": accepted_by.strip(), "record": record.strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _call(src, "PUT", f"{pre}/accepted.json", data=json.dumps(rec, ensure_ascii=False, indent=1).encode("utf-8"),
+          content_type="application/json", tries=3)
+    back = json.loads(_call(src, "GET", f"{pre}/accepted.json", raw=True))
+    if not back.get("accepted"):
+        raise RuntimeError(f"读回没看到验收记录：{pre}/accepted.json")
+    return back
+
+
+def _side_accepted(book: str, label: str, src, ws: str | None) -> dict | None:
+    try:
+        d = json.loads(_call(src or _client(), "GET", f"{_prefix(ws or _ws_name(), book)}/{label}/accepted.json", raw=True))
+        return d if d.get("accepted") and (d.get("accepted_by") or "").strip() and (d.get("record") or "").strip() else None
+    except Exception:  # noqa: BLE001 —— 没有旁文件（404）或读不到：没验收，仍按试跑包
+        return None
 
 
 def _side_purpose(book: str, label: str, src, ws: str | None) -> dict | None:
@@ -450,9 +479,9 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
         side = _side_purpose(book, label, src, None)
         if side:
             man = {**man, "purpose": "replay", "purpose_why": side.get("purpose_why")}
-    if man.get("purpose") == "replay" and not (allow_replay or "").strip():
+    if man.get("purpose") == "replay" and not (allow_replay or "").strip() and not _side_accepted(book, label, src, None):
         raise ValueError(f"包 {label} 是试跑／回放包（{man.get('purpose_why') or '存包时声明不标 main'}），不是正式结果，不能标 main："
-                         f"正式结果要另跑一版再存；确要标加 --allow-replay \"<理由>\"")
+                         f"正式结果要另跑一版再存；验收过的先 guji products pack formalize 转正，或确要标加 --allow-replay \"<理由>\"")
     pur = man.get("purity")
     mixed = (pur or {}).get("code_mixed") or {}
     if mixed and not allow_mixed and not (why or "").strip() and _bucket(src) == "main":

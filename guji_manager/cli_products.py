@@ -193,6 +193,17 @@ def cmd_pack(args) -> None:
         return
     if args.pack_action == "splice":
         return _cmd_splice(args)
+    if args.pack_action == "formalize":
+        if not (args.book and args.label):
+            print("✗ 用法：guji products pack formalize <册> --label <标签> --accepted-by <谁> --record <验收记录>", file=sys.stderr)
+            sys.exit(2)
+        try:
+            rec = PK.mark_accepted(args.book, args.label, getattr(args, "accepted_by", None) or "", getattr(args, "record", None) or "")
+        except ValueError as e:
+            print(f"✗ {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"已转正：{args.book}/{args.label}（验收人 {rec['accepted_by']}；记录 {rec['record']}）。换包／land 预检不再报它是试跑包；标 main 不再要 --allow-replay")
+        return
     if args.pack_action == "promote":
         if not (args.book and args.label):
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
@@ -471,6 +482,8 @@ def add_parser(sub) -> None:
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
     p.add_argument("--no-main", nargs="?", const=True, default=None, metavar="原因",
                    help="pack push：这个包不是正式结果（试跑／回放），新册首包也不自动标 main；只重跑部分页（--pages）或只存部分步（--steps）时自动如此")
+    p.add_argument("--accepted-by", default=None, help="pack formalize：验收人")
+    p.add_argument("--record", default=None, help="pack formalize：验收记录（路径／卡号／验收结论，必填）")
     p.add_argument("--allow-replay", default=None, metavar="理由", help="pack promote／push --main：放行把试跑／回放包（manifest.purpose=replay）标成 main，理由记进单子")
     p.add_argument("--incomplete", default=None, metavar="原因", help="pack push：标这是没跑完的包（写进 manifest.incomplete；promote 一律拒，不自动标 main）。产物根有 _strict_stop.json 时自动带")
     p.add_argument("--allow-pages", default=None, help="pack push／promote：放行有失败页或 0 字页的包，写明放行哪几页（如 2,91,97）；要同时给 --allow-why")
@@ -500,8 +513,8 @@ def cmd_products_entry(args) -> None:
             print(f"✗ {args.action} 要 --a（前一份产物根，如 guji snapshot make 出的目录、产物包取回的目录）", file=sys.stderr)
             sys.exit(2)
     else:
-        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "splice", "push-index", "fetch-index"):
-            print("✗ 用法：guji products pack push|fetch|list|promote|splice [<册>]｜push-index｜fetch-index", file=sys.stderr)
+        if not pos or pos[0] not in ("push", "fetch", "list", "promote", "formalize", "splice", "push-index", "fetch-index"):
+            print("✗ 用法：guji products pack push|fetch|list|promote|formalize|splice [<册>]｜push-index｜fetch-index", file=sys.stderr)
             sys.exit(2)
         args.pack_action, args.book = pos[0], (pos[1] if len(pos) > 1 else None)
     cmd_products(args)

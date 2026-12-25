@@ -1525,6 +1525,20 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_stop))
                 continue
             _why_ab = _land_stop.ab_blocked(ws, cell.get("a"), v.get("char"), char)      # 四本夹注半格（a/b）先收着／票字与相邻格同字：不写事件、不标已消费，单列（GM2 12-24 14:42Z）
+            if _why_ab and "相邻" in _why_ab:        # 叠字看图放行表（MJ 12-25）：只跳「票字与相邻格同字」，不分票级；框／页状态戳／u／字任一变了失效
+                _pg_d = page_gate.page_of(cell["a"])
+                _crow_d = _land_stop.cur_row(led_lines_all.get(vol), _pg_d)
+                _rcd = _land_stop._row_cell(_crow_d, int(cell.get("u", v["u"]))) if _crow_d else None
+                _hit_d, _inv_d = _land_stop.double_release(ws, vol, v, (_rcd[1] if _rcd else None), (_crow_d or {}).get("cells_sha"))
+                if _hit_d:
+                    print(f"  ⓘ 叠字放行：{vol} u={v.get('u')} 跳过「{_why_ab}」（核框人 {_hit_d['核框人']}：{_hit_d['依据']}）")
+                    look_used.append((vol, v.get("u"), v.get("char"), "叠字放行表", _why_ab))
+                    _why_ab = None
+                elif _inv_d:
+                    print(f"  ⚠ 叠字放行行失效：{vol} u={v.get('u')}——{_inv_d}（仍按原闸拦：{_why_ab}）")
+                    look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv_d, _why_ab))
+                else:
+                    print(f"  ⓘ 相邻同字被挡：{vol} u={v.get('u')} 字{v.get('char')}；若看图确认是叠字，可登叠字看图放行表：现行框={json.dumps(_rcd[1]) if _rcd else None} 页状态戳={(_crow_d or {}).get('cells_sha')}")
             if _why_ab and (v.get("_cf_level") or v.get("_level")) in (None, "human"):     # 看图确认放行表也可跳这一道（只对 human；GM2 12-24 21:47Z）
                 _pg_ab = page_gate.page_of(cell["a"])
                 _crow_ab = _land_stop.cur_row(led_lines_all.get(vol), _pg_ab)

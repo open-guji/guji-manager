@@ -1761,3 +1761,9 @@ def test_unread_ok_needs_reason(monkeypatch):
     assert bt.unread_ok() == ""
     monkeypatch.setenv("GUJI_SWAP_GATE_UNREAD_OK", "本机没包，已人核")
     assert bt.unread_ok() == "本机没包，已人核"
+
+
+def test_pending_empty_note_warns_only_when_no_items():
+    assert bt.pending_empty_note({}) and "0 条" in bt.pending_empty_note({})
+    assert bt.pending_empty_note(frozenset()) is not None
+    assert bt.pending_empty_note({"1:1:1": {"u": 1}}) is None

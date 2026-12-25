@@ -173,6 +173,59 @@ def window_shift(text_win: dict[int, str | None], ref_stream: list[str | None], 
     return {"rate": rate, "comparable": comp, "hold": best is not None, "shift": best}
 
 
+
+# ---------------------------------------------------------------- 闸 4：上下文自己疑似读错（在错读上读文意）
+
+CTX_DOUBT = "ctx_doubt"
+CTX_DOUBT_NOTE = "邻近字与整理本相同率低（上下文疑被机器读错），在错读上读文意靠不住"
+CTX_DOUBT_RATE = 0.6          # 邻字相同率低于它＝上下文存疑，不当高把握，留待审（三国志 01、02 册 3 万格回放：误拦 0.24%；史記 r62-ctx2d 错例相同率约 0.36）
+
+
+def ctx_doubt_rate() -> float:
+    """env ``GUJI_CTX_DOUBT_RATE``：数字＝阈值；0／off＝关。缺省 0.6。"""
+    import os
+    v = os.environ.get("GUJI_CTX_DOUBT_RATE", "").strip().lower()
+    if v in ("0", "off", "false"):
+        return 0.0
+    try:
+        return float(v) if v else CTX_DOUBT_RATE
+    except ValueError:
+        return CTX_DOUBT_RATE
+
+
+def ctx_doubt(text_win: dict[int, str | None], ref_stream: list[str | None], n: int, *, w: int = WIN_W, related=None) -> dict:
+    """文意盲判的上下文取自书文（机器识字＋已落字），邻字也认错时，就是在错读上读文意（史記 34 册夹注，11-14 老批 r62-ctx2d 放错 4 格）。
+    偏移 0 下，窗口里每个邻字：书文是占位（□〓▣○）算存疑；书文是真字、整理本也是真字而不同（折叠后）算存疑；整理本不是真字的不计。
+    → {"rate": 存疑邻字占比（可比字数不够＝None）, "bad": 存疑的相对位置, "n": 可比字数, "hold": 占比 > 1-阈值}。
+    hold＝相同率（1－存疑占比）低于阈值（ctx_doubt_rate）；阈值 0＝关。可比字数不足 WIN_MIN_COMPARABLE（4）不下结论。没有整理本的书这道闸不起作用。
+    ``related``：``make_related()``，同字或登记近形／同义异体对算相同，异体密集页不会误拦。"""
+    thr = ctx_doubt_rate()
+    best = None
+    for sh in (0, -1, 1, -2, 2):          # 夹注行序与整理本可能差一两格：书文字其实对、只是错位，取各偏移里最好的一个，不算读错
+        bad: list[int] = []
+        tot = 0
+        for j in range(-w, w + 1):
+            if j == 0:
+                continue
+            t = text_win.get(j)
+            k = n + sh + j
+            r = ref_stream[k] if 0 <= k < len(ref_stream) else None
+            if t is None:
+                continue
+            if not is_real(r) and not (t and t in _PLACEHOLDER):
+                continue
+            tot += 1
+            if not is_real(t) or not (t == r or _fold(t) == _fold(r) or (related is not None and related(t, r))):    # related＝同字或登记的近形／同义异体对：异体写法不算存疑
+                bad.append(j)
+        if tot >= WIN_MIN_COMPARABLE and (best is None or len(bad) / tot < len(best[0]) / best[1]):
+            best = (bad, tot, sh)
+    if best is None:
+        return {"rate": None, "bad": [], "n": 0, "hold": False}
+    bad, tot, sh = best
+    same = 1 - len(bad) / tot
+    return {"rate": round(same, 2), "bad": bad, "n": tot, "shift": sh, "hold": bool(thr) and same < thr}
+
+
 # ---------------------------------------------------------------- 整理本读序流（从产物包取）
 
 def read_ref_page(root, name: str):
