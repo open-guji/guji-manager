@@ -511,6 +511,7 @@ def divert_event_files(ws: str, files: list, *, branch: str = "main", client: De
         path = Path(f)
         keep: list[str] = []
         moved: list[dict] = []
+        decision_rows = 0
         for ln in path.read_text(encoding="utf-8").splitlines(keepends=True):
             try:
                 e = json.loads(ln) if ln.strip() else None
@@ -519,7 +520,11 @@ def divert_event_files(ws: str, files: list, *, branch: str = "main", client: De
             if isinstance(e, dict) and e.get("kind") == "confirm":
                 moved.append(e)
             else:
+                if isinstance(e, dict) and e.get("kind") is None and ("cell_key" in e or "cellKey" in e or "_ev" in (e.get("extra") or {})):
+                    decision_rows += 1
                 keep.append(ln)
+        if decision_rows and not moved:
+            raise ValueError(f"{path}：这是决定行格式（feedback/decisions/pending，{decision_rows} 行），不是事件文件；请用 guji decision push {ws}，不用 from-events")
         out["files"][str(path)] = {"moved": len(moved), "kept": len(keep)}
         if not moved or dry_run:
             continue

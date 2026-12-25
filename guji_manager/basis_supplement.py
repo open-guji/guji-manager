@@ -521,7 +521,7 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
         miss = [e.id for e in new_evs if e.id not in back]
         if miss:
             raise SystemExit(f"✗ 读回缺 {len(miss)} 条：{miss[:3]}…（备份在 {bdir}）")
-        print(f"已写 {len(new_evs)} 条新事件，读回核对通过；备份 {bdir}；下一步 guji decision from-events <工作区> " + " ".join(f"feedback/events/{f.name}" for f in files) + "（db push 会被 confirm_moved 拒；先 --dry-run 数一下）")
+        print(f"已写 {len(new_evs)} 条新事件，读回核对通过；备份 {bdir}；文件 " + " ".join(str(f) for f in files) + f"；下一步 guji decision push {ws}（先加 --dry-run 数一下；这些是决定行，不用 from-events）")
     if out_path:
         with open(out_path, "w", encoding="utf-8", newline="") as f:
             w = csv.DictWriter(f, fieldnames=OUT_COLS, delimiter="\t")
