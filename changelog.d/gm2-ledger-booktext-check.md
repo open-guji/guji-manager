@@ -1,1 +1,0 @@
-- 新增只读核对 python -m guji_manager.ops.ledger_booktext_check --ledger <feedback/uid/<册>.jsonl> --book-text <NN.char.json> [--out tsv] [--pages]：账里每个现行 u 的现格 vs 书文该格的 u，分 suffix／shift1／shift_n／other_col／bt_renumbered／bt_no_cell／bt_no_col／bt_no_page／bt_has_retired；只列不拦，固定列格式（册、u、账现格、书文里该u的格、书文在账现格上的u、类别）。进下一版（0.8.166），不挤 0.8.165。(GM2 12-25，协调者令)

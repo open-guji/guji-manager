@@ -1,1 +1,0 @@
-- 对账（settle_sync）结案前核「卡格号在书文里是不是这个 u」：书文这格的 u ≠ 卡的 u、或书文没有这个格号，不结案，记进 `res["cell_u_held"]`（和 land-web 的 `vote_cell_mismatch` 同口径；夹注 a/b 半格不放宽）。要 `GUJI_BOOK_TEXT_ROOT`，没设只在 stderr 提一句；`GUJI_SETTLE_CELL_U_CHECK=0` 关。
