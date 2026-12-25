@@ -3730,6 +3730,19 @@ def cmd_book_text(a, books: list[str]) -> int:
                 _t = _BC.tail_check(ws, a.text_id, ch, _bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json", _pd)
             except Exception as _e:  # noqa: BLE001
                 _t = {"n_blank": None, "n_missing": None, "summary": f"□ 卡检查出错：{type(_e).__name__}: {_e}", "cmds": [], "done": False}
+            try:      # 12-25：账与书文的号对不上（账发了新 map、书文没跟上等）也报（先只告警；检查本身是 ops/uid_book_diff／page_gate）
+                from .. import page_gate as _PG
+                _led = _PG.load_local_ledger(ch)
+                _cp = _bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json"
+                if _led is not None:
+                    _bp = _PG.bad_pages(_led, json.loads(_cp.read_text(encoding="utf-8")))
+                    res[b]["账书对账"] = {"错位页数": len(_bp), "页": sorted(_bp)[:40]}
+                    if _bp:
+                        print(f"{b}\t⚠账与书文的号对不上：{len(_bp)} 页（{' '.join(str(x) for x in sorted(_bp)[:20])}），先只告警；明细 python3 -m guji_manager.ops.uid_book_diff", file=sys.stderr)
+                else:
+                    res[b]["账书对账"] = "没读到本机账，没对"
+            except Exception as _e2:  # noqa: BLE001
+                res[b]["账书对账"] = f"没对成：{type(_e2).__name__}: {_e2}"
             res[b]["blank_cards"] = _t
             res[b]["收尾"] = "完成" if _t["done"] else "未收尾（□ 卡没补齐或检查没做成）"
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)

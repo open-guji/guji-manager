@@ -74,6 +74,26 @@ def _same_vol(a, b) -> bool:
     return cmp_key(a) == cmp_key(b)
 
 
+
+def _ledger_key_of_u(vol: str, old_key: str, u) -> str | None:
+    """身份账里 u 现在对应的格键（和旧键同页才认；账里该 u 不唯一或不在同页＝None）。键形与旧键一致（带不带册前缀）。"""
+    try:
+        from .u_stamp import export_uids
+        from .uid.ledger import ledger_book_name
+        ex = export_uids(ledger_book_name(str(vol))) or {}
+        parts = str(old_key).split(":")
+        pg = parts[-3] if len(parts) >= 3 else None
+        hit = [k for k, v in (ex.get("map") or {}).items() if str(v) == str(u)]
+        out = []
+        for k in hit:
+            kp = str(k).split(":")
+            if len(kp) >= 3 and kp[-3] == pg:
+                out.append(":".join(kp[-3:]) if len(parts) == 3 else str(k))
+        return out[0] if len(out) == 1 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -206,6 +226,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
     old = ais[-1]
     op = old.payload or {}
+    key_from = None
     if op.get("basis_class") == cls and op.get("supplement_of"):
         return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
     got = ctx.cur(vol, u)
@@ -213,11 +234,16 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         if not ctx.vol_unlanded(vol):
             return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
         # 本册还没首发入库：没有书文现字，改按现行 main 包＋身份账对 u；只写依据、不放字（书文现字记为空）
-        if not ctx.unlanded_ok(vol, str(old.target.key), u):
-            return "跳过", "本册未入书文，且按身份账对不上这个 u 的格（或现行包不能信），先 guji products pack fetch 再核", old.id, None
-        got = (str(old.target.key), "")
+        _k = str(old.target.key)
+        if not ctx.unlanded_ok(vol, _k, u):
+            # 抄件格键旧（同页同 u，列号差 ±1 等）：按身份账 u→现行格键，同页、唯一、且现行格键过身份账核，才改用现行键（SGW 12-25 001 册 41 格；payload 记 key_from）
+            _nk = _ledger_key_of_u(vol, _k, u)
+            if not _nk or not ctx.unlanded_ok(vol, _nk, u):
+                return "跳过", "本册未入书文，且按身份账对不上这个 u 的格（或现行包不能信），先 guji products pack fetch 再核", old.id, None
+            key_from, _k = _k, _nk
+        got = (_k, "")
     addr, cur = got
-    key = str(old.target.key)
+    key = str(old.target.key) if got[0] == str(old.target.key) or not str(got[0]) else str(got[0])
     ref = ctx.pack_ref(vol, key, u)
     mach = ctx.pack_machine(vol, key, u)
     if cls in (BC.REF_SAME, BC.MACHINE_SAME) and (ref if cls == BC.REF_SAME else mach) is None:
@@ -283,7 +309,9 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     fixed = _ev_vol(old, _ws_of(ctx)) if str(getattr(old.target, "book", "")) == str(_ws_of(ctx) or "\0") else None
     if fixed:
         pl["vol_from"] = f"老事件 book 字段是书 ID，册号按格键／anchor 取得：{fixed}"
-    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed}
+    if key_from:
+        pl["key_from"] = key_from
+    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": key if key_from else None}
 
 
 #: 决定接口（worker service/decision.ts ID_RE）的 id 规则：ASCII、≤80 字符。老批名带汉字／过长时补写件的 id 用批名短哈希代替
@@ -341,6 +369,8 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                 seq_of[b] = log.latest_seq(b)
             seq_of[b] += 1
             _tg = old.target.model_copy(update={"book": plan["book"]}) if plan.get("book") else old.target      # 老事件 book 写成书 ID：补写件写正确册号
+            if plan.get("key"):                                                                                  # 抄件格键旧、按身份账改用现行格键（payload.key_from 记旧键）
+                _tg = _tg.model_copy(update={"key": plan["key"]})
             e = make_event(b, seq_of[b], "confirm", _tg, plan["payload"], actor=old.actor, ts=now)
             _sid = safe_event_id(b, seq_of[b])
             if _sid != e.id:
