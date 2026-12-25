@@ -2,7 +2,7 @@
 """每日对一次「异体字形／磨损污渍」标记在票、决定事件、book-text 标注三处的数（GM4 12-25）。只读（fmt_land 干跑）。
 
 - 票 → book-text：对每本书跑 fmt_land.run(apply=False)：glyph_added／glyph_removed 大于 0＝有票上的勾选没落进 book-text（或该撤没撤）→ 报警。
-- 票 → 决定事件：中心库 text_decision 里 payload.approx／no_glyph_lib 的条数（人裁级）只列数，供对账看趋势（no_glyph_lib 另有机器默认来源，不当对不上）。
+- 票 → 决定事件：中心库 text_decision 里 payload.approx／no_glyph_lib 的条数（人裁级）只列数，供对账看趋势（no_glyph_lib 按 channel 分「网站勾选(web_vote)」与「来源不明」（后者含机器默认，训练标签不排除），不当对不上）。
 - 字形库：approx 例要读各书 glyph.db，本脚本不拉库；建库侧 glyphlib build 已排除 approx 例，此处不查。
 退出码：0 一致；1 有对不上（正文打出各册）。用法：python3 scripts/glyph_mark_daily.py [书ID ...]（缺省九本）。
 """
@@ -31,11 +31,13 @@ def drift_lines(res: dict) -> list[str]:
 def decision_counts(db, ws: str) -> dict:
     from guji_manager import land_web as LW
     rows = LW.q(db, "SELECT COALESCE(json_extract(extra,'$._ev.p.approx'),json_extract(extra,'$.approx')) a, "
-                    "COALESCE(json_extract(extra,'$._ev.p.no_glyph_lib'),json_extract(extra,'$.no_glyph_lib')) n, COUNT(*) c "
+                    "COALESCE(json_extract(extra,'$._ev.p.no_glyph_lib'),json_extract(extra,'$.no_glyph_lib')) n, "
+                    "COALESCE(json_extract(extra,'$._ev.p.channel'),json_extract(extra,'$.channel')) ch, COUNT(*) c "
                     "FROM text_decision WHERE ws=? AND level='human' AND (json_extract(extra,'$._ev.p.approx') IS NOT NULL "
                     "OR json_extract(extra,'$._ev.p.no_glyph_lib') IS NOT NULL OR json_extract(extra,'$.approx') IS NOT NULL "
-                    "OR json_extract(extra,'$.no_glyph_lib') IS NOT NULL) GROUP BY a,n", [ws])
-    return {"approx": sum(r["c"] for r in rows if r["a"] == 1), "no_glyph_lib": sum(r["c"] for r in rows if r["n"] == 1)}
+                    "OR json_extract(extra,'$.no_glyph_lib') IS NOT NULL) GROUP BY a,n,ch", [ws])
+    return {"approx": sum(r["c"] for r in rows if r["a"] == 1), "no_glyph_lib_web": sum(r["c"] for r in rows if r["n"] == 1 and r["ch"] == "web_vote"),
+            "no_glyph_lib_来源不明": sum(r["c"] for r in rows if r["n"] == 1 and r["ch"] != "web_vote")}
 
 
 def main(argv=None) -> int:
