@@ -175,6 +175,7 @@ def test_loop_plan_only_wires_scan_and_group(conn, monkeypatch):
     from guji_manager.recompute import loop, plan, triggers
     from guji_manager.recompute.model import PlannedJob, Recipe
     monkeypatch.setenv(R.LEVEL_ENV, "A")
+    monkeypatch.setenv("GUJI_RECOMPUTE_SKIP_V01", "0")     # 本测只验扫描／分组的接线；v0.1 跳过要上网读 book-text，CI 里网络不稳会红（GM2 12-25）
     # ledger 函数默认连 D1：测试里换成这条 sqlite
     for name in ("cursor_get", "excluded", "busy"):
         f = getattr(L, name)

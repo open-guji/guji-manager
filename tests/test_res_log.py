@@ -7,10 +7,13 @@ from guji_manager.jobs import res_log as RL
 def test_sampler_writes_and_boot_tail(tmp_path):
     f = tmp_path / "res-log.jsonl"
     smp = RL.Sampler(f, lambda: {"mem_avail_mb": 900, "disk_free_gb": 20.0, "cg_mem_mb": 5000}, lambda: (7, "run"), every=0.05).start()
-    time.sleep(0.3)
+    for _ in range(100):          # 等到至少 3 行（CI 机器忙时 0.3 秒可能只采到 2 行，GM2 12-25）
+        time.sleep(0.05)
+        if f.exists() and len(f.read_text().splitlines()) >= 3:
+            break
     smp.stop()
     recs = [json.loads(x) for x in f.read_text().splitlines()]
-    assert len(recs) >= 2 and recs[0]["job"] == 7 and recs[0]["stage"] == "run" and recs[0]["mem_avail_mb"] == 900
+    assert len(recs) >= 3 and recs[0]["job"] == 7 and recs[0]["stage"] == "run" and recs[0]["mem_avail_mb"] == 900
     # 本次开机的行不算「上一次」；换个开机号才读得出
     assert RL.last_boot_tail(f) is None
     tail = RL.last_boot_tail(f, n=3, cur_boot="另一次开机")
