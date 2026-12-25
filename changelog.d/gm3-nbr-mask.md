@@ -1,1 +1,2 @@
 - 盲判（wenyi-batch／near-wenyi prep）上下文：换包填进 □、待审卡还开着的邻格按 □ 给（--fill-list 填字清单，可多个文件逗号隔开／通配符；--fill-book 书名；没清单用「卡开着且现字＝包里机器首选」替代并读开卡表；--ws 必给，确实不需要才 --no-nbr-mask）；补依据的开卡判断改用 land_web._d1()（原先误用 connect()）。
+- 盲判邻格按 □ 缺省读 manager 仓换包填字清单（data/fill_first_choice/<书id>/，swap.booktext.read_fill_list）：按卡号现查卡状态，卡开着／查不到／卡关了但没人裁或 AI 定字的按 □；这册没清单文件但书目录在＝没填过（提示后放行），书目录都没有或表头不对＝停下。

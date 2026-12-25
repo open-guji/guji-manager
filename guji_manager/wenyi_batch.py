@@ -181,15 +181,19 @@ def _resolve_vol(bt: Path, v) -> str:
 
 class _NbrMask:
     """盲判上下文里「换包填进 □、待审卡还开着」的邻格按 □ 给（CV0 12-25）。
-    有填字清单（GM2 出，TSV 表头 书／册／u，可带「卡状态」列；多个文件逗号隔开，可带通配符，如 fill_first_choice_vol*.tsv）：
-    清单里的邻格一律按 □，只有「卡状态」明写已关（人裁／放行定字、没有「撤」「开」字样）的照给；清单是静态快照，不读中心库。
-    没清单：替代条件＝卡开着且书文现字＝包里机器首选（要读中心库开卡表，读不到就停，不默默照旧）。"""
+    缺省读 manager 仓的换包填字清单 ``guji_manager/data/fill_first_choice/<书 id>/fill_first_choice_volNN.tsv``（``swap.booktext.read_fill_list``，GM2 12-25，
+    换包提交后自动并入）：清单里的格，**按卡号现查**卡还开着、或查不到（读不到库也算）、或卡已关但这格没有人裁／AI 的 confirm（只是流程关卡，字没定）→ 按 □；
+    卡已关且有人裁／AI 的 confirm 定了字的才照给。清单里的「卡状态」是出清单时的，不信。
+    这册没有清单文件：书目录在（别的册填过）＝这册没填过，放行并提示一句；书目录都没有＝该有读不到，停下。表头不对也停。
+    ``fill_list``（--fill-list，可多个文件逗号隔开／通配符，表头 书／册／u 即可，可带「卡状态」列）只在手工给时用，覆盖缺省，不现查卡。
+    没清单也没有书目录时才用替代条件：卡开着且书文现字＝包里机器首选（读开卡表，读不到就停）。"""
 
     def __init__(self, ws: str, fill_list: str | None = None, book: str | None = None):
         self.ws = ws
         self.db = None
         self._open: dict = {}
-        self.fill: dict[str, set] | None = None
+        self.fill: dict[str, set] | None = None          # 手工清单：{册: {u}}
+        self._auto: dict[str, set] = {}                  # 缺省清单按册缓存：{册: {要按 □ 的 u}}
         self.stat = {"邻格总数": 0, "卡开着": 0, "换成□": 0}
         if fill_list:
             import csv
@@ -207,6 +211,60 @@ class _NbrMask:
                     self.fill.setdefault(vol, set()).add(int(r["u"]))
             if not any(self.fill.values()):
                 raise SystemExit(f"✗ 填字清单 {fill_list} 里没有（{book or '任何书'}）要按 □ 的格：确认 --fill-book 写对（书名同清单「书」列）")
+
+    def _db(self):
+        if self.db is None:
+            from .land_web import _d1
+            self.db = _d1()
+        return self.db
+
+    def _card_states(self, items: list) -> dict | None:
+        """{卡号: state}；读不到库＝None（调用方按卡开着处理）。"""
+        try:
+            from .land_web import q, chunks
+            out = {}
+            for ch in chunks(sorted({i for i in items if i}), 90):
+                for r in q(self._db(), "SELECT item_id, state FROM pending_live WHERE ws = ? AND item_id IN (SELECT value FROM json_each(?))", [self.ws, json.dumps(ch)]):
+                    out[r["item_id"]] = r["state"]
+            return out
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠ 读不到中心库开卡表（{e}）：填字清单里的格一律按卡开着处理（给 □）", file=sys.stderr)
+            return None
+
+    def _settled(self, vol: str, u: int) -> bool:
+        """这格有没有人裁／AI 的 confirm 定了字。读不到＝False。"""
+        try:
+            from .decisions_client import DecisionsClient
+            rows, _ = DecisionsClient().list_page(self.ws, book=vol, u=int(u))
+            return any(r.get("kind") == "confirm" and r.get("level") in ("human", "ai") for r in rows)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _auto_us(self, vol: str) -> set | None:
+        """缺省清单：这册要按 □ 的 u；None＝没有清单也没有书目录（走替代条件）。"""
+        v = str(vol).lstrip("0") or "0"
+        if v in self._auto:
+            return self._auto[v]
+        from .swap.booktext import read_fill_list, fill_list_path
+        try:
+            rows = read_fill_list(self.ws, v)
+        except FileNotFoundError:
+            if fill_list_path(self.ws, v).parent.is_dir():
+                print(f"ℹ 册 {v}：manager 填字清单里没有这册（别的册填过），按没填过处理", file=sys.stderr)
+                self._auto[v] = set()
+            else:
+                self._auto[v] = None
+            return self._auto[v]
+        except ValueError as e:
+            raise SystemExit(f"✗ 填字清单读不了（{e}）；不默默照旧，请找 GM2")
+        states = self._card_states([r["卡号"] for r in rows]) if rows else {}
+        out = set()
+        for r in rows:
+            st = None if states is None else states.get(r["卡号"])
+            if st == "open" or st is None or not self._settled(v, int(r["u"])):
+                out.add(int(r["u"]))
+        self._auto[v] = out
+        return out
 
     def _open_us(self, vol: str, us: list) -> set:
         from .land_web import open_cards, _vnorm
@@ -232,8 +290,8 @@ class _NbrMask:
             return set()
         nb = [x for x in seq[max(0, i - width):i + width + 1] if x.get("u") is not None and x.get("u") != u]
         self.stat["邻格总数"] += len(nb)
-        if self.fill is not None:
-            mine = self.fill.get(str(vol).lstrip("0") or "0", set())
+        mine = self.fill.get(str(vol).lstrip("0") or "0", set()) if self.fill is not None else self._auto_us(vol)
+        if mine is not None:
             out = {x["u"] for x in nb if x["u"] in mine}
             self.stat["卡开着"] += len(out)
             self.stat["换成□"] += len(out)

@@ -143,3 +143,37 @@ def test_nbr_mask_fill_list_and_substitute(tmp_path, monkeypatch):
     m2 = WB._NbrMask("ws")
     assert m2.mask_for("1", seq, 4, 3) == {5}                 # 替代条件：卡开着且现字＝机器首选（6 的机器首选≠现字，不动）
     assert m2.stat["换成□"] == 1
+
+
+def test_nbr_mask_default_list_live_card_state(monkeypatch, tmp_path):
+    from guji_manager import wenyi_batch as WB
+    from guji_manager.swap import booktext as BT
+    rows = [{"书": "wsX", "册": "01", "格号": "1:1:3", "u": "3", "填的字": "丁", "卡号": "c3", "卡状态": "开着", "换包批或提交号": "x"},
+            {"书": "wsX", "册": "01", "格号": "1:1:5", "u": "5", "填的字": "己", "卡号": "c5", "卡状态": "开着", "换包批或提交号": "x"},
+            {"书": "wsX", "册": "01", "格号": "1:1:6", "u": "6", "填的字": "庚", "卡号": "c6", "卡状态": "开着", "换包批或提交号": "x"}]
+    monkeypatch.setattr(BT, "read_fill_list", lambda t, v: rows)
+    monkeypatch.setattr(WB._NbrMask, "_card_states", lambda self, items: {"c3": "open", "c5": "closed", "c6": "closed"})
+    monkeypatch.setattr(WB._NbrMask, "_settled", lambda self, vol, u: u == 5)      # 5 号卡关了且有定字 → 照给；6 号卡关了但没人定字 → 仍按 □
+    seq = [{"u": i, "a": f"1:1:{i}", "c": ch} for i, ch in enumerate("甲乙丙丁戊己庚辛")]
+    m = WB._NbrMask("wsX")
+    assert m.mask_for("1", seq, 4, 3) == {3, 6}
+    monkeypatch.setattr(WB._NbrMask, "_card_states", lambda self, items: None)      # 读不到库：全按卡开着处理（5 也给 □）
+    m2 = WB._NbrMask("wsX")
+    assert m2.mask_for("1", seq, 4, 3) == {3, 5, 6}
+
+
+def test_nbr_mask_missing_list_distinguishes_never_filled_from_unreadable(monkeypatch, tmp_path):
+    import pytest
+    from guji_manager import wenyi_batch as WB
+    from guji_manager.swap import booktext as BT
+    monkeypatch.setattr(BT, "read_fill_list", lambda t, v: (_ for _ in ()).throw(FileNotFoundError("x")))
+    book = tmp_path / "wsY"; book.mkdir()
+    monkeypatch.setattr(BT, "fill_list_path", lambda t, v: book / f"fill_first_choice_vol{int(v):02d}.tsv")
+    m = WB._NbrMask("wsY")
+    assert m._auto_us("07") == set()                         # 书目录在、这册没文件＝没填过：放行并提示
+    monkeypatch.setattr(BT, "fill_list_path", lambda t, v: tmp_path / "nope" / "f.tsv")
+    m2 = WB._NbrMask("wsZ")
+    assert m2._auto_us("07") is None                         # 书目录都没有：该有读不到 → 走替代条件（读开卡表，读不到就停）
+    monkeypatch.setattr(BT, "read_fill_list", lambda t, v: (_ for _ in ()).throw(ValueError("表头不对")))
+    with pytest.raises(SystemExit):
+        WB._NbrMask("wsY")._auto_us("08")
