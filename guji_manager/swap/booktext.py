@@ -883,9 +883,10 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
         e = pending.get(a)
         if not isinstance(e, dict) or x.get("c") != LACUNA_CHAR or a in (protected or {}):
             continue
-        if e.get("u") is not None and x.get("u") is not None and int(e["u"]) != int(x["u"]):
+        if e.get("u") is None or x.get("u") is None or int(e["u"]) != int(x["u"]):
+            # 12-25 CV0：卡和字形库首位都按页:列:格取，两边同偏一格就查不出——要求卡的 u＝书文格的 u；不等或缺 u 一律不填（备选切法列／换包改了格号、卡还挂旧号）
             if kept is not None:
-                kept.append((a, None, "待审卡的 u 与新格 u 不符（换包改了格号、卡还挂在旧格号上，待 pending remap），不写首选字"))
+                kept.append((a, None, "待审卡的 u 与新格 u 不符或缺 u（换包改了格号、卡还挂在旧格号上，或备选切法列错一格），不写首选字"))
             continue
         if x.get("fig") is not None or x.get("unk") is not None or e.get("src") == "closeout_anchor":
             continue
