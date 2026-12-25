@@ -102,7 +102,8 @@ def pack_signals(products_dir: Path, book: str, ws_id: str | None = None) -> dic
 
 
 def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[str, dict], are_variants=None,
-                ai_pins: frozenset[str] | None = None, human_keys: frozenset[str] | None = None) -> dict:
+                ai_pins: frozenset[str] | None = None, human_keys: frozenset[str] | None = None,
+                voided_keys: frozenset[str] | None = None) -> dict:
     """``{"rows": [...], "n_changed", "n_human", "n_human_unsplit", "n_ai_pin", "n_same_ref", "n_variant"}``；rows 只含 A–D 档的机器改字。
 
     产物把 AI 钉也标 provenance=human。``ai_pins``（``pin_level.ai_pin_keys``，键同产物格 id）给了：AI 钉不算人裁，按机器改字分档；
@@ -115,8 +116,8 @@ def audit_cells(book: str, old: dict[str, str], new: dict[str, str], sig: dict[s
             continue
         n_changed += 1
         s = sig.get(a) or {}
-        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"), human_keys)
-        if k == "human_unverified":
+        k = human_kind(f"{book}:{a}", s.get("prov") == "human", ai_pins, s.get("pin_level"), human_keys, voided_keys)
+        if k in ("human_unverified", "human_voided"):
             n_unver += 1                    # 标 human 但中心库／事件里查不到人裁或 AI 事件：不当人裁，往下按机器改字分档
         if k == "human":
             n_human += 1

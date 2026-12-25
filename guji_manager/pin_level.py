@@ -8,9 +8,12 @@ cv 的 char_decide 把 AI 钉和人裁都标成 provenance=human（evidence 里�
 """
 from __future__ import annotations
 
+import json
+
 from . import reader_vote as RV
 
 HUMAN_UNSPLIT = "human_unsplit"       # 产物标 human，但没拿到 AI 钉名单，分不出
+VOIDED = "human_voided"               # 产物标 human，但这格的事件已作废（decision_void_log，未恢复）且无现行人裁：不当人裁，也不当 AI 依据
 UNVERIFIED = "human_unverified"       # 产物标 human，中心库／本机事件里查不到这格的人裁或 AI 事件（来源不明，GM2 12-25，CV2 口径）
 
 
@@ -82,6 +85,37 @@ def human_pin_keys(ws_id: str, *, client=None, events_dir=None, addr_of_u=None) 
     return frozenset(keys)
 
 
+def voided_cell_keys(ws_id: str, *, query=None, addr_of_u=None) -> frozenset[str] | None:
+    """本工作区 decision_void_log 里（未 restore）作废行涉及的格键（cell_key，及按 u 经账换的现址）。读不到返回 None。"""
+    try:
+        if query is None:
+            from .char_track import _http_query as query
+        keys: set[str] = set()
+        cur = 0
+        while True:
+            rows = query("select seq,row_json from decision_void_log where ws=? and seq>? and restored_at is null "
+                         "order by seq limit 2000", [ws_id, cur])
+            if not rows:
+                break
+            for seq, rj in rows:
+                cur = seq
+                try:
+                    d = json.loads(rj)
+                except (TypeError, ValueError):
+                    continue
+                if d.get("kind") not in (None, "confirm") or d.get("unit", "cell") != "cell":
+                    continue
+                if d.get("cell_key"):
+                    keys.add(str(d["cell_key"]))
+                if d.get("u") is not None and d.get("book") is not None:
+                    a = (addr_of_u or _addr_of_u)(d["book"], int(d["u"]))
+                    if a:
+                        keys.add(f"{d['book']}:{a}")
+    except Exception:  # noqa: BLE001
+        return None
+    return frozenset(keys)
+
+
 def _addr_of_u(book, u) -> str | None:
     try:
         from .ai_hold import _uid_ledger
@@ -98,7 +132,7 @@ def known_level(pin_level: str | None) -> str | None:
 
 
 def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, pin_level: str | None = None,
-               human_keys: frozenset[str] | None = None) -> str | None:
+               human_keys: frozenset[str] | None = None, voided_keys: frozenset[str] | None = None) -> str | None:
     """产物格 → ``"human"``（人裁）／``"ai"``（AI 钉）／``HUMAN_UNSPLIT``（没拿到名单，分不出）／None（不是人裁放行）。
     ``cell_id`` 可带册前缀（``03:12:1:13b``）；名单里的键也是这个形。
     ``pin_level``：产物格 ``evidence.pin_level``（human／ai／library；library＝级别未知，当没有）。
@@ -114,6 +148,8 @@ def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, p
         return HUMAN_UNSPLIT
     if cell_id in ai_pins:
         return "ai"
+    if voided_keys and cell_id in voided_keys and not (human_keys and cell_id in human_keys):
+        return VOIDED
     if human_keys is not None and cell_id not in human_keys:
         return UNVERIFIED
     return "human"

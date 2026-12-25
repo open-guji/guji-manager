@@ -31,3 +31,20 @@ def test_audit_counts_unverified_as_machine_change():
     sig = {"1:1:1": {"prov": "human", "ref": "丙", "channel": "human"}}
     r = audit_cells("01", old, new, sig, lambda a, b: False, frozenset(), frozenset())
     assert r["n_human"] == 0 and r["n_human_unverified"] == 1 and len(r["rows"]) == 1
+
+
+def test_voided_cell_not_human():
+    ai, hum, vd = frozenset(), frozenset({"01:1:1:3"}), frozenset({"01:1:1:1", "01:1:1:3"})
+    assert PL.human_kind("01:1:1:1", True, ai, None, hum, vd) == PL.VOIDED
+    assert PL.human_kind("01:1:1:3", True, ai, None, hum, vd) == "human"      # 作废了但另有现行人裁
+    assert PL.human_kind("01:1:1:9", True, ai, None, hum, vd) == PL.UNVERIFIED
+
+
+def test_voided_cell_keys():
+    rows = [[1, '{"kind":"confirm","unit":"cell","cell_key":"01:1:1:1"}'],
+            [2, '{"kind":"confirm","unit":"cell","book":"01","u":9}']]
+    calls = []
+    def q(sql, p):
+        calls.append(p)
+        return rows if p[1] == 0 else []
+    assert PL.voided_cell_keys("ws", query=q, addr_of_u=lambda b, u: "2:2:2") == {"01:1:1:1", "01:2:2:2"}
