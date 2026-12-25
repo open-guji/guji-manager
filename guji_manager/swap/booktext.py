@@ -3722,6 +3722,17 @@ def cmd_book_text(a, books: list[str]) -> int:
                     cv=Path(a.cv) if getattr(a, "cv", None) else None,
                     provenance=getattr(a, "provenance", None))
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review")}
+        if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
+            # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
+            try:
+                from ..ops import blank_cards as _BC
+                _pd = pack_dir_of(ws, ch)
+                _t = _BC.tail_check(ws, a.text_id, ch, _bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json", _pd)
+            except Exception as _e:  # noqa: BLE001
+                _t = {"n_blank": None, "n_missing": None, "summary": f"□ 卡检查出错：{type(_e).__name__}: {_e}", "cmds": [], "done": False}
+            res[b]["blank_cards"] = _t
+            res[b]["收尾"] = "完成" if _t["done"] else "未收尾（□ 卡没补齐或检查没做成）"
+            print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)
         print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0 if all(v["status"] in ("pushed", "committed", "pr-needed", "pr-opened") for v in res.values()) else 2

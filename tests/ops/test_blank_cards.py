@@ -21,3 +21,19 @@ def test_classify_and_commands():
     assert rows["1:1:7"]["cls"] == "已落定"
     cmds = BC.commands(list(rows.values()), "01")
     assert len(cmds) == 1 and "1:1:3" in cmds[0] and "--reason ref_none_solo" in cmds[0]
+
+
+def test_tail_check_marks_unfinished(tmp_path, monkeypatch):
+    import json
+    from guji_manager.review import pending_items as P
+    doc = tmp_path / "c.json"
+    doc.write_text(json.dumps(_doc()), encoding="utf-8")
+
+    class S:
+        items = {"a": {"id": "a", "cell": "1:1:1", "state": "open", "u": 1}}
+    from guji_manager.datastore import workcopy
+    monkeypatch.setattr(workcopy, "data_dir", lambda ws: ws)
+    monkeypatch.setattr(P.ItemStore, "open", classmethod(lambda cls, *a, **k: S()))
+    r = BC.tail_check(tmp_path, "t", "01", doc)
+    assert r["done"] is False and r["n_missing"] >= 1
+    assert BC.tail_check(tmp_path, "t", "01", tmp_path / "none.json")["done"] is False
