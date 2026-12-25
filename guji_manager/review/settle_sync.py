@@ -450,7 +450,7 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     取**同册（册号归一，038＝38）**同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（plan 对复审单保持开着并计数）。
     u 是每册各自编号，跨册会撞（汉书 01 册与 25 册都有 u11927）：不比册号会配到别册的票。"""
     us = sorted({e["u"] for e in events if e.get("u") is not None and e.get("voter")})
-    if not us:
+    if not us and not any(e.get("voter") for e in events):
         return
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
@@ -465,11 +465,30 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
             ms = vote_time({"t": bt, "ts": ms})            # 优先点选时刻 t（网站 12-22 起带），旧票用 ts
             if voter and ms and bvol is not None:
                 ball.setdefault((norm_vol(str(bvol)), int(u), str(voter)), []).append(_ms_iso(ms))
+    # 缺 u 的老读者票（后来才用 `guji uid items-u` 补 u 的卡，票行 u 仍是空；康熙 04 的 42 张，KX 12-25）：按（册、格键余段、投票人）配；
+    # 只配 u 为空的票行，且仍须是同册同格同一投票人、不晚于事件写入——有 u 的票照旧只按 u 配，不放宽
+    keys = sorted({str(e.get("key")) for e in events if e.get("voter") and e.get("key") and len(str(e["key"]).split(":")) >= 4})
+    nu_ball: dict[tuple, list[str]] = {}
+    for i in range(0, len(keys), 1500):
+        try:
+            rows = conn.execute("""SELECT e.cell_key, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t')
+  FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IS NULL AND e.cell_key IN (SELECT value FROM json_each(?))""",
+                                (ws, json.dumps(keys[i:i + 1500]))).fetchall()
+        except Exception:  # noqa: BLE001
+            rows = []
+        from ..feedback.web_inbox import vote_time
+        for ck, voter, ms, bvol, bt in rows:
+            ms = vote_time({"t": bt, "ts": ms})
+            cp = str(ck or "").split(":")
+            if voter and ms and bvol is not None and len(cp) >= 4 and norm_vol(str(bvol)) == norm_vol(cp[0]):
+                nu_ball.setdefault((norm_vol(cp[0]), ":".join(cp[1:]), str(voter)), []).append(_ms_iso(ms))
     for e in events:
         parts = str(e.get("key") or "").split(":")
         evol = norm_vol(parts[0]) if len(parts) >= 4 else None            # 事件格键的册段（缺册段的格键配不了票：保持开着）
         ts = ([t for t in ball.get((evol, int(e["u"]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")]
               if e.get("u") is not None and evol is not None else [])
+        if not ts and evol is not None:
+            ts = [t for t in nu_ball.get((evol, ":".join(parts[1:]), str(e.get("voter"))), []) if t <= str(e.get("ts") or "")]
         if ts:
             e["voted_ts"] = max(ts)
 
