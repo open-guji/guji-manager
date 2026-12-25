@@ -767,12 +767,20 @@ def col_shift_in_dir(d, cid: str) -> str | None:
         pg = int(cid.split(":")[1])
         m, r = _page_streams(d, pg)
         fin = _final_stream(d, pg, m)
-        e = shift_run_cells(fin, _coord_ref(d, pg)).get(cid) or shift_run_cells(fin, r).get(cid)
+        hits = shift_run_cells(fin, _coord_ref(d, pg))
+        if cid not in hits:
+            hits = shift_run_cells(fin, r)
+        e = hits.get(cid)
+        pre = cid.rsplit(":", 1)[0]
+        side = cid[-1] if cid[-1] in "ab" else ""
+        nums = [int("".join(ch for ch in k.rsplit(":", 1)[1] if ch.isdigit())) for k in hits
+                if k.rsplit(":", 1)[0] == pre and (k[-1] if k[-1] in "ab" else "") == side]
+        start = min(nums) if nums else None
     except Exception:  # noqa: BLE001
         return None
     if not e:
         return None
-    return f"整理本整段错位：本列连续 ≥3 格机器首选＝整理本{'后' if e > 0 else '前'}{abs(e)}格的字，整理本这一段错开了，不当依据"
+    return f"整理本整段错位（从第{start}格起错开，可能是该格附近切分错）：本列连续 ≥3 格机器首选＝整理本{'后' if e > 0 else '前'}{abs(e)}格的字，整理本这一段错开了，不当依据"
 
 
 def shift_suspect_in_dir(d, cid: str, ref: str | None = None, mach: str | None = None) -> str | None:
