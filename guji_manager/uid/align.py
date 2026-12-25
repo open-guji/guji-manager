@@ -109,7 +109,7 @@ def _median(v):
     return 0.0 if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
 
 
-def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]]):
+def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]], skip: set | frozenset = frozenset()):
     """按整页平移后的书文框位置配对。anchors：格序＋认字配出的 (书文格, 新格)，只用来估平移（取中心差中位数）。
     → (pairs, (dx, dy), 配对格中心偏差中位数, 盖住表 {书文格: 盖住它中心的新格}）。一对一，IoU 大的先配，IoU<IOU_MIN 不配。"""
     ds = [(_ctr(new_boxes[k])[0] - _ctr(bt_boxes[a])[0], _ctr(new_boxes[k])[1] - _ctr(bt_boxes[a])[1])
@@ -152,7 +152,7 @@ def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]]):
             else:
                 off[c] = ok[0]
     moved = {a: [b[0] + off[a.split(":")[1]][0], b[1] + off[a.split(":")[1]][1], b[2], b[3]] for a, b in bt_boxes.items()}
-    cand = sorted(((_iou(moved[a], nb), a, k) for a in moved for k, nb in new_boxes.items()), reverse=True)
+    cand = sorted(((_iou(moved[a], nb), a, k) for a in moved if a not in skip for k, nb in new_boxes.items()), reverse=True)
     pairs, ua, uk = [], set(), set()
     for io, a, k in cand:
         if io < IOU_MIN:
@@ -201,10 +201,11 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     bt_chars = {a: c for a, (u, c) in bt_cells.items()}
     bt_u = {a: u for a, (u, c) in bt_cells.items() if isinstance(u, int)}
     revive: set[int] = set()
+    into_used: dict[str, int] = {}
     for a, u in bt_u.items():
         if u in ret:
             if "into" in ret[u]:
-                probs.append(f"书文 {a} 用了账已并入别号的 u{u}（{ret[u]}），不能复活")
+                into_used[a] = u            # 并入别号的号：不复活，下面顺并入记录找最终号（□ 看是否被新框盖住）
             else:
                 revive.add(u)          # gone 的号：书文在用，复活回新址（公开号一个不能少）
         elif u > umax:
@@ -246,7 +247,8 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     if pos_mode:
         anchors = [(a, k) for a, k in pairs if _real(bt_chars.get(a)) and bt_chars.get(a) == pack_chars.get(k)] or pairs
         bb = {a: b for a, b in bt_boxes.items() if a in bt_cells}
-        npairs, sh, med, cover, cprobs = pos_pairs(bb, {k: v for k, v in cut_boxes.items() if k in pack_chars}, anchors)
+        npairs, sh, med, cover, cprobs = pos_pairs(bb, {k: v for k, v in cut_boxes.items() if k in pack_chars}, anchors,
+                                                         skip={a for a in into_used if not _real(bt_chars.get(a))})
         if not npairs or med > shift_tol:
             probs.append(f"整页平移后配对格中心偏差中位数 {med:.1f}px > {shift_tol}px（平移 {sh[0]:.0f},{sh[1]:.0f}）：框对不上，整页拒")
         probs += cprobs
@@ -261,8 +263,50 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     for k, n in seen_k.items():
         if n > 1:
             probs.append(f"新格 {k} 被配了 {n} 次（不一对一）")
+    # 2b. 书文用了账里已并入别号的 u（CV0／总管 12-25 定的次序）：
+    #   □：被新框盖住就退役（公开号和旧号一起列清单，账里并入记录不动）；没盖住拒。
+    #   实字：顺并入记录找最终号，五样都满足才改用最终号并列清单——最终号仍有效、在同一页、书文没有别的格在用、框对得上（位置配对）、
+    #   书文字与配上的新框的包字相同；一样不满足整页拒。旧号或最终号上有人裁／读者票／开卡一律拒。
+    into_final: list[tuple[str, int, int]] = []       # (书文格, 旧 u, 最终 u)：实字改用最终号
+    into_retired: list[tuple[str, int, int | None]] = []   # (书文格, 旧 u, 最终 u)：□ 退役
+    for a, u in sorted(into_used.items()):
+        f, seen = u, {u}
+        while f in ret and "into" in ret[f] and ret[f]["into"] not in seen:
+            f = int(ret[f]["into"]); seen.add(f)
+        bad_u = [x for x in (u, f) if x in (decided_u or set()) or x in (carded_u or set())]
+        if bad_u:
+            probs.append(f"书文 {a} 的号 u{u}（并入最终 u{f}）：u{bad_u} 上有人裁／读者票／开着的卡，拒，交书线核")
+            continue
+        c = bt_chars.get(a)
+        if not _real(c):
+            p_of_a.pop(a, None)
+            pairs = [(x, k) for x, k in pairs if x != a]
+            if pos_mode and a in cover:
+                into_retired.append((a, u, f if f != u else None))
+            elif not pos_mode:
+                probs.append(f"书文 {a}（□，u{u} 已并入别号）：没有书文框位置，判不了新框是否盖住，拒")
+            else:
+                probs.append(f"书文 {a}（□，u{u} 已并入别号）没被新框盖住，拒")
+            continue
+        k = p_of_a.get(a)
+        fcell = next((kk for kk, uu in cur.items() if uu == f), None)
+        why = None
+        if f in ret or fcell is None:
+            why = f"最终号 u{f} 已无效"
+        elif int(fcell.split(":")[1]) != page:
+            why = f"最终号 u{f} 在别页 {fcell}"
+        elif any(x != a and v == f for x, v in bt_u.items()):
+            why = f"书文别的格也在用最终号 u{f}"
+        elif k is None or not pos_mode:
+            why = "没有位置配上的新框"
+        elif bt_chars.get(a) != pack_chars.get(k):
+            why = f"书文字「{bt_chars.get(a)}」≠包字「{pack_chars.get(k)}」"
+        if why:
+            probs.append(f"书文 {a}（「{c}」，u{u} 已并入 u{f}）：{why}，拒，交书线核")
+        else:
+            into_final.append((a, u, f))
     # 3. 闸
-    miss = [a for a in bt_u if a not in p_of_a]
+    miss = [a for a in bt_u if a not in p_of_a and a not in {x for x, _, _ in into_retired}]
     # □ 尾格（无字、无裁定、无卡）新包没有对应格：旧位置中心被已配上的新格盖住 → 号退役（记录进清单）；
     # 其余（有没有字墨要看图、位置算不出）一律照旧拒，不硬判（CV0/协调者 12-25 口径，保守）
     tail_retired: list[tuple[str, int]] = []
@@ -308,14 +352,17 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
             probs.append(f"实字丢：书文 {a}「{bt_chars[a]}」没有对应格")
     # 新账行
     new = {}
+    fin = {a: f for a, _, f in into_final}
     for a, k in pairs:
-        if a in bt_u:
+        if a in fin:
+            new[f"{book}:{k}"] = fin[a]
+        elif a in bt_u:
             new[f"{book}:{k}"] = bt_u[a]
     paired_k = {k for _, k in pairs}
     # 账里不在书文的号：原址没被占就保留，被占就退役
     revive -= {u for _, u in tail_retired}
     gone: list[int] = [u for _, u in tail_retired if u not in ret]
-    bt_us = set(bt_u.values()) - {u for _, u in tail_retired}
+    bt_us = (set(bt_u.values()) - {u for _, u in tail_retired}) | set(fin.values())
     keep_extra: dict[str, int] = {}
     for a, u in old.items():
         if u in bt_us:
@@ -359,7 +406,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "mism": mism, "pos": locals().get("shift_info"),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "into_retired": into_retired, "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 
