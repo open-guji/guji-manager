@@ -319,7 +319,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
     prov = provenance(event_level(old), f"basis-supplement/{who}", "script")
-    pl = {**op, **landed_only, **prov, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
+    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
+          "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:

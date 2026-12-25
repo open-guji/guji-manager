@@ -72,3 +72,8 @@ def test_is_ai_level_reads_llm_source_with_basis_class(monkeypatch):
     assert BS._is_ai_level(mk({"level": "ai"}))                          # 待补的老事件没有 basis_class，只看 level=ai
     assert not BS._is_ai_level(mk({"channel": "llm"}))
     assert not BS._is_ai_level(mk({"level": "human", "basis_class": "文意"}))
+
+
+def test_supplement_payload_does_not_carry_llm_source():
+    import inspect
+    assert '"source": "basis_supplement"' in inspect.getsource(BS.check_row)      # CV0 12-25：补写件不带老行的 source=llm，用补依据命令自己的 source
