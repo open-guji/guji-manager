@@ -608,10 +608,18 @@ def is_owner_vote(v: dict) -> bool:
         or is_owner_by(f"member:{voter}") or is_owner_by(f"anon:{voter}")
 
 
+def owner_gated_vote(v: dict) -> bool:
+    """要对本人人裁的票：读者票；另加 ``GUJI_STAFF_NO_OVERRIDE_OWNER=1`` 时，editor／reviewer／admin 的会员票也算（缺省关，等用户定「editor 能不能盖本人人裁」，12-25）。"""
+    if is_reader_vote(v):
+        return True
+    from .voter import STAFF_ROLES
+    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") == "1" and v.get("role") in STAFF_ROLES
+
+
 def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
     """读者票遇到不同的 Sheldon 本人人裁（库里 level=human，不是读者确认行）：不落，进待核清单并报出来（殿本 01:88:6:6b，12-22）。
     不论谁早谁晚——读者票不能盖本人人裁。字相同（同一回事）不算冲突。"""
-    if prior and is_reader_vote(v) and not is_owner_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
+    if prior and owner_gated_vote(v) and not is_owner_vote(v) and prior.get("level") == "human" and not same_ruling(prior, v):
         return f"读者票与 Sheldon 本人人裁 {prior.get('id')}（{prior.get('shape') or prior.get('v')}）不同，不落，待核"
     return None
 
@@ -1295,8 +1303,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     retired_u = ledger_retired_sets(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("u"), int)} & leds)
     led_sha = ledger_sha_maps(db, ws, {v.get("_vol") for v in votes if isinstance(v.get("page_sha"), str) and v.get("page_sha")} & leds)
     prior = human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int)}, names)
-    owner_prior = (human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int) and is_reader_vote(v)}, names, only_owner=True)
-                   if any(is_reader_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
+    owner_prior = (human_by_u(db, ws, {int(v["u"]) for v in votes if isinstance(v.get("u"), int) and owner_gated_vote(v)}, names, only_owner=True)
+                   if any(owner_gated_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     reader_prior = (reader_votes_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)}, names)
                     if any(v.get("_level") == "ai" for v in votes) else {})        # 所有 AI 票都对读者票（12-24 CV0 定：AI 批不盖用户／会员票，含未收单）；按 u 索引分批读
     tick("核库")

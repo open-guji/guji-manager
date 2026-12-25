@@ -971,3 +971,16 @@ def test_variant_form_approx_payload():
     assert "approx" not in e["payload"]
     assert not L.same_ruling({"shape": "天"}, _v(approx=True))
     assert not L.same_ruling({"shape": "天", "approx": True}, _v())     # 重投去掉勾选＝撤标记：要写不带 approx 的新人裁
+
+
+def test_staff_vote_vs_owner_gate_off_by_default(monkeypatch):
+    """editor 票与本人人裁不同：缺省不拦（editor 按人裁同级、最新为准）；GUJI_STAFF_NO_OVERRIDE_OWNER=1 才拦、挂待核（12-25，等用户定）。"""
+    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
+    staff = _v(u=19, a="2:2:8", char="之", role="editor", voter="fake01HX")
+    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
+    assert L.reader_vs_owner(staff, owner) is None
+    monkeypatch.setenv("GUJI_STAFF_NO_OVERRIDE_OWNER", "1")
+    why = L.reader_vs_owner(staff, owner)
+    assert why and "待核" in why
+    assert L.reader_vs_owner({**staff, "char": "天"}, owner) is None                        # 字相同不算冲突
+    assert L.reader_vs_owner({**staff, "role": "member"}, owner) is None                   # 非 staff 角色这条开关不管
