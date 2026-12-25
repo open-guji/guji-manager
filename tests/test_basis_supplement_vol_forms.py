@@ -1,0 +1,42 @@
+"""补依据命令的册号写法（GM4 12-25，SGW/WYG 反馈）：两位（后汉书）、三位（全上古文、全唐文）、book 为空或写成书 ID 的老事件，都要认成同一册。"""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from guji_manager import basis_supplement as BS
+from guji_manager.volkey import cmp_key, spellings
+
+
+def _ev(book, key, anchor=None):
+    return NS(target=NS(book=book, key=key, anchor=anchor or {}))
+
+
+@pytest.mark.parametrize("a,b", [("001", "1"), ("01", "1"), ("075", "75"), ("vol01", "1"), ("2", "002")])
+def test_same_vol_all_widths(a, b):
+    assert BS._same_vol(a, b)
+
+
+def test_not_same_vol():
+    assert not BS._same_vol("001", "2") and not BS._same_vol("1a", "1")
+
+
+def test_spellings_cover_two_and_three_digits():
+    assert {"1", "01", "001"} <= set(spellings("1"))
+    assert {"75", "075"} <= set(spellings("075"))
+
+
+def test_ev_vol_empty_book_falls_back_to_key():
+    """史記 395 格：旧事件 target.book 为空，册号从格键首段取（两位／三位都认）。"""
+    assert BS._vol_from_fields(_ev("", "02:15:3:4")) == "2"
+    assert BS._vol_from_fields(_ev("", "075:3:2:1")) == "75"
+    assert BS._vol_from_fields(_ev("", "x", {"vol": "010"})) == "10"
+
+
+def test_ev_vol_book_is_ws_id():
+    assert BS._ev_vol(_ev("988g89tszv", "26:3:2:1"), "988g89tszv") == "26"
+    assert BS._ev_vol(_ev("001", "001:3:2:1"), "98y4ks162q") == "1"
+
+
+def test_ev_vol_empty_book():
+    assert BS._ev_vol(_ev("", "02:15:3:4"), "988g3f0wsu") == "2"
+    assert BS._ev_vol(_ev("", "075:3:2:1")) == "75"
