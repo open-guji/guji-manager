@@ -54,9 +54,9 @@ def _same(a: str, b: str) -> bool:
         return False
     try:
         from ._cv import are_variants          # 叶子依赖（不导入 ai_hold，免得成 import 环）
-        from .near_pairs import non_variant_pairs, registry_variant_pairs, released_pairs
+        from .near_pairs import non_variant_pairs, registry_variant_pairs
         pr = frozenset((a, b))
-        if pr in non_variant_pairs() or pr in released_pairs():          # 通假／异义对不是同字
+        if pr in non_variant_pairs():          # 通假／异义对不是同字
             return False
         return pr in registry_variant_pairs() or bool(are_variants(a, b))
     except Exception:  # noqa: BLE001

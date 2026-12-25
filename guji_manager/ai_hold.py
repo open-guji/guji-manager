@@ -470,7 +470,7 @@ def self_reviewed(ws: str, book: str, u, char: str, key: str | None = None, cur:
     # 登记过的同义异体对，自审一律拒收转待审：文意、整理本同字、参校同字都不算它的独立依据，只按字形判（GUJI-869；CV0 21:51Z）。
     # 放行字与书文现字、整理本字、机器首选、候选里任何一个是登记的同义异体对，都拒。
     for nm, o in (("书文现字", cur if cur is not None else row.get("cur")), ("整理本字", ref if is_real(ref) else ""), ("机器首选", pd.get("machine") or ""), *((f"候选「{c}」", c) for c in (cand or ""))):
-        if o and len(o) == 1 and o != char and registered_variant(char, o, include_tongjia=(nm == "书文现字")):   # 与书文现字的通假对仍拦（不改现字）；与整理本／首选／候选的通假对交 tongjia_hold 看首选
+        if o and len(o) == 1 and o != char and registered_variant(char, o, include_tongjia=(nm == "书文现字")) and not released_agree(char, o, ref, pd.get("machine")):   # 与书文现字的通假对仍拦（不改现字）；与整理本／首选／候选的通假对交 tongjia_hold 看首选
             return False, f"「{char}」「{o}」是登记过的同义异体对（{nm}），同义异体只按字形判，自审一律不收，转待审"
     if cand and char not in cand:                     # 放行字自己不在候选里：机器没把这个字当过候选，整理本没字也不能放（GM2 12-24，脉经 6:51:7:19 匱、6:52:10:11 檀）
         return False, f"放行字「{char}」不在候选「{cand}」里，自审不放，转待审"
@@ -696,6 +696,8 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
     if cls not in (REF_SAME, MACHINE_SAME):
         return {"ok": True, "landed_only": False, "reason": ""}
     variant = variant or (lambda a, b: len(a) == 1 and len(b) == 1 and a != b and registered_variant(a, b))
+    _v = variant
+    variant = lambda a, b: _v(a, b) and not (a == new and released_agree(new, b, ref, mach))   # noqa: E731
     if tongjia_chars is None:
         from .near_pairs import non_variant_chars
         tongjia_chars = non_variant_chars()
@@ -822,11 +824,23 @@ def _is_placeholder_char(ch: str) -> bool:
     return all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
 
 
+def released_agree(new: str, other: str, ref: str | None, machine: str | None) -> bool:
+    """意思不同的字对（cv 放开表）只在整理本字、机器首选、要放的字三者相同时不当异体拦（CV0 12-25：抽图 101 格，单凭一路放开有错字；
+    两路相同的 25 格抽 24 格零错）。"""
+    if not (new and new == ref == machine):
+        return False
+    try:
+        from .near_pairs import released_pairs
+        return frozenset((new, other)) in released_pairs()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
     """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
     try:
         from ._cv import are_variants
-        from .near_pairs import registry_variant_pairs, released_pairs
+        from .near_pairs import registry_variant_pairs
         pr = frozenset((a, b))
         if len(a) == 1 and len(b) == 1:
             from .cand_gate import keep_existing_exempt
@@ -838,11 +852,11 @@ def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
             from .near_pairs import non_variant_pairs
             if pr in non_variant_pairs():                # 通假／异义对不是同义异体：这些对的放行看机器首选（tongjia_hold），不在这里拦
                 return False
-        if cv_hold_pair(a, b):                       # cv 异体表里的对优先于放开表
+        if pr in registry_variant_pairs():
             return True
-        if pr in released_pairs():                   # 意思不同（与 cv 一致地不当同义异体，CV0 12-25）
-            return False
-        return pr in registry_variant_pairs() or are_variants(a, b)
+        if are_variants(a, b):
+            return True
+        return cv_hold_pair(a, b)
     except Exception:  # noqa: BLE001
         return True
 

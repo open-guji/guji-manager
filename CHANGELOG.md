@@ -2,7 +2,7 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
-- **同义异体闸读 cv 放开表**（CV0 12-25）：cv `config/dicts/variant_released_pairs.tsv` 里意思不同的字对（多为通假）不再当同义异体拦；表外照旧拦。`old_key_guard` 同步。需配带该表的 cv，旧 cv 行为不变。
+- **同义异体闸读 cv 放开表**（CV0 12-25）：cv `config/dicts/variant_released_pairs.tsv` 里意思不同的字对，只在整理本字＝机器首选＝要放的字时不当同义异体拦（自审放行、补依据两处）；其余照旧拦。
 
 ## [未发版]
 
