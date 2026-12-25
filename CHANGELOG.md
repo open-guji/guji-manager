@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.176] - 2026-12-25
+
+> 发版说明（GM2）：0.8.176 ＝ 0.8.175＋ZM 旧格号重录闸缓存修复，cv 钉升 v0.12.43（CV0：coord_blank 保字、备用本补字按异体归并、缺字体起跑报错、副本缓存隔离；align_ref、cell_state、char_decide、group_decision 起步骤过期，底库仍 b51）。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- PATCH（12-25，ZM）：旧格号重录闸逐册轮流读 human／reader 两级时，整本缓存互相清掉，每册都重拉两遍全书（殿本 31 册跑 5 分钟没完）；改成同一工作区的两份并存、核一次内不过期，47 秒写完。
+- cv 钉升 v0.12.43（CV_PIN）。
+
 ## [0.8.175] - 2026-12-25
 
 > 发版说明（GM2）：0.8.175 ＝ 0.8.174＋六笔，主要是**对账误关待审卡的修复**（84c4bc6a）。⚠️ 跑对账（guji pending-settle、执行机上 GUJI_PENDING_SETTLE_S）的机器请升到本版；未升前开着对账会把已撤回的落定当落定、误关待审卡。另：出包前检查（罕见字索引，70cdcd99＋7d84f41c）随本版：出包机缺字体、或罕见字索引对不上发布版时会停单并写明原因，GUJI_INDEX_GATE=0 可临时关；存包前再核内容不符不存包。测试改动（79468ab8）只改用例，不影响行为。各线仍请设 GUJI_DATA_SNAPSHOT=0。
