@@ -1,0 +1,71 @@
+"""硬删人裁统一入口（CV0 12-25）：没有删单号和批准出处就拒删，删时记进作废记录，记录里不写会员号。"""
+import pytest
+
+from guji_manager import hard_delete as H
+from guji_manager.decisions_client import DecisionsClient
+
+
+def test_record_text_needs_ticket_and_approval():
+    assert H.record_text("撤错落字", "GUJI-900", "用户卡 cmsg_x") == "撤错落字｜删单 GUJI-900｜批准 用户卡 cmsg_x"
+    for t, a in ((None, "卡"), ("", "卡"), ("GUJI-900", None), ("GUJI-900", " "), ("ab", "卡卡卡")):
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", t, a)
+
+
+def test_record_refuses_member_ids():
+    for bad in ("member:abc123", "anon: 99", "会员号：12345"):
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", bad, "批准出处")
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", "GUJI-900", bad)
+
+
+def _client(monkeypatch):
+    c = DecisionsClient.__new__(DecisionsClient)
+    sent = []
+    monkeypatch.setattr(c, "_call", lambda method, path, **k: sent.append((path, k.get("body"))) or {"matched": 1, "deleted": 1})
+    return c, sent
+
+
+def test_void_real_delete_refused_without_ticket(monkeypatch):
+    c, sent = _client(monkeypatch)
+    with pytest.raises(H.HardDeleteRefused):
+        c.void("ws1", ids=["e1"], dry_run=False, by="GM2", reason="撤错落字")
+    with pytest.raises(H.HardDeleteRefused):
+        c.void("ws1", ids=["e1"], dry_run=False, by="GM2", reason="撤错落字", ticket="GUJI-900")
+    with pytest.raises(H.HardDeleteRefused):
+        c.void("ws1", ids=["e1"], dry_run=False, reason="撤错落字", ticket="GUJI-900", approval="用户卡")
+    assert sent == []                                   # 拒删时一个请求也没发
+
+
+def test_void_dry_run_unchecked_and_real_delete_records(monkeypatch):
+    c, sent = _client(monkeypatch)
+    c.void("ws1", ids=["e1"], dry_run=True)
+    assert sent[-1][1]["dry_run"] is True
+    c.void("ws1", ids=["e1"], dry_run=False, by="GM2", reason="撤错落字", ticket="GUJI-900", approval="用户卡 cmsg_x")
+    body = sent[-1][1]
+    assert body["reason"] == "撤错落字｜删单 GUJI-900｜批准 用户卡 cmsg_x" and body["by"] == "GM2"
+
+
+def test_ruling_void_apply_refused_without_ticket(monkeypatch):
+    from guji_manager.datastore import ruling_void as RV
+    with pytest.raises(SystemExit) as e:
+        RV.main(["--ws", "ws1", "--u", "04:1", "--by", "GM2", "--reason", "撤错落字原因", "--apply"])
+    assert "删单号" in str(e.value)
+
+
+def test_every_real_void_call_passes_ticket_and_approval():
+    """源码里所有 .void(…dry_run=False…) 调用都带 ticket= 和 approval=：新增硬删入口漏带会在这里红。"""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent / "guji_manager"
+    bad = []
+    for f in root.rglob("*.py"):
+        if f.name in ("decisions_client.py",) or "_cv" in f.parts:
+            continue
+        s = f.read_text(encoding="utf-8")
+        for m in re.finditer(r"\.void\((?:[^()]|\([^()]*\))*\)", s):
+            call = m.group(0)
+            if "dry_run=False" in call and not ("ticket=" in call and "approval=" in call):
+                bad.append(f"{f.name}:{s[:m.start()].count(chr(10)) + 1}")
+    assert not bad, bad

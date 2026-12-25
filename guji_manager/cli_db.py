@@ -443,6 +443,13 @@ def cmd_db(args) -> None:
         raise SystemExit(f"db {args.action} 要 -w <工作区>（或 GUJI_WORKSPACE）")
     if getattr(args, "approve_voids", None):
         os.environ["GUJI_APPROVE_VOIDS"] = args.approve_voids.strip()
+    if getattr(args, "allow_delete", False) and not args.dry_run and args.action in ("push", "sync"):
+        from .hard_delete import HardDeleteRefused, record_text
+        try:                       # 真删库里的文件／台账行：要删单号和批准出处，连同操作人一起记进 imports.actor（CV0 12-25）
+            rec = record_text("db push --allow-delete", args.delete_ticket, args.delete_approval)
+        except HardDeleteRefused as e:
+            raise SystemExit(f"✗ {e}（--delete-ticket 删单号、--delete-approval 批准出处）")
+        os.environ["GUJI_ACTOR"] = f"{os.environ.get('GUJI_ACTOR') or os.environ.get('USER') or '?'}｜{rec}"[:300]
     if args.branch and args.action not in ("branch", "import"):
         # --branch 等于设 GUJI_DATA_BRANCH：数据目录、glyph.db、products、连库都跟着换（core.workspace.central_marker）
         os.environ["GUJI_DATA_BRANCH"] = args.branch
@@ -687,6 +694,8 @@ def add_parser(sub) -> None:
                    help="migrate：工作区里与库不一致的文件以本地为准，迁完成为待推改动")
     p.add_argument("--allow-delete", action="store_true",
                    help="push：允许删库里的文件、只追加台账里的行（确认是真删）")
+    p.add_argument("--delete-ticket", default=None, help="--allow-delete 必给：删单号（记进推库操作者，不写会员号）")
+    p.add_argument("--delete-approval", default=None, help="--allow-delete 必给：批准出处（谁在哪里同意删）")
     p.add_argument("--approve-voids", default=None, metavar="指纹",
                    help="push／sync：这次推库会作废人裁（stale_verdicts.tsv 新增行）时缺省拒推；先 --dry-run 演练看 "
                         "voids 清单，用户点头后带演练报出的 voids.fingerprint 实推（等于设 GUJI_APPROVE_VOIDS）")

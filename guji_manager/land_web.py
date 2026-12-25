@@ -2409,7 +2409,8 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     if undo_ctx:                                 # 整簇撤销：先作废那条 pair 票转成的人裁并读回，再改书文（GM2 12-24）；失败就停，不动书文
         _ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
         if _ids:                                  # 匿名票落字的撤回（--anon-landed）没有要作废的决定行：票行留着读者级，由 voter 闸挡着不再落
-            vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字")
+            vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字",
+                         ticket=f"pair_undo:{len(_ids)}:{_ids[0]}", approval="整簇点选撤销规则（GM2 12-24，同一会员撤销自己的整簇票）")
             res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
             if not vr.get("deleted"):
                 res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
@@ -2460,7 +2461,8 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     ids = [] if undo_ctx else sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
     _all_ok = all(v.get("status") in ("pushed", "committed", "merged") for v in res["book_text"].values())
     if ids and _all_ok and not res.get("readback_errors"):
-        vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）")
+        vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）",
+                     ticket=f"revert:{len(ids)}:{ids[0]}", approval=f"单格撤回（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:100]}）")
         res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
     if undo_ctx and todo and _all_ok and not res.get("readback_errors"):      # 书文读回对了才重开待审卡（GM2 12-24）
         res["card_reopen"] = reopen_cards(ws, text_id, [(vol, c["a"]) for c, vol, *_ in todo], root)
