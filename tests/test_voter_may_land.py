@@ -17,8 +17,12 @@ def vote(**kw):
             "voter": MEM, "ts": 5, **kw}
 
 
-def test_may_land_by_role():
-    assert may_land(vote())                                   # 老票：没有 role，照旧
+def test_may_land_by_role(monkeypatch):
+    monkeypatch.delenv("GUJI_NOROLE_OLD_LAND", raising=False)
+    assert not may_land(vote())                               # 无 role：缺省不落（12-25；新票都带 role）
+    monkeypatch.setenv("GUJI_NOROLE_OLD_LAND", "1")           # 对账落老票的一趟显式放开（GM4）
+    assert may_land(vote())
+    monkeypatch.delenv("GUJI_NOROLE_OLD_LAND")
     assert not may_land(vote(voter=ANON))                     # 12-23：无 role 的匿名号老票暂停自动落（等用户定）
     for role in ("reviewer", "editor", "admin"):
         assert may_land(vote(role=role))
@@ -27,20 +31,22 @@ def test_may_land_by_role():
     assert not may_land(vote(role="admin", voter=ANON))        # 自称 admin 的匿名 voter 不算（必须是会员号）
 
 
-def test_land_web_classify_reader_vote_waits():
+def test_land_web_classify_reader_vote_waits(monkeypatch):
+    monkeypatch.delenv("GUJI_NOROLE_OLD_LAND", raising=False)
     item = {"state": "open", "u": 5}
     why = classify(vote(role="reader"), "001", {"001"}, item, None)
     assert why and "读者票" in why
     assert classify(vote(role="editor"), "001", {"001"}, item, None) is None
-    assert classify(vote(), "001", {"001"}, item, None) is None   # 老票不变
+    assert classify(vote(), "001", {"001"}, item, None)           # 无 role 的票缺省不落（12-25）
 
 
-def test_collect_latest_votes_drops_reader_votes():
+def test_collect_latest_votes_drops_reader_votes(monkeypatch):
+    monkeypatch.delenv("GUJI_NOROLE_OLD_LAND", raising=False)
     rows = [vote(role="reader", a="1:1:1"), vote(role="admin", a="1:1:2", voter=_code("ABCDEFG")), vote(role="anon", voter=ANON, a="1:1:3"),
             vote(a="1:1:4")]
     got, dropped = latest_votes(rows, "b", "r1")
-    assert sorted(v["a"] for v in got) == ["1:1:2", "1:1:4"]
-    assert dropped["读者票（匿名／reader，不自动落字，等 editor 确认）"] == 2
+    assert sorted(v["a"] for v in got) == ["1:1:2"]
+    assert dropped["读者票（匿名／reader，不自动落字，等 editor 确认）"] == 3
 
 
 def test_anon_old_land_switch_and_window(monkeypatch):
@@ -53,6 +59,7 @@ def test_anon_old_land_switch_and_window(monkeypatch):
     assert not may_land(vote(voter=ANON))
     assert anon_old_blocked(vote()) is None                                   # 会员票
     monkeypatch.setenv("GUJI_ANON_OLD_LAND", "1")
+    monkeypatch.setenv("GUJI_NOROLE_OLD_LAND", "1")                           # 无 role 缺省不落（12-25），本测试测匿名老票自己的开关
     assert anon_old_blocked(vote(voter=ANON, ts=W_[0] - 1)) is None
     assert may_land(vote(voter=ANON, ts=W_[1] + 1))
     for t in (W_[0], (W_[0] + W_[1]) // 2, W_[1]):
