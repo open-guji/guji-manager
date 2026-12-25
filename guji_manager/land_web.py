@@ -669,12 +669,13 @@ def is_owner_vote(v: dict) -> bool:
 
 
 def owner_gated_vote(v: dict) -> bool:
-    """要对本人人裁的票：读者票，以及 editor／reviewer／admin 的会员票（用户 12-25 19:48 PT 定「别的会员的票不能盖过他本人的裁定」，缺省开；
-    ``GUJI_STAFF_NO_OVERRIDE_OWNER=0`` 才关，只给回放对照用）。本人的票（is_owner_vote）不受这条管。"""
+    """要对本人人裁的票：读者票；另加 ``GUJI_STAFF_NO_OVERRIDE_OWNER=1`` 时，editor／reviewer／admin 的会员票也一律不盖本人人裁（缺省关）。
+    用户 12-25 20:14Z 在 GM4 项目卡上选「所有书都按最新的走」（cmsg_011JpjHKnSssr3vWRrBWnBVd1zyy2ahDqKuEWCisinhzZh）：editor 票与本人裁定不同时按时间最新的一票走，
+    取代 19:48Z 那条；所以缺省不拦 staff 票，由 classify 的「票早于已有人裁，让位」按时间判（用户后投盖会员先投，会员后投盖用户先投）。"""
     if is_reader_vote(v):
         return True
     from .voter import STAFF_ROLES
-    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") != "0" and v.get("role") in STAFF_ROLES
+    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") == "1" and v.get("role") in STAFF_ROLES
 
 
 def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
