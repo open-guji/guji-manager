@@ -1,2 +1,0 @@
-- 换包路上几道闸「读不到只记一句就放过」改成读不到就不放：异体分类器未验收（pair_clf）闸读不到新包信号时，凡与旧书文不同的包字一律不落、保旧字或 □ 并单列清单（`pair_clf_unread_volNN.tsv`）；排除名单清空旧字检查、保旧页后核编号账、人裁挂空核对读不到或出错时拦换包。统一放行口 `GUJI_SWAP_GATE_UNREAD_OK=理由`（理由必填）。
-- 修：pair_clf 与排除名单两道闸以前只看 `<工作区>/products/<册>`，设了 `GUJI_PRODUCTS_DIR` 的机器上悄悄整道跳过；现在两处都先认 `GUJI_PRODUCTS_DIR`。
