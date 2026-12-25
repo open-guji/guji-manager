@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .human_follow import nonchar_ruled as _nc_ruled
 from .review import pending_items as P
 
 EXPORT_TIMEOUT = 900
@@ -434,7 +435,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
     _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm,
-                                   tops=B.pack_top_chars(ws, ch), same=same, ruled=_ruled)
+                                   tops=B.pack_top_chars(ws, ch), same=same, ruled=_ruled | _nc_ruled(ws, ch, new_c))
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}

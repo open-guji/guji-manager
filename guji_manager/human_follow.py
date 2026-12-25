@@ -96,3 +96,100 @@ def rehung_ok(evidence, decision_valid: bool, cause: str) -> bool:
         except Exception:  # noqa: BLE001
             return False
     return bool((evidence or {}).get("rebind_from")) and bool(decision_valid)
+
+
+#: 用户（本人／会员）投的「非字」票：切坏／认不出／残坏。AI 字在这类票之后不落，除非这页之后重切过（GM3 12-25，协调者定：所有 AI 落字路径同一判断）
+NONCHAR_TICKET_KINDS = ("seg_defect", "unrec", "damaged")
+
+
+def ledger_recut_after(vol: str, page: int | None, ts: str) -> bool:
+    """这一页在 ts 之后重切过（账里 ts 之后有一行切分指纹和之前的现行行不同）。读不到账／页＝False（按没重切算，保守）。"""
+    try:
+        import importlib
+        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
+        lb = importlib.import_module("guji_manager.uid.ledger")
+        led = _ledger(lb.ledger_book_name(str(vol)))
+        if led is None or page is None:
+            return False
+        rows = [d for d in led.lines if int(d["page"]) == int(page) and not lb.is_view(d)]
+        before = [d for d in rows if str(d.get("ts") or "") <= ts]
+        after = [d for d in rows if str(d.get("ts") or "") > ts]
+        if not after:
+            return False
+        base = str((before[-1] if before else {}).get("cells_sha") or "").split("+", 1)[0]
+        return any(str(d.get("cells_sha") or "").split("+", 1)[0] != base for d in after)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def nonchar_ticket_block(v: dict, nc_prior: dict, recut=None) -> str | None:
+    """同 u 有用户切坏／认不出／残坏票、且票之后这一页没重切过：AI 字不落，留待审（只认字票的闸漏了这三种）。返回原因或 None。"""
+    key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
+    recut = recut or ledger_recut_after
+    for t in (nc_prior or {}).get(key) or ():
+        if not recut(v.get("_vol"), t.get("page"), t.get("ts") or ""):
+            return f"同 u 有用户「{t['kind']}」票（{str(t.get('ts') or '')[:10]}）且之后没有重切，AI 字不落，留待审"
+    return None
+
+
+def nonchar_tickets_local(data: Path, vol: str) -> dict[tuple, list]:
+    """本机决定表里每个（册, u）的用户非字票 [{kind, ts, page}]（level=human／reader，不论确认与否；各册名写法都读）。collect／换包用。"""
+    out: dict[tuple, list] = {}
+    last_char: dict[tuple, str] = {}
+    for f, _b in spelling_files(data, vol):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if r.get("level") not in ("human", "reader") or not isinstance(r.get("u"), int):
+                continue
+            if r.get("kind") == "confirm" and isinstance(r.get("value"), str) and r["value"].strip():
+                k_ = (vol, int(r["u"]))                                  # 用户后来点了字：取用户最新一票，旧非字票不再拦
+                last_char[k_] = max(last_char.get(k_, ""), str(r.get("ts") or ""))
+                continue
+            if r.get("kind") not in NONCHAR_TICKET_KINDS:
+                continue
+            parts = str(r.get("cell_key") or "").split(":")
+            try:
+                page = int(parts[1])
+            except (IndexError, ValueError):
+                page = None
+            out.setdefault((vol, int(r["u"])), []).append({"kind": r["kind"], "ts": r.get("ts") or "", "page": page})
+    return drop_superseded(out, last_char)
+
+
+def drop_superseded(tickets: dict, last_char: dict) -> dict:
+    """用户在非字票之后又点了字（任一 level=human／reader 的 confirm 带字，ts 更晚）：以点的字为准，这张非字票不再拦 AI。"""
+    out = {}
+    for k, ts in tickets.items():
+        keep = [t for t in ts if str(t.get("ts") or "") >= str(last_char.get(k, ""))]
+        if keep:
+            out[k] = keep
+    return out
+
+
+def nonchar_held_cells(data: Path, vol: str, char_doc: dict, cells, recut=None) -> dict[str, str]:
+    """``cells``（现格号集合）里，同 u 有用户非字票且之后没重切的格 → {格: 原因}。collect 的 AI 落字、换包填 □ 共用。"""
+    tk = nonchar_tickets_local(data, vol)
+    if not tk:
+        return {}
+    want = set(cells)
+    out: dict[str, str] = {}
+    for p_ in char_doc.get("pages", []):
+        for col in p_.get("columns", []):
+            for c in col.get("cells", []):
+                if c.get("a") in want and isinstance(c.get("u"), int):
+                    why = nonchar_ticket_block({"_vol": vol, "u": c["u"]}, tk, recut)
+                    if why:
+                        out[c["a"]] = why
+    return out
+
+
+def nonchar_ruled(ws, vol: str, new_char: dict) -> set:
+    """换包填 □ 用：同 u 有用户切坏／认不出／残坏票且之后没重切的新格号（并进 fill_pending_blanks 的 ruled，不填首选字）。读不到＝空集。"""
+    try:
+        from .datastore.workcopy import data_dir
+        cells = [c.get("a") for p_ in new_char.get("pages", []) for col in p_.get("columns", []) for c in col.get("cells", []) if c.get("a")]
+        return set(nonchar_held_cells(data_dir(ws), str(vol), new_char, cells))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return set()

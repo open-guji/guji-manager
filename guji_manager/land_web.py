@@ -1152,7 +1152,10 @@ def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dic
 
 
 #: 用户（本人／会员）投的「非字」票：切坏／认不出／残坏。不是字，但表明这格有问题；AI 字在这类票之后不落，除非切分已重切（GM3 12-25，CV0／协调者令）
-NONCHAR_TICKET_KINDS = ("seg_defect", "unrec", "damaged")
+from .human_follow import NONCHAR_TICKET_KINDS  # noqa: E402,F401
+
+
+from .human_follow import drop_superseded, ledger_recut_after, nonchar_ticket_block  # noqa: E402,F401  共用判断（collect／换包同一把尺）
 
 
 def nonchar_tickets_by_u(db, ws: str, us, names=None) -> dict[tuple, list]:
@@ -1160,9 +1163,10 @@ def nonchar_tickets_by_u(db, ws: str, us, names=None) -> dict[tuple, list]:
     if names is None:
         names = book_names(db, ws)
     out: dict[tuple, list] = {}
-    ks = ",".join("'%s'" % k for k in NONCHAR_TICKET_KINDS)
+    ks = ",".join("'%s'" % k for k in (*NONCHAR_TICKET_KINDS, "confirm"))
+    last_char: dict[tuple, str] = {}
     for ch in chunks(sorted(us)):
-        sql = ("SELECT u, book, kind, ts, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision "
+        sql = ("SELECT u, book, kind, ts, value AS val, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision "
                f"WHERE ws = ? AND level IN ('human', 'reader') AND kind IN ({ks}) AND u IN ({','.join('?' * len(ch))})")
         for r in q(db, sql, [ws, *ch]):
             parts = str(r.get("k") or "").split(":")
@@ -1172,38 +1176,12 @@ def nonchar_tickets_by_u(db, ws: str, us, names=None) -> dict[tuple, list]:
                 page = int(parts[1])
             except (IndexError, ValueError):
                 page = None
+            if r["kind"] == "confirm":               # 用户后来点了字：取用户最新一票，旧非字票不再拦（KX 12-25 查出 u4622 12-18 点「丘」被漏）
+                if str(r.get("val") or "").strip():
+                    last_char[(vol, int(r["u"]))] = max(last_char.get((vol, int(r["u"])), ""), str(r.get("ts") or ""))
+                continue
             out.setdefault((vol, int(r["u"])), []).append({"kind": r["kind"], "ts": r.get("ts") or "", "page": page})
-    return out
-
-
-def ledger_recut_after(vol: str, page: int | None, ts: str) -> bool:
-    """这一页在 ts 之后重切过（账里 ts 之后有一行切分指纹和之前的现行行不同）。读不到账／页＝False（按没重切算，保守）。"""
-    try:
-        import importlib
-        _ledger = importlib.import_module("guji_manager.cell_ref")._ledger
-        lb = importlib.import_module("guji_manager.uid.ledger")
-        led = _ledger(lb.ledger_book_name(str(vol)))
-        if led is None or page is None:
-            return False
-        rows = [d for d in led.lines if int(d["page"]) == int(page) and not lb.is_view(d)]
-        before = [d for d in rows if str(d.get("ts") or "") <= ts]
-        after = [d for d in rows if str(d.get("ts") or "") > ts]
-        if not after:
-            return False
-        base = str((before[-1] if before else {}).get("cells_sha") or "").split("+", 1)[0]
-        return any(str(d.get("cells_sha") or "").split("+", 1)[0] != base for d in after)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def nonchar_ticket_block(v: dict, nc_prior: dict, recut=None) -> str | None:
-    """同 u 有用户切坏／认不出／残坏票、且票之后这一页没重切过：AI 字不落，留待审（只认字票的闸漏了这三种）。返回原因或 None。"""
-    key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
-    recut = recut or ledger_recut_after
-    for t in (nc_prior or {}).get(key) or ():
-        if not recut(v.get("_vol"), t.get("page"), t.get("ts") or ""):
-            return f"同 u 有用户「{t['kind']}」票（{str(t.get('ts') or '')[:10]}）且之后没有重切，AI 字不落，留待审"
-    return None
+    return drop_superseded(out, last_char)
 
 
 def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list,

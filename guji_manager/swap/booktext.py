@@ -41,6 +41,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..human_follow import nonchar_ruled as _nc_ruled
 from ..formats.guji_format import effective_source
 from ..util import vcs
 from ..util.geom import iou_xyxy
@@ -2451,7 +2452,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
         fill_detail = []
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
-                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled, detail=fill_detail)
+                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled | _nc_ruled(ws, chapter, new_char), detail=fill_detail)
         if filled:
             chars["pending_first_choice"] = filled
         if ref_only:

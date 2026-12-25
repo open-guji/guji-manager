@@ -427,3 +427,34 @@ def test_ai_vote_blocked_by_user_nonchar_ticket_unless_recut():
     assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, slow2, rows2, nc, lambda vol, pg, ts: True) is True       # 之后重切过：照常
     assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, Counter(), [], {}, None) is True                          # 没有非字票：不拦
     assert L.nonchar_ticket_block({"_vol": "4", "u": 1}, nc) is None                                                         # 别的 u 不受影响
+
+
+def test_nonchar_held_cells_shared_by_collect_and_swap(tmp_path):
+    """collect／换包共用 nonchar_held_cells：有用户非字票且没重切的格被拦，重切后放，别的 u 不受影响（GM3 12-25）。"""
+    import json
+    from guji_manager import human_follow as H
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "seg_defect", "level": "human", "u": 7, "cell_key": "4:3:1:2", "ts": "2026-12-20T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "u": 8, "cell_key": "4:3:1:3", "ts": "2026-12-20T00:00:00Z", "value": "字"},
+            {"kind": "unrec", "level": "ai", "u": 9, "cell_key": "4:3:1:4", "ts": "2026-12-20T00:00:00Z"}]
+    (d / "4.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    doc = {"pages": [{"columns": [{"cells": [{"a": "3:1:2", "u": 7}, {"a": "3:1:3", "u": 8}, {"a": "3:1:4", "u": 9}]}]}]}
+    got = H.nonchar_held_cells(tmp_path, "4", doc, ["3:1:2", "3:1:3", "3:1:4"], recut=lambda v, p, t: False)
+    assert list(got) == ["3:1:2"]                       # 只有 u7（人级非字票）；u8 是字票、u9 是 AI 级
+    assert H.nonchar_held_cells(tmp_path, "4", doc, ["3:1:2"], recut=lambda v, p, t: True) == {}
+
+
+def test_nonchar_ticket_superseded_by_later_user_char(tmp_path):
+    """用户非字票之后又点了字（人裁／读者票带字）：取最新一票，旧非字票不再拦；点字在票之前不算（GM3 12-25，KX 康熙03 u4622）。"""
+    import json
+    from guji_manager import human_follow as H
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "seg_defect", "level": "reader", "u": 4622, "cell_key": "3:23:7:23", "ts": "2026-12-10T20:00:00Z"},
+            {"kind": "confirm", "level": "human", "u": 4622, "cell_key": "3:23:7:23", "ts": "2026-12-18T01:00:00Z", "value": "丘"},
+            {"kind": "confirm", "level": "human", "u": 5, "cell_key": "3:1:1:1", "ts": "2026-12-01T00:00:00Z", "value": "字"},
+            {"kind": "unrec", "level": "human", "u": 5, "cell_key": "3:1:1:1", "ts": "2026-12-10T00:00:00Z"}]
+    (d / "3.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    got = H.nonchar_tickets_local(tmp_path, "3")
+    assert (("3", 4622) not in got) and (("3", 5) in got)

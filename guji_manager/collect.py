@@ -2069,6 +2069,13 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     # 查不了就这批 AI 字全不落（人裁查不到就放行正是要防的事），下一趟再收
                     notes.append(f"AI 落字前查按 u 的人裁／读者票失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收")
                     _pin_held = {k: "" for k in ai}
+                try:        # 用户切坏／认不出／残坏票之后没重切的格：AI 字不落（GM3 12-25，与 land-web 同一判断函数）
+                    from .human_follow import nonchar_held_cells
+                    _nc_held = nonchar_held_cells(data_dir(ws), ch, char, [k for k in ai if k not in _pin_held])
+                except Exception as e:  # noqa: BLE001
+                    notes.append(f"AI 落字前查用户非字票失败（{type(e).__name__}: {str(e)[:150]}），这批 AI 字全不落，下一趟再收")
+                    _nc_held = {k: "" for k in ai}
+                ai_stats["nc_held"] = len(_nc_held)
                 ai_stats["pin_held"] = len(_pin_held)
                 for k, v in ai.items():
                     if k in hc or k in want or k in cells:
@@ -2077,6 +2084,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     if k in _pin_held:
                         if _pin_held[k]:
                             notes.append(_pin_held[k])
+                        continue
+                    if k in _nc_held:
+                        if _nc_held[k]:
+                            notes.append(f"AI 裁定 {k}：{_nc_held[k]}")
                         continue
                     if k in hc_skip and ai_blocked_by_skip(k, hc_skip, _ai_ts()):
                         ai_stats["skip_person"] += 1
