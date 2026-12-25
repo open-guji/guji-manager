@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.178] - 2026-12-25
+
+> 发版说明（GM2）：0.8.178 ＝ 0.8.177＋两道推库闸（QTW 12-25 全唐文 085／086／102／115 四册待审卡被小文件覆盖的事故，已从备份还原）：待审条目文件里库里原有的卡本地少了任何一张就拒推并列出少哪些（卡挪到本次推库的别的条目文件不算少）；list_rows／ai_notes 逐行日志一个文件一次被删一半以上（≥20 行）也拒推。确要删才加 --allow-delete（硬删人裁另需删单号和批准出处，见 0.8.177）。我审过并回放了 12-11 起库里待审文件的改动：除每天的自动压缩（usage-monitor-pending-compact，保留每个卡 id）外，只有这四册被覆盖。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- PATCH（12-25，QTW）：推库新闸 `pending_shrink_gate`——待审条目文件（feedback/lists/pending/<书>/<册>.items.jsonl）里库里原有的卡，本地文件里少了任何一张（按卡 id）就拒推并列出少哪些（本地文件被换成只含新卡的小文件、推上去会覆盖整册待审，12-25 全唐文 085／086／102／115 四册 222 条被覆盖）；压缩、追加、关卡都保留 id 不误拦；list_rows、ai_notes 两类逐行日志文件一次被删一半以上（且≥20 行）同样拒推；确要删走 `--allow-delete`。
+- 待审少卡闸补口（GM2 审）：这次推库在别的条目文件里带着的卡（册文件改名、并册）不算丢；判法仍是「少一张就拒」，加用例钉住。
+
 ## [0.8.177] - 2026-12-25
 
 > 发版说明（GM2）：0.8.177 ＝ 0.8.176＋**硬删人裁必须留作废记录**（CV0 12-25）。⚠️ 直接调中心库 /v1/decision/void（作废接口）的脚本，真删（dry_run=false）都要带「删单号」和「批准出处」，原因写进 reason，拼成「原因｜删单 …｜批准 …」；manager 自己的入口（DecisionsClient.void、land-web 两处撤回、ruling_void --ticket／--approval、db push --allow-delete --delete-ticket／--delete-approval）已改好，缺则拒删。记录里不能写会员号、匿名号、cr: 票行号，也不能带裸的长数字（≥9 位）或长十六进制号（≥16 位）；事件号 evt_xx_… 可以，提交号请用 8～10 位短号。Worker 端先只告警，各线换上后 CV0 会改成强制，到时没带的脚本会被拒。各线仍请设 GUJI_DATA_SNAPSHOT=0。
