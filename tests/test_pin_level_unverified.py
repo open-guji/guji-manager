@@ -56,3 +56,21 @@ def test_same_u_other_volume_not_confused():
     q = lambda sql, p: rows if p[1] == 0 else []
     keys = PL.voided_cell_keys("ws", query=q, addr_of_u=lambda b, u: {"25": "34:4:2a", "05": "37:1:7"}[b])
     assert "05:37:1:7" not in keys and "25:34:4:2a" in keys
+
+
+def test_workspace_ai_pins_unions_voided_without_human(monkeypatch, tmp_path):
+    (tmp_path / "workspace.yaml").write_text("id: wsx\n", encoding="utf-8")
+    monkeypatch.setattr(PL, "ai_pin_keys", lambda ws, events_dir=None: frozenset({"01:1:1:1"}))
+    monkeypatch.setattr(PL, "voided_cell_keys", lambda ws, **k: frozenset({"01:2:2:2", "01:3:3:3"}))
+    monkeypatch.setattr(PL, "human_pin_keys", lambda ws, **k: frozenset({"01:3:3:3"}))
+    import guji_manager.datastore.workcopy as WC
+    monkeypatch.setattr(WC, "data_dir", lambda ws: tmp_path)
+    assert PL.workspace_ai_pins(tmp_path) == {"01:1:1:1", "01:2:2:2"}
+    monkeypatch.setattr(PL, "voided_cell_keys", lambda ws, **k: None)
+    assert PL.workspace_ai_pins(tmp_path) == {"01:1:1:1"}
+
+
+def test_vision_source_actor_user_no_level_not_human_truth():
+    from guji_manager.feedback.levels import is_human_truth
+    e = {"actor": "user", "kind": "confirm", "payload": {"v": "confirm", "shape": "字", "source": "vision"}}
+    assert not is_human_truth(e)
