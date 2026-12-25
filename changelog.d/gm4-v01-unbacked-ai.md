@@ -1,1 +1,0 @@
-- `guji launch v01` 首次导出必做一道检查：包里放行、字就是 AI 事件的字、而该 AI 事件没有 basis_class（也没补过依据）的格，一律出 □ 挂待审（pending_reason=ai_unbacked），报告 `_v01/blank_unbacked_ai.tsv`；本人裁定过的不动，读不到中心库就拒绝首发。起因：cv 把 AI 钉直接当已放行写进包（channel=human，无待审卡），`--blank-open-pending` 拦不住（朱楓林集册 2 实测 181 格）。
