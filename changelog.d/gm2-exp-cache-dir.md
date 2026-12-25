@@ -1,1 +1,0 @@
-- jobs：试跑／实验钉的任务单（book_overrides、pin_args、params、glyph_diff、book_code 任一非空）自动用独立缓存目录 `~/.cache/guji-jobs-cache/<书>/exp-<8位哈希>`，不再和常规单共用该书的列图缓存（CV0 令自动、不靠人设；防试跑／实验配置的产物串进常规单的缓存。12-25 纳兰词 172:6 脏列图的真因 CV2 查过：列图不读 seg pin，页戳只比字符串、不核图字节，修法在 cv，由 CV0、CV2 定）。常规单目录不变；
