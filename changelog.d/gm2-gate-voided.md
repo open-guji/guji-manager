@@ -1,0 +1,1 @@
+- 出库闸 glyph_release_gate.check/enforce 加可选 voided_events（voided_events_from_central 读中心库 decision_void_log 未恢复的作废事件）：来源事件已作废的人裁入库不进人裁检查；缺省 None＝老行为，尚未接进 snapshot 调用，等 CV0 点头再接。(GM2 12-25)
