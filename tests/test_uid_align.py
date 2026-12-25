@@ -226,3 +226,17 @@ def test_into_real_char_final_rules(tmp_path):
     # 最终号上有人裁／卡：拒
     r = plan(led, 5, bt, {"5:1:1": "乙"}, cut_boxes=cb, bt_boxes=bb, decided_u={10})
     assert any("人裁" in x for x in r["probs"])
+
+
+def test_into_final_keeps_jump(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10]})])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 30, "into": 11}, {"u": 20, "into": 30}])])   # 20→30→11
+    led = Ledger.load(B, tmp_path)
+    bt = {"5:2:1": (20, "乙")}
+    r = plan(led, 5, bt, {"5:1:1": "乙"}, cut_boxes={"5:1:1": [100, 0, 10, 10]}, bt_boxes={"5:2:1": [100, 0, 10, 10]})
+    assert r["probs"] == [] and r["into_final"] == [("5:2:1", 20, 11)], r["probs"]
+    assert r["map_after"]["5:1:1"] == 11 and r["jump"] == [(20, 11)]
+    led.append(r["lines"])
+    led = Ledger.load(B, tmp_path)
+    assert led.retired()[20]["into"] == 11 and 20 not in led.current().values() and verify(led) == []
