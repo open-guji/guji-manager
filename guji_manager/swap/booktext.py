@@ -1384,6 +1384,13 @@ def _och_get(old_char: dict, addr: str):
     return None
 
 
+def pending_empty_note(pending) -> str | None:
+    """本册读到的待审条目是 0 条：真没有、还是本机没拉条目文件分不出来；0 条时「待审保持现字」和「待审首选字」两步都等于没做（GM2 12-25：同一册本机 0 条干跑 □→字 187、WYG 全取数据 194，差的 7 格就是待审首选字）。"""
+    if isinstance(pending, dict) and pending:
+        return None
+    return "⚠本册读到的待审条目 0 条：没拉条目文件（db pull）时「待审保持现字」「待审首选字」都没做，□→字等数会和有条目的机器不同；请对过中心库待审数"
+
+
 def unread_ok() -> str:
     """换包闸「读不到就不放」的统一放行口：env GUJI_SWAP_GATE_UNREAD_OK=理由（理由必填）。设了才允许闸读不到时只记一行继续；缺省读不到就拦（GM2 12-25，CV4 指出 pair_clf 闸出错静默失效）。"""
     return os.environ.get("GUJI_SWAP_GATE_UNREAD_OK", "").strip()
@@ -2331,6 +2338,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 notes.append(f"⚠异体分类器未验收检查读不到（{_pc_why}）→ 按未验收处理：{len(_held_all)} 格包字不落、保书文现字或 □"
                              + ("：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_all[:8]) if _held_all else "")
                              + "。装好包（GUJI_PRODUCTS_DIR）再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
+    if merge and not strict and (_pe := pending_empty_note(pending)):
+        notes.append(_pe)
     if merge and not strict:
         from ..land_text import pending_in_scope
         ref_only: list = []
