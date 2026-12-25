@@ -69,3 +69,14 @@ def test_every_real_void_call_passes_ticket_and_approval():
             if "dry_run=False" in call and not ("ticket=" in call and "approval=" in call):
                 bad.append(f"{f.name}:{s[:m.start()].count(chr(10)) + 1}")
     assert not bad, bad
+
+
+def test_pair_undo_ticket_has_no_voter_id():
+    """整簇撤销删单号只放条目号，不放票行号（票行号里带投票人号）。"""
+    from guji_manager import land_web as L
+    from guji_manager.hard_delete import record_text
+    ids = ["cr:i:988mhdsvsz:pi_abc123:ABCDEFGH~1798000000000"]
+    tk = L.pair_undo_ticket(ids, {("1", 7): {"item": "pi_abc123"}})
+    assert tk == "pair_undo:1:pi_abc123" and "ABCDEFGH" not in tk
+    assert "ABCDEFGH" not in record_text("原因文字", tk, "批准出处文字")
+    assert L.pair_undo_ticket(ids, {("1", 7): {"item": None, "anon": True}}).startswith("pair_undo:1:")

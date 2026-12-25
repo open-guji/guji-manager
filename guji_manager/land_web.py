@@ -2287,6 +2287,12 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
     return out
 
 
+def pair_undo_ticket(ids: list[str], undo_ctx: dict | None) -> str:
+    """整簇撤销的删单号：``pair_undo:<条数>:<首个条目号>``。只用条目号（pi_…），不用票行号（cr:i:…:<投票人号>~ts 带会员号／匿名号，不进作废记录）。"""
+    items = sorted({str(v.get("item")) for v in (undo_ctx or {}).values() if v.get("item")})
+    return f"pair_undo:{len(ids)}:{items[0] if items else 'anon-batch'}"
+
+
 def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Path = Path.home() / "land-web", ws: str | None = None,
                undo_ctx: dict | None = None, void_extra: bool = False) -> dict:
     """单格撤回：书文改回原字（号不变；cord／实体／标点和落字走同一套 do_book）、作废落下现字的那条 AI 行（void 留档可 restore）、
@@ -2399,8 +2405,13 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     if undo_ctx:                                 # 整簇撤销：先作废那条 pair 票转成的人裁并读回，再改书文（GM2 12-24）；失败就停，不动书文
         _ids = sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
         if _ids:                                  # 匿名票落字的撤回（--anon-landed）没有要作废的决定行：票行留着读者级，由 voter 闸挡着不再落
-            vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字",
-                         ticket=f"pair_undo:{len(_ids)}:{_ids[0]}", approval="整簇点选撤销规则（GM2 12-24，同一会员撤销自己的整簇票）")
+            from .hard_delete import HardDeleteRefused
+            try:                                  # 删单号只放条目号，不放票行号：票行号 cr:i:…:<投票人号>~ts 里带会员号／匿名号，不能进作废记录（GM4 12-25 复核）
+                vr = dc.void(ws, ids=_ids, dry_run=False, by="GM4-pair-undo", reason="整簇点选被同一会员撤销（via=pair_undo）：作废该票，书文改回落前字",
+                             ticket=pair_undo_ticket(_ids, undo_ctx), approval="整簇点选撤销规则（GM2 12-24，同一会员撤销自己的整簇票）")
+            except HardDeleteRefused as e:        # 新闸拒删：停在书文改动之前，只跳过这批，别抛出去让整条命令崩（事件已写，重跑幂等）
+                res["stopped"] = f"作废被硬删闸拒绝（{e}），书文不动；补删单号／批准出处后重跑"
+                return res
             res["void"] = {"ids": _ids, "deleted": vr.get("deleted")}
             if not vr.get("deleted"):
                 res["stopped"] = "作废没有生效（deleted 为空），书文不动；重跑幂等"
@@ -2451,9 +2462,14 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
     ids = [] if undo_ctx else sorted({x["id"] for c, vol, s, rel, char, landing in todo for x in landing})
     _all_ok = all(v.get("status") in ("pushed", "committed", "merged") for v in res["book_text"].values())
     if ids and _all_ok and not res.get("readback_errors"):
-        vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）",
-                     ticket=f"revert:{len(ids)}:{ids[0]}", approval=f"单格撤回（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:100]}）")
-        res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
+        from .hard_delete import HardDeleteRefused
+        try:
+            vr = dc.void(ws, ids=ids, dry_run=False, by="GM2-revert", reason=f"单格撤回：改回改前字，作废落下现字的 AI 行（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:150]}）",
+                         ticket=f"revert:{len(ids)}:{ids[0]}", approval=f"单格撤回（出处 {' '.join(sorted({c['prov'] for c, *_ in todo}))[:100]}）")
+            res["void"] = {"ids": ids, "deleted": vr.get("deleted")}
+        except HardDeleteRefused as e:            # 书文已改回，只是没作废那几行：报出来，别抛（抛了命令中断、结果丢失）
+            res["void_refused"] = f"书文已改回，但硬删闸拒绝作废决定行（{e}）；补删单号／批准出处后用 ruling_void 补作废"
+            print("  ✗ " + res["void_refused"])
     if undo_ctx and todo and _all_ok and not res.get("readback_errors"):      # 书文读回对了才重开待审卡（GM2 12-24）
         res["card_reopen"] = reopen_cards(ws, text_id, [(vol, c["a"]) for c, vol, *_ in todo], root)
     res["applied"] = bool(res.get("void")) and _all_ok and not res.get("readback_errors")
