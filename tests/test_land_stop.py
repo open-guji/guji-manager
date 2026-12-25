@@ -436,3 +436,17 @@ def test_ab_half_default_lands_unless_ab_ok_0(monkeypatch):
     assert LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) is None
     monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", "0")
     assert "先收着" in (LS.ab_blocked(SGZ, "1:1:1b", "𩔖", doc) or "")
+
+
+def test_ab_half_gate_only_covers_scanned_books(monkeypatch):
+    """夹注半格这道只管 COVERED 四本（都已过 CV4 夹注反位扫描 12-24）；以后往 COVERED 加书，须先扫夹注差位再改这里。
+    四本以外的书这道一律不管（不收着也不放）——它们本来就不经这道，缺省改动不会让它们跟着放开。"""
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    assert LS.COVERED == frozenset({"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"})
+    doc = {"pages": [{"columns": [{"cells": [{"a": "1:1:1a", "c": "甲"}, {"a": "1:1:1b", "c": "乙"}]}]}]}
+    for v in ("0", "1", None):
+        if v is None:
+            monkeypatch.delenv("GUJI_LAND_STOP_AB_OK", raising=False)
+        else:
+            monkeypatch.setenv("GUJI_LAND_STOP_AB_OK", v)
+        assert LS.ab_blocked("96mid1ogzk", "1:1:1b", "丙", doc) is None      # 殿本：在名单书里但不在 COVERED
