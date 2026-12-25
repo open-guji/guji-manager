@@ -8,3 +8,5 @@
 #   批名写进来后要等下一版 manager 发出才生效（执行机跟随 manager 版本）。超过 30 格或甲／乙类刻形批仍交 GM3 核。
 kx-jz-wenyi04-1224a
 kx-jz-wenyi04-1224b
+kx-jz-wenyi-1225a
+kx-jz-wenyi-1225b
