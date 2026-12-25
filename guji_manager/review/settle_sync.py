@@ -580,6 +580,40 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
    AND e.kind IN (SELECT value FROM json_each(?))"""
 
 
+_RETRACT_SQL = """SELECT e.u, COALESCE(json_extract(e.extra, '$._ev.target.key'), e.cell_key) AS k, e.ts
+  FROM text_decision e
+ WHERE e.ws = ? AND e.u IN (SELECT value FROM json_each(?))
+   AND e.unit = 'cell' AND e.kind = 'skip'
+   AND COALESCE(json_extract(e.extra, '$.retract'), json_extract(e.extra, '$._ev.p.retract'), 0) IN (1, 'true')"""
+
+
+def drop_retracted(events: list[dict], retracts: list[tuple]) -> list[dict]:
+    """被之后的「撤回」盖掉的落定裁定不算落定（SJ 12-25：认不出 unrec 已被 SJ-back-1130 retract 撤回、退回待审，
+    对账仍拿它关了 17 张卡）。撤回＝同 u、同格键、更晚的 kind=skip＋retract 行；事件比撤回晚（撤回后又重新裁定）照算。
+    所有裁定类型一视同仁。``retracts``：[(u, key, ts)]；ts 缺＝不比时间，按撤回在先处理不了，保守不丢事件。"""
+    if not retracts:
+        return events
+    def _nk(k) -> str:
+        k = str(k or "")
+        a, _, rest = k.partition(":")
+        return (str(int(a)) if a.isdigit() else a) + (":" + rest if rest else "")      # 册段 '022'／'22' 按数字对
+
+    last: dict[tuple, str] = {}
+    for u, k, ts in retracts:
+        if u is None or not k or not ts:
+            continue
+        key = (int(u), _nk(k))
+        if str(ts) > last.get(key, ""):
+            last[key] = str(ts)
+    out = []
+    for e in events:
+        rt = last.get((int(e["u"]), _nk(e.get("key")))) if e.get("u") is not None else None
+        if rt and str(e.get("ts") or "") <= rt:
+            continue
+        out.append(e)
+    return out
+
+
 def _vision_only_event(rest) -> bool:
     """``rest`` 是 _EV_SQL 在 plevel 之后的列：[0] 字、[2] 事件载荷 p（JSON）、[11] extra.basis。"""
     from ..ai_hold import vision_only_unbacked
@@ -640,6 +674,11 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                      and (o["id"] == note or str(o["id"]).startswith(note + "_"))]
             if cands:
                 e["pick_ts"] = max(cands)
+    rts: list[tuple] = []
+    for i in range(0, len(us), chunk):
+        for r in conn.execute(_RETRACT_SQL, (ws, json.dumps(us[i:i + chunk]))).fetchall():
+            rts.append((r[0], r[1], r[2]))
+    out = drop_retracted(out, rts)
     _stamp_voted(conn, ws, out)
     return out
 
