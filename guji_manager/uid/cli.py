@@ -481,6 +481,83 @@ def cmd_retire_into(a) -> None:
         sys.exit(1)
 
 
+def cmd_retarget_into(a) -> None:
+    """改并入目标：已记 into 的旧 u 改并到另一个现行 u（并错了目标，后汉书 11:201 等，12-25 CV0）。缺省干跑，列新旧两边 u 的人裁／用户票／读者票／开着的卡
+    （按书＋册＋u；level 非 ai 都算）：有就停（退出码 1，不写）；没有也要过和 align-page 同一道写闸才许 --write。``--scan``：只列现有并号里字对不上的。"""
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    if a.scan:
+        return _scan_into(a, led)
+    if not a.pairs:
+        sys.exit("✗ 要给 旧u:新u（或 --scan）")
+    try:
+        pairs = [tuple(int(x) for x in p.split(":")) for p in a.pairs]
+    except ValueError:
+        sys.exit("✗ 参数写成 旧u:新u，如 35500:35501")
+    ret = led.retired()
+    probs = [f"u{o} 现在不是并入记录（{ret.get(o)}），用 retire-into" for o, _ in pairs if "into" not in ret.get(o, {})]
+    d, p2 = retire_into_line(led, pairs, why=a.why or "改并入目标", by=a.by)
+    probs += p2
+    for p in probs:
+        print(f"⚠ {p}", file=sys.stderr)
+    if d is None or probs:
+        sys.exit(1)
+    us = sorted({u for pr in pairs for u in pr} | {int(ret[o]["into"]) for o, _ in pairs})
+    dec, cards = _decided_and_cards(a.book, us)
+    for x in d["lineage"]:
+        print(f"u{x['u']}（原并入 {x['was']}）→ 改并入 u{x['into']}（现 {led.cell_of(x['into'])}）")
+    if dec or cards:
+        print(f"✗ 新旧两边 u 上有人裁／用户票／读者票 {sorted(dec)}、开着的卡 {[(i, u, c) for i, u, c, _ in cards]}：停下，报总管和 CV0，不写", file=sys.stderr)
+        sys.exit(1)
+    print("新旧两边 u 上没有人裁、用户票、读者票、开着的卡。")
+    if not a.write:
+        print("（干跑；写要等这批页获准换，并过写闸 GUJI_ALIGN_PAGE_WRITE_OK）")
+        return
+    if not os.environ.get("GUJI_ALIGN_PAGE_WRITE_OK", "").strip():
+        sys.exit("✗ 写账要等用户点头：设 GUJI_ALIGN_PAGE_WRITE_OK=<答复的出处>（同 align-page 写闸，GM2 12-25，总管令）")
+    led.append([d])
+    errs = verify(Ledger.load(a.book))
+    print(json.dumps({"写": 1, "改": len(d["lineage"]), "verify": errs[:5]}, ensure_ascii=False))
+    if errs:
+        sys.exit(1)
+
+
+def _scan_into(a, led) -> None:
+    """列现有并号里并错目标的嫌疑：书文里旧 u 那格的字 ≠ 目标 u 现址那格的书文字，且目标同列附近有同字的现行格（只列，不写）。"""
+    from . import booktext
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    cell_of_u, ch_of = {}, {}
+    for pg in r[0].get("pages") or []:
+        for col in pg.get("columns") or []:
+            for x in col.get("cells") or []:
+                ch_of[x["a"]] = x.get("c")
+                if isinstance(x.get("u"), int):
+                    cell_of_u[x["u"]] = x["a"]
+    cur_u = {u: k for k, u in led.current().items()}
+    n = bad = 0
+    for o, rr in sorted(led.retired().items()):
+        if "into" not in rr or o not in cell_of_u:
+            continue
+        n += 1
+        oa, tk = cell_of_u[o], cur_u.get(rr["into"])
+        if tk is None:
+            continue
+        ta = tk.split(":", 1)[1]
+        oc, tc = ch_of.get(oa), ch_of.get(ta)
+        if oc in (None, "", "□") or tc in (None, "", "□") or oc == tc:
+            continue
+        pg_, col_ = ta.split(":")[0], ta.split(":")[1]
+        near = [(k.split(":", 1)[1], u) for k, u in led.current().items() if k.split(":")[1] == pg_ and k.split(":")[2] == col_ and ch_of.get(k.split(":", 1)[1]) == oc]
+        bad += 1
+        print(f"u{o}（书文 {oa}「{oc}」）并入 u{rr['into']}（{ta}「{tc}」）字不同；同列有同字现行格 {near[:3]}")
+    print(f"书文在用的并入号 {n} 个，字不同 {bad} 个（只列，没写）")
+
+
 def cmd_adopt(a) -> None:
     """以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号，12-22）。缺省只试算；--write 追加行并读回核对。"""
     from . import adopt as _ad
@@ -1059,6 +1136,16 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("pairs", nargs="+", metavar="旧u:新u", help="如 26626:34455（可多对）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
     q.add_argument("--write", action="store_true", help="真写（只追加一行册级记录 page=0）；推库另跑 db push --only feedback/uid/<册>.jsonl")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("retarget-into", help="改并入目标：已并入的旧 u 改并到另一个现行 u（缺省干跑，列新旧两边的人裁／票／开卡，有就停；--scan 只列并错嫌疑）")
+    q.add_argument("book", help="cv 册（如 11）")
+    q.add_argument("pairs", nargs="*", metavar="旧u:新u", help="如 35500:35501（可多对）")
+    q.add_argument("--why", default="", help="说明，记进账行")
+    q.add_argument("--by", default=None, help="经手人")
+    q.add_argument("--scan", action="store_true", help="只列现有并号里书文字对不上的（要 --book-text）")
+    q.add_argument("--book-text", default=None, metavar="仓")
+    q.add_argument("--write", action="store_true", help="写（要过写闸 GUJI_ALIGN_PAGE_WRITE_OK）")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("adopt-book-text", help="以 book-text 为准补登书侧新发的 u 与退役（撤回换包后账缺号：新号格、被顶掉的旧号去向、u_retired）；缺省只试算")
@@ -1993,7 +2080,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

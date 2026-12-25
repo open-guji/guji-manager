@@ -149,3 +149,43 @@ def test_clean_alias_drops_retired(tmp_path):
     led.append([out[0][0]])
     led = Ledger.load(B, tmp_path)
     assert clean_lines(led) == []
+
+
+def _two_cols(tmp_path, off2):
+    led = Ledger.load(B, tmp_path)
+    m, bx = {}, {}
+    for c in (2, 3, 4):
+        for r in (1, 2, 3):
+            m[f"{B}:5:{c}:{r}"] = c * 10 + r
+            bx[f"{B}:5:{c}:{r}"] = [c * 300, r * 100, 50, 50]
+    led.append([make_line(B, 5, "S", m, boxes=bx)])
+    chars = {2: "甲乙丙", 3: "丁戊己", 4: "庚辛壬"}
+    bt = {f"5:{c}:{r}": (c * 10 + r, chars[c][r - 1]) for c in (2, 3, 4) for r in (1, 2, 3)}
+    # 书文框：第 2 列旧图坐标（整页平移 +100 到新图），第 3 列
+    bb = {f"5:{c}:{r}": [c * 300 - (0 if c == 3 else 100) + (off2 if c == 3 else 0), r * 100, 50, 50] for c in (2, 3, 4) for r in (1, 2, 3)}
+    new_c = {2: 1, 3: 2, 4: 3}                      # 新包列号小 1
+    cb = {f"5:{new_c[c]}:{r}": [c * 300, r * 100, 50, 50] for c in (2, 3, 4) for r in (1, 2, 3)}
+    pk = {f"5:{new_c[c]}:{r}": chars[c][r - 1] for c in (2, 3, 4) for r in (1, 2, 3)}
+    return led, bt, bb, cb, pk
+
+
+def test_per_column_shift_ok_and_bad(tmp_path):
+    led, bt, bb, cb, pk = _two_cols(tmp_path, 0)           # 第 2 列需 +100，第 3 列已是新图坐标（0）
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and len(r["pairs"]) == 9, r["probs"]
+    led, bt, bb, cb, pk = _two_cols(tmp_path / "x", 60)     # 第 3 列偏 60：既不像整页 +100 也不像 0
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert any("既不接近" in x for x in r["probs"])
+
+
+def test_retarget_into(tmp_path):
+    from guji_manager.uid.cli import retire_into_line
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11, f"{B}:5:2:3": 12})])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 20, "into": 10}])])
+    led = Ledger.load(B, tmp_path)
+    d, probs = retire_into_line(led, [(20, 11)], why="改并入目标")
+    assert probs == [] and d["lineage"][0]["into"] == 11 and d["lineage"][0]["was"] == "into:10"
+    led.append([d])
+    led = Ledger.load(B, tmp_path)
+    assert led.retired()[20]["into"] == 11 and verify(led) == []

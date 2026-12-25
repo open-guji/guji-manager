@@ -88,6 +88,7 @@ def _cols(cells: dict[str, str]) -> dict[int, list[tuple[str, str]]]:
 
 SHIFT_TOL = 4.0      # 整页平移后配对格中心偏差中位数上限（像素）；后汉书 28:115 实测 0.5，CV0 量 24 页 <2；可用 shift_tol 调
 IOU_MIN = 0.5
+COL_TOL = 12.0       # 列平移量与「整页平移」或「0」的最大差（像素，横纵绝对差之和）
 
 
 def _iou(a, b) -> float:
@@ -114,7 +115,43 @@ def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]]):
     ds = [(_ctr(new_boxes[k])[0] - _ctr(bt_boxes[a])[0], _ctr(new_boxes[k])[1] - _ctr(bt_boxes[a])[1])
           for a, k in anchors if a in bt_boxes and k in new_boxes]
     dx, dy = (_median([d[0] for d in ds]), _median([d[1] for d in ds])) if ds else (0.0, 0.0)
-    moved = {a: [b[0] + dx, b[1] + dy, b[2], b[3]] for a, b in bt_boxes.items()}
+    # 平移按列算（CV0 12-25）：每列的平移量只能接近整页平移量，或接近 0（这列书文框本来就是新图坐标）；两样都不像整页拒。
+    # 一列里配得上的锚格太少（<3）算不稳：整页平移量、0 两个候选各试一次，只有一个配得上才用，否则整页拒。
+    percol: dict[str, list] = {}
+    for a, k in anchors:
+        if a in bt_boxes and k in new_boxes:
+            percol.setdefault(a.split(":")[1], []).append((_ctr(new_boxes[k])[0] - _ctr(bt_boxes[a])[0], _ctr(new_boxes[k])[1] - _ctr(bt_boxes[a])[1]))
+    probs: list[str] = []
+    cols: dict[str, list[str]] = {}
+    for a in bt_boxes:
+        cols.setdefault(a.split(":")[1], []).append(a)
+
+    def _fit(cs, off) -> int:
+        n = 0
+        for a in cs:
+            b = bt_boxes[a]
+            m = [b[0] + off[0], b[1] + off[1], b[2], b[3]]
+            n += any(_iou(m, nb) >= IOU_MIN for nb in new_boxes.values())
+        return n
+
+    off: dict[str, tuple] = {}
+    for c, cs in cols.items():
+        v = percol.get(c, [])
+        if len(v) >= 3:
+            o = (_median([d[0] for d in v]), _median([d[1] for d in v]))
+            if min(abs(o[0] - dx) + abs(o[1] - dy), abs(o[0]) + abs(o[1])) > COL_TOL:
+                probs.append(f"第 {c} 列平移量 ({o[0]:.0f},{o[1]:.0f}) 既不接近整页平移 ({dx:.0f},{dy:.0f}) 也不接近 0：整页拒")
+            off[c] = o
+        else:
+            ok = [o for o in ((dx, dy), (0.0, 0.0)) if _fit(cs, o) * 2 >= len(cs)]
+            if len(ok) == 2 and abs(dx) + abs(dy) <= COL_TOL:
+                ok = ok[:1]                       # 整页平移本来就≈0，两个候选是同一个
+            if len(ok) != 1:
+                probs.append(f"第 {c} 列锚格太少算不稳，整页平移量与 0 两个候选{'都' if ok else '都不'}配得上：整页拒")
+                off[c] = (dx, dy)
+            else:
+                off[c] = ok[0]
+    moved = {a: [b[0] + off[a.split(":")[1]][0], b[1] + off[a.split(":")[1]][1], b[2], b[3]] for a, b in bt_boxes.items()}
     cand = sorted(((_iou(moved[a], nb), a, k) for a in moved for k, nb in new_boxes.items()), reverse=True)
     pairs, ua, uk = [], set(), set()
     for io, a, k in cand:
@@ -131,7 +168,7 @@ def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]]):
             if nb[0] <= cx <= nb[0] + nb[2] and nb[1] <= cy <= nb[1] + nb[3]:
                 cover[a] = k
                 break
-    return pairs, (dx, dy), _median(res), cover
+    return pairs, (dx, dy), _median(res), cover, probs
 
 
 def _nb_paired(a: str, A: dict, p_of_a: dict) -> bool:
@@ -209,9 +246,10 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     if pos_mode:
         anchors = [(a, k) for a, k in pairs if _real(bt_chars.get(a)) and bt_chars.get(a) == pack_chars.get(k)] or pairs
         bb = {a: b for a, b in bt_boxes.items() if a in bt_cells}
-        npairs, sh, med, cover = pos_pairs(bb, {k: v for k, v in cut_boxes.items() if k in pack_chars}, anchors)
+        npairs, sh, med, cover, cprobs = pos_pairs(bb, {k: v for k, v in cut_boxes.items() if k in pack_chars}, anchors)
         if not npairs or med > shift_tol:
             probs.append(f"整页平移后配对格中心偏差中位数 {med:.1f}px > {shift_tol}px（平移 {sh[0]:.0f},{sh[1]:.0f}）：框对不上，整页拒")
+        probs += cprobs
         pairs = npairs
         shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}
     p_of_a = {}
