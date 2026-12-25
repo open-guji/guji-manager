@@ -648,6 +648,23 @@ def _uid_page_sha(book: str, a: str) -> str | None:
         return None
 
 
+def pack_cell_id_of_u(ws: str, book: str, u) -> str | None:
+    """唯一的「册＋u → 包里格 id」换算（CV0 12-25）：u 经身份账现行行取格号（备选列＝备选号），再加产物目录名作前缀；
+    没 u、册没账、账里没这个 u、读的包不是现行 main、备选列但账这页不是备选切法 → None（停，不取邻格，不退回书文地址）。"""
+    if u is None:
+        return None
+    led = _uid_ledger(book)
+    if led is None:
+        return None
+    a = led.get(int(u))
+    d = _pack_vol_dir(ws, book)
+    if not a or d is None:
+        return None
+    if _alt_col_of(d, a) and "@alt" not in (_uid_page_sha(book, a) or ""):
+        return None
+    return f"{d.name}:{a}"
+
+
 def _alt_col_of(d, a: str) -> bool:
     """格 ``a``（页:列:格，不带册号）所在列在包里是不是改用备选切法的列。读不到页＝False（不影响没有备选的册）。"""
     try:
