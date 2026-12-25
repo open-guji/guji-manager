@@ -328,14 +328,22 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
 _ID_OK = __import__("re").compile(r"^[A-Za-z0-9_.:~-]{1,80}$")
 
 
-def safe_event_id(batch: str, seq: int) -> str:
+def content_fp(old_id: str, cls: str, ai: str) -> str:
+    """补写件的内容指纹（老事件 id＋依据类别＋AI 字）。序号来自本机镜像的 latest_seq，别的会话也往同一批写，会撞号，库按同 id 静默忽略（MJ 12-25 脉经 13 格）；
+    id 里带这个指纹后，不同内容不会同号，同内容重写＝同 id（幂等）。"""
+    import hashlib
+    return hashlib.sha1(f"{old_id}|{cls}|{ai}".encode("utf-8")).hexdigest()[:8]
+
+
+def safe_event_id(batch: str, seq: int, fp: str | None = None) -> str:
     """补写件的事件 id：``evt_<批>_<序号>`` 合接口规则就照旧；不合（批名含汉字或太长）改成 ``evt_h<批名 sha1 前 12 位>~basis_<序号>``，
     同一批同一序号重跑 id 不变。批名（batch 字段）和 supplement_of 照旧指向老批，撤批连带撤补写仍按 batch／supplement_of 认，不靠 id。"""
-    eid = f"evt_{batch}_{seq:06d}"
+    sfx = f"-{fp}" if fp else ""
+    eid = f"evt_{batch}_{seq:06d}{sfx}"
     if _ID_OK.match(eid):
         return eid
     import hashlib
-    return f"evt_h{hashlib.sha1(batch.encode('utf-8')).hexdigest()[:12]}~basis_{seq:06d}"
+    return f"evt_h{hashlib.sha1(batch.encode('utf-8')).hexdigest()[:12]}~basis_{seq:06d}{sfx}"
 
 
 def _write_check(log, e) -> str | None:
@@ -383,7 +391,7 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                 _upd = _target_update_for_key(plan["key"])
                 _tg = _tg.model_copy(update=_upd)
             e = make_event(b, seq_of[b], "confirm", _tg, plan["payload"], actor=old.actor, ts=now)
-            _sid = safe_event_id(b, seq_of[b])
+            _sid = safe_event_id(b, seq_of[b], content_fp(old.id, plan['payload'].get('basis_class', ''), str(plan['payload'].get('shape', ''))))
             if _sid != e.id:
                 e = e.model_copy(update={"id": _sid})
             bad = _write_check(log, e)               # 干跑也过写入时的同一道来源／模型校验，免得干跑说可写、真写才拒
