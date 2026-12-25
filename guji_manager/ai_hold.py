@@ -826,7 +826,7 @@ def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
     """登记过的同义异体对（cv 异体关系、形近字组登记表 variant）；读不到就当「是」（宁拦不放）。"""
     try:
         from ._cv import are_variants
-        from .near_pairs import registry_variant_pairs
+        from .near_pairs import registry_variant_pairs, released_pairs
         pr = frozenset((a, b))
         if len(a) == 1 and len(b) == 1:
             from .cand_gate import keep_existing_exempt
@@ -838,11 +838,11 @@ def registered_variant(a: str, b: str, include_tongjia: bool = True) -> bool:
             from .near_pairs import non_variant_pairs
             if pr in non_variant_pairs():                # 通假／异义对不是同义异体：这些对的放行看机器首选（tongjia_hold），不在这里拦
                 return False
-        if pr in registry_variant_pairs():
+        if cv_hold_pair(a, b):                       # cv 异体表里的对优先于放开表
             return True
-        if are_variants(a, b):
-            return True
-        return cv_hold_pair(a, b)
+        if pr in released_pairs():                   # 意思不同（与 cv 一致地不当同义异体，CV0 12-25）
+            return False
+        return pr in registry_variant_pairs() or are_variants(a, b)
     except Exception:  # noqa: BLE001
         return True
 

@@ -30,6 +30,18 @@ def extra_variant_pairs() -> frozenset:
     return frozenset(frozenset(it["pair"]) for it in cfg.get("pairs") or [] if len(it.get("pair") or "") == 2 and it.get("source"))
 
 
+def released_pairs() -> frozenset:
+    """意思不同、不当同义异体拦的字对：cv ``config/dicts/variant_released_pairs.tsv``（CV0 12-25，逐对带依据）。
+    与 ``non_variant_pairs`` 不同：这里的字不受「机器首选须同字」约束。表外的图上字对照旧拦；读不到＝空（偏严）。"""
+    try:
+        from . import _cv
+        path = Path(_cv.near_registry_mod.REPO) / "config" / "dicts" / "variant_released_pairs.tsv"
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except Exception:  # noqa: BLE001
+        return frozenset()
+    return frozenset(frozenset(c) for c in (ln.split("\t")[0] for ln in lines if ln and not ln.startswith("#")) if len(c) == 2)
+
+
 def non_variant_pairs() -> frozenset:
     """通假／异义字对（cv 异体关系图有边、但不是同义异体）：优先读 cv ``config/dicts/non_variant_pairs.json``（cv v0.12.32 起，与 cv 共用一份），
     读不到再用本仓 ``config/non_variant_pairs.json``（每对写出处）；两份都读不到＝空（registered_variant 因此偏严，当同义异体拦）。
