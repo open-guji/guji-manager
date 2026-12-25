@@ -1513,6 +1513,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     led_cells_all: dict[str, dict[int, str]] = {}
     fc_checker = None                            # 框图自检（frame_char_check）：AI 级落字前核「要落的字与 u 现行格的机器首选／整理本对齐字」；GUJI_FRAMECHECK=off|warn|reject（缺省 warn）
     fc_warns: list[str] = []
+    fc_bug = 0                                   # 框图自检程序出错的格数（和「读不到」分开报）
     led_lines_all: dict[str, list | None] = {}   # 册 → 身份账行（land_stop 第二道逐格比框用）
     look_used: list[tuple] = []                   # 看图确认放行表：这趟用了哪些行
     look_invalid: list[tuple] = []                # 有行但失效的票（不悄悄跳过，干跑里列）
@@ -1808,7 +1809,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                         fc_checker = _fcc.FrameChecker(ws, conn=db)
                     _fc_why = _fcc.gate(fc_checker, vol, v.get("u"), v["char"])
                     _fc_note = None if _fc_why else _fcc.note(fc_checker, vol, v.get("u"), v["char"])
-                except Exception as e:  # noqa: BLE001 —— 自检读不到包不挡落字，只记一笔
+                except (AttributeError, TypeError, NameError, KeyError, IndexError, ImportError, AssertionError) as e:
+                    # 程序出错（不是数据读不到）：这道自检等于没跑，单独计数、报告里单列，别和「真读不到」混（12-25 ZM：HttpBackend 没有 execute，一直报读不到）
+                    _fc_why, _fc_note = None, None
+                    fc_bug += 1
+                    if fc_bug <= 5:
+                        fc_warns.append(f"框图自检程序出错（{type(e).__name__}: {str(e)[:80]}）：{vol} u{v.get('u')}")
+                except Exception as e:  # noqa: BLE001 —— 真读不到（库连不上、包取不到）不挡落字，只记一笔
                     _fc_why, _fc_note = None, None
                     if len(fc_warns) < 20:
                         fc_warns.append(f"框图自检读不到（{type(e).__name__}）：{vol} u{v.get('u')}")
@@ -1903,6 +1910,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     res["frame_bad"] = len(frame_bad)
     res["same_frame_bad"] = len(same_frame_bad)
     res["ledger_char_stale"] = len(ledger_char_stale)
+    res["frame_check_bug"] = fc_bug
+    if fc_bug:
+        print(f"  ✗ 框图自检程序出错 {fc_bug} 格：这道自检没有真正跑，要修代码，不是库读不到")
     if fc_warns:
         res["frame_char_warn"] = len(fc_warns)
         print(f"  框图自检提示 {len(fc_warns)} 条（GUJI_FRAMECHECK={_fcc.mode()}；reject 时对不上的不落）：")
