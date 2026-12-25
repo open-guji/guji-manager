@@ -19,6 +19,7 @@ from pathlib import Path
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
+HOLD_F = _DIR / "换图待核.tsv"   # 12-25 CV0 换过页图清单：临时页停落，强度同停落名单-页（任何来源任何级别都拦），撤行凭 CV0 核对记录；不进删行闸
 REVIEWED_F = _DIR / "已按页核过册.tsv"
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
@@ -27,7 +28,7 @@ COVERED_BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志":
 COVERED = frozenset(COVERED_BOOKS.values())          # 第二到第四道（比框）只管这四本
 #: 名单里能登的书（书名 → ws）：四本之外别的书也能登行（殿本等），行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
 BOOKS = {**COVERED_BOOKS, "殿本": "96mid1ogzk", "康熙字典": "988mhdsvsz", "史記": "988g3f0wsu", "全唐文": "995ejelvk0",
-         "朱楓林集": "98y6h42f41", "全上古文": "98y4ks162q"}
+         "朱楓林集": "98y6h42f41", "全上古文": "98y4ks162q", "新唐书": "988g2xjmdl"}
 _bad: dict[str, str] = {}                           # ws → 该书的行有问题的原因（该书一律不落）
 
 _cache: dict = {}
@@ -60,7 +61,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
     ok = d / ".fetched"
     if ok.exists() and time.time() - ok.stat().st_mtime < FETCH_TTL and PAGES_F.name in {x.name for x in d.iterdir()}:
         return d, None
-    for f in (PAGES_F, US_F, REVIEWED_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
         try:
             r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{f.name}?ref={FETCH_REF}",
                                 "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
@@ -79,7 +80,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                 with open(d / (f.name + ".part"), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
-    for f in (PAGES_F, US_F, REVIEWED_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F):
         (d / (f.name + ".part")).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -106,22 +107,22 @@ def _read(path: Path, need: int) -> list[list[str]]:
 
 def load() -> tuple[set, set, str | None]:
     """(页集合 {(ws,册,页)}, u 集合 {(ws,册,u)}, 错误)。错误非空＝名单读不出，调用方要整本不落。按文件修改时间缓存。"""
-    pf, uf = PAGES_F, US_F
+    pf, uf, hf = PAGES_F, US_F, HOLD_F
     if mode() == "auto":
         d, err = _fetch_latest()
         if err:
             _cache.clear()
             return set(), set(), err
-        pf, uf = d / PAGES_F.name, d / US_F.name
+        pf, uf, hf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name
     try:
-        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, str(pf), str(uf))
+        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, str(pf), str(uf), str(hf))
     except OSError as e:
         return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
     if _cache.get("key") == key:
         return _cache["v"]
     bad: dict[str, str] = {}
     try:
-        prow, urow = _read(pf, 4), _read(uf, 5)
+        prow, urow = _read(pf, 4) + (_read(hf, 4) if hf.exists() else []), _read(uf, 5)
         pages, us = set(), set()
         for kind, rows in (("页", prow), ("u", urow)):
             for c in rows:
@@ -165,7 +166,7 @@ def check(ws: str, vol, page, u=None) -> str | None:
         return None                                   # 名单整份读不出：四本已整本不落；其他书照旧（不能让名单文件的问题停了没登记的书）
     vol = _vol(vol)
     if page is not None and (ws, vol, int(page)) in pages:
-        return f"在停落名单-页.tsv（册{vol} 页{page}）"
+        return f"在停落名单-页.tsv／换图待核.tsv（册{vol} 页{page}）"
     if u is not None and (ws, vol, int(u)) in us:
         return f"在停落名单-u.tsv（册{vol} u{u}）"
     return None
