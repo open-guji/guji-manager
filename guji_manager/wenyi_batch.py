@@ -179,6 +179,80 @@ def _resolve_vol(bt: Path, v) -> str:
     raise SystemExit(f"书文本里找不到册 {v!r} 的 {v}.char.json（试过 {cands}）")
 
 
+class _NbrMask:
+    """盲判上下文里「换包填进 □、待审卡还开着」的邻格按 □ 给（CV0 12-25）。
+    有填字清单（GM2 出，TSV 表头 书／册／u，可带「卡状态」列；多个文件逗号隔开，可带通配符，如 fill_first_choice_vol*.tsv）：
+    清单里的邻格一律按 □，只有「卡状态」明写已关（人裁／放行定字、没有「撤」「开」字样）的照给；清单是静态快照，不读中心库。
+    没清单：替代条件＝卡开着且书文现字＝包里机器首选（要读中心库开卡表，读不到就停，不默默照旧）。"""
+
+    def __init__(self, ws: str, fill_list: str | None = None, book: str | None = None):
+        self.ws = ws
+        self.db = None
+        self._open: dict = {}
+        self.fill: dict[str, set] | None = None
+        self.stat = {"邻格总数": 0, "卡开着": 0, "换成□": 0}
+        if fill_list:
+            import csv
+            import glob
+            self.fill = {}
+            files = [f for pat in str(fill_list).split(",") if pat.strip() for f in (sorted(glob.glob(pat.strip())) or [pat.strip()])]
+            for f in files:
+                for r in csv.DictReader(open(f, encoding="utf-8"), delimiter="\t"):
+                    if book and r.get("书") and r["书"] != book:
+                        continue
+                    st = str(r.get("卡状态") or "")
+                    if st and not any(k in st for k in ("开", "撤")):
+                        continue                                  # 明写已关（定字了）：照给
+                    vol = str(r.get("册") or "").lstrip("0") or "0"
+                    self.fill.setdefault(vol, set()).add(int(r["u"]))
+            if not any(self.fill.values()):
+                raise SystemExit(f"✗ 填字清单 {fill_list} 里没有（{book or '任何书'}）要按 □ 的格：确认 --fill-book 写对（书名同清单「书」列）")
+
+    def _open_us(self, vol: str, us: list) -> set:
+        from .land_web import open_cards, _vnorm
+        if self.db is None:
+            try:
+                from .land_web import _d1
+                self.db = _d1()
+            except Exception as e:  # noqa: BLE001
+                raise SystemExit(f"✗ 读不到中心库开卡表（{e}），不能判哪些邻格卡还开着；不默默照旧，请先连库（或设 GUJI_ 令牌）再 prep")
+        need = [u for u in us if (vol, u) not in self._open]
+        if need:
+            try:
+                got = open_cards(self.db, self.ws, need)
+            except Exception as e:  # noqa: BLE001
+                raise SystemExit(f"✗ 读开卡表失败（{e}），不默默照旧")
+            for u in need:
+                self._open[(vol, u)] = (_vnorm(vol), u) in got
+        return {u for u in us if self._open[(vol, u)]}
+
+    def mask_for(self, vol: str, seq: list, u, width: int) -> set:
+        i = next((k for k, x in enumerate(seq) if x.get("u") == u), None)
+        if i is None:
+            return set()
+        nb = [x for x in seq[max(0, i - width):i + width + 1] if x.get("u") is not None and x.get("u") != u]
+        self.stat["邻格总数"] += len(nb)
+        if self.fill is not None:
+            mine = self.fill.get(str(vol).lstrip("0") or "0", set())
+            out = {x["u"] for x in nb if x["u"] in mine}
+            self.stat["卡开着"] += len(out)
+            self.stat["换成□"] += len(out)
+            return out
+        op = self._open_us(vol, [x["u"] for x in nb])
+        self.stat["卡开着"] += len(op)
+        out = set()
+        from . import ai_hold as H
+        for x in nb:
+            if x["u"] not in op:
+                continue
+            cid = (x.get("a") or "")
+            m = H.pack_machine_char(self.ws, vol, cid, x["u"]) if cid else None
+            if m and x.get("c") == m:
+                out.add(x["u"])
+        self.stat["换成□"] += len(out)
+        return out
+
+
 def prep(a) -> int:
     d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
     bt = Path(a.book_text)
@@ -187,6 +261,11 @@ def prep(a) -> int:
     _ucache: dict = {}
     from . import cand_gate
     prods = getattr(a, "products", None)
+    nbr_mask = None
+    if getattr(a, "ws", None):
+        nbr_mask = _NbrMask(a.ws, getattr(a, "fill_list", None), getattr(a, "fill_book", None))
+    elif not getattr(a, "no_nbr_mask", False):
+        raise SystemExit("✗ prep 要 --ws（读开卡表，把「换包填进 □、卡还开着」的邻格按 □ 给盲判；CV0 12-25）；确实不需要才加 --no-nbr-mask（会照旧把现字当上下文）")
     streams = None
     if prods:
         from .final_review import pack as _pack
@@ -208,7 +287,8 @@ def prep(a) -> int:
             cache[v] = [ce for p in doc["pages"] for col in p["columns"] for ce in col["cells"]]
         seq = cache[v]
         from .ctx_window import window
-        w, why = window(seq, u=c["u"], cell=c["cell"], width=a.width)       # 按 u 取，核 u 与格号一致；上下文太少不送判（QTW 12-22 086:21:9:4a）
+        _m = nbr_mask.mask_for(v, seq, c["u"], a.width) if nbr_mask else None
+        w, why = window(seq, u=c["u"], cell=c["cell"], width=a.width, mask_us=_m)       # 按 u 取，核 u 与格号一致；上下文太少不送判（QTW 12-22 086:21:9:4a）
         if w is None:
             print("SKIP 不送判（退回待审）：", c["u"], c["cell"], why, file=sys.stderr); skipped.append({"u": c["u"], "cell": c["cell"], "why": why}); continue
         i = w["idx"]
@@ -278,6 +358,9 @@ def prep(a) -> int:
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
     idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
     r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
+    if nbr_mask:
+        print(f"邻格按 □：窗口邻格 {nbr_mask.stat['邻格总数']}，卡开着 {nbr_mask.stat['卡开着']}，换成 □ {nbr_mask.stat['换成□']}（{'填字清单' if nbr_mask.fill is not None else '替代条件：卡开着且现字＝机器首选'}）；送判 {len(res)} 格", file=sys.stderr)
+        meta["nbr_mask"] = nbr_mask.stat; (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     print(f"{len(res)} 格 → {d}。下一步：两个独立子会话各只读 blindA.txt／blindB.txt，各写 outA.json／outB.json，再 `guji text wenyi-batch gate {d}`")
     return 0
 
@@ -494,6 +577,10 @@ def add_parser(sub) -> None:
     p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
     p.add_argument("--book-id", dest="book_id", default=None, help="prep：书 id（coord 档按书定要用；cells.json 每格也可带 book_id）")
     p.add_argument("--width", type=int, default=25, help="prep：前后各取几字")
+    p.add_argument("--ws", default=None, help="prep：库名（读开卡表，把换包填进 □、卡还开着的邻格按 □ 给盲判；CV0 12-25）")
+    p.add_argument("--fill-list", dest="fill_list", default=None, help="prep：GM2 的填字清单 TSV（表头 书／册／u）；给了只换清单里且卡还开着的邻格，不给用「卡开着且现字＝包里机器首选」替代")
+    p.add_argument("--fill-book", dest="fill_book", default=None, help="prep：填字清单里本书的「书」列写法（如 三国志、史記）；清单含多本书时必给")
+    p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true", help="prep：不做邻格按 □（照旧把现字当上下文，只在确认没有换包填字时用）")
     p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
     p.add_argument("--by", default="AI文意", help="confirm 的 by")
     p.add_argument("--products", help="finish：产物根（缺省 --fetch 到 <目录>/prod）")

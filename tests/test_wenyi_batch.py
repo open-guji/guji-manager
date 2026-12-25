@@ -49,7 +49,7 @@ def test_prep_adds_vol_to_cell(tmp_path):
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}]))
     d = tmp_path / "run"
-    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="汩汨", width=2)
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="汩汨", width=2, no_nbr_mask=True)
     assert wenyi_batch.prep(a) == 0
     assert json.loads((d / "ctx.json").read_text())[0]["cell"] == "065:1:1:3"
 
@@ -72,7 +72,7 @@ def test_prep_skips_cells_without_cand(tmp_path):
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3}, {"vol": "065", "cell": "1:1:4", "u": 4, "cand": "己已巳"}]))
     d = tmp_path / "run"
-    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2)
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2, no_nbr_mask=True)
     assert wenyi_batch.prep(a) == 0
     ctx = json.loads((d / "ctx.json").read_text())
     assert [c["u"] for c in ctx] == [4] and "候选:己已巳" in (d / "blindA.txt").read_text()
@@ -86,7 +86,7 @@ def test_prep_auto_cand_from_wenyi_json(tmp_path):
     cj = tmp_path / "cells.json"
     cj.write_text(json.dumps([{"vol": "065", "cell": "1:1:3", "u": 3, "machine": "已"}, {"vol": "065", "cell": "1:1:4", "u": 4, "machine": "椿"}]))
     d = tmp_path / "run"
-    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2, wenyi_json=str(wj))
+    a = argparse.Namespace(dir=str(d), cells=str(cj), book_text=str(bt), cand="", width=2, wenyi_json=str(wj), no_nbr_mask=True)
     assert wenyi_batch.prep(a) == 0
     ctx = json.loads((d / "ctx.json").read_text())
     assert [(c["u"], c["cand"]) for c in ctx] == [(3, "己已巳")]
@@ -118,3 +118,28 @@ def test_norm_for_write_aborts_on_unreadable_table_when_applying(tmp_path):
     with pytest.raises(CodepointTableError):
         norm_for_write(tmp_path, "01", apply=True)                          # 有表但读失败：真写中止，不当空表
     assert norm_for_write(tmp_path, "01", apply=False).map == {}
+
+
+def test_window_masks_open_card_neighbours():
+    from guji_manager.ctx_window import window
+    seq = [{"u": i, "a": f"1:1:{i}", "c": ch} for i, ch in enumerate("甲乙丙丁戊己庚辛")]
+    w, _ = window(seq, u=4, width=3, mask_us={3, 5, 4}, min_ctx=0)
+    assert w["L"] == "乙丙□" and w["R"] == "□庚辛"           # 邻格 3、5 换成 □；目标格自己不动
+    assert w["cur"] == "戊"
+    w2, why = window(seq, u=1, width=1, mask_us={0, 2}, min_ctx=2)
+    assert w2 is None and "上下文太少" in why                  # 邻格都按 □ 后上下文不够 → 不送判
+
+
+def test_nbr_mask_fill_list_and_substitute(tmp_path, monkeypatch):
+    from guji_manager import wenyi_batch as WB
+    monkeypatch.setattr(WB._NbrMask, "_open_us", lambda self, vol, us: {u for u in us if u in (3, 5, 6)})
+    seq = [{"u": i, "a": f"1:1:{i}", "c": ch} for i, ch in enumerate("甲乙丙丁戊己庚辛")]
+    fl = tmp_path / "fill_first_choice_vol01.tsv"
+    fl.write_text("书\t册\tu\t卡状态\n三国志\t1\t3\t开着\n三国志\t1\t5\t已关/撤\n三国志\t1\t6\t关\n史記\t1\t2\t开着\n", encoding="utf-8")
+    m = WB._NbrMask("ws", str(tmp_path / "fill_first_choice_vol*.tsv"), "三国志")
+    assert m.mask_for("1", seq, 4, 3) == {3, 5}               # 开着、含「撤」的按 □；明写「关」的（6）照给；别的书（史記 u2）不算
+    from guji_manager import ai_hold as H
+    monkeypatch.setattr(H, "pack_machine_char", lambda ws, vol, cid, u: {"5": "己", "6": "X"}.get(cid.split(":")[-1]))
+    m2 = WB._NbrMask("ws")
+    assert m2.mask_for("1", seq, 4, 3) == {5}                 # 替代条件：卡开着且现字＝机器首选（6 的机器首选≠现字，不动）
+    assert m2.stat["换成□"] == 1

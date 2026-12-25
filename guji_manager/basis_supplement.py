@@ -146,8 +146,8 @@ class Ctx:
         """这格的待审卡还开着吗（开着＝书文现字可能只是换包填的占位，不能当「已落」）。读不到中心库＝当开着（宁可挡）。"""
         try:
             if self._db is None:
-                from .datastore.connect import connect
-                self._db = connect()
+                from .land_web import _d1
+                self._db = _d1()
             from .land_web import open_cards, _vnorm
             return (_vnorm(vol), int(u)) in open_cards(self._db, self.ws, [u])
         except Exception:  # noqa: BLE001
