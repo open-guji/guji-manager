@@ -1,1 +1,1 @@
-换包：切分类待审卡（pending_reason 以 seg_ 开头）的首选字不再写进新格——卡是对旧切框出的，换框后字可能不对（三国志 14 6:2:1 u685 写成「普」，图是「洗」）；留 □ 挂待审，跳过的记进 kept（seg_card_stale）；放行 GUJI_SWAP_FILL_SEG_CARDS=1。
+换包：写待审首选字时，首选字与新包该格 char_decide 首位不一致就不写、留 □ 挂待审（异体登记对按码位表算一致）；读不到包首位时 seg_* 切分类卡不写。三国志 14 6:2:1 u685 曾写成「普」（包「洗」）。放行 GUJI_SWAP_FILL_TOP_DIFF=1。land --text 同口径。
