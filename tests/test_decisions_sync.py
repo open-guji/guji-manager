@@ -258,3 +258,12 @@ def test_void_log_unreadable_does_not_advance_cursor(env, monkeypatch):
     monkeypatch.setattr(ds, "_void_since", lambda ws, s, branch="main": None)
     r = ds.pull(tmp, "w1", client=client)
     assert "读撤销留档失败" in r["void_note"] and r["void_seq"] == 0
+
+
+def test_from_events_explains_decision_row_files(tmp_path):
+    """补依据写出的是决定行（feedback/decisions/pending）；from-events 读到它直接说清用 decision push，不报缺 cellKey（SJ 12-25）。"""
+    import json as _j
+    f = tmp_path / "r59~u~basis.jsonl"
+    f.write_text(_j.dumps({"id": "x", "book": "01", "u": 1, "value": "揚", "cell_key": "01:3:4:13", "extra": {"_ev": {}}}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="decision push"):
+        __import__("guji_manager.decisions_sync", fromlist=["x"]).divert_event_files("988g3f0wsu", [str(f)], dry_run=True)
