@@ -69,3 +69,11 @@ def test_read_table_only_ok_rows(tmp_path):
     t = tmp_path / "t.tsv"
     t.write_text("事件\t格键\t事件字\t书文现字\t书文u\t框IoU\t三样对得上\ne1\t03:1:1:1\t不\t不\t10\t1.0\t是\ne2\t03:1:1:2\t上\t丄\t11\t1.0\t否（字不同，不补）\n", encoding="utf-8")
     assert [r["id"] for r in F.read_table(str(t))] == ["e1"]
+
+
+def test_swap_ok_false_rejects():
+    ws, book, key, ch, u = CASES[0]
+    pl, _ = _plan(ws, book, key, ch, u, swap_ok=lambda o, uu: False)
+    assert pl["reject"] and not pl["todo"]
+    pl, _ = _plan(ws, book, key, ch, u, swap_ok=lambda o, uu: True)
+    assert pl["todo"]
