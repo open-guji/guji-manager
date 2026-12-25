@@ -323,6 +323,11 @@ def _row(a: Alarm, col: dict, width: int, book: str, vol: str, page: int, rev: s
             "列文字": "".join(text.get(q.get("id") or "", "") for q in col["chars"]), "说明": note}
 
 
+def cuts_row(vol: str, page: int, col: int, model: list[tuple[str, float, float]]) -> dict:
+    """模型的格 → `guji seg model-cuts` 收的切线行：书线看图认定模型对的列，`--only` 点名就能转成整列钉草稿。"""
+    return {"id": f"{vol}:{page}:{col}", "cells": [[k, round(float(a), 1), round(float(b), 1)] for k, a, b in model]}
+
+
 def write_rows(rows: list[dict], path: Path) -> None:
     with open(path, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLS, delimiter="\t", lineterminator="\n")

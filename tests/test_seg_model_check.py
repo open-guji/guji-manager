@@ -193,3 +193,9 @@ def test_short_column_borrows_page_width():
 def test_pad_short_does_not_cross_neighbour():
     got = _pad_short([("char", 0, 40), ("char", 60, 70), ("char", 72, 112)])
     assert got[1][1] >= 40 and got[1][2] <= 72
+
+
+def test_cuts_row_feeds_model_cuts():
+    """报警列的模型格写成 model-cuts 收的格式。"""
+    r = mk.cuts_row("37", 51, 7, [("char", 100.04, 210.0), ("a", 210, 300)])
+    assert r == {"id": "37:51:7", "cells": [["char", 100.0, 210.0], ["a", 210.0, 300.0]]}
