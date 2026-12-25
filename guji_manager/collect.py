@@ -1094,14 +1094,15 @@ def ai_card_held(ai: dict, char: dict, ch: str, book: str, ai_ts, skip=(), open_
         u_cell = {c["a"]: c["u"] for p_ in char.get("pages", []) for col in p_.get("columns", [])
                   for c in col.get("cells", []) if c.get("a") and isinstance(c.get("u"), int)}
         us = {u_cell[k] for k in ai if k in u_cell and k not in skip}
-        cards = ((open_cards_fn or (lambda us_: _LW.open_cards(_LW._d1(), book, us_)))(us)) if us else {}
+        _cells = [(ch, k) for k in ai if k in u_cell and k not in skip]
+        cards = ((open_cards_fn or (lambda us_: _LW.open_cards(_LW._d1(), book, us_, _cells)))(us)) if us else {}
         out: dict[str, str] = {}
         ev_ts = ai_event_ts_by_u(data, ch) if (data is not None and us) else {}
         rts = ai_ts() if us else {}
         for k in ai:
             if k in skip or k not in u_cell:
                 continue
-            cd = cards.get((_LW._vnorm(ch), int(u_cell[k])))
+            cd = cards.get((_LW._vnorm(ch), int(u_cell[k]))) or cards.get((_LW._vnorm(ch), _LW._cell_norm(k)))
             t_ai = max(str(rts.get(k) or ""), ev_ts.get(int(u_cell[k]), "")) or None      # 裁定库与放行行取最晚的 AI 时间
             why = _LW.card_blocks_ai(cd, t_ai) if cd else None
             if why:
