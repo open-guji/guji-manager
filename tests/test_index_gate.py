@@ -114,3 +114,50 @@ def test_verify_table_content(tmp_path):
     r = G.verify_table(bad, cs, pk)
     assert not r["ok"] and r["bad_rows"] == 1
     assert G.verify_table(tmp_path / "none.npz", cs, pk)["why"] == "索引文件不在"
+
+
+def test_table_source_and_verify_for_pack(monkeypatch, tmp_path):
+    import json
+    import numpy as np
+    chars = list("天地玄")
+    mat = np.eye(3, 4, dtype=np.float32)
+    pk = _pack(chars, mat)
+    pk.version = "emb-a"
+    f = tmp_path / "emb_k.npz"
+    _save(f, chars, mat)
+    assert G.table_source(f, pk) == "现建"
+    (tmp_path / "emb_k.npz.source.json").write_text(json.dumps({"emb": "emb-a"}))
+    assert G.table_source(f, pk) == "拉取"
+    monkeypatch.setattr(G, "_BOOK_STAMP", {})
+    monkeypatch.setattr(G, "verify_book", lambda book, pack=None: [
+        {"table": "base", "n": 3, "expect": 3, "digest": "d", "source": "现建", "ok": True, "why": ""}])
+    G.verify_for_pack("b")
+    assert G._BOOK_STAMP["b"][0]["source"] == "现建"
+    monkeypatch.setattr(G, "verify_book", lambda book, pack=None: [
+        {"table": "base", "n": 2, "expect": 3, "digest": "d", "source": "现建", "ok": False, "why": "条数"}])
+    with pytest.raises(G.IndexGateError, match="不存包"):
+        G.verify_for_pack("b")
+
+
+def test_pull_missing_skips_when_chars_outside_pack(monkeypatch, tmp_path):
+    import numpy as np
+    from guji_manager import _cv
+    chars = list("天地")
+    pk = SimpleNamespace(version="emb-a", failed=set(), index={"天": 0, "地": 1}, mat=np.eye(2, 4, dtype=np.float32))
+
+    def mat_(cs, compute=None):
+        miss = [c for c in cs if c not in pk.index]
+        if miss:
+            raise KeyError("包外 " + "".join(miss))
+        return np.stack([pk.mat[pk.index[c]] for c in cs]), list(cs)
+    pk.materialize = mat_
+    saved = []
+    inst = SimpleNamespace(emb_index_key=lambda cs: ("k", tmp_path / f"emb_{len(cs)}.npz", None))
+    from guji_manager.ops import index_gate as mod
+    monkeypatch.setattr(_cv, "book_charsets", lambda b, c: (tuple("天地"), tuple("天地龘"), None))
+    monkeypatch.setattr(_cv, "book_corpus", lambda b: None)
+    monkeypatch.setattr(_cv, "clustering_cnn_candidates", SimpleNamespace(
+        CnnCandidates=lambda ckpt=None: inst, DEFAULT_CKPT=None,
+        _save_emb_index=lambda f, m, n: saved.append((f.name, len(n)))))
+    got = mod.pull_missing("b", pack=pk, log=lambda *a, **k: None)
+    assert got == ["base"] and saved == [("emb_2.npz", 2)]
