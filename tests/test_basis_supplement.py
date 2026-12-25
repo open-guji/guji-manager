@@ -260,3 +260,10 @@ def test_unlanded_volume_never_landed_only_measure():
     row = {**_row(cls="机器测量", ai="户", expl="分类器测得", src="cv 核数表"), "分类器版本": "v1", "概率": "0.99", "核数表": "t"}
     r, why, *_ = one(row, [ev], UnlandedCtx(ref="戸", mach="戸"))
     assert r == "跳过"
+
+
+def test_no_u_old_event_reports_anchor_fill_hint():
+    ev = _ai(u=U)
+    ev = ev.model_copy(update={"target": ev.target.model_copy(update={"anchor": {}})})     # 老事件没有 u
+    r, why, *_ = one(_row(), [ev], Ctx())
+    assert r == "跳过" and "因没 u 跳过" in why and "anchor-fill --ai" in why

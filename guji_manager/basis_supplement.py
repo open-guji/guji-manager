@@ -56,6 +56,15 @@ def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
 
+def ctx_key_match(e, ctx, vol, u) -> bool:
+    """无 u 事件是否指向这个 u 的格：按事件格键对书文现址（只用来给提示，不用来写）。取不到＝True（宁可多提示）。"""
+    try:
+        got = ctx.cur(vol, u)
+        return got is None or str(e.target.key).split(":", 1)[-1] == got[0]
+    except Exception:  # noqa: BLE001
+        return True
+
+
 class Ctx:
     """取数接口（测试里换替身）：现行 book-text 的字、包里的整理本字／机器首选、pair_clf 过关清单。"""
 
@@ -148,6 +157,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
     if not ais:
+        nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is None and event_level(e) == "ai"
+               and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
+        if nou:
+            return "跳过", f"因没 u 跳过：该册有 {len(nou)} 条没有 u 的 AI 事件（AI字同）；先跑 guji uid anchor-fill --ai 补 u，再补依据", "", None
         return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
     old = ais[-1]
     op = old.payload or {}
