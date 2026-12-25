@@ -60,8 +60,8 @@ def non_variant_chars() -> frozenset:
 
 def _mixed(pr) -> bool:
     try:
-        from .cand_gate import keep_existing_exempt
+        import importlib   # 晚绑定：cand_gate 已经 import 本模块，直接 import 会成环（test_import_cycles）
         a, b = sorted(pr)
-        return bool(keep_existing_exempt(a, b))
+        return bool(importlib.import_module("guji_manager.cand_gate").keep_existing_exempt(a, b))
     except Exception:  # noqa: BLE001
         return False
