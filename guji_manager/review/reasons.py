@@ -423,7 +423,15 @@ def _iron_near(c: Cell) -> bool:
 #: 3a 库护栏豁免（CV4 12-25，CV0 令「放宽 3a 护栏」）：护栏只看字形库、不看整理本，大／太 这类整理本字高度一边倒的登记形近对，
 #: 「整理本对齐字＝机器字＝库首位」时库护栏不再当形近存疑。范围＝cv 登记组里这几个**非同义形近组**；千干于子（zy）、己已巳（jys，
 #: ref_free）、傳傅（fc，盲看 3 路读成傅）、异体组不在内。证据：guard 拦的 144 格两模型盲看（二选＋开放读）大太 76 格全对、人眼核零错。
-GUARD_EXEMPT_GROUPS = ("dt", "wyu", "rr", "kou", "wm", "yr")
+#: **缺省全关**（CV0 12-25「按字组开，不整体开」）：已开放字组名单，缺省空；CV0 定一组加一组（候选组 dt wyu rr kou wm yr，证据够了才写进下面的元组），
+#: 评测／回放可用环境变量 `GUJI_GUARD_EXEMPT_GROUPS=dt,rr`（逗号分隔）临时指定，设了就覆盖元组。
+GUARD_EXEMPT_GROUPS: tuple = ()
+
+
+def guard_exempt_groups() -> tuple:
+    import os
+    v = os.environ.get("GUJI_GUARD_EXEMPT_GROUPS")
+    return tuple(g.strip() for g in v.split(",") if g.strip()) if v is not None else tuple(GUARD_EXEMPT_GROUPS)
 
 
 def _cell_neighbors(cid: str, by_id: dict) -> list:
@@ -439,12 +447,15 @@ def _cell_neighbors(cid: str, by_id: dict) -> list:
 def guard_ref_exempt(c: Cell, nbrs: list | None = None) -> str | None:
     """库护栏（LIB_GUARDS）能不能豁免：返回豁免所依的组 id，不能返回 None。条件全满足才豁免：
     ①护栏值在 LIB_GUARDS；②整理本字存在、对位是 equal（不是 replace）、机器字＝整理本字＝库首位；
-    ③库第二名（≠机器字；护栏由它而起）与机器字同属 `GUARD_EXEMPT_GROUPS` 里的同一个组（登记的非同义形近对）。
+    ③库第二名（≠机器字；护栏由它而起）与机器字同属 `guard_exempt_groups()`（已开放字组名单，缺省空＝全关）里的同一个组（登记的非同义形近对）。
     不含 coord_fallback／seal 等 lane 疑点（那些走自己的原因）：evidence.lane 非空的不豁免。
     ④整理本错位排除（CV0 12-25，GM3 汉书夹注○：整理本少了圈、把「宋」对到圈格上，机器首选因圆圈刻例也读「宋」，「整理本＝机器首选」一起错）：
     `nbrs`＝同列同子格前后各一格的 Cell（`_cell_neighbors`）。任一邻格整理本空着、而它的机器字＝本格机器字 → 不豁免。
     **不传 nbrs 就没有这道检查**，调用方要传（GM2 判法、N01 判法都传；对位修好前必须传）。
     注意：三者同字（整理本、机器首选、AI 字）不是三个独立证据，整理本错位时会一起错。"""
+    opened = guard_exempt_groups()
+    if not opened:
+        return None
     ev = c.evidence or {}
     if ev.get("guard") not in LIB_GUARDS or ev.get("lane") or c.stage_gap:       # stage_gap（备选列键对不上等）：库候选不一定是本格的，不豁免
         return None
@@ -461,7 +472,7 @@ def guard_ref_exempt(c: Cell, nbrs: list | None = None) -> str | None:
         GROUPS = groups_registry_mod.GROUPS
     except Exception:  # noqa: BLE001 —— 没装 cv 就不豁免
         return None
-    for gid in GUARD_EXEMPT_GROUPS:
+    for gid in opened:
         g = GROUPS.get(gid)
         if g is not None and c.char in g.members and all(o in g.members for o in comps):
             return gid

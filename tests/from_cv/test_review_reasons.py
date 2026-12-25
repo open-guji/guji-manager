@@ -477,10 +477,19 @@ def test_open_set_guard_is_near_form():
     assert _cls(cells, lib=lambda ch: 50) == [R.NEAR_FORM_GUARD, R.NEAR_FORM_GUARD]
 
 
-def test_guard_ref_exempt():
+def test_guard_ref_exempt(monkeypatch):
     """3a 库护栏豁免（CV4 12-25）：整理本对齐字＝机器字＝库首位、第二名与它同属登记的非同义形近组（大太 等）→ 不算形近护栏；
     千干（zy）、傳傅（fc）、异体、lane 疑点、对位 replace、机器字≠整理本字 都不豁免。"""
     from guji_manager.review.reasons import guard_ref_exempt
+
+    monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS", raising=False)
+    dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
+    assert guard_ref_exempt(dt0) is None                  # 缺省名单空＝全关
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt,wyu,rr,kou,wm,yr,zy,fc")      # 测试：开全部候选组（连 zy／fc 也开，验证自身的排除条件）
+    assert guard_ref_exempt(dt0) == "dt"
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "rr")
+    assert guard_ref_exempt(dt0) is None                  # 只开 rr：dt 不放
+    monkeypatch.setenv("GUJI_GUARD_EXEMPT_GROUPS", "dt,wyu,rr,kou,wm,yr")
 
     def mk(ch, ref, cands, guard="conflict", **kw):
         return Cell(id="v:1:1:1", char=ch, ref=ref, ref_op=kw.pop("ref_op", "equal"), cands=cands, evidence={"guard": guard, **kw.pop("ev", {})}, **kw)
