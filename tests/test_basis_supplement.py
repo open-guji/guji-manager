@@ -386,3 +386,10 @@ def test_run_refuses_when_tongjia_table_unreadable(monkeypatch):
     monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
     with pytest.raises(SystemExit):
         B.run([_row()], FakeLog([_ai()]), WS, Ctx(), apply=False)
+
+
+def test_exemplar_is_self_helper():
+    from guji_manager import ai_hold as H
+    assert H.exemplar_is_self("v2:02:5:1:3", "2:5:1:3")
+    assert not H.exemplar_is_self("v2:02:5:2:14", "2:5:2:20")
+    assert H.exemplar_is_self("v2:02:5:1:3a", "2:5:1:3b")
