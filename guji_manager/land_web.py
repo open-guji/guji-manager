@@ -669,11 +669,12 @@ def is_owner_vote(v: dict) -> bool:
 
 
 def owner_gated_vote(v: dict) -> bool:
-    """要对本人人裁的票：读者票；另加 ``GUJI_STAFF_NO_OVERRIDE_OWNER=1`` 时，editor／reviewer／admin 的会员票也算（缺省关，等用户定「editor 能不能盖本人人裁」，12-25）。"""
+    """要对本人人裁的票：读者票，以及 editor／reviewer／admin 的会员票（用户 12-25 19:48 PT 定「别的会员的票不能盖过他本人的裁定」，缺省开；
+    ``GUJI_STAFF_NO_OVERRIDE_OWNER=0`` 才关，只给回放对照用）。本人的票（is_owner_vote）不受这条管。"""
     if is_reader_vote(v):
         return True
     from .voter import STAFF_ROLES
-    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") == "1" and v.get("role") in STAFF_ROLES
+    return os.environ.get("GUJI_STAFF_NO_OVERRIDE_OWNER") != "0" and v.get("role") in STAFF_ROLES
 
 
 def reader_vs_owner(v: dict, prior: dict | None) -> str | None:
