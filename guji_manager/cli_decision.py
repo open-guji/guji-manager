@@ -30,6 +30,7 @@ def add_parser(sub):
     p.add_argument("--branch", default="main")
     p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
     p.add_argument("--none-tsv", help="from-artifact：整簇／聚类判页里点了「都不是／看不清」的格（列：册:页:列:格、u、点选、被否字或现字在本族、ts[UTC]、可带 ws）；写完人裁后查有没有放回待审，漏挂>0 退出码 3、读不到书文 4")
+    p.add_argument("--none-count", type=int, help="from-artifact：没有「都不是／看不清」点选时显式写 0（不给 --none-tsv 又不写 0，写库前拒，防整簇页的「都不是」悄悄丢）")
     p.add_argument("--book")
     p.add_argument("--u", type=int)
     p.add_argument("--level")
@@ -61,6 +62,26 @@ def add_parser(sub):
 
 #: 支持 --dry-run 的子命令；其余收到 --dry-run 一律报错（12-23 04:05Z push 没传干跑、真推了 988g25ri0x 3 条）
 DRY_RUN_ACTIONS = ("from-events", "push")
+
+
+def _none_declared(args, table: str) -> int:
+    """from-artifact 写库前：「都不是／看不清」点选有没有交代（GM4 12-25；cl-1208 的 53 格就是没交代而漏）。返回这类点选条数。
+    给了 --none-tsv 就数它的行；否则必须 --none-count 0。再核 --expect＝字点选行数＋这类行数，对不上报「有 N 格没交代」。"""
+    from . import artifact_human
+    if args.none_tsv:
+        from .ops.none_vote_check import votes_from_tsv
+        n = len(votes_from_tsv(args.none_tsv))
+    elif args.none_count is not None:
+        n = args.none_count
+        if n:
+            raise SystemExit("--none-count 只能写 0；有「都不是／看不清」点选就给 --none-tsv")
+    else:
+        raise SystemExit("✗ 没交代「都不是／看不清」：页上点了这两项的格要用 --none-tsv 交一张表（挂待审），确实没有就显式写 --none-count 0")
+    if args.expect is not None:
+        got = len(artifact_human.read_table(table)) + n
+        if got != args.expect:
+            raise SystemExit(f"✗ 点选页导出 {args.expect} 条，字点选 {got - n} ＋「都不是／看不清」{n} ＝ {got}：有 {abs(args.expect - got)} 格没交代，先补全再写")
+    return n
 
 
 def cmd_decision(args) -> int:
@@ -114,7 +135,8 @@ def cmd_decision(args) -> int:
         return reanchor.run(a[0], list(a[1:]), apply=args.apply)
     elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
         from . import artifact_human
-        rc = artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
+        n_none = _none_declared(args, a[1])      # 「都不是／看不清」必须交代：给表，或显式 --none-count 0
+        rc = artifact_human.run(a[0], a[1], apply=args.apply, expect=(None if args.expect is None else args.expect - n_none))
         if args.none_tsv:
             from .ops.none_vote_gate import gate_tsv
             rc2 = gate_tsv(args.none_tsv, ws=a[0], label="from-artifact")
