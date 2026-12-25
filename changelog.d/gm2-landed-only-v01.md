@@ -1,0 +1,1 @@
+- 首发闸（blank_unbacked_ai）与换包（unbacked_ai）读 landed_only／keep_only 补记事件：按没依据算，不当新放依据。（GM2）
