@@ -403,7 +403,8 @@ def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
     if len(value) != 1 or len(ref) != 1:
         return False
     try:
-        from .ai_hold import registered_variant
+        import importlib                                 # 晚绑定：ai_hold 反向依赖本模块，静态 import 会多出一个环
+        registered_variant = importlib.import_module("guji_manager.ai_hold").registered_variant
         from .near_pairs import non_variant_pairs
         if registered_variant(value, ref):               # 同义异体、通假／异义（non_variant）、读不到＝都当「是」：registered_variant 含 include_tongjia=True
             return False
