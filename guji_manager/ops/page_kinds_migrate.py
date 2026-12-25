@@ -34,9 +34,9 @@ KIND_SINCE: dict[str, str | None] = {
     "no_ref": "0.7.82",
     "layout_off": "0.11.27",
     "juanshou": "0.11.27",
-    "juanti": None,
-    "guanxian": None,
-    "column_grid": None,
+    "juanti": "0.12.33",
+    "guanxian": "0.12.33",
+    "column_grid": "0.12.33",
 }
 
 

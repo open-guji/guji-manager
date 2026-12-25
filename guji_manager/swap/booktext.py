@@ -639,7 +639,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
                 hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset(),
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
-                nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None) -> dict:
+                nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
+                unbacked_ai: dict[int, str] | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -748,6 +749,14 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             x.pop("lacuna", None)
             x.pop("guess_c", None)
             rep["fix_list"].append((a, cur, new, new))
+            continue
+        if (unbacked_ai and cur in (None, BLANK, PLACEHOLDER) and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and new and new != BLANK and new != PLACEHOLDER and x.get("u") is not None
+                and (same or (lambda p_, q_: p_ == q_))(unbacked_ai.get(int(x["u"])), new)):
+            # 书文 □／空、新包这一字就是「没依据的 AI 字」（该 u 最新 AI 事件无合法 basis_class、无人裁／读者票；GM4 launch.v01 同一判断，
+            # CV0／GM3 12-25：cv 把 AI 钉直接放行进包，包里 channel=human 看不出）：不落，留 □ 挂待审，单列报数
+            rep["ai_unbacked"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
         if (hold and a not in prot and cur and cur != BLANK and new and new != BLANK and cur != new
@@ -908,7 +917,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
     try:
         from ..decisions_client import DecisionsClient
         dc = client or DecisionsClient()
-        names = {book, book.zfill(3)} if book.isdigit() else {book}
+        names = {book, book.zfill(2), book.zfill(3), str(int(book))} if book.isdigit() else {book}      # 册号混写 2／02／002（GM4 02fa6e1e 同款）
         want = int(book) if book.isdigit() else None
 
         def pull(level):
@@ -933,6 +942,13 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         lv = {"ai": pull("ai"), "reader": pull("reader"), "human": pull("human")}
     except Exception:  # noqa: BLE001
         return None
+    if report is not None:
+        # 没依据的 AI 字（与 v0.1 首发 blank_unbacked_ai 同一判断）：{u: AI 字}，换包 merge_chars 用来拦「□ 被包里的无依据 AI 字填上」
+        import importlib   # 晚绑定：swap.booktext 不能直接 import launch.v01（会把 launch.v01 等五个模块拉进落定／反馈主环，test_import_cycles）
+        _v01 = importlib.import_module("guji_manager.launch.v01")
+        human_ruled_u, is_unbacked_ai_char, latest_ai_confirms = _v01.human_ruled_u, _v01.is_unbacked_ai_char, _v01.latest_ai_confirms
+        _hu = human_ruled_u(lv["human"] + lv["reader"])
+        report["unbacked_ai"] = {u: r["value"] for u, r in latest_ai_confirms(lv["ai"]).items() if is_unbacked_ai_char(r, r["value"], u, _hu)}
     rank = {"ai": 0, "reader": 1, "human": 2}
     best: dict[int, dict] = {}
     from ..human_source import is_model_row
@@ -2236,7 +2252,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
-                        fix_ok) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None) if merge else {}
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
@@ -2358,6 +2374,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
         _pairs = collections.Counter((cur, n) for _a, cur, n, _c in kt)
         notes.append(f"保书文的 {len(kt)} 格按字对成 {len(_pairs)} 组（待审按组攒，不一格一张）：" + "；".join(f"{c}→{n}×{k}" for (c, n), k in _pairs.most_common(10)))
+    _ua = (chars.get("ai_unbacked") or []) if merge else []
+    if _ua:     # 书文 □、新包字是没依据的 AI 字：已保 □。包里这些格没有待审卡（cv 把 AI 钉直接放行），要补依据（basis-supplement）或另出待审（GM2 12-25）
+        uaf = out_dir / f"ai_unbacked_vol{vol:02d}.tsv"
+        uaf.write_text("格号\t书文现字\t新包字(无依据AI字)\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t保□\n" for a, cur, n, _c in _ua), encoding="utf-8")
+        notes.append(f"⚠ 没依据的 AI 字 {len(_ua)} 格（书文 □、新包字来自无 basis_class 的 AI 事件、无人裁／读者票）：已保 □、不落，清单 {uaf.name}；包里无待审卡，补依据或另出待审后下次换包再落")
     _mv = {**(hold_report.get("reader_val") or {}), **(hold_report.get("member_val") or {})}
     if merge and _mv:
         # 会员（网站）最新点的字与书文现字不同：不算放行依据（CV0 12-24 只认用户本人），单列进待核，别丢

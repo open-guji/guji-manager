@@ -56,6 +56,15 @@ def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
 
+def ctx_key_match(e, ctx, vol, u) -> bool:
+    """无 u 事件是否指向这个 u 的格：按事件格键对书文现址（只用来给提示，不用来写）。取不到＝True（宁可多提示）。"""
+    try:
+        got = ctx.cur(vol, u)
+        return got is None or str(e.target.key).split(":", 1)[-1] == got[0]
+    except Exception:  # noqa: BLE001
+        return True
+
+
 class Ctx:
     """取数接口（测试里换替身）：现行 book-text 的字、包里的整理本字／机器首选、pair_clf 过关清单。"""
 
@@ -69,6 +78,15 @@ class Ctx:
         if vol not in self._vols:
             self._vols[vol] = Vol(self.ws, vol)
         return self._vols[vol].by_u.get(int(u))          # (址, 字) 或 None
+
+    def vol_unlanded(self, vol: str) -> bool:
+        """这册在 book-text 里一格都没有（还没首发入库）。"""
+        self.cur(vol, -1)
+        return not self._vols[vol].by_u
+
+    def unlanded_ok(self, vol: str, key: str, u: int) -> bool:
+        from . import ai_hold as H
+        return H._unlanded_u_ok(self.ws, vol, H._bare_key(key) or "", u)
 
     def pack_ref(self, vol, key, u):
         from . import ai_hold as H
@@ -139,6 +157,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "该格已有用户人裁，不用补", "", None
     ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
     if not ais:
+        nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e), vol) and _ev_u(e) is None and event_level(e) == "ai"
+               and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
+        if nou:
+            return "跳过", f"因没 u 跳过：该册有 {len(nou)} 条没有 u 的 AI 事件（AI字同）；先跑 guji uid anchor-fill --ai 补 u，再补依据", "", None
         return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
     old = ais[-1]
     op = old.payload or {}
@@ -146,7 +168,12 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
     got = ctx.cur(vol, u)
     if got is None:
-        return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
+        if not ctx.vol_unlanded(vol):
+            return "跳过", "u 在现行 book-text 该册里找不到（可能已退役）", old.id, None
+        # 本册还没首发入库：没有书文现字，改按现行 main 包＋身份账对 u；只写依据、不放字（书文现字记为空）
+        if not ctx.unlanded_ok(vol, str(old.target.key), u):
+            return "跳过", "本册未入书文，且按身份账对不上这个 u 的格（或现行包不能信），先 guji products pack fetch 再核", old.id, None
+        got = (str(old.target.key), "")
     addr, cur = got
     key = str(old.target.key)
     ref = ctx.pack_ref(vol, key, u)
@@ -179,7 +206,12 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             if not (0 <= pr <= 1):
                 return "拒收", "概率要在 0~1", old.id, None
             landed_only = {"landed_only": True, "classifier_version": row["分类器版本"], "prob": pr, "check_table": row["核数表"]}
-    pl = {**op, **landed_only, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
+    from .feedback.levels import provenance
+    # 补写件自己带齐来源三字段（老事件可能是 ~u／~r 抄件、没有三字段；批名 ~basis 不在豁免里）：级别照老事件、不升级；
+    # by 写明是补依据命令、谁补的；channel=script
+    who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
+    prov = provenance(event_level(old), f"basis-supplement/{who}", "script")
+    pl = {**op, **landed_only, **prov, "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id}
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:
@@ -187,6 +219,21 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     if mach and cls == BC.MACHINE_SAME:
         pl["machine"] = mach
     return "写", "", old.id, {"old": old, "payload": pl}
+
+
+def _write_check(log, e) -> str | None:
+    """新事件写入前的校验（同 ``EventLog.append``：严格来源三字段；同 datastore.event_check：模型／级别组合）；不过返回原因。"""
+    try:
+        if hasattr(log, "_strict_provenance"):
+            log._strict_provenance([e])
+    except ValueError as ex:
+        return str(ex)[:200]
+    try:
+        from .datastore.event_check import check_event
+        d = e.model_dump(mode="json") if hasattr(e, "model_dump") else None
+        return check_event(d) if d else None
+    except Exception as ex:  # noqa: BLE001
+        return f"校验器出错：{ex}"[:200]
 
 
 def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | None = None, now: str | None = None) -> list[dict]:
@@ -207,6 +254,12 @@ def run(rows: list[dict], log, ws: str, ctx: Ctx, apply: bool, out_path: Path | 
                 seq_of[b] = log.latest_seq(b)
             seq_of[b] += 1
             e = make_event(b, seq_of[b], "confirm", old.target, plan["payload"], actor=old.actor, ts=now)
+            bad = _write_check(log, e)               # 干跑也过写入时的同一道来源／模型校验，免得干跑说可写、真写才拒
+            if bad:
+                seq_of[b] -= 1
+                res.append({"书": r.get("书", ""), "册": r.get("册", ""), "u": r.get("u", ""), "AI字": r.get("AI字", ""),
+                            "basis_class": r.get("basis_class", ""), "结果": "拒收", "原因": f"写入校验不过：{bad}", "老事件": oid, "新事件": ""})
+                continue
             new_evs.append(e)
             events.append(e)                      # 同一清单里重复的行，第二次会看到「已补过」
             nid = e.id

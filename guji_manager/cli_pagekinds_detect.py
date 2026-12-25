@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -46,7 +47,37 @@ def _write_sheet(book, rows: dict, out: Path, per_kind: int = 12) -> list[str]:
     return made
 
 
+def _cmd_title_pin(args) -> int:
+    from . import seg_pin as SP
+    from .ops import title_leaf_pin as TLP
+    out = Path(args.sheet or ".")
+    rc = 0
+    for pg in args.title_pin:
+        page = int(pg)
+        try:
+            d, notes = TLP.build(args.book, page)
+        except Exception as e:  # noqa: BLE001
+            print(f"✗ p{page}：{e}", file=sys.stderr)
+            rc = 1
+            continue
+        item = SP.make_item(d, "书名叶逐字框（title_leaf_boxes 起稿，人看叠图确认）")
+        errs, warns = SP.lint_item(item)
+        ov = SP.overlay(d, [], out / f"title-pin-{args.book}-{page}.png")
+        print(f"p{page}：{len(d.cells)} 格；" + "；".join(notes) + (f"；叠图 {ov}" if ov else "；叠图没出（缺列图）"))
+        for w in warns:
+            print("  ⚠", w)
+        if errs:
+            print("  ✗ 格式有问题，不写：" + "；".join(errs), file=sys.stderr)
+            rc = 1
+        elif args.write:
+            SP.write_item(SP.items_path(), item)
+            print(f"  ✓ 已写本机钉子 {item['id']}（不推库；之后 guji db push、交单 --from row_segment --pages {page}）")
+    return rc
+
+
 def cmd_pagekinds_detect(args) -> int:
+    if getattr(args, "title_pin", None):
+        return _cmd_title_pin(args)
     from .ops import page_kinds_detect as PKD
     eng = _engine(args.book, args.pipeline, quiet=True)
     book, store = eng.book, eng.store
@@ -121,6 +152,8 @@ def add_parser(sub) -> None:
     p.add_argument("--exclude", nargs="*", default=None, help="写入时剔除这些页（看联系表判成误报的页，如 48-50），写法同页范围")
     p.add_argument("--write-all", action="store_true", help="含低信心页一起写（看过联系表再用）")
     p.add_argument("--allow-old-cv", action="store_true", help="cv 太旧、没有卷题页／官衔页判据时仍要跑（这两类页会漏掉，只给旧三类用）")
+    p.add_argument("--title-pin", nargs="+", default=None, metavar="页",
+                   help="书名叶（官衔页 title 形态）逐字框钉：给页号，起稿并出叠框图（--sheet 目录或当前目录，看图后再加 --write 写本机钉子，不推库）")
     p.add_argument("--json", action="store_true")
     _add_override(p)
 

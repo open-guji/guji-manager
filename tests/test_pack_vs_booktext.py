@@ -79,3 +79,49 @@ def test_D_banxin_not_flagged():
     assert P.page_report(cols, id2u, u2c, 7)["flags"] == []
     cols[-1]["error"] = "未过交接闸: non_body_column：切字兜底判定本列位是版心（书口），非正文——贴边"
     assert P.page_report(cols, id2u, u2c, 7)["flags"] == []
+
+
+def test_E_single_missing_cell_listed_but_not_flagged():
+    cols = _page(ncols=2, rows=3)
+    id2u, u2c = _world(cols)
+    gone = id2u["30:9:1:1"]
+    del u2c[gone]                                             # 书文缺一格（列首）
+    r = P.page_report(cols, id2u, u2c, 2)
+    assert r["flags"] == [] and [e["id"] for e in r["E_cells"]] == ["30:9:1:1"] and r["E_cells"][0]["why"] == "书文无此u"
+    assert P.page_report(cols, id2u, u2c, 2, retired={gone})["E_cells"] == []   # 退役号不列
+    r2 = P.page_report(cols, {k: v for k, v in id2u.items() if k != "30:9:1:1"}, u2c, 2)
+    assert r2["E_cells"][0]["why"] == "账无号"
+
+
+def test_E2_unadmitted_char_without_cell_listed():
+    cols = _page(ncols=1, rows=3)
+    cols[0]["chars"][1]["admit"] = False                      # 待审格：包里读出字、没放行
+    id2u, u2c = _world(cols)
+    gone = id2u["30:9:1:2"]
+    del u2c[gone]
+    r = P.page_report(cols, id2u, u2c, 1)
+    assert [e["id"] for e in r["E2_cells"]] == ["30:9:1:2"] and r["E_cells"] == []
+    u2c[gone] = "□"                                           # 书文留了 □ 格就不列
+    assert P.page_report(cols, id2u, u2c, 1)["E2_cells"] == []
+
+
+def test_E3_pack_cell_without_char_and_no_booktext_cell():
+    cols = _page(ncols=1, rows=3)
+    cols[0]["chars"][2]["char"] = None                         # 包里这格没读出字
+    id2u, u2c = _world(cols)
+    del u2c[id2u["30:9:1:3"]]
+    r = P.page_report(cols, id2u, u2c, 1)
+    assert [e["id"] for e in r["E3_cells"]] == ["30:9:1:3"]
+    u2c[id2u["30:9:1:3"]] = "□"
+    assert P.page_report(cols, id2u, u2c, 1)["E3_cells"] == []
+
+
+def test_stacked_cells_align_with_subcells_both_ways():
+    cols = [_col(1, [("03:35:3:14", "士"), ("03:35:3:15", "子")])]
+    id2u = {"03:35:3:14.1": 8483, "03:35:3:14.2": 24302, "03:35:3:15": 5}
+    u2c = {8483: "十", 24302: "一", 5: "子"}
+    assert P.page_report(cols, id2u, u2c, 1)["E2_cells"] == [] and P.page_report(cols, id2u, u2c, 1)["E_cells"] == []
+    del u2c[24302]                                             # 子格 N.2 没落书文 → 照常报
+    assert [e["u"] for e in P.page_report(cols, id2u, u2c, 1)["E_cells"]] == [24302]
+    cols2 = [_col(1, [("03:35:3:14.1", "十"), ("03:35:3:14.2", "一")])]       # 包拆、账是整格
+    assert P.page_report(cols2, {"03:35:3:14": 9}, {9: "十"}, 1)["E_cells"] == []

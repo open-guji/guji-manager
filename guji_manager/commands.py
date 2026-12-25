@@ -10,7 +10,7 @@ import argparse
 
 from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap
-from . import basis_supplement
+from . import basis_supplement, pair_clf_watch
 from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
 from .jobs import cli as _jobs_cli
 from .bench import cli as _bench_cli
@@ -23,6 +23,7 @@ COMMANDS: dict = {
     **cli_pick2.COMMANDS,      # pick2（二选一卡数据与收票，GM4 12-11）
     **cli_refvotes.COMMANDS,   # refvotes（参校本复核页点选落人裁事件，GM4 12-03）
     **fmt_land.COMMANDS,      # fmt-land（网站判字卡「字外的框」票落进标注层，GM4 12-20）
+    **pair_clf_watch.COMMANDS,  # pair-clf-watch（异体分类器放行格被用户点成别字时自动停放，CV0 12-24，GM4）
     **basis_supplement.COMMANDS,  # basis-supplement（给 AI 级事件补依据，CV0 12-24 令，GM4）
     **land_web.COMMANDS,       # land-web（网站待审票快道落定，GM4 12-05）
     **cli_decision.COMMANDS,   # decision（文本决定 text_decision 的薄命令行，Web 12-12）
