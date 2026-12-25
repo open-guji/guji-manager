@@ -121,6 +121,20 @@
    "edge_sources": [
     "cv-variant-graph"
    ]
+  },
+  {
+   "pair": "揚楊",
+   "source": "意思不同，只有《漢語大字典》收通假，不是同义异体（GM3 12-25：CV0 字对分类表 12-25 判「通假·异义」；CV3 四对看图 70 格 0 不一致，SJ 转述；要文意加机器首选）",
+   "edge_sources": [
+    "cv-variant-graph"
+   ]
+  },
+  {
+   "pair": "熊能",
+   "source": "意思不同（熊＝獸名，能＝能力），不是同义异体（GM3 12-25：CV0 字对分类表 12-25 判「异义」，hydzd 人工判；CV3 四对看图 70 格 0 不一致，SJ 转述；要文意加机器首选）",
+   "edge_sources": [
+    "cv-variant-graph"
+   ]
   }
  ]
 }

@@ -2120,6 +2120,19 @@ def sync_check_chars(old_slots: list[tuple[str, str]], new_char: dict, rows: lis
     return out
 
 
+def _merge_fig_scope(fp: Path, old_fig, pages: set) -> None:
+    """fig.json 已被导出覆盖：范围外页的图换回旧书文的（没有旧文件就去掉），范围内页用导出的。"""
+    from ..formats.guji_char_cord import dumps
+    new = _load(fp) or {}
+    figs = [f for f in new.get("figures") or [] if f.get("page") in pages]
+    figs += [f for f in (old_fig or {}).get("figures") or [] if f.get("page") not in pages]
+    if not figs:
+        fp.unlink()
+        return
+    new["figures"] = sorted(figs, key=lambda f: (f.get("page") or 0, str(f.get("id"))))
+    fp.write_text(dumps(new), encoding="utf-8", newline="\n")
+
+
 def sync_fig_file(vdir: Path, ch: str) -> int:
     """本章 fig.json 的框对齐 cord（见 guji_char_cord.sync_fig_boxes）；返回改了几张图。"""
     from ..formats.guji_char_cord import dumps, sync_fig_boxes
@@ -3625,16 +3638,25 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 return {"status": "blocked", "why": _pz.message(book, _z, "旧书文有真字、这次写出后整页没有真字的页")}
     new_char["version"] = old_char.get("version", new_char.get("version"))
     (vdir / f"{ch}.char.json").write_text(dumps(new_char), encoding="utf-8", newline="\n")
+    _old_fig = _load(vdir / f"{ch}.fig.json") if fill_pages else None
     for t in ("norm", "fig"):
         p = export / f"{ch}.{t}.json"
         if p.exists():
             shutil.copyfile(p, vdir / f"{ch}.{t}.json")
+    if fill_pages and (vdir / f"{ch}.fig.json").exists():
+        _merge_fig_scope(vdir / f"{ch}.fig.json", _old_fig, set(fill_pages))     # 页单换包：范围外页的图不动（只留旧的），免得 fig 有图而 char 没改（F-OV-13 孤图）
     sync_fig_file(vdir, ch)                     # 换过图源的书 cord 已换坐标：fig.json 的框跟着 cord（F-OV-13）
     declare_fig_file(vdir, ch)                  # F-OV-13：char 有图须声明 fig_file
     fd = export / "fig" / ch
     if fd.is_dir():
         (vdir / "fig" / ch).mkdir(parents=True, exist_ok=True)
+        _keep_fig = None
+        if fill_pages:       # 页单换包：只拷最终 fig.json 里还在的图（范围外页的导出图不进）
+            _ff = _load(vdir / f"{ch}.fig.json") or {}
+            _keep_fig = {Path(x.get("file") or "").name for x in _ff.get("figures") or []}
         for f in fd.iterdir():
+            if _keep_fig is not None and f.name not in _keep_fig:
+                continue
             t = vdir / "fig" / ch / f.name
             if not t.exists() or t.read_bytes() != f.read_bytes():
                 shutil.copyfile(f, t)
