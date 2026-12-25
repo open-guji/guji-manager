@@ -1,0 +1,1 @@
+- uid advance：账里有意退的空白页（src=retire-blank）的空行不再当 promote 的 0 格行回退（旧号不复活）；史記 12 页误当「被写坏的空行」的教训。
