@@ -1,0 +1,1 @@
+- uid remap-page：!框同格 的看图依据图路径必须是存在的文件，不存在整页拒（GM2 复审，总管 12-25）；核过中心库 events 表已无单格裁定行（kind=confirm 全在 text_decision），查人裁只看 text_decision 即够。

@@ -25,6 +25,7 @@ adopt-book-text 不挪号、rewrite-from-book-text 被「包多切分格」闸�
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Callable
 
@@ -76,7 +77,8 @@ def _iou(a, b) -> float:
 
 def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | None = None,
          blockers: Callable[[list[int]], list[str]] | None = None,
-         cut_boxes: dict | None = None, decisions: Callable[[list[int]], list[str]] | None = None) -> dict:
+         cut_boxes: dict | None = None, decisions: Callable[[list[int]], list[str]] | None = None,
+         img_exists: Callable[[str], bool] | None = None) -> dict:
     """试算。→ {"lines": [账行], "probs": [...], "map_before": {...}, "map_after": {...}}。pack_chars：{页:列:格 → 字}，None＝没比（拒绝）。"""
     book = led.book
     probs: list[str] = list(sheet.get("probs") or [])
@@ -200,6 +202,8 @@ def plan(led: Ledger, page: int, sheet: dict, char: dict, *, pack_chars: dict | 
             overlaps.append(f"{a} u{u}：旧格 {oldk} 与新格框重合 {ov:.2f}（仅参考）、邻格最高 {others:.2f}；看图确认：图 {img}，看图人 {who}")
             if not img or not who:
                 probs.append(f"{a} !框同格 必须写「图=<叠图路径> 看图人=<名>」（看图确认旧框与新框圈的是同一个字的墨迹）")
+            elif not (img_exists or os.path.exists)(img):
+                probs.append(f"{a} !框同格：图路径不存在（{img}），看图依据要能打开")
             if ov <= 0 or not (others == 0 or others < ov / 2):
                 probs.append(f"{a} u{u} !框同格：重合 {ov:.2f}、邻格最高 {others:.2f}（邻格要为 0 或不到它的一半）")
         if decisions is not None:

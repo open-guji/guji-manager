@@ -73,7 +73,9 @@ def test_same_box_exception(tmp_path):
     led.append([make_line(B, 2, "S", {f"{B}:2:3:5": 20, f"{B}:2:3:6": 21}, chars={f"{B}:2:3:5": "史"},
                           boxes={f"{B}:2:3:5": [100, 100, 50, 50], f"{B}:2:3:6": [100, 160, 50, 50]})])
     bt = {"2:3:9": (20, "□"), "2:3:6": (21, "x")}
-    sheet = "# 依据: t\n# 经手人: g\n2:3:9=20 !框同格 图=/x/a.png 看图人=g\n"
+    img = tmp_path / "a.png"
+    img.write_bytes(b"x")
+    sheet = f"# 依据: t\n# 经手人: g\n2:3:9=20 !框同格 图={img} 看图人=g\n"
     cb = {"2:3:9": [102, 102, 50, 50], "2:3:6": [100, 160, 50, 50]}
     ok = lambda us: []
     # 不带例外：史≠費 三方字拒
@@ -100,3 +102,6 @@ def test_same_box_exception(tmp_path):
     assert any("决定" in x for x in p["probs"])
     p = plan(led, 2, parse_sheet(sheet), char(bt), pack_chars={}, cut_boxes=None, decisions=ok)
     assert any("缺框" in x for x in p["probs"])
+    # 图路径不存在：拒
+    p = plan(led, 2, parse_sheet(sheet.replace(str(img), str(tmp_path / "nope.png"))), char(bt), pack_chars={}, cut_boxes=cb, decisions=ok)
+    assert any("图路径不存在" in x for x in p["probs"])
