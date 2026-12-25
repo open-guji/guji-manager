@@ -234,7 +234,9 @@ def prep(a) -> int:
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
                 ws = cand_gate.window_shift(tw, refs, n0)
                 c["win_rate"] = {str(k): (None if v is None else round(v, 2)) for k, v in ws["rate"].items()}
-                cd = cand_gate.ctx_doubt(tw, refs, n0)          # 邻字也读错＝在错读上读文意（史記 r62-ctx2d）：相同率低于阈值不送判，留待审；缺省开，GUJI_CTX_DOUBT_RATE=0 关
+                if "related" not in _ucache:
+                    _ucache["related"] = cand_gate.make_related()
+                cd = cand_gate.ctx_doubt(tw, refs, n0, related=_ucache["related"])          # 邻字也读错＝在错读上读文意（史記 r62-ctx2d）：相同率低于阈值不送判，留待审；缺省开，GUJI_CTX_DOUBT_RATE=0 关
                 c["ctx_same_rate"], c["ctx_doubt_pos"] = cd["rate"], cd["bad"]
                 if cd["hold"]:
                     print(f"SKIP 不送判（退回待审，{cand_gate.CTX_DOUBT}）：", c["u"], c["cell"], cand_gate.CTX_DOUBT_NOTE, f"相同率 {cd['rate']}", file=sys.stderr)
