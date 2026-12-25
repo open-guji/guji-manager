@@ -1,0 +1,1 @@
+- `swap book-text --only-pages`：fig.json 和 fig/ 图片只取范围内页的，范围外页保书文旧的（原先整册 fig.json 被导出覆盖，范围外页有图而 char 没改，F-OV-13 孤图把本地检查拦住，史記 38:65 干跑发现）。
