@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.158] - 2026-12-25
+
+> 发版说明（GM2）：整理本整列错开检测（9edcdb8e，纳兰词 v0.12.36 暴露）：本列整理本字当不信，换包把整列算疑，不再把错开的整理本字当依据落字；另登记换图页第二批 a45713fa（全唐文 006–010 B 批 74 页撤停，删行已核已登）。cv 钉仍 v0.12.35。g15、g16 已停用，别再让各书用 g16。
+
 ## [0.8.157] - 2026-12-25
 
 > 发版说明（GM2）：紧接 0.8.156 的补丁。**0.8.153–0.8.156 里殿本 AI 批（--from-batch）会在 ai_hold.jiazhu_ai_allowed 崩（事件 ctx 是字符串，AttributeError），请升到 0.8.157**（6691fa11；本版另把 u_migrate、release_write_guard、land 里同类 `p.get("ctx") or {}` 一并防住）。其余：换包补整页时标题后的断段不再被挪走、标题吞整段正文（843f742d，QTW）；删行闸**本版起缺省开**（登记已齐：d957f947、95782fa0、7e25ee77、8cda06e3、bce524b5、c39a0fe9，dev 干跑 0 条未登记；GUJI_AI_HOLD_GUARD=off 可关）；GM4 的 GUJI_STAFF_NO_OVERRIDE_OWNER（缺省关，**要等用户答复 GM4 后才由 GM4 打开，别的线不要自己开**）、land-web 1.x 直推 dev（GUJI_LAND_1X_DIRECT=1，缺省不变）。cv 钉仍 v0.12.35（CV0 12-25 06:37Z：v0.12.36 有回退在查，别退到 v0.12.33）。**各线会话请升到 0.8.148 以上，并设 GUJI_DATA_SNAPSHOT=0**（旧版 db pull 会自动往公开桶存快照，GUJI-888）。
@@ -29,6 +33,9 @@
 - land_web_loop：一轮里出现「本轮跳过」（1.x 分支／PR 状态挡着）或书文没推成（pr-needed／push-fail／blocked／local-check-fail）时，不再记成整跑；下轮照跑，不等 6 小时（12-25 殿本 01/02 册修好后 4 格不重试）。
 ### 新增
 - `GUJI_STAFF_NO_OVERRIDE_OWNER=1`：land-web 把 editor／reviewer／admin 的会员票也按读者票对待「本人人裁」——字不同就不落、挂待核（`reader_vs_owner`）。缺省关（现行口径是 staff 票同级、最新为准）；等用户定后再开。
+- 删行已核：登记 a45713fa（全唐文 006–010 B 批换图页撤停 74 行；用户 06:05Z 点头范围＋QTW 逐页核＋CV0 复核，逐行核过）。
+- 整理本整列错开检测（ai_hold.column_ref_shifts／ref_shift_cols_in_dir／ref_shift_col_of）：一列里机器首选与整理本相差 1–2 格整体错位（纳兰词 v0.12.36）时，本列「整理本字」当不信：pack_ref_char 返回 None（整理本同字依据不收），shift_suspect_cells（换包）把整列算疑。回放 21 个本地包目录（三国志、汉书、康熙、脉经；约 3500 页）0 误报；人为错开第 6 列在三国志、汉书、脉经页上都能识别。GM2 12-25。
+- 停落名单-页：撤全唐文 006–010 B 批 74 页「换图页 u 待核」行（CV0 复核点头，用户 12-25 06:05Z 卡上「以后核过的也直接放」范围内）；三国志、汉书不符已看图表的页已在 bce524b5 撤过，本次无新增。
 
 ## [0.8.155] - 2026-12-25
 
