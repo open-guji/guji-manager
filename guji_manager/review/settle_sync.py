@@ -291,11 +291,29 @@ def _nod_row_for_event(ws: str, eid, key, u, shape) -> dict | None:
 _CARD_DOUBT_WORDS = ("护栏:conflict", "护栏：conflict", "冲突", "切错", "切字", "框错", "换图", "错位")
 
 
-def _fill_excluded(vol, u) -> bool:
-    """换包填进 □ 碰巧同字的格不算「这批落的字」（GM3 12-25 第3条）：GUJI_SETTLE_FILL_LISTS＝GM2 填字清单（fill_first_choice_volNN.tsv、历史填字清单…）路径，冒号分隔；
-    表头含「册」「u」列，（册、u）对上就剔除。没配＝不剔（干跑列清单时由 GM2 对）。"""
+def _fill_excluded(ws, vol, u) -> bool:
+    """换包填字清单里的格不算「这批落的字」（GM3 12-25）：缺省读 manager 仓 data/fill_first_choice/<书id>/（swap.booktext.read_fill_list），
+    不看清单里的「卡状态」。书目录在、这册没清单＝没填过（提示后放行）；这本书还没目录＝明显提示后放行；清单根目录缺失或表头不对＝停。
+    环境变量 GUJI_SETTLE_FILL_LISTS（冒号分隔、表头含「册」「u」列的 TSV）可额外追加。"""
     import csv
+    import sys
     norm = lambda x: str(int(x)) if str(x).strip().isdigit() else str(x).strip()   # noqa: E731
+    from ..swap.booktext import read_fill_list, fill_list_path
+    try:
+        rows = read_fill_list(ws, norm(vol))
+    except FileNotFoundError:
+        d = fill_list_path(ws, norm(vol)).parent
+        if d.is_dir():
+            print(f"ℹ 册 {vol}：填字清单里没有这册，按没填过放行", file=sys.stderr)
+        elif d.parent.is_dir():
+            print(f"⚠⚠ 书 {ws}：填字清单（data/fill_first_choice）还没有这本书的目录，按没填过放行；请 GM2 补目录", file=sys.stderr)
+        else:
+            raise SystemExit(f"✗ manager 没有填字清单根目录 {d.parent}：版本不带 data/fill_first_choice，对账停")
+        rows = []
+    except ValueError as e:
+        raise SystemExit(f"✗ 填字清单读不了（{e}），对账停")
+    if any(str(r.get("u", "")).strip() == str(u) for r in rows):
+        return True
     for f in (os.environ.get("GUJI_SETTLE_FILL_LISTS") or "").split(":"):
         if not f.strip():
             continue
@@ -326,7 +344,7 @@ def nod_settle_block(it: dict, ev: dict, hits: list[dict], text_of, ws: str | No
         return "该格另有人裁／读者票／看不清等非 AI 意见，以人的为准"
     if any(e is not ev and e.get("shape") != ev.get("shape") and _ev_rank(e) > _ev_rank(ev) for e in hits):
         return "有更晚的相反裁定"
-    if _fill_excluded(it.get("_vol") or it.get("vol") or "", it.get("u")):
+    if _fill_excluded(ws, it.get("_vol") or it.get("vol") or "", it.get("u")):
         return "换包填字清单里的格（书文字可能是填进去的，不算这批落的）"
     doc = it.get("doc") or {}
     if doc.get("recheck") or doc.get(HOLD_FIELD):
@@ -740,6 +758,13 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
             _same = None
         rt_ok, rt_why = make_recheck_text_rule(book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"]), _same)
+    if os.environ.get("GUJI_BOOK_TEXT_ROOT"):
+        import subprocess, sys   # 读书文前报检出的 commit（GM2 12-25：旧检出会让「书文现字＝事件字」一直不成立）
+        try:
+            _h = subprocess.run(["git", "-C", os.environ["GUJI_BOOK_TEXT_ROOT"], "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
+            print(f"对账读的 book-text 检出：{_h or '读不到 commit'}（不会自动拉；请先 git pull origin dev）", file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
     nu_ok = make_nu_text_ok(os.environ["GUJI_BOOK_TEXT_ROOT"], book_text_reader(os.environ["GUJI_BOOK_TEXT_ROOT"])) if os.environ.get("GUJI_BOOK_TEXT_ROOT") else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
