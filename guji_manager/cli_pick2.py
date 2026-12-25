@@ -23,6 +23,8 @@ import sys
 import re
 from pathlib import Path
 
+from .voter import is_member, is_reader_anon, vote_reviewer, voter_by
+
 CHOICES = ("ref", "char", "other", "split", "unclear")
 CAT_ORDER = {"dis": 0, "sim": 1, "rare": 2, "var": 3}
 
@@ -84,8 +86,10 @@ def build_events(votes: list[dict], batch: str, by: str, books_dir: str | None =
             anchor["source_rev"] = rev
         tgt = {"step": "char_decide", "unit": "cell", "key": f"{vol}:{page}:{col}:{slot_s}", "book": vol,
                "page": int(page), "col": int(col), "slot": slot, "anchor": anchor}
-        who = d.get("by") or by
-        base = {"level": "human", "by": who, "channel": "web_vote", "pick2": True, "order": d.get("order"),
+        raw = str(d.get("by") or "")
+        voter = {"voter": raw}
+        who = voter_by(voter) if raw and (is_member(raw) or is_reader_anon(voter)) else (raw or by)
+        base = {"level": "reader" if is_reader_anon(voter) else "human", "by": who, "channel": "web_vote", "pick2": True, "order": d.get("order"),
                 "label_origin": f"{who} {ts} 在二选一卡点选（参校 {d.get('ref_c')}／机器 {d.get('ch_c')}）"}
         ch = d["choice"]
         shape = {"ref": d.get("ref_c"), "char": d.get("ch_c"), "other": d.get("char")}.get(ch)
@@ -95,7 +99,7 @@ def build_events(votes: list[dict], batch: str, by: str, books_dir: str | None =
             pl = {**base, "v": "skip", "retract": True, "pending_reason": "unknown",
                   "note": "二选一卡：切分有问题／看不清，放回待审" if ch in ("split", "unclear") else "二选一卡：都不是但没填字，放回待审"}
         ev.append({"id": f"evt_{batch}_{n:06d}", "ts": ts, "batch": batch, "seq": n, "actor": "user",
-                   "kind": "confirm", "target": tgt, "payload": pl, "source_format": None, "reviewer": who})
+                   "kind": "confirm", "target": tgt, "payload": pl, "source_format": None, "reviewer": vote_reviewer(who, by)})
     return ev
 
 

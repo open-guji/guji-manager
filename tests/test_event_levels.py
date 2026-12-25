@@ -257,6 +257,7 @@ def test_web_vote_draft_level_by_voter_identity():
     human_vote = {"voter": "0123456789abcdef", "choice": "char"}                   # 匿名读者（16 位十六进制）→ by=anon:…（非 AI 名）
     ai_vote = {"voter": "SJ-lac-1129-AI", "choice": "char"}                      # AI 道的「投票人」
     row = lambda votes: Draft(key="v1:1:1:1", a="1:1:1", payload={"v": "confirm", "shape": "公"}, votes=votes).row("测试")
-    assert row([human_vote])["level"] == "human"
+    assert row([human_vote])["level"] == "reader"                                # 非本人匿名号只记读者级（CV0 12-25）
     assert row([ai_vote])["level"] == "ai"
-    assert row([ai_vote, human_vote])["level"] == "human"                         # 有真人投票人
+    assert row([ai_vote, human_vote])["level"] == "reader"
+    assert row([ai_vote, {"voter": "ABCDEF23", "choice": "char"}])["level"] == "human"  # 会员票算人裁

@@ -16,7 +16,7 @@ def test_all_ai_voters_held():
 
 
 def test_mixed_human_and_ai_voters_written():
-    t = triage([_v("1:1:1", "部", "SJ-lac-1129-AI"), _v("1:1:1", "部", "0123456789abcdef")], "vol01", {})
+    t = triage([_v("1:1:1", "部", "SJ-lac-1129-AI"), _v("1:1:1", "部", "ABCDEF23")], "vol01", {})
     assert len(t.ready) == 1 and t.ready[0].row("x")["level"] == "human"
 
 

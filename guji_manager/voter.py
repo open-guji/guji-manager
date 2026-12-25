@@ -46,6 +46,22 @@ def is_owner_by(by) -> bool:
     return str(by or "").strip() in owner_bys()
 
 
+def is_reader_anon(v: dict) -> bool:
+    """非本人登记的匿名读者号（16 位小写十六进制）投的票：就算落字，事件也只记读者级，不升 human（CV0 12-25）。
+    会员票不在此列（用户 12-06：member:* 一律算人裁）。"""
+    from .owner_ids import owner_anon_map
+    voter = str(v.get("voter") or "")
+    return bool(re.fullmatch(r"[0-9a-f]{16}", voter)) and voter not in owner_anon_map()
+
+
+def vote_reviewer(by: str | None, default: str | None) -> str | None:
+    """网页票事件的 ``reviewer``：``by`` 里没有本人写法就记投票人本身，不记跑批时给的名字（缺省 sheldon）。"""
+    parts = [p for p in str(by or "").split("、") if p]
+    if not parts or any(is_owner_by(p) for p in parts):
+        return default
+    return str(by)
+
+
 def voter_ident(v: dict) -> str:
     """一票的投票人身份：网站会员号迁移（11-27，36 位 uid → 8 位会员号）后的票带 ``voter_prev``＝原 uid，
     按原值认，与迁移前已导入的票、人裁事件「意见来源」对得上；没有 ``voter_prev`` 就是 ``voter``。"""
