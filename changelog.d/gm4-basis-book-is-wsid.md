@@ -1,0 +1,1 @@
+- `guji basis-supplement`：老事件 `target.book` 误写成书 ID（汉书 R-hanshu-gemini-maj-1220，26 册 93 格）时容错：改从格键首段（4 段）或 anchor.vol／book 取册，仍逐项核 u、现字、AI 字；取不出册的单列不写；补写件写正确册号并在 payload.vol_from 注明取法。不改老事件。
