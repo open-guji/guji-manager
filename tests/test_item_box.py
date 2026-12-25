@@ -74,3 +74,12 @@ def test_no_u_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "need_u", lambda ch: False)
     r = P.reconcile(st, [_cell("12:1:1")], src="pipeline", close_missing=False)
     assert r["开"] == ["12:1:1"] and r["无u"] == []
+
+
+def test_reconcile_keeps_card_open_when_book_text_still_blank(tmp_path):
+    """新单没有这格也不关：书文里仍是 □（三国志 14 的 240 格 close/pipeline 缺口）。"""
+    st = _store(tmp_path)
+    P.reconcile(st, [_cell("1:1:1"), _cell("1:1:2")], src="pipeline", us={"1:1:1": 1, "1:1:2": 2})
+    r = P.reconcile(st, [], src="pipeline", keep_blank={"1:1:1"})
+    assert r["关"] == ["1:1:2"] and r["留（书文仍□）"] == ["1:1:1"]
+    assert {i["cell"]: i["state"] for i in st.items.values()} == {"1:1:1": "open", "1:1:2": "closed"}

@@ -469,7 +469,8 @@ def _keep_resolved(r: dict, doc: dict, fp: str, fp_reopen: bool = True) -> bool:
 def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[str, str] | None = None,
               by: str = "", at: str | None = None, close_missing: bool = True,
               keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None,
-              stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None) -> dict:
+              stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
+              keep_blank: frozenset[str] | set[str] = frozenset()) -> dict:
     """机器跑完一轮（或导入旧单）：新单上的每一格对到条目，只动有变化的。
 
     - `us`：{格号: u}（`u_stamp.u_map`，册有字格身份账才给）。给了就**最先按 u 认**（重切、补删字后格号变了也认得上），
@@ -487,6 +488,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `boxes`：{格号: 框}（`review.item_frame.frame_of_u`，按 u 取现行切分的框，CV0 12-23）。写成条目**顶层**键 `box`
       （同 `u`／`fp`，不进 doc、不影响键、去重、指纹）：开新条目时带上；已有条目只在**已经带框**（重切后换成新框）或这次本来就要
       挪格／图变／重开时才写，单为补框不重写任何条目（旧条目补框走 `ops/item_reframe`）。没给框的格什么都不写。
+    - `keep_blank`：书文里仍是 □ 的格号集合（12-25 GM2，三国志 14 有 240 格「卡被按新单关了、书文仍 □」没卡没字）：这些格的开着条目不因
+      「新单没有了」而关，计入「留（书文仍□）」。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -623,6 +626,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
         for r in list(store.items.values()):
             if (r["id"] not in seen and r["state"] == "open" and not (keep_src and str(r.get("src") or "").startswith(keep_src))
                     and not ((r.get("doc") or {}).get("recheck") or (r.get("doc") or {}).get("pending_reason") == "recheck")):   # 复审单程序不替人关
+                if r["cell"] in keep_blank:
+                    out.setdefault("留（书文仍□）", []).append(r["cell"])
+                    continue
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out
