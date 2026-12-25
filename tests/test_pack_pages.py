@@ -236,3 +236,34 @@ def test_uncut_cells_negative_slot_and_stack_ids_not_false_alarm(tmp_path):
     ids = [{"id": "001:1:2:-2"}, {"id": "001:1:2:1"}, {"id": "001:1:2:2.1"}, {"id": "001:1:2:2.2"}]      # -1 没收
     (base / "cell_shrink" / "p0001.json").write_text(json.dumps({"char_index": ids}), encoding="utf-8")
     assert PG.check(tmp_path, "bk")["uncut"] == ["1:2:-1"]
+
+
+def test_formalize_replay_pack_clears_nonformal_and_promote(monkeypatch):
+    """SGW 12-25：--no-main 存的重跑候选包验收后，pack formalize 写 accepted.json 转正：预检不再报试跑包，promote 不再要 --allow-replay；没写验收人／记录不收。"""
+    man = {"cv_version": "0.12.17", "purpose": "replay", "purpose_why": "整册重跑候选", "purity": {"pure": True},
+           "page_check": {"failed": {}, "zero_text": []}}
+    P = _man_promote(monkeypatch, man)
+    monkeypatch.setattr(P, "main_label", lambda b, src=None, ws=None: "lbl")
+    assert "整册重跑候选" in P.nonformal_reason("bk")
+    with pytest.raises(ValueError, match="验收"):
+        P.mark_accepted("bk", "lbl", "", "")
+    with pytest.raises(ValueError, match="验收"):
+        P.mark_accepted("bk", "lbl", "SGW", "  ")
+    store = {}
+    monkeypatch.setattr(P, "_client", lambda: object())
+    monkeypatch.setattr(P, "_ws_name", lambda: "ws1")
+
+    def fake_call(src, method, path, data=None, raw=False, **kw):
+        if method == "PUT":
+            store[path] = data
+            return b""
+        if path.endswith("manifest.json"):
+            return json.dumps(man).encode()
+        if path in store:
+            return store[path]
+        raise RuntimeError("404")
+    monkeypatch.setattr(P, "_call", fake_call)
+    rec = P.mark_accepted("bk", "lbl", "SGW", "domain/x/验收记录.md")
+    assert rec["accepted_by"] == "SGW"
+    assert P.nonformal_reason("bk") is None                              # 转正后预检不再挡
+    P.promote("bk", "lbl", why="x")                                      # 不再要 --allow-replay（后续检查与本测试无关，不抛试跑包的错即可）
