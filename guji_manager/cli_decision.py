@@ -29,6 +29,7 @@ def add_parser(sub):
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
+    p.add_argument("--none-tsv", help="from-artifact：整簇／聚类判页里点了「都不是／看不清」的格（列：册:页:列:格、u、点选、被否字或现字在本族、ts[UTC]、可带 ws）；写完人裁后查有没有放回待审，漏挂>0 退出码 3、读不到书文 4")
     p.add_argument("--book")
     p.add_argument("--u", type=int)
     p.add_argument("--level")
@@ -113,7 +114,12 @@ def cmd_decision(args) -> int:
         return reanchor.run(a[0], list(a[1:]), apply=args.apply)
     elif args.action == "from-artifact":      # 用户在 artifact 页点选后写人裁的标准入口（artifact_human.py 文件头有规矩）；缺省演练，--apply 才写
         from . import artifact_human
-        return artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
+        rc = artifact_human.run(a[0], a[1], apply=args.apply, expect=args.expect)
+        if args.none_tsv:
+            from .ops.none_vote_gate import gate_tsv
+            rc2 = gate_tsv(args.none_tsv, ws=a[0], label="from-artifact")
+            rc = rc or rc2
+        return rc
     elif args.action == "follow":             # 跟随格标记：只加 follow 标，字／级别／锚点不变；缺省干跑
         from . import follow_mark
         if not (args.book and args.u_file):

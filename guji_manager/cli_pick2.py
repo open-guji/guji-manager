@@ -130,6 +130,14 @@ def inbox_votes(book: str, fetch=None) -> list[dict]:
     return out
 
 
+def _none_gate(ev, ws) -> None:
+    """收完票查「都不是／看不清」有没有放回待审（GM4 12-25）：漏挂或读不到书文就非零退出（写库已完成）。"""
+    from .ops.none_vote_gate import gate_events
+    rc = gate_events(ev, ws=ws, label="pick2")
+    if rc:
+        raise SystemExit(rc)
+
+
 def cmd_pick2(args) -> None:
     if args.sub == "build":
         rows = read_list(args.list)
@@ -168,6 +176,7 @@ def cmd_pick2(args) -> None:
     if getattr(args, "ws", None):
         from .decisions_sync import submit_events
         print("已交 text_decision：", submit_events(args.ws, ev, by=args.by))
+        _none_gate(ev, args.ws)
         return
     if not args.out:
         raise SystemExit("要 --out <事件.jsonl>（或先 --dry-run）")
@@ -175,6 +184,7 @@ def cmd_pick2(args) -> None:
     refuse_events_path(args.out)
     Path(args.out).write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in ev) + "\n", encoding="utf-8")
     print(f"已写 {args.out}；推库前：guji db push --dry-run --only <文件> 看 voids")
+    _none_gate(ev, getattr(args, "ws", None))
 
 
 def add_parser(sub) -> None:
