@@ -1,0 +1,1 @@
+- 新增 `guji uid clean-alias <册> [--page N] [--write]`：别名行（备选切法 view）里已作废的 u 去掉。cv 按 (页, cells_sha) 读别名行、不核 u 是否作废，备选切法状态下的格会借到已作废的号；`remap-page --write` 现在同页一并清。缺省只列，写前备份、追加新别名行（只处理每个 页+view+for_sha 最新那份），写后读回。(GM2 12-25，脉经 4:8、5:33)

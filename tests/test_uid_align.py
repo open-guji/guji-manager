@@ -132,3 +132,20 @@ def test_two_chars_one_box_rejected(tmp_path):
     cb2 = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 24]}
     r = plan(led, 5, bt2, {"5:1:1": "甲", "5:1:2": "丙"}, cut_boxes=cb2, bt_boxes=bb2)
     assert r["probs"] == [] and len(r["tail_retired"]) == 1
+
+
+def test_clean_alias_drops_retired(tmp_path):
+    from guji_manager.uid.alias import clean_lines
+    led = Ledger.load(B, tmp_path)
+    m = make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11})
+    led.append([m])
+    v = make_line(B, 5, "V", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11}, src="alt-view")
+    v["view"] = "alt_cand"; v["for_sha"] = "S"; v["id"] += "-alt_cand"
+    led.append([v])
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 11, "gone": True}])])
+    led = Ledger.load(B, tmp_path)
+    out = clean_lines(led)
+    assert len(out) == 1 and out[0][1] == [11] and out[0][0]["map"] == {f"{B}:5:2:1": 10}
+    led.append([out[0][0]])
+    led = Ledger.load(B, tmp_path)
+    assert clean_lines(led) == []

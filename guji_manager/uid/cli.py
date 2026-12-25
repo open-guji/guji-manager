@@ -218,11 +218,42 @@ def cmd_remap_page(a) -> None:
     bak = led.path.with_name(led.path.name + ".bak-remap-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
     shutil.copy2(led.path, bak)
     led.append(pl["lines"])
+    from . import alias as _al2
+    al = _al2.clean_lines(Ledger.load(a.book), {a.page})     # 作废的号同页别名行里一起去掉（脉经 4:8、5:33）
+    if al:
+        led = Ledger.load(a.book); led.append([n for n, _ in al])
     led2 = Ledger.load(a.book)
     errs = verify(led2)
     back = (led2.page(a.page) or {}).get("map") == {k: v for k, v in pl["map_after"].items()}
-    print(json.dumps({"写": 1, "备份": str(bak), "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
+    print(json.dumps({"写": 1, "备份": str(bak), "verify": errs[:5], "读回一致": back, "别名行清理": [(n["id"][-24:], b) for n, b in al]}, ensure_ascii=False))
     if errs or not back:
+        sys.exit(1)
+
+
+def cmd_clean_alias(a) -> None:
+    """别名行里的作废号清理（alias.py）。缺省只列；--write 先备份、追加新别名行、读回。"""
+    import datetime as _dt
+    import shutil
+    from . import alias as _al2
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    pages = {a.page} if a.page else None
+    al = _al2.clean_lines(led, pages)
+    for n, b in al:
+        print(f"第 {n['page']} 页 {n.get('view')}：去掉作废号 {b}")
+    print(f"共 {len(al)} 行别名行含作废号")
+    if not al or not a.write:
+        return
+    bak = led.path.with_name(led.path.name + ".bak-alias-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
+    shutil.copy2(led.path, bak)
+    led.append([n for n, _ in al])
+    errs = verify(Ledger.load(a.book))
+    again = _al2.clean_lines(Ledger.load(a.book), pages)
+    print(json.dumps({"写": len(al), "备份": str(bak), "verify": errs[:5], "还剩": len(again)}, ensure_ascii=False))
+    if again:
         sys.exit(1)
 
 
@@ -1057,6 +1088,12 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--out", default=None, help="把对照表、□补字清单、卡清单写到这个目录")
     q.add_argument("--by", default=None, help="经手人（写进账行）")
     q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("clean-alias", help="别名行（备选切法）里的作废号去掉：cv 按 (页, cells_sha) 读别名行不核作废，会借到已作废的 u（缺省只列，--write 先备份再追加新别名行）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--page", type=int, default=None)
+    q.add_argument("--write", action="store_true")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("rewrite-from-book-text", help="按 book-text 重写点名页的账行（撤回换包后同 u 换格／账有书无；要 main 包产物 --products；缺省只试算）")
@@ -1956,7 +1993,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
