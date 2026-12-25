@@ -40,6 +40,7 @@ PIECE_BYTES = 1_200_000
 
 from . import pending_u_gate as _pending_u
 from . import pending_cands_gate as _pending_cands
+from . import pending_shrink_gate as _pending_shrink
 from . import uid_push_gate as _uid_push
 from .uid_push_gate import UidPushUnmainRefused  # noqa: F401  （调用方从 importer 取）
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
@@ -594,6 +595,7 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
         pending_u: list[dict] = []
         uid_unmain: list[dict] = []
         pending_nc: list[dict] = []
+        pending_lost: list[dict] = []
         plans: list[tuple[str, str, Plan, list[Row]]] = []
         for sc in scans:
             by_tbl: dict[str, list[Row]] = {t: [] for t in TABLES}
@@ -615,6 +617,9 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                                    f"（如 {plan.deletes[0]}）")
                 plans.append((sc.ws, tbl, plan, by_tbl[tbl]))
                 ws_plans[tbl] = plan
+                if tbl == "pending_items" and not allow_delete and (plan.deletes or plan.updates):
+                    pending_lost += _pending_shrink.check_push(
+                        cur, sc.ws, {k[0] for k in plan.deletes} | {r.src_path for r in plan.updates}, by_tbl[tbl])
                 if tbl == "file_chunks":
                     voids += _new_void_lines(cur, sc.ws, by_tbl[tbl], plan)
                 elif tbl == "glyph_admissions" and (plan.inserts or plan.updates):
@@ -685,6 +690,8 @@ def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: boo
                     f"{' …' if len(voids) > 20 else ''}。\n"
                     f"该保留人裁的格改用 guji glyph-db keep-human；确要作废，先 --dry-run 演练、把清单给用户看，"
                     f"用户点头后带 --approve-voids {fp}（或 {APPROVE_VOIDS_ENV}={fp}）实推。清单变了指纹就变，要重新演练。")
+        if pending_lost:
+            raise DeleteRefused(_pending_shrink.message(pending_lost))
         if refused:
             raise DeleteRefused("只追加的台账在这个提交里少了行，拒绝导入（确认无误再加 "
                                 "--allow-delete）：\n" + "\n".join(refused))
