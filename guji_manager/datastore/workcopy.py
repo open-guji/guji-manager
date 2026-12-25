@@ -1321,8 +1321,9 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
         here = reuse
         reuse = lambda rel: here(rel) or ((seed / rel) if (seed / rel).is_file() else None)  # noqa: E731
     delta = None
-    why = ("new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
-           else "gap" if repair_gaps else "seed" if seed_rev is not None else "d")
+    # seed 放最前：新机器（st 为 None）用到快照时来源后缀写 .seed（原来 new 在前，seed 永远出不来，用量页看不出快照有没有命中；GM4 12-25）
+    why = ("seed" if seed_rev is not None else "new" if st is None else "force" if force else "excl" if (tuple(sorted(exclude)) != tuple(sorted(st.get("exclude") or [])))
+           else "gap" if repair_gaps else "d")
     _set_src_ctx(f"{ws}.{why}")
     # 排除前缀和上次拉库时一样（含都没有）才能增量：基准清单与这次要的范围一致。执行机每单都带 run 排除，
     # 原先 exclude 非空一律整拉＝同册每张小单重复整拉（CV0 12-21：近 4 天 db-pull 94h）
