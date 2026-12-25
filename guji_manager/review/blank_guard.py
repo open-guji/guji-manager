@@ -1,0 +1,27 @@
+"""关卡前核书文：书文里仍是 □ 的格，卡不因「新单没列」而关（GM2 12-25，三国志 14 有 240 格卡被关、书文仍 □）。
+``guji pending reconcile``（cli_pending）和 land（land.plan_book 调用处）共用。
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def blank_cells_in_book_text(repo, text_id: str, chapter: str) -> frozenset | None:
+    """书文里仍是 □（非图／标记）的格号；没给书文路径或读不到返回 None——调用方据此**跳过「新单没列就关卡」这一步**
+    （宁可少关不误关，GM4／总管 12-25）。repo 缺省读环境 GUJI_BOOK_TEXT（指向 book-text dev 检出）。"""
+    repo = repo or os.environ.get("GUJI_BOOK_TEXT")
+    if not repo:
+        print("⚠ 没给书文路径（--book-text／GUJI_BOOK_TEXT）：书文里的 □ 核不了，本次跳过「新单没列就关卡」", file=sys.stderr)
+        return None
+    try:
+        from ..online_lists import book_text_dir
+        f = Path(book_text_dir(str(repo), text_id)) / "default" / f"{chapter}.char.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return frozenset(x["a"] for p in d.get("pages", []) for c in p.get("columns", []) for x in c.get("cells", [])
+                         if x.get("c") == "□" and x.get("fig") is None and x.get("unk") is None)
+    except (OSError, ValueError, KeyError, IndexError, SystemExit) as e:
+        print(f"⚠ 读不到书文 {text_id}/{chapter}（{type(e).__name__}）：书文里的 □ 核不了，本次跳过「新单没列就关卡」", file=sys.stderr)
+        return None
