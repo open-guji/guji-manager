@@ -1151,7 +1151,41 @@ def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dic
             os.environ["GUJI_DATA_HOME"] = old
 
 
-def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list) -> bool:
+#: 用户（本人／会员）投的「非字」票：切坏／认不出／残坏。不是字，但表明这格有问题；AI 字在这类票之后不落，除非切分已重切（GM3 12-25，CV0／协调者令）
+from .human_follow import NONCHAR_TICKET_KINDS  # noqa: E402,F401
+
+
+from .human_follow import drop_superseded, ledger_recut_after, nonchar_ticket_block  # noqa: E402,F401  共用判断（collect／换包同一把尺）
+
+
+def nonchar_tickets_by_u(db, ws: str, us, names=None) -> dict[tuple, list]:
+    """每个（册, u）上的用户非字票 [{kind, ts, page}]（level=human／reader，不论确认与否、不论谁投的），走 u 索引分批读；只给 AI 票用。"""
+    if names is None:
+        names = book_names(db, ws)
+    out: dict[tuple, list] = {}
+    ks = ",".join("'%s'" % k for k in (*NONCHAR_TICKET_KINDS, "confirm"))
+    last_char: dict[tuple, str] = {}
+    for ch in chunks(sorted(us)):
+        sql = ("SELECT u, book, kind, ts, value AS val, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k FROM text_decision "
+               f"WHERE ws = ? AND level IN ('human', 'reader') AND kind IN ({ks}) AND u IN ({','.join('?' * len(ch))})")
+        for r in q(db, sql, [ws, *ch]):
+            parts = str(r.get("k") or "").split(":")
+            pre = parts[0] or str(r.get("book") or "")
+            vol = (book_of_prefix(pre, names) if names else None) or pre
+            try:
+                page = int(parts[1])
+            except (IndexError, ValueError):
+                page = None
+            if r["kind"] == "confirm":               # 用户后来点了字：取用户最新一票，旧非字票不再拦（KX 12-25 查出 u4622 12-18 点「丘」被漏）
+                if str(r.get("val") or "").strip():
+                    last_char[(vol, int(r["u"]))] = max(last_char.get((vol, int(r["u"])), ""), str(r.get("ts") or ""))
+                continue
+            out.setdefault((vol, int(r["u"])), []).append({"kind": r["kind"], "ts": r.get("ts") or "", "page": page})
+    return drop_superseded(out, last_char)
+
+
+def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: dict, reader_prior: dict, slow, slow_rows: list,
+                     nc_prior: dict | None = None, recut=None) -> bool:
     """事件票（--from-batch／点名）逐票分流：True＝进快道落字，False＝留着（原因记进 slow／slow_rows）。从 _run 主循环原样挪出来，好直接测。
     本书自审的 AI 票（``_selfrev``）另加一条：同 u 已有读者票（本人未收单的、会员的）字不同就不落，读者票高于 AI。"""
     pr = prior.get((v["_vol"], int(v["u"]))) if v["_vol"] else None
@@ -1179,6 +1213,9 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
     elif v.get("_level") == "ai" and (why_rd := reader_conflict(v, reader_prior)):
         slow["AI 字遇读者票（含未收单的本人票／会员票），不落"] += 1
         slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_rd))
+    elif v.get("_level") == "ai" and (why_nc := nonchar_ticket_block(v, nc_prior or {}, recut)):
+        slow["AI 字遇用户切坏／认不出／残坏票（之后没重切），不落"] += 1
+        slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char") or "", why_nc))
     else:
         return True
     return False
@@ -1307,6 +1344,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                    if any(owner_gated_vote(v) for v in votes) else {})        # 读者票要对的是 Sheldon 本人人裁（level=human），不是读者确认行
     reader_prior = (reader_votes_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)}, names)
                     if any(v.get("_level") == "ai" for v in votes) else {})        # 所有 AI 票都对读者票（12-24 CV0 定：AI 批不盖用户／会员票，含未收单）；按 u 索引分批读
+    nc_prior = (nonchar_tickets_by_u(db, ws, {int(v["u"]) for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)}, names)
+                if any(v.get("_level") == "ai" for v in votes) else {})            # 用户切坏／认不出／残坏票：AI 字不盖（之后没重切的）
     tick("核库")
     fast, slow, skipped = [], Counter(), Counter()
     ai_cards = open_cards(db, ws, [v["u"] for v in votes if v.get("_level") == "ai" and isinstance(v.get("u"), int)]) \
@@ -1326,7 +1365,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             slow[f"整簇票缓落（点选后 {pair_hold_min():g} 分钟内可撤销）"] += 1
             continue
         if v.get("_from_event"):
-            if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows):
+            if route_event_vote(v, prior, owner_prior, led_u, ai_cards, reader_prior, slow, slow_rows, nc_prior):
                 fast.append(v)
             continue
         pr = prior.get((v["_vol"], int(v["u"]))) if isinstance(v.get("u"), int) and v["_vol"] else None

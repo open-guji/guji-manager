@@ -765,13 +765,17 @@ def shift_run_cells(mach: dict, ref: dict, min_run: int = 3, max_shift: int = 2)
     同一 e、格序相邻、连续 ≥ min_run 格才算一段平移。短于 min_run（两字互换这类，如 翟／瞿）不算。→ {格 id: 方向 e}。只数两边都有字的格。"""
     cols: dict = {}
     for cid in mach:
-        m = _re.match(r"(.*):(\d+):(\d+):(\d+)([ab]?)$", cid)
+        m = _re.match(r"(.*):(\d+):(\d+):(-?\d+)([ab]?)$", cid)
         if m:
             cols.setdefault((m.group(1), m.group(2), m.group(3), m.group(5)), {})[int(m.group(4))] = cid
     out: dict = {}
-    for (head, pg, col, sub), slots in cols.items():
+    for (head, pg, col, sub), slots0 in cols.items():
+        # 备选切法列首格 slot 记 −1、主切从 1 起：按列内次序（序号 0,1,2…）比，不拿格号算差（CV4 1159）
+        order = sorted(slots0)
+        slots = {i: slots0[k] for i, k in enumerate(order)}
+        ids = {i: f"{head}:{pg}:{col}:{k}{sub}" for i, k in enumerate(order)}
         def rc(s):
-            return ref.get(f"{head}:{pg}:{col}:{s}{sub}") or None
+            return (ref.get(ids[s]) or None) if s in ids else None
         flag: dict = {}
         for s, cid in slots.items():
             mc, rr = mach.get(cid), rc(s)
@@ -815,7 +819,8 @@ def _page_streams(d, pg: int):
 def _coord_ref(d, pg: int) -> dict:
     """包里 align_ref 的坐标对位整理本字流 {格 id: 字}（cv 的 p_ref／context 用的就是它；公共读法 ref_chars 会按 chars 路径修正，所以平移要看这一份）。"""
     import json as _json
-    raw = _json.loads((Path(d) / "align_ref" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["align_ref"]
+    from .alt_cut import align_ref_alt           # 备选切法的列换成 alt_draft.coord，号和 char_decide／glyph_match 的备选列一套
+    raw = align_ref_alt(Path(d), f"p{pg:04d}.json")
     return {x["id"]: x.get("ref_char") for x in raw.get("coord") or [] if x.get("id")}
 
 
@@ -847,7 +852,7 @@ def col_shift_in_dir(d, cid: str) -> str | None:
         e = hits.get(cid)
         pre = cid.rsplit(":", 1)[0]
         side = cid[-1] if cid[-1] in "ab" else ""
-        nums = [int("".join(ch for ch in k.rsplit(":", 1)[1] if ch.isdigit())) for k in hits
+        nums = [int(k.rsplit(":", 1)[1].rstrip("ab")) for k in hits
                 if k.rsplit(":", 1)[0] == pre and (k[-1] if k[-1] in "ab" else "") == side]
         start = min(nums) if nums else None
     except Exception:  # noqa: BLE001

@@ -9,7 +9,7 @@ from guji_manager.review.cands_human import human_chars_by_u, inject_human
 
 def test_latest_human_per_u():
     rows = [[26306, "𬺢", "2026-12-24T01:00:00Z"], [26306, "X", "2026-12-23T01:00:00Z"], [5, "字", "t"]]
-    assert human_chars_by_u("ws", [26306, 5, 26306], query=lambda sql, p: rows) == {26306: "𬺢", 5: "字"}
+    assert human_chars_by_u("ws", [26306, 5, 26306], "03", query=lambda sql, p: rows) == {26306: "𬺢", 5: "字"}
 
 
 def test_inject_puts_human_first_and_clears_why():
@@ -51,3 +51,23 @@ def test_manual_cands():
         cli_pending._manual_cands(SimpleNamespace(cand=["装"], cand_by=None))
     with pytest.raises(SystemExit):
         cli_pending._manual_cands(SimpleNamespace(cand=["装饰"], cand_by="x"))
+
+
+def test_same_u_other_book_not_mixed():
+    """同 u 不同册：SQL 必须带 book 条件和册号各写法；不带册号直接拒。"""
+    seen = {}
+
+    def q(sql, p):
+        seen["sql"], seen["p"] = sql, p
+        return []
+    human_chars_by_u("ws", [7], "3", query=q)
+    assert "book IN" in seen["sql"] and seen["p"][0] == "ws" and set(seen["p"][1:-1]) == {"3", "03", "003"} and seen["p"][-1] == 7
+    with pytest.raises(ValueError):
+        human_chars_by_u("ws", [7], "", query=q)
+    # 两本书模拟：库里 04 册的 u=7 人裁「乙」、03 册的 u=7 人裁「甲」，按册各取各的
+    db = {"03": [[7, "甲", "t"]], "04": [[7, "乙", "t"]]}
+
+    def q2(sql, p):
+        return [r for b in p[1:-1] if b in db for r in db[b]]
+    assert human_chars_by_u("ws", [7], "03", query=q2) == {7: "甲"}
+    assert human_chars_by_u("ws", [7], "4", query=q2) == {7: "乙"}

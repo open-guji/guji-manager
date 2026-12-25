@@ -80,6 +80,7 @@ def test_model_pin_is_recognisable():
     ("g5", "988g25ri0x", "05", 212, False),
     ("g5", "988g25ri0x", "05", 226, False),
     ("g5", "988g44mdch", "05", 220, False),
+    ("g4", "99k3i35yww", "3", 21, False),
 ])
 def test_某版模型不许用的页(model, ws, vol, page, stop):
     if stop:
@@ -87,6 +88,12 @@ def test_某版模型不许用的页(model, ws, vol, page, stop):
             mc.check_model_page(model, ws, vol, page)
     else:
         mc.check_model_page(model, ws, vol, page)
+
+
+@pytest.mark.parametrize("vol", ["1", "03", "6"])
+def test_脉经整部不用第五版切线(vol):
+    with pytest.raises(mc.CutsError, match="脉经"):
+        mc.check_model_page("g5", "99k3i35yww", vol, 21)
 
 
 def test_单行小注与整字略叠在正中分开_叠多了不转():

@@ -21,7 +21,7 @@ def test_all_unbound_warns(tmp_path):
     chars = [{"evidence": {"human_unbound": {"status": "unanchored", "event": f"e{i}"}}} for i in range(3)]
     pb, ev = _write(tmp_path, chars)
     st = HB.stats(pb, ev, "03")
-    assert st == {"events": 3, "human": 0, "ai_pin": 0, "human_unsplit": 0, "ai_pin_split": False, "unbound": {"unanchored": 3}, "unbound_events": 3}
+    assert st == {"events": 3, "human": 0, "ai_pin": 0, "human_unsplit": 0, "human_unverified": 0, "ai_pin_split": False, "unbound": {"unanchored": 3}, "unbound_events": 3}
     assert HB.message(st)[1] is True
 
 

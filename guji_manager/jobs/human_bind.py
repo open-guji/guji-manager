@@ -267,7 +267,7 @@ def gate_message(g: dict) -> str:
             "多半是网站票只带 u 没带 source_rev，要等 cv 带「补锚」（950eeaf8 起）的版本，或补 source_rev 后重跑")
 
 
-def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None,
+def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None, human_keys: frozenset[str] | None = None,
           pages: set[int] | None = None) -> dict | None:
     """→ {events, human, ai_pin, human_unsplit, unbound:{状态:数}, unbound_events}；本册没有 char_decide 产物或没人裁事件 → None。
 
@@ -288,7 +288,7 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
                 files[f.name] = f
     if not ev or not files:
         return None
-    human, ai_n, unsplit, unb, ids = 0, 0, 0, Counter(), set()
+    human, ai_n, unsplit, unver, unb, ids = 0, 0, 0, 0, Counter(), set()
     from ..pin_level import HUMAN_UNSPLIT, human_kind
     for f in files.values():
         try:
@@ -298,19 +298,21 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
         d = d.get("char_decide") or d.get("seed_admit") or d
         for col in d.get("columns") or []:
             for c in col.get("chars") or []:
-                k = human_kind(str(c.get("id") or ""), c.get("provenance") == "human", ai_pins, (c.get("evidence") or {}).get("pin_level"))
+                k = human_kind(str(c.get("id") or ""), c.get("provenance") == "human", ai_pins, (c.get("evidence") or {}).get("pin_level"), human_keys)
                 if k == "human":
                     human += 1
                 elif k == "ai":
                     ai_n += 1
                 elif k == HUMAN_UNSPLIT:
                     unsplit += 1
+                elif k == "human_unverified":
+                    unver += 1
                 hu = (c.get("evidence") or {}).get("human_unbound")
                 if hu:
                     unb[str(hu.get("status") or "?")] += 1
                     if hu.get("event"):
                         ids.add(hu["event"])
-    return {"events": ev, "human": human, "ai_pin": ai_n, "human_unsplit": unsplit, "ai_pin_split": ai_pins is not None, "unbound": dict(unb), "unbound_events": len(ids)}
+    return {"events": ev, "human": human, "ai_pin": ai_n, "human_unsplit": unsplit, "human_unverified": unver, "ai_pin_split": ai_pins is not None, "unbound": dict(unb), "unbound_events": len(ids)}
 
 
 def message(st: dict) -> tuple[str, bool]:
@@ -320,6 +322,8 @@ def message(st: dict) -> tuple[str, bool]:
     msg = f"人裁读回：事件 {st['events']} 条，按人裁放行 {st['human']} 格，绑不上 {un} 格 {st['unbound']}"
     if st.get("human_unsplit"):
         msg += f"（另有 {st['human_unsplit']} 格标 human，分不出 AI 钉，不计入人裁）"
+    if st.get("human_unverified"):
+        msg += f"（另有 {st['human_unverified']} 格标 human，但中心库／事件里查不到人裁或 AI 事件，来源不明，不计入人裁）"
     if st.get("ai_pin"):
         msg += f"（另有 {st['ai_pin']} 格是 AI 钉）"
     if bound == 0:

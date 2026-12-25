@@ -8,9 +8,13 @@ cv 的 char_decide 把 AI 钉和人裁都标成 provenance=human（evidence 里�
 """
 from __future__ import annotations
 
+import json
+
 from . import reader_vote as RV
 
 HUMAN_UNSPLIT = "human_unsplit"       # 产物标 human，但没拿到 AI 钉名单，分不出
+VOIDED = "human_voided"               # 产物标 human，但这格的事件已作废（decision_void_log，未恢复）且无现行人裁：不当人裁，也不当 AI 依据
+UNVERIFIED = "human_unverified"       # 产物标 human，中心库／本机事件里查不到这格的人裁或 AI 事件（来源不明，GM2 12-25，CV2 口径）
 
 
 def _event_levels(events_dir) -> tuple[set[str], set[str]]:
@@ -49,17 +53,92 @@ def ai_pin_keys(ws_id: str, *, client=None, events_dir=None) -> frozenset[str] |
     return frozenset((keys | ev_ai) - ev_hum)
 
 
+def human_pin_keys(ws_id: str, *, client=None, events_dir=None, addr_of_u=None) -> frozenset[str] | None:
+    """本工作区「有人裁（level=human，或确认的 reader）」的格键：text_decision 的 cell_key，加上按 u 经身份账换成现行地址的键
+    （``addr_of_u(book, u)`` → 不带册前缀的 页:列:格，缺省取 ai_hold 的账现行行），再并本机事件里 level 为 human／reader 的格键。
+    没写 level 的旧事件：text_decision 里是回填后现算的级别（与用户本人同级），已在这里。读不到返回 None＝分不出（不降级）。"""
+    try:
+        from .decisions_client import DecisionsClient
+        dc = client or DecisionsClient()
+        keys: set[str] = set()
+        for lv in ("human", "reader"):
+            cur = 0
+            while True:
+                rows, cur, more = dc.rows_page(ws_id, since_seq=cur, level=lv)
+                for r in rows:
+                    if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell":
+                        continue
+                    if lv == "reader" and not RV.reader_confirmed({**r, "level": "reader"}):
+                        continue
+                    if r.get("cell_key"):
+                        keys.add(str(r["cell_key"]))
+                    if r.get("u") is not None and r.get("book") is not None:
+                        a = (addr_of_u or _addr_of_u)(r["book"], int(r["u"]))
+                        if a:
+                            keys.add(f"{r['book']}:{a}")
+                if not more:
+                    break
+        if events_dir:
+            keys |= _event_levels(events_dir)[1]
+    except Exception:  # noqa: BLE001
+        return None
+    return frozenset(keys)
+
+
+def voided_cell_keys(ws_id: str, *, query=None, addr_of_u=None) -> frozenset[str] | None:
+    """本工作区 decision_void_log 里（未 restore）作废行涉及的格键（cell_key，及按 u 经账换的现址）。读不到返回 None。"""
+    try:
+        if query is None:
+            from .char_track import _http_query as query
+        keys: set[str] = set()
+        cur = 0
+        while True:
+            rows = query("select seq,row_json from decision_void_log where ws=? and seq>? and restored_at is null "
+                         "order by seq limit 2000", [ws_id, cur])
+            if not rows:
+                break
+            for seq, rj in rows:
+                cur = seq
+                try:
+                    d = json.loads(rj)
+                except (TypeError, ValueError):
+                    continue
+                if d.get("kind") not in (None, "confirm") or d.get("unit", "cell") != "cell":
+                    continue
+                if d.get("cell_key"):
+                    keys.add(str(d["cell_key"]))
+                if d.get("u") is not None and d.get("book") is not None:
+                    a = (addr_of_u or _addr_of_u)(d["book"], int(d["u"]))
+                    if a:
+                        keys.add(f"{d['book']}:{a}")
+    except Exception:  # noqa: BLE001
+        return None
+    return frozenset(keys)
+
+
+def _addr_of_u(book, u) -> str | None:
+    try:
+        from .ai_hold import _uid_ledger
+        led = _uid_ledger(str(book))
+        return led.get(int(u)) if led is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def known_level(pin_level: str | None) -> str | None:
     """产物 ``evidence.pin_level`` 里可信的级别：human／ai。``library``（字形库人裁入库记录，库里 provenance=human 的刻例也含 AI 钉）
     表示级别未知（CV4 12-22 更正），与没有该字段同样处理——回查名单，名单也没有才记分不出。"""
     return pin_level if pin_level in ("human", "ai") else None
 
 
-def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, pin_level: str | None = None) -> str | None:
+def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, pin_level: str | None = None,
+               human_keys: frozenset[str] | None = None, voided_keys: frozenset[str] | None = None) -> str | None:
     """产物格 → ``"human"``（人裁）／``"ai"``（AI 钉）／``HUMAN_UNSPLIT``（没拿到名单，分不出）／None（不是人裁放行）。
     ``cell_id`` 可带册前缀（``03:12:1:13b``）；名单里的键也是这个形。
     ``pin_level``：产物格 ``evidence.pin_level``（human／ai／library；library＝级别未知，当没有）。
-    产物自带 human／ai 就以它为准；没有（含 library）才查名单。"""
+    产物自带 human／ai 就以它为准；没有（含 library）才查名单。
+    ``human_keys``（``human_pin_keys``）给了：不在 AI 钉名单、也不在人裁名单的格＝``UNVERIFIED``（来源不明，不当人裁；
+    没给＝老行为，不在 AI 钉名单就算人裁）。"""
     if not prov_human:
         return None
     pin_level = known_level(pin_level)
@@ -67,7 +146,13 @@ def human_kind(cell_id: str, prov_human: bool, ai_pins: frozenset[str] | None, p
         return "ai" if pin_level == "ai" else "human"
     if ai_pins is None:
         return HUMAN_UNSPLIT
-    return "ai" if cell_id in ai_pins else "human"
+    if cell_id in ai_pins:
+        return "ai"
+    if voided_keys and cell_id in voided_keys and not (human_keys and cell_id in human_keys):
+        return VOIDED
+    if human_keys is not None and cell_id not in human_keys:
+        return UNVERIFIED
+    return "human"
 
 
 def workspace_ai_pins(ws_dir=None) -> frozenset[str] | None:

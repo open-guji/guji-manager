@@ -894,7 +894,7 @@ def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], 
     from ..opinions.store import open_store
     from . import reader_items as R
     pool = open_store(text_id, root=root, by=by)
-    n = R.writeback(pool, [r for r in rows if r["book"] == text_id and vol3(r["vol"]) == vol3(chapter)], by=by)
+    n = R.writeback(pool, [r for r in rows if r["book"] == text_id and vol3(r["vol"]) == vol3(chapter)], by=by, vol=chapter)
     if n:
         pool.save()
     return n

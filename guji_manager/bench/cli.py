@@ -1090,6 +1090,28 @@ def _submit_raw(a, raws: list[dict]) -> list[int]:
     return ids
 
 
+def _gold_change_map(db, S, man: dict, old_path) -> dict[int, dict]:
+    """`--gold-change-old <旧臂清单>`：金标变更重基线时，每张新臂单 → 旧 cv 臂同 bench＋书那张单在同一金标下的样本数。
+    旧臂清单与本清单的金标（arms.*.gold）不一致、旧臂单不是 ok／没有 n，都不给（该单仍按不可比拒升）。"""
+    if not old_path:
+        return {}
+    from . import baseline as BL
+    old = json.loads(Path(old_path).read_text(encoding="utf-8"))
+    golds = {str(v.get("gold")) for v in (man.get("arms") or {}).values()} | {str(v.get("gold")) for v in (old.get("arms") or {}).values()}
+    if len(golds) != 1 or "None" in golds:
+        sys.exit(f"--gold-change-old：新旧两个清单的金标不一致或没记金标：{sorted(golds)}")
+    oldmap = {(x["bench"], x["book"]): int(x["id"]) for x in old["jobs"]}
+    out: dict[int, dict] = {}
+    for x in man["jobs"]:
+        oid = oldmap.get((x["bench"], x["book"]))
+        if oid is None:
+            continue
+        _st, od, _jid = _job_result(db, S, oid)
+        if od is not None and BL.effective_status(od) == "ok" and isinstance(od.get("n"), int):
+            out[int(x["id"])] = {"n_old_arm": od["n"], "old_job": oid}
+    return out
+
+
 def _job_result(db, S, jid: int) -> tuple[str, dict | None, int]:
     """单的（状态, result.json, 实际单号）；duplicate 顺着指向走。"""
     for _ in range(10):
@@ -1388,7 +1410,8 @@ def _promote(a) -> None:
     if todo and not a.dry_run:
         # 分批写、单批失败只重试该批、全部写完才落完成标记（CV0 12-01：D1 overloaded 两次让整批回滚）
         got = P.promote_many([(d, jid) for d, jid, _ in todo], ver, tag_tree=tag_tree,
-                             batch=getattr(a, "promote_batch", None), accept_regressed=acc)
+                             batch=getattr(a, "promote_batch", None), accept_regressed=acc,
+                             gold_change=_gold_change_map(db, S, man, getattr(a, "gold_change_old", None)))
         by = {jid: x for _, jid, x in todo}
         by_d = {jid: d for d, jid, _ in todo}
         for jid, rid, how in got:
@@ -1478,6 +1501,9 @@ def add_parser(sub) -> None:
                    help="baseline --promote：只自动升持平或变好的（autoguard 条件），其余列「留卡」不升")
     p.add_argument("--accept-regressed", action="store_true",
                    help="baseline --promote --only-jobs：点名的 regressed 单也升（用户点卡认可变差后用；错格另登 known）")
+    p.add_argument("--gold-change-old", default=None, metavar="旧臂清单",
+                   help="baseline --promote：金标变更的重基线——给旧 cv 臂的清单；只在「不可比」仅因 n 不同、本次金标与基线不同、"
+                        "新旧两臂同金标样本数一致时才放行，note 记样本数前后各多少（CV2 12-25）")
     p.add_argument("--only-jobs", nargs="+", default=None, metavar="单号", help="baseline --promote：只升清单里这几张单")
     p.add_argument("--hold-list", default=None, metavar="JSON", help="baseline --promote --auto：已知不升清单")
     p.add_argument("--promote-batch", type=int, default=None, metavar="N",

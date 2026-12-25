@@ -113,7 +113,7 @@ def which_cut(v: Vol, addr: str, box: list) -> tuple[str, str]:
     比不上就换另一份比一次，两份都比不上（IoU<CUT_IOU_MIN）按核不上报，不猜。"""
     pg, col, slot = addr.split(":")
     import re
-    m = re.fullmatch(r"(\d+)([ab]*)", slot)
+    m = re.fullmatch(r"(-?\d+)([ab]*)", slot)        # 列首补插的格号是负数，如 19:8:-1a
     key = (int(col), int(m[1]), m[2])
     cuts = v.cut_boxes(int(pg))
     if cuts is None:

@@ -46,3 +46,12 @@ def test_pack_cell_id_of_u_ignores_book_text_address(monkeypatch):
     assert H.pack_cell_id_of_u("ws", "01", 45241) is None
     _setup(monkeypatch, ledger={45241: "215:4:1a"}, sha="abc")
     assert H.pack_cell_id_of_u("ws", "01", 45241) is None       # 备选列但账这页不是备选切法
+
+
+def test_shift_run_cells_handles_alt_head_slot():
+    """备选切法列首格 slot=-1：按列内次序比（GM3 闸改读备选号 patch，GM2 12-25）。真平移照样标，同号无错开不标。"""
+    ids = [-1, 1, 2, 3, 4, 5]
+    mach = {f"01:1:1:{s}": c for s, c in zip(ids, "甲乙丙丁戊己")}
+    shifted = {f"01:1:1:{s}": c for s, c in zip(ids, "X甲乙丙丁戊")}
+    assert set(H.shift_run_cells(mach, shifted)) == {f"01:1:1:{s}" for s in (-1, 1, 2, 3, 4)}
+    assert H.shift_run_cells(mach, dict(mach)) == {}

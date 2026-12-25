@@ -2,6 +2,23 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.162] - 2026-12-25
+
+> 发版说明（GM2）：0.8.162 ＝ dev 头整体。要点：用户「切坏／认不出／残坏」票之后没重切的格，AI 字不落（land-web 的 68c004b3／8f085ea5 与 collect、换包填 □ 的 08d76e2c＋f0c0f980 两组合起来算；全唐文 land-web 干跑新旧一致落 0 格、殿本 collect 干跑跑通）；重开复审卡与读者意见回写按册取人裁字；列平移闸读备选号；pin_level 新增「已作废」「来源不明」分类（缺省不改变落字，只影响抽检报告）；bench 金标变更重基线放行开关。
+
+- `guji seg model-check`：模型画在空半格上的格不再报漏框（只量格中间一块、按更深的墨色算，让开框线与灰度页的透墨）；康熙一册先看档 117 列降到 38 列，真漏的都还在。
+- `guji seg model-check` 同时报整列没有框的页（最外列线之外有整列字、有列窗却 0 字），沿用 `col_leak` 的 `outer_ink`／`check_page` 判据；清单类型「整列没框」进先看，字少的另放，出整页看图；包里缺 border_detect／column_warp 的页写明没查。只告警。
+- `guji bench baseline --promote --gold-change-old <旧臂清单>`：金标变更的重基线放行（CV2 12-25）。「不可比」只因 n 相差超 10%、本次金标与基线金标不同、新旧 cv 两臂在同一金标下样本数一致时才升，note 记样本数前后各多少；册集合不同照拒。
+- 修：重开复审卡取「现行人裁字」（`review/cands_human.human_chars_by_u`）原来只按 u 查、没带册，别册同号 u 的人裁字会串进卡的第一候选；现在必须带册号（认 '3'／'03'／'003' 写法），不给册号直接拒。补同 u 不同册单测。
+- 假人裁标记（包里标 human、中心库／本机事件查不到人裁或 AI 事件）：pin_level 新增 human_pin_keys（text_decision 人裁／确认 reader 的 cell_key＋按 u 经账换的现址＋本机事件）与 UNVERIFIED 类；human_kind 给了 human_keys 时，不在 AI 钉名单也不在人裁名单的格＝来源不明，不当人裁。machine_audit 把它们按机器改字分档并单列 n_human_unverified；human_bind 读回统计单列 human_unverified。没写 level 的旧事件在 text_decision 里是回填后的现算级别（与用户本人同级），不降级。cv 侧口径由 CV2 定（GM2 12-25，CV2／CV0）。
+- 事件已作废（decision_void_log 未恢复）且无现行人裁的格＝human_voided：不当人裁、不当 AI 依据（pin_level.voided_cell_keys／human_kind 的 voided_keys）；machine_audit 并入来源不明计数。后汉书 223／汉书 95／三国志 16 格的包内旧 human 标记即此因（批 R-hhs-near-wenyi-1215 等 12-23 被撤，包没跟着改）。
+- 列平移闸（fcb1e572）读备选切法的号：shift_run_cells 认 slot=-1 首格并按列内次序比、_coord_ref 备选列换 alt_draft.coord、col_shift_in_dir 起点认负号（GM3 patch，GM2 接手核过：三国志01 215/87/53/242 不再误标，合成真平移照标）。
+- `--only-pages` 的导出：并格退役记录（u_retired 里带 into）的目标格不在拼出来的 char 里（并格发生在范围外页），不带进这次落，否则升版检查报「into 在本章找不到」（三国志12 干跑：页 141 的 27557→27556，页 141 不在 47、48 范围）。
+- AI 落字各路径统一判断：同 u 有用户切坏／认不出／残坏票、且票后该页没重切的格，collect 的 AI 落字与换包填 □ 也不落（与 land-web 同一函数 `human_follow.nonchar_held_cells`）。
+- land-web：同 u 有用户切坏／认不出／残坏票（level=human／reader，不论确认与否）、且票之后这一页账里没重切过：AI 级字不落，留待审（此前只认字票）。
+- 非字票闸判「票后重切」改比这个 u 的框（账 boxes，任一数变超过 3 像素或 u 没了才算），账里多一行但框没变不算重切。
+- 读者意见落定回写（reader_items.writeback）只记本册的意见，不再只按 u 配，别册同 u 的意见不被带走。
+
 ## [0.8.161] - 2026-12-25
 
 > 发版说明（GM2）：0.8.161 ＝ dev 头整体（总管令）。dev 上 94f7b2d7（字形库落库）已撤回，不在本版。cv 钉 v0.12.38。含 GM4 的 land-web 三项（框检查缺省全书：史記／全唐文干跑落字量一格不差，只多拦 2 票；读回「书文已是票字但框不符」会使 ok=false，只是警告，0.8.162 改单列）、换包 --only-pages 与填 □ 收紧、对账放行夹注格等。

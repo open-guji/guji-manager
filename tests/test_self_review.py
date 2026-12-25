@@ -412,3 +412,79 @@ def test_no_pack_does_not_block_wenyi_backed_fill(monkeypatch):
     src = inspect.getsource(land_web._run)
     i_ai = src.index('== "ai" and v.get("char")')
     assert src.index("pack_unreadable(ws") > i_ai and src.count("pack_unreadable(ws") == 1      # 只出现在 AI 级分支里（人裁、读者票之后、不在其外）
+
+
+def test_ai_vote_blocked_by_user_nonchar_ticket_unless_recut():
+    """用户切坏／认不出／残坏票之后没重切的格，AI 字不落；重切过才放（GM3 12-25）。"""
+    from collections import Counter
+    from guji_manager import land_web as L
+    v = {"_vol": "4", "u": 2180, "_level": "ai", "char": "字", "vol": "4", "a": "14:6:23a", "item": "x", "choice": "confirm"}
+    nc = {("4", 2180): [{"kind": "seg_defect", "ts": "2026-12-21T04:37:56Z", "page": 14}]}
+    slow, rows = Counter(), []
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, slow, rows, nc, lambda vol, pg, ts: False) is False
+    assert any("切坏" in k for k in slow) and rows
+    slow2, rows2 = Counter(), []
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, slow2, rows2, nc, lambda vol, pg, ts: True) is True       # 之后重切过：照常
+    assert L.route_event_vote(dict(v), {}, {}, {"4": {2180}}, {}, {}, Counter(), [], {}, None) is True                          # 没有非字票：不拦
+    assert L.nonchar_ticket_block({"_vol": "4", "u": 1}, nc) is None                                                         # 别的 u 不受影响
+
+
+def test_nonchar_held_cells_shared_by_collect_and_swap(tmp_path):
+    """collect／换包共用 nonchar_held_cells：有用户非字票且没重切的格被拦，重切后放，别的 u 不受影响（GM3 12-25）。"""
+    import json
+    from guji_manager import human_follow as H
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "seg_defect", "level": "human", "u": 7, "cell_key": "4:3:1:2", "ts": "2026-12-20T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "u": 8, "cell_key": "4:3:1:3", "ts": "2026-12-20T00:00:00Z", "value": "字"},
+            {"kind": "unrec", "level": "ai", "u": 9, "cell_key": "4:3:1:4", "ts": "2026-12-20T00:00:00Z"}]
+    (d / "4.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    doc = {"pages": [{"columns": [{"cells": [{"a": "3:1:2", "u": 7}, {"a": "3:1:3", "u": 8}, {"a": "3:1:4", "u": 9}]}]}]}
+    got = H.nonchar_held_cells(tmp_path, "4", doc, ["3:1:2", "3:1:3", "3:1:4"], recut=lambda v, p, t: False)
+    assert list(got) == ["3:1:2"]                       # 只有 u7（人级非字票）；u8 是字票、u9 是 AI 级
+    assert H.nonchar_held_cells(tmp_path, "4", doc, ["3:1:2"], recut=lambda v, p, t: True) == {}
+
+
+def test_nonchar_ticket_superseded_by_later_user_char(tmp_path):
+    """用户非字票之后又点了字（人裁／读者票带字）：取最新一票，旧非字票不再拦；点字在票之前不算（GM3 12-25，KX 康熙03 u4622）。"""
+    import json
+    from guji_manager import human_follow as H
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "seg_defect", "level": "reader", "u": 4622, "cell_key": "3:23:7:23", "ts": "2026-12-10T20:00:00Z"},
+            {"kind": "confirm", "level": "human", "u": 4622, "cell_key": "3:23:7:23", "ts": "2026-12-18T01:00:00Z", "value": "丘"},
+            {"kind": "confirm", "level": "human", "u": 5, "cell_key": "3:1:1:1", "ts": "2026-12-01T00:00:00Z", "value": "字"},
+            {"kind": "unrec", "level": "human", "u": 5, "cell_key": "3:1:1:1", "ts": "2026-12-10T00:00:00Z"}]
+    (d / "3.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    got = H.nonchar_tickets_local(tmp_path, "3")
+    assert (("3", 4622) not in got) and (("3", 5) in got)
+
+
+def test_ledger_recut_compares_cell_box_not_page_sha(monkeypatch):
+    """票后账里多一行但这个 u 的框没变：不算重切（KX 康熙03 u2860）；框变了或 u 没了才算（GM3 12-25）。"""
+    from guji_manager import human_follow as H
+    import guji_manager.cell_ref as CR
+    import guji_manager.uid.ledger as LB
+
+    def line(ts, sha, box, m=None):
+        return {"page": "5", "ts": ts, "cells_sha": sha, "map": m if m is not None else {"3:5:1:1": 7}, "boxes": {"3:5:1:1": box}}
+
+    class Led:
+        def __init__(self, lines):
+            self.lines = lines
+    cases = {
+        "same": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [11, 10, 50, 51])],
+        "moved": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [10, 40, 50, 50])],
+        "gone": [line("2026-12-01", "a+x", [10, 10, 50, 50]), line("2026-12-20", "b+x", [10, 10, 50, 50], m={})],
+    }
+    cur = {}
+    monkeypatch.setattr(CR, "_ledger", lambda b: Led(cur["l"]))
+    monkeypatch.setattr(LB, "ledger_book_name", lambda v: v)
+    monkeypatch.setattr(LB, "is_view", lambda d: False)
+    out = {}
+    for k, ls in cases.items():
+        cur["l"] = ls
+        out[k] = H.ledger_recut_after("3", 5, "2026-12-10", 7)
+    assert out == {"same": False, "moved": True, "gone": True}
+    cur["l"] = cases["same"]
+    assert H.ledger_recut_after("3", 5, "2026-12-10") is True      # 没给 u：退回比页指纹

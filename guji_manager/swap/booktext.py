@@ -41,6 +41,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..human_follow import nonchar_ruled as _nc_ruled
 from ..formats.guji_format import effective_source
 from ..util import vcs
 from ..util.geom import iou_xyxy
@@ -2451,7 +2452,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
         fill_detail = []
         filled = fill_pending_blanks(new_char, pending_in_scope(pending, fill_pages) if isinstance(pending, dict) else pending, prot_new, seats, norm, ref_only,
-                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled, detail=fill_detail)
+                                     tops=pack_top_chars(ws, chapter), same=same, ruled=_ruled | _nc_ruled(ws, chapter, new_char), detail=fill_detail)
         if filled:
             chars["pending_first_choice"] = filled
         if ref_only:
@@ -3874,7 +3875,8 @@ def cmd_book_text(a, books: list[str]) -> int:
                     provenance=getattr(a, "provenance", None), fill_pages=fill_pages)
         res[b] = {k: v for k, v in r.items() if k not in ("char_detail", "left", "review", "fill_detail")}
         if r["status"] in ("pushed", "committed", "pr-needed", "pr-opened"):
-            _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
+            if a.push:      # 干跑（不 --push）不写 manager 仓里的清单，免得干跑污染
+                _write_fill_list(a.text_id, ch, r.get("fill_detail") or [], r.get("commit") or "")
             # 12-25 换包收尾必做：书文里的 □ 都要有开着的待审卡（页单换包新增的 □ 不会自动开卡）；有缺就标「未收尾」，书线跑完命令再复查到 0
             try:
                 from ..ops import blank_cards as _BC

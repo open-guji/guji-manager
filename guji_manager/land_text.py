@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .human_follow import nonchar_ruled as _nc_ruled
 from .review import pending_items as P
 
 EXPORT_TIMEOUT = 900
@@ -315,6 +316,12 @@ def restrict_export(export: Path, *, book_text: Path, text_id: str, chapter: str
         raise SystemExit(f"✗ --only-pages：u{u}（现行 {a}，包里挪到 {b}）拼完没了，共 {len(lost)} 个；范围要把两边都带上")
     if ch.get("u_retired"):
         ch["u_retired"] = [r for r in ch["u_retired"] if not (isinstance(r, dict) and "u" in r and int(r["u"]) in seen)]
+        # 并进别格（into）而 into 这格不在拼出来的 char 里＝并格发生在范围外的页（书文那页保现行、不带）：这条退役记录也不带，否则升版检查「into 在本章找不到」
+        # （12-25 三国志12 干跑：页 141 的 27557→27556，页 141 不在 47、48 页范围里）
+        _drop = [r for r in ch["u_retired"] if isinstance(r, dict) and r.get("into") is not None and int(r["into"]) not in seen]
+        if _drop:
+            print(f"--only-pages：{len(_drop)} 条并格退役记录的目标格在范围外页，不带进这次落（u {', '.join(str(r['u']) for r in _drop[:8])}）", file=sys.stderr)
+            ch["u_retired"] = [r for r in ch["u_retired"] if r not in _drop]
     if "u_max" in ch:
         ch["u_max"] = max(int(ch["u_max"]), max(seen, default=0))
     for kind, d in docs.items():
@@ -428,7 +435,7 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
     _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm,
-                                   tops=B.pack_top_chars(ws, ch), same=same, ruled=_ruled)
+                                   tops=B.pack_top_chars(ws, ch), same=same, ruled=_ruled | _nc_ruled(ws, ch, new_c))
     if filled:
         chars["pending_first_choice"] = filled
     old_of = {r["new"]: r["old"] for r in rows if r["new"] and r["old"]}
