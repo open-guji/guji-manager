@@ -55,7 +55,9 @@ def test_add_stamps_only_named_cell(tmp_path, monkeypatch):
 
 def test_add_missing_cell_opens_without_u(tmp_path, monkeypatch, capsys):
     _ledger(monkeypatch, {f"{B}:126:1:10a": 18975})
-    assert cli_pending.cmd_pending(_args(tmp_path, "66:5:-1", f"{B}:126:1:10a")) == 0
+    a = _args(tmp_path, "66:5:-1", f"{B}:126:1:10a")
+    a.allow_no_u = True                                         # 缺省拒绝，确实没账的才放行
+    assert cli_pending.cmd_pending(a) == 0
     got = {r["cell"]: r.get("u") for r in _rows(tmp_path)}
     assert got == {"66:5:-1": None, "126:1:10a": 18975}
     assert "66:5:-1" in capsys.readouterr().err
@@ -65,3 +67,11 @@ def test_add_book_without_ledger_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(u_stamp, "_cell_ref", lambda: (lambda cid: cid))   # 册没账：cell_ref 恒等
     assert cli_pending.cmd_pending(_args(tmp_path, "126:1:10a")) == 0
     assert "u" not in _rows(tmp_path)[0]
+
+
+def test_add_missing_cell_refused_by_default(tmp_path, monkeypatch):
+    """账里查不到的格缺省不开卡（12-25：没 u 的卡对账与落票都配不上）。"""
+    _ledger(monkeypatch, {f"{B}:126:1:10a": 18975})
+    with pytest.raises(SystemExit, match="allow-no-u"):
+        cli_pending.cmd_pending(_args(tmp_path, "66:5:-1"))
+    assert not P.items_path(tmp_path, "tbk0000000", "038").exists()

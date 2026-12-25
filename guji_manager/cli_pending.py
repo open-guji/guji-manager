@@ -66,6 +66,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
+    p.add_argument("--allow-no-u", action="store_true", dest="allow_no_u",
+                   help="add：账里查不到格的 u 也照开（缺省拒绝：没 u 的卡对账、落票都配不上事件）。先 guji db pull --only feedback/uid/ 把身份账取下来；只有殿本无 u 格这类确实没账的才加")
     p.add_argument("--unknown-why", default=None, help="add --allow-unknown 时必填：为什么说不清原因（写进 pending_reason_detail，结果里报数）")
     p.add_argument("--field", action="append", default=[], help="set：键=JSON 值")
     p.add_argument("--src", default=None, help="add／reconcile：来源（rev:<rev>、pack:<标签>、script:<名>…）")
@@ -329,8 +331,12 @@ def _add_us(a) -> dict[str, int]:
     cells = [P.norm_cell(r) for r in a.refs]
     us, miss = u_map_lenient(a.book, cells)
     if miss:
-        print(f"⚠ {a.book} 现行身份账里没有 {' '.join(miss[:5])}{' …' if len(miss) > 5 else ''}：这几条不盖 u"
-              f"（重切后没入账就先 guji uid advance {a.book}）", file=sys.stderr)
+        msg = (f"{a.book} 现行身份账里没有 {' '.join(miss[:5])}{' …' if len(miss) > 5 else ''}"
+               f"（本机没取身份账就先 guji db pull --only feedback/uid/ --vol {a.book}；重切后没入账先 guji uid advance {a.book}）")
+        if not getattr(a, "allow_no_u", False):
+            # 12-25：没 u 的卡不进事件对账（settle 只按有 u 的条目取事件）、落票也配不上；本书 46 张卡都因本机没拉身份账而悄悄开成无 u
+            raise SystemExit(f"✗ {msg}：不开卡。确实没账的格才加 --allow-no-u")
+        print(f"⚠ {msg}：这几条不盖 u（--allow-no-u）", file=sys.stderr)
     return us
 
 
