@@ -396,3 +396,19 @@ def test_book_layer_mixed_group_only_for_that_book(monkeypatch):
     assert not CG.keep_existing_exempt("土", "士", book="988g3f0wsu")  # 史記：不变
     assert not CG.keep_existing_exempt("土", "士")                     # 没传书：不变
     assert CG.keep_existing_exempt("己", "已", book="988g3f0wsu")      # 全局组照旧
+
+
+def test_mixed_group_never_counts_as_tongjia_even_if_listed(tmp_path, monkeypatch):
+    """己已巳等混用字组按文意放行：即使共用清单里误带了，也不当通假／异义（闸与补依据命令都不误伤）。"""
+    import json
+    from guji_manager import _cv, basis_supplement as B
+    from guji_manager.near_pairs import non_variant_pairs
+    (tmp_path / "config" / "dicts").mkdir(parents=True)
+    (tmp_path / "config" / "dicts" / "non_variant_pairs.json").write_text(json.dumps({"pairs": [{"pair": "已巳"}, {"pair": "解懈"}]}), encoding="utf-8")
+    monkeypatch.setattr(_cv.near_registry_mod, "REPO", str(tmp_path), raising=False)
+    got = non_variant_pairs()
+    assert frozenset("解懈") in got and frozenset("已巳") not in got
+    assert "已" not in B._tongjia_chars() and not B._tongjia_pair("已", "巳")
+    monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
+    assert H.ai_overwrite_hold("□", "已", "wenyi") is None                 # 补 □：不要机器首选
+    assert H.ai_overwrite_hold("己", "已", "wenyi", basis_class="文意") is None   # 混用字组按文意可改

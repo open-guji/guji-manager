@@ -120,8 +120,50 @@ def _read_passlist(path: str | None = None) -> tuple[str | None, dict]:
     return fp, ok
 
 
+STOP_WS = "corpus-base"                       # 全局一份放共享工作区（同补框排除名单，GM2 12-24）
+STOP_PATH = "config/pair_clf_stopped.json"
+_CENTRAL: dict = {}
+CENTRAL_TTL = 120                              # 秒；缓存过期就重读中心库
+
+
+def _central_raw() -> str | None:
+    """中心库 files 表 ws=corpus-base 的停放名单原文；读不到（没令牌、没网、没这行）返回 None。"""
+    try:
+        from .datastore.connect import connect
+        from .datastore.d1conn import query_source
+        with query_source("manager/pair-clf-stopped"):
+            cur = connect().cursor()
+            cur.execute("SELECT raw FROM files WHERE ws = %s AND src_path = %s", [STOP_WS, STOP_PATH])
+            r = cur.fetchall()
+        return r[0][0] if r else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def central_stopped(fresh: bool = False) -> dict | None:
+    """中心库的停放名单 {书: [字对…]}；读不到或格式坏返回 None（调用方一律当全部停放，不能当空名单）。进程内缓存。"""
+    import time
+    if fresh or "v" not in _CENTRAL or time.time() - _CENTRAL.get("t", 0) > CENTRAL_TTL:      # 长跑进程也要在几分钟内看到新停放（用户点错后立刻停放）
+        _CENTRAL["t"] = time.time()
+        raw = _central_raw()
+        try:
+            d = json.loads(raw) if raw else None
+        except ValueError:
+            d = None
+        ok = isinstance(d, dict) and all(isinstance(v, list) for v in d.values())
+        _CENTRAL["v"] = {str(k): [str(x) for x in v] for k, v in d.items()} if ok else None
+    return _CENTRAL["v"]
+
+
 def _stopped(book: str | None, pair: str | None) -> bool:
+    """该对在该书是否停放。中心名单是真源：读不到／格式坏＝全部停放（不放）；本地文件和环境变量只许再加停放，不许减。"""
     import os
+    c = central_stopped()
+    if c is None:
+        _log.warning("pair_clf 停放名单读不到或格式坏（中心库 %s:%s）：全部不放", STOP_WS, STOP_PATH)
+        return True
+    if str(pair) in {str(x) for x in c.get(str(book)) or []}:
+        return True
     for p in (os.environ.get(STOPPED_ENV), _STOPPED_CFG):
         try:
             if p and str(pair) in {str(x) for x in (json.loads(Path(p).read_text(encoding="utf-8")).get(str(book)) or [])}:
@@ -133,10 +175,10 @@ def _stopped(book: str | None, pair: str | None) -> bool:
 
 def accepted(book: str | None, pair: str | None, clf: str | None = None, passlist: str | None = None) -> bool:
     """这本书、这一对、这版权重的分类器放行是不是过关（CV3 过关清单）。读不到清单、缺列、指纹不一致、该对没过关、合并上界超 1%、该对被停放＝没验收。"""
-    if not (book and pair and clf) or _stopped(book, pair):
+    if not (book and pair and clf):
         return False
     fp, ok = _read_passlist(passlist)
-    return bool(fp and clf == fp and (str(book), _pairkey(pair)) in ok)
+    return bool(fp and clf == fp and (str(book), _pairkey(pair)) in ok) and not _stopped(book, pair)
 
 
 def _pair_of(rec: dict) -> str | None:

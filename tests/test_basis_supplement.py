@@ -267,3 +267,61 @@ def test_no_u_old_event_reports_anchor_fill_hint():
     ev = ev.model_copy(update={"target": ev.target.model_copy(update={"anchor": {}})})     # 老事件没有 u
     r, why, *_ = one(_row(), [ev], Ctx())
     assert r == "跳过" and "因没 u 跳过" in why and "anchor-fill --ai" in why
+
+
+def test_tongjia_char_needs_wenyi_plus_machine(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset("液掖"))
+    monkeypatch.setattr(B, "_variant", lambda a, b: False)
+    ev = _ai(shape="液")
+    r, why, *_ = one(_row(ai="液"), [ev], Ctx(cur="液", ref="液", mach="液"))
+    assert r == "跳过" and "通假" in why                                   # 整理本同字不够
+    r2, _w, _o, plan2 = one(_row(ai="液", cls="机器首选同字", expl="机器首选", src="事件备注"), [ev], Ctx(cur="液", ref="液", mach="液"))
+    assert r2 == "写" and plan2["payload"]["keep_only"] is True            # 已落＝AI字＝机器首选：只保留不新放
+    assert one(_row(ai="液", cls="机器首选同字", expl="机器首选", src="事件备注"), [ev], Ctx(cur="掖", ref="液", mach="液"))[0] == "跳过"
+    row = _row(cls="文意", ai="液", expl="上文「津液」下文「所生」", src="事件备注")
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="液"))[0] == "写"       # 文意＋机器首选同字
+    assert one(row, [ev], Ctx(cur="液", ref="液", mach="掖"))[0] == "跳过"      # 机器首选不是该字
+
+
+def test_candidates_with_variant_or_tongjia_block_machine_same(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"衞", "衛"})
+    class C(Ctx):
+        def pack_cands(self, *a):
+            return ["衞", "衛", "衝"]
+    ev = _ai(shape="衞")
+    row = _row(cls="机器首选同字", ai="衞", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], C(cur="衞", ref="衞", mach="衞"))
+    assert r == "写" and plan["payload"]["keep_only"] is True           # 已落＝AI字＝机器首选：只保留不新放
+    r, why, *_ = one(row, [ev], C(cur="衛", ref="衞", mach="衞"))        # 书文现字不是它：不收
+    assert r == "跳过" and "候选前 4" in why
+
+
+def test_keep_only_marks_landed_only_for_candidates_with_variant(monkeypatch):
+    """候选前4含登记异体、机器首选＝AI字、书文已落：写，但标 landed_only＋keep_only（只保留不新放）；没落字（未首发）不标、不收。"""
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"虚", "虛"})
+
+    class C(Ctx):
+        def pack_cands(self, *a):
+            return ["虚", "虛"]
+    ev = _ai(shape="虚")
+    row = _row(cls="机器首选同字", ai="虚", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], C(cur="虚", ref="虚", mach="虚"))
+    assert r == "写" and plan["payload"]["landed_only"] is True and plan["payload"]["keep_only"] is True
+    r, *_ = one(row, [ev], C(cur="虛", ref="虚", mach="虚"))              # 书文现字不是 AI 字：不收
+    assert r == "跳过"
+
+
+def test_keep_only_for_synonym_variant_same_as_machine(monkeypatch):
+    import guji_manager.basis_supplement as B
+    monkeypatch.setattr(B, "_tongjia_chars", lambda: frozenset())
+    monkeypatch.setattr(B, "_variant", lambda a, b: {a, b} == {"數", "数"})
+    ev = _ai(shape="數")
+    row = _row(cls="机器首选同字", ai="數", expl="机器首选", src="事件备注")
+    r, why, oid, plan = one(row, [ev], Ctx(cur="數", ref="数", mach="數"))
+    assert r == "写" and plan["payload"]["keep_only"] is True
+    assert one(row, [ev], Ctx(cur="数", ref="數", mach="數"))[0] == "跳过"

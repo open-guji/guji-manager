@@ -210,6 +210,19 @@ def _row_basis_class(r: dict) -> str | None:
     return pl.get("basis_class") or ex.get("basis_class") or r.get("basis_class")
 
 
+def _row_flag(r: dict, name: str):
+    """事件行载荷里的布尔标记（如 landed_only）；读不出＝None。"""
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except ValueError:
+            ex = {}
+    ex = ex if isinstance(ex, dict) else {}
+    pl = ((ex.get("_ev") or {}).get("p") or {}) if isinstance(ex.get("_ev"), dict) else {}
+    return pl.get(name) or ex.get(name) or r.get(name)
+
+
 def latest_ai_confirms(ai) -> dict[int, dict]:
     """各 u 最新的 AI 级单字 confirm 事件（blank_unbacked_ai 与换包 swap 共用，GM2 12-25：别各写一份判断）。"""
     latest: dict[int, dict] = {}
@@ -232,6 +245,8 @@ def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
     from guji_manager.basis_class import valid_class
     if r is None or u is None or int(u) in human_u:
         return False
+    if char == r.get("value") and _row_flag(r, "landed_only"):
+        return True            # 补记事件（landed_only／keep_only，GM4 basis-supplement）只记「书文已落」的字：首发、换包带新字都不当依据（CV0 12-25）；现字＝AI 字的格换包不受影响（没有新字要放）
     return char == r.get("value") and not valid_class(_row_basis_class(r))
 
 

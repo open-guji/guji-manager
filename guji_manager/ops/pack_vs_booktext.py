@@ -70,6 +70,9 @@ def _stack_aligned(cols: list[dict], id2u: dict, u2cell: dict, retired) -> dict:
     return out
 
 
+E3_BENIGN = frozenset({"blank_ink", "excluded"})      # lane_seal（印章区放行空字）不排：多数真空，但盖在字上的会漏（全唐文 106:78 八格实有字），单列「E3印章」
+
+
 def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset()) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
     u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
@@ -84,10 +87,10 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, reti
         got = 0
         for x in c.get("chars") or []:
             ch = x.get("char")
-            if not ch:
+            if not ch and not (set(x.get("doubts") or ()) & E3_BENIGN):   # 印章区放行空字／空墨／排除名单＝设计上的空格，书文不留（殿本 206、全唐文 1,213 格抽 20 看图全是印章或列末空）
                 u3 = id2u.get(x["id"])
                 if u3 is not None and u3 not in u2cell and u3 not in retired:   # E3：包有格、账有号、没读出字，书文连格都没有（漏认，全唐文 106:78 列尾 8 格）
-                    e3_cells.append({"id": x["id"], "u": u3, "char": "", "why": "包未读出字，书文无此u"})
+                    e3_cells.append({"id": x["id"], "u": u3, "char": "", "why": "印章区放行空字，书文无此u" if "lane_seal" in (x.get("doubts") or ()) else "包未读出字，书文无此u"})
             if ch and not x.get("admit"):
                 u0 = id2u.get(x["id"])
                 if (u0 is None or u0 not in u2cell) and (u0 is None or u0 not in retired):    # E2：包里读出字但未放行，书文也没留 □ 格
@@ -248,7 +251,7 @@ def main(argv=None) -> int:
                 for e in p.get("E2_cells") or []:
                     f.write(f"{p['page']}\t{e['id']}\t{e['u'] if e['u'] is not None else ''}\t{e['char']}\t{e['why']}\tE2未放行\n")
                 for e in p.get("E3_cells") or []:
-                    f.write(f"{p['page']}\t{e['id']}\t{e['u']}\t\t{e['why']}\tE3无字\n")
+                    f.write(f"{p['page']}\t{e['id']}\t{e['u']}\t\t{e['why']}\t{'E3印章' if e['why'].startswith('印章') else 'E3无字'}\n")
         print(f"{vol}：E 单格 {len(ecs)}（账无号 {sum(1 for _, e in ecs if e['u'] is None)}），E2／E3 {n23}")
         if not pages:
             print(f"{vol}：未核（主包没有页，不是 0）")

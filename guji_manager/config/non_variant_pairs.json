@@ -114,6 +114,13 @@
   {
    "pair": "齊齋",
    "source": "通假（CV0 12-24 22:29Z 定；cv 关系图 unihan 专门语义异体边）"
+  },
+  {
+   "pair": "刻克",
+   "source": "意思不同，不是同义异体（CV0 12-25 00:42Z 定：刻/克加进 non_variant_pairs，要文意加机器首选；cv 异体关系图的边不删；脉经 2 MJ 抽样）",
+   "edge_sources": [
+    "cv-variant-graph"
+   ]
   }
  ]
 }

@@ -155,3 +155,14 @@ def _allow_pending_no_cands(monkeypatch):
 def _land_stop_off_by_default(monkeypatch):
     """停落名单缺省会去取 manager dev（auto）；测试一律关掉，要测的用例自己设 list／auto。"""
     monkeypatch.setenv("GUJI_LAND_STOP", "off")
+
+
+@pytest.fixture(autouse=True)
+def _pair_clf_central_stopped_empty(monkeypatch):
+    """pair_clf 停放名单的中心库读口（corpus-base:config/pair_clf_stopped.json）：测试默认读到空名单 {}，不连网；
+    专测「读不到全不放」「中心名单停放」的用例自己 monkeypatch ``_central_raw``。"""
+    from guji_manager import pair_clf_gate as G
+    G._CENTRAL.clear()
+    monkeypatch.setattr(G, "_central_raw", lambda: "{}")
+    yield
+    G._CENTRAL.clear()
