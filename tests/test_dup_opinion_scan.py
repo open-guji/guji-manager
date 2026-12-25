@@ -14,3 +14,14 @@ def test_pairs_found_and_filtered():
             ev("06:9:3:19", 1126, src="别的来源")]        # 别的来源
     got = find_pairs(rows)
     assert [(r[0], r[1], r[2], r[6], r[7]) for r in got] == [("06", 8, 10, 1126, 1457)]
+
+
+def test_stale_key_events_dropped_with_u_addr():
+    rows = [ev("06:8:3:19", 1126), ev("06:10:3:19", 1457)]
+    assert len(find_pairs(rows, u_addr={("06", 1126): "8:3:19", ("06", 1457): "10:3:19"})) == 1      # 两个 u 都指向自己的格：命中
+    assert find_pairs(rows, u_addr={("06", 1126): "8:3:19", ("06", 1457): "8:3:19"}) == []           # 后一条的 u 指向真格＝旧 key，不算
+
+
+def test_same_batch_pairs_not_counted():
+    rows = [ev("06:8:3:19", 1126, batch="H-web-x-1"), ev("06:10:3:19", 1457, batch="H-web-x-1~q")]
+    assert find_pairs(rows) == []
