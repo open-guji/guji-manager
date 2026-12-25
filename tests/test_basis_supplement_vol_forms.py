@@ -62,3 +62,12 @@ def test_event_id_has_content_fingerprint_no_collision():
     b = BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_2", "整理本同字", "千"))
     assert a != b and a == BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_1", "整理本同字", "千"))
     assert BS._ID_OK.match(a) and BS._ID_OK.match(BS.safe_event_id("中文批~basis", 3, "ab12cd34"))
+
+
+def test_is_ai_level_reads_llm_source_with_basis_class(monkeypatch):
+    from guji_manager.feedback import levels
+    monkeypatch.setattr(levels, "event_level", lambda e: None)
+    mk = lambda p: NS(payload=p)
+    assert BS._is_ai_level(mk({"level": "ai", "basis_class": "文意"}))
+    assert not BS._is_ai_level(mk({"level": "ai"}))                      # 没 basis_class 不认
+    assert not BS._is_ai_level(mk({"level": "human", "basis_class": "文意"}))

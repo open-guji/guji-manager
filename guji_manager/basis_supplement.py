@@ -104,6 +104,16 @@ def _target_update_for_key(key: str) -> dict:
     return upd
 
 
+def _is_ai_level(e) -> bool:
+    """补依据命令读 AI 级事件：``event_level`` 认 ai，或事件自带 ``level=ai`` 且有 basis_class（source=llm 的老事件 event_level 一律当模型判断返回 None，
+    12-24 按 CV0 清单改级的 187 行脉经事件就是这样，补依据读口认不出；CV0 12-25 定：只改这个读口，basis_class 仍过现行核验）。"""
+    from .feedback.levels import event_level
+    if event_level(e) == "ai":
+        return True
+    p = getattr(e, "payload", None) or {}
+    return str(p.get("level") or "") == "ai" and bool(p.get("basis_class"))
+
+
 def _ev_u(e):
     return (getattr(e.target, "anchor", None) or {}).get("u")
 
@@ -227,7 +237,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     mine = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is not None and int(_ev_u(e)) == u]
     if any(settles_cell(e) and event_level(e) == "human" for e in mine):
         return "跳过", "该格已有用户人裁，不用补", "", None
-    ais = sorted((e for e in mine if event_level(e) == "ai" and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
+    ais = sorted((e for e in mine if _is_ai_level(e) and (e.payload or {}).get("shape") == ai), key=lambda e: e.ts)
     if not ais:
         nou = [e for e in events if e.kind == "confirm" and _same_vol(_ev_vol(e, _ws_of(ctx)), vol) and _ev_u(e) is None and event_level(e) == "ai"
                and (e.payload or {}).get("shape") == ai and str(getattr(e.target, "key", "")) and ctx_key_match(e, ctx, vol, u)]
