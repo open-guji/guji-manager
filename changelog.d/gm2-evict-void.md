@@ -1,0 +1,1 @@
+- 新：`python -m guji_manager.ops.evict_void`（撤例作废）：按单（ws、刻例号、原撤例时间、理由、操作人）恢复被误停的刻例——不删原撤例行，追加一条带 `restored|void_of=…` 的作废记录；推库闸 `_evicted_repush` 只放行最晚一条撤例行是作废记录的实例，单外撤过例的照旧拦，不必设 `GUJI_ALLOW_EVICTED_REPUSH=1`。缺省干跑、写前备份、写后读回、有一行不对整批拒。
