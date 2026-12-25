@@ -1767,3 +1767,15 @@ def test_pending_empty_note_warns_only_when_no_items():
     assert bt.pending_empty_note({}) and "0 条" in bt.pending_empty_note({})
     assert bt.pending_empty_note(frozenset()) is not None
     assert bt.pending_empty_note({"1:1:1": {"u": 1}}) is None
+
+
+def test_fill_pending_blanks_skips_seg_cards(monkeypatch):
+    """切分类待审卡是对旧切框出的：换包后不写它的首选字（三国志 14 6:2:1 普／洗）；开关放行。"""
+    pend = {"1:1:1": {"cell": "1:1:1", "pending_reason": "seg_defect", "lib_top": [{"c": "普", "s": 0.7}]}}
+    kept = []
+    nc = _char({1: "□"})
+    assert bt.fill_pending_blanks(nc, pend, kept=kept) == []
+    assert nc["pages"][0]["columns"][0]["cells"][0]["c"] == "□" and kept[0][2] == "seg_card_stale"
+    monkeypatch.setenv("GUJI_SWAP_FILL_SEG_CARDS", "1")
+    nc2 = _char({1: "□"})
+    assert bt.fill_pending_blanks(nc2, pend)[0][3] == "普"
