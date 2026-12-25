@@ -555,3 +555,24 @@ def test_make_nu_text_ok_checks_u_char_and_swap(tmp_path):
     S_ok = S.make_nu_text_ok(tmp_path, S.book_text_reader(tmp_path))
     assert not S_ok(it, ev)                                            # 点票（12-24 23:40）之后换过包：不关
     assert S_ok(it, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})        # 换包在点票之前：可以
+
+
+def test_make_nu_text_ok_compares_u_at_vote_time_not_keywords(tmp_path):
+    """点票后用不含关键词的提交（如「三史 50 页推送」）把格号挪了：靠比点票时与现在该格键的 u 挡住（协调者 12-25）。"""
+    import subprocess, os
+    tid = "988mhdsvsz"
+    d = tmp_path / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+    d.mkdir(parents=True)
+    f = d / "04.char.json"
+    env = lambda date: {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}   # noqa: E731
+    def commit(u, msg, date):
+        f.write_text(json.dumps({"pages": [{"columns": [{"cells": [{"a": "50:5:3a", "c": "收", "u": u}]}]}]}, ensure_ascii=False), encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True, capture_output=True, env=env(date))
+        subprocess.run(["git", "commit", "-qm", msg], cwd=tmp_path, check=True, capture_output=True, env=env(date))
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    commit(100, "初版", "2026-12-20T00:00:00+00:00")
+    commit(200, "04：推送一批页", "2026-12-25T01:00:00+00:00")           # 点票后，u 变了，说明里没有任何关键词
+    ok = S.make_nu_text_ok(tmp_path, S.book_text_reader(tmp_path))
+    ev = {"shape": "收", "voted_ts": "2026-12-24T23:40:43Z"}
+    assert not ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, ev)      # 现 u＝卡 u，但点票时是 100：不关
+    assert ok({"_text_id": tid, "_vol": "04", "cell": "50:5:3a", "u": 200}, {**ev, "voted_ts": "2026-12-25T02:00:00Z"})   # 点票在推送之后：可以
