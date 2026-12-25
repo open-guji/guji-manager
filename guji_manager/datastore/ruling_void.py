@@ -406,6 +406,8 @@ def main(argv=None) -> None:
     ap.add_argument("--char", default=None, help="只删裁定字是它的（防选错格）")
     ap.add_argument("--by", required=True, help="谁作废（记进留档）")
     ap.add_argument("--reason", required=True, help="作废原因（记进留档）")
+    ap.add_argument("--ticket", default=None, help="删单号（Jira 卡号／批名；实删必给，记进留档，不写会员号）")
+    ap.add_argument("--approval", default=None, help="批准出处（谁在哪里同意删，如卡号／消息号；实删必给，不写会员号）")
     ap.add_argument("--approve-voids", default=None, metavar="指纹",
                     help="命中人判裁定时，用户点头后带演练给的指纹才实删（也认环境变量 GUJI_APPROVE_VOIDS）")
     ap.add_argument("--confirm-bulk", default=None, metavar="令牌",
@@ -415,6 +417,13 @@ def main(argv=None) -> None:
     ap.add_argument("--no-retire-check", action="store_true", help="不查来源库里挂在这些裁定上的人裁刻例（缺省会查并提示怎么退，借库方才不会把已撤的当人裁）")
     ap.add_argument("--apply", action="store_true", help="实删（不加只演练）")
     args = ap.parse_args(argv)
+    args.audit_reason = args.reason
+    if args.apply:                      # 实删前先核：没有删单号／批准出处不动任何一边（events 留档与 text_decision 都用同一条记录原因，CV0 12-25）
+        from ..hard_delete import HardDeleteRefused, record_text
+        try:
+            args.audit_reason = record_text(args.reason, args.ticket, args.approval)
+        except HardDeleteRefused as e:
+            raise SystemExit(f"✗ {e}（--ticket 删单号、--approval 批准出处）")
     id_set = None
     if args.ids_file:
         if args.kind != "confirm":
@@ -509,7 +518,7 @@ def main(argv=None) -> None:
         dry = dcl.void(ws, ids=void_ids[:5000], dry_run=True)
         rep["decision_void"] = {"matched": dry.get("matched"), "dry_run": True}
     if all_drop and not rep.get("refused"):
-        aud = audit_files(files, all_drop, by=args.by, reason=args.reason,
+        aud = audit_files(files, all_drop, by=args.by, reason=args.audit_reason,
                           at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
         changed = {**p["changed"], **aud}
         mine = set(changed)
@@ -538,7 +547,7 @@ def main(argv=None) -> None:
         # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
         done = {"matched": 0, "deleted": 0}
         for i in range(0, len(void_ids), 5000):
-            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False, by=args.by, reason=args.reason)
+            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False, by=args.by, reason=args.reason, ticket=args.ticket, approval=args.approval)
             done["matched"] += j.get("matched", 0); done["deleted"] += j.get("deleted", 0)
             if j.get("void_batch"):          # Worker 撤销留档的批号（decision_void_log）：--ids-file 只在 text_decision 里的行只有这里有底
                 done.setdefault("void_batch", []).append(j["void_batch"])

@@ -600,11 +600,21 @@ class DecisionsClient:
 
     def void(self, ws: str, *, ids: list[str] | None = None, book: str | None = None, keys: list[str] | None = None,
              us: list[int] | None = None, batch: str | None = None, dry_run: bool = True,
-             by: str | None = None, reason: str | None = None) -> dict:
+             by: str | None = None, reason: str | None = None, ticket: str | None = None,
+             approval: str | None = None) -> dict:
         """撤决定（硬删，Worker v0.1.31，只认 main 令牌，每次最多 5000 行）。返回 ``{matched, deleted, ids}``。**缺省只演练**。
+
+        **真删（dry_run=False）必须给 ``reason``、``ticket``（删单号）、``approval``（批准出处）**（CV0 12-25）：缺任一样抛
+        ``hard_delete.HardDeleteRefused``、不发请求；三样拼成「原因｜删单 …｜批准 …」写进撤销留档的 reason，记录里不写会员号。
 
         ``by``／``reason`` 随请求送去，记进 Worker 的撤销留档 decision_void_log（Worker ≥ 留档版起，删前先留整行，
         可 ``void_log``／``restore`` 查与恢复）。真删（dry_run=False）时强烈建议都给：谁撤的、为什么。"""
+        if not dry_run:
+            from .hard_delete import record_text
+            if not str(by or "").strip():
+                from .hard_delete import HardDeleteRefused
+                raise HardDeleteRefused("硬删人裁必须给 by（谁删的）")
+            reason = record_text(reason, ticket, approval)
         body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run, "by": by, "reason": reason}
         return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)
 

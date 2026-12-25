@@ -2,6 +2,15 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.177] - 2026-12-25
+
+> 发版说明（GM2）：0.8.177 ＝ 0.8.176＋**硬删人裁必须留作废记录**（CV0 12-25）。⚠️ 直接调中心库 /v1/decision/void（作废接口）的脚本，真删（dry_run=false）都要带「删单号」和「批准出处」，原因写进 reason，拼成「原因｜删单 …｜批准 …」；manager 自己的入口（DecisionsClient.void、land-web 两处撤回、ruling_void --ticket／--approval、db push --allow-delete --delete-ticket／--delete-approval）已改好，缺则拒删。记录里不能写会员号、匿名号、cr: 票行号，也不能带裸的长数字（≥9 位）或长十六进制号（≥16 位）；事件号 evt_xx_… 可以，提交号请用 8～10 位短号。Worker 端先只告警，各线换上后 CV0 会改成强制，到时没带的脚本会被拒。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- 硬删闸补强（GM4 复核，CV0 12-25）：闸本身拒票行号（cr:…，里面带投票人号）和裸的长数字（≥9 位）／长十六进制号（≥16 位），不靠调用方自觉；land-web 单格撤回把「能不能删」的检查提到改书文之前（不合格整批不动），删单号改用条数＋id 摘要（`revert:<条数>:h<摘要>`），不放条目原号。直接调 /v1/decision/void 的脚本也要带删单号、批准出处。
+- 硬删人裁统一入口（CV0 12-25）：新增 `guji_manager/hard_delete.py`；`DecisionsClient.void` 真删（dry_run=False）必须给 `by`、`reason`、`ticket`（删单号）、`approval`（批准出处），缺任一样、或写了会员号／匿名号，拒删且不发请求；三样拼成「原因｜删单 …｜批准 …」写进中心库撤销留档（decision_void_log.reason）。land-web 的两处自动撤回（pair_undo、单格撤回）带上自动流程的删单号和出处；`ruling_void` 实删加 `--ticket`／`--approval`（缺则一边都不动，events 一侧的 u_void 留档同样记）；`guji db push --allow-delete` 加 `--delete-ticket`／`--delete-approval`，连同操作人记进 imports.actor。有用例钉住：源码里每个真删的 `.void(` 调用都带这两样。
+- 硬删闸：evt_cf_／evt_rv_ 等事件号（+16 位以上十六进制）不再被当投票人号误拒；匿名号、票行号、长数字仍拒。
+- land-web 自动撤回：整簇撤销的删单号只放条目号不放票行号（票行号带投票人号）；硬删闸拒删（HardDeleteRefused）时不抛出，pair_undo 停在书文改动前并报 stopped，单格撤回报 void_refused。
+
 ## [0.8.176] - 2026-12-25
 
 > 发版说明（GM2）：0.8.176 ＝ 0.8.175＋ZM 旧格号重录闸缓存修复，cv 钉升 v0.12.43（CV0：coord_blank 保字、备用本补字按异体归并、缺字体起跑报错、副本缓存隔离；align_ref、cell_state、char_decide、group_decision 起步骤过期，底库仍 b51）。各线仍请设 GUJI_DATA_SNAPSHOT=0。
