@@ -1,1 +1,0 @@
-- evict_void 撤例作废：同时写 glyph.db 的 evictions 表（push 按 glyph.db 重导 store，只写 jsonl 会被冲掉）并与 jsonl 对账（--db，缺省 store 上一级的 glyph.db）；端到端测试 作废→重导→读回仍在。防重推闸不变。(GM2 12-25，CV0)
