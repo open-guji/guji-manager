@@ -37,7 +37,7 @@ def read_table(path: str, ev_col="事件", u_col="书文u", ok_col="三样对得
             continue
         if f[ix[ok_col]].strip() != ok_val:
             continue
-        out.append({"id": f[ix[ev_col]].strip(), "u": int(f[ix[u_col]]), "char": f[ix[ch_col]], "key": f[ix[key_col]], "text_char": f[ix["书文现字"]] if "书文现字" in ix else None})
+        out.append({"id": f[ix[ev_col]].strip(), "u": int(f[ix[u_col]]), "char": f[ix[ch_col]], "key": f[ix[key_col]], "text_char": f[ix["书文现字"]] if "书文现字" in ix else None, "iou": float(f[ix["框IoU"]]) if "框IoU" in ix and f[ix["框IoU"]] else None})
     return out
 
 
@@ -106,7 +106,7 @@ def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_
                 reject.append((r["id"], f"书文现字 {cell.get('c')!r}≠事件字 {r['char']!r}：补 u 后可能落字，先用 land-web 干跑"))
                 continue
         if swap_ok is not None and not swap_ok(o, r["u"]):
-            reject.append((r["id"], "换过包／换过页图嫌疑或读不到历史：事件当时该格 u ≠ 现在，或事件后该册有换包／重放／补格提交（CV0 04:30Z：换图页 u 可能绑邻格，一律拒补）"))
+            reject.append((r["id"], "页图可能换过："+getattr(swap_ok, "why", {}).get(r["id"], "未通过页状态核对")))
             continue
         todo.append(build(o, r["u"], **meta))
     return {"todo": todo, "skip": skip, "reject": reject}
@@ -129,6 +129,55 @@ def verify(orig: dict[str, dict], after: dict[str, dict], todo: list[dict]) -> l
         if str(c.get("batch")) != str(o.get("batch")) + SUFFIX:
             bad.append(f"{d['id']} batch 不对")
     return bad
+
+
+def page_checker(q, ws: str, rows: list[dict], min_iou: float = 0.98):
+    """按页判「页图换没换」（CV0 04:30Z，总管 04:32Z 改窄）。三样都满足才许补，否则拒并写原因：
+    ①页状态戳：事件锚的 cells_sha 与身份账里该页**现行行**的 cells_sha 完全相同（页图／切分从事件到现在没变；账从中心库 uid_ledger 现取）；
+    ②账里该页现行行 map[格键] == 要补的 u；③表里的框 IoU ≥ min_iou（事件框对现行 u 的框，由书线核，这里只认记录，没有记录＝拒）。
+    返回 ``swap_ok(原行, u) -> bool``；原因存在 ``swap_ok.why[事件id]``。字相同由 plan 另核。"""
+    import tempfile
+    from pathlib import Path
+    iou = {r["id"]: r.get("iou") for r in rows}
+    books = sorted({str(r["key"]).split(":")[0] for r in rows})
+    root = Path(tempfile.mkdtemp(prefix="dfill-uid-"))
+    from ..uid.ledger import Ledger
+    leds = {}
+    for b in books:
+        vals = [x[0] for x in q("SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ? ORDER BY src_line", [ws, f"feedback/uid/{b}.jsonl"])]
+        if vals:
+            (root / f"{b}.jsonl").write_text("\n".join(vals) + "\n", encoding="utf-8")
+            leds[b] = Ledger.load(b, root)
+    why: dict[str, str] = {}
+
+    def ok(o, u):
+        i = o["id"]
+        ex = o.get("extra")
+        ex = json.loads(ex) if isinstance(ex, str) else (ex or {})
+        anc = ((ex.get("_ev") or {}).get("target") or {}).get("anchor") or {}
+        sha = anc.get("page_sha") or anc.get("cells_sha")
+        key = str(o.get("cell_key") or "")
+        parts = key.split(":")
+        if len(parts) != 4 or not isinstance(sha, str):
+            why[i] = "事件没带页状态戳（cells_sha）或格键不全：查不到页图记录"
+            return False
+        led = leds.get(parts[0])
+        if led is None:
+            why[i] = f"中心库没有 {parts[0]} 册身份账：查不到页图记录"
+            return False
+        line = led.page(int(parts[1]))
+        if not line or line.get("cells_sha") != sha:
+            why[i] = "页状态戳与账里该页现行行不同：页图／切分变过"
+            return False
+        if (line.get("map") or {}).get(key) != int(u):
+            why[i] = f"账里该页现行行该格 u={(line.get('map') or {}).get(key)}，不是 {u}"
+            return False
+        if iou.get(i) is None or iou[i] < min_iou:
+            why[i] = f"框 IoU={iou.get(i)}，不足 {min_iou}（或表里没记录）"
+            return False
+        return True
+    ok.why = why
+    return ok
 
 
 def main(argv=None) -> int:
@@ -163,20 +212,10 @@ def main(argv=None) -> int:
             if len(parts) < 4:
                 return None
             return _rd({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:])})
-    swap_ok = None
-    if a.book_text:
-        from ..review.settle_sync import make_nu_text_ok
-        chk = make_nu_text_ok(a.book_text, text_of)
-
-        def swap_ok(o, u, _chk=chk, _ws=a.ws):
-            parts = str(o.get("cell_key") or "").split(":")
-            if len(parts) < 4:
-                return False
-            return bool(_chk({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:]), "u": u}, {"shape": o.get("value"), "voted_ts": str(o.get("ts") or "")}))
-    else:
-        print("警告：没给 --book-text，无法核换图页，--apply 将被拒", file=sys.stderr)
-        if a.apply:
-            return 2
+    swap_ok = page_checker(q, a.ws, rows)
+    if a.book_text is None and a.apply:
+        print("没给 --book-text（核书文该格 u 与字），--apply 被拒", file=sys.stderr)
+        return 2
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, swap_ok=swap_ok, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
     rep = {"ws": a.ws, "table": Path(a.table).name, "sha256": sha, "表里要补": len(rows), "待写抄件": len(pl["todo"]), "跳过": pl["skip"], "拒绝": pl["reject"], "apply": a.apply}
