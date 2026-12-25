@@ -97,7 +97,11 @@ def _cmd_text_pin(args) -> int:
     for pg in args.text_pin:
         page = int(pg)
         try:
-            d, notes = RP.build(args.book, page, args.col, RP.parse_runs(args.runs))
+            if args.runs.lower().startswith("title:"):       # title:6,2,4 ＝ 大字 6＋右行 a 2＋左行 b 4
+                nb_, na_, nbb_ = (int(x) for x in args.runs.split(":", 1)[1].split(","))
+                d, notes = RP.build_title(args.book, page, args.col, nb_, na_, nbb_)
+            else:
+                d, notes = RP.build(args.book, page, args.col, RP.parse_runs(args.runs))
         except Exception as e:  # noqa: BLE001
             print(f"✗ p{page}：{e}", file=sys.stderr)
             rc = 1
@@ -220,7 +224,7 @@ def add_parser(sub) -> None:
     p.add_argument("--text-pin", nargs="+", metavar="页", default=None,
                    help="衔名页单列按已知字数分格起钉：给页号，配 --col 和 --runs（如 7b,4s），出叠图，看过再加 --write")
     p.add_argument("--col", type=int, default=None, help="--text-pin：列号（右起，同 column_warp）")
-    p.add_argument("--runs", default=None, help="--text-pin：这一列字数，N[b|s] 逗号分隔，b 大字 s 小字")
+    p.add_argument("--runs", default=None, help="--text-pin：这一列字数，N[b|s] 逗号分隔，b 大字 s 小字；书名叶一栏写 title:大字数,右行a数,左行b数（如 title:6,2,4）")
     p.add_argument("--allow-old-cv", action="store_true", help="cv 太旧、没有卷题页／官衔页判据时仍要跑（这两类页会漏掉，只给旧三类用）")
     p.add_argument("--title-pin", nargs="+", default=None, metavar="页",
                    help="书名叶（官衔页 title 形态）逐字框钉：给页号，起稿并出叠框图（--sheet 目录或当前目录，看图后再加 --write 写本机钉子，不推库）")
