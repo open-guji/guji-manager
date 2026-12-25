@@ -161,3 +161,14 @@ def test_pull_missing_skips_when_chars_outside_pack(monkeypatch, tmp_path):
         _save_emb_index=lambda f, m, n: saved.append((f.name, len(n)))))
     got = mod.pull_missing("b", pack=pk, log=lambda *a, **k: None)
     assert got == ["base"] and saved == [("emb_2.npz", 2)]
+
+
+def test_verify_book_stops_when_release_pack_unavailable(monkeypatch):
+    """拉不到发布版向量包 → 停（IndexGateError），不放行：存包测试用假包绕开这一核，闸本身仍是这条行为。"""
+    from guji_manager._cv import clustering_emb_pack as emb_pack
+    monkeypatch.setattr(emb_pack, "load_current", lambda *a, **k: None)
+    with pytest.raises(G.IndexGateError, match="拉不到发布版向量包"):
+        G.verify_book("whatever")
+    monkeypatch.setattr(G, "enabled", lambda: True)
+    with pytest.raises(G.IndexGateError):
+        G.verify_for_pack("whatever")

@@ -6,6 +6,8 @@ import json
 import pytest
 from test_products_diff_pack import FakeSrc
 
+pytestmark = pytest.mark.usefixtures("fake_rare_index_gate")   # 存包不核罕见字索引（见 tests/conftest.py）
+
 
 def test_unchanged_pack_blocked_from_main(tmp_path, monkeypatch):
     from guji_manager.datastore import packs as PK
