@@ -55,3 +55,10 @@ def test_target_update_for_key_moves_page_col_slot():
     u = BS._target_update_for_key("001:49:10:16a")
     assert u == {"key": "001:49:10:16a", "page": 49, "col": 10, "slot": 16}
     assert BS._target_update_for_key("x") == {"key": "x"}
+
+
+def test_event_id_has_content_fingerprint_no_collision():
+    a = BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_1", "整理本同字", "千"))
+    b = BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_2", "整理本同字", "千"))
+    assert a != b and a == BS.safe_event_id("MJ-x~basis", 1, BS.content_fp("evt_old_1", "整理本同字", "千"))
+    assert BS._ID_OK.match(a) and BS._ID_OK.match(BS.safe_event_id("中文批~basis", 3, "ab12cd34"))
