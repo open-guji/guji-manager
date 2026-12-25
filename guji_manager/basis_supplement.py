@@ -50,7 +50,7 @@ def _ev_vol(e, ws: str | None = None) -> str:
     """事件的册号。老事件 book 字段误写成书 ID（ws）时（汉书 R-hanshu-gemini-maj-1220，WYG 12-25）改从别的字段取：
     格键首段（4 段「册:页:列:格」）、anchor.vol／book；取不出返回 ""（单列不写，不猜）。"""
     book = str(getattr(e.target, "book", None) or "")
-    if ws and book and book == str(ws):
+    if not book or (ws and book == str(ws)):          # book 为空（史記旧事件 395 格）或误写成书 ID：从格键首段／anchor 取
         return _vol_from_fields(e) or ""
     return _vol(book)
 
