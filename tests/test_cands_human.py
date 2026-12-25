@@ -40,3 +40,14 @@ def test_reopen_refused_when_human_unreadable(monkeypatch):
 def test_plain_new_card_not_queried():
     a = SimpleNamespace(refs=["1:1:1"], recheck=False, dry_run=False)
     assert cli_pending._human_for_reopen(a, "/tmp/ws", SimpleNamespace(items={}), {"1:1:1": 1}) == {}
+
+
+def test_manual_cands():
+    a = SimpleNamespace(cand=["装", "裝", "装"], cand_by="SJ 书线看图")
+    m = cli_pending._manual_cands(a)
+    assert [x["c"] for x in m["list"]] == ["装", "裝"] and m["by"] == "manual@SJ 书线看图" and m["list"][0]["src"]["manual"] == 1
+    assert cli_pending._manual_cands(SimpleNamespace(cand=[], cand_by=None)) is None
+    with pytest.raises(SystemExit):
+        cli_pending._manual_cands(SimpleNamespace(cand=["装"], cand_by=None))
+    with pytest.raises(SystemExit):
+        cli_pending._manual_cands(SimpleNamespace(cand=["装饰"], cand_by="x"))

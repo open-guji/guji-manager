@@ -61,6 +61,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--from-void", action="store_true",
                    help="add：这批是『裁定已撤→重开待审』；每个格号都必须带 --expect-u 格号=u（册由位置参数给），只给 u 或只给格号都拒")
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
+    p.add_argument("--cand", action="append", default=[], metavar="字",
+                   help="add：手工指定候选字（可重复，按给出的次序）；自动候选算不出（字块墨淡、笔画断开）时用。必须同时给 --cand-by 说明谁给的候选；有手工候选就不再现算自动候选")
+    p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
     p.add_argument("--unknown-why", default=None, help="add --allow-unknown 时必填：为什么说不清原因（写进 pending_reason_detail，结果里报数）")
@@ -218,6 +221,25 @@ def _warn_cands_missing(a, store, done: list[dict]) -> None:
         print(f"✗ 新开的 {len(miss)} 格没有候选字 cands/1：{' '.join(miss[:8])}{' …' if len(miss) > 8 else ''}；"
               f"推库闸会拒推（空表一律拒）。先查 r5 权重／向量包／字体或格号漂移，再 guji pending cands {a.book}，补好再 db sync",
               file=sys.stderr)
+
+
+def _manual_cands(a) -> dict | None:
+    """--cand 手工候选 → cands/1（记明是人给的：by＝``manual@<谁>``，每个候选 src.manual=1、src.by）。没给返回 None。"""
+    chars = [c.strip() for c in (getattr(a, "cand", None) or []) if c and c.strip()]
+    if not chars:
+        return None
+    who = (getattr(a, "cand_by", None) or "").strip()
+    if not who:
+        sys.exit("✗ --cand 手工候选要同时给 --cand-by \"谁给的、凭什么\"（记进 cands.by，网站和复盘靠它分清人给的与算出来的）")
+    bad = [c for c in chars if len(c) != 1]
+    if bad:
+        sys.exit(f"✗ --cand 每个候选必须是单个字：{bad}")
+    seen: list[str] = []
+    for c in chars:
+        if c not in seen:
+            seen.append(c)
+    return {"v": "cands/1", "by": f"manual@{who}", "top": len(seen), "p_other": None,
+            "list": [{"c": c, "p": None, "fam": c, "src": {"manual": 1, "by": who}} for c in seen]}
 
 
 def _human_for_reopen(a, ws, store, us: dict) -> dict:
@@ -586,6 +608,9 @@ def cmd_pending(a) -> int:
                 doc["pending_reason"] = "unknown"
                 doc["pending_reason_detail"] = "手挂说不清：" + a.unknown_why.strip()
                 print(f"⚠ 本次 {len(a.refs)} 张待审卡以 unknown 挂上（理由：{a.unknown_why.strip()}）——请尽快归到已有原因", file=sys.stderr)
+            manual = _manual_cands(a)
+            if manual:
+                doc["cands"] = manual
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
@@ -611,7 +636,9 @@ def cmd_pending(a) -> int:
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             if not a.dry_run:
                 _frame_added(a, ws, store, done, us, by)
-            if not getattr(a, "no_cands", False) and not a.dry_run:
+            if manual and not a.dry_run:
+                print(f"ⓘ 手工候选字 {''.join(c['c'] for c in manual['list'])}（{manual['by']}）；不再现算自动候选")
+            elif not getattr(a, "no_cands", False) and not a.dry_run:
                 _attach_cands_to_added(a, store, done, by, human_now)
                 _warn_cands_missing(a, store, done)
             elif getattr(a, "no_cands", False) and not a.dry_run:
