@@ -73,7 +73,7 @@ def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: st
     return {k: v for k, v in d.items() if v is not None}
 
 
-def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_of=None, *, allow_landable=False, **meta) -> dict:
+def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_of=None, *, allow_landable=False, swap_ok=None, **meta) -> dict:
     """纯函数：返回 {todo:[抄件入参], skip:[…], reject:[…]}。reject 非空就整次不写。"""
     todo, skip, reject = [], [], []
     for r in rows:
@@ -105,6 +105,9 @@ def plan(rows: list[dict], orig: dict[str, dict], copies: dict[str, dict], text_
             if cell.get("c") != r["char"] and not allow_landable:
                 reject.append((r["id"], f"书文现字 {cell.get('c')!r}≠事件字 {r['char']!r}：补 u 后可能落字，先用 land-web 干跑"))
                 continue
+        if swap_ok is not None and not swap_ok(o, r["u"]):
+            reject.append((r["id"], "换过包／换过页图嫌疑或读不到历史：事件当时该格 u ≠ 现在，或事件后该册有换包／重放／补格提交（CV0 04:30Z：换图页 u 可能绑邻格，一律拒补）"))
+            continue
         todo.append(build(o, r["u"], **meta))
     return {"todo": todo, "skip": skip, "reject": reject}
 
@@ -139,7 +142,7 @@ def main(argv=None) -> int:
     p.add_argument("--table", required=True)
     p.add_argument("--by", required=True)
     p.add_argument("--backup", required=True, help="写前把原行存到这个 json（--apply 才写，干跑只检查路径可写）")
-    p.add_argument("--book-text", default=os.environ.get("GUJI_BOOK_TEXT_ROOT"), help="book-text 检出根；给了就核书文该格 u 与字")
+    p.add_argument("--book-text", default=os.environ.get("GUJI_BOOK_TEXT_ROOT"), help="book-text 的 git 克隆根（要有历史；核书文该格 u、字、事件当时的 u、事件后有无换包提交）")
     p.add_argument("--allow-landable", action="store_true")
     p.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
@@ -160,8 +163,22 @@ def main(argv=None) -> int:
             if len(parts) < 4:
                 return None
             return _rd({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:])})
+    swap_ok = None
+    if a.book_text:
+        from ..review.settle_sync import make_nu_text_ok
+        chk = make_nu_text_ok(a.book_text, text_of)
+
+        def swap_ok(o, u, _chk=chk, _ws=a.ws):
+            parts = str(o.get("cell_key") or "").split(":")
+            if len(parts) < 4:
+                return False
+            return bool(_chk({"_text_id": _ws, "_vol": parts[0], "cell": ":".join(parts[1:]), "u": u}, {"shape": o.get("value"), "voted_ts": str(o.get("ts") or "")}))
+    else:
+        print("警告：没给 --book-text，无法核换图页，--apply 将被拒", file=sys.stderr)
+        if a.apply:
+            return 2
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
+    pl = plan(rows, orig, copies, text_of, allow_landable=a.allow_landable, swap_ok=swap_ok, by=a.by, at=at, table_name=Path(a.table).name, table_sha=sha)
     rep = {"ws": a.ws, "table": Path(a.table).name, "sha256": sha, "表里要补": len(rows), "待写抄件": len(pl["todo"]), "跳过": pl["skip"], "拒绝": pl["reject"], "apply": a.apply}
     if pl["reject"]:
         rep["结论"] = "有拒绝项，整次不写"
