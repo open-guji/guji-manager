@@ -1473,6 +1473,31 @@ def glyph_pack_blobs(ws_dir: Path, data: Path, base: dict[str, str], rows) -> di
 #: push 核「库里已有哪些图」时，要推的图不超过这么多张就按 sha 问（``= ANY``），多了才按工作区整表读
 KNOWN_BY_ID_MAX = 2000
 
+SHRINK_OK_ENV = "GUJI_WS_YAML_SHRINK_OK"
+
+
+def ws_yaml_lost_keys(remote_text: str, local_text: str) -> list[str]:
+    """库里的 workspace.yaml 有、本地这份没有的键路径（点号分隔；列表整条算一个键）。脉经 12-25 被推成只剩 id 一行、
+    借库和自动回填配置丢了的教训：推送时本地比库里少键就拒。值改了不算，只看键少了。"""
+    import yaml
+
+    def paths(d, pre=""):
+        out = []
+        if isinstance(d, dict):
+            for k, v in d.items():
+                q = f"{pre}{k}"
+                out.append(q)
+                out += paths(v, q + ".")
+        return out
+    try:
+        r = yaml.safe_load(remote_text) or {}
+        l = yaml.safe_load(local_text) or {}
+    except Exception:                                  # noqa: BLE001 — 读不懂就交给后面的校验
+        return []
+    have = set(paths(l))
+    return [k for k in paths(r) if k not in have]
+
+
 def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_delete: bool = False,
          uploader=None, glyph: GlyphHooks | None = None, shared_writer: bool = False,
          skip_prefixes: tuple[str, ...] = ()) -> dict:
@@ -1545,6 +1570,14 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
         cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (sc.ws, base))
         if cur.fetchone():
             raise StaleBase(f"工作区 {sc.ws} 在 rev {base} 之后已有别人写入；先 guji db pull 再推")
+        if WS_YAML in changed and not creating and not shared_writer and os.environ.get(SHRINK_OK_ENV) != "1":
+            cur.execute("SELECT raw FROM workspaces WHERE ws = %s", (sc.ws,))
+            row = cur.fetchone()
+            if row and row[0]:
+                lost = ws_yaml_lost_keys(row[0], (ws_dir / WS_YAML).read_text(encoding="utf-8"))
+                if lost:
+                    raise SystemExit(f"workspace.yaml 比中心库里的少了这些键：{lost[:8]}，拒推（脉经 12-25 被推成只剩 id、借库和自动回填配置丢了）。"
+                                     f"先 guji db pull 取回库里的配置再改；确是要删键，设 {SHRINK_OK_ENV}=1 再推")
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的
             new_nu = sorted(set(no_u) - known_event_ids(cur, sc.ws, no_u))
             if new_nu:
