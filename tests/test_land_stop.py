@@ -130,6 +130,9 @@ def test_frame_check_cases(monkeypatch):
     # 字：比「投票时所见字」与「书文现字」，不比票字；改字票（票字≠书文）本来就该落
     assert LS.frame_check(v, led, text_char="甲")[0] is None
     assert "所见字≠书文现字" in LS.frame_check(v, led, text_char="乙")[0]
+    w_, d_ = LS.frame_check(v, led, text_char="乙")
+    assert d_.get("char_only") is True            # 框和列都对得上、只差账里记的字：land-web 据此记「账字待更新」，不判框不符
+    assert not LS.frame_check(v, moved, text_char="乙")[1].get("char_only")      # 框／列真挪了不带 char_only
     assert LS.frame_check(v, led, text_char="□")[0] is None            # 书文现在是 □：字不比
     assert LS.frame_check({**v, "char": "丙"}, led, text_char="甲")[0] is None   # 票字是新字，不拦
     assert "page_sha" in LS.frame_check({"u": 7, "a": "5:1:1"}, led)[0]                    # 老票没记戳

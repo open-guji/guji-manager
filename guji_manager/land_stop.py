@@ -364,6 +364,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
     if o[2] and text_char and text_char not in "□〓▣○" and o[2] not in "□〓▣○":
         eq = (o[2] == text_char) if same is None else bool(same(o[2], text_char))
         if not eq:
+            det["char_only"] = True        # 框、列都对得上，只差账里记的字（账字旧了）：书文已是票字时不算「框不符」（GM2 12-25，MJ 脉经 5 格）
             return f"投票时所见字≠书文现字（{o[2]}→{text_char}）", det
     return None, det
 
