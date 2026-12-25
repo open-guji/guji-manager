@@ -158,6 +158,11 @@ def may_land(v: dict) -> bool:
         # 无 role＝网站 12-12 以前的老票。服务端 12-12 起按登录身份写 role（请求体不采信、只有 /v1/web/vote 一条写路径，Web 12-25 答），之后无 role 的新票为 0，
         # 所以「无 role 不落」改成缺省（根治核查 14.6：读者单人意见不得批量升人裁）；要对账落老票的一趟显式设 GUJI_NOROLE_OLD_LAND=1（GM4）。
         if os.environ.get("GUJI_NOROLE_OLD_LAND") != "1":
-            return False
+            from .feedback.web_votes import _is_owner_vote      # 用户本人的会员号／匿名号的老票也没有 role：先按提交者认本人，本人照旧（GM4 12-25：殿本 488＋983 张）
+            try:
+                if not _is_owner_vote(v):
+                    return False
+            except Exception:                                    # noqa: BLE001  本人名单读不到＝认不出本人，宁拦不放
+                return False
         return anon_old_blocked(v) is None              # 12-23：无 role 的匿名号老票暂停自动落；12-24 起 GUJI_ANON_OLD_LAND=1 才放开（排除 12-10 01:39–01:51Z），本人匿名号照旧
     return v.get("role") in STAFF_ROLES and is_member(str(v.get("voter") or ""))
