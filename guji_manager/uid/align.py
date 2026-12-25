@@ -86,6 +86,64 @@ def _cols(cells: dict[str, str]) -> dict[int, list[tuple[str, str]]]:
     return {col: [(a, c) for _, a, c in sorted(v, key=lambda x: (x[0][2], x[0][3]))] for col, v in out.items()}
 
 
+SHIFT_TOL = 4.0      # 整页平移后配对格中心偏差中位数上限（像素）；后汉书 28:115 实测 0.5，CV0 量 24 页 <2；可用 shift_tol 调
+IOU_MIN = 0.5
+
+
+def _iou(a, b) -> float:
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    i = max(0, x1 - x0) * max(0, y1 - y0)
+    u = a[2] * a[3] + b[2] * b[3] - i
+    return i / u if u > 0 else 0.0
+
+
+def _ctr(b):
+    return (b[0] + b[2] / 2, b[1] + b[3] / 2)
+
+
+def _median(v):
+    v = sorted(v)
+    n = len(v)
+    return 0.0 if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
+
+
+def pos_pairs(bt_boxes: dict, new_boxes: dict, anchors: list[tuple[str, str]]):
+    """按整页平移后的书文框位置配对。anchors：格序＋认字配出的 (书文格, 新格)，只用来估平移（取中心差中位数）。
+    → (pairs, (dx, dy), 配对格中心偏差中位数, 盖住表 {书文格: 盖住它中心的新格}）。一对一，IoU 大的先配，IoU<IOU_MIN 不配。"""
+    ds = [(_ctr(new_boxes[k])[0] - _ctr(bt_boxes[a])[0], _ctr(new_boxes[k])[1] - _ctr(bt_boxes[a])[1])
+          for a, k in anchors if a in bt_boxes and k in new_boxes]
+    dx, dy = (_median([d[0] for d in ds]), _median([d[1] for d in ds])) if ds else (0.0, 0.0)
+    moved = {a: [b[0] + dx, b[1] + dy, b[2], b[3]] for a, b in bt_boxes.items()}
+    cand = sorted(((_iou(moved[a], nb), a, k) for a in moved for k, nb in new_boxes.items()), reverse=True)
+    pairs, ua, uk = [], set(), set()
+    for io, a, k in cand:
+        if io < IOU_MIN:
+            break
+        if a in ua or k in uk:
+            continue
+        pairs.append((a, k)); ua.add(a); uk.add(k)
+    res = [max(abs(_ctr(new_boxes[k])[0] - _ctr(moved[a])[0]), abs(_ctr(new_boxes[k])[1] - _ctr(moved[a])[1])) for a, k in pairs]
+    cover = {}
+    for a, b in moved.items():
+        cx, cy = _ctr(b)
+        for k, nb in new_boxes.items():
+            if nb[0] <= cx <= nb[0] + nb[2] and nb[1] <= cy <= nb[1] + nb[3]:
+                cover[a] = k
+                break
+    return pairs, (dx, dy), _median(res), cover
+
+
+def _nb_paired(a: str, A: dict, p_of_a: dict) -> bool:
+    """书文格 a 在本列前后两个邻格（有的话）都配上了。"""
+    for col in A.values():
+        ks = [x[0] for x in col]
+        if a in ks:
+            i = ks.index(a)
+            return all(ks[j] in p_of_a for j in (i - 1, i + 1) if 0 <= j < len(ks))
+    return False
+
+
 def _center_in(b, boxes) -> bool:
     cx, cy = b[0] + b[2] / 2, b[1] + b[3] / 2
     return any(x[0] <= cx <= x[0] + x[2] and x[1] <= cy <= x[1] + x[3] for x in boxes)
@@ -93,7 +151,7 @@ def _center_in(b, boxes) -> bool:
 
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
          *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
-         by: str = "GM2") -> dict:
+         bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2") -> dict:
     """纯函数。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
     ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
@@ -145,6 +203,17 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         la, lb = A[ca], B[cb]
         pr, _ = nw_align(la, lb)
         pairs += [(la[i][0], lb[j][0]) for i, j in pr]
+    pos_mode = bool(bt_boxes) and bool(cut_boxes)
+    cover: dict[str, str] = {}
+    mism: list[tuple[str, str]] = []
+    if pos_mode:
+        anchors = [(a, k) for a, k in pairs if _real(bt_chars.get(a)) and bt_chars.get(a) == pack_chars.get(k)] or pairs
+        bb = {a: b for a, b in bt_boxes.items() if a in bt_cells}
+        npairs, sh, med, cover = pos_pairs(bb, {k: v for k, v in cut_boxes.items() if k in pack_chars}, anchors)
+        if not npairs or med > shift_tol:
+            probs.append(f"整页平移后配对格中心偏差中位数 {med:.1f}px > {shift_tol}px（平移 {sh[0]:.0f},{sh[1]:.0f}）：框对不上，整页拒")
+        pairs = npairs
+        shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}
     p_of_a = {}
     for a, k in pairs:
         if a in p_of_a:
@@ -165,9 +234,21 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         u, c = bt_u[a], bt_chars.get(a)
         if _real(c) or u in (decided_u or set()) or u in (carded_u or set()):
             continue
+        if pos_mode:
+            if a in cover:               # 书文框（旧号账里没框也用书文框）整页平移后被新框盖住
+                tail_retired.append((a, u)); miss.remove(a)
+            continue
         ob = (row.get("boxes") or {}).get(f"{book}:{old_cell.get(u)}") if u in old_cell else None
         if ob and new_boxes and _center_in(ob, new_boxes):
             tail_retired.append((a, u)); miss.remove(a)
+    if pos_mode:                          # 一个新框盖住两个以上书文实字格＝两字并一框：整页拒（不当□退役）
+        by_k: dict[str, list[str]] = {}
+        for a, k in cover.items():
+            if _real(bt_chars.get(a)):
+                by_k.setdefault(k, []).append(a)
+        for k, As in by_k.items():
+            if len(As) > 1:
+                probs.append(f"两字并一框：新格 {k} 盖住书文实字格 {sorted(As)}，整页拒（等切分修好）")
     for a in miss:
         c = bt_chars.get(a)
         probs.append(f"{'实字丢' if _real(c) else '空位'}：书文 {a}（u{bt_u[a]}，字 {c}）没配上包里的格：公开号会丢，不写")
@@ -177,7 +258,10 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if _real(bc) and not _real(pc):
             probs.append(f"实字变：书文 {a} 的「{bc}」配到包里的空格 {k}")
         elif _real(bc) and _real(pc) and bc != pc:
-            probs.append(f"实字变：书文 {a}「{bc}」≠ 包 {k}「{pc}」")
+            if pos_mode and _nb_paired(a, A, p_of_a):
+                mism.append((a, k))      # 框对得上且同列前后格也配上：书文字不变，进清单给书线抽看
+            else:
+                probs.append(f"实字变：书文 {a}「{bc}」≠ 包 {k}「{pc}」")
         elif not _real(bc) and _real(pc):
             fills.append((a, k, bt_u.get(a), pc))
     un_real = [a for a, c in bt_chars.items() if _real(c) and a not in p_of_a]
@@ -230,12 +314,14 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         chars = {f"{book}:{k}": c for k, c in pack_chars.items() if _real(c) and f"{book}:{k}" in m}
         for a, k, u, c in fills:
             chars[f"{book}:{k}"] = c
+        for a, k in mism:
+            chars[f"{book}:{k}"] = bt_chars[a]
         lin = [{"u": u, "revived": True} for u in sorted(revive)] + [{"u": u, "gone": True} for u in sorted(set(gone))] + [{"u": u, "new": True, "src": SRC} for u in add_u.values()]
         d = make_line(book, page, row.get("cells_sha"), m, boxes=boxes, chars=chars or None, lineage=lin, src=SRC,
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired,
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 

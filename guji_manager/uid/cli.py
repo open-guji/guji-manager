@@ -295,9 +295,10 @@ def cmd_align_page(a) -> None:
     row = led.page(a.page)
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
-    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, by=a.by or "GM2")
+    bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
+    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, bt_boxes=bt_boxes or None, by=a.by or "GM2")
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
-    print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个")
+    print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}")
     for x in pl["probs"]:
         print(f"⚠ 拒绝：{x}", file=sys.stderr)
     if a.out:
@@ -307,6 +308,8 @@ def cmd_align_page(a) -> None:
             w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "旧字", "新字", "类别", "IoU", "标点锚", "专名锚", "说明"]); w.writerows(rows)
         with open(out / f"{a.book}-{a.page}-□尾格退役.tsv", "w", encoding="utf-8", newline="") as f:
             w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "u", "理由"]); w.writerows([(x, u, "无字无裁定无卡，旧位置被新包已配上的格盖住") for x, u in pl.get("tail_retired") or []])
+        with open(out / f"{a.book}-{a.page}-字不同待抽看.tsv", "w", encoding="utf-8", newline="") as f:
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "新格", "书文字", "包字"]); w.writerows([(x, k, bt_pg[x][1], pack.get(k)) for x, k in pl.get("mism") or []])
         with open(out / f"{a.book}-{a.page}-□补字.tsv", "w", encoding="utf-8", newline="") as f:
             w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "u", "补的字"]); w.writerows(pl["fills"])
         mv = []

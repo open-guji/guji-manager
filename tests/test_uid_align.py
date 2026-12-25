@@ -98,3 +98,37 @@ def test_align_page_write_refused_without_ok(monkeypatch):
     with pytest.raises(SystemExit) as e:
         cli.cmd_align_page(a)
     assert "只许干跑" in str(e.value)
+def _pos_led(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:2:1": 10, f"{B}:5:2:2": 11, f"{B}:5:2:3": 12},
+                          boxes={f"{B}:5:2:1": [0, 0, 10, 10], f"{B}:5:2:2": [0, 20, 10, 10], f"{B}:5:2:3": [0, 40, 10, 10]})])
+    return led
+
+
+def test_pos_pairing_mismatch_listed(tmp_path):
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "丁", "5:1:3": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}
+    cb = {"5:1:1": [101, 0, 10, 10], "5:1:2": [101, 20, 10, 10], "5:1:3": [101, 40, 10, 10]}
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and r["mism"] == [("5:2:2", "5:1:2")] and r["map_after"]["5:1:2"] == 11
+    # 偏差超阈值整页拒
+    cb2 = {"5:1:1": [101, 0, 10, 10], "5:1:2": [102, 20, 10, 10], "5:1:3": [105, 40, 10, 10]}
+    assert plan(led, 5, bt, pk, cut_boxes=cb2, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}, shift_tol=0.1)["probs"]
+
+
+def test_two_chars_one_box_rejected(tmp_path):
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 22, 10, 6], "5:2:3": [100, 30, 10, 10]}
+    cb = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 25]}   # 一个新框盖住乙丙
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert any("两字并一框" in x or "没配上" in x for x in r["probs"]) and r["lines"] == []
+    # 若乙是无字无裁定无卡的□：盖住就退役
+    bt2 = {"5:2:1": (10, "甲"), "5:2:2": (11, "□"), "5:2:3": (12, "□")}
+    bb2 = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 12], "5:2:3": [100, 32, 10, 12]}
+    cb2 = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 24]}
+    r = plan(led, 5, bt2, {"5:1:1": "甲", "5:1:2": "丙"}, cut_boxes=cb2, bt_boxes=bb2)
+    assert r["probs"] == [] and len(r["tail_retired"]) == 1
