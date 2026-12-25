@@ -1,0 +1,3 @@
+- land-web 循环：停落名单行数比上次整跑少了（撤停）就不管票号没变、整册重跑；状态里记每册停落指纹（只认减少）。
+- land-web 框检查：缺省对所有书开（原只 汉书/后汉书/三国志/脉经）；`GUJI_LAND_FRAME_BOOKS` 可加减（`-书ID` 排除、`off` 只留四本）；读不出的只挡相关格并提示；AI 放行范围（COVERED）不变。
+- collect：册没有 ★main 产物包就跳过该册并记「册 N 无产物包，跳过」，其余册照收（`GUJI_COLLECT_NOPACK_SKIP=0` 关）；collect_all 的 rc≠0 报错带堆栈尾。

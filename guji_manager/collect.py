@@ -2745,6 +2745,24 @@ def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | 
     return books
 
 
+def no_pack_vols(books: list[str], main_label_of=None) -> dict[str, str]:
+    """没有 ★main 产物包的册 → 原因。取包信息出错（网络、权限）的册**不算**无包，照常收（只有查到「确实没有」才跳）。
+    ``main_label_of``（测试注入）：册 → ★main 标签或 None；缺省查中心库产物包指针。
+    12-25：朱楓林集册 3、4 在 R2 里没有包，整本书 collect 失败，册 2 的票也漏收了 2 小时。"""
+    if main_label_of is None:
+        from .datastore import packs as PK
+        src = PK._client()
+        main_label_of = lambda b: PK.main_label(b, src)      # noqa: E731
+    out: dict[str, str] = {}
+    for b in books:
+        try:
+            if not main_label_of(b):
+                out[b] = f"册 {b} 无产物包（★main 没标过），跳过"
+        except Exception as e:  # noqa: BLE001 —— 查不到包信息≠没有包：不跳，交原流程判
+            print(f"  ⓘ 查册 {b} 的产物包出错（{type(e).__name__}: {str(e)[:100]}），不当无包册跳过", flush=True)
+    return out
+
+
 def default_text_id(ws: Path) -> str:
     """没给 --text-id 时按工作区取书 ID：workspace.yaml 的 text_id → 工作区目录名前缀（``995ejelvk0-quan-tang-wen``）→ 殿本（仅当工作区明确是殿本；否则报错要求 --text-id）。
     （QTW 11-26：在全唐文工作区不带 --text-id 会按殿本收，收不到。）"""
@@ -2819,6 +2837,17 @@ def _cmd_collect(a) -> int:
         if skip and any(b_ in skip for b_ in books):   # 册级临时排除（环境变量 书ID:册,册;书ID:册）；只在 auto 模式生效
             print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
             books = [b_ for b_ in books if b_ not in skip]
+        nopack: dict[str, str] = {}
+        if os.environ.get("GUJI_COLLECT_NOPACK_SKIP", "1") != "0" and books:       # 无包册跳过（12-25）：其余册照收；票留在游标欠收里，包有了自然收
+            try:
+                nopack = no_pack_vols(books)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 —— 没令牌等也不跳册
+                print(f"  ⓘ 无包册检查没做成（{type(e).__name__}: {str(e)[:100]}），不跳册", flush=True)
+            if nopack:
+                for b_, why_ in nopack.items():
+                    print(f"  ⏸ {why_}", flush=True)
+                books = [b_ for b_ in books if b_ not in nopack]
+        a._nopack = nopack
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
         new = set(info.get("new") or ())
@@ -2838,8 +2867,11 @@ def _cmd_collect(a) -> int:
             print(f"（--max-books {mx}：这趟收 {'、'.join(books)}；推到下趟 {len(deferred)} 册：{'、'.join(deferred)}）")
         if not books:
             if a._inbox is not None:
-                save_cursor(ws, a.text_id, a._inbox["seq"], [])
-            print("没有要收的册")
+                if nopack:         # 只剩无包册：游标不前移、记欠收，包有了下趟收
+                    save_cursor(ws, a.text_id, int((cursor or {}).get("seq", 0)), sorted(nopack), held=int(a._inbox["seq"]))
+                else:
+                    save_cursor(ws, a.text_id, a._inbox["seq"], [])
+            print("没有要收的册" + (f"（{len(nopack)} 册无产物包已跳过：{'、'.join(sorted(nopack))}）" if nopack else ""))
             return 0
     else:
         books = parse_books(a.books)
@@ -2881,6 +2913,9 @@ def _cmd_collect(a) -> int:
                 res[b] = {"status": "blocked", "why": f"{b} 出错 {type(e).__name__}：{str(e)[:300]}"}
                 print(f"  ✗ {b} 出错 {type(e).__name__}: {e}")
             _save_run(run_log, res)
+    for b_, why_ in (getattr(a, "_nopack", None) or {}).items():       # 无包册：记进结果（报告里一行），算欠收（票留在游标里）
+        res[b_] = {"status": "skipped", "why": why_}
+    _save_run(run_log, res)
     ready = [b for b, v in res.items() if v["status"] == "to-publish"]
     if ready:
         print(f"\n== 发站：{'、'.join(ready)} 一起发一次，再逐册核线上单")

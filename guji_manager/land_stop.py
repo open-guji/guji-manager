@@ -157,6 +157,39 @@ def load() -> tuple[set, set, str | None]:
     return v
 
 
+def frame_on(ws: str) -> bool:
+    """投票时的框比现框（第二到第四道）对不对这本书开。缺省＝所有书（12-25，GM4 线：原来只管 COVERED 四本，全唐文、史記等没有这道检查）。
+    ``GUJI_LAND_FRAME_BOOKS``：空／``*``＝所有书（缺省）；``off``＝只管 COVERED 四本（紧急关）；
+    逗号表可混写：``-<ws>`` 把这本书关掉（仍是 COVERED 的不关），``+<ws>``（或裸 ws）＝只开列出的书（再加 COVERED）。
+    AI 级放行不随它放开：``ai_allowed`` 仍只认 COVERED 与已按页核过册（AI 只在已核册放行）。"""
+    if not active():
+        return False
+    if ws in COVERED:
+        return True
+    spec = os.environ.get("GUJI_LAND_FRAME_BOOKS", "").strip()
+    if spec in ("", "*"):
+        return True
+    if spec.lower() == "off":
+        return False
+    toks = [t.strip() for t in spec.split(",") if t.strip()]
+    minus = {t[1:] for t in toks if t.startswith("-")}
+    plus = {t.lstrip("+") for t in toks if not t.startswith("-")} - {"*"}
+    if ws in minus:
+        return False
+    return True if ("*" in toks or not plus) else ws in plus
+
+
+def fingerprint(ws: str) -> list[str] | None:
+    """这本书在停落名单（页、u、换图待核）里的行，排好序的字符串表（`页|册|页号`、`u|册|u`）；名单读不出返回 None。
+    land_web_loop 存它：撤停（行变少）后，旧票在中心库里早就在、最大票号没变，也要整跑一次（12-25，撤停 606 页后收单整本「票号没变」跳过）。"""
+    if not active():
+        return []
+    pages, us, err = load()
+    if err:
+        return None
+    return sorted([f"页|{v}|{p}" for w, v, p in pages if w == ws] + [f"u|{v}|{u}" for w, v, u in us if w == ws])
+
+
 def check(ws: str, vol, page, u=None) -> str | None:
     """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用：None。四本之外的书只在名单行命中（或该书的行有问题）时拦。"""
     if not active():

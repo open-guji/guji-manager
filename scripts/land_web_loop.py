@@ -68,10 +68,23 @@ def load_state(p: Path) -> dict:
         return {}
 
 
-def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float, skips: list[str] | None = None) -> str:
-    """非空＝最大票号与上次跑通时相同、且没到整跑间隔：这本书整本跳过（写原因）。"""
+def stop_rows(book: str) -> list[str] | None:
+    """这本书现在停落名单里的行（land_stop.fingerprint）；名单读不出（或名单模块不可用）返回 None，不触发撤停重跑。"""
+    try:
+        from guji_manager import land_stop
+        return land_stop.fingerprint(book)
+    except Exception:  # noqa: BLE001 —— 读不出只是不检测撤停，不挡收单
+        return None
+
+
+def unchanged(book: str, seq: int | None, state: dict, now: dt.datetime, full_hours: float, skips: list[str] | None = None,
+              stop_now: list[str] | None = None) -> str:
+    """非空＝最大票号与上次跑通时相同、且没到整跑间隔：这本书整本跳过（写原因）。
+    停落名单撤了行（上次整跑记的行有现在没有的）：旧票早在中心库、票号没变也要整跑（只看「减少」，增加不触发）。"""
     st = state.get(book) or {}
     if seq is None or st.get("seq") != seq:
+        return ""
+    if stop_now is not None and st.get("stop") is not None and set(st["stop"]) - set(stop_now):
         return ""
     if sorted(st.get("skips") or []) != sorted(skips or []):     # 暂停册名单变了（册被排除期间游标照样前进的毛病，GM4 12-24 康熙 03 漏跑）：整本重跑
         return ""
@@ -243,7 +256,8 @@ def main(argv=None) -> int:
             if time.time() > end:
                 break
             now = dt.datetime.now(dt.timezone.utc)
-            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours, skips.get(b, []))
+            stop_now = stop_rows(b)
+            why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours, skips.get(b, []), stop_now)
             why = why or gate(b)
             if why:
                 print(f"[land-web 第{rnd}轮] {b} 跳过：{why}", flush=True)
@@ -264,7 +278,7 @@ def main(argv=None) -> int:
                 if sw.get("status") == "ok":
                     last_sweep = now.isoformat()
             if r.get("rc") == 0 and b in cur and not r.get("retry"):         # 跑通才记（有「本轮跳过」／书文没推成的不记整跑，下轮照跑）；读票是在读游标之后，记读游标时的票号（之后新到的票下轮照跑）
-                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
+                state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"stop": stop_now} if stop_now is not None else {}), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:

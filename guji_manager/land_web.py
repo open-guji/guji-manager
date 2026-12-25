@@ -1414,7 +1414,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     card_stat: dict[str, int] = {}               # 第四道统计：卡框 对上／对不上／页图版本不同／卡无框（老卡）
     card_bad: list[tuple] = []                   # 卡框对不上的票，单列报告，不落、不标已消费（交 MJ／CV4 看图，不自动改挂别的格）
     _cards: dict[tuple, dict | None] = {}
-    if _land_stop.active() and ws in _land_stop.COVERED:
+    if _land_stop.frame_on(ws):
         try:
             _cards = card_boxes(db, ws, {(v.get("item"), v.get("ver")) for v in fast if v.get("item")})
         except Exception as e:  # noqa: BLE001
@@ -1577,7 +1577,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ab))
                 swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why_ab))
                 continue
-            if _land_stop.active() and ws in _land_stop.COVERED:      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
+            if _land_stop.frame_on(ws):      # 四本的第二道（CV0 12-24）：AI 级另开关；其余票逐格比投票时与现在的框和字，比不了＝对不上
                 _lvl = v.get("_cf_level") or v.get("_level")
                 _why2, _det2 = (None, {})
                 _stamp_ai = ((_land_stop.cur_row(led_lines_all.get(vol), int(str(v.get("a") or "0").split(":")[0] or 0)) or {}).get("cells_sha"))
@@ -1617,7 +1617,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     frame_bad.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _why2,
                                       _det2.get("then_cell"), _det2.get("then_char"), _det2.get("then_box"), _det2.get("now_cell"), _det2.get("now_char"), _det2.get("now_box"), cell.get("c"), _det2.get("basis")))
                     continue
-            if _land_stop.active() and ws in _land_stop.COVERED:      # 第三道（GM2 12-24）：不看票，书文里带这个 u 的格的 cord 框和字，直接比账现行行；投票前就挂错的也能拦
+            if _land_stop.frame_on(ws):      # 第三道（GM2 12-24）：不看票，书文里带这个 u 的格的 cord 框和字，直接比账现行行；投票前就挂错的也能拦
                 if vol not in _cord_cache:
                     try:
                         _cord_cache[vol] = json.loads((wt / bt_dir(text_id) / f"{s}.cord.json").read_text(encoding="utf-8"))
@@ -1642,7 +1642,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why3))
                     swap_wait.append((v.get("vol"), v.get("u"), v.get("a"), v.get("item"), v.get("char"), _why3))
                     continue
-            if _land_stop.active() and ws in _land_stop.COVERED and _lvl_ok(v, ws):      # 第四道：卡自带投票时的框，比书文现在这格的框
+            if _land_stop.frame_on(ws) and _lvl_ok(v, ws):      # 第四道：卡自带投票时的框，比书文现在这格的框
                 _cb = _cards.get((v.get("item"), str(v.get("ver")))) if v.get("item") else None
                 _cp = None
                 if _cb and _cb.get("xywh"):

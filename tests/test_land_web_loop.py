@@ -153,3 +153,14 @@ def test_needs_retry_not_recorded_as_full_run():
     assert L.needs_retry({"slow": {}, "book_text": {"01": {"status": "push-fail"}}})
     assert not L.needs_retry({"slow": {"停落名单（页／u）": 15, "票没带 u": 9}, "book_text": {"01": {"status": "pushed"}}})
     assert not L.needs_retry({})
+
+
+def test_unchanged_reruns_when_stop_rows_removed():
+    """撤停（名单行变少）后，票号没变也整跑；只增行或名单读不出不触发（12-25）。"""
+    now = dt.datetime(2026, 12, 25, 8, 0, tzinfo=dt.timezone.utc)
+    st = {"b": {"seq": 7, "full": (now - dt.timedelta(hours=1)).isoformat(), "skips": [], "stop": ["页|1|3", "u|1|9"]}}
+    assert L.unchanged("b", 7, st, now, 6, [], ["页|1|3", "u|1|9"])        # 名单没变：照旧跳过
+    assert L.unchanged("b", 7, st, now, 6, [], ["页|1|3", "u|1|9", "页|2|1"])   # 只增行：不触发
+    assert L.unchanged("b", 7, st, now, 6, [], None)                       # 读不出：不触发
+    assert L.unchanged("b", 7, st, now, 6, [], ["页|1|3"]) == ""            # 撤了 u|1|9：整跑
+    assert L.unchanged("b", 7, {"b": {**st["b"], "stop": None}}, now, 6, [], []) != ""   # 旧状态没存名单：不触发（下次整跑后开始记）
