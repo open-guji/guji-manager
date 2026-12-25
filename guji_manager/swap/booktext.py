@@ -3647,7 +3647,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if push:
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")
-        dest = f"swap/{book}-1x" if one_x else "dev"
+        # land-web 落 1.x 册定字（人裁在账、local_check 已过，用户 12-05「落，按小版本升」）：GUJI_LAND_1X_DIRECT=1 时直接推 dev，不走 swap 分支＋PR。
+        # 起因：12-25 CI 令牌无 createPullRequest 权限，分支留着未合提交、殿本 01/02 册被整册跳过。换包（merge=True）仍走 PR。
+        one_x_direct = bool(one_x and not merge and source == "land-web" and os.environ.get("GUJI_LAND_1X_DIRECT") == "1")
+        dest = f"swap/{book}-1x" if (one_x and not one_x_direct) else "dev"
         rb_err = ""
         for i in range(14):                    # collect 多册（及按书并行的多个 job）同时推 dev：被抢先就 rebase 再推；12-05 殿本试跑 6 次仍被抢，加到 14 次
             if i:
@@ -3678,10 +3681,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             except Exception:  # noqa: BLE001
                 pass
             return {"status": "push-fail", "why": (f"rebase：{rb_err} ｜ " if rb_err else "") + p.stderr.strip()[-200:] + diag, **r}
-        out = {"status": "pr-needed" if one_x else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
+        out = {"status": "pr-needed" if (one_x and not one_x_direct) else "pushed", "branch": dest, "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
         if merge:
             out["swap_record"] = write_swap_record(ws, text_id, book, out["commit"], r.get("gate"))
-        if one_x and open_pr_:
+        if one_x and not one_x_direct and open_pr_:
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))
             if not out["pr"].startswith("failed"):
                 out["status"] = "pr-opened"

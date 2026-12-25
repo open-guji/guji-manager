@@ -1420,6 +1420,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     ready: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
+    one_x_direct_vols: set[str] = set()      # GUJI_LAND_1X_DIRECT=1：这些册直推 dev
     for vol, vs in sorted(by_vol.items()):
         s = stems[vol]
         if not s:
@@ -1433,21 +1434,27 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             if not one_x_allowed(allow_1x, vol):
                 slow[f"册已 {tv}（1.x 要人点头）"] += len(vs)
                 continue
-            pr = open_1x_pr(vol)
-            if pr is None:                           # 查不到就当不知道：这册本轮跳过，不删分支、不推
-                slow["查不到 1.x PR 状态（本轮跳过）"] += len(vs)
-                continue
-            if pr:                                   # 上一个 1.x PR 还没合：不往同一分支推新提交（12-05 殿本册01 卡死）
-                if apply and merge_1x:               # 转正了却没合成（合并失败）的：补合一次，下轮再落新票
-                    ok, why = merge_1x_pr(pr)
-                    slow[f"上个 1.x PR {'补合成功，下轮再落' if ok else '未合：' + why[:60]}（{pr}）"] += len(vs)
-                else:
-                    slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
-                continue
-            st = branch_1x_state(vol)
-            if st not in ("absent", "merged"):       # 分支上有不属于已合 PR 的提交，或查不到：不删、不推
-                slow[f"swap/{vol}-1x 分支{'查不到状态' if st is None else '有未合提交'}（本轮跳过）"] += len(vs)
-                continue
+            if os.environ.get("GUJI_LAND_1X_DIRECT") == "1":     # 1.x 直推 dev（swap/booktext.do_book 同一开关）：不开 PR、不用 swap 分支，旧 PR／分支状态不挡
+                one_x_vols.add(vol)
+                one_x_direct_vols.add(vol)
+                pr = ""
+                st = "absent"
+            else:
+                pr = open_1x_pr(vol)
+                if pr is None:                           # 查不到就当不知道：这册本轮跳过，不删分支、不推
+                    slow["查不到 1.x PR 状态（本轮跳过）"] += len(vs)
+                    continue
+                if pr:                                   # 上一个 1.x PR 还没合：不往同一分支推新提交（12-05 殿本册01 卡死）
+                    if apply and merge_1x:               # 转正了却没合成（合并失败）的：补合一次，下轮再落新票
+                        ok, why = merge_1x_pr(pr)
+                        slow[f"上个 1.x PR {'补合成功，下轮再落' if ok else '未合：' + why[:60]}（{pr}）"] += len(vs)
+                    else:
+                        slow[f"上个 1.x PR 未合（{pr}）"] += len(vs)
+                    continue
+                st = branch_1x_state(vol)
+                if st not in ("absent", "merged"):       # 分支上有不属于已合 PR 的提交，或查不到：不删、不推
+                    slow[f"swap/{vol}-1x 分支{'查不到状态' if st is None else '有未合提交'}（本轮跳过）"] += len(vs)
+                    continue
             one_x_vols.add(vol)
         char = json.loads((wt / bt_dir(text_id) / f"{s}.char.json").read_text(encoding="utf-8"))
         ui = u_index(char)
@@ -1899,7 +1906,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         _lv_s = "、".join(f"{k}{n}" for k, n in sorted(_lv.items())) or "人裁"
         title = f"{vol}：网站票定字 {len(edits)} 格直接落文本（land-web，patch；{_lv_s}）"
         one_x = vol in one_x_vols
-        if one_x:
+        if one_x and vol not in one_x_direct_vols:
             drop_1x_branch(vol)                  # 上一个 1.x PR 已合、分支还在：确认是已合 PR 的头才删，免得推送非快进被拒
         evts = [str(v["item"]) for v in ready if v.get("_vol") == vol and str(v.get("item", "")).startswith("evt_")][:3]
         cprov = {c["prov"] for c in (cell_votes or []) if c.get("prov") and cmp_key(c["vol"]) == cmp_key(vol)}
