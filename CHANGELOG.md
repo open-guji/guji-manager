@@ -6,6 +6,21 @@
 
 - 任务库 bench 单：结果全是 `no_gold`（这本书没有金标）时记 `blocked`「无数据」，不再算成功（CV0 2026-12-23，开关回放里「成功」的单其实什么也没量）。
 
+## [0.8.152] - 2026-12-25
+
+> 发版说明（GM2）：**0.8.152**——**各书线注意：换包要用 0.8.152 及以上，`swap book-text` 才会在 lineage/packs/<册>.jsonl 留包切分指纹，旧版换的册 main-audit 的 main_vs_booktext 审计只会报「不知道」。**另：换包收尾加「终包须盖住账现行格」「重影格／空栏」告警（只告警）、`uid advance` 加账字对照闸（阈值 5%）、decision_fill 补 u（换过包／换图页拒补）、补依据机器首选命中本格自己的刻例缺省拒收、换图页停落名单并入 CV0 12-25 清单。删行闸这版没带。
+
+- 新增 `python -m guji_manager.ops.decision_fill u`：给中心库已写决定补空 u（抄写法：原行不动，追加 id~u 抄件；干跑缺省、写前备份原行、写后读回；书文该格 u 与字不符整次拒）。GM2 12-25，KX 康熙 03 册 30 条。
+- decision_fill 补 u：按页判页图（账页现行行 cells_sha 全等＋账 u＋框 IoU≥0.98）；`--approved 点头清单.tsv`（事件／点头人／依据）可只跳「页状态戳不同」一条，点头记进抄件 extra.u_fill.page_stamp_waived。
+- 新增 `ops/ghost_cells.py`：查包里「重影格」（同页一列连续 ≥6 字原样出现在另一列）和「空栏切成格」（整列空字格合计 ≥30）；`swap book-text` 收尾只告警（结果键 `重影空栏`）。
+- 停落名单-页：后汉书 B 类 9 页（页图没换过、u 落到邻格）整页停落，原因「u 落邻格，待 CV0 核」。
+- 新增 `ops/ledger_vs_pack.py`：终包 cell_shrink 没有、账里仍现行的格（按「书文在用／可退」分）；`swap book-text` 收尾只告警（结果键 `终包未盖账现行格`）。
+- `swap book-text` 落书文时在 `<版本目录>/lineage/packs/<册>.jsonl` 记下据以落的包切分指纹（cut_sha、页数、cv 版本、时间；不写包标签）。新增 `ops/main_vs_booktext`：比该指纹与 ★main 包切分指纹，三态 一致／不一致／不知道（无记录的旧册），例外册见 `tools/dianjiao/main_audit_例外.tsv`。`guji swap main-audit`（按 cord 页产物 sha）加不可靠警告。
+- 停落名单-页：并入 CV0 12-25 换图页清单（三国志、汉书、后汉书、史記、全唐文、全上古文），原因「换图页 u 待核」，核页后由 CV0 按页撤。
+- `uid advance` 加入账字对照闸（`uid/char_gate.py`）：一页接了旧号的格里，旧字（book-text）与新切分认出的字不一致 ≥12% 且 ≥6 格，整次不入账并列页号。补 12-14／15 换图重裁包按框就近绑号、无字核对的缺口（后汉书 11:201、30:123 等 18 页错绑）。放行：`GUJI_UID_CHAR_OK=<页,页>`＋`GUJI_UID_CHAR_WHY`；`GUJI_UID_CHAR_GATE=0` 全关。
+- 停落名单（换图页 u 绑错，CV0 12-25）：basis-supplement 补依据、pending resolve 关卡也按页／u 读停落名单；名单读不出或格式坏时，名单里登记过的书（不只四本）一律不落；收单对名单里所有书生效（原先只四本）。
+- basis-supplement：「机器首选同字」若包里命中的刻例就是本格自己（matched_id 与格号同册页列位），缺省拒收（自证不算依据，CV0 12-25）。
+
 ## [0.8.151] - 2026-12-25
 
 > 发版说明（GM2）：**0.8.151**——复审卡不被「看不清／切坏／残坏／空值」票关掉（aed0b161，对账机器 srv-gcp-1 要先装它）、借库旧名别名＋出号核中心库 patch_sha、关卡规则（GUJI_BOOK_TEXT，缺省不启用）与 land 同口径、补依据事件号带内容指纹防撞号、决定写入撞号报错（IdCollision）、框图自检（缺省 warn）、撤排除只认人裁、import 环修复、CV_PIN 升 v0.12.35 且交单预检拒 v0.12.34。decision_fill、uid advance 账字对照闸、删行闸这版没带。
