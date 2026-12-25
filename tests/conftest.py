@@ -21,6 +21,12 @@ def _allow_empty_codepoints(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _allow_vision_only_write(monkeypatch):
+    """刻形／盲看通道写事件要有看图以外的依据（12-25，GUJI-878）；各通道自己的单测只测通道本身，统一放行（tests/test_vision_only_write.py 自己 delenv）。"""
+    monkeypatch.setenv("GUJI_VISION_ONLY_WRITE_OK", "测试夹具只测通道本身")
+
+
+@pytest.fixture(autouse=True)
 def _no_ai_hold_guard_network(monkeypatch):
     """放行表删行闸（ai_hold_guard）要连 dev 取历史；测试默认关，专测它的用例自己 setenv 开。"""
     monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
