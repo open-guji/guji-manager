@@ -108,3 +108,41 @@ def test_export_skips_circle_on_non_numeral_non_zeng_text():
     fr = [{"kind": "circle", "group": i, "col": 7, "cells": [f"03:27:7:{i + 1}"]} for i in range(3)]
     doc = _build_cv(char, {27: fr})
     assert [(e["text"], e.get("role")) for e in doc["annotations"]] == [("二", "stroke_count"), ("增", "zeng")]
+
+
+# ── 字形标注 glyph（异体字形 approx／磨损污渍 no_glyph_lib，2026-12-25） ──────────────
+
+from guji_manager.output.annotation_merge import apply_glyph_marks, glyph_marks_from_votes  # noqa: E402
+
+
+def gv(u, ts, char="字", **kw):
+    return {"u": u, "ts": ts, "choice": "char", "char": char, "by": "member:7", **kw}
+
+
+def test_glyph_marks_latest_same_char_and_no_retract():
+    # 先勾异体字形、后来同字没勾：不撤（卡不回显旧勾选）；后来改了字：先前那张票的勾选说的是别的字形，不算
+    ms = glyph_marks_from_votes([gv(100, 1, approx=True), gv(100, 2), gv(103, 1, char="二", approx=True), gv(103, 2, char="三"),
+                                 gv(104, 1, approx=True, no_glyph_lib=True), {"u": 105, "ts": 1, "choice": "unrec", "approx": True}])
+    got = {m["u"]: m["kinds"] for m in ms}
+    assert got == {100: ["variant"], 104: ["variant", "worn"]}
+
+
+def test_apply_glyph_marks_idempotent_keeps_frames_and_skips_lacuna():
+    marks = [{"u": 100, "kinds": ["variant", "worn"], "by": "member:7", "ts": 1}, {"u": 106, "kinds": ["worn"], "by": "x", "ts": 1},
+             {"u": 999, "kinds": ["worn"], "by": "x", "ts": 1}]
+    doc, rep = apply_glyph_marks(CV, CHAR, marks)
+    ok(doc)
+    g = [x for x in doc["annotations"] if x["type"] == "glyph"]
+    assert [(x["kind"], x["text"], x["source"], x["u_start"] == x["u_end"]) for x in g] == [("variant", "字", "human:web", True), ("worn", "字", "human:web", True)]
+    assert any(x["type"] == "frame" for x in doc["annotations"]) and rep["added"] == 2 and len(rep["skipped"]) == 2
+    doc2, rep2 = apply_glyph_marks(doc, CHAR, marks[:1])
+    assert doc2 == doc and rep2["added"] == 0 and rep2["unchanged"] == 2
+
+
+def test_glyph_survives_reexport_and_fmt_decisions():
+    doc, _ = apply_glyph_marks(None, CHAR, [{"u": 100, "kinds": ["variant"], "by": "m", "ts": 1}])
+    new, _ = preserve_human(CV, doc, CHAR)                       # cv 重新找框后的新文档：字形标注要带回
+    ok(new)
+    assert sorted((x["type"], x["kind"]) for x in new["annotations"]) == [("frame", "shuming"), ("glyph", "variant")]
+    out, _ = apply_decisions(new, CHAR, [dec(104, kind="none")])  # 撤框不碰 glyph
+    assert any(x["type"] == "glyph" for x in out["annotations"])

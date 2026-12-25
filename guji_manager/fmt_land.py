@@ -23,7 +23,8 @@ from pathlib import Path
 from .land_web import (_d1, _git, _landable_voter, bt_dir, book_names, current_items, latest_votes, partial_clone, sparse_vols,
                        u_index, vol_stem, ws_of)
 from .output import annotation_export as ae
-from .output.annotation_merge import apply_decisions, decisions_from_votes, flat_cells, preserve_human
+from .output.annotation_merge import (apply_decisions, apply_glyph_marks, decisions_from_votes, flat_cells, glyph_marks_from_votes,
+                                      preserve_human)
 from .u_migrate import book_of_prefix
 from .util import vcs
 from .voter import voter_by
@@ -32,6 +33,17 @@ from .voter import voter_by
 def fmt_votes(rows: list[dict]) -> list[dict]:
     """网站票 → 带 fmt 的会员／本人最新票（按条目取最新一票，同 land-web；fmt 在那张票上才算）。"""
     return [v for v in latest_votes(rows) if isinstance(v.get("fmt"), dict) and _landable_voter(v)]
+
+
+def glyph_votes(rows: list[dict]) -> list[dict]:
+    """网站票 → 字形标记要看的票：本条目里有任一会员／本人的定字票勾了「异体字形」（approx）或「磨损、污渍」（no_glyph_lib），
+    就把这个条目所有会员／本人票都交出去（谁最新、与最新同字的票有没有勾，由 `glyph_marks_from_votes` 判）。"""
+    by_item: dict[str, list[dict]] = {}
+    for r in rows:
+        v = r.get("value") or {}
+        if v.get("item") and _landable_voter(v):
+            by_item.setdefault(v["item"], []).append(v)
+    return [v for vs in by_item.values() if any(x.get("approx") is True or x.get("no_glyph_lib") is True for x in vs) for v in vs]
 
 
 def _bt_check(wt: Path):
@@ -72,21 +84,26 @@ def run(text_id: str, *, apply: bool = False, vols: set[str] | None = None, root
     if rows is None:
         rows, _ = web_inbox.fetch("cellreview", book=text_id)
     votes = fmt_votes(rows)
+    gvotes = glyph_votes(rows)
     names = book_names(db, ws)
-    cur = current_items(db, ws, {v["item"] for v in votes})
-    for v in votes:
+    cur = current_items(db, ws, {v["item"] for v in votes} | {v["item"] for v in gvotes})
+    for v in votes + gvotes:
         it = cur.get(v.get("item"))
         if not isinstance(v.get("u"), int) and it and it.get("u") is not None:
             v["u"] = int(it["u"])
         v["by"] = voter_by(v)
         v["_vol"] = book_of_prefix(str(v.get("vol") or ""), names) if v.get("vol") else None
     by_vol: dict[str, list[dict]] = {}
-    for v in votes:
-        if v["_vol"] in names and (not vols or v["_vol"] in vols):
-            by_vol.setdefault(v["_vol"], []).append(v)
-    res: dict = {"book": text_id, "fmt_votes": len(votes), "vols": {}, "skipped": Counter()}
+    gby_vol: dict[str, list[dict]] = {}
+    for src, dst in ((votes, by_vol), (gvotes, gby_vol)):
+        for v in src:
+            if v["_vol"] in names and (not vols or v["_vol"] in vols):
+                dst.setdefault(v["_vol"], []).append(v)
+    for vol in gby_vol:
+        by_vol.setdefault(vol, [])
+    res: dict = {"book": text_id, "fmt_votes": len(votes), "glyph_votes": len(gvotes), "vols": {}, "skipped": Counter()}
     if not by_vol:
-        res["note"] = "没有带 fmt 的会员票" if not votes else "票的册对不上工作区"
+        res["note"] = "没有带 fmt 或字形勾选的会员票" if not (votes or gvotes) else "票的册对不上工作区"
         res["skipped"] = dict(res["skipped"])
         return res
     root.mkdir(parents=True, exist_ok=True)
@@ -111,6 +128,8 @@ def run(text_id: str, *, apply: bool = False, vols: set[str] | None = None, root
         ann_p = wt / d / f"{s}.annotation.json"
         old = json.loads(ann_p.read_text(encoding="utf-8")) if ann_p.exists() else None
         new, rep = apply_decisions(old, char, decisions_from_votes(vs))
+        new, grep = apply_glyph_marks(new, char, glyph_marks_from_votes(gby_vol.get(vol, [])))
+        rep = {**rep, "glyph_added": grep["added"], "glyph_unchanged": grep["unchanged"], "glyph_skipped": grep["skipped"][:5]}
         if new == old:
             res["vols"][vol] = {**rep, "status": "无变化"}
             continue
@@ -186,7 +205,7 @@ def import_export(text_id: str, vol: str, export_dir: Path, *, apply: bool = Fal
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("fmt-land", help="网站判字卡「字外的框」票 → book-text 标注层（人＞cv；缺省干跑）")
+    p = sub.add_parser("fmt-land", help="网站判字卡「字外的框」「异体字形」「磨损、污渍」票 → book-text 标注层（人＞cv；缺省干跑）")
     p.add_argument("text_id", help="书 ID（如 988mhdsvsz）")
     p.add_argument("--apply", action="store_true", help="真写：提交并推 book-text dev")
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名）")

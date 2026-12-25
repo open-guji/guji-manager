@@ -2,6 +2,8 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+- 标注层新增 `type=glyph`（`kind=variant` 异体字形、`worn` 磨损污渍，guji-format spec 11 已登记，book-text `annotation_check` 同步）：`fmt-land` 把网站票里的 `approx`／`no_glyph_lib` 勾选按 u 落进标注层（`source=human:web`，只加不撤，与最新一票同字的定字票任一勾了就算）；重导（`annotation_export.build`、`preserve_human`）带回旧文件里的字形条目；`human_entries_as_decisions` 只收 frame。史記 01 册干跑待写 2 条、康熙 03/04 无变化。档位：MINOR（标注层新类型）。
+
 - 网站精校卡新增「异体字形」勾选 → 票 `approx: true` → `web_votes.payload_of(..., approx)`／`land_web.vote_payload` 写进人裁事件 `payload.approx`（沿用既有近似字标记，overview#276；只对 confirm／seg_defect）；`same_verdict`／`same_ruling` 已有人裁没标而新票勾了算不同、补写。配网站 PR（kaiyuanguji-web）。档位：PATCH。
 
 ## [未发版]
