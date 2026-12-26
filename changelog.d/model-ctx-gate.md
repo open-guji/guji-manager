@@ -1,2 +1,0 @@
-- MINOR（12-25，Model 线）：AI 文意判字（`text wenyi-batch gate`、`text near-wenyi agg`）多一道只拦不放的闸 `ctx_model_oppose`：cv 语料上下文模型（4b `context_layered` 同一份索引）以 ≥0.99 的把握选同组另一个字 → 不放、留待审。只管看上下文的近形组和混用字组，按刻形录的（刺剌、大太、官宮、侯候）不管。装的 cv 没有这个模型时不拦，stderr 说一次「没核」。`GUJI_CTX_MODEL_GATE=0` 关。依据：中心库已有的 AI 级裁定 7,491 格会拦 36 格，约 15 格确是错的。
-- PATCH（12-25，Model 线）：待审原因认 cv 疑问码 `ctx_oppose`（语料上下文强烈反对放行字、字形打平退回的格），归形近护栏 N01。
