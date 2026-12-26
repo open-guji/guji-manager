@@ -459,7 +459,14 @@ def rare_char_recall(root: Path | None = None, k: int = 10) -> dict:
         import cv2
         from .._cv import cnn_candidates_shared as shared
         from .._cv import rare_for
-        from .._cv import are_variants
+        try:
+            from .._cv import variant_edge
+
+            def _is_var(c: str, g: str) -> bool:
+                ve = variant_edge(c, g)
+                return bool(ve.has_edge and not ve.never_only)
+        except (ImportError, AttributeError):
+            from .._cv import are_variants as _is_var
     except Exception as e:
         return {"light": "none", "note": f"依赖缺失：{e}"}
     items = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
@@ -472,7 +479,7 @@ def rare_char_recall(root: Path | None = None, k: int = 10) -> dict:
         order = [h["char"] for h in rare_for(img, k)]
         g = it["expected"]["char"]
         n += 1
-        hit += any(c == g or are_variants(c, g) for c in order)
+        hit += any(c == g or _is_var(c, g) for c in order)
     rate = hit / n if n else None
     light = GREEN if (rate or 0) >= 0.75 else (YELLOW if (rate or 0) >= 0.60 else RED)
     return {"hit": hit, "n": n, "rate": rate, "light": light,

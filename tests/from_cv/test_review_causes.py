@@ -121,3 +121,25 @@ def test_page_facts_gives_second_opinion_from_ref_fill_when_ref_char_exists():
     assert f[ids[0]] == {"refc": "乙", "refh": "丙"} and f[ids[1]] == {"refc": "乙"}
     assert f[ids[2]] == {"refc": "乙"} and f[ids[3]] == {"refc": "乙"}
     assert f[ids[4]] == {}     # 没有整理本字：补缺走 ref_hint，ref_fill 不当 refh（补缺本自己补的字已是对位字）
+
+
+def test_cause_of_excludes_never_only_variant_edges():
+    """仅含 NEVER_SOURCES 的风险边（侯/候、揚/楊、㐊/㐋）不归 B（异体），真实异体（爲/為、晩/晚）仍归 B。"""
+    import pytest
+    from guji_manager.review import causes
+
+    try:
+        from guji_manager._cv import variant_edge
+    except (ImportError, AttributeError):
+        pytest.skip("装的 cv 无 variant_edge")
+
+    for a, b in (("侯", "候"), ("揚", "楊"), ("㐊", "㐋")):
+        assert variant_edge(a, b).never_only
+        assert causes._variants(a, b) is False and causes._variants(b, a) is False
+        assert cause_of(ch(char=b), {"align_char": a, "align_op": "equal"}, None, None) == ("I", f"{b}/{a}")
+    for a, b in (("爲", "為"), ("晩", "晚")):
+        ve = variant_edge(a, b)
+        assert ve.has_edge and not ve.never_only
+        assert causes._variants(a, b) is True and causes._variants(b, a) is True
+        assert cause_of(ch(char=b), {"align_char": a, "align_op": "equal"}, None, None) == ("B", f"{b}/{a}")
+
