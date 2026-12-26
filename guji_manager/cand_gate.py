@@ -581,6 +581,25 @@ def ctx_model_hold(value: str | None, left: str | None, right: str | None, *, ru
     return ctx_model_check(value, left, right, ruled=ruled)[0]
 
 
+def _is_user_ruling(r: dict) -> bool:
+    """库里这一行算不算「用户裁定」：没作废；用户本人（含已认定的号）或会员票；level=human 且不是别的匿名号。
+    读者票、匿名号的票（level=reader 或 by=anon:非本人）不算；书线会话代登的也不该算（本来就不该是 human）。"""
+    from .voter import is_member, is_owner_by
+    if str(r.get("status") or "") == "void" or str(r.get("batch") or "").startswith("revert-"):
+        return False
+    if r.get("level") not in ("human", "reader"):
+        return False
+    by = str(r.get("by") or "").strip()
+    if is_owner_by(by):
+        return True
+    tag, _, rest = by.partition(":")
+    if tag == "member" and is_member(rest):
+        return True
+    if tag == "anon" or r.get("level") == "reader":
+        return False
+    return r.get("level") == "human" and bool(by)          # 其余 human 行（如 H-user 批、editor 级）照旧算
+
+
 _RULED_CACHE: dict = {}
 _RULED_TOLD = False
 
@@ -601,7 +620,7 @@ def user_ruled(ws: str | None, vol, u) -> bool:
         hit = False
         for b in book_spellings(vol):
             rows, _ = c.list_page(ws, book=b, u=int(u))
-            if any(r.get("level") in ("human", "reader") for r in rows):
+            if any(_is_user_ruling(r) for r in rows):
                 hit = True
                 break
         _RULED_CACHE[key] = hit
