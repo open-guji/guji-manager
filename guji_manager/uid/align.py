@@ -364,8 +364,9 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     gone: list[int] = [u for _, u in tail_retired if u not in ret]
     bt_us = (set(bt_u.values()) - {u for _, u in tail_retired}) | set(fin.values())
     keep_extra: dict[str, int] = {}
+    tail_us = {u for _, u in tail_retired}
     for a, u in old.items():
-        if u in bt_us:
+        if u in bt_us or u in tail_us:      # □尾格退役的号：账里原址也不再留（否则写出「既退役又在用」，GM2 12-26 后汉书 25:25、28:115）
             continue
         key = f"{book}:{a}"
         if key in new or a in paired_k or a not in pack_chars:
@@ -391,6 +392,8 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     vals = list(new.values())
     for u in sorted({x for x in vals if vals.count(x) > 1}):
         probs.append(f"写后 u{u} 占了两格")
+    for u in sorted(set(gone) & set(vals)):
+        probs.append(f"u{u} 既要退役又留在新账里，拒")
     lines: list[dict] = []
     if not probs:
         from .adopt import _read_key
