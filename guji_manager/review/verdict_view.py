@@ -195,8 +195,13 @@ def shape_decided_cells(book: str, log: EventLog | None = None) -> dict[str, str
 
 def _is_variant(a: str, b: str) -> bool:
     try:
-        from .._cv import are_variants
-        return bool(are_variants(a, b))
+        try:
+            from .._cv import variant_edge
+        except (ImportError, AttributeError):
+            from .._cv import are_variants
+            return bool(are_variants(a, b))
+        ve = variant_edge(a, b)
+        return bool(ve.has_edge and not ve.never_only)
     except Exception:
         return False
 

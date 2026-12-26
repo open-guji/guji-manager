@@ -64,3 +64,72 @@ def test_full_marks_at_min_audit_is_yellow_not_red():
 def test_enough_samples_all_correct_is_green():
     assert _fid(150, 150) == rc.GREEN
     assert _fid(400, 400) == rc.GREEN
+
+
+def test_rare_char_recall_excludes_never_only_edges(tmp_path, monkeypatch):
+    """rare_char_recall 不把 never_only 风险边（侯/候、揚/楊、㐊/㐋）计为命中；真实异体（爲/為、晩/晚）仍算命中。"""
+    import json
+    import sys
+    import types
+    from guji_manager import _cv
+
+    try:
+        from guji_manager._cv import variant_edge
+    except (ImportError, AttributeError):
+        pytest.skip("装的 cv 无 variant_edge")
+
+    cases = [("侯", "候"), ("揚", "楊"), ("㐊", "㐋"), ("爲", "為"), ("晩", "晚")]
+    for a, b in cases[:3]:
+        assert variant_edge(a, b).never_only
+    for a, b in cases[3:]:
+        ve = variant_edge(a, b)
+        assert ve.has_edge and not ve.never_only
+
+    ds = tmp_path / "rare-char"
+    ds.mkdir()
+    lines = [json.dumps({"input": {"patch": f"{i}"}, "expected": {"char": g}}, ensure_ascii=False)
+             for i, (g, _) in enumerate(cases)]
+    (ds / "items.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+    fake_cv2 = types.SimpleNamespace(IMREAD_GRAYSCALE=0)
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setattr(rc, "cv_imread", lambda path, flags: object())
+    monkeypatch.setitem(_cv.__dict__, "cnn_candidates_shared", lambda: types.SimpleNamespace(available=True))
+    preds = {f"{i}": [{"char": p}] for i, (_, p) in enumerate(cases)}
+    monkeypatch.setitem(_cv.__dict__, "rare_for", lambda img, k: preds.pop(next(iter(preds))))
+
+    got = rc.rare_char_recall(root=tmp_path)
+    assert got["n"] == 5 and got["hit"] == 2 and got["rate"] == pytest.approx(0.4)
+
+
+def test_rare_char_recall_falls_back_when_variant_edge_missing(tmp_path, monkeypatch):
+    import json
+    import sys
+    import types
+    from guji_manager import _cv
+
+    ds = tmp_path / "rare-char"
+    ds.mkdir()
+    (ds / "items.jsonl").write_text(
+        json.dumps({"input": {"patch": "0"}, "expected": {"char": "爲"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    fake_cv2 = types.SimpleNamespace(IMREAD_GRAYSCALE=0)
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    monkeypatch.setattr(rc, "cv_imread", lambda path, flags: object())
+    monkeypatch.delitem(_cv.__dict__, "variant_edge", raising=False)
+    monkeypatch.delitem(_cv.__dict__, "are_variants", raising=False)
+
+    def fake_getattr(name):
+        if name == "cnn_candidates_shared":
+            return lambda: types.SimpleNamespace(available=True)
+        if name == "rare_for":
+            return lambda img, k: [{"char": "為"}]
+        if name == "are_variants":
+            return lambda a, b: {a, b} == {"爲", "為"}
+        raise AttributeError(name)
+
+    monkeypatch.setattr(_cv, "__getattr__", fake_getattr)
+    got = rc.rare_char_recall(root=tmp_path)
+    assert got["n"] == 1 and got["hit"] == 1 and got["rate"] == 1.0
+
