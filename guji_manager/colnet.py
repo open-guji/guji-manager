@@ -11,9 +11,13 @@ from pathlib import Path
 import numpy as np
 
 #: 版本 → 权重 sha256。换版在这里加一行，并先 `upload()` 传进 R2。
+#: 默认仍用 `g5`，待盲比与复验通过后再切默认；g6 / g6b 实验报告见 ai-team
+#: `domain/CV/A22/切字模型交接-1225/g6与g6b完整实验报告与R2归档-2026-12-26.md`。
 WEIGHTS = {
     "g5": "fb3f286ed2d84bce148a8ce0a07dd785984f8dbf14eac2ea8178ade087fe7cdf",
     "g4": "7894694206ed9c217b397276e098129bde6ed277d8ae11bd3e0f852b12c32f27",
+    "g6": "ff1ed84279e2f48135acf00b923506035862aa17853bdc21eae99049fa3d95d9",
+    "g6b": "b536f5f0e801e655f2976b89e08b379212e238475574bc0a3bb3004c7c03b007",
 }
 WIDTH = 72            # 列图缩到这么宽进模型
 _PEN_SWITCH = 9.0     # 整字段与夹注段互换一次的罚分
@@ -203,3 +207,65 @@ def _pad_short(cells: list[tuple[str, float, float]]) -> list[tuple[str, float, 
                     c[2] += min(lack / 2, fd)
             out.append(tuple(c))
     return sorted(out, key=lambda c: c[1])
+
+
+def _norm_cuts(cuts: list[tuple[str, float, float]]) -> list[tuple[str, float, float]]:
+    return sorted(((str(k), float(y0), float(y1)) for k, y0, y1 in cuts), key=lambda c: (c[0], c[1], c[2]))
+
+
+def _cuts_match(a: list[tuple[str, float, float]], b: list[tuple[str, float, float]], tol_px: float) -> bool:
+    return len(a) == len(b) and all(
+        qa == qb and abs(ya0 - yb0) <= tol_px and abs(ya1 - yb1) <= tol_px
+        for (qa, ya0, ya1), (qb, yb0, yb1) in zip(a, b)
+    )
+
+
+def dual_consensus(
+    cuts_a: list[tuple[str, float, float]],
+    cuts_b: list[tuple[str, float, float]],
+    ref_cuts: list[tuple[str, float, float]] | None = None,
+    tol_px: float = 8.0,
+) -> dict:
+    """比较两版 ColNet 输出（如 `g6` 与 `g6b`），区分「双模共识分歧」与「单模弱分歧」。
+
+    - 未传 `ref_cuts`：只判两版是否一致，`status` 为 `"agree"` 或 `"model_split"`。
+    - 传入 `ref_cuts`（现行切线）：
+      - `"agree"`：两版彼此一致，且两版均与现行一致；
+      - `"strong_disagree"`：两版彼此一致，且两版均与现行不一致（强信号，优先复审/看图）；
+      - `"weak_disagree"`：两版彼此分歧或仅一版与现行不一致（弱信号，单模噪声可能性高）。
+    """
+    na, nb = _norm_cuts(cuts_a), _norm_cuts(cuts_b)
+    models_agree = _cuts_match(na, nb, tol_px)
+    a_vs_ref = b_vs_ref = None
+    if ref_cuts is None:
+        nr = None
+        status = "agree" if models_agree else "model_split"
+    else:
+        nr = _norm_cuts(ref_cuts)
+        a_vs_ref = _cuts_match(na, nr, tol_px)
+        b_vs_ref = _cuts_match(nb, nr, tol_px)
+        if models_agree and a_vs_ref and b_vs_ref:
+            status = "agree"
+        elif models_agree and not a_vs_ref and not b_vs_ref:
+            status = "strong_disagree"
+        else:
+            status = "weak_disagree"
+
+    max_edge_diff = None
+    if len(na) == len(nb) and all(qa == qb for (qa, _, _), (qb, _, _) in zip(na, nb)):
+        max_edge_diff = max(
+            (max(abs(ya0 - yb0), abs(ya1 - yb1)) for (_, ya0, ya1), (_, yb0, yb1) in zip(na, nb)),
+            default=0.0,
+        )
+    return {
+        "status": status,
+        "models_agree": models_agree,
+        "strong": status == "strong_disagree",
+        "weak": status == "weak_disagree",
+        "a_matches_ref": a_vs_ref,
+        "b_matches_ref": b_vs_ref,
+        "count_a": len(na),
+        "count_b": len(nb),
+        "count_ref": None if nr is None else len(nr),
+        "max_edge_diff": max_edge_diff,
+    }
