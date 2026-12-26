@@ -167,14 +167,24 @@ class NoCtxModel(RuntimeError):
     """4b 填空模型加载不了：不许悄悄只出图像序候选（见 `cands_for_cards`）。"""
 
 
+#: 待审卡缺省重排参数；康熙体是商业字体、授权待定，不用。
+PENDING_RERANK = {"font_rerank": "max", "font_rerank_fonts": "iming,jigmo,genmin", "font_rerank_keep_top1": True}
+
+
 def gc_params(ctx) -> dict:
     """本书 3c 的参数（`glyph_candidate`：`ocr_fuse`／`font_rerank*`／`topk` 等），现算候选与产线同口径。
-    读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。"""
+    读不到（旧 cv、没有引擎）时给缺省：不并 OCR、不字体重排。
+
+    待审卡的字体重排固定开、保首位（CV0 12-24）：只动现算的卡片候选（首位不变），不碰放行与产物。"""
     from .._cv import glyph_candidate_mod as GC
     try:
         p = ctx.params_for(GC.GlyphCandidateStep())
-        return {k: getattr(p, k) for k in ("topk", "fam_top", "fam_after", "ocr_fuse", "font_rerank", "font_rerank_k",
-                                            "font_rerank_fonts") if hasattr(p, k)}
+        out = {k: getattr(p, k) for k in ("topk", "fam_top", "fam_after", "ocr_fuse", "font_rerank", "font_rerank_k",
+                                           "font_rerank_fonts", "font_rerank_keep_top1") if hasattr(p, k)}
+        # 出卡只用保首位这一种口径（CV0／CV3 12-24）：书配置写的整体重排不沿用。旧 cv 没有保首位键就不改。
+        if "font_rerank_keep_top1" in out:
+            out.update(PENDING_RERANK)
+        return out
     except Exception:  # noqa: BLE001 — 取不到参数就按缺省
         return {}
 
@@ -246,7 +256,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     if lam > 0:
         from .._cv import uni_ocr_mod as uni
     by = (f"{GC.model_version()} ctx={CF.model_version(w)} fuse=f1" + ("" if lm else " noctx")
-          + (f" ocr={uni.model_version()}/{lam:g}" if uni else "") + (f" font=max(k{gp.get('font_rerank_k', 60)})" if files else ""))
+          + (f" ocr={uni.model_version()}/{lam:g}" if uni else "")
+          + (f" font=max(k{gp.get('font_rerank_k', 60)}{',keep1' if gp.get('font_rerank_keep_top1') else ''})" if files else ""))
     carve_name, carve, carve_k = carve_of(ctx)
     if carve:
         by += f" carve={carve_name}"
@@ -301,7 +312,8 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                 texts[page] = {}
         q = L["cnn"].embed([normalize_patch(img)])
         s = np.asarray((q @ L["mat"].T)[0])
-        s_rank = GC.font_rerank_sims(L, q[0], s, int(gp.get("font_rerank_k") or 60), files) if files else s
+        kw = {"keep_top1": True} if gp.get("font_rerank_keep_top1") else {}
+        s_rank = GC.font_rerank_sims(L, q[0], s, int(gp.get("font_rerank_k") or 60), files, **kw) if files else s
         cand50, fam_of = GC.rank_cell(s_rank, L["chars"], L["index"], L["family"], int(gp.get("topk") or 50),
                                       int(gp.get("fam_top") or 5), int(gp.get("fam_after") or 10))
         ocr_by = None
