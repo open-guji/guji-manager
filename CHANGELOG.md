@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.180] - 2026-12-26
+
+> 发版说明（GM2）：0.8.180 ＝ 0.8.179＋补登线两笔：u_map 取号时跳过账里登记过「重复格，已作废」的格并在 stderr 列明、--only-pages 范围外缺号只告警（脉经 5、4 用）；uid-audit 同册同 main 包的 uidsync 单 48 小时内失败 2 次就停交并报（账入了或 main 包换了自然解除；GUJI_UID_AUDIT_BASE_FAIL_N=0 关）。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- 取号（`u_stamp.u_map`，land／待审条目）：账里明确登记过「重复格，已作废」的格（remap-page 行的 why 点名、lineage 有 gone）跳过并在 stderr 列明；没有这种登记的缺号照旧停。`--only-pages` 时范围外页缺号只告警、不挡范围内页（脉经 5:33:4:4b、4:8:9:21）。
+- uid-audit 自检：同册同一个 main 包（spec.base）的 uidsync 单 48 小时内已失败 2 次（不管 cv／指纹是否相同）就停交并报，不再循环重交（后汉书 32 第 51 页 #31976／#31990／#31991）；账入了或 main 包换了自然解除。环境变量 GUJI_UID_AUDIT_BASE_FAIL_N／H 可调，N=0 关。
+
 ## [0.8.179] - 2026-12-26
 
 > 发版说明（GM2）：0.8.179 ＝ 0.8.178＋Model 线的语料上下文模型（PR 2477）＋cv 钉 v0.12.44。执行机：新模型索引 models/ctx_ngram_v1/index.npz（47 MB）随 cv 模型表由 prepare 的 ensure_repo_models 自动取回；取不回时 cv 的 context_layered 步会报 MissingDependency 停单，不会悄悄少一步；我实测加载 0.6 秒、每次判断约 44 微秒，一册耗时和内存没有明显变化。manager 里 AI 文意判字的 ctx_model_oppose 闸（GUJI_CTX_MODEL_GATE=0 可关）：装的 cv 没有这个模型或索引没取回时，只在 stderr 提示一次「这道没核」后跳过，不拦——跑 land-web／收单的机器请先 guji model fetch。**升级到 0.8.179 的执行机和收单／land-web 环境，起跑步骤里要跑 guji model fetch**（执行机 prepare 会自动取回，收单／land-web 机器要手动；CI 的 dev 测试不 fetch 模型，覆盖不到有模型这条路）。GM3 补了「没核」记录：gate.json 行带 ctx_model 字段，汇总报「没核 N 格」；release_write_guard 也核（传前后文），majority 通道的行没有前后文，这次有意不加。各线仍请设 GUJI_DATA_SNAPSHOT=0。

@@ -21,7 +21,9 @@ def _cell_ref() -> Callable[[str], object]:
     口径同 `cell_ref`：册没账恒等返回格号；有账缺格抛 `UidMissing`。"""
     from . import cell_ref as _cr
     from .cell_ref import UidMissing, _ledger
+    from .uid.ledger import UidDuplicateVoided
     cur: dict[str, dict[str, int] | None] = {}
+    dups: dict[str, set[str]] = {}
 
     def ref(cid: str, cells_sha=None):
         book = cid.split(":", 1)[0]
@@ -36,6 +38,11 @@ def _cell_ref() -> Callable[[str], object]:
         if m is None:
             return cid
         if cid not in m:
+            if book not in dups:
+                led = _ledger(book)
+                dups[book] = led.dup_cells() if led is not None and led.exists else set()
+            if cid in dups[book]:
+                raise UidDuplicateVoided(f"{cid}：{book} 账里登记过「重复格，已作废」，现行账里没有这一格")
             raise UidMissing(f"{cid}：{book} 有字格身份账，但现行账里没有这一格（切字后没入账？跑 guji uid advance {book}）")
         return m[cid]
     return ref
@@ -92,19 +99,43 @@ def u_of(cid: str, ref: Callable[..., object] | None = None, cells_sha=None) -> 
     return r if isinstance(r, int) and not isinstance(r, bool) else None
 
 
-def u_map(book: str, cells: Iterable[str], ref: Callable[[str], object] | None = None) -> dict[str, int]:
-    """`{格号(不带册前缀): u}`；册没账 → 空字典（调用方据此走旧路）。"""
+def u_map(book: str, cells: Iterable[str], ref: Callable[[str], object] | None = None, *, scope_pages=None) -> dict[str, int]:
+    """`{格号(不带册前缀): u}`；册没账 → 空字典（调用方据此走旧路）。
+    账里登记过「重复格，已作废」的格（``UidDuplicateVoided``）跳过，并在 stderr 列明（GM2 12-26）；没有这种登记的缺号照旧抛 ``UidMissing``。
+    ``scope_pages``（``--only-pages`` 的页集合）给了：范围外页的缺号只告警、不挡范围内的页；范围内缺号仍整批抛。"""
+    from .uid.ledger import UidDuplicateVoided, UidMissing
     ref = ref or _cell_ref()
     out: dict[str, int] = {}
+    dup: list[str] = []
+    out_miss: list[str] = []
     for c in cells:
         bare = str(c).split(":", 1)[1] if str(c).count(":") == 3 else str(c)
         full = f"{book}:{bare}"
         if not is_full_cell(full):
             continue
-        u = u_of(full, ref)
+        try:
+            u = u_of(full, ref)
+        except UidDuplicateVoided:
+            dup.append(bare)
+            continue
+        except UidMissing:
+            try:
+                pg = int(bare.split(":")[0])
+            except ValueError:
+                raise
+            if scope_pages is not None and pg not in scope_pages:
+                out_miss.append(bare)
+                continue
+            raise
         if u is None:
             return {}                     # 册没账：cell_ref 恒等
         out[bare] = u
+    if dup or out_miss:
+        import sys
+        if dup:
+            print(f"提示：{book} 有 {len(dup)} 格账里登记过「重复格，已作废」，取号时跳过：{', '.join(dup[:20])}", file=sys.stderr)
+        if out_miss:
+            print(f"⚠ {book} 范围外 {len(out_miss)} 格现行账里没有（--only-pages，只告警不挡范围内的页）：{', '.join(out_miss[:20])}", file=sys.stderr)
     return out
 
 
