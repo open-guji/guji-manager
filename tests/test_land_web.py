@@ -1091,3 +1091,18 @@ def test_staff_vote_end_to_end_without_monkeypatch(monkeypatch):
     assert L.classify(v, "1", {"1"}, item, owner) is None and L.reader_vs_owner(v, owner) is None
     assert "让位" in L.classify({**v, "ts": 1000}, "1", {"1"}, item, owner)               # 早于本人裁定
     assert "读者票" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner) or "匿名" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner)   # 无效号才落「读者票／匿名」
+
+
+def test_text_char_for_norm_auto_and_held(monkeypatch):
+    """票字是本书归一表的键：书文写归一后的字（事件仍记原票字）；暂不归一／刻形保留的键不自动写，返回理由（只剔这一格）；表外字／无表不动。"""
+    from guji_manager.charnorm import CharNorm
+    from guji_manager import codepoint_canon as C
+    norm = CharNorm({"內": "内", "乙": "丙"})
+    assert L.text_char_for_norm(norm, "內") == ("内", None)                 # 殿本 54 册 59:9:8：点「內」，本书写「内」
+    assert L.text_char_for_norm(norm, "内") == ("内", None)                 # 已是规范字
+    assert L.text_char_for_norm(norm, "天") == ("天", None)                 # 表外字
+    assert L.text_char_for_norm(None, "內") == ("內", None)                 # 读不到表＝不归一（同旧行为）
+    monkeypatch.setattr(C, "hold_pairs", lambda: {("乙", "丙")})
+    ch, why = L.text_char_for_norm(norm, "乙")
+    assert ch == "乙" and why and "不能自动改写" in why                     # 暂不归一：只剔这一格并点名
+    assert L.text_char_for_norm(norm, "內") == ("内", None)                 # 别的键照旧归一
