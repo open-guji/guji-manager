@@ -35,6 +35,75 @@ NOT_FOR = {
        for v in range(1, 7)},
 }
 
+#: 各版 ColNet 能力档案（来自 2026-12-26 七套考题全量对比，见 ai-team `g6与g6b完整实验报告与R2归档-2026-12-26.md`）。
+#: 仅作声明与选型参考；禁用门禁仍以 `NOT_FOR` / `check_model_page()` 为准。默认仍保持 `g5`，待盲比与复验通过后再切。
+MODEL_CAPABILITIES = {
+    "g4": {
+        "default": False,
+        "recommended_for": ("后汉书曆志对照备用", "挤紧并格历史对照"),
+        "strengths": ("后汉书曆志 25/30（优于 g5 18/30）",),
+        "caveats": ("难例 837/895、近空白 225/243（漏 3）弱于 g5/g6/g6b",),
+        "metrics": {
+            "regular_count": 3029,
+            "regular_exact": 2337,
+            "hard": 837,
+            "hard_supp": 25,
+            "near_blank": 225,
+            "key_cols": 27,
+            "merge_yi_seal": 200,
+            "tail_yi": 49,
+        },
+    },
+    "g5": {
+        "default": True,
+        "recommended_for": ("现行默认（除 NOT_FOR 限定页）", "「一」零漏基线对照"),
+        "strengths": ("近空白漏 0", "列尾一 50/51（漏尾一 0）", "常规整列全对 2337"),
+        "caveats": ("难例补 18/30、并一印章 167/378（多报 265）；受 NOT_FOR 限制于后汉书 05 p213–225 与脉经全 6 册",),
+        "metrics": {
+            "regular_count": 3040,
+            "regular_exact": 2337,
+            "hard": 868,
+            "hard_supp": 18,
+            "near_blank": 238,
+            "key_cols": 28,
+            "merge_yi_seal": 167,
+            "tail_yi": 50,
+        },
+    },
+    "g6": {
+        "default": False,
+        "recommended_for": ("常规通用候选", "难例与重点列", "待盲比后汉书曆志"),
+        "strengths": ("常规字数对 3052、整列全对 2342", "难例 872/895", "难例补 27/30", "重点列 29/34（漏 1）", "并一印章 279/378"),
+        "caveats": ("漏一 9（vs g5 5）、漏尾一 2（vs g5 0）；暂未改默认，待盲比与复验",),
+        "metrics": {
+            "regular_count": 3052,
+            "regular_exact": 2342,
+            "hard": 872,
+            "hard_supp": 27,
+            "near_blank": 239,
+            "key_cols": 29,
+            "merge_yi_seal": 279,
+            "tail_yi": 50,
+        },
+    },
+    "g6b": {
+        "default": False,
+        "recommended_for": ("印章底纹/框线残墨多", "挤紧并格与后汉书曆志", "脉经复核", "与 g6 双模互补复审"),
+        "strengths": ("难例补 29/30（坏 0）", "并一印章 290/378（并尾一 0）", "含 14 列零泄漏 real_mj，脉经漏一较 g6 减半"),
+        "caveats": ("p7=.06 影响框边定位，常规整列全对 2312（低于 2328 门槛），不宜单独取代默认",),
+        "metrics": {
+            "regular_count": 3044,
+            "regular_exact": 2312,
+            "hard": 871,
+            "hard_supp": 29,
+            "near_blank": 239,
+            "key_cols": 26,
+            "merge_yi_seal": 290,
+            "tail_yi": 50,
+        },
+    },
+}
+
 #: 单行小注与上下整字的框叠住不超过矮格这么多，就在叠住处正中分开（模型对两种格各自定上下边，实测都在 0.17 以内）；再多就不转
 SOLO_OVERLAP = 0.25
 
