@@ -2,6 +2,14 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.179] - 2026-12-26
+
+> 发版说明（GM2）：0.8.179 ＝ 0.8.178＋Model 线的语料上下文模型（PR 2477）＋cv 钉 v0.12.44。执行机：新模型索引 models/ctx_ngram_v1/index.npz（47 MB）随 cv 模型表由 prepare 的 ensure_repo_models 自动取回；取不回时 cv 的 context_layered 步会报 MissingDependency 停单，不会悄悄少一步；我实测加载 0.6 秒、每次判断约 44 微秒，一册耗时和内存没有明显变化。manager 里 AI 文意判字的 ctx_model_oppose 闸（GUJI_CTX_MODEL_GATE=0 可关）：装的 cv 没有这个模型或索引没取回时，只在 stderr 提示一次「这道没核」后跳过，不拦——跑 land-web／收单的机器请先 guji model fetch。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- MINOR（12-25，Model 线）：AI 文意判字（`text wenyi-batch gate`、`text near-wenyi agg`）多一道只拦不放的闸 `ctx_model_oppose`：cv 语料上下文模型（4b `context_layered` 同一份索引）以 ≥0.99 的把握选同组另一个字 → 不放、留待审。只管看上下文的近形组和混用字组，按刻形录的（刺剌、大太、官宮、侯候）不管。装的 cv 没有这个模型时不拦，stderr 说一次「没核」。`GUJI_CTX_MODEL_GATE=0` 关。依据：中心库已有的 AI 级裁定 7,491 格会拦 36 格，约 15 格确是错的。
+- PATCH（12-25，Model 线）：待审原因认 cv 疑问码 `ctx_oppose`（语料上下文强烈反对放行字、字形打平退回的格），归形近护栏 N01。
+- cv 钉升 v0.12.44（CV_PIN；Model）：第四步多一步 context_layered，拦错 ctx_oppose 缺省开，只退不放、不改字、不动人裁，约每册多退 1 格；从 cell_state、char_decide、group_decision 起步骤过期，出过 v0.1 的册不用重跑。
+
 ## [0.8.178] - 2026-12-25
 
 > 发版说明（GM2）：0.8.178 ＝ 0.8.177＋两道推库闸（QTW 12-25 全唐文 085／086／102／115 四册待审卡被小文件覆盖的事故，已从备份还原）：待审条目文件里库里原有的卡本地少了任何一张就拒推并列出少哪些（卡挪到本次推库的别的条目文件不算少）；list_rows／ai_notes 逐行日志一个文件一次被删一半以上（≥20 行）也拒推。确要删才加 --allow-delete（硬删人裁另需删单号和批准出处，见 0.8.177）。我审过并回放了 12-11 起库里待审文件的改动：除每天的自动压缩（usage-monitor-pending-compact，保留每个卡 id）外，只有这四册被覆盖。各线仍请设 GUJI_DATA_SNAPSHOT=0。
