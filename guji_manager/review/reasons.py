@@ -1174,11 +1174,21 @@ def lib_split_counts(glyph_db) -> Callable[[str], tuple[int, int]] | None:
 
 
 def _default_are_variants():
+    """异体判等：若可取到 cv ``variant_edge`` 则排除仅含 ``NEVER_SOURCES`` 的风险边（同 cv ``char_decide_reasons._are_variants``）。"""
     try:
-        from .._cv import are_variants as _av
-        return _av
-    except Exception:  # noqa: BLE001 —— 异体表读不到就不判异体，落到后面的规则
-        return None
+        from .._cv import variant_edge as _ve
+
+        def _is_non_never_variant(a: str, b: str) -> bool:
+            ve = _ve(a, b)
+            return bool(ve.has_edge and not ve.never_only)
+
+        return _is_non_never_variant
+    except Exception:  # noqa: BLE001 —— 旧 cv 没有 variant_edge 时退回 are_variants
+        try:
+            from .._cv import are_variants as _av
+            return _av
+        except Exception:  # noqa: BLE001 —— 异体表读不到就不判异体，落到后面的规则
+            return None
 
 
 #: cv 暂归一表之外、同一个字的写法（官宫宮 组里 宫宮 同字；cv guan 组 forms 没单列）
