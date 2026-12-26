@@ -310,19 +310,30 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     # □ 尾格（无字、无裁定、无卡）新包没有对应格：旧位置中心被已配上的新格盖住 → 号退役（记录进清单）；
     # 其余（有没有字墨要看图、位置算不出）一律照旧拒，不硬判（CV0/协调者 12-25 口径，保守）
     tail_retired: list[tuple[str, int]] = []
+    tail_moved: list[tuple[str, int]] = []
     old_cell = {u: a for a, u in old.items()}
     new_boxes = [v for k, v in (cut_boxes or {}).items() if k in {kk for _, kk in pairs}]
+    paired_cells = {kk for _, kk in pairs}
+
+    def _retire_tail(a, u):
+        oc = old_cell.get(u)
+        if oc is not None and oc != a and _real(pack_chars.get(oc)) and oc not in paired_cells:
+            tail_moved.append((a, u))        # 号在账里属于包里一个有实字的格（真字不丢号）：书文这个 □ 格只是让位，号留给那个格
+        else:
+            tail_retired.append((a, u))
+        miss.remove(a)
+
     for a in list(miss):
         u, c = bt_u[a], bt_chars.get(a)
         if _real(c) or u in (decided_u or set()) or u in (carded_u or set()):
             continue
         if pos_mode:
             if a in cover:               # 书文框（旧号账里没框也用书文框）整页平移后被新框盖住
-                tail_retired.append((a, u)); miss.remove(a)
+                _retire_tail(a, u)
             continue
         ob = (row.get("boxes") or {}).get(f"{book}:{old_cell.get(u)}") if u in old_cell else None
         if ob and new_boxes and _center_in(ob, new_boxes):
-            tail_retired.append((a, u)); miss.remove(a)
+            _retire_tail(a, u)
     if pos_mode:                          # 一个新框盖住两个以上书文实字格＝两字并一框：整页拒（不当□退役）
         by_k: dict[str, list[str]] = {}
         for a, k in cover.items():
@@ -362,7 +373,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     # 账里不在书文的号：原址没被占就保留，被占就退役
     revive -= {u for _, u in tail_retired}
     gone: list[int] = [u for _, u in tail_retired if u not in ret]
-    bt_us = (set(bt_u.values()) - {u for _, u in tail_retired}) | set(fin.values())
+    bt_us = (set(bt_u.values()) - {u for _, u in tail_retired} - {u for _, u in tail_moved}) | set(fin.values())
     keep_extra: dict[str, int] = {}
     tail_us = {u for _, u in tail_retired}
     for a, u in old.items():
@@ -386,7 +397,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     nxt = umax
     add_u: dict[str, int] = {}
     for k in sorted(adds, key=lambda s: [int(x) if x.lstrip('-').isdigit() else 0 for x in re.findall(r"-?\d+", s)] + [s]):
-        if k in old and (old[k] not in bt_us):
+        if k in old and (old[k] not in bt_us) and old[k] not in tail_us:      # 原址号被 □尾格退役的，实字格要发新号（后汉书 28:115:5:2 六）
             continue
         nxt += 1; add_u[k] = nxt; new[f"{book}:{k}"] = nxt
     vals = list(new.values())
