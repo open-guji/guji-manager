@@ -27,6 +27,12 @@ def _allow_vision_only_write(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _ctx_model_not_required(monkeypatch):
+    """land-web 启动要核文意模型闸的模块和索引（12-26）；测试机没有模型，统一跳过（专测它的用例自己 delenv）。"""
+    monkeypatch.setenv("GUJI_CTX_MODEL_REQUIRED", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_ai_hold_guard_network(monkeypatch):
     """放行表删行闸（ai_hold_guard）要连 dev 取历史；测试默认关，专测它的用例自己 setenv 开。"""
     monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")

@@ -1,0 +1,1 @@
+- land-web 启动时核文意模型闸（ctx_model_oppose）的 cv 模块和模型索引：闸开着而缺了就报红退出（退出码 3），不再悄悄放过；`GUJI_CTX_MODEL_REQUIRED=0` 才跳过。（GM2；land-web.yml 的 CV_TAG 升级和 `guji model fetch` 步骤另行，等放行）
