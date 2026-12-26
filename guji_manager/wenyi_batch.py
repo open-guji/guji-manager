@@ -416,7 +416,7 @@ def prep(a) -> int:
     for c in res:
         if getattr(a, "book_id", None) and not c.get("book_id"):
             c["book_id"] = a.book_id
-    meta = {"book_id": getattr(a, "book_id", None), "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
+    meta = {"ws": getattr(a, "ws", None), "book_id": getattr(a, "book_id", None), "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
             "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     _u_cell_report(skipped, d / "u_cell_pages.tsv")
@@ -446,6 +446,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
     unchecked = 0
     ctx_unchecked = 0
+    _ws = getattr(a, "ws", None) or meta.get("ws")
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -457,10 +458,14 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         lib1 = (lt[0] if lt else None) or c.get("machine")
         hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
                                     ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur"),
-                                    around=(c.get("L"), c.get("R"))) if same else None
+                                    around=(c.get("L"), c.get("R")),
+                                    ruled=(lambda c=c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u")))) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
         ctx_un = cand_gate.ctx_model_unchecked(x["char"], (c.get("L"), c.get("R"))) if same and not hold else None
+        ctx_log = (cand_gate.ctx_model_check(x["char"], c.get("L"), c.get("R"),
+                                             ruled=(lambda c=c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u"))))[1]
+                   if same and not hold else None)          # 只记日志的命中（没开放的字对），和真拦下的 hold 分开
         if ctx_un:
             ctx_unchecked += 1
         if hold:
@@ -468,7 +473,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
                          pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or "",
                          L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
-                         **({"hold": hold} if hold else {}), **({"ctx_model": ctx_un} if ctx_un else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
+                         **({"hold": hold} if hold else {}), **({"ctx_model": ctx_un} if ctx_un else {}), **({"ctx_model_log": ctx_log} if ctx_log else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
