@@ -478,14 +478,23 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         rc = bool((it.get("doc") or {}).get("recheck"))
         if rc:
-            # 复审卡只认「给出了字」的新票：看不清（unrec）、切坏、残坏、空值票不是答案，不能把复审单关掉（票本身留着；GM2 12-25，KX 康熙 03:68:3:9b 被看不清票关单）。
-            # 用户明确的结论（not_a_char／figure／nochar_ack）照旧算有结论
-            ans = [e for e in hits if not _no_answer(e)]
+            # 复审卡：切坏、残坏、空值票不是答案，不能关单。
+            # 「认不出的字」(v=unrec) 本身就是无 Unicode 对应字的最终定案（导出写 unk／网站显示图片字，见 levels.SETTLED_VS），
+            # 只有同格另有更早的「带字人裁 confirm」时才按分歧留开复核（如 KX 03:68:3:9b 旧人裁「丼」vs 新 unrec；用户 2026-12-26 定）。
+            has_old_human_char = any(
+                e.get("v") == "confirm" and e.get("lv") == "human" and e.get("shape")
+                for e in by_u.get(int(it["u"]), ())
+                if key_is_cell(e.get("key"), vol, it.get("cell"), aliases)
+            )
+            ans = [
+                e for e in hits
+                if not _no_answer(e) or (e.get("v") == "unrec" and not has_old_human_char)
+            ]
             if not ans:
                 if stats is not None:
                     stats["noanswer_kept"] = stats.get("noanswer_kept", 0) + 1
                     stats.setdefault("noanswer_cards", {})[it["id"]] = [e["id"] for e in hits]
-                why_open("复审卡：只有没给出字的票（看不清／切坏／残坏／空值），不关")
+                why_open("复审卡：只有没给出字的票（切坏／残坏／空值），或 unrec 与旧人裁有字冲突，不关")
                 continue
             hits = ans
         ev = max(hits, key=_ev_rank)
