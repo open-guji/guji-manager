@@ -72,3 +72,12 @@ def test_landed_only_event_is_unbacked_for_first_release_and_swap():
     assert is_unbacked_ai_char(mk({"basis_class": "机器测量", "landed_only": True}), "户", 5, set())
     assert not is_unbacked_ai_char(mk({"basis_class": "机器首选同字"}), "户", 5, set())
     assert not is_unbacked_ai_char(mk({"basis_class": "机器首选同字", "landed_only": True}), "户", 5, {5})     # 有人裁的格不算
+
+
+def test_deleted_then_restored_rows_are_not_a_deletion():
+    # 20→8 的提交删了 12 行，但现在的名单里补回来了：比的是「现在」与「上一版」之差，不算删
+    hist = [("aaaaaaa1", _t(8)), ("bbbbbbb2", _t(20))]
+    r = G.analyze("AI不落格.tsv", _t(20), hist)
+    assert not r["stop"] and r["restore"] == [] and r["msgs"] == []
+    r = G.analyze("AI不落格.tsv", _t(8) + "\n行12", hist)       # 只补回一行：其余仍算删
+    assert len(r["restore"]) == 11
