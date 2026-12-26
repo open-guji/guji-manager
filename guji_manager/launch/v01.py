@@ -250,12 +250,36 @@ def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
     return char == r.get("value") and not valid_class(_row_basis_class(r))
 
 
-def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_ai=None, rows_human=None, umap=None) -> dict:
+def published_state(book_text, text_id: str, chapter: str) -> tuple[str, dict | None]:
+    """这一章在 book-text 里发没发布过：('new', None)＝确认没有这一章；('published', {格号: 现字})＝已有；
+    ('unknown', None)＝没给 book-text／读不到（当已发布处理，宁拦不放；GM2 12-26，CV0 补依据到期核查）。"""
+    if not book_text:
+        return "unknown", None
+    try:
+        bt = bt_dir(Path(book_text).resolve(), text_id)
+        if not bt.parent.is_dir():
+            return "unknown", None
+        f = bt / "default" / f"{chapter}.char.json"
+        if not f.exists():
+            return "new", None
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return "published", {c["a"]: c.get("c") for pg in d.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
+    except Exception:  # noqa: BLE001
+        return "unknown", None
+
+
+def _has_real_char(c) -> bool:
+    return bool(c) and c not in ("□", "〓", "▣", "　", " ")
+
+
+def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_ai=None, rows_human=None, umap=None, keep_text: dict | None = None) -> dict:
     """首次导出 v0.1 必做（CV0／GM3 12-25，朱楓林集册 2 实测）：包里放行、字就是 AI 事件的字，而 AI 事件没有 basis_class（也没补过依据）
     ——一律出 □、挂待审（pending_reason=ai_unbacked）。起因：cv 把 AI 钉直接当已放行写进包（channel=human、provenance=human、
     没有待审卡），``blank_open_pending`` 拦不住；册 2 有 181 格这样的格。本人（human／reader 级）裁定过的格不动。
     认法按**事件**不按包的 provenance：该 u 最新的 AI 级 confirm 事件，字＝包字、没有合法 basis_class、该 u 没有 human／reader 级裁定。
-    补了依据（``guji basis-supplement``，新 AI 事件带 basis_class）的照常放。读不到中心库＝拒绝首发（不能当没有）。"""
+    补了依据（``guji basis-supplement``，新 AI 事件带 basis_class）的照常放。读不到中心库＝拒绝首发（不能当没有）。
+    ``keep_text``（已发布的章重出时才给，{格号: book-text 现字}）：书文现字是实字的格**不改包**（不出 □、不整章替换成 □），只在清单里记「保现字，待挂卡」，
+    挂待审卡由调用方另做；书文是 □／空的格照旧出 □ 挂待审（GM2 12-26，CV0 补依据到期核查）。"""
     import glob
     from guji_manager.basis_class import valid_class
     from guji_manager.u_stamp import u_map
@@ -290,7 +314,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         sys.exit(f"✗ 读不到中心库的 AI／人裁事件（{e}）：不首发（不能把『没读到』当『没有 AI 字』）")
     human_u = human_ruled_u(hum)
     latest = latest_ai_confirms(ai)
-    hit, kept = [], 0
+    hit, kept, kept_text = [], 0, []
     for u, r in sorted(latest.items()):
         key = key_of.get(u)
         if key is None or key not in cells or u in human_u:
@@ -300,6 +324,9 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
             continue                                    # 本来就是 □／包字不是这个 AI 字：不是这条 AI 事件放进来的
         if not is_unbacked_ai_char(r, x["char"], u, human_u):
             kept += 1
+            continue
+        if keep_text is not None and _has_real_char(keep_text.get(key)):
+            kept_text.append((key, u, x["char"], r.get("batch") or "", r.get("id") or "", keep_text.get(key)))     # 已发布的实字：不动包、不变 □
             continue
         hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))
         x["admit"] = False
@@ -311,7 +338,12 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         fh.write("格号\tu\t包字(AI字)\t批\t事件\n")
         for row in hit:
             fh.write("\t".join(str(v) for v in row) + "\n")
-    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept}
+    if kept_text:
+        with (out / "keep_text_unbacked_ai.tsv").open("w", encoding="utf-8") as fh:
+            fh.write("格号\tu\t包字(AI字)\t批\t事件\t书文现字\t处理\n")
+            for row in kept_text:
+                fh.write("\t".join(str(v) for v in row) + "\t保现字，待挂待审卡\n")
+    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
 
 
 def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
@@ -508,6 +540,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--promote", metavar="WHY", help="顺手把包标 main（写令牌），WHY 是 dev cv 包进 main 的理由")
     ap.add_argument("--chapter", help="book-text 章号（三位，如 001）；不给按册配置 volume 推，推不出时取册号数字补成三位")
     ap.add_argument("--no-fetch", action="store_true", help="沙箱里已有该包，不重取")
+    ap.add_argument("--republish-keep-text", action="store_true",
+                    help="该册 book-text 已有这一章（发布过，或读不到 book-text）时才用：缺省直接拒绝（「没依据的 AI 字」会把已发布的实字出成 □、整章替换）；"
+                         "带本开关则书文现字是实字的格不改包、只在 keep_text_unbacked_ai.tsv 里记『保现字待挂卡』，书文是 □ 的格照旧出 □")
     ap.add_argument("--blank-open-pending", action="store_true",
                     help="首次导出：中心库里开着待审卡、又没有本人裁定的格一律出 □（只用于没发布过的册；该册 book-text 已有这一章就拒；"
                          "报告 reports/<册>/_v01/blank_by_pending.tsv）。缺省关")
@@ -537,8 +572,17 @@ def main(argv: list[str] | None = None) -> int:
         _r = blank_open_pending(products, book, text_id, out)
         print(f"待审卡 {_r['cards']} 张：变 □ {_r['blanked']} 格；对不上 {_r['unmatched']}（不猜，见 {out}/blank_by_pending.tsv）；"
               f"本人裁定过没动 {_r['skipped_human']}")
-    _u = blank_unbacked_ai(products, book, text_id, out)          # 必做，没有开关（CV0／GM3 12-25）
-    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}")
+    _st, _keep = published_state(a.book_text, text_id, chapter_for(book, ws, a.chapter))
+    if _st != "new":
+        if not a.republish_keep_text:
+            sys.exit(f"✗ {book} 在 book-text 里已有这一章（发布过）或读不到 book-text（给 --book-text 核）：重出 v0.1 会把「没依据的 AI 字」出成 □、整章替换已发布的实字，拒绝。"
+                     f"确要重出：带 --republish-keep-text（书文实字保现字，只列清单挂待审卡）")
+        if _keep is None:
+            sys.exit("✗ --republish-keep-text 要读得到 book-text 里这一章的现字（--book-text 路径不对或章读不了）")
+    else:
+        _keep = None
+    _u = blank_unbacked_ai(products, book, text_id, out, keep_text=_keep)          # 必做，没有开关（CV0／GM3 12-25）
+    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}" + (f"；已发布实字保现字（不动包）{_u['kept_text']} 格，见 {out}/keep_text_unbacked_ai.tsv，请挂待审卡" if _u.get("kept_text") else ""))
     g = gate(products, book, ws, text_id, out)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
