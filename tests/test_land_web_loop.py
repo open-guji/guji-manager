@@ -181,13 +181,13 @@ def test_ctx_model_startup_refuses_when_missing(monkeypatch):
     monkeypatch.delenv("GUJI_CTX_MODEL_REQUIRED", raising=False)
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: None)
-    assert "没有模型模块" in land_web_loop.ctx_model_startup_problem()
-    assert land_web_loop.main(["--once"]) == 3                      # 报红退出，不跑落字
+    assert "没有模型模块" in L.ctx_model_startup_problem()
+    assert L.main(["--once"]) == 3                      # 报红退出，不跑落字
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")                  # 闸关着不查
-    assert land_web_loop.ctx_model_startup_problem() is None
+    assert L.ctx_model_startup_problem() is None
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
     monkeypatch.setenv("GUJI_CTX_MODEL_REQUIRED", "0")              # 明写跳过
-    assert land_web_loop.ctx_model_startup_problem() is None
+    assert L.ctx_model_startup_problem() is None
     monkeypatch.delenv("GUJI_CTX_MODEL_REQUIRED")
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: (object(), set()))
-    assert land_web_loop.ctx_model_startup_problem() is None
+    assert L.ctx_model_startup_problem() is None
