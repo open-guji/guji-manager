@@ -58,7 +58,7 @@ def _fetch(rel: str):
             _cache[rel] = (now, out)
         return out
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".part")
+    tmp = dst.with_name(f"{dst.name}.{os.getpid()}.part")
     tmp.write_bytes(r.stdout)
     tmp.replace(dst)
     _cache[rel] = (now, dst)

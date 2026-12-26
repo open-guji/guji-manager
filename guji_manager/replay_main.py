@@ -21,7 +21,7 @@ def nonformal_main_block(books, *, what: str) -> None:
         raise SystemExit(2)
 
 
-def stale_main_block(books, what: str) -> None:
+def stale_main_block(books, what: str, pages: set[int] | None = None) -> None:
     """换包／落库前核现行 main 包的人裁新旧（ops/stale_human.main_block）；取不到工作区或包就跳过。"""
     from .datastore import packs as P
     from .ops.stale_human import main_block
@@ -29,4 +29,4 @@ def stale_main_block(books, what: str) -> None:
         ws = P._ws_name()
     except BaseException:  # noqa: BLE001
         return
-    main_block(books, what=what, load=lambda b: (P.pack_manifest(b, P.main_label(b)) if P.main_label(b) else None), ws=ws)
+    main_block(books, what=what, load=lambda b: (P.pack_manifest(b, P.main_label(b)) if P.main_label(b) else None), ws=ws, pages=pages)

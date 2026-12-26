@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-COLS = ("ws", "册", "格", "u", "点选", "被否字", "书文现字", "类别")
+COLS = ("ws", "册", "格", "u", "点选", "被否字", "书文现字", "类别", "现址格")
 _NONE = ("都不是", "other", "none")
 _BAD = ("看不清", "unclear", "split", "切分")
 _BLANK = {"", "□", "〼", None}
@@ -144,8 +144,19 @@ def check(ws: str, votes: list[dict], root: str, db=None, no_cards: bool = False
         # 点选时间有：真实时间比（点选更晚＝否定算数，照常查卡）；点选时间缺但有人裁＝时间不明，单列，不默认算「后来有人裁」
         lh = ("?" if not v.get("ts") else lt > v["ts"]) if lt else False
         cat = classify(v, got[1] if got else None, has, lh, got is not None)
-        rows.append((ws, v["vol"], v["cell"], v["u"], v["choice"], v.get("rejected") or "", got[1] if got else "", cat))
+        rows.append((ws, v["vol"], v["cell"], v["u"], v["choice"], v.get("rejected") or "", got[1] if got else "", cat, got[0] if got else ""))
     return rows
+
+
+def verify_opened(ws: str, targets: list[tuple], db=None) -> list[tuple]:
+    """开卡读回：不止看 open，还要核「该册该格上开着的卡，u＝目标 u」。targets＝[(册, 现址格, u)]；返回对不上的。"""
+    from ..land_web import _d1, _cell_norm, chunks, q
+    db = db or _d1()
+    have: set = set()
+    for ch in chunks(sorted({t[2] for t in targets}), 400):
+        for r in q(db, "SELECT vol, cell, u FROM pending_live WHERE ws = ? AND state = 'open' AND u IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
+            have.add((_vn(r["vol"]), _cell_norm(r["cell"]), int(r["u"])))
+    return [t for t in targets if (_vn(t[0]), _cell_norm(t[1]), int(t[2])) not in have]
 
 
 def tsv(rows: list[tuple]) -> str:
@@ -187,8 +198,17 @@ def main(argv=None) -> int:
     if leaks and a.open and a.apply:
         from ..land_web import reopen_cards
         for w in sorted({r[0] for r in leaks}):
-            res = reopen_cards(w, w, [(r[1], r[2]) for r in leaks if r[0] == w], Path(a.root),
-                               note="点选页点了『都不是／看不清』，书文还是被否的字，补挂待审", src="script:none-vote-check")
+            ls = [r for r in leaks if r[0] == w]
+            for r in ls:
+                if r[8] and r[8] != r[2]:
+                    print(f"  注意 册{r[1]} 票上格址 {r[2]} 已不是 u{r[3]} 的现址，按现址 {r[8]} 开卡", file=sys.stderr)
+            ls = [r for r in ls if r[8]]        # 现址找不到（u 不在书文）的拒开
+            res = reopen_cards(w, w, [(r[1], r[8]) for r in ls], Path(a.root),
+                               expect_u={(r[1], r[8]): r[3] for r in ls},
+                               note="点选页点了『都不是／看不清』，书文还是被否的字，补挂待审", src="script:none-vote-check",
+                               cands={(r[1], r[8]): r[6] for r in ls if r[6]})   # 候选＝书文现字（cv 没算 3c 候选时空候选卡推不上去，GM4 12-26）
+            bad = verify_opened(w, [(r[1], r[8], r[3]) for r in ls])
+            print(f"{w} 读回核「现址 u＝目标 u」：{len(ls) - len(bad)}/{len(ls)} 对" + (f"；对不上 {bad[:10]}" if bad else ""), file=sys.stderr)
             print(f"{w} 开卡：{sum(1 for x in res if x['ok'])}/{len(res)} 成功", file=sys.stderr)
             for x in res:
                 if not x["ok"]:
