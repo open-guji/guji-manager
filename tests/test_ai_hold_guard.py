@@ -81,3 +81,31 @@ def test_deleted_then_restored_rows_are_not_a_deletion():
     assert not r["stop"] and r["restore"] == [] and r["msgs"] == []
     r = G.analyze("AI不落格.tsv", _t(8) + "\n行12", hist)       # 只补回一行：其余仍算删
     assert len(r["restore"]) == 11
+
+
+def test_cumulative_small_deletions_are_caught():
+    # 20→19→18→17：每次只少一行（不到一成），逐次检查放过；累计少 3 行（15%）要拦
+    hist = [("ccccccc3", _t(17)), ("bbbbbbb2", _t(18)), ("aaaaaaa1", _t(19)), ("9999999", _t(20))]
+    r = G.analyze("AI不落格.tsv", _t(17), hist)
+    assert r["restore"] == ["行17", "行18", "行19"] and "累计" in r["msgs"][0]
+    assert G.analyze("已复核批.tsv", _t(17), hist)["restore"] == []                  # 「放」类表只报不补
+    # 少了 1 行（5%）不拦
+    assert G.analyze("AI不落格.tsv", _t(19), [("c3", _t(19)), ("c2", _t(20))])["restore"] == []
+
+
+def test_cumulative_uses_last_verified_version_as_baseline():
+    hist = [("ccccccc3", _t(17)), ("bbbbbbb2", _t(18)), ("aaaaaaa1", _t(19)), ("9999999", _t(20))]
+    # 最老那次删行（aaaaaaa1，20→19）已核登记：基线取它之后的 19 行，之后少了 2 行（一成多）→ 只补这 2 行，已登记的行 19 不再算
+    assert G.analyze("AI不落格.tsv", _t(17), hist, {"aaaaaaa"})["restore"] == ["行17", "行18"]
+    # 基线是已核的 bbbbbbb2（18 行）：之后只少 1 行 → 不拦；之前少的都算登记过的
+    assert G.analyze("AI不落格.tsv", _t(17), hist, {"bbbbbbb"})["restore"] == []
+    # 别人改行内容冒充补回：行内容变了，原行仍算删
+    cur = _t(17) + "\n行19x\n行18x\n行17x"
+    r = G.analyze("AI不落格.tsv", cur, hist)
+    assert set(r["restore"]) == {"行17", "行18", "行19"}
+
+
+def test_cumulative_no_double_report_with_per_commit_check():
+    hist = [("aaaaaaa1", _t(8)), ("bbbbbbb2", _t(20))]
+    r = G.analyze("AI不落格.tsv", _t(8), hist)
+    assert len(r["restore"]) == 12 and len(r["msgs"]) == 1
