@@ -2858,7 +2858,7 @@ def private_ids_in(vdir, ch: str) -> list[tuple[str, int]]:
     return out
 
 
-def reconcile_char_cord(vdir, ch: str, drop_new=()) -> tuple[list[str], list[str]]:
+def reconcile_char_cord(vdir, ch: str, drop_new=(), scope_pages=None) -> tuple[list[str], list[str]]:
     """换包落完后 char 与 cord 的格集必须一致（康熙 03 12-23：drop_new 只去了 char，cord 还留着 37:2:2）。
     cord 里多出来的格只有在 drop_new 名单上才就地去掉（写回 cord）；其余不一致（cord 多格、char 缺框）一律报错。
     返回 (去掉的格, 错误)。"""
@@ -2878,6 +2878,17 @@ def reconcile_char_cord(vdir, ch: str, drop_new=()) -> tuple[list[str], list[str
         cf.write_text(dumps(cord), encoding="utf-8", newline="\n")
     errs = []
     rest = [a for a in extra if a not in dn]
+    if scope_pages:
+        def _in(a):
+            try:
+                return int(str(a).split(":")[0]) in scope_pages
+            except ValueError:
+                return True
+        _out = [a for a in rest + miss if not _in(a)]
+        if _out:
+            print(f"   ⚠ 范围外页 char/cord 格集不一致 {len(_out)} 个（存量，不拦）：{_out[:10]}", file=sys.stderr)
+        rest = [a for a in rest if _in(a)]
+        miss = [a for a in miss if _in(a)]
     if rest:
         errs.append(f"cord 有 {len(rest)} 个格 char 里没有：{rest[:10]}")
     if miss:
@@ -3676,7 +3687,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _git(wt, "clean", "-fdq", "--", "Book")
         return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
     if merge:
-        _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [])
+        _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [], scope_pages=set(fill_pages) if fill_pages else None)
         if _rg:
             print(f"   cord 去掉 drop_new 的格 {len(_rg)} 个：{_rg}", file=sys.stderr)
         if _re:
