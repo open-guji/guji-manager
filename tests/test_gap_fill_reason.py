@@ -56,3 +56,9 @@ def test_near_agree_conflict_code_lands_on_near_form_guard():
     """cv seed_admit.near_agree_veto（12-22）退回待审的格带疑问码 near_agree_conflict → 形近护栏 R.NEAR_FORM_GUARD，不落 unknown。"""
     c = Cell(id="书:3:1:7", char="土", ref="土", doubts=["near_agree_conflict"])
     assert classify(c, build_context([c])) == R.NEAR_FORM_GUARD
+
+
+def test_ctx_oppose_code_lands_on_near_form_guard():
+    """cv admit_risks.ctx_oppose_pass（语料上下文强烈反对放行字）退回的格带疑问码 ctx_oppose → 形近护栏，不落 unknown。"""
+    c = Cell(id="书:3:1:7", char="予", ref="予", doubts=["ctx_oppose"])
+    assert classify(c, build_context([c])) == R.NEAR_FORM_GUARD

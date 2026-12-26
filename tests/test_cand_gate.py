@@ -500,3 +500,46 @@ def test_ctx_doubt_tolerates_shift_and_variants():
     assert not G.ctx_doubt(variant, ref, n, related=lambda a, b: a == "Ⅹ" or a == b)["hold"]   # 登记成异体：不拦
     few = {1: "甲", 2: "乙"}
     assert G.ctx_doubt(few, ref, n)["rate"] is None and not G.ctx_doubt(few, ref, n)["hold"]   # 可比字少于 4 不下结论
+
+
+# ---- 闸 4：语料上下文模型旁证（Model 12-25）
+
+class _FakeLM:
+    """「戊？晦」多写戌、「？史」多写刺；其余没把握。"""
+    def groups_of(self, chars):
+        return [g for g, s in enumerate(("戍戌", "刺剌")) if set(chars) & set(s)]
+
+    def judge(self, g, left, right):
+        from types import SimpleNamespace as NS
+        if g == 0:
+            return NS(char="戌", p=0.997 if left[-1:] == "戊" else 0.6, ctx="戊？晦")
+        return NS(char="刺", p=0.999, ctx="？史")
+
+
+def _fake_cv(monkeypatch, lm):
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: lm), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("戍戌"), frozenset("刺剌")})), raising=False)
+
+
+def test_ctx_model_hold(monkeypatch):
+    _fake_cv(monkeypatch, _FakeLM())
+    why = G.ctx_model_hold("戍", "地震九月戊", "晦日食軍")
+    assert why.startswith(G.CTX_MODEL_OPPOSE) and "戌" in why
+    assert G.ctx_model_hold("戌", "九月戊", "晦日食") is None          # 与模型同字
+    assert G.ctx_model_hold("戍", "遣兵屯", "邊郡") is None            # 把握不到线
+    assert G.ctx_model_hold("剌", "益州", "史賀赦") is None            # 按刻形录的对不管
+    assert G.ctx_model_hold("山", "泰", "之陽") is None and G.ctx_model_hold("戍", "", "") is None
+    assert G.check_cell(value="戍", around=("九月戊", "晦日食")) == G.ctx_model_hold("戍", "九月戊", "晦日食")
+    assert G.check_cell(value="戍") is None                            # 没给前后文的旧调用不变
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
+
+
+def test_ctx_model_hold_without_model_says_so_once(monkeypatch, capsys):
+    _fake_cv(monkeypatch, None)
+    monkeypatch.setattr(G, "_CTX_MODEL_TOLD", False)
+    assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
+    assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
+    assert capsys.readouterr().err.count("这道没核") == 1
