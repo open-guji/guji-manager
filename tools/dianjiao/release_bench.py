@@ -173,7 +173,7 @@ def main(argv=None):
     from guji_manager import collect as C
     groups = C.near_group_mates() if a.groups == "cv" else {}
     if a.groups == "cv" and not groups:
-        print("❌ 读不到 cv 形近字组登记表（FLOW_GROUPS），G 档不生效，bench 结果不可信", file=sys.stderr)
+        print("❌ 读不到 cv 形近字组登记表（near_registry），G 档不生效，bench 结果不可信", file=sys.stderr)
         if not a.allow_no_groups:
             raise SystemExit(2)
     run(load_cases(paths), a.rules.split(","), groups, a.detail)

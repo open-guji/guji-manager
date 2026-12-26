@@ -388,14 +388,14 @@ def carve_pairs_env(book: str | None = None, vol=None) -> dict[str, set[str]]:
 
 
 def near_group_mates() -> dict[str, set[str]]:
-    """形近字组登记表里的「组友」{字: 同组其他字}（cv ``FLOW_GROUPS`` 里 kind=near_form 的 members，异体组 variant 不算；读不到返回空，这时 G 档不生效）。"""
+    """形近字组登记表里的「组友」{字: 同组其他字}（cv ``near_groups/v2.json`` 注册组里 registry.kind=near_form 的 chars，异体组 variant 与 p:* 单立对不算；读不到返回空，这时 G 档不生效）。"""
     try:
-        from ._cv import FLOW_GROUPS
+        from ._cv import near_registry_mod as NR
         m: dict[str, set[str]] = {}
-        for g in FLOW_GROUPS.values():
-            if getattr(g, "kind", "near_form") != "near_form":      # variant＝异体对，不放
+        for g in NR.load().groups.values():
+            if not g.registered or (g.raw.get("registry") or {}).get("kind", "near_form") != "near_form":
                 continue
-            mem = set(g.members)
+            mem = set(g.chars)
             for c in mem:
                 m.setdefault(c, set()).update(mem - {c})
         return m
@@ -879,8 +879,8 @@ def _ai_ruling_chars_raw(products_root, book: str, store=None, members=None,
     _rulings_dir_check(store, book)
     if members is None:
         try:
-            from ._cv import FLOW_GROUPS
-            members = {k: set(v.members) for k, v in FLOW_GROUPS.items()}
+            from ._cv import near_registry_mod as NR
+            members = {k: set(g.chars) for k, g in NR.load().groups.items() if g.registered}
         except Exception:  # noqa: BLE001
             members = {}
     root = Path(products_root) / book
