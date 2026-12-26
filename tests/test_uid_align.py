@@ -241,3 +241,24 @@ def test_into_final_keeps_jump(tmp_path):
     led.append(r["lines"])
     led = Ledger.load(B, tmp_path)
     assert led.retired()[20]["into"] == 11 and 20 not in led.current().values() and verify(led) == []
+
+
+def test_tail_blank_keeps_number_for_real_char_cell(tmp_path):
+    """书文 □ 尾格的号在账里属于包里一个有实字的格：号不退役、留给那个格（后汉书 25:25 5:15 賢 u3946，GM2 12-26）。"""
+    led = _led_boxes(tmp_path)                       # 账：2:1=10、2:2=11（框 [0,20,10,10]）
+    bt = {"5:2:1": (10, "甲"), "5:2:3": (11, "□")}  # 书文：u11 挂在 □ 格 2:3 上
+    pk = {"5:1:1": "甲", "5:2:2": "乙"}               # 包：2:2 是实字「乙」（账里 u11 的格），2:3 没有
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20], "5:2:2": [0, 20, 10, 10]}, decided_u=set(), carded_u=set())
+    assert r["probs"] == [], r["probs"]
+    assert r["map_after"].get("5:2:2") == 11 and 11 not in r["gone"]
+    assert not set(r["gone"]) & set(r["map_after"].values())
+
+
+def test_real_char_cell_gets_new_number_when_old_number_tail_retired(tmp_path):
+    """原址的号因 □尾格退役作废了，而包里该址是个未配上的实字格：要发新号，不能没号（后汉书 28:115:5:2 六，GM2 12-26）。"""
+    led = _led_boxes(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}
+    pk = {"5:1:1": "甲", "5:2:2": "乙"}               # 包里 2:2 是实字，位置与书文 2:2 不同；书文 2:2 的位置被 1:1 的新框盖住
+    r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20], "5:2:2": [0, 60, 10, 10]}, decided_u=set(), carded_u=set())
+    assert r["probs"] == [], r["probs"]
+    assert 11 in r["gone"] and r["map_after"].get("5:2:2") not in (None, 11)
