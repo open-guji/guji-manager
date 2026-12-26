@@ -115,3 +115,20 @@ def test_单行小注的写法跟现行产物走():
     cells = mc.to_cells(cuts, m, CX, gap_x=52.0, cur=cur)
     assert [(c["slot"], c["sub"], c["kind"]) for c in cells] == [
         (1, None, "char"), (2, "a", "jiazhu_a"), (3, None, "jiazhu_solo")]
+
+
+def test_model_capabilities_cover_registered_versions():
+    from guji_manager.colnet import WEIGHTS
+
+    caps = mc.MODEL_CAPABILITIES
+    assert set(caps) == set(WEIGHTS) == {"g4", "g5", "g6", "g6b"}
+    assert [k for k, v in caps.items() if v["default"]] == ["g5"]
+    assert caps["g6"]["metrics"]["regular_exact"] == 2342
+    assert caps["g6"]["metrics"]["hard"] == 872
+    assert caps["g6"]["metrics"]["hard_supp"] == 27
+    assert caps["g6"]["metrics"]["merge_yi_seal"] == 279
+    assert caps["g6b"]["metrics"]["hard_supp"] == 29
+    assert caps["g6b"]["metrics"]["merge_yi_seal"] == 290
+    assert caps["g6b"]["metrics"]["regular_exact"] == 2312
+    assert ("g5", "988g25ri0x", "05") in mc.NOT_FOR
+    assert all(("g5", "99k3i35yww", f"{v:02d}") in mc.NOT_FOR for v in range(1, 7))
