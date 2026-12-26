@@ -1128,3 +1128,34 @@ def test_local_check_keys_respects_vols_and_null():
         assert M.local_check_keys(None, "TXT0001", "06-x") == {"别", "晩"}
     finally:
         M._git = old
+
+
+def test_branch_state_content_already_in_dev(monkeypatch):
+    """分支头不是已合 PR 的头，但它多出来的文件内容 dev 上都有（SHA 不同）：按已合算；有一个文件不同或查不到就仍 unsafe（12-26 殿本 01）。"""
+    import subprocess
+
+    def mk(files_json, blobs):
+        def gh(a):
+            u = a[1]
+            if "git/ref/heads" in u:
+                return subprocess.CompletedProcess(a, 0, "def\n", "")
+            if "state=closed" in u:
+                return subprocess.CompletedProcess(a, 0, '["abc"]', "")
+            if "/compare/dev..." in u:
+                return subprocess.CompletedProcess(a, 0 if files_json else 1, files_json, "HTTP 502")
+            if "/contents/" in u:
+                key = ("dev" if u.endswith("ref=dev") else "br", u.split("/contents/")[1].split("?")[0])
+                v = blobs.get(key)
+                return subprocess.CompletedProcess(a, 0 if v else 1, (v or "") + ("\n" if v else ""), "" if v else "gh: Not Found (HTTP 404)")
+            return subprocess.CompletedProcess(a, 0, "", "")
+        return gh
+
+    fj = '["ahead",1,[["Book/x/01.char.json","modified"]]]'
+    monkeypatch.setattr(L, "_gh", mk(fj, {("br", "Book/x/01.char.json"): "s1", ("dev", "Book/x/01.char.json"): "s1"}))
+    assert L.branch_1x_state("01") == "merged"
+    monkeypatch.setattr(L, "_gh", mk(fj, {("br", "Book/x/01.char.json"): "s1", ("dev", "Book/x/01.char.json"): "s2"}))   # dev 上更新过：不丢
+    assert L.branch_1x_state("01") == "unsafe"
+    monkeypatch.setattr(L, "_gh", mk("", {}))                                                                      # 查不到：仍挡
+    assert L.branch_1x_state("01") == "unsafe"
+    monkeypatch.setattr(L, "_gh", mk('["ahead",1,[]]', {}))                                                        # 说有提交却列不出文件：仍挡
+    assert L.branch_1x_state("01") == "unsafe"

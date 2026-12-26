@@ -1167,7 +1167,38 @@ def branch_1x_state(vol: str) -> str | None:
         heads = json.loads(r.stdout or "[]")
     except ValueError:
         return None
-    return "merged" if sha in heads else "unsafe"
+    if sha in heads:
+        return "merged"
+    return "merged" if branch_content_in_dev(vol, sha) else "unsafe"
+
+
+def branch_content_in_dev(vol: str, sha: str, max_files: int = 40) -> bool:
+    """``swap/<册>-1x`` 比 dev 多出来的提交，改到的每个文件在分支头和 dev 头上内容（blob）相同＝内容已在 dev，按已合算
+    （12-26：分支上的 land-web 提交 dev 上已有同样改动，因 SHA 不同被当未合，殿本 01 册约 14 小时落不了字；不按 SHA，按内容）。
+    保守：查不到、文件太多、任何一个文件内容不同（含 dev 上更新过）都返回 False，仍按未合挡。
+    返回 True 时分支上没有 dev 没有的内容，落字时 ``drop_1x_branch`` 删掉它再按 dev 重建是安全的。"""
+    r = _gh(["api", f"repos/{BOOK_TEXT_REPO}/compare/dev...{sha}", "--jq", "[.status,.ahead_by,([.files[]?|[.filename,.status]])]|tojson"])
+    if r.returncode:
+        return False
+    try:
+        status, ahead, files = json.loads(r.stdout or "[]")
+    except ValueError:
+        return False
+    if status not in ("ahead", "diverged", "identical", "behind") or ahead is None:
+        return False
+    if not ahead:
+        return True
+    if not files or len(files) > max_files:
+        return False
+    for path, fstat in files:
+        a = _gh(["api", f"repos/{BOOK_TEXT_REPO}/contents/{path}?ref={sha}", "--jq", ".sha"])
+        b = _gh(["api", f"repos/{BOOK_TEXT_REPO}/contents/{path}?ref=dev", "--jq", ".sha"])
+        missing = lambda x: x.returncode and ("404" in (x.stderr or x.stdout) or "Not Found" in (x.stderr or x.stdout))   # noqa: E731
+        if missing(a) and missing(b):
+            continue
+        if a.returncode or b.returncode or not a.stdout.strip() or a.stdout.strip() != b.stdout.strip():
+            return False
+    return True
 
 
 def drop_1x_branch(vol: str) -> bool:
