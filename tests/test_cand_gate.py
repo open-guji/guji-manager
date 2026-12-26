@@ -605,13 +605,15 @@ def test_ctx_model_ruled_lazy_lookup_and_log_field(monkeypatch):
 
 def test_user_ruled_queries_per_vol_and_u(monkeypatch):
     from guji_manager import decisions_client
+    from guji_manager import voter
+    monkeypatch.setattr(voter, "is_owner_by", lambda b: b == "member:ZZ")
     G._RULED_CACHE.clear()
     seen = []
 
     class FakeC:
         def list_page(self, ws, *, book=None, u=None, **kw):
             seen.append((ws, book, u))
-            return ([{"level": "human"}] if (book, u) == ("43", 130) else [{"level": "ai"}]), None
+            return ([{"level": "human", "by": "member:ZZ"}] if (book, u) == ("43", 130) else [{"level": "ai"}]), None
 
     monkeypatch.setattr(decisions_client, "DecisionsClient", FakeC)
     assert G.user_ruled("ws1", "43", 130) is True
@@ -619,3 +621,18 @@ def test_user_ruled_queries_per_vol_and_u(monkeypatch):
     assert G.user_ruled("ws1", "44", 130) is False          # 别册同号不串
     assert G.user_ruled(None, "43", 130) is False
     assert all(s[1] is not None for s in seen)
+
+
+def test_is_user_ruling_excludes_reader_anon_and_void(monkeypatch):
+    from guji_manager import voter
+    monkeypatch.setattr(voter, "is_owner_by", lambda b: b == "member:OWNER000")
+    monkeypatch.setattr(voter, "is_member", lambda v: v in ("OWNER000", "MEMBER00"))
+    f = G._is_user_ruling
+    assert f({"level": "human", "by": "member:OWNER000"})
+    assert f({"level": "reader", "by": "member:MEMBER00"})                  # 会员票算
+    assert not f({"level": "reader", "by": "anon:0123456789abcdef"})        # 普通读者票不算
+    assert not f({"level": "human", "by": "anon:0123456789abcdef"})         # 非本人匿名号不算
+    assert not f({"level": "reader", "by": "reader-x"})
+    assert not f({"level": "human", "by": "member:OWNER000", "status": "void"})   # 已作废不算
+    assert not f({"level": "human", "by": "member:OWNER000", "batch": "revert-x"})
+    assert not f({"level": "ai", "by": "model"})
