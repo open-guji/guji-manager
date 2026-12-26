@@ -591,7 +591,7 @@ def test_recheck_not_closed_by_vote_without_char():
         assert S.plan([it], [old, new], stats=st) == [], v
         assert st["recheck_kept"] == 1 or st.get("noanswer_kept") == 1
     st = {}
-    assert S.plan([it], [new := {"id": "n2", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "unrec", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}], stats=st) == [] and st["noanswer_kept"] == 1
+    assert S.plan([it], [new := {"id": "n2", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "unrec", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}], stats=st)[0]["event"]["id"] == "n2"  # 无旧人裁有字冲突时，unrec＝无Unicode对应字图片字，是最终答案（用户 12-26 定）
     ok = {"id": "n3", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "confirm", "shape": "井", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
     assert S.plan([it], [old, ok])[0]["event"]["id"] == "n3"                                  # 给出字的新票照旧关
     nac = {"id": "n4", "u": 9, "key": "03:68:3:9b", "ts": "2026-12-25T03:10:02Z", "v": "not_a_char", "lv": "human", "voted_ts": "2026-12-25T03:10:02Z"}
