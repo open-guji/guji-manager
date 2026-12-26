@@ -1,0 +1,1 @@
+- 取号（`u_stamp.u_map`，land／待审条目）：账里明确登记过「重复格，已作废」的格（remap-page 行的 why 点名、lineage 有 gone）跳过并在 stderr 列明；没有这种登记的缺号照旧停。`--only-pages` 时范围外页缺号只告警、不挡范围内页（脉经 5:33:4:4b、4:8:9:21）。

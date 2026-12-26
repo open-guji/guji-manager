@@ -316,7 +316,7 @@ APPLY_READY = not _E.PENDING_STEPS   # 卡片字段还有没并进 doc 的步（
 
 def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, apply: bool, by: str,
          digest: str | None = None, pull: bool = False, sync: bool = True,
-         human: set[str] | None = None) -> dict:
+         human: set[str] | None = None, scope_pages: set[int] | None = None) -> dict:
     """一册收尾。``res`` 是 cv ``pending_cells`` 的返回（或 ``{"cells": [...], "fps": {...}}``）。
     ``digest`` 与上次落定相同 → 整册跳过（不用对账）。"""
     from .datastore.workcopy import data_dir
@@ -355,7 +355,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
                                       us_of={P.norm_cell(k): v for k, v in us_c.items()})
         res = {**res, "cells": kept}
     from .u_stamp import u_map
-    us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]])   # 册有字格身份账才有（T2），没账空
+    us = u_map(book, [c.get("cell") or c.get("a") or "" for c in res["cells"]], scope_pages=scope_pages)   # 册有字格身份账才有（T2），没账空
     boxes = frames_of(book, us)
     base = P.ItemStore(store.path, store.text_id, store.chapter)
     base.items = copy.deepcopy(store.items)
@@ -634,7 +634,11 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         ensure_alt_cards(ws, book, [c["cell"] for c in res["cells"]], str(extra_f) if extra_f else None, need_alt=hand)
     maybe_ensure_cands(ws, book, a)
     from .u_stamp import u_map
-    us0 = u_map(book, [c["cell"] for c in res["cells"]])
+    _sp = None
+    if getattr(a, "only_pages", None):
+        from . import land_text as _T
+        _sp = set(_T.parse_scope(a.only_pages))
+    us0 = u_map(book, [c["cell"] for c in res["cells"]], scope_pages=_sp)
     cells = _E.merge_cards(res["cells"], _E.load_cards(ws, book), _E.load_dian(ws, book), us0, book)    # 点校 AI 摘要按（册，u）挂
     if rc:
         cells = _E.merge_recheck(cells, rc)
@@ -828,7 +832,8 @@ def cmd_land(a) -> int:
             warm_if_cold(ws, b)                   # 算人裁（human_cells）要字块图：缓存空先并行预热
         r = land(ws, b, text_id=a.text_id, chapter=chapter_of(b), res=res, apply=a.apply, by=by, digest=res.get("digest"),
                  pull=not a.no_pull and not a.pending_json,
-                 human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b))
+                 human=None if (a.pending_json or a.no_human_deduct) else human_cells(ws, b),
+                 scope_pages=(set(__import__("guji_manager.land_text", fromlist=["x"]).parse_scope(a.only_pages)) if getattr(a, "only_pages", None) else None))
         results.append(r)
         if not a.keep_files and (a.apply or not r["changed"]) and not (a.text or a.text_apply):
             freed = clean_book(ws, b, a.clean_products)         # 写文本那步还要用导出，开了 --text 的整趟结束后再清

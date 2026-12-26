@@ -38,6 +38,11 @@ class UidMissing(KeyError):
     """册有身份账，但这一格查不到 u（入账漏了，或格号不是现行切分的）。不回退格号。"""
 
 
+class UidDuplicateVoided(UidMissing):
+    """这一格账里明确登记过「重复格，已作废」（换包 drop_new 去掉的重复切，号已 gone）：仍是 UidMissing（落票、盖 u 照旧停），
+    只有批量取号（``u_stamp.u_map``）认它、跳过并列明（GM2 12-26，脉经 5:33:4:4b、4:8:9:21）。没有这种登记的缺号一律照旧停。"""
+
+
 def parse_cell(cell_id: str) -> tuple[str, int]:
     """完整格号 ``册:页:列:格[a|b]`` → (册, 页)。"""
     m = _CELL.match(cell_id)
@@ -308,6 +313,18 @@ class Ledger:
             for x in d.get("lineage") or []:
                 m = max(m, int(x["u"]))
         return m
+
+    def dup_cells(self) -> set[str]:
+        """账里明确登记「重复格，已作废」的格（完整格号）：某行 lineage 里有 gone 的号，且该行 why 写了「重复格」并点名格号
+        （例：remap-page 单的「5:33:4:4b 重复切」）。只认「现在不在现行账里」的格。"""
+        import re
+        out: set[str] = set()
+        for d in self.lines:
+            why = d.get("why") or ""
+            if "重复格" not in why or not any(x.get("gone") for x in d.get("lineage") or []):
+                continue
+            out |= set(re.findall(r"(?<![\d:])\d+:\d+:-?\d+:-?\d+[ab]?(?![\d:])", why))
+        return out - set(self.current())
 
     def retired(self) -> dict[int, dict]:
         """作废号：u → {u, into}／{u, gone: true}（取最后一次记的）。后来又在某页现行 map 里的不算（不该有，verify 报）。"""
