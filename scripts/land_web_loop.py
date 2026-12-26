@@ -241,10 +241,9 @@ def glyph_env(book: str) -> None:
 
 
 def ctx_model_startup_problem() -> str | None:
-    """文意模型闸（ctx_model_oppose）开着时，启动前确认 cv 的模型模块和索引真在（GM2 12-26，GM4 报「线上以为开着其实没开」）。
-    缺了 → 返回原因，main 报红退出，不自动放行；``GUJI_CTX_MODEL_REQUIRED=0`` 才跳过（要写理由）。闸关着（GUJI_CTX_MODEL_GATE=0）不查。"""
-    if os.environ.get("GUJI_CTX_MODEL_REQUIRED") == "0":
-        return None
+    """文意模型闸（ctx_model_oppose）开着时，核 cv 的模型模块和索引真在（GM2 12-26，GM4 报「线上以为开着其实没开」）。缺了返回原因。
+    **缺省只告警**（升 cv 到带模型的版本之前，线上 cv 还没有这个模块，不能因此停掉落字）；工作流升 cv 的同一批里设 ``GUJI_CTX_MODEL_REQUIRED=1``，
+    缺了就报红退出、不自动放行（见 main）。闸关着（GUJI_CTX_MODEL_GATE=0）不查。"""
     from guji_manager import cand_gate as _cg
     if not _cg.ctx_model_gate_on():
         return None
@@ -260,10 +259,13 @@ def main(argv=None) -> int:
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
     _why = ctx_model_startup_problem()
-    if _why:
+    if _why and os.environ.get("GUJI_CTX_MODEL_REQUIRED") == "1":
         print(f"[land-web] ✗ {_why}；本轮不自动放行，退出（报红）", flush=True)
         return 3
-    print("[land-web] 文意模型闸：已核，模块和索引在（或闸已关）", flush=True)
+    if _why:
+        print(f"[land-web] ⚠ {_why}（缺省只告警；工作流设 GUJI_CTX_MODEL_REQUIRED=1 才拦）", flush=True)
+    else:
+        print("[land-web] 文意模型闸：已核，模块和索引在（或闸已关）", flush=True)
     forced = [b.strip() for b in a.books.split(",") if b.strip()]   # 手动点名的书照跑，不看票号
     cur = cursors()
     books = forced or list(cur)
