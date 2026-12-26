@@ -510,9 +510,25 @@ CTX_MODEL_SHAPE_PAIRS = frozenset(frozenset(p) for p in ("刺剌", "大太", "�
 _CTX_MODEL_TOLD = False
 
 
+#: 开放字对：模型反对时才拦。首批四对（戍戌、土士、傳傅、論諭）由 CV0 定（12-26）；GM3 12-26 用已定字样本核过（人裁字 5125 格＋AI 错例 19 格，
+#: 定门槛集史記／汉书／全唐文／后汉书、验证集三国志／殿本／康熙／脉经分开）：土士 143 个人裁字格误拦 0、4 个错例（殿本，实为同句重复 3 处）拦对 4；戍戌 58 格误拦 1（≥0.99）、2 个错例（史記）拦对 1；
+#: 傳傅 101 格误拦 1、无错例；論諭 无样本。后两对数据既不支持也不反对，按 CV0 定开放，攒错例再核。己已巳、日曰、人入、玉王等误拦多、拦对 0，只记日志不拦。
+CTX_MODEL_OPEN_PAIRS = frozenset(frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭"))      # 首批四对由 CV0 定（12-26，协调者转）
+
+
+def ctx_model_mode() -> str:
+    """``GUJI_CTX_MODEL_GATE``：0＝关；log＝全记日志不拦；all＝所有字对都拦（旧行为）；缺省／1＝开放字对拦、其余只记日志。"""
+    v = os.environ.get("GUJI_CTX_MODEL_GATE", "1").strip().lower()
+    if v in ("0", "off", "false"):
+        return "off"
+    if v in ("log", "all"):
+        return v
+    return "open"
+
+
 def ctx_model_gate_on() -> bool:
-    """缺省开；``GUJI_CTX_MODEL_GATE=0`` 关。"""
-    return os.environ.get("GUJI_CTX_MODEL_GATE", "1") != "0"
+    """闸没关（``GUJI_CTX_MODEL_GATE=0`` 关）。"""
+    return ctx_model_mode() != "off"
 
 
 def _ctx_model():
@@ -533,24 +549,32 @@ def _ctx_model():
     return None
 
 
-def ctx_model_hold(value: str | None, left: str | None, right: str | None) -> str | None:
-    """AI 文意定的字，语料上下文模型（cv 4b ``context_layered`` 同一份索引）以 ≥0.99 的把握选了同组另一个字 → 不放、留待审。
-    **只拦不放、不改字**；只管 cv ``ctx_oppose_pairs`` 里的对（看上下文的近形组＋混用字组，异体不算），再去掉按刻形录的对。
-    ``left``／``right``：本格前后的字（阅读顺序，不含本格）。
-    依据（12-25，10 部书中心库已有的 AI 级裁定）：落在字组里的 7,491 格会拦 36 格，逐格读上下文约 15 格确是错的或该再看
-    （如「戊戌晦」判成戍、「太傅」判成太傳、「鮑士恭」判成土）。"""
-    if not value or len(value) != 1 or not ctx_model_gate_on() or not (left or right):
-        return None
+def ctx_model_check(value: str | None, left: str | None, right: str | None, *, ruled: bool = False) -> tuple[str | None, str | None]:
+    """→ (拦的原因, 只记日志的提示)。模型 ≥0.99 把握选了同组另一个字、且该对可拦（cv ``ctx_oppose_pairs`` 里的、非按刻形录的）：
+    开放字对（``CTX_MODEL_OPEN_PAIRS``）且模式不是 log → 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
+    mode = ctx_model_mode()
+    if not value or len(value) != 1 or mode == "off" or ruled or not (left or right):          # ruled＝用户裁过／人看过维持的格：不进这道闸
+        return None, None
     m = _ctx_model()
     if m is None:
-        return None
+        return None, None
     lm, pairs = m
     for g in lm.groups_of([value]):
         o = lm.judge(g, (left or "")[-2:], (right or "")[:2])
         pair = frozenset((value, o.char))
         if o.char != value and o.p >= CTX_MODEL_P and pair in pairs and pair not in CTX_MODEL_SHAPE_PAIRS:
-            return f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
-    return None
+            why = f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
+            if mode == "all" or (mode == "open" and pair in CTX_MODEL_OPEN_PAIRS):
+                return why, None
+            return None, "ctx_model_log：" + why.split("：", 1)[1].replace("，不放", "（这对没开放，只记日志不拦）")
+    return None, None
+
+
+def ctx_model_hold(value: str | None, left: str | None, right: str | None, *, ruled: bool = False) -> str | None:
+    """AI 文意定的字，语料上下文模型（cv 4b ``context_layered`` 同一份索引）以 ≥0.99 的把握选了同组另一个字、且是开放字对 → 不放、留待审。
+    **只拦不放、不改字**；其他字对只记日志（见 ``ctx_model_check``）。``left``／``right``：本格前后的字（阅读顺序，不含本格）。
+    依据（12-26 GM3）：见 ``CTX_MODEL_OPEN_PAIRS`` 注释；GM4 12-26 约 9,800 格拦 16 格、2 格真可疑（戍／戌）、14 格维持现字（多为误拦）。"""
+    return ctx_model_check(value, left, right, ruled=ruled)[0]
 
 
 def ctx_model_unchecked(value: str | None, around: tuple | None) -> str | None:
@@ -566,7 +590,7 @@ def ctx_model_unchecked(value: str | None, around: tuple | None) -> str | None:
 
 
 def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None,
-               around: tuple | None = None) -> str | None:
+               around: tuple | None = None, ruled: bool = False) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
     ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。
     ``around``＝(前文, 后文)：给了就再核语料上下文模型（``ctx_model_hold``）。"""
@@ -583,7 +607,7 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"
         if around:
-            return ctx_model_hold(value, *around)
+            return ctx_model_hold(value, *around, ruled=ruled)
     return None
 
 
