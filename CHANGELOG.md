@@ -2,6 +2,12 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.181] - 2026-12-26
+
+> 发版说明（GM2）：0.8.181 ＝ 0.8.180＋补登线一笔：导出（from_pages_json／export_uids）也跳过账里登记过「重复格，已作废」的格，报告 dup_skipped、stderr 列明（MJ 脉经 5 第 6 页换包用）。各线仍请设 GUJI_DATA_SNAPSHOT=0。
+
+- 导出（`from_pages_json`／`export_uids`）同口径：账里登记过「重复格，已作废」的格不收进 book-text、报告 `dup_skipped` 列明；没登记的缺 u 照旧报错。判断只有一处（`Ledger.dup_cells`）。
+
 ## [0.8.180] - 2026-12-26
 
 > 发版说明（GM2）：0.8.180 ＝ 0.8.179＋补登线两笔：u_map 取号时跳过账里登记过「重复格，已作废」的格并在 stderr 列明、--only-pages 范围外缺号只告警（脉经 5、4 用）；uid-audit 同册同 main 包的 uidsync 单 48 小时内失败 2 次就停交并报（账入了或 main 包换了自然解除；GUJI_UID_AUDIT_BASE_FAIL_N=0 关）。各线仍请设 GUJI_DATA_SNAPSHOT=0。
