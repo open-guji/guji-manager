@@ -24,3 +24,11 @@ def test_missing_u_without_registry_still_stops():
     uids = {"map": {"33:4:4a": 1, "33:4:5": 2}, "u_max": 2, "u_retired": []}
     with pytest.raises(ValueError):
         cc.from_pages_json(_pj(), uids=uids, chapter="005")
+
+
+def test_roundtrip_base_with_dummy_u_keeps_dup_cell():
+    """往返自检用的「不跳过」那份：dup 格给占位 u（-1）、dup_cells 置空，char 里仍有这一格，生成的分行稿才与原稿 lines.md 对得上。"""
+    uids = {"map": {"33:4:4a": 1, "33:4:4b": -1, "33:4:5": 2}, "u_max": 2, "u_retired": [], "dup_cells": []}
+    files, rep = cc.from_pages_json(_pj(), uids=uids, chapter="005")
+    cells = [c["a"] for col in files["005.char.json"]["pages"][0]["columns"] for c in col["cells"]]
+    assert len(cells) == 3 and "dup_skipped" not in rep
