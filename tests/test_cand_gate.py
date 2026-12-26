@@ -543,3 +543,96 @@ def test_ctx_model_hold_without_model_says_so_once(monkeypatch, capsys):
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
     assert capsys.readouterr().err.count("这道没核") == 1
+
+
+class _FakeLM2:
+    """「？之」多写己（已己对，未开放）、「？恭」多写士（土士对，开放）。"""
+    def groups_of(self, chars):
+        return [g for g, s in enumerate(("已己", "土士")) if set(chars) & set(s)]
+
+    def judge(self, g, left, right):
+        from types import SimpleNamespace as NS
+        return NS(char="己" if g == 0 else "士", p=0.999, ctx="？")
+
+
+def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
+    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；模式 log／all／0 各自的行为。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)                 # 开放字对：拦
+    hold, log = G.ctx_model_check("已", "師", "曰")
+    assert hold is None and log.startswith("ctx_model_log")                                      # 未开放：只记日志
+    assert G.ctx_model_hold("已", "師", "曰") is None
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")
+    assert G.ctx_model_hold("土", "江鮑", "恭家") is None and G.ctx_model_check("土", "江鮑", "恭家")[1]   # log：全记不拦
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "all")
+    assert G.ctx_model_hold("已", "師", "曰").startswith(G.CTX_MODEL_OPPOSE)                      # all：旧行为
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    assert G.ctx_model_check("土", "江鮑", "恭家") == (None, None)
+
+
+def test_ctx_model_ruled_cells_skip_gate(monkeypatch):
+    """用户裁过／人看过维持的格不进闸（调用方传 ruled=True）；按刻形录的对、非开放对也不拦（GM3 12-26）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=True) is None
+    assert G.check_cell(value="土", around=("江鮑", "恭家"), ruled=True) is None
+    assert {frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭")} == set(G.CTX_MODEL_OPEN_PAIRS)
+    assert not (G.CTX_MODEL_OPEN_PAIRS & G.CTX_MODEL_SHAPE_PAIRS)          # 刻形对不会同时是开放对
+
+
+def test_ctx_model_ruled_lazy_lookup_and_log_field(monkeypatch):
+    """ruled 可传可调用：模型命中才去查「这格（册＋u）库里有没有用户裁过」；没开放的对只记日志，写进 ctx_model_log，不拦。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    calls = []
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or False).startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or True) is None
+    assert len(calls) == 2
+    assert G.ctx_model_hold("已", "江鮑", "恭家", ruled=lambda: calls.append(1) or False) is None       # 没开放的对：不拦
+    assert G.ctx_model_check("已", "江鮑", "恭家")[1] is None or G.ctx_model_check("已", "江鮑", "恭家")[1].startswith("ctx_model_log")
+
+
+def test_user_ruled_queries_per_vol_and_u(monkeypatch):
+    from guji_manager import decisions_client
+    from guji_manager import voter
+    monkeypatch.setattr(voter, "is_owner_by", lambda b: b == "member:ZZ")
+    G._RULED_CACHE.clear()
+    seen = []
+
+    class FakeC:
+        def list_page(self, ws, *, book=None, u=None, **kw):
+            seen.append((ws, book, u))
+            return ([{"level": "human", "by": "member:ZZ"}] if (book, u) == ("43", 130) else [{"level": "ai"}]), None
+
+    monkeypatch.setattr(decisions_client, "DecisionsClient", FakeC)
+    assert G.user_ruled("ws1", "43", 130) is True
+    assert G.user_ruled("ws1", "43", 131) is False          # 只有 AI 的决定不算用户裁
+    assert G.user_ruled("ws1", "44", 130) is False          # 别册同号不串
+    assert G.user_ruled(None, "43", 130) is False
+    assert all(s[1] is not None for s in seen)
+
+
+def test_is_user_ruling_excludes_reader_anon_and_void(monkeypatch):
+    from guji_manager import voter
+    monkeypatch.setattr(voter, "is_owner_by", lambda b: b == "member:OWNER000")
+    monkeypatch.setattr(voter, "is_member", lambda v: v in ("OWNER000", "MEMBER00"))
+    f = G._is_user_ruling
+    assert f({"level": "human", "by": "member:OWNER000"})
+    assert f({"level": "reader", "by": "member:MEMBER00"})                  # 会员票算
+    assert not f({"level": "reader", "by": "anon:0123456789abcdef"})        # 普通读者票不算
+    assert not f({"level": "human", "by": "anon:0123456789abcdef"})         # 非本人匿名号不算
+    assert not f({"level": "reader", "by": "reader-x"})
+    assert not f({"level": "human", "by": "member:OWNER000", "status": "void"})   # 已作废不算
+    assert not f({"level": "human", "by": "member:OWNER000", "batch": "revert-x"})
+    assert not f({"level": "ai", "by": "model"})

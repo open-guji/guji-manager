@@ -240,6 +240,16 @@ def glyph_env(book: str) -> None:
         os.environ.pop("GUJI_DB_NO_GLYPH", None)
 
 
+def ctx_model_startup_problem() -> str | None:
+    """文意模型闸（ctx_model_oppose）开着时，核 cv 的模型模块和索引真在（GM2 12-26，GM4 报「线上以为开着其实没开」）。缺了返回原因。
+    **缺省只告警**（升 cv 到带模型的版本之前，线上 cv 还没有这个模块，不能因此停掉落字）；工作流升 cv 的同一批里设 ``GUJI_CTX_MODEL_REQUIRED=1``，
+    缺了就报红退出、不自动放行（见 main）。闸关着（GUJI_CTX_MODEL_GATE=0）不查。"""
+    from guji_manager import cand_gate as _cg
+    if not _cg.ctx_model_gate_on():
+        return None
+    return None if _cg._ctx_model() is not None else "文意模型闸开着，但 cv 没有模型模块或索引没取回（先 guji model fetch；cv 要 ≥v0.12.44）"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=330, help="跑多久就退出（Actions job 上限 360）")
@@ -248,6 +258,14 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=int, default=1800, help="单书一次最多几秒")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
+    _why = ctx_model_startup_problem()
+    if _why and os.environ.get("GUJI_CTX_MODEL_REQUIRED") == "1":
+        print(f"[land-web] ✗ {_why}；本轮不自动放行，退出（报红）", flush=True)
+        return 3
+    if _why:
+        print(f"[land-web] ⚠ {_why}（缺省只告警；工作流设 GUJI_CTX_MODEL_REQUIRED=1 才拦）", flush=True)
+    else:
+        print("[land-web] 文意模型闸：已核，模块和索引在（或闸已关）", flush=True)
     forced = [b.strip() for b in a.books.split(",") if b.strip()]   # 手动点名的书照跑，不看票号
     cur = cursors()
     books = forced or list(cur)

@@ -54,7 +54,7 @@ def test_restore_rows_into_checkout_without_stopping_everything(monkeypatch, tmp
     f = tmp_path / "AI不落格.tsv"
     f.write_text(_t(17), encoding="utf-8")
     hist = [("aaaaaaa1", _t(17)), ("bbbbbbb2", _t(20))]
-    monkeypatch.setattr(G, "fetch_history", lambda name, n=6: hist if name == "AI不落格.tsv" else [("c1", "x"), ("c2", "x")])
+    monkeypatch.setattr(G, "fetch_history", lambda name, n=6, **kw: hist if name == "AI不落格.tsv" else [("c1", "x"), ("c2", "x")])
     monkeypatch.setattr(G, "_gh", lambda *a: "")
     assert G.problem(tmp_path) is None
     assert {"行17", "行18", "行19"} <= set(f.read_text(encoding="utf-8").splitlines())
@@ -81,3 +81,60 @@ def test_deleted_then_restored_rows_are_not_a_deletion():
     assert not r["stop"] and r["restore"] == [] and r["msgs"] == []
     r = G.analyze("AI不落格.tsv", _t(8) + "\n行12", hist)       # 只补回一行：其余仍算删
     assert len(r["restore"]) == 11
+
+
+def test_cumulative_small_deletions_are_caught():
+    # 20→19→18→17：每次只少一行（不到一成），逐次检查放过；有登记点（最老那版核过）时累计少 3 行（15%）要拦
+    hist = [("ccccccc3", _t(17)), ("bbbbbbb2", _t(18)), ("aaaaaaa1", _t(19)), ("9999999", _t(20))]
+    r = G.analyze("AI不落格.tsv", _t(17), hist, {"9999999"})
+    assert r["restore"] == ["行17", "行18", "行19"] and "累计" in r["msgs"][0]
+    assert G.analyze("已复核批.tsv", _t(17), hist, {"9999999"})["restore"] == []                  # 「放」类表只报不补
+    # 少了 1 行（5%）不拦
+    assert G.analyze("AI不落格.tsv", _t(19), [("c3", _t(19)), ("c2", _t(20))])["restore"] == []
+
+
+def test_cumulative_uses_last_verified_version_as_baseline():
+    hist = [("ccccccc3", _t(17)), ("bbbbbbb2", _t(18)), ("aaaaaaa1", _t(19)), ("9999999", _t(20))]
+    # 最老那次删行（aaaaaaa1，20→19）已核登记：基线取它之后的 19 行，之后少了 2 行（一成多）→ 只补这 2 行，已登记的行 19 不再算
+    assert G.analyze("AI不落格.tsv", _t(17), hist, {"aaaaaaa"})["restore"] == ["行17", "行18"]
+    # 基线是已核的 bbbbbbb2（18 行）：之后只少 1 行 → 不拦；之前少的都算登记过的
+    assert G.analyze("AI不落格.tsv", _t(17), hist, {"bbbbbbb"})["restore"] == []
+    # 别人改行内容冒充补回：行内容变了，原行仍算删
+    cur = _t(17) + "\n行19x\n行18x\n行17x"
+    r = G.analyze("AI不落格.tsv", cur, hist, {"9999999"})
+    assert set(r["restore"]) == {"行17", "行18", "行19"}
+
+
+def test_cumulative_no_double_report_with_per_commit_check():
+    hist = [("aaaaaaa1", _t(8)), ("bbbbbbb2", _t(20))]
+    r = G.analyze("AI不落格.tsv", _t(8), hist)
+    assert len(r["restore"]) == 12 and len(r["msgs"]) == 1
+
+
+def test_no_checkpoint_means_no_cumulative_but_warns():
+    # 窗口里没有登记过的提交：不拿没核过的老版当基线（GM4 06:03Z：不进字形库批名.txt 每轮补回 14 行的事故），只做逐次检查，并记 no_checkpoint
+    old = "\n".join(["前缀甲", "前缀乙"] + [f"批{i}" for i in range(18)])          # 老版：20 行，两行是前缀写法
+    new = "\n".join(["整批名甲", "整批名乙"] + [f"批{i}" for i in range(18)])      # 后来合法改成整批名全等：每次只少 ≤1 行
+    hist = [("ccccccc3", new), ("bbbbbbb2", "\n".join(["整批名甲", "前缀乙"] + [f"批{i}" for i in range(18)])), ("aaaaaaa1", old)]
+    r = G.analyze("不进字形库批名.txt", new, hist)
+    assert r["restore"] == [] and r.get("no_checkpoint") is True
+    r = G.analyze("不进字形库批名.txt", new, hist, {"aaaaaaa"})                       # 登记了最老一版＝整表核过：基线取它，改写法的 2 行（10%）不到「超一成」
+    assert r["restore"] == [] and not r.get("no_checkpoint")
+
+
+def test_fetch_history_pulls_older_checkpoint(monkeypatch):
+    shas = [f"{i:07d}" for i in range(12)]
+    calls = []
+
+    def fake(*a):
+        if "commits?" in a[0]:
+            import json
+            return json.dumps([{"sha": s} for s in shas])
+        calls.append(a[0])
+        return "x"
+    monkeypatch.setattr(G, "_gh", fake)
+    h = G.fetch_history("AI不落格.tsv", verified={"0000009"})
+    assert [s for s, _ in h] == shas[:6] + ["0000009"]
+    assert len(calls) == 7
+    h2 = G.fetch_history("AI不落格.tsv")                                                  # 不给 verified：和以前一样只取 6 次
+    assert len(h2) == 6

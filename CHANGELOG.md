@@ -2,6 +2,17 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.186] - 2026-12-26
+
+> 发版说明（GM2）：0.8.186 ＝ 0.8.185＋八笔，都有 Claude-Session 署名、作者明确：①删行闸累计检查（分几次小删）；窗口（最近 30 次提交）里没有已登记提交的表不做累计、只告警，登记点＝整表核过（GM4 复核）；②GM3 文意模型闸只对开放字对（戍戌、土士、傳傅、論諭）拦，其余只记日志；用户裁过的格不进闸（只认用户本人与会员票，普通读者票、非本人匿名号、已作废的不算；查不到库按没裁过算，宁可拦）；③land-web 启动自检文意模型模块与索引，**缺省只告警**，`GUJI_CTX_MODEL_REQUIRED=1` 要和 cv 升 v0.12.44＋`guji model fetch` 同批设，本版不设；④swap book-text「两半并一字」检查（汉书 18:2 志／言类），`GUJI_SWAP_HALF_OK="格=依据"` 点名放行。**dev 上未带**：作者未认领的提交（含 05f87a4a settle_sync 把 v=unrec 当最终答案——用户答复前别在 dev 检出上跑 pending-settle）、9b5ea041、6d01dc21 等。
+
+- `swap book-text`：新增「两半并一字」检查（`half_pairs`）——旧书文把一字切成两格，换页删掉有字的半边格而邻格书文保了另一字、新包是整字时停下并列清单，由书线按整理本／参校本定整字、和换页同批写；`GUJI_SWAP_HALF_OK="格=依据"` 点名放行。样例：汉书 18:2 土＋心→志、亡＋吕→言。
+- 删行闸（ai_hold_guard.analyze）补「分几次小删」的口子（GM4 12-26 建议）：除了逐次相对上一版的检查，再按「最近一次已核登记的提交之后的名单」累计比，累计少了一成以上就补回照旧挡；已登记提交的删行已在基线里不再算；窗口里没有登记过的就取最老一版。逐次检查不变。
+- land-web 启动时核文意模型闸（ctx_model_oppose）的 cv 模块和模型索引：**缺省只告警**（线上 cv 升到带模型的版本之前不能因此停落字）；工作流升 cv 的同一批里设 `GUJI_CTX_MODEL_REQUIRED=1`，缺了就报红退出（退出码 3）、不自动放行。⚠ 发版说明：land-web.yml 的 MANAGER_TAG 取固定 tag，换到含此自检的版本不会停线；`GUJI_CTX_MODEL_REQUIRED=1` 必须和 CV_TAG 升 v0.12.44、`guji model fetch` 同批设。（GM2）
+- 文意模型闸（ctx_model_oppose）只对开放字对（戍戌、土士、傳傅、論諭）拦，其余字对只记日志；GUJI_CTX_MODEL_GATE=0／log／缺省／all；check_cell／ctx_model_hold 加 ruled 参数（用户裁过的格不进闸）。
+- 文意模型闸（GM3 12-26）：`wenyi_batch gate`／`near-wenyi agg` 把 `ruled` 接上——模型要拦时才按（册,u）查中心库，有用户（human／reader）裁定的格不进闸（包里没来源的假人裁标记不算）；没开放字对的命中只记日志，写进 gate.json 行的 `ctx_model_log`（和真拦的 `hold`、没核的 `ctx_model` 分开），near_wenyi 统计另计一项。near-wenyi agg 加用 `--ws`。
+- 文意模型闸 `user_ruled`（GM3 12-26）：只认用户本人（含已认定的号）与会员票的裁定；普通读者票、非本人匿名号、已作废（void／revert-）的不算。
+
 ## [0.8.185] - 2026-12-26
 
 > 发版说明（GM2）：0.8.185 ＝ 0.8.184＋四笔。①`launch prepare` 对 book-text 里已有的章（或读不到 book-text）缺省拒绝重出 v0.1，防止已上站的实字被出成 □；带 `--republish-keep-text` 才重出，且保留书文现字（补落线，CV0 要求）。②③④variants／reasons 三笔（0119e1fc、2d1574ce、a6b462f2）：N01 疑问码与 cv 对齐、四个只读检查和 review/reasons 读形近边时排除 never_only 边。这三笔**原作者未认领，由 CV0／CV3／CV4 与发版线复核**；pair_clf_oppose、no_exemplar 两个闸仍保持关闭。未带 dev 上其余未认领提交（含 9b5ea041 的 pair_clf 守卫）。
