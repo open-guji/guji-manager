@@ -717,6 +717,21 @@ def u_not_in_book(vol: str | None, u, ledger_u: dict[str, set[int]] | None) -> s
     return None
 
 
+def text_char_for_norm(norm, ch: str) -> tuple[str, str | None]:
+    """票字 ``ch`` 要写进书文的字：是本书归一表的键就写归一后的字（local_check 的 F-OV-19 不许 char 里出现非本书码位的键，一格不合格会把整册退回）。
+    事件仍记原票字（调用方只改 ``to``）。→ (书文字, 不落的理由｜None)。暂不归一／刻形保留（canon_release 原样返回）的键不自动写，返回理由，只剔这一格。"""
+    if not norm or not ch:
+        return ch, None
+    target = norm.map.get(ch)
+    if target is None or target == ch:
+        return ch, None
+    from .codepoint_canon import canon_release
+    out = canon_release(ch, norm, level="ai")
+    if out and out != ch:
+        return out, None
+    return ch, f"票字「{ch}」是本书归一表的键（归一为「{target}」），但这一对暂不归一／刻形保留，不能自动改写；直接落会让 local_check 整册退回，这一格不落，待书线定"
+
+
 def classify(v: dict, vol: str | None, ledgers: set[str], item: dict | None, prior: dict | None,
              ledger_u: dict[str, set[int]] | None = None, ledger_sha: dict | None = None) -> str | None:
     """快道收不收这票：None＝收；否则是留给 collect 的理由。``ledger_u``（各册身份账发过的 u）给了就核 u 属于这一册
@@ -1387,6 +1402,17 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     from .charnorm import codepoints_of, load_norm
     _norm: dict = {}
 
+    _tnorm: dict = {}
+
+    def _text_norm(vol):                         # 本书归一表（只认数据目录里的码位表）；读不到＝不归一，行为同旧
+        if vol not in _tnorm:
+            try:
+                from .charnorm import load_norm_strict
+                _tnorm[vol] = load_norm_strict(data, vol)
+            except Exception:  # noqa: BLE001
+                _tnorm[vol] = None
+        return _tnorm[vol]
+
     def same(vol, p_, q_):
         if vol not in _norm:
             try:
@@ -1831,6 +1857,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                         "本人票选无字、同时填了字，与书文不同，没落（待书线看图；用户 12-05：事件带了字也应落地，要用户再看）", v.get("char") or ""))
             else:
                 to, src = v["char"], "票（land-web）"
+                _why_nk = None
+                if v["char"] != "□" and ch not in NOCHAR_CHOICES:
+                    to, _why_nk = text_char_for_norm(_text_norm(vol), v["char"])     # 票字是本书归一表的键：书文落归一后的字，事件仍记原票字（ZM 12-26：殿本 54 册 59:9:8 內→内，一格退整册）
+                if _why_nk:                      # 不宜自动归一（暂不归一／刻形保留）：直接落会被 local_check 整册退回，只剔这一格并点名，不标已消费
+                    slow["票字是本书归一表的键且不宜自动归一（不落、不标已消费）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_nk))
+                    continue
                 if v["char"] == "□":             # 人裁 □ 按阙文落（#1844）：文本已是阙文 □ 就不再改（免得每轮空升版）
                     changed = cell.get("c") != "□" or not cell.get("lacuna")
                 else:
