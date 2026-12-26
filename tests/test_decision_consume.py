@@ -171,3 +171,12 @@ def test_drop_unchanged_confirms_keeps_flip_back():
           {"kind": "confirm", "level": "human", "cellKey": "1:11:12:21", "value": "乙", "ts": "2026-12-01"}]
     kept, dup = DC.drop_unchanged_confirms([row(0, "虚"), row(1, "甲")], ex)
     assert [r["id"] for r in kept] == ["vol01:11:12:21"] and dup == ["vol01:11:12:20"]   # 甲→乙 后再投甲：照写
+
+
+def test_figure_placeholders_count_as_matching():
+    """票值空的 figure（认不出／破损）：书文写 □、▣、〓 都算一致，不再报「book-text 里还不是这个字」（GM2 12-26 殿本 37／61／98）。"""
+    row = {"id": "r1", "kind": "figure", "value": "", "book": "37", "u": 5321}
+    for ph in ("□", "▣", "〓"):
+        assert DC.cell_matches({"c": ph}, row)
+    assert not DC.cell_matches({"c": "隱"}, row)
+    assert DC.cell_matches({"c": "x", "fig": {}}, row)

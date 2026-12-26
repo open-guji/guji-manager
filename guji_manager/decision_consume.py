@@ -18,6 +18,8 @@ from pathlib import Path
 
 LANDABLE = ("confirm", "figure")       # 会改 book-text 一格字的决定；别的 kind 只记事实
 NO_TEXT, SUPERSEDED = "no-text", "superseded"
+PLACEHOLDERS = ("□", "▣", "〓")      # 认不出／破损的占位符：figure 决定（票值空）在书文里写成哪种都算一致（GM2 12-26：殿本 37／61／98 册会员「认不出」票书文是 ▣／〓，不是漏落）
+ABSENT_U = "u 不在 book-text 现文本"   # 单列一类，不算漏落（换包后 u 已不在书文，如殿本 21 册 u39196）
 
 
 def cell_matches(cell: dict, row: dict, same=None) -> bool:
@@ -25,7 +27,7 @@ def cell_matches(cell: dict, row: dict, same=None) -> bool:
     eq = same or (lambda a, b: a == b)
     val = row.get("value") or ""
     if row.get("kind") == "figure":
-        return cell.get("fig") is not None or cell.get("c") == "□"
+        return cell.get("fig") is not None or cell.get("c") in PLACEHOLDERS
     if val == "□":
         return cell.get("c") == "□" and bool(cell.get("lacuna"))
     return bool(cell.get("c")) and eq(cell["c"], val) and not cell.get("lacuna")
@@ -52,7 +54,7 @@ def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tupl
             continue
         cell = lookup(vol, int(u))
         if cell is None:
-            wait[rid] = "u 不在 book-text 现文本"
+            wait[rid] = ABSENT_U
         elif cell_matches(cell, r, same_for(vol)):
             mark.setdefault("@", []).append(rid)         # ver 由调用方按册补 text_version
         else:
@@ -244,6 +246,9 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
                 dc.mark_consumed(ws, ids, ver)
         out["vols"][vol] = {"rows": len(rows), "mark": n, "wait": len(wait)}
         for why in wait.values():
+            if why == ABSENT_U:                              # 单列：u 已不在现文本，不是落字欠账
+                out["u_absent"] = out.get("u_absent", 0) + 1
+                continue
             out["waiting"][why] = out["waiting"].get(why, 0) + 1
     return out
 
