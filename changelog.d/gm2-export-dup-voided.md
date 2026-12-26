@@ -1,1 +1,0 @@
-- 导出（`from_pages_json`／`export_uids`）同口径：账里登记过「重复格，已作废」的格不收进 book-text、报告 `dup_skipped` 列明；没登记的缺 u 照旧报错。判断只有一处（`Ledger.dup_cells`）。
