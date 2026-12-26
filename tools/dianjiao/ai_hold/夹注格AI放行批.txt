@@ -17,3 +17,4 @@ R-sanshi-jz-1225-b01
 kx-ocr99chg04-1225j
 kx-wenyi04-1225m
 kx-ocr99chg04-1225k
+kx-hiocr04-1226a
