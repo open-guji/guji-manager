@@ -94,3 +94,17 @@ def sha_of_cord(book_text: Path | str, text_id: str) -> ShaOf:
             cache[vol] = m
         return cache[vol].get(page)
     return f
+
+
+def default_sha_of() -> ShaOf | None:
+    """正式入口用：工作区 id 取自 GUJI_WORKSPACE/workspace.yaml，书文仓取自 GUJI_BOOK_TEXT；缺一个就返回 None（照旧）。"""
+    import os
+    import re
+    bt, ws = os.environ.get("GUJI_BOOK_TEXT"), os.environ.get("GUJI_WORKSPACE")
+    if not bt or not ws:
+        return None
+    y = Path(ws) / "workspace.yaml"
+    if not y.is_file():
+        return None
+    m = re.search(r"^id:\s*['\"]?([0-9a-z]+)", y.read_text(encoding="utf-8"), re.M)
+    return sha_of_cord(bt, m.group(1)) if m else None

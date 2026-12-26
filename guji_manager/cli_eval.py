@@ -246,7 +246,8 @@ def cmd_check(args) -> None:
         # `book` 过滤到这一本（一个工作区常挂好几本书，如四庫 vol01–vol10 共用一个 glyph.db）。
         from ._cv import crosscheck
         from ._cv import glyph_db_path
-        res = crosscheck(glyph_db_path(), book=args.book, drift=args.drift)
+        from .exclusion_page import default_sha_of
+        res = crosscheck(glyph_db_path(), book=args.book, drift=args.drift, sha_of=default_sha_of())
         if args.out:
             out_path = Path(args.out)
             out_path.parent.mkdir(parents=True, exist_ok=True)
