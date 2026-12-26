@@ -693,7 +693,7 @@ def _pipeline_decisions(book_dirs: list[Path]) -> dict[str, dict]:
 
 
 def crosscheck(db_path: str | Path, *, book: str | None = None, drift: bool = False,
-              v1_map: dict[str, str] | None = None) -> dict:
+              v1_map: dict[str, str] | None = None, sha_of=None) -> dict:
     """库里的刻例，与这一格现在的裁决 / 排除名单 / 管线决定 / 字块图是否还对得上。
 
     读当前 `GUJI_WORKSPACE`（或其覆盖）下的 `feedback/`、`config/crop_exclusions.jsonl`、
@@ -722,6 +722,10 @@ def crosscheck(db_path: str | Path, *, book: str | None = None, drift: bool = Fa
                 if ln.strip():
                     d = json.loads(ln)
                     excl[d["instance_id"]] = d
+            if sha_of is not None:      # 页图换过的规则行不再排除（exclusion_page）；人裁行仍挡
+                from ..exclusion_page import effective_rows
+                keep = {id(r) for r in effective_rows(excl.values(), sha_of)}
+                excl = {k: r for k, r in excl.items() if id(r) in keep}
         conf = _latest_confirms(feedback_root())
         pr = products_root()
         pipe = _pipeline_decisions([d for d in pr.iterdir() if d.is_dir()]) if pr.exists() else {}

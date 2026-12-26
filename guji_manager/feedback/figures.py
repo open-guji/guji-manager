@@ -39,7 +39,7 @@ def _alt_of(rec: dict) -> str:
     return _tag_of(rec, "alt=")
 
 
-def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None) -> dict[str, str]:
+def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None) -> dict[str, str]:
     """本册判成图片格或无法识别字的格 → 说明：`{裸 id（vol05:148:2:14）: alt}`（没写说明的是空串）。
 
     **无法识别字**（char v0.5 `unk`，2026-11-13）：人判「这是个字但认不出、Unicode 里也没有」，事件仍是 `confirm`、
@@ -52,6 +52,10 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None)
     from .._cv import default_path, load_exclusions
     pre = f"{book}:"
     ex = load_exclusions(str(exclusions_path) if exclusions_path else default_path())
+    if sha_of is not None:      # 页图换过的规则行不再排除；人裁行照旧（exclusion_page.partition）
+        from ..exclusion_page import effective_rows
+        keep = {id(r) for r in effective_rows(ex.values(), sha_of)}
+        ex = {k: r for k, r in ex.items() if id(r) in keep}
     out: dict[str, str] = {}
     for k, r in ex.items():
         if k.startswith(pre) and r.get("reason") == "figure":
