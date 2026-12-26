@@ -3964,6 +3964,13 @@ def cmd_book_text(a, books: list[str]) -> int:
         if not export or not export.exists():
             res[b] = {"status": "blocked", "why": "找不到导出目录（reports/<册>/_cycle/*/export），先 swap run 或给 --export"}
             continue
+        from .. import land_text as _LT0
+        _mk = _LT0.export_mark_problem(export)
+        if _mk and _mk[0] == "failed":
+            res[b] = {"status": "blocked", "why": f"{_mk[1]}：不拿它写 book-text；重跑 guji land {b} --text（成功会写成功标记）再换"}
+            continue
+        if _mk:
+            print(f"⚠ {b} {_mk[1]}", file=sys.stderr)
         _worktree(src, wt)
         ch = _chapter(b)
         fill_pages = None

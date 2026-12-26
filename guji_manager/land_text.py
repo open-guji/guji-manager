@@ -115,6 +115,31 @@ def export_cmd(ws: Path, book: str, *, chapter: str, out: Path, text_version: st
     return cmd
 
 
+EXPORT_MARK = "_export_status.json"
+
+
+def mark_export(out: Path, status: str, **extra) -> None:
+    """导出目录里的状态标记：``failed``（导出没成，保留文件便于查错）／``ok``（成功，带产物目录等）。swap 读它：见 failed 就拒。"""
+    import datetime as _dt
+    out.mkdir(parents=True, exist_ok=True)
+    (out / EXPORT_MARK).write_text(json.dumps({"status": status, "at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **extra},
+                                              ensure_ascii=False), encoding="utf-8")
+
+
+def export_mark_problem(export: Path) -> tuple[str, str] | None:
+    """读导出目录的标记 → ("failed"|"none", 说明)；成功标记返回 None。没有标记的旧导出（_cycle 下的）只告警（返回 "none"），不拒。"""
+    f = Path(export) / EXPORT_MARK
+    if not f.exists():
+        return "none", f"{export} 没有导出状态标记（旧导出），无法确认它是不是成功的那次"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return "failed", f"{f} 读不出，当作失败"
+    if d.get("status") == "ok":
+        return None
+    return "failed", f"导出失败标记（{d.get('at')}，{d.get('why') or '导出没成'}）"
+
+
 def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_id: str) -> Path:
     """本机产物 → 导出目录（每次现导，保证是当前 ★main 包）。出不来抛 SystemExit（别拿旧导出写文本）。
 
@@ -125,10 +150,12 @@ def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_i
         import shutil
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
+    mark_export(out, "failed", why="导出开始、还没跑完（异常退出也留这条）")   # 先写失败标记：中途失败／被打断都不会被后面的 swap 当成功导出
     side = out.parent / "export-input"
     side.mkdir(parents=True, exist_ok=True)
     meta = export_meta(book, side)
     if meta is None:
+        mark_export(out, "failed", why="没有导出用的 meta")
         raise SystemExit(f"✗ {book} 没有导出用的 meta：cv 无 meta_{book}.json，册配置也缺 book_id／volume；不写 book-text")
     src = Path(book_text).resolve()
     B._git(src, "fetch", "-q", "origin", B.DEV_REFSPEC)
@@ -144,7 +171,9 @@ def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_i
     r = subprocess.run(cmd, env={**os.environ, "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}, timeout=EXPORT_TIMEOUT)
     if r.returncode or not (out / f"{chapter}.char.json").exists():
         why = f"退出 {r.returncode}" if r.returncode else f"退出 0 但没出 {chapter}.char.json"
-        raise SystemExit(f"✗ {book} 导出失败（{why}）：不写 book-text")
+        mark_export(out, "failed", why=f"导出失败（{why}）")
+        raise SystemExit(f"✗ {book} 导出失败（{why}）：不写 book-text；导出目录 {out} 带失败标记留着查错，swap 会拒用")
+    mark_export(out, "ok", products=str(_products(ws)), text_version=tv)
     return out
 
 

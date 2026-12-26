@@ -1,0 +1,1 @@
+- land 导出目录写状态标记 `_export_status.json`（开始先写 failed，成功才改 ok）；`swap book-text` 见 failed 标记就拒并提示重跑 land，没有标记的旧导出只告警（MJ 脉经 5：land 失败后 swap 单跑读到了失败的导出）。
