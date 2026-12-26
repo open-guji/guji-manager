@@ -747,6 +747,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             rep["recheck_keep"].append((a, cur, new, x["c"]))
             continue
         _bu = x.get("u") if isinstance(x.get("u"), int) else None
+        if blank_ok and _bu in blank_ok and (a in prot or new != BLANK or not cur or cur in (BLANK, PLACEHOLDER)):
+            rep["blank_ok_skip"].append((a, cur, new, f"u{_bu} 点名了但本格{'有人裁／手改保护' if a in prot else '不是真字→□'}，没放行"))
         if (blank_ok and _bu in blank_ok and new == BLANK and cur and cur not in (BLANK, PLACEHOLDER) and a not in prot
                 and x.get("fig") is None and x.get("unk") is None):
             _pre = a.rsplit(":", 1)[0]
@@ -757,6 +759,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 x.pop("guess_c", None)
                 rep["blank_ok"].append((a, cur, new, BLANK))
                 continue
+            rep["blank_ok_skip"].append((a, cur, new, f"u{_bu} 点名了但旧字「{cur}」不在同列相邻新增格，没放行"))
         _fx = (fix_ok or {}).get(old_by_new[a])
         if (_fx and a not in prot and x.get("fig") is None and x.get("unk") is None and new and new != BLANK
                 and (same or (lambda p_, q_: p_ == q_))(cur, _fx[0]) and (same or (lambda p_, q_: p_ == q_))(new, _fx[1])):
@@ -2514,6 +2517,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None) if merge else {}
+    if merge and (_bo := blank_ok_list()):
+        _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
+        for _u in sorted(_bo):
+            if _u not in _seen:
+                print(f"  ⚠ GUJI_SWAP_BLANK_OK：u{_u} 在旧文本里找不到格，未放行", file=sys.stderr)
+        for _r in chars.get("blank_ok_skip") or []:
+            print(f"  ⚠ GUJI_SWAP_BLANK_OK：{_r[0]} {_r[3]}", file=sys.stderr)
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:

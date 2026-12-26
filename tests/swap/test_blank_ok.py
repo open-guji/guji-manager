@@ -31,3 +31,10 @@ def test_blank_ok_refuses_when_char_not_moved_or_not_named():
 def test_blank_ok_list_parses(monkeypatch):
     monkeypatch.setenv("GUJI_SWAP_BLANK_OK", "u71=参校本;5=;x=y")
     assert bt.blank_ok_list() == {71: "参校本"}
+
+
+def test_blank_ok_reports_skipped_named_cell():
+    old = _doc([("7:1:9", "第", 1), ("7:1:10", "十", 71)])
+    new = _doc([("7:1:9", "第", 1), ("7:1:10", "□", 71), ("7:1:11", "八", None)])
+    rep, _ = _run(old, new, {71: "参校本"})
+    assert any("没放行" in r[3] for r in rep["blank_ok_skip"])
