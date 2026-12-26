@@ -4,6 +4,7 @@
 看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
 - 掉一成以上（含一半以上，原来 >10 行）：被删的行补回照旧挡，只影响涉及的书和册（协调者 12-25 01:29Z：不再因掉一半整轮停）；
 - 整轮不落只留给：取不到基线、表读成空；
+- 分几次小删（每次不到一成）：另按「最近一次已核登记的版本」累计比，累计掉一成以上同样补回照旧挡（GM4 12-26 建议）；
 - 掉一成以上、不到一半 → 被删的行仍当作还在（restore；本机检出副本里补回、照旧挡着，**不停整轮**）并报是哪次提交删的；不设期限，没登记就一直挡；
 - 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
 - 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
@@ -48,6 +49,7 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         out["stop"] = f"{name}：取不到 dev 上的提交历史（无基线），这一轮不落"
         return out
     cur = set(_lines(cur_text))
+    seen: set[str] = set()                   # 逐次检查已经报过的被删行（累计检查不重复报）
     for i in range(min(5, len(history) - 1)):
         sha, new = history[i]
         old = history[i + 1][1]
@@ -57,11 +59,29 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         if o > 10 and n * 10 < o * 9:        # 掉一成以上（含掉一半以上）：这些表都是按行（书、册、格）的，知道删了哪几行——只把被删的行补回照旧挡，只影响涉及的书和册，不停整轮
             newset = set(_lines(new))
             gone = [l for l in _lines(old) if l not in newset and l not in cur and l.strip() and not l.startswith("#")]
+            seen.update(gone)
             if not gone:         # 删了又补回（现在的名单里都在）：比的是「现在」与「上一版」之差，不算删，不用登记
                 continue
             out["msgs"].append(f"{name} 提交 {sha[:8]} 删了 {len(gone)} 行（{o}→{n}）")
             if name in BLOCKS:
                 out["restore"] += gone
+    # 累计（GM4 12-26 建议）：分几次小删、每次不到一成，逐次检查挡不住。基线＝最近一次已核登记的提交之后的名单（登记过的删行已在基线里，不再算）；
+    # 窗口里没有登记过的提交就取最老一版。基线里有、现在没有的行累计超一成（含）就拦，补回照逐次检查的办法。
+    base_i = len(history) - 1
+    for i, (sha, _txt) in enumerate(history):
+        if any(sha.startswith(v) for v in verified if len(v) >= 7):
+            base_i = i
+            break
+    if base_i > 0:
+        base_lines = _lines(history[base_i][1])
+        o = len(base_lines)
+        if o > 10:
+            gone_all = [l for l in base_lines if l not in cur and l.strip() and not l.startswith("#")]
+            extra = [l for l in gone_all if l not in seen]
+            if extra and len(gone_all) * 10 > o:
+                out["msgs"].append(f"{name} 相对最近核过的一版（{history[base_i][0][:8]}）累计少了 {len(gone_all)} 行（{o} 行里），分几次小删也算")
+                if name in BLOCKS:
+                    out["restore"] += extra
     if not cur_text.strip() and history and len(_lines(history[-1][1])) > 10:
         out["stop"] = f"{name} 现在是空表（历史上有 {len(_lines(history[-1][1]))} 行），疑被清空／截断，这一轮不落"
     return out
