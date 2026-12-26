@@ -636,3 +636,16 @@ def test_is_user_ruling_excludes_reader_anon_and_void(monkeypatch):
     assert not f({"level": "human", "by": "member:OWNER000", "status": "void"})   # 已作废不算
     assert not f({"level": "human", "by": "member:OWNER000", "batch": "revert-x"})
     assert not f({"level": "ai", "by": "model"})
+
+
+def test_seen_keep_matches_cell_and_current_char(monkeypatch):
+    """「已看过，维持现字」：同（ws,册,u）且要落的字＝记录现字才放过；换了字就失效；别册同号、别书不串。"""
+    G._SEEN_KEEP.clear()
+    assert G.seen_keep("988g3f0wsu", "02", 16896, "日")
+    assert G.seen_keep("988g3f0wsu", "2", 16896, "日")            # 册号写法 02／2 都认
+    assert not G.seen_keep("988g3f0wsu", "02", 16896, "曰")        # 现字变了／要落别的字：失效
+    assert not G.seen_keep("988g3f0wsu", "03", 16896, "日")        # 别册同号不串
+    assert not G.seen_keep("995ejelvk0", "02", 16896, "日")        # 别书不串
+    assert G.seen_keep("995ejelvk0", "072", 17049, "木")
+    monkeypatch.setattr(G, "user_ruled", lambda *a: False)
+    assert G.ruled_cell("995ejelvk0", "083", 22924, "夭") and not G.ruled_cell("995ejelvk0", "083", 22924, "天")
