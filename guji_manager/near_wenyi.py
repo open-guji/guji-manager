@@ -244,7 +244,7 @@ def cmd_prep(a) -> int:
 MAJ_2OF3_ALLOWED = False
 
 
-def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple[list[dict], collections.Counter]:
+def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn=None) -> tuple[list[dict], collections.Counter]:
     """三路输出 → wenyi_batch.finish 吃的 gate.json 行（GM2 12-22 口径）。`same`（才写 confirm 放行）须同时：三路同一个字、都 high、
     都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
     by = {r: {x["idx"]: x for x in outs.get(r, [])} for r in "ABC"}
@@ -272,6 +272,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
                and not any(q.get("isname") or q.get("both") for q in t))   # 两读皆通、人名地名 → 留人审（GM3）
         same = strict
         why = None
+        ctx_log = None
         if (strict or maj) and not authorized(c.get("group")):
             why = "字组不在多数票授权组（留待审）"
         elif (strict or maj) and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
@@ -284,7 +285,13 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
             if cand_gate.neighbor_gate_on() and not c.get("nbr"):
                 stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
             why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
-                                       ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), around=(c.get("L"), c.get("R")))
+                                       ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), around=(c.get("L"), c.get("R")),
+                                       ruled=(lambda c=c: ruled_fn(c)) if ruled_fn else False)
+            if not why:
+                ctx_log = cand_gate.ctx_model_check(top if maj else x["char"], c.get("L"), c.get("R"),
+                                                    ruled=(lambda c=c: ruled_fn(c)) if ruled_fn else False)[1]      # 只记日志的命中，和 hold 分开
+                if ctx_log:
+                    stat["语料上下文模型只记日志（字对没开放，不拦）"] += 1
             if not why and cand_gate.ctx_model_unchecked(top if maj else x["char"], (c.get("L"), c.get("R"))):
                 stat["语料上下文模型没核（无前后文或模型没装；没核不等于没问题）"] += 1
             if why:
@@ -302,7 +309,7 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
         rows.append(dict(k=i, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""),
                          same=same, maj=maj, major=top if maj else None, a=x, b=y, c=z, group=c.get("group"),
                          cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=(_lib_top(c) or [None])[0] or c.get("machine") or "", ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "",
-                         ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}))
+                         ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, **({"ctx_model_log": ctx_log} if ctx_log else {})))
         stat["放行（三路同字且都 high，授权组内）" if same else ("多数票（≥2/3 且独占第一，授权组内）" if maj else "不放（只写备注，留待审）")] += 1
     return rows, stat
 
@@ -358,6 +365,7 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
 
 def cmd_agg(a) -> int:
     from .feedback import majority
+    from . import cand_gate
     d = Path(a.dir)
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
     cells = {(x["vol"], x["u"]): x for x in json.loads((d / "cells_prep.json").read_text(encoding="utf-8"))}
@@ -366,7 +374,11 @@ def cmd_agg(a) -> int:
     outs: dict[str, list[dict]] = {r: [] for r in "ABC"}
     for f in sorted((d / "out").glob("*.json")):
         outs[f.name[0]] += json.loads(f.read_text(encoding="utf-8"))
-    rows, stat = gate_rows(ctx, outs, lambda g: g in majority.GROUPS)
+    _ws = getattr(a, "ws", None)
+    ruled_fn = (lambda c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u"))) if _ws else None
+    if not _ws:
+        print("⚠ near-wenyi agg 没给 --ws：文意模型闸查不了「用户裁过的格不进闸」（按没裁过算）", file=sys.stderr)
+    rows, stat = gate_rows(ctx, outs, lambda g: g in majority.GROUPS, ruled_fn)
     (d / "run" / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     print(f"{len(rows)} 格；{dict(stat)} → {d}/run/gate.json")
     return 0

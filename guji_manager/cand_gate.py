@@ -549,11 +549,13 @@ def _ctx_model():
     return None
 
 
-def ctx_model_check(value: str | None, left: str | None, right: str | None, *, ruled: bool = False) -> tuple[str | None, str | None]:
+def ctx_model_check(value: str | None, left: str | None, right: str | None, *, ruled=False) -> tuple[str | None, str | None]:
     """→ (拦的原因, 只记日志的提示)。模型 ≥0.99 把握选了同组另一个字、且该对可拦（cv ``ctx_oppose_pairs`` 里的、非按刻形录的）：
     开放字对（``CTX_MODEL_OPEN_PAIRS``）且模式不是 log → 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
     mode = ctx_model_mode()
-    if not value or len(value) != 1 or mode == "off" or ruled or not (left or right):          # ruled＝用户裁过／人看过维持的格：不进这道闸
+    if not value or len(value) != 1 or mode == "off" or not (left or right):
+        return None, None
+    if ruled is True:                                  # ruled＝用户裁过／人看过维持的格：不进这道闸
         return None, None
     m = _ctx_model()
     if m is None:
@@ -563,6 +565,8 @@ def ctx_model_check(value: str | None, left: str | None, right: str | None, *, r
         o = lm.judge(g, (left or "")[-2:], (right or "")[:2])
         pair = frozenset((value, o.char))
         if o.char != value and o.p >= CTX_MODEL_P and pair in pairs and pair not in CTX_MODEL_SHAPE_PAIRS:
+            if callable(ruled) and ruled():            # 惰性查：命中了才去库里看这格用户裁过没有
+                return None, None
             why = f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
             if mode == "all" or (mode == "open" and pair in CTX_MODEL_OPEN_PAIRS):
                 return why, None
@@ -570,11 +574,43 @@ def ctx_model_check(value: str | None, left: str | None, right: str | None, *, r
     return None, None
 
 
-def ctx_model_hold(value: str | None, left: str | None, right: str | None, *, ruled: bool = False) -> str | None:
+def ctx_model_hold(value: str | None, left: str | None, right: str | None, *, ruled=False) -> str | None:
     """AI 文意定的字，语料上下文模型（cv 4b ``context_layered`` 同一份索引）以 ≥0.99 的把握选了同组另一个字、且是开放字对 → 不放、留待审。
     **只拦不放、不改字**；其他字对只记日志（见 ``ctx_model_check``）。``left``／``right``：本格前后的字（阅读顺序，不含本格）。
     依据（12-26 GM3）：见 ``CTX_MODEL_OPEN_PAIRS`` 注释；GM4 12-26 约 9,800 格拦 16 格、2 格真可疑（戍／戌）、14 格维持现字（多为误拦）。"""
     return ctx_model_check(value, left, right, ruled=ruled)[0]
+
+
+_RULED_CACHE: dict = {}
+_RULED_TOLD = False
+
+
+def user_ruled(ws: str | None, vol, u) -> bool:
+    """这格（册＋u）中心库里有没有用户裁过的记录（level=human／reader 的任何决定：定字、维持现字、切坏、认不出……）。
+    没有来源的包内假「人裁」标记不算（只认库里真有的事件）。查不到库＝False（宁可拦，并在 stderr 说一次）。按（ws, 册, u）缓存。"""
+    global _RULED_TOLD
+    if not ws or u is None or vol is None:
+        return False
+    key = (ws, str(vol).lstrip("0") or "0", int(u))
+    if key in _RULED_CACHE:
+        return _RULED_CACHE[key]
+    try:
+        from .decisions_client import DecisionsClient
+        from .review.cands_human import book_spellings
+        c = DecisionsClient()
+        hit = False
+        for b in book_spellings(vol):
+            rows, _ = c.list_page(ws, book=b, u=int(u))
+            if any(r.get("level") in ("human", "reader") for r in rows):
+                hit = True
+                break
+        _RULED_CACHE[key] = hit
+        return hit
+    except Exception as e:  # noqa: BLE001
+        if not _RULED_TOLD:
+            _RULED_TOLD = True
+            print(f"⚠ 查不到中心库里这格用户裁过没有（{type(e).__name__}: {str(e)[:100]}）：文意模型闸这一项按没裁过算", file=sys.stderr)
+        return False
 
 
 def ctx_model_unchecked(value: str | None, around: tuple | None) -> str | None:
@@ -590,7 +626,7 @@ def ctx_model_unchecked(value: str | None, around: tuple | None) -> str | None:
 
 
 def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None,
-               around: tuple | None = None, ruled: bool = False) -> str | None:
+               around: tuple | None = None, ruled=False) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。
     ``policy=True`` 再核「只放放行字＝整理本字」（wenyi 通道的 gate／写入闸传 True）；``ref_src``＝整理本字来源（chars／coord／alt_coord／empty／read_error）。
     ``around``＝(前文, 后文)：给了就再核语料上下文模型（``ctx_model_hold``）。"""

@@ -1,0 +1,1 @@
+- 文意模型闸（GM3 12-26）：`wenyi_batch gate`／`near-wenyi agg` 把 `ruled` 接上——模型要拦时才按（册,u）查中心库，有用户（human／reader）裁定的格不进闸（包里没来源的假人裁标记不算）；没开放字对的命中只记日志，写进 gate.json 行的 `ctx_model_log`（和真拦的 `hold`、没核的 `ctx_model` 分开），near_wenyi 统计另计一项。near-wenyi agg 加用 `--ws`。

@@ -586,3 +586,36 @@ def test_ctx_model_ruled_cells_skip_gate(monkeypatch):
     assert G.check_cell(value="土", around=("江鮑", "恭家"), ruled=True) is None
     assert {frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭")} == set(G.CTX_MODEL_OPEN_PAIRS)
     assert not (G.CTX_MODEL_OPEN_PAIRS & G.CTX_MODEL_SHAPE_PAIRS)          # 刻形对不会同时是开放对
+
+
+def test_ctx_model_ruled_lazy_lookup_and_log_field(monkeypatch):
+    """ruled 可传可调用：模型命中才去查「这格（册＋u）库里有没有用户裁过」；没开放的对只记日志，写进 ctx_model_log，不拦。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    calls = []
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or False).startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or True) is None
+    assert len(calls) == 2
+    assert G.ctx_model_hold("已", "江鮑", "恭家", ruled=lambda: calls.append(1) or False) is None       # 没开放的对：不拦
+    assert G.ctx_model_check("已", "江鮑", "恭家")[1] is None or G.ctx_model_check("已", "江鮑", "恭家")[1].startswith("ctx_model_log")
+
+
+def test_user_ruled_queries_per_vol_and_u(monkeypatch):
+    from guji_manager import decisions_client
+    G._RULED_CACHE.clear()
+    seen = []
+
+    class FakeC:
+        def list_page(self, ws, *, book=None, u=None, **kw):
+            seen.append((ws, book, u))
+            return ([{"level": "human"}] if (book, u) == ("43", 130) else [{"level": "ai"}]), None
+
+    monkeypatch.setattr(decisions_client, "DecisionsClient", FakeC)
+    assert G.user_ruled("ws1", "43", 130) is True
+    assert G.user_ruled("ws1", "43", 131) is False          # 只有 AI 的决定不算用户裁
+    assert G.user_ruled("ws1", "44", 130) is False          # 别册同号不串
+    assert G.user_ruled(None, "43", 130) is False
+    assert all(s[1] is not None for s in seen)
