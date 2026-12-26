@@ -1,0 +1,1 @@
+- launch prepare（launch/v01.py）：该册 book-text 已有这一章（发布过）或读不到 book-text 时，缺省拒绝重出 v0.1（「没依据的 AI 字」会把已发布实字出成 □、整章替换）；带 --republish-keep-text 才重出：书文实字不改包、只记 keep_text_unbacked_ai.tsv 待挂待审卡，书文 □ 的格照旧；未验收 pair_clf 同样不动已发布实字。脉经 4 册（已上站）干跑：旧行为 123 格实字出 □，新 0（GM2 12-26，CV0 补依据到期核查）。
