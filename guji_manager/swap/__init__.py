@@ -601,7 +601,11 @@ def cmd_swap(args) -> int:
         from ..replay_main import nonformal_main_block
         nonformal_main_block(parse_books(args.books), what=f"swap {args.action}")
         from ..replay_main import stale_main_block
-        stale_main_block(parse_books(args.books), f"swap {args.action}")
+        _sp = None
+        if getattr(args, "only_pages", None):
+            from ..land_text import parse_scope
+            _sp = set(parse_scope(args.only_pages))
+        stale_main_block(parse_books(args.books), f"swap {args.action}", pages=_sp)
     if args.action == "book-text":
         from .booktext import cmd_book_text
         return cmd_book_text(args, parse_books(args.books))
