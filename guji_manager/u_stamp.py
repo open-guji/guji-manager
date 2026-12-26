@@ -171,8 +171,12 @@ def export_uids(book: str) -> dict | None:
     led = _ledger(book)
     if led is None or not led.exists:
         return None
-    return {"map": led.u_map(), "u_max": led.u_max(),
-            "u_retired": [led.retired()[u] for u in sorted(led.retired())]}
+    out = {"map": led.u_map(), "u_max": led.u_max(),
+           "u_retired": [led.retired()[u] for u in sorted(led.retired())]}
+    dup = sorted(led.dup_cells())
+    if dup:
+        out["dup_cells"] = dup          # 登记过「重复格，已作废」的格：导出跳过（from_pages_json 用同一份判断）
+    return out
 
 
 def current_cell(p: dict) -> str | None:
