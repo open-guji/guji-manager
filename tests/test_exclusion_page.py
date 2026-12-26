@@ -47,3 +47,26 @@ def test_stale_by_binding_respects_page_sha(tmp_path, monkeypatch):
     except Exception as e:  # noqa: BLE001
         raise AssertionError(e)
     assert all(o["instance_id"] != "05:10:1:2" for o in out)       # 规则行换图后不再算
+
+
+def test_default_sha_of_from_env(tmp_path, monkeypatch):
+    import json
+    ws = tmp_path / "w"; ws.mkdir(); (ws / "workspace.yaml").write_text("id: 988g25ri0x\n", encoding="utf-8")
+    d = tmp_path / "bt/Book/x/0/1/988g25ri0x/default"; d.mkdir(parents=True)
+    # text_id[-3..-1] = '0','x'... 按真实目录规则建
+    t = "988g25ri0x"
+    d = tmp_path / "bt" / "Book" / t[-3] / t[-2] / t[-1] / t / "default"; d.mkdir(parents=True)
+    (d / "05.cord.json").write_text(json.dumps({"pages": [{"page": 10, "image": {"sha256": "ZZ"}}]}), encoding="utf-8")
+    monkeypatch.setenv("GUJI_WORKSPACE", str(ws)); monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "bt"))
+    f = X.default_sha_of()
+    assert f("05", 10) == "ZZ" and f("05", 11) is None
+    assert [r["instance_id"] for r in X.partition(ROWS, f)["rule_off"]] == ["05:10:1:1"]
+    monkeypatch.delenv("GUJI_BOOK_TEXT"); assert X.default_sha_of() is None
+
+
+def test_real_entrypoints_pass_sha_of():
+    import inspect
+    from guji_manager import cli_eval
+    from guji_manager.output import guji_format_export as g
+    assert "sha_of=default_sha_of()" in inspect.getsource(cli_eval)
+    assert "sha_of=default_sha_of()" in inspect.getsource(g)
