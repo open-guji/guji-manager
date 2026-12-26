@@ -243,9 +243,18 @@ def main(argv=None) -> int:
         new, rep = cc.from_pages_json(pj, **conv, figure_regions=regions, prev_fig=load(a.prev_fig), uids=uids,
                                       prev_char=prev_char, cells_sha=shas)
         pre = None
+        full_char = None
+        if uids is not None and uids.get("dup_cells"):
+            # 账里登记过「重复格，已作废」的格：导出不收（from_pages_json 跳过），但原稿 lines.md 里还有它们。核往返拿「不跳过」的那份 char 来比
+            # （只多这批登记过的格，其余差异照旧报错；GM2 12-26，脉经 5:33:4:4b）
+            _dm = dict(uids["map"])
+            for _k in uids["dup_cells"]:
+                _dm.setdefault(_k, -1)
+            full_char = cc.from_pages_json(pj, **conv, figure_regions=regions, prev_fig=load(a.prev_fig), uids={**uids, "map": _dm, "dup_cells": []},
+                                           prev_char=prev_char, cells_sha=shas)[0][f"{a.chapter}.char.json"]
         if a.pending:
             import copy
-            pre = copy.deepcopy(new[f"{a.chapter}.char.json"])    # 核往返用改前的：9.1 的 lines.md 不知道待审原因
+            pre = copy.deepcopy(full_char or new[f"{a.chapter}.char.json"])    # 核往返用改前的：9.1 的 lines.md 不知道待审原因
             pn = cc.apply_pending(new[f"{a.chapter}.char.json"], load(a.pending))
             print(f"   待审原因：写 {pn['stamped']} 格（去 lacuna {pn['lacuna_dropped']}），图片格不动 {pn['fig_skipped']}，"
                   f"单上有、char 里没有 {pn['missing']}")
@@ -290,6 +299,8 @@ def main(argv=None) -> int:
             print(f"   图：图片格 {fr['inline']}、插图块 {fr['block']}（占掉的格 {len(fr['dropped_cells'])}）、"
                   f"保留重绘 {fr['kept']} → {a.out}/fig/{a.chapter}/")
         base = cc.from_pages_json(pj, **conv)[0][f"{a.chapter}.char.json"] if regions else pre
+        if base is None and full_char is not None:
+            base = full_char
         bad += char_cord_report(new, md, roundtrip_char=base)
         return 1 if bad else 0
     if a.only == "pages":

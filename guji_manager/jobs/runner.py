@@ -1600,7 +1600,7 @@ class Job:
         b = self.spec["bench"]
         root = self.dir / "bench-results"
         try:
-            out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
+            run_out = self.guji(*self.bench_argv(), ok=(0, 1), write=bool(b["publish"]))
         except StageError as e:
             self._bench_keep(root, getattr(self, "_last_out", ""), f"失败（{e}）")   # 失败也先留 score 输出和 bench-*.jsonl，再清目录
             if e.code == 3:
@@ -1618,9 +1618,9 @@ class Job:
         rank = {"ok": 0, "no_gold": 1, "regressed": 2, "skipped": 3, "failed": 4}
         for rj in outs:                                     # @套名会出好几份
             d = json.loads(rj.read_text(encoding="utf-8"))
-            out = rj.parent
-            rep = out / "report.md"
-            items = out / "items.jsonl"
+            rdir = rj.parent        # 注意不要叫 out：下面「跑崩」要用 guji bench run 的输出文本（原先被它顶成 Path，留现场 TypeError）
+            rep = rdir / "report.md"
+            items = rdir / "items.jsonl"
             txt = items.read_text(encoding="utf-8") if items.is_file() else ""
             self.db(S.add_result, self.id, self.aid, "output", f"bench {d['bench']} · {d['book']}",
                     data={"result": d, "report": rep.read_text(encoding="utf-8")[:20_000] if rep.is_file() else None,
@@ -1637,8 +1637,8 @@ class Job:
             raise StageError("blocked", f"缺资源，没跑：{worst.get('reason', '')[:500]}（结果已写回；补齐后 guji job retry）")
         if worst["status"] == "failed":
             # bench 子进程崩了：result 里的 reason 只剩一句 CalledProcessError（#30663／#30666 看不到真错），把 guji bench run 输出末尾 40 行记进事件
-            self._tail_event("guji bench run 输出尾 40 行", out, 40)
-            self._bench_keep(root, out, "跑崩")
+            self._tail_event("guji bench run 输出尾 40 行", run_out, 40)
+            self._bench_keep(root, run_out, "跑崩")
             raise StageError("failed", f"bench 跑崩：{worst.get('reason', '')[:500]}")
 
     @staticmethod
@@ -1668,7 +1668,9 @@ class Job:
                 d.setdefault("files", {})[n] = bench_items.pack(t)
             self.db(S.add_result, self.id, self.aid, "output", f"bench 现场（{tag[:40]}）", data=d)
         except Exception as e:  # noqa: BLE001 —— 留不上不碍原来的结局
-            self.ev(f"bench 现场没留上：{type(e).__name__}", level="warn")
+            import traceback
+            self.ev(f"bench 现场没留上：{type(e).__name__}: {str(e)[:200]}", level="warn",
+                    data={"traceback": redact("".join(traceback.format_exception(e))[-3000:])})
 
     def _compare_label(self) -> str:
         c = self.spec["compare_to"]

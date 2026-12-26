@@ -57,6 +57,8 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         if o > 10 and n * 10 < o * 9:        # 掉一成以上（含掉一半以上）：这些表都是按行（书、册、格）的，知道删了哪几行——只把被删的行补回照旧挡，只影响涉及的书和册，不停整轮
             newset = set(_lines(new))
             gone = [l for l in _lines(old) if l not in newset and l not in cur and l.strip() and not l.startswith("#")]
+            if not gone:         # 删了又补回（现在的名单里都在）：比的是「现在」与「上一版」之差，不算删，不用登记
+                continue
             out["msgs"].append(f"{name} 提交 {sha[:8]} 删了 {len(gone)} 行（{o}→{n}）")
             if name in BLOCKS:
                 out["restore"] += gone

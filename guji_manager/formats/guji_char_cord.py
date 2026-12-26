@@ -521,7 +521,10 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     volume = vol.get("index") if isinstance(vol, dict) else vol
     zi_by_o = {z["o"]: z for z in (zi or {}).get("items", []) if z.get("o") is not None}
     umap = {_strip_book(k): v for k, v in ((uids or {}).get("map") or {}).items()}
-    n_cov = sum(1 if isinstance(c["o"], int) else c["o"][1] - c["o"][0] for p in pj["pages"] for c in p["cells"])
+    # 账里登记过「重复格，已作废」的格（u_stamp／Ledger.dup_cells，同一份判断）：导出时不收（换包 drop_new 同口径：书文不收），报告 dup_skipped 列明
+    dupset = {_strip_book(k) for k in ((uids or {}).get("dup_cells") or [])}
+    dup_skipped: list[str] = []
+    n_cov = sum(1 if isinstance(c["o"], int) else c["o"][1] - c["o"][0] for p in pj["pages"] for c in p["cells"])      # 含被跳过的重复格：n_chars 按 pages.json 全量核
     if "n_chars" in pj and n_cov != pj["n_chars"]:
         raise ValueError(f"pages.json 的格只盖住 {n_cov} 字元，n_chars 是 {pj['n_chars']}——有字没框，要用 lines.md 补，纯转换做不了")
 
@@ -547,6 +550,9 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
             lane_of_o = {o: r["lane"] for r in col.get("runs", []) for o in range(*r["o"])}
             cc["cells"] = []
             for c in cells:
+                if dupset and _strip_book(c.get("a") or "") in dupset:
+                    dup_skipped.append(c.get("a") or "")
+                    continue
                 o = c["o"] if isinstance(c["o"], int) else c["o"][0]
                 lane = c.get("lane") or lane_of_o.get(o) or "main"
                 cc["cells"].append(_char_cell(c, lane, lac_extra=lac_extra, zi_by_o=zi_by_o))
@@ -703,6 +709,10 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
     pre_fig = [[c for col in p["columns"] for c in col["cells"] if "u" in c] for p in char_pages] if uids is not None else []
     figures, frep = _apply_figures(char_pages, cord_pages, fig_alt, figure_regions or {}, prev_fig, chapter)
     rep["figures"] = frep
+    if dup_skipped:
+        rep["dup_skipped"] = dup_skipped
+        import sys
+        print(f"提示：导出跳过 {len(dup_skipped)} 格账里登记过「重复格，已作废」：{', '.join(dup_skipped[:20])}", file=sys.stderr)
     if uids is not None:
         rep["u_dropped"] = sorted(c["u"] for p in pre_fig for c in p if c["a"] in set(frep["dropped_cells"]))
     if frep["dropped_cells"]:
