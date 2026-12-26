@@ -199,3 +199,17 @@ def test_ctx_model_startup_default_does_not_stop_main(monkeypatch):
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: None)
     monkeypatch.setattr(L, "cursors", lambda: {})
     assert L.main(["--once"]) != 3
+
+
+def test_stuck_alert_after_six_rounds_and_reset():
+    """被本轮跳过类原因连续挡 6 轮起每轮报警（书、原因、票数）；一轮不挡就清零（12-26 殿本 01 被分支挡 85 轮没人看见）。"""
+    st: dict = {}
+    r = {"retry": ["swap/01-1x 分支有未合提交（本轮跳过）"], "retry_votes": {"swap/01-1x 分支有未合提交（本轮跳过）": 12}}
+    out = []
+    for _ in range(5):
+        out += L.stuck_alert(st, "96mid1ogzk", r)
+    assert out == []
+    al = L.stuck_alert(st, "96mid1ogzk", r)
+    assert len(al) == 1 and "96mid1ogzk" in al[0] and "6 轮" in al[0] and "12 张票" in al[0]
+    assert L.stuck_alert(st, "96mid1ogzk", {}) == [] and "96mid1ogzk" not in st.get("_stuck", {})
+    assert L.stuck_alert(st, "96mid1ogzk", r) == []
