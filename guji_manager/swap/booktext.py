@@ -1654,6 +1654,45 @@ def merge_cells(rows: list[dict], new_char: dict) -> list[dict]:
     return out
 
 
+def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
+    """「两半并一字」（GM2 12-26，汉书 18:2「土＋心→志、亡＋吕→言」）：旧书文把一个字切成两格（上半「土」＋下半「心」），
+    新包是一格整字「志」。换页删掉有字的「心」，邻格「土」又按「书文有实字不改」保了旧字，书文就只剩半边字。
+    判据：旧格被「删」且有真字；同页同列相邻（格序差 1、同 a／b 半格）的旧格被「同格／改号」到新格，而新格书文现字（new_char，合并后）
+    与新包字都是真字且不同。→ [{cell, old_c, neighbor, target, target_c, pack_c}]；由书线按整理本／参校本定整字，和换页同批写
+    （GUJI_SWAP_HALF_OK="删的格=整字;…" 点名放行＝已定整字或确认不是半边）。已并入账（into）的由 ``merge_cells`` 管，这里不重复列。"""
+    live = {a: x.get("c", "") for a, x in _chars(new_char)}
+    by_old = {r["old"]: r for r in rows if r.get("old") and r.get("kind") in ("同格", "改号") and r.get("new")}
+    out = []
+    for r in rows:
+        if r.get("kind") != "删" or not r.get("old") or not r.get("oc") or all(ch in _NOT_TEXT for ch in r["oc"]):
+            continue
+        if _MERGE_NOTE_RE.search(r.get("note") or ""):
+            continue
+        m = _CELL_RE.match(r["old"])
+        if not m:
+            continue
+        pg, col, n, suf = m[1], m[2], int(m[3]), m[4]
+        for dn in (-1, 1):
+            nb = f"{pg}:{col}:{n + dn}{suf}"
+            nr = by_old.get(nb)
+            if not nr:
+                continue
+            tc, pc = live.get(nr["new"], ""), nr.get("nc", "")
+            if tc and pc and tc not in _NOT_TEXT and pc not in _NOT_TEXT and tc != pc:
+                out.append(dict(cell=r["old"], old_c=r["oc"], neighbor=nb, target=nr["new"], target_c=tc, pack_c=pc))
+    return out
+
+
+def half_allow() -> dict[str, str]:
+    """GUJI_SWAP_HALF_OK="2:5:4=书线定整字志，已用 FIX_LIST 改;…"：点名删的格，依据必填。写法同 ``merge_allow``。"""
+    out: dict[str, str] = {}
+    for part in os.environ.get("GUJI_SWAP_HALF_OK", "").split(";"):
+        cell, _, why = part.partition("=")
+        if cell.strip() and why.strip():
+            out[cell.strip()] = why.strip()
+    return out
+
+
 def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_us: set[int] | None = None,
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
@@ -2745,6 +2784,16 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 f"{m['cell']}「{m['old_c']}」并入 {m['target']}「{m['target_c']}」" for m in _need[:8]))
         if _half:
             lost = list(lost) + [f"{m['cell']}（并格但保留格 {m['target']} 现字「{m['target_c']}」还是半边字／空，只删不改，书文会留半边字；先把保留格改成整字）" for m in _half]
+    if merge:
+        _hp = half_pairs(rows, new_char)
+        _hok = half_allow()
+        _hneed = [h for h in _hp if not any(h["cell"].startswith(c) for c in _hok)]
+        if _hp and len(_hp) > len(_hneed):
+            notes.append("两半并一字已点名放行：" + "；".join(f"{h['cell']}＝{w}" for h in _hp for c, w in _hok.items() if h["cell"].startswith(c)))
+        if _hneed:
+            problems.append(f"两半并一字 {len(_hneed)} 处（删掉有字的半边格，邻格书文还是另一字、新包是整字，换后书文会留半边字；由书线按整理本／参校本定整字，"
+                            f"和换页同批写；GUJI_SWAP_HALF_OK=\"格=依据\" 点名放行）：" + "；".join(
+                                f"{h['cell']}「{h['old_c']}」删，邻格 {h['neighbor']}→{h['target']} 书文「{h['target_c']}」≠包字「{h['pack_c']}」" for h in _hneed[:8]))
     if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
