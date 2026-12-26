@@ -54,3 +54,23 @@ def test_vis_pending_recorded_exported_and_cached(tmp_path, monkeypatch):
     assert Q.import_answers([{**rows[0], "char": "千", "conf": "high", "why": "刻形"}], model="session", store=st) == {"written": 1, "skipped": 0}
     ch, item = _vis_try("zy", r, [{"solver": "ids", "char": "千"}], "千", cfg, lambda c: c, patch, "左", "右")
     assert ch == "千" and item["cached"] is True
+
+
+def test_collect_excludes_unregistered_pair_groups(tmp_path):
+    """migrated to near_registry：仅返回注册组（排除 p:* 单立对），成员与 FLOW_GROUPS 完全一致。"""
+    from guji_manager._cv import FLOW_GROUPS, near_registry_mod as NR
+    reg = NR.load()
+    pair_gid = next(gid for gid, g in reg.groups.items() if not g.registered and gid.startswith("p:"))
+    assert pair_gid not in FLOW_GROUPS
+    page = {"seed_admit": {"columns": [{"col": 1, "chars": [
+        {"id": "vol01:1:1:1", "char": "日", "evidence": {"group": {"id": "ry", "solvers": [
+            {"solver": "ctx", "char": None, "why": Q.PENDING, "ask": {"ver": "ry-l2-2", "l": "子", "r": "學"}}]}}},
+        {"id": "vol01:1:1:2", "char": "甲", "evidence": {"group": {"id": pair_gid, "solvers": [
+            {"solver": "ctx", "char": None, "why": Q.PENDING, "ask": {"ver": "p-1", "l": "上", "r": "下"}}]}}},
+    ]}]}}
+    f = tmp_path / "p0001.json"
+    f.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    rows = {r["group"]: r for r in Q.collect([f])}
+    assert rows["ry"]["members"] == sorted(FLOW_GROUPS["ry"].members)
+    assert rows[pair_gid]["members"] == []
+
