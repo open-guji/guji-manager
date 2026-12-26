@@ -149,6 +149,22 @@ def needs_retry(d: dict) -> list[str]:
     return why
 
 
+STUCK_ROUNDS = 6
+
+
+def stuck_alert(state: dict, book: str, r: dict, n_alert: int = STUCK_ROUNDS) -> list[str]:
+    """被「本轮跳过」类原因（1.x 分支有未合提交、上个 PR 未合、查不到状态）挡着的册，连续跳过 ``n_alert`` 轮起每轮报警，写明书、原因、压着几张票。
+    计数存 ``state["_stuck"][书][原因]``；这一轮不再被挡就清零（12-26：殿本 01 册被分支挡了约 14 小时、85 轮，没人看见）。返回报警行。"""
+    cur = {k: (r.get("retry_votes") or {}).get(k, 0) for k in (r.get("retry") or [])}
+    old = (state.get("_stuck") or {}).get(book) or {}
+    new = {k: int(old.get(k, 0)) + 1 for k in cur}
+    if new:
+        state.setdefault("_stuck", {})[book] = new
+    elif old:
+        state["_stuck"].pop(book, None)
+    return [f"⚠ [land-web 报警] 书 {book}：「{k}」连续跳过 {n} 轮，压着 {cur[k]} 张票（该册网站票落不了字）" for k, n in new.items() if n >= n_alert]
+
+
 def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None) -> dict:
     cmd = ["guji", "land-web", book, "--apply"] + (["--skip-vols", *skips] if skips else []) \
         + (["--allow-1x", *allow_1x, "--merge-1x"] if allow_1x else [])
@@ -165,6 +181,7 @@ def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = 
         _rt = needs_retry(d)
         if _rt:
             res["retry"] = _rt[:4]
+            res["retry_votes"] = {k: v for k, v in (d.get("slow") or {}).items() if k in _rt and isinstance(v, int)}
         res.update(pair_hold_due=d.get("pair_hold_due"), fast=d.get("fast"), events=d.get("events", d.get("events_new")), confirmed=d.get("confirmed"), consumed=d.get("consumed"),
                    text={k: v.get("status") for k, v in (d.get("book_text") or {}).items()},
                    prs={k: v["pr"] for k, v in (d.get("book_text") or {}).items() if v.get("pr")} or None)
@@ -299,6 +316,12 @@ def main(argv=None) -> int:
                 continue
             r = one(b, skips.get(b, []), a.timeout, allow_1x.get(b))
             print(f"[land-web 第{rnd}轮 {dt.datetime.now(dt.timezone.utc):%H:%MZ}] " + json.dumps(r, ensure_ascii=False), flush=True)
+            _was = json.dumps(state.get("_stuck"), sort_keys=True)
+            for _al in stuck_alert(state, b, r):
+                print(_al, flush=True)
+            if json.dumps(state.get("_stuck"), sort_keys=True) != _was:
+                sp.parent.mkdir(parents=True, exist_ok=True)
+                sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
             sr = settle_after(b, r)
             if sr:
                 print(f"[settle-step] {b}: {sr['status']} {sr['msg']}", flush=True)

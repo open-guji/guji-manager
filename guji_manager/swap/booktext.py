@@ -642,7 +642,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 hold_auto: set[str] | frozenset[str] = frozenset(), nonchar: set[str] | frozenset[str] = frozenset(),
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
-                unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset()) -> dict:
+                unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
+                blank_ok: dict[int, str] | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -663,6 +664,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
+
+    blank_ok（env GUJI_SWAP_BLANK_OK="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
+    才许这格落 □（报告 ``blank_ok``，挂待审由书线写卡）；不满足则照旧保现字（RETURN_TO_BLANK）。不放宽整道闸。
 
     fix_ok（书线给的已确认错字清单，例外通道）：{旧格号: (现字, 新字)}，现字、新字都对得上才放行改成新字（报告 ``fix_list``），其余照常。
 
@@ -742,6 +746,17 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 x.pop("guess_c", None)
             rep["recheck_keep"].append((a, cur, new, x["c"]))
             continue
+        _bu = x.get("u") if isinstance(x.get("u"), int) else None
+        if (blank_ok and _bu in blank_ok and new == BLANK and cur and cur not in (BLANK, PLACEHOLDER) and a not in prot
+                and x.get("fig") is None and x.get("unk") is None):
+            _pre = a.rsplit(":", 1)[0]
+            if any(0 <= j < len(seq) and j != i and seq[j][0] not in old_by_new and seq[j][0].rsplit(":", 1)[0] == _pre and seq[j][1].get("c") == cur
+                   for j in range(i - 2, i + 3)):
+                x["c"] = BLANK
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+                rep["blank_ok"].append((a, cur, new, BLANK))
+                continue
         _fx = (fix_ok or {}).get(old_by_new[a])
         if (_fx and a not in prot and x.get("fig") is None and x.get("unk") is None and new and new != BLANK
                 and (same or (lambda p_, q_: p_ == q_))(cur, _fx[0]) and (same or (lambda p_, q_: p_ == q_))(new, _fx[1])):
@@ -1692,6 +1707,17 @@ def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
     return out
 
 
+def blank_ok_list() -> dict[int, str]:
+    """GUJI_SWAP_BLANK_OK="71=依据;…"：按 u 点名放行「真字→□」，依据必填（条件见 ``merge_chars`` 的 blank_ok）。"""
+    out: dict[int, str] = {}
+    for part in os.environ.get("GUJI_SWAP_BLANK_OK", "").split(";"):
+        k, _, why = part.partition("=")
+        k = k.strip().lstrip("uU")
+        if k.isdigit() and why.strip():
+            out[int(k)] = why.strip()
+    return out
+
+
 def half_allow() -> dict[str, str]:
     """GUJI_SWAP_HALF_OK="2:5:4=书线定整字志，已用 FIX_LIST 改;…"：点名删的格，依据必填。写法同 ``merge_allow``。"""
     out: dict[str, str] = {}
@@ -2487,7 +2513,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None) if merge else {}
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
