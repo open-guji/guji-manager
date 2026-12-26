@@ -188,7 +188,8 @@ def main(argv=None) -> int:
         from ..land_web import reopen_cards
         for w in sorted({r[0] for r in leaks}):
             res = reopen_cards(w, w, [(r[1], r[2]) for r in leaks if r[0] == w], Path(a.root),
-                               note="点选页点了『都不是／看不清』，书文还是被否的字，补挂待审", src="script:none-vote-check")
+                               note="点选页点了『都不是／看不清』，书文还是被否的字，补挂待审", src="script:none-vote-check",
+                               cands={(r[1], r[2]): r[6] for r in leaks if r[0] == w and r[6]})   # 候选＝书文现字（cv 没算 3c 候选时空候选卡推不上去，GM4 12-26）
             print(f"{w} 开卡：{sum(1 for x in res if x['ok'])}/{len(res)} 成功", file=sys.stderr)
             for x in res:
                 if not x["ok"]:
