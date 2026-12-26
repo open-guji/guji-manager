@@ -543,3 +543,46 @@ def test_ctx_model_hold_without_model_says_so_once(monkeypatch, capsys):
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
     assert capsys.readouterr().err.count("这道没核") == 1
+
+
+class _FakeLM2:
+    """「？之」多写己（已己对，未开放）、「？恭」多写士（土士对，开放）。"""
+    def groups_of(self, chars):
+        return [g for g, s in enumerate(("已己", "土士")) if set(chars) & set(s)]
+
+    def judge(self, g, left, right):
+        from types import SimpleNamespace as NS
+        return NS(char="己" if g == 0 else "士", p=0.999, ctx="？")
+
+
+def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
+    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；模式 log／all／0 各自的行为。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)                 # 开放字对：拦
+    hold, log = G.ctx_model_check("已", "師", "曰")
+    assert hold is None and log.startswith("ctx_model_log")                                      # 未开放：只记日志
+    assert G.ctx_model_hold("已", "師", "曰") is None
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")
+    assert G.ctx_model_hold("土", "江鮑", "恭家") is None and G.ctx_model_check("土", "江鮑", "恭家")[1]   # log：全记不拦
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "all")
+    assert G.ctx_model_hold("已", "師", "曰").startswith(G.CTX_MODEL_OPPOSE)                      # all：旧行为
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    assert G.ctx_model_check("土", "江鮑", "恭家") == (None, None)
+
+
+def test_ctx_model_ruled_cells_skip_gate(monkeypatch):
+    """用户裁过／人看过维持的格不进闸（调用方传 ruled=True）；按刻形录的对、非开放对也不拦（GM3 12-26）。"""
+    from types import SimpleNamespace as NS
+    from guji_manager import _cv
+    monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
+    monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=True) is None
+    assert G.check_cell(value="土", around=("江鮑", "恭家"), ruled=True) is None
+    assert {frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭")} == set(G.CTX_MODEL_OPEN_PAIRS)
+    assert not (G.CTX_MODEL_OPEN_PAIRS & G.CTX_MODEL_SHAPE_PAIRS)          # 刻形对不会同时是开放对

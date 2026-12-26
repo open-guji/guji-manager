@@ -1,0 +1,1 @@
+- 文意模型闸（ctx_model_oppose）只对开放字对（戍戌、土士、傳傅、論諭）拦，其余字对只记日志；GUJI_CTX_MODEL_GATE=0／log／缺省／all；check_cell／ctx_model_hold 加 ruled 参数（用户裁过的格不进闸）。
