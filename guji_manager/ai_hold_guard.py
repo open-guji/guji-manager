@@ -4,7 +4,7 @@
 看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
 - 掉一成以上（含一半以上，原来 >10 行）：被删的行补回照旧挡，只影响涉及的书和册（协调者 12-25 01:29Z：不再因掉一半整轮停）；
 - 整轮不落只留给：取不到基线、表读成空；
-- 分几次小删（每次不到一成）：另按「最近一次已核登记的版本」累计比，累计掉一成以上同样补回照旧挡（GM4 12-26 建议）；
+- 分几次小删（每次不到一成）：另按「最近一次已核登记的版本」累计比，累计掉一成以上同样补回照旧挡（GM4 12-26 建议）；窗口（30 次提交）里没有登记点的表不做累计、只告警，登记＝整表核过；
 - 掉一成以上、不到一半 → 被删的行仍当作还在（restore；本机检出副本里补回、照旧挡着，**不停整轮**）并报是哪次提交删的；不设期限，没登记就一直挡；
 - 提交号（≥7 位）登在 dev 的 删行已核.txt（每行首个词）＝人核过，这次提交的删行不再算；
 - 取不到上一版基线（gh 失败、提交历史读不到、两版文件取不到）＝**停落**，不是放过（与 GM4 脚本不同处）。
@@ -65,14 +65,17 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
             out["msgs"].append(f"{name} 提交 {sha[:8]} 删了 {len(gone)} 行（{o}→{n}）")
             if name in BLOCKS:
                 out["restore"] += gone
-    # 累计（GM4 12-26 建议）：分几次小删、每次不到一成，逐次检查挡不住。基线＝最近一次已核登记的提交之后的名单（登记过的删行已在基线里，不再算）；
-    # 窗口里没有登记过的提交就取最老一版。基线里有、现在没有的行累计超一成（含）就拦，补回照逐次检查的办法。
-    base_i = len(history) - 1
+    # 累计（GM4 12-26 建议）：分几次小删、每次不到一成，逐次检查挡不住。基线＝最近一次已核登记的提交之后的名单（登记过的删行已在基线里，不再算）。
+    # 窗口里**没有**登记过的提交就不做累计（GM4 06:03Z：拿没核过的老版当基线，会把后来合法改写法的行当成删行每轮补回），只做逐次检查，
+    # 并在结果里记 no_checkpoint，由 problem() 汇总告警（不静默跳过）；登记点＝「这时整张表核过」，登记前核整张表，说明写「整表核过」。
+    base_i = None
     for i, (sha, _txt) in enumerate(history):
         if any(sha.startswith(v) for v in verified if len(v) >= 7):
             base_i = i
             break
-    if base_i > 0:
+    if base_i is None:
+        out["no_checkpoint"] = True
+    elif base_i > 0:
         base_lines = _lines(history[base_i][1])
         o = len(base_lines)
         if o > 10:
@@ -95,18 +98,25 @@ def _gh(*a) -> str | None:
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
-def fetch_history(name: str, n: int = 6) -> list[tuple[str, str]] | None:
-    """dev 上该表最近 n 次提交的 [(sha, 文本)]，新→旧；任何一步取不到＝None。只有一次提交（新建的表）＝只有一项。"""
+def fetch_history(name: str, n: int = 6, verified: set | frozenset | None = None, deep: int = 30) -> list[tuple[str, str]] | None:
+    """dev 上该表最近 n 次提交的 [(sha, 文本)]，新→旧；任何一步取不到＝None。只有一次提交（新建的表）＝只有一项。
+    ``verified`` 给了：最近 ``deep`` 次提交里，第 n 次之后最近的一个已登记提交也取回、接在末尾（累计检查的基线），避免登记点比窗口老就找不到。"""
     path = f"{DIR_REL}/{name}"
-    cm = _gh(f"repos/{REPO}/commits?sha=dev&path={quote(path)}&per_page={n}")
+    cm = _gh(f"repos/{REPO}/commits?sha=dev&path={quote(path)}&per_page={max(n, deep if verified else n)}")
     try:
         shas = [c["sha"] for c in json.loads(cm or "")]
     except (ValueError, TypeError, KeyError):
         return None
     if not shas:
         return None
+    pick = list(shas[:n])
+    if verified and not any(s.startswith(v) for s in pick for v in verified if len(v) >= 7):
+        for s in shas[n:]:
+            if any(s.startswith(v) for v in verified if len(v) >= 7):
+                pick.append(s)
+                break
     hist = []
-    for sha in shas[:n]:
+    for sha in pick:
         t = _gh(f"repos/{REPO}/contents/{quote(path)}?ref={sha}", "-H", "Accept: application/vnd.github.raw")
         if t is None:
             return None
@@ -116,11 +126,12 @@ def fetch_history(name: str, n: int = 6) -> list[tuple[str, str]] | None:
 
 def check(name: str, cur_text: str, history=None, verified_text: str | None = None) -> dict:
     """单张表的闸；``history``／``verified_text`` 不给就去 dev 取。非「挡」类表也看（只报不补）。"""
-    if history is None:
-        history = fetch_history(name)
     if verified_text is None:
         verified_text = _gh(f"repos/{REPO}/contents/{DIR_REL}/{VERIFIED}?ref=dev", "-H", "Accept: application/vnd.github.raw") or ""
-    return analyze(name, cur_text, history, verified_set(verified_text))
+    vs = verified_set(verified_text)
+    if history is None:
+        history = fetch_history(name, verified=vs)
+    return analyze(name, cur_text, history, vs)
 
 
 def problem(root: Path | None = None) -> str | None:
@@ -142,6 +153,7 @@ def problem(root: Path | None = None) -> str | None:
             return v
     verified = _gh(f"repos/{REPO}/contents/{DIR_REL}/{VERIFIED}?ref=dev", "-H", "Accept: application/vnd.github.raw") or ""
     v = None
+    no_cp: list[str] = []
     for name in sorted(BLOCKS):
         f = base / name
         if not f.exists():
@@ -150,6 +162,8 @@ def problem(root: Path | None = None) -> str | None:
         if r["stop"]:
             v = r["stop"]
             break
+        if r.get("no_checkpoint"):
+            no_cp.append(name)
         if r["restore"]:                   # 只补回被删的行照旧挡，不停整轮（协调者 12-25）：补到本机检出副本里，未核的删行只影响那几格；不设期限，登了提交号才放
             have = set(_lines(f.read_text(encoding="utf-8")))
             add = [x for x in r["restore"] if x not in have]
@@ -158,5 +172,9 @@ def problem(root: Path | None = None) -> str | None:
                     fh.write("\n" + "\n".join(add) + "\n")
                 import sys
                 print(f"⚠ 删行闸：{'；'.join(r['msgs'])}；被删的 {len(add)} 行补回本机检出的 {name}，照旧挡着，核过把提交号登进 {VERIFIED} 才放", file=sys.stderr)
+    if no_cp:
+        import sys
+        print(f"⚠ 删行闸：{'、'.join(no_cp)} 在 dev 最近 30 次提交里没有登记点，累计检查（分几次小删）没做，只做逐次检查；"
+              f"请核过整张表后把当时的提交号登进 {VERIFIED}（说明写「整表核过」）", file=sys.stderr)
     _cache["t"], _cache["v"] = now, v
     return v
