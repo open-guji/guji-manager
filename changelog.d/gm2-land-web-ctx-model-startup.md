@@ -1,1 +1,0 @@
-- land-web 启动时核文意模型闸（ctx_model_oppose）的 cv 模块和模型索引：**缺省只告警**（线上 cv 升到带模型的版本之前不能因此停落字）；工作流升 cv 的同一批里设 `GUJI_CTX_MODEL_REQUIRED=1`，缺了就报红退出（退出码 3）、不自动放行。⚠ 发版说明：land-web.yml 的 MANAGER_TAG 取固定 tag，换到含此自检的版本不会停线；`GUJI_CTX_MODEL_REQUIRED=1` 必须和 CV_TAG 升 v0.12.44、`guji model fetch` 同批设。（GM2）
