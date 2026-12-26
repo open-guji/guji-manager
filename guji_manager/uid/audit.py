@@ -185,6 +185,38 @@ def _recent_failures(S, conn, book_id: str, book: str, h: str) -> int:
     return n
 
 
+#: 同一册、同一个 main 包（spec.base）的 uidsync 单失败累计达到这个次数，不管 cv／指纹是否相同，自检就停交（后汉书 32 第 51 页 #31976／#31990／#31991，
+#: 同因连失败 3 张）；窗口内（小时）数，账入了（册不再缺账）或 main 包换了（base 变）自然解除。0 关
+BASE_FAIL_N = int(os.environ.get("GUJI_UID_AUDIT_BASE_FAIL_N") or 2)
+BASE_FAIL_H = int(os.environ.get("GUJI_UID_AUDIT_BASE_FAIL_H") or 48)
+
+
+def _base_failures(S, conn, book_id: str, book: str, base: str, *, now=None) -> int:
+    if BASE_FAIL_N <= 0 or not base:
+        return 0
+    from datetime import datetime, timedelta, timezone
+    since = (now or datetime.now(timezone.utc)) - timedelta(hours=BASE_FAIL_H)
+    try:
+        rows = S.list_jobs(conn, status=["failed"], book=book, book_id=book_id, limit=200)
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for r in rows:
+        sp = r.get("spec") or {}
+        if sp.get("kind") != "uidsync" or sp.get("base") != base:
+            continue
+        t = str(r.get("finished_at") or r.get("updated_at") or "")
+        try:
+            ts = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if ts >= since:
+            n += 1
+    return n
+
+
 def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     """同指纹的 uidsync 单正排队／在跑就返回它（不再交，免得每台执行机自检各塞一条 duplicate 行，12-20 #29176–#29179 67 秒内重交）。"""
     try:
@@ -218,6 +250,11 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit
             n_fail = _recent_failures(S, conn, bid, m["book"], h)
             if n_fail >= FAIL_COOLDOWN_N:
                 say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同单 {FAIL_COOLDOWN_H} 小时内已失败 {n_fail} 次，先查原因再手交（不循环重交）")
+                continue
+            nb = _base_failures(S, conn, bid, m["book"], m["label"])
+            if nb >= BASE_FAIL_N:
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同册同 main 包的 uidsync 单 {BASE_FAIL_H} 小时内已失败 {nb} 次（cv／指纹不同也算），"
+                    f"停交并报：先查失败原因（看最近失败单的错误），账入了或 main 包换了才会再交")
                 continue
             live = _inflight(S, conn, bid, m["book"], h)
             if live:

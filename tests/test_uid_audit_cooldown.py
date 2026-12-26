@@ -42,3 +42,16 @@ def test_inflight_finds_same_hash_only():
     s = _S([{"spec_hash": "a", "id": 7, "status": "running"}, {"spec_hash": "b", "id": 8, "status": "queued"}])
     assert audit._inflight(s, None, "bid", "11", "a")["id"] == 7
     assert audit._inflight(s, None, "bid", "11", "z") is None
+
+
+def _urow(base, hours_ago, h="x", kind="uidsync"):
+    r = _row(h, hours_ago)
+    r["spec"] = {"kind": kind, "base": base, "cv": "v1"}
+    return r
+
+
+def test_base_failures_ignore_hash_and_cv_but_not_base_or_kind():
+    s = _S([_urow("L1", 1, "a"), _urow("L1", 5, "b"), _urow("L1", 100, "c"), _urow("L2", 1), _urow("L1", 1, kind="swap")])
+    assert audit._base_failures(s, None, "bid", "32", "L1") == 2     # 同 base、不同指纹也算；超窗和别的 base／别的单种不算
+    assert audit._base_failures(s, None, "bid", "32", "L2") == 1
+    assert audit._base_failures(s, None, "bid", "32", "") == 0

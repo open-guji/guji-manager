@@ -1,0 +1,1 @@
+- uid-audit 自检：同册同一个 main 包（spec.base）的 uidsync 单 48 小时内已失败 2 次（不管 cv／指纹是否相同）就停交并报，不再循环重交（后汉书 32 第 51 页 #31976／#31990／#31991）；账入了或 main 包换了自然解除。环境变量 GUJI_UID_AUDIT_BASE_FAIL_N／H 可调，N=0 关。
