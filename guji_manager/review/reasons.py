@@ -516,12 +516,21 @@ def guard_ref_exempt(c: Cell, nbrs: list | None = None, ws: str | None = None) -
     return None
 
 
+_NEAR_FORM_DOUBTS = frozenset({
+    "near_agree_conflict",
+    "pair_clf_opposite",
+    "ctx_oppose",
+    "pair_clf_oppose",
+    "no_exemplar",
+})
+
+
 def _near_form(c: Cell, x: Context) -> bool:
     """形近护栏（A24 N01 深挖 11-06 收窄）：库护栏 conflict／never_match，或参校字与（机器字、库候选前三）里某字
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
-    exempt = guard_ref_exempt(c, _cell_neighbors(c.id, x.cells_by_id), x.ws)       # 整理本＝机器字＝库首位的登记形近对：库护栏豁免（CV4 12-25；邻格整理本空且机器字同字的不豁免，CV0 12-25）；铁形近对／近字组冲突照算
-    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or c.codes & {"near_agree_conflict", "ctx_oppose"}:      # ctx_oppose：语料上下文模型强烈反对放行字、两字字形打平，cv 退回的格（Model 12-25）； iron_near_pair：cv v0.12.16 铁形近对降级（CV4）；near_agree_conflict：3b 近字组结论冲突闸（CV4 12-22）
+    exempt = guard_ref_exempt(c, _cell_neighbors(c.id, x.cells_by_id), x.ws)       # 整理本＝机器字＝库首位的登记形近对：库护栏豁免（CV4 12-25；邻格整理本空且机器字同字的不豁免，CV0 12-25）；铁形近对／近字组冲突等闸照算
+    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or bool(c.codes & _NEAR_FORM_DOUBTS):      # 同 cv char_decide_reasons._near_form：iron_near_pair、near_agree_conflict、pair_clf_opposite、ctx_oppose（语料上下文模型强烈反对放行字、两字字形打平，Model 12-25）、pair_clf_oppose、no_exemplar
         return True
     if not c.has_ref or exempt:
         return False

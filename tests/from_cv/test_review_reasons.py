@@ -533,8 +533,9 @@ def test_guard_ref_exempt(monkeypatch):
     assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], ev={"lane": {"lane": "coord_fallback"}})) is None
     assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], guard=None)) is None
     assert guard_ref_exempt(mk("大", "大", [["大", .999], ["太", .985]], stage_gap="alt_cols")) is None
-    # 铁形近对降级照算
-    assert _cls([mk("大", "大", [["大", .999], ["太", .985]], doubts=["iron_near_pair"])], lib=lambda ch: 50) == [R.NEAR_FORM_GUARD]
+    # 铁形近对／3b 冲突与反向／无刻例等闸照算（与 cv char_decide_reasons._near_form 对齐）
+    for _doubt in ("iron_near_pair", "near_agree_conflict", "pair_clf_opposite", "ctx_oppose", "pair_clf_oppose", "no_exemplar"):
+        assert _cls([mk("大", "大", [["大", .999], ["太", .985]], doubts=[_doubt])], lib=lambda ch: 50) == [R.NEAR_FORM_GUARD], _doubt
     # ⑤ 摘自证（cv #2935）：旧包没有 img_self＝未判；空列表 [] 暂也按未判（CV3 说 [] 不等于没有自证）；只有摘掉了同图自证的才可能豁免；摘后首位分够
     old = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict"})
     assert guard_ref_exempt(old) is None
