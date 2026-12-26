@@ -600,6 +600,32 @@ def _is_user_ruling(r: dict) -> bool:
     return r.get("level") == "human" and bool(by)          # 其余 human 行（如 H-user 批、editor 级）照旧算
 
 
+_SEEN_KEEP: dict = {}
+
+
+def seen_keep(ws: str | None, vol, u, char: str | None) -> bool:
+    """「已看过，维持现字」记录（不是人裁，不标 human）：书线会话逐格看过、决定留现字的格。manager 自带
+    ``data/seen_keep/<ws>/seen_keep.tsv``（册、u、现字、看的人、依据、日期）。同一（ws,册,u）且要落的字＝记录里的现字才放过；
+    现字变了（要落别的字）就失效、照常拦。只用于文意模型闸这类「文意相反」闸，不顶替人裁，不进其它闸。"""
+    if not ws or u is None or vol is None or not char:
+        return False
+    if ws not in _SEEN_KEEP:
+        d = {}
+        f = Path(__file__).parent / "data" / "seen_keep" / ws / "seen_keep.tsv"
+        if f.exists():
+            for ln in f.read_text(encoding="utf-8").splitlines()[1:]:
+                p = ln.split("\t")
+                if len(p) >= 3 and p[1].strip().isdigit():
+                    d[((p[0].strip().lstrip("0") or "0"), int(p[1]))] = p[2].strip()
+        _SEEN_KEEP[ws] = d
+    return _SEEN_KEEP[ws].get(((str(vol).strip().lstrip("0") or "0"), int(u))) == char
+
+
+def ruled_cell(ws: str | None, vol, u, char: str | None) -> bool:
+    """文意模型闸放过这格：用户裁过（库里真有）或书线已看过维持现字且要落的字就是那个现字。"""
+    return seen_keep(ws, vol, u, char) or user_ruled(ws, vol, u)
+
+
 _RULED_CACHE: dict = {}
 _RULED_TOLD = False
 

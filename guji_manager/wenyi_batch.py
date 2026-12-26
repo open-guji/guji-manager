@@ -459,12 +459,12 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         hold = cand_gate.check_cell(value=x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
                                     ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), cur=c.get("cur"),
                                     around=(c.get("L"), c.get("R")),
-                                    ruled=(lambda c=c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u")))) if same else None
+                                    ruled=(lambda c=c: cand_gate.ruled_cell(_ws, c.get("vol"), c.get("u"), x["char"]))) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
         ctx_un = cand_gate.ctx_model_unchecked(x["char"], (c.get("L"), c.get("R"))) if same and not hold else None
         ctx_log = (cand_gate.ctx_model_check(x["char"], c.get("L"), c.get("R"),
-                                             ruled=(lambda c=c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u"))))[1]
+                                             ruled=(lambda c=c: cand_gate.ruled_cell(_ws, c.get("vol"), c.get("u"), x["char"])))[1]
                    if same and not hold else None)          # 只记日志的命中（没开放的字对），和真拦下的 hold 分开
         if ctx_un:
             ctx_unchecked += 1
