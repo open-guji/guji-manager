@@ -553,6 +553,18 @@ def ctx_model_hold(value: str | None, left: str | None, right: str | None) -> st
     return None
 
 
+def ctx_model_unchecked(value: str | None, around: tuple | None) -> str | None:
+    """这格的语料上下文模型这道**没核**的原因（核了返回 None）：闸关着不算没核；无前后文、装的 cv 没有模型／索引没取回 → 返回原因。
+    ``ctx_model_hold`` 没核时静默放过，调用方用它在判定行里留记录，事后才查得出哪些格没过这道闸（GM3 12-26）。"""
+    if not value or len(value) != 1 or not ctx_model_gate_on():
+        return None
+    if not around or not (around[0] or around[1]):
+        return "ctx_model_unchecked：这格没有前后文"
+    if _ctx_model() is None:
+        return "ctx_model_unchecked：模型或索引没装（先 guji model fetch）"
+    return None
+
+
 def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=None, ref_src=None, policy=False, book_id=None, cur=None,
                around: tuple | None = None) -> str | None:
     """放行字落定前对一格的候选＋邻格闸合并入口；→ 不放原因（含原因码开头），过了 None。value 为 None 时不核（出题阶段用别的函数）。

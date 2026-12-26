@@ -285,6 +285,8 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized) -> tuple
                 stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
             why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
                                        ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), around=(c.get("L"), c.get("R")))
+            if not why and cand_gate.ctx_model_unchecked(top if maj else x["char"], (c.get("L"), c.get("R"))):
+                stat["语料上下文模型没核（无前后文或模型没装；没核不等于没问题）"] += 1
             if why:
                 hold_code = why.split("：")[0]
                 stat[f"候选／对位闸 {hold_code}（留待审）"] += 1

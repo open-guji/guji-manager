@@ -445,6 +445,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     related = cand_gate.make_related()
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8")) if (d / "meta.json").exists() else {}
     unchecked = 0
+    ctx_unchecked = 0
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -459,12 +460,15 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                                     around=(c.get("L"), c.get("R"))) if same else None
         if same and cand_gate.neighbor_gate_on() and not c.get("nbr"):
             unchecked += 1
+        ctx_un = cand_gate.ctx_model_unchecked(x["char"], (c.get("L"), c.get("R"))) if same and not hold else None
+        if ctx_un:
+            ctx_unchecked += 1
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
                          pending_reason=c.get("reason") or c.get("pending_reason") or "", hold_flag=c.get("hold_flag") or "",
                          L=(c.get("L") or "")[-8:], R=(c.get("R") or "")[:8],
-                         **({"hold": hold} if hold else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
+                         **({"hold": hold} if hold else {}), **({"ctx_model": ctx_un} if ctx_un else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
@@ -472,6 +476,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     ok = [r for r in rows if r["same"]]
     if unchecked:
         print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")
+    if ctx_unchecked:
+        print(f"⚠ 语料上下文模型这道没核 {ctx_unchecked} 格（过闸格里无前后文，或装的 cv 没有模型／索引没取回；逐格见 gate.json 的 ctx_model 字段），没核不等于没问题")
     nh = [r for r in rows if r.get("hold")]
     if nh:
         print(f"候选／对位闸拦下 {len(nh)} 格：{dict(collections.Counter(r['hold'].split('：')[0] for r in nh))}")

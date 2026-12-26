@@ -488,3 +488,17 @@ def test_ledger_recut_compares_cell_box_not_page_sha(monkeypatch):
     assert out == {"same": False, "moved": True, "gone": True}
     cur["l"] = cases["same"]
     assert H.ledger_recut_after("3", 5, "2026-12-10") is True      # 没给 u：退回比页指纹
+
+
+def test_ctx_model_unchecked_is_recorded(monkeypatch):
+    """语料上下文模型这道没核（无前后文／模型没装）要能被调用方记下来，不能静默放过（GM3 12-26）。"""
+    from guji_manager import cand_gate as G
+    monkeypatch.setattr(G, "_ctx_model", lambda: None)
+    assert "没装" in G.ctx_model_unchecked("字", ("前", "后"))
+    assert "没有前后文" in G.ctx_model_unchecked("字", ("", ""))
+    assert G.ctx_model_unchecked("字", None) is not None
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    assert G.ctx_model_unchecked("字", ("前", "后")) is None          # 闸关着不算没核
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
+    monkeypatch.setattr(G, "_ctx_model", lambda: (object(), set()))
+    assert G.ctx_model_unchecked("字", ("前", "后")) is None
