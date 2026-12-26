@@ -1,1 +1,0 @@
-- 新�疑问码 `excl_page_changed`（X08，优先级 4）：排除名单人裁行带 `page_sha256` 且与现行页图不符时退待审。新增 `guji_manager/exclusion_page.py` 作排除行页图摘要的唯一判断（`partition`/`effective_rows`/`changed_rows`）；`glyph_ledger.crosscheck`、`feedback/figures.figure_cells`、`feedback/exclusion_check.stale_by_binding` 可传 `sha_of`，规则行换图后不再排除、人裁行仍挡；没带摘要的行照旧。

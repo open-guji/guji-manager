@@ -2,6 +2,16 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.187] - 2026-12-26
+
+> 发版说明（GM2）：0.8.187 ＝ 0.8.186＋六笔，都有 Claude-Session 署名、作者明确：①GM4 land-web 归一键票按级别处理（c643f33a＋83f3c485），读回账补计「已同字框比不了」一类；②GM3 文意模型闸「已看过，维持现字」记录；③排除名单页图摘要 excl_page_changed（X08，CV0 排除名单按页图摘要生效要它先上线）及 ledger 对账／导出入口传 sha_of；④swap book-text 待审 0 条拦下。dev 上作者未认领的提交（f7b5fed6、05f87a4a 等）未带；「钉按 u 对回原格」检查放下一版。
+
+- 新�疑问码 `excl_page_changed`（X08，优先级 4）：排除名单人裁行带 `page_sha256` 且与现行页图不符时退待审。新增 `guji_manager/exclusion_page.py` 作排除行页图摘要的唯一判断（`partition`/`effective_rows`/`changed_rows`）；`glyph_ledger.crosscheck`、`feedback/figures.figure_cells`、`feedback/exclusion_check.stale_by_binding` 可传 `sha_of`，规则行换图后不再排除、人裁行仍挡；没带摘要的行照旧。
+- `swap book-text`：读到的待审条目是 0 条（多半没 `db pull` 条目文件）时不再只写一行提示，改为拦下（problems），干跑与实推数不再对不上（三国志01:33 干跑 □→字 3、实推填了 11 格待审首选字）；确无待审条目的册用 `GUJI_SWAP_PENDING_EMPTY_OK=理由` 放行。
+- 文意模型闸「已看过，维持现字」记录（GM3 12-26）：新增 `data/seen_keep/<ws>/seen_keep.tsv`（册、u、现字、看的人、依据、日期；不标 human、不算人裁）。闸读到同（书,册,u）且要落的字＝记录现字就放过，现字变了失效。先录史記 7 格、全唐文 7 格（用户已裁的 2 格不录；史記戍/戌 2 格挂待审，不录）。`cand_gate.ruled_cell` ＝ 用户裁过或已看过维持。
+- land-web：票字是本书归一表的键时（如殿本「內」→「内」），明确归一的键任何级别的票都写归一字、事件仍记原票字；暂不归一／拆判豁免的键，用户本人和会员票照原字落（只有原字在 book-text 码位表里、local_check 会拒时才剔那一格），读者票和 AI 票只剔那一格并点名，不标已消费；book-text 码位表读不到时按「当过」，由 local_check 拦（GM4 12-26，六本书只读干跑改写 0 格、被剔 0 条）。
+- land-web 读回账：「书文已是票字、但框／号比不了或对不上」的票原先没计入任何一类，读回报「裁定数对不上」（殿本 848、史記 29、全唐文 562，与 same_frame_bad 数完全相等）；现计入 skipped，账可平。书文、事件不变。
+
 ## [0.8.186] - 2026-12-26
 
 > 发版说明（GM2）：0.8.186 ＝ 0.8.185＋八笔，都有 Claude-Session 署名、作者明确：①删行闸累计检查（分几次小删）；窗口（最近 30 次提交）里没有已登记提交的表不做累计、只告警，登记点＝整表核过（GM4 复核）；②GM3 文意模型闸只对开放字对（戍戌、土士、傳傅、論諭）拦，其余只记日志；用户裁过的格不进闸（只认用户本人与会员票，普通读者票、非本人匿名号、已作废的不算；查不到库按没裁过算，宁可拦）；③land-web 启动自检文意模型模块与索引，**缺省只告警**，`GUJI_CTX_MODEL_REQUIRED=1` 要和 cv 升 v0.12.44＋`guji model fetch` 同批设，本版不设；④swap book-text「两半并一字」检查（汉书 18:2 志／言类），`GUJI_SWAP_HALF_OK="格=依据"` 点名放行。**dev 上未带**：作者未认领的提交（含 05f87a4a settle_sync 把 v=unrec 当最终答案——用户答复前别在 dev 检出上跑 pending-settle）、9b5ea041、6d01dc21 等。
