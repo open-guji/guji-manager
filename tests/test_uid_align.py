@@ -80,6 +80,7 @@ def test_tail_blank_retired_when_covered(tmp_path):
     # 旧 5:2:2 的位置被新格盖住 → 退役 u11，不拒
     r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, decided_u=set(), carded_u=set())
     assert r["probs"] == [] and r["tail_retired"] == [("5:2:2", 11)] and 11 in r["gone"]
+    assert not set(r["gone"]) & set(r["map_after"].values())      # 退役号不许还留在新账里
     # 有卡：照旧拒
     r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20]}, carded_u={11})
     assert any("没配上" in x for x in r["probs"])

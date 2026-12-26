@@ -9,6 +9,7 @@
 - MINOR（12-25，Model 线）：AI 文意判字（`text wenyi-batch gate`、`text near-wenyi agg`）多一道只拦不放的闸 `ctx_model_oppose`：cv 语料上下文模型（4b `context_layered` 同一份索引）以 ≥0.99 的把握选同组另一个字 → 不放、留待审。只管看上下文的近形组和混用字组，按刻形录的（刺剌、大太、官宮、侯候）不管。装的 cv 没有这个模型时不拦，stderr 说一次「没核」。`GUJI_CTX_MODEL_GATE=0` 关。依据：中心库已有的 AI 级裁定 7,491 格会拦 36 格，约 15 格确是错的。
 - PATCH（12-25，Model 线）：待审原因认 cv 疑问码 `ctx_oppose`（语料上下文强烈反对放行字、字形打平退回的格），归形近护栏 N01。
 - 语料上下文模型闸没核时（无前后文／模型没装）在文意批 gate.json 的行里留 ctx_model 字段并在汇总里报数，near-wenyi 汇总同样报数，事后查得出哪些格没过这道闸。
+- align-page（补登线，2efeba59）：□尾格退役的号不再被「保留格」留在新账，修后汉书 25:25、28:115 写后 verify 报「既退役又在用」；并加拒绝：计划里同一个号既要退役又留在新账就不写。
 - cv 钉升 v0.12.44（CV_PIN；Model）：第四步多一步 context_layered，拦错 ctx_oppose 缺省开，只退不放、不改字、不动人裁，约每册多退 1 格；从 cell_state、char_decide、group_decision 起步骤过期，出过 v0.1 的册不用重跑。
 
 ## [0.8.178] - 2026-12-25
