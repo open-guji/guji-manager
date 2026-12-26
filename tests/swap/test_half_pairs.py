@@ -25,3 +25,11 @@ def test_half_pairs_ignores_blank_deleted_and_same_char():
     rows = bt.cell_table_by_u(old, pack)
     kept = _doc([("2:5:3", "土", 88), ("2:5:4", "第", 90)])
     assert bt.half_pairs(rows, kept) == []                           # 删的是 □，不是半边字
+
+
+def test_pending_empty_problem_blocks_unless_waived(monkeypatch):
+    monkeypatch.delenv("GUJI_SWAP_PENDING_EMPTY_OK", raising=False)
+    assert "待审条目 0 条" in bt.pending_empty_problem()
+    monkeypatch.setenv("GUJI_SWAP_PENDING_EMPTY_OK", "本册确无待审")
+    assert bt.pending_empty_problem() is None
+    assert bt.pending_empty_note({}) and bt.pending_empty_note({"2:1:1": {}}) is None

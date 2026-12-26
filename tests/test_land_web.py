@@ -1074,3 +1074,40 @@ def test_reader_and_anon_votes_still_never_override_owner(monkeypatch):
     anon = _v(voter="0123456789abcdef", char="之", ts=4102444800000)
     item = {"id": "i1", "u": 19, "ver": 3, "state": "open"}
     assert L.classify(anon, "1", {"1"}, item, owner)                                            # 匿名号的票不落（不覆盖人裁）
+
+
+def test_text_char_for_norm_levels(monkeypatch):
+    """明确归一的键各级别都写归一字；暂不归一／拆判豁免的键：用户／会员票照原字落（原字过不了 local_check 才剔），读者／AI 票只剔这一格；force 表里的对按表归一。"""
+    from guji_manager.charnorm import CharNorm
+    from guji_manager import codepoint_canon as C
+    norm = CharNorm({"內": "内", "乙": "丙", "别": "別"})
+    monkeypatch.setattr(C, "hold_pairs", lambda: {("乙", "丙")})
+    monkeypatch.setattr(C, "force_pairs", lambda: frozenset())
+    for lvl in ("human", "reader", "ai"):
+        assert L.text_char_for_norm(norm, "內", lvl) == ("内", None)           # 殿本 54 册 59:9:8：不分级别写本书刻形
+        assert L.text_char_for_norm(norm, "天", lvl) == ("天", None)
+        assert L.text_char_for_norm(None, "內", lvl) == ("內", None)
+    assert L.text_char_for_norm(norm, "乙", "human") == ("乙", None)             # 用户本人点暂不归一的字：照旧落原字
+    assert L.text_char_for_norm(norm, "乙", "human", lc_keys=set()) == ("乙", None)
+    ch, why = L.text_char_for_norm(norm, "乙", "human", lc_keys={"乙"})            # 原字过不了 local_check：只剔这一格
+    assert ch == "乙" and why and "过不了 local_check" in why
+    for lvl in ("reader", "ai"):
+        ch, why = L.text_char_for_norm(norm, "乙", lvl)
+        assert ch == "乙" and why and "不能自动改写" in why
+    monkeypatch.setattr(C, "force_pairs", lambda: frozenset({("乙", "丙")}))      # 用户定过的对：书码位优先，人裁也归一
+    assert L.text_char_for_norm(norm, "乙", "human") == ("丙", None)
+
+
+def test_local_check_keys_respects_vols_and_null():
+    import json as _j
+    cp = {"default": {"别": "別", "晩": "晚"}, "books": {"TXT0001": {"_vols": ["05"], "别": None, "別": "别"}}}
+    class W:  # 假的 _git
+        pass
+    import guji_manager.land_web as M
+    old = M._git
+    M._git = lambda wt, *a: _j.dumps(cp)
+    try:
+        assert M.local_check_keys(None, "TXT0001", "05-x") == {"晩", "別"}
+        assert M.local_check_keys(None, "TXT0001", "06-x") == {"别", "晩"}
+    finally:
+        M._git = old

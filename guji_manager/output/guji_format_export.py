@@ -173,7 +173,8 @@ def main(argv=None) -> int:
     figure_alts, regions = {}, {}
     if a.format == "char-cord" and not a.no_figures:
         from ..feedback.figures import figure_cells, resolved_figure_regions
-        figure_alts = figure_cells(a.book)
+        from ..exclusion_page import default_sha_of
+        figure_alts = figure_cells(a.book, sha_of=default_sha_of())
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
     force_stack: set[str] = set()
     stack_notes: list = []

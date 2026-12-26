@@ -508,6 +508,19 @@ reasons:
     next: "CV2/Web：先查夹注并格、半格，再同 ref_ocr_diff"
 
   # ── X 复审与其他 ──────────────────────────────────────
+  excl_page_changed:
+    code: X08
+    category: review
+    route: human
+    owner: CV0
+    reviewer: human
+    priority: 4
+    label: 页图换过
+    hint: 这一格以前被人排除过，但所在页的原图换过了，请看一眼现在的图
+    ui: pick
+    detect: doubt excl_page_changed（cv v0.12.46：排除行带 page_sha256、与现行页图不符的人裁行；规则行摘要不符只是不再排除，不进待审）
+    legacy: {}
+    next: "网站人审：对着新图重新定字／仍是排除格就确认；GM2：名单里该行重盖章（exclusion_audit.stamp）或撤"
   ruling_conflict:
     code: X01
     category: review

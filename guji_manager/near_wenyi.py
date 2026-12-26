@@ -286,10 +286,10 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn
                 stat["未核邻格（邻格闸已开但没有邻格整理本字）"] += 1
             why = cand_gate.check_cell(value=top if maj else x["char"], ref=c.get("ref"), lib1=lib1, cand=c.get("cand", ""), nbr=c.get("nbr"), related=related,
                                        ref_src=c.get("ref_src"), policy=True, book_id=c.get("book_id"), around=(c.get("L"), c.get("R")),
-                                       ruled=(lambda c=c: ruled_fn(c)) if ruled_fn else False)
+                                       ruled=(lambda c=c: ruled_fn(c, x["char"])) if ruled_fn else False)
             if not why:
                 ctx_log = cand_gate.ctx_model_check(top if maj else x["char"], c.get("L"), c.get("R"),
-                                                    ruled=(lambda c=c: ruled_fn(c)) if ruled_fn else False)[1]      # 只记日志的命中，和 hold 分开
+                                                    ruled=(lambda c=c: ruled_fn(c, top if maj else x["char"])) if ruled_fn else False)[1]      # 只记日志的命中，和 hold 分开
                 if ctx_log:
                     stat["语料上下文模型只记日志（字对没开放，不拦）"] += 1
             if not why and cand_gate.ctx_model_unchecked(top if maj else x["char"], (c.get("L"), c.get("R"))):
@@ -375,7 +375,7 @@ def cmd_agg(a) -> int:
     for f in sorted((d / "out").glob("*.json")):
         outs[f.name[0]] += json.loads(f.read_text(encoding="utf-8"))
     _ws = getattr(a, "ws", None)
-    ruled_fn = (lambda c: cand_gate.user_ruled(_ws, c.get("vol"), c.get("u"))) if _ws else None
+    ruled_fn = (lambda c, ch: cand_gate.ruled_cell(_ws, c.get("vol"), c.get("u"), ch)) if _ws else None
     if not _ws:
         print("⚠ near-wenyi agg 没给 --ws：文意模型闸查不了「用户裁过的格不进闸」（按没裁过算）", file=sys.stderr)
     rows, stat = gate_rows(ctx, outs, lambda g: g in majority.GROUPS, ruled_fn)
