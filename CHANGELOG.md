@@ -6,7 +6,7 @@
 
 > 发版说明（GM2）：0.8.185 ＝ 0.8.184＋四笔。①`launch prepare` 对 book-text 里已有的章（或读不到 book-text）缺省拒绝重出 v0.1，防止已上站的实字被出成 □；带 `--republish-keep-text` 才重出，且保留书文现字（补落线，CV0 要求）。②③④variants／reasons 三笔（0119e1fc、2d1574ce、a6b462f2）：N01 疑问码与 cv 对齐、四个只读检查和 review/reasons 读形近边时排除 never_only 边。这三笔**原作者未认领，由 CV0／CV3／CV4 与发版线复核**；pair_clf_oppose、no_exemplar 两个闸仍保持关闭。未带 dev 上其余未认领提交（含 9b5ea041 的 pair_clf 守卫）。
 
-- launch prepare（launch/v01.py）：该册 book-text 已有这一章（发布过）或读不到 book-text 时，缺省拒绝重出 v0.1（「没依据的 AI 字」会把已发布实字出成 □、整章替换）；带 --republish-keep-text 才重出：书文实字不改包、只记 keep_text_unbacked_ai.tsv 待挂待审卡，书文 □ 的格照旧；未验收 pair_clf 同样不动已发布实字。脉经 4 册（已上站）干跑：旧行为 123 格实字出 □，新 0（GM2 12-26，CV0 补依据到期核查）。
+- launch prepare（launch/v01.py）：该册 book-text 已有这一章（发布过）或读不到 book-text 时，缺省拒绝重出 v0.1（「没依据的 AI 字」会把已发布实字出成 □、整章替换）；带 --republish-keep-text 才重出：书文实字不改包、只记 keep_text_unbacked_ai.tsv 待挂待审卡，书文 □ 的格照旧
 - fix(variants)：round_check、frame_char_check、review causes／verdict_view 读形近边时排除 never_only 边（a6b462f2）；review/reasons 用 variant_edge 排除 never_only 边（2d1574ce）；N01 near_form_guard 的疑问码与 cv 对齐（0119e1fc）。
 
 ## [0.8.184] - 2026-12-26
