@@ -197,9 +197,10 @@ def central_rows(ws: str, book: str) -> list[dict] | None:
         return None
 
 
-def main_block(books, *, what: str, load, ws: str) -> None:
+def main_block(books, *, what: str, load, ws: str, pages: set[int] | None = None) -> None:
     """换包／落书文前：现行 main 包存包时的快照对当下决定表再核一遍；人裁晚于产物且没体现就停（GUJI_ALLOW_STALE_HUMAN=<理由> 放行）。
     ``load(册)``＝现行 main 包的 manifest（取不到返回 None），``ws``＝工作区名（都由调用方给：这个模块不 import datastore，免得拉进 import 环）。
+    pages＝页单换包的范围：范围外页的人裁新旧不拦（后汉书 29:126 被 12、110、129 页误拦，GM2 12-26）。
     没查成（旧包没快照、读不到决定表）只打印「没查」，不当通过也不拦（旧 main 包都没快照，拦了没法换包）。"""
     import os
     import sys
@@ -211,7 +212,7 @@ def main_block(books, *, what: str, load, ws: str) -> None:
             man = load(b)
         except BaseException:  # noqa: BLE001
             continue
-        res = live((man or {}).get("page_check"), central_rows(ws, b))
+        res = live((man or {}).get("page_check"), central_rows(ws, b), pages=pages)
         if res["status"] == "stale":
             bad.append(f"{b}：{res['msg']}")
         elif res["status"] == "unchecked":
