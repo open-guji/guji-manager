@@ -214,3 +214,54 @@ def test_closure_mismatches_canon_variant_listed_apart(tmp_path):
                 _ev("vol02:22:4:21", {"v": "confirm", "shape": "璹"}, 2)])
     got = closure_mismatches("vol02", [22], st, log)
     assert [(m["id"], m["kind"]) for m in got] == [("vol02:22:4:20", "canon"), ("vol02:22:4:21", "main")]
+
+
+def test_closure_mismatches_excludes_never_only_edges(tmp_path):
+    """仅含 NEVER_SOURCES 的风险边（侯/候、揚/楊、㐊/㐋）不归 canon，留在 main；真实异体（爲/為、晩/晚）仍为 canon。"""
+    import pytest
+    from open_guji_cv.core.spec import page_key
+    from open_guji_cv.products.kinds.recog import ColumnAdmit, PageAdmit
+    from open_guji_cv.products.store import ProductStore
+    from guji_manager.review import verdict_view as vv
+
+    try:
+        from guji_manager._cv import variant_edge
+    except (ImportError, AttributeError):
+        pytest.skip("装的 cv 无 variant_edge")
+
+    for a, b in (("侯", "候"), ("揚", "楊"), ("㐊", "㐋")):
+        assert variant_edge(a, b).never_only
+        assert vv._is_variant(a, b) is False and vv._is_variant(b, a) is False
+    for a, b in (("爲", "為"), ("晩", "晚")):
+        ve = variant_edge(a, b)
+        assert ve.has_edge and not ve.never_only
+        assert vv._is_variant(a, b) is True and vv._is_variant(b, a) is True
+
+    pairs = [("侯", "候", "main"), ("揚", "楊", "main"), ("㐊", "㐋", "main"),
+             ("爲", "為", "canon"), ("晩", "晚", "canon")]
+    st = ProductStore(tmp_path / "products")
+    recs = [_rec(f"vol02:22:4:{i}", i, admit=True, char=admit_c) for i, (_, admit_c, _) in enumerate(pairs, 1)]
+    st.write("vol02", "seed_admit", page_key(22),
+             {"seed_admit": PageAdmit(page=22, columns=[ColumnAdmit(col=4, chars=recs)])})
+    log = EventLog(tmp_path / "ev")
+    log.append([_ev(f"vol02:22:4:{i}", {"v": "confirm", "shape": shape_c}, i) for i, (shape_c, _, _) in enumerate(pairs, 1)])
+    got = closure_mismatches("vol02", [22], st, log)
+    assert [(m["shape"], m["char"], m["kind"]) for m in got] == pairs
+
+
+def test_is_variant_falls_back_when_variant_edge_missing(monkeypatch):
+    from guji_manager import _cv
+    from guji_manager.review import verdict_view as vv
+
+    monkeypatch.delitem(_cv.__dict__, "variant_edge", raising=False)
+    monkeypatch.delitem(_cv.__dict__, "are_variants", raising=False)
+
+    def no_ve(name):
+        if name == "are_variants":
+            return lambda a, b: {a, b} == {"爲", "為"}
+        raise AttributeError(name)
+
+    monkeypatch.setattr(_cv, "__getattr__", no_ve)
+    assert vv._is_variant("爲", "為") is True
+    assert vv._is_variant("侯", "候") is False
+

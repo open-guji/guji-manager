@@ -114,8 +114,9 @@ def cause_of(char: dict, aligned: dict | None, coord: dict | None, col_fallback:
 
 def _variants(a: str, b: str) -> bool:
     try:
-        from .._cv import are_variants
-        return are_variants(a, b)
+        from .reasons import _default_are_variants
+        fn = _default_are_variants()
+        return bool(fn and fn(a, b))
     except Exception:  # noqa: BLE001 —— 异体表读不到就不判 B，落到后面的码
         return False
 

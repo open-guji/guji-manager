@@ -65,3 +65,40 @@ def test_self_match_machine_does_not_count_as_evidence():
     assert f.verdict("害", "", "永") == "weak"
     # 自证读成空、整理本同字 → ok（靠整理本）
     assert f.verdict("害", "", "害") == "ok"
+
+
+def test_same_char_excludes_never_only_edges():
+    """仅含 NEVER_SOURCES 的风险边（侯/候、揚/楊、㐊/㐋）不算同字，真实异体（爲/為、晩/晚）保留。"""
+    import pytest
+
+    try:
+        from guji_manager._cv import variant_edge
+    except (ImportError, AttributeError):
+        pytest.skip("装的 cv 无 variant_edge")
+
+    for a, b in (("侯", "候"), ("揚", "楊"), ("㐊", "㐋")):
+        assert variant_edge(a, b).never_only
+        assert f.same_char(a, b) is False and f.same_char(b, a) is False
+        assert f.verdict(a, b, b) == "mismatch"
+    for a, b in (("爲", "為"), ("晩", "晚")):
+        ve = variant_edge(a, b)
+        assert ve.has_edge and not ve.never_only
+        assert f.same_char(a, b) is True and f.same_char(b, a) is True
+        assert f.verdict(a, b, b) == "ok"
+
+
+def test_same_char_falls_back_when_variant_edge_missing(monkeypatch):
+    from guji_manager import _cv
+
+    monkeypatch.delitem(_cv.__dict__, "variant_edge", raising=False)
+    monkeypatch.delitem(_cv.__dict__, "are_variants", raising=False)
+
+    def no_ve(name):
+        if name == "are_variants":
+            return lambda a, b: {a, b} == {"爲", "為"}
+        raise AttributeError(name)
+
+    monkeypatch.setattr(_cv, "__getattr__", no_ve)
+    assert f.same_char("爲", "為") is True
+    assert f.same_char("侯", "候") is False
+

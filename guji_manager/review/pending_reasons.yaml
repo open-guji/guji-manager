@@ -266,7 +266,7 @@ reasons:
     label: 形近字
     hint: 有长得很像的字（十士、西酉…），要结合前后文看
     ui: pick
-    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）；疑问码 iron_near_pair（cv v0.12.16 铁形近对降级，evidence.iron_near_pair={partner,gap,ref}）直接算；疑问码 ctx_oppose（cv 4b 语料上下文模型以 ≥0.99 的把握选同组另一字、两字字形分差 ≤0.01，evidence.ctx_oppose={char,p,gap,ctx,seen}）直接算
+    detect: guard=conflict/never_match，或参校字与机器字／库候选前三构成手工形近表（cv NEVER_MATCH_FAMILIES）里的一对；仅疑问码 near_form（家族字碰巧在候选里）不算（A24 N01 深挖 11-06）；疑问码 iron_near_pair（cv v0.12.16 铁形近对降级，evidence.iron_near_pair={partner,gap,ref}）、ctx_oppose（cv 4b 语料上下文模型以 ≥0.99 的把握选同组另一字、两字字形分差 ≤0.01，evidence.ctx_oppose={char,p,gap,ctx,seen}）、near_agree_conflict、pair_clf_opposite、pair_clf_oppose、no_exemplar（与 cv char_decide_reasons._near_form 对齐）直接算
     legacy: {cls: [near_form], cause: [C], taxonomy: [Z4], v2: "N 形近护栏拦下"}
     next: "CV4：同字组流程；出现 ≥3 次的形近对做专门判别器；其余人裁"
 

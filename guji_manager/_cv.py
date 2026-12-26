@@ -300,6 +300,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "are_variants": ("variants", "are_variants"),
     "variants_of": ("variants", "variants_of"),
     "edge_tier": ("variants", "edge_tier"),
+    "variant_edge": ("variants", "variant_edge"),
     "NotFound": ("errors", "NotFound"),
     "colgeom_stamp": ("eval.colgeom", "stamp"),
     "enrich_events": ("feedback.anchor", "enrich_events"),
