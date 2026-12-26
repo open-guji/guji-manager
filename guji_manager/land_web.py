@@ -2244,7 +2244,7 @@ def undo_gate(p: dict, undo: dict, cur: str | None, others: list[dict]) -> str:
 
 
 def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path, *, note: str = "整簇点选已被撤销，请再看一次",
-                 src: str = "script:pair-undo", cands: dict | None = None) -> list[dict]:
+                 src: str = "script:pair-undo", cands: dict | None = None, expect_u: dict | None = None) -> list[dict]:
     """整簇撤销后把待审卡重开：对每格 ``guji pending add --recheck --recheck-intent ask_again``（备注「整簇点选已被撤销」），再 db sync。
     已经是开着的复审卡就跳过（幂等）。在 root 下建干净的本地工作区（只拉册配置与该册待审清单）。"""
     import subprocess
@@ -2279,6 +2279,7 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
                 continue
             r = run("pending", "add", vol, a, "-w", str(wsd), "--text-id", text_id, "--chapter", vol.zfill(3), "--recheck", "--recheck-intent", "ask_again",
                     "--note", note, "--src", src,
+                    *(["--expect-u", f"{a}={(expect_u or {})[(v, a)]}"] if (expect_u or {}).get((v, a)) is not None else []),   # 账里该格的 u 对不上就拒开（防旧址指错格，GM4 12-26）
                     *[x for c in (((cands or {}).get((v, a)) or "") if isinstance((cands or {}).get((v, a)), str) else ()) for x in ("--cand", c)],
                     *(["--cand-by", "GM4：候选＝书文现字（cv 没算 3c 候选，点选页点了『都不是／看不清／切分』的格补挂）"] if (cands or {}).get((v, a)) else []))
             out.append({"vol": v, "cell": a, "ok": r.returncode == 0, "why": (r.stderr or r.stdout)[-120:] if r.returncode else "已重开"})
