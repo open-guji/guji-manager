@@ -63,6 +63,7 @@ class PendingReason(str, Enum):
     REF_FINAL_DIFF = "ref_final_diff"    # P02 文本对位没给标签、整理本字只来自坐标对位，机器字≠参校字；旧名 ref_mismatch
     RULING_CONFLICT = "ruling_conflict"
     AI_PIN_ALONE = "ai_pin_alone"   # X07 2026-12-22：夹注半格 AI 级钉无第二证据，退待审（CV4 写）
+    EXCL_PAGE_CHANGED = "excl_page_changed"   # X08 2026-12-26：排除名单里人裁过的格，所在页原图换过（page_sha256 不符），退待审（CV0 v0.12.46 写疑问码）
     VISION_FLAGGED = "vision_flagged"
     MACHINE_CHANGED = "machine_changed"
     RECHECK = "recheck"

@@ -9,7 +9,7 @@ from .._cv import bindings_usable as usable
 
 
 def stale_by_binding(book: str, bindings: dict[str, dict],
-                     path: str | Path | None = None) -> list[dict]:
+                     path: str | Path | None = None, sha_of=None) -> list[dict]:
     """人裁排除名单里「当时那格已经不是现在这格」的条目（GUJI-659，D3）。
 
     名单按实例 id 记，不带锚；重切之后同一个编号可能是另一块图。条目带 `source_event`
@@ -21,7 +21,12 @@ def stale_by_binding(book: str, bindings: dict[str, dict],
     `bindings` 是 `feedback.bindings.book_bindings(book)` 的结果（`{event_id: 行}`）。
     """
     out = []
-    for iid, r in sorted(load_exclusions(path).items()):
+    rows = load_exclusions(path)
+    if sha_of is not None:      # 页图换过的规则行不再排除；人裁行仍在（退待审，疑问码 excl_page_changed）
+        from ..exclusion_page import effective_rows
+        keep = {id(r) for r in effective_rows(rows.values(), sha_of)}
+        rows = {k: r for k, r in rows.items() if id(r) in keep}
+    for iid, r in sorted(rows.items()):
         if r.get("origin") != "human" or not iid.startswith(book + ":"):
             continue
         row = bindings.get(r.get("source_event") or "")

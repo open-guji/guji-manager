@@ -560,6 +560,7 @@ def gap_of(c: Cell, x: Context) -> str:
 
 RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.STAGE_MISSING: lambda c, x: bool(gap_of(c, x)),
+    R.EXCL_PAGE_CHANGED: lambda c, x: "excl_page_changed" in c.codes,
     R.RULING_CONFLICT: lambda c, x: "src_code_conflict" in c.codes,
     R.AI_PIN_ALONE: lambda c, x: "ai_pin_alone" in c.codes,
     R.VISION_FLAGGED: lambda c, x: "vision_flag" in c.codes,
