@@ -33,6 +33,7 @@ import datetime
 import json
 import os
 import random
+import difflib
 import re
 import shutil
 import subprocess
@@ -1421,6 +1422,11 @@ def emptied_columns(old_char: dict | None, new_char: dict) -> list[str]:
     for (pg, cn), cs in sorted(o.items()):
         real = [c for c in cs if c and c not in ("□", "〓", "▣")]
         if pg in pages_new and (pg, cn) not in n and len(cs) >= 5 and len(real) >= 3:
+            # 整页列号差一列（按页对齐后书文第 7 列＝包第 6 列，后汉书 28:115）：这列的字在同页别的新列里整串还在，不算切没
+            _s = "".join(real)
+            if any(difflib.SequenceMatcher(None, _s, "".join(c for c in ncs if c and c not in ("□", "〓", "▣")), autojunk=False).ratio() >= 0.8
+                   for (npg, _nc), ncs in n.items() if npg == pg):
+                continue
             out.append(f"{pg}:{cn}（旧 {len(cs)} 格含 {len(real)} 字）")
     return out
 
