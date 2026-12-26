@@ -906,3 +906,63 @@ def test_solo_gate_doubt_codes_are_accepted_like_other_4c_codes():
     for code in ("solo_coord_dissent", "solo_self_exemplar", "solo_circle_rival"):
         c = Cell(id="v:1:1:1", char="宋", ref="宋", cands=[["宋", 0.5], ["○", 0.49]], doubts=[code])
         assert _cls([c]) == [R.LIB_UNRECOGNIZED], code
+
+
+def test_default_are_variants_excludes_never_only_edges():
+    """对齐 cv 9ae3d5c char_decide_reasons._are_variants：仅含 NEVER_SOURCES 的风险边不算异体，真实多源异体不变。"""
+    from guji_manager.review import reasons as rs
+    fn = rs._default_are_variants()
+    assert fn is not None
+    try:
+        from guji_manager._cv import variant_edge
+    except (ImportError, AttributeError):
+        pytest.skip("装的 cv 无 variant_edge")
+    for a, b in (("侯", "候"), ("揚", "楊"), ("㐊", "㐋"), ("㒨", "𠑗")):
+        ve = variant_edge(a, b)
+        assert ve.has_edge and ve.never_only, (a, b, ve)
+        assert fn(a, b) is False and fn(b, a) is False, (a, b)
+    for a, b in (("爲", "為"), ("晩", "晚"), ("裡", "裏")):
+        ve = variant_edge(a, b)
+        assert ve.has_edge and not ve.never_only, (a, b, ve)
+        assert fn(a, b) is True and fn(b, a) is True, (a, b)
+
+    # 下游口径：ref_ocr_kind、lib_unrecognized_kind、_variant_with_ref、_equiv_in_lib（即使未传 edge_tier）
+    ctx = rs.Context(are_variants=fn)
+    c_risk = Cell(id="1:1:1:1", char="候", ref="侯", cands=[("候", 0.98)])
+    assert rs.ref_ocr_kind(c_risk, ctx) != "codepoint"
+    assert rs._variant_with_ref(c_risk, ctx) is False
+    assert rs._equiv_in_lib(c_risk, rs.Context(are_variants=fn, lib_own=lambda ch: 10 if ch == "候" else 0)) is None
+    c_unrec_risk = Cell(id="1:1:1:2", char="侯", ref="侯", cands=[("侯", 0.98), ("候", 0.975)])
+    assert rs.lib_unrecognized_kind(c_unrec_risk, ctx) == "near_rival"
+
+    c_real = Cell(id="1:1:1:3", char="為", ref="爲", cands=[("為", 0.98)])
+    assert rs.ref_ocr_kind(c_real, ctx) == "codepoint"
+    assert rs._variant_with_ref(c_real, ctx) is True
+    assert rs._equiv_in_lib(c_real, rs.Context(are_variants=fn, lib_own=lambda ch: 10 if ch == "為" else 0)) == "為"
+    c_unrec_real = Cell(id="1:1:1:4", char="爲", ref="爲", cands=[("爲", 0.98), ("為", 0.975)])
+    assert rs.lib_unrecognized_kind(c_unrec_real, ctx) == "clear"
+
+
+def test_default_are_variants_falls_back_safely(monkeypatch):
+    """旧 cv 无 variant_edge 时退回 are_variants；都取不到时返回 None。"""
+    from guji_manager import _cv
+    from guji_manager.review import reasons as rs
+
+    sentinel = lambda a, b: {a, b} == {"爲", "為"}
+    monkeypatch.delitem(_cv.__dict__, "variant_edge", raising=False)
+    monkeypatch.delitem(_cv.__dict__, "are_variants", raising=False)
+
+    def no_ve(name):
+        if name == "are_variants":
+            return sentinel
+        raise AttributeError(name)
+
+    monkeypatch.setattr(_cv, "__getattr__", no_ve)
+    assert rs._default_are_variants() is sentinel
+
+    def no_both(name):
+        raise AttributeError(name)
+
+    monkeypatch.setattr(_cv, "__getattr__", no_both)
+    assert rs._default_are_variants() is None
+
