@@ -63,9 +63,12 @@ def _fold(c: str) -> str:
 
 def _in_ctx(v: str, ctx: set[str], norm=None) -> bool:
     """放行字是否在本格对照字里。先按本书码位表归一两边（norm＝CharNorm.canon；书级码位归一不算候选外，如三国志 别→別），再折繁简。"""
+    if v in ctx or _fold(v) in {_fold(c) for c in ctx}:   # 先不归一比一次：码位表可把 戶→戸，而 户（丶头）与 戶 本是繁简（全唐文户戸刻形，12-27 误报 23 格）
+        return True
     if norm is not None:
         v, ctx = norm(v) or v, {norm(c) or c for c in ctx}
-    return v in ctx or _fold(v) in {_fold(c) for c in ctx}
+        return v in ctx or _fold(v) in {_fold(c) for c in ctx}
+    return False
 
 
 def ai_confirms(rows: list[dict]) -> list[dict]:
