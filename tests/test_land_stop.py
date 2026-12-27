@@ -145,12 +145,11 @@ def test_frame_check_cases(monkeypatch):
 
 
 def test_ai_allowed_only_for_page_reviewed_vols(tmp_path, monkeypatch):
-    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；环境开关 GUJI_LAND_STOP_AI 不再有用；名单内的页仍由 check 先挡。"""
+    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；名单内的页仍由 check 先挡。"""
     f = tmp_path / "核过.tsv"
     f.write_text("书\tws\t册\t依据\n脉经\t99k3i35yww\t1\tx\n脉经\t99k3i35yww\t06\tx\n", encoding="utf-8")
     monkeypatch.setattr(LS, "REVIEWED_F", f)
     monkeypatch.setenv("GUJI_LAND_STOP", "list")
-    monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
     assert LS.ai_allowed() is False                               # 没给书册：不放
     assert LS.ai_allowed(MJ, "1") and LS.ai_allowed(MJ, "6")      # 脉经 1、6 册核过
     assert not LS.ai_allowed(MJ, "5")                             # 第 5 册没核
