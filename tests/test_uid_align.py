@@ -262,3 +262,19 @@ def test_real_char_cell_gets_new_number_when_old_number_tail_retired(tmp_path):
     r = plan(led, 5, bt, pk, cut_boxes={"5:1:1": [0, 15, 12, 20], "5:2:2": [0, 60, 10, 10]}, decided_u=set(), carded_u=set())
     assert r["probs"] == [], r["probs"]
     assert 11 in r["gone"] and r["map_after"].get("5:2:2") not in (None, 11)
+
+
+def test_alias_replacements_drop_retired_u():
+    """align-page 退役的 u 若在别名行里，重登别名行只留主行还在用的 u（后汉书 24:142、三国志 01:92，12-27）。"""
+    from types import SimpleNamespace
+    from guji_manager.uid import cli
+    led = SimpleNamespace(book="9", lines=[
+        {"page": "5", "view": "alt_base", "for_sha": "S", "id": "uid-9-p0005-x-alt_base", "ts": "2026-12-16T00:00:00Z",
+         "map": {"9:5:1:1": 11, "9:5:1:2": 12}, "boxes": {"9:5:1:1": [0, 0, 1, 1], "9:5:1:2": [0, 1, 1, 1]}},
+        {"page": "5", "view": "alt_cand", "for_sha": "S", "id": "uid-9-p0005-y-alt_cand", "ts": "2026-12-16T00:00:00Z", "map": {"9:5:1:1": 11}},
+        {"page": "6", "view": "alt_base", "for_sha": "T", "id": "z", "ts": "2026-12-16T00:00:00Z", "map": {"9:6:1:1": 99}},
+    ])
+    out = cli._alias_replacements(led, 5, {"map_after": {"1:1": 11}})
+    assert len(out) == 1 and out[0]["view"] == "alt_base" and out[0]["map"] == {"9:5:1:1": 11}
+    assert out[0]["boxes"] == {"9:5:1:1": [0, 0, 1, 1]} and out[0]["for_sha"] == "S" and out[0]["id"] != led.lines[0]["id"]
+    assert cli._alias_replacements(led, 5, {"map_after": {"1:1": 11, "1:2": 12}}) == []

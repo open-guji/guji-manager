@@ -362,12 +362,46 @@ def cmd_align_page(a) -> None:
         return
     bak = led.path.with_name(led.path.name + ".bak-align-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
     shutil.copy2(led.path, bak)
-    led.append(pl["lines"])
+    led.append(pl["lines"] + _alias_replacements(led, a.page, pl))
     errs = verify(Ledger.load(a.book))
     back = (Ledger.load(a.book).page(a.page) or {}).get("map") == {f"{led.book}:{k}": v for k, v in pl["map_after"].items()}
     print(json.dumps({"写": 1, "备份": str(bak), "退回": f"cp {bak} {led.path}", "verify": errs[:5], "读回一致": back}, ensure_ascii=False))
     if errs or not back:
         sys.exit(1)
+
+
+def _alias_replacements(led, page: int, pl: dict) -> list[dict]:
+    """align-page 写主行后，同页别名行（alt_base／alt_cand，``view``）里引用了这次退役的 u 的，重登一行盖过它：
+    只留主行还在用的 u（别名行的 u 必须都是同页主行在用的，``verify``；后汉书 24:142、三国志 01:92 写完 verify 报错，GM2 12-27）。
+    主行不动；别名行不发号。同页同种同 for_sha 已有更新的别名行时旧的不再核（ledger.verify 的取代规则）。"""
+    import datetime as _dt
+    import hashlib
+    main_u = {int(u) for u in pl["map_after"].values()}
+    latest: dict[tuple, dict] = {}
+    for d in led.lines:
+        if d.get("view") and int(d.get("page", -1)) == int(page):
+            latest[(d.get("view"), d.get("for_sha"))] = d
+    out = []
+    now = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for (view, for_sha), d in latest.items():
+        keep = {k: u for k, u in (d.get("map") or {}).items() if int(u) in main_u}
+        if len(keep) == len(d.get("map") or {}):
+            continue
+        n = dict(d)
+        n["map"] = keep
+        if isinstance(d.get("boxes"), dict):
+            n["boxes"] = {k: v for k, v in d["boxes"].items() if k in keep}
+        if isinstance(d.get("chars"), dict):
+            n["chars"] = {k: v for k, v in d["chars"].items() if k in keep}
+        n["ts"] = now
+        n["src"] = "align-page-alias"
+        n["by"] = "GM2"
+        n["via"] = {"view": len(keep), "dropped": len(d.get("map") or {}) - len(keep)}
+        n["why"] = "align-page 退役了别名行引用的 u，重登别名行只留主行还在用的 u"
+        h = hashlib.sha256(json.dumps([for_sha, keep, view, "alias"], ensure_ascii=False).encode()).hexdigest()[:12]
+        n["id"] = f"uid-{led.book}-p{int(page):04d}-{h}-{view}"
+        out.append(n)
+    return out
 
 
 def _decided_and_cards(book: str, us: list[int]):
