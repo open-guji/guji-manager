@@ -130,7 +130,30 @@ def main(argv=None) -> int:
     if a.only and not results:
         print(f"::warning title=待审对账没找到工作区::--only {a.only} 在 {a.ws_root} 下没匹配到任何中心库工作区（本轮没对账）", flush=True)
     report(results)
+    after_settle(results, a.dry_run)
     return 1 if any(r[1] == "fail" for r in results) else 0
+
+
+def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None) -> None:
+    """对账后：①标了条目的书刷一遍看板待审数（``guji progress-sync --fix --pending-only --book``，原先跟在执行方 runner 的对账后面，
+    0.8.194 撤了 runner 对账后由这里接）；②每轮写一行 job_heartbeat（task=pending-settle／progress-sync：时间、版本、标了几条、
+    几个工作区失败），不登录机器也看得见。干跑不刷看板、不写 progress-sync 心跳，对账心跳照写（标注干跑）。GM2 12-27"""
+    if beat is None:
+        from guji_manager.heartbeat import heartbeat as beat
+    marked = [(ws, msg) for ws, st, msg in results if st == "ok" and msg.startswith("标 resolved")]
+    n = sum(int(msg.split()[2]) for _, msg in marked)
+    fails = sum(1 for _, st, _ in results if st == "fail")
+    skips = sum(1 for _, st, _ in results if st == "skip")
+    beat("pending-settle", f"{len(results)} 个工作区，标 resolved {n} 条，失败 {fails}，跳过 {skips}", dry_run=dry_run)
+    if dry_run or not marked:
+        return
+    bad = []
+    for ws, _ in marked:
+        r = run(["guji-manager", "progress-sync", "--fix", "--pending-only", "--book", ws], text=True, capture_output=True)
+        if r.returncode:
+            bad.append(ws)
+            print(f"::warning title=看板待审数刷新失败 {ws}::{(r.stdout + r.stderr)[-200:]}", flush=True)
+    beat("progress-sync", f"待审数刷新 {len(marked) - len(bad)}/{len(marked)} 个工作区" + (f"；失败 {','.join(bad)}" if bad else ""))
 
 
 if __name__ == "__main__":

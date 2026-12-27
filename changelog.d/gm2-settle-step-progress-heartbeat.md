@@ -1,0 +1,1 @@
+- 收单侧对账步（scripts/settle_step.py）对账后接手两件事：标了条目的书跑 `guji-manager progress-sync --fix --pending-only --book <ws>` 刷看板待审数（原先跟在执行方 runner 的对账后面，0.8.194 撤了那段）；每轮写 job_heartbeat（task=pending-settle：工作区数、标 resolved 条数、失败、跳过；task=progress-sync：刷新几个）。干跑只写对账心跳（标「干跑」）。collect-all.yml 的「待审对账」步仍是 if:false，由 GM4 在 dry_run 核对后放开。
