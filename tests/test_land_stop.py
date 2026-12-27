@@ -589,3 +589,12 @@ def test_registry_union_with_legacy(tmp_path, monkeypatch):
     LS._cache.clear()
     _, _, err = LS.load()
     assert err and "不认识的状态" in err
+
+
+def test_registry_smoke_real_file_loads(monkeypatch):
+    """仓里真实的账校准登记表能读、状态都认识、与旧三份名单逐项一致（切换期对账；切换后旧名单撤掉时这条随之改）。"""
+    from guji_manager import account_registry as R
+    pages, us = R.load(R.REGISTRY_F)
+    assert pages and us
+    p = R.parity()
+    assert not (p["页_只在旧"] or p["页_只在新"] or p["u_只在旧"] or p["u_只在新"])
