@@ -111,30 +111,78 @@ def due_only(ws: str, vols: dict) -> tuple[dict, int]:
     return out, dropped
 
 
-def land_rows(a, ts: str, now: datetime) -> list[dict]:
-    """落地缺口／待落滞留／暂缓年龄：GM2 的 compare（需要本机能读 book-text 与 D1，Ops 服务器有）→ gm3_metrics.ai_gap_adapter。"""
+def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
+    """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
     from guji_manager.decision_ai_gap import compare
-    gap = {}
-    root = Path(getattr(a, "land_root", None) or Path.home() / "land-web")
-    for ws in a.ws:       # 一本一本来：compare 只部分克隆当册 char.json，不整本装进内存
-        r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
-        r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
-        gap[r.get("ws") or ws] = r
+    r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
+    r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
-    out = gm.ai_gap_adapter(gap, ts, now, hold_batches=pats)
-    for ws in a.ws:       # 用户裁定被盖掉：用户本人最新一条裁定（含 reader 级本人票、对话代写批）≠ 书文现字
-        try:
-            out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
-        except BaseException as e:  # noqa: BLE001
-            if isinstance(e, KeyboardInterrupt):
-                raise
-            out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
+    del r
+    try:
+        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    return out
+
+
+def land_child_main(a) -> int:
+    """子进程入口：--land-child WS --child-out FILE。写 jsonl，最后一行 {"_peak_mb": …}。"""
+    import resource
+    now = datetime.fromisoformat(a.now.replace("Z", "+00:00")) if a.now else datetime.now(timezone.utc)
+    ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    root = Path(getattr(a, "land_root", None) or Path.home() / "land-web")
+    rows = land_rows_one(a, a.land_child, ts, now, root)
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+    with open(a.child_out, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"_peak_mb": peak}) + "\n")
+    return 0
+
+
+def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: int = 2400) -> list[dict]:
+    """落地缺口／待落滞留／暂缓年龄／用户裁定被盖：每本书开一个子进程（12-27：一进程跑八本峰值 1.7G，执行机总共 7.7G、:37 还有 5G 的渲染，被杀的先是夜跑）。
+    某本书子进程失败或被杀只记进 failed["<ws>:land"]（RUN_STATUS 如实写），不影响别的书；峰值内存记进 detail。"""
+    import subprocess
+    failed = failed if failed is not None else {}
+    out, peaks = [], {}
+    for ws in a.ws:
+        with tempfile.TemporaryDirectory() as td:
+            of = Path(td) / "o.jsonl"
+            argv = [sys.executable, str(Path(__file__).resolve()), "--land-child", ws, "--child-out", str(of), "--now", ts,
+                    "--state-dir", str(a.state_dir), "--out-dir", str(a.out_dir)]
+            for k in ("land_root", "book_text_url", "hold_file"):
+                if getattr(a, k, None):
+                    argv += ["--" + k.replace("_", "-"), str(getattr(a, k))]
+            try:
+                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                failed[f"{ws}:land"] = f"超时 {timeout_s}s"
+                continue
+            if cp.returncode != 0:
+                why = f"被信号 {-cp.returncode} 杀（多半内存）" if cp.returncode < 0 else f"退出码 {cp.returncode}"
+                failed[f"{ws}:land"] = (why + "：" + (cp.stderr or "").strip().splitlines()[-1:][0] if (cp.stderr or "").strip() else why)[:300]
+                continue
+            for ln in of.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                r = json.loads(ln)
+                if "_peak_mb" in r:
+                    peaks[ws] = r["_peak_mb"]
+                else:
+                    out.append(r)
+    hold_file = getattr(a, "hold_file", None)
+    pats = gm.load_hold_file(hold_file) if hold_file else []
     if pats:
         import re
         m = re.search(r"^#\s*since:\s*(\d{4}-\d{2}-\d{2})", Path(hold_file).read_text(encoding="utf-8"), re.M)
         since = getattr(a, "hold_since", None) or (m.group(1) if m else "2026-12-21")
         out += gm.hold_age(since, now, ts)
+    out.append(gm._row(ts, "FLEET.ALL.ALL.GM3L.LAND_CHILD_PEAK_MB", max(peaks.values()) if peaks else None, len(peaks), "day", "count", {"by_ws": peaks}))
     return out
 
 
@@ -292,7 +340,7 @@ def run(a, client=None) -> int:
                 failed[f"{ws}:checks"] = f"{type(e).__name__}: {e}"[:300]
     if getattr(a, "land", False) and not a.no_pull:
         try:
-            rows_out += land_rows(a, ts, now)
+            rows_out += land_rows(a, ts, now, failed)
         except BaseException as e:
             if isinstance(e, KeyboardInterrupt):
                 raise
@@ -331,6 +379,13 @@ def run(a, client=None) -> int:
 
 
 def main(argv=None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--land-child" in argv:   # 子进程：只算一本书的落地类指标
+        cp = argparse.ArgumentParser()
+        cp.add_argument("--land-child"); cp.add_argument("--child-out"); cp.add_argument("--now"); cp.add_argument("--state-dir"); cp.add_argument("--out-dir")
+        cp.add_argument("--land-root"); cp.add_argument("--book-text-url"); cp.add_argument("--hold-file")
+        return land_child_main(cp.parse_args(argv))
     ap = argparse.ArgumentParser(description="gm3_metrics 每晚入口（只读，增量拉事件，不静默）")
     ap.add_argument("--ws", nargs="*", default=DEFAULT_WS)
     ap.add_argument("--state-dir", required=True, help="本机增量状态目录（每书 .seq／.jsonl）")
