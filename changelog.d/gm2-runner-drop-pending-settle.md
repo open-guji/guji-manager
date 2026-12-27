@@ -1,1 +1,0 @@
-- 执行方任务程序不再顺带跑待审对账（pending-settle）：删掉 `_maybe_pending_settle` 和环境变量 GUJI_PENDING_SETTLE_S（作废，不再读）。原因：srv-gcp-1 没人能登录、开关查不到；对账改在 GM4 收单侧 collect-all.yml 的「待审对账」步跑，只留一处。执行机自动跟版，换到这一版就等于那边已停。
