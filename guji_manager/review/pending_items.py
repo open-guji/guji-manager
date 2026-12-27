@@ -63,7 +63,7 @@ def has_table(conn, name: str) -> bool:
     """库里有没有这张表（各后端「没有这张表」的报错类型不同，一律当没有）。"""
     try:
         cur = conn.cursor() if hasattr(conn, "cursor") else conn
-        cur.execute(f'SELECT 1 FROM "{name}" LIMIT 0')
+        cur.execute(f'SELECT 1 FROM {name} LIMIT 1')
         cur.fetchall()
         return True
     except Exception:  # noqa: BLE001
