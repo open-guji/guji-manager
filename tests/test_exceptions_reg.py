@@ -47,3 +47,12 @@ def test_ab_ok_closes_when_registration_expires(monkeypatch):
     assert not X.live("EX-005")
     assert "EX-005" in (LS.ab_blocked(ws, "1:2:3a", None, None) or "")
     assert X.live("EX-NOPE") is False
+
+
+def test_live_unreadable_registry_closes(monkeypatch):
+    from guji_manager import exceptions_reg as X
+
+    def boom(*a, **k):
+        raise OSError("registry gone")
+    monkeypatch.setattr(X, "load", boom)
+    assert X.live("EX-005") is False

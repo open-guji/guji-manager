@@ -32,7 +32,11 @@ def today() -> str:
 def live(key: str, rows: list[dict] | None = None) -> bool:
     """放行类例外（类型＝豁免）现在还有效吗：登记里有这条且没到期才算。**读不到、没登记、已到期都当「无效」＝按更严办**，
     所以代码里的放行口要靠它才开（到期自动关闭，不靠人记得撤）。"""
-    for r in mechanisms(rows):
+    try:
+        ms = mechanisms(rows)
+    except Exception:  # noqa: BLE001 —— 登记表缺失／空／乱码＝放行口一律关闭（GM2 12-27）
+        return False
+    for r in ms:
         if r["键"] == key:
             return bool(r.get("到期")) and r["到期"] >= today()
     return False
