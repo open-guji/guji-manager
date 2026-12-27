@@ -84,8 +84,8 @@ def test_load_events_applies_manager_levels():
 
 def test_sync_workspace_apply_resolves_and_records_event(tmp_path):
     s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
-    a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
-    s.add("1:1:2", {}, by="t", src="script:x")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.add("1:1:2", {}, by="t", src="pipeline")
     s.save()
     conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
     dry = S.sync_workspace(conn, "ws", tmp_path, apply=False)
@@ -128,7 +128,7 @@ def test_sync_workspace_reads_aliases_from_books_yaml(tmp_path):
     (tmp_path / "feedback").mkdir()
     assert S.alias_map_for(tmp_path) == {"bxgb": "1"}
     s = P.ItemStore.open(tmp_path, "tbk0000000", "1")
-    s.add("16:16:3", {}, by="t", src="script:x", u=4504)
+    s.add("16:16:3", {}, by="t", src="pipeline", u=4504)
     s.save()
     conn = _Conn([("evt9", 4504, "2026-09-20T00:00:00Z", "confirm", "user", "H-y", "human", "bxgb:16:16:3", "cell", "confirm", None, "human")])
     assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1
@@ -341,8 +341,8 @@ def test_jiazhu_ai_gate_b_closes_mixed_group_and_non_b_keep_open():
 def test_sync_workspace_filters_cells_vols_batch(tmp_path):
     """GM4 12-23：只关指定的格／册／批次（康熙 04 只关 88 格从，不连带关别的已落定格）；过滤外的条目不碰。"""
     s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
-    a = s.add("1:1:1", {}, by="t", src="script:x", u=7)
-    b = s.add("1:1:2", {}, by="t", src="script:x", u=8)
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    b = s.add("1:1:2", {}, by="t", src="pipeline", u=8)
     s.save()
     rows = [("evt_H-a_1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-a", "human", "46:1:1:1", "cell", "confirm", None, "human"),
             ("evt_H-b_1", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-b", "human", "46:1:1:2", "cell", "confirm", None, "human")]
@@ -751,3 +751,45 @@ def test_load_events_drops_event_covered_by_later_retract():
     conn = _Conn(rows, retracts=[(23777, "22:124:7:17a", "2026-11-30T08:30:00Z")])
     got = {e["id"] for e in S.load_events(conn, "ws", [23777, 8])}
     assert got == {"e_keep"}
+
+
+def _ask(i, u, cell, at, reason="hard_pair", src="script:sj-manual-cand", vol="005"):
+    return {"id": i, "u": u, "cell": cell, "state": "open", "at": at, "_vol": vol, "src": src, "doc": {"pending_reason": reason}}
+
+
+def test_ask_card_not_closed_by_decision_older_than_opening():
+    """GM2 12-27：12-25 书线开的『请选定』卡，不能被 11 月的旧裁定关掉（原先靠 settle_skip_items 点名）。"""
+    it = _ask("c1", 7, "56:3:5", "2026-12-25T17:18:23Z")
+    stats = {}
+    assert S.plan([it], [_ev("old", 7, "5:56:3:5", "2026-11-13T00:00:00Z")], stats=stats) == []
+    assert stats["ask_kept"] == 1
+    out = S.plan([it], [_ev("new", 7, "5:56:3:5", "2026-12-26T00:00:00Z")])           # 开卡之后的裁定照关
+    assert [o["event"]["id"] for o in out] == ["new"]
+
+
+def test_ask_card_reopened_uses_reopen_time_not_latest_update():
+    hist = [{"id": "c2", "state": "open", "at": "2026-11-01T00:00:00Z"}, {"id": "c2", "state": "resolved", "at": "2026-11-10T00:00:00Z"},
+            {"id": "c2", "state": "open", "at": "2026-12-25T00:00:00Z", "op": "reopen"},
+            {"id": "c2", "state": "open", "at": "2026-12-26T00:00:00Z", "op": "frame"}]       # 之后只是补页图框，不算重开
+    assert S.open_run_start(hist) == "2026-12-25T00:00:00Z"
+    it = _ask("c2", 8, "1:1:1", "2026-12-26T00:00:00Z")
+    assert S.plan([it], [_ev("mid", 8, "5:1:1:1", "2026-11-12T00:00:00Z")], {"c2": hist}) == []        # 重开前的裁定不关
+    assert [o["event"]["id"] for o in S.plan([it], [_ev("late", 8, "5:1:1:1", "2026-12-25T12:00:00Z")], {"c2": hist})] == ["late"]
+
+
+def test_machine_card_still_closed_by_existing_decision():
+    """机器出单的普通卡（出单时裁定已存在、换包后重出）不受影响：照旧可被已有裁定关掉。"""
+    it = _it("m1", 9, "2:2:2", vol="005", at="2026-12-25T00:00:00Z")
+    out = S.plan([it], [_ev("old", 9, "5:2:2:2", "2026-11-13T00:00:00Z")])
+    assert [o["event"]["id"] for o in out] == ["old"]
+
+
+def test_ask_card_judged_by_nature_not_script_name():
+    """人／书线主动开的卡（src 是 human:… 或任何 script:…，不是机器来源）都算「请选定」卡；机器来源（pipeline、land:、script:lib_text_check）不算。"""
+    old = _ev("old", 9, "5:2:2:2", "2026-11-13T00:00:00Z")
+    for src in ("human:SJ", "script:qtw-chalou-1226", "script:gm2-fill63", "script:sj-manual-cand"):
+        it = {**_it("x", 9, "2:2:2", vol="005", at="2026-12-25T00:00:00Z"), "src": src}
+        assert S.plan([it], [old]) == [], src
+    for src in ("pipeline", "land:abc", "script:lib_text_check", ""):
+        it = {**_it("y", 9, "2:2:2", vol="005", at="2026-12-25T00:00:00Z"), "src": src}
+        assert len(S.plan([it], [old])) == 1, src

@@ -83,6 +83,41 @@ def recheck_since(history: list[dict]) -> str | None:
     return since
 
 
+#: 书线有意开的「请选定」卡：开卡之前的裁定（旧人裁、旧 AI 裁定）不能关它，只有开卡（或重开）之后的裁定才算（GM2 12-27 对账干跑
+#: 要关 7 张 12-25 开的卡，关它们的是 11-13、11-15 的旧裁定；原先靠 settle_skip_items.json 点名挡，改成规则）。
+#: 机器出单的普通卡（出单时裁定已存在、换包后重出）不在此列，照旧可被已有裁定关掉。
+ASK_REASONS = frozenset({"hard_pair", "lib_unrecognized"})
+
+
+def open_run_start(history: list[dict]) -> str | None:
+    """一条目当前这一段连续 open 的**开出**时刻（关过又重开的取重开那一版；中间的 frame／restamp 等更新版本不算重开）。
+    当前不是 open 返回 None。"""
+    since = None
+    for r in history:
+        if r.get("state") == "open":
+            since = since or r.get("at") or ""
+        else:
+            since = None
+    return since
+
+
+#: 机器自己开的卡的来源（`src` 首段）：出单／对账／换包／导入等。不在这里面的（`human:<谁>`、`script:<书线脚本>`）是人或书线主动开的，
+#: 开卡本身就表示「旧裁定不算数，要重新选」。按性质判，不靠脚本名猜（各书脚本名各不相同：sj-manual-cand、qtw-chalou-…、gm2-fill63…）。
+MACHINE_SRC = ("pipeline", "land:", "pack:", "rev:", "import:", "script:lib_text_check")
+
+
+def is_ask_card(it: dict, history: list[dict] | None = None) -> bool:
+    """书线有意开的「请选定」卡：待审原因在 ASK_REASONS，或首版来源是人／书线主动开的（不是机器来源）。"""
+    doc = it.get("doc") or {}
+    reason = doc.get("pending_reason") or doc.get("reason") or it.get("reason") or it.get("pending_reason")
+    if reason in ASK_REASONS:
+        return True
+    hist = history or [it]
+    first = hist[0] if hist else it
+    src = str(first.get("src") or it.get("src") or "")
+    return bool(src) and not src.startswith(MACHINE_SRC)
+
+
 def _ev_rank(e: dict):
     return (str(e.get("ts") or ""), str(e.get("id") or ""))
 
@@ -556,6 +591,16 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats["recheck_kept"] = stats.get("recheck_kept", 0) + 1
                 continue
+        if not rc:
+            hist = (histories or {}).get(it["id"]) or [it]
+            if is_ask_card(it, hist):
+                opened = open_run_start(hist) or it.get("at") or ""
+                evt = str(ev.get("voted_ts") or ev.get("ts") or "")
+                if evt <= opened:                   # 「请选定」卡：裁定不晚于开卡（或重开）就不能关
+                    if stats is not None:
+                        stats["ask_kept"] = stats.get("ask_kept", 0) + 1
+                    why_open(f"请选定卡：最新裁定 {ev.get('ts')} 不晚于开卡 {opened}，旧裁定不能关它")
+                    continue
         out.append({"item": it, "event": ev, "recheck": rc,
                     "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}）"})
     if text_of is not None and stats is not None:
@@ -923,7 +968,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                                                          "why": (st.get("why_open") or {}).get(r_["id"]) or "有命中裁定但被保持规则挡下（见各 kept 计数）"})
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
-        for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept"):
+        for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept", "ask_kept"):
             res[k] = res.get(k, 0) + st.get(k, 0)
         if st.get("conflict_cards"):
             res.setdefault("conflict_cards", {}).update(st["conflict_cards"])         # 提示复核：卡 id → 新票与旧人裁
