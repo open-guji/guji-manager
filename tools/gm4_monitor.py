@@ -26,6 +26,7 @@ TAGS = {
     "board_vs_live_pending_rel_diff": ("GM4B", "BOARD_VS_LIVE_REL_DIFF"),
     "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
+    "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -176,6 +177,29 @@ def open_no_u():
     for r in q("select ws, sum(u is null) nu, count(*) n from pending_live where state='open' group by ws"):
         emit("pending_open_without_u", r["nu"], dim={"ws": r["ws"]}, n=r["nu"], total=r["n"], warn=0, alarm=None,
              query="pending_live open and u is null")
+
+
+def reopen_on_human_cells(hours=24):
+    """近 hours 小时新开的复审卡里，落在「开卡前已有人裁」的格上的张数（12-27：12-25 后新开 1,471 张里 279 张）。
+    每册一个查询、按册分段；人裁取 text_decision level=human kind=confirm（连同 events 之前的老裁定不查，口径同 human_chars_by_u）。"""
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for ws in WS_ALL:
+        cards = q(f"select u, actor, recheck_since rs from pending_live where ws='{ws}' and state='open' and recheck=1 "
+                  f"and recheck_since>='{since}' and u is not null")
+        us = sorted({r["u"] for r in cards})
+        hit, by = set(), collections.Counter()
+        first = {}
+        for r in cards:
+            first[r["u"]] = r
+        for i in range(0, len(us), 150):
+            part = us[i:i + 150]
+            for e in q(f"select u, min(ts) t0 from text_decision where ws='{ws}' and level='human' and kind='confirm' "
+                       f"and u in ({','.join(map(str, part))}) group by u"):
+                if e["t0"] < first[e["u"]]["rs"]:
+                    hit.add(e["u"])
+                    by[first[e["u"]]["actor"]] += 1
+        emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(us), total=len(us), warn=0, query="新开复审卡落在开卡前已有人裁(text_decision human confirm)的格")
 
 
 def recompute_health():
@@ -376,7 +400,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    board_vs_live(); open_no_u(); reopen_on_human_cells(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()
