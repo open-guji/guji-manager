@@ -1,0 +1,1 @@
+- `pending restore` 也过「已有人答过」闸（同 add 的 review/answers 查法）：用户答过非字／无字／切分错／认不出／破损的格不能再放回网站待审，要写 `--reopen-reason`；12-24～26 殿本的自动放行脚本就是靠 withdraw＋restore 把用户答过「无字」的格一遍遍重挂。读库出错也拦。

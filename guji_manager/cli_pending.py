@@ -314,6 +314,35 @@ def _reopen_blocked(a, us: dict, prior: dict) -> str:
             "有新依据就加 --reopen-reason \"为什么现在要再问\"（卡面会写「您已答过X，现因Y请复看」）；没有就别开。只想核对落没落用 --recheck-intent verify_landed。")
 
 
+def _restore_blocked(a, ws, store) -> str:
+    """`pending restore`：把撤下的卡放回网站，同样不许落在用户已答的格上（12-24～26 ZM 的自动放行脚本就是用 withdraw＋restore
+    把用户答过「无字」的格一遍遍重挂；12-27 ZM-切分线补）。有新依据加 --reopen-reason。读库出错＝拦。"""
+    if getattr(a, "reopen_reason", None) or not getattr(a, "book", None) or not ws:
+        return ""
+    cell_u: dict[str, int] = {}
+    for r in a.refs:
+        it = store.items.get(r) or next((x for x in store.items.values() if x["cell"] == P.norm_cell(r)), None)
+        if it is not None and it.get("u") is not None:
+            cell_u[r] = int(it["u"])
+    if not cell_u:
+        return ""
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        got = answers_by_u(wsid, a.book, sorted(set(cell_u.values())), lambda sql: _http_query(sql, []))
+    except Exception as e:  # noqa: BLE001
+        return f"✗ 读不到这些格有没有人答过（{type(e).__name__}: {e}），不放回待审；查好再放"
+    hit = [f"{r}（已答：{_prior_label(answered(got[u]))}）" for r, u in cell_u.items() if u in got and answered(got[u])]
+    if not hit:
+        return ""
+    return (f"✗ 这些格已有人答过，不能放回网站待审：{'；'.join(hit[:8])}{' …共%d格' % len(hit) if len(hit) > 8 else ''}。"
+            "有新依据（换了更清楚的图、修了切分）才加 --reopen-reason \"为什么现在要再问\"。")
+
+
 def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = None) -> None:
     """手挂／复审卡也带候选字 cands/1（CV3 12-21：复审卡只补 alt、没 cands，网站上没有图像候选）。
 
@@ -634,6 +663,9 @@ def cmd_pending(a) -> int:
         if act == "withdraw":
             done = [store.withdraw(r, by=by, why=a.why) for r in a.refs]
         elif act == "restore":
+            _rb = _restore_blocked(a, ws, store)
+            if _rb:
+                sys.exit(_rb)
             done = [store.restore(r, by=by, why=a.why) for r in a.refs]
         elif act == "note":
             if len(a.refs) != 2:
