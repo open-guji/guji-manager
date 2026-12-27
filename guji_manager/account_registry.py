@@ -143,6 +143,11 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
     return out
 
 
+def covered(mech: str, path: Path = REGISTRY_F) -> set[str]:
+    """机制=mech 且状态=暂停的行的「覆盖对象」→ 集合（如 settle_skip：每行一张卡的 item_id）。"""
+    return {d.get("覆盖对象", "").strip() for d in mechanisms(path) if d.get("机制") == mech and d.get("状态") == "暂停" and d.get("覆盖对象", "").strip()}
+
+
 if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry
     _r = build_from_legacy()
     write(_r)

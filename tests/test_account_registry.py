@@ -54,3 +54,9 @@ def test_holds_reads_mechanism_rows_per_book(tmp_path):
     reg.write_text("\n".join("\t".join(r) for r in rows) + "\n", encoding="utf-8")
     assert A.holds("auto_land_hold", reg) == {"w1": "汉书：换包暂停"}
     assert A.holds("nope", reg) == {} and A.holds("auto_land_hold", tmp_path / "none.tsv") == {}
+
+
+def test_settle_skip_rows_in_registry_equal_json_list():
+    """迁移期：登记表里 机制=settle_skip 的卡号必须与 config/settle_skip_items.json 一致（GM2 改读取前，两边不许漂）。"""
+    from guji_manager.review import settle_sync as S
+    assert A.covered("settle_skip") == set(S.skip_items())
