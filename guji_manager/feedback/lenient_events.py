@@ -5,7 +5,7 @@
 
 做法：设了环境变量 ``GUJI_EVENTS_SKIP_INVALID=1`` 的进程里，``install()`` 把 cv ``EventLog.read`` 换成逐行校验的版本：
 不合 Event 模型的行**跳过**（下游当它不存在：不写 book-text、不算落定），其余照常（排序、页表 rev 闸照 cv 原样）；
-每跳过一行往 ``GUJI_EVENTS_SKIP_REPORT``（jsonl）追加一条：批名、文件、行号、事件 id、格号／u、原因。
+每跳过一行往 ``_GUJI_EVENTS_SKIP_REPORT``（jsonl；collect 设给子进程用的内部传递，不是开关）追加一条：批名、文件、行号、事件 id、格号／u、原因。
 ``guji collect`` 自己设这两个变量（子进程 cellvotes draft/write、并行子册都继承），趟末汇总打印并写报告。
 
 只管「读」：写库入口另有 ``datastore.event_check`` 拦不合规的新行。cv 自己的 ``EventLog.read`` 以后若原生支持跳过，
@@ -20,7 +20,7 @@ from pathlib import Path
 SKIP_ENV = "GUJI_EVENTS_SKIP_INVALID"
 DEC_MAX_ENV = "GUJI_EVENTS_SKIP_DEC_MAX"      # 决定行（decisions/ 表行）跳过条数上限，缺省 20：超了整本照旧停，免得成片坏了没人知道
 DEC_MAX_DEFAULT = 20
-REPORT_ENV = "GUJI_EVENTS_SKIP_REPORT"
+REPORT_ENV = "_GUJI_EVENTS_SKIP_REPORT"   # 父进程→子进程的内部传递（collect 自己设，不是给人设的开关；12-27 去掉 GUJI_ 前缀，同 waive.PASS_ENV）
 _INSTALLED = False
 
 

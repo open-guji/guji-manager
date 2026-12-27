@@ -93,3 +93,4 @@ time	gate	why	ticket	cmd
 2026-12-27T09:36:16Z	allow_pending_no_u	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
 2026-12-27T09:37:58Z	swap_u_loss_waive	已逐页看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
 2026-12-27T09:37:58Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T10:12:24Z	allow_lost_human_books	vol01, vol20	TEST-0	-c
