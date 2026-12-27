@@ -170,3 +170,24 @@ def test_fetch_book_config_drops_skeleton_state(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "guji_manager.cli_db", cli)
     N.fetch_book_config("w", tmp_path)
     assert not (d / "x.yaml").exists()      # 骨架清过基线的缓存目录被删，重拉
+
+
+def test_pending_no_reason_rows(monkeypatch):
+    import sys, types
+    import gm3_metrics_nightly as N
+    calls = []
+    class LW:
+        @staticmethod
+        def _d1(): return None
+        @staticmethod
+        def q(db, sql, params=()):
+            calls.append(sql)
+            if sql.startswith("SELECT count"):
+                return [{"n": 50}]
+            return [{"vol": "07", "item_id": "a"}, {"vol": "07", "item_id": "b"}, {"vol": "08", "item_id": "c"}] if params[0] == "w1" else []
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
+    monkeypatch.setitem(sys.modules, "guji_manager.land_web", LW)
+    out = N.pending_no_reason_rows("2026-12-27T00:00:00Z", ["w1", "w2"])
+    assert out[0]["value"] == 3 and out[0]["detail"]["by_vol"] == {"07": 2, "08": 1} and out[1]["value"] == 0
+    assert not any("recheck" in c for c in calls)

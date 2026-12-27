@@ -130,6 +130,25 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     return out
 
 
+PENDING_WS = DEFAULT_WS + ["98y6h42f41"]      # 朱楓林集不在夜跑八本里，待审无原因这条也数它（GM2 12-27 要求）
+
+
+def pending_no_reason_rows(ts: str, ws_list=None) -> list[dict]:
+    """PENDING_NO_REASON_N（应为 0）：pending_live 里 state=open、原因（raw.doc.pending_reason）为空或 unknown 的条数（复审卡也算，GM2 口径），按书；detail 按册分布＋前 20 条 item_id。
+    读小表 pending_live（按 ws 主键前缀），一本一次；包层面（出包时）要按 manager review.reasons 反推后再数，不在这里。"""
+    from guji_manager import land_web as LW
+    db = LW._d1()
+    out = []
+    for ws in ws_list or PENDING_WS:
+        rs = LW.q(db, "SELECT vol, item_id FROM pending_live WHERE ws = ? AND state = 'open' "
+                      "AND (reason IS NULL OR reason = '' OR reason = 'unknown')", [ws])
+        by = collections.Counter(str(r["vol"]) for r in rs)
+        tot = LW.q(db, "SELECT count(*) AS n FROM pending_live WHERE ws = ? AND state = 'open'", [ws])[0]["n"]
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.PENDING_NO_REASON_N", len(rs), max(int(tot), 1), "all", "count",
+                           {"by_vol": dict(by.most_common(20)), "item_ids": [r["item_id"] for r in rs[:20]], "open_total": tot}))
+    return out
+
+
 def land_child_main(a) -> int:
     """子进程入口：--land-child WS --child-out FILE。写 jsonl，最后一行 {"_peak_mb": …}。"""
     import resource
@@ -350,6 +369,12 @@ def run(a, client=None) -> int:
     if getattr(a, "land", False) and not a.no_pull:
         try:
             rows_out += land_rows(a, ts, now, failed)
+            try:
+                rows_out += pending_no_reason_rows(ts)
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["pending_no_reason"] = f"{type(e).__name__}: {e}"[:300]
         except BaseException as e:
             if isinstance(e, KeyboardInterrupt):
                 raise
