@@ -107,6 +107,35 @@ def carve_from_config(ws: str, data_dir: str):
     return {frozenset((a, b)) for a, bs in m.items() for b in bs}
 
 
+def _has_model(e: dict) -> bool:
+    ms = [e.get("model"), e.get("models"), e.get("llm")] + [x.get("model") for x in (e.get("routes") or []) if isinstance(x, dict)]
+    return any(ms)
+
+
+def wenyi_evidence(ws: str, rows: list[dict], ts: str) -> list[dict]:
+    """文意放行（basis 以 wenyi 开头）证据字段三项，按格取最新 AI confirm；只减不增为合格（写入守卫 12-27 起核证据）：
+    WENYI_EVIDENCE_MISSING_N＝载荷里没有 routes／votes（缺字段无法核；wenyi_mixed 单路文意不算）；
+    WENYI_COUNTER_N＝票里有少数票或某路把握不是 high（有反证）；
+    WENYI_VOTES_NO_MODEL_N＝票全同但没记模型（票数可核、独立性不可核）。来源：另一线 12-27 回放（GM3 近形文意批字对表-1227）。"""
+    miss = counter = nomodel = tot = 0
+    for r in ai_confirms(rows):
+        e = _extra(r)
+        b = str(e.get("basis") or "")
+        if not b.startswith("wenyi") or b == "wenyi_mixed":
+            continue
+        tot += 1
+        votes, routes = e.get("votes"), e.get("routes")
+        if not votes and not routes:
+            miss += 1
+            continue
+        if (isinstance(votes, dict) and len(votes) > 1) or any(isinstance(x, dict) and (x.get("conf") != "high" or x.get("char") != r.get("value")) for x in routes or []):
+            counter += 1
+        elif not _has_model(e):
+            nomodel += 1
+    mk = lambda m, v: _row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", v, max(tot, 1), "all", "count", {"wenyi_cells": tot})
+    return [mk("WENYI_EVIDENCE_MISSING_N", miss), mk("WENYI_COUNTER_N", counter), mk("WENYI_VOTES_NO_MODEL_N", nomodel)]
+
+
 def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts: str, norm=None) -> list[dict]:
     """放行字不在候选率、刻形字对命中率（按批 + 全书）。carve=None 表示刻形表读不到：不出刻形行，改出 CARVE_TABLE 状态行。"""
     by_batch: dict[str, list[dict]] = collections.defaultdict(list)
@@ -372,6 +401,7 @@ def main(argv=None) -> int:
             cn = CharNorm(codepoints_of(a.norm_dir))
             norm = cn.canon if cn else None
         out += release_quality(a.ws, rows, carve, ts, norm)
+        out += wenyi_evidence(a.ws, rows, ts)
         out += consumed_null(a.ws, rows, now, ts)
         if a.landed:
             out += land_gap(a.ws, rows, json.loads(Path(a.landed).read_text(encoding="utf-8")), ts, set(a.hold_batch))
