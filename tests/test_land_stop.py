@@ -642,3 +642,14 @@ def test_unreadable_registry_stops_registered_books_no_legacy_fallback(tmp_path,
             assert why and "登记表" in why, (name, ws, why)
         keep, held = LS.filter_cells(HS, "1", {"30:1:1": "x"}, {"30:1:1": 7})
         assert not keep and held, name
+
+
+def test_off_values_do_not_release_outside_tests(monkeypatch):
+    """12-27 取消关闭口：GUJI_LAND_STOP=0/off/no/false 在非单测环境不能放开，按 auto 继续停（线上机器遗留旧值不会悄悄放开）。"""
+    from guji_manager import land_stop as L
+    for v in ("0", "off", "no", "false"):
+        monkeypatch.setenv("GUJI_LAND_STOP", v)
+        assert L.mode() == "off"                       # 单测里仍认关（别的测试靠它）
+        monkeypatch.delenv("PYTEST_CURRENT_TEST")
+        assert L.mode() == "auto" and L.active()
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")

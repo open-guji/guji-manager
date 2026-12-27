@@ -39,11 +39,23 @@ _bad: dict[str, str] = {}                           # ws → 该书的行有问�
 _cache: dict = {}
 
 
+_OFF_TOLD = False
+
+
 def mode() -> str:
     """off＝关（测试／明确关）；list＝只用本机 tools／GUJI_LAND_STOP_DIR 里的名单（land-web 自己先取名单再设）；
     其余（缺省）＝auto：每次先取 manager dev 的最新名单，取不到就拒落（12-24 总管令：装好的正式版读不到名单不许当空名单）。"""
     v = os.environ.get("GUJI_LAND_STOP", "").strip().lower()
-    return "off" if v in ("off", "0", "no", "false") else ("list" if v == "list" else "auto")
+    if v in ("off", "0", "no", "false"):
+        # 12-27 用户同意取消安全检查的临时关闭口：只有单测（pytest 在跑）认「关」；其他场合（含线上机器上遗留的旧值）一律按 auto 继续停，并提示一次
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return "off"
+        global _OFF_TOLD
+        if not _OFF_TOLD:
+            _OFF_TOLD = True
+            print(f"⚠⚠ GUJI_LAND_STOP={v!r} 不再能关停落名单（12-27 取消关闭口）；按 auto 继续停。请从环境里去掉这个变量。", file=sys.stderr)
+        return "auto"
+    return "list" if v == "list" else "auto"
 
 
 def active() -> bool:
