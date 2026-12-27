@@ -191,3 +191,20 @@ def test_pending_no_reason_rows(monkeypatch):
     out = N.pending_no_reason_rows("2026-12-27T00:00:00Z", ["w1", "w2"])
     assert out[0]["value"] == 3 and out[0]["detail"]["by_vol"] == {"07": 2, "08": 1} and out[1]["value"] == 0
     assert not any("recheck" in c for c in calls)
+
+
+def test_ai_ow_held_rows(monkeypatch):
+    import sys
+    import gm3_metrics_nightly as N
+    class LW:
+        @staticmethod
+        def _d1(): return None
+        @staticmethod
+        def q(db, sql, params=()):
+            assert "script:ai-ow-held" in sql
+            return [{"n": 4 if params[0] == "w1" else 0}]
+    monkeypatch.setitem(sys.modules, "guji_manager.land_web", LW)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
+    out = N.ai_ow_held_rows("t", ["w1", "w2"])
+    assert [r["value"] for r in out] == [4, 0] and out[0]["tag"].endswith("AI_OW_HELD_N")
