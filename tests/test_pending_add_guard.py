@@ -73,3 +73,19 @@ def test_batch_skips_only_refused_and_fetches_once_per_vol(tmp_path):
         except P.ReopenRefused:
             n_skip += 1
     assert (n_ok, n_skip) == (2, 2) and calls == [[1454, 1516, 2894, 20006]]     # 只取了一次，没逐张查库
+
+
+def test_updating_open_card_not_blocked_and_reason_saved(tmp_path):
+    """同步作业更新已经开着的卡不拦；重开带理由时理由随卡存下来（审计）。"""
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+    P.set_answer_source(lambda data, tid, ch, us: {x: ANSWERED for x in us})     # 之后这格有了人裁
+    st.add("8:6:20a", _ask(note="补候选"), by="t", src="human:t", u=1516)          # 已开着：只是更新，不拦
+    r = st.add("14:4:8", _ask(), by="t", src="human:t", u=2894, reopen_reason="有新依据")
+    assert r["doc"]["reopen_reason"] == "有新依据"
+    st._answered.clear()                # 缓存只在一个进程的一批开卡里有效；这里换了数据，清掉
+    first = st.find("8:6:20a")[0]
+    st.put(first, op="resolve", by="t", why="", state="resolved", doc=first["doc"])     # 关掉后再重开 → 要拦
+    with pytest.raises(P.ReopenRefused):
+        st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)

@@ -448,8 +448,11 @@ class ItemStore:
         cell = norm_cell(cell)
         if not _CELL.match(cell):
             raise ValueError(f"格号不对：{cell}")
-        self._guard_reopen(cell, doc, u, reopen_reason)
         live = [r for r in self.find(cell) if r["state"] in ("open", "withdrawn", "resolved") and r["cell"] == cell]
+        if not (live and live[0]["state"] == "open"):      # 只管「新开」和「把关着／撤下的卡重新打开」；更新已开着的卡不拦（同步作业会整批报错）
+            self._guard_reopen(cell, doc, u, reopen_reason)
+        if reopen_reason and doc.get("recheck"):
+            doc = {**doc, "reopen_reason": str(reopen_reason).strip()}      # 随卡存下来，方便审计
         doc = {"review": "pending", **_cell_doc(doc)}
         if live:
             r = live[0]
