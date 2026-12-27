@@ -258,6 +258,26 @@ def _chase_changes(root: Path, ws: str, st: dict, client: DecisionsClient, since
 
 
 def pull(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
+    """决定表拉库。来源细分（GM4 12-25）：原来只有 ``guji.db.pull``（无工作区、无拉法），用量页分不出「新工作区从 0 整拉」和「增量」；
+    补成 ``guji.db.pull:<ws>.dec_new／dec_full／dec_inc``（只在没有别的细分时补，不盖 workcopy 的 .new／.d 等）。只改来源标签。"""
+    own_ctx = "GUJI_SRC_CTX" not in os.environ
+    if own_ctx:
+        try:
+            from ._cv import workspace_id
+            w = ws or workspace_id(ws_dir)
+            root, _ = _dirs(ws_dir, w, branch)
+            seq0 = int(_load_state(root, w, branch).get("seq") or 0) == 0
+            os.environ["GUJI_SRC_CTX"] = f"{w}.{'dec_full' if full else 'dec_new' if seq0 else 'dec_inc'}"[:30]
+        except Exception:  # noqa: BLE001  —— 标签补不上不挡拉库
+            own_ctx = False
+    try:
+        return _pull_impl(ws_dir, ws, branch=branch, client=client, full=full)
+    finally:
+        if own_ctx:
+            os.environ.pop("GUJI_SRC_CTX", None)
+
+
+def _pull_impl(ws_dir: Path, ws: str | None = None, *, branch: str = "main", client: DecisionsClient | None = None, full: bool = False) -> dict:
     """中心库 → 本机 decisions/。增量：记 seq（text_decision 的 rowid），每次只取之后新落库的；再整刷未确认的读者票。
 
     **增量取不到「被撤掉的行」**（rowid 只增不减）：中心库里 void／删掉的决定，本机 decisions/ 里的旧行会一直留着，cv 还会照读。
