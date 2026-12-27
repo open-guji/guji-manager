@@ -174,26 +174,28 @@ def test_pid_started_after_pidfile_is_stale(tmp_path, monkeypatch):
     assert not C._is_run_one(123, 5, f)
 
 
-def test_local_cfg_gate_fixes_stale_corpus(tmp_path, monkeypatch):
-    """#32054：中心库册 yaml corpus 10，本机增量拉库漏了、还是 9 → 准备后改成 10；单上覆盖 corpus 时不动。"""
+def test_local_cfg_diff_ignores_prep_keys_and_finds_stale(tmp_path, monkeypatch):
+    """#32054：中心库册 yaml 的 corpus／其它键与本机不一致要查出来；准备脚本自己改的 cv_version／corpus／glyph_pin 三行不算。"""
+    import hashlib
     from guji_manager.jobs import runner as R
     from guji_manager.datastore import packs
     data = tmp_path / "99k3i35yww"
     (data / "books").mkdir(parents=True)
+    (data / "config").mkdir()
     f = data / "books" / "6.yaml"
-    f.write_text('id: "6"\ncorpus: 9   # 旧\ncv_version: "0.12.48"\n', encoding="utf-8")
+    center = 'id: "6"\ncorpus: 10\ncv_version: "0.12.47"\nparams:\n  a: 1\n'
+    f.write_text('id: "6"\ncorpus: 9\ncv_version: "0.12.48"\nparams:\n  a: 1\n', encoding="utf-8")   # 只有准备改的三行不同
 
     class C:
         def rows(self, tbl, ws, cols=None, **kw):
-            return iter([{"src_path": "books/6.yaml", "raw": 'id: "6"\ncorpus: 10\n'}])
+            if tbl == "source_files":
+                return iter([{"src_path": "books/6.yaml", "sha256": "x"}])
+            return iter([{"src_path": "books/6.yaml", "raw": center}])
     monkeypatch.setattr(packs, "_client", lambda: C())
     job = R.Job.__new__(R.Job)
     job.dry = False
-    events = []
-    job.ev = lambda m, **k: events.append(m)
+    job.ev = lambda m, **k: None
     job._cv_roots = lambda: ("p", str(data / "feedback"))
-    job._local_cfg_gate({"book": "6", "book_overrides": {"corpus": 9}})
-    assert "corpus: 9" in f.read_text(encoding="utf-8") and not events
-    job._local_cfg_gate({"book": "6"})
-    assert "corpus: 10   # 旧" in f.read_text(encoding="utf-8") and 'cv_version: "0.12.48"' in f.read_text(encoding="utf-8")
-    assert events and "不一致" in events[0]
+    assert job._local_cfg_diff({"book": "6"}) == []
+    f.write_text('id: "6"\ncorpus: 9\nparams:\n  a: 0\n', encoding="utf-8")      # 别的键旧了
+    assert job._local_cfg_diff({"book": "6"}) == ["books/6.yaml"]

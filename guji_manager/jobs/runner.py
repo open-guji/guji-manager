@@ -580,35 +580,48 @@ class Job:
             raise StageError("blocked", "对版预检不过（交单时没核到），不跑准备和后面各步；书线改好配置后重交，不会自动重排："
                              + "；".join(g.problems)[:1500])
 
-    def _local_cfg_gate(self, sp: dict) -> None:
-        """拉库后核本机这册 books/<册>.yaml 的顶层 `corpus:` 与中心库一致（单上没用 --corpus 覆盖时）；不一致就把本机那一行
-        改成库里的值并记 warn。起因 #32054（脉经册 6，cc-B-48）：交单预检和准备前钉子闸读的是中心库（corpus 10＝b51），
-        可本机增量拉库「取了 0 个文件」，跑的是旧 yaml（corpus 9），跑到 glyph_match 才 CorpusDrift。准备脚本自己会改
-        cv_version／corpus（--corpus），所以不比整文件，只比 corpus 这一个钉。`GUJI_PREP_LOCAL_CFG_GATE=0` 关。"""
-        if self.dry or os.environ.get("GUJI_PREP_LOCAL_CFG_GATE") == "0" or not sp.get("book"):
-            return
-        if "corpus" in (sp.get("book_overrides") or {}):
-            return
-        pat = re.compile(r"^corpus:[ \t]*(\d+)", re.M)
+    #: 准备脚本自己会改的册 yaml 键（cv_version 跟单的 cv、--corpus、--glyph-pin）：比对时这几行不算
+    _PREP_KEYS = re.compile(r"^(cv_version|corpus|glyph_pin):.*$", re.M)
+
+    def _local_cfg_diff(self, sp: dict) -> list[str]:
+        """拉库后本机这册的配置文件与中心库登记的是否一致：册 yaml（去掉准备脚本自己改的 cv_version／corpus／glyph_pin 三行）、
+        基础配置 config/book_defaults.yaml、册 yaml 指的页开关文件。返回不一致的路径。起因 #32054（脉经册 6，cc-B-48）：
+        交单预检和准备前钉子闸读中心库（corpus 10＝b51），本机册 yaml 却还是旧的（corpus 9），到 glyph_match 才 CorpusDrift。
+        读不到中心库／本机文件就返回空（核不成不挡跑，只记 warn）。"""
+        if self.dry or not sp.get("book"):
+            return []
         try:
             data = Path(self._cv_roots()[1]).parent
-            rel = f"books/{sp['book']}.yaml"
-            f = data / rel
-            if not f.is_file():
-                return
+            vol = f"books/{sp['book']}.yaml"
+            if not (data / vol).is_file():
+                return []
+            import yaml as _yaml
+            doc = _yaml.safe_load((data / vol).read_text(encoding="utf-8")) or {}
+            rels = [vol, "config/book_defaults.yaml"]
+            ps = doc.get("page_switches")
+            if isinstance(ps, str) and ps.strip():
+                rels.append("corpus/" + ps.strip())
             from ..datastore import packs
-            row = next(iter(packs._client().rows("books", data.name, cols=("src_path", "raw"), src_path=[rel])), None)
-            mc = pat.search((row or {}).get("raw", ""))
-            text = f.read_text(encoding="utf-8")
-            ml = pat.search(text)
-            if not mc or not ml or mc.group(1) == ml.group(1):
-                return
-            f.write_text(text[:ml.start(1)] + mc.group(1) + text[ml.end(1):], encoding="utf-8")
+            src = packs._client()
+            reg = {r["src_path"]: r["sha256"] for r in src.rows("source_files", data.name, cols=("src_path", "sha256"),
+                                                                 src_path=rels)}
+            bad: list[str] = []
+            for rel in rels:
+                f = data / rel
+                if rel not in reg or not f.is_file():
+                    continue
+                if rel == vol:
+                    row = next(iter(src.rows("books", data.name, cols=("src_path", "raw"), src_path=[rel])), None)
+                    mine = hashlib.sha256(self._PREP_KEYS.sub("", f.read_text(encoding="utf-8")).encode()).hexdigest()
+                    theirs = hashlib.sha256(self._PREP_KEYS.sub("", (row or {}).get("raw", "")).encode()).hexdigest()
+                    if row is not None and mine != theirs:
+                        bad.append(rel)
+                elif hashlib.sha256(f.read_bytes()).hexdigest() != reg[rel]:
+                    bad.append(rel)
+            return bad
         except Exception as e:  # noqa: BLE001 —— 核不成不挡跑
-            self.ev(f"拉库后核本机册 yaml 的 corpus 没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
-            return
-        self.ev(f"拉库后核到本机 {rel} 的 corpus: {ml.group(1)} 与中心库 {mc.group(1)} 不一致（增量拉库漏了），已改成库里的值",
-                level="warn")
+            self.ev(f"拉库后核本机配置没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
+            return []
 
     def _prep_sh(self, argv: list[str]) -> str:
         """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
@@ -700,7 +713,20 @@ class Job:
                 raise StageError("failed", f"准备脚本报的运行覆盖不是 JSON：{m.group(1)[:200]}") from None
         if not self.dry and not self.ws:
             raise StageError("failed", "准备脚本没报出工作区（WS=）")
-        self._local_cfg_gate(sp)
+        bad = self._local_cfg_diff(sp)
+        if bad and "--reset" not in argv:
+            # 增量拉库漏了这些文件（中心库有新版、本机还是旧的）：带 --reset 整个还原重来一遍，仍不一致才停
+            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 重做准备", level="warn")
+            out = self._prep_sh(argv + ["--reset"])
+            m = re.search(r"^WS=(\S+)", out, re.M)
+            self.ws = m.group(1) if m else self.ws
+            m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
+            if m and m.group(1).strip():
+                self.prep_override = json.loads(m.group(1))
+            bad = self._local_cfg_diff(sp)
+        if bad:
+            raise StageError("failed", f"拉库（含 --reset）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
+                                       f"多半是中心库里行与登记对不上，报 GM2", 1, env=True)
         human = re.search(r"人裁 \S+：.*", out)
         if human:
             self.ev(human.group(0)[:500])
