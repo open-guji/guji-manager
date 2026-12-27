@@ -70,7 +70,7 @@ def build_prov(srcs: list[dict], *, by: str, blind: bool | None, view: str, path
         p["review"]["paths"] = paths
     if reviewer:
         p["review"]["reviewer"] = reviewer
-    cs = cands_of(cands)
+    cs = cands_of(*cands) if isinstance(cands, (list, tuple)) else cands_of(cands)
     if cs:
         p["cands"] = cs
     if policy:

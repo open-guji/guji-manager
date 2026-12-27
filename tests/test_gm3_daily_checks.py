@@ -56,3 +56,14 @@ def test_scada_watch_stale_and_ok():
     ok = [f("2026-12-27T07:30:00Z", "success")]
     assert not W.evaluate(ok, now)["stale"]
     assert W.evaluate([], now)["stale"]
+
+
+def test_prov_reaches_decision_row_extra_and_cands_flatten():
+    """payload.prov 经 cv event_dict_to_row 落在决定行 extra.prov（payload 里非搬移键都进 extra 顶层）；候选串展平成单字。"""
+    from guji_manager.feedback import majority as M
+    from open_guji_cv.core.decision_rows import event_dict_to_row
+    row = {"cell": "01:1:1:1", "u": 5, "group": "g", "ref": "已", "machine": "已", "cand": "己已巳", "ctx": {"left": "甲", "right": "乙"}}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=1, release=True)
+    r = event_dict_to_row(ev.model_dump() if hasattr(ev, "model_dump") else ev.dict(), "w")
+    p = r["extra"]["prov"]
+    assert P.check_prov(p) == [] and p["cands"] == ["己", "已", "巳"]
