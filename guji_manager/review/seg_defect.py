@@ -97,9 +97,17 @@ SELFCHECK_BOOKS: dict[str, dict] = {
                    "review_kinds": ["clipped"]},
     "988g3f0wsu": {"enabled": False, "clip_edge_ink": 0.2, "frame": False,     # 史記（文淵閣本）
                    "review_kinds": ["clipped"]},
-    "988mhdsvsz": {"enabled": False, "clip_edge_ink": 0.0, "frame": True,      # 康熙字典（武英殿本）
-                   "review_kinds": ["clipped"]},
 }
+#: 新增的书不再把书 id 写进代码（test_no_new_book_id_constants）：登记在 config/seg_selfcheck_books.json
+#: （康熙字典 988mhdsvsz 武英殿本：frame 开，行为同原来写在这里的那一条）。
+try:
+    import json as _json
+    from pathlib import Path as _Path
+    for _bid, _cfg in _json.loads((_Path(__file__).resolve().parent.parent / "config" / "seg_selfcheck_books.json").read_text(encoding="utf-8")).items():
+        if not _bid.startswith("_"):
+            SELFCHECK_BOOKS.setdefault(_bid, _cfg)
+except (OSError, ValueError):
+    pass
 #: 文淵閣本其余写本册同用史記口径（Agent 12-15：不登记时 seg check 退回殿本口径，写本长笔伸出格全报成 CLIP；
 #: 史記 r58 台账 R012 同一坑，15 册殿本口径 clipped 54 列、史記口径 2 列）。只补 seg check 的书级阈值，
 #: enabled 仍 False（出单自检不开），frame 关＝带框判据不开，与「认不出书就不开」一致。

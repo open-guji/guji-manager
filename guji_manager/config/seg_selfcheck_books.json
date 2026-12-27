@@ -1,0 +1,11 @@
+{
+ "_说明": "出单自检的书级设置（不在代码里写书 id）；字段同 seg_defect.SELFCHECK_BOOKS",
+ "988mhdsvsz": {
+  "enabled": false,
+  "clip_edge_ink": 0.0,
+  "frame": true,
+  "review_kinds": [
+   "clipped"
+  ]
+ }
+}
