@@ -423,7 +423,7 @@ def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
         if bad:
             return f"文意依据：第 {i + 1} 路 " + bad
     for r in rts:
-        okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（用户 12-14）本来允许中把握，只要全部同字、没有低把握
+        okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（转述，待补原话：12-14 PST「都放行」「剩下的异义组：都交文意」）本来允许中把握，只要全部同字、没有低把握
         if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):
             return "文意依据：各路判字／把握不一致（或有路是两读皆通、专名），不放"
     if b == "wenyi_majority":
