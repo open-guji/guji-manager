@@ -16,7 +16,14 @@ from pathlib import Path
 
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 REGISTRY_F = _DIR / "账校准登记表.tsv"
-HEADER = ["书", "ws", "册", "粒度", "键", "状态", "原因", "解除条件", "来源", "登记时间", "登记方"]
+BASE = ["书", "ws", "册", "粒度", "键", "状态", "原因", "解除条件", "来源", "登记时间", "登记方"]
+#: 12-27 扩列（GM3，GM2/GM4 定「例外登记只留这一张」）：类型（停落／豁免）、机制、覆盖对象、批准出处、负责人、到期、到期后（更严的方向）、核实。
+#: 粒度除 页／u 外加「机制」＝书／册／通道级的例外（键＝编号 EX-nnn）；读取侧（load／land_stop）只认 页／u，机制行由 ``guji policy lint``（exceptions_reg）管。
+EXT = ["类型", "机制", "覆盖对象", "批准出处", "负责人", "到期", "到期后", "核实"]
+HEADER = BASE + EXT
+TYPES = ("停落", "豁免")
+#: 机制行的状态：停落类（到期＝续停并报警）与豁免类（到期＝关闭，回到更严）
+EXC_STATES = ("暂停", "跳过", "不入字形库", "不落", "豁免")
 #: 状态值固定（GM2 12-27）：不认识的值读表时报错，不静默当成不拦。放行性质的表（已按页核过册、框几何不同页）不进本表。
 STATES = ("已知错位", "换图待核", "单格错位", "整册停")
 BLOCKING = frozenset(STATES)                      # 本表的状态都拦落字（任何来源任何级别）
@@ -38,9 +45,36 @@ def _rows(path: Path, need: int):
         c = ln.split("\t")
         if c[0] == "书":
             continue
-        if len(c) < need:
+        if len(c) < min(need, len(BASE)):
             raise ValueError(f"{path.name} 有列数不够的行：{ln[:60]}")
-        yield c
+        yield c + [""] * (len(HEADER) - len(c))        # 老 11 列的行补空（旧版 land_stop 读新表也不炸）
+
+
+_EXT_DEFAULT = {
+    "已知错位": ["停落", "land_stop_list", "该页／格不落字（AI、机器、□补字都不开）", "CV0 令 12-24；GM2 12-24（停落名单-页／u）", "GM2＋CV0"],
+    "换图待核": ["停落", "swap_pending_check", "换过页图的页 u 可能绑到邻格：核过前一律不落", "CV0 12-25 04:30Z（换图页清单）", "CV0"],
+}
+DEFAULT_TTL_DAYS = 30
+STRICT = "续停并报警（不自动放开）"
+
+
+def fill_ext(r: list[str]) -> list[str]:
+    """给 11 列的页／u 行补扩列（类型、机制、覆盖对象、批准出处、负责人、到期、到期后、核实）；已有值不动。"""
+    from datetime import date, timedelta
+    r = list(r) + [""] * (len(HEADER) - len(r))
+    d = _EXT_DEFAULT.get(r[5])
+    if d:
+        for i, v in enumerate(d):
+            if not r[len(BASE) + i]:
+                r[len(BASE) + i] = v
+        if not r[len(BASE) + 5]:
+            try:
+                r[len(BASE) + 5] = (date.fromisoformat(r[9]) + timedelta(days=DEFAULT_TTL_DAYS)).isoformat()
+            except ValueError:
+                pass
+        if not r[len(BASE) + 6]:
+            r[len(BASE) + 6] = STRICT
+    return r
 
 
 def build_from_legacy(d: Path = _DIR) -> list[list[str]]:
@@ -53,11 +87,12 @@ def build_from_legacy(d: Path = _DIR) -> list[list[str]]:
     for c in _rows(d / "停落名单-u.tsv", 5):
         why = f"书文格{c[3]} 书文字{c[5] if len(c) > 5 else ''} 账字{c[6] if len(c) > 6 else ''}"
         out.append([c[0], c[1], _vol(c[2]), "u", str(int(c[4])), "已知错位", why, RELEASE["已知错位"], "停落名单-u.tsv", MIGRATED_AT, MIGRATED_BY])
+    out = [fill_ext(r) for r in out]
     return out        # 同一页允许多行（原因不同、解除条件不同，GM2 12-27）：主键＝书、册、粒度、键、原因；全部原因解除这页才放开，计数按键去重
 
 
 def write(rows: list[list[str]], path: Path = REGISTRY_F) -> None:
-    body = ["\t".join(HEADER)] + ["\t".join(r) for r in rows]
+    body = ["\t".join(HEADER)] + ["\t".join(list(r) + [""] * (len(HEADER) - len(r))) for r in rows]
     path.write_text("\n".join(body) + "\n", encoding="utf-8")
 
 
@@ -65,6 +100,8 @@ def load(path: Path = REGISTRY_F) -> tuple[set, set]:
     """登记表 → (页集合 {(ws,册,页)}, u集合 {(ws,册,u)})，与 land_stop.load() 同形；只取 BLOCKING 状态的行。"""
     pages, us = set(), set()
     for c in _rows(path, len(HEADER)):
+        if c[3] == "机制":
+            continue
         if c[5] not in STATES:
             raise ValueError(f"账校准登记表有不认识的状态「{c[5]}」（键 {c[1]}/{c[2]}/{c[4]}）；认识：{'、'.join(STATES)}")
         (pages if c[3] == "页" else us).add((c[1], _vol(c[2]), int(c[4])))

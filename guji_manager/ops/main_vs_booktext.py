@@ -20,22 +20,20 @@ import sys
 import tempfile
 from pathlib import Path
 
-EXC = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "main_audit_例外.tsv"
-
-
 def exceptions(ws: str) -> dict[str, str]:
-    """有意不标 main 的册 → 原因。读例外登记表（guji_manager.exceptions_reg）里 机制=main_audit（或旧四列行）的行。"""
+    """有意不标 main 的册 → 原因。读例外登记（账校准登记表）里 机制=main_audit 的行；册可写 5 或 5,7。"""
     out: dict[str, str] = {}
     try:
-        for r in csv.DictReader(open(EXC, encoding="utf-8"), delimiter="\t"):
-            if r.get("机制") not in (None, "", "main_audit") or r.get("ws") != ws:
+        from .. import exceptions_reg as X
+        for r in X.mechanisms():
+            if r["机制"] != "main_audit" or r["ws"] != ws:
                 continue
-            for v in str(r.get("册", "")).split(","):
+            for v in str(r["册"]).split(","):
                 try:
-                    out[str(int(v))] = r.get("原因", "")
+                    out[str(int(v))] = r["原因"]
                 except ValueError:
                     pass
-    except OSError:
+    except (OSError, ValueError):
         pass
     return out
 

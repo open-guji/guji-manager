@@ -1,71 +1,79 @@
 # -*- coding: utf-8 -*-
-"""例外登记：「某书/册/页/批暂时不落、暂时不放行」这类临时措施的唯一登记处（GM3 12-27，用户 12-27 同意：默认 30 天到期、到期自动按更严办）。
+"""例外登记的检查（GM3 12-27；GM2、GM4 定：例外登记只留一张＝账校准登记表）。
 
-登记表就是 ``tools/dianjiao/main_audit_例外.tsv``（GM2 指定沿用，不另起文件）。每行一个例外，字段全部必填：
-编号、机制、书、ws、册、范围、覆盖对象、原因、批准出处、负责人、创建、到期、到期后、退出条件、状态、位置。
+登记表＝``tools/dianjiao/ai_hold/账校准登记表.tsv``（``account_registry``）。每行一个例外：页／u 粒度（原停落名单、换图待核）
+和「机制」粒度（书／册／通道级：换包暂停、收单 --no-ai、夹注 AI 暂停、跳过册、不入字形库…）共用一套扩列：
+类型（停落／豁免）、机制、覆盖对象、批准出处、负责人、到期、到期后、核实。
 
-* 「到期后」写明更严的方向：停落、跳过、不入字形库、暂停类＝**续停并报警，不是放开**；放行口、豁免到期＝关闭。**到期永不自动放宽**。
-* 默认有效期 30 天，最长 90 天；到期前 3 天告警；``状态=待核`` ＝ 出处或条件没核实（不当作过期撤掉）。
-* ``guji policy lint`` 一并检查本表；``guji policy exceptions`` 列出。
-* 同一表还供 ``ops/main_vs_booktext`` 读「有意不标 main 的册」（机制=main_audit）。
+* 「到期后」写明更严的方向：**停落类到期＝续停并报警，不是放开**；豁免类（放行口）到期＝关闭、回到更严。到期永不自动放宽。
+* 默认有效期 30 天，最长 90 天；到期前 3 天告警；``核实=待核``＝出处或条件没核实（告警，不当作过期撤掉）。
+* 一次性 ``--waive`` 只写工作区 ``reports/_waivers.tsv``（一次运行有效，不进本表，免得执行机弄脏仓）。
+* ``guji policy lint`` 一并检查；``guji policy exceptions`` 列出机制行。``ops/main_vs_booktext`` 读 机制=main_audit 的行。
 """
 from __future__ import annotations
 
-import csv
 from datetime import date, timedelta
-from pathlib import Path
 
-REG = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "main_audit_例外.tsv"
-FIELDS = ["编号", "机制", "书", "ws", "册", "范围", "覆盖对象", "原因", "批准出处", "负责人", "创建", "到期", "到期后", "退出条件", "状态", "位置"]
+from . import account_registry as R
+
 MAX_DAYS = 90
 STRICT_WORDS = ("续停", "继续", "关闭", "不放开", "不自动放")
 
 
-def load(path: Path | None = None) -> list[dict]:
-    try:
-        with open(path or REG, encoding="utf-8", newline="") as f:
-            return [r for r in csv.DictReader(f, delimiter="\t")]
-    except OSError:
-        return []
+def load(path=None) -> list[dict]:
+    return [dict(zip(R.HEADER, c)) for c in R._rows(path or R.REGISTRY_F, len(R.HEADER))]
+
+
+def mechanisms(rows: list[dict] | None = None) -> list[dict]:
+    return [r for r in (load() if rows is None else rows) if r["粒度"] == "机制"]
 
 
 def lint(rows: list[dict] | None = None, today: str | None = None) -> dict:
     """→ {"error":[…], "warn":[…]}。过期是 error（须复核续期或按「到期后」处理）；3 天内到期、待核是 warn。"""
     rows = load() if rows is None else rows
     today = today or date.today().isoformat()
+    soon = (date.fromisoformat(today) + timedelta(days=3)).isoformat()
     err: list[str] = []
     warn: list[str] = []
     seen: dict = {}
+    expired_pages = 0
     for r in rows:
-        i = r.get("编号") or "?"
-        if not r.get("编号"):
-            # 旧格式行（书/ws/册/原因 四列）：只给 main_audit 读，提示迁移
-            warn.append(f"例外行没有编号（旧四列格式）：{r.get('书')} {r.get('ws')} {r.get('册')}")
+        mech = r["粒度"] == "机制"
+        i = r["键"] if mech else f"{r['书']}/{r['册']}/{r['粒度']}{r['键']}"
+        need = ["类型", "批准出处", "负责人", "到期", "到期后"] + (["机制", "覆盖对象", "原因", "解除条件", "登记时间"] if mech else [])
+        miss = [f for f in need if not (r.get(f) or "").strip()]
+        if miss:
+            err.append(f"{i} 缺字段：{'、'.join(miss)}")
             continue
-        for f in FIELDS:
-            if not (r.get(f) or "").strip():
-                err.append(f"{i} 缺字段 {f}")
-        if i in seen:
-            err.append(f"{i} 编号重复")
-        seen[i] = 1
-        key = (r.get("机制"), r.get("ws"), r.get("册"), r.get("范围"))
-        if key in seen:
-            err.append(f"{i} 与 {seen[key]} 重复（机制、ws、册、范围相同）")
-        seen[key] = i
-        c, x = r.get("创建") or "", r.get("到期") or ""
+        if r["类型"] not in R.TYPES:
+            err.append(f"{i} 类型 {r['类型']!r} 不在 {R.TYPES}")
+        if mech:
+            if r["状态"] not in R.EXC_STATES:
+                err.append(f"{i} 机制行状态 {r['状态']!r} 不在 {R.EXC_STATES}")
+            if r["键"] in seen:
+                err.append(f"{i} 编号重复")
+            seen[r["键"]] = 1
         try:
-            dc, dx = date.fromisoformat(c), date.fromisoformat(x)
+            dx = date.fromisoformat(r["到期"])
+            dc = date.fromisoformat(r["登记时间"]) if r.get("登记时间") else None
         except ValueError:
-            err.append(f"{i} 日期格式不对（创建 {c}／到期 {x}）")
+            err.append(f"{i} 日期格式不对（登记时间 {r.get('登记时间')}／到期 {r['到期']}）")
             continue
-        if (dx - dc).days > MAX_DAYS:
+        if dc and (dx - dc).days > MAX_DAYS:
             err.append(f"{i} 有效期 {(dx - dc).days} 天，超过上限 {MAX_DAYS}")
-        if x < today:
-            err.append(f"{i} 已过期（{x}）：到期后＝{r.get('到期后')}；须复核并续期（写明出处），不会自动放开")
-        elif x < (date.fromisoformat(today) + timedelta(days=3)).isoformat():
-            warn.append(f"{i} 3 天内到期（{x}）")
-        if not any(w in (r.get("到期后") or "") for w in STRICT_WORDS):
-            err.append(f"{i} 「到期后」没写更严的方向：{r.get('到期后')!r}")
-        if r.get("状态") == "待核":
-            warn.append(f"{i} 状态待核：{r.get('机制')} {r.get('书')}（{r.get('覆盖对象')[:30]}）")
+        if not any(w in r["到期后"] for w in STRICT_WORDS):
+            err.append(f"{i} 「到期后」没写更严的方向：{r['到期后']!r}")
+        if r["类型"] == "停落" and not any(w in r["到期后"] for w in ("续停", "继续")):
+            err.append(f"{i} 停落类到期后必须是续停并报警，不能放开：{r['到期后']!r}")
+        if r["到期"] < today:
+            if mech:
+                err.append(f"{i} 已过期（{r['到期']}）：到期后＝{r['到期后']}；须复核并续期（写明出处），不会自动放开")
+            else:
+                expired_pages += 1
+        elif r["到期"] < soon and mech:
+            warn.append(f"{i} 3 天内到期（{r['到期']}）")
+        if mech and r.get("核实") == "待核":
+            warn.append(f"{i} 核实待核：{r['机制']} {r['书']}（{r['覆盖对象'][:30]}）")
+    if expired_pages:
+        err.append(f"页／u 级停落有 {expired_pages} 行已过期：到期＝续停并报警；须批量复核续期")
     return {"error": err, "warn": warn}

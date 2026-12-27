@@ -56,8 +56,8 @@ def run(args, out=None) -> int:
         return _show(args, out)
     if args.action == "exceptions":
         from . import exceptions_reg as X
-        for r in X.load():
-            print(f"{r.get('编号') or '-'}\t{r.get('机制')}\t{r.get('书')}\t{r.get('册')}\t到期 {r.get('到期')}\t{r.get('状态')}\t{r.get('覆盖对象')}", file=out)
+        for r in X.mechanisms():
+            print(f"{r['键']}\t{r['机制']}\t{r['类型']}\t{r['书']}\t{r['册']}\t到期 {r['到期']}\t{r['核实'] or '已核'}\t{r['覆盖对象']}", file=out)
         res = X.lint()
         for e in res["error"]:
             print("ERROR", e, file=out)
