@@ -1,0 +1,1 @@
+- 退役参数键（#32022 脉经 2，页级开关表写了 cell_shrink.manual_fit_clamp）：① 执行机把 RetiredParamError（及 pydantic ValidationError）当配置错：准备段不再算环境失败，记 blocked、写明键名和改法，不自动重排；② 交单预检按单子钉的 cv 提交读退役表，查各层 params、单子 override／params、册生效的页级开关表，写了非登记值的键就拒交（读不到表只告警）。
