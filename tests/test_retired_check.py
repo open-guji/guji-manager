@@ -174,17 +174,16 @@ def test_pid_started_after_pidfile_is_stale(tmp_path, monkeypatch):
     assert not C._is_run_one(123, 5, f)
 
 
-def test_local_cfg_diff_ignores_prep_keys_and_finds_stale(tmp_path, monkeypatch):
-    """#32054：中心库册 yaml 的 corpus／其它键与本机不一致要查出来；准备脚本自己改的 cv_version／corpus／glyph_pin 三行不算。"""
-    import hashlib
+def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch):
+    """#32054（脉经册 6）：中心库 corpus 10，本机旧 yaml corpus 9，其余相同。cv_version 跟单所以不算；corpus 没被 --corpus 覆盖就必须拦。"""
     from guji_manager.jobs import runner as R
     from guji_manager.datastore import packs
     data = tmp_path / "99k3i35yww"
     (data / "books").mkdir(parents=True)
-    (data / "config").mkdir()
     f = data / "books" / "6.yaml"
-    center = 'id: "6"\ncorpus: 10\ncv_version: "0.12.47"\nparams:\n  a: 1\n'
-    f.write_text('id: "6"\ncorpus: 9\ncv_version: "0.12.48"\nparams:\n  a: 1\n', encoding="utf-8")   # 只有准备改的三行不同
+    body = ('id: "6"\ntitle: "脈經 第6冊"\n{cv}\n{corpus}\nraw_dir: data_full/06\nparams:\n  border_detect:\n    vline_track: false\n')
+    center = body.format(cv='cv_version: "0.12.47"', corpus="corpus: 10   # 12-27 n10＝底库 b51")
+    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus="corpus: 9   # 12-25 n9＝底库 b48"), encoding="utf-8")
 
     class C:
         def rows(self, tbl, ws, cols=None, **kw):
@@ -196,6 +195,7 @@ def test_local_cfg_diff_ignores_prep_keys_and_finds_stale(tmp_path, monkeypatch)
     job.dry = False
     job.ev = lambda m, **k: None
     job._cv_roots = lambda: ("p", str(data / "feedback"))
-    assert job._local_cfg_diff({"book": "6"}) == []
-    f.write_text('id: "6"\ncorpus: 9\nparams:\n  a: 0\n', encoding="utf-8")      # 别的键旧了
-    assert job._local_cfg_diff({"book": "6"}) == ["books/6.yaml"]
+    assert job._local_cfg_diff({"book": "6"}) == ["books/6.yaml"]                      # 旧 corpus：拦
+    assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": 10}}) == []  # 单上覆盖 corpus：这行不算
+    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus="corpus: 10   # 12-27 n10＝底库 b51"), encoding="utf-8")
+    assert job._local_cfg_diff({"book": "6"}) == []        # 只有 cv_version 不同（准备脚本改的）：不算

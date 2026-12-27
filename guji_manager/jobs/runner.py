@@ -580,8 +580,13 @@ class Job:
             raise StageError("blocked", "对版预检不过（交单时没核到），不跑准备和后面各步；书线改好配置后重交，不会自动重排："
                              + "；".join(g.problems)[:1500])
 
-    #: 准备脚本自己会改的册 yaml 键（cv_version 跟单的 cv、--corpus、--glyph-pin）：比对时这几行不算
-    _PREP_KEYS = re.compile(r"^(cv_version|corpus|glyph_pin):.*$", re.M)
+    @staticmethod
+    def _prep_keys(sp: dict) -> "re.Pattern":
+        """准备脚本会改的册 yaml 键：cv_version 永远跟单的 cv；corpus、glyph_pin 只有单上用 --corpus／--glyph-pin 覆盖时才改。
+        比对时只去掉这些行，别的（含没被覆盖的 corpus、glyph_pin）一行不排除：册 6 那次出错的正是 corpus。"""
+        ov = sp.get("book_overrides") or {}
+        keys = ["cv_version"] + [k for k in ("corpus", "glyph_pin") if k in ov]
+        return re.compile(r"^(" + "|".join(keys) + r"):.*$", re.M)
 
     def _local_cfg_diff(self, sp: dict) -> list[str]:
         """拉库后本机这册的配置文件与中心库登记的是否一致：册 yaml（去掉准备脚本自己改的 cv_version／corpus／glyph_pin 三行）、
@@ -612,8 +617,9 @@ class Job:
                     continue
                 if rel == vol:
                     row = next(iter(src.rows("books", data.name, cols=("src_path", "raw"), src_path=[rel])), None)
-                    mine = hashlib.sha256(self._PREP_KEYS.sub("", f.read_text(encoding="utf-8")).encode()).hexdigest()
-                    theirs = hashlib.sha256(self._PREP_KEYS.sub("", (row or {}).get("raw", "")).encode()).hexdigest()
+                    pk = self._prep_keys(sp)
+                    mine = hashlib.sha256(pk.sub("", f.read_text(encoding="utf-8")).encode()).hexdigest()
+                    theirs = hashlib.sha256(pk.sub("", (row or {}).get("raw", "")).encode()).hexdigest()
                     if row is not None and mine != theirs:
                         bad.append(rel)
                 elif hashlib.sha256(f.read_bytes()).hexdigest() != reg[rel]:
