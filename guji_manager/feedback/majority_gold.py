@@ -90,7 +90,7 @@ def load_human(conn, ws: str, text: str, rows: list[dict], with_source: bool = F
                 continue
             book = str(key).split(":", 1)[0].zfill(3)
             if exclude_unproven:
-                why = gold_excluded({"level": lvl, "submitted_by": sby, "batch": batch, "note": note, "source": source, "extra": extra})
+                why = gold_excluded({"ws": ws, "book": book, "u": u, "level": lvl, "submitted_by": sby, "batch": batch, "note": note, "source": source, "extra": extra})
                 if why:
                     if excluded is not None:
                         excluded.append((book, u, why))

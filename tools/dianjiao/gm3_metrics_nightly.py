@@ -145,13 +145,15 @@ def carve_for(specs: list[str], ws: str) -> str | None:
 def fetch_book_config(ws: str, state: Path) -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
+    # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
+    os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
     wsd = state / "ws" / ws
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     # 进程内调 manager 的只读拉取（不依赖 PATH 里有 guji：systemd 环境里没有，12-22 10:30Z 首次定时因此失败）
     from guji_manager.cli_db import only_workspace
     only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
-    home = Path(os.environ.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
+    home = Path(os.environ["GUJI_DATA_HOME"])
     d = home / "main" / ws
     return str(d) if d.is_dir() else None
 

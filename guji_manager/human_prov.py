@@ -77,10 +77,33 @@ def model_tier(row: dict) -> bool:
     return human_tier({**row, "extra": _extra(row)}) == "模型"
 
 
+def _nonclick() -> dict:
+    """config/gold_nonclick.tsv（ZM 12-27 逐格核出）：提交人名写「转写用户点选」、但只有整批同意／整簇点选／查不到点选记录的格 → {(ws, 册, u, 提交人): 原因}。"""
+    global _NC
+    if _NC is None:
+        _NC = {}
+        try:
+            from pathlib import Path
+            for ln in (Path(__file__).parent / "config" / "gold_nonclick.tsv").read_text(encoding="utf-8").splitlines()[1:]:
+                f = ln.split("\t")
+                if len(f) >= 5:
+                    _NC[(f[0], f[1], f[2], f[3])] = f[4]
+        except OSError:
+            pass
+    return _NC
+
+
+_NC = None
+
+
 def gold_excluded(row: dict) -> str | None:
-    """→ 排除原因（分类名）；不排除返回 None。row 要有 submitted_by、batch、note、source、extra。"""
+    """→ 排除原因（分类名）；不排除返回 None。row 要有 submitted_by、batch、note、source、extra；有 ws、book、u 时还按 gold_nonclick 表排除「非逐格点选」。"""
     if row.get("level") not in (None, "human"):
         return None
+    if row.get("ws") and row.get("u") is not None:
+        why = _nonclick().get((str(row["ws"]), str(row.get("book") or "").lstrip("0"), str(row["u"]), str(row.get("submitted_by") or "")))
+        if why:
+            return "N 非逐格点选·" + why
     rr = {**row, "extra": _extra(row)}
     if not model_tier(rr):
         return None

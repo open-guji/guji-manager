@@ -103,3 +103,14 @@ def test_land_due_only_drops_unreviewed_and_diff(monkeypatch):
     vols = {"01": {"gaps": [g("blank_fill_ok", "ok"), g("blank_fill_ok", "no"), g("diff_other", "ok")], "landed_ids": []}}
     out, dropped = nt.due_only("w", vols)
     assert len(out["01"]["gaps"]) == 1 and dropped == 2
+
+
+def test_gold_excluded_nonclick_table():
+    from guji_manager import human_prov as H
+    H._NC = {("w", "1", "9", "zizhai/kan-merge"): "只有整批同意·用户定规则"}
+    try:
+        row = {"ws": "w", "book": "001", "u": 9, "level": "human", "submitted_by": "zizhai/kan-merge"}
+        assert H.gold_excluded(row).startswith("N")
+        assert H.gold_excluded({**row, "u": 10}) is None
+    finally:
+        H._NC = None
