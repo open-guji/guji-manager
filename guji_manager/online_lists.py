@@ -377,9 +377,9 @@ def landed_pack(vol: str, ws: str) -> str | None:
 
 def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dict, write_env: dict, *, fetch: bool, rc: int) -> int:
     """根治 12-20 史記 30 册：条目对账（land）不碰 book-text 的 cord，标 main 后 book-text 一直停在旧包的框、没人发现。
-    这里补上：book-text 与 ★main 包不是同一切分就自动换包（0.x 推 dev，1.x 只报）；换不了的写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。
-    ``GUJI_AUTO_SWAP_TEXT=0`` 关闭。永远不抛。"""
-    if os.environ.get("GUJI_AUTO_SWAP_TEXT", "1") == "0" or not os.path.isdir(c["book_text"]):
+    这里补上：book-text 与 ★main 包不是同一切分就**只干跑报告**（12-27 起不自动真换；真换用 `guji swap main-audit --fix-text`）：
+    写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。永远不抛。"""
+    if not os.path.isdir(c["book_text"]):
         return rc
     try:
         from .snap.importer import products_root_for
@@ -393,7 +393,7 @@ def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dic
                 pass
             if have != label:
                 subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", label, "-w", ws, "--force"], env=read_env, capture_output=True)
-        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident)
+        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident, apply=False)
     except Exception as e:  # noqa: BLE001
         res = {"status": "blocked", "why": f"对账换包异常：{e}"}
     print(f"{vol}: book-text 对账 {res['status']} {res['why']}".rstrip())
