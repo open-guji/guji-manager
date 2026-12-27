@@ -100,3 +100,37 @@ def test_merge_renumbers_local_ver_above_remote_max():
     vers = [json.loads(x)["ver"] for x in out]
     assert vers == [14, 15, 16, 17, 18, 19, 20]
     assert json.loads(out[-1])["state"] == "open"
+
+
+def _row(i, ver, state, op, at, **doc):
+    return json.dumps({"id": i, "ver": ver, "state": state, "op": op, "at": at, "doc": doc}, ensure_ascii=False)
+
+
+def test_merge_state_keeping_op_cannot_reopen_resolved_card():
+    """补候选字（cands）这类只改内容的行，写入方手里是旧 open：合并后条目仍是库里的 resolved（殿本 21:95:2:8，GM2 12-27）。"""
+    remote = _b(_row("a", 1, "open", "add", "2026-12-23T01:00:00Z"),
+                _row("a", 2, "resolved", "resolve", "2026-12-23T08:00:00Z", review="human", resolved_level="human"))
+    local = _b(_row("a", 1, "open", "add", "2026-12-23T01:00:00Z"),
+               _row("a", 2, "open", "cands", "2026-12-24T20:00:00Z", cands={"list": ["日"]}))
+    last = json.loads(_merge_items(local, remote).decode().splitlines()[-1])
+    assert last["state"] == "resolved" and last["op"] == "cands" and last["doc"]["cands"] == {"list": ["日"]}
+    assert last["doc"]["review"] == "human" and last["ver"] > 2
+
+
+def test_merge_explicit_reopen_still_reopens():
+    remote = _b(_row("a", 1, "open", "add", "2026-12-23T01:00:00Z"),
+                _row("a", 2, "resolved", "resolve", "2026-12-23T08:00:00Z"))
+    for op in ("add", "reopen", "restore", "machine:doc+reopen"):
+        local = _b(_row("a", 1, "open", "add", "2026-12-23T01:00:00Z"),
+                   _row("a", 3, "open", op, "2026-12-26T00:00:00Z"))
+        last = json.loads(_merge_items(local, remote).decode().splitlines()[-1])
+        assert last["state"] == "open", op
+
+
+def test_settle_open_run_start_skips_ghost_reopen():
+    from guji_manager.review.settle_sync import open_run_start
+    h = [{"state": "open", "op": "add", "at": "T1"}, {"state": "resolved", "op": "resolve", "at": "T2"},
+         {"state": "open", "op": "cands", "at": "T3"}]
+    assert open_run_start(h) == "T1"                                  # 补候选字写回的 open 不算重开
+    h[2]["op"] = "add"
+    assert open_run_start(h) == "T3"                                  # 明确重开才算
