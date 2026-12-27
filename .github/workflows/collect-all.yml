@@ -249,6 +249,16 @@ jobs:
           args=(--ws-root "$HOME/ws" --only "${{ matrix.book }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
           python scripts/settle_step.py "${args[@]}"
+      # 刷看板待审数（GM2 0.8.196 settle_step --refresh-only，12-27）：只刷 progress-sync 并写心跳，一张卡都不关；与上面「待审对账」步（if: false）互不相干。
+      - name: 刷看板待审数
+        if: always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        continue-on-error: true
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
+        run: |
+          cd guji-manager
+          python scripts/settle_step.py --ws-root "$HOME/ws" --only "${{ matrix.book }}" --refresh-only
       # 收单留证（CV0／Book 12-03 批准）：runner 销毁后 runs json／ledger.tsv／旧单挡下等小表就没了。只收小文件，保留 ≥7 天。
       - name: 收集收单记录
         if: always() && steps.gate.outputs.skip != 'true'
