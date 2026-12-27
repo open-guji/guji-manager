@@ -447,3 +447,14 @@ def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
     for p in ("候𠋫", "侯𠋫", "侯候", "嘗當"):
         assert frozenset(p) not in nv
         assert H.registered_variant(p[0], p[1], include_tongjia=False)   # 异体对仍拦（汉书 49:86:4:20、49:86:6:10b 一类）
+
+
+def test_registered_mixed_group_still_passes_vision_channel(monkeypatch):
+    """用户明确：wenyi.json 的 mixed 混用字组（己已巳等）除外，看图类通道缺省收紧后仍可改现字；组外的字对被拦。"""
+    from guji_manager import cand_gate as G
+    monkeypatch.setattr(G, "_MIXED_GROUPS", [frozenset("己已巳")])
+    monkeypatch.setattr(G, "_MIXED_OVERRIDES", [])
+    monkeypatch.setattr(G, "_BOOK_MIXED", [])
+    for b in ("vision", "carved_form"):
+        assert H.ai_overwrite_hold("己", "已", b, ref="已", basis_class="整理本同字", book="zzz", cell=("1", "2")) is None
+        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2"))

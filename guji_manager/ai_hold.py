@@ -1426,6 +1426,12 @@ def _overwrite_scope_why(book, cell, cur, new) -> str | None:
     except (OSError, ValueError):
         pass                                   # 读不到性质表：按缺省（仅登记格），宁拦不放
     try:
+        from .cand_gate import keep_existing_exempt     # 登记过的混用字组（wenyi.json mixed：己已巳、日曰等）：用户明确除外，照常
+        if keep_existing_exempt(cur, new, book=book):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from . import account_registry as _ar
         row = _ar.overwrite_exempt(str(book or "")).get(tuple(str(x) for x in (cell or ("", "")))[:2] + (str(new), str(cur)))
     except Exception:  # noqa: BLE001  登记表读不出：宁拦不放
