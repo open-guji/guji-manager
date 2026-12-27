@@ -521,10 +521,10 @@ def ballot_landed_no_event(bt, ws_list=None, since="2026-11-25"):
             if not bal:
                 continue
             hum = collections.defaultdict(list)
-            for r in q(f"select u, ts from text_decision where ws='{ws}' and book in {inl} and level='human' and unit='cell' and u is not null"):
-                hum[r["u"]].append(r["ts"])
-            for r in q(f"select u, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' and level='human' and u is not null"):
-                hum[r["u"]].append(r["ts"])
+            for r in q(f"select u, ts, value, extra from text_decision where ws='{ws}' and book in {inl} and level='human' and unit='cell' and u is not null"):
+                hum[r["u"]].append((r["ts"], effective_value(r["value"], r.get("extra"))))
+            for r in q(f"select u, ts, json_extract(raw,'$.payload.final') value from events where ws='{ws}' and book in {inl} and kind='collate_verdict' and level='human' and u is not null"):
+                hum[r["u"]].append((r["ts"], r["value"] or ""))
             m = None
             for x in sp:
                 m = _bt_chars(bt, ws, x)
@@ -541,7 +541,8 @@ def ballot_landed_no_event(bt, ws_list=None, since="2026-11-25"):
                 if m.get(u) is None or not norm.same(m[u], effective_value(r["value"], r.get("extra"))):
                     continue
                 total += 1
-                if any(t >= r["ts"] for t in hum.get(u, [])):
+                # 缺＝此票之后没有人裁行，且此前也没有「同字」的人裁行（12-27：已有同字人裁的 32 格不算缺，GM2 补写 17 格后对账）
+                if any(t >= r["ts"] or (v and norm.same(v, effective_value(r["value"], r.get("extra")))) for t, v in hum.get(u, [])):
                     continue
                 gap += 1
                 by_vol[key.zfill(2)] += 1
