@@ -218,6 +218,54 @@ def _base_failures(S, conn, book_id: str, book: str, base: str, *, now=None) -> 
     return n
 
 
+#: 同一册 uidsync 单因「要人核才能放行」的原因失败（blocked_retire＝账里已有的号会合并／消失；号上旧字与新认字对不上＝疑换图错绑），
+#: 重交只会同样失败，换 main 包标签（b51→b51r2）也一样；窗口内有一张就停交（12-27 脉经 1/3/5 和后汉书 32 每 4 小时每台机器一轮）。0 关
+NEED_HUMAN_H = int(os.environ.get("GUJI_UID_AUDIT_NEED_HUMAN_H") or 12)
+NEED_HUMAN_MARKS = ("blocked_retire", "号上的旧字")
+
+
+def _need_human_failures(S, conn, book_id: str, book: str, *, now=None) -> int:
+    if NEED_HUMAN_H <= 0:
+        return 0
+    from datetime import datetime, timedelta, timezone
+    since = (now or datetime.now(timezone.utc)) - timedelta(hours=NEED_HUMAN_H)
+    try:
+        rows = S.list_jobs(conn, status=["failed"], book=book, book_id=book_id, limit=200)
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for r in rows:
+        if (r.get("spec") or {}).get("kind") != "uidsync":
+            continue
+        if not any(m in str(r.get("error") or "") for m in NEED_HUMAN_MARKS):
+            continue
+        t = str(r.get("finished_at") or r.get("updated_at") or "")
+        try:
+            ts = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if ts >= since:
+            n += 1
+    return n
+
+
+def _base_inflight(S, conn, book_id: str, book: str, base: str) -> dict | None:
+    """同册同 main 包已有排队／在跑的 uidsync（不论指纹）：不再塞第二张（两台机器几分钟内先后自检，第一张还没失败就算不上失败次数）。"""
+    if not base:
+        return None
+    try:
+        rows = S.list_jobs(conn, status=["queued", "running"], book=book, book_id=book_id, limit=200)
+    except Exception:  # noqa: BLE001
+        return None
+    for r in rows:
+        sp = r.get("spec") or {}
+        if sp.get("kind") == "uidsync" and sp.get("base") == base:
+            return r
+    return None
+
+
 def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     """同指纹的 uidsync 单正排队／在跑就返回它（不再交，免得每台执行机自检各塞一条 duplicate 行，12-20 #29176–#29179 67 秒内重交）。"""
     try:
@@ -256,6 +304,15 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say
             if nb >= BASE_FAIL_N:
                 say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同册同 main 包的 uidsync 单 {BASE_FAIL_H} 小时内已失败 {nb} 次（cv／指纹不同也算），"
                     f"停交并报：先查失败原因（看最近失败单的错误），账入了或 main 包换了才会再交")
+                continue
+            nh = _need_human_failures(S, conn, bid, m["book"])
+            if nh:
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：这册 {NEED_HUMAN_H} 小时内有 {nh} 张 uidsync 单因要人核的原因失败（退号被拦／旧字对不上），"
+                    "重交同样失败：先看最近失败单的错误，核过用 --retire-list 或整册换包处理，之后自检才会再交")
+                continue
+            bl = _base_inflight(S, conn, bid, m["book"], m["label"])
+            if bl:
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同册同 main 包的 uidsync 单 #{bl['id']}（{bl['status']}）还没跑完，不再塞")
                 continue
             live = _inflight(S, conn, bid, m["book"], h)
             if live:
