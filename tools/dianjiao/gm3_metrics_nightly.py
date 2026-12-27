@@ -139,17 +139,30 @@ def land_rows(a, ts: str, now: datetime) -> list[dict]:
 
 
 def user_ruling_known(ws: str) -> dict:
-    """config/user_ruling_known.tsv：已查清、不是被盖的格（ws、册、u、原因、到期日；过期自动失效，回到计数）。"""
+    """账校准登记表里 机制=user_ruling_known、该书、未到期的豁免行（覆盖对象＝「册:u」逗号分隔）→ {(册, u): 原因}。例外登记只留这一张表（GM4）；到期后不再豁免，回到计数。"""
     out = {}
-    f = Path(__file__).resolve().parents[2] / "guji_manager" / "config" / "user_ruling_known.tsv"
     try:
-        for ln in f.read_text(encoding="utf-8").splitlines()[1:]:
-            c = ln.split("\t")
-            if len(c) >= 5 and c[0] == ws and c[4] >= datetime.now(timezone.utc).strftime("%Y-%m-%d"):
-                out[(c[1].lstrip("0"), c[2])] = c[3]
-    except OSError:
+        from guji_manager import account_registry as AR
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        for d in AR.mechanisms():
+            if d.get("机制") != "user_ruling_known" or d.get("ws") != ws or (d.get("到期") or "9999") < today:
+                continue
+            for it in d.get("覆盖对象", "").split(","):
+                v, _, u = it.strip().partition(":")
+                if v and u:
+                    out[(v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
+    except Exception:  # noqa: BLE001 —— 表读不出就一条也不豁免（更严）
         pass
     return out
+
+
+def reading_same(rows: list[dict], text: str) -> bool:
+    """旧控制台给己已巳记两栏：extra.shape 是刻形、extra.reading 是文意字（ZM 12-27）。刻形是己已巳而 reading 有值时拿 reading 比；该格任一人裁行的 reading 等于书文就算一致。"""
+    for x in rows:
+        ex = dc._extra(x)
+        if ex.get("reading") and str(ex["reading"]) == str(text):
+            return True
+    return False
 
 
 def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
@@ -162,12 +175,14 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
     total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
     real, skipped = [], collections.Counter()
     known = user_ruling_known(ws)
-    later = {}
+    later, hrows = {}, collections.defaultdict(list)
     if cells:   # 同格在这条 confirm 之后用户本人又写了别种裁定（认不出 unrec 等；census 只比 confirm）→ 以后者为准，不算被盖
         from guji_manager.decisions_client import DecisionsClient
         want = {(str(v).lstrip("0"), g["u"]) for v, g in cells}
         for x in pull_human_all(DecisionsClient(), ws, sleep_s=0.3):
             k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
+            if k in want:
+                hrows[k].append(x)
             if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
                 later.setdefault(k, []).append(str(x.get("ts")))
     for v, g in cells:
@@ -176,6 +191,8 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
             skipped["pos_mismatch"] += 1
         elif (str(v).lstrip("0"), str(g["u"])) in known:
             skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif reading_same(hrows.get(k, []), g["text"]):
+            skipped["reading（文意字）与书文同字"] += 1
         elif any(t > str(g["ts"]) for t in later.get(k, [])):
             skipped["后有用户别种裁定（认不出等）"] += 1
         else:
