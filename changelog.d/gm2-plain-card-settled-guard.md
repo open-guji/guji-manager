@@ -1,0 +1,1 @@
+- `pending add`：普通卡（没标复审）开在「同格有过落定决定」的格上，网站读口会把它藏起，开着却没人看得到（12-27 史記 4、脉经 1 张只有旧 AI 裁定）。现在开卡时查：只有 AI 级旧落定的自动标复审（ask_again）；已有人／用户本人答过的拦下，要 `--recheck --recheck-intent ask_again --reopen-reason`；已标复审的照旧；查不到中心库只提示不挡。`review/answers.ai_settled_us`、`cli_pending._plain_add_settled`，带测试（GM2，总管 12-27 令，进 0.8.198）。

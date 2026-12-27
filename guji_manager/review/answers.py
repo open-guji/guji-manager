@@ -73,3 +73,26 @@ def answered(d: dict | None) -> dict | None:
     if a and b:
         return a if a["ts"] >= b["ts"] else b
     return a or b
+
+
+def ai_settled_us(ws: str, book, us, run: Callable[[str], list]) -> set[int]:
+    """这些 u 里，哪些格在中心库有过 AI 级的作答／落定行（kind 属 ANSWER_KINDS，level=ai）。
+
+    网站读口（Worker pending-doc，12-24 Web）把「同格有过落定决定的普通卡」藏起来，AI 级的旧裁定也算落定：普通卡（没标复审）开在
+    这种格上，开着却没人看得到（12-27 史記 4、脉经 1 张）。开卡时要么标复审、要么不开。查库出错直接抛，由调用方决定。"""
+    us = sorted({int(u) for u in us if u is not None})
+    out: set[int] = set()
+    bs = book_spellings(book)
+    for b in bs:
+        if not _SAFE.match(b):
+            raise ValueError(f"册号写法不对：{b!r}")
+    if not _SAFE.match(str(ws)):
+        raise ValueError(f"ws 写法不对：{ws!r}")
+    kinds = ",".join(f"'{k}'" for k in ANSWER_KINDS)
+    for i in range(0, len(us), 150):
+        part = us[i:i + 150]
+        for row in run("SELECT u FROM text_decision "
+                       f"WHERE ws='{ws}' AND book IN ({','.join(repr(b) for b in bs)}) AND unit='cell' AND kind IN ({kinds}) "
+                       f"AND level='ai' AND u IN ({','.join(str(int(u)) for u in part)})"):
+            out.add(int(row[0]))
+    return out

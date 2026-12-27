@@ -28,3 +28,14 @@ def test_book_required():
     import pytest
     with pytest.raises(ValueError):
         A._sql("ws", "", [1])
+
+
+def test_ai_settled_us_sql_and_result():
+    from guji_manager.review.answers import ai_settled_us
+    seen = []
+
+    def run(sql):
+        seen.append(sql)
+        return [(5,), (7,)]
+    assert ai_settled_us("wsx", "21", [5, 7, 9], run) == {5, 7}
+    assert "level='ai'" in seen[0] and "u IN (5,7,9)" in seen[0] and "wsx" in seen[0]

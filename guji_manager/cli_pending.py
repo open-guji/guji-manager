@@ -296,6 +296,31 @@ def _prior_answers(a, ws, store, us: dict) -> dict:
         sys.exit(f"✗ 读不到这些格有没有人答过（{type(e).__name__}: {e}），不重开复审卡；查好再重开")
 
 
+def _plain_add_settled(a, ws, us: dict) -> tuple[dict, set]:
+    """普通卡（没标复审）开在「同格有过落定决定」的格上，网站读口会藏起它（Web 12-24），开着却没人看得到（12-27 史記 4、脉经 1 张只有旧 AI 裁定）。
+    返回 ({u: 人／用户本人最新作答}, {有 AI 级落定行的 u})：前者要拦（别开看不见的卡），后者自动标复审。
+    读不到中心库／认不出工作区＝不查并提示（不挡手工挂卡；只有已答的才拦）。"""
+    book = getattr(a, "book", None)
+    if not book or not ws:
+        return {}, set()
+    u_all = sorted({u for u in (us.get(P.norm_cell(r)) for r in a.refs) if u is not None})
+    if not u_all:
+        return {}, set()
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import ai_settled_us, answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            return {}, set()
+        run = lambda sql: _http_query(sql, [])  # noqa: E731
+        got = answers_by_u(wsid, book, u_all, run)
+        return {u: answered(d) for u, d in got.items() if answered(d)}, ai_settled_us(wsid, book, u_all, run)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 读不到这些格有没有落定决定（{type(e).__name__}: {e}）：没检查普通卡会不会被网站藏起，开完请自己核（guji pending visible）", file=sys.stderr)
+        return {}, set()
+
+
 def _prior_label(ans: dict) -> str:
     z = _KIND_ZH.get(ans.get("kind"), ans.get("kind") or "?")
     return f"「{ans['value']}」" if ans.get("kind") == "confirm" and ans.get("value") else z
@@ -707,6 +732,11 @@ def cmd_pending(a) -> int:
             _blocked = _reopen_blocked(a, us, prior)
             if _blocked:
                 sys.exit(_blocked)
+            _plain_ans, _plain_ai = ({}, set()) if doc.get("recheck") else _plain_add_settled(a, ws, us)
+            _hid = [r for r in a.refs if us.get(P.norm_cell(r)) in _plain_ans]
+            if _hid:
+                sys.exit(f"✗ 这些格已有人答过，普通卡开了网站也不显示（读口把有落定决定的普通卡藏起）：{'；'.join(_hid[:8])}{' …共%d格' % len(_hid) if len(_hid) > 8 else ''}。"
+                         "有新依据要再问：--recheck --recheck-intent ask_again --reopen-reason \"为什么现在要再问\"；没有就别开。")
             done = []
             no_alt = []
             for r in a.refs:
@@ -716,6 +746,10 @@ def cmd_pending(a) -> int:
                     d["recheck"] = True
                     d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
                     print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
+                if not d.get("recheck") and us.get(P.norm_cell(r)) in _plain_ai:      # 只有旧 AI 级落定：普通卡网站不显示，自动标复审（12-27，进 0.8.198）
+                    d["recheck"] = True
+                    d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
+                    print(f"ⓘ {r} 同格有 AI 级的旧落定决定，普通卡网站不显示，自动标复审（ask_again）", file=sys.stderr)
                 _pa = prior.get(us.get(P.norm_cell(r)))
                 if _pa and getattr(a, "reopen_reason", None):          # 卡面写明已答和重开理由（GM4 12-27）
                     d["reopen_prior"] = {"kind": _pa.get("kind"), "value": _pa.get("value"), "ts": _pa.get("ts"), "reason": a.reopen_reason.strip()}
