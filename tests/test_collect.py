@@ -131,8 +131,7 @@ def test_ai_ruling_chars_window_hit_and_vis(tmp_path):
         {"id": "001:1:1:9", "align_char": "日"}, {"id": "001:1:1:10", "align_char": "日"}]}}),
         encoding="utf-8")
     got, notes = C.ai_ruling_chars(root, "001", RulingStore(tmp_path / "fb"), members={"ry": {"日", "曰"}})
-    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:6a": ("曰", "AI看图/vis-o1"),
-                   "1:1:9": ("曰", "AI看图/vis-o1")}      # 夹注半格 6a：12-10 起同正文（T34）
+    assert got == {"1:1:1": ("曰", "AI文意/ry"), "1:1:4": ("曰", "AI看图/vis-o1"), "1:1:9": ("曰", "AI看图/vis-o1")}      # 夹注半格 6a：12-27 起不经收单落（§25 要 ctx 与第二证据，裁定里没有；与 land-web 共用 jiazhu_ai_allowed，tests/test_jiazhu_swap_collect_s25.py）
     joined = "\n".join(notes)
     assert "把握 mid" in joined and "不在组" in joined and "对位字" in joined
 

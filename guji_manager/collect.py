@@ -1181,6 +1181,12 @@ def ai_ruling_chars(products_root, book: str, *a, norm=None, **kw):
     """同 ``_ai_ruling_chars_raw``，但落文本的字先按本书码位表规范化（GM3 12-22，GM4 同意：AI 级写入点归一，人裁不动；
     表外字、拆判字组原样）。放行闸（gated）仍用原字判，只改最终写出的字。"""
     out, notes = _ai_ruling_chars_raw(products_root, book, *a, **kw)
+    # 夹注半格（格号以 a／b 结尾）：与 land-web、swap 共用 ``ai_hold.jiazhu_ai_allowed``（§25，GM3 12-27，0.8.199）。文意裁定里没有 ctx／两路证据，
+    # 过不了，所以夹注格不经这里落字，留给带 ctx 的 AI 事件走 land-web；人裁、保现字、已落 AI 定字不走这里，不受影响
+    from .ai_hold import is_jiazhu_key, jiazhu_ai_allowed
+    for _k in [k for k, v in out.items() if is_jiazhu_key(k) and not jiazhu_ai_allowed(str(v[0]), {})[0]]:
+        out.pop(_k)
+        notes.append(f"{_k} 夹注半格：AI 文意裁定没有上下文与 §25 第二证据，不经收单落字（jiazhu_ai_allowed）")
     try:
         from .charnorm import load_norm
         from .codepoint_canon import canon_release
