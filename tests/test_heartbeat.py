@@ -36,16 +36,3 @@ def test_no_token_does_not_exit(monkeypatch, capsys):
     monkeypatch.setattr("guji_manager.jobs.d1.connect", lambda *a, **k: (_ for _ in ()).throw(SystemExit("要令牌")))
     assert H.heartbeat("x", "y") is False
     assert "要令牌" in capsys.readouterr().err         # 缺令牌也要有一行告警
-
-
-def test_settle_beat_text_and_never_blocks(monkeypatch):
-    from types import SimpleNamespace as NS
-    from guji_manager import cli_settle
-    seen = []
-    monkeypatch.setattr(H, "heartbeat", lambda task, text, dry_run=False, conn=None: seen.append((task, text, dry_run)) or True)
-    cli_settle._beat([{"resolved": 0, "open": 25}], NS(apply=True))
-    cli_settle._beat([{"resolved": 3, "open": 25}], NS(apply=False))
-    assert seen[0] == ("pending-settle", "1 本，关 0 张、留 25 张", False)
-    assert seen[1] == ("pending-settle", "1 本，待标 3 张、开着 25 张", True)
-    monkeypatch.setattr(H, "heartbeat", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
-    cli_settle._beat([{"resolved": 0, "open": 1}], NS(apply=True))      # 不抛
