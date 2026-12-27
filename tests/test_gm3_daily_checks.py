@@ -119,12 +119,17 @@ def test_gold_excluded_nonclick_table():
 def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
     import sys, types
     import gm3_metrics_nightly as N
-    fake = {"vols": {"01": {"tier_本人": 5, "gaps": [
-        {"u": 1, "cell_key": "01:1:1:1", "human": "王", "text": "玉", "why": "diff_later_ai", "tier": "本人"},
-        {"u": 2, "cell_key": "01:1:1:2", "human": "王", "text": "玉", "why": "diff_pos_mismatch", "tier": "本人"},
-        {"u": 3, "cell_key": "01:1:1:3", "human": "巳", "text": "已", "why": "diff_other", "tier": "不明"}]}}}
+    g = lambda u, why, tier="本人", ts="2026-12-01T00:00:00Z": {"u": u, "cell_key": f"01:1:1:{u}", "human": "王", "text": "玉", "why": why, "tier": tier, "ts": ts}
+    fake = {"vols": {"01": {"tier_本人": 5, "gaps": [g(1, "diff_later_ai"), g(2, "diff_pos_mismatch"), g(3, "diff_other", "不明"), g(4, "diff_other")]}}}
     mod = types.ModuleType("guji_manager.decision_ai_gap")
     mod.human_census = lambda ws, root=None: fake
+    mod.human_tier = lambda r: "本人"
     monkeypatch.setitem(sys.modules, "guji_manager.decision_ai_gap", mod)
+    dcm = types.ModuleType("guji_manager.decisions_client")
+    dcm.DecisionsClient = lambda: None
+    monkeypatch.setitem(sys.modules, "guji_manager.decisions_client", dcm)
+    later = [{"book": "01", "u": 4, "kind": "unrec", "ts": "2026-12-26T00:00:00Z", "submitted_by": "sheldon"}]
+    monkeypatch.setattr(N, "pull_human_all", lambda c, ws, sleep_s=0: later)
     out = N.user_ruling_rows("w", "2026-12-27T00:00:00Z", Path("."))
-    assert out[0]["value"] == 1 and out[1]["value"] == 1 and out[0]["n"] == 5
+    assert out[0]["value"] == 1 and out[1]["value"] == 1 and out[0]["n"] == 5     # u1 被 AI 盖；u2 错位、u3 非本人、u4 后有 unrec 都不算
+    assert out[0]["detail"]["skipped"]["pos_mismatch"] == 1

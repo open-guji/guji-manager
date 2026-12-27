@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import sys
 import tempfile
@@ -137,19 +138,53 @@ def land_rows(a, ts: str, now: datetime) -> list[dict]:
     return out
 
 
+def user_ruling_known(ws: str) -> dict:
+    """config/user_ruling_known.tsv：已查清、不是被盖的格（ws、册、u、原因、到期日；过期自动失效，回到计数）。"""
+    out = {}
+    f = Path(__file__).resolve().parents[2] / "guji_manager" / "config" / "user_ruling_known.tsv"
+    try:
+        for ln in f.read_text(encoding="utf-8").splitlines()[1:]:
+            c = ln.split("\t")
+            if len(c) >= 5 and c[0] == ws and c[4] >= datetime.now(timezone.utc).strftime("%Y-%m-%d"):
+                out[(c[1].lstrip("0"), c[2])] = c[3]
+    except OSError:
+        pass
+    return out
+
+
 def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
     """USER_RULING_OVERRIDDEN_N（目标 0）：用户本人的最新裁定与书文现字不一致，且不是码位归一、不是 u 换格错位、同格没有更晚的别的会员票压过。
     census 每格取最新一条人裁（含 reader 已确认票），gaps 里 tier==本人 的才算；why 分类进 detail（later_ai＝被更晚的 AI 盖了；other＝书文被别的路径改了）。"""
-    from guji_manager.decision_ai_gap import human_census
+    from guji_manager.decision_ai_gap import human_census, human_tier
+    from guji_manager.human_prov import ANON_ALLOW
     r = human_census(ws, root=root)
     cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") == "本人"]
-    real = [(v, g) for v, g in cells if not str(g["why"]).endswith("pos_mismatch")]
     total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
+    real, skipped = [], collections.Counter()
+    known = user_ruling_known(ws)
+    later = {}
+    if cells:   # 同格在这条 confirm 之后用户本人又写了别种裁定（认不出 unrec 等；census 只比 confirm）→ 以后者为准，不算被盖
+        from guji_manager.decisions_client import DecisionsClient
+        want = {(str(v).lstrip("0"), g["u"]) for v, g in cells}
+        for x in pull_human_all(DecisionsClient(), ws, sleep_s=0.3):
+            k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
+            if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
+                later.setdefault(k, []).append(str(x.get("ts")))
+    for v, g in cells:
+        k = (str(v).lstrip("0"), g["u"])
+        if str(g["why"]).endswith("pos_mismatch"):
+            skipped["pos_mismatch"] += 1
+        elif (str(v).lstrip("0"), str(g["u"])) in known:
+            skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif any(t > str(g["ts"]) for t in later.get(k, [])):
+            skipped["后有用户别种裁定（认不出等）"] += 1
+        else:
+            real.append((v, g))
     by = {}
     for _, g in real:
         by[g["why"]] = by.get(g["why"], 0) + 1
     ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "pos_mismatch": len(cells) - len(real), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
+    det = {"by_why": by, "skipped": dict(skipped), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
             gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
 
