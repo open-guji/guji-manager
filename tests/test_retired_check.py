@@ -1,3 +1,4 @@
+import pytest
 """退役参数键：交单预检拒交（表按单子钉的 cv 提交读）＋执行机把 RetiredParamError 记 blocked（#32022）。"""
 import json
 
@@ -174,7 +175,8 @@ def test_pid_started_after_pidfile_is_stale(tmp_path, monkeypatch):
     assert not C._is_run_one(123, 5, f)
 
 
-def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch):
+@pytest.mark.parametrize("old, new", [(9, 10), (7, 8)])     # 册 6：v9→10（#32054）；册 4：v7→8（#32052）
+def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch, old, new):
     """#32054（脉经册 6）：中心库 corpus 10，本机旧 yaml corpus 9，其余相同。cv_version 跟单所以不算；corpus 没被 --corpus 覆盖就必须拦。"""
     from guji_manager.jobs import runner as R
     from guji_manager.datastore import packs
@@ -182,8 +184,8 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch):
     (data / "books").mkdir(parents=True)
     f = data / "books" / "6.yaml"
     body = ('id: "6"\ntitle: "脈經 第6冊"\n{cv}\n{corpus}\nraw_dir: data_full/06\nparams:\n  border_detect:\n    vline_track: false\n')
-    center = body.format(cv='cv_version: "0.12.47"', corpus="corpus: 10   # 12-27 n10＝底库 b51")
-    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus="corpus: 9   # 12-25 n9＝底库 b48"), encoding="utf-8")
+    center = body.format(cv='cv_version: "0.12.47"', corpus=f"corpus: {new}   # 12-27 底库 b51")
+    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus=f"corpus: {old}   # 12-25 旧底库"), encoding="utf-8")
 
     class C:
         def rows(self, tbl, ws, cols=None, **kw):
@@ -196,6 +198,6 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch):
     job.ev = lambda m, **k: None
     job._cv_roots = lambda: ("p", str(data / "feedback"))
     assert job._local_cfg_diff({"book": "6"}) == ["books/6.yaml"]                      # 旧 corpus：拦
-    assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": 10}}) == []  # 单上覆盖 corpus：这行不算
-    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus="corpus: 10   # 12-27 n10＝底库 b51"), encoding="utf-8")
+    assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": new}}) == []  # 单上覆盖 corpus：这行不算
+    f.write_text(body.format(cv='cv_version: "0.12.48"', corpus=f"corpus: {new}   # 12-27 底库 b51"), encoding="utf-8")
     assert job._local_cfg_diff({"book": "6"}) == []        # 只有 cv_version 不同（准备脚本改的）：不算
