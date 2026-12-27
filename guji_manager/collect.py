@@ -580,29 +580,36 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
 
 
 def no_ref_seg_cell(cell_id: str, today: str | None = None) -> bool:
-    """这格是不是在「无参校段」（AI放行规则第 24 节）：查 ``config/ref_coverage.json``（参校覆盖审计登记），按（书, 册, 页）。
-    登记了且未过期：在 no_ref 范围内 True，否则 False；登记了但过期、读不出：True（从严，只对整理本为空的格用，调用方先判 ref 为空）；
-    没登记的书 False（待补声明，行为不变）。格号 ``书:册:页:格``，对不上格式 False。"""
+    """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
+    查 ``config/ref_coverage.json``（参校覆盖审计登记），按（书, 册, 页）：**没被审计证明有参校的一律从严**（GM4 复核 12-27）——
+    · 没登记的书、登记过期、文件读不出／JSON 坏、格号对不上格式、生效日未到以外的任何读不出：True（从严）；
+    · 登记且未过期：在 no_ref 范围内 True；范围外（审计已量过、该处有参校本）False；
+    · 文件里 ``effective`` 日之前：False（过渡期，行为不变；缺省即生效）。"""
     import json
     import time
-    parts = (cell_id or "").split(":")
-    if len(parts) < 3:
-        return False
-    book, vol, page = parts[0], parts[1], parts[2]
+    today = today or time.strftime("%Y-%m-%d")
     try:
         d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
-        ent = (d.get("books") or {}).get(book)
-    except (OSError, ValueError):
-        return False
-    if not ent:
-        return False
-    if (ent.get("expires") or "") < (today or time.strftime("%Y-%m-%d")):
-        return True
-    for rg in ent.get("no_ref") or []:
-        lo_hi = rg.get("pages") or []
-        if str(rg.get("vol", "")).lstrip("0") == vol.lstrip("0") and page.isdigit() and len(lo_hi) == 2 and lo_hi[0] <= int(page) <= lo_hi[1]:
+        if not isinstance(d, dict):
             return True
-    return False
+        if (d.get("effective") or "") > today:
+            return False
+        parts = (cell_id or "").split(":")
+        if len(parts) < 3:
+            return True
+        book, vol, page = parts[0], parts[1], parts[2]
+        ent = (d.get("books") or {}).get(book)
+        if not ent or (ent.get("expires") or "") < today:
+            return True
+        if not page.isdigit():
+            return True
+        for rg in ent.get("no_ref") or []:
+            lo_hi = rg.get("pages") or []
+            if str(rg.get("vol", "")).lstrip("0") == vol.lstrip("0") and len(lo_hi) == 2 and lo_hi[0] <= int(page) <= lo_hi[1]:
+                return True
+        return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
 
 
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
