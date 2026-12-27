@@ -7,7 +7,7 @@
 输入是 cv 产物里这一格的记录（普通 dict，不 import cv）：
 - `final`：收尾 `glyph_analyzer` 的 `FinalRec`（`cands[{char, p, evidence{a, b, c}}]`）；
 - `rank`：`context_rank` 的 `CtxRec`（`ran`、`ranked[[字, 融合分, 图像分, 填空 logp]…]`）；
-- `ref`：整理本对位字（有就进表、排第一，只作候选来源，不进上下文分）。
+- `ref`：整理本对位字（有就进表、标 `src.ref=1`，不强排第一；只作候选来源，不进上下文分）。
 
 ## 格式
 
@@ -30,7 +30,7 @@
 | `p_other` | 「都不对」的概率；现在恒 null（不从 `p_map` 推，也不另算 1−Σp） |
 | `p_map` | 图像毛病的概率，键 cut／border／residue／stain…（第三步收尾 `p_map`），有才写，原样抄 |
 
-排序：整理本字排第一（只有整理本这一份证据、而单字识别首选把握 ≥0.95 时，识别首选排第一、整理本字第二，见 `_ocr_first`，12-23）；其次是带校准 `p` 的字（按 p）；其余按 `context_rank` 的融合分（有就用），没有就按图像分（`a`／`c` 的大者）。`a` 与 `c` 不同尺度（3a 覆盖分／CNN 融合 cov，对 r5 余弦），取大者的口径与测试集上量过的融合一致，上线后分书核对。融合分口径在 cv `clustering/ctx_fill`。
+排序（CV3 12-27）：严格按置信度内部排序——带校准 `p` 的字排最前（按 p 降序）；其余按 `context_rank` 的融合分（有就用），没有就按图像分（`a`／`c` 的大者）。整理本字 `ref` 不再强排第一（仍在表里并标 `src.ref=1`，池里没有则补在末尾；需要把参考字放首位展示由网站显示层决定）。`a` 与 `c` 不同尺度（3a 覆盖分／CNN 融合 cov，对 r5 余弦），取大者的口径与测试集上量过的融合一致，上线后分书核对。融合分口径在 cv `clustering/ctx_fill`。
 **不做**：不改放行、不替人选字；表里的 `ctx` 只是上下文对这个字的填空对数概率，不是「应该选它」。
 
 ## 人点了什么
@@ -164,11 +164,8 @@ def build_cands(final: dict | None, rank: dict | None, ref: str | None = None, *
     else:
         rest = sorted(fcs, key=lambda c: -_img(fcs[c]))
     order = withp + [c for c in rest if c not in withp]
-    if ref:
-        order = [ref] + [c for c in order if c != ref]
-        ocr = _ocr_first(fcs, rks, ref)
-        if ocr:
-            order = [ocr] + [c for c in order if c != ocr]       # 识别首选在前，整理本字紧随其后（仍在表里、仍标 ref）
+    if ref and ref not in order:
+        order.append(ref)                                         # 整理本字不强排第一；仅在表里保留并标 src.ref=1，展示置顶交由网站
     hint = hint if isinstance(hint, str) and len(hint) == 1 and hint != ref else None
     if hint:
         order = [c for c in order if c != hint]
