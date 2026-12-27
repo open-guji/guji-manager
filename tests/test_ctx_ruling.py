@@ -199,3 +199,19 @@ def test_second_route_writes_unified_vis_field(tmp_path):
     evs, _ = CR.build_events(CR.read_cells(cells), {"001:1:1:2": ("甲", "丙犬", "曰")}, batch="b", subclass="P", model="m")
     v = evs[0].payload["vis"]
     assert v["reads"] == [{"c": "曰", "conf": "high"}] and v["c"] == "曰" and v["img_sha"] == "abc123"
+
+
+def test_no_ref_seg_blocked_cell_still_written_not_admitted(monkeypatch):
+    """无参校段从严（§24）：拦下的格照写 AI 裁定事件（admit_ok=false、gate 写原因），格留网站待审，不静默丢（GM3 12-27，GM2 1522 条要求）。"""
+    from guji_manager import ctx_ruling as CR
+    import guji_manager.datastore.packs as PK
+    monkeypatch.setattr(PK, "_ws_name", lambda: "98y4ks162q")        # 全上古文：001 p4–21 登记无参校
+    rows = [{"id": "001:10:2:3", "char": "甲", "conf": "high", "why": "", "machine": ""},      # 无参校页、机器首选空
+            {"id": "001:10:2:4", "char": "甲", "conf": "high", "why": "", "machine": "甲"},    # 无参校页、AI＝机器首选（E1′）
+            {"id": "001:23:2:3", "char": "甲", "conf": "high", "why": "", "machine": ""}]      # 有参校页（但整理本空）：老规矩 ref_gap 高置信放
+    win = {r["id"]: ("甲", "乙", "") for r in rows}
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
+    assert len(evs) == 3                                              # 三格都写了事件，没有丢
+    assert evs[0].payload["admit_ok"] is False and "无参校段" in evs[0].payload["gate"]
+    assert evs[1].payload["admit_ok"] is True
+    assert evs[2].payload["admit_ok"] is True
