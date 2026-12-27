@@ -224,4 +224,7 @@ def fake_rare_index_gate(monkeypatch):
 def _land_stop_no_real_registry(monkeypatch, tmp_path_factory):
     """切换期 land_stop 把「账校准登记表」与旧名单取并集；测试默认不读仓里真实的登记表（要测并集的用例自己设 REG_F）。"""
     from guji_manager import land_stop as _LS
-    monkeypatch.setattr(_LS, "REG_F", tmp_path_factory.mktemp("noreg") / "账校准登记表.tsv")
+    from guji_manager import account_registry as _AR
+    f = tmp_path_factory.mktemp("noreg") / "账校准登记表.tsv"
+    _AR.write([["*", "*", "*", "机制", "EX-000", "暂停", "测试占位（无任何页／u 行）", "", "tests/conftest", "2026-12-27", "test", "停落", "test_placeholder"]], f)
+    monkeypatch.setattr(_LS, "REG_F", f)

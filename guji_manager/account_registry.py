@@ -36,6 +36,49 @@ def _vol(v) -> str:
     return str(int(s)) if s.isdigit() else s
 
 
+class RegistryUnreadable(ValueError):
+    """账校准登记表读不出（文件缺失、空、乱码、表头不对、行坏、状态不认识）。拦落字的表读不出＝一律按全停处理，
+    调用方不许当成「没有登记」放过；继承 ValueError 是为了老调用方的 except (OSError, ValueError) 仍接得住（它们本来就按停处理）。"""
+
+
+def read(path: Path = REGISTRY_F) -> list[dict]:
+    """严格读登记表 → 每行一个字典（按表头列名）。缺失、空（没有任何数据行）、非 UTF-8、表头不对、行列数不够、
+    粒度不是 页／u／机制、页／u 行状态不在 STATES、机制行状态不在 EXC_STATES，一律抛 RegistryUnreadable。"""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError as e:
+        raise RegistryUnreadable(f"账校准登记表不存在：{path}") from e
+    except (OSError, UnicodeDecodeError) as e:
+        raise RegistryUnreadable(f"账校准登记表读不了（{type(e).__name__}）：{path}") from e
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+    if not lines:
+        raise RegistryUnreadable(f"账校准登记表是空的：{path}")
+    head = lines[0].split("\t")
+    if head[:len(BASE)] != BASE:
+        raise RegistryUnreadable(f"账校准登记表表头不对（前 {len(BASE)} 列应为 {'、'.join(BASE)}）：{path}")
+    if len(lines) < 2:
+        raise RegistryUnreadable(f"账校准登记表只有表头、没有任何数据行：{path}")
+    out = []
+    for i, ln in enumerate(lines[1:], 2):
+        c = ln.split("\t")
+        if len(c) < len(BASE):
+            raise RegistryUnreadable(f"账校准登记表第 {i} 行列数不够：{ln[:60]}")
+        d = {h: (c[j] if j < len(c) else "") for j, h in enumerate(head)}
+        g, st = d["粒度"], d["状态"]
+        if g not in ("页", "u", "机制"):
+            raise RegistryUnreadable(f"账校准登记表第 {i} 行粒度「{g}」不认识")
+        if g == "机制":
+            if st not in EXC_STATES:
+                raise RegistryUnreadable(f"账校准登记表第 {i} 行（机制 {d.get('键', '')}）状态「{st}」不认识；认识：{'、'.join(EXC_STATES)}")
+        else:
+            if st not in STATES:
+                raise RegistryUnreadable(f"账校准登记表第 {i} 行有不认识的状态「{st}」（键 {d["ws"]}/{d["册"]}/{d["键"]}）；认识：{'、'.join(STATES)}")
+            if not str(d["键"]).strip().isdigit():
+                raise RegistryUnreadable(f"账校准登记表第 {i} 行键「{d['键']}」不是数字")
+        out.append(d)
+    return out
+
+
 def _rows(path: Path, need: int):
     if not path.exists():
         return
@@ -97,14 +140,12 @@ def write(rows: list[list[str]], path: Path = REGISTRY_F) -> None:
 
 
 def load(path: Path = REGISTRY_F) -> tuple[set, set]:
-    """登记表 → (页集合 {(ws,册,页)}, u集合 {(ws,册,u)})，与 land_stop.load() 同形；只取 BLOCKING 状态的行。"""
+    """登记表 → (页集合 {(ws,册,页)}, u集合 {(ws,册,u)})，与 land_stop.load() 同形。读不出抛 RegistryUnreadable（调用方按全停）。"""
     pages, us = set(), set()
-    for c in _rows(path, len(HEADER)):
-        if c[3] == "机制":
+    for d in read(path):
+        if d["粒度"] == "机制":
             continue
-        if c[5] not in STATES:
-            raise ValueError(f"账校准登记表有不认识的状态「{c[5]}」（键 {c[1]}/{c[2]}/{c[4]}）；认识：{'、'.join(STATES)}")
-        (pages if c[3] == "页" else us).add((c[1], _vol(c[2]), int(c[4])))
+        (pages if d["粒度"] == "页" else us).add((d["ws"], _vol(d["册"]), int(d["键"])))
     return pages, us
 
 
@@ -119,16 +160,8 @@ def parity(d: Path = _DIR, reg: Path = REGISTRY_F) -> dict:
 
 
 def mechanisms(path: Path = REGISTRY_F) -> list[dict]:
-    """登记表里粒度=机制的行 → 字典列表（按表头列名取；旧表缺的列为空串）。读取侧只认这里，不自己切列。"""
-    if not path.exists():
-        return []
-    lines = [ln.split("\t") for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
-    head, out = lines[0], []
-    for c in lines[1:]:
-        d = {h: (c[i] if i < len(c) else "") for i, h in enumerate(head)}
-        if d.get("粒度") == "机制":
-            out.append(d)
-    return out
+    """登记表里粒度=机制的行 → 字典列表。读不出抛 RegistryUnreadable。"""
+    return [d for d in read(path) if d["粒度"] == "机制"]
 
 
 def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
@@ -145,13 +178,9 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
 
 def vol_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> dict[str, str]:
     """机制=mech、状态=暂停、ws 列含 ws 的行的「覆盖对象」（册号，逗号分隔）→ {册: 原因}（如 skip_vol_hold＝暂缓册）。
-    读不到登记表＝空（拦字类表别的读取侧同口径）；到期不放开（续停并报警）。"""
+    读不出登记表抛 RegistryUnreadable（不当成「没有暂缓册」放开，GM2 12-27 硬条件）；到期不放开（续停并报警）。"""
     out: dict[str, str] = {}
-    try:
-        rows = mechanisms(path)
-    except (OSError, ValueError):
-        return out
-    for d in rows:
+    for d in mechanisms(path):
         if d.get("机制") != mech or d.get("状态") != "暂停" or ws not in {x for x in d.get("ws", "").split(",") if x}:
             continue
         for v in (x.strip() for x in d.get("覆盖对象", "").split(",")):

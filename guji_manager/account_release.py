@@ -119,6 +119,7 @@ def main(argv=None) -> int:
         if len(p) < 4 or p[2] not in ("页", "u"):
             raise SystemExit(f"--key 写法 ws:册:页|u:键[:原因片段]，收到 {k}")
         keys.append((p[0], p[1], p[2], p[3], p[4] if len(p) > 4 else ""))
+    R.read(R.REGISTRY_F)          # 登记表读不出（缺失／空／乱码／状态不认识）就不撤、不登记：抛 RegistryUnreadable
     rows = [r for r in R._rows(R.REGISTRY_F, len(R.HEADER))]
     keep, gone = plan(rows, keys)
     print(f"登记表 {len(rows)} 行，将撤 {len(gone)} 行，剩 {len(keep)} 行")

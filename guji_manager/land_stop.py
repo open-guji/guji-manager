@@ -81,13 +81,10 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                             "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
     except Exception as e:  # noqa: BLE001
         return None, f"{_FETCH_ERR}（登记表 {type(e).__name__}: {str(e)[:80]}）"
-    reg_present = not r.returncode and bool(r.stdout.strip())
-    if reg_present:
-        (d / (REG_F.name + part)).write_bytes(r.stdout)
-    elif r.returncode and not (b"404" in r.stderr or b"Not Found" in r.stderr):
-        return None, f"{_FETCH_ERR}（登记表 gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip()}）"
-    else:
-        (d / REG_F.name).unlink(missing_ok=True)
+    reg_present = True                     # 12-27 起登记表是必须的：dev 上没有（404）、空、取不到都一律拒落，不再当「没有」
+    if r.returncode or not r.stdout.strip():
+        return None, f"{_FETCH_ERR}（登记表 gh api 失败或为空：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}；登记表缺失＝全停）"
+    (d / (REG_F.name + part)).write_bytes(r.stdout)
     from . import ai_hold_guard as _G
     if _G.enabled():                       # 停落名单也是「挡」类：删行闸（掉半＝整轮不落；取不到基线＝不落；掉一成以上的被删行补回）
         for f in (PAGES_F, US_F, *((REG_F,) if reg_present else ())):
@@ -164,7 +161,7 @@ def load() -> tuple[set, set, str | None]:
                         raise
                     for w in tg:
                         bad.setdefault(w, f"{kind}名单有坏行（{type(e).__name__}: {str(e)[:60]}，{c[0]}／{c[1]}）")
-        if rf.exists():                      # 切换期取并集：旧名单说停或登记表说停都停（登记表有不认识的状态会抛，整份读不出＝一律不落）
+        if True:                             # 切换期取并集（旧名单说停或登记表说停都停）；登记表缺失／空／乱码／状态不认识都抛 RegistryUnreadable，整份读不出＝一律不落（12-27 硬条件，不靠旧名单兜）
             from . import account_registry as _R
             rp, ru = _R.load(rf)
             for t in rp:

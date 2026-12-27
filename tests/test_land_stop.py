@@ -328,6 +328,13 @@ def test_auto_mode_fetch_failure_refuses_all_registered_books(lists, monkeypatch
     assert LS.check("not-a-registered-ws", "1", 5, 7) is None
 
 
+
+def _min_reg(path):
+    """最小的合法登记表（只有一行占位机制行）：登记表现在是必须的，缺失／空／乱码一律全停。"""
+    from guji_manager import account_registry as AR
+    AR.write([["*", "*", "*", "机制", "EX-000", "暂停", "测试占位", "", "tests", "2026-12-27", "test", "停落", "test_placeholder"]], path)
+
+
 def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
     """取到了就按取到的名单判（命中拦、没命中放）。"""
     pf, uf = lists
@@ -335,6 +342,7 @@ def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
     monkeypatch.setattr(LS, "_fetch_latest", lambda: (pf.parent, None))
     monkeypatch.setattr(LS, "PAGES_F", pf.parent / "页.tsv")
     monkeypatch.setattr(LS, "US_F", pf.parent / "u.tsv")
+    _min_reg(pf.parent / LS.REG_F.name)
     LS._cache.clear()
     assert "页" in LS.check(HS, "1", 29, None)
     assert LS.check(HS, "1", 30, None) is None
@@ -510,6 +518,10 @@ def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, mo
     (tmp_path / L.REVIEWED_F.name).write_text("书\tws\t册\n", encoding="utf-8")
     L._cache.clear()
     L._bad.clear()
+    assert "登记表" in (L.check("988g3f0wsu", "12", 5) or "")              # 缺登记表 → 读不出，不靠旧名单兜（12-27 硬条件）
+    _min_reg(tmp_path / L.REG_F.name)
+    L._cache.clear()
+    L._bad.clear()
     assert "停落名单-页" in (L.check("988g3f0wsu", "12", 99) or "")        # 目录里的名单生效
     assert L.check("988g3f0wsu", "12", 5) is None
 
@@ -605,3 +617,28 @@ def _ex_today(monkeypatch):
     """放行口登记（EX-005）按日期到期；本文件的用例按登记有效算（到期的情形在 test_exceptions_reg 里测）。"""
     from guji_manager import exceptions_reg as X
     monkeypatch.setattr(X, "today", lambda: "2026-12-28")
+
+
+def test_unreadable_registry_stops_registered_books_no_legacy_fallback(tmp_path, monkeypatch):
+    """12-27 硬条件：登记表缺失／空／乱码，旧三份名单再好也不兜——登记过的书一律不落（取并集改成任一份读不出就停）。"""
+    pf = tmp_path / "页.tsv"; pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t5\tx\n", encoding="utf-8")
+    uf = tmp_path / "u.tsv"; uf.write_text("书\tws\t册\t书文格\tu\n", encoding="utf-8")
+    hf = tmp_path / "换.tsv"; hf.write_text("书\tws\t册\t页\n", encoding="utf-8")
+    rf = tmp_path / "账校准登记表.tsv"
+    for n, v in (("PAGES_F", pf), ("US_F", uf), ("HOLD_F", hf), ("REG_F", rf)):
+        monkeypatch.setattr(LS, n, v)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_DIR", raising=False)
+    for name, content in (("缺失", None), ("空", ""), ("乱码", b"\xff\xfe\x00junk"), ("只有表头", "书\tws\t册\t粒度\t键\t状态\t原因\t解除条件\t来源\t登记时间\t登记方\n")):
+        if rf.exists():
+            rf.unlink()
+        if isinstance(content, bytes):
+            rf.write_bytes(content)
+        elif content is not None:
+            rf.write_text(content, encoding="utf-8")
+        LS._cache.clear(); LS._bad.clear()
+        for ws in (HS, MJ, QTW, "96mid1ogzk"):
+            why = LS.check(ws, "1", 30, 7)           # 页 30 不在旧名单里，本来是放行的；登记表读不出就要拦
+            assert why and "登记表" in why, (name, ws, why)
+        keep, held = LS.filter_cells(HS, "1", {"30:1:1": "x"}, {"30:1:1": 7})
+        assert not keep and held, name

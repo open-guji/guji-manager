@@ -21,6 +21,7 @@ STRICT_WORDS = ("续停", "继续", "关闭", "不放开", "不自动放")
 
 
 def load(path=None) -> list[dict]:
+    R.read(path or R.REGISTRY_F)          # 读不出就抛 RegistryUnreadable（lint 把它当错误，不当「没有例外」）
     return [dict(zip(R.HEADER, c)) for c in R._rows(path or R.REGISTRY_F, len(R.HEADER))]
 
 
