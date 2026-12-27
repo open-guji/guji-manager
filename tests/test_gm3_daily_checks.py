@@ -231,3 +231,13 @@ def test_mixed_undecidable_and_reading():
     assert N.mixed_undecidable([{"extra": {}}], "鎮", "鎭") is False                # 不在混用字组
     assert N.mixed_undecidable([{"extra": {}}], "己", "己") is False
     assert N.reading_same([{"extra": {"reading": "已"}}], "已") and not N.reading_same([{"extra": {"reading": "巳"}}], "已")
+
+
+def test_mixed_noreading_three_cells():
+    import gm3_metrics_nightly as N
+    def r(book, u, val, reading=None, ts="1"):
+        return {"book": book, "u": u, "kind": "confirm", "value": val, "ts": ts, "cell_key": f"{book}:1:1:1", "extra": {"reading": reading} if reading else {}}
+    rows = [r("036", 5314, "巳"), r("16", 18244, "巳"), r("16", 13114, "巳"),   # 值等于书文也算判不了（没有 reading）
+            r("16", 1, "巳", reading="己"), r("16", 2, "鎮"), r("16", 3, "巳", ts="1"), r("16", 3, "巳", reading="巳", ts="0")]
+    out = N.mixed_noreading(rows, lambda x: True)
+    assert [(c[0], c[1]) for c in out] == [("16", 13114), ("16", 18244), ("36", 5314)]
