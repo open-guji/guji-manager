@@ -255,6 +255,7 @@ jobs:
         continue-on-error: true
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          JOBSDB_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}   # 本仓没有 JOBSDB_TOKEN 密钥；任务库同一 Worker 认 PROD 令牌（同 recompute.yml）；缺它心跳写不进去
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
         run: |
           cd guji-manager
