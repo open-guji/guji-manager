@@ -1,0 +1,1 @@
+- PATCH（12-27，GM3）：夹注半格 AI 放行闸 `ai_hold.jiazhu_ai_allowed` 补 §25 第二证据：只凭整理本字或机器首选同字不再放；要 `basis=wenyi_2lu`＋两路 high 同字、非专名、＝整理本字（或原有 `glyph_wenyi` 通道）。载荷里查不到证据按不放。回放：现行书已落夹注格里不满足的见 ai-team domain/GM/GM3/近形文意批字对表-1227/夹注已放行格-回放不满足S25-只列不撤.tsv（只列不撤）。
