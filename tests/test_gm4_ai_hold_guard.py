@@ -71,3 +71,16 @@ def test_small_table_single_row_removal_blocked(tmp_path):
 def test_small_normal_drop_ok(tmp_path):
     rc, back, *_ = run(tmp_path, "不落人裁格.tsv", ["c2", "c1"], {"c2": "\n".join(ROWS[:19]), "c1": "\n".join(ROWS)}, ROWS[:19])
     assert rc == 0 and back == []                   # 20→19 不到一成
+
+
+def test_blocks_same_as_manager():
+    """scripts/ai_hold_guard.py 的挡类表清单必须和 guji_manager.ai_hold_guard.BLOCKS 一致（只许多一个过渡项 暂缓册.tsv）。"""
+    import importlib.util
+    import pathlib
+    from guji_manager import ai_hold_guard as M
+    spec = importlib.util.spec_from_file_location("gm4_scripts_ai_hold_guard", pathlib.Path(__file__).resolve().parent.parent / "scripts" / "ai_hold_guard.py")
+    S = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(S)
+    assert set(S.BLOCKS) - set(M.BLOCKS) <= {"暂缓册.tsv"}, set(S.BLOCKS) ^ set(M.BLOCKS)
+    assert set(M.BLOCKS) <= set(S.BLOCKS), set(M.BLOCKS) - set(S.BLOCKS)
+    assert "账校准登记表.tsv" in S.BLOCKS

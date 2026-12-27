@@ -12,8 +12,15 @@ import datetime as dt
 import subprocess, sys, json
 from urllib.parse import quote
 
-BLOCKS = {"AI不落格.tsv", "不落人裁格.tsv", "暂不落AI批次.tsv", "撤放行格.tsv", "不进字形库批名.txt",
-          "停落名单-页.tsv", "停落名单-u.tsv", "账校准登记表.tsv", "暂缓册.tsv", "夹注格AI暂停.txt"}
+# 挡类表清单以 guji_manager.ai_hold_guard.BLOCKS 为准（GM2 12-27：两份曾漏同一张登记表）；脚本从检出直接跑、guji_manager 可能没装时退回内置副本。
+# 暂缓册.tsv 在 0.8.197 并进账校准登记表前仍由 fetch_ai_hold.sh 取，所以这里额外保留它（并表后删这一项和 fetch_ai_hold.sh 里的取用）。
+_LEGACY_EXTRA = frozenset({"暂缓册.tsv"})
+try:
+    from guji_manager.ai_hold_guard import BLOCKS as _MANAGER_BLOCKS
+except Exception:  # noqa: BLE001 —— 没装包时用内置副本，test_gm4_ai_hold_guard 核两份一致
+    _MANAGER_BLOCKS = frozenset({"AI不落格.tsv", "不落人裁格.tsv", "暂不落AI批次.tsv", "撤放行格.tsv", "不进字形库批名.txt",
+                                 "停落名单-页.tsv", "停落名单-u.tsv", "账校准登记表.tsv", "夹注格AI暂停.txt"})
+BLOCKS = set(_MANAGER_BLOCKS) | _LEGACY_EXTRA
 
 
 WINDOW_H = 10**9  # 不设期限（协调者 12-25）：没登记就一直挡
