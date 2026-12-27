@@ -1630,7 +1630,10 @@ def cmd_web_backfill(a) -> None:
     from ..charnorm import load_norm
     from ..datastore.connect import connect
     conn = connect(branch=a.branch)
-    led = B.load_ledger(conn, a.ws, a.book)
+    try:
+        led = B.load_ledger(conn, a.ws, a.book)
+    except LookupError as e:
+        sys.exit(f"✗ {e}")
     if not led.exists:
         sys.exit(f"✗ 中心库没有 {a.ws}/{a.book} 的字格身份账")
     try:

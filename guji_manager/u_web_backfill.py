@@ -213,12 +213,19 @@ def plan_rows(res: Resolver, rows: list[dict], events: dict | None = None) -> di
 def load_ledger(conn, ws: str, book: str) -> Ledger:
     # conn 可以是 connect() 的连接（有 execute、占位符 %s），也可以是 HttpBackend（只有 read、占位符 ?；land-web 的 db 就是它，
     # 12-25 ZM：框图自检每格报 AttributeError，这道自检一直没跑）
-    sql = "SELECT raw FROM uid_ledger WHERE ws = {p} AND src_path = {p} ORDER BY src_line"
-    params = [ws, f"feedback/uid/{book}.jsonl"]
+    # 册号归一（GM3 12-27：清单里写 5 查不到账、误报「无账」，其实账在 feedback/uid/05.jsonl）：'5'／'05'／'005' 都查；
+    # 一行都查不到＝报错，不当作「这册没有账」（空账会让后面把每格都当成账里没有）。
+    from .decisions_client import book_spellings
+    names = sorted(book_spellings(str(book)))
+    ph = "{p}"
+    sql = "SELECT raw FROM uid_ledger WHERE ws = {p} AND src_path IN (" + ",".join([ph] * len(names)) + ") ORDER BY src_path, src_line"
+    params = [ws, *[f"feedback/uid/{n}.jsonl" for n in names]]
     if hasattr(conn, "execute"):
         rows = conn.execute(sql.format(p="%s"), params).fetchall()
     else:
         _cols, rows = conn.read(sql.format(p="?"), params)
+    if not rows:
+        raise LookupError(f"中心库 uid_ledger 里没有 {ws} 册 {book} 的账（试过 {', '.join(names)}）：不当「无账」处理，请核册号写法或账是否已推")
     return ledger_from_raws(book, [r[0] for r in rows])
 
 
