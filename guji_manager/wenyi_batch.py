@@ -492,7 +492,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     return 0
 
 
-def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | None = None) -> dict:
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | None = None,
+                    model_alias: bool = False, route_models: list | None = None) -> dict:
     """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
     一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
     from .codepoint_canon import canon_release
@@ -506,10 +507,18 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
         if r.get(k):
             payload[k] = r[k]
     routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
+    if routes and route_models:            # 每路各记型号：两路是否不同模型直接读 routes[i].model（GM3 12-27）
+        for rt, m in zip(routes, route_models):
+            rt["model"] = m
+            if model_alias:
+                rt["model_alias"] = True
     if routes:
         payload["routes"] = routes
-    if model:
-        payload["model"] = model          # 12-27：守卫要核（release_write_guard.wenyi_evidence_problem）
+    if model or route_models:
+        payload["model"] = model or ",".join(dict.fromkeys(route_models))          # 12-27：守卫要核（release_write_guard.wenyi_evidence_problem）
+    if model_alias:
+        payload["model_alias"] = True           # 别名（sonnet／opus／haiku），完整型号未核实
+        payload["model_verified"] = False
     _cx = r.get("ctx_full") or {}
     payload["ctx"] = {"L": _cx.get("L") or r.get("L") or "", "R": _cx.get("R") or r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
     return payload
@@ -573,6 +582,12 @@ def held_block(pin, row: dict) -> str | None:
 
 
 def finish(a) -> int:
+    from .release_write_guard import real_model_problem
+    _rm = [x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()]
+    _al = bool(getattr(a, "model_alias", False))
+    _bad = next((b for b in (real_model_problem(m, alias_ok=_al) for m in (_rm or [getattr(a, "model", None)])) if b), None)
+    if _bad:
+        raise SystemExit("✗ finish：" + _bad)
     d = Path(a.dir)
     rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
     rel = [r for r in rows if r["same"]]
@@ -619,7 +634,9 @@ def finish(a) -> int:
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "", model=getattr(a, "model", None))
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "", model=getattr(a, "model", None),
+                                    model_alias=bool(getattr(a, "model_alias", False)),
+                                    route_models=[x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()] or None)
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         if getattr(a, "products", None):      # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写；超过 20% 整批停
@@ -681,7 +698,7 @@ def add_parser(sub) -> None:
     p.add_argument("--fill-list", dest="fill_list", default=None, help="prep：GM2 的填字清单 TSV（表头 书／册／u）；给了只换清单里且卡还开着的邻格，不给用「卡开着且现字＝包里机器首选」替代")
     p.add_argument("--fill-book", dest="fill_book", default=None, help="prep：填字清单里本书的「书」列写法（如 三国志、史記）；清单含多本书时必给")
     p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true", help="prep：不做邻格按 □（照旧把现字当上下文，只在确认没有换包填字时用）")
-    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
+    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model-alias", action="store_true", help="finish：--model／--route-models 写的是别名 sonnet／opus／haiku（别名，完整型号未核实），记 model_alias=true"); p.add_argument("--route-models", default=None, help="finish：每路各自的模型，逗号分隔，按 a,b(,c) 路顺序，如 sonnet,opus；各路型号写进 routes[i].model"); p.add_argument("--model", default=None, help="finish：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认，0.8.200）")
     p.add_argument("--by", default="AI文意", help="confirm 的 by")
     p.add_argument("--products", help="finish：产物根（缺省 --fetch 到 <目录>/prod）")
     p.add_argument("--fetch", action="store_true", help="finish：先取各册 main 包的 seed_admit、align_ref")

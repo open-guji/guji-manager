@@ -360,7 +360,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
-    p.add_argument("--model", default="claude-session", help="写进裁定的模型名（人判的也照填来路，如 user-quick-page）")
+    p.add_argument("--model", default=None, help="写进裁定的模型名（模型判的必须真实模型名，如 claude-sonnet-5-5，claude-session 等占位不认；人判的照填来路，如 user-quick-page）")
     p.add_argument("--human-by", default=None, metavar="人名",
                    help="这批字是人判的（快审页点选、人看图核）：记 actor=user、reviewer＝此人、payload.level=human、by＝此人。"
                         "人判的一律带它，别只靠 --model 认人")

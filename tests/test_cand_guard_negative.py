@@ -215,7 +215,7 @@ def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
 def _finish_event(r):
     from guji_manager.wenyi_batch import confirm_payload
     q = {"char": r["ai"], "conf": "high"}      # 12-27：文意依据要带各路与模型（release_write_guard.wenyi_evidence_problem）
-    p = confirm_payload({"L": "前文前文", "R": "后文后文", "a": q, "b": q, **r}, CharNorm({}), "claude-x", model="claude-x")
+    p = confirm_payload({"L": "前文前文", "R": "后文后文", "a": q, "b": q, **r}, CharNorm({}), "claude-x", model="claude-sonnet-5-5")
     return NS(target=NS(key=r["cell"], book=r["vol"], anchor={"u": r["u"]}), payload=p)
 
 
@@ -295,7 +295,7 @@ def test_majority_event_without_context_refused_and_with_context_passes():
     assert "上下文" in (check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
     row["ctx"] = {"left": "暴者言", "right": "困久得申"}
     tr = [{"char": "已", "conf": "high"}] * 3
-    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True, trials=tr, model="claude-x")
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True, trials=tr, model="claude-sonnet-5-5")
     assert check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) is None
     ev0 = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)      # 没带模型和各路：不认标签
     assert "缺字段" in (check_event(ev0, norm=CharNorm({}), exempt=NO_EXEMPT) or "")

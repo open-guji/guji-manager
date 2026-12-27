@@ -138,8 +138,8 @@ def test_routes_disagree_not_released_here(routes):
 # ---- 12-27 文意类 basis 的证据守卫（wenyi_evidence_problem）：新事件缺一样不放 ----
 from guji_manager.release_write_guard import wenyi_evidence_problem as _wep
 
-_W2 = {"basis": "wenyi_2lu", "model": "m", "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
-_WM = {"basis": "wenyi_majority", "model": "m", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "mid"}] * 3}
+_W2 = {"basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
+_WM = {"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "mid"}] * 3}
 
 
 def test_wenyi_evidence_ok():
