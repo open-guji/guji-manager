@@ -535,7 +535,10 @@
   "GUJI_SEG_SHOWN_LAND",
   "GUJI_SETTLE_SKIP_FILE",
   "GUJI_UID_BLANK_GATE",
-  "GUJI_UID_SYNC_ALLOW_RETIRE"
+  "GUJI_UID_SYNC_ALLOW_RETIRE",
+  "GUJI_REF_ONLY",
+  "GUJI_REF_DIFF",
+  "GUJI_REF_EMPTY"
  ],
  "_retired说明": "已取消的环境变量：代码里只许出现在「设了就报错」的拒绝处，不许再读取其值。"
 }

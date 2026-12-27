@@ -24,6 +24,8 @@ DEFAULTS: dict = {
     "land.auto_hold": None,               # 标 main 后不自动 land 的原因（None＝不拦）
     "land_stop.covered": False,           # 格号移位书：走第二到第四道（比框）、AI 只落已按页核过册
     "ai.overwrite_wenyi": False,
+    "ref_diff.enabled": True,            # 「字不同」档（放行字≠整理本字→ref_differs 待审）缺省开（CV0／协调者 12-24 20:10）
+    "ref_empty.enabled": False,          # 「整理本空」档缺省关
     "ref_gap.overturn_ok": False,        # ref_gap 里 AI 推翻机器首选不套硬拦（机器首选质量差的书，SJ 12-15）
     "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
     "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）

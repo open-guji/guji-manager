@@ -1,6 +1,7 @@
 """near-wenyi：挑格口径、三路汇总（放行条件）、写前再核（人裁／AI 钉／异体对不放）、花费账。"""
 import json
 import pytest
+from guji_manager import book_policy as _BP
 
 from guji_manager import near_wenyi as N
 
@@ -9,8 +10,8 @@ V2 = {"g_near": {"type": "near", "chars": ["夫", "失"]}, "g_var": {"type": "va
 @pytest.fixture(autouse=True)
 def _ref_only_off(monkeypatch):
     """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
-    monkeypatch.setenv("GUJI_REF_ONLY", "0")
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", False)
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)
 
 
 

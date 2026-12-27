@@ -1,0 +1,1 @@
+- 取消环境变量 GUJI_REF_ONLY／GUJI_REF_DIFF／GUJI_REF_EMPTY：改由书性质行为（ref.release_only_same、ref_diff.enabled、ref_empty.enabled）决定，缺省行为与原缺省一致；设了这三个变量会直接报错。新旧两棵树 37 万网格＋14 万真实裁定回放 0 差异。

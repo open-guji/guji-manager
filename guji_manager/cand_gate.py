@@ -375,12 +375,28 @@ def ref_only_books() -> set[str]:
     return _policy_books("ref.release_only_same")
 
 
+def _behavior(book_id: str | None) -> dict:
+    """按书性质＋规则表算出这本书的行为（book_policy.behavior）；读不到表＝全缺省（与原读 json 失败同口径）。"""
+    try:
+        from . import book_policy
+        return book_policy.behavior(book_id)
+    except (OSError, ValueError):
+        from . import book_policy
+        return dict(book_policy.DEFAULTS)
+
+
+def _retire_ref_envs() -> None:
+    from .retired_env import reject
+    reject("GUJI_REF_ONLY", "书性质＋规则表（行为 ref.release_only_same；整理本同源且非独立依据的书自动适用）")
+    reject("GUJI_REF_DIFF", "书性质＋规则表（行为 ref_diff.enabled，缺省开）")
+    reject("GUJI_REF_EMPTY", "书性质＋规则表（行为 ref_empty.enabled，缺省关）")
+
+
 def ref_only_on(book_id: str | None = None) -> bool:
-    """CV0 12-24（队列 660–665，**暂定**，协调者会请用户确认；比用户 12-23 GUJI-869 所定更严）：文意自动放行只剩「放行字＝整理本字」。
-    **缺省关**（GM2 12-24：它比用户 12-23 GUJI-869 所定更严，CV0 点头和两本书前后放行数没见到前不开）；env GUJI_REF_ONLY=1 才开。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
-    if book_id and book_id in ref_only_books():
-        return True
-    return os.environ.get("GUJI_REF_ONLY", "0") == "1"
+    """文意自动放行只剩「放行字＝整理本字」（CV0 12-24 暂定，比用户 12-23 GUJI-869 所定更严）：由书性质推出（规则 R-ref-only-same：整理本同源且不是独立依据，现为 WYG 名下三书）；
+    12-27 起取消全局开关 GUJI_REF_ONLY（设了报错）。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
+    _retire_ref_envs()
+    return bool(_behavior(book_id).get("ref.release_only_same"))
 
 
 def coord_relaxed(book_id: str | None) -> bool:
@@ -430,13 +446,15 @@ def in_wenyi_cand(value: str, cand) -> bool:
 
 def ref_diff_on(book_id: str | None = None) -> bool:
     """「字不同」档（放行字≠整理本字 → ref_differs 待审）：**缺省开**（CV0／协调者 12-24 20:10，非用户原话：抽 30 格『AI 字与整理本不同』，
-    整理本对 12、AI 对约 4、同义异体 7，其余定不了）；env ``GUJI_REF_DIFF=0`` 关。文意字组内字对不归它管；已查实整理本错的字对见 ``ref_known_wrong``。"""
-    return ref_only_on(book_id) or os.environ.get("GUJI_REF_DIFF", "1") != "0"
+    整理本对 12、AI 对约 4、同义异体 7，其余定不了）；12-27 起由行为 ref_diff.enabled 决定（缺省开，env GUJI_REF_DIFF 已取消）。文意字组内字对不归它管；已查实整理本错的字对见 ``ref_known_wrong``。"""
+    _retire_ref_envs()
+    return ref_only_on(book_id) or bool(_behavior(book_id).get("ref_diff.enabled"))
 
 
 def ref_empty_on(book_id: str | None = None) -> bool:
-    """「整理本空」档（ref_empty 待审）：**缺省关**，env ``GUJI_REF_EMPTY=1`` 开（开了以后：正文大字的文意字组可放，其余字对的新批待审）。"""
-    return ref_only_on(book_id) or os.environ.get("GUJI_REF_EMPTY", "0") == "1"
+    """「整理本空」档（ref_empty 待审）：**缺省关**，行为 ref_empty.enabled 开（env GUJI_REF_EMPTY 已取消；开了以后：正文大字的文意字组可放，其余字对的新批待审）。"""
+    _retire_ref_envs()
+    return ref_only_on(book_id) or bool(_behavior(book_id).get("ref_empty.enabled"))
 
 
 def ref_known_wrong() -> dict[tuple[str, str], str]:
@@ -482,8 +500,8 @@ def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
 def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None, cur=None) -> str | None:
     """三档（CV0 12-24 20:10）：
     - 「字不同」缺省开：整理本有字但≠放行字 → ref_differs，说明带两边的字（文意字组内字对、``ref_known_wrong`` 里的字对除外）；
-    - 「整理本空」缺省关（``GUJI_REF_EMPTY=1`` 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
-    - 全开（``GUJI_REF_ONLY=1``，或书在 ``ref_only_books``）：另加 读口出错 → ref_read_error、字取自 coord／alt_coord → ref_coord_only（补来的字只用来拦）。"""
+    - 「整理本空」缺省关（行为 ref_empty.enabled 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
+    - 全开（行为 ref.release_only_same）：另加 读口出错 → ref_read_error、字取自 coord／alt_coord → ref_coord_only（补来的字只用来拦）。"""
     if not value:
         return None
     full = ref_only_on(book_id)

@@ -1,13 +1,14 @@
 """wenyi-batch：gate 汇总两路盲判；ctx-ruling --wenyi-2lu 不再提示「只有一路」。"""
 import pytest
+from guji_manager import book_policy as _BP
 import argparse, json
 from guji_manager import wenyi_batch, ctx_ruling
 
 @pytest.fixture(autouse=True)
 def _ref_only_off(monkeypatch):
     """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
-    monkeypatch.setenv("GUJI_REF_ONLY", "0")
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", False)
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)
 
 
 
