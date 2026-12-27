@@ -27,6 +27,7 @@ TAGS = {
     "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
+    "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -299,6 +300,61 @@ def unlanded(since, bt):
              warn=1, alarm=None, query="未落地人裁字 ≠ book-text 现字（未扣更晚裁定与暂停名单，需人看）")
 
 
+def _bt_chars(bt, ws, vol):
+    fs = glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{vol}.char.json")
+    if not fs:
+        return None
+    d = json.load(open(fs[0]))
+    return {c["u"]: c.get("c") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
+
+
+def text_vs_latest_human(bt, ws_list=None):
+    """书文现字 ≠ 该格「最新有效人裁」的格数（用户 12-27 要的指标；不看 consumed 标记，所以「标了已落却被改回去」也会露出来）。
+    最新有效人裁＝text_decision（level=human、kind=confirm、unit=cell）与 events（kind=collate_verdict、level=human，payload.final）
+    两张表合起来、同一 u 取 ts 最大的一条。同义形近字不折叠：写的是什么字就比什么字，差异交人看。
+    按册分段查；book-text 里没有该册的算 skipped_vols，不进分母。"""
+    if not bt:
+        return
+    for ws in (ws_list or WS_ALL):
+        books = [r["book"] for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and kind='confirm'")]
+        cmp_n = diff_n = consumed_diff = skipped = 0
+        by_vol = collections.Counter()
+        oldest = None
+        for book in sorted(books):
+            rows = q(f"select u, value, ts, consumed from text_decision where ws='{ws}' and book='{book}' and level='human' and kind='confirm' "
+                     "and unit='cell' and value<>'' and u is not null")
+            ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book='{book}' and kind='collate_verdict' "
+                   "and level='human' and u is not null")
+            latest = {}
+            for r in rows:
+                if r["u"] not in latest or r["ts"] >= latest[r["u"]]["ts"]:
+                    latest[r["u"]] = {**r, "src": "td"}
+            for r in ev:
+                if r["value"] and (r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]):
+                    latest[r["u"]] = {**r, "consumed": None, "src": "ev"}
+            vols = {book} if ws != "988mhdsvsz" else None
+            m = _bt_chars(bt, ws, book) if vols else None
+            if m is None:
+                skipped += 1
+                continue
+            for u, r in latest.items():
+                if u not in m:
+                    continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
+                cmp_n += 1
+                if m[u] != r["value"]:
+                    diff_n += 1
+                    by_vol[book] += 1
+                    if r.get("consumed") == 1:
+                        consumed_diff += 1
+                    t = pdt(r["ts"])
+                    oldest = t if oldest is None or t < oldest else oldest
+        emit("text_vs_latest_human", diff_n, "cells",
+             dim={"ws": ws, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+                  "top_vols": dict(by_vol.most_common(5)),
+                  "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
+             n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+
+
 def _pages_of(spec):
     out = set()
     for x in spec if isinstance(spec, list) else []:
@@ -405,6 +461,8 @@ def main():
     if a.daily:
         void_human_exemplars()
     unlanded(a.since, a.book_text)
+    if a.daily:
+        text_vs_latest_human(a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
