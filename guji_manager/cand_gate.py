@@ -353,13 +353,22 @@ def _tier_cfg() -> dict:
         return {}
 
 
+def _policy_books(key: str) -> set[str]:
+    """按书性质表／规则表（``book_policy``）算出这个行为为真的书（12-27 起取代 ref_coord_tier.json 里的三张书名单）。读不到表＝空（与原读 json 失败同口径）。"""
+    try:
+        from . import book_policy
+        return set(book_policy.books_where(key))
+    except (OSError, ValueError):
+        return set()
+
+
 def ref_only_books() -> set[str]:
     """必须只放「放行字＝整理本字」的书（WYG 名下的书目前只同意这一种，CV0 12-24 728）：不管全局开关开不开，这些书都按严。
-    名单在 ``config/ref_coord_tier.json`` 的 ``ref_only_books``；env ``GUJI_REF_ONLY_BOOKS=书id,书id`` 整个替换。"""
+    书性质表 ``config/book_traits.json``＋规则表 ``book_rules.json``（行为 ref.release_only_same）；env ``GUJI_REF_ONLY_BOOKS=书id,书id`` 整个替换。"""
     env = os.environ.get("GUJI_REF_ONLY_BOOKS")
     if env is not None:
         return {x.strip() for x in env.split(",") if x.strip()}
-    return set(_tier_cfg().get("ref_only_books") or [])
+    return _policy_books("ref.release_only_same")
 
 
 def ref_only_on(book_id: str | None = None) -> bool:
@@ -372,14 +381,14 @@ def ref_only_on(book_id: str | None = None) -> bool:
 
 def coord_relaxed(book_id: str | None) -> bool:
     """coord 档按书定（CV0 12-24 694–697）：该书放宽＝放行字等于 coord 补来的整理本字也可放（alt_coord 仍一律严）。
-    名单在 ``config/ref_coord_tier.json`` 的 relax 列表；环境变量 ``GUJI_COORD_RELAX=书id,书id`` 整个替换名单（空串＝全严）。
+    书性质表＋规则表（行为 coord.relaxed）；环境变量 ``GUJI_COORD_RELAX=书id,书id`` 整个替换名单（空串＝全严）。
     没给书 id、名单外的书一律严。"""
     if not book_id:
         return False
     env = os.environ.get("GUJI_COORD_RELAX")
     if env is not None:
         return book_id in {x.strip() for x in env.split(",") if x.strip()}
-    return book_id in set(_tier_cfg().get("relax") or [])
+    return book_id in _policy_books("coord.relaxed")
 
 
 _WENYI_GROUPS: list[frozenset] | None = None
@@ -439,13 +448,13 @@ def ref_known_wrong() -> dict[tuple[str, str], str]:
 
 
 def ref_diff_off_books() -> frozenset:
-    """关掉「字不同」档（对含义不同的字对）的书（按书配置）：``config/ref_coord_tier.json`` 的 ``ref_diff_off_books``；env ``GUJI_REF_DIFF_OFF_BOOKS=书id,书id`` 整个替换。
+    """关掉「字不同」档（对含义不同的字对）的书（按书配置）：书性质表＋规则表（行为 ref_diff.off_for_diff_meaning）；env ``GUJI_REF_DIFF_OFF_BOOKS=书id,书id`` 整个替换。
     依据：用户 12-24 16:20 PST 答「『己/已』『日/曰』这类意思不同的形近字，AI 按文意很有把握、但和整理本不同时，能直接进正文吗」＝都按建议（建议：可以，拿不准的仍挂网站；
     经 ZM 转述、协调者 12-25 核定范围：只用于书文现字是空、□ 或已是该字的格；通假、异义对和同义异体照旧）。"""
     env = os.environ.get("GUJI_REF_DIFF_OFF_BOOKS")
     if env is not None:
         return frozenset(x.strip() for x in env.split(",") if x.strip())
-    return frozenset(str(x) for x in (_tier_cfg().get("ref_diff_off_books") or []))
+    return frozenset(_policy_books("ref_diff.off_for_diff_meaning"))
 
 
 def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:

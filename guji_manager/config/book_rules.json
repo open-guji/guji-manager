@@ -1,0 +1,84 @@
+{
+ "_说明": "规则表：性质组合→行为，口径的唯一出处（只照搬现行口径）。then 值里的 {reason} 取自命中的那条性质的 reason。同一行为键被不同规则给出不同值＝lint 报错。",
+ "version": 1,
+ "rules": [
+  {
+   "id": "R-ref-only-same",
+   "when": {
+    "ref.kind": "整理本（同源）",
+    "ref.authority": "否"
+   },
+   "then": {
+    "ref.release_only_same": true
+   },
+   "source": "CV0 12-24 728、队列第722条：WYG 名下书（整理本同源、非独立依据）只同意「放行字＝整理本字」；WYG 改口后撤。性质由汉书线 12-27 答复登记",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-coord-relax",
+   "when": {
+    "ref.align": "可靠"
+   },
+   "then": {
+    "coord.relaxed": true
+   },
+   "source": "CV0 12-24 694-697：coord 补来的整理本字也可放（alt_coord 仍一律严）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-ref-diff-off",
+   "when": {
+    "ref.diff_noise": "高"
+   },
+   "then": {
+    "ref_diff.off_for_diff_meaning": true
+   },
+   "source": "用户 12-24 16:20 PST「都按建议」（ZM 转述，协调者 12-25 核定范围）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-auto-land-hold-swap",
+   "when": {
+    "swap.state": "换包暂停"
+   },
+   "then": {
+    "land.auto_hold": "{reason}"
+   },
+   "source": "GM2 12-27：换包暂停是册状态，同时决定标 main 后不自动落",
+   "since": "2026-12-22"
+  },
+  {
+   "id": "R-auto-land-hold-web",
+   "when": {
+    "publish.web": "不上网站"
+   },
+   "then": {
+    "land.auto_hold": "{reason}"
+   },
+   "source": "GUJI-862（用户定）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-frame-covered",
+   "when": {
+    "uid.stable": "有移位页"
+   },
+   "then": {
+    "land_stop.covered": true
+   },
+   "source": "CV0 令 12-24：格号移位书按 u 落字走第二到第四道（比框）与 AI 只落已核册",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-ai-overwrite-wenyi",
+   "when": {
+    "ai.overwrite_wenyi": "允许"
+   },
+   "then": {
+    "ai.overwrite_wenyi": true
+   },
+   "source": "GUJI-886 用户未答，现无书取此值；缺省不允许",
+   "since": "2026-12-25"
+  }
+ ]
+}

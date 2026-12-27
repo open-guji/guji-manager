@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_policy, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap
 from . import basis_supplement, pair_clf_watch
 from . import cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
@@ -45,6 +45,7 @@ COMMANDS: dict = {
     **cli_book_check.COMMANDS,  # book-check（开书体检单自检，GM1 12-06）
     **cli_config_lint.COMMANDS,  # config lint／new-book check（配置体检与开书首跑清单，WYG 12-20 P0-H）
     **cli_book_effective.COMMANDS,  # book-effective（云端导出册生效配置，GM2 12-09）
+    **cli_policy.COMMANDS,      # policy show/lint（书性质表→规则表→行为，GM3 12-27）
     **cli_env_check.COMMANDS,   # env-check（只列环境变量有/无，GUJI-846，GM2 12-23）
     **cli_publish.COMMANDS,     # publish-batch（带节流、可重复调用的发站，GM4 12-06）
     **cli_cut_health.COMMANDS,  # cut-health／cut-flip（只读产物包的切字体检，CV2 12-22）

@@ -26,11 +26,14 @@ CELL_AI_F = _DIR / "AI单格放行.tsv"   # 12-25 CV0 07:28Z：册没按页核�
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
-COVERED_BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
-COVERED = frozenset(COVERED_BOOKS.values())          # 第二到第四道（比框）只管这四本
-#: 名单里能登的书（书名 → ws）：四本之外别的书也能登行（殿本等），行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
-BOOKS = {**COVERED_BOOKS, "殿本": "96mid1ogzk", "康熙字典": "988mhdsvsz", "史記": "988g3f0wsu", "全唐文": "995ejelvk0",
-         "朱楓林集": "98y6h42f41", "全上古文": "98y4ks162q", "新唐书": "988g2xjmdl"}
+from . import book_policy as _bp
+
+#: 书名 → ws：全部取自书性质表（config/book_traits.json）；受名单约束的四本＝性质 uid.stable=有移位页（规则 R-frame-covered）。
+#: 名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏（12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
+BOOKS = _bp.names()
+COVERED = frozenset(_bp.books_where("land_stop.covered"))          # 第二到第四道（比框）只管这几本（现为汉书、后汉书、三国志、脉经）
+COVERED_BOOKS = {n: w for n, w in BOOKS.items() if w in COVERED}
+#: 名单里能登的书＝性质表里登记的全部书：行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
 _bad: dict[str, str] = {}                           # ws → 该书的行有问题的原因（该书一律不落）
 
 _cache: dict = {}

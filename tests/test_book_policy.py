@@ -1,0 +1,47 @@
+"""书性质表→规则表→行为（GM3 12-27，计划 P2）。回放口径：等价改写前后，放行与拦截的书名单 0 差异。"""
+import json
+from guji_manager import book_policy as P
+
+HS, HHS, SGZ, MJ = "988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"
+DB, QSG = "96mid1ogzk", "98y4ks162q"
+
+
+def test_replay_matches_old_config_lists():
+    # 下列集合是改写前 ref_coord_tier.json / auto_land_hold.json / land_stop.COVERED_BOOKS 的原值
+    assert set(P.books_where("ref.release_only_same")) == {SGZ, HHS, HS}
+    assert set(P.books_where("coord.relaxed")) == {HHS, HS}
+    assert set(P.books_where("ref_diff.off_for_diff_meaning")) == {DB}
+    assert set(P.books_where("land_stop.covered")) == {HS, HHS, SGZ, MJ}
+    assert P.books_where("ai.overwrite_wenyi") == []
+    assert P.behavior(HHS)["land.auto_hold"] == "后汉书：换包暂停"
+    assert P.behavior(QSG)["land.auto_hold"] == "全上古文：GUJI-862 不推 book-text、不上网站"
+    assert P.behavior("zzz") == P.DEFAULTS            # 未登记＝全缺省＝最严
+    assert P.names()["脉经"] == MJ and len(P.names()) == 11
+
+
+def test_lint_clean_on_shipped_tables():
+    assert P.lint(today="2026-12-27")["error"] == []
+
+
+def test_lint_flags_expired_missing_source_and_unknown_key():
+    books = {"x": {"name": "甲", "traits": {"swap.state": {"value": "换包暂停", "source": "s", "date": "2026-01-01", "expires": "2026-02-01"},
+                                          "ref.source": {"value": "v"}}}}
+    rules = [{"id": "r", "when": {"swap.state": "换包暂停"}, "then": {"nope": True}, "source": "s", "since": "2026-01-01"}]
+    errs = " ".join(P.lint(books, rules, today="2026-03-01")["error"])
+    assert "已过期" in errs and "缺 source" in errs and "不在 DEFAULTS" in errs
+
+
+def test_lint_flags_duplicate_rules_and_names():
+    r = {"id": "a", "when": {"k": "v"}, "then": {"coord.relaxed": True}, "source": "s", "since": "d"}
+    errs = " ".join(P.lint({"x": {"name": "甲"}, "y": {"name": "甲"}}, [r, dict(r, id="b")])["error"])
+    assert "书名重复" in errs and "规则重复" in errs
+
+
+def test_explain_by_name_and_unknown():
+    e = P.explain("汉书")
+    assert e["id"] == HS and e["why"]["coord.relaxed"] == ["R-coord-relax"]
+    try:
+        P.explain("没这本")
+        assert False
+    except KeyError:
+        pass

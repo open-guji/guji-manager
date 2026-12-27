@@ -1,15 +1,4 @@
 {
- "relax": [
-  "988g25ri0x",
-  "988g89tszv"
- ],
- "note": "coord 档按书定（CV0 12-24 694-697）：后汉书、汉书放宽；三国志(988g44mdch)与未列的书严；alt_coord 一律严",
- "ref_only_books": [
-  "988g44mdch",
-  "988g25ri0x",
-  "988g89tszv"
- ],
- "note2": "ref_only_books：WYG 名下书（三国志、后汉书、汉书）目前只同意『放行字＝整理本字』的批（队列第 722 条），不管全局 GUJI_REF_ONLY 开不开都按严；WYG 改口后撤",
  "ref_known_wrong": [
   {
    "value": "有",
@@ -17,12 +6,6 @@
    "source": "CV3 队列第 708 条：三国志 有/冇 40 格 AI 字对、整理本错（46 格错 0）；CV0 12-24 20:10 令列豁免表"
   }
  ],
- "ref_diff_off_books": [
-  "96mid1ogzk"
- ],
- "note_rdo": "ref_diff_off_books：关掉「字不同」档的书（殿本 96mid1ogzk）：只对含义不同的字对、书文现字是空／□／已是该字的格；同义异体、通假／异义对照旧拦。依据用户 12-24 16:20 PST 答「都按建议」（ZM 转述，协调者 12-25 核定范围）。",
- "ai_overwrite_wenyi_books": [],
- "note_ow": "ai_overwrite_wenyi_books：开了「AI 文意改书文已有字」的书（缺省空）。用户 12-24 只答了异义形近字文意放行，没明说改现字；要用户在 GUJI-886 明确，且条件见 ai_hold.wenyi_overwrite_why（协调者 12-25）。",
  "vision_only_basis": [
   "vision",
   "carved_form",
@@ -33,5 +16,6 @@
  "shift_suspect_chars": [
   "宋"
  ],
- "note_shift": "shift_suspect_chars：圈号错位疑只认这些字（校记「○」被机器读成它）。全书扫描 185 格命中里 178 格是「宋」，其余 7 格是真重复字（氊、主等），不拦；有新的圈号误读字再加（GM3/总管 12-25）。"
+ "note_shift": "shift_suspect_chars：圈号错位疑只认这些字（校记「○」被机器读成它）。全书扫描 185 格命中里 178 格是「宋」，其余 7 格是真重复字（氊、主等），不拦；有新的圈号误读字再加（GM3/总管 12-25）。",
+ "_说明": "书名单已迁到 book_traits.json＋book_rules.json（12-27，GM3 计划 P2）；本文件只剩与书无关的口径表。"
 }

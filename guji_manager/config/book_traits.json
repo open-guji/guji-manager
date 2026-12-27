@@ -1,0 +1,213 @@
+{
+ "_说明": "书性质表 v1（GM3 12-27，计划 P2）。只登记事实/声明，不写口径。每条必带 source 与 date；status=待核 表示出处只是现行配置的注释，未经用户或 Jira 复核；查不到出处的不登记（不猜）。性质如何变成行为见 book_rules.json。与 GM4 线共用本表。",
+ "version": 1,
+ "updated": "2026-12-27",
+ "books": {
+  "988g89tszv": {
+   "name": "汉书",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁文渊阁光盘版 0249–0251.jsonl",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "可靠",
+     "source": "ref_coord_tier.json note：coord 档按书定（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "性质是声明；目标改为由对位一致率度量"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "swap.state": {
+     "value": "换包暂停",
+     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
+     "date": "2026-12-22",
+     "reason": "汉书：换包暂停",
+     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "body 页 1000 列一致、14 列不一致（开书进度.yaml 12-07）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "声明",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    }
+   }
+  },
+  "988g25ri0x": {
+   "name": "后汉书",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁 0252、0253.jsonl（書目「後漢書」）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "可靠",
+     "source": "ref_coord_tier.json note：coord 档按书定（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "性质是声明；目标改为由对位一致率度量"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "swap.state": {
+     "value": "换包暂停",
+     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
+     "date": "2026-12-22",
+     "reason": "后汉书：换包暂停",
+     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "未知（未查）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "待核",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    }
+   }
+  },
+  "988g44mdch": {
+   "name": "三国志",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁 0254.jsonl（三國志四段）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "严",
+     "source": "ref_coord_tier.json note：三国志未放宽（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "swap.state": {
+     "value": "换包暂停",
+     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
+     "date": "2026-12-22",
+     "reason": "三国志：换包暂停",
+     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "未知（未查）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "待核",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    }
+   }
+  },
+  "99k3i35yww": {
+   "name": "脉经",
+   "traits": {
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    }
+   }
+  },
+  "96mid1ogzk": {
+   "name": "殿本",
+   "traits": {
+    "ref.diff_noise": {
+     "value": "高",
+     "source": "ref_coord_tier.json note_rdo：用户 12-24 16:20 PST 答「都按建议」（ZM 转述，协调者 12-25 核定范围）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "来源是口径；成因（殿本参校本哪里特殊）待 ZM 补"
+    }
+   }
+  },
+  "98y4ks162q": {
+   "name": "全上古文",
+   "traits": {
+    "publish.web": {
+     "value": "不上网站",
+     "source": "auto_land_hold.json：GUJI-862 用户定",
+     "date": "2026-12-24",
+     "reason": "全上古文：GUJI-862 不推 book-text、不上网站",
+     "exit_condition": "GUJI-862 解除"
+    }
+   }
+  },
+  "988mhdsvsz": {
+   "name": "康熙字典",
+   "traits": {}
+  },
+  "988g3f0wsu": {
+   "name": "史記",
+   "traits": {}
+  },
+  "995ejelvk0": {
+   "name": "全唐文",
+   "traits": {}
+  },
+  "98y6h42f41": {
+   "name": "朱楓林集",
+   "traits": {}
+  },
+  "988g2xjmdl": {
+   "name": "新唐书",
+   "traits": {}
+  }
+ }
+}

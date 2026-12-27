@@ -236,7 +236,7 @@ def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
 
 
 def auto_land_held(ws: str | None) -> str | None:
-    """工作区在「标 main 不自动 land」暂缓表里就返回原因（config/auto_land_hold.json；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
+    """工作区在「标 main 不自动 land」暂缓表里就返回原因（书性质表＋规则表（行为 land.auto_hold）；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
     import json
     from pathlib import Path
     wid = ""
@@ -248,10 +248,15 @@ def auto_land_held(ws: str | None) -> str | None:
             wid = Path(ws).name
     hold: dict = {}
     try:
-        hold = dict(json.loads((Path(__file__).parent / "config" / "auto_land_hold.json").read_text(encoding="utf-8")).get("hold") or {})
+        from . import book_policy
+        books, rules = book_policy.load()
+        for bid, bk in books.items():
+            r = book_policy._eval(bk, rules)[0].get("land.auto_hold")
+            if r:
+                hold[bid] = r
     except (OSError, ValueError) as e:
-        # 暂缓表读不到（安装包缺 config/auto_land_hold.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
-        return f"config/auto_land_hold.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
+        # 暂缓表读不到（安装包缺 config/book_traits.json／book_rules.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
+        return f"config/book_traits.json／book_rules.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
     for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
         if tok.startswith("-"):
             hold.pop(tok[1:], None)
