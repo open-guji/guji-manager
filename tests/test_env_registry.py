@@ -99,7 +99,7 @@ def test_no_new_unregistered_env_vars():
         "\n  · 临时例外（有到期日）→ tools/dianjiao/ai_hold/账校准登记表.tsv 加一行；"
         "\n  · 多快多大多久的常数 → guji_manager/config/resources.json（读 resources.get）；"
         "\n  · 凭据／数据库地址／身份／路径这类非行为的 → tests/data/env_registry.json 的 allowed，写 class 和 用途；"
-        "\n  · 实在要临时加开关 → env_baseline.json 的 allow_new，写 reason、expires、maps_to。")
+        "\n  · 实在要临时加开关 → env_registry.json 的 allow_new，写 reason、expires、maps_to。")
 
 
 def test_legacy_list_only_shrinks():
