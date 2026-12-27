@@ -136,9 +136,9 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
     del r
     try:
+        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None), cfg)
         if no_books:
-            raise RuntimeError("册配置（books/*.yaml）没拉到，码位表不全，这项不算")
-        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
+            out[-2]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -334,7 +334,16 @@ def reading_same(rows: list[dict], text: str) -> bool:
     return False
 
 
-def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
+def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
+    """用夜跑自己拉到的书配置（码位表）核两个字是否码位归一同字。不靠 decision_consume 的 same()：那里读不到表时静默退成字面比（12-27 Ops 上 83 格假报）。"""
+    try:
+        from guji_manager.charnorm import codepoints_of, load_norm
+        return bool(load_norm(None, codepoints_of(cfg, vol)).same(a, b))
+    except BaseException:  # noqa: BLE001
+        return False
+
+
+def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str | None = None) -> list[dict]:
     """USER_RULING_OVERRIDDEN_N（目标 0）：用户本人的最新裁定与书文现字不一致，且不是码位归一、不是 u 换格错位、同格没有更晚的别的会员票压过。
     census 每格取最新一条人裁（含 reader 已确认票），gaps 里 tier==本人 的才算；why 分类进 detail（later_ai＝被更晚的 AI 盖了；other＝书文被别的路径改了）。"""
     from guji_manager.decision_ai_gap import human_census, human_tier
@@ -360,6 +369,8 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
             skipped["pos_mismatch"] += 1
         elif (str(v).lstrip("0"), str(g["u"])) in known:
             skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif cfg and norm_same(cfg, v, g["human"], g["text"]):
+            skipped["码位归一同字（夜跑自己用书配置核）"] += 1
         elif reading_same(hrows.get(k, []), g["text"]):
             skipped["reading（文意字）与书文同字"] += 1
         elif any(t > str(g["ts"]) for t in later.get(k, [])):
@@ -370,7 +381,8 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
     for _, g in real:
         by[g["why"]] = by.get(g["why"], 0) + 1
     ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "skipped": dict(skipped), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
+    det = {"by_why": by, "skipped": dict(skipped), "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
+           "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in real[:200]]}
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
             gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
 
