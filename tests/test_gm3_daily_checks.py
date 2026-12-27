@@ -67,3 +67,14 @@ def test_prov_reaches_decision_row_extra_and_cands_flatten():
     r = event_dict_to_row(ev.model_dump() if hasattr(ev, "model_dump") else ev.dict(), "w")
     p = r["extra"]["prov"]
     assert P.check_prov(p) == [] and p["cands"] == ["己", "已", "巳"]
+
+
+def test_scada_watch_manifest_age_and_heartbeat():
+    import scada_watch as W
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc)
+    assert W.manifest_age(now, "k", fetch=lambda: {"generated_at": "2026-12-27T04:00:00Z"}) == 4.0
+    assert W.manifest_age(now, "k", fetch=lambda: 1 / 0) is None
+    ev = {"age_h": 0.1, "streak": 0, "stale": False, "last_success": "x", "last_run": "x"}
+    tags = [r["tag"] for r in W.rows(ev, "2026-12-27T08:00:00Z", {}, 4.0)]
+    assert "SYS.SCADA.ALL.GM3W.MANIFEST_AGE_H" in tags and "SYS.SCADA.ALL.GM3W.WATCH_HEARTBEAT" in tags

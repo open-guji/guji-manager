@@ -61,12 +61,28 @@ def fetch_runs(token: str, per_page: int = 30) -> list[dict]:
         return json.load(r).get("workflow_runs", [])
 
 
-def rows(ev: dict, ts: str, feeds: dict[str, float | None]) -> list[dict]:
+def manifest_age(now: datetime, key: str, base: str = "https://scada.open-guji.com", fetch=None) -> float | None:
+    """快照自己的时间戳：``/snapshots/latest/manifest.json`` 的 generated_at 距现在多少小时（Actions 显示成功、但没把新快照写进 R2 的情形，
+    只看运行记录发现不了）。要 ``SCADA_ACCESS_KEY``（Bearer）；读不到＝None（不当成「新鲜」）。"""
+    def _get():
+        req = urllib.request.Request(base + "/snapshots/latest/manifest.json", headers={"Authorization": f"Bearer {key}", "User-Agent": "gm3-scada-watch"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    try:
+        g = (fetch or _get)().get("generated_at")
+        return round((now - _t(g)).total_seconds() / 3600, 1) if g else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def rows(ev: dict, ts: str, feeds: dict[str, float | None], mani: float | None = None) -> list[dict]:
     def row(tag, v, unit, detail=None, q="GOOD"):
         return {"ts": ts, "tag": tag, "value": v, "n": 1, "window": "latest", "unit": unit,
                 "quality": q if v is not None else "MISSING", "src": SRC, "detail": detail or {}}
     out = [row("SYS.SCADA.ALL.GM3W.SNAPSHOT_AGE_H", ev["age_h"], "hours", {"last_success": ev["last_success"], "stale": ev["stale"]}),
            row("SYS.SCADA.ALL.GM3W.SNAPSHOT_FAIL_STREAK", ev["streak"], "count", {"last_run": ev["last_run"]})]
+    out.append(row("SYS.SCADA.ALL.GM3W.MANIFEST_AGE_H", mani, "hours", {"nodata": "没给 SCADA_ACCESS_KEY 或读不到"} if mani is None else {}))
+    out.append(row("SYS.SCADA.ALL.GM3W.WATCH_HEARTBEAT", 1, "count", {"note": "看门狗每次跑都写；读它的一方超过 3 小时没见新的＝看门狗自己停了"}))
     out += [row(f"SYS.SCADA.ALL.GM3W.FEED_AGE_H_{k}", v, "hours") for k, v in sorted(feeds.items())]
     return out
 
@@ -90,13 +106,16 @@ def main(argv=None) -> int:
             return 2
         runs = fetch_runs(tok)
     ev = evaluate(runs, now, a.max_age_h)
+    mani = manifest_age(now, os.environ["SCADA_ACCESS_KEY"]) if os.environ.get("SCADA_ACCESS_KEY") else None
+    if mani is not None and mani > a.max_age_h:
+        ev["stale"] = True      # Actions 说成功但快照时间戳旧
     feeds = {}
     for sp in a.feed_dir:
         k, _, d = sp.partition("=")
         feeds[k] = feed_age(Path(d), now)
-    Path(a.out).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows(ev, ts, feeds)), encoding="utf-8")
+    Path(a.out).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows(ev, ts, feeds, mani)), encoding="utf-8")
     stale_feeds = {k: v for k, v in feeds.items() if v is None or v > 36}
-    msg = f"scada 快照距上次成功 {ev['age_h']} 小时，连续失败 {ev['streak']} 次" + (f"；断更的线 {stale_feeds}" if stale_feeds else "")
+    msg = f"scada 快照距上次成功 {ev['age_h']} 小时，连续失败 {ev['streak']} 次，快照时间戳 {mani} 小时前" + (f"；断更的线 {stale_feeds}" if stale_feeds else "")
     print(("✗ " if ev["stale"] or stale_feeds else "✓ ") + msg, file=sys.stderr)
     return 1 if ev["stale"] or stale_feeds else 0
 

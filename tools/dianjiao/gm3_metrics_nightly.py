@@ -90,8 +90,9 @@ def land_rows(a, ts: str, now: datetime) -> list[dict]:
     """落地缺口／待落滞留／暂缓年龄：GM2 的 compare（需要本机能读 book-text 与 D1，Ops 服务器有）→ gm3_metrics.ai_gap_adapter。"""
     from guji_manager.decision_ai_gap import compare
     gap = {}
-    for ws in a.ws:
-        r = compare(ws)
+    root = Path(getattr(a, "land_root", None) or Path.home() / "land-web")
+    for ws in a.ws:       # 一本一本来：compare 只部分克隆当册 char.json，不整本装进内存
+        r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
         gap[r.get("ws") or ws] = r
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
@@ -240,6 +241,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-checks", dest="checks", action="store_false", default=True, help="不做 12-27 的每日对账（假人裁、(册,u)、人裁格守恒、prov、撤回率）")
     ap.add_argument("--prov-since", default="2026-12-28", help="prov/1 生效日（UTC 日期；此后写的 AI 放行行必须带合格 prov）")
     ap.add_argument("--land", action="store_true", help="落地缺口／待落滞留／暂缓年龄（要本机能读 book-text 与 D1；Ops 服务器开）")
+    ap.add_argument("--land-root", help="--land 的工作目录（部分克隆 book-text、书配置放这里；缺省 ~/land-web）")
+    ap.add_argument("--book-text-url", help="--land 的 book-text 来源（缺省 GitHub；Ops 可给 file:///…/catalog/book-text）")
     ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt）")
     ap.add_argument("--hold-since", help="暂缓起始日（缺省 2026-12-21）")
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
