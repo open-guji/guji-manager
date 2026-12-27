@@ -20,6 +20,7 @@ _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
 HOLD_F = _DIR / "换图待核.tsv"   # 12-25 CV0 换过页图清单：临时页停落，强度同停落名单-页（任何来源任何级别都拦），撤行凭 CV0 核对记录；不进删行闸
+REG_F = _DIR / "账校准登记表.tsv"   # 12-27 性质驱动并表（GM4 account_registry）：切换期与旧三份名单取并集，任一边说停就停
 REVIEWED_F = _DIR / "已按页核过册.tsv"
 CELL_AI_F = _DIR / "AI单格放行.tsv"   # 12-25 CV0 07:28Z：册没按页核过时，AI 级可对单格放行（不登整册）；列：书 ws 册 u 字 页 页状态戳 依据 复核人
 
@@ -72,9 +73,21 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
         (d / (f.name + part)).write_bytes(r.stdout)
+    try:                                   # 登记表（切换期并存）：dev 上没有（404）才算没有；其他取不到一律拒落
+        r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{REG_F.name}?ref={FETCH_REF}",
+                            "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        return None, f"{_FETCH_ERR}（登记表 {type(e).__name__}: {str(e)[:80]}）"
+    reg_present = not r.returncode and bool(r.stdout.strip())
+    if reg_present:
+        (d / (REG_F.name + part)).write_bytes(r.stdout)
+    elif r.returncode and not (b"404" in r.stderr or b"Not Found" in r.stderr):
+        return None, f"{_FETCH_ERR}（登记表 gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip()}）"
+    else:
+        (d / REG_F.name).unlink(missing_ok=True)
     from . import ai_hold_guard as _G
     if _G.enabled():                       # 停落名单也是「挡」类：删行闸（掉半＝整轮不落；取不到基线＝不落；掉一成以上的被删行补回）
-        for f in (PAGES_F, US_F):
+        for f in (PAGES_F, US_F, *((REG_F,) if reg_present else ())):
             r = _G.check(f.name, (d / (f.name + part)).read_text(encoding="utf-8"))
             if r["stop"]:
                 return None, f"{_FETCH_ERR}：{r['stop']}"
@@ -82,7 +95,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                 with open(d / (f.name + part), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F, *((REG_F,) if reg_present else ())):
         (d / (f.name + part)).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -109,20 +122,20 @@ def _read(path: Path, need: int) -> list[list[str]]:
 
 def load() -> tuple[set, set, str | None]:
     """(页集合 {(ws,册,页)}, u 集合 {(ws,册,u)}, 错误)。错误非空＝名单读不出，调用方要整本不落。按文件修改时间缓存。"""
-    pf, uf, hf = PAGES_F, US_F, HOLD_F
+    pf, uf, hf, rf = PAGES_F, US_F, HOLD_F, REG_F
     if mode() == "auto":
         d, err = _fetch_latest()
         if err:
             _cache.clear()
             return set(), set(), err
-        pf, uf, hf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name
+        pf, uf, hf, rf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name, d / REG_F.name
     elif os.environ.get("GUJI_LAND_STOP_DIR"):               # list 模式（land-web 自己先取名单）：读这个目录，不读包内旧文件；缺文件＝读不出＝登记过的书一律不落
         sd = Path(os.environ["GUJI_LAND_STOP_DIR"])
-        pf, uf, hf = sd / PAGES_F.name, sd / US_F.name, sd / HOLD_F.name
+        pf, uf, hf, rf = sd / PAGES_F.name, sd / US_F.name, sd / HOLD_F.name, sd / REG_F.name
         if not hf.exists():
             return set(), set(), f"停落名单文件缺失（GUJI_LAND_STOP_DIR={sd} 里没有 {HOLD_F.name}）"
     try:
-        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, str(pf), str(uf), str(hf))
+        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, rf.stat().st_mtime_ns if rf.exists() else 0, str(pf), str(uf), str(hf), str(rf))
     except OSError as e:
         return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
     if _cache.get("key") == key:
@@ -148,6 +161,13 @@ def load() -> tuple[set, set, str | None]:
                         raise
                     for w in tg:
                         bad.setdefault(w, f"{kind}名单有坏行（{type(e).__name__}: {str(e)[:60]}，{c[0]}／{c[1]}）")
+        if rf.exists():                      # 切换期取并集：旧名单说停或登记表说停都停（登记表有不认识的状态会抛，整份读不出＝一律不落）
+            from . import account_registry as _R
+            rp, ru = _R.load(rf)
+            for t in rp:
+                pages.add(t)
+            for t in ru:
+                us.add(t)
         v = (pages, us, None)
         for w, why in bad.items():
             print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)

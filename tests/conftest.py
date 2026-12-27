@@ -217,3 +217,10 @@ def fake_rare_index_gate(monkeypatch):
     from guji_manager.ops import index_gate
     monkeypatch.setattr(index_gate, "verify_for_pack", lambda book, log=print: [])
     yield
+
+
+@pytest.fixture(autouse=True)
+def _land_stop_no_real_registry(monkeypatch, tmp_path_factory):
+    """切换期 land_stop 把「账校准登记表」与旧名单取并集；测试默认不读仓里真实的登记表（要测并集的用例自己设 REG_F）。"""
+    from guji_manager import land_stop as _LS
+    monkeypatch.setattr(_LS, "REG_F", tmp_path_factory.mktemp("noreg") / "账校准登记表.tsv")

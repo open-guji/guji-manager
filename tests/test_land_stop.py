@@ -563,3 +563,29 @@ def test_frame_on_default_all_books_and_switches(monkeypatch):
     assert S.frame_on("988g3f0wsu") and not S.frame_on(other)    # 只开列出的（加 COVERED）
     monkeypatch.setattr(S, "active", lambda: False)
     assert not S.frame_on(cov)                                   # 名单模式整体关（GUJI_LAND_STOP=off）：仍是关
+
+
+def test_registry_union_with_legacy(tmp_path, monkeypatch):
+    """切换期：旧名单说停、登记表说停都停（取并集）；登记表里不认识的状态整份读不出（一律不落）。"""
+    pf = tmp_path / "页.tsv"
+    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t5\tx\n", encoding="utf-8")
+    uf = tmp_path / "u.tsv"
+    uf.write_text("书\tws\t册\t书文格\tu\n", encoding="utf-8")
+    hf = tmp_path / "换.tsv"
+    hf.write_text("书\tws\t册\t页\n", encoding="utf-8")
+    rf = tmp_path / "账校准登记表.tsv"
+    rf.write_text("书\tws\t册\t粒度\t键\t状态\t原因\t解除条件\t来源\t登记时间\t登记方\n"
+                  "后汉书\t988g25ri0x\t2\t页\t7\t已知错位\ta\tb\tc\td\te\n"
+                  "后汉书\t988g25ri0x\t2\tu\t99\t换图待核\ta\tb\tc\td\te\n", encoding="utf-8")
+    for n, v in (("PAGES_F", pf), ("US_F", uf), ("HOLD_F", hf), ("REG_F", rf)):
+        monkeypatch.setattr(LS, n, v)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_DIR", raising=False)
+    LS._cache.clear()
+    pages, us, err = LS.load()
+    assert err is None
+    assert ("988g89tszv", "1", 5) in pages and ("988g25ri0x", "2", 7) in pages and ("988g25ri0x", "2", 99) in us
+    rf.write_text(rf.read_text(encoding="utf-8") + "后汉书\t988g25ri0x\t2\t页\t8\t随便写\ta\tb\tc\td\te\n", encoding="utf-8")
+    LS._cache.clear()
+    _, _, err = LS.load()
+    assert err and "不认识的状态" in err
