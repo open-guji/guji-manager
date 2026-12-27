@@ -1181,3 +1181,11 @@ def test_near_group_mates_matches_flow_groups_and_excludes_pairs():
     pair_only = {c for gid, g in reg.groups.items() if not g.registered for c in g.chars} - set(want)
     assert not (pair_only & set(got))
 
+
+
+def test_no_ref_seg_cell_1227():
+    assert C.no_ref_seg_cell("98y4ks162q:001:10:5", today="2026-12-28")
+    assert not C.no_ref_seg_cell("98y4ks162q:001:30:5", today="2026-12-28")     # 范围外
+    assert not C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2026-12-28")
+    assert C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2027-02-01")         # 登记过期：从严
+    assert not C.no_ref_seg_cell("988g89tszv:010:10:5", today="2026-12-28")     # 没登记的书：行为不变

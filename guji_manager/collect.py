@@ -579,6 +579,32 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
     return (book or "") not in ok and (name or "") not in ok
 
 
+def no_ref_seg_cell(cell_id: str, today: str | None = None) -> bool:
+    """这格是不是在「无参校段」（AI放行规则第 24 节）：查 ``config/ref_coverage.json``（参校覆盖审计登记），按（书, 册, 页）。
+    登记了且未过期：在 no_ref 范围内 True，否则 False；登记了但过期、读不出：True（从严，只对整理本为空的格用，调用方先判 ref 为空）；
+    没登记的书 False（待补声明，行为不变）。格号 ``书:册:页:格``，对不上格式 False。"""
+    import json
+    import time
+    parts = (cell_id or "").split(":")
+    if len(parts) < 3:
+        return False
+    book, vol, page = parts[0], parts[1], parts[2]
+    try:
+        d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+        ent = (d.get("books") or {}).get(book)
+    except (OSError, ValueError):
+        return False
+    if not ent:
+        return False
+    if (ent.get("expires") or "") < (today or time.strftime("%Y-%m-%d")):
+        return True
+    for rg in ent.get("no_ref") or []:
+        lo_hi = rg.get("pages") or []
+        if str(rg.get("vol", "")).lstrip("0") == vol.lstrip("0") and page.isdigit() and len(lo_hi) == 2 and lo_hi[0] <= int(page) <= lo_hi[1]:
+            return True
+    return False
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
@@ -706,8 +732,8 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         return (f"整理本无字且 AI 字「{ch}」推翻机器首选「{machine}」（ref_gap 回放 6/6 错，12-15），留人审")
     if nrs and tier != "A":
         evs0 = release_evidence(ch, machine, "", r, tier, pairs, same, groups, carve, "", None, lib1, zi, diff_hold, ref_tier)
-        if high and not ({"E1机器首选或整理本一致", "E2看图路"} & set(evs0)):
-            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′）或看图路（E2）一项，"
+        if high and "E1机器首选或整理本一致" not in evs0:      # E2 看图自 12-24（§22）起不算依据，无参校段只认 E1′
+            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′，12-24 起看图路不算），"
                     f"整理本字／坐标猜的参校字不算证据，留人审")
     if high:
         return None
