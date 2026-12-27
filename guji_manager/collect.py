@@ -95,7 +95,7 @@ def ai_basis_of_src(src) -> str:
 def collect_readback(vdir, ch: str, plan: dict, want: dict, same) -> dict:
     """收单落字读回（C9，照 land-web 14fbe1aa）：①账平：定字格数＝计划各类之和（对不上＝静默丢格）；
     ②落完重读 book-text 的 char.json，逐格核「现字＝要落的字」。只读，不改任何东西；结果写进 info 并落盘，由调用方决定怎么报。"""
-    from .land_web import readback_text
+    from .readback import readback_text
     acc = {k: len(v) for k, v in plan.items()}
     unacc = len(want) - sum(acc.values())
     rb = readback_text(Path(vdir), ".", ch, list(plan.get("apply") or []), same)

@@ -1,0 +1,1 @@
+- import 环（GM4，12-27）：`readback_text` 从 land_web 挪到底层模块 `readback.py`（land_web 原名重导出），collect 的收单读回（C9，636f2c41）改引它，不再 collect→land_web 反指；主环 30→29 个模块，白名单不动。读回行为不变（三国志 01 册真书上：200 格正确全过、故意放 3 个错字抓出 3 条、丢一格账不平）。
