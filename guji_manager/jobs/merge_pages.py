@@ -3,7 +3,7 @@
 交单（`guji job submit`）时：新单是 rerun／ab、pages 是具体页号，任务库里同册已有一条**还在排队、没领过、除 pages 外配置全同**
 的单，就把新页并进那条单（pages 取并集、指纹重算），新单照常记成 duplicate 指向它——提交人看到的仍是自己的单号，
 `guji job wait/show` 跟着走到合并后的那条。已在跑的单不动（读不到页号变化）；不同 cv／步骤／钉／params 的单不合。
-关：`GUJI_NO_MERGE_PAGES=1` 或 `guji job submit --no-merge-pages`。
+关：`guji job submit --no-merge-pages`。
 """
 from __future__ import annotations
 
@@ -77,7 +77,9 @@ def find_sibling(rows: list[dict], spec: dict) -> dict | None:
 def merge_into_queued(db, S, spec: dict, *, by: str) -> tuple[dict, dict | None]:
     """返回（交单要用的 spec, 合并信息）。没合并成就原样返回 (spec, None)。
     合并信息：{"id", "old_pages", "new_pages"}。已含这些页的不改库（新单自然记成 duplicate）。"""
-    if os.environ.get("GUJI_NO_MERGE_PAGES") or not eligible(spec):
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_NO_MERGE_PAGES", "命令行 guji job submit --no-merge-pages")
+    if not eligible(spec):
         return spec, None
     rows = db(S.list_jobs, status=["queued"], book=spec["book"], book_id=SP.book_id(spec), limit=200)
     sib = find_sibling(rows, spec)

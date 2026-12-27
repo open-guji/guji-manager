@@ -508,8 +508,10 @@ SKIP_FILE = Path(__file__).resolve().parent.parent / "config" / "settle_skip_ite
 
 def skip_items() -> frozenset:
     """人工点名「对账不要关」的卡（item_id）：config/settle_skip_items.json 的 items 键；等负责人定完（落字／重切）从文件里去掉。
-    GUJI_SETTLE_SKIP_FILE 可换文件。读不到文件＝空。"""
-    f = Path(os.environ.get("GUJI_SETTLE_SKIP_FILE") or SKIP_FILE)
+    读不到文件＝空。（换文件路径的环境口 GUJI_SETTLE_SKIP_FILE 12-27 已删，测试里 monkeypatch SKIP_FILE。）"""
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_SETTLE_SKIP_FILE", "改 config/settle_skip_items.json；测试里 monkeypatch settle_sync.SKIP_FILE")
+    f = SKIP_FILE
     try:
         return frozenset(json.loads(f.read_text(encoding="utf-8")).get("items") or {})
     except (OSError, ValueError):

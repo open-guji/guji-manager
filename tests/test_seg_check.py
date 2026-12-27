@@ -350,7 +350,6 @@ def test_defect_rows_failure_is_collected_and_run_refuses(monkeypatch, tmp_path)
     monkeypatch.setattr(cv, "resolved_manual_cells", lambda b: [], raising=False)
     monkeypatch.setattr(sc, "override_pins", lambda b: set())
     monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
-    monkeypatch.delenv("GUJI_SEG_ALLOW_INCOMPLETE", raising=False)
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=True, cell_checks=False, ws=tmp_path)
     assert "没跑成" in str(e.value) and "--allow-incomplete" in str(e.value)
@@ -372,7 +371,6 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
     monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
     monkeypatch.setattr(sc, "char_tall_rows", lambda *a: [])
     monkeypatch.setattr(sc, "jz_geo_rows", lambda *a: [])
-    monkeypatch.delenv("GUJI_SEG_ALLOW_INCOMPLETE", raising=False)
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
     assert "cut_through" in str(e.value)

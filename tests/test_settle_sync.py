@@ -395,7 +395,7 @@ def test_latest_nochar_vote_not_closed_even_with_old_confirm():
 def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
     f = tmp_path / "skip.json"
     f.write_text(json.dumps({"items": {"a": "测试"}}), encoding="utf-8")
-    monkeypatch.setenv("GUJI_SETTLE_SKIP_FILE", str(f))
+    monkeypatch.setattr(S, "SKIP_FILE", f)
     st = {}
     out = S.plan([_it("a", 1, "1:1:1", vol="001"), _it("b", 2, "1:1:2", vol="001")], [_evc("e1", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st)
     assert [o["item"]["id"] for o in out] == ["b"] and st["skip_list_kept"] == 1
