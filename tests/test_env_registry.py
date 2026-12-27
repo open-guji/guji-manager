@@ -57,6 +57,24 @@ def scan() -> tuple[dict[str, set[str]], set[str]]:
     return names, dyn
 
 
+INTERNAL = re.compile(r"_+GUJI_[A-Z0-9_]+")
+
+
+def scan_internal() -> dict[str, set[str]]:
+    """带下划线前缀的内部传递变量（如 _GUJI_WAIVERS）：不算开关，但也不许悄悄新增——换个下划线就绕开准入不行。"""
+    out: dict[str, set[str]] = {}
+    for d in ("guji_manager", "scripts", "tools"):
+        for p in sorted((ROOT / d).rglob("*.py")):
+            try:
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and INTERNAL.fullmatch(n.value):
+                    out.setdefault(n.value, set()).add(p.relative_to(ROOT).as_posix())
+    return out
+
+
 def registered() -> set[str]:
     out: set[str] = set()
     rf = ROOT / "guji_manager" / "config" / "resources.json"
@@ -115,6 +133,22 @@ def test_allowed_entries_have_class_and_purpose():
     for n, v in _base()["allowed"].items():
         assert v.get("class") in ("凭据", "数据库地址", "身份", "路径", "运行层"), f"{n}：class 要写 凭据／数据库地址／身份／路径／运行层"
         assert str(v.get("用途", "")).strip(), f"{n}：要写用途"
+
+
+def test_internal_vars_registered_with_purpose_and_sites():
+    """内部传递变量（下划线开头）必须在 env_registry.json 的 internal 里登记用途、谁写、谁读，且代码里已没有的要删。
+    它只能是父进程→子进程的传递，不许让人设来改行为（人要改行为走性质表／登记表／allow_new）。"""
+    reg = _base().get("internal", {})
+    found = scan_internal()
+    new = sorted(n for n in found if n not in reg)
+    assert not new, "新增了内部传递变量，请在 tests/data/env_registry.json 的 internal 登记 用途／写／读：" + "、".join(f"{n}（{sorted(found[n])[0]}）" for n in new)
+    stale = sorted(n for n in reg if n not in found)
+    assert not stale, "这些内部变量代码里已没有，请从 internal 删掉：" + "、".join(stale)
+    for n, v in reg.items():
+        assert all(str(v.get(k, "")).strip() for k in ("用途", "写", "读")), f"{n}：internal 要写 用途、写（谁设）、读（谁读）"
+        for k in ("写", "读"):
+            for f in str(v[k]).split("、"):
+                assert (ROOT / f.strip()).exists(), f"{n}：{k} 里的文件 {f} 不存在"
 
 
 def test_dynamic_prefixes_only_known():
