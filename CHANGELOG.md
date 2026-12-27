@@ -2,6 +2,21 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.193] - 2026-12-27
+
+> 发版说明（GM2）：0.8.193 ＝ 0.8.192＋dev 上未进 main 的 21 笔提交（4 笔「谢耳朵」＋17 笔 Claude 署名，协调者 12-27 07:54Z 同意）。其中改关卡规则的是 none_vote_gate 一组（见下）；其余是工具、测试、标签口径。
+
+- land-web 框图自检只核 AI 级落字票（_level=ai）；网页点选票（本人／会员）不再被当 AI 级误报（脉经 4 格本人人裁、康熙 5 格）。
+- 修：land-web 框图自检 load_ledger 收到 HttpBackend（没有 execute）每格报 AttributeError、自检一直没跑；现在两种连接都能读。程序出错和「真读不到」分开报（结果 frame_check_bug、报告里单列「程序出错」）。
+- `ops/revert_blank_cells` 加 `--char-ok=字`：版框线被当字补进来、书文现字是「丨」这类的格，对图确认后可删，只认写出的字；挂标点／实体照旧整页不动。
+- 决定表拉库来源标签细分：`guji.db.pull:<ws>.dec_new／dec_full／dec_inc`（只在没有别的细分时补，只改标签）。
+- PATCH（12-25，GM4）：收点选页后查「都不是／看不清」有没有放回待审：`pick2 votes`、`refvotes`、`decision from-artifact --none-tsv` 收完各调 `ops/none_vote_gate`（用 GM2 的 none_vote_check）；漏挂＞0 退出码 3，读不到书文／没 ws／查库失败退出码 4（不静默通过）；点选存 `$GUJI_NONE_VOTE_DIR`，`scripts/none_vote_daily.py` 每日重核只报警。
+- PATCH（12-25，GM4）：`decision from-artifact` 必须交代「都不是／看不清」：给 `--none-tsv` 或显式 `--none-count 0`，否则写库前拒；`--expect`＝字点选行＋这类行，对不上报「有 N 格没交代」。
+  拒写时的报错带示例：`guji decision from-artifact <ws> 点选表.tsv --none-count 0 --apply`。
+- 用户 12-27 说明署名「谢耳朵」的提交都是其命令；复核后带入：land_web 事件票时间戳认带小数秒（a42a4f7f）、colnet 登记 g6/g6b 权重（缺省仍 g5，ae330b3c）、评审页 _common.js 加原生 /v1/review-docs 适配（02c638f5）、4 处形近组读口改读 near_registry（6d01dc21；对 cv v0.12.44 实算组友表 219 字、组成员 192 组前后全同，0 格变化）。
+- 本版补发 12-25／26 留在 dev 的 Claude 署名提交：none_vote_gate（pick2／refvotes／from-artifact 收点选页后查「都不是／看不清」漏挂；from-artifact 必须给 --none-tsv 或 --none-count 0，不给写库前拒）、训练标签 no_glyph_lib 分来源（c814f0ff＋c45e2aa0）、glyph_mark_daily 殿本 approx 口径、ops/exclusion_audit、decisions_sync 拉库来源标签、land-web 框图自检两处修正、revert_blank_cells --char-ok、jobs 库 attempt.finished_at 索引（线上已建）。land-web.yml 撤殿本／汉书整本暂停两笔（读 dev，早已生效）一并收进。
+- 不带：f7b5fed6（依赖未发版 cv）、9b5ea041（pair_clf 守卫，等 CV4 重基并给两本书回放数）。本机全套 7,096 过，仅 test_cli_ops_snap 2 条红（本机盘余量 3.4 GiB < 10 GiB 门槛，环境原因）。
+
 ## [0.8.192] - 2026-12-27
 
 > 发版说明（GM2）：0.8.192 ＝ 0.8.191＋三笔：失败通知兜底（264c5774）、推库后核文件登记（bc94468b，防「推得进、拉不下」，GUJI_PUSH_REGCHECK=0 可关；补导时不再带 guard）、settle_sync unrec 定案（05f87a4a，署名「谢耳朵」，用户 12-27 说明是其命令；测试随提交）。
