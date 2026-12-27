@@ -73,7 +73,7 @@ def model_tier(row: dict) -> bool:
     if str(row.get("submitted_by") or "") in ANON_ALLOW:
         return False
     if str(row.get("submitted_by") or "") in LINE_BY:
-        return True
+        return human_tier({**row, "extra": _extra(row)}) != "本人"   # 线名转写、但来源是用户本人号的票（extra.source）算本人
     return human_tier({**row, "extra": _extra(row)}) == "模型"
 
 

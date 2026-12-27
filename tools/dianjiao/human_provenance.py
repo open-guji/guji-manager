@@ -23,6 +23,22 @@ from pathlib import Path
 from guji_manager.human_prov import CMSG, CLUSTER, MECH, USER_OK, _extra, blob, classify, b_sub  # noqa: E402,F401
 
 
+def owner_cells(human_rows, reader_rows=()):
+    """用户本人点过的格（册|u）：level=human 里本人档／白名单 anon 的行＋level=reader 里本人两个号的已确认票（名单读 owner_ids，不进仓）。别的读者票不算。"""
+    from guji_manager.human_prov import ANON_ALLOW, model_tier
+    from guji_manager.decision_ai_gap import human_tier, is_real_human
+    k = lambda r: f"{str(r.get('book') or '').lstrip('0')}|{r.get('u')}"
+    out = set()
+    for r in human_rows:
+        rr = {**r, "extra": _extra(r)}
+        if r.get("kind") == "confirm" and (human_tier(rr) == "本人" or r.get("submitted_by") in ANON_ALLOW):
+            out.add(k(r))
+    for r in reader_rows:
+        if r.get("kind") == "confirm" and r.get("u") is not None and is_real_human({**r, "extra": _extra(r)}):
+            out.add(k(r))
+    return out
+
+
 def run(human_rows, ai_rows=()):
     from guji_manager.human_prov import model_tier
     ai_by = collections.defaultdict(list)
