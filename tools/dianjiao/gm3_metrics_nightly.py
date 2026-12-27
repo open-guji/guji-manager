@@ -143,7 +143,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
     缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
     人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
-    拆两类：ai_has＝AI 有单字判断没落；ai_none＝其余（AI 没字；含人裁了字书文仍 □ 的）。
+    幽灵格（u 不在现行账里，等整册换包）单列 BLANK_NO_CARD_GHOST_N，不进下面各数。拆两类：ai_has＝AI 有单字判断没落；ai_none＝其余（AI 没字；含人裁了字书文仍 □ 的）。
     输出：BLANK_NO_CARD_N（存量，不告警）、_AI_HAS_N／_AI_NONE_N、BLANK_NO_CARD_NEW_N（比上次多出的格，应为 0，告警看它）。
     上次的格集存 state/<ws>.blank_nocard.json。"""
     from guji_manager import land_web as LW, decision_ai_gap as G
@@ -165,6 +165,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
             blanks[v] = us
     tot = sum(len(x) for x in blanks.values())
     miss: dict[str, list] = {}
+    ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
     cls = {"ai_has": 0, "ai_none": 0, "other": 0}
     if blanks:
         dc = DecisionsClient()
@@ -172,9 +173,13 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                   if G.RV.human_like(r)}
         aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
+        live = LW.ledger_cells(db, wsid, list(blanks))        # 现行账里的 u；读不到账的册不进结果（不判幽灵）
         for v, us in blanks.items():
             for u in us:
                 if (v, u) in nochar or (LW._vnorm(v), u) in cards or (v, u) in cards:
+                    continue
+                if v in live and u not in live[v]:
+                    ghost.setdefault(v, []).append(u)
                     continue
                 miss.setdefault(v, []).append(u)
                 cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
@@ -191,8 +196,10 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                 pass
         pf.write_text(json.dumps(cur), encoding="utf-8")
     det = {"by_vol": {v: len(x) for v, x in miss.items()}, "blank_total": tot}
+    gn = sum(len(x) for x in ghost.values())
     R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
     return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
             R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}})]
 
 
