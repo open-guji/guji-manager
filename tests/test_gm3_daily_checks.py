@@ -208,3 +208,15 @@ def test_ai_ow_held_rows(monkeypatch):
     monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
     out = N.ai_ow_held_rows("t", ["w1", "w2"])
     assert [r["value"] for r in out] == [4, 0] and out[0]["tag"].endswith("AI_OW_HELD_N")
+
+
+def test_require_book_config_missing(tmp_path, monkeypatch):
+    import pytest
+    import gm3_metrics_nightly as N
+    monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": None)
+    with pytest.raises(RuntimeError, match="书配置目录缺失"):
+        N.require_book_config("w1", tmp_path)
+    (tmp_path / "d" / "config").mkdir(parents=True)
+    monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": str(tmp_path / "d"))
+    with pytest.raises(RuntimeError, match="码位表是空"):
+        N.require_book_config("w1", tmp_path)
