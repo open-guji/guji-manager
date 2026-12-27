@@ -1,0 +1,1 @@
+- PATCH（12-27，CV3）：`review/cands_field.build_cands` 不再把整理本字 `ref` 强排第一位（仅保留在候选表并标 `src.ref=1`，池外补在末尾）；内部 `cands.list` 严格按置信度（校准 `p` → 融合分／图像分）排序，参考字置顶交由网站显示层决定。

@@ -31,11 +31,11 @@ def test_final_of_merges_3a_and_3c_and_keeps_fam_of():
     assert ca.pool_of(f)[0] == ("鶴", 0.9518)                                    # 图像分取 a／c 大者
 
 
-def test_context_reorders_and_ref_goes_first():
+def test_context_reorders_and_ref_stays_marked_without_pinning_first():
     lm = FakeLM({"鶼": -1.0, "鶴": -9.0})
     c = ca.cands_for_cells(CARD, CAND50, FAM, "左", "右", lm=lm, fuse=fuse, by="t")
     got = [x["c"] for x in c["list"]]
-    assert got[0] == "鷂" and got[1:3] == ["鶼", "鶴"]                            # 填空把 鶼 抬到 鶴 前；整理本字永远第一
+    assert got[:2] == ["鶼", "鶴"] and got[-1] == "鷂"                             # 填空把 鶼 抬到 鶴 前；整理本字不强排第一，仍在表里并标 ref
     assert lm.seen == [("左", "右")] and c["by"] == "t"
     d = {x["c"]: x["src"] for x in c["list"]}
     assert d["鶼"]["ctx"] == -1.0 and d["鶴"]["a"] == 0.9518 and d["鶴"]["c"] == 0.9 and d["鷂"] == {"ref": 1}
@@ -45,7 +45,7 @@ def test_without_lm_or_context_falls_back_to_image_order():
     for kw in ({"lm": None}, {"lm": FakeLM({}), "left": "", "right": ""}):
         left, right = kw.pop("left", "左"), kw.pop("right", "右")
         c = ca.cands_for_cells(CARD, CAND50, FAM, left, right, fuse=fuse, **kw)
-        assert [x["c"] for x in c["list"]][:3] == ["鷂", "鶴", "鶼"] and "ctx" not in c["list"][1]["src"]
+        assert [x["c"] for x in c["list"]][:3] == ["鶴", "鶼", "鴶"] and c["list"][-1]["c"] == "鷂" and "ctx" not in c["list"][0]["src"]
 
 
 def test_attach_sets_cands_on_matching_cards_only():
@@ -92,7 +92,7 @@ def test_carve_partners_appended_last_without_scores_and_only_when_3c_nonempty()
     lst = [x["c"] for x in c["list"]]
     base = [x["c"] for x in ca.cands_for_cells(CARD, CAND50, FAM, "", "", lm=None)["list"]]
     assert lst[:len(base)] == base                                        # 已有候选的次序不动
-    assert "鷂" == lst[0]                                                 # 整理本字仍第一（伙伴 鷂 就是 ref，不重复）
+    assert "鷂" in lst and c["list"][lst.index("鷂")]["src"] == {"ref": 1}  # 整理本字保留并标 ref，不强排第一（不重复）
     assert lst.count("鷂") == 1
     assert (ca.cands_for_cells(CARD, [], {}, "", "", lm=None, carve=carve)
             == ca.cands_for_cells(CARD, [], {}, "", "", lm=None))        # 3c 空：不并伙伴（3c 为空多半是环境故障，不掩盖）
