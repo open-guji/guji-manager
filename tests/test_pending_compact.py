@@ -50,7 +50,8 @@ def test_merge_keeps_concurrent_appends():
     base = L("a", 1)
     mine = L("a", 2, at="2026-12-05T00:00:00Z")
     theirs = L("a", 2, "closed", at="2026-12-04T00:00:00Z")
-    assert _merge_items(_b(base, mine), _b(base, theirs)) == _b(base, theirs, mine)
+    out = [json.loads(x) for x in _merge_items(_b(base, mine), _b(base, theirs)).decode("utf-8").splitlines()]
+    assert out == [json.loads(x) for x in (base, theirs, L("a", 3, at="2026-12-05T00:00:00Z"))]   # 本地行的 ver 顺延到比库里大
 
 
 def test_merge_keeps_new_items_and_unreadable_lines():
@@ -87,3 +88,15 @@ def test_cli_all_is_not_a_volume_name(tmp_path, capsys):
     assert a.book == ""
     assert cli_pending.cmd_pending(a) == 0
     assert "条目文件 0 个" in capsys.readouterr().out
+
+
+def test_merge_renumbers_local_ver_above_remote_max():
+    """本地从旧版本重开，库里同条目已到 ver18 resolved：合并后本地行 ver 必须 >18，各读口（按行序／按最大版本）结论一致。"""
+    base = L("a", 14)
+    remote = _b(base, L("a", 15, "resolved", at="2026-12-04T00:00:00Z"), L("a", 16, "resolved", at="2026-12-04T01:00:00Z"),
+                L("a", 17, "resolved", at="2026-12-04T02:00:00Z"), L("a", 18, "resolved", at="2026-12-04T03:00:00Z"))
+    local = _b(base, L("a", 15, "open", at="2026-12-05T00:00:00Z"), L("a", 16, "open", at="2026-12-05T01:00:00Z"))
+    out = _merge_items(local, remote).decode("utf-8").splitlines()
+    vers = [json.loads(x)["ver"] for x in out]
+    assert vers == [14, 15, 16, 17, 18, 19, 20]
+    assert json.loads(out[-1])["state"] == "open"
