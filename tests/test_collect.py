@@ -1183,9 +1183,25 @@ def test_near_group_mates_matches_flow_groups_and_excludes_pairs():
 
 
 
-def test_no_ref_seg_cell_1227():
+def test_no_ref_seg_cell_1227(tmp_path, monkeypatch):
     assert C.no_ref_seg_cell("98y4ks162q:001:10:5", today="2026-12-28")
-    assert not C.no_ref_seg_cell("98y4ks162q:001:30:5", today="2026-12-28")     # 范围外
-    assert not C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2026-12-28")
-    assert C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2027-02-01")         # 登记过期：从严
-    assert not C.no_ref_seg_cell("988g89tszv:010:10:5", today="2026-12-28")     # 没登记的书：行为不变
+    assert C.no_ref_seg_cell("98y4ks162q:001:30:5", today="2026-12-28")        # 附目 p24–33
+    assert not C.no_ref_seg_cell("98y4ks162q:001:23:5", today="2026-12-28")    # 总目末页有参照
+    assert not C.no_ref_seg_cell("98y4ks162q:001:34:5", today="2026-12-28")
+    assert C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2027-02-01")        # 登记过期：从严
+    assert C.no_ref_seg_cell("988g89tszv:010:10:5", today="2026-12-28")        # 没登记的书：从严
+
+
+def test_no_ref_seg_cell_bad_file_strict(tmp_path, monkeypatch):
+    """ref_coverage.json 读不出／坏了／不是对象：从严（GM4 12-27）。"""
+    import pathlib
+    real = pathlib.Path.read_text
+    for body in (None, "{坏", "[]"):
+        def fake(self, *a, _b=body, **k):
+            if self.name == "ref_coverage.json":
+                if _b is None:
+                    raise OSError("gone")
+                return _b
+            return real(self, *a, **k)
+        monkeypatch.setattr(pathlib.Path, "read_text", fake)
+        assert C.no_ref_seg_cell("98y4ks162q:001:23:5", today="2026-12-28")
