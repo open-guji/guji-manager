@@ -363,6 +363,14 @@
      "value": "wenyuange",
      "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）",
      "date": "2026-12-27"
+    },
+    "machine.top_quality": {
+     "value": "差",
+     "source": "collect.py 注释转录：SJ 12-15 史記 24 格看图抽样 AI 对 17、机器首选 0 对",
+     "date": "2026-12-15",
+     "measured_at": "2026-12-15",
+     "status": "待核",
+     "note": "出处是代码注释，抽样原件未复核；量法待定（需可复算的机器首选对错率）"
     }
    }
   },

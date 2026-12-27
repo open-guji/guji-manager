@@ -428,10 +428,8 @@ def _iron_near(c: Cell) -> bool:
 #: 别的书要用，先按同一标准量（每组「由拦变放」格看过 ≥30 格零错，不足 30 全看零错）再加一行。缺省（ws 不在表里／认不出 ws）＝全关。
 #: 回放／评测可用环境变量 `GUJI_GUARD_EXEMPT_GROUPS=dt,rr`（逗号分隔，对所有书）覆盖此表。
 #: 后四组样本小（rr 8、wyu 6、yr 3、wm 1 格），累计看图表与关组办法见 ai-team domain/CV/CV4/3a护栏放宽-1225/分组累计表.md。
-SANSHI_WS = ("988g25ri0x", "988g44mdch", "988g89tszv")     # 后汉书、三国志、汉书
-#: 12-25 08:34Z CV0 令：三史五组豁免临时全关（CV3 剔本格刻例重比、cv 能标出自证之前不开）；要开回：把下一行换成注释里的写法。
-#: 原写法：{w: ("dt", "rr", "wyu", "yr", "wm") for w in SANSHI_WS}
-GUARD_EXEMPT_OPEN: dict = {}
+#: 12-25 08:34Z CV0 令：三史五组豁免临时全关。12-27 起「按书开哪些字组」由书性质＋规则表给（行为 guard.exempt_groups；停用规则 R-guard-exempt-sanshi 记着原写法与开回条件），
+#: 这里不再写书 id。
 #: 摘了本格刻例后，库首位分要不低于这个数才豁免；None＝不设（CV3 重放量数后定）。
 GUARD_EXEMPT_POST_MIN: float | None = None
 
@@ -456,7 +454,13 @@ def guard_exempt_groups(ws: str | None = None) -> tuple:
     if v is not None:
         return tuple(g.strip() for g in v.split(",") if g.strip())
     ws = ws or _ws_from_env()
-    return tuple(GUARD_EXEMPT_OPEN.get(ws, ())) if ws else ()
+    if not ws:
+        return ()
+    try:
+        from .. import book_policy
+        return tuple(book_policy.behavior(ws).get("guard.exempt_groups") or ())
+    except (OSError, ValueError):
+        return ()
 
 
 def _cell_neighbors(cid: str, by_id: dict) -> list:

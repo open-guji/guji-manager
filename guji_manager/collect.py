@@ -558,13 +558,21 @@ def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
 
 
 # 机器首选质量差、ref_gap 里 AI 推翻机器首选多半是对的书：不套 ref_gap 推翻硬拦（SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；
-# 全唐文人裁回放则 6/6 错，所以不能一刀切）。暂定史記；用环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id）追加
-REF_GAP_OVERTURN_OK_BOOKS = {"988g3f0wsu", "史記"}
+# 全唐文人裁回放则 6/6 错，所以不能一刀切）。12-27 起由书性质 machine.top_quality=差 ＋规则 R-ref-gap-overturn-ok 推出（原写死「史記」）；
+# 环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id 或书名）仍可追加。
+def _overturn_ok_books() -> set:
+    try:
+        from . import book_policy
+        ids = set(book_policy.books_where("ref_gap.overturn_ok"))
+        nm = {n for n, i in book_policy.names().items() if i in ids}
+        return ids | nm
+    except (OSError, ValueError):
+        return {"988g3f0wsu", "史記"}     # 性质表读不到：保持改写前的行为（不是放宽，也不是收紧）
 
 
 def ref_gap_overturn_hold_for(book: str | None) -> bool:
     import os
-    ok = REF_GAP_OVERTURN_OK_BOOKS | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
+    ok = _overturn_ok_books() | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
     name = _wenyi_scope(book, None)[0]      # 环境变量 GUJI_WENYI_BOOK（书名）也认，ctx_ruling 路径没传 book 时靠它
     return (book or "") not in ok and (name or "") not in ok
 

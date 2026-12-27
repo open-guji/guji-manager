@@ -50,8 +50,18 @@ def test_explain_by_name_and_unknown():
         pass
 
 
-def test_lint_unknown_key_and_exception_needs_expiry():
+def test_lint_unknown_key_and_exception_needs_expiry(monkeypatch):
+    monkeypatch.setitem(P.KEY_CLASS, "tmp.state", "exception")
     tv = {"value": "v", "source": "s", "date": "2026-12-27"}
-    books = {"x": {"name": "甲", "traits": {"glyph.db": dict(tv), "swap.state": dict(tv)}}}
+    books = {"x": {"name": "甲", "traits": {"glyph.db": dict(tv), "tmp.state": dict(tv)}}}
     errs = " ".join(P.lint(books, [], today="2026-12-27")["error"])
-    assert "glyph.db 性质键没在 KEY_CLASS" in errs and "swap.state 是例外类" in errs
+    assert "glyph.db 性质键没在 KEY_CLASS" in errs and "tmp.state 是例外类" in errs
+
+
+def test_ref_gap_overturn_and_guard_exempt_migrated():
+    from guji_manager import collect
+    from guji_manager.review import reasons
+    assert P.books_where("ref_gap.overturn_ok") == ["988g3f0wsu"]
+    assert collect.ref_gap_overturn_hold_for("988g3f0wsu") is False and collect.ref_gap_overturn_hold_for("史記") is False
+    assert collect.ref_gap_overturn_hold_for("995ejelvk0") is True and collect.ref_gap_overturn_hold_for(None) is True
+    assert reasons.guard_exempt_groups("988g89tszv") == ()      # CV0 12-25 令：三史豁免全关

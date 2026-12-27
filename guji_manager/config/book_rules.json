@@ -68,6 +68,40 @@
    },
    "source": "GUJI-886 用户未答，现无书取此值；缺省不允许",
    "since": "2026-12-25"
+  },
+  {
+   "id": "R-ref-gap-overturn-ok",
+   "when": {
+    "machine.top_quality": "差"
+   },
+   "then": {
+    "ref_gap.overturn_ok": true
+   },
+   "source": "SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；全唐文人裁回放 6/6 错，故按书不一刀切",
+   "since": "2026-12-15"
+  }
+ ],
+ "disabled_rules": [
+  {
+   "id": "R-guard-exempt-sanshi",
+   "when": {
+    "ref.kind": "整理本（同源）",
+    "ref.authority": "否",
+    "set.group": "wenyuange"
+   },
+   "then": {
+    "guard.exempt_groups": [
+     "dt",
+     "rr",
+     "wyu",
+     "yr",
+     "wm"
+    ]
+   },
+   "source": "CV0 12-25 定：只对三史开 dt rr wyu yr wm 五组",
+   "since": "2026-12-25",
+   "disabled_reason": "CV0 12-25 08:34Z 令：三史五组豁免临时全关",
+   "reopen": "CV3 剔本格刻例重比、cv 能标出自证之后由 CV0 令开；开回＝把本条移入 rules"
   }
  ]
 }
