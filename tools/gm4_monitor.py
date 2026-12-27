@@ -40,23 +40,36 @@ TAGS = {
 THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
 
 
+OUT = []   # --out 指定时，同时把每行追加到该文件（接入契约要求落 domain/GM/GM4/metrics/YYYY-MM-DD.jsonl）
+
+
 def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=None, direction="gt", query=""):
+    """接入契约 v0.2：读不到＝value:null＋MISSING（不用 0 冒充）；全厂类用 FLEET.ALL；n<20 或无分母＝UNCERTAIN。"""
     dim = dict(dim or {})
     st, sig = TAGS[name]
     ws = dim.pop("ws", None) or dim.pop("book_id", None) or "ALL"
     vol = str(dim.pop("vol", "ALL"))
-    tag = f"BOOK.{ws}.{vol}.{st}.{sig}"
-    THR[f"BOOK.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
+    if name == "void_human_exemplars" and dim.get("cause"):
+        sig = f"{sig}_{str(dim['cause']).upper()}"     # real／stale 是两个指标，不能同一个 tag 写两行
+    scope, obj = ("FLEET", "ALL") if ws == "ALL" else ("BOOK", ws)
+    tag = f"{scope}.{obj}.{vol}.{st}.{sig}"
+    THR[f"{scope}.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
     cnt = n if n is not None else total
-    q_ = "UNCERTAIN" if (value is None or cnt is None or cnt < 20) else "GOOD"
+    if value is None:
+        q_ = "MISSING"
+    else:
+        q_ = "UNCERTAIN" if (cnt is None or cnt < 20) else "GOOD"
     det = dim
     if total is not None:
         det["total"] = total
     if query:
         det["query"] = query
-    print(json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
-                      "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
-                     ensure_ascii=False))
+    line = json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
+                       "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
+                      ensure_ascii=False)
+    print(line)
+    for f in OUT:
+        f.write(line + "\n")
 
 
 #: 被别的书借库的来源书（借库方案 B，GM2 12-23）：来源事件已撤（u_void 的 events 行／pin_state removed）、库里却仍记 human 的刻例，
@@ -328,8 +341,11 @@ def main():
     ap.add_argument("--since", default="2026-12-08")
     ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
     ap.add_argument("--daily", action="store_true", help="一天一次的指标（void_human_exemplars：读 u_void 事件加逐刻例回查，读量大）也跑；缺省按「今天跑过没有」的标记文件判，同一天只跑第一趟")
+    ap.add_argument("--out", help="同时追加写到该 jsonl 文件（应为 ai-team domain/GM/GM4/metrics/YYYY-MM-DD.jsonl，scada 只读 metrics/）")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
+    if a.out:
+        OUT.append(open(a.out, "a", encoding="utf-8"))
     board_vs_live(); open_no_u(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
