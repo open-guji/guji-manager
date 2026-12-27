@@ -79,3 +79,20 @@ def test_held_message_distinguishes_listed_and_unread():
     assert "没读到" in m and "不要去撤名单行" in m and "在停落名单里" not in m
     m = cli_pending._held_message(["a：在停落名单-页.tsv", "b：取不到 manager dev 最新停落名单（x），不许当空名单"])
     assert "在停落名单里" in m and "没读到" in m
+
+
+def test_blank_resolve_block(monkeypatch):
+    """书文仍是 □ 且没人确认缺字 → 拦关卡；有人选了认不出／图 → 放；书文读不到 → 不拦。"""
+    import types
+    from guji_manager import cli_pending as C
+    a = types.SimpleNamespace(book_text=None, book="04")
+    its = [{"id": "pi_1", "cell": "1:2:3", "u": 11}, {"id": "pi_2", "cell": "1:2:4", "u": 12}, {"id": "pi_3", "cell": "1:2:5", "u": 13}]
+    monkeypatch.setattr(C, "_blank_cells_in_book_text", lambda *x: frozenset({"1:2:3", "1:2:4"}))
+    import guji_manager.review.answers as A
+    monkeypatch.setattr(A, "answers_by_u", lambda ws, book, us, run: {12: {"owner": {"kind": "unrec", "ts": "1"}, "human": None}})
+    import guji_manager._cv as CV
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "wsX"})
+    out = C._blank_resolve_block(a, "/tmp/w", "wsX", "04", its)
+    assert out == ["1:2:3（pi_1）"]                      # u12 有人选认不出 → 放；u13 书文不是 □ → 不查
+    monkeypatch.setattr(C, "_blank_cells_in_book_text", lambda *x: None)
+    assert C._blank_resolve_block(a, "/tmp/w", "wsX", "04", its) == []

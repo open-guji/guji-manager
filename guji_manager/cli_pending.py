@@ -793,6 +793,11 @@ def cmd_pending(a) -> int:
                     _held.append(f"{_it.get('cell')}：{_w}")
             if _held:
                 raise SystemExit(_held_message(_held))
+            _bb = _blank_resolve_block(a, ws, text_id, chapter, [store._one(r) for r in a.refs])
+            if _bb:
+                raise SystemExit("✗ 书文里这些格仍是 □，又没有人确认缺字（认不出／坏字／无字／非字／图），不许关卡（12-25 三史 8,000 多张卡就这样被关、□ 留在书文里，GM2 12-27）：\n  "
+                                 + "\n  ".join(_bb[:10]) + (f"\n  …共 {len(_bb)} 格" if len(_bb) > 10 else "")
+                                 + "\n  要关：先把裁定字落进书文；确是缺字就先请人在网站上选「认不出／无字」。")
             done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
@@ -806,6 +811,35 @@ def cmd_pending(a) -> int:
     store.save()
     _publish(a, ws, chapter, data)
     return 0
+
+
+_MISSING_KINDS = ("unrec", "damaged", "nochar_ack", "not_a_char", "figure")
+
+
+def _blank_resolve_block(a, ws, text_id: str, chapter: str, items: list[dict]) -> list[str]:
+    """关卡前核：书文该格仍是 □（非图／unk），且没有用户或编辑确认缺字（认不出／坏字／无字／非字／图）→ 拦（12-27 总管令）。
+    读不到书文＝提示、不拦（对账那条路读不到会整步跳过，这里是人工命令，不让它因读不到而卡死）；读不到中心库＝按没人确认算（宁拦勿放）。"""
+    blank = _blank_cells_in_book_text(getattr(a, "book_text", None), text_id, chapter)
+    if not blank:
+        return []
+    hit = [it for it in items if it.get("cell") in blank or P.norm_cell(it.get("cell") or "") in blank]
+    if not hit:
+        return []
+    sure: set = set()
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import answers_by_u
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        us = sorted({int(it["u"]) for it in hit if it.get("u") is not None})
+        if wsid and us:
+            got = answers_by_u(wsid, getattr(a, "book", None) or chapter, us, lambda sql: _http_query(sql, []))
+            for u, d in got.items():
+                if any((d.get(k) or {}).get("kind") in _MISSING_KINDS for k in ("owner", "human")):
+                    sure.add(u)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 读不到有没有人确认缺字（{type(e).__name__}: {str(e)[:80]}）：按没人确认处理", file=sys.stderr)
+    return [f"{it.get('cell')}（{it.get('id')}）" for it in hit if it.get("u") not in sure]
 
 
 def _held_message(held: list[str]) -> str:
