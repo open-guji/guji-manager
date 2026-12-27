@@ -108,3 +108,37 @@ def test_pin_gate_blocks_on_drift_and_only_warns_when_unreadable(monkeypatch):
     monkeypatch.setenv("GUJI_PREP_PIN_GATE", "0")
     monkeypatch.setattr(SG, "check", lambda *a, **k: bad)
     j._pin_gate({"book": "5"})                                 # 关了闸
+
+
+def test_cv_head_ok_only_when_seed_matches(tmp_path, monkeypatch):
+    import subprocess
+    repo = tmp_path / "seed"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
+    g("init", "-q"); g("config", "user.email", "a@b"); g("config", "user.name", "x")
+    (repo / "f").write_text("1"); g("add", "f"); g("commit", "-qm", "one"); one = g("rev-parse", "HEAD")
+    (repo / "f").write_text("2"); g("commit", "-qam", "two")
+    monkeypatch.setattr(R, "SEED", repo)
+    j = _bare_job(monkeypatch)
+    j.dry, j.spec = False, {"cv": one}
+    assert not j._cv_head_ok()                  # 种子仓被快进到 two：不能跳过准备
+    assert any("不跳过准备" in m for _lv, m in j.events)
+    g("checkout", "-q", one)
+    assert j._cv_head_ok()                      # 对上了：可以跳
+    monkeypatch.setattr(R, "SEED", tmp_path / "none")
+    assert not j._cv_head_ok()                  # 读不出 HEAD：当作不一致
+
+
+def test_update_self_skips_while_a_job_runs(tmp_path, monkeypatch, capsys):
+    import os
+    from guji_manager.jobs import cli as C
+    monkeypatch.setattr(R, "HOME", tmp_path)
+    (tmp_path / "run-one-42.pid").write_text(str(os.getpid()))      # 本进程当「还在跑的 run-one」
+    assert C._busy_run_ones() == [42]
+    monkeypatch.setattr(R, "_runner_outdated", lambda: True)
+    monkeypatch.setattr(R, "_manager_outdated", lambda: True)
+    monkeypatch.setattr(R, "_refresh_runner", lambda: (_ for _ in ()).throw(AssertionError("不该更新")))
+    assert C._update_self() == 0
+    assert "#42" in capsys.readouterr().out
+    (tmp_path / "run-one-42.pid").write_text("999999")               # 进程已不在：照常更新
+    assert C._busy_run_ones() == []
