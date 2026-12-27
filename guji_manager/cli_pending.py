@@ -271,17 +271,47 @@ def _human_for_reopen(a, ws, store, us: dict) -> dict:
         sys.exit(f"✗ 读不到这些格的现行人裁字（{type(e).__name__}: {e}），不重开复审卡：不带人裁字的候选一点就会盖掉人裁；查好再重开")
 
 
-def _reopen_blocked(a, us: dict, human_now: dict) -> str:
-    """已有人裁（text_decision level=human）的格，重开 ask_again 复审卡必须写 --reopen-reason，否则拦下。
-    verify_landed（只核对落没落、不请人再选）不拦；「请选定」「对账」等程序化开卡不走这条命令，不受影响。"""
-    if not human_now or getattr(a, "recheck_intent", None) != "ask_again" or getattr(a, "reopen_reason", None):
+_KIND_ZH = {"confirm": "选定", "unrec": "认不出", "damaged": "坏字", "nochar_ack": "无字", "not_a_char": "非字",
+            "seg_defect": "切分错", "figure": "图形"}
+
+
+def _prior_answers(a, ws, store, us: dict) -> dict:
+    """{u: 最新一条作答}：该册这些格有没有人答过（用户本人／编辑；含认不出、坏字、无字、非字、切分错、图形，及用户本人账号的读者票）。
+    只在重开 ask_again 复审卡时查；查不到（读库出错、认不出中心库工作区）＝不许重开（宁缺勿盖）。公用查法见 review/answers.py（书＋册＋u）。"""
+    if not (getattr(a, "recheck", False) and getattr(a, "recheck_intent", None) == "ask_again") or not getattr(a, "book", None) or not ws:
+        return {}
+    u_of = sorted({u for u in (us.get(P.norm_cell(r)) for r in a.refs) if u is not None})
+    if not u_of:
+        return {}
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        got = answers_by_u(wsid, a.book, u_of, lambda sql: _http_query(sql, []))
+        return {u: answered(d) for u, d in got.items() if answered(d)}
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到这些格有没有人答过（{type(e).__name__}: {e}），不重开复审卡；查好再重开")
+
+
+def _prior_label(ans: dict) -> str:
+    z = _KIND_ZH.get(ans.get("kind"), ans.get("kind") or "?")
+    return f"「{ans['value']}」" if ans.get("kind") == "confirm" and ans.get("value") else z
+
+
+def _reopen_blocked(a, us: dict, prior: dict) -> str:
+    """已有人答过（用户本人／编辑，任何 kind）的格，重开 ask_again 复审卡必须写 --reopen-reason，否则拦下。
+    verify_landed（只核对落没落、不请人再选）不拦；「请选定」「对账」等程序化开卡不走这条命令。"""
+    if not prior or getattr(a, "recheck_intent", None) != "ask_again" or getattr(a, "reopen_reason", None):
         return ""
-    hit = [f"{r}（人裁「{human_now[us[P.norm_cell(r)]]}」）" for r in a.refs
-           if us.get(P.norm_cell(r)) is not None and us[P.norm_cell(r)] in human_now]
+    hit = [f"{r}（已答：{_prior_label(prior[us[P.norm_cell(r)]])}）" for r in a.refs
+           if us.get(P.norm_cell(r)) is not None and us[P.norm_cell(r)] in prior]
     if not hit:
         return ""
-    return (f"✗ 这些格已有人裁，不能直接重开 ask_again 复审卡：{'；'.join(hit[:8])}{' …共%d格' % len(hit) if len(hit) > 8 else ''}。"
-            "有新依据就加 --reopen-reason \"为什么现在要再问\"（卡面会写「您已选过X，现因Y请复看」）；没有就别开。只想核对落没落用 --recheck-intent verify_landed。")
+    return (f"✗ 这些格已有人答过，不能直接重开 ask_again 复审卡：{'；'.join(hit[:8])}{' …共%d格' % len(hit) if len(hit) > 8 else ''}。"
+            "有新依据就加 --reopen-reason \"为什么现在要再问\"（卡面会写「您已答过X，现因Y请复看」）；没有就别开。只想核对落没落用 --recheck-intent verify_landed。")
 
 
 def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = None) -> None:
@@ -641,7 +671,8 @@ def cmd_pending(a) -> int:
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             human_now = _human_for_reopen(a, ws, store, us)
-            _blocked = _reopen_blocked(a, us, human_now)
+            prior = _prior_answers(a, ws, store, us)
+            _blocked = _reopen_blocked(a, us, prior)
             if _blocked:
                 sys.exit(_blocked)
             done = []
@@ -653,10 +684,10 @@ def cmd_pending(a) -> int:
                     d["recheck"] = True
                     d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
                     print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
-                _pc = human_now.get(us.get(P.norm_cell(r))) if human_now else None
-                if _pc and getattr(a, "reopen_reason", None):          # 卡面写明原裁定与重开理由（GM4 12-27）
-                    d["reopen_prior"] = {"char": _pc, "reason": a.reopen_reason.strip()}
-                    d["note"] = f"您已选过「{_pc}」，现因：{a.reopen_reason.strip()}，请复看" + (f"｜{d['note']}" if d.get("note") else "")
+                _pa = prior.get(us.get(P.norm_cell(r)))
+                if _pa and getattr(a, "reopen_reason", None):          # 卡面写明已答和重开理由（GM4 12-27）
+                    d["reopen_prior"] = {"kind": _pa.get("kind"), "value": _pa.get("value"), "ts": _pa.get("ts"), "reason": a.reopen_reason.strip()}
+                    d["note"] = f"您已答过{_prior_label(_pa)}，现因：{a.reopen_reason.strip()}，请复看" + (f"｜{d['note']}" if d.get("note") else "")
                 alt = _alt_from_products(ws, a.book, r, u=us.get(P.norm_cell(r))) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt

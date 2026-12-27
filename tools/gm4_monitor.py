@@ -2,7 +2,7 @@
 """GM4 数据驱动监控（只读）。每趟输出若干行 TVQ jsonl（ts,tag,value,n,window,unit,quality,src,detail；格式见报告第五节，n<20→UNCERTAIN），阈值另放 --thresholds 文件。
 用法：GUJI_DATA_TOKEN_READ=… python3 gm4_monitor.py [--book-text /path/to/book-text] [--since 2026-12-08]
 规则：一次一个查询、间隔 0.6s；按 ws 分段；不 LIKE 扫、不按 cell_key 逐格。只读，不写任何库。"""
-import argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
+import urllib.error, argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
 
@@ -16,7 +16,14 @@ def q(sql):
     req = urllib.request.Request(URL, data=json.dumps({"query": {"sql": sql, "params": []}}).encode(),
                                  headers={"Authorization": "Bearer " + os.environ["GUJI_DATA_TOKEN_READ"],
                                           "User-Agent": "gm4-monitor", "x-guji-src": "gm4/gm4_monitor", "content-type": "application/json"})
-    d = json.load(urllib.request.urlopen(req, timeout=180))
+    for k in range(4):                      # 5xx 偶发：退避重试，不并发
+        try:
+            d = json.load(urllib.request.urlopen(req, timeout=180))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or k == 3:
+                raise
+            time.sleep(3 * (k + 1))
     time.sleep(0.6)
     return [dict(zip(d["columns"], r)) for r in d["rows"]]
 
@@ -29,6 +36,7 @@ TAGS = {
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
+    "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -181,27 +189,49 @@ def open_no_u():
              query="pending_live open and u is null")
 
 
-def reopen_on_human_cells(hours=24):
-    """近 hours 小时新开的复审卡里，落在「开卡前已有人裁」的格上的张数（12-27：12-25 后新开 1,471 张里 279 张）。
-    每册一个查询、按册分段；人裁取 text_decision level=human kind=confirm（连同 events 之前的老裁定不查，口径同 human_chars_by_u）。"""
+def _run_answers(sql):
+    return [(r["u"], r["kind"], r["level"], r["value"], r["ts"], r["submitted_by"], r["consumed"]) for r in q(sql)]
+
+
+def closed_without_decision(hours=24):
+    """近 hours 小时被关掉（op=resolve）的待审卡里，按「书＋册＋u」查不到任何作答（review.answers：用户本人/编辑）的张数。
+    对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。"""
+    from guji_manager.review.answers import answers_by_u
     since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for ws in WS_ALL:
-        cards = q(f"select u, actor, recheck_since rs from pending_live where ws='{ws}' and state='open' and recheck=1 "
+        rows = q(f"select item_id, u, vol, actor from pending_items where ws='{ws}' and op='resolve' and state='resolved' and at>='{since}' and u is not null")
+        per_vol = collections.defaultdict(dict)
+        for r in rows:
+            per_vol[r["vol"]][r["u"]] = r
+        bad = []
+        for vol, cs in per_vol.items():
+            ans = answers_by_u(ws, vol, list(cs), _run_answers)
+            bad += [r for u, r in cs.items() if u not in ans]
+        by = collections.Counter(r["actor"] for r in bad)
+        emit("closed_without_decision", len(bad), "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(rows), total=len(rows), warn=0, query="近24h op=resolve 的卡，按书＋册＋u 查不到用户本人/编辑的作答")
+
+
+def reopen_on_human_cells(hours=24):
+    """近 hours 小时新开的复审卡里，落在「开卡前已有人答过」的格上的张数。必须按「书＋册＋u」查（u 各册重号，12-27 一份按 u 的清单错了 122/123），
+    作答含 confirm／认不出／坏字／无字／非字／切分错／图形，用户本人账号的读者票也算（review.answers）。"""
+    from guji_manager.review.answers import answers_by_u, answered
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for ws in WS_ALL:
+        cards = q(f"select u, vol, actor, recheck_since rs from pending_live where ws='{ws}' and state='open' and recheck=1 "
                   f"and recheck_since>='{since}' and u is not null")
-        us = sorted({r["u"] for r in cards})
-        hit, by = set(), collections.Counter()
-        first = {}
+        hit, by, per_vol = set(), collections.Counter(), collections.defaultdict(dict)
         for r in cards:
-            first[r["u"]] = r
-        for i in range(0, len(us), 150):
-            part = us[i:i + 150]
-            for e in q(f"select u, min(ts) t0 from text_decision where ws='{ws}' and level='human' and kind='confirm' "
-                       f"and u in ({','.join(map(str, part))}) group by u"):
-                if e["t0"] < first[e["u"]]["rs"]:
-                    hit.add(e["u"])
-                    by[first[e["u"]]["actor"]] += 1
+            per_vol[r["vol"]][r["u"]] = r
+        for vol, cs in per_vol.items():
+            ans = answers_by_u(ws, vol, list(cs), _run_answers)
+            for u, r in cs.items():
+                a = answered(ans.get(u))
+                if a and a["ts"] < r["rs"]:
+                    hit.add((vol, u))
+                    by[r["actor"]] += 1
         emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
-             n=len(us), total=len(us), warn=0, query="新开复审卡落在开卡前已有人裁(text_decision human confirm)的格")
+             n=len(cards), total=len(cards), warn=0, query="新开复审卡落在开卡前已有人答过的格（书＋册＋u，含认不出/坏字/无字等作答）")
 
 
 def ghost_reopen_cards(hours=24):
@@ -477,7 +507,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    board_vs_live(); open_no_u(); reopen_on_human_cells(); ghost_reopen_cards(); recompute_health(); bench_stale()
+    board_vs_live(); open_no_u(); reopen_on_human_cells(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()
