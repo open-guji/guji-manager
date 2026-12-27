@@ -22,3 +22,9 @@ def test_non_blocking_state_does_not_block(tmp_path):
     reg = tmp_path / "r.tsv"
     A.write([["汉书", "988g89tszv", "1", "页", "9", "已核对", "", "", "x"]], reg)
     assert A.load(reg) == (set(), set())
+
+
+def test_committed_registry_matches_legacy_lists():
+    """登记表要和旧名单一致：别的线改了旧名单、没重生成登记表，这里报红。重生成：python -m guji_manager.account_registry"""
+    r = A.parity()
+    assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"]), r

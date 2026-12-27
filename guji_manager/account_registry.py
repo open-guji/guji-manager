@@ -76,3 +76,9 @@ def parity(d: Path = _DIR, reg: Path = REGISTRY_F) -> dict:
     new_p, new_u = load(reg)
     return {"页_只在旧": sorted(old_p - new_p), "页_只在新": sorted(new_p - old_p),
             "u_只在旧": sorted(old_u - new_u), "u_只在新": sorted(new_u - old_u), "旧页": len(old_p), "旧u": len(old_u)}
+
+
+if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry
+    _r = build_from_legacy()
+    write(_r)
+    print(f"账校准登记表已重生成：{len(_r)} 行")
