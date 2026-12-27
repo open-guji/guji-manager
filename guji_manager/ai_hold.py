@@ -1430,7 +1430,7 @@ def _overwrite_scope_why(book, cell, cur, new) -> str | None:
         row = _ar.overwrite_exempt(str(book or "")).get(tuple(str(x) for x in (cell or ("", "")))[:2] + (str(new), str(cur)))
     except Exception:  # noqa: BLE001  登记表读不出：宁拦不放
         row = None
-    if row:
+    if row is not None:
         return None
     return f"改书文现字只认登记表逐格例外：「{cur}」→「{new}」不在 ai_overwrite_exempt 里，留现字挂待审（GUJI-886）"
 
