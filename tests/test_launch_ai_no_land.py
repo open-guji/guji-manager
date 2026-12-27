@@ -42,3 +42,9 @@ def test_human_ruled_not_blanked(tmp_path, monkeypatch):
 def test_other_vol_other_ws_untouched(tmp_path, monkeypatch):
     r, c = _run(tmp_path, monkeypatch, ["WS1\t07\t1:1:1\t别册", "WS2\t06\t1:1:2\t别书"])
     assert r["ai_no_land"] == 0 and all(x["admit"] for x in c.values())
+
+
+def test_vol_padding_normalized(tmp_path, monkeypatch):
+    """AI不落格.tsv 的册号有补零有不补零（6／06／006）：都认成第 06 册。"""
+    r, c = _run(tmp_path, monkeypatch, ["WS1\t6\t1:1:1\t不补零", "WS1\t006\t1:1:2\t补三位", "WS1\t06\t1:1:3\t补两位"])
+    assert r["ai_no_land"] == 3 and all(c[k]["admit"] is False for k in ("1:1:1", "1:1:2", "1:1:3")) and c["1:1:4"]["admit"] is True
