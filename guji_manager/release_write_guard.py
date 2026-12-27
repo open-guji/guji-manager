@@ -400,9 +400,25 @@ def glyph_wenyi_problem(p: dict) -> str | None:
         return "文意通道：" + why
     from .near_pairs import registry_variant_pairs
     variants = registry_variant_pairs()
-    vh = sorted(x for x in (p.get("machine"), p.get("ref")) if x and frozenset((ch, x)) in variants)
+    # 同义异体：AI 字与所有候选（含 cand 里每一个、机器首选、整理本）逐一核，任一是登记异体对就不放（GM4 12-27 复核：原来只核 machine／ref）
+    allc = {x for x in (*(p.get("cand") or ""), p.get("machine"), p.get("ref")) if x and x != ch}
+    vh = sorted(x for x in allc if frozenset((ch, x)) in variants)
     if vh:
         return f"文意通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
+    # 登记混用字组（己已巳、日曰…）有自己的文意通道（只按文意、中置信不放、专名里留人审），不从本通道放
+    from .cand_gate import mixed_groups
+    fc = {ch, *allc}
+    for g in mixed_groups(p.get("book")):
+        if ch in g and any(x in g for x in fc if x != ch):
+            return f"文意通道：「{ch}」与候选同在登记混用字组，走混用字组自己的文意口径，不走本通道"
+    # 专名、两读皆通、各路不一致：一律不放
+    if p.get("isname") or p.get("name") or w.get("name") or w.get("isname"):
+        return "文意通道：专名（人名地名官名里的字），留人审"
+    if p.get("both_ok") or w.get("both_ok") or p.get("both"):
+        return "文意通道：两读皆通，留待审"
+    rts = p.get("routes") or w.get("routes") or []
+    if any((not isinstance(r, dict)) or r.get("char") != ch or r.get("conf") != "high" or r.get("both") or r.get("both_ok") or r.get("isname") or r.get("name") for r in rts):
+        return "文意通道：各路判字／把握不一致（或有路读成两读皆通、专名），留待审"
     return None
 
 
