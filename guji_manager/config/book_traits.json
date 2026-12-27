@@ -98,7 +98,9 @@
     "carve.confirmed": {
      "value": "已确认",
      "source": "GM3 12-27 近形文意批字对表答复（ai-team domain/GM/GM3/近形文意批字对表-1227/：刻形字对书面确认 CV3、WYG 两份已到，ref_carved_pairs 保持空）＋WYG 12-27 书面答复同意汉书、后汉书子集放行（ai-team domain/CV/WYG/空位缺卡三史抽样-1227/近形文意批放行-WYG书面答复-1227.md）；三国志仍保留",
-     "date": "2026-12-27"
+     "date": "2026-12-27",
+     "exit_condition": "书层刻形字对登记表有变（ref_carved_pairs 不再为空）时重判；或到期复核后改回性质常量",
+     "expires": "2027-01-26"
     },
     "cv.floor_uidsync": {
      "value": "0.11.29",
@@ -180,7 +182,9 @@
     "carve.confirmed": {
      "value": "已确认",
      "source": "GM3 12-27 近形文意批字对表答复（ai-team domain/GM/GM3/近形文意批字对表-1227/：刻形字对书面确认 CV3、WYG 两份已到，ref_carved_pairs 保持空）＋WYG 12-27 书面答复同意汉书、后汉书子集放行（ai-team domain/CV/WYG/空位缺卡三史抽样-1227/近形文意批放行-WYG书面答复-1227.md）；三国志仍保留",
-     "date": "2026-12-27"
+     "date": "2026-12-27",
+     "exit_condition": "书层刻形字对登记表有变（ref_carved_pairs 不再为空）时重判；或到期复核后改回性质常量",
+     "expires": "2027-01-26"
     },
     "cv.floor_uidsync": {
      "value": "0.11.29",
