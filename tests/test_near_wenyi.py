@@ -288,3 +288,18 @@ def test_release_no_apply_does_not_release_landing():
     for ws, b in (("988g25ri0x", "R-hhs-near-wenyi-1215"), ("988g89tszv", "R-hs-yiyi-1215"), ("988g89tszv", "R-hs-pairs-1215")):
         assert not is_reviewed(ws, b), f"{ws} {b} 被登成已复核批了：这会把整批（不止 WYG 同意的子集）放开，先找 GM2／WYG"
     assert not N.no_apply_reason("988g25ri0x")
+
+
+def test_apply_needs_only_cells_or_reviewed_batch(tmp_path):
+    """解除 no_apply 后，真写不许整批：要逐格清单或已复核批（总管 12-27）。"""
+    import argparse
+    import json
+    import pytest
+    from guji_manager import near_wenyi as nw
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "gate.json").write_text(json.dumps([{"vol": "07", "cell": "1:1:1", "same": True}]), encoding="utf-8")
+    a = argparse.Namespace(batch="R-x-near-wenyi-1215", cv="/nonexistent", dir=str(tmp_path), apply=True, bookid="988g25ri0x",
+                           ledger="/nonexistent", workspace=None, only_cells=None, book_name=None)
+    with pytest.raises(SystemExit) as e:
+        nw.cmd_apply(a)
+    assert "不许整批真写" in str(e.value)

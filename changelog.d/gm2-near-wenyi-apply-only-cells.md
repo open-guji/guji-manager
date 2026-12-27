@@ -1,0 +1,1 @@
+- `near_wenyi apply --apply` 真写必须给 `--only-cells 逐格清单`（册\t格号，只写清单内的格），或这批已登已复核批（-w 给 workspace）：解除汉书、后汉书 no_apply 后防整批误写（总管 12-27，GM2）。排 0.8.199。
