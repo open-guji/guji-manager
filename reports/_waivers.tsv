@@ -74,3 +74,24 @@ time	gate	why	ticket	cmd
 2026-12-27T09:31:39Z	lock_waive	紧急重推丢的票	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
 2026-12-27T09:32:41Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
 2026-12-27T09:32:42Z	lock_waive	紧急重推丢的票	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:38:46Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	-c
+2026-12-27T09:38:46Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	-c
+2026-12-27T09:38:46Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	-c
+2026-12-27T09:38:46Z	swap_pending_empty_ok	测试	TEST-0	-c
+2026-12-27T09:38:46Z	swap_no_norm_reason	test	TEST-0	-c
+2026-12-27T09:38:47Z	anchor_check_allow	旧人裁补写带旧框	TEST-0	-c
+2026-12-27T09:39:07Z	allow_lost_human_books	vol01, vol20	TEST-0	-c
+2026-12-27T09:39:34Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	-c
+2026-12-27T09:39:34Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	-c
+2026-12-27T09:39:34Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	-c
+2026-12-27T09:39:34Z	swap_pending_empty_ok	测试	TEST-0	-c
+2026-12-27T09:39:34Z	swap_no_norm_reason	test	TEST-0	-c
+2026-12-27T09:39:35Z	swap_page_waive	表格页整页删，已看图	TEST-0	-c
+2026-12-27T09:39:35Z	allow_page_drop	1	TEST-0	-c
+2026-12-27T09:39:36Z	lock_waive	紧急重推丢的票	TEST-0	-c
+2026-12-27T09:39:36Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	-c
+2026-12-27T09:39:36Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	-c
+2026-12-27T09:39:37Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	-c
+2026-12-27T09:39:38Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	-c
+2026-12-27T09:39:38Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	-c
+2026-12-27T09:40:06Z	swap_u_loss_waive	已逐页看图	TEST-0	-c

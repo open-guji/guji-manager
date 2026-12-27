@@ -14,8 +14,8 @@ vol01 dev_set 的产物里捞一个「还没进过库」的字位来写——库
 里翻一条出来可控得多，也不会因为别人清了库就整条失效。
 """
 
-from guji_manager import waive as _waive
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import sqlite3
 

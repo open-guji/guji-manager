@@ -1,6 +1,6 @@
 """临时闸（GM2 12-22，CV0）：备选切法列的裁决不进字形库（书文照常落），主切法列不受影响。"""
-from guji_manager import waive as _waive
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import sqlite3
 
