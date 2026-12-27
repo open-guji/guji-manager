@@ -1,1 +1,0 @@
-- 豁免口再并入 `--waive`（GM3 12-27）：`GUJI_LOCK_WAIVE`→`--waive lock_waive=理由 --ticket 号`、`GUJI_LOCK_SKIP`→`--waive lock_skip=…`（旧 env 设着会报错）；`GUJI_ALLOW_LOST_HUMAN_BOOKS`→`--waive allow_lost_human_books=册,册`。`GUJI_ALLOW_LOST_HUMAN` 是 cv（lookup.py）自己读的，manager 只在收单里按册临时设它；cv 侧待改。EX-001 解除条件补 GM2 12-27 新增前提。

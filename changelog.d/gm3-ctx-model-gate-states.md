@@ -1,1 +1,0 @@
-- 删 GUJI_CTX_MODEL_GATE 的 log、all 两态及读取：文意模型闸恒开，开放四对（戍戌、土士、傳傅、論諭）照拦，其余字对命中仍写 ctx_model_log。设成「关」仍报错。
