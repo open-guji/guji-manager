@@ -491,7 +491,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             continue
         by = str(r.get("by_") or "")
         from .ai_hold import held
-        if held(ws, r.get("batch"), r.get("level")):                  # 暂不落的 AI 批次（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
+        if held(ws, r.get("batch"), r.get("level"), vol=r.get("book"), u=r.get("u"), char=r.get("value")):                  # 暂不落的 AI 批次（AI单格放行.tsv 里的格放过）（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             drop("暂不落AI批次", r)
             continue
         if r.get("level") == "ai":                                    # AI 批次只落已复核批（已复核批.tsv，GM3/QTW 登记）；原先只靠调用方自觉，zuzi 69 格 12-23 就这样落进书文（GM2 12-24）
