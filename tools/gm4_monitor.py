@@ -37,6 +37,7 @@ TAGS = {
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
+    "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
@@ -439,6 +440,53 @@ def text_vs_latest_human(bt, ws_list=None):
              query="最新有效人裁的提交人是匿名号／会员号（level=human 但不是本人／编辑），书文现字≠该票；只记级别，不记号")
 
 
+def superseded_orphans(bt, ws_list=None):
+    """标了 consumed_ver=superseded 却没有更新人裁的行（text_decision 人裁、confirm）：这条人裁既没落也没人接（12-27 查出殿本 486 行／
+    全唐文 229 行／史記 49 行，去重后 58 格书文≠裁定）。赢家＝同（册,u）另有非 superseded 的人裁行，或 events 里 ts 不早于它的人裁 collate_verdict。
+    值＝书文≠裁定的行数（同值同 ts 的重复行各算一行）；detail 里带总孤儿数。只读，不撤标记（撤用 decision_consume audit --reset）。"""
+    if not bt:
+        return
+    from guji_manager.review.cands_human import book_spellings as _bs
+    for ws in (ws_list or WS_ALL):
+        groups = {}
+        for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and consumed_ver='superseded'"):
+            b = str(r["book"]).strip()
+            groups.setdefault(b.lstrip("0") or "0", b)
+        total = differs = ok_text = skipped = 0
+        for key in sorted(groups):
+            sp = _bs(groups[key])
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            rows = q(f"select id, u, value, ts, consumed_ver cv from text_decision where ws='{ws}' and book in {inl} and level='human' "
+                     "and kind in ('confirm','figure') and unit='cell' and u is not null")
+            ev = q(f"select u, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' and level='human' and u is not null")
+            by = collections.defaultdict(list)
+            for r in rows:
+                by[r["u"]].append(r)
+            evt = collections.defaultdict(list)
+            for e in ev:
+                evt[e["u"]].append(e["ts"])
+            m = None
+            for x in sp:
+                m = _bt_chars(bt, ws, x)
+                if m is not None:
+                    break
+            for u, rs in by.items():
+                for r in rs:
+                    if r["cv"] != "superseded":
+                        continue
+                    if any(o["id"] != r["id"] and o["cv"] != "superseded" and o["ts"] >= r["ts"] for o in rs) or any(t >= r["ts"] for t in evt.get(u, [])):
+                        continue
+                    total += 1
+                    if m is None:
+                        skipped += 1
+                    elif m.get(int(u)) is not None and m.get(int(u)) == r["value"]:
+                        ok_text += 1
+                    elif m.get(int(u)) is not None:
+                        differs += 1
+        emit("superseded_orphan", differs, "rows", dim={"ws": ws, "orphan_total": total, "text_already_equal": ok_text, "vol_not_in_booktext": skipped},
+             n=total, total=total, warn=0, query="superseded 且无更新人裁的行里，book-text 现字≠裁定的行数（含归一差异，需扣码位表）")
+
+
 def _pages_of(spec):
     out = set()
     for x in spec if isinstance(spec, list) else []:
@@ -547,6 +595,7 @@ def main():
     unlanded(a.since, a.book_text)
     if a.daily:
         text_vs_latest_human(a.book_text)
+        superseded_orphans(a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
