@@ -1417,14 +1417,14 @@ def wenyi_overwrite_why(cur, new, *, book=None, basis_class=None, basis_note=Non
 
 
 def _overwrite_scope_why(book, cell, cur, new) -> str | None:
-    """书性质 ai.overwrite_scope=仅登记格（行为 ai.overwrite_exempt_only）：整理本同字＋看图类通道改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外才放（GUJI-886、GM2 12-27）。
+    """缺省（行为 ai.overwrite_exempt_only=真；只有开了 ai.overwrite_wenyi 的书为假）：整理本同字＋看图类通道改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外才放（GUJI-886、GM2 12-27）。
     返回原因＝留现字挂待审；None＝照旧。登记表读不出＝没有例外。"""
     try:
         from . import book_policy as _bp
-        if not _bp.behavior(book).get("ai.overwrite_exempt_only"):
+        if not _bp.behavior(book).get("ai.overwrite_exempt_only", True):
             return None
     except (OSError, ValueError):
-        return None
+        pass                                   # 读不到性质表：按缺省（仅登记格），宁拦不放
     try:
         from . import account_registry as _ar
         row = _ar.overwrite_exempt(str(book or "")).get(tuple(str(x) for x in (cell or ("", "")))[:2] + (str(new), str(cur)))

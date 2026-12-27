@@ -1,0 +1,1 @@
+- GUJI-886 缺省收紧：整理本同字＋看图类通道（vision／carved_form／blind2／jiazhu_song）也不再改书文现字，缺省留现字挂待审；只认账校准登记表 机制=ai_overwrite_exempt、状态=豁免的逐格例外（到期自动关闭、读不出＝不放），或开了 ai.overwrite_wenyi 的书（lint 要求核≥100 格且 0 错）。行为键 ai.overwrite_exempt_only 缺省真。现字已等于 AI 字的格不受影响；□ 补字、人裁、登记混用字组、用户点头放行格照旧。
