@@ -14,23 +14,92 @@ import json
 from collections.abc import Iterable
 
 
-def load_table(blob: bytes | None) -> dict | None:
-    """从 cv 提交里的 `core/retired_params.py` 源码取 `RETIRED`：`{"步.键": (登记值, since)}`。
-    文件不存在（没有这套机制）→ `{}`；源码跑不起来 → None（调用方只告警）。"""
-    if blob is None:
-        return {}
+def _literal(node, consts: dict):
+    """AST 节点 → 字面量；能解析成常量、元组／列表／字典、或登记过的字符串常量名。解析不了抛 ValueError。"""
+    import ast
+    if isinstance(node, ast.Name) and node.id in consts:
+        return consts[node.id]
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, SyntaxError, TypeError):
+        raise ValueError(ast.dump(node)[:80]) from None
+
+
+def _table_from_ast(src: str) -> dict | None:
+    """不 exec：从源码的语法树里读出 `RETIRED`（`RETIRED = {…}`／`RETIRED.update({…})`／`RETIRED[k] = …`，
+    值是 `Retired(登记值, in_dump, step_version, since, why)`）。`why` 只是说明，解析不了记「?」；
+    登记值、since 解析不了、或出现不认识的写法（推导式、`**`、别的构造函数）→ None（调用方退回 exec）。"""
+    import ast
+    tree = ast.parse(src)
+    consts: dict = {}
+    out: dict = {}
+
+    def entry(call):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "Retired"):
+            raise ValueError("不是 Retired(...)")
+        names = ["value", "in_dump", "step_version", "since", "why"]
+        got = dict(zip(names, call.args))
+        got.update({k.arg: k.value for k in call.keywords if k.arg})
+        if "value" not in got or "since" not in got:
+            raise ValueError("缺 value／since")
+        return _literal(got["value"], consts), str(_literal(got["since"], consts))
+
+    def merge(d):
+        if not isinstance(d, ast.Dict) or any(k is None for k in d.keys):
+            raise ValueError("字典里有 ** 或不是字典")
+        for k, v in zip(d.keys, d.values):
+            out[str(_literal(k, consts))] = entry(v)
+
+    for st in tree.body:
+        if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+            n = st.targets[0].id
+            if n == "RETIRED":
+                merge(st.value)
+            else:
+                try:
+                    consts[n] = ast.literal_eval(st.value)
+                except (ValueError, SyntaxError, TypeError):
+                    pass
+        elif isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and st.target.id == "RETIRED":
+            if st.value is not None:
+                merge(st.value)
+        elif (isinstance(st, ast.Expr) and isinstance(st.value, ast.Call) and isinstance(st.value.func, ast.Attribute)
+              and isinstance(st.value.func.value, ast.Name) and st.value.func.value.id == "RETIRED"):
+            if st.value.func.attr != "update" or len(st.value.args) != 1 or st.value.keywords:
+                raise ValueError("RETIRED 的别的调用")
+            merge(st.value.args[0])
+        elif isinstance(st, (ast.For, ast.While, ast.With, ast.If, ast.Try)) and "RETIRED" in ast.dump(st):
+            raise ValueError("RETIRED 在控制流里")
+        elif isinstance(st, ast.Assign) and any("RETIRED" in ast.dump(t) for t in st.targets):
+            raise ValueError("RETIRED 的下标赋值")
+    return out
+
+
+def _table_from_exec(blob: bytes) -> dict | None:
+    """语法树读不了时的退路：把 cv 这个文件当模块 exec（只有 dataclass 和字面量表；是 cv 自己的文件，不是外来输入）。"""
     import sys
     import types
     name = "_guji_retired_params_probe"
     mod = types.ModuleType(name)
     sys.modules[name] = mod            # dataclass 要按 __module__ 找到模块
     try:
-        exec(compile(blob.decode("utf-8"), "retired_params.py", "exec"), mod.__dict__)   # 只有 dataclass 和字面量表；cv 自己的文件
+        exec(compile(blob.decode("utf-8"), "retired_params.py", "exec"), mod.__dict__)
         return {k: (r.value, getattr(r, "since", "?")) for k, r in (getattr(mod, "RETIRED", None) or {}).items()}
     except (Exception, SystemExit):  # noqa: BLE001
         return None
     finally:
         sys.modules.pop(name, None)
+
+
+def load_table(blob: bytes | None) -> dict | None:
+    """从 cv 提交里的 `core/retired_params.py` 取 `RETIRED`：`{"步.键": (登记值, since)}`。
+    先按语法树读（不执行代码）；读不了才退回 exec。文件不存在（没有这套机制）→ `{}`；都读不了 → None（只告警）。"""
+    if blob is None:
+        return {}
+    try:
+        return _table_from_ast(blob.decode("utf-8"))
+    except (ValueError, SyntaxError, UnicodeDecodeError):
+        return _table_from_exec(blob)
 
 
 def _same(a, b) -> bool:

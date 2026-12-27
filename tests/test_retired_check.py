@@ -23,7 +23,7 @@ TABLE = {"cell_shrink.manual_fit_clamp": (False, "0.12.46"), "row_segment.manual
 def test_load_table():
     assert RC.load_table(SRC) == TABLE
     assert RC.load_table(None) == {}            # 那版 cv 没有这套机制
-    assert RC.load_table(b"raise SystemExit(1)") is None
+    assert RC.load_table(b"def (") is None                  # 语法树、exec 都读不了：只告警
 
 
 def test_scan_params_only_non_registered_values():
@@ -63,4 +63,15 @@ def test_runner_recognizes_retired_error():
     m = R._RETIRED_ERR.search(msg)
     assert m["key"] == "cell_shrink.manual_fit_clamp" and m["where"] == "maijing_page_switches.jsonl 第 1 行" \
         and m["since"] == "0.12.46" and m["fixed"] == "False"
-    assert R._CONFIG_ERR.search("pydantic_core._pydantic_core.ValidationError: 1 validation error")
+    # 机器上 cv 装错版本也会报 ValidationError，不能一律当配置错（协调者 12-27）
+    assert not R._CONFIG_ERR.search("pydantic_core._pydantic_core.ValidationError: 1 validation error")
+
+
+def test_load_table_ast_without_exec_and_fallback():
+    import sys
+    before = set(sys.modules)
+    assert RC.load_table(SRC) == TABLE                    # 先走语法树，不执行代码
+    assert "_guji_retired_params_probe" not in set(sys.modules) - before
+    odd = SRC + b'\nRETIRED.update({f"a.{k}": Retired(1, "never", "1", "0.1", "x") for k in "ab"})\n'
+    assert RC.load_table(odd) == {**TABLE, "a.a": (1, "0.1"), "a.b": (1, "0.1")}   # 推导式：语法树读不了，退回 exec
+    assert RC._table_from_ast(SRC.decode()) == TABLE
