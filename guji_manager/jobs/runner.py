@@ -105,9 +105,11 @@ def _why(lines: list[str], code: int | None = None) -> str:
     keep = [ln.rstrip() for ln in lines if ln.strip()]
     tb = max((i for i, ln in enumerate(keep) if ln.startswith("Traceback (most recent call last)")), default=None)
     if tb is not None:
-        for ln in reversed(keep[tb + 1:]):
-            if not ln.startswith((" ", "\t")):
-                return redact(ln.strip())[:1500]
+        rest = keep[tb + 1:]
+        for i, ln in enumerate(rest):          # 最后一个 traceback 帧之后第一行顶格的才是异常本身（类型＋一句原因）；
+            if not ln.startswith((" ", "\t")):  # 其后的「✗ 某步返回码 1」之类汇总行不是原因（#32025 通知里只剩它）
+                tail = next((x.strip() for x in rest[i + 1:] if x.startswith("✗")), "")
+                return redact(ln.strip()[:600] + (f"（{tail[:150]}）" if tail else ""))
     else:
         for ln in reversed(keep[-200:]):
             t = ln.strip()
@@ -561,6 +563,23 @@ class Job:
         except Exception:               # noqa: BLE001
             return None
 
+    def _pin_gate(self, sp: dict) -> None:
+        """准备段开头再核一遍交单预检里的语料钉与退役键（交单没走预检——`--no-precheck`、脚本直写任务库——的单也拦得住）。
+        不符 → blocked，写明哪个钉对哪版底库、怎么改；读不到清单、连不上中心库、取不到目标 cv 只告警（`GUJI_PREP_PIN_GATE=0` 关）。"""
+        if os.environ.get("GUJI_PREP_PIN_GATE") == "0" or self.dry:
+            return
+        try:
+            from . import submit_gate as SG
+            g = SG.check(sp, probe=False, only_pins=True)
+        except Exception as e:  # noqa: BLE001 —— 核不成不挡跑，照旧往下
+            self.ev(f"准备前核语料钉没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
+            return
+        for w in g.warnings:
+            self.ev(f"准备前核语料钉：{w[:300]}", level="warn")
+        if g.problems:
+            raise StageError("blocked", "对版预检不过（交单时没核到），不跑准备和后面各步；书线改好配置后重交，不会自动重排："
+                             + "；".join(g.problems)[:1500])
+
     def _prep_sh(self, argv: list[str]) -> str:
         """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
         退回排队等于换一台机器整个准备重来、还给库再加一轮压力（12-22 #30342 一晚三次）。db pull 按本机副本增量拉，
@@ -583,6 +602,8 @@ class Job:
 
     def prep(self) -> None:
         sp = self.spec
+        if sp.get("book"):
+            self._pin_gate(sp)          # 语料钉对不上目标 cv、或配置写了退役键：必败，不跑准备脚本和前面几步，记 blocked
         # 复用签名带上中心库 rev：同一 cv 换了新字形库（指纹变）后，旧工作区不能再拿来出包（QTW r6 册07 事件）
         rev = self.central_rev() if sp.get("book") else None
         # 书仓 origin/main 的提交也进签名：书级代码（code/）在仓里更新后（如 SJ k8），旧检出不能再凭「同一配置」跳过准备
