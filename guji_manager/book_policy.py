@@ -33,6 +33,7 @@ KEY_CLASS: dict[str, str] = {
     "text.medium": "declared", "text.jiazhu": "declared", "genre": "declared", "image.source": "declared",
     "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
     "char.variant_policy": "declared", "publish.web": "declared",
+    "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared",
     "ref.align_measured": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "human.cover": "measured", "text.jiazhu_density": "measured",
     "swap.state": "exception",
