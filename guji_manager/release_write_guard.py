@@ -72,7 +72,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
         return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt, hold=hold)
     glyph_wenyi = p.get("basis") == "glyph_wenyi"
-    if glyph_wenyi:                         # 文意＋字形通道（用户 12-23）：先核两路一致，再照常过候选、u、码位三道核；④ 的「须看图」已看过，不再拦
+    if glyph_wenyi:                         # 文意通道（旧名 glyph_wenyi；用户 12-24 起看图不算依据，GM3 12-27）：先核文意高把握，再照常过候选、u、码位、④硬拦（须看图字对不再豁免）
         why = glyph_wenyi_problem(p)
         if why:
             return why
@@ -137,7 +137,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     if again != wrote:
         return f"放行字「{wrote}」未按本书码位表归一（应为「{again}」）"
     # ④ 硬拦复核
-    if hold is not None and not glyph_wenyi:
+    if hold is not None:
         others = fields - {wrote}
         why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
         if why:
@@ -377,34 +377,32 @@ def glyph_wenyi_problem(p: dict) -> str | None:
     """文意＋字形通道 payload 核（``basis="glyph_wenyi"``，用户 12-23：混用字组以外的形近字「按文意和字形做判断，高置信度直接落定，
     只有特别不确定的再让我看」）。写入字要同时等于：
       * ``wenyi``＝{char, conf}：按上下文读出的字，把握须 high；
-      * ``vision_reads``＝[{by, char}]：至少两次分开做的看图读法，每次都是这个字（一次看图会错：12-23 复核 84 处，单次看图把「令」看成「今」、
-        「刺」看成「剌」，对了同册字形才发现）；
+      * ``vision_reads``（可选）：看图读法只能拦不能放——12-24 起 AI 看图不算放行依据（GM3 12-27 收紧；原要求「两次看图同字」已去掉），有一次读成别字就不放；
       * 上下文真字 ≥ ``MIN_CTX``。
     混用字组本来只按文意，不要求走这里（刻形与文意相同、要给夹注半格补第二证据时也可以走）；异体对不走这里（只按刻形）。→ 不放的原因；过 → None。"""
     from .ctx_window import MIN_CTX
     ch = p.get("shape")
     if not ch or len(ch) != 1:
-        return "文意＋字形通道：写入字不是单字"
+        return "文意通道：写入字不是单字"
     w = p.get("wenyi") or {}
     if w.get("char") != ch or w.get("conf") != "high":
-        return f"文意＋字形通道：文意读作「{w.get('char')}」（{w.get('conf')}），不是高把握的「{ch}」，挂待审"
+        return f"文意通道：文意读作「{w.get('char')}」（{w.get('conf')}），不是高把握的「{ch}」，挂待审"
+    # 用户 12-24：AI 看图不算放行依据（GM3 12-27 收紧）：不再要求「两次看图同字」，也不靠看图豁免④硬拦；带了看图读法的，有一次读成别字就挂待审（看图只能拦）
     reads = [(r.get("by"), r.get("char")) for r in (p.get("vision_reads") or [])]
-    if len({by for by, _ in reads if by}) < 2:
-        return "文意＋字形通道：分开做的看图读法不足两次，挂待审"
     if any(c != ch for _, c in reads):
-        return f"文意＋字形通道：看图读法「{'、'.join(str(c) for _, c in reads)}」与写入字「{ch}」不一致，挂待审"
+        return f"文意通道：看图读法「{'、'.join(str(c) for _, c in reads)}」与写入字「{ch}」不一致，挂待审"
     c = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
     if sum(1 for x in str(c.get("L") or "") + str(c.get("R") or "") if not _placeholder(x)) < MIN_CTX:
-        return f"文意＋字形通道：上下文不足 {MIN_CTX} 字，挂待审"
+        return f"文意通道：上下文不足 {MIN_CTX} 字，挂待审"
     from .cand_gate import ref_missing_hold          # Model 12-24 建议：文意＋字形通道也核候选里有没有参校字（缺了且放行字≠参校 → 挂待审）
     why = ref_missing_hold(ch, p.get("ref"), p.get("cand"))
     if why:
-        return "文意＋字形通道：" + why
+        return "文意通道：" + why
     from .near_pairs import registry_variant_pairs
     variants = registry_variant_pairs()
     vh = sorted(x for x in (p.get("machine"), p.get("ref")) if x and frozenset((ch, x)) in variants)
     if vh:
-        return f"文意＋字形通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
+        return f"文意通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
     return None
 
 

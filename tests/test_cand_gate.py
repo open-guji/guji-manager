@@ -372,8 +372,8 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
     p = {"ctx": {"L": "固撰唐議大夫", "R": "學士之事也"}, "ref": "正", "machine": "唐", "cand": "唐干"}
     ok, why = jiazhu_ai_allowed("唐", p)
     assert not ok and why.startswith(G.REF_NOT_IN_CAND)
-    ok, _ = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})
-    assert ok
+    ok, why = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})   # 候选里有整理本字了：不再被候选闸拦；§25（12-27）只凭机器首选同字也不放
+    assert not ok and not why.startswith(G.REF_NOT_IN_CAND)
 
 
 def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
