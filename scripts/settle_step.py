@@ -130,7 +130,67 @@ def main(argv=None) -> int:
     if a.only and not results:
         print(f"::warning title=待审对账没找到工作区::--only {a.only} 在 {a.ws_root} 下没匹配到任何中心库工作区（本轮没对账）", flush=True)
     report(results)
+    after_settle(results, a.dry_run)
     return 1 if any(r[1] == "fail" for r in results) else 0
+
+
+FULL_EVERY_H = 20      # 每本书至少每这么多小时整册刷一遍看板待审数（书线新开卡／重开卡／落字关卡不经对账标条目，待审数也会变）
+
+
+def _last_full_hours(ws: str) -> float | None:
+    """这本书上次整册刷待审数离现在几小时（心跳 task=progress-sync-full:<ws>）；没有或读不了返回 None（当作该刷）。"""
+    try:
+        from guji_manager.jobs.d1 import connect
+        conn = connect()
+        try:
+            row = conn.execute("SELECT max(ran_at) FROM job_heartbeat WHERE task = %s", (f"progress-sync-full:{ws}",)).fetchone()
+        finally:
+            conn.close()
+        t = row[0] if row else None
+        if not t:
+            return None
+        return (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(str(t)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)).total_seconds() / 3600
+    except (Exception, SystemExit):
+        return None
+
+
+def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None, last_full=_last_full_hours) -> None:
+    """对账后：①标了条目的书跑 ``guji-manager progress-sync --fix --pending-only --book <ws>`` 刷看板待审数（原先跟在执行方 runner 的
+    对账后面，0.8.194 撤了那段，由这里接）；②没标条目但这本书 ``FULL_EVERY_H`` 小时内没整册刷过的，也刷一遍（书线新开卡、重开卡、
+    落字关卡时待审数会变，对账不标条目就不会触发；``--fix`` 只补落后的册，没变化的册不写）；③每轮写 job_heartbeat：task=pending-settle
+    （工作区数、标条目数、失败、跳过）、task=progress-sync、task=progress-sync-full:<ws>，不登录机器也看得见。干跑不刷看板、
+    不写 progress-sync 心跳，对账心跳照写（标注干跑）。GM2 12-27"""
+    if beat is None:
+        from guji_manager.heartbeat import heartbeat as beat
+    marked = [(ws, msg) for ws, st, msg in results if st == "ok" and msg.startswith("标 resolved")]
+    n = sum(int(msg.split()[2]) for _, msg in marked)
+    fails = sum(1 for _, st, _ in results if st == "fail")
+    skips = sum(1 for _, st, _ in results if st == "skip")
+    beat("pending-settle", f"{len(results)} 个工作区，标 resolved {n} 条，失败 {fails}，跳过 {skips}", dry_run=dry_run)
+    if dry_run:
+        return
+    marked_ws = {ws for ws, _ in marked}
+    todo = []
+    for ws, st, _ in results:
+        if st == "fail" or not ws or ws == "-":
+            continue
+        if ws in marked_ws:
+            todo.append((ws, False))
+            continue
+        age = last_full(ws)
+        if age is None or age >= FULL_EVERY_H:
+            todo.append((ws, True))
+    bad = []
+    for ws, full in todo:
+        r = run(["guji-manager", "progress-sync", "--fix", "--pending-only", "--book", ws], text=True, capture_output=True)
+        if r.returncode:
+            bad.append(ws)
+            print(f"::warning title=看板待审数刷新失败 {ws}::{(r.stdout + r.stderr)[-200:]}", flush=True)
+        else:
+            beat(f"progress-sync-full:{ws}", "整册刷待审数（" + ("每日兜底" if full else "对账后") + "）")
+    if todo:
+        beat("progress-sync", f"待审数刷新 {len(todo) - len(bad)}/{len(todo)} 个工作区（其中每日兜底 {sum(1 for _, f in todo if f)}）"
+             + (f"；失败 {','.join(bad)}" if bad else ""))
 
 
 if __name__ == "__main__":

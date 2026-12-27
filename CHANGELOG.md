@@ -2,6 +2,19 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.195] - 2026-12-27
+
+> 发版说明（GM2）：0.8.195 ＝ 0.8.194＋9 笔（含 f614b90a 对账不关名单加 7 张）（协调者 12-27 08:45–08:46Z 列的清单）：待审条目合并 ver 顺延（d0074021）、看板待审数停摆修复（302ea1e6）、收单侧对账步接手看板刷新与每日兜底（8788baf1、c56692e7、2d123bca）、对账心跳（89801900、c1cbb0a4）、文档（bef64f9e）。0.8.194 起执行方不再跑对账，看板刷新靠 GM4 收单侧 collect-all.yml 的『待审对账』步。
+
+- 待审条目文件合并（db sync／pull 的 `_merge_items`）：本地新行的 `ver` 若不大于库里同一条目已有的最大 ver，顺延到最大 ver+1。以前两台机器各自从旧版本往后编，合出来 ver 倒退（殿本 73:122:5:4 重开的 ver16 排在 resolved ver18 后面）；文件行序（现行状态）本来就对，但按最大 ver 读的人会得出相反结论。全库扫到 41 处倒退，状态与行序相反的 7 张。
+- 收单侧对账步（scripts/settle_step.py）对账后接手两件事：标了条目的书跑 `guji-manager progress-sync --fix --pending-only --book <ws>` 刷看板待审数（原先跟在执行方 runner 的对账后面，0.8.194 撤了那段）；每轮写 job_heartbeat（task=pending-settle：工作区数、标 resolved 条数、失败、跳过；task=progress-sync：刷新几个）。干跑只写对账心跳（标「干跑」）。collect-all.yml 的「待审对账」步仍是 if:false，由 GM4 在 dry_run 核对后放开。
+- 同上，补每日兜底：对账没标条目的书，若 20 小时内没整册刷过待审数（心跳 task=progress-sync-full:<ws>），也跑一遍 `progress-sync --fix --pending-only --book`（`--fix` 只补落后的册）。书线新开卡、重开卡、落字关卡时待审数会变，对账不标条目就不会触发，看板会落后。
+- 待审对账每轮写心跳（job_heartbeat，关几张留几张，写失败只告警不挡对账；89801900）；heartbeat 去掉 GUJI_HEARTBEAT 开关，缺令牌也告警（c1cbb0a4）。
+- 修看板待审数停摆（302ea1e6）：has_table 探测 `LIMIT 0` 被中心库读口拒、被误当没有表而退到整表视图，看板 progress_volume.pending_review 自 12-22 停摆；改 `LIMIT 1`，progress-sync 按册读 pending_live／pending_vol_at。
+- 文档（bef64f9e）：待审条目现行状态取文件最后一行，别按最大 ver。
+- 对账心跳只留 settle_step 一处，撤掉 cli_settle 里的重复心跳（2d123bca，与 8788baf1 同版）。
+- 对账不关名单（config/settle_skip_items.json）加 7 张：史記 6 张（SJ 12-25 开的 hard_pair 揚／楊选定卡 4 张、「人裁装、正文裝为 AI 看图所改，请选定」2 张）和脉经 5 册 9:11:13（己／已／巳）。干跑发现这几张卡的「已落定裁定」都是比卡更早的旧 AI／人裁（11-13、11-15、12-25 22:15Z 之前），卡是后来有意开的，不该被旧裁定关掉。根子是非复审卡对账只看有没有落定裁定、不比裁定与开卡的先后，已记进全面审查。
+
 ## [0.8.194] - 2026-12-27
 
 > 发版说明（GM2）：0.8.194 ＝ 0.8.193＋4 笔（协调者 12-27 08:30Z 同意）。重点：执行方任务程序不再顺带跑待审对账（原 GUJI_PENDING_SETTLE_S 作废），对账只在 GM4 收单侧 collect-all.yml 的『待审对账』步跑；srv-gcp-1 换到本版后即生效。
