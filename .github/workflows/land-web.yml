@@ -103,6 +103,26 @@ jobs:
         with:
           path: ~/.land-web-state.json
           key: land-web-state-${{ github.run_id }}
+      - name: 看板刷新补派（接力链是本仓唯一稳定的节拍；GitHub schedule 常迟到数小时，GM2/GM4 12-27）
+        if: ${{ !cancelled() && inputs.books == '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          # refresh-board 最近一次成功距今超 110 分钟就补派一次；超 180 分钟另打 ::error::（本步不失败，免得拦接力）
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].updated_at // empty')
+          age=999
+          [ -n "$last" ] && age=$(( ($(date -u +%s) - $(date -u -d "$last" +%s)) / 60 ))
+          echo "refresh-board 最近成功 ${last:-无}（${age} 分钟前）"
+          if [ "$age" -gt 110 ]; then
+            running=$(gh api "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/runs?per_page=5" --jq '[.workflow_runs[]|select(.status!="completed")]|length')
+            if [ "${running:-0}" = "0" ]; then
+              gh api -X POST "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/dispatches" -f ref="${{ github.ref_name }}" && echo "已补派 refresh-board"
+            fi
+          fi
+          if [ "$age" -gt 180 ]; then
+            echo "::error title=看板刷新超 3 小时没成功::refresh-board 最近成功 ${last:-无}（${age} 分钟前），看板待审数可能落后；GM2/GM4 查"
+          fi
       - name: 接力（约 10 分钟后下一轮）
         if: ${{ !cancelled() && inputs.books == '' }}
         env:
