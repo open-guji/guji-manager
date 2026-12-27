@@ -68,21 +68,33 @@ def compare(rows: list[dict], human: dict[tuple, str], groups=None, source: dict
     return out
 
 
-def load_human(conn, ws: str, text: str, rows: list[dict], with_source: bool = False):
-    """（册, u）→ 最新 level=human 的落定字（payload.shape）。只读库。"""
-    from ..u_stamp import current_cell  # noqa: F401  (保证账可用)
+def load_human(conn, ws: str, text: str, rows: list[dict], with_source: bool = False, excluded: list | None = None,
+               exclude_unproven: bool = True):
+    """（册, u）→ 最新 level=human 的落定字（payload.shape）。只读库。
+
+    12-27（协调者令）：**取金标时先排除没有出处依据的 human 行**（``human_prov.gold_excluded``：提交人是模型档，且是文字声称用户批准无消息号、
+    机迁移回填、点选人缺、别的匿名号网站票、查不到出处）。排除只管取金标，不改库里的 level；``excluded`` 传 list 时把被排除的 (册, u, 原因) 追加进去，
+    那格取不到金标（报「无人裁」）。有消息号、真人账号、用户本人号的不动。``exclude_unproven=False`` 回到旧取法（回放对比用）。"""
+    from ..human_prov import gold_excluded
     us = sorted({r["u"] for r in rows})
     out: dict[tuple, tuple] = {}
     for i in range(0, len(us), 400):
         # 12-12 起读 text_decision：level 已是现行算出的级别（含批次覆盖），不用再按事件算；by 取原事件 payload.by（回填行在 _ev.p.by；网站新写的没有 _ev，取提交人），reviewer 取原事件的
         q = ("SELECT id, ts, u, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key), value, "
-             "CASE WHEN json_type(extra, '$._ev') IS NULL THEN submitted_by ELSE json_extract(extra, '$._ev.p.by') END, json_extract(extra, '$._ev.reviewer') "
+             "CASE WHEN json_type(extra, '$._ev') IS NULL THEN submitted_by ELSE json_extract(extra, '$._ev.p.by') END, json_extract(extra, '$._ev.reviewer'), "
+             "level, submitted_by, batch, note, source, extra "
              "FROM text_decision WHERE ws=? AND unit='cell' AND kind='confirm' AND (level='human' OR (level='reader' AND confirmed=1)) "
              "AND u IN (SELECT value FROM json_each(?))")
-        for eid, ts, u, key, shape, pby, rev in conn.execute(q, (ws, json.dumps(us[i:i + 400]))).fetchall():
+        for eid, ts, u, key, shape, pby, rev, lvl, sby, batch, note, source, extra in conn.execute(q, (ws, json.dumps(us[i:i + 400]))).fetchall():
             if not shape:
                 continue
             book = str(key).split(":", 1)[0].zfill(3)
+            if exclude_unproven:
+                why = gold_excluded({"level": lvl, "submitted_by": sby, "batch": batch, "note": note, "source": source, "extra": extra})
+                if why:
+                    if excluded is not None:
+                        excluded.append((book, u, why))
+                    continue
             if (book, u) not in out or (ts, eid) > out[(book, u)][0]:
                 out[(book, u)] = ((ts, eid), shape, source_class(pby, rev))
     if with_source:
@@ -95,13 +107,17 @@ def main(argv=None) -> int:
     ap.add_argument("input")
     ap.add_argument("--ws", default="995ejelvk0")
     ap.add_argument("--out")
+    ap.add_argument("--no-exclude", action="store_true", help="回到旧取法（不排除无出处依据的 human 行），回放对比用")
     a = ap.parse_args(argv)
     rows = [json.loads(x) for x in Path(a.input).read_text(encoding="utf-8").splitlines() if x.strip()]
     from .. import dbconfig
     from ..datastore.connect import connect
     dbconfig.apply_env()
-    human, src = load_human(connect(), a.ws, "", rows, with_source=True)
+    exc: list = []
+    human, src = load_human(connect(), a.ws, "", rows, with_source=True, excluded=exc, exclude_unproven=not a.no_exclude)
     res = compare(rows, human, source=src)
+    if exc:
+        print(f"排除无出处依据的 human 行 {len(exc)} 行（{len({(b, u) for b, u, _ in exc})} 格）：{dict(__import__('collections').Counter(w for *_, w in exc))}")
     print(f"{len(rows)} 格：对上 {res['match']}，错 {res['wrong']}，无人裁 {res['no_gold']}，无多数 {res['no_majority']}（金标样本 {res['match'] + res['wrong']}，满 30 格 0 错才放开）")
     for k, v in sorted(res["by_source"].items()):
         print(f"  {k}：对 {v['match']}，错 {v['wrong']}")

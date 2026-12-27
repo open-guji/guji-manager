@@ -1,0 +1,74 @@
+"""level=human 行的出处分类（线索，不是核过的结论）：tools/dianjiao/human_provenance.py 与 feedback/majority_gold 共用。
+
+``gold_excluded(row)``：取金标时先排除（协调者 12-27 令）——只对「模型档」提交人（``decision_ai_gap.human_tier``＝模型）的 human 行，
+且分类是 A2 文字声称用户批准（无消息号）、M 机械迁移回填、P 页面点选（点选人缺）、U 查不到出处、B 里别的匿名号；
+真人账号、有消息号（A1）、用户本人网站号、整簇点选（C，本来就不当金标）不在这里处理。**不改库里的 level**，只管取金标。
+"""
+from __future__ import annotations
+
+import json
+import re
+
+CMSG = re.compile(r"cmsg_[A-Za-z0-9]{6,}")
+CLUSTER = re.compile(r"整簇|cluster")
+MECH = re.compile(r"mojibake|乱码|回填|backfill|重绑|rebind|legacy-handedits|存量手改|迁移|migrat|revvoid")
+USER_OK = re.compile(r"(sheldon|Sheldon|用户).{0,40}(确认|定|裁|看图|推|批|同意|点头|拍板)|(确认|定|裁|看图).{0,12}(sheldon|Sheldon|用户)")
+
+
+def _extra(r):
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex or "{}")
+        except ValueError:
+            ex = {}
+    return ex if isinstance(ex, dict) else {}
+
+
+def blob(r) -> str:
+    ex = _extra(r)
+    parts = [r.get("note"), r.get("batch"), r.get("source"), r.get("submitted_by"), ex.get("source"), ex.get("reason"), ex.get("via"),
+             ex.get("request_id"), ex.get("chat")]
+    return " ".join(str(x) for x in parts if x)
+
+
+def classify(r) -> str:
+    ex, b = _extra(r), blob(r)
+    if CMSG.search(b):
+        return "A1 有消息号"
+    if ex.get("voters") is not None or str(ex.get("request_id") or "").startswith("cellvotes-") or r.get("source") == "web_vote":
+        return "B 网站票写成人裁"
+    if CLUSTER.search(b) or ex.get("not_gold"):
+        return "C 整簇点选"
+    if MECH.search(b):
+        return "M 机械迁移回填"
+    if ex.get("via") == "newchar_review" or "新字确认页" in b:
+        return "P 页面点选（点选人缺）"
+    if USER_OK.search(b):
+        return "A2 文字声称用户批准（无消息号，待核）"
+    return "U 查不到出处"
+
+
+def b_sub(r) -> str:
+    v = _extra(r).get("voters") or {}
+    by = str(r.get("submitted_by") or "")
+    if by.startswith("anon:sheldon") or "sheldon" in by.lower():
+        return "用户本人号"
+    return "含会员票" if (v.get("member") or 0) > 0 else "别的匿名号"
+
+
+EXCLUDE_PREFIX = ("A2", "M", "P", "U")
+
+
+def gold_excluded(row: dict) -> str | None:
+    """→ 排除原因（分类名）；不排除返回 None。row 要有 submitted_by、batch、note、source、extra。"""
+    from .decision_ai_gap import human_tier
+    if row.get("level") not in (None, "human"):
+        return None
+    rr = {**row, "extra": _extra(row)}
+    if human_tier(rr) != "模型":
+        return None
+    c = classify(rr)
+    if c.startswith("B"):
+        return c + "·" + b_sub(rr) if b_sub(rr) == "别的匿名号" else None
+    return c if c.startswith(EXCLUDE_PREFIX) else None

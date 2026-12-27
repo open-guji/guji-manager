@@ -78,3 +78,15 @@ def test_scada_watch_manifest_age_and_heartbeat():
     ev = {"age_h": 0.1, "streak": 0, "stale": False, "last_success": "x", "last_run": "x"}
     tags = [r["tag"] for r in W.rows(ev, "2026-12-27T08:00:00Z", {}, 4.0)]
     assert "SYS.SCADA.ALL.GM3W.MANIFEST_AGE_H" in tags and "SYS.SCADA.ALL.GM3W.WATCH_HEARTBEAT" in tags
+
+
+def test_gold_excluded_only_unproven_model_tier_rows():
+    from guji_manager.human_prov import gold_excluded as G
+    base = {"level": "human", "kind": "confirm", "batch": "b", "note": "", "source": ""}
+    assert G({**base, "submitted_by": "sheldon"}) is None                       # 真人账号不动
+    assert G({**base, "submitted_by": "claude-A24", "note": "sheldon 10-24 看图确认"}).startswith("A2")   # 文字声称，无消息号
+    assert G({**base, "submitted_by": "claude-A24", "note": "用户批准 cmsg_01ABCDEFGH"}) is None            # 有消息号
+    assert G({**base, "submitted_by": "model", "batch": "H-mojibake-fix-1"}).startswith("M")
+    assert G({**base, "submitted_by": "claude-newchar-review", "extra": {"via": "newchar_review"}}).startswith("P")
+    assert G({**base, "submitted_by": "model"}).startswith("U")
+    assert G({**base, "level": "ai", "submitted_by": "model"}) is None          # 只管 human 行

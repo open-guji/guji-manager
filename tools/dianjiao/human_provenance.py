@@ -20,52 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-CMSG = re.compile(r"cmsg_[A-Za-z0-9]{6,}")
-CLUSTER = re.compile(r"整簇|cluster")
-MECH = re.compile(r"mojibake|乱码|回填|backfill|重绑|rebind|legacy-handedits|存量手改|迁移|migrat|revvoid")
-USER_OK = re.compile(r"(sheldon|Sheldon|用户).{0,40}(确认|定|裁|看图|推|批|同意|点头|拍板)|(确认|定|裁|看图).{0,12}(sheldon|Sheldon|用户)")
-
-
-def _extra(r):
-    ex = r.get("extra")
-    if isinstance(ex, str):
-        try:
-            ex = json.loads(ex or "{}")
-        except ValueError:
-            ex = {}
-    return ex if isinstance(ex, dict) else {}
-
-
-def blob(r) -> str:
-    ex = _extra(r)
-    parts = [r.get("note"), r.get("batch"), r.get("source"), r.get("submitted_by"), ex.get("source"), ex.get("reason"), ex.get("via"),
-             ex.get("request_id"), ex.get("chat")]
-    return " ".join(str(x) for x in parts if x)
-
-
-def classify(r) -> str:
-    ex, b = _extra(r), blob(r)
-    if CMSG.search(b):
-        return "A1 有消息号"
-    if ex.get("voters") is not None or str(ex.get("request_id") or "").startswith("cellvotes-") or r.get("source") == "web_vote":
-        return "B 网站票写成人裁"
-    if CLUSTER.search(b) or ex.get("not_gold"):
-        return "C 整簇点选"
-    if MECH.search(b):
-        return "M 机械迁移回填"
-    if ex.get("via") == "newchar_review" or "新字确认页" in b:
-        return "P 页面点选（点选人缺）"
-    if USER_OK.search(b):
-        return "A2 文字声称用户批准（无消息号，待核）"
-    return "U 查不到出处"
-
-
-def b_sub(r) -> str:
-    v = _extra(r).get("voters") or {}
-    by = str(r.get("submitted_by") or "")
-    if by.startswith("anon:sheldon") or "sheldon" in by.lower():
-        return "用户本人号"
-    return "含会员票" if (v.get("member") or 0) > 0 else "别的匿名号"
+from guji_manager.human_prov import CMSG, CLUSTER, MECH, USER_OK, _extra, blob, classify, b_sub  # noqa: E402,F401
 
 
 def run(human_rows, ai_rows=()):
