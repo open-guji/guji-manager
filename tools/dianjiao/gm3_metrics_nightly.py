@@ -128,7 +128,7 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
-        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None))
+        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -139,9 +139,13 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
 BLANK = ("□", "〓", "▣")
 
 
-def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
-    """BLANK_NO_CARD_N（应为 0）：书文是 □、没带缺字标记（lacuna）、无人裁作答、pending_live 里没有开着的卡的格数（GM2 12-27 口径，
-    ai-team domain/GM/GM2/书文空位缺卡统计-1227）。能抓「卡被误关、字又没落」的静默丢格。detail 按册列数量与前 20 个 u。"""
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None) -> list[dict]:
+    """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
+    缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
+    人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
+    拆两类：ai_has＝AI 有单字判断没落；ai_none＝其余（AI 没字；含人裁了字书文仍 □ 的）。
+    输出：BLANK_NO_CARD_N（存量，不告警）、_AI_HAS_N／_AI_NONE_N、BLANK_NO_CARD_NEW_N（比上次多出的格，应为 0，告警看它）。
+    上次的格集存 state/<ws>.blank_nocard.json。"""
     from guji_manager import land_web as LW, decision_ai_gap as G
     from guji_manager.decision_consume import Book
     from guji_manager.decisions_client import DecisionsClient
@@ -156,22 +160,40 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list
             continue
         d = json.loads(f.read_text(encoding="utf-8"))
         us = [c["u"] for pg in d.get("pages", []) for col in pg.get("columns", []) for c in col.get("cells", [])
-              if c.get("c") in BLANK and not c.get("lacuna") and c.get("u") is not None]
+              if c.get("c") in BLANK and c.get("u") is not None]
         if us:
             blanks[v] = us
-    by, tot = {}, sum(len(x) for x in blanks.values())
+    tot = sum(len(x) for x in blanks.values())
+    miss: dict[str, list] = {}
+    cls = {"ai_has": 0, "ai_none": 0, "other": 0}
     if blanks:
         dc = DecisionsClient()
-        hum = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human") + G._pull(dc, wsid, "reader")
-               if G.RV.human_like(r)}
+        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS)
+                  if G.RV.human_like(r)}
+        aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
         for v, us in blanks.items():
-            miss = [u for u in us if (v, u) not in hum and (LW._vnorm(v), u) not in cards and (v, u) not in cards]
-            if miss:
-                by[v] = miss
-    n = sum(len(x) for x in by.values())
-    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.BLANK_NO_CARD_N", n, max(tot, 1), "all", "count",
-                    {"by_vol": {v: len(x) for v, x in by.items()}, "u_sample": {v: x[:20] for v, x in list(by.items())[:10]}, "blank_total": tot})]
+            for u in us:
+                if (v, u) in nochar or (LW._vnorm(v), u) in cards or (v, u) in cards:
+                    continue
+                miss.setdefault(v, []).append(u)
+                cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
+    n = sum(len(x) for x in miss.values())
+    cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
+    new = 0
+    if state is not None:
+        pf = Path(state) / f"{ws}.blank_nocard.json"
+        new = 0                      # 第一次（没有上次格集）当基线，不算新增
+        if pf.exists():
+            try:
+                new = len(set(cur) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(cur), encoding="utf-8")
+    det = {"by_vol": {v: len(x) for v, x in miss.items()}, "blank_total": tot}
+    R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
+    return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}})]
 
 
 def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
