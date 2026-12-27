@@ -77,7 +77,7 @@
    "then": {
     "ai.overwrite_exempt_only": true
    },
-   "source": "GUJI-886 用户 12-27「按建议走」＋GM2 12-27：整理本同字加看图通道不再改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外；现无书取此值（逐格名单到齐前不生效）",
+   "source": "GUJI-886 用户 12-27「按建议走」＋GM2 12-27：整理本同字加看图通道不再改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外；现无书取此值（逐格名单到齐前不生效）。殿本：新 ★main 换包前先按 ai-team domain/殿本/改字672-1225/ai_overwrite_exempt-殿本-1227.tsv 干跑这 705 格，0 格退回才换包、才给殿本设「仅登记格」（GM2 12-27，见 domain/GM/GM2/殿本705格换包还原验证-1227/）",
    "since": "2026-12-27"
   },
   {
