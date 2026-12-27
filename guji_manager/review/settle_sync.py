@@ -90,13 +90,23 @@ ASK_REASONS = frozenset({"hard_pair", "lib_unrecognized"})
 
 
 def open_run_start(history: list[dict]) -> str | None:
-    """一条目当前这一段连续 open 的**开出**时刻（关过又重开的取重开那一版；中间的 frame／restamp 等更新版本不算重开）。
-    当前不是 open 返回 None。"""
+    """一条目当前这一段连续 open 的**开出**时刻（关过又重开的取重开那一版）。当前不是 open 返回 None。
+
+    只改候选／框／戳的行（`pending_items.keeps_state`）不算重开：关了之后冒出一行这样的 open（旧副本合并写回，殿本 13 张，
+    GM2 12-27）按「没关过」算，开出时刻还是关之前那一段的起点，旧裁定才不会被误当成早于开卡。"""
+    from .pending_items import keeps_state
     since = None
+    before_close = None                  # 被关掉的那一段的起点
     for r in history:
         if r.get("state") == "open":
-            since = since or r.get("at") or ""
+            if since is None and before_close is not None and keeps_state(r.get("op")):
+                since = before_close
+            else:
+                since = since or r.get("at") or ""
+            before_close = None
         else:
+            if since is not None:
+                before_close = since
             since = None
     return since
 

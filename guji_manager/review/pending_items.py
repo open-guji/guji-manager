@@ -42,6 +42,19 @@ _CELL = re.compile(r"^-?\d+:-?\d+:-?\d+[ab]{0,2}$")
 _ITEM_KEYS = ("cells", "withdrawn", "edits")
 
 
+#: 只改卡片内容、不该改状态的操作（候选、框、戳、备注、u、机器刷新）。它们写出的行带着写入方手里的旧状态；
+#: 本地副本没拉到别处已写的 resolved／closed／withdrawn 时，这类行会把已结的卡悄悄写回 open（殿本 13 张，12-24 20:4xZ，补候选字脚本）。
+#: 明确的状态动作（add／reopen／restore／resolve／close／withdraw、带 reopen 的 machine:*）不在此列。
+STATE_KEEP_OPS = frozenset({"edit", "cands", "frame", "reframe", "stamp", "restamp", "note", "ai_notes", "u", "u-fill"})
+
+
+def keeps_state(op) -> bool:
+    op = str(op or "")
+    if op in STATE_KEEP_OPS:
+        return True
+    return op.startswith("machine:") and "reopen" not in op
+
+
 def now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
