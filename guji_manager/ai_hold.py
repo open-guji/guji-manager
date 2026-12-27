@@ -1416,7 +1416,26 @@ def wenyi_overwrite_why(cur, new, *, book=None, basis_class=None, basis_note=Non
     return None
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None) -> str | None:
+def _overwrite_scope_why(book, cell, cur, new) -> str | None:
+    """书性质 ai.overwrite_scope=仅登记格（行为 ai.overwrite_exempt_only）：整理本同字＋看图类通道改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外才放（GUJI-886、GM2 12-27）。
+    返回原因＝留现字挂待审；None＝照旧。登记表读不出＝没有例外。"""
+    try:
+        from . import book_policy as _bp
+        if not _bp.behavior(book).get("ai.overwrite_exempt_only"):
+            return None
+    except (OSError, ValueError):
+        return None
+    try:
+        from . import account_registry as _ar
+        row = _ar.overwrite_exempt(str(book or "")).get(tuple(str(x) for x in (cell or ("", "")))[:2] + (str(new), str(cur)))
+    except Exception:  # noqa: BLE001  登记表读不出：宁拦不放
+        row = None
+    if row:
+        return None
+    return f"改书文现字只认登记表逐格例外：「{cur}」→「{new}」不在 ai_overwrite_exempt 里，留现字挂待审（GUJI-886）"
+
+
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None, cell: tuple | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）。"""
@@ -1462,6 +1481,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
         return None
     if basis_class in NOT_VISION_ONLY_CLASS and basis in vision_only_basis():
         basis = "wenyi"                    # 依据说明写了文意／全书固定写法：改现字按文意的规矩走（混用字组可改，其余留现字）
+    if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():
+        _w = _overwrite_scope_why(book, cell, cur, new)
+        if _w:
+            return _w
     if basis in AI_OVERWRITE_OK_BASIS or basis in vision_only_basis():                  # 本书自审（selfrev）也要过闸：自审里按文意改现字的同样拦（GM3 12-24，CV0 令）
         return None
     _ow = wenyi_overwrite_why(cur, new, book=book, basis_class=basis_class, basis_note=basis_note, machine=machine, ow_ev=ow_ev, human=human)

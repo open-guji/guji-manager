@@ -70,6 +70,17 @@
    "since": "2026-12-25"
   },
   {
+   "id": "R-ai-overwrite-exempt-only",
+   "when": {
+    "ai.overwrite_scope": "仅登记格"
+   },
+   "then": {
+    "ai.overwrite_exempt_only": true
+   },
+   "source": "GUJI-886 用户 12-27「按建议走」＋GM2 12-27：整理本同字加看图通道不再改书文现字，只有账校准登记表 ai_overwrite_exempt 逐格例外；现无书取此值（逐格名单到齐前不生效）",
+   "since": "2026-12-27"
+  },
+  {
    "id": "R-ref-gap-overturn-ok",
    "when": {
     "machine.top_quality": "差"
