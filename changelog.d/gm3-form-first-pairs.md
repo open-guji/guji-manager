@@ -1,1 +1,1 @@
-- 四对字按刻形走、不再按文意放行：㓂寇、𠋫候、逄逢、剌刺（`feedback.majority.FORM_FIRST_PAIRS`，并入 `IMAGE_ONLY_PAIRS`，写入守卫和 near-wenyi 都认）。起因：wenyi-gold-1227 抽样里用户点的是刻形、文意却会放成通行字，与「刻的是什么形状就写什么」相反。收紧，随时可改回；组内其他对不动。
+- 四对字按刻形走、不再按文意放行：㓂寇、𠋫候、逄逢、剌刺、侯𠋫、宫宮、塡填、象𧰼（`feedback.majority.FORM_FIRST_PAIRS`，并入 `IMAGE_ONLY_PAIRS`，写入守卫和 near-wenyi 都认）。起因：wenyi-gold-1227 抽样里用户点的是刻形、文意却会放成通行字，与「刻的是什么形状就写什么」相反。收紧，随时可改回；组内其他对不动。
