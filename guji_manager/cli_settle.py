@@ -6,7 +6,7 @@
 缺省只算不写（列出要标的条目）。``--pull`` 先 ``guji db pull --only feedback/lists/pending/`` 拿到最新条目文件；
 ``--apply`` 才追加 resolved 版本到数据目录的 ``*.items.jsonl``；``--sync`` 再 ``db sync --only`` 推回中心库。
 口径与细节见 ``review/settle_sync.py``：按 `(书, 册, u)` 配、复审格要「裁定晚于复审开出」才关、落定口径只认 `feedback/levels.py`。
-执行方定时跑：``GUJI_PENDING_SETTLE_S``（秒；缺省 0＝不跑，只在一台机器上开）。
+定时跑：只在 GM4 收单侧 collect-all.yml 的『待审对账』步跑（12-27 起；原执行方环境变量 GUJI_PENDING_SETTLE_S 已撤，不再读）。
 """
 from __future__ import annotations
 

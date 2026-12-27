@@ -22,7 +22,7 @@
 - 纯函数 `plan(items, events)`：不读库不写盘，测试用它。
 - `load_events(conn, ws, us)`：从中心库取这批 u 的够格事件（读接口就够）。
 - `sync_workspace(conn, ws, data, apply)`：扫数据目录 `feedback/lists/pending/*/*.items.jsonl`，对账，`apply` 才追加 resolved 版本。
-- `guji pending-settle`（`cli_settle.py`）：命令行；执行方定时用 `GUJI_PENDING_SETTLE_S`（jobs runner）。
+- `guji pending-settle`（`cli_settle.py`）：命令行；定时跑只在 GM4 收单侧 collect-all.yml 的『待审对账』步（执行方 GUJI_PENDING_SETTLE_S 12-27 已撤）。
 """
 from __future__ import annotations
 
