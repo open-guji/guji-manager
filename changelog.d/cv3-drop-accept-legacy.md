@@ -1,0 +1,1 @@
+- PATCH（12-27，CV3）：同步 `open-guji-cv` v0.12.50 退役 `glyph_vis.accept_legacy`，`feedback/vis_queue.py` 不再读取 legacy 缓存答案。
