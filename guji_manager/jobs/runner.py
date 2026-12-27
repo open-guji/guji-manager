@@ -48,7 +48,9 @@ PREP_OVERLOAD_WAIT_S = float(os.environ.get("GUJI_PREP_OVERLOAD_WAIT_S") or 30)
 _D1_OVERLOAD = re.compile(r"overloaded|too many resources|CPU time limit|\b50[0-4]\b|\b429\b|d1_overloaded|internal", re.I)
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
-_CONFIG_ERR = re.compile(r"\bBookConfigError\b|/books/[^/'\s]+\.yaml'?: No such file")
+_CONFIG_ERR = re.compile(r"\bBookConfigError\b|\bRetiredParamError\b|/books/[^/'\s]+\.yaml'?: No such file")
+#: 配置里写了已退役的参数键（cv `core/retired_params`）：重排到哪台机器都一样，记 blocked 等书线删键，不自动重排（#32022）
+_RETIRED_ERR = re.compile(r"RetiredParamError:\s*(?P<where>.+?)：(?P<key>[A-Za-z0-9_]+\.[A-Za-z0-9_]+) 从 cv (?P<since>\S+) 起已退役，行为固定为 (?P<fixed>[^（\s]+)")
 #: 拉完库还找不到册 yaml＝册名不对（改过名、交错书），不是网络（11-28 北行 #18319 bxgb→1、殿本 #18292 01≠vol01 各白领三次）
 _NO_BOOK_YAML = re.compile(r"/books/([^/'\s]+)\.yaml'?: No such file")
 _TOKEN_RE = re.compile(r"(TOKEN|SECRET|KEY|PASS|DSN)[A-Z_]*=\S+|postgres(ql)?://\S+|Bearer \S+", re.I)
@@ -1878,6 +1880,11 @@ class Job:
                                          else self._cancel_reason())
         except StageError as e:
             outcome, err, code = e.outcome, f"{self.stage}：{e}", e.code
+            _ret = _RETIRED_ERR.search(str(e)) if outcome == "failed" else None
+            if _ret:           # 配置错：不是环境，也不是代码问题；blocked＋写明键名和改法，提交方删键后重交
+                e.env, outcome = False, "blocked"
+                err = (f"{self.stage}：配置写了已退役的参数键 {_ret['key']}（{_ret['where']}；cv {_ret['since']} 起退役，固定为 {_ret['fixed']}）："
+                       f"请书线删掉这一行后重交，不会自动重排；原报错：{str(e)[:300]}")
             if _is_encoder_failure(str(e)):
                 # 文意 L2 编码器在本机加载不了（严格模式抛的）：本会话的毛病，换个会话重排；并让下一轮自检立刻重试探针、不等 30 分钟缓存
                 e.env = True
