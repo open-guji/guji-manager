@@ -114,12 +114,11 @@ def due_only(ws: str, vols: dict) -> tuple[dict, int]:
 
 def require_book_config(ws: str, state: Path) -> str:
     """把该书书配置拉到 land 子进程自己的数据目录（state/land-home）并确认码位表读得到；读不到抛 RuntimeError。"""
-    from guji_manager.charnorm import codepoints_of
     cd = fetch_book_config(ws, state, "land-home")
-    if not cd or not (Path(cd) / "config").is_dir():
+    if not cd or not Path(cd).is_dir():
         raise RuntimeError(f"{ws}：书配置目录缺失（{cd}），码位表读不到，不继续算落地／用户裁定比对")
-    if not codepoints_of(cd, None):
-        raise RuntimeError(f"{ws}：码位表是空的（{cd}/config），不继续算")
+    if not any(Path(cd).glob("config/*.yaml")) and not any(Path(cd).glob("books/*.yaml")):     # 有的书（脉经）只有 books/*.yaml、没有 config/，码位表本来就空，这是正常的；一个 yaml 都没有才是没拉到
+        raise RuntimeError(f"{ws}：书配置目录里一个 yaml 都没有（{cd}），没拉到，不继续算")
     return cd
 
 
@@ -507,6 +506,13 @@ def run(a, client=None) -> int:
         except Exception:
             pass
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in [status] + rows_out), encoding="utf-8")
+    # 退出码和文件对得上：每次都写一份 <日期>.last-run.json（退出码、失败原因、本次写到哪个文件）；
+    # 同日已有成功文件时失败行另存 .failed.jsonl，当天主文件仍是 RUN_STATUS=1，这时看这份就知道退出 1 的原因
+    try:
+        (out_dir / f"{la_date(now)}.last-run.json").write_text(json.dumps(
+            {"ts": ts, "exit": 0 if ok else 1, "file": path.name, "failed": failed, "rows": len(rows_out)}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
     print(f"{'✓' if ok else '✗'} {path}：{len(rows_out)} 行；失败 {failed or '无'}", file=sys.stderr)
     return 0 if ok else 1
 
