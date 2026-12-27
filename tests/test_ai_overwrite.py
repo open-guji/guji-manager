@@ -458,3 +458,13 @@ def test_registered_mixed_group_still_passes_vision_channel(monkeypatch):
     for b in ("vision", "carved_form"):
         assert H.ai_overwrite_hold("己", "已", b, ref="已", basis_class="整理本同字", book="zzz", cell=("1", "2")) is None
         assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2"))
+
+
+def test_held_cells_are_listed_not_dropped():
+    """被拦的格（改书文现字）必须进 ai_keep（留现字挂待审），计划各类格数之和＝要落的格数，不能静默丢（GM2 12-27 条件）。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"columns": [{"cells": [{"a": f"1:1:{i}", "c": c} for i, c in enumerate(["天", "甲", "□", "木"], 1)]}]}]}
+    want = {"1:1:1": ("夭", "AI看图/x"), "1:1:2": ("甲", "AI看图/x"), "1:1:3": ("乙", "AI看图/x"), "1:1:4": ("本", "AI看图/x")}
+    plan = C.plan_edits(char, want, None, None, book="zzz")
+    assert {x[0] for x in plan["ai_keep"]} >= {"1:1:1", "1:1:4"}               # 现字≠AI 字：留现字，列在待审单里
+    assert sum(len(v) for v in plan.values()) == len(want)                     # 账平：一格不丢
