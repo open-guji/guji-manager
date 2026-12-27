@@ -1,1 +1,2 @@
 - `near_wenyi apply --apply` 真写必须给 `--only-cells 逐格清单`（册\t格号，只写清单内的格），或这批已登已复核批（-w 给 workspace）：解除汉书、后汉书 no_apply 后防整批误写（总管 12-27，GM2）。排 0.8.199。
+- `--only-cells` 真写时日志打印清单行数和 sha256 前 16 位；可加 `--expect-sha`（不符即停）和 `--max-cells N`（多于 N 行即停）。汉书、后汉书近形批放行 38 格定稿清单：ai-team domain/GM/GM2/近形批放行38格-1227/（`--max-cells 38 --expect-sha 7d593c38`）。三个近形原批不登已复核批。
