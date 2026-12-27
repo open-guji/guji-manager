@@ -65,6 +65,12 @@ def _strict_pins(a):
     return lambda pages: boxless_u_pins_on_pages(a.book, pages)
 
 
+def _no_label_hint(book) -> str:
+    """手跑 ``uid advance`` 没带 --label：这次入的账行没有主包标签，之后 db push／sync 会被 uid_push_gate 拒（账只跟 main 包走）。提前说，别等推库才拒。"""
+    return (f"ⓘ {book}：没带 --label，这次入的账行不带主包标签，之后推库会被 uid_push_gate 拒（账只跟 main 包走）。"
+            f"包已标 main：加 --products <main 包根> --label <main 标签>；只是本机试跑：别推库（或设 GUJI_NO_UID_ADVANCE=1）。")
+
+
 def cmd_advance(a) -> None:
     from . import advance
     _ws(a)
@@ -104,6 +110,8 @@ def cmd_advance(a) -> None:
             sys.exit(f"✗ {e}")
         from collections import Counter as _C
         print(f"ⓘ 平移按页表 rev 历史自动算（旧 rev 按各页账行时间）→ r{nrev:03d}：{len(sh)} 页有平移，旧 rev 分布 {dict(_C(used.values()))}", file=sys.stderr)
+    if not getattr(a, "label", None) and not a.dry_run:
+        print(_no_label_hint(a.book), file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
