@@ -260,6 +260,23 @@ def human_ruled_u(rows) -> set[int]:
     return {int(r["u"]) for r in rows if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}
 
 
+def _jiazhu_row_fails_s25(r: dict, char) -> bool:
+    """事件行是夹注半格（cell_key 末位 a／b）且 ``ai_hold.jiazhu_ai_allowed`` 不放（没 ctx、没 §25 第二证据、异体、挂标记…）。"""
+    key = str(r.get("cell_key") or r.get("key") or "")
+    if not key or key.count(":") != 3 or key[-1:] not in "ab":
+        return False
+    ex = r.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except ValueError:
+            ex = {}
+    ex = ex if isinstance(ex, dict) else {}
+    pj = {**{k: v for k, v in ex.items() if k != "_ev"}, **(((ex.get("_ev") or {}).get("p")) or {})}
+    from guji_manager.ai_hold import jiazhu_ai_allowed
+    return not jiazhu_ai_allowed(str(char), pj)[0]
+
+
 def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
     """这格的字是不是「没依据的 AI 字」：该 u 最新 AI 事件 ``r`` 的字＝``char``、事件没有合法 basis_class、该 u 没有 human／reader 级裁定。"""
     from guji_manager.basis_class import valid_class
@@ -267,6 +284,8 @@ def is_unbacked_ai_char(r: dict | None, char, u, human_u) -> bool:
         return False
     if char == r.get("value") and _row_flag(r, "landed_only"):
         return True            # 补记事件（landed_only／keep_only，GM4 basis-supplement）只记「书文已落」的字：首发、换包带新字都不当依据（CV0 12-25）；现字＝AI 字的格换包不受影响（没有新字要放）
+    if char == r.get("value") and _jiazhu_row_fails_s25(r, char):
+        return True            # 夹注半格（a／b）：AI 字要过 §25（ai_hold.jiazhu_ai_allowed）才算有依据——swap、v0.1 首发共用这一处（GM3 12-27，0.8.199）
     return char == r.get("value") and not valid_class(_row_basis_class(r))
 
 

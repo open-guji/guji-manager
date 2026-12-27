@@ -1,3 +1,4 @@
 - PATCH（12-27，GM3）：夹注半格 AI 放行闸 `ai_hold.jiazhu_ai_allowed` 补 §25 第二证据：只凭整理本字或机器首选同字不再放；要 `basis=wenyi_2lu`＋两路 high 同字、非专名、＝整理本字（或原有 `glyph_wenyi` 通道）。载荷里查不到证据按不放。回放：现行书已落夹注格里不满足的见 ai-team domain/GM/GM3/近形文意批字对表-1227/夹注已放行格-回放不满足S25-只列不撤.tsv（只列不撤）。
 - PATCH（12-27，GM3）：`glyph_wenyi`（文意＋看图）通道按用户 12-24「AI 看图不算放行依据」收紧：夹注格关闭该通道（只走 §25）；正文改为纯文意通道——文意高把握＋上下文＋候选／异体核，不再要求两次看图同字，也不再豁免④「须看图」硬拦；带了看图读法的，有一次读成别字就不放。
 - PATCH（12-27，GM3）：`glyph_wenyi`（现称文意通道）补前提：AI 字与所有候选逐一核同义异体（原只核机器首选、整理本）；登记混用字组、专名、两读皆通、各路不一致都不从本通道放；每种一个测试（tests/test_glyph_wenyi_channel.py）。
+- PATCH（12-27，GM3）：夹注半格 §25 补到落字入口：`launch.v01.is_unbacked_ai_char`（swap 换包的 unbacked_ai 与 v0.1 首发共用）里夹注格 AI 字过不了 `jiazhu_ai_allowed` 就算无依据——书文是 □ 的夹注格不再被包里无 §25 依据的 AI 字填上（原先会落，书文有实字的本来就保现字）；`collect.ai_ruling_chars` 夹注半格不经收单落（裁定里没有 ctx／第二证据；原「夹注同正文」改掉）。人裁、保现字、已落 AI 定字不变。测试 tests/test_jiazhu_swap_collect_s25.py。补好前换包照旧带 --no-ai。
