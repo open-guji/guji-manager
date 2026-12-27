@@ -56,7 +56,21 @@ def test_holds_reads_mechanism_rows_per_book(tmp_path):
     assert A.holds("nope", reg) == {} and A.holds("auto_land_hold", tmp_path / "none.tsv") == {}
 
 
-def test_settle_skip_rows_in_registry_equal_json_list():
-    """迁移期：登记表里 机制=settle_skip 的卡号必须与 config/settle_skip_items.json 一致（GM2 改读取前，两边不许漂）。"""
-    from guji_manager.review import settle_sync as S
-    assert A.covered("settle_skip") == set(S.skip_items())
+def test_settle_skip_rows_exist_in_registry():
+    """对账点名保护名单读登记表（机制=settle_skip），json 已删（GM2 12-27）。"""
+    assert {"pi_fe4e6a299246"} <= A.covered("settle_skip")
+
+
+def test_vol_holds_reads_skip_vol_hold_rows(tmp_path):
+    f = tmp_path / "r.tsv"
+    row = ["书", "w1,w2", "", "机制", "EX-9", "暂停", "{书}暂缓", "", "", "", ""] + ["停落", "skip_vol_hold", "02,03", "", "", "", "", ""]
+    other = ["书", "w1", "", "机制", "EX-10", "暂停", "别的", "", "", "", ""] + ["停落", "settle_skip", "pi_x", "", "", "", "", ""]
+    f.write_text("\t".join(A.HEADER) + "\n" + "\t".join(row) + "\n" + "\t".join(other) + "\n", encoding="utf-8")
+    assert A.vol_holds("skip_vol_hold", "w1", f) == {"02": "{书}暂缓", "03": "{书}暂缓"}
+    assert A.vol_holds("skip_vol_hold", "w3", f) == {} and A.vol_holds("skip_vol_hold", "w1", tmp_path / "none.tsv") == {}
+
+
+def test_held_vols_comes_from_registry(monkeypatch):
+    from guji_manager import ai_hold
+    monkeypatch.setattr(A, "vol_holds", lambda mech, ws, path=None: {"05": "暂缓"} if (mech, ws) == ("skip_vol_hold", "w1") else {})
+    assert ai_hold.held_vols("w1") == {"05": "暂缓"} and ai_hold.held_vols("w2") == {}

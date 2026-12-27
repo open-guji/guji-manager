@@ -143,6 +143,23 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
     return out
 
 
+def vol_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> dict[str, str]:
+    """机制=mech、状态=暂停、ws 列含 ws 的行的「覆盖对象」（册号，逗号分隔）→ {册: 原因}（如 skip_vol_hold＝暂缓册）。
+    读不到登记表＝空（拦字类表别的读取侧同口径）；到期不放开（续停并报警）。"""
+    out: dict[str, str] = {}
+    try:
+        rows = mechanisms(path)
+    except (OSError, ValueError):
+        return out
+    for d in rows:
+        if d.get("机制") != mech or d.get("状态") != "暂停" or ws not in {x for x in d.get("ws", "").split(",") if x}:
+            continue
+        for v in (x.strip() for x in d.get("覆盖对象", "").split(",")):
+            if v:
+                out[v] = d.get("原因", "") or "暂缓"
+    return out
+
+
 def covered(mech: str, path: Path = REGISTRY_F) -> set[str]:
     """机制=mech 且状态=暂停的行的「覆盖对象」→ 集合（如 settle_skip：每行一张卡的 item_id）。"""
     return {d.get("覆盖对象", "").strip() for d in mechanisms(path) if d.get("机制") == mech and d.get("状态") == "暂停" and d.get("覆盖对象", "").strip()}

@@ -254,8 +254,10 @@ def main(argv=None) -> int:
         Path(a.reviewed_list).write_text("\n".join(L) + "\n", encoding="utf-8")
         print(f"已复核批干跑清单 {len(L) - 1} 格 → {a.reviewed_list}")
     if a.fill_ids:
-        skip = {x.strip() for x in (a.skip_vols or "").split(",") if x.strip()}
-        ids = [g["id"] for r in full.values() for v, o in r["vols"].items() if v not in skip for g in o["gaps"] if g["why"] == "blank_fill_ok"]
+        from .ai_hold import held_vols
+        skip0 = {x.strip() for x in (a.skip_vols or "").split(",") if x.strip()}
+        ids = [g["id"] for r in full.values() for v, o in r["vols"].items()
+               if v not in skip0 and v not in held_vols(r["ws"]) for g in o["gaps"] if g["why"] == "blank_fill_ok"]
         Path(a.fill_ids).write_text("\n".join(ids) + ("\n" if ids else ""), encoding="utf-8")
         print(f"fill_ok {len(ids)} 条 → {a.fill_ids}")
     if a.out:
@@ -276,7 +278,8 @@ def sweep_ai(text_id: str, *, apply: bool = False, vols: set[str] | None = None,
     ws = LW.ws_of(db, text_id)
     bk = kw.pop("book", None) or Book(text_id, ws, db, kw.pop("root", None) or Path.home() / "land-web")
     r = compare(text_id, vols=vols, revoked=revoked, client=dc, book=bk, **kw)
-    skip = set(skip_vols or ())
+    from .ai_hold import held_vols
+    skip = set(skip_vols or ()) | set(held_vols(r["ws"]))        # 登记表里的暂缓册（skip_vol_hold）一并跳过
     fill, to_mark, marked = [], 0, 0
     for v, o in r["vols"].items():
         if v in skip:

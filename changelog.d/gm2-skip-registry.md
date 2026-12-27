@@ -1,0 +1,2 @@
+- 对账点名保护名单改读账校准登记表（机制 settle_skip，`account_registry.covered`），`config/settle_skip_items.json` 已删；读不到登记表时对账一张卡都不关（`SkipRegistryUnreadable`）。
+- 暂缓册改读同一张登记表（机制 skip_vol_hold，覆盖对象＝册号，`account_registry.vol_holds`）：`ai_hold.held_vols`、`decision_ai_gap` 的 fill-ids／consumed-sweep --ai 都按它跳过，`暂缓册.tsv` 已删，`ai_hold_guard` 的拦字表名单去掉它。

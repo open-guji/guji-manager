@@ -94,7 +94,7 @@ def recheck_since(history: list[dict]) -> str | None:
 
 
 #: 书线有意开的「请选定」卡：开卡之前的裁定（旧人裁、旧 AI 裁定）不能关它，只有开卡（或重开）之后的裁定才算（GM2 12-27 对账干跑
-#: 要关 7 张 12-25 开的卡，关它们的是 11-13、11-15 的旧裁定；原先靠 settle_skip_items.json 点名挡，改成规则）。
+#: 要关 7 张 12-25 开的卡，关它们的是 11-13、11-15 的旧裁定；原先靠 settle_skip_items.json（已删，现读登记表机制 settle_skip）点名挡，改成规则）。
 #: 机器出单的普通卡（出单时裁定已存在、换包后重出）不在此列，照旧可被已有裁定关掉。
 ASK_REASONS = frozenset({"hard_pair", "lib_unrecognized"})
 
@@ -503,17 +503,24 @@ def nod_settle_block(it: dict, ev: dict, hits: list[dict], text_of, ws: str | No
     return None
 
 
-SKIP_FILE = Path(__file__).resolve().parent.parent / "config" / "settle_skip_items.json"
+class SkipRegistryUnreadable(RuntimeError):
+    """读不到账校准登记表：对账一律不关卡（点名保护名单读不到，就不知道哪些卡不能关）。"""
 
 
-def skip_items() -> frozenset:
-    """人工点名「对账不要关」的卡（item_id）：config/settle_skip_items.json 的 items 键；等负责人定完（落字／重切）从文件里去掉。
-    GUJI_SETTLE_SKIP_FILE 可换文件。读不到文件＝空。"""
-    f = Path(os.environ.get("GUJI_SETTLE_SKIP_FILE") or SKIP_FILE)
+def skip_items(path: Path | None = None) -> frozenset:
+    """人工点名「对账不要关」的卡（item_id）：账校准登记表里 机制=settle_skip、状态=暂停 的行的「覆盖对象」
+    （`account_registry.covered("settle_skip")`；GM4 12-27 迁入 EX-019～022）。等负责人定完（落字／重切）删行。
+    读不到登记表（文件不在、读失败）抛 `SkipRegistryUnreadable`，`plan` 据此一张卡都不关。"""
+    from .. import account_registry as R
+    f = path or R.REGISTRY_F
     try:
-        return frozenset(json.loads(f.read_text(encoding="utf-8")).get("items") or {})
-    except (OSError, ValueError):
-        return frozenset()
+        if not f.exists():
+            raise SkipRegistryUnreadable(f"登记表不存在：{f}")
+        return frozenset(R.covered("settle_skip", f))
+    except SkipRegistryUnreadable:
+        raise
+    except (OSError, ValueError, KeyError) as e:
+        raise SkipRegistryUnreadable(f"登记表读不了：{type(e).__name__}: {e}") from e
 
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
@@ -527,7 +534,13 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
     aliases：旧册名 → 现册名（事件格键册段先换名再比）；
     text_of：``item → 书文该格 dict 或 None``（可选，不传＝旧行为）：传了就按切坏／认不出／残坏口径保持这类卡开着，
     条目 id → note 前缀记在 ``stats["keep_notes"]``（调用方决定要不要写 note），计数记 ``kept_seg_fix／kept_unrec／kept_damaged``。
-    返回 `[{item, event, why, recheck}]`，每条目至多一项。"""
+    返回 `[{item, event, why, recheck}]`，每条目至多一项。登记表读不到＝一张都不关（`stats["skip_registry_unreadable"]`）。"""
+    try:
+        skip = skip_items()
+    except SkipRegistryUnreadable as e:
+        if stats is not None:
+            stats["skip_registry_unreadable"] = str(e)
+        return []
     by_u: dict[int, list[dict]] = {}
     for e in events:
         if e.get("u") is not None:
@@ -584,7 +597,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 continue
             hits = ans
         ev = max(hits, key=_ev_rank)
-        if it.get("id") in skip_items():
+        if it.get("id") in skip:
             if stats is not None:
                 stats["skip_list_kept"] = stats.get("skip_list_kept", 0) + 1
             why_open("点名保护名单")

@@ -235,7 +235,6 @@ def block_new(ws: str, book: str, client=None) -> dict[int, frozenset]:
 
 
 _REV = _F.with_name("已复核批.tsv")
-_HOLDV = _F.with_name("暂缓册.tsv")
 
 
 def reviewed_batches(ws: str) -> dict[str, str]:
@@ -257,16 +256,9 @@ def is_reviewed(ws: str, batch: str | None) -> bool:
 
 
 def held_vols(ws: str) -> dict[str, str]:
-    """暂缓册 {册: 原因}（``暂缓册.tsv``）。"""
-    out = {}
-    try:
-        for ln in _ahd.read_text(_HOLDV).splitlines():
-            c = ln.split("\t")
-            if ln.strip() and not ln.startswith("#") and len(c) >= 2 and c[0] == ws:
-                out[c[1]] = c[2] if len(c) > 2 else "暂缓"
-    except OSError:
-        pass
-    return out
+    """暂缓册 {册: 原因}：账校准登记表里 机制=skip_vol_hold、状态=暂停 的行（覆盖对象＝册号；12-27 起不再读 暂缓册.tsv）。"""
+    from . import account_registry as _R
+    return _R.vol_holds("skip_vol_hold", ws)
 
 
 _BH = _F.with_name("不落人裁格.tsv")

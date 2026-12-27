@@ -392,13 +392,30 @@ def test_latest_nochar_vote_not_closed_even_with_old_confirm():
     assert S.plan(it, evs, stats=st) == [] and st["kept_nochar_no_text"] == 1
 
 
-def test_skip_list_keeps_card_open(monkeypatch, tmp_path):
-    f = tmp_path / "skip.json"
-    f.write_text(json.dumps({"items": {"a": "测试"}}), encoding="utf-8")
-    monkeypatch.setenv("GUJI_SETTLE_SKIP_FILE", str(f))
+def test_skip_list_keeps_card_open(monkeypatch):
+    monkeypatch.setattr(S, "skip_items", lambda path=None: frozenset({"a"}))
     st = {}
     out = S.plan([_it("a", 1, "1:1:1", vol="001"), _it("b", 2, "1:1:2", vol="001")], [_evc("e1", 1, "1:1:1:1", "卜", "human", "2026-11-20T00:00:00Z"), _evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st)
     assert [o["item"]["id"] for o in out] == ["b"] and st["skip_list_kept"] == 1
+
+
+def test_skip_registry_unreadable_closes_nothing(monkeypatch):
+    def boom(path=None):
+        raise S.SkipRegistryUnreadable("x")
+    monkeypatch.setattr(S, "skip_items", boom)
+    st = {}
+    assert S.plan([_it("b", 2, "1:1:2", vol="001")], [_evc("e2", 2, "1:1:1:2", "卜", "human", "2026-11-20T00:00:00Z")], stats=st) == []
+    assert "skip_registry_unreadable" in st
+
+
+def test_skip_items_reads_registry_and_missing_file_raises(tmp_path):
+    import pytest
+    from guji_manager import account_registry as R
+    f = tmp_path / "r.tsv"
+    f.write_text("\t".join(R.HEADER) + "\n" + "\t".join(["脉经", "w", "1", "机制", "EX-1", "暂停", "原因", "", "", "", ""] + ["停落", "settle_skip", "pi_x", "", "", "", "", ""]) + "\n", encoding="utf-8")
+    assert S.skip_items(f) == frozenset({"pi_x"})
+    with pytest.raises(S.SkipRegistryUnreadable):
+        S.skip_items(tmp_path / "none.tsv")
 
 
 def test_recheck_card_closes_when_vote_equals_book_text_and_reports_why():

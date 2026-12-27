@@ -24,7 +24,7 @@ REPO = "open-guji/guji-manager"
 DIR_REL = "tools/dianjiao/ai_hold"
 VERIFIED = "删行已核.txt"
 BLOCKS = frozenset({"AI不落格.tsv", "不落人裁格.tsv", "暂不落AI批次.tsv", "撤放行格.tsv", "不进字形库批名.txt",
-                    "停落名单-页.tsv", "停落名单-u.tsv", "账校准登记表.tsv", "暂缓册.tsv", "夹注格AI暂停.txt"})
+                    "停落名单-页.tsv", "停落名单-u.tsv", "账校准登记表.tsv", "夹注格AI暂停.txt"})
 _LOCAL = Path(__file__).resolve().parent.parent / DIR_REL
 TTL = 300
 _cache: dict = {}
