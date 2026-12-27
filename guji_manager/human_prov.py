@@ -77,6 +77,14 @@ def model_tier(row: dict) -> bool:
     return human_tier({**row, "extra": _extra(row)}) == "模型"
 
 
+#: 整批确认、依据待证（GM2 12-27 11:18）：不算本人逐格点选，不进金标；批名前缀匹配，不分提交人（含 anon:sheldon 白名单号）。
+WHOLE_BATCH = ("H-ZM-artifact-fgh-1225",)
+
+
+def whole_batch(row: dict) -> bool:
+    return any(str(row.get("batch") or "").startswith(b) for b in WHOLE_BATCH)
+
+
 def _nonclick() -> dict:
     """config/gold_nonclick.tsv（ZM 12-27 逐格核出）：提交人名写「转写用户点选」、但只有整批同意／整簇点选／查不到点选记录的格 → {(ws, 册, u, 提交人): 原因}。"""
     global _NC
@@ -100,6 +108,8 @@ def gold_excluded(row: dict) -> str | None:
     """→ 排除原因（分类名）；不排除返回 None。row 要有 submitted_by、batch、note、source、extra；有 ws、book、u 时还按 gold_nonclick 表排除「非逐格点选」。"""
     if row.get("level") not in (None, "human"):
         return None
+    if whole_batch(row):
+        return "W 整批确认依据待证"
     if row.get("ws") and row.get("u") is not None:
         why = _nonclick().get((str(row["ws"]), str(row.get("book") or "").lstrip("0"), str(row["u"]), str(row.get("submitted_by") or "")))
         if why:

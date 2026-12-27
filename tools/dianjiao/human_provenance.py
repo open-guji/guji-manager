@@ -32,6 +32,9 @@ def owner_cells(human_rows, reader_rows=(), page_single=frozenset()):
     for r in human_rows:
         rr = {**r, "extra": _extra(r)}
         if r.get("kind") == "confirm" and (human_tier(rr) == "本人" or r.get("submitted_by") in ANON_ALLOW):
+            from guji_manager.human_prov import whole_batch
+            if whole_batch(r):
+                continue
             if "confirmpage-1225" in str(r.get("batch") or "") and k(r) not in page_single:   # 12-25 确认页整页收下，只有 ZM 查出能证明单点的格算（殿本 171 格里 27 格）
                 continue
             out.add(k(r))

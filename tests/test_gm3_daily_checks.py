@@ -149,3 +149,10 @@ def test_user_ruling_known_splits_list_and_keys_by_ws_vol_u(monkeypatch):
     k = N.user_ruling_known("w1")
     assert set(k) == {("20", "16526"), ("20", "17506"), ("20", "18063")}      # 拆列表、册去前导 0、按 ws 分开、过期不算
     assert ("104", "9749") not in k and set(N.user_ruling_known("w2")) == {("104", "9749")}
+
+
+def test_whole_batch_not_gold_not_owner_click():
+    from guji_manager import human_prov as H
+    r = {"level": "human", "submitted_by": "anon:sheldon", "batch": "H-ZM-artifact-fgh-1225b", "extra": {}}
+    assert H.gold_excluded(r).startswith("W")
+    assert H.gold_excluded({**r, "batch": "H-other"}) is None
