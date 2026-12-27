@@ -49,7 +49,10 @@ def _book(r):
 
 def fake_human(ws, human_rows, ts, tier=None, days=7):
     if tier is None:
-        from guji_manager.decision_ai_gap import human_tier as tier
+        from guji_manager.human_prov import model_tier
+
+        def tier(r):      # 用户本人 anon 白名单（anon:sheldon 等）不算假人裁
+            return "模型" if model_tier(r) else "其他"
     cells, by = [], collections.Counter()
     n = new = 0
     cut = (datetime.fromisoformat(ts.replace("Z", "+00:00")) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")

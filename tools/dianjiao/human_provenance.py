@@ -24,7 +24,7 @@ from guji_manager.human_prov import CMSG, CLUSTER, MECH, USER_OK, _extra, blob, 
 
 
 def run(human_rows, ai_rows=()):
-    from guji_manager.decision_ai_gap import human_tier
+    from guji_manager.human_prov import model_tier
     ai_by = collections.defaultdict(list)
     for a in ai_rows:
         if a.get("kind") == "confirm" and a.get("level") == "ai" and a.get("u") is not None:
@@ -34,7 +34,7 @@ def run(human_rows, ai_rows=()):
         if r.get("kind") != "confirm" or r.get("level") != "human":
             continue
         rr = {**r, "extra": _extra(r)}
-        if human_tier(rr) != "模型":
+        if not model_tier(rr):
             continue
         c = classify(rr)
         if c.startswith("B"):

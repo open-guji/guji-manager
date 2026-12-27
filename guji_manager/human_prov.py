@@ -58,15 +58,24 @@ def b_sub(r) -> str:
 
 
 EXCLUDE_PREFIX = ("A2", "M", "P", "U")
+#: cv ``U_BIND_ANON_ALLOW``（CV0 12-02）：按 u 钉的 anon 白名单，与 majority_gold.source_class 同口径算用户本人；``human_tier`` 把它们记成「模型」，这里要认回来
+ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
+
+
+def model_tier(row: dict) -> bool:
+    """提交人是模型档（model、claude-*、anon:<线名>…）且不在用户本人 anon 白名单里。"""
+    from .decision_ai_gap import human_tier
+    if str(row.get("submitted_by") or "") in ANON_ALLOW:
+        return False
+    return human_tier({**row, "extra": _extra(row)}) == "模型"
 
 
 def gold_excluded(row: dict) -> str | None:
     """→ 排除原因（分类名）；不排除返回 None。row 要有 submitted_by、batch、note、source、extra。"""
-    from .decision_ai_gap import human_tier
     if row.get("level") not in (None, "human"):
         return None
     rr = {**row, "extra": _extra(row)}
-    if human_tier(rr) != "模型":
+    if not model_tier(rr):
         return None
     c = classify(rr)
     if c.startswith("B"):
