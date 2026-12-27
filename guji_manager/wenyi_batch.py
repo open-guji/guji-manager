@@ -476,6 +476,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          **({"hold": hold} if hold else {}), **({"ctx_model": ctx_un} if ctx_un else {}), **({"ctx_model_log": ctx_log} if ctx_log else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
+                         from_ev=c.get("from_ev") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
@@ -491,7 +492,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     return 0
 
 
-def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | None = None) -> dict:
     """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
     一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
     from .codepoint_canon import canon_release
@@ -501,12 +502,14 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
-    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id"):
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id", "from_ev"):      # from_ev＝原事件号（从旧事件重判生成新事件时带，GM3 12-27）
         if r.get(k):
             payload[k] = r[k]
     routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
     if routes:
         payload["routes"] = routes
+    if model:
+        payload["model"] = model          # 12-27：守卫要核（release_write_guard.wenyi_evidence_problem）
     _cx = r.get("ctx_full") or {}
     payload["ctx"] = {"L": _cx.get("L") or r.get("L") or "", "R": _cx.get("R") or r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
     return payload
@@ -598,7 +601,7 @@ def finish(a) -> int:
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "", model=getattr(a, "model", None))
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         if getattr(a, "products", None):      # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写；超过 20% 整批停

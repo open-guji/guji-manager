@@ -99,7 +99,7 @@ def test_write_guard_blocks_neighbor_shift_and_glyph_wenyi_ref_missing():
     from guji_manager.charnorm import CharNorm
     from guji_manager.release_write_guard import check_event
     e = NS(target=NS(key="03:2:4:2", book="03", anchor={"u": 66}),
-           payload={"v": "confirm", "level": "ai", "shape": "唐", "u": 66, "basis": "wenyi_2lu", "cand": "唐正", "ref": "正", "machine": "正",
+           payload={"v": "confirm", "level": "ai", "shape": "唐", "u": 66, "basis": "wenyi_2lu", "model": "m", "routes": [{"char": "唐", "conf": "high"}, {"char": "唐", "conf": "high"}], "cand": "唐正", "ref": "正", "machine": "正",
                     "nbr": {"-1": "唐"}, "ctx": {"L": "固撰唐議大夫", "R": "學士"}})
     assert G.NEIGHBOR_SHIFT in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["nbr"] = {}
@@ -177,10 +177,11 @@ def test_write_guard_ref_policy(monkeypatch):
     from guji_manager.release_write_guard import check_event
     monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
-           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "model": "m", "routes": [{"char": "子", "conf": "high"}, {"char": "子", "conf": "high"}], "cand": "子予于", "ref": "予", "machine": "干",
                     "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
     assert "ref_differs" in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["shape"] = "予"
+    e.payload["routes"] = [{"char": "予", "conf": "high"}] * 2
     assert check_event(e, norm=CharNorm({}), hold=None) is None
 
 
@@ -335,7 +336,7 @@ def test_write_guard_ref_policy_book_tier(monkeypatch):
     monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
-           payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+           payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "model": "m", "routes": [{"char": "予", "conf": "high"}, {"char": "予", "conf": "high"}], "cand": "子予于", "ref": "予", "machine": "干",
                     "ref_src": "coord", "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
     assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["book_id"] = "988g44mdch"

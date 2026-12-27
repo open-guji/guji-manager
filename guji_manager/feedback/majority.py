@@ -263,7 +263,7 @@ def low_conf_without_evidence(trials, ch, row) -> bool:
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False, norm=None, page_sha=None, policy: dict | None = None):
+                release: bool = False, norm=None, page_sha=None, policy: dict | None = None, trials=None, model=None):
     from .._cv import EventTarget, make_event
     u = row["u"]
     book = row["cell"].split(":")[0]       # 12-22：册号一律取格键首段；输入行的 book 曾被写成书 ID（汉书 988g89tszv）或补零（018），按册读会漏
@@ -289,6 +289,12 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
     payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    _tr = trials if trials is not None else row.get("trials")
+    _model = model or row.get("model")
+    if release and _tr:           # 12-27：多数票放行事件带齐证据（GM4 复核）：模型、各路字／把握；守卫 wenyi_evidence_problem 核
+        payload["routes"] = [{"char": (t or {}).get("char"), "conf": (t or {}).get("conf")} for t in _tr]
+    if release and _model:
+        payload["model"] = _model
     from .. import prov as _prov    # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改；旧事件不补）
     _src = [_prov.src("majority", ch, indep=True, votes=votes)]
     if row.get("ref") == ch:

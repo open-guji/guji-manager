@@ -133,3 +133,46 @@ def test_both_readings_ok_not_released_here(change):
 ])
 def test_routes_disagree_not_released_here(routes):
     assert "不一致" in glyph_wenyi_problem({**OK, "routes": routes})
+
+
+# ---- 12-27 文意类 basis 的证据守卫（wenyi_evidence_problem）：新事件缺一样不放 ----
+from guji_manager.release_write_guard import wenyi_evidence_problem as _wep
+
+_W2 = {"basis": "wenyi_2lu", "model": "m", "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
+_WM = {"basis": "wenyi_majority", "model": "m", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "mid"}] * 3}
+
+
+def test_wenyi_evidence_ok():
+    assert _wep(_W2, "矢") is None and _wep(_WM, "矢") is None
+
+
+@pytest.mark.parametrize("p,word", [
+    ({**_W2, "model": ""}, "model"),
+    ({k: v for k, v in _W2.items() if k != "routes"}, "routes"),
+    ({**_W2, "routes": _W2["routes"][:1]}, "不足 2"),
+    ({**_W2, "routes": [{"char": "矢", "conf": "high"}, {"char": "失", "conf": "high"}]}, "不一致"),
+    ({**_W2, "routes": [{"char": "矢", "conf": "mid"}, {"char": "矢", "conf": "high"}]}, "不一致"),
+    ({**_W2, "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high", "isname": True}]}, "不一致"),
+    ({**_WM, "routes": _WM["routes"][:2]}, "不足 3"),
+    ({**_WM, "votes": {"矢": 2, "失": 1}}, "多数票"),
+    ({**_WM, "routes": [{"char": "矢", "conf": "low"}] * 3}, "不一致"),
+    ({"basis": "wenyi_mixed", "wenyi": {"char": "矢", "conf": "high"}}, "model"),
+])
+def test_wenyi_evidence_blocks(p, word):
+    assert word in _wep(p, "矢")
+
+
+def test_wenyi_label_only_event_refused_by_check_event(_canon):
+    """改标签不算证据：只有 basis=wenyi_2lu、没有 routes／model 的事件，写入守卫不放；带齐的才放。"""
+    base = {**OK, "basis": "wenyi_2lu", "vision_reads": [], "ref": "矢", "machine": "矢"}
+    assert "缺字段" in (check_event(_E(base), norm=None, u_of=lambda k: 10660, hold=None) or "")
+    good = {**base, **{k: v for k, v in _W2.items() if k != "basis"}}
+    assert check_event(_E(good), norm=None, u_of=lambda k: 10660, hold=None) is None
+
+
+def test_from_events_builds_cells_with_original_event_id():
+    from guji_manager.wenyi_from_events import cells_from_events
+    rows = [{"kind": "confirm", "u": 7, "value": "夭", "cell_key": "02:1:1:1", "ts": "t1", "seq": 1, "id": "evt_old",
+             "extra": {"cand": "天夭", "machine": "天", "ref": "天"}}]
+    cells, miss = cells_from_events("ws", {("2", 7), ("2", 8)}, rows_page=lambda ws, **k: (rows, 1, False))
+    assert cells[0]["from_ev"] == "evt_old" and cells[0]["cand"] == "天夭" and len(miss) == 1
