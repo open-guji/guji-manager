@@ -539,7 +539,7 @@ def cmd_apply(a) -> int:
     if maj:
         mi = d / "majority_in.jsonl"
         mi.write_text("\n".join(json.dumps({"book": r["vol"], "cell": r["cell"], "u": r["u"], "group": r["group"],
-                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])],
+                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])], "model": "claude-session",
                                             "ref": r.get("ref"), "machine": r.get("machine"), "cand": r.get("cand"), "nbr": r.get("nbr") or {}, "lib1": r.get("lib1") or "", "ref_src": r.get("ref_src") or "", "book_id": r.get("book_id") or ""}, ensure_ascii=False)
                                 for r in maj) + "\n", encoding="utf-8")
         argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]

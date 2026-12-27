@@ -142,6 +142,10 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
         if why:
             return why
+    if str(p.get("basis") or "").startswith("wenyi"):     # 文意类 basis 不能靠标签：载荷里要有可核的证据（GM3 12-27，GM4 复核；只管新写的，老事件不回查）
+        why = wenyi_evidence_problem(p, ch)
+        if why:
+            return why
     return None
 
 
@@ -371,6 +375,30 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
             except Exception:  # noqa: BLE001
                 pass
     return _COLLOC(ch, left, right) if _COLLOC else None
+
+
+def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
+    """basis 以 ``wenyi`` 开头的新事件，载荷里要有真实证据，缺一样不放（GM3 12-27；老事件不走这里）：
+      * 模型 ``model``（非空）；
+      * 各路 ``routes``＝[{char, conf, ...}]：``wenyi_majority`` 至少 3 路、其余至少 2 路，每路字＝放行字、conf=high（多数票允许 mid）、不是两读皆通／专名；
+      * ``wenyi_majority`` 另要 ``votes`` 全部同字（得票＝总票数≥3）。
+    手改 basis 标签、没带证据的一律不认。→ 不放的原因；过 → None。"""
+    b = str(p.get("basis") or "")
+    need = 3 if b == "wenyi_majority" else 2
+    if not str(p.get("model") or "").strip():
+        return f"文意依据缺字段：没有 model（模型），{b} 不认标签"
+    rts = p.get("routes")
+    if not isinstance(rts, list) or len(rts) < need:
+        return f"文意依据缺字段：routes（各路判字）不足 {need} 路，{b} 不认标签"
+    for r in rts:
+        okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（用户 12-14）本来允许中把握，只要全部同字、没有低把握
+        if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):
+            return "文意依据：各路判字／把握不一致（或有路是两读皆通、专名），不放"
+    if b == "wenyi_majority":
+        v = p.get("votes")
+        if not isinstance(v, dict) or v.get(ch, 0) < 3 or sum(v.values()) != v.get(ch, 0):
+            return "文意依据：多数票不是全部同字（或不足 3 票），不放"
+    return None
 
 
 def glyph_wenyi_problem(p: dict) -> str | None:
