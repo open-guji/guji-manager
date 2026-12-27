@@ -812,3 +812,13 @@ def test_hand_reopened_card_is_ask_card():
     assert not reopened_by_hand(h2) and not is_ask_card({"src": "pipeline"}, [{"src": "pipeline", **x} for x in h2])
     h3 = [dict(h[0]), dict(h[1]), {"state": "open", "op": "cands", "by": "ZM-拆归一表"}]
     assert not reopened_by_hand(h3)
+
+
+def test_recheck_since_skips_ghost_reopen():
+    from guji_manager.review.settle_sync import recheck_since
+    d = {"recheck": True}
+    h = [{"state": "open", "op": "add", "at": "T1", "doc": d}, {"state": "resolved", "op": "resolve", "at": "T2", "doc": d},
+         {"state": "open", "op": "cands", "at": "T3", "doc": d}]
+    assert recheck_since(h) == "T1"
+    h[2]["op"] = "add"
+    assert recheck_since(h) == "T3"

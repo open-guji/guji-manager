@@ -72,13 +72,22 @@ def alias_map_for(data: Path) -> dict[str, str]:
 
 
 def recheck_since(history: list[dict]) -> str | None:
-    """一条目的全部版本（按文件顺序）→ 这条复审**开出**的时刻；当前不是 open+recheck 返回 None。"""
+    """一条目的全部版本（按文件顺序）→ 这条复审**开出**的时刻；当前不是 open+recheck 返回 None。
+    关过之后冒出的「只改候选／框／戳」的 open 行（`keeps_state`，旧副本合并写回）不算重开，开出时刻取关之前那一段的起点。"""
+    from .pending_items import keeps_state
     since = None
+    before_close = None
     for r in history:
         on = r.get("state") == "open" and bool((r.get("doc") or {}).get("recheck"))
         if on:
-            since = since or r.get("at") or ""
+            if since is None and before_close is not None and keeps_state(r.get("op")):
+                since = before_close
+            else:
+                since = since or r.get("at") or ""
+            before_close = None
         else:
+            if since is not None:
+                before_close = since
             since = None
     return since
 
