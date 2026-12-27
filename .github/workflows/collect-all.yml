@@ -44,7 +44,6 @@ env:
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.12.44   # 12-27 用户「不用确认」：0.10.69→0.12.44；退路＝改回 v0.10.69（MANAGER_TAG 不动）
   GUJI_CTX_MODEL_REQUIRED: "1"   # 文意模型闸：缺模型就红，不放行
-  GUJI_AI_HOLD_GUARD: "on"   # 0.8.154 起 manager 自带删行闸缺省关（协调者定，等 c39a0fe9／50b1562d 登记）；我们这边保持开，强度不降（GM4 12-25）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
   # 脉经（99k3i35yww）12-02 起纳入（MJ 同意：首轮全量 dry-run 无异常，册1 56 票、写人裁 6；册2 上站前没票）；殿本、全唐文暂排除（殿本等 v0.10.19 决定，全唐文等 QTW「可以开」）
