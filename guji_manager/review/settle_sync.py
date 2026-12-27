@@ -601,8 +601,9 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                         stats["ask_kept"] = stats.get("ask_kept", 0) + 1
                     why_open(f"请选定卡：最新裁定 {ev.get('ts')} 不晚于开卡 {opened}，旧裁定不能关它")
                     continue
+        _opened = open_run_start((histories or {}).get(it["id"]) or [it]) or ""
         out.append({"item": it, "event": ev, "recheck": rc,
-                    "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}）"})
+                    "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}；{ev.get('lv') or '?'}级）；开卡 {_opened or '?'}"})
     if text_of is not None and stats is not None:
         # 清标记：已挂 HOLD_FIELD 的开着的卡，这一轮不在「保持」名单里（挂了复审、书文已改、来了别的裁定）→ 去掉标记，卡重新显示
         held_now = stats.setdefault("hold_set", {})
