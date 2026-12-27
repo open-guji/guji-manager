@@ -36,13 +36,12 @@ def _canon(monkeypatch):
     monkeypatch.setattr(g, "canon_release", lambda c, *a, **k: c)
 
 
-def test_two_reads_and_high_wenyi_pass():
+def test_high_wenyi_passes_without_vision():
     assert glyph_wenyi_problem(OK) is None
+    assert glyph_wenyi_problem({**OK, "vision_reads": []}) is None   # 看图不算依据：不要求看图
 
 
 @pytest.mark.parametrize("change,word", [
-    ({"vision_reads": [{"by": "a", "char": "矢"}]}, "不足两次"),
-    ({"vision_reads": [{"by": "a", "char": "矢"}, {"by": "a", "char": "矢"}]}, "不足两次"),
     ({"vision_reads": [{"by": "a", "char": "矢"}, {"by": "b", "char": "失"}]}, "不一致"),
     ({"wenyi": {"char": "矢", "conf": "mid"}}, "高把握"),
     ({"wenyi": {"char": "失", "conf": "high"}}, "高把握"),
@@ -58,21 +57,27 @@ def test_variant_pair_blocks():
     assert "异体" in glyph_wenyi_problem(p)
 
 
-def test_guard_skips_look_at_image_hold_but_keeps_other_checks(_canon):
+def test_guard_no_longer_skips_look_at_image_hold(_canon):
     hold = lambda *a: "须看图"  # noqa: E731
-    assert check_event(_E(OK), norm=None, u_of=lambda k: 10660, hold=hold) is None
+    assert "须看图" == check_event(_E(OK), norm=None, u_of=lambda k: 10660, hold=hold)
     assert "须看图" == check_event(_E({**OK, "basis": "other"}), norm=None, u_of=lambda k: 10660, hold=hold)
-    assert "疑串格" in check_event(_E(OK), norm=None, u_of=lambda k: 1, hold=hold)
-    assert "候选" in check_event(_E({**OK, "cand": "天失"}), norm=None, u_of=lambda k: 10660, hold=hold)
+    assert "疑串格" in check_event(_E(OK), norm=None, u_of=lambda k: 1, hold=None)
+    assert "候选" in check_event(_E({**OK, "cand": "天失"}), norm=None, u_of=lambda k: 10660, hold=None)
 
 
-def test_half_cell_gate_accepts_channel():
-    assert jiazhu_ai_allowed("矢", OK)[0]
-    assert not jiazhu_ai_allowed("矢", {**OK, "vision_reads": []})[0]
+def test_half_cell_gate_closes_glyph_wenyi_channel():
+    """12-27：夹注不再走 glyph_wenyi（看图不算依据）；只走 §25（整理本同字＋basis=wenyi_2lu 两路 high）。"""
+    assert not jiazhu_ai_allowed("矢", OK)[0]
+    assert not jiazhu_ai_allowed("矢", {**OK, "ref": "矢"})[0]
 
 
-def test_half_cell_gate_still_stops_flagged_cells():
-    assert not jiazhu_ai_allowed("矢", {**OK, "hold_flag": "variant_tie"})[0]
+S25 = {**{k: v for k, v in OK.items() if k not in ("basis", "vision_reads", "wenyi")}, "ref": "矢", "basis": "wenyi_2lu",
+       "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
+
+
+def test_half_cell_gate_stops_flagged_cells():
+    assert jiazhu_ai_allowed("矢", S25)[0]
+    assert not jiazhu_ai_allowed("矢", {**S25, "hold_flag": "variant_tie"})[0]
 
 
 def test_land_web_reads_evidence_from_extra():
@@ -85,7 +90,7 @@ def test_land_web_reads_evidence_from_extra():
     from guji_manager import land_web
     expr = re.search(r"(CASE WHEN json_extract\(extra, '\$\.basis'\).*? END) AS pj", Path(land_web.__file__).read_text(encoding="utf-8")).group(1)
     ev = {"_ev": {"p": {"v": "confirm", "shape": "矢", "level": "ai"}}}
-    top = {k: v for k, v in OK.items() if k not in ("v", "shape", "level")}
+    top = {k: v for k, v in S25.items() if k not in ("v", "shape", "level")}
     db = sqlite3.connect(":memory:")
 
     def pj(extra):
