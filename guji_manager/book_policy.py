@@ -27,6 +27,18 @@ DEFAULTS: dict = {
 }
 
 
+#: 性质键的类别（GM3 12-27 定名）。declared＝人定的事实（带出处）；measured＝从数据量出（带 measured_at 与 basis，不手改）；
+#: exception＝事故／临时状态（不是书的性质），必须带 expires 与 exit_condition，将来迁入例外登记（「清理第三步过期开关」线）。
+KEY_CLASS: dict[str, str] = {
+    "text.medium": "declared", "text.jiazhu": "declared", "genre": "declared", "image.source": "declared",
+    "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
+    "char.variant_policy": "declared", "publish.web": "declared",
+    "ref.align_measured": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
+    "human.cover": "measured", "text.jiazhu_density": "measured",
+    "swap.state": "exception",
+}
+
+
 def load(traits_path: Path | None = None, rules_path: Path | None = None) -> tuple[dict, list]:
     t = json.loads((traits_path or TRAITS_F).read_text(encoding="utf-8"))
     r = json.loads((rules_path or RULES_F).read_text(encoding="utf-8"))
@@ -138,6 +150,13 @@ def lint(books: dict | None = None, rules: list | None = None, today: str | None
                 warn.append(f"{n or b}.{k} 3 天内到期（{ex}）")
             if tv.get("status") == "待核":
                 warn.append(f"{n or b}.{k} 出处待核")
+            kc = KEY_CLASS.get(k)
+            if kc is None:
+                err.append(f"{n or b}.{k} 性质键没在 KEY_CLASS 登记类别（新键先定名再用；开关、临时状态、行为不是性质）")
+            elif kc == "exception" and not (tv.get("expires") and tv.get("exit_condition")):
+                err.append(f"{n or b}.{k} 是例外类，必须带 expires 与 exit_condition")
+            elif kc == "measured" and not (tv.get("measured_at") or tv.get("status") == "待核" or k in ("uid.stable", "ref.align_measured")):
+                warn.append(f"{n or b}.{k} 度量类缺 measured_at／basis")
             if k not in used:
                 warn.append(f"{n or b}.{k} 没有任何规则用到（只是记录）")
     for ru in rules:

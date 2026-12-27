@@ -45,3 +45,10 @@ def test_explain_by_name_and_unknown():
         assert False
     except KeyError:
         pass
+
+
+def test_lint_unknown_key_and_exception_needs_expiry():
+    tv = {"value": "v", "source": "s", "date": "2026-12-27"}
+    books = {"x": {"name": "甲", "traits": {"glyph.db": dict(tv), "swap.state": dict(tv)}}}
+    errs = " ".join(P.lint(books, [], today="2026-12-27")["error"])
+    assert "glyph.db 性质键没在 KEY_CLASS" in errs and "swap.state 是例外类" in errs
