@@ -1556,6 +1556,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     from . import fold_hold as _FH
     fold_hold = _FH.load(data)                    # 册名折叠名单：点名格的旧票不落（脉经 1:14:9:16b，12-23）
     slow_rows = []
+    ow_held: list[dict] = []                     # 「AI 不改书文现字」挡下的格：跑完统一挂待审卡（ai_ow_cards，GM2 12-27）
     swap_wait: list[tuple] = []                  # 被「账与文本格号不一致」拦下的票：不丢，列进「待换包后落」，每轮重试，换包读回后自然落（WYG 12-23）
     from .feedback.web_votes import pair_hold_due_ms, pair_hold_min
     pair_due: list[int] = []
@@ -1776,6 +1777,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     else:
                         slow["AI 不改书文已有字（留现字挂待审）"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_ow))
+                    if cell.get("c") and v.get("char") and not same(vol, cell.get("c"), v["char"]):
+                        ow_held.append({"vol": str(v.get("_vol") or vol), "a": cell["a"], "u": cell.get("u", v.get("u")), "cur": cell.get("c"), "new": v["char"],
+                                        "batch": v.get("_cf_batch") or v.get("batch") or "", "why": _why_ow})
                     from .cand_gate import lib_top_info, suspect_log   # 疑刻本异文单列表（库首位／是否现字／分差取自载荷，没带留空）
                     _t, _ic, _gp = lib_top_info(v.get("pj"), cell.get("c"), lambda p_, q_: same(vol, p_, q_))
                     suspect_log([(vol, v.get("a"), v.get("u"), cell.get("c"), v.get("char"), "自审" if v.get("_selfrev") else "land-web", _t, _ic, _gp)])
@@ -2043,6 +2047,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     if not cell_votes and not from_batches and not vols and not items:       # 只有整书全票的一轮才覆盖这张清单；点名／补落／只落几册的不动它
       (wd / f"{text_id}.tsv").write_text("册\tu\t票上格号\t条目\t字\t原因\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in swap_wait), encoding="utf-8")
     res["swap_wait"] = len(swap_wait)
+    try:                                          # AI 改现字被挡的格 → 待审卡（干跑只出计划；殿本有写库锁不自动开；每书每轮 30 张上限）
+        from . import ai_ow_cards as _ow
+        res["ai_ow_cards"] = _ow.run(ws, text_id, ow_held, root, apply=apply)
+    except Exception as e:  # noqa: BLE001 —— 挂卡是附带，出错不挡落字，但要报
+        res["ai_ow_cards"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
+        print(f"⚠ AI 改现字挂待审卡这步出错（落字不受影响）：{res['ai_ow_cards']['error']}", file=sys.stderr)
     res["card_stat"] = card_stat
     res["card_bad"] = len(card_bad)
     if card_bad:
