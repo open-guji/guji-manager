@@ -63,7 +63,7 @@ def test_run_dry_and_dianben_lock(tmp_path, monkeypatch):
     r = W.run("wsX", "wsX", [_h()], tmp_path, apply=True, answers_run=lambda s: [])
     assert called == [1]
     called.clear()
-    r = W.run(W.DIANBEN, W.DIANBEN, [_h()], tmp_path, apply=True, answers_run=lambda s: [])
+    r = W.run("96mid1ogzk", "96mid1ogzk", [_h()], tmp_path, apply=True, answers_run=lambda s: [])
     assert not called and r["manual"] is True and len(r["plan"]["open"]) == 1
 
 

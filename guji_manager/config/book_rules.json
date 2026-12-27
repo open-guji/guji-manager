@@ -123,6 +123,17 @@
    },
    "source": "CV4 12-24 书线书面答应（原 cv_floor_by_ws.json）",
    "since": "2026-12-24"
+  },
+  {
+   "id": "R-pending-manual-lock",
+   "when": {
+    "write.lock": "人工写库锁"
+   },
+   "then": {
+    "cards.manual_lock": "人工写库锁（ZM 约定）"
+   },
+   "source": "殿本写库锁：脚本不自动写这类书的待审清单，只出计划",
+   "since": "2026-12-27"
   }
  ],
  "disabled_rules": [
