@@ -450,6 +450,9 @@ def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
     return None
 
 
+from . import ai_hold as _ai_hold
+
+
 def cmd_apply(a) -> int:
     """三路全同且全 high → `wenyi_batch.finish`（ctx_ruling＋AI 级 confirm＋ai_notes）；否则 ≥2/3 同字且独占第一 → `feedback.majority`（授权组内）。
     缺省干跑；有 sample.tsv 时 `--apply` 要核过（头行记 gate.json 的 sha1，每格结论填「对」，有 1 错就停）；没有则只提示（GM3：抽样可选，首次真跑建议抽）。有人裁、已有 AI 钉、异体型组的格两条路都不盖。"""
@@ -472,6 +475,18 @@ def cmd_apply(a) -> int:
         _why = no_apply_reason(a.bookid)
         if _why:
             raise SystemExit(f"✗ {_why}")
+        # 12-27 总管：解除 no_apply 后，整批真写会把没同意的格一起写进去。真写要么这批已登已复核批，要么给逐格清单只写清单内的格。
+        _only = getattr(a, "only_cells", None)
+        _reviewed = bool(a.workspace) and bool(a.batch) and _ai_hold.is_reviewed(a.workspace, a.batch)
+        if _only:
+            keep = {tuple(x.split("\t")[:2]) for x in Path(_only).read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")}
+            keep = {(v.zfill(2) if v.isdigit() else v, c) for v, c in keep}
+            rows = [r for r in rows if (str(r["vol"]).zfill(2) if str(r["vol"]).isdigit() else str(r["vol"]), r["cell"]) in keep]
+            if not rows:
+                raise SystemExit("✗ --only-cells 清单里的格一个都没对上本批")
+            print(f"--only-cells：只写清单内的 {len(rows)} 格")
+        elif not _reviewed:
+            raise SystemExit("✗ 真写要给 --only-cells <逐格清单.tsv（册\t格号）>，或这批已登已复核批（-w 给书的 workspace）：不许整批真写")
         first = first_apply_of(Path(a.ledger), a.bookid)
         if first or (d / "sample.tsv").exists():          # 每本书第一次真写必须有过闸的抽样；之后的批次抽样可选，抽了就必须过闸
             why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))
@@ -697,7 +712,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--only-cells", dest="only_cells", help="apply：逐格清单（册<TAB>格号），真写只写清单内的格"); p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
