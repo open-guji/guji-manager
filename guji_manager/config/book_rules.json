@@ -66,7 +66,7 @@
    "then": {
     "ai.overwrite_wenyi": true
    },
-   "source": "GUJI-886 用户未答，现无书取此值；缺省不允许",
+   "source": "GUJI-886 用户 12-27 答「按建议走」：其他书须先拿用户点过的字核≥100 格且 0 错才开（lint 查 ai.overwrite_verified）；康熙、殿本 672 格为例外；现无书取此值，缺省不允许",
    "since": "2026-12-25"
   },
   {

@@ -41,7 +41,7 @@ KEY_CLASS: dict[str, str] = {
     "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
     "char.variant_policy": "declared", "publish.web": "declared",
     "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared",
-    "ref.align_measured": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
+    "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared",
     "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }
@@ -179,6 +179,15 @@ def lint(books: dict | None = None, rules: list | None = None, today: str | None
                 warn.append(f"{n or b}.{k} 度量类缺 measured_at／basis")
             if k not in used:
                 warn.append(f"{n or b}.{k} 没有任何规则用到（只是记录）")
+    for b, bk in books.items():   # GUJI-886（用户 12-27「按建议走」）：开「AI 文意改现字」的书，须有「用户点过的字」核对数：≥100 格且 0 错；康熙、殿本 672 格是用户另批的例外
+        if _eval(bk, rules)[0].get("ai.overwrite_wenyi") is True:
+            v = ((bk.get("traits") or {}).get("ai.overwrite_verified") or {}).get("value")
+            v = v if isinstance(v, dict) else {}
+            if v.get("exception"):
+                continue
+            n, e = v.get("n"), v.get("errors")
+            if not (isinstance(n, int) and isinstance(e, int) and n >= 100 and e == 0):
+                err.append(f"{bk.get('name') or b} 开了 ai.overwrite_wenyi 但没有够数的核对（ai.overwrite_verified 要 n≥100、errors=0，或带 exception 写明用户批准出处）：现为 {v or '无'}")
     for ru in rules:
         if not any(all(_match((bk.get('traits') or {}).get(k), v) for k, v in (ru.get("when") or {}).items()) for bk in books.values()):
             warn.append(f"规则 {ru['id']} 现在没有书命中（空规则；缺省行为留用）")
