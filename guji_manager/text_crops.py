@@ -69,8 +69,14 @@ def resolve_u(items: list[dict], ws: str, conn=None, ledgers: dict | None = None
             if conn is None:
                 from guji_manager.datastore.connect import connect
                 conn = connect()
-            ledgers[v] = load_ledger(conn, ws, v)
+            try:
+                ledgers[v] = load_ledger(conn, ws, v)
+            except LookupError as e:                  # 查不到账（已试各种册号写法）：报错写进备注，不当「无账」混过去
+                ledgers[v] = e
         led = ledgers[v]
+        if isinstance(led, LookupError):
+            it['_note'] = f"读账失败：{led}"
+            continue
         if v not in cur:
             cur[v] = ({u: k for k, u in led.current().items()} if led.exists else {}, led.retired())
         rev, ret = cur[v]

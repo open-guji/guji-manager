@@ -1,0 +1,1 @@
+- `u_web_backfill.load_ledger` 册号归一（'5'／'05'／'005' 都查）：GM3 的 124 格「无账」是清单册号没补零，账其实在 05.jsonl。一行账都查不到改报 `LookupError`（text_crops 写进备注「读账失败」，web-backfill 命令退出报错），不再当「这册没有账」处理（GM2 12-27，GM3 要求）。排 0.8.199。
