@@ -1912,7 +1912,28 @@ def _merge_items(local: bytes, remote: bytes) -> bytes:
         best = newest[s[0]]
         return s[1] < best and s[1][1] <= best[1]
 
-    return _join(head + tail_r + [x for x in tail_l if not stale(x)])
+    top: dict[str, int] = {}
+    for line in head + tail_r:
+        s = _item_stamp(line)
+        if s:
+            top[s[0]] = max(top.get(s[0], 0), s[1][0])
+    out_l = []
+    for x in tail_l:
+        if stale(x):
+            continue
+        s = _item_stamp(x)
+        if s:
+            if s[1][0] <= top.get(s[0], 0):
+                # 本地新行排在库里同条目的行后面（文件行序＝现行状态），版本号也要比库里最大的大：
+                # 两台机器各自从旧版本往后编，合出来 ver 会倒退（殿本 73:122:5:4 重开 ver16 排在 resolved ver18 后面，
+                # 按最大 ver 读的人会得出「已关」）。GM2 12-27
+                d = json.loads(x)
+                d["ver"] = top[s[0]] + 1
+                x = json.dumps(d, ensure_ascii=False, sort_keys=True)
+                s = (s[0], (d["ver"], s[1][1]))
+            top[s[0]] = max(top.get(s[0], 0), s[1][0])
+        out_l.append(x)
+    return _join(head + tail_r + out_l)
 
 
 def _merge_events(local: bytes, remote: bytes) -> tuple[bytes, dict[str, str]]:
