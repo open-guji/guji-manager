@@ -1448,8 +1448,7 @@ class Job:
         self._allow_no_events_if_missing()
         self._gate_old_cv_decisions()
         self._verify_decisions_complete()
-        self._cap_cache_dir()
-        self._log_cache_dir()
+        self._log_cache_dir()          # 缓存超上限的清理在 pull_judge 开头（judge 阶段之前），这里不再清：否则会把刚取回的判官包和 .pull 记录一起清掉
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
         plan = self._uid_split(frm, to)
@@ -1890,6 +1889,7 @@ class Job:
     def pull_judge(self) -> None:
         """开跑前整册取回切点判官结果缓存（`datastore/judge_packs.py`，用户 12-08 定放 R2 共用）。
         这一段不含 row_segment 就不取；失败只记一笔，不挡单（缓存只管快慢，不改产物）。"""
+        self._cap_cache_dir()          # 先按上限清缓存目录，再取判官包；放在取回之后清会把 _judge/.pull-*.json 清掉，push-judge 就报「没有取回记录」（#32159）
         sp = self.spec
         rng = f"{sp['steps'].get('from') or ''}:{sp['steps'].get('to') or ''}"
         self.judge_pulled = False

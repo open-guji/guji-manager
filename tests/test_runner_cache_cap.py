@@ -47,3 +47,11 @@ def test_custom_dir_untouched(tmp_path, monkeypatch):
 def test_resources_has_disk():
     d = R._resources()
     assert d["disk_free_gb"] >= 0
+
+
+def test_cap_cache_runs_before_judge_pull_not_after():
+    """缓存上限清理必须在取回判官包之前（pull_judge 开头），不能在 run_pipeline 里：后者会把刚取回的 .pull 记录清掉（#32159）。"""
+    import inspect
+    from guji_manager.jobs import runner as R
+    assert "_cap_cache_dir()" in inspect.getsource(R.Job.pull_judge)
+    assert "_cap_cache_dir()" not in inspect.getsource(R.Job.run_pipeline)
