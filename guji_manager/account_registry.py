@@ -16,8 +16,11 @@ from pathlib import Path
 
 _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 REGISTRY_F = _DIR / "账校准登记表.tsv"
-HEADER = ["书", "ws", "册", "粒度", "键", "状态", "原因", "解除条件", "来源"]
-BLOCKING = frozenset({"已知错位", "换图待核", "单格错位", "整册停"})   # 这些状态拦落字（任何来源任何级别）
+HEADER = ["书", "ws", "册", "粒度", "键", "状态", "原因", "解除条件", "来源", "登记时间", "登记方"]
+#: 状态值固定（GM2 12-27）：不认识的值读表时报错，不静默当成不拦。放行性质的表（已按页核过册、框几何不同页）不进本表。
+STATES = ("已知错位", "换图待核", "单格错位", "整册停")
+BLOCKING = frozenset(STATES)                      # 本表的状态都拦落字（任何来源任何级别）
+MIGRATED_AT, MIGRATED_BY = "2026-12-27", "GM4(迁移自旧名单)"
 RELEASE = {"已知错位": "该页账修好并经 GM2／CV4 核过后撤行", "换图待核": "CV0 核对记录到位后撤行"}
 
 
@@ -44,13 +47,13 @@ def build_from_legacy(d: Path = _DIR) -> list[list[str]]:
     """旧三份名单（停落名单-页、停落名单-u、换图待核）→ 登记表行（去重、排序稳定）。"""
     out = []
     for c in _rows(d / "停落名单-页.tsv", 4):
-        out.append([c[0], c[1], _vol(c[2]), "页", str(int(c[3])), "已知错位", c[4] if len(c) > 4 else "", RELEASE["已知错位"], "停落名单-页.tsv"])
+        out.append([c[0], c[1], _vol(c[2]), "页", str(int(c[3])), "已知错位", c[4] if len(c) > 4 else "", RELEASE["已知错位"], "停落名单-页.tsv", MIGRATED_AT, MIGRATED_BY])
     for c in _rows(d / "换图待核.tsv", 4):
-        out.append([c[0], c[1], _vol(c[2]), "页", str(int(c[3])), "换图待核", c[4] if len(c) > 4 else "", RELEASE["换图待核"], "换图待核.tsv"])
+        out.append([c[0], c[1], _vol(c[2]), "页", str(int(c[3])), "换图待核", c[4] if len(c) > 4 else "", RELEASE["换图待核"], "换图待核.tsv", MIGRATED_AT, MIGRATED_BY])
     for c in _rows(d / "停落名单-u.tsv", 5):
         why = f"书文格{c[3]} 书文字{c[5] if len(c) > 5 else ''} 账字{c[6] if len(c) > 6 else ''}"
-        out.append([c[0], c[1], _vol(c[2]), "u", str(int(c[4])), "已知错位", why, RELEASE["已知错位"], "停落名单-u.tsv"])
-    return out
+        out.append([c[0], c[1], _vol(c[2]), "u", str(int(c[4])), "已知错位", why, RELEASE["已知错位"], "停落名单-u.tsv", MIGRATED_AT, MIGRATED_BY])
+    return out        # 同一页允许多行（原因不同、解除条件不同，GM2 12-27）：主键＝书、册、粒度、键、原因；全部原因解除这页才放开，计数按键去重
 
 
 def write(rows: list[list[str]], path: Path = REGISTRY_F) -> None:
@@ -62,8 +65,8 @@ def load(path: Path = REGISTRY_F) -> tuple[set, set]:
     """登记表 → (页集合 {(ws,册,页)}, u集合 {(ws,册,u)})，与 land_stop.load() 同形；只取 BLOCKING 状态的行。"""
     pages, us = set(), set()
     for c in _rows(path, len(HEADER)):
-        if c[5] not in BLOCKING:
-            continue
+        if c[5] not in STATES:
+            raise ValueError(f"账校准登记表有不认识的状态「{c[5]}」（键 {c[1]}/{c[2]}/{c[4]}）；认识：{'、'.join(STATES)}")
         (pages if c[3] == "页" else us).add((c[1], _vol(c[2]), int(c[4])))
     return pages, us
 

@@ -18,10 +18,24 @@ def test_registry_parity_and_blocking_states(tmp_path):
     assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"])
 
 
-def test_non_blocking_state_does_not_block(tmp_path):
+def test_unknown_state_is_error_not_silent(tmp_path):
+    import pytest
     reg = tmp_path / "r.tsv"
-    A.write([["汉书", "988g89tszv", "1", "页", "9", "已核对", "", "", "x"]], reg)
-    assert A.load(reg) == (set(), set())
+    A.write([["汉书", "988g89tszv", "1", "页", "9", "已核对", "", "", "x", "d", "w"]], reg)
+    with pytest.raises(ValueError):
+        A.load(reg)
+
+
+def test_same_page_two_reasons_stays_blocked_until_all_released(tmp_path):
+    _w(tmp_path, "停落名单-页.tsv", ["书\tws\t册\t页\t原因", "汉书\t988g89tszv\t33\t128\t错位"])
+    _w(tmp_path, "换图待核.tsv", ["书\tws\t册\t页\t原因", "汉书\t988g89tszv\t33\t128\t换图"])
+    rows = A.build_from_legacy(tmp_path)
+    assert len(rows) == 2                                   # 两个原因两行，不去重
+    reg = tmp_path / "r.tsv"
+    A.write(rows[:1], reg)                                  # 撤掉一行
+    assert A.load(reg)[0] == {("988g89tszv", "33", 128)}    # 这页仍停
+    A.write([], reg)
+    assert A.load(reg) == (set(), set())                    # 全撤才放开
 
 
 def test_committed_registry_matches_legacy_lists():
