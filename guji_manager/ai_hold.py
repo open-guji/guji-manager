@@ -1378,15 +1378,13 @@ _QUOTE_RE = _re.compile(r"「[^」]{4,}」")
 
 
 def wenyi_overwrite_books() -> frozenset:
-    """开了「AI 文意改书文已有字」的书（按书配置，缺省空＝没有书开）：书性质表＋规则表（行为 ai.overwrite_wenyi）；
-    env ``GUJI_AI_OVERWRITE_WENYI_BOOKS=书id,书id`` 整个替换（空串＝全关）。书 id 与 land-web 传给闸的 ``book`` 同口径（工作区书号）。
+    """开了「AI 文意改书文已有字」的书（按书配置，缺省空＝没有书开）：书性质表＋规则表（行为 ai.overwrite_wenyi）。
+    书 id 与 land-web 传给闸的 ``book`` 同口径（工作区书号）。
     用户 12-24 只答了「含义不同的形近字、AI 文意很有把握、和整理本不同」，没明说可改掉书文已有的字——要用户在 GUJI-886 明确后才开（协调者 12-25）。"""
     import os
-    env = os.environ.get("GUJI_AI_OVERWRITE_WENYI_BOOKS")
-    if env is not None:
-        return frozenset(x.strip() for x in env.split(",") if x.strip())
     try:
-        from .cand_gate import _policy_books
+        from .cand_gate import _policy_books, no_env_override
+        no_env_override("GUJI_AI_OVERWRITE_WENYI_BOOKS")
         return frozenset(_policy_books("ai.overwrite_wenyi"))
     except Exception:  # noqa: BLE001
         return frozenset()

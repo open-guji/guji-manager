@@ -275,7 +275,8 @@ def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
     assert not called and "暂缓表" in capsys.readouterr().out
     assert OL.auto_land_held(str(ws))
     monkeypatch.setenv("GUJI_AUTO_LAND_HOLD", "-98y4ks162q")
-    assert OL.auto_land_held(str(ws)) is None
+    with pytest.raises(SystemExit):
+        OL.auto_land_held(str(ws))
     (ws / "workspace.yaml").write_text("id: 988g25ri0x\n", encoding="utf-8")
     monkeypatch.delenv("GUJI_AUTO_LAND_HOLD")
     assert OL.auto_land_held(str(ws))

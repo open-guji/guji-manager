@@ -315,11 +315,10 @@ def test_coord_tier_per_book(monkeypatch):
     assert G.ref_policy_hold("予", "予", "read_error", HS).startswith("ref_read_error")
     assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=HS) is None
     assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=SGZ).startswith("ref_coord_only")
-    # 环境变量整个替换名单；空串＝全严
-    monkeypatch.setenv("GUJI_COORD_RELAX", "")
-    assert not G.coord_relaxed(HS)
+    # 环境变量覆盖已取消：设了就拒绝
     monkeypatch.setenv("GUJI_COORD_RELAX", SGZ)
-    assert G.coord_relaxed(SGZ) and not G.coord_relaxed(HS)
+    with pytest.raises(SystemExit):
+        G.coord_relaxed(HS)
 
 
 def test_coord_tier_config_packaged():
@@ -379,7 +378,7 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
 def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
     monkeypatch.delenv("GUJI_REF_ONLY", raising=False)
     monkeypatch.setenv("GUJI_REF_DIFF", "0")
-    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "WYGBOOK")
+    monkeypatch.setattr(G, "_policy_books", lambda k: {"WYGBOOK"} if k == "ref.release_only_same" else set())
     monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳")])
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK").startswith("ref_differs")   # 名单内的书全局关着也按严
     assert G.ref_policy_hold("唐", "正", "chars", "OTHER") is None                          # 名单外照全局开关（缺省关）
@@ -388,7 +387,7 @@ def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己已巳") is None
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己唐").startswith("ref_empty")
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", None).startswith("ref_empty")
-    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "")
+    monkeypatch.setattr(G, "_policy_books", lambda k: set())
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK") is None
 
 

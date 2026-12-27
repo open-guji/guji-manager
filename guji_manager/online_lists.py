@@ -236,7 +236,7 @@ def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
 
 
 def auto_land_held(ws: str | None) -> str | None:
-    """工作区在「标 main 不自动 land」暂缓表里就返回原因（书性质表＋规则表（行为 land.auto_hold）；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
+    """工作区在「标 main 不自动 land」暂缓表里就返回原因（书性质表＋规则表（行为 land.auto_hold））。"""
     import json
     from pathlib import Path
     wid = ""
@@ -260,11 +260,8 @@ def auto_land_held(ws: str | None) -> str | None:
     except (OSError, ValueError) as e:
         # 暂缓表读不到（安装包缺 config/book_traits.json／book_rules.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
         return f"config/book_traits.json／book_rules.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
-    for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
-        if tok.startswith("-"):
-            hold.pop(tok[1:], None)
-        else:
-            hold[tok] = "GUJI_AUTO_LAND_HOLD"
+    if os.environ.get("GUJI_AUTO_LAND_HOLD") is not None:
+        raise SystemExit("GUJI_AUTO_LAND_HOLD 已取消：暂缓只由性质表／账校准登记表决定（要放行请改登记表）")
     if wid in hold:
         return hold[wid]
     # 按发布状态判：书文仓里没有这本书的目录＝没发布过（全上古文 GUJI-862 就是不推 book-text），缺省不自动 land；
@@ -296,7 +293,7 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
             return
         why = auto_land_held(ws)
         if why:
-            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑，或设 GUJI_AUTO_LAND_HOLD=-<工作区号> 放行）")
+            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑）")
             return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
