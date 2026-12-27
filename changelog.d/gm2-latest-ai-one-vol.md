@@ -1,0 +1,1 @@
+- `launch.v01.latest_ai_confirms`／`human_ruled_u`：传入的行含多个册就直接报错（u 每册各自编号，多册混进来会跨册撞号、误挡或漏挡）；现有两处调用（swap `load_ai_hold`、v0.1 首发）本来就按册取，9 本书实读核过无多册。
