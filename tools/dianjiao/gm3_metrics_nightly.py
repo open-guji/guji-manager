@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import os
 import json
 import sys
 import tempfile
@@ -158,8 +159,9 @@ def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: 
             for k in ("land_root", "book_text_url", "hold_file"):
                 if getattr(a, k, None):
                     argv += ["--" + k.replace("_", "-"), str(getattr(a, k))]
+            env = {**os.environ, "GUJI_DATA_HOME": str(Path(a.state_dir) / "land-home")}   # compare→land_web.skeleton() 会把 <data>/.central-state.json 的 base 清空：别写到拉书配置用的 data-home（12-27 16:43Z 次日 db pull 全判「改了没推」）
             try:
-                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, env=env)
             except subprocess.TimeoutExpired:
                 failed[f"{ws}:land"] = f"超时 {timeout_s}s"
                 continue
@@ -271,6 +273,13 @@ def fetch_book_config(ws: str, state: Path) -> str | None:
     import os
     # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
     os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
+    import shutil
+    stf = state / "data-home" / "main" / ws / ".central-state.json"
+    try:
+        if stf.is_file() and json.loads(stf.read_text(encoding="utf-8")).get("land_web_skeleton"):   # 别的步骤（land-web 骨架）把基线清空过：这个目录只是只读缓存，删了重拉
+            shutil.rmtree(stf.parent, ignore_errors=True)
+    except (OSError, ValueError):
+        shutil.rmtree(stf.parent, ignore_errors=True)
     wsd = state / "ws" / ws
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")

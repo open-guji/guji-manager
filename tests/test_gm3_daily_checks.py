@@ -156,3 +156,17 @@ def test_whole_batch_not_gold_not_owner_click():
     r = {"level": "human", "submitted_by": "anon:sheldon", "batch": "H-ZM-artifact-fgh-1225b", "extra": {}}
     assert H.gold_excluded(r).startswith("W")
     assert H.gold_excluded({**r, "batch": "H-other"}) is None
+
+
+def test_fetch_book_config_drops_skeleton_state(tmp_path, monkeypatch):
+    import json, sys, types
+    import gm3_metrics_nightly as N
+    d = tmp_path / "data-home" / "main" / "w"
+    d.mkdir(parents=True)
+    (d / "x.yaml").write_text("a")
+    (d / ".central-state.json").write_text(json.dumps({"base": {}, "land_web_skeleton": True}))
+    cli = types.ModuleType("guji_manager.cli_db")
+    cli.only_workspace = lambda *a, **k: None
+    monkeypatch.setitem(sys.modules, "guji_manager.cli_db", cli)
+    N.fetch_book_config("w", tmp_path)
+    assert not (d / "x.yaml").exists()      # 骨架清过基线的缓存目录被删，重拉
