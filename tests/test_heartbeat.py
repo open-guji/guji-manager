@@ -33,14 +33,9 @@ def test_failure_never_raises(capsys):
 
 
 def test_no_token_does_not_exit(monkeypatch, capsys):
-    monkeypatch.delenv("GUJI_HEARTBEAT", raising=False)
     monkeypatch.setattr("guji_manager.jobs.d1.connect", lambda *a, **k: (_ for _ in ()).throw(SystemExit("要令牌")))
     assert H.heartbeat("x", "y") is False
-
-
-def test_switch_off(monkeypatch):
-    monkeypatch.setenv("GUJI_HEARTBEAT", "0")
-    assert H.heartbeat("x", "y", conn=object()) is False
+    assert "要令牌" in capsys.readouterr().err         # 缺令牌也要有一行告警
 
 
 def test_settle_beat_text_and_never_blocks(monkeypatch):
