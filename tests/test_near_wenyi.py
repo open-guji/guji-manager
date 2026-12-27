@@ -279,3 +279,12 @@ def test_near_wenyi_reads_no_central_db_scan():
         assert "pending_current" not in code and "pending_items" not in code
         assert " LIKE " not in code.upper().replace("UNLIKE", "")
     assert "rows_page" in inspect.getsource(N.cmd_recheck)
+
+
+def test_release_no_apply_does_not_release_landing():
+    """解除 near_wenyi.no_apply 只管 near-wenyi 命令自己的 --apply；land-web 落 AI 字另有「批须已复核」闸（GM2 12-27，WYG 只同意子集）。
+    汉书、后汉书的近形批没登已复核批，其余格不会被自动落；要落子集须另起小批名＋单独登记，不动这些批。"""
+    from guji_manager.ai_hold import is_reviewed
+    for ws, b in (("988g25ri0x", "R-hhs-near-wenyi-1215"), ("988g89tszv", "R-hs-yiyi-1215"), ("988g89tszv", "R-hs-pairs-1215")):
+        assert not is_reviewed(ws, b), f"{ws} {b} 被登成已复核批了：这会把整批（不止 WYG 同意的子集）放开，先找 GM2／WYG"
+    assert not N.no_apply_reason("988g25ri0x")
