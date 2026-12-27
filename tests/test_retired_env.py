@@ -23,3 +23,30 @@ def test_retired_vars_raise(monkeypatch, name, call):
     with pytest.raises(SystemExit) as e:
         call()
     assert name in str(e.value)
+
+
+def test_retired_names_appear_only_in_reject_calls():
+    """已退役的变量名（tests/data/env_registry.json 的 retired）在代码里只许出现在「拒绝处」（并入 GM3 的 test_no_new_env_switches，12-27）。
+    拒绝处＝名字作首参传给名含 reject／no_env_override 的函数，或前后 4 行内有 raise／SystemExit／reject／退役 字样（读到就报错的写法）。"""
+    import ast
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    retired = set(json.loads((root / "tests" / "data" / "env_registry.json").read_text(encoding="utf-8")).get("retired") or [])
+    assert retired
+    marks = ("raise", "SystemExit", "reject", "退役", "no_env_override", "sys.exit")
+    bad = []
+    for d in ("guji_manager", "scripts", "tools"):
+        for p in (root / d).rglob("*.py"):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            lines = text.splitlines()
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in retired:
+                    ctx = "\n".join(lines[max(0, n.lineno - 5): n.lineno + 4])
+                    if not any(m in ctx for m in marks):
+                        bad.append(f"{p.relative_to(root)}:{n.lineno} {n.value}")
+    assert not bad, "已退役变量出现在拒绝处以外的地方：" + "；".join(bad)

@@ -517,5 +517,19 @@
   "guji_manager/land_gate.py:GUJI_SWAP_",
   "guji_manager/resources.py:GUJI_",
   "guji_manager/waive.py:GUJI_"
- ]
+ ],
+ "retired": [
+  "GUJI_AI_OVERWRITE_WENYI_BOOKS",
+  "GUJI_AUTO_LAND_HOLD",
+  "GUJI_COORD_RELAX",
+  "GUJI_JOBS_SKIP_ML_CHECK",
+  "GUJI_NO_MERGE_PAGES",
+  "GUJI_REF_DIFF_OFF_BOOKS",
+  "GUJI_REF_ONLY_BOOKS",
+  "GUJI_SEG_ALLOW_INCOMPLETE",
+  "GUJI_SEG_ALLOW_NO_IMAGE",
+  "GUJI_SETTLE_SKIP_FILE",
+  "GUJI_UID_SYNC_ALLOW_RETIRE"
+ ],
+ "_retired说明": "已取消的环境变量：代码里只许出现在「设了就报错」的拒绝处，不许再读取其值。"
 }
