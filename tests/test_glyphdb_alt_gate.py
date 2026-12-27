@@ -125,9 +125,9 @@ def test_cells_drift_but_bound_not_skipped():
 
 def test_table_col_held_not_in_lib(db, monkeypatch):
     _resolver(monkeypatch, False)
-    key = f"{BOOK}:1:100101:1"
+    key = f"{BOOK}:1:1010101:1"
     e = make_event("b", 1, "confirm", EventTarget(step="seed_admit", unit="cell", key=key, book=BOOK,
-                                                  page=1, col=100101, slot=1),
+                                                  page=1, col=1010101, slot=1),
                    {"v": "confirm", "shape": "第"}, ts="2026-12-22T00:00:00Z")
     r = glyphdb_admit([(e, None)], db_path=str(db))
     assert r.table_hold == 1 and r.table_hold_keys == [key] and r.no_lib == 1 and _n(db) == 0
