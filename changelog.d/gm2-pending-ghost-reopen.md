@@ -1,2 +1,3 @@
 - 待审条目：只改候选／框／戳的写入（`cands`、`edit`、`frame`、`restamp`、`machine:*` 等，不含 reopen）不再把已 resolved／closed／withdrawn 的卡写回 open：`workcopy._merge_items` 合并时状态以库里现行行为准（殿本 13 张被 12-24 补候选字脚本的旧副本悄悄复活）。明确的 add／reopen／restore 照旧能重开。
 - 对账 `open_run_start`：关过之后冒出的这类「幽灵重开」行不当作新一轮开卡，旧裁定不再被误判成早于开卡而一直开着。
+- 对账：人／书线用 add／reopen／restore 主动重开的卡（`by` 不是对账、管线、收单）算「请选定」卡，开卡之前的旧裁定不再关它（汉书 01 十张重开后不会又被旧裁定关掉）。

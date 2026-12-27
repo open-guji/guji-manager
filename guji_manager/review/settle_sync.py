@@ -116,8 +116,38 @@ def open_run_start(history: list[dict]) -> str | None:
 MACHINE_SRC = ("pipeline", "land:", "pack:", "rev:", "import:", "script:lib_text_check")
 
 
+#: 这些 `by` 写的重开不是人主动开的：对账自己、管线、收单脚本。
+MACHINE_BY = ("settle-sync", "pipeline", "machine", "land", "collect", "script:lib_text_check")
+REOPEN_OPS = ("add", "reopen", "restore")
+
+
+def reopened_by_hand(history: list[dict] | None) -> bool:
+    """这一段 open 是不是**人／书线主动重开**的：关过（resolved／closed／withdrawn）之后，由 add／reopen／restore 开回来，
+    写的人（`by`）不是对账、管线、收单这类机器。重开本身就表示「旧裁定不算数」，对账不许再用开卡之前的裁定关它
+    （汉书 01 十张，汉书线 12-27 用 0.8.195 重开）。"""
+    if not history:
+        return False
+    start = None
+    for i, r in enumerate(history):
+        if r.get("state") == "open":
+            if start is None:
+                start = i
+        else:
+            start = None
+    if not start:
+        return False
+    r = history[start]
+    if history[start - 1].get("state") == "open" or r.get("op") not in REOPEN_OPS:
+        return False
+    by = str(r.get("by") or r.get("actor") or "")
+    return bool(by) and not by.startswith(MACHINE_BY)
+
+
 def is_ask_card(it: dict, history: list[dict] | None = None) -> bool:
-    """书线有意开的「请选定」卡：待审原因在 ASK_REASONS，或首版来源是人／书线主动开的（不是机器来源）。"""
+    """书线有意开的「请选定」卡：待审原因在 ASK_REASONS，或首版来源是人／书线主动开的（不是机器来源），
+    或这一段 open 是人主动重开的。"""
+    if reopened_by_hand(history):
+        return True
     doc = it.get("doc") or {}
     reason = doc.get("pending_reason") or doc.get("reason") or it.get("reason") or it.get("pending_reason")
     if reason in ASK_REASONS:
