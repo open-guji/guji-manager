@@ -527,8 +527,11 @@ def skip_items(path: Path | None = None) -> frozenset:
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
-         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None) -> list[dict]:
+         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None, ai_text_of=None, ai_same=None, ai_check: bool = False) -> list[dict]:
     """要标 resolved 的条目。
+
+    ai_check（GUJI-886，GM2 12-27）：真时，AI 级带字的确认事件只有「书文这格现字（过码位归一 ai_same）＝事件字」才算落定、才关卡——被 ai_overwrite_hold 挡下（留现字）的、
+    没落进书文的、读不到书文的都不算，卡继续开着（stats["ai_unlanded"] 记条目 id → 原因）。人裁、读者票、用户点头例外、□ 补字落了的都不受影响。
 
     items：条目当前版本（`ItemStore.items.values()`，要有 id、u、cell、state、doc；`vol` 取 `item["vol"]`，缺则看调用方塞的 `_vol`）；
     events：已过 `levels.settles_cell` 的事件摘要 `{id, u, key, ts}`；
@@ -563,6 +566,15 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             why_open(f"该 u 的落定裁定 {n_u} 条，格键都对不上 {vol}:{it['cell']}" if n_u else "该 u 在决定表里没有已确认的落定裁定")
         if hits:
             def _gate(e):
+                if ai_check and e.get("lv") == "ai" and not e.get("nod") and e.get("v") == "confirm" and e.get("shape"):
+                    _c = ai_text_of(dict(it, _vol=vol)) if ai_text_of else None
+                    _cur = (_c or {}).get("c") if isinstance(_c, dict) else None
+                    _sh = str(e.get("shape"))
+                    if not (_cur and (_cur == _sh or (ai_same is not None and ai_same(_cur, _sh)))):
+                        _why = "AI 事件字没写进书文（读不到书文／现字≠AI 字，含被「AI 不改书文现字」挡下的）：不算落定，卡留开"
+                        if stats is not None:
+                            stats.setdefault("ai_unlanded", {})[it["id"]] = _why
+                        return _why
                 if e.get("nod"):
                     why = nod_settle_block(it, e, hits, nod_text_of or text_of, ws)
                     if why and stats is not None:
@@ -996,6 +1008,11 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
             print(f"对账读的 book-text 检出：{_h or '读不到 commit'}（不会自动拉；请先 git pull origin dev）", file=sys.stderr)
         except Exception:  # noqa: BLE001
             pass
+    try:
+        from ..charnorm import codepoints_of as _cpo, load_norm as _ln
+        _ai_same = _ln(None, _cpo(data, "")).same        # 码位归一：戶／戸 这类按同字比，免得关不掉
+    except Exception:  # noqa: BLE001 —— 读不到码位表：字面比（更严，宁留卡开）
+        _ai_same = None
     nu_ok = make_nu_text_ok(_bt_root(), book_text_reader(_bt_root())) if _bt_root() else None
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
@@ -1006,7 +1023,8 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(_bt_root()) if _bt_root() else None)))
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(_bt_root()) if _bt_root() else None)),
+                   ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
