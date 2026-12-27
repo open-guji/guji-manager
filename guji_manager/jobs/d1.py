@@ -11,6 +11,7 @@
   再去掉 ``jobs.`` 前缀；结果按列名还原成 Python 值（时间 → datetime、JSON → dict/list、布尔 → bool）。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import contextlib
 import datetime as _dt
@@ -135,7 +136,7 @@ class Cursor:
 #: 在 ``GUJI_JOBS_SLOW_LOG``（缺省 ~/.guji-jobs-slow.log）记一行 JSON：时间、读／写、语句头（前 80 字、空白合并、**不含参数与令牌**）、
 #: 条数、耗时、Worker 回报的 duration／rows_read／rows_written（Worker 带 meta 才有）。0 关。
 SLOW_S = float(os.environ.get("GUJI_JOBS_SLOW_S", "3"))
-SLOW_ROWS = int(os.environ.get("GUJI_JOBS_SLOW_ROWS", "20000"))
+SLOW_ROWS = _res.get("JOBS_SLOW_ROWS")
 
 
 def _slow_log(kind: str, stmts: list[str], secs: float, meta: dict | None) -> None:

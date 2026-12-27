@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 from . import waive as _waive
+from guji_manager import resources as _res
 
 import argparse
 import copy
@@ -416,7 +417,7 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
         time.sleep(20)
 
 
-MIN_FREE_GB = float(os.environ.get("GUJI_LAND_MIN_FREE_GB", "3"))   # 补拉原图＋字块缓存前至少要有这么多空盘
+MIN_FREE_GB = _res.get("LAND_MIN_FREE_GB")   # 补拉原图＋字块缓存前至少要有这么多空盘
 WARM_TIMEOUT = 3600      # source pull／cache warm 每步最多等这么久，超时清楚报错、不整趟退出
 ALT_TIMEOUT = 900        # 每册 audit alt 最多等这么久，出不来快速告警，别拖整趟
 
