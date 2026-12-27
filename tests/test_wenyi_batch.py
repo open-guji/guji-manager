@@ -323,3 +323,13 @@ def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
     assert M.main(argv) == 0
     t = out.read_text(encoding="utf-8")
     assert "先有过人裁" in t and "\t論\t" not in t
+def test_check_outbound_rejects_leaks_but_not_book_text():
+    """拒发检查（0.8.200）：候选或提示词里出现字段名／「整理本」「机器首选」必须拒；书文上下文里的同名词不误伤。"""
+    from guji_manager import wenyi_batch as W
+    ok = [(0, {"vol": "001", "cell": "3:4:5", "cand": "己已巳", "L": "按整理本", "R": "machine 之说"})]
+    assert W.check_outbound(W._prompt(5), ok) == []
+    bad = [(1, {"vol": "001", "cell": "3:4:6", "cand": "己已巳 machine=已", "L": "", "R": ""}),
+           (2, {"vol": "001", "cell": "3:4:7", "cand": "机器首选：已", "L": "", "R": ""})]
+    out = W.check_outbound(W._prompt(5), bad)
+    assert len(out) == 2 and "3:4:6" in out[0] and "3:4:7" in out[1]
+    assert W.check_outbound("请参考 lib_top 字", ok)
