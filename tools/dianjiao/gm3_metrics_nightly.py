@@ -384,6 +384,9 @@ def carve_for(specs: list[str], ws: str) -> str | None:
     return None
 
 
+CONFIG_WARN: dict[str, str] = {}      # 书配置只拉到一部分的书（不算失败，但要让人看见）
+
+
 def fetch_book_config(ws: str, state: Path, home: str = "data-home") -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
@@ -401,7 +404,15 @@ def fetch_book_config(ws: str, state: Path, home: str = "data-home") -> str | No
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     # 进程内调 manager 的只读拉取（不依赖 PATH 里有 guji：systemd 环境里没有，12-22 10:30Z 首次定时因此失败）
     from guji_manager.cli_db import only_workspace
-    only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
+    try:
+        only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ != "MaterializeError":
+            raise
+        # 中心库里个别 books/<册>.yaml 登记的 sha 和内容对不上（12-27 全唐文 books/121–123 等 5 个）：整批拉不下来。
+        # 退一步只拉 config/ 两个文件，不让一本书整个夜跑失败；坏的册 yaml 记进 CONFIG_WARN（RUN_STATUS.detail.warn），交库的负责人修。
+        CONFIG_WARN[ws] = f"books/ 还原后 sha 不符，只拉了 config/（{str(e)[:160]}）"
+        only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml"])
     home = Path(os.environ["GUJI_DATA_HOME"])
     d = home / "main" / ws
     return str(d) if d.is_dir() else None
@@ -497,7 +508,7 @@ def run(a, client=None) -> int:
     ok = not failed
     status = {"ts": ts, "tag": "FLEET.ALL.ALL.GM3L.RUN_STATUS", "value": 1 if ok else 0, "n": len(a.ws),
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
-              "detail": {"failed": failed, "pulled": pulled, "rows": len(rows_out)}}
+              "detail": {"failed": failed, "warn": CONFIG_WARN, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
     if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
         try:
@@ -510,7 +521,7 @@ def run(a, client=None) -> int:
     # 同日已有成功文件时失败行另存 .failed.jsonl，当天主文件仍是 RUN_STATUS=1，这时看这份就知道退出 1 的原因
     try:
         (out_dir / f"{la_date(now)}.last-run.json").write_text(json.dumps(
-            {"ts": ts, "exit": 0 if ok else 1, "file": path.name, "failed": failed, "rows": len(rows_out)}, ensure_ascii=False, indent=1), encoding="utf-8")
+            {"ts": ts, "exit": 0 if ok else 1, "file": path.name, "failed": failed, "warn": CONFIG_WARN, "rows": len(rows_out)}, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
         pass
     print(f"{'✓' if ok else '✗'} {path}：{len(rows_out)} 行；失败 {failed or '无'}", file=sys.stderr)
