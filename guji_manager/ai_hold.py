@@ -330,13 +330,15 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
             variants = frozenset()
     if any(frozenset((ch, x)) in variants for x in others):
         return False, "与其他候选互为异体，须看图"
-    if ref and ch == ref and ref not in _PLACEHOLDERS:
-        return True, "AI 字＝整理本字"
-    if mach and ch == mach and mach not in _PLACEHOLDERS:
-        if any(frozenset((ch, x)) in EASY_CONFUSED_PAIRS for x in others):
-            return False, "只有机器首选相同，且属易混对，不算第二证据"
-        return True, "AI 字＝机器首选"
-    return False, "没有第二证据（AI 字既不是整理本字也不是机器首选）"
+    # §25（CV0 12-25，用户 GUJI-817）：整理本同字之外，还要「文意两路都高把握同字、非专名」成立（glyph_wenyi 通道上面已处理）；
+    # 「剔刻例后字形库首选仍同字且领先≥0.02」载荷里没有这几项数据，查不到就按不放（GM3 12-27，0.8.199）。只凭整理本／机器首选同字不放。
+    if not (ref and ch == ref and ref not in _PLACEHOLDERS):
+        return False, "没有第二证据（AI 字不是整理本字）"
+    routes = p.get("routes") or []
+    if p.get("basis") == "wenyi_2lu" and isinstance(routes, list) and len(routes) >= 2 and all(
+            isinstance(q, dict) and q.get("char") == ch and q.get("conf") == "high" and not q.get("both") and not q.get("isname") for q in routes[:2]):
+        return True, "AI 字＝整理本字，且文意两路高把握同字（§25）"
+    return False, "只有整理本同字，缺 §25 第二证据（文意两路高把握同字，或字形领先≥0.02——载荷查不到）"
 
 
 # ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──
