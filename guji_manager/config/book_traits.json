@@ -378,6 +378,11 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "write.lock": {
+     "value": "人工写库锁",
+     "source": "ai-team domain/殿本/写库锁.md（ZM 约定：写殿本待审清单前手工取锁，唯一写库方是 ZM）",
+     "date": "2026-12-27"
     }
    }
   },

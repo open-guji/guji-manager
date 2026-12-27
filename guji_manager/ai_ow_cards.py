@@ -23,10 +23,16 @@ from typing import Callable
 
 SRC = "script:ai-ow-held"
 CAP_PER_BOOK = 30
-DIANBEN = "96mid1ogzk"
-#: 有人工写库锁、不自动开卡的书（只出计划）
-MANUAL_LOCK_WS = frozenset({DIANBEN})
 _NOTE_RE = re.compile(r"→「(.)」")
+
+
+def manual_lock(ws: str) -> bool:
+    """这本书有人工写库锁（书性质 write.lock → 行为 cards.manual_lock）：只出计划不自动开。读不到性质表按有锁（宁缺勿盖）。"""
+    try:
+        from .book_policy import behavior
+        return bool(behavior(ws).get("cards.manual_lock"))
+    except (OSError, ValueError):
+        return True
 
 
 def _note(h: dict) -> str:
@@ -135,8 +141,8 @@ def run(ws: str, text_id: str, held: list[dict], root: Path, *, apply: bool = Fa
     if res["alarm"]:
         print(f"⚠⚠ AI 不改现字挂待审：{ws} 本轮要新开 {len(res['plan']['open']) + res['plan']['over_cap']} 张，超过每轮上限 {cap}，"
               f"多半是出了问题（先查为什么一下涌来这么多），超出的 {res['plan']['over_cap']} 张不开", file=sys.stderr)
-    if not apply or ws in MANUAL_LOCK_WS:
-        res["manual"] = ws in MANUAL_LOCK_WS and apply
+    if not apply or manual_lock(ws):
+        res["manual"] = manual_lock(ws) and apply
         return res
     res["applied"] = _apply(ws, text_id, res["plan"], wsd, home, items)
     return res
@@ -179,7 +185,7 @@ def _apply(ws: str, text_id: str, pl: dict, wsd: Path, home: Path, items: dict) 
     touched: dict[str, str] = {}
     for h in pl["open"]:
         vol = str(h["vol"])
-        nm = vol.zfill(2) if ws == DIANBEN else vol.zfill(3)
+        nm = vol
         r = sh("pending", "add", nm, h["a"], "-w", str(wsd), "--text-id", text_id, "--chapter", nm.zfill(3), "--recheck", "--recheck-intent", "ask_again",
                "--note", _note(h), "--src", SRC, *([f"--expect-u", f"{h['a']}={h['u']}"] if h.get("u") is not None else []),
                "--cand", h["cur"], "--cand", h["new"], "--cand-by", f"AI 不改书文现字：书文现字＋AI 字（批 {h.get('batch') or '?'}）")
