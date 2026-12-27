@@ -42,7 +42,8 @@ env:
   GUJI_LAND_STOP_AB_OK: "1"   # 同 land-web
   GUJI_DB_NO_GLYPH: "1"   # 12-24 GM2 急件：汉书 26/52、史記、康熙整簇点选的册，not_gold 修好（GM2 通知版本号）前不让事件消费进字形库；db push/sync 一概不碰字形库。恢复=GM2 通知新版本后去掉这行
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
-  CV_TAG: v0.10.69
+  CV_TAG: v0.12.44   # 12-27 用户「不用确认」：0.10.69→0.12.44；退路＝改回 v0.10.69（MANAGER_TAG 不动）
+  GUJI_CTX_MODEL_REQUIRED: "1"   # 文意模型闸：缺模型就红，不放行
   GUJI_AI_HOLD_GUARD: "on"   # 0.8.154 起 manager 自带删行闸缺省关（协调者定，等 c39a0fe9／50b1562d 登记）；我们这边保持开，强度不降（GM4 12-25）
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
@@ -114,6 +115,8 @@ jobs:
         run: |
           pip install -e guji-manager -e "open-guji-cv"
           python -c "import scipy, cv2"
+      - name: 取文意模型（47 MB，失败即红）
+        run: guji model fetch
       - name: 取停落名单（manager dev，运行时；取不到则四本整本不落）
         env:
           GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
