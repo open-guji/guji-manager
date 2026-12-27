@@ -99,3 +99,37 @@ def test_land_web_reads_evidence_from_extra():
     # c78bf337 起：别的 basis 也把 extra 顶层证据并进 _ev.p（同名键以 _ev.p 为准）；_ev.p 的 level 不被顶层覆盖
     other = json.loads(pj({**top, **ev, "basis": "wenyi_mixed"}))
     assert other["ctx"] == top["ctx"] and other["level"] == "ai"
+
+
+# ---- 12-27 GM4 复核：守住「只放不同义形近字、文意高把握」的前提，每种一个测试 ----
+def test_variant_with_any_candidate_blocks():
+    """同义异体要和所有候选逐一核，不只 machine／ref。"""
+    p = {**OK, "shape": "户", "machine": "户", "ref": "户", "cand": "户戸天", "vision_reads": [], "wenyi": {"char": "户", "conf": "high"}}
+    assert "异体" in glyph_wenyi_problem(p)
+
+
+def test_registered_mixed_group_not_released_here(monkeypatch):
+    from guji_manager import cand_gate
+    monkeypatch.setattr(cand_gate, "mixed_groups", lambda book=None: [frozenset("己已巳")])
+    p = {**OK, "shape": "己", "machine": "己", "ref": "己", "cand": "己已巳", "vision_reads": [], "wenyi": {"char": "己", "conf": "high"}}
+    assert "混用字组" in glyph_wenyi_problem(p)
+    assert glyph_wenyi_problem(OK) is None            # 别的字对不受影响
+
+
+@pytest.mark.parametrize("change", [{"isname": True}, {"name": True}, {"wenyi": {"char": "矢", "conf": "high", "name": True}}])
+def test_proper_name_not_released_here(change):
+    assert "专名" in glyph_wenyi_problem({**OK, **change})
+
+
+@pytest.mark.parametrize("change", [{"both_ok": True}, {"wenyi": {"char": "矢", "conf": "high", "both_ok": True}}])
+def test_both_readings_ok_not_released_here(change):
+    assert "两读皆通" in glyph_wenyi_problem({**OK, **change})
+
+
+@pytest.mark.parametrize("routes", [
+    [{"char": "矢", "conf": "high"}, {"char": "失", "conf": "high"}],
+    [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "mid"}],
+    [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high", "both": True}],
+])
+def test_routes_disagree_not_released_here(routes):
+    assert "不一致" in glyph_wenyi_problem({**OK, "routes": routes})
