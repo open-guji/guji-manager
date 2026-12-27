@@ -8,6 +8,7 @@ D1 单库串行执行，天然不会两人同时领到一条）：
 领单、收回、收尾的查询都走部分索引（排队的、在跑的、没收尾的），不扫全表：D1 按读的行数计费。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import json
 import os
@@ -879,7 +880,7 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
 FAIL_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_FAIL_NOTIFY_MIN", "5"))
 #: 成功／取消的单同理（12-11 Book/T41：只等「名下没有排队／在跑」或「整批结束」，长期有单在队的线完成后平均晚 50–240 分钟才收到通知）：
 #: 收尾满这么多分钟就通知，同人同批这段时间收尾的合成一条。通知本身最迟再等一次通知时机（执行方收尾一条单，或空闲每 5 轮一次）。
-DONE_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_DONE_NOTIFY_MIN", "2"))
+DONE_NOTIFY_MIN = _res.get("JOBS_DONE_NOTIFY_MIN")
 
 
 _BATCH = "json_extract({t}.spec, '$.batch')"

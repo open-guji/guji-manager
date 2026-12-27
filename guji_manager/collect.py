@@ -43,6 +43,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 """
 from __future__ import annotations
 from . import waive as _waive
+from guji_manager import resources as _res
 from .products_io import decide_page_dir
 from .products_io import decide_pages, layer
 
@@ -2640,7 +2641,7 @@ def publish_and_verify(a, ws: Path, books: list[str]) -> dict:
     todo = [b for b in books if st[b] and not st[b][1].done("publish")]
     if todo:
         t = time.time()
-        minh = float(os.environ.get("GUJI_PUBLISH_MIN_HOURS", "3"))
+        minh = _res.get("PUBLISH_MIN_HOURS")
         age = last_publish_age_hours() if minh > 0 else None
         if age is not None and age < minh:
             print(f"  网站发布节流：上次 proofing-sync 在 {age:.1f} 小时前（不足 {minh:g} 小时，CDN purge 每日配额有限）；"

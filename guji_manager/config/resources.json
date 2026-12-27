@@ -1,0 +1,17 @@
+{
+  "_说明": "资源与节奏常数的唯一登记表（GM4 清开关 12-27）。值＝缺省；要临时改写同名环境变量 GUJI_<名字>（类型照缺省值）。只放『多快、多大、多久』这类不影响数据判定的常数；改变数据判定的开关不放这里（按书性质走 config/book_traits.json／book_rules.json，临时例外走例外登记）。",
+  "LAND_MIN_FREE_GB":        {"default": 3.0,   "unit": "GB",   "note": "land 补拉原图＋字块缓存前至少要有的空盘"},
+  "PUBLISH_MIN_HOURS":       {"default": 3.0,   "unit": "小时", "note": "收单发站最短间隔"},
+  "UPLOAD_BATCH_WORKERS":    {"default": 4,     "unit": "路",   "note": "R2 上传批并发"},
+  "JOBS_SLOW_S":             {"default": 3.0,   "unit": "秒",   "note": "D1 查询超过它记慢查询"},
+  "JOBS_SLOW_ROWS":          {"default": 20000, "unit": "行",   "note": "D1 查询行数超过它记大查询"},
+  "JOBS_REAP_EVERY":         {"default": 5,     "unit": "轮",   "note": "执行机每几轮回收过期租约"},
+  "JOBS_IDLE_EVERY":         {"default": 5,     "unit": "轮",   "note": "执行机空转每几轮报一次"},
+  "JOBS_FAIL_NOTIFY_MIN":    {"default": 5.0,   "unit": "分钟", "note": "失败单通知的合并等待"},
+  "JOBS_DONE_NOTIFY_MIN":    {"default": 2.0,   "unit": "分钟", "note": "完成单通知的合并等待"},
+  "JOBS_LEASE_MIN":          {"default": 4,     "unit": "分钟", "note": "领单租约时长"},
+  "JOBS_LOST_FREE":          {"default": 10,    "unit": "次",   "note": "失联不计次数的免费次数"},
+  "JOBS_BACKOFF_MIN":        {"default": 5,     "unit": "分钟", "note": "环境类失败重排后隔几分钟（×次数）"},
+  "FETCH_TIMEOUT":           {"default": 600.0, "unit": "秒",   "note": "git fetch 超时"},
+  "FETCH_MIN_FREE_GB":       {"default": 10.0,  "unit": "GB",   "note": "git fetch 前至少要有的空盘"}
+}

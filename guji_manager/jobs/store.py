@@ -7,6 +7,7 @@
 领满 `max_attempts` 次还没成就记 failed。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import json
 import os
@@ -25,7 +26,7 @@ def lost_exhausted(attempts: int, max_attempts: int, lost: int, free: int | None
     """失联后这条单的重试额度是否用完。前 `free` 次失联不计入已用次数（平台暂停，不是单子的问题）。"""
     free = LOST_FREE if free is None else free
     return attempts - min(max(lost, 0), max(free, 0)) >= max_attempts
-RETRY_BACKOFF_MIN = int(os.environ.get("GUJI_JOBS_BACKOFF_MIN", "5"))   # 环境类失败重排后隔几分钟（×次数）
+RETRY_BACKOFF_MIN = _res.get("JOBS_BACKOFF_MIN")   # 环境类失败重排后隔几分钟（×次数）
 #: 瞬时超时（中心库一时慢、几十台同时拉库读超时）：仍是环境类、换个时间再试，但不计入连续环境失败暂停；重排时间随机错峰
 TRANSIENT = "环境（瞬时）："
 TRANSIENT_DELAY_S = (120, 600)          # 随机隔 2–10 分钟

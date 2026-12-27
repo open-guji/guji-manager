@@ -7,6 +7,7 @@
 不推中心库、不标 main、不改仓库；存包只用 `--change`（缺省 job<号>）。凭据只从本进程环境取，不写进库与日志。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import hashlib
@@ -2697,7 +2698,7 @@ def _maybe_uid_checku(say=print) -> None:
 
 ENV_STREAK_PAUSE = 3
 #: D1 上空闲时每几轮领单才顺手收回过期领单、通知提交人
-IDLE_EVERY = int(os.environ.get("GUJI_JOBS_IDLE_EVERY", "5"))
+IDLE_EVERY = _res.get("JOBS_IDLE_EVERY")
 #: 连库全断时，执行方整体重试前等这么久（秒）
 CONN_RETRY_S = int(os.environ.get("GUJI_JOBS_CONN_RETRY_S") or 60)
 ENV_PAUSE_MIN = 30
