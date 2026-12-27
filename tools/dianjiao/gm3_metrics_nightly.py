@@ -127,6 +127,61 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
         if isinstance(e, KeyboardInterrupt):
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
+        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.BLANK_NO_CARD_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    return out
+
+
+BLANK = ("□", "〓", "▣")
+
+
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
+    """BLANK_NO_CARD_N（应为 0）：书文是 □、没带缺字标记（lacuna）、无人裁作答、pending_live 里没有开着的卡的格数（GM2 12-27 口径，
+    ai-team domain/GM/GM2/书文空位缺卡统计-1227）。能抓「卡被误关、字又没落」的静默丢格。detail 按册列数量与前 20 个 u。"""
+    from guji_manager import land_web as LW, decision_ai_gap as G
+    from guji_manager.decision_consume import Book
+    from guji_manager.decisions_client import DecisionsClient
+    db = LW._d1()
+    wsid = LW.ws_of(db, ws)
+    bk = Book(ws, wsid, db, root, book_text_url)
+    blanks = {}
+    for v in bk.names:
+        s_ = bk.stems.get(v)
+        f = bk.wt / LW.bt_dir(ws) / f"{s_}.char.json" if s_ else None
+        if not f or not f.exists():
+            continue
+        d = json.loads(f.read_text(encoding="utf-8"))
+        us = [c["u"] for pg in d.get("pages", []) for col in pg.get("columns", []) for c in col.get("cells", [])
+              if c.get("c") in BLANK and not c.get("lacuna") and c.get("u") is not None]
+        if us:
+            blanks[v] = us
+    by, tot = {}, sum(len(x) for x in blanks.values())
+    if blanks:
+        dc = DecisionsClient()
+        hum = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human") + G._pull(dc, wsid, "reader")
+               if G.RV.human_like(r)}
+        cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
+        for v, us in blanks.items():
+            miss = [u for u in us if (v, u) not in hum and (LW._vnorm(v), u) not in cards and (v, u) not in cards]
+            if miss:
+                by[v] = miss
+    n = sum(len(x) for x in by.values())
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.BLANK_NO_CARD_N", n, max(tot, 1), "all", "count",
+                    {"by_vol": {v: len(x) for v, x in by.items()}, "u_sample": {v: x[:20] for v, x in list(by.items())[:10]}, "blank_total": tot})]
+
+
+def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
+    """AI_OW_HELD_N：pending_live 里 src=script:ai-ow-held 且 state=open 的卡数（AI 改现字被挡、已开复审卡；GM2 manager 0.8.199 起开卡）。"""
+    from guji_manager import land_web as LW
+    db = LW._d1()
+    out = []
+    for ws in ws_list or PENDING_WS:
+        n = LW.q(db, "SELECT count(*) AS n FROM pending_live WHERE ws = ? AND state = 'open' AND src = 'script:ai-ow-held'", [ws])[0]["n"]
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OW_HELD_N", int(n), max(int(n), 1), "all", "count", {}))
     return out
 
 
@@ -371,6 +426,7 @@ def run(a, client=None) -> int:
             rows_out += land_rows(a, ts, now, failed)
             try:
                 rows_out += pending_no_reason_rows(ts)
+                rows_out += ai_ow_held_rows(ts)
             except BaseException as e:  # noqa: BLE001
                 if isinstance(e, KeyboardInterrupt):
                     raise
