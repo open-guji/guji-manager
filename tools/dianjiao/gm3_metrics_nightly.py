@@ -112,9 +112,23 @@ def due_only(ws: str, vols: dict) -> tuple[dict, int]:
     return out, dropped
 
 
+def require_book_config(ws: str, state: Path) -> str:
+    """把该书书配置拉到 land 子进程自己的数据目录（state/land-home）并确认码位表读得到；读不到抛 RuntimeError。"""
+    from guji_manager.charnorm import codepoints_of
+    cd = fetch_book_config(ws, state, "land-home")
+    if not cd or not (Path(cd) / "config").is_dir():
+        raise RuntimeError(f"{ws}：书配置目录缺失（{cd}），码位表读不到，不继续算落地／用户裁定比对")
+    if not codepoints_of(cd, None):
+        raise RuntimeError(f"{ws}：码位表是空的（{cd}/config），不继续算")
+    return cd
+
+
 def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
     from guji_manager.decision_ai_gap import compare
+    # 落地比对要读书的码位表（config/codepoints.yaml、book_defaults、册 yaml），子进程用自己的 land-home：先拉进去；
+    # 读不到就报错进 failed，不能当「0 条码位」继续算（12-27 Ops 重跑：全唐文 USER_RULING_OVERRIDDEN_N 78 条多是 戶/戸 码位假报）
+    require_book_config(ws, Path(a.state_dir))
     r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
     r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
@@ -371,13 +385,13 @@ def carve_for(specs: list[str], ws: str) -> str | None:
     return None
 
 
-def fetch_book_config(ws: str, state: Path) -> str | None:
+def fetch_book_config(ws: str, state: Path, home: str = "data-home") -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
     # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
-    os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
+    os.environ["GUJI_DATA_HOME"] = str(state / home)
     import shutil
-    stf = state / "data-home" / "main" / ws / ".central-state.json"
+    stf = state / home / "main" / ws / ".central-state.json"
     try:
         if stf.is_file() and json.loads(stf.read_text(encoding="utf-8")).get("land_web_skeleton"):   # 别的步骤（land-web 骨架）把基线清空过：这个目录只是只读缓存，删了重拉
             shutil.rmtree(stf.parent, ignore_errors=True)
