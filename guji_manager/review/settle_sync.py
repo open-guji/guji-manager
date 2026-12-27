@@ -125,7 +125,8 @@ def is_ask_card(it: dict, history: list[dict] | None = None) -> bool:
     hist = history or [it]
     first = hist[0] if hist else it
     src = str(first.get("src") or it.get("src") or "")
-    return bool(src) and not src.startswith(MACHINE_SRC)
+    # 来源为空或不认识的，按「请选定」处理（不关）：宁可多开着，也不让来路不明的卡被旧裁定关掉（GM4 12-27）
+    return not src.strip() or not src.startswith(MACHINE_SRC)
 
 
 def _ev_rank(e: dict):
