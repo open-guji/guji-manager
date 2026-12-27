@@ -214,3 +214,69 @@ def test_env_force_full_pull_flag():
     assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
     j._force_full_pull = True
     assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    root = tmp_path / "bench-cache"
+    (root / "datahome").mkdir(parents=True)
+    (root / "datahome" / "x.bin").write_bytes(b"1" * 2048)
+    (root / "work" / "b1").mkdir(parents=True)
+    (root / "work" / "b1" / "keep").write_text("k")
+    (root / "pack.tgz").write_bytes(b"2" * 1024)
+    msgs: list[str] = []
+    monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 盘够，不动
+    monkeypatch.setattr(R, "_free_gb", lambda: 12.0)
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[7]) == 0 and (root / "datahome").exists()  # 别的单在跑
+    R._bench_cache_mark_failed()
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 刚有单失败
+    old = time.time() - 25 * 3600
+    os.utime(root / R._BENCH_FAILED_MARK, (old, old))
+    freed = R._clean_bench_cache_low(msgs.append, 1, busy=[])
+    assert freed >= 3072
+    assert not (root / "datahome").exists() and not (root / "pack.tgz").exists()
+    assert (root / "work" / "b1" / "keep").exists()                          # bench 的中间目录不动
+    assert any("释放" in m for m in msgs)
+
+
+def test_self_claim_target_version():
+    """自领机目标版本名单：单机条目优先于 default；读不到、格式坏、没有值一律返回 None（跟最新 tag）。"""
+    from guji_manager.jobs import runner as R
+    assert R._target_version("cc-C-5", None)[0] is None
+    assert R._target_version("cc-C-5", "{坏")[0] is None
+    assert R._target_version("cc-C-5", "[1]")[0] is None
+    assert R._target_version("cc-C-5", '{"default": null}') == (None, "")
+    assert R._target_version("cc-C-5", '{"default": "0.8.197"}')[0] == (0, 8, 197)
+    assert R._target_version("cc-C-5", '{"default": "0.8.197", "cc-C-5": "0.8.198"}')[0] == (0, 8, 198)
+    assert R._target_version("cc-C-6", '{"default": "0.8.197", "cc-C-5": "0.8.198"}')[0] == (0, 8, 197)
+    assert R._target_version("cc-C-5", '{"default": "最新"}')[0] is None
+
+
+def test_fetch_release_picks_smaller_of_latest_and_target(monkeypatch):
+    """最新 tag 与目标版本取较小者；目标比所有 tag 都旧回退最新。"""
+    import subprocess
+    from guji_manager.jobs import runner as R
+    tags = "\n".join(f"abc\trefs/tags/v0.8.{n}" for n in (195, 196, 197, 198))
+    target = {"text": '{"default": "0.8.196"}'}
+    fetched: list[str] = []
+
+    def fake_run(cmd, **kw):
+        c = " ".join(cmd)
+        if "ls-remote" in c:
+            return subprocess.CompletedProcess(cmd, 0, tags, "")
+        if " show " in c:
+            return subprocess.CompletedProcess(cmd, 0, target["text"], "")
+        if " fetch " in c:
+            fetched.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(R.subprocess, "run", fake_run)
+    monkeypatch.setattr(R.S, "who", lambda: "cc-C-5")
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.196"
+    target["text"] = '{"default": "0.8.196", "cc-C-5": "0.8.198"}'
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"
+    target["text"] = '{"default": "0.7.1"}'
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"
+    target["text"] = ""
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"
