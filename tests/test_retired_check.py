@@ -134,6 +134,7 @@ def test_update_self_skips_while_a_job_runs(tmp_path, monkeypatch, capsys):
     from guji_manager.jobs import cli as C
     monkeypatch.setattr(R, "HOME", tmp_path)
     (tmp_path / "run-one-42.pid").write_text(str(os.getpid()))      # 本进程当「还在跑的 run-one」
+    monkeypatch.setattr(C, "_is_run_one", lambda pid, jid, f=None: C._alive(pid))
     assert C._busy_run_ones() == [42]
     monkeypatch.setattr(R, "_runner_outdated", lambda: True)
     monkeypatch.setattr(R, "_manager_outdated", lambda: True)
@@ -142,3 +143,32 @@ def test_update_self_skips_while_a_job_runs(tmp_path, monkeypatch, capsys):
     assert "#42" in capsys.readouterr().out
     (tmp_path / "run-one-42.pid").write_text("999999")               # 进程已不在：照常更新
     assert C._busy_run_ones() == []
+
+
+def test_busy_run_ones_clears_stale_pid(tmp_path, monkeypatch, capsys):
+    """pid 文件指向的进程不是 run-one（pid 被复用）或已不在：不算在跑，清掉残留（cc-B-33 #30678 拦住更新）。"""
+    import os
+    from guji_manager.jobs import cli as C, runner as R
+    monkeypatch.setattr(R, "HOME", tmp_path)
+    (tmp_path / "run-one-30678.pid").write_text(str(os.getpid()))      # 活着，但是 pytest，不是 run-one
+    (tmp_path / "run-one-30679.pid").write_text("999999")             # 不存在
+    assert C._busy_run_ones() == []
+    assert not list(tmp_path.glob("run-one-*.pid")) and "清掉残留" in capsys.readouterr().out
+    monkeypatch.setattr(C, "_alive", lambda pid: True)
+    monkeypatch.setattr(C.Path, "read_bytes", lambda self: b"python\x00-m\x00guji_manager.jobs\x00run-one\x00777\x00")
+    assert C._is_run_one(123, 777) and not C._is_run_one(123, 778)
+
+
+def test_pid_started_after_pidfile_is_stale(tmp_path, monkeypatch):
+    """pid 文件写好之后才起的同号进程（开机后 pid 被复用）不是那个 run-one。"""
+    import os
+    from guji_manager.jobs import cli as C
+    f = tmp_path / "run-one-5.pid"
+    f.write_text("123")
+    monkeypatch.setattr(C, "_alive", lambda pid: True)
+    monkeypatch.setattr(C.Path, "read_bytes", lambda self: b"python\x00run-one\x005\x00")
+    t = f.stat().st_mtime
+    monkeypatch.setattr(C, "_proc_start_ts", lambda pid: t - 100)
+    assert C._is_run_one(123, 5, f)
+    monkeypatch.setattr(C, "_proc_start_ts", lambda pid: t + 3600)
+    assert not C._is_run_one(123, 5, f)

@@ -105,6 +105,7 @@ def cmd_pending_settle(a) -> int:
                   f"{'已标' if a.apply else '待标'} resolved {r['resolved']}（其中复审格 {r['recheck_resolved']}），"
                   f"复审格有裁定、但裁定不晚于复审开出，保持开着 {r['recheck_kept']}"
                   + (f"；不关卡：非字票 {r.get('kept_nochar_no_text', 0)}、新旧人裁不一致 {r.get('conflict_kept', 0)}、点名保护 {r.get('skip_list_kept', 0)}" if (r.get('kept_nochar_no_text') or r.get('conflict_kept') or r.get('skip_list_kept')) else "")
+                  + (f"；请选定卡不关（旧裁定早于开卡）{r['ask_kept']}" if r.get("ask_kept") else "")
                   + (f"；{r['owner_ids_legacy']}" if r.get("owner_ids_legacy") else ""))
     for r in out:
         cr = r.get("cells_report")

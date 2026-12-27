@@ -72,15 +72,100 @@ def alias_map_for(data: Path) -> dict[str, str]:
 
 
 def recheck_since(history: list[dict]) -> str | None:
-    """一条目的全部版本（按文件顺序）→ 这条复审**开出**的时刻；当前不是 open+recheck 返回 None。"""
+    """一条目的全部版本（按文件顺序）→ 这条复审**开出**的时刻；当前不是 open+recheck 返回 None。
+    关过之后冒出的「只改候选／框／戳」的 open 行（`keeps_state`，旧副本合并写回）不算重开，开出时刻取关之前那一段的起点。"""
+    from .pending_items import keeps_state
     since = None
+    before_close = None
     for r in history:
         on = r.get("state") == "open" and bool((r.get("doc") or {}).get("recheck"))
         if on:
-            since = since or r.get("at") or ""
+            if since is None and before_close is not None and keeps_state(r.get("op")):
+                since = before_close
+            else:
+                since = since or r.get("at") or ""
+            before_close = None
         else:
+            if since is not None:
+                before_close = since
             since = None
     return since
+
+
+#: 书线有意开的「请选定」卡：开卡之前的裁定（旧人裁、旧 AI 裁定）不能关它，只有开卡（或重开）之后的裁定才算（GM2 12-27 对账干跑
+#: 要关 7 张 12-25 开的卡，关它们的是 11-13、11-15 的旧裁定；原先靠 settle_skip_items.json 点名挡，改成规则）。
+#: 机器出单的普通卡（出单时裁定已存在、换包后重出）不在此列，照旧可被已有裁定关掉。
+ASK_REASONS = frozenset({"hard_pair", "lib_unrecognized"})
+
+
+def open_run_start(history: list[dict]) -> str | None:
+    """一条目当前这一段连续 open 的**开出**时刻（关过又重开的取重开那一版）。当前不是 open 返回 None。
+
+    只改候选／框／戳的行（`pending_items.keeps_state`）不算重开：关了之后冒出一行这样的 open（旧副本合并写回，殿本 13 张，
+    GM2 12-27）按「没关过」算，开出时刻还是关之前那一段的起点，旧裁定才不会被误当成早于开卡。"""
+    from .pending_items import keeps_state
+    since = None
+    before_close = None                  # 被关掉的那一段的起点
+    for r in history:
+        if r.get("state") == "open":
+            if since is None and before_close is not None and keeps_state(r.get("op")):
+                since = before_close
+            else:
+                since = since or r.get("at") or ""
+            before_close = None
+        else:
+            if since is not None:
+                before_close = since
+            since = None
+    return since
+
+
+#: 机器自己开的卡的来源（`src` 首段）：出单／对账／换包／导入等。不在这里面的（`human:<谁>`、`script:<书线脚本>`）是人或书线主动开的，
+#: 开卡本身就表示「旧裁定不算数，要重新选」。按性质判，不靠脚本名猜（各书脚本名各不相同：sj-manual-cand、qtw-chalou-…、gm2-fill63…）。
+MACHINE_SRC = ("pipeline", "land:", "pack:", "rev:", "import:", "script:lib_text_check")
+
+
+#: 这些 `by` 写的重开不是人主动开的：对账自己、管线、收单脚本。
+MACHINE_BY = ("settle-sync", "pipeline", "machine", "land", "collect", "script:lib_text_check")
+REOPEN_OPS = ("add", "reopen", "restore")
+
+
+def reopened_by_hand(history: list[dict] | None) -> bool:
+    """这一段 open 是不是**人／书线主动重开**的：关过（resolved／closed／withdrawn）之后，由 add／reopen／restore 开回来，
+    写的人（`by`）不是对账、管线、收单这类机器。重开本身就表示「旧裁定不算数」，对账不许再用开卡之前的裁定关它
+    （汉书 01 十张，汉书线 12-27 用 0.8.195 重开）。"""
+    if not history:
+        return False
+    start = None
+    for i, r in enumerate(history):
+        if r.get("state") == "open":
+            if start is None:
+                start = i
+        else:
+            start = None
+    if not start:
+        return False
+    r = history[start]
+    if history[start - 1].get("state") == "open" or r.get("op") not in REOPEN_OPS:
+        return False
+    by = str(r.get("by") or r.get("actor") or "")
+    return bool(by) and not by.startswith(MACHINE_BY)
+
+
+def is_ask_card(it: dict, history: list[dict] | None = None) -> bool:
+    """书线有意开的「请选定」卡：待审原因在 ASK_REASONS，或首版来源是人／书线主动开的（不是机器来源），
+    或这一段 open 是人主动重开的。"""
+    if reopened_by_hand(history):
+        return True
+    doc = it.get("doc") or {}
+    reason = doc.get("pending_reason") or doc.get("reason") or it.get("reason") or it.get("pending_reason")
+    if reason in ASK_REASONS:
+        return True
+    hist = history or [it]
+    first = hist[0] if hist else it
+    src = str(first.get("src") or it.get("src") or "")
+    # 来源为空或不认识的，按「请选定」处理（不关）：宁可多开着，也不让来路不明的卡被旧裁定关掉（GM4 12-27）
+    return not src.strip() or not src.startswith(MACHINE_SRC)
 
 
 def _ev_rank(e: dict):
@@ -556,8 +641,19 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats["recheck_kept"] = stats.get("recheck_kept", 0) + 1
                 continue
+        if not rc:
+            hist = (histories or {}).get(it["id"]) or [it]
+            if is_ask_card(it, hist):
+                opened = open_run_start(hist) or it.get("at") or ""
+                evt = str(ev.get("voted_ts") or ev.get("ts") or "")
+                if evt <= opened:                   # 「请选定」卡：裁定不晚于开卡（或重开）就不能关
+                    if stats is not None:
+                        stats["ask_kept"] = stats.get("ask_kept", 0) + 1
+                    why_open(f"请选定卡：最新裁定 {ev.get('ts')} 不晚于开卡 {opened}，旧裁定不能关它")
+                    continue
+        _opened = open_run_start((histories or {}).get(it["id"]) or [it]) or ""
         out.append({"item": it, "event": ev, "recheck": rc,
-                    "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}）"})
+                    "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}；{ev.get('lv') or '?'}级）；开卡 {_opened or '?'}"})
     if text_of is not None and stats is not None:
         # 清标记：已挂 HOLD_FIELD 的开着的卡，这一轮不在「保持」名单里（挂了复审、书文已改、来了别的裁定）→ 去掉标记，卡重新显示
         held_now = stats.setdefault("hold_set", {})
@@ -923,7 +1019,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                                                          "why": (st.get("why_open") or {}).get(r_["id"]) or "有命中裁定但被保持规则挡下（见各 kept 计数）"})
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
-        for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept"):
+        for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept", "ask_kept"):
             res[k] = res.get(k, 0) + st.get(k, 0)
         if st.get("conflict_cards"):
             res.setdefault("conflict_cards", {}).update(st["conflict_cards"])         # 提示复核：卡 id → 新票与旧人裁

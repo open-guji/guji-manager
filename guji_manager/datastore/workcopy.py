@@ -1892,6 +1892,31 @@ def _item_stamp(line: str) -> tuple[str, tuple[int, str]] | None:
         return None
 
 
+def _keep_remote_state(line: str, remote_last: dict | None, keeps_state) -> str:
+    """本地新行只是改候选／框／戳之类（不是明确的状态动作），而库里该条目现行状态不同（已 resolved／closed／withdrawn）：
+    状态以库里的为准，别让旧副本里的 open 把已结的卡写回开着（殿本 21:95:2:8 等 13 张，GM2 12-27）。"""
+    if not remote_last:
+        return line
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return line
+    rs = remote_last.get("state")
+    if not keeps_state(d.get("op")) or d.get("state") == rs or rs not in ("resolved", "closed", "withdrawn"):
+        return line
+    d["state"] = rs
+    doc = dict(d.get("doc") or {})
+    rdoc = remote_last.get("doc") or {}
+    for k in ("review", "resolved_level"):
+        if k in rdoc:
+            doc[k] = rdoc[k]
+        else:
+            doc.pop(k, None)
+    if doc or "doc" in d:
+        d["doc"] = doc
+    return json.dumps(d, ensure_ascii=False, sort_keys=True)
+
+
 def _merge_items(local: bytes, remote: bytes) -> bytes:
     """待审条目文件的合并：同 ``_merge_append``，但本地新行里**比库里同一条目旧**的版本丢掉。
 
@@ -1913,16 +1938,23 @@ def _merge_items(local: bytes, remote: bytes) -> bytes:
         return s[1] < best and s[1][1] <= best[1]
 
     top: dict[str, int] = {}
+    last_row: dict[str, dict] = {}           # 库里每条目的最后一行（文件行序＝现行状态）
     for line in head + tail_r:
         s = _item_stamp(line)
         if s:
             top[s[0]] = max(top.get(s[0], 0), s[1][0])
+            try:
+                last_row[s[0]] = json.loads(line)
+            except ValueError:
+                pass
+    from ..review.pending_items import keeps_state
     out_l = []
     for x in tail_l:
         if stale(x):
             continue
         s = _item_stamp(x)
         if s:
+            x = _keep_remote_state(x, last_row.get(s[0]), keeps_state)
             if s[1][0] <= top.get(s[0], 0):
                 # 本地新行排在库里同条目的行后面（文件行序＝现行状态），版本号也要比库里最大的大：
                 # 两台机器各自从旧版本往后编，合出来 ver 会倒退（殿本 73:122:5:4 重开 ver16 排在 resolved ver18 后面，

@@ -108,6 +108,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ws-root", required=True)
     ap.add_argument("--only", default="", help="只做这个中心库工作区 id（书 ID）")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--refresh-only", action="store_true",
+                    help="只刷看板待审数（progress-sync --fix --pending-only）并写心跳，跳过对账，一张卡都不关（含每日全书兜底）")
     a = ap.parse_args(argv)
     ensure_token()
     if not os.environ.get("GUJI_DATA_TOKEN"):
@@ -120,6 +122,9 @@ def main(argv=None) -> int:
         ws = str((central_marker(d) or {}).get("ws") or "")
         if a.only and a.only not in book_ids(ws, d):
             continue
+        if a.refresh_only:
+            results.append((ws or str(d), "ok", "只刷看板（--refresh-only），没做对账"))
+            continue
         if not a.dry_run:
             waited = wait_out_window(ws)
             if waited >= 1:
@@ -130,7 +135,7 @@ def main(argv=None) -> int:
     if a.only and not results:
         print(f"::warning title=待审对账没找到工作区::--only {a.only} 在 {a.ws_root} 下没匹配到任何中心库工作区（本轮没对账）", flush=True)
     report(results)
-    after_settle(results, a.dry_run)
+    after_settle(results, a.dry_run, refresh_only=a.refresh_only)
     return 1 if any(r[1] == "fail" for r in results) else 0
 
 
@@ -154,7 +159,7 @@ def _last_full_hours(ws: str) -> float | None:
         return None
 
 
-def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None, last_full=_last_full_hours) -> None:
+def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None, last_full=_last_full_hours, refresh_only: bool = False) -> None:
     """对账后：①标了条目的书跑 ``guji-manager progress-sync --fix --pending-only --book <ws>`` 刷看板待审数（原先跟在执行方 runner 的
     对账后面，0.8.194 撤了那段，由这里接）；②没标条目但这本书 ``FULL_EVERY_H`` 小时内没整册刷过的，也刷一遍（书线新开卡、重开卡、
     落字关卡时待审数会变，对账不标条目就不会触发；``--fix`` 只补落后的册，没变化的册不写）；③每轮写 job_heartbeat：task=pending-settle
@@ -166,7 +171,8 @@ def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None, last_
     n = sum(int(msg.split()[2]) for _, msg in marked)
     fails = sum(1 for _, st, _ in results if st == "fail")
     skips = sum(1 for _, st, _ in results if st == "skip")
-    beat("pending-settle", f"{len(results)} 个工作区，标 resolved {n} 条，失败 {fails}，跳过 {skips}", dry_run=dry_run)
+    if not refresh_only:
+        beat("pending-settle", f"{len(results)} 个工作区，标 resolved {n} 条，失败 {fails}，跳过 {skips}", dry_run=dry_run)
     if dry_run:
         return
     marked_ws = {ws for ws, _ in marked}
