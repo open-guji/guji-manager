@@ -17,6 +17,7 @@ cv 认只带 u 锚的人裁作钉的前提（GM2 12-05）：level=human、actor=
 缺省只干跑（``--apply`` 才写）。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import datetime as dt
 import hashlib
@@ -321,7 +322,7 @@ def vote_cell_mismatch(v: dict, bt_a: str | None, *, siblings=None, box_same: bo
     格号可带册前缀（册:页:列:格）；票没带格号的不核。``GUJI_LAND_VOTE_A_CHECK=0`` 关（缺省开）。
     夹注后缀：a 对 b 一律拦（左右半格是两个字）；**一边有后缀、一边没有**（卡 ``8:21a``、书文 ``8:21``，只是写法不同）仅当 ``siblings``（书文这册全部格号）
     里这个位次没有另一半格、且 ``box_same``（卡的框与书文这格的框是同一处）为真才放行，否则拦（12-25 待审线补充）。"""
-    if os.environ.get("GUJI_LAND_VOTE_A_CHECK", "1") == "0" or not v.get("a") or not bt_a:
+    if not _waive.refuse_off("GUJI_LAND_VOTE_A_CHECK") or not v.get("a") or not bt_a:
         return None
     a = str(v["a"])
     a = a.split(":", 1)[-1] if a.count(":") == 3 else a

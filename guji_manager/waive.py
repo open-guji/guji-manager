@@ -117,6 +117,35 @@ def on(gate: str) -> bool:
     return bool(reason(gate))
 
 
+_TEST_OFF: dict[str, bool] = {}
+
+
+def refuse_off(key: str, env: str | None = None, off: tuple = ("0", "off", "false", "no")) -> bool:
+    """安全闸是否开着（恒 True，除测试夹具）。关闭口已删（GM3 12-27，用户同意：要关只能发新版）：
+    旧 env 还设成「关」就报错说明，不悄悄失效也不悄悄关。``env`` 默认同 ``key``（反向开关如 GUJI_NO_X 才另给）。"""
+    e = env or key
+    v = os.environ.get(e)
+    if v is not None and v.strip().lower() in off:
+        _die(f"{e}={v}：这道安全闸的关闭口已删（要关须发新版 manager）；请去掉这个环境变量")
+    return not _TEST_OFF.get(key, False)
+
+
+def test_off(monkeypatch, key: str) -> None:
+    """只给测试夹具：在测试里关掉某道闸（只在 pytest 进程里有效）。"""
+    assert "pytest" in sys.modules, "test_off 只能在测试里用"
+    monkeypatch.setitem(_TEST_OFF, key, True)
+
+
+def test_on(monkeypatch, key: str) -> None:
+    monkeypatch.setitem(_TEST_OFF, key, False)
+
+
+def internal(gate: str, why: str) -> None:
+    """代码内部的程序化放行（如 reanchor 补锚照抄旧框）：不要 ticket，但留痕。"""
+    load()
+    _GRANTS.setdefault(gate, {"why": why, "ticket": "内部"})
+
+
 def add(gate: str, why: str) -> None:
     """命令行里原有的专用放行参数（如 ``swap book-text --waive-hold 理由``）走这里：同样要 --ticket、同样留痕、子进程继承。"""
     load()

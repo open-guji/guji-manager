@@ -1,3 +1,4 @@
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager import anchor_check as A
@@ -40,32 +41,32 @@ def _mirror(b, W=3000):
 
 def test_batch_mirror_rejected_by_default(monkeypatch):
     monkeypatch.delenv("GUJI_ANCHOR_CHECK", raising=False)
-    monkeypatch.delenv("GUJI_ANCHOR_CHECK_ALLOW", raising=False)
+    _waive.revoke(monkeypatch, "anchor_check_allow")
     cells = _cells_many()
     evs = [ev(_mirror(cells[f"12:{c}:1"]), f"03:12:{c}:1") for c in range(1, 7)]
     with pytest.raises(ValueError) as ei:
         A.check_events(evs, lambda b, p: cells)
-    assert "镜像" in str(ei.value) and "GUJI_ANCHOR_CHECK_ALLOW" in str(ei.value)
+    assert "镜像" in str(ei.value) and "anchor_check_allow" in str(ei.value)
 
 
 def test_batch_majority_wrong_rejected_and_allow(monkeypatch, capsys):
     monkeypatch.delenv("GUJI_ANCHOR_CHECK", raising=False)
     cells = _cells_many()
     evs = [ev([5000 + c, 100, 5079 + c, 180], f"03:12:{c}:1") for c in range(1, 5)] + [ev(cells["12:5:1"], "03:12:5:1")]
-    monkeypatch.delenv("GUJI_ANCHOR_CHECK_ALLOW", raising=False)
+    _waive.revoke(monkeypatch, "anchor_check_allow")
     with pytest.raises(ValueError):
         A.check_events(evs, lambda b, p: cells)
-    monkeypatch.setenv("GUJI_ANCHOR_CHECK_ALLOW", "旧人裁补写带旧框")
+    _waive.grant(monkeypatch, "anchor_check_allow", "旧人裁补写带旧框")
     r = A.check_events(evs, lambda b, p: cells)
-    assert len(r["对不上"]) == 4 and "已按 GUJI_ANCHOR_CHECK_ALLOW 放行" in capsys.readouterr().err
-    monkeypatch.setenv("GUJI_ANCHOR_CHECK_ALLOW", "短")           # 理由太短不算
+    assert len(r["对不上"]) == 4 and "已按 anchor_check_allow 放行" in capsys.readouterr().err
+    _waive.grant(monkeypatch, "anchor_check_allow", "短")           # 理由太短不算
     with pytest.raises(ValueError):
         A.check_events(evs, lambda b, p: cells)
 
 
 def test_single_wrong_in_good_batch_only_warns(monkeypatch):
     monkeypatch.delenv("GUJI_ANCHOR_CHECK", raising=False)
-    monkeypatch.delenv("GUJI_ANCHOR_CHECK_ALLOW", raising=False)
+    _waive.revoke(monkeypatch, "anchor_check_allow")
     cells = _cells_many()
     evs = [ev(cells[f"12:{c}:1"], f"03:12:{c}:1") for c in range(1, 6)] + [ev([9000, 1, 9079, 80], "03:12:6:1")]
     assert len(A.check_events(evs, lambda b, p: cells)["对不上"]) == 1

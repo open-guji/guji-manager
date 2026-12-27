@@ -15,6 +15,7 @@
 **真产物没验过**（云端无 torch/cv2），先在有环境的容器上跑只读计划，计数合理再 ``--apply``。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import argparse
 import copy
@@ -36,7 +37,7 @@ CHANGE_KEYS = ("开", "改", "挪格", "图变", "重开", "关")
 def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
     """{格号: 框}：本次各格按 u 取现行切分的框（条目顶层 `box`，CV0 12-23）。取不到的格不给（不猜）；册没账、取框出错＝不给，不挡 land。
     `GUJI_ITEM_BOX=0` 关。"""
-    if not us or os.environ.get("GUJI_ITEM_BOX", "1") == "0":
+    if not _waive.refuse_off("GUJI_ITEM_BOX") or not us:
         return {}
     try:
         from .review.item_frame import frame_of_u
@@ -361,7 +362,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     base.items = copy.deepcopy(store.items)
     restored = repair_reopened(base, by)
     from .review.blank_guard import blank_cells_in_book_text
-    _kb = blank_cells_in_book_text(None, text_id, store.chapter) if os.environ.get("GUJI_LAND_BLANK_GUARD", "1") != "0" else frozenset()
+    _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
                      stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
     if _kb is None:

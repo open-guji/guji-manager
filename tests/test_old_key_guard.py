@@ -1,4 +1,5 @@
 """旧格号重录防线（A20 CV0 12-25）：殿本 06 册 11-13 批、01 册 u3722 的真实形态回放。"""
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager import old_key_guard as G
@@ -55,11 +56,11 @@ def test_check_modes(monkeypatch):
         def iter(self, ws, book=None, level=None, cache=False, **k):
             return [r for r in EXIST if r["level"] == level and r["book"] == book]
     new = [{**row("evt_C_000001", 1457, "06:10:3:19", "別", "C")}]
-    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "reject")
+    _waive.test_on(monkeypatch, "GUJI_OLDKEY_GUARD")
     with pytest.raises(G.OldKeyConflict):
         G.check("96mid1ogzk", new, FakeClient())
     assert len(G.check("96mid1ogzk", new, FakeClient(), raise_=False)) == 1
-    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")
+    _waive.test_off(monkeypatch, "GUJI_OLDKEY_GUARD")
     assert G.check("96mid1ogzk", new, FakeClient()) == []
 
 
@@ -67,7 +68,7 @@ def test_push_pending_keeps_conflict_rows_and_writes_rest(monkeypatch, tmp_path)
     """pending 里一条旧号重录＋一条正常：正常的写入，重录的留在 pending 并出列单。"""
     import json
     from guji_manager import decisions_sync as S
-    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "reject")
+    _waive.test_on(monkeypatch, "GUJI_OLDKEY_GUARD")
     root = tmp_path / "decisions"
     pend = root / "pending"
     pend.mkdir(parents=True)

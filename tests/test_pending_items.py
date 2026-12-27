@@ -1,4 +1,5 @@
 """待审条目（一格一条）：reconcile、人工操作、导入、导出。"""
+from guji_manager import waive as _waive
 import json
 
 from guji_manager.review import pending_items as P
@@ -371,7 +372,7 @@ def test_cli_add_frames_added_cards_with_box_and_page_sha(tmp_path, monkeypatch,
     assert ra["box"] == box and ra["page_sha"] == "sha9" and ra["id"] == a["id"] and ra["doc"]["note"] == "x"
     assert "box" not in rb and rb["u"] == 78
     assert "1/2" in capsys.readouterr().err
-    monkeypatch.setenv("GUJI_ITEM_BOX", "0")
+    _waive.test_off(monkeypatch, "GUJI_ITEM_BOX")
     C._frame_added(ns, None, s, [a], {}, "t")
     assert s.items[a["id"]]["ver"] == ra["ver"]
 

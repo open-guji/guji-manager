@@ -25,6 +25,7 @@
 - `guji pending-settle`（`cli_settle.py`）：命令行；定时跑只在 GM4 收单侧 collect-all.yml 的『待审对账』步（执行方 GUJI_PENDING_SETTLE_S 12-27 已撤）。
 """
 from __future__ import annotations
+from .. import waive as _waive
 
 import json
 import os
@@ -928,7 +929,7 @@ def _hold_cell_u_mismatch(todo: list[dict], chapter: str, res: dict) -> list[dic
     结案会让卡消失而字没落对）。要 ``GUJI_BOOK_TEXT_ROOT``（book-text 检出根）；没设就只在 stderr 提一句、照旧（缺省开，``GUJI_SETTLE_CELL_U_CHECK=0`` 关）。
     夹注 a／b 半格是两个字，不放宽。结果记在 ``res["cell_u_held"]``。"""
     import sys
-    if not todo or os.environ.get("GUJI_SETTLE_CELL_U_CHECK", "1") == "0":
+    if not todo or not _waive.refuse_off("GUJI_SETTLE_CELL_U_CHECK"):
         return todo
     root = _bt_root()
     if not root:

@@ -1,4 +1,5 @@
 """候选与对位闸（GM3 12-24）：CV4 的 68 个邻格错位用例（28 应拦＋40 不应拦）、参校字不在候选闸、窗口比对闸、D 方案出题、三条通道接线。"""
+from guji_manager import waive as _waive
 import csv
 import json
 from pathlib import Path
@@ -262,9 +263,9 @@ def test_ref_read_shared_function_and_call_sites(tmp_path):
 
 
 def test_u_cell_switch_and_canon(monkeypatch):
-    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_U_CELL_GATE"); monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
     assert G.u_gate_on()
-    monkeypatch.setenv("GUJI_U_CELL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_U_CELL_GATE")
     assert not G.u_gate_on()
     canon = {"別": "别"}.get
     assert G.u_cell_mismatch("別", "别", "别", None, canon=canon) is None          # 比对前先归一码位
@@ -274,7 +275,7 @@ def test_u_cell_switch_and_canon(monkeypatch):
 def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
     import argparse
     from guji_manager import wenyi_batch
-    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_U_CELL_GATE"); monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
     bt = tmp_path / "bt"; bt.mkdir()
     chars = "昔者先王之治天下也必以德"
     cells = [{"a": f"1:1:{i + 1}", "c": ch, "u": i + 1} for i, ch in enumerate(chars)]
@@ -533,7 +534,7 @@ def test_ctx_model_hold(monkeypatch):
     assert G.ctx_model_hold("山", "泰", "之陽") is None and G.ctx_model_hold("戍", "", "") is None
     assert G.check_cell(value="戍", around=("九月戊", "晦日食")) == G.ctx_model_hold("戍", "九月戊", "晦日食")
     assert G.check_cell(value="戍") is None                            # 没给前后文的旧调用不变
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
 
 
@@ -561,7 +562,7 @@ def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)                 # 开放字对：拦
     hold, log = G.ctx_model_check("已", "師", "曰")
     assert hold is None and log.startswith("ctx_model_log")                                      # 未开放：只记日志
@@ -570,7 +571,7 @@ def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
     assert G.ctx_model_hold("土", "江鮑", "恭家") is None and G.ctx_model_check("土", "江鮑", "恭家")[1]   # log：全记不拦
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "all")
     assert G.ctx_model_hold("已", "師", "曰").startswith(G.CTX_MODEL_OPPOSE)                      # all：旧行为
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_check("土", "江鮑", "恭家") == (None, None)
 
 
@@ -580,7 +581,7 @@ def test_ctx_model_ruled_cells_skip_gate(monkeypatch):
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=True) is None
     assert G.check_cell(value="土", around=("江鮑", "恭家"), ruled=True) is None
@@ -594,7 +595,7 @@ def test_ctx_model_ruled_lazy_lookup_and_log_field(monkeypatch):
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     calls = []
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or False).startswith(G.CTX_MODEL_OPPOSE)
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or True) is None

@@ -1,4 +1,5 @@
 """待审条目对账（review/settle_sync.py）：按 (书, 册, u) 配、复审格晚于复审开出才关、不碰非 open 条目。"""
+from guji_manager import waive as _waive
 import json
 
 from guji_manager.review import pending_items as P
@@ -709,7 +710,7 @@ def test_hold_cell_u_mismatch_before_closing(tmp_path, monkeypatch):
     cells = [{"a": "127:7:2", "c": "□", "u": 22463}, {"a": "127:7:3", "c": "為", "u": 22464}, {"a": "5:1:1a", "c": "甲", "u": 7}, {"a": "5:1:1b", "c": "乙", "u": 8}]
     (d / "03.char.json").write_text(_j.dumps({"pages": [{"columns": [{"cells": cells}]}]}, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(root))
-    monkeypatch.delenv("GUJI_SETTLE_CELL_U_CHECK", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_SETTLE_CELL_U_CHECK"); monkeypatch.delenv("GUJI_SETTLE_CELL_U_CHECK", raising=False)
 
     def t(cell, u):
         return {"item": {"id": f"pi_{cell}", "cell": cell, "u": u, "_text_id": "w666"}, "event": {"id": "e"}, "recheck": 0}
@@ -718,7 +719,7 @@ def test_hold_cell_u_mismatch_before_closing(tmp_path, monkeypatch):
     keep = S._hold_cell_u_mismatch(todo, "03", res)
     assert [(x["item"]["cell"], x["item"]["u"]) for x in keep] == [("127:7:3", 22464)]
     assert len(res["cell_u_held"]) == 3 and "没有这个格号" in res["cell_u_held"][2]["why"]
-    monkeypatch.setenv("GUJI_SETTLE_CELL_U_CHECK", "0")
+    _waive.test_off(monkeypatch, "GUJI_SETTLE_CELL_U_CHECK")
     assert S._hold_cell_u_mismatch(todo, "03", {}) == todo
 
 

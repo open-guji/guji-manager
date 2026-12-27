@@ -13,6 +13,7 @@
 参考实现与用例：ai-team domain/CV/CV4/错位查-1224/neighbor_shift.py、用例.tsv（68 例）；domain/CV/CV4/文意选项补全-1224/options.py。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import itertools
 import json
@@ -123,8 +124,7 @@ def neighbor_shift_hold(value, own, lib_top, neighbors, related=lambda a, b: a =
 
 def u_gate_on() -> bool:
     """出题前 u／账现格核的开关（CV0 12-24 同意单独缺省开，不绑邻格闸）；env GUJI_U_CELL_GATE=0 关。只管机器和 AI 的出题与放行，用户票、会员票不受它拦。"""
-    import os
-    return os.environ.get("GUJI_U_CELL_GATE", "1") != "0"
+    return _waive.refuse_off("GUJI_U_CELL_GATE")
 
 
 def u_cell_mismatch(text_char, ref, lib1, related=None, canon=None) -> str | None:
@@ -528,7 +528,7 @@ CTX_MODEL_OPEN_PAIRS = frozenset(frozenset(p) for p in ("戍戌", "土士", "傳
 def ctx_model_mode() -> str:
     """``GUJI_CTX_MODEL_GATE``：0＝关；log＝全记日志不拦；all＝所有字对都拦（旧行为）；缺省／1＝开放字对拦、其余只记日志。"""
     v = os.environ.get("GUJI_CTX_MODEL_GATE", "1").strip().lower()
-    if v in ("0", "off", "false"):
+    if not _waive.refuse_off("GUJI_CTX_MODEL_GATE"):
         return "off"
     if v in ("log", "all"):
         return v

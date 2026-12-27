@@ -10,6 +10,7 @@
 开关 ``GUJI_OLDKEY_GUARD=off|warn|reject``（缺省 reject）。库里行用 ``DecisionsClient.iter(ws, book=册, level=…, cache=True)`` 一册读一次。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import os
 from collections import defaultdict
@@ -19,7 +20,9 @@ LEVELS = ("human", "reader")
 
 def mode() -> str:
     v = os.environ.get("GUJI_OLDKEY_GUARD", "").strip().lower()
-    return v if v in ("off", "warn") else "reject"
+    if not _waive.refuse_off("GUJI_OLDKEY_GUARD"):
+        return "off"
+    return v if v == "warn" else "reject"
 
 
 def _base(b) -> str:

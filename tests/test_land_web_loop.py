@@ -1,3 +1,4 @@
+from guji_manager import waive as _waive
 import datetime as dt
 import sys
 from pathlib import Path
@@ -178,15 +179,15 @@ def test_split_test_books_skips_only_listed_ids(monkeypatch):
 
 def test_ctx_model_startup_default_warns_required_refuses(monkeypatch):
     from guji_manager import cand_gate
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: None)
     monkeypatch.delenv("GUJI_CTX_MODEL_REQUIRED", raising=False)
     assert "没有模型模块" in L.ctx_model_startup_problem()
     monkeypatch.setenv("GUJI_CTX_MODEL_REQUIRED", "1")
     assert L.main(["--once"]) == 3                      # 要求开着：缺了报红退出，不跑落字
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")      # 闸关着不查
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")      # 闸关着不查
     assert L.ctx_model_startup_problem() is None
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: (object(), set()))
     assert L.ctx_model_startup_problem() is None
 
@@ -194,7 +195,7 @@ def test_ctx_model_startup_default_warns_required_refuses(monkeypatch):
 def test_ctx_model_startup_default_does_not_stop_main(monkeypatch):
     """缺省（没设 REQUIRED）缺模型只告警，main 不因此退出码 3。"""
     from guji_manager import cand_gate
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     monkeypatch.delenv("GUJI_CTX_MODEL_REQUIRED", raising=False)
     monkeypatch.setattr(cand_gate, "_ctx_model", lambda: None)
     monkeypatch.setattr(L, "cursors", lambda: {})

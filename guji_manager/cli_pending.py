@@ -25,6 +25,7 @@
 条目文件在数据目录 `feedback/lists/pending/<书>/<章>.items.jsonl`（只追加），随 `guji db sync` 进中心库。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import argparse
 import json
@@ -414,7 +415,7 @@ def _frame_added(a, ws, store, done, us, by) -> None:
     按 u 取现行切分的框（同 land 的 frames_of／item_reframe），取不到的格不写、不猜；只加顶层字段，不动 doc、状态、卡号。
     `GUJI_ITEM_BOX=0` 关。"""
     import os
-    if os.environ.get("GUJI_ITEM_BOX", "1") == "0" or not getattr(a, "book", None):
+    if not _waive.refuse_off("GUJI_ITEM_BOX") or not getattr(a, "book", None):
         return
     try:
         from .land import frames_of

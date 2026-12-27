@@ -1,4 +1,5 @@
 """tools/dianjiao 名单读不到（安装包／旧 seed）＝拒，不当空表（GM2 12-25）。"""
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager import ai_hold, ai_hold_dir as D
@@ -62,7 +63,7 @@ def test_dev_404_means_absent_not_refuse(wheel_like, monkeypatch):
 
 def test_guard_problem_reports_missing(wheel_like, monkeypatch):
     from guji_manager import ai_hold_guard as G
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    _waive.test_on(monkeypatch, "GUJI_AI_HOLD_GUARD")
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")
     G._cache.clear()
     assert "取不到" in (G.problem() or "")

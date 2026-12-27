@@ -19,6 +19,7 @@ Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 `
 翻页：``list_page`` 回 ``(rows, next)``，``next`` 填进下次的 ``after``；``iter`` 帮你循环。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import json
 import os
@@ -179,7 +180,7 @@ def check_source_rev(d: dict, ws: str | None = None) -> None:
     查不到册配置（没令牌／连不上）不拦写入，只提示一次。GUJI_NO_SRCREV_CHECK=1 关闭。"""
     import os
     import sys
-    if os.environ.get("GUJI_NO_SRCREV_CHECK") or d.get("unit", "cell") != "cell":
+    if not _waive.refuse_off("GUJI_SRCREV_CHECK", env="GUJI_NO_SRCREV_CHECK", off=("1", "true", "yes", "on")) or d.get("unit", "cell") != "cell":
         return
     ws = d.get("ws") or ws
     book = str(d.get("book") or "")

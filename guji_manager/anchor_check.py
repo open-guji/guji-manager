@@ -17,6 +17,7 @@
 单条缺省选 warn 的理由：补写旧人裁（reanchor、ZM 重写）合法地带着旧框，一刀拒会挡住它们；新写人裁的脚本（from-artifact 等不带框，
 写带 cord 框的整簇脚本）要拦的话自己设 reject。核一次约每页读一个产物文件（本机有包时毫秒级；没包就不核、零开销）。"""
 from __future__ import annotations
+from . import waive as _waive
 
 import os
 import sys
@@ -81,6 +82,7 @@ def mirrored_ids(centers: list[tuple], tol: float = 6.0) -> list:
 
 def check_events(evs: list[dict], cells_of: Callable[[str, int], dict | None] = _store_cells, mode: str | None = None) -> dict:
     """事件 dict（cv 信封）列表 → {'对不上': [...], '别格': [...], '无产物': n, 'ok': n, '无框': n}；按模式提示或拒写。"""
+    _waive.refuse_off("GUJI_ANCHOR_CHECK")
     mode = (mode or os.environ.get("GUJI_ANCHOR_CHECK") or "warn").lower()
     out = {"ok": 0, "无框": 0, "无产物": 0, "无格": 0, "别格": [], "对不上": []}
     centers: list[tuple] = []          # 对不上的事件：(id, 现格中心 x, 锚框中心 x, 镜像后与现格的 IoU 用的框)
@@ -119,12 +121,12 @@ def check_events(evs: list[dict], cells_of: Callable[[str, int], dict | None] = 
     batch_bad = bool(bad) and mode != "off" and (len(out["镜像"]) >= MIRROR_MIN or (n_checked >= 3 and len(bad) * 2 > n_checked))
     if batch_bad:
         why = f"{len(out['镜像'])} 条左右镜像" if len(out["镜像"]) >= MIRROR_MIN else f"对不上的 {len(bad)}/{n_checked} 占多数"
-        allow = (os.environ.get("GUJI_ANCHOR_CHECK_ALLOW") or "").strip()
+        allow = _waive.reason("anchor_check_allow")
         if len(allow) >= 4:
-            print(f"⚠ 锚框核对：整批{why}，已按 GUJI_ANCHOR_CHECK_ALLOW 放行（理由：{allow}）", file=sys.stderr)
+            print(f"⚠ 锚框核对：整批{why}，已按 anchor_check_allow 放行（理由：{allow}）", file=sys.stderr)
         else:
             raise ValueError(f"锚框核对：整批拒写——{why}；例 {bad[:5]}。锚框与现行切分产物对不上（镜像／别的坐标系？）。"
-                             "确实要写带旧框的旧人裁（补写、重写），设 GUJI_ANCHOR_CHECK_ALLOW=<理由，≥4 字> 放行")
+                             "确实要写带旧框的旧人裁（补写、重写），加 --waive anchor_check_allow=<理由，≥4 字> --ticket <号> 放行")
     if bad or out["别格"]:
         msg = f"锚框核对：对不上 {len(bad)}、框落在别格 {len(out['别格'])}（ok {out['ok']}）；前几条 {(bad + out['别格'])[:5]}"
         if mode == "reject" and bad:

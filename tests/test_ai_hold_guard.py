@@ -1,3 +1,4 @@
+from guji_manager import waive as _waive
 from guji_manager import ai_hold as H
 from guji_manager import ai_hold_guard as G
 
@@ -32,7 +33,7 @@ def test_guard_blocks_ai_landing_swap_and_selfreview(monkeypatch, tmp_path):
     """同一道闸：AI 级落字、换包取拦字表、自审都停；闸关掉（测试缺省）不影响。"""
     monkeypatch.delenv("GUJI_AI_OVERWRITE", raising=False)
     assert H.ai_overwrite_hold("□", "乙", "wenyi") is None                    # 测试缺省关
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    _waive.test_on(monkeypatch, "GUJI_AI_HOLD_GUARD")
     monkeypatch.setattr(G, "_cache", {})
     monkeypatch.setattr(G, "_gh", lambda *a: None)                            # gh 取不到＝无基线
     assert "删行闸" in H.ai_overwrite_hold("□", "乙", "wenyi")
@@ -49,7 +50,7 @@ def test_guard_blocks_ai_landing_swap_and_selfreview(monkeypatch, tmp_path):
 
 def test_restore_rows_into_checkout_without_stopping_everything(monkeypatch, tmp_path):
     """掉一成以上：被删行补回本机副本照旧挡着，不停整轮（problem 返回 None）；不设期限（旧提交也补）；登记提交号才放。"""
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    _waive.test_on(monkeypatch, "GUJI_AI_HOLD_GUARD")
     monkeypatch.setattr(G, "_cache", {})
     f = tmp_path / "AI不落格.tsv"
     f.write_text(_t(17), encoding="utf-8")

@@ -36,15 +36,15 @@ def _ctx_model_not_required(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_ai_hold_guard_network(monkeypatch):
     """放行表删行闸（ai_hold_guard）要连 dev 取历史；测试默认关，专测它的用例自己 setenv 开。"""
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
-    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
+    _waive.test_off(monkeypatch, "GUJI_AI_HOLD_GUARD")
+    _waive.test_off(monkeypatch, "GUJI_OLDKEY_GUARD")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")   # 名单只读本机检出，不联网取 dev（专测 ai_hold_dir 的用例自己改）
 
 
 @pytest.fixture(autouse=True)
 def _no_land_blank_guard(monkeypatch):
     """land 对账关卡前核书文 □（GUJI_BOOK_TEXT）；测试默认关，专测它的用例自己 setenv GUJI_LAND_BLANK_GUARD=1 并给书文。"""
-    monkeypatch.setenv("GUJI_LAND_BLANK_GUARD", "0")
+    _waive.test_off(monkeypatch, "GUJI_LAND_BLANK_GUARD")
     monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
 
 

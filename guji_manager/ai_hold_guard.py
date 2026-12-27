@@ -11,6 +11,7 @@
 纯逻辑在 ``analyze``，取数在 ``fetch_history``（gh api，测试里替换）。本机检出副本不读 git 历史（检出常是浅克隆）。
 开关：``GUJI_AI_HOLD_GUARD=off`` 关（仅测试／明确关）；缺省开。"""
 from __future__ import annotations
+from . import waive as _waive
 
 import json
 import os
@@ -30,7 +31,7 @@ _cache: dict = {}
 
 
 def enabled() -> bool:
-    return os.environ.get("GUJI_AI_HOLD_GUARD", "").strip().lower() not in ("off", "0", "no", "false")
+    return _waive.refuse_off("GUJI_AI_HOLD_GUARD")
 
 
 def _lines(t: str) -> list[str]:

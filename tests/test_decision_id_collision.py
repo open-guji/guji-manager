@@ -1,4 +1,5 @@
 """同 id 不同内容：中心库按同 id 幂等会静默吞掉，写入端必须报错（12-25 脉经 13 格）。至少两本书。"""
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager.decisions_client import DecisionsClient, IdCollision
@@ -82,7 +83,7 @@ def _central_has(ws, book, u, value):
 
 @pytest.mark.parametrize("ws,book", [("988g44mdch", "13"), ("99k3i35yww", "06")])
 def test_push_pending_collision_keeps_both_human_rulings(tmp_path, monkeypatch, ws, book):
-    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path)); monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path)); _waive.test_off(monkeypatch, "GUJI_OLDKEY_GUARD")
     c = StubNet(_central_has(ws, book, 7, "甲"))
     f = _pending(tmp_path, ws, "evt_NB_000001", "乙", u=7, book=book)
     r = ds.push_pending(tmp_path, ws, client=c)
@@ -94,7 +95,7 @@ def test_push_pending_collision_keeps_both_human_rulings(tmp_path, monkeypatch, 
 
 def test_push_pending_collision_interrupted_then_rerun_no_duplicates(tmp_path, monkeypatch):
     ws, book = "988g44mdch", "13"
-    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path)); monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path)); _waive.test_off(monkeypatch, "GUJI_OLDKEY_GUARD")
     c = StubNet(_central_has(ws, book, 7, "甲")); c.fail_second = True
     f = _pending(tmp_path, ws, "evt_NB_000001", "乙", u=7, book=book)
     r1 = ds.push_pending(tmp_path, ws, client=c)

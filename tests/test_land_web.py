@@ -1,4 +1,5 @@
 """guji land-web 快道的纯函数（GM4 12-05）。"""
+from guji_manager import waive as _waive
 from guji_manager import land_web as L
 
 MEM = "FAKEMAAJ"   # 会员号（校验位对）
@@ -1000,7 +1001,7 @@ def test_staff_vote_vs_owner_latest_wins_both_directions(monkeypatch):
 
 def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
     """票上格号≠书文里这个 u 现在的格号：不落（字档也拦）；格号一致、带册前缀、没带格号的都不拦（GM2 12-25，后汉书 03:127 卡 u22463 在 7:3，书文里在 7:2）。"""
-    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_LAND_VOTE_A_CHECK"); monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
     v = _v(u=22463, a="127:7:3", choice="char")
     why = L.vote_cell_mismatch(v, "127:7:2")
     assert why and "127:7:3" in why and "127:7:2" in why and "不标已消费" in why
@@ -1010,13 +1011,13 @@ def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
     assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3", choice="cut", _from_event=True), "127:7:2")     # 事件补落、切分档也核
     # 同号 u 在另一本书（另一册）里是别的格：按本册书文现行格号比，互不串
     assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3"), "9:1:1")
-    monkeypatch.setenv("GUJI_LAND_VOTE_A_CHECK", "0")
+    _waive.test_off(monkeypatch, "GUJI_LAND_VOTE_A_CHECK")
     assert L.vote_cell_mismatch(v, "127:7:2") is None
 
 
 def test_vote_cell_mismatch_suffix_only_rules(monkeypatch):
     """夹注后缀（12-25 待审线补充）：a 对 b 一律拦；一边有后缀一边没有，仅当位次没有另一半格且框同一处才放行。"""
-    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_LAND_VOTE_A_CHECK"); monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
     sib = {"8:21", "8:22"}
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=True) is None           # 卡有后缀、书文没有，没有另一半、框同 → 放
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=False)                 # 框不同 → 拦
