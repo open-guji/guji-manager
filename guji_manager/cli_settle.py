@@ -119,21 +119,7 @@ def cmd_pending_settle(a) -> int:
             "\t".join(str(r[c]) for c in cols) + "\n" for r in allrows), encoding="utf-8")
     if not a.apply and not a.json and allrows:
         print("（只算不写；--apply 才标）")
-    _beat(out, a)
     return 0
-
-
-def _beat(out, a) -> None:
-    """每轮收尾写一行心跳（关几张、留几张；关 0 张也写，干跑也写但标干跑）。写失败只告警，不动对账结果。"""
-    try:
-        from .heartbeat import heartbeat
-        closed = sum(int(r.get("resolved") or 0) for r in out)
-        opened = sum(int(r.get("open") or 0) for r in out)
-        text = (f"{len(out)} 本，关 {closed} 张、留 {max(opened - closed, 0)} 张" if a.apply
-                else f"{len(out)} 本，待标 {closed} 张、开着 {opened} 张")
-        heartbeat("pending-settle", text, dry_run=not a.apply)
-    except Exception as e:                                   # 心跳绝不挡对账
-        print(f"[heartbeat] pending-settle 心跳出错（不影响对账）：{str(e)[:120]}", file=sys.stderr)
 
 
 COMMANDS = {"pending-settle": (add_parser, cmd_pending_settle)}
