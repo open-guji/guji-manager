@@ -77,3 +77,9 @@ def test_soft_levels_pass_but_human_reader_unknown_still_block():
     mix = [(k, v, "ai") for k, v in shifted[:3]] + [(shifted[3][0], shifted[3][1], "human")]
     assert set(G.check("002", fp, mix)) == {4}                                        # 有用户票：拦
     assert set(G.check("002", fp, [(k, v, "reader") for k, v in shifted])) == {4}
+
+
+def test_void_hints_group_by_batch():
+    rs = [("002:4:2:1", "甲", "ai", "B1"), ("002:4:2:2", "乙", "ai", "B1"), ("002:105:3:1", "丙", "machine", "B2"), ("002:9:1:1", "丁", "ai", "B3")]
+    out = G.void_hints("002", rs, {4, 105})
+    assert len(out) == 2 and "--batch B1" in out[0] and "--key 002:4:2:1" in out[0] and "B3" not in "".join(out)

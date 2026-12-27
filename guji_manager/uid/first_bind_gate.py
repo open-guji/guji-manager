@@ -36,12 +36,12 @@ def load_rulings(book: str) -> list[tuple[str, str, str]] | None:
         if not ws:
             return None
         dc = DecisionsClient()
-        out: list[tuple[str, str, str]] = []
+        out: list[tuple] = []
         for level in ("ai", "machine", "human", "reader"):
             cur = 0
             while True:
                 rows, cur, more = dc.rows_page(ws, since_seq=cur, level=level, book=str(book))
-                out += [(str(r.get("cell_key") or ""), str(r.get("value") or ""), level) for r in rows
+                out += [(str(r.get("cell_key") or ""), str(r.get("value") or ""), level, str(r.get("batch") or "")) for r in rows
                         if r.get("u") is None and r.get("cell_key") and r.get("value")]
                 if not more:
                     break
@@ -149,8 +149,25 @@ def check(book: str, first_pages: dict, rulings=None) -> dict[int, tuple[int, in
     soft = soft_pages(rs, [p for p in sus if p not in waived])
     for p in sorted(soft):
         print(f"ⓘ {book}：第 {p} 页按格号记的旧裁定错位（隔壁格对上 {sus[p][0]}／{sus[p][1]} 条），但这页只有 AI／机器级裁定、没有用户和读者票："
-              f"不绑新号、照常建账，旧裁定留作历史（新包重新判）", file=sys.stderr)
+              f"不绑新号、照常建账；这些旧裁定仍按格号读，换列后会落到别的字上，建账前建议作废（留档可恢复，见下）", file=sys.stderr)
+    for line in void_hints(book, rs, soft):
+        print(line, file=sys.stderr)
     return {p: v for p, v in sus.items() if p not in waived and p not in soft}
+
+
+def void_hints(book: str, rulings, pages) -> list[str]:
+    """软通过页上旧裁定的作废命令（按批次分组，先演练再 --apply；删的行整行记进 u_void，可恢复）。"""
+    by_batch: dict[str, list[str]] = {}
+    for r in rulings:
+        parts = str(r[0]).split(":")
+        if len(parts) >= 4 and parts[1].isdigit() and int(parts[1]) in set(int(x) for x in pages):
+            by_batch.setdefault(r[3] if len(r) > 3 and r[3] else "<批名>", []).append(str(r[0]))
+    out = []
+    for b, keys in sorted(by_batch.items()):
+        ks = " ".join(f"--key {k}" for k in sorted(set(keys)))
+        out.append(f"   作废：python -m guji_manager.datastore.ruling_void --ws <工作区> --kind confirm --batch {b} {ks} "
+                   f"--by <谁> --reason \"{book} 首次建账前作废按格号记的旧 AI／机器裁定（换列错位）\"（先演练，核对后加 --apply；机器级若报不是 confirm，改按 ruling_void 提示的 --kind）")
+    return out
 
 
 def soft_pages(rulings, pages) -> set[int]:
