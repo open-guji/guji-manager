@@ -1,0 +1,1 @@
+新增 guji_manager/cell_decisions.py（按 书＋册＋u 取同格裁定，别册同号不串）和测试 tests/test_cell_decisions.py（含静态扫描：按 u 查 text_decision 的函数必须带册过滤）。起因：u 每册各自编号，12-27 反查脚本只按 u 对，把别册的裁定当成「更晚裁定」误判 8 格。manager 里现有按 u 查的地方扫过，都已按册过滤。
