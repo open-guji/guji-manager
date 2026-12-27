@@ -67,6 +67,15 @@ STEPS = ("pull", "draft", "write", "book-text", "resolve", "sync", "publish", "v
 
 # ───────────────────────── 纯函数（可测） ─────────────────────────
 
+def _covered_or_unreadable(text_id) -> bool:
+    """停落名单核对出错时，这本书算不算「受名单约束」（性质 uid.stable=有移位页）；性质表读不到＝算（宁停勿落）。"""
+    try:
+        from . import book_policy
+        return text_id in book_policy.books_where("land_stop.covered")
+    except (OSError, ValueError):
+        return True
+
+
 def _cells(char: dict) -> dict[str, dict]:
     return {x["a"]: x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
 
@@ -2242,7 +2251,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 if _held_st:
                     notes.append(f"停落名单跳过：册{book} {len(_held_st)} 格（{sorted(set(_held_st.values()))[:2]}），不写事件、不标已消费，名单行撤掉后下一趟补落：{sorted(_held_st)[:8]}")
         except Exception as e:  # noqa: BLE001
-            if text_id in {"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"} and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
+            if _covered_or_unreadable(text_id) and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
                 notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
                 want = {}
         plan = plan_edits(char, want, box, same, book=book)
