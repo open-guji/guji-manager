@@ -45,9 +45,12 @@ def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "", 
     - 读不到 book-text（``bt is None``）而又要复活 → 一样停（同发号：不知道书文作废了谁，不悄悄放行）。
     - ``absent=True``：已确认 book-text（main、dev）里没有这册（``load`` 返回 None，真读不到会抛 BookTextUnreadable，不走这里）。
       没出过书文的新册没有书文作废号，作废与否只看账自己的退役记录 → 放行（12-27 全上古 001 #32047 两句话自相矛盾）。
-    逃生口：``GUJI_UID_SKIP_RETIRED_CHECK=1``（只在确认这册没有书文时用）。"""
+    逃生口：``GUJI_UID_SKIP_RETIRED_CHECK=1``（旧做法，确认无书文才用；程序现在自己分清「没有」和「读不到」，0.8.198 后待删）。"""
     us = {int(u) for u in us}
     if bt is None and absent:
+        if us:
+            import sys as _sys
+            print(f"ⓘ {book}{where}：book-text 确认没有这册（读取没出错，是新书／没出过书文），复活 {len(us)} 个号只按账自己的退役记录判，放行", file=_sys.stderr)
         return
     if not us or os.environ.get("GUJI_UID_SKIP_RETIRED_CHECK", "").strip() in ("1", "true", "yes"):
         return
