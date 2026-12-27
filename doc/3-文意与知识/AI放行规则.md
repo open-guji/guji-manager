@@ -208,7 +208,7 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 3. 中置信要 ≥1 个、低置信要 ≥2 个其他证据，照旧数，但 E1 只剩机器首选一致、E4 无。硬拦项（搭配、pick2、vision_dissent、in_name、刻形字对）照旧；ref_gap 推翻机器首选的硬拦照旧。
 4. **A 档混用字组（己已巳、日曰、千干、戍戌）不受影响**：按文意判，本就不靠参校本。
 
-**无参校段怎么判（12-27）**：不设环境变量（`GUJI_NO_REF_SEG` 已取消，设了报错）。哪几册哪几页没有参校本由参校覆盖审计量出，登记在 `guji_manager/config/ref_coverage.json`（按书：审计结果位置、measured_at、expires、册／页范围；没登记的书列 `pending_declare`，行为不变，逐本补声明后生效）；`collect.no_ref_seg_cell(格号)` 按（书,册,页）查：在范围内＝无参校段；登记过期或读不出＝从严；ctx_ruling 对整理本为空的格自动查，行里的 `no_ref_seg` 列只能加严。
+**无参校段怎么判（12-27，GM4 复核后改严）**：不设环境变量（`GUJI_NO_REF_SEG` 已取消，设了报错）。整理本为空的格，**只有落在登记的 has_ref（参校覆盖审计量过、确有整理本对位的册页）且不在 no_ref（人核过无参校）才走老规矩（ref_gap 高置信放）**；没登记的书、册页没量到、登记过期、文件读不出／JSON 坏、不知道书，一律从严。登记在 `guji_manager/config/ref_coverage.json`（事实只写这一处；`book_traits.json` 里只有指针 `ref.coverage`），量法 `tools/dianjiao/ref_cover_fetch.py`＋`ref_cover_build.py`：取各册产物包 align_ref 逐页数有整理本对位字的格，页对位字数为 0 或不到本册中位数 50% ＝无／低参校页（0.5 是起点值，未经金标回放）。`collect.no_ref_seg_cell(书id, 格号 册:页:列:格)` 查表；ctx_ruling 对整理本为空的格自动调用（书 id 取工作区，取不到按严）；行里的 `no_ref_seg` 列只能加严。登记 1 个月到期。各书多拦格数见 ai-team `domain/GM/GM3/无参校段干跑-1227/`（真多拦＝整理本空且机器首选也空，合计 330 格）。
 **代码**：`collect.release_gate(..., no_ref_seg=True)`（或裁定里 `no_ref_seg: true`），`admit_gate` 同名参数；测试 `test_release_gate_no_ref_seg_1218`。调用端（seed_admit、写裁定事件）要在判定该格属无参校段（列级 `reference_profile: none`、覆盖审计确认的缺段）时传入；调用端接线属 CV 侧，待办 #39 ④。
 **高置信附加条件的验证状态**：Sheldon 要求用金标回放定（≥30 格 0 错）。目前找不到 ≥30 格无参校段的人裁金标（脉经 R04 无人裁、全唐文 ref_gap 金标有参校本），无法回放，所以先取**保守值（E1′ 或 E2 二选一）**。攒到 ≥30 格无参校段人裁后，用 release_bench 回放：若「高置信、无 E1′／E2」也 0 错，可放宽为高置信即放。
 

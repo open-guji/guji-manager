@@ -579,12 +579,12 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
     return (book or "") not in ok and (name or "") not in ok
 
 
-def no_ref_seg_cell(cell_id: str, today: str | None = None) -> bool:
+def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None) -> bool:
     """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
-    查 ``config/ref_coverage.json``（参校覆盖审计登记），按（书, 册, 页）：**没被审计证明有参校的一律从严**（GM4 复核 12-27）——
-    · 没登记的书、登记过期、文件读不出／JSON 坏、格号对不上格式、生效日未到以外的任何读不出：True（从严）；
-    · 登记且未过期：在 no_ref 范围内 True；范围外（审计已量过、该处有参校本）False；
-    · 文件里 ``effective`` 日之前：False（过渡期，行为不变；缺省即生效）。"""
+    ``book`` 是工作区 id（书 id），``cell_id`` 是格号 ``册:页:列:格``（不带书）。查 ``config/ref_coverage.json``（参校覆盖审计登记）：
+    **只有落在 has_ref（量过且确有整理本对位的册／页）且不在 no_ref（人核过无参校）才不从严（返回 False）**，其余一律从严（True）：
+    没登记的书、册页没量到、登记过期、文件读不出／JSON 坏／不是对象、格号对不上格式、不知道书。
+    ``effective`` 日之前返回 False（过渡期，缺省即生效）。"""
     import json
     import time
     today = today or time.strftime("%Y-%m-%d")
@@ -595,19 +595,20 @@ def no_ref_seg_cell(cell_id: str, today: str | None = None) -> bool:
         if (d.get("effective") or "") > today:
             return False
         parts = (cell_id or "").split(":")
-        if len(parts) < 3:
+        if len(parts) < 3 or not book or not parts[1].isdigit():
             return True
-        book, vol, page = parts[0], parts[1], parts[2]
+        vol, page = parts[0].lstrip("0") or "0", int(parts[1])
         ent = (d.get("books") or {}).get(book)
         if not ent or (ent.get("expires") or "") < today:
             return True
-        if not page.isdigit():
-            return True
-        for rg in ent.get("no_ref") or []:
-            lo_hi = rg.get("pages") or []
-            if str(rg.get("vol", "")).lstrip("0") == vol.lstrip("0") and len(lo_hi) == 2 and lo_hi[0] <= int(page) <= lo_hi[1]:
-                return True
-        return False
+
+        def hit(rs) -> bool:
+            for rg in rs or []:
+                lo_hi = rg.get("pages") or []
+                if (str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(lo_hi) == 2 and lo_hi[0] <= page <= lo_hi[1]:
+                    return True
+            return False
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref"))
     except (OSError, ValueError, TypeError, AttributeError):
         return True
 

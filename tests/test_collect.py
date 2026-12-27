@@ -1183,16 +1183,22 @@ def test_near_group_mates_matches_flow_groups_and_excludes_pairs():
 
 
 
-def test_no_ref_seg_cell_1227(tmp_path, monkeypatch):
-    assert C.no_ref_seg_cell("98y4ks162q:001:10:5", today="2026-12-28")
-    assert C.no_ref_seg_cell("98y4ks162q:001:30:5", today="2026-12-28")        # 附目 p24–33
-    assert not C.no_ref_seg_cell("98y4ks162q:001:23:5", today="2026-12-28")    # 总目末页有参照
-    assert not C.no_ref_seg_cell("98y4ks162q:001:34:5", today="2026-12-28")
-    assert C.no_ref_seg_cell("98y4ks162q:002:10:5", today="2027-02-01")        # 登记过期：从严
-    assert C.no_ref_seg_cell("988g89tszv:010:10:5", today="2026-12-28")        # 没登记的书：从严
+def test_no_ref_seg_cell_1227():
+    B = "98y4ks162q"      # 全上古文
+    t = "2026-12-28"
+    assert C.no_ref_seg_cell(B, "001:10:3:5", today=t)          # 敘 p4–21 无参照
+    assert C.no_ref_seg_cell(B, "001:30:3:5", today=t)          # 附目 p24–33
+    assert not C.no_ref_seg_cell(B, "001:22:3:5", today=t)      # p22 有参照
+    assert not C.no_ref_seg_cell(B, "001:23:3:5", today=t)      # 总目末页有参照
+    assert not C.no_ref_seg_cell(B, "001:34:3:5", today=t)      # 目錄起有参照
+    assert not C.no_ref_seg_cell(B, "002:100:3:5", today=t)     # 002 册量过有参校：照老规矩
+    assert C.no_ref_seg_cell(B, "999:1:3:5", today=t)           # 没量到的册：从严
+    assert C.no_ref_seg_cell(B, "002:100:3:5", today="2027-02-01")   # 登记过期：从严
+    assert C.no_ref_seg_cell("", "001:23:3:5", today=t)         # 不知道书＝从严
+    assert C.no_ref_seg_cell("zzzzzzzzzz", "001:23:3:5", today=t)    # 没登记的书从严
 
 
-def test_no_ref_seg_cell_bad_file_strict(tmp_path, monkeypatch):
+def test_no_ref_seg_cell_bad_file_strict(monkeypatch):
     """ref_coverage.json 读不出／坏了／不是对象：从严（GM4 12-27）。"""
     import pathlib
     real = pathlib.Path.read_text
@@ -1204,4 +1210,4 @@ def test_no_ref_seg_cell_bad_file_strict(tmp_path, monkeypatch):
                 return _b
             return real(self, *a, **k)
         monkeypatch.setattr(pathlib.Path, "read_text", fake)
-        assert C.no_ref_seg_cell("98y4ks162q:001:23:5", today="2026-12-28")
+        assert C.no_ref_seg_cell("98y4ks162q", "001:23:3:5", today="2026-12-28")
