@@ -1,0 +1,1 @@
+- 并号闸读裁定（`uid._rulings_by_u`）把三位册号的册查成 `book.lstrip("0")`（001→1），库里读到 0 条，闸等于没查（全唐文、全上古）。改为 `decisions_client.iter_book` 按 1／01／001 各写法取；读到 0 行时打 ⚠。`book_spellings` 只在 `decisions_client` 一处定义，`review/cands_human` 和 `uid/cli` 都用它；加测试拦 lstrip 复发。

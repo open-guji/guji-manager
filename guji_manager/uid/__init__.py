@@ -112,7 +112,9 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
         from .archive import ws_id
         ws = ws_id()
         best: dict[int, tuple[int, str, str, str]] = {}
-        for d in DecisionsClient().iter(ws, book=str(book).lstrip("0") or "0"):
+        n_rows = 0
+        for d in DecisionsClient().iter_book(ws, str(book)):          # 1／01／001 各写法都认（001 曾被 lstrip 成 1，读到 0 条，GM2 12-27）
+            n_rows += 1
             v, u = d.get("value"), d.get("u")
             if u is None or not v or len(v) != 1 or d.get("kind") not in ("confirm", "set", "char", "pick"):
                 continue
@@ -120,7 +122,9 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
             key = (_LEVEL_RANK.get(lv, 0), d.get("ts") or "")
             if int(u) not in best or key > best[int(u)][:2]:
                 best[int(u)] = (key[0], key[1], v, lv)
-        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定"
+        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定（{n_rows} 行决定）"
+        if n_rows == 0:
+            print(f"⚠ {book}：中心库按各种册名写法都读到 0 行决定，并号闸看不到裁定；该册确有裁定的话是册名对不上，先查", file=_sys.stderr)
         return {u: (b[2], b[3]) for u, b in best.items() if b[0] > 0}
     except Exception as e:  # noqa: BLE001
         _RULINGS_STATUS[book] = f"没比：读中心库裁定失败（{type(e).__name__}）"

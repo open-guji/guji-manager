@@ -281,7 +281,7 @@ def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
             ws = None
     if not ws:
         return ["查不到工作区 id，没法查人裁／待审卡"]
-    vols = sorted({book, book.lstrip("0") or book})
+    vols = sorted(_book_spellings(book))
     out: list[str] = []
     try:
         c = connect()
@@ -294,6 +294,9 @@ def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
     except Exception as e:  # noqa: BLE001
         return [f"查人裁／待审卡失败：{e}"]
     return out
+
+
+from ..decisions_client import book_spellings as _book_spellings
 
 
 def cmd_align_page(a) -> None:
@@ -418,7 +421,7 @@ def _decided_and_cards(book: str, us: list[int]):
             ws = None
     if not ws or not us:
         return set(us) if us else set(), []
-    vols = sorted({book, book.lstrip("0") or book})
+    vols = sorted(_book_spellings(book))
     dec: set[int] = set(); cards: list = []
     try:
         c = connect()
