@@ -108,6 +108,14 @@
      "value": "0.11.29",
      "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
      "date": "2026-12-20"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -263,6 +271,14 @@
      "value": "0.11.29",
      "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
      "date": "2026-12-20"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -300,6 +316,14 @@
      "value": "v0.12.22",
      "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
      "date": "2026-12-24"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -338,6 +362,14 @@
      "value": "v0.12.21",
      "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
      "date": "2026-12-24"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -356,6 +388,14 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -383,6 +423,14 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -423,6 +471,14 @@
      "measured_at": "2026-12-15",
      "status": "待核",
      "note": "出处是代码注释，抽样原件未复核；量法待定（需可复算的机器首选对错率）"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -480,6 +536,14 @@
      "value": "v0.12.21",
      "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
      "date": "2026-12-24"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },
@@ -507,6 +571,14 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "ref.coverage": {
+     "value": "见 config/ref_coverage.json",
+     "source": "GM3 12-27 参校覆盖审计（tools/dianjiao/ref_cover_fetch.py＋ref_cover_build.py）；范围事实只在 ref_coverage.json 写一处，这里是指针",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
+     "expires": "2027-01-27"
     }
    }
   },

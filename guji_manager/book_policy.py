@@ -44,7 +44,7 @@ KEY_CLASS: dict[str, str] = {
     "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared",
     "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared",
-    "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
+    "ref.coverage": "measured", "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }
 
 
