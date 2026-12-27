@@ -183,8 +183,9 @@ def test_evicted_repush_refused(repo, conn, monkeypatch):
     with pytest.raises(EvictedRepushRefused) as ei:
         import_commit(conn, repo, c1, dry_run=True)
     assert IDS[1] in str(ei.value) and IDS[0] not in str(ei.value)
-    monkeypatch.setenv("GUJI_ALLOW_EVICTED_REPUSH", "1")
-    import_commit(conn, repo, c1, dry_run=True)
+    monkeypatch.setenv("GUJI_ALLOW_EVICTED_REPUSH", "1")        # 旧开关：设了就报错并指新用法，不悄悄放行
+    with pytest.raises(SystemExit):
+        import_commit(conn, repo, c1, dry_run=True)
 
 
 def test_evicted_repush_different_char_passes(repo, conn):
@@ -230,9 +231,10 @@ def test_evicted_stock_in_central_does_not_block_other_pushes(repo, conn, monkey
     f = _with_adm(_base(ev=IDS[1:], stale=b""), "2026-12-01T00:00:00Z")
     f["W/output/glyph_store/evictions.jsonl"] = _line(instance_id=IDS[1], char="曰", reason="rekey",
                                                       at="2026-12-02T00:00:00Z").encode() + b"\n"
-    monkeypatch.setenv("GUJI_ALLOW_EVICTED_REPUSH", "1")
+    from guji_manager.datastore import importer as _imp
+    monkeypatch.setattr(_imp, "_evicted_repush", lambda *a, **k: [])      # 造「库里已有撤过例存量」：只这一次不判
     import_commit(conn, repo, _commit(repo, f, "c1"))
-    monkeypatch.delenv("GUJI_ALLOW_EVICTED_REPUSH")
+    monkeypatch.undo()
     f2 = dict(f)
     f2["W/books/vol03.yaml"] = "id: vol03\ntitle: 卷三改\n".encode()
     import_commit(conn, repo, _commit(repo, f2, "c2"))

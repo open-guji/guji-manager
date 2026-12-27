@@ -567,7 +567,9 @@ def cmd_db(args) -> None:
         elif op == "create" and len(args.args) == 2:
             from .datastore.branchcopy import check_branch_name
             check_branch_name(args.args[1])
-            if not (args.remote or os.environ.get("GUJI_ALLOW_REMOTE_EXP") == "1"):
+            from .retired_env import reject as _reject_env
+            _reject_env("GUJI_ALLOW_REMOTE_EXP", "命令行 --remote（要建线上实验分支才加）")
+            if not args.remote:
                 # 12-19 用户定：实验写入一律走本地（线上实验库每写 1 行计费，11-18 以来实验占总写入近一半）
                 raise SystemExit("实验默认走本机节点，不再建线上实验分支：\n"
                                  "  1) 起本机节点：guji-workspace-data/worker 里 node local/serve.mjs（见 doc/数据库/本机节点.md）\n"

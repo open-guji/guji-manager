@@ -1255,8 +1255,11 @@ def test_advance_skips_blank_page_without_ledger(fb, monkeypatch):
     assert r["blank_pages"] == [1] and r["entered"] == 2
     led = uid.Ledger.load("volQ")
     assert led.page(1) is None and led.page(2) is not None and led.page(3) is not None
-    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")
-    assert uid.advance("volQ", FakeStore(), booktext=None, src="promote")["entered"] == 1
+    uid.advance("volQ", FakeStore(), booktext=None, src="promote", force=True)        # force 才越过空白页闸
+    assert uid.Ledger.load("volQ").page(1) is not None
+    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")              # 旧开关：设了就报错
+    with pytest.raises(SystemExit):
+        uid.advance("volQ", FakeStore(), booktext=None, src="promote")
 
 
 def test_retire_pages_marks_gone_keeps_sha_and_blocks_in_use(fb):

@@ -358,6 +358,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
     （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_UID_BLANK_GATE", "没有（整页空白不发号是固定规矩；确要发用 force）")
     from . import booktext as BT
     from . import source
     from .ledger import line_id
@@ -431,9 +433,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             no_manifest.append(pg)
         _last = led.page(pg)
         # 整页没有一个字（切出了格、每格都标空）且账里还没这页：不发号（12-23 殿本／全唐文／史記等 191 页空白栏框页被发了近整页的号）。
-        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。GUJI_UID_BLANK_GATE=0 关。
-        if (not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells)
-                and os.environ.get("GUJI_UID_BLANK_GATE") != "0"):
+        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。不再有关闭口（12-27 清开关；强制走 force=True）。
+        if not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells):
             blank_pages.append(pg)
             continue
         if not force and _last and _stack_cells_gone(_last, cut):

@@ -599,8 +599,8 @@ def _remote_delta(src, ws: str, rev: int, extra: set[str] = frozenset()):
     文件一级的改动都记在 ``source_files``／``BLOB_TABLES`` 的变更里（主键就是路径）；刻例图换了记在
     ``glyph_instances``（主键实例 id，指纹含 patch_sha）。行在文件里挪位置不记变更，但那个文件的 sha 变了，
     ``source_files`` 照样有一条。"""
-    if os.environ.get(FULL_PULL_ENV) == "1":
-        return None
+    from ..retired_env import reject as _reject_env
+    _reject_env(FULL_PULL_ENV, "GUJI_DB_FORCE_FULL（或 pull 的整拉选项）")
     try:
         rows = _change_rows(src, ws, rev, INCR_MAX_CHANGES)
     except Exception:                                 # noqa: BLE001 —— 旧 Worker、简易数据源：整拉

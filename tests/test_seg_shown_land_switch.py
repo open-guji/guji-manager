@@ -17,18 +17,16 @@ def _cfg(tmp_path):
     return f
 
 
-def test_default_blocks_and_switch_releases_except_hold(monkeypatch, tmp_path):
+def test_default_blocks_and_allow_releases(monkeypatch, tmp_path):
     f = _cfg(tmp_path)
     monkeypatch.delenv("GUJI_SEG_SHOWN_LAND", raising=False)
     assert S.blocked("78", 14502, "士", f)
-    assert S.blocked("43", 127, "以", f)
-    monkeypatch.setenv("GUJI_SEG_SHOWN_LAND", "1")
-    assert S.blocked("78", 14502, "士", f) == ""
     assert S.blocked("43", 127, "以", f)      # hold 行仍拦
     assert S.blocked("30", 70, "第", f) == ""  # 卡号在 allow 里放行
 
 
-def test_allow_releases_without_switch(monkeypatch, tmp_path):
-    f = _cfg(tmp_path)
-    monkeypatch.delenv("GUJI_SEG_SHOWN_LAND", raising=False)
-    assert S.blocked("30", 70, "第", f) == ""
+def test_retired_switch_rejected(monkeypatch, tmp_path):
+    import pytest
+    monkeypatch.setenv("GUJI_SEG_SHOWN_LAND", "1")
+    with pytest.raises(SystemExit):
+        S.blocked("78", 14502, "士", _cfg(tmp_path))
