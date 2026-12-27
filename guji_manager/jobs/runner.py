@@ -48,7 +48,7 @@ PREP_OVERLOAD_WAIT_S = float(os.environ.get("GUJI_PREP_OVERLOAD_WAIT_S") or 30)
 _D1_OVERLOAD = re.compile(r"overloaded|too many resources|CPU time limit|\b50[0-4]\b|\b429\b|d1_overloaded|internal", re.I)
 _PREP_ENV_PARTS = {"cv", "克隆工作区", "db-pull", "取原图", "模板索引", "基线包"}
 #: 准备脚本输出里这些错是配置问题（不是网络／库），换会话重试也一样
-_CONFIG_ERR = re.compile(r"\bBookConfigError\b|\bRetiredParamError\b|\bpydantic_core\S*ValidationError\b|/books/[^/'\s]+\.yaml'?: No such file")
+_CONFIG_ERR = re.compile(r"\bBookConfigError\b|\bRetiredParamError\b|/books/[^/'\s]+\.yaml'?: No such file")
 #: 配置里写了已退役的参数键（cv `core/retired_params`）：重排到哪台机器都一样，记 blocked 等书线删键，不自动重排（#32022）
 _RETIRED_ERR = re.compile(r"RetiredParamError:\s*(?P<where>.+?)：(?P<key>[A-Za-z0-9_]+\.[A-Za-z0-9_]+) 从 cv (?P<since>\S+) 起已退役，行为固定为 (?P<fixed>[^（\s]+)")
 #: 拉完库还找不到册 yaml＝册名不对（改过名、交错书），不是网络（11-28 北行 #18319 bxgb→1、殿本 #18292 01≠vol01 各白领三次）
