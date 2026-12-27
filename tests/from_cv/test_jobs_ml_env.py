@@ -8,7 +8,6 @@ def _setup(monkeypatch, results):
     """results：按调用顺序依次返回的 (rc, out)；返回调用记录。"""
     calls = []
     it = iter(results)
-    monkeypatch.delenv("GUJI_JOBS_SKIP_ML_CHECK", raising=False)
     monkeypatch.delenv("GUJI_DATA_TOKEN", raising=False)       # 缺省不走 R2 镜像，R2 路径单独测
     monkeypatch.delenv("GUJI_DATA_TOKEN_READ", raising=False)
     monkeypatch.setattr(R, "_ml_ok_at", 0.0)
@@ -126,7 +125,6 @@ def test_font_gate_fetches_once_and_never_blocks(monkeypatch, tmp_path):
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "guji").write_text("")
     calls = []
-    monkeypatch.delenv("GUJI_JOBS_SKIP_ML_CHECK", raising=False)
     monkeypatch.setenv("GUJI_DATA_TOKEN", "t")
     monkeypatch.setattr(R, "VENV", tmp_path)
     monkeypatch.setattr(R, "_font_ok_at", 0.0)

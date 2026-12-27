@@ -814,7 +814,6 @@ def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
     """12-22 康熙 03：旧 main 包（叠圈格并成单格）去 sync，会让较新切分里已有的号并掉／消失 → 停下，什么都不写不推；放行口 allow_retire。"""
     from guji_manager.uid import promote
     monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
-    monkeypatch.delenv("GUJI_UID_SYNC_ALLOW_RETIRE", raising=False)
     MAINL = {"v": "Lnew"}
     calls = []
     monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: MAINL["v"])   # 12-22 起推库的 sync 要核标签＝现行 main 包：新旧两个包各自当 main 时轮流设

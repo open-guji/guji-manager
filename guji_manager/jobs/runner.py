@@ -3705,9 +3705,11 @@ def _encoder_gate(py: str, say, tok: str | None) -> str:
 def _ml_env_gate(say=print) -> str | None:
     """领单前查管线 venv 里的 torch／transformers／anthropic／zstandard／onnxruntime 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
     返回缺什么（None 是都齐）；通过后 30 分钟内不再查。失败不挂住：每步都有超时（超时杀整个进程组），
-    失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。GUJI_JOBS_SKIP_ML_CHECK=1 可跳过（测试用）。"""
+    失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。测试里直接 monkeypatch 本函数。"""
     global _ml_ok_at, _ml_fail, _ml_caps
-    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _ml_ok_at < 1800:
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_JOBS_SKIP_ML_CHECK", "（已删）测试里 monkeypatch _ml_env_gate／_font_gate；执行机上不要设")
+    if time.time() - _ml_ok_at < 1800:
         return None
     if _ml_fail and time.time() - _ml_fail[0] < ML_RETRY_S:
         return _ml_fail[1]
@@ -3773,9 +3775,9 @@ FONT_OK_S = 6 * 3600     # 字体档按 sha 取、已有的不重下，成功后
 def _font_gate(say=print) -> None:
     """领单前补字体：cv v0.10.37 起字体出 git（#2725），缺了要 `guji font fetch` 从 R2 取回 fonts/；缺字体时
     glyph_candidate 等步骤整页失败（CV3 查 12-08：1425 页）。永远不挡领单（商业字体不上 R2，fetch 退出码 1 是常态），
-    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。GUJI_JOBS_SKIP_ML_CHECK=1 跳过（测试用）。返回值恒为 None。"""
+    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。返回值恒为 None。"""
     global _font_ok_at
-    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _font_ok_at < FONT_OK_S:
+    if time.time() - _font_ok_at < FONT_OK_S:
         return None
     guji = VENV / "bin" / "guji"
     if not guji.exists():

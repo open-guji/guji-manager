@@ -512,6 +512,8 @@ def skip_items(path: Path | None = None) -> frozenset:
     （`account_registry.covered("settle_skip")`；GM4 12-27 迁入 EX-019～022）。等负责人定完（落字／重切）删行。
     读不到登记表（文件不在、读失败）抛 `SkipRegistryUnreadable`，`plan` 据此一张卡都不关。"""
     from .. import account_registry as R
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_SETTLE_SKIP_FILE", "（已删）对账不关名单在账校准登记表（机制=settle_skip）里改")
     f = path or R.REGISTRY_F
     try:
         if not f.exists():

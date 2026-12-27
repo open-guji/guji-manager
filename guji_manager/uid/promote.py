@@ -107,7 +107,7 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
     **旧包不许盖新账（12-22 康熙 03）**：入账前先干跑一遍，这份包要让账里**已有的号**合并（into）或消失（gone），、把某页退回账里早入过的旧切分（cells_sha 早有行）、或把账里现行的叠格（格号 .n）并回整格（叠格保护），就一律停下
     （``status=blocked_retire``，什么都不写不推），带 ``gone_u``／``into_u``／``reverted_pages``／``stack_pages``。多半是拿旧 main 包去盖了较新的切分（康熙 03 的
     27、35、57、58、61、72、80、81 叠圈页被 nei-pin-1220 包并回单格，u24313 并进 16269）。确实要这样改的，人工核过后
-    ``allow_retire=True``（命令行 ``--allow-retire``，或环境 ``GUJI_UID_SYNC_ALLOW_RETIRE=1``）放行。"""
+    ``allow_retire=True``（命令行 ``--allow-retire``；更稳的是 ``--retire-list``）放行。"""
     if ws:
         os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
     from . import advance, book_enabled, canon_book, enabled, mark_synced
@@ -144,7 +144,9 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
         return {"status": "disabled", "entered": 0, "label": None, "msg": "这册没有 main 包"}
     if non_main and push:
         src = f"{src}+non-main"
-    allow = allow_retire or os.environ.get("GUJI_UID_SYNC_ALLOW_RETIRE") == "1"
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_UID_SYNC_ALLOW_RETIRE", "命令行 --allow-retire，或更稳的 --retire-list <名单>")
+    allow = allow_retire
     allowed = load_retire_list(retire_list) if retire_list else None
 
     def _run(st):
