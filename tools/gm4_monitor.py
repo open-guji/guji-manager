@@ -559,7 +559,7 @@ def _is_blank(ch) -> bool:
     return bool(ch) and all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
 
 
-GHOST_PAGES_TSV = os.environ.get("GUJI_GHOST_PAGES_TSV", "/home/user/ai-team/domain/GM/GM2/幽灵格-账里没有该u-1227/按页归属表.tsv")
+GHOST_PAGES_TSV = "/home/user/ai-team/domain/GM/GM2/幽灵格-账里没有该u-1227/按页归属表.tsv"   # 固定读口（GM2 的 225 页换包队名单）；读不到就报「未排除」
 BOOK_NAME_WS = {"三国志": "988g25ri0x", "汉书": "988g89tszv", "史記": "988g3f0wsu", "脉经": "99k3i35yww", "殿本": "96mid1ogzk", "全唐文": "995ejelvk0",
                 "朱楓林集": "98y6h42f41", "康熙": "988mhdsvsz", "后汉书": "988g44mdch"}
 
