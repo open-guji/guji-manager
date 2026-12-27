@@ -148,5 +148,21 @@ def notify_submitters(db, say=print) -> int:
             except Exception:       # noqa: BLE001
                 pass
         else:
-            say(f"通知 {g['by']} 跳过（中转站说花名册里没有这个名字，单 {ids}）")
+            # 提交名不在花名册（MJ-rerun、uid-audit 这类脚本名，#32024–#32026／#32033／#32034 失败没人知道）：不许静默跳过，
+            # 转给兜底收件人（缺省 GM2，GUJI_NOTIFY_FALLBACK 可改），正文写明原提交名。单已标过通知，不会重发
+            fb = os.environ.get("GUJI_NOTIFY_FALLBACK", "GM2").strip()
+            if fb and fb != g["by"]:
+                fr = _send(fb, f"【任务库·提交名「{g['by']}」不在中转站花名册，转给你】\n" + text)
+                if fr == "ok":
+                    sent += 1
+                    say(f"通知 {g['by']} 不在花名册，已转给 {fb}（单 {ids}）")
+                    continue
+                if fr == "retry":
+                    say(f"通知 {g['by']} 不在花名册，转 {fb} 失败，稍后再试")
+                    try:
+                        db(S.notify_undo, ids)
+                    except Exception:       # noqa: BLE001
+                        pass
+                    continue
+            say(f"通知 {g['by']} 跳过（花名册里没有这个名字，兜底也没发出，单 {ids}）")
     return sent
