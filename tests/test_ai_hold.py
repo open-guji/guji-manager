@@ -31,6 +31,7 @@ def test_held_cell_release_whole_book_hold(monkeypatch):
     """整书停的批次闸认 AI单格放行.tsv：书＋册＋u＋字都对得上才放过；换字、换格、没给格信息都照停（GM2 12-27）。"""
     from guji_manager import ai_hold as H, land_stop as L
     monkeypatch.setattr(H, "hold_rules", lambda: [("ws1", "*", "整书停")])
+    monkeypatch.setattr(H, "CELL_RELEASE", lambda ws, vol, u, ch: L.ai_cell_allowed(ws, vol, u, ch))
     monkeypatch.setattr(L, "cell_ai_rows", lambda: [{"ws": "ws1", "_vol": "6", "_u": 21029, "字": "大", "页状态戳": "s"}])
     assert H.held("ws1", "b1", "ai") == "整书停"                                   # 没给格信息＝同从前
     assert H.held("ws1", "b1", "ai", vol="06", u=21029, char="大") is None          # 册号 06／6 都认
