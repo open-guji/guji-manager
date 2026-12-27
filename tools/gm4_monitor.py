@@ -382,6 +382,7 @@ def text_vs_latest_human(bt, ws_list=None):
         anon_n = anon_diff = anon_marked = 0
         anon_oldest = None
         by_vol = collections.Counter()
+        pairs = collections.Counter()
         oldest = None
         for key in sorted(groups):
             book = groups[key]
@@ -421,13 +422,14 @@ def text_vs_latest_human(bt, ws_list=None):
                 if m[u] != r["value"]:
                     diff_n += 1
                     by_vol[key.zfill(2)] += 1
+                    pairs[f"{m[u]}→{r['value']}"] += 1      # 书文字→人裁字
                     if r.get("consumed") == 1:
                         consumed_diff += 1
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
              dim={"ws": ws, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
-                  "top_vols": dict(by_vol.most_common(5)),
+                  "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
         emit("anon_human_unlanded", anon_diff, "cells",
