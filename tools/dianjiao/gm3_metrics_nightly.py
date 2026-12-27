@@ -334,6 +334,16 @@ def reading_same(rows: list[dict], text: str) -> bool:
     return False
 
 
+MIXED_GROUPS = ("己已巳", "日曰", "千干", "戍戌", "未末")      # 登记过的混用字组（只按文意判；用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字）
+
+
+def mixed_undecidable(rows: list[dict], human: str, text: str) -> bool:
+    """混用字组里的格、用户人裁的字和书文是同组不同字、且没有任何一条人裁带 extra.reading：判不了（不能当一致也不能当被盖）。"""
+    if not any(human in g and text in g and human != text for g in MIXED_GROUPS):
+        return False
+    return not any(dc._extra(x).get("reading") for x in rows)
+
+
 def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
     """用夜跑自己拉到的书配置（码位表）核两个字是否码位归一同字。不靠 decision_consume 的 same()：那里读不到表时静默退成字面比（12-27 Ops 上 83 格假报）。"""
     try:
@@ -363,6 +373,7 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
                 hrows[k].append(x)
             if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
                 later.setdefault(k, []).append(str(x.get("ts")))
+    undecided: list = []
     for v, g in cells:
         k = (str(v).lstrip("0"), g["u"])
         if str(g["why"]).endswith("pos_mismatch"):
@@ -371,6 +382,9 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
         elif cfg and norm_same(cfg, v, g["human"], g["text"]):
             skipped["码位归一同字（夜跑自己用书配置核）"] += 1
+        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"]):
+            skipped["混用字刻形人裁、没有 reading（判不了，单列）"] += 1
+            undecided.append([v, g["u"], g["cell_key"], g["human"], g["text"]])
         elif reading_same(hrows.get(k, []), g["text"]):
             skipped["reading（文意字）与书文同字"] += 1
         elif any(t > str(g["ts"]) for t in later.get(k, [])):
@@ -381,7 +395,7 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
     for _, g in real:
         by[g["why"]] = by.get(g["why"], 0) + 1
     ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "skipped": dict(skipped), "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
+    det = {"by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100], "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
            "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in real[:200]]}
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
             gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
