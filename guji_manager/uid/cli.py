@@ -827,7 +827,8 @@ def cmd_revive(a) -> None:
         sys.exit("✗ 参数写成 u:页:列:格，如 37207:229:1:1；--box 写 x,y,w,h")
     from . import booktext as _BT
     try:
-        _BT.check_revive(led.book, [u], _BT.load(a.book, repo=getattr(a, "book_text", None)))
+        _bt0 = _BT.load(a.book, repo=getattr(a, "book_text", None))
+        _BT.check_revive(led.book, [u], _bt0, absent=_bt0 is None)
     except (_BT.ReviveInRetired, _BT.BookTextUnreadable) as e:
         sys.exit(f"✗ {e}")
     d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why)

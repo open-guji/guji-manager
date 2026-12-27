@@ -38,13 +38,17 @@ class ReviveInRetired(RuntimeError):
     """要在账里复活的号在 book-text 的 u_retired 里（book-text 校验 check_u_continuity：作废号不许复活）。拒写，要发新号。"""
 
 
-def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "") -> None:
+def check_revive(book: str, us, bt: "BookTextState | None", *, where: str = "", absent: bool = False) -> None:
     """账里写 revived（作废号复活）之前必须过这一关（advance／uid revive／sync 经 advance）。
 
     - 复活的号在 book-text（main 的 ``u_retired``，取远程时并上 dev 的）里 → 抛 ``ReviveInRetired``，提示发新号；
     - 读不到 book-text（``bt is None``）而又要复活 → 一样停（同发号：不知道书文作废了谁，不悄悄放行）。
+    - ``absent=True``：已确认 book-text（main、dev）里没有这册（``load`` 返回 None，真读不到会抛 BookTextUnreadable，不走这里）。
+      没出过书文的新册没有书文作废号，作废与否只看账自己的退役记录 → 放行（12-27 全上古 001 #32047 两句话自相矛盾）。
     逃生口：``GUJI_UID_SKIP_RETIRED_CHECK=1``（只在确认这册没有书文时用）。"""
     us = {int(u) for u in us}
+    if bt is None and absent:
+        return
     if not us or os.environ.get("GUJI_UID_SKIP_RETIRED_CHECK", "").strip() in ("1", "true", "yes"):
         return
     tag = f"{book}{where}"

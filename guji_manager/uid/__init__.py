@@ -511,7 +511,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             lst = "；".join(f"{x['key']}（u{x['u']}，{x['event']}）" for x in bad[:12])
             raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
                                       "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
-    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
+    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt, absent=(booktext == "auto" and bt is None))   # 作废号不许复活：先查书文，拒写
     if no_manifest and not dry_run and not os.environ.get("GUJI_UID_NO_MANIFEST_WHY", "").strip():
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
                          "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；确要放行设 GUJI_UID_NO_MANIFEST_WHY=<理由>")

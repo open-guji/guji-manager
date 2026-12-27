@@ -949,6 +949,22 @@ def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
     assert uid.advance(B, FakeStore(), booktext=None)["entered"] == 1
 
 
+def test_advance_revive_passes_when_book_text_confirmed_absent(fb, monkeypatch):
+    """12-27 全上古 001：load 返回 None＝确认没有这册（新书），作废号只看账，不该停；读不到（抛异常）才停。"""
+    from guji_manager.uid import booktext as BT
+    _revive_scenario(fb, monkeypatch)
+    monkeypatch.setattr(BT, "load", lambda *a, **k: None)
+    monkeypatch.setattr(BT, "required", lambda led: False)
+    assert uid.advance(B, FakeStore())["entered"] == 1
+
+
+def test_check_revive_absent_unit():
+    from guji_manager.uid.booktext import ReviveInRetired, check_revive
+    check_revive("x", [5], None, absent=True)
+    with pytest.raises(ReviveInRetired, match="读不到 book-text"):
+        check_revive("x", [5], None)
+
+
 def test_check_revive_unit():
     from guji_manager.uid.booktext import ReviveInRetired, check_revive
     check_revive("x", [], None)                                   # 没有要复活的：不查
