@@ -47,3 +47,14 @@ def test_confirm_payload_writes_basis_class_only_when_all_high():
     assert not is_unbacked_ai_char({"value": "己", "extra": pl}, "己", 1, set())
     r2 = {"ai": "己", "u": 1, "a": hi, "b": {"char": "己", "conf": "mid"}}
     assert "basis_class" not in confirm_payload(r2, None, "x", model="claude-sonnet-5-5")
+
+
+def test_majority_event_basis_class_matches_guard():
+    from guji_manager.feedback.majority import build_event
+    row = {"u": 5, "cell": "04:1:1:1", "book": "04", "group": "jys", "ctx": {"left": "甲乙丙丁", "right": "戊己庚辛"}}
+    tr_mid = [{"char": "己", "conf": "mid"}, {"char": "己", "conf": "high"}, {"char": "己", "conf": "high"}]
+    ev = build_event(row, "己", {"己": 3}, batch="b", seq=1, source_rev=None, release=True, trials=tr_mid, model="claude-sonnet-5-5")
+    assert (getattr(ev, "p", None) or getattr(ev, "payload", None)).get("basis_class") == "文意"
+    tr_low = [{"char": "己", "conf": "low"}] * 3
+    ev = build_event(row, "己", {"己": 3}, batch="b", seq=2, source_rev=None, release=True, trials=tr_low, model="claude-sonnet-5-5")
+    assert "basis_class" not in (getattr(ev, "p", None) or getattr(ev, "payload", None))
