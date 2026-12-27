@@ -1,0 +1,1 @@
+- 自领机目标版本：机器自更新时跟「最新正式 tag 与 guji_manager/config/self_claim_target.json（线上取 dev）里本机目标的较小者」。先放一台＝给它单独写更高的版本，放开＝把 default 改上去；名单读不到、格式坏或没填一律跟最新 tag。

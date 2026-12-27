@@ -2174,8 +2174,34 @@ def _remember_loaded_manager() -> None:
         _LOADED_MANAGER_TREE = _tree_of("HEAD")
 
 
+TARGET_FILE = "guji_manager/config/self_claim_target.json"      # dev 上的「自领机目标版本」名单（改了即生效，不用发版）
+
+
+def _target_version(worker: str, text: str | None) -> tuple[tuple[int, int, int] | None, str]:
+    """名单文本 → (本机目标版本三元组, 说明)。先看单机条目、再看 default；读不到、格式坏、没有可用的值都回 (None, 说明)，调用方退回「跟最新 tag」。"""
+    if not text:
+        return None, "没取到自领机目标版本名单，跟最新正式 tag"
+    try:
+        doc = json.loads(text)
+        if not isinstance(doc, dict):
+            raise ValueError("不是对象")
+    except ValueError as e:
+        return None, f"自领机目标版本名单格式坏（{str(e)[:60]}），跟最新正式 tag"
+    for key in (worker, "default"):
+        v = doc.get(key)
+        if v:
+            m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v).strip())
+            if m:
+                return tuple(int(x) for x in m.groups()), f"目标版本 {v}（{'本机条目' if key == worker else 'default'}）"
+            return None, f"名单里 {key} 的版本 {v!r} 写法不对，跟最新正式 tag"
+    return None, ""
+
+
 def _fetch_release(env: dict) -> None:
-    """把最新正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+    """把应跟的正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+
+    应跟的 tag＝最新正式 tag 与「自领机目标版本」名单（dev 上 ``TARGET_FILE``）里本机目标的较小者（先看单机条目、再看 default）：
+    先放一台就是给它单独写更高的版本，放开就是把 default 改上去。名单读不到、格式坏、没有 default 一律跟最新 tag，并打一行说明。
 
     12-22：manager v0.8.73 合 main 到打 tag 之间，执行机跟 main 的 HEAD 不在任何 tag 上，cv 的 ensure_manager.sh 里
     `git describe --exact-match` 退出 128（四台准备「cv」段失败）。现在只认已打的正式 tag，发版合并到打 tag 的空档里
@@ -2183,16 +2209,42 @@ def _fetch_release(env: dict) -> None:
     失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
     r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
                        capture_output=True, text=True, timeout=120, env=env, check=True)
-    best, best_key = None, ()
+    tags: list[tuple[tuple[int, int, int], str]] = []
     for ln in r.stdout.splitlines():
         m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
         if m:
-            key = tuple(int(x) for x in m.groups()[1:])
-            if key > best_key:
-                best, best_key = m.group(1), key
+            tags.append((tuple(int(x) for x in m.groups()[1:]), m.group(1)))
+    tags.sort()
+    text = None
+    try:
+        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "dev"],
+                       capture_output=True, timeout=120, env=env, check=True)
+        t = subprocess.run(["git", "-C", str(MANAGER_ROOT), "show", f"FETCH_HEAD:{TARGET_FILE}"],
+                           capture_output=True, text=True, timeout=60, env=env)
+        text = t.stdout if t.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        text = None
+    try:
+        who = S.who()
+    except Exception:  # noqa: BLE001
+        who = ""
+    target, note = _target_version(who, text)
+    best = tags[-1][1] if tags else None
+    if target and tags:
+        ok = [t for t in tags if t[0] <= target]
+        if ok:
+            best = ok[-1][1]
+        else:
+            note = f"目标 {target} 比所有正式 tag 都旧，跟最新正式 tag"
+    if note and note != _LAST_TARGET_NOTE[0]:
+        _LAST_TARGET_NOTE[0] = note
+        print(f"[自更新] {note}" + (f"；本次跟 {best}" if best else ""), flush=True)
     ref = f"refs/tags/{best}" if best else "main"
     subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", ref],
                    capture_output=True, timeout=120, env=env, check=True)
+
+
+_LAST_TARGET_NOTE: list = [""]
 
 
 def _manager_outdated() -> bool:
