@@ -555,6 +555,23 @@ def norm_for_write(workspace, vol: str, *, apply: bool):
         return load_norm(None)
 
 
+def held_block(pin, row: dict) -> str | None:
+    """finish 写 confirm 前：这格已有的钉要不要挡。→ 挡的原因（打印用），不挡＝None。
+    人裁（level 不是 ai：human、reader、member…）一律挡；AI 钉照旧挡，只有「重判」让位：行带 ``from_ev``（wenyi-from-events 生成），
+    且钉正是它指的原事件（或补依据事件 ``supplement_of`` 指向它）才不挡。没有钉＝不挡。（GM3 12-27：汉书 20 册重判 finish 全 SKIP 的根因是
+    ``latest_human`` 把原 AI 事件也算「已有钉」；这里不改 latest_human，不加开关，也不绕开人裁检查。）"""
+    if pin is None:
+        return None
+    from .feedback.levels import event_level
+    if event_level(pin) != "ai":
+        return "SKIP 有人裁"
+    fe = str(row.get("from_ev") or "")
+    pl = getattr(pin, "payload", None) or {}
+    if fe and fe in (str(getattr(pin, "id", "")), str(pl.get("supplement_of") or "")):
+        return None
+    return "SKIP 已有 AI 钉"
+
+
 def finish(a) -> int:
     d = Path(a.dir)
     rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
@@ -591,8 +608,9 @@ def finish(a) -> int:
                 _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
         for r in rel:
-            if r["cell"] in held:
-                print("SKIP 有人裁", r["cell"]); continue
+            _why = held_block(held.get(r["cell"]), r)
+            if _why:
+                print(_why, r["cell"]); continue
             seq += 1
             anchor = {"u": r["u"], "v": 1}
             _ps = page_sha_of(a.products, r["cell"], _psc)
