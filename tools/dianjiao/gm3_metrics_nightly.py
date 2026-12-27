@@ -122,12 +122,36 @@ def land_rows(a, ts: str, now: datetime) -> list[dict]:
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
     out = gm.ai_gap_adapter(gap, ts, now, hold_batches=pats)
+    for ws in a.ws:       # 用户裁定被盖掉：用户本人最新一条裁定（含 reader 级本人票、对话代写批）≠ 书文现字
+        try:
+            out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
+        except BaseException as e:  # noqa: BLE001
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     if pats:
         import re
         m = re.search(r"^#\s*since:\s*(\d{4}-\d{2}-\d{2})", Path(hold_file).read_text(encoding="utf-8"), re.M)
         since = getattr(a, "hold_since", None) or (m.group(1) if m else "2026-12-21")
         out += gm.hold_age(since, now, ts)
     return out
+
+
+def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
+    """USER_RULING_OVERRIDDEN_N（目标 0）：用户本人的最新裁定与书文现字不一致，且不是码位归一、不是 u 换格错位、同格没有更晚的别的会员票压过。
+    census 每格取最新一条人裁（含 reader 已确认票），gaps 里 tier==本人 的才算；why 分类进 detail（later_ai＝被更晚的 AI 盖了；other＝书文被别的路径改了）。"""
+    from guji_manager.decision_ai_gap import human_census
+    r = human_census(ws, root=root)
+    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") == "本人"]
+    real = [(v, g) for v, g in cells if not str(g["why"]).endswith("pos_mismatch")]
+    total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
+    by = {}
+    for _, g in real:
+        by[g["why"]] = by.get(g["why"], 0) + 1
+    ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
+    det = {"by_why": by, "pos_mismatch": len(cells) - len(real), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
 
 
 def carve_for(specs: list[str], ws: str) -> str | None:

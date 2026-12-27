@@ -114,3 +114,17 @@ def test_gold_excluded_nonclick_table():
         assert H.gold_excluded({**row, "u": 10}) is None
     finally:
         H._NC = None
+
+
+def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
+    import sys, types
+    import gm3_metrics_nightly as N
+    fake = {"vols": {"01": {"tier_本人": 5, "gaps": [
+        {"u": 1, "cell_key": "01:1:1:1", "human": "王", "text": "玉", "why": "diff_later_ai", "tier": "本人"},
+        {"u": 2, "cell_key": "01:1:1:2", "human": "王", "text": "玉", "why": "diff_pos_mismatch", "tier": "本人"},
+        {"u": 3, "cell_key": "01:1:1:3", "human": "巳", "text": "已", "why": "diff_other", "tier": "不明"}]}}}
+    mod = types.ModuleType("guji_manager.decision_ai_gap")
+    mod.human_census = lambda ws, root=None: fake
+    monkeypatch.setitem(sys.modules, "guji_manager.decision_ai_gap", mod)
+    out = N.user_ruling_rows("w", "2026-12-27T00:00:00Z", Path("."))
+    assert out[0]["value"] == 1 and out[1]["value"] == 1 and out[0]["n"] == 5
