@@ -114,6 +114,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
         by_batch[str(_extra(r).get("batch") or r.get("batch") or "")].append(r)
     out: list[dict] = []
     tot = collections.Counter()
+    tot_cls = collections.Counter()
     for batch, rs in sorted(by_batch.items()):
         known = oc = ch = 0
         oc_cells, ch_cells = [], []
@@ -130,6 +131,12 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 ch += 1
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
+        for r in rs:    # 没带候选的格按依据类分：整理本同字／机器测量等本来不靠上下文；基于文意却没存 ctx 的才是记录缺口（12-27 全唐文 1.0 的真相）
+            if not _ctx_chars(r):
+                ex = _extra(r)
+                tot_cls[str(ex.get("basis_class") or "无依据类")] += 1
+                if (ex.get("ctx") or {}).get("L") or (ex.get("ctx") or {}).get("R"):
+                    tot["ctx_present"] += 1
         w = f"batch:{batch}"
         # 数据覆盖：事件没带候选（cand／machine／ref）的比例。写入器不带候选，候选外与刻形比值就算不出，写入前一致闸也空转（12-22 CV4 审出）
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
@@ -142,7 +149,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                                 {"batch": batch, "hit_cells": ch_cells[:50]}))
     if tot["rows"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
-                        {"missing": tot["rows"] - tot["known"]}))
+                        {"missing": tot["rows"] - tot["known"], "missing_by_basis_class": dict(tot_cls.most_common(8)), "missing_but_ctx_present": tot["ctx_present"]}))
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))
