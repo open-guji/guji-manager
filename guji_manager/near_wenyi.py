@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import random
 import subprocess
@@ -479,7 +480,16 @@ def cmd_apply(a) -> int:
         _only = getattr(a, "only_cells", None)
         _reviewed = bool(a.workspace) and bool(a.batch) and _ai_hold.is_reviewed(a.workspace, a.batch)
         if _only:
-            keep = {tuple(x.split("\t")[:2]) for x in Path(_only).read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith("#")}
+            _raw = Path(_only).read_bytes()
+            _sha = hashlib.sha256(_raw).hexdigest()[:16]
+            keep = {tuple(x.split("\t")[:2]) for x in _raw.decode("utf-8").splitlines() if x.strip() and not x.startswith("#")}
+            print(f"--only-cells 清单 {_only}：{len(keep)} 行，sha256 前 16 位 {_sha}")
+            _exp = getattr(a, "expect_sha", None)
+            if _exp and not _sha.startswith(_exp):
+                raise SystemExit(f"✗ 清单 sha {_sha} 与 --expect-sha {_exp} 不符：清单被改过，先停，找 GM2／WYG 核")
+            _mx = getattr(a, "max_cells", None)
+            if _mx and len(keep) > _mx:
+                raise SystemExit(f"✗ 清单 {len(keep)} 行，多于 --max-cells {_mx}：先停")
             keep = {(v.zfill(2) if v.isdigit() else v, c) for v, c in keep}
             rows = [r for r in rows if (str(r["vol"]).zfill(2) if str(r["vol"]).isdigit() else str(r["vol"]), r["cell"]) in keep]
             if not rows:
@@ -712,7 +722,7 @@ def add_parser(sub) -> None:
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
-    p.add_argument("--only-cells", dest="only_cells", help="apply：逐格清单（册<TAB>格号），真写只写清单内的格"); p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
+    p.add_argument("--expect-sha", dest="expect_sha"); p.add_argument("--max-cells", dest="max_cells", type=int); p.add_argument("--only-cells", dest="only_cells", help="apply：逐格清单（册<TAB>格号），真写只写清单内的格"); p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 
 
 def _cmd(a) -> None:
