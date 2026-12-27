@@ -788,11 +788,10 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             continue
         if (unbacked_ai and cur in (None, BLANK, PLACEHOLDER) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and new and new != BLANK and new != PLACEHOLDER and x.get("u") is not None
-                and unbacked_ai.get(int(x["u"])) is not None):
-            # 书文 □／空、这格有「没依据的 AI 字」（该 u 最新 AI 事件无合法 basis_class、无人裁／读者票；GM4 launch.v01 同一判断，
-            # CV0／GM3 12-25：cv 把 AI 钉直接放行进包，包里 channel=human 看不出）：不落，留 □ 挂待审，单列报数。
-            # 12-27 起包字与那条 AI 字不同也拦（三国志 11:70:3:18 太→遣、14:75:1:2 永→終：match_ref 通道放行了别的字，同样没依据），单列 ai_unbacked_diff
-            rep["ai_unbacked" if (same or (lambda p_, q_: p_ == q_))(unbacked_ai.get(int(x["u"])), new) else "ai_unbacked_diff"].append((a, cur, new, BLANK))
+                and (same or (lambda p_, q_: p_ == q_))(unbacked_ai.get(int(x["u"])), new)):
+            # 书文 □／空、新包这一字就是「没依据的 AI 字」（该 u 最新 AI 事件无合法 basis_class、无人裁／读者票；GM4 launch.v01 同一判断，
+            # CV0／GM3 12-25：cv 把 AI 钉直接放行进包，包里 channel=human 看不出）：不落，留 □ 挂待审，单列报数
+            rep["ai_unbacked"].append((a, cur, new, BLANK))
             x["c"] = BLANK
             continue
         hold = (ai_hold or {}).get(old_by_new[a])
