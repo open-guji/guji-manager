@@ -1046,6 +1046,9 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         if _bad:
             res.problems.append(f"{vol}：{'、'.join(_bad)} 同时写了 char_decide 和 seed_admit（同一收尾步的新旧名，cv #2033 改名）："
                                 f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
+        from . import retired_check as RC      # 目标 cv 已退役的键（#32022）；表按单子钉的 cv 提交读
+        RC.check(res, table=RC.load_table(tree.blob("open_guji_cv/core/retired_params.py")), vol=vol, ref=ref,
+                 layers=layers, ov=ov, extra=extra, ws=view.ws, gws=gws)
         layout_check(spec, layers, ov, vol, res)
         needs_check(spec, layers, ov, vol, res)
         reslope_check(spec, ref, layers, extra, vol, res)
