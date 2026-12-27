@@ -570,7 +570,6 @@ def _catch_up(src, ws: str, tmp: Path, cache, bucket: str, rev: int, extra: set[
 
 
 #: 增量拉（只取基准 rev 之后库里改了的文件，11-18）：设 1 退回整拉（每次都读整个工作区的清单和文件）
-FULL_PULL_ENV = "GUJI_DB_FULL_PULL"
 #: 设 1：``--force`` 也整拉（缺省 ``--force`` 在排除前缀不变时只还原本机改了的文件＋取 rev 之后的改动）
 FORCE_FULL_ENV = "GUJI_DB_FORCE_FULL"
 #: 变更记录超过这么多条、或要取的文件超过这么多个，就整拉（按路径分批取省不了多少）
@@ -600,7 +599,7 @@ def _remote_delta(src, ws: str, rev: int, extra: set[str] = frozenset()):
     ``glyph_instances``（主键实例 id，指纹含 patch_sha）。行在文件里挪位置不记变更，但那个文件的 sha 变了，
     ``source_files`` 照样有一条。"""
     from ..retired_env import reject as _reject_env
-    _reject_env(FULL_PULL_ENV, "GUJI_DB_FORCE_FULL（或 pull 的整拉选项）")
+    _reject_env("GUJI_DB_FULL_PULL", "GUJI_DB_FORCE_FULL（或 pull 的整拉选项）")
     try:
         rows = _change_rows(src, ws, rev, INCR_MAX_CHANGES)
     except Exception:                                 # noqa: BLE001 —— 旧 Worker、简易数据源：整拉

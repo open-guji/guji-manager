@@ -69,7 +69,6 @@ APPROVE_VOIDS_ENV = "GUJI_APPROVE_VOIDS"
 #: 悬空范本闸 a 的应急放行（只给知道自己在干什么的人：之后要用 ``datastore.dangling_exemplars`` 清掉）
 ALLOW_DANGLING_ENV = "GUJI_ALLOW_DANGLING_EXEMPLARS"
 #: 撤例后又推回闸的应急放行（确认撤例记错了、这些实例本就该在，才用）
-ALLOW_EVICTED_REPUSH_ENV = "GUJI_ALLOW_EVICTED_REPUSH"
 GS_EXEMPLARS = "output/glyph_store/exemplars.jsonl"
 GS_EVICTIONS = "output/glyph_store/evictions.jsonl"
 
@@ -656,7 +655,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                 f"这次推库删了 {len(dangling)} 个实例，同 id 的范本还在、又没有撤例记录（推上去就是悬空范本），拒推："
                 f"{dangling[:10]}。撤例请走 evict_instance（同时删范本、记撤例）；确属要删，先修本地账本再推。")
         from ..retired_env import reject as _reject_env
-        _reject_env(ALLOW_EVICTED_REPUSH_ENV, "ops.evict_void（给撤例行补一条恢复，不放开整次推库）")
+        _reject_env("GUJI_ALLOW_EVICTED_REPUSH", "ops.evict_void（给撤例行补一条恢复，不放开整次推库）")
         if repush:
             raise EvictedRepushRefused(
                 f"这次推库会把 {len(repush)} 个撤过例的实例／范本又推进库（撤例时间不早于入库时间），拒推："
