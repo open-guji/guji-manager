@@ -1,7 +1,7 @@
 #!/bin/bash
 # 运行时从 manager dev 取停落名单三个文件（GM4 12-24，GM2 同意）：名单更新不必再发版换 tag。
 # 用法：GH_TOKEN=… bash fetch_stop_lists.sh <目标目录>；成功后调用方把 GUJI_LAND_STOP_DIR 指到该目录。
-# 名单文件取不到不报错退出（保持接力链不断），只是少文件；唯独 账校准登记表.tsv 取不到会非零退出（见文末）——land_stop 读到缺文件、0 行、表头不对、行数比包内副本少一成以上，四本一律整本不落。
+# 名单文件取不到不报错退出（保持接力链不断），只是少文件；账校准登记表.tsv 取不到也只是缺文件（读不到＝登记过的书全部不落，见文末）——land_stop 读到缺文件、0 行、表头不对、行数比包内副本少一成以上，四本一律整本不落。
 dir="${1:?目标目录}"; mkdir -p "$dir"; rm -f "$dir"/*.tsv "$dir/.source"
 repo=open-guji/guji-manager
 sha=$(gh api "repos/$repo/commits/dev" --jq .sha 2>/dev/null) || sha=""
@@ -21,6 +21,6 @@ f=AI单格放行.tsv
 gh api "repos/$repo/contents/tools/dianjiao/ai_hold/$f?ref=$sha" -H "Accept: application/vnd.github.raw" > "$dir/$f.tmp" 2>/dev/null && [ -s "$dir/$f.tmp" ] && mv "$dir/$f.tmp" "$dir/$f" || { rm -f "$dir/$f.tmp"; echo "[fetch_stop_lists] 取不到 $f（AI 单格一格都不放）"; }
 echo "guji-manager dev $sha $(date -u +%FT%TZ)" > "$dir/.source"
 echo "[fetch_stop_lists] 取自 dev $sha：$(ls "$dir" | tr '\n' ' ')"
-# 账校准登记表（0.8.197 起 list 模式缺它＝登记过的书全部不落）：取不到、被删行闸删掉或是空文件就非零退出，让这一步变红（GM2 12-27）
-[ -s "$dir/账校准登记表.tsv" ] || { echo "[fetch_stop_lists] ✗ 账校准登记表.tsv 取不到或为空：本步失败（list 模式会整册不落）"; exit 1; }
+# 账校准登记表（0.8.197 起 list 模式读不到它＝登记过的书全部不落）：取不到、被删行闸删掉或是空文件时只打印、保持缺文件（开头已删掉上一轮的旧文件，不会读到旧名单）；不非零退出（GM2 12-27 定，取代先前「非零退出」）
+[ -s "$dir/账校准登记表.tsv" ] || { rm -f "$dir/账校准登记表.tsv"; echo "[fetch_stop_lists] ✗ 账校准登记表.tsv 取不到或为空：保持缺文件（list 模式登记过的书整册不落）"; }
 exit 0
