@@ -139,7 +139,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                     tot["ctx_present"] += 1
         w = f"batch:{batch}"
         # 数据覆盖：事件没带候选（cand／machine／ref）的比例。写入器不带候选，候选外与刻形比值就算不出，写入前一致闸也空转（12-22 CV4 审出）
-        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
                         {"batch": batch, "missing": len(rs) - known}))
         if known:
             out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(oc / known, 4), known, w, "ratio",
@@ -148,8 +148,20 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.CARVE_PAIR_HIT_RATE", round(ch / known, 4), known, w, "ratio",
                                 {"batch": batch, "hit_cells": ch_cells[:50]}))
     if tot["rows"]:
-        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
                         {"missing": tot["rows"] - tot["known"], "missing_by_basis_class": dict(tot_cls.most_common(8)), "missing_but_ctx_present": tot["ctx_present"]}))
+    # 文意类放行里既没存上下文（extra.ctx.L/R）、依据文字里也没引文（【字】或「…」）的比例：这才是「文意放行没留上下文证据」（旧名 EVENT_CTX_MISSING_RATE 量的是候选字缺失，名字误导，12-27 改名）
+    wy = [r for r in ai_confirms(rows) if str(_extra(r).get("basis_class") or "") == "文意" or (_extra(r).get("wenyi") or {}).get("char")]
+    if wy:
+        import re as _re
+        def _has(r):
+            ex = _extra(r)
+            c = ex.get("ctx") or {}
+            t = " ".join(str(x) for x in (ex.get("basis"), r.get("note")) if x)
+            return bool(c.get("L") or c.get("R") or _re.search(r"【.】|「[^」]{4,}」", t))
+        miss = [r for r in wy if not _has(r)]
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.WENYI_CTX_MISSING_RATE", round(len(miss) / len(wy), 4), len(wy), "all", "ratio",
+                        {"missing": len(miss), "sample": [[r.get("cell_key"), r.get("u")] for r in miss[:20]]}))
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))
