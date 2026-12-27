@@ -144,7 +144,7 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
-        out += mixed_noreading_rows(ws, ts)
+        out += mixed_noreading_rows(ws, ts, getattr(a, "state_dir", None))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -370,7 +370,7 @@ def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
     return out
 
 
-def mixed_noreading_rows(ws: str, ts: str) -> list[dict]:
+def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[dict]:
     """USER_MIXED_NO_READING_N：混用字组里用户本人的点选没有 reading（判不了刻形还是文意）。存量，只减不增；不告警。"""
     from guji_manager.decision_ai_gap import human_tier
     from guji_manager.decisions_client import DecisionsClient
@@ -384,8 +384,19 @@ def mixed_noreading_rows(ws: str, ts: str) -> list[dict]:
         seq = max(seq, seq2)
     own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
     cells = mixed_noreading(rows, own)
+    new = 0                          # 比上次多出的格（第一次当基线）；告警看它，存量不告警
+    keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
+    if state is not None:
+        pf = Path(state) / f"{ws}.mixed_noreading.json"
+        if pf.exists():
+            try:
+                new = len(set(keys) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(keys), encoding="utf-8")
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", len(cells), max(len(cells), 1), "all", "count",
-                    {"cells": cells[:200], "by_book": dict(collections.Counter(c[0] for c in cells))})]
+                    {"cells": cells[:200], "by_book": dict(collections.Counter(c[0] for c in cells))}),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", new, max(len(cells), 1), "all", "count", {})]
 
 
 def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
