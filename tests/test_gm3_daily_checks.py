@@ -222,3 +222,12 @@ def test_require_book_config_missing(tmp_path, monkeypatch):
         N.require_book_config("w1", tmp_path)
     (tmp_path / "d" / "books" / "1.yaml").write_text("x: 1")      # 只有 books/、没有 config/（脉经）也算拉到了
     assert N.require_book_config("w1", tmp_path) == str(tmp_path / "d")
+
+
+def test_mixed_undecidable_and_reading():
+    import gm3_metrics_nightly as N
+    assert N.mixed_undecidable([{"extra": {}}], "己", "已") is True               # 混用字组、无 reading：判不了
+    assert N.mixed_undecidable([{"extra": {"reading": "已"}}], "己", "已") is False   # 有 reading：走 reading_same
+    assert N.mixed_undecidable([{"extra": {}}], "鎮", "鎭") is False                # 不在混用字组
+    assert N.mixed_undecidable([{"extra": {}}], "己", "己") is False
+    assert N.reading_same([{"extra": {"reading": "已"}}], "已") and not N.reading_same([{"extra": {"reading": "巳"}}], "已")
