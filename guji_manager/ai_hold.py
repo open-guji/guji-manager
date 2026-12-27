@@ -343,7 +343,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     if any(frozenset((ch, x)) in variants for x in others):
         return False, "与其他候选互为异体，须看图"
     # §25（CV0 12-25，用户 GUJI-817）：整理本同字之外，还要「文意两路都高把握同字、非专名」成立（glyph_wenyi 通道上面已处理）；
-    # 「剔刻例后字形库首选仍同字且领先≥0.02」载荷里没有这几项数据，查不到就按不放（GM3 12-27，0.8.199）。只凭整理本／机器首选同字不放。
+    # §25 第二证据本是二选一；「剔刻例后字形库首选仍同字且领先≥0.02」那条不是漏了、是载荷里没有重比首选与分差（口径没变，见 doc AI放行规则 §25），取得到之前走那条的按不放（GM3 12-27，0.8.199）。只凭整理本／机器首选同字不放。
     if not (ref and ch == ref and ref not in _PLACEHOLDERS):
         return False, "没有第二证据（AI 字不是整理本字）"
     routes = p.get("routes") or []
