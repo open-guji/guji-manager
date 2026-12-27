@@ -34,6 +34,10 @@ def base_batch(batch: str | None) -> str | None:
     return b[:-len(SUPPLEMENT_SUFFIX)] if b and b.endswith(SUPPLEMENT_SUFFIX) else b
 
 
+#: 单格放行判定（land_stop.ai_cell_allowed 登记进来；用注入而不是 import，免得 ai_hold↔land_stop 成环）
+CELL_RELEASE = None
+
+
 def held(ws: str, batch: str | None, level: str | None = "ai", *, vol=None, u=None, char: str | None = None) -> str | None:
     """这条 AI 级裁定该不该暂不落：命中返回原因，否则 None。人裁不拦。
     给了 vol／u／char 时：这一格在 ``AI单格放行.tsv``（书＋册＋u＋字都对得上）里就放过本道闸（整书停、只放逐格名单；GM2 12-27，总管令）。
@@ -45,10 +49,9 @@ def held(ws: str, batch: str | None, level: str | None = "ai", *, vol=None, u=No
         batch = batch[:-2]
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
-            if vol is not None and u is not None and char:
-                from .land_stop import ai_cell_allowed
+            if vol is not None and u is not None and char and CELL_RELEASE is not None:
                 try:
-                    if ai_cell_allowed(ws, vol, u, char):
+                    if CELL_RELEASE(ws, vol, u, char):
                         return None
                 except (OSError, ValueError, KeyError):
                     pass                                  # 单格表读不到＝不放行，照停
