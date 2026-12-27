@@ -531,6 +531,11 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             if r["shape"] in retracted(ws, str(r["book"])).get(int(r["u"]), ()):
                 drop("已撤放行", r)
                 continue
+        if r.get("level") == "ai":                                   # 没有合法 basis_class 的老 AI 事件＝无依据，不落（与 v0.1 首发、换包同一判断 launch.v01.is_unbacked_ai_char；夹注半格另过 §25）（GM3 12-27）
+            from .launch.v01 import is_unbacked_ai_char
+            if is_unbacked_ai_char({"value": r["shape"], "extra": r.get("pj"), "cell_key": r.get("k")}, r["shape"], r["u"], set()):
+                drop("AI事件无依据(无basis_class或夹注不过§25)", r)
+                continue
         if by.startswith("anon:") and by[5:] not in owner_anon_map():     # anon:<线名> 是脚本／成员号，不是用户本人（SJ 12-05）：不当人裁落
             drop("anon:线名非人裁", r)
             continue
