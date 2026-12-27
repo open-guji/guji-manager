@@ -800,3 +800,15 @@ def test_empty_or_unknown_source_is_ask_card():
     assert is_ask_card({"src": ""}, [{"src": ""}]) and is_ask_card({"id": "x"}, None)
     assert is_ask_card({"src": "human:ZM"}, None)
     assert not is_ask_card({"src": "pipeline"}, [{"src": "pipeline"}])
+
+
+def test_hand_reopened_card_is_ask_card():
+    """人（书线）用 add 重开的卡算「请选定」：开卡之前的旧裁定不能再关它；机器重开不算。"""
+    from guji_manager.review.settle_sync import reopened_by_hand, is_ask_card
+    h = [{"state": "open", "op": "add", "by": "pipeline"}, {"state": "resolved", "op": "resolve", "by": "settle-sync"},
+         {"state": "open", "op": "add", "by": "WYG-HS20"}, {"state": "open", "op": "cands", "by": "x"}]
+    assert reopened_by_hand(h) and is_ask_card(h[-1], h)
+    h2 = [dict(h[0]), dict(h[1]), {"state": "open", "op": "add", "by": "pipeline"}]
+    assert not reopened_by_hand(h2) and not is_ask_card(h2[-1], h2)
+    h3 = [dict(h[0]), dict(h[1]), {"state": "open", "op": "cands", "by": "ZM-拆归一表"}]
+    assert not reopened_by_hand(h3)
