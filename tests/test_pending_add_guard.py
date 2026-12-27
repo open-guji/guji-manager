@@ -1,0 +1,75 @@
+"""条目写入层（ItemStore.add）默认拦「已有人答过又没写重开理由」的 ask_again 复审卡（GM2 12-27，0.8.199）。
+13 张实例：汉书 988g89tszv 36／51 册 12-25 用 pending add 开的 recheck+ask_again 卡，同格 12-24／12-23 已有用户人裁。"""
+import pytest
+
+from guji_manager.review import pending_items as P
+
+ANSWERED = {"kind": "confirm", "value": "𢿙", "ts": "2026-12-24T20:15:00Z"}
+# (册, u, 格号, 已答字)：取自 汉书未上站册-重复卡与已有人裁卡-1227.tsv（ai-team domain/GM/GM4/数据驱动-1227/）
+CASES = [("36", 1516, "8:6:20a"), ("36", 2894, "14:4:8"), ("36", 20006, "95:7:7"), ("36", 1454, "8:4:8"), ("36", 5229, "25:1:12b"),
+         ("36", 1975, "10:2:9b"), ("36", 1014, "6:7:5b"), ("51", 4232, "24:1:11"), ("51", 18889, "99:2:8"), ("51", 3976, "22:8:20"),
+         ("51", 30575, "158:4:16"), ("51", 7215, "40:1:5"), ("51", 6549, "36:6:21")]
+
+
+def _store(tmp_path, vol="36"):
+    data = tmp_path / "ws"
+    (data / "feedback" / "lists" / "pending" / "988g89tszv").mkdir(parents=True)
+    return P.ItemStore.open(data, "988g89tszv", vol)
+
+
+def _ask(**kw):
+    return {"recheck": True, "pending_reason": "recheck", "recheck_intent": "ask_again", **kw}
+
+
+@pytest.mark.parametrize("vol,u,cell", CASES)
+def test_thirteen_cards_refused_without_reason(tmp_path, vol, u, cell):
+    P.set_answer_source(lambda data, tid, ch, us: {x: ANSWERED for x in us})
+    st = _store(tmp_path, vol)
+    with pytest.raises(P.ReopenRefused):
+        st.add(cell, _ask(), by="t", src="human:t", u=u)
+    assert not st.pending                      # 一行都没写
+
+
+def test_reason_or_verify_landed_passes(tmp_path):
+    P.set_answer_source(lambda data, tid, ch, us: {x: ANSWERED for x in us})
+    st = _store(tmp_path)
+    st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516, reopen_reason="有新依据")
+    st.add("14:4:8", {"recheck": True, "recheck_intent": "verify_landed"}, by="t", src="human:t", u=2894)
+    assert len(st.pending) == 2
+
+
+def test_unanswered_and_plain_cards_pass(tmp_path):
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+    st.add("14:4:8", {"pending_reason": "ref_ocr_diff"}, by="t", src="pipeline", u=2894)   # 普通卡不走这道
+    assert len(st.pending) == 2
+
+
+def test_unreadable_answers_refuse(tmp_path):
+    def boom(*a):
+        raise RuntimeError("读不到")
+    P.set_answer_source(boom)
+    st = _store(tmp_path)
+    with pytest.raises(P.ReopenRefused, match="读不到"):
+        st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+
+
+def test_batch_skips_only_refused_and_fetches_once_per_vol(tmp_path):
+    calls = []
+
+    def src(data, tid, ch, us):
+        calls.append(sorted(us))
+        return {u: ANSWERED for u in us if u in (1516, 20006)}
+    P.set_answer_source(src)
+    st = _store(tmp_path)
+    cells = [("8:6:20a", 1516), ("14:4:8", 2894), ("95:7:7", 20006), ("8:4:8", 1454)]
+    st.prefetch_answers([u for _c, u in cells])
+    n_ok = n_skip = 0
+    for c, u in cells:
+        try:
+            st.add(c, _ask(), by="t", src="human:t", u=u)
+            n_ok += 1
+        except P.ReopenRefused:
+            n_skip += 1
+    assert (n_ok, n_skip) == (2, 2) and calls == [[1454, 1516, 2894, 20006]]     # 只取了一次，没逐张查库

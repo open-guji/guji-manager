@@ -252,6 +252,33 @@ def compact_data(data: Path, keep_ids: set[str] | frozenset = frozenset(), *, ap
     return out
 
 
+class ReopenRefused(ValueError):
+    """这格已有用户本人／编辑作答，又要开「请人再问」的复审卡却没写重开理由（GM2 12-27 0.8.199：检查下沉到条目写入层，
+    所有开卡入口都管；批量开卡的调用方捕获它、跳过该张并报数，不让整批失败）。"""
+
+
+#: 取「这些 u 有没有人答过」的函数；缺省走中心库（review.answers）。**只有测试能换**（set_answer_source），
+#: 新脚本忘了传检查也照样被查——所以不做成开卡函数的可选参数。签名：(data_dir, text_id, chapter, us) -> {u: 作答行}；读不到抛错＝拒开。
+_answer_source = None
+
+
+def set_answer_source(fn) -> None:
+    """测试专用：换掉查「有没有人答过」的函数；传 None 恢复缺省（查中心库）。"""
+    global _answer_source
+    _answer_source = fn
+
+
+def _central_answers(data_dir: Path, text_id: str, chapter: str, us: list[int]) -> dict:
+    from .._cv import central_marker
+    from ..char_track import _http_query
+    from .answers import answers_by_u, answered
+    wsid = str((central_marker(data_dir) or {}).get("ws") or "")
+    if not wsid:
+        raise RuntimeError("认不出中心库工作区")
+    got = answers_by_u(wsid, chapter, us, lambda sql: _http_query(sql, []))
+    return {u: answered(d) for u, d in got.items() if answered(d)}
+
+
 class ItemStore:
     """一章的条目：读日志、追加新版本。"""
 
@@ -261,6 +288,7 @@ class ItemStore:
         self.chapter = chapter or self.path.name.split(".", 1)[0]
         self.items: dict[str, dict] = {}
         self.pending: list[dict] = []          # 本次要追加的行
+        self._answered: dict[int, dict | None] = {}   # u → 最新作答（prefetch_answers／_guard_reopen 填）
         if self.path.exists():
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -381,8 +409,37 @@ class ItemStore:
                 doc[k] = v
         return self.put(r, op=op, by=by, why=why, doc=doc)
 
+    def prefetch_answers(self, us) -> None:
+        """批量开卡前按册一次取好这些 u 的作答（缓存在本 store 上），免得 add 逐张查库。读不到抛错。"""
+        need = sorted({int(u) for u in us if u is not None} - set(self._answered))
+        if not need:
+            return
+        src = _answer_source or _central_answers
+        got = src(self.path.parents[4], self.text_id, self.chapter, need)
+        for u in need:
+            self._answered[u] = got.get(u)
+
+    def _guard_reopen(self, cell: str, doc: dict, u, reopen_reason) -> None:
+        """要开「请人再问」的复审卡（recheck 且 recheck_intent≠verify_landed）：这格已有用户本人／编辑作答又没写重开理由 → 拒。
+        按 书＋册＋u 查；没有 u 的格（册没有身份账）没法查，放行；读不到裁定＝拒（宁缺勿盖）。只核对落没落（verify_landed）不拦。"""
+        if not doc.get("recheck") or doc.get("recheck_intent") == "verify_landed" or reopen_reason or doc.get("reopen_prior"):
+            return
+        if u is None:
+            old = [r.get("u") for r in self.find(cell) if r.get("u") is not None]
+            u = old[0] if old else None
+        if u is None:
+            return      # 没有字格编号（册没有身份账）：人裁本来就按 u 认，这格没法查，与 guji pending add 一致放行
+        try:
+            self.prefetch_answers([u])
+        except Exception as e:  # noqa: BLE001
+            raise ReopenRefused(f"{cell}：读不到这格有没有人答过（{type(e).__name__}: {e}），不开复审卡") from e
+        a = self._answered.get(int(u))
+        if a:
+            raise ReopenRefused(f"{cell}（u{u}）已有人答过（{a.get('kind')}「{a.get('value')}」{str(a.get('ts') or '')[:16]}），"
+                                "重开复审卡要写 reopen_reason；只想核对落没落用 recheck_intent=verify_landed")
+
     def add(self, cell: str, doc: dict, *, by: str, src: str, why: str = "", fp: str = "", state: str = "open",
-            u: int | None = None, reopen: bool = False) -> dict:
+            u: int | None = None, reopen: bool = False, reopen_reason: str | None = None) -> dict:
         """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。
         已撤下的条目缺省保持撤下（机器加格不翻人撤的）；``reopen=True``（人手 ``pending add``）一并重开，op 记 restore。"""
         extra: dict = {}
@@ -391,6 +448,7 @@ class ItemStore:
         cell = norm_cell(cell)
         if not _CELL.match(cell):
             raise ValueError(f"格号不对：{cell}")
+        self._guard_reopen(cell, doc, u, reopen_reason)
         live = [r for r in self.find(cell) if r["state"] in ("open", "withdrawn", "resolved") and r["cell"] == cell]
         doc = {"review": "pending", **_cell_doc(doc)}
         if live:
