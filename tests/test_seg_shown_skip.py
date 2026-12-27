@@ -33,4 +33,5 @@ def test_user_allow_releases_row_and_vote_gate(tmp_path, monkeypatch):
 def test_shipped_table_has_card_on_every_row():
     d = json.loads(S.FILE.read_text(encoding="utf-8"))
     assert d["skip"] and all(r.get("card") and r.get("id") for r in d["skip"])
-    assert d["allow"] == []
+    # 12-27 用户 12-23 已答「照落」：放行的卡进了 allow；skip 里剩下的行（hold 等）其卡不得同时在 allow
+    assert not ({r["card"] for r in d["skip"]} & set(d["allow"]))
