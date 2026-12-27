@@ -116,6 +116,8 @@ jobs:
           pip install -e guji-manager -e "open-guji-cv"
           python -c "import scipy, cv2"
       - name: 取文意模型（47 MB，失败即红）
+        env:
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
         run: guji model fetch
       - name: 取停落名单（manager dev，运行时；取不到则四本整本不落）
         env:
