@@ -6,7 +6,7 @@ from guji_manager.review import settle_sync as S
 
 
 def _it(i, u, cell, vol="046", state="open", recheck=False, at="2026-11-20T00:00:00Z"):
-    return {"id": i, "u": u, "cell": cell, "state": state, "at": at, "_vol": vol, "doc": {"recheck": True} if recheck else {}}
+    return {"id": i, "u": u, "cell": cell, "state": state, "at": at, "_vol": vol, "src": "pipeline", "doc": {"recheck": True} if recheck else {}}
 
 
 def _ev(i, u, key, ts="2026-11-27T10:00:00Z"):
@@ -790,6 +790,13 @@ def test_ask_card_judged_by_nature_not_script_name():
     for src in ("human:SJ", "script:qtw-chalou-1226", "script:gm2-fill63", "script:sj-manual-cand"):
         it = {**_it("x", 9, "2:2:2", vol="005", at="2026-12-25T00:00:00Z"), "src": src}
         assert S.plan([it], [old]) == [], src
-    for src in ("pipeline", "land:abc", "script:lib_text_check", ""):
+    for src in ("pipeline", "land:abc", "script:lib_text_check"):
         it = {**_it("y", 9, "2:2:2", vol="005", at="2026-12-25T00:00:00Z"), "src": src}
         assert len(S.plan([it], [old])) == 1, src
+
+
+def test_empty_or_unknown_source_is_ask_card():
+    from guji_manager.review.settle_sync import is_ask_card
+    assert is_ask_card({"src": ""}, [{"src": ""}]) and is_ask_card({"id": "x"}, None)
+    assert is_ask_card({"src": "human:ZM"}, None)
+    assert not is_ask_card({"src": "pipeline"}, [{"src": "pipeline"}])
