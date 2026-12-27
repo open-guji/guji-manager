@@ -42,3 +42,15 @@ def test_committed_registry_matches_legacy_lists():
     """登记表要和旧名单一致：别的线改了旧名单、没重生成登记表，这里报红。重生成：python -m guji_manager.account_registry"""
     r = A.parity()
     assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"]), r
+
+
+def test_holds_reads_mechanism_rows_per_book(tmp_path):
+    head = A.HEADER_FULL if hasattr(A, "HEADER_FULL") else None
+    reg = tmp_path / "r.tsv"
+    cols = ["书", "ws", "册", "粒度", "键", "状态", "原因"] + ["机制"]
+    rows = [cols, ["汉书", "w1", "*", "机制", "EX-9", "暂停", "{书}：换包暂停", "auto_land_hold"],
+            ["后汉书", "w2", "*", "机制", "EX-10", "暂停", "{书}：换包暂停", "swap_hold"],
+            ["汉书", "w3", "1", "页", "5", "已知错位", "x", ""]]
+    reg.write_text("\n".join("\t".join(r) for r in rows) + "\n", encoding="utf-8")
+    assert A.holds("auto_land_hold", reg) == {"w1": "汉书：换包暂停"}
+    assert A.holds("nope", reg) == {} and A.holds("auto_land_hold", tmp_path / "none.tsv") == {}

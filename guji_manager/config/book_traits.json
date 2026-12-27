@@ -24,15 +24,6 @@
      "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
      "date": "2026-12-24"
     },
-    "swap.state": {
-     "value": "换包暂停",
-     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
-     "date": "2026-12-22",
-     "reason": "汉书：换包暂停",
-     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
-     "expires": "2027-01-26",
-     "status": "待核"
-    },
     "ref.kind": {
      "value": "整理本（同源）",
      "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
@@ -127,15 +118,6 @@
      "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
      "date": "2026-12-24"
     },
-    "swap.state": {
-     "value": "换包暂停",
-     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
-     "date": "2026-12-22",
-     "reason": "后汉书：换包暂停",
-     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
-     "expires": "2027-01-26",
-     "status": "待核"
-    },
     "ref.kind": {
      "value": "整理本（同源）",
      "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
@@ -198,15 +180,6 @@
      "value": "有移位页",
      "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
      "date": "2026-12-24"
-    },
-    "swap.state": {
-     "value": "换包暂停",
-     "source": "auto_land_hold.json（12-22 起全书 GUJI_SWAP_HOLD；GM2 12-27 回 GM4 第4条）",
-     "date": "2026-12-22",
-     "reason": "三国志：换包暂停",
-     "exit_condition": "三史整册换包落地并读回，账与书文对齐",
-     "expires": "2027-01-26",
-     "status": "待核"
     },
     "ref.kind": {
      "value": "整理本（同源）",

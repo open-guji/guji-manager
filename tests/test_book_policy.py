@@ -13,7 +13,10 @@ def test_replay_matches_old_config_lists():
     assert set(P.books_where("ref_diff.off_for_diff_meaning")) == {DB}
     assert set(P.books_where("land_stop.covered")) == {HS, HHS, SGZ, MJ}
     assert P.books_where("ai.overwrite_wenyi") == []
-    assert P.behavior(HHS)["land.auto_hold"] == "后汉书：换包暂停"
+    # 换包暂停 12-27 起由账校准登记表（机制=auto_land_hold）给出，经 online_lists.auto_land_held 读，行为与迁移前一致
+    from guji_manager import online_lists as OL
+    assert OL.auto_land_held(HHS) == "后汉书：换包暂停" and OL.auto_land_held(HS) == "汉书：换包暂停" and OL.auto_land_held(SGZ) == "三国志：换包暂停"
+    assert OL.auto_land_held(DB) is None
     assert P.behavior(QSG)["land.auto_hold"] == "全上古文：GUJI-862 不推 book-text、不上网站"
     assert P.behavior("zzz") == P.DEFAULTS            # 未登记＝全缺省＝最严
     assert P.names()["脉经"] == MJ and len(P.names()) == 11

@@ -118,6 +118,31 @@ def parity(d: Path = _DIR, reg: Path = REGISTRY_F) -> dict:
             "u_只在旧": sorted(old_u - new_u), "u_只在新": sorted(new_u - old_u), "旧页": len(old_p), "旧u": len(old_u)}
 
 
+def mechanisms(path: Path = REGISTRY_F) -> list[dict]:
+    """登记表里粒度=机制的行 → 字典列表（按表头列名取；旧表缺的列为空串）。读取侧只认这里，不自己切列。"""
+    if not path.exists():
+        return []
+    lines = [ln.split("\t") for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+    head, out = lines[0], []
+    for c in lines[1:]:
+        d = {h: (c[i] if i < len(c) else "") for i, h in enumerate(head)}
+        if d.get("粒度") == "机制":
+            out.append(d)
+    return out
+
+
+def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
+    """机制=mech 且状态=暂停的行 → {ws: 原因}。覆盖的 ws 取「ws」列（逗号分隔）；原因里 {书} 换成该书名。过期不放开（停落类到期只续停）。"""
+    out: dict[str, str] = {}
+    for d in mechanisms(path):
+        if d.get("机制") != mech or d.get("状态") != "暂停":
+            continue
+        names = [x for x in d.get("书", "").split(",") if x]
+        for i, w in enumerate(x for x in d.get("ws", "").split(",") if x and x != "*"):
+            out[w] = d.get("原因", "").replace("{书}", names[i] if i < len(names) else "")
+    return out
+
+
 if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry
     _r = build_from_legacy()
     write(_r)

@@ -254,6 +254,9 @@ def auto_land_held(ws: str | None) -> str | None:
             r = book_policy._eval(bk, rules)[0].get("land.auto_hold")
             if r:
                 hold[bid] = r
+        from . import account_registry
+        for bid, r in account_registry.holds("auto_land_hold").items():     # 换包暂停（12-27 起由账校准登记表给出，不再走性质表 swap.state）
+            hold[bid] = r
     except (OSError, ValueError) as e:
         # 暂缓表读不到（安装包缺 config/book_traits.json／book_rules.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
         return f"config/book_traits.json／book_rules.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
