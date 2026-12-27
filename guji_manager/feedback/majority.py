@@ -263,7 +263,7 @@ def low_conf_without_evidence(trials, ch, row) -> bool:
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False, norm=None, page_sha=None):
+                release: bool = False, norm=None, page_sha=None, policy: dict | None = None):
     from .._cv import EventTarget, make_event
     u = row["u"]
     book = row["cell"].split(":")[0]       # 12-22：册号一律取格键首段；输入行的 book 曾被写成书 ID（汉书 988g89tszv）或补零（018），按册读会漏
@@ -289,6 +289,14 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
     payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    from .. import prov as _prov    # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改；旧事件不补）
+    _src = [_prov.src("majority", ch, indep=True, votes=votes)]
+    if row.get("ref") == ch:
+        _src.append(_prov.src("ref_same", ch, indep=False))      # 整理本同字：只记，不单独当独立依据
+    if row.get("machine") == ch:
+        _src.append(_prov.src("machine_top", ch, indep=False))
+    payload["prov"] = _prov.build_prov(_src, by="model", blind=row.get("blind"), view="text", paths=sum(votes.values()) or None,
+                                       cands=[row.get("cand"), row.get("machine"), row.get("ref")], policy=policy)
     c0 = row.get("ctx") or {}
     payload["ctx"] = {"L": c0.get("left") or "", "R": c0.get("right") or ""}        # 判时的前后文：事后可查，闸拒空上下文放行     # 12-22：带上机器首选／整理本／候选，事后回查刻形、异体形不用再猜（GM3 要求评估，加性字段）
     tgt = EventTarget(step=STEP, unit="cell", key=row["cell"], book=book, anchor=anchor)

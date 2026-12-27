@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gm3_metrics as gm  # noqa: E402
+import gm3_daily_checks as dc  # noqa: E402
 
 DEFAULT_WS = ["988g25ri0x", "988g44mdch", "988g89tszv", "995ejelvk0", "99k3i35yww", "988mhdsvsz", "988g3f0wsu", "96mid1ogzk"]
 
@@ -44,6 +45,63 @@ def pull_ws(client, ws: str, state: Path, sleep_s: float = 1.0, max_pages: int =
         else:
             raise RuntimeError(f"{ws}: 超过 {max_pages} 页还有更多（停在 seq {seq}，下次接着拉）")
     return n, seq
+
+
+def pull_human_all(client, ws: str, sleep_s: float = 1.0, max_pages: int = 200) -> list[dict]:
+    """人裁行每次全量拉（人裁会被硬删，增量文件里会留着已删的行，守恒对账要的是「现在库里有什么」）。"""
+    out, seq = [], 0
+    for _ in range(max_pages):
+        rows, nxt, more = client.rows_page(ws, since_seq=seq, level="human")
+        out += rows
+        seq = max(seq, nxt)
+        if not more:
+            return out
+        time.sleep(sleep_s)
+    raise RuntimeError(f"{ws}: 人裁行超过 {max_pages} 页")
+
+
+def pull_void_rows(client, ws: str, books, sleep_s: float = 0.3) -> list[dict]:
+    """撤销留档（decision_void_log）按册查；接口要给 id／void_batch／book／u 之一。"""
+    out = []
+    for b in sorted(books):
+        out += (client.void_log(ws, book=b, limit=5000) or {}).get("rows", [])
+        time.sleep(sleep_s)
+    return out
+
+
+def daily_checks(client, ws: str, state: Path, ts: str, a, ai_rows: list[dict]) -> list[dict]:
+    """12-27 新增的每日只读对账：假人裁、（册,u）、人裁格守恒、溯源缺失、撤回率。任何一步出错抛出，由 run() 记进 failed。"""
+    human = pull_human_all(client, ws, a.sleep)
+    books = {str(r.get("book")) for r in ai_rows + human if r.get("book")}
+    void_rows = pull_void_rows(client, ws, books)
+    out = dc.fake_human(ws, human, ts)
+    out += dc.u_integrity(ws, ai_rows + human, ts)
+    cur = dc.human_cells(human)
+    pf = state / f"{ws}.human_cells.json"
+    prev = set(json.loads(pf.read_text(encoding="utf-8"))["cells"]) if pf.exists() else None
+    out += dc.human_conservation(ws, cur, prev, dc.voided_human_cells(void_rows), ts)
+    pf.write_text(json.dumps({"ts": ts, "cells": sorted(cur)}, ensure_ascii=False), encoding="utf-8")
+    out += dc.prov_missing(ws, ai_rows, getattr(a, "prov_since", None), ts)
+    out += gm.withdraw_rate(ws, ai_rows, dc.void_archive(void_rows), ts)
+    return out
+
+
+def land_rows(a, ts: str, now: datetime) -> list[dict]:
+    """落地缺口／待落滞留／暂缓年龄：GM2 的 compare（需要本机能读 book-text 与 D1，Ops 服务器有）→ gm3_metrics.ai_gap_adapter。"""
+    from guji_manager.decision_ai_gap import compare
+    gap = {}
+    for ws in a.ws:
+        r = compare(ws)
+        gap[r.get("ws") or ws] = r
+    hold_file = getattr(a, "hold_file", None)
+    pats = gm.load_hold_file(hold_file) if hold_file else []
+    out = gm.ai_gap_adapter(gap, ts, now, hold_batches=pats)
+    if pats:
+        import re
+        m = re.search(r"^#\s*since:\s*(\d{4}-\d{2}-\d{2})", Path(hold_file).read_text(encoding="utf-8"), re.M)
+        since = getattr(a, "hold_since", None) or (m.group(1) if m else "2026-12-21")
+        out += gm.hold_age(since, now, ts)
+    return out
 
 
 def carve_for(specs: list[str], ws: str) -> str | None:
@@ -120,6 +178,21 @@ def run(a, client=None) -> int:
             if isinstance(e, KeyboardInterrupt):
                 raise
             failed[ws] = f"{type(e).__name__}: {e}"[:300]
+        if client is not None and not a.no_pull and getattr(a, "checks", True) and ws not in failed:
+            try:
+                ai = [json.loads(x) for x in (state / f"{ws}.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+                rows_out += daily_checks(client, ws, state, ts, a, ai)
+            except BaseException as e:
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed[f"{ws}:checks"] = f"{type(e).__name__}: {e}"[:300]
+    if getattr(a, "land", False) and not a.no_pull:
+        try:
+            rows_out += land_rows(a, ts, now)
+        except BaseException as e:
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            failed["land"] = f"{type(e).__name__}: {e}"[:300]
     if a.snapshot and not a.active:
         try:
             sm = json.loads(Path(a.snapshot).read_text(encoding="utf-8")).get("series_matrix") or []
@@ -163,7 +236,12 @@ def main(argv=None) -> int:
     ap.add_argument("--book-config", action="store_true", default=True,
                     help="（缺省开）刻形表和放行闸同一来源：拉每本书的书层配置，用 collect.carve_pairs_env；此时 --carve-tsv 不用")
     ap.add_argument("--no-book-config", dest="book_config", action="store_false")
-    ap.add_argument("--void-archive")
+    ap.add_argument("--void-archive", help="（旧）撤回档案 jsonl；缺省不用，撤回率改读中心库撤销留档")
+    ap.add_argument("--no-checks", dest="checks", action="store_false", default=True, help="不做 12-27 的每日对账（假人裁、(册,u)、人裁格守恒、prov、撤回率）")
+    ap.add_argument("--prov-since", default="2026-12-28", help="prov/1 生效日（UTC 日期；此后写的 AI 放行行必须带合格 prov）")
+    ap.add_argument("--land", action="store_true", help="落地缺口／待落滞留／暂缓年龄（要本机能读 book-text 与 D1；Ops 服务器开）")
+    ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt）")
+    ap.add_argument("--hold-since", help="暂缓起始日（缺省 2026-12-21）")
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
     ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
     ap.add_argument("--snapshot", help="scada snapshot.json：自动取活跃书（series_matrix.active_vols>0）")

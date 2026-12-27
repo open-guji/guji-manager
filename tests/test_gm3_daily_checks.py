@@ -1,0 +1,58 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "dianjiao"))
+import gm3_daily_checks as D  # noqa: E402
+from guji_manager import prov as P  # noqa: E402
+
+TS = "2026-12-27T00:00:00Z"
+
+
+def test_fake_human_new_vs_old():
+    rows = [{"kind": "confirm", "level": "human", "submitted_by": "claude-x", "u": 1, "book": "01", "ts": "2026-12-01T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "submitted_by": "claude-x", "u": 2, "book": "01", "ts": "2026-12-26T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "submitted_by": "sheldon", "u": 3, "book": "01", "ts": "2026-12-26T00:00:00Z"}]
+    a, b = D.fake_human("w", rows, TS)
+    assert a["value"] == 2 and b["value"] == 1
+
+
+def test_u_integrity_book_mismatch():
+    rows = [{"u": 1, "book": "02", "cell_key": "02:1:1:1"}, {"u": 2, "book": "03", "cell_key": "02:1:1:2"}, {"u": 1, "book": "03", "cell_key": "03:1:1:1"}]
+    a, b = D.u_integrity("w", rows, TS)
+    assert a["value"] == 1 and b["value"] == 1
+
+
+def test_human_conservation():
+    cur, prev = {"1|1"}, {"1|1", "1|2", "1|3"}
+    r = D.human_conservation("w", cur, prev, {"1|3"}, TS)[1]
+    assert r["value"] == 1 and r["detail"]["cells"] == ["1|2"]
+    r0 = D.human_conservation("w", cur, None, set(), TS)[1]
+    assert r0["value"] is None and r0["quality"] == "MISSING"
+
+
+def test_prov_missing_and_check():
+    good = P.build_prov([P.src("wenyi", "已", indep=True)], by="model", blind=None, view="text", cands="己已巳")
+    assert P.check_prov(good) == []
+    assert P.check_prov({"v": 1, "src": [{"k": "wenyi"}], "review": {"by": "model", "view": "text"}})   # 缺 indep、缺 blind
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "已", "ts": "2026-12-28T00:00:00Z", "extra": {"batch": "b", **({"prov": good} if i < 3 else {})}} for i in range(10)]
+    r = D.prov_missing("w", rows, "2026-12-27", TS)[0]
+    assert r["value"] == 0.7 and r["detail"]["missing"] == 7
+    assert D.prov_missing("w", rows, None, TS)[0]["value"] is None
+
+
+def test_void_archive_parses_json_extra():
+    v = [{"row": {"kind": "confirm", "level": "ai", "batch": "b", "u": 1, "book": "01", "extra": '{"batch": "b"}'}, "restored_at": None},
+         {"row": {"kind": "confirm", "level": "ai", "batch": "c", "u": 2, "book": "01", "extra": "{}"}, "restored_at": "2026-12-27"}]
+    assert len(D.void_archive(v)) == 1
+
+
+def test_scada_watch_stale_and_ok():
+    import scada_watch as W
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc)
+    f = lambda t, c: {"status": "completed", "conclusion": c, "created_at": t, "updated_at": t}
+    bad = [f("2026-12-27T07:00:00Z", "failure"), f("2026-12-27T06:00:00Z", "failure"), f("2026-12-25T12:00:00Z", "success")]
+    e = W.evaluate(bad, now)
+    assert e["stale"] and e["streak"] == 2 and e["age_h"] > 40
+    ok = [f("2026-12-27T07:30:00Z", "success")]
+    assert not W.evaluate(ok, now)["stale"]
+    assert W.evaluate([], now)["stale"]
