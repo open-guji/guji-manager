@@ -1287,11 +1287,50 @@ def _busy_run_ones() -> list[int]:
     out: list[int] = []
     for f in sorted(HOME.glob("run-one-*.pid")):
         try:
-            if _alive(int(f.read_text().strip())):
-                out.append(int(f.stem.split("-")[-1]))
+            jid = int(f.stem.split("-")[-1])
+            pid = int(f.read_text().strip())
         except (OSError, ValueError):
             continue
+        if _is_run_one(pid, jid, f):
+            out.append(jid)
+        else:                  # 残留：进程已没了，或 pid 被别的进程占了（容器里 pid 会复用）。清掉并记一行，别再拦更新（cc-B-33 #30678）
+            try:
+                f.unlink()
+                print(f"清掉残留 {f.name}（pid {pid} 已不是 #{jid} 的 run-one）", flush=True)
+            except OSError:
+                pass
     return out
+
+
+def _proc_start_ts(pid: int) -> float | None:
+    """进程起始时间（epoch 秒）：/proc/<pid>/stat 的 starttime（第 22 项）＋开机时刻；读不到返回 None。"""
+    try:
+        tail = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[-1].split()
+        ticks = int(tail[19])
+        btime = next(int(l.split()[1]) for l in Path("/proc/stat").read_text().splitlines() if l.startswith("btime "))
+        return btime + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def _is_run_one(pid: int, jid: int, pidfile: Path | None = None) -> bool:
+    """pid 活着，命令行里确实是 `run-one <jid>`，且进程不是在 pid 文件写好之后才起的（pid 被别的进程复用不算）。
+    读不到命令行／起始时间就只看前者（cc-B-33：12-22 的 run-one-30678.pid 里的 3722 被开机后的 bash 循环占了）。"""
+    if not _alive(pid):
+        return False
+    if pidfile is not None:
+        st, t0 = _proc_start_ts(pid), None
+        try:
+            t0 = pidfile.stat().st_mtime
+        except OSError:
+            pass
+        if st is not None and t0 is not None and st > t0 + 5:
+            return False
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return True
+    return b"run-one" in argv and str(jid).encode() in argv
 
 
 def _alive(pid: int) -> bool:
@@ -1312,7 +1351,7 @@ def _run_one_detach(jid: int, token: str | None) -> int:
     _update_self(quiet=True)                 # 起前先更新到最新：派单模式没有空闲轮询自更新（子进程是更新后才起的，载入新代码）
     if pidf.exists():
         try:
-            if _alive(int(pidf.read_text().strip())):
+            if _is_run_one(int(pidf.read_text().strip()), jid):
                 print(f"#{jid} 的 run-one 已在后台跑（pid {pidf.read_text().strip()}），用 run-one-wait 守", flush=True)
                 return 0
         except ValueError:
