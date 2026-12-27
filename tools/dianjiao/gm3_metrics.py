@@ -42,7 +42,7 @@ def _ctx_chars(r: dict) -> set[str]:
     for k in ("cand", "cands", "machine", "ref"):
         v = ex.get(k, r.get(k))
         if isinstance(v, str):
-            out |= {v} if v else set()
+            out |= set(v)  # cand 事件里是「干千于平手」这种串，一字一候选（12-27 前整串当一个候选，误报候选外）
         elif isinstance(v, (list, tuple)):
             out |= {x for x in v if isinstance(x, str) and x}
     return out
@@ -153,9 +153,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
 def consumed_null(ws: str, rows: list[dict], now: datetime, ts: str, grace_h: float = 1.0) -> list[dict]:
     n_ai = n_null = 0
     by_batch = collections.Counter()
-    for r in rows:
-        if r.get("kind") != "confirm" or r.get("level") != "ai":
-            continue
+    for r in ai_confirms(rows):   # 按格取最新一条（12-27 前按行数：全唐文 4081 行 vs 2683 格，同格被覆盖的旧行也算，口径虚高）
         n_ai += 1
         if r.get("consumed") is None:
             try:

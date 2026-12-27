@@ -212,3 +212,10 @@ def test_event_ctx_missing_rate():
     out = M.release_quality("w", rows, set(), "2026-12-23T00:00:00Z")
     r = [x for x in out if x["tag"].endswith("EVENT_CTX_MISSING_RATE") and x["window"] == "all"][0]
     assert r["value"] == 0.8 and r["n"] == 25 and r["quality"] == "GOOD"
+
+
+def test_cand_string_is_split_into_chars():
+    rows = [ev(1, "千", cand="干千于平手")]
+    out = M.release_quality("w", rows, None, TS)
+    oc = [r for r in out if r["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and r["window"] == "all"]
+    assert oc and oc[0]["value"] == 0.0
