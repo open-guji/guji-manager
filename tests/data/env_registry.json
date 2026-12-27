@@ -509,6 +509,10 @@
   "GUJI_WORKSPACE_ROOT": {
    "class": "路径",
    "用途": "本机目录／仓库检出位置"
+  },
+  "GUJI_WS_ROOT": {
+   "class": "路径",
+   "用途": "本机 guji-workspace 检出位置（tools/gm4_monitor.py 读，缺省 /home/user/guji-workspace）"
   }
  },
  "allow_new": {},
