@@ -999,7 +999,7 @@ def probe_check(tree_dir: Path, vol: str, layers, overrides: dict, found: dict[s
 # ---------------------------------------------------------------- 入口
 
 
-def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
+def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False) -> GateResult:
     """按单子（``SP.normalize`` 之后：``cv`` 是 40 位提交、``cv_ref`` 原文）核这一册。"""
     from .book_check import find_ws
     from . import spec as SP
@@ -1032,6 +1032,16 @@ def check(spec: dict, *, conn=None, probe: bool = True) -> GateResult:
         res.problems += [f"{vol}：{x}" for x in notes]
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res, ref)
+        if only_pins:          # 执行机准备段再核一遍（#32025：语料钉对不上 cv，跑了 20 分钟才在 glyph_match 前 CorpusDrift）：只核语料钉与退役键
+            from . import retired_check as RC
+            _x = []
+            if isinstance(ov.get("params"), dict):
+                _x.append(("单子 override", {"params": ov["params"]}))
+            if isinstance(spec.get("params"), dict):
+                _x.append(("单子 params", spec["params"]))
+            RC.check(res, table=RC.load_table(tree.blob("open_guji_cv/core/retired_params.py")), vol=vol, ref=ref,
+                     layers=layers, ov=ov, extra=_x, ws=view.ws, gws=gws)
+            return res
         seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         base_check_bug_check(tree, ref, spec, vol, res)
