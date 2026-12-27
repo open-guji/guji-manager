@@ -127,14 +127,53 @@ def test_remap_move_and_repair_reopen_exempt(tmp_path):
     st.put(st.items[r["id"]], op="machine:restore-resolved", by="t", state="open")      # land.repair_reopened 还原放行
 
 
-def test_reopen_with_prior_shown_passes(tmp_path):
-    """已裁的卡因图真变重开：卡面带 prior（原裁定）就是写明了理由，放行。"""
+def test_prior_alone_is_not_a_reason(tmp_path):
+    """复审清单（land_enrich.read_recheck）会自动写 doc.prior：只带 prior 的卡必须被拦（GM4 22:03Z）。"""
     _answered()
     st = _store(tmp_path)
-    r = st.add("8:6:20a", {"pending_reason": "x"}, by="t", src="pipeline", u=1516)
-    st.put(r, op="resolve", by="t", state="resolved", doc=r["doc"])
-    r = st.items[r["id"]]
-    st.put(r, op="machine:reopen", by="t", state="open", doc={**r["doc"], "recheck": True, "prior": {"id": "evt1"}})
+    with pytest.raises(P.ReopenRefused):
+        st.add("8:6:20a", _ask(prior={"c": "𢿙", "id": "evt1"}), by="t", src="list:recheck", u=1516)
+
+
+def test_reopen_cause_cannot_be_self_filled(tmp_path):
+    _answered()
+    st = _store(tmp_path)
+    with pytest.raises(P.ReopenRefused):
+        st.add("8:6:20a", _ask(reopen_cause="image_changed"), by="t", src="x", u=1516)
+    with pytest.raises(P.ReopenRefused):
+        st.add("8:6:20a", _ask(), by="t", src="x", u=1516, _cause="随便写")
+
+
+def test_internal_cause_passes_and_is_stored(tmp_path):
+    _answered()
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", _ask(), by="t", src="u-migrate", u=1516, _cause="u_migrate_voided")
+    assert r["doc"]["reopen_cause"] == "u_migrate_voided"
+
+
+def test_recheck_list_reason_column(tmp_path):
+    from guji_manager import land_enrich as E
+    f = tmp_path / "r.tsv"
+    f.write_text("8:6:20a\t说明\tevt1\t𢿙\t2026-12-24\t图换了\n9:1:1\t说明\tevt2\tx\t2026-12-24\n", encoding="utf-8")
+    rc = E.read_recheck(f, "988g89tszv")
+    assert rc["8:6:20a"]["reopen_reason"] == "图换了" and "reopen_reason" not in rc["9:1:1"]
+    _answered()
+    st = _store(tmp_path)
+    st.add("8:6:20a", _ask(**rc["8:6:20a"]), by="t", src="list:recheck", u=1516)             # 有理由放行
+    with pytest.raises(P.ReopenRefused):
+        st.add("9:1:1", _ask(**rc["9:1:1"]), by="t", src="list:recheck", u=1516)             # 没理由、只带 prior：拦
+
+
+def test_reconcile_image_changed_reopen_passes(tmp_path):
+    """reconcile 里「已裁的格因图真变重开」自己写 reopen_cause，放行。"""
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", {"pending_reason": "x"}, by="t", src="pipeline", u=1516, fp="a")
+    st.put(r, op="resolve", by="t", state="resolved", doc=r["doc"], event="evt1")
+    _answered(); st._answered.clear()
+    res = P.reconcile(st, [{"cell": "8:6:20a", "why": ["x"], "u": 1516}], src="import:t", by="t", us={"8:6:20a": 1516}, fps={"8:6:20a": "b"})
+    it = [x for x in st.items.values() if x["cell"] == "8:6:20a"][0]
+    assert "被拦（已有人答过）" not in res and it["state"] == "open" and it["doc"].get("reopen_cause") == "image_changed"
 
 
 def test_u_migrate_add_recheck_merge_into_resolved_refused(tmp_path):

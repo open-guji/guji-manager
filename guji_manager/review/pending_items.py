@@ -252,6 +252,9 @@ def compact_data(data: Path, keep_ids: set[str] | frozenset = frozenset(), *, ap
     return out
 
 
+REOPEN_CAUSES = ("image_changed", "u_migrate_voided")      # reopen_cause 只许这两种，由 reconcile／u_migrate 自己写，调用方别填
+
+
 class ReopenRefused(ValueError):
     """这格已有用户本人／编辑作答，又要开「请人再问」的复审卡却没写重开理由（GM2 12-27 0.8.199：检查下沉到条目写入层，
     所有开卡入口都管；批量开卡的调用方捕获它、跳过该张并报数，不让整批失败）。"""
@@ -330,7 +333,7 @@ class ItemStore:
         """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。
 
         0.8.199 起所有「把卡开起来／重新打开」的写入都经这里查「这格有没有人答过」（reconcile、restore、u_migrate、add 都管到）：
-        新卡或非 open 卡变 open，带 recheck（recheck_intent≠verify_landed），又没有 reopen_reason／reopen_prior／prior（卡面已写明原裁定）
+        新卡或非 open 卡变 open，带 recheck（recheck_intent≠verify_landed），又没有 reopen_reason／reopen_prior／reopen_cause（只认这三个；prior 是复审清单会自动带的，不算理由）
         时，该格已有用户本人／编辑作答就抛 ReopenRefused（批量调用方捕获，只跳过这一张）。op=machine:doc+reopen、
         machine:restore-resolved（land.repair_reopened 还原已裁用）放行；``_move=True``＝重切后把同一张卡挪到新格（remap），不是新问，放行。"""
         at = at or now()
@@ -357,7 +360,7 @@ class ItemStore:
         if (rec.get("state") == "open" and not _move and (prev is None or prev.get("state") != "open")
                 and op not in ("machine:doc+reopen", "machine:restore-resolved") and isinstance(rec.get("doc"), dict)):
             d = rec["doc"]
-            if d.get("recheck") and d.get("recheck_intent") != "verify_landed" and not d.get("prior"):
+            if d.get("recheck") and d.get("recheck_intent") != "verify_landed":
                 self._guard_reopen(str(rec.get("cell") or ""), d, rec.get("u"), None)
         if why:
             rec["why"] = why
@@ -432,7 +435,7 @@ class ItemStore:
     def _guard_reopen(self, cell: str, doc: dict, u, reopen_reason) -> None:
         """要开「请人再问」的复审卡（recheck 且 recheck_intent≠verify_landed）：这格已有用户本人／编辑作答又没写重开理由 → 拒。
         按 书＋册＋u 查；没有 u 的格（册没有身份账）没法查，放行；读不到裁定＝拒（宁缺勿盖）。只核对落没落（verify_landed）不拦。"""
-        if not doc.get("recheck") or doc.get("recheck_intent") == "verify_landed" or reopen_reason or doc.get("reopen_reason") or doc.get("reopen_prior"):
+        if not doc.get("recheck") or doc.get("recheck_intent") == "verify_landed" or reopen_reason or doc.get("reopen_reason") or doc.get("reopen_prior") or doc.get("reopen_cause") in REOPEN_CAUSES:
             return
         if u is None:
             old = [r.get("u") for r in self.find(cell) if r.get("u") is not None]
@@ -449,7 +452,7 @@ class ItemStore:
                                 "重开复审卡要写 reopen_reason；只想核对落没落用 recheck_intent=verify_landed")
 
     def add(self, cell: str, doc: dict, *, by: str, src: str, why: str = "", fp: str = "", state: str = "open",
-            u: int | None = None, reopen: bool = False, reopen_reason: str | None = None) -> dict:
+            u: int | None = None, reopen: bool = False, reopen_reason: str | None = None, _cause: str | None = None) -> dict:
         """加一条（人工复审格、撤库重审、点校等）。这格已有活条目就并进去（改字段、重新打开），不重复开。
         已撤下的条目缺省保持撤下（机器加格不翻人撤的）；``reopen=True``（人手 ``pending add``）一并重开，op 记 restore。"""
         extra: dict = {}
@@ -458,6 +461,9 @@ class ItemStore:
         cell = norm_cell(cell)
         if not _CELL.match(cell):
             raise ValueError(f"格号不对：{cell}")
+        doc = {k: v for k, v in doc.items() if k != "reopen_cause"}      # reopen_cause 调用方不能自填，只有内部入口（_cause）能写
+        if _cause in REOPEN_CAUSES:
+            doc["reopen_cause"] = _cause
         live = [r for r in self.find(cell) if r["state"] in ("open", "withdrawn", "resolved") and r["cell"] == cell]
         if not (live and live[0]["state"] == "open"):      # 只管「新开」和「把关着／撤下的卡重新打开」；更新已开着的卡不拦（同步作业会整批报错）
             self._guard_reopen(cell, doc, u, reopen_reason)
@@ -719,6 +725,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     # 已裁的格因图真变重开：标复审、带上原人裁（不覆盖人裁，网站提示「这次提交会替代它」）
                     d2 = dict(upd.get("doc") or doc)
                     d2["recheck"] = True
+                    d2["reopen_cause"] = "image_changed"
                     d2.setdefault("note", "格图变了，请复审（原人裁见 prior）")
                     if r.get("event"):
                         d2.setdefault("prior", {"id": r["event"]})
