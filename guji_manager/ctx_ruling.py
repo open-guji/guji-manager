@@ -115,10 +115,10 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         elif not other and not human_by:
             notes.append(f"{r['id']} 只有一路判断（没给看图字）：放行要两次独立判断一致且都高把握")
         if r["conf"] == "high" and not other:
-            from .collect import admit_gate
+            from .collect import admit_gate, no_ref_seg_cell
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
                                   ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
-                                  no_ref_seg=bool(r.get("no_ref_seg")))     # 无参校段（AI放行规则第 24 节）：行里的列只能加严；K 档：coord 数据由 --coord 给
+                                  no_ref_seg=bool(r.get("no_ref_seg")) or (not ref and no_ref_seg_cell(r["id"])))     # 无参校段（第 24 节）：参校覆盖审计登记 config/ref_coverage.json 给；行里的列只能加严；K 档：coord 数据由 --coord 给
             if why_gate is None and require_second and not second and not human_by:
                 why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
