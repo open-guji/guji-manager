@@ -129,7 +129,7 @@ def pinned_cv(conn, ws: str, book: str) -> str | None:
     return str(v) if v else None
 
 
-def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", say=print) -> dict:
+def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=print) -> dict:
     from ..datastore import d1conn
     from ..datastore.packs import _client
     conn = d1conn.connect()
@@ -230,7 +230,7 @@ def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     return None
 
 
-def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit", say=print,
+def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
     from ..jobs import spec as SP
