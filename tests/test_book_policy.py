@@ -65,3 +65,20 @@ def test_ref_gap_overturn_and_guard_exempt_migrated():
     assert collect.ref_gap_overturn_hold_for("988g3f0wsu") is False and collect.ref_gap_overturn_hold_for("史記") is False
     assert collect.ref_gap_overturn_hold_for("995ejelvk0") is True and collect.ref_gap_overturn_hold_for(None) is True
     assert reasons.guard_exempt_groups("988g89tszv") == ()      # CV0 12-25 令：三史豁免全关
+
+
+def _ow_book(verified):
+    tr = {"ai.overwrite_wenyi": {"value": "允许", "source": "t", "date": "2026-12-27"}}
+    if verified is not None:
+        tr["ai.overwrite_verified"] = {"value": verified, "source": "t", "date": "2026-12-27", "measured_at": "2026-12-27"}
+    books = {"b1": {"name": "试书", "traits": tr}}
+    return books, P.load()[1]
+
+
+def test_lint_overwrite_needs_100_cells_zero_errors():
+    for bad in (None, {"n": 99, "errors": 0}, {"n": 200, "errors": 1}, {"n": "200", "errors": 0}):
+        books, rules = _ow_book(bad)
+        assert any("ai.overwrite_wenyi" in e and "核对" in e for e in P.lint(books, rules)["error"]), bad
+    for ok in ({"n": 100, "errors": 0}, {"exception": "康熙：用户 12-25 00:55 PST（KX 转述）"}):
+        books, rules = _ow_book(ok)
+        assert not any("核对" in e for e in P.lint(books, rules)["error"]), ok

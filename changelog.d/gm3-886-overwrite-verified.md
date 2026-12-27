@@ -1,0 +1,1 @@
+- GUJI-886（用户 12-27「按建议走」）：书性质表加 ai.overwrite_verified {n, errors}；`guji policy lint` 要求开 ai.overwrite_wenyi 的书 n≥100 且 errors=0（康熙、殿本 672 格等用户另批的写 exception 与批准出处）；规则 R-ai-overwrite-wenyi 出处改为用户答复。现无书开，行为不变。
