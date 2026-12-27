@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import argparse
 
+from . import waive as _waive
+_waive.load()      # 一次性豁免：入口处从 argv 摘掉 --waive／--ticket（GM3 12-27）
+
 from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_policy, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap
 from . import basis_supplement, pair_clf_watch

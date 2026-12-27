@@ -1,4 +1,5 @@
 """册配置 text_skip_pages：重装重复页「留格不出正文」（#1763）——解析、导出跳页、land 不出待审、落文本人裁不拦。"""
+from guji_manager import waive as _waive
 import json
 
 import pytest
@@ -133,7 +134,7 @@ def test_drop_on_pages_punct_entity():
 
 
 def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "test：没给 ws_id")
     import subprocess
     from guji_manager.closeout import remap_lib
     from guji_manager.swap import booktext as B
@@ -174,7 +175,7 @@ def test_remap_in_repo_drops_layers_on_skip_pages(tmp_path, monkeypatch):
 
 def test_stacked_cell_keeps_book_text_when_pack_merges(tmp_path, monkeypatch):
     """KX 12-22（康熙 03:35:3:14）：账里是叠格 .1/.2、新包并成一格——包字不落，保书文，不拦整册，列清单。"""
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "test：没给 ws_id")
     import subprocess
     from guji_manager import cell_ref
     from guji_manager.closeout import remap_lib

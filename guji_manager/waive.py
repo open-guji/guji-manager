@@ -1,0 +1,167 @@
+# -*- coding: utf-8 -*-
+"""一次性豁免（GM3 12-27，用户同意：安全闸不留 env 关闭口，要放行只走命令行并留痕）。
+
+用法（任一 guji 命令都可带，会在入口处从 argv 里摘掉）::
+
+    guji swap book-text … --waive swap_page_waive=表格页整页删，已看图 --ticket GUJI-1234
+
+* 门名＝原来那个 env 去掉 ``GUJI_`` 前缀、转小写（``GUJI_SWAP_PAGE_WAIVE`` → ``swap_page_waive``）；可重复 ``--waive``。
+* ``--ticket`` 必给（Jira 号或总管令消息号）；缺了直接退出，不放行。
+* 每次放行都在 ``<GUJI_WORKSPACE>/reports/_waivers.tsv`` 留一行（时间、门、理由、票、命令），有效期只此一次运行（子进程经 ``_GUJI_WAIVERS`` 继承）。
+* **旧 env 不再生效**：只要还设着旧的 ``GUJI_*_WAIVE／_OK／…``，调用到那道闸时报错并说明新用法，不悄悄失效。
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+PASS_ENV = "_GUJI_WAIVERS"      # 父进程→子进程：JSON {"gate": {"why":…, "ticket":…}}；只由本模块写
+
+_GRANTS: dict[str, dict] = {}
+_LOADED = False
+_LOGGED: set[str] = set()
+_ARGV_TICKET = ""
+
+
+class WaiveError(SystemExit):
+    pass
+
+
+def gate_env(gate: str) -> str:
+    return "GUJI_" + gate.upper()
+
+
+def _die(msg: str):
+    print(f"✗ {msg}", file=sys.stderr)
+    raise WaiveError(2)
+
+
+def _extract_argv(argv: list[str]) -> tuple[list[str], dict[str, str], str]:
+    rest: list[str] = []
+    gates: dict[str, str] = {}
+    ticket = ""
+    it = iter(range(len(argv)))
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--waive", "--ticket") and i + 1 < len(argv):
+            v = argv[i + 1]
+            if a == "--ticket":
+                ticket = v.strip()
+            else:
+                g, _, why = v.partition("=")
+                gates[g.strip()] = why.strip()
+            i += 2
+            continue
+        if a.startswith("--ticket="):
+            ticket = a.split("=", 1)[1].strip()
+        elif a.startswith("--waive="):
+            g, _, why = a.split("=", 1)[1].partition("=")
+            gates[g.strip()] = why.strip()
+        else:
+            rest.append(a)
+        i += 1
+    return rest, gates, ticket
+
+
+def load(argv: list[str] | None = None, *, strip_sys_argv: bool = True) -> None:
+    """入口处调一次：摘掉 argv 里的 --waive／--ticket，登记本次运行的豁免；再合并父进程传来的。"""
+    global _LOADED
+    if _LOADED:
+        return
+    _LOADED = True
+    src = sys.argv[1:] if argv is None else argv
+    global _ARGV_TICKET
+    rest, gates, ticket = _extract_argv(src)
+    _ARGV_TICKET = ticket
+    if gates:
+        if not ticket:
+            _die("--waive 要同时给 --ticket <Jira 号或总管令消息号>：一次性豁免必须有出处，没放行")
+        for g, why in gates.items():
+            if not why:
+                _die(f"--waive {g}= 后面要写理由")
+            _GRANTS[g] = {"why": why, "ticket": ticket}
+        os.environ[PASS_ENV] = json.dumps(_GRANTS, ensure_ascii=False)
+    if argv is None and strip_sys_argv and (gates or ticket):
+        sys.argv[1:] = rest
+    try:
+        for g, d in json.loads(os.environ.get(PASS_ENV) or "{}").items():
+            _GRANTS.setdefault(g, d)
+    except ValueError:
+        pass
+
+
+def _legacy(gate: str) -> None:
+    env = gate_env(gate)
+    if os.environ.get(env) not in (None, ""):
+        _die(f"旧的环境变量 {env} 已不再生效（安全闸不留 env 关闭口）。一次性放行请改用命令行：--waive {gate}=<理由> --ticket <号>")
+
+
+def reason(gate: str) -> str:
+    """这道闸本次是否被豁免：被豁免返回理由（留痕），没有返回空串。"""
+    load()
+    _legacy(gate)
+    g = _GRANTS.get(gate)
+    if not g:
+        return ""
+    if gate not in _LOGGED:
+        _LOGGED.add(gate)
+        _log(gate, g)
+    return g["why"]
+
+
+def on(gate: str) -> bool:
+    return bool(reason(gate))
+
+
+def add(gate: str, why: str) -> None:
+    """命令行里原有的专用放行参数（如 ``swap book-text --waive-hold 理由``）走这里：同样要 --ticket、同样留痕、子进程继承。"""
+    load()
+    ticket = next((g["ticket"] for g in _GRANTS.values()), "") or _ARGV_TICKET
+    if not ticket:
+        _die(f"放行 {gate} 要同时给 --ticket <Jira 号或总管令消息号>：一次性豁免必须有出处，没放行")
+    _GRANTS[gate] = {"why": why, "ticket": ticket}
+    os.environ[PASS_ENV] = json.dumps(_GRANTS, ensure_ascii=False)
+
+
+def export_env(env: dict | None = None) -> dict:
+    """给子进程用：把本次豁免放进它的环境（只用于本模块的继承，不是旧 env）。"""
+    env = dict(os.environ if env is None else env)
+    if _GRANTS:
+        env[PASS_ENV] = json.dumps(_GRANTS, ensure_ascii=False)
+    return env
+
+
+def _log(gate: str, g: dict) -> None:
+    print(f"⚠ 一次性豁免：{gate}（理由：{g['why']}；票：{g['ticket']}）", file=sys.stderr)
+    try:
+        root = Path(os.environ.get("GUJI_WORKSPACE") or ".")
+        f = root / "reports" / "_waivers.tsv"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        new = not f.exists()
+        with f.open("a", encoding="utf-8") as fh:
+            if new:
+                fh.write("time\tgate\twhy\tticket\tcmd\n")
+            cmd = " ".join(sys.argv[:3]).replace("\t", " ")
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{g['why'].replace(chr(9), ' ')}\t{g['ticket']}\t{cmd}\n")
+    except OSError:
+        pass
+
+
+# --- 测试用 ---
+def grant(monkeypatch, gate: str, why: str = "测试", ticket: str = "TEST-0") -> None:
+    global _LOADED
+    _LOADED = True
+    if not str(why).strip():
+        monkeypatch.delitem(_GRANTS, gate, raising=False)
+        return
+    monkeypatch.setitem(_GRANTS, gate, {"why": str(why).strip(), "ticket": ticket})
+
+
+def revoke(monkeypatch, gate: str) -> None:
+    global _LOADED
+    _LOADED = True
+    monkeypatch.delitem(_GRANTS, gate, raising=False)

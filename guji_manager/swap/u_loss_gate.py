@@ -5,8 +5,9 @@
 
 只看新旧包都有的页（整页缺失归 ``page_drop_block``）；旧书文已作废的 u（旧 ``u_retired``）不算；
 旧 u 在新包别处还活着（格址挪了、号没丢）不算——那是 ``cell_table_by_u`` 按 u 对格的正常路径。
-放行：``GUJI_SWAP_U_LOSS_WAIVE=<理由>``（整册；理由写进输出）。"""
+放行：``--waive swap_u_loss_waive=<理由>``（整册；理由写进输出）。"""
 from __future__ import annotations
+from .. import waive as _waive
 
 import os
 
@@ -54,10 +55,10 @@ def block(old_char: dict, new_char: dict) -> tuple[str | None, list[tuple]]:
     rows = lost_cells(old_char, new_char)
     if not rows:
         return None, rows
-    waive = os.environ.get("GUJI_SWAP_U_LOSS_WAIVE", "").strip()
+    waive = _waive.reason('swap_u_loss_waive')
     pages = sorted({r[0] for r in rows if r[0] is not None})
     if waive:
         return None, rows
     return (f"书文现行有 {len(rows)} 格的 u 在新包里没有了（账已作废该号、或账在该格给了别的号），涉及 {len(pages)} 页"
             f"{pages[:12]}{'…' if len(pages) > 12 else ''}；换了会改公开号。例：" + "；".join(f"{r[1]}=u{r[2]}（{r[4]}）" for r in rows[:4])
-            + "。清单见 swap_u_loss.tsv；先按页对齐（align-page）或排整册重导，确要换设 GUJI_SWAP_U_LOSS_WAIVE=<理由>"), rows
+            + "。清单见 swap_u_loss.tsv；先按页对齐（align-page）或排整册重导，确要换设 --waive swap_u_loss_waive=<理由>"), rows

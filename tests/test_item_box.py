@@ -1,4 +1,5 @@
 """待审条目顶层 box（CV0 12-23）：新条目带框、已带框的随重切换新框、旧条目单为补框不重写；补框脚本的计划。"""
+from guji_manager import waive as _waive
 from pathlib import Path
 
 from guji_manager.review import pending_items as P
@@ -67,7 +68,7 @@ def test_no_u_guard(tmp_path, monkeypatch):
     # 应急放行：开得出来，但条目带记号
     monkeypatch.setattr(P, "need_u", lambda ch: False)
     monkeypatch.setattr(P, "has_ledger", lambda ch: True)
-    monkeypatch.setenv("GUJI_ALLOW_PENDING_NO_U", "1")
+    _waive.grant(monkeypatch, "allow_pending_no_u", "1")
     st2 = _store(tmp_path / "b")
     r2 = P.reconcile(st2, [_cell("12:1:1")], src="pipeline", close_missing=False)
     assert r2["开"] == ["12:1:1"] and next(iter(st2.items.values())).get("no_u_override") is True

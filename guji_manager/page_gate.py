@@ -8,7 +8,7 @@
 LEDGER_ONLY／BOOK_ONLY／BOOK_NO_U／PAGE_BOOK_SHORT／FORM_ONLY 不算，免得换包后没落的页把整册堵死。
 
 land_web 每册入口和 collect 落字前共用 ``gate_vol``／``apply_to_cells``。被跳过的格不写事件、不标已消费，页对上后下一趟自然补落。
-全局关闭：环境变量 ``GUJI_PAGE_GATE_OFF=1``（只记一行，供回滚；缺省开）。
+全局关闭口已删（GM3 12-27）：要关须发版。
 """
 from __future__ import annotations
 
@@ -17,10 +17,6 @@ from collections import Counter
 from pathlib import Path
 
 REAL = ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF")
-
-
-def off() -> bool:
-    return os.environ.get("GUJI_PAGE_GATE_OFF", "") == "1"
 
 
 def ledger_from_lines(vol: str, lines: list[dict]):
@@ -68,8 +64,6 @@ def page_of(a: str) -> int | None:
 def gate_vol(vol: str, led, char: dict | None) -> tuple[dict[int, dict] | None, str]:
     """返回 (错位页表, 说明)。表为 None＝这册整册不落（账或书文没取到，说明里写原因）；空表＝全页放行。
     账存在但是空（书还没登过账）不闸：说明里写「无账，不闸」，保持旧行为。"""
-    if off():
-        return {}, "页闸已关（GUJI_PAGE_GATE_OFF=1）"
     if char is None:
         return None, f"{vol}：书文没取到，整册跳过"
     if led is None or not getattr(led, "exists", False):

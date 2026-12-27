@@ -370,7 +370,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         nu_file = write_no_u(ws, book, text_id, plan.get("无u明细") or [])
         print(f"   无 u 清单：{nu_file}", file=sys.stderr)
         print(f"⚠ {book} 有 {len(plan['无u'])} 格没有 u，没开条目：{' '.join(plan['无u'][:12])}{' …' if len(plan['无u']) > 12 else ''}"
-              f"（先 guji uid advance {book} 入账；明知如此才设 GUJI_ALLOW_PENDING_NO_U=1）", file=sys.stderr)
+              f"（先 guji uid advance {book} 入账；明知如此才设 --waive allow_pending_no_u=1）", file=sys.stderr)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:

@@ -1,4 +1,5 @@
 """测试一律不连正式中心库（2026-11-18 迁 D1 后发现：本机有 GUJI_DATA_TOKEN_PROD 时个别测试会真写看板）。"""
+from guji_manager import waive as _waive
 import pytest
 import sys
 from pathlib import Path as _P
@@ -17,7 +18,7 @@ def _allow_anon_submit(monkeypatch):
 @pytest.fixture(autouse=True)
 def _allow_empty_codepoints(monkeypatch):
     """换包读到空码位表默认拒跑（12-25）；测试夹具大多没配码位表，统一放行（专测拒跑的用例自己 delenv）。"""
-    monkeypatch.setenv("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "测试夹具没有码位表")
+    _waive.grant(monkeypatch, "swap_allow_empty_codepoints", "测试夹具没有码位表")
 
 
 @pytest.fixture(autouse=True)

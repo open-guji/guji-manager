@@ -36,7 +36,8 @@ def test_missing_char_skips_vol_no_ledger_not_gated(monkeypatch):
     assert bad == {} and "无身份账" in note
 
 
-def test_off_switch(monkeypatch):
+def test_no_off_switch(monkeypatch):
+    """全局关闭口已删（GM3 12-27）：旧 env 设了也不关闸。"""
     monkeypatch.setenv("GUJI_PAGE_GATE_OFF", "1")
     led = _led("30", {1: {"1:1:1": 1}})
-    assert G.gate_vol("30", led, _char([("1:1:1", "甲", 9)]))[0] == {}
+    assert G.gate_vol("30", led, _char([("1:1:1", "甲", 9)]))[0] != {}

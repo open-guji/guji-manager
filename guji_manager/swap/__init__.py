@@ -17,6 +17,7 @@ auto_cycle 以前做的「票落成人裁」「手加格补回」「引擎 workt
 """
 
 from __future__ import annotations
+from .. import waive as _waive
 
 import calendar
 import argparse
@@ -585,7 +586,7 @@ def cmd_swap(args) -> int:
         from ..collect import default_text_id
         args.text_id = default_text_id(Path(args.workspace).resolve())
     if getattr(args, "waive_hold", None):
-        os.environ["GUJI_SWAP_HOLD_WAIVE"] = args.waive_hold          # 子进程（land --text-apply）也继承
+        _waive.add("swap_hold_waive", args.waive_hold)          # 要 --ticket；子进程（land --text-apply）经 _GUJI_WAIVERS 继承
     if args.action == "doctor":
         from .doctor import cmd_doctor
         return cmd_doctor(args, parse_books(args.books) if args.books else [])

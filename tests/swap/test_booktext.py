@@ -1,3 +1,4 @@
+from guji_manager import waive as _waive
 import pytest
 """换包落 book-text（格号变动按格级对照表）：对照表、逐块图判字、专名两端对上的伸长、守卫。"""
 import json
@@ -160,7 +161,7 @@ def test_merge_keeps_human_and_flags_conflict():
 
 
 def test_require_human_stops_1x_when_events_missing(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "test：没给 ws_id")
     import json
     import subprocess
     repo = tmp_path / "bt"
@@ -594,8 +595,8 @@ def _pages_char(n, u0=1):
 def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
     """史記 15 册（12-05）：导出只出 7/247 页，落文本把其余页的旧 u 全补记 gone——整页缺 ≥3 页拦下。
     v0.8.81（GM4 12-22，后汉书 32 的 110:8）：现行该页有真字、换包后这页没有真字，1 页也拦；放行要 GUJI_SWAP_PAGE_WAIVE=<理由>。"""
-    monkeypatch.delenv("GUJI_ALLOW_PAGE_DROP", raising=False)
-    monkeypatch.delenv("GUJI_SWAP_PAGE_WAIVE", raising=False)
+    _waive.revoke(monkeypatch, "allow_page_drop")
+    _waive.revoke(monkeypatch, "swap_page_waive")
     old = _pages_char(10)
     new = {"u_max": 10, "pages": old["pages"][:5]}
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
@@ -610,18 +611,18 @@ def test_u_handoff_blocks_whole_pages_missing(monkeypatch):
     old_ph = {"u_max": 3, "pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "一", "u": 1}]}]},
                                     {"page": 2, "columns": [{"col": 1, "cells": [{"a": "2:1:1", "c": "□", "u": 2}]}]}]}
     new_ph = {"u_max": 3, "pages": [old_ph["pages"][0], {"page": 2, "columns": []}]}
-    monkeypatch.delenv("GUJI_SWAP_PAGE_WAIVE", raising=False)
+    _waive.revoke(monkeypatch, "swap_page_waive")
     why, gone = bt.u_handoff(old_ph, json.loads(json.dumps(new_ph)))
     assert why and "新包整页 0 格" in why and gone == []
     # 写明理由的单独放行口：放行后回到旧口径（缺 1–2 页只提示、补记 gone；≥3 页另按 GUJI_ALLOW_PAGE_DROP）
-    monkeypatch.setenv("GUJI_SWAP_PAGE_WAIVE", "表格页整页删，已看图")
+    _waive.grant(monkeypatch, "swap_page_waive", "表格页整页删，已看图")
     why, gone = bt.u_handoff(old_ph, json.loads(json.dumps(new_ph)))
     assert why is None and gone == [2]
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new2)))
     assert why is None and gone == [9, 10]
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
     assert why and "整页缺 5 页" in why
-    monkeypatch.setenv("GUJI_ALLOW_PAGE_DROP", "1")
+    _waive.grant(monkeypatch, "allow_page_drop", "1")
     why, gone = bt.u_handoff(old, json.loads(json.dumps(new)))
     assert why is None and gone == [6, 7, 8, 9, 10]
 
@@ -637,7 +638,7 @@ def test_emptied_real_pages_catches_empty_page_with_one_real_char():
 
 
 def test_human_already_in_text_not_ledger_problem(tmp_path, monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "test：没给 ws_id")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "test：没给 ws_id")
     """人裁晚于包：新包还是机器旧字，book-text 现行已是人裁字——落字＝人裁＝现行，不算账不平（SJ 史記 15 册 6 格，12-05）。"""
     import subprocess
     repo = tmp_path / "bt"
@@ -1191,10 +1192,10 @@ def test_swap_stops_when_ai_rulings_unreadable(tmp_path, monkeypatch):
     """AI 级裁定读不到：该册不换（problems 拦下、文本不写）；写了理由才强行换并留痕。"""
     repo, vdir = _mini_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
-    monkeypatch.delenv("GUJI_SWAP_NO_AI_HOLD_REASON", raising=False)
+    _waive.revoke(monkeypatch, "swap_no_ai_hold_reason")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "中心库维护，已核无 AI 裁定")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "中心库维护，已核无 AI 裁定")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert r["ok"] and any("按理由强行换包" in n for n in r["notes"])
 
@@ -1411,7 +1412,7 @@ def test_ai_confirm_keyed_by_new_pack_address_still_counts():
 
 
 def test_delete_allow_parses_cell_and_reason(monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_DELETE_OK", "18:8:23a=KX 看图确认;bad=;x")
+    _waive.grant(monkeypatch, "swap_delete_ok", "18:8:23a=KX 看图确认;bad=;x")
     assert bt.delete_allow() == {"18:8:23a": "KX 看图确认"}
     assert bt._drop_allowed(["18:8:23a「丁」", "1:1:1「人」"], bt.delete_allow()) == ["1:1:1「人」"]
 
@@ -1625,7 +1626,7 @@ def test_merge_cells_pack_char_same_as_old_is_merged_and_second_book_instance():
 
 
 def test_merge_allow_parses_env(monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_MERGE_OK", "57:1:15b=原图一字「知」;67:7:19=;bad")
+    _waive.grant(monkeypatch, "swap_merge_ok", "57:1:15b=原图一字「知」;67:7:19=;bad")
     assert bt.merge_allow() == {"57:1:15b": "原图一字「知」"}
 
 
@@ -1670,7 +1671,7 @@ def test_swap_no_ai_hold_bypass_refused_on_executor(tmp_path, monkeypatch):
     """CV0 12-24：执行机（GUJI_JOB_ID）上读不到裁定不许用理由强行换，照拦。"""
     repo, vdir = _mini_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(bt, "load_ai_hold", lambda *a, **k: None)
-    monkeypatch.setenv("GUJI_SWAP_NO_AI_HOLD_REASON", "想强行换")
+    _waive.grant(monkeypatch, "swap_no_ai_hold_reason", "想强行换")
     monkeypatch.setenv("GUJI_JOB_ID", "123")
     r = bt.remap_in_repo(repo, vdir, "001", out_dir=tmp_path / "o", human={}, ws_id="ws")
     assert not r["ok"] and any("AI 级定字裁定读不到" in p for p in r["problems"])
@@ -1789,11 +1790,11 @@ def test_hold_all_pack_fills_keeps_old_or_blank_and_skips_protected():
 
 
 def test_unread_ok_needs_reason(monkeypatch):
-    monkeypatch.delenv("GUJI_SWAP_GATE_UNREAD_OK", raising=False)
+    _waive.revoke(monkeypatch, "swap_gate_unread_ok")
     assert bt.unread_ok() == ""
-    monkeypatch.setenv("GUJI_SWAP_GATE_UNREAD_OK", "  ")
+    _waive.grant(monkeypatch, "swap_gate_unread_ok", "  ")
     assert bt.unread_ok() == ""
-    monkeypatch.setenv("GUJI_SWAP_GATE_UNREAD_OK", "本机没包，已人核")
+    _waive.grant(monkeypatch, "swap_gate_unread_ok", "本机没包，已人核")
     assert bt.unread_ok() == "本机没包，已人核"
 
 
