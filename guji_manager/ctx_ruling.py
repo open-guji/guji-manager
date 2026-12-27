@@ -19,6 +19,7 @@ from .products_io import RULING_STEP
 
 import argparse
 import sys
+import os
 import time
 from pathlib import Path
 
@@ -117,7 +118,8 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
         if r["conf"] == "high" and not other:
             from .collect import admit_gate
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
-                                  ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"))     # K 档：coord 数据由 --coord 给
+                                  ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
+                                  no_ref_seg=bool(r.get("no_ref_seg")) or os.environ.get("GUJI_NO_REF_SEG") == "1")     # 无参校段（AI放行规则第 24 节；GM3 12-27 接线，环境变量 GUJI_NO_REF_SEG=1 整批按无参校段）；K 档：coord 数据由 --coord 给
             if why_gate is None and require_second and not second and not human_by:
                 why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
