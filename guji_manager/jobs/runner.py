@@ -421,6 +421,8 @@ class Job:
         e = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
         e.update(PYTHONIOENCODING="utf-8", PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
         e["PATH"] = f"{VENV / 'bin'}:{e.get('PATH', '')}"
+        if getattr(self, "_force_full_pull", False):
+            e["GUJI_DB_FORCE_FULL"] = "1"       # 本机配置核对不过后的那一次重做准备：整拉，不走增量（增量看不见 ws 为空的变更行，--force 也一样）
         tok = _token("GUJI_DATA_TOKEN_PROD") if write else (_token("GUJI_DATA_TOKEN") or _token("GUJI_DATA_TOKEN_READ"))
         if tok:
             e["GUJI_DATA_TOKEN"] = tok
@@ -723,8 +725,12 @@ class Job:
         bad = self._local_cfg_diff(sp)
         if bad and "--reset" not in argv:
             # 增量拉库漏了这些文件（中心库有新版、本机还是旧的）：带 --reset 整个还原重来一遍，仍不一致才停
-            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 重做准备", level="warn")
-            out = self._prep_sh(argv + ["--reset"])
+            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 并整拉重做准备", level="warn")
+            self._force_full_pull = True
+            try:
+                out = self._prep_sh(argv + ["--reset"])
+            finally:
+                self._force_full_pull = False
             m = re.search(r"^WS=(\S+)", out, re.M)
             self.ws = m.group(1) if m else self.ws
             m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
@@ -732,7 +738,7 @@ class Job:
                 self.prep_override = json.loads(m.group(1))
             bad = self._local_cfg_diff(sp)
         if bad:
-            raise StageError("failed", f"拉库（含 --reset）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
+            raise StageError("failed", f"拉库（含 --reset、整拉）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
                                        f"多半是中心库里行与登记对不上，报 GM2", 1, env=True)
         human = re.search(r"人裁 \S+：.*", out)
         if human:

@@ -201,3 +201,16 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch, o
     assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": new}}) == []  # 单上覆盖 corpus：这行不算
     f.write_text(body.format(cv='cv_version: "0.12.48"', corpus=f"corpus: {new}   # 12-27 底库 b51"), encoding="utf-8")
     assert job._local_cfg_diff({"book": "6"}) == []        # 只有 cv_version 不同（准备脚本改的）：不算
+
+
+def test_env_force_full_pull_flag():
+    """本机配置核对不过后重做准备那一次，子进程环境带 GUJI_DB_FORCE_FULL=1（增量拉库看不见 ws 为空的变更，--force 也只是增量）；平时不带。"""
+    from guji_manager.jobs import runner as R
+    j = R.Job.__new__(R.Job)
+    j.ws = None
+    j.prep_override = None
+    j.spec = {"book": "6", "kind": "rerun"}
+    j.id = 1
+    assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
+    j._force_full_pull = True
+    assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
