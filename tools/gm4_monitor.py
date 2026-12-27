@@ -39,6 +39,7 @@ TAGS = {
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
     "ballot_landed_no_event": ("GM4L", "BALLOT_LANDED_NO_EVENT"),
+    "blank_no_card": ("GM4L", "BLANK_NO_CARD"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
@@ -554,6 +555,93 @@ def ballot_landed_no_event(bt, ws_list=None, since="2026-11-25"):
              n=total, total=total, warn=0, query="书文＝本人／编辑自确认网站票的字，但此票之后中心库没有 level=human 行或 collate_verdict 事件的格数（最新票按册＋u）")
 
 
+def _is_blank(ch) -> bool:
+    return bool(ch) and all(c in "□〓▣" or 0xE000 <= ord(c) <= 0xF8FF or ord(c) >= 0xF0000 for c in ch)
+
+
+GHOST_PAGES_TSV = os.environ.get("GUJI_GHOST_PAGES_TSV", "/home/user/ai-team/domain/GM/GM2/幽灵格-账里没有该u-1227/按页归属表.tsv")
+BOOK_NAME_WS = {"三国志": "988g25ri0x", "汉书": "988g89tszv", "史記": "988g3f0wsu", "脉经": "99k3i35yww", "殿本": "96mid1ogzk", "全唐文": "995ejelvk0",
+                "朱楓林集": "98y6h42f41", "康熙": "988mhdsvsz", "后汉书": "988g44mdch"}
+
+
+def _ghost_pages():
+    """GM2 的 225 页换包队名单（书、册、页）→ {(ws, 册数字, 页)}；读不到＝None（指标里注明『未排除』）。"""
+    try:
+        out = set()
+        for ln in open(GHOST_PAGES_TSV, encoding="utf-8").read().splitlines()[1:]:
+            c = ln.split("\t")
+            if len(c) >= 3 and c[0] in BOOK_NAME_WS:
+                out.add((BOOK_NAME_WS[c[0]], int(c[1]), int(c[2])))
+        return out
+    except (OSError, ValueError):
+        return None
+
+
+def blank_no_card(bt, ws_list=None):
+    """书文现字是 □／〓／私用区占位、却没有开着待审卡的格数（12-27，GM2 定口径）。按 书＋册＋u（册号按数字比）找开着的卡；没有 u 的格按格号找。
+    主数＝没卡、不在停落名单、不在 225 页换包队的格；停落的、换包队的单列给数，不计入主数。225 页队按页（格号第一段）单列：
+    那些页的格在账里没有 u，按 u 数会整个漏掉。汉书未上站册不在 book-text，不在这里。读不到换包队名单时 ghost_excluded=None＝『未排除』。"""
+    if not bt:
+        return
+    from guji_manager import land_stop
+    ghost = _ghost_pages()
+    for ws in (ws_list or WS_ALL):
+        files = sorted(glob.glob(f"{bt}/Book/*/*/*/{ws}/default/*.char.json"))
+        if not files:
+            continue
+        total = main = held = ghost_n = with_card = 0
+        by_vol = collections.Counter()
+        bad_vols = []
+        for f in files:
+            stem = os.path.basename(f).split(".")[0]
+            if not stem.isdigit():
+                continue
+            vol = int(stem)
+            try:
+                d = json.load(open(f))
+                pages_ = d["pages"]
+            except (OSError, ValueError, KeyError, TypeError):
+                bad_vols.append(stem)          # 读不到的册单独报，不能当成 □（GM3 12-27 把写错路径的册数成了 □）
+                continue
+            blanks = []
+            for pg in pages_:
+                for col in pg["columns"]:
+                    for c in col["cells"]:
+                        if _is_blank(c.get("c")):
+                            blanks.append(c)
+            if not blanks:
+                continue
+            sp = book_spellings(stem)
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            rows = q(f"select u, cell from pending_live where ws='{ws}' and vol in {inl} and state='open'")
+            open_u = {int(r["u"]) for r in rows if r["u"] is not None}
+            open_cell = {r["cell"] for r in rows}
+            for c in blanks:
+                total += 1
+                a = c.get("a") or ""
+                u = c.get("u")
+                if (u is not None and int(u) in open_u) or a in open_cell:
+                    with_card += 1
+                    continue
+                try:
+                    page = int(a.split(":")[0])
+                except ValueError:
+                    page = None
+                if ghost and page is not None and (ws, vol, page) in ghost:
+                    ghost_n += 1
+                    continue
+                if land_stop.check(ws, vol, page, u):
+                    held += 1
+                    continue
+                main += 1
+                by_vol[stem] += 1
+        emit("blank_no_card", main, "cells",
+             dim={"ws": ws, "blank_total": total, "with_open_card": with_card, "held_no_card": held,
+                  "ghost_excluded": ghost_n if ghost is not None else None, "ghost_list": "loaded" if ghost is not None else "未排除", "unreadable_vols": bad_vols,
+                  "top_vols": dict(by_vol.most_common(5))},
+             n=total, total=total, warn=0, query="书文是 □/〓/占位却没有开着的待审卡的格数（册按数字比；停落和 225 页换包队单列不计入主数）")
+
+
 def _pages_of(spec):
     out = set()
     for x in spec if isinstance(spec, list) else []:
@@ -664,6 +752,7 @@ def main():
         text_vs_latest_human(a.book_text)
         superseded_orphans(a.book_text)
         ballot_landed_no_event(a.book_text)
+        blank_no_card(a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
