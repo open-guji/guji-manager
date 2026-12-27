@@ -95,3 +95,8 @@ time	gate	why	ticket	cmd
 2026-12-27T09:37:58Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
 2026-12-27T10:12:24Z	allow_lost_human_books	vol01, vol20	TEST-0	-c
 2026-12-27T10:34:04Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T20:55:26Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py tests/test_ctx_ruling.py tests/test_collect.py
+2026-12-27T20:55:46Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py tests/test_ctx_ruling_table.py tests
+2026-12-27T20:55:46Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py tests/test_ctx_ruling_table.py tests
+2026-12-27T20:55:46Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py tests/test_ctx_ruling_table.py tests
+2026-12-27T20:55:46Z	swap_no_ai_hold_reason	中心库维护，已核无 AI 裁定	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py tests/test_ctx_ruling_table.py tests

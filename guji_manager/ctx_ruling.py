@@ -76,7 +76,17 @@ def read_cells(path: Path) -> list[dict]:
     return rows
 
 
-def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subclass: str, model: str, seq0: int = 0,
+def _has_pack_sigs(book_id: str | None) -> bool:
+    """这本书在 ref_coverage.json 里登记了包指纹 packs（0.8.200）；读不出按有（严）。"""
+    import json
+    try:
+        d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+        return bool(((d.get("books") or {}).get(book_id or "") or {}).get("packs"))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def build_events(rows: list[dict], win: dict, *, products=None, skip_pack_check: bool = False, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
                  human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False, policy: dict | None = None) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
@@ -123,6 +133,9 @@ def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subc
                     book_id = _ws_name()
                 except BaseException:  # noqa: BLE001 —— 取不到书 id＝不知道有没有参校本，按严
                     book_id = ""
+            if products is None and not skip_pack_check and not ref and _has_pack_sigs(book_id):
+                raise SystemExit("✗ build_events 没给 products（本机产物根），而这本书的参校覆盖登记带包指纹：没法核指纹。"
+                                 "给 products，或明确 skip_pack_check=True（只在不跑放行闸的单元调用里用）")
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
                                   ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
                                   no_ref_seg=bool(r.get("no_ref_seg")) or (not ref and no_ref_seg_cell(book_id, r["id"], products=products)))     # 无参校段（第 24 节）：参校覆盖审计登记 config/ref_coverage.json 给；行里的列只能加严；K 档：coord 数据由 --coord 给
