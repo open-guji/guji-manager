@@ -372,8 +372,11 @@ def text_vs_latest_human(bt, ws_list=None):
     if not bt:
         return
     from guji_manager.review.answers import _owner_ids
+    from guji_manager.review.latest_human import effective_value, norm_for
     owners = _owner_ids()
     for ws in (ws_list or WS_ALL):
+        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        norm_cut = 0
         # book 列各来源写法不一（'4'／'04'／'004'）：按册号归并成一组，再 IN 全部写法查，否则同一册会被拆成几组、各取各的「最新」
         groups = {}
         for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and kind='confirm'"):
@@ -389,14 +392,14 @@ def text_vs_latest_human(bt, ws_list=None):
             book = groups[key]
             sp = book_spellings(book)
             inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
-            rows = q(f"select u, value, ts, consumed, submitted_by sb from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
+            rows = q(f"select u, value, ts, consumed, submitted_by sb, extra from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
                      "and unit='cell' and value<>'' and u is not null")
             ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
                    "and level='human' and u is not null")
             latest = {}
             for r in rows:
                 if r["u"] not in latest or r["ts"] >= latest[r["u"]]["ts"]:
-                    latest[r["u"]] = {**r, "src": "td"}
+                    latest[r["u"]] = {**r, "value": effective_value(r["value"], r.get("extra")), "src": "td"}   # 有文意栏取文意栏
             for r in ev:
                 if r["value"] and (r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]):
                     latest[r["u"]] = {**r, "consumed": None, "src": "ev"}
@@ -415,12 +418,12 @@ def text_vs_latest_human(bt, ws_list=None):
                 sb = str(r.get("sb") or "")
                 is_anon = r.get("src") == "td" and (sb.startswith("anon") or sb.startswith("member:")) and sb not in owners
                 anon_n += is_anon
-                if is_anon and m[u] != r["value"]:
+                if is_anon and not norm.same(m[u], r["value"]):
                     anon_diff += 1
                     anon_marked += r.get("consumed") == 1
                     t = pdt(r["ts"])
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
-                if m[u] != r["value"]:
+                if not norm.same(m[u], r["value"]):
                     diff_n += 1
                     by_vol[key.zfill(2)] += 1
                     pairs[f"{m[u]}→{r['value']}"] += 1      # 书文字→人裁字
@@ -429,7 +432,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
@@ -447,7 +450,9 @@ def superseded_orphans(bt, ws_list=None):
     if not bt:
         return
     from guji_manager.review.cands_human import book_spellings as _bs
+    from guji_manager.review.latest_human import effective_value, norm_for
     for ws in (ws_list or WS_ALL):
+        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
         groups = {}
         for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and consumed_ver='superseded'"):
             b = str(r["book"]).strip()
@@ -479,12 +484,12 @@ def superseded_orphans(bt, ws_list=None):
                     total += 1
                     if m is None:
                         skipped += 1
-                    elif m.get(int(u)) is not None and m.get(int(u)) == r["value"]:
+                    elif m.get(int(u)) is not None and norm.same(m.get(int(u)), effective_value(r["value"], r.get("extra"))):
                         ok_text += 1
                     elif m.get(int(u)) is not None:
                         differs += 1
         emit("superseded_orphan", differs, "rows", dim={"ws": ws, "orphan_total": total, "text_already_equal": ok_text, "vol_not_in_booktext": skipped},
-             n=total, total=total, warn=0, query="superseded 且无更新人裁的行里，book-text 现字≠裁定的行数（含归一差异，需扣码位表）")
+             n=total, total=total, warn=0, query="superseded 且无更新人裁的行里，book-text 现字≠裁定（取文意栏、过归一表）的行数；找赢家只按（册＋u）")
 
 
 def _pages_of(spec):

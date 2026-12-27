@@ -1,0 +1,55 @@
+"""日检「书文≠最新人裁」「SUPERSEDED_ORPHAN」取文意栏（12-27 殿本己／已／巳 30 格误报）。"""
+import importlib.util
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("gm4_monitor_t", ROOT / "tools" / "gm4_monitor.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["gm4_monitor_t"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def _out(capsys):
+    return [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
+
+
+def _fake_q(rows_td, rows_ev=()):
+    def q(sql):
+        if sql.startswith("select distinct book"):
+            return [{"book": "01"}]
+        if "from events" in sql:
+            return list(rows_ev)
+        return list(rows_td)
+    return q
+
+
+def test_text_vs_latest_uses_reading(monkeypatch, capsys):
+    g = _load()
+    td = [{"u": 1, "value": "巳", "ts": "2026-09-06T00:00:00Z", "consumed": 1, "sb": "x", "extra": {"reading": "已"}},
+          {"u": 2, "value": "巳", "ts": "2026-09-06T00:00:00Z", "consumed": 1, "sb": "x", "extra": None}]
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "已", 2: "已"})
+    g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1          # u1 有文意栏「已」＝书文，不算；u2 没有文意栏，刻形巳≠已，算 1
+
+
+def test_superseded_orphan_reading_and_winner_by_u(monkeypatch, capsys):
+    g = _load()
+    td = [{"id": "a", "u": 1, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": {"reading": "已"}},
+          {"id": "b", "u": 2, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": None},
+          {"id": "c", "u": 3, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": None},
+          {"id": "d", "u": 3, "value": "已", "ts": "T2", "cv": "1.0", "kind": "confirm", "extra": None}]   # u3 有更新的赢家
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "已", 2: "已", 3: "已"})
+    g.superseded_orphans("/nonexistent", ["96mid1ogzk"])
+    row = [r for r in _out(capsys) if r["tag"].endswith("SUPERSEDED_ORPHAN")][0]
+    assert row["detail"]["orphan_total"] == 2       # u1、u2 无赢家；u3 有
+    assert row["detail"]["text_already_equal"] == 1  # u1 文意栏「已」＝书文
+    assert row["value"] == 1                         # u2 刻形巳≠已
