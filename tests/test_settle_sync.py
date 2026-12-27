@@ -809,6 +809,6 @@ def test_hand_reopened_card_is_ask_card():
          {"state": "open", "op": "add", "by": "WYG-HS20"}, {"state": "open", "op": "cands", "by": "x"}]
     assert reopened_by_hand(h) and is_ask_card(h[-1], h)
     h2 = [dict(h[0]), dict(h[1]), {"state": "open", "op": "add", "by": "pipeline"}]
-    assert not reopened_by_hand(h2) and not is_ask_card(h2[-1], h2)
+    assert not reopened_by_hand(h2) and not is_ask_card({"src": "pipeline"}, [{"src": "pipeline", **x} for x in h2])
     h3 = [dict(h[0]), dict(h[1]), {"state": "open", "op": "cands", "by": "ZM-拆归一表"}]
     assert not reopened_by_hand(h3)
