@@ -1,1 +1,0 @@
-- 准备段拉库后核本机配置与中心库一致：册 yaml（不算准备脚本自己改的 cv_version／corpus／glyph_pin 三行）、config/book_defaults.yaml、册 yaml 指的页开关文件。不一致说明增量拉库漏取了（#32054 脉经册 6：本机 corpus 9、库里 10，到 glyph_match 才 CorpusDrift），就带 --reset 整个重做准备一次，仍不一致才停单（环境类，退回排队）。交单预检和准备前钉子闸读的是中心库，本机旧文件它们看不到。

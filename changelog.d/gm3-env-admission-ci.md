@@ -1,1 +1,0 @@
-- 新开关准入 CI（GM3 12-27，GM2 定稿 §一.3）：`tests/test_no_new_env_switches.py`——代码里读的 `GUJI_*` 环境变量只许减少（基线 `tests/data/env_baseline.json`，382 个）；新加只能登记在 `tests/data/env_temp.tsv`（原因、负责人、到期、对应性质或例外），到期未处理测试变红。

@@ -1,1 +1,0 @@
-- `uid audit --submit` 提交名缺省从 uid-audit 改为 GM2（花名册里有的名字，任务库通知直接送到人）。

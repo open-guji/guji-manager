@@ -1175,25 +1175,3 @@ def test_cell_event_rows_cluster_marks_not_gold():
 def test_cf_variant_clicks_batch_is_cluster():
     from guji_manager.feedback.levels import is_cluster_click
     assert is_cluster_click({"batch": "cf-variant-clicks-1224", "payload": {}})
-
-
-def _ties_rows(order):
-    rows = [{"id": "x", "u": 7, "ts": "2026-12-20T00:00:00Z", "k": "02:3:4:5", "shape": "曹", "level": "human", "book": "02"},
-            {"id": "x~q", "u": 7, "ts": "2026-12-20T00:00:00Z", "k": "02:3:4:5", "shape": "曹", "level": "human", "book": "02"},
-            {"id": "x~q~r", "u": 7, "ts": "2026-12-20T00:00:00Z", "k": "02:3:4:5", "shape": "曹", "level": "human", "book": "02"},
-            {"id": "y", "u": 8, "ts": "2026-12-20T00:00:00Z", "k": "03:3:4:5", "shape": "曹", "level": "human", "book": "03"}]
-    return [rows[i] for i in order]
-
-
-def test_human_by_book_u_ties_pick_is_order_independent(monkeypatch):
-    """12-27 GM3：同 ts 同字的并列副本，赢家按 (ts, id) 定序，不随返回顺序变；其余副本记进 ties。"""
-    import itertools
-    picks = set()
-    for order in itertools.permutations(range(3)):
-        monkeypatch.setattr(L, "q", lambda db, sql, params, o=order: [dict(r) for r in _ties_rows(list(o) + [3])])
-        out = L.human_by_book_u(None, "ws", {7, 8}, ["02", "03"])
-        w = out[("02", 7)]
-        picks.add(w["id"])
-        assert sorted([w["id"]] + w["ties"]) == ["x", "x~q", "x~q~r"]
-    assert picks == {"x~q~r"}
-    assert out[("03", 8)]["ties"] == []                    # 别册同号 u 不受影响

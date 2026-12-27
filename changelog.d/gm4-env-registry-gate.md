@@ -1,1 +1,0 @@
-- CI 准入：新增 GUJI_* 环境变量必须登记（GM4 清开关，GM2 提议，同 test_no_new_book_id_constants 的做法）。`tests/test_env_registry.py`：代码与 workflow 里每个 GUJI_* 名字要在 legacy（存量 325 个，只减不增，删了变量要同步删）、resources.json、账校准登记表／书性质表／规则表、或 allowed（凭据／数据库地址／身份／路径，要写 class 和用途）之一；拼接式变量名（f"GUJI_{x}"、"GUJI_"+x）一律禁止，已知三处登记在 dynamic。红了的报错会写该登记到哪张表。限制：运行时从数据里拼出来的名字和 shell 脚本里的名字抓不到。

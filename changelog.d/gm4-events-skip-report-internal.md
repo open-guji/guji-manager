@@ -1,1 +1,0 @@
-- 清开关（GM4，12-27）：`GUJI_EVENTS_SKIP_REPORT` 改名 `_GUJI_EVENTS_SKIP_REPORT`——它本来就是收单父进程设给子进程（cellvotes、并行子册）的内部传递，不是给人设的开关；去掉 GUJI_ 前缀后不再算环境变量开关（同 waive.PASS_ENV）。行为不变；旧名字没人设（作业单 env 近 30 天无此项，仓内只有 collect 自己设）。

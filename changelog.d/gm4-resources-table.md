@@ -1,1 +1,0 @@
-- 资源常数表（GM4 清开关，12-27）：新增 `config/resources.json`＋`guji_manager/resources.py`，14 个「多快多大多久」常数（land 空盘、发站间隔、上传并发、jobs 慢查询/租约/回收/通知/重排、git fetch 超时与空盘）的缺省值只在这一处登记，读口改成 `resources.get(名)`；环境变量 `GUJI_<名>` 仍可临时覆盖，缺省值与改前逐项相同（tests/test_resources.py 钉死）。改变数据判定的开关不放这里。

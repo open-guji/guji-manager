@@ -2,6 +2,45 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.197] - 2026-12-27
+
+> 发版说明（GM2）：0.8.197 ＝ 0.8.196＋dev 上到 f8ac9058 的全部未发提交（性质驱动一组：清开关、开关准入表、book_traits／resources／账校准登记表、gm3 夜跑指标等；SGW #32047 复活检查 9d2e17c6＋5335cb26；册名 1/01/001 归一 8cbcc3b4；登记表 EX-023～032；看板刷新 refresh-board.yml；blank_pages 登记等）。不带 9e57ef34（并列误标，已在发版分支撤回，留 0.8.198）与 2ff3972b（清 bench-cache，0.8.199）。
+
+- `uid align-page --write`：同页别名行（alt_base／alt_cand）引用了这次退役的 u 时，同批重登别名行只留主行还在用的 u，`uid verify` 不再报「别名行有主行没有的 u」（后汉书 24:142、三国志 01:92 写完 verify 报错；两页在副本上验过写完 verify 0）。
+- `uid audit --submit` 提交名缺省从 uid-audit 改为 GM2（花名册里有的名字，任务库通知直接送到人）。
+- 并号闸读裁定（`uid._rulings_by_u`）把三位册号的册查成 `book.lstrip("0")`（001→1），库里读到 0 条，闸等于没查（全唐文、全上古）。改为 `decisions_client.iter_book` 按 1／01／001 各写法取；读到 0 行时打 ⚠。`book_spellings` 只在 `decisions_client` 一处定义，`review/cands_human` 和 `uid/cli` 都用它；加测试拦 lstrip 复发。
+- 删环境变量 GUJI_JOBS_HEAVY_POOL（领单早已不分轻重）和 GUJI_JOBS_REQUIRE_STAMP（缺省本来就关）；旧变量还设着就报错并说明新用法。
+- `pending add`：普通卡（没标复审）开在「同格有过落定决定」的格上，网站读口会把它藏起，开着却没人看得到（12-27 史記 4、脉经 1 张只有旧 AI 裁定）。现在开卡时查：只有 AI 级旧落定的自动标复审（ask_again）；已有人／用户本人答过的拦下，要 `--recheck --recheck-intent ask_again --reopen-reason`；已标复审的照旧；查不到中心库只提示不挡。`review/answers.ai_settled_us`、`cli_pending._plain_add_settled`，带测试（GM2，总管 12-27 令，进 0.8.198）。
+- `pending resolve` 被停落名单闸拦下时，提示分开「格在名单里」（页核过、撤名单行后再关）和「名单没读到」（gh 取不到 manager dev 名单；不是在名单里，别撤行，换能读的环境再关）。读不到仍然拦（GM2，进 0.8.198）。
+- 准备段拉库后核本机配置与中心库一致：册 yaml（不算准备脚本自己改的 cv_version／corpus／glyph_pin 三行）、config/book_defaults.yaml、册 yaml 指的页开关文件。不一致说明增量拉库漏取了（#32054 脉经册 6：本机 corpus 9、库里 10，到 glyph_match 才 CorpusDrift），就带 --reset 整个重做准备一次，仍不一致才停单（环境类，退回排队）。交单预检和准备前钉子闸读的是中心库，本机旧文件它们看不到。
+- 复活作废号的检查：已确认 book-text 没有这册（新书）时只看账自己的退役记录，不再停（全上古 001 #32047 同一段输出里「确认没有这册」与「读不到 book-text」自相矛盾）；真读不到（网络、权限）仍停，`--no-book-text` 仍停。
+- 对账点名保护名单改读账校准登记表（机制 settle_skip，`account_registry.covered`），`config/settle_skip_items.json` 已删；读不到登记表时对账一张卡都不关（`SkipRegistryUnreadable`）。
+- 暂缓册改读同一张登记表（机制 skip_vol_hold，覆盖对象＝册号，`account_registry.vol_holds`）：`ai_hold.held_vols`、`decision_ai_gap` 的 fill-ids／consumed-sweep --ai 都按它跳过，`暂缓册.tsv` 已删，`ai_hold_guard` 的拦字表名单去掉它。
+- 页单换包（`swap book-text --only-pages`）：新包的「人工钉空位」只管范围内的页；原来范围外的页（从 book-text 现行拼回）上落在钉空位的旧 □ 也被顺带删（三国志 13 换 92、190 页删了页外 174:2:9）。
+- 删环境变量 GUJI_AI_OVERWRITE（一设就让 AI 改书文现字全放开）：设了就报错。逐格例外走账校准登记表。
+- 新增书性质表 `config/book_traits.json`＋规则表 `config/book_rules.json`＋`guji policy show/lint`（GM3 12-27）：`ref_coord_tier.json` 的 `relax`／`ref_only_books`／`ref_diff_off_books`／`ai_overwrite_wenyi_books`、`auto_land_hold.json`（已删）、`land_stop.COVERED_BOOKS` 改从性质表读，用现行包回放放行与拦截 0 差异。env 覆盖口暂留。
+- 删 GUJI_CTX_MODEL_GATE 的 log、all 两态及读取：文意模型闸恒开，开放四对（戍戌、土士、傳傅、論諭）照拦，其余字对命中仍写 ctx_model_log。设成「关」仍报错。
+- 新开关准入 CI（GM3 12-27，GM2 定稿 §一.3）：`tests/test_no_new_env_switches.py`——代码里读的 `GUJI_*` 环境变量只许减少（基线 `tests/data/env_baseline.json`，382 个）；新加只能登记在 `tests/data/env_temp.tsv`（原因、负责人、到期、对应性质或例外），到期未处理测试变红。
+- 删除 5 个书名单环境变量覆盖口：GUJI_REF_ONLY_BOOKS、GUJI_COORD_RELAX、GUJI_REF_DIFF_OFF_BOOKS、GUJI_AI_OVERWRITE_WENYI_BOOKS、GUJI_AUTO_LAND_HOLD。书名单只由书性质表＋规则表（及账校准登记表）决定；设了这些变量会直接报错退出。
+- 放行类例外到期真变严（GM3 12-27，GM4 要求）：`exceptions_reg.live(键)`（登记没有／已到期／读不到＝无效）；夹注半格放行口（EX-005，`GUJI_LAND_STOP_AB_OK` 缺省）要登记表里的 EX-005 没到期才照落，到期后夹注半格用户票先收着不落（提示写明）。停落类例外到期＝续停（本来就不变），由 lint 报警。
+- **例外登记只留一张＝账校准登记表**（GM3 12-27，GM2、GM4 定，用户同意：默认 30 天到期、到期按更严办）：`tools/dianjiao/ai_hold/账校准登记表.tsv` 扩 8 列（类型 停落／豁免、机制、覆盖对象、批准出处、负责人、到期、到期后、核实）；粒度加「机制」（书／册／通道级，键＝编号 EX-nnn），并入 14 条现行暂不落机制（换包暂停、收单 --no-ai、夹注 AI 暂停、跳过册、不入字形库、不落人裁格、main_audit…）；原 1,775 行页／u 行补齐扩列（到期 2027-01-26，到期后＝续停并报警）。读取侧（land_stop、load）不变，只认 页／u；`guji policy lint` 一并检查（缺字段、有效期>90 天、停落类到期后不是续停、过期）；新增 `guji policy exceptions`。`ops/main_vs_booktext.exceptions` 改读本表 机制=main_audit 的行；原 `main_audit_例外.tsv` 删。到期永不自动放宽。
+- **安全闸关闭口取消，要关只能发新版**（GM3 12-27，用户同意）：`GUJI_BOX_GATE`、`GUJI_GLYPH_ALT_GATE`、`GUJI_GLYPH_U_STRICT`、`GUJI_AI_HOLD_GUARD`、`GUJI_OLDKEY_GUARD`、`GUJI_CTX_MODEL_GATE`（0 档；log／all 两档保留）、`GUJI_U_CELL_GATE`、`GUJI_ITEM_BOX`、`GUJI_LAND_BLANK_GUARD`、`GUJI_LAND_VOTE_A_CHECK`、`GUJI_SETTLE_CELL_U_CHECK`、`GUJI_NO_SRCREV_CHECK` 不再能关；旧 env 还设成关会在调到闸时报错（`waive.refuse_off`），设成开的值照旧无害。`GUJI_ANCHOR_CHECK_ALLOW` 改 `--waive anchor_check_allow=理由 --ticket 号`（reanchor 内部放行走 `waive.internal`）。测试夹具用 `waive.test_off/test_on`（只在 pytest 进程有效）。全量测试对比基线：无新增失败。
+- 写死书号两处并入书性质表（GM3 12-27，GM2 定稿第四节）：`near_wenyi.NO_APPLY_UNTIL_CARVE_CONFIRMED`（三史刻形字对未确认前不真写）→ 性质 `carve.confirmed=未确认`（exception，带 expires 2027-01-26 与退出条件）＋规则 R-no-apply-until-carve → 行为 `near_wenyi.no_apply`；`uid/audit.CV_FLOOR_BY_WS`（uidsync cv 下限 0.11.29）→ 性质 `cv.floor_uidsync`；`tools/dianjiao/cv_floor_by_ws.json`（rerun/ab cv 下限，全唐文/脉经/殿本）→ 性质 `cv.floor_rerun`，文件删（按册的 vols 写法没有书在用，一并删）。规则条件支持 `"*"`（有登记就命中，并把取值经 `{value}` 传给行为）。回放：三类行为值与旧表逐项相同。
+- 豁免口再并入 `--waive`（GM3 12-27）：`GUJI_LOCK_WAIVE`→`--waive lock_waive=理由 --ticket 号`、`GUJI_LOCK_SKIP`→`--waive lock_skip=…`（旧 env 设着会报错）；`GUJI_ALLOW_LOST_HUMAN_BOOKS`→`--waive allow_lost_human_books=册,册`。`GUJI_ALLOW_LOST_HUMAN` 是 cv（lookup.py）自己读的，manager 只在收单里按册临时设它；cv 侧待改。EX-001 解除条件补 GM2 12-27 新增前提。
+- GM3 指标：放行字不在候选率把 cand 串（如「干千于平手」）按一字一候选读，之前整串当一个候选，全唐文误报 28 格；AI_CONSUMED_NULL 改按格（每格最新一条）计。
+- PATCH（12-27，GM3）：打包补 `tools/dianjiao`（除 archive）：pyproject `packages.find` 加 `tools.dianjiao*`、`namespaces = true`，package-data 收名单与脚本。此前 wheel 里没有 `tools/`，`guji_manager` 里约 25 个模块按 `parents[1]/tools/dianjiao` 读名单与脚本（`write_notes.py`、`release_bench.py`、`ai_hold/*.tsv`、`carve_pairs/` 等），装 wheel 的机器读不到。新增 `tests/test_package_tools_files.py`：逐文件核对 pyproject，并真打一次 wheel 核对内容。版本号不动，GM2 发版时升（预计 0.8.196）。
+- 说明（打包）：①装 wheel 后站点目录多出顶层命名空间包 `tools`（`site-packages/tools/dianjiao`）；已核 cv 只打 `open_guji_cv*`、本机依赖里没有别的包占 `tools`，不冲突，以后若冲突再改别名。②名单随版固定：装 wheel 的机器拿到发版当时的名单，换版才生效；`pip install -e` 的 land-web、执行机仍读 dev 即时生效。③「名单读不到就拒落」保留，不因打进包去掉。④路径解析已在 wheel 解包目录（`parents[1]/tools/dianjiao` 命中 `停落名单-页.tsv`、`write_notes.py` 可加载）和 `-e` 源码目录两种装法下各核一次。
+- GM3 12-27 审查 P1：新增 `prov/1` 溯源字段（依据通道、复核状态、当时候选；`guji_manager/prov.py`，接入 ctx_ruling 与多数票写入器，加性）；每晚入口加每日只读对账（假人裁、(册,u)、人裁格守恒、prov 缺失、撤回率读撤销留档）、`--land` 落地缺口／待落滞留／暂缓年龄；新 `tools/dianjiao/scada_watch.py`（scada 快照停更看门狗）。
+- 金标取法（majority_gold.load_human）先排除没有出处依据的 level=human 行（模型档提交人：文字声称用户批准无消息号、迁移回填、点选人缺、别的匿名号网站票、查不到出处）；只管取金标，不改库里 level；`--no-exclude` 回旧取法。判定在 guji_manager/human_prov.py。
+- 取消环境变量 GUJI_REF_ONLY／GUJI_REF_DIFF／GUJI_REF_EMPTY：改由书性质行为（ref.release_only_same、ref_diff.enabled、ref_empty.enabled）决定，缺省行为与原缺省一致；设了这三个变量会直接报错。新旧两棵树 37 万网格＋14 万真实裁定回放 0 差异。
+- **安全闸豁免口改一次性命令行**（GM3 12-27，用户同意；GM2 同意）：新 `guji_manager/waive.py`。换包类 env 豁免口（`GUJI_SWAP_PAGE_WAIVE`、`_U_LOSS_WAIVE`、`_CHANGE/_MASS/_ADD/_HUMAN_WAIVE`、`_REHOME_WAIVE`、`_HOLD_WAIVE`、`_ALLOW_CHAR_DELETE`、`_ALLOW_EMPTY_CODEPOINTS`、`_BLANK/_DELETE/_MERGE/_HALF/_EXCLUDED/_GATE_UNREAD/_PENDING_EMPTY_OK`、`_NO_AI_HOLD_REASON`、`_NO_NORM_REASON`、`GUJI_ALLOW_PAGE_DROP`、`GUJI_ALLOW_PENDING_NO_U`、`GUJI_ZERO_PAGE_WAIVE`）改成任一 guji 命令都可带的 `--waive <门名>=<理由> --ticket <号>`（门名＝旧 env 去 GUJI_ 转小写；必带 ticket；每次留痕 `reports/_waivers.tsv`；子进程经 `_GUJI_WAIVERS` 继承）。**旧 env 还设着会在调到那道闸时报错并说明新用法，不再悄悄生效**。`--waive-hold` 同样要 `--ticket`。`GUJI_PAGE_GATE_OFF`（页闸关闭口）删，`GUJI_SEG_ALLOW_*` env 删（命令行 `--allow-*` 本来就有）。不动：`GUJI_LOCK_*`、`GUJI_ALLOW_LOST_HUMAN(_BOOKS)`（下一批）。
+- 清开关（GM4，12-27）：删 pair_clf 停放名单的本地口（`GUJI_PAIR_CLF_STOPPED` 环境变量、`config/pair_clf_stopped.json` 后备读口）。该文件早已不在包里，ai-team 与 CI 也没人设这个变量；停放名单只剩中心库一份（读不到＝全部不放，不变）。改前改后全套测试失败名单一致（5 条旧失败）。
+- CI 准入：新增 GUJI_* 环境变量必须登记（GM4 清开关，GM2 提议，同 test_no_new_book_id_constants 的做法）。`tests/test_env_registry.py`：代码与 workflow 里每个 GUJI_* 名字要在 legacy（存量 325 个，只减不增，删了变量要同步删）、resources.json、账校准登记表／书性质表／规则表、或 allowed（凭据／数据库地址／身份／路径，要写 class 和用途）之一；拼接式变量名（f"GUJI_{x}"、"GUJI_"+x）一律禁止，已知三处登记在 dynamic。红了的报错会写该登记到哪张表。限制：运行时从数据里拼出来的名字和 shell 脚本里的名字抓不到。
+- 清开关（GM4，12-27）：`GUJI_EVENTS_SKIP_REPORT` 改名 `_GUJI_EVENTS_SKIP_REPORT`——它本来就是收单父进程设给子进程（cellvotes、并行子册）的内部传递，不是给人设的开关；去掉 GUJI_ 前缀后不再算环境变量开关（同 waive.PASS_ENV）。行为不变；旧名字没人设（作业单 env 近 30 天无此项，仓内只有 collect 自己设）。
+- import 环（GM4，12-27）：`readback_text` 从 land_web 挪到底层模块 `readback.py`（land_web 原名重导出），collect 的收单读回（C9，636f2c41）改引它，不再 collect→land_web 反指；主环 30→29 个模块，白名单不动。读回行为不变（三国志 01 册真书上：200 格正确全过、故意放 3 个错字抓出 3 条、丢一格账不平）。
+- 资源常数表（GM4 清开关，12-27）：新增 `config/resources.json`＋`guji_manager/resources.py`，14 个「多快多大多久」常数（land 空盘、发站间隔、上传并发、jobs 慢查询/租约/回收/通知/重排、git fetch 超时与空盘）的缺省值只在这一处登记，读口改成 `resources.get(名)`；环境变量 `GUJI_<名>` 仍可临时覆盖，缺省值与改前逐项相同（tests/test_resources.py 钉死）。改变数据判定的开关不放这里。
+- `pending restore` 也过「已有人答过」闸（同 add 的 review/answers 查法）：用户答过非字／无字／切分错／认不出／破损的格不能再放回网站待审，要写 `--reopen-reason`；12-24～26 殿本的自动放行脚本就是靠 withdraw＋restore 把用户答过「无字」的格一遍遍重挂。读库出错也拦。
+
 ## [0.8.196] - 2026-12-27
 
 > 发版说明（GM2）：0.8.196 ＝ 0.8.195＋8 笔（协调者封的清单）：对账「请选定」卡不被开卡之前的裁定关掉（255709f9、bdfbf263、a6eeac26 等）、对账步 --refresh-only、待审只改内容的写入不复活已结卡（d547f098、13d390a3）、update 不被残留 run-one pid 误拦（15190ec9）。殿本真对账等 ZM 确认后按逐条清单放开，发版本身不等。

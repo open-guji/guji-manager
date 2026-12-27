@@ -180,18 +180,3 @@ def test_figure_placeholders_count_as_matching():
         assert DC.cell_matches({"c": ph}, row)
     assert not DC.cell_matches({"c": "隱"}, row)
     assert DC.cell_matches({"c": "x", "fig": {}}, row)
-
-
-def test_tied_copies_do_not_supersede_each_other():
-    """12-27 GM3：同 ts 同字的并列副本互不算取代；原先换一次赢家就把赢家本身标成 superseded。"""
-    rows = [{"id": i, "book": "003", "u": 1, "kind": "confirm", "value": "曹"} for i in ("x", "x~q", "x~q~r")]
-    w = DC.Winners({("003", 1): "x~q~r"})
-    w.ties = {("003", 1): ["x", "x~q"]}
-    mark, wait = DC.judge(rows, w, lookup, lambda v: None)
-    assert mark == {"@": ["x", "x~q", "x~q~r"]} and not wait          # 都已一致，无人被标 superseded
-    # 真有更新的别条人裁仍然取代
-    mark2, _ = DC.judge(rows, {("003", 1): "z"}, lookup, lambda v: None)
-    assert mark2 == {DC.SUPERSEDED: ["x", "x~q", "x~q~r"]}
-    # 旧账里被并列副本标过 superseded 的，算过时标记（audit --reset 重判）
-    old = [{**r, "consumedVer": DC.SUPERSEDED} for r in rows]
-    assert [b["id"] for b in DC.orphan_superseded(old, w)] == ["x", "x~q", "x~q~r"]

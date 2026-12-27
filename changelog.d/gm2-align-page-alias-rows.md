@@ -1,1 +1,0 @@
-- `uid align-page --write`：同页别名行（alt_base／alt_cand）引用了这次退役的 u 时，同批重登别名行只留主行还在用的 u，`uid verify` 不再报「别名行有主行没有的 u」（后汉书 24:142、三国志 01:92 写完 verify 报错；两页在副本上验过写完 verify 0）。

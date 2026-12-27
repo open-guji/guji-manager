@@ -1,1 +1,0 @@
-- 清开关（GM4，12-27）：删 pair_clf 停放名单的本地口（`GUJI_PAIR_CLF_STOPPED` 环境变量、`config/pair_clf_stopped.json` 后备读口）。该文件早已不在包里，ai-team 与 CI 也没人设这个变量；停放名单只剩中心库一份（读不到＝全部不放，不变）。改前改后全套测试失败名单一致（5 条旧失败）。

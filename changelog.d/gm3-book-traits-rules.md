@@ -1,1 +1,0 @@
-- 新增书性质表 `config/book_traits.json`＋规则表 `config/book_rules.json`＋`guji policy show/lint`（GM3 12-27）：`ref_coord_tier.json` 的 `relax`／`ref_only_books`／`ref_diff_off_books`／`ai_overwrite_wenyi_books`、`auto_land_hold.json`（已删）、`land_stop.COVERED_BOOKS` 改从性质表读，用现行包回放放行与拦截 0 差异。env 覆盖口暂留。

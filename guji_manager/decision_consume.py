@@ -49,7 +49,7 @@ def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tupl
             wait[rid] = "没有 u"
             continue
         win = winners.get((vol, int(u)))
-        if win and win != rid and rid not in _ties(winners, (vol, int(u))):
+        if win and win != rid:
             mark.setdefault(SUPERSEDED, []).append(rid)
             continue
         cell = lookup(vol, int(u))
@@ -73,7 +73,7 @@ def orphan_superseded(rows: list[dict], winners: dict[tuple, str]) -> list[dict]
             continue
         vol, u = str(r.get("book") or ""), int(r["u"])
         win = winners.get((vol, u))
-        if not win or win == r["id"] or r["id"] in _ties(winners, (vol, u)):
+        if not win or win == r["id"]:
             bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "why": "标了 superseded 但这格没有更新的人裁"})
     return bad
 
@@ -142,26 +142,10 @@ class Book:
         return self._same[vol]
 
 
-class Winners(dict):
-    """{(册, u): 现行人裁 id}；``ties[(册, u)]``＝同 ts 同字的并列副本 id（互不算取代，12-27 GM3）。"""
-    ties: dict
-
-
-def _ties(winners, key) -> set:
-    return set((getattr(winners, "ties", None) or {}).get(key, ()))
-
-
 def _winners(db, ws: str, rows: list[dict], names) -> dict[tuple, str]:
     from . import land_web as LW
     us = {int(r["u"]) for r in rows if r.get("u") is not None}
-    w = Winners()
-    w.ties = {}
-    if us:
-        for k, v in LW.human_by_book_u(db, ws, us, names).items():
-            w[k] = v["id"]
-            if v.get("ties"):
-                w.ties[k] = list(v["ties"])
-    return w
+    return {k: v["id"] for k, v in LW.human_by_book_u(db, ws, us, names).items()} if us else {}
 
 
 _BOOKS: dict = {}
