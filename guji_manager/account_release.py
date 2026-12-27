@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,22 @@ def plan(rows: list[list[str]], keys: list[tuple]) -> tuple[list[list[str]], lis
     for r in rows:
         (gone if _match(r, keys) else keep).append(r)
     return keep, gone
+
+
+AUTO_STATES = ("换图待核",)       # 只有这类允许脚本自动登记删行已核；别的状态登记只能用户或 GM2 做
+
+
+def check_gone(gone: list[list[str]], evidence: str, ai_team: Path | None = None) -> None:
+    """自动登记的前提（GM4 审，12-27）：撤的行全是 换图待核，且 --evidence 看得出是真实记录出处。不满足就报错、不动文件。"""
+    other = [r for r in gone if r[5] not in AUTO_STATES]
+    if other:
+        raise SystemExit(f"{len(other)} 行状态不是{'／'.join(AUTO_STATES)}（如 {other[0][1]}/{other[0][2]}/{other[0][4]} {other[0][5]}）："
+                         "这类行撤了要在 删行已核.txt 登记，只能用户或 GM2 手工登记，本脚本不代登")
+    ev = evidence.strip()
+    if len(ev) < 12 or "/" not in ev:
+        raise SystemExit("--evidence 要写核对记录的真实出处（ai-team 里的路径或链接），不能是一句空话")
+    if ai_team is not None and ev.startswith("domain/") and not (ai_team / ev.split()[0].split("：")[-1]).exists():
+        raise SystemExit(f"--evidence 指的文件在 ai-team 里查不到：{ev[:80]}")
 
 
 def _git(*a, cwd: Path) -> str:
@@ -60,6 +77,8 @@ def main(argv=None) -> int:
     unmatched = [k for k in keys if not any(_match(r, [k]) for r in rows)]
     if unmatched:
         raise SystemExit(f"这些 --key 在登记表里一行都没有：{unmatched}")
+    ai = Path(os.environ["GUJI_AI_TEAM"]) if os.environ.get("GUJI_AI_TEAM") else None
+    check_gone(gone, a.evidence, ai)
     if not a.apply:
         for r in gone[:20]:
             print("  撤", r[1], r[2], r[3], r[4], r[5])

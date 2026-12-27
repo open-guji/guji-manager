@@ -21,7 +21,7 @@ HEADER = ["书", "ws", "册", "粒度", "键", "状态", "原因", "解除条件
 STATES = ("已知错位", "换图待核", "单格错位", "整册停")
 BLOCKING = frozenset(STATES)                      # 本表的状态都拦落字（任何来源任何级别）
 MIGRATED_AT, MIGRATED_BY = "2026-12-27", "GM4(迁移自旧名单)"
-RELEASE = {"已知错位": "该页账修好并经 GM2／CV4 核过后撤行", "换图待核": "CV0 核对记录到位后撤行"}
+RELEASE = {"已知错位": "该页账修好并经 GM2／CV4 核过后撤行", "换图待核": "CV0 核对记录到位后，用 account_release 撤行（自动登记删行已核）"}
 
 
 def _vol(v) -> str:
