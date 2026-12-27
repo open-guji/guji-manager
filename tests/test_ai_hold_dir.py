@@ -81,18 +81,6 @@ def test_collocation_and_carve_refuse(wheel_like, monkeypatch):
         collect.carve_pairs_env("脉经")
 
 
-def test_cv_floor_unreadable_returns_problem(wheel_like, monkeypatch):
-    from guji_manager.jobs import submit_light as S
-    monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")
-    monkeypatch.setattr(S, "_FLOOR_F", wheel_like / "cv_floor_by_ws.json")
-    spec = {"kind": next(iter(S.LIGHT_KINDS)), "ws_glob": "988g25ri0x-x"}
-    import inspect
-    fn = [v for k, v in vars(S).items() if callable(v) and getattr(v, "__module__", "") == S.__name__ and "floor" in k.lower() and "spec" in inspect.signature(v).parameters]
-    assert fn, "没找到下限检查函数"
-    out = fn[0](spec, "v0.12.0") if len(inspect.signature(fn[0]).parameters) >= 2 else fn[0](spec)
-    assert out is None or "读不到" in str(out)
-
-
 def test_land_web_apply_refuses_without_tables(wheel_like, monkeypatch):
     from guji_manager import land_web
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")

@@ -37,9 +37,6 @@ def old_cv_on_v01(spec: dict, stage: str | None, cv_tag: str | None) -> str | No
             f"不读 text_decision，重放会丢掉已落的人裁。换 cv ≥ 0.11（最好 ≥ 0.11.29）；确要用旧 cv 交加 --waive-old-cv")
 
 
-_FLOOR_F = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "cv_floor_by_ws.json"
-
-
 def _spec_cv(spec: dict, cv_tag: str | None) -> str | None:
     """本单实际会用的 cv：单子 book_overrides.cv_version（有就看它）＞ --cv／提交往前最近的 tag（``cv_tag`` 已解好的）。
     册 yaml 钉的 cv_version 不在单子里：它与 --cv 不一致时 cv 侧 CorpusDrift 直接拒跑，所以以单子带的为准（12-24，QTW 问）。"""
@@ -51,25 +48,17 @@ def _spec_cv(spec: dict, cv_tag: str | None) -> str | None:
 
 
 def cv_floor_by_ws(spec: dict, cv_tag: str | None) -> str | None:
-    """来路改正过的书：本单 cv 低于 ``tools/dianjiao/cv_floor_by_ws.json`` 里该书（或该册）的下限，返回拒绝理由，否则 None。
-    下限可写成字符串（整书）或 ``{"vols": {"册": "vX.Y.Z"}}``（只这几册）。书取 ``spec.ws_glob`` 或 ``ws_repo`` 的第一段（书 ID）。
+    """来路改正过的书：本单 cv 低于 书性质表里该书的 cv.floor_rerun 下限，返回拒绝理由，否则 None。
+    下限来自书性质 ``cv.floor_rerun``（整书；按册的写法已删，没有书在用）。书取 ``spec.ws_glob`` 或 ``ws_repo`` 的第一段（书 ID）。
     单子里认不出书（没 --book-id／ws_glob／ws_repo）时不静默放过：返回提示由调用方放进 notes（见 check）。"""
-    import json
     if spec.get("kind") not in LIGHT_KINDS:
         return None
     bid = str(spec.get("ws_glob") or spec.get("ws_repo") or "").split("-", 1)[0]
+    from .. import book_policy as _bp
     try:
-        from .. import ai_hold_dir as _ahd
-        floors = json.loads(_ahd.read_text(_FLOOR_F))
-    except _ahd.TablesUnavailable as e:        # 读不到＝不知道有没有 cv 下限，不放过
-        return f"读不到 cv 下限表 cv_floor_by_ws.json：{e}"
-    except (OSError, ValueError):
-        return None
-    floor = floors.get(bid)
-    if isinstance(floor, dict):
-        vols = floor.get("vols") or {}
-        v = str(spec.get("book") or "")
-        floor = vols.get(v) or vols.get(v.lstrip("0")) or next((x for k, x in vols.items() if k.lstrip("0") == v.lstrip("0")), None)
+        floor = _bp.behavior(bid).get("cv.floor_rerun")      # 书性质 cv.floor_rerun（原 cv_floor_by_ws.json，GM3 12-27）
+    except (OSError, ValueError) as e:        # 读不到＝不知道有没有 cv 下限，不放过
+        return f"读不到书性质表（cv 下限）：{e}"
     if not floor:
         return None
     tag = _spec_cv(spec, cv_tag)

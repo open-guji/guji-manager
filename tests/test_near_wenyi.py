@@ -186,7 +186,7 @@ def test_first_apply_of_reads_ledger(tmp_path):
 
 
 def test_no_apply_books_listed():
-    assert {"988g25ri0x", "988g44mdch", "988g89tszv"} == set(N.NO_APPLY_UNTIL_CARVE_CONFIRMED)
+    assert all(N.no_apply_reason(b) for b in ("988g25ri0x", "988g44mdch", "988g89tszv")) and not N.no_apply_reason("995ejelvk0")
 
 
 def test_recheck_cells_lists_variant_carve_and_vision():

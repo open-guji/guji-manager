@@ -79,6 +79,39 @@
    },
    "source": "SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；全唐文人裁回放 6/6 错，故按书不一刀切",
    "since": "2026-12-15"
+  },
+  {
+   "id": "R-no-apply-until-carve",
+   "when": {
+    "carve.confirmed": "未确认"
+   },
+   "then": {
+    "near_wenyi.no_apply": "{reason}"
+   },
+   "source": "GM3 12-22：书层刻形字对没登记前 near-wenyi 不真写（原 near_wenyi.NO_APPLY_UNTIL_CARVE_CONFIRMED）",
+   "since": "2026-12-22"
+  },
+  {
+   "id": "R-cv-floor-uidsync",
+   "when": {
+    "cv.floor_uidsync": "*"
+   },
+   "then": {
+    "cv.floor_uidsync": "{value}"
+   },
+   "source": "uid/audit.py 原 CV_FLOOR_BY_WS（12-14、12-20）",
+   "since": "2026-12-20"
+  },
+  {
+   "id": "R-cv-floor-rerun",
+   "when": {
+    "cv.floor_rerun": "*"
+   },
+   "then": {
+    "cv.floor_rerun": "{value}"
+   },
+   "source": "CV4 12-24 书线书面答应（原 cv_floor_by_ws.json）",
+   "since": "2026-12-24"
   }
  ],
  "disabled_rules": [

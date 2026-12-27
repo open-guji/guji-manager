@@ -25,6 +25,9 @@ DEFAULTS: dict = {
     "land_stop.covered": False,           # 格号移位书：走第二到第四道（比框）、AI 只落已按页核过册
     "ai.overwrite_wenyi": False,
     "ref_gap.overturn_ok": False,        # ref_gap 里 AI 推翻机器首选不套硬拦（机器首选质量差的书，SJ 12-15）
+    "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
+    "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）
+    "cv.floor_rerun": None,               # 局部重算（rerun／ab 单）cv 版本下限（"v0.12.21"）
     "guard.exempt_groups": (),           # 「整理本对齐字＝机器字＝库首位」时库护栏豁免的字组（CV0 12-25 08:34Z 令：三史五组暂时全关＝空）          # AI 文意可改书文已有字（GUJI-886 未答，现无书开）
 }
 
@@ -37,6 +40,7 @@ KEY_CLASS: dict[str, str] = {
     "char.variant_policy": "declared", "publish.web": "declared",
     "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared",
     "ref.align_measured": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
+    "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared",
     "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }
 
@@ -47,18 +51,28 @@ def load(traits_path: Path | None = None, rules_path: Path | None = None) -> tup
     return t.get("books") or {}, r.get("rules") or []
 
 
+def _match(tv: dict | None, want) -> bool:
+    """性质取值是否满足规则条件；条件写 ``"*"``＝只要登记了这条性质（带出处）就算，用来把性质取值本身（版本号等）传给行为。"""
+    if want == "*":
+        return bool(tv and tv.get("value"))
+    return (tv or {}).get("value") == want
+
+
 def _eval(book: dict, rules: list) -> tuple[dict, dict[str, list[str]]]:
     """→ (行为, {行为键: [命中的规则 id]})。同键多条命中：布尔取或，字符串用「；」并列。"""
     out = dict(DEFAULTS)
     why: dict[str, list[str]] = {}
     tr = book.get("traits") or {}
     for ru in rules:
-        if not all((tr.get(k) or {}).get("value") == v for k, v in (ru.get("when") or {}).items()):
+        if not all(_match(tr.get(k), v) for k, v in (ru.get("when") or {}).items()):
             continue
         for k, v in (ru.get("then") or {}).items():
             if isinstance(v, str) and "{reason}" in v:
                 reason = next(((tr.get(c) or {}).get("reason") for c in ru["when"] if (tr.get(c) or {}).get("reason")), "")
                 v = v.replace("{reason}", reason or "")
+            if isinstance(v, str) and "{value}" in v:
+                kv = next(((tr.get(c) or {}).get("value") for c, w in ru["when"].items() if w == "*"), "")
+                v = v.replace("{value}", str(kv))
             if isinstance(v, list):
                 out[k] = tuple(dict.fromkeys([*out.get(k, ()), *v]))
             elif isinstance(v, bool):
@@ -164,7 +178,7 @@ def lint(books: dict | None = None, rules: list | None = None, today: str | None
             if k not in used:
                 warn.append(f"{n or b}.{k} 没有任何规则用到（只是记录）")
     for ru in rules:
-        if not any(all(((bk.get('traits') or {}).get(k) or {}).get("value") == v for k, v in (ru.get("when") or {}).items()) for bk in books.values()):
+        if not any(all(_match((bk.get('traits') or {}).get(k), v) for k, v in (ru.get("when") or {}).items()) for bk in books.values()):
             warn.append(f"规则 {ru['id']} 现在没有书命中（空规则；缺省行为留用）")
     try:
         for ru in json.loads(RULES_F.read_text(encoding="utf-8")).get("disabled_rules") or []:

@@ -94,6 +94,20 @@
      "value": "wenyuange",
      "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）；工作区 workspace.yaml 借 glyphlib-wyg-v1",
      "date": "2026-12-27"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
     }
    }
   },
@@ -158,6 +172,20 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "后汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
     }
    }
   },
@@ -221,6 +249,20 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "三国志 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
     }
    }
   },
@@ -253,6 +295,11 @@
      "source": "GM4 12-27 据书名归类，书线未复核",
      "date": "2026-12-27",
      "status": "待核"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.22",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
     }
    }
   },
@@ -286,6 +333,11 @@
      "value": "wuyingdian",
      "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）",
      "date": "2026-12-27"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.21",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
     }
    }
   },
@@ -423,6 +475,11 @@
      "value": "双行小注",
      "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取）",
      "date": "2026-12-27"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.21",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
     }
    }
   },
