@@ -81,9 +81,8 @@ def test_merged_upper_across_pairs(tmp_path, monkeypatch):
 
 def test_stopped_pair_is_not_accepted(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_PAIR_CLF_PASSLIST", _pl(tmp_path, [_row()]))
-    st = tmp_path / "stopped.json"
-    st.write_text('{"B1": ["髙高"]}', encoding="utf-8")
-    monkeypatch.setenv("GUJI_PAIR_CLF_STOPPED", str(st))
+    G._CENTRAL.clear()
+    monkeypatch.setattr(G, "_central_raw", lambda: '{"B1": ["髙高"]}')
     assert G.unaccepted(_rec(), "B1")                    # 停用名单只能减
 
 
