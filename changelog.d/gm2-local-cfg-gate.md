@@ -1,0 +1,1 @@
+- 准备段拉库后核本机册 yaml 的 `corpus:` 与中心库一致：增量拉库漏取时（#32054 脉经册 6，本机 corpus 9、库里 10），交单预检和准备前钉子闸读的是库，跑起来用旧 yaml，到 glyph_match 才 CorpusDrift。现在不一致就把本机那一行改成库里的值并记 warn；单上用 --corpus 覆盖时不动；`GUJI_PREP_LOCAL_CFG_GATE=0` 关。

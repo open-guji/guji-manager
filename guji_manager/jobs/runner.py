@@ -580,6 +580,36 @@ class Job:
             raise StageError("blocked", "对版预检不过（交单时没核到），不跑准备和后面各步；书线改好配置后重交，不会自动重排："
                              + "；".join(g.problems)[:1500])
 
+    def _local_cfg_gate(self, sp: dict) -> None:
+        """拉库后核本机这册 books/<册>.yaml 的顶层 `corpus:` 与中心库一致（单上没用 --corpus 覆盖时）；不一致就把本机那一行
+        改成库里的值并记 warn。起因 #32054（脉经册 6，cc-B-48）：交单预检和准备前钉子闸读的是中心库（corpus 10＝b51），
+        可本机增量拉库「取了 0 个文件」，跑的是旧 yaml（corpus 9），跑到 glyph_match 才 CorpusDrift。准备脚本自己会改
+        cv_version／corpus（--corpus），所以不比整文件，只比 corpus 这一个钉。`GUJI_PREP_LOCAL_CFG_GATE=0` 关。"""
+        if self.dry or os.environ.get("GUJI_PREP_LOCAL_CFG_GATE") == "0" or not sp.get("book"):
+            return
+        if "corpus" in (sp.get("book_overrides") or {}):
+            return
+        pat = re.compile(r"^corpus:[ \t]*(\d+)", re.M)
+        try:
+            data = Path(self._cv_roots()[1]).parent
+            rel = f"books/{sp['book']}.yaml"
+            f = data / rel
+            if not f.is_file():
+                return
+            from ..datastore import packs
+            row = next(iter(packs._client().rows("books", data.name, cols=("src_path", "raw"), src_path=[rel])), None)
+            mc = pat.search((row or {}).get("raw", ""))
+            text = f.read_text(encoding="utf-8")
+            ml = pat.search(text)
+            if not mc or not ml or mc.group(1) == ml.group(1):
+                return
+            f.write_text(text[:ml.start(1)] + mc.group(1) + text[ml.end(1):], encoding="utf-8")
+        except Exception as e:  # noqa: BLE001 —— 核不成不挡跑
+            self.ev(f"拉库后核本机册 yaml 的 corpus 没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
+            return
+        self.ev(f"拉库后核到本机 {rel} 的 corpus: {ml.group(1)} 与中心库 {mc.group(1)} 不一致（增量拉库漏了），已改成库里的值",
+                level="warn")
+
     def _prep_sh(self, argv: list[str]) -> str:
         """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
         退回排队等于换一台机器整个准备重来、还给库再加一轮压力（12-22 #30342 一晚三次）。db pull 按本机副本增量拉，
@@ -670,6 +700,7 @@ class Job:
                 raise StageError("failed", f"准备脚本报的运行覆盖不是 JSON：{m.group(1)[:200]}") from None
         if not self.dry and not self.ws:
             raise StageError("failed", "准备脚本没报出工作区（WS=）")
+        self._local_cfg_gate(sp)
         human = re.search(r"人裁 \S+：.*", out)
         if human:
             self.ev(human.group(0)[:500])

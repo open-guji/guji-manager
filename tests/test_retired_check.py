@@ -172,3 +172,28 @@ def test_pid_started_after_pidfile_is_stale(tmp_path, monkeypatch):
     assert C._is_run_one(123, 5, f)
     monkeypatch.setattr(C, "_proc_start_ts", lambda pid: t + 3600)
     assert not C._is_run_one(123, 5, f)
+
+
+def test_local_cfg_gate_fixes_stale_corpus(tmp_path, monkeypatch):
+    """#32054：中心库册 yaml corpus 10，本机增量拉库漏了、还是 9 → 准备后改成 10；单上覆盖 corpus 时不动。"""
+    from guji_manager.jobs import runner as R
+    from guji_manager.datastore import packs
+    data = tmp_path / "99k3i35yww"
+    (data / "books").mkdir(parents=True)
+    f = data / "books" / "6.yaml"
+    f.write_text('id: "6"\ncorpus: 9   # 旧\ncv_version: "0.12.48"\n', encoding="utf-8")
+
+    class C:
+        def rows(self, tbl, ws, cols=None, **kw):
+            return iter([{"src_path": "books/6.yaml", "raw": 'id: "6"\ncorpus: 10\n'}])
+    monkeypatch.setattr(packs, "_client", lambda: C())
+    job = R.Job.__new__(R.Job)
+    job.dry = False
+    events = []
+    job.ev = lambda m, **k: events.append(m)
+    job._cv_roots = lambda: ("p", str(data / "feedback"))
+    job._local_cfg_gate({"book": "6", "book_overrides": {"corpus": 9}})
+    assert "corpus: 9" in f.read_text(encoding="utf-8") and not events
+    job._local_cfg_gate({"book": "6"})
+    assert "corpus: 10   # 旧" in f.read_text(encoding="utf-8") and 'cv_version: "0.12.48"' in f.read_text(encoding="utf-8")
+    assert events and "不一致" in events[0]
