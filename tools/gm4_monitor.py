@@ -38,6 +38,7 @@ TAGS = {
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
+    "ballot_landed_no_event": ("GM4L", "BALLOT_LANDED_NO_EVENT"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
@@ -492,6 +493,66 @@ def superseded_orphans(bt, ws_list=None):
              n=total, total=total, warn=0, query="superseded 且无更新人裁的行里，book-text 现字≠裁定（取文意栏、过归一表）的行数；找赢家只按（册＋u）")
 
 
+def ballot_landed_no_event(bt, ws_list=None, since="2026-11-25"):
+    """书文已含用户票的字、但中心库没有该票之后的人裁行（text_decision level=human 或 events collate_verdict）的格数，和最老票龄（12-27 康熙：
+    land-web 直接落文本后，human 事件行 35 小时才补写）。票＝本人账号或编辑自确认的 web_ballot；按（册＋u）取最新票，只数书文＝票字的格。
+    没有事件行时按事件对账、AI 放行的「已有人裁」检查、换包取人裁的路径可能看不到这条裁定。只读。"""
+    if not bt:
+        return
+    from guji_manager.review.answers import _owner_ids
+    from guji_manager.review.cands_human import book_spellings as _bs
+    from guji_manager.review.latest_human import effective_value, norm_for
+    owners = _owner_ids()
+    for ws in (ws_list or WS_ALL):
+        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        groups = {}
+        for r in q(f"select distinct book from text_decision where ws='{ws}' and source='web_ballot' and confirmed=1 and ts>='{since}'"):
+            b = str(r["book"]).strip()
+            groups.setdefault(b.lstrip("0") or "0", b)
+        gap = total = skipped = 0
+        oldest = None
+        by_vol = collections.Counter()
+        for key in sorted(groups):
+            sp = _bs(groups[key])
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            bal = q(f"select u, value, extra, ts, submitted_by sb, confirmed_by cb from text_decision where ws='{ws}' and book in {inl} and source='web_ballot' "
+                    f"and confirmed=1 and kind='confirm' and unit='cell' and ts>='{since}' and u is not null and value<>''")
+            bal = [r for r in bal if str(r["sb"]) in owners or str(r["sb"]).endswith(str(r["cb"]))]
+            if not bal:
+                continue
+            hum = collections.defaultdict(list)
+            for r in q(f"select u, ts from text_decision where ws='{ws}' and book in {inl} and level='human' and unit='cell' and u is not null"):
+                hum[r["u"]].append(r["ts"])
+            for r in q(f"select u, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' and level='human' and u is not null"):
+                hum[r["u"]].append(r["ts"])
+            m = None
+            for x in sp:
+                m = _bt_chars(bt, ws, x)
+                if m is not None:
+                    break
+            if m is None:
+                skipped += 1
+                continue
+            latest = {}
+            for r in bal:
+                if r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]:
+                    latest[r["u"]] = r
+            for u, r in latest.items():
+                if m.get(u) is None or not norm.same(m[u], effective_value(r["value"], r.get("extra"))):
+                    continue
+                total += 1
+                if any(t >= r["ts"] for t in hum.get(u, [])):
+                    continue
+                gap += 1
+                by_vol[key.zfill(2)] += 1
+                t = pdt(r["ts"])
+                oldest = t if oldest is None or t < oldest else oldest
+        emit("ballot_landed_no_event", gap, "cells",
+             dim={"ws": ws, "landed_ballot_cells": total, "vols_not_in_booktext": skipped, "top_vols": dict(by_vol.most_common(5)),
+                  "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
+             n=total, total=total, warn=0, query="书文＝本人／编辑自确认网站票的字，但此票之后中心库没有 level=human 行或 collate_verdict 事件的格数（最新票按册＋u）")
+
+
 def _pages_of(spec):
     out = set()
     for x in spec if isinstance(spec, list) else []:
@@ -601,6 +662,7 @@ def main():
     if a.daily:
         text_vs_latest_human(a.book_text)
         superseded_orphans(a.book_text)
+        ballot_landed_no_event(a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
