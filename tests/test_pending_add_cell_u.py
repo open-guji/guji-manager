@@ -18,6 +18,7 @@ import pytest
 def _no_human_lookup(monkeypatch):
     """重开复审卡会查现行人裁字（GM2 12-25）；这里不连库。"""
     monkeypatch.setattr(cli_pending, "_human_for_reopen", lambda *a, **k: {})
+    monkeypatch.setattr(cli_pending, "_prior_answers", lambda *a, **k: {})   # 新闸（GM4 12-27）也查中心库，单测不连库；别的测试漏出 ws 环境变量时它会真去查
 
 
 def _args(tmp_path, *refs):

@@ -1,4 +1,5 @@
 """换包时挂在并入别号／作废号上的人裁挪到新号（12-23，三史换包前硬门槛）。"""
+from guji_manager import waive as _waive
 from guji_manager.swap import u_rehome as RH
 
 
@@ -47,7 +48,7 @@ def test_already_done_and_gate(monkeypatch):
     assert len(RH.unresolved(bad)) == 1 and len(RH.unresolved(bad, None)) == 2       # AI 钉不拦
     stop, ok = RH.gate(bad)
     assert stop and "人裁挂空 1 条" in stop and ok is None
-    monkeypatch.setenv("GUJI_SWAP_REHOME_WAIVE", "书线看图确认")
+    _waive.grant(monkeypatch, "swap_rehome_waive", "书线看图确认")
     stop, ok = RH.gate(bad)
     assert stop is None and "书线看图确认" in ok
 

@@ -1,6 +1,6 @@
 """放行／不落表的删行闸（GM4 的 scripts/ai_hold_guard.py 并入 manager，GM2 12-25；协调者定：本地落字、换包、自审也走同一道，不只定时任务有）。
 
-「挡」类表（删了行就等于放行）：AI不落格、不落人裁格、暂不落AI批次、撤放行格、不进字形库批名、停落名单-页、停落名单-u、暂缓册、夹注格AI暂停。
+「挡」类表（删了行就等于放行）：AI不落格、不落人裁格、暂不落AI批次、撤放行格、不进字形库批名、停落名单-页、停落名单-u、账校准登记表（性质驱动并表，切换期与旧名单并存）、暂缓册、夹注格AI暂停。
 看 dev 上该文件最近 5 次提交，每次相对上一版删了哪些行：
 - 掉一成以上（含一半以上，原来 >10 行）：被删的行补回照旧挡，只影响涉及的书和册（协调者 12-25 01:29Z：不再因掉一半整轮停）；
 - 整轮不落只留给：取不到基线、表读成空；
@@ -11,6 +11,7 @@
 纯逻辑在 ``analyze``，取数在 ``fetch_history``（gh api，测试里替换）。本机检出副本不读 git 历史（检出常是浅克隆）。
 开关：``GUJI_AI_HOLD_GUARD=off`` 关（仅测试／明确关）；缺省开。"""
 from __future__ import annotations
+from . import waive as _waive
 
 import json
 import os
@@ -23,14 +24,14 @@ REPO = "open-guji/guji-manager"
 DIR_REL = "tools/dianjiao/ai_hold"
 VERIFIED = "删行已核.txt"
 BLOCKS = frozenset({"AI不落格.tsv", "不落人裁格.tsv", "暂不落AI批次.tsv", "撤放行格.tsv", "不进字形库批名.txt",
-                    "停落名单-页.tsv", "停落名单-u.tsv", "暂缓册.tsv", "夹注格AI暂停.txt"})
+                    "停落名单-页.tsv", "停落名单-u.tsv", "账校准登记表.tsv", "夹注格AI暂停.txt"})
 _LOCAL = Path(__file__).resolve().parent.parent / DIR_REL
 TTL = 300
 _cache: dict = {}
 
 
 def enabled() -> bool:
-    return os.environ.get("GUJI_AI_HOLD_GUARD", "").strip().lower() not in ("off", "0", "no", "false")
+    return _waive.refuse_off("GUJI_AI_HOLD_GUARD")
 
 
 def _lines(t: str) -> list[str]:

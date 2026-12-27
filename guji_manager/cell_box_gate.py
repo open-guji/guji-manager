@@ -7,6 +7,7 @@
 - 缺省开；`GUJI_BOX_GATE=0` 关。已有的 `GUJI_ALLOW_EVICTED_REPUSH` 等开关不受影响（本闸只在入库前多一道核，不改它们）。
 叶子模块：lib_backfill 和 feedback.consumers 共用，不依赖二者。"""
 from __future__ import annotations
+from . import waive as _waive
 
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ BATCH_MIN = 6
 
 
 def gate_on() -> bool:
-    return os.environ.get("GUJI_BOX_GATE", "1") != "0"
+    return _waive.refuse_off("GUJI_BOX_GATE")
 
 
 def pack_box(products: Path | str, page: int, col: int, slot, sub: str = "") -> list | None:

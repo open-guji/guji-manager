@@ -17,6 +17,7 @@ cv 认只带 u 锚的人裁作钉的前提（GM2 12-05）：level=human、actor=
 缺省只干跑（``--apply`` 才写）。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import datetime as dt
 import hashlib
@@ -321,7 +322,7 @@ def vote_cell_mismatch(v: dict, bt_a: str | None, *, siblings=None, box_same: bo
     格号可带册前缀（册:页:列:格）；票没带格号的不核。``GUJI_LAND_VOTE_A_CHECK=0`` 关（缺省开）。
     夹注后缀：a 对 b 一律拦（左右半格是两个字）；**一边有后缀、一边没有**（卡 ``8:21a``、书文 ``8:21``，只是写法不同）仅当 ``siblings``（书文这册全部格号）
     里这个位次没有另一半格、且 ``box_same``（卡的框与书文这格的框是同一处）为真才放行，否则拦（12-25 待审线补充）。"""
-    if os.environ.get("GUJI_LAND_VOTE_A_CHECK", "1") == "0" or not v.get("a") or not bt_a:
+    if not _waive.refuse_off("GUJI_LAND_VOTE_A_CHECK") or not v.get("a") or not bt_a:
         return None
     a = str(v["a"])
     a = a.split(":", 1)[-1] if a.count(":") == 3 else a
@@ -555,6 +556,29 @@ def _read_cells(path) -> list[dict] | None:
     return out
 
 
+
+def _base_who(v: dict, voter: str, level: str) -> str:
+    if is_owner_vote(v):
+        return "owner"
+    if level == "reader" or is_reader_vote(v):
+        return "reader"
+    if is_member(voter):
+        return "member"
+    return "anon"
+
+
+def vote_prov(v: dict, level: str) -> dict:
+    """网站票／点选事件的 payload.prov（prov/1）。依据通道 human，blind 读票里的盲看标记、没有写 null（不许猜）。"""
+    from . import prov as _prov
+    who = _base_who(v, str(v.get("voter") or ""), level)
+    extra = {"who": who}
+    if v.get("_script"):                  # 脚本代写（整簇点选落字、会员票同步）：who=script，原票的类别放 orig_who（只记类别）；现在没有调用方打这个标记，留作接口
+        extra = {"who": "script", "orig_who": who}
+    blind = v.get("blind") if isinstance(v.get("blind"), bool) else None
+    return _prov.build_prov([_prov.src("human", v.get("char"), indep=True, **extra)], by="human", blind=blind, view="image",
+                            cands=v.get("cands") if isinstance(v.get("cands"), (list, tuple, str)) else None)
+
+
 def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None) -> list[dict]:
     """点名落字的事件（cv 事件信封，同 event_rows 的 target 形状）：id 由（册,u,字,级别,来源,出处）定，重跑同 id 幂等不重复；
     level／by 照点名表记（by＝来源线名）；channel=cell_file；actor 按级别（human→user，ai→model）。"""
@@ -566,6 +590,8 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        from . import prov as _prov
+        p["prov"] = _prov.build_prov([_prov.src("unknown", v["char"], indep=False, backfill=True)], by="model", blind=None, view="none")   # 点名落字：事后点名，不是判定当时的记录（GM3 12-27）
         if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
             p["not_gold"] = True            # 整簇点选不当逐格真值（CV0 12-24 规定；12-27：--cell-file 写入的整簇票原先没带，cf-variant-clicks-1224 共 30 条漏认）
         rev = (source_revs or {}).get(v["_vol"])
@@ -935,6 +961,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
+        p["prov"] = vote_prov(v, p["level"])
         if v.get("via"):
             for _g in ("grp", "grp_n", "grp_shown"):
                 if v.get(_g) is not None:
@@ -1260,23 +1287,7 @@ def readback_counts(decided: int, filtered: int, fast: int, slow: dict, skipped:
             "dropped_at_read": {k: len(v) for k, v in (drops or {}).items()}}
 
 
-def readback_text(wt: Path, vdir_rel: str, stem: str, edits: list, same) -> dict:
-    """落字读回之二：落完后重读 book-text 的 char.json，逐格核「现字＝要落的字」（canon 同字也算）。返回 {n, ok, bad:[(格, 现字, 应为)]}。"""
-    try:
-        char = json.loads((wt / vdir_rel / f"{stem}.char.json").read_text(encoding="utf-8"))
-    except Exception as e:  # noqa: BLE001
-        return {"n": len(edits), "ok": 0, "bad": [("读不到文件", str(e)[:80], "")]}
-    by_a = {c.get("a"): c for p_ in char.get("pages") or [] for col in p_.get("columns") or [] for c in col.get("cells") or []}
-    bad = []
-    for a, _o, to, _src in edits:
-        if to is None:
-            continue
-        c = by_a.get(a)
-        now = None if c is None else c.get("c")
-        good = c is not None and ((c.get("c") == "□" and bool(c.get("lacuna"))) if to == "□" else (now is not None and (now == to or same(now, to))))
-        if not good:
-            bad.append((a, now, to))
-    return {"n": len(edits), "ok": len(edits) - len(bad), "bad": bad}
+from .readback import readback_text  # noqa: E402,F401  —— 12-27 挪到底层模块（collect 也用，避免 collect→land_web 成环）
 
 
 def run(text_id: str, *args, root: Path = Path.home() / "land-web", **kw) -> dict:

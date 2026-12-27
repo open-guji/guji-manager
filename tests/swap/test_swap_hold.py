@@ -1,4 +1,5 @@
 """换包暂缓（12-22）：缺省所有书不换；do_book 换包路径拦下并记待对账；collect／land-web 的 merge=False 不受影响；放行要写理由。"""
+from guji_manager import waive as _waive
 from pathlib import Path
 
 from guji_manager.swap import hold
@@ -6,7 +7,7 @@ from guji_manager.swap import hold
 
 def test_default_holds_all(monkeypatch, tmp_path):
     monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
-    monkeypatch.delenv("GUJI_SWAP_HOLD_WAIVE", raising=False)
+    _waive.revoke(monkeypatch, "swap_hold_waive")
     why = hold.check("988g25ri0x", "01", tmp_path, via="t")
     assert why and "暂缓" in why
     rec = (tmp_path / "reports" / "_swap_held.tsv").read_text(encoding="utf-8")
@@ -28,16 +29,16 @@ def test_specific_book_and_vol(monkeypatch, tmp_path):
 
 def test_waive_needs_reason(monkeypatch, tmp_path):
     monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
-    monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "   ")
+    _waive.grant(monkeypatch, "swap_hold_waive", "   ")
     assert hold.check("x", "1", tmp_path)
-    monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "GM2 手动干跑核过")
+    _waive.grant(monkeypatch, "swap_hold_waive", "GM2 手动干跑核过")
     monkeypatch.setattr(hold, "_version", lambda: (0, 8, 89))
     assert hold.check("x", "1", tmp_path) is None
 
 
 def test_waive_refused_on_old_version(monkeypatch, tmp_path):
     monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
-    monkeypatch.setenv("GUJI_SWAP_HOLD_WAIVE", "手动核过")
+    _waive.grant(monkeypatch, "swap_hold_waive", "手动核过")
     monkeypatch.setattr(hold, "_version", lambda: (0, 8, 88))
     assert "低于" in hold.check("x", "1", tmp_path)
 
@@ -45,7 +46,7 @@ def test_waive_refused_on_old_version(monkeypatch, tmp_path):
 def test_do_book_blocked_when_held_but_not_for_collect(monkeypatch, tmp_path):
     from guji_manager.swap import booktext as B
     monkeypatch.delenv("GUJI_SWAP_HOLD", raising=False)
-    monkeypatch.delenv("GUJI_SWAP_HOLD_WAIVE", raising=False)
+    _waive.revoke(monkeypatch, "swap_hold_waive")
     r = B.do_book(tmp_path, tmp_path, "01", "988g25ri0x", tmp_path, note="n", push=True, pending={}, out_dir=tmp_path, provenance="GUJI-1")
     assert r["status"] == "blocked" and "暂缓" in r["why"]
     # 干跑（push=False）不受暂缓限制：不返回 blocked（空目录不是 git 仓，会在别处报错，与暂缓无关）

@@ -6,6 +6,7 @@
 和可选的 ``space``，extra 里记 ``reanchor_of=<旧id>``。旧行不动。默认干跑。不改字、不改 level、不改时间。
 旧行锚已带现行 source_rev 的（没被闸丢）不写；册没设 source_rev 的不写。"""
 from __future__ import annotations
+from . import waive as _waive
 
 import copy
 import json
@@ -94,7 +95,7 @@ def run(ws: str, ids: list[str], apply: bool = False, space: str | None = None) 
     if not evs:
         return 0
     import os
-    os.environ.setdefault("GUJI_ANCHOR_CHECK_ALLOW", "reanchor 补锚照抄旧行的框，旧框本来就可能与现行切分不同")
+    _waive.internal("anchor_check_allow", "reanchor 补锚照抄旧行的框，旧框本来就可能与现行切分不同")
     res = submit_events(ws, [copy.deepcopy(e) for e in evs], by="GM2-reanchor")
     print(json.dumps(res, ensure_ascii=False))
     return 0

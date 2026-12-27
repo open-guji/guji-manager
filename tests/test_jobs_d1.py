@@ -361,6 +361,10 @@ def test_reclaim_own_on_restart(conn):
 def test_claim_heavy_anyone_any_pool(conn, monkeypatch):
     """12-16 Sheldon 定：不分轻重单，含 row_segment／glyph_match 的 rerun/ab，bench／roundcheck 任何机器都能领。"""
     monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL", raising=False)
+    monkeypatch.setenv("GUJI_JOBS_HEAVY_POOL", "w2-")
+    with pytest.raises(SystemExit, match="GUJI_JOBS_HEAVY_POOL"):        # 旧变量已删，设着就报错
+        S.claim(conn, "worker-7")
+    monkeypatch.delenv("GUJI_JOBS_HEAVY_POOL")
     ids = {}
     for i, st in enumerate([{"from": None, "to": None}, {"from": "border_detect", "to": "row_segment"},
                             {"from": "glyph_match", "to": None}]):

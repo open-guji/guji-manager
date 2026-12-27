@@ -14,13 +14,13 @@ def _hold(monkeypatch, **kw):
 
 
 def test_off_by_default(monkeypatch):
-    monkeypatch.delenv("GUJI_AI_OVERWRITE_WENYI_BOOKS", raising=False)
+    monkeypatch.setattr("guji_manager.cand_gate._policy_books", lambda k: set())
     assert H.wenyi_overwrite_books() == frozenset()
     assert "不改书文已有字" in _hold(monkeypatch, basis="xx")
 
 
 def test_on_needs_all_five(monkeypatch):
-    monkeypatch.setenv("GUJI_AI_OVERWRITE_WENYI_BOOKS", "96mid1ogzk")
+    monkeypatch.setattr("guji_manager.cand_gate._policy_books", lambda k: {"96mid1ogzk"} if k == "ai.overwrite_wenyi" else set())
     assert H.wenyi_overwrite_why("官", "宮", book="96mid1ogzk", basis_class="文意", basis_note=Q, machine="官X", ow_ev=EV, human=False) is None
     assert _hold(monkeypatch, basis="vision") is None                                             # 条件齐全：放
     assert _hold(monkeypatch, book="别的书", basis="vision")                                       # 没开的书不放
@@ -35,13 +35,13 @@ def test_on_needs_all_five(monkeypatch):
 
 
 def test_synonym_variant_and_tongjia_still_block(monkeypatch):
-    monkeypatch.setenv("GUJI_AI_OVERWRITE_WENYI_BOOKS", "96mid1ogzk")
+    monkeypatch.setattr("guji_manager.cand_gate._policy_books", lambda k: {"96mid1ogzk"} if k == "ai.overwrite_wenyi" else set())
     monkeypatch.setattr(H, "registered_variant", lambda a, b, include_tongjia=True: True)
     assert "同义异体" in H.ai_overwrite_hold("官", "宮", "vision", book="96mid1ogzk", basis_class="文意", basis_note=Q, machine="官X", ow_ev=EV, human=False)
 
 
 def test_ref_diff_off_only_for_empty_or_same_and_not_variant(monkeypatch):
-    monkeypatch.setenv("GUJI_REF_DIFF_OFF_BOOKS", "96mid1ogzk")
+    monkeypatch.setattr("guji_manager.cand_gate._policy_books", lambda k: {"96mid1ogzk"} if k == "ref_diff.off_for_diff_meaning" else set())
     monkeypatch.setattr(G, "in_wenyi_group", lambda a, b: False)
     monkeypatch.setattr(H, "registered_variant", lambda a, b, include_tongjia=True: (a, b) in {("甲", "乙")})
     monkeypatch.setattr("guji_manager.near_pairs.non_variant_pairs", lambda: {frozenset("丙丁")})

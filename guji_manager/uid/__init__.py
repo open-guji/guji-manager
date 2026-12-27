@@ -112,7 +112,9 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
         from .archive import ws_id
         ws = ws_id()
         best: dict[int, tuple[int, str, str, str]] = {}
-        for d in DecisionsClient().iter(ws, book=str(book).lstrip("0") or "0"):
+        n_rows = 0
+        for d in DecisionsClient().iter_book(ws, str(book)):          # 1／01／001 各写法都认（001 曾被 lstrip 成 1，读到 0 条，GM2 12-27）
+            n_rows += 1
             v, u = d.get("value"), d.get("u")
             if u is None or not v or len(v) != 1 or d.get("kind") not in ("confirm", "set", "char", "pick"):
                 continue
@@ -120,7 +122,9 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
             key = (_LEVEL_RANK.get(lv, 0), d.get("ts") or "")
             if int(u) not in best or key > best[int(u)][:2]:
                 best[int(u)] = (key[0], key[1], v, lv)
-        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定"
+        _RULINGS_STATUS[book] = f"已比：读到 {len(best)} 个 u 的现行裁定（{n_rows} 行决定）"
+        if n_rows == 0:
+            print(f"⚠ {book}：中心库按各种册名写法都读到 0 行决定，并号闸看不到裁定；该册确有裁定的话是册名对不上，先查", file=_sys.stderr)
         return {u: (b[2], b[3]) for u, b in best.items() if b[0] > 0}
     except Exception as e:  # noqa: BLE001
         _RULINGS_STATUS[book] = f"没比：读中心库裁定失败（{type(e).__name__}）"
@@ -358,6 +362,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
     （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_UID_BLANK_GATE", "没有（整页空白不发号是固定规矩；确要发用 force）")
     from . import booktext as BT
     from . import source
     from .ledger import line_id
@@ -431,9 +437,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             no_manifest.append(pg)
         _last = led.page(pg)
         # 整页没有一个字（切出了格、每格都标空）且账里还没这页：不发号（12-23 殿本／全唐文／史記等 191 页空白栏框页被发了近整页的号）。
-        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。GUJI_UID_BLANK_GATE=0 关。
-        if (not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells)
-                and os.environ.get("GUJI_UID_BLANK_GATE") != "0"):
+        # c=None＝不知道（没识字）不算空；账里已有这页的行照旧走（不动已发的号）。不再有关闭口（12-27 清开关；强制走 force=True）。
+        if not force and _last is None and cut.cells and all(c.c == "" for c in cut.cells):
             blank_pages.append(pg)
             continue
         if not force and _last and _stack_cells_gone(_last, cut):
@@ -511,7 +516,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             lst = "；".join(f"{x['key']}（u{x['u']}，{x['event']}）" for x in bad[:12])
             raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
                                       "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
-    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt)   # 作废号不许复活：先查书文，拒写
+    BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt, absent=(booktext == "auto" and bt is None))   # 作废号不许复活：先查书文，拒写
     if no_manifest and not dry_run and not os.environ.get("GUJI_UID_NO_MANIFEST_WHY", "").strip():
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
                          "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；确要放行设 GUJI_UID_NO_MANIFEST_WHY=<理由>")

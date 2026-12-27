@@ -12,9 +12,10 @@
 - 裁定字＝目标新格现字，或目标新格是占位（□〓▣）或正在待审 → ``挪``（写迁移事件：同事件根加 ``~h`` 后缀，锚改新 u、键改新格，
   payload 记 ``rehomed_from``，原事件不动）；裁定字≠新格现字 → ``不挪·字不同``，列清单交书线（不改书文）。
 - 已有同事件根、锚 u＝目标新 u 的事件（上次已挪）→ ``已挪``，不再算挂空。
-- 闸：用户人裁（level=human）还挂空（没找到格／字不同）的册，正式换包拦下，``GUJI_SWAP_REHOME_WAIVE=<理由>`` 放行。
+- 闸：用户人裁（level=human）还挂空（没找到格／字不同）的册，正式换包拦下，``--waive swap_rehome_waive=<理由>`` 放行。
 """
 from __future__ import annotations
+from .. import waive as _waive
 
 import os
 import re
@@ -85,14 +86,14 @@ def unresolved(res: list[dict], level: str | None = "human") -> list[dict]:
 
 
 def gate(res: list[dict]) -> tuple[str | None, str | None]:
-    """→ (拦的原因, 放行时的备注)。用户人裁挂空没处理完就拦；``GUJI_SWAP_REHOME_WAIVE=<理由>`` 放行（备注里写明理由）。"""
+    """→ (拦的原因, 放行时的备注)。用户人裁挂空没处理完就拦；``--waive swap_rehome_waive=<理由>`` 放行（备注里写明理由）。"""
     bad = unresolved(res)
     if not bad:
         return None, None
     ids = "、".join(f"{x['old_cell']}→{x['new'] or '无格'}「{x['shape']}」" for x in bad[:8])
     msg = (f"人裁挂空 {len(bad)} 条没处理完（并入别号／作废号上的人裁，新包格上没有对应或字不同；其中网站票 {sum(1 for x in bad if x['web'])}）：{ids}"
-           f"；先 guji swap rehome 挪能挪的、字不同的交书线看图，确要放行设 GUJI_SWAP_REHOME_WAIVE=<理由>")
-    w = os.environ.get("GUJI_SWAP_REHOME_WAIVE", "").strip()
+           f"；先 guji swap rehome 挪能挪的、字不同的交书线看图，确要放行设 --waive swap_rehome_waive=<理由>")
+    w = _waive.reason("swap_rehome_waive")
     return (None, f"人裁挂空 {len(bad)} 条按理由放行：{w}") if w else (msg, None)
 
 

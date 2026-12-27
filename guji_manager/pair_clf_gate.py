@@ -37,9 +37,8 @@ MIN_EXAM = 30
 #: 其中徳德、逺遠先不接，现在能登记的七对如下。清单里出现名单外的字对一律不放并写日志；加一对要有用户答复的出处（CV0 统一问用户）。
 ALLOWED_PAIRS = frozenset(frozenset(p) for p in ("髙高", "吕呂", "从從", "黃黄", "彙彚", "卽即", "増增"))
 MAX_MERGED_UPPER = 0.01
-#: manager 自己的停用名单：只能减、不能加（落过后用户点出不同的字，该对在该书自动停放）。``config/pair_clf_stopped.json`` 或 ``GUJI_PAIR_CLF_STOPPED`` 指的 JSON：{"<书>": ["髙高", …]}
-STOPPED_ENV = "GUJI_PAIR_CLF_STOPPED"
-_STOPPED_CFG = Path(__file__).with_name("config") / "pair_clf_stopped.json"
+#: 停放名单只有一份：中心库 corpus-base:config/pair_clf_stopped.json（落过后用户点出不同的字，该对在该书自动停放；只增）。
+#: 12-27 清开关：本地 config 文件与 GUJI_PAIR_CLF_STOPPED 环境口无人设（文件早已不在包里），已删。
 _log = logging.getLogger(__name__)
 
 
@@ -156,21 +155,12 @@ def central_stopped(fresh: bool = False) -> dict | None:
 
 
 def _stopped(book: str | None, pair: str | None) -> bool:
-    """该对在该书是否停放。中心名单是真源：读不到／格式坏＝全部停放（不放）；本地文件和环境变量只许再加停放，不许减。"""
-    import os
+    """该对在该书是否停放。中心名单是真源：读不到／格式坏＝全部停放（不放）。"""
     c = central_stopped()
     if c is None:
         _log.warning("pair_clf 停放名单读不到或格式坏（中心库 %s:%s）：全部不放", STOP_WS, STOP_PATH)
         return True
-    if str(pair) in {str(x) for x in c.get(str(book)) or []}:
-        return True
-    for p in (os.environ.get(STOPPED_ENV), _STOPPED_CFG):
-        try:
-            if p and str(pair) in {str(x) for x in (json.loads(Path(p).read_text(encoding="utf-8")).get(str(book)) or [])}:
-                return True
-        except (OSError, ValueError, AttributeError):
-            continue
-    return False
+    return str(pair) in {str(x) for x in c.get(str(book)) or []}
 
 
 def accepted(book: str | None, pair: str | None, clf: str | None = None, passlist: str | None = None) -> bool:

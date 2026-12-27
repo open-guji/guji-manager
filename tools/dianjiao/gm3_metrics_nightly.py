@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gm3_metrics as gm  # noqa: E402
+import gm3_daily_checks as dc  # noqa: E402
 
 DEFAULT_WS = ["988g25ri0x", "988g44mdch", "988g89tszv", "995ejelvk0", "99k3i35yww", "988mhdsvsz", "988g3f0wsu", "96mid1ogzk"]
 
@@ -46,6 +48,212 @@ def pull_ws(client, ws: str, state: Path, sleep_s: float = 1.0, max_pages: int =
     return n, seq
 
 
+def pull_human_all(client, ws: str, sleep_s: float = 1.0, max_pages: int = 200) -> list[dict]:
+    """人裁行每次全量拉（人裁会被硬删，增量文件里会留着已删的行，守恒对账要的是「现在库里有什么」）。"""
+    out, seq = [], 0
+    for _ in range(max_pages):
+        rows, nxt, more = client.rows_page(ws, since_seq=seq, level="human")
+        out += rows
+        seq = max(seq, nxt)
+        if not more:
+            return out
+        time.sleep(sleep_s)
+    raise RuntimeError(f"{ws}: 人裁行超过 {max_pages} 页")
+
+
+def pull_void_rows(client, ws: str, books, sleep_s: float = 0.3) -> list[dict]:
+    """撤销留档（decision_void_log）按册查；接口要给 id／void_batch／book／u 之一。"""
+    out = []
+    for b in sorted(books):
+        out += (client.void_log(ws, book=b, limit=5000) or {}).get("rows", [])
+        time.sleep(sleep_s)
+    return out
+
+
+def daily_checks(client, ws: str, state: Path, ts: str, a, ai_rows: list[dict]) -> list[dict]:
+    """12-27 新增的每日只读对账：假人裁、（册,u）、人裁格守恒、溯源缺失、撤回率。任何一步出错抛出，由 run() 记进 failed。"""
+    human = pull_human_all(client, ws, a.sleep)
+    books = {str(r.get("book")) for r in ai_rows + human if r.get("book")}
+    void_rows = pull_void_rows(client, ws, books)
+    out = dc.fake_human(ws, human, ts)
+    out += dc.u_integrity(ws, ai_rows + human, ts)
+    cur = dc.human_cells(human)
+    pf = state / f"{ws}.human_cells.json"
+    prev = set(json.loads(pf.read_text(encoding="utf-8"))["cells"]) if pf.exists() else None
+    out += dc.human_conservation(ws, cur, prev, dc.voided_human_cells(void_rows), ts)
+    pf.write_text(json.dumps({"ts": ts, "cells": sorted(cur)}, ensure_ascii=False), encoding="utf-8")
+    out += dc.prov_missing(ws, ai_rows, getattr(a, "prov_since", None), ts)
+    out += gm.withdraw_rate(ws, ai_rows, dc.void_archive(void_rows), ts)
+    return out
+
+
+def due_only(ws: str, vols: dict) -> tuple[dict, int]:
+    """只留「按现行规矩该落而没落」的漏（与 GM2 ``ops.ai_gap_daily`` 同口径）：现文本是空位（blank_*）；不是撤放行／暂不落批／错位；
+    批已登进「已复核批」（没登的 AI 不许落，不算漏）；册不在暂缓册；不在停落名单（页、u）。其余不是漏落，从明细里剔掉（计数在 excluded）。
+    不剔的话，换包暂停的书、AI 没复核的批会把 LAND_GAP_RATE 顶到 0.4 以上，是误报（12-27 干跑后汉书实测 858/2115）。"""
+    from guji_manager.ai_hold import held_vols, is_reviewed
+    from guji_manager.ops.ai_gap_daily import _stop
+    stu, stp = _stop(ws)
+    hv = held_vols(ws)
+    out, dropped = {}, 0
+    for v, o in vols.items():
+        keep = []
+        for g in o.get("gaps", []):
+            page = str(g["cell_key"]).split(":")[1] if str(g["cell_key"]).count(":") >= 3 else ""
+            vv = str(v).lstrip("0")
+            ok = (v not in hv and str(g["why"]).startswith("blank_") and not str(g["why"]).endswith(("revoked", "held_batch", "pos_mismatch"))
+                  and is_reviewed(ws, g["batch"]) and (vv, str(g["u"])) not in stu and (vv, page) not in stp)
+            if ok:
+                keep.append(g)
+            else:
+                dropped += 1
+        out[v] = {**o, "gaps": keep}
+    return out, dropped
+
+
+def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
+    """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
+    from guji_manager.decision_ai_gap import compare
+    r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
+    r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
+    hold_file = getattr(a, "hold_file", None)
+    pats = gm.load_hold_file(hold_file) if hold_file else []
+    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
+    del r
+    try:
+        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    return out
+
+
+def land_child_main(a) -> int:
+    """子进程入口：--land-child WS --child-out FILE。写 jsonl，最后一行 {"_peak_mb": …}。"""
+    import resource
+    now = datetime.fromisoformat(a.now.replace("Z", "+00:00")) if a.now else datetime.now(timezone.utc)
+    ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    root = Path(getattr(a, "land_root", None) or Path.home() / "land-web")
+    rows = land_rows_one(a, a.land_child, ts, now, root)
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+    with open(a.child_out, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"_peak_mb": peak}) + "\n")
+    return 0
+
+
+def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: int = 2400) -> list[dict]:
+    """落地缺口／待落滞留／暂缓年龄／用户裁定被盖：每本书开一个子进程（12-27：一进程跑八本峰值 1.7G，执行机总共 7.7G、:37 还有 5G 的渲染，被杀的先是夜跑）。
+    某本书子进程失败或被杀只记进 failed["<ws>:land"]（RUN_STATUS 如实写），不影响别的书；峰值内存记进 detail。"""
+    import subprocess
+    failed = failed if failed is not None else {}
+    out, peaks = [], {}
+    for ws in a.ws:
+        with tempfile.TemporaryDirectory() as td:
+            of = Path(td) / "o.jsonl"
+            argv = [sys.executable, str(Path(__file__).resolve()), "--land-child", ws, "--child-out", str(of), "--now", ts,
+                    "--state-dir", str(a.state_dir), "--out-dir", str(a.out_dir)]
+            for k in ("land_root", "book_text_url", "hold_file"):
+                if getattr(a, k, None):
+                    argv += ["--" + k.replace("_", "-"), str(getattr(a, k))]
+            try:
+                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                failed[f"{ws}:land"] = f"超时 {timeout_s}s"
+                continue
+            if cp.returncode != 0:
+                why = f"被信号 {-cp.returncode} 杀（多半内存）" if cp.returncode < 0 else f"退出码 {cp.returncode}"
+                failed[f"{ws}:land"] = (why + "：" + (cp.stderr or "").strip().splitlines()[-1:][0] if (cp.stderr or "").strip() else why)[:300]
+                continue
+            for ln in of.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                r = json.loads(ln)
+                if "_peak_mb" in r:
+                    peaks[ws] = r["_peak_mb"]
+                else:
+                    out.append(r)
+    hold_file = getattr(a, "hold_file", None)
+    pats = gm.load_hold_file(hold_file) if hold_file else []
+    if pats:
+        import re
+        m = re.search(r"^#\s*since:\s*(\d{4}-\d{2}-\d{2})", Path(hold_file).read_text(encoding="utf-8"), re.M)
+        since = getattr(a, "hold_since", None) or (m.group(1) if m else "2026-12-21")
+        out += gm.hold_age(since, now, ts)
+    out.append(gm._row(ts, "FLEET.ALL.ALL.GM3L.LAND_CHILD_PEAK_MB", max(peaks.values()) if peaks else None, len(peaks), "day", "count", {"by_ws": peaks}))
+    return out
+
+
+def user_ruling_known(ws: str) -> dict:
+    """账校准登记表里 机制=user_ruling_known、该书、未到期的豁免行（覆盖对象＝「册:u」逗号分隔）→ {(册, u): 原因}。例外登记只留这一张表（GM4）；到期后不再豁免，回到计数。"""
+    out = {}
+    try:
+        from guji_manager import account_registry as AR
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        for d in AR.mechanisms():
+            if d.get("机制") != "user_ruling_known" or d.get("ws") != ws or (d.get("到期") or "9999") < today:
+                continue
+            for it in d.get("覆盖对象", "").split(","):
+                v, _, u = it.strip().partition(":")
+                if v and u:
+                    out[(v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
+    except Exception:  # noqa: BLE001 —— 表读不出就一条也不豁免（更严）
+        pass
+    return out
+
+
+def reading_same(rows: list[dict], text: str) -> bool:
+    """旧控制台给己已巳记两栏：extra.shape 是刻形、extra.reading 是文意字（ZM 12-27）。刻形是己已巳而 reading 有值时拿 reading 比；该格任一人裁行的 reading 等于书文就算一致。"""
+    for x in rows:
+        ex = dc._extra(x)
+        if ex.get("reading") and str(ex["reading"]) == str(text):
+            return True
+    return False
+
+
+def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
+    """USER_RULING_OVERRIDDEN_N（目标 0）：用户本人的最新裁定与书文现字不一致，且不是码位归一、不是 u 换格错位、同格没有更晚的别的会员票压过。
+    census 每格取最新一条人裁（含 reader 已确认票），gaps 里 tier==本人 的才算；why 分类进 detail（later_ai＝被更晚的 AI 盖了；other＝书文被别的路径改了）。"""
+    from guji_manager.decision_ai_gap import human_census, human_tier
+    from guji_manager.human_prov import ANON_ALLOW
+    r = human_census(ws, root=root)
+    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") == "本人"]
+    total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
+    real, skipped = [], collections.Counter()
+    known = user_ruling_known(ws)
+    later, hrows = {}, collections.defaultdict(list)
+    if cells:   # 同格在这条 confirm 之后用户本人又写了别种裁定（认不出 unrec 等；census 只比 confirm）→ 以后者为准，不算被盖
+        from guji_manager.decisions_client import DecisionsClient
+        want = {(str(v).lstrip("0"), g["u"]) for v, g in cells}
+        for x in pull_human_all(DecisionsClient(), ws, sleep_s=0.3):
+            k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
+            if k in want:
+                hrows[k].append(x)
+            if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
+                later.setdefault(k, []).append(str(x.get("ts")))
+    for v, g in cells:
+        k = (str(v).lstrip("0"), g["u"])
+        if str(g["why"]).endswith("pos_mismatch"):
+            skipped["pos_mismatch"] += 1
+        elif (str(v).lstrip("0"), str(g["u"])) in known:
+            skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif reading_same(hrows.get(k, []), g["text"]):
+            skipped["reading（文意字）与书文同字"] += 1
+        elif any(t > str(g["ts"]) for t in later.get(k, [])):
+            skipped["后有用户别种裁定（认不出等）"] += 1
+        else:
+            real.append((v, g))
+    by = {}
+    for _, g in real:
+        by[g["why"]] = by.get(g["why"], 0) + 1
+    ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
+    det = {"by_why": by, "skipped": dict(skipped), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
+
+
 def carve_for(specs: list[str], ws: str) -> str | None:
     """该书用哪张刻形表；没有就 None（不能拿别的书的表来算）。"""
     for sp in specs or []:
@@ -61,13 +269,15 @@ def carve_for(specs: list[str], ws: str) -> str | None:
 def fetch_book_config(ws: str, state: Path) -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
+    # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
+    os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
     wsd = state / "ws" / ws
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     # 进程内调 manager 的只读拉取（不依赖 PATH 里有 guji：systemd 环境里没有，12-22 10:30Z 首次定时因此失败）
     from guji_manager.cli_db import only_workspace
     only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
-    home = Path(os.environ.get("GUJI_DATA_HOME", str(Path.home() / ".guji-data")))
+    home = Path(os.environ["GUJI_DATA_HOME"])
     d = home / "main" / ws
     return str(d) if d.is_dir() else None
 
@@ -120,6 +330,21 @@ def run(a, client=None) -> int:
             if isinstance(e, KeyboardInterrupt):
                 raise
             failed[ws] = f"{type(e).__name__}: {e}"[:300]
+        if client is not None and not a.no_pull and getattr(a, "checks", True) and ws not in failed:
+            try:
+                ai = [json.loads(x) for x in (state / f"{ws}.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+                rows_out += daily_checks(client, ws, state, ts, a, ai)
+            except BaseException as e:
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed[f"{ws}:checks"] = f"{type(e).__name__}: {e}"[:300]
+    if getattr(a, "land", False) and not a.no_pull:
+        try:
+            rows_out += land_rows(a, ts, now, failed)
+        except BaseException as e:
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            failed["land"] = f"{type(e).__name__}: {e}"[:300]
     if a.snapshot and not a.active:
         try:
             sm = json.loads(Path(a.snapshot).read_text(encoding="utf-8")).get("series_matrix") or []
@@ -154,6 +379,13 @@ def run(a, client=None) -> int:
 
 
 def main(argv=None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--land-child" in argv:   # 子进程：只算一本书的落地类指标
+        cp = argparse.ArgumentParser()
+        cp.add_argument("--land-child"); cp.add_argument("--child-out"); cp.add_argument("--now"); cp.add_argument("--state-dir"); cp.add_argument("--out-dir")
+        cp.add_argument("--land-root"); cp.add_argument("--book-text-url"); cp.add_argument("--hold-file")
+        return land_child_main(cp.parse_args(argv))
     ap = argparse.ArgumentParser(description="gm3_metrics 每晚入口（只读，增量拉事件，不静默）")
     ap.add_argument("--ws", nargs="*", default=DEFAULT_WS)
     ap.add_argument("--state-dir", required=True, help="本机增量状态目录（每书 .seq／.jsonl）")
@@ -163,7 +395,14 @@ def main(argv=None) -> int:
     ap.add_argument("--book-config", action="store_true", default=True,
                     help="（缺省开）刻形表和放行闸同一来源：拉每本书的书层配置，用 collect.carve_pairs_env；此时 --carve-tsv 不用")
     ap.add_argument("--no-book-config", dest="book_config", action="store_false")
-    ap.add_argument("--void-archive")
+    ap.add_argument("--void-archive", help="（旧）撤回档案 jsonl；缺省不用，撤回率改读中心库撤销留档")
+    ap.add_argument("--no-checks", dest="checks", action="store_false", default=True, help="不做 12-27 的每日对账（假人裁、(册,u)、人裁格守恒、prov、撤回率）")
+    ap.add_argument("--prov-since", default="2026-12-28", help="prov/1 生效日（UTC 日期；此后写的 AI 放行行必须带合格 prov）")
+    ap.add_argument("--land", action="store_true", help="落地缺口／待落滞留／暂缓年龄（要本机能读 book-text 与 D1；Ops 服务器开）")
+    ap.add_argument("--land-root", help="--land 的工作目录（部分克隆 book-text、书配置放这里；缺省 ~/land-web）")
+    ap.add_argument("--book-text-url", help="--land 的 book-text 来源（缺省 GitHub；Ops 可给 file:///…/catalog/book-text）")
+    ap.add_argument("--hold-file", help="暂缓批名清单（ai-team domain/GM/GM3/metrics/hold-batches.txt）")
+    ap.add_argument("--hold-since", help="暂缓起始日（缺省 2026-12-21）")
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
     ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
     ap.add_argument("--snapshot", help="scada snapshot.json：自动取活跃书（series_matrix.active_vols>0）")

@@ -1,4 +1,5 @@
 """排除名单清空旧字检查（三国志 15 册 col1「欽定四庫全書」整列被 banxin2 规则排掉）。"""
+from guji_manager import waive as _waive
 import json
 
 from guji_manager.swap import excluded_check as EX
@@ -22,10 +23,10 @@ def test_excluded_column_hit_and_summarized(tmp_path, monkeypatch):
     assert len(ex) == 6 and "179:1:1" in ex
     g = EX.excluded_lost(_rows("欽定四庫全書"), ex)
     assert list(g) == [(179, 1)] and len(g[(179, 1)]["cells"]) == 6 and g[(179, 1)]["chars"] == "欽定四庫全書"
-    monkeypatch.delenv("GUJI_SWAP_EXCLUDED_OK", raising=False)
+    _waive.revoke(monkeypatch, "swap_excluded_ok")
     bad, ok, hum = EX.summarize(g)
     assert len(bad) == 1 and "pipeline:not_text" in bad[0] and not ok
-    monkeypatch.setenv("GUJI_SWAP_EXCLUDED_OK", "179:1=卷首大字题已改名单重算")
+    _waive.grant(monkeypatch, "swap_excluded_ok", "179:1=卷首大字题已改名单重算")
     bad, ok, hum = EX.summarize(g)
     assert not bad and len(ok) == 1
 

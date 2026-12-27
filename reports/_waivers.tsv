@@ -1,0 +1,97 @@
+time	gate	why	ticket	cmd
+2026-12-27T09:06:57Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:57Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:57Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:57Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:57Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:58Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:58Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:59Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:59Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:06:59Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:29Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:30Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:31Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:31Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:32Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:33Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:33Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:07:33Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:09:33Z	allow_pending_no_u	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:11:52Z	swap_u_loss_waive	已逐页看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:11:52Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:50Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:52Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:52Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:52Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:53Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:53Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:16:54Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:18:53Z	allow_pending_no_u	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:20:40Z	swap_u_loss_waive	已逐页看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:20:40Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:03Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:03Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:03Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:03Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:03Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:04Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:04Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:05Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:05Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:05Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:07Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:07Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:23:07Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:09Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:09Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:09Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:09Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:09Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:10Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:10Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:11Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:11Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:12Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:13Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:13Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:14Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:25:16Z	anchor_check_allow	旧人裁补写带旧框	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:27:14Z	allow_pending_no_u	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:29:12Z	swap_u_loss_waive	已逐页看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:29:12Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:31:39Z	lock_waive	紧急重推丢的票	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:32:41Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:32:42Z	lock_waive	紧急重推丢的票	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:24Z	swap_blank_ok	u71=参校本;5=;x=y	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:24Z	swap_allow_empty_codepoints	测试夹具没有码位表	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:24Z	swap_no_ai_hold_reason	test：没给 ws_id	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:24Z	swap_pending_empty_ok	测试	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:24Z	swap_no_norm_reason	test	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:25Z	swap_page_waive	表格页整页删，已看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:25Z	allow_page_drop	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:26Z	swap_delete_ok	18:8:23a=KX 看图确认;bad=;x	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:26Z	swap_merge_ok	57:1:15b=原图一字「知」;67:7:19=;bad	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:26Z	swap_gate_unread_ok	本机没包，已人核	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:28Z	swap_excluded_ok	179:1=卷首大字题已改名单重算	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:28Z	swap_half_ok	2:5:4=书线定整字志	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:28Z	swap_hold_waive	GM2 手动干跑核过	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:34:30Z	anchor_check_allow	旧人裁补写带旧框	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:35:10Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:35:33Z	lock_waive	紧急重推丢的票	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:36:16Z	allow_pending_no_u	1	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:37:58Z	swap_u_loss_waive	已逐页看图	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T09:37:58Z	swap_rehome_waive	书线看图确认	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p
+2026-12-27T10:12:24Z	allow_lost_human_books	vol01, vol20	TEST-0	-c
+2026-12-27T10:34:04Z	allow_lost_human_books	vol01, vol20	TEST-0	/usr/local/lib/python3.13/site-packages/pytest/__main__.py -q -p

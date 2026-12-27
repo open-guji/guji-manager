@@ -1,5 +1,6 @@
 """临时闸（GM2 12-22，CV0）：备选切法列的裁决不进字形库（书文照常落），主切法列不受影响。"""
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import sqlite3
 
@@ -61,7 +62,7 @@ def test_main_column_not_gated(db, monkeypatch):
 def test_gate_switch_off(db, monkeypatch):
     import guji_manager._cv as cv
     monkeypatch.setattr(cv, "resolve_patch_key", lambda book, key, store=None: key + "alt")
-    monkeypatch.setenv("GUJI_GLYPH_ALT_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_GLYPH_ALT_GATE")
     assert glyphdb_admit([(_ev(), None)], db_path=str(db)).alt_cut == 0
 
 

@@ -385,7 +385,10 @@ def cmd_agg(a) -> int:
 
 
 # 书层刻形字对没登记、GM3／CV3 也还没书面确认「这本没有按刻形记的字对」前，这几本不真写（GM3 12-22）；确认后由他们说，再去掉这里
-NO_APPLY_UNTIL_CARVE_CONFIRMED = {"988g25ri0x": "后汉书", "988g44mdch": "三国志", "988g89tszv": "汉书"}
+def no_apply_reason(bookid: str) -> str | None:
+    """书性质 carve.confirmed=未确认 → 规则 R-no-apply-until-carve → 行为 near_wenyi.no_apply（原写死名单，GM3 12-27 并入书性质表）。"""
+    from . import book_policy as _bp
+    return _bp.behavior(bookid).get("near_wenyi.no_apply")
 
 
 def first_apply_of(ledger: Path, bookid: str) -> bool:
@@ -466,8 +469,9 @@ def cmd_apply(a) -> int:
     if a.apply:
         if not a.bookid or not a.ledger:
             raise SystemExit("✗ --apply 要给 <书id> 和 --ledger <花费账.tsv>（ai-team domain/CV/CV4/near-wenyi-方案-1222/花费账.tsv）：查这本书是不是第一次真写")
-        if a.bookid in NO_APPLY_UNTIL_CARVE_CONFIRMED:
-            raise SystemExit(f"✗ {NO_APPLY_UNTIL_CARVE_CONFIRMED[a.bookid]} 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）")
+        _why = no_apply_reason(a.bookid)
+        if _why:
+            raise SystemExit(f"✗ {_why}")
         first = first_apply_of(Path(a.ledger), a.bookid)
         if first or (d / "sample.tsv").exists():          # 每本书第一次真写必须有过闸的抽样；之后的批次抽样可选，抽了就必须过闸
             why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))

@@ -305,8 +305,13 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             rec = admit_by_id.get(s.id)
             ev = (rec.evidence if rec else {}) or {}
             occ = bool(ev.get("occluded"))
+            from ..pair_clf_gate import unaccepted as _unaccepted_pair_clf
+            _book_id = (meta.get("book") or {}).get("id")
+            pc_unacc = bool(s.admit and not s.human and _unaccepted_pair_clf({"channel": s.channel, "evidence": ev}, _book_id))
             if s.figure or ((s.admit or (s.defect and s.char)) and s.human):   # 排除名单格人给了字／判了图：已裁
                 method, review = "human", "human"
+            elif pc_unacc:                             # 异体分类器放行未验收：按待审，不标已校对
+                method, review = f"cv:{s.channel}", "pending"
             elif s.admit and s.id in pending_ids:      # 看图判错、人还没裁：仍在待审队列里，不是已校对
                 method, review = f"cv:{s.channel}", "pending"
             elif s.admit:
@@ -341,6 +346,8 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             flags = []
             if occ:
                 flags.append("occluded")
+            if pc_unacc:
+                flags.append("pair_clf_unaccepted")
             if s.admit and not s.human and s.id in pending_ids:
                 flags.append("vision_flag")
             if flags:

@@ -1,9 +1,11 @@
 """候选与对位闸（GM3 12-24）：CV4 的 68 个邻格错位用例（28 应拦＋40 不应拦）、参校字不在候选闸、窗口比对闸、D 方案出题、三条通道接线。"""
+from guji_manager import waive as _waive
 import csv
 import json
 from pathlib import Path
 
 import pytest
+from guji_manager import book_policy as _BP
 
 from guji_manager import cand_gate as G
 from guji_manager.wenyi_batch import merge_extra_cand, _cand_src
@@ -15,8 +17,8 @@ CASES = Path(__file__).parent / "data" / "neighbor_shift_cases.tsv"
 @pytest.fixture(autouse=True)
 def _ref_only_off(monkeypatch):
     """这些测试早于「只放放行字＝整理本字」（CV0 12-24 暂定）：关掉这条，专门的测试在 test_cand_gate.py。"""
-    monkeypatch.setenv("GUJI_REF_ONLY", "0")
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", False)
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)
     monkeypatch.setattr(G, "_WENYI_GROUPS", [])      # 文意组豁免另有专门测试；其余测试按「组外字对」核
 
 
@@ -156,7 +158,7 @@ def test_neighbor_gate_default_off(monkeypatch):
 
 
 def test_ref_policy(monkeypatch):
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     f = G.ref_policy_hold
     assert f("予", "予", "chars") is None
     assert f("子", "予", "chars").startswith("ref_differs") and "子" in f("子", "予", "chars") and "予" in f("子", "予", "chars")
@@ -164,8 +166,8 @@ def test_ref_policy(monkeypatch):
     assert f("子", None, "read_error").startswith("ref_read_error")
     assert f("予", "予", "coord").startswith("ref_coord_only")        # coord 补来的字只用来拦，不用来放
     assert f("予", "予", "alt_coord").startswith("ref_coord_only")
-    monkeypatch.setenv("GUJI_REF_ONLY", "0")
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", False)
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)
     assert f("子", "予", "chars") is None
 
 
@@ -173,7 +175,7 @@ def test_write_guard_ref_policy(monkeypatch):
     from types import SimpleNamespace as NS
     from guji_manager.charnorm import CharNorm
     from guji_manager.release_write_guard import check_event
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
            payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
                     "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
@@ -217,7 +219,7 @@ def test_ref_equal_never_releases_without_original_gates(tmp_path, monkeypatch):
     """GUJI_REF_ONLY 只在原有各闸之上再加一条（只收紧）：放行字＝整理本字也不能跳过三票同字、两读皆通、把握高等原闸。"""
     import argparse
     from guji_manager import wenyi_batch
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     base = {"vol": "52", "cell": "52:3:4:5", "u": 7, "machine": "予", "ref": "予", "ref_src": "chars", "L": "吾", "R": "也", "cand": "子予"}
     cases = {"两路不同": (("予", "high", 0), ("子", "high", 0)), "把握不高": (("予", "mid", 0), ("予", "high", 0)),
              "两读皆通": (("予", "high", 1), ("予", "high", 0)), "全过": (("予", "high", 0), ("予", "high", 0))}
@@ -262,9 +264,9 @@ def test_ref_read_shared_function_and_call_sites(tmp_path):
 
 
 def test_u_cell_switch_and_canon(monkeypatch):
-    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_U_CELL_GATE"); monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
     assert G.u_gate_on()
-    monkeypatch.setenv("GUJI_U_CELL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_U_CELL_GATE")
     assert not G.u_gate_on()
     canon = {"別": "别"}.get
     assert G.u_cell_mismatch("別", "别", "别", None, canon=canon) is None          # 比对前先归一码位
@@ -274,7 +276,7 @@ def test_u_cell_switch_and_canon(monkeypatch):
 def test_prep_u_cell_gate_skips_and_reports(tmp_path, monkeypatch):
     import argparse
     from guji_manager import wenyi_batch
-    monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_U_CELL_GATE"); monkeypatch.delenv("GUJI_U_CELL_GATE", raising=False)
     bt = tmp_path / "bt"; bt.mkdir()
     chars = "昔者先王之治天下也必以德"
     cells = [{"a": f"1:1:{i + 1}", "c": ch, "u": i + 1} for i, ch in enumerate(chars)]
@@ -299,7 +301,7 @@ def test_u_cell_mismatch_uses_cv0_wording():
 def test_coord_tier_per_book(monkeypatch):
     """coord 档按书定（CV0 12-24 694–697）：后汉书、汉书放宽，三国志／未列／无书 id 严；alt_coord 一律严。"""
     monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     HHS, HS, SGZ = "988g25ri0x", "988g89tszv", "988g44mdch"
     assert G.coord_relaxed(HHS) and G.coord_relaxed(HS)
     assert not G.coord_relaxed(SGZ) and not G.coord_relaxed("zzz") and not G.coord_relaxed(None)
@@ -314,11 +316,10 @@ def test_coord_tier_per_book(monkeypatch):
     assert G.ref_policy_hold("予", "予", "read_error", HS).startswith("ref_read_error")
     assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=HS) is None
     assert G.check_cell(value="予", ref="予", cand="予子", ref_src="coord", policy=True, book_id=SGZ).startswith("ref_coord_only")
-    # 环境变量整个替换名单；空串＝全严
-    monkeypatch.setenv("GUJI_COORD_RELAX", "")
-    assert not G.coord_relaxed(HS)
+    # 环境变量覆盖已取消：设了就拒绝
     monkeypatch.setenv("GUJI_COORD_RELAX", SGZ)
-    assert G.coord_relaxed(SGZ) and not G.coord_relaxed(HS)
+    with pytest.raises(SystemExit):
+        G.coord_relaxed(HS)
 
 
 def test_coord_tier_config_packaged():
@@ -331,7 +332,7 @@ def test_write_guard_ref_policy_book_tier(monkeypatch):
     from types import SimpleNamespace as NS
     from guji_manager.charnorm import CharNorm
     from guji_manager.release_write_guard import check_event
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
            payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
@@ -347,7 +348,7 @@ def test_write_guard_ref_policy_book_tier(monkeypatch):
 
 def test_ref_only_skips_wenyi_solved_groups(monkeypatch):
     """GUJI_REF_ONLY 只管其余字对和同义异体；登记表 solvers 含 ctx_l1 的字组（己已巳、予子…）不归它管（CV0 12-24 709）。"""
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳"), frozenset("予子")])
     assert G.ref_policy_hold("己", "巳", "chars") is None
     assert G.ref_policy_hold("子", "予", "chars") is None
@@ -376,9 +377,8 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
 
 
 def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
-    monkeypatch.delenv("GUJI_REF_ONLY", raising=False)
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")
-    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "WYGBOOK")
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)
+    monkeypatch.setattr(G, "_behavior", lambda b: {**_BP.DEFAULTS, "ref.release_only_same": b == "WYGBOOK"})
     monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳")])
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK").startswith("ref_differs")   # 名单内的书全局关着也按严
     assert G.ref_policy_hold("唐", "正", "chars", "OTHER") is None                          # 名单外照全局开关（缺省关）
@@ -387,7 +387,7 @@ def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己已巳") is None
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", "己唐").startswith("ref_empty")
     assert G.ref_policy_hold("己", "", "empty", "WYGBOOK", None).startswith("ref_empty")
-    monkeypatch.setenv("GUJI_REF_ONLY_BOOKS", "")
+    monkeypatch.setattr(G, "_behavior", lambda b: dict(_BP.DEFAULTS))
     assert G.ref_policy_hold("唐", "正", "chars", "WYGBOOK") is None
 
 
@@ -428,8 +428,10 @@ def test_collect_ai_ruling_chars_ref_not_in_group_candidates(tmp_path):
 
 def test_three_tiers_default(monkeypatch):
     """字不同缺省开、整理本空缺省关、coord／读口错只在全开时拦（CV0 12-24 20:10）；已查实整理本错的字对豁免；文意字组不管。"""
-    for k in ("GUJI_REF_ONLY", "GUJI_REF_DIFF", "GUJI_REF_EMPTY", "GUJI_REF_ONLY_BOOKS", "GUJI_COORD_RELAX"):
+    for k in ("GUJI_REF_ONLY_BOOKS", "GUJI_COORD_RELAX"):
         monkeypatch.delenv(k, raising=False)
+    for k, v in (("ref.release_only_same", False), ("ref_diff.enabled", True), ("ref_empty.enabled", False)):   # 本文件 autouse 把「字不同」关了；这条测的是真缺省
+        monkeypatch.setitem(_BP.DEFAULTS, k, v)
     monkeypatch.setattr(G, "_WENYI_GROUPS", [frozenset("己已巳"), frozenset("予子")])
     assert G.ref_policy_hold("唐", "正", "chars", "B").startswith("ref_differs")            # 缺省开
     assert G.ref_policy_hold("己", "巳", "chars", "B") is None                               # 文意字组不管
@@ -440,13 +442,13 @@ def test_three_tiers_default(monkeypatch):
     assert G.ref_policy_hold("唐", "正", "coord", "B").startswith("ref_differs")
     assert G.ref_policy_hold("唐", "唐", "coord", "B") is None                               # coord 取字同字：全开才拦
     assert G.ref_policy_hold("唐", "唐", "read_error", "B") is None
-    monkeypatch.setenv("GUJI_REF_EMPTY", "1")                                               # 单独开整理本空
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_empty.enabled", True)                                               # 单独开整理本空
     assert G.ref_policy_hold("唐", "", "empty", "B", "唐正").startswith("ref_empty")
     assert G.ref_policy_hold("己", "", "empty", "B", "己已巳") is None                       # 文意字组可放
     assert G.ref_policy_hold("唐", "唐", "coord", "B") is None
-    monkeypatch.setenv("GUJI_REF_DIFF", "0")                                                # 关字不同档
+    monkeypatch.setitem(_BP.DEFAULTS, "ref_diff.enabled", False)                                                # 关字不同档
     assert G.ref_policy_hold("唐", "正", "chars", "B") is None
-    monkeypatch.setenv("GUJI_REF_ONLY", "1")                                                # 全开
+    monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)                                                # 全开
     assert G.ref_policy_hold("唐", "唐", "coord", "B").startswith("ref_coord_only")
     assert G.ref_policy_hold("唐", "正", "chars", "B").startswith("ref_differs")
     assert G.ref_policy_hold("唐", "唐", "read_error", "B").startswith("ref_read_error")
@@ -533,7 +535,7 @@ def test_ctx_model_hold(monkeypatch):
     assert G.ctx_model_hold("山", "泰", "之陽") is None and G.ctx_model_hold("戍", "", "") is None
     assert G.check_cell(value="戍", around=("九月戊", "晦日食")) == G.ctx_model_hold("戍", "九月戊", "晦日食")
     assert G.check_cell(value="戍") is None                            # 没给前后文的旧调用不变
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_hold("戍", "九月戊", "晦日食") is None
 
 
@@ -556,21 +558,23 @@ class _FakeLM2:
 
 
 def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
-    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；模式 log／all／0 各自的行为。"""
+    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；log／all 两态已删。"""
     from types import SimpleNamespace as NS
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)                 # 开放字对：拦
     hold, log = G.ctx_model_check("已", "師", "曰")
     assert hold is None and log.startswith("ctx_model_log")                                      # 未开放：只记日志
     assert G.ctx_model_hold("已", "師", "曰") is None
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")
-    assert G.ctx_model_hold("土", "江鮑", "恭家") is None and G.ctx_model_check("土", "江鮑", "恭家")[1]   # log：全记不拦
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")                                             # log／all 两态已删：变量不再被读，行为不变
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("已", "師", "曰") is None and G.ctx_model_check("已", "師", "曰")[1]
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "all")
-    assert G.ctx_model_hold("已", "師", "曰").startswith(G.CTX_MODEL_OPPOSE)                      # all：旧行为
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    assert G.ctx_model_hold("已", "師", "曰") is None
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE")
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_check("土", "江鮑", "恭家") == (None, None)
 
 
@@ -580,7 +584,7 @@ def test_ctx_model_ruled_cells_skip_gate(monkeypatch):
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=True) is None
     assert G.check_cell(value="土", around=("江鮑", "恭家"), ruled=True) is None
@@ -594,7 +598,7 @@ def test_ctx_model_ruled_lazy_lookup_and_log_field(monkeypatch):
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
     monkeypatch.setattr(_cv, "admit_risks_mod", NS(ctx_oppose_pairs=lambda: frozenset({frozenset("已己"), frozenset("土士")})), raising=False)
-    monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     calls = []
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or False).startswith(G.CTX_MODEL_OPPOSE)
     assert G.ctx_model_hold("土", "江鮑", "恭家", ruled=lambda: calls.append(1) or True) is None

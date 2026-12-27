@@ -1,4 +1,5 @@
 """点名放行「真字→□」（GM2 12-26，史記 39:2 7:10）：旧字必须落在同列相邻新增格里。"""
+from guji_manager import waive as _waive
 from guji_manager.swap import booktext as bt
 
 
@@ -29,7 +30,7 @@ def test_blank_ok_refuses_when_char_not_moved_or_not_named():
 
 
 def test_blank_ok_list_parses(monkeypatch):
-    monkeypatch.setenv("GUJI_SWAP_BLANK_OK", "u71=参校本;5=;x=y")
+    _waive.grant(monkeypatch, "swap_blank_ok", "u71=参校本;5=;x=y")
     assert bt.blank_ok_list() == {71: "参校本"}
 
 

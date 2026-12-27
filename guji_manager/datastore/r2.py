@@ -11,6 +11,7 @@
 """
 
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import base64
 import hashlib
@@ -212,7 +213,7 @@ def upload_via_worker(repo, objs: dict[str, Obj], bucket: str = "exp", workers: 
     try:
         rest = todo
         # 批与批之间并发（12-07 SGW g1 快照 129k 张：串行每批约 17 秒，全量要十几小时）；每批内部仍是 PUT_BATCH 张、workers 线程
-        bw = max(1, int(os.environ.get("GUJI_UPLOAD_BATCH_WORKERS", "4")))
+        bw = max(1, _res.get("UPLOAD_BATCH_WORKERS"))
         chunks = [todo[i:i + PUT_BATCH] for i in range(0, len(todo), PUT_BATCH)]
         done = 0
         legacy_at = None

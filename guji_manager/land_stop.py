@@ -20,26 +20,42 @@ _DIR = Path(__file__).resolve().parent.parent / "tools" / "dianjiao" / "ai_hold"
 PAGES_F = _DIR / "停落名单-页.tsv"
 US_F = _DIR / "停落名单-u.tsv"
 HOLD_F = _DIR / "换图待核.tsv"   # 12-25 CV0 换过页图清单：临时页停落，强度同停落名单-页（任何来源任何级别都拦），撤行凭 CV0 核对记录；不进删行闸
+REG_F = _DIR / "账校准登记表.tsv"   # 12-27 性质驱动并表（GM4 account_registry）：切换期与旧三份名单取并集，任一边说停就停
 REVIEWED_F = _DIR / "已按页核过册.tsv"
 CELL_AI_F = _DIR / "AI单格放行.tsv"   # 12-25 CV0 07:28Z：册没按页核过时，AI 级可对单格放行（不登整册）；列：书 ws 册 u 字 页 页状态戳 依据 复核人
 
 #: 受名单约束的四本：书名 → ws（书 ID）。名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏，四本一律不落
 #: （12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
-COVERED_BOOKS = {"汉书": "988g89tszv", "后汉书": "988g25ri0x", "三国志": "988g44mdch", "脉经": "99k3i35yww"}
-COVERED = frozenset(COVERED_BOOKS.values())          # 第二到第四道（比框）只管这四本
-#: 名单里能登的书（书名 → ws）：四本之外别的书也能登行（殿本等），行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
-BOOKS = {**COVERED_BOOKS, "殿本": "96mid1ogzk", "康熙字典": "988mhdsvsz", "史記": "988g3f0wsu", "全唐文": "995ejelvk0",
-         "朱楓林集": "98y6h42f41", "全上古文": "98y4ks162q", "新唐书": "988g2xjmdl"}
+from . import book_policy as _bp
+
+#: 书名 → ws：全部取自书性质表（config/book_traits.json）；受名单约束的四本＝性质 uid.stable=有移位页（规则 R-frame-covered）。
+#: 名单里每行的书名和 ws 必须对得上，对不上（含不认识的书名）＝名单坏（12-24 v1 名单把三国志写成了康熙字典的 ws，v2 起改对，这里加校验防再发生）。
+BOOKS = _bp.names()
+COVERED = frozenset(_bp.books_where("land_stop.covered"))          # 第二到第四道（比框）只管这几本（现为汉书、后汉书、三国志、脉经）
+COVERED_BOOKS = {n: w for n, w in BOOKS.items() if w in COVERED}
+#: 名单里能登的书＝性质表里登记的全部书：行只在名单页／u 命中时拦；某本书的行有问题只停那本（0.8.136，12-24 殿本 2 行让整份名单判坏、四本整本不落的教训）。
 _bad: dict[str, str] = {}                           # ws → 该书的行有问题的原因（该书一律不落）
 
 _cache: dict = {}
+
+
+_OFF_TOLD = False
 
 
 def mode() -> str:
     """off＝关（测试／明确关）；list＝只用本机 tools／GUJI_LAND_STOP_DIR 里的名单（land-web 自己先取名单再设）；
     其余（缺省）＝auto：每次先取 manager dev 的最新名单，取不到就拒落（12-24 总管令：装好的正式版读不到名单不许当空名单）。"""
     v = os.environ.get("GUJI_LAND_STOP", "").strip().lower()
-    return "off" if v in ("off", "0", "no", "false") else ("list" if v == "list" else "auto")
+    if v in ("off", "0", "no", "false"):
+        # 12-27 用户同意取消安全检查的临时关闭口：只有单测（pytest 在跑）认「关」；其他场合（含线上机器上遗留的旧值）一律按 auto 继续停，并提示一次
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return "off"
+        global _OFF_TOLD
+        if not _OFF_TOLD:
+            _OFF_TOLD = True
+            print(f"⚠⚠ GUJI_LAND_STOP={v!r} 不再能关停落名单（12-27 取消关闭口）；按 auto 继续停。请从环境里去掉这个变量。", file=sys.stderr)
+        return "auto"
+    return "list" if v == "list" else "auto"
 
 
 def active() -> bool:
@@ -72,9 +88,18 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
         if r.returncode or not r.stdout.strip():
             return None, f"{_FETCH_ERR}（gh api 失败：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}）"
         (d / (f.name + part)).write_bytes(r.stdout)
+    try:                                   # 登记表（切换期并存）：dev 上没有（404）才算没有；其他取不到一律拒落
+        r = subprocess.run(["gh", "api", f"repos/{FETCH_REPO}/contents/tools/dianjiao/ai_hold/{REG_F.name}?ref={FETCH_REF}",
+                            "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        return None, f"{_FETCH_ERR}（登记表 {type(e).__name__}: {str(e)[:80]}）"
+    reg_present = True                     # 12-27 起登记表是必须的：dev 上没有（404）、空、取不到都一律拒落，不再当「没有」
+    if r.returncode or not r.stdout.strip():
+        return None, f"{_FETCH_ERR}（登记表 gh api 失败或为空：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '空内容'}；登记表缺失＝全停）"
+    (d / (REG_F.name + part)).write_bytes(r.stdout)
     from . import ai_hold_guard as _G
     if _G.enabled():                       # 停落名单也是「挡」类：删行闸（掉半＝整轮不落；取不到基线＝不落；掉一成以上的被删行补回）
-        for f in (PAGES_F, US_F):
+        for f in (PAGES_F, US_F, *((REG_F,) if reg_present else ())):
             r = _G.check(f.name, (d / (f.name + part)).read_text(encoding="utf-8"))
             if r["stop"]:
                 return None, f"{_FETCH_ERR}：{r['stop']}"
@@ -82,7 +107,7 @@ def _fetch_latest() -> tuple[Path | None, str | None]:
                 with open(d / (f.name + part), "a", encoding="utf-8") as fh:
                     fh.write("\n" + "\n".join(r["restore"]) + "\n")
                 print("⚠ " + "；".join(r["msgs"]) + "；被删行本轮照旧挡着（land_stop）", file=sys.stderr)
-    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F):
+    for f in (PAGES_F, US_F, REVIEWED_F, HOLD_F, CELL_AI_F, *((REG_F,) if reg_present else ())):
         (d / (f.name + part)).replace(d / f.name)
     ok.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return d, None
@@ -109,20 +134,20 @@ def _read(path: Path, need: int) -> list[list[str]]:
 
 def load() -> tuple[set, set, str | None]:
     """(页集合 {(ws,册,页)}, u 集合 {(ws,册,u)}, 错误)。错误非空＝名单读不出，调用方要整本不落。按文件修改时间缓存。"""
-    pf, uf, hf = PAGES_F, US_F, HOLD_F
+    pf, uf, hf, rf = PAGES_F, US_F, HOLD_F, REG_F
     if mode() == "auto":
         d, err = _fetch_latest()
         if err:
             _cache.clear()
             return set(), set(), err
-        pf, uf, hf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name
+        pf, uf, hf, rf = d / PAGES_F.name, d / US_F.name, d / HOLD_F.name, d / REG_F.name
     elif os.environ.get("GUJI_LAND_STOP_DIR"):               # list 模式（land-web 自己先取名单）：读这个目录，不读包内旧文件；缺文件＝读不出＝登记过的书一律不落
         sd = Path(os.environ["GUJI_LAND_STOP_DIR"])
-        pf, uf, hf = sd / PAGES_F.name, sd / US_F.name, sd / HOLD_F.name
+        pf, uf, hf, rf = sd / PAGES_F.name, sd / US_F.name, sd / HOLD_F.name, sd / REG_F.name
         if not hf.exists():
             return set(), set(), f"停落名单文件缺失（GUJI_LAND_STOP_DIR={sd} 里没有 {HOLD_F.name}）"
     try:
-        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, str(pf), str(uf), str(hf))
+        key = (pf.stat().st_mtime_ns, uf.stat().st_mtime_ns, hf.stat().st_mtime_ns if hf.exists() else 0, rf.stat().st_mtime_ns if rf.exists() else 0, str(pf), str(uf), str(hf), str(rf))
     except OSError as e:
         return set(), set(), f"停落名单文件缺失（{type(e).__name__}: {e}）"
     if _cache.get("key") == key:
@@ -148,6 +173,13 @@ def load() -> tuple[set, set, str | None]:
                         raise
                     for w in tg:
                         bad.setdefault(w, f"{kind}名单有坏行（{type(e).__name__}: {str(e)[:60]}，{c[0]}／{c[1]}）")
+        if True:                             # 切换期取并集（旧名单说停或登记表说停都停）；登记表缺失／空／乱码／状态不认识都抛 RegistryUnreadable，整份读不出＝一律不落（12-27 硬条件，不靠旧名单兜）
+            from . import account_registry as _R
+            rp, ru = _R.load(rf)
+            for t in rp:
+                pages.add(t)
+            for t in ru:
+                us.add(t)
         v = (pages, us, None)
         for w, why in bad.items():
             print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)
@@ -262,7 +294,7 @@ def _adjacent_chars(char_doc: dict, addr: str) -> list[str]:
 
 def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | None = None) -> str | None:
     """四本、list 开着时，书文格地址带 a/b（夹注半格）的用户票（GM2 12-24 14:42Z；CV0 14:47Z 放宽）：
-    缺省（GUJI_LAND_STOP_AB_OK 没设或=1）＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
+    缺省（GUJI_LAND_STOP_AB_OK 没设或=1，且登记表 EX-005 没到期）＝照落，只加一道检查：票字若与同列上下相邻格的字相同（像整列差一位），这格先不落、列出来看图。
     （12-25 MJ 改缺省：CV4 夹注反位扫描 12-24 已扫完四本＋殿本，名单外整列错位 0，原「等 CV4 扫进名单」的前提已了；
     land-web.yml 12-24 15:52Z 起就设 =1，本地缺省与它对齐，免得手跑 land-web 把夹注半格用户票白白挡下。）
     GUJI_LAND_STOP_AB_OK=0＝回到一律先收着不落（整列差位时单改对一格，旁边仍错位）。
@@ -278,8 +310,11 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
         if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
             return f"格 {a} 票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
         return None
+    from . import exceptions_reg as _X
     if os.environ.get("GUJI_LAND_STOP_AB_OK", "1").strip() == "0":
         return f"夹注半格（{a}）先收着不落：等 CV4 把夹注差位的列扫进名单"
+    if not _X.live("EX-005"):         # 放行口登记（账校准登记表 EX-005）到期／没登记＝关闭，回到更严（GM3 12-27）
+        return f"夹注半格（{a}）先收着不落：放行口 EX-005 登记已到期或不在登记表里（到期＝关闭，续期要写批准出处）"
     if vote_char and char_doc is not None and str(vote_char) in _adjacent_chars(char_doc, a):
         return f"夹注半格（{a}）票字「{vote_char}」与同列相邻格的字相同，疑整列差一位，先不落，看图"
     return None

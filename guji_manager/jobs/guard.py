@@ -60,25 +60,6 @@ def expire_stamp() -> None:
         pass
 
 
-#: 缺省不要求 stamp（改执行机领单行为，用户还没答复，12-24 GM2 改成缺省关）。要开：GUJI_JOBS_REQUIRE_STAMP='^cc-C-\d+$'（EXE2 12-24 核：cc-C 自领机 16 台都用 guji_jobs guard；派单机用 run-one，不进领单循环的 guard 检查）
-DEFAULT_REQUIRE_STAMP = ""
-
-
-def must_have_stamp(worker: str | None) -> bool:
-    """这台机器没有 stamp 也要拦吗：``GUJI_JOBS_REQUIRE_STAMP`` 是匹配执行方名的正则（如 ``^cc-C-\\d+$``，只管 cc-C 会话守着的自领机；
-    派单机 cc-B、常驻服务器 srv- 不受影响）；没设或空串＝关（缺省关，用户答复前不改）。
-    12-23 EXE2：cc-C-4 前台守用自己写的 sleep 循环、从没用过 guard，没 stamp 就放开领单，守约收工后照样领单被回收（#31036、#31077）。"""
-    pat = os.environ.get("GUJI_JOBS_REQUIRE_STAMP")
-    pat = DEFAULT_REQUIRE_STAMP if pat is None else pat.strip()      # 12-24：缺省只管 cc-C 自领机；显式设成空串才关
-    if not pat or not worker:
-        return False
-    import re
-    try:
-        return re.search(pat, worker) is not None
-    except re.error:
-        return False
-
-
 def stamp_pid_alive(text: str) -> bool:
     """stamp 里写着守护进程的 pid（``<秒> pid <N>``）：该进程还在才算有人守着。SIGKILL 接不到、stamp 又没过期时用它兜底
     （13:18Z cc-C-14：guard 被杀后 stamp 还新鲜约 120 秒，期间领了 #31773）。读不出 pid 的旧格式按「在」处理。
@@ -98,17 +79,16 @@ def stamp_pid_alive(text: str) -> bool:
 
 
 def guard_ok(now: float | None = None, worker: str | None = None) -> tuple[bool, str]:
-    """能不能领新单：没用过 guard（没有 stamp）或关了要求 → 能（``GUJI_JOBS_REQUIRE_STAMP`` 命中本执行方名时没有 stamp 也不能）；
-    stamp 新鲜 → 能；否则不能，带原因。"""
+    """能不能领新单：没用过 guard（没有 stamp）→ 能；stamp 新鲜 → 能；否则不能，带原因。
+    （「没 stamp 也不领」的 GUJI_JOBS_REQUIRE_STAMP 12-27 已删，旧变量设着就报错。）"""
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_JOBS_REQUIRE_STAMP", "不用设：没有 guard.stamp 的机器照常领单；要守约就在会话里跑 guji_jobs guard")
     if (os.environ.get("GUJI_JOBS_REQUIRE_GUARD") or "").strip().lower() in ("0", "false", "no", "off"):
         return True, ""
     p = stamp_path()
     try:
         age = (now or time.time()) - p.stat().st_mtime
     except FileNotFoundError:
-        if must_have_stamp(worker):
-            return False, (f"没有 guard.stamp：本机（{worker}）是会话守着的自领机，没人用 guji_jobs guard 守着就不领新单，"
-                           f"免得守约收工后领了单被回收；会话里跑 guji_jobs guard 即恢复（不要这条规矩：unset GUJI_JOBS_REQUIRE_STAMP）")
         return True, ""
     except OSError:
         return True, ""

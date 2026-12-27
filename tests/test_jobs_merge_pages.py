@@ -78,5 +78,6 @@ def test_running_or_claimed_not_merged(db):
 def test_off_switch(db, monkeypatch):
     _submit(db, _spec("12"))
     monkeypatch.setenv("GUJI_NO_MERGE_PAGES", "1")
-    _, info, r = _submit(db, _spec("30"))
-    assert info is None and r["status"] == "queued"
+    with pytest.raises(SystemExit) as e:                       # 12-27 环境口已删：旧变量还设着＝报错并说明新用法
+        _submit(db, _spec("30"))
+    assert "--no-merge-pages" in str(e.value)

@@ -1,4 +1,5 @@
 """书线本书自审（ai_hold.self_reviewed）：默认关；只放清单里逐格登记的字，反例都拒。"""
+from guji_manager import waive as _waive
 from pathlib import Path
 
 from guji_manager import ai_hold as H
@@ -395,7 +396,7 @@ def test_pack_unreadable_counts_cell_without_pack(tmp_path, monkeypatch):
     monkeypatch.setattr(H, "pack_ref_char", lambda *a, **k: "甲")
     assert H.pack_unreadable("wsNone", "4", "9:1:1", 1) is False                     # 读得到整理本字：不算读不到
     # 没有包时，只看图、没有 basis_class 的 AI 改字照拦（不会放过）
-    monkeypatch.undo(); monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
+    monkeypatch.undo(); _waive.test_off(monkeypatch, "GUJI_AI_HOLD_GUARD")
     assert "不算放行依据" in H.ai_overwrite_hold("□", "乙", "vision", ref=None, machine=None, basis_class="整理本同字")
 
 
@@ -497,8 +498,8 @@ def test_ctx_model_unchecked_is_recorded(monkeypatch):
     assert "没装" in G.ctx_model_unchecked("字", ("前", "后"))
     assert "没有前后文" in G.ctx_model_unchecked("字", ("", ""))
     assert G.ctx_model_unchecked("字", None) is not None
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "0")
+    _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_unchecked("字", ("前", "后")) is None          # 闸关着不算没核
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "1")
+    _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); _waive.test_on(monkeypatch, "GUJI_CTX_MODEL_GATE"); monkeypatch.delenv("GUJI_CTX_MODEL_GATE", raising=False)
     monkeypatch.setattr(G, "_ctx_model", lambda: (object(), set()))
     assert G.ctx_model_unchecked("字", ("前", "后")) is None

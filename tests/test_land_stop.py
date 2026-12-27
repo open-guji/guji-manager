@@ -145,12 +145,11 @@ def test_frame_check_cases(monkeypatch):
 
 
 def test_ai_allowed_only_for_page_reviewed_vols(tmp_path, monkeypatch):
-    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；环境开关 GUJI_LAND_STOP_AI 不再有用；名单内的页仍由 check 先挡。"""
+    """AI 级只在「已按页核过」的册放；汉书、后汉书、三国志不在表里＝不放；名单内的页仍由 check 先挡。"""
     f = tmp_path / "核过.tsv"
     f.write_text("书\tws\t册\t依据\n脉经\t99k3i35yww\t1\tx\n脉经\t99k3i35yww\t06\tx\n", encoding="utf-8")
     monkeypatch.setattr(LS, "REVIEWED_F", f)
     monkeypatch.setenv("GUJI_LAND_STOP", "list")
-    monkeypatch.setenv("GUJI_LAND_STOP_AI", "1")
     assert LS.ai_allowed() is False                               # 没给书册：不放
     assert LS.ai_allowed(MJ, "1") and LS.ai_allowed(MJ, "6")      # 脉经 1、6 册核过
     assert not LS.ai_allowed(MJ, "5")                             # 第 5 册没核
@@ -329,6 +328,13 @@ def test_auto_mode_fetch_failure_refuses_all_registered_books(lists, monkeypatch
     assert LS.check("not-a-registered-ws", "1", 5, 7) is None
 
 
+
+def _min_reg(path):
+    """最小的合法登记表（只有一行占位机制行）：登记表现在是必须的，缺失／空／乱码一律全停。"""
+    from guji_manager import account_registry as AR
+    AR.write([["*", "*", "*", "机制", "EX-000", "暂停", "测试占位", "", "tests", "2026-12-27", "test", "停落", "test_placeholder"]], path)
+
+
 def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
     """取到了就按取到的名单判（命中拦、没命中放）。"""
     pf, uf = lists
@@ -336,6 +342,7 @@ def test_auto_mode_uses_fetched_lists(lists, monkeypatch, tmp_path):
     monkeypatch.setattr(LS, "_fetch_latest", lambda: (pf.parent, None))
     monkeypatch.setattr(LS, "PAGES_F", pf.parent / "页.tsv")
     monkeypatch.setattr(LS, "US_F", pf.parent / "u.tsv")
+    _min_reg(pf.parent / LS.REG_F.name)
     LS._cache.clear()
     assert "页" in LS.check(HS, "1", 29, None)
     assert LS.check(HS, "1", 30, None) is None
@@ -511,6 +518,10 @@ def test_list_mode_reads_land_stop_dir_and_missing_file_stops_books(tmp_path, mo
     (tmp_path / L.REVIEWED_F.name).write_text("书\tws\t册\n", encoding="utf-8")
     L._cache.clear()
     L._bad.clear()
+    assert "登记表" in (L.check("988g3f0wsu", "12", 5) or "")              # 缺登记表 → 读不出，不靠旧名单兜（12-27 硬条件）
+    _min_reg(tmp_path / L.REG_F.name)
+    L._cache.clear()
+    L._bad.clear()
     assert "停落名单-页" in (L.check("988g3f0wsu", "12", 99) or "")        # 目录里的名单生效
     assert L.check("988g3f0wsu", "12", 5) is None
 
@@ -564,3 +575,81 @@ def test_frame_on_default_all_books_and_switches(monkeypatch):
     assert S.frame_on("988g3f0wsu") and not S.frame_on(other)    # 只开列出的（加 COVERED）
     monkeypatch.setattr(S, "active", lambda: False)
     assert not S.frame_on(cov)                                   # 名单模式整体关（GUJI_LAND_STOP=off）：仍是关
+
+
+def test_registry_union_with_legacy(tmp_path, monkeypatch):
+    """切换期：旧名单说停、登记表说停都停（取并集）；登记表里不认识的状态整份读不出（一律不落）。"""
+    pf = tmp_path / "页.tsv"
+    pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t5\tx\n", encoding="utf-8")
+    uf = tmp_path / "u.tsv"
+    uf.write_text("书\tws\t册\t书文格\tu\n", encoding="utf-8")
+    hf = tmp_path / "换.tsv"
+    hf.write_text("书\tws\t册\t页\n", encoding="utf-8")
+    rf = tmp_path / "账校准登记表.tsv"
+    rf.write_text("书\tws\t册\t粒度\t键\t状态\t原因\t解除条件\t来源\t登记时间\t登记方\n"
+                  "后汉书\t988g25ri0x\t2\t页\t7\t已知错位\ta\tb\tc\td\te\n"
+                  "后汉书\t988g25ri0x\t2\tu\t99\t换图待核\ta\tb\tc\td\te\n", encoding="utf-8")
+    for n, v in (("PAGES_F", pf), ("US_F", uf), ("HOLD_F", hf), ("REG_F", rf)):
+        monkeypatch.setattr(LS, n, v)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_DIR", raising=False)
+    LS._cache.clear()
+    pages, us, err = LS.load()
+    assert err is None
+    assert ("988g89tszv", "1", 5) in pages and ("988g25ri0x", "2", 7) in pages and ("988g25ri0x", "2", 99) in us
+    rf.write_text(rf.read_text(encoding="utf-8") + "后汉书\t988g25ri0x\t2\t页\t8\t随便写\ta\tb\tc\td\te\n", encoding="utf-8")
+    LS._cache.clear()
+    _, _, err = LS.load()
+    assert err and "不认识的状态" in err
+
+
+def test_registry_smoke_real_file_loads(monkeypatch):
+    """仓里真实的账校准登记表能读、状态都认识、与旧三份名单逐项一致（切换期对账；切换后旧名单撤掉时这条随之改）。"""
+    from guji_manager import account_registry as R
+    pages, us = R.load(R.REGISTRY_F)
+    assert pages and us
+    p = R.parity()
+    assert not (p["页_只在旧"] or p["页_只在新"] or p["u_只在旧"] or p["u_只在新"])
+
+
+@pytest.fixture(autouse=True)
+def _ex_today(monkeypatch):
+    """放行口登记（EX-005）按日期到期；本文件的用例按登记有效算（到期的情形在 test_exceptions_reg 里测）。"""
+    from guji_manager import exceptions_reg as X
+    monkeypatch.setattr(X, "today", lambda: "2026-12-28")
+
+
+def test_unreadable_registry_stops_registered_books_no_legacy_fallback(tmp_path, monkeypatch):
+    """12-27 硬条件：登记表缺失／空／乱码，旧三份名单再好也不兜——登记过的书一律不落（取并集改成任一份读不出就停）。"""
+    pf = tmp_path / "页.tsv"; pf.write_text("书\tws\t册\t页\t原因\n汉书\t988g89tszv\t1\t5\tx\n", encoding="utf-8")
+    uf = tmp_path / "u.tsv"; uf.write_text("书\tws\t册\t书文格\tu\n", encoding="utf-8")
+    hf = tmp_path / "换.tsv"; hf.write_text("书\tws\t册\t页\n", encoding="utf-8")
+    rf = tmp_path / "账校准登记表.tsv"
+    for n, v in (("PAGES_F", pf), ("US_F", uf), ("HOLD_F", hf), ("REG_F", rf)):
+        monkeypatch.setattr(LS, n, v)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    monkeypatch.delenv("GUJI_LAND_STOP_DIR", raising=False)
+    for name, content in (("缺失", None), ("空", ""), ("乱码", b"\xff\xfe\x00junk"), ("只有表头", "书\tws\t册\t粒度\t键\t状态\t原因\t解除条件\t来源\t登记时间\t登记方\n")):
+        if rf.exists():
+            rf.unlink()
+        if isinstance(content, bytes):
+            rf.write_bytes(content)
+        elif content is not None:
+            rf.write_text(content, encoding="utf-8")
+        LS._cache.clear(); LS._bad.clear()
+        for ws in (HS, MJ, QTW, "96mid1ogzk"):
+            why = LS.check(ws, "1", 30, 7)           # 页 30 不在旧名单里，本来是放行的；登记表读不出就要拦
+            assert why and "登记表" in why, (name, ws, why)
+        keep, held = LS.filter_cells(HS, "1", {"30:1:1": "x"}, {"30:1:1": 7})
+        assert not keep and held, name
+
+
+def test_off_values_do_not_release_outside_tests(monkeypatch):
+    """12-27 取消关闭口：GUJI_LAND_STOP=0/off/no/false 在非单测环境不能放开，按 auto 继续停（线上机器遗留旧值不会悄悄放开）。"""
+    from guji_manager import land_stop as L
+    for v in ("0", "off", "no", "false"):
+        monkeypatch.setenv("GUJI_LAND_STOP", v)
+        assert L.mode() == "off"                       # 单测里仍认关（别的测试靠它）
+        monkeypatch.delenv("PYTEST_CURRENT_TEST")
+        assert L.mode() == "auto" and L.active()
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")

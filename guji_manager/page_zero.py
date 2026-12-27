@@ -4,9 +4,10 @@
    （换包已保旧页；收单／land-web／人手路径过去没有这一闸，这里补上）；也给 ``guji page-zero-check`` 查两个提交之间的差。
 2. ``pack_missing_pages(pack, book, skip)``：正文页的包（char.json）这页有真字、书文这页没有 → 拦（漏落整页）。给 ``guji page-zero-check --pack``。
 3. ``skip``＝册配置 ``text_skip_pages``（重复半叶等，本就不出正文）：这几页放过，不是缺页、不要恢复。全唐文 058／059／061 的 44 页就是这类。
-真字＝不是 □〓▣ 与空白的字；一页 1 个真字就算有。放行：环境变量 ``GUJI_ZERO_PAGE_WAIVE=<理由>``（落盘前闸）；``--waive`` 同。
+真字＝不是 □〓▣ 与空白的字；一页 1 个真字就算有。放行：环境变量 ``--waive zero_page_waive=<理由>``（落盘前闸）；``--waive`` 同。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import os
 import re
@@ -42,11 +43,11 @@ def pack_missing_pages(pack: dict | None, book: dict | None, skip=frozenset()) -
 
 
 def waived() -> str:
-    return os.environ.get("GUJI_ZERO_PAGE_WAIVE", "").strip()
+    return _waive.reason("zero_page_waive")
 
 
 def message(book: str, pages: dict[int, list[tuple[str, str]]], what: str) -> str:
     ps = sorted(pages)
     ex = "、".join(f"{a}{c}" for a, c in pages[ps[0]][:3])
     return (f"{book}：{what} {len(ps)} 页 {ps[:12]}（例 {ex}）——整页真字不许清零。重复半叶等本不出正文的页要登记册配置 text_skip_pages；"
-            f"确要清空设 GUJI_ZERO_PAGE_WAIVE=<理由> 再落")
+            f"确要清空设 --waive zero_page_waive=<理由> 再落")

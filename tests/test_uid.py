@@ -814,7 +814,6 @@ def test_sync_blocks_pack_that_retires_existing_u(fb, monkeypatch):
     """12-22 康熙 03：旧 main 包（叠圈格并成单格）去 sync，会让较新切分里已有的号并掉／消失 → 停下，什么都不写不推；放行口 allow_retire。"""
     from guji_manager.uid import promote
     monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
-    monkeypatch.delenv("GUJI_UID_SYNC_ALLOW_RETIRE", raising=False)
     MAINL = {"v": "Lnew"}
     calls = []
     monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: MAINL["v"])   # 12-22 起推库的 sync 要核标签＝现行 main 包：新旧两个包各自当 main 时轮流设
@@ -947,6 +946,22 @@ def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
     assert len(Ledger.load(B).lines) == n
     monkeypatch.setenv("GUJI_UID_SKIP_RETIRED_CHECK", "1")        # 逃生口
     assert uid.advance(B, FakeStore(), booktext=None)["entered"] == 1
+
+
+def test_advance_revive_passes_when_book_text_confirmed_absent(fb, monkeypatch):
+    """12-27 全上古 001：load 返回 None＝确认没有这册（新书），作废号只看账，不该停；读不到（抛异常）才停。"""
+    from guji_manager.uid import booktext as BT
+    _revive_scenario(fb, monkeypatch)
+    monkeypatch.setattr(BT, "load", lambda *a, **k: None)
+    monkeypatch.setattr(BT, "required", lambda led: False)
+    assert uid.advance(B, FakeStore())["entered"] == 1
+
+
+def test_check_revive_absent_unit():
+    from guji_manager.uid.booktext import ReviveInRetired, check_revive
+    check_revive("x", [5], None, absent=True)
+    with pytest.raises(ReviveInRetired, match="读不到 book-text"):
+        check_revive("x", [5], None)
 
 
 def test_check_revive_unit():
@@ -1240,8 +1255,11 @@ def test_advance_skips_blank_page_without_ledger(fb, monkeypatch):
     assert r["blank_pages"] == [1] and r["entered"] == 2
     led = uid.Ledger.load("volQ")
     assert led.page(1) is None and led.page(2) is not None and led.page(3) is not None
-    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")
-    assert uid.advance("volQ", FakeStore(), booktext=None, src="promote")["entered"] == 1
+    uid.advance("volQ", FakeStore(), booktext=None, src="promote", force=True)        # force 才越过空白页闸
+    assert uid.Ledger.load("volQ").page(1) is not None
+    monkeypatch.setenv("GUJI_UID_BLANK_GATE", "0")              # 旧开关：设了就报错
+    with pytest.raises(SystemExit):
+        uid.advance("volQ", FakeStore(), booktext=None, src="promote")
 
 
 def test_retire_pages_marks_gone_keeps_sha_and_blocks_in_use(fb):

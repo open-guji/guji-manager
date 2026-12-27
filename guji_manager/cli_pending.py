@@ -25,6 +25,7 @@
 条目文件在数据目录 `feedback/lists/pending/<书>/<章>.items.jsonl`（只追加），随 `guji db sync` 进中心库。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import argparse
 import json
@@ -55,6 +56,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--by", default=None, help="谁改的（缺省 GUJI_ACTOR）")
     p.add_argument("--note", default=None, help="add：卡片头说明")
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
+    p.add_argument("--reopen-reason", default=None, help="add：该格已有人裁时重开 ask_again 复审卡必填——写清为什么现在要再问（新依据）；会写到卡面「您已选过X，现因Y请复看」。没有新依据就别开，已有人裁的格默认拦下（GM4 12-27：12-25 后新开 recheck 里 279 张落在已有人裁格上）")
     p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="add --recheck 必填：开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看，对账不自动关）")
     p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
                    help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
@@ -252,7 +254,7 @@ def _human_for_reopen(a, ws, store, us: dict) -> dict:
     """重开复审卡（--recheck，或同格有过落定旧条目会自动标复审）时取这些格的现行人裁字，候选里要带上它（SJ 12-25）。
     读不到（查库失败、认不出中心库工作区）＝不许重开：不带人裁字的候选一点就盖掉人裁。普通新卡不查。"""
     cells = [r for r in a.refs if a.recheck or any(x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed") for x in store.items.values())]
-    if not cells or getattr(a, "dry_run", False):
+    if not cells:
         return {}
     u_of = [us.get(P.norm_cell(r)) for r in cells]
     u_of = [u for u in u_of if u is not None]
@@ -267,6 +269,103 @@ def _human_for_reopen(a, ws, store, us: dict) -> dict:
         return human_chars_by_u(wsid, u_of, getattr(a, "book", None))
     except Exception as e:  # noqa: BLE001
         sys.exit(f"✗ 读不到这些格的现行人裁字（{type(e).__name__}: {e}），不重开复审卡：不带人裁字的候选一点就会盖掉人裁；查好再重开")
+
+
+_KIND_ZH = {"confirm": "选定", "unrec": "认不出", "damaged": "坏字", "nochar_ack": "无字", "not_a_char": "非字",
+            "seg_defect": "切分错", "figure": "图形"}
+
+
+def _prior_answers(a, ws, store, us: dict) -> dict:
+    """{u: 最新一条作答}：该册这些格有没有人答过（用户本人／编辑；含认不出、坏字、无字、非字、切分错、图形，及用户本人账号的读者票）。
+    只在重开 ask_again 复审卡时查；查不到（读库出错、认不出中心库工作区）＝不许重开（宁缺勿盖）。公用查法见 review/answers.py（书＋册＋u）。"""
+    if not (getattr(a, "recheck", False) and getattr(a, "recheck_intent", None) == "ask_again") or not getattr(a, "book", None) or not ws:
+        return {}
+    u_of = sorted({u for u in (us.get(P.norm_cell(r)) for r in a.refs) if u is not None})
+    if not u_of:
+        return {}
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        got = answers_by_u(wsid, a.book, u_of, lambda sql: _http_query(sql, []))
+        return {u: answered(d) for u, d in got.items() if answered(d)}
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"✗ 读不到这些格有没有人答过（{type(e).__name__}: {e}），不重开复审卡；查好再重开")
+
+
+def _plain_add_settled(a, ws, us: dict) -> tuple[dict, set]:
+    """普通卡（没标复审）开在「同格有过落定决定」的格上，网站读口会藏起它（Web 12-24），开着却没人看得到（12-27 史記 4、脉经 1 张只有旧 AI 裁定）。
+    返回 ({u: 人／用户本人最新作答}, {有 AI 级落定行的 u})：前者要拦（别开看不见的卡），后者自动标复审。
+    读不到中心库／认不出工作区＝不查并提示（不挡手工挂卡；只有已答的才拦）。"""
+    book = getattr(a, "book", None)
+    if not book or not ws:
+        return {}, set()
+    u_all = sorted({u for u in (us.get(P.norm_cell(r)) for r in a.refs) if u is not None})
+    if not u_all:
+        return {}, set()
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import ai_settled_us, answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            return {}, set()
+        run = lambda sql: _http_query(sql, [])  # noqa: E731
+        got = answers_by_u(wsid, book, u_all, run)
+        return {u: answered(d) for u, d in got.items() if answered(d)}, ai_settled_us(wsid, book, u_all, run)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 读不到这些格有没有落定决定（{type(e).__name__}: {e}）：没检查普通卡会不会被网站藏起，开完请自己核（guji pending visible）", file=sys.stderr)
+        return {}, set()
+
+
+def _prior_label(ans: dict) -> str:
+    z = _KIND_ZH.get(ans.get("kind"), ans.get("kind") or "?")
+    return f"「{ans['value']}」" if ans.get("kind") == "confirm" and ans.get("value") else z
+
+
+def _reopen_blocked(a, us: dict, prior: dict) -> str:
+    """已有人答过（用户本人／编辑，任何 kind）的格，重开 ask_again 复审卡必须写 --reopen-reason，否则拦下。
+    verify_landed（只核对落没落、不请人再选）不拦；「请选定」「对账」等程序化开卡不走这条命令。"""
+    if not prior or getattr(a, "recheck_intent", None) != "ask_again" or getattr(a, "reopen_reason", None):
+        return ""
+    hit = [f"{r}（已答：{_prior_label(prior[us[P.norm_cell(r)]])}）" for r in a.refs
+           if us.get(P.norm_cell(r)) is not None and us[P.norm_cell(r)] in prior]
+    if not hit:
+        return ""
+    return (f"✗ 这些格已有人答过，不能直接重开 ask_again 复审卡：{'；'.join(hit[:8])}{' …共%d格' % len(hit) if len(hit) > 8 else ''}。"
+            "有新依据就加 --reopen-reason \"为什么现在要再问\"（卡面会写「您已答过X，现因Y请复看」）；没有就别开。只想核对落没落用 --recheck-intent verify_landed。")
+
+
+def _restore_blocked(a, ws, store) -> str:
+    """`pending restore`：把撤下的卡放回网站，同样不许落在用户已答的格上（12-24～26 ZM 的自动放行脚本就是用 withdraw＋restore
+    把用户答过「无字」的格一遍遍重挂；12-27 ZM-切分线补）。有新依据加 --reopen-reason。读库出错＝拦。"""
+    if getattr(a, "reopen_reason", None) or not getattr(a, "book", None) or not ws:
+        return ""
+    cell_u: dict[str, int] = {}
+    for r in a.refs:
+        it = store.items.get(r) or next((x for x in store.items.values() if x["cell"] == P.norm_cell(r)), None)
+        if it is not None and it.get("u") is not None:
+            cell_u[r] = int(it["u"])
+    if not cell_u:
+        return ""
+    try:
+        from ._cv import central_marker
+        from .char_track import _http_query
+        from .review.answers import answers_by_u, answered
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            raise RuntimeError("认不出中心库工作区")
+        got = answers_by_u(wsid, a.book, sorted(set(cell_u.values())), lambda sql: _http_query(sql, []))
+    except Exception as e:  # noqa: BLE001
+        return f"✗ 读不到这些格有没有人答过（{type(e).__name__}: {e}），不放回待审；查好再放"
+    hit = [f"{r}（已答：{_prior_label(answered(got[u]))}）" for r, u in cell_u.items() if u in got and answered(got[u])]
+    if not hit:
+        return ""
+    return (f"✗ 这些格已有人答过，不能放回网站待审：{'；'.join(hit[:8])}{' …共%d格' % len(hit) if len(hit) > 8 else ''}。"
+            "有新依据（换了更清楚的图、修了切分）才加 --reopen-reason \"为什么现在要再问\"。")
 
 
 def _attach_cands_to_added(a, store, done: list[dict], by, human: dict | None = None) -> None:
@@ -400,7 +499,7 @@ def _frame_added(a, ws, store, done, us, by) -> None:
     按 u 取现行切分的框（同 land 的 frames_of／item_reframe），取不到的格不写、不猜；只加顶层字段，不动 doc、状态、卡号。
     `GUJI_ITEM_BOX=0` 关。"""
     import os
-    if os.environ.get("GUJI_ITEM_BOX", "1") == "0" or not getattr(a, "book", None):
+    if not _waive.refuse_off("GUJI_ITEM_BOX") or not getattr(a, "book", None):
         return
     try:
         from .land import frames_of
@@ -589,6 +688,9 @@ def cmd_pending(a) -> int:
         if act == "withdraw":
             done = [store.withdraw(r, by=by, why=a.why) for r in a.refs]
         elif act == "restore":
+            _rb = _restore_blocked(a, ws, store)
+            if _rb:
+                sys.exit(_rb)
             done = [store.restore(r, by=by, why=a.why) for r in a.refs]
         elif act == "note":
             if len(a.refs) != 2:
@@ -626,6 +728,15 @@ def cmd_pending(a) -> int:
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             human_now = _human_for_reopen(a, ws, store, us)
+            prior = _prior_answers(a, ws, store, us)
+            _blocked = _reopen_blocked(a, us, prior)
+            if _blocked:
+                sys.exit(_blocked)
+            _plain_ans, _plain_ai = ({}, set()) if doc.get("recheck") else _plain_add_settled(a, ws, us)
+            _hid = [r for r in a.refs if us.get(P.norm_cell(r)) in _plain_ans]
+            if _hid:
+                sys.exit(f"✗ 这些格已有人答过，普通卡开了网站也不显示（读口把有落定决定的普通卡藏起）：{'；'.join(_hid[:8])}{' …共%d格' % len(_hid) if len(_hid) > 8 else ''}。"
+                         "有新依据要再问：--recheck --recheck-intent ask_again --reopen-reason \"为什么现在要再问\"；没有就别开。")
             done = []
             no_alt = []
             for r in a.refs:
@@ -635,6 +746,14 @@ def cmd_pending(a) -> int:
                     d["recheck"] = True
                     d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
                     print(f"ⓘ {r} 同格有过落定的旧条目，自动标复审（ask_again），网站才会显示", file=sys.stderr)
+                if not d.get("recheck") and us.get(P.norm_cell(r)) in _plain_ai:      # 只有旧 AI 级落定：普通卡网站不显示，自动标复审（12-27，进 0.8.198）
+                    d["recheck"] = True
+                    d["recheck_intent"] = d.get("recheck_intent") or "ask_again"
+                    print(f"ⓘ {r} 同格有 AI 级的旧落定决定，普通卡网站不显示，自动标复审（ask_again）", file=sys.stderr)
+                _pa = prior.get(us.get(P.norm_cell(r)))
+                if _pa and getattr(a, "reopen_reason", None):          # 卡面写明已答和重开理由（GM4 12-27）
+                    d["reopen_prior"] = {"kind": _pa.get("kind"), "value": _pa.get("value"), "ts": _pa.get("ts"), "reason": a.reopen_reason.strip()}
+                    d["note"] = f"您已答过{_prior_label(_pa)}，现因：{a.reopen_reason.strip()}，请复看" + (f"｜{d['note']}" if d.get("note") else "")
                 alt = _alt_from_products(ws, a.book, r, u=us.get(P.norm_cell(r))) if getattr(a, "book", None) and ws else None
                 if alt:
                     d["alt"] = alt
@@ -673,7 +792,7 @@ def cmd_pending(a) -> int:
                 if _w:
                     _held.append(f"{_it.get('cell')}：{_w}")
             if _held:
-                raise SystemExit("✗ 停落名单拦住，这些卡不关（页核过、名单行撤掉后再关）：" + "；".join(_held[:10]))
+                raise SystemExit(_held_message(_held))
             done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
@@ -687,6 +806,20 @@ def cmd_pending(a) -> int:
     store.save()
     _publish(a, ws, chapter, data)
     return 0
+
+
+def _held_message(held: list[str]) -> str:
+    """关卡被停落名单闸拦下的提示。「格在名单里」和「名单读不到」是两回事（12-27 汉书线 gh 没权限取不到名单，却被告知要撤名单行）：
+    前者要页核过、名单行撤掉才能关；后者什么也别撤，换到能读 manager dev 名单的环境（gh 对 open-guji/guji-manager 有读权限）再关。读不到仍然拦。"""
+    listed = [h for h in held if "在停落名单" in h]
+    unread = [h for h in held if h not in listed]
+    parts = []
+    if listed:
+        parts.append("✗ 这些格在停落名单里，卡不关（页核过、名单行撤掉后再关）：" + "；".join(listed[:10]))
+    if unread:
+        parts.append("✗ 停落名单没读到，所以这些卡不关（宁缺勿盖；不是说它们在名单里，**不要去撤名单行**）：" + "；".join(unread[:10])
+                     + "。换到 gh 能读 open-guji/guji-manager 的环境重跑（或设好 GUJI_LAND_STOP_DIR 指向最新名单目录）。")
+    return "\n".join(parts)
 
 
 def _readers(a, store, ws, chapter, data, text_id, by) -> int:

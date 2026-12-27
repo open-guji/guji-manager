@@ -236,7 +236,7 @@ def promote_hints(book: str, label: str, ws: str | None) -> list[str]:
 
 
 def auto_land_held(ws: str | None) -> str | None:
-    """工作区在「标 main 不自动 land」暂缓表里就返回原因（config/auto_land_hold.json；GUJI_AUTO_LAND_HOLD=ws,-ws 临时加／放行）。"""
+    """工作区在「标 main 不自动 land」暂缓表里就返回原因（书性质表＋规则表（行为 land.auto_hold））。"""
     import json
     from pathlib import Path
     wid = ""
@@ -248,15 +248,20 @@ def auto_land_held(ws: str | None) -> str | None:
             wid = Path(ws).name
     hold: dict = {}
     try:
-        hold = dict(json.loads((Path(__file__).parent / "config" / "auto_land_hold.json").read_text(encoding="utf-8")).get("hold") or {})
+        from . import book_policy
+        books, rules = book_policy.load()
+        for bid, bk in books.items():
+            r = book_policy._eval(bk, rules)[0].get("land.auto_hold")
+            if r:
+                hold[bid] = r
+        from . import account_registry
+        for bid, r in account_registry.holds("auto_land_hold").items():     # 换包暂停（12-27 起由账校准登记表给出，不再走性质表 swap.state）
+            hold[bid] = r
     except (OSError, ValueError) as e:
-        # 暂缓表读不到（安装包缺 config/auto_land_hold.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
-        return f"config/auto_land_hold.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
-    for tok in filter(None, (t.strip() for t in os.environ.get("GUJI_AUTO_LAND_HOLD", "").split(","))):
-        if tok.startswith("-"):
-            hold.pop(tok[1:], None)
-        else:
-            hold[tok] = "GUJI_AUTO_LAND_HOLD"
+        # 暂缓表读不到（安装包缺 config/book_traits.json／book_rules.json 就会这样，SGW 12-25）不能当「没有暂缓」放过：一律不自动 land
+        return f"config/book_traits.json／book_rules.json 读不到（{type(e).__name__}）：暂缓表读不到就不自动 land（装包缺文件？）"
+    if os.environ.get("GUJI_AUTO_LAND_HOLD") is not None:
+        raise SystemExit("GUJI_AUTO_LAND_HOLD 已取消：暂缓只由性质表／账校准登记表决定（要放行请改登记表）")
     if wid in hold:
         return hold[wid]
     # 按发布状态判：书文仓里没有这本书的目录＝没发布过（全上古文 GUJI-862 就是不推 book-text），缺省不自动 land；
@@ -288,7 +293,7 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
             return
         why = auto_land_held(ws)
         if why:
-            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑，或设 GUJI_AUTO_LAND_HOLD=-<工作区号> 放行）")
+            print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑）")
             return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
@@ -369,9 +374,9 @@ def landed_pack(vol: str, ws: str) -> str | None:
 
 def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dict, write_env: dict, *, fetch: bool, rc: int) -> int:
     """根治 12-20 史記 30 册：条目对账（land）不碰 book-text 的 cord，标 main 后 book-text 一直停在旧包的框、没人发现。
-    这里补上：book-text 与 ★main 包不是同一切分就自动换包（0.x 推 dev，1.x 只报）；换不了的写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。
-    ``GUJI_AUTO_SWAP_TEXT=0`` 关闭。永远不抛。"""
-    if os.environ.get("GUJI_AUTO_SWAP_TEXT", "1") == "0" or not os.path.isdir(c["book_text"]):
+    这里补上：book-text 与 ★main 包不是同一切分就**只干跑报告**（12-27 起不自动真换；真换用 `guji swap main-audit --fix-text`）：
+    写 reports/<册>/_land/text_gap.json 并打 ⚠，返回 5。永远不抛。"""
+    if not os.path.isdir(c["book_text"]):
         return rc
     try:
         from .snap.importer import products_root_for
@@ -385,7 +390,7 @@ def _text_follow(vol: str, ws: str, bid: str, label: str, c: dict, read_env: dic
                 pass
             if have != label:
                 subprocess.run([*GUJI, "products", "pack", "fetch", vol, "--label", label, "-w", ws, "--force"], env=read_env, capture_output=True)
-        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident)
+        res = sync_text(vol, ws, bid, Path(c["book_text"]), label, write_env, guji=GUJI, ident=ident, apply=False)
     except Exception as e:  # noqa: BLE001
         res = {"status": "blocked", "why": f"对账换包异常：{e}"}
     print(f"{vol}: book-text 对账 {res['status']} {res['why']}".rstrip())

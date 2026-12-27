@@ -78,7 +78,7 @@ def read_cells(path: Path) -> list[dict]:
 
 def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
-                 human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False) -> tuple[list, list[str]]:
+                 human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False, policy: dict | None = None) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
 
     ``human_by``（2026-12-01，CV0／GM2 定，同 cv #2412 `RulingStore.put(human_by=)`）：这批字其实是**人**判的
@@ -126,6 +126,22 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
                                                          **({"src": w.src} if getattr(w, "src", None) else {})},
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other and why_gate is None,
                    "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {}), **second}
+        from . import prov as _prov      # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改）
+        if human_by:
+            _srcs, _by, _blind, _view = [_prov.src("human", None if other else r["char"], indep=True)], "human", False, "image"
+        elif wenyi_2lu:
+            _srcs, _by, _blind, _view = [_prov.src("wenyi", None if other else r["char"], indep=True, conf=r["conf"])], "model", True, "text"
+        elif r.get("vis"):
+            _srcs = [_prov.src("wenyi", r["char"], indep=True, conf=r["conf"]), _prov.src("vision", r["vis"], indep=False, conf=r["vis_conf"])]
+            _by, _blind, _view = "model", True, "both"
+        else:
+            _srcs, _by, _blind, _view = [_prov.src("wenyi", None if other else r["char"], indep=True, conf=r["conf"])], "model", None, "text"
+        if ref and ref == r["char"]:
+            _srcs.append(_prov.src("ref_same", ref, indep=False))
+        if r.get("machine") and r.get("machine") == r["char"]:
+            _srcs.append(_prov.src("machine_top", r["char"], indep=False))
+        payload["prov"] = _prov.build_prov(_srcs, by=_by, blind=_blind, view=_view, paths=len(payload.get("ab") or []) or 1,
+                                           cands=[r.get("cand"), r.get("machine"), ref], reviewer=str(human_by) if human_by else None, policy=policy)
         payload.update((anchors or {}).get(r["id"]) or {})      # 格锚点：cells_sha（写裁定这一刻的产物戳）＋ref（裁定键长期方案③）
         if human_by:
             payload["level"], payload["by"] = "human", str(human_by)

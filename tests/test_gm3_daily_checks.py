@@ -1,0 +1,158 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "dianjiao"))
+import gm3_daily_checks as D  # noqa: E402
+from guji_manager import prov as P  # noqa: E402
+
+TS = "2026-12-27T00:00:00Z"
+
+
+def test_fake_human_new_vs_old():
+    rows = [{"kind": "confirm", "level": "human", "submitted_by": "claude-x", "u": 1, "book": "01", "ts": "2026-12-01T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "submitted_by": "claude-x", "u": 2, "book": "01", "ts": "2026-12-26T00:00:00Z"},
+            {"kind": "confirm", "level": "human", "submitted_by": "sheldon", "u": 3, "book": "01", "ts": "2026-12-26T00:00:00Z"}]
+    a, b = D.fake_human("w", rows, TS)
+    assert a["value"] == 2 and b["value"] == 1
+
+
+def test_u_integrity_book_mismatch():
+    rows = [{"u": 1, "book": "02", "cell_key": "02:1:1:1"}, {"u": 2, "book": "03", "cell_key": "02:1:1:2"}, {"u": 1, "book": "03", "cell_key": "03:1:1:1"}]
+    a, b = D.u_integrity("w", rows, TS)
+    assert a["value"] == 1 and b["value"] == 1
+
+
+def test_human_conservation():
+    cur, prev = {"1|1"}, {"1|1", "1|2", "1|3"}
+    r = D.human_conservation("w", cur, prev, {"1|3"}, TS)[1]
+    assert r["value"] == 1 and r["detail"]["cells"] == ["1|2"]
+    r0 = D.human_conservation("w", cur, None, set(), TS)[1]
+    assert r0["value"] is None and r0["quality"] == "MISSING"
+
+
+def test_prov_missing_and_check():
+    good = P.build_prov([P.src("wenyi", "已", indep=True)], by="model", blind=None, view="text", cands="己已巳")
+    assert P.check_prov(good) == []
+    assert P.check_prov({"v": 1, "src": [{"k": "wenyi"}], "review": {"by": "model", "view": "text"}})   # 缺 indep、缺 blind
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "已", "ts": "2026-12-28T00:00:00Z", "extra": {"batch": "b", **({"prov": good} if i < 3 else {})}} for i in range(10)]
+    r = D.prov_missing("w", rows, "2026-12-27", TS)[0]
+    assert r["value"] == 0.7 and r["detail"]["missing"] == 7
+    assert D.prov_missing("w", rows, None, TS)[0]["value"] is None
+
+
+def test_void_archive_parses_json_extra():
+    v = [{"row": {"kind": "confirm", "level": "ai", "batch": "b", "u": 1, "book": "01", "extra": '{"batch": "b"}'}, "restored_at": None},
+         {"row": {"kind": "confirm", "level": "ai", "batch": "c", "u": 2, "book": "01", "extra": "{}"}, "restored_at": "2026-12-27"}]
+    assert len(D.void_archive(v)) == 1
+
+
+def test_scada_watch_stale_and_ok():
+    import scada_watch as W
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc)
+    f = lambda t, c: {"status": "completed", "conclusion": c, "created_at": t, "updated_at": t}
+    bad = [f("2026-12-27T07:00:00Z", "failure"), f("2026-12-27T06:00:00Z", "failure"), f("2026-12-25T12:00:00Z", "success")]
+    e = W.evaluate(bad, now)
+    assert e["stale"] and e["streak"] == 2 and e["age_h"] > 40
+    ok = [f("2026-12-27T07:30:00Z", "success")]
+    assert not W.evaluate(ok, now)["stale"]
+    assert W.evaluate([], now)["stale"]
+
+
+def test_prov_reaches_decision_row_extra_and_cands_flatten():
+    """payload.prov 经 cv event_dict_to_row 落在决定行 extra.prov（payload 里非搬移键都进 extra 顶层）；候选串展平成单字。"""
+    from guji_manager.feedback import majority as M
+    from open_guji_cv.core.decision_rows import event_dict_to_row
+    row = {"cell": "01:1:1:1", "u": 5, "group": "g", "ref": "已", "machine": "已", "cand": "己已巳", "ctx": {"left": "甲", "right": "乙"}}
+    ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=1, release=True)
+    r = event_dict_to_row(ev.model_dump() if hasattr(ev, "model_dump") else ev.dict(), "w")
+    p = r["extra"]["prov"]
+    assert P.check_prov(p) == [] and p["cands"] == ["己", "已", "巳"]
+
+
+def test_scada_watch_manifest_age_and_heartbeat():
+    import scada_watch as W
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc)
+    assert W.manifest_age(now, "k", fetch=lambda: {"generated_at": "2026-12-27T04:00:00Z"}) == 4.0
+    assert W.manifest_age(now, "k", fetch=lambda: 1 / 0) is None
+    ev = {"age_h": 0.1, "streak": 0, "stale": False, "last_success": "x", "last_run": "x"}
+    tags = [r["tag"] for r in W.rows(ev, "2026-12-27T08:00:00Z", {}, 4.0)]
+    assert "SYS.SCADA.ALL.GM3W.MANIFEST_AGE_H" in tags and "SYS.SCADA.ALL.GM3W.WATCH_HEARTBEAT" in tags
+
+
+def test_gold_excluded_only_unproven_model_tier_rows():
+    from guji_manager.human_prov import gold_excluded as G
+    base = {"level": "human", "kind": "confirm", "batch": "b", "note": "", "source": ""}
+    assert G({**base, "submitted_by": "sheldon"}) is None                       # 真人账号不动
+    assert G({**base, "submitted_by": "claude-A24", "note": "sheldon 10-24 看图确认"}).startswith("A2")   # 文字声称，无消息号
+    assert G({**base, "submitted_by": "claude-A24", "note": "用户批准 cmsg_01ABCDEFGH"}) is None            # 有消息号
+    assert G({**base, "submitted_by": "model", "batch": "H-mojibake-fix-1"}).startswith("M")
+    assert G({**base, "submitted_by": "claude-newchar-review", "extra": {"via": "newchar_review"}}).startswith("P")
+    assert G({**base, "submitted_by": "model"}).startswith("U")
+    assert G({**base, "level": "ai", "submitted_by": "model"}) is None          # 只管 human 行
+
+
+def test_land_due_only_drops_unreviewed_and_diff(monkeypatch):
+    import gm3_metrics_nightly as nt
+    import guji_manager.ai_hold as H
+    monkeypatch.setattr(H, "held_vols", lambda ws: set())
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: b == "ok")
+    import guji_manager.ops.ai_gap_daily as G
+    monkeypatch.setattr(G, "_stop", lambda ws: (set(), set()))
+    g = lambda why, b: {"cell_key": "01:5:1:1", "u": 1, "why": why, "batch": b}
+    vols = {"01": {"gaps": [g("blank_fill_ok", "ok"), g("blank_fill_ok", "no"), g("diff_other", "ok")], "landed_ids": []}}
+    out, dropped = nt.due_only("w", vols)
+    assert len(out["01"]["gaps"]) == 1 and dropped == 2
+
+
+def test_gold_excluded_nonclick_table():
+    from guji_manager import human_prov as H
+    H._NC = {("w", "1", "9", "zizhai/kan-merge"): "只有整批同意·用户定规则"}
+    try:
+        row = {"ws": "w", "book": "001", "u": 9, "level": "human", "submitted_by": "zizhai/kan-merge"}
+        assert H.gold_excluded(row).startswith("N")
+        assert H.gold_excluded({**row, "u": 10}) is None
+    finally:
+        H._NC = None
+
+
+def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
+    import sys, types
+    import gm3_metrics_nightly as N
+    g = lambda u, why, tier="本人", ts="2026-12-01T00:00:00Z": {"u": u, "cell_key": f"01:1:1:{u}", "human": "王", "text": "玉", "why": why, "tier": tier, "ts": ts}
+    fake = {"vols": {"01": {"tier_本人": 5, "gaps": [g(1, "diff_later_ai"), g(2, "diff_pos_mismatch"), g(3, "diff_other", "不明"), g(4, "diff_other")]}}}
+    mod = types.ModuleType("guji_manager.decision_ai_gap")
+    mod.human_census = lambda ws, root=None: fake
+    mod.human_tier = lambda r: "本人"
+    monkeypatch.setitem(sys.modules, "guji_manager.decision_ai_gap", mod)
+    dcm = types.ModuleType("guji_manager.decisions_client")
+    dcm.DecisionsClient = lambda: None
+    monkeypatch.setitem(sys.modules, "guji_manager.decisions_client", dcm)
+    later = [{"book": "01", "u": 4, "kind": "unrec", "ts": "2026-12-26T00:00:00Z", "submitted_by": "sheldon"}]
+    monkeypatch.setattr(N, "pull_human_all", lambda c, ws, sleep_s=0: later)
+    out = N.user_ruling_rows("w", "2026-12-27T00:00:00Z", Path("."))
+    assert out[0]["value"] == 1 and out[1]["value"] == 1 and out[0]["n"] == 5     # u1 被 AI 盖；u2 错位、u3 非本人、u4 后有 unrec 都不算
+    assert out[0]["detail"]["skipped"]["pos_mismatch"] == 1
+
+
+def test_user_ruling_known_splits_list_and_keys_by_ws_vol_u(monkeypatch):
+    import sys, types
+    import gm3_metrics_nightly as N
+    rows = [{"机制": "user_ruling_known", "ws": "w1", "覆盖对象": "020:16526,020:17506, 20:18063", "到期": "2999-01-01", "键": "EX-1", "原因": "x"},
+            {"机制": "user_ruling_known", "ws": "w2", "覆盖对象": "104:9749", "到期": "2999-01-01", "键": "EX-2", "原因": "x"},
+            {"机制": "user_ruling_known", "ws": "w1", "覆盖对象": "104:1", "到期": "2000-01-01", "键": "EX-3", "原因": "过期"}]
+    ar = types.ModuleType("guji_manager.account_registry")
+    ar.mechanisms = lambda: rows
+    monkeypatch.setitem(sys.modules, "guji_manager.account_registry", ar)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "account_registry", ar, raising=False)
+    k = N.user_ruling_known("w1")
+    assert set(k) == {("20", "16526"), ("20", "17506"), ("20", "18063")}      # 拆列表、册去前导 0、按 ws 分开、过期不算
+    assert ("104", "9749") not in k and set(N.user_ruling_known("w2")) == {("104", "9749")}
+
+
+def test_whole_batch_not_gold_not_owner_click():
+    from guji_manager import human_prov as H
+    r = {"level": "human", "submitted_by": "anon:sheldon", "batch": "H-ZM-artifact-fgh-1225b", "extra": {}}
+    assert H.gold_excluded(r).startswith("W")
+    assert H.gold_excluded({**r, "batch": "H-other"}) is None

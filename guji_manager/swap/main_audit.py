@@ -78,7 +78,7 @@ def book_text_version(book_text: Path, text_id: str, ch: str) -> str:
     return str(idx.get("text_version") or "")
 
 
-def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env: dict, *, guji: list[str], ident, push: bool = True) -> dict:
+def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env: dict, *, guji: list[str], ident, push: bool = True, apply: bool = True) -> dict:
     """★ main 包已取到本机、book-text 的 cord 与它不是同一切分时：出导出（guji land --text，只读不写库）→ ``swap book-text --push``。
     只自动做 0.x 册（1.x 改已发布文本要人点头，只报）。返回 {status, why}：synced／skipped-1x／blocked／ok（本来就一致）。
     永远不抛。标 main 后钩子（online_lists.follow_main）与 ``swap main-audit --fix-text`` 共用；
@@ -107,6 +107,8 @@ def sync_text(vol: str, ws: str, text_id: str, book_text: Path, label: str, env:
         if not cmp["bad_pages"]:
             return {"status": "ok", "why": ""}
         gap = f"{len(cmp['bad_pages'])} 页 {cmp['bad_cells']} 格（页 {','.join(map(str, cmp['bad_pages'][:12]))}）"
+        if not apply:       # 12-27：标 main 后钩子只干跑报告，不真换（真换包必须先干跑、两边核过，手动 swap main-audit --fix-text）
+            return {"status": "gap-dry", "why": f"book-text 落后 main {label}：{gap}；钩子只报告不真换"}
         ver = book_text_version(book_text, text_id, ch or vol)
         if ver and ver.split(".")[0] not in ("0", ""):
             return {"status": "skipped-1x", "why": f"册已 {ver}，换包要人点头（1.x）；book-text 落后 main {label}：{gap}"}

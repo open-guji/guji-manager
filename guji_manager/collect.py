@@ -42,6 +42,8 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 ``guji collect --books vol20 -w <工作区> --book-text <book-text 检出> [--reviewer sheldon] [--batch <早先人裁批次> …]``
 """
 from __future__ import annotations
+from . import waive as _waive
+from guji_manager import resources as _res
 from .products_io import decide_page_dir
 from .products_io import decide_pages, layer
 
@@ -67,6 +69,15 @@ STEPS = ("pull", "draft", "write", "book-text", "resolve", "sync", "publish", "v
 
 # ───────────────────────── 纯函数（可测） ─────────────────────────
 
+def _covered_or_unreadable(text_id) -> bool:
+    """停落名单核对出错时，这本书算不算「受名单约束」（性质 uid.stable=有移位页）；性质表读不到＝算（宁停勿落）。"""
+    try:
+        from . import book_policy
+        return text_id in book_policy.books_where("land_stop.covered")
+    except (OSError, ValueError):
+        return True
+
+
 def _cells(char: dict) -> dict[str, dict]:
     return {x["a"]: x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
 
@@ -81,6 +92,17 @@ def ai_basis_of_src(src) -> str:
     """AI 来源标签 → 依据类别（给 ai_overwrite_hold）。「AI文意/」前缀只由收单自己的文意裁定路径生成（按组、按格、改版重键三处），
     才算文意；别的 AI 来源、写成「AI文意」没带斜杠的、读不出的，一律按看图从严（12-24 CV0：读不到依据就按只看图）。"""
     return "wenyi" if str(src).startswith("AI文意/") else "vision"
+
+
+def collect_readback(vdir, ch: str, plan: dict, want: dict, same) -> dict:
+    """收单落字读回（C9，照 land-web 14fbe1aa）：①账平：定字格数＝计划各类之和（对不上＝静默丢格）；
+    ②落完重读 book-text 的 char.json，逐格核「现字＝要落的字」。只读，不改任何东西；结果写进 info 并落盘，由调用方决定怎么报。"""
+    from .readback import readback_text
+    acc = {k: len(v) for k, v in plan.items()}
+    unacc = len(want) - sum(acc.values())
+    rb = readback_text(Path(vdir), ".", ch, list(plan.get("apply") or []), same)
+    return {"want": len(want), "accounted": acc, "unaccounted": unacc, "balanced": unacc == 0,
+            "text": {"n": rb["n"], "ok": rb["ok"], "bad": [list(b) for b in rb["bad"][:50]]}}
 
 
 def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, same=None, book: str | None = None) -> dict[str, list]:
@@ -538,13 +560,21 @@ def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
 
 
 # 机器首选质量差、ref_gap 里 AI 推翻机器首选多半是对的书：不套 ref_gap 推翻硬拦（SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；
-# 全唐文人裁回放则 6/6 错，所以不能一刀切）。暂定史記；用环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id）追加
-REF_GAP_OVERTURN_OK_BOOKS = {"988g3f0wsu", "史記"}
+# 全唐文人裁回放则 6/6 错，所以不能一刀切）。12-27 起由书性质 machine.top_quality=差 ＋规则 R-ref-gap-overturn-ok 推出（原写死「史記」）；
+# 环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id 或书名）仍可追加。
+def _overturn_ok_books() -> set:
+    try:
+        from . import book_policy
+        ids = set(book_policy.books_where("ref_gap.overturn_ok"))
+        nm = {n for n, i in book_policy.names().items() if i in ids}
+        return ids | nm
+    except (OSError, ValueError):
+        return {"988g3f0wsu", "史記"}     # 性质表读不到：保持改写前的行为（不是放宽，也不是收紧）
 
 
 def ref_gap_overturn_hold_for(book: str | None) -> bool:
     import os
-    ok = REF_GAP_OVERTURN_OK_BOOKS | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
+    ok = _overturn_ok_books() | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
     name = _wenyi_scope(book, None)[0]      # 环境变量 GUJI_WENYI_BOOK（书名）也认，ctx_ruling 路径没传 book 时靠它
     return (book or "") not in ok and (name or "") not in ok
 
@@ -1813,9 +1843,9 @@ def collect_book(a, ws: Path, book: str) -> dict:
     """收一册；收完（不论要不要发站）把这册的出单版包解出来的目录删掉腾盘（``--keep-pack`` 留着），
     省得每册前手工 ``rm -rf _packs/*``（ZM 11-21）。
 
-    ``GUJI_ALLOW_LOST_HUMAN_BOOKS=vol01,vol20``：只对列出的册放行「丢人裁超上限」（等于这几册设
+    ``--waive allow_lost_human_books=vol01,vol20 --ticket 号``：只对列出的册放行「丢人裁超上限」（等于这几册设
     ``GUJI_ALLOW_LOST_HUMAN=1``，用户 11-23 定 vol01／vol20 可以），别的册不受影响；定时任务用它。"""
-    allow = {x.strip() for x in os.environ.get("GUJI_ALLOW_LOST_HUMAN_BOOKS", "").split(",") if x.strip()}
+    allow = {x.strip() for x in _waive.reason("allow_lost_human_books").split(",") if x.strip()}
     had = os.environ.get("GUJI_ALLOW_LOST_HUMAN")
     if book in allow:
         os.environ["GUJI_ALLOW_LOST_HUMAN"] = "1"
@@ -2231,7 +2261,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 if _held_st:
                     notes.append(f"停落名单跳过：册{book} {len(_held_st)} 格（{sorted(set(_held_st.values()))[:2]}），不写事件、不标已消费，名单行撤掉后下一趟补落：{sorted(_held_st)[:8]}")
         except Exception as e:  # noqa: BLE001
-            if text_id in {"988g89tszv", "988g25ri0x", "988g44mdch", "99k3i35yww"} and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
+            if _covered_or_unreadable(text_id) and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
                 notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
                 want = {}
         plan = plan_edits(char, want, box, same, book=book)
@@ -2288,6 +2318,15 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 (out / "book-text-问题.txt").write_text(str(r.get("why")) + "\n" + "\n".join(r.get("problems") or []), encoding="utf-8")
                 return {"status": "book-text-" + r["status"], "why": r.get("why"), "rev": rev}
             info.update(status=r["status"], commit=r.get("commit"), pr=r.get("pr"), branch=r.get("branch"))
+            try:                                   # C9：落后读回，只报不挡（报在输出、落文本读回.json 和 info["readback"]）
+                rbk = collect_readback(vdir, ch, plan, want, same)
+                info["readback"] = rbk
+                (out / "落文本读回.json").write_text(json.dumps(rbk, ensure_ascii=False, indent=1), encoding="utf-8")
+                print(f"  读回：定字 {rbk['want']} 格，账{'平' if rbk['balanced'] else '不平（差 %d）' % rbk['unaccounted']}；"
+                      f"重读 book-text {rbk['text']['ok']}/{rbk['text']['n']} 格与要落的字一致"
+                      + ("" if not rbk["text"]["bad"] else f"，不一致 {len(rbk['text']['bad'])} 格：{rbk['text']['bad'][:3]}"))
+            except Exception as e:  # noqa: BLE001
+                print(f"  读回没做成（不影响落字）：{type(e).__name__}: {str(e)[:100]}")
             if r.get("needs_review"):
                 info["needs_review"] = r["needs_review"]
                 (out / "needs_review.tsv").write_text("说明\n" + "\n".join(r["needs_review"]) + "\n", encoding="utf-8")
@@ -2602,7 +2641,7 @@ def publish_and_verify(a, ws: Path, books: list[str]) -> dict:
     todo = [b for b in books if st[b] and not st[b][1].done("publish")]
     if todo:
         t = time.time()
-        minh = float(os.environ.get("GUJI_PUBLISH_MIN_HOURS", "3"))
+        minh = _res.get("PUBLISH_MIN_HOURS")
         age = last_publish_age_hours() if minh > 0 else None
         if age is not None and age < minh:
             print(f"  网站发布节流：上次 proofing-sync 在 {age:.1f} 小时前（不足 {minh:g} 小时，CDN purge 每日配额有限）；"

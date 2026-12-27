@@ -26,6 +26,7 @@ sync 按追加合并（`datastore.workcopy`），不会冲突。
 """
 
 from __future__ import annotations
+from .. import waive as _waive
 
 import datetime as _dt
 import re
@@ -156,11 +157,11 @@ class NoUError(ValueError):
 
 def need_u(chapter: str) -> bool:
     """这一章（册）要不要求新条目必带 u：本机能找到这册的字格身份账就要求（找不到账＝没开账的册，不拦）。
-    `GUJI_ITEM_NEED_U=0` 或 `GUJI_ALLOW_PENDING_NO_U=1`（明知故犯，应急用）关；放行开的无 u 条目带记号 `no_u_override`。"""
+    `GUJI_ITEM_NEED_U=0` 或 `--waive allow_pending_no_u=1`（明知故犯，应急用）关；放行开的无 u 条目带记号 `no_u_override`。"""
     import os
     if os.environ.get("GUJI_ITEM_NEED_U", "1") == "0" or not os.environ.get("GUJI_WORKSPACE"):
         return False
-    if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+    if _waive.reason("allow_pending_no_u") not in ("", "0"):
         return False
     return has_ledger(chapter)
 
@@ -304,7 +305,7 @@ class ItemStore:
             raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji db pull --only feedback/uid/ 取账再开（本机没账、中心库有账也拦）／guji uid advance／补 u，不许无 u 写入）")
         if prev is None and fields.get("u") is None and has_ledger(self.chapter) and not need_u(self.chapter):
             import os
-            if os.environ.get("GUJI_ALLOW_PENDING_NO_U", "") not in ("", "0"):
+            if _waive.reason("allow_pending_no_u") not in ("", "0"):
                 fields = {**fields, "no_u_override": True}   # 应急放行开的无 u 条目留记号，之后好清
         base = dict(prev) if prev else {"ver": 0}
         for k in ("op", "by", "why", "at", "fp_changed", "fp_prev"):

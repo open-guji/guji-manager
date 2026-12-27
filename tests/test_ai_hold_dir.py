@@ -1,4 +1,5 @@
 """tools/dianjiao 名单读不到（安装包／旧 seed）＝拒，不当空表（GM2 12-25）。"""
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager import ai_hold, ai_hold_dir as D
@@ -62,7 +63,7 @@ def test_dev_404_means_absent_not_refuse(wheel_like, monkeypatch):
 
 def test_guard_problem_reports_missing(wheel_like, monkeypatch):
     from guji_manager import ai_hold_guard as G
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "on")
+    _waive.test_on(monkeypatch, "GUJI_AI_HOLD_GUARD")
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")
     G._cache.clear()
     assert "取不到" in (G.problem() or "")
@@ -78,18 +79,6 @@ def test_collocation_and_carve_refuse(wheel_like, monkeypatch):
         collect.collocation_conflict("甲", "乙", "丙")
     with pytest.raises(TablesUnavailable):
         collect.carve_pairs_env("脉经")
-
-
-def test_cv_floor_unreadable_returns_problem(wheel_like, monkeypatch):
-    from guji_manager.jobs import submit_light as S
-    monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")
-    monkeypatch.setattr(S, "_FLOOR_F", wheel_like / "cv_floor_by_ws.json")
-    spec = {"kind": next(iter(S.LIGHT_KINDS)), "ws_glob": "988g25ri0x-x"}
-    import inspect
-    fn = [v for k, v in vars(S).items() if callable(v) and getattr(v, "__module__", "") == S.__name__ and "floor" in k.lower() and "spec" in inspect.signature(v).parameters]
-    assert fn, "没找到下限检查函数"
-    out = fn[0](spec, "v0.12.0") if len(inspect.signature(fn[0]).parameters) >= 2 else fn[0](spec)
-    assert out is None or "读不到" in str(out)
 
 
 def test_land_web_apply_refuses_without_tables(wheel_like, monkeypatch):

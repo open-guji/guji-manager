@@ -1,4 +1,5 @@
 """AI 不改书文已有字（CV0 12-24 21:17Z／21:20Z）。"""
+from guji_manager import waive as _waive
 import pytest
 
 from guji_manager import ai_hold as H
@@ -52,8 +53,10 @@ def test_vision_channels_pass_for_different_meaning_but_not_registered_variants(
 
 
 def test_env_switch(monkeypatch):
-    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
-    assert H.ai_overwrite_hold("木", "本", "wenyi") is None and H.ai_overwrite_hold("搖", "摇", "vision") is None
+    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")                       # 一键放开已删：设了就报错，不悄悄放行也不悄悄忽略
+    import pytest
+    with pytest.raises(SystemExit):
+        H.ai_overwrite_hold("木", "本", "wenyi")
 
 
 def test_book_id_maps_to_book_name_for_partial_override():
@@ -296,7 +299,7 @@ def test_cv_hold_pair_queried_and_old_cv_tolerated(monkeypatch):
     # 注：末尾「五对在现有 are_variants 下也拦」的断言用自造的异体数据，不依赖本机 cv 的异体表版本
     """cv v0.12.32 的 is_variant_hold_pair（五对 near 白名单）：有就问，旧版 cv 没有就不报错；这五对在现有 are_variants 下也拦。"""
     import sys, types
-    monkeypatch.undo(); monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
+    monkeypatch.undo(); _waive.test_off(monkeypatch, "GUJI_AI_HOLD_GUARD")
     assert H.cv_hold_pair("主", "王") in (True, False)                # 本机 cv 有无该函数都不报错
     from guji_manager import _cv
     monkeypatch.setitem(_cv.__dict__, "is_variant_hold_pair", lambda a, b: {a, b} == {"賓", "賔"})
@@ -430,7 +433,7 @@ def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
     monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
     from guji_manager.near_pairs import non_variant_pairs
     nv = non_variant_pairs()
-    for p in ("揚楊", "熊能"):          # 侯候 12-25 先摘出，等重新盲看（GM3）；嘗當只 1 格，等 CV0 定，0.8.170 先摘
+    for p in ("揚楊", "熊能"):          # 侯候、嘗當 12-25 摘出（CV0 1326）
         assert frozenset(p) in nv
         a, b = p
         assert not H.registered_variant(a, b, include_tongjia=False)     # 整理本／首选／候选路放开（再看机器首选）

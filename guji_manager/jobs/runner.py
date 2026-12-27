@@ -7,6 +7,7 @@
 不推中心库、不标 main、不改仓库；存包只用 `--change`（缺省 job<号>）。凭据只从本进程环境取，不写进库与日志。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 from .. import _cv  # cv_repo()：本文件原在 cv 包里，按 __file__ 找 cv 仓
 import hashlib
@@ -580,6 +581,55 @@ class Job:
             raise StageError("blocked", "对版预检不过（交单时没核到），不跑准备和后面各步；书线改好配置后重交，不会自动重排："
                              + "；".join(g.problems)[:1500])
 
+    @staticmethod
+    def _prep_keys(sp: dict) -> "re.Pattern":
+        """准备脚本会改的册 yaml 键：cv_version 永远跟单的 cv；corpus、glyph_pin 只有单上用 --corpus／--glyph-pin 覆盖时才改。
+        比对时只去掉这些行，别的（含没被覆盖的 corpus、glyph_pin）一行不排除：册 6 那次出错的正是 corpus。"""
+        ov = sp.get("book_overrides") or {}
+        keys = ["cv_version"] + [k for k in ("corpus", "glyph_pin") if k in ov]
+        return re.compile(r"^(" + "|".join(keys) + r"):.*$", re.M)
+
+    def _local_cfg_diff(self, sp: dict) -> list[str]:
+        """拉库后本机这册的配置文件与中心库登记的是否一致：册 yaml（去掉准备脚本自己改的 cv_version／corpus／glyph_pin 三行）、
+        基础配置 config/book_defaults.yaml、册 yaml 指的页开关文件。返回不一致的路径。起因 #32054（脉经册 6，cc-B-48）：
+        交单预检和准备前钉子闸读中心库（corpus 10＝b51），本机册 yaml 却还是旧的（corpus 9），到 glyph_match 才 CorpusDrift。
+        读不到中心库／本机文件就返回空（核不成不挡跑，只记 warn）。"""
+        if self.dry or not sp.get("book"):
+            return []
+        try:
+            data = Path(self._cv_roots()[1]).parent
+            vol = f"books/{sp['book']}.yaml"
+            if not (data / vol).is_file():
+                return []
+            import yaml as _yaml
+            doc = _yaml.safe_load((data / vol).read_text(encoding="utf-8")) or {}
+            rels = [vol, "config/book_defaults.yaml"]
+            ps = doc.get("page_switches")
+            if isinstance(ps, str) and ps.strip():
+                rels.append("corpus/" + ps.strip())
+            from ..datastore import packs
+            src = packs._client()
+            reg = {r["src_path"]: r["sha256"] for r in src.rows("source_files", data.name, cols=("src_path", "sha256"),
+                                                                 src_path=rels)}
+            bad: list[str] = []
+            for rel in rels:
+                f = data / rel
+                if rel not in reg or not f.is_file():
+                    continue
+                if rel == vol:
+                    row = next(iter(src.rows("books", data.name, cols=("src_path", "raw"), src_path=[rel])), None)
+                    pk = self._prep_keys(sp)
+                    mine = hashlib.sha256(pk.sub("", f.read_text(encoding="utf-8")).encode()).hexdigest()
+                    theirs = hashlib.sha256(pk.sub("", (row or {}).get("raw", "")).encode()).hexdigest()
+                    if row is not None and mine != theirs:
+                        bad.append(rel)
+                elif hashlib.sha256(f.read_bytes()).hexdigest() != reg[rel]:
+                    bad.append(rel)
+            return bad
+        except Exception as e:  # noqa: BLE001 —— 核不成不挡跑
+            self.ev(f"拉库后核本机配置没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
+            return []
+
     def _prep_sh(self, argv: list[str]) -> str:
         """跑准备脚本。db-pull 段遇中心库 D1 过载（503／overloaded／429）时本机退避重试，不立刻退回排队：
         退回排队等于换一台机器整个准备重来、还给库再加一轮压力（12-22 #30342 一晚三次）。db pull 按本机副本增量拉，
@@ -670,6 +720,20 @@ class Job:
                 raise StageError("failed", f"准备脚本报的运行覆盖不是 JSON：{m.group(1)[:200]}") from None
         if not self.dry and not self.ws:
             raise StageError("failed", "准备脚本没报出工作区（WS=）")
+        bad = self._local_cfg_diff(sp)
+        if bad and "--reset" not in argv:
+            # 增量拉库漏了这些文件（中心库有新版、本机还是旧的）：带 --reset 整个还原重来一遍，仍不一致才停
+            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 重做准备", level="warn")
+            out = self._prep_sh(argv + ["--reset"])
+            m = re.search(r"^WS=(\S+)", out, re.M)
+            self.ws = m.group(1) if m else self.ws
+            m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
+            if m and m.group(1).strip():
+                self.prep_override = json.loads(m.group(1))
+            bad = self._local_cfg_diff(sp)
+        if bad:
+            raise StageError("failed", f"拉库（含 --reset）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
+                                       f"多半是中心库里行与登记对不上，报 GM2", 1, env=True)
         human = re.search(r"人裁 \S+：.*", out)
         if human:
             self.ev(human.group(0)[:500])
@@ -2634,7 +2698,7 @@ def _maybe_uid_checku(say=print) -> None:
 
 ENV_STREAK_PAUSE = 3
 #: D1 上空闲时每几轮领单才顺手收回过期领单、通知提交人
-IDLE_EVERY = int(os.environ.get("GUJI_JOBS_IDLE_EVERY", "5"))
+IDLE_EVERY = _res.get("JOBS_IDLE_EVERY")
 #: 连库全断时，执行方整体重试前等这么久（秒）
 CONN_RETRY_S = int(os.environ.get("GUJI_JOBS_CONN_RETRY_S") or 60)
 ENV_PAUSE_MIN = 30
@@ -3641,9 +3705,11 @@ def _encoder_gate(py: str, say, tok: str | None) -> str:
 def _ml_env_gate(say=print) -> str | None:
     """领单前查管线 venv 里的 torch／transformers／anthropic／zstandard／onnxruntime 和 SIKU-BERT 权重；缺依赖就 uv pip install，权重就预拉进 HF 缓存。
     返回缺什么（None 是都齐）；通过后 30 分钟内不再查。失败不挂住：每步都有超时（超时杀整个进程组），
-    失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。GUJI_JOBS_SKIP_ML_CHECK=1 可跳过（测试用）。"""
+    失败原因返回给调用方（写进 workers 的 note），10 分钟后再试。测试里直接 monkeypatch 本函数。"""
     global _ml_ok_at, _ml_fail, _ml_caps
-    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _ml_ok_at < 1800:
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_JOBS_SKIP_ML_CHECK", "（已删）测试里 monkeypatch _ml_env_gate／_font_gate；执行机上不要设")
+    if time.time() - _ml_ok_at < 1800:
         return None
     if _ml_fail and time.time() - _ml_fail[0] < ML_RETRY_S:
         return _ml_fail[1]
@@ -3709,9 +3775,9 @@ FONT_OK_S = 6 * 3600     # 字体档按 sha 取、已有的不重下，成功后
 def _font_gate(say=print) -> None:
     """领单前补字体：cv v0.10.37 起字体出 git（#2725），缺了要 `guji font fetch` 从 R2 取回 fonts/；缺字体时
     glyph_candidate 等步骤整页失败（CV3 查 12-08：1425 页）。永远不挡领单（商业字体不上 R2，fetch 退出码 1 是常态），
-    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。GUJI_JOBS_SKIP_ML_CHECK=1 跳过（测试用）。返回值恒为 None。"""
+    失败只记一行日志、10 分钟后再试；成功后 6 小时内不再查。返回值恒为 None。"""
     global _font_ok_at
-    if os.environ.get("GUJI_JOBS_SKIP_ML_CHECK") or time.time() - _font_ok_at < FONT_OK_S:
+    if time.time() - _font_ok_at < FONT_OK_S:
         return None
     guji = VENV / "bin" / "guji"
     if not guji.exists():

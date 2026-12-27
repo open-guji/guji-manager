@@ -1,4 +1,4 @@
-"""开关 GUJI_SEG_SHOWN_LAND=1：跳过表里没标 hold 的行一律放行（GM4 按用户卡的答复开）；hold 行（殿本 43 u127「以」有更晚的用户整簇裁定、史記 30 u70「第」两边都有人裁待 SJ 看图）仍拦。缺省关＝行为不变。
+"""（开关 GUJI_SEG_SHOWN_LAND 12-27 已删，放行一律走 allow 表）原：跳过表里没标 hold 的行一律放行（GM4 按用户卡的答复开）；hold 行（殿本 43 u127「以」有更晚的用户整簇裁定、史記 30 u70「第」两边都有人裁待 SJ 看图）仍拦。缺省关＝行为不变。
 切分档票「票字≠票时现字」的旧事件跳过表（GM2 12-23，GM4 要求；见 config/seg_shown_pending.json）。
 
 0.8.110 起 ``web_votes.vote_char`` 对新票不再给字；0.8.110 之前已写进决定表的带字人裁事件（脉经 48:8:13 疾→㗋 等）仍在库里，
@@ -34,10 +34,9 @@ def blocked(book: str, u, ch: str, path: Path | None = None) -> str:
         return ""
     d = _load(path)
     allow = {str(x) for x in d["allow"]}
-    land = os.environ.get("GUJI_SEG_SHOWN_LAND", "") == "1"   # 12-23：GM4 凭用户在卡上的选择开；缺省不落（不改书文）
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_SEG_SHOWN_LAND", "把要放行的卡号写进 seg_shown_pending.json 的 allow")
     for r in d["skip"]:
-        if land and not r.get("hold"):                         # hold＝之后有更晚的用户裁定或两边都有人裁，开关开了也不落
-            continue
         if str(r.get("book")) == str(book) and r.get("u") == int(u) and r.get("char") == ch and str(r.get("card")) not in allow:
             return f"切分档带字待用户定（卡 {r.get('card')}，事件 {r.get('id')}）"
     return ""

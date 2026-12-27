@@ -2,9 +2,10 @@
 """GM4 数据驱动监控（只读）。每趟输出若干行 TVQ jsonl（ts,tag,value,n,window,unit,quality,src,detail；格式见报告第五节，n<20→UNCERTAIN），阈值另放 --thresholds 文件。
 用法：GUJI_DATA_TOKEN_READ=… python3 gm4_monitor.py [--book-text /path/to/book-text] [--since 2026-12-08]
 规则：一次一个查询、间隔 0.6s；按 ws 分段；不 LIKE 扫、不按 cell_key 逐格。只读，不写任何库。"""
-import argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
+import urllib.error, argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
+from guji_manager.review.cands_human import book_spellings
 
 URL = "https://data.open-guji.com/v1/sql"
 WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
@@ -16,7 +17,14 @@ def q(sql):
     req = urllib.request.Request(URL, data=json.dumps({"query": {"sql": sql, "params": []}}).encode(),
                                  headers={"Authorization": "Bearer " + os.environ["GUJI_DATA_TOKEN_READ"],
                                           "User-Agent": "gm4-monitor", "x-guji-src": "gm4/gm4_monitor", "content-type": "application/json"})
-    d = json.load(urllib.request.urlopen(req, timeout=180))
+    for k in range(4):                      # 5xx 偶发：退避重试，不并发
+        try:
+            d = json.load(urllib.request.urlopen(req, timeout=180))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or k == 3:
+                raise
+            time.sleep(3 * (k + 1))
     time.sleep(0.6)
     return [dict(zip(d["columns"], r)) for r in d["rows"]]
 
@@ -26,6 +34,12 @@ TAGS = {
     "board_vs_live_pending_rel_diff": ("GM4B", "BOARD_VS_LIVE_REL_DIFF"),
     "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
+    "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
+    "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
+    "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
+    "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
+    "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
+    "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -33,30 +47,54 @@ TAGS = {
     "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
     "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
     "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
+    "human_decision_unconsumed_by_reason": ("GM4L", "UNCONSUMED"),          # 实际 SIGNAL＝UNCONSUMED_<原因码>，见 REASON_CODE
+    "human_decision_unconsumed_oldest_age": ("GM4L", "UNCONSUMED"),         # 实际 SIGNAL＝UNCONSUMED_<原因码>_AGE_D
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
 }
+#: 未落人裁的原因码。原因必须进 SIGNAL：tag 相同的行在 scada（line,tag,ts,window）主键上会互相覆盖，
+#: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
+REASON_CODE = {"册不在book-text": "VOL_NOT_IN_BT", "u不在书文(已并入/重编)": "U_NOT_IN_TEXT",
+               "书文已等于裁定(只是未标消费)": "TEXT_EQUALS", "书文≠裁定(真漏候选)": "TEXT_DIFFERS",
+               "非confirm或无u": "NON_CONFIRM"}
 THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
 
 
+OUT = []   # --out 指定时，同时把每行追加到该文件（接入契约要求落 domain/GM/GM4/metrics/YYYY-MM-DD.jsonl）
+
+
 def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=None, direction="gt", query=""):
+    """接入契约 v0.2：读不到＝value:null＋MISSING（不用 0 冒充）；全厂类用 FLEET.ALL；n<20 或无分母＝UNCERTAIN。"""
     dim = dict(dim or {})
     st, sig = TAGS[name]
     ws = dim.pop("ws", None) or dim.pop("book_id", None) or "ALL"
     vol = str(dim.pop("vol", "ALL"))
-    tag = f"BOOK.{ws}.{vol}.{st}.{sig}"
-    THR[f"BOOK.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
+    if name == "void_human_exemplars" and dim.get("cause"):
+        sig = f"{sig}_{str(dim['cause']).upper()}"     # real／stale 是两个指标，不能同一个 tag 写两行
+    if name == "recompute_repeat_stop" and dim.get("gate"):
+        sig = f"{sig}_{str(dim['gate']).upper()}"     # 同册不同闸是两个指标，同 tag 会被覆盖（12-27 10:15Z 查出）
+    if name in ("human_decision_unconsumed_by_reason", "human_decision_unconsumed_oldest_age"):
+        sig = f"{sig}_{REASON_CODE.get(dim.get('reason'), 'OTHER')}" + ("_AGE_D" if name.endswith("age") else "")
+    scope, obj = ("FLEET", "ALL") if ws == "ALL" else ("BOOK", ws)
+    tag = f"{scope}.{obj}.{vol}.{st}.{sig}"
+    THR[f"{scope}.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
     cnt = n if n is not None else total
-    q_ = "UNCERTAIN" if (value is None or cnt is None or cnt < 20) else "GOOD"
+    if value is None:
+        q_ = "MISSING"
+    else:
+        q_ = "UNCERTAIN" if (cnt is None or cnt < 20) else "GOOD"
     det = dim
     if total is not None:
         det["total"] = total
     if query:
         det["query"] = query
-    print(json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
-                      "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
-                     ensure_ascii=False))
+    line = json.dumps({"ts": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "tag": tag, "value": value, "n": cnt,
+                       "window": "snapshot", "unit": unit, "quality": q_, "src": "gm4_monitor@v1", "detail": det},
+                      ensure_ascii=False)
+    print(line)
+    for f in OUT:
+        f.write(line + "\n")
 
 
 #: 被别的书借库的来源书（借库方案 B，GM2 12-23）：来源事件已撤（u_void 的 events 行／pin_state removed）、库里却仍记 human 的刻例，
@@ -156,12 +194,81 @@ def open_no_u():
              query="pending_live open and u is null")
 
 
+def _run_answers(sql):
+    return [(r["u"], r["kind"], r["level"], r["value"], r["ts"], r["submitted_by"], r["consumed"]) for r in q(sql)]
+
+
+def closed_without_decision(hours=24):
+    """近 hours 小时被关掉（op=resolve）的待审卡里，按「书＋册＋u」查不到任何作答（review.answers：用户本人/编辑）的张数。
+    对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。"""
+    from guji_manager.review.answers import answers_by_u
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for ws in WS_ALL:
+        rows = q(f"select item_id, u, vol, actor from pending_items where ws='{ws}' and op='resolve' and state='resolved' and at>='{since}' and u is not null")
+        per_vol = collections.defaultdict(dict)
+        for r in rows:
+            per_vol[r["vol"]][r["u"]] = r
+        bad = []
+        for vol, cs in per_vol.items():
+            ans = answers_by_u(ws, vol, list(cs), _run_answers)
+            bad += [r for u, r in cs.items() if u not in ans]
+        by = collections.Counter(r["actor"] for r in bad)
+        emit("closed_without_decision", len(bad), "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(rows), total=len(rows), warn=0, query="近24h op=resolve 的卡，按书＋册＋u 查不到用户本人/编辑的作答")
+
+
+def reopen_on_human_cells(hours=24):
+    """近 hours 小时新开的复审卡里，落在「开卡前已有人答过」的格上的张数。必须按「书＋册＋u」查（u 各册重号，12-27 一份按 u 的清单错了 122/123），
+    作答含 confirm／认不出／坏字／无字／非字／切分错／图形，用户本人账号的读者票也算（review.answers）。"""
+    from guji_manager.review.answers import answers_by_u, answered
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for ws in WS_ALL:
+        cards = q(f"select u, vol, actor, recheck_since rs from pending_live where ws='{ws}' and state='open' and recheck=1 "
+                  f"and recheck_since>='{since}' and u is not null")
+        hit, by, per_vol = set(), collections.Counter(), collections.defaultdict(dict)
+        for r in cards:
+            per_vol[r["vol"]][r["u"]] = r
+        for vol, cs in per_vol.items():
+            ans = answers_by_u(ws, vol, list(cs), _run_answers)
+            for u, r in cs.items():
+                d = ans.get(u)
+                if d and d.get("first_ts") and d["first_ts"] < r["rs"]:      # 开卡前已有人答过（看最早一条）
+                    hit.add((vol, u))
+                    by[r["actor"]] += 1
+        emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(cards), total=len(cards), warn=0, query="新开复审卡落在开卡前已有人答过的格（书＋册＋u，含认不出/坏字/无字等作答）")
+
+
+def ghost_reopen_cards(hours=24):
+    """近 hours 小时里，现行 open、上一行是 resolved／closed／withdrawn、而最后一行只是改内容（补候选、框、戳、备注、机器刷新，
+    不是明确的 add／reopen／restore）的卡数——旧副本合并把已结的卡悄悄写回开着（12-27：殿本 13 张，GM2）。正常应为 0。
+    只读 pending_live（现行行）筛候选，再按册文件逐条看上一行，不整扫 pending_items。"""
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    keep = "('edit','cands','frame','reframe','stamp','restamp','note','ai_notes','u','u-fill')"
+    for ws in WS_ALL:
+        cand = q(f"select src_path, item_id, ver, actor from pending_live where ws='{ws}' and state='open' and at>='{since}' "
+                 f"and (op in {keep} or (op like 'machine:%' and op not like '%reopen%'))")
+        hit, by = 0, collections.Counter()
+        for c in cand:
+            rows = q(f"select state from pending_items where ws='{ws}' and src_path='{c['src_path']}' and item_id='{c['item_id']}' "
+                     f"order by src_line desc limit 2")
+            if len(rows) == 2 and rows[1]["state"] in ("resolved", "closed", "withdrawn"):
+                hit += 1
+                by[c["actor"]] += 1
+        emit("ghost_reopen_cards", hit, "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(cand), total=len(cand), warn=0, query="现行 open、上一行已结、最后一行只是改内容的卡（正常 0）")
+
+
 def recompute_health():
     r = q("select state, stop_gate, count(*) n from recompute_runs group by 1,2")
     tot = sum(x["n"] for x in r)
     ok = sum(x["n"] for x in r if x["state"] in ("promoted", "landed", "verified"))
-    emit("recompute_success_rate", round(ok / tot, 3) if tot else None, n=ok, total=tot, warn=0.5, alarm=0.0, direction="lt",
-         query="recompute_runs state in promoted/landed/verified")
+    last = (q("select max(created_at) m from recompute_runs") or [{}])[0].get("m")
+    age_d = (NOW - pdt(last)).total_seconds() / 86400 if last else None
+    stale = age_d is None or age_d > 3      # 源表三天没新行＝旧数，不当今天的成功率报（12-27：最后一行 12-22 10:08Z，一直是 0/60）
+    emit("recompute_success_rate", None if (stale or not tot) else round(ok / tot, 3), n=None if stale else ok, total=tot,
+         warn=0.5, alarm=0.0, direction="lt",
+         query=f"recompute_runs state in promoted/landed/verified；源表最新行 {last}" + ("（超 3 天未写，不出数）" if stale else ""))
     for x in r:
         if tot and x["n"] / tot > 0.4:
             emit("recompute_single_gate_share", round(x["n"] / tot, 3), dim={"gate": x["stop_gate"]}, n=x["n"], total=tot, warn=0.4)
@@ -212,8 +319,11 @@ def unlanded(since, bt):
         if not bt:
             continue
         cache, leak, nofile = {}, 0, 0
+        reason = collections.Counter()
+        age = {}
         for r in rows:
             if r["kind"] != "confirm" or r["u"] is None:
+                reason["非confirm或无u"] += 1
                 continue
             vol = r["book"] if ws != "988mhdsvsz" else (r["cell_key"] or "?").split(":")[0]
             if (ws, vol) not in cache:
@@ -226,10 +336,160 @@ def unlanded(since, bt):
             m = cache[(ws, vol)]
             if m is None:
                 nofile += 1
-            elif r["u"] in m and m[r["u"]] != r["value"]:
+                why = "册不在book-text"
+            elif r["u"] not in m:
+                why = "u不在书文(已并入/重编)"
+            elif m[r["u"]] == r["value"]:
+                why = "书文已等于裁定(只是未标消费)"
+            else:
                 leak += 1
+                why = "书文≠裁定(真漏候选)"
+            reason[why] += 1
+            a = (NOW - pdt(r["ts"])).total_seconds() / 3600
+            age[why] = max(age.get(why, 0), a)
+        for why, c in reason.items():
+            emit("human_decision_unconsumed_by_reason", c, dim={"ws": ws, "reason": why, "oldest_age_h": round(age.get(why, 0), 1)},
+                 n=c, total=len(rows), warn=None, query="按原因分类：对 book-text 现字，未扣更晚裁定与停落名单")
+            emit("human_decision_unconsumed_oldest_age", round(age.get(why, 0) / 24, 2), "day",
+                 dim={"ws": ws, "reason": why}, n=c, total=len(rows), query="同上，该原因下最老一张票的年龄（天）")
         emit("human_decision_true_leak_candidates", leak, dim={"ws": ws, "vol_not_in_book_text": nofile}, n=leak, total=len(rows),
              warn=1, alarm=None, query="未落地人裁字 ≠ book-text 现字（未扣更晚裁定与暂停名单，需人看）")
+
+
+def _bt_chars(bt, ws, vol):
+    fs = glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{vol}.char.json")
+    if not fs:
+        return None
+    d = json.load(open(fs[0]))
+    return {c["u"]: c.get("c") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
+
+
+def text_vs_latest_human(bt, ws_list=None):
+    """书文现字 ≠ 该格「最新有效人裁」的格数（用户 12-27 要的指标；不看 consumed 标记，所以「标了已落却被改回去」也会露出来）。
+    最新有效人裁＝text_decision（level=human、kind=confirm、unit=cell）与 events（kind=collate_verdict、level=human，payload.final）
+    两张表合起来、同一 u 取 ts 最大的一条。同义形近字不折叠：写的是什么字就比什么字，差异交人看。
+    按册分段查；book-text 里没有该册的算 skipped_vols，不进分母。"""
+    if not bt:
+        return
+    from guji_manager.review.answers import _owner_ids
+    from guji_manager.review.latest_human import effective_value, norm_for
+    owners = _owner_ids()
+    for ws in (ws_list or WS_ALL):
+        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        norm_cut = 0
+        # book 列各来源写法不一（'4'／'04'／'004'）：按册号归并成一组，再 IN 全部写法查，否则同一册会被拆成几组、各取各的「最新」
+        groups = {}
+        for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and kind='confirm'"):
+            b = str(r["book"]).strip()
+            groups.setdefault(b.lstrip("0") or "0", b)
+        cmp_n = diff_n = consumed_diff = skipped = 0
+        anon_n = anon_diff = anon_marked = 0
+        anon_oldest = None
+        by_vol = collections.Counter()
+        pairs = collections.Counter()
+        oldest = None
+        for key in sorted(groups):
+            book = groups[key]
+            sp = book_spellings(book)
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            rows = q(f"select u, value, ts, consumed, submitted_by sb, extra from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
+                     "and unit='cell' and value<>'' and u is not null")
+            ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
+                   "and level='human' and u is not null")
+            latest = {}
+            for r in rows:
+                if r["u"] not in latest or r["ts"] >= latest[r["u"]]["ts"]:
+                    latest[r["u"]] = {**r, "value": effective_value(r["value"], r.get("extra")), "src": "td"}   # 有文意栏取文意栏
+            for r in ev:
+                if r["value"] and (r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]):
+                    latest[r["u"]] = {**r, "consumed": None, "src": "ev"}
+            m = None
+            for x in sp:
+                m = _bt_chars(bt, ws, x)
+                if m is not None:
+                    break
+            if m is None:
+                skipped += 1
+                continue
+            for u, r in latest.items():
+                if u not in m:
+                    continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
+                cmp_n += 1
+                sb = str(r.get("sb") or "")
+                is_anon = r.get("src") == "td" and (sb.startswith("anon") or sb.startswith("member:")) and sb not in owners
+                anon_n += is_anon
+                if is_anon and not norm.same(m[u], r["value"]):
+                    anon_diff += 1
+                    anon_marked += r.get("consumed") == 1
+                    t = pdt(r["ts"])
+                    anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
+                if not norm.same(m[u], r["value"]):
+                    diff_n += 1
+                    by_vol[key.zfill(2)] += 1
+                    pairs[f"{m[u]}→{r['value']}"] += 1      # 书文字→人裁字
+                    if r.get("consumed") == 1:
+                        consumed_diff += 1
+                    t = pdt(r["ts"])
+                    oldest = t if oldest is None or t < oldest else oldest
+        emit("text_vs_latest_human", diff_n, "cells",
+             dim={"ws": ws, "norm_table_size": len(norm.map), "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+                  "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
+                  "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
+             n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+        emit("anon_human_unlanded", anon_diff, "cells",
+             dim={"ws": ws, "anon_cells_total": anon_n, "marked_consumed_but_differs": anon_marked,
+                  "oldest_age_d": round((NOW - anon_oldest).total_seconds() / 86400, 1) if anon_oldest else None},
+             n=anon_n, total=anon_n, warn=0,
+             query="最新有效人裁的提交人是匿名号／会员号（level=human 但不是本人／编辑），书文现字≠该票；只记级别，不记号")
+
+
+def superseded_orphans(bt, ws_list=None):
+    """标了 consumed_ver=superseded 却没有更新人裁的行（text_decision 人裁、confirm）：这条人裁既没落也没人接（12-27 查出殿本 486 行／
+    全唐文 229 行／史記 49 行，去重后 58 格书文≠裁定）。赢家＝同（册,u）另有非 superseded 的人裁行，或 events 里 ts 不早于它的人裁 collate_verdict。
+    值＝书文≠裁定的行数（同值同 ts 的重复行各算一行）；detail 里带总孤儿数。只读，不撤标记（撤用 decision_consume audit --reset）。"""
+    if not bt:
+        return
+    from guji_manager.review.cands_human import book_spellings as _bs
+    from guji_manager.review.latest_human import effective_value, norm_for
+    for ws in (ws_list or WS_ALL):
+        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        groups = {}
+        for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and consumed_ver='superseded'"):
+            b = str(r["book"]).strip()
+            groups.setdefault(b.lstrip("0") or "0", b)
+        total = differs = ok_text = skipped = 0
+        for key in sorted(groups):
+            sp = _bs(groups[key])
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            rows = q(f"select id, u, value, ts, consumed_ver cv from text_decision where ws='{ws}' and book in {inl} and level='human' "
+                     "and kind in ('confirm','figure') and unit='cell' and u is not null")
+            ev = q(f"select u, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' and level='human' and u is not null")
+            by = collections.defaultdict(list)
+            for r in rows:
+                by[r["u"]].append(r)
+            evt = collections.defaultdict(list)
+            for e in ev:
+                evt[e["u"]].append(e["ts"])
+            m = None
+            for x in sp:
+                m = _bt_chars(bt, ws, x)
+                if m is not None:
+                    break
+            for u, rs in by.items():
+                for r in rs:
+                    if r["cv"] != "superseded":
+                        continue
+                    if any(o["id"] != r["id"] and o["cv"] != "superseded" and o["ts"] >= r["ts"] for o in rs) or any(t >= r["ts"] for t in evt.get(u, [])):
+                        continue
+                    total += 1
+                    if m is None:
+                        skipped += 1
+                    elif m.get(int(u)) is not None and norm.same(m.get(int(u)), effective_value(r["value"], r.get("extra"))):
+                        ok_text += 1
+                    elif m.get(int(u)) is not None:
+                        differs += 1
+        emit("superseded_orphan", differs, "rows", dim={"ws": ws, "orphan_total": total, "text_already_equal": ok_text, "vol_not_in_booktext": skipped},
+             n=total, total=total, warn=0, query="superseded 且无更新人裁的行里，book-text 现字≠裁定（取文意栏、过归一表）的行数；找赢家只按（册＋u）")
 
 
 def _pages_of(spec):
@@ -328,13 +588,19 @@ def main():
     ap.add_argument("--since", default="2026-12-08")
     ap.add_argument("--strong-dict", default=os.environ.get("GUJI_STRONG_SIMPLIFIED", "/home/user/open-guji/cv/config/dicts/simplified_strong.txt"), help="强简体字表（open-guji-cv config/dicts/simplified_strong.txt）；缺省不查")
     ap.add_argument("--daily", action="store_true", help="一天一次的指标（void_human_exemplars：读 u_void 事件加逐刻例回查，读量大）也跑；缺省按「今天跑过没有」的标记文件判，同一天只跑第一趟")
+    ap.add_argument("--out", help="同时追加写到该 jsonl 文件（应为 ai-team domain/GM/GM4/metrics/YYYY-MM-DD.jsonl，scada 只读 metrics/）")
     ap.add_argument("--thresholds", help="把阈值表写到该文件（JSON）；阈值不放在指标行里")
     a = ap.parse_args()
-    board_vs_live(); open_no_u(); recompute_health(); bench_stale()
+    if a.out:
+        OUT.append(open(a.out, "a", encoding="utf-8"))
+    board_vs_live(); open_no_u(); reopen_on_human_cells(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()
     unlanded(a.since, a.book_text)
+    if a.daily:
+        text_vs_latest_human(a.book_text)
+        superseded_orphans(a.book_text)
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)

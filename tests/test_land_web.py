@@ -1,4 +1,5 @@
 """guji land-web 快道的纯函数（GM4 12-05）。"""
+from guji_manager import waive as _waive
 from guji_manager import land_web as L
 
 MEM = "FAKEMAAJ"   # 会员号（校验位对）
@@ -1000,7 +1001,7 @@ def test_staff_vote_vs_owner_latest_wins_both_directions(monkeypatch):
 
 def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
     """票上格号≠书文里这个 u 现在的格号：不落（字档也拦）；格号一致、带册前缀、没带格号的都不拦（GM2 12-25，后汉书 03:127 卡 u22463 在 7:3，书文里在 7:2）。"""
-    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_LAND_VOTE_A_CHECK"); monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
     v = _v(u=22463, a="127:7:3", choice="char")
     why = L.vote_cell_mismatch(v, "127:7:2")
     assert why and "127:7:3" in why and "127:7:2" in why and "不标已消费" in why
@@ -1010,13 +1011,13 @@ def test_vote_cell_mismatch_holds_when_card_cell_not_where_u_is(monkeypatch):
     assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3", choice="cut", _from_event=True), "127:7:2")     # 事件补落、切分档也核
     # 同号 u 在另一本书（另一册）里是别的格：按本册书文现行格号比，互不串
     assert L.vote_cell_mismatch(_v(u=22463, a="127:7:3"), "9:1:1")
-    monkeypatch.setenv("GUJI_LAND_VOTE_A_CHECK", "0")
+    _waive.test_off(monkeypatch, "GUJI_LAND_VOTE_A_CHECK")
     assert L.vote_cell_mismatch(v, "127:7:2") is None
 
 
 def test_vote_cell_mismatch_suffix_only_rules(monkeypatch):
     """夹注后缀（12-25 待审线补充）：a 对 b 一律拦；一边有后缀一边没有，仅当位次没有另一半格且框同一处才放行。"""
-    monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
+    _waive.test_on(monkeypatch, "GUJI_LAND_VOTE_A_CHECK"); monkeypatch.delenv("GUJI_LAND_VOTE_A_CHECK", raising=False)
     sib = {"8:21", "8:22"}
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=True) is None           # 卡有后缀、书文没有，没有另一半、框同 → 放
     assert L.vote_cell_mismatch(_v(u=1, a="8:21a"), "8:21", siblings=sib, box_same=False)                 # 框不同 → 拦
@@ -1074,6 +1075,23 @@ def test_reader_and_anon_votes_still_never_override_owner(monkeypatch):
     anon = _v(voter="0123456789abcdef", char="之", ts=4102444800000)
     item = {"id": "i1", "u": 19, "ver": 3, "state": "open"}
     assert L.classify(anon, "1", {"1"}, item, owner)                                            # 匿名号的票不落（不覆盖人裁）
+
+
+def test_staff_vote_end_to_end_without_monkeypatch(monkeypatch):
+    """真会员号（校验位对）＋role=editor：不 monkeypatch may_land／is_member，会员票晚于本人人裁可落，早于则让位（12-25 ZM 疑似漏改，核查结论：
+    may_land 对有效会员号的 editor 票放行；ZM 回放用的 voter 不是有效会员号才落到「读者票」）。"""
+    from guji_manager import voter as V
+    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
+    body = "ABCDEFG"
+    code = body + V._CODE_ALPHABET[sum(w * V._CODE_ALPHABET.index(ch) for w, ch in zip(V._CODE_WEIGHTS, body)) % 32]
+    assert V.is_member_code(code)
+    v = _v(u=19, a="2:2:8", char="之", role="editor", voter=code, ts=4102444800000)       # 晚
+    item = {"id": "i1", "u": 19, "ver": 1, "state": "open"}
+    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
+    assert V.may_land(v) and not L.owner_gated_vote(v)
+    assert L.classify(v, "1", {"1"}, item, owner) is None and L.reader_vs_owner(v, owner) is None
+    assert "让位" in L.classify({**v, "ts": 1000}, "1", {"1"}, item, owner)               # 早于本人裁定
+    assert "读者票" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner) or "匿名" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner)   # 无效号才落「读者票／匿名」
 
 
 def test_text_char_for_norm_levels(monkeypatch):
@@ -1142,23 +1160,6 @@ def test_branch_state_content_already_in_dev(monkeypatch):
     assert L.branch_1x_state("01") == "unsafe"
     monkeypatch.setattr(L, "_gh", mk('["ahead",1,[]]', {}))                                                        # 说有提交却列不出文件：仍挡
     assert L.branch_1x_state("01") == "unsafe"
-
-
-def test_staff_vote_end_to_end_without_monkeypatch(monkeypatch):
-    """真会员号（校验位对）＋role=editor：不 monkeypatch may_land／is_member，会员票晚于本人人裁可落，早于则让位（12-25 ZM 疑似漏改，核查结论：
-    may_land 对有效会员号的 editor 票放行；ZM 回放用的 voter 不是有效会员号才落到「读者票」）。"""
-    from guji_manager import voter as V
-    monkeypatch.delenv("GUJI_STAFF_NO_OVERRIDE_OWNER", raising=False)
-    body = "ABCDEFG"
-    code = body + V._CODE_ALPHABET[sum(w * V._CODE_ALPHABET.index(ch) for w, ch in zip(V._CODE_WEIGHTS, body)) % 32]
-    assert V.is_member_code(code)
-    v = _v(u=19, a="2:2:8", char="之", role="editor", voter=code, ts=4102444800000)       # 晚
-    item = {"id": "i1", "u": 19, "ver": 1, "state": "open"}
-    owner = {"id": "w_1", "shape": "天", "level": "human", "ts": "2026-12-05T00:00:00Z"}
-    assert V.may_land(v) and not L.owner_gated_vote(v)
-    assert L.classify(v, "1", {"1"}, item, owner) is None and L.reader_vs_owner(v, owner) is None
-    assert "让位" in L.classify({**v, "ts": 1000}, "1", {"1"}, item, owner)               # 早于本人裁定
-    assert "读者票" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner) or "匿名" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner)   # 无效号才落「读者票／匿名」
 
 
 def test_cell_event_rows_cluster_marks_not_gold():

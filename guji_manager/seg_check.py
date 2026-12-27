@@ -1016,11 +1016,14 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         if n_noimg:
             print(f"⚠️ {b}：{n_noimg} 列没有列图——半格宽 HALF、格高离群、劈字、漏切块等看图类检查整列被跳过，结论不完整；"
                   f"先 `guji source pull {b}` 拉原图再跑（全唐文 12-10 因此漏查 068:32:4「并序」窄夹注）", file=sys.stderr)
+    from .retired_env import reject as _reject_env
+    _reject_env("GUJI_SEG_ALLOW_NO_IMAGE", "命令行 --allow-no-image")
+    _reject_env("GUJI_SEG_ALLOW_INCOMPLETE", "命令行 --allow-incomplete")
     no_img = [b for b in books if int((counts.get(b) or {}).get("no_column_image", 0))]
-    if no_img and cell_checks and not (allow_no_image or os.environ.get("GUJI_SEG_ALLOW_NO_IMAGE")):
+    if no_img and cell_checks and not (allow_no_image):
         # 12-10 T29（QTW 随机看图报告）：没拉原图时看图类检查整列静默跳过、结论像「没问题」；改成拒跑，要越过显式给 --allow-no-image
         raise SystemExit(f"❌ {'、'.join(no_img)}：有列没有列图，看图类检查（半格宽、格高离群、劈字、漏切块）会被整列跳过，结论不完整；"
-                         f"先 `guji source pull {no_img[0]}` 拉原图再跑（确要越过：--allow-no-image 或 GUJI_SEG_ALLOW_NO_IMAGE=1）")
+                         f"先 `guji source pull {no_img[0]}` 拉原图再跑（确要越过：--allow-no-image）")
     incomplete: list[str] = []
     for b in books:
         if cell_checks and (counts.get(b) or {}).get("cut_through_off"):
@@ -1032,10 +1035,10 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
     if defect:
         rows["seg_defect"] = defect_rows(books, pages, skip, ws, incomplete)
     if incomplete:
-        if not (allow_incomplete or os.environ.get("GUJI_SEG_ALLOW_INCOMPLETE")):
+        if not (allow_incomplete):
             # 待办 #11：检查没跑成时结论会像「0 需处理」；缺件（torch／权重／原图）一律报错，不静默放过
             raise SystemExit("❌ seg check 有检查没跑成，结论不完整：\n  " + "\n  ".join(incomplete)
-                             + "\n补齐环境（torch、cv 权重、guji source pull <册>）再跑；确要越过：--allow-incomplete 或 GUJI_SEG_ALLOW_INCOMPLETE=1")
+                             + "\n补齐环境（torch、cv 权重、guji source pull <册>）再跑；确要越过：--allow-incomplete")
     write_seg_screen_report(rows, counts, out / "筛查")
     allrows = []
     hint = book_hint_flags(ws)

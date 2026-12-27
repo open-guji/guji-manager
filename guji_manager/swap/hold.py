@@ -5,9 +5,10 @@
 （``guji swap main-audit`` 对 book-text 与 ★ main 包不同切分的册本来就会列出，是同一件事的另一路核对）。
 
 * ``GUJI_SWAP_HOLD``：暂缓名单（逗号分隔：``*``＝全部，``书ID:册``，``书ID:*``＝整书）；缺省 ``*``；设成空串＝不暂缓。
-* 放行：``GUJI_SWAP_HOLD_WAIVE=<理由>``（理由必填；``guji swap book-text --waive-hold 理由`` 同义）。放行只给手动、人盯着的单册换包。
+* 放行：``--waive swap_hold_waive=<理由>``（理由必填；``guji swap book-text --waive-hold 理由`` 同义）。放行只给手动、人盯着的单册换包。
 """
 from __future__ import annotations
+from .. import waive as _waive
 
 import os
 import sys
@@ -33,7 +34,7 @@ def is_held(text_id: str, vol: str) -> bool:
 
 
 def waiver() -> str:
-    return (os.environ.get("GUJI_SWAP_HOLD_WAIVE") or "").strip()
+    return _waive.reason("swap_hold_waive")
 
 
 def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = "") -> str | None:
@@ -49,7 +50,7 @@ def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = ""
         print(f"⚠ 换包暂缓被放行：{text_id}:{vol}（理由：{w}）", file=sys.stderr)
         return None
     why = (f"换包暂缓：{text_id}:{vol} 不落 book-text（12-22 对账把待审「一」格当多余格删、新增复制邻字的格，修好带回归用例前一律不自动换；"
-           f"GUJI_SWAP_HOLD 缺省 *）。已记「待对账」。手动确要换：加 --waive-hold <理由>（或设 GUJI_SWAP_HOLD_WAIVE=理由）")
+           f"GUJI_SWAP_HOLD 缺省 *）。已记「待对账」。手动确要换：加 --waive-hold <理由>（或设 --waive swap_hold_waive=理由）")
     _record(text_id, vol, ws, via)
     return why
 

@@ -21,7 +21,7 @@ def test_auto_land_hold_unreadable_fails_closed(monkeypatch, tmp_path):
     real = Path.read_text
 
     def boom(self, *a, **k):
-        if self.name == "auto_land_hold.json":
+        if self.name == "book_traits.json":
             raise FileNotFoundError(self)
         return real(self, *a, **k)
     monkeypatch.setattr(Path, "read_text", boom)

@@ -13,6 +13,7 @@
 参考实现与用例：ai-team domain/CV/CV4/错位查-1224/neighbor_shift.py、用例.tsv（68 例）；domain/CV/CV4/文意选项补全-1224/options.py。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import itertools
 import json
@@ -123,8 +124,7 @@ def neighbor_shift_hold(value, own, lib_top, neighbors, related=lambda a, b: a =
 
 def u_gate_on() -> bool:
     """出题前 u／账现格核的开关（CV0 12-24 同意单独缺省开，不绑邻格闸）；env GUJI_U_CELL_GATE=0 关。只管机器和 AI 的出题与放行，用户票、会员票不受它拦。"""
-    import os
-    return os.environ.get("GUJI_U_CELL_GATE", "1") != "0"
+    return _waive.refuse_off("GUJI_U_CELL_GATE")
 
 
 def u_cell_mismatch(text_char, ref, lib1, related=None, canon=None) -> str | None:
@@ -353,33 +353,60 @@ def _tier_cfg() -> dict:
         return {}
 
 
+def _policy_books(key: str) -> set[str]:
+    """按书性质表／规则表（``book_policy``）算出这个行为为真的书（12-27 起取代 ref_coord_tier.json 里的三张书名单）。读不到表＝空（与原读 json 失败同口径）。"""
+    try:
+        from . import book_policy
+        return set(book_policy.books_where(key))
+    except (OSError, ValueError):
+        return set()
+
+
+def no_env_override(name: str) -> None:
+    """名单类环境变量覆盖已取消（12-27）：书名单只来自书性质表＋规则表。设了就拒绝，免得静默失效。"""
+    if os.environ.get(name) is not None:
+        raise SystemExit(f"{name} 已取消：书名单只由 config/book_traits.json＋book_rules.json 决定（改性质表／规则表，不再用环境变量覆盖）")
+
+
 def ref_only_books() -> set[str]:
     """必须只放「放行字＝整理本字」的书（WYG 名下的书目前只同意这一种，CV0 12-24 728）：不管全局开关开不开，这些书都按严。
-    名单在 ``config/ref_coord_tier.json`` 的 ``ref_only_books``；env ``GUJI_REF_ONLY_BOOKS=书id,书id`` 整个替换。"""
-    env = os.environ.get("GUJI_REF_ONLY_BOOKS")
-    if env is not None:
-        return {x.strip() for x in env.split(",") if x.strip()}
-    return set(_tier_cfg().get("ref_only_books") or [])
+    书性质表 ``config/book_traits.json``＋规则表 ``book_rules.json``（行为 ref.release_only_same）。"""
+    no_env_override("GUJI_REF_ONLY_BOOKS")
+    return _policy_books("ref.release_only_same")
+
+
+def _behavior(book_id: str | None) -> dict:
+    """按书性质＋规则表算出这本书的行为（book_policy.behavior）；读不到表＝全缺省（与原读 json 失败同口径）。"""
+    try:
+        from . import book_policy
+        return book_policy.behavior(book_id)
+    except (OSError, ValueError):
+        from . import book_policy
+        return dict(book_policy.DEFAULTS)
+
+
+def _retire_ref_envs() -> None:
+    from .retired_env import reject
+    reject("GUJI_REF_ONLY", "书性质＋规则表（行为 ref.release_only_same；整理本同源且非独立依据的书自动适用）")
+    reject("GUJI_REF_DIFF", "书性质＋规则表（行为 ref_diff.enabled，缺省开）")
+    reject("GUJI_REF_EMPTY", "书性质＋规则表（行为 ref_empty.enabled，缺省关）")
 
 
 def ref_only_on(book_id: str | None = None) -> bool:
-    """CV0 12-24（队列 660–665，**暂定**，协调者会请用户确认；比用户 12-23 GUJI-869 所定更严）：文意自动放行只剩「放行字＝整理本字」。
-    **缺省关**（GM2 12-24：它比用户 12-23 GUJI-869 所定更严，CV0 点头和两本书前后放行数没见到前不开）；env GUJI_REF_ONLY=1 才开。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
-    if book_id and book_id in ref_only_books():
-        return True
-    return os.environ.get("GUJI_REF_ONLY", "0") == "1"
+    """文意自动放行只剩「放行字＝整理本字」（CV0 12-24 暂定，比用户 12-23 GUJI-869 所定更严）：由书性质推出（规则 R-ref-only-same：整理本同源且不是独立依据，现为 WYG 名下三书）；
+    12-27 起取消全局开关 GUJI_REF_ONLY（设了报错）。只管 wenyi 通道新放的格；异体对照旧只按字形判。"""
+    _retire_ref_envs()
+    return bool(_behavior(book_id).get("ref.release_only_same"))
 
 
 def coord_relaxed(book_id: str | None) -> bool:
     """coord 档按书定（CV0 12-24 694–697）：该书放宽＝放行字等于 coord 补来的整理本字也可放（alt_coord 仍一律严）。
-    名单在 ``config/ref_coord_tier.json`` 的 relax 列表；环境变量 ``GUJI_COORD_RELAX=书id,书id`` 整个替换名单（空串＝全严）。
+    书性质表＋规则表（行为 coord.relaxed）。
     没给书 id、名单外的书一律严。"""
     if not book_id:
         return False
-    env = os.environ.get("GUJI_COORD_RELAX")
-    if env is not None:
-        return book_id in {x.strip() for x in env.split(",") if x.strip()}
-    return book_id in set(_tier_cfg().get("relax") or [])
+    no_env_override("GUJI_COORD_RELAX")
+    return book_id in _policy_books("coord.relaxed")
 
 
 _WENYI_GROUPS: list[frozenset] | None = None
@@ -419,13 +446,15 @@ def in_wenyi_cand(value: str, cand) -> bool:
 
 def ref_diff_on(book_id: str | None = None) -> bool:
     """「字不同」档（放行字≠整理本字 → ref_differs 待审）：**缺省开**（CV0／协调者 12-24 20:10，非用户原话：抽 30 格『AI 字与整理本不同』，
-    整理本对 12、AI 对约 4、同义异体 7，其余定不了）；env ``GUJI_REF_DIFF=0`` 关。文意字组内字对不归它管；已查实整理本错的字对见 ``ref_known_wrong``。"""
-    return ref_only_on(book_id) or os.environ.get("GUJI_REF_DIFF", "1") != "0"
+    整理本对 12、AI 对约 4、同义异体 7，其余定不了）；12-27 起由行为 ref_diff.enabled 决定（缺省开，env GUJI_REF_DIFF 已取消）。文意字组内字对不归它管；已查实整理本错的字对见 ``ref_known_wrong``。"""
+    _retire_ref_envs()
+    return ref_only_on(book_id) or bool(_behavior(book_id).get("ref_diff.enabled"))
 
 
 def ref_empty_on(book_id: str | None = None) -> bool:
-    """「整理本空」档（ref_empty 待审）：**缺省关**，env ``GUJI_REF_EMPTY=1`` 开（开了以后：正文大字的文意字组可放，其余字对的新批待审）。"""
-    return ref_only_on(book_id) or os.environ.get("GUJI_REF_EMPTY", "0") == "1"
+    """「整理本空」档（ref_empty 待审）：**缺省关**，行为 ref_empty.enabled 开（env GUJI_REF_EMPTY 已取消；开了以后：正文大字的文意字组可放，其余字对的新批待审）。"""
+    _retire_ref_envs()
+    return ref_only_on(book_id) or bool(_behavior(book_id).get("ref_empty.enabled"))
 
 
 def ref_known_wrong() -> dict[tuple[str, str], str]:
@@ -439,13 +468,11 @@ def ref_known_wrong() -> dict[tuple[str, str], str]:
 
 
 def ref_diff_off_books() -> frozenset:
-    """关掉「字不同」档（对含义不同的字对）的书（按书配置）：``config/ref_coord_tier.json`` 的 ``ref_diff_off_books``；env ``GUJI_REF_DIFF_OFF_BOOKS=书id,书id`` 整个替换。
+    """关掉「字不同」档（对含义不同的字对）的书（按书配置）：书性质表＋规则表（行为 ref_diff.off_for_diff_meaning）。
     依据：用户 12-24 16:20 PST 答「『己/已』『日/曰』这类意思不同的形近字，AI 按文意很有把握、但和整理本不同时，能直接进正文吗」＝都按建议（建议：可以，拿不准的仍挂网站；
     经 ZM 转述、协调者 12-25 核定范围：只用于书文现字是空、□ 或已是该字的格；通假、异义对和同义异体照旧）。"""
-    env = os.environ.get("GUJI_REF_DIFF_OFF_BOOKS")
-    if env is not None:
-        return frozenset(x.strip() for x in env.split(",") if x.strip())
-    return frozenset(str(x) for x in (_tier_cfg().get("ref_diff_off_books") or []))
+    no_env_override("GUJI_REF_DIFF_OFF_BOOKS")
+    return frozenset(_policy_books("ref_diff.off_for_diff_meaning"))
 
 
 def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
@@ -473,8 +500,8 @@ def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
 def ref_policy_hold(value: str, ref: str | None, src: str | None = None, book_id: str | None = None, cand=None, cur=None) -> str | None:
     """三档（CV0 12-24 20:10）：
     - 「字不同」缺省开：整理本有字但≠放行字 → ref_differs，说明带两边的字（文意字组内字对、``ref_known_wrong`` 里的字对除外）；
-    - 「整理本空」缺省关（``GUJI_REF_EMPTY=1`` 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
-    - 全开（``GUJI_REF_ONLY=1``，或书在 ``ref_only_books``）：另加 读口出错 → ref_read_error、字取自 coord／alt_coord → ref_coord_only（补来的字只用来拦）。"""
+    - 「整理本空」缺省关（行为 ref_empty.enabled 开）：整理本没有字 → ref_empty（放行字与候选同在文意字组内的除外）；
+    - 全开（行为 ref.release_only_same）：另加 读口出错 → ref_read_error、字取自 coord／alt_coord → ref_coord_only（补来的字只用来拦）。"""
     if not value:
         return None
     full = ref_only_on(book_id)
@@ -516,19 +543,9 @@ _CTX_MODEL_TOLD = False
 CTX_MODEL_OPEN_PAIRS = frozenset(frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭"))      # 首批四对由 CV0 定（12-26，协调者转）
 
 
-def ctx_model_mode() -> str:
-    """``GUJI_CTX_MODEL_GATE``：0＝关；log＝全记日志不拦；all＝所有字对都拦（旧行为）；缺省／1＝开放字对拦、其余只记日志。"""
-    v = os.environ.get("GUJI_CTX_MODEL_GATE", "1").strip().lower()
-    if v in ("0", "off", "false"):
-        return "off"
-    if v in ("log", "all"):
-        return v
-    return "open"
-
-
 def ctx_model_gate_on() -> bool:
-    """闸没关（``GUJI_CTX_MODEL_GATE=0`` 关）。"""
-    return ctx_model_mode() != "off"
+    """闸恒开（12-27 取消 log／all／关三态与 GUJI_CTX_MODEL_GATE 的读取）：开放字对拦，其余字对只记日志。旧变量设成「关」仍报错说明。"""
+    return _waive.refuse_off("GUJI_CTX_MODEL_GATE")
 
 
 def _ctx_model():
@@ -551,9 +568,8 @@ def _ctx_model():
 
 def ctx_model_check(value: str | None, left: str | None, right: str | None, *, ruled=False) -> tuple[str | None, str | None]:
     """→ (拦的原因, 只记日志的提示)。模型 ≥0.99 把握选了同组另一个字、且该对可拦（cv ``ctx_oppose_pairs`` 里的、非按刻形录的）：
-    开放字对（``CTX_MODEL_OPEN_PAIRS``）且模式不是 log → 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
-    mode = ctx_model_mode()
-    if not value or len(value) != 1 or mode == "off" or not (left or right):
+    开放字对（``CTX_MODEL_OPEN_PAIRS``）→ 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
+    if not value or len(value) != 1 or not (left or right) or not ctx_model_gate_on():
         return None, None
     if ruled is True:                                  # ruled＝用户裁过／人看过维持的格：不进这道闸
         return None, None
@@ -568,7 +584,7 @@ def ctx_model_check(value: str | None, left: str | None, right: str | None, *, r
             if callable(ruled) and ruled():            # 惰性查：命中了才去库里看这格用户裁过没有
                 return None, None
             why = f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
-            if mode == "all" or (mode == "open" and pair in CTX_MODEL_OPEN_PAIRS):
+            if pair in CTX_MODEL_OPEN_PAIRS:
                 return why, None
             return None, "ctx_model_log：" + why.split("：", 1)[1].replace("，不放", "（这对没开放，只记日志不拦）")
     return None, None

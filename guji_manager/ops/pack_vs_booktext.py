@@ -73,9 +73,10 @@ def _stack_aligned(cols: list[dict], id2u: dict, u2cell: dict, retired) -> dict:
 E3_BENIGN = frozenset({"blank_ink", "excluded"})      # lane_seal（印章区放行空字）不排：多数真空，但盖在字上的会漏（全唐文 106:78 八格实有字），单列「E3印章」
 
 
-def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset()) -> dict:
+def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, retired=frozenset(),
+                book: str | None = None) -> dict:
     """一页的对包结果。cols＝包 char_decide['columns']；id2u＝账该页最新行的 map（包格 id→u）；
-    u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数。"""
+    u2cell＝书文全册 {u: 字}；book_cols＝书文该页有字的列数；book＝工作区 id（传给 `pair_clf_gate.unaccepted`）。"""
     id2u = _stack_aligned(cols, id2u, u2cell, retired)
     n = miss = diff = 0
     pack_cols = 0
@@ -97,7 +98,7 @@ def page_report(cols: list[dict], id2u: dict, u2cell: dict, book_cols: int, reti
                     e2_cells.append({"id": x["id"], "u": u0, "char": ch, "why": "账无号" if u0 is None else "书文无此u"})
             if not ch or not x.get("admit"):
                 continue
-            if unaccepted_pair_clf(x):       # 分类器放行、用户未验收：按待审，书文不该有（CV4 12-24 pair_clf）
+            if unaccepted_pair_clf(x, book):       # 分类器放行、用户未验收：按待审，书文不该有（CV4 12-24 pair_clf）
                 continue
             got += 1
             n += 1

@@ -22,6 +22,7 @@
 原因（`[guard:timeout]`／`[guard:disk_low]`），调用方不用认新类型。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import os
 import shutil
@@ -45,7 +46,7 @@ def default_timeout() -> float:
 def default_min_free_gb() -> float:
     """fetch 开跑前与跑的过程中，仓所在盘至少要留的余量（GiB），`GUJI_FETCH_MIN_FREE_GB`
     可改。服务器平时剩 40 G 上下，09-28 事故最低到 27 G。"""
-    return float(os.environ.get("GUJI_FETCH_MIN_FREE_GB", "10"))
+    return _res.get("FETCH_MIN_FREE_GB")
 
 GUARD_TIMEOUT = "timeout"
 GUARD_DISK_LOW = "disk_low"

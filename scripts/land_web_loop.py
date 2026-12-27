@@ -260,7 +260,7 @@ def glyph_env(book: str) -> None:
 def ctx_model_startup_problem() -> str | None:
     """文意模型闸（ctx_model_oppose）开着时，核 cv 的模型模块和索引真在（GM2 12-26，GM4 报「线上以为开着其实没开」）。缺了返回原因。
     **缺省只告警**（升 cv 到带模型的版本之前，线上 cv 还没有这个模块，不能因此停掉落字）；工作流升 cv 的同一批里设 ``GUJI_CTX_MODEL_REQUIRED=1``，
-    缺了就报红退出、不自动放行（见 main）。闸关着（GUJI_CTX_MODEL_GATE=0）不查。"""
+    缺了就报红退出、不自动放行（见 main）。"""
     from guji_manager import cand_gate as _cg
     if not _cg.ctx_model_gate_on():
         return None

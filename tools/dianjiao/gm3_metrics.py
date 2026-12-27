@@ -42,7 +42,7 @@ def _ctx_chars(r: dict) -> set[str]:
     for k in ("cand", "cands", "machine", "ref"):
         v = ex.get(k, r.get(k))
         if isinstance(v, str):
-            out |= {v} if v else set()
+            out |= set(v)  # cand 事件里是「干千于平手」这种串，一字一候选（12-27 前整串当一个候选，误报候选外）
         elif isinstance(v, (list, tuple)):
             out |= {x for x in v if isinstance(x, str) and x}
     return out
@@ -63,9 +63,12 @@ def _fold(c: str) -> str:
 
 def _in_ctx(v: str, ctx: set[str], norm=None) -> bool:
     """放行字是否在本格对照字里。先按本书码位表归一两边（norm＝CharNorm.canon；书级码位归一不算候选外，如三国志 别→別），再折繁简。"""
+    if v in ctx or _fold(v) in {_fold(c) for c in ctx}:   # 先不归一比一次：码位表可把 戶→戸，而 户（丶头）与 戶 本是繁简（全唐文户戸刻形，12-27 误报 23 格）
+        return True
     if norm is not None:
         v, ctx = norm(v) or v, {norm(c) or c for c in ctx}
-    return v in ctx or _fold(v) in {_fold(c) for c in ctx}
+        return v in ctx or _fold(v) in {_fold(c) for c in ctx}
+    return False
 
 
 def ai_confirms(rows: list[dict]) -> list[dict]:
@@ -111,6 +114,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
         by_batch[str(_extra(r).get("batch") or r.get("batch") or "")].append(r)
     out: list[dict] = []
     tot = collections.Counter()
+    tot_cls = collections.Counter()
     for batch, rs in sorted(by_batch.items()):
         known = oc = ch = 0
         oc_cells, ch_cells = [], []
@@ -127,9 +131,15 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 ch += 1
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
+        for r in rs:    # 没带候选的格按依据类分：整理本同字／机器测量等本来不靠上下文；基于文意却没存 ctx 的才是记录缺口（12-27 全唐文 1.0 的真相）
+            if not _ctx_chars(r):
+                ex = _extra(r)
+                tot_cls[str(ex.get("basis_class") or "无依据类")] += 1
+                if (ex.get("ctx") or {}).get("L") or (ex.get("ctx") or {}).get("R"):
+                    tot["ctx_present"] += 1
         w = f"batch:{batch}"
         # 数据覆盖：事件没带候选（cand／machine／ref）的比例。写入器不带候选，候选外与刻形比值就算不出，写入前一致闸也空转（12-22 CV4 审出）
-        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round((len(rs) - known) / len(rs), 4), len(rs), w, "ratio",
                         {"batch": batch, "missing": len(rs) - known}))
         if known:
             out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(oc / known, 4), known, w, "ratio",
@@ -138,8 +148,20 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.CARVE_PAIR_HIT_RATE", round(ch / known, 4), known, w, "ratio",
                                 {"batch": batch, "hit_cells": ch_cells[:50]}))
     if tot["rows"]:
-        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.EVENT_CTX_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
-                        {"missing": tot["rows"] - tot["known"]}))
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
+                        {"missing": tot["rows"] - tot["known"], "missing_by_basis_class": dict(tot_cls.most_common(8)), "missing_but_ctx_present": tot["ctx_present"]}))
+    # 文意类放行里既没存上下文（extra.ctx.L/R）、依据文字里也没引文（【字】或「…」）的比例：这才是「文意放行没留上下文证据」（旧名 EVENT_CTX_MISSING_RATE 量的是候选字缺失，名字误导，12-27 改名）
+    wy = [r for r in ai_confirms(rows) if str(_extra(r).get("basis_class") or "") == "文意" or (_extra(r).get("wenyi") or {}).get("char")]
+    if wy:
+        import re as _re
+        def _has(r):
+            ex = _extra(r)
+            c = ex.get("ctx") or {}
+            t = " ".join(str(x) for x in (ex.get("basis"), r.get("note")) if x)
+            return bool(c.get("L") or c.get("R") or _re.search(r"【.】|「[^」]{4,}」", t))
+        miss = [r for r in wy if not _has(r)]
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.WENYI_CTX_MISSING_RATE", round(len(miss) / len(wy), 4), len(wy), "all", "ratio",
+                        {"missing": len(miss), "sample": [[r.get("cell_key"), r.get("u")] for r in miss[:20]]}))
     if tot["known"]:
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_OUT_OF_CAND_RATE", round(tot["oc"] / tot["known"], 4), tot["known"], "all", "ratio",
                         {"no_ctx": tot["rows"] - tot["known"]}))
@@ -153,9 +175,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
 def consumed_null(ws: str, rows: list[dict], now: datetime, ts: str, grace_h: float = 1.0) -> list[dict]:
     n_ai = n_null = 0
     by_batch = collections.Counter()
-    for r in rows:
-        if r.get("kind") != "confirm" or r.get("level") != "ai":
-            continue
+    for r in ai_confirms(rows):   # 按格取最新一条（12-27 前按行数：全唐文 4081 行 vs 2683 格，同格被覆盖的旧行也算，口径虚高）
         n_ai += 1
         if r.get("consumed") is None:
             try:

@@ -108,10 +108,12 @@ def _is_ai_pin(cell: dict, key: str, ai_pins) -> bool:
 
 
 def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
-             page_at: dict[int, str] | None = None, ai_pins: frozenset[str] | None = None) -> list[dict]:
+             page_at: dict[int, str] | None = None, ai_pins: frozenset[str] | None = None,
+             book: str | None = None) -> list[dict]:
     """逐例分类。纯函数。`cells`：格键 → `seed_admit` 格记录；`page_at`：页 → 这一页产物写出时刻（UTC ISO）。
     `ai_pins`（``pin_level.ai_pin_keys``）：产物标 human 的格里属于 AI 钉的不算人裁（按机器格分类）；没给＝分不出，
-    标 human 的格照旧归 follow_human，但行里加 ``human_unsplit=True``（可能含 AI 钉）。"""
+    标 human 的格照旧归 follow_human，但行里加 ``human_unsplit=True``（可能含 AI 钉）。
+    `book`：工作区 id，传给 `pair_clf_gate.unaccepted`（不传＝保守按未验收）。"""
     canon = canon or (lambda c: c)
     page_at = page_at or {}
     rows = []
@@ -132,7 +134,7 @@ def classify(lib: dict[str, dict], cells: dict[str, dict], canon=None,
             row["cat"] = "ok"           # 己／已／巳 字形本就不分，库记刻形、文本记读法，不算不一致
         elif r["at"] and page_at.get(page) and r["at"][:19] > page_at[page][:19]:
             row["cat"] = "text_stale"
-        elif not cell.get("admit") or unaccepted_pair_clf(cell):
+        elif not cell.get("admit") or unaccepted_pair_clf(cell, book):
             row["cat"] = "pending"
         elif any(canon((cells.get(n) or {}).get("char") or "") == canon(r["label"]) for n in _neighbors(k)):
             row["cat"] = "shifted"      # 库标正是上下邻格的字：库图是旧切分的字块，格号整体挪过

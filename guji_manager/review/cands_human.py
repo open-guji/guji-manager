@@ -12,12 +12,13 @@ _SQL = """SELECT u, value, ts FROM text_decision
 
 
 def book_spellings(book) -> list[str]:
-    """册号的几种写法（'3'／'03'／'003'）：库里 book 列各来源写法不一，u 只在一册内唯一，必须带册查。"""
+    """册号的几种写法（'3'／'03'／'003'）：库里 book 列各来源写法不一，u 只在一册内唯一，必须带册查。
+    写法表只在 ``decisions_client.book_spellings`` 一处（12-27 统一，不要再各处自己 lstrip／zfill）。"""
+    from ..decisions_client import book_spellings as _bs
     b = str(book).strip()
     if not b:
         raise ValueError("按 u 查人裁必须带册号（u 只在一册内唯一，别册同号会串）")
-    z = b.lstrip("0") or "0"
-    return sorted({b, z, z.zfill(2), z.zfill(3)})
+    return sorted(_bs(b))
 
 
 def human_chars_by_u(ws: str, us: list[int], book, query: Callable | None = None) -> dict[int, str]:

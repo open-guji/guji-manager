@@ -1,4 +1,5 @@
 """测试一律不连正式中心库（2026-11-18 迁 D1 后发现：本机有 GUJI_DATA_TOKEN_PROD 时个别测试会真写看板）。"""
+from guji_manager import waive as _waive
 import pytest
 import sys
 from pathlib import Path as _P
@@ -17,7 +18,7 @@ def _allow_anon_submit(monkeypatch):
 @pytest.fixture(autouse=True)
 def _allow_empty_codepoints(monkeypatch):
     """换包读到空码位表默认拒跑（12-25）；测试夹具大多没配码位表，统一放行（专测拒跑的用例自己 delenv）。"""
-    monkeypatch.setenv("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "测试夹具没有码位表")
+    _waive.grant(monkeypatch, "swap_allow_empty_codepoints", "测试夹具没有码位表")
 
 
 @pytest.fixture(autouse=True)
@@ -35,15 +36,15 @@ def _ctx_model_not_required(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_ai_hold_guard_network(monkeypatch):
     """放行表删行闸（ai_hold_guard）要连 dev 取历史；测试默认关，专测它的用例自己 setenv 开。"""
-    monkeypatch.setenv("GUJI_AI_HOLD_GUARD", "off")
-    monkeypatch.setenv("GUJI_OLDKEY_GUARD", "off")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
+    _waive.test_off(monkeypatch, "GUJI_AI_HOLD_GUARD")
+    _waive.test_off(monkeypatch, "GUJI_OLDKEY_GUARD")      # 旧格号重录闸要读中心库已有人裁；测试默认关，专测它的用例自己开
     monkeypatch.setenv("GUJI_AI_HOLD_TABLES", "local")   # 名单只读本机检出，不联网取 dev（专测 ai_hold_dir 的用例自己改）
 
 
 @pytest.fixture(autouse=True)
 def _no_land_blank_guard(monkeypatch):
     """land 对账关卡前核书文 □（GUJI_BOOK_TEXT）；测试默认关，专测它的用例自己 setenv GUJI_LAND_BLANK_GUARD=1 并给书文。"""
-    monkeypatch.setenv("GUJI_LAND_BLANK_GUARD", "0")
+    _waive.test_off(monkeypatch, "GUJI_LAND_BLANK_GUARD")
     monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
 
 
@@ -217,3 +218,13 @@ def fake_rare_index_gate(monkeypatch):
     from guji_manager.ops import index_gate
     monkeypatch.setattr(index_gate, "verify_for_pack", lambda book, log=print: [])
     yield
+
+
+@pytest.fixture(autouse=True)
+def _land_stop_no_real_registry(monkeypatch, tmp_path_factory):
+    """切换期 land_stop 把「账校准登记表」与旧名单取并集；测试默认不读仓里真实的登记表（要测并集的用例自己设 REG_F）。"""
+    from guji_manager import land_stop as _LS
+    from guji_manager import account_registry as _AR
+    f = tmp_path_factory.mktemp("noreg") / "账校准登记表.tsv"
+    _AR.write([["*", "*", "*", "机制", "EX-000", "暂停", "测试占位（无任何页／u 行）", "", "tests/conftest", "2026-12-27", "test", "停落", "test_placeholder"]], f)
+    monkeypatch.setattr(_LS, "REG_F", f)

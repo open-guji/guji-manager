@@ -856,11 +856,9 @@ def test_incremental_pull_and_sync_match_full_pull(repo, conn, tmp_path, monkeyp
     assert local_changes(a) == []
 
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
-    monkeypatch.setenv("GUJI_DB_FULL_PULL", "1")
     c = _fresh(files, tmp_path / "c", src, cache)
     assert _data_files(da) == _data_files(data_dir(c))
     assert read_state(da)["base"] == read_state(data_dir(c))["base"]
-    monkeypatch.delenv("GUJI_DB_FULL_PULL")
 
     # sync：b 再追加一行推上去，a 本地也追加一行 → 增量取库里那份合并
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-b"))

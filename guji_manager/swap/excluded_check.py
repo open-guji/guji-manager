@@ -6,9 +6,10 @@
 
 做法：读新包的 char_decide（``excluded`` 且 evidence.excluded 以 ``pipeline`` 开头，人排的 ``human:`` 不算），
 对旧书文每个有真字的格，若新包里同格号的格被排掉，且这个旧格在对照表里是「删」或新字是空／□，就是命中，按（页，列）汇总（按格号对，不比坐标）。
-放行：``GUJI_SWAP_EXCLUDED_OK="页:列=理由;…"``（理由必填，点名页列），记日志；没取到包的产物目录不查，notes 里说明。
+放行：``--waive swap_excluded_ok="页:列=理由;…"``（理由必填，点名页列），记日志；没取到包的产物目录不查，notes 里说明。
 """
 from __future__ import annotations
+from .. import waive as _waive
 
 import json
 import os
@@ -67,7 +68,7 @@ def excluded_lost(rows: list[dict], excluded: dict[str, str]) -> dict[tuple[int,
 
 def waivers() -> dict[str, str]:
     out = {}
-    for part in os.environ.get("GUJI_SWAP_EXCLUDED_OK", "").split(";"):
+    for part in _waive.reason("swap_excluded_ok").split(";"):
         k, _, why = part.partition("=")
         if k.strip() and why.strip():
             out[k.strip()] = why.strip()

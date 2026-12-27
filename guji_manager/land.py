@@ -15,6 +15,8 @@
 **真产物没验过**（云端无 torch/cv2），先在有环境的容器上跑只读计划，计数合理再 ``--apply``。
 """
 from __future__ import annotations
+from . import waive as _waive
+from guji_manager import resources as _res
 
 import argparse
 import copy
@@ -36,7 +38,7 @@ CHANGE_KEYS = ("开", "改", "挪格", "图变", "重开", "关")
 def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
     """{格号: 框}：本次各格按 u 取现行切分的框（条目顶层 `box`，CV0 12-23）。取不到的格不给（不猜）；册没账、取框出错＝不给，不挡 land。
     `GUJI_ITEM_BOX=0` 关。"""
-    if not us or os.environ.get("GUJI_ITEM_BOX", "1") == "0":
+    if not _waive.refuse_off("GUJI_ITEM_BOX") or not us:
         return {}
     try:
         from .review.item_frame import frame_of_u
@@ -361,7 +363,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     base.items = copy.deepcopy(store.items)
     restored = repair_reopened(base, by)
     from .review.blank_guard import blank_cells_in_book_text
-    _kb = blank_cells_in_book_text(None, text_id, store.chapter) if os.environ.get("GUJI_LAND_BLANK_GUARD", "1") != "0" else frozenset()
+    _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
                      stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
     if _kb is None:
@@ -370,7 +372,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         nu_file = write_no_u(ws, book, text_id, plan.get("无u明细") or [])
         print(f"   无 u 清单：{nu_file}", file=sys.stderr)
         print(f"⚠ {book} 有 {len(plan['无u'])} 格没有 u，没开条目：{' '.join(plan['无u'][:12])}{' …' if len(plan['无u']) > 12 else ''}"
-              f"（先 guji uid advance {book} 入账；明知如此才设 GUJI_ALLOW_PENDING_NO_U=1）", file=sys.stderr)
+              f"（先 guji uid advance {book} 入账；明知如此才设 --waive allow_pending_no_u=1）", file=sys.stderr)
     structural = [k for k in STRUCTURAL if plan[k]]
     alt_chg = alt_changed(store, plan["_store"], plan["改"])      # 相似字（alt）空→有、或变了：要写，别当「只是 doc 噪声」
     if alt_chg:
@@ -415,7 +417,7 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
         time.sleep(20)
 
 
-MIN_FREE_GB = float(os.environ.get("GUJI_LAND_MIN_FREE_GB", "3"))   # 补拉原图＋字块缓存前至少要有这么多空盘
+MIN_FREE_GB = _res.get("LAND_MIN_FREE_GB")   # 补拉原图＋字块缓存前至少要有这么多空盘
 WARM_TIMEOUT = 3600      # source pull／cache warm 每步最多等这么久，超时清楚报错、不整趟退出
 ALT_TIMEOUT = 900        # 每册 audit alt 最多等这么久，出不来快速告警，别拖整趟
 

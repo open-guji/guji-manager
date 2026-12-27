@@ -7,6 +7,7 @@ P1 只实现 `gold_add`（事件 → 金标条目），另外两个（glyphdb_ad
 """
 
 from __future__ import annotations
+from .. import waive as _waive
 
 from .levels import HUMAN_PROV_SQL, REVOKED_PROV_PREFIX, is_human_prov
 from ..products_io import DECIDE_NEW, DECIDE_OLD, DECIDE_STEPS, is_decide_step
@@ -743,7 +744,7 @@ def _cells_drift(e: Event, book: str, page: int, bound: bool) -> str | None:
 
 def _alt_gate_on() -> bool:
     """临时闸开关：默认开；GUJI_GLYPH_ALT_GATE=0 关（只给正式修法的只读干跑用）。"""
-    return os.environ.get("GUJI_GLYPH_ALT_GATE", "1") != "0"
+    return _waive.refuse_off("GUJI_GLYPH_ALT_GATE")
 
 
 def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
@@ -1257,7 +1258,7 @@ def _bound_key(e: Event, book: str, bindings_of, memo: dict) -> str | None:
         # 格号是判字当时的、页后来换过切分（含备选切法）就会取到同号别格（脉经 v2:1:14:9:17a 标冷、图是惡）。
         # 没有 u 的旧事件才照旧按格号（再由备选切法闸核）。GUJI_GLYPH_U_STRICT=0 关。
         a = e.target.anchor
-        if os.environ.get("GUJI_GLYPH_U_STRICT", "1") != "0" and isinstance(a, dict) and a.get("u"):
+        if _waive.refuse_off("GUJI_GLYPH_U_STRICT") and isinstance(a, dict) and a.get("u"):
             # 没有绑定行但 u 在本页现行身份账里（决定表直写的人裁没走绑定，如 sanshi-gold-1222 的母、𫝊，GM2 12-23）：
             # 按账里 u 现指的格取图，不丢
             cell = _ledger_cell_of_u(bk, page, a.get("u"), memo)

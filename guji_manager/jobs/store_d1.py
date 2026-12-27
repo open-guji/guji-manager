@@ -8,6 +8,7 @@ D1 单库串行执行，天然不会两人同时领到一条）：
 领单、收回、收尾的查询都走部分索引（排队的、在跑的、没收尾的），不扫全表：D1 按读的行数计费。
 """
 from __future__ import annotations
+from guji_manager import resources as _res
 
 import json
 import os
@@ -409,10 +410,9 @@ def own_reaped(res: list, worker: str) -> list[tuple[int, str]]:
 
 #: 重型整册单（含 row_segment／glyph_match 步）只派 w2 池（Book/协调者 12-08：12-05 起旧 worker-N 池失联 189/成功 25，w2 失联 16/成功 373）。
 #: 判定：rerun／ab 单的 steps 区间 [from, to] 含 row_segment 或 glyph_match（12-08 全唐文 glyph_match→尾 的单在旧池失联 30／成功 8，row_segment 一条没有，原判定漏了）；from 缺＝从头、to 缺＝到尾。执行方名字以该前缀开头才领这类单，
-#: 前缀可用环境变量 GUJI_JOBS_HEAVY_POOL 改（空串＝本机什么单都领，本机调试用）。只在新代码的执行方生效，旧进程要等自更新。
+#: （12-27 起领单不再分轻重，前缀环境变量 GUJI_JOBS_HEAVY_POOL 已删：旧变量设着就报错。）
 #: 12-08 Book 第 7 轮：近 24h 旧池失联率 bench 3/7、roundcheck 2/6（w2 为 1/8、0/4），bench／roundcheck 单整单算重型，同样只派 w2 池。
 HEAVY_STEPS = ("row_segment", "glyph_match")
-HEAVY_POOL_DEFAULT = "w2-"
 
 
 def _heavy_cond() -> str:
@@ -470,12 +470,12 @@ def machine_heavy(pol: dict | None, worker: str) -> bool:
     return True
 
 
-def _heavy_args(worker: str, heavy: bool | None = None) -> list:
+def _heavy_args(worker: str, heavy: bool = True) -> list:
     """（?9 是否领重型单，其后每个重型步两个：能让区间含它的 from 取值、让区间不含它的 to 取值）。
-    ``heavy`` 给了就用它（claim 里已按 machine 表算好），不给就按名字前缀。"""
+    ``heavy`` 见 machine_heavy（现在恒为真）；旧的名字前缀规则和 GUJI_JOBS_HEAVY_POOL 已删。"""
     from ..recompute.triggers import DEFAULT_ORDER
-    if heavy is None:
-        heavy = worker.startswith(os.environ.get("GUJI_JOBS_HEAVY_POOL", HEAVY_POOL_DEFAULT))
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_JOBS_HEAVY_POOL", "不用设：领单已不分轻重，任何在线机器都领任何单")
     out: list = [1 if heavy else 0]
     for h in HEAVY_STEPS:
         i = DEFAULT_ORDER.index(h)
@@ -567,7 +567,7 @@ def _local_free_gb() -> float:
 
 
 def _claim_stmts(t, worker, session, affinity, kinds, only, lease_min, skip_books=None,
-                 heavy: bool | None = None) -> list[tuple[str, list]]:
+                 heavy: bool = True) -> list[tuple[str, list]]:
     from .spec import version_n
     from .. import __version__
     from .spec import book_id
@@ -879,7 +879,7 @@ def finish(conn, job_id, attempt_id, outcome, *, error=None, exit_code=None, log
 FAIL_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_FAIL_NOTIFY_MIN", "5"))
 #: 成功／取消的单同理（12-11 Book/T41：只等「名下没有排队／在跑」或「整批结束」，长期有单在队的线完成后平均晚 50–240 分钟才收到通知）：
 #: 收尾满这么多分钟就通知，同人同批这段时间收尾的合成一条。通知本身最迟再等一次通知时机（执行方收尾一条单，或空闲每 5 轮一次）。
-DONE_NOTIFY_MIN = float(os.environ.get("GUJI_JOBS_DONE_NOTIFY_MIN", "2"))
+DONE_NOTIFY_MIN = _res.get("JOBS_DONE_NOTIFY_MIN")
 
 
 _BATCH = "json_extract({t}.spec, '$.batch')"

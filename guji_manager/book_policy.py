@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""书性质表 → 规则表 → 行为（GM3 12-27，计划 P2）。
+
+三层：``config/book_traits.json``（书是什么，事实/声明，每条带出处与日期）→ ``config/book_rules.json``（口径：性质组合→行为，唯一出处）→ 本模块算出的行为。
+代码里要知道「这本书怎么处理」一律调 ``behavior(书id)``，不再在代码里写书 id 或另开配置表／环境变量。
+只照搬现行口径（等价改写）；env 覆盖口仍在各读口里，由「清理过期开关」线处理。
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date
+from pathlib import Path
+
+CFG = Path(__file__).parent / "config"
+TRAITS_F = CFG / "book_traits.json"
+RULES_F = CFG / "book_rules.json"
+
+#: 行为键的缺省值（也是全部合法的行为键）
+DEFAULTS: dict = {
+    "ref.release_only_same": False,       # 放行只认「放行字＝整理本字」（WYG 名下书）
+    "coord.relaxed": False,               # coord 补来的整理本字也可作放行支持
+    "ref_diff.off_for_diff_meaning": False,  # 关掉「字不同」档（只对含义不同的字对、现字空/□/已是该字）
+    "land.auto_hold": None,               # 标 main 后不自动 land 的原因（None＝不拦）
+    "land_stop.covered": False,           # 格号移位书：走第二到第四道（比框）、AI 只落已按页核过册
+    "ai.overwrite_wenyi": False,
+    "ref_diff.enabled": True,            # 「字不同」档（放行字≠整理本字→ref_differs 待审）缺省开（CV0／协调者 12-24 20:10）
+    "ref_empty.enabled": False,          # 「整理本空」档缺省关
+    "ref_gap.overturn_ok": False,        # ref_gap 里 AI 推翻机器首选不套硬拦（机器首选质量差的书，SJ 12-15）
+    "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
+    "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）
+    "cv.floor_rerun": None,               # 局部重算（rerun／ab 单）cv 版本下限（"v0.12.21"）
+    "guard.exempt_groups": (),           # 「整理本对齐字＝机器字＝库首位」时库护栏豁免的字组（CV0 12-25 08:34Z 令：三史五组暂时全关＝空）          # AI 文意可改书文已有字（GUJI-886 未答，现无书开）
+}
+
+
+#: 性质键的类别（GM3 12-27 定名）。declared＝人定的事实（带出处）；measured＝从数据量出（带 measured_at 与 basis，不手改）；
+#: exception＝事故／临时状态（不是书的性质），必须带 expires 与 exit_condition，将来迁入例外登记（「清理第三步过期开关」线）。
+KEY_CLASS: dict[str, str] = {
+    "text.medium": "declared", "text.jiazhu": "declared", "genre": "declared", "image.source": "declared",
+    "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
+    "char.variant_policy": "declared", "publish.web": "declared",
+    "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared",
+    "ref.align_measured": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
+    "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared",
+    "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
+}
+
+
+def load(traits_path: Path | None = None, rules_path: Path | None = None) -> tuple[dict, list]:
+    t = json.loads((traits_path or TRAITS_F).read_text(encoding="utf-8"))
+    r = json.loads((rules_path or RULES_F).read_text(encoding="utf-8"))
+    return t.get("books") or {}, r.get("rules") or []
+
+
+def _match(tv: dict | None, want) -> bool:
+    """性质取值是否满足规则条件；条件写 ``"*"``＝只要登记了这条性质（带出处）就算，用来把性质取值本身（版本号等）传给行为。"""
+    if want == "*":
+        return bool(tv and tv.get("value"))
+    return (tv or {}).get("value") == want
+
+
+def _eval(book: dict, rules: list) -> tuple[dict, dict[str, list[str]]]:
+    """→ (行为, {行为键: [命中的规则 id]})。同键多条命中：布尔取或，字符串用「；」并列。"""
+    out = dict(DEFAULTS)
+    why: dict[str, list[str]] = {}
+    tr = book.get("traits") or {}
+    for ru in rules:
+        if not all(_match(tr.get(k), v) for k, v in (ru.get("when") or {}).items()):
+            continue
+        for k, v in (ru.get("then") or {}).items():
+            if isinstance(v, str) and "{reason}" in v:
+                reason = next(((tr.get(c) or {}).get("reason") for c in ru["when"] if (tr.get(c) or {}).get("reason")), "")
+                v = v.replace("{reason}", reason or "")
+            if isinstance(v, str) and "{value}" in v:
+                kv = next(((tr.get(c) or {}).get("value") for c, w in ru["when"].items() if w == "*"), "")
+                v = v.replace("{value}", str(kv))
+            if isinstance(v, list):
+                out[k] = tuple(dict.fromkeys([*out.get(k, ()), *v]))
+            elif isinstance(v, bool):
+                out[k] = bool(out.get(k)) or v
+            else:
+                out[k] = v if not out.get(k) else f"{out[k]}；{v}"
+            why.setdefault(k, []).append(ru["id"])
+    return out, why
+
+
+_cache: dict = {}
+
+
+def _books_rules() -> tuple[dict, list]:
+    if "v" not in _cache:
+        _cache["v"] = load()
+    return _cache["v"]
+
+
+def reload() -> None:
+    _cache.clear()
+
+
+def behavior(book_id: str | None) -> dict:
+    """书 id → 行为字典（未登记的书＝全缺省，即最严/不特殊处理）。读不到表抛 OSError/ValueError，由调用方按各自的失败口径处理。"""
+    books, rules = _books_rules()
+    return _eval(books.get(book_id or "") or {}, rules)[0]
+
+
+def books_where(key: str) -> list[str]:
+    """行为键为真（非缺省）的书 id 列表（按登记顺序）。"""
+    books, rules = _books_rules()
+    return [b for b, bk in books.items() if _eval(bk, rules)[0].get(key) not in (None, False)]
+
+
+def names() -> dict[str, str]:
+    """书名 → 书 id（已登记的书）。"""
+    books, _ = _books_rules()
+    return {bk["name"]: b for b, bk in books.items() if bk.get("name")}
+
+
+def explain(book: str, books: dict | None = None, rules: list | None = None) -> dict:
+    """书（id 或书名）→ {id,name,traits,behavior,why}；找不到→ KeyError。"""
+    if books is None or rules is None:
+        books, rules = _books_rules()
+    bid = book if book in books else next((b for b, bk in books.items() if bk.get("name") == book), None)
+    if bid is None:
+        raise KeyError(book)
+    beh, why = _eval(books[bid], rules)
+    return {"id": bid, "name": books[bid].get("name"), "traits": books[bid].get("traits") or {}, "behavior": beh, "why": why}
+
+
+_ID_RE = re.compile(r"""["'](9[0-9a-z]{9})["']""")
+
+
+def lint(books: dict | None = None, rules: list | None = None, today: str | None = None, scan_code: bool = False) -> dict:
+    """查重复、查过期、查矛盾。→ {"error":[…], "warn":[…]}；error 非空＝不合格。"""
+    if books is None or rules is None:
+        books, rules = load()
+    today = today or date.today().isoformat()
+    err: list[str] = []
+    warn: list[str] = []
+    ids = [r.get("id") for r in rules]
+    for i in {x for x in ids if ids.count(x) > 1}:
+        err.append(f"规则 id 重复：{i}")
+    whens: dict = {}
+    for ru in rules:
+        key = json.dumps(ru.get("when"), sort_keys=True, ensure_ascii=False)
+        if key in whens and (ru.get("then") == whens[key].get("then")):
+            err.append(f"规则重复（条件与行为都相同）：{ru['id']} 与 {whens[key]['id']}")
+        whens[key] = ru
+        for f in ("id", "when", "then", "source", "since"):
+            if not ru.get(f):
+                err.append(f"规则 {ru.get('id')} 缺字段 {f}")
+        for k in (ru.get("then") or {}):
+            if k not in DEFAULTS:
+                err.append(f"规则 {ru.get('id')} 的行为键 {k} 不在 DEFAULTS（未登记的行为）")
+    used = {k for ru in rules for k in (ru.get("when") or {})}
+    seen_names: dict = {}
+    for b, bk in books.items():
+        n = bk.get("name")
+        if n in seen_names:
+            err.append(f"书名重复：{n}（{b}、{seen_names[n]}）")
+        seen_names[n] = b
+        for k, tv in (bk.get("traits") or {}).items():
+            for f in ("value", "source", "date"):
+                if not tv.get(f):
+                    err.append(f"{n or b}.{k} 缺 {f}（出处与日期必填，查不到就不登记）")
+            ex = tv.get("expires")
+            if ex and ex < today:
+                err.append(f"{n or b}.{k} 已过期（{ex}）：到期按更严处理，须复核或续期并写明出处")
+            elif ex and ex < _plus3(today):
+                warn.append(f"{n or b}.{k} 3 天内到期（{ex}）")
+            if tv.get("status") == "待核":
+                warn.append(f"{n or b}.{k} 出处待核")
+            kc = KEY_CLASS.get(k)
+            if kc is None:
+                err.append(f"{n or b}.{k} 性质键没在 KEY_CLASS 登记类别（新键先定名再用；开关、临时状态、行为不是性质）")
+            elif kc == "exception" and not (tv.get("expires") and tv.get("exit_condition")):
+                err.append(f"{n or b}.{k} 是例外类，必须带 expires 与 exit_condition")
+            elif kc == "measured" and not (tv.get("measured_at") or tv.get("status") == "待核" or k in ("uid.stable", "ref.align_measured")):
+                warn.append(f"{n or b}.{k} 度量类缺 measured_at／basis")
+            if k not in used:
+                warn.append(f"{n or b}.{k} 没有任何规则用到（只是记录）")
+    for ru in rules:
+        if not any(all(_match((bk.get('traits') or {}).get(k), v) for k, v in (ru.get("when") or {}).items()) for bk in books.values()):
+            warn.append(f"规则 {ru['id']} 现在没有书命中（空规则；缺省行为留用）")
+    try:
+        for ru in json.loads(RULES_F.read_text(encoding="utf-8")).get("disabled_rules") or []:
+            warn.append(f"规则 {ru.get('id')} 已停用：{ru.get('disabled_reason')}；要开回条件：{ru.get('reopen')}")
+    except (OSError, ValueError):
+        pass
+    if scan_code:
+        known = set(books)
+        for p in sorted(Path(__file__).parent.rglob("*.py")):
+            if p.name == "book_policy.py":
+                continue
+            hits = sorted(set(_ID_RE.findall(p.read_text(encoding="utf-8", errors="replace"))))
+            if hits:
+                unk = [h for h in hits if h not in known]
+                warn.append(f"代码写死书 id：{p.relative_to(Path(__file__).parent)} 共 {len(hits)} 个" + (f"（其中 {len(unk)} 个性质表未登记）" if unk else ""))
+    return {"error": err, "warn": warn}
+
+
+def _plus3(d: str) -> str:
+    from datetime import timedelta
+    return (date.fromisoformat(d) + timedelta(days=3)).isoformat()

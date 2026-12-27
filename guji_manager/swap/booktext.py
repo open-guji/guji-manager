@@ -17,6 +17,7 @@
 命令：``guji swap book-text --books vol15 -w <工作区> --book-text <book-text 仓> [--push]``（见 ``cmd_book_text``）。
 """
 from __future__ import annotations
+from .. import waive as _waive
 
 
 def _vol(book: str) -> int:
@@ -178,7 +179,7 @@ def _pair_raised(rows: list[dict]) -> list[dict]:
 
 
 #: 新包整页缺（现行有格、新包这页一格都没有）到这么多页就拦（GM2 12-05，史記 15 册导出只出 7/247 页）；
-#: 1–2 页只提示（重切后整页 0 正文是正常的，史記 19/20/21 拆叶修正）。应急放行 ``GUJI_ALLOW_PAGE_DROP=1``。
+#: 1–2 页只提示（重切后整页 0 正文是正常的，史記 19/20/21 拆叶修正）。应急放行 ``--waive allow_page_drop=1``。
 PAGE_DROP_BLOCK = 3
 #: 旧页有真字、新包整页缺或全空，一册最多保旧页放行几页；超过多半是包没跑全，仍整册拦（走 page_drop_block）。
 #: 依据：12-15 起 159 个换包提交回放，一册这样的页最多 2 页（汉书 11 的 p38、p52），其余各 1 页（后汉书 32 p110、04 p48，汉书 05 p12、07 p116，全唐文 5 页各在不同册）；
@@ -255,7 +256,7 @@ def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> 
             skip = set()
     real = emptied_real_pages(old_char, new_char, skip)
     if real:
-        waive = os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip()
+        waive = _waive.reason("swap_page_waive")
         listing = "；".join(f"第 {pg} 页（{len(chars)} 个真字：{''.join(c for _a, c in chars[:8])}{'…' if len(chars) > 8 else ''}，首格 {chars[0][0]}）"
                            for pg, chars in sorted(real.items())[:6])
         if waive:
@@ -263,23 +264,23 @@ def page_drop_block(old_char: dict, new_char: dict, book: str | None = None) -> 
         else:
             return (f"换包后 {len(real)} 页正文没有真字了（现行该页有真字，新包这页缺或全空）：{listing}——正是 12-22 后汉书 32 的 110:8 题名列"
                     f"（f4edf816e3 补的那列）被切成空页删掉的样子；一字也不许随整页消失。整页确实该删（如表格页横线）要逐页看图，"
-                    f"再设 GUJI_SWAP_PAGE_WAIVE=<理由> 放行；旧文本不动")
+                    f"再设 --waive swap_page_waive=<理由> 放行；旧文本不动")
     miss = dropped_pages(old_char, new_char, skip)
     if not miss:
         return None
-    waive = os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip()
-    if os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1" or (waive and len(miss) < PAGE_DROP_BLOCK):
+    waive = _waive.reason("swap_page_waive")
+    if _waive.on("allow_page_drop") or (waive and len(miss) < PAGE_DROP_BLOCK):
         print(f"   ⚠ 新包整页没有格、现行有：{len(miss)} 页 {miss[:10]}（这些页的旧 u 补记 gone）"
               + (f"｜按理由放行：{waive}" if waive else ""), file=sys.stderr)
         return None
     if len(miss) < PAGE_DROP_BLOCK:
         # 12-22 总管令：旧页有格而新包该页 0 格就拦，不只看真字（后汉书 12:176、16:168、18:2 这类有占位格、新包 0 格的页）。
-        # 页上格都是 □〓▣ 时多半是真表格页／拆叶，也要人看图确认；放行 GUJI_SWAP_PAGE_WAIVE=<理由>（0.8.83 起可「该页保留旧文、其余照换」）
+        # 页上格都是 □〓▣ 时多半是真表格页／拆叶，也要人看图确认；放行 --waive swap_page_waive=<理由>（0.8.83 起可「该页保留旧文、其余照换」）
         return (f"新包整页 0 格、现行该页有格（含占位格）：{len(miss)} 页 {miss[:10]}——汉书 05 p12/07 p116 就是这样被清成 0 格的；"
-                f"逐页看图确认（真字页不许放行），确是空页／拆叶再设 GUJI_SWAP_PAGE_WAIVE=<理由>；旧文本不动")
+                f"逐页看图确认（真字页不许放行），确是空页／拆叶再设 --waive swap_page_waive=<理由>；旧文本不动")
     return (f"新包整页缺 {len(miss)} 页（现行有格、新包这页一格都没有：{miss[:10]}{'…' if len(miss) > 10 else ''}）——"
             f"导出不全，多半是产物读漏（char_decide/ 与 seed_admit/ 并存要 manager ≥ 本版按页并认）或缺页没跑；"
-            f"落了会把这些页的旧 u 全补记 gone、人裁账对不上。查清再落；确要删页设 GUJI_ALLOW_PAGE_DROP=1")
+            f"落了会把这些页的旧 u 全补记 gone、人裁账对不上。查清再落；确要删页设 --waive allow_page_drop=1")
 
 
 def u_handoff(old_char: dict, new_char: dict, book: str | None = None) -> tuple[str | None, list[int]]:
@@ -518,6 +519,15 @@ def manual_blank_cells(book: str, pages) -> set[str] | None:
     return out
 
 
+def manual_blank_in_scope(manual: set[str], fill_pages) -> set[str]:
+    """页单换包（``--only-pages``）：范围外的页是 restrict_export 从 book-text 现行拼回来的，不是新包的字格，
+    人工钉空位只管范围内的页，不然会把范围外页的旧 □ 顺带删掉（12-27 三国志 13 换 92、190 页删了页外 174:2:9）。fill_pages 为空＝整册。"""
+    if not fill_pages:
+        return manual
+    pg = {int(x) for x in fill_pages}
+    return {a for a in manual if a.split(":")[0].lstrip("-").isdigit() and int(a.split(":")[0]) in pg}
+
+
 def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -> list[tuple[str, str | None]]:
     """新包里落在人工钉空位上的字格从 char／cord 里去掉（**就地改**），返回 [(格, 包里的字)]。
     以图代字格、无法识别字格不动。列去空了记 ``kind: blank``、去掉 ``lead_blank``。旧文本该格在对照表里成「删」：
@@ -665,7 +675,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
 
-    blank_ok（env GUJI_SWAP_BLANK_OK="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
+    blank_ok（env --waive swap_blank_ok="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
     才许这格落 □（报告 ``blank_ok``，挂待审由书线写卡）；不满足则照旧保现字（RETURN_TO_BLANK）。不放宽整道闸。
 
     fix_ok（书线给的已确认错字清单，例外通道）：{旧格号: (现字, 新字)}，现字、新字都对得上才放行改成新字（报告 ``fix_list``），其余照常。
@@ -1511,16 +1521,16 @@ def pending_empty_note(pending) -> str | None:
 
 def pending_empty_problem() -> str | None:
     """读到 0 条待审条目＝没拉条目文件或册里真没有：缺省拦下（GM2 12-26，三国志01:33 干跑没拉文件 □→字 3、实推填了 11 格待审首选字）。
-    真没有待审条目的册，GUJI_SWAP_PENDING_EMPTY_OK=理由（理由必填）放行；没拉文件就先 db pull --only feedback/lists/pending/<ws>/<册>.items.jsonl。"""
-    if os.environ.get("GUJI_SWAP_PENDING_EMPTY_OK", "").strip():
+    真没有待审条目的册，--waive swap_pending_empty_ok=理由（理由必填）放行；没拉文件就先 db pull --only feedback/lists/pending/<ws>/<册>.items.jsonl。"""
+    if _waive.reason("swap_pending_empty_ok"):
         return None
     return ("本册读到的待审条目 0 条：没拉条目文件（db pull --only feedback/lists/pending/<ws>/<册>.items.jsonl）时「待审保持现字」「待审首选字」都没做，"
-            "干跑数会比实推少；拉了再跑，确认这册真没有待审条目的，GUJI_SWAP_PENDING_EMPTY_OK=理由 放行")
+            "干跑数会比实推少；拉了再跑，确认这册真没有待审条目的，--waive swap_pending_empty_ok=理由 放行")
 
 
 def unread_ok() -> str:
-    """换包闸「读不到就不放」的统一放行口：env GUJI_SWAP_GATE_UNREAD_OK=理由（理由必填）。设了才允许闸读不到时只记一行继续；缺省读不到就拦（GM2 12-25，CV4 指出 pair_clf 闸出错静默失效）。"""
-    return os.environ.get("GUJI_SWAP_GATE_UNREAD_OK", "").strip()
+    """换包闸「读不到就不放」的统一放行口：env --waive swap_gate_unread_ok=理由（理由必填）。设了才允许闸读不到时只记一行继续；缺省读不到就拦（GM2 12-25，CV4 指出 pair_clf 闸出错静默失效）。"""
+    return _waive.reason("swap_gate_unread_ok")
 
 
 def pack_dir_of(ws, chapter: str) -> Path | None:
@@ -1583,9 +1593,9 @@ def hold_unaccepted_pair_clf(new_char: dict, rows: list[dict], old_char: dict, p
 
 
 def delete_allow() -> dict[str, str]:
-    """单格放行删有字格：env GUJI_SWAP_DELETE_OK="18:8:23a=KX 看图确认…;格=依据"。依据必填；只放行点名的格，不等于整体放开删字。"""
+    """单格放行删有字格：env --waive swap_delete_ok="18:8:23a=KX 看图确认…;格=依据"。依据必填；只放行点名的格，不等于整体放开删字。"""
     out: dict[str, str] = {}
-    for part in os.environ.get("GUJI_SWAP_DELETE_OK", "").split(";"):
+    for part in _waive.reason("swap_delete_ok").split(";"):
         cell, _, why = part.partition("=")
         if cell.strip() and why.strip():
             out[cell.strip()] = why.strip()
@@ -1619,7 +1629,7 @@ def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: di
     """有字变空（GM2 12-23，归类表 C1）：换包没删这格（同格／改号），但旧书文是真字、新包读成 □／〓／▣／空——字就这样丢了，
     swap_change_gate 只数「真字→别的真字」，这类一格都不进数（脉经 2/4 册 13 格被改成 □，没有任何检查看见）。
     逐格列出「旧格→新格「字」→□」；人裁／手改保护的格（prot_new）不算（人裁格被改另有 human_ledger 拦）。
-    放行同孤儿格：``GUJI_SWAP_DELETE_OK="格号=依据"``（旧格号开头匹配）。"""
+    放行同孤儿格：``--waive swap_delete_ok="格号=依据"``（旧格号开头匹配）。"""
     och = {a: x.get("c") for a, x in _chars(old_char)}
     nch = {a: x.get("c") for a, x in _chars(new_char)}
     prot = set(prot_new or ())
@@ -1637,10 +1647,10 @@ def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: di
 
 
 def merge_allow() -> dict[str, str]:
-    """并格放行：env GUJI_SWAP_MERGE_OK="57:1:15b=原图一字「知」（矢＋口）;格=图证"。图证必填；只放行点名的被并格。
-    GUJI_SWAP_DELETE_OK 里点名的也算（沿用旧写法）。写法同 ``delete_allow``。"""
+    """并格放行：env --waive swap_merge_ok="57:1:15b=原图一字「知」（矢＋口）;格=图证"。图证必填；只放行点名的被并格。
+    --waive swap_delete_ok 里点名的也算（沿用旧写法）。写法同 ``delete_allow``。"""
     out: dict[str, str] = {}
-    for part in os.environ.get("GUJI_SWAP_MERGE_OK", "").split(";"):
+    for part in _waive.reason("swap_merge_ok").split(";"):
         cell, _, why = part.partition("=")
         if cell.strip() and why.strip():
             out[cell.strip()] = why.strip()
@@ -1686,7 +1696,7 @@ def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
     新包是一格整字「志」。换页删掉有字的「心」，邻格「土」又按「书文有实字不改」保了旧字，书文就只剩半边字。
     判据：旧格被「删」且有真字；同页同列相邻（格序差 1、同 a／b 半格）的旧格被「同格／改号」到新格，而新格书文现字（new_char，合并后）
     与新包字都是真字且不同。→ [{cell, old_c, neighbor, target, target_c, pack_c}]；由书线按整理本／参校本定整字，和换页同批写
-    （GUJI_SWAP_HALF_OK="删的格=整字;…" 点名放行＝已定整字或确认不是半边）。已并入账（into）的由 ``merge_cells`` 管，这里不重复列。"""
+    （--waive swap_half_ok="删的格=整字;…" 点名放行＝已定整字或确认不是半边）。已并入账（into）的由 ``merge_cells`` 管，这里不重复列。"""
     live = {a: x.get("c", "") for a, x in _chars(new_char)}
     by_old = {r["old"]: r for r in rows if r.get("old") and r.get("kind") in ("同格", "改号") and r.get("new")}
     out = []
@@ -1711,9 +1721,9 @@ def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
 
 
 def blank_ok_list() -> dict[int, str]:
-    """GUJI_SWAP_BLANK_OK="71=依据;…"：按 u 点名放行「真字→□」，依据必填（条件见 ``merge_chars`` 的 blank_ok）。"""
+    """--waive swap_blank_ok="71=依据;…"：按 u 点名放行「真字→□」，依据必填（条件见 ``merge_chars`` 的 blank_ok）。"""
     out: dict[int, str] = {}
-    for part in os.environ.get("GUJI_SWAP_BLANK_OK", "").split(";"):
+    for part in _waive.reason("swap_blank_ok").split(";"):
         k, _, why = part.partition("=")
         k = k.strip().lstrip("uU")
         if k.isdigit() and why.strip():
@@ -1722,9 +1732,9 @@ def blank_ok_list() -> dict[int, str]:
 
 
 def half_allow() -> dict[str, str]:
-    """GUJI_SWAP_HALF_OK="2:5:4=书线定整字志，已用 FIX_LIST 改;…"：点名删的格，依据必填。写法同 ``merge_allow``。"""
+    """--waive swap_half_ok="2:5:4=书线定整字志，已用 FIX_LIST 改;…"：点名删的格，依据必填。写法同 ``merge_allow``。"""
     out: dict[str, str] = {}
-    for part in os.environ.get("GUJI_SWAP_HALF_OK", "").split(";"):
+    for part in _waive.reason("swap_half_ok").split(";"):
         cell, _, why = part.partition("=")
         if cell.strip() and why.strip():
             out[cell.strip()] = why.strip()
@@ -1735,7 +1745,7 @@ def lost_chars(rows: list[dict], new_char: dict, *, split: bool = False, exempt_
                ref_chars: dict[str, str] | None = None, col_ref_len: dict[str, dict] | None = None):
     """换包删格里的正文字：旧格被「删」、旧字是真字，且这个字在新包同页相邻格（列差≤1、行差≤3）里找不到（合并格、
     挪位的字都会在邻格里找到）。找不到＝新包少切，这个字会从文本里丢掉（12-21 全唐文／殿本 43 格）。宁可误拦：
-    拦下的册记进清单、旧文本不动。``GUJI_SWAP_ALLOW_CHAR_DELETE=1`` 放行。
+    拦下的册记进清单、旧文本不动。``--waive swap_allow_char_delete=1`` 放行。
 
     分档（12-21 用户线协调者定，旧包噪点格被去掉很常见，全拦推不动）：零星几格（同列＜3、同页＜4）放行，记进清单交书线看图；
     同一列≥3 格、或同一页≥4 格没了（像全唐文 040 第 93 页整列丢）才拦。``split=True`` 返回 (拦下的, 放行的) 两个列表，
@@ -1883,7 +1893,7 @@ SINGLE_STROKE = set("一二三十丁乙丨丶丿")
 CHANGE_REVIEW_MIN = 10      # 字变字（两边都是真字、不同、非人裁）≥10 要人看；GM4 回放：已知问题 11 册命中 8 册
 CHANGE_STOP_MIN = 50        # ≥50 直接停换（回放里已知问题册最大 25，只有全唐文 059 一册约 200 远超）
 TOTAL_STOP_MIN = 600        # 单提交总改动格（字变＋□变字＋删；新增格 12-22 起单独算，见 ADD_STOP_MIN）≥600 停换（回放最大约 340）
-ADD_STOP_MIN = 600          # 新增格单独计数的停换线（总管 12-22）：超了要有「整页字序＝包、且图上确有这些字」的核对记录（GUJI_SWAP_ADD_WAIVE=<核对记录>）才放行
+ADD_STOP_MIN = 600          # 新增格单独计数的停换线（总管 12-22）：超了要有「整页字序＝包、且图上确有这些字」的核对记录（--waive swap_add_waive=<核对记录>）才放行
 SINGLE_DEL_MIN = 3          # 无耦合删单画字同册 ≥3 要人看（后汉书 32、05 的 110:8 题名列）
 PAIR_SHARE = 0.3            # 同一（旧字→新字）占字变字 30% 以上且字变字≥10：码位归一漏了
 
@@ -1897,7 +1907,7 @@ def swap_change_gate(rows: list[dict], old_char: dict, new_char: dict, prot_new:
 
     只改字不删格也要量：已出 v0.1 的册，非人裁格换字（旧字、新字）逐个列清单；≥10 人看、≥50 停换；人裁格被改>0、
     无耦合删单画字≥3、总改动≥600 同样拦；人裁格被改>0、同一字对占 30% 以上对所有册生效（不看出没出 v0.1）；未出 v0.1 的册字变字≥10 只列清单。
-    放行口：``GUJI_SWAP_CHANGE_WAIVE=<理由>``（人看线）、``GUJI_SWAP_MASS_WAIVE=<理由>``（停换线）、``GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>``
+    放行口：``--waive swap_change_waive=<理由>``（人看线）、``--waive swap_mass_waive=<理由>``（停换线）、``--waive swap_human_waive=<格号,格号=理由>``
     （人裁格被改，必须点名每一格，不被前两个放行口带过）。"""
     och = {a: x.get("c") for a, x in _chars(old_char)}
     nch = {a: x.get("c") for a, x in _chars(new_char)}
@@ -2371,13 +2381,13 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except SystemExit:
             _declared = no_codepoints_declared(Path(ws), bk)
     if not norm:
-        _why_ok = os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip() or (f"书里写明无码位表：{_declared}" if _declared else "")
+        _why_ok = _waive.reason("swap_allow_empty_codepoints") or (f"书里写明无码位表：{_declared}" if _declared else "")
         if merge and not _why_ok:
             # 读到空的码位表不当「没有表」继续跑（GM2 12-25，和名单读不到就拒同一做法）：空表会把只差码位的格按字面比、当成机器改字。
-            # 本书确实没有码位表：在 config/book_defaults.yaml 或 books/<册>.yaml 写 no_codepoints: <理由>（长期），或这一单设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由>；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
+            # 本书确实没有码位表：在 config/book_defaults.yaml 或 books/<册>.yaml 写 no_codepoints: <理由>（长期），或这一单设 --waive swap_allow_empty_codepoints=<理由>；否则先 guji db pull 把中心库 config/codepoints.yaml 拉到工作区。
             raise SystemExit(f"{bk} 读到的码位归一表是空的，换包拒跑：只差码位的格会按字面比、当成机器改字。"
                              f"先确认工作区已 guji db pull（码位表在 config/codepoints.yaml 与 books/{bk}.yaml）；本书确实没有码位表：在 config/book_defaults.yaml 或 books/<册>.yaml 写 no_codepoints: <理由>，"
-                             f"或这一单设 GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS=<理由> 再跑。")
+                             f"或这一单设 --waive swap_allow_empty_codepoints=<理由> 再跑。")
         notes.append("码位归一表是空的：只差码位的格会按字面比（当成机器改字）" + (f"（已放行：{_why_ok}）" if _why_ok else ""))
     try:        # 卷题连续性（QTW 12-24，只告警）：新包这一章里卷题读不成数／倒退的，列出待核
         from ..juanti_check import check as _jt_check
@@ -2453,9 +2463,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     ai_hold_missing = ai_hold is None
     if ai_hold_missing:
         ai_hold = {}
-        _why = os.environ.get("GUJI_SWAP_NO_AI_HOLD_REASON", "").strip()
+        _why = _waive.reason("swap_no_ai_hold_reason")
         if _why and os.environ.get("GUJI_JOB_ID"):
-            notes.append("执行机上不许用 GUJI_SWAP_NO_AI_HOLD_REASON 强行换包（CV0 12-24）：照拦")
+            notes.append("执行机上不许用 --waive swap_no_ai_hold_reason 强行换包（CV0 12-24）：照拦")
             _why = ""
         if _why:      # 强行换：必须写理由，进 notes 留痕
             notes.append(f"AI 级定字裁定没读到，按理由强行换包（没做「AI 已落字不被旧包改回」的保护）：{_why}")
@@ -2521,9 +2531,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
             if _u not in _seen:
-                print(f"  ⚠ GUJI_SWAP_BLANK_OK：u{_u} 在旧文本里找不到格，未放行", file=sys.stderr)
+                print(f"  ⚠ --waive swap_blank_ok：u{_u} 在旧文本里找不到格，未放行", file=sys.stderr)
         for _r in chars.get("blank_ok_skip") or []:
-            print(f"  ⚠ GUJI_SWAP_BLANK_OK：{_r[0]} {_r[3]}", file=sys.stderr)
+            print(f"  ⚠ --waive swap_blank_ok：{_r[0]} {_r[3]}", file=sys.stderr)
     if merge and _put:
         _n2cell = {a: x for a, x in _chars(new_char)}
         for r in rows:
@@ -2552,15 +2562,15 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                     notes.append(f"异体分类器放行、用户未验收，{len(_held_pc)} 格包字不落、保书文现字：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_pc[:8]))
         except Exception as _e:  # noqa: BLE001
             _pc_why = f"读包信号出错（{type(_e).__name__}: {_e}）"
-        if _pc_why:       # 读不到就不放（GM2 12-25，CV4）：分不出哪些包字是分类器放行的，包字一律不落、保 □／现字并单列；GUJI_SWAP_GATE_UNREAD_OK=理由 才放行
+        if _pc_why:       # 读不到就不放（GM2 12-25，CV4）：分不出哪些包字是分类器放行的，包字一律不落、保 □／现字并单列；--waive swap_gate_unread_ok=理由 才放行
             if unread_ok():
-                notes.append(f"异体分类器未验收检查没做：{_pc_why}；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+                notes.append(f"异体分类器未验收检查没做：{_pc_why}；--waive swap_gate_unread_ok 放行（{unread_ok()}）")
             else:
                 _held_all = hold_all_pack_fills(new_char, rows, old["char"], prot_new)
                 chars["pair_clf_unread"] = _held_all
                 notes.append(f"⚠异体分类器未验收检查读不到（{_pc_why}）→ 按未验收处理：{len(_held_all)} 格包字不落、保书文现字或 □"
                              + ("：" + "、".join(f"{a}「{c}」" for a, _o, c in _held_all[:8]) if _held_all else "")
-                             + "。装好包（GUJI_PRODUCTS_DIR）再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
+                             + "。装好包（GUJI_PRODUCTS_DIR）再跑，或 --waive swap_gate_unread_ok=理由 放行")
     _pe_block = None
     if merge and not strict and (_pe := pending_empty_note(pending)):
         notes.append(_pe)
@@ -2762,9 +2772,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             _pd = pack_dir_of(ws, chapter)
             if _pd is None:
                 if unread_ok():
-                    notes.append(f"排除名单检查没做：本机没有这册新包产物；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+                    notes.append(f"排除名单检查没做：本机没有这册新包产物；--waive swap_gate_unread_ok 放行（{unread_ok()}）")
                 else:
-                    problems.append("排除名单检查读不到新包产物（products/<册>/char_decide，或 GUJI_PRODUCTS_DIR 指的目录）：不换；装好包再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
+                    problems.append("排除名单检查读不到新包产物（products/<册>/char_decide，或 GUJI_PRODUCTS_DIR 指的目录）：不换；装好包再跑，或 --waive swap_gate_unread_ok=理由 放行")
             else:
                 _exg = _EX.excluded_lost(rows, _EX.load_excluded(_pd))
                 _bad, _ok, _hum = _EX.summarize(_exg)
@@ -2775,21 +2785,21 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                 if _bad:
                     problems.append(f"排除名单清空旧字 {len(_bad)} 列（旧书文有字、新包切分层有格，却被 pipeline 排除名单排成不出字，"
                                     "整列会丢）：" + "；".join(_bad[:8]) + "。先改排除名单（crop_exclusions）重算；"
-                                    "确认该列本来就不要，GUJI_SWAP_EXCLUDED_OK=\"页:列=理由\" 点名放行")
+                                    "确认该列本来就不要，--waive swap_excluded_ok=\"页:列=理由\" 点名放行")
         except Exception as _e:  # noqa: BLE001 —— 检查本身出错：不放（GM2 12-25），要放行写理由
             if unread_ok():
-                notes.append(f"排除名单检查出错没做完：{type(_e).__name__}: {_e}；GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）")
+                notes.append(f"排除名单检查出错没做完：{type(_e).__name__}: {_e}；--waive swap_gate_unread_ok 放行（{unread_ok()}）")
             else:
-                problems.append(f"排除名单检查出错没做完（{type(_e).__name__}: {_e}）：不换；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行")
+                problems.append(f"排除名单检查出错没做完（{type(_e).__name__}: {_e}）：不换；修好再跑，或 --waive swap_gate_unread_ok=理由 放行")
     mc = [r for r in rows if r.get("merge_conflict")]
     if mc:       # 并号字不同（旧格有真字、并进别字／空格，12-22 汉书 29/15）：旧格按删算；这里列出来，进待核清单，别当同格悄悄换掉
         problems.append(f"并号字不同 {len(mc)} 格（旧格有字、并进的新格是别的字或空，旧字会丢）：" + "；".join(f"{r['old']}{r['oc']}（{r['note']}）" for r in mc[:8]))
     if ai_hold_missing:
         problems.append("AI 级定字裁定读不到（中心库不可达或读失败）：该册不换、旧文本保持，待对账；"
-                        "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 GUJI_SWAP_NO_AI_HOLD_REASON=<理由>")
-    if merge and not norm and not os.environ.get("GUJI_SWAP_NO_NORM_REASON", "").strip() and not os.environ.get("GUJI_SWAP_ALLOW_EMPTY_CODEPOINTS", "").strip() and not _declared:
+                        "那样换会把已落的 AI 字悄悄改回旧包的字（史記 42 u2874）。恢复后重换；要强行换设 --waive swap_no_ai_hold_reason=<理由>")
+    if merge and not norm and not _waive.reason("swap_no_norm_reason") and not _waive.reason("swap_allow_empty_codepoints") and not _declared:
         problems.append("本书码位归一表读不到（config/codepoints.yaml、book_defaults.yaml、books/<册>.yaml 都没有 codepoints）：不换，免得 别／別 这类只差码位的格被当成改字或落成非规范字形（康熙 03:61:4:15b，GM2 12-22）。"
-                        "确认本书确实没有码位表再设 GUJI_SWAP_NO_NORM_REASON=<理由>")
+                        "确认本书确实没有码位表再设 --waive swap_no_norm_reason=<理由>")
     if human_missing and require_human:
         problems.append("1.x 册要核人裁账，但取不到人裁事件（没装 cv 或没有事件目录）")
     needs_review: list[str] = []
@@ -2829,7 +2839,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             notes.append(f"并格 {len(_ok)} 格（两半格并成一个字，保留格现字已是并出的整字）：" + "；".join(
                 f"{m['cell']}「{m['old_c']}」并入 {m['target']}「{m['target_c']}」" + (f"＝{next(w for c, w in _mo.items() if m['cell'].startswith(c))}" if m not in _need else "") for m in _ok[:12]))
         if _need:
-            problems.append(f"并格 {len(_need)} 格要图证（两半格并成一个字，保留格已是整字；GUJI_SWAP_MERGE_OK=\"格=图证\" 逐格放行）：" + "；".join(
+            problems.append(f"并格 {len(_need)} 格要图证（两半格并成一个字，保留格已是整字；--waive swap_merge_ok=\"格=图证\" 逐格放行）：" + "；".join(
                 f"{m['cell']}「{m['old_c']}」并入 {m['target']}「{m['target_c']}」" for m in _need[:8]))
         if _half:
             lost = list(lost) + [f"{m['cell']}（并格但保留格 {m['target']} 现字「{m['target_c']}」还是半边字／空，只删不改，书文会留半边字；先把保留格改成整字）" for m in _half]
@@ -2841,23 +2851,23 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             notes.append("两半并一字已点名放行：" + "；".join(f"{h['cell']}＝{w}" for h in _hp for c, w in _hok.items() if h["cell"].startswith(c)))
         if _hneed:
             problems.append(f"两半并一字 {len(_hneed)} 处（删掉有字的半边格，邻格书文还是另一字、新包是整字，换后书文会留半边字；由书线按整理本／参校本定整字，"
-                            f"和换页同批写；GUJI_SWAP_HALF_OK=\"格=依据\" 点名放行）：" + "；".join(
+                            f"和换页同批写；--waive swap_half_ok=\"格=依据\" 点名放行）：" + "；".join(
                                 f"{h['cell']}「{h['old_c']}」删，邻格 {h['neighbor']}→{h['target']} 书文「{h['target_c']}」≠包字「{h['pack_c']}」" for h in _hneed[:8]))
-    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+    if merge and not _waive.on("swap_allow_char_delete"):
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
         if _orph:
             lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
-    if merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+    if merge and not _waive.on("swap_allow_char_delete"):
         _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
         if _blank:
             lost = list(lost) + [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
-    if lost_soft and merge and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+    if lost_soft and merge and not _waive.on("swap_allow_char_delete"):
         # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
         lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
         lost_soft = []
-    if lost_soft and merge and not ref_chars and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
-        # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 GUJI_SWAP_ALLOW_CHAR_DELETE=1＋理由
+    if lost_soft and merge and not ref_chars and not _waive.on("swap_allow_char_delete"):
+        # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 --waive swap_allow_char_delete=1＋理由
         # 0.8.81（GM4 干跑）：并进同一张「正文字被删」清单一次列全，不再另起一条被截成第一条（168:7:1 因此漏列）
         notes.append("读不到整理本对位数据（没有整理本、产物包不可读或没有 plan.json）：零星删格也按硬拦列出，核不了是否丢正文")
         lost = list(lost) + [f"{t}（无整理本对位数据）" for t in lost_soft]
@@ -2865,9 +2875,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if lost_soft:
         notes.append(f"换包删了 {len(lost_soft)} 个零星旧格上的字（多为旧包噪点格；交书线看图确认没丢正文）：" + "；".join(lost_soft[:12]))
     emptied = emptied_columns(old["char"], new_char)
-    if emptied and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+    if emptied and not _waive.on("swap_allow_char_delete"):
         problems.append(f"整列被切没了 {len(emptied)} 列（多半是版式把正文题名列当版心；旧文本不动）：" + "；".join(emptied[:8]))
-    if lost and os.environ.get("GUJI_SWAP_ALLOW_CHAR_DELETE") != "1":
+    if lost and not _waive.on("swap_allow_char_delete"):
         problems.append(f"正文字被删 {len(lost)} 格（同列≥3 或同页≥4 格没了，多半新包少切；旧文本不动）：" + "；".join(lost[:8]))
     if ledger_probs:
         problems.append(f"人裁账不平 {len(ledger_probs)} 格：" + "；".join(ledger_probs[:8]))
@@ -2886,31 +2896,31 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                                 f"旧文本不动，签认后设 GUJI_SWAP_BACKED_SIGNOFF=<签认记录>")
         (out_dir / "swap_char_changes.tsv").write_text(
             "旧格\t新格\t旧字\t新字\t依据\n" + "".join("\t".join(x) + "\n" for x in gate["listing"]), encoding="utf-8")
-        _cw, _mw = os.environ.get("GUJI_SWAP_CHANGE_WAIVE", "").strip(), os.environ.get("GUJI_SWAP_MASS_WAIVE", "").strip()
-        _hw = os.environ.get("GUJI_SWAP_HUMAN_WAIVE", "").strip()
+        _cw, _mw = _waive.reason("swap_change_waive"), _waive.reason("swap_mass_waive")
+        _hw = _waive.reason("swap_human_waive")
         notes.extend(f"换包量闸：{t}" for t in gate["notes"])
         for t in gate["problems"]:
             if _cw:
                 notes.append(f"换包量闸（按理由放行：{_cw}）：{t}")
             else:
-                problems.append(f"换包量闸：{t}；旧文本不动，逐个看图后设 GUJI_SWAP_CHANGE_WAIVE=<理由> 再换")
-        _aw = os.environ.get("GUJI_SWAP_ADD_WAIVE", "").strip()
+                problems.append(f"换包量闸：{t}；旧文本不动，逐个看图后设 --waive swap_change_waive=<理由> 再换")
+        _aw = _waive.reason("swap_add_waive")
         for t in gate["stops"]:
             if t.startswith("[新增格]"):
                 if _aw:
                     notes.append(f"换包量闸新增格停换线（按核对记录放行：{_aw}）：{t}")
                 else:
-                    problems.append(f"换包量闸停换线：{t}；旧文本不动，放行设 GUJI_SWAP_ADD_WAIVE=<整页字序＝包且图上确有的核对记录>（不被 MASS_WAIVE 带过）")
+                    problems.append(f"换包量闸停换线：{t}；旧文本不动，放行设 --waive swap_add_waive=<整页字序＝包且图上确有的核对记录>（不被 MASS_WAIVE 带过）")
             elif _mw:
                 notes.append(f"换包量闸停换线（按理由放行：{_mw}）：{t}")
             else:
-                problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 GUJI_SWAP_MASS_WAIVE=<理由>")
+                problems.append(f"换包量闸停换线：{t}；旧文本不动，要强换设 --waive swap_mass_waive=<理由>")
         if gate["human"]:
             _named = {c.strip() for c in _hw.split("=", 1)[0].split(",")} if "=" in _hw else set()
             if _hw and "=" in _hw and set(_hc) <= _named and _hw.split("=", 1)[1].strip():
                 notes.append(f"换包量闸（人裁格被改，按点名放行：{_hw}）：{gate['human'][0]}")
             else:
-                problems.append(f"换包量闸：{gate['human'][0]}；旧文本不动；要放行须设 GUJI_SWAP_HUMAN_WAIVE=<格号,格号=理由>，点名每一格")
+                problems.append(f"换包量闸：{gate['human'][0]}；旧文本不动；要放行须设 --waive swap_human_waive=<格号,格号=理由>，点名每一格")
     review = [r for r in res["report"] if r[0] == "entity-复核"]
     grown = _grow_spans(res["entity"], new_char, rows, res["report"])
     review += grown
@@ -3603,12 +3613,13 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if manual is None:
             return {"status": "blocked", "why": f"{book}：读不到本机产物（ProductStore），核不了人工钉空位；"
                                                 f"给 -w 工作区或设 GUJI_WORKSPACE／GUJI_PRODUCTS_DIR 再换包"}
+        manual = manual_blank_in_scope(manual, fill_pages)
         dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
     kept_pages: list[int] = []
-    if merge and not os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() and os.environ.get("GUJI_ALLOW_PAGE_DROP") != "1":
-        # 旧页有真字、新包整页没有或全空：保旧页、其余页照换（总管 12-22）；不再因此拦整册。要真删页仍走 GUJI_SWAP_PAGE_WAIVE／GUJI_ALLOW_PAGE_DROP
+    if merge and not _waive.reason("swap_page_waive") and not _waive.on("allow_page_drop"):
+        # 旧页有真字、新包整页没有或全空：保旧页、其余页照换（总管 12-22）；不再因此拦整册。要真删页仍走 --waive swap_page_waive／--waive allow_page_drop
         try:
             from ..text_skip import skip_pages as _sk
             _skip = set(_sk(book))
@@ -3640,8 +3651,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 raise
             except Exception as _e:  # noqa: BLE001
                 if not unread_ok():
-                    return {"status": "blocked", "why": f"{book}：保旧页后核编号账失败（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行"}
-                print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）", file=sys.stderr)
+                    return {"status": "blocked", "why": f"{book}：保旧页后核编号账失败（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 --waive swap_gate_unread_ok=理由 放行"}
+                print(f"   ⚠ 保旧页后核编号账失败（{type(_e).__name__}: {_e}），--waive swap_gate_unread_ok 放行（{unread_ok()}）", file=sys.stderr)
     _mlh = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
     if merge and _mlh:      # 混版整册包：页单外的页保旧书文（char 在这里先换回，u 交接才不把它们记成「没导出」作废；cord 之后同样处理）
         from ..ops import pack_purity as _PPh
@@ -3658,7 +3669,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if _ul_why:
         return {"status": "blocked", "why": f"{book}：{_ul_why}"}
     if _ul_rows:
-        print(f"   ⚠ 换包放行：{len(_ul_rows)} 格旧 u 在新包里没有了，GUJI_SWAP_U_LOSS_WAIVE 放行（{os.environ.get('GUJI_SWAP_U_LOSS_WAIVE')}）", file=sys.stderr)
+        print(f"   ⚠ 换包放行：{len(_ul_rows)} 格旧 u 在新包里没有了，--waive swap_u_loss_waive 放行（{_waive.reason('swap_u_loss_waive')}）", file=sys.stderr)
     u_block, u_gone = u_handoff(old_char, new_char, book)
     if u_block:
         return {"status": "blocked", "why": f"{book}：{u_block}"}
@@ -3691,8 +3702,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             raise
         except Exception as _e:  # noqa: BLE001 —— 读不到事件：不放（GM2 12-25）；要放行写理由
             if not unread_ok():
-                return {"status": "blocked", "why": f"{book}：人裁挂空核对读不到事件（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 GUJI_SWAP_GATE_UNREAD_OK=理由 放行"}
-            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}），GUJI_SWAP_GATE_UNREAD_OK 放行（{unread_ok()}）", file=sys.stderr)
+                return {"status": "blocked", "why": f"{book}：人裁挂空核对读不到事件（{type(_e).__name__}: {_e}），读不到就不放；修好再跑，或 --waive swap_gate_unread_ok=理由 放行"}
+            print(f"   ⚠ 人裁挂空核对跳过（{type(_e).__name__}: {_e}），--waive swap_gate_unread_ok 放行（{unread_ok()}）", file=sys.stderr)
     old_cord = _load(vdir / f"{ch}.cord.json")
     why = _copy_cord(export / f"{ch}.cord.json", vdir / f"{ch}.cord.json", cv)     # 换过图源的书换到网站页图坐标
     if why:
@@ -3737,7 +3748,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if _why_stop:
             _git(wt, "checkout", "-q", "--", ".")
             return {"status": "blocked", "why": _why_stop}
-    if old_char and not (os.environ.get("GUJI_SWAP_PAGE_WAIVE", "").strip() or os.environ.get("GUJI_ALLOW_PAGE_DROP") == "1"):
+    if old_char and not (_waive.reason("swap_page_waive") or _waive.on("allow_page_drop")):
         from .. import page_zero as _pz       # 整页清零闸（GM2 12-24，CV0 令）：落盘前最后一道，四条写书文的路都过；换包保旧页后这里应已无
         if not _pz.waived():
             try:

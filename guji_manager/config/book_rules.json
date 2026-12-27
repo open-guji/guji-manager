@@ -1,0 +1,140 @@
+{
+ "_说明": "规则表：性质组合→行为，口径的唯一出处（只照搬现行口径）。then 值里的 {reason} 取自命中的那条性质的 reason。同一行为键被不同规则给出不同值＝lint 报错。",
+ "version": 1,
+ "rules": [
+  {
+   "id": "R-ref-only-same",
+   "when": {
+    "ref.kind": "整理本（同源）",
+    "ref.authority": "否"
+   },
+   "then": {
+    "ref.release_only_same": true
+   },
+   "source": "CV0 12-24 728、队列第722条：WYG 名下书（整理本同源、非独立依据）只同意「放行字＝整理本字」；WYG 改口后撤。性质由汉书线 12-27 答复登记",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-coord-relax",
+   "when": {
+    "ref.align": "可靠"
+   },
+   "then": {
+    "coord.relaxed": true
+   },
+   "source": "CV0 12-24 694-697：coord 补来的整理本字也可放（alt_coord 仍一律严）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-ref-diff-off",
+   "when": {
+    "ref.diff_noise": "高"
+   },
+   "then": {
+    "ref_diff.off_for_diff_meaning": true
+   },
+   "source": "用户 12-24 16:20 PST「都按建议」（ZM 转述，协调者 12-25 核定范围）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-auto-land-hold-web",
+   "when": {
+    "publish.web": "不上网站"
+   },
+   "then": {
+    "land.auto_hold": "{reason}"
+   },
+   "source": "GUJI-862（用户定）",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-frame-covered",
+   "when": {
+    "uid.stable": "有移位页"
+   },
+   "then": {
+    "land_stop.covered": true
+   },
+   "source": "CV0 令 12-24：格号移位书按 u 落字走第二到第四道（比框）与 AI 只落已核册",
+   "since": "2026-12-24"
+  },
+  {
+   "id": "R-ai-overwrite-wenyi",
+   "when": {
+    "ai.overwrite_wenyi": "允许"
+   },
+   "then": {
+    "ai.overwrite_wenyi": true
+   },
+   "source": "GUJI-886 用户未答，现无书取此值；缺省不允许",
+   "since": "2026-12-25"
+  },
+  {
+   "id": "R-ref-gap-overturn-ok",
+   "when": {
+    "machine.top_quality": "差"
+   },
+   "then": {
+    "ref_gap.overturn_ok": true
+   },
+   "source": "SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；全唐文人裁回放 6/6 错，故按书不一刀切",
+   "since": "2026-12-15"
+  },
+  {
+   "id": "R-no-apply-until-carve",
+   "when": {
+    "carve.confirmed": "未确认"
+   },
+   "then": {
+    "near_wenyi.no_apply": "{reason}"
+   },
+   "source": "GM3 12-22：书层刻形字对没登记前 near-wenyi 不真写（原 near_wenyi.NO_APPLY_UNTIL_CARVE_CONFIRMED）",
+   "since": "2026-12-22"
+  },
+  {
+   "id": "R-cv-floor-uidsync",
+   "when": {
+    "cv.floor_uidsync": "*"
+   },
+   "then": {
+    "cv.floor_uidsync": "{value}"
+   },
+   "source": "uid/audit.py 原 CV_FLOOR_BY_WS（12-14、12-20）",
+   "since": "2026-12-20"
+  },
+  {
+   "id": "R-cv-floor-rerun",
+   "when": {
+    "cv.floor_rerun": "*"
+   },
+   "then": {
+    "cv.floor_rerun": "{value}"
+   },
+   "source": "CV4 12-24 书线书面答应（原 cv_floor_by_ws.json）",
+   "since": "2026-12-24"
+  }
+ ],
+ "disabled_rules": [
+  {
+   "id": "R-guard-exempt-sanshi",
+   "when": {
+    "ref.kind": "整理本（同源）",
+    "ref.authority": "否",
+    "set.group": "wenyuange"
+   },
+   "then": {
+    "guard.exempt_groups": [
+     "dt",
+     "rr",
+     "wyu",
+     "yr",
+     "wm"
+    ]
+   },
+   "source": "CV0 12-25 定：只对三史开 dt rr wyu yr wm 五组",
+   "since": "2026-12-25",
+   "disabled_reason": "CV0 12-25 08:34Z 令：三史五组豁免临时全关",
+   "reopen": "CV3 剔本格刻例重比、cv 能标出自证之后由 CV0 令开；开回＝把本条移入 rules"
+  }
+ ]
+}

@@ -39,7 +39,6 @@ def test_central_unreadable_or_malformed_means_nothing_accepted(monkeypatch, tmp
 def test_central_stop_applies_on_another_machine(monkeypatch):
     """中心名单里停放的对：没有任何本地文件／环境变量的另一台机器上，stopped／accepted 立刻为真／假；本地只许再加不许减。"""
     from guji_manager import pair_clf_gate as G
-    monkeypatch.delenv("GUJI_PAIR_CLF_STOPPED", raising=False)
     G._CENTRAL.clear()
     monkeypatch.setattr(G, "_central_raw", lambda: '{"B1": ["髙高"]}')
     assert G._stopped("B1", "髙高") and not G._stopped("B2", "髙高") and not G._stopped("B1", "吕呂")
@@ -48,16 +47,6 @@ def test_central_stop_applies_on_another_machine(monkeypatch):
     G._CENTRAL.clear()
     monkeypatch.setattr(G, "_central_raw", lambda: "{}")
     assert G.accepted("B1", "髙高", "fp") is True                               # 中心名单不停放：照放
-
-
-def test_local_file_can_only_add_stop(monkeypatch, tmp_path):
-    from guji_manager import pair_clf_gate as G
-    st = tmp_path / "s.json"
-    st.write_text('{"B1": ["吕呂"]}', encoding="utf-8")
-    monkeypatch.setenv("GUJI_PAIR_CLF_STOPPED", str(st))
-    G._CENTRAL.clear()
-    monkeypatch.setattr(G, "_central_raw", lambda: '{"B1": ["髙高"]}')
-    assert G._stopped("B1", "髙高") and G._stopped("B1", "吕呂")               # 本地加的也停；中心的不能被本地减
 
 
 def test_write_central_refuses_when_unreadable_and_checks_readback(monkeypatch, tmp_path):

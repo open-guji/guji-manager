@@ -43,13 +43,30 @@ def _decisions(ws, vol, us):
     return dec
 
 
+def _pack_cell_records(pack_vol_dir, pages):
+    """取命中页的 char_decide 原始格记录：{(页, '列:行'): rec}，给 `pair_clf_gate.unaccepted` 用。"""
+    out = {}
+    pd = Path(pack_vol_dir) / "char_decide"
+    for pg in pages:
+        f = pd / f"p{pg:04d}.json"
+        if not f.exists():
+            continue
+        for c in (json.load(open(f, encoding="utf-8")).get("char_decide") or {}).get("columns") or []:
+            for x in c.get("chars") or []:
+                parts = str(x.get("id") or "").split(":", 2)
+                if len(parts) == 3:
+                    out[(pg, parts[2])] = x
+    return out
+
+
 def build(ws, vol, char_json, pack_vol_dir):
+    from ..pair_clf_gate import unaccepted as unaccepted_pair_clf
     total, hits, _ = scan_vol(char_json, pack_vol_dir)
     near = _near_chars()
-    cd = {}
     by_cell = collections.defaultdict(list)
     for pg, col, row, k, ch, adm, u in hits:
         by_cell[(pg, col, row, u)].append((k, ch, adm))
+    recs = _pack_cell_records(pack_vol_dir, {c[0] for c in by_cell})
     dec = _decisions(ws, vol, {c[3] for c in by_cell})
     out = []
     for (pg, col, row, u), cands in sorted(by_cell.items()):
@@ -72,8 +89,11 @@ def build(ws, vol, char_json, pack_vol_dir):
             else:
                 out.append({**base, "plan": "CONFLICT", "char": sh, "level": "ai", "note": f"决定行{sh}≠包{ch}"})
             continue
+        rec = recs.get((pg, f"{col}:{cands[0][0]}"))
         if not base["admit"]:
             out.append({**base, "plan": "PENDING", "char": ch, "level": "", "note": "包未放行"})
+        elif rec is not None and unaccepted_pair_clf(rec, ws):
+            out.append({**base, "plan": "PENDING", "char": ch, "level": "", "note": "pair_clf 未验收"})
         elif ch in near:
             out.append({**base, "plan": "NEAR_GROUP", "char": ch, "level": "ai", "note": "包放行，形近字组"})
         else:

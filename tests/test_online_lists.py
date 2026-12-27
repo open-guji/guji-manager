@@ -169,7 +169,7 @@ def _follow_env(monkeypatch, tmp_path, rows, landed=None):
     monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "r"); monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
     monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path)); monkeypatch.setenv("GUJI_CV_REPO", str(tmp_path))
     monkeypatch.delenv("GUJI_AUTO_LAND_TEXT", raising=False)
-    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "0")     # 这组测只看条目对账；book-text 跟包另有专测
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path / "none"))     # 这组测只看条目对账；book-text 跟包另有专测
     monkeypatch.setattr(OL, "ident", lambda v, w=None: ("bid0000000", "005"))
     monkeypatch.setattr(OL, "_packs", lambda *a: rows)
     monkeypatch.setattr(OL, "landed_pack", lambda v, w: landed)
@@ -241,9 +241,14 @@ def test_follow_main_swaps_text_and_reports_gap(capsys, monkeypatch, tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
     calls = _follow_env(monkeypatch, tmp_path, [{"star": True, "label": "L2", "size": 2}], landed="L2")
-    monkeypatch.setenv("GUJI_AUTO_SWAP_TEXT", "1")
-    monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "synced", "why": "pushed；1 页 100 格"})
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
+    seen = {}
+    def _fake(*a, **k):
+        seen.update(k)
+        return {"status": "synced", "why": "pushed；1 页 100 格"}
+    monkeypatch.setattr(MA, "sync_text", _fake)
     assert OL.follow_main("005", str(ws)) == 0 and "对账 synced" in capsys.readouterr().out
+    assert seen.get("apply") is False        # 钩子只干跑，不真换
     monkeypatch.setattr(MA, "sync_text", lambda *a, **k: {"status": "blocked", "why": "guard-stop"})
     assert OL.follow_main("005", str(ws)) == 5
     out = capsys.readouterr().out
@@ -270,7 +275,8 @@ def test_auto_land_hold_table(tmp_path, monkeypatch, capsys):
     assert not called and "暂缓表" in capsys.readouterr().out
     assert OL.auto_land_held(str(ws))
     monkeypatch.setenv("GUJI_AUTO_LAND_HOLD", "-98y4ks162q")
-    assert OL.auto_land_held(str(ws)) is None
+    with pytest.raises(SystemExit):
+        OL.auto_land_held(str(ws))
     (ws / "workspace.yaml").write_text("id: 988g25ri0x\n", encoding="utf-8")
     monkeypatch.delenv("GUJI_AUTO_LAND_HOLD")
     assert OL.auto_land_held(str(ws))

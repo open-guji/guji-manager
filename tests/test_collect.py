@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from guji_manager import waive as _waive
 
 from guji_manager import collect as C
 
@@ -293,7 +294,7 @@ def test_collect_book_allow_lost_human_only_for_listed_books(monkeypatch):
 
     monkeypatch.setattr(collect, "_collect_book", fake)
     monkeypatch.delenv("GUJI_ALLOW_LOST_HUMAN", raising=False)
-    monkeypatch.setenv("GUJI_ALLOW_LOST_HUMAN_BOOKS", "vol01, vol20")
+    _waive.grant(monkeypatch, "allow_lost_human_books", "vol01, vol20")
     for b in ("vol01", "vol13", "vol20"):
         collect.collect_book(type("A", (), {})(), Path("."), b)
     assert seen == {"vol01": "1", "vol13": None, "vol20": "1"}
@@ -1049,8 +1050,9 @@ def test_run_parallel_locked_then_unlocked(tmp_path, monkeypatch):
     monkeypatch.setattr("guji_manager._cv.workspace_id", lambda ws: "96mid1ogzk")
     monkeypatch.setattr(WL, "fetch_lock", lambda wid: (state["lock"], ""))
     monkeypatch.setattr(WL, "fetch_commit_time", lambda wid: None)
-    for k in ("GUJI_LOCK_WAIVE", "GUJI_LOCK_SKIP", "GUJI_ACTOR"):
+    for k in ("GUJI_ACTOR",):
         monkeypatch.delenv(k, raising=False)
+    _waive.revoke(monkeypatch, "lock_waive"); _waive.revoke(monkeypatch, "lock_skip")
 
     def fake_run(cmd, env, tries=1):
         calls.append([str(c) for c in cmd])
@@ -1102,8 +1104,9 @@ def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     assert [x[0] for x in plan["ai_keep"]] == ["1:1:1", "1:1:4"]      # AI 看图没有参校本独立依据，也留现字（用户 12-24）
     assert sorted(x[0] for x in plan["apply"]) == ["1:1:2", "1:1:5"]
     assert [x[0] for x in plan["already"]] == ["1:1:3"]
-    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
-    assert not C.plan_edits(char, want)["ai_keep"]
+    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")                       # 已取消：设了就报错
+    with pytest.raises(SystemExit):
+        C.plan_edits(char, want)
 
 
 def test_plan_edits_ai_ji_yi_si_and_variant(monkeypatch):

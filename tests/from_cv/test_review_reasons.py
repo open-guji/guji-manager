@@ -485,7 +485,7 @@ def test_guard_ref_exempt(monkeypatch):
     monkeypatch.delenv("GUJI_GUARD_EXEMPT_GROUPS", raising=False)
     dt0 = Cell(id="v:1:1:10", char="大", ref="大", ref_op="equal", cands=[["大", .999], ["太", .985]], evidence={"guard": "conflict", "img_self": ["v2:x"]})
     assert guard_ref_exempt(dt0) is None                  # 认不出 ws＝全关
-    # 12-25 08:34Z CV0 令：三史五组豁免临时全关（默认空表）；要开回改 GUARD_EXEMPT_OPEN
+    # 12-25 08:34Z CV0 令：三史五组豁免临时全关（默认空表）；要开回把规则 R-guard-exempt-sanshi 从 disabled_rules 移入 rules
     assert guard_ref_exempt(dt0, ws="988g25ri0x") is None           # 三史（后汉书）暂关
     assert guard_ref_exempt(dt0, ws="988g89tszv") is None           # 汉书
     assert guard_ref_exempt(dt0, ws="995ejelvk0") is None           # 全唐文：没开

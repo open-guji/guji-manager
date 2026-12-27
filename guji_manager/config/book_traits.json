@@ -1,0 +1,525 @@
+{
+ "_说明": "书性质表 v1（GM3 12-27，计划 P2）。只登记事实/声明，不写口径。每条必带 source 与 date；status=待核 表示出处只是现行配置的注释，未经用户或 Jira 复核；查不到出处的不登记（不猜）。性质如何变成行为见 book_rules.json。与 GM4 线共用本表。",
+ "version": 1,
+ "updated": "2026-12-27",
+ "books": {
+  "988g89tszv": {
+   "name": "汉书",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁文渊阁光盘版 0249–0251.jsonl",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "可靠",
+     "source": "ref_coord_tier.json note：coord 档按书定（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "性质是声明；目标改为由对位一致率度量"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "body 页 1000 列一致、14 列不一致（开书进度.yaml 12-07）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "声明",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "汉书 book-text 在库册各章 text_version 主版本均为 0"
+    },
+    "text.jiazhu_density": {
+     "value": "41.9%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 10 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "text.medium": {
+     "value": "写本",
+     "source": "书仓 988g89tszv layout_profile.yaml（汉书线，12-27 读取） script: 写本（四库馆臣手写）",
+     "date": "2026-12-27"
+    },
+    "layout.grid": {
+     "value": "free",
+     "source": "书仓 988g89tszv layout_profile.yaml（汉书线，12-27 读取）",
+     "date": "2026-12-27"
+    },
+    "layout.slots_per_col": {
+     "value": "名义 21",
+     "source": "书仓 988g89tszv layout_profile.yaml（汉书线，12-27 读取）：殆知阁 geom cap=21、每叶 16 列",
+     "date": "2026-12-27"
+    },
+    "layout.jiazhu_rows": {
+     "value": "independent",
+     "source": "书仓 988g89tszv layout_profile.yaml（汉书线，12-27 读取）：双行小注占整理本列约 65%，列数不均",
+     "date": "2026-12-27"
+    },
+    "text.jiazhu": {
+     "value": "双行小注",
+     "source": "书仓 988g89tszv layout_profile.yaml（汉书线，12-27 读取）",
+     "date": "2026-12-27"
+    },
+    "set.group": {
+     "value": "wenyuange",
+     "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）；工作区 workspace.yaml 借 glyphlib-wyg-v1",
+     "date": "2026-12-27"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
+    }
+   }
+  },
+  "988g25ri0x": {
+   "name": "后汉书",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁 0252、0253.jsonl（書目「後漢書」）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "可靠",
+     "source": "ref_coord_tier.json note：coord 档按书定（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "性质是声明；目标改为由对位一致率度量"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "未知（未查）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "待核",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "34.5%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 15 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "后汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
+    }
+   }
+  },
+  "988g44mdch": {
+   "name": "三国志",
+   "traits": {
+    "ref.source": {
+     "value": "殆知阁 0254.jsonl（三國志四段）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁整理的同一套文渊阁光盘版 OCR 整理文本，缺字占位；逐叶对应"
+    },
+    "ref.align": {
+     "value": "严",
+     "source": "ref_coord_tier.json note：三国志未放宽（CV0 12-24 694-697）",
+     "date": "2026-12-24",
+     "status": "待核"
+    },
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "ref.kind": {
+     "value": "整理本（同源）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "与影印页同属文渊阁本，不是独立第二版本"
+    },
+    "ref.authority": {
+     "value": "否",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "note": "殆知阁本身是 OCR 整理文本、不是独立校勘本；与影印页字是否逐字相同未知，只当参考不当字形依据"
+    },
+    "ref.align_measured": {
+     "value": "未知（未查）",
+     "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
+     "date": "2026-12-27",
+     "status": "待核",
+     "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "36.5%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 09 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "carve.confirmed": {
+     "value": "未确认",
+     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
+     "date": "2026-12-22",
+     "reason": "三国志 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
+     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
+     "expires": "2027-01-26",
+     "status": "待核"
+    },
+    "cv.floor_uidsync": {
+     "value": "0.11.29",
+     "source": "uid/audit.py CV_FLOOR_BY_WS 原注释：12-14 wenyuange@19 引用 pair_clf_wyg（cv v0.11.5 登记）；12-20 汉书书层 period_prior（cv≥0.11.26，#29161）→ 下限 0.11.29",
+     "date": "2026-12-20"
+    }
+   }
+  },
+  "99k3i35yww": {
+   "name": "脉经",
+   "traits": {
+    "uid.stable": {
+     "value": "有移位页",
+     "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
+     "date": "2026-12-24"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "2.7%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 3 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "医书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.22",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
+    }
+   }
+  },
+  "96mid1ogzk": {
+   "name": "殿本",
+   "traits": {
+    "ref.diff_noise": {
+     "value": "高",
+     "source": "ref_coord_tier.json note_rdo：用户 12-24 16:20 PST 答「都按建议」（ZM 转述，协调者 12-25 核定范围）",
+     "date": "2026-12-24",
+     "status": "待核",
+     "note": "来源是口径；成因（殿本参校本哪里特殊）待 ZM 补"
+    },
+    "publish.state": {
+     "value": "混",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "主版本 1.x 的册：01、02、03、05；其余 0.x"
+    },
+    "text.jiazhu_density": {
+     "value": "2.3%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 50 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "set.group": {
+     "value": "wuyingdian",
+     "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）",
+     "date": "2026-12-27"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.21",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
+    }
+   }
+  },
+  "98y4ks162q": {
+   "name": "全上古文",
+   "traits": {
+    "publish.web": {
+     "value": "不上网站",
+     "source": "auto_land_hold.json：GUJI-862 用户定",
+     "date": "2026-12-24",
+     "reason": "全上古文：GUJI-862 不推 book-text、不上网站",
+     "exit_condition": "GUJI-862 解除"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
+  },
+  "988mhdsvsz": {
+   "name": "康熙字典",
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "97.9%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 04 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "字典",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
+  },
+  "988g3f0wsu": {
+   "name": "史記",
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "41.6%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 20 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "set.group": {
+     "value": "wenyuange",
+     "source": "doc/参考/册配置.md:65、74（配置组 wenyuange／wuyingdian，11-29 改名）",
+     "date": "2026-12-27"
+    },
+    "machine.top_quality": {
+     "value": "差",
+     "source": "collect.py 注释转录：SJ 12-15 史記 24 格看图抽样 AI 对 17、机器首选 0 对",
+     "date": "2026-12-15",
+     "measured_at": "2026-12-15",
+     "status": "待核",
+     "note": "出处是代码注释，抽样原件未复核；量法待定（需可复算的机器首选对错率）"
+    }
+   }
+  },
+  "995ejelvk0": {
+   "name": "全唐文",
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "0.0%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 060 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    },
+    "text.medium": {
+     "value": "刻本",
+     "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取） script: 刻本（嘉慶內府刻本）",
+     "date": "2026-12-27"
+    },
+    "layout.grid": {
+     "value": "uniform",
+     "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取）：半叶 9 列，个别列 pitch free",
+     "date": "2026-12-27"
+    },
+    "layout.slots_per_col": {
+     "value": "22",
+     "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取）",
+     "date": "2026-12-27"
+    },
+    "layout.jiazhu_rows": {
+     "value": "sync",
+     "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取）：右行先排，奇数时左行末格空；两行之间总有白缝",
+     "date": "2026-12-27"
+    },
+    "text.jiazhu": {
+     "value": "双行小注",
+     "source": "书仓 995ejelvk0 layout_profile.yaml（A22 2026-11-13 格式，12-27 读取）",
+     "date": "2026-12-27"
+    },
+    "cv.floor_rerun": {
+     "value": "v0.12.21",
+     "source": "cv_floor_by_ws.json 原 _doc：来路改正（provenance human→auto）后局部重算一律用 ≥ 这版 cv（书线书面答应，CV4 12-24）",
+     "date": "2026-12-24"
+    }
+   }
+  },
+  "98y6h42f41": {
+   "name": "朱楓林集",
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "0.1%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 1 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
+  },
+  "988g2xjmdl": {
+   "name": "新唐书",
+   "traits": {
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
+  }
+ }
+}

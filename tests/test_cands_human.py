@@ -71,3 +71,15 @@ def test_same_u_other_book_not_mixed():
         return [r for b in p[1:-1] if b in db for r in db[b]]
     assert human_chars_by_u("ws", [7], "03", query=q2) == {7: "甲"}
     assert human_chars_by_u("ws", [7], "4", query=q2) == {7: "乙"}
+
+
+def test_reopen_guard_blocks_any_answer_without_reason():
+    """GM4 12-27：已有人答过（含认不出／坏字等）的格重开 ask_again 复审卡，没写理由就拦；写了放行；verify_landed 不拦。"""
+    us = {"1:1:1": 7, "1:1:2": 8, "1:1:3": 9}
+    prior = {7: {"kind": "confirm", "value": "甲"}, 9: {"kind": "unrec", "value": ""}}
+    a = SimpleNamespace(refs=["1:1:1", "1:1:2", "1:1:3"], recheck_intent="ask_again", reopen_reason=None)
+    msg = cli_pending._reopen_blocked(a, us, prior)
+    assert msg.startswith("✗") and "甲" in msg and "认不出" in msg and "1:1:2" not in msg
+    assert cli_pending._reopen_blocked(SimpleNamespace(refs=a.refs, recheck_intent="ask_again", reopen_reason="新依据"), us, prior) == ""
+    assert cli_pending._reopen_blocked(SimpleNamespace(refs=a.refs, recheck_intent="verify_landed", reopen_reason=None), us, prior) == ""
+    assert cli_pending._reopen_blocked(a, us, {}) == ""

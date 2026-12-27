@@ -19,6 +19,7 @@ Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 `
 翻页：``list_page`` 回 ``(rows, next)``，``next`` 填进下次的 ``after``；``iter`` 帮你循环。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import json
 import os
@@ -125,6 +126,20 @@ _SRC_REVS: dict[str, dict[str, int]] = {}
 _BOOK_NAMES: dict[str, list[str]] = {}
 
 
+def book_spellings(book: str) -> list[str]:
+    """一个册在库里可能的写法（1／01／001；非数字册名原样）。查库按册取决定、裁定、卡都走它，
+    不要再各处 ``lstrip("0")`` 或 ``zfill`` 自己拼（三位册号的书 001 被 lstrip 成 1，库里读到 0 条，并号闸等于没查，GM2 12-27）。"""
+    b = str(book)
+    if not b.isdigit():
+        return [b]
+    out = []
+    n = str(int(b))
+    for x in (b, n, n.zfill(2), n.zfill(3)):
+        if x not in out:
+            out.append(x)
+    return out
+
+
 def _norm_book(b: str) -> str:
     b = str(b)
     return str(int(b)) if b.isdigit() else b
@@ -179,7 +194,7 @@ def check_source_rev(d: dict, ws: str | None = None) -> None:
     查不到册配置（没令牌／连不上）不拦写入，只提示一次。GUJI_NO_SRCREV_CHECK=1 关闭。"""
     import os
     import sys
-    if os.environ.get("GUJI_NO_SRCREV_CHECK") or d.get("unit", "cell") != "cell":
+    if not _waive.refuse_off("GUJI_SRCREV_CHECK", env="GUJI_NO_SRCREV_CHECK", off=("1", "true", "yes", "on")) or d.get("unit", "cell") != "cell":
         return
     ws = d.get("ws") or ws
     book = str(d.get("book") or "")
@@ -422,6 +437,16 @@ class DecisionsClient:
                     yield r
             if not more:
                 return
+
+    def iter_book(self, ws: str, book: str, **filters) -> Iterator[dict]:
+        """同 ``iter``，但册名认 1／01／001 各种写法（``book_spellings``），按决定 id 去重。"""
+        seen: set = set()
+        for b in book_spellings(book):
+            for d in self.iter(ws, book=b, **filters):
+                if d.get("id") in seen:
+                    continue
+                seen.add(d.get("id"))
+                yield d
 
     def iter(self, ws: str, *, cache: bool = False, ttl: float | None = None, **filters) -> Iterator[dict]:
         """按条件翻页取决定（驼峰键）。``cache=True``（缺省关）且只给了 book（没给 u／item）时：服务端「ws＋book 按 ts 排序」没有

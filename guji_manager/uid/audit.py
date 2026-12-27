@@ -89,7 +89,7 @@ _LABEL_CV = re.compile(r"^cv(\d+\.\d+\.\d+)\b")
 #: 文渊阁组三书（后汉书 988g25ri0x、三国志 988g44mdch、汉书 988g89tszv）：group wenyuange@19 起引用 pair_clf_wyg，cv v0.11.5 才登记；
 #: 册钉的 cv 更早，uidsync 单 prep 的 status 段就 GlyphMatchParams 校验失败（12-14）。uidsync 只把 main 包入账，不重算，cv 取不低于这个下限
 #: 12-20：汉书书层 book_defaults 写了 period_prior（12-17，cv ≥0.11.26 才许写在书层），v0.11.5 的单 prep 报 BookConfigError（#29161）→ 三书下限抬到 0.11.29
-CV_FLOOR_BY_WS = {"988g25ri0x": "0.11.29", "988g44mdch": "0.11.29", "988g89tszv": "0.11.29"}
+#: （GM3 12-27：原写死表 CV_FLOOR_BY_WS 并入书性质 cv.floor_uidsync，下限值与出处在 config/book_traits.json）
 
 
 def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None = None, ws: str | None = None) -> str:
@@ -100,7 +100,8 @@ def cv_for(label: str, fallback: str = "main", resolve=None, pinned: str | None 
     if resolve is None:
         from ..jobs.spec import resolve_cv as resolve
     m = _LABEL_CV.match(label or "")
-    floor = CV_FLOOR_BY_WS.get(ws or "")
+    from .. import book_policy as _bp
+    floor = _bp.behavior(ws or "").get("cv.floor_uidsync")
     for v in (pinned, m.group(1) if m else None):
         if not v:
             continue
@@ -128,7 +129,7 @@ def pinned_cv(conn, ws: str, book: str) -> str | None:
     return str(v) if v else None
 
 
-def run(*, submit: bool = False, cv: str | None = None, by: str = "uid-audit", say=print) -> dict:
+def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=print) -> dict:
     from ..datastore import d1conn
     from ..datastore.packs import _client
     conn = d1conn.connect()
@@ -229,7 +230,7 @@ def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     return None
 
 
-def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "uid-audit", say=print,
+def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
     from ..jobs import spec as SP

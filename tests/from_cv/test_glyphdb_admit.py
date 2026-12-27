@@ -15,6 +15,7 @@ vol01 dev_set 的产物里捞一个「还没进过库」的字位来写——库
 """
 
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import sqlite3
 
@@ -322,6 +323,6 @@ def test_event_with_u_but_no_binding_is_not_admitted_by_cell_key(lib, monkeypatc
     assert (res.added, res.unbound, res.errors) == (0, 1, [])
     assert res.unbound_keys and "u=12345" in res.unbound_keys[0]
     assert _patch_png(db, f"v2:{key}") is None
-    monkeypatch.setenv("GUJI_GLYPH_U_STRICT", "0")
+    _waive.test_off(monkeypatch, "GUJI_GLYPH_U_STRICT")
     res = glyphdb_admit([(ev, None)], db_path=str(db), bindings_of=lambda bk, pg: {})
     assert res.added == 1
