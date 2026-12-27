@@ -1,0 +1,1 @@
+- 准入测试加一条（GM4，12-27）：下划线开头的内部传递变量（`_GUJI_WAIVERS`、`_GUJI_EVENTS_SKIP_REPORT`）也要在 `tests/data/env_registry.json` 的 `internal` 登记用途、谁写、谁读，新增或删了没同步都红，免得换个下划线绕开准入。
