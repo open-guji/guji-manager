@@ -45,3 +45,13 @@ def test_validate_required_by_default(tmp_path):
     mk(tmp_path, "988g44mdch")
     with pytest.raises(R.Blocked, match="没法全量校验"):
         R.revert(tmp_path, "988g44mdch", "03", 5, ["5:1:2"])
+
+
+def test_char_ok_allows_named_frame_stroke_only(tmp_path):
+    d = mk(tmp_path, "988mhdsvsz")
+    with pytest.raises(R.Blocked, match="不是 □"):
+        R.revert(tmp_path, "988mhdsvsz", "03", 5, ["5:1:1"], validate=False, char_ok="丨")   # 「字」不在放行字里
+    t = (d / "3.char.json").read_text(encoding="utf-8").replace('"字"', '"丨"')
+    (d / "3.char.json").write_text(t, encoding="utf-8")
+    r = R.revert(tmp_path, "988mhdsvsz", "03", 5, ["5:1:1"], validate=False, char_ok="丨")
+    assert r["removed"] == ["5:1:1"]

@@ -110,3 +110,25 @@ def test_hard_delete_gate_allows_event_ids_but_rejects_voter_ids():
             assert False, bad
         except HardDeleteRefused:
             pass
+
+
+# 与 CV0 Worker 端（guji-workspace-data #337）共用的样例：两边以后同步改
+SHARED_BAD = ["member:abc123", "anon: 99", "会员号：12345", "匿名号:x", "MEMBER:Q",
+              "cr:i:988mhdsvsz:pi_abc123:ABCDEFGH~1798000000000", "票 CR:x", "投票 1798000000000",
+              "号 010088dc0a1b2c3d4e5f", "ABCDEF0123456789ab"]
+SHARED_GOOD = ["GUJI-900", "用户卡 cmsg_01LJQkRjHrVrqgzpNDYhZDwoVSJKRNBNHZT5iEBeKgBPNj", "pair_undo:1:pi_abc123",
+               "pi_abc123", "pi_3f2a9c", "revert:3:e1", "整簇点选撤销规则（GM2 12-24）", "rev 3680714", "abcr:x",
+               "12345678", "0abc1def2abc3de", "evt_cf_4fea426412fa3e1960f2", "evt_rv_0123456789abcdef0123"]
+
+
+def test_shared_samples_with_worker():
+    for s in SHARED_BAD:
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", s, "批准出处")
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text("原因原因", "GUJI-900", s)
+        with pytest.raises(H.HardDeleteRefused):
+            H.record_text(s + " 原因", "GUJI-900", "批准出处")
+    for s in SHARED_GOOD:
+        H.record_text("原因原因", s if len(s) >= 3 else s + "xx", "批准出处")
+        H.record_text("原因原因", "GUJI-900", s)

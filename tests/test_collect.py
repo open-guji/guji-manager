@@ -1151,3 +1151,30 @@ def test_mixed_groups_from_wenyi_json():
             assert not G.keep_existing_exempt(a, b), (a, b)
     finally:
         G._MIXED_GROUPS = None
+
+
+def test_near_group_mates_matches_flow_groups_and_excludes_pairs():
+    """migrated to near_registry：192 个注册组与 FLOW_GROUPS 100% 等价，且不混入 p:* 单立对。"""
+    from guji_manager._cv import FLOW_GROUPS, near_registry_mod as NR
+    reg = NR.load()
+    registered = {gid: g for gid, g in reg.groups.items() if g.registered}
+    assert len(registered) == 192
+    assert set(registered) == set(FLOW_GROUPS)
+    assert not any(gid.startswith("p:") for gid in registered)
+    for gid, fg in FLOW_GROUPS.items():
+        ng = registered[gid]
+        assert set(ng.chars) == set(fg.members), gid
+        assert (ng.raw.get("registry") or {}).get("kind") == fg.kind, gid
+    want: dict[str, set[str]] = {}
+    for g in FLOW_GROUPS.values():
+        if getattr(g, "kind", "near_form") != "near_form":
+            continue
+        mem = set(g.members)
+        for c in mem:
+            want.setdefault(c, set()).update(mem - {c})
+    got = C.near_group_mates()
+    assert got == want
+    # 确认没有把仅出现在 p:* 单立对里的字混进组友表
+    pair_only = {c for gid, g in reg.groups.items() if not g.registered for c in g.chars} - set(want)
+    assert not (pair_only & set(got))
+

@@ -211,8 +211,14 @@ def plan_rows(res: Resolver, rows: list[dict], events: dict | None = None) -> di
 # ───────────── 中心库读写 ─────────────
 
 def load_ledger(conn, ws: str, book: str) -> Ledger:
-    rows = conn.execute("SELECT raw FROM uid_ledger WHERE ws = %s AND src_path = %s ORDER BY src_line",
-                        [ws, f"feedback/uid/{book}.jsonl"]).fetchall()
+    # conn 可以是 connect() 的连接（有 execute、占位符 %s），也可以是 HttpBackend（只有 read、占位符 ?；land-web 的 db 就是它，
+    # 12-25 ZM：框图自检每格报 AttributeError，这道自检一直没跑）
+    sql = "SELECT raw FROM uid_ledger WHERE ws = {p} AND src_path = {p} ORDER BY src_line"
+    params = [ws, f"feedback/uid/{book}.jsonl"]
+    if hasattr(conn, "execute"):
+        rows = conn.execute(sql.format(p="%s"), params).fetchall()
+    else:
+        _cols, rows = conn.read(sql.format(p="?"), params)
     return ledger_from_raws(book, [r[0] for r in rows])
 
 

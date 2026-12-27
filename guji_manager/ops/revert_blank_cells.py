@@ -4,7 +4,9 @@
 实体、其他引用也一样）。改的是该页 char／cord 两个文件；改完**全量校验**（scripts/validate_text_format.py，书目录按工作区 id 在
 Book/*/*/*/<ws>/ 下找，不写死），有 HARD 就把改动还原、报错，不留半截。提交推送由调用方做。
 
-    python -m guji_manager.ops.revert_blank_cells <书文仓> <ws> <册> <页> <格号,格号…> [--no-validate]
+    python -m guji_manager.ops.revert_blank_cells <书文仓> <ws> <册> <页> <格号,格号…> [--no-validate] [--char-ok=丨]
+
+``--char-ok=字``：版框线被当字补进来的格（对图确认是框线），书文现字就是这个字（如「丨」）时放行，只认写出的字；挂着标点／实体照样整页不动。
 """
 from __future__ import annotations
 
@@ -71,7 +73,7 @@ def hangers(d: Path, vol: str, cells: list[str], us: set[int]) -> list[str]:
     return out
 
 
-def revert(root: str | Path, ws: str, vol: str, page: int, cells: list[str], *, validate: bool = True) -> dict:
+def revert(root: str | Path, ws: str, vol: str, page: int, cells: list[str], *, validate: bool = True, char_ok: str = "") -> dict:
     from ..formats import guji_char_cord as cc
     d = book_dir(root, ws)
     cf, kf = _file(d, vol, "char"), _file(d, vol, "cord")
@@ -87,7 +89,7 @@ def revert(root: str | Path, ws: str, vol: str, page: int, cells: list[str], *, 
     miss = sorted(want - set(hit))
     if miss:
         raise Blocked(f"页 {page} 里没有这些格：{miss}")
-    notblank = [a for a, c in hit.items() if c.get("c") != "□"]
+    notblank = [a for a, c in hit.items() if c.get("c") != "□" and c.get("c") not in set(char_ok)]
     if notblank:
         raise Blocked(f"这些格不是 □，不撤：{notblank}")
     hang = hangers(d, vol, cells, {c["u"] for c in hit.values()})
@@ -132,9 +134,14 @@ def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     nov = "--no-validate" in a
     a = [x for x in a if x != "--no-validate"]
+    char_ok = ""
+    for x in list(a):
+        if x.startswith("--char-ok="):
+            char_ok += x.split("=", 1)[1]
+            a.remove(x)
     if len(a) != 5:
         raise SystemExit(__doc__)
-    res = revert(a[0], a[1], a[2], int(a[3]), a[4].split(","), validate=not nov)
+    res = revert(a[0], a[1], a[2], int(a[3]), a[4].split(","), validate=not nov, char_ok=char_ok)
     print(json.dumps(res, ensure_ascii=False))
     return 0
 
