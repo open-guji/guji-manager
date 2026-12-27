@@ -17,10 +17,25 @@ def test_after_settle_refreshes_marked_books_and_beats():
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     S.after_settle([("w1", "ok", "标 resolved 3 条，写后重算为 0"), ("w2", "ok", "没有要标的条目"), ("w3", "fail", "x")],
-                   False, run=run, beat=lambda t, m, dry_run=False: beats.append((t, m, dry_run)))
-    assert cmds == [["guji-manager", "progress-sync", "--fix", "--pending-only", "--book", "w1"]]
+                   False, run=run, beat=lambda t, m, dry_run=False: beats.append((t, m, dry_run)), last_full=lambda ws: 1.0)
+    assert cmds == [["guji-manager", "progress-sync", "--fix", "--pending-only", "--book", "w1"]]      # w2 刚整册刷过，不刷
     assert beats[0][0] == "pending-settle" and "标 resolved 3 条" in beats[0][1] and "失败 1" in beats[0][1]
-    assert beats[1][0] == "progress-sync" and "1/1" in beats[1][1]
+    assert beats[1][0] == "progress-sync-full:w1" and beats[-1][0] == "progress-sync" and "1/1" in beats[-1][1]
+
+
+def test_after_settle_daily_full_refresh_for_unmarked_books():
+    cmds, beats = [], []
+    S.after_settle([("w1", "ok", "没有要标的条目"), ("w2", "ok", "没有要标的条目")], False,
+                   run=lambda c, **k: cmds.append(c[-1]) or subprocess.CompletedProcess(c, 0, "", ""),
+                   beat=lambda t, m, dry_run=False: beats.append(t), last_full=lambda ws: None if ws == "w1" else 25.0)
+    assert cmds == ["w1", "w2"] and "progress-sync-full:w1" in beats and "progress-sync-full:w2" in beats
+
+
+def test_after_settle_no_refresh_when_recently_full_and_nothing_marked():
+    cmds = []
+    S.after_settle([("w1", "ok", "没有要标的条目")], False, run=lambda c, **k: cmds.append(c),
+                   beat=lambda *a, **k: None, last_full=lambda ws: 2.0)
+    assert cmds == []
 
 
 def test_after_settle_dry_run_writes_no_progress():
