@@ -29,6 +29,46 @@ def _arg(rest: list[str], *names: str) -> str | None:
     return None
 
 
+def _git(bt, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(bt), *args], capture_output=True, text=True, timeout=300)
+
+
+def _checkout_is_current(bt) -> str | None:
+    """书文检出必须是最新的完整检出，不然「书文里没有这章」的结论不可信（GM4 复核 12-27）：git fetch origin dev 成功、HEAD＝origin/dev、没开稀疏检出。
+    返回拒绝原因；None＝通过（并打印检出提交号）。"""
+    if _git(bt, "rev-parse", "--git-dir").returncode:
+        return "书文检出不是 git 仓，核不了"
+    if _git(bt, "config", "--get", "core.sparseCheckout").stdout.strip().lower() == "true":
+        return "书文检出开着稀疏过滤，看不全，不放"
+    f = _git(bt, "fetch", "-q", "origin", "dev")
+    if f.returncode:
+        return f"git fetch origin dev 没成（{f.stderr.strip()[:120]}），核不了"
+    head, dev = _git(bt, "rev-parse", "HEAD").stdout.strip(), _git(bt, "rev-parse", "origin/dev").stdout.strip()
+    if not head or head != dev:
+        return f"书文检出 HEAD {head[:10]} ≠ origin/dev {dev[:10]}，先更新检出"
+    print(f"书文检出提交 {head[:10]}（= origin/dev）")
+    return None
+
+
+def _git_has_chapter(bt, vdir: Path, ch: str) -> str | None:
+    """直接问 origin/dev 上这册有没有（不看本机文件）；册号 6／06／006 三种写法任一有就算已入库。"""
+    root = _git(bt, "rev-parse", "--show-toplevel").stdout.strip()
+    try:
+        rel = (Path(vdir).resolve() / "default").relative_to(Path(root).resolve())
+    except ValueError:
+        return "书文目录不在检出里，核不了"
+    n = int(ch) if str(ch).isdigit() else None
+    names = {ch} | ({str(n), f"{n:02d}", f"{n:03d}"} if n is not None else set())
+    for nm in sorted(names):
+        r = _git(bt, "ls-tree", "--name-only", "origin/dev", f"{rel}/{nm}.char.json")
+        if r.returncode:
+            return f"git ls-tree 失败（{r.stderr.strip()[:120]}），核不了"
+        if r.stdout.strip():
+            return f"已入库（origin/dev 上有 {rel}/{nm}.char.json）"
+    return None
+
+
 def archive_stale_landed(landed: Path, ws, book: str, rest: list[str]) -> str | None:
     """landed.json 在时的判断（GM2 12-27，汉书 20 册：12-21 老包 land 待审单留下的记录挡住了首发）。
     判据只有一条（GM4 与 GM2 12-27 定）：书文仓里没有这一章（default/<册>.char.json 不在、index.json 也没有该章；读不到书文仓＝不放）就放行，不看记录里是哪个包。
@@ -45,12 +85,18 @@ def archive_stale_landed(landed: Path, ws, book: str, rest: list[str]) -> str | 
         return "旧记录读不了"
     import yaml
     from .launch.v01 import bt_dir, chapter_for, published_state
+    why = _checkout_is_current(bt)
+    if why:
+        return why
     try:
         text_id = str(yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")).get("id") or "")
     except OSError:
         return "读不到 workspace.yaml"
     st, _ = published_state(bt, text_id, chapter_for(book, Path(ws), _arg(rest, "--chapter")))
     if st == "new":
+        why = _git_has_chapter(bt, bt_dir(Path(bt).resolve(), text_id), chapter_for(book, Path(ws), _arg(rest, "--chapter")))
+        if why:
+            return why
         try:
             idx = json.loads((bt_dir(Path(bt).resolve(), text_id) / "default" / "index.json").read_text(encoding="utf-8"))
             ch = chapter_for(book, Path(ws), _arg(rest, "--chapter"))
