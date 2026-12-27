@@ -125,9 +125,9 @@ def test_close_check_items_2c_2d(monkeypatch, tmp_path):
 
 def test_cli_has_pending_option():
     import argparse
-    from open_guji_cv import cli_v2
+    from guji_manager import cli_close      # close-check 12-26 起不在 cv 的 cli_v2 里（cv #2977），命令归 manager
     root = argparse.ArgumentParser()
-    cli_v2.register_subcommands(root.add_subparsers(dest="command"))
+    cli_close.add_parser(root.add_subparsers(dest="command"))
     assert root.parse_args(["close-check", "b", "-w", "/x", "--pending", "x.json"]).pending == "x.json"
     assert root.parse_args(["close-check", "b", "-w", "/x"]).pending is None
     assert root.parse_args(["close-check", "b", "-w", "/x", "--pending"]).pending == ""   # 只写 --pending：读中心库
@@ -238,8 +238,8 @@ def test_close_check_1c_models(monkeypatch, tmp_path):
 
 def test_cli_has_strict_cv_option():
     import argparse
-    from open_guji_cv import cli_v2
+    from guji_manager import cli_close      # close-check 12-26 起不在 cv 的 cli_v2 里（cv #2977），命令归 manager
     root = argparse.ArgumentParser()
-    cli_v2.register_subcommands(root.add_subparsers(dest="command"))
+    cli_close.add_parser(root.add_subparsers(dest="command"))
     assert root.parse_args(["close-check", "b", "-w", "/x", "--strict-cv"]).strict_cv is True
     assert root.parse_args(["close-check", "b", "-w", "/x"]).strict_cv is False
