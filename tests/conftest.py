@@ -228,3 +228,13 @@ def _land_stop_no_real_registry(monkeypatch, tmp_path_factory):
     f = tmp_path_factory.mktemp("noreg") / "账校准登记表.tsv"
     _AR.write([["*", "*", "*", "机制", "EX-000", "暂停", "测试占位（无任何页／u 行）", "", "tests/conftest", "2026-12-27", "test", "停落", "test_placeholder"]], f)
     monkeypatch.setattr(_LS, "REG_F", f)
+
+
+@pytest.fixture(autouse=True)
+def _pending_answers_no_network():
+    """条目写入层（ItemStore.add）默认会查中心库「这格有没有人答过」；测试里换成「没人答过」的替身，免得联网。
+    要测拦截的用例自己再 set_answer_source（见 tests/test_pending_add_guard.py）。"""
+    from guji_manager.review import pending_items as P
+    P.set_answer_source(lambda data, text_id, chapter, us: {})
+    yield
+    P.set_answer_source(None)
