@@ -83,6 +83,17 @@ def ai_basis_of_src(src) -> str:
     return "wenyi" if str(src).startswith("AI文意/") else "vision"
 
 
+def collect_readback(vdir, ch: str, plan: dict, want: dict, same) -> dict:
+    """收单落字读回（C9，照 land-web 14fbe1aa）：①账平：定字格数＝计划各类之和（对不上＝静默丢格）；
+    ②落完重读 book-text 的 char.json，逐格核「现字＝要落的字」。只读，不改任何东西；结果写进 info 并落盘，由调用方决定怎么报。"""
+    from .land_web import readback_text
+    acc = {k: len(v) for k, v in plan.items()}
+    unacc = len(want) - sum(acc.values())
+    rb = readback_text(Path(vdir), ".", ch, list(plan.get("apply") or []), same)
+    return {"want": len(want), "accounted": acc, "unaccounted": unacc, "balanced": unacc == 0,
+            "text": {"n": rb["n"], "ok": rb["ok"], "bad": [list(b) for b in rb["bad"][:50]]}}
+
+
 def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, same=None, book: str | None = None) -> dict[str, list]:
     """``want``：{格: (人裁字, 来源)}。逐格对 book-text 现文分成：apply（要写）、already（已是这个字）、
     layout（格框对不上，等重放）、fig（以图代字格）、missing（book-text 没有这一格）。``box_problem(a)`` 返回 None＝对得上。"""
@@ -2288,6 +2299,15 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 (out / "book-text-问题.txt").write_text(str(r.get("why")) + "\n" + "\n".join(r.get("problems") or []), encoding="utf-8")
                 return {"status": "book-text-" + r["status"], "why": r.get("why"), "rev": rev}
             info.update(status=r["status"], commit=r.get("commit"), pr=r.get("pr"), branch=r.get("branch"))
+            try:                                   # C9：落后读回，只报不挡（报在输出、落文本读回.json 和 info["readback"]）
+                rbk = collect_readback(vdir, ch, plan, want, same)
+                info["readback"] = rbk
+                (out / "落文本读回.json").write_text(json.dumps(rbk, ensure_ascii=False, indent=1), encoding="utf-8")
+                print(f"  读回：定字 {rbk['want']} 格，账{'平' if rbk['balanced'] else '不平（差 %d）' % rbk['unaccounted']}；"
+                      f"重读 book-text {rbk['text']['ok']}/{rbk['text']['n']} 格与要落的字一致"
+                      + ("" if not rbk["text"]["bad"] else f"，不一致 {len(rbk['text']['bad'])} 格：{rbk['text']['bad'][:3]}"))
+            except Exception as e:  # noqa: BLE001
+                print(f"  读回没做成（不影响落字）：{type(e).__name__}: {str(e)[:100]}")
             if r.get("needs_review"):
                 info["needs_review"] = r["needs_review"]
                 (out / "needs_review.tsv").write_text("说明\n" + "\n".join(r["needs_review"]) + "\n", encoding="utf-8")
