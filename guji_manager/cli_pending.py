@@ -792,7 +792,7 @@ def cmd_pending(a) -> int:
                 if _w:
                     _held.append(f"{_it.get('cell')}：{_w}")
             if _held:
-                raise SystemExit("✗ 停落名单拦住，这些卡不关（页核过、名单行撤掉后再关）：" + "；".join(_held[:10]))
+                raise SystemExit(_held_message(_held))
             done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
@@ -806,6 +806,20 @@ def cmd_pending(a) -> int:
     store.save()
     _publish(a, ws, chapter, data)
     return 0
+
+
+def _held_message(held: list[str]) -> str:
+    """关卡被停落名单闸拦下的提示。「格在名单里」和「名单读不到」是两回事（12-27 汉书线 gh 没权限取不到名单，却被告知要撤名单行）：
+    前者要页核过、名单行撤掉才能关；后者什么也别撤，换到能读 manager dev 名单的环境（gh 对 open-guji/guji-manager 有读权限）再关。读不到仍然拦。"""
+    listed = [h for h in held if "在停落名单" in h]
+    unread = [h for h in held if h not in listed]
+    parts = []
+    if listed:
+        parts.append("✗ 这些格在停落名单里，卡不关（页核过、名单行撤掉后再关）：" + "；".join(listed[:10]))
+    if unread:
+        parts.append("✗ 停落名单没读到，所以这些卡不关（宁缺勿盖；不是说它们在名单里，**不要去撤名单行**）：" + "；".join(unread[:10])
+                     + "。换到 gh 能读 open-guji/guji-manager 的环境重跑（或设好 GUJI_LAND_STOP_DIR 指向最新名单目录）。")
+    return "\n".join(parts)
 
 
 def _readers(a, store, ws, chapter, data, text_id, by) -> int:

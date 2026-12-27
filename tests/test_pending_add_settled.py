@@ -70,3 +70,12 @@ def test_helper_db_error_does_not_block(monkeypatch, capsys):
     a = SimpleNamespace(book=B, refs=["126:1:10a"])
     assert cli_pending._plain_add_settled(a, "/x", {P.norm_cell("126:1:10a"): 18975}) == ({}, set())
     assert "没检查" in capsys.readouterr().err
+
+
+def test_held_message_distinguishes_listed_and_unread():
+    m = cli_pending._held_message(["2:1:4：在停落名单-u.tsv（册02 u42130）"])
+    assert "在停落名单里" in m and "不要去撤名单行" not in m
+    m = cli_pending._held_message(["2:1:4：取不到 manager dev 最新停落名单（gh api 失败：403），不许当空名单，这本书这次不落"])
+    assert "没读到" in m and "不要去撤名单行" in m and "在停落名单里" not in m
+    m = cli_pending._held_message(["a：在停落名单-页.tsv", "b：取不到 manager dev 最新停落名单（x），不许当空名单"])
+    assert "在停落名单里" in m and "没读到" in m
