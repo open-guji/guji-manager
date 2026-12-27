@@ -63,7 +63,7 @@ def fetch_runs(token: str, per_page: int = 30) -> list[dict]:
 
 def manifest_age(now: datetime, key: str, base: str = "https://scada.open-guji.com", fetch=None) -> float | None:
     """快照自己的时间戳：``/snapshots/latest/manifest.json`` 的 generated_at 距现在多少小时（Actions 显示成功、但没把新快照写进 R2 的情形，
-    只看运行记录发现不了）。要 ``SCADA_ACCESS_KEY``（Bearer）；读不到＝None（不当成「新鲜」）。"""
+    只看运行记录发现不了）。要 ``SCADA_ACCESS_KEY`` 或 ``SCADA_TOKEN``（Bearer）；读不到＝None（不当成「新鲜」）。"""
     def _get():
         req = urllib.request.Request(base + "/snapshots/latest/manifest.json", headers={"Authorization": f"Bearer {key}", "User-Agent": "gm3-scada-watch"})
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -106,7 +106,8 @@ def main(argv=None) -> int:
             return 2
         runs = fetch_runs(tok)
     ev = evaluate(runs, now, a.max_age_h)
-    mani = manifest_age(now, os.environ["SCADA_ACCESS_KEY"]) if os.environ.get("SCADA_ACCESS_KEY") else None
+    key = os.environ.get("SCADA_ACCESS_KEY") or os.environ.get("SCADA_TOKEN")     # Worker 认 Bearer＝它的 SCADA_ACCESS_KEY；夜间取 gates.json 用的 SCADA_TOKEN 走同一个 /snapshots/ 口
+    mani = manifest_age(now, key) if key else None
     if mani is not None and mani > a.max_age_h:
         ev["stale"] = True      # Actions 说成功但快照时间戳旧
     feeds = {}
