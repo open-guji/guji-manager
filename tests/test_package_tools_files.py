@@ -43,6 +43,13 @@ def test_required_registry_files_exist_and_are_packaged():
     assert not unpacked, f"必带文件没被 package-data 收进安装包：{unpacked}"
 
 
+def test_registry_readable_from_checkout():
+    """检出装法：默认路径能读到登记表且读得出（读不出＝全停，GM2 12-27）。"""
+    from guji_manager import account_registry as R
+    rows = R.read()
+    assert rows and R.REGISTRY_F.is_file()
+
+
 @pytest.mark.slow
 def test_built_wheel_contains_every_dianjiao_file(tmp_path):
     pytest.importorskip("setuptools")
@@ -55,3 +62,20 @@ def test_built_wheel_contains_every_dianjiao_file(tmp_path):
     missing = [f for f in _tree() if f not in inside]
     assert not missing, f"wheel 里缺：{missing}"
     assert not [f for f in REQUIRED if f not in inside], "wheel 里缺必带的登记表／名单"
+
+
+@pytest.mark.slow
+def test_registry_readable_from_installed_wheel(tmp_path):
+    """wheel 装法：把 wheel 解到干净目录，只靠它 import account_registry，用默认路径读登记表。"""
+    pytest.importorskip("setuptools")
+    r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-q", str(ROOT), "-w", str(tmp_path / "w")],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip(f"本机打不了 wheel：{r.stderr[-200:]}")
+    site = tmp_path / "site"
+    zipfile.ZipFile(next((tmp_path / "w").glob("*.whl"))).extractall(site)
+    code = ("import sys; sys.path.insert(0, %r); from guji_manager import account_registry as R; "
+            "import pathlib; assert str(pathlib.Path(R.__file__)).startswith(%r), R.__file__; rows = R.read(); print(len(rows))") % (str(site), str(site))
+    out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=str(tmp_path))
+    assert out.returncode == 0, f"wheel 装法读不到登记表：{out.stderr[-300:]}"
+    assert int(out.stdout.strip()) > 0
