@@ -5,6 +5,7 @@
 import urllib.error, argparse, ast, collections, re, datetime as dt, glob, json, os, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
+from guji_manager.review.cands_human import book_spellings
 
 URL = "https://data.open-guji.com/v1/sql"
 WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
@@ -69,6 +70,8 @@ def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=No
     vol = str(dim.pop("vol", "ALL"))
     if name == "void_human_exemplars" and dim.get("cause"):
         sig = f"{sig}_{str(dim['cause']).upper()}"     # real／stale 是两个指标，不能同一个 tag 写两行
+    if name == "recompute_repeat_stop" and dim.get("gate"):
+        sig = f"{sig}_{str(dim['gate']).upper()}"     # 同册不同闸是两个指标，同 tag 会被覆盖（12-27 10:15Z 查出）
     if name in ("human_decision_unconsumed_by_reason", "human_decision_unconsumed_oldest_age"):
         sig = f"{sig}_{REASON_CODE.get(dim.get('reason'), 'OTHER')}" + ("_AGE_D" if name.endswith("age") else "")
     scope, obj = ("FLEET", "ALL") if ws == "ALL" else ("BOOK", ws)
@@ -367,14 +370,21 @@ def text_vs_latest_human(bt, ws_list=None):
     if not bt:
         return
     for ws in (ws_list or WS_ALL):
-        books = [r["book"] for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and kind='confirm'")]
+        # book 列各来源写法不一（'4'／'04'／'004'）：按册号归并成一组，再 IN 全部写法查，否则同一册会被拆成几组、各取各的「最新」
+        groups = {}
+        for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and kind='confirm'"):
+            b = str(r["book"]).strip()
+            groups.setdefault(b.lstrip("0") or "0", b)
         cmp_n = diff_n = consumed_diff = skipped = 0
         by_vol = collections.Counter()
         oldest = None
-        for book in sorted(books):
-            rows = q(f"select u, value, ts, consumed from text_decision where ws='{ws}' and book='{book}' and level='human' and kind='confirm' "
+        for key in sorted(groups):
+            book = groups[key]
+            sp = book_spellings(book)
+            inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
+            rows = q(f"select u, value, ts, consumed from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
                      "and unit='cell' and value<>'' and u is not null")
-            ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book='{book}' and kind='collate_verdict' "
+            ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
                    "and level='human' and u is not null")
             latest = {}
             for r in rows:
@@ -383,8 +393,11 @@ def text_vs_latest_human(bt, ws_list=None):
             for r in ev:
                 if r["value"] and (r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]):
                     latest[r["u"]] = {**r, "consumed": None, "src": "ev"}
-            vols = {book} if ws != "988mhdsvsz" else None
-            m = _bt_chars(bt, ws, book) if vols else None
+            m = None
+            for x in sp:
+                m = _bt_chars(bt, ws, x)
+                if m is not None:
+                    break
             if m is None:
                 skipped += 1
                 continue
@@ -394,7 +407,7 @@ def text_vs_latest_human(bt, ws_list=None):
                 cmp_n += 1
                 if m[u] != r["value"]:
                     diff_n += 1
-                    by_vol[book] += 1
+                    by_vol[key.zfill(2)] += 1
                     if r.get("consumed") == 1:
                         consumed_diff += 1
                     t = pdt(r["ts"])
