@@ -1,2 +1,0 @@
-- 收单侧对账步（scripts/settle_step.py）对账后接手两件事：标了条目的书跑 `guji-manager progress-sync --fix --pending-only --book <ws>` 刷看板待审数（原先跟在执行方 runner 的对账后面，0.8.194 撤了那段）；每轮写 job_heartbeat（task=pending-settle：工作区数、标 resolved 条数、失败、跳过；task=progress-sync：刷新几个）。干跑只写对账心跳（标「干跑」）。collect-all.yml 的「待审对账」步仍是 if:false，由 GM4 在 dry_run 核对后放开。
-- 同上，补每日兜底：对账没标条目的书，若 20 小时内没整册刷过待审数（心跳 task=progress-sync-full:<ws>），也跑一遍 `progress-sync --fix --pending-only --book`（`--fix` 只补落后的册）。书线新开卡、重开卡、落字关卡时待审数会变，对账不标条目就不会触发，看板会落后。
