@@ -1197,3 +1197,27 @@ def test_human_by_book_u_ties_pick_is_order_independent(monkeypatch):
         assert sorted([w["id"]] + w["ties"]) == ["x", "x~q", "x~q~r"]
     assert picks == {"x~q~r"}
     assert out[("03", 8)]["ties"] == []                    # 别册同号 u 不受影响
+
+
+def test_skeleton_state_goes_to_own_data_home_not_env_home(monkeypatch, tmp_path):
+    import os
+    """12-27：不经 land-web.run 的调用方（decision_consume）建骨架，不能把状态写进共用的 ~/.guji-data/main/<ws>。"""
+    shared = tmp_path / "shared"
+    monkeypatch.setenv("GUJI_DATA_HOME", str(shared))
+    seen = {}
+
+    def fake_q(db, sql, params=()):
+        if "workspaces" in sql:
+            return [{"raw": "id: w1\n"}]
+        if "max(rev)" in sql:
+            return [{"r": 7}]
+        return []
+    monkeypatch.setattr(L, "q", fake_q)
+    monkeypatch.setattr(L, "_guji", lambda args: seen.setdefault("home", os.environ.get("GUJI_DATA_HOME")))
+    root = tmp_path / "lw"
+    data = L.skeleton("w1", root / "ws" / "w1", None)
+    assert str(data).startswith(str(root / "data-home"))
+    assert (data / ".central-state.json").is_file()
+    assert not shared.exists() or not any(shared.rglob(".central-state.json"))
+    assert seen["home"] == str(root / "data-home")            # 子进程 guji db pull 也在专用目录里
+    assert os.environ["GUJI_DATA_HOME"] == str(shared)          # 环境变量还原

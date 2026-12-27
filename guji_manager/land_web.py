@@ -1082,6 +1082,21 @@ def _refuse_real_workspace(data: Path) -> None:
 def skeleton(ws: str, ws_dir: Path, db) -> Path:
     """只拉 ``books/`` 的骨架工作区（push --only 要的：workspace.yaml、册配置）。"""
     from .datastore.workcopy import data_dir
+    # 骨架的数据目录固定放 <root>/data-home（ws_dir＝<root>/ws/<ws>），不落到环境里的 GUJI_DATA_HOME／默认 ~/.guji-data/main：
+    # 那是同工作区 id 的真副本共用的目录，写骨架状态会让之后 `guji db pull` 把全部文件当「改了没推」（12-27 夜跑后汉书 34、全唐文 250 个文件）。
+    # land-web.run 已设同一个目录；decision_consume 等不经 run 的调用方靠这里隔离。
+    old_home = os.environ.get("GUJI_DATA_HOME")
+    os.environ["GUJI_DATA_HOME"] = str(Path(ws_dir).parent.parent / "data-home")
+    try:
+        return _skeleton_body(ws, ws_dir, db, data_dir)
+    finally:
+        if old_home is None:
+            os.environ.pop("GUJI_DATA_HOME", None)
+        else:
+            os.environ["GUJI_DATA_HOME"] = old_home
+
+
+def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
     ws_dir.mkdir(parents=True, exist_ok=True)
     (ws_dir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")
