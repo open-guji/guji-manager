@@ -96,13 +96,9 @@
      "date": "2026-12-27"
     },
     "carve.confirmed": {
-     "value": "未确认",
-     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
-     "date": "2026-12-22",
-     "reason": "汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
-     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
-     "expires": "2027-01-26",
-     "status": "待核"
+     "value": "已确认",
+     "source": "GM3 12-27 近形文意批字对表答复（ai-team domain/GM/GM3/近形文意批字对表-1227/：刻形字对书面确认 CV3、WYG 两份已到，ref_carved_pairs 保持空）＋WYG 12-27 书面答复同意汉书、后汉书子集放行（ai-team domain/CV/WYG/空位缺卡三史抽样-1227/近形文意批放行-WYG书面答复-1227.md）；三国志仍保留",
+     "date": "2026-12-27"
     },
     "cv.floor_uidsync": {
      "value": "0.11.29",
@@ -182,13 +178,9 @@
      "status": "待核"
     },
     "carve.confirmed": {
-     "value": "未确认",
-     "source": "GM3 12-22（near_wenyi 原写死名单）：书层刻形字对没登记、GM3／CV3 也没书面确认「这本没有按刻形记的字对」前不真写",
-     "date": "2026-12-22",
-     "reason": "后汉书 暂不真写：书层刻形字对没登记，等 GM3／CV3 书面确认（GM3 12-22）",
-     "exit_condition": "GM3／CV3 书面确认书层刻形字对已登记或本书没有刻形字对",
-     "expires": "2027-01-26",
-     "status": "待核"
+     "value": "已确认",
+     "source": "GM3 12-27 近形文意批字对表答复（ai-team domain/GM/GM3/近形文意批字对表-1227/：刻形字对书面确认 CV3、WYG 两份已到，ref_carved_pairs 保持空）＋WYG 12-27 书面答复同意汉书、后汉书子集放行（ai-team domain/CV/WYG/空位缺卡三史抽样-1227/近形文意批放行-WYG书面答复-1227.md）；三国志仍保留",
+     "date": "2026-12-27"
     },
     "cv.floor_uidsync": {
      "value": "0.11.29",

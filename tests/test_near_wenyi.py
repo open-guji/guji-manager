@@ -187,7 +187,8 @@ def test_first_apply_of_reads_ledger(tmp_path):
 
 
 def test_no_apply_books_listed():
-    assert all(N.no_apply_reason(b) for b in ("988g25ri0x", "988g44mdch", "988g89tszv")) and not N.no_apply_reason("995ejelvk0")
+    # 12-27 WYG 书面同意汉书、后汉书放行（GM3 字对表答复）：这两本解除，三国志保留
+    assert N.no_apply_reason("988g44mdch") and not N.no_apply_reason("988g25ri0x") and not N.no_apply_reason("988g89tszv") and not N.no_apply_reason("995ejelvk0")
 
 
 def test_recheck_cells_lists_variant_carve_and_vision():
