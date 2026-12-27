@@ -1,6 +1,8 @@
 """AI 不改书文已有字（CV0 12-24 21:17Z／21:20Z）。"""
 from guji_manager import waive as _waive
 import pytest
+from unittest import mock
+from guji_manager import account_registry as AR
 
 from guji_manager import ai_hold as H
 
@@ -44,7 +46,11 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si(monkeypatch):
 
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
-        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字") is None             # 有整理本／参校本同字这条独立依据才放
+        # 12-27 起（GUJI-886）：整理本同字＋看图类通道也不改书文现字，缺省留现字挂待审；只认登记表逐格例外或开了 ai.overwrite_wenyi 的书
+        assert "登记表逐格例外" in H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2"))
+        with mock.patch.object(AR, "overwrite_exempt", lambda ws, **k: {("1", "2", "本", "木"): {"x": 1}}):
+            assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2")) is None
+            assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "3"))      # 别的格仍拦
         assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇", basis_class="整理本同字")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）

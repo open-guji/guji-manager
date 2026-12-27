@@ -1,1 +1,0 @@
-- 书性质 ai.overwrite_scope=仅登记格（行为 ai.overwrite_exempt_only）：整理本同字＋看图类通道改书文现字，只认账校准登记表 机制=ai_overwrite_exempt、状态=豁免的逐格例外（覆盖对象 册:u:AI字:现字，到期自动关闭，读不出表＝不放）。现无书取此值，逐格名单到齐前不生效，行为不变。
