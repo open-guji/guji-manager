@@ -1,0 +1,1 @@
+- 例外登记（GM3 12-27，用户同意：默认 30 天到期、到期按更严办）：`tools/dianjiao/main_audit_例外.tsv` 扩成统一登记表（编号/机制/范围/覆盖对象/原因/批准出处/负责人/创建/到期/到期后/退出条件/状态/位置），登记 15 条现行「暂不落」机制；`guji policy lint` 一并检查（缺字段、重复、过期、有效期>90 天、「到期后」没写更严方向）；新增 `guji policy exceptions`。到期永不自动放宽。`main_vs_booktext.exceptions` 只读机制=main_audit 的行。

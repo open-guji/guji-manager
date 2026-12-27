@@ -24,12 +24,18 @@ EXC = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "ma
 
 
 def exceptions(ws: str) -> dict[str, str]:
+    """有意不标 main 的册 → 原因。读例外登记表（guji_manager.exceptions_reg）里 机制=main_audit（或旧四列行）的行。"""
     out: dict[str, str] = {}
     try:
         for r in csv.DictReader(open(EXC, encoding="utf-8"), delimiter="\t"):
-            if r.get("ws") == ws:
-                out[str(int(r["册"]))] = r.get("原因", "")
-    except (OSError, KeyError, ValueError):
+            if r.get("机制") not in (None, "", "main_audit") or r.get("ws") != ws:
+                continue
+            for v in str(r.get("册", "")).split(","):
+                try:
+                    out[str(int(v))] = r.get("原因", "")
+                except ValueError:
+                    pass
+    except OSError:
         pass
     return out
 

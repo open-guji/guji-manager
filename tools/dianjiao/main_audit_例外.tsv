@@ -1,3 +1,16 @@
-书	ws	册	原因
-三国志	988g44mdch	14	协调者 12-25 定：以书文为准、不重放、不标 main、旧主包不动；书文＝旧主包＋21页候选＋约20页差异，整册重切时解决（差异表 ai-team domain/CV/WYG/换图页u核对-三国志-1225/）
-
+编号	机制	书	ws	册	范围	覆盖对象	原因	批准出处	负责人	创建	到期	到期后	退出条件	状态	位置
+EX-001	swap_hold	*	*	*	全书（缺省 *）	换包保护：GUJI_SWAP_HOLD 缺省 * ＝所有书不自动真换 book-text	12-22 后汉书「一」格事故止血（对账把待审单画格当多余格删、复制邻字）	总管 12-22 令；GM2 12-27 回信：不能放开，缺三项证据	GM2＋GM3	2026-12-27	2027-01-26	续停并报警（不自动放开）	GM2 要三项证据：①几道闸在 0.8.194 缺省开并指到代码；②放开后会被自动真换的册逐册列出；③汉书＋全唐文两本回放。满足后按书登记放开	有效	guji_manager/swap/hold.py；book_traits swap.state（汉书/后汉书/三国志，同到期日）
+EX-002	collect_no_ai	全书	988g3f0wsu,98y6h42f41,99k3i35yww,96mid1ogzk,995ejelvk0	*	收单 5 本书	收单不落 AI 级裁定（--no-ai），人裁照收	夹注格空上下文放行事故＋AI 级只放已复核批	总管 12-22 10:30Z 令（COLLECT_BOOK_ARGS）	GM4	2026-12-27	2027-01-26	续停并报警（不自动放开）	空上下文闸已发（0.8.139+）、已复核批限制已生效（0.8.140）；差：历史格查清（GM3 核，查清后通知 GM4）；全唐文另要 QTW 通知（yml 注释）	待核	collect-all.yml COLLECT_BOOK_ARGS
+EX-003	jiazhu_ai_pause	全书	*	*	夹注格 a/b	夹注格 AI 级放行暂停	空上下文三票放行事故（QTW 086:21:9:4a）	GM3 12-22；CV0 12-25 §25 第二证据口径	GM3	2026-12-27	2027-01-26	续停并报警（不自动放开）	同 EX-002：历史格查清；解除只改 ai_hold/夹注格AI暂停.txt 为 off	有效	tools/dianjiao/ai_hold/夹注格AI暂停.txt；ai_hold.jiazhu_ai_paused
+EX-004	land_stop_list	汉书,后汉书,史記,三国志	988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch	*	停落名单-页（约643行）＋停落名单-u（1000行）	按 u 落字对列内页/格不落；AI 不开、机器/□补字不开	格号移位书：整页求解有差异	CV0 12-24 令；GM2 12-24	GM2＋CV0	2026-12-27	2027-01-26	续停并报警（不自动放开）	各页核过移位后从名单删行；性质 uid.stable=有移位页 决定整书入口	有效	GUJI_LAND_STOP=list（land-web.yml）；ai_hold/停落名单-页.tsv、停落名单-u.tsv
+EX-005	land_stop_ab	汉书,后汉书,史記,三国志	988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch	*	夹注 a/b 用户票	夹注用户票照落，相邻同字先不落	CV0 撤整本停改按名单停	CV0 12-24 15:38Z 令	GM2	2026-12-27	2027-01-26	续停并报警（不自动放开）	代码缺省即 1，yml 里设 1 冗余（GM4 12-27 回信）；=0 才是更严。删 yml 行零差异	有效	GUJI_LAND_STOP_AB_OK
+EX-006	swap_pending_check	后汉书,新唐书等	988g25ri0x,988g2xjmdl 等	*	换图待核.tsv（135 行，按页）	换过页图的页 u 可能绑到邻格：核过前一律不落	页图换过	CV0 12-25 04:30Z	CV0	2026-12-27	2027-01-26	续停并报警（不自动放开）	CV0 逐页核过后删行（account_release 自动登记只限此状态）	有效	ai_hold/换图待核.tsv
+EX-007	ai_batch_hold	汉书,后汉书	988g89tszv,988g25ri0x	*	批 R-*-zuzi-ai-*（暂不落AI批次.tsv）	来源不明的 AI 裁定不落	by=claude-zuzi 来源不明（只文意/书影非独立）	总负责 Agent 12-24	Book／总负责 Agent	2026-12-27	2027-01-26	续停并报警（不自动放开）	来源说清后放开	有效	ai_hold/暂不落AI批次.tsv
+EX-008	no_glyph	汉书,后汉书,史記,三国志	988g89tszv,988g25ri0x,988g3f0wsu,988g44mdch	*	land-web 不消费进字形库	not_gold 修好前不消费进字形库	GM2 12-24 急件	GM2 12-24（用户原话 GM4 没找到）	GM2	2026-12-27	2027-01-26	续停并报警（不自动放开）	GM2 先出字形库钉接 glyph_pin 再去开关；GM2 通知新版本后去掉	有效	LAND_WEB_NO_GLYPH_BOOKS（land-web.yml）
+EX-009	skip_vol	全唐文	995ejelvk0	060	册	land-web 不落该册	QTW/Book 12-04 定，暂停	QTW/Book 12-04（原文没找到）	QTW	2026-12-27	2027-01-26	续停并报警（不自动放开）	QTW 解冻通知	待核	LAND_WEB_SKIP_VOLS
+EX-010	skip_vol	字貫集?	993dm79nup	01	册	land-web 不落该册	注释写「GM2 三史补格期间临时跳过」，但 993dm79nup 不是三史，疑写错书号	GM2 12-25 注释	GM2	2026-12-27	2027-01-26	续停并报警（不自动放开）	GM4/GM2 核书号；若错则删	待核	LAND_WEB_SKIP_VOLS
+EX-011	skip_vol	殿本	96mid1ogzk	01,02,03,05	册	收单不收这几册（1.x 册只走 land-web）	收单推 swap/<书>-1x 与 land-web 抢同一分支	总管 12-05（原文没找到）	GM4	2026-12-27	2027-01-26	续停并报警（不自动放开）	随殿本 1.x 性质；1.x 册升级后删	有效	GUJI_COLLECT_SKIP_VOLS（collect-all.yml）
+EX-012	skip_vol	全唐文	995ejelvk0	046	册	收单不收该册	原因没找到	待问 QTW	QTW	2026-12-27	2027-01-26	续停并报警（不自动放开）	QTW 答复	待核	GUJI_COLLECT_SKIP_VOLS
+EX-013	no_land_human	全唐文,殿本	995ejelvk0,96mid1ogzk	004,24	u（5 行）	不许 land-web 落字的人裁格（只拦落字）	别/别归一未生效；殿本 24 厄绑错格	用户 12-23 22:42 PST；ZM 12-22	QTW,ZM	2026-12-27	2027-01-26	续停并报警（不自动放开）	各行写明的解除条件；解除＝删行	有效	ai_hold/不落人裁格.tsv
+EX-014	no_glyph_batch	*	*	*	批名（40 行）	这些批的决定不进字形库	批已写入中心库、标记只能走名单	GM2 12-24	GM2	2026-12-27	2027-01-26	续停并报警（不自动放开）	批完成复核或补 extra.no_glyph_lib 后删行	有效	ai_hold/不进字形库批名.txt
+EX-015	main_audit	三国志	988g44mdch	14	册	不标 main、不重放、旧主包不动	书文＝旧主包＋21页候选＋约20页差异，整册重切时解决	协调者 12-25 定	GM2	2026-12-27	2027-01-26	续停并报警（不自动放开）	整册重切后删	有效	本表（main_vs_booktext.exceptions）

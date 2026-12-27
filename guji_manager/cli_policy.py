@@ -15,7 +15,7 @@ from . import book_policy as P
 
 def add_parser(sub):
     p = sub.add_parser("policy", help="书性质表／规则表：show 看某书行为由何得出，lint 查重复与过期")
-    p.add_argument("action", choices=["show", "lint"])
+    p.add_argument("action", choices=["show", "lint", "exceptions"])
     p.add_argument("book", nargs="?", help="show：书名或书 id")
     p.add_argument("--all", action="store_true", help="show：全部已登记的书")
     p.add_argument("--json", action="store_true")
@@ -54,7 +54,18 @@ def run(args, out=None) -> int:
     out = out or sys.stdout
     if args.action == "show":
         return _show(args, out)
+    if args.action == "exceptions":
+        from . import exceptions_reg as X
+        for r in X.load():
+            print(f"{r.get('编号') or '-'}\t{r.get('机制')}\t{r.get('书')}\t{r.get('册')}\t到期 {r.get('到期')}\t{r.get('状态')}\t{r.get('覆盖对象')}", file=out)
+        res = X.lint()
+        for e in res["error"]:
+            print("ERROR", e, file=out)
+        return 1 if res["error"] else 0
     res = P.lint(scan_code=args.scan_code)
+    from . import exceptions_reg as X
+    xr = X.lint()
+    res = {"error": res["error"] + xr["error"], "warn": res["warn"] + xr["warn"]}
     for e in res["error"]:
         print("ERROR", e, file=out)
     for w in res["warn"]:
