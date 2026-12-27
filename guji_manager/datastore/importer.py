@@ -567,7 +567,7 @@ def import_commit(conn, repo, commit: str = "HEAD", *, only_ws: set[str] | None 
                         dry_run=dry_run, source=source)
 
 
-def import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bool = False,
+def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bool = False,
                  actor: str | None = None, dry_run: bool = False, source: str = "",
                  guard=None, only_paths: set[str] | None = None) -> ImportReport:
     """把扫描结果写进库（幂等差分）。``guard(cur)`` 在读库版本之后、算写入之前调用，抛错即整次不写
@@ -873,6 +873,49 @@ def _per_file_groups(plans) -> _PerFile | None:
         for piece in _pieces(rest):
             groups.append([(k, piece)])
     return _PerFile(tables=tables, plan_of=plan_of, groups=groups)
+
+
+def registration_gaps(conn, scans: list[ScanResult], only_paths: set[str] | None = None) -> list[str]:
+    """推完核一次：这些文件在库里登记的整文件 sha（source_files）要和要推的一致。只推 books/<册>.yaml 这类
+    「数据行是外键父表、登记另起一组」的改动时，两组分开提交，中间断了（或没跟上）就留下「行新、登记旧」，之后谁拉库都报
+    「还原后对不上」（12-27 脉经 6 册 yaml，#32036／#32037 连败）。返回对不上的路径。"""
+    gaps: list[str] = []
+    for sc in scans:
+        want = {r.src_path: r.cols.get("sha256") for r in sc.rows if r.tbl == "source_files"
+                and (only_paths is None or r.src_path in only_paths)}
+        if not want:
+            continue
+        have: dict[str, str] = {}
+        paths = sorted(want)
+        for i in range(0, len(paths), 200):
+            cur = conn.cursor()
+            cur.execute("SELECT src_path, sha256 FROM source_files WHERE ws = %s AND src_path = ANY(%s)",
+                        (sc.ws, paths[i:i + 200]))
+            have.update({r[0]: r[1] for r in cur.fetchall()})
+        gaps += [p for p in paths if have.get(p) != want[p]]
+    return gaps
+
+
+def import_scans(conn, scans: list[ScanResult], *, label: str, dry_run: bool = False,
+                 only_paths: set[str] | None = None, **kw) -> ImportReport:
+    """``_import_scans`` ＋ 推完核登记：文件登记没跟上就再导一次补齐（差分幂等），仍不齐就报错，不留「行新、登记旧」。
+    ``GUJI_PUSH_REGCHECK=0`` 关闭。"""
+    rep = _import_scans(conn, scans, label=label, dry_run=dry_run, only_paths=only_paths, **kw)
+    if dry_run or os.environ.get("GUJI_PUSH_REGCHECK") == "0":
+        return rep
+    try:
+        gaps = registration_gaps(conn, scans, only_paths)
+    except Exception:                          # noqa: BLE001 —— 核对本身出问题不挡推库
+        return rep
+    if gaps:
+        kw2 = {k: v for k, v in kw.items() if k != "guard"}
+        rep2 = _import_scans(conn, scans, label=label + "+reg", dry_run=False, only_paths=only_paths, **kw2)
+        gaps = registration_gaps(conn, scans, only_paths)
+        if gaps:
+            raise RuntimeError(f"推完后这些文件的登记（source_files）和推上去的不一致（{len(gaps)} 个，如 {gaps[:3]}）："
+                               f"再推一次；仍不行别让人拉这个工作区，报 GM2")
+        rep.rev_to = rep2.rev_to or rep.rev_to
+    return rep
 
 
 #: 记「库里有这个文件、内容是哪版」的表：``workcopy`` 按它们判断本地文件推没推过，所以导入时最后写
