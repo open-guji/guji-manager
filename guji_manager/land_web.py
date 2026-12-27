@@ -566,6 +566,8 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
+            p["not_gold"] = True            # 整簇点选不当逐格真值（CV0 12-24 规定；12-27：--cell-file 写入的整簇票原先没带，cf-variant-clicks-1224 共 30 条漏认）
         rev = (source_revs or {}).get(v["_vol"])
         out.append({"actor": "user" if v["_cf_level"] in ("human", "reader") else "model", "batch": batch, "id": eid, "kind": "confirm", "payload": p,
                     "reviewer": v["_cf_src"], "seq": i, "source_format": "server",
