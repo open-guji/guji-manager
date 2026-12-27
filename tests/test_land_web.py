@@ -1159,3 +1159,18 @@ def test_staff_vote_end_to_end_without_monkeypatch(monkeypatch):
     assert L.classify(v, "1", {"1"}, item, owner) is None and L.reader_vs_owner(v, owner) is None
     assert "让位" in L.classify({**v, "ts": 1000}, "1", {"1"}, item, owner)               # 早于本人裁定
     assert "读者票" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner) or "匿名" in L.classify({**v, "voter": "XXXXXXXX"}, "1", {"1"}, item, owner)   # 无效号才落「读者票／匿名」
+
+
+def test_cell_event_rows_cluster_marks_not_gold():
+    """GM2 12-27：点名落字的出处写「整簇」（或批名含 cluster）时自动带 not_gold，is_cluster_click 认得出；普通点名不带。"""
+    from guji_manager.feedback.levels import is_cluster_click
+    base = {"_vol": "02", "u": 27198, "char": "𢹂", "_cf_level": "human", "_cf_src": "CV0/x", "a": "124:2:7b", "_bt_a": "124:2:7b"}
+    rows = L.cell_event_rows([{**base, "prov": "用户 2026-12-24 整簇页点选（cg_x）", "_cf_batch": "b1"},
+                              {**base, "u": 2, "prov": "GUJI-1", "_cf_batch": "b2"}], "2026-12-27T00:00:00Z")
+    assert rows[0]["payload"].get("not_gold") is True and is_cluster_click(rows[0])
+    assert "not_gold" not in rows[1]["payload"] and not is_cluster_click(rows[1])
+
+
+def test_cf_variant_clicks_batch_is_cluster():
+    from guji_manager.feedback.levels import is_cluster_click
+    assert is_cluster_click({"batch": "cf-variant-clicks-1224", "payload": {}})
