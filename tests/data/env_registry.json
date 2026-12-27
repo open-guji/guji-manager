@@ -1,6 +1,7 @@
 {
  "_说明": "GUJI_* 环境变量准入基线（GM4 12-27）：legacy 只许减；allowed 是非行为类（写 class 和用途）；dynamic 是已知的拼接前缀。规则见 tests/test_env_registry.py。 allow_new＝确需新增的临时开关（reason、expires、maps_to 必填）。",
  "legacy": [
+  "GUJI_NO_REF_SEG",
   "GUJI_ADMIT_NO_PRODUCTS_OK",
   "GUJI_AI_EXCLUDE",
   "GUJI_AI_HOLD_CACHE",
@@ -553,7 +554,8 @@
   "GUJI_UID_SYNC_ALLOW_RETIRE",
   "GUJI_REF_ONLY",
   "GUJI_REF_DIFF",
-  "GUJI_REF_EMPTY"
+  "GUJI_REF_EMPTY",
+  "GUJI_NO_REF_SEG"
  ],
  "_retired说明": "已取消的环境变量：代码里只许出现在「设了就报错」的拒绝处，不许再读取其值。"
 }

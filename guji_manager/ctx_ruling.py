@@ -19,7 +19,6 @@ from .products_io import RULING_STEP
 
 import argparse
 import sys
-import os
 import time
 from pathlib import Path
 
@@ -119,7 +118,7 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
             from .collect import admit_gate
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
                                   ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
-                                  no_ref_seg=bool(r.get("no_ref_seg")) or os.environ.get("GUJI_NO_REF_SEG") == "1")     # 无参校段（AI放行规则第 24 节；GM3 12-27 接线，环境变量 GUJI_NO_REF_SEG=1 整批按无参校段）；K 档：coord 数据由 --coord 给
+                                  no_ref_seg=bool(r.get("no_ref_seg")))     # 无参校段（AI放行规则第 24 节）：行里的列只能加严；K 档：coord 数据由 --coord 给
             if why_gate is None and require_second and not second and not human_by:
                 why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
@@ -274,6 +273,8 @@ def cmd(a) -> int:
     if not a.products:
         raise SystemExit("✗ 缺 --products（只有 --nochar 不用产物根）")
     import os
+    from .cand_gate import no_env_override
+    no_env_override("GUJI_NO_REF_SEG")      # 已取消（12-27）：无参校段由行里的 no_ref_seg 列／参校覆盖审计给
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
     rows = read_cells(Path(a.cells))
