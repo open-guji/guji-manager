@@ -273,3 +273,16 @@ def test_fetch_release_picks_smaller_of_latest_and_target(monkeypatch):
     target["text"] = ""
     R._fetch_release({})
     assert fetched[-1] == "refs/tags/v0.8.198"
+
+
+def test_env_force_full_pull_flag():
+    """本机配置核对不过后重做准备那一次，子进程环境带 GUJI_DB_FORCE_FULL=1（增量拉库看不见 ws 为空的变更，--force 也只是增量）；平时不带。"""
+    from guji_manager.jobs import runner as R
+    j = R.Job.__new__(R.Job)
+    j.ws = None
+    j.prep_override = None
+    j.spec = {"book": "6", "kind": "rerun"}
+    j.id = 1
+    assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
+    j._force_full_pull = True
+    assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
