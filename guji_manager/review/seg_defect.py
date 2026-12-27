@@ -97,6 +97,8 @@ SELFCHECK_BOOKS: dict[str, dict] = {
                    "review_kinds": ["clipped"]},
     "988g3f0wsu": {"enabled": False, "clip_edge_ink": 0.2, "frame": False,     # 史記（文淵閣本）
                    "review_kinds": ["clipped"]},
+    "988mhdsvsz": {"enabled": False, "clip_edge_ink": 0.0, "frame": True,      # 康熙字典（武英殿本）
+                   "review_kinds": ["clipped"]},
 }
 #: 文淵閣本其余写本册同用史記口径（Agent 12-15：不登记时 seg check 退回殿本口径，写本长笔伸出格全报成 CLIP；
 #: 史記 r58 台账 R012 同一坑，15 册殿本口径 clipped 54 列、史記口径 2 列）。只补 seg check 的书级阈值，
