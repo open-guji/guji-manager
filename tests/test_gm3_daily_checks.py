@@ -216,7 +216,9 @@ def test_require_book_config_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": None)
     with pytest.raises(RuntimeError, match="书配置目录缺失"):
         N.require_book_config("w1", tmp_path)
-    (tmp_path / "d" / "config").mkdir(parents=True)
+    (tmp_path / "d" / "books").mkdir(parents=True)
     monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": str(tmp_path / "d"))
-    with pytest.raises(RuntimeError, match="码位表是空"):
+    with pytest.raises(RuntimeError, match="一个 yaml 都没有"):
         N.require_book_config("w1", tmp_path)
+    (tmp_path / "d" / "books" / "1.yaml").write_text("x: 1")      # 只有 books/、没有 config/（脉经）也算拉到了
+    assert N.require_book_config("w1", tmp_path) == str(tmp_path / "d")
