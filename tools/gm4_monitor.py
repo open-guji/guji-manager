@@ -33,11 +33,17 @@ TAGS = {
     "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
     "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
     "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
-    "human_decision_unconsumed_by_reason": ("GM4L", "UNCONSUMED_BY_REASON"),
+    "human_decision_unconsumed_by_reason": ("GM4L", "UNCONSUMED"),          # 实际 SIGNAL＝UNCONSUMED_<原因码>，见 REASON_CODE
+    "human_decision_unconsumed_oldest_age": ("GM4L", "UNCONSUMED"),         # 实际 SIGNAL＝UNCONSUMED_<原因码>_AGE_D
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
 }
+#: 未落人裁的原因码。原因必须进 SIGNAL：tag 相同的行在 scada（line,tag,ts,window）主键上会互相覆盖，
+#: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
+REASON_CODE = {"册不在book-text": "VOL_NOT_IN_BT", "u不在书文(已并入/重编)": "U_NOT_IN_TEXT",
+               "书文已等于裁定(只是未标消费)": "TEXT_EQUALS", "书文≠裁定(真漏候选)": "TEXT_DIFFERS",
+               "非confirm或无u": "NON_CONFIRM"}
 THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
 
 
@@ -52,6 +58,8 @@ def emit(name, value, unit="", dim=None, n=None, total=None, warn=None, alarm=No
     vol = str(dim.pop("vol", "ALL"))
     if name == "void_human_exemplars" and dim.get("cause"):
         sig = f"{sig}_{str(dim['cause']).upper()}"     # real／stale 是两个指标，不能同一个 tag 写两行
+    if name in ("human_decision_unconsumed_by_reason", "human_decision_unconsumed_oldest_age"):
+        sig = f"{sig}_{REASON_CODE.get(dim.get('reason'), 'OTHER')}" + ("_AGE_D" if name.endswith("age") else "")
     scope, obj = ("FLEET", "ALL") if ws == "ALL" else ("BOOK", ws)
     tag = f"{scope}.{obj}.{vol}.{st}.{sig}"
     THR[f"{scope}.*.*.{st}.{sig}"] = {"warn": warn, "alarm": alarm, "dir": direction}
@@ -174,8 +182,12 @@ def recompute_health():
     r = q("select state, stop_gate, count(*) n from recompute_runs group by 1,2")
     tot = sum(x["n"] for x in r)
     ok = sum(x["n"] for x in r if x["state"] in ("promoted", "landed", "verified"))
-    emit("recompute_success_rate", round(ok / tot, 3) if tot else None, n=ok, total=tot, warn=0.5, alarm=0.0, direction="lt",
-         query="recompute_runs state in promoted/landed/verified")
+    last = (q("select max(created_at) m from recompute_runs") or [{}])[0].get("m")
+    age_d = (NOW - pdt(last)).total_seconds() / 86400 if last else None
+    stale = age_d is None or age_d > 3      # 源表三天没新行＝旧数，不当今天的成功率报（12-27：最后一行 12-22 10:08Z，一直是 0/60）
+    emit("recompute_success_rate", None if (stale or not tot) else round(ok / tot, 3), n=None if stale else ok, total=tot,
+         warn=0.5, alarm=0.0, direction="lt",
+         query=f"recompute_runs state in promoted/landed/verified；源表最新行 {last}" + ("（超 3 天未写，不出数）" if stale else ""))
     for x in r:
         if tot and x["n"] / tot > 0.4:
             emit("recompute_single_gate_share", round(x["n"] / tot, 3), dim={"gate": x["stop_gate"]}, n=x["n"], total=tot, warn=0.4)
@@ -257,6 +269,8 @@ def unlanded(since, bt):
         for why, c in reason.items():
             emit("human_decision_unconsumed_by_reason", c, dim={"ws": ws, "reason": why, "oldest_age_h": round(age.get(why, 0), 1)},
                  n=c, total=len(rows), warn=None, query="按原因分类：对 book-text 现字，未扣更晚裁定与停落名单")
+            emit("human_decision_unconsumed_oldest_age", round(age.get(why, 0) / 24, 2), "day",
+                 dim={"ws": ws, "reason": why}, n=c, total=len(rows), query="同上，该原因下最老一张票的年龄（天）")
         emit("human_decision_true_leak_candidates", leak, dim={"ws": ws, "vol_not_in_book_text": nofile}, n=leak, total=len(rows),
              warn=1, alarm=None, query="未落地人裁字 ≠ book-text 现字（未扣更晚裁定与暂停名单，需人看）")
 
