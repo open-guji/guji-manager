@@ -62,11 +62,18 @@ EXCLUDE_PREFIX = ("A2", "M", "P", "U")
 ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
 
 
+#: 提交人是各线会话／脚本自己的名字（不是用户点的）：human_tier 记成「不明」会漏（殿本 ZM-AI文意 49 格、ZM 自判 32 格、A32/A33 手改 6 格，ZM 12-27 核出）。
+#: 只列已核实是线自己判／改的名字；「ZM/user-…」「用户按簇选页(ZM代写)」「CV0/variant-clicks…」等声称转写用户点选的不在内，另表待各线核。
+LINE_BY = ("ZM-AI文意", "ZM", "A32", "A33", "SJ", "QTW", "Claude")
+
+
 def model_tier(row: dict) -> bool:
-    """提交人是模型档（model、claude-*、anon:<线名>…）且不在用户本人 anon 白名单里。"""
+    """提交人是模型档（model、claude-*、anon:<线名>…、LINE_BY 里的线自己名字）且不在用户本人 anon 白名单里。"""
     from .decision_ai_gap import human_tier
     if str(row.get("submitted_by") or "") in ANON_ALLOW:
         return False
+    if str(row.get("submitted_by") or "") in LINE_BY:
+        return True
     return human_tier({**row, "extra": _extra(row)}) == "模型"
 
 
