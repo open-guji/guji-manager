@@ -30,9 +30,17 @@ def test_new_vol_old_pack_archived(tmp_path):
     assert not f.exists() and list(f.parent.glob("landed.json.old-pack.*"))     # 归档不删
 
 
-def test_same_pack_refused(tmp_path):
-    ws, f, bt = _setup(tmp_path, False, pack="main-new")
-    assert "就是这次的" in _run(ws, f, bt, "main-new") and f.exists()
+def test_new_vol_same_pack_also_archived(tmp_path):
+    ws, f, bt = _setup(tmp_path, False, pack="main-new")      # 书文没有就放行，不看记录里是哪个包
+    assert _run(ws, f, bt, "main-new") is None and not f.exists()
+
+
+def test_index_has_chapter_refused(tmp_path):
+    ws, f, bt = _setup(tmp_path, False)
+    ch = v01.chapter_for("06", ws, None)
+    idx = v01.bt_dir(bt, "abcdefghij12") / "default" / "index.json"
+    idx.write_text(json.dumps({"chapters": [{"n": int(ch), "file": ch + ".md"}]}), encoding="utf-8")
+    assert "已入库" in _run(ws, f, bt, "main-new") and f.exists()
 
 
 def test_published_refused(tmp_path):

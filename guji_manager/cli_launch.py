@@ -31,7 +31,7 @@ def _arg(rest: list[str], *names: str) -> str | None:
 
 def archive_stale_landed(landed: Path, ws, book: str, rest: list[str]) -> str | None:
     """landed.json 在时的判断（GM2 12-27，汉书 20 册：12-21 老包 land 待审单留下的记录挡住了首发）。
-    只有同时满足才放行：① 书文仓里确实还没有这一章（读不到＝不放）；② 记录里的包标签 ≠ 这次要出的 main 包标签（--label）。
+    判据只有一条（GM4 与 GM2 12-27 定）：书文仓里没有这一章（default/<册>.char.json 不在、index.json 也没有该章；读不到书文仓＝不放）就放行，不看记录里是哪个包。
     放行＝把旧记录改名归档（landed.json.<包>.<时间>，不删），照首发往下走；其余一律返回拒绝原因（None＝已放行）。
     旧记录只有 digest／pack／at，没有待审单或人裁——那些在中心库，按格键、u 跟着格走，首发出 char 时由导出器读库带上，这里不挪。"""
     import json
@@ -43,20 +43,26 @@ def archive_stale_landed(landed: Path, ws, book: str, rest: list[str]) -> str | 
         rec = json.loads(landed.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "旧记录读不了"
-    if str(rec.get("pack") or "") == label:
-        return f"记录里的包就是这次的 main 包 {label}"
     import yaml
-    from .launch.v01 import chapter_for, published_state
+    from .launch.v01 import bt_dir, chapter_for, published_state
     try:
         text_id = str(yaml.safe_load((Path(ws) / "workspace.yaml").read_text(encoding="utf-8")).get("id") or "")
     except OSError:
         return "读不到 workspace.yaml"
     st, _ = published_state(bt, text_id, chapter_for(book, Path(ws), _arg(rest, "--chapter")))
+    if st == "new":
+        try:
+            idx = json.loads((bt_dir(Path(bt).resolve(), text_id) / "default" / "index.json").read_text(encoding="utf-8"))
+            ch = chapter_for(book, Path(ws), _arg(rest, "--chapter"))
+            if any(str(c.get("n", "")).zfill(len(ch)) == ch or str(c.get("file", "")).startswith(ch) for c in idx.get("chapters") or []):
+                st = "published"
+        except (OSError, ValueError):
+            pass
     if st != "new":
-        return "书文里已有这一章" if st == "published" else "读不到书文仓（宁拦不放）"
+        return "已入库（书文里已有这一章）" if st == "published" else "读不到书文仓（宁拦不放）"
     dst = landed.with_name(f"landed.json.{str(rec.get('pack') or 'nopack')}.{time.strftime('%Y%m%dT%H%M%S')}")
     landed.rename(dst)
-    print(f"⚠ {book}：书文里还没有这一章、旧 landed.json 记的包 {rec.get('pack')} ≠ 现行 main 包 {label}，旧记录已归档为 {dst.name}，按首发往下走")
+    print(f"⚠ {book}：书文里还没有这一章、旧 landed.json 记的包 {rec.get('pack')}，旧记录已归档为 {dst.name}，按首发往下走")
     return None
 
 
