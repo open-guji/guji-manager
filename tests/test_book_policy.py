@@ -82,3 +82,31 @@ def test_lint_overwrite_needs_100_cells_zero_errors():
     for ok in ({"n": 100, "errors": 0}, {"exception": "康熙：用户 12-25 00:55 PST（KX 转述）"}):
         books, rules = _ow_book(ok)
         assert not any("核对" in e for e in P.lint(books, rules)["error"]), ok
+
+
+def test_overwrite_scope_only_registered_cells(monkeypatch, tmp_path):
+    """ai.overwrite_scope=仅登记格：看图类通道改现字只认登记表 ai_overwrite_exempt 逐格；到期＝关闭；读不出＝没有例外。"""
+    from guji_manager import ai_hold as A, account_registry as AR
+    monkeypatch.setattr(P, "behavior", lambda b: dict(P.DEFAULTS, **{"ai.overwrite_exempt_only": b == "wsX"}))
+    reg = {("12", "34", "乙", "甲"): {"x": 1}}
+    monkeypatch.setattr(AR, "overwrite_exempt", lambda ws, **k: reg if ws == "wsX" else {})
+    assert A._overwrite_scope_why("wsX", ("12", "34"), "甲", "乙") is None            # 登记过的格
+    assert "不在 ai_overwrite_exempt" in A._overwrite_scope_why("wsX", ("12", "35"), "甲", "乙")
+    assert A._overwrite_scope_why("wsY", ("12", "35"), "甲", "乙") is None            # 没开仅登记格的书：照旧
+    def boom(ws, **k): raise AR.RegistryUnreadable("x")
+    monkeypatch.setattr(AR, "overwrite_exempt", boom)
+    assert A._overwrite_scope_why("wsX", ("12", "34"), "甲", "乙")                    # 读不出＝宁拦不放
+
+
+def test_overwrite_exempt_reads_expiry(tmp_path):
+    from guji_manager import account_registry as AR
+    hdr = "\t".join(AR.HEADER)
+    def row(exp):
+        d = {k: "" for k in AR.HEADER}
+        d.update({"书": "康熙", "ws": "wsX", "粒度": "机制", "键": "EX-900", "状态": "豁免", "机制": "ai_overwrite_exempt", "覆盖对象": "12:34:乙:甲", "到期": exp, "类型": "豁免"})
+        return "\t".join(d[k] for k in AR.HEADER)
+    f = tmp_path / "r.tsv"
+    f.write_text(hdr + "\n" + row("2027-01-26") + "\n", encoding="utf-8")
+    assert ("12", "34", "乙", "甲") in AR.overwrite_exempt("wsX", f, today="2026-12-28")
+    assert AR.overwrite_exempt("wsX", f, today="2027-02-01") == {}
+    assert AR.overwrite_exempt("wsOther", f, today="2026-12-28") == {}

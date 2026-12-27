@@ -1749,6 +1749,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
                                             basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")),
                                             ow_ev=_pjd,
+                                            cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")
