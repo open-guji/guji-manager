@@ -75,3 +75,36 @@ def test_load_table_ast_without_exec_and_fallback():
     odd = SRC + b'\nRETIRED.update({f"a.{k}": Retired(1, "never", "1", "0.1", "x") for k in "ab"})\n'
     assert RC.load_table(odd) == {**TABLE, "a.a": (1, "0.1"), "a.b": (1, "0.1")}   # 推导式：语法树读不了，退回 exec
     assert RC._table_from_ast(SRC.decode()) == TABLE
+
+
+def test_why_picks_exception_line_not_summary():
+    lines = ["Traceback (most recent call last):", '  File "a.py", line 1, in f', "    boom()",
+             "open_guji_cv.core.corpus_pin.CorpusDrift: 语料库 v7 的清单与当前文件不符（改了 2）；先 guji corpus pin",
+             "✗ glyph_match 返回码 1，后面的步不跑了", "  ⓘ 本册产物还没存进产物包"]
+    w = R._why(lines, 1)
+    assert w.startswith("open_guji_cv.core.corpus_pin.CorpusDrift: 语料库 v7") and "glyph_match 返回码 1" in w
+    assert R._why(["✗ x 返回码 1"], 1) == "✗ x 返回码 1"           # 没有 traceback：照旧
+
+
+def _bare_job(monkeypatch):
+    j = R.Job.__new__(R.Job)
+    j.dry, j.stage, j.events = False, "prep", []
+    j.ev = lambda m, level="info", **k: j.events.append((level, m))
+    return j
+
+
+def test_pin_gate_blocks_on_drift_and_only_warns_when_unreadable(monkeypatch):
+    from guji_manager.jobs import submit_gate as SG
+    j = _bare_job(monkeypatch)
+    bad = GateResult(problems=["5：语料总号 7（底库 b43）对不上目标 cv"])
+    monkeypatch.setattr(SG, "check", lambda sp, probe=True, only_pins=False: bad)
+    import pytest
+    with pytest.raises(R.StageError) as e:
+        j._pin_gate({"book": "5"})
+    assert e.value.outcome == "blocked" and "b43" in str(e.value) and "不会自动重排" in str(e.value)
+    monkeypatch.setattr(SG, "check", lambda *a, **k: (_ for _ in ()).throw(OSError("连不上中心库")))
+    j._pin_gate({"book": "5"})                                 # 核不成：只告警，照旧往下
+    assert j.events and j.events[-1][0] == "warn"
+    monkeypatch.setenv("GUJI_PREP_PIN_GATE", "0")
+    monkeypatch.setattr(SG, "check", lambda *a, **k: bad)
+    j._pin_gate({"book": "5"})                                 # 关了闸
