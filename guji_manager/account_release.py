@@ -51,6 +51,54 @@ def check_gone(gone: list[list[str]], evidence: str, ai_team: Path | None = None
         raise SystemExit(f"--evidence 指的文件在 ai-team 里查不到：{ev[:80]}")
 
 
+LEGACY_HOLD_F = R._DIR / "换图待核.tsv"
+
+
+def legacy_text_after(gone: list[list[str]], path: Path = LEGACY_HOLD_F) -> tuple[str, int] | None:
+    """切换期：旧名单「换图待核.tsv」里和这次撤掉的 换图待核 页行同键的行也去掉（只这一份；旧「停落名单-页」里的同页行不动）。
+    → (新文本, 去掉的行数)；文件不存在返回 None。"""
+    if not path.exists():
+        return None
+    keys = {(r[1], R._vol(r[2]), int(r[4])) for r in gone if r[5] == "换图待核" and r[3] == "页"}
+    out, n = [], 0
+    for ln in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        c = ln.split("\t")
+        if ln.strip() and not ln.startswith("#") and c[0] != "书" and len(c) >= 4:
+            try:
+                if (c[1], R._vol(c[2]), int(c[3])) in keys:
+                    n += 1
+                    continue
+            except ValueError:
+                pass
+        out.append(ln)
+    return "".join(out), n
+
+
+def write_both(reg_rows: list[list[str]], legacy: tuple[str, int] | None, reg_path: Path | None = None, legacy_path: Path | None = None) -> None:
+    """登记表和旧换图待核.tsv 同成同败：先各写临时文件，再依次替换；替换途中任何一步失败，两边都还原成原样。"""
+    reg_path = reg_path or R.REGISTRY_F
+    legacy_path = legacy_path or LEGACY_HOLD_F
+    reg_old = reg_path.read_bytes()
+    leg_old = legacy_path.read_bytes() if legacy is not None and legacy_path.exists() else None
+    reg_tmp = reg_path.with_name(reg_path.name + f".{os.getpid()}.part")
+    leg_tmp = legacy_path.with_name(legacy_path.name + f".{os.getpid()}.part")
+    try:
+        R.write(reg_rows, reg_tmp)
+        if legacy is not None:
+            leg_tmp.write_text(legacy[0], encoding="utf-8")
+        os.replace(reg_tmp, reg_path)
+        if legacy is not None:
+            os.replace(leg_tmp, legacy_path)
+    except BaseException:
+        reg_path.write_bytes(reg_old)
+        if leg_old is not None:
+            legacy_path.write_bytes(leg_old)
+        raise
+    finally:
+        reg_tmp.unlink(missing_ok=True)
+        leg_tmp.unlink(missing_ok=True)
+
+
 def _git(*a, cwd: Path) -> str:
     r = subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True)
     if r.returncode:
@@ -85,8 +133,10 @@ def main(argv=None) -> int:
         print("（预演；加 --apply 才改文件并提交）")
         return 0
     root = R.REGISTRY_F.parents[3]
-    R.write(keep)
-    _git("add", str(R.REGISTRY_F), cwd=root)
+    legacy = legacy_text_after(gone)
+    write_both(keep, legacy)
+    print(f"旧换图待核.tsv 同撤 {legacy[1] if legacy else 0} 行（停落名单-页里的同页行不动）")
+    _git("add", str(R.REGISTRY_F), *( [str(LEGACY_HOLD_F)] if legacy else [] ), cwd=root)
     _git("commit", "-qm", f"账校准登记表撤 {len(gone)} 行：{a.evidence[:60]}", cwd=root)
     sha = _git("rev-parse", "HEAD", cwd=root)
     with open(VERIFIED_F, "a", encoding="utf-8") as fh:
