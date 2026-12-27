@@ -36,6 +36,7 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
+    "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
@@ -369,6 +370,8 @@ def text_vs_latest_human(bt, ws_list=None):
     按册分段查；book-text 里没有该册的算 skipped_vols，不进分母。"""
     if not bt:
         return
+    from guji_manager.review.answers import _owner_ids
+    owners = _owner_ids()
     for ws in (ws_list or WS_ALL):
         # book 列各来源写法不一（'4'／'04'／'004'）：按册号归并成一组，再 IN 全部写法查，否则同一册会被拆成几组、各取各的「最新」
         groups = {}
@@ -376,13 +379,15 @@ def text_vs_latest_human(bt, ws_list=None):
             b = str(r["book"]).strip()
             groups.setdefault(b.lstrip("0") or "0", b)
         cmp_n = diff_n = consumed_diff = skipped = 0
+        anon_n = anon_diff = anon_marked = 0
+        anon_oldest = None
         by_vol = collections.Counter()
         oldest = None
         for key in sorted(groups):
             book = groups[key]
             sp = book_spellings(book)
             inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
-            rows = q(f"select u, value, ts, consumed from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
+            rows = q(f"select u, value, ts, consumed, submitted_by sb from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
                      "and unit='cell' and value<>'' and u is not null")
             ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
                    "and level='human' and u is not null")
@@ -405,6 +410,14 @@ def text_vs_latest_human(bt, ws_list=None):
                 if u not in m:
                     continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
                 cmp_n += 1
+                sb = str(r.get("sb") or "")
+                is_anon = r.get("src") == "td" and (sb.startswith("anon") or sb.startswith("member:")) and sb not in owners
+                anon_n += is_anon
+                if is_anon and m[u] != r["value"]:
+                    anon_diff += 1
+                    anon_marked += r.get("consumed") == 1
+                    t = pdt(r["ts"])
+                    anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
                 if m[u] != r["value"]:
                     diff_n += 1
                     by_vol[key.zfill(2)] += 1
@@ -417,6 +430,11 @@ def text_vs_latest_human(bt, ws_list=None):
                   "top_vols": dict(by_vol.most_common(5)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+        emit("anon_human_unlanded", anon_diff, "cells",
+             dim={"ws": ws, "anon_cells_total": anon_n, "marked_consumed_but_differs": anon_marked,
+                  "oldest_age_d": round((NOW - anon_oldest).total_seconds() / 86400, 1) if anon_oldest else None},
+             n=anon_n, total=anon_n, warn=0,
+             query="最新有效人裁的提交人是匿名号／会员号（level=human 但不是本人／编辑），书文现字≠该票；只记级别，不记号")
 
 
 def _pages_of(spec):
