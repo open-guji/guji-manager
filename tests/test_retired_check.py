@@ -201,3 +201,30 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch, o
     assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": new}}) == []  # 单上覆盖 corpus：这行不算
     f.write_text(body.format(cv='cv_version: "0.12.48"', corpus=f"corpus: {new}   # 12-27 底库 b51"), encoding="utf-8")
     assert job._local_cfg_diff({"book": "6"}) == []        # 只有 cv_version 不同（准备脚本改的）：不算
+
+
+def test_bench_cache_low_disk_cleanup(tmp_path, monkeypatch):
+    """单子收尾盘余低于 15 GB：清 bench-cache 下能重取的资源（work/ 不动）；别的单在跑、24 小时内有失败单则不清。"""
+    import os, time
+    from guji_manager.jobs import runner as R
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    root = tmp_path / "bench-cache"
+    (root / "datahome").mkdir(parents=True)
+    (root / "datahome" / "x.bin").write_bytes(b"1" * 2048)
+    (root / "work" / "b1").mkdir(parents=True)
+    (root / "work" / "b1" / "keep").write_text("k")
+    (root / "pack.tgz").write_bytes(b"2" * 1024)
+    msgs: list[str] = []
+    monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 盘够，不动
+    monkeypatch.setattr(R, "_free_gb", lambda: 12.0)
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[7]) == 0 and (root / "datahome").exists()  # 别的单在跑
+    R._bench_cache_mark_failed()
+    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 刚有单失败
+    old = time.time() - 25 * 3600
+    os.utime(root / R._BENCH_FAILED_MARK, (old, old))
+    freed = R._clean_bench_cache_low(msgs.append, 1, busy=[])
+    assert freed >= 3072
+    assert not (root / "datahome").exists() and not (root / "pack.tgz").exists()
+    assert (root / "work" / "b1" / "keep").exists()                          # bench 的中间目录不动
+    assert any("释放" in m for m in msgs)

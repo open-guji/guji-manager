@@ -1214,6 +1214,15 @@ class Job:
                 return 0
             steps.append(bench)
         steps.append(_clean_blob_cache)
+        if outcome == "failed":
+            _bench_cache_mark_failed()
+        def _say_ev(msg: str) -> None:
+            _say_clean(msg)
+            try:
+                self.ev(msg)             # 同时记进单子日志
+            except Exception:  # noqa: BLE001
+                pass
+        steps.append(lambda: _clean_bench_cache_low(_say_ev, self.id))
         if self.ws and sp.get("book"):
             steps.append(lambda: _prune_data_home(_say_clean, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
         steps.append(_prune_cold_keep)
@@ -3531,6 +3540,80 @@ def _disk_gate(say=print) -> str | None:
     # 口径同 `df -h ~` 的「可用」（statvfs f_bavail，GiB），不是 du 估算；空闲时每轮重查，回到门槛以上就自动领单
     return (f"磁盘剩余 {free:.1f} GB（{HOME} 所在盘，同 df 可用），低于 {MIN_FREE_GB:g} GB"
             f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
+
+
+#: 单子收尾时盘余低于它，就清 bench-cache（能重取的资源缓存）：rerun／ab 单平时不碰它，几单下来占 12–16 GB，
+#: 不清余量就掉到领单门槛附近（EXE1 12-27：cc-B-13／31／50／54 手清后 13–15 GB → 29–31 GB）。常数，不设开关。
+BENCH_CACHE_LOW_FREE_GB = 15.0
+BENCH_CACHE_KEEP_FAILED_H = 24          # 本机上次有单失败后这么多小时内留着现场（查因用）
+_BENCH_FAILED_MARK = ".failed-at"
+
+
+def _bench_cache_mark_failed() -> None:
+    root = _bench_cache_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / _BENCH_FAILED_MARK).write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _other_run_ones(own_id: int | None) -> list[int]:
+    """本机上除 ``own_id`` 外还活着的 run-one 单号（HOME/run-one-<号>.pid；进程在且命令行含 run-one 才算）。读不出就当有（-1）。"""
+    out: list[int] = []
+    try:
+        for f in HOME.glob("run-one-*.pid"):
+            try:
+                jid = int(f.stem.split("-")[-1])
+                pid = int(f.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            if jid == own_id:
+                continue
+            try:
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "run-one" in cmd and str(jid) in cmd:
+                out.append(jid)
+    except Exception:  # noqa: BLE001
+        return [-1]
+    return out
+
+
+def _clean_bench_cache_low(say, own_id: int | None = None, *, busy=None) -> int:
+    """盘余 < BENCH_CACHE_LOW_FREE_GB 时清 bench-cache 下能重取的资源（书仓检出、产物包、中心库副本等）；返回释放字节数。
+    不清的情况：本机还有别的 run-one 在跑（可能正在用）；本机 24 小时内有单失败（现场留着）；bench 的中间目录 work/ 不动
+    （那里是 bench 单自己的未收尾内容，由 bench 单收尾时清）。只动 bench-cache，不碰产物包、feedback、output 和工作区。"""
+    root = _bench_cache_root()
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    free = _free_gb()
+    if free >= BENCH_CACHE_LOW_FREE_GB:
+        return 0
+    if busy is None:
+        busy = _other_run_ones(own_id)
+    if busy:
+        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，但本机还有别的单在跑（{busy}），不清 bench-cache")
+        return 0
+    try:
+        age_h = (time.time() - (root / _BENCH_FAILED_MARK).stat().st_mtime) / 3600
+    except OSError:
+        age_h = None
+    if age_h is not None and age_h < BENCH_CACHE_KEEP_FAILED_H:
+        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，但本机 {age_h:.1f} 小时前有单失败，"
+            f"现场留 {BENCH_CACHE_KEEP_FAILED_H} 小时，不清 bench-cache")
+        return 0
+    freed = 0
+    for child in sorted(root.iterdir()):
+        if child.name in ("work", _BENCH_FAILED_MARK) or child.is_symlink():
+            continue
+        sz = _du(child) if child.is_dir() else child.stat().st_size
+        shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
+        freed += sz
+    if freed:
+        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，清 bench-cache 里能重取的资源，释放 {freed / 2**20:.0f} MB，现余 {_free_gb():.1f} GB")
+    return freed
 
 
 def _preflight() -> tuple[list[str], str] | None:
