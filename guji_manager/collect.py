@@ -42,6 +42,7 @@ ZM 第一册线（11-17、11-19）实测：收一张单净计算不到 5 分钟�
 ``guji collect --books vol20 -w <工作区> --book-text <book-text 检出> [--reviewer sheldon] [--batch <早先人裁批次> …]``
 """
 from __future__ import annotations
+from . import waive as _waive
 from .products_io import decide_page_dir
 from .products_io import decide_pages, layer
 
@@ -1841,9 +1842,9 @@ def collect_book(a, ws: Path, book: str) -> dict:
     """收一册；收完（不论要不要发站）把这册的出单版包解出来的目录删掉腾盘（``--keep-pack`` 留着），
     省得每册前手工 ``rm -rf _packs/*``（ZM 11-21）。
 
-    ``GUJI_ALLOW_LOST_HUMAN_BOOKS=vol01,vol20``：只对列出的册放行「丢人裁超上限」（等于这几册设
+    ``--waive allow_lost_human_books=vol01,vol20 --ticket 号``：只对列出的册放行「丢人裁超上限」（等于这几册设
     ``GUJI_ALLOW_LOST_HUMAN=1``，用户 11-23 定 vol01／vol20 可以），别的册不受影响；定时任务用它。"""
-    allow = {x.strip() for x in os.environ.get("GUJI_ALLOW_LOST_HUMAN_BOOKS", "").split(",") if x.strip()}
+    allow = {x.strip() for x in _waive.reason("allow_lost_human_books").split(",") if x.strip()}
     had = os.environ.get("GUJI_ALLOW_LOST_HUMAN")
     if book in allow:
         os.environ["GUJI_ALLOW_LOST_HUMAN"] = "1"

@@ -25,6 +25,7 @@ glyph.db 与 products 也放进去；pull／push／sync 都对那个分支（D1 
 新图传实验桶。只许 main 与 `exp/*`；ci 只给测试。
 """
 from __future__ import annotations
+from . import waive as _waive
 
 import json
 import os
@@ -378,8 +379,8 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     12-23 起缺省硬拦（用户线 GM2／CV0 定）：别人持锁且没过期就退出码 75（临时失败，批跑遇到应跳过这本、下次再推，不算失败），
     报错写清谁锁的、锁到几点。持锁人（GUJI_ACTOR 与锁里「谁：」相等或按 - 切首段相等）照推；
     锁写了「至 HH:MM」按时刻过期，没写的按锁文件最后一次提交起 2 小时过期（过期只提醒不拦）。
-    状态写法认不出按已锁处理并报原文。放行：GUJI_LOCK_WAIVE=<理由>（必须写理由，记进 ~/.guji/lock_waive.log）；
-    GUJI_LOCK_SKIP=1 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
+    状态写法认不出按已锁处理并报原文。放行：--waive lock_waive=<理由> --ticket <号>（记进 ~/.guji/lock_waive.log）；
+    --waive lock_skip=<理由> --ticket <号> 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
     if dry_run or action not in ("push", "sync"):
         return
     try:
@@ -402,13 +403,13 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     if WL.is_holder(holder, os.environ.get("GUJI_ACTOR", "")):
         return
     msg = f"写库锁：{why}（持锁：{holder or '未写'}）；本次 db {action} 会写中心库"
-    waive = os.environ.get("GUJI_LOCK_WAIVE", "").strip()
-    if waive or os.environ.get("GUJI_LOCK_SKIP") == "1":
-        _log_lock_waive(wid, action, waive or "GUJI_LOCK_SKIP=1（收单自带逐册闸）", msg)
+    waive = _waive.reason("lock_waive")
+    if waive or _waive.on("lock_skip"):
+        _log_lock_waive(wid, action, waive or "--waive lock_skip（收单自带逐册闸）", msg)
         print(f"⚠️  {msg}；已放行（理由：{waive or '收单逐册闸'}）", file=sys.stderr)
         return
     print(f"✗ {msg}。别人持锁，这本书先跳过、等锁解除或过期后再推（退出码 75＝临时失败，不算失败、结果不丢）；"
-          f"确需越过：GUJI_LOCK_WAIVE=\"理由\" 再跑（记日志）。", file=sys.stderr)
+          f"确需越过：加 --waive lock_waive=理由 --ticket 号 再跑（记日志）。", file=sys.stderr)
     raise SystemExit(75)
 
 

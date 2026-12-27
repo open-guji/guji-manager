@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from guji_manager import waive as _waive
 
 from guji_manager import collect as C
 
@@ -293,7 +294,7 @@ def test_collect_book_allow_lost_human_only_for_listed_books(monkeypatch):
 
     monkeypatch.setattr(collect, "_collect_book", fake)
     monkeypatch.delenv("GUJI_ALLOW_LOST_HUMAN", raising=False)
-    monkeypatch.setenv("GUJI_ALLOW_LOST_HUMAN_BOOKS", "vol01, vol20")
+    _waive.grant(monkeypatch, "allow_lost_human_books", "vol01, vol20")
     for b in ("vol01", "vol13", "vol20"):
         collect.collect_book(type("A", (), {})(), Path("."), b)
     assert seen == {"vol01": "1", "vol13": None, "vol20": "1"}
@@ -1049,8 +1050,9 @@ def test_run_parallel_locked_then_unlocked(tmp_path, monkeypatch):
     monkeypatch.setattr("guji_manager._cv.workspace_id", lambda ws: "96mid1ogzk")
     monkeypatch.setattr(WL, "fetch_lock", lambda wid: (state["lock"], ""))
     monkeypatch.setattr(WL, "fetch_commit_time", lambda wid: None)
-    for k in ("GUJI_LOCK_WAIVE", "GUJI_LOCK_SKIP", "GUJI_ACTOR"):
+    for k in ("GUJI_ACTOR",):
         monkeypatch.delenv(k, raising=False)
+    _waive.revoke(monkeypatch, "lock_waive"); _waive.revoke(monkeypatch, "lock_skip")
 
     def fake_run(cmd, env, tries=1):
         calls.append([str(c) for c in cmd])

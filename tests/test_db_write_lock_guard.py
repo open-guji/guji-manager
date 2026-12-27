@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from guji_manager import waive as _waive
 
 from guji_manager import cli_db, write_lock as WL
 
@@ -11,10 +12,14 @@ def _run(monkeypatch, text, commit_time=None, **env):
     monkeypatch.setattr("guji_manager._cv.workspace_id", lambda ws: "995ejelvk0")
     monkeypatch.setattr(WL, "fetch_lock", lambda wid: (text, ""))
     monkeypatch.setattr(WL, "fetch_commit_time", lambda wid: commit_time)
-    for k in ("GUJI_LOCK_WAIVE", "GUJI_LOCK_SKIP", "GUJI_ACTOR"):
+    for k in ("GUJI_ACTOR",):
         monkeypatch.delenv(k, raising=False)
+    _waive.revoke(monkeypatch, "lock_waive"); _waive.revoke(monkeypatch, "lock_skip")
     for k, v in env.items():
-        monkeypatch.setenv(k, v)
+        if k == "GUJI_LOCK_WAIVE":
+            _waive.grant(monkeypatch, "lock_waive", v)
+        else:
+            monkeypatch.setenv(k, v)
     cli_db._write_lock_guard(Path("/tmp/x"), "sync", False)
 
 
