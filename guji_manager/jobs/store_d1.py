@@ -641,7 +641,7 @@ def why_unclaimable(conn, job_id: int) -> list[str]:
 BACKOFF_N = int(os.environ.get("GUJI_JOBS_BACKOFF_N") or 3)
 BACKOFF_WINDOW_H = float(os.environ.get("GUJI_JOBS_BACKOFF_WINDOW_H") or 2)
 BACKOFF_PAUSE_H = float(os.environ.get("GUJI_JOBS_BACKOFF_PAUSE_H") or 4)
-BACKOFF_CHECK_S = 60
+BACKOFF_CHECK_S = 300                                   # 每台机器每 5 分钟查一次退避（原 60 秒＝每次空闲轮询都多两个库请求；进出退避最多晚 4 分钟）
 _BACKOFF_RE = re.compile(r"\[退避已解除@(\d{4}-\d\d-\d\dT[\d:.]+Z?)\]")
 #: 下限：没在退避的在线自领机（enabled=1、5 分钟内报过到）扣掉这一台后少于 BACKOFF_MIN_LEFT 台，就不让它进退避（失联高发时别把自领机全停光）
 BACKOFF_MIN_LEFT = int(os.environ.get("GUJI_JOBS_BACKOFF_MIN_LEFT") or 5)
