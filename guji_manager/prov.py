@@ -28,7 +28,8 @@ CHANNELS = frozenset({
     "vision",        # AI 看图（本身不算放行依据，只记录）
     "ref_same",      # 整理本／参校本同字
     "machine_top",   # 机器首选（字形库首位）同字
-    "glyph_lib",     # 字形库刻例（剔掉本格刻例后首选仍同字）
+    "glyph_lib",     # 字形库刻例（只用于「剔掉本格刻例后库首选仍同字且领先」这一种；来源不明的测量不许记这个）
+    "measure",       # 机器测量（basis_class「机器测量」：相似度、几何等度量，没确认来自字形库就记这个）
     "fixed_form",    # 全书固定写法
     "carve_form",    # 刻形照录（库首位＝该刻形＋一次独立看图一致）
     "majority",      # 多路多数票
