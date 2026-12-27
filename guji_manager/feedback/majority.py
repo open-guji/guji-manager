@@ -317,7 +317,11 @@ NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # �
 USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
 # 12-22 11:50 PST 用户口径（总负责 Agent 转述，CV0 派 CV4）收紧：这两对只在「机器首选＝要放的字」时才放，否则留待审（hold_reason 里的 pair_machine_rule，缺省开）。
 # 回放：汉书 16 册 28 格里 16 格机器首选太、AI 判大（整理本无字）会被留审；三国志 17 册 15 格 0 格；脉经 2–5 册 5 格 2 格（機器首選閒、AI 放間）。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+_IMAGE_ONLY_BASE = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+# 按刻形走、文意不放的字对（总管 12-27：用户点的是刻形，文意却会放成通行字，与「刻的是什么形状就写什么」相反；wenyi-gold-1227 抽样发现）。
+# 㓂寇、𠋫候 是同字异体；逄逢、剌刺 是两个字、只是刻本常混刻。四对都先不走文意放行，拿不准的留待审。收紧，随时可改回。
+FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "逄逢", "剌刺"))
+IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 
 def final_hold(carve_of, variants, vision_reads=None, book=None):
