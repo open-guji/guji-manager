@@ -1,0 +1,1 @@
+- 决定表拉库来源标签细分：`guji.db.pull:<ws>.dec_new／dec_full／dec_inc`（只在没有别的细分时补，只改标签）。
