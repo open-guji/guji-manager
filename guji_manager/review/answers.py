@@ -42,7 +42,7 @@ def _owner_ids() -> frozenset:
 
 
 def answers_by_u(ws: str, book, us, run: Callable[[str], list], *, owners: frozenset | None = None) -> dict[int, dict]:
-    """{u: {"owner": 最新一条用户本人作答 | None, "human": 最新一条其他 human 级作答 | None, "n": 总行数}}，只返回有 owner 或 human 作答的 u。
+    """{u: {"owner": 最新一条用户本人作答 | None, "human": 最新一条其他 human 级作答 | None, "n": 总行数, "first_ts": 最早一条作答的时刻}}，只返回有 owner 或 human 作答的 u。
 
     ``run(sql) -> [(u, kind, level, value, ts, submitted_by, consumed), ...]`` 按上面列顺序；查库出错直接抛，由调用方决定拦不拦（宁缺勿盖）。
     ``book`` 必给（册）。reader 级且不是用户本人账号的不进结果。"""
@@ -58,6 +58,8 @@ def answers_by_u(ws: str, book, us, run: Callable[[str], list], *, owners: froze
                 continue
             d = out.setdefault(u, {"owner": None, "human": None, "n": 0})
             d["n"] += 1
+            if row["ts"] and (not d.get("first_ts") or row["ts"] < d["first_ts"]):
+                d["first_ts"] = row["ts"]            # 最早一条作答的时刻：判「开卡前已答过」用它，别用最新一条
             if d[slot] is None or row["ts"] >= d[slot]["ts"]:
                 d[slot] = row
     return out

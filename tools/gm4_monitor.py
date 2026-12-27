@@ -226,8 +226,8 @@ def reopen_on_human_cells(hours=24):
         for vol, cs in per_vol.items():
             ans = answers_by_u(ws, vol, list(cs), _run_answers)
             for u, r in cs.items():
-                a = answered(ans.get(u))
-                if a and a["ts"] < r["rs"]:
+                d = ans.get(u)
+                if d and d.get("first_ts") and d["first_ts"] < r["rs"]:      # 开卡前已有人答过（看最早一条）
                     hit.add((vol, u))
                     by[r["actor"]] += 1
         emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
