@@ -33,6 +33,7 @@ TAGS = {
     "human_decision_unconsumed": ("GM4L", "HUMAN_UNCONSUMED"),
     "human_decision_true_leak_candidates": ("GM4L", "TRUE_LEAK_CAND"),
     "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
+    "human_decision_unconsumed_by_reason": ("GM4L", "UNCONSUMED_BY_REASON"),
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
@@ -225,8 +226,11 @@ def unlanded(since, bt):
         if not bt:
             continue
         cache, leak, nofile = {}, 0, 0
+        reason = collections.Counter()
+        age = {}
         for r in rows:
             if r["kind"] != "confirm" or r["u"] is None:
+                reason["非confirm或无u"] += 1
                 continue
             vol = r["book"] if ws != "988mhdsvsz" else (r["cell_key"] or "?").split(":")[0]
             if (ws, vol) not in cache:
@@ -239,8 +243,20 @@ def unlanded(since, bt):
             m = cache[(ws, vol)]
             if m is None:
                 nofile += 1
-            elif r["u"] in m and m[r["u"]] != r["value"]:
+                why = "册不在book-text"
+            elif r["u"] not in m:
+                why = "u不在书文(已并入/重编)"
+            elif m[r["u"]] == r["value"]:
+                why = "书文已等于裁定(只是未标消费)"
+            else:
                 leak += 1
+                why = "书文≠裁定(真漏候选)"
+            reason[why] += 1
+            a = (NOW - pdt(r["ts"])).total_seconds() / 3600
+            age[why] = max(age.get(why, 0), a)
+        for why, c in reason.items():
+            emit("human_decision_unconsumed_by_reason", c, dim={"ws": ws, "reason": why, "oldest_age_h": round(age.get(why, 0), 1)},
+                 n=c, total=len(rows), warn=None, query="按原因分类：对 book-text 现字，未扣更晚裁定与停落名单")
         emit("human_decision_true_leak_candidates", leak, dim={"ws": ws, "vol_not_in_book_text": nofile}, n=leak, total=len(rows),
              warn=1, alarm=None, query="未落地人裁字 ≠ book-text 现字（未扣更晚裁定与暂停名单，需人看）")
 
