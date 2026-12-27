@@ -89,3 +89,60 @@ def test_updating_open_card_not_blocked_and_reason_saved(tmp_path):
     st.put(first, op="resolve", by="t", why="", state="resolved", doc=first["doc"])     # 关掉后再重开 → 要拦
     with pytest.raises(P.ReopenRefused):
         st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+
+
+# ---- 0.8.199：检查收口到 put，add 以外的开卡入口也管到（GM4 复核意见 20:46Z） ----
+def _answered():
+    P.set_answer_source(lambda data, tid, ch, us: {x: ANSWERED for x in us})
+
+
+def test_restore_withdrawn_recheck_card_refused(tmp_path):
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+    st.withdraw(r["id"], by="t")
+    _answered(); st._answered.clear()
+    with pytest.raises(P.ReopenRefused):
+        st.restore(r["id"], by="t")
+    assert st.items[r["id"]]["state"] == "withdrawn"           # 没被放回
+
+
+def test_reconcile_new_recheck_card_skipped_not_whole_batch(tmp_path):
+    _answered()
+    st = _store(tmp_path)
+    cells = [{"cell": "8:6:20a", "why": ["x"], "recheck": True, "recheck_intent": "ask_again", "u": 1516},
+             {"cell": "9:1:1", "why": ["x"]}]                    # 普通卡不走检查
+    res = P.reconcile(st, cells, src="import:t", by="t", us={"8:6:20a": 1516, "9:1:1": 77})
+    assert res.get("被拦（已有人答过）") == ["8:6:20a"] and "9:1:1" in res["开"]
+    assert [r["cell"] for r in st.items.values()] == ["9:1:1"]
+
+
+def test_remap_move_and_repair_reopen_exempt(tmp_path):
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", _ask(), by="t", src="human:t", u=1516)
+    _answered(); st._answered.clear()
+    plan = {"move": [(r, "8:6:21")], "done": [], "conflict": [], "no_u": [], "retired": [], "same": 0}
+    assert P.apply_remap(st, plan, by="t")                     # 同一张卡挪格不是新问
+    st.put(st.items[r["id"]], op="machine:restore-resolved", by="t", state="open")      # land.repair_reopened 还原放行
+
+
+def test_reopen_with_prior_shown_passes(tmp_path):
+    """已裁的卡因图真变重开：卡面带 prior（原裁定）就是写明了理由，放行。"""
+    _answered()
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", {"pending_reason": "x"}, by="t", src="pipeline", u=1516)
+    st.put(r, op="resolve", by="t", state="resolved", doc=r["doc"])
+    r = st.items[r["id"]]
+    st.put(r, op="machine:reopen", by="t", state="open", doc={**r["doc"], "recheck": True, "prior": {"id": "evt1"}})
+
+
+def test_u_migrate_add_recheck_merge_into_resolved_refused(tmp_path):
+    from guji_manager import u_migrate as UM
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", {"pending_reason": "x"}, by="t", src="pipeline", u=1516)
+    st.put(r, op="resolve", by="t", state="resolved", doc=r["doc"])
+    _answered(); st._answered.clear()
+    with pytest.raises(P.ReopenRefused):
+        UM.add_recheck(st, "8:6:20a", {"recheck": True, "pending_reason": "recheck"}, u=1516, now_char="x", by="t", src="u-migrate")
