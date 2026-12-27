@@ -24,6 +24,19 @@ def load(path=None) -> list[dict]:
     return [dict(zip(R.HEADER, c)) for c in R._rows(path or R.REGISTRY_F, len(R.HEADER))]
 
 
+def today() -> str:
+    return date.today().isoformat()
+
+
+def live(key: str, rows: list[dict] | None = None) -> bool:
+    """放行类例外（类型＝豁免）现在还有效吗：登记里有这条且没到期才算。**读不到、没登记、已到期都当「无效」＝按更严办**，
+    所以代码里的放行口要靠它才开（到期自动关闭，不靠人记得撤）。"""
+    for r in mechanisms(rows):
+        if r["键"] == key:
+            return bool(r.get("到期")) and r["到期"] >= today()
+    return False
+
+
 def mechanisms(rows: list[dict] | None = None) -> list[dict]:
     return [r for r in (load() if rows is None else rows) if r["粒度"] == "机制"]
 

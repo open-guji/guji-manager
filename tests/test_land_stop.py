@@ -598,3 +598,10 @@ def test_registry_smoke_real_file_loads(monkeypatch):
     assert pages and us
     p = R.parity()
     assert not (p["页_只在旧"] or p["页_只在新"] or p["u_只在旧"] or p["u_只在新"])
+
+
+@pytest.fixture(autouse=True)
+def _ex_today(monkeypatch):
+    """放行口登记（EX-005）按日期到期；本文件的用例按登记有效算（到期的情形在 test_exceptions_reg 里测）。"""
+    from guji_manager import exceptions_reg as X
+    monkeypatch.setattr(X, "today", lambda: "2026-12-28")

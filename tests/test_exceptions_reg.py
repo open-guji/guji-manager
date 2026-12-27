@@ -34,3 +34,16 @@ def test_load_ignores_mechanism_rows_for_land_stop():
 def test_main_audit_reads_registry():
     assert "14" in M.exceptions("988g44mdch")
     assert M.exceptions("995ejelvk0") == {}
+
+
+def test_ab_ok_closes_when_registration_expires(monkeypatch):
+    """放行类例外到期，代码真的变严：EX-005 到期后夹注半格用户票先收着不落；没到期照落。"""
+    from guji_manager import land_stop as LS
+    ws = next(iter(LS.COVERED))
+    monkeypatch.setattr(LS, "active", lambda: True)
+    monkeypatch.setattr(X, "today", lambda: "2026-12-28")
+    assert X.live("EX-005") and LS.ab_blocked(ws, "1:2:3a", None, None) is None
+    monkeypatch.setattr(X, "today", lambda: "2027-02-01")
+    assert not X.live("EX-005")
+    assert "EX-005" in (LS.ab_blocked(ws, "1:2:3a", None, None) or "")
+    assert X.live("EX-NOPE") is False
