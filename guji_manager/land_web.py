@@ -428,20 +428,8 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
             pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
             vol = (book_of_prefix(pre, names) if names else None) or pre
             key = (vol, int(r["u"]))
-            cur = out.get(key)
-            if cur is None:
-                r["ties"] = []
+            if key not in out or (r["ts"] or "") >= (out[key]["ts"] or ""):
                 out[key] = r
-                continue
-            # 赢家按 (ts, id) 定序（12-27 GM3：原先 ts >= 同时刻取 SQL 返回顺序最后一条，顺序不固定，
-            # 并列副本 x／x~q／x~q~r 换一次赢家就互相被标 superseded）。同 ts 同字的副本记进赢家的 ties，互不算取代。
-            if ((r["ts"] or ""), str(r["id"])) > ((cur["ts"] or ""), str(cur["id"])):
-                r["ties"] = [t for t in cur.get("ties", []) if (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape")]
-                if (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape"):
-                    r["ties"].append(cur["id"])
-                out[key] = r
-            elif (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape"):
-                cur.setdefault("ties", []).append(r["id"])
     return out
 
 
