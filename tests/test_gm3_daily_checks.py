@@ -90,3 +90,16 @@ def test_gold_excluded_only_unproven_model_tier_rows():
     assert G({**base, "submitted_by": "claude-newchar-review", "extra": {"via": "newchar_review"}}).startswith("P")
     assert G({**base, "submitted_by": "model"}).startswith("U")
     assert G({**base, "level": "ai", "submitted_by": "model"}) is None          # 只管 human 行
+
+
+def test_land_due_only_drops_unreviewed_and_diff(monkeypatch):
+    import gm3_metrics_nightly as nt
+    import guji_manager.ai_hold as H
+    monkeypatch.setattr(H, "held_vols", lambda ws: set())
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: b == "ok")
+    import guji_manager.ops.ai_gap_daily as G
+    monkeypatch.setattr(G, "_stop", lambda ws: (set(), set()))
+    g = lambda why, b: {"cell_key": "01:5:1:1", "u": 1, "why": why, "batch": b}
+    vols = {"01": {"gaps": [g("blank_fill_ok", "ok"), g("blank_fill_ok", "no"), g("diff_other", "ok")], "landed_ids": []}}
+    out, dropped = nt.due_only("w", vols)
+    assert len(out["01"]["gaps"]) == 1 and dropped == 2

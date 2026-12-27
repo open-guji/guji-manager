@@ -86,6 +86,30 @@ def daily_checks(client, ws: str, state: Path, ts: str, a, ai_rows: list[dict]) 
     return out
 
 
+def due_only(ws: str, vols: dict) -> tuple[dict, int]:
+    """只留「按现行规矩该落而没落」的漏（与 GM2 ``ops.ai_gap_daily`` 同口径）：现文本是空位（blank_*）；不是撤放行／暂不落批／错位；
+    批已登进「已复核批」（没登的 AI 不许落，不算漏）；册不在暂缓册；不在停落名单（页、u）。其余不是漏落，从明细里剔掉（计数在 excluded）。
+    不剔的话，换包暂停的书、AI 没复核的批会把 LAND_GAP_RATE 顶到 0.4 以上，是误报（12-27 干跑后汉书实测 858/2115）。"""
+    from guji_manager.ai_hold import held_vols, is_reviewed
+    from guji_manager.ops.ai_gap_daily import _stop
+    stu, stp = _stop(ws)
+    hv = held_vols(ws)
+    out, dropped = {}, 0
+    for v, o in vols.items():
+        keep = []
+        for g in o.get("gaps", []):
+            page = str(g["cell_key"]).split(":")[1] if str(g["cell_key"]).count(":") >= 3 else ""
+            vv = str(v).lstrip("0")
+            ok = (v not in hv and str(g["why"]).startswith("blank_") and not str(g["why"]).endswith(("revoked", "held_batch", "pos_mismatch"))
+                  and is_reviewed(ws, g["batch"]) and (vv, str(g["u"])) not in stu and (vv, page) not in stp)
+            if ok:
+                keep.append(g)
+            else:
+                dropped += 1
+        out[v] = {**o, "gaps": keep}
+    return out, dropped
+
+
 def land_rows(a, ts: str, now: datetime) -> list[dict]:
     """落地缺口／待落滞留／暂缓年龄：GM2 的 compare（需要本机能读 book-text 与 D1，Ops 服务器有）→ gm3_metrics.ai_gap_adapter。"""
     from guji_manager.decision_ai_gap import compare
@@ -93,6 +117,7 @@ def land_rows(a, ts: str, now: datetime) -> list[dict]:
     root = Path(getattr(a, "land_root", None) or Path.home() / "land-web")
     for ws in a.ws:       # 一本一本来：compare 只部分克隆当册 char.json，不整本装进内存
         r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
+        r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
         gap[r.get("ws") or ws] = r
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
