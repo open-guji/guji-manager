@@ -377,6 +377,27 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
     return _COLLOC(ch, left, right) if _COLLOC else None
 
 
+_PLACEHOLDER_MODELS = frozenset({"", "model", "unknown", "none", "null", "test", "default", "claude", "ai"})
+
+
+_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku", "fable"})
+_FULL_MODEL_RE = re.compile(r"^claude-(sonnet|opus|haiku|fable)-\d[\w.\-]*$", re.I)
+
+
+def real_model_problem(model, alias_ok=False) -> str | None:
+    """模型名要么是完整型号（claude-sonnet-5-5 之类），要么是别名 sonnet／opus／haiku 且 ``alias_ok``（调用方带了
+    ``model_alias: true``＝「别名，型号未核实」）；空、占位（claude-session*、unknown 等）一律不认。→ 不认的原因；过 → None。"""
+    m = str(model or "").strip()
+    low = m.lower()
+    if low in _PLACEHOLDER_MODELS or low.startswith("claude-session"):
+        return f"模型名「{m}」不是真实模型名（空或占位如 claude-session），不认；请写完整型号如 claude-sonnet-5-5，或别名 sonnet／opus／haiku 并标 model_alias"
+    if _FULL_MODEL_RE.match(m):
+        return None
+    if low in _MODEL_ALIASES:
+        return None if alias_ok else f"模型名「{m}」是别名，必须同时标 model_alias=true（别名，型号未核实），不能当完整型号"
+    return f"模型名「{m}」认不出：要么完整型号（claude-sonnet-5-5），要么别名 sonnet／opus／haiku 加 model_alias=true"
+
+
 def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
     """basis 以 ``wenyi`` 开头的新事件，载荷里要有真实证据，缺一样不放（GM3 12-27；老事件不走这里）：
       * 模型 ``model``（非空）；
@@ -385,11 +406,22 @@ def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
     手改 basis 标签、没带证据的一律不认。→ 不放的原因；过 → None。"""
     b = str(p.get("basis") or "")
     need = 3 if b == "wenyi_majority" else 2
-    if not str(p.get("model") or "").strip():
-        return f"文意依据缺字段：没有 model（模型），{b} 不认标签"
     rts = p.get("routes")
+    if not str(p.get("model") or "").strip() and not (isinstance(rts, list) and rts and all(isinstance(r, dict) and str(r.get("model") or "").strip() for r in rts)):
+        return f"文意依据缺字段：没有 model（模型），{b} 不认标签"
     if not isinstance(rts, list) or len(rts) < need:
         return f"文意依据缺字段：routes（各路判字）不足 {need} 路，{b} 不认标签"
+    # 模型：每路可各写 model／model_alias；路上没写的用顶层 model／model_alias。两路是否不同模型看各路 model 字段。
+    for i, r in enumerate(rts):
+        if not isinstance(r, dict):
+            return "文意依据：routes 里有不是对象的项"
+        m = r.get("model") or p.get("model")
+        if not str(m or "").strip():
+            return f"文意依据缺字段：第 {i + 1} 路没有 model（模型），{b} 不认标签"
+        al = r["model_alias"] if "model_alias" in r else p.get("model_alias")
+        bad = real_model_problem(m, alias_ok=al is True)
+        if bad:
+            return f"文意依据：第 {i + 1} 路 " + bad
     for r in rts:
         okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（用户 12-14）本来允许中把握，只要全部同字、没有低把握
         if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):

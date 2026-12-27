@@ -1,0 +1,1 @@
+- 文意类放行事件的模型名守卫（0.8.200）：空、`claude-session*`、`unknown` 等占位一律拒；完整型号（`claude-sonnet-5-5` 之类）认；别名 `sonnet`／`opus`／`haiku` 必须同时带 `model_alias: true`（别名，型号未核实，同时记 `model_verified: false`）。每路各记型号：`routes[i].model`（别名时 `routes[i].model_alias`），两路是否不同模型直接从字段读。`wenyi-batch finish` 新增 `--route-models sonnet,opus`（按路顺序）与 `--model-alias`；`--model` 缺省为空，不再默认。near_wenyi apply 同样要求真实模型名。
