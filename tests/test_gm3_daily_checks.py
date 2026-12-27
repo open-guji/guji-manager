@@ -133,3 +133,19 @@ def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
     out = N.user_ruling_rows("w", "2026-12-27T00:00:00Z", Path("."))
     assert out[0]["value"] == 1 and out[1]["value"] == 1 and out[0]["n"] == 5     # u1 被 AI 盖；u2 错位、u3 非本人、u4 后有 unrec 都不算
     assert out[0]["detail"]["skipped"]["pos_mismatch"] == 1
+
+
+def test_user_ruling_known_splits_list_and_keys_by_ws_vol_u(monkeypatch):
+    import sys, types
+    import gm3_metrics_nightly as N
+    rows = [{"机制": "user_ruling_known", "ws": "w1", "覆盖对象": "020:16526,020:17506, 20:18063", "到期": "2999-01-01", "键": "EX-1", "原因": "x"},
+            {"机制": "user_ruling_known", "ws": "w2", "覆盖对象": "104:9749", "到期": "2999-01-01", "键": "EX-2", "原因": "x"},
+            {"机制": "user_ruling_known", "ws": "w1", "覆盖对象": "104:1", "到期": "2000-01-01", "键": "EX-3", "原因": "过期"}]
+    ar = types.ModuleType("guji_manager.account_registry")
+    ar.mechanisms = lambda: rows
+    monkeypatch.setitem(sys.modules, "guji_manager.account_registry", ar)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "account_registry", ar, raising=False)
+    k = N.user_ruling_known("w1")
+    assert set(k) == {("20", "16526"), ("20", "17506"), ("20", "18063")}      # 拆列表、册去前导 0、按 ws 分开、过期不算
+    assert ("104", "9749") not in k and set(N.user_ruling_known("w2")) == {("104", "9749")}
