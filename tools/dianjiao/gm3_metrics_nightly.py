@@ -127,7 +127,8 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     from guji_manager.decision_ai_gap import compare
     # 落地比对要读书的码位表（config/codepoints.yaml、book_defaults、册 yaml），子进程用自己的 land-home：先拉进去；
     # 读不到就报错进 failed，不能当「0 条码位」继续算（12-27 Ops 重跑：全唐文 USER_RULING_OVERRIDDEN_N 78 条多是 戶/戸 码位假报）
-    require_book_config(ws, Path(a.state_dir))
+    cfg = require_book_config(ws, Path(a.state_dir))
+    no_books = not any(Path(cfg).glob("books/*.yaml"))        # 册 yaml 没拉到：码位表缺各册那层，用户裁定被盖的比对会把 戶/戸 这类当成被改（12-27 全唐文 75 条假报）
     r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
     r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
@@ -135,6 +136,8 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
     del r
     try:
+        if no_books:
+            raise RuntimeError("册配置（books/*.yaml）没拉到，码位表不全，这项不算")
         out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
