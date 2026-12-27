@@ -370,9 +370,29 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))
         x["admit"] = False
         x["pending_reason"] = "ai_unbacked"
-    for fp in {cells[k[0]][0] for k in hit}:
+    # AI不落格.tsv（书线／GM4 登记的「AI 字不落」格，按格号或第 5 列 u，人裁照落）：首发也照这张表出 □ 挂待审，不能只管换包和收单（GM2 12-27，汉书 20 册 207 格重判前先挡）
+    from guji_manager import ai_hold as _H
+    nl_k, nl_u = _H.ai_no_land_cells(text_id, str(book)), _H.ai_no_land_us(text_id, str(book))
+    nl_hit = []
+    for key, (fp, d, x) in cells.items():
+        u = ids.get(key)
+        if u is None or int(u) in human_u or not (key in nl_k or int(u) in nl_u):
+            continue
+        if not x.get("admit") or not _has_real_char(x.get("char")) or any(h[0] == key for h in hit):
+            continue
+        if keep_text is not None and _has_real_char(keep_text.get(key)):
+            continue
+        nl_hit.append((key, int(u), x["char"]))
+        x["admit"] = False
+        x["pending_reason"] = "ai_no_land"
+    for fp in {cells[k[0]][0] for k in hit} | {cells[k[0]][0] for k in nl_hit}:
         Path(fp).write_text(json.dumps(docs[fp], ensure_ascii=False), encoding="utf-8")
     out.mkdir(parents=True, exist_ok=True)
+    if nl_hit:
+        with (out / "blank_ai_no_land.tsv").open("w", encoding="utf-8") as fh:
+            fh.write("格号\tu\t包字\n")
+            for row in nl_hit:
+                fh.write("\t".join(str(v) for v in row) + "\n")
     with (out / "blank_unbacked_ai.tsv").open("w", encoding="utf-8") as fh:
         fh.write("格号\tu\t包字(AI字)\t批\t事件\n")
         for row in hit:
@@ -382,7 +402,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
             fh.write("格号\tu\t包字(AI字)\t批\t事件\t书文现字\t处理\n")
             for row in kept_text:
                 fh.write("\t".join(str(v) for v in row) + "\t保现字，待挂待审卡\n")
-    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
+    return {"ai_cells": len(latest), "blanked": len(hit), "ai_no_land": len(nl_hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
 
 
 def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path, keep_text: dict | None = None) -> dict:
@@ -656,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _keep = None
     _u = blank_unbacked_ai(products, book, text_id, out, keep_text=_keep)          # 必做，没有开关（CV0／GM3 12-25）
-    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}" + (f"；已发布实字保现字（不动包）{_u['kept_text']} 格，见 {out}/keep_text_unbacked_ai.tsv，请挂待审卡" if _u.get("kept_text") else ""))
+    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}" + (f"；AI不落格.tsv 登记的 {_u['ai_no_land']} 格出 □（{out}/blank_ai_no_land.tsv）" if _u.get("ai_no_land") else "") + (f"；已发布实字保现字（不动包）{_u['kept_text']} 格，见 {out}/keep_text_unbacked_ai.tsv，请挂待审卡" if _u.get("kept_text") else ""))
     _pc = blank_unaccepted_pair_clf(products, book, text_id, out, keep_text=_keep)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
     if _pc["blanked"]:
         print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")

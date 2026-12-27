@@ -1,0 +1,1 @@
+- `guji launch prepare`（首发导出）也照 `AI不落格.tsv`（按格号或第 5 列 u）把登记的 AI 字格出 □ 挂待审（pending_reason=ai_no_land，清单 blank_ai_no_land.tsv），人裁／读者确认的格照落；原先这张表只管换包和收单，首发不看。测试 `tests/test_launch_ai_no_land.py`。
