@@ -1104,8 +1104,9 @@ def test_plan_edits_ai_wenyi_keeps_existing_char(monkeypatch):
     assert [x[0] for x in plan["ai_keep"]] == ["1:1:1", "1:1:4"]      # AI 看图没有参校本独立依据，也留现字（用户 12-24）
     assert sorted(x[0] for x in plan["apply"]) == ["1:1:2", "1:1:5"]
     assert [x[0] for x in plan["already"]] == ["1:1:3"]
-    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
-    assert not C.plan_edits(char, want)["ai_keep"]
+    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")                       # 已取消：设了就报错
+    with pytest.raises(SystemExit):
+        C.plan_edits(char, want)
 
 
 def test_plan_edits_ai_ji_yi_si_and_variant(monkeypatch):

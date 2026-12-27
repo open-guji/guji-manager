@@ -53,8 +53,10 @@ def test_vision_channels_pass_for_different_meaning_but_not_registered_variants(
 
 
 def test_env_switch(monkeypatch):
-    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")
-    assert H.ai_overwrite_hold("木", "本", "wenyi") is None and H.ai_overwrite_hold("搖", "摇", "vision") is None
+    monkeypatch.setenv("GUJI_AI_OVERWRITE", "1")                       # 一键放开已删：设了就报错，不悄悄放行也不悄悄忽略
+    import pytest
+    with pytest.raises(SystemExit):
+        H.ai_overwrite_hold("木", "本", "wenyi")
 
 
 def test_book_id_maps_to_book_name_for_partial_override():

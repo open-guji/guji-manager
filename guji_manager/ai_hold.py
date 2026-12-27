@@ -1419,10 +1419,10 @@ def wenyi_overwrite_why(cur, new, *, book=None, basis_class=None, basis_note=Non
 def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
-    看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）；环境变量 GUJI_AI_OVERWRITE 非空＝显式放开。"""
+    看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）。"""
     import os
-    if os.environ.get("GUJI_AI_OVERWRITE"):
-        return None
+    if os.environ.get("GUJI_AI_OVERWRITE") is not None:
+        raise SystemExit("GUJI_AI_OVERWRITE 已取消（12-27，用户同意取消安全检查的临时关闭口）：不再能一键放开 AI 改书文现字；逐格例外请登记到账校准登记表")
     _g = guard_problem()
     if _g:
         return f"放行／不落表删行闸：{_g}"          # 「挡」类表被大量删行或取不到基线：AI 级落字整轮不落（人裁、读者票不走这里）
