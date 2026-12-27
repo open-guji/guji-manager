@@ -11,7 +11,7 @@ _R = re.compile(r"""["'](GUJI_[A-Z0-9_]+)["']""")
 
 def test_env_switches_only_shrink():
     cfg = json.loads((ROOT / "tests" / "data" / "env_baseline.json").read_text(encoding="utf-8"))
-    base, allow = set(cfg["names"]), cfg.get("allow_new") or {}
+    base, allow = set(cfg["names"]) | set(cfg.get("retired") or []), cfg.get("allow_new") or {}
     found: set = set()
     for p in PKG.rglob("*.py"):
         found |= set(_R.findall(p.read_text(encoding="utf-8", errors="replace")))

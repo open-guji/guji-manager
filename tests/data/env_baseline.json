@@ -378,5 +378,13 @@
     "GUJI_WS_YAML_SHRINK_OK",
     "GUJI_ZITOOLS_CACHE"
   ],
-  "allow_new": {}
+  "allow_new": {},
+  "retired": [
+    "GUJI_AI_OVERWRITE_WENYI_BOOKS",
+    "GUJI_AUTO_LAND_HOLD",
+    "GUJI_COORD_RELAX",
+    "GUJI_REF_DIFF_OFF_BOOKS",
+    "GUJI_REF_ONLY_BOOKS"
+  ],
+  "_retired说明": "已取消的环境变量：代码里只许出现在「设了就报错」的拒绝处，不许再读取其值。"
 }
