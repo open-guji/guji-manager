@@ -165,7 +165,34 @@ def covered(mech: str, path: Path = REGISTRY_F) -> set[str]:
     return {d.get("覆盖对象", "").strip() for d in mechanisms(path) if d.get("机制") == mech and d.get("状态") == "暂停" and d.get("覆盖对象", "").strip()}
 
 
-if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry
-    _r = build_from_legacy()
-    write(_r)
+def regenerate(d: Path = _DIR, reg: Path = REGISTRY_F) -> tuple[list[list[str]], list[str]]:
+    """由旧三份名单重生成登记表的页/u 行，同时**保留**已有的机制行和页/u 行里扩列的取值（类型、到期、批准出处等）。
+    键相同（书、ws、册、粒度、键、原因）的行沿用原行；新行的扩列取同状态已有行的值作模板。"""
+    old = []
+    if reg.exists():
+        ls = [ln.split("\t") for ln in reg.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+        head = ls[0]
+        old = [{h: (c[i] if i < len(c) else "") for i, h in enumerate(head)} for c in ls[1:]]
+    ext = list(EXT)
+    byk = {(r["书"], r["ws"], r["册"], r["粒度"], r["键"], r["原因"]): r for r in old if r["粒度"] in ("页", "u")}
+    tmpl = {}
+    for r in old:
+        if r["粒度"] in ("页", "u"):
+            tmpl.setdefault(r["状态"], r)
+    out = []
+    for r in build_from_legacy(d):
+        base = dict(zip(BASE, r))
+        k = (base["书"], base["ws"], base["册"], base["粒度"], base["键"], base["原因"])
+        if k in byk:
+            out.append(byk[k])
+            continue
+        t = tmpl.get(base["状态"], {})
+        out.append({**{h: t.get(h, "") for h in ext}, **base, "登记时间": MIGRATED_AT, "登记方": MIGRATED_BY})
+    out += [r for r in old if r["粒度"] not in ("页", "u")]
+    return [[r.get(h, "") for h in HEADER] for r in out], list(HEADER)
+
+
+if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry（保留机制行与扩列）
+    _r, _h = regenerate()
+    REGISTRY_F.write_text("\n".join("\t".join(x) for x in [_h] + _r) + "\n", encoding="utf-8")
     print(f"账校准登记表已重生成：{len(_r)} 行")
