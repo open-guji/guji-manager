@@ -514,6 +514,8 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
                 rt["model_alias"] = True
     if routes:
         payload["routes"] = routes
+        if len(routes) >= 2 and all(q.get("conf") == "high" and not q.get("both") and not q.get("isname") for q in routes):
+            payload["basis_class"] = "文意"      # 两路以上独立文意同字、都高把握：依据类别写明（没有 basis_class 的事件首发／换包／land-web 都按无依据，GM3 12-27）
     if model or route_models:
         payload["model"] = model or ",".join(dict.fromkeys(route_models))          # 12-27：守卫要核（release_write_guard.wenyi_evidence_problem）
     if model_alias:

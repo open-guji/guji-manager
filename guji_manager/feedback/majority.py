@@ -293,6 +293,8 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     _model = model or row.get("model")
     if release and _tr:           # 12-27：多数票放行事件带齐证据（GM4 复核）：模型、各路字／把握；守卫 wenyi_evidence_problem 核
         payload["routes"] = [{"char": (t or {}).get("char"), "conf": (t or {}).get("conf")} for t in _tr]
+        if len(_tr) >= 3 and all((t or {}).get("char") == ch and (t or {}).get("conf") == "high" for t in _tr):
+            payload["basis_class"] = "文意"      # 三路以上全同且都高把握才写依据类别；含中把握的不写＝无依据，首发／换包留 □、land-web 不落（GM3 12-27，门槛待补真值）
     if release and _model:
         payload["model"] = _model
     from .. import prov as _prov    # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改；旧事件不补）
