@@ -51,6 +51,28 @@
      "date": "2026-12-27",
      "status": "声明",
      "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "汉书 book-text 在库册各章 text_version 主版本均为 0"
+    },
+    "text.jiazhu_density": {
+     "value": "41.9%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 10 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
     }
    }
   },
@@ -102,6 +124,28 @@
      "date": "2026-12-27",
      "status": "待核",
      "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "34.5%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 15 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
     }
    }
   },
@@ -152,6 +196,28 @@
      "date": "2026-12-27",
      "status": "待核",
      "note": "逐叶一一对应；逐列逐格位表靠自生成 layout_slots／page_pins，非原件自带"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "36.5%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 09 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
     }
    }
   },
@@ -162,6 +228,28 @@
      "value": "有移位页",
      "source": "停落名单-页/u（GM2 12-24，CV0 令四本整本暂停）",
      "date": "2026-12-24"
+    },
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "2.7%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 3 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "医书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
     }
    }
   },
@@ -174,6 +262,22 @@
      "date": "2026-12-24",
      "status": "待核",
      "note": "来源是口径；成因（殿本参校本哪里特殊）待 ZM 补"
+    },
+    "publish.state": {
+     "value": "混",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "主版本 1.x 的册：01、02、03、05；其余 0.x"
+    },
+    "text.jiazhu_density": {
+     "value": "2.3%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 50 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
     }
    }
   },
@@ -186,28 +290,133 @@
      "date": "2026-12-24",
      "reason": "全上古文：GUJI-862 不推 book-text、不上网站",
      "exit_condition": "GUJI-862 解除"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
     }
    }
   },
   "988mhdsvsz": {
    "name": "康熙字典",
-   "traits": {}
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "97.9%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 04 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "字典",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
   },
   "988g3f0wsu": {
    "name": "史記",
-   "traits": {}
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "41.6%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 20 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
   },
   "995ejelvk0": {
    "name": "全唐文",
-   "traits": {}
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "0.0%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 060 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
   },
   "98y6h42f41": {
    "name": "朱楓林集",
-   "traits": {}
+   "traits": {
+    "publish.state": {
+     "value": "0.x",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 在库册 index.json chapters[].text_version（仓里只有部分册，未在库的册未量）",
+     "note": "同上"
+    },
+    "text.jiazhu_density": {
+     "value": "0.1%",
+     "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",
+     "date": "2026-12-27",
+     "measured_at": "2026-12-27",
+     "basis": "book-text 册 1 char.json 夹注格（a/b 子列）占比，单册抽样",
+     "note": "抽样一册，不代表全书"
+    },
+    "genre": {
+     "value": "诗文",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
   },
   "988g2xjmdl": {
    "name": "新唐书",
-   "traits": {}
+   "traits": {
+    "genre": {
+     "value": "史书",
+     "source": "GM4 12-27 据书名归类，书线未复核",
+     "date": "2026-12-27",
+     "status": "待核"
+    }
+   }
   }
  }
 }
