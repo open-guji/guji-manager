@@ -18,6 +18,8 @@ def _runner(tmp_path, monkeypatch, spec):
     r.id, r.aid, r.dir = 1, 1, tmp_path
     r.ev = lambda *a, **k: None
     r.db = lambda *a, **k: None
+    r._cv_head_ok = lambda: True                # 种子仓不是本测试的事（另有 test_retired_check 测切回）
+    r._pin_gate = lambda sp: None
     r.central_rev = lambda: CENTRAL["rev"]          # 中心库 rev 由测试指定，不走网络
     r._central_events_rows = lambda: 0              # 中心库这工作区没有事件（不走网络）
     monkeypatch.setattr(R, "_ws_remote_head", lambda repo: "0" * 40)   # 书仓 origin/main 由测试指定，不走网络

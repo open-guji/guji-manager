@@ -1244,6 +1244,10 @@ def _update_self(quiet: bool = False) -> int:
         if not quiet:
             print(f"已是最新（本进程 manager {cur}）", flush=True)
         return 0
+    busy = _busy_run_ones()
+    if busy:           # 本机还有单在跑：别把它用着的 cv 检出快进走（#32027／#32028 的成因之一），等它收尾下一轮再更新
+        print(f"本机 {', '.join('#' + str(x) for x in busy)} 还在跑，这轮不更新 cv／manager 检出，等收尾后再更新", flush=True)
+        return 0
     ok = R._refresh_runner()
     new = _managed_version()
     print(f"更新{'成功' if ok else '失败（拉不动，保持原样）'}：manager {cur} → 磁盘上现在是 {new}", flush=True)
@@ -1275,6 +1279,19 @@ def _run_one_files(jid: int):
     from .runner import HOME
     HOME.mkdir(parents=True, exist_ok=True)
     return HOME / f"run-one-{jid}.log", HOME / f"run-one-{jid}.pid"
+
+
+def _busy_run_ones() -> list[int]:
+    """本机上还活着的 `guji job run-one` 的单号（HOME/run-one-<号>.pid 里的进程还在）。"""
+    from .runner import HOME
+    out: list[int] = []
+    for f in sorted(HOME.glob("run-one-*.pid")):
+        try:
+            if _alive(int(f.read_text().strip())):
+                out.append(int(f.stem.split("-")[-1]))
+        except (OSError, ValueError):
+            continue
+    return out
 
 
 def _alive(pid: int) -> bool:

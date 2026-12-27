@@ -617,7 +617,7 @@ class Job:
         except (OSError, ValueError):
             last = {}
         if sp.get("book") and rev is not None and ws_head is not None and last.get("sig") == sig and last.get("ws") \
-                and Path(last["ws"]).is_dir() and _has_source_images(last["ws"], sp["book"]):
+                and Path(last["ws"]).is_dir() and _has_source_images(last["ws"], sp["book"]) and self._cv_head_ok():
             self.ws = last["ws"]
             self.prep_override = last.get("override") or {}
             self.prep_human_n = last.get("human_n")
@@ -746,6 +746,20 @@ class Job:
             SC.checkout(SEED, cv, say=lambda m: self.ev(m[:500]))
         except SC.CheckoutError as e:
             raise StageError("failed", f"git checkout {cv} 失败：{redact(str(e))[-500:]}") from None
+
+    def _cv_head_ok(self) -> bool:
+        """跳过准备的前提之一：cv 种子仓现在就是单上钉的提交。备过之后种子仓可能被动过（执行方自更新把它 merge --ff-only
+        到了 origin/dev；机器重启回到镜像版——#32027／#32028），签名相同也不能跳：不一致就走完整准备（含切 cv）。
+        verify_cv 照旧把关。读不出 HEAD 当作不一致。"""
+        if self.dry or not self.spec.get("cv"):
+            return True
+        head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        if head and head == want:
+            return True
+        self.ev(f"cv 种子仓现在在 {(head or '?')[:12]}，单要 {want[:12]}（备过之后被动过，多半是自更新快进或机器重启）：不跳过准备，走完整准备",
+                level="warn")
+        return False
 
     def verify_cv(self) -> None:
         if self.dry:
