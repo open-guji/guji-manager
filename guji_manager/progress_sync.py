@@ -135,13 +135,17 @@ def vol_pending(conn) -> list[tuple]:
     `pending_current`（每次读全部历史，12-20 一次约 45 万行）。两种口径 12-21 线上 377 册逐册核过相等。"""
     from .review.pending_items import has_table
     if has_table(conn, "pending_vol_at") and has_table(conn, "pending_live"):
+        # 12-22 起中心库读口拒整表 GROUP BY（plan_rejected，看板刷新因此停摆）：按册（book＋state 走索引）逐册读，一次一册
+        books = sorted({r[0] for r in conn.execute("SELECT DISTINCT book FROM pending_vol_at").fetchall() if r[0]})
         n_open: dict = {}
-        for book, vol, n in conn.execute(
-                "SELECT book, vol, count(*) FROM pending_live WHERE state = 'open' GROUP BY book, vol").fetchall():
-            n_open[(book, vol)] = int(n or 0)
         at: dict = {}
-        for book, vol, a in conn.execute("SELECT book, vol, max(at) FROM pending_vol_at GROUP BY book, vol").fetchall():
-            at[(book, vol)] = a
+        for b in books:
+            for book, vol, n in conn.execute(
+                    "SELECT book, vol, count(*) FROM pending_live WHERE book = ? AND state = 'open' GROUP BY vol", [b]).fetchall():
+                n_open[(book, vol)] = int(n or 0)
+            for book, vol, a in conn.execute(
+                    "SELECT book, vol, max(at) FROM pending_vol_at WHERE book = ? GROUP BY vol", [b]).fetchall():
+                at[(book, vol)] = a
         return [(b, v, n_open.get((b, v), 0), at.get((b, v))) for b, v in sorted(set(at) | set(n_open))]
     return conn.execute("SELECT book, vol, sum(CASE WHEN state = 'open' THEN 1 ELSE 0 END), max(at) FROM pending_current "
                         "GROUP BY book, vol").fetchall()
