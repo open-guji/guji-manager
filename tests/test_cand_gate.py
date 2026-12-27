@@ -556,7 +556,7 @@ class _FakeLM2:
 
 
 def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
-    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；模式 log／all／0 各自的行为。"""
+    """只对开放字对（土士、戌戍）拦，其余字对只给日志提示、不拦（GM3 12-26 定门槛）；log／all 两态已删。"""
     from types import SimpleNamespace as NS
     from guji_manager import _cv
     monkeypatch.setattr(_cv, "ctx_ngram_mod", NS(shared=lambda: _FakeLM2()), raising=False)
@@ -566,10 +566,12 @@ def test_ctx_model_open_pairs_hold_others_log_only(monkeypatch):
     hold, log = G.ctx_model_check("已", "師", "曰")
     assert hold is None and log.startswith("ctx_model_log")                                      # 未开放：只记日志
     assert G.ctx_model_hold("已", "師", "曰") is None
-    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")
-    assert G.ctx_model_hold("土", "江鮑", "恭家") is None and G.ctx_model_check("土", "江鮑", "恭家")[1]   # log：全记不拦
+    monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "log")                                             # log／all 两态已删：变量不再被读，行为不变
+    assert G.ctx_model_hold("土", "江鮑", "恭家").startswith(G.CTX_MODEL_OPPOSE)
+    assert G.ctx_model_hold("已", "師", "曰") is None and G.ctx_model_check("已", "師", "曰")[1]
     monkeypatch.setenv("GUJI_CTX_MODEL_GATE", "all")
-    assert G.ctx_model_hold("已", "師", "曰").startswith(G.CTX_MODEL_OPPOSE)                      # all：旧行为
+    assert G.ctx_model_hold("已", "師", "曰") is None
+    monkeypatch.delenv("GUJI_CTX_MODEL_GATE")
     _waive.test_off(monkeypatch, "GUJI_CTX_MODEL_GATE")
     assert G.ctx_model_check("土", "江鮑", "恭家") == (None, None)
 

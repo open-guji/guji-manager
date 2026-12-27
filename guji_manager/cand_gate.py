@@ -525,19 +525,9 @@ _CTX_MODEL_TOLD = False
 CTX_MODEL_OPEN_PAIRS = frozenset(frozenset(p) for p in ("戍戌", "土士", "傳傅", "論諭"))      # 首批四对由 CV0 定（12-26，协调者转）
 
 
-def ctx_model_mode() -> str:
-    """``GUJI_CTX_MODEL_GATE``：0＝关；log＝全记日志不拦；all＝所有字对都拦（旧行为）；缺省／1＝开放字对拦、其余只记日志。"""
-    v = os.environ.get("GUJI_CTX_MODEL_GATE", "1").strip().lower()
-    if not _waive.refuse_off("GUJI_CTX_MODEL_GATE"):
-        return "off"
-    if v in ("log", "all"):
-        return v
-    return "open"
-
-
 def ctx_model_gate_on() -> bool:
-    """闸没关（``GUJI_CTX_MODEL_GATE=0`` 关）。"""
-    return ctx_model_mode() != "off"
+    """闸恒开（12-27 取消 log／all／关三态与 GUJI_CTX_MODEL_GATE 的读取）：开放字对拦，其余字对只记日志。旧变量设成「关」仍报错说明。"""
+    return _waive.refuse_off("GUJI_CTX_MODEL_GATE")
 
 
 def _ctx_model():
@@ -560,9 +550,8 @@ def _ctx_model():
 
 def ctx_model_check(value: str | None, left: str | None, right: str | None, *, ruled=False) -> tuple[str | None, str | None]:
     """→ (拦的原因, 只记日志的提示)。模型 ≥0.99 把握选了同组另一个字、且该对可拦（cv ``ctx_oppose_pairs`` 里的、非按刻形录的）：
-    开放字对（``CTX_MODEL_OPEN_PAIRS``）且模式不是 log → 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
-    mode = ctx_model_mode()
-    if not value or len(value) != 1 or mode == "off" or not (left or right):
+    开放字对（``CTX_MODEL_OPEN_PAIRS``）→ 拦；否则只给日志提示（调用方记进判定行，不拦）。"""
+    if not value or len(value) != 1 or not (left or right) or not ctx_model_gate_on():
         return None, None
     if ruled is True:                                  # ruled＝用户裁过／人看过维持的格：不进这道闸
         return None, None
@@ -577,7 +566,7 @@ def ctx_model_check(value: str | None, left: str | None, right: str | None, *, r
             if callable(ruled) and ruled():            # 惰性查：命中了才去库里看这格用户裁过没有
                 return None, None
             why = f"{CTX_MODEL_OPPOSE}：别的书同样的前后文（{o.ctx}）多写「{o.char}」（把握 {o.p:.3f}），与放行字「{value}」不同，不放"
-            if mode == "all" or (mode == "open" and pair in CTX_MODEL_OPEN_PAIRS):
+            if pair in CTX_MODEL_OPEN_PAIRS:
                 return why, None
             return None, "ctx_model_log：" + why.split("：", 1)[1].replace("，不放", "（这对没开放，只记日志不拦）")
     return None, None
