@@ -128,10 +128,10 @@ def test_cli_has_pending_option():
     from guji_manager import cli_close      # close-check 12-26 起不在 cv 的 cli_v2 里（cv #2977），命令归 manager
     root = argparse.ArgumentParser()
     cli_close.add_parser(root.add_subparsers(dest="command"))
-    assert root.parse_args(["close-check", "b", "-w", "/x", "--pending", "x.json"]).pending == "x.json"
-    assert root.parse_args(["close-check", "b", "-w", "/x"]).pending is None
-    assert root.parse_args(["close-check", "b", "-w", "/x", "--pending"]).pending == ""   # 只写 --pending：读中心库
-    assert root.parse_args(["close-check", "b", "-w", "/x", "--pending", "vol04"]).pending == "vol04"
+    assert root.parse_args(["close-check", "b", "--pending", "x.json"]).pending == "x.json"
+    assert root.parse_args(["close-check", "b"]).pending is None
+    assert root.parse_args(["close-check", "b", "--pending"]).pending == ""   # 只写 --pending：读中心库
+    assert root.parse_args(["close-check", "b", "--pending", "vol04"]).pending == "vol04"
 
 
 # ── 待审单改读中心库（GUJI-711）──
@@ -241,5 +241,5 @@ def test_cli_has_strict_cv_option():
     from guji_manager import cli_close      # close-check 12-26 起不在 cv 的 cli_v2 里（cv #2977），命令归 manager
     root = argparse.ArgumentParser()
     cli_close.add_parser(root.add_subparsers(dest="command"))
-    assert root.parse_args(["close-check", "b", "-w", "/x", "--strict-cv"]).strict_cv is True
-    assert root.parse_args(["close-check", "b", "-w", "/x"]).strict_cv is False
+    assert root.parse_args(["close-check", "b", "--strict-cv"]).strict_cv is True
+    assert root.parse_args(["close-check", "b"]).strict_cv is False
