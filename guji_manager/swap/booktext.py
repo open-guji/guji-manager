@@ -519,6 +519,15 @@ def manual_blank_cells(book: str, pages) -> set[str] | None:
     return out
 
 
+def manual_blank_in_scope(manual: set[str], fill_pages) -> set[str]:
+    """页单换包（``--only-pages``）：范围外的页是 restrict_export 从 book-text 现行拼回来的，不是新包的字格，
+    人工钉空位只管范围内的页，不然会把范围外页的旧 □ 顺带删掉（12-27 三国志 13 换 92、190 页删了页外 174:2:9）。fill_pages 为空＝整册。"""
+    if not fill_pages:
+        return manual
+    pg = {int(x) for x in fill_pages}
+    return {a for a in manual if a.split(":")[0].lstrip("-").isdigit() and int(a.split(":")[0]) in pg}
+
+
 def drop_manual_blank(new_char: dict, new_cord: dict | None, manual: set[str]) -> list[tuple[str, str | None]]:
     """新包里落在人工钉空位上的字格从 char／cord 里去掉（**就地改**），返回 [(格, 包里的字)]。
     以图代字格、无法识别字格不动。列去空了记 ``kind: blank``、去掉 ``lead_blank``。旧文本该格在对照表里成「删」：
@@ -3604,6 +3613,7 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if manual is None:
             return {"status": "blocked", "why": f"{book}：读不到本机产物（ProductStore），核不了人工钉空位；"
                                                 f"给 -w 工作区或设 GUJI_WORKSPACE／GUJI_PRODUCTS_DIR 再换包"}
+        manual = manual_blank_in_scope(manual, fill_pages)
         dropped = drop_manual_blank(new_char, None, manual)
         if dropped:
             print(f"   人工钉空位上的字格 {len(dropped)} 个去掉（旧文本按对照表删）：{dropped[:10]}", file=sys.stderr)
