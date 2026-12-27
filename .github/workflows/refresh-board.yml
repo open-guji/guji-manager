@@ -1,0 +1,65 @@
+name: refresh-board
+# 看板待审数全书刷新（GM4，12-27，GM2 要求：不受收单票号闸管）。
+# 由云端定时任务（GM4 每小时 tick，偶数小时）workflow_dispatch 触发，不用 GitHub schedule（本仓 schedule 实测延迟半天）。
+# 做的事：guji-manager progress-sync --fix --pending-only（不带 --book＝所有书；只补落后的册，没变化不写；一张卡都不关），
+#        再给每个有看板的工作区写 job_heartbeat progress-sync-full:<ws>；超 3 小时没心跳由 tick 报警。
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: "只刷这个工作区（空＝所有书）"
+        default: ""
+
+env:
+  GUJI_DATA_SNAPSHOT: "0"
+  GUJI_ACTOR: GM4-refresh
+  GUJI_JOBS_WHO: GM4-refresh
+  GUJI_DATA_URL: https://data.open-guji.com
+
+concurrency:
+  group: refresh-board
+  cancel-in-progress: false
+
+jobs:
+  once:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: guji-manager
+      - uses: actions/checkout@v4
+        with:
+          repository: open-guji/open-guji-cv
+          ref: v0.12.44
+          path: open-guji-cv
+          token: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 装依赖
+        run: pip install -e guji-manager -e open-guji-cv
+      - name: 刷看板待审数
+        env:
+          GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_DATA_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          JOBSDB_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}     # 本仓没有 JOBSDB_TOKEN 密钥；任务库同一 Worker 认 PROD 令牌（同 recompute.yml）
+          ONE_BOOK: ${{ inputs.book }}
+        run: |
+          cd guji-manager
+          args=(--fix --pending-only)
+          [ -n "${{ inputs.book }}" ] && args+=(--book "${{ inputs.book }}")
+          guji-manager progress-sync "${args[@]}" | tee ../refresh.log
+          rc=${PIPESTATUS[0]}
+          python - <<'PY'
+          import os
+          from guji_manager._cv import connect
+          from guji_manager.heartbeat import heartbeat as beat
+          one = os.environ.get("ONE_BOOK") or ""
+          with connect() as conn:
+              wss = [one] if one else sorted({r[0] for r in conn.execute("SELECT DISTINCT book FROM pending_vol_at").fetchall() if r[0]})
+          beat("progress-sync", f"全书刷待审数（refresh-board）：{len(wss)} 个工作区")
+          for ws in wss:
+              beat(f"progress-sync-full:{ws}", "整册刷待审数（refresh-board，每 2 小时）")
+          PY
+          exit $rc
