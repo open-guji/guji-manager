@@ -193,3 +193,22 @@ def test_pack_id_for_alt_col_needs_u(monkeypatch, tmp_path):
     assert H.pack_id_for("01", "215:4:2a", 7, tmp_path) is None               # 账这页不是备选切法：停
     monkeypatch.setattr(H, "_uid_ledger", lambda vol: None)
     assert H.pack_id_for("01", "215:4:2a", None, tmp_path) == "01:215:4:2a"    # 册没账：保持原行为
+
+
+def _pin(level, eid="evt_x", **pl):
+    from types import SimpleNamespace as NS
+    return NS(id=eid, payload={"level": level, "v": "confirm", **pl}, kind="confirm", batch="b", actor="model" if level == "ai" else "user")
+
+
+def test_held_block_human_always_blocks_even_with_from_ev():
+    """人裁（human／reader）的格，重判行带 from_ev 也不盖。"""
+    for lv in ("human", "reader"):
+        assert wenyi_batch.held_block(_pin(lv, "evt_a"), {"from_ev": "evt_a"}) == "SKIP 有人裁"
+
+
+def test_held_block_ai_pin_yields_only_to_its_own_redo():
+    assert wenyi_batch.held_block(None, {}) is None
+    assert wenyi_batch.held_block(_pin("ai", "evt_a"), {"from_ev": "evt_a"}) is None            # 重判：钉就是 from_ev 指的原事件
+    assert wenyi_batch.held_block(_pin("ai", "evt_s", supplement_of="evt_a"), {"from_ev": "evt_a"}) is None   # 补依据事件指回原事件
+    assert wenyi_batch.held_block(_pin("ai", "evt_a"), {}) == "SKIP 已有 AI 钉"                   # 没 from_ev：照旧不盖
+    assert wenyi_batch.held_block(_pin("ai", "evt_b"), {"from_ev": "evt_a"}) == "SKIP 已有 AI 钉"  # 钉是别的 AI 事件：不盖
