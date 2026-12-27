@@ -1,9 +1,11 @@
 name: refresh-board
 # 看板待审数全书刷新（GM4，12-27，GM2 要求：不受收单票号闸管）。
-# 由云端定时任务（GM4 每小时 tick，偶数小时）workflow_dispatch 触发，不用 GitHub schedule（本仓 schedule 实测延迟半天）。
+# 自带 schedule（5 */2），另有 GM4 每小时 tick 备份：最近 2 小时没成功就 workflow_dispatch 补派。超 3 小时没成功由 refresh-board-watch.yml 报警。
 # 做的事：guji-manager progress-sync --fix --pending-only（不带 --book＝所有书；只补落后的册，没变化不写；一张卡都不关），
 #        再给每个有看板的工作区写 job_heartbeat progress-sync-full:<ws>；超 3 小时没心跳由 tick 报警。
 on:
+  schedule:
+    - cron: '5 */2 * * *'   # 每 2 小时（GitHub schedule 在本仓常迟到；GM4 tick 在最近 2 小时没成功时补派，见备份）
   workflow_dispatch:
     inputs:
       book:
