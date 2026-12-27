@@ -691,7 +691,10 @@ def cmd_pending(a) -> int:
             _rb = _restore_blocked(a, ws, store)
             if _rb:
                 sys.exit(_rb)
-            done = [store.restore(r, by=by, why=a.why) for r in a.refs]
+            try:
+                done = [store.restore(r, by=by, why=a.why) for r in a.refs]
+            except P.ReopenRefused as e:
+                sys.exit(f"✗ {e}")
         elif act == "note":
             if len(a.refs) != 2:
                 sys.exit("✗ note 写成：guji pending note <册> <条目或格号> \"说明\"")

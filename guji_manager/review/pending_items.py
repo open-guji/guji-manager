@@ -326,8 +326,13 @@ class ItemStore:
         return out
 
     # ---- 写 ----
-    def put(self, prev: dict | None, *, op: str, by: str = "", why: str = "", at: str | None = None, **fields) -> dict:
-        """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。"""
+    def put(self, prev: dict | None, *, op: str, by: str = "", why: str = "", at: str | None = None, _move: bool = False, **fields) -> dict:
+        """追加一版：prev 的字段＋改动；prev 为 None 是开新条目（fields 要有 id、cell、state、doc）。
+
+        0.8.199 起所有「把卡开起来／重新打开」的写入都经这里查「这格有没有人答过」（reconcile、restore、u_migrate、add 都管到）：
+        新卡或非 open 卡变 open，带 recheck（recheck_intent≠verify_landed），又没有 reopen_reason／reopen_prior／prior（卡面已写明原裁定）
+        时，该格已有用户本人／编辑作答就抛 ReopenRefused（批量调用方捕获，只跳过这一张）。op=machine:doc+reopen、
+        machine:restore-resolved（land.repair_reopened 还原已裁用）放行；``_move=True``＝重切后把同一张卡挪到新格（remap），不是新问，放行。"""
         at = at or now()
         if prev is None and fields.get("u") is None and need_u(self.chapter):
             raise NoUError(f"{self.text_id}/{self.chapter} {fields.get('cell')}：册有字格身份账，开条目没有 u（先 guji db pull --only feedback/uid/ 取账再开（本机没账、中心库有账也拦）／guji uid advance／补 u，不许无 u 写入）")
@@ -349,6 +354,11 @@ class ItemStore:
             # 写入口统一：开着的条目不许留着 review=human（关卡 resolve 写的）——重开卡（pending add --recheck、对账重开、补候选）会被网页当成已裁藏起来
             # （Web 12-24：17 张重开卡被藏）。清回待审，并去掉 resolved_level。
             rec["doc"] = {k: v for k, v in rec["doc"].items() if k != "resolved_level"} | {"review": "pending"}
+        if (rec.get("state") == "open" and not _move and (prev is None or prev.get("state") != "open")
+                and op not in ("machine:doc+reopen", "machine:restore-resolved") and isinstance(rec.get("doc"), dict)):
+            d = rec["doc"]
+            if d.get("recheck") and d.get("recheck_intent") != "verify_landed" and not d.get("prior"):
+                self._guard_reopen(str(rec.get("cell") or ""), d, rec.get("u"), None)
         if why:
             rec["why"] = why
         assert rec.get("state") in STATES, rec.get("state")
@@ -422,7 +432,7 @@ class ItemStore:
     def _guard_reopen(self, cell: str, doc: dict, u, reopen_reason) -> None:
         """要开「请人再问」的复审卡（recheck 且 recheck_intent≠verify_landed）：这格已有用户本人／编辑作答又没写重开理由 → 拒。
         按 书＋册＋u 查；没有 u 的格（册没有身份账）没法查，放行；读不到裁定＝拒（宁缺勿盖）。只核对落没落（verify_landed）不拦。"""
-        if not doc.get("recheck") or doc.get("recheck_intent") == "verify_landed" or reopen_reason or doc.get("reopen_prior"):
+        if not doc.get("recheck") or doc.get("recheck_intent") == "verify_landed" or reopen_reason or doc.get("reopen_reason") or doc.get("reopen_prior"):
             return
         if u is None:
             old = [r.get("u") for r in self.find(cell) if r.get("u") is not None]
@@ -525,7 +535,7 @@ def apply_remap(store: ItemStore, plan: dict, *, by: str = "", why: str = "重�
         for k in REF_BY_CELL_KEYS:      # 整理本字是按旧格号对位取的，格号变了会成邻格的字（汉书 2:1:4 候选排错，12-24）：不带过去，等下一轮按新格重取
             doc.pop(k, None)
         store.put(None, op="open", by=by, why=f"{why}（自 {r['cell']}／{r['id']}）", at=at, id=nid, cell=new, fp="",
-                  state=r["state"], doc=doc, src=f"remap:{r['id']}", u=r["u"])
+                  state=r["state"], doc=doc, src=f"remap:{r['id']}", u=r["u"], _move=True)
         store.put(r, op="close", by=by, why=f"{why}（→ {new}／{nid}）", at=at, state="closed")
         res.append((r["id"], nid, new))
     for r, new in plan["done"]:
@@ -648,10 +658,14 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                                  "why": str(doc.get("why") or doc.get("pending_reason") or "")[:80], "reason": "册有字格身份账，这一格没有 u"})
             continue
         if r is None:
-            new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
-                            cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),
-                            **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}),
-                            **({"box": boxes[cell]} if boxes and boxes.get(cell) else {}))
+            try:
+                new = store.put(None, op="open", by=by, at=at, id=new_id(store.text_id, store.chapter, cell, at, src),
+                                cell=cell, fp=fp, state=want, doc=doc, src=src, **({"u": u} if u is not None else {}),
+                                **({"page_sha": stamps[c.get("cell") or ""]} if stamps and stamps.get(c.get("cell") or "") else {}),
+                                **({"box": boxes[cell]} if boxes and boxes.get(cell) else {}))
+            except ReopenRefused as e:        # 已有人答过又没写重开理由：只跳过这一张并计数
+                out.setdefault("被拦（已有人答过）", []).append(cell)
+                continue
             seen.add(new["id"])
             out["开"].append(cell)
             continue
@@ -723,8 +737,12 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
         if not upd:
             out["不变"] += 1
             continue
-        store.put(r, op="machine:" + "+".join(ops or ["fp"]), by=by, at=at, src=r.get("src") or src,
-                  why=src, **upd)
+        try:
+            store.put(r, op="machine:" + "+".join(ops or ["fp"]), by=by, at=at, src=r.get("src") or src,
+                      why=src, **upd)
+        except ReopenRefused:                  # 已裁的卡要重开，该格已有人答过又没写重开理由：不重开，只计数
+            out.setdefault("被拦（已有人答过）", []).append(cell)
+            continue
         if "doc" in upd:
             out["改"].append(cell)
     if close_missing:
