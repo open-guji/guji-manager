@@ -555,6 +555,29 @@ def _read_cells(path) -> list[dict] | None:
     return out
 
 
+
+def _base_who(v: dict, voter: str, level: str) -> str:
+    if is_owner_vote(v):
+        return "owner"
+    if level == "reader" or is_reader_vote(v):
+        return "reader"
+    if is_member(voter):
+        return "member"
+    return "anon"
+
+
+def vote_prov(v: dict, level: str) -> dict:
+    """网站票／点选事件的 payload.prov（prov/1）。依据通道 human，blind 读票里的盲看标记、没有写 null（不许猜）。"""
+    from . import prov as _prov
+    who = _base_who(v, str(v.get("voter") or ""), level)
+    extra = {"who": who}
+    if v.get("_script"):                  # 脚本代写（整簇点选落字、会员票同步）：who=script，原票的类别放 orig_who（只记类别）；现在没有调用方打这个标记，留作接口
+        extra = {"who": "script", "orig_who": who}
+    blind = v.get("blind") if isinstance(v.get("blind"), bool) else None
+    return _prov.build_prov([_prov.src("human", v.get("char"), indep=True, **extra)], by="human", blind=blind, view="image",
+                            cands=v.get("cands") if isinstance(v.get("cands"), (list, tuple, str)) else None)
+
+
 def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None) -> list[dict]:
     """点名落字的事件（cv 事件信封，同 event_rows 的 target 形状）：id 由（册,u,字,级别,来源,出处）定，重跑同 id 幂等不重复；
     level／by 照点名表记（by＝来源线名）；channel=cell_file；actor 按级别（human→user，ai→model）。"""
@@ -566,6 +589,8 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        from . import prov as _prov
+        p["prov"] = _prov.build_prov([_prov.src("unknown", v["char"], indep=False, backfill=True)], by="model", blind=None, view="none")   # 点名落字：事后点名，不是判定当时的记录（GM3 12-27）
         if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
             p["not_gold"] = True            # 整簇点选不当逐格真值（CV0 12-24 规定；12-27：--cell-file 写入的整簇票原先没带，cf-variant-clicks-1224 共 30 条漏认）
         rev = (source_revs or {}).get(v["_vol"])
@@ -935,6 +960,7 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
              "source": f"网站精校意见（land-web）；意见来源 {voter_tag(v.get('voter'))[:16]}",
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
+        p["prov"] = vote_prov(v, p["level"])
         if v.get("via"):
             for _g in ("grp", "grp_n", "grp_shown"):
                 if v.get(_g) is not None:

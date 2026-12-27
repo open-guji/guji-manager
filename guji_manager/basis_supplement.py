@@ -28,6 +28,25 @@ MEAS_COLS = ("分类器版本", "概率", "核数表")
 OUT_COLS = ("书", "册", "u", "AI字", "basis_class", "结果", "原因", "老事件", "新事件")
 
 
+_CLS_CHANNEL = {BC.WENYI: ("wenyi", True), BC.FIXED: ("fixed_form", True), BC.REF_SAME: ("ref_same", False),
+                BC.MACHINE_SAME: ("machine_top", False), BC.MEASURE: ("glyph_lib", False)}
+
+
+def _basis_prov(cls: str, ai: str, old) -> dict:
+    """补依据事件的 payload.prov（GM3 12-27）：通道按 basis_class 映射，全部 backfill（事后补记，blind 一律 null）；
+    原事件的候选字取原载荷，取不到就不写。用户定口径记 human＋who=owner＋backfill，不编批准消息号。"""
+    from . import prov as _prov
+    pl0 = getattr(old, "payload", None)
+    pl0 = pl0 if isinstance(pl0, dict) else {}
+    cands = ((pl0.get("prov") or {}).get("cands") if isinstance(pl0.get("prov"), dict) else None) or pl0.get("cands")
+    if cls == BC.USER_RULE:
+        src, by = _prov.src("human", ai, indep=True, who="owner", backfill=True), "human"
+    else:
+        k, indep = _CLS_CHANNEL.get(cls, ("unknown", False))
+        src, by = _prov.src(k, ai, indep=indep, backfill=True), "model"
+    return _prov.build_prov([src], by=by, blind=None, view="none", cands=cands if isinstance(cands, (list, tuple, str)) else None)
+
+
 def _vol(v) -> str:
     s = str(v).strip()
     return str(int(s)) if s.isdigit() else s
@@ -404,6 +423,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
     pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
+    pl["prov"] = _basis_prov(cls, ai, old)
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:
