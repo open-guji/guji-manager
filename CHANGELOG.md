@@ -40,6 +40,7 @@
 - import 环（GM4，12-27）：`readback_text` 从 land_web 挪到底层模块 `readback.py`（land_web 原名重导出），collect 的收单读回（C9，636f2c41）改引它，不再 collect→land_web 反指；主环 30→29 个模块，白名单不动。读回行为不变（三国志 01 册真书上：200 格正确全过、故意放 3 个错字抓出 3 条、丢一格账不平）。
 - 资源常数表（GM4 清开关，12-27）：新增 `config/resources.json`＋`guji_manager/resources.py`，14 个「多快多大多久」常数（land 空盘、发站间隔、上传并发、jobs 慢查询/租约/回收/通知/重排、git fetch 超时与空盘）的缺省值只在这一处登记，读口改成 `resources.get(名)`；环境变量 `GUJI_<名>` 仍可临时覆盖，缺省值与改前逐项相同（tests/test_resources.py 钉死）。改变数据判定的开关不放这里。
 - `pending restore` 也过「已有人答过」闸（同 add 的 review/answers 查法）：用户答过非字／无字／切分错／认不出／破损的格不能再放回网站待审，要写 `--reopen-reason`；12-24～26 殿本的自动放行脚本就是靠 withdraw＋restore 把用户答过「无字」的格一遍遍重挂。读库出错也拦。
+- 出题队列（feedback/vis_queue.py）读 `accept_legacy` 改 getattr 缺省 False：cv dev 已退役该开关（c6b6c1c），main merge-run 用 cv dev 时 7 条 glyph_vis 测试因此红；cv v0.12.44 行为不变。
 
 ## [0.8.196] - 2026-12-27
 
