@@ -53,6 +53,17 @@ def test_fallback_matches_cv_facade():
         assert getattr(_cv, name) is getattr(api, name), name
 
 
+def test_cell_detectors_geom_exports_resolve_via_facade():
+    """CV4 阶段1：tall_box_defects 与 SCRATCH_FLAG 经 _cv 走 manager_api 解析并指向 cell_detectors.geom。"""
+    api = pytest.importorskip("open_guji_cv.manager_api")
+    geom = pytest.importorskip("open_guji_cv.steps.cell_detectors.geom")
+    from guji_manager import _cv
+    assert "tall_box_defects" in api.__all__ and "SCRATCH_FLAG" in api.__all__
+    assert _cv.tall_box_defects is geom.tall_box_defects
+    assert _cv.tall_box_defects.__module__ == "open_guji_cv.steps.cell_detectors.geom"
+    assert _cv.SCRATCH_FLAG == geom.SCRATCH_FLAG == "scratch_suspect"
+
+
 def test_local_names_point_to_local_modules():
     """_LOCAL 里的名字必须是本包已有的模块（登记错表＝运行时才报「没有 guji_manager.xxx」，如 11-05 的 feedback.rulings）。"""
     from guji_manager import _cv

@@ -415,6 +415,11 @@ PERF_HOOKS: dict[str, dict] = {
     "open_guji_cv.clustering.ctx_fill": {"methods": {"CtxLM": ("_logp", "sem")}},
     "open_guji_cv.steps.glyph_near": {"methods": {"GlyphNearStep": ("_pass", "_patches", "_cell")}},
     "open_guji_cv.steps.cell_state": {"funcs": ("classify", "detect_page", "alt_page")},
+    # CV4 阶段 1（2026-12-26）：cell_state 拆出纯探测子包 cell_detectors（旧 cv 没这组模块，import 失败就跳过；保留上方旧钩子）
+    "open_guji_cv.steps.cell_detectors.geom": {"funcs": ("page_geom_flags", "seg_box_bad", "foreign_holds",
+                                                         "quality_hold_heads")},
+    "open_guji_cv.steps.cell_detectors.marks": {"funcs": ("_ink_kept", "_occluded", "ink_mark_facts")},
+    "open_guji_cv.steps.cell_detectors.col_flags": {"funcs": ("jiazhu_uneven_spans", "header_formula_lines")},
 }
 _HOOKED = False
 
