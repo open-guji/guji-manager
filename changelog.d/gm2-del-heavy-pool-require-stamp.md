@@ -1,0 +1,1 @@
+- 删环境变量 GUJI_JOBS_HEAVY_POOL（领单早已不分轻重）和 GUJI_JOBS_REQUIRE_STAMP（缺省本来就关）；旧变量还设着就报错并说明新用法。
