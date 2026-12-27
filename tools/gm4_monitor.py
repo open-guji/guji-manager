@@ -28,6 +28,7 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
+    "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -201,6 +202,26 @@ def reopen_on_human_cells(hours=24):
                     by[first[e["u"]]["actor"]] += 1
         emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
              n=len(us), total=len(us), warn=0, query="新开复审卡落在开卡前已有人裁(text_decision human confirm)的格")
+
+
+def ghost_reopen_cards(hours=24):
+    """近 hours 小时里，现行 open、上一行是 resolved／closed／withdrawn、而最后一行只是改内容（补候选、框、戳、备注、机器刷新，
+    不是明确的 add／reopen／restore）的卡数——旧副本合并把已结的卡悄悄写回开着（12-27：殿本 13 张，GM2）。正常应为 0。
+    只读 pending_live（现行行）筛候选，再按册文件逐条看上一行，不整扫 pending_items。"""
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    keep = "('edit','cands','frame','reframe','stamp','restamp','note','ai_notes','u','u-fill')"
+    for ws in WS_ALL:
+        cand = q(f"select src_path, item_id, ver, actor from pending_live where ws='{ws}' and state='open' and at>='{since}' "
+                 f"and (op in {keep} or (op like 'machine:%' and op not like '%reopen%'))")
+        hit, by = 0, collections.Counter()
+        for c in cand:
+            rows = q(f"select state from pending_items where ws='{ws}' and src_path='{c['src_path']}' and item_id='{c['item_id']}' "
+                     f"order by src_line desc limit 2")
+            if len(rows) == 2 and rows[1]["state"] in ("resolved", "closed", "withdrawn"):
+                hit += 1
+                by[c["actor"]] += 1
+        emit("ghost_reopen_cards", hit, "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
+             n=len(cand), total=len(cand), warn=0, query="现行 open、上一行已结、最后一行只是改内容的卡（正常 0）")
 
 
 def recompute_health():
@@ -456,7 +477,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    board_vs_live(); open_no_u(); reopen_on_human_cells(); recompute_health(); bench_stale()
+    board_vs_live(); open_no_u(); reopen_on_human_cells(); ghost_reopen_cards(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()
