@@ -144,6 +144,12 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
+        out += mixed_noreading_rows(ws, ts)
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
         out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
@@ -342,6 +348,44 @@ def mixed_undecidable(rows: list[dict], human: str, text: str) -> bool:
     if not any(human in g and text in g and human != text for g in MIXED_GROUPS):
         return False
     return not any(dc._extra(x).get("reading") for x in rows)
+
+
+def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
+    """用户本人点过、字落在混用字组里、该格所有人裁行都没有 extra.reading 的格（本人最新一条 confirm 为准）：[册, u, 格号, 用户点的字]。
+    这种点选是刻形还是文意判不了，不管点的字和书文是否相同（相同可能只是巧合：用户点「巳」、书文「巳」、上下文却是「戊己」）。"""
+    grp = set("".join(MIXED_GROUPS))
+    by: dict = {}
+    for x in rows:
+        k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
+        if x.get("u") is not None:
+            by.setdefault(k, []).append(x)
+    out = []
+    for (b, u), rs in sorted(by.items(), key=lambda t: (t[0][0], t[0][1])):
+        cf = [x for x in rs if x.get("kind") == "confirm" and x.get("value") and is_owner(x)]
+        if not cf:
+            continue
+        last = max(cf, key=lambda x: str(x.get("ts")))
+        if len(str(last["value"])) == 1 and last["value"] in grp and not any(dc._extra(x).get("reading") for x in rs):
+            out.append([b, u, last.get("cell_key"), last["value"]])
+    return out
+
+
+def mixed_noreading_rows(ws: str, ts: str) -> list[dict]:
+    """USER_MIXED_NO_READING_N：混用字组里用户本人的点选没有 reading（判不了刻形还是文意）。存量，只减不增；不告警。"""
+    from guji_manager.decision_ai_gap import human_tier
+    from guji_manager.decisions_client import DecisionsClient
+    from guji_manager.human_prov import ANON_ALLOW
+    client = DecisionsClient()
+    rows = pull_human_all(client, ws, sleep_s=0.3)
+    seq, more = 0, True
+    while more:                                       # 读者级票里本人的号也算（is_real_human）
+        rs, seq2, more = client.rows_page(ws, since_seq=seq, level="reader")
+        rows += rs
+        seq = max(seq, seq2)
+    own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
+    cells = mixed_noreading(rows, own)
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", len(cells), max(len(cells), 1), "all", "count",
+                    {"cells": cells[:200], "by_book": dict(collections.Counter(c[0] for c in cells))})]
 
 
 def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
