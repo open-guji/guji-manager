@@ -677,6 +677,11 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
             pg["cells"] = [c for c in pg["cells"] if c.get("a") not in gone]
 
 
+def _is_jiazhu_cell(a: str) -> bool:
+    """夹注半格：格号末段以 a／b 结尾（46:3:2b）。"""
+    return bool(a) and a[-1:] in ("a", "b") and a.rsplit(":", 1)[-1][:-1].isdigit()
+
+
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
@@ -879,6 +884,24 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             # 书文是 □、没有生效逐格裁定：包字（含待审首选字）不落，留 □（总管 12-22：有图像佐证也不填，要 AI 确认／人裁才补）
             if new and new != BLANK:
                 rep["keep_blank"].append((a, cur, new, BLANK))
+            x["c"] = BLANK
+            continue
+        if (not strict_blank and _is_jiazhu_cell(a) and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and new and new != BLANK and new != PLACEHOLDER):
+            # 夹注半格 □ 只在有依据时才填（GM3 12-28，普查 2099 格：换包把 □ 直接照包填字、没有同字决定）：依据＝人裁（prot，走下面 resolve）
+            # 或该格最新逐格裁定（ai_hold，不含管线自动放行的）；有裁定就落裁定字。读不到依据按没有。
+            # 没依据：留 □（待审格卡本来开着）；没有开着的卡的另记 blank_no_basis_nocard，由书线补卡。
+            _r = None if old_by_new[a] in hold_auto else (ai_hold or {}).get(old_by_new[a])
+            if _r and len(_r) == 1 and _r not in PLACEHOLDER_SET:
+                if x.get("c") != _r:
+                    x["c"] = _r
+                    x.pop("lacuna", None)
+                    x.pop("guess_c", None)
+                    rep["ruling_land"].append((a, cur, new, _r))
+                continue
+            rep["blank_no_basis"].append((a, cur, new, BLANK))
+            if a not in pending:
+                rep["blank_no_basis_nocard"].append((a, cur, new, BLANK))
             x["c"] = BLANK
             continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
