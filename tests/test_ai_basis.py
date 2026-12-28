@@ -27,9 +27,9 @@ def test_wenyi_payload_values_checked():
 
 
 def test_ref_same_machine_same_and_user_rule():
-    assert A.basis_problem(_p(basis="ref_same", ref="曰", pair_kind="无异字")) is None
+    assert A.basis_problem(_p(basis="ref_same", ref="曰", cand_scores={"曰": 0.9}, pair_kind="无异字")) is None
     assert A.basis_problem(_p(basis="ref_same", ref="日", pair_kind="无异字"))
-    assert A.basis_problem(_p(basis="machine_same", machine="曰", pair_kind="无异字")) is None
+    assert A.basis_problem(_p(basis="machine_same", machine="曰", cand_scores={"曰": 0.9}, pair_kind="无异字")) is None
     assert A.basis_problem(_p(basis="machine_same", machine="日"))
     assert A.basis_problem(_p(basis="user_rule", basis_note="用户口径"))
     assert A.basis_problem(_p(basis="user_rule", basis_note="用户 12-24 口径 cmsg_ab12"))is None
@@ -67,7 +67,7 @@ def test_pair_kind_recomputed_not_trusted():
     assert w and "不符" in w
     assert "混用" in A.basis_problem(_p(basis="ref_same", ref="曰", cand="日曰", cand_scores={"曰": 0.9, "日": 0.9}, pair_kind="混用"))
     assert A.pair_kind("曰", "曰") == "无异字"
-    assert A.basis_problem(_p(basis="ref_same", ref="曰", cand="曰", pair_kind="无异字")) is None
+    assert A.basis_problem(_p(basis="ref_same", ref="曰", cand="曰", cand_scores={"曰": 0.9}, pair_kind="无异字")) is None
     assert "pair_kind" in A.basis_problem(_p(basis="ref_same", ref="曰"))
 
 
@@ -79,7 +79,8 @@ def test_revert_needs_event_ids_and_reason():
 
 def test_pair_kind_competitive_candidates_need_scores():
     base = _p(basis="ref_same", ref="曰", pair_kind="无异字")
-    assert A.basis_problem({**base, "cand": "曰"}) is None                                  # 候选只有它自己
+    assert A.basis_problem({**base, "cand": "曰", "cand_scores": {"曰": 0.99}}) is None            # 候选只有它自己
+    assert "cand_scores" in A.basis_problem({**base, "cand": "曰"})                         # 没分数也不放：看不见竞争字
     assert "cand_scores" in A.basis_problem({**base, "cand": "曰日子"})                      # 有异字候选却没分数：不放
     b2 = _p(basis="ref_same", ref="後", pair_kind="无异字")
     assert A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.5}}) is None   # 分差大：不算竞争

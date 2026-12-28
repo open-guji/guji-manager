@@ -188,8 +188,8 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     claimed = p.get("pair_kind")
     if claimed not in PAIR_KINDS:
         return f"{code} 要带 pair_kind（{'、'.join(PAIR_KINDS)}），现在是 {claimed!r}"
-    if any(c != ch for c in str(p.get("cand") or "")) and not isinstance(p.get("cand_scores"), dict):
-        return f"{code} 带了候选 cand 却没有 cand_scores（候选分数），核不了字对竞争，不放（补记要带前 4 候选分数）"
+    if not isinstance(p.get("cand_scores"), dict):      # 没带候选分数＝看不见竞争字，不能当「无异字」（旧事件 3,700 条没带 cand，闸只看到整理本字／机首自己）
+        return f"{code} 要带 cand_scores（候选前 4 的分数，{{字:分数}}；只有放行字自己也要写），没有就核不了字对竞争，不放"
     pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores")) + str(ref or "") + str(mach or "")
     try:
         real = pair_kind(ch, pool)
