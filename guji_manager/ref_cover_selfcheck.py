@@ -5,8 +5,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from pathlib import Path
+
+
+FETCH_FAILED = "取包失败"      # counts_of 的返回值：下载／解包出错（与「包里真没有 align_ref」分开说）
 
 
 def _pages(rgs, vol):
@@ -29,6 +33,9 @@ def problems(entry: dict, current_labels, counts_of) -> list[str]:
             out.append(f"{vol} 册：登记标签 {pk.get('label')} 不是现行 main 标签")
             continue
         counts = counts_of(vol)
+        if counts == FETCH_FAILED:
+            out.append(f"{vol} 册：取包失败，登记的 {len(want)} 个有参校页没验（不是包里缺识别结果）")
+            continue
         if counts is None:
             out.append(f"{vol} 册：包里没有 align_ref，登记的 {len(want)} 个有参校页验不了")
             continue
@@ -62,7 +69,9 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
                     PK.fetch_products(names[0], root, label=pk["label"], force=True, steps=["align_ref"])
                     cache[vol] = counts_from_products(root, names[0])
                 except Exception:
-                    cache[vol] = None
+                    cache[vol] = FETCH_FAILED
+                finally:
+                    shutil.rmtree(root, ignore_errors=True)      # 逐册取、用完即删（Ops 夜跑 3G 内存／盘上限）；只留各页字数，不留包
             return cache[vol]
         res[ws] = problems(e, lambda v, ws=ws: C.pack_labels_of(ws, v), counts_of)
     return res

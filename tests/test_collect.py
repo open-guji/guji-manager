@@ -1318,3 +1318,5 @@ def test_ref_cover_selfcheck_catches_empty_and_stale_pack():
     assert problems(e, lambda v: ["other"], lambda v: {1: 5, 2: 7})[0].endswith("不是现行 main 标签")
     assert "没有 align_ref" in problems(e, lambda v: ["new"], lambda v: None)[0]
     assert "1 页在包里没有对位字" in problems(e, lambda v: ["new"], lambda v: {1: 5, 2: 0})[0]
+    from guji_manager.ref_cover_selfcheck import FETCH_FAILED
+    assert "取包失败" in problems(e, lambda v: ["new"], lambda v: FETCH_FAILED)[0]
