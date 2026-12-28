@@ -323,3 +323,19 @@ def test_legacy_apply_requires_ticket(capsys, monkeypatch):
     called.clear()
     a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy"])      # 演练
     assert CD.cmd_decision(a) == 0 and called
+
+
+def test_same_report_caches_norm_missing_per_vol():
+    """归一表缺的册，same_report 只试一次（不能每格都重建骨架：12-28 夜跑落地缺口 2400s 超时）。"""
+    from guji_manager import decision_consume as DC
+    from guji_manager.charnorm import NormMissing
+    b = DC.Book.__new__(DC.Book)
+    b._same, b._same_rep, b.norm_missing = {}, {}, {}
+    n = [0]
+
+    def boom(vol):
+        n[0] += 1
+        raise NormMissing("缺")
+    b.same = boom
+    f1 = b.same_report("01"); f2 = b.same_report("01")
+    assert n[0] == 1 and f1 is f2 and f1("甲", "甲") and not f1("甲", "乙") and "01" in b.norm_missing
