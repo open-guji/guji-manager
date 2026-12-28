@@ -62,27 +62,36 @@ def held(ws: str, batch: str | None, level: str | None = "ai", *, vol=None, u=No
 _J = _F.with_name("夹注格AI暂停.txt")
 
 
-def jiazhu_ai_hard_stop() -> bool:
-    """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
-    ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
-    try:
-        return any(ln.strip().lower() == "stop" for ln in _ahd.read_text(_J).splitlines() if not ln.strip().startswith("#"))
-    except OSError:
-        return False
-
-
-def jiazhu_ai_paused() -> bool:
-    """夹注格（a/b）的 AI 级放行是否暂停（GM3 12-22：空上下文下三票照样放行，等 GM3 通知解除）。**缺省暂停**；
-    ``tools/dianjiao/ai_hold/夹注格AI暂停.txt`` 里有一行 ``off``（或 ``解除``）就恢复。land-web 落字、pending-settle 对账关卡
-    都问这一个函数，GM3 解除时只改这个文件。人裁／读者票不受影响。"""
+def jiazhu_ai_mode() -> str:
+    """夹注格（a/b）AI 放行门模式：``open``（off／解除）、``conditional``（conditional／条件：满足格级证据条件即放）、
+    ``stop``（硬停，连点名批与条件放行也不放）、``on``（缺省／其他：只认点名批）。读不到文件按 ``on``（fail-closed）。"""
     try:
         for ln in _ahd.read_text(_J).splitlines():
             t = ln.strip().lower()
-            if t and not t.startswith("#"):
-                return t not in ("off", "解除")      # stop 也算暂停（另见 jiazhu_ai_hard_stop）
+            if not t or t.startswith("#"):
+                continue
+            if t in ("off", "解除"):
+                return "open"
+            if t in ("conditional", "条件"):
+                return "conditional"
+            if t == "stop":
+                return "stop"
+            return "on"
     except OSError:
         pass
-    return True
+    return "on"
+
+
+def jiazhu_ai_hard_stop() -> bool:
+    """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
+    ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
+    return jiazhu_ai_mode() == "stop"
+
+
+def jiazhu_ai_paused() -> bool:
+    """夹注格（a/b）的 AI 级放行是否处于受控模式（``on``／``conditional``／``stop`` 为 True；``off``／``解除`` 为 False）。
+    **缺省暂停**；land-web 落字、pending-settle 对账关卡都问这一个函数。人裁／读者票不受影响。"""
+    return jiazhu_ai_mode() != "open"
 
 
 from .jiazhu_batch_list import (      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
