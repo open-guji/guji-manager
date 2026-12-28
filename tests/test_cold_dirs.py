@@ -317,7 +317,8 @@ def test_prune_blocked_when_disk_too_small_reports_note(tmp_path, monkeypatch):
     out = []
     assert R._prune_data_home(out.append, keep_recent=0) == 0 and d.exists()
     assert any("盘余" in m and "不够备份" in m for m in out)
-    assert "盘会一直满" in R.hb_note("")               # 心跳备注带上，看板上看得到
+    assert "盘会一直满" in R.hb_note("") and "w1" in R.hb_note("")
+    R.PRUNE_NOTE.clear()               # 心跳备注带上，看板上看得到
     assert not (home / ".guji-prune-backup").exists()
 
 
@@ -344,3 +345,23 @@ def test_prune_purges_old_backups(tmp_path, monkeypatch):
     out = []
     R._prune_data_home(out.append, keep_recent=0)
     assert not old.exists()
+
+
+def test_purge_only_timestamp_dirs_and_notes_per_ws(tmp_path, monkeypatch):
+    import os
+    import time
+    R, d, home = _prune_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(R, "_free_gb", lambda: 100.0)
+    bk = home / ".guji-prune-backup" / "w9"
+    old, other = bk / "20261201T000000Z", bk / "keep-me"
+    old.mkdir(parents=True); other.mkdir()
+    t = time.time() - 9 * 86400
+    for q in (old, other):
+        os.utime(q, (t, t))
+    R.PRUNE_NOTE.clear()
+    R.PRUNE_NOTE["blocked-ws"] = "清副本被拦：blocked-ws 盘余不够"
+    R._prune_data_home(lambda m: None, keep_recent=0)
+    assert not old.exists() and other.exists()                          # 只删时间戳目录
+    assert "blocked-ws" in R.hb_note("") and "w1：1 个文件" in R.hb_note("")   # 后一个成功不冲掉前一个被拦的
+    assert "备份目录里还有" in R.hb_note("")
+    R.PRUNE_NOTE.clear()
