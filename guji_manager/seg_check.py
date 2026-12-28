@@ -933,13 +933,16 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
                         rows.append((b, page, col["col"], "JZN", f"{slot} 夹注半格宽 a{d['a']:.0f}／b{d['b']:.0f}"))
             ci = Path(prod) / b / "cell_shrink" / f"p{page:04d}.json"
             cd = Path(prod) / b / "char_decide" / f"p{page:04d}.json"
+            if not cd.exists():   # 旧包（殿本 cv 0.7.x）没有 char_decide，放行与否读 seed_admit（12-28：殿本 21:225:1:2 整格装两个夹注字，因此整册 JZFLAT 命中 0）
+                cd = Path(prod) / b / "seed_admit" / f"p{page:04d}.json"
             if not ci.exists():
                 continue
             try:
                 cs = json.loads(ci.read_text(encoding="utf-8"))["char_index"]["columns"]
                 adm = {}
                 if cd.exists():
-                    for c2 in json.loads(cd.read_text(encoding="utf-8"))["char_decide"]["columns"]:
+                    cdj = json.loads(cd.read_text(encoding="utf-8"))
+                    for c2 in (cdj.get("char_decide") or cdj.get("seed_admit"))["columns"]:
                         for ch in c2.get("chars", []):
                             adm[(c2["col"], ch.get("slot"), ch.get("sub"))] = ch
             except Exception:  # noqa: BLE001
