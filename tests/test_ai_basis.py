@@ -175,3 +175,23 @@ def test_partial_groups_not_released_by_ref_same():
         assert A.basis_problem(p), (ws, a, b)
     # 汉书日曰仍是全局混用；非混用的形近异义不受影响
     assert A.pair_kind("日", "曰", "988g89tszv") == "混用"
+
+
+def test_old_cv_registry_without_book_groups_still_strict(tmp_path, monkeypatch):
+    """GM4 12-28：旧版 cv 登记没有 layer=book 组时，殿本士土不能悄悄放过——manager 自带保底表（config/book_mixed_floor.json）并入。
+    本测试自带固定的旧版登记样例，不依赖本机 cv 版本。"""
+    import json
+    from guji_manager import _cv, cand_gate as CG, ai_basis as A
+    d = tmp_path / "config" / "near_groups"; d.mkdir(parents=True)
+    (d / "wenyi.json").write_text(json.dumps({"groups": {"jys": {"chars": ["己", "已", "巳"], "wenyi_kind": "mixed", "layer": "global"},
+                                                         "wm": {"chars": ["未", "末"], "wenyi_kind": "partial", "layer": "global"}},
+                                              "overrides": [{"book": "全唐文", "group": "ry", "wenyi_kind": "partial"}]}), encoding="utf-8")
+    monkeypatch.setattr(_cv.near_registry_mod, "REPO", tmp_path, raising=False)
+    monkeypatch.setattr(CG, "_MIXED_GROUPS", None); monkeypatch.setattr(CG, "_MIXED_OVERRIDES", []); monkeypatch.setattr(CG, "_BOOK_MIXED", [])
+    try:
+        assert any({"士", "土"} <= g for g in CG.mixed_groups("殿本"))
+        assert A.pair_kind("土", "士", "殿本") == "混用"
+        assert A.pair_kind("土", "士", None) == "混用"
+        assert not any({"士", "土"} <= g for g in CG.mixed_groups("汉书"))        # 书级组只对殿本
+    finally:
+        CG._MIXED_GROUPS = None                                                    # 让后面的测试重读真登记
