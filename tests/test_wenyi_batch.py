@@ -323,3 +323,22 @@ def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
     assert M.main(argv) == 0
     t = out.read_text(encoding="utf-8")
     assert "先有过人裁" in t and "\t論\t" not in t
+
+
+def test_ctx_doubt_noref_and_registered_page():
+    """无参校页（登记 no_ref）不用「邻字和整理本相同率」（坐标猜的参校字会让它得 0.0），改看邻字是不是真字；没登记的维持现状（SGW 12-28）。"""
+    from guji_manager import cand_gate as G
+    from guji_manager.collect import registered_no_ref_page as R
+    real = {j: "天" for j in range(-6, 7) if j}
+    assert not G.ctx_doubt_noref(real)["hold"] and G.ctx_doubt_noref(real)["rate"] == 1.0
+    mostly_ph = {j: ("□" if abs(j) <= 4 else "天") for j in range(-6, 7) if j}
+    assert G.ctx_doubt_noref(mostly_ph)["hold"]                       # 邻字多为占位：照旧不送判
+    assert not G.ctx_doubt_noref({1: "天", 2: "地"})["hold"]            # 可比字数不足不下结论
+    # 登记页判定：全上古文 001 p4–33 无参校；p22 有；没登记的书维持现状
+    assert R("98y4ks162q", "001:10:3:5", today="2026-12-28") and R("98y4ks162q", "001:30:3:5", today="2026-12-28")
+    assert not R("98y4ks162q", "001:22:3:5", today="2026-12-28")
+    assert not R("zzzzzzzzzz", "001:10:3:5", today="2026-12-28")
+    assert not R("98y4ks162q", "001:10:3:5", today="2027-02-01")        # 过期：不当无参校（维持现状）
+    # 正常有整理本的页：用旧的 ctx_doubt，ref 对不上就拦
+    tw = {j: "天" for j in range(-6, 7) if j}
+    assert G.ctx_doubt(tw, ["地"] * 40, 20)["hold"]
