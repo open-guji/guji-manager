@@ -1951,3 +1951,27 @@ def test_merge_zhengwen_stop_held_blank_kept_non_strict():
     import pytest
     with pytest.raises(TypeError):
         bt.merge_chars(mk("□□"), mk("甲乙"), rows, backed_u={})
+
+
+def test_user_own_row_only_counts_for_nonchar_hold():
+    """GM3 12-28：换包保护「用户说非字」固定生效，只认本人作答；别人的会员票／匿名票／读者票不算。"""
+    from guji_manager.owner_ids import member_codes
+    own = "member:" + sorted(member_codes())[0]
+    assert bt._is_user_own_row({"level": "human", "submitted_by": own})
+    assert bt._is_user_own_row({"level": "human", "submitted_by": ""})
+    assert not bt._is_user_own_row({"level": "human", "submitted_by": "member:ZZZZZZZZ"})
+    assert not bt._is_user_own_row({"level": "reader", "submitted_by": "anon:0123456789abcdef"})
+
+
+def test_nonchar_hold_no_env_needed_and_unrec_with_char_kept(monkeypatch):
+    """没有环境开关也拦：本人非字＋新包有字→不填；认不出＋书文有字→保留原字。"""
+    monkeypatch.delenv("GUJI_SWAP_NONCHAR_HOLD", raising=False)
+    old_c, new_c = _char({1: "□東巡"}), _char({1: "山東撫"})
+    rows = bt.cell_table(old_c, _cord({1: "□東巡"}), new_c, _cord({1: "山東撫"}))
+    a0 = bt._chars(old_c)[0][0]
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=False, nonchar={a0}, backed_u={}, held_ruling={})
+    assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "□" and rep["nonchar_keep"]
+    old2, new2 = _char({1: "山東巡"}), _char({1: "山東撫"})
+    rows2 = bt.cell_table(old2, _cord({1: "山東巡"}), new2, _cord({1: "山東撫"}))
+    rep2 = bt.merge_chars(old2, new2, rows2, keep_text=False, nonchar={bt._chars(old2)[2][0]}, backed_u={}, held_ruling={})
+    assert not rep2.get("nonchar_keep")

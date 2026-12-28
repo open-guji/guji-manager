@@ -1156,7 +1156,9 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["ts"] = {by_u[u]: str(r.get("ts") or "") for u, r in best.items() if u in by_u}
         # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
         # （换包里由环境变量 GUJI_SWAP_NONCHAR_HOLD=1 打开，缺省关，验证过再开）
-        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and r["level"] in ("human", "reader")}
+        # 12-28 起固定行为（GM3＋GM4＋GM2，去掉 GUJI_SWAP_NONCHAR_HOLD 开关）：只认用户本人作答——level=human 且不是别的会员／匿名号点的，或提交者在本人名单里；
+        # 别人的读者票、会员票照旧不管（换包照填，保持原行为）。「认不出」类书文有字的格 merge_chars 不动（只拦书文是 □ 的格）
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and _is_user_own_row(r)}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1243,6 +1245,22 @@ def load_fix_list(path: str | None, book: str, vol: int, old_char: dict, ws_id: 
     if hit or miss or held:
         notes.append(f"已确认错字清单 {Path(path).name}：本册 {hit} 格放行改字" + (f"，{miss} 行没对上书文现字（不放行）" if miss else "") + (f"，{held} 行在停落名单页上（不放行）" if held else ""))
     return out, notes, errs
+
+
+def _is_user_own_row(r: dict) -> bool:
+    """用户本人作答的行：提交者全在本人名单里，或是 level=human 且不是网站会员／匿名号点的。别人的读者票、会员票不算。"""
+    sb = [t.strip() for t in str(r.get("submitted_by") or "").split("、") if t.strip()]
+    if sb:
+        from ..owner_ids import member_codes, anon_ids
+        own_m, own_a = member_codes(), anon_ids()
+        def _own(t: str) -> bool:
+            if t.startswith("member:"):
+                return t.split(":", 1)[1] in own_m
+            if t.startswith("anon:"):
+                return t.split(":", 1)[1].lower() in own_a or any(t.split(":", 1)[1].lower().startswith(x[:8]) for x in own_a)
+            return True
+        return all(_own(t) for t in sb)
+    return r.get("level") == "human"
 
 
 def _is_member_row(r: dict) -> bool:
@@ -2695,7 +2713,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except Exception as e_:  # noqa: BLE001
             notes.append(f"圈号错位疑扫描没做成（{type(e_).__name__}: {str(e_)[:80]}），换包不据此拦")
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
-                        (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
+                        (hold_report.get("nonchar") or frozenset()),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
