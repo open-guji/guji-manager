@@ -140,6 +140,7 @@ def test_nochar_choices():
     assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
     assert L.same_ruling({"v": "unrec", "shape": ""}, _v(choice="unrec", char=""))   # 读者票行存 kind=unrec，载荷是 figure：同一回事（MJ 12-28 u3927）
     assert not L.same_ruling({"v": "confirm", "shape": "宂"}, _v(choice="unrec", char=""))
+    assert not L.same_ruling({"v": "not_a_char", "shape": ""}, _v(choice="unrec", char=""))   # 认不出≠非字：不会把认不出当成已有的非字裁定
 
 
 def test_vote_without_u_takes_item_u(monkeypatch):

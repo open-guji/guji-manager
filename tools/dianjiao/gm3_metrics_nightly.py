@@ -755,7 +755,7 @@ def user_nochar_cells(rows: list[dict], is_owner, text_of, placeholder: bool = F
             continue
         if t is None or t in _PLACEHOLDERS:
             continue
-        out.append([b, u, last.get("cell_key"), kind, t])
+        out.append([b, u, last.get("cell_key"), kind, t, str(last.get("ts"))[:10], str(last.get("submitted_by") or "")[:12]])
     return out
 
 
@@ -784,10 +784,10 @@ def user_nochar_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Pa
         return None if c is None else c.get("c")
     cells = user_nochar_cells(rows, own, text_of)
     ph = user_nochar_cells(rows, own, text_of, placeholder=True)
-    keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
+    keys = sorted(f"{c[0]}:{c[1]}" for c in cells if c[3] in ("非字", "破损"))     # 告警只看明确裁定（非字／破损）；「认不出」按 CV0 12-24 不算人裁无字，字可以留，只计存量
     new, base = 0, False
     if state is not None:
-        pf = Path(state) / f"{ws}.user_nochar.json"
+        pf = Path(state) / f"{ws}.user_nochar_clear.json"
         base = not pf.exists()
         if pf.exists():
             try:
@@ -798,7 +798,7 @@ def user_nochar_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Pa
     by_kind = dict(collections.Counter(c[3] for c in cells))
     R = lambda m, val, d: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(len(cells), 1), "all", "count", d)  # noqa: E731
     return [R("USER_NOCHAR_TEXT_PLACEHOLDER_N", len(ph), {"by_kind": dict(collections.Counter(c[3] for c in ph)), "cells": ph[:200], "note": "用户本人最后一票不是字、书文是 ▣／〓（不是 □）；存量，不告警"}),
-            R("USER_NOCHAR_TEXT_HAS_CHAR_N", len(cells), {"by_kind": by_kind, "cells": cells[:200], "note": "用户本人最后一票不是字、书文仍是字"}),
+            R("USER_NOCHAR_TEXT_HAS_CHAR_N", len(cells), {"by_kind": by_kind, "cells": cells[:200], "note": "用户本人最后一票不是字、书文仍是字；告警 NEW_N 只看非字／破损，认不出只计存量"}),
             (R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", new, {}) if not base
              else R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
 
