@@ -1,1 +1,0 @@
-- `guji job selfcheck` 新增 cv 目录检查：venv 实际 import 的 cv 检出不是种子目录（/opt/guji-cv-seed）就算没过（cc-C-9 装机装错目录，自动合并 dev 后单用了 dev 版 cv）。

@@ -2,6 +2,30 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.202] - 2026-12-28
+
+> 发版说明（GM2）：0.8.202 ＝ 0.8.201（main 03b5e1cd）＋逐笔摘取的提交（不是 dev 头）。带了：性质模型 P3（出单自检阈值、写库锁表、换包保留书文、doctor、seg_check 旗、WENYI_BOOK_NAMES 改读书性质）、页型决定出字落字、收单／对账结案按落进书文后的字逐字比（手挂卡有新人裁可结、不关手挂卡）、open_blank_cards 逐册推库＋册名同源、读决定按册号各写法找、执行机认 venv 实际 import 的 cv 目录（_seed／selfcheck，对不上停）、central_wsid 先认 -w 标记、写入闸文意放行必带 ref／machine 载荷、归一表该有读不到就停这一册（含落字入口 land_text／swap／collect）、退回前后「有字→□ 且无卡」检查、环白名单加 review.settle_sync（下版拆出后删这行）、新克隆自动装推前钩子。
+> 未带（排 0.8.203）：写库锁一组（eec16154 删 write_window、7034aa44、ac696843、5f091bcd、cc35e0e6）连清开关链、换包 □ 补丁 2deb9206＋5ae85463、参校登记重绑 662eda56＋55953860 与 gm3-ref-label-v3、54bf3b6a／2d562b68／8600237a（退回换包 □ 检查，摘取要手改逻辑）。
+> 必读：执行机装机核对要装在管线 venv 里的 cv 与种子目录一致，否则 selfcheck／runner 停；上线后派单机、自领机各验一张再提最低版本。
+
+- 开卡／复审查「有没有人答过」认中心库工作区：先看 -w 工作区根的 `.central.json`，没有再看数据目录 `~/.guji-data/main/<ws>`；两处都有但不一致报错停；都没有才报「认不出中心库工作区」（查重不跳过）。`review.answers.central_wsid`，cli_pending 五处与 ItemStore 共用。（GM2 12-28，ZM 报）
+收单与对账结案「书文现字＝人裁字」改按**落进书文后的字**逐字比（`codepoint_canon.lands_as`／`text_matches_ruling`），不再用 same() 折叠、也不拿裁定原字比：用户定过全书归一的对（別→别）人裁写进书文是「别」，现在能结案；装／裝 不在 force_pairs 仍不结。收单 `batch_close_cells`、`settle_sync` 的复审卡「票字＝书文」规则与 `ai_check` 三处共用；归一表按册严格读，读不到就停（不当空表）。手挂卡（src 为 human:/script:）收单只在「开卡之后有新的人裁、其字与书文一致」时才关（`hand_cards_closable`），开卡之前的旧裁定不关。
+收单（collect）落完后结案的格，要书文现字与人裁字逐字相同才结（`batch_close_cells`），不再按异体折叠：史記 34 的 97:6:20b／97:8:1a 11-15 人裁「装」、12-17 AI 已改「裝」，same() 把两字折成同字，卡被「早先人裁已落文本」关掉。此前一笔（d844d707c）另让「早先人裁已落文本」自动结案跳过手挂卡（src 为 human:／script:）。
+收单（collect）自动结案「早先人裁已落文本」不再关手挂卡（src 以 human:／script: 开头，同对账的 HAND_SRC）：这类卡是有人特意开来请人再选的。12-27 09:38Z 史記 34 的 97:6:20b、97:8:1a 和殿本 6 张手挂卡（12:24:8:19、16:142:5:17、19:75:5:21、38:173:9:6、38:84:7:11、39:48:3:5）就是这样被关的，复审卡之外此前没有这道保护。
+- `open_blank_cards --apply` 改成一册一册做：本册加卡→取包算候选→推库→下一册，每册打一行进度；中途停掉不再整批白做。（GM2 12-28）
+- `open_blank_cards` 册名只认拉待审清单时实际用的那个（books/<名>.yaml、清单文件、pending／products／db 命令同一个名；1／01／001 都测），不再「建 04.yaml 却找 4.yaml」；有一处开卡失败整体报错退出（SystemExit，已推库的册不受影响）。（GM2 12-28）
+- 读中心库决定表的几处原先按册名精确比（book = '01'），库里同册另一写法（'001'）的旧行读不到：ruling_void、item_reframe、lacuna_fill_plan、uid.archive_ready、`guji decision` 现在按册号认（volkey.spellings／iter_book）。decision_consume、land_web、uid 账读口原来就认。
+- 执行机：切 cv、核对 cv、准备脚本（含语料校验）一律认「管线 venv 实际 import 的那份 cv 检出」，不再只认 /opt/guji-cv-seed，也不用 runner 进程自己的 cv（两者可不同，cc-C-17）。cc-C-9 的 venv 装了 /home/user/open-guji-cv，之前只切种子仓，管线和语料校验读 dev（#32297、#32215）；对不上 verify_cv 报两个提交号并停。
+- `guji job selfcheck` 新增 cv 目录检查：venv 实际 import 的 cv 检出不是种子目录（/opt/guji-cv-seed）就算没过（cc-C-9 装机装错目录，自动合并 dev 后单用了 dev 版 cv）。
+测试环境整理（GM2 12-28）：①跑测试时发现新克隆的仓库没装推前钩子（pre-push 的 import 环检查）就自动装上（只在没有 pre-push、没设 core.hooksPath 时写，不改个人钩子；CI 里不装）；②要本机盘余量 ≥10 GiB 的 4 条测试（test_cli_ops_snap 2、swap precheck、land alt_cards）加 needs_disk 标记，余量不足时跳过并写明原因，不再让环境红混进真红。
+- 写入闸：文意放行（basis 以 wenyi 开头）事件必须带整理本字（ref）和机器首选（machine／lib1）键，缺了不放（`no_cand_ok` 豁免除外）：异体写法拦要靠这些载荷，缺了以后也查不了（汉书 3,022 行文意放行只有 215 行带载荷）。（GM2 12-28，进 0.8.202）
+- 新命令 `python3 -m guji_manager.ops.blank_regress`：两个 book-text 提交之间「有字→□ 且没开着的卡」的格，有就返回 1 并出可交书线的清单；退回／撤换包前后各跑一次。
+- 书性质驱动迁移（GM3 12-28，行为不变，新旧对拍 0 差异）：写库锁文件表 write_lock.LOCKS、换包「书文有字就不改」KEEP_TEXT_BOOKS、swap doctor 数据目录严格度（原写死殿本）改读书性质 write.lock_doc／swap.keep_text／write.lock → 行为 write.lock_doc／swap.keep_text／doctor.datadir_strict。
+- 书性质驱动迁移（续，GM3 12-28，行为不变）：seg_check 只当提示的旗 BOOK_HINT_FLAGS（史記 BLOCK）改读书性质 seg.hint_flags；workspace.yaml seg_check.hint_flags 仍优先。
+- 书性质驱动迁移（续，GM3 12-28）：collect.WENYI_BOOK_NAMES 改读书性质 wenyi.registry_name（四本，取值不变）；写库锁检查在书性质表读不到时从严拦下（退出码 1；--waive lock_waive 可越过），不再「出错不拦」。
+- 性质模型 P3 第一步：出单切分自检的书级阈值（SELFCHECK_BOOKS）不再写书 id，改由书性质 set.group 推出（文淵閣本写本 0.2／不查带框，武英殿刻本 0.0／查带框），13 本书迁移前后逐书全等；删 config/seg_selfcheck_books.json；新增 CI：config/ 下按书 id 登记的名单文件只许减少（PATCH）。
+- 性质模型 P3 B1：超宽窗只读提示整册不报的书（原 cut_conservation.json skip_books 汉书、史記）改由书性质 layout.col_width_uneven 推出，12 个 id（含未登记书）迁移前后全等；删该配置项（PATCH）。
+
 ## [0.8.201] - 2026-12-28
 
 > 发版说明（GM2）：0.8.201 ＝ 0.8.200（main 88c263f6）＋ 6 笔急修（按 dev 顺序：08e49253、f8499931、b1977437、85e7a6b9、5d623e1b、8b3c4f6c），只收紧：文意判字的闸没拦同字异体对（例如用「候」替「𠋫」）。wenyi-batch 的 gate 与 finish、majority、写入闸共用同一个「异体写法拦」函数；混用字组（已巳等）、本书码位表已归一的对（別↔别：殿本有表放、无表拦）、登记 scope 外的书不误拦；scope 只用书名，ws 经 WENYI_BOOK_NAMES 转。不带别的；原 0.8.201 清单顺延 0.8.202。

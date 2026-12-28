@@ -1,3 +1,0 @@
-- 书性质驱动迁移（GM3 12-28，行为不变，新旧对拍 0 差异）：写库锁文件表 write_lock.LOCKS、换包「书文有字就不改」KEEP_TEXT_BOOKS、swap doctor 数据目录严格度（原写死殿本）改读书性质 write.lock_doc／swap.keep_text／write.lock → 行为 write.lock_doc／swap.keep_text／doctor.datadir_strict。
-- 书性质驱动迁移（续，GM3 12-28，行为不变）：seg_check 只当提示的旗 BOOK_HINT_FLAGS（史記 BLOCK）改读书性质 seg.hint_flags；workspace.yaml seg_check.hint_flags 仍优先。
-- 书性质驱动迁移（续，GM3 12-28）：collect.WENYI_BOOK_NAMES 改读书性质 wenyi.registry_name（四本，取值不变）；写库锁检查在书性质表读不到时从严拦下（退出码 1；--waive lock_waive 可越过），不再「出错不拦」。
