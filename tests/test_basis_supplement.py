@@ -574,3 +574,9 @@ def test_later_event_with_other_char_blocks_supplement():
     same = _ai(shape="高", seq=9).model_copy(update={"ts": "2026-12-27T00:00:00Z"})      # 更晚但同字：不挡
     r, why, _, plan = one(_row(), [_ai(), same], Ctx())
     assert "更晚" not in why
+
+
+def test_later_event_without_shape_blocks_supplement():
+    nos = _ai(shape="", seq=9).model_copy(update={"ts": "2026-12-27T00:00:00Z"})
+    r, why, _, plan = one(_row(), [_ai(), nos], Ctx())
+    assert r == "跳过" and plan is None and "更晚" in why

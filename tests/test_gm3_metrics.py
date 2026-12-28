@@ -241,3 +241,14 @@ def test_cand_missing_rate_only_new_releases_stock_listed_apart():
     stock = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_STOCK")][0]
     assert rate["n"] == 4 and rate["value"] == 0.25          # 只算 12-28 起的新放行：4 条缺 1
     assert stock["value"] == 10 and stock["n"] == 10          # 存量 10 条全缺，单列出数
+
+
+def test_supplement_events_not_counted_as_new_releases():
+    """补依据／补记事件（extra.supplement_of）是给老放行再记一条，不算新放行，不进缺失率分子分母（12-28 殿本 91 条）。"""
+    base = {"kind": "confirm", "level": "ai", "ts": "2026-12-28T08:00:00Z", "value": "甲"}
+    rows = [dict(base, u=1, cell_key="1:1:1:1", extra={"batch": "b", "machine": "甲"}),
+            dict(base, u=2, cell_key="1:2:1:1", extra={"batch": "b~basis", "supplement_of": "evt_x"}),
+            dict(base, u=3, cell_key="1:3:1:1", extra={"batch": "b~basis", "supplement_of": "evt_y"})]
+    out = M.release_quality("w", rows, set(), "2026-12-28T09:00:00Z")
+    rate = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_RATE") and x["window"] == "all"][0]
+    assert rate["n"] == 1 and rate["value"] == 0.0

@@ -358,10 +358,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     old = ais[-1]
     op = old.payload or {}
     # 补记是一条时间为现在的新事件：同格若有比老事件更晚、字不同的任何裁定事件，补记会变成最新、把字翻回旧字（GM4 12-28 复核）→ 跳过并报
-    later = [e for e in mine if e is not old and str(e.ts) > str(old.ts) and (e.payload or {}).get("shape") not in (None, "", ai)]
+    later = [e for e in mine if e is not old and str(e.ts) > str(old.ts) and (e.payload or {}).get("shape") != ai]      # 没有字形值的更晚事件（跳过、图形类）也算：不知道它定了什么，不补（GM4 1907）
     if later:
         e0 = later[-1]
-        return "跳过", f"同格有比老事件更晚、字不同的裁定事件（「{(e0.payload or {}).get('shape')}」，{e0.id}），补记会变成最新而把字翻回「{ai}」，不补，请书线核", old.id, None
+        return "跳过", f"同格有比老事件更晚、字不同或无字形值的裁定事件（「{(e0.payload or {}).get('shape') or '无字形值'}」，{e0.id}），补记会变成最新而把字翻回「{ai}」，不补，请书线核", old.id, None
     key_from = None
     if cls == BC.WENYI and op.get("basis_class") == BC.WENYI and op.get("supplement_of") and not op.get("cand_scores"):
         return _scores_only_plan(row, old, op, ai, vol, u, ctx, central_ai)

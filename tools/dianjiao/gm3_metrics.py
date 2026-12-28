@@ -164,6 +164,9 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
         for r in rs:        # 12-28 GM3：缺记录率「全书」窗口只算 NEW_RELEASE_SINCE 起的新放行；之前的存量单列出数（RELEASE_CAND_MISSING_STOCK，INFO_ONLY，不报警）
+            if _extra(r).get("supplement_of"):     # 补依据／补记事件是给老放行再记一条，不是新放行；老事件已按自己的时间算，不重复计（12-28 殿本 91 条「缺候选」全是这类）
+                tot["supplement_skipped"] += 1
+                continue
             fresh = str(r.get("ts") or "") >= NEW_RELEASE_SINCE
             tot["new_rows" if fresh else "stock_rows"] += 1
             if not _ctx_chars(r):
