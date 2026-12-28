@@ -8,6 +8,16 @@ from guji_manager.review import settle_sync as S
 
 S_real_gate = S._pack_gate_why      # 模块导入时的真函数；autouse 夹具会把 S._pack_gate_why 换成放行
 
+import pytest as _pytest_gate
+
+
+@_pytest_gate.fixture(autouse=True)
+def _close_rule_live(monkeypatch):
+    """硬闸（CLOSE_RULE_LIVE）本身另有测试；这个文件测的是真关逻辑，先放开。"""
+    from guji_manager.review import settle_sync as _S
+    monkeypatch.setattr(_S, "CLOSE_RULE_LIVE", True)
+
+
 
 
 @pytest.fixture(autouse=True)

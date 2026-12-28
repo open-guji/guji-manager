@@ -32,3 +32,12 @@ def test_basis_checker_unreadable_db_returns_none(tmp_path, monkeypatch, capsys)
         r["u"] = None
     f = basis_checker(tmp_path, tmp_path, "tx", "01", st)
     assert f is not None and not any(f(r) for r in st.items.values())
+
+
+def test_settle_apply_refused_until_new_close_rule_live(monkeypatch):
+    """协调者 12-28：新关卡规则上线（0.8.208）前，pending-settle --apply 默认拒绝真关；只演练不受影响。"""
+    import pytest
+    from guji_manager.review import settle_sync as S
+    assert S.CLOSE_RULE_LIVE is False
+    with pytest.raises(RuntimeError, match="新关卡规则未上"):
+        S.sync_workspace(None, "ws", None, apply=True)

@@ -7,6 +7,16 @@ import pytest
 
 from guji_manager import cli_settle as CS
 
+import pytest as _pytest_gate
+
+
+@_pytest_gate.fixture(autouse=True)
+def _close_rule_live(monkeypatch):
+    """硬闸（CLOSE_RULE_LIVE）本身另有测试；这个文件测的是真关逻辑，先放开。"""
+    from guji_manager.review import settle_sync as _S
+    monkeypatch.setattr(_S, "CLOSE_RULE_LIVE", True)
+
+
 
 
 @pytest.fixture(autouse=True)

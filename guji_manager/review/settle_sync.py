@@ -999,12 +999,20 @@ def _tpg_days(ws, vol, items) -> int | None:
     return _g.hold_days(ws, vol, [h.get("at") or "" for it in items for h in (it.get("_hist") or [])[:1]])
 
 
+#: 对账真关（pending-settle --apply）的硬闸（协调者 12-28 令）：新关卡规则（只认本人单点／AI 级要第二依据／暂缓批整格不关）随 0.8.208 上线前，
+#: 本版本起一律拒绝真关；0.8.208 把它改成 True（旧版本仍能跑，所以这里同时在命令行入口拒一次）。只演练不受影响。
+CLOSE_RULE_LIVE = False
+CLOSE_RULE_REFUSAL = "✗ 对账真关（--apply）已拒绝：新关卡规则未上（0.8.208 才放开）。旧规则会拿任何落定事件关卡，12-28 误关过 230 多张。只演练（不加 --apply）照常。"
+
+
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
                    only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
     `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。
     过滤（GM4 12-23，所有书通用）：``only_cells``（格号 ``页:列:格``，不带册前缀）、``only_vols``（册，如 04）只对账这些开着条目；
     ``only_batch``：只收「落定它的事件 id 含这个批次名」的（事件 id 形如 evt_<批>_NNN）。给了任一过滤，挂起／清除不结案标记也只碰过滤内的条目。"""
+    if apply and not CLOSE_RULE_LIVE:
+        raise RuntimeError(CLOSE_RULE_REFUSAL)
     stores = []
     skipped: list[str] = []
     for f in pending_files(data, skipped):
