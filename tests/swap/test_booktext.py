@@ -32,10 +32,20 @@ def test_cell_table_insert_shifts_numbers():
     assert bt.table_counts(rows)["对上但改字"] == 0
 
 
+class _AllAdmitted:
+    """测试用：包里每格都 admit=true（正文 □ 的机器放行依据全给）。"""
+    def __contains__(self, _):
+        return True
+
+
+ALL_ADMITTED = _AllAdmitted()
+
+
 def _legacy_merge(*a, **k):
     """12-22 前的口径（机器改字默认放行）：keep_text=False，只给 resolve 层行为的老测试用。"""
     k.setdefault("keep_text", False)
     k.setdefault("backed_u", {})
+    k.setdefault("machine_admit", ALL_ADMITTED)
     return bt.merge_chars(*a, **k)
 
 
@@ -155,7 +165,7 @@ def test_ledger_same_key_when_old_cord_had_no_box():
 def test_merge_keeps_human_and_flags_conflict():
     old_c, new_c = _char({1: "方苞在"}), _char({1: "方芭在"})
     rows = bt.cell_table(old_c, _cord({1: "方苞在"}), new_c, _cord({1: "方芭在"}))
-    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "苞"}, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "苞"}, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "方苞在"
     assert rep["protected_conflict"] == [("1:1:2", "苞", "芭", "苞")]
     assert bt.ledger_check(new_c, {"1:1:2": "苞"}) == []
@@ -317,7 +327,7 @@ def test_merge_keeps_current_codepoint_when_only_norm_differs():
     same = CharNorm({"宮": "宫", "步": "歩"}).same
     old_c, new_c = _char({1: "宫歩東"}), _char({1: "宮步東"})
     rows = bt.cell_table(old_c, _cord({1: "宫歩東"}), new_c, _cord({1: "宮步東"}))
-    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "步"}, same=same, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "步"}, same=same, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "宫歩東"
 
 
@@ -387,13 +397,13 @@ def test_merge_fig_cell_and_placeholder_take_new_blank():
     old_c, new_c = _char({1: "甲〓乙〓丙"}), _char({1: "甲□乙□丙"})
     new_c["pages"][0]["columns"][0]["cells"][1]["fig"] = {"alt": "篆字"}
     rows = bt.cell_table(old_c, _cord({1: "甲〓乙〓丙"}), new_c, _cord({1: "甲□乙□丙"}))
-    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "𦱪"}, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "𦱪"}, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "甲□乙□丙"
     assert [r[0] for r in rep["fig_blank"]] == ["1:1:2"] and [r[0] for r in rep["placeholder_to_blank"]] == ["1:1:4"]
     assert bt.blanked_cells(rep) == {"1:1:2", "1:1:4"}
     # 旧字是真字、新包 □（不是图片格）：照旧留现字（RETURN_TO_BLANK）
     old2, new2 = _char({1: "甲乙"}), _char({1: "甲□"})
-    bt.merge_chars(old2, new2, bt.cell_table(old2, _cord({1: "甲乙"}), new2, _cord({1: "甲□"})), backed_u={})
+    bt.merge_chars(old2, new2, bt.cell_table(old2, _cord({1: "甲乙"}), new2, _cord({1: "甲□"})), backed_u={}, machine_admit=ALL_ADMITTED)
     assert new2["pages"][0]["columns"][0]["cells"][1]["c"] == "乙"
 
 
@@ -430,7 +440,7 @@ def test_sync_check_chars_heading_multi_and_review():
 def test_unk_blank_cell_counts_as_blanked():
     old_c, new_c = _char({1: "甲〓"}), _char({1: "甲□"})
     new_c["pages"][0]["columns"][0]["cells"][1]["unk"] = "木"
-    rep = bt.merge_chars(old_c, new_c, bt.cell_table(old_c, _cord({1: "甲〓"}), new_c, _cord({1: "甲□"})), backed_u={})
+    rep = bt.merge_chars(old_c, new_c, bt.cell_table(old_c, _cord({1: "甲〓"}), new_c, _cord({1: "甲□"})), backed_u={}, machine_admit=ALL_ADMITTED)
     assert "placeholder_to_blank" not in rep and bt.blanked_cells(rep) == {"1:1:2"}
 
 
@@ -510,18 +520,18 @@ def test_merge_blank_seat_returns_to_blank_but_not_lacuna_or_human():
     cord = _cord({1: "隧前小申嚴"})
     seats = bt.blank_seat_cells(_seat_cord({1: "□□□申□"}, {1: [1, 2, 3]}))
     rows = bt.cell_table(old_c, cord, new_c, _cord({1: "□□□申□"}))
-    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "前"}, blank_seats=seats, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "前"}, blank_seats=seats, backed_u={}, machine_admit=ALL_ADMITTED)
     got = "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
     assert got == "□前□申嚴"
     assert [r[0] for r in rep["blank_seat"]] == ["1:1:1", "1:1:3"]
     assert [r[0] for r in rep["return_to_blank"]] == ["1:1:5"]          # 真阙文仍保留现字、进复审
     assert {"1:1:1", "1:1:3"} <= bt.blanked_cells(rep)                  # 标点 pre_char／专名 text 要跟改
     new2 = _char({1: "□□□申□"})
-    rep2 = bt.merge_chars(old_c, new2, rows, pending={"1:1:1"}, blank_seats=seats, backed_u={})
+    rep2 = bt.merge_chars(old_c, new2, rows, pending={"1:1:1"}, blank_seats=seats, backed_u={}, machine_admit=ALL_ADMITTED)
     assert new2["pages"][0]["columns"][0]["cells"][0]["c"] == "隧"     # 待审还开着：不动
     assert [r[0] for r in rep2["blank_seat"]] == ["1:1:2", "1:1:3"]
     new3 = _char({1: "□□□申□"})
-    rep3 = bt.merge_chars(old_c, new3, rows, backed_u={})                            # 不给空位：旧行为，逐格 return_to_blank
+    rep3 = bt.merge_chars(old_c, new3, rows, backed_u={}, machine_admit=ALL_ADMITTED)                            # 不给空位：旧行为，逐格 return_to_blank
     assert "".join(x["c"] for x in new3["pages"][0]["columns"][0]["cells"]) == "隧前小申嚴" and "blank_seat" not in rep3
 
 
@@ -864,23 +874,23 @@ def test_merge_canon_new_pack_chars_by_book_codepoints():
     # 新增格（旧无）：新包 戶→戸
     old_c, new_c = _char({1: "甲"}), _char({1: "甲戶"})
     rows = bt.cell_table(old_c, _cord({1: "甲"}), new_c, _cord({1: "甲戶"}))
-    bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "甲戸"
     # new_admit（旧 □）＋表外字不动
     old_c, new_c = _char({1: "□□"}), _char({1: "侶東"})
     rows = bt.cell_table(old_c, _cord({1: "□□"}), new_c, _cord({1: "侶東"}))
-    rep = bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "侣東"
     assert rep["canon_new"]
     # 人裁保护格：人裁 戶 不被改
     old_c, new_c = _char({1: "戶"}), _char({1: "戶"})
     rows = bt.cell_table(old_c, _cord({1: "戶"}), new_c, _cord({1: "戶"}))
-    bt.merge_chars(old_c, new_c, rows, protected={"1:1:1": "戶"}, norm=norm, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:1": "戶"}, norm=norm, backed_u={}, machine_admit=ALL_ADMITTED)
     assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戶"
     # 旧 戸、新包 戶、无人裁：仍是 戸（归一同字，不改）
     old_c, new_c = _char({1: "戸"}), _char({1: "戶"})
     rows = bt.cell_table(old_c, _cord({1: "戸"}), new_c, _cord({1: "戶"}))
-    bt.merge_chars(old_c, new_c, rows, same=norm.same, norm=norm, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, same=norm.same, norm=norm, backed_u={}, machine_admit=ALL_ADMITTED)
     assert new_c["pages"][0]["columns"][0]["cells"][0]["c"] == "戸"
 
 
@@ -890,7 +900,7 @@ def test_canon_new_then_entity_text_follows():
     norm = CharNorm({"戶": "戸"})
     old_c, new_c = _char({1: "宜□"}), _char({1: "宜戶"})
     rows = bt.cell_table(old_c, _cord({1: "宜□"}), new_c, _cord({1: "宜戶"}))
-    bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, norm=norm, backed_u={}, machine_admit=ALL_ADMITTED)
     ent = {"entities": [{"id": "e1", "text": "宜□", "anchor": {"start": "1:1:1", "end": "1:1:2"},
                          "target": {"targets": [{"part": "宜"}, {"part": "□"}]}}]}
     out = bt.refresh_entity_placeholders(ent, new_c)
@@ -906,7 +916,7 @@ def _qtw_norm():
 def _swap_cells(txt_new, protected=None, norm=None):
     old_c, new_c = _char({1: "□" * len(txt_new)}), _char({1: txt_new})
     rows = bt.cell_table(old_c, _cord({1: "□" * len(txt_new)}), new_c, _cord({1: txt_new}))
-    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=_qtw_norm() if norm is None else norm, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, protected=protected, norm=_qtw_norm() if norm is None else norm, backed_u={}, machine_admit=ALL_ADMITTED)
     return "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"])
 
 
@@ -951,16 +961,16 @@ def test_merge_ai_hold_keeps_landed_ai_char_against_older_pack():
     """史記 42 u2874：AI 裁定「淨」已落，12-21 换包用比裁定更早的包（净）改回去。ai_hold 命中时现字保持；人裁仍最高；无裁定照旧采纳。"""
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
     rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
-    rep = bt.merge_chars(old_c, new_c, rows, ai_hold={"1:1:2": "淨"}, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, ai_hold={"1:1:2": "淨"}, backed_u={}, machine_admit=ALL_ADMITTED)
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨" and rep["ai_hold"]
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
-    bt.merge_chars(old_c, new_c, rows, keep_text=False, backed_u={})                  # 旧口径：没有裁定机器改字放行
+    bt.merge_chars(old_c, new_c, rows, keep_text=False, backed_u={}, machine_admit=ALL_ADMITTED)                  # 旧口径：没有裁定机器改字放行
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
-    bt.merge_chars(old_c, new_c, rows, backed_u={})                                   # 12-22 起全书：无裁定的实字不改
+    bt.merge_chars(old_c, new_c, rows, backed_u={}, machine_admit=ALL_ADMITTED)                                   # 12-22 起全书：无裁定的实字不改
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "淨"
     old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
-    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, ai_hold={"1:1:2": "淨"}, backed_u={})   # 人裁（保护格）最高
+    bt.merge_chars(old_c, new_c, rows, protected={"1:1:2": "净"}, ai_hold={"1:1:2": "淨"}, backed_u={}, machine_admit=ALL_ADMITTED)   # 人裁（保护格）最高
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "净"
 
 
@@ -986,12 +996,13 @@ def test_merge_keep_text_kangxi_rules():
     assert run("清戸", "清户", protected={"1:1:2": "戸"})[0] == ["清", "戸"]               # 人裁保护格：人裁赢
     old_c, new_c = _char({1: "清間"}), _char({1: "清閒"})
     rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
-    bt.merge_chars(old_c, new_c, rows, keep_text=False, backed_u={})                                  # 旧口径才放行机器改字
+    bt.merge_chars(old_c, new_c, rows, keep_text=False, backed_u={}, machine_admit=ALL_ADMITTED)                                  # 旧口径才放行机器改字
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒"
     # 非康熙（strict_blank=False）：实字照样不改；书文 □ 的填法不变（包字照落）
     out, _r = run("清間", "清閒", strict_blank=False)
     assert out == ["清", "間"]
-    assert run("清□", "清下", strict_blank=False)[0] == ["清", "下"]
+    assert run("清□", "清下", strict_blank=False, machine_admit=ALL_ADMITTED)[0] == ["清", "下"]     # 包里放行（admit=true）的机器字：正文 □ 照填
+    assert run("清□", "清下", strict_blank=False)[0] == ["清", "□"]                               # 包里没放行、无裁定：留 □（GM3 12-28）
 
 
 def test_merge_chars_signature_keep_text_default_true():
@@ -1114,7 +1125,7 @@ def test_kangxi_03_protected_cases_from_kx():
         cl["u"] = i
     hold = bt.load_ai_hold("ws", "03", old_c, client=FakeDC())
     rows = bt.cell_table(old_c, _cord({1: "會盟𧋍歲□"}), new_c, _cord({1: "㑹亞蜥歳下"}))
-    bt.merge_chars(old_c, new_c, rows, ai_hold=hold, strict_blank=True, backed_u={})
+    bt.merge_chars(old_c, new_c, rows, ai_hold=hold, strict_blank=True, backed_u={}, machine_admit=ALL_ADMITTED)
     assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == ["會", "盟", "𧋍", "歳", "□"]
 
 
@@ -1448,7 +1459,7 @@ def test_merge_user_nonchar_ruling_blocks_pack_char_on_blank():
     old_c, new_c = _char({1: "□東巡"}), _char({1: "山東撫"})
     rows = bt.cell_table(old_c, _cord({1: "□東巡"}), new_c, _cord({1: "山東撫"}))
     nc = {bt._chars(old_c)[0][0]}
-    rep = bt.merge_chars(old_c, new_c, rows, keep_text=False, nonchar=nc, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=False, nonchar=nc, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□東撫"
     assert rep["nonchar_keep"]
 
@@ -1576,7 +1587,7 @@ def test_merge_chars_recheck_open_keeps_book_over_older_ruling():
         old = _char({1: "已甲"}); new = _char({1: "巳乙"})
         rows = [{"old": "1:1:1", "new": "1:1:1", "kind": "同格"}, {"old": "1:1:2", "new": "1:1:2", "kind": "同格"}]
         rep = bt.merge_chars(old, new, rows, {"1:1:1"}, {}, None, frozenset(), None, {"1:1:1": "巳"}, None, True, False,
-                             frozenset(), frozenset(), hold, backed_u={})
+                             frozenset(), frozenset(), hold, backed_u={}, machine_admit=ALL_ADMITTED)
         return new["pages"][0]["columns"][0]["cells"][0]["c"], rep
     c, rep = run(frozenset())
     assert c == "巳" and "ruling_land" in rep                   # 没 recheck：包字＝裁定字，照落
@@ -1589,7 +1600,7 @@ def test_merge_chars_dup_matched_stays_blank_even_if_pending():
     for pend in (set(), {"1:1:2"}):
         old = _char({1: "甲□乙"}); new = _char({1: "甲甲乙"})
         rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in (1, 2, 3)]
-        rep = bt.merge_chars(old, new, rows, pend, {}, None, frozenset(), None, None, None, True, False, backed_u={})
+        rep = bt.merge_chars(old, new, rows, pend, {}, None, frozenset(), None, None, None, True, False, backed_u={}, machine_admit=ALL_ADMITTED)
         assert new["pages"][0]["columns"][0]["cells"][1]["c"] == "□"
         assert rep["dup_matched"] == [("1:1:2", "□", "甲", "□")]
 
@@ -1660,10 +1671,10 @@ def test_load_fix_list_and_merge_fix_ok(tmp_path):
     assert ok == {"1:1:2": ("間", "閒")} and not errs
     new_c = _char({1: "清閒"})
     rows = bt.cell_table(old_c, _cord({1: "清間"}), new_c, _cord({1: "清閒"}))
-    rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=True, fix_ok=ok, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, keep_text=True, strict_blank=True, fix_ok=ok, backed_u={}, machine_admit=ALL_ADMITTED)
     assert new_c["pages"][0]["columns"][0]["cells"][1]["c"] == "閒" and rep["fix_list"]
     new2 = _char({1: "清閒"})
-    bt.merge_chars(old_c, new2, rows, keep_text=True, strict_blank=True, fix_ok={"1:1:2": ("間", "閑")}, backed_u={})   # 新字对不上：不放行
+    bt.merge_chars(old_c, new2, rows, keep_text=True, strict_blank=True, fix_ok={"1:1:2": ("間", "閑")}, backed_u={}, machine_admit=ALL_ADMITTED)   # 新字对不上：不放行
     assert new2["pages"][0]["columns"][0]["cells"][1]["c"] == "間"
     g = tmp_path / "bad.tsv"
     g.write_text(f"书\t册\tu\t现字\t新字\t依据\n脉经\t1\t{u2}\t*\t閒\t看图\n脉经\t1\t{u2}\t間\t閒\t\n", encoding="utf-8")
@@ -1748,7 +1759,7 @@ def test_replay_dianben_collation_fixes_not_reverted_by_swap():
     cur, pack = "".join(p[0] for p in pairs), "".join(p[1] for p in pairs)
     old_c, new_c = _char({1: cur}), _char({1: pack})
     rows = bt.cell_table(old_c, _cord({1: cur}), new_c, _cord({1: pack}))
-    rep = bt.merge_chars(old_c, new_c, rows, backed_u={})                      # 缺省参数＝线上用的口径（keep_text=True）
+    rep = bt.merge_chars(old_c, new_c, rows, backed_u={}, machine_admit=ALL_ADMITTED)                      # 缺省参数＝线上用的口径（keep_text=True）
     assert [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]] == list(cur)
     assert len(rep["keep_text"]) == len(pairs)
 
@@ -1761,7 +1772,7 @@ def test_merge_chars_blank_not_filled_by_unbacked_ai_char():
         c["u"] = 100 + k
     rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同格"} for i in (1, 2, 3, 4)]
     rep = bt.merge_chars(old, new, rows, set(), {}, None, frozenset(), None, None, None, True, False,
-                         frozenset(), frozenset(), frozenset(), None, None, {102: "丙"}, backed_u={})      # 只有 u102 的 AI 字没依据
+                         frozenset(), frozenset(), frozenset(), None, None, {102: "丙"}, backed_u={}, machine_admit=ALL_ADMITTED)      # 只有 u102 的 AI 字没依据
     cells = new["pages"][0]["columns"][0]["cells"]
     assert [c["c"] for c in cells] == ["甲", "□", "丁", "乙"]
     assert rep["ai_unbacked"] == [("1:1:2", "□", "丙", "□")]
@@ -1835,7 +1846,7 @@ def test_merge_shift_hold_keeps_blank_and_keeps_circle():
     """圈号错位疑格：书文 □ 的不拿包字「宋」填；书文已是「○」的走保书文，都不被改成宋。"""
     old_c, new_c = _char({1: "□○甲"}), _char({1: "宋宋甲"})
     rows = bt.cell_table(old_c, _cord({1: "□○甲"}), new_c, _cord({1: "宋宋甲"}))
-    rep = bt.merge_chars(old_c, new_c, rows, shift_hold={"1:1:1", "1:1:2"}, backed_u={})
+    rep = bt.merge_chars(old_c, new_c, rows, shift_hold={"1:1:1", "1:1:2"}, backed_u={}, machine_admit=ALL_ADMITTED)
     assert "".join(x["c"] for x in new_c["pages"][0]["columns"][0]["cells"]) == "□○甲"
     assert rep["shift_suspect"] and rep["keep_text"]
 
@@ -1881,16 +1892,16 @@ def test_merge_jiazhu_blank_needs_basis_all_books():
         kw.setdefault("backed_u", {})
         rep = bt.merge_chars(old_c, new_c, rows, **kw)
         return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
-    out, rep = run("□□□", "上下中", backed_u={})
+    out, rep = run("□□□", "上下中", backed_u={}, machine_admit=frozenset({"1:1:1"}))
     assert out == ["上", "□", "□"] and len(rep["blank_no_basis"]) == 2          # 没卡的□由 GM2 的「换包后□必有卡」接着查开卡
     with pytest.raises(TypeError):                                                   # backed_u 必传（GM4 12-28）：没有「不给＝不启用」，新入口漏传直接报错
         bt.merge_chars({"pages": []}, {"pages": []}, [])
-    assert run("□□□", "上下中", backed_u={2: "下"})[0] == ["上", "下", "□"]        # 有依据的逐格裁定：落
-    assert run("□□□", "上下中", backed_u={2: "禾"})[0] == ["上", "禾", "□"]        # 包字≠裁定字：落裁定字
-    assert run("□□□", "上下中", backed_u={}, protected={"1:1:3b": "中"})[0] == ["上", "□", "中"]   # 人裁保护格：走 resolve 落人裁
+    assert run("□□□", "上下中", backed_u={2: "下"})[0] == ["□", "下", "□"]        # 有依据的逐格裁定：落
+    assert run("□□□", "上下中", backed_u={2: "禾"})[0] == ["□", "禾", "□"]        # 包字≠裁定字：落裁定字
+    assert run("□□□", "上下中", backed_u={}, protected={"1:1:3b": "中"})[0] == ["□", "□", "中"]   # 人裁保护格：走 resolve 落人裁
     # 裁定字是没依据的 AI 字（unbacked_ai）：当没依据，留 □（GM4 12-28）
-    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "禾"})[0] == ["上", "□", "□"]
-    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "木"})[0] == ["上", "禾", "□"]
+    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]
+    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "木"})[0] == ["□", "禾", "□"]
     # 康熙 strict_blank：同一条规则（范围＝所有格），依据取 ai_hold；没依据的 AI 字留 □
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["□", "下", "□"]
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]

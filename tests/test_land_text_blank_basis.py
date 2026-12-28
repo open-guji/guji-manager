@@ -17,3 +17,15 @@ def test_backed_u_empty_when_rulings_unreadable():
     new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1a", "c": "太", "u": 5}]}]}]}
     B.merge_chars(old, new, [{"old": "1:1:1a", "new": "1:1:1a", "kind": "对上"}], backed_u=B._backed_u(old, None, None))
     assert new["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+
+
+def test_land_text_passes_machine_admit_and_pack_admitted_reads_admit(tmp_path):
+    import json
+    src = inspect.getsource(land_text)
+    assert "machine_admit=" in src.split("B.merge_chars(")[1].split("filled =")[0]
+    d = tmp_path / "products" / "07" / "char_decide"
+    d.mkdir(parents=True)
+    (d / "p0001.json").write_text(json.dumps({"columns": [{"chars": [
+        {"id": "07:1:1:1", "char": "甲", "admit": True}, {"id": "07:1:1:2", "char": "乙", "admit": False}]}]}), encoding="utf-8")
+    assert B.pack_admitted(tmp_path, "07") == frozenset({"1:1:1"})
+    assert B.pack_admitted(tmp_path, "08") == frozenset()          # 读不到包＝没有依据

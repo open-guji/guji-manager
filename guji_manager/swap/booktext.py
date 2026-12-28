@@ -700,7 +700,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
-                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str]) -> dict:   # backed_u 必传（GM4 12-28）：新入口不许漏
+                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str],
+                machine_admit: set[str] | frozenset[str] | None = None) -> dict:   # backed_u 必传（GM4 12-28）：新入口不许漏
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -724,6 +725,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
     backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
     u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；不传也按空表，不再有「不启用」。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
+
+    machine_admit（GM3 12-28）：新包里 admit=true 的格号集合（``pack_admitted``）。正文格（非夹注、非 strict_blank）书文 □ 时，要么 u 在 backed_u，要么格号在这里，
+    才填；都没有留 □（报告 ``blank_no_basis``）。没给＝空集（一律没依据）。
 
     blank_ok（env --waive swap_blank_ok="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
     才许这格落 □（报告 ``blank_ok``，挂待审由书线写卡）；不满足则照旧保现字（RETURN_TO_BLANK）。不放宽整道闸。
@@ -896,7 +900,11 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             rep["keep_text"].append((a, cur, new, cur))
             continue
         _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
-        _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
+        # 正文格（非康熙、非夹注）书文 □：包里 admit=true 的机器放行也算依据（machine_admit：新格号集合；没给＝空＝只认裁定）；
+        # 夹注半格不认机器放行（§25：match_ref 顺着整理本定、不算）。GM3 12-28，用户 12-24「AI 字要有看图以外的独立依据」
+        _scope = True
+        if not strict_blank and not _is_jiazhu_cell(a) and a in (machine_admit or ()) and not (backed_u or {}).get(x.get("u")):
+            _scope = False
         if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and (_newreal or (strict_blank and a in pending))):
             # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
@@ -929,6 +937,28 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
         if d.kind != "same":
             rep[d.kind].append((a, cur, new, x.get("c")))
     return dict(rep)
+
+
+def pack_admitted(ws, chapter: str) -> frozenset[str]:
+    """新包 char_decide 里 admit=true 的格号（不带册号）；读不到包返回空集（按没有依据）。"""
+    try:
+        pd = pack_dir_of(ws, chapter) if ws is not None else None
+    except (TypeError, ValueError):
+        pd = None
+    if pd is None:
+        return frozenset()
+    out: set[str] = set()
+    try:
+        for f in sorted((pd / "char_decide").glob("p*.json")):
+            raw = json.loads(f.read_text(encoding="utf-8"))
+            for c in (raw.get("char_decide") or raw).get("columns") or []:
+                for ch in c.get("chars") or []:
+                    i = str(ch.get("id") or "")
+                    if ch.get("admit") and ch.get("char") and i.count(":") >= 3:
+                        out.add(i.split(":", 1)[1])
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(out)
 
 
 def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
@@ -2594,7 +2624,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai"))) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
+                        machine_admit=pack_admitted(ws, chapter)) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
