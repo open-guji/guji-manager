@@ -4327,6 +4327,8 @@ def cmd_book_text(a, books: list[str]) -> int:
                     _bp = _PG.bad_pages(_led, json.loads(_cp.read_text(encoding="utf-8")))
                     res[b]["账书对账"] = {"错位页数": len(_bp), "页": sorted(_bp)[:40]}
                     if _bp:
+                        res[b]["账书对账"]["修法"] = _PG.fix_lines(ch, _bp)
+                    if _bp:
                         print(f"{b}\t⚠账与书文的号对不上：{len(_bp)} 页（{' '.join(str(x) for x in sorted(_bp)[:20])}），先只告警；明细 python3 -m guji_manager.ops.uid_book_diff", file=sys.stderr)
                 else:
                     res[b]["账书对账"] = "没读到本机账，没对"
