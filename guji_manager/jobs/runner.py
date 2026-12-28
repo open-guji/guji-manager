@@ -1610,11 +1610,16 @@ class Job:
                 self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
                         "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
                 raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)
-            if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
-                m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
-                pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
-                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
-                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）。这一步只写本机、跑完还原，没进正式账", level="warn")
+            if e.code == 3 and ("跳过平移页" in str(e) or "还原被挡页" in str(e)):      # 其余页已入账，只有点名的页没入：不算失败（CV0 12-23／12-28）
+                def _pages_of(mark):
+                    m = re.search(mark + r" \[([\d, ]*)\]", str(e))
+                    return [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+                pages, blocked = _pages_of("跳过平移页"), _pages_of("还原被挡页")
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance",
+                        data={"ok": "partial", "shift_skipped": pages, **({"restore_blocked": blocked} if blocked else {})})
+                why = ([f"跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）"] if pages else []) + (
+                    [f"退回旧切分、还原被挡页 {blocked}（书线定怎么处理）"] if blocked else [])
+                self.ev(f"收尾前补入字格身份账：已入账，{'；'.join(why)}。这一步只写本机、跑完还原，没进正式账", level="warn")
                 return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")

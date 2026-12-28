@@ -223,7 +223,7 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
     last = led.page(cut.page)
     if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
         return None
-    if restore is not None and last is not None and not force and cut.cells_sha:
+    if restore is not None and last is not None and cut.cells_sha:       # force 也先走还原：不能靠它绕开去发新号
         _rp = _restore_plan(led, cut, last, nxt, restore.get("bt"), bool(restore.get("absent")), ruling_by_u, restore.get("open_cards"), touched=restore.get("touched"))
         if _rp is not None:
             if isinstance(_rp, list):
@@ -277,6 +277,17 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
     return d
 
+
+
+def _gone_pages(lines: list[dict]) -> dict[int, list[int]]:
+    """这次要追加的账行里各页记 gone 的 u（别名行不算）。"""
+    from .ledger import is_view
+    out: dict[int, list[int]] = {}
+    for d in lines:
+        g = sorted(int(x["u"]) for x in d.get("lineage") or [] if "gone" in x)
+        if g and not is_view(d):
+            out[int(d["page"])] = g
+    return out
 
 
 def _open_card_us(book: str, us) -> set[int]:
@@ -353,6 +364,8 @@ def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: boo
             return None
         history = [d for d in led.lines if int(d["page"]) == int(cut.page) and not is_view(d)][:-1]
     cands = [d for d in history if d.get("cells_sha") == cut.cells_sha and d.get("map")]
+    if not cands:      # 同一份切分、只是字块戳不同（CV0 12-28）：按切分部分认；格号对不上的照下面整页挡
+        cands = [d for d in history if _cut_part(d.get("cells_sha")) == part and d.get("map")]
     orig = (pick(cands) if pick else cands[-1]) if cands else None
     if orig is None:
         if part in _compacted_parts(led, cut.page):
@@ -911,7 +924,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "restored_pages": restored, "mass_new_pages": mass_new, "compacted_unknown_pages": compacted_unknown, "restore_blocked": restore_blocked, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "gone_pages": _gone_pages(new), "restored_pages": restored, "mass_new_pages": mass_new, "compacted_unknown_pages": compacted_unknown, "restore_blocked": restore_blocked, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via),
             "missing_u": {int(p): v for p, v in sorted(no_u.items())}, "missing_u_pages": len(no_u),
             "split_ruling_unmatched": split_unmatched, "split_ruling_unmatched_n": len(split_unmatched),

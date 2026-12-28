@@ -1893,3 +1893,41 @@ def test_rerun_of_same_cut_never_marks_current_number_retired(fb, monkeypatch):
         pg, "shaB+p2", real(store, book, pg).cells, real(store, book, pg).boxes))
     uid.advance(B, FakeStore(), booktext=_BT0)
     assert uid.Ledger.load(B).page(1)["map"] == new and not verify(uid.Ledger.load(B))
+
+
+def test_advance_restores_when_only_glyph_stamp_differs_and_under_force(fb, monkeypatch):
+    """同一份切分、只是字块戳变了的退回也照当初的号还原；--force 不能绕开还原去发新号（CV0 12-28）。"""
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    first = dict(uid.Ledger.load(B).page(1)["map"])
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    top = uid.Ledger.load(B).u_max()
+    cut = source.from_products
+
+    def _restamped(store, book, pg, with_chars=True):       # 现在产出的是 A 的切分、新的字块戳
+        was, st["sha"] = st["sha"], "shaA+p1"
+        c = cut(store, book, pg, with_chars)
+        st["sha"] = was
+        return source.PageCut(c.page, "shaA+p2", c.cells, c.boxes)
+    monkeypatch.setattr(source, "from_products", _restamped)
+    st["sha"] = "shaA+p2"
+    r = uid.advance(B, FakeStore(), booktext=_BT0, force=True)
+    led = uid.Ledger.load(B)
+    assert r["restored_pages"] == [1] and led.page(1)["map"] == first and led.u_max() == top and not verify(led)
+
+
+def test_cmd_advance_exits_3_when_a_page_is_restore_blocked(monkeypatch, capsys):
+    import argparse
+
+    from guji_manager.uid import cli
+    r = {"book": B, "restore_blocked": [{"page": 7, "why": ["书文已用新号"]}]}
+    monkeypatch.setattr(uid, "advance", lambda *a, **k: r)
+    for name in ("_ws", "_store"):
+        monkeypatch.setattr(cli, name, lambda a: None)
+    ns = argparse.Namespace(book=B, pages=None, dry_run=True, force=False, shift=None, shift_revs=None, book_text=None, no_book_text=False, label=None,
+                            skip_shift_suspect=False, strict_shift_pins=False, workspace=None)
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_advance(ns)
+    assert e.value.code == 3
+    assert capsys.readouterr().err.strip().splitlines()[-1].endswith("还原被挡页 [7]")

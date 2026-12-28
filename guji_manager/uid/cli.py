@@ -169,7 +169,8 @@ def cmd_advance(a) -> None:
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
               "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
-        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
+        tail = f"；还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}" if r.get("restore_blocked") else ""
+        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}{tail}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
         sys.exit(3)
     if r.get("split_ruling_unmatched"):
         print(f"⚠ {r['book']}：夹注拆半、旧号裁定字与两半都对不上 {len(r['split_ruling_unmatched'])} 处（两半发新号、旧号 gone）："
@@ -186,6 +187,9 @@ def cmd_advance(a) -> None:
     if h and h["gone"]:
         print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
               "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
+    if r.get("restore_blocked"):       # 有页没入账就不能报成功（CV0 12-28）；放最后，页号完整（执行机 runner 认它）
+        print(f"✗ 退出码 3：其余页照办，还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}", file=sys.stderr)
+        sys.exit(3)
 
 
 def cmd_rewrite(a) -> None:
