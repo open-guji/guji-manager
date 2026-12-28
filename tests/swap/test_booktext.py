@@ -1909,3 +1909,23 @@ def test_merge_blank_filled_for_stop_held_ruling_agreeing_with_pack():
     assert run("□□", "胱脉", held_ruling={"1:1:2b": "胱"})[1] == "□"                                                          # 不一致仍留 □
     assert run("□□", "胱脉", held_ruling=None)[1] == "□"
     assert run("□□", "胱脉", protected={"1:1:2b": "脉"})[1] == "脉"                                                           # 人裁保护格
+
+
+def test_load_ai_hold_stop_held_val_only_human(monkeypatch):
+    """停落名单上的格：只有人裁（level=human）的裁定字进 stop_held_val；AI 级裁定即使＝包字也不进（总管 12-28）。"""
+    from guji_manager import land_stop as ls
+
+    class DC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            R = {"human": [{"kind": "confirm", "unit": "cell", "u": 1, "value": "胱", "submitted_by": "member:X", "ts": "5"}],
+                 "ai": [{"kind": "confirm", "unit": "cell", "u": 2, "value": "脉", "submitted_by": "model", "ts": "5", "source": "llm"}],
+                 "reader": []}
+            return (R.get(level, []) if book == "02" else []), 0, False
+    monkeypatch.setattr(ls, "active", lambda: True)
+    monkeypatch.setattr(ls, "BOOKS", {"脉经": "99k3i35yww"})
+    monkeypatch.setattr(ls, "load", lambda: (set(), {1, 2}, None))
+    monkeypatch.setattr(ls, "check", lambda ws, vol, page, u: "在停落名单" if u in (1, 2) else None)
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1b", "c": "□", "u": 1}, {"a": "1:1:2b", "c": "□", "u": 2}]}]}]}
+    rep = {}
+    bt.load_ai_hold("99k3i35yww", "02", old, client=DC(), report=rep)
+    assert rep.get("stop_held_val") == {"1:1:1b": "胱"}

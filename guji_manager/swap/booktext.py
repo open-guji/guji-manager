@@ -1165,7 +1165,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
             if report is not None:
                 report["stop_held"] = {by_u[u]: u for u in _held}
                 # 停落名单上的格：裁定不按 u 套用，但「裁定字＝新包字」时两边一致，□ 可以填（GM3 12-28：脉经2 27:10:8b／9b 有人裁却被拦）
-                report["stop_held_val"] = {by_u[u]: best[u]["value"] for u in _held if best[u].get("value")}
+                report["stop_held_val"] = {by_u[u]: best[u]["value"] for u in _held if best[u].get("value") and best[u]["level"] == "human"}   # 只放开人裁；AI／读者票的裁定即使＝包字也照旧留 □（总管 12-28）
                 for k in ("levels", "ts", "member_val", "reader_val"):
                     if isinstance(report.get(k), dict):
                         report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
