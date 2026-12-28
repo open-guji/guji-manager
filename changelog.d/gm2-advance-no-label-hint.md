@@ -1,1 +1,0 @@
-- `guji uid advance` 手跑没带 `--label` 时，写账前就提示「这次入的账推库会被 uid_push_gate 拒」，不等推库才拒。
