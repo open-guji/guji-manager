@@ -35,17 +35,19 @@ def ledger_floor(text_id: str, vol: str) -> int:
     return max((max(s) for s in sets.values()), default=0)
 
 
-def load_pack(d: Path, stem: str) -> tuple[dict, dict]:
+def load_pack(d: Path, stem: str) -> tuple[dict, dict, list]:
+    """表格包：char.json、cord.json，可另带 punct.json（正文列的标点 ``[{anchor, mark, pos}]``）。"""
     out = []
     for k in ("char", "cord"):
         f = next((p for p in (d / f"{k}.json", d / f"{stem}.{k}.json") if p.exists()), None)
         if f is None:
             raise T.TableError(f"{d} 里没有 {k}.json")
         out.append(json.loads(f.read_text(encoding="utf-8")))
-    return out[0], out[1]
+    f = next((p for p in (d / "punct.json", d / f"{stem}.punct.json") if p.exists()), None)
+    return out[0], out[1], json.loads(f.read_text(encoding="utf-8")) if f else []
 
 
-def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor: int, note: str, prov: str | None) -> dict:
+def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor: int, note: str, prov: str | None, marks: list | None = None) -> dict:
     """在 book-text 工作树里落好、升版、跑完检查，不提交。返回报告（``records``＝版本记录行）；不过抛 ``TableError``。"""
     from ..formats.guji_char_cord import check, dumps, validate
     from ..swap import booktext as B
@@ -77,6 +79,7 @@ def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor:
     rep["relink_review"] = moved
     if docs["punct"]:
         rep["tabs_removed"], rep["tabs"] = T.put_tabs(docs["punct"], char, want, odd, rep["pages"])
+        rep["marks"] = T.put_marks(docs["punct"], char, marks or [])
         rep["breaks"] = T.put_breaks(docs["punct"], char, rep["body_added"])
     errs = check(char, cord, docs["norm"]) + validate(char, "char")[:20] + validate(cord, "cord")[:20]
     if errs:
@@ -88,9 +91,9 @@ def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor:
             else:
                 OV.dump_like(str(f[k]), d)
     records = []
-    for ln in ("text", *(["punct"] if rep.get("tabs") or rep.get("tabs_removed") or rep.get("breaks") else [])):
+    for ln in ("text", *(["punct"] if rep.get("tabs") or rep.get("tabs_removed") or rep.get("breaks") or rep.get("marks") else [])):
         p = B._run([sys.executable, "scripts/book-text/bump_original.py", vdir, "--line", ln, "--level", "patch", "--chapter", stem,
-                    "--note", note if ln == "text" else f"{note}：{'制表符' if rep.get('tabs') or rep.get('tabs_removed') else '分段符'}"], wt)
+                    "--note", note if ln == "text" else f"{note}：{'制表符' if rep.get('tabs') or rep.get('tabs_removed') else '正文列标点' if rep.get('marks') else '分段符'}"], wt)
         if p.returncode or "注意" in p.stderr:
             raise T.TableError(f"升版 {ln} 没过：{(p.stdout + p.stderr).strip()[-800:]}")
         records += [x.strip() for x in p.stdout.splitlines() if x.startswith("版本记录:")]
@@ -112,6 +115,8 @@ def message(title: str, rep: dict) -> str:
             f"{u}，沿用 {rep['kept_u']} 格，作废 {len(rep['gone'])}、并号 {len(rep['into'])}；制表符 {rep.get('tabs', 0)} 处"]
     if rep["body_added"]:
         body.append(f"同页正文列补进 {'、'.join(rep['body_added'])}")
+    if rep.get("marks"):
+        body.append(f"正文列补标点 {len(rep['marks'])} 处")
     if rep["tab_unsure"]:
         body.append(f"整栏只有一格空开、没插制表符：{'、'.join(rep['tab_unsure'])}")
     return "\n".join([title, "", *body, "", *rep["records"]]) + "\n"
@@ -141,10 +146,10 @@ def main(argv=None) -> int:
     for attempt in range(3):
         B._worktree(src, wt, branch="table-land", sparse=(rel, "index"))
         try:
-            pack, pack_cord = load_pack(a.pack, a.vol)
+            pack, pack_cord, marks = load_pack(a.pack, a.vol)
             floor = a.floor if a.floor is not None else ledger_floor(a.text_id, a.vol)
             old = B._load(wt / rel / "default" / f"{a.vol}.char.json")
-            rep = land(wt, wt / rel / "default", a.vol, pack, pack_cord, floor=floor, note=a.note, prov=prov)
+            rep = land(wt, wt / rel / "default", a.vol, pack, pack_cord, floor=floor, note=a.note, prov=prov, marks=marks)
             from .. import land_stop      # 停落名单：写书文的路都过（同 do_book）
             why = land_stop.guard_write(a.text_id, a.vol, old, B._load(wt / rel / "default" / f"{a.vol}.char.json")) if a.push else None
             if why:

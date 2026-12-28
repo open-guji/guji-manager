@@ -315,3 +315,25 @@ def put_breaks(punct: dict, char: dict, body_added: list[str], source: str = "ru
         ps.insert(k, {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": x["c"], "anchor": x["a"], "source": source, "u": x["u"]})
         out.append(x["a"])
     return out
+
+
+def put_marks(punct: dict, char: dict, marks: list[dict], source: str = "claude:table-body") -> list[str]:
+    """包里给正文列配的标点（``{anchor, mark, pos}``，按读序）落进 punct；表格短行不收，书文里已经点过的列（有任何标点）整列不动。返回落在哪些锚点。"""
+    ps = punct.get("punctuations") or []
+    cells = {x["a"]: (i, (p, c["col"]), is_table(c), x) for i, (p, c, x) in enumerate((p["page"], c, x) for p in char["pages"] for c in p["columns"] for x in c["cells"])}
+    done, out = {cells[p["anchor"]][1] for p in ps if p.get("kind") == "point" and p["anchor"] in cells}, []
+
+    def rank(m: dict) -> tuple[int, int]:
+        return (cells[m["anchor"]][0] if m["anchor"] in cells else -1, 0 if m.get("pos") == "before" else 2 if m.get("kind") == "break" else 1)
+
+    for m in marks:
+        if m["anchor"] not in cells:
+            raise TableError(f"标点对不上字：{m['anchor']}")
+        _, col, table, x = cells[m["anchor"]]
+        if col in done or table:
+            continue
+        r = rank(m)
+        k = next((k for k, p in enumerate(ps) if rank(p) > r), len(ps))
+        ps.insert(k, {"mark": m["mark"], "kind": "point", "pos": m.get("pos") or "after", "pre_char": x["c"], "anchor": m["anchor"], "source": source, "u": x["u"]})
+        out.append(m["anchor"])
+    return out
