@@ -243,3 +243,54 @@ def test_known_diff_baseline_and_superseded_rows_still_count(monkeypatch, capsys
     g.text_vs_latest_human("/nonexistent", ["995ejelvk0"])
     row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
     assert row["value"] == 1 and row["detail"]["known_baseline_cells"] == 1      # u1 基线；u2 裁定比基线新→重报
+
+
+def test_q_retries_connection_reset_then_gives_up_and_deadline(monkeypatch):
+    g = _load()
+    monkeypatch.setenv("GUJI_DATA_TOKEN_READ", "x")
+    monkeypatch.setattr(g.time, "sleep", lambda s: None)
+    calls = []
+
+    class R:
+        def read(self):
+            return b'{"columns":["a"],"rows":[[1]]}'
+
+    def flaky(req, timeout=None):
+        calls.append(timeout)
+        if len(calls) < 3:
+            raise ConnectionResetError("reset")
+        return R()
+    monkeypatch.setattr(g.urllib.request, "urlopen", flaky)
+    assert g.q("select 1") == [{"a": 1}] and len(calls) == 3 and calls[0] == g.Q_TIMEOUT_S
+    calls.clear()
+    monkeypatch.setattr(g.urllib.request, "urlopen", lambda req, timeout=None: (_ for _ in ()).throw(ConnectionResetError("x")))
+    import pytest
+    with pytest.raises(ConnectionResetError):
+        g.q("select 1")
+    monkeypatch.setattr(g, "T0", 0)                      # 总时限已过
+    with pytest.raises(g.MonitorDeadline):
+        g.q("select 1")
+
+
+def test_ghost_reopen_cards_batches_previous_row_lookup(monkeypatch, capsys):
+    g = _load()
+    monkeypatch.setattr(g, "WS_ALL", ["w1"])
+    sqls = []
+    cand = [{"src_path": "s1", "item_id": f"i{n}", "ver": 1, "actor": "a"} for n in range(100)]
+
+    def q(sql):
+        sqls.append(sql)
+        if "from pending_live" in sql:
+            return cand
+        # i3 上一行已结、最后一行是改内容 → 命中；其余上一行 open
+        out = []
+        for c in cand:
+            if f"'{c['item_id']}'" in sql:
+                out.append({"item_id": c["item_id"], "state": "open", "src_line": 2})
+                out.append({"item_id": c["item_id"], "state": "resolved" if c["item_id"] == "i3" else "open", "src_line": 1})
+        return out
+    monkeypatch.setattr(g, "q", q)
+    g.ghost_reopen_cards()
+    row = [r for r in _out(capsys) if r["tag"].endswith("GHOST_REOPEN")][0]
+    assert row["value"] == 1
+    assert len([s for s in sqls if "from pending_items" in s]) == 2          # 100 张候选 → 2 次批查，不是 100 次

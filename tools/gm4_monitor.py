@@ -13,18 +13,35 @@ WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", 
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
+class MonitorDeadline(Exception):
+    pass
+
+
+T0 = time.time()
+DEADLINE_S = float(os.environ.get("GM4_MONITOR_DEADLINE_S", "2700"))     # 整轮总时限（缺省 45 分钟）；超了后面的读库一律抛 MonitorDeadline，由 _step 记成该项失败
+Q_TIMEOUT_S = float(os.environ.get("GM4_MONITOR_Q_TIMEOUT_S", "60"))      # 单次读库超时
+Q_TRIES = 3
+
+
 def q(sql):
+    """读中心库：单次 60 秒超时，最多 3 次、间隔 3／6 秒（只对 5xx、连接重置、超时重试，不并发）；整轮有总时限。"""
+    if time.time() - T0 > DEADLINE_S:
+        raise MonitorDeadline(f"整轮已超 {int(DEADLINE_S)} 秒总时限，不再读库")
     req = urllib.request.Request(URL, data=json.dumps({"query": {"sql": sql, "params": []}}).encode(),
                                  headers={"Authorization": "Bearer " + os.environ["GUJI_DATA_TOKEN_READ"],
                                           "User-Agent": "gm4-monitor", "x-guji-src": "gm4/gm4_monitor", "content-type": "application/json"})
-    for k in range(4):                      # 5xx 偶发：退避重试，不并发
+    d = None
+    for k in range(Q_TRIES):
         try:
-            d = json.load(urllib.request.urlopen(req, timeout=180))
+            d = json.load(urllib.request.urlopen(req, timeout=Q_TIMEOUT_S))
             break
         except urllib.error.HTTPError as e:
-            if e.code < 500 or k == 3:
+            if e.code < 500 or k == Q_TRIES - 1:
                 raise
-            time.sleep(3 * (k + 1))
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:      # 连接被重置／超时（12-28 11:57Z ghost_reopen_cards）
+            if k == Q_TRIES - 1:
+                raise
+        time.sleep(3 * (k + 1))
     time.sleep(0.6)
     return [dict(zip(d["columns"], r)) for r in d["rows"]]
 
@@ -325,12 +342,25 @@ def ghost_reopen_cards(hours=24):
         cand = q(f"select src_path, item_id, ver, actor from pending_live where ws='{ws}' and state='open' and at>='{since}' "
                  f"and (op in {keep} or (op like 'machine:%' and op not like '%reopen%'))")
         hit, by = 0, collections.Counter()
+        # 按册文件（src_path）成批查上一行：原先每张候选卡一次查询（N+1，康熙候选多时一个书跑 20 分钟）；现在每 80 张一次，
+        # 同一批里按 item_id 取 src_line 最大的两行
+        per_src = collections.defaultdict(list)
         for c in cand:
-            rows = q(f"select state from pending_items where ws='{ws}' and src_path='{c['src_path']}' and item_id='{c['item_id']}' "
-                     f"order by src_line desc limit 2")
-            if len(rows) == 2 and rows[1]["state"] in ("resolved", "closed", "withdrawn"):
-                hit += 1
-                by[c["actor"]] += 1
+            per_src[c["src_path"]].append(c)
+        for src, cs in per_src.items():
+            for i in range(0, len(cs), 80):
+                chunk = cs[i:i + 80]
+                ids = ",".join("'" + str(c["item_id"]).replace("'", "''") + "'" for c in chunk)
+                rows = q(f"select item_id, state, src_line from pending_items where ws='{ws}' and src_path='{src}' and item_id in ({ids})")
+                last2 = collections.defaultdict(list)
+                for r in sorted(rows, key=lambda r: r["src_line"], reverse=True):
+                    if len(last2[r["item_id"]]) < 2:
+                        last2[r["item_id"]].append(r["state"])
+                for c in chunk:
+                    st = last2.get(c["item_id"], [])
+                    if len(st) == 2 and st[1] in ("resolved", "closed", "withdrawn"):
+                        hit += 1
+                        by[c["actor"]] += 1
         emit("ghost_reopen_cards", hit, "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
              n=len(cand), total=len(cand), warn=0, query="现行 open、上一行已结、最后一行只是改内容的卡（正常 0）")
 
@@ -1037,7 +1067,7 @@ def _step(fn, *args, **kw):
     """一项指标出错只报这一项失败，其余照出；失败记进 FAILED，main 最后以非 0 退出（总结果标红，不当成功）。"""
     try:
         return fn(*args, **kw)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001      # 含 MonitorDeadline（总时限到了，后面各项都记成失败，不再读库）
         import traceback
         traceback.print_exc(file=sys.stderr)
         FAILED.append(f"{getattr(fn, '__name__', fn)}: {type(e).__name__}: {e}"[:200])
