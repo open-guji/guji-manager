@@ -86,7 +86,12 @@ def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, ou
     _kp = _kept_pre = None
     if prev_char:
         from .. import waive as _wv
-        _ok_us = blank_ok_us({book, __import__("os").environ.get("GUJI_WORKSPACE", "").rstrip("/").rsplit("/", 1)[-1]} - {""}, chapter, _wv.reason("swap_blank_ok"))
+        try:                       # 工作区 id（.central.json 的 ws 或 workspace.yaml 的 id），不是 GUJI_WORKSPACE 的目录名；读不出就只认书 id，不默认放行
+            from ..datastore.packs import _ws_name
+            _wsid = _ws_name()
+        except BaseException:  # noqa: BLE001
+            _wsid = ""
+        _ok_us = blank_ok_us({book, _wsid} - {""}, chapter, _wv.reason("swap_blank_ok"))
         _ok_cells = set()          # 用户判非字的票本身不够：没进表的一律留书文字，列单交书线看图
         _char = new[f"{chapter}.char.json"]
         _rt_copy = _copy.deepcopy(_char)

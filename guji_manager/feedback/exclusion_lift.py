@@ -72,11 +72,17 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
     ex = load_exclusions(str(path))
     reader = text_reader or book_text_reader
     _bo_all = blank_ok          # 测试可直接给 {u: 依据}；缺省按 ws＋册＋u 读允许变空表（blank_ok.allowed，唯一读法）
-    _ws_ids = {os.environ.get("GUJI_WS_ID", "") or os.path.basename(os.environ.get("GUJI_WORKSPACE", "").rstrip("/"))} - {""}
+    try:                        # 工作区 id（.central.json 的 ws 或 workspace.yaml 的 id），不是 GUJI_WORKSPACE 的目录名
+        from ..datastore.packs import _ws_name
+        _ws_ids = {_ws_name()}
+    except BaseException:  # noqa: BLE001  读不出归属：允许表一律不放行（不默认放行）
+        _ws_ids = set()
+    _ws_ids |= {x for x in (os.environ.get("GUJI_WS_ID", ""),) if x}
     cells: list[dict] = []
     allowed_blank: list[str] = []
     for book in books or _books(ex):
         tc, _err = reader(book)
+        n0 = len(cells)
         skipped, u_out, why, described = [], {}, {}, []
         figure_cells(book, str(path), log=log, sha_of=sha_of, text_char_of=tc, skipped=skipped, u_out=u_out, why_out=why, described=described)
         u_by_a = getattr(tc, "u_by_a", None) or {}
@@ -95,9 +101,10 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
         cells.extend(_other_rows(ex, book, {c["id"] for c in cells}, tc))
         blank_ok = _bo_all if _bo_all is not None else _allowed_blank(_ws_ids, book)
-        keep = [c for c in cells if c["u"] is None or c["u"] not in blank_ok]
-        allowed_blank += [c["id"] for c in cells if c not in keep]
-        cells = keep
+        mine = [c for c in cells[n0:]]               # 只过滤本册新加的格：允许表按册，别册的格不能用本册的表筛（同号 u 会误删）
+        keep = [c for c in mine if c["u"] is None or c["u"] not in blank_ok]
+        allowed_blank += [c["id"] for c in mine if c not in keep]
+        cells = cells[:n0] + keep
     made = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         from .._cv import feedback_root

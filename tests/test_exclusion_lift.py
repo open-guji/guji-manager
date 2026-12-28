@@ -138,3 +138,20 @@ def test_real_char_uses_shared_judgement(monkeypatch, tmp_path):
     tc.u_by_a = {}
     doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, None), blank_ok={})
     assert sorted(c["id"] for c in doc["cells"]) == ["01:5:1:1", "01:5:1:2"]
+
+
+def test_blank_ok_is_per_volume_not_leaking_to_other_volumes(monkeypatch, tmp_path):
+    """允许表按册：01 册 u9853 在表里，02 册同号 u9853 不在表里——02 册的格要照放开，且 01 册先放开的格不被 02 册的表误删。"""
+    import guji_manager.feedback.exclusion_lift as M
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"01:5:1:1": {"reason": "not_text", "origin": "rule", "evidence": []}, "02:5:1:1": {"reason": "not_text", "origin": "rule", "evidence": []}}
+    _patch(monkeypatch, rows, [])
+    tcs = {}
+    for v in ("01", "02"):
+        t = (lambda k, u=None: "")
+        t.chars, t.u_by_a = {"5:1:1": "頭"}, {"5:1:1": 9853}
+        tcs[v] = t
+    monkeypatch.setattr(M, "_allowed_blank", lambda ids, vol: {9853: "x"} if str(vol).lstrip("0") == "2" else {})
+    doc = L.build_lift(ex, books=["01", "02"], text_reader=lambda b: (tcs[b], None))
+    assert [c["id"] for c in doc["cells"]] == ["01:5:1:1"] and doc["allowed_blank"] == ["02:5:1:1"]
