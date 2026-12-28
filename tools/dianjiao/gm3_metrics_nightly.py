@@ -370,10 +370,14 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     held: dict[str, list] = {}           # 停落名单（页、u）里的格：本来就暂不处理，单列 BLANK_NO_CARD_HELD_N，不进「该处理」
     ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
     cls = {"ai_has": 0, "ai_none": 0, "other": 0}
+    await_reseg: dict[str, list] = {}    # 用户判切分错、等重切的格（ZM 12-28）：BLANK_AWAIT_RESEG_N
     if blanks:
         dc = DecisionsClient()
-        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS)
+        nk = tuple(G.NOCHAR_KINDS) + ("not_a_char", "nochar_ack")      # 用户判「非字」「无字确认」也是已判（ZM 12-28）
+        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", nk) + G._pull(dc, wsid, "reader", nk)
                   if G.RV.human_like(r)}
+        reseg = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", ("seg_defect",)) + G._pull(dc, wsid, "reader", ("seg_defect",))
+                 if G.RV.human_like(r)} - nochar
         aiv = {}
         for r in sorted(G._pull(dc, wsid, "ai"), key=lambda x: str(x.get("ts"))):
             if r.get("value"):
@@ -389,6 +393,9 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
         for v, us in blanks.items():
             for u in us:
                 if (v, u) in nochar or (LW._vnorm(v), u) in cards or (v, u) in cards:
+                    continue
+                if (v, u) in reseg:        # 用户点了「切分错」：等重切，不算无卡也不算完成，单列
+                    await_reseg.setdefault(v, []).append(u)
                     continue
                 if v in live and u not in live[v]:
                     ghost.setdefault(v, []).append(u)
@@ -448,6 +455,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
             R("BLANK_NO_CARD_STALE_U_N", sum(len(x) for x in stale.values()), {"by_vol": {v: len(x) for v, x in stale.items()}, "u_sample": {v: x[:20] for v, x in list(stale.items())[:10]}, "note": "同一格址开着的卡挂在旧 u 上"}),
             R("BLANK_NO_CARD_GHOST_PAGE_N", sum(len(x) for x in ghost_page.values()), {"by_vol": {v: len(x) for v, x in ghost_page.items()}, "list": "loaded" if _ghost_pages_of(ghost_tsv) is not None else "未排除"}),
             R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
+            R("BLANK_AWAIT_RESEG_N", sum(len(x) for x in await_reseg.values()), {"by_vol": {v: len(x) for v, x in await_reseg.items()}, "note": "用户判切分错、等重切；不算无卡也不算完成"}),
             R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
             (R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}}) if not base
              else R("BLANK_NO_CARD_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]

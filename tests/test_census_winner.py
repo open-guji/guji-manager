@@ -17,3 +17,16 @@ def test_superseded_owner_vote_is_ignored():
     fix = _r("ZM-vol01", "2026-11-23T19:00:00Z", "淵")
     assert census_winner([old, fix])["value"] == "淵"
     assert census_winner([old])["value"] == "閣"
+
+
+def test_proxy_copy_of_owner_vote_wins():
+    old = _r("sheldon", "2026-10-23T05:51:29Z", "封")
+    own_sup = {**_r("anon:sheldon", "2026-12-25T03:17:50Z", "卦"), "consumed_ver": "superseded"}
+    proxy = _r("ZM/user-confirmpage", "2026-12-25T04:19:59Z", "卦")
+    assert census_winner([old, own_sup, proxy])["value"] == "卦"
+
+
+def test_web_vote_uses_vote_ts():
+    a = {**_r("sheldon", "2026-12-05T06:54:07Z", "一"), "extra": {"vote_ts": "2026-11-10T06:17:32Z"}}
+    b = _r("sheldon", "2026-12-01T00:00:00Z", "舉")
+    assert census_winner([a, b])["value"] == "舉"
