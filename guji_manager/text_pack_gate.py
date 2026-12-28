@@ -384,6 +384,7 @@ def _tail3(a) -> str:
 def cell_holds(ws: str, vol, vdir: Path, *, wsdir=None, datadir=None, char_doc: dict | None = None) -> set[str]:
     """整册放行时也要逐格跳过的格（格号取「页:列:格」，不带 a／b 后缀）：
     ①共同页里书文有、包里没有的格（包里没有这格，按包的格号落字／结案会落到不存在的格）；
+    （书文某列里有包里没有的格＝并格，整列不落）
     ②同一格号上书文 u 与身份账现行 u 不同的格（不到 2% 的几格，如脉经 4 的 12 格）。
     读不到书文／包／账的部分不判（整册层面的未检由 verdict 管）。"""
     try:
@@ -401,14 +402,22 @@ def cell_holds(ws: str, vol, vdir: Path, *, wsdir=None, datadir=None, char_doc: 
                 break
         if info and info.get("layout"):
             lay = info["layout"]
+            cols: dict[tuple[int, int], list[int]] = {}          # 书文每列的格序
+            bad_cols: set[tuple[int, int]] = set()
             for pg in char.get("pages") or []:
                 for col in pg.get("columns") or []:
                     for c in col.get("cells") or []:
                         t = parse_addr(c.get("a"))
-                        if t and t[1] < TABLE_COL and t[0] in lay and (t[1], t[2]) not in lay[t[0]]:
-                            out.add(f"{t[0]}:{t[1]}:{t[2]}")
-                            if (t[1], t[2] - 1) in lay[t[0]]:        # 新包把两个字并成一格（MJ 脉经 3:14:9 日中）：书文多出的这格和并进去的前一格，两个 u 都不落
-                                out.add(f"{t[0]}:{t[1]}:{t[2] - 1}")
+                        if not t or t[1] >= TABLE_COL:
+                            continue
+                        cols.setdefault((t[0], t[1]), []).append(t[2])
+                        if t[0] in lay and (t[1], t[2]) not in lay[t[0]]:
+                            bad_cols.add((t[0], t[1]))
+            # 书文这一列有包里没有的格＝新包把几个字并成了一格（MJ 脉经 3:14:9 日中、3:33:11 踝一、5:46:6 爲未、5:46:10 夹注一作），
+            # 并格处往后的格序整体错位、哪两个 u 被并掉看账未必读得出（账不一定已推到新包）：这一列在书文里的格整列不落、不结案
+            for (p_, c_) in bad_cols:
+                for r_ in cols[(p_, c_)]:
+                    out.add(f"{p_}:{c_}:{r_}")
         return out
     except Exception:  # noqa: BLE001
         return set()
