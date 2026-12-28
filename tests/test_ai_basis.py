@@ -135,3 +135,14 @@ def test_cand_scores_must_be_complete_and_numeric():
     assert "不符" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": 0.895}})         # 完整了：按分差判出同义异体，自报无异字不符
     ok = _p(shape="後", basis="ref_same", ref="後", cand="後", cand_scores={"後": 0.9}, pair_kind="无异字")
     assert A.basis_problem(ok) is None
+
+
+def test_book_level_mixed_group_ts_for_dianben():
+    """殿本 士/土 是书级混用字组（cv wenyi.json layer=book，用户 12-24）：之前 pair_kind 只查全局组，把它判成形近异义放行（ZM 反证）。"""
+    assert A.pair_kind("土", "士", "96mid1ogzk") == "混用"          # 殿本 ws id（经 WENYI_BOOK_NAMES 换书名）
+    assert A.pair_kind("土", "士", "殿本") == "混用"
+    assert A.pair_kind("土", "士") == "混用"                          # 没传书：从严，任何书的书级组都算
+    assert A.pair_kind("土", "士", "988g89tszv") != "混用"            # 汉书：书级组不适用
+    assert A.relevant_cands("土", "土士", {"土": 0.9, "士": 0.1}, "96mid1ogzk") == "士"      # 混用候选不论分数
+    p = _p(shape="土", basis="ref_same", ref="土", cand="土士", cand_scores={"土": 0.9, "士": 0.1}, ws="96mid1ogzk", pair_kind="形近异义")
+    assert "不符" in A.basis_problem(p) and "混用" in A.basis_problem({**p, "pair_kind": "混用"})
