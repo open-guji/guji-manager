@@ -121,6 +121,12 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = ref_policy_hold(wrote, ref, p.get("ref_src"), p.get("book_id"), p.get("cand"), p.get("cur"))
         if why:
             return why
+    # ①4 文意放行字与整理本字／现字／机器首选只差异体写法（FORM_FIRST_PAIRS 五对、登记表 class=same，如候𠋫）：不放（GM2 12-28；同一函数 near_pairs.form_variant_block，写入闸是所有写入路的公共口）
+    if str(p.get("basis") or "").startswith("wenyi") or glyph_wenyi:
+        from .near_pairs import form_variant_block, same_class_pairs
+        why = form_variant_block(wrote, (p.get("ref"), p.get("cur"), p.get("lib1"), p.get("machine")), same_pairs=same_class_pairs(), norm=norm, ws=p.get("ws") or p.get("book_id"))      # 读不到登记表这里直接报错，不放
+        if why:
+            return why
     # ② u 与格号
     if u_of is not None:
         k = _key(e)
