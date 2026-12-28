@@ -5,6 +5,7 @@
   ① 中心库工作区 config/codepoints.yaml（cv 读、写入闸读；**真源**，book-text 自己的说明里写明「真源是工作区 config/codepoints.yaml 与册 yaml，scripts/codepoints.json 是副本」）
   ② 工作区 config/book_defaults.yaml 的 codepoints
   ③ 册 yaml（books/<册>.yaml）的 codepoints
+  ⑤ 配置组（book_defaults.groups.config＝wenyuange@27 → 中心库 group-wenyuange 的 config/group/v27.yaml）的 codepoints，优先级最低（12-28 实测 v27／v28 带 別→别）
   ④ book-text scripts/codepoints.json（default＋books.<书id>，null＝本书去掉，``_vols``＝只对这些册生效；local_check F-OV-19 据它拒收键字）
 ①②③ 叠加（后者覆盖前者）＝ cv／manager 认的本书归一表；④ 是书文检查认的表。两边不一样就会出现：书文里的键被 local_check 拒、而 cv 不认为要改；或 cv 归一了、书文检查却放过。
 
@@ -29,9 +30,24 @@ def _cps(raw: str | None) -> dict[str, str]:
     return {str(k): str(v) for k, v in cp.items()} if isinstance(cp, dict) else {}
 
 
-def workspace_layers(files: dict[str, str], vol: str | None = None) -> list[tuple[str, dict[str, str]]]:
-    """[(层名, 该层的表)]，次序＝优先级由低到高（同 charnorm.codepoints_of）。"""
-    layers = [("config/codepoints.yaml", _cps(files.get("config/codepoints.yaml"))),
+def _group_ref(files: dict[str, str]) -> str | None:
+    import yaml
+    try:
+        y = yaml.safe_load(files.get("config/book_defaults.yaml") or "") or {}
+    except yaml.YAMLError:
+        return None
+    g = (y.get("groups") or {}) if isinstance(y, dict) else {}
+    return str(g["config"]) if isinstance(g, dict) and g.get("config") else None
+
+
+def workspace_layers(files: dict[str, str], vol: str | None = None, groups: dict[str, str] | None = None) -> list[tuple[str, dict[str, str]]]:
+    """[(层名, 该层的表)]，次序＝优先级由低到高：组 < codepoints.yaml < book_defaults < 册 yaml（前三者同 charnorm.codepoints_of；组层该函数不读，见 README）。
+    ``groups``＝{"wenyuange@27": 组版本文件 raw}。"""
+    layers = []
+    ref = _group_ref(files)
+    if ref and groups and ref in groups:
+        layers.append((f"组 {ref}", _cps(groups[ref])))
+    layers += [("config/codepoints.yaml", _cps(files.get("config/codepoints.yaml"))),
               ("config/book_defaults.yaml", _cps(files.get("config/book_defaults.yaml")))]
     if vol:
         layers.append((f"books/{vol}.yaml", _cps(files.get(f"books/{vol}.yaml"))))
@@ -42,9 +58,9 @@ def workspace_layers(files: dict[str, str], vol: str | None = None) -> list[tupl
     return layers
 
 
-def workspace_map(files: dict[str, str], vol: str | None = None) -> dict[str, str]:
+def workspace_map(files: dict[str, str], vol: str | None = None, groups: dict[str, str] | None = None) -> dict[str, str]:
     m: dict[str, str] = {}
-    for _, t in workspace_layers(files, vol):
+    for _, t in workspace_layers(files, vol, groups):
         m.update(t)
     return m
 
@@ -109,14 +125,15 @@ def expected_booktext_section(ws_map: dict[str, str], default: dict[str, str]) -
     return dict(sorted(sec.items()))
 
 
-def report(ws_files: dict[str, dict[str, str]], cp: dict) -> list[dict]:
+def report(ws_files: dict[str, dict[str, str]], cp: dict, groups: dict[str, str] | None = None) -> list[dict]:
     """逐书（有任何码位表的工作区，或书文副本里有的书）出不一致行。书文没有 books.<书id> 段＝只吃 default。"""
     rows = []
-    books = {w for w, f in ws_files.items() if f.get("config/codepoints.yaml") or any(_cps(r) for r in f.values())} | set((cp.get("books") or {}))
+    books = {w for w, f in ws_files.items() if f.get("config/codepoints.yaml") or any(_cps(r) for r in f.values())
+             or (_group_ref(f) in (groups or {}) and _cps((groups or {}).get(_group_ref(f))))} | set((cp.get("books") or {}))
     for w in sorted(books):
         files = ws_files.get(w) or {}
-        layers = workspace_layers(files)
-        wm = workspace_map(files)
+        layers = workspace_layers(files, None, groups)
+        wm = workspace_map(files, None, groups)
         for r in layer_conflicts(layers) + chain_problems(wm):
             rows.append({"书": w, **r})
         bm = booktext_map(cp, w)
@@ -173,6 +190,19 @@ def load_central(ws: str | None) -> dict[str, dict[str, str]]:
     return out
 
 
+def load_groups(wss: dict[str, dict[str, str]]) -> dict[str, str]:
+    """book_defaults.groups.config 引用到的组版本文件（中心库 group-<组名> 工作区的 config/group/v<N>.yaml）。"""
+    from ..card_state import _d1, q
+    db = _d1()
+    out = {}
+    for ref in sorted({r for r in (_group_ref(f) for f in wss.values()) if r and "@" in r}):
+        name, _, ver = ref.partition("@")
+        rows = q(db, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", [f"group-{name}", f"config/group/v{ver.lstrip('v')}.yaml"])
+        if rows:
+            out[ref] = rows[0]["raw"]
+    return out
+
+
 def run(args) -> int:
     import datetime
     import os
@@ -184,7 +214,7 @@ def run(args) -> int:
         with urllib.request.urlopen(urllib.request.Request(BOOKTEXT_RAW, headers={"User-Agent": "guji-norm-check"}), timeout=60) as r:
             cp = json.load(r)
     files = load_central(args.workspace)
-    rows = report(files, cp)
+    rows = report(files, cp, load_groups(files))
     new, ok, stale = apply_known(rows, load_known(), datetime.date.today().isoformat())
     cols = ["书", "类", "键", "值A", "值B", "备注"]
     for title, rs in (("新增不一致（红）", new), ("已知、没到期（只列）", ok), ("登记已不对应现状或过期（红：删行或续期）", stale)):

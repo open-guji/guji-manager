@@ -39,3 +39,10 @@ def test_apply_known_new_stale_expired():
 def test_known_file_loads_and_has_owner_and_expiry():
     k = N.load_known()
     assert k and all(r["负责人"] and r["到期"] and r["原因"] for r in k)
+
+
+def test_group_layer_is_lowest_and_overridden():
+    files = {"config/book_defaults.yaml": "groups: {config: wenyuange@27}\ncodepoints: {x: y}", "config/codepoints.yaml": "codepoints: {別: 别b}"}
+    groups = {"wenyuange@27": "codepoints: {別: 别, a: b}"}
+    assert N.workspace_map(files, None, groups) == {"別": "别b", "a": "b", "x": "y"}     # 组层最低，工作区码位表覆盖它
+    assert N.workspace_map(files) == {"別": "别b", "x": "y"}
