@@ -1572,3 +1572,95 @@ def test_advance_does_not_rename_key_the_pack_does_not_have(fb, monkeypatch):
     pg = Ledger.load(B).page(1)
     assert pg["map"].get(f"{B}:1:1:2") == 2 and f"{B}:1:1:2a" not in pg["map"]
     uid.advance(B, FakeStore(), booktext=bt)                 # 再跑不报「没有 u」
+
+
+def test_advance_unchanged_page_with_cell_lacking_u_is_named_not_unchanged(fb, monkeypatch):
+    """后汉书 05 p1 17b：切分没变、账里却缺包内的格 → 点名停下，不报 unchanged；--force 重入后缺的格发新号。"""
+    cells = [Cell(f"{B}:1:1:{k}", (1000, 50 * i, 1040, 50 * i + 50), c) for i, (k, c) in enumerate([("1", "天"), ("2", "地"), ("3", "玄")], 1)]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C1+p0", {cells[0].id: 1, cells[1].id: 2}, boxes=bx(cells[:2]))])        # 账里没有 :3
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells, bx(cells)))
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    assert r["missing_u"] == {1: [f"{B}:1:1:3"]} and r["unchanged"] == 1                # 点名进结果，不报干净的 unchanged
+    uid.advance(B, FakeStore(), booktext=_bt(set()), force=True)
+    pg = Ledger.load(B).page(1)
+    assert pg["map"][f"{B}:1:1:3"] > 2 and pg["map"][f"{B}:1:1:1"] == 1 and pg["map"][f"{B}:1:1:2"] == 2
+
+
+def test_advance_does_not_rename_key_the_pack_does_not_have(fb, monkeypatch):
+    """包还是整格 :2、书文拆了 :2a：账键不跟书文改（账键跟包走），否则下次 advance 报包里的格没有 u。"""
+    from guji_manager.uid import booktext as BT
+    cells3 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+              Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(cells3)}, boxes=bx(cells3))])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells3, bx(cells3)))
+    bt = BT.from_char({"u_max": 3, "pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "u": 1, "c": "天"}, {"a": "1:1:2a", "u": 2, "c": "地"}, {"a": "1:1:3", "u": 3, "c": "玄"}]}]}]}, None)
+    uid.advance(B, FakeStore(), booktext=bt)
+    pg = Ledger.load(B).page(1)
+    assert pg["map"].get(f"{B}:1:1:2") == 2 and f"{B}:1:1:2a" not in pg["map"]
+    uid.advance(B, FakeStore(), booktext=bt)                 # 再跑不报「没有 u」
+
+
+def _split_scenario(monkeypatch, old_cells, new_cells, old_map):
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", old_map, boxes=bx(old_cells))])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", new_cells, bx(new_cells)))
+
+
+def test_split_ledger_only_17a_with_ruling_pack_has_17a_17b(fb, monkeypatch):
+    """账里只有 17a（人票挂在它的 u 上），包有 17a＋17b：17a 号不变、票跟着走，17b 发新号。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "傳")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {28: ("遂", "human")})
+    uid.advance(B, FakeStore(), booktext=_bt(set()))
+    m = Ledger.load(B).page(1)["map"]
+    assert m[f"{B}:1:1:17a"] == 28 and m[f"{B}:1:1:17b"] > 28 and m[f"{B}:1:1:17b"] != 28
+
+
+def test_split_whole_17_into_halves_ruling_follows_its_char(fb, monkeypatch):
+    """账里整格 17（u28，人裁「傳」），包 17a「遂」＋17b「傳」：旧号按人裁字归 17b，17a 发新号，票不挂到「遂」上。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17", (1000, 100, 1040, 150), "傳")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "傳")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {28: ("傳", "human")})
+    uid.advance(B, FakeStore(), booktext=_bt(set()))
+    m = Ledger.load(B).page(1)["map"]
+    assert m[f"{B}:1:1:17b"] == 28 and m[f"{B}:1:1:17a"] != 28
+
+
+def test_split_whole_17_without_ruling_old_number_goes_to_first_half(fb, monkeypatch):
+    """旧号没有人裁字：沿用到先读的那一半（17a），另一半发新号（既有规则：夹注拆半，先读的一半沿用）。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17", (1000, 100, 1040, 150), "遂")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "傳")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {})
+    uid.advance(B, FakeStore(), booktext=_bt(set()))
+    m = Ledger.load(B).page(1)["map"]
+    assert m[f"{B}:1:1:17a"] == 28 and m[f"{B}:1:1:17b"] > 28
+
+
+def test_split_ruling_matches_neither_half_both_new_old_gone(fb, monkeypatch):
+    """旧号裁定字与两半都对不上：旧号不挂任何一半，两半都发新号，旧号 gone（拆半裁定不符），结果单列 split_ruling_unmatched。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17", (1000, 100, 1040, 150), "甲")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "傳")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {28: ("甲", "human")})
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    led = Ledger.load(B)
+    m = led.page(1)["map"]
+    assert 28 not in m.values() and m[f"{B}:1:1:17a"] > 28 and m[f"{B}:1:1:17b"] > 28
+    assert {x["u"]: x.get("why") for x in led.page(1)["lineage"] if x.get("gone")}[28] == "拆半裁定不符"
+    assert r["split_ruling_unmatched_n"] == 1 and r["split_ruling_unmatched"][0]["ruling"] == "甲" and r["split_ruling_unmatched"][0]["page"] == 1
+    assert "_split_unmatched" not in led.page(1)
