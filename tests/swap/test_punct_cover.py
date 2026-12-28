@@ -1,6 +1,7 @@
 """换包前漏标检查（GM2 12-28，汉书 14 的教训）：同 book-text check_punct_coverage 口径；带得过来就带，带不过来记待补不拦。"""
 import json
 import shutil
+import os
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from guji_manager.swap.booktext import punct_cover_check
 
 SCRIPT = Path("/root/land-web/book-text/scripts/check_punct_coverage.py")
-pytestmark = pytest.mark.skipif(not SCRIPT.exists(), reason="本机没有 book-text 检查脚本")
+pytestmark = pytest.mark.skipif(not os.access(SCRIPT, os.R_OK), reason="本机没有 book-text 检查脚本")   # CI 上 /root 读不了，exists() 会抛 PermissionError
 
 
 def _char(pages, start_u=1):
