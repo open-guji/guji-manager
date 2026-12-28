@@ -47,3 +47,17 @@ def test_dist_direct_url(monkeypatch):
     i = V._from_dist()
     assert i["is_tag"] and i["tag"] == "v0.8.205" and i["commit"] == "abcdef0123"
     assert "tok" not in json.dumps(i)                                # url 里的用户名、令牌不带
+
+
+def test_command_name_whitelist():
+    tab = ({"land-web", "db", "decision"}, {"db": {"push", "pull"}})
+    assert V.command_name(["land-web", "hanshu", "--apply"], tab) == "land-web"       # 参数值不记
+    assert V.command_name(["db", "push", "x"], tab) == "db push"
+    assert V.command_name(["db", "foo"], tab) == "db"                                  # 没有这个子命令只记第一个词
+    assert V.command_name(["rm", "-rf", "/home/someone"], tab) == "?"                  # 不是顶层命令记「?」
+    assert V.command_name([], tab) == "?"
+
+
+def test_command_table_real_registry_has_db_push():
+    tops, subs = V._command_table()
+    assert "land-web" in tops and "db" in tops and {"push", "pull"} <= subs.get("db", set())

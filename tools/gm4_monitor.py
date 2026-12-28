@@ -499,9 +499,9 @@ def real_write_versions(hours=24):
             by_act[str(r["actor"])[:20]] += 1
     emit("nontag_real_writes", non, "writes", dim={"hours": hours, "by_cmd": dict(by_cmd.most_common(6)), "by_src": dict(by_src),
                                                     "by_actor": dict(by_act.most_common(6))}, n=non, total=len(rows), warn=None,
-         query="imports 近24h 自报了版本的真写里，非发布 tag 或有未提交改动的次数（只告警不拦，数一周再定）")
+         query="imports 近24h 自报了版本的真写里，非发布 tag 或有未提交改动的次数（只告警不拦，数一周再定）（只含走 imports 的导入；看不到：直连 /v1/sql、decisions_sync.submit_events、ctx_ruling、对象存储标 main 与上传产物包、book-text 推 dev、触发网站发布、读票游标、不走 imports 的 uid 账推送——数不是全的）")
     emit("unreported_real_writes", unrep, "writes", dim={"hours": hours, "by_actor": dict(un_act.most_common(6))}, n=unrep, total=len(rows), warn=None,
-         query="imports 近24h 没自报版本（旧版本不会自报，或取不到）的写入次数：不能当正常")
+         query="imports 近24h 没自报版本（旧版本不会自报，或取不到）的写入次数：不能当正常（只含走 imports 的导入；看不到：直连 /v1/sql、decisions_sync.submit_events、ctx_ruling、对象存储标 main 与上传产物包、book-text 推 dev、触发网站发布、读票游标、不走 imports 的 uid 账推送——数不是全的）")
 
 
 def recompute_health():
