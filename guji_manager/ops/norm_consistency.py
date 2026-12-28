@@ -70,7 +70,7 @@ def booktext_map(cp: dict, book_id: str, vol: str | None = None) -> dict[str, st
     m = dict(cp.get("default") or {})
     sec = (cp.get("books") or {}).get(book_id) or {}
     vols = sec.get("_vols")
-    if vols and vol is not None and not any(str(vol).startswith(str(x)) for x in vols):
+    if vols and vol is not None and str(vol) not in [str(x) for x in vols]:
         return m
     for k, v in sec.items():
         if k == "_vols":
