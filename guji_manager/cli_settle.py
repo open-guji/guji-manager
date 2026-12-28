@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 PEND = "feedback/lists/pending/"
+UID = "feedback/uid/"          # 身份账：text_pack_gate 要核书文格的 u 与账现行 u，读不到账真跑按「u 未检」停
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
@@ -55,7 +56,7 @@ def _one(ws_dir: Path, a, conn) -> dict:
     ws = str((central_marker(ws_dir) or {}).get("ws") or "")
     if not ws:
         raise SystemExit(f"✗ {ws_dir} 不是中心库工作区（没有中心库标记）")
-    if a.pull and db_only(ws_dir, "pull", [PEND]):
+    if a.pull and db_only(ws_dir, "pull", [PEND, UID]):
         raise SystemExit(f"✗ {ws_dir}：db pull --only {PEND} 失败")
     if a.apply:
         from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
@@ -75,6 +76,8 @@ def _one(ws_dir: Path, a, conn) -> dict:
                                "why": {c: kept[c]["why"] for c in sorted(set(kept) & given)}}
     if res.get("pack_held"):      # 书文没跟上现行 main 包的册（text_pack_gate）：卡留着，对上了下一趟自动补结；列在运行记录里
         print(f"⏸ {ws}: 书文与现行 main 包对不上或未检，本轮跳过 {len(res['pack_held'])} 册（{'、'.join(x['vol'] for x in res['pack_held'])}），共 {sum(x['n'] for x in res['pack_held'])} 张卡未结案", file=sys.stderr)
+    if res.get("u_held"):         # 整册放行后 u 对不上的格逐格不结案（text_pack_gate），等 u 对上再补
+        print(f"⏸ {ws}: 书文 u 与身份账不同的格本轮不结案：" + "；".join(f"册{x['vol']} {x['n']} 张" for x in res["u_held"]), file=sys.stderr)
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):

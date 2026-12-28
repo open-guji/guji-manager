@@ -2497,6 +2497,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         except BaseException:  # noqa: BLE001 —— SystemExit 也算读不到
             _tp_data = None
         want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
+        want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
         plan = plan_edits(char, want, box, same, book=book)
         if plan["ai_keep"]:                        # 疑刻本异文单列表（收单路径没有载荷，库首位项留空）
             from .cand_gate import suspect_log
