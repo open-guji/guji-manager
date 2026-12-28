@@ -215,6 +215,17 @@
    },
    "source": "seg_check 书级只当提示的旗（原 seg_check.BOOK_HINT_FLAGS，A22 11-14）；工作区 workspace.yaml seg_check.hint_flags 仍优先",
    "since": "2026-12-28"
+  },
+  {
+   "id": "R-wenyi-registry-name",
+   "when": {
+    "wenyi.registry_name": "*"
+   },
+   "then": {
+    "wenyi.book_name": "{value}"
+   },
+   "source": "文意混用字组按书名取 cv 登记表书层（原 collect.WENYI_BOOK_NAMES）",
+   "since": "2026-12-28"
   }
  ],
  "disabled_rules": [

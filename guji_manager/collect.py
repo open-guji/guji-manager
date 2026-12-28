@@ -280,7 +280,47 @@ NO_NOTE_TAG = "缺 ai_notes 行"
 
 
 #: 书 id → 混用字组登记表里的书名（cv wenyi.json 的 book 层／overrides 按书名）。别的书取不到名＝只用全书通用组。
-WENYI_BOOK_NAMES = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经", "96mid1ogzk": "殿本"}
+_WENYI_NAMES_OLD = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经", "96mid1ogzk": "殿本"}
+
+
+class _WenyiBookNames:
+    """书 id → 登记表书名：来自书性质 ``wenyi.registry_name``（行为 wenyi.book_name），不再写死（GM3 12-28）。
+    性质表读不到时用改写前的四本（不是放宽，也不是收紧）。只读映射：get／[]／in／values／items。"""
+
+    @staticmethod
+    def _map() -> dict:
+        try:
+            from . import book_policy as _bp
+            return {b: _bp.behavior(b)["wenyi.book_name"] for b in _bp.books_where("wenyi.book_name")}
+        except (OSError, ValueError):
+            return dict(_WENYI_NAMES_OLD)
+
+    def get(self, k, default=None):
+        return self._map().get(k, default)
+
+    def __getitem__(self, k):
+        return self._map()[k]
+
+    def __contains__(self, k) -> bool:
+        return k in self._map()
+
+    def __iter__(self):
+        return iter(self._map())
+
+    def __len__(self) -> int:
+        return len(self._map())
+
+    def keys(self):
+        return self._map().keys()
+
+    def values(self):
+        return self._map().values()
+
+    def items(self):
+        return self._map().items()
+
+
+WENYI_BOOK_NAMES = _WenyiBookNames()
 
 
 def _wenyi_scope(book: str | None, series: str | None):

@@ -349,6 +349,11 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "wenyi.registry_name": {
+     "value": "脉经",
+     "source": "collect.py 原 WENYI_BOOK_NAMES：cv 混用字组登记表（wenyi.json）里本书的书名（只有这四本在登记表里有书层／覆盖；别的书只用全书通用组）",
+     "date": "2026-12-28"
     }
    }
   },
@@ -405,6 +410,11 @@
      "value": "repos/open-guji-core/ai-team/contents/domain/殿本/写库锁.md",
      "source": "write_lock.py 原 LOCKS（GM4 12-06）：写库锁文件在 ai-team",
      "date": "2026-12-06"
+    },
+    "wenyi.registry_name": {
+     "value": "殿本",
+     "source": "collect.py 原 WENYI_BOOK_NAMES：cv 混用字组登记表（wenyi.json）里本书的书名（只有这四本在登记表里有书层／覆盖；别的书只用全书通用组）",
+     "date": "2026-12-28"
     }
    }
   },
@@ -538,6 +548,11 @@
      "value": "BLOCK",
      "source": "seg_check.py 原 BOOK_HINT_FLAGS 注释（A22 11-14）：史記（文淵閣寫本）BLOCK 字块过高只当提示：r59 抽 25 列看图 0 真错，写本字距、笔画长短不匀；殿本照旧算结构",
      "date": "2026-11-14"
+    },
+    "wenyi.registry_name": {
+     "value": "史記",
+     "source": "collect.py 原 WENYI_BOOK_NAMES：cv 混用字组登记表（wenyi.json）里本书的书名（只有这四本在登记表里有书层／覆盖；别的书只用全书通用组）",
+     "date": "2026-12-28"
     }
    }
   },
@@ -608,6 +623,11 @@
      "value": "repos/open-guji-core/ai-team/contents/domain/全唐文/写库锁.md",
      "source": "write_lock.py 原 LOCKS（GM4 12-06）：写库锁文件在 ai-team",
      "date": "2026-12-06"
+    },
+    "wenyi.registry_name": {
+     "value": "全唐文",
+     "source": "collect.py 原 WENYI_BOOK_NAMES：cv 混用字组登记表（wenyi.json）里本书的书名（只有这四本在登记表里有书层／覆盖；别的书只用全书通用组）",
+     "date": "2026-12-28"
     }
    }
   },
