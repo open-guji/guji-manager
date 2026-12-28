@@ -1896,19 +1896,22 @@ def test_merge_jiazhu_blank_needs_basis_all_books():
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]
 
 
-def test_merge_blank_filled_for_stop_held_ruling_agreeing_with_pack():
-    """GM3 12-28（脉经2 27:10:8b／9b）：停落名单上的格裁定不进 backed_u，但裁定字＝新包字时 □ 照填；不一致仍留 □；夹注、正文各一条；有人裁（保护格）的 □ 本来就能填。"""
+def test_merge_blank_stop_held_not_filled_reason_reported():
+    """停落名单上的格（脉经2 27:10:8b／9b）：书文 □ 换包不填，即使有人裁字＝包字；报告 stop_held_blank 写明原因，不记成 blank_no_basis；其它格照常。"""
     def run(old, new, **kw):
         mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
                                                                                 for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2b"], s))]}]}]}
         old_c, new_c = mk(old), mk(new)
         rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2b"]]
-        bt.merge_chars(old_c, new_c, rows, backed_u={}, strict_blank=kw.pop("strict_blank", False), **kw)
-        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]]
-    assert run("□□", "胱脉", held_ruling={"1:1:1": "胱", "1:1:2b": "脉"})[1] == "脉"   # 夹注：裁定字＝包字
-    assert run("□□", "胱脉", held_ruling={"1:1:2b": "胱"})[1] == "□"                                                          # 不一致仍留 □
-    assert run("□□", "胱脉", held_ruling=None)[1] == "□"
-    assert run("□□", "胱脉", protected={"1:1:2b": "脉"})[1] == "脉"                                                           # 人裁保护格
+        rep = bt.merge_chars(old_c, new_c, rows, backed_u=kw.pop("backed_u", {}), **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": "脉"}, backed_u={2: "脉"})
+    assert out[1] == "□" and not rep.get("blank_no_basis", [None])[1:] and "一致" in rep["stop_held_blank"][0][3] and "不一致" not in rep["stop_held_blank"][0][3]
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": "胱"})
+    assert out[1] == "□" and "不一致" in rep["stop_held_blank"][0][3]
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": ""})
+    assert out[1] == "□" and rep["stop_held_blank"][0][3] == "□"
+    assert run("□□", "胱脉", protected={"1:1:2b": "脉"})[0][1] == "脉"        # 不在停落名单的人裁保护格照常
 
 
 def test_load_ai_hold_stop_held_val_only_human(monkeypatch):
@@ -1928,4 +1931,4 @@ def test_load_ai_hold_stop_held_val_only_human(monkeypatch):
     old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1b", "c": "□", "u": 1}, {"a": "1:1:2b", "c": "□", "u": 2}]}]}]}
     rep = {}
     bt.load_ai_hold("99k3i35yww", "02", old, client=DC(), report=rep)
-    assert rep.get("stop_held_val") == {"1:1:1b": "胱"}
+    assert rep.get("stop_held_val") == {"1:1:1b": "胱", "1:1:2b": ""}       # 全部停落格；人裁字只给人裁的

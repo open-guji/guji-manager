@@ -723,8 +723,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
 
-    held_ruling（GM3 12-28）：{旧格号: 字}，停落名单上的格最新的逐格裁定字（``load_ai_hold`` 报告 stop_held_val）。这些格的裁定不按 u 套用（不进 backed_u），
-    但新包字＝该裁定字时两边一致，书文 □ 照包字填（报告 ``held_ruling_agree``）；不一致仍留 □。
+    held_ruling（GM3 12-28）：{旧格号: 用户人裁字或空}，停落名单上的格（``load_ai_hold`` 报告 stop_held_val）。这些格不按 u 套用裁定、书文 □ 也不填，
+    报告单列 ``stop_held_blank``（说清「在停落名单上，另有用户裁定某字，与新包一致／不一致」，不写成无依据）。
 
     backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
     u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；不传也按空表，不再有「不启用」。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
@@ -901,10 +901,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             continue
         _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
         _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
-        _hr = (held_ruling or {}).get(old_by_new[a])
-        if _hr and _newreal and (same or (lambda p_, q_: p_ == q_))(_hr, new):
-            _scope = False      # 停落名单上的格：裁定不按 u 套用，但裁定字＝新包字（两边一致）就照包字填，不拦（脉经2 27:10:8b／9b，GM3 12-28）
-            rep["held_ruling_agree"].append((a, cur, new, new))
+        _held = old_by_new[a] in (held_ruling or {})       # 停落名单上的格：不按 u 套用裁定，换包也不填（总管 12-28）；报告里单列原因
         if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and (_newreal or (strict_blank and a in pending))):
             # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
@@ -914,6 +911,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             _ub = (unbacked_ai or {}).get(int(x["u"])) if isinstance(x.get("u"), int) else None
             _eq = same or (lambda p_, q_: p_ == q_)
             _r = (ai_hold or {}).get(old_by_new[a]) if strict_blank else (backed_u or {}).get(x.get("u"))
+            if _held:
+                _r = None
             if _r and len(_r) == 1 and _r not in PLACEHOLDER_SET and not (_ub and _eq(_ub, _r)):
                 if x.get("c") != _r:
                     x["c"] = _r
@@ -922,7 +921,11 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                     rep["ruling_land"].append((a, cur, new, _r))
                 continue
             if new and new != BLANK:
-                rep["keep_blank" if strict_blank else "blank_no_basis"].append((a, cur, new, BLANK))
+                if _held:       # 原因是「在停落名单上」，不是「无依据」：另有用户裁定某字时写明与新包一致／不一致
+                    _hv = (held_ruling or {}).get(old_by_new[a]) or ""
+                    rep["stop_held_blank"].append((a, cur, new, BLANK if not _hv else f"{BLANK}（在停落名单上，另有用户裁定「{_hv}」，与新包字{'一致' if _hv == new else '不一致'}）"))
+                else:
+                    rep["keep_blank" if strict_blank else "blank_no_basis"].append((a, cur, new, BLANK))
             x["c"] = BLANK
             continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
@@ -1165,7 +1168,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
             if report is not None:
                 report["stop_held"] = {by_u[u]: u for u in _held}
                 # 停落名单上的格：裁定不按 u 套用，但「裁定字＝新包字」时两边一致，□ 可以填（GM3 12-28：脉经2 27:10:8b／9b 有人裁却被拦）
-                report["stop_held_val"] = {by_u[u]: best[u]["value"] for u in _held if best[u].get("value") and best[u]["level"] == "human"}   # 只放开人裁；AI／读者票的裁定即使＝包字也照旧留 □（总管 12-28）
+                report["stop_held_val"] = {by_u[u]: (best[u].get("value") or "") if best[u]["level"] == "human" else "" for u in _held if u in by_u}   # 全部停落格；值＝用户人裁字（没有人裁为空），只用来在报告里说清原因，不放开填字（总管 12-28）
                 for k in ("levels", "ts", "member_val", "reader_val"):
                     if isinstance(report.get(k), dict):
                         report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
