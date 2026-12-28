@@ -13,3 +13,4 @@
 - cand_scores 要完整：放行字自己和 cand 里每个异字都要有有限的分数，{}／缺放行字／缺候选字／NaN／非数值都不放。
 - ai_basis.pair_kind 混用判定带书：cv wenyi.json 的书级混用字组（layer=book，如殿本士土）原先全漏（只查全局组），现按书核，没传书从严。
 - 取书统一：cand_gate.payload_book／mixed_groups_for（ws／book_id 优先，册号不算书，取不到从严）；glyph_wenyi_problem 原读 p[book]（常是册号）致殿本士土放过，已改。
+- ai_basis：部分混用字组（未末；全唐文日曰按书覆盖成 partial）单列 pair_kind「部分混用」，ref_same／machine_same 不放，候选不看分数一律算相关；cand_gate.partial_pair。
