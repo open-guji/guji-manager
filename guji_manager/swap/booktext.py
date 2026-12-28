@@ -1682,6 +1682,13 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     只有书文为 □／占位的格才允许删。左行单行小注假 a（账 why=jiazhu_left_solo）退役不算。"""
     out = []
     pages = {m[1] for a, _x in _chars(new_char) if (m := _CELL_RE.match(a))} if new_char is not None else None
+    # 一对一认挪位（GM2 12-28，协调者令）：同页、列差≤1、行差≤3（同 lost_chars 的窗口）里，新格上「新出现的这个字」（新增格，或旧格是别的字、新格改成它）
+    # 一个新格只抵一个被删旧格；个数不够就停。常用字（之、一、人）附近总有同字，不能只看「附近出现过」。
+    avail: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    for r in rows:
+        nm = _CELL_RE.match(r.get("new") or "")
+        if nm and r.get("nc") and (r.get("kind") == "新增" or (r.get("oc") != r.get("nc"))):
+            avail.setdefault((nm[1], r["nc"]), []).append((int(nm[2]), int(nm[3])))
     for r in rows:
         if r.get("kind") != "删" or not r.get("old"):
             continue
@@ -1694,10 +1701,26 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
         if oc and not all(ch in _NOT_TEXT for ch in oc):
             if new_char is not None and mo and _moved_into(r, mo, new_char):
                 if moved is not None:
-                    moved.append(f"{r['old']}「{oc}」{r.get('note','')}")
+                    moved.append(f"{r['old']}「{oc}」→{_new_addr(r, new_char)}")
                 continue
+            if mo and len(oc) == 1 and (lst := avail.get((mo[1], oc))):
+                hit = next((c for c in lst if abs(c[0] - int(mo[2])) <= 1 and abs(c[1] - int(mo[3])) <= 3), None)
+                if hit is not None:
+                    lst.remove(hit)
+                    if moved is not None:
+                        moved.append(f"{r['old']}「{oc}」→{mo[1]}:{hit[0]}:{hit[1]}（一对一）")
+                    continue
             out.append(f"{r['old']}「{oc}」")
     return out
+
+
+def _new_addr(r: dict, new_char: dict) -> str:
+    m = _MERGE_NOTE_RE.search(r.get("note") or "")
+    if m:
+        for a, x in _chars(new_char):
+            if x.get("u") == int(m[1]):
+                return a
+    return "?"
 
 
 def _moved_into(r: dict, mo, new_char: dict) -> bool:
@@ -2957,7 +2980,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             lost_soft = []
         if _orph_items:
             problems.append(f"有字的旧格被删或变空 {len(_orph_items)} 格（不是丢正文就是挪位：先看图，字挪到别格的也要逐格确认；整册放行 swap_allow_char_delete 不管这类，"
-                            f"逐格 --waive swap_delete_ok=\"格号=依据\"）：" + "；".join(_orph_items[:12]))
+                            f"逐格 --waive swap_delete_ok=\"格号=依据\"；全清单见 {out_dir}/swap_orphan_cells.txt）：" + "；".join(_orph_items[:12]))
             try:
                 (out_dir / "swap_orphan_cells.txt").write_text("\n".join(_orph_items) + "\n", encoding="utf-8")
             except OSError:
