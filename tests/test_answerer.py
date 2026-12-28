@@ -133,3 +133,9 @@ def test_pending_origin_not_own_but_protected():
     assert A.is_protected(r) and A.own_tier(r) == 0
     e0 = next(k for k, v in t.items() if v == 0 and k not in A._PENDING_IDS)   # 误记成本人的 76 行：别人，不保护
     assert not A.is_protected({"id": e0, "level": "human", "submitted_by": "sheldon"})
+
+
+def test_tiers_nonstandard_event_id_and_unique():
+    ids = [l.split("\t")[0] for l in open(A.__file__.replace("answerer.py", "config/answerer_tiers.tsv"), encoding="utf-8") if l.strip() and not l.startswith("#")]
+    assert len(ids) == len(set(ids))                       # 同一事件号只留一行
+    assert A.own_tier({"id": "w3_95bf1fe65ad87743", "level": "human", "submitted_by": "本人登记号"}) == 1   # 老事件号不以 evt_ 开头

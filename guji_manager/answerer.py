@@ -82,7 +82,7 @@ def _tiers() -> dict:
 def _event_id(row: dict) -> str:
     for k in ("id", "event_id", "evt"):
         v = row.get(k)
-        if isinstance(v, str) and v.startswith("evt_"):
+        if isinstance(v, str) and (v.startswith("evt_") or v in _tiers()):     # 老事件号不都是 evt_ 开头（如 w3_…）
             return v
     return ""
 
