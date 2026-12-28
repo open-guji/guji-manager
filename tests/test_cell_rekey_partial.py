@@ -170,9 +170,19 @@ def test_u_check_uses_full_history_so_advance_order_does_not_matter(tmp_path):
     b = [10, 10, 20, 20]
     before = make_line("14", 77, "s1", {"14:77:5:15": 16793}, boxes={"14:77:5:15": b})
     after = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:5:15": [300, 300, 20, 20], "14:77:6:15": b})
-    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, after])) == []                 # 先 advance 再 rekey（账已 advance）
-    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, after])) == ck.check_same_u(cm, Ledger("14", tmp_path, [after, before][::-1]))   # 与行次序无关
+    # 旧格先后被 u16793、u16771 两个 u 用过＝歧义（GM4 12-28 反例：实例属于哪个 u 键分不出，可能把一个字的刻例挂到另一个字上）：
+    # 键改键核 u 单列、整表拒；页偏移工具整页不写，只有页清单点名（allow_pages）且框 IoU 过才写
+    ambig = ck.check_same_u(cm, Ledger("14", tmp_path, [before, after]))
+    assert len(ambig) == 1 and "歧义" in ambig[0]
     cm2, bad = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]))
-    assert cm2.move == {"14:77:5:15": "14:77:6:15"} and not bad                                # 页偏移工具同样按全史
+    assert not cm2.move and "歧义" in bad[77][0]
+    cm3, bad3 = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]), allow_pages={77})
+    assert cm3.move == {"14:77:5:15": "14:77:6:15"} and not bad3
+    far = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:6:15": [300, 300, 20, 20]})
+    assert "框对不上" in ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, far]), allow_pages={77})[1][77][0]   # 点名了框也要对得上
+    # 旧格只用过一个 u（没歧义）：先 advance 再 rekey、先 rekey 再 advance 结果一样，不用点名
+    one = make_line("14", 77, "s2", {"14:77:6:15": 16793}, boxes={"14:77:6:15": b})
+    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, one])) == []
+    assert ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, one]))[0].move == {"14:77:5:15": "14:77:6:15"}
     wrong = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 99999}, boxes={"14:77:5:15": b, "14:77:6:15": b})
     assert "不是同一个字格" in ck.check_same_u(cm, Ledger("14", tmp_path, [before, wrong]))[0]  # 旧格从没用过新格的 u：照拒
