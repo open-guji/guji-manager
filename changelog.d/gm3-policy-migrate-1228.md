@@ -1,0 +1,1 @@
+- 书性质驱动迁移（GM3 12-28，行为不变，新旧对拍 0 差异）：写库锁文件表 write_lock.LOCKS、换包「书文有字就不改」KEEP_TEXT_BOOKS、swap doctor 数据目录严格度（原写死殿本）改读书性质 write.lock_doc／swap.keep_text／write.lock → 行为 write.lock_doc／swap.keep_text／doctor.datadir_strict。

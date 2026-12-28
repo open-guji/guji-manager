@@ -169,6 +169,39 @@
    },
    "source": "CV1 12-24：列本来宽窄不齐的书，超宽窗只读提示整册不报（原 skip_books）",
    "since": "2026-12-28"
+  },
+  {
+   "id": "R-swap-keep-text",
+   "when": {
+    "swap.keep_text": "是"
+   },
+   "then": {
+    "swap.keep_text": true
+   },
+   "source": "总管 12-22：换包书文有字就不改（原 swap/booktext.py KEEP_TEXT_BOOKS）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-write-lock-doc",
+   "when": {
+    "write.lock_doc": "*"
+   },
+   "then": {
+    "write.lock_doc": "{value}"
+   },
+   "source": "写库前读 ai-team 写库锁文件（原 write_lock.py LOCKS）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-doctor-datadir-strict",
+   "when": {
+    "write.lock": "人工写库锁"
+   },
+   "then": {
+    "doctor.datadir_strict": true
+   },
+   "source": "swap doctor 数据目录有问题时，人工写库锁的书（殿本，唯一写库方 ZM）报错而非警告（原 swap/doctor.py 写死殿本）",
+   "since": "2026-12-28"
   }
  ],
  "disabled_rules": [
