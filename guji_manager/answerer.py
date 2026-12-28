@@ -95,6 +95,9 @@ _CLUSTER_MARK = re.compile(r"cluster_judge|cluster_label|cluster-click|variant-c
 def is_cluster_pick(row: dict) -> bool:
     """整簇／整页／整组点选（按标记认，不按书、不按批名）：source／提交人里带 cluster_judge、sheldon_cluster_label、cluster-click、variant-click、cf-variant、按簇、整簇、簇C01…
     用户 12-23 对整簇点选的答复：算人裁，但不当评测金标，觉得有错可以重问（GM4 2161，总管 12-28 定：这类一律第二档）。"""
+    ex = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+    if ex.get("not_gold") is True or any(k in str(ex.get("selection") or "") for k in ("整簇", "整页", "整组")):   # 脉经 MJ 12-28：事件 extra 带 selection「整簇点选」和 not_gold true
+        return True
     txt = _source_text(row) + "；" + "、".join(_tokens(row))
     return bool(_CLUSTER_MARK.search(txt))
 
