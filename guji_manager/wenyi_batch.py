@@ -528,6 +528,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     unchecked = 0
     ctx_unchecked = 0
     _ws = getattr(a, "ws", None) or meta.get("ws")
+    from .near_pairs import form_variant_block, same_class_pairs
+    _same_pairs = same_class_pairs()
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -549,6 +551,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                    if same and not hold else None)          # 只记日志的命中（没开放的字对），和真拦下的 hold 分开
         if ctx_un:
             ctx_unchecked += 1
+        if same and not hold:      # 12-28 GM3：异体写法不走文意（FORM_FIRST_PAIRS／登记 class=same）；gate 与 finish 共用 near_pairs.form_variant_block
+            hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur")), same_pairs=_same_pairs)
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,

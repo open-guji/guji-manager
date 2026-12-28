@@ -336,6 +336,11 @@ def final_hold(carve_of, variants, vision_reads=None, book=None):
             return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False)
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
+        _ep = getattr(e, "payload", None) or {}
+        from ..near_pairs import form_variant_block, same_class_pairs
+        _fb = form_variant_block(ch, (ref, _ep.get("ref"), _ep.get("cur")), same_pairs=same_class_pairs())       # 12-28：整理本／现字只差异体写法也不放（候↔𠋫）；others 不含整理本，所以单独核
+        if _fb:
+            return "须看图，待用户定：" + _fb
         from ..collect import context_pairs
         return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
     return hold
