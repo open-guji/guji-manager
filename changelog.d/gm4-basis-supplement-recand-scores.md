@@ -1,0 +1,1 @@
+- basis-supplement：已补过的 ref_same／machine_same 若载荷缺 cand_scores 会再补一条（supplement_of 仍指原事件）；cand_scores 一律含放行字自己的分数，现行包取不到分数就跳过不写（GM3 12-28，dev 2c0c485f 起闸一律要 cand_scores）。

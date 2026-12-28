@@ -329,7 +329,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     op = old.payload or {}
     key_from = None
     if op.get("basis_class") == cls and op.get("supplement_of"):
-        return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
+        if not (cls in (BC.REF_SAME, BC.MACHINE_SAME) and not op.get("cand_scores")):     # 已补的 ref_same／machine_same 还缺 cand_scores 的要再补一条（闸一律要 cand_scores，GM3 12-28）
+            return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None
     got = ctx.cur(vol, u)
     if got is None:
         if not ctx.vol_unlanded(vol):
@@ -433,7 +434,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
     prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
-    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": _basis_code(cls), "basis_note": f"{expl}（出处：{src}）", "supplement_of": old.id,
+    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": _basis_code(cls), "basis_note": f"{expl}（出处：{src}）", "supplement_of": op.get("supplement_of") or old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     pl["prov"] = _basis_prov(cls, ai, old)
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):          # 字对类型：从候选＋整理本字＋机器首选按登记表算（闸会复算核对，GM3 12-28）
@@ -444,8 +445,9 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
                 return "跳过", "候选取不到（原事件没带 cand、现行包也读不到机器候选）：字对类型算不了，不默认算无异字，请挂待审", old.id, None
             pl["cand"] = "".join(dict.fromkeys(str(pl.get("cand") or "") + "".join(_pc)))      # 包里的候选并进载荷 cand：闸复算 pair_kind 只看载荷，两边要同一份
             _sc = (getattr(ctx, "pack_cand_scores", None) or (lambda *a: None))(vol, key, u)
-            if _sc:                                    # 候选分数一并写进载荷（闸按分差判「有竞争候选」，没有 cand_scores 的带 cand 事件强制后不放，GM2 12-28）
-                pl["cand_scores"] = {c: _sc[c] for c in pl["cand"] if c in _sc}
+            if not _sc or ai not in _sc:
+                return "跳过", "现行包里取不到放行字的候选分数：cand_scores 写不全，闸会拒，不写（GM3 12-28）", old.id, None
+            pl["cand_scores"] = {c: _sc[c] for c in dict.fromkeys(ai + pl["cand"]) if c in _sc}       # 候选分数一并写进载荷（含放行字自己；闸按分差判「有竞争候选」，一律要 cand_scores，GM3 12-28）
             pl["pair_kind"] = _AB2.pair_kind(ai, _AB2.relevant_cands(ai, pl["cand"], pl.get("cand_scores")) + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
         except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
             pass
