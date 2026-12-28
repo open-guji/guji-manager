@@ -1,0 +1,1 @@
+- `wenyi-batch finish` 写 confirm 前，另查「这格（书＋册＋u）任何时候有过人裁或读者票」（`cand_gate.ever_human_or_reader`，没作废、不是 revert- 批），有就挡：AI 钉只对自己的重判让位，不再让「人裁在前、AI 钉在后」的格被重判盖过人裁（d0237490 的漏洞，GM4 12-28 复核）。查库出错也挡；`--apply` 不知 ws 就不写。排 0.8.199（GM2）。
