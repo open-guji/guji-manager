@@ -720,3 +720,23 @@ def test_cv_jacket_floor():
     assert L.cv_jacket_floor(sp, "v0.12.16") is None
     assert L.cv_jacket_floor(sp, "v0.12.22") is None
     assert L.cv_jacket_floor({**sp, "book_overrides": {"cv_version": "0.12.20"}}, "v0.12.22")
+
+
+def test_human_origin_blocks_user_authorized_without_message_id(capsys):
+    """ZM 1827：level=human 只在备注称「用户授权」、没有用户原话消息号／Jira 票＝不写；有消息号、用户本人账号、点选记录照写；无任何出处先告警。"""
+    import pytest
+    bad = {"id": "e1", "level": "human", "by": "user-authorized/AGY", "source": "user_authorized_promote", "confirmedBy": "user:explicit-chat-2026-12-28",
+           "note": "用戶2026-12-28明確授權「同意授权寫 level='human'」", "extra": {"basis": "用戶明確授權確認", "_ev": {"p": {"channel": "user_authorized"}}}}
+    with pytest.raises(ValueError, match="消息号"):
+        DC.check_human_origin(bad)
+    with pytest.raises(ValueError):
+        DC.check_human_origin({**bad, "extra": {"basis": "x"}, "note": "evt_R-qtw 用户授权"}, "manager")
+    DC.check_human_origin({**bad, "extra": {"human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}})      # 带消息号
+    DC.check_human_origin({**bad, "note": "用户授权，GUJI-861"})                                        # 带 Jira 票
+    DC.check_human_origin({**bad, "by": "sheldon"})                                                    # 用户本人账号
+    DC.check_human_origin({**bad, "by": "member:KPMPK8HK"})
+    DC.check_human_origin({"id": "e2", "level": "human", "by": "ZM", "extra": {"cluster": "c1", "source": "按簇选页"}})   # 点选记录
+    DC.check_human_origin({"id": "e3", "level": "ai", "by": "x", "note": "用户授权"})                  # 非 human 不核
+    DC.check_human_origin({"id": "e4", "level": "human", "by": "CV", "extra": {"source": "点名落字；出处 用户 12-24 点选"}})   # 无结构化出处：告警不拦
+    assert "结构化出处" in capsys.readouterr().err
+    assert DC.human_origin_problem({"id": "e4", "level": "human", "by": "CV", "extra": {}})[0] == "warn"

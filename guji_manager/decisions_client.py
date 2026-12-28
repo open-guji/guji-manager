@@ -23,6 +23,7 @@ from . import waive as _waive
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -67,6 +68,48 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
         return
     raise ValueError(f"决定 id={d.get('id')!r} 的 source=human 但写入者是 {lv or caller_kind}（脚本／AI）：机器写的 text_decision 不能自称 human；"
                      f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
+
+
+_USER_IDENT = re.compile(r"^(sheldon(-B)?|anon:sheldon|member:[A-Za-z0-9]{2,12}|anon:[0-9a-f]{8})$")
+_MSG_ID = re.compile(r"cmsg_[0-9A-Za-z]{10,}|GUJI-\d+")
+_PICK_KEYS = ("selection", "gid", "cluster", "voters", "request_id", "_vote", "backfill_from", "artifact", "chat", "user_answer", "doc_id", "prov")
+_HUMAN_WARNED = [0]
+
+
+def human_origin_problem(d: dict, by: str | None = None) -> tuple[str, str] | None:
+    """level=human 的写入出处核（GM3 12-28，ZM 1827：全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
+    用户本人账号（sheldon、member:*、anon:*）的写入、网站点选都不核。别的提交人（脚本、会话代落）要有出处：
+    用户原话消息号（cmsg_…）或 Jira 票（GUJI-n）或点选记录（extra 里有 selection／cluster／voters／_vote／prov 等）。
+    → ("block", 原因)：自称「用户授权／user-authorized」却没有消息号＝硬拦；("warn", 原因)：没有任何出处，先告警（7 天回放
+    4832 条非本人写入里 1454 条只有自由文本出处「出处 用户 12-24 整簇页点选（cg_…）」，各通道补结构化出处前不硬拦）；None＝过。"""
+    if d.get("level") != "human":
+        return None
+    who = str(d.get("by") or d.get("submittedBy") or d.get("submitted_by") or by or "")
+    if _USER_IDENT.match(who):
+        return None
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
+    rest = {k: v for k, v in ex.items() if k != "_ev"}
+    blob = json.dumps(rest, ensure_ascii=False) + str(d.get("note") or "") + json.dumps(((ex.get("_ev") or {}).get("p") or {}) if isinstance(ex.get("_ev"), dict) else {}, ensure_ascii=False)
+    has_msg = bool(_MSG_ID.search(blob + str(d.get("batch") or "")))
+    claims = re.search(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫", " ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), blob]), re.I)
+    if claims and not has_msg:
+        return ("block", f"决定 id={d.get('id')!r} level=human 但提交人 {who!r} 不是用户本人账号，只在备注里称「用户授权」，没有用户原话消息号（cmsg_…）或 Jira 票（GUJI-n）：不写。"
+                         f"人裁认定要用户本人答应、有消息 id；请带 extra.human_ref=消息号／点选记录 id，或由用户本人账号写")
+    if not has_msg and not any(k in ex for k in _PICK_KEYS):
+        return ("warn", f"决定 id={d.get('id')!r} level=human 提交人 {who!r} 不是用户本人账号，extra 里没有结构化出处（cmsg_／GUJI-／点选记录）")
+    return None
+
+
+def check_human_origin(d: dict, by: str | None = None) -> None:
+    r = human_origin_problem(d, by)
+    if r is None:
+        return
+    if r[0] == "block":
+        raise ValueError(r[1])
+    _HUMAN_WARNED[0] += 1
+    if _HUMAN_WARNED[0] <= 5:
+        import sys
+        print("⚠ " + r[1] + "（现为告警，各通道补出处后转拦）", file=sys.stderr)
 
 
 def check_target_ints(d: dict) -> None:
@@ -505,6 +548,7 @@ class DecisionsClient:
         ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
+        check_human_origin({"id": id, "source": source, "level": level, "note": note, "batch": batch, "extra": extra, "confirmedBy": confirmed_by}, by)
         _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
         if normalize_book(_nb, ws):
             book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
@@ -539,6 +583,7 @@ class DecisionsClient:
         check_values(decisions)
         for d in decisions:
             check_no_fake_human(d, caller_kind)
+            check_human_origin(d, by)
             check_target_ints(d)
             check_target_required(d)
             normalize_book(d)

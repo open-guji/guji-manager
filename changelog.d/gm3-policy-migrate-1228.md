@@ -17,3 +17,4 @@
 - 书级混用字组保底表 config/book_mixed_floor.json（殿本士土）：旧版 cv 登记没有 layer=book 组时闸也不放（与 cv 取并集）。
 - cand_gate.book_floor_missing：保底表组在当前 cv 登记找不到时测试红灯（只报不改闸）。
 - 人裁带文意栏 reading（混用字组）取文意栏：land_web.human_by_book_u 的 shape 取 effective_value（原样留 raw_shape）、collect 两处人裁事件取字同；统一用 review.latest_human.effective_value。
+- decisions_client.check_human_origin：level=human 且提交人不是用户本人账号、只称「用户授权」无消息号／Jira 票＝硬拦；无任何结构化出处先告警（近 7 天回放：拦 647＝全唐文 user-authorized/AGY，误拦 0，告警 807 来自 cell_file 等自由文本出处）。
