@@ -140,6 +140,41 @@ def ai_blocked_rows(ws: str, ts: str, r: dict) -> list[dict]:
                     {"cells": [[v, g["u"], g["cell_key"], g["ai"], g["text"]] for v, g in nocard[:100]]})]
 
 
+def ref_cover_rows(ts: str, today: str, products: Path | None = None, soon_days: int = 7) -> list[dict]:
+    """参校覆盖登记（guji_manager/config/ref_coverage.json，指纹算法 ref_cover.py）按书四项（总管 12-28）：
+    REF_COVER_EXPIRED_VOLS_N＝登记已过期的册数（过期＝登记里的册全部）；REF_COVER_SIG_MISMATCH_N＝指纹对不上现包的册数（要 --products 产物根）；
+    REF_COVER_UNVERIFIABLE_N＝读不到产物／算不出指纹的册数（单列，不并进对不上）；REF_COVER_EXPIRES_SOON_N＝离到期不足 7 天（1／0，detail 有天数）。
+    前两项大于 0 告警：这些册整理本为空的格会从严，多出待审。"""
+    from datetime import date
+    from guji_manager.ref_cover import sig_in_products
+    d = json.loads((Path(__import__("guji_manager").__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+    td = date.fromisoformat(today)
+    out = []
+    for book, ent in (d.get("books") or {}).items():
+        packs = ent.get("packs") or {}
+        exp = str(ent.get("expires") or "")
+        days = (date.fromisoformat(exp) - td).days if exp else None
+        expired = days is not None and days < 0
+        mism, unver = [], []
+        if products is not None and not expired:
+            for vol, pk in packs.items():
+                cur = sig_in_products(products, vol.zfill(2) if vol.isdigit() else vol)
+                cur = cur or sig_in_products(products, vol)
+                if cur is None:
+                    unver.append(vol)
+                elif cur != pk.get("sig"):
+                    mism.append(vol)
+        elif products is None:
+            unver = list(packs)
+        n = max(len(packs), 1)
+        R = lambda m, v, dt=None: gm._row(ts, f"BOOK.{book}.ALL.GM3L.{m}", v, n, "all", "count", dt or {})  # noqa: E731
+        out += [R("REF_COVER_EXPIRED_VOLS_N", len(packs) if expired else 0, {"expires": exp, "days_left": days}),
+                R("REF_COVER_SIG_MISMATCH_N", len(mism), {"vols": mism[:60]}),
+                R("REF_COVER_UNVERIFIABLE_N", len(unver), {"vols": unver[:60], "why": "没给产物根" if products is None else "产物里读不到这册对位数据"}),
+                R("REF_COVER_EXPIRES_SOON_N", 1 if (days is not None and 0 <= days < soon_days) else 0, {"expires": exp, "days_left": days})]
+    return out
+
+
 def no_ref_seg_rows(ws: str, ts: str, state: Path) -> list[dict]:
     """无参校段从严（manager 0eac87b5 起）的实际拦格数：ctx_ruling 事件 payload 的 gate_code="no_ref_seg"（gate 原因以「[no_ref_seg] 」开头）。
     按格取最新一条带 ctx_ruling 载荷的事件：有 gate_code＝被拦；有 gate 字段但没 gate_code＝没被它拦；连 gate 字段都没有的旧事件＝未知（不算 0）。
@@ -622,6 +657,12 @@ def run(a, client=None) -> int:
         try:
             rows_out += land_rows(a, ts, now, failed)
             try:
+                rows_out += ref_cover_rows(ts, la_date(now), Path(a.products) if getattr(a, "products", None) else None)
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["ref_cover"] = f"{type(e).__name__}: {e}"[:300]
+            try:
                 rows_out += pending_no_reason_rows(ts)
                 rows_out += ai_ow_held_rows(ts)
             except BaseException as e:  # noqa: BLE001
@@ -700,6 +741,7 @@ def main(argv=None) -> int:
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
     ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
     ap.add_argument("--snapshot", help="scada snapshot.json：自动取活跃书（series_matrix.active_vols>0）")
+    ap.add_argument("--products", help="本机产物根（里面 <册>/align_ref/p*.json）；给了才核参校覆盖登记的指纹，没给就把各册记成「验不了」")
     ap.add_argument("--sleep", type=float, default=1.0, help="页间停几秒")
     ap.add_argument("--no-pull", action="store_true", help="不连库，只用本机已有事件文件（测试）")
     ap.add_argument("--now")

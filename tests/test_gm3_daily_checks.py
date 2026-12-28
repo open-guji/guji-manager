@@ -265,3 +265,15 @@ def test_no_ref_seg_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
     out = {r["tag"].split(".")[-1]: r["value"] for r in N.no_ref_seg_rows("w1", "t", tmp_path)}
     assert out == {"NO_REF_SEG_GATED_N": 1, "NO_REF_SEG_NO_CARD_N": 1, "NO_REF_SEG_UNKNOWN_N": 1}
+
+
+def test_ref_cover_rows_expiry_and_unverifiable():
+    import gm3_metrics_nightly as N
+    rows = N.ref_cover_rows("t", "2027-01-24")        # 登记 2027-01-27 到期：剩 3 天
+    by = {}
+    for r in rows:
+        by.setdefault(r["tag"].split(".")[1], {})[r["tag"].split(".")[-1]] = r["value"]
+    b = by["99k3i35yww"]
+    assert b["REF_COVER_EXPIRES_SOON_N"] == 1 and b["REF_COVER_EXPIRED_VOLS_N"] == 0 and b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] == 0
+    late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01") if ".99k3i35yww." in r["tag"]}
+    assert late["REF_COVER_EXPIRED_VOLS_N"] == 6 and late["REF_COVER_EXPIRES_SOON_N"] == 0
