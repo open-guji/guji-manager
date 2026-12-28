@@ -36,13 +36,13 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
         old = by_u.get(int(u)) if u is not None and by_u else (by_a.get(c.get("a")) if u is None else None)
         if old is None:
             continue
-        if u is not None and a_of_u.get(int(u)) != c.get("a"):       # 书文里这个 u 的格号与包里不一致（切位改过）：不写、列出、停下，不按格号硬套（GM4 12-28）
-            if mismatch_out is not None:
-                mismatch_out.append({"a": c.get("a"), "u": u, "prev_a": a_of_u.get(int(u)), "old": old})
-            continue
         new = c.get("c")
         isfig = c.get("fig") is not None or c.get("unk") is not None
         if is_real_char(new) and not isfig:
+            continue
+        if u is not None and a_of_u.get(int(u)) != c.get("a"):       # 书文里这个 u 的格号与包里不一致（切位改过）：不写、列出、停下，不按格号硬套（GM4 12-28）
+            if mismatch_out is not None:
+                mismatch_out.append({"a": c.get("a"), "u": u, "prev_a": a_of_u.get(int(u)), "old": old})
             continue
         out.append({"a": c.get("a"), "u": u, "old": old, "new": ("□[图]" if c.get("fig") is not None else "□[认不出]" if c.get("unk") is not None else str(new or "□"))})
         fid = c.pop("fig", None)
