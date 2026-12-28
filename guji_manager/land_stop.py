@@ -478,7 +478,37 @@ def _col_map(row: dict, col: int) -> dict:
     return out
 
 
-def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None) -> tuple[str | None, dict]:
+_SHIFT_SRC = ("promote", "advance")
+
+
+def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int) -> tuple[bool, str]:
+    """补格后同列格号整体后移（u、框没变）算正常挪号，放行要全部满足（GM2 12-28，MJ 脉经 6:49）：
+    ① 投票时那一行之后到现行的每一行账都是 promote／advance 写的（人手改的行不算）；② 书文现格上的 u 就是票的 u（读不出就不放）；
+    ③ 这一列两行账的 u 集合不变，或只多了新插入的 u（新 u 在投票时那一行的整页里从没出现过）；少了任何 u 都不放。
+    （票框与现行框 IoU≥0.5、u 在两行里都有，调用方前面已判。）→ (放行, 不放行的原因)"""
+    try:
+        i0, i1 = rows.index(old), rows.index(cur)
+    except ValueError:
+        return False, ""
+    span = rows[i0 + 1:i1 + 1]
+    if not span or any(str(d.get("src") or "") not in _SHIFT_SRC for d in span):
+        return False, "中间有非 promote／advance 写的账行"
+    if bt_u is None or int(bt_u) != int(u):
+        return False, "书文现格上的 u 读不出或不是票的 u"
+    o_set, c_vals = set(_col_map(old, cc).values()), list(_col_map(cur, cc).values())
+    c_set = set(c_vals)
+    if len(c_vals) != len(c_set):
+        return False, "这一列有重复的 u"
+    if not o_set <= c_set:
+        return False, "这一列有 u 不见了"
+    seen = {int(x) for x in (old.get("map") or {}).values()}
+    if any(x in seen for x in c_set - o_set):
+        return False, "这一列多出的 u 不是新插入的"
+    return True, ""
+
+
+def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None,
+                bt_u: int | None = None) -> tuple[str | None, dict]:
     """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
 
     「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
@@ -530,7 +560,10 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         col = int(str(c[0]).split(":")[-2])
         for cc in (col - 1, col, col + 1):
             if _col_map(old, cc) != _col_map(cur, cc):
-                return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落", det
+                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc)
+                if not ok:
+                    return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落" + (f"（{why}）" if why else ""), det
+                det["col_shift_ok"] = {"u": u, "from": o[0], "to": c[0]}
     except (ValueError, IndexError):
         pass
     det["text_char"] = text_char
