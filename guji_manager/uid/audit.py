@@ -313,8 +313,10 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say
                 continue
             nh = _need_human_failures(S, conn, bid, m["book"], base=m["label"])
             if nh:
-                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：这册 {NEED_HUMAN_H} 小时内有 {nh} 张 uidsync 单因要人核的原因失败（退号被拦／旧字对不上），"
-                    "重交同样失败：先看最近失败单的错误，核过用 --retire-list 或整册换包处理，之后自检才会再交")
+                say(f"跳过 {m['ws']}/{m['book']} {m['label']}：这册 {NEED_HUMAN_H} 小时内有 {nh} 张 uidsync 单因要人核的原因失败（退号被拦／旧字对不上／还原被挡页），"
+                    "重交同样失败：先看最近失败单的错误。退号被拦、旧字对不上：核过用 --retire-list 或整册换包处理；"
+                    "还原被挡页（--retire-list 解不了）：书线处理挡因（改挂卡或人裁、uid remap-page／align-page，或出改好的包标 main），"
+                    "再手跑 guji uid sync <册> -w <工作区> --label <main 标签> 或手交 uidsync 单（手动不受停交限制）")
                 continue
             bl = _base_inflight(S, conn, bid, m["book"], m["label"])
             if bl:
