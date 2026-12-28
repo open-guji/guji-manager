@@ -9,7 +9,7 @@ def test_real_register_lints_clean():
 
 def test_mechanism_rows_registered_and_page_rows_have_ext():
     mech = X.mechanisms()
-    assert {"EX-001", "EX-002", "EX-003", "EX-015"} <= {r["键"] for r in mech}
+    assert {"EX-001", "EX-002", "EX-003"} <= {r["键"] for r in mech}
     pages = [r for r in X.load() if r["粒度"] in ("页", "u")]
     assert pages and all(r["到期"] and r["到期后"] and r["批准出处"] for r in pages)
 
@@ -32,7 +32,7 @@ def test_load_ignores_mechanism_rows_for_land_stop():
 
 
 def test_main_audit_reads_registry():
-    assert "14" in M.exceptions("988g44mdch")
+    assert "14" not in M.exceptions("988g44mdch")      # 三国志 14 12-28 已按页换进 ★main，例外行撤销
     assert M.exceptions("995ejelvk0") == {}
 
 
