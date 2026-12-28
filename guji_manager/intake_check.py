@@ -124,6 +124,20 @@ def check_jiazhu(read, ws: str, vol: str, cells: list[tuple]) -> list[str]:
     return [f"夹注有字且无合格依据 {len(bad)} 格，例：{bad[:8]}"] if bad else []
 
 
+def basis_summary(read, ws: str, vol: str) -> dict:
+    """该册 AI 定字事件按依据类的条数（一次聚合查询）。只作抽样提醒：整理本同字、机器首选同字这类依据不是看图读出来的，
+    通过本检查不代表字认得对，放开前要抽样看图（12-28 汉书 06、43 全过、用户抽样却说异体字错得多）。"""
+    from .cell_decisions import norm_vol
+    vs = sorted({str(vol), str(vol).lstrip("0") or "0", str(vol).zfill(2), str(vol).zfill(3)})
+    cols, rows = read("select book, COALESCE(json_extract(extra,'$._ev.p.basis_class'), json_extract(extra,'$.basis_class'), '(无)') bc, count(*) n "
+                      f"from text_decision where ws=? and book in ({','.join('?' * len(vs))}) and kind='confirm' and level='ai' group by book, bc", [ws, *vs])
+    out: dict = {}
+    for b, bc, n in rows:
+        if norm_vol(b) == norm_vol(vol):
+            out[bc] = out.get(bc, 0) + int(n)
+    return out
+
+
 def check_index(bt: str, rev: str, bdir: str) -> list[str]:
     t = git_show(bt, rev, f"{bdir}/default/index.json")
     if not t:
@@ -157,6 +171,7 @@ def main(argv=None) -> int:
         from .datastore.d1conn import HttpBackend
         read = HttpBackend().read
     fails = 0
+    soft: list[str] = []
     for vol in a.vols:
         t = git_show(a.book_text, a.rev, f"{bdir}/default/{vol}.char.json")
         if t is None:
@@ -173,6 +188,9 @@ def main(argv=None) -> int:
         if read:
             probs += check_blank_cards(cells, open_card_us(read, a.ws, vol))
             probs += check_jiazhu(read, a.ws, vol, cells)
+            bs = basis_summary(read, a.ws, vol)
+            if bs:
+                soft.append(f"[{vol}] AI 定字事件按依据：" + "、".join(f"{k} {n}" for k, n in sorted(bs.items(), key=lambda x: -x[1])))
         print(f"[{vol}] 格 {len(cells)}：" + ("通过" if not probs else "有问题"))
         for p in probs:
             print("   -", p)
@@ -181,6 +199,11 @@ def main(argv=None) -> int:
     print("[章目录] " + ("通过" if not probs else "有问题"))
     for p in probs:
         print("   -", p)
+    if soft:
+        print("\n提醒（不算失败）：本检查通过只表示结构没问题，不代表字认得对。凭「整理本同字」「机器首选同字」等非看图依据放行的字，")
+        print("放开前请抽样对图看（尤其异体字）；汉书 06、43 全过而用户抽样说异体字错得多就是例子。")
+        for t in soft:
+            print("  " + t)
     return 1 if (fails or probs) else 0
 
 
