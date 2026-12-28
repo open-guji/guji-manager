@@ -255,13 +255,16 @@ def _table(conn, S, jobs, done_rows, now) -> dict:
             ("stage", "阶段／排队"), ("worker", "执行方"), ("started", "开始（洛杉矶）"),
             ("result", "结果包"), ("who", "提交人"), ("submitted", "提交时间"),
             ("note", "原因／说明")]
-    return {"columns": [{"key": k, "label": lb} for k, lb in cols], "rows": rows,
-            "note": "任务库（guji_jobs ls）的快照：在跑、排队、最近结束的 %d 条。预计完成按同类已成功任务的耗时中位数估，没有同类记录就不估；"
-                    "已结束的任务这一列显示结束时间。每次领单、收尾和执行方心跳时更新，网站再按同步节奏搬过来。" % RECENT}
+    data_at = now.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%m-%d %H:%M:%S")    # build 的时刻：旧快照别看着像新的
+    return {"columns": [{"key": k, "label": lb} for k, lb in cols], "rows": rows, "data_at": data_at,
+            "note": "任务库（guji_jobs ls）的快照（数据时刻 %s，洛杉矶）：在跑、排队、最近结束的 %d 条。预计完成按同类已成功任务的耗时中位数估，没有同类记录就不估；"
+                    "已结束的任务这一列显示结束时间。每次领单、收尾和执行方心跳时更新，网站再按同步节奏搬过来。" % (data_at, RECENT)}
 
 
 BOARD_TRIES = 3                                   # 看板写入遇 D1 overloaded 最多试几次
 BOARD_BACKOFF_S = float(os.environ.get("GUJI_BOARD_BACKOFF_S") or 4)
+_retry_at = 0.0                                   # 写失败后的退避：到这个时刻前任何发布（含 force）都不重写，手动 min_age=0 除外
+_dirty = False                                   # 有 force 发布因快照太新被跳过，状态变化还没补写
 _fails = 0                                        # 本进程看板写失败累计（写进 worker note，guji job workers 能看到，统计过载次数用）
 
 
@@ -303,15 +306,24 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
     `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。
     `min_age`：快照比这还新就不重发（缺省：非 force 取节流秒数，force 取 FORCE_MIN_AGE_S；0＝一定发，手动 `guji job board` 用）。
     force 只免本进程的节流，不再免「别的执行方刚发过」：领单／收尾／心跳每台各 force 一次，几十台一起就是每几秒一次大写（12-28 实测快照才 13 秒前写的）。"""
-    global _last
+    global _last, _dirty, _retry_at
+    if not dry and min_age != 0 and time.time() < _retry_at:
+        return None             # 刚写失败，还在退避期：force 也等（领单／收尾／心跳每台各 force 一次，不然超限时一齐重打）
     if not force and time.time() - _last < (_MIN_GAP_S if min_gap is None else min_gap):
         return None
     _last = time.time()
     if not dry:
         floor = min_age if min_age is not None else (FORCE_MIN_AGE_S if force else (_MIN_GAP_S if min_gap is None else min_gap))
+        if _dirty and min_age is None:
+            floor = min(floor, FORCE_MIN_AGE_S)      # 有一次 force 被跳过没写：补写只要快照过了 30 秒就放行，不等 5 分钟
         age = _snapshot_age() if floor > 0 else None
         if age is not None and age < floor:
+            _dirty = _dirty or force
+            # 快照够新就不重发，但本拍的状态变化（领单、收尾）不能丢：把节流记成「快照到下限那一刻就放行」，
+            # 下一次非 force 发布（心跳／空闲轮询）一过那个时刻就补写一次，看板不会一直停在旧状态
+            _last = time.time() - (_MIN_GAP_S if min_gap is None else min_gap) + max(1.0, floor - age)
             return None             # 别的执行方刚发过：谁先到谁发，这次不重复发布（也省一次大查询）；读不到时间就照旧发
+    _dirty = False
     try:
         table = db(build)
         running = sum(1 for r in table["rows"] if r["status"] == "在跑")
@@ -325,20 +337,22 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
             _central = S.DB(S.connect_central)
         for i in range(BOARD_TRIES):
             try:
-                _central(_put, table, f"在跑 {running}、排队 {queued}")
+                _central(_put, table, f"在跑 {running}、排队 {queued}（数据时刻 {table.get('data_at', '?')}，洛杉矶）")
                 break
             except Exception as e:      # noqa: BLE001
                 # D1 一时 overloaded（12-22 #30286：整批已回滚）：退避重试几次再放弃；看板是快照，下一拍还会重写
                 if i + 1 >= BOARD_TRIES or not _overloaded(e) or "cpu time limit" in str(e).lower():
                     raise       # CPU 超限：同一个写再重试只会再超一次，放弃这拍、走下面的退避
                 time.sleep(BOARD_BACKOFF_S * (i + 1))
+        global _fails
+        _fails = 0              # 写成功：失败计数清零，退避恢复到最短
         return table
     except Exception as e:      # noqa: BLE001 —— 看板写不上不能拖垮执行方；进展以任务库为准，但原因要留下来
-        global _fails
         _fails += 1
-        # 没写成不再「下一拍马上重试」（D1 CPU 超限时每台执行方每拍都重打一次只会更糟）：按累计失败次数退避，每次多等 1 分钟，
-        # 最多等满一个节流间隔；写成功后 _fails 不清零，但 _last 正常记录、恢复常规节流
-        _last = time.time() - _MIN_GAP_S + min(60.0 * _fails, _MIN_GAP_S)
+        # 没写成不再「下一拍马上重试」（D1 CPU 超限时每台执行方每拍都重打一次只会更糟）：按连续失败次数退避，每次多等 1 分钟，
+        # 最多等满一个节流间隔；force 发布同样要等到点（_retry_at），写成功后 _fails 清零
+        _retry_at = time.time() + min(60.0 * _fails, _MIN_GAP_S)
+        _last = 0.0
         _report(db, f"看板写不上（本进程累计 {_fails} 次）：{type(e).__name__}: {str(e)[:150]}")
         return None
 
@@ -347,6 +361,9 @@ def _report(db, msg: str) -> None:
     """把失败原因写进本执行方的 note（guji job workers 能看到）并打到日志；再失败就算了。"""
     import sys
     from .._cv import jobs_store as S
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")      # 日志行带 UTC 时间，才能和守护停的时刻对上（12-28 cc-C-15）
+    msg = f"{stamp} {msg}"
     print(f"[board] {msg}", file=sys.stderr, flush=True)
     try:
         db(lambda c: c.execute("UPDATE jobs.worker SET note=%s WHERE name=%s", (msg, S.who())))

@@ -1,1 +1,2 @@
 - 看板发布：修「发布前点查快照时间」因读中心库游标报 AttributeError 被吞、12-23 起一直不去重的毛病（现在每台执行方每 5 分钟、再加领单／收尾／心跳 force 各写一次，几十台一起写 D1，cc-C-15 报 CPU time limit）。force 发布也不重发 30 秒内的快照（手动 `guji job board` 除外）；D1 报 CPU 超限不再就地重试；写失败按累计次数退避（每次多等 1 分钟，最多一个节流间隔），不再「下一拍马上再试」。
+- 看板追加：force 被跳过后下一拍只要快照过了 30 秒就补写（不等 5 分钟）；写失败后的退避 force 也等（`_retry_at`），写成功 `_fails` 清零；看板表加 `data_at`（build 的时刻，洛杉矶），note 和中心库文字里都显示；看板失败日志行带 UTC 时间。`guji perf` 的 remote_phases／remote_prep_parts 在 D1 上不再按时间整表扫 event：先对主键二分定位起点再读尾段。
