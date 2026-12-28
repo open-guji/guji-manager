@@ -124,14 +124,16 @@ def reconcile_log(doc: dict, log_path: Path, now: str) -> int:
     later_done = {}
     for r in rows:
         if r.get("state") == "done":
-            later_done.setdefault((r["ws"], r["vol"]), []).append(r["id"])
+            later_done.setdefault((r["ws"], r["vol"]), []).append((r["id"], r["old"]))
     fix = []
     for r in rows:
         if r.get("state") != "pending" or r["id"] in closed:
             continue
         pk = ((doc["books"].get(r["ws"]) or {}).get("packs") or {}).get(r["vol"]) or {}
-        newer_done = any(i > r["id"] for i in later_done.get((r["ws"], r["vol"]), []))
-        if pk.get("label") == r["new"]:
+        newer = [(i, o) for i, o in later_done.get((r["ws"], r["vol"]), []) if i > r["id"]]
+        newer_done = bool(newer)
+        chained = any(o == r["new"] for _, o in newer)      # A→B 其实换成了，之后又有 B→C 的 done：这条该补 done，不是 aborted
+        if pk.get("label") == r["new"] or chained:
             fix.append({**r, "state": "done", "at": now, "note": "重跑时按登记实况补齐"})
         elif newer_done or pk.get("label") != r["new"]:
             fix.append({**r, "state": "aborted", "at": now, "note": "登记没换成" if not newer_done else "同册后来已有 done"})

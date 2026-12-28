@@ -1399,3 +1399,16 @@ def test_ref_cover_reconcile_log_after_kill(tmp_path):
     rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()][5:]
     assert [(r["id"], r["state"]) for r in rows] == [("1", "done"), ("2", "aborted"), ("3", "aborted")]
     assert reconcile_log(doc, log, "T3") == 0          # 已闭合的不再补
+
+
+def test_ref_cover_reconcile_log_chain_a_b_c(tmp_path):
+    """pending A→B 其实换成了、之后又有 B→C 的 done：补 done，不标 aborted。"""
+    import json
+    from guji_manager.ref_cover_selfcheck import reconcile_log
+    log = tmp_path / "l.jsonl"
+    r = lambda i, old, new, st: {"id": i, "state": st, "at": "t", "ws": "w", "vol": "1", "old": old, "new": new, "sig": "s"}  # noqa: E731
+    log.write_text("\n".join(json.dumps(x) for x in [r("1", "A", "B", "pending"), r("2", "B", "C", "pending"), r("2", "B", "C", "done")]) + "\n", encoding="utf-8")
+    doc = {"books": {"w": {"packs": {"1": {"label": "C", "sig": "s"}}}}}
+    assert reconcile_log(doc, log, "T") == 1
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()][3:]
+    assert [(x["id"], x["state"]) for x in rows] == [("1", "done")]
