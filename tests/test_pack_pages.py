@@ -284,3 +284,11 @@ def test_known_pages_with_text_blocks_again(tmp_path, monkeypatch):
     assert PG.known_pages_with_text(known, str(tmp_path)) == {"988gtestab:01:2"}
     monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
     assert PG.known_pages_with_text(known) == set()
+
+
+def test_text_skip_pages_are_exempt_from_zero_text(tmp_path):
+    """册配置 text_skip_pages 登记的页（重复叶、缺影像灰图占位）本来不出正文：0 字页不报也不拦，不用进已知基线。"""
+    _book(tmp_path, pages=(2, 3))
+    pc = PG.check(tmp_path, "bk", text_skip={2})
+    assert pc["zero_text"] == [3] and pc["zero_text_skip"] == [2]
+    assert PG.check(tmp_path, "bk", text_skip=set())["zero_text"] == [2, 3]

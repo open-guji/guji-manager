@@ -201,7 +201,7 @@ def skipped_type_pages(root: Path | str, book: str, pages: list[int]) -> dict[st
 
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
           ws: str | None = None, blank: dict | None = None, ran_pages: set[int] | None = None,
-          human_rows: list[dict] | None = None) -> dict:
+          human_rows: list[dict] | None = None, text_skip: set[int] | None = None) -> dict:
     """``ran_pages``＝本单实际跑的页（部分页重跑的单）：0 字页只拦这些页，没跑的页（底包带来的）只告警，列进 ``zero_unrun``。"""
     res = {"failed": failed_pages(root, book, steps)}
     ss = read_strict_stop(root, book)
@@ -212,6 +212,15 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
         res["zero_computed"], res["zero_text"] = False, []
     else:
         res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody, ws, blank)
+    if text_skip is None:                          # 册配置 text_skip_pages 登记的页（装订重复叶、缺影像灰图占位）：本来就不出正文，0 字页不报、不用进基线
+        try:
+            from ..text_skip import skip_pages
+            text_skip = set(skip_pages(book))
+        except Exception:  # noqa: BLE001 —— 读不到册配置当没有登记
+            text_skip = set()
+    if text_skip:
+        res["zero_text_skip"] = [p for p in res["zero_text"] if p in text_skip]
+        res["zero_text"] = [p for p in res["zero_text"] if p not in text_skip]
     known = load_known() if ws else set()          # 12-23 main 包里已有的 0 字页（基线）：只告警不拦，新出现的才拦
     known -= known_pages_with_text(known)          # 12-28：基线页现行书文已有真字的不再放过（要配 GUJI_BOOK_TEXT；没配照旧）
     res["zero_known"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" in known]
