@@ -124,13 +124,14 @@ def test_basis_rule1_unrec_with_text_char_not_closed_and_two_answers():
     """GM3 第 1 条：认不出的票，书文有字时不关；同一格两次作答才收（一次作答两条记录只算一次）；书文是 □ 时认不出就是定案。"""
     from guji_manager.review.settle_sync import basis_ok_ids
     withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3"), _it("d", 4, "1:1:4")]
+    A, B, C = "2026-12-20T10:00:00Z", "2026-12-20T10:00:09Z", "2026-12-25T09:00:00Z"
     events = [
-        _ev(1, "unrec", "t1", "1:1:1", voted_ts="v1"),                                                    # 书文有字、一次认不出：不关
-        _ev(2, "unrec", "t1", "1:1:2", voted_ts="v1"), _ev(2, "unrec", "t2", "1:1:2", voted_ts="v1"),      # 一次作答两条记录：只算一次，不关
-        _ev(3, "unrec", "t1", "1:1:3", voted_ts="v1"), _ev(3, "unrec", "t9", "1:1:3", voted_ts="v9"),      # 两次作答：收，留原字
-        _ev(4, "unrec", "t1", "1:1:4", voted_ts="v1"),                                                    # 书文是 □：认不出定案，可关
+        _ev(1, "unrec", A, "1:1:1", voted_ts=A),                                                        # 书文有字、一次认不出：不关
+        _ev(2, "unrec", A, "1:1:2", voted_ts=A), _ev(2, "unrec", B, "1:1:2", voted_ts=A),               # 一次作答两条记录：只算一次，不关
+        _ev(3, "unrec", A, "1:1:3", voted_ts=A), _ev(3, "unrec", C, "1:1:3", voted_ts=C),               # 两次作答：收，留原字
+        _ev(4, "unrec", A, "1:1:4", voted_ts=A),                                                        # 书文是 □：认不出定案，可关
     ]
-    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "丙", 4: "□"}, norm=_norm())
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "丙", 4: "□"}, norm=_norm(), is_owner=lambda e: True)
     assert ok == {"c", "d"} and why == {"c": "两次认不出，留原字"}
 
 
@@ -200,7 +201,7 @@ def test_basis_figure_counts_and_same_submission_once_and_missing_u_not_blank():
         ev(2, "1:1:2", "unrec", "2026-12-20T10:00:00Z"), ev(2, "1:1:2", "figure", "2026-12-25T09:00:00Z"),      # 两次作答：旧写法 figure 也数
         ev(3, "1:1:3", "unrec", "2026-12-20T10:00:00Z"),                                                         # u3 不在书文：不走 blank 分支
     ]
-    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm())
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm(), is_owner=lambda e: True)
     assert ok == {"b"} and why == {"b": "两次认不出，留原字"}
 
 
@@ -222,3 +223,57 @@ def test_gone_only_for_ledger_gone_not_into(monkeypatch, tmp_path):
     hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
     assert hb(by["1:1:1"]) and not hb(by["1:1:2"])
     assert hb.cat(by["1:1:2"]).startswith("并入别号")
+
+
+def _mine(e):
+    return e.get("by") == "ME" or e.get("sby") == "ME"      # 假号：本人
+
+
+def _u(i, ts, **k):
+    return {"id": i, "v": "unrec", "lv": "human", "ts": ts, "by": "ME", **k}
+
+
+def test_user_unrec_answers_ai_two_not_counted():
+    """AI 两次认不出不算（只数本人）。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    evs = [_u("a", "2026-12-20T10:00:00Z", lv="ai", by="AIBOT"), _u("b", "2026-12-21T10:00:00Z", lv="ai", by="AIBOT")]
+    assert user_unrec_answers(evs, _mine) == 0
+
+
+def test_user_unrec_answers_two_other_members_not_counted_and_own_reader_level_counts():
+    """别的会员两次（哪怕记成 human 级）不算；本人的票记成读者级也算。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    others = [_u("a", "2026-12-20T10:00:00Z", by="OTHER1"), _u("b", "2026-12-22T10:00:00Z", by="OTHER2")]
+    assert user_unrec_answers(others, _mine) == 0
+    own_reader = [_u("c", "2026-12-20T10:00:00Z", lv="reader", sby="ME", by=None), _u("d", "2026-12-22T10:00:00Z", lv="reader", sby="ME", by=None)]
+    assert user_unrec_answers(own_reader, _mine) == 2
+
+
+def test_user_unrec_answers_override_merges_18_days_apart():
+    """转存隔 18 天（全唐文 12-05 原票对 12-23 figure）靠 extra.overrides 并成一次；两张原票才是两次。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    orig = _u("orig", "2026-12-05T10:00:00Z")
+    fig = {"id": "fig", "v": "figure", "shape": "", "lv": "human", "ts": "2026-12-23T10:00:00Z", "by": "ME", "ovr": "orig"}
+    assert user_unrec_answers([orig, fig], _mine) == 1
+    assert user_unrec_answers([orig, fig, _u("orig2", "2026-12-24T10:00:00Z")], _mine) == 2
+
+
+def test_user_unrec_answers_two_originals_and_clustering():
+    """用户两张原票（点选时刻不同）才关；原票带 voted_ts、转写没带但 ts 相近并入同一次；都没标识的按 1 小时聚类。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    a = _u("a", "2026-12-20T10:00:03Z", voted_ts="2026-12-20T10:00:00Z")
+    t = {"id": "t", "v": "figure", "shape": "", "lv": "human", "ts": "2026-12-20T10:20:00Z", "by": "ME"}
+    assert user_unrec_answers([a, t], _mine) == 1
+    b = _u("b", "2026-12-22T08:00:00Z", voted_ts="2026-12-22T08:00:00Z")
+    assert user_unrec_answers([a, t, b], _mine) == 2
+    assert user_unrec_answers([_u("x", "2026-12-20T10:00:00Z"), _u("y", "2026-12-20T10:30:00Z")], _mine) == 1
+    assert user_unrec_answers([_u("x", "2026-12-20T10:00:00Z"), _u("y", "2026-12-20T15:00:00Z")], _mine) == 2
+
+
+def test_two_unrec_owner_names_unreadable_closes_nothing():
+    """本人名单读不到（is_owner=None）：两次认不出一律不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    evs = [{**_ev(1, "unrec", "2026-12-20T10:00:00Z", "1:1:1"), "shape": ""}, {**_ev(1, "unrec", "2026-12-25T10:00:00Z", "1:1:1"), "shape": ""}]
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], evs, "01", {}, text_chars={1: "甲"}, norm=_norm(), is_owner=None)
+    assert ok == set()
+

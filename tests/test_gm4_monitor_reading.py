@@ -15,6 +15,16 @@ def _load():
     return m
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fake_owner(monkeypatch):
+    """本人名单用假号（不读真名单、不进仓）：submitted_by 为 ME 的算本人。"""
+    from guji_manager.review import settle_sync as S
+    monkeypatch.setattr(S, "owner_pred", lambda: (lambda e: e.get("sby") == "ME"))
+
+
 def _out(capsys):
     return [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
 
@@ -342,20 +352,22 @@ def test_two_unrec_closed_cards_listed_separately(monkeypatch, capsys):
         if "op='resolve'" in sql:
             return [{"item_id": "p1", "u": 7, "vol": "01", "actor": "x"}, {"item_id": "p2", "u": 8, "vol": "01", "actor": "x"}]
         if "kind='unrec'" in sql:
-            return [{"id": "a", "u": 7, "extra": "{}"}, {"id": "b", "u": 7, "extra": "{}"},      # u7 两张不同的票
-                    {"id": "c", "u": 8, "extra": "{}"}, {"id": "d", "u": 8, "extra": '{"overrides": "cr:i:w:pi:m~1"}'},
-                    {"id": "e", "u": 8, "extra": '{"overrides": "cr:i:w:pi:m~1"}'}]    # u8：d、e 是同一原票的转存，只算一次 → 共 2 票，应算两次
+            base = {"level": "human", "kind": "unrec", "value": "", "submitted_by": "ME"}
+            return [{**base, "id": "a", "u": 7, "ts": "2026-12-20T10:00:00Z", "extra": "{}"}, {**base, "id": "b", "u": 7, "ts": "2026-12-25T10:00:00Z", "extra": "{}"},      # u7 两张不同的票
+                    {**base, "id": "c", "u": 8, "ts": "2026-12-05T10:00:00Z", "extra": "{}"}, {**base, "id": "d", "u": 8, "ts": "2026-12-23T10:00:00Z", "extra": '{"overrides": "c"}'},
+                    {**base, "id": "e", "u": 8, "ts": "2026-12-23T10:00:05Z", "extra": '{"overrides": "c"}'}]    # u8：c 原票，d、e 是它的转存，只算一次 → 只 1 次，不该算两次
         return []
     monkeypatch.setattr(g, "q", q)
     import guji_manager.review.answers as A
     monkeypatch.setattr(A, "answers_by_u", lambda ws, vol, us, run: {})
     g.closed_without_decision(bt=None)
     rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
-    assert rows["CLOSED_TWO_UNREC"]["value"] == 2 and rows["CLOSED_WITHOUT_DECISION"]["value"] == 0
+    assert rows["CLOSED_TWO_UNREC"]["value"] == 1 and rows["CLOSED_WITHOUT_DECISION"]["value"] == 1      # u7 两次关卡收；u8 只一次，算没作答
 
 
 def test_two_unrec_same_original_vote_counts_once(monkeypatch):
     g = _load()
-    monkeypatch.setattr(g, "q", lambda sql: [{"id": "x1", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'},
-                                             {"id": "x2", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'}])
+    base = {"level": "human", "kind": "unrec", "value": "", "submitted_by": "ME", "ts": "2026-12-23T10:00:00Z"}
+    monkeypatch.setattr(g, "q", lambda sql: [{**base, "id": "x1", "u": 9, "extra": '{"overrides": "orig"}'},
+                                             {**base, "id": "x2", "u": 9, "extra": '{"overrides": "orig"}'}])
     assert g._two_unrec("w1", "01", [9]) == set()          # 全唐文 12-23 转存事件反例：一张票不是两次

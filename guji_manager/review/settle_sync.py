@@ -725,7 +725,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        json_extract(e.extra, '$.channel_detail') AS chd, json_extract(e.extra, '$.selection') AS sel,
        json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
        json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote,
-       json_extract(e.extra, '$.basis') AS ebasis
+       json_extract(e.extra, '$.basis') AS ebasis,
+       json_extract(e.extra, '$.overrides') AS ovr
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -814,7 +815,8 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 pnote = rest[10] if len(rest) > 10 else None
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
-                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "sby": rest[3] if len(rest) > 3 else None,
+                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
@@ -1164,33 +1166,80 @@ def _is_figure(e: dict) -> bool:
     return e.get("v") == "figure" and not e.get("shape")
 
 
-def _n_answers(evs: list[dict], gap_s: int = 3600) -> int:
-    """这些事件是几次作答：有 voted_ts／pick_ts 的按它去重；没有的按事件时刻聚类，相差不到 gap_s 的算同一次提交
-    （网站原票和收单后转写成 figure／unrec 的那条 ts 不同但是同一次作答，GM3 12-28）；时刻读不出的各算一次。"""
+def _parse_t(t) -> float | None:
     import datetime as dt
-    keys: set = set()
-    times: list = []
+    try:
+        return dt.datetime.fromisoformat(str(t or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def owner_pred():
+    """``is_owner(event)->bool``：事件是不是用户本人答的（按账号登记 owner_ids 比对 payload.by／submitted_by，level 只作辅助）。
+    名单读不到抛 OwnerIdsMissing，由调用方处理（一律不关并告警）。别的会员哪怕记成 human 级也不算。"""
+    from .. import owner_ids as O
+    bys, mem, anon = O.owner_bys(), O.member_codes(), O.anon_ids()
+
+    def mine(x) -> bool:
+        x = str(x or "").strip()
+        if not x:
+            return False
+        tail = x.split(":", 1)[-1]
+        return x in bys or tail in mem or tail.lower() in anon
+
+    def is_owner(e: dict) -> bool:
+        by, sby = e.get("voter") or e.get("by"), e.get("sby")
+        if mine(by) or mine(sby):
+            return True
+        return not by and not sby and e.get("lv") == "human"          # 没记任何提交人的人裁级：只作辅助，按本人算
+    return is_owner
+
+
+def user_unrec_answers(events: list[dict], is_owner, gap_s: int = 3600) -> int:
+    """用户**本人**对这一格答了几次「认不出」（unrec 和无字 figure；AI、读者、别的会员都不数）。关卡（settle_sync）与监控
+    （tools/gm4_monitor._two_unrec）共用这一个函数，以这里为准（GM3／GM4 12-28）。同一次作答的多条记录只算一次，去重次序：
+    ①extra.overrides（转存事件指向原票，全唐文 12-05 原票与 12-23 转存隔 18 天）；②点选时刻 voted_ts／pick_ts 相同；
+    ③都没有标识的才按事件时刻聚类（相差不到 gap_s 的并成一次，也并进时刻相近的已标识作答）。
+    事件字段：id、v、lv、ts、voted_ts、pick_ts、ovr、voter／by、sby。"""
+    evs = [e for e in events if (e.get("v") == "unrec" or _is_figure(e)) and is_owner(e)]
+    parent: dict = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+    by_key: dict = {}
     for e in evs:
+        eid = str(e.get("id"))
+        find(eid)
+        if e.get("ovr"):
+            union(eid, str(e["ovr"]))
         k = e.get("voted_ts") or e.get("pick_ts")
         if k:
-            keys.add(str(k))
+            if k in by_key:
+                union(eid, by_key[k])
+            else:
+                by_key[k] = eid
+    ident = [e for e in evs if e.get("ovr") or e.get("voted_ts") or e.get("pick_ts")]
+    for e in evs:
+        if e in ident:
             continue
-        t = str(e.get("ts") or "")
-        try:
-            times.append(dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp())
-        except ValueError:
-            keys.add("id:" + str(e.get("id")))
-    n = len(keys)
-    last = None
-    for t in sorted(times):
-        if last is None or t - last >= gap_s:
-            n += 1
-        last = t
-    return n
+        t = _parse_t(e.get("ts"))
+        if t is None:
+            continue
+        near = [str(x.get("id")) for x in evs if x is not e and (t2 := _parse_t(x.get("voted_ts") or x.get("pick_ts") or x.get("ts"))) is not None
+                and abs(t - t2) < gap_s]
+        for n in near:
+            union(str(e.get("id")), n)
+    return len({find(str(e.get("id"))) for e in evs})
 
 
 def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *, text_chars: dict | None = None, norm=None,
-                 stopped=frozenset()) -> tuple[set, dict]:
+                 stopped=frozenset(), is_owner=None) -> tuple[set, dict]:
     """哪些开卡「有合格依据」（关卡口径，GM3 12-28 四条）：以该格**最新**够格裁定（load_events 已滤掉 AI 只看图、夹注暂停期 AI、补记 landed_only）为准——
     - 停落名单／现字冻结命中（stopped 里的卡 id）：不关；
     - 最新是没给出字的票（认不出／切坏／残坏／空 confirm）：书文该格有字时不关（认不出：同一格**两次作答**才收，记「两次认不出，留原字」，
@@ -1216,7 +1265,7 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         if _no_answer(last) or _is_figure(last):
             blank = u_in_text and cur in _BLANK_CHARS       # u 不在书文（可能是换号 into）不走 blank 分支，交给「格已删」判断
             if (last.get("v") == "unrec" or _is_figure(last)) and u_in_text:
-                n = _n_answers([e for e in evs if e.get("v") == "unrec" or _is_figure(e)])
+                n = user_unrec_answers(evs, is_owner) if is_owner is not None else 0          # 名单读不到（None）：两次认不出一律不关
                 if blank:
                     ok.add(r["id"])                                    # 书文是 □ 类：认不出就是定案（无 Unicode 对应字，导出写 unk）
                 elif n >= 2:
@@ -1328,7 +1377,12 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                 if stopped is None:
                     raise OSError("停落名单／现字冻结读不出")
                 stopped_all = set(stopped)
-                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped)
+                try:
+                    is_owner = owner_pred()
+                except Exception as oe:  # noqa: BLE001
+                    is_owner = None
+                    print(f"⚠ 本人账号名单读不到（{type(oe).__name__}）：「两次认不出」一律不关", file=sys.stderr)
+                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner)
                 by_u_all = {}
                 for e in events:
                     by_u_all.setdefault(int(e["u"]), []).append(e)

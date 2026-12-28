@@ -326,24 +326,33 @@ def _user_batch_consent(ws, vol, us, bt):
 
 
 def _two_unrec(ws, vol, us):
-    """同册＋u 上用户（人裁／读者级）答过 ≥2 次「认不出」(kind=unrec) 的 u 集合（GM3 12-28 口径：两次认不出收卡、留原字）。"""
+    """同册＋u 上用户**本人**答过 ≥2 次「认不出」的 u 集合（GM3 12-28 口径：两次认不出收卡、留原字）。
+    计数与关卡共用 ``guji_manager.review.settle_sync.user_unrec_answers``（只数本人账号、overrides→点选时刻→聚类去重），以关卡的为准。
+    本人名单读不到：返回空集并告警（不当「没有」悄悄算）。"""
     if not us:
         return set()
     from guji_manager.review.cands_human import book_spellings
+    from guji_manager.review.settle_sync import owner_pred, user_unrec_answers
+    try:
+        is_owner = owner_pred()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 本人账号名单读不到（{type(e).__name__}），两次认不出这项记 0", file=sys.stderr)
+        return set()
     sp = ",".join("'" + x + "'" for x in book_spellings(str(vol).lstrip("0") or "0"))
-    votes, us = collections.defaultdict(set), list(us)
+    evs, us = collections.defaultdict(list), list(us)
     for i in range(0, len(us), 150):
         part = us[i:i + 150]
-        for r in q(f"select id, u, extra from text_decision where ws='{ws}' and book in ({sp}) and level in ('human','reader') and kind='unrec' "
-                   f"and u in ({','.join(str(int(u)) for u in part)})"):
+        for r in q(f"select id, u, ts, level, kind, value, submitted_by, extra from text_decision where ws='{ws}' and book in ({sp}) "
+                   f"and (kind='unrec' or (kind='figure' and coalesce(value,'')='')) and u in ({','.join(str(int(u)) for u in part)})"):
             try:
-                e = json.loads(r["extra"]) if isinstance(r["extra"], str) else (r["extra"] or {})
+                e = json.loads(r["extra"]) if isinstance(r.get("extra"), str) else (r.get("extra") or {})
             except ValueError:
                 e = {}
-            # 按原始票数，不按事件数：转存事件（全唐文 12-23 figure 是 12-05 同一张票）extra.overrides 指向原票，同一原票只算一次
-            votes[r["u"]].add(str(e.get("overrides") or r["id"]))
-    cnt = {u: len(v) for u, v in votes.items()}
-    return {u for u, n in cnt.items() if n >= 2}
+            p = ((e.get("_ev") or {}).get("p") or {})
+            evs[r["u"]].append({"id": r["id"], "v": r.get("kind") or "unrec", "shape": r.get("value") or "", "lv": r.get("level") or "human",
+                                "ts": r.get("ts"), "sby": r.get("submitted_by"), "by": p.get("by"), "ovr": e.get("overrides"),
+                                "voted_ts": e.get("voted_ts") or p.get("voted_ts"), "pick_ts": e.get("pick_ts") or p.get("pick_ts")})
+    return {u for u, es in evs.items() if user_unrec_answers(es, is_owner) >= 2}
 
 
 def closed_without_decision(hours=24, bt=None):
