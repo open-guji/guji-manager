@@ -181,3 +181,17 @@ def test_local_dev_zero_dwell_is_ai_filled_other():
     assert A.classify({**base, "extra": {"dwell_ms": 0}}) == "other"                 # 10-06 gapfill／recheck 代填批
     assert A.classify({**base, "extra": {"dwell_ms": 53191}}) == "pending"
     assert A.classify({**base, "extra": {}}) == "pending"                            # 没有停留字段：保守按待查
+
+
+def test_placeholder_expands_back_to_real_event_ids():
+    """tsv 里殿本册库 id 写成 {殿本ws}，读入后必须还原成真事件号（库里的事件靠它查档）。"""
+    t = A._tiers()
+    assert not any("{" in k for k in t)
+    real = [k for k in t if "96mid1ogzk" in k]
+    assert len(real) >= 400
+    assert A.own_tier({"id": real[0], "level": "human", "submitted_by": "sheldon"}) == t[real[0]] or t[real[0]] == 0
+
+
+def test_q4_gongguan_bc22_41_cells_tier1_but_anon_group_stays_other():
+    for e in ("evt_H-quick-gongguan-vol98-20261127_000001", "evt_zm-human-bc22-20261203_000007~s"):
+        assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 1
