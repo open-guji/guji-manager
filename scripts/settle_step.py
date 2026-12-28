@@ -42,6 +42,7 @@ def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str,
         plan = read_rows(a)
         if not plan:
             return "ok", "没有要标的条目"
+        print(f"[settle-step] {ws.name} 待标明细（{len(plan)} 条，含表头，卡号/册/u/理由/事件号见各列）：\n" + a.read_text(encoding="utf-8"), flush=True)   # GM4 12-27 总管令：标哪张必须看得见
         if dry_run:
             return "ok", f"演练：待标 {len(plan)} 条（--dry-run 不写）"
         r = runner(ws, b, "--apply", "--sync")
@@ -51,6 +52,7 @@ def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str,
                 return "skip", "在写库窗口内，本轮跳过，下轮补"
             return "fail", f"--apply 失败：{msg[-300:]}"
         applied = read_rows(b)
+        print(f"[settle-step] {ws.name} 实标明细（{len(applied)} 条）：\n" + b.read_text(encoding="utf-8"), flush=True)
         if applied != plan:
             return "fail", f"parity 不符：演练 {len(plan)} 条、实标 {len(applied)} 条（差集 {len(plan ^ applied)}）"
         r = runner(ws, c, "--pull")
