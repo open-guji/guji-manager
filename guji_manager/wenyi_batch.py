@@ -62,6 +62,15 @@ def check_outbound(prompt: str, items) -> list[str]:
                 bad.append(f"{o.get('vol', '?')}:{o.get('cell', '?')} 的{part}里有「{m.group(0)}」")
     return bad
 
+def _noref_cell(a, c: dict, prods) -> bool:
+    """这格在登记了的无参校页吗（ref_coverage.json）。没登记／过期／取不到书 id＝False，维持现状（不能为过闸而登记，也不因没登记换口径）。"""
+    from .collect import registered_no_ref_page
+    book = getattr(a, "ws", None) or getattr(a, "book_id", None) or c.get("book_id") or ""
+    cid = str(c["cell"])
+    if cid.count(":") == 2 and c.get("vol") is not None:      # 格号不带册：补上
+        cid = f"{c['vol']}:{cid}"
+    return registered_no_ref_page(book, cid)
+
 
 def _cell_cand(c: dict, default: str) -> str:
     """该格的候选字串：cells.json 里每格可带 cand（所属混用字组），缺省用 --cand。都没有＝不是形近组里的格，不判。"""
@@ -397,7 +406,17 @@ def prep(a) -> int:
                 c["ref"], c["ref_src"] = streams.ref_of(_pid)
                 c["ref"] = c["ref"] or ""
                 nb = streams.neighbors(_pid)
-            if nb is not None:
+            if _pid is not None and _noref_cell(a, c, prods):
+                # 无参校页（登记的 no_ref／没登记的册页从严）：整理本字是坐标猜的，不是证据，不用；上下文可信度改看邻字是不是真字（ctx_doubt_noref）
+                c["ref"], c["ref_src"] = "", "no_ref_seg"
+                tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
+                cd = cand_gate.ctx_doubt_noref(tw)
+                c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"] = cd["rate"], cd["bad"], True
+                if cd["hold"]:
+                    print(f"SKIP 不送判（退回待审，{cand_gate.CTX_DOUBT}）：", c["u"], c["cell"], "无参校页，邻字多为占位／待审", f"真字占比 {cd['rate']}", file=sys.stderr)
+                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.CTX_DOUBT, "why": f"无参校页：邻字真字占比 {cd['rate']}（占位／待审位置 {cd['bad']}），上下文靠不住"})
+                    continue
+            elif nb is not None:
                 c["nbr"] = {str(k): v for k, v in nb.items()}
                 refs, n0 = streams.locate(_pid)
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}

@@ -621,6 +621,28 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=
         return True
 
 
+def registered_no_ref_page(book: str, cell_id: str, today: str | None = None) -> bool:
+    """这格在**登记了的**无参校页吗（ref_coverage.json：书已登记、未过期，页在 no_ref 或不在 has_ref）。
+    和 ``no_ref_seg_cell`` 的区别：没登记／过期／读不出一律 False（维持现状，不当无参校；登记要经量过的核对，不能因为没登记就换口径）。
+    给 wenyi_batch prep 决定要不要跳过「邻字和整理本相同率」这道对整理本的闸用（SGW 12-28）。"""
+    import json
+    import time
+    today = today or time.strftime("%Y-%m-%d")
+    try:
+        d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+        parts = (cell_id or "").split(":")
+        ent = (d.get("books") or {}).get(book) if isinstance(d, dict) else None
+        if not ent or (ent.get("expires") or "") < today or len(parts) < 3 or not parts[1].isdigit():
+            return False
+        vol, page = parts[0].lstrip("0") or "0", int(parts[1])
+        def hit(rs):
+            return any((str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(rg.get("pages") or []) == 2
+                       and rg["pages"][0] <= page <= rg["pages"][1] for rg in rs or [])
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref"))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return False
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
