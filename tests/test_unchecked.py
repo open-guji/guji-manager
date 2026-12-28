@@ -343,3 +343,12 @@ def test_held_batch_unreadable_registry_closes_nothing(monkeypatch):
     from guji_manager.review import settle_sync as S
     src = inspect.getsource(S.close_basis_checker)
     assert 'batch_holds("human_batch_hold"' in src and "held_batches=frozenset(held)" in src
+
+
+def test_settle_apply_refused_until_new_close_rule_live(monkeypatch):
+    """协调者 12-28：新关卡规则上线（0.8.208）前，pending-settle --apply 默认拒绝真关；只演练不受影响。"""
+    import pytest
+    from guji_manager.review import settle_sync as S
+    assert S.CLOSE_RULE_LIVE is False
+    with pytest.raises(RuntimeError, match="新关卡规则未上"):
+        S.sync_workspace(None, "ws", None, apply=True)
