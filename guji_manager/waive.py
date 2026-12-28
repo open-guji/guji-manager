@@ -39,6 +39,20 @@ def _die(msg: str):
     raise WaiveError(2)
 
 
+_EMPTY_WORDS = frozenset({"测试", "test", "tests", "ok", "okay", "无", "没有", "同上", "需要", "要", "临时", "放行", "放行一下", "先放行", "不知道",
+                          "随便", "todo", "tbd", "xxx", "none", "n/a", "na", "试试", "试一下", "看看", "急", "紧急", "有事", "理由", "原因", "因为"})
+
+
+def bad_reason(why: str) -> str:
+    """理由太空返回说明，合格返回空串：去掉空白与标点后至少 4 个字；不许是「测试／同上／放行」这类空话，也不许同一个字重复。"""
+    core = "".join(ch for ch in (why or "") if ch.isalnum())
+    if len(core) < 4:
+        return f"理由太短（去掉标点空白后要至少 4 个字，现在 {len(core)} 个）：写清为什么要放行这一次"
+    if core.lower() in _EMPTY_WORDS or len(set(core)) == 1 or core.isdigit():
+        return "理由是空话（测试、同上、放行之类）：写清为什么要放行这一次、涉及哪册哪格"
+    return ""
+
+
 def _extract_argv(argv: list[str]) -> tuple[list[str], dict[str, str], str]:
     rest: list[str] = []
     gates: dict[str, str] = {}
@@ -83,6 +97,8 @@ def load(argv: list[str] | None = None, *, strip_sys_argv: bool = True) -> None:
         for g, why in gates.items():
             if not why:
                 _die(f"--waive {g}= 后面要写理由")
+            if (_m := bad_reason(why)):
+                _die(f"--waive {g}：{_m}")
             _GRANTS[g] = {"why": why, "ticket": ticket}
         os.environ[PASS_ENV] = json.dumps(_GRANTS, ensure_ascii=False)
     if argv is None and strip_sys_argv and (gates or ticket):
@@ -149,6 +165,8 @@ def internal(gate: str, why: str) -> None:
 def add(gate: str, why: str) -> None:
     """命令行里原有的专用放行参数（如 ``swap book-text --waive-hold 理由``）走这里：同样要 --ticket、同样留痕、子进程继承。"""
     load()
+    if (_m := bad_reason(why)):
+        _die(f"放行 {gate}：{_m}")
     ticket = next((g["ticket"] for g in _GRANTS.values()), "") or _ARGV_TICKET
     if not ticket:
         _die(f"放行 {gate} 要同时给 --ticket <Jira 号或总管令消息号>：一次性豁免必须有出处，没放行")
