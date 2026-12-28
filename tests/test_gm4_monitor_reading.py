@@ -199,3 +199,33 @@ def test_hold_batch_excluded_from_latest(monkeypatch, capsys):
     assert any("batch<>'HB'" in s for s in seen)
     row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
     assert row["value"] == 1 and row["detail"]["waiting_user_hold_batch_cells"] == 1
+
+
+def test_every_emitted_metric_is_registered_in_tags():
+    """脚本里 emit 的每个指标名都必须在 TAGS 里（12-28 human_origin_* 漏登记，当天跑才发现 KeyError）。"""
+    import ast
+    g = _load()
+    tree = ast.parse((ROOT / "tools" / "gm4_monitor.py").read_text(encoding="utf-8"))
+    names = {n.args[0].value for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "emit" and n.args
+             and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)}
+    assert names, "没扫到 emit 调用"
+    assert not (names - set(g.TAGS)), f"emit 了但没登记 TAGS：{sorted(names - set(g.TAGS))}"
+
+
+def test_one_step_failing_does_not_stop_others_but_marks_red(monkeypatch, capsys):
+    g = _load()
+    g.FAILED.clear()
+    ran = []
+
+    def bad():
+        raise KeyError("boom")
+
+    def good():
+        ran.append(1)
+    g._step(bad)
+    g._step(good)
+    assert ran == [1] and len(g.FAILED) == 1
+    rows = _out(capsys)
+    assert any(r["tag"].endswith("MONITOR_STEP_FAILED") and r["value"] == 1 for r in rows)
+    g.FAILED.clear()

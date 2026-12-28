@@ -64,6 +64,9 @@ TAGS = {
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
     "held_human_diff": ("GM4L", "HELD_HUMAN_DIFF_N"),
+    "human_origin_days_to_enforce": ("GM4W", "HUMAN_ORIGIN_DAYS_TO_ENFORCE"),
+    "human_origin_missing_ref": ("GM4W", "HUMAN_ORIGIN_MISSING_REF"),
+    "monitor_step_failed": ("GM4W", "MONITOR_STEP_FAILED"),
 }
 #: 未落人裁的原因码。原因必须进 SIGNAL：tag 相同的行在 scada（line,tag,ts,window）主键上会互相覆盖，
 #: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
@@ -1019,6 +1022,24 @@ def _daily_due(name: str) -> bool:
     return True
 
 
+FAILED = []
+
+
+def _step(fn, *args, **kw):
+    """一项指标出错只报这一项失败，其余照出；失败记进 FAILED，main 最后以非 0 退出（总结果标红，不当成功）。"""
+    try:
+        return fn(*args, **kw)
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        FAILED.append(f"{getattr(fn, '__name__', fn)}: {type(e).__name__}: {e}"[:200])
+        try:
+            emit("monitor_step_failed", 1, "steps", dim={"step": getattr(fn, "__name__", str(fn)), "error": f"{type(e).__name__}: {e}"[:160]},
+                 n=1, total=1, warn=0, query="gm4_monitor 某一步抛错：只这一项失败，其余照出；整体退出码 1")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book-text")
@@ -1030,23 +1051,35 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    ai_basis_remaining(); human_origin_remaining(); board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
+    _step(ai_basis_remaining)
+    _step(human_origin_remaining)
+    _step(board_vs_live)
+    _step(open_no_u)
+    _step(reopen_on_human_cells)
+    _step(reopen_blocked)
+    _step(ghost_reopen_cards)
+    _step(closed_without_decision)
+    _step(recompute_health)
+    _step(bench_stale)
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
-        write_registry_gate()
-        void_human_exemplars()
-    unlanded(a.since, a.book_text)
+        _step(write_registry_gate)
+        _step(void_human_exemplars)
+    _step(unlanded, a.since, a.book_text)
     if a.daily:
-        text_vs_latest_human(a.book_text)
-        superseded_orphans(a.book_text)
-        ballot_landed_no_event(a.book_text)
-        blank_no_card(a.book_text, main_row=False)
+        _step(text_vs_latest_human, a.book_text)
+        _step(superseded_orphans, a.book_text)
+        _step(ballot_landed_no_event, a.book_text)
+        _step(blank_no_card, a.book_text, main_row=False)
         # blank_no_card 主数（GM4L.BLANK_NO_CARD）12-28 下线：以 GM3 夜跑的 GM3L.BLANK_NO_CARD_* 为准（逐格对过：汉书差 2 格、其余书我多出的全是用户已判无字的格）；函数保留供对数
-    strong_simplified(a.since, a.strong_dict)
+    _step(strong_simplified, a.since, a.strong_dict)
     if a.book_text:
-        page_coverage(a.book_text)
+        _step(page_coverage, a.book_text)
     if a.thresholds:
         json.dump(THR, open(a.thresholds, "w"), ensure_ascii=False, indent=1)
+    if FAILED:
+        print(f"⚠ gm4_monitor {len(FAILED)} 项失败：{FAILED}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
