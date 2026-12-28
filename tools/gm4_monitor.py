@@ -382,6 +382,9 @@ def _norm_ok(norm, ws, *names):
     return False
 
 
+TVL_DUMP = None   # 列表＝逐格记下书文≠最新人裁的格（ws,册,u,书文,文意字,刻形字,时间,来源,提交人级,consumed）；缺省不记
+
+
 def _match(norm, text, r):
     """书文现字符合这条最新人裁：等于文意栏字（reading）或票上的刻形字，过本书归一表（殿本 1.x 厯／歷、隸／𨽾：书文跟刻形，12-28 GM3 对数查出）。"""
     return norm.same(text, r["value"]) or bool(r.get("raw")) and norm.same(text, r["raw"])
@@ -454,6 +457,8 @@ def text_vs_latest_human(bt, ws_list=None):
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
                 if not _match(norm, m[u], r):
                     diff_n += 1
+                    if TVL_DUMP is not None:
+                        TVL_DUMP.append((ws, key, u, m[u], r["value"], r.get("raw"), r["ts"], r.get("src"), str(r.get("sb") or "")[:6], r.get("consumed")))
                     by_vol[key.zfill(2)] += 1
                     pairs[f"{m[u]}→{r['value']}"] += 1      # 书文字→人裁字
                     if r.get("consumed") == 1:
@@ -632,6 +637,9 @@ def reopen_blocked(max_age_h=36):
         emit("reopen_blocked", None, "cells", dim={"ws": "ALL", "why": "progress_metric 里还没有 reopen_blocked 行（GM2 的写入未上线或对账未真跑）"})
 
 
+BLANK_DUMP = None   # 列表＝逐格记下（ws,册,u,格号,类别）：卡／幽灵页／停落／主数；给对数用，缺省不记
+
+
 def blank_no_card(bt, ws_list=None):
     """书文现字是 □／〓／私用区占位、却没有开着待审卡的格数（12-27，GM2 定口径）。按 书＋册＋u（册号按数字比）找开着的卡；没有 u 的格按格号找。
     主数＝没卡、不在停落名单、不在 225 页换包队的格；停落的、换包队的单列给数，不计入主数。225 页队按页（格号第一段）单列：
@@ -677,6 +685,8 @@ def blank_no_card(bt, ws_list=None):
                 u = c.get("u")
                 if (u is not None and int(u) in open_u) or a in open_cell:
                     with_card += 1
+                    if BLANK_DUMP is not None:
+                        BLANK_DUMP.append((ws, stem, u, a, "有卡"))
                     continue
                 try:
                     page = int(a.split(":")[0])
@@ -684,11 +694,17 @@ def blank_no_card(bt, ws_list=None):
                     page = None
                 if ghost and page is not None and (ws, vol, page) in ghost:
                     ghost_n += 1
+                    if BLANK_DUMP is not None:
+                        BLANK_DUMP.append((ws, stem, u, a, "幽灵页"))
                     continue
                 if land_stop.check(ws, vol, page, u):
                     held += 1
+                    if BLANK_DUMP is not None:
+                        BLANK_DUMP.append((ws, stem, u, a, "停落"))
                     continue
                 main += 1
+                if BLANK_DUMP is not None:
+                    BLANK_DUMP.append((ws, stem, u, a, "主数"))
                 by_vol[stem] += 1
         emit("blank_no_card", main, "cells",
              dim={"ws": ws, "blank_total": total, "with_open_card": with_card, "held_no_card": held,
