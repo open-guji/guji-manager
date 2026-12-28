@@ -101,7 +101,7 @@ def test_gm2_final_rules_1228():
     assert A.classify({"level": "human", "submitted_by": "GM4/sj-vote-char"}) == "internal"
     # 按事件号认本人并分档（殿本 502 条）
     t = A._tiers()
-    assert len(t) == 500 and set(t.values()) == {1, 2}
+    assert set(t.values()) == {0, 1, 2} and sum(1 for v in t.values() if v) >= 500   # 档0＝补扫里的「只有备注」「误记成本人」
     assert "evt_H-chat-sheldon-shitu-1225_07_1688" not in t and "evt_H-chat-sheldon-shitu-1225_83_2054" not in t
     assert A.classify({"level": "human", "submitted_by": "ZM/user-chat-shitu"}) == "other"
     e1 = next(k for k, v in t.items() if v == 1); e2 = next(k for k, v in t.items() if v == 2)
@@ -113,3 +113,13 @@ def test_gm2_final_rules_1228():
     if own_member:
         assert A.classify({"level": "human", "submitted_by": f"member:{own_member}、anon:ffffffffffffffff"}) == "own"
     assert A.classify({"level": "human", "submitted_by": "anon:ffffffffffffffff"}) == "other"
+
+
+def test_buscan_tier0_is_other_even_if_submitted_as_sheldon():
+    t = A._tiers()
+    e0 = next(k for k, v in t.items() if v == 0)
+    r = {"id": e0, "level": "human", "submitted_by": "sheldon"}
+    assert A.classify(r) == "other" and A.own_tier(r) == 0
+    # 4 行 H-chat-sheldon-96mid1ogzk：01 u13996 单独点过，其余 3 行整批
+    assert A.own_tier({"id": "evt_H-chat-sheldon-96mid1ogzk-20261224_000001", "level": "human", "submitted_by": "sheldon"}) == 1
+    assert t["evt_H-chat-sheldon-96mid1ogzk-20261223_000001"] == 2

@@ -83,7 +83,7 @@ def _event_id(row: dict) -> str:
 
 
 def own_tier(row: dict) -> int:
-    """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页收下／聊天整批同意；不是本人返回 0。"""
+    """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页／整簇确认、聊天整批同意（不当金标）；不是本人返回 0。"""
     if _event_id(row) in _tiers() and classify(row) == OWN:
         return _tiers()[_event_id(row)]
     return 1 if classify(row) == OWN else 0
@@ -120,8 +120,8 @@ def classify(row: dict) -> str:
     if not toks:
         return OWN if level == "human" else OTHER
     src_text = _source_text(row)
-    if _event_id(row) in _tiers():                                    # 殿本 502 条：按事件号认本人（不按提交人名 anon:sheldon）
-        return OWN
+    if _event_id(row) in _tiers():                                    # 殿本：按事件号认档（不按提交人名）：档0＝别人（误记成本人／只有备注），档1、2＝本人
+        return OWN if _tiers()[_event_id(row)] > 0 else OTHER
     if "转 A31 落人裁" in src_text or "协调者 10-27 转" in src_text:    # 殿本 A32／A33 24 条：AI 会话改字经协调者落成人裁级，归别人
         return OTHER
     if "网站精校意见" in src_text and not _OPINION.search(src_text):   # 网站精校意见转写行没写来源：归别人
