@@ -132,7 +132,7 @@ def cmd_decision(args) -> int:
     if args.action == "exclusions":
         return _exclusions(args, a[0])
     if args.action == "land-gate-daily":       # land-gate-daily <UTC 日期> [book-text 克隆]：各入口当天记录几趟、书文仓当天几个改字提交
-        from . import land_gate as LG
+        from . import land_gate_daily as LG
         print(json.dumps(LG.daily(a[0], a[1] if len(a) > 1 else None), ensure_ascii=False, indent=1))
         return 0
     if args.action == "text-audit":
