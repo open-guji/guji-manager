@@ -567,10 +567,6 @@ def cmd_draft(args) -> None:
     _print(f"→ {out}/drafts.jsonl、held.tsv、report.md、route.md、structure.tsv")
 
 
-#: 应急放行：AI 会话里确实要把**用户亲手给的**离线票文件写成人裁时设 1（写进说明，谁让写的）
-ALLOW_HUMAN_FILE_ENV = "GUJI_CELLVOTES_ALLOW_HUMAN_FILE"
-
-
 def _in_ai_session() -> bool:
     """当前进程是不是 AI 会话（Claude Code 会话会设 ``CLAUDECODE``／``CLAUDE_CODE_SESSION_ID``）。"""
     return bool(os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_SESSION_ID"))
@@ -653,11 +649,13 @@ def cmd_write(args) -> None:
             if not rows:
                 _print("没有可写的格（都已在库）")
                 return
+    from .retired_env import reject as _reject_env
+    _reject_env("GUJI_CELLVOTES_ALLOW_HUMAN_FILE", "用户亲手点选的票走 `guji decision from-artifact`；AI 自判的票把投票人写成 <名字>-AI")
     bad = ai_voter_gate(meta, rows)
-    if bad and not os.environ.get(ALLOW_HUMAN_FILE_ENV):
+    if bad:
         raise SystemExit(f"AI 会话从票文件写票，{len(bad)} 格的投票人名不带 -AI（会被记成人裁）：{'、'.join(bad[:10])}"
                          f"{' …' if len(bad) > 10 else ''}。AI 自判请把投票人写成 <名字>-AI（记 level=ai）；"
-                         f"确是用户亲手给的票文件，设 {ALLOW_HUMAN_FILE_ENV}=1 并在批次说明里写明出处。")
+                         "用户亲手点选的票走 `guji decision from-artifact`。")
     if not getattr(args, "no_cache_check", False):
         _check_patch_cache(args.book, rows)
     # 幂等键：同一份草稿重跑 write 不重复写（控制台写入路径按 payload.request_id 判重）
