@@ -75,3 +75,21 @@ def test_no_prev_char_refused_when_book_text_exists(monkeypatch):
     monkeypatch.setattr("guji_manager.uid.booktext.load_raw", lambda b, *a, **k: None)
     tc, err = F.book_text_reader("022", no_prev_char=True)          # 首次出册才可用
     assert err is None and tc("022:1:1:1") == ""
+
+
+def test_non_figure_rows_on_real_text_are_lifted(monkeypatch, tmp_path):
+    """后汉书 142 格版心列（规则行 not_text）、damaged／crop_defect／not_a_char 人裁行：书文现为真字就放开，不静默变 □（总管 12-28）。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"01:119:1:1": {"reason": "not_text", "origin": "rule", "evidence": ["not_text"]},
+            "01:119:1:2": {"reason": "not_text", "origin": "rule", "evidence": ["not_text"]},
+            "01:5:1:1": {"reason": "damaged", "origin": "human", "evidence": ["damaged"]},
+            "01:6:1:1": {"reason": "crop_defect", "origin": "gate", "evidence": []}}
+    _patch(monkeypatch, rows, [])
+    tc = lambda k, u=None: ""
+    tc.chars, tc.u_by_a = {"119:1:1": "欽", "119:1:2": "□", "5:1:1": "内", "6:1:1": "字"}, {"119:1:1": 6251, "5:1:1": 9}
+    doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, None))
+    by = {c["id"]: c for c in doc["cells"]}
+    assert by["01:119:1:1"] == {"id": "01:119:1:1", "u": 6251, "why": "text_char_other"}
+    assert by["01:5:1:1"]["why"] == "text_char_other"
+    assert "01:119:1:2" not in by and "01:6:1:1" not in by      # 书文是 □ 的、非人裁非规则来源的不放

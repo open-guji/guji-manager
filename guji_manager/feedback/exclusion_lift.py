@@ -23,7 +23,25 @@ SCHEMA = 1
 
 
 def _books(ex: dict) -> list[str]:
-    return sorted({str(k).removeprefix("v2:").split(":")[0] for k, r in ex.items() if r.get("reason") == "figure"})
+    """名单里有人裁行或规则行的册（不只图片格：not_text／damaged／crop_defect 等任何原因，书文现为真字都不许静默变 □，CV0 2049、总管 12-28）。"""
+    return sorted({str(k).removeprefix("v2:").split(":")[0] for k, r in ex.items() if r.get("origin") in ("human", "rule") or r.get("reason") == "figure"})
+
+
+def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
+    """人裁行／规则行里**不是图片格**的排除行：书文现字（按格号找）是真字且没在 figure 判断里处理过 → 放开（why=text_char_other）。
+    按格号读书文现字；格号找不到（换过包）的不猜，留在排除；u 取该格在书文里的现 u（对不上 cv 当没有）。"""
+    from .figures import _real_shape
+    chars = getattr(tc, "chars", None) or {}
+    u_by_a = getattr(tc, "u_by_a", None) or {}
+    out = []
+    for k, r in ex.items():
+        if not k.startswith(f"{book}:") or r.get("origin") not in ("human", "rule") or r.get("reason") == "figure" or k in have:
+            continue
+        ch = chars.get(k.split(":", 1)[1])
+        if ch and _real_shape(ch):
+            u = u_by_a.get(k.split(":", 1)[1])
+            out.append({"id": k, "u": int(u) if u is not None else None, "why": "text_char_other"})
+    return out
 
 
 def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None, books: list[str] | None = None,
@@ -44,6 +62,7 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
         for k in skipped:
             u = u_out.get(k)
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
+        cells.extend(_other_rows(ex, book, {c["id"] for c in cells}, tc))
     made = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         from .._cv import feedback_root

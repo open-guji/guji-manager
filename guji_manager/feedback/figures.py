@@ -159,6 +159,7 @@ def book_text_reader(book: str, no_prev_char: bool = False):
     读不到（异常）→ 返回的闭包一律抛该异常（宁停不改）；书文现行 char 确认没有（首次出册）→ 返回 ""；书有身份账只按 u 找，没 u 当读不出。"""
     cur: dict = {}
     cur_u: dict = {}
+    u_by_a: dict = {}
     err = None
     if no_prev_char:        # --no-prev-char 不许绕过保护：这册已有书文（或读不出有没有）就拒绝（GM4 2085，不留能绕过检查的口子）
         try:
@@ -176,6 +177,7 @@ def book_text_reader(book: str, no_prev_char: bool = False):
             cells = [c for pg in got[0].get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
             cur = {c["a"]: c.get("c") or "" for c in cells}
             cur_u = {c["u"]: c.get("c") or "" for c in cells if c.get("u") is not None}
+            u_by_a = {c["a"]: c["u"] for c in cells if c.get("u") is not None}
     except Exception as e:  # noqa: BLE001
         err = e
 
@@ -187,6 +189,7 @@ def book_text_reader(book: str, no_prev_char: bool = False):
         if cur_u:
             return cur_u.get(u) if u is not None else None
         return cur.get(k.split(":", 1)[1])
+    tc.chars, tc.u_by_a = cur, u_by_a      # 按格号查现字／u（排除失效名单对「非图片格」的排除行用）
     return tc, err
 
 
