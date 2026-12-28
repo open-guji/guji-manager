@@ -115,7 +115,12 @@ jobs:
             echo "[ref_guard] 拒绝：$1"
             t="真写防呆拦下派发"; body="工作流 ${GITHUB_WORKFLOW} run ${GITHUB_RUN_ID}：ref=${GUARD_REF}，干跑=${GUARD_DRY}。$1"
             n=$(gh issue list --repo "$repo" --state open --search "$t in:title" --json number --jq '.[0].number // empty' 2>/dev/null)
-            if [ -n "$n" ]; then gh issue comment "$n" --repo "$repo" --body "$body" >/dev/null 2>&1; else gh issue create --repo "$repo" --title "$t" --body "$body" >/dev/null 2>&1; fi
+            if [ -n "$n" ]; then
+              last=$(gh issue view "$n" --repo "$repo" --json comments,createdAt --jq '[.comments[].createdAt]+[.createdAt]|max' 2>/dev/null)
+              # 评论每小时最多一次，免得刷屏（最近一条评论／开 issue 时间距今不到 1 小时就不再评论，日志里仍有）
+              if [ -z "$last" ] || [ $(( $(date +%s) - $(date -d "$last" +%s 2>/dev/null || echo 0) )) -ge 3600 ]; then gh issue comment "$n" --repo "$repo" --body "$body" >/dev/null 2>&1 || echo "::error::真写防呆拒绝后评论 issue 失败：$1"; fi
+            else gh issue create --repo "$repo" --title "$t" --body "$body" >/dev/null 2>&1 || echo "::error::真写防呆拒绝后开 issue 失败，请看本步日志：$1"; fi
+            echo "::error::真写防呆拒绝：$1"; echo "### 真写防呆拒绝（${GITHUB_WORKFLOW} run ${GITHUB_RUN_ID}）"$'\n'"$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             exit 1
           }
           if ! fetch scripts/ref_guard.py "$g/ref_guard.py"; then
@@ -262,7 +267,7 @@ jobs:
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
         # 12-23 08:05Z 总管/GM2 令：settle-sync 误把 admin 自确认的读者票当落定裁定关卡（MJ 脉经 1 册 6 张），修 plan() 前整步跳过；修好、GM2 发版后删这个 false
-        if: false && always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        if: false && always() && !inputs.collect_dry && !inputs.dry_run && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
@@ -273,7 +278,7 @@ jobs:
           python scripts/settle_step.py "${args[@]}"
       # 刷看板待审数（GM2 0.8.196 settle_step --refresh-only，12-27）：只刷 progress-sync 并写心跳，一张卡都不关；与上面「待审对账」步（if: false）互不相干。
       - name: 刷看板待审数
-        if: always() && !inputs.collect_dry && steps.gate.outputs.skip != 'true'
+        if: always() && !inputs.collect_dry && !inputs.dry_run && steps.gate.outputs.skip != 'true'
         continue-on-error: true
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}

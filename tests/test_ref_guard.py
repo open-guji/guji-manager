@@ -65,3 +65,14 @@ def test_both_workflows_run_guard_before_install():
     assert any(s.get("env", {}).get("GUARD_REF") == "${{ env.MANAGER_TAG }}" for s in land)       # land-web 核的是 MANAGER_TAG，不是工作流 ref
     col = yaml.safe_load((root / "collect-all.yml").read_text(encoding="utf-8"))["jobs"]["collect"]["steps"]
     assert any(s.get("env", {}).get("GUARD_REF") == "${{ github.ref_name }}" for s in col)
+
+
+def test_tag_shaped_branch_does_not_pass_head_check():
+    h = "a" * 40
+    branch_only = f"{h}\trefs/heads/v9.9.9\n"
+    assert not G.head_matches("v9.9.9", h, branch_only)[0]            # 分支叫 v9.9.9：不认
+    real_tag = f"{'b' * 40}\trefs/tags/v9.9.9\n{h}\trefs/tags/v9.9.9^{{}}\n"
+    assert G.head_matches("v9.9.9", h, real_tag)[0]                    # 真 tag（剥壳后的提交）才放行
+    assert not G.head_matches("v9.9.9", "c" * 40, real_tag)[0]         # HEAD 不是 tag 指的提交
+    assert G.head_matches("gm4-v204s", h, f"{h}\trefs/heads/gm4-v204s\n")[0]
+    assert not G.head_matches("gm4-v204s", h, f"{h}\trefs/tags/gm4-v204s\n")[0]      # 登记分支只认 heads

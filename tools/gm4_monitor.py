@@ -68,6 +68,7 @@ TAGS = {
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "closed_by_user_batch_consent": ("GM4B", "CLOSED_BY_USER_BATCH_CONSENT"),
     "closed_two_unrec": ("GM4B", "CLOSED_TWO_UNREC"),
+    "ref_guard_refusals": ("GM4W", "REF_GUARD_REFUSALS_24H"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -447,6 +448,22 @@ def ghost_reopen_cards(hours=24):
                         by[c["actor"]] += 1
         emit("ghost_reopen_cards", hit, "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
              n=len(cand), total=len(cand), warn=0, query="现行 open、上一行已结、最后一行只是改内容的卡（正常 0）")
+
+
+def ref_guard_refusals(hours=24):
+    """真写防呆（scripts/ref_guard.py）近 hours 小时拒绝次数：数 manager 仓里标题「真写防呆拦下派发」的 issue（开着或近 hours 小时有更新）
+    及其近 hours 小时的评论条数。正常 0；非 0 说明有派发被拦（用了 dev／未登记分支真写，或登记读不到）。读不到 GitHub→缺数，不当 0。"""
+    tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not tok:
+        emit("ref_guard_refusals", None, "runs", warn=0, query="没有 GH_TOKEN，读不到 issue（缺数，不是 0）")
+        return
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    req = urllib.request.Request("https://api.github.com/repos/open-guji/guji-manager/issues?state=all&per_page=30&since=" + since,
+                                 headers={"Authorization": "Bearer " + tok, "User-Agent": "gm4-monitor", "Accept": "application/vnd.github+json"})
+    d = json.load(urllib.request.urlopen(req, timeout=Q_TIMEOUT_S))
+    hit = [x for x in d if x.get("title") == "真写防呆拦下派发"]
+    n = sum(1 + int(x.get("comments") or 0) for x in hit)
+    emit("ref_guard_refusals", n, "runs", dim={"hours": hours}, n=n, warn=0, query="manager 仓 issue「真写防呆拦下派发」近24h 的条数（开 issue 1＋评论数；评论每小时最多一条，是下限）")
 
 
 def recompute_health():
@@ -1181,6 +1198,7 @@ def main():
     _step(reopen_blocked)
     _step(ghost_reopen_cards)
     _step(closed_without_decision, bt=a.book_text)
+    _step(ref_guard_refusals)
     _step(recompute_health)
     _step(bench_stale)
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
