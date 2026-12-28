@@ -1,0 +1,15 @@
+import json
+from pathlib import Path
+
+from guji_manager.ops import main_zero_scan as M
+
+
+def test_real_text_pages_skips_table_columns_and_blank(tmp_path):
+    ws = "988gtestab"
+    d = tmp_path / "Book" / "t" / "a" / "b" / ws / "default"
+    d.mkdir(parents=True)
+    (d / "01.char.json").write_text(json.dumps({"pages": [
+        {"page": 1, "columns": [{"col": 1, "cells": [{"c": "天"}]}]},
+        {"page": 2, "columns": [{"col": 1010101, "cells": [{"c": "表"}]}]},      # 表格列不算
+        {"page": 3, "columns": [{"col": 1, "cells": [{"c": "□"}]}]}]}), encoding="utf-8")
+    assert M.real_text_pages(str(tmp_path), ws, "1", {1, 2, 3}) == {1}
