@@ -45,4 +45,8 @@ if __name__ == '__main__':
             ent['has_ref'] = new
             ent['measured_at'] = '2026-12-28'
     if write:
+        from guji_manager.ref_cover_selfcheck import run as _selfcheck
+        bad = {w: p for w, p in _selfcheck(books=[BOOKS[n] for n in names], reg=books).items() if p}
+        if bad:      # 写登记前自检（GM4/GM2 12-28）：标签不是现行、或登记页在包里没有对位字 → 不写
+            sys.exit('登记自检不过，没写：' + json.dumps(bad, ensure_ascii=False)[:800])
         P.write_text(json.dumps(reg, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

@@ -290,6 +290,8 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 **参校覆盖登记的判据（12-28 改，GM3；WYG 宋书 461 页逐页归类）**：登记量的是「参校够不够」，不是「页上字多少」。页判为无／低参校：**未锚定**（align_ref 的 anchored 为假，字再少也登记从严），或**真对位字数（chars.align_char 非空；坐标猜位 coord 不算）不到本页总格数的 0.5**，或读不到本页总格数。旧判据（对位字数低于本册中位数一半）把字少的稀疏页（标题页、序、目）误判成低参校。少登记页（旧判低、新判有）：全上古文 61（另 6 页新判低而旧判有）、三国志 134、后汉书 225、汉书 234、全唐文 891、宋书 283；抽看对位字与书文同字比例 ≥0.91。读不到总格数的老包（全唐文 cv0.7 包只有 seed_admit）该页仍按旧判据。读 has_ref 的地方只有 `collect.no_ref_seg_cell`／`registered_no_ref_page` 两个函数（ctx_ruling.build_events、wenyi_batch gate 调用）和夜跑指标。放宽只是回到 §23 的老规矩（整理本空时 ref_gap 高置信也放）：放宽页上整理本空且 ref_gap 的 96 格里只有 14 格有形近组候选，两路文意盲判（sonnet＋opus）后按 §23 最多 3 格可能放；其余 82 格没有 AI 判字通道，不受影响。`packs[册].sig` 仍按旧判据 `classify`（只用 align_ref，运行时和夜跑手上只有它），只做「换包后分类有没有变」的核对，对不上从严，不决定页有没有参校。代码：`ref_cover.page_low`；重建登记用 `tools/dianjiao/ref_cover_fetch.py`＋`ref_cover_build.py`。
 
 
+**登记自检（12-28，GM4／GM2 要求）**：登记绑到空包或旧包要能发现。每册有 has_ref 页的，`packs[册].label` 必须是该册现行 main 标签，且该包的 align_ref 覆盖登记的每个有参校页、这些页上对位字数非零（按页和字数判，不看文件数：全唐文 01–05 旧包 cv0.5.31 有 193 页切分文件、1942 个文件，但没有 align_ref／seed_admit／char_decide 的识别结果，文件数看不出）。写登记（`ref_cover_build.py --write`）前自动查，不过不写；联网核对命令：`python3 -m guji_manager.ref_cover_selfcheck [书id …]`（取各册包的 align_ref，有问题退出 1，可进夜跑）；纯函数 `ref_cover_selfcheck.problems` 有离线单测。
+
 **无参校段先要有人核过的字，AI 才能接着判**（12-28 SGW 干跑：全上古文 001 p4–33 的 102 格，邻格几乎全是没人核过的 AI 字，新闸全拦，价值是拦的理由对、人核过邻格后逐步放开）。
 
 **无参校页的两路文意要两个不同模型；dev 的闸只干跑（GM3 12-28，SGW lp2 批的教训）**：§24 里无参校段高置信要「两路同字」，两路是同一个模型时只算一份文意证据（用户 12-22 口径），写入守卫 `release_write_guard.wenyi_evidence_problem`（8b1efcfb，0.8.200 起）逐路核 `model`：各路同模型（完整型号相同，或别名与同系完整型号）一律不放；0.8.198 及以前的写库没有这道核，所以两路同模型的批（SGW lp2 11 格，两路都是 claude-opus-5-5）当时写得进去。这 11 格已开待审卡，字没动，不撤。**还有一条**：没发版、没复核的 dev 闸只用来干跑（prep 只出材料、不写库），真写一律用已发版的闸；任何书线都不要拿 dev 的闸真写。
