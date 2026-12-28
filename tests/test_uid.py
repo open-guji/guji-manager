@@ -944,8 +944,9 @@ def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
     with pytest.raises(ReviveInRetired, match="读不到 book-text"):
         uid.advance(B, FakeStore(), booktext=None)
     assert len(Ledger.load(B).lines) == n
-    monkeypatch.setenv("GUJI_UID_SKIP_RETIRED_CHECK", "1")        # 逃生口
-    assert uid.advance(B, FakeStore(), booktext=None)["entered"] == 1
+    monkeypatch.setenv("GUJI_UID_SKIP_RETIRED_CHECK", "1")        # 逃生口已删（12-28）：设了报错
+    with pytest.raises(SystemExit, match="GUJI_UID_SKIP_RETIRED_CHECK"):
+        uid.advance(B, FakeStore(), booktext=None)
 
 
 def test_advance_revive_passes_when_book_text_confirmed_absent(fb, monkeypatch):
