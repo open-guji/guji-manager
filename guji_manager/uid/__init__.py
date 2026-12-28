@@ -167,7 +167,7 @@ def _reconcile_halves(last: dict | None, cut: PageCut, m: PageMatch) -> list[str
     import re as _re
     lm = {k: int(v) for k, v in (last.get("map") or {}).items()}
     have = {c.id for c in cut.cells}
-    gone = {int(x["u"]) for x in m.lineage if x.get("gone")}
+    gone = {int(x["u"]) for x in m.lineage if x.get("gone") and not x.get("why")}     # 带 why 的是有意退的（假 a 旗标段等），不拦
     fresh = {int(x["u"]) for x in m.lineage if x.get("new") or "split_from" in x}
     done: list[str] = []
     for k in list(m.map):                                    # ①
