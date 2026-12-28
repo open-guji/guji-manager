@@ -144,3 +144,10 @@ def test_tiers_nonstandard_event_id_and_unique():
 def test_five_w3_ids_are_tier2():
     for e in "w3_3bebced7cf21f1f7 w3_20fe66fe4a7d55ae w3_44213b522ee9cee6 w3_9c672e490762e784 w3_bb9c7a6f1128ad48".split():
         assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 2
+
+
+def test_capital_sheldon_unregistered_source_only_by_event_id():
+    e = "evt_H-web-vol04-2026-10-20_000001~q~r"
+    r = {"id": e, "level": "human", "submitted_by": "Sheldon", "extra": {"source": "某个没登记的页"}}
+    assert A.classify(r) == "own" and A.own_tier(r) == 1
+    assert A.classify({**r, "id": "evt_not_in_table"}) == "other"     # 大写 Sheldon 没放宽，只按事件号补
