@@ -1,0 +1,13 @@
+name: ai-hold 删行登记提示
+# 推到 dev 的提交里，放行／不落表删了行、没在 删行已核.txt 登记提交号的，标红提示（只提示缺登记，不挡别人推别的改动；真正的闸在 ai_hold_guard，落字时补回被删行）
+on:
+  push:
+    branches: [dev]
+    paths: ["tools/dianjiao/ai_hold/**"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: python3 scripts/ai_hold_unregistered_deletes.py --range "${{ github.event.before }}..${{ github.sha }}" --ci

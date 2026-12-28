@@ -88,7 +88,7 @@ def test_cumulative_small_deletions_are_caught():
     # 20→19→18→17：每次只少一行（不到一成），逐次检查放过；有登记点（最老那版核过）时累计少 3 行（15%）要拦
     hist = [("ccccccc3", _t(17)), ("bbbbbbb2", _t(18)), ("aaaaaaa1", _t(19)), ("9999999", _t(20))]
     r = G.analyze("AI不落格.tsv", _t(17), hist, {"9999999"})
-    assert r["restore"] == ["行17", "行18", "行19"] and "累计" in r["msgs"][0]
+    assert sorted(r["restore"]) == ["行17", "行18", "行19"]            # 登记点之后零容忍：每次少一行也补回（协调者 12-28）
     assert G.analyze("已复核批.tsv", _t(17), hist, {"9999999"})["restore"] == []                  # 「放」类表只报不补
     # 少了 1 行（5%）不拦
     assert G.analyze("AI不落格.tsv", _t(19), [("c3", _t(19)), ("c2", _t(20))])["restore"] == []
@@ -99,7 +99,7 @@ def test_cumulative_uses_last_verified_version_as_baseline():
     # 最老那次删行（aaaaaaa1，20→19）已核登记：基线取它之后的 19 行，之后少了 2 行（一成多）→ 只补这 2 行，已登记的行 19 不再算
     assert G.analyze("AI不落格.tsv", _t(17), hist, {"aaaaaaa"})["restore"] == ["行17", "行18"]
     # 基线是已核的 bbbbbbb2（18 行）：之后只少 1 行 → 不拦；之前少的都算登记过的
-    assert G.analyze("AI不落格.tsv", _t(17), hist, {"bbbbbbb"})["restore"] == []
+    assert G.analyze("AI不落格.tsv", _t(17), hist, {"bbbbbbb"})["restore"] == ["行17"]       # 登记点（18 行那版）之后少的 1 行也补回；之前少的都算登记过的
     # 别人改行内容冒充补回：行内容变了，原行仍算删
     cur = _t(17) + "\n行19x\n行18x\n行17x"
     r = G.analyze("AI不落格.tsv", cur, hist, {"9999999"})
@@ -120,7 +120,7 @@ def test_no_checkpoint_means_no_cumulative_but_warns():
     r = G.analyze("不进字形库批名.txt", new, hist)
     assert r["restore"] == [] and r.get("no_checkpoint") is True
     r = G.analyze("不进字形库批名.txt", new, hist, {"aaaaaaa"})                       # 登记了最老一版＝整表核过：基线取它，改写法的 2 行（10%）不到「超一成」
-    assert r["restore"] == [] and not r.get("no_checkpoint")
+    assert set(r["restore"]) == {"前缀甲", "前缀乙"} and not r.get("no_checkpoint")        # 登记点之后改写法也算删了旧行：要补登记（零容忍，协调者 12-28）
 
 
 def test_fetch_history_pulls_older_checkpoint(monkeypatch):
