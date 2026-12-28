@@ -129,3 +129,12 @@ def test_same_code_declaration(tmp_path, monkeypatch, real):
     assert any("版本换了要重跑对拍" in x for x in _run(tmp_path, pf, cfg))
     cfg = {**cfg, "same_code": {"abc123": "0.12.50"}}
     assert not any("版本换了要重跑对拍" in x for x in _run(tmp_path, pf, cfg))
+
+
+def test_only_pages_path_goes_through_self_check(monkeypatch, tmp_path):
+    """--only-pages（swap book-text／land --text-apply 共用 do_book，fill_pages 非空）也要过换包暂缓自查（史記按页换问）。"""
+    from guji_manager.swap import booktext as B
+    monkeypatch.setenv("GUJI_SWAP_HOLD", "")
+    monkeypatch.setattr(HL, "lift_preconditions", lambda *a, **k: ["①缺"])
+    r = B.do_book(tmp_path, tmp_path, "01", "bk", tmp_path, note="n", push=True, pending=set(), out_dir=tmp_path, fill_pages={5: None})
+    assert r["status"] == "blocked" and "缺 1 条" in r["why"]
