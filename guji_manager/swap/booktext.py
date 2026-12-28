@@ -1846,6 +1846,11 @@ def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: di
     return out
 
 
+def orphan_blank_label(t: str, user_nonchar) -> str:
+    """有字变空清单项的说明；旧格是用户本人判「无字」的加标，不自动豁免（总管 12-28）。"""
+    return f"{t}（有字变空{'；用户本人判无字' if t.split('「')[0] in (user_nonchar or ()) else ''}，进孤儿格清单）"
+
+
 def merge_allow() -> dict[str, str]:
     """并格放行：env --waive swap_merge_ok="57:1:15b=原图一字「知」（矢＋口）;格=图证"。图证必填；只放行点名的被并格。
     --waive swap_delete_ok 里点名的也算（沿用旧写法）。写法同 ``delete_allow``。"""
@@ -3082,7 +3087,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.extend(f"挪位（并入邻格同字，自动认）：{t}" for t in _moved)
         _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
         _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
-        _orph_items += [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
+        _unc = hold_report.get("nonchar") or frozenset()          # 用户本人判「无字」的旧格：不自动豁免（总管 12-28），只在清单里标出，方便书线逐格放行
+        _orph_items += [orphan_blank_label(t, _unc) for t in _blank]
         if lost_soft:
             # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
             _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
