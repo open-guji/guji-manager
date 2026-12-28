@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 
-OWN, INTERNAL, OTHER = "own", "internal", "other"
+OWN, INTERNAL, OTHER, PENDING = "own", "internal", "other", "pending"
+# pending＝出处待查（殿本「只有备注」668 行：写入方说是用户点的，原件没查到，等用户答复）：不算本人（关卡、两次认不出、盖字都不认），但无字保护照旧保（is_protected），免得因此被换包改掉
 
 _OWN_EXACT = frozenset({"user", "sheldon"})
 _OWN_PREFIX = ("sheldon", "local-dev@")                      # sheldon／Sheldon／sheldon-B／sheldon@review-page／sheldon-cluster-click…；本机控制台
@@ -56,14 +57,16 @@ def _opinion_source_own(src: str) -> bool | None:
 
 
 _TIERS: dict | None = None
+_PENDING_IDS: set | None = None
 
 
 def _tiers() -> dict:
     """殿本 anon:sheldon／web_vote_owner 502 条：按事件号认本人并分档（config/answerer_tiers.tsv）。1＝单独点过，2＝整页收下默认字／聊天整批同意。"""
-    global _TIERS
+    global _TIERS, _PENDING_IDS
     if _TIERS is None:
         from pathlib import Path
         _TIERS = {}
+        _PENDING_IDS = set()
         f = Path(__file__).parent / "config" / "answerer_tiers.tsv"
         if f.exists():
             for ln in f.read_text(encoding="utf-8").splitlines():
@@ -71,6 +74,8 @@ def _tiers() -> dict:
                     p = ln.split("\t")
                     if len(p) >= 2:
                         _TIERS[p[0]] = int(p[1])
+                        if len(p) >= 3 and p[2] == "只有备注":
+                            _PENDING_IDS.add(p[0])
     return _TIERS
 
 
@@ -121,7 +126,9 @@ def classify(row: dict) -> str:
         return OWN if level == "human" else OTHER
     src_text = _source_text(row)
     if _event_id(row) in _tiers():                                    # 殿本：按事件号认档（不按提交人名）：档0＝别人（误记成本人／只有备注），档1、2＝本人
-        return OWN if _tiers()[_event_id(row)] > 0 else OTHER
+        if _tiers()[_event_id(row)] > 0:
+            return OWN
+        return PENDING if _event_id(row) in (_PENDING_IDS or ()) else OTHER
     if "转 A31 落人裁" in src_text or "协调者 10-27 转" in src_text:    # 殿本 A32／A33 24 条：AI 会话改字经协调者落成人裁级，归别人
         return OTHER
     if "网站精校意见" in src_text and not _OPINION.search(src_text):   # 网站精校意见转写行没写来源：归别人
@@ -149,3 +156,8 @@ def is_own(row: dict) -> bool:
 
 def is_own_or_internal(row: dict) -> bool:
     return classify(row) in (OWN, INTERNAL)
+
+
+def is_protected(row: dict) -> bool:
+    """换包无字保护认的作答者：本人＋内部写入者＋出处待查（pending）。"""
+    return classify(row) in (OWN, INTERNAL, PENDING)

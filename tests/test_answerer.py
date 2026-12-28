@@ -117,9 +117,19 @@ def test_gm2_final_rules_1228():
 
 def test_buscan_tier0_is_other_even_if_submitted_as_sheldon():
     t = A._tiers()
-    e0 = next(k for k, v in t.items() if v == 0)
+    e0 = next(k for k, v in t.items() if v == 0 and k not in A._PENDING_IDS)
     r = {"id": e0, "level": "human", "submitted_by": "sheldon"}
     assert A.classify(r) == "other" and A.own_tier(r) == 0
     # 4 行 H-chat-sheldon-96mid1ogzk：01 u13996 单独点过，其余 3 行整批
     assert A.own_tier({"id": "evt_H-chat-sheldon-96mid1ogzk-20261224_000001", "level": "human", "submitted_by": "sheldon"}) == 1
     assert t["evt_H-chat-sheldon-96mid1ogzk-20261223_000001"] == 2
+
+
+def test_pending_origin_not_own_but_protected():
+    t = A._tiers()
+    ep = next(k for k in t if k in A._PENDING_IDS)
+    r = {"id": ep, "level": "human", "submitted_by": "sheldon@GUJI-638"}
+    assert A.classify(r) == "pending" and not A.is_own(r) and not A.is_own_or_internal(r)
+    assert A.is_protected(r) and A.own_tier(r) == 0
+    e0 = next(k for k, v in t.items() if v == 0 and k not in A._PENDING_IDS)   # 误记成本人的 76 行：别人，不保护
+    assert not A.is_protected({"id": e0, "level": "human", "submitted_by": "sheldon"})
