@@ -298,3 +298,11 @@ def test_swap_pending_rows():
     assert out["SWAP_PENDING_DROP_VOLS_N"]["value"] == 1 and out["SWAP_PENDING_MISSING_N"]["value"] == 1       # 缺不当 0：册 2 不进 drop
     empty = N.swap_pending_rows("w", "t", lambda s, p: [])[0]
     assert empty["value"] is None and empty["quality"] == "MISSING"
+
+
+def test_user_ruling_known_pair_form(monkeypatch):
+    import gm3_metrics_nightly as n
+    from guji_manager import account_registry as AR
+    monkeypatch.setattr(AR, "mechanisms", lambda *a, **k: [{"机制": "user_ruling_known", "ws": "w", "到期": "9999-01-01", "键": "EX-X", "原因": "核过", "覆盖对象": "1:10:巳>已, 2:20"}])
+    k = n.user_ruling_known("w")
+    assert ("1", "10", "巳>已") in k and ("2", "20") in k and ("1", "10") not in k
