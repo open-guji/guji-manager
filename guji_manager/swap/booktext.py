@@ -639,6 +639,37 @@ def blank_new_cells(new_char: dict, rows: list[dict], prot_new: dict, path: str 
     return [(a, c, spec[u].reason) for u, (a, c) in hit.items()], errs
 
 
+def blank_new_cells_by_page_kind(new_char: dict, rows: list[dict], prot_new: dict, book: str,
+                                 cfg: dict | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """页型规则（``page_kind_policy.POLICY``，GM2 12-28，GUJI-872）：册 yaml ``page_kinds`` 点名为卷题页／官衔页的页上，
+    新增格的包字这次不落、写 □ 挂待审（有人裁／读者票的格不动）。同 ``blank_new_cells``，但由页型推出、不靠逐格清单。
+    就地改 new_char 与 rows。返回 ([(格, 原包字, 页型)], 提示)。册配置读不到＝没有规则，不拦。"""
+    from ..page_kind_policy import blank_pages
+    from ..text_skip import _effective, page_of
+    try:
+        pages = blank_pages(cfg if cfg is not None else _effective(book))
+    except Exception:  # noqa: BLE001 —— 读不到册配置不拖垮换包
+        return [], []
+    if not pages:
+        return [], []
+    new_rows = {r.get("new"): r for r in rows if r.get("new")}
+    hit: list[tuple[str, str, str]] = []
+    for a, x in _chars(new_char):
+        kind = pages.get(page_of(a))
+        if not kind:
+            continue
+        row = new_rows.get(a)
+        if not row or row.get("kind") != "新增" or a in prot_new:
+            continue
+        c = x.get("c", "")
+        if c in ("", "□"):
+            continue
+        hit.append((a, c, kind))
+        x["c"] = "□"
+        row["nc"] = "□"
+    return hit, []
+
+
 def drop_cord_cells(cord: dict, gone: set[str]) -> None:
     """cord 里去掉这些格的框（就地改）。"""
     for pg in cord.get("pages") or []:
@@ -2409,6 +2440,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     _blanked, _blank_errs = blank_new_cells(new_char, rows, prot_new) if merge else ([], [])
     if _blanked:
         notes.append(f"保留清单 new_blank {len(_blanked)} 格（新增格包字不落、写 □ 待审）：" + "；".join(f"{a}（包字「{c}」，{w}）" for a, c, w in _blanked))
+    _kblanked, _ = blank_new_cells_by_page_kind(new_char, rows, prot_new, bk) if merge else ([], [])
+    if _kblanked:
+        notes.append(f"页型规则 {len(_kblanked)} 格（卷题页／官衔页新增格包字不落、写 □ 待审）：" + "；".join(f"{a}（{k}页，包字「{c}」）" for a, c, k in _kblanked[:12]) + ("…" if len(_kblanked) > 12 else ""))
     stacked_kept: list[str] = []
     if merge:
         # 叠格（账里 .1/.2 上下叠两字，KX 12-22 康熙 03:35:3:14）：新包在这格丢了叠格、并成一格，包字不落，保书文并列清单（不让整册停）
