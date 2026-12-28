@@ -3829,6 +3829,20 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             drop_cord_cells(cord_, {a for a, _ in dropped})
             cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
     gate_note = "R1 未核（没给 --glyph-db）"
+    if not glyph_db and merge:
+        # R1 没核不算通过（GM2 12-28，协调者令）：换包（merge）没给 --glyph-db 就先试默认字形库，读不到＝停；要放行写 --waive r1_unchecked=<理由>
+        try:
+            from .._cv import glyph_db_path as _gdp
+            _gp = Path(_gdp())
+            glyph_db = _gp if _gp.is_file() else None
+        except Exception:  # noqa: BLE001
+            glyph_db = None
+        if not glyph_db:
+            _rw = _waive.reason("r1_unchecked")
+            if not _rw:
+                return {"status": "r1-stop", "why": "R1（字形库刻例格键对账）没核：没给 --glyph-db、也找不到默认字形库；旧文本不动。补 --glyph-db，"
+                                                   "或写明原因 --waive r1_unchecked=<理由> --ticket <号> 再换"}
+            gate_note = f"R1 未核（按理由放行：{_rw}）"
     if glyph_db:
         new_cord = _load(vdir / f"{ch}.cord.json")
         if old_cord and new_cord:
