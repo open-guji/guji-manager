@@ -538,8 +538,12 @@ def _read_cells(path) -> list[dict] | None:
             href = (r.get("human_ref") or "").strip() or None          # 可选列 human_ref：用户原话消息号 cmsg_… 或 Jira 票 GUJI-n（人裁级的写入凭据，写入闸 human_origin 只认它）
             if href and not re.match(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$", href):
                 raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n），现为 {href!r}")
-            out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
-                        "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href})
+            ent = {"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
+                   "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href}
+            ps = (r.get("page_sha") or r.get("页状态戳") or "").strip()        # 可选列：判字时那页的状态戳（账里该页现行行的 cells_sha）；有就按「有戳比」核页状态，不再按时间比（GM3 12-28，三国志 65 格）
+            if ps:
+                ent["page_sha"] = ps
+            out.append(ent)
     return out
 
 
@@ -1470,7 +1474,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
-                         "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"),
+                         "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"), "page_sha": c.get("page_sha"),
                          "_cf_batch": c.get("batch") or f"cf-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{dt.datetime.now(dt.timezone.utc):%Y%m%d}"} for c in cell_votes]
     elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
