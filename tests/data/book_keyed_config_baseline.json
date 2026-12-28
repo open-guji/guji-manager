@@ -1,0 +1,7 @@
+{
+ "_说明": "config/ 下按书 id 登记的名单文件（P3 性质模型 12-28）：书 id 个数只许减少；迁到书性质后改小或删行。cut_conservation.json 的 skip_books＝列宽窄不齐的书（待迁 layout 性质）；variant_pair_review.tsv＝形近字复核池个案。",
+ "files": {
+  "cut_conservation.json": 2,
+  "variant_pair_review.tsv": 1
+ }
+}

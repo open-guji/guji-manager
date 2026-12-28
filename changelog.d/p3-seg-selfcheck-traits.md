@@ -1,0 +1,1 @@
+- 性质模型 P3 第一步：出单切分自检的书级阈值（SELFCHECK_BOOKS）不再写书 id，改由书性质 set.group 推出（文淵閣本写本 0.2／不查带框，武英殿刻本 0.0／查带框），13 本书迁移前后逐书全等；删 config/seg_selfcheck_books.json；新增 CI：config/ 下按书 id 登记的名单文件只许减少（PATCH）。

@@ -32,6 +32,8 @@ DEFAULTS: dict = {
     "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
     "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）
     "cv.floor_rerun": None,               # 局部重算（rerun／ab 单）cv 版本下限（"v0.12.21"）
+    "seg_selfcheck.clip_edge_ink": None,  # 出单切坏自检：同字矮一截还要列端边线压墨≥它（None＝书没登记，调用方退回殿本口径）
+    "seg_selfcheck.frame": None,          # 出单切坏自检：查不查带框（None＝没登记）
     "guard.exempt_groups": (),           # 「整理本对齐字＝机器字＝库首位」时库护栏豁免的字组（CV0 12-25 08:34Z 令：三史五组暂时全关＝空）          # AI 文意可改书文已有字（GUJI-886 未答，现无书开）
 }
 
