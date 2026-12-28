@@ -228,7 +228,8 @@ def test_cluster_pick_is_tier2_for_all_books():
 def test_cluster_pick_by_selection_or_not_gold_fields():
     r = {"level": "human", "submitted_by": "sheldon", "extra": {"selection": "整簇点选", "not_gold": True}}
     assert A.own_tier(r) == 2
-    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"not_gold": True}}) == 2
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"not_gold": True}}) == 1      # not_gold 只管当不当金标，不降档（GM4 2168）
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "batch": "R-kx-zeng-1224", "extra": {}}) == 2   # 康熙口述更正先第二档
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"selection": "单格点选"}}) == 1
 
 
