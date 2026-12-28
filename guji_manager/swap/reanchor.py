@@ -58,6 +58,22 @@ def _runs(cells: list[tuple[str, dict]], text: str) -> list[int]:
     return out
 
 
+def col_height(cells: list[tuple[str, dict]]) -> int:
+    """页内最长一列的格数（位置窗口用）；读不出按 20。"""
+    cnt: dict[str, int] = {}
+    for a, _x in cells:
+        m = re.match(r"-?\d+:(-?\d+):", a)
+        if m:
+            cnt[m.group(1)] = cnt.get(m.group(1), 0) + 1
+    return max(cnt.values()) if cnt else 20
+
+
+def whole_volume(rows: list[dict], new_char: dict) -> bool:
+    """整册换包（新 char 的页全都算换过）：不走按字重找（GM4 12-28：每页都走这条，等于全册放宽）。"""
+    pg = set(_flat(new_char))
+    return bool(pg) and pg <= changed_pages(rows)
+
+
 def _nb(chars: list[str], i: int, j: int) -> tuple[str | None, str | None]:
     return (chars[i - 1] if i > 0 else None, chars[j + 1] if j + 1 < len(chars) else None)
 
@@ -76,9 +92,10 @@ def _fits(e: dict, new_flat: dict[int, list[tuple[str, dict]]]) -> bool:
 
 
 def reanchor_entity_by_text(entity_doc: dict | None, old_char: dict, new_char: dict, rows: list[dict],
-                            stop_check=None) -> tuple[list[str], list[tuple[str, str, str, str]]]:
-    """返回 (已挂清单, 没挂的 [(专名号, 字, 旧锚, 原因)])。就地改 entity_doc。"""
-    done: list[str] = []
+                            stop_check=None) -> tuple[list[dict], list[tuple[str, str, str, str]]]:
+    """返回 (已挂清单 [{id,text,old,new,old_u,new_u}], 没挂的 [(专名号, 字, 旧锚, 原因)])。就地改 entity_doc。
+    整册换包（whole_volume）由调用方先判，不进这里。"""
+    done: list[dict] = []
     skipped: list[tuple[str, str, str, str]] = []
     if not entity_doc:
         return done, skipped
@@ -112,9 +129,18 @@ def reanchor_entity_by_text(entity_doc: dict | None, old_char: dict, new_char: d
         io, i = n_old[0], n_new[0]
         ob, oa = _nb([x.get("c") or "" for _a, x in old_cells], io, io + len(txt) - 1)
         nb, na = _nb([x.get("c") or "" for _a, x in new_cells], i, i + len(txt) - 1)
-        same_b, same_a = ob == nb, oa == na
-        if not (same_b or same_a):
-            skip(f"前后文不一致（旧「{ob or ''}…{oa or ''}」新「{nb or ''}…{na or ''}」）")
+        # 前后文：两侧都有就两侧都要相同；单侧只在专名位于页首／页尾（旧页那侧没有邻格）时放行，且新页同侧也要是页首／页尾
+        if ob is None and oa is None:
+            skip("整页只有这个专名，没有前后文可核")
+            continue
+        okb = (nb is None) if ob is None else (nb == ob)
+        oka = (na is None) if oa is None else (na == oa)
+        if not (okb and oka):
+            skip(f"前后文不一致（旧「{ob or '页首'}…{oa or '页尾'}」新「{nb or '页首'}…{na or '页尾'}」）")
+            continue
+        win = 2 * col_height(new_cells)
+        if abs(i - io) > win:
+            skip(f"位置相差 {abs(i - io)} 格，超过窗口 {win}（两倍列高）")
             continue
         hit = new_cells[i:i + len(txt)]
         us = [x.get("u") for _a, x in hit]
@@ -126,17 +152,19 @@ def reanchor_entity_by_text(entity_doc: dict | None, old_char: dict, new_char: d
             if why:
                 skip(f"落在停落名单上（{why}）")
                 continue
+        old_u = f"{e.get('u_start')}–{e.get('u_end')}"
         e["anchor"] = {"start": hit[0][0], "end": hit[-1][0]}
         e["u_start"], e["u_end"] = us[0], us[-1]
-        done.append(f"{eid}「{txt}」{old_a}→{hit[0][0]}–{hit[-1][0]} u{us[0]}–{us[-1]}")
+        done.append(dict(id=eid, text=txt, old=old_a, new=f"{hit[0][0]}–{hit[-1][0]}",
+                         old_u=old_u, new_u=f"{us[0]}–{us[-1]}"))
     return done, skipped
 
 
 def reanchor_punct_by_context(punct_doc: dict | None, old_char: dict, new_char: dict, rows: list[dict],
-                              stop_check=None) -> tuple[list[str], list[tuple[str, str, str, str]]]:
+                              stop_check=None) -> tuple[list[dict], list[tuple[str, str, str, str]]]:
     """标点的校验字（pre_char）所在格已不是新页上同字时：取旧页里校验字前两格＋校验字＋后一格的窗口，
     在旧页、新页都只出现一次才把标点挂到新页那一格（anchor、u 一起换）。返回 (已挂, [(条目号, 校验字, 旧锚, 原因)])。"""
-    done: list[str] = []
+    done: list[dict] = []
     skipped: list[tuple[str, str, str, str]] = []
     if not punct_doc:
         return done, skipped
@@ -182,6 +210,9 @@ def reanchor_punct_by_context(punct_doc: dict | None, old_char: dict, new_char: 
         if stop_check and (why := stop_check(nx["u"])):
             skipped.append((tag, pc, a, f"落在停落名单上（{why}）"))
             continue
+        if abs(n_hits[0] - lo) > 2 * col_height(new_flat[pg]):
+            skipped.append((tag, pc, a, "位置相差超过窗口（两倍列高）"))
+            continue
+        done.append(dict(id=tag, text=pc, old=a, new=na, old_u=str(p.get("u")), new_u=str(nx["u"])))
         p["anchor"], p["u"] = na, nx["u"]
-        done.append(f"{tag}「{pc}」{a}→{na} u{nx['u']}")
     return done, skipped

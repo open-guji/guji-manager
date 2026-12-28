@@ -2920,18 +2920,28 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     if _rean:
         notes.append(f"专名按 u 挪到新格（校验字里的 □ 被新包补了字）{len(_rean)} 条：" + "；".join(_rean[:8]))
     from . import reanchor as _RA      # 换页后旧格并掉、字换了新 u：按字在换掉的页重找专名／标点锚点（从严，唯一命中才挂；没挂的写清单，不丢；GM3 12-28 汉书线）
+    _u2pg = {x.get("u"): int(str(a).split(":")[0]) for a, x in _chars(new_char) if x.get("u") is not None}     # 一次建好 u→页，不逐格线性找（GM4 12-28）
+
     def _stop_u(u, _ws=ws_id, _vol=chapter):
         from .. import land_stop as _LS
-        pg = next((_a for _a, _x in _chars(new_char) if _x.get("u") == u), None)
-        return _LS.check(_ws, _vol, int(str(pg).split(":")[0]) if pg else None, u) if _ws and _LS.active() else None
-    _rt, _rt_skip = _RA.reanchor_entity_by_text(res["entity"], old["char"], new_char, rows, stop_check=_stop_u)
+        return _LS.check(_ws, _vol, _u2pg.get(u), u) if _ws and _LS.active() else None
+    if _RA.whole_volume(rows, new_char):
+        notes.append("整册换包（新 char 每页都算换过）：专名／标点不按字重找，锚点对不上的走原来的拦截")
+        _rt, _rt_skip, _pt, _pt_skip = [], [], [], []
+    else:
+        _rt, _rt_skip = _RA.reanchor_entity_by_text(res["entity"], old["char"], new_char, rows, stop_check=_stop_u)
+        _pt, _pt_skip = _RA.reanchor_punct_by_context(res["punct"], old["char"], new_char, rows, stop_check=_stop_u)
     if _rt:
-        _fixed = {r.split("「")[0] for r in _rt}
+        _fixed = {r["id"] for r in _rt}
         res["report"] = [r for r in res["report"] if not (r[0] == "entity" and str(r[1]).lstrip("#") in _fixed)]
-        notes.append(f"专名按字在换掉的页重找锚点 {len(_rt)} 条（交书线看图确认）：" + "；".join(_rt[:8]))
-    _pt, _pt_skip = _RA.reanchor_punct_by_context(res["punct"], old["char"], new_char, rows, stop_check=_stop_u)
+    if _rt:
+        notes.append(f"专名按字在换掉的页重找锚点 {len(_rt)} 条（交书线看图抽查，清单 auto_reanchor_vol{vol:02d}.tsv）：" + "；".join(f"{r['id']}「{r['text']}」{r['old']}→{r['new']}" for r in _rt[:8]))
     if _pt:
-        notes.append(f"标点按上下文窗口在换掉的页重找锚点 {len(_pt)} 处（交书线看图确认）：" + "；".join(_pt[:8]))
+        notes.append(f"标点按上下文窗口在换掉的页重找锚点 {len(_pt)} 处（交书线看图抽查，清单 auto_reanchor_vol{vol:02d}.tsv）：" + "；".join(f"{r['id']}「{r['text']}」{r['old']}→{r['new']}" for r in _pt[:8]))
+    if _rt or _pt:
+        (out_dir / f"auto_reanchor_vol{vol:02d}.tsv").write_text(
+            "层\t条目\t字\t旧位\t新位\t旧u\t新u\n" + "".join(f"{lay}\t{r['id']}\t{r['text']}\t{r['old']}\t{r['new']}\t{r['old_u']}\t{r['new_u']}\n"
+                                                         for lay, rs in (("专名", _rt), ("标点", _pt)) for r in rs), encoding="utf-8")
     _unanch = [("专名", *r) for r in _rt_skip] + [("标点", *r) for r in _pt_skip]
     if _unanch:
         (out_dir / f"unanchored_vol{vol:02d}.tsv").write_text(
