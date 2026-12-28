@@ -135,3 +135,26 @@ def test_shift_table_col_change_new_cell_and_u_check(tmp_path):
     probs = ck.check_same_u(cm, led)
     assert len(probs) == 1 and "125" in probs[0] and "不是同一个字格" in probs[0]
     assert ck.check_same_u(cm, None) and "读不到" in ck.check_same_u(cm, None)[0]
+
+
+def test_page_offset_table_checks_u_and_box_per_cell_and_skips_bad_page(tmp_path):
+    """按页列号偏移（册 页 列偏移）：每格核旧格最后 u＝新格现行 u 且框 IoU≥0.5；同页任一格对不上整页不写（点名），别的页照改。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "off.tsv"
+    p.write_text("册\\t页\\t列偏移\\n14\\t2\\t1\\n14\\t3\\t1\\n".replace("\\t", "\t").replace("\\n", "\n"), encoding="utf-8")
+    assert ck.is_offset_table(p) and ck.load_offset_table(p, "14") == {2: 1, 3: 1}
+    b = [10, 10, 20, 20]
+    led = Ledger("14", tmp_path, [
+        make_line("14", 2, "s1", {"14:2:1:1": 5, "14:2:1:2": 6}, boxes={"14:2:1:1": b, "14:2:1:2": b}),
+        make_line("14", 2, "s2", {"14:2:2:1": 5, "14:2:2:2": 6}, boxes={"14:2:2:1": b, "14:2:2:2": b}),
+        make_line("14", 3, "s1", {"14:3:1:1": 7, "14:3:1:2": 8}, boxes={"14:3:1:1": b, "14:3:1:2": b}),
+        make_line("14", 3, "s2", {"14:3:2:1": 7, "14:3:2:2": 99}, boxes={"14:3:2:1": b, "14:3:2:2": b}),     # 第 2 格 u 对不上
+    ])
+    keys = ["14:2:1:1", "14:2:1:2", "14:3:1:1", "14:3:1:2", "14:9:1:1"]
+    cm, bad = ck.build_offset_map("14", {2: 1, 3: 1}, keys, led)
+    assert cm.move == {"14:2:1:1": "14:2:2:1", "14:2:1:2": "14:2:2:2"}            # 第 3 页整页不写
+    assert list(bad) == [3] and "不是同一个字格" in bad[3][0]
+    far = Ledger("14", tmp_path, [make_line("14", 2, "s1", {"14:2:1:1": 5}, boxes={"14:2:1:1": b}),
+                                  make_line("14", 2, "s2", {"14:2:2:1": 5}, boxes={"14:2:2:1": [300, 300, 20, 20]})])
+    assert "框对不上" in ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], far)[1][2][0]
+    assert ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], None)[1][2][0].startswith("读不到")
