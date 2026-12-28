@@ -6,6 +6,7 @@
 
 做两件事（都只读，不写任何库）：
 - ``plan``：页单校验＋每页要按序做的五样和现有命令（见 ai-team 通用/按页换通用步骤-GM2-1226.md），任何一样不成整页退回（书文和账同批退）。
+- 用法（每页）：**换前先备份这页的五样**（页表、平移表、账行、书文 char.json、旧配置行）；换后**必须跑 verify**，一条不过就用备份**整页还原**（书文和账同批退，先问 GM2），不许留半换的页。
 - ``verify``：换完（或换前基线）按 u 核这些页：账与书文同格同号、实字没丢、用户／读者裁定的 u 还在且字对得上、开着的待审卡 u 在书文里且在原格址。
 """
 from __future__ import annotations
@@ -80,6 +81,7 @@ def plan_text(ws: str, vol, pages) -> str:
         return "✗ 拒绝：\n" + "\n".join(why)
     lines = [f"册{vol} 页{','.join(map(str, pages))}：每页按序做五样，一样不成整页退回（书文和账同批退，先问 GM2）："]
     lines += [f"  {i}. {s}" for i, s in enumerate(STEPS, 1)]
+    lines.append("  换前：先备份这页的五样。不过就用备份整页还原，不许留半换的页。")
     lines.append("  换完：python -m guji_manager.swap.page_batch verify … 全过才算成；有一条不过就停并报。")
     return "\n".join(lines)
 

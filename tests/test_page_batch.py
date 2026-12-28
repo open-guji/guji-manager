@@ -10,7 +10,7 @@ def test_allowlist_only_pages_in_list():
 
 def test_real_allowlist_file_loads():
     a = P.allowlist()
-    assert ("988g44mdch", 18, 30) in a and ("988g89tszv", 23, 6) in a and len(a) == 15
+    assert ("988g44mdch", 18, 30) in a and ("988g89tszv", 23, 6) in a and len(a) == 43
 
 
 def test_verify_all_ok():
