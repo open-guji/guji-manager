@@ -1868,18 +1868,24 @@ def test_fill_pending_blanks_requires_equal_u():
 
 
 def test_merge_jiazhu_blank_needs_basis_all_books():
-    """GM3 12-28（普查 2099 格）：任何书夹注半格 □ 只在有依据（人裁／逐格裁定）时才填，没依据留 □ 并记 blank_no_basis；
-    没有开着的卡的另记 blank_no_basis_nocard；正文格 □ 的填法不变。"""
+    """GM3 12-28（普查 2099 格）：给了 backed_u 的书，夹注半格 □ 只在 u 有依据（人裁保护格／有依据的逐格裁定）时才填；
+    没依据留 □、记 blank_no_basis；正文格 □ 的填法不变；不给 backed_u（旧调用方）照旧。"""
     def run(old, new, **kw):
-        mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch} for a, ch in zip(["1:1:1", "1:1:2a", "1:1:3b"], s)]}]}]}
+        mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
+                                                                                for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2a", "1:1:3b"], s))]}]}]}
         old_c, new_c = mk(old), mk(new)
         rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2a", "1:1:3b"]]
         rep = bt.merge_chars(old_c, new_c, rows, **kw)
         return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
-    out, rep = run("□□□", "上下中")
-    assert out == ["上", "□", "□"] and len(rep["blank_no_basis"]) == 2 and len(rep["blank_no_basis_nocard"]) == 2
-    out, rep = run("□□□", "上下中", pending={"1:1:2a"})
-    assert out == ["上", "□", "□"] and len(rep["blank_no_basis_nocard"]) == 1
-    assert run("□□□", "上下中", ai_hold={"1:1:2a": "下"})[0] == ["上", "下", "□"]                    # 有逐格裁定：落
-    assert run("□□□", "上下中", protected={"1:1:3b": "中"})[0] == ["上", "□", "中"]                  # 人裁保护格：走 resolve 落人裁
-    assert run("□□□", "上下中", ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["上", "□", "□"]   # 管线自动放行不算依据
+    out, rep = run("□□□", "上下中", backed_u={})
+    assert out == ["上", "□", "□"] and len(rep["blank_no_basis"]) == 2          # 没卡的□由 GM2 的「换包后□必有卡」接着查开卡
+    assert run("□□□", "上下中")[0] == ["上", "下", "中"]                           # 不给 backed_u：旧行为
+    assert run("□□□", "上下中", backed_u={2: "下"})[0] == ["上", "下", "□"]        # 有依据的逐格裁定：落
+    assert run("□□□", "上下中", backed_u={2: "禾"})[0] == ["上", "禾", "□"]        # 包字≠裁定字：落裁定字
+    assert run("□□□", "上下中", backed_u={}, protected={"1:1:3b": "中"})[0] == ["上", "□", "中"]   # 人裁保护格：走 resolve 落人裁
+    # 裁定字是没依据的 AI 字（unbacked_ai）：当没依据，留 □（GM4 12-28）
+    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "禾"})[0] == ["上", "□", "□"]
+    assert run("□□□", "上下中", backed_u={2: "禾"}, unbacked_ai={2: "木"})[0] == ["上", "禾", "□"]
+    # 康熙 strict_blank：同一条规则（范围＝所有格），依据取 ai_hold；没依据的 AI 字留 □
+    assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["□", "下", "□"]
+    assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]
