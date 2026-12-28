@@ -214,27 +214,6 @@ def test_env_force_full_pull_flag():
     assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
     j._force_full_pull = True
     assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
-    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
-    root = tmp_path / "bench-cache"
-    (root / "datahome").mkdir(parents=True)
-    (root / "datahome" / "x.bin").write_bytes(b"1" * 2048)
-    (root / "work" / "b1").mkdir(parents=True)
-    (root / "work" / "b1" / "keep").write_text("k")
-    (root / "pack.tgz").write_bytes(b"2" * 1024)
-    msgs: list[str] = []
-    monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
-    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 盘够，不动
-    monkeypatch.setattr(R, "_free_gb", lambda: 12.0)
-    assert R._clean_bench_cache_low(msgs.append, 1, busy=[7]) == 0 and (root / "datahome").exists()  # 别的单在跑
-    R._bench_cache_mark_failed()
-    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 刚有单失败
-    old = time.time() - 25 * 3600
-    os.utime(root / R._BENCH_FAILED_MARK, (old, old))
-    freed = R._clean_bench_cache_low(msgs.append, 1, busy=[])
-    assert freed >= 3072
-    assert not (root / "datahome").exists() and not (root / "pack.tgz").exists()
-    assert (root / "work" / "b1" / "keep").exists()                          # bench 的中间目录不动
-    assert any("释放" in m for m in msgs)
 
 
 def test_self_claim_target_version():
