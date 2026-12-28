@@ -53,7 +53,7 @@ def test_rejects(tmp_path):
     assert any("不在 book-text" in x for x in p["probs"])
     # 被顶掉的旧号 book-text 里没去处（不在本页别格、也没作废）
     p = plan(led, char({5: {"5:1:1": (50, "x")}}, 50))
-    assert any("不知道去哪" in x for x in p["probs"]) and p["lines"] == []
+    assert any("不知道去哪" in x and "--allow-gone" in x for x in p["probs"]) and p["lines"] == []
     # 已作废的 u 不能再用
     led.append([make_line(B, 0, None, {}, lineage=[{"u": 60, "gone": True}])])
     p = plan(led, char({5: {"5:1:1": (60, "x")}}, 60, retired=(10,)))

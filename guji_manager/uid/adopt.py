@@ -147,7 +147,8 @@ def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: 
                     continue
                 queue.append((k2, old, "move"))
             else:
-                probs.append(f"{k} 原 u{old} 在 book-text 里既不在本页别格、也没作废，不知道去哪：拒绝")
+                probs.append(f"{k} 原 u{old} 在 book-text 里既不在本页别格、也没作废，不知道去哪：拒绝"
+                             f"（账先发、书侧另发了号的同格：查过没有人裁／待审挂在 u{old} 上，就加 --allow-gone {old} 退役；有问题的页整页不写）")
                 bad = True
         for u in sorted(retire_live.get(p, ())):
             ks = [k for k, v in m.items() if v == u]
