@@ -319,6 +319,21 @@ def human_tier(r: dict) -> str:
     return "不明"
 
 
+_TIER_RANK = {"本人": 2, "不明": 1, "模型": 0}
+
+
+def census_winner(rs: list[dict]) -> dict:
+    """同格多条人裁取哪条：来源不明的票不能盖过用户本人的票（ZM 12-28）——先按来源档（本人＞不明＞模型），同档取最新 ts。"""
+    from .human_prov import ANON_ALLOW
+
+    def rank(x):
+        t = human_tier(x)
+        if t != "本人" and x.get("submitted_by") in ANON_ALLOW:      # 站点上用户本人的匿名号白名单（anon:sheldon 等）算本人
+            t = "本人"
+        return (_TIER_RANK.get(t, 0), str(x.get("ts")))
+    return max(rs, key=rank)
+
+
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
     """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
     分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
@@ -352,7 +367,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
             retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
     res = {"book": text_id, "ws": ws, "human_cells": 0, "vols": {}, "total": {}}
     for (v, u), rs in sorted(hum.items()):
-        r = max(rs, key=lambda x: str(x.get("ts")))
+        r = census_winner(rs)
         o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
                                        "u_missing": 0, "blank": 0, "diff": 0, "tier_本人": 0, "tier_模型": 0, "tier_不明": 0, "why": {}, "gaps": []})
         o["human_cells"] += 1
