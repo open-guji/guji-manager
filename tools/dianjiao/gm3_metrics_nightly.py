@@ -589,6 +589,11 @@ def land_child_main(a) -> int:
     return 0
 
 
+def _land_missing_row(ws: str, ts: str, why: str) -> dict:
+    """落地缺口子进程超时／被杀：落一行「没测到」（quality=MISSING、值空），看板不能把没数当 0 或正常（12-28 全唐文／史記／殿本超时）。"""
+    return gm._row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", None, 0, "all", "ratio", {"nodata": True, "why": why}) | {"quality": "MISSING"}
+
+
 def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: int = 2400) -> list[dict]:
     """落地缺口／待落滞留／暂缓年龄／用户裁定被盖：每本书开一个子进程（12-27：一进程跑八本峰值 1.7G，执行机总共 7.7G、:37 还有 5G 的渲染，被杀的先是夜跑）。
     某本书子进程失败或被杀只记进 failed["<ws>:land"]（RUN_STATUS 如实写），不影响别的书；峰值内存记进 detail。"""
@@ -608,10 +613,12 @@ def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: 
                 cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, env=env)
             except subprocess.TimeoutExpired:
                 failed[f"{ws}:land"] = f"超时 {timeout_s}s"
+                out.append(_land_missing_row(ws, ts, failed[f"{ws}:land"]))
                 continue
             if cp.returncode != 0:
                 why = f"被信号 {-cp.returncode} 杀（多半内存）" if cp.returncode < 0 else f"退出码 {cp.returncode}"
                 failed[f"{ws}:land"] = (why + "：" + (cp.stderr or "").strip().splitlines()[-1:][0] if (cp.stderr or "").strip() else why)[:300]
+                out.append(_land_missing_row(ws, ts, failed[f"{ws}:land"]))
                 continue
             for ln in of.read_text(encoding="utf-8").splitlines():
                 if not ln.strip():

@@ -259,3 +259,11 @@ def test_unregistered_basis_class_counted_for_new_releases():
     out = M.release_quality("w", [mk(1, "文意"), mk(2, "多數共識"), mk(3, "字形一致"), mk(4, None)], set(), "2026-12-28T09:00:00Z")
     x = [o for o in out if o["tag"].endswith("AI_BASIS_UNREGISTERED")][0]
     assert x["value"] == 3 and x["detail"]["by_class"]["多數共識"] == 1
+
+
+def test_land_timeout_row_is_missing_not_zero():
+    import importlib.util, pathlib
+    sp = importlib.util.spec_from_file_location("nn", pathlib.Path(M.__file__).with_name("gm3_metrics_nightly.py"))
+    N = importlib.util.module_from_spec(sp); sp.loader.exec_module(N)
+    r = N._land_missing_row("w", "2026-12-28T00:00:00Z", "超时 2400s")
+    assert r["tag"].endswith("LAND_GAP_RATE") and r["value"] is None and r["quality"] == "MISSING"
