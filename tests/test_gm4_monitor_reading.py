@@ -320,6 +320,8 @@ def test_reopen_reason_split_and_user_batch_consent(monkeypatch, capsys):
     def q2(sql):
         if "op='resolve'" in sql:
             return [{"item_id": "p1", "u": 5, "vol": "01", "actor": "x"}, {"item_id": "p2", "u": 6, "vol": "01", "actor": "x"}]
+        if "kind='unrec'" in sql:
+            return []
         if "from text_decision" in sql:
             return [{"u": 5, "value": "甲", "extra": cons, "ts": "t", "consumed_ver": None},
                     {"u": 6, "value": "乙", "extra": cons, "ts": "t", "consumed_ver": None}]      # u6 值≠书文
@@ -340,11 +342,20 @@ def test_two_unrec_closed_cards_listed_separately(monkeypatch, capsys):
         if "op='resolve'" in sql:
             return [{"item_id": "p1", "u": 7, "vol": "01", "actor": "x"}, {"item_id": "p2", "u": 8, "vol": "01", "actor": "x"}]
         if "kind='unrec'" in sql:
-            return [{"u": 7}, {"u": 7}, {"u": 8}]          # u7 答过两次，u8 一次
+            return [{"id": "a", "u": 7, "extra": "{}"}, {"id": "b", "u": 7, "extra": "{}"},      # u7 两张不同的票
+                    {"id": "c", "u": 8, "extra": "{}"}, {"id": "d", "u": 8, "extra": '{"overrides": "cr:i:w:pi:m~1"}'},
+                    {"id": "e", "u": 8, "extra": '{"overrides": "cr:i:w:pi:m~1"}'}]    # u8：d、e 是同一原票的转存，只算一次 → 共 2 票，应算两次
         return []
     monkeypatch.setattr(g, "q", q)
     import guji_manager.review.answers as A
     monkeypatch.setattr(A, "answers_by_u", lambda ws, vol, us, run: {})
     g.closed_without_decision(bt=None)
     rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
-    assert rows["CLOSED_TWO_UNREC"]["value"] == 1 and rows["CLOSED_WITHOUT_DECISION"]["value"] == 1
+    assert rows["CLOSED_TWO_UNREC"]["value"] == 2 and rows["CLOSED_WITHOUT_DECISION"]["value"] == 0
+
+
+def test_two_unrec_same_original_vote_counts_once(monkeypatch):
+    g = _load()
+    monkeypatch.setattr(g, "q", lambda sql: [{"id": "x1", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'},
+                                             {"id": "x2", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'}])
+    assert g._two_unrec("w1", "01", [9]) == set()          # 全唐文 12-23 转存事件反例：一张票不是两次

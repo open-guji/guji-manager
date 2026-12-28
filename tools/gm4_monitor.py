@@ -331,12 +331,18 @@ def _two_unrec(ws, vol, us):
         return set()
     from guji_manager.review.cands_human import book_spellings
     sp = ",".join("'" + x + "'" for x in book_spellings(str(vol).lstrip("0") or "0"))
-    cnt, us = collections.Counter(), list(us)
+    votes, us = collections.defaultdict(set), list(us)
     for i in range(0, len(us), 150):
         part = us[i:i + 150]
-        for r in q(f"select u from text_decision where ws='{ws}' and book in ({sp}) and level in ('human','reader') and kind='unrec' "
+        for r in q(f"select id, u, extra from text_decision where ws='{ws}' and book in ({sp}) and level in ('human','reader') and kind='unrec' "
                    f"and u in ({','.join(str(int(u)) for u in part)})"):
-            cnt[r["u"]] += 1
+            try:
+                e = json.loads(r["extra"]) if isinstance(r["extra"], str) else (r["extra"] or {})
+            except ValueError:
+                e = {}
+            # 按原始票数，不按事件数：转存事件（全唐文 12-23 figure 是 12-05 同一张票）extra.overrides 指向原票，同一原票只算一次
+            votes[r["u"]].add(str(e.get("overrides") or r["id"]))
+    cnt = {u: len(v) for u, v in votes.items()}
     return {u for u, n in cnt.items() if n >= 2}
 
 
