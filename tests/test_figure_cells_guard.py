@@ -111,3 +111,27 @@ def test_user_written_unk_description_is_exported_not_protected(monkeypatch):
     d = []
     out = F.figure_cells("007", text_char_of=lambda key, u=None: "王", described=d)
     assert isinstance(out[k], F.UnkDesc) and str(out[k]) == "左王右旦" and d == [k]
+
+
+def test_unreadable_event_log_stops_when_list_has_figure_rows(monkeypatch):
+    """名单里有图片格／认不出行而事件日志读不到：停下，不当没有事件照导（会把书文真字导成 □，GM4 2090）。"""
+    import pytest
+    import guji_manager._cv as cv
+    _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
+
+    def boom(log):
+        raise FileNotFoundError("events.jsonl")
+    monkeypatch.setattr(cv, "iter_events_readonly", boom, raising=False)
+    with pytest.raises(F.FigureLogUnreadable):
+        F.figure_cells("022", text_char_of=lambda k, u=None: "䴬")
+
+
+def test_missing_event_log_is_fine_when_book_has_no_figure_rows(monkeypatch):
+    """确实没有事件的新书（名单里没这册的图片格行）照常导出，不受上面那条影响。"""
+    import guji_manager._cv as cv
+    _patch(monkeypatch, {}, [])
+
+    def boom(log):
+        raise FileNotFoundError("events.jsonl")
+    monkeypatch.setattr(cv, "iter_events_readonly", boom, raising=False)
+    assert F.figure_cells("022") == {}
