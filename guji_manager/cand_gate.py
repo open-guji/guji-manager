@@ -800,6 +800,15 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
                     bk.append((str(g["book"]), frozenset(_fold(c) for c in g.get("chars") or [])))
         except Exception:  # noqa: BLE001
             out, ov, bk = [], [], []
+        try:                                          # 保底：旧版／缺文件的 cv 登记没有书级组时也不放（与 cv 取并集，只会更严）
+            floor = json.loads((Path(__file__).parent / "config" / "book_mixed_floor.json").read_text(encoding="utf-8"))
+            have = {(bn, g) for bn, g in bk}
+            for g in floor.get("groups") or []:
+                t = (str(g["book"]), frozenset(_fold(c) for c in g["chars"]))
+                if t not in have:
+                    bk.append(t)
+        except Exception:  # noqa: BLE001
+            pass
         _MIXED_GROUPS = out
         _MIXED_OVERRIDES = ov
         _BOOK_MIXED = bk
