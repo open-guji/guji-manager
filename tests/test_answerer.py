@@ -195,3 +195,14 @@ def test_placeholder_expands_back_to_real_event_ids():
 def test_q4_gongguan_bc22_41_cells_tier1_but_anon_group_stays_other():
     for e in ("evt_H-quick-gongguan-vol98-20261127_000001", "evt_zm-human-bc22-20261203_000007~s"):
         assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 1
+
+
+def test_tiers_unrecognized_placeholder_raises(tmp_path, monkeypatch):
+    import pytest
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "answerer_tiers.tsv").write_text("evt_H-web-{某占位}-lw_1\t1\t单独点过\n", encoding="utf-8")
+    monkeypatch.setattr(A, "__file__", str(tmp_path / "answerer.py"))
+    monkeypatch.setattr(A, "_TIERS", None)
+    with pytest.raises(ValueError):
+        A._tiers()
+    monkeypatch.setattr(A, "_TIERS", None)   # 复位，免得污染别的用例
