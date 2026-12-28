@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 
 from . import waive as _waive
+from . import retired_env as _retired_env
+_retired_env.startup_note()      # 已退役变量还设着就在 stderr 记名字（不含值；出错不影响启动）
 _waive.load()      # 一次性豁免：入口处从 argv 摘掉 --waive／--ticket（GM3 12-27）
 
 from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_policy, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops

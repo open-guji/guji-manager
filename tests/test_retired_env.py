@@ -38,6 +38,8 @@ def test_retired_names_appear_only_in_reject_calls():
     bad = []
     for d in ("guji_manager", "scripts", "tools"):
         for p in (root / d).rglob("*.py"):
+            if p.name == "retired_env.py":                  # 清单本身（启动扫描用）
+                continue
             text = p.read_text(encoding="utf-8", errors="replace")
             try:
                 tree = ast.parse(text)

@@ -1,3 +1,4 @@
+from guji_manager import waive as _waive
 import json
 
 import pytest
@@ -218,10 +219,10 @@ def test_promote_refuses_replay_pack_and_nonformal_reason(monkeypatch):
     from guji_manager.replay_main import nonformal_main_block
     with pytest.raises(SystemExit):
         nonformal_main_block(["bk"], what="swap run")
-    monkeypatch.setenv("GUJI_ALLOW_REPLAY_MAIN", "对照")
+    _waive.grant(monkeypatch, "allow_replay_main")
     nonformal_main_block(["bk"], what="swap run")                       # 明说放行就过
     monkeypatch.setattr(P2, "pack_manifest", lambda b, l, ws=None: (_ for _ in ()).throw(RuntimeError("查不到")))
-    monkeypatch.delenv("GUJI_ALLOW_REPLAY_MAIN")
+    _waive.revoke(monkeypatch, "allow_replay_main")
     nonformal_main_block(["bk"], what="swap run")                       # 查不到不挡
 
 

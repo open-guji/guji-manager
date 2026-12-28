@@ -2492,6 +2492,8 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     uid = _machine_uuid()
     if not uid:
         return
+    from ..retired_env import startup_note as _rnote
+    _rnote(say)                                    # 已退役变量还设着：每次心跳在执行方日志里记名字（不含值）
     from .. import __version__ as mver
     try:
         free = round(shutil.disk_usage(str(HOME)).free / 2 ** 30, 1)
