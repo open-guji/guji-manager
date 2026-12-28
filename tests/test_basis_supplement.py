@@ -42,6 +42,9 @@ class Ctx:
     def pack_machine(self, *a):
         return self.mach_
 
+    def pack_cands(self, *a):
+        return [self.mach_] if self.mach_ else None      # 现行包机器候选（12-28：字对类型要用，取不到就不写）
+
     def clf_ok(self, pair):
         return self.clf
 
@@ -61,8 +64,12 @@ def test_ref_same_writes_with_ref_from_pack():
 
 
 def test_hand_filled_ref_is_dropped_and_pack_ref_wins():
-    _, _, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai(ref="手填")], Ctx(ref=None))
-    assert "ref" not in plan["payload"]
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai(ref="手填")], Ctx(ref=None))
+    assert r == "跳过" and plan is None and "整理本字和机器首选" in why        # 12-28：文意类包里取不到整理本字就不写（手填的 ref 不当依据）
+    r, _, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai(ref="手填")], Ctx(ref="高", mach="高"))
+    assert r == "写" and plan["payload"]["ref"] == "高" and plan["payload"]["machine"] == "高" and plan["payload"]["basis"] == "wenyi"
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai()], Ctx(ref="高", mach=None))
+    assert r == "跳过"                                                           # 机器首选取不到：不写
     _, _, _, plan = one(_row(), [_ai(ref="手填")], Ctx(ref="高"))
     assert plan["payload"]["ref"] == "高"
 
@@ -468,3 +475,21 @@ def test_write_check_rejects_empty_key():
     old = _nokey("02")
     ev = make_event("r59-ctx2~u~basis", 1, "confirm", old.target, {"v": "confirm", "shape": "高", "level": "ai", "by": "x", "channel": "llm", "u": U}, actor="model", ts="2026-12-25T00:00:00Z")
     assert "key 为空" in (BS._write_check(FakeLog([]), ev) or "")
+
+
+def test_ref_same_payload_passes_ai_basis_gate_with_pair_kind():
+    """补写件的 pair_kind 与闸复算一致（候选并进载荷 cand，两边同一份）。"""
+    from guji_manager import ai_basis as AB
+    r, _, _, plan = one(_row(), [_ai()], Ctx())
+    assert r == "写"
+    pl = plan["payload"]
+    assert pl["pair_kind"] in AB.PAIR_KINDS and pl["basis"] == "ref_same"
+    assert AB.basis_problem({**pl, "level": "ai", "v": "confirm"}) is None
+
+
+def test_ref_same_without_any_candidates_is_skipped_not_default_no_variant():
+    class NoCand(Ctx):
+        def pack_cands(self, *a):
+            return None
+    r, why, _, plan = one(_row(), [_ai()], NoCand())
+    assert r == "跳过" and "候选取不到" in why

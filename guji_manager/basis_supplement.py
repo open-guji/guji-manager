@@ -381,6 +381,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
     tj = _tongjia_chars()
     keep_only = False
+    if cls == BC.WENYI and not (ref and mach):      # 12-28 写入闸登记：文意类要带整理本字和机器首选（单字），包里取不到的格不写（GM3／总管令）
+        return "跳过", f"文意类补依据要带整理本字和机器首选，现行包取到的是 整理本「{ref or '取不到'}」、机首「{mach or '取不到'}」，缺的格不写", old.id, None
     if ai in tj and cls == BC.WENYI and mach != ai:
         return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):
@@ -433,14 +435,18 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):          # 字对类型：从候选＋整理本字＋机器首选按登记表算（闸会复算核对，GM3 12-28）
         try:
             from . import ai_basis as _AB2
-            pl["pair_kind"] = _AB2.pair_kind(ai, str(pl.get("cand") or "") + str(pl.get("ref") or "") + str(pl.get("machine") or ""))
+            _pc = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u) or []      # 候选来源：原事件载荷 cand＋现行包机器候选前 4＋整理本字＋机器首选；包里读不到候选就不填（闸会拒），不默认「无异字」
+            if not _pc and not pl.get("cand"):
+                return "跳过", "候选取不到（原事件没带 cand、现行包也读不到机器候选）：字对类型算不了，不默认算无异字，请挂待审", old.id, None
+            pl["cand"] = "".join(dict.fromkeys(str(pl.get("cand") or "") + "".join(_pc)))      # 包里的候选并进载荷 cand：闸复算 pair_kind 只看载荷，两边要同一份
+            pl["pair_kind"] = _AB2.pair_kind(ai, pl["cand"] + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
         except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
             pass
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:
         pl.pop("ref", None)               # 手填的整理本字不当依据；包里取不到就不留
-    if mach and cls == BC.MACHINE_SAME:
+    if mach and cls in (BC.MACHINE_SAME, BC.WENYI):
         pl["machine"] = mach
     _ob = str(getattr(old.target, "book", "") or "")
     fixed = (_ev_vol(old, _ws_of(ctx)) or vol) if (not _ob or _ob == str(_ws_of(ctx) or "\0")) else None      # book 空或写成书 ID：补写件写正确册号（取不出就用清单行的册）
