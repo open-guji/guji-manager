@@ -326,15 +326,54 @@ def verdict(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = Non
         return {"state": "unchecked", "why": f"判定出错（{type(e).__name__}: {str(e)[:100]}）", "basis": "", "label": ""}
 
 
+REG_STATS = {"read_fail": 0, "probe": None, "by_path": {}}      # 本进程登记表读失败次数、试读结果（scada：registry_read_fail）
+
+
+def registry_probe(path: Path | None = None, force: bool = False) -> dict:
+    """取完登记表立刻试读一次（GM2 12-28，协调者令）：读不出或行数为 0 → 本轮警告（登记表该有行，空的多半是取失败）。
+    每进程只试一次（force 重来）；结果 {ok, rows, why}。读不出时 registry_hold 仍按未检停，这里只负责尽早报出。"""
+    from . import account_registry as R
+    key = str(path or R.REGISTRY_F)
+    if key in REG_STATS["by_path"] and not force:
+        REG_STATS["probe"] = REG_STATS["by_path"][key]
+        return REG_STATS["probe"]
+    try:
+        rows = R.mechanisms(path or R.REGISTRY_F)
+        n = len(rows)
+        out = {"ok": n > 0, "rows": n, "why": "" if n else "登记表行数为 0（多半是没取到或被清空）"}
+    except Exception as e:  # noqa: BLE001
+        REG_STATS["read_fail"] += 1
+        out = {"ok": False, "rows": 0, "why": f"登记表读不出（{type(e).__name__}: {str(e)[:80]}）"}
+    if not out["ok"]:
+        print(f"::warning title=账校准登记表::{out['why']}；收单落字／对账这些册按未检停", file=sys.stderr)
+    REG_STATS["probe"] = REG_STATS["by_path"][key] = out
+    return out
+
+
+def _emit_metrics(ws: str, vol, held: bool, reg_ok: bool) -> None:
+    """停册数、登记表读失败次数推 scada（progress_metric review/collect_hold、review/registry_read_fail，按册，0 也写）；写失败只告警。"""
+    try:
+        from .review import reopen_metrics as _RM
+        v = str(vol)
+        _RM.emit(ws, v, "collect_hold", "收单落字／对账本轮停了这册（登记停或书文对不上／未检）", 1 if held else 0)
+        _RM.emit(ws, v, "registry_read_fail", "账校准登记表读不出或行数为 0（1＝是，该册按未检停）", 0 if reg_ok else 1)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 停册指标没写成（{type(e).__name__}）", file=sys.stderr)
+
+
 def registry_hold(ws: str, vol, path: Path | None = None, today: str | None = None) -> str | None:
     """登记停法（GM2 12-28，协调者令）：账校准登记表里 机制=collect_hold、状态=暂停、ws＋册对得上的行 → 原因；没有返回 None。
     到期不自动放开（续停并报警，原因里注明已过期）；登记表读不出＝按未检停，返回说明。只管收单落字和对账，land-web 不读。
     行写法：书／ws（逗号分隔或 *）、册（逗号分隔或 *，2／02／002 同一册）、原因、到期、到期后＝续停并报警。"""
     from datetime import date
     from . import account_registry as R
+    pr = registry_probe(path)
+    if not pr["ok"]:                  # 读不出或行数为 0：按未检停（行数 0 多半是没取到，不能当「没有登记停法」放过）
+        return f"{pr['why']}，按未检停（收单落字和对账本轮不动这册）"
     try:
         rows = R.mechanisms(path or R.REGISTRY_F)
     except Exception as e:  # noqa: BLE001
+        REG_STATS["read_fail"] += 1
         return f"登记表读不出（{type(e).__name__}），按未检停（收单落字和对账本轮不动这册）"
     today = today or date.today().isoformat()
     want = {n.lstrip("0") or "0" for n in _vol_names(vol)}
@@ -409,6 +448,7 @@ def gate_want(ws: str, vol, vdir: Path, want: dict, notes: list, *, wsdir=None, 
     if not want:
         return want
     why = skip_reason(ws, vol, vdir, wsdir=wsdir, char_doc=char_doc, datadir=datadir)
+    _emit_metrics(ws, vol, bool(why), (REG_STATS["probe"] or {}).get("ok", True))
     if not why:
         return want
     days = hold_days(ws, vol)
