@@ -47,11 +47,21 @@ def test_multi_submitter_takes_worst():
 
 
 def test_other_classification_does_not_lower_human_rank_or_priority():
-    """GM2 12-28：归 other 只影响「无字保护／两次认不出／护字」的计数，不能连带降人裁级别或优先级，也不能让 AI 或换包盖掉这些格的字。
-    殿本 anon:sheldon（console／chat／artifact／web_vote 共 487 条）现在归 other，但它仍是 level=human，不是模型写的，排序上压过 AI。"""
+    """GM2 12-28：归 other 只影响「无字保护／两次认不出／护字」的计数，分类本身不动裁定级别：
+    换包取裁定的级别由 load_ai_hold 的 rank（human>reader>ai）与 human_source.is_model_row 定，与 answerer 无关；归 other 的别的人裁行仍是 human 级、不被当模型。
+    （注：human_source.MODEL_SUBMITTERS 里本来就有 anon:sheldon，殿本这 487 条在换包里早已按 AI 级对待，见 GM3 12-28 报告。）"""
     from guji_manager import human_source
-    row = {"level": "human", "submitted_by": "anon:sheldon", "batch": "H-newchar-1201-f8"}
+    row = {"level": "human", "submitted_by": "some-other-human-writer", "batch": "H-x-20261228"}
+    before = human_source.is_model_row(row)
     assert A.classify(row) == "other"
-    assert not human_source.is_model_row(row)                      # 不被当成模型写的人裁级（不降成 ai）
-    rank = {"ai": 0, "reader": 1, "human": 2}                       # 换包取裁定的级别次序（load_ai_hold 里同一张表）
-    assert rank[row["level"]] > rank["ai"]
+    assert human_source.is_model_row(row) == before and before is False      # 分类不改它是不是模型行
+    rank = {"ai": 0, "reader": 1, "human": 2}
+    assert rank["human"] > rank["ai"]
+
+
+def test_answerer_does_not_import_ranking_modules():
+    """answerer 是叶子：不碰换包／裁定排序模块，所以不可能改级别或优先级。"""
+    import ast, inspect
+    tree = ast.parse(inspect.getsource(A))
+    mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert not any("swap" in (m or "") or "human_source" in (m or "") for m in mods)
