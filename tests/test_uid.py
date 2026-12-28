@@ -1503,3 +1503,17 @@ def test_advance_carries_table_cells_not_in_cut(fb, monkeypatch):
     assert pg["map"][tk] == 77 and pg["boxes"][tk] == [10, 10, 30, 30]
     assert 77 not in led.retired() and r["via"].get("table_kept") == 1 and not r.get("gone_u")
     assert verify(led) == []
+
+
+def test_advance_stops_when_book_text_cell_uses_retired_u_with_char(fb, monkeypatch):
+    """作废号上又给了字：书文某格带着账里作废的号和实字 → 入账前停；作废号在账里已复活的不算。"""
+    from guji_manager.uid import booktext as BT
+    led = _revive_scenario(fb, monkeypatch)       # u2 在账里 gone
+    bt = BT.BookTextState(path="fake", u_max=3, retired={2}, cells={1: [(1, None, "天"), (2, None, "地")]})
+    n = len(Ledger.load(B).lines)
+    with pytest.raises(SystemExit, match="作废号上又给了字"):
+        uid.advance(B, FakeStore(), booktext=bt, dry_run=True)
+    assert len(Ledger.load(B).lines) == n
+    bt2 = BT.BookTextState(path="fake", u_max=3, retired={2}, cells={1: [(1, None, "天"), (2, None, "□")]})
+    with pytest.raises(BT.ReviveInRetired):         # 没有实字 → 不是这条；仍走复活检查
+        uid.advance(B, FakeStore(), booktext=bt2, dry_run=True)
