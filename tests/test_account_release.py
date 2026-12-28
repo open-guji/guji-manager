@@ -76,3 +76,46 @@ def test_write_failure_leaves_both_unchanged(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         X.write_both(keep, leg, reg, old)
     assert (reg.read_bytes(), old.read_bytes()) == before
+
+
+def test_release_edits_all_legacy_lists_and_parity_stays_clean(tmp_path):
+    """12-28 殿本撤 7 行只改了旧名单、登记表没跟：现在撤停一次同撤两处，对账保持为空；同页另一原因的旧名单行不动。"""
+    from guji_manager import account_registry as R
+    (tmp_path / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n殿本\tw\t43\t9\t框错\n殿本\tw\t43\t9\t别的原因\n殿本\tw\t34\t118\t框错\n", encoding="utf-8")
+    (tmp_path / "换图待核.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (tmp_path / "停落名单-u.tsv").write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n殿本\tw\t43\t1:9:20\t125\t甲\t乙\n殿本\tw\t43\t1:9:21\t126\t丙\t丁\n", encoding="utf-8")
+    reg = tmp_path / "账校准登记表.tsv"
+    R.write(R.build_from_legacy(tmp_path), reg)
+    rows = list(R._rows(reg, len(R.HEADER)))
+    keep, gone = X.plan(rows, [("w", "43", "页", "9", "框错"), ("w", "43", "u", "125", "")])
+    assert len(gone) == 2
+    edits = X.legacy_edits(gone, tmp_path)
+    assert {p.name: n for p, (_t, n) in edits.items()} == {"停落名单-页.tsv": 1, "停落名单-u.tsv": 1}
+    X.write_all(keep, edits, reg)
+    r = R.parity(tmp_path, reg)
+    assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"]), r
+    assert "别的原因" in (tmp_path / "停落名单-页.tsv").read_text(encoding="utf-8")
+
+
+def test_non_auto_state_needs_approved_by():
+    with pytest.raises(SystemExit):
+        X.check_gone([_r("已知错位")], "domain/殿本/停落41格核对-1228/README.md")
+    X.check_gone([_r("已知错位")], "domain/殿本/停落41格核对-1228/README.md", approved_by="ZM 12-28 核过")
+
+
+def test_hold_add_writes_both_and_parity_clean(tmp_path):
+    from guji_manager import account_hold as H, account_registry as R
+    (tmp_path / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (tmp_path / "换图待核.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (tmp_path / "停落名单-u.tsv").write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n", encoding="utf-8")
+    row, src, leg = H.new_rows("汉书", "988g89tszv", "033", "页", "128", "已知错位", "页内错位", "WYG")
+    assert src == "停落名单-页.tsv" and row[2] == "33" and row[8] == src
+    (tmp_path / src).write_text((tmp_path / src).read_text(encoding="utf-8") + leg, encoding="utf-8")
+    ur, usrc, uleg = H.new_rows("汉书", "988g89tszv", "33", "u", "7", "已知错位", "x", "WYG", cell="33:1:1:1", text="甲", ledger="乙")
+    (tmp_path / usrc).write_text((tmp_path / usrc).read_text(encoding="utf-8") + uleg, encoding="utf-8")
+    reg = tmp_path / "账校准登记表.tsv"
+    R.write([row, ur], reg)
+    r = R.parity(tmp_path, reg)
+    assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"]), r
+    with pytest.raises(SystemExit):
+        H.new_rows("汉书", "w", "1", "页", "1", "已知错位", " ", "WYG")

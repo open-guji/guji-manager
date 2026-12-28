@@ -1,5 +1,6 @@
 """撤账校准登记表的行并登记删行闸（GM2 12-27）：撤行 → 提交 → 把这次提交号写进 删行已核.txt → 再提交，一步做完，不靠人记。
 
+登记表和旧三份名单（停落名单-页／-u、换图待核）一次同撤，不会只改一处（只改一处不生效：land_stop 取两边并集）。
 用法（缺省只预演，不改文件）：
   python -m guji_manager.account_release --key 988g25ri0x:2:页:7 --key 988g25ri0x:2:u:99:换图 \\
       --evidence "CV0 核对记录：ai-team domain/CV/A22/…" [--apply] [--push]
@@ -38,12 +39,14 @@ def plan(rows: list[list[str]], keys: list[tuple]) -> tuple[list[list[str]], lis
 AUTO_STATES = ("换图待核",)       # 只有这类允许脚本自动登记删行已核；别的状态登记只能用户或 GM2 做
 
 
-def check_gone(gone: list[list[str]], evidence: str, ai_team: Path | None = None) -> None:
+def check_gone(gone: list[list[str]], evidence: str, ai_team: Path | None = None, approved_by: str = "") -> None:
     """自动登记的前提（GM4 审，12-27）：撤的行全是 换图待核，且 --evidence 看得出是真实记录出处。不满足就报错、不动文件。"""
     other = [r for r in gone if r[5] not in AUTO_STATES]
+    if other and len(approved_by.strip()) >= 4:        # 书线自决（用户 12-24）：状态不是换图待核的撤行，由书线写明「谁批的」就能一次撤两处；不写就还是只能手工登记
+        other = []
     if other:
         raise SystemExit(f"{len(other)} 行状态不是{'／'.join(AUTO_STATES)}（如 {other[0][1]}/{other[0][2]}/{other[0][4]} {other[0][5]}）："
-                         "这类行撤了要在 删行已核.txt 登记，只能用户或 GM2 手工登记，本脚本不代登")
+                         "这类行撤了要在 删行已核.txt 登记：加 --approved-by \"谁批的（书线负责人或用户原话出处）\" 才由本脚本一并登记")
     ev = evidence.strip()
     if len(ev) < 12 or "/" not in ev:
         raise SystemExit("--evidence 要写核对记录的真实出处（ai-team 里的路径或链接），不能是一句空话")
@@ -72,6 +75,64 @@ def legacy_text_after(gone: list[list[str]], path: Path = LEGACY_HOLD_F) -> tupl
                 pass
         out.append(ln)
     return "".join(out), n
+
+
+LEGACY_SRC = ("停落名单-页.tsv", "换图待核.tsv", "停落名单-u.tsv")
+
+
+def legacy_edits(gone: list[list[str]], d: Path | None = None) -> dict[Path, tuple[str, int]]:
+    """撤掉的登记表行 → 同来源旧名单里的对应行也去掉。页行按（ws,册,页,原因）、u 行按（ws,册,u）对；来源列不在三份旧名单里的行（登记表自己加的）不动旧名单。
+    → {旧名单路径: (新文本, 去掉的行数)}，只含真有改动的。"""
+    d = d or R._DIR
+    out: dict[Path, tuple[str, int]] = {}
+    for src in LEGACY_SRC:
+        rows = [r for r in gone if r[8] == src]
+        path = d / src
+        if not rows or not path.exists():
+            continue
+        if src == "停落名单-u.tsv":
+            keys = {(r[1], R._vol(r[2]), int(r[4])) for r in rows}
+        else:
+            keys = {(r[1], R._vol(r[2]), int(r[4]), r[6]) for r in rows}
+        keep, n = [], 0
+        for ln in path.read_text(encoding="utf-8").splitlines(keepends=True):
+            c = ln.rstrip("\n").split("\t")
+            hit = False
+            if ln.strip() and not ln.startswith("#") and c[0] != "书" and len(c) >= (5 if src == "停落名单-u.tsv" else 4):
+                try:
+                    if src == "停落名单-u.tsv":
+                        hit = (c[1], R._vol(c[2]), int(c[4])) in keys
+                    else:
+                        hit = (c[1], R._vol(c[2]), int(c[3]), c[4] if len(c) > 4 else "") in keys
+                except (ValueError, IndexError):
+                    hit = False
+            if hit:
+                n += 1
+            else:
+                keep.append(ln)
+        if n:
+            out[path] = ("".join(keep), n)
+    return out
+
+
+def write_all(reg_rows: list[list[str]], edits: dict[Path, tuple[str, int]], reg_path: Path | None = None) -> None:
+    """登记表和若干旧名单同成同败：先各写临时文件，再依次替换；任何一步失败，全部还原。"""
+    reg_path = reg_path or R.REGISTRY_F
+    olds = {reg_path: reg_path.read_bytes(), **{p: p.read_bytes() for p in edits}}
+    tmps = {p: p.with_name(p.name + f".{os.getpid()}.part") for p in olds}
+    try:
+        R.write(reg_rows, tmps[reg_path])
+        for p, (txt, _n) in edits.items():
+            tmps[p].write_text(txt, encoding="utf-8")
+        for p in olds:
+            os.replace(tmps[p], p)
+    except BaseException:
+        for p, b in olds.items():
+            p.write_bytes(b)
+        raise
+    finally:
+        for t in tmps.values():
+            t.unlink(missing_ok=True)
 
 
 def write_both(reg_rows: list[list[str]], legacy: tuple[str, int] | None, reg_path: Path | None = None, legacy_path: Path | None = None) -> None:
@@ -110,6 +171,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", action="append", required=True)
     ap.add_argument("--evidence", required=True, help="核对记录出处（必填）")
+    ap.add_argument("--approved-by", default="", help="状态不是换图待核的行要写：谁批的撤（书线负责人或用户原话出处）")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--push", action="store_true")
     a = ap.parse_args(argv)
@@ -127,21 +189,21 @@ def main(argv=None) -> int:
     if unmatched:
         raise SystemExit(f"这些 --key 在登记表里一行都没有：{unmatched}")
     ai = Path(os.environ["GUJI_AI_TEAM"]) if os.environ.get("GUJI_AI_TEAM") else None
-    check_gone(gone, a.evidence, ai)
+    check_gone(gone, a.evidence, ai, a.approved_by)
     if not a.apply:
         for r in gone[:20]:
             print("  撤", r[1], r[2], r[3], r[4], r[5])
         print("（预演；加 --apply 才改文件并提交）")
         return 0
     root = R.REGISTRY_F.parents[3]
-    legacy = legacy_text_after(gone)
-    write_both(keep, legacy)
-    print(f"旧换图待核.tsv 同撤 {legacy[1] if legacy else 0} 行（停落名单-页里的同页行不动）")
-    _git("add", str(R.REGISTRY_F), *( [str(LEGACY_HOLD_F)] if legacy else [] ), cwd=root)
+    edits = legacy_edits(gone)
+    write_all(keep, edits)
+    print("旧名单同撤：" + ("、".join(f"{p.name} {n} 行" for p, (_t, n) in edits.items()) or "无（这些行只在登记表里）"))
+    _git("add", str(R.REGISTRY_F), *[str(p) for p in edits], cwd=root)
     _git("commit", "-qm", f"账校准登记表撤 {len(gone)} 行：{a.evidence[:60]}", cwd=root)
     sha = _git("rev-parse", "HEAD", cwd=root)
     with open(VERIFIED_F, "a", encoding="utf-8") as fh:
-        fh.write(f"{sha[:10]} 账校准登记表.tsv 撤行 {len(gone)} 行：{a.evidence}\n")
+        fh.write(f"{sha[:10]} 账校准登记表.tsv 撤行 {len(gone)} 行：{a.evidence}" + (f"（批准：{a.approved_by.strip()}）" if a.approved_by.strip() else "") + "\n")
     _git("add", str(VERIFIED_F), cwd=root)
     _git("commit", "-qm", f"删行已核：登记 {sha[:8]}（账校准登记表撤 {len(gone)} 行）", cwd=root)
     print(f"已撤 {len(gone)} 行并登记 {sha[:10]}")

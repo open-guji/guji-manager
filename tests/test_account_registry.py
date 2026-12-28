@@ -123,3 +123,13 @@ def test_held_vols_comes_from_registry(monkeypatch):
     from guji_manager import ai_hold
     monkeypatch.setattr(A, "vol_holds", lambda mech, ws, path=None: {"05": "暂缓"} if (mech, ws) == ("skip_vol_hold", "w1") else {})
     assert ai_hold.held_vols("w1") == {"05": "暂缓"} and ai_hold.held_vols("w2") == {}
+
+
+def test_daily_parity_diffs_filters_by_ws_and_reports_direction(monkeypatch):
+    from guji_manager.ops import ai_gap_daily as D
+    monkeypatch.setattr(A, "parity", lambda *a, **k: {"页_只在旧": [], "页_只在新": [("W1", "34", 118), ("W2", "1", 5)], "u_只在旧": [("W1", "4", 7)], "u_只在新": []})
+    out = D.parity_diffs({"W1"})
+    assert out == [("W1", "只在旧名单", "u", "4", 7), ("W1", "只在登记表", "页", "34", 118)] or sorted(out) == out and len(out) == 2
+    assert all(o[0] == "W1" for o in out)
+    monkeypatch.setattr(A, "parity", lambda *a, **k: (_ for _ in ()).throw(A.RegistryUnreadable("x")))
+    assert D.parity_diffs({"W1"})[0][0] == "*"

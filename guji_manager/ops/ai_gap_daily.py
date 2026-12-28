@@ -56,15 +56,35 @@ def run(books, out_dir=None):
     return rows, per
 
 
+def parity_diffs(books) -> list[tuple]:
+    """停落旧名单与账校准登记表对不上的项（12-28 起每日一并查：撤停／加停只改一处不生效，land_stop 取并集）。
+    → [(ws, 方向, 粒度, 册, 键)]，只含 ``books``（ws）里的；读不出登记表也算一项。方向：只在登记表＝旧名单撤了、登记表还停；只在旧名单＝反过来。"""
+    from .. import account_registry as R
+    try:
+        p = R.parity()
+    except Exception as e:  # noqa: BLE001
+        return [("*", f"登记表读不出（{type(e).__name__}）", "", "", "")]
+    out = []
+    for k, d, g in (("页_只在新", "只在登记表", "页"), ("页_只在旧", "只在旧名单", "页"), ("u_只在新", "只在登记表", "u"), ("u_只在旧", "只在旧名单", "u")):
+        out += [(ws, d, g, vol, key) for ws, vol, key in p[k] if ws in books]
+    return sorted(out)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--books", nargs="+", default=DEFAULT_BOOKS)
     ap.add_argument("--out", default=None, help="有漏时把清单 tsv 写到这个目录")
     a = ap.parse_args(argv)
     rows, per = run(a.books)
+    diffs = parity_diffs(set(a.books))
+    if diffs:
+        print(f"{dt.date.today()} 停落名单与登记表对不上 {len(diffs)} 项（各书线自己撤停／加停要用 account_release／account_hold 一次改两处；现状用 python -m guji_manager.account_registry --parity 看）：")
+        for d in diffs[:30]:
+            print("  ", *d)
     if not rows:
-        print(f"{dt.date.today()} 无漏（查了 {len(a.books)} 本）")
-        return 0
+        if not diffs:
+            print(f"{dt.date.today()} 无漏（查了 {len(a.books)} 本）")
+        return 1 if diffs else 0
     print(f"{dt.date.today()} 有漏 {len(rows)} 格：" + "，".join(f"{w} {n}" for w, n in per.items() if n))
     if a.out:
         d = Path(a.out)
