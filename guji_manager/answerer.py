@@ -106,6 +106,8 @@ def classify_token(t: str, level: str, source: str | None = None) -> str:
         if t[:1].isupper() and source is not None and source not in REGISTERED_PAGES:
             return OTHER                                                      # 大写显示名但来源不是登记过的点选页：不认
         return OWN if level == "human" or tl in _OWN_EXACT or tl.startswith("sheldon") else OTHER
+    if tl.startswith("zm/user-chat"):                                         # 殿本聊天整批同意里题面没点到的 2 格（ZM 12-28 2082）：不算本人
+        return OTHER
     if _INTERNAL_RE.match(t):
         return INTERNAL if level == "human" else OTHER
     return OTHER

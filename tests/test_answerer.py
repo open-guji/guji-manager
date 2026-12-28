@@ -101,7 +101,9 @@ def test_gm2_final_rules_1228():
     assert A.classify({"level": "human", "submitted_by": "GM4/sj-vote-char"}) == "internal"
     # 按事件号认本人并分档（殿本 502 条）
     t = A._tiers()
-    assert len(t) == 502 and set(t.values()) == {1, 2}
+    assert len(t) == 500 and set(t.values()) == {1, 2}
+    assert "evt_H-chat-sheldon-shitu-1225_07_1688" not in t and "evt_H-chat-sheldon-shitu-1225_83_2054" not in t
+    assert A.classify({"level": "human", "submitted_by": "ZM/user-chat-shitu"}) == "other"
     e1 = next(k for k, v in t.items() if v == 1); e2 = next(k for k, v in t.items() if v == 2)
     r1 = {"id": e1, "level": "human", "submitted_by": "anon:sheldon"}
     assert A.classify(r1) == "own" and A.own_tier(r1) == 1
