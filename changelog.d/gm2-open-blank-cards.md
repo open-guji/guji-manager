@@ -1,2 +1,3 @@
 - 新增 `python -m guji_manager.ops.open_blank_cards <清单.tsv> --ws <ws> [--only-vols …] [--apply]`：书文是 □ 又没有开着的卡的格补开待审卡（缺省干跑；开前按书＋册＋u 查开着的卡、人裁作答、书文现字；同地址已有开着的卡但 u 不同的列给补登线、不另开；开后取包、现算候选、只推本次开的卡、读回）。`ai_ow_cards` 拉待审时补拉身份账与 `.central.json`（否则开卡报「u 是 None」「认不出中心库工作区」）。（GM2 12-28）
 - `open_blank_cards --apply` 改成一册一册做：本册加卡→取包算候选→推库→下一册，每册打一行进度；中途停掉不再整批白做。（GM2 12-28）
+- `open_blank_cards` 册名只认拉待审清单时实际用的那个（books/<名>.yaml、清单文件、pending／products／db 命令同一个名；1／01／001 都测），不再「建 04.yaml 却找 4.yaml」；有一处开卡失败整体报错退出（SystemExit，已推库的册不受影响）。（GM2 12-28）
