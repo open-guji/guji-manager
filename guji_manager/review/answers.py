@@ -23,7 +23,7 @@ ANSWER_KINDS = ("confirm", "seg_defect", "figure", "not_a_char", "damaged", "noc
 def central_wsid(data_dir=None, workspace=None) -> str:
     """中心库工作区 id：先看 -w 指的工作区根的 ``.central.json``，没有再看数据目录（~/.guji-data/main/<ws>）；两处都有但不一致就报错停；
     都没有返回空串（调用方报「认不出中心库工作区」，不许因此跳过查重）。ZM 12-28：只看数据目录会让 -w 里明明有标记的开卡报认不出。"""
-    from .._cv import central_marker, workspace_root
+    from open_guji_cv.core.workspace import central_marker, workspace_root      # 直接取 cv（不经 manager 的 _cv 枢纽：免得 review.answers 拉进 import 环）
     w = workspace if workspace is not None else workspace_root()
     a = str(((central_marker(w) if w else None) or {}).get("ws") or "")
     b = str(((central_marker(data_dir) if data_dir else None) or {}).get("ws") or "")
