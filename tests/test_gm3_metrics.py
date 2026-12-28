@@ -252,3 +252,10 @@ def test_supplement_events_not_counted_as_new_releases():
     out = M.release_quality("w", rows, set(), "2026-12-28T09:00:00Z")
     rate = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_RATE") and x["window"] == "all"][0]
     assert rate["n"] == 1 and rate["value"] == 0.0
+
+
+def test_unregistered_basis_class_counted_for_new_releases():
+    mk = lambda i, bc: {"kind": "confirm", "level": "ai", "u": i, "ts": "2026-12-28T08:00:00Z", "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", "basis_class": bc}}
+    out = M.release_quality("w", [mk(1, "文意"), mk(2, "多數共識"), mk(3, "字形一致"), mk(4, None)], set(), "2026-12-28T09:00:00Z")
+    x = [o for o in out if o["tag"].endswith("AI_BASIS_UNREGISTERED")][0]
+    assert x["value"] == 3 and x["detail"]["by_class"]["多數共識"] == 1

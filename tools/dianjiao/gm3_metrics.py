@@ -30,7 +30,8 @@ def _row(ts: str, tag: str, value, n: int, window: str, unit: str, detail: dict 
             "quality": "GOOD" if n >= MIN_N else "UNCERTAIN", "src": src, "detail": detail or {}}
 
 
-NEW_RELEASE_SINCE = "2026-12-28T00:00:00Z"      # 缺记录率只对这之后的新放行报警；之前的存量单列（NCR-7F9995，GM3 12-28）
+NEW_RELEASE_SINCE = "2026-12-28T00:00:00Z"
+_REGISTERED_BASIS = frozenset(("文意", "全书固定写法", "整理本同字", "机器首选同字", "机器测量", "用户定口径"))      # 缺记录率只对这之后的新放行报警；之前的存量单列（NCR-7F9995，GM3 12-28）
 
 
 def _extra(r: dict) -> dict:
@@ -147,6 +148,7 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
     out: list[dict] = []
     tot = collections.Counter()
     tot_cls = collections.Counter()
+    tot_unreg = collections.Counter()
     for batch, rs in sorted(by_batch.items()):
         known = oc = ch = 0
         oc_cells, ch_cells = [], []
@@ -169,6 +171,11 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 continue
             fresh = str(r.get("ts") or "") >= NEW_RELEASE_SINCE
             tot["new_rows" if fresh else "stock_rows"] += 1
+            if fresh:     # 12-28：写入闸警告档只往 stderr 打前 20 条、没人看；新放行里依据类别不在登记表的数在这里出数（AI_BASIS_UNREGISTERED）
+                _bc = str(_extra(r).get("basis_class") or "无依据类")
+                if _bc not in _REGISTERED_BASIS:
+                    tot["basis_unreg"] += 1
+                    tot_unreg[_bc] += 1
             if not _ctx_chars(r):
                 tot["new_miss" if fresh else "stock_miss"] += 1
         for r in rs:    # 没带候选的格按依据类分：整理本同字／机器测量等本来不靠上下文；基于文意却没存 ctx 的才是记录缺口（12-27 全唐文 1.0 的真相）
@@ -191,6 +198,8 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
         if tot["new_rows"]:
             out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round(tot["new_miss"] / tot["new_rows"], 4), tot["new_rows"], "all", "ratio",
                             {"since": NEW_RELEASE_SINCE, "missing": tot["new_miss"]}))
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.AI_BASIS_UNREGISTERED", tot["basis_unreg"], tot["new_rows"], "all", "count",
+                        {"since": NEW_RELEASE_SINCE, "by_class": dict(tot_unreg.most_common(12)), "note": "新放行里依据类别不在登记表（文意／全书固定写法／整理本同字／机器首选同字／机器测量／用户定口径）的条数；写入闸 2027-01-11 前只告警"}))
         out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_STOCK", tot["stock_miss"], tot["stock_rows"], "all", "count",
                         {"before": NEW_RELEASE_SINCE, "stock_rows": tot["stock_rows"], "missing": tot["stock_miss"], "missing_by_basis_class": dict(tot_cls.most_common(8)),
                          "missing_but_ctx_present": tot["ctx_present"], "note": "存量单列，不报警；新放行缺失率见 RELEASE_CAND_MISSING_RATE（窗口 all，只算 since 之后）"}))
