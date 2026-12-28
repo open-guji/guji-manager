@@ -20,6 +20,18 @@ from .cands_human import book_spellings
 #: 算「作答」的 kind。skip（跳过）不算。
 ANSWER_KINDS = ("confirm", "seg_defect", "figure", "not_a_char", "damaged", "nochar_ack", "unrec")
 
+def central_wsid(data_dir=None, workspace=None) -> str:
+    """中心库工作区 id：先看 -w 指的工作区根的 ``.central.json``，没有再看数据目录（~/.guji-data/main/<ws>）；两处都有但不一致就报错停；
+    都没有返回空串（调用方报「认不出中心库工作区」，不许因此跳过查重）。ZM 12-28：只看数据目录会让 -w 里明明有标记的开卡报认不出。"""
+    from .._cv import central_marker, workspace_root
+    w = workspace if workspace is not None else workspace_root()
+    a = str(((central_marker(w) if w else None) or {}).get("ws") or "")
+    b = str(((central_marker(data_dir) if data_dir else None) or {}).get("ws") or "")
+    if a and b and a != b:
+        raise RuntimeError(f"两处中心库工作区标记不一致：-w 工作区={a}，数据目录={b}")
+    return a or b
+
+
 _SAFE = re.compile(r"^[0-9A-Za-z_]+$")
 
 
