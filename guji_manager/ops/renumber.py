@@ -291,6 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     if not (a.book_text or a.data_dir or a.progress):
         ap.error("--book-text、--data-dir、--progress 至少给一个")
     if a.progress:
+        if a.apply:                  # 直连中心库删改进度行：和 db push/sync、pending-settle 同一把写库锁（别人持锁退出码 75，12-28）
+            from ..cli_db import _write_lock_guard
+            _write_lock_guard(a.text, "ops", False)
         from ..datastore.connect import branch_conn
         with branch_conn(a.branch) as conn:
             pp = plan_progress(conn, a.text, a.to_width)
