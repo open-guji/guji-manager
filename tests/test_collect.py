@@ -1399,6 +1399,20 @@ def test_ref_cover_reconcile_log_after_kill(tmp_path):
     assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0
 
 
+def _mk_pack(tmp_path, pages):
+    """做一册小产物：pages＝{页: (总格数, 对位字数, 锚定, 底本指纹)}，写 align_ref／char_decide／cell_shrink。"""
+    import json
+    for p, (tot, real, anch, corp) in pages.items():
+        for step, body in (("align_ref", {"align_ref": {"page": p, "anchored": anch, "corpus_fingerprint": corp,
+                                                          "chars": [{"id": f"1:{p}:1:{i}", "align_char": ("字" if i < real else "")} for i in range(tot)]}}),
+                           ("char_decide", {"char_decide": {"page": p, "columns": [{"chars": [{"id": f"1:{p}:1:{i}", "char": "字"} for i in range(tot)]}]}}),
+                           ("cell_shrink", {"char_index": {"page": p}})):
+            d = tmp_path / "1" / step
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"p{p:04d}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+
+
 def test_pack_ref_cover_pages_corp_digests(tmp_path):
     """存包时算的 ref_cover：每页 page_low 分类＋底本指纹＋锚定，sig／corp／三份摘要；产物变了摘要就变；读不到 align_ref → None。"""
     from guji_manager.ref_cover import pack_ref_cover
