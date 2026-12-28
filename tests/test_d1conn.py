@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -172,3 +173,40 @@ def test_http_read_retries_six_times(monkeypatch):
     with pytest.raises(d1conn.OperationalError):
         b.read("SELECT 1", [])
     assert len(seen) == d1conn.RETRY_TRIES == 6
+
+
+def _too_large_server(total, cap):
+    """假 Worker：一次回的行数超过 cap 就 413；套过 LIMIT/OFFSET 的按窗口回。"""
+    def script(body):
+        sql = body["query"]["sql"]
+        m = re.search(r"LIMIT (\d+) OFFSET (\d+)$", sql)
+        n, off = (int(m.group(1)), int(m.group(2))) if m else (total, 0)
+        rows = [[i] for i in range(off, min(off + n, total))]
+        if len(rows) > cap:
+            return 413, {"error": "result_too_large", "message": "too big"}
+        return 200, {"columns": ["i"], "rows": rows}
+    return script
+
+
+def test_http_read_splits_oversized_result(monkeypatch):
+    b, seen = _fake_http(monkeypatch, _too_large_server(total=700, cap=100))
+    cols, rows = b.read("SELECT i FROM t ORDER BY i; ", [])
+    assert cols == ["i"] and rows == [(i,) for i in range(700)]
+    assert seen[1]["query"]["sql"].startswith("SELECT * FROM (\nSELECT i FROM t ORDER BY i\n)")
+
+
+def test_http_read_too_large_single_row_or_non_select_still_raises(monkeypatch):
+    b, _ = _fake_http(monkeypatch, _too_large_server(total=3, cap=0))
+    with pytest.raises(d1conn.ResultTooLarge):
+        b.read("SELECT i FROM t", [])
+    b, seen = _fake_http(monkeypatch, lambda body: (413, {"error": "result_too_large"}))
+    with pytest.raises(d1conn.ResultTooLarge):
+        b.read("PRAGMA table_info(t)", [])
+    assert len(seen) == 1
+
+
+def test_char_track_query_splits_oversized_result(monkeypatch):
+    from guji_manager import char_track
+    _, seen = _fake_http(monkeypatch, _too_large_server(total=250, cap=100))
+    assert char_track._http_query("SELECT i FROM t") == [[i] for i in range(250)]
+    assert len(seen) > 2
