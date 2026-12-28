@@ -50,6 +50,8 @@ def add_parser(sub):
     p.add_argument("--reviewed-list", help="ai-gap：已复核批干跑清单（tsv）")
     p.add_argument("--skip-vols", help="ai-gap／consumed-sweep --ai：跳过这些册（暂缓册，逗号分隔）")
     p.add_argument("--revoked-dir", action="append", default=[], help="ai-gap／consumed-sweep --ai：已撤放行存档目录")
+    p.add_argument("--orphans", action="store_true", help="consumed-sweep：另报「标 superseded 却没有更新人裁」的行数（只读，读不全的册报 missing）")
+    p.add_argument("--reset-orphans", action="store_true", help="consumed-sweep --apply：撤掉上面那类标记（让它重新待落地，仍走落字守卫／停落）")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
     p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
@@ -126,7 +128,7 @@ def cmd_decision(args) -> int:
             res = G.sweep_ai(a[0], apply=args.apply, vols=vols, skip_vols=sk, revoked=G.load_revoked(*args.revoked_dir))
             print(json.dumps(res, ensure_ascii=False, indent=1))
             return 0
-        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy, **({"levels": ("human", "reader", "ai")} if args.ai else {})) if args.action == "consumed-sweep"
+        res = (DC.sweep(a[0], apply=args.apply, vols=vols, legacy=args.legacy, orphans=("reset" if args.reset_orphans else ("report" if args.orphans else "")), **({"levels": ("human", "reader", "ai")} if args.ai else {})) if args.action == "consumed-sweep"
                else DC.audit(a[0], reset=args.reset, vols=vols))
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 1 if args.action == "consumed-audit" and res["bad"] and not args.reset else 0
