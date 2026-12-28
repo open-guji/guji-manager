@@ -163,6 +163,20 @@ def land_gate_annotation(book: str, source: str, old_n: int | None, new_n: int |
         return []
 
 
+def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> None:
+    """不经 swap／land-web／collect 的写书文旁路（char_replace、blank_to_cell、revert_blank_cells、opinions revise／revert）写 char.json 前调一次：
+    读磁盘上现有的当旧文本，与要写的新文本一起过 land_gate（shadow：只记 land_gate.jsonl，永不抛、永不拦）。记在 $GUJI_WORKSPACE/reports/。"""
+    try:
+        p = Path(path)
+        old = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        new = json.loads(new_text) if isinstance(new_text, (str, bytes)) else new_text
+        m = re.search(r"/([0-9a-z]{10})/default/", p.as_posix())
+        out = Path(os.environ.get("GUJI_WORKSPACE") or ".") / "reports"
+        land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out)
+    except Exception:  # noqa: BLE001 —— shadow：旁路记录失败不得影响落库
+        pass
+
+
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
