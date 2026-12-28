@@ -464,6 +464,53 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     return {"ai_cells": len(latest), "blanked": len(hit), "ai_no_land": len(nl_hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
 
 
+def human_gap(pack_char_by_u: dict, rows) -> list[tuple]:
+    """首发前对照（协调者 12-28，GM2）：每个 u 取本人／读者最新一票的带字裁定（kind=confirm 且有 value；认不出等不算），
+    和包里这个 u 的字比：不同（含包里 u 的格已是 □）列出来 (u, 裁定字, 包字)。包里没有这个 u 的不报（册里没这格）。
+    首发导出的字取自定字包（cv 在出包时带入当时的人裁），人裁晚于出包时间就不在包里——这里补上「首发前自动对一遍」。"""
+    import unicodedata
+    last: dict[int, tuple] = {}
+    for r in rows:
+        if r.get("u") is None or r.get("kind", "confirm") != "confirm" or not r.get("value") or r.get("level") not in ("human", "reader"):
+            continue
+        u, ts = int(r["u"]), str(r.get("ts") or "")
+        if u not in last or ts > last[u][0]:
+            last[u] = (ts, str(r["value"]))
+    nf = lambda x: unicodedata.normalize("NFC", str(x or ""))      # noqa: E731
+    return [(u, v, pack_char_by_u[u]) for u, (_, v) in sorted(last.items()) if u in pack_char_by_u and nf(pack_char_by_u[u]) != nf(v)]
+
+
+def human_not_in_pack(products: Path, book: str, text_id: str, out: Path, rows_human=None) -> list[tuple]:
+    """读定字包里每格的 u 和字，和中心库本人／读者最新裁定对（``human_gap``）；写 ``human_not_in_pack.tsv``。读不到中心库抛错（不当没有）。"""
+    from guji_manager.products_io import decide_pages, layer as _layer
+    from guji_manager.u_stamp import u_map
+    cells: dict[str, str] = {}
+    for fp in decide_pages(products, book):
+        d = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for col in _layer(d)["columns"]:
+            for x in col["chars"]:
+                bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
+                cells[bare] = x.get("char") if x.get("admit") is not False else "□"
+    um = u_map(book, list(cells))
+    by_u = {int(u): cells[k] for k, u in um.items() if k in cells}
+    if rows_human is None:
+        from guji_manager.decisions_client import DecisionsClient
+        dc, rows_human = DecisionsClient(), []
+        names = ({str(book), str(int(book)), str(int(book)).zfill(2), str(int(book)).zfill(3)} if str(book).isdigit() else {str(book)})
+        for lv in ("human", "reader"):
+            for b in names:
+                cur = 0
+                while True:
+                    rs, cur, more = dc.rows_page(text_id, since_seq=cur, level=lv, book=b)
+                    rows_human += rs
+                    if not more:
+                        break
+    gap = human_gap(by_u, rows_human)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "human_not_in_pack.tsv").write_text("u\t裁定字\t包里的字\n" + "".join("\t".join(map(str, g)) + "\n" for g in gap), encoding="utf-8")
+    return gap
+
+
 def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path, keep_text: dict | None = None) -> dict:
     """首次导出 v0.1 时拦未验收的异体分类器（pair_clf）放行格（CV4 12-25 P0-3 读口核查）：
     没过 `pair_clf_gate.accepted()`（不在过关清单／权重指纹不符／合并上界超 1%／已停放）的格在沙箱产物包里改为未放行，
@@ -697,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--republish-keep-text", action="store_true",
                     help="该册 book-text 已有这一章（发布过，或读不到 book-text）时才用：缺省直接拒绝（「没依据的 AI 字」会把已发布的实字出成 □、整章替换）；"
                          "带本开关则书文现字是实字的格不改包、只在 keep_text_unbacked_ai.tsv 里记『保现字待挂卡』，书文是 □ 的格照旧出 □")
+    ap.add_argument("--allow-human-gap", action="store_true", help="首发前对照发现本人／读者已裁定而包里没体现的格，也往下走（只在人定放行时用）")
     ap.add_argument("--blank-open-pending", action="store_true",
                     help="首次导出：中心库里开着待审卡、又没有本人裁定的格一律出 □（只用于没发布过的册；该册 book-text 已有这一章就拒；"
                          "报告 reports/<册>/_v01/blank_by_pending.tsv）。缺省关")
@@ -740,6 +788,13 @@ def main(argv: list[str] | None = None) -> int:
     _pc = blank_unaccepted_pair_clf(products, book, text_id, out, keep_text=_keep)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
     if _pc["blanked"]:
         print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")
+    if _st == "new":                                                                  # 首发前对照：有本人／读者裁定而包里没体现的格，列单拦下，书线落完再发
+        try:
+            _gap = human_not_in_pack(products, book, text_id, out)
+        except Exception as e:  # noqa: BLE001
+            sys.exit(f"✗ 首发前核人裁读不到（{type(e).__name__}: {str(e)[:100]}）：不首发（不能把没读到当没有）")
+        if _gap and not a.allow_human_gap:
+            sys.exit(f"✗ {book} 有 {len(_gap)} 格本人／读者已裁定、包里没体现（{out}/human_not_in_pack.tsv）：先落完人裁再首发；确要先发加 --allow-human-gap")
     g = gate(products, book, ws, text_id, out, label=a.label)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")

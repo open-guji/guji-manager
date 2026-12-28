@@ -378,3 +378,15 @@ def test_cli_reopen_passes_reopen_reason():
     import inspect
     from guji_manager import cli_pending
     assert "reopen_reason=getattr(a, \"reopen_reason\", None)" in inspect.getsource(cli_pending)
+
+
+def test_launch_human_gap():
+    """首发前对照：本人／读者最新带字裁定与包里该 u 的字不同才列；认不出、AI 级不算；包里没有这个 u 不报。"""
+    from guji_manager.launch.v01 import human_gap
+    rows = [{"u": 1, "kind": "confirm", "value": "甲", "level": "human", "ts": "t1"},
+            {"u": 1, "kind": "confirm", "value": "乙", "level": "reader", "ts": "t2"},
+            {"u": 2, "kind": "unrec", "value": "", "level": "human", "ts": "t1"},
+            {"u": 3, "kind": "confirm", "value": "丙", "level": "ai", "ts": "t1"},
+            {"u": 4, "kind": "confirm", "value": "丁", "level": "human", "ts": "t1"},
+            {"u": 9, "kind": "confirm", "value": "戊", "level": "human", "ts": "t1"}]
+    assert human_gap({1: "甲", 2: "x", 3: "y", 4: "丁"}, rows) == [(1, "乙", "甲")]
