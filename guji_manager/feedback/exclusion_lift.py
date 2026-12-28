@@ -40,7 +40,7 @@ def _books(ex: dict) -> list[str]:
 def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
     """人裁行／规则行里**不是图片格**的排除行：书文现字（按格号找）是真字且没在 figure 判断里处理过 → 放开（why=text_char_other）。
     按格号读书文现字；格号找不到（换过包）的不猜，留在排除；u 取该格在书文里的现 u（对不上 cv 当没有）。"""
-    from .figures import _real_shape
+    from ..real_char import is_real_char
     chars = getattr(tc, "chars", None) or {}
     u_by_a = getattr(tc, "u_by_a", None) or {}
     out = []
@@ -48,7 +48,7 @@ def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
         if not k.startswith(f"{book}:") or r.get("origin") not in LIFT_ORIGINS or r.get("reason") == "figure" or k in have:
             continue
         ch = chars.get(k.split(":", 1)[1])
-        if ch and _real_shape(ch):
+        if is_real_char(ch):                       # 统一判断（real_char）：私用区造字算真字，○ 阙文记号也护
             u = u_by_a.get(k.split(":", 1)[1])
             out.append({"id": k, "u": int(u) if u is not None else None, "why": "text_char_other"})
     return out

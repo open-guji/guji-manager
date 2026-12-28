@@ -125,3 +125,16 @@ def test_pipeline_gate_rows_lifted_and_pua_described_protected(monkeypatch, tmp_
     by = {c["id"]: c for c in doc["cells"]}
     assert set(by) == {"13:99:1:1", "13:99:1:2", "13:77:9:15"}          # pipeline-suspect 重放不排除，不在内
     assert by["13:77:9:15"] == {"id": "13:77:9:15", "u": 12862, "why": "pua_char"}
+
+
+def test_real_char_uses_shared_judgement(monkeypatch, tmp_path):
+    """是不是真字统一用 real_char：私用区造字、○ 阙文记号算真字，□〓▣ 和空白才是占位。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {f"01:5:1:{i}": {"reason": "not_text", "origin": "rule", "evidence": ["not_text"]} for i in range(1, 6)}
+    _patch(monkeypatch, rows, [])
+    tc = lambda k, u=None: ""
+    tc.chars = {"5:1:1": chr(0x10C000), "5:1:2": "○", "5:1:3": "□", "5:1:4": "〓", "5:1:5": " "}
+    tc.u_by_a = {}
+    doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, None), blank_ok={})
+    assert sorted(c["id"] for c in doc["cells"]) == ["01:5:1:1", "01:5:1:2"]
