@@ -45,7 +45,7 @@ def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
 
 
 def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None, books: list[str] | None = None,
-               text_reader=None, now: datetime | None = None) -> dict:
+               text_reader=None, now: datetime | None = None, blank_ok: dict | None = None) -> dict:
     """现算排除失效名单（不写文件）。`text_reader(book)` → (text_char_of, err)，缺省 `book_text_reader`（测试可换）。"""
     from .._cv import default_path, load_exclusions
     from .figures import book_text_reader, figure_cells
@@ -54,7 +54,14 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
         raise RuntimeError(f"排除名单 {path} 不存在或读不了：拒绝写失效名单（不当空名单照写）")
     ex = load_exclusions(str(path))
     reader = text_reader or book_text_reader
+    if blank_ok is None:        # 允许变空表（--waive swap_blank_ok，按 u、依据必填）：逐格看过图点名放行的格，**允许表优先于失效名单**（总管 12-28）
+        try:
+            from ..swap.booktext import blank_ok_list
+            blank_ok = blank_ok_list()
+        except Exception:  # noqa: BLE001
+            blank_ok = {}
     cells: list[dict] = []
+    allowed_blank: list[str] = []
     for book in books or _books(ex):
         tc, _err = reader(book)
         skipped, u_out, why = [], {}, {}
@@ -63,6 +70,9 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
             u = u_out.get(k)
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
         cells.extend(_other_rows(ex, book, {c["id"] for c in cells}, tc))
+        keep = [c for c in cells if c["u"] is None or c["u"] not in blank_ok]
+        allowed_blank += [c["id"] for c in cells if c not in keep]
+        cells = keep
     made = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         from .._cv import feedback_root
@@ -73,6 +83,7 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
             "events_root": ev_root,                                            # 事件日志位置（换包自查：空名单而排除表有 figure 行＝没读到事件日志）
             "figure_rows": sum(1 for r in ex.values() if r.get("reason") == "figure"),
             "exclusions_sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "",
+            "allowed_blank": sorted(allowed_blank),                           # 允许变空表点名的格：不放开，照旧排除（允许表优先）
             "cells": sorted(cells, key=lambda c: c["id"])}
 
 
@@ -98,4 +109,6 @@ def summary(doc: dict) -> str:
     s = f"排除失效名单：{len(cells)} 格（" + "、".join(f"{k} {v}" for k, v in sorted(by.items())) + "）"
     if no_u:
         s += f"；其中 {len(no_u)} 格没有 u（cv 对不上、照旧排除，请书线核）：{no_u[:8]}"
+    if doc.get("allowed_blank"):
+        s += f"；{len(doc['allowed_blank'])} 格在允许变空表（swap_blank_ok）里，允许表优先、不放开：{doc['allowed_blank'][:8]}"
     return s

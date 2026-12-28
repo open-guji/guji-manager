@@ -93,3 +93,17 @@ def test_non_figure_rows_on_real_text_are_lifted(monkeypatch, tmp_path):
     assert by["01:119:1:1"] == {"id": "01:119:1:1", "u": 6251, "why": "text_char_other"}
     assert by["01:5:1:1"]["why"] == "text_char_other"
     assert "01:119:1:2" not in by and "01:6:1:1" not in by      # 书文是 □ 的、非人裁非规则来源的不放
+
+
+def test_blank_ok_table_wins_over_lift(monkeypatch, tmp_path):
+    """允许变空表（swap_blank_ok，用户逐格看过图点名，如脉经 1 u9853）优先：书文有真字也不放开，照旧排除，清单单列。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"01:5:1:1": {"reason": "not_a_char", "origin": "human", "evidence": ["not_text"]},
+            "01:5:1:2": {"reason": "damaged", "origin": "human", "evidence": ["damaged"]}}
+    _patch(monkeypatch, rows, [])
+    tc = lambda k, u=None: ""
+    tc.chars, tc.u_by_a = {"5:1:1": "頭", "5:1:2": "内"}, {"5:1:1": 9853, "5:1:2": 9}
+    doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, None), blank_ok={9853: "用户逐格看图判无字"})
+    assert [c["id"] for c in doc["cells"]] == ["01:5:1:2"] and doc["allowed_blank"] == ["01:5:1:1"]
+    assert "允许变空表" in L.summary(doc)
