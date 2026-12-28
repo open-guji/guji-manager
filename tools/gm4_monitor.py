@@ -36,6 +36,7 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
+    "consumed_but_differs": ("GM4L", "CONSUMED_BUT_DIFFERS_CELLS"),
     "blank_held": ("GM4L", "BLANK_HELD_NO_CARD"),
     "blank_ghost": ("GM4L", "BLANK_GHOST_NO_CARD"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
@@ -54,6 +55,8 @@ TAGS = {
     "human_decision_strong_simplified": ("GM4L", "STRONG_SIMPLIFIED"),
     "human_decision_unconsumed_by_reason": ("GM4L", "UNCONSUMED"),          # 实际 SIGNAL＝UNCONSUMED_<原因码>，见 REASON_CODE
     "human_decision_unconsumed_oldest_age": ("GM4L", "UNCONSUMED"),         # 实际 SIGNAL＝UNCONSUMED_<原因码>_AGE_D
+    "ai_basis_unregistered": ("GM4W", "AI_BASIS_UNREGISTERED"),
+    "ai_basis_days_to_enforce": ("GM4W", "AI_BASIS_DAYS_TO_ENFORCE"),
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
@@ -191,6 +194,32 @@ def board_vs_live():
     for ws_, n_ in bad.items():
         emit("board_pending_stale_vols", n_, dim={"ws": ws_}, warn=1, alarm=5,
              query="progress_volume.pending_review 与 pending_live open 逐册不等的册数")
+
+
+def ai_basis_remaining(hours=24):
+    """写入闸 basis 登记（GM3 12-28，config/ai_basis.json）到期自动转拦前，各书近 hours 小时内 level=ai 的 confirm 事件里
+    「按新规则会被拒」的条数（认不出 basis／载荷值不合格），按书和提交人分。到期当天这些线整批写不进去，所以每天看剩多少。
+    只读（text_decision 按 ws 分段）；另报距转拦天数。"""
+    from guji_manager import ai_basis as AB
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    until = AB.table().get("warn_until")
+    if until:
+        days = (dt.date.fromisoformat(until) - NOW.date()).days
+        emit("ai_basis_days_to_enforce", days, "days", dim={"mode": AB.mode(), "warn_until": until}, n=days, warn=None, direction="lt",
+             query="ai_basis.json warn_until 与今天的天数差；过了自动 enforce")
+    for ws in WS_ALL:
+        rows = q(f"select id, batch, value, submitted_by, extra from text_decision where ws='{ws}' and level='ai' and kind='confirm' and ts>='{since}'")
+        bad, by = 0, collections.Counter()
+        for r in rows:
+            e = r["extra"]
+            e = json.loads(e) if isinstance(e, str) else (e or {})
+            p = {"level": "ai", "v": "confirm", "shape": r["value"],
+                 **{k: e[k] for k in ("basis", "ref", "machine", "lib1", "basis_note", "no_cand_ok", "basis_class") if k in e}}
+            if AB.basis_problem(p):
+                bad += 1
+                by[re.sub(r"\d.*$", "", str(r["submitted_by"] or ""))[:20] or "?"] += 1
+        emit("ai_basis_unregistered", bad, "events", dim={"ws": ws, "hours": hours, "by_submitter": dict(by.most_common(5))},
+             n=len(rows), total=len(rows), warn=0, query="近24h level=ai confirm 事件中 ai_basis.basis_problem 不过的条数")
 
 
 def open_no_u():
@@ -495,6 +524,9 @@ def text_vs_latest_human(bt, ws_list=None):
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+        # 标已落（consumed=1）而书文≠最新人裁：根因多是手改书文不留裁定事件（12-28 殿本 02 u21152）；GM2 land_gate 12-31 起强制拦，到时读回应降到 0
+        emit("consumed_but_differs", consumed_diff, "cells", dim={"ws": ws, "of_diff_cells": diff_n}, n=cmp_n, total=cmp_n, warn=0,
+             query="最新人裁行已标 consumed 而 book-text 现字≠它（含归一表、刻形字、待落与开卡格已剔除）")
         emit("anon_human_unlanded", anon_diff, "cells",
              dim={"ws": ws, "anon_cells_total": anon_n, "marked_consumed_but_differs": anon_marked,
                   "oldest_age_d": round((NOW - anon_oldest).total_seconds() / 86400, 1) if anon_oldest else None},
@@ -845,7 +877,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
+    ai_basis_remaining(); board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()

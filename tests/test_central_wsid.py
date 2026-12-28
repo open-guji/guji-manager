@@ -2,7 +2,12 @@ import json
 
 import pytest
 
-from guji_manager.review.answers import central_wsid
+from guji_manager.review.answers import central_wsid as _cw
+from guji_manager._cv import central_marker, workspace_root
+
+
+def central_wsid(d, w):
+    return _cw(d, w, marker=central_marker, root_fn=workspace_root)
 
 
 def _mk(d, ws):

@@ -318,7 +318,9 @@ def _eff_ts(x: dict) -> str:
             ex = json.loads(ex)
         except Exception:  # noqa: BLE001
             ex = None
-    return str((ex or {}).get("vote_ts") or x.get("ts"))
+    ex = ex or {}
+    vts = ex.get("vote_ts") or ((ex.get("_ev") or {}).get("p") or {}).get("vote_ts")
+    return str(vts or x.get("ts"))
 
 
 def census_winner(rs: list[dict]) -> dict:

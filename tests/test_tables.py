@@ -176,3 +176,20 @@ def test_break_added_when_a_heading_follows_a_new_body_column():
     assert T.put_breaks(punct, char, ["1:1"]) == ["1:1:2"]
     assert [p["kind"] for p in punct["punctuations"]] == ["break", "heading"] and punct["punctuations"][0]["pre_char"] == "末"
     assert T.put_breaks(punct, char, ["1:1"]) == []
+    char["pages"][0]["columns"][0]["kind"] = "table"
+    punct["punctuations"].pop(0)
+    assert T.put_breaks(punct, char, []) == ["1:1:2"]      # 标题紧接在表格后面
+
+
+def test_put_marks_only_fills_unpunctuated_body_columns():
+    c = lambda col, cs, p, **k: {"col": col, **k, "cells": [{"a": f"{p}:{col}:{i + 1}", "c": ch, "u": 100 * p + 10 * col + i} for i, ch in enumerate(cs)]}  # noqa: E731
+    char = {"pages": [{"page": 1, "columns": [c(1, "已點", 1), c(2, "曰是也", 1), c(3, "表", 1, kind="table")]}, {"page": 2, "columns": [c(1, "考證", 2)]}]}
+    punct = {"punctuations": [{"mark": "，", "kind": "point", "pos": "after", "anchor": "1:1:1"}, {"mark": "\n\n", "kind": "break", "pos": "after", "anchor": "1:2:3"},
+                              {"mark": "#", "kind": "heading", "pos": "before", "anchor": "2:1:1"}]}
+    ms = [{"anchor": "1:1:2", "mark": "。"}, {"anchor": "1:2:1", "mark": "："}, {"anchor": "1:2:2", "mark": "「", "pos": "before"},
+          {"anchor": "1:2:3", "mark": "。"}, {"anchor": "1:2:3", "mark": "」"}, {"anchor": "1:3:1", "mark": "。"}]
+    assert T.put_marks(punct, char, ms) == ["1:2:1", "1:2:2", "1:2:3", "1:2:3"]
+    assert "".join(p["mark"] for p in punct["punctuations"]) == "，：「。」\n\n#"
+    assert T.put_marks(punct, char, ms) == []
+    with pytest.raises(T.TableError):
+        T.put_marks(punct, char, [{"anchor": "9:9:9", "mark": "。"}])

@@ -32,6 +32,12 @@ _CLS_CHANNEL = {BC.WENYI: ("wenyi", True), BC.FIXED: ("fixed_form", True), BC.RE
                 BC.MACHINE_SAME: ("machine_top", False), BC.MEASURE: ("glyph_lib", False)}
 
 
+def _basis_code(cls: str) -> str:
+    """补依据事件的 basis：写 ai_basis.json 登记过的代码（旧自由文本_basis_class映射），中文说明放 basis_note（GM3 12-28 写入闸登记）。"""
+    from . import ai_basis as AB
+    return AB.table().get("旧自由文本_basis_class映射", {}).get(cls, cls)
+
+
 def _basis_prov(cls: str, ai: str, old) -> dict:
     """补依据事件的 payload.prov（GM3 12-27）：通道按 basis_class 映射，全部 backfill（事后补记，blind 一律 null）；
     原事件的候选字取原载荷，取不到就不写。用户定口径记 human＋who=owner＋backfill，不编批准消息号。"""
@@ -375,6 +381,8 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # ② 整理本同字／机器首选同字：机器候选前 4 里有 AI 字的登记异体或通假对字的，不收（字形不稳，请书线看图）
     tj = _tongjia_chars()
     keep_only = False
+    if cls == BC.WENYI and not (ref and mach):      # 12-28 写入闸登记：文意类要带整理本字和机器首选（单字），包里取不到的格不写（GM3／总管令）
+        return "跳过", f"文意类补依据要带整理本字和机器首选，现行包取到的是 整理本「{ref or '取不到'}」、机首「{mach or '取不到'}」，缺的格不写", old.id, None
     if ai in tj and cls == BC.WENYI and mach != ai:
         return "跳过", f"「{ai}」在通假／异义表里：文意之外机器首选也必须是该字（现行包机器首选「{mach or '读不到'}」），不放", old.id, None
     if cls in (BC.REF_SAME, BC.MACHINE_SAME):
@@ -421,14 +429,24 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
     prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
-    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
+    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": _basis_code(cls), "basis_note": f"{expl}（出处：{src}）", "supplement_of": old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     pl["prov"] = _basis_prov(cls, ai, old)
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME):          # 字对类型：从候选＋整理本字＋机器首选按登记表算（闸会复算核对，GM3 12-28）
+        try:
+            from . import ai_basis as _AB2
+            _pc = (getattr(ctx, "pack_cands", None) or (lambda *a: None))(vol, key, u) or []      # 候选来源：原事件载荷 cand＋现行包机器候选前 4＋整理本字＋机器首选；包里读不到候选就不填（闸会拒），不默认「无异字」
+            if not _pc and not pl.get("cand"):
+                return "跳过", "候选取不到（原事件没带 cand、现行包也读不到机器候选）：字对类型算不了，不默认算无异字，请挂待审", old.id, None
+            pl["cand"] = "".join(dict.fromkeys(str(pl.get("cand") or "") + "".join(_pc)))      # 包里的候选并进载荷 cand：闸复算 pair_kind 只看载荷，两边要同一份
+            pl["pair_kind"] = _AB2.pair_kind(ai, pl["cand"] + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
+        except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
+            pass
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:
         pl.pop("ref", None)               # 手填的整理本字不当依据；包里取不到就不留
-    if mach and cls == BC.MACHINE_SAME:
+    if mach and cls in (BC.MACHINE_SAME, BC.WENYI):
         pl["machine"] = mach
     _ob = str(getattr(old.target, "book", "") or "")
     fixed = (_ev_vol(old, _ws_of(ctx)) or vol) if (not _ob or _ob == str(_ws_of(ctx) or "\0")) else None      # book 空或写成书 ID：补写件写正确册号（取不出就用清单行的册）
