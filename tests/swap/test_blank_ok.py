@@ -9,7 +9,7 @@ def _doc(cells):
 
 def _run(old, new, blank_ok):
     rows = bt.cell_table_by_u(old, new)
-    return bt.merge_chars(old, new, rows, blank_ok=blank_ok, backed_u={}), new
+    return bt.merge_chars(old, new, rows, blank_ok=blank_ok, backed_u={}, held_ruling={}), new
 
 
 def test_blank_ok_allows_when_char_moved_to_adjacent_new_cell():

@@ -306,3 +306,12 @@ def test_user_ruling_known_pair_form(monkeypatch):
     monkeypatch.setattr(AR, "mechanisms", lambda *a, **k: [{"机制": "user_ruling_known", "ws": "w", "到期": "9999-01-01", "键": "EX-X", "原因": "核过", "覆盖对象": "1:10:巳>已, 2:20"}])
     k = n.user_ruling_known("w")
     assert ("1", "10", "巳>已") in k and ("2", "20") in k and ("1", "10") not in k
+
+
+def test_ref_pack_content_rows_weekly():
+    """登记内容自检每周一（洛杉矶）出行，其余日子不出；问题数进指标。"""
+    from tools.dianjiao import gm3_metrics_nightly as N
+    fake = lambda: {"w1": [], "w2": ["1 册：x", "2 册：y"]}  # noqa: E731
+    assert N.ref_pack_content_rows("2026-12-29T10:30:00Z", "2026-12-29", run=fake) == []      # 周二
+    r = N.ref_pack_content_rows("2026-12-28T10:30:00Z", "2026-12-28", run=fake)               # 周一
+    assert len(r) == 2 and [x["value"] for x in r] == [0, 2]

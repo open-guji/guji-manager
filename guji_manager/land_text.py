@@ -459,6 +459,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     hold_report: dict = {}
     try:
         ai_hold = B.load_ai_hold(text_id, book, old, report=hold_report)
+    except B.StopListUnreadable:           # 停落名单读不出／格式坏：直接停，不当「读不到裁定」往下走（否则停落格被当成普通格，GM4 12-28）
+        raise
     except (SystemExit, Exception):        # 没有中心库令牌／连不上
         ai_hold = None
     rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）
@@ -473,7 +475,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                           strict_blank=B.swap_keep_text(book, text_id),
                           unbacked_ai=hold_report.get("unbacked_ai") or None,
                           # 夹注 □ 只在有依据时才填（与 swap 同一条）；读不到裁定（ai_hold=None）时 backed_u 是空表＝从严，全留 □
-                          backed_u=B._backed_u(old, ai_hold, hold_report.get("unbacked_ai")))
+                          backed_u=B._backed_u(old, ai_hold, hold_report.get("unbacked_ai")),
+                          held_ruling=hold_report.get("stop_held_val") or {})
     _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
     _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm,

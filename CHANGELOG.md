@@ -2,6 +2,42 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.204] - 2026-12-28
+
+> 发版说明（GM2）：0.8.204 ＝ 0.8.203（main ce723f6c）＋按 GM4 逐笔意见（ai-team domain/GM/GM4/签字-0.8.204-1228/逐笔意见.tsv）逐笔摘取的提交（不是 dev 头）。带了：ai_basis／pair_kind 一整组（写入闸登记 basis、cand_scores、混用字组按书取、部分混用、书级保底表）、换包删字闸一整组（孤儿格不吃整册放行、R1 没核不算通过、挪位一对一）、seg-verified 四笔（书仓清单）、标 main 记操作人、看板修复两笔、人裁取字只一处（effective_value，含 b4eb99c4）、停落修复（停落名单读不出直接停，f7a09713 一串）、全唐文 647 格暂缓（673c7ffc，只影响全唐文，到期 2027-01-11 后仍冻结并报警为 0.8.205 待办）、--rebind 登记自动更新、停落名单／账校准登记表／删行已核等不用签的数据登记、两处测试修绿。
+> 未带（排 0.8.205 或以后）：人裁出处闸一组（308d4365 等）、标 main 作废号闸 1a446390、删行闸 5ce7be40、land_gate 三笔、c0115086、38ef755d、f54a35b4、c2fc0e00、悬空 pending 3b8f3fb9 与 c146862c、执行机选版本共用函数 281f6766 与旧名兼容 204ece22（GM4 补看后可能追加）；gm4-v203s 的按书名跳过改自动比对，在 0.8.205。
+> 必读：晋书的 seg-verified 真清单没有实测（代码已读，GM4 签）；换包删字闸整组一起上线，不要只摘其中几笔；0.8.203 已是全体执行机的目标版本。
+> 汉书 14、28、29 册：登记的包标签已不是现行 main 包、页分类指纹变了，`--rebind` 不自动更新，要等 GM3／WYG 重测 has_ref 再登记；重测前这三册的参校对位照旧按「无参校段」从严（collect._label_stale 判过期即从严），不当有对位放行。
+
+- 看板发布：修「发布前点查快照时间」因读中心库游标报 AttributeError 被吞、12-23 起一直不去重的毛病（现在每台执行方每 5 分钟、再加领单／收尾／心跳 force 各写一次，几十台一起写 D1，cc-C-15 报 CPU time limit）。force 发布也不重发 30 秒内的快照（手动 `guji job board` 除外）；D1 报 CPU 超限不再就地重试；写失败按累计次数退避（每次多等 1 分钟，最多一个节流间隔），不再「下一拍马上再试」。
+- 看板追加：force 被跳过后下一拍只要快照过了 30 秒就补写（不等 5 分钟）；写失败后的退避 force 也等（`_retry_at`），写成功 `_fails` 清零；看板表加 `data_at`（build 的时刻，洛杉矶），note 和中心库文字里都显示；看板失败日志行带 UTC 时间。`guji perf` 的 remote_phases／remote_prep_parts 在 D1 上不再按时间整表扫 event：先对主键二分定位起点再读尾段。
+- 补依据命令（basis_supplement）写 ref_same／machine_same 事件时，把现行包机器候选分数一并写进载荷 cand_scores（ai_hold.pack_candidate_scores）；闸按分差判候选竞争，带 cand 却没有 cand_scores 的事件强制后不放，所以写入端必须带（GM2 12-28）。
+- 标 main 的指针记操作人（`by`＝GUJI_ACTOR）；非正式版 cv 的包靠 --why 标 main 时 stderr 明确告警（版本、理由、操作人）。12-28 全书扫描：现行 main 里非正式版 cv 的只有 2 册（宋书 25、汉书 02），都是 --why 放行并记在指针 cv_override 里。
+- 账校准登记表对账：测试不再读活名单（固定样例测 parity），活名单用 `python -m guji_manager.account_registry --parity`。
+- launch prepare：读书仓 `<书仓>/seg-verified/<册>.txt`。文件头四行必填（`# 包标签=`、`# 核对人=`、`# 日期=YYYY-MM-DD`、`# 依据=人看图|AI看图`），每行 `页:列 # 切分无误 [说明]`：结论首词精确匹配，说明里有「但、错、有误、缺」不扣；同一列既无误又有误／看不清／待复核＝冲突不扣；切分有误／看不清／待复核记录但照拦，不认识的整册作废。只有依据=人看图才扣 seg_defect（AI看图只记录、首发报告列条数和列号，不扣）；不影响 seg_page/col_unaligned、evict_recheck。输出报原始计数、扣掉格数列数、前 20 列；被扣格因别的原因仍待审的在 cells.tsv detail 留「已核切分」备注。产物根旧文件 `<册>/seg-verified.txt` 停用（读到只提示改放书仓）。没有清单的书结果不变。
+- 换包：有字旧格被删／有字变空（孤儿格）不再被整册放行 swap_allow_char_delete 带过，只认逐格 swap_delete_ok="格号=依据"；零星档也拦；清单写 swap_orphan_cells.txt（汉书 12 册 a7430987579 漏 5 格的根因）。
+- 挪位认法：账上并入的新格同页、列差≤1、字相同；或同页列差≤1、行差≤3 的窗口里新出现的同字格一对一抵旧格（一个新格只抵一个）。其余停。停下提示写出 swap_orphan_cells.txt 路径。
+- 换包（merge）：R1（字形库刻例格键对账）没核不再当通过。没给 --glyph-db 先试默认字形库，找不到就停（status r1-stop）；确要放行写 `--waive r1_unchecked=<理由> --ticket <号>`，理由记进提交说明。
+- 全唐文 647 格暂缓（0.8.204 单独一笔）：登记表机制 human_batch_hold（EX 行，键＝批名）；读口排除（DecisionsClient._drop_held、land_web.human_by_book_u、decision_consume.to_land_rows）；现字冻结 char_freeze.guard_write 挂 do_book（暂缓批之后用户新点的票照常生效），冻结清单 tools/dianjiao/ai_hold/现字冻结-*.tsv。
+- 写入闸：AI 级放行事件的 basis 要是登记过的类别（新 `config/ai_basis.json`＋`ai_basis.py`，check_event 加一处调用），ref／machine 载荷核值（单字、非占位、ref_same／machine_same 要等于放行字）；先「警告档」（只往 stderr 记、不拦，目标转拦日 2027-01-11（到期只升级告警，不自动转拦，由新版本改 mode）；提前转拦改 config/ai_basis.json 的 mode）。自由说明请放 basis_note／note。
+- ai_basis：登记 revert 代码（撤回事件带 revert_of／revert_reason）；ref_same／machine_same 加 pair_kind（写入端算、闸按登记表复算；只放形近异义／无异字）；land-web 点名落字写 basis=cell_file。
+- ref_same／machine_same 的 pair_kind 只算分数在决定字 0.01 以内的候选异字，候选没分数（cand_scores）不放；补 □ 的候选异体拦撤回（GM2 回放：多拦全对、无收益）。
+- pair_kind 的「同义异体」并上异体闸同一判定 registered_variant(include_tongjia=False)（補𥙷／後后／還还／體体／熱热 原漏判成其他）；通假（被彼、薑姜）单列「通假」不放；补 □ 的候选异体拦撤回。
+- pair_kind：混用字组候选不论分数都算（混用只按文意）；gm4_monitor 加「缺 cand_scores」单列计数（ai_basis_missing_cand_scores），清零前不转硬拦。
+- ref_same／machine_same 一律要带 cand_scores（旧事件 3,700 条没带 cand，闸只看见整理本字／机首自己，不能当无异字）。
+- cand_scores 要完整：放行字自己和 cand 里每个异字都要有有限的分数，{}／缺放行字／缺候选字／NaN／非数值都不放。
+- ai_basis.pair_kind 混用判定带书：cv wenyi.json 的书级混用字组（layer=book，如殿本士土）原先全漏（只查全局组），现按书核，没传书从严。
+- 取书统一：cand_gate.payload_book／mixed_groups_for（ws／book_id 优先，册号不算书，取不到从严）；glyph_wenyi_problem 原读 p[book]（常是册号）致殿本士土放过，已改。
+- ai_basis：部分混用字组（未末；全唐文日曰按书覆盖成 partial）单列 pair_kind「部分混用」，ref_same／machine_same 不放，候选不看分数一律算相关；cand_gate.partial_pair。
+- 书级混用字组保底表 config/book_mixed_floor.json（殿本士土）：旧版 cv 登记没有 layer=book 组时闸也不放（与 cv 取并集）。
+- cand_gate.book_floor_missing：保底表组在当前 cv 登记找不到时测试红灯（只报不改闸）。
+- 人裁带文意栏 reading（混用字组）取文意栏：land_web.human_by_book_u 的 shape 取 effective_value（原样留 raw_shape）、collect 两处人裁事件取字同；统一用 review.latest_human.effective_value。
+- 换包合并：停落名单上的格书文 □ 不填（人裁也一样），报告单列 stop_held_blank，写明「在停落名单上，另有用户裁定某字，与新包一致／不一致」，不记成无依据；load_ai_hold 报告多出 stop_held_val，merge_chars 多出可选参数 held_ruling。
+- 换包／land：停落名单读不出时 load_ai_hold 抛 StopListUnreadable，land_text 不再吞成「读不到裁定」，直接停。
+- 补依据命令（basis-supplement）写的事件：basis 改写 ai_basis.json 登记过的代码（文意→wenyi、整理本同字→ref_same…），中文说明放 basis_note；gm4_monitor 每日档新增 GM4W.AI_BASIS_UNREGISTERED（各书近 24h 按新规则会被拒的 AI 写入条数）与 AI_BASIS_DAYS_TO_ENFORCE（距自动转拦天数），供 scada 看到期前各线还剩多少。
+- basis-supplement：已补过的 ref_same／machine_same 若载荷缺 cand_scores 会再补一条（supplement_of 仍指原事件）；cand_scores 一律含放行字自己的分数，现行包取不到分数就跳过不写（GM3 12-28，dev 2c0c485f 起闸一律要 cand_scores）。
+- 补依据命令（GM4 12-28，GM3 写入闸）：文意类补写要从现行包带整理本字＋机器首选（取不到的格不写）；ref_same／machine_same 的 pair_kind 候选来源＝原事件 cand＋包机器候选前 4＋整理本字＋机器首选并进载荷 cand，候选取不到的格不写（不默认算「无异字」）。
+
 ## [0.8.203] - 2026-12-28
 
 > 发版说明（GM2）：0.8.203 ＝ 0.8.202（main 5136aa71）＋逐笔摘取的提交（不是 dev 头）。带了：清开关链（删 GUJI_UID_SKIP_RETIRED_CHECK、INDEX_GATE、PREP_PIN_GATE、PUSH_REGCHECK 等旧变量，设了即报错；7 个放行口改 --waive；启动自扫退役变量名；waive 理由最低要求；waive.scrub 过滤令牌／会员号／本人名）、写库锁一组（删固定分钟写库窗口 write_window；pending-settle --apply、renumber --progress、uid web-backfill 过写库锁；多本同跑只跳被锁的）、换包／land 的夹注半格 □ 无依据不填（3ab605f6、2deb9206、5ae85463）、退回／换包／char_replace／fmt_land 后「有字→□ 且无卡」检查（blank_regress.guard_commit）、参校覆盖登记按包标签核＋新判据＋登记自检（662eda56、55953860、ref-label-v3、defc9467；含宋书 25 册登记），decision text-audit 只读检查、land_gate shadow 接五条旁路写书文口（观察期从上线日起算）。

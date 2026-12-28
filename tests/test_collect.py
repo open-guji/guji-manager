@@ -1318,3 +1318,82 @@ def test_ref_cover_selfcheck_catches_empty_and_stale_pack():
     assert problems(e, lambda v: ["other"], lambda v: {1: 5, 2: 7})[0].endswith("不是现行 main 标签")
     assert "没有 align_ref" in problems(e, lambda v: ["new"], lambda v: None)[0]
     assert "1 页在包里没有对位字" in problems(e, lambda v: ["new"], lambda v: {1: 5, 2: 0})[0]
+    from guji_manager.ref_cover_selfcheck import FETCH_FAILED
+    assert "取包失败" in problems(e, lambda v: ["new"], lambda v: FETCH_FAILED)[0]
+
+
+def test_ref_cover_plan_rebind():
+    """标 main 后登记标签的处理（GM2 12-28）：指纹没变自动改标签；变了只报；读不到不更新。"""
+    from guji_manager.ref_cover_selfcheck import plan_rebind as P
+    e = {"packs": {"1": {"label": "old", "sig": "s1"}}}
+    assert P(e, "1", "old", "s1")[0] == "ok"
+    assert P(e, "1", "new", "s1")[0] == "rebind"
+    assert P(e, "1", "new", "s2")[0] == "report"
+    assert P(e, "1", "new", None)[0] == "skip"
+    assert P(e, "1", None, "s1")[0] == "skip"
+    assert P(e, "9", "new", "s1")[0] == "skip"
+
+
+def test_ref_cover_apply_rebind_only_touches_rebind_vols(tmp_path):
+    """GM4 12-28：apply 只改 plan=rebind 的册，report／skip／ok 的册、expires、measured_at 原样；记录字段对；写登记是原子的（无残留 .tmp）。"""
+    import json
+    from guji_manager.ref_cover_selfcheck import apply_rebind
+    doc = {"effective": "x", "books": {"w": {"name": "书", "expires": "2027-01-27", "measured_at": "2026-12-28",
+                                           "packs": {"1": {"label": "a", "sig": "s1"}, "2": {"label": "b", "sig": "s2"},
+                                                     "3": {"label": "c", "sig": "s3"}, "4": {"label": "d", "sig": "s4"}}}}}
+    before = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    reg, log = tmp_path / "r.json", tmp_path / "r.jsonl"
+    reg.write_text(before, encoding="utf-8")
+    recs = [{"ws": "w", "vol": "1", "action": "rebind", "old": "a", "new": "a2", "sig": "s1"},
+            {"ws": "w", "vol": "2", "action": "report", "old": "b", "new": "b2", "sig": "zz"},
+            {"ws": "w", "vol": "3", "action": "skip", "old": "c", "new": None, "sig": None},
+            {"ws": "w", "vol": "4", "action": "ok"}]
+    assert apply_rebind(json.loads(before), [], reg, log, "T") == 0 and reg.read_text(encoding="utf-8") == before and not log.exists()   # 没有要改的：不写
+    assert apply_rebind(json.loads(before), recs, reg, log, "2026-12-28T00:00:00Z") == 1
+    d = json.loads(reg.read_text(encoding="utf-8"))["books"]["w"]
+    assert d["packs"]["1"] == {"label": "a2", "sig": "s1"}
+    assert [d["packs"][v] for v in "234"] == [{"label": "b", "sig": "s2"}, {"label": "c", "sig": "s3"}, {"label": "d", "sig": "s4"}]
+    assert d["expires"] == "2027-01-27" and d["measured_at"] == "2026-12-28"
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    base = {"at": "2026-12-28T00:00:00Z", "ws": "w", "vol": "1", "old": "a", "new": "a2", "sig": "s1", "id": "2026-12-28T00:00:00Z:w:1"}
+    assert rows == [{**base, "state": "pending"}, {**base, "state": "done"}]
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_ref_cover_rebind_refuses_apply_when_selfcheck_fails(tmp_path, monkeypatch):
+    """--apply 前先自检，不过就拒绝写（只报），不改登记、不写记录。"""
+    import json
+    import pytest
+    from guji_manager import ref_cover_selfcheck as S
+    doc = {"books": {"w": {"packs": {"1": {"label": "a", "sig": "s"}}}}}
+    reg, log = tmp_path / "r.json", tmp_path / "r.jsonl"
+    reg.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(S, "run", lambda books=None, reg=None, reg_path=None, ignore_stale=False: {"w": ["1 册：标签不是现行"]})
+    before = reg.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        S.rebind(["w"], apply=True, reg_path=reg, log_path=log)
+    assert reg.read_text(encoding="utf-8") == before and not log.exists()
+
+
+def test_ref_cover_rebind_selfcheck_ignores_stale_label_but_blocks_missing_chars():
+    """GM4 12-28 死锁：--apply 前自检不能把「标签过期」当问题（rebind 就是处理它的）；对位字缺失、取包失败照旧拦。"""
+    from guji_manager.ref_cover_selfcheck import problems
+    e = {"has_ref": [{"vol": "1", "pages": [1, 2]}, {"vol": "2", "pages": [1, 2]}],
+         "packs": {"1": {"label": "old1", "sig": "x"}, "2": {"label": "ok2", "sig": "y"}}}
+    labels = lambda v: {"1": ["new1"], "2": ["ok2"]}[v]  # noqa: E731
+    assert problems(e, labels, lambda v: {1: 3, 2: 3}) != []                          # 不忽略：过期算问题
+    assert problems(e, labels, lambda v: {1: 3, 2: 3}, ignore_stale=True) == []       # 忽略：一册过期、其余通过 → 通过，能改那一册
+    assert problems(e, labels, lambda v: {1: 3, 2: 0}, ignore_stale=True) != []       # 另一册对位字缺失 → 拦
+
+
+def test_ref_cover_reconcile_log_after_kill(tmp_path):
+    """登记替换后、done 行前被杀：重跑按登记实况补 done；登记没换成的不补。"""
+    import json
+    from guji_manager.ref_cover_selfcheck import reconcile_log
+    log = tmp_path / "l.jsonl"
+    p = lambda i, v, new: {"id": i, "state": "pending", "at": "t", "ws": "w", "vol": v, "old": "a", "new": new, "sig": "s"}  # noqa: E731
+    log.write_text("\n".join(json.dumps(x) for x in [p("1", "1", "a2"), p("2", "2", "b2")]) + "\n", encoding="utf-8")
+    doc = {"books": {"w": {"packs": {"1": {"label": "a2", "sig": "s"}, "2": {"label": "b", "sig": "s"}}}}}
+    assert reconcile_log(doc, log, "T2") == 1
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0

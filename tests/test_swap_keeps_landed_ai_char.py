@@ -9,6 +9,6 @@ def _mk(chars):
 def test_merge_chars_keeps_landed_ai_chars():
     old, new = _mk(["允", "尤", "夭", "甲", "□"]), _mk(["尤", "尤", "天", "甲", "□"])
     rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}"} for i in range(5)]
-    rep = B.merge_chars(old, new, rows, backed_u={})
+    rep = B.merge_chars(old, new, rows, backed_u={}, held_ruling={})
     assert [x["c"] for x in new["pages"][0]["columns"][0]["cells"]] == ["允", "尤", "夭", "甲", "□"]
     assert len(rep["keep_text"]) == 2
