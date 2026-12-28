@@ -140,37 +140,90 @@ def ai_blocked_rows(ws: str, ts: str, r: dict) -> list[dict]:
                     {"cells": [[v, g["u"], g["cell_key"], g["ai"], g["text"]] for v, g in nocard[:100]]})]
 
 
-def ref_cover_rows(ts: str, today: str, products: Path | None = None, soon_days: int = 7) -> list[dict]:
-    """参校覆盖登记（guji_manager/config/ref_coverage.json，指纹算法 ref_cover.py）按书四项（总管 12-28）：
-    REF_COVER_EXPIRED_VOLS_N＝登记已过期的册数（过期＝登记里的册全部）；REF_COVER_SIG_MISMATCH_N＝指纹对不上现包的册数（要 --products 产物根）；
-    REF_COVER_UNVERIFIABLE_N＝读不到产物／算不出指纹的册数（单列，不并进对不上）；REF_COVER_EXPIRES_SOON_N＝离到期不足 7 天（1／0，detail 有天数）。
+def _pack_sig(ws: str, vol: str, state: Path, label: str | None) -> str | None:
+    """现 main 包（label）里这册的页分类指纹：只下载这一册的包、只解 align_ref 到临时目录，算完删。读不到返回 None。需要产物库读权限（GUJI 数据令牌）。"""
+    import shutil
+    from guji_manager.datastore import packs as PK
+    from guji_manager.ref_cover import counts_from_products, sig_of
+    wsd = Path(state) / "ws" / ws
+    wsd.mkdir(parents=True, exist_ok=True)
+    (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    tmp = Path(tempfile.mkdtemp(prefix="refcov-"))
+    old = os.environ.get("GUJI_WORKSPACE")
+    try:
+        os.environ["GUJI_WORKSPACE"] = str(wsd)       # packs._ws_name() 按工作区目录的 .central.json 认工作区（只在这次调用里设）
+        PK.fetch_products(vol, tmp, label=label, force=True, steps=["align_ref"])
+        c = counts_from_products(tmp, vol)
+        return sig_of(c) if c else None
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+    finally:
+        if old is None:
+            os.environ.pop("GUJI_WORKSPACE", None)
+        else:
+            os.environ["GUJI_WORKSPACE"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ref_cover_rows(ts: str, today: str, state: Path | None = None, soon_days: int = 7, max_fetch: int = 12,
+                   main_label=None, pack_sig=None) -> list[dict]:
+    """参校覆盖登记（guji_manager/config/ref_coverage.json，指纹算法 ref_cover.py）按书四项（总管 12-28），不靠本机产物根：
+    先读 R2 的 main 指针标签（便宜），和登记里 packs[册].label 一样＝同一个包，指纹必然一样；标签变了才下载那一册的包算指纹（每晚最多 max_fetch 册，
+    超了的记验不了）。
+    REF_COVER_EXPIRED_VOLS_N＝登记已过期的册数（过期＝登记里的册全部）；REF_COVER_SIG_MISMATCH_N＝换了包且指纹对不上的册数；
+    REF_COVER_UNVERIFIABLE_N＝读不到 main 指针／包／对位数据的册数（单列，不并进对不上）；REF_COVER_EXPIRES_SOON_N＝离到期不足 7 天（1／0，detail 有天数）。
     前两项大于 0 告警：这些册整理本为空的格会从严，多出待审。"""
     from datetime import date
-    from guji_manager.ref_cover import sig_in_products
+    if main_label is None:
+        from guji_manager.datastore.packs import main_label as _ml
+        main_label = _ml
+    if pack_sig is None:
+        pack_sig = lambda ws, vol, label: _pack_sig(ws, vol, state or Path(tempfile.gettempdir()), label)  # noqa: E731
     d = json.loads((Path(__import__("guji_manager").__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
     td = date.fromisoformat(today)
-    out = []
+    out, fetched = [], 0
     for book, ent in (d.get("books") or {}).items():
         packs = ent.get("packs") or {}
         exp = str(ent.get("expires") or "")
         days = (date.fromisoformat(exp) - td).days if exp else None
         expired = days is not None and days < 0
-        mism, unver = [], []
-        if products is not None and not expired:
+        mism, unver, changed = [], [], []
+        if not expired:
             for vol, pk in packs.items():
-                cur = sig_in_products(products, vol.zfill(2) if vol.isdigit() else vol)
-                cur = cur or sig_in_products(products, vol)
+                cur, pname = None, vol
+                for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):       # 包按册名存，有的书是 001／01 写法，登记里是 1
+                    try:
+                        cur = main_label(cand, ws=book)
+                    except BaseException as e:  # noqa: BLE001
+                        if isinstance(e, KeyboardInterrupt):
+                            raise
+                        cur = None
+                    if cur:
+                        pname = cand
+                        break
                 if cur is None:
                     unver.append(vol)
-                elif cur != pk.get("sig"):
-                    mism.append(vol)
-        elif products is None:
-            unver = list(packs)
+                elif cur == pk.get("label"):
+                    continue
+                elif fetched >= max_fetch:
+                    unver.append(vol)
+                else:
+                    fetched += 1
+                    changed.append(vol)
+                    sg = pack_sig(book, pname, cur)
+                    if sg is None:
+                        unver.append(vol)
+                    elif sg != pk.get("sig"):
+                        mism.append(vol)
         n = max(len(packs), 1)
         R = lambda m, v, dt=None: gm._row(ts, f"BOOK.{book}.ALL.GM3L.{m}", v, n, "all", "count", dt or {})  # noqa: E731
         out += [R("REF_COVER_EXPIRED_VOLS_N", len(packs) if expired else 0, {"expires": exp, "days_left": days}),
-                R("REF_COVER_SIG_MISMATCH_N", len(mism), {"vols": mism[:60]}),
-                R("REF_COVER_UNVERIFIABLE_N", len(unver), {"vols": unver[:60], "why": "没给产物根" if products is None else "产物里读不到这册对位数据"}),
+                (R("REF_COVER_SIG_MISMATCH_N", len(mism), {"vols": mism[:60], "label_changed_vols": changed[:60]})
+                 if not (packs and not expired and len(unver) == len(packs))      # 一册都没验成（读不到 main 指针／包）：缺数，不报 0
+                 else R("REF_COVER_SIG_MISMATCH_N", None, {"nodata": True, "why": "没有一册验成"}) | {"quality": "MISSING"}),
+                R("REF_COVER_UNVERIFIABLE_N", len(unver), {"vols": unver[:60]}),
                 R("REF_COVER_EXPIRES_SOON_N", 1 if (days is not None and 0 <= days < soon_days) else 0, {"expires": exp, "days_left": days})]
     return out
 
@@ -269,7 +322,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     db = LW._d1()
     wsid = LW.ws_of(db, ws)
     bk = Book(ws, wsid, db, root, book_text_url)
-    blanks = {}
+    blanks, pages = {}, {}
     for v in bk.names:
         s_ = bk.stems.get(v)
         f = bk.wt / LW.bt_dir(ws) / f"{s_}.char.json" if s_ else None
@@ -280,8 +333,14 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
               if c.get("c") in BLANK and c.get("u") is not None]
         if us:
             blanks[v] = us
+            for pg in d.get("pages", []):
+                for col in pg.get("columns", []):
+                    for c in col.get("cells", []):
+                        if c.get("c") in BLANK and c.get("u") is not None:
+                            pages[(v, c["u"])] = str(pg.get("page"))
     tot = sum(len(x) for x in blanks.values())
     miss: dict[str, list] = {}
+    held: dict[str, list] = {}           # 停落名单（页、u）里的格：本来就暂不处理，单列 BLANK_NO_CARD_HELD_N，不进「该处理」
     ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
     cls = {"ai_has": 0, "ai_none": 0, "other": 0}
     if blanks:
@@ -290,6 +349,11 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                   if G.RV.human_like(r)}
         aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
+        try:
+            from guji_manager.ops.ai_gap_daily import _stop
+            stu, stp = _stop(wsid)
+        except BaseException:  # noqa: BLE001
+            stu, stp = set(), set()
         live = LW.ledger_cells(db, wsid, list(blanks))        # 现行账里的 u；读不到账的册不进结果（不判幽灵）
         for v, us in blanks.items():
             for u in us:
@@ -298,14 +362,17 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                 if v in live and u not in live[v]:
                     ghost.setdefault(v, []).append(u)
                     continue
+                if (str(v).lstrip("0"), str(u)) in stu or (str(v).lstrip("0"), pages.get((v, u), "")) in stp:
+                    held.setdefault(v, []).append(u)
+                    continue
                 miss.setdefault(v, []).append(u)
                 cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
     n = sum(len(x) for x in miss.values())
     cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
-    new = 0
+    new, base = 0, False
     if state is not None:
         pf = Path(state) / f"{ws}.blank_nocard.json"
-        new = 0                      # 第一次（没有上次格集）当基线，不算新增
+        base = not pf.exists()       # 第一次（没有上次格集）当基线：新增记缺数（detail.baseline），不报 0
         if pf.exists():
             try:
                 new = len(set(cur) - set(json.loads(pf.read_text(encoding="utf-8"))))
@@ -316,8 +383,10 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     gn = sum(len(x) for x in ghost.values())
     R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
     return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
             R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
-            R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}})]
+            (R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}}) if not base
+             else R("BLANK_NO_CARD_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
 
 
 def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
@@ -479,10 +548,11 @@ def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[di
         seq = max(seq, seq2)
     own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
     cells = mixed_noreading(rows, own)
-    new = 0                          # 比上次多出的格（第一次当基线）；告警看它，存量不告警
+    new, base = 0, False             # 比上次多出的格；第一次没有上次格集＝基线，不报 0
     keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
     if state is not None:
         pf = Path(state) / f"{ws}.mixed_noreading.json"
+        base = not pf.exists()
         if pf.exists():
             try:
                 new = len(set(keys) - set(json.loads(pf.read_text(encoding="utf-8"))))
@@ -491,7 +561,8 @@ def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[di
         pf.write_text(json.dumps(keys), encoding="utf-8")
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", len(cells), max(len(cells), 1), "all", "count",
                     {"cells": cells[:200], "by_book": dict(collections.Counter(c[0] for c in cells))}),
-            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", new, max(len(cells), 1), "all", "count", {})]
+            (gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", new, max(len(cells), 1), "all", "count", {}) if not base
+             else gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", None, 0, "all", "count", {"baseline": True}) | {"quality": "MISSING"})]
 
 
 def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
@@ -657,7 +728,7 @@ def run(a, client=None) -> int:
         try:
             rows_out += land_rows(a, ts, now, failed)
             try:
-                rows_out += ref_cover_rows(ts, la_date(now), Path(a.products) if getattr(a, "products", None) else None)
+                rows_out += ref_cover_rows(ts, la_date(now), state)
             except BaseException as e:  # noqa: BLE001
                 if isinstance(e, KeyboardInterrupt):
                     raise
@@ -714,6 +785,8 @@ def run(a, client=None) -> int:
 
 
 def main(argv=None) -> int:
+    os.environ.setdefault("GUJI_ACTOR", "GM3-metrics")        # 查库请求的 x-guji-src 带线名（GM4 12-28）；夜跑只读，没有 --apply／写库调用
+    os.environ.setdefault("GUJI_SRC", "gm3_metrics_nightly")
     if argv is None:
         argv = sys.argv[1:]
     if "--land-child" in argv:   # 子进程：只算一本书的落地类指标
@@ -741,7 +814,6 @@ def main(argv=None) -> int:
     ap.add_argument("--gates", help="scada gates.json（先用 curl 取到本机）")
     ap.add_argument("--active", help="活跃书 id，逗号分隔（配 --gates；也可用 --snapshot 自动取）")
     ap.add_argument("--snapshot", help="scada snapshot.json：自动取活跃书（series_matrix.active_vols>0）")
-    ap.add_argument("--products", help="本机产物根（里面 <册>/align_ref/p*.json）；给了才核参校覆盖登记的指纹，没给就把各册记成「验不了」")
     ap.add_argument("--sleep", type=float, default=1.0, help="页间停几秒")
     ap.add_argument("--no-pull", action="store_true", help="不连库，只用本机已有事件文件（测试）")
     ap.add_argument("--now")

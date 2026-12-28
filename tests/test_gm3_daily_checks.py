@@ -267,13 +267,23 @@ def test_no_ref_seg_rows(tmp_path, monkeypatch):
     assert out == {"NO_REF_SEG_GATED_N": 1, "NO_REF_SEG_NO_CARD_N": 1, "NO_REF_SEG_UNKNOWN_N": 1}
 
 
-def test_ref_cover_rows_expiry_and_unverifiable():
+def test_ref_cover_rows_expiry_labels_and_sig():
     import gm3_metrics_nightly as N
-    rows = N.ref_cover_rows("t", "2027-01-24")        # 登记 2027-01-27 到期：剩 3 天
-    by = {}
-    for r in rows:
-        by.setdefault(r["tag"].split(".")[1], {})[r["tag"].split(".")[-1]] = r["value"]
-    b = by["99k3i35yww"]
-    assert b["REF_COVER_EXPIRES_SOON_N"] == 1 and b["REF_COVER_EXPIRED_VOLS_N"] == 0 and b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] == 0
-    late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01") if ".99k3i35yww." in r["tag"]}
+    import json
+    from pathlib import Path
+    import guji_manager
+    allreg = json.loads((Path(guji_manager.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]
+    reg = allreg["99k3i35yww"]["packs"]
+    same = lambda vol, ws=None: allreg[ws]["packs"][vol]["label"]               # 标签没变＝同一个包，不下载
+    rows = N.ref_cover_rows("t", "2027-01-24", main_label=same, pack_sig=lambda *a: 1 / 0)
+    b = {r["tag"].split(".")[-1]: r["value"] for r in rows if ".99k3i35yww." in r["tag"]}
+    assert b == {"REF_COVER_EXPIRED_VOLS_N": 0, "REF_COVER_SIG_MISMATCH_N": 0, "REF_COVER_UNVERIFIABLE_N": 0, "REF_COVER_EXPIRES_SOON_N": 1}
+    changed = lambda vol, ws=None: "new-label"                       # 换了包：下载算指纹；vol 1 对得上、其余对不上
+    sig = lambda ws, vol, label: allreg[ws]["packs"][vol]["sig"] if (ws == "99k3i35yww" and vol == "1") else "x"
+    b = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-01-01", max_fetch=10**6, main_label=changed, pack_sig=sig) if ".99k3i35yww." in r["tag"]}
+    assert b["REF_COVER_SIG_MISMATCH_N"] == 5 and b["REF_COVER_UNVERIFIABLE_N"] == 0
+    none = lambda vol, ws=None: None                                # 读不到 main 指针＝验不了，不并进对不上
+    b = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-01-01", main_label=none) if ".99k3i35yww." in r["tag"]}
+    assert b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] is None      # 一册都没验成＝缺数，不报 0
+    late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01", main_label=same) if ".99k3i35yww." in r["tag"]}
     assert late["REF_COVER_EXPIRED_VOLS_N"] == 6 and late["REF_COVER_EXPIRES_SOON_N"] == 0
