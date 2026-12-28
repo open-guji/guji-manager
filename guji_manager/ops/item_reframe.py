@@ -101,7 +101,7 @@ def plan_restamp_stale(store, ledger_lines: list[dict], pages: set[int] | None =
     ① 条目旧戳在该页账里找得到那一行（原样或网页写法 web_sha 相等，非 view 行）；② 现行行的 src 在 ``srcs`` 里（只动正常补格／前进，
     uidsync 等别的来由不动）；③ u 在现行行里，且现行格号＝条目格号（卡已挪到 u 现在的格）；④ 这个 u 在旧行、现行行里都有框且 IoU≥0.5。
     任一条读不出或不满足就不换，列进 skip（带原因）。→ (写入清单 [(条目, 新戳)], skip [(条目, 原因)])。纯函数，不写任何东西。"""
-    from ..land_stop import _iou, _row_cell
+    from ..land_stop import _col_map, _col_shift_ok, _iou, _row_cell
     from ..review.item_frame import web_sha
     from ..review.pending_items import norm_cell
     by_pg: dict[int, list[dict]] = {}
@@ -146,6 +146,22 @@ def plan_restamp_stale(store, ledger_lines: list[dict], pages: set[int] | None =
         iou = _iou(o[1], c[1])
         if iou < 0.5:
             skip.append((r, f"框对不上（IoU {iou:.3f}）"))
+            continue
+        # 同「补格后格号后移」放行条件（GM2 12-28 复核）：旧行到现行之间每一行都是正常来由，本列和邻列 u 集合不变或只多新插入的 u（有 u 丢了＝串位，不换）
+        _ri = rows.index(old) if old in rows else None
+        _rc = rows.index(cur) if cur in rows else None
+        if _ri is None or _rc is None or _ri >= _rc or any(str(d.get("src") or "") not in srcs for d in rows[_ri + 1:_rc + 1]):
+            skip.append((r, "旧行到现行之间有非 promote／advance 的账行"))
+            continue
+        try:
+            _col = int(str(c[0]).split(":")[-2])
+        except (ValueError, IndexError):
+            skip.append((r, "现格列号读不出"))
+            continue
+        _bad = next((why for cc in (_col - 1, _col, _col + 1) if _col_map(old, cc) != _col_map(cur, cc)
+                     for ok, why in [_col_shift_ok(rows, old, cur, u, u, cc)] if not ok), None)
+        if _bad:
+            skip.append((r, f"本列或邻列 u 变了（{_bad}）"))
             continue
         todo.append((r, new))
     return todo, skip

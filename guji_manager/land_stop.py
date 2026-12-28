@@ -553,6 +553,12 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
     if isinstance(ps, str) and ps.strip():
         old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
         det["basis"] = "sha"
+        if old is None:     # 卡和票上是网页写法 web_sha（长戳的 @alt 列表被缩成 @alt~xxxxxxxx）：缩短后恰好对上一行才算（同页对上不止一行＝不知道是哪行，照拦；GM2 12-28，MJ 44 张）
+            from .review.item_frame import web_sha as _ws
+            hits = [d for d in rows if d.get("cells_sha") and _ws(d["cells_sha"]) == ps]
+            if len({d["cells_sha"] for d in hits}) == 1:
+                old = hits[-1]
+                det["basis"] = "web_sha"
         if old is None:
             return f"页状态账里没有投票时那一行（page_sha={ps[:16]}）", det
     else:
@@ -602,7 +608,7 @@ def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None)
         return "AI级排后", "ai"
     if same_char:
         return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
-    k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
+    k = {"sha": "有戳比", "web_sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
     return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")
 
 
