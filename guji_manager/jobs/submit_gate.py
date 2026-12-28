@@ -29,6 +29,8 @@ cv 要 ≥ 含模型表 ``pair_clf_wyg`` 的版本），各线拿旧 cv 标签�
 """
 from __future__ import annotations
 
+from guji_manager.waive import on as _waive_on
+
 import hashlib
 import json
 import os
@@ -470,12 +472,12 @@ def rev_anchor_check(tree, commit: str, ref: str, vol: str, spec: dict, res: Gat
         res.warnings.append(f"{vol}：册 yaml 写了 source_rev，目标 cv {ref} 不含补锚修复，问不到中心库有几条人裁没带 source_rev（没核，不拦）")
     elif n == 0:
         res.checked.append("本册人裁都带 source_rev，补锚不影响")
-    elif os.environ.get("GUJI_REV_ANCHOR_WAIVE") == "1":
-        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复（{why}），本册至少 {n} 条人裁会被页表修订闸丢（已豁免 GUJI_REV_ANCHOR_WAIVE=1）")
+    elif _waive_on("rev_anchor_waive"):
+        res.warnings.append(f"{vol}：目标 cv {ref} 不含补锚修复（{why}），本册至少 {n} 条人裁会被页表修订闸丢（已豁免 --waive rev_anchor_waive）")
     else:
         res.problems.append(f"{vol}：目标 cv {ref} 不含网站票补锚修复（{why}）：本册至少有 {n} 条人裁锚里没 source_rev（按决定表信封估的下限，闸实际丢的更多，康熙 03 估 43、实丢 185），会被页表修订闸整批丢，"
                             "单子成功但人裁不生效（12-22 康熙 03 #30766／#30778 各丢 178／185 条）。换含修复的 cv（≥ v0.12.16 或 rc/v0.12.16 补锚小版）；"
-                            "确要先跑（不看人裁结果）设 GUJI_REV_ANCHOR_WAIVE=1，别用 --no-precheck（会连别的预检一起跳过）")
+                            "确要先跑（不看人裁结果）加 --waive rev_anchor_waive=<理由> --ticket <号>，别用 --no-precheck（会连别的预检一起跳过）")
 
 
 # ---------------------------------------------------------------- 1. 语料钉

@@ -1,5 +1,6 @@
 """给已发册待审卡现算 cands/1（review/cands_attach）：池、图像分、前后文重排、缺模型退图像序、挂卡。全部自造数据，假填空模型。"""
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 from guji_manager.review import cands_attach as ca
 
@@ -72,7 +73,7 @@ def test_cands_for_cards_without_lm_stops_loudly(monkeypatch):
     import pytest
     from open_guji_cv.clustering import ctx_fill
     monkeypatch.setattr(ctx_fill, "shared", lambda: None)
-    monkeypatch.delenv("GUJI_ALLOW_NO_CTX_LM", raising=False)
+    _waive.revoke(monkeypatch, "allow_no_ctx_lm")
     with pytest.raises(ca.NoCtxModel, match="4b 填空模型没加载"):
         ca.cands_for_cards("b", [CARD], ctx=None)
 

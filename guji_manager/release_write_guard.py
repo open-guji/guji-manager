@@ -193,9 +193,9 @@ def vision_only_write_problem(p: dict) -> str | None:
     """刻形／两路盲看通道写 AI 放行事件前的总闸（用户 12-24 13:44 PST「AI 只看图认字，算不算放行的依据：不算」，GUJI-878；GM2 12-25）：
     看图、刻形、两路盲看都算只看图；事件另须有结构化 ``basis_class`` 的看图以外依据（文意／全书固定写法／整理本同字／机器首选同字…，见 ``ai_hold.basis_class_backed``），
     没有就不放、挂网站待审（落书文那边 ``vision_only_unbacked`` 本来就拦，这里让写事件也不放）。用户逐批点过头的批（汉书书名 72 格等）已写、不在此列；
-    要放行须 ``GUJI_VISION_ONLY_WRITE_OK=<理由>``。"""
-    import os
-    if os.environ.get("GUJI_VISION_ONLY_WRITE_OK"):
+    要放行须命令行 ``--waive vision_only_write_ok=<理由> --ticket <号>``。"""
+    from . import waive as _waive
+    if _waive.on("vision_only_write_ok"):
         return None
     from . import basis_class as BC                 # 叶子模块；不导入 ai_hold（会成环）。整理本／机器首选同字这里按事件自带的值核，落书文时 ai_hold 再对着现行包核一遍
     bc, ch = p.get("basis_class"), p.get("shape")

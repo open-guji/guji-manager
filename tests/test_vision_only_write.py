@@ -1,11 +1,12 @@
 """刻形／两路盲看通道：只靠看图不放（用户 12-24 13:44 PST，GUJI-878）；有 basis_class 看图以外依据才放。"""
+from guji_manager import waive as _waive
 import pytest
 from guji_manager.release_write_guard import vision_only_write_problem as f
 
 
 @pytest.fixture(autouse=True)
 def _on(monkeypatch):
-    monkeypatch.delenv("GUJI_VISION_ONLY_WRITE_OK", raising=False)
+    _waive.revoke(monkeypatch, "vision_only_write_ok")
 
 
 def test_vision_only_blocked():
@@ -23,7 +24,7 @@ def test_ref_same_needs_same_char():
 
 
 def test_env_override(monkeypatch):
-    monkeypatch.setenv("GUJI_VISION_ONLY_WRITE_OK", "理由")
+    _waive.grant(monkeypatch, "vision_only_write_ok")
     assert f({"basis": "carved_form", "shape": "堕"}) is None
 
 
