@@ -453,6 +453,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     hold_report: dict = {}
     try:
         ai_hold = B.load_ai_hold(text_id, book, old, report=hold_report)
+    except B.StopListUnreadable:           # 停落名单读不出／格式坏：直接停，不当「读不到裁定」往下走（否则停落格被当成普通格，GM4 12-28）
+        raise
     except (SystemExit, Exception):        # 没有中心库令牌／连不上
         ai_hold = None
     rulings_unread = ai_hold is None       # 读不到（含读到一半失败）≠ 这册没有裁定（后者读到空 dict，正常放行）

@@ -1079,6 +1079,10 @@ def is_variant_pair(a: str | None, b: str | None) -> bool:
         return False
 
 
+class StopListUnreadable(SystemExit):
+    """停落名单读不出／格式坏：调用方不许吞成『读不到裁定』，要直接停（GM4 12-28：读不到时失盲）。"""
+
+
 def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dict | None = None) -> dict[str, str] | None:
     """本册每格最新的定字裁定 {旧格号: 字}（中心库 text_decision，kind=confirm、cell 单位；级别 人裁（用户本人和来源不明）＞读者票＞AI（含模型写成 human 的批次，见 ``human_source``），同级取最新 ts；
     按 u 对到旧 char 的格）。读者票确认与否都算（12-22 B 项）；册按数值认：book 03／003 都读，另读 book 误写成书 ID（``ws_id``）的行，
@@ -1158,11 +1162,12 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["reader_val"] = {by_u[u]: r["value"] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "reader"}
     # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的格不按 u 套用裁定（人裁记录不动，只是换包时不带字）；整页换包本身不拦。
     # 名单读不出／格式坏，登记过的书停下（不当空名单）。
+    # 只查登记在 land_stop.BOOKS 里的书；没登记的书不查名单是有意设计（名单只对登记过的册有行，其余书整本没有停落；GM4 12-28 复核要求写明）
     from .. import land_stop as _ls
     if _ls.active() and ws_id in _ls.BOOKS.values():
         _pages, _us, _err = _ls.load()
         if _err:
-            raise SystemExit(f"✗ 换包按 u 套用裁定前核停落名单失败：{_err}；一律停下（不当空名单）")
+            raise StopListUnreadable(f"✗ 换包按 u 套用裁定前核停落名单失败：{_err}；一律停下（不当空名单）")
         # 停落判断直接按页和 u 查名单，不从裁定事件里推（GM4 12-28：脉经2 停落格没有裁定事件、包放行，被机器放行填了 16 格）
         _held_all = {u for u in by_u if u is not None and _ls.check(ws_id, book, int(str(by_u[u]).split(":")[0]), u)}
         _held = {u for u in best if u in _held_all}
