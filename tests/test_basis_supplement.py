@@ -562,3 +562,15 @@ def test_wenyi_scores_only_skips_when_pack_scores_missing_or_already_have():
 def test_wenyi_scores_only_does_not_touch_human_ruling():
     r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_wenyi_done(), _human("髙")], Ctx())
     assert r == "跳过" and plan is None
+
+
+def test_later_event_with_other_char_blocks_supplement():
+    """补记是现在时间的新事件：同格有更晚、字不同的裁定事件时不补（否则把字翻回旧字）。两条路（只补分数／整理本同字）都要挡。"""
+    later = _ai(shape="液", seq=9, level="ai")
+    later = later.model_copy(update={"ts": "2026-12-27T00:00:00Z"})
+    for row, old in ((_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), _wenyi_done()), (_row(), _ai())):
+        r, why, _, plan = one(row, [old, later], Ctx())
+        assert r == "跳过" and plan is None and "更晚" in why
+    same = _ai(shape="高", seq=9).model_copy(update={"ts": "2026-12-27T00:00:00Z"})      # 更晚但同字：不挡
+    r, why, _, plan = one(_row(), [_ai(), same], Ctx())
+    assert "更晚" not in why
