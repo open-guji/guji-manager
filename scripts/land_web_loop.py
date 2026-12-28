@@ -239,6 +239,11 @@ def settle_after(book: str, r: dict) -> dict | None:
         _bt = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "book-text"
         if _bt.is_dir() and not (os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")):
             os.environ["GUJI_BOOK_TEXT_ROOT"] = str(_bt)      # 对账要核书文跟没跟上 main 包（text_pack_gate）：快道自己的 book-text 部分克隆；没有就按「未检」不结案
+        if _bt.is_dir() and not os.environ.get("GUJI_BOOK_TEXT"):
+            os.environ["GUJI_BOOK_TEXT"] = str(_bt)           # 0.8.209 关卡新规则（GM2 dev 0055d8b5）读 GUJI_BOOK_TEXT；只在对账这一步设，不碰落票
+        _cj = ws_dir / ".central.json"
+        if not _cj.exists():                                   # 关卡新规则要 ws 骨架里有 .central.json（同 collect-all 里 db pull 带出的）；只补缺，已有不改
+            _cj.write_text(json.dumps({"ws": ws, "branch": "main"}, ensure_ascii=False), encoding="utf-8")
         st, msg = settle_step.settle_one(ws_dir)
     except (SystemExit, Exception) as e:      # 对账失败不影响落票本身，只记日志，下轮／收单再来
         st, msg = "fail", str(e)[-300:]
