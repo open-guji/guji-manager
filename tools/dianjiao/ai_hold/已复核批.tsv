@@ -111,3 +111,4 @@
 96mid1ogzk	zm-ai-confirm-20261226c	ZM	2026-12-26	殿本网站待审重判撤回：zm-ai-confirm-20261226b 里 46 格放大看图后图上像原字或看不清，恢复原字并重挂网站待审	ZM（殿本书线）	/mnt/project-files/zm/网站待审重识别-1226/87格-逐格看图三档.tsv
 96mid1ogzk	zm-ai-confirm-20261227bei	ZM	2026-12-27	殿本「卑」没有头上一点的 74 格改录「𤰞」：全书 110 格逐格放大看图，本批都没有点；没有人裁；basis_class=用户定口径，不入字形库	ZM（殿本书线）	用户 12-27 13:28 PT 项目聊天「录 「𤰞」」（cmsg_01JUhP82yGEHTLVrXYx7bgXj5VgP2ahxYg14EwdfgRgtNF）；ai-team domain/殿本/卑字按刻形-1227/
 96mid1ogzk	zm-ai-confirm-20261228m	ZM	2026-12-28	殿本「士」→「土」3 格（13 册 u1338 相土、37 册 u1911 墳土、40 册 u8055 守土者）：登记混用字组（士／土）按文意定，参校本同作「土」，逐格看原图；没有人裁；basis_class=文意，不入字形库	ZM（殿本书线）	ai-team domain/殿本/复查35格-1228/逐格-35格.tsv
+96mid1ogzk	zm-ai-confirm-20261228n	ZM	2026-12-28	殿本 30 格疑错字改正：Model 线挑出、ZM 逐格放大看图＋文意＋维基核过；用户答「都改」；basis_class=用户定口径，不入字形库	ZM（殿本书线）	用户 12-27 17:43 PT 项目聊天「都改」（cmsg_01JUhP82yGEHTLVrXYx7bgXjDhrB4ca9wrNmHpbRALFfDz）；ai-team domain/殿本/复查35格-1228/
