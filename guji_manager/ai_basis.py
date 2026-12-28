@@ -23,12 +23,14 @@ def table() -> dict:
 
 
 def mode(today: date | None = None) -> str:
-    """enforce／warn，只看配置表（不加环境开关）；warn_until 过了自动 enforce（例外默认到期从严）。"""
+    """enforce／warn，只看配置表（不加环境开关）。warn_until 是目标转拦日：到期**不自动转拦**（会把一整条线停掉），
+    只把警告升级（日志标「已过转拦日」，每日监控报条数）；转拦由新版本把 mode 改成 enforce（总管 12-28）。"""
+    return table().get("mode", "enforce")
+
+
+def overdue(today: date | None = None) -> bool:
     t = table()
-    m = t.get("mode", "enforce")
-    if m == "warn" and t.get("warn_until") and (today or date.today()).isoformat() > t["warn_until"]:
-        return "enforce"
-    return m
+    return t.get("mode") == "warn" and bool(t.get("warn_until")) and (today or date.today()).isoformat() > t["warn_until"]
 
 
 def code_of(basis) -> str | None:
@@ -75,9 +77,17 @@ def basis_problem(p: dict) -> str | None:
     elif code == "ref_same":
         if not (_one(ref) and ref == ch):
             return f"ref_same 要求 ref（{ref!r}）是单字且等于放行字「{ch}」"
+        return _pair_problem(p, code, ch, ref, mach)
     elif code == "machine_same":
         if not (_one(mach) and mach == ch):
             return f"machine_same 要求 machine（{mach!r}）是单字且等于放行字「{ch}」"
+        return _pair_problem(p, code, ch, ref, mach)
+    elif code == "revert":
+        r = p.get("revert_of")
+        if not (isinstance(r, list) and r and all(isinstance(x, str) and x for x in r)):
+            return "revert 要带 revert_of（被撤的事件号列表）"
+        if not str(p.get("revert_reason") or "").strip():
+            return "revert 要带 revert_reason（撤回理由）"
     elif code == "align_ref_same":
         if not _one(ref):
             return f"align_ref_same 的 ref 要是单个真字，现在是 {ref!r}"
@@ -102,10 +112,65 @@ def gate(p: dict, *, where: str = "") -> str | None:
         return why
     _WARNED[0] += 1
     if _WARNED[0] <= 20:                      # 批量写时别刷屏：只打前 20 条，其余只计数
-        print(f"⚠️  [ai_basis·警告档，将来会拒写] {where} {why}" + ("（此后只计数，不再逐条打印）" if _WARNED[0] == 20 else ""), file=sys.stderr)
+        print(f"⚠️  [ai_basis·警告档{'·已过转拦日，请尽快改' if overdue() else '，将来会拒写'}] {where} {why}" + ("（此后只计数，不再逐条打印）" if _WARNED[0] == 20 else ""), file=sys.stderr)
     return None
 
 
 def supplement_code(basis_class: str) -> str:
     """补依据命令（basis_supplement）写事件时，basis_class → 登记代码（说明文字放 basis_note，不放 basis）。"""
     return table()["补依据_basis_class映射"][basis_class]
+
+
+PAIR_KINDS = ("形近异义", "同义异体", "混用", "无异字", "其他")
+_RANK = ("混用", "同义异体", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
+
+
+@lru_cache(maxsize=1)
+def _registry_pairs() -> frozenset:
+    """登记表（near_registry v2.json）里所有字对（各 class）。读不到抛错。"""
+    from ._cv import near_registry_mod
+    out = set()
+    for g in json.loads(Path(near_registry_mod.DEFAULT_PATH).read_text(encoding="utf-8"))["groups"].values():
+        for k in (g.get("pairs") or {}):
+            if len(k) == 2:
+                out.add(frozenset(k))
+    return frozenset(out)
+
+
+def pair_kind(shape: str, cands) -> str:
+    """放行字 shape 对其余候选字（cands：字符串或可迭代，含整理本字／机器首选）的字对类型：写入端算、闸按登记表复算。
+    混用＝混用字组（近义混用，只按文意）；同义异体＝登记表 class=same；形近异义＝登记表里有、或易混对；其余有异字的＝其他；没有异字＝无异字。"""
+    from .ai_hold import EASY_CONFUSED_PAIRS
+    from .near_pairs import _mixed, same_class_pairs
+    others = {c for c in (cands or "") if _one(c) and c != shape}
+    if not others:
+        return "无异字"
+    same, reg = same_class_pairs(), _registry_pairs()
+    kinds = set()
+    for o in others:
+        pr = frozenset((shape, o))
+        if _mixed(pr):
+            kinds.add("混用")
+        elif pr in same:
+            kinds.add("同义异体")
+        elif pr in EASY_CONFUSED_PAIRS or pr in reg:
+            kinds.add("形近异义")
+        else:
+            kinds.add("其他")
+    return next(k for k in _RANK if k in kinds)
+
+
+def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
+    claimed = p.get("pair_kind")
+    if claimed not in PAIR_KINDS:
+        return f"{code} 要带 pair_kind（{'、'.join(PAIR_KINDS)}），现在是 {claimed!r}"
+    pool = str(p.get("cand") or "") + str(ref or "") + str(mach or "")
+    try:
+        real = pair_kind(ch, pool)
+    except Exception as e:       # 登记表读不到：不知道字对类型→从严
+        return f"{code} 的字对类型核不了（登记表读不到：{type(e).__name__}），不放"
+    if real != claimed:
+        return f"{code} 的 pair_kind 自报「{claimed}」与登记表复算「{real}」不符"
+    if real in ("同义异体", "其他", "混用"):
+        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、其他类型要另有依据、混用字组按文意规则走）"
+    return None
