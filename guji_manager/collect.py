@@ -704,6 +704,9 @@ def _ref_state(book: str, vol: str):
                     rec = None
             if rec:
                 dg = rec.get("digests")
+                if dg and any(v is None for v in dg.values()):      # 部分存包：有的步没进包，摘要写了 None＝没核，从严
+                    out = ("strict", None, None)
+                    break
                 if not dg:
                     out = ("old", None, None) if _ver(rec.get("manager_version")) < REF_DIGEST_FROM else ("strict", None, None)
                 else:
