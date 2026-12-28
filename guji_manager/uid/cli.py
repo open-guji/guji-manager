@@ -747,6 +747,8 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
         probs.append(f"u{u} 已并入 u{ret[u]['into']}，要先确认不是同一格；复活只收 gone 的")
     elif unmerge:
         # 撤并入（12-28 脉经 3、5 册：并入的号书文还在用）：只收 into 的号，且书文里这个号正挂在这一格，写明点名
+        if not (why or "").strip():
+            probs.append("--unmerge 要写 --why（出处）")
         if "into" not in ret[u]:
             probs.append(f"u{u} 不是并入的号（--unmerge 只收并入的）")
         if bt_u2a is None or bt_u2a.get(int(u)) != (cell[len(led.book) + 1:] if cell.startswith(led.book + ":") else cell):

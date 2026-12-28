@@ -26,3 +26,25 @@ def test_unmerge_rejects(tmp_path):
     assert revive_line(led, 15530, "14:9:21", unmerge=True, bt_u2a={})[1]             # 书文不在用
     assert revive_line(led, 15530, "14:9:21", unmerge=True, bt_u2a={15530: "14:9:22"})[1]
     assert revive_line(led, 15530, "14:9:20", unmerge=True, bt_u2a={15530: "14:9:20"})[1]   # 现行已有别的号占着
+
+
+def test_unmerge_rejects_gone_number(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 14, "S1", {f"{B}:14:9:20": 2357, f"{B}:14:9:21": 15530}, boxes={f"{B}:14:9:21": [10, 20, 30, 40]}),
+                make_line(B, 14, "S2", {f"{B}:14:9:20": 2357}, lineage=[{"u": 15530, "gone": True}])])
+    probs = revive_line(led, 15530, "14:9:21", why="x", unmerge=True, bt_u2a={15530: "14:9:21"})[1]
+    assert any("不是并入的号" in p for p in probs)
+
+
+def test_unmerge_rejects_without_old_box(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 14, "S1", {f"{B}:14:9:20": 2357, f"{B}:14:9:21": 15530}),            # 没记框
+                make_line(B, 14, "S2", {f"{B}:14:9:20": 2357}, lineage=[{"u": 15530, "into": 2357}])])
+    d, probs = revive_line(led, 15530, "14:9:21", why="x", unmerge=True, bt_u2a={15530: "14:9:21"})
+    assert d is None and any("旧框" in p for p in probs)
+
+
+def test_unmerge_rejects_without_why(tmp_path):
+    led = _led(tmp_path)
+    d, probs = revive_line(led, 15530, "14:9:21", unmerge=True, bt_u2a={15530: "14:9:21"})
+    assert d is None and any("--why" in p for p in probs)
