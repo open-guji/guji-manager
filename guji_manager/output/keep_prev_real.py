@@ -16,7 +16,7 @@ def _cells(doc: dict):
                 yield pg, col, c
 
 
-def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozenset(), allowed_us=frozenset(), fig_doc: dict | None = None, mismatch_out: list | None = None) -> list[dict]:
+def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozenset(), allowed_us=frozenset(), fig_doc: dict | None = None, mismatch_out: list | None = None, no_u_out: list | None = None) -> list[dict]:
     """就地改 ``char_doc``；返回 [{a, u, old, new}]（new 是改前的新结果：'□'、'□[图]' 等）。"""
     if not prev_char:
         return []
@@ -33,7 +33,13 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
         u = c.get("u")
         if c.get("a") in allowed_cells or (u is not None and int(u) in allowed_us):
             continue
-        old = by_u.get(int(u)) if u is not None and by_u else (by_a.get(c.get("a")) if u is None else None)
+        if u is not None and not by_u:      # 书文整册没有 u、包里格有 u：不回写，列单并提示先补 u（GM3 12-28）
+            old = by_a.get(c.get("a"))
+            if old is not None and not is_real_char(c.get("c")) or (old is not None and (c.get("fig") is not None or c.get("unk") is not None)):
+                if no_u_out is not None:
+                    no_u_out.append({"a": c.get("a"), "u": u, "old": old})
+            continue
+        old = by_u.get(int(u)) if u is not None else by_a.get(c.get("a"))
         if old is None:
             continue
         new = c.get("c")
@@ -64,3 +70,15 @@ def is_structural_desc(text: str) -> bool:
     由读名单一侧（figures.described）保证，这里只滤掉不像部件描述的备注，免得单列清单里一堆假的。"""
     t = str(text or "")
     return any(ch in _IDS for ch in t) or any(w in t for w in _STRUCT)
+
+
+def blank_ok_us(book, vol: str, reason: str) -> set[int]:
+    """``--waive swap_blank_ok="书:册:u=依据;…"`` 里属于本书本册的 u（各册 u 会重号，只写 u 的行在导出里不放行；GM4 12-28）。"""
+    out: set[int] = set()
+    for part in str(reason or "").split(";"):
+        k, _, why = part.partition("=")
+        bits = [x.strip() for x in k.split(":")]
+        if len(bits) == 3 and why.strip() and bits[2].lstrip("uU").isdigit() \
+                and bits[0] in ({str(book)} if isinstance(book, str) else {str(x) for x in book}) and bits[1].lstrip("0") == str(vol).lstrip("0"):
+            out.add(int(bits[2].lstrip("uU")))
+    return out

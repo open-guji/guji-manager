@@ -87,3 +87,24 @@ def test_gm4_shifted_cut_counterexample():
     cs = n["pages"][0]["columns"][0]["cells"]
     assert [c["c"] for c in cs] == ["乙", "□"]
     assert mm == [{"a": "25:3:5", "u": 500, "prev_a": "25:3:4", "old": "甲"}]
+
+
+def test_prev_without_u_and_pack_with_u_not_written():
+    prev = _doc([{"a": "25:3:4", "c": "甲"}])
+    n = _doc([{"a": "25:3:4", "u": 500, "c": "□"}])
+    nu = []
+    assert keep_prev_real(n, prev, no_u_out=nu) == []
+    assert nu == [{"a": "25:3:4", "u": 500, "old": "甲"}] and n["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+
+
+def test_blank_ok_key_is_book_vol_u():
+    from guji_manager.output.keep_prev_real import blank_ok_us
+    r = "史記:38:26833=看过图;史記:37:99=别册;10523=只写u不放行"
+    assert blank_ok_us("史記", "038", r) == {26833}
+    assert blank_ok_us("史記", "37", r) == {99}
+    assert blank_ok_us("脉经", "38", r) == set()
+
+
+def test_blank_ok_accepts_ws_or_book_set():
+    from guji_manager.output.keep_prev_real import blank_ok_us
+    assert blank_ok_us({"史記", "988g3f0wsu"}, "038", "988g3f0wsu:38:5=ok") == {5}
