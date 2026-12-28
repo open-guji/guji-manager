@@ -14,6 +14,8 @@ MIN_SIDE = 12          # 短边像素（账内极小框格 <12 的 121 格里绝
 MIN_INK = 0.06         # 框内墨占比
 BAND_W = 100           # 页边线带：宽 ≥ 此值、高 ≤ BAND_H，且贴近页顶／页底
 BAND_H = 25
+WIDE_MIN_W = 150       # 宽扁提醒：同 seg_check JZFLAT 的数值（只提醒不拦，12-28 殿本 21:225:1:2 整格装两个夹注字被补成 2a/2b）
+WIDE_ASPECT = 1.5
 
 
 def enabled() -> bool:
@@ -33,4 +35,15 @@ def check(box, ink, page_h=None, in_pack=True) -> str | None:
         return f"框是页边线带（{w}×{h} 在 y={y}）"
     if ink is not None and ink < MIN_INK:
         return f"框内几乎没墨（{ink:.3f}<{MIN_INK}）"
+    return None
+
+
+def warn(box) -> str | None:
+    """补格时的**提醒**（不拦截，check 才拦）：框宽扁（宽≥150 且 宽/高≥1.5，数值同 seg_check JZFLAT）＝可能是两个夹注字并成一格，
+    补格前看图、要拆就先改切分。返回提醒原因或 None。要新阈值或硬拦，找 CV 定。"""
+    if not box or not enabled():
+        return None
+    _, _, w, h = box
+    if h > 0 and w >= WIDE_MIN_W and w / h >= WIDE_ASPECT:
+        return f"框宽扁（{w}×{h}，宽/高={w / h:.2f}），疑夹注两字并成一格，补格前看图"
     return None

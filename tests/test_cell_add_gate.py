@@ -16,3 +16,13 @@ def test_flat_char_midpage_ok_and_switch_off(monkeypatch):
     assert G.check([100, 1200, 180, 20], 0.5, 2800) is None          # 页中的「一」不挡
     monkeypatch.setenv("GUJI_CELL_ADD_GATE", "0")
     assert G.check(None, 0.0) is None
+
+
+def test_warn_wide_box_is_reminder_not_block():
+    """宽扁框只提醒（殿本 21:225:1:2 整格 190×103 装两个夹注字）：check 仍放行，warn 给出原因；正常字框不提醒。"""
+    box = [0, 0, 190, 103]
+    assert G.check(box, 0.35) is None
+    assert "宽扁" in G.warn(box)
+    assert G.warn([0, 0, 126, 120]) is None
+    assert G.warn([0, 0, 149, 90]) is None
+    assert G.warn(None) is None
