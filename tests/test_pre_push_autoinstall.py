@@ -7,6 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _load_hook_fn():
+    # 按文件路径加载：并行／同名 tests 包（cv 也有 tests）时 `from tests.conftest` 会取错
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_gm_tests_conftest", ROOT / "tests" / "conftest.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m._ensure_pre_push_hook
+
+
 def _repo(tmp_path):
     r = tmp_path / "r"
     (r / "scripts").mkdir(parents=True)
@@ -16,7 +25,7 @@ def _repo(tmp_path):
 
 
 def test_installs_when_missing_and_keeps_personal_hook(tmp_path):
-    from tests.conftest import _ensure_pre_push_hook
+    _ensure_pre_push_hook = _load_hook_fn()
     r = _repo(tmp_path)
     hook = r / ".git" / "hooks" / "pre-push"
     assert not hook.exists()
@@ -28,7 +37,7 @@ def test_installs_when_missing_and_keeps_personal_hook(tmp_path):
 
 
 def test_respects_core_hooks_path(tmp_path):
-    from tests.conftest import _ensure_pre_push_hook
+    _ensure_pre_push_hook = _load_hook_fn()
     r = _repo(tmp_path)
     subprocess.run(["git", "-C", str(r), "config", "core.hooksPath", str(tmp_path / "elsewhere")], check=True)
     _ensure_pre_push_hook(str(r))
