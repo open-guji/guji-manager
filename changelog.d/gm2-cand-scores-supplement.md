@@ -1,0 +1,1 @@
+- 补依据命令（basis_supplement）写 ref_same／machine_same 事件时，把现行包机器候选分数一并写进载荷 cand_scores（ai_hold.pack_candidate_scores）；闸按分差判候选竞争，带 cand 却没有 cand_scores 的事件强制后不放，所以写入端必须带（GM2 12-28）。
