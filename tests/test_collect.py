@@ -1387,13 +1387,15 @@ def test_ref_cover_rebind_selfcheck_ignores_stale_label_but_blocks_missing_chars
 
 
 def test_ref_cover_reconcile_log_after_kill(tmp_path):
-    """登记替换后、done 行前被杀：重跑按登记实况补 done；登记没换成的不补。"""
+    """被杀后的记录对账：pending 无 done 且登记已换成新标签→补 done；登记没换→不补 done，标 aborted；已闭合的不重复；同册后来有 done 的旧 pending 标 aborted。"""
     import json
     from guji_manager.ref_cover_selfcheck import reconcile_log
     log = tmp_path / "l.jsonl"
-    p = lambda i, v, new: {"id": i, "state": "pending", "at": "t", "ws": "w", "vol": v, "old": "a", "new": new, "sig": "s"}  # noqa: E731
-    log.write_text("\n".join(json.dumps(x) for x in [p("1", "1", "a2"), p("2", "2", "b2")]) + "\n", encoding="utf-8")
-    doc = {"books": {"w": {"packs": {"1": {"label": "a2", "sig": "s"}, "2": {"label": "b", "sig": "s"}}}}}
-    assert reconcile_log(doc, log, "T2") == 1
-    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
-    assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0
+    p = lambda i, v, new, st="pending": {"id": i, "state": st, "at": "t", "ws": "w", "vol": v, "old": "a", "new": new, "sig": "s"}  # noqa: E731
+    log.write_text("\n".join(json.dumps(x) for x in [p("1", "1", "a2"), p("2", "2", "b2"),
+                                                    p("3", "3", "c2"), p("4", "3", "c3"), p("4", "3", "c3", "done")]) + "\n", encoding="utf-8")
+    doc = {"books": {"w": {"packs": {"1": {"label": "a2", "sig": "s"}, "2": {"label": "b", "sig": "s"}, "3": {"label": "c3", "sig": "s"}}}}}
+    assert reconcile_log(doc, log, "T2") == 3
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()][5:]
+    assert [(r["id"], r["state"]) for r in rows] == [("1", "done"), ("2", "aborted"), ("3", "aborted")]
+    assert reconcile_log(doc, log, "T3") == 0          # 已闭合的不再补

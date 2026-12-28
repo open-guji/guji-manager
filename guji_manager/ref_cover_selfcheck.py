@@ -114,18 +114,27 @@ def _log(log_path: Path, rows: list[dict]) -> None:
 
 
 def reconcile_log(doc: dict, log_path: Path, now: str) -> int:
-    """上次在「登记已替换、done 行未写」时被杀：记录里有 pending 没有对应 done，且登记现在的标签就是 pending 的新标签 → 补写 done（at 用补写时刻，note 标补齐）。
-    登记标签不是 pending 的新标签（替换没成功）→ 不补，留着 pending 供人看。返回补了几行。"""
+    """上次被杀后的记录对账：每个没有 done／aborted 的 pending 行——
+    登记现在的标签就是它的新标签 → 补写 done（note 标补齐）；登记标签对不上（替换没成功），或同册后来已有 done → 标 aborted（不再悬着）。
+    返回补写的行数（done＋aborted）。"""
     if not log_path.exists():
         return 0
     rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    done = {r.get("id") for r in rows if r.get("state") == "done"}
+    closed = {r.get("id") for r in rows if r.get("state") in ("done", "aborted")}
+    later_done = {}
+    for r in rows:
+        if r.get("state") == "done":
+            later_done.setdefault((r["ws"], r["vol"]), []).append(r["id"])
     fix = []
     for r in rows:
-        if r.get("state") == "pending" and r["id"] not in done:
-            pk = ((doc["books"].get(r["ws"]) or {}).get("packs") or {}).get(r["vol"]) or {}
-            if pk.get("label") == r["new"]:
-                fix.append({**r, "state": "done", "at": now, "note": "重跑时按登记实况补齐"})
+        if r.get("state") != "pending" or r["id"] in closed:
+            continue
+        pk = ((doc["books"].get(r["ws"]) or {}).get("packs") or {}).get(r["vol"]) or {}
+        newer_done = any(i > r["id"] for i in later_done.get((r["ws"], r["vol"]), []))
+        if pk.get("label") == r["new"]:
+            fix.append({**r, "state": "done", "at": now, "note": "重跑时按登记实况补齐"})
+        elif newer_done or pk.get("label") != r["new"]:
+            fix.append({**r, "state": "aborted", "at": now, "note": "登记没换成" if not newer_done else "同册后来已有 done"})
     _log(log_path, fix)
     return len(fix)
 
