@@ -89,3 +89,24 @@ def test_renumber_progress_apply_checks_lock(env, tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         R.main(["--text", "96mid1ogzk", "--to-width", "2", "--progress", "--apply"])
     assert e.value.code == 75
+
+
+def test_web_backfill_write_checks_lock_dry_run_does_not(monkeypatch):
+    """uid web-backfill：--write 过写库锁（别人持锁退出码 75，不连库）；不带 --write 不查锁。"""
+    import argparse
+    import pytest
+    from guji_manager import cli_db, write_lock as W
+    from guji_manager.uid import cli as U
+    calls = []
+    monkeypatch.setattr(cli_db, "_write_lock_guard", lambda ws, act, dry: (calls.append((ws, act, dry)), (_ for _ in ()).throw(SystemExit(75)))[1])
+    import guji_manager.datastore.connect as C
+    monkeypatch.setattr(C, "connect", lambda **k: (_ for _ in ()).throw(AssertionError("被锁时不该连库")))
+    a = argparse.Namespace(write=True, ws="988g3f0wsu", book="x", branch=None, site_book="s", site_vol="v", out="/tmp/x")
+    with pytest.raises(SystemExit) as e:
+        U.cmd_web_backfill(a)
+    assert e.value.code == 75 and calls == [("988g3f0wsu", "ops", False)]
+    a.write = False
+    monkeypatch.setattr(C, "connect", lambda **k: (_ for _ in ()).throw(RuntimeError("到连库了")))
+    with pytest.raises(RuntimeError):
+        U.cmd_web_backfill(a)
+    assert len(calls) == 1

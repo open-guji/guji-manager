@@ -1629,6 +1629,9 @@ def cmd_web_backfill(a) -> None:
     from .. import u_web_backfill as B
     from ..charnorm import load_norm
     from ..datastore.connect import connect
+    if a.write:        # 改网站票挂在哪一格（直连中心库写 web_inbox），和收单同时跑会落错格：同一把写库锁（别人持锁退出码 75；只干跑不查，12-28）
+        from ..cli_db import _write_lock_guard
+        _write_lock_guard(a.ws, "ops", False)
     conn = connect(branch=a.branch)
     try:
         led = B.load_ledger(conn, a.ws, a.book)
