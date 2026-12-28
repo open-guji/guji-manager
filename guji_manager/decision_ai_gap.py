@@ -339,8 +339,12 @@ def census_winner(rs: list[dict]) -> dict:
         if t != "本人" and x.get("value") in own_vals:
             t = "本人"
         return (_TIER_RANK.get(t, 0), _eff_ts(x))
-    live = [x for x in rs if x.get("consumed_ver") != "superseded"] or rs
-    return max(live, key=rank)
+    # 已 superseded 的旧票不参与——但只有「后面确有更晚的未标行」时才算被取代；整批误标（CV0 12-13 consumed-sweep --legacy：最新人裁全被标 superseded、
+    # 后面没有更晚的票）的行仍然参与，否则会拿更老的票当最新（GM4 12-28 344 格）。
+    live = [x for x in rs if x.get("consumed_ver") != "superseded"]
+    latest_live = max((_eff_ts(x) for x in live), default="")
+    live += [x for x in rs if x.get("consumed_ver") == "superseded" and _eff_ts(x) > latest_live]
+    return max(live or rs, key=rank)
 
 
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:

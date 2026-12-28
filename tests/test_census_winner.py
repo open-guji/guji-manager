@@ -30,3 +30,11 @@ def test_web_vote_uses_vote_ts():
     a = {**_r("sheldon", "2026-12-05T06:54:07Z", "一"), "extra": {"vote_ts": "2026-11-10T06:17:32Z"}}
     b = _r("sheldon", "2026-12-01T00:00:00Z", "舉")
     assert census_winner([a, b])["value"] == "舉"
+
+
+def test_superseded_latest_without_later_live_row_still_counts():
+    old = _r("sheldon", "2026-10-01T00:00:00Z", "甲")
+    new_sup = {**_r("sheldon", "2026-11-01T00:00:00Z", "乙"), "consumed_ver": "superseded"}
+    assert census_winner([old, new_sup])["value"] == "乙"      # 整批误标：后面没有更晚的票，不能退回老票
+    later = _r("sheldon", "2026-12-01T00:00:00Z", "丙")
+    assert census_winner([old, new_sup, later])["value"] == "丙"
