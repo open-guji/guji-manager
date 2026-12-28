@@ -19,7 +19,7 @@ from pathlib import Path
 
 # 钉的解析与改名表挪到了 datastore/shared_pins.py（12-07 拆 workcopy↔ops 环）；旧名照旧从这里可用
 from ..datastore.shared_pins import (  # noqa: F401
-    _REF, GROUP_DIR, RENAMED, config_refs, parse_ref, rename_warning, version_file,
+    _REF, GROUP_DIR, RENAMED, config_refs, model_refs, models_dir, parse_ref, rename_warning, version_file,
 )
 
 GROUP_PREFIX = "group-"
@@ -116,3 +116,60 @@ def publish(src, conn, name: str, src_yaml: Path | str, *, note: str = "", actor
     if dry_run:
         f.unlink(missing_ok=True)
     return {"group": name, "version": n, "ref": f"{name}@{n}", "file": str(f), "push": rep}
+
+
+#: 组共用模型里许放的目录：与书无关的那些；``book_prompt.json``、``pair_clf.json`` 是各书自己的，放进来会被别的书误用
+MODEL_PREFIXES = ("config/groups/l2model/", "config/groups/ids/", "config/groups/family/")
+
+
+def model_versions(root: Path | str) -> list[int]:
+    d = Path(root) / GROUP_DIR / "models"
+    return sorted(int(m.group(1)) for f in (d.iterdir() if d.is_dir() else ()) if (m := re.fullmatch(r"v(\d+)", f.name)) and f.is_dir())
+
+
+def build_models(name: str, src_dir: Path | str, base_ws: Path | str, files: list[str]) -> Path:
+    """出一套组共用模型 ``config/group/models/v<N>``：从 ``src_dir``（一本书的数据目录）照原路径逐字节拷 ``files``。
+    版本号与组配置 ``v<N>.yaml`` 各走各的；书要在 ``groups.model`` 写 ``<组>@<N>`` 才用上，出新版不牵连任何书。"""
+    from .._cv import central_data_dir, central_marker
+    _refuse_renamed(name)
+    ws, src_dir = GROUP_PREFIX + name, Path(src_dir)
+    m = central_marker(Path(base_ws)) or {}
+    if m.get("ws") != ws:
+        raise SystemExit(f"{base_ws} 不是 {ws} 工作区")
+    if not files:
+        raise SystemExit("没给要放的文件")
+    for rel in files:
+        if ".." in Path(rel).parts or not rel.startswith(MODEL_PREFIXES):
+            raise SystemExit(f"组共用模型只收 {'、'.join(MODEL_PREFIXES)} 下的文件，收到 {rel}（各书自己的配置留在书里）")
+        if not (src_dir / rel).is_file():
+            raise SystemExit(f"{src_dir} 里没有 {rel}")
+    data = central_data_dir(ws, str(m.get("branch") or "main"))
+    have = model_versions(data)
+    dst = models_dir(data, have[-1] + 1 if have else 1)
+    for rel in dict.fromkeys(files):
+        f = dst / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes((src_dir / rel).read_bytes())
+    return dst
+
+
+def publish_models(src, conn, name: str, src_dir: Path | str, files: list[str], *, actor: str | None = None,
+                   branch: str = "main", dry_run: bool = False) -> dict:
+    """``guji config-group publish-models``：拉 ``group-<组>`` → 出新一套 → 推（升级脚本身份，已有版本不可改）。"""
+    import shutil
+
+    from .._cv import _db_manifest, workcopy_pull as pull, workcopy_push as push
+    _refuse_renamed(name)
+    ws = workdir(name, branch)
+    if _db_manifest(src, GROUP_PREFIX + name):
+        pull(src, ws, force=True)
+    d = build_models(name, src_dir, ws, files)
+    try:
+        rep = push(conn, ws, actor=actor, shared_writer=True, dry_run=dry_run)
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    if dry_run:
+        shutil.rmtree(d, ignore_errors=True)
+    n = int(d.name[1:])
+    return {"group": name, "version": n, "ref": f"{name}@{n}", "dir": str(d), "files": len(files), "push": rep}

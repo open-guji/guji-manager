@@ -65,6 +65,52 @@ def test_origin_top_layer_wins_and_keeps_what_it_covered():
     assert NP.lost_by_override(ly, "s", "k") == ["s.k：系列 写了 2，被 书 整个盖掉"]
 
 
+def test_origin_list_delta_adds_on_lower_layer_and_loses_nothing():
+    ly = [("系列", {"s": {"k": ["shi", "ry"]}}), ("书", {"s": {"k": {"+": ["rr", "ry"]}}}), ("册", {"s": {"k": {"-": ["shi"]}}})]
+    assert NP.origin(ly, "s", "k") == (["ry", "rr"], "系列＋书＋册", [])
+    assert NP.lost_by_override(ly, "s", "k") == []
+    # 加减写法叠在整份抄之上：抄漏的那层照样报
+    ly = [("系列", {"s": {"k": ["shi", "ry"]}}), ("书", {"s": {"k": ["shi"]}}), ("册", {"s": {"k": {"+": ["rr"]}}})]
+    assert NP.origin(ly, "s", "k") == (["shi", "rr"], "书＋册", [("系列", ["shi", "ry"])])
+    assert NP.lost_by_override(ly, "s", "k") == ["s.k：系列 写了 ry，被 书＋册 整个盖掉"]
+
+
+def test_list_delta_same_as_cv_merge():
+    from guji_manager._cv import book_config_mod as BC
+    if not hasattr(BC, "apply_list_delta"):
+        pytest.skip("本机 cv 还没有列表加减写法")
+    below, d = ["a", "b", "c"], {"+": ["d", "a"], "-": ["b"]}
+    assert NP.is_list_delta(d) and BC.is_list_delta(d)
+    assert NP.origin([("系列", {"s": {"k": below}}), ("书", {"s": {"k": d}})], "s", "k")[0] == BC.merge({"params": {"s": {"k": below}}}, {"params": {"s": {"k": d}}})["params"]["s"]["k"]
+
+
+def test_snapshot_pulls_named_group_models_only(tmp_path):
+    """书点了名才从组里取共用模型；没点名连查都不查。"""
+    from guji_manager._cv import book_config_mod as BC
+    if not hasattr(BC, "group_model_refs"):
+        pytest.skip("本机 cv 还没有组共用模型")
+    rel = "config/group/models/v2/config/groups/l2model/jys.json"
+
+    def run(defaults, home):
+        base = _fake({"config/book_defaults.yaml": defaults}, {"01": "params: {}\n"},
+                     {("group-demo", "config/group/v3.yaml"): GROUP, ("group-demo", rel): '{"a": 1}'})
+        asked = []
+
+        def q(sql, params):
+            if "src_path like ?" in sql:
+                asked.append(params)
+                return [(rel, 8, None)]
+            return base(sql, params)
+        NP.central_snapshot(WS, home, query=q)
+        return asked, home / "main" / ".borrowed" / "group-demo" / rel
+    asked, f = run(DEFAULTS, tmp_path / "a")
+    assert not asked and not f.exists()
+    asked, f = run(DEFAULTS.replace("{config: demo@3}", "{config: demo@3, model: [demo@2]}"), tmp_path / "b")
+    assert asked == [["group-demo", "config/group/models/v2/%"]] and f.read_text(encoding="utf-8") == '{"a": 1}'
+    with NP.book_env(tmp_path / "b", WS):
+        assert NP.find_file("config/groups/l2model/jys.json") == ("系列", str(f))
+
+
 def test_origin_null_deletes_lower_layer_and_missing_is_unset():
     ly = [("系列", {"s": {"k": 1}}), ("书", {"s": {"k": None}})]
     val, src, under = NP.origin(ly, "s", "k")

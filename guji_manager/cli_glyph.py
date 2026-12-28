@@ -355,13 +355,18 @@ def cmd_pua_table(args) -> None:
 
 
 def cmd_group(args) -> None:
-    """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
+    """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N>，publish-models 出一套组共用模型；
+    都推进中心库（升级脚本身份，旧版本不覆盖）。"""
     import os
 
     from .datastore.connect import branch_conn as _pg_conn
     from .ops import group_config as gc
     actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
     from ._cv import WorkerSource
+    if args.action == "publish-models":
+        with _pg_conn() as conn:
+            cli_v2._out(gc.publish_models(WorkerSource(), conn, args.name, args.src, args.file, actor=actor, dry_run=args.dry_run))
+        return
     with _pg_conn() as conn:
         cli_v2._out(gc.publish(WorkerSource(), conn, args.name, args.src, note=args.note, actor=actor,
                                dry_run=args.dry_run))
@@ -578,10 +583,11 @@ def add_parser(sub) -> None:
     p.add_argument("--from", dest="src", required=True, help="码表 jsonl（一行一码，键 code）")
     p.add_argument("--note", default="", help="写进版本清单的备注")
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
-    p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>（只读、不覆盖；cv 组层）")
-    p.add_argument("action", choices=["publish"])
+    p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>；publish-models 出一套组共用模型（只读、不覆盖；cv 组层）")
+    p.add_argument("action", choices=["publish", "publish-models"])
     p.add_argument("name", help="组名，如 wenyuange、wuyingdian（旧名 wyg、wyd 已改名，拒出新版）")
-    p.add_argument("--from", dest="src", required=True, help="组配置 yaml（形状同 book_defaults.yaml，可带 meta:）")
+    p.add_argument("--from", dest="src", required=True, help="publish：组配置 yaml（形状同 book_defaults.yaml，不带 meta:）；publish-models：来源书的数据目录")
+    p.add_argument("--file", action="append", default=[], metavar="路径", help="publish-models：要放的文件，如 config/groups/l2model/jys.json（可多次）")
     p.add_argument("--note", default="", help="写进 meta 的备注")
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
     p = sub.add_parser("rekey-cells", help="[v2] 换图源后按格级对照表改键：字形库、L2 表、金标/回放集、模板库出处（GUJI-748）")

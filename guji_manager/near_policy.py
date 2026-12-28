@@ -40,7 +40,7 @@ def _query() -> Callable:
 
 def central_snapshot(ws: str, home: Path, vol: str | None = None, query: Callable | None = None) -> str:
     """把 ``ws`` 与形近字有关的配置从中心库只读拉进 ``home``（布局同 ``GUJI_DATA_HOME``）→ 用的册号。不碰本机真在整理的那份。
-    只拉现行机器会拉到的东西：配置组只取它钉的那一版 yaml（``guji db pull`` 也只拉 ``config/group/``，组里的模型文件到不了本机）。"""
+    只拉现行机器会拉到的东西：配置组只取它钉的那一版 yaml，加书在 ``groups.model`` 里点了名的那套共用模型。"""
     q = query or _query()
     d, w = Path(home) / "main" / ws, Path(home) / "ws" / ws
     for x in (d / "config", d / "books", w):
@@ -62,7 +62,14 @@ def central_snapshot(ws: str, home: Path, vol: str | None = None, query: Callabl
         raise KeyError(f"中心库里没有 {ws} 的册 {vol}")
     (d / "books" / f"{vol}.yaml").write_text(raw[0][0], encoding="utf-8")
     from ._cv import book_config_mod as BC
-    ref = BC.book_groups(BC.load_defaults(d / "books" / "_.yaml"))["config"]
+    dft = BC.load_defaults(d / "books" / "_.yaml")
+    ref = BC.book_groups(dft)["config"]
+    for name, ver in getattr(BC, "group_model_refs", lambda _d: [])(dft):          # 点了名的组共用模型（cv 12-28 起；旧 cv 没有这层）
+        pre = f"config/group/models/v{ver}/"
+        for path, size, r2 in q("select src_path, bytes, body_r2 from files where ws=? and src_path like ?", [f"group-{name}", pre + "%"]):
+            f = Path(home) / "main" / ".borrowed" / f"group-{name}" / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("{}" if r2 or size > BIG else q("select raw from files where ws=? and src_path=?", [f"group-{name}", path])[0][0], encoding="utf-8")
     if ref:
         name, ver = ref
         rel = f"config/group/v{ver}.yaml"
@@ -90,6 +97,21 @@ def book_env(home: Path, ws: str):
 
 # ---------------------------------------------------------------- 出处
 
+#: 列表参数的加减写法 ``{"+": [甲], "-": [乙]}``（cv ``book_config.LIST_ADD／LIST_DROP``，12-28）：在下层列表上加减，不整个盖
+LIST_ADD, LIST_DROP = "+", "-"
+
+
+def is_list_delta(v) -> bool:
+    """与 cv ``book_config.is_list_delta`` 同口径；这里自带一份，旧 cv 没有那个名字时解析器照样能用。"""
+    return isinstance(v, dict) and bool(v) and set(v) <= {LIST_ADD, LIST_DROP}
+
+
+def apply_delta(below, delta: dict) -> list:
+    """先去后加、已有的不重复加；下层没有的项照减不误（合不合法由 cv 合并时报错，这里只解释）。"""
+    out = [x for x in below if x not in (delta.get(LIST_DROP) or ())]
+    return out + [x for x in delta.get(LIST_ADD) or () if x not in out]
+
+
 def param_layers(book_yaml: Path, ws_dir: Path | None = None) -> tuple[list[tuple[str, dict]], list[str]]:
     """→ ([(层名, 该层 params，收尾步新旧名已并认)] 低→高, 提示)。套书缺省只在本机有书仓 ``code/defaults.yaml`` 时读得到，读不到写进提示。"""
     from ._cv import book_config_mod as BC, fold_admit_params
@@ -108,6 +130,7 @@ def param_layers(book_yaml: Path, ws_dir: Path | None = None) -> tuple[list[tupl
 
 def origin(layers: list[tuple[str, dict]], *path: str) -> tuple[object, str | None, list[tuple[str, object]]]:
     """``params`` 里一个键的生效值、来自哪层、被它盖掉的下层值 [(层, 值)]。没有哪层写过 → (``_UNSET``, None, [])。
+    加减写法不算盖：值在下层列表上加减，来自哪层写成「下层＋本层」。
     叠法同 cv ``book_config.merge``：映射逐键叠、列表与标量整个盖、写 null＝删下层；套书缺省那层例外，上层写了同名字段就整个字段盖掉。"""
     val: object = _UNSET
     src: str | None = None
@@ -127,6 +150,9 @@ def origin(layers: list[tuple[str, dict]], *path: str) -> tuple[object, str | No
             if src == SET_LAYER and len(path) > 2 and isinstance(fld, dict) and path[1] in fld:
                 under.append((src, val))
                 val, src = _UNSET, None
+            continue
+        if is_list_delta(cur) and isinstance(val, (list, tuple)):
+            val, src = apply_delta(val, cur), f"{src}＋{name}"
             continue
         if src is not None:
             under.append((src, val))
