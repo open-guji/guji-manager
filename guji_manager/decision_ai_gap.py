@@ -310,15 +310,34 @@ ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
 _TIER_RANK = {"本人": 2, "不明": 1, "模型": 0}
 
 
+def _eff_ts(x: dict) -> str:
+    """网站票的时间用 extra.vote_ts（ts 可能是收单时间，ZM 12-28）；没有就用 ts。"""
+    ex = x.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except Exception:  # noqa: BLE001
+            ex = None
+    return str((ex or {}).get("vote_ts") or x.get("ts"))
+
+
 def census_winner(rs: list[dict]) -> dict:
-    """同格多条人裁取哪条：来源不明的票不能盖过用户本人的票（ZM 12-28）——先按来源档（本人＞不明＞模型），同档取最新 ts。"""
+    """同格多条人裁取哪条（ZM 12-28）：
+    ① 已 superseded 的旧票不参与（旧号错位票被改回行取代）；
+    ② 来源不明的票不盖本人票：先按来源档（本人＞不明＞模型）；但「不明」行的字若和该格某条本人票（含已 superseded 的原票）同字，
+       说明它是本人票的代收／重落副本（误字确认页、网站最后一票），算本人；
+    ③ 同档取最晚（网站票按 vote_ts）。"""
+    def tier(x):
+        t = human_tier(x)
+        return "本人" if t != "本人" and x.get("submitted_by") in ANON_ALLOW else t
+    own_vals = {x.get("value") for x in rs if tier(x) == "本人"}
 
     def rank(x):
-        t = human_tier(x)
-        if t != "本人" and x.get("submitted_by") in ANON_ALLOW:      # 站点上用户本人的匿名号白名单（anon:sheldon 等）算本人
+        t = tier(x)
+        if t != "本人" and x.get("value") in own_vals:
             t = "本人"
-        return (_TIER_RANK.get(t, 0), str(x.get("ts")))
-    live = [x for x in rs if x.get("consumed_ver") != "superseded"] or rs     # 已被后来的改回行取代的旧票不参与（ZM 12-28：旧号错位票）
+        return (_TIER_RANK.get(t, 0), _eff_ts(x))
+    live = [x for x in rs if x.get("consumed_ver") != "superseded"] or rs
     return max(live, key=rank)
 
 

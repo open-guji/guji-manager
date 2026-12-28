@@ -19,8 +19,13 @@ def _out(capsys):
     return [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
 
 
+_CARDS = []
+
+
 def _fake_q(rows_td, rows_ev=()):
     def q(sql):
+        if "from pending_live" in sql:
+            return list(_CARDS)
         if sql.startswith("select distinct book"):
             return [{"book": "01"}]
         if "from events" in sql:
@@ -113,3 +118,20 @@ def test_text_vs_latest_recent_vote_is_pending_not_diff(monkeypatch, capsys):
     g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
     row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
     assert row["value"] == 1 and row["detail"]["pending_new_cells"] == 1
+
+
+def test_text_vs_latest_open_card_is_not_missed_landing(monkeypatch, capsys):
+    """网站上开着待审卡的格＝已挂待审，不当漏落（12-28 ZM：殿本 02 u1302、42 u7973）。"""
+    g = _load()
+    _norm(monkeypatch, {"x": "y"})
+    td = [{"u": 1, "value": "歷", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": None},
+          {"u": 2, "value": "歷", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": None}]
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    _CARDS[:] = [{"u": 1}]
+    try:
+        monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "厯", 2: "厯"})
+        g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
+    finally:
+        _CARDS[:] = []
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1 and row["detail"]["on_open_card_cells"] == 1

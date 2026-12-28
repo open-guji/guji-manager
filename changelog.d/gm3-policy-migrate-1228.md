@@ -4,3 +4,4 @@
 - 删除固定分钟写库窗口（GM3 12-28，GM2 同意）：write_window.py、pending-settle --force-window（带上报错）、vol_gate／land_web_loop／settle_step 里的窗口等待与判断；GUJI_WRITE_WINDOW、GUJI_WRITE_WINDOW_LOG 进已退役变量名单（启动提示）。该窗口早已缺省关闭、由写库锁取代，行为不变。
 - pending-settle --apply 补写库锁检查（GM3 12-28，总管令）：复用 cli_db._write_lock_guard（action=settle），别人持锁退出码 75、写清持锁人与范围，书性质表读不到从严；干跑不查；settle_step 把 75 当「本轮跳过」。
 - uid web-backfill --write 过写库锁（别人持锁退出码 75，只干跑不查）；直连库写入口登记 u_web_backfill 由「待定」改「已过锁」；test_write_window_retired 改查本仓文件不靠 import。
+- 写入闸：AI 级放行事件的 basis 要是登记过的类别（新 `config/ai_basis.json`＋`ai_basis.py`，check_event 加一处调用），ref／machine 载荷核值（单字、非占位、ref_same／machine_same 要等于放行字）；先「警告档」（只往 stderr 记、不拦，2027-01-11 自动转拦；提前转拦改 config/ai_basis.json 的 mode）。自由说明请放 basis_note／note。

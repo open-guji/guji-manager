@@ -1,0 +1,24 @@
+{
+  "_说明": "AI 级（level=ai）放行事件的 basis 登记表（GM3 12-28，总管定口径；GM4【1717】文意 basis 绕闸）。basis 只能填下面登记过的代码；自由说明放 basis_note／note。mode：warn＝只记录会被新拒的写入（不拦）；enforce＝认不出的 basis 直接拒写。人裁（level=human）与会员票不走本表。",
+  "mode": "warn",
+  "warn_until": "2027-01-11",
+  "codes": {
+    "wenyi*":            {"类": "文意",       "必带": ["ref", "machine|lib1"], "核值": ["ref单字非占位", "machine单字非占位", "另有 wenyi_evidence_problem 核 routes／model／votes"]},
+    "glyph_wenyi":       {"类": "文意＋字形", "必带": ["ref", "machine|lib1"], "核值": ["ref单字非占位", "machine单字非占位"]},
+    "ref_same":          {"类": "整理本同字", "必带": ["ref"],                 "核值": ["ref==shape", "ref单字非占位"]},
+    "machine_same":      {"类": "机器首选同字", "必带": ["machine"],           "核值": ["machine==shape", "machine单字非占位"]},
+    "book_fixed":        {"类": "全书固定写法", "必带": ["basis_note"],        "核值": ["basis_note非空"]},
+    "measure":           {"类": "机器测量",   "必带": ["basis_note"],          "核值": ["basis_note非空"]},
+    "user_rule":         {"类": "用户定口径", "必带": ["basis_note"],          "核值": ["basis_note含出处（路径／cmsg／evt／GUJI 号）"]},
+    "carved_form":       {"类": "刻形",       "必带": [],                       "核值": ["另有 carved_form_problem"]},
+    "blind2":            {"类": "两路盲看",   "必带": [],                       "核值": ["另有 blind2_problem"]},
+    "jiazhu_song":       {"类": "夹注宋",     "必带": [],                       "核值": ["另有 jiazhu 四条件"]},
+    "vision":            {"类": "看图",       "必带": [],                       "核值": ["只看图，另有 vision_only_write_problem"]},
+    "glyph_ocr_top1_ge099": {"类": "单字识别0.99", "必带": [],                  "核值": []},
+    "align_ref_same":    {"类": "对位整理本同字", "必带": ["ref"],              "核值": ["ref单字非占位"]},
+    "ai_nochar":         {"类": "判无字",     "必带": [],                       "核值": []},
+    "nochar_ack":        {"类": "判无字确认", "必带": [],                       "核值": []},
+    "ref_gap*":          {"类": "整理本无字", "必带": [],                       "核值": []}
+  },
+  "旧自由文本_basis_class映射": {"文意": "wenyi", "整理本同字": "ref_same", "机器首选同字": "machine_same", "全书固定写法": "book_fixed", "机器测量": "measure", "用户定口径": "user_rule", "看图": "vision"}
+}

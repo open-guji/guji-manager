@@ -36,6 +36,8 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
+    "blank_held": ("GM4L", "BLANK_HELD_NO_CARD"),
+    "blank_ghost": ("GM4L", "BLANK_GHOST_NO_CARD"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
@@ -428,7 +430,7 @@ def text_vs_latest_human(bt, ws_list=None):
         by_vol = collections.Counter()
         pairs = collections.Counter()
         oldest = None
-        pending_n = 0
+        pending_n = on_card_n = 0
         snap = _bt_snapshot_time(bt)
         cutoff = snap - dt.timedelta(hours=PENDING_GRACE_H) if snap else None
         for key in sorted(groups):
@@ -456,6 +458,10 @@ def text_vs_latest_human(bt, ws_list=None):
             if m is None:
                 skipped += 1
                 continue
+            try:
+                carded = {int(x["u"]) for x in q(f"select u from pending_live where ws='{ws}' and vol in {inl} and state='open' and u is not null")}
+            except Exception:  # noqa: BLE001
+                carded = set()                     # 读不到开卡情况＝都不排除（宁可多报）
             for u, r in latest.items():
                 if u not in m:
                     continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
@@ -470,7 +476,9 @@ def text_vs_latest_human(bt, ws_list=None):
                     anon_marked += r.get("consumed") == 1
                     t = pdt(r["ts"])
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
-                if not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
+                if not _match(norm, m[u], r) and u in carded:
+                    on_card_n += 1                 # 这格网站上开着待审卡：已挂待审，等人点，不当漏落（12-28 ZM：殿本 02 u1302、42 u7973）
+                elif not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
                     pending_n += 1                 # 人裁比快照新（不到 2 小时）：还没来得及落，单列，不算漏落（12-28 殿本 8 格 04:30Z 票、04:48Z 快照）
                 elif not _match(norm, m[u], r):
                     diff_n += 1
@@ -483,7 +491,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
@@ -657,7 +665,7 @@ def reopen_blocked(max_age_h=36):
 BLANK_DUMP = None   # 列表＝逐格记下（ws,册,u,格号,类别）：卡／幽灵页／停落／主数；给对数用，缺省不记
 
 
-def blank_no_card(bt, ws_list=None):
+def blank_no_card(bt, ws_list=None, main_row=True):
     """书文现字是 □／〓／私用区占位、却没有开着待审卡的格数（12-27，GM2 定口径）。按 书＋册＋u（册号按数字比）找开着的卡；没有 u 的格按格号找。
     主数＝没卡、不在停落名单、不在 225 页换包队的格；停落的、换包队的单列给数，不计入主数。225 页队按页（格号第一段）单列：
     那些页的格在账里没有 u，按 u 数会整个漏掉。汉书未上站册不在 book-text，不在这里。读不到换包队名单时 ghost_excluded=None＝『未排除』。"""
@@ -723,6 +731,12 @@ def blank_no_card(bt, ws_list=None):
                 if BLANK_DUMP is not None:
                     BLANK_DUMP.append((ws, stem, u, a, "主数"))
                 by_vol[stem] += 1
+        if not main_row:
+            # 读者点不到的空字：停落名单格、换包队幽灵页上的格（没有卡也没有 u）；主数以 GM3 夜跑的 BLANK_NO_CARD_N 为准（12-28 下线我们这条）
+            for nm, v in (("blank_held", held), ("blank_ghost", ghost_n if ghost is not None else None)):
+                emit(nm, v, "cells", dim={"ws": ws, "blank_total": total}, n=total, total=total, warn=0,
+                     query="书文是 □/〓/占位、没开卡、读者点不到的格数（停落名单／225 页换包队）；该降到 0，归 GM2")
+            continue
         emit("blank_no_card", main, "cells",
              dim={"ws": ws, "blank_total": total, "with_open_card": with_card, "held_no_card": held,
                   "ghost_excluded": ghost_n if ghost is not None else None, "ghost_list": "loaded" if ghost is not None else "未排除", "unreadable_vols": bad_vols,
@@ -840,7 +854,8 @@ def main():
         text_vs_latest_human(a.book_text)
         superseded_orphans(a.book_text)
         ballot_landed_no_event(a.book_text)
-        blank_no_card(a.book_text)
+        blank_no_card(a.book_text, main_row=False)
+        # blank_no_card 主数（GM4L.BLANK_NO_CARD）12-28 下线：以 GM3 夜跑的 GM3L.BLANK_NO_CARD_* 为准（逐格对过：汉书差 2 格、其余书我多出的全是用户已判无字的格）；函数保留供对数
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
