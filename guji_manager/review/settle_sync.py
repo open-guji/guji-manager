@@ -1175,6 +1175,26 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases) -
     return ok, why
 
 
+def _gone_u_sets(text_id: str, chapter: str, data):
+    """(书文里有的 u 集合, 账里现行的 u 集合)；任何一边读不到或是空的返回 None（格已删判不了，不关）。"""
+    try:
+        from .. import text_pack_gate as G
+        root = _bt_root()
+        if not root:
+            return None
+        t = text_id
+        vdir = Path(root) / "Book" / t[-3] / t[-2] / t[-1] / t / "default"
+        doc = G.read_text_char(vdir, chapter)
+        led = G.read_ledger_u(Path(data) if data else None, chapter)
+        if not doc or not led:
+            return None
+        tu = set(G.text_u(doc).values())
+        lu = {int(u) for u in led.values()}
+        return (tu, lu) if tu and lu else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
 
@@ -1212,12 +1232,29 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
         e.get("lv") in ("human", "reader") and key_is_cell(e.get("key"), chapter, r["cell"], aliases)
         for e in by_u_all.get(int(r["u"]), ()))}
 
+    gone_ids: set = set()
+    gone_note = ""
+    gs = _gone_u_sets(text_id, chapter, data)
+    if gs is None:
+        gone_note = "书文或账读不到，格已删判不了"
+    else:
+        t_us, l_us = gs
+        gone_ids = {r["id"] for r in withu if int(r["u"]) not in t_us and int(r["u"]) not in l_us}
+    for i in gone_ids - human_ids - ok:
+        why[i] = "格已删"                                           # 书文无此 u、账里也已退役，没人裁：卡没有格可落字，关并写明
+
     def has_basis(r):
-        return r.get("id") in ok
+        return r.get("id") in ok or (r.get("id") in gone_ids and r.get("id") not in human_ids)
     has_basis.human = lambda r: r.get("id") in human_ids          # 格上有人裁／读者票（任何形状）
+    has_basis.gone = lambda r: r.get("id") in gone_ids
+    has_basis.gone_note = gone_note
 
     def cat(r):
-        return "没u" if r.get("u") is None else "其他"       # 格已删／AI 只看图两类要看书文与账，后补
+        if r.get("u") is None:
+            return "没u"
+        if r.get("id") in gone_ids:
+            return "格已删·有人裁（单列，不关）"                    # 没人裁的格已删已经关了，走不到这里
+        return "其他"                                              # AI 只看图的事件 load_events 已滤掉，看不出，混在这里
     has_basis.cat = cat
     has_basis.why = why
     return has_basis

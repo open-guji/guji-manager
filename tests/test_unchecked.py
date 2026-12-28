@@ -129,3 +129,30 @@ def test_basis_checker_unreadable_db_returns_none(tmp_path, monkeypatch, capsys)
         r["u"] = None
     f = basis_checker(tmp_path, tmp_path, "tx", "01", st)
     assert f is not None and not any(f(r) for r in st.items.values())
+
+
+def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
+    """格已删（书文无此 u 且账里已退役）、没人裁的开卡：关并写明；格上有人裁／读者票的不关；书文或账读不到判不了、不关。"""
+    from guji_manager.review import settle_sync as S
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
+    P.reconcile(st, [{"cell": f"1:1:{i}", "doc": {}} for i in (1, 2, 3)], src="p", by="t", close_missing=False,
+                us={"1:1:1": 11, "1:1:2": 12, "1:1:3": 13})
+    ids = {r["cell"]: r["id"] for r in st.items.values()}
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({13}, {13}))           # u11、u12 书文和账里都没了
+    events = [{"id": "e", "u": 12, "key": "01:1:1:2", "v": "confirm", "shape": "甲", "ts": "t", "lv": "human"}]
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: events)
+    monkeypatch.setattr(S, "alias_map_for", lambda d: {})
+    import guji_manager._cv as CV, guji_manager.datastore.connect as CN
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "w"}, raising=False)
+    monkeypatch.setattr(CN, "connect", lambda: object())
+    hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    by = {c: st.items[i] for c, i in ids.items()}
+    assert hb(by["1:1:1"]) and hb.why[ids["1:1:1"]] == "格已删"        # 没人裁的已删格：关
+    assert hb(by["1:1:2"])                                            # u12 有人裁 confirm＝有依据，本来就能关（不靠格已删）
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [{**events[0], "v": "unrec", "shape": ""}])
+    hb2 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert not hb2(by["1:1:2"]) and hb2.cat(by["1:1:2"]) == "格已删·有人裁（单列，不关）"    # 只答认不出：不算依据，有人裁所以格已删也不关
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: None)
+    hb3 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert not hb3(by["1:1:1"])                                        # 书文／账读不到：判不了，不关
