@@ -248,6 +248,8 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
                   lineage=m.lineage, via=m.via, src=src)
     if pinned:
         d["pins"] = pinned
+    if getattr(m, "split_unmatched", None):
+        d["_split_unmatched"] = list(m.split_unmatched)       # advance 取走并删掉，不入账
     if getattr(m, "merge_conflicts", None) or getattr(m, "merge_notes", None):
         d["_merge_report"] = {"page": cut.page, "conflicts": m.merge_conflicts, "notes": m.merge_notes}   # advance 取走并删掉，不入账
     if shift:
@@ -545,6 +547,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
+    no_u: dict[int, list[str]] = {}
+    split_unmatched: list[dict] = []
     shift_suspect: dict[int, tuple[float, float]] = {}
     shift_bad: dict[int, tuple] = {}
     char_bad: dict[int, tuple] = {}
@@ -555,6 +559,11 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             last = led.page(pg)
             if sha and last is not None and last.get("cells_sha") == sha:
                 skipped += 1
+                _c = source.from_products(store, book, pg)      # 切分没变也核一遍：包里的格都得有 u（12-28 后汉书 05 p1 17b：adopt 改了账里的半格键后 advance 报 unchanged，导出才在「没有 u」处失败）
+                if _c is not None and not getattr(_c, "stale", None):
+                    _miss = sorted(c.id for c in _c.cells if c.id not in (last.get("map") or {}))
+                    if _miss:
+                        no_u[int(pg)] = _miss
                 vs = alt_view_lines(led, store, book, pg, last) if "@alt" in sha.split("+", 1)[0] else []
                 for v in vs:                 # 已入账的有备选列页：补登别名行（12-02 修法 A 之前入的账没有）
                     new.append(v)
@@ -605,6 +614,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if _cg:
             char_bad[int(pg)] = _cg
             continue
+        _su = d.pop("_split_unmatched", None)
+        if _su:
+            split_unmatched.extend({"page": int(pg), **x} for x in _su)
         rep = d.pop("_merge_report", None)
         if rep:
             for x in rep["conflicts"] + rep["notes"]:
@@ -658,6 +670,11 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
                          "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；")
     from .retired_hang import gone_us as _gone_us
+    if no_u:     # 账没变、包里却有格没有 u：不报 unchanged；点名进结果（missing_u）和提示，别的页照常入账（拦法 12-28 总管定：存量处理完再改硬停；导出本来就拦缺 u 的页）
+        import sys as _sys
+        _n = sum(len(v) for v in no_u.values())
+        print(f"⚠ {book}：包里有 {_n} 个格在账里没有 u（{len(no_u)} 页）：" + "；".join(f"第 {p} 页 {v[:6]}" for p, v in sorted(no_u.items())[:8]) +
+              f"。修法：guji uid advance {book} --pages <页> --force（缺的格发新号）", file=_sys.stderr)
     _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
@@ -665,6 +682,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via),
+            "missing_u": {int(p): v for p, v in sorted(no_u.items())}, "missing_u_pages": len(no_u),
+            "split_ruling_unmatched": split_unmatched, "split_ruling_unmatched_n": len(split_unmatched),
             "renumbered": [f"{x['renumbered_from']}→{x['u']}@第{d['page']}页" for d in new for x in (d.get("lineage") or []) if x.get("renumbered_from")], "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run, "gone_with_text": [list(x) for x in _gwt], "no_manifest_pages": sorted(no_manifest),
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
