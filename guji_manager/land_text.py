@@ -467,7 +467,8 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                           strict_blank=B.swap_keep_text(book, text_id),
                           unbacked_ai=hold_report.get("unbacked_ai") or None,
                           # 夹注 □ 只在有依据时才填（与 swap 同一条）；读不到裁定（ai_hold=None）时 backed_u 是空表＝从严，全留 □
-                          backed_u=B._backed_u(old, ai_hold, hold_report.get("unbacked_ai")))
+                          backed_u=B._backed_u(old, ai_hold, hold_report.get("unbacked_ai")),
+                          held_ruling=hold_report.get("stop_held_val") or None)
     _ol = set((hold_report.get("levels") or {})) | set(ai_hold or {}) | set(hold_report.get("stop_held") or {}) | set(hold_report.get("no_u_keys") or ())
     _ruled = {r["new"] for r in rows if r.get("new") and r.get("old") in _ol}
     filled = B.fill_pending_blanks(new_c, pending_in_scope(pending, fill_pages), prot_new, seats, norm,
