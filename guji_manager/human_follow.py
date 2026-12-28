@@ -52,8 +52,10 @@ def _same_mixed_group(a: str, b: str) -> bool:
         try:
             from ._cv import wenyi_groups
             _MIXED = [set(c) for c in wenyi_groups().values()]
-        except Exception:  # noqa: BLE001
-            _MIXED = [set("己已巳")]
+        except Exception as e:  # noqa: BLE001
+            import sys
+            print(f"⚠ 读不到 cv 混用字组登记（{type(e).__name__}: {e}），reading 暂只认己已巳，其它混用组按 value 落——请查 cv 版本", file=sys.stderr)
+            return a in "己已巳" and b in "己已巳"       # 不缓存，下一次再试
     return any(a in c and b in c for c in _MIXED)
 
 
