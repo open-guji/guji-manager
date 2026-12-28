@@ -344,3 +344,13 @@ def _no_real_retired_u_check(monkeypatch):
     """标 main 的作废号闸缺省要读 book-text／中心账（12-28 起缺省开）；测试不连网，缺省检查换成空（专测的传 retired_check）。"""
     from guji_manager.datastore import packs as _pk
     monkeypatch.setattr(_pk, "_default_retired_check", lambda: (lambda book: []))
+
+
+@_pytest.fixture(autouse=True)
+def _consumers_no_stop_list(request, monkeypatch):
+    """crop_exclude／glyphdb_admit 读不到工作区或停落名单时不放行（GM2 12-28）；别的测试没有工作区，默认当「名单里没有」，
+    要测停落的文件（test_consume_held_stop）自己设工作区、用真函数。"""
+    if request.module.__name__.endswith("test_consume_held_stop"):
+        return
+    from guji_manager.feedback import consumers as _C
+    monkeypatch.setattr(_C, "_held_by_stop", lambda e: None)

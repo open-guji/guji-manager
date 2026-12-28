@@ -84,6 +84,7 @@ class ConsumeResult:
     alt_cut_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键（清单）
     unbound_keys: list[str] = None   # type: ignore[assignment]  —— 有 u 却在现行切分的绑定里找不到的格（不取图、不进库，GM2 12-23）
     frame_heavy: int = 0       # glyphdb_admit：字块带框重（同字对照，`seg_defect.lib_frame_heavy`），不进库（也计入 no_lib）
+    held_unknown: int = 0      # 其中：认不出 ws／名单读不出、判不了停落而跳过的（不放行，告警；GM4 12-28）
     errors: list[str] = None   # type: ignore[assignment]
     revoked_hold: list[str] = None   # type: ignore[assignment]  —— 已撤样本的格上、撤销时刻取不到又和撤销同日的新人裁：不自动入库也不丢，列清单（GM4 12-23）
     frame_heavy_keys: list[str] = None   # type: ignore[assignment]  —— 上面那些格的键与特征，反馈切分查为什么框线没切掉
@@ -139,6 +140,7 @@ class ConsumeResult:
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys, "revoked_hold": self.revoked_hold,
                 "errors": self.errors,
                 **({"held_stop": self.held_stop} if self.held_stop else {}),
+                **({"held_unknown": self.held_unknown} if self.held_unknown else {}),
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
                 **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
                 **({"reasons": self.reasons} if self.reasons else {}),
@@ -488,12 +490,13 @@ def glyphdb_admit(events, db_path: str | None = None,
     # 换图源迁过来的人裁（锚带 `migrated_from`，doc/design/殿本换图源-siku-qiefen-v2.md）不进库也不撤票：
     # 同一条人裁当初的原事件已经进过库，再进一次就重复了，`human_verdicts_fingerprint` 也会跟着变。
     events = [(e, d) for e, d in events if not _migrated(e)]
-    _held = [(e, d) for e, d in events if _held_by_stop(e)]       # 停落名单／暂缓批命中：不入库也不撤刻例，事件留着等撤行
+    _held = [(e, d, _w) for e, d in events for _w in [_held_by_stop(e)] if _w]       # 停落名单／暂缓批命中（读不出也算）：不入库也不撤刻例，事件留着等撤行
     if _held:
-        _ids = {id(e) for e, _d in _held}
+        _ids = {id(e) for e, _d, _w in _held}
         events = [(e, d) for e, d in events if id(e) not in _ids]
-        res.held_stop += len(_held)
-        res.retry_ids.extend(e.id for e, _d in _held)      # 不记已消费，撤行后下一趟再做
+        for _e, _d, _w in _held:
+            _count_held(res, _w)
+        res.retry_ids.extend(e.id for e, _d, _w in _held)      # 不记已消费，撤行后下一趟再做
     # 撤票（2026-10-26）：同一格人裁过几次以最后一次为准——后来判切坏／非字／破损的，库里更早的人裁刻例要撤。
     withdraws = [(e, d) for e, d in events
                  if (e.kind == "not_a_char" or (e.kind == "confirm" and e.payload.get("v") in _WITHDRAW_V))
@@ -1449,18 +1452,21 @@ def _is_real_char(shape) -> bool:
     return not (0x3000 <= ord(s) <= 0x303F and s != "\u3007")   # 〓 等 CJK 符号区不算字（〇 算）
 
 
+_HELD_UNKNOWN = "未知："
+
+
 def _held_by_stop(e) -> str | None:
     """停落名单／human_batch_hold 命中的事件：收单补 route 也不写排除名单（排除名单进了，将来重放换包就会把现字换成 □；全唐文 12-23 认不出 5 格，12-28）。
-    工作区认不出 ws（没有 .central.json）或名单读不出时返回 None，由别的闸管；命中返回原因。"""
+    命中返回原因；**认不出 ws（没有 .central.json）或名单读不出也不放行**：返回「未知：…」（调用方计 held_unknown、告警、跳过不写、不记已消费）。"""
     import json as _json
     import os as _os
     try:
         root = _os.environ.get("GUJI_WORKSPACE") or "."
         ws = _json.load(open(Path(root) / ".central.json", encoding="utf-8")).get("ws")
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception as ex:  # noqa: BLE001
+        return f"{_HELD_UNKNOWN}读不到工作区的 .central.json（{type(ex).__name__}），判不了停落名单"
     if not ws:
-        return None
+        return f"{_HELD_UNKNOWN}.central.json 里没有 ws，判不了停落名单"
     try:
         from .. import land_stop
         from ..account_registry import batch_holds
@@ -1471,8 +1477,18 @@ def _held_by_stop(e) -> str | None:
         u = a.get("u") if isinstance(a, dict) else getattr(a, "u", None)
         if u is not None and getattr(t, "book", None):
             return land_stop.check_by_u(ws, t.book, int(u))
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception as ex:  # noqa: BLE001
+        return f"{_HELD_UNKNOWN}停落名单／暂缓批读不出（{type(ex).__name__}: {ex}）"
+    return None
+
+
+def _count_held(res, why: str) -> None:
+    res.held_stop += 1
+    if why.startswith(_HELD_UNKNOWN):
+        res.held_unknown += 1
+        if res.held_unknown == 1:
+            import sys
+            print(f"⚠ {res.consumer}：{why}；这批事件一律跳过不写、不记已消费", file=sys.stderr)
     return None
 
 
@@ -1499,8 +1515,9 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     lifts = []          # 后来的有字裁定：撤掉同格的排除行（只对 figure／damaged／not_a_char 那几档人裁排除）
     for e, _d in events:
         p = e.payload or {}
-        if _held_by_stop(e):                 # 停落名单／暂缓批命中：不写排除名单，计数报出，不标已处理（GM4 12-28）
-            res.held_stop += 1
+        _why = _held_by_stop(e)
+        if _why:                             # 停落名单／暂缓批命中（读不出也算）：不写排除名单，计数报出，不标已处理（GM4 12-28）
+            _count_held(res, _why)
             res.retry_ids.append(e.id)       # 不记已消费，撤行后下一趟再做
             continue
         if is_ai_negative(e):           # AI 判「不对」不进排除名单（否则格直接消失、不再进待审；CV4 12-21）
