@@ -1,1 +1,0 @@
-- 账校准登记表对账：测试不再读活名单（固定样例测 parity），活名单用 `python -m guji_manager.account_registry --parity`。
