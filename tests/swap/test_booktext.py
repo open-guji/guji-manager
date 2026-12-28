@@ -1951,3 +1951,15 @@ def test_merge_zhengwen_stop_held_blank_kept_non_strict():
     import pytest
     with pytest.raises(TypeError):
         bt.merge_chars(mk("□□"), mk("甲乙"), rows, backed_u={})
+
+
+def test_fill_pending_blanks_jiazhu_half_cell_not_filled_without_basis():
+    """GM3 12-28 总管令查漏口：夹注半格 □ 没有依据不填，待审首选字（字形库首位）不是依据；正文格照旧写。"""
+    new_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "□", "u": 11}, {"a": "1:1:2a", "c": "□", "u": 12}, {"a": "1:1:2b", "c": "□", "u": 13}]}]}]}
+    pending = {a: {"cell": a, "u": u, "lib_top": [{"c": "日", "s": 0.98}]} for a, u in (("1:1:1", 11), ("1:1:2a", 12), ("1:1:2b", 13))}
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    cells = new_c["pages"][0]["columns"][0]["cells"]
+    assert [o[0] for o in out] == ["1:1:1"] and cells[0]["c"] == "日" and cells[1]["c"] == "□" and cells[2]["c"] == "□"
+    assert {k[0] for k in kept} >= {"1:1:2a", "1:1:2b"}
