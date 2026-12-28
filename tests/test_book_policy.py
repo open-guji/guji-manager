@@ -148,3 +148,17 @@ def test_write_lock_keep_text_doctor_follow_policy():
     assert "988g89tszv" not in WL.LOCKS
     assert B.swap_keep_text("01", "988mhdsvsz") and not B.swap_keep_text("01", "988g89tszv") and not B.swap_keep_text("01", None)
     assert D._datadir_strict("96mid1ogzk") and not D._datadir_strict("995ejelvk0") and not D._datadir_strict("988mhdsvsz")
+
+
+def test_seg_hint_flags_follow_policy(monkeypatch):
+    """seg_check 只当提示的旗来自书性质 seg.hint_flags（史記 BLOCK），workspace.yaml 写了仍优先；与迁移前写死表一致。"""
+    from pathlib import Path
+    from guji_manager import seg_check as S
+    from guji_manager.review import seg_defect as sd
+    monkeypatch.setattr(S, "book_config", lambda ws: {})
+    for bid, want in (("988g3f0wsu", ("BLOCK",)), ("96mid1ogzk", ()), ("zzz", ())):
+        monkeypatch.setattr(sd, "book_id_of", lambda ws, b=bid: b)
+        assert S.book_hint_flags(Path("/x")) == want
+    monkeypatch.setattr(S, "book_config", lambda ws: {"hint_flags": []})
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "988g3f0wsu")
+    assert S.book_hint_flags(Path("/x")) == ()

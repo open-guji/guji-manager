@@ -202,6 +202,19 @@
    },
    "source": "swap doctor 数据目录有问题时，人工写库锁的书（殿本，唯一写库方 ZM）报错而非警告（原 swap/doctor.py 写死殿本）",
    "since": "2026-12-28"
+  },
+  {
+   "id": "R-seg-hint-block",
+   "when": {
+    "seg.hint_flags": "BLOCK"
+   },
+   "then": {
+    "seg.hint_flags": [
+     "BLOCK"
+    ]
+   },
+   "source": "seg_check 书级只当提示的旗（原 seg_check.BOOK_HINT_FLAGS，A22 11-14）；工作区 workspace.yaml seg_check.hint_flags 仍优先",
+   "since": "2026-12-28"
   }
  ],
  "disabled_rules": [

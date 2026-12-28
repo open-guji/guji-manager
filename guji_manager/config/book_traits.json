@@ -533,6 +533,11 @@
      "date": "2026-12-28",
      "measured_at": "2026-12-24",
      "basis": "CV1 12-24 全书扫描超宽窗命中率"
+    },
+    "seg.hint_flags": {
+     "value": "BLOCK",
+     "source": "seg_check.py 原 BOOK_HINT_FLAGS 注释（A22 11-14）：史記（文淵閣寫本）BLOCK 字块过高只当提示：r59 抽 25 列看图 0 真错，写本字距、笔画长短不匀；殿本照旧算结构",
+     "date": "2026-11-14"
     }
    }
   },

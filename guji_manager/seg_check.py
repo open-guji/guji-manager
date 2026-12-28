@@ -254,16 +254,11 @@ def book_config(ws: Path | None) -> dict:
     return d.get("seg_check") or {}
 
 
-#: 各书只当提示的 seg check 旗（书级口径，按 book-text 条目 id；工作区 workspace.yaml `seg_check.hint_flags` 写了就以它为准，
+#: 各书只当提示的 seg check 旗（书级口径，来自书性质 seg.hint_flags；工作区 workspace.yaml `seg_check.hint_flags` 写了就以它为准，
 #: 写 [] 即全按结构算）。写本字距、笔画长短不匀，按刻本定的几何检查在写本上多是字形本来如此：
 #: - 史記（文淵閣寫本）BLOCK 字块过高：SJ 11-14 r59 20/37/41/42 册新增约 170 列，抽 25 列看图全是长笔／笔画相触、0 真错；
 #:   r59 之后人钉的 77 列里带 BLOCK 的 14 列都另有结构旗，只当提示不掉召回（A22 11-14）。殿本照旧算结构
 #:   （ZM 11-13 vol06 147:3、vol07 133:7 靠它抓到、已钉）。
-BOOK_HINT_FLAGS: dict[str, tuple[str, ...]] = {
-    "988g3f0wsu": ("BLOCK",),
-}
-
-
 def book_hint_flags(ws: Path | None) -> tuple[str, ...]:
     """这本书只当提示的旗：workspace.yaml `seg_check.hint_flags` 优先，没写按 `BOOK_HINT_FLAGS`（认书用 workspace.yaml 的 id）。"""
     cfg = book_config(ws)
@@ -272,7 +267,12 @@ def book_hint_flags(ws: Path | None) -> tuple[str, ...]:
     if ws is None:
         return ()
     from .review import seg_defect as sd
-    return BOOK_HINT_FLAGS.get(sd.book_id_of(ws), ())
+    bid = sd.book_id_of(ws)
+    try:
+        from .book_policy import behavior
+        return tuple(behavior(bid).get("seg.hint_flags") or ())      # 书性质 seg.hint_flags（原写死表 BOOK_HINT_FLAGS，GM3 12-28）
+    except (OSError, ValueError):
+        return ("BLOCK",) if bid == "988g3f0wsu" else ()               # 性质表读不到：保持改写前的行为
 
 
 def _skip_for(book: str, skip: dict[str, set[int]]) -> set[int]:
