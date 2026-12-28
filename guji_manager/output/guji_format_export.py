@@ -119,6 +119,14 @@ def stale_uid_pages(book: str, pages, products: Path | None) -> list[int]:
     return out
 
 
+
+def check_no_prev_char(book: str, got, err: Exception | None = None) -> None:
+    """--no-prev-char 不许关掉「认不出而书文是真字不导成 □」的保护（GM4 2085）：这册书文里已有、或读不出有没有，就拒绝；只有确认没有（首次出册）才放行。"""
+    if err is not None:
+        raise SystemExit(f"✗ {book}：--no-prev-char 要先确认书文里没有这册，现在读不出（{type(err).__name__}）：拒绝，保护不能关") from err
+    if got:
+        raise SystemExit(f"✗ {book}：书文里已有这册，--no-prev-char 会关掉保护：拒绝（首次出册才可用）")
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--products", default=None)
@@ -179,12 +187,19 @@ def main(argv=None) -> int:
         _read_err = None
         try:                                  # 书文现行字：认不出（无法识别字）的格书文仍是真字就不导成 □（用户 12-28，0.8.206）
             from ..uid.booktext import load_raw
-            _got = None if a.no_prev_char else load_raw(a.book)
+            _got = load_raw(a.book)
+            if a.no_prev_char:
+                check_no_prev_char(a.book, _got)
+                _got = None
             if _got:
                 _cells = [c for pg in _got[0].get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
                 _cur = {c["a"]: c.get("c") or "" for c in _cells}
                 _cur_u = {c["u"]: c.get("c") or "" for c in _cells if c.get("u") is not None}
+        except SystemExit:
+            raise
         except Exception as _e:  # noqa: BLE001  读不到书文现字：宁停不改——认不出格保留包里原字，不导成 □，单列让人核
+            if a.no_prev_char:      # 读不出有没有书文，--no-prev-char 就不能放行（保护不能关）
+                check_no_prev_char(a.book, None, _e)
             _read_err = _e
             print(f"   ⚠ 读不到书文现字（{type(_e).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
         _skipped: list = []
@@ -200,8 +215,12 @@ def main(argv=None) -> int:
             if _cur_u:                            # 书有身份账：只按 u 找；老事件没带 u 就不退回按格号找（册可能换过包），当读不出（宁停不改）
                 return _cur_u.get(u) if u is not None else None
             return _cur.get(k.split(":", 1)[1])
-        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
-                                   text_char_of=_tc)
+        from ..feedback.figures import FigureLogUnreadable
+        try:
+            figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
+                                       text_char_of=_tc)
+        except FigureLogUnreadable as _e:
+            raise SystemExit(f"✗ {_e}") from _e
         if _desc:
             print(f"   认不出但用户写了部件描述的 {len(_desc)} 格，照用户的导（不护书文代用字），请书线核书文现字：{_desc[:10]}")
         if _kept:

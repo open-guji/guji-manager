@@ -28,6 +28,10 @@ from ..formats.guji_page_cv import UnkDesc   # 定义在 formats（分层低一�
 DEFAULT_ALT = "图形符号"
 
 
+class FigureLogUnreadable(RuntimeError):
+    """名单里有图片格／认不出行而事件日志读不到：宁停不改。"""
+
+
 def _tag_of(rec: dict, prefix: str) -> str:
     for tag in rec.get("evidence") or []:
         if isinstance(tag, str) and tag.startswith(prefix):
@@ -74,8 +78,10 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
     from .levels import FIGURE_VS, UNK_DEFAULT_DESC, counts_as_pin, unk_of
     try:
         evs = sorted(iter_events_readonly(log or EventLog()), key=replay_key)
-    except FileNotFoundError:
-        return out
+    except FileNotFoundError as _e:
+        # 排除名单里这册有「图片格／认不出」行，行就是从事件来的：事件日志读不到是「该有却读不到」，不能当没有事件照导
+        # （会把书文真字导成 □，GM4 2090）；这册名单里没有这类行时上面已经返回，确实没有事件的新书不受影响。
+        raise FigureLogUnreadable(f"{book}：排除名单里有 {len(out)} 条图片格／认不出行，但读不到事件日志（{_e}）：停下，不导成 □") from _e
     later_char: dict[str, bool] = {}
     u_of: dict[str, int] = {}          # 事件锚上的 u：名单里的格号是进名单当时的，换过包的册要按 u 找书文现格（GM4 12-28）
     for e in evs:
