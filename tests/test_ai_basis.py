@@ -63,9 +63,9 @@ def test_basis_supplement_writes_registered_code():
 def test_pair_kind_recomputed_not_trusted():
     # 日曰是混用字组：自报「形近异义」会被复算顶回，自报「混用」也不放（走文意规则）
     assert A.pair_kind("曰", "日曰") == "混用"
-    w = A.basis_problem(_p(basis="ref_same", ref="曰", cand="日曰", pair_kind="形近异义"))
+    w = A.basis_problem(_p(basis="ref_same", ref="曰", cand="日曰", cand_scores={"曰": 0.9, "日": 0.9}, pair_kind="形近异义"))
     assert w and "不符" in w
-    assert "混用" in A.basis_problem(_p(basis="ref_same", ref="曰", cand="日曰", pair_kind="混用"))
+    assert "混用" in A.basis_problem(_p(basis="ref_same", ref="曰", cand="日曰", cand_scores={"曰": 0.9, "日": 0.9}, pair_kind="混用"))
     assert A.pair_kind("曰", "曰") == "无异字"
     assert A.basis_problem(_p(basis="ref_same", ref="曰", cand="曰", pair_kind="无异字")) is None
     assert "pair_kind" in A.basis_problem(_p(basis="ref_same", ref="曰"))
@@ -77,10 +77,22 @@ def test_revert_needs_event_ids_and_reason():
     assert A.basis_problem({**ok, "revert_of": []}) and A.basis_problem({**ok, "revert_reason": ""})
 
 
-def test_pair_kind_uses_same_competitive_rule_as_overwrite_hold():
-    # 日曰（混用）：排第 4 且分数低 → 不计；排第 2／分数贴近 → 计（和补 □ 拦同一条规则）
+def test_pair_kind_competitive_candidates_need_scores():
     base = _p(basis="ref_same", ref="曰", pair_kind="无异字")
-    assert A.basis_problem({**base, "cand": "曰曰丑日"}) is None
-    assert A.basis_problem({**base, "cand": "曰日子丑"}) and "不符" in A.basis_problem({**base, "cand": "曰日子丑"})
-    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.5}}) is None
-    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.895}})
+    assert A.basis_problem({**base, "cand": "曰"}) is None                                  # 候选只有它自己
+    assert "cand_scores" in A.basis_problem({**base, "cand": "曰日子"})                      # 有异字候选却没分数：不放
+    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.5}}) is None   # 分差大：不算竞争
+    assert "不符" in A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.895}})  # 分差 0.005：算，混用
+
+
+def test_pair_kind_uses_registered_variant_and_separates_tongjia():
+    """GM2 12-28：只查 class=same 漏了 補𥙷／後后／還还／體体／熱热；被彼、薑姜是通假，单列且不放（不归形近异义）。"""
+    for a, b in ("後后", "補𥙷", "還还", "體体", "熱热"):
+        assert A.pair_kind(a, b) == "同义异体", (a, b)
+    for a, b in ("被彼", "薑姜"):
+        assert A.pair_kind(a, b) == "通假", (a, b)
+    assert A.pair_kind("曰", "日") == "混用"
+    for a, b in ("後后", "被彼", "薑姜"):          # 三类都不放 ref_same／machine_same
+        kw = dict(basis="ref_same", ref=a, cand=a + b, cand_scores={a: 0.9, b: 0.9})
+        assert A.basis_problem(_p(shape=a, pair_kind=A.pair_kind(a, b), **kw)), (a, b)
+    assert "通假" in A.basis_problem(_p(shape="被", basis="ref_same", ref="被", cand="被彼", cand_scores={"被": 0.9, "彼": 0.9}, pair_kind="通假"))
