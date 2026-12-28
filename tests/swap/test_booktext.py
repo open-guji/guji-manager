@@ -1982,3 +1982,19 @@ def test_nonchar_kinds_split():
     assert "skip" not in bt.NONCHAR_KEEP_KINDS
     assert set(bt.NONCHAR_UNREC_KINDS) == {"figure", "fig", "unrec"}
     assert {"not_a_char", "nochar", "damaged"} <= set(bt.NONCHAR_HOLD_KINDS) and not set(bt.NONCHAR_HOLD_KINDS) & set(bt.NONCHAR_UNREC_KINDS)
+
+
+def test_nonchar_not_kept_when_latest_user_decision_is_a_char():
+    """GM4 12-28 反例：用户先点「无字」、后又点了字（最新是字）：保护不能套，该格不进 report["nonchar"]；反过来最新是无字的才保。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if book != "042" or level != "human":
+                return [], 0, False
+            return [{"kind": "nochar", "unit": "cell", "u": 7, "value": "", "ts": "1", "submitted_by": "sheldon"},
+                    {"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "5", "submitted_by": "sheldon"},     # u7：后来点了字
+                    {"kind": "confirm", "unit": "cell", "u": 8, "value": "乙", "ts": "1", "submitted_by": "sheldon"},
+                    {"kind": "nochar", "unit": "cell", "u": 8, "value": "", "ts": "5", "submitted_by": "sheldon"}], 0, False   # u8：最新是无字
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "□", "u": 7}, {"a": "1:1:2", "c": "□", "u": 8}]}]}]}
+    rep: dict = {}
+    bt.load_ai_hold("ws", "42", old_c, client=FakeDC(), report=rep)
+    assert rep["nonchar"] == {"1:1:2"}
