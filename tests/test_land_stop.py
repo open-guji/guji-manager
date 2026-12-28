@@ -703,3 +703,29 @@ def test_unreadable_list_stops_unregistered_books_too(lists, monkeypatch):
     keep, held = LS.filter_cells("UNREG-WS", "9", {"1:1:1": "x"}, {})
     assert not keep and held
     assert LS.guard_write("UNREG-WS", "9", {"pages": []}, {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]}]})
+
+
+def test_frame_check_col_shift_after_insert_allowed_and_counterexamples():
+    """补格后同列格号整体后移（u、框没变）放行；要同时：账行 promote／advance、书文现格 u＝票 u、列内 u 集合不变或只多新插入的 u。
+    反例：框换了位置、书文那格 u 不对／读不出、列里少了 u（邻格串位）、账行是人手写的、page_sha 找不到。"""
+    def row(sha, m, boxes, src="advance"):
+        return {"kind": "uid_ledger", "page": 5, "cells_sha": sha, "src": src, "map": m, "boxes": boxes, "chars": {}}
+    b = lambda y: [10, y, 20, 20]
+    old = row("OLD", {"1:5:3:7": 8, "1:5:3:8": 9, "1:5:2:1": 55}, {"1:5:3:7": b(10), "1:5:3:8": b(40), "1:5:2:1": b(0)})
+    # 第 7 格起插入新格 u99，原 8、9 号后移一格，框不变
+    new = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    v = {"u": 8, "a": "5:3:7", "page_sha": "OLD"}
+    why, det = LS.frame_check(v, _led([old, new]), bt_u=8)
+    assert why is None and det["col_shift_ok"] == {"u": 8, "from": "1:5:3:7", "to": "1:5:3:8"}
+    assert "挪了" in LS.frame_check(v, _led([old, new]))[0]                    # 书文现格 u 读不出：照旧拦
+    assert "挪了" in LS.frame_check(v, _led([old, new]), bt_u=9)[0]            # 书文那格 u 不是票的 u：拦
+    hand = {**new, "src": "manual"}
+    assert "挪了" in LS.frame_check(v, _led([old, hand]), bt_u=8)[0]           # 账行不是 promote／advance 写的：拦
+    lost = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:2:1": b(0)}, src="promote")      # 9 号不见了＝邻格串位／丢号：拦
+    assert "挪了" in LS.frame_check(v, _led([old, lost]), bt_u=8)[0]
+    assert "u 不见了" in LS.frame_check(v, _led([old, lost]), bt_u=8)[0]
+    reused = row("NEW", {"1:5:3:7": 55, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    assert "不是新插入" in LS.frame_check(v, _led([old, reused]), bt_u=8)[0]    # 多出的 u 是旧号（不是新插入）：拦
+    moved = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(200), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    assert "框对不上" in LS.frame_check(v, _led([old, moved]), bt_u=8)[0]       # u 相同但框换了位置：拦
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, _led([old, new]), bt_u=8)[0]   # page_sha 找不到：不放行
