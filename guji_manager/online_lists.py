@@ -133,7 +133,7 @@ def record_main(book: str, label: str, ws: str | None = None) -> None:
         with connect() as con:
             con.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, payload, "A31"))
     except Exception as e:  # noqa: BLE001
-        print(f"（后台看板没记上 main 标签：{e}）")
+        print(f"（后台看板没记上 main 标签 {book}/{label}：{type(e).__name__}: {e}）", file=sys.stderr)
 
 
 def _note_round(bid: str, label: str) -> None:
@@ -169,7 +169,7 @@ def _promote_from_packs(bid: str, ch: str, label: str) -> bool:
         print(f"包口径人审率取自存包时的统计：{label} 待审 {st['review']} / {st['cells']} 格，已写看板并收轮")
         return True
     except Exception as e:  # noqa: BLE001
-        print(f"（从存包统计取人审率没成：{e}；改走下包重算）")
+        print(f"（从存包统计取人审率没成 {bid}/{ch}/{label}：{type(e).__name__}: {e}；改走下包重算）", file=sys.stderr)
         return False
 
 
