@@ -519,7 +519,7 @@
   "guji_manager/resources.py:GUJI_",
   "guji_manager/waive.py:GUJI_"
  ],
- "retired": [
+ "retired": ["GUJI_SWAP_NONCHAR_HOLD", 
   "GUJI_ALLOW_GLYPH_SHRINK",
   "GUJI_ALLOW_STALE_GLYPH_EXPORT",
   "GUJI_ALLOW_WHOLE_BENCH",

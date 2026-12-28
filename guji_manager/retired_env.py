@@ -21,6 +21,7 @@ RETIRED_ANY = (
     "GUJI_GUARD_IN_DB",
     "GUJI_LAND_ALLOW_NO_GLYPHDB",
     "GUJI_PIN_GAP_OK",
+    "GUJI_SWAP_NONCHAR_HOLD",       # 换包「用户本人答过无字／非字不填」保护 12-28 起固定开启（GM3＋GM4＋GM2）
     "GUJI_V01_ALLOW_NO_GLYPHDB",
     "GUJI_WRITE_WINDOW",          # 固定分钟写库窗口（write_window.py）12-28 删除；写库互斥以写库锁为准
     "GUJI_WRITE_WINDOW_LOG",
