@@ -31,25 +31,25 @@ def _patch(monkeypatch, rows, evs):
 def test_unrec_cell_with_real_text_char_is_skipped_and_reported(monkeypatch):
     _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
     sk = []
-    out = F.figure_cells("022", text_char_of=lambda k: "䴬", skipped=sk)
+    out = F.figure_cells("022", text_char_of=lambda k, u=None: "䴬", skipped=sk)
     assert out == {} and sk == ["022:146:5:12"]
 
 
 def test_unrec_cell_with_placeholder_text_still_unk(monkeypatch):
     _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
-    out = F.figure_cells("022", text_char_of=lambda k: "□")
+    out = F.figure_cells("022", text_char_of=lambda k, u=None: "□")
     assert isinstance(out["022:146:5:12"], F.UnkDesc)                  # 书文本来是 □：照旧标 unk
 
 
 def test_real_nonchar_figure_still_written_even_if_text_has_char(monkeypatch):
     _patch(monkeypatch, {"022:1:1:1": _row(alt="图形符号")}, [])
-    out = F.figure_cells("022", text_char_of=lambda k: "字")
+    out = F.figure_cells("022", text_char_of=lambda k, u=None: "字")
     assert out == {"022:1:1:1": "图形符号"}                             # 真非字（符号、篆字）照旧
 
 
 def test_unreadable_text_char_does_not_crash_and_keeps_old_behavior(monkeypatch):
     _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
-    def boom(k): raise OSError("x")
+    def boom(k, u=None): raise OSError("x")
     out = F.figure_cells("022", text_char_of=boom)
     assert "022:146:5:12" in out
 
@@ -65,3 +65,16 @@ def test_figure_after_char_still_excluded(monkeypatch):
     k = "035:143:1:14"
     _patch(monkeypatch, {k: _row()}, [_ev(k, "confirm", "2026-12-01", shape="隸"), _ev(k, "figure", "2026-12-20")])
     assert k in F.figure_cells("035")
+
+
+def test_renumbered_book_looks_up_text_by_u_not_old_address(monkeypatch):
+    """换过包的册：名单里的格号是进名单当时的，书文现格按事件锚上的 u 找，不拿旧格号对现包（GM4 12-28）。"""
+    k = "022:146:5:12"
+    ev = NS(kind="confirm", payload={"v": "figure", "unk": "无法识别"}, target=NS(key=k, anchor={"u": 24985}), ts="2026-12-23", id="e", level="human", actor="user", seq=1)
+    _patch(monkeypatch, {k: _row(unk="无法识别")}, [ev])
+    by_u = {24985: "䴬"}
+    old_addr_char = {"146:5:12": "别的字"}          # 换包后旧格号指向邻格
+    out = F.figure_cells("022", text_char_of=lambda key, u=None: by_u.get(u) if u is not None else old_addr_char.get(key.split(":", 1)[1]))
+    assert out == {}                                  # 按 u 找到 䴬（真字）→ 留字
+    out2 = F.figure_cells("022", text_char_of=lambda key, u=None: {}.get(u))
+    assert k in out2                                  # 按 u 找不到书文现格：不敢放，照旧
