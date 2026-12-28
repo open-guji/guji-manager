@@ -523,13 +523,19 @@ def _blank_char(c) -> bool:
     return c in (None, "", "□", "〓", "▣", "○")
 
 
-def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: int) -> tuple[bool, str]:
+def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: int, bt_char_of=None) -> tuple[bool, str]:
     """列里不见的 u（v）是不是「并进紧挨着的格」的窄放行（MJ 脉经 6:49 两处列尾并格，GM2 12-28）。条件全满足才放：
     v 在旧行有框、字是 □ 或没记；并后有一格 w（旧行同列、也是 □ 或没记字，旧格号与 v 的旧格号紧挨），现行行里 w 的框罩住 v 原来的框；
-    票的格（旧、现两个位置）既不是 v、w，也不紧挨它们（同列格号差≤1）。任一条读不出就不放。"""
+    票的格（旧、现两个位置）既不是 v、w，也不紧挨它们（同列格号差≤1）。任一条读不出就不放。
+    书文也要核（MJ 12-28）：v、w 在 book-text 现文本里的字也得是 □／空／占位（账行记 □ 但书文已有真字的不放，免得覆盖已落的字）；
+    `bt_char_of(u)`＝书文现字（找不到该 u 当空），没给＝读不出书文，不放。"""
+    if bt_char_of is None:
+        return False, "没给书文现字，核不了「书文也是 □」"
     ov = _row_cell(old, v)
     if ov is None or not ov[1] or not _blank_char(ov[2]):
         return False, f"u{v} 旧行没框或不是 □"
+    if not _blank_char(bt_char_of(int(v))):
+        return False, f"u{v} 书文现字是「{bt_char_of(int(v))}」，不是 □"
     sv = _slot_of(ov[0])
     if sv is None:
         return False, f"u{v} 格号读不出"
@@ -542,6 +548,8 @@ def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: i
         if cw is None or not cw[1] or not _blank_char((old.get("chars") or {}).get(k)) or not _blank_char(cw[2]):
             continue
         if _covers(cw[1], ov[1]):
+            if not _blank_char(bt_char_of(int(w))):
+                continue          # w 书文已是真字：并进它会覆盖已落的字，不当候选
             cands.append((int(w), k, cw[0]))
     if not cands:
         return False, f"u{v} 找不到并进哪一格（紧挨、□、框罩住）"
@@ -560,7 +568,7 @@ def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: i
     return True, ""
 
 
-def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int, vote_cells=None) -> tuple[bool, str]:
+def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int, vote_cells=None, bt_char_of=None) -> tuple[bool, str]:
     """补格后同列格号整体后移（u、框没变）算正常挪号，放行要全部满足（GM2 12-28，MJ 脉经 6:49）：
     ① 投票时那一行之后到现行的每一行账都是 promote／advance 写的（人手改的行不算）；② 书文现格上的 u 就是票的 u（读不出就不放）；
     ③ 这一列两行账的 u 集合不变，或只多了新插入的 u（新 u 在投票时那一行的整页里从没出现过）；少了任何 u 都不放。
@@ -584,7 +592,7 @@ def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int,
         if not vote_cells:
             return False, "这一列有 u 不见了"
         for v in gone:
-            ok, why = _merged_into_neighbour(old, cur, v, vs, cc)
+            ok, why = _merged_into_neighbour(old, cur, v, vs, cc, bt_char_of)
             if not ok:
                 return False, "这一列有 u 不见了：" + why
         o_set = o_set - set(gone)
@@ -595,7 +603,7 @@ def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int,
 
 
 def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None,
-                bt_u: int | None = None) -> tuple[str | None, dict]:
+                bt_u: int | None = None, bt_char_of=None) -> tuple[str | None, dict]:
     """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
 
     「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
@@ -653,7 +661,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         col = int(str(c[0]).split(":")[-2])
         for cc in (col - 1, col, col + 1):
             if _col_map(old, cc) != _col_map(cur, cc):
-                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc, vote_cells=(o[0], c[0]))
+                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc, vote_cells=(o[0], c[0]), bt_char_of=bt_char_of)
                 if not ok:
                     return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落" + (f"（{why}）" if why else ""), det
                 det["col_shift_ok"] = {"u": u, "from": o[0], "to": c[0]}

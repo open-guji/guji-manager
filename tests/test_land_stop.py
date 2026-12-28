@@ -786,7 +786,11 @@ def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
                "chars": {}}
         return [old, cur]
     v = {"u": 50, "a": "5:3:5", "page_sha": "OLD"}
-    assert LS.frame_check(v, _led(rows()), bt_u=50)[0] is None                                   # 窄放行
+    blank = lambda _u: "□"
+    assert LS.frame_check(v, _led(rows()), bt_u=50, bt_char_of=blank)[0] is None                 # 窄放行
+    # 书文也要核（MJ 12-28）：账行是 □、书文被并掉的格已有真字，不放；没给书文现字也不放
+    assert "书文" in LS.frame_check(v, _led(rows()), bt_u=50, bt_char_of=lambda u: "國" if u == 10619 else "□")[0]
+    assert "书文" in LS.frame_check(v, _led(rows()), bt_u=50)[0]
     assert "不见了" in LS.frame_check(v, _led(rows({"1:5:3:33": "甲"})), bt_u=50)[0]            # 被并掉的格有字：拦
     assert "不见了" in LS.frame_check(v, _led(rows(cur_box=B(300, 20))), bt_u=50)[0]            # 并后框没罩住原框：找不到并进哪格，拦
     v2 = {"u": 60, "a": "5:3:40", "page_sha": "OLD"}
@@ -795,4 +799,4 @@ def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
     near = _led(rows())
     near[0]["map"]["1:5:3:35"] = 88; near[0]["boxes"]["1:5:3:35"] = B(251, 20)               # 票格紧挨并格处（34 的下一格 35）
     near[1]["map"]["1:5:3:34"] = 88; near[1]["boxes"]["1:5:3:34"] = B(251, 20)
-    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88)[0]
+    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88, bt_char_of=blank)[0]

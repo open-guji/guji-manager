@@ -1838,7 +1838,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _lvl == "ai" and not _ai_ok:
                     _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
-                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b), bt_u=cell.get("u"))
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b), bt_u=cell.get("u"), bt_char_of=lambda _u, _ui=ui: (_ui.get(int(_u)) or {}).get("c"))
                 _ai_hold = _lvl == "ai" and not _ai_ok
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
