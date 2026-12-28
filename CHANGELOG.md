@@ -2,6 +2,27 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.198] - 2026-12-27
+
+> 发版说明（GM2）：0.8.198 ＝ 0.8.197（main 34fa77c5）＋逐笔摘取的 32 笔，不是 dev 头。内容：①补登线首次建账闸／uid 自检；②GM3 GUJI-886「AI 缺省不改书文现字」收紧（只认登记／豁免，登记混用字组仍可改）＋对账只在书文真落定才关卡；③「无参校段」一组（整理本无参校的格从严，登记 ref_coverage.json，GUJI_NO_REF_SEG 已取消，设了即报错）；④launch prepare 三笔（旧 landed.json 不挡新册首发、只看书文有没有这一章、放行前核书文检出）；⑤并列副本不再互相标已取代（9e57ef34）与 skeleton 状态固定写 data-home（414375d6）；⑥GM4 清开关（uid advance 严格模式只认命令行）与内部变量准入。
+> 必读：①GM3 报「无参校段多拦 379 格」是 GM3 自己的数，我没有独立复算，只复核了合成格回放（12 本书 371,280 格新旧一致）；②登记值绑产物包指纹要到 0.8.199，在那之前换包后请按册重量一次；③缺省收紧、launch 默认挡的实际影响要隔天读回；④新增错误变量 GUJI_NO_REF_SEG（设了就报错）；⑤给 Ops：仍请先让一两台机器上新版再提最低版本。
+
+- `guji uid advance` 手跑没带 `--label` 时，写账前就提示「这次入的账推库会被 uid_push_gate 拒」，不等推库才拒。
+- 首次建账闸（first_bind）：错位页上的裁定只有 AI／机器级时不再拦——列出清单、不绑新号、照常建账；有 human／reader 或级别不明的仍拦。（全上古 002 第 4、105 页）
+- `launch.v01.latest_ai_confirms`／`human_ruled_u`：传入的行含多个册就直接报错（u 每册各自编号，多册混进来会跨册撞号、误挡或漏挡）；现有两处调用（swap `load_ai_hold`、v0.1 首发）本来就按册取，9 本书实读核过无多册。
+- `guji launch prepare`：旧 `_land/landed.json`（12-21 老包 land 待审单留下的）不再挡新册首发。书文仓里没有这一章（char.json 不在、index.json 也没有）时，不看记录里是哪个包，旧记录改名归档（`landed.json.<包>.<时间>`，不删）后照首发往下走；书文已有这一章、读不到书文仓一律照旧拒绝。不加开关。测试 `tests/test_launch_stale_landed.py`。
+- PATCH（12-27，GM2）：字格身份账自检不再重交「要人核」的失败：同册 12 小时内有 uidsync 单因 blocked_retire／号上旧字对不上失败，不论 main 包标签就停交（窗口固定 12 小时，无开关）；同册同 main 包已有排队／在跑的 uidsync 不再塞第二张。起因：脉经册 1/3/5、后汉书 32 每台执行机每 4 小时各交一轮，换 b51→b51r2 绕过按包计数。
+- GUJI-886 缺省收紧：整理本同字＋看图类通道（vision／carved_form／blind2／jiazhu_song）也不再改书文现字，缺省留现字挂待审；只认账校准登记表 机制=ai_overwrite_exempt、状态=豁免的逐格例外（到期自动关闭、读不出＝不放），或开了 ai.overwrite_wenyi 的书（lint 要求核≥100 格且 0 错）。行为键 ai.overwrite_exempt_only 缺省真。现字已等于 AI 字的格不受影响；□ 补字、人裁、登记混用字组、用户点头放行格照旧。
+- GUJI-886（用户 12-27「按建议走」）：书性质表加 ai.overwrite_verified {n, errors}；`guji policy lint` 要求开 ai.overwrite_wenyi 的书 n≥100 且 errors=0（康熙、殿本 672 格等用户另批的写 exception 与批准出处）；规则 R-ai-overwrite-wenyi 出处改为用户答复。现无书开，行为不变。
+- 对账（settle_sync）：AI 级带字的确认事件只有「书文这格现字（过码位归一）＝事件字」才算落定、才关待审卡；被 AI 不改书文现字挡下、没写进书文、读不到书文的，卡继续开着（stats.ai_unlanded）。人裁、读者票、用户点头例外、□ 补字落了的照旧。
+- 准入测试加一条（GM4，12-27）：下划线开头的内部传递变量（`_GUJI_WAIVERS`、`_GUJI_EVENTS_SKIP_REPORT`）也要在 `tests/data/env_registry.json` 的 `internal` 登记用途、谁写、谁读，新增或删了没同步都红，免得换个下划线绕开准入。
+- 清开关（GM4，12-27）：manager 的 `uid advance` 不再认环境变量 `GUJI_REVGATE_STRICT`，严格模式只认命令行 `--strict-shift-pins`（runner 的 uid advance 一律已带）。没改成「设了就报错」：cv 的页表 rev 闸（open_guji_cv/feedback/lookup.py）自己还读这个变量，那是 CV0 的开关。前提已核：作业单里近 30 天带它的 12 张都是 12-23 的，已全部结束，无在排在跑。
+- 补登线（12-27）：首次建账闸错位页只有 AI／机器级裁定时不拦、软通过时给出旧裁定作废命令（ruling_void，按批次）；`latest_ai_confirms`／`human_ruled_u` 多册混入即报错。
+- GM3（12-27，GUJI-886）：书性质 `ai.overwrite_scope`＝仅登记格，看图类通道改现字只认登记；整理本同字＋看图类通道缺省也不改书文现字；登记的混用字组（己已巳等）仍可改现字；被缺省拦下的改字格进 ai_keep（只是计划桶与疑刻本异文日志，不是网站卡）；对账 AI 事件须书文现字与事件字一致才关卡。登记表加逐格例外 74 行（汉书标题 72＋殿本 2）。夜跑加 PENDING_NO_REASON_N；夜跑 land 子进程用自己的 GUJI_DATA_HOME。
+- 无参校段（GM3 12-27）：`ctx_ruling` 接线 no_ref_seg；参校覆盖审计登记 `ref_coverage.json`，整理本为空且未证明有参校的格从严；登记改 has_ref／no_ref；补登后汉书、新唐书、北行覆盖；`GUJI_NO_REF_SEG` 取消（设了即报错，进 retired）。
+- launch prepare（GM2/GM4，12-27）：旧 landed.json 不再挡新册首发；只看书文有没有这一章（GM4 判据）；放行前核书文检出（fetch、HEAD＝origin/dev、无稀疏）。
+- land-web：并列副本（同 ts 同字）不再互相标「已取代」，赢家按 (ts,id)，38 格旧裁定与书文不符的列入常驻停落名单（两张名单文件取 dev 版，运行时本就读 dev）；`land_web.skeleton` 状态固定写 `<root>/data-home`，不再清掉共用副本基线。
+
 ## [0.8.197] - 2026-12-27
 
 > 发版说明（GM2）：0.8.197 ＝ 0.8.196＋dev 上到 f8ac9058 的全部未发提交（性质驱动一组：清开关、开关准入表、book_traits／resources／账校准登记表、gm3 夜跑指标等；SGW #32047 复活检查 9d2e17c6＋5335cb26；册名 1/01/001 归一 8cbcc3b4；登记表 EX-023～032；看板刷新 refresh-board.yml；blank_pages 登记等）。不带 9e57ef34（并列误标，已在发版分支撤回，留 0.8.198）与 2ff3972b（清 bench-cache，0.8.199）。

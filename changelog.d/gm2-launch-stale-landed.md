@@ -1,1 +1,0 @@
-- `guji launch prepare`：旧 `_land/landed.json`（12-21 老包 land 待审单留下的）不再挡新册首发。书文仓里没有这一章（char.json 不在、index.json 也没有）时，不看记录里是哪个包，旧记录改名归档（`landed.json.<包>.<时间>`，不删）后照首发往下走；书文已有这一章、读不到书文仓一律照旧拒绝。不加开关。测试 `tests/test_launch_stale_landed.py`。
