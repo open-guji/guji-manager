@@ -298,7 +298,7 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
-        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None))
+        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None), _ghost_tsv(a))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -309,7 +309,32 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
 BLANK = ("□", "〓", "▣")
 
 
-def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None) -> list[dict]:
+def _ghost_tsv(a) -> str | None:
+    """幽灵页名单在 ai-team 的位置：从 --out-dir（ai-team/domain/GM/GM3/metrics）往上推。"""
+    try:
+        t = Path(a.out_dir).resolve().parents[3] / "domain/GM/GM2/幽灵格-账里没有该u-1227/按页归属表.tsv"
+        return str(t) if t.exists() else None
+    except (AttributeError, IndexError):
+        return None
+
+
+def _ghost_pages_of(tsv: str | None):
+    """复用 tools/gm4_monitor.py 的 _ghost_pages()（GM4 的读法，不另写）；tsv 给了就改它的固定读口（执行机上 ai-team 克隆的位置不同）。读不到 None。"""
+    import importlib.util
+    try:
+        sp = importlib.util.spec_from_file_location("gm4_monitor_x", Path(__file__).resolve().parents[1] / "gm4_monitor.py")
+        m = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        if tsv:
+            m.GHOST_PAGES_TSV = tsv
+        return m._ghost_pages()
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+
+
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None) -> list[dict]:
     """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
     缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
     人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
@@ -340,6 +365,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                             pages[(v, c["u"])] = str(pg.get("page"))
     tot = sum(len(x) for x in blanks.values())
     miss: dict[str, list] = {}
+    ghost_page: dict[str, list] = {}     # GM2 幽灵页（换包队，按页）里的格：GHOST_PAGE_N；和下面按 u 的幽灵格（GHOST_N）不是一回事
     held: dict[str, list] = {}           # 停落名单（页、u）里的格：本来就暂不处理，单列 BLANK_NO_CARD_HELD_N，不进「该处理」
     ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
     cls = {"ai_has": 0, "ai_none": 0, "other": 0}
@@ -350,10 +376,11 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
         aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
         try:
-            from guji_manager.ops.ai_gap_daily import _stop
-            stu, stp = _stop(wsid)
+            from guji_manager import land_stop            # 停落名单（页、u、换图待核、几何），同 GM4 的读法
+            stop_check = land_stop.check
         except BaseException:  # noqa: BLE001
-            stu, stp = set(), set()
+            stop_check = lambda *x: False  # noqa: E731
+        ghost_pages = _ghost_pages_of(ghost_tsv)          # GM2 的幽灵页（换包队）名单，读法复用 gm4_monitor._ghost_pages()
         live = LW.ledger_cells(db, wsid, list(blanks))        # 现行账里的 u；读不到账的册不进结果（不判幽灵）
         for v, us in blanks.items():
             for u in us:
@@ -362,7 +389,14 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                 if v in live and u not in live[v]:
                     ghost.setdefault(v, []).append(u)
                     continue
-                if (str(v).lstrip("0"), str(u)) in stu or (str(v).lstrip("0"), pages.get((v, u), "")) in stp:
+                try:
+                    pg_i = int(str(pages.get((v, u), "")))
+                except ValueError:
+                    pg_i = None
+                if ghost_pages and pg_i is not None and (wsid, int(str(v).lstrip("0") or 0), pg_i) in ghost_pages:
+                    ghost_page.setdefault(v, []).append(u)
+                    continue
+                if stop_check(wsid, int(str(v).lstrip("0") or 0), pg_i, u):
                     held.setdefault(v, []).append(u)
                     continue
                 miss.setdefault(v, []).append(u)
@@ -383,6 +417,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     gn = sum(len(x) for x in ghost.values())
     R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
     return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_GHOST_PAGE_N", sum(len(x) for x in ghost_page.values()), {"by_vol": {v: len(x) for v, x in ghost_page.items()}, "list": "loaded" if _ghost_pages_of(ghost_tsv) is not None else "未排除"}),
             R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
             R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
             (R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}}) if not base
