@@ -586,10 +586,11 @@ def cmd_pending(a) -> int:
             keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             hb = None
             if keep_blank is not None and not a.keep_missing:       # 没有合格裁定的卡不自动关（GM2 12-28）；读不到库＝一张也不关
+                from .land import _skip_page_basis                    # 与 land 同一口径：登记不出书文的页照旧关，有人裁／读不到库的不关
                 from .review.settle_sync import close_basis_checker as basis_checker
-                hb = basis_checker(ws, data, text_id, chapter, store)
+                hb = _skip_page_basis(basis_checker(ws, data, text_id, chapter, store), a.book)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
-                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None and hb is not None, us=us,
+                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None, us=us,
                               keep_blank=keep_blank or frozenset(), has_basis=hb)
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
