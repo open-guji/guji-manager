@@ -1,0 +1,1 @@
+- 旧名 GUJI_DECISIONS_STRICT=1 在新版 db pull 失败路径上按 _GUJI_DECISIONS_STRICT 处理（换版瞬间旧版执行方带过来的混版不停单），别的值仍报错；新增测试：代码里不许给已退役变量名赋值（tests/test_no_assign_retired_env.py）。（GM2 12-28）
