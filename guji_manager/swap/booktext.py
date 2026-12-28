@@ -701,7 +701,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
                 blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str],   # backed_u 必传（GM4 12-28）：新入口不许漏
-                held_ruling: dict[str, str] | None = None) -> dict:
+                held_ruling: dict[str, str]) -> dict:   # held_ruling 必传：漏传就报错，不悄悄当成没有停落（GM4 12-28）
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -723,7 +723,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
 
-    held_ruling（GM3 12-28）：{旧格号: 用户人裁字或空}，停落名单上的格（``load_ai_hold`` 报告 stop_held_val）。这些格不按 u 套用裁定、书文 □ 也不填，
+    held_ruling（GM3 12-28，必传，没有停落格传 {}）：{旧格号: 用户人裁字或空}，停落名单上的格（``load_ai_hold`` 报告 stop_held_val）。这些格不按 u 套用裁定、书文 □ 也不填，
     报告单列 ``stop_held_blank``（说清「在停落名单上，另有用户裁定某字，与新包一致／不一致」，不写成无依据）。
 
     backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
@@ -900,8 +900,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             rep["keep_text"].append((a, cur, new, cur))
             continue
         _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
-        _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
-        _held = old_by_new[a] in (held_ruling or {})       # 停落名单上的格：不按 u 套用裁定，换包也不填（总管 12-28）；报告里单列原因
+        _held = old_by_new[a] in held_ruling              # 停落名单上的格（正文、夹注都算）：不按 u 套用裁定，换包也不填（总管 12-28）；报告里单列原因
+        _scope = strict_blank or _is_jiazhu_cell(a) or _held   # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
         if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and (_newreal or (strict_blank and a in pending))):
             # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
@@ -922,7 +922,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 continue
             if new and new != BLANK:
                 if _held:       # 原因是「在停落名单上」，不是「无依据」：另有用户裁定某字时写明与新包一致／不一致
-                    _hv = (held_ruling or {}).get(old_by_new[a]) or ""
+                    _hv = held_ruling.get(old_by_new[a]) or ""
                     rep["stop_held_blank"].append((a, cur, new, BLANK if not _hv else f"{BLANK}（在停落名单上，另有用户裁定「{_hv}」，与新包字{'一致' if _hv == new else '不一致'}）"))
                 else:
                     rep["keep_blank" if strict_blank else "blank_no_basis"].append((a, cur, new, BLANK))
@@ -2685,7 +2685,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
-                        held_ruling=hold_report.get("stop_held_val") or None) if merge else {}
+                        held_ruling=hold_report.get("stop_held_val") or {}) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
