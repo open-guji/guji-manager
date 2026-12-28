@@ -235,7 +235,7 @@ GROUPS_CHARS_DIFF = {   # 成员与登记表不同的组 → (登记表成员, �
 }
 GROUPS_NOT_JUDGED = {   # 组内有 NOT_JUDGED_PAIRS 字对的组：授权在、但行里两字同时出现时不凭文意放
     "wm": "未末 按口径先看字组模型，分不清才走文意（GM3 12-22）",
-    "ci": "刺剌 按刻形（GM3 12-22）；12-27／12-28 又有「仍凭文意放」的说法（见 FORM_FIRST_PAIRS 上方注释），两处口径待统一，先按拦的执行",
+    "ci": "刺剌 按刻形（GM3 12-22）；12-28 起多数票与写入闸同一条规则，两条路都拦",
 }
 MIN_TRIALS = 3
 MIN_FRAC = 1.0        # 12-23 用户 12-22 12:33 PST 口径 + 总管令：票有分歧（含 2:1）退待审，不取多数（CV4：三国志 2:1 的 5 格全错）
@@ -320,13 +320,13 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
-NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
+from ..near_pairs import NOT_JUDGED_PAIRS, not_judged_reason  # noqa: E402,F401  不判的字对：未末、刺剌（GM3 12-22）；定义在叶子模块，写入闸共用
 USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
 # 12-22 11:50 PST 用户口径（总负责 Agent 转述，CV0 派 CV4）收紧：这两对只在「机器首选＝要放的字」时才放，否则留待审（hold_reason 里的 pair_machine_rule，缺省开）。
 # 回放：汉书 16 册 28 格里 16 格机器首选太、AI 判大（整理本无字）会被留审；三国志 17 册 15 格 0 格；脉经 2–5 册 5 格 2 格（機器首選閒、AI 放間）。
 _IMAGE_ONLY_BASE = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 # 按刻形走、文意不放的字对（总管 12-27：用户点的是刻形，文意却会放成通行字，与「刻的是什么形状就写什么」相反；wenyi-gold-1227 抽样发现）。
-# 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，恢复原状，仍凭文意放（GM2 12-28）。
+# 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，不在这五对里（GM2 12-28）；其中剌刺另由 NOT_JUDGED_PAIRS 拦。
 from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_pairs 持有（定义与注释在那里；majority 与 near_pairs 之间不再互相导入）
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
@@ -522,8 +522,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if why:
                 skipped.append((r, why))
                 continue
-            if any(frozenset((ch, x)) in NOT_JUDGED_PAIRS for x in fields - {ch}):
-                skipped.append((r, "不判的字对（未末、刺剌）：先看字组模型／刻形，不凭文意放"))
+            why = not_judged_reason(ch, r.get("machine"), r.get("ref"), cand, r.get("pending_reason"))
+            if why:
+                skipped.append((r, why))
                 continue
             if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in fields - {ch}) or (not fields and any(ch in p and p <= set(groups[g]) for p in IMAGE_ONLY_PAIRS)):
                 skipped.append((r, "须看图，待用户定（该字对暂不自动放）"))

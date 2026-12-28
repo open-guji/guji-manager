@@ -22,6 +22,25 @@ def registry_variant_pairs(path=None) -> frozenset:
     return frozenset(out)
 
 
+#: 不凭文意放的字对（GM3 12-22；**只此一处定义**，多数票 plan、写入闸 check_event、near-wenyi 挑格都从这里引）：
+#: 未末 先看字组模型（字形判别，不是 AI 看图），模型分不清才按文意（用户 12-13）；刺剌 刻形分得开，只按刻形。
+NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))
+#: 「字组模型分不清」的凭据：待审原因 ``group_abstain``＝字组流程跑过、没有一路给出字（review.reasons Z01）。只对未末有效。
+MODEL_ABSTAIN_PAIRS = frozenset({frozenset("未末")})
+MODEL_ABSTAIN_REASON = "group_abstain"
+
+
+def not_judged_reason(ch: str, machine: str | None, ref: str | None, cand: str = "", pending_reason: str | None = None) -> str | None:
+    """文意判出 ``ch``、本格另一候选正好凑成 ``NOT_JUDGED_PAIRS`` 的一对 → 不放的原因；不涉及、或字组模型已弃权（未末）→ None。
+    候选超过 3 个字且有机器首选／整理本时只认这两个（长候选是整组并集或库排序长串，不是本格争点）。"""
+    if len(cand or "") > 3 and (machine or ref):
+        cand = ""
+    hit = [p for x in {*(cand or ""), machine, ref} - {None, "", ch} if (p := frozenset((ch, x))) in NOT_JUDGED_PAIRS]
+    if not hit or (pending_reason == MODEL_ABSTAIN_REASON and all(p in MODEL_ABSTAIN_PAIRS for p in hit)):
+        return None
+    return "不判的字对（未末、刺剌）：先看字组模型／刻形，不凭文意放"
+
+
 def extra_variant_pairs() -> frozenset:
     """``config/variant_pairs_extra.json``：cv 认是异体、登记表没有 variant 组的字对（每条带出处）。"""
     try:

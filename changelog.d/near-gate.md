@@ -1,0 +1,1 @@
+- PATCH（12-28）：未／末、刺／剌 不凭文意放的规则补到写入闸（`release_write_guard.check_event`，文意各通道），与多数票同一条（定义只留 `near_pairs.not_judged_reason` 一处）。此前两路文意（wenyi-batch）那条路没拦。例外：未／末 的待审原因是 `group_abstain`（字组模型跑过、分不清）时照常按文意放。人裁不受影响。

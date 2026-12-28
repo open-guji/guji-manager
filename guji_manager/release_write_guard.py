@@ -135,6 +135,11 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
         why = form_variant_block(wrote, (p.get("ref"), p.get("cur"), p.get("lib1"), p.get("machine")), same_pairs=same_class_pairs(), norm=norm, ws=p.get("ws") or p.get("book_id"))      # 读不到登记表这里直接报错，不放
         if why:
             return why
+        # ①5 未末、刺剌 不凭文意放（与多数票同一条规则）；未末 待审原因是 group_abstain（字组模型分不清）时照常走文意
+        from .near_pairs import not_judged_reason
+        why = not_judged_reason(ch, p.get("machine") or p.get("lib1"), p.get("ref"), p.get("cand") or "", p.get("pending_reason"))
+        if why:
+            return why
     # ② u 与格号
     if u_of is not None:
         k = _key(e)

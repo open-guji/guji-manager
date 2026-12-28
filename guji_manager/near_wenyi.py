@@ -38,7 +38,7 @@ ROUTES = (("A", None), ("B", 7), ("C", 23))
 #: （CV3 12-22 02:36Z；太大 另有看图 16＋人点 11 全对，已在 cv 豁免常量里，不在此列）。判出结果只写备注，不写 confirm。
 from .feedback.majority import IMAGE_ONLY_PAIRS   # 常量搬到 feedback/majority.py，plan 与本命令同一份（GM3 12-22）
 #: 不判的字对：未末（GM3 12-22 02:39Z「先不判」）；刻形有区别的剌刺类一律不放（GM3 护栏）
-from .feedback.majority import NOT_JUDGED_PAIRS   # 搬到 majority，两边同一份
+from .near_pairs import NOT_JUDGED_PAIRS   # 与多数票、写入闸同一份
 
 
 def is_jiazhu(cell: str) -> bool:
