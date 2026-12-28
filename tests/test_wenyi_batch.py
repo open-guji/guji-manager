@@ -289,3 +289,37 @@ def test_majority_main_blocks_cell_with_earlier_human_ruling(monkeypatch, tmp_pa
     with pytest.raises(SystemExit) as e:
         M.main([str(inp), "--groups", "ly", "--batch", "b", "--apply", "--no-carve-config"])
     assert "--ws" in str(e.value)
+
+
+import pytest as _pytest
+
+_ORDERS = {
+    "人裁在前AI在后": [{"level": "human", "ts": "1"}, {"level": "ai", "ts": "2"}],
+    "人裁在后AI在前": [{"level": "ai", "ts": "1"}, {"level": "human", "ts": "2"}],
+    "读者票在前": [{"level": "reader", "ts": "1"}, {"level": "ai", "ts": "2"}],
+    "读者票在后": [{"level": "ai", "ts": "1"}, {"level": "reader", "ts": "2"}],
+    "人裁读者票都有": [{"level": "reader", "ts": "1"}, {"level": "ai", "ts": "2"}, {"level": "human", "ts": "3"}],
+    "网站有人裁本机没拉": [{"level": "human", "ts": "9"}],
+}
+
+
+@_pytest.mark.parametrize("name", list(_ORDERS))
+@_pytest.mark.parametrize("upgrade", [False, True])
+def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
+    """多数票（普通与 --upgrade-batch）：这格库里任何先后顺序有人裁或读者票都不写；本机事件日志为空（网站人裁没拉到）也挡。"""
+    import json
+    from guji_manager.feedback import majority as M
+    inp = tmp_path / "in.jsonl"
+    inp.write_text(json.dumps({"book": "03", "cell": "03:1:1:1", "u": 5, "group": "ly"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(M, "plan", lambda rows, held, **k: ([(rows[0], "論", {"論": 3})], []))
+    monkeypatch.setattr("guji_manager._cv.EventLog", lambda *a, **k: type("L", (), {"iter_all": lambda s: iter(())})())
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return _ORDERS[name], None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    out = tmp_path / "o.tsv"
+    argv = [str(inp), "--groups", "ly", "--ws", "wsx", "--no-carve-config", "--out", str(out)] + (["--upgrade-batch", "old"] if upgrade else [])
+    assert M.main(argv) == 0
+    t = out.read_text(encoding="utf-8")
+    assert "先有过人裁" in t and "\t論\t" not in t
