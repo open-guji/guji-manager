@@ -44,3 +44,25 @@ def test_blank_ok_reports_skipped_named_cell():
     new = _doc([("7:1:9", "第", 1), ("7:1:10", "□", 71), ("7:1:11", "八", None)])
     rep, _ = _run(old, new, {71: "参校本"})
     assert any("没放行" in r[3] for r in rep["blank_ok_skip"])
+
+
+def test_unk_vote_keeps_book_text_real_char():
+    """书文是真字（没有 unk）、新包这格最新一票是「认不出」（没写描述）：换包后仍是书文字，不变 □、不带 unk、不被别的字覆盖（GM4 12-28）。"""
+    old = _doc([("7:1:9", "第", 1), ("7:1:10", "𨸔", 71)])
+    new = _doc([("7:1:9", "第", 1), ("7:1:10", "□", 71)])
+    new["pages"][0]["columns"][0]["cells"][1]["unk"] = "无法识别"
+    rep, _ = _run(old, new, None)
+    cell = new["pages"][0]["columns"][0]["cells"][1]
+    assert cell["c"] == "𨸔" and "unk" not in cell and rep["unk_real_kept"][0][0] == "7:1:10"
+
+
+def test_unk_vote_with_description_or_allowed_blank_stays_unk(monkeypatch):
+    old = _doc([("7:1:9", "第", 1), ("7:1:10", "𨸔", 71)])
+    new = _doc([("7:1:9", "第", 1), ("7:1:10", "□", 71)])
+    new["pages"][0]["columns"][0]["cells"][1]["unk"] = "左王右旦"          # 用户写了部件描述：照用户的终态
+    rep, _ = _run(old, new, None)
+    assert new["pages"][0]["columns"][0]["cells"][1].get("unk") == "左王右旦" and not rep.get("unk_real_kept")
+    new2 = _doc([("7:1:9", "第", 1), ("7:1:10", "□", 71)])
+    new2["pages"][0]["columns"][0]["cells"][1]["unk"] = "无法识别"
+    rep2, _ = _run(old, new2, {71: "允许变空表点名"})                      # 进了允许变空表的 u：不护
+    assert new2["pages"][0]["columns"][0]["cells"][1].get("unk") == "无法识别" and not rep2.get("unk_real_kept")

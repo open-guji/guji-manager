@@ -781,6 +781,18 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 rep["fig_blank"].append((a, cur, new, BLANK))
             continue
         if x.get("unk") is not None:
+            from ..real_char import is_real_char as _irc
+            from ..formats.guji_char_cord import UNK_DEFAULT as _UD
+            _ub = x.get("u") if isinstance(x.get("u"), int) else None
+            if (_irc(cur) and str(x.get("unk")).strip() in ("", _UD) and not (blank_ok and _ub in blank_ok)):
+                # 书文是真字、新包这格最新一票是「认不出」（用户没写部件描述）：留书文字，不变 □、不被别的字覆盖（GM4 12-28；与导出护字同口径，
+                # 认不出≠无字，书文真字只有进允许变空表才可变空）。char schema 带 unk 的格 c 必须是 □，所以只留真字、去 unk，报告 unk_real_kept
+                x.pop("unk", None)
+                x["c"] = cur
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+                rep.setdefault("unk_real_kept", []).append((a, cur, new, cur))
+                continue
             # 无法识别字（char v0.5）：新包里是人裁出来的终态（新人裁最高），不过 resolve；现行文本里的字不回填
             rep["unk_keep"].append((a, cur, new, x.get("c")))
             continue
