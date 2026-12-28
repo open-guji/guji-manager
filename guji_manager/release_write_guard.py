@@ -94,6 +94,9 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     # ⓪' 三项候选全缺：候选核对、刻形、异体、须看图全空转 → 拒写（-nochar、ref_gap 等本来就可能没有候选的正常写入用 basis／no_cand_ok 豁免）
     if not fields and not (p.get("no_cand_ok") or str(p.get("basis") or "") in NO_CAND_OK_BASIS or "ref_gap" in str(p.get("basis") or "")):
         return "事件缺 machine／ref／cand，候选与硬拦核不了，拒写（确属无候选的写入请带 no_cand_ok）"
+    # ⓪'' 文意放行必带整理本字（ref）和机器首选（machine／lib1）键（值可空）：缺了异体写法拦核不了、事后也查不了（汉书 3,022 行文意放行只有 215 行带载荷，GM2 12-28）
+    if str(p.get("basis") or "").startswith("wenyi") and not p.get("no_cand_ok") and not ("ref" in p and ("machine" in p or "lib1" in p)):
+        return "文意放行事件没带整理本字／机器首选载荷（ref、machine／lib1 键），核不了异体写法，不放"
     # ① 候选内（写入的字可能已过 canon，候选与规范字两边都认）
     if fields:
         from .charnorm import fold_trad_simp
