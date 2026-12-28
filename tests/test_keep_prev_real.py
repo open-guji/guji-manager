@@ -76,3 +76,14 @@ def test_u_address_mismatch_not_written():
     mm = []
     assert keep_prev_real(n, prev, mismatch_out=mm) == []
     assert mm[0]["prev_a"] == "5:1:1" and n["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+
+
+def test_gm4_shifted_cut_counterexample():
+    """切位改过：u500 原在 25:3:4（甲），新包里跑到 25:3:5（□），那里原是 u501（乙）：不能把甲写到 25:3:5。"""
+    prev = _doc([{"a": "25:3:4", "u": 500, "c": "甲"}, {"a": "25:3:5", "u": 501, "c": "乙"}])
+    n = _doc([{"a": "25:3:4", "u": 501, "c": "乙"}, {"a": "25:3:5", "u": 500, "c": "□"}])
+    mm = []
+    assert keep_prev_real(n, prev, mismatch_out=mm) == []
+    cs = n["pages"][0]["columns"][0]["cells"]
+    assert [c["c"] for c in cs] == ["乙", "□"]
+    assert mm == [{"a": "25:3:5", "u": 500, "prev_a": "25:3:4", "old": "甲"}]
