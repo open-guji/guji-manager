@@ -82,6 +82,17 @@ def _cells(char: dict) -> dict[str, dict]:
     return {x["a"]: x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
 
 
+def batch_close_cells(plan: dict, same_ids, want: dict, char: dict) -> dict[str, str]:
+    """收单落完后单上要结案的格 {格: 说明}。结案要书文现字与人裁字**逐字相同**，不按异体折叠（GM4 12-28：史記 34 的 97:6:20b／97:8:1a，
+    11-15 人裁「装」、12-17 AI 已改成「裝」，same() 把两字折成同字，卡被「早先人裁已落文本」关掉）。plan 的 already 可以折叠（不必重写），
+    但那不等于这张卡问的事已了；同格后来有 AI 改字的，书文现字就和人裁字不同，同样不结案。AI 落的格、票另走，不在这里结。"""
+    cur = _cells(char)
+    out = {x[0]: x[3] for x in plan["apply"] + plan["already"]
+           if not x[3].startswith("票") and not x[3].startswith("AI") and (x in plan["apply"] or x[1] == x[2])}
+    out.update({a_: "票与已有人裁一致" for a_ in same_ids if a_ in want and ((cur.get(a_) or {}).get("c") or "") == want[a_][0]})
+    return out
+
+
 def bare(a: str) -> str:
     """``vol20:84:3:10`` → ``84:3:10``。"""
     parts = str(a).split(":")
@@ -2462,9 +2473,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         elif rk:
             print(f"  --dry-run：提示词改版、窗口没变的文意裁定 {len(rk)} 条，真跑时补键")
         # AI 落的格不在单上结案：用户之后投票仍以票为准（下一轮重放后这格自然不再待审）
-        info["batch_cells"] = {x[0]: x[3] for x in plan["apply"] + plan["already"]
-                               if not x[3].startswith("票") and not x[3].startswith("AI")}
-        info["batch_cells"].update({a_: "票与已有人裁一致" for a_ in same_ids if a_ in want})   # 现行生效的才结案
+        info["batch_cells"] = batch_close_cells(plan, same_ids, want, char)
         if a.dry_run:
             print(f"  --dry-run 到此为止：book-text 改动提交在 {wt}（没推），计划见 {out / '落文本.json'}")
             return {"status": "dry-run", "rev": rev, "plan": info["plan"], "worktree": str(wt)}
