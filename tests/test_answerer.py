@@ -212,3 +212,14 @@ def test_newchar_1102_r1_registered_tiers():
     t = A._tiers()
     ids = [k for k in t if "H-newchar-1102-r1" in k]
     assert sum(1 for k in ids if t[k] == 1) >= 3 and sum(1 for k in ids if t[k] == 2) >= 113
+
+
+def test_cluster_pick_is_tier2_for_all_books():
+    def row(sb, src, lv="human"):
+        return {"level": lv, "submitted_by": sb, "extra": {"source": src}}
+    assert A.own_tier(row("sheldon", "sheldon_cluster_label")) == 2             # 全唐文
+    assert A.own_tier(row("sheldon", "cluster_judge")) == 2                      # 康熙
+    assert A.own_tier(row("用户按簇选页(ZM代写)", "cluster_judge")) == 2          # 殿本（内部转写）
+    assert A.own_tier(row("sheldon", "用户11-30按簇快审页（artifact）")) == 2      # 脉经
+    assert A.own_tier(row("sheldon", "char_review")) == 1                        # 单格点选仍第一档
+    assert A.own_tier(row("claude-x", "cluster_judge")) == 0                     # 不是本人不算
