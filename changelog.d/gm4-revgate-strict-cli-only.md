@@ -1,1 +1,0 @@
-- 清开关（GM4，12-27）：manager 的 `uid advance` 不再认环境变量 `GUJI_REVGATE_STRICT`，严格模式只认命令行 `--strict-shift-pins`（runner 的 uid advance 一律已带）。没改成「设了就报错」：cv 的页表 rev 闸（open_guji_cv/feedback/lookup.py）自己还读这个变量，那是 CV0 的开关。前提已核：作业单里近 30 天带它的 12 张都是 12-23 的，已全部结束，无在排在跑。

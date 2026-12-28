@@ -2,6 +2,27 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.203] - 2026-12-28
+
+> 发版说明（GM2）：0.8.203 ＝ 0.8.202（main 5136aa71）＋逐笔摘取的提交（不是 dev 头）。带了：清开关链（删 GUJI_UID_SKIP_RETIRED_CHECK、INDEX_GATE、PREP_PIN_GATE、PUSH_REGCHECK 等旧变量，设了即报错；7 个放行口改 --waive；启动自扫退役变量名；waive 理由最低要求；waive.scrub 过滤令牌／会员号／本人名）、写库锁一组（删固定分钟写库窗口 write_window；pending-settle --apply、renumber --progress、uid web-backfill 过写库锁；多本同跑只跳被锁的）、换包／land 的夹注半格 □ 无依据不填（3ab605f6、2deb9206、5ae85463）、退回／换包／char_replace／fmt_land 后「有字→□ 且无卡」检查（blank_regress.guard_commit）、decision text-audit 只读检查、land_gate shadow 接五条旁路写书文口（观察期从上线日起算）。
+> 未带（排 0.8.204）：pair_kind 组与它依赖的 ai_basis 登记表五笔、a7ee7085（取消 GUJI_NO_REF_SEG，与 0.8.200 登记式无参校段冲突）、ref-label-v3＋登记自检＋662eda56／55953860（待 GM4 签）、blank_regress 里挂 page_batch／table_land 的两处接入（那两个模块还在 dev 未发）。
+> 必读：①旧环境变量（见上）设着会报错，Ops 要先查 systemd、自更新配置和各机启动文件。②--force-window 带上会报错。③对账（pending-settle --apply）从本版起过写库锁，可在验证后恢复。
+
+- 换包／退回落 book-text 提交后、推之前自带「有字→□ 且没开着的卡」检查（ops/blank_regress.gate，对所有书生效）：有漏就退掉本地提交并写 blank_no_card.tsv 开卡清单，读不到卡库也拦；一次性放行 `--waive blank_regress_waive=<理由> --ticket <号>`。新图页同批换 verify 同口径（有字变□无卡）。
+- 公共入口 ops/blank_regress.guard_commit：脚本自己 commit 后、推之前调；do_book、char_replace、table_land、fmt_land 已接。被拦时只退本次提交、清单在 blank_no_card.tsv，收单按册隔离（别的册照落，该册记 blocked、读票游标不前移）；先开卡后推，开完原命令重跑直接通过，不用放行。revert_blank_cells 只删 □ 格不会产生有字→□，未接。
+- pending-settle 多本一起跑（--roots）：一本被写库锁挡下（退出码 75）只跳过那一本、其余照对账，并在 stderr 报跳过名单；一本都没跑成才返回 75。
+- 写库锁统一入口：`cli_db._write_lock_guard` 新增动作 `ops`、接受书 id 字符串；`ops/renumber --progress --apply` 直连库改进度行前过锁。新增 `tests/test_direct_db_write_lock_scan.py`：扫「连库＋INSERT/UPDATE/DELETE」的模块，未登记（要么过锁要么写明豁免理由）就红。
+- guji land（land_text）也走夹注 □ 无依据不填：补传 strict_blank／unbacked_ai／backed_u；merge_chars 的 backed_u 改必传关键字参数（不传报错，不再有「不启用」），读不到裁定时 backed_u 是空表＝夹注 □ 全留（GM4 12-28 复核）。
+- 删除固定分钟写库窗口（GM3 12-28，GM2 同意）：write_window.py、pending-settle --force-window（带上报错）、vol_gate／land_web_loop／settle_step 里的窗口等待与判断；GUJI_WRITE_WINDOW、GUJI_WRITE_WINDOW_LOG 进已退役变量名单（启动提示）。该窗口早已缺省关闭、由写库锁取代，行为不变。
+- pending-settle --apply 补写库锁检查（GM3 12-28，总管令）：复用 cli_db._write_lock_guard（action=settle），别人持锁退出码 75、写清持锁人与范围，书性质表读不到从严；干跑不查；settle_step 把 75 当「本轮跳过」。
+- uid web-backfill --write 过写库锁（别人持锁退出码 75，只干跑不查）；直连库写入口登记 u_web_backfill 由「待定」改「已过锁」；test_write_window_retired 改查本仓文件不靠 import。
+- 启动时扫一遍已退役的环境变量名（只记名字不记值，写 stderr；执行方每次心跳也记一行）；清单随包带，出错不影响启动。
+- 换包合并：书文 □ 只在该格有依据时才填。依据＝人裁，或该格逐格裁定且不是「没依据的 AI 字」（unbacked_ai；管线放行但 basis 合法的 D 档夹注照旧填）；没依据留 □，不管包字。strict_blank（康熙＝所有格）与夹注半格（其余书，a/b 格）合成同一条规则，只是范围不同；报告多出 blank_no_basis。没卡的 □ 由「换包后 □ 必有卡」检查接着开卡。
+- `--waive` 的理由要有最低要求：去掉标点空白后至少 4 个字，不许是「测试」「同上」「放行」这类空话或重复同一个字。
+- 删「换包保现字」门的关闭口：GUJI_SWAP_USER_ONLY=0 和 GUJI_SWAP_USER_ONLY_WHY 不再能关，设成 0 报错。
+- 7 个放行用环境变量改成命令行一次性豁免 `--waive <门名>=<理由> --ticket <号>`（旧变量设着就报错）：vision_only_write_ok、admit_no_products_ok、invalidate_allow、allow_no_ctx_lm、allow_stale_human、allow_replay_main、rev_anchor_waive。
+- 清开关（GM4 12-28）：删 5 个无人设的绕行环境变量，旧变量设着一律报错并说明新用法：GUJI_CELLVOTES_ALLOW_HUMAN_FILE（用户亲手点选的票走 `guji decision from-artifact`）、GUJI_DB_ALLOW_NO_U（先 `guji uid stamp` 补 u 再推）、GUJI_REF_GAP_OVERTURN_OK_BOOKS（书性质表 ref_gap.overturn_ok）、GUJI_LAND_STOP_COLLECT（四本收单路一律不落）、GUJI_COLLECT_NOPACK_SKIP（无包册一律跳过）。盘点依据：manager CI、ai-team 全仓赋值、近 30 天作业单 env 均无人设；测试无依赖。
+
 ## [0.8.202] - 2026-12-28
 
 > 发版说明（GM2）：0.8.202 ＝ 0.8.201（main 03b5e1cd）＋逐笔摘取的提交（不是 dev 头）。带了：性质模型 P3（出单自检阈值、写库锁表、换包保留书文、doctor、seg_check 旗、WENYI_BOOK_NAMES 改读书性质）、页型决定出字落字、收单／对账结案按落进书文后的字逐字比（手挂卡有新人裁可结、不关手挂卡）、open_blank_cards 逐册推库＋册名同源、读决定按册号各写法找、执行机认 venv 实际 import 的 cv 目录（_seed／selfcheck，对不上停）、central_wsid 先认 -w 标记、写入闸文意放行必带 ref／machine 载荷、归一表该有读不到就停这一册（含落字入口 land_text／swap／collect）、退回前后「有字→□ 且无卡」检查、环白名单加 review.settle_sync（下版拆出后删这行）、新克隆自动装推前钩子。
