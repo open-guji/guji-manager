@@ -78,3 +78,34 @@ def test_registration_gap_still_open_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="登记"):
         I.import_scans(_Conn(db), [_scan()], label="push:w@1")
     I.import_scans(_Conn(db), [_scan()], label="p", dry_run=True)         # 干跑不核
+
+
+def test_parent_rows_and_their_registration_share_one_group(monkeypatch):
+    """books 行和它所在 yaml 的登记（source_files）同一组：要么全成要么全不成（GM2 12-28）；已收进组的登记行不再单独写。"""
+    bk = I.Plan(updates=[_r("books", "books/1.yaml", 0), _r("books", "books/2.yaml", 0)])
+    sf = I.Plan(updates=[_r("source_files", "books/1.yaml", 0), _r("source_files", "books/2.yaml", 0), _r("source_files", "other.jsonl", 0)])
+    ev = I.Plan(updates=[_r("events", "other.jsonl", 0)])
+    plans = [("w", "books", bk, []), ("w", "events", ev, []), ("w", "source_files", sf, [])]
+    pg, consumed = I._parent_groups(plans)
+    gs = pg[("w", "books")]
+    assert len(gs) == 2 and all([k[1] for k, _ in g] == ["books", "source_files"] for g in gs)
+    assert {r.src_path for g in gs for k, part in g if k[1] == "source_files" for r in part} == {"books/1.yaml", "books/2.yaml"}
+    assert len(consumed[("w", "source_files")]) == 2
+    pf = I._per_file_groups(plans, consumed)           # other.jsonl 的登记仍按文件同批，books 的登记不再出现第二次
+    flat = [(k[1], r.src_path) for g in pf.groups for k, part in g for r in part]
+    assert flat.count(("source_files", "books/1.yaml")) == 0 and ("source_files", "other.jsonl") in flat
+
+
+def test_parent_registration_too_big_falls_back(monkeypatch):
+    monkeypatch.setattr(I, "PIECE_BYTES", 500)
+    bk = I.Plan(updates=[_r("books", "books/1.yaml", 0, "y" * 400)])
+    sf = I.Plan(updates=[_r("source_files", "books/1.yaml", 0)])
+    pg, consumed = I._parent_groups([("w", "books", bk, []), ("w", "source_files", sf, [])])
+    assert pg == {} and consumed == {}                 # 装不下一段：照旧，推完靠 registration_gaps 补
+
+
+def test_only_books_yaml_changed_still_paired():
+    bk = I.Plan(updates=[_r("books", "books/1.yaml", 0)])
+    sf = I.Plan(updates=[_r("source_files", "books/1.yaml", 0)])
+    pg, consumed = I._parent_groups([("w", "books", bk, []), ("w", "source_files", sf, [])])
+    assert len(pg[("w", "books")]) == 1 and consumed[("w", "source_files")]

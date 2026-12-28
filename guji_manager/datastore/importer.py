@@ -551,6 +551,8 @@ class ImportReport:
     #: 这次推库新增的、不是 main 包入的 advance 账行（``uid_push_gate``）；演练只报不拦
     uid_unmain: list | None = None
     repush_released: list | None = None       # 撤过例、但带晚于撤例的人裁事件而放行的实例（留记录）
+    #: 外键父表行（books／workspaces）和所在文件登记并成一组的组数、没配成对（装不下一段）的文件数（演练也报）
+    parent_paired: dict | None = None
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
@@ -711,7 +713,14 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
         # 按文件同批（12-01 CV0 定缺省）：一个文件的数据行和它的文件登记（source_files 等）尽量进同一组，组按文件顺次提交；
         # 文件太大一组装不下时登记放在它最后一段。中途断了，最多一个文件「行改了、登记没跟上」（以前是整次导入里所有文件），
         # 别人 db pull 那一刻也最多碰上这一个文件。殿本 12-01 回填 level 时 D1 过载断在第 1 段，留下两个文件登记没跟上。
-        per_file = _per_file_groups(plans) if not dry_run else None
+        parent_g, consumed = _parent_groups(plans)
+        rep.parent_paired = {"groups": sum(len(v) for v in parent_g.values()),
+                             "unpaired_paths": sum(len({r.src_path for r in pl.inserts + pl.updates}) for _w, t, pl, _ in plans if t in FK_PARENT_TABLES)
+                             - sum(len(v) for v in parent_g.values())}
+        if dry_run:
+            parent_g, consumed = {}, {}
+        plan_by = {(w, t): pl for w, t, pl, _ in plans}
+        per_file = _per_file_groups(plans, consumed) if not dry_run else None
 
         def emit_per_file():
             if per_file is None or per_file.done:
@@ -740,6 +749,18 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
             w["changes"] += plan.n_changes
             if dry_run or not (plan.inserts or plan.updates or plan.moves or plan.deletes):
                 continue
+            for g in parent_g.get((ws, tbl), []):        # 外键父表行＋它所在文件的登记同一组
+                stmts = []
+                for (fws, ftbl), part in g:
+                    if ftbl not in typed_of:
+                        typed_of[ftbl] = [c for c in _columns(cur, ftbl) if c[0] != "ingested_at"]
+                    for r in part:
+                        if body_in_r2(r):
+                            bodies[sha256(r.raw.encode("utf-8"))] = r.raw
+                    prevs = revs.take(len(part))
+                    stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
+                              + _change_stmts(rep.import_id, ftbl, fws, plan_by[(fws, ftbl)], list(zip(prevs, part)), []))
+                conn.add_group(stmts)
             if per_file is not None and (ws, tbl) in per_file.tables:
                 if tbl in FILE_TABLES:           # 数据表（含首灌整批的）都写完了，再按文件写「数据＋登记」
                     emit_per_file()
@@ -749,7 +770,8 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
             if tbl not in typed_of:
                 typed_of[tbl] = [c for c in _columns(cur, tbl) if c[0] != "ingested_at"]
             typed = typed_of[tbl]
-            ups = plan.inserts + plan.updates
+            _done = {r.key for g in parent_g.get((ws, tbl), []) for (kk, part) in g if kk == (ws, tbl) for r in part} | consumed.get((ws, tbl), set())
+            ups = [r for r in plan.inserts + plan.updates if r.key not in _done]      # 已随父表行同组写过的不再写
             for r in ups:
                 if body_in_r2(r):
                     bodies[sha256(r.raw.encode("utf-8"))] = r.raw
@@ -831,7 +853,40 @@ class _PerFile:
     done: bool = False
 
 
-def _per_file_groups(plans) -> _PerFile | None:
+def _parent_groups(plans) -> tuple[dict, dict]:
+    """外键父表（books、workspaces）的行和**它所在文件的登记**（source_files 等）放进同一组：要么全成、要么全不成（GM2 12-28，CV0 登记闸 #338 转硬拦的前提）。
+    原先父表行先整批写、登记最后另写，中间断了就留下「行新、登记旧」。返回 ({(ws, 父表): [组…]}, {(ws, 登记表): {已被收进组的行 key}})，
+    组＝[((ws, 表), [行…]), …]，父表行在前、登记行在后。这一组装不下一段（PIECE_BYTES）的文件不配对，照旧（父表先写、登记最后，推完再靠 registration_gaps 补齐）。"""
+    size = lambda r: len(r.raw.encode("utf-8")) * 2 + 300  # noqa: E731
+    reg_rows: dict[tuple, list] = {}
+    for ws, tbl, plan, _ in plans:
+        if tbl in FILE_TABLES:
+            for r in plan.inserts + plan.updates:
+                reg_rows.setdefault((ws, r.src_path), []).append((tbl, r))
+    groups: dict[tuple, list] = {}
+    consumed: dict[tuple, set] = {}
+    for ws, tbl, plan, _ in plans:
+        if tbl not in FK_PARENT_TABLES:
+            continue
+        by_path: dict[str, list] = {}
+        for r in plan.inserts + plan.updates:
+            by_path.setdefault(r.src_path, []).append(r)
+        for path, rows in by_path.items():
+            regs = reg_rows.get((ws, path), [])
+            if not regs or sum(size(r) for r in rows) + sum(size(r) for _, r in regs) > PIECE_BYTES:
+                continue
+            g = [((ws, tbl), rows)]
+            by_t: dict[str, list] = {}
+            for t, r in regs:
+                by_t.setdefault(t, []).append(r)
+            for t, rr in by_t.items():
+                g.append(((ws, t), rr))
+                consumed.setdefault((ws, t), set()).update(r.key for r in rr)
+            groups.setdefault((ws, tbl), []).append(g)
+    return groups, consumed
+
+
+def _per_file_groups(plans, consumed: dict | None = None) -> _PerFile | None:
     """把非首灌（不整批）的 upsert 按文件拆组：同一文件的数据行在前、它的文件登记行在后，能装进一段的同组提交。
     首灌整批（``_is_bulk``）的表照旧整表写；没有数据行改动、只有登记要改的文件，登记照旧放最后。"""
     if any(_is_bulk(plan) for _, _, plan, _ in plans):
@@ -845,6 +900,8 @@ def _per_file_groups(plans) -> _PerFile | None:
         plan_of[(ws, tbl)] = plan
         (file_tbls if tbl in FILE_TABLES else data_tbls).add((ws, tbl))
         for r in ups:
+            if r.key in (consumed or {}).get((ws, tbl), ()):
+                continue                         # 已随外键父表行进了同一组（_parent_groups）
             by_file.setdefault((ws, r.src_path), {}).setdefault((ws, tbl), []).append(r)
     if not data_tbls:
         return None
@@ -870,7 +927,8 @@ def _per_file_groups(plans) -> _PerFile | None:
     # 走了按文件同批的登记表：剩下那些「只登记变」的文件行也得写——补成最后一组组
     for k in [k for k in file_tbls if k in tables]:
         done_paths = {p for (w, p), parts in by_file.items() if any(kk in data_tbls for kk in parts) and w == k[0]}
-        rest = [r for r in plan_of[k].inserts + plan_of[k].updates if r.src_path not in done_paths]
+        rest = [r for r in plan_of[k].inserts + plan_of[k].updates
+                if r.src_path not in done_paths and r.key not in (consumed or {}).get(k, ())]
         for piece in _pieces(rest):
             groups.append([(k, piece)])
     return _PerFile(tables=tables, plan_of=plan_of, groups=groups)
