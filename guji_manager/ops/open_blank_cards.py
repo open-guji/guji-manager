@@ -23,7 +23,7 @@ REASON = "stage_missing"
 
 def _cur_char(ws: str, vol: str, u: int) -> str | None:
     """dev 书文里这个（册,u）现在的字；读不到返回 None（不开）。"""
-    bt = os.environ.get("GUJI_BOOK_TEXT_GIT") or "/root/land-web/book-text"
+    bt = "/root/land-web/book-text"
     d = f"Book/{ws[-3]}/{ws[-2]}/{ws[-1]}/{ws}/default"
     for nm in dict.fromkeys([vol.zfill(2), vol.zfill(3), vol]):
         r = subprocess.run(["git", "-C", bt, "show", f"origin/dev:{d}/{nm}.char.json"], capture_output=True)
