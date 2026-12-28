@@ -76,6 +76,6 @@ def check(spec: dict, ws: str, vol: str, table_in_db, res, flag_pages=main_flag_
     if n > 0:
         res.problems.append(
             f"{vol}：现行 main 包有 {n} 页带 stroke_move 旗（出包时读了笔画归属表），但中心库里没有 {rel}；"
-            f"从 row_segment 起跑会在没有表的机器上少挪格界，产物与现行包不一致。要么整册从头到尾跑（出表那步会重出），要么先补表再交")
+            f"从 row_segment 起跑会在没有表的机器上少挪格界，产物与现行包不一致。要么整册从头到尾跑（出表那步会重出），要么等 GM2 把表推进中心库后重交（推表前别交这类单）")
     else:
         res.checked.append("笔画归属表：现行包不带旗")
