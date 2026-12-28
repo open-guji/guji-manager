@@ -45,6 +45,16 @@ def problems(entry: dict, current_labels, counts_of) -> list[str]:
     return out
 
 
+def _ws_env(ws: str) -> None:
+    """取包要认工作区 id：没有现成目录就建一个只含 workspace.yaml 的（夜跑机上没有 /tmp/ws_<id>）。"""
+    import os
+    d = Path(tempfile.gettempdir()) / f"ws_{ws}"
+    d.mkdir(exist_ok=True)
+    if not (d / "workspace.yaml").exists():
+        (d / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
+    os.environ["GUJI_WORKSPACE"] = str(d)
+
+
 def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict | None = None) -> dict[str, list[str]]:
     """`reg`：给了就核这份内存里的登记（写登记前用），否则读文件。"""
     import os
@@ -57,7 +67,7 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
     for ws, e in reg.items():
         if books and ws not in books:
             continue
-        os.environ["GUJI_WORKSPACE"] = f"/tmp/ws_{ws}"
+        _ws_env(ws)
         cache: dict[str, dict | None] = {}
 
         def counts_of(vol, ws=ws):
@@ -77,8 +87,85 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
     return res
 
 
+def plan_rebind(entry: dict, vol: str, cur_label: str | None, new_sig: str | None) -> tuple[str, str]:
+    """这册登记标签和现行 main 标签不一样时怎么办（纯函数）。→ (动作, 说明)：
+    ok＝一致不用动；rebind＝页分类指纹没变，可自动把登记标签改成现行；report＝指纹变了，要人重测（has_ref 可能变）；
+    skip＝读不到现行标签或指纹算不出，不更新（线上照旧从严）。"""
+    pk = (entry.get("packs") or {}).get(vol)
+    if not pk:
+        return "skip", "登记里没有这册"
+    if cur_label is None:
+        return "skip", "读不到现行 main 标签"
+    if pk.get("label") == cur_label:
+        return "ok", ""
+    if new_sig is None:
+        return "skip", "新包指纹算不出（取包失败或没有 align_ref）"
+    if new_sig == pk.get("sig"):
+        return "rebind", f"页分类指纹没变，标签 {pk.get('label')} → {cur_label}"
+    return "report", f"页分类指纹变了（{pk.get('sig')} → {new_sig}），要重测 has_ref，不自动更新"
+
+
+def rebind(books: list[str] | None = None, apply: bool = False, reg_path: Path | None = None, log_path: Path | None = None) -> list[dict]:
+    """标了新 main 之后跑：逐册比登记标签和现行 main，按 plan_rebind 处理。apply 才写登记（ref_coverage.json）并追加一行记录到
+    config/ref_coverage_rebind.jsonl（旧标签、新标签、时间、指纹）；没 apply 只报。返回每册的处理结果。登记要作为提交推回 dev（谁都可以直推）。"""
+    from datetime import datetime, timezone
+    from . import collect as C
+    from .datastore import packs as PK
+    from .ref_cover import sig_in_products
+    cfg = Path(C.__file__).parent / "config"
+    reg_path = reg_path or cfg / "ref_coverage.json"
+    log_path = log_path or cfg / "ref_coverage_rebind.jsonl"
+    doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    out, changed = [], False
+    for ws, e in doc["books"].items():
+        if books and ws not in books:
+            continue
+        _ws_env(ws)
+        for vol in sorted(e.get("packs") or {}, key=lambda v: (len(v), v)):
+            cur, nm = None, vol
+            for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):
+                try:
+                    cur = PK.main_label(cand, ws=ws)
+                except Exception:
+                    cur = None
+                if cur:
+                    nm = cand
+                    break
+            if cur is None or cur == e["packs"][vol].get("label"):
+                out.append({"ws": ws, "vol": vol, "action": "skip" if cur is None else "ok", "why": "读不到现行 main 标签" if cur is None else ""})
+                continue
+            sig = None
+            root = Path(tempfile.mkdtemp(prefix="refrebind_"))
+            try:
+                PK.fetch_products(nm, root, label=cur, force=True, steps=["align_ref"])
+                sig = sig_in_products(root, nm)
+            except Exception:
+                sig = None
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+            act, why = plan_rebind(e, vol, cur, sig)
+            rec = {"ws": ws, "vol": vol, "action": act, "why": why, "old": e["packs"][vol].get("label"), "new": cur}
+            out.append(rec)
+            if act == "rebind" and apply:
+                e["packs"][vol] = {"label": cur, "sig": sig}
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "ws": ws, "vol": vol,
+                                        "old": rec["old"], "new": cur, "sig": sig}, ensure_ascii=False) + "\n")
+                changed = True
+    if changed:
+        reg_path.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return out
+
+
 if __name__ == "__main__":
     import sys
+    if "--rebind" in sys.argv:
+        res = rebind([a for a in sys.argv[1:] if not a.startswith("--")] or None, apply="--apply" in sys.argv)
+        for r in res:
+            if r["action"] not in ("ok",):
+                print(r["ws"], r["vol"], r["action"], r["why"])
+        print("共", len(res), "册，更新" if "--apply" in sys.argv else "册，待更新", sum(r["action"] == "rebind" for r in res), "册，要重测", sum(r["action"] == "report" for r in res), "册")
+        sys.exit(1 if any(r["action"] == "report" for r in res) else 0)
     r = run(books=sys.argv[1:] or None)
     for ws, ps in r.items():
         print(ws, "通过" if not ps else f"{len(ps)} 个问题")
