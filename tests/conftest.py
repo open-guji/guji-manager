@@ -163,14 +163,48 @@ def _dryguard_env_clean():
         os.environ["GUJI_DRY_RUN"] = before
 
 
+def _ensure_pre_push_hook(root):
+    """新克隆的仓库 .git/hooks 是空的，推前检查（import 环）没装就红着也能推（12-28 总管：dev 老红的原因）。
+    跑测试时发现没装就装上：只在 .git 是目录、没设 core.hooksPath、也没有 pre-push 钩子时才写，**不改动已有的个人钩子**。"""
+    import os
+    import subprocess
+    try:
+        git = os.path.join(root, ".git")
+        hooks = os.path.join(git, "hooks")
+        if not os.path.isdir(hooks) or os.path.exists(os.path.join(hooks, "pre-push")):
+            return
+        if subprocess.run(["git", "-C", root, "config", "core.hooksPath"], capture_output=True, text=True).stdout.strip():
+            return
+        sh = os.path.join(root, "scripts", "install_pre_push.sh")
+        if os.path.isfile(sh):
+            subprocess.run(["bash", sh], cwd=root, capture_output=True, timeout=20)
+    except Exception:  # noqa: BLE001  装不上不影响跑测试
+        pass
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "local_state: 依赖本机状态（同级仓检出、本机目录、已装的 cv 版本）；缺省跳过，设 GUJI_LOCAL_TESTS=1 才跑")
+    config.addinivalue_line("markers", "needs_disk: 要本机盘余量 ≥10 GiB（盘余量门槛 guard:disk_low 会让它红）；余量不足时跳过并写明原因，不让环境红混进真红")
+    import os
+    if not os.environ.get("CI"):
+        _ensure_pre_push_hook(str(config.rootpath))
 
 
 def pytest_collection_modifyitems(config, items):
     """依赖本机状态的测试缺省跳过（12-12 GM2 痛点：它们让各线本机、执行机上的 dev 时红时绿）。
     要跑：``GUJI_LOCAL_TESTS=1 pytest``；CI 若要覆盖同级仓检出，也在 workflow 里设这个变量。"""
     import os
+    import shutil
+    import tempfile
+    try:
+        _free = shutil.disk_usage(tempfile.gettempdir()).free
+    except OSError:
+        _free = None
+    if _free is not None and _free < 10 * (1 << 30):
+        _sd = pytest.mark.skip(reason=f"本机盘余量 {_free / (1 << 30):.1f} GiB < 10 GiB，盘余量门槛会让它红（环境问题，不是代码问题）")
+        for it in items:
+            if "needs_disk" in it.keywords:
+                it.add_marker(_sd)
     if os.environ.get("GUJI_LOCAL_TESTS", "").strip().lower() in ("1", "true", "yes", "on"):
         return
     skip = pytest.mark.skip(reason="依赖本机状态；设 GUJI_LOCAL_TESTS=1 才跑")

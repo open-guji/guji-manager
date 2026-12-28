@@ -80,6 +80,7 @@ def test_parse_books_numeric_and_chapter():
     assert S.chapter_of("vol07") == "007" and S.chapter_of("07") == "07" and S.chapter_of("045") == "045"   # 11-28：纯数字册名按名字位数（册号位数统一）
 
 
+@pytest.mark.needs_disk
 def test_precheck_nondianben_data_problem_not_fatal(tmp_path, monkeypatch, capsys):
     ws = tmp_path / "ws"
     ws.mkdir()

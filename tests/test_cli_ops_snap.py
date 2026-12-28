@@ -120,6 +120,7 @@ def run_watch(w, **kw):
                     overview=w["overview"], push=False, freshness_fn=kw.pop("freshness_fn", fake_fresh()), **kw)
 
 
+@pytest.mark.needs_disk
 def test_manual_import_cli_writes_state(world, monkeypatch, capsys):
     import sys
     from open_guji_cv import cli_v2
@@ -181,6 +182,7 @@ def _rare(tmp: Path, key: str) -> idx.IndexFile:
     return idx.IndexFile("rare_emb", key, _npz(tmp, f"emb_{key}.npz"), f"models/r5/emb_{key}.npz", f"t {key}")
 
 
+@pytest.mark.needs_disk
 def test_import_index_cli_by_branch_name(world, capsys):
     """`guji snap import-index idx/<kind>/<key>`：不经 snap 包直接落位，第二次报已在。"""
     import argparse
