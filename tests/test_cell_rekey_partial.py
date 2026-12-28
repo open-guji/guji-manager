@@ -158,3 +158,21 @@ def test_page_offset_table_checks_u_and_box_per_cell_and_skips_bad_page(tmp_path
                                   make_line("14", 2, "s2", {"14:2:2:1": 5}, boxes={"14:2:2:1": [300, 300, 20, 20]})])
     assert "框对不上" in ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], far)[1][2][0]
     assert ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], None)[1][2][0].startswith("读不到")
+
+
+def test_u_check_uses_full_history_so_advance_order_does_not_matter(tmp_path):
+    """三国志 02:77：先标 main、账已 advance、再 rekey。旧格 2:77:5:15 在 advance 之后的行里被别的 u 占了（u16771），
+    旧格当时的字是 u16793（新格 6:15 现行）；只取旧格最后一行的 u 会误报对不上。看全史：旧格用过的 u 里有新格现行 u 就是同一个字格。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "t.tsv"
+    p.write_text("册\t页\t列\t旧格\tsub\t新格\n14\t77\t5\t15\t\t6:15\n", encoding="utf-8")
+    cm = ck.load_shift_table(p, "14")
+    b = [10, 10, 20, 20]
+    before = make_line("14", 77, "s1", {"14:77:5:15": 16793}, boxes={"14:77:5:15": b})
+    after = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:5:15": [300, 300, 20, 20], "14:77:6:15": b})
+    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, after])) == []                 # 先 advance 再 rekey（账已 advance）
+    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, after])) == ck.check_same_u(cm, Ledger("14", tmp_path, [after, before][::-1]))   # 与行次序无关
+    cm2, bad = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]))
+    assert cm2.move == {"14:77:5:15": "14:77:6:15"} and not bad                                # 页偏移工具同样按全史
+    wrong = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 99999}, boxes={"14:77:5:15": b, "14:77:6:15": b})
+    assert "不是同一个字格" in ck.check_same_u(cm, Ledger("14", tmp_path, [before, wrong]))[0]  # 旧格从没用过新格的 u：照拒
