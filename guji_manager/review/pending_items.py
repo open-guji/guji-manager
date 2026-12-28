@@ -617,7 +617,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
               by: str = "", at: str | None = None, close_missing: bool = True,
               keep_src: tuple[str, ...] = (), fp_reopen: bool = True, us: dict[str, int] | None = None,
               stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
-              keep_blank: frozenset[str] | set[str] = frozenset()) -> dict:
+              keep_blank: frozenset[str] | set[str] = frozenset(), has_basis=None) -> dict:
     """机器跑完一轮（或导入旧单）：新单上的每一格对到条目，只动有变化的。
 
     - `us`：{格号: u}（`u_stamp.u_map`，册有字格身份账才给）。给了就**最先按 u 认**（重切、补删字后格号变了也认得上），
@@ -637,6 +637,8 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
       挪格／图变／重开时才写，单为补框不重写任何条目（旧条目补框走 `ops/item_reframe`）。没给框的格什么都不写。
     - `keep_blank`：书文里仍是 □ 的格号集合（12-25 GM2，三国志 14 有 240 格「卡被按新单关了、书文仍 □」没卡没字）：这些格的开着条目不因
       「新单没有了」而关，计入「留（书文仍□）」。
+    - `has_basis`：``item -> bool``（`review.close_basis.basis_checker`，GM2 12-28）。给了就只关「该格有够格裁定」的卡，没有的保持开着、计入
+      「留（无合格依据）」；没给＝老行为（只给测试和旧调用方用，land／reconcile 命令都给）。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -786,6 +788,9 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     and not ((r.get("doc") or {}).get("recheck") or (r.get("doc") or {}).get("pending_reason") == "recheck")):   # 复审单程序不替人关
                 if r["cell"] in keep_blank:
                     out.setdefault("留（书文仍□）", []).append(r["cell"])
+                    continue
+                if has_basis is not None and not has_basis(r):         # 没有合格依据的卡不自动关（GM3／GM4 12-28：305 张 pipeline 关卡）
+                    out.setdefault("留（无合格依据）", []).append(r["cell"])
                     continue
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
