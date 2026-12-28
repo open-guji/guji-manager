@@ -113,13 +113,20 @@ def reload() -> None:
 def behavior(book_id: str | None) -> dict:
     """书 id → 行为字典（未登记的书＝全缺省，即最严/不特殊处理）。读不到表抛 OSError/ValueError，由调用方按各自的失败口径处理。"""
     books, rules = _books_rules()
-    return _eval(books.get(book_id or "") or {}, rules)[0]
+    memo = _cache.setdefault("b", {})
+    if memo.get("src") is not rules:                       # 换过表（测试里会直接换）就重算
+        memo.clear()
+        memo["src"] = rules
+    k = (id(books), book_id or "")
+    if k not in memo:
+        memo[k] = _eval(books.get(book_id or "") or {}, rules)[0]
+    return dict(memo[k])                                   # 给副本，调用方改了不影响下次
 
 
 def books_where(key: str) -> list[str]:
     """行为键为真（非缺省）的书 id 列表（按登记顺序）。"""
     books, rules = _books_rules()
-    return [b for b, bk in books.items() if _eval(bk, rules)[0].get(key) not in (None, False)]
+    return [b for b in books if behavior(b).get(key) not in (None, False)]
 
 
 def names() -> dict[str, str]:
