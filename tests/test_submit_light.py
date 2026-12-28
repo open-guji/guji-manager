@@ -330,7 +330,7 @@ def test_selfcheck_is_read_only(monkeypatch, capsys):
         raise AssertionError("selfcheck 不许调会改动本机的闸")
     monkeypatch.setattr(R, "_disk_gate", boom)
     monkeypatch.setattr(R, "_ml_env_gate", boom)
-    monkeypatch.setattr(R, "RUNNER_ROOT", R.SEED)
+    monkeypatch.setattr(R, "_seed", lambda: R.SEED)
     monkeypatch.setattr(R, "_encoder_gate", boom)
     monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
     outs = iter([(0, "torch=2.5.1 transformers=4.46"), (0, "OK")])
@@ -583,7 +583,7 @@ def _selfcheck_fetch_env(monkeypatch, tmp_path, probes):
     (tmp_path / "bin").mkdir(exist_ok=True)
     (tmp_path / "bin" / "guji").write_text("")
     monkeypatch.setattr(R, "VENV", tmp_path)
-    monkeypatch.setattr(R, "RUNNER_ROOT", R.SEED)
+    monkeypatch.setattr(R, "_seed", lambda: R.SEED)
     monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
     calls = {"fetch": 0, "probe": 0}
     pr = iter(probes)
