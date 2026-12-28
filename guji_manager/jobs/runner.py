@@ -3666,6 +3666,9 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
         left = _backup_leftover(ws, data, say)
         if left is False:
             continue
+        left = _backup_leftover(ws, data, say)
+        if left is False:
+            continue
         size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
         shutil.rmtree(data, ignore_errors=True)
         db = ws / "output" / "glyph.db"
