@@ -368,7 +368,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
     _hb = None
     if _kb is not None:                  # 没有合格裁定的卡不因「新单没列」自动关（GM2 12-28）；读不到库＝一张也不关
-        from .review.close_basis import basis_checker
+        from .review.settle_sync import close_basis_checker as basis_checker
         _hb = basis_checker(ws, data, text_id, store.chapter, base)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
                      stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None and _hb is not None,

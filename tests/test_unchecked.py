@@ -101,7 +101,7 @@ def test_reconcile_close_missing_needs_basis(tmp_path):
 def test_basis_checker_unreadable_db_returns_none(tmp_path, monkeypatch, capsys):
     """读不到中心库：basis_checker 返回 None（调用方一张也不关），有开卡但没 u 的返回恒假。"""
     from guji_manager.review import pending_items as P
-    from guji_manager.review.close_basis import basis_checker
+    from guji_manager.review.settle_sync import close_basis_checker as basis_checker
     st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
     P.reconcile(st, [{"cell": "1:1:1", "doc": {}}], src="pipeline", by="t", close_missing=False)
     for r in st.items.values():
