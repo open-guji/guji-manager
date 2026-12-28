@@ -76,6 +76,8 @@ def main() -> int:
                 if tsv:
                     for x in res["uncovered_cols"]:
                         tsv.write("\t".join(map(str, [a.book_id, v, x["页"], x["列"], x["原因"], x["类型"], x["墨"]])) + "\n")
+                    for x in res.get("col_miss_pages", []):
+                        tsv.write("\t".join(map(str, [a.book_id, v, x["页"], "整列漏切" + x["类"], "col_miss", x["缺列x"], x["墨"]])) + "\n")
                 print(v, f"页{res['checked_pages']}（读图{res['ink_pages']}）有墨0格列 {len(res['uncovered_cols'])}、中间空洞列 {len(res['interior_zero_cols'])}")
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)

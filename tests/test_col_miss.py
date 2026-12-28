@@ -59,3 +59,16 @@ def test_band_that_is_solid_black_edge_is_not_a_column():
     assert CM.check_page({"expected_cols": 8}, bd, rs, g) is None
 
 
+
+
+def test_old_pack_without_row_segment_marks_col_miss_missing_not_zero(tmp_path):
+    """旧包没有 row_segment（取包时该步缺了不报错）：整列漏切标 MISSING，不写 0，其余检查照常。"""
+    import json
+    from guji_manager import col_leak as CL
+    d = tmp_path / "01"
+    (d / "border_detect").mkdir(parents=True)
+    (d / "border_detect" / "p0001.json").write_text(json.dumps({"borders": {"width": 100, "height": 100}}))
+    res = CL.check_pack(d, lambda p: None)
+    assert res["col_miss_checked"] == 0
+    by = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("bk", "01", res, "2026-12-28T00:00:00Z")}
+    assert by["COL_MISS_PAGES"]["value"] is None and by["COL_MISS_PAGES"]["quality"] == "MISSING"
