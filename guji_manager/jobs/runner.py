@@ -57,6 +57,17 @@ _NO_BOOK_YAML = re.compile(r"/books/([^/'\s]+)\.yaml'?: No such file")
 _TOKEN_RE = re.compile(r"(TOKEN|SECRET|KEY|PASS|DSN)[A-Z_]*=\S+|postgres(ql)?://\S+|Bearer \S+", re.I)
 
 
+def _seed() -> Path:
+    """跑管线实际 import 的那份 cv 检出（= RUNNER_ROOT，进程自己 import 的 open_guji_cv 所在仓根）。
+
+    cc-C 一类机器的 venv 装的是 /home/user/open-guji-cv，不是 /opt/guji-cv-seed：只切种子仓，跑的和语料校验读的 cv 仍是另一份
+    （12-28 #32297：校验拿 dev 的字组文件比 b51 清单，单上钉的是 99df493）。准备、语料校验、切 cv、核对都以这份为准。
+    GUJI_JOBS_SEED 显式设了就听它的；RUNNER_ROOT 不是 git 仓时退回 SEED。"""
+    if os.environ.get("GUJI_JOBS_SEED"):
+        return SEED
+    return RUNNER_ROOT if (RUNNER_ROOT / ".git").exists() else SEED
+
+
 def _ws_remote_head(ws_repo: str) -> str | None:
     """书仓 origin/main 的当前提交（ls-remote，不下载）。取不到返回 None：这种情况不复用旧准备，照常跑准备脚本去同步。"""
     try:
@@ -428,6 +439,7 @@ class Job:
             e["GUJI_DATA_TOKEN"] = tok
         if self.ws:
             e["GUJI_WORKSPACE"] = self.ws
+        e["GUJI_JOBS_SEED"] = str(_seed())      # 准备脚本的 SEED 与跑管线用的是同一份 cv
         if self.prep_override:            # 准备时的改值：本会话所有 guji 命令都按它读册配置（不改册 yaml）
             e["GUJI_BOOK_OVERRIDE"] = json.dumps(self.prep_override, ensure_ascii=False)
         if self.spec.get("no_reuse"):
@@ -800,20 +812,20 @@ class Job:
     def checkout(self) -> None:
         cv = self.spec["cv"]
         try:
-            self.sh(["git", "-C", str(SEED), "fetch", "-q", "--tags", "origin", cv], outcome="failed")
+            self.sh(["git", "-C", str(_seed()), "fetch", "-q", "--tags", "origin", cv], outcome="failed")
         except StageError as e:
             e.env = True
             raise
         if self.dry:
-            self.sh(["git", "-C", str(SEED), "checkout", "-q", cv], outcome="failed")
+            self.sh(["git", "-C", str(_seed()), "checkout", "-q", cv], outcome="failed")
             return
         # 未跟踪文件挡路（如 R2 取回的 models/ 被要切的版本跟踪）：只备份、移走报出的那几个再切，备份路径进日志
         if self.cancel.is_set():
             raise Cancelled()
-        self._w(f"$ safe_checkout {SEED} {cv}")
+        self._w(f"$ safe_checkout {_seed()} {cv}")
         try:
-            SC.clean_tracked(SEED, say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
-            SC.checkout(SEED, cv, say=lambda m: self.ev(m[:500]))
+            SC.clean_tracked(_seed(), say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
+            SC.checkout(_seed(), cv, say=lambda m: self.ev(m[:500]))
         except SC.CheckoutError as e:
             raise StageError("failed", f"git checkout {cv} 失败：{redact(str(e))[-500:]}") from None
 
@@ -823,8 +835,8 @@ class Job:
         verify_cv 照旧把关。读不出 HEAD 当作不一致。"""
         if self.dry or not self.spec.get("cv"):
             return True
-        head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        head = subprocess.run(["git", "-C", str(_seed()), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        want = _resolve_commit(_seed(), str(self.spec["cv"]))
         if head and head == want:
             return True
         self.ev(f"cv 种子仓现在在 {(head or '?')[:12]}，单要 {want[:12]}（备过之后被动过，多半是自更新快进或机器重启）：不跳过准备，走完整准备",
@@ -834,8 +846,8 @@ class Job:
     def verify_cv(self) -> None:
         if self.dry:
             return
-        head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        head = subprocess.run(["git", "-C", str(_seed()), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        want = _resolve_commit(_seed(), str(self.spec["cv"]))
         if head != want:
             raise StageError("failed", f"cv 没切对：要 {want[:12]}，装的是 {head[:12]}")
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
