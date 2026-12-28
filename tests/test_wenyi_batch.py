@@ -384,3 +384,19 @@ def test_ai_only_reader_votes(monkeypatch):
     m._ai_only("01")
     assert len([c for c in calls if c[0] == "ai" and c[1] == "1"]) == 1     # 同一册不重读
 
+
+
+def test_ever_human_or_reader_counts_empty_value_rulings(monkeypatch):
+    """用户本人裁过「无法识别／图形」（kind=figure，票字为空）也算有过人裁：AI 钉不能顶上去（12-28 全唐文 012 u24046、史記 12 格查出：
+    11-28 前的 AI 批填了字；闸只看有没有 level=human／reader 行，不看票里有没有字）。"""
+    import guji_manager.decisions_client as DCm
+    from guji_manager import cand_gate as CG
+
+    class FakeDC:
+        def list_page(self, ws, book=None, u=None, **k):
+            return ([{"level": "human", "kind": "figure", "value": "", "source": "", "batch": "H-web-x"}] if book == "012" else []), None
+
+    monkeypatch.setattr(DCm, "DecisionsClient", FakeDC)
+    assert CG.ever_human_or_reader("995ejelvk0", "012", 24046) is True
+    assert CG.ever_ruled_block("995ejelvk0", {"u": 24046, "vol": "012"}) is not None
+    assert CG.ever_human_or_reader("995ejelvk0", "013", 1) is False
