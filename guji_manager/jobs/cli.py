@@ -1027,7 +1027,7 @@ def cmd_job(a) -> None:
             time.sleep(60)
     elif act == "board":
         from . import board
-        t = board.publish(db, force=True, dry=a.dry_run)
+        t = board.publish(db, force=True, dry=a.dry_run, min_age=0)
         if t is None:
             sys.exit("✗ 看板没写成（连库失败或中心库还没有 progress schema）")
         if a.dry_run:
