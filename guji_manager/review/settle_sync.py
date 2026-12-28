@@ -1049,6 +1049,20 @@ def _tpg_days(ws, vol, items) -> int | None:
 #: 对账真关（pending-settle --apply）的硬闸（协调者 12-28 令）：新关卡规则（只认本人单点／AI 级要第二依据／暂缓批整格不关）随 0.8.208 上线前，
 #: 本版本起一律拒绝真关；0.8.208 把它改成 True（旧版本仍能跑，所以这里同时在命令行入口拒一次）。只演练不受影响。
 CLOSE_RULE_LIVE = False
+
+
+def run_source() -> str:
+    """关卡写进 why 末尾的运行来源（协调者 12-28：以后查得到是哪个工作流／哪台机器关的）：GitHub 工作流写「［运行来源 工作流名 #run id］」，
+    其他写「［运行来源 主机名］」。取不到就空串，不影响关卡。"""
+    import os
+    try:
+        wf, rid = os.environ.get("GITHUB_WORKFLOW"), os.environ.get("GITHUB_RUN_ID")
+        if wf:
+            return f"［运行来源 {wf} #{rid or '?'}］"
+        import socket
+        return f"［运行来源 {socket.gethostname()}］"
+    except Exception:  # noqa: BLE001
+        return ""
 CLOSE_RULE_REFUSAL = "✗ 对账真关（--apply）已拒绝：新关卡规则未上（0.8.208 才放开）。旧规则会拿任何落定事件关卡，12-28 误关过 230 多张。只演练（不加 --apply）照常。"
 
 
@@ -1186,7 +1200,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                                 "event": t["event"]["id"], "recheck": t["recheck"],
                                 "v": t["event"].get("v"), "shape": t["event"].get("shape")})
             if apply:
-                s.resolve(it["id"], by=by, event=t["event"]["id"], why=t["why"])
+                s.resolve(it["id"], by=by, event=t["event"]["id"], why=str(t["why"]) + run_source())
         if apply:
             s.save()
             res["reader_writeback"] = res.get("reader_writeback", 0) + _reader_writeback(data, s.text_id, chapter, res["rows"], by)

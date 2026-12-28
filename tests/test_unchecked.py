@@ -352,3 +352,11 @@ def test_settle_apply_refused_until_new_close_rule_live(monkeypatch):
     assert S.CLOSE_RULE_LIVE is False
     with pytest.raises(RuntimeError, match="新关卡规则未上"):
         S.sync_workspace(None, "ws", None, apply=True)
+
+
+def test_run_source_in_close_why(monkeypatch):
+    from guji_manager.review.settle_sync import run_source
+    monkeypatch.setenv("GITHUB_WORKFLOW", "land-web"); monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    assert "land-web #123" in run_source()
+    monkeypatch.delenv("GITHUB_WORKFLOW")
+    assert "运行来源" in run_source()
