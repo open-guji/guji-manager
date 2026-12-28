@@ -79,6 +79,8 @@ class CellMap:
     partial: bool = False
     #: 局部表里多个旧格对上同一个新格：新格 → [旧格…]（整册格级表这是错误；局部表放行，到库里真有两个实例才拒）
     many_to_one: dict[str, list[str]] = field(default_factory=dict)
+    #: 局部表里新格写了「列:格」（列号也变）的旧格；这些改键前要按（册,u）核是同一个字格，见 check_same_u
+    col_changed: set[str] = field(default_factory=set)
 
     def lookup(self, old: str) -> tuple[str, str | None]:
         """→ (`move`|`deleted`|`unknown`|`keep`, 新格或 None)；`keep` 只在局部改号表里出现。"""
@@ -170,7 +172,11 @@ def load_shift_table(path: str | Path, book: str) -> CellMap:
             cm.deleted[old] = "挤出列尾，无对应新格"
             continue
         nsub = (r["新sub"] or "").strip() if r.get("新sub") is not None else sub      # 第二版表有「新sub」列，夹注 a/b 可改
-        nk = pre + new + nsub
+        if ":" in new:           # 新格写「列:格」：列号也变（换页后列号+1，12-28 三国志 14 孤儿字形例子）；新页还是原页
+            nk = f"{book}:{r['页'].strip()}:{new}{nsub}"
+            cm.col_changed.add(old)
+        else:
+            nk = pre + new + nsub
         if parse_cell(nk) is None:
             raise ValueError(f"{p.name}:{i}: 新格 {nk!r} 解析不了")
         if nk in seen_new:      # 多对一（旧切分里两格并成新的一格）：表里允许，真有实例压上来时 plan_glyph_db 拒
@@ -181,6 +187,139 @@ def load_shift_table(path: str | Path, book: str) -> CellMap:
     if not cm.move and not cm.deleted:
         raise ValueError(f"{p.name}: 里面没有 {book} 的行")
     return cm
+
+
+def _hist(led) -> dict[str, list[tuple[int, list | None]]]:
+    """账里所有行：格键 → [(u, 框)]（各行去重，保留出现次序）。先 advance 再 rekey、先 rekey 再 advance 都一样看全史，
+    不只取「最后一行」（12-28 三国志 02:77：旧格 2:15 在 advance 之后的行里被别的 u 占了，最后一行的 u 不是旧格当时的字）。"""
+    out: dict[str, list[tuple[int, list | None]]] = {}
+    for d in led.lines:
+        for k, u in (d.get("map") or {}).items():
+            e = (int(u), (d.get("boxes") or {}).get(k))
+            lst = out.setdefault(k, [])
+            if all(x[0] != e[0] or x[1] != e[1] for x in lst):
+                lst.append(e)
+    return out
+
+
+def _was_same_cell(hist, cur: dict, old_key: str, new_key: str):
+    """旧格在账里**某一行**用过的 u 里有一个等于新格现行的 u：同一个字格挪过去了。→ (u, 旧行框, 歧义) 或 None（取最近的一行）。
+    歧义＝旧格在账里先后被两个以上不同的 u 用过：字形库实例属于哪个 u 只靠键分不出（可能把一个字的刻例挂到另一个字上），
+    调用方要单列、不自动写；要放行只能由页清单点名且有框证明（见 build_offset_map allow_pages）。"""
+    nu = cur.get(new_key)
+    if nu is None:
+        return None
+    rows = hist.get(old_key, ())
+    hit = [e for e in rows if e[0] == int(nu)]
+    if not hit:
+        return None
+    return (int(nu), hit[-1][1], len({e[0] for e in rows}) > 1)
+
+
+def check_same_u(cm: CellMap, led) -> list[str]:
+    """列号会变的改键（局部表新格写「列:格」）改键前，按（册,u）核旧格与新格是同一个字格：
+    账里旧格**用过**的 u（看全部历史行，不只最后一行）里要有一个等于新格现行的 u；对不上或查不到 → 一条问题，调用方整表拒绝。
+    u 在册内唯一，所以只比同册的账；没有身份账也算对不上（不放行）。"""
+    probs: list[str] = []
+    if led is None:
+        return [f"{cm.book}：读不到本册身份账，列号改键没法按 u 核对"] if cm.col_changed else []
+    cur, hist = led.current(), _hist(led)
+    for old in sorted(cm.col_changed):
+        new = cm.move.get(old)
+        nu = cur.get(new)
+        if not hist.get(old):
+            probs.append(f"{old}→{new}：账里查不到旧格用过的 u，不能确认是同一个字格")
+        elif nu is None:
+            probs.append(f"{old}→{new}：新格账里没有现行 u")
+        else:
+            hit = _was_same_cell(hist, cur, old, new)
+            if hit is None:
+                probs.append(f"{old}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[old][-3:])}，新格现行 u{nu}，不是同一个字格")
+            elif hit[2]:
+                probs.append(f"{old}→{new}：【歧义】旧格先后被 u{'、u'.join(str(x[0]) for x in hist[old][-3:])} 用过，新格现行 u{nu}，"
+                             f"键分不出实例属于哪个 u，不自动改；要放行走页偏移表的 allow_pages＋框证明")
+    return probs
+
+
+def is_offset_table(path: str | Path) -> bool:
+    """按页列号偏移表：表头有 `册`、`页`、`列偏移`（12-28，三国志按页换后右侧补窗的页列号整体 +1）。"""
+    p = Path(path)
+    raw = gzip.open(p, "rt", encoding="utf-8") if p.suffix == ".gz" else open(p, encoding="utf-8")
+    with raw as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+    return {"册", "页", "列偏移"} <= set(head)
+
+
+def load_offset_table(path: str | Path, book: str) -> dict[int, int]:
+    """{页: 列偏移}；只取 book 这一册；同一页出现两次、偏移不是整数都报错。"""
+    out: dict[int, int] = {}
+    with open(path, encoding="utf-8") as fh:
+        for i, r in enumerate(csv.DictReader(fh, delimiter="\t"), start=2):
+            if (r.get("册") or "").strip() != book:
+                continue
+            try:
+                pg, off = int(r["页"].strip()), int(r["列偏移"].strip())
+            except (ValueError, KeyError, AttributeError):
+                raise ValueError(f"{Path(path).name}:{i}: 页／列偏移要是整数") from None
+            if pg in out:
+                raise ValueError(f"{Path(path).name}:{i}: 第 {pg} 页出现两次")
+            out[pg] = off
+    if not out:
+        raise ValueError(f"{Path(path).name}: 里面没有 {book} 的行")
+    return out
+
+
+def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: float = 0.5, source: str = "",
+                     allow_pages=()) -> tuple[CellMap, dict[int, list[str]]]:
+    """按页列号偏移，把这些页上字形库里本册的每个格键（`keys`，不带 v2: 前缀的 `册:页:列:格[ab]`）改成「列+偏移」，
+    逐格核同一个字格：账里旧格最后用的 u 必须等于新格现行 u，且旧、现两个框 IoU≥iou_min；读不出或对不上点名，
+    **同一页只要有一格对不上整页都不写**（返回的 CellMap 里没有那一页）。→ (局部 CellMap, {页: [问题]})。"""
+    from ..land_stop import _iou
+    cm = CellMap(book=book, source=source or "page-offset", partial=True)
+    bad: dict[int, list[str]] = {}
+    if led is None:
+        return cm, {pg: ["读不到本册身份账，没法逐格核"] for pg in offsets}
+    cur, hist, cur_box = led.current(), _hist(led), {}
+    for k in cur:
+        pg = parse_cell(k)
+        if pg:
+            row = led.page(pg[1])
+            b = ((row or {}).get("boxes") or {}).get(k)
+            if b:
+                cur_box[k] = b
+    per_page: dict[int, dict[str, str]] = {}
+    for key in sorted(set(keys)):
+        pc = parse_cell(key)
+        if pc is None or pc[0] != book or pc[1] not in offsets or offsets[pc[1]] == 0:
+            continue
+        _b, pg, col, slot, sub = pc
+        new = f"{book}:{pg}:{col + offsets[pg]}:{slot}{sub}"
+        probs = bad.setdefault(pg, [])
+        nu = cur.get(new)
+        if not hist.get(key) or nu is None:
+            probs.append(f"{key}→{new}：账里查不到{'旧格用过的 u' if not hist.get(key) else '新格现行 u'}")
+            continue
+        hit = _was_same_cell(hist, cur, key, new)
+        if hit is None:
+            probs.append(f"{key}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[key][-3:])}，新格现行 u{nu}，不是同一个字格")
+        elif hit[1] and new in cur_box and _iou(hit[1], cur_box[new]) < iou_min:
+            probs.append(f"{key}→{new}：u{hit[0]} 同号但框对不上（IoU {_iou(hit[1], cur_box[new]):.2f}）")
+        elif not hit[1] or new not in cur_box:
+            probs.append(f"{key}→{new}：账里没记框，核不了")
+        elif hit[2] and pg not in set(allow_pages):
+            probs.append(f"{key}→{new}：【歧义】旧格先后被 u{'、u'.join(str(x[0]) for x in hist[key][-3:])} 用过，新格现行 u{nu}，"
+                         f"键分不出实例属于哪个 u；页清单点名放行（--allow-ambiguous-pages {pg}）才写，且已核到框 IoU≥{iou_min}")
+        else:
+            per_page.setdefault(pg, {})[key] = new
+    bad = {pg: v for pg, v in bad.items() if v}
+    for pg, mv in per_page.items():
+        if pg in bad:
+            continue                                   # 整页不写
+        for old, new in mv.items():
+            cm.move[old] = new
+            cm.new_cells.add(new)
+            cm.col_changed.add(old)
+    return cm, bad
 
 
 def is_shift_table(path: str | Path) -> bool:

@@ -128,6 +128,7 @@ class Book:
         LW.sparse_vols(self.wt, text_id, [s for s in self.stems.values() if s])
         self._idx: dict[str, dict] = {}
         self._same: dict[str, object] = {}
+        self._same_rep: dict[str, object] = {}
         self.norm_missing: dict[str, str] = {}      # 归一表缺的册（12-28）：落字／标记路径整册停，报表路径记在这里
         self._data = None
         self._root = root
@@ -162,11 +163,15 @@ class Book:
     def same_report(self, vol: str):
         """只读报表用：归一表缺时仍给逐字面比的函数，但记进 ``norm_missing``（报表要把「缺」写出来，别当没问题）。落字／标记路径不用它，用 ``same``。"""
         from .charnorm import NormMissing
+        if vol in self._same_rep:      # 12-28 夜跑：归一表缺的册每格都重建骨架（连库＋db pull 子进程），殿本／全唐文／史記落地比对 2400s 超时；缺也缓存到册
+            return self._same_rep[vol]
         try:
-            return self.same(vol)
+            fn = self.same(vol)
         except NormMissing as e:
             self.norm_missing[vol] = str(e)[:200]
-            return lambda a, b: a == b
+            fn = lambda a, b: a == b  # noqa: E731
+        self._same_rep[vol] = fn
+        return fn
 
 
 class Winners(dict):

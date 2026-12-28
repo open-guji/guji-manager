@@ -315,3 +315,20 @@ def test_ref_pack_content_rows_weekly():
     assert N.ref_pack_content_rows("2026-12-29T10:30:00Z", "2026-12-29", run=fake) == []      # 周二
     r = N.ref_pack_content_rows("2026-12-28T10:30:00Z", "2026-12-28", run=fake)               # 周一
     assert len(r) == 2 and [x["value"] for x in r] == [0, 2]
+
+
+def test_user_nochar_cells():
+    import gm3_metrics_nightly as n
+    own = lambda x: True  # noqa: E731
+    text = {("1", 1): "摇", ("1", 2): "□", ("1", 3): "而", ("1", 4): "甲"}
+    rows = [
+        {"book": "01", "u": 1, "kind": "confirm", "ts": "2026-12-22T00:00:00Z", "cell_key": "1:a"},
+        {"book": "01", "u": 1, "kind": "unrec", "ts": "2026-12-23T00:00:00Z", "cell_key": "1:a"},        # 认不出、书文仍是字 → 报
+        {"book": "01", "u": 2, "kind": "figure", "ts": "2026-12-23T00:00:00Z"},                           # 书文 □ → 不报
+        {"book": "01", "u": 3, "kind": "damaged", "ts": "2026-12-26T00:00:00Z"},
+        {"book": "01", "u": 3, "kind": "confirm", "ts": "2026-12-24T00:00:00Z"},                         # 破损晚于定字 → 报
+        {"book": "01", "u": 4, "kind": "not_a_char", "ts": "2026-11-01T00:00:00Z"},
+        {"book": "01", "u": 4, "kind": "confirm", "ts": "2026-12-01T00:00:00Z"},                         # 后来又定了字 → 不报
+    ]
+    out = n.user_nochar_cells(rows, own, lambda b, u: text.get((b, u)))
+    assert [(c[1], c[3]) for c in out] == [(1, "认不出"), (3, "破损")]

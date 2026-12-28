@@ -39,7 +39,7 @@ def _alt_of(rec: dict) -> str:
     return _tag_of(rec, "alt=")
 
 
-def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None) -> dict[str, str]:
+def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None, unreadable: list | None = None, nonchar_confirmed=None, kept_for_review: list | None = None) -> dict[str, str]:
     """本册判成图片格或无法识别字的格 → 说明：`{裸 id（vol05:148:2:14）: alt}`（没写说明的是空串）。
 
     **无法识别字**（char v0.5 `unk`，2026-11-13）：人判「这是个字但认不出、Unicode 里也没有」，事件仍是 `confirm`、
@@ -48,7 +48,14 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
 
     「是不是图」以排除名单为准（Step7、`report/slots` 读的就是它，三处同口径）；说明取这一格最新一条
     `v=figure` 事件的 `alt`／`unk`（后来改过的以事件为准，后来改回图片格就不再是无法识别字），
-    没有事件可读时取名单 evidence 里的 `alt=`／`unk=`。"""
+    没有事件可读时取名单 evidence 里的 `alt=`／`unk=`。
+
+    **读名单时护住真字（0.8.206，用户 12-28：认不出不改字）**：这里是导出、重放、换包读排除名单的唯一口，排除行进了名单也不能把真字换成 □：
+    ① 这一格最后一条人裁是「定了字」（`confirm`＋真字 `shape`，晚于最后一条 figure 事件）→ 跳过，更晚的字人裁压过旧排除行；
+    ② ``text_char_of(key)`` 给出书文现字是真字、而这一格是「无法识别字」（`UnkDesc`，用户答认不出）→ 跳过，字留着；真非字（符号、篆字，非 `UnkDesc`）照旧。
+    ③ **宁停不改**：「无法识别字」格给了 ``text_char_of`` 却读不出书文现字（抛错、或按 u 找不到现格）→ 同样跳过（保留包里原字，不当图／无字），格 key 记进 ``unreadable``，换包时单列让人核。
+    ④ **真非字（图片格，不带认不出）书文却是真字**（MJ 12-28，脉经 1:18:9:20a「頭」：非本人会员答非字、对图是字、排除行还在）：只有「最后一条 figure 事件是用户本人的票」且 ``nonchar_confirmed(key)``（新包同格也判不是字）为真，才照非字走；否则留字、记进 ``kept_for_review``（报数、挂待审）。没给 ``nonchar_confirmed`` 就当没确认。口径与「清理第三步过期开关」的删格规则（两边一致才删）同一套：判非字要两边一致。
+    跳过的格 key 追加进 ``skipped``（调用方报数，不静默）。"""
     from .._cv import default_path, load_exclusions
     pre = f"{book}:"
     ex = load_exclusions(str(exclusions_path) if exclusions_path else default_path())
@@ -69,18 +76,76 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
         evs = sorted(iter_events_readonly(log or EventLog()), key=replay_key)
     except FileNotFoundError:
         return out
+    later_char: dict[str, bool] = {}
+    u_of: dict[str, int] = {}          # 事件锚上的 u：名单里的格号是进名单当时的，换过包的册要按 u 找书文现格（GM4 12-28）
     for e in evs:
         if e.kind != "confirm" or e.target.key not in out or not counts_as_pin(e):
             continue
         p = e.payload or {}
+        if p.get("v") == "confirm" and p.get("shape") and _real_shape(p.get("shape")):
+            later_char[e.target.key] = True              # 之后若再来 figure 事件会改回 False
+            continue
+        _a = getattr(e.target, "anchor", None) or {}
+        _u = _a.get("u") if isinstance(_a, dict) else getattr(_a, "u", None)
+        if _u is not None:
+            u_of[e.target.key] = int(_u)
         if p.get("v") in FIGURE_VS:
+            later_char[e.target.key] = False
             if unk_of(p):
                 out[e.target.key] = UnkDesc(unk_of(p))
             elif p.get("alt"):
                 out[e.target.key] = str(p["alt"])
             elif isinstance(out[e.target.key], UnkDesc):
                 out[e.target.key] = ""                          # 后来改回图片格：不再是无法识别字
+    drop = {k for k, v in later_char.items() if v}
+    own_fig = {}                         # key → 最后一条 figure 事件是不是用户本人的票
+    for e in evs:
+        if e.kind == "confirm" and e.target.key in out and (e.payload or {}).get("v") in FIGURE_VS:
+            own_fig[e.target.key] = _is_own(e)
+    if text_char_of is not None:
+        for k, v in out.items():
+            if not isinstance(v, UnkDesc) and k not in drop:           # 真非字票：书文是真字时要两边一致才照非字走
+                try:
+                    ch0 = text_char_of(k, u_of.get(k))
+                except Exception:  # noqa: BLE001
+                    ch0 = None
+                if ch0 and _real_shape(ch0) and not (own_fig.get(k) and nonchar_confirmed is not None and nonchar_confirmed(k)):
+                    drop.add(k)
+                    if kept_for_review is not None:
+                        kept_for_review.append(k)
+                continue
+            if isinstance(v, UnkDesc):
+                try:
+                    ch = text_char_of(k, u_of.get(k))
+                except Exception:  # noqa: BLE001
+                    ch = None
+                    _bad = True
+                else:
+                    _bad = ch is None
+                if _bad:                                   # 读不出书文现字：宁停不改，保留原字，单列
+                    drop.add(k)
+                    if unreadable is not None:
+                        unreadable.append(k)
+                elif ch and _real_shape(ch):
+                    drop.add(k)
+    for k in sorted(drop):
+        out.pop(k, None)
+        if skipped is not None:
+            skipped.append(k)
     return out
+
+
+def _is_own(e) -> bool:
+    """事件是不是用户本人的票（payload.by／提交人在登记的本人账号里；与 decision_ai_gap.human_tier 同口径）。"""
+    from ..decision_ai_gap import ANON_ALLOW, human_tier
+    p = e.payload or {}
+    row = {"submitted_by": p.get("by") or "", "level": "human", "extra": {"_ev": {"p": p, "actor": getattr(e, "actor", "user")}}, "batch": getattr(e, "batch", "")}
+    return human_tier(row) == "本人" or row["submitted_by"] in ANON_ALLOW
+
+
+def _real_shape(ch) -> bool:
+    """真字：不是 □〓▣○ 等占位符、不是空白（与 consumers._is_real_char 同口径）。"""
+    return bool(ch) and any(c not in "□〓▣○ \u3000\t" for c in str(ch))
 
 
 def region_key(book: str, page: int) -> str:

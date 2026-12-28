@@ -118,3 +118,71 @@ def test_many_to_one_loads_but_refused_when_both_have_instances(tmp_path):
     c.commit()
     with pytest.raises(SystemExit):
         ck.plan_glyph_db(c, cm, "r1")
+
+
+def test_shift_table_col_change_new_cell_and_u_check(tmp_path):
+    """新格写「列:格」：列号也改；改键前按 u 核是同一个字格，对不上整表拒（12-28 三国志 14 孤儿字形例子）。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "t.tsv"
+    p.write_text("册\t页\t列\t旧格\tsub\t新格\n14\t112\t5\t11\t\t6:11\n14\t125\t1\t3\t\t2:3\n", encoding="utf-8")
+    cm = ck.load_shift_table(p, "14")
+    assert cm.move == {"14:112:5:11": "14:112:6:11", "14:125:1:3": "14:125:2:3"}
+    assert cm.col_changed == set(cm.move)
+    led = Ledger("14", tmp_path, [make_line("14", 112, "s1", {"14:112:5:11": 26350}),
+                                 make_line("14", 112, "s2", {"14:112:6:11": 26350}),
+                                 make_line("14", 125, "s1", {"14:125:1:3": 28667}),
+                                 make_line("14", 125, "s2", {"14:125:2:3": 99999})])
+    probs = ck.check_same_u(cm, led)
+    assert len(probs) == 1 and "125" in probs[0] and "不是同一个字格" in probs[0]
+    assert ck.check_same_u(cm, None) and "读不到" in ck.check_same_u(cm, None)[0]
+
+
+def test_page_offset_table_checks_u_and_box_per_cell_and_skips_bad_page(tmp_path):
+    """按页列号偏移（册 页 列偏移）：每格核旧格最后 u＝新格现行 u 且框 IoU≥0.5；同页任一格对不上整页不写（点名），别的页照改。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "off.tsv"
+    p.write_text("册\\t页\\t列偏移\\n14\\t2\\t1\\n14\\t3\\t1\\n".replace("\\t", "\t").replace("\\n", "\n"), encoding="utf-8")
+    assert ck.is_offset_table(p) and ck.load_offset_table(p, "14") == {2: 1, 3: 1}
+    b = [10, 10, 20, 20]
+    led = Ledger("14", tmp_path, [
+        make_line("14", 2, "s1", {"14:2:1:1": 5, "14:2:1:2": 6}, boxes={"14:2:1:1": b, "14:2:1:2": b}),
+        make_line("14", 2, "s2", {"14:2:2:1": 5, "14:2:2:2": 6}, boxes={"14:2:2:1": b, "14:2:2:2": b}),
+        make_line("14", 3, "s1", {"14:3:1:1": 7, "14:3:1:2": 8}, boxes={"14:3:1:1": b, "14:3:1:2": b}),
+        make_line("14", 3, "s2", {"14:3:2:1": 7, "14:3:2:2": 99}, boxes={"14:3:2:1": b, "14:3:2:2": b}),     # 第 2 格 u 对不上
+    ])
+    keys = ["14:2:1:1", "14:2:1:2", "14:3:1:1", "14:3:1:2", "14:9:1:1"]
+    cm, bad = ck.build_offset_map("14", {2: 1, 3: 1}, keys, led)
+    assert cm.move == {"14:2:1:1": "14:2:2:1", "14:2:1:2": "14:2:2:2"}            # 第 3 页整页不写
+    assert list(bad) == [3] and "不是同一个字格" in bad[3][0]
+    far = Ledger("14", tmp_path, [make_line("14", 2, "s1", {"14:2:1:1": 5}, boxes={"14:2:1:1": b}),
+                                  make_line("14", 2, "s2", {"14:2:2:1": 5}, boxes={"14:2:2:1": [300, 300, 20, 20]})])
+    assert "框对不上" in ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], far)[1][2][0]
+    assert ck.build_offset_map("14", {2: 1}, ["14:2:1:1"], None)[1][2][0].startswith("读不到")
+
+
+def test_u_check_uses_full_history_so_advance_order_does_not_matter(tmp_path):
+    """三国志 02:77：先标 main、账已 advance、再 rekey。旧格 2:77:5:15 在 advance 之后的行里被别的 u 占了（u16771），
+    旧格当时的字是 u16793（新格 6:15 现行）；只取旧格最后一行的 u 会误报对不上。看全史：旧格用过的 u 里有新格现行 u 就是同一个字格。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "t.tsv"
+    p.write_text("册\t页\t列\t旧格\tsub\t新格\n14\t77\t5\t15\t\t6:15\n", encoding="utf-8")
+    cm = ck.load_shift_table(p, "14")
+    b = [10, 10, 20, 20]
+    before = make_line("14", 77, "s1", {"14:77:5:15": 16793}, boxes={"14:77:5:15": b})
+    after = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:5:15": [300, 300, 20, 20], "14:77:6:15": b})
+    # 旧格先后被 u16793、u16771 两个 u 用过＝歧义（GM4 12-28 反例：实例属于哪个 u 键分不出，可能把一个字的刻例挂到另一个字上）：
+    # 键改键核 u 单列、整表拒；页偏移工具整页不写，只有页清单点名（allow_pages）且框 IoU 过才写
+    ambig = ck.check_same_u(cm, Ledger("14", tmp_path, [before, after]))
+    assert len(ambig) == 1 and "歧义" in ambig[0]
+    cm2, bad = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]))
+    assert not cm2.move and "歧义" in bad[77][0]
+    cm3, bad3 = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]), allow_pages={77})
+    assert cm3.move == {"14:77:5:15": "14:77:6:15"} and not bad3
+    far = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:6:15": [300, 300, 20, 20]})
+    assert "框对不上" in ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, far]), allow_pages={77})[1][77][0]   # 点名了框也要对得上
+    # 旧格只用过一个 u（没歧义）：先 advance 再 rekey、先 rekey 再 advance 结果一样，不用点名
+    one = make_line("14", 77, "s2", {"14:77:6:15": 16793}, boxes={"14:77:6:15": b})
+    assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, one])) == []
+    assert ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, one]))[0].move == {"14:77:5:15": "14:77:6:15"}
+    wrong = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 99999}, boxes={"14:77:5:15": b, "14:77:6:15": b})
+    assert "不是同一个字格" in ck.check_same_u(cm, Ledger("14", tmp_path, [before, wrong]))[0]  # 旧格从没用过新格的 u：照拒

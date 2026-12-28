@@ -264,6 +264,7 @@ def test_prune_backs_up_allowed_leftovers_and_names_files(tmp_path, monkeypatch)
     monkeypatch.setattr(W, "data_dir", lambda w: d)
     monkeypatch.setattr(R, "_central_unsaved", lambda w: None)
     monkeypatch.setattr(W, "local_changes", lambda w, g=None: ["feedback/uid/1.jsonl"])
+    monkeypatch.setattr(R, "HOME", tmp_path)          # 算盘余用；CI 上没有 ~/.guji-jobs
     out = []
     assert R._prune_data_home(out.append, keep_recent=0) == 1
     assert not d.exists()

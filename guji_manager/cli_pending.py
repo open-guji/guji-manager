@@ -584,15 +584,21 @@ def cmd_pending(a) -> int:
             doc = json.loads(Path(a.sheet).read_text(encoding="utf-8"))
             us = _item_us(a, doc)
             keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
+            hb = None
+            if keep_blank is not None and not a.keep_missing:       # 没有合格裁定的卡不自动关（GM2 12-28）；读不到库＝一张也不关
+                from .land import _skip_page_basis                    # 与 land 同一口径：登记不出书文的页照旧关，有人裁／读不到库的不关
+                from .review.settle_sync import close_basis_checker as basis_checker
+                hb = _skip_page_basis(basis_checker(ws, data, text_id, chapter, store), a.book)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
                               by=by, close_missing=(not a.keep_missing) and keep_blank is not None, us=us,
-                              keep_blank=keep_blank or frozenset())
+                              keep_blank=keep_blank or frozenset(), has_basis=hb)
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
         if not a.dry_run:                        # 指标：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
             from .review import reopen_metrics as _RM
             _RM.write(store.text_id, chapter, res)
+            _RM.write_no_basis(store.text_id, chapter, res)
         if res.get("被拦（已有人答过）"):
             print(f"⚠ 被拦 {len(res['被拦（已有人答过）'])} 格（已有人答过、没写晚于作答的重问理由，没开／没重开）：{' '.join(res['被拦（已有人答过）'][:30])}")
         if res.get("撤下仍判待审"):

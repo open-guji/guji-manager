@@ -101,5 +101,9 @@
   "col_miss": {
     "_说明": "版心占列窗、对侧缺整列（col_miss.py，晋书 12-28）；全是相对量，缺省值见 col_miss.DEFAULTS；先只警告",
     "mode": "warn"
+  },
+  "col_short": {
+    "_说明": "列内大量缺格（col_short.py，12-28 总管令）；缺省值见 col_short.DEFAULTS；先只警告",
+    "mode": "warn"
   }
 }

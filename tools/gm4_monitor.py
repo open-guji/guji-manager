@@ -52,6 +52,7 @@ TAGS = {
     "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
+    "reopen_on_human_cells_with_reason": ("GM4B", "REOPEN_ON_HUMAN_CELLS_WITH_REASON"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
     "changes_ws_null": ("GM2W", "CHANGES_WS_NULL"),
     "books_unregistered": ("GM2W", "BOOKS_UNREGISTERED"),
@@ -65,6 +66,8 @@ TAGS = {
     "blank_no_card": ("GM4L", "BLANK_NO_CARD"),
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
+    "closed_by_user_batch_consent": ("GM4B", "CLOSED_BY_USER_BATCH_CONSENT"),
+    "closed_two_unrec": ("GM4B", "CLOSED_TWO_UNREC"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -291,9 +294,72 @@ def _run_answers(sql):
     return [(r["u"], r["kind"], r["level"], r["value"], r["ts"], r["submitted_by"], r["consumed"]) for r in q(sql)]
 
 
-def closed_without_decision(hours=24):
+def _user_batch_consent(ws, vol, us, bt):
+    """同册＋u 上有「用户整批同意」的有效 AI confirm（extra.basis=user_rule 或 basis_class=用户定口径，basis_note 带 cmsg_ 号），
+    且值＝书文现字的 u 集合。没给 book-text 或册不在书文→空集（仍算未答，不藏）。"""
+    if not bt or not us:
+        return set()
+    chars = _bt_chars(bt, ws, vol) or _bt_chars(bt, ws, str(vol).zfill(2)) or _bt_chars(bt, ws, str(vol).zfill(3))
+    if not chars:
+        return set()
+    from guji_manager.review.cands_human import book_spellings
+    sp = ",".join("'" + x + "'" for x in book_spellings(str(vol).lstrip("0") or "0"))
+    ok, us = set(), list(us)
+    for i in range(0, len(us), 150):
+        part = us[i:i + 150]
+        rows = q(f"select u, value, extra, ts, consumed_ver from text_decision where ws='{ws}' and book in ({sp}) and level='ai' and kind='confirm' "
+                 f"and u in ({','.join(str(int(u)) for u in part)}) order by ts")
+        last = {}
+        for r in rows:
+            if r.get("consumed_ver") == "superseded":
+                continue
+            last[r["u"]] = r
+        for u, r in last.items():
+            try:
+                e = json.loads(r["extra"]) if isinstance(r["extra"], str) else (r["extra"] or {})
+            except ValueError:
+                e = {}
+            if (e.get("basis") == "user_rule" or e.get("basis_class") == "用户定口径") and "cmsg_" in str(e.get("basis_note") or "") \
+                    and chars.get(u) == r["value"]:
+                ok.add(u)
+    return ok
+
+
+def _two_unrec(ws, vol, us):
+    """同册＋u 上用户**本人**答过 ≥2 次「认不出」的 u 集合（GM3 12-28 口径：两次认不出收卡、留原字）。
+    计数与关卡共用 ``guji_manager.review.settle_sync.user_unrec_answers``（只数本人账号、overrides→点选时刻→聚类去重），以关卡的为准。
+    本人名单读不到：返回空集并告警（不当「没有」悄悄算）。"""
+    if not us:
+        return set()
+    from guji_manager.review.cands_human import book_spellings
+    from guji_manager.review.settle_sync import owner_pred, user_unrec_answers
+    try:
+        is_owner = owner_pred()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 本人账号名单读不到（{type(e).__name__}），两次认不出这项记 0", file=sys.stderr)
+        return set()
+    sp = ",".join("'" + x + "'" for x in book_spellings(str(vol).lstrip("0") or "0"))
+    evs, us = collections.defaultdict(list), list(us)
+    for i in range(0, len(us), 150):
+        part = us[i:i + 150]
+        for r in q(f"select id, u, ts, level, kind, value, submitted_by, extra from text_decision where ws='{ws}' and book in ({sp}) "
+                   f"and (kind='unrec' or (kind='figure' and coalesce(value,'')='')) and u in ({','.join(str(int(u)) for u in part)})"):
+            try:
+                e = json.loads(r["extra"]) if isinstance(r.get("extra"), str) else (r.get("extra") or {})
+            except ValueError:
+                e = {}
+            p = ((e.get("_ev") or {}).get("p") or {})
+            evs[r["u"]].append({"id": r["id"], "v": r.get("kind") or "unrec", "shape": r.get("value") or "", "lv": r.get("level") or "human",
+                                "ts": r.get("ts"), "sby": r.get("submitted_by"), "by": p.get("by"), "ovr": e.get("overrides"),
+                                "voted_ts": e.get("voted_ts") or p.get("voted_ts"), "pick_ts": e.get("pick_ts") or p.get("pick_ts")})
+    return {u for u, es in evs.items() if user_unrec_answers(es, is_owner) >= 2}
+
+
+def closed_without_decision(hours=24, bt=None):
     """近 hours 小时被关掉（op=resolve）的待审卡里，按「书＋册＋u」查不到任何作答（review.answers：用户本人/编辑）的张数。
-    对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。"""
+    对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。
+    有「用户整批同意」（同册＋u 的有效 AI confirm：basis=user_rule、basis_note 带 cmsg_ 号、值＝书文现字）的卡单列
+    closed_by_user_batch_consent，不计入本项；这个数照样报，不藏（ZM 12-28 建议）。"""
     from guji_manager.review.answers import answers_by_u
     since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for ws in WS_ALL:
@@ -301,13 +367,34 @@ def closed_without_decision(hours=24):
         per_vol = collections.defaultdict(dict)
         for r in rows:
             per_vol[r["vol"]][r["u"]] = r
-        bad = []
+        bad, consent, twou = [], [], []
         for vol, cs in per_vol.items():
             ans = answers_by_u(ws, vol, list(cs), _run_answers)
-            bad += [r for u, r in cs.items() if u not in ans]
+            nob = [u for u in cs if u not in ans]
+            okc = _user_batch_consent(ws, vol, nob, bt) if nob else set()
+            rest = [u for u in nob if u not in okc]
+            two = _two_unrec(ws, vol, rest)
+            bad += [cs[u] for u in rest if u not in two]
+            consent += [cs[u] for u in nob if u in okc]
+            twou += [cs[u] for u in rest if u in two]
         by = collections.Counter(r["actor"] for r in bad)
         emit("closed_without_decision", len(bad), "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
-             n=len(rows), total=len(rows), warn=0, query="近24h op=resolve 的卡，按书＋册＋u 查不到用户本人/编辑的作答")
+             n=len(rows), total=len(rows), warn=0, query="近24h op=resolve 的卡，按书＋册＋u 查不到用户本人/编辑的作答（不含用户整批同意）")
+        emit("closed_by_user_batch_consent", len(consent), "cards", dim={"ws": ws, "hours": hours},
+             n=len(consent), total=len(rows), warn=None, query="近24h op=resolve 的卡，无作答但有用户整批同意（basis=user_rule＋cmsg_ 号，值＝书文现字）的 AI confirm")
+        emit("closed_two_unrec", len(twou), "cards", dim={"ws": ws, "hours": hours}, n=len(twou), total=len(rows), warn=None,
+             query="近24h op=resolve 的卡，同册＋u 用户已答 ≥2 次「认不出」（两次认不出收卡、留原字，GM3 12-28 口径）")
+
+
+def _has_reopen_reason(raw):
+    """卡 raw.doc 里有非空的重问理由：reopen_prior.reason、reopen_reason、reopen_cause。"""
+    try:
+        d = (json.loads(raw) if isinstance(raw, str) else (raw or {})).get("doc") or {}
+    except (ValueError, AttributeError):
+        return False
+    rp = d.get("reopen_prior")
+    return bool(str((rp.get("reason") if isinstance(rp, dict) else "") or "").strip()
+                or str(d.get("reopen_reason") or "").strip() or str(d.get("reopen_cause") or "").strip())
 
 
 def reopen_on_human_cells(hours=24):
@@ -316,9 +403,10 @@ def reopen_on_human_cells(hours=24):
     from guji_manager.review.answers import answers_by_u, answered
     since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for ws in WS_ALL:
-        cards = q(f"select u, vol, actor, recheck_since rs from pending_live where ws='{ws}' and state='open' and recheck=1 "
+        cards = q(f"select u, vol, actor, recheck_since rs, raw from pending_live where ws='{ws}' and state='open' and recheck=1 "
                   f"and recheck_since>='{since}' and u is not null")
         hit, by, per_vol = set(), collections.Counter(), collections.defaultdict(dict)
+        reasoned = set()
         for r in cards:
             per_vol[r["vol"]][r["u"]] = r
         for vol, cs in per_vol.items():
@@ -326,8 +414,13 @@ def reopen_on_human_cells(hours=24):
             for u, r in cs.items():
                 d = ans.get(u)
                 if d and d.get("first_ts") and d["first_ts"] < r["rs"]:      # 开卡前已有人答过（看最早一条）
-                    hit.add((vol, u))
-                    by[r["actor"]] += 1
+                    if _has_reopen_reason(r.get("raw")):
+                        reasoned.add((vol, u))          # 带重问理由（reopen_prior.reason 等）：单列，不报警
+                    else:
+                        hit.add((vol, u))
+                        by[r["actor"]] += 1
+        emit("reopen_on_human_cells_with_reason", len(reasoned), "cells", dim={"ws": ws, "hours": hours}, n=len(reasoned), total=len(cards),
+             warn=None, query="新开复审卡落在已有人答过的格，但卡里写了重问理由（raw.doc.reopen_prior.reason／reopen_reason／reopen_cause）")
         emit("reopen_on_human_cells", len(hit), "cells", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
              n=len(cards), total=len(cards), warn=0, query="新开复审卡落在开卡前已有人答过的格（书＋册＋u，含认不出/坏字/无字等作答）")
 
@@ -1096,7 +1189,7 @@ def main():
     _step(reopen_on_human_cells)
     _step(reopen_blocked)
     _step(ghost_reopen_cards)
-    _step(closed_without_decision)
+    _step(closed_without_decision, bt=a.book_text)
     _step(recompute_health)
     _step(bench_stale)
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）

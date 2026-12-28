@@ -97,6 +97,18 @@ def no_card(ws: str, found: dict[str, list[dict]], *, cards_fn=None, nochar_fn=N
     return rows
 
 
+def preview(ws: str, vol: str, old_doc: dict, new_doc: dict, *, no_card_fn=None) -> list[dict]:
+    """换包被前面各闸拦下时的「预告」：按这次算出的新文本（还没推）看，有字→□ 且没开着卡的格（真推前 ``guard_commit`` 会拦的那一道）。
+    读不到库、出错 → 返回 []（只是预告，不当通过也不拦）。"""
+    try:
+        found = {vol: regressed(old_doc, new_doc)}
+        if not found[vol]:
+            return []
+        return (no_card_fn or no_card)(ws, found)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def write_tsv(path, ws: str, rows: list[dict]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         f.write("ws\t册\tu\t格\t页\t旧字\n")

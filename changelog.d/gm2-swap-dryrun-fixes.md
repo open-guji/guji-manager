@@ -1,0 +1,3 @@
+- land：补拉后的 `cache warm` 带 `--jobs`（按核数、每 worker 约 2G 内存压低），等子进程时每 2 分钟打一行进度（康熙 04 单进程逐页 108 分钟无输出）。
+- 换包 worktree：不同 `--worktree` 用各自的分支名，同一 book-text 检出可并行干跑多册（后汉书 03 `cannot force update the branch`）。
+- 存包／标 main 的 0 字页检查：基线（只告警）里现行书文已有真字的页不再放过（配 GUJI_BOOK_TEXT 才生效）；`UidMissing` 提示补上这一页账里有几格。

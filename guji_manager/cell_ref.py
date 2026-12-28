@@ -68,6 +68,13 @@ def cell_ref(cell_id: str, *, root: Path | str | None = None, cells_sha: str | N
             same = [d for d in led.lines if int(d.get("page") or 0) == int(page) and not d.get("for_sha")
                     and str(d.get("cells_sha") or "").split("+", 1)[0] == head and cell_id in (d.get("map") or {})]
             line = same[-1] if same else line
+        if line is None or cell_id not in (line.get("map") or {}):
+            # 卡／票上是网页写法的戳（长戳的 @alt 列表缩成 @alt~xxxxxxxx，review.item_frame.web_sha）：缩短后同页恰好对上一个戳才认（GM2 12-28）
+            from .web_sha import web_sha as _ws
+            hits = [d for d in led.lines if int(d.get("page") or 0) == int(page) and not d.get("for_sha") and not d.get("view")
+                    and d.get("cells_sha") and _ws(d["cells_sha"]) == cells_sha and cell_id in (d.get("map") or {})]
+            if len({d["cells_sha"] for d in hits}) == 1:
+                line = hits[-1]
         u = (line or {}).get("map", {}).get(cell_id)
         if u is None:
             raise UidMissing(f"{cell_id}：{book} 身份账里第 {page} 页没有 cells_sha={cells_sha} 的行含这一格"

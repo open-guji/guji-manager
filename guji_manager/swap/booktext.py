@@ -1155,8 +1155,9 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
         report["ts"] = {by_u[u]: str(r.get("ts") or "") for u, r in best.items() if u in by_u}
         # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
-        # （换包里由环境变量 GUJI_SWAP_NONCHAR_HOLD=1 打开，缺省关，验证过再开）
-        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and r["level"] in ("human", "reader")}
+        # 12-28：保护一直开（删了 GUJI_SWAP_NONCHAR_HOLD 开关）；人裁、读者票照旧算（会员网站票按用户 12-06 一律算人裁）；登记账号的票不论票行级别按本人算
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS
+                             and (r["level"] in ("human", "reader") or _is_owner_row(r))}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1249,6 +1250,14 @@ def _is_member_row(r: dict) -> bool:
     """网站会员／匿名读者点的行（submitted_by 以 member:／anon: 开头，可多人用「、」连写）：不算用户本人裁定。"""
     sb = str(r.get("submitted_by") or "")
     return any(t.strip().startswith(("member:", "anon:")) for t in sb.split("、") if t.strip())
+
+
+def _is_owner_row(r: dict) -> bool:
+    """行的提交人（submitted_by／by，可多人用「、」连写）里有登记的用户本人账号：读者级的行也按本人算（GM2 12-28，不看票行级别）。"""
+    from ..owner_ids import owner_bys
+    own = owner_bys()
+    toks = [t.strip() for k in ("submitted_by", "by") for t in str(r.get(k) or "").split("、") if t.strip()]
+    return any(t in own for t in toks)
 
 
 def load_human(book: str) -> dict[str, str] | None:
@@ -2695,7 +2704,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         except Exception as e_:  # noqa: BLE001
             notes.append(f"圈号错位疑扫描没做成（{type(e_).__name__}: {str(e_)[:80]}），换包不据此拦")
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
-                        (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
+                        (hold_report.get("nonchar") or frozenset()),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
@@ -2865,6 +2874,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
         _pairs = collections.Counter((cur, n) for _a, cur, n, _c in kt)
         notes.append(f"保书文的 {len(kt)} 格按字对成 {len(_pairs)} 组（待审按组攒，不一格一张）：" + "；".join(f"{c}→{n}×{k}" for (c, n), k in _pairs.most_common(10)))
+    _nck = (chars.get("nonchar_keep") or []) if merge else []
+    if _nck:    # 用户本人答过无字／非字／认不出、书文 □、新包有字：已保 □，不填（保护一直开，GM2 12-28）；固定单列，GM4 上线前按册看这一栏，不为 0 的册不真换
+        _nf = out_dir / f"nonchar_keep_vol{vol:02d}.tsv"
+        _nf.write_text("格号\t书文现字\t新包字\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t保□（用户答过无字/非字/认不出）\n" for a, cur, n, _c in _nck), encoding="utf-8")
+        notes.append(f"人裁无字、新包有字 {len(_nck)} 格：已保 □ 不填，清单 {_nf.name}；这些格要有开着的待审卡，卡上写明用户答过什么")
     _ua = (chars.get("ai_unbacked") or []) if merge else []
     if _ua:     # 书文 □、新包字是没依据的 AI 字：已保 □。包里这些格没有待审卡（cv 把 AI 钉直接放行），要补依据（basis-supplement）或另出待审（GM2 12-25）
         uaf = out_dir / f"ai_unbacked_vol{vol:02d}.tsv"
@@ -3129,7 +3143,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
     return {"fill_detail": list(locals().get("fill_detail") or []), "ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
-            "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
+            "notes": notes, "人裁无字_新包有字": len(_nck), "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
@@ -3653,6 +3667,10 @@ def _worktree(src: Path, wt: Path, branch: str = "swap-booktext", sparse: tuple[
     ``fetch=False``：调用方刚取过（collect 并行时父进程取一次，子进程不再同时 fetch 抢引用锁）。"""
     if fetch:
         _git(src, "fetch", "-q", "origin", DEV_REFSPEC)
+    if branch == "swap-booktext" and wt.name != f"{src.name}-swap":
+        # 12-28：同一 book-text 检出同时干跑多册，各册 --worktree 不同却共用分支名 → 「cannot force update the branch used by worktree」（后汉书 03）
+        import re as _re
+        branch = "swap-booktext-" + _re.sub(r"[^0-9A-Za-z._-]", "_", wt.name)
     if not (wt / ".git").exists():
         # 稀疏检出：全仓几个 G，只要 scripts 和本书目录（text_id 未知时退回整仓）
         _git(src, "worktree", "add", "-f", "--no-checkout", "-B", branch, str(wt), "refs/remotes/origin/dev")
@@ -4112,9 +4130,21 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
+        # 预告（12-28 SJ：三道闸一次只报一道，要跑好几遍）：真推前还有一道「有字→□ 且没开着的卡」，在这里一并列出，不用等前面都过了才看到
+        _hint = ""
+        try:
+            from ..ops import blank_regress as _BRp
+            _nf = vdir / f"{ch}.char.json"
+            if ws and _nf.is_file() and old_char:
+                _rows = _BRp.preview(ws, str(ch), old_char, json.loads(_nf.read_text(encoding="utf-8")))
+                if _rows:
+                    _hint = (f"（预告：以上都放行后，推之前还会被「有字→□ 且没开着的卡」拦 {len(_rows)} 格 u："
+                             + "、".join(str(x["u"]) for x in _rows[:12]) + "；先在这些 u 开待审卡再换，不用放行）")
+        except Exception:  # noqa: BLE001
+            pass
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
-        return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+        return {"status": "guard-stop", "why": "；".join(r["problems"]) + _hint, **r}
     if merge:
         _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [], scope_pages=set(fill_pages) if fill_pages else None)
         if _rg:
@@ -4462,6 +4492,8 @@ def cmd_book_text(a, books: list[str]) -> int:
                 if _led is not None:
                     _bp = _PG.bad_pages(_led, json.loads(_cp.read_text(encoding="utf-8")))
                     res[b]["账书对账"] = {"错位页数": len(_bp), "页": sorted(_bp)[:40]}
+                    if _bp:
+                        res[b]["账书对账"]["修法"] = _PG.fix_lines(ch, _bp)
                     if _bp:
                         print(f"{b}\t⚠账与书文的号对不上：{len(_bp)} 页（{' '.join(str(x) for x in sorted(_bp)[:20])}），先只告警；明细 python3 -m guji_manager.ops.uid_book_diff", file=sys.stderr)
                 else:

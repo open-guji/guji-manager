@@ -1,0 +1,1 @@
+「两次认不出」终稿：只数用户本人（owner_ids 登记账号比对 payload.by／submitted_by，level 只作辅助），AI、读者、别的会员不数；同一次作答去重次序 extra.overrides→点选时刻→1 小时聚类；关卡与 tools/gm4_monitor._two_unrec 共用 settle_sync.user_unrec_answers；本人名单读不到一律不关并告警。

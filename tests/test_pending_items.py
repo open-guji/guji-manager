@@ -29,7 +29,7 @@ def test_reconcile_only_touches_changed(tmp_path):
     assert s.items[ids["1:1:2"]]["ver"] == 2
     # 第三轮：1:1:3 放行了 → 关
     r = P.reconcile(s, _cells(("1:1:1", "lib_low"), ("1:1:2", "lib_low")), src="rev:004-r3",
-                    fps={"1:1:1": "f1", "1:1:2": "f2"})
+                    fps={"1:1:1": "f1", "1:1:2": "f2"}, has_basis=lambda r: True)
     assert r["关"] == ["1:1:3"]
 
 

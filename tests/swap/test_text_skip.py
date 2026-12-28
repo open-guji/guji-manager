@@ -215,3 +215,44 @@ def test_stacked_cell_keeps_book_text_when_pack_merges(tmp_path, monkeypatch):
     got = json.loads((vdir / "060.char.json").read_text(encoding="utf-8"))
     assert [c["c"] for c in got["pages"][0]["columns"][0]["cells"]] == ["甲", "□"]
     assert any("叠格" in n for n in r["notes"]), r["notes"]
+
+
+def test_skip_page_cards_close_with_reason_unless_human_or_unreadable(monkeypatch):
+    """登记不出书文的页：卡没地方落字，「页已登记不出书文」就是合格的关卡理由；有人裁／读者票、或有 u 却读不到库判不了的不关。"""
+    monkeypatch.setattr(TS, "_effective", lambda book: CFG)
+    no_u = {"id": "a", "cell": "94:5:21", "u": None}
+    with_u = {"id": "b", "cell": "95:1:1", "u": 7}
+    other = {"id": "c", "cell": "93:1:1", "u": 8}
+    hb = land._skip_page_basis(None, "060")                      # 读不到库
+    assert hb(no_u) and not hb(with_u) and not hb(other)
+    assert hb.why["a"] == "页已登记不出书文"
+
+    def base(r):
+        return r["id"] == "c"
+    base.human = lambda r: r["id"] == "b"
+    hb2 = land._skip_page_basis(base, "060")
+    assert hb2(no_u) and hb2(other) and not hb2(with_u)          # b 页上有人裁：不关
+    base.human = lambda r: False
+    assert land._skip_page_basis(base, "060")(with_u)            # 没人裁：关
+
+
+def test_cli_reconcile_uses_skip_page_basis(tmp_path, monkeypatch):
+    """guji pending reconcile 与 land 同一口径（GM4 补）：登记不出书文页上的开卡照关，别页没依据的不关。"""
+    import argparse
+    from guji_manager import cli_pending
+    from guji_manager.review import settle_sync as SS
+    monkeypatch.setattr(TS, "_effective", lambda book: CFG)
+    monkeypatch.setattr(cli_pending, "_blank_cells_in_book_text", lambda *a, **k: frozenset())
+    monkeypatch.setattr(SS, "close_basis_checker", lambda *a, **k: None)            # 读不到库
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "060")
+    P.reconcile(s, [_cell("94:5:21"), _cell("93:1:1")], src="pipeline")
+    s.save()
+    sheet = tmp_path / "sheet.json"
+    sheet.write_text(json.dumps({"cells": []}), encoding="utf-8")
+    sub = argparse.ArgumentParser().add_subparsers()
+    cli_pending.add_parser(sub)
+    ns = sub.choices["pending"].parse_args(["reconcile", "060", "--sheet", str(sheet), "--data", str(tmp_path), "--text-id", "tbk0000000",
+                                            "--chapter", "060", "--by", "t"])
+    cli_pending.cmd_pending(ns)
+    st = {r["cell"]: r["state"] for r in P.ItemStore.open(tmp_path, "tbk0000000", "060").items.values()}
+    assert st == {"94:5:21": "closed", "93:1:1": "open"}

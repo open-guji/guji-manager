@@ -1,0 +1,1 @@
+- **collect --dry-run 多报 AI 段**（GM2，coordinator 12-28）：`collect.ai_dryrun_report` 只汇总 plan_edits 已算好的计划（用的就是正式 ai_overwrite_hold），分「会落·补□／会落·改现字／留现字·同义异体／留现字·其他／与整理本不同／整理本字读不到」，打印并写 draft/ai_dryrun.tsv、ai_dryrun.md（工作流会随收单记录上传）；只在 --dry-run 里走，真跑行为不变；没票的册也能看。

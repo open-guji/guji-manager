@@ -45,7 +45,11 @@ def _cell_ref() -> Callable[[str], object]:
                 dups[book] = led.dup_cells() if led is not None and led.exists else set()
             if cid in dups[book]:
                 raise UidDuplicateVoided(f"{cid}：{book} 账里登记过「重复格，已作废」，现行账里没有这一格")
-            raise UidMissing(f"{cid}：{book} 有字格身份账，但现行账里没有这一格（切字后没入账？跑 guji uid advance {book}）")
+            pg = cid.split(":")[1] if cid.count(":") >= 3 else ""
+            k = sum(1 for key in m if key.startswith(f"{book}:{pg}:")) if pg.isdigit() else -1
+            where = ("" if k < 0 else f"；第 {pg} 页账里{'一格都没有（整页没入账）' if k == 0 else f'已有 {k} 格、缺这一格（页内格号对不上账）'}"
+                     f"，先看这页的新旧切分是否一致（guji uid sync {book} 的 entered／stack_pages）")
+            raise UidMissing(f"{cid}：{book} 有字格身份账，但现行账里没有这一格（切字后没入账？跑 guji uid advance {book}）{where}")
         return m[cid]
     return ref
 

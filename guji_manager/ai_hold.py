@@ -182,6 +182,65 @@ def ai_no_land_us(ws: str, vol: str) -> set[int]:
     return out
 
 
+def ai_no_land_missing_u(ws: str, vol: str) -> list[tuple]:
+    """``AI不落格.tsv`` 里本册（ws、册）没有 u 列的行 → [(格号, 原因)]。册首发前必须补上 u：只按格号挡，换包、补整列后格号一变就静默失效
+    （GM4 12-28；首发之后书文里的格才有 u，所以首发那一步拦下点名，补完再放）。"""
+    out = []
+    try:
+        for ln in _ahd.read_text(_N).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], vol) \
+                    and not (len(c) >= 5 and c[4].strip().isdigit()):
+                out.append((c[2].strip(), c[3].strip()[:40] if len(c) > 3 else ""))
+    except OSError:
+        pass
+    return out
+
+
+def ai_no_land_rows(ws: str, vol: str) -> list[tuple]:
+    """``AI不落格.tsv`` 本册（ws、册）里带 u 的行 → [(格号, u)]（格号可为 ``-``，只按 u 挡）。首发时拿它核现行包（GM4 12-28：u 来自待审卡不来自书文）。"""
+    out = []
+    try:
+        for ln in _ahd.read_text(_N).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 5 and c[0] == ws and _same_vol(c[1], vol) and c[4].strip().isdigit():
+                out.append((c[2].strip(), int(c[4])))
+    except OSError:
+        pass
+    return out
+
+
+def ai_no_land_stale(cells_of) -> list[tuple]:
+    """``AI不落格.tsv`` 里「格号和 u 两头都对不上现行书文」的行（GM4 12-28：格号过期、没有 u 就静默失效，要报警不能静默放过）。
+    ``cells_of(ws, vol)`` → ``{格号: u}``（现行书文）；读不到这一册返回 None（册还没首发等，不算过期）。
+    判定：格号不在现行书文里，且（行没有 u，或该 u 也不在现行书文里）→ 这行已经挡不住任何格，报出来。
+    格号不在但 u 还在＝靠 u 仍挡得住（不报）。→ [(ws, 册, 格号, u 或 "")]。"""
+    out = []
+    cache: dict = {}
+    try:
+        lines = _ahd.read_text(_N).splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        c = ln.split("\t")
+        if not ln.strip() or ln.startswith("#") or len(c) < 3:
+            continue
+        ws, vol, key = c[0], c[1], c[2].strip()
+        u = c[4].strip() if len(c) >= 5 and c[4].strip().isdigit() else ""
+        k = (ws, str(int(vol)) if vol.isdigit() else vol)
+        if k not in cache:
+            cache[k] = cells_of(ws, vol)
+        m = cache[k]
+        if m is None:
+            continue
+        if key in m:
+            continue
+        if u and int(u) in set(v for v in m.values() if v is not None):
+            continue
+        out.append((ws, vol, key, u))
+    return out
+
+
 _R = _F.with_name("撤放行格.tsv")
 
 

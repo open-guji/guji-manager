@@ -53,16 +53,58 @@ def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
         return {}
 
 
+def _skip_page_basis(base_hb, book: str):
+    """登记为不出书文的页（册配置 text_skip_pages）：卡没有地方落字，「页已登记不出书文」本身就是合格的关卡理由，照旧关并写明；
+    格上有人裁／读者票的不关（单列「登记不出书文页·有人裁」）；有 u 却读不到库（base_hb 为 None）判不了有没有人裁，也不关。
+    其余页走 base_hb（读不到库＝都不关）。"""
+    from .text_skip import skip_pages
+    try:
+        skip = set(skip_pages(book))
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001
+        skip = set()
+    why: dict = dict(getattr(base_hb, "why", {}) or {})
+
+    def _pg(cell):
+        try:
+            return int(str(cell).split(":")[-3])
+        except (ValueError, IndexError):
+            return None
+
+    def hb(r):
+        if _pg(r.get("cell")) in skip:
+            if r.get("u") is None:
+                why[r["id"]] = "页已登记不出书文"
+                return True
+            if base_hb is None or getattr(base_hb, "human", None) is None:
+                return False
+            if base_hb.human(r):
+                return False
+            why[r["id"]] = "页已登记不出书文"
+            return True
+        return bool(base_hb(r)) if base_hb else False
+
+    def cat(r):
+        if _pg(r.get("cell")) in skip:
+            return "登记不出书文页·有人裁／未检"
+        c = getattr(base_hb, "cat", None)
+        return c(r) if c else "其他"
+    hb.cat = cat
+    hb.why = why
+    return hb
+
+
 def plan_book(store: P.ItemStore, cells: list[dict], *, src: str, fps: dict[str, str] | None = None, by: str = "",
               us: dict[str, int] | None = None, stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
-              keep_blank=frozenset(), close_missing: bool = True) -> dict:
+              keep_blank=frozenset(), close_missing: bool = True, has_basis=None) -> dict:
     """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。
     ``keep_blank``：书文仍是 □ 的格，卡不因新单没列而关；``close_missing=False``：书文读不到时整步跳过关卡（宁可少关）。"""
     work = P.ItemStore(store.path, store.text_id, store.chapter)
     work.items = copy.deepcopy(store.items)
     work.pending = list(store.pending)             # 对账前已追加的行（如还原误重开）一并写出
     res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps, boxes=boxes,
-                      keep_blank=keep_blank, close_missing=close_missing)
+                      keep_blank=keep_blank, close_missing=close_missing, has_basis=has_basis)
     res["changed"] = any(res[k] for k in CHANGE_KEYS)
     res["_store"] = work
     return res
@@ -189,6 +231,24 @@ def cache_is_cold(ws: Path, book: str, enough: int = 20) -> bool:
     return True
 
 
+WARM_GB_PER_JOB = 2.0     # 每个 cache warm worker 按 2G 内存估（读页图＋切框）；内存不够就少开
+
+
+def warm_jobs(jobs: int | None = None) -> int:
+    """cache warm 的并行数：显式给的照用；否则取核数，再按可用内存（每 worker 约 2G）压低，至少 1（GM2 12-28：康熙 04 子进程没传 --jobs，单进程逐页 108 分钟）。"""
+    if jobs:
+        return max(1, int(jobs))
+    n = os.cpu_count() or 1
+    try:
+        for ln in open("/proc/meminfo", encoding="utf-8"):
+            if ln.startswith("MemAvailable:"):
+                n = min(n, int(int(ln.split()[1]) / 1024 / 1024 / WARM_GB_PER_JOB))
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    return max(1, n)
+
+
 def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     """缓存空就先 ``cache warm --book <册> --jobs <核数>``（进度由 warm 自己打）；返回是否真跑了。
     盘不够、超时、出错只告警：human_cells 照样能算，只是慢。"""
@@ -199,7 +259,7 @@ def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     if free < MIN_FREE_GB:
         print(f"⚠ {book} 字块缓存是空的，但盘只剩 {free:.1f}G（<{MIN_FREE_GB:g}G）：不预热，算人裁会慢（先 land --disk-report 清盘）", file=sys.stderr)
         return False
-    jobs = max(1, jobs or os.cpu_count() or 1)
+    jobs = warm_jobs(jobs)
     print(f"⚠ {book} 字块缓存是空的：先并行 cache warm（--jobs {jobs}），免得算人裁时单进程逐页渲染", file=sys.stderr)
     env = {**os.environ, "GUJI_WORKSPACE": str(ws)}
     cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(jobs)]
@@ -366,8 +426,14 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     restored = repair_reopened(base, by)
     from .review.blank_guard import blank_cells_in_book_text
     _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
+    _hb = None
+    if _kb is not None:                  # 没有合格裁定的卡不因「新单没列」自动关（GM2 12-28）；读不到库＝一张也不关
+        from .review.settle_sync import close_basis_checker as basis_checker
+        _hb0 = basis_checker(ws, data, text_id, store.chapter, base)
+        _hb = _skip_page_basis(_hb0, book)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
-                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
+                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None,
+                     has_basis=_hb)
     if _kb is None:
         print(f"ⓘ {book}：书文 □ 核不了，本次 land 没关任何「新单没列」的卡（配好 GUJI_BOOK_TEXT 后下次 land 会补关）", file=sys.stderr)
     if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）
@@ -384,6 +450,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if apply:                                   # 被拦（已有人答过）指标：真对账跑完才写 progress_metric（含 0），干跑不写
         from .review import reopen_metrics as _RM
         _RM.write(book, chapter, plan)
+        _RM.write_no_basis(book, chapter, plan)
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [], "no_u_file": str(ws / "reports" / book / "_land" / "no_u.tsv") if plan.get("无u") else None,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
@@ -424,16 +491,28 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
 
 MIN_FREE_GB = _res.get("LAND_MIN_FREE_GB")   # 补拉原图＋字块缓存前至少要有这么多空盘
 WARM_TIMEOUT = 3600      # source pull／cache warm 每步最多等这么久，超时清楚报错、不整趟退出
+HEARTBEAT = 120          # run_killing 等子进程时每隔这么久打一行进度
 ALT_TIMEOUT = 900        # 每册 audit alt 最多等这么久，出不来快速告警，别拖整趟
 
 
 def run_killing(cmd: list, env: dict, timeout: float) -> bool:
     """跑子进程，超时连同它的孙进程（cache warm 的 worker）一起杀掉；返回 True＝在时限内结束（不论退出码）。"""
     import signal
+    import time
     p = subprocess.Popen(cmd, env=env, start_new_session=True)
+    t0 = time.monotonic()
     try:
-        p.wait(timeout=timeout)
-        return True
+        while True:             # 每 HEARTBEAT 秒说一句还在跑（12-28：康熙 04 等了 108 分钟没有一行输出）
+            left = timeout - (time.monotonic() - t0)
+            if left <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                p.wait(timeout=min(HEARTBEAT, left))
+                return True
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - t0 >= timeout:
+                    raise
+                print(f"  … {' '.join(map(str, cmd[3:6]))} 还在跑，已 {int((time.monotonic() - t0) // 60)} 分钟（上限 {int(timeout // 60)} 分钟）", file=sys.stderr, flush=True)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -500,7 +579,7 @@ def ensure_alt_cards(ws: Path, book: str, cells: list[str], recheck: str | None 
             return
         print(f"⚠ {book} 仍缺相似字：自动 source pull＋cache warm 后重算", file=sys.stderr)
         pages = sorted({int(c.split(":")[1]) for c in (miss2 | noalt2) if c.split(":")[1:2] and c.split(":")[1].isdigit()})
-        warm = ["cache", "warm", "--book", book, "-w", str(ws), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
+        warm = ["cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(warm_jobs()), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
         for sub in (["source", "pull", book, "-w", str(ws)], warm):
             if not run_killing([*base, *sub], env, WARM_TIMEOUT):
                 print(f"✗ {book} {' '.join(sub[:2])} 超过 {WARM_TIMEOUT // 60} 分钟没完（盘慢或盘快满？）：已终止，放弃补拉，这册缺相似字的格先放着，修好后单跑这册", file=sys.stderr)

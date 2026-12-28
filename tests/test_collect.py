@@ -1397,3 +1397,43 @@ def test_ref_cover_reconcile_log_after_kill(tmp_path):
     assert reconcile_log(doc, log, "T2") == 1
     rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
     assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0
+
+
+def test_ai_no_land_stale_reports_rows_that_no_longer_block(tmp_path, monkeypatch):
+    """AI不落格 行：格号过期且没有 u（或 u 也不在）→ 报；格号过期但 u 还在 → 不报；册读不到 → 不报。"""
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t04\t3:3:3\t原因\t99\nwsA\t04\t4:1:1\t原因\nwsB\t07\t1:1:1\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    cells = {("wsA", "4"): {"4:1:1": 7, "9:9:9": 10}}
+    got = ai_hold.ai_no_land_stale(lambda ws, vol: cells.get((ws, str(int(vol)))))
+    assert got == [("wsA", "04", "2:2:2", ""), ("wsA", "04", "3:3:3", "99")]
+
+
+def test_ai_no_land_missing_u_lists_rows_without_u(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t05\t3:3:3\t原因\nwsB\t04\t4:4:4\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    assert ai_hold.ai_no_land_missing_u("wsA", "4") == [("2:2:2", "原因")]
+    assert ai_hold.ai_no_land_missing_u("wsA", "06") == []
+
+
+def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
+    """--dry-run 的 AI 段汇总只分类 plan 里来源是 AI 的格；人裁格不计；整理本字读不到单列。"""
+    from guji_manager import collect, ai_hold
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "u": 1, "c": "□"}, {"a": "1:1:2", "u": 2, "c": "己"}, {"a": "1:1:3", "u": 3, "c": "甲"}]}]}]}
+    plan = {"apply": [("1:1:1", "□", "字", "AI文意/x"), ("1:1:3", "甲", "乙", "人裁")],
+            "ai_keep": [("1:1:2", "己", "已", "AI文意/x")], "already": [], "layout": [], "fig": [], "missing": []}
+    monkeypatch.setattr(ai_hold, "pack_ref_char", lambda ws, b, k, u=None: {"1:1:1": "字", "1:1:2": "巳"}.get(k))
+    monkeypatch.setattr(ai_hold, "registered_variant", lambda a, b, include_tongjia=True: False)
+    import copy
+    before = copy.deepcopy(plan)
+    head, rows = collect.ai_dryrun_report("WS", "1", char, plan, {"cand": 2}, [])
+    assert plan == before        # 只读：不改计划，真跑行为不变
+    assert "会落·补□ 1" in head and "留现字·其他 1" in head and "与整理本不同 1" in head and "改现字" not in head
+    assert [r[2] for r in rows] == ["会落·补□", "留现字·其他"]
+    h2, r2 = collect.ai_dryrun_report("WS", "1", char, plan, {}, ["1:1:9 被别的闸拦"], ai={"1:1:9": ("乙", "AI文意/y"), "1:1:1": ("字", "AI文意/x")})
+    assert "未进计划 1" in h2 and r2[-1][2] == "未进计划" and "被别的闸拦" in r2[-1][7]

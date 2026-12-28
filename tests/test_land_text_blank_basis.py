@@ -39,3 +39,17 @@ def test_load_ai_hold_raises_when_stop_list_unreadable(monkeypatch):
     import pytest
     with pytest.raises(B.StopListUnreadable):
         B.load_ai_hold("99k3i35yww", "02", {"pages": []}, client=DC())
+
+
+def test_nonchar_ruled_blank_is_kept_without_env_switch(monkeypatch):
+    """用户答过无字／非字的格：书文 □、新包有字 → 保 □（保护一直开，不依赖 GUJI_SWAP_NONCHAR_HOLD）；书文已有字的不动（认不出新口径）。"""
+    monkeypatch.delenv("GUJI_SWAP_NONCHAR_HOLD", raising=False)
+
+    def mk(c1, c2):
+        return {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": c1, "u": 5}, {"a": "1:1:2", "c": c2, "u": 6}]}]}]}
+    old, new = mk("□", "甲"), mk("太", "乙")
+    rows = [{"old": "1:1:1", "new": "1:1:1", "kind": "对上"}, {"old": "1:1:2", "new": "1:1:2", "kind": "对上"}]
+    rep = B.merge_chars(old, new, rows, nonchar={"1:1:1", "1:1:2"}, backed_u={}, held_ruling={})
+    cells = {x["a"]: x["c"] for x in new["pages"][0]["columns"][0]["cells"]}
+    assert cells["1:1:1"] == "□" and [r[0] for r in rep["nonchar_keep"]] == ["1:1:1"]       # □ 的不填
+    assert cells["1:1:2"] != "太" and "nonchar_keep" in rep                                    # 有字的格不走这条（交给保书文等原规则）

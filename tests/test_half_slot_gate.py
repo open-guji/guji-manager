@@ -63,3 +63,13 @@ def test_two_us_in_ledger_one_u_in_book_still_blocks():
     led = _led({"5:1:1": 1, "5:1:2a": 2, "5:1:2b": 3})
     res = diff_vol(led, _char([("5:1:1", 1), ("5:1:2", 2)]))
     assert any(r[0] == "U_MOVED" and r[1] == "5:1:2" for r in _real(res))
+
+
+def test_fix_lines_names_pages_and_command():
+    from collections import Counter
+    from guji_manager import page_gate as PG
+    bad = {161: {"n": 3, "classes": Counter({"CELL_U_DIFF": 2, "U_MOVED": 1})}, 213: {"n": 1, "classes": Counter({"U_RETIRED_REUSED": 1})}}
+    ls = PG.fix_lines("05", bad)
+    assert "第 161 页" in ls[0] and "CELL_U_DIFF×2" in ls[0] and "--allow-gone" in ls[0]
+    assert "第 213 页" in ls[1] and "不许复活" in ls[1]
+    assert ls[-1].endswith("--pages 161,213")

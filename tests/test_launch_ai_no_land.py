@@ -27,7 +27,7 @@ def _run(tmp_path, monkeypatch, hold_lines, human_us=()):
 
 
 def test_by_cell_and_by_u_blanked(tmp_path, monkeypatch):
-    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判", "WS1\t6\tx\t重判\t103"])
+    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判\t101", "WS1\t6\t-\t重判\t103"])
     assert r["ai_no_land"] == 2
     assert c["1:1:1"]["admit"] is False and c["1:1:1"]["pending_reason"] == "ai_no_land"
     assert c["1:1:3"]["admit"] is False
@@ -35,7 +35,7 @@ def test_by_cell_and_by_u_blanked(tmp_path, monkeypatch):
 
 
 def test_human_ruled_not_blanked(tmp_path, monkeypatch):
-    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判"], human_us=[101])
+    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判\t101"], human_us=[101])
     assert r["ai_no_land"] == 0 and c["1:1:1"]["admit"] is True
 
 
@@ -46,5 +46,37 @@ def test_other_vol_other_ws_untouched(tmp_path, monkeypatch):
 
 def test_vol_padding_normalized(tmp_path, monkeypatch):
     """AI不落格.tsv 的册号有补零有不补零（6／06／006）：都认成第 06 册。"""
-    r, c = _run(tmp_path, monkeypatch, ["WS1\t6\t1:1:1\t不补零", "WS1\t006\t1:1:2\t补三位", "WS1\t06\t1:1:3\t补两位"])
+    r, c = _run(tmp_path, monkeypatch, ["WS1\t6\t1:1:1\t不补零\t101", "WS1\t006\t1:1:2\t补三位\t102", "WS1\t06\t1:1:3\t补两位\t103"])
     assert r["ai_no_land"] == 3 and all(c[k]["admit"] is False for k in ("1:1:1", "1:1:2", "1:1:3")) and c["1:1:4"]["admit"] is True
+
+
+def test_first_launch_blocked_when_rows_lack_u(tmp_path, monkeypatch):
+    """首发：名单里本册还有没填 u 的行 → 拦下点名（GM4 12-28）；别册别书的缺 u 行不挡。"""
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判"])
+    assert "1:1:1" in str(e.value) and "u=101" in str(e.value)
+    (tmp_path / "b").mkdir()
+    r, c = _run(tmp_path / "b", monkeypatch, ["WS1\t07\t1:1:1\t别册缺u", "WS2\t06\t1:1:2\t别书缺u"])
+    assert r["ai_no_land"] == 0
+
+
+def test_first_launch_blocked_when_u_or_key_disagree_with_pack(tmp_path, monkeypatch):
+    import pytest
+    # u 不在包里
+    with pytest.raises(SystemExit) as e:
+        _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t原因\t999"])
+    assert "999" in str(e.value)
+    # 格号在包里但 u 是别的
+    (tmp_path / "b").mkdir()
+    with pytest.raises(SystemExit) as e:
+        _run(tmp_path / "b", monkeypatch, ["WS1\t06\t1:1:1\t原因\t102"])
+    assert "101" in str(e.value)
+    # 格号写成不在包里的（u 在）
+    (tmp_path / "c").mkdir()
+    with pytest.raises(SystemExit):
+        _run(tmp_path / "c", monkeypatch, ["WS1\t06\t9:9:9\t原因\t101"])
+    # 只按 u 的 - 行、u 在包里：放行
+    (tmp_path / "d").mkdir()
+    r, c = _run(tmp_path / "d", monkeypatch, ["WS1\t06\t-\t原因\t101"])
+    assert r["ai_no_land"] == 1

@@ -78,3 +78,202 @@ def test_neighbor_shift_gate_registry_unreadable_holds(monkeypatch):
     why = CG.check_cell(value="甲", ref="乙", lib1="乙", nbr={1: "丙"})
     assert why and CG.NEIGHBOR_SHIFT in why and "未检" in why
     U.GLOBAL.items.clear()
+
+
+def test_reconcile_close_missing_needs_basis(tmp_path):
+    """新单没列的开卡：有够格裁定才关，没有就保持开着（305 张 pipeline 自动关卡，GM3／GM4 12-28）。"""
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
+    cells = [{"cell": "1:1:1", "doc": {"x": 1}}, {"cell": "1:1:2", "doc": {"x": 2}}]
+    P.reconcile(st, cells, src="pipeline", by="t", close_missing=False)
+    open_ids = {r["cell"]: r["id"] for r in st.items.values() if r["state"] == "open"}
+    assert len(open_ids) == 2
+    has = lambda r: r["cell"].endswith(":1")
+    res = P.reconcile(st, [], src="pipeline", by="t", close_missing=True, has_basis=has)
+    st_of = {r["cell"]: r["state"] for r in st.items.values()}
+    assert st_of["1:1:1"] == "closed" and st_of["1:1:2"] == "open"
+    assert res["留（无合格依据）"] == ["1:1:2"]
+    # 没传 has_basis＝默认不关（12-28 起）
+    res2 = P.reconcile(st, [], src="pipeline", by="t", close_missing=True)
+    assert {r["cell"]: r["state"] for r in st.items.values()}["1:1:2"] == "open" and res2["留（无合格依据）"] == ["1:1:2"]
+    assert res2["无依据分类"] == {"其他": 1}
+
+
+def _norm():
+    from guji_manager.charnorm import CharNorm
+    return CharNorm({})
+
+
+def _it(i, u, cell):
+    return {"id": i, "u": u, "cell": cell, "state": "open"}
+
+
+def _ev(u, v, ts, cell, lv="human", **k):
+    return {"id": f"e{u}{ts}", "u": u, "key": f"01:{cell}", "v": v, "ts": ts, "lv": lv, **k}
+
+
+def test_basis_user_rule_ai_event_counts():
+    """用户整批同意（user_rule 的 AI 事件，load_events 已放行）：裁定字就是书文现字 → 够格、能关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [_ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", batch="user_rule")],
+                         "01", {}, text_chars={1: "甲"}, norm=_norm())
+    assert ok == {"a"}
+
+
+def test_basis_rule1_unrec_with_text_char_not_closed_and_two_answers():
+    """GM3 第 1 条：认不出的票，书文有字时不关；同一格两次作答才收（一次作答两条记录只算一次）；书文是 □ 时认不出就是定案。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3"), _it("d", 4, "1:1:4")]
+    A, B, C = "2026-12-20T10:00:00Z", "2026-12-20T10:00:09Z", "2026-12-25T09:00:00Z"
+    events = [
+        _ev(1, "unrec", A, "1:1:1", voted_ts=A),                                                        # 书文有字、一次认不出：不关
+        _ev(2, "unrec", A, "1:1:2", voted_ts=A), _ev(2, "unrec", B, "1:1:2", voted_ts=A),               # 一次作答两条记录：只算一次，不关
+        _ev(3, "unrec", A, "1:1:3", voted_ts=A), _ev(3, "unrec", C, "1:1:3", voted_ts=C),               # 两次作答：收，留原字
+        _ev(4, "unrec", A, "1:1:4", voted_ts=A),                                                        # 书文是 □：认不出定案，可关
+    ]
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "丙", 4: "□"}, norm=_norm(), is_owner=lambda e: True)
+    assert ok == {"c", "d"} and why == {"c": "两次认不出，留原字"}
+
+
+def test_basis_rule2_ruling_differs_from_text_not_closed():
+    """GM3 第 2 条：裁定字和书文现字不同，不关；读不到书文／归一表判不了也不关；最新裁定为准（旧的不同、新的相同可关）。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3")]
+    events = [_ev(1, "confirm", "t1", "1:1:1", shape="甲"), _ev(2, "confirm", "t1", "1:1:2", shape="乙"),
+              _ev(3, "confirm", "t1", "1:1:3", shape="旧"), _ev(3, "confirm", "t2", "1:1:3", shape="新")]
+    ok, _ = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "别", 3: "新"}, norm=_norm())
+    assert ok == {"a", "c"}
+    assert basis_ok_ids(withu, events, "01", {}, text_chars=None, norm=_norm())[0] == set()
+    assert basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "新"}, norm=None)[0] == set()
+
+
+def test_basis_rule3_stopped_not_closed():
+    """GM3 第 3 条：停落名单／现字冻结命中的卡，有裁定也不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2")],
+                         [_ev(1, "confirm", "t", "1:1:1", shape="甲"), _ev(2, "confirm", "t", "1:1:2", shape="乙")],
+                         "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm(), stopped={"a"})
+    assert ok == {"b"}
+
+
+def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
+    """格已删（书文无此 u 且账里已退役）、没人裁的开卡：关并写明；格上有人裁／读者票的不关；书文或账读不到判不了、不关。"""
+    from guji_manager.review import settle_sync as S
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
+    P.reconcile(st, [{"cell": f"1:1:{i}", "doc": {}} for i in (1, 2, 3)], src="p", by="t", close_missing=False,
+                us={"1:1:1": 11, "1:1:2": 12, "1:1:3": 13})
+    ids = {r["cell"]: r["id"] for r in st.items.values()}
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({13}, {13}, {11, 12}, {}))           # u11、u12 书文和账里都没了、账标 gone
+    monkeypatch.setattr(S, "_text_chars", lambda *a: {12: "甲", 13: "丙"})
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    import guji_manager.charnorm as CNM
+    monkeypatch.setattr(CNM, "load_norm_strict", lambda *a, **k: CNM.CharNorm({}))
+    events = [{"id": "e", "u": 12, "key": "01:1:1:2", "v": "confirm", "shape": "甲", "ts": "t", "lv": "human"}]
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: events)
+    monkeypatch.setattr(S, "alias_map_for", lambda d: {})
+    import guji_manager._cv as CV, guji_manager.datastore.connect as CN
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "w"}, raising=False)
+    monkeypatch.setattr(CN, "connect", lambda: object())
+    hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    by = {c: st.items[i] for c, i in ids.items()}
+    assert hb(by["1:1:1"]) and hb.why[ids["1:1:1"]] == "格已删"        # 没人裁的已删格：关
+    assert hb(by["1:1:2"])                                            # u12 有人裁 confirm 且字与书文一致＝有依据，本来就能关（不靠格已删）
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: {ids["1:1:1"]})
+    assert not S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)(by["1:1:1"])      # 停落／冻结命中：格已删也不关
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [{**events[0], "v": "unrec", "shape": ""}])
+    hb2 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert not hb2(by["1:1:2"]) and hb2.cat(by["1:1:2"]) == "格已删·有人裁（单列，不关）"    # 只答认不出：不算依据，有人裁所以格已删也不关
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: None)
+    hb3 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert not hb3(by["1:1:1"])                                        # 书文／账读不到：判不了，不关
+
+
+def test_basis_figure_counts_and_same_submission_once_and_missing_u_not_blank():
+    """GM3 三处：①旧写法 figure（无字）的认不出票也数，两次作答才收；同一次提交（原票＋收单转写，ts 相差不到一小时、没有 voted_ts）只算一次；
+    ②u 不在书文时认不出不走「书文是 □」分支（可能是换号），不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3")]
+    ev = lambda u, cell, v, ts, **k: {**_ev(u, v, ts, cell), "shape": "", **k}
+    events = [
+        ev(1, "1:1:1", "unrec", "2026-12-20T10:00:00Z"), ev(1, "1:1:1", "figure", "2026-12-20T10:00:05Z"),      # 一次提交：原票 unrec＋收单转写 figure
+        ev(2, "1:1:2", "unrec", "2026-12-20T10:00:00Z"), ev(2, "1:1:2", "figure", "2026-12-25T09:00:00Z"),      # 两次作答：旧写法 figure 也数
+        ev(3, "1:1:3", "unrec", "2026-12-20T10:00:00Z"),                                                         # u3 不在书文：不走 blank 分支
+    ]
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm(), is_owner=lambda e: True)
+    assert ok == {"b"} and why == {"b": "两次认不出，留原字"}
+
+
+def test_gone_only_for_ledger_gone_not_into(monkeypatch, tmp_path):
+    """GM3 第 3 点：格已删只对账里标 gone 的关；并入别号（into）的旧 u 不关，卡跟到目标 u。"""
+    from guji_manager.review import settle_sync as S
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
+    P.reconcile(st, [{"cell": "1:1:1", "doc": {}}, {"cell": "1:1:2", "doc": {}}], src="p", by="t", close_missing=False, us={"1:1:1": 11, "1:1:2": 12})
+    by = {r["cell"]: r for r in st.items.values()}
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({99}, {99}, {11}, {12: 99}))        # u11 真删、u12 并入 u99
+    monkeypatch.setattr(S, "_text_chars", lambda *a: {99: "甲"})
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [])
+    monkeypatch.setattr(S, "alias_map_for", lambda d: {})
+    import guji_manager._cv as CV, guji_manager.datastore.connect as CN
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "w"}, raising=False)
+    monkeypatch.setattr(CN, "connect", lambda: object())
+    hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert hb(by["1:1:1"]) and not hb(by["1:1:2"])
+    assert hb.cat(by["1:1:2"]).startswith("并入别号")
+
+
+def _mine(e):
+    return e.get("by") == "ME" or e.get("sby") == "ME"      # 假号：本人
+
+
+def _u(i, ts, **k):
+    return {"id": i, "v": "unrec", "lv": "human", "ts": ts, "by": "ME", **k}
+
+
+def test_user_unrec_answers_ai_two_not_counted():
+    """AI 两次认不出不算（只数本人）。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    evs = [_u("a", "2026-12-20T10:00:00Z", lv="ai", by="AIBOT"), _u("b", "2026-12-21T10:00:00Z", lv="ai", by="AIBOT")]
+    assert user_unrec_answers(evs, _mine) == 0
+
+
+def test_user_unrec_answers_two_other_members_not_counted_and_own_reader_level_counts():
+    """别的会员两次（哪怕记成 human 级）不算；本人的票记成读者级也算。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    others = [_u("a", "2026-12-20T10:00:00Z", by="OTHER1"), _u("b", "2026-12-22T10:00:00Z", by="OTHER2")]
+    assert user_unrec_answers(others, _mine) == 0
+    own_reader = [_u("c", "2026-12-20T10:00:00Z", lv="reader", sby="ME", by=None), _u("d", "2026-12-22T10:00:00Z", lv="reader", sby="ME", by=None)]
+    assert user_unrec_answers(own_reader, _mine) == 2
+
+
+def test_user_unrec_answers_override_merges_18_days_apart():
+    """转存隔 18 天（全唐文 12-05 原票对 12-23 figure）靠 extra.overrides 并成一次；两张原票才是两次。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    orig = _u("orig", "2026-12-05T10:00:00Z")
+    fig = {"id": "fig", "v": "figure", "shape": "", "lv": "human", "ts": "2026-12-23T10:00:00Z", "by": "ME", "ovr": "orig"}
+    assert user_unrec_answers([orig, fig], _mine) == 1
+    assert user_unrec_answers([orig, fig, _u("orig2", "2026-12-24T10:00:00Z")], _mine) == 2
+
+
+def test_user_unrec_answers_two_originals_and_clustering():
+    """用户两张原票（点选时刻不同）才关；原票带 voted_ts、转写没带但 ts 相近并入同一次；都没标识的按 1 小时聚类。"""
+    from guji_manager.review.settle_sync import user_unrec_answers
+    a = _u("a", "2026-12-20T10:00:03Z", voted_ts="2026-12-20T10:00:00Z")
+    t = {"id": "t", "v": "figure", "shape": "", "lv": "human", "ts": "2026-12-20T10:20:00Z", "by": "ME"}
+    assert user_unrec_answers([a, t], _mine) == 1
+    b = _u("b", "2026-12-22T08:00:00Z", voted_ts="2026-12-22T08:00:00Z")
+    assert user_unrec_answers([a, t, b], _mine) == 2
+    assert user_unrec_answers([_u("x", "2026-12-20T10:00:00Z"), _u("y", "2026-12-20T10:30:00Z")], _mine) == 1
+    assert user_unrec_answers([_u("x", "2026-12-20T10:00:00Z"), _u("y", "2026-12-20T15:00:00Z")], _mine) == 2
+
+
+def test_two_unrec_owner_names_unreadable_closes_nothing():
+    """本人名单读不到（is_owner=None）：两次认不出一律不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    evs = [{**_ev(1, "unrec", "2026-12-20T10:00:00Z", "1:1:1"), "shape": ""}, {**_ev(1, "unrec", "2026-12-25T10:00:00Z", "1:1:1"), "shape": ""}]
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], evs, "01", {}, text_chars={1: "甲"}, norm=_norm(), is_owner=None)
+    assert ok == set()
+

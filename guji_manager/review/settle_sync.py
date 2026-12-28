@@ -725,7 +725,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        json_extract(e.extra, '$.channel_detail') AS chd, json_extract(e.extra, '$.selection') AS sel,
        json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
        json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote,
-       json_extract(e.extra, '$.basis') AS ebasis
+       json_extract(e.extra, '$.basis') AS ebasis,
+       json_extract(e.extra, '$.overrides') AS ovr
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -814,7 +815,8 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 pnote = rest[10] if len(rest) > 10 else None
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
-                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "sby": rest[3] if len(rest) > 3 else None,
+                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
@@ -1151,3 +1153,280 @@ def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], 
     if n:
         pool.save()
     return n
+
+
+# ---- 对账「新单没列就关卡」前核依据（GM2 12-28；305 张 pipeline 自动关卡，关卡理由只有 pipeline） ----
+# 卡开着、新单上没有了，只有该格在中心库里有够格裁定事件（load_events 口径）才可以关；没有就保持开着；读不到库＝一张也不关。
+# reconcile(..., has_basis=...) 由 land 与 `guji pending reconcile` 传入。
+_BLANK_CHARS = ("□", "〓", "▣", None, "")
+
+
+def _is_figure(e: dict) -> bool:
+    """旧写法的认不出票：v=figure 且没有字（还没迁成 unrec 的；GM3 12-28）。带字的 figure 是别的意思，不在此列。"""
+    return e.get("v") == "figure" and not e.get("shape")
+
+
+def _parse_t(t) -> float | None:
+    import datetime as dt
+    try:
+        return dt.datetime.fromisoformat(str(t or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def owner_pred():
+    """``is_owner(event)->bool``：事件是不是用户本人答的（按账号登记 owner_ids 比对 payload.by／submitted_by，level 只作辅助）。
+    名单读不到抛 OwnerIdsMissing，由调用方处理（一律不关并告警）。别的会员哪怕记成 human 级也不算。"""
+    from .. import owner_ids as O
+    bys, mem, anon = O.owner_bys(), O.member_codes(), O.anon_ids()
+
+    def mine(x) -> bool:
+        x = str(x or "").strip()
+        if not x:
+            return False
+        tail = x.split(":", 1)[-1]
+        return x in bys or tail in mem or tail.lower() in anon
+
+    def is_owner(e: dict) -> bool:
+        by, sby = e.get("voter") or e.get("by"), e.get("sby")
+        if mine(by) or mine(sby):
+            return True
+        return not by and not sby and e.get("lv") == "human"          # 没记任何提交人的人裁级：只作辅助，按本人算
+    return is_owner
+
+
+def user_unrec_answers(events: list[dict], is_owner, gap_s: int = 3600) -> int:
+    """用户**本人**对这一格答了几次「认不出」（unrec 和无字 figure；AI、读者、别的会员都不数）。关卡（settle_sync）与监控
+    （tools/gm4_monitor._two_unrec）共用这一个函数，以这里为准（GM3／GM4 12-28）。同一次作答的多条记录只算一次，去重次序：
+    ①extra.overrides（转存事件指向原票，全唐文 12-05 原票与 12-23 转存隔 18 天）；②点选时刻 voted_ts／pick_ts 相同；
+    ③都没有标识的才按事件时刻聚类（相差不到 gap_s 的并成一次，也并进时刻相近的已标识作答）。
+    事件字段：id、v、lv、ts、voted_ts、pick_ts、ovr、voter／by、sby。"""
+    evs = [e for e in events if (e.get("v") == "unrec" or _is_figure(e)) and is_owner(e)]
+    parent: dict = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+    by_key: dict = {}
+    for e in evs:
+        eid = str(e.get("id"))
+        find(eid)
+        if e.get("ovr"):
+            union(eid, str(e["ovr"]))
+        k = e.get("voted_ts") or e.get("pick_ts")
+        if k:
+            if k in by_key:
+                union(eid, by_key[k])
+            else:
+                by_key[k] = eid
+    ident = [e for e in evs if e.get("ovr") or e.get("voted_ts") or e.get("pick_ts")]
+    for e in evs:
+        if e in ident:
+            continue
+        t = _parse_t(e.get("ts"))
+        if t is None:
+            continue
+        near = [str(x.get("id")) for x in evs if x is not e and (t2 := _parse_t(x.get("voted_ts") or x.get("pick_ts") or x.get("ts"))) is not None
+                and abs(t - t2) < gap_s]
+        for n in near:
+            union(str(e.get("id")), n)
+    return len({find(str(e.get("id"))) for e in evs})
+
+
+def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *, text_chars: dict | None = None, norm=None,
+                 stopped=frozenset(), is_owner=None) -> tuple[set, dict]:
+    """哪些开卡「有合格依据」（关卡口径，GM3 12-28 四条）：以该格**最新**够格裁定（load_events 已滤掉 AI 只看图、夹注暂停期 AI、补记 landed_only）为准——
+    - 停落名单／现字冻结命中（stopped 里的卡 id）：不关；
+    - 最新是没给出字的票（认不出／切坏／残坏／空 confirm）：书文该格有字时不关（认不出：同一格**两次作答**才收，记「两次认不出，留原字」，
+      按作答时刻数，网站原票和收单后写成 figure 的两条记录是同一次作答只算一次）；书文该格是 □ 类的认不出算定案可关；切坏／残坏不关；
+    - 最新是带字裁定：要读得到书文现字，且现字就是该裁定字落进书文后的字（codepoint_canon.text_matches_ruling，不折叠异体），不同不关；
+      读不到书文／归一表＝判不了，不关。
+    返回 (id 集合, {id: 原因})。「格已删」另在 close_basis_checker 里处理。"""
+    from ..codepoint_canon import text_matches_ruling
+    by_u: dict[int, list[dict]] = {}
+    for e in events:
+        by_u.setdefault(int(e["u"]), []).append(e)
+    ok: set = set()
+    why: dict = {}
+    for r in withu:
+        if r["id"] in stopped:
+            continue
+        evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+        if not evs:
+            continue
+        last = max(evs, key=_ev_rank)
+        u_in_text = text_chars is not None and int(r["u"]) in text_chars
+        cur = text_chars.get(int(r["u"])) if u_in_text else None
+        if _no_answer(last) or _is_figure(last):
+            blank = u_in_text and cur in _BLANK_CHARS       # u 不在书文（可能是换号 into）不走 blank 分支，交给「格已删」判断
+            if (last.get("v") == "unrec" or _is_figure(last)) and u_in_text:
+                n = user_unrec_answers(evs, is_owner) if is_owner is not None else 0          # 名单读不到（None）：两次认不出一律不关
+                if blank:
+                    ok.add(r["id"])                                    # 书文是 □ 类：认不出就是定案（无 Unicode 对应字，导出写 unk）
+                elif n >= 2:
+                    ok.add(r["id"])
+                    why[r["id"]] = "两次认不出，留原字"
+            continue
+        if text_chars is None or norm is None:
+            continue                                                   # 读不到书文或归一表：裁定字和现字比不了，不关
+        lv = "ai" if last.get("lv") == "ai" else "human"
+        if text_matches_ruling(cur, last.get("shape"), norm, lv):
+            ok.add(r["id"])
+    return ok, why
+
+
+def _text_chars(text_id: str, chapter: str):
+    """书文这册 {u: 现字}；读不到返回 None。"""
+    try:
+        from .. import text_pack_gate as G
+        root = _bt_root()
+        if not root:
+            return None
+        t = text_id
+        doc = G.read_text_char(Path(root) / "Book" / t[-3] / t[-2] / t[-1] / t / "default", chapter)
+        if not doc:
+            return None
+        return {int(c["u"]): c.get("c") for pg in doc.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []
+                if c.get("u") is not None}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _stopped_ids(ws_id: str, chapter: str, withu: list[dict]) -> set | None:
+    """停落名单（页／u，land_stop）或现字冻结（char_freeze）命中的开卡 id；名单读不出（读不出就不能当没有）返回 None。"""
+    try:
+        from .. import land_stop, char_freeze
+        frozen = char_freeze.load(ws_id)
+        out = set()
+        vol = chapter.lstrip("0") or "0"
+        for r in withu:
+            try:
+                pg = int(str(r["cell"]).split(":")[-3])
+            except (ValueError, IndexError):
+                pg = None
+            if land_stop.check(ws_id, vol, pg, r["u"]) or (vol, int(r["u"])) in frozen:
+                out.add(r["id"])
+        return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _gone_u_sets(text_id: str, chapter: str, data):
+    """(书文里有的 u 集合, 账里现行的 u 集合, 账里标 gone（真删）的 u 集合, {并入别号的 u: 目标 u})；
+    书文或账读不到、或是空的返回 None（格已删判不了，不关）。并入别号（into）的不是真删，卡要跟到目标 u，不在 gone 里。"""
+    try:
+        from .. import text_pack_gate as G
+        from ..uid.ledger import Ledger
+        root = _bt_root()
+        if not root or not data:
+            return None
+        t = text_id
+        vdir = Path(root) / "Book" / t[-3] / t[-2] / t[-1] / t / "default"
+        doc = G.read_text_char(vdir, chapter)
+        led = None
+        for nm in G._vol_names(chapter):
+            if (Path(data) / "feedback" / "uid" / f"{nm}.jsonl").is_file():
+                led = Ledger.load(nm, Path(data) / "feedback" / "uid")
+                break
+        if not doc or led is None:
+            return None
+        tu = set(G.text_u(doc).values())
+        lu = {int(u) for u in led.current().values()}
+        ret = led.retired()
+        gone = {int(u) for u, d in ret.items() if d.get("gone")}
+        into = {int(u): int(d["into"]) for u, d in ret.items() if "into" in d}
+        return (tu, lu, gone, into) if tu and lu else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def close_basis_checker(ws, data, text_id: str, chapter: str, store):
+    """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
+
+    「有没有依据」有两套口径，别混：放行依据（ai_hold／basis_class，AI 字能不能落进书文）与关卡依据（本函数，开着的卡能不能因「新单没列」自动关）；
+    后者只认库里够格的裁定事件。"""
+    items = [r for r in store.items.values() if r.get("state") == "open"]
+    withu = [r for r in items if r.get("u") is not None]
+    ok: set = set()
+    why: dict = {}
+    by_u_all: dict = {}
+    stopped_all: set = set()
+    if withu:
+        last = None
+        for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
+            try:
+                from .._cv import central_marker
+                from ..datastore.connect import connect
+                wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
+                if not wsid:
+                    raise OSError("没有中心库工作区标记")
+                events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
+                aliases = alias_map_for(data)
+                text_chars = _text_chars(text_id, chapter)
+                try:
+                    from ..charnorm import load_norm_strict
+                    norm = load_norm_strict(data, chapter)
+                except Exception:  # noqa: BLE001
+                    norm = None
+                stopped = _stopped_ids(wsid, chapter, withu)
+                if stopped is None:
+                    raise OSError("停落名单／现字冻结读不出")
+                stopped_all = set(stopped)
+                try:
+                    is_owner = owner_pred()
+                except Exception as oe:  # noqa: BLE001
+                    is_owner = None
+                    print(f"⚠ 本人账号名单读不到（{type(oe).__name__}）：「两次认不出」一律不关", file=sys.stderr)
+                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner)
+                by_u_all = {}
+                for e in events:
+                    by_u_all.setdefault(int(e["u"]), []).append(e)
+                last = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+        if last is not None:
+            print(f"⚠ 关卡前核依据：读不到裁定（{type(last).__name__}: {str(last)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
+            return None
+
+    human_ids = {r["id"] for r in withu if any(
+        e.get("lv") in ("human", "reader") and key_is_cell(e.get("key"), chapter, r["cell"], aliases)
+        for e in by_u_all.get(int(r["u"]), ()))}
+
+    gone_ids: set = set()
+    into_ids: set = set()
+    gone_note = ""
+    gs = _gone_u_sets(text_id, chapter, data)
+    if gs is None:
+        gone_note = "书文或账读不到，格已删判不了"
+    else:
+        t_us, l_us, g_us, into_us = gs
+        # 只对账里标 gone（真删）、书文也没有、账现行也没有的关；并入别号（into）的旧 u 不关，卡跟到目标 u（GM3 12-28）
+        gone_ids = {r["id"] for r in withu if int(r["u"]) in g_us and int(r["u"]) not in t_us and int(r["u"]) not in l_us}
+        into_ids = {r["id"] for r in withu if int(r["u"]) in into_us}
+    gone_ids -= stopped_all                                           # 停落／冻结命中的不因格已删而关
+    for i in gone_ids - human_ids - ok:
+        why[i] = "格已删"                                           # 书文无此 u、账里也已退役，没人裁：卡没有格可落字，关并写明
+
+    def has_basis(r):
+        return r.get("id") in ok or (r.get("id") in gone_ids and r.get("id") not in human_ids)
+    has_basis.human = lambda r: r.get("id") in human_ids          # 格上有人裁／读者票（任何形状）
+    has_basis.gone = lambda r: r.get("id") in gone_ids
+    has_basis.gone_note = gone_note
+
+    def cat(r):
+        if r.get("u") is None:
+            return "没u"
+        if r.get("id") in into_ids:
+            return "并入别号（into）·卡跟到目标 u，不关"
+        if r.get("id") in gone_ids:
+            return "格已删·有人裁（单列，不关）"                    # 没人裁的格已删已经关了，走不到这里
+        return "其他"                                              # AI 只看图的事件 load_events 已滤掉，看不出，混在这里
+    has_basis.cat = cat
+    has_basis.why = why
+    return has_basis

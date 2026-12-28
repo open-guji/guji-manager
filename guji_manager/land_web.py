@@ -712,7 +712,9 @@ def ruling_ts(pr: dict | None) -> str:
 def same_ruling(prior: dict, v: dict) -> bool:
     """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
     if v.get("choice") in NOCHAR_CHOICES:
-        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+        # 网站「认不出」(unrec) 的写入载荷是 figure，但读者票行原样存的是 kind=unrec：两边按 figure 比，否则这张票自己的行被当成「不同的已有人裁」让位，永远落不下去（脉经 2 册 u3927，MJ 12-28）
+        _n = lambda k: "figure" if k == "unrec" else k  # noqa: E731
+        return _n(prior.get("v")) == _n(vote_payload(v).get("v")) and not prior.get("shape")
     if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
         return False
     if (v.get("approx") is True) != bool(prior.get("approx")):               # 「异体字形」勾选与已有人裁不一致：勾了补写，去掉勾选＝撤标记（12-25）
@@ -1827,7 +1829,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _lvl == "ai" and not _ai_ok:
                     _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
-                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b))
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b), bt_u=cell.get("u"))
                 _ai_hold = _lvl == "ai" and not _ai_ok
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列
@@ -1845,6 +1847,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                         look_invalid.append((vol, v.get("u"), v.get("char"), v.get("item"), _inv, _why2))
                 _fk, _dest = _land_stop.classify(_ai_hold, _samech, _why2, _det2.get("basis"))
                 frame_stat[_fk] = frame_stat.get(_fk, 0) + 1
+                if _det2.get("col_shift_ok"):      # 补格后同列格号整体后移、u 与框没变：按 u 落到现行格，留旧格→新格记录（GM2 12-28）
+                    _m = _det2["col_shift_ok"]
+                    print(f"  ⓘ 补格后格号后移放行：{vol} u={_m['u']} 旧格 {_m['from']} → 现格 {_m['to']}")
                 if _dest == "samechar" and _det2.get("char_only"):     # 书文已是票字、框和列都对得上，只是账里记的字旧了：已同字，另列「账字待更新」，只计数、不判失败（GM2 12-25）
                     skipped["已同字已落（账字待更新，框对得上）"] += 1
                     ledger_char_stale.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _det2.get("then_char"), cell.get("c"), _det2.get("now_cell")))

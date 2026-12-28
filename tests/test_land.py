@@ -31,7 +31,7 @@ def test_unchanged_sheet_is_not_changed(tmp_path):
 
 def test_changed_cell_overwritten_and_new_opened_missing_closed(tmp_path):
     st = _store(tmp_path, [_cell("1:1:1"), _cell("1:2:3"), _cell("2:1:1")])
-    res = land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3", why="R02"), _cell("9:9:9")], src="land")
+    res = land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3", why="R02"), _cell("9:9:9")], src="land", has_basis=lambda r: True)
     assert res["changed"]
     assert res["改"] == ["1:2:3"] and res["开"] == ["9:9:9"] and res["关"] == ["2:1:1"] and res["不变"] == 1
     assert len(st.pending) == 0          # plan 不动原 store
@@ -921,6 +921,23 @@ def test_plan_book_keep_blank_and_skip_close(tmp_path):
     st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
     land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3")], src="land")["_store"].save()
     st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
-    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}))
+    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}), has_basis=lambda r: True)
     assert r["关"] == ["1:2:3"] and r["留（书文仍□）"] == ["1:1:1"]
     assert land.plan_book(st, [], src="land", close_missing=False)["关"] == []
+
+
+def test_warm_jobs_explicit_and_bounds(monkeypatch):
+    assert land.warm_jobs(3) == 3
+    monkeypatch.setattr(land.os, "cpu_count", lambda: 8)
+    assert 1 <= land.warm_jobs() <= 8
+
+
+def test_ensure_alt_cards_warm_passes_jobs(tmp_path, monkeypatch):
+    """GM2 12-28：补拉后的 cache warm 要带 --jobs（康熙 04 单进程逐页 108 分钟）。"""
+    calls = []
+    monkeypatch.setattr(land, "run_killing", lambda cmd, env, timeout: (calls.append(cmd), True)[1])
+    monkeypatch.setattr(land.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 1})())
+    monkeypatch.setattr(land, "MIN_FREE_GB", 0)
+    land.ensure_alt_cards(tmp_path, "b", ["7:2:3"], None, need_alt=["7:2:3"])
+    w = [c for c in calls if "warm" in c]
+    assert w and "--jobs" in w[0]
