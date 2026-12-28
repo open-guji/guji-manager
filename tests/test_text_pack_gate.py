@@ -236,3 +236,32 @@ def test_hold_days_from_main_pointer_then_ticket_then_unknown(monkeypatch):
     assert G.hold_days("ws", "3", ["2026-12-20T00:00:00Z", "2026-12-25T00:00:00Z"], now=now) == 8
     assert G.hold_days("ws", "3", [], now=now) is None
     assert "天数不明" in G._long_note(None) and "超过 7 天" in G._long_note(9)
+
+
+def test_registry_probe_empty_or_unreadable_warns_and_holds(tmp_path, capsys):
+    """登记表行数为 0 或读不出：本轮告警，登记停法按未检停（不当「没有登记」放过）；有行则正常；停册／读失败指标会推。"""
+    from guji_manager import account_registry as R
+    empty = tmp_path / "空.tsv"
+    empty.write_text("", encoding="utf-8")
+    pr = G.registry_probe(empty, force=True)
+    assert not pr["ok"] and pr["rows"] == 0
+    assert "账校准登记表" in capsys.readouterr().err
+    why = G.registry_hold("w", "1", empty)
+    assert why and "未检" in why
+    miss = G.registry_probe(tmp_path / "不存在.tsv", force=True)
+    assert not miss["ok"]
+    assert G.REG_STATS["read_fail"] >= 1
+
+
+def test_gate_want_emits_hold_metrics(monkeypatch, tmp_path):
+    from guji_manager.review import reopen_metrics as RM
+    got = []
+    RM.set_sink(lambda r: got.append(r))
+    try:
+        monkeypatch.setattr(G, "skip_reason", lambda *a, **k: "对不上")
+        monkeypatch.setattr(G, "hold_days", lambda *a, **k: 1)
+        assert G.gate_want("wsx", "3", tmp_path, {"1:1:1": ("甲",)}, []) == {}
+    finally:
+        RM.set_sink(None)
+    keys = {r[3]: r[5] for r in got}
+    assert keys["collect_hold"] == 1 and "registry_read_fail" in keys
