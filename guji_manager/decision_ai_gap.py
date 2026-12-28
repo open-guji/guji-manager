@@ -22,22 +22,7 @@ from .decision_consume import Book, cell_matches
 HUMAN = ("human", "reader")
 
 
-NOCHAR_KINDS = ("figure", "unrec", "damaged")      # 人裁「认不出／图片格／破损」：没有字，但也是裁定——AI 的字不能盖它（SJ 12-24，史記 21 u14993／u14995）
-
-
-def _pull(dc, ws: str, level: str, kinds: tuple = ("confirm",)) -> list[dict]:
-    out, cur = [], 0
-    while True:
-        rows, cur, more = dc.rows_page(ws, since_seq=cur, level=level)
-        out += [r for r in rows if r.get("kind") in kinds and r.get("unit", "cell") == "cell" and r.get("u") is not None]
-        if not more:
-            return out
-
-
-def _vol_of(book: str, names) -> str | None:
-    from .u_migrate import book_of_prefix
-    b = str(book or "")
-    return b if b in names else book_of_prefix(b, list(names))
+from .card_state import NOCHAR_KINDS, pull_decisions as _pull, vol_of as _vol_of  # noqa: E402,F401  下沉到 card_state
 
 
 def _tail(k) -> str:

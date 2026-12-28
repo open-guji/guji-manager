@@ -61,47 +61,8 @@ def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
     ``pr`` 就是那条有字的行，不走这里（照常落）。收单、land-web、换包、每日漏落检查同一口径。"""
     return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
+from .card_state import _vnorm, _cell_norm, open_cards, _d1, q, chunks, ws_of  # noqa: E402,F401  下沉到 card_state，这里保留旧名
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
-
-
-def _vnorm(vol) -> str:
-    return str(vol or "").lstrip("0") or "0"
-
-
-def _cell_norm(a) -> str:
-    a = str(a or "").strip()
-    return a.split(":", 1)[1] if a.count(":") == 3 else a
-
-
-def open_cards(db, ws: str, us, cells=None) -> dict[tuple[str, int], dict]:
-    """格上开着的待审卡 → {(册, u): {at, since, id}}（pending_live state=open，小表；按 u 分批）。卡「最后动作时间」＝max(at, recheck_since)：
-    pending add 会把旧卡同 id 重开、src 不变，所以按最后动作（重开）时间判，不看建卡时间或来源（QTW 12-24）。"""
-    out: dict = {}
-    want = sorted({int(u) for u in us if u is not None})
-    for ch in chunks(want, 500):
-        for r in q(db, "SELECT item_id, vol, u, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' "
-                       "AND u IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
-            if r.get("u") is None:
-                continue
-            k = (_vnorm(r["vol"]), int(r["u"]))
-            t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
-            if k not in out or t > out[k]["t"]:
-                out[k] = {"t": t, "id": r["item_id"]}
-    # u 为空的开着的卡（QTW 12-25 全唐文 049 22:9:4：开卡时本机没拉账，没盖上 u）：按 (册, 格址) 也认，键为 (册, "a:列:格")
-    want_cells: dict[str, set] = {}
-    for vol, a in (cells or ()):
-        want_cells.setdefault(_vnorm(vol), set()).add(_cell_norm(a))
-    for vol, cs in want_cells.items():
-        for ch in chunks(sorted(cs), 400):
-            for r in q(db, "SELECT item_id, vol, cell, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' AND u IS NULL "
-                           "AND cell IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
-                if _vnorm(r["vol"]) != vol:
-                    continue
-                k = (vol, _cell_norm(r["cell"]))
-                t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
-                if k not in out or t > out[k]["t"]:
-                    out[k] = {"t": t, "id": r["item_id"]}
-    return out
 
 
 def card_blocks_ai(card: dict | None, ai_iso: str | None) -> str | None:
@@ -136,22 +97,6 @@ OWNER_COND = "level = 'human'"          # 本人人裁（不含读者被 editor 
 
 
 # ── 中心库读 ────────────────────────────────────────────────────────────────────
-
-def _d1():
-    from .datastore.d1conn import HttpBackend
-    return HttpBackend()
-
-
-def q(db, sql: str, params=()) -> list[dict]:
-    cols, rows = db.read(sql, list(params))
-    return [dict(zip(cols, r)) for r in rows]
-
-
-def chunks(xs, n=90):
-    xs = list(xs)
-    for i in range(0, len(xs), n):
-        yield xs[i:i + n]
-
 
 def book_names(db, ws: str) -> list[str]:
     """工作区的册名（``books/<册>.yaml``）。"""
@@ -456,12 +401,6 @@ human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
 from .textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
-
-
-def ws_of(db, text_id: str) -> str:
-    if q(db, "SELECT ws FROM workspaces WHERE ws = ?", [text_id]):
-        return text_id
-    return WS_ALIAS.get(text_id, text_id)
 
 
 def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> list[dict]:
