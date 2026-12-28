@@ -67,18 +67,17 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
     sp = specs()
     from guji_manager import seg_verified as SV
     sv = SV.load(ws, book, label)             # 书仓 seg-verified/<册>.txt；有效就以它为准（产物根旧文件另提示）
-    legacy = RS._verified_cells(Path(products) / book)      # 产物根旧文件：行为不动（影响 seg_defect、未对位、退字复核四处）
+    legacy = RS._verified_cells(Path(products) / book)      # 产物根旧文件 12-28 起停用：读到只提示，不扣
+    if legacy:
+        sv.notes.append(f"seg-verified：产物根的旧文件 {book}/seg-verified.txt（{len(legacy)} 行）已停用、不再生效；请改放书仓 seg-verified/{book}.txt（新格式见 seg_verified.py）")
     for t in sv.notes:
         print("⚠ " + t, file=sys.stderr)
-    if sv.cells is not None and legacy:
-        sv.notes.append(f"seg-verified：书仓与产物根都有清单；书仓清单只扣 seg_defect，产物根旧文件（{len(legacy)} 行）照旧影响四处判定")
-        print("⚠ " + sv.notes[-1], file=sys.stderr)
     _kw = {} if sv.cells is None else {"seg_verified": sv.cells}      # 没有书仓清单时调用形状不变
     cells = RS.book_cells(products, book, **_kw)
     doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
     res = RS.reasons_for_pending(doc, products, book, glyph_db=src, **_kw)
     sv_stat = None
-    if sv.cells is not None:       # 有书仓清单：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
+    if sv.cells:       # 有书仓清单（有扣的格）：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
         raw_cells = RS.book_cells(products, book, seg_verified=set())
         raw_res = RS.reasons_for_pending({"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in raw_cells.items()]},
                                          products, book, glyph_db=src, seg_verified=set())
@@ -114,6 +113,9 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
             f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
     if os.environ.get("GUJI_V01_ALIGN_GATE") == "1":        # 缺省关（首发口径要用户定）：未对位·待审的页（列）转留人审
         align_relief(products, book, rows)
+    if sv.recorded:        # AI 看图清单只记录、不扣：首发报告里列条数和列号（没有人看过）
+        _ai_cols = sorted({":".join(k.split(":")[:2]) for k in sv.recorded}, key=lambda x: [int(t) if t.isdigit() else 0 for t in x.split(":")])
+        print(f"seg-verified：依据=AI看图的清单 {len(sv.recorded)} 格／{len(_ai_cols)} 列只记录、不扣（没有人看过）：{'、'.join(_ai_cols[:20])}", file=sys.stderr)
     pg = defaultdict(list)
     for x in rows:
         if x["fate"] == "算法再处理":
@@ -134,7 +136,9 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
             "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
             "lib_counts_from": str(src) if src else None,
             "reasons_reliable": src is not None,
-            "seg_verified": sv_stat, "seg_verified_notes": sv.notes}
+            "seg_verified": sv_stat, "seg_verified_notes": sv.notes,
+            "seg_verified_ai_recorded": {"cells": len(sv.recorded), "cols": sorted({":".join(k.split(":")[:2]) for k in sv.recorded}),
+                                         "by": sv.meta.get("核对人", ""), "date": sv.meta.get("日期", "")} if sv.recorded else None}
     if sv_stat:
         print(f"seg-verified：清单（{sv_stat['source']}，{sv_stat['lines']} 行，{sv_stat['by']} {sv_stat['date']} {sv_stat['basis']}）扣掉 seg_defect "
               f"{sv_stat['cells_removed']} 格／{sv_stat['cols_removed']} 列；原始计数 {sv_stat['seg_defect_raw']} → 现 {sv_stat['seg_defect']}；"

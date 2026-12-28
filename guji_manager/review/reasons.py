@@ -1025,8 +1025,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
-    if verified is None:            # 产物根旧文件 `<册>/seg-verified.txt`（行为不动：影响四处判定）
-        verified = _verified_cells(root)
+    if verified is None:            # 产物根旧文件 `<册>/seg-verified.txt` 12-28 起停用（不扣、只在 launch prepare 提示改放书仓 seg-verified/）
+        verified = set()
     seg_verified = seg_verified or set()      # 书仓 seg-verified 清单：只影响 seg_defect
     for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")

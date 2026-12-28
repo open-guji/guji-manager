@@ -2,43 +2,68 @@ from guji_manager import seg_verified as SV
 
 
 HDR = "# 包标签=cv0.12.44-x\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=人看图\n"
+L = "cv0.12.44-x"
+
+
+def P(t, label=L):
+    return SV.parse(t, label)
 
 
 def test_parse_ok_and_label_rules():
     t = HDR + "3:5 # 切分无误 列线在字缝\n4:2:7 # 切分无误\n6:1 # 看不清\n"
-    cells, why, meta, kept = SV.parse(t, "cv0.12.44-x")
-    assert cells == {"3:5", "4:2:7"} and kept == ["6:1"] and meta["核对人"] == "晋书线"
-    assert SV.parse(t, "cv0.12.45-y")[0] is None and "标签不符" in SV.parse(t, "cv0.12.45-y")[1]
-    assert SV.parse("3:5 # 切分无误\n", "L")[0] is None
-    assert SV.parse(t, None)[0] is None
+    cells, why, meta, kept, notes, rec = P(t)
+    assert cells == {"3:5", "4:2:7"} and kept == ["6:1"] and meta["核对人"] == "晋书线" and not rec
+    assert P(t, "cv0.12.45-y")[0] is None and "标签不符" in P(t, "cv0.12.45-y")[1]
+    assert P("3:5 # 切分无误\n")[0] is None
+    assert P(t, None)[0] is None
 
 
 def test_each_header_required_and_basis_enum():
     for drop in ("# 核对人=晋书线\n", "# 日期=2026-12-28\n", "# 依据=人看图\n"):
-        c, why, _m, _k = SV.parse(HDR.replace(drop, "") + "3:5 # 切分无误\n", "cv0.12.44-x")
-        assert c is None and "缺" in why
-    c, why, _m, _k = SV.parse(HDR.replace("人看图", "凭感觉") + "3:5 # 切分无误\n", "cv0.12.44-x")
-    assert c is None and "依据" in why
-    c, why, _m, _k = SV.parse(HDR.replace("2026-12-28", "昨天") + "3:5 # 切分无误\n", "cv0.12.44-x")
-    assert c is None and "日期" in why
+        r = P(HDR.replace(drop, "") + "3:5 # 切分无误\n")
+        assert r[0] is None and "缺" in r[1]
+    r = P(HDR.replace("人看图", "凭感觉") + "3:5 # 切分无误\n")
+    assert r[0] is None and "依据" in r[1]
+    r = P(HDR.replace("2026-12-28", "昨天") + "3:5 # 切分无误\n")
+    assert r[0] is None and "日期" in r[1]
 
 
 def test_unknown_verdict_voids_whole_list_and_not_ok_does_not_deduct():
-    c, why, _m, _k = SV.parse(HDR + "3:5 # 切分无误\n4:1 # 大概没错\n", "cv0.12.44-x")
-    assert c is None and "不认识" in why
-    c, why, _m, kept = SV.parse(HDR + "3:5 # 切分有误 第三格切断\n4:1 # 待复核\n", "cv0.12.44-x")
-    assert c == set() and kept == ["3:5", "4:1"]
-    c, why, _m, _k = SV.parse(HDR + "3:5 #\n", "cv0.12.44-x")
-    assert c is None and "没有结论" in why
-    c, why, _m, _k = SV.parse(HDR + "三:五 # 切分无误\n", "cv0.12.44-x")
-    assert c is None and "格式错" in why
+    r = P(HDR + "3:5 # 切分无误\n4:1 # 大概没错\n")
+    assert r[0] is None and "不认识" in r[1]
+    r = P(HDR + "3:5 # 切分有误 第三格切断\n4:1 # 待复核\n")
+    assert r[0] == set() and r[3] == ["3:5", "4:1"]
+    r = P(HDR + "3:5 #\n")
+    assert r[0] is None and "没有结论" in r[1]
+    r = P(HDR + "三:五 # 切分无误\n")
+    assert r[0] is None and "格式错" in r[1]
+
+
+def test_verdict_head_must_be_exact_and_caveat_blocks_deduction():
+    r = P(HDR + "3:5 # 切分无误但确有切分错\n4:1 # 切分无误，列线在字缝\n5:1 # 切分无误 缺一格\n6:1 # 切分无误了\n")
+    assert r[0] is None and "不认识" in r[1]               # 「切分无误了」首词不精确 → 不认识
+    r = P(HDR + "3:5 # 切分无误 但第三格偏\n4:1 # 切分无误，列线在字缝\n5:1 # 切分无误 缺一格\n")
+    assert r[0] == {"4:1"} and set(r[3]) == {"3:5", "5:1"}
+    r = P(HDR + "3:5 # 切分无误但确有切分错\n")
+    assert r[0] is None                                    # 「切分无误但…」首词不是精确的切分无误
+
+
+def test_same_column_conflict_means_no_deduction():
+    r = P(HDR + "3:5 # 切分无误\n3:5:2 # 切分有误\n4:1 # 切分无误\n")
+    assert r[0] == {"4:1"} and any("同一列" in t for t in r[4])
+
+
+def test_ai_basis_records_but_never_deducts():
+    t = HDR.replace("人看图", "AI看图") + "3:5 # 切分无误\n4:1 # 切分无误\n"
+    cells, why, meta, kept, notes, rec = P(t)
+    assert cells == set() and rec == {"3:5", "4:1"} and meta["依据"] == "AI看图"
 
 
 def test_load_missing_unreadable_and_valid(tmp_path):
     assert SV.load(tmp_path, "4", "L").cells is None and not SV.load(tmp_path, "4", "L").notes
     d = tmp_path / "seg-verified"
     d.mkdir()
-    (d / "004.txt").write_text("# 包标签=L\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=AI看图\n3:5 # 切分无误\n", encoding="utf-8")
+    (d / "004.txt").write_text("# 包标签=L\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=人看图\n3:5 # 切分无误\n", encoding="utf-8")
     r = SV.load(tmp_path, "4", "L")
     assert r.cells == {"3:5"} and r.source == "repo"
     r2 = SV.load(tmp_path, "4", "M")
