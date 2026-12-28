@@ -430,7 +430,7 @@ def text_vs_latest_human(bt, ws_list=None):
         by_vol = collections.Counter()
         pairs = collections.Counter()
         oldest = None
-        pending_n = 0
+        pending_n = on_card_n = 0
         snap = _bt_snapshot_time(bt)
         cutoff = snap - dt.timedelta(hours=PENDING_GRACE_H) if snap else None
         for key in sorted(groups):
@@ -458,6 +458,10 @@ def text_vs_latest_human(bt, ws_list=None):
             if m is None:
                 skipped += 1
                 continue
+            try:
+                carded = {int(x["u"]) for x in q(f"select u from pending_live where ws='{ws}' and vol in {inl} and state='open' and u is not null")}
+            except Exception:  # noqa: BLE001
+                carded = set()                     # 读不到开卡情况＝都不排除（宁可多报）
             for u, r in latest.items():
                 if u not in m:
                     continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
@@ -472,7 +476,9 @@ def text_vs_latest_human(bt, ws_list=None):
                     anon_marked += r.get("consumed") == 1
                     t = pdt(r["ts"])
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
-                if not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
+                if not _match(norm, m[u], r) and u in carded:
+                    on_card_n += 1                 # 这格网站上开着待审卡：已挂待审，等人点，不当漏落（12-28 ZM：殿本 02 u1302、42 u7973）
+                elif not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
                     pending_n += 1                 # 人裁比快照新（不到 2 小时）：还没来得及落，单列，不算漏落（12-28 殿本 8 格 04:30Z 票、04:48Z 快照）
                 elif not _match(norm, m[u], r):
                     diff_n += 1
@@ -485,7 +491,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
