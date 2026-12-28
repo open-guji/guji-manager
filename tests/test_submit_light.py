@@ -799,7 +799,7 @@ def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
 
     def clicks(ws, ref):
         seen.append(ref)
-        return [(155, "德", "sheldon", "console"), (156, "德", "KX/requery-1224", "console"), (157, "德", "sheldon", "cell_file")] if ref == "evt_R-kx-requery-1224" else []
+        return [(158, "", "sheldon", "console"), (155, "德", "sheldon", "console"), (156, "德", "KX/requery-1224", "console"), (157, "德", "sheldon", "cell_file")] if ref == "evt_R-kx-requery-1224" else []
     monkeypatch.setattr(DC, "_click_events", clicks)
     ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "u": u, "value": value,
                                                                      "extra": {"human_ref": ref}, **k}, today=dt.date(2027, 1, 4))
@@ -807,6 +807,7 @@ def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
     assert ok("evt_R-kx-requery-1224", u=156)[0] == "block"        # 那一格的事件不是本人写的
     assert ok("evt_R-kx-requery-1224", u=157)[0] == "block"        # 点名落字派生的行不算原始点选
     assert ok("evt_R-kx-requery-1224", value="徳")[0] == "block"    # 点的不是这个字
+    assert ok("evt_R-kx-requery-1224", u=158)[0] == "block"        # 事件没给字（切坏／残坏票），不能为某个字作证
     assert ok("evt_made_up_batch")[0] == "block"                   # 查不到
     assert ok("evt_R-kx-requery-1224", ws=None)[0] == "block"
     for k in ("gid", "request_id", "cluster"):                     # evt_ 串放在点选记录键里不按格式放行

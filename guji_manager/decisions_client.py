@@ -189,7 +189,7 @@ def _evt_verified(d: dict, ref: str) -> bool:
     for eu, ev, by, channel in rows:
         if eu is None or int(eu) != int(u) or channel == "cell_file" or not _owner_kind(str(by or "")):
             continue
-        if value in (None, "") or ev in (None, "") or ev == value:
+        if value in (None, "") or ev == value:       # 写入带字时，事件也要是同一个字（事件没给字＝切坏／残坏票，不能为某个字作证）
             return True
     return False
 
