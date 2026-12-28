@@ -190,6 +190,34 @@ def pytest_configure(config):
         _ensure_pre_push_hook(str(config.rootpath))
 
 
+def _repo_dirty(root):
+    """仓里现有的改动和多出的文件（含 reports/ 下被 .gitignore 挡住的），跑测试前后各取一次比。"""
+    import subprocess
+    try:
+        a = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=30).stdout.splitlines()
+        b = subprocess.run(["git", "-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--", "reports"],
+                           capture_output=True, text=True, timeout=30).stdout.splitlines()
+        return set(a) | {"!! " + x for x in b}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def pytest_sessionstart(session):
+    if not hasattr(session.config, "workerinput"):          # 只在 xdist 主进程里比
+        session.config._repo_dirty_before = _repo_dirty(str(session.config.rootpath))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """跑完测试仓里不该多出文件（12-28：reports/land_gate.jsonl 被 git add -A 带进发版提交）。多出来就让整次测试红。"""
+    if hasattr(session.config, "workerinput") or not hasattr(session.config, "_repo_dirty_before"):
+        return
+    import os
+    extra = sorted(_repo_dirty(str(session.config.rootpath)) - session.config._repo_dirty_before)
+    if extra and not os.environ.get("GUJI_ALLOW_DIRTY_AFTER_TESTS"):
+        print("\n✗ 测试跑完后仓里多出了文件或改动（测试不许往仓里写）：\n  " + "\n  ".join(extra), file=__import__("sys").stderr)
+        session.exitstatus = 1
+
+
 def pytest_collection_modifyitems(config, items):
     """依赖本机状态的测试缺省跳过（12-12 GM2 痛点：它们让各线本机、执行机上的 dev 时红时绿）。
     要跑：``GUJI_LOCAL_TESTS=1 pytest``；CI 若要覆盖同级仓检出，也在 workflow 里设这个变量。"""
@@ -300,3 +328,12 @@ def _reopen_metrics_no_network():
     RM.set_sink(lambda r: None)
     yield
     RM.set_sink(None)
+
+
+@pytest.fixture(autouse=True)
+def _pack_label_from_registry(monkeypatch):
+    """参校覆盖登记按包标签核（collect.pack_labels_of 读 R2 main 指针，测试机没有网）：默认让现包标签＝登记里记的标签，专测标签对不上的用例自己再 monkeypatch。"""
+    import json
+    from guji_manager import collect as _c
+    reg = json.loads((_P(_c.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8")).get("books", {})
+    monkeypatch.setattr(_c, "pack_labels_of", lambda book, vol: [((reg.get(book) or {}).get("packs") or {}).get(vol, {}).get("label")])

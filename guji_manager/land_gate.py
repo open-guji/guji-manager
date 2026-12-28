@@ -223,6 +223,7 @@ def emit_run(book: str, vol: str, source: str, head: dict, rows: list[dict], out
             return False
     except Exception:  # noqa: BLE001
         return False
+_SHADOW_NO_WS_WARNED = False
 
 
 def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> None:
@@ -233,7 +234,17 @@ def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> No
         old = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
         new = json.loads(new_text) if isinstance(new_text, (str, bytes)) else new_text
         m = re.search(r"/([0-9a-z]{10})/default/", p.as_posix())
-        out = Path(os.environ.get("GUJI_WORKSPACE") or ".") / "reports"
+        ws = os.environ.get("GUJI_WORKSPACE")
+        if ws:
+            out = Path(ws) / "reports"
+        else:       # 没设工作区：不许写 ./reports（会落进当前目录的仓里）；写临时目录并提示一次，记录不丢
+            import tempfile
+            out = Path(tempfile.gettempdir()) / "guji-land-gate-shadow"
+            global _SHADOW_NO_WS_WARNED
+            if not _SHADOW_NO_WS_WARNED:
+                _SHADOW_NO_WS_WARNED = True
+                import sys
+                print(f"  ⚠ land_gate shadow：GUJI_WORKSPACE 没设，记录写到 {out}（正式落字请设好工作区，观察期的数才算得全）", file=sys.stderr)
         land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out,
                   vol=p.name[:-len(".char.json")] if p.name.endswith(".char.json") else "")
     except Exception:  # noqa: BLE001 —— shadow：旁路记录失败不得影响落库

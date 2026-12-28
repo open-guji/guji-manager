@@ -1298,3 +1298,23 @@ def test_batch_close_cells_lands_as_force_pair_and_not_fold(monkeypatch):
     plan = {"apply": [], "already": [("1:1:1", "别", "別", "人裁"), ("1:1:2", "裝", "装", "人裁")]}
     out = C.batch_close_cells(plan, [], {}, char, norm=norm)
     assert "1:1:1" in out and "1:1:2" not in out
+
+
+def test_ref_cover_page_low_new_criterion_1228():
+    """登记新判据（WYG 宋书 461 页）：看真对位字占本页字数，不看页上字多少；未锚定一律低参校；坐标猜位不算对位。"""
+    from guji_manager.ref_cover import page_low as L
+    assert not L(40, 38, True)             # 稀疏页（字少）但整理本对得上：有参校（旧判据会判低参校）
+    assert L(300, 120, True)               # 字多但对位字不到一半：低参校
+    assert L(50, 50, False)                # 未锚定：字再少、对位字再多也登记从严
+    assert L(0, 0, True) and L(None, 10, True)    # 读不到总格数、无字页：从严
+    assert not L(100, 50, True) and L(100, 49, True)   # 恰好一半算有
+
+def test_ref_cover_selfcheck_catches_empty_and_stale_pack():
+    """GM4 12-28：登记绑到空包（有切分文件、没有 align_ref 字）或旧标签，自检要报；正常绑定通过。"""
+    from guji_manager.ref_cover_selfcheck import problems
+    e = {"has_ref": [{"vol": "1", "pages": [1, 3]}], "no_ref": [{"vol": "1", "pages": [3, 3]}],
+         "packs": {"1": {"label": "new", "sig": "x"}}}
+    assert problems(e, lambda v: ["new"], lambda v: {1: 5, 2: 7}) == []
+    assert problems(e, lambda v: ["other"], lambda v: {1: 5, 2: 7})[0].endswith("不是现行 main 标签")
+    assert "没有 align_ref" in problems(e, lambda v: ["new"], lambda v: None)[0]
+    assert "1 页在包里没有对位字" in problems(e, lambda v: ["new"], lambda v: {1: 5, 2: 0})[0]

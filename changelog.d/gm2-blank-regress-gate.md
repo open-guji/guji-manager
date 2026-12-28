@@ -1,2 +1,0 @@
-- 换包／退回落 book-text 提交后、推之前自带「有字→□ 且没开着的卡」检查（ops/blank_regress.gate，对所有书生效）：有漏就退掉本地提交并写 blank_no_card.tsv 开卡清单，读不到卡库也拦；一次性放行 `--waive blank_regress_waive=<理由> --ticket <号>`。新图页同批换 verify 同口径（有字变□无卡）。
-- 公共入口 ops/blank_regress.guard_commit：脚本自己 commit 后、推之前调；do_book、char_replace、table_land、fmt_land 已接。被拦时只退本次提交、清单在 blank_no_card.tsv，收单按册隔离（别的册照落，该册记 blocked、读票游标不前移）；先开卡后推，开完原命令重跑直接通过，不用放行。revert_blank_cells 只删 □ 格不会产生有字→□，未接。

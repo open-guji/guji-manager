@@ -430,3 +430,22 @@ def test_ever_human_or_reader_counts_empty_value_rulings(monkeypatch):
     assert CG.ever_ruled_block("995ejelvk0", {"u": 24046, "vol": "012"}) is not None
     assert CG.ever_human_or_reader("995ejelvk0", "013", 1) is False
 
+
+def test_noref_cell_stale_pack_label(monkeypatch):
+    """wenyi_batch prep 的 _noref_cell 也按包标签核：标签对不上登记，登记册的有参校页也当无参校页（上下文闸走 ctx_doubt_noref）；没登记的书维持现状。"""
+    from guji_manager import collect as C
+    from guji_manager.wenyi_batch import _noref_cell
+    import argparse
+    a = argparse.Namespace(ws="98y4ks162q")
+    c = {"cell": "001:23:2:3"}
+    assert not _noref_cell(a, c, None)                                   # 标签一致、p23 有参校
+    monkeypatch.setattr(C, "pack_labels_of", lambda book, vol: ["别的标签", "还有一个旧包"])
+    assert _noref_cell(a, c, None)
+    monkeypatch.setattr(C, "pack_labels_of", lambda book, vol: [])
+    assert _noref_cell(a, c, None)
+    assert not _noref_cell(argparse.Namespace(ws="zzzzzzzzzz"), c, None)  # 没登记：维持现状
+    import json
+    from pathlib import Path
+    reg = json.loads((Path(C.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]["98y4ks162q"]["packs"]["1"]["label"]
+    monkeypatch.setattr(C, "pack_labels_of", lambda book, vol: ["旧的空包标签", reg])      # 同一册两个包名（如全唐文 01／001）：登记标签是其一就算对得上
+    assert not _noref_cell(a, c, None)

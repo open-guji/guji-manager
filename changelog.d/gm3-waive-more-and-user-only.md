@@ -1,2 +1,0 @@
-- 删「换包保现字」门的关闭口：GUJI_SWAP_USER_ONLY=0 和 GUJI_SWAP_USER_ONLY_WHY 不再能关，设成 0 报错。
-- 7 个放行用环境变量改成命令行一次性豁免 `--waive <门名>=<理由> --ticket <号>`（旧变量设着就报错）：vision_only_write_ok、admit_no_products_ok、invalidate_allow、allow_no_ctx_lm、allow_stale_human、allow_replay_main、rev_anchor_waive。
