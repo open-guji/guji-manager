@@ -8,6 +8,13 @@ import pytest
 from guji_manager import cli_settle as CS
 
 
+
+@pytest.fixture(autouse=True)
+def _pack_gate_open(monkeypatch, tmp_path):
+    """对账现在要先核书文跟没跟上 main 包（text_pack_gate）：这些测试关心别的，默认放行；专测它的用例自己改回。"""
+    from guji_manager.review import settle_sync as _S
+    monkeypatch.setattr(_S, "_pack_gate_why", lambda *a, **k: None)
+
 def _args(apply=True):
     return SimpleNamespace(pull=False, apply=apply, force_window=False, by=None, cells=None, vol=None, batch=None, sync=False, json=False, rows=None)
 
