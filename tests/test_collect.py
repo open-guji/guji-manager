@@ -1354,8 +1354,9 @@ def test_ref_cover_apply_rebind_only_touches_rebind_vols(tmp_path):
     assert d["packs"]["1"] == {"label": "a2", "sig": "s1"}
     assert [d["packs"][v] for v in "234"] == [{"label": "b", "sig": "s2"}, {"label": "c", "sig": "s3"}, {"label": "d", "sig": "s4"}]
     assert d["expires"] == "2027-01-27" and d["measured_at"] == "2026-12-28"
-    assert [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] == [
-        {"at": "2026-12-28T00:00:00Z", "ws": "w", "vol": "1", "old": "a", "new": "a2", "sig": "s1"}]
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    base = {"at": "2026-12-28T00:00:00Z", "ws": "w", "vol": "1", "old": "a", "new": "a2", "sig": "s1", "id": "2026-12-28T00:00:00Z:w:1"}
+    assert rows == [{**base, "state": "pending"}, {**base, "state": "done"}]
     assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -1367,8 +1368,32 @@ def test_ref_cover_rebind_refuses_apply_when_selfcheck_fails(tmp_path, monkeypat
     doc = {"books": {"w": {"packs": {"1": {"label": "a", "sig": "s"}}}}}
     reg, log = tmp_path / "r.json", tmp_path / "r.jsonl"
     reg.write_text(json.dumps(doc), encoding="utf-8")
-    monkeypatch.setattr(S, "run", lambda books=None, reg=None, reg_path=None: {"w": ["1 册：标签不是现行"]})
+    monkeypatch.setattr(S, "run", lambda books=None, reg=None, reg_path=None, ignore_stale=False: {"w": ["1 册：标签不是现行"]})
     before = reg.read_text(encoding="utf-8")
     with pytest.raises(SystemExit):
         S.rebind(["w"], apply=True, reg_path=reg, log_path=log)
     assert reg.read_text(encoding="utf-8") == before and not log.exists()
+
+
+def test_ref_cover_rebind_selfcheck_ignores_stale_label_but_blocks_missing_chars():
+    """GM4 12-28 死锁：--apply 前自检不能把「标签过期」当问题（rebind 就是处理它的）；对位字缺失、取包失败照旧拦。"""
+    from guji_manager.ref_cover_selfcheck import problems
+    e = {"has_ref": [{"vol": "1", "pages": [1, 2]}, {"vol": "2", "pages": [1, 2]}],
+         "packs": {"1": {"label": "old1", "sig": "x"}, "2": {"label": "ok2", "sig": "y"}}}
+    labels = lambda v: {"1": ["new1"], "2": ["ok2"]}[v]  # noqa: E731
+    assert problems(e, labels, lambda v: {1: 3, 2: 3}) != []                          # 不忽略：过期算问题
+    assert problems(e, labels, lambda v: {1: 3, 2: 3}, ignore_stale=True) == []       # 忽略：一册过期、其余通过 → 通过，能改那一册
+    assert problems(e, labels, lambda v: {1: 3, 2: 0}, ignore_stale=True) != []       # 另一册对位字缺失 → 拦
+
+
+def test_ref_cover_reconcile_log_after_kill(tmp_path):
+    """登记替换后、done 行前被杀：重跑按登记实况补 done；登记没换成的不补。"""
+    import json
+    from guji_manager.ref_cover_selfcheck import reconcile_log
+    log = tmp_path / "l.jsonl"
+    p = lambda i, v, new: {"id": i, "state": "pending", "at": "t", "ws": "w", "vol": v, "old": "a", "new": new, "sig": "s"}  # noqa: E731
+    log.write_text("\n".join(json.dumps(x) for x in [p("1", "1", "a2"), p("2", "2", "b2")]) + "\n", encoding="utf-8")
+    doc = {"books": {"w": {"packs": {"1": {"label": "a2", "sig": "s"}, "2": {"label": "b", "sig": "s"}}}}}
+    assert reconcile_log(doc, log, "T2") == 1
+    rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0

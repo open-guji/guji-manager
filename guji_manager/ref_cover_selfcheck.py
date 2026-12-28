@@ -22,7 +22,7 @@ def _pages(rgs, vol):
     return out
 
 
-def problems(entry: dict, current_labels, counts_of) -> list[str]:
+def problems(entry: dict, current_labels, counts_of, ignore_stale: bool = False) -> list[str]:
     """entry＝登记里一本书；current_labels(vol)→该册现行标签列表；counts_of(vol)→{页: 对位字数}｜None（取不到包）。返回问题清单，空＝通过。"""
     out = []
     for vol, pk in sorted((entry.get("packs") or {}).items()):
@@ -30,6 +30,8 @@ def problems(entry: dict, current_labels, counts_of) -> list[str]:
         if not want:
             continue
         if pk.get("label") not in (current_labels(vol) or []):
+            if ignore_stale:      # --rebind 前的自检：标签过期正是 rebind 要处理的，由 plan_rebind 按指纹判，不在这里拦
+                continue
             out.append(f"{vol} 册：登记标签 {pk.get('label')} 不是现行 main 标签")
             continue
         counts = counts_of(vol)
@@ -55,7 +57,7 @@ def _ws_env(ws: str) -> None:
     os.environ["GUJI_WORKSPACE"] = str(d)
 
 
-def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict | None = None) -> dict[str, list[str]]:
+def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict | None = None, ignore_stale: bool = False) -> dict[str, list[str]]:
     """`reg`：给了就核这份内存里的登记（写登记前用），否则读文件。"""
     import os
     from . import collect as C
@@ -83,7 +85,7 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
                 finally:
                     shutil.rmtree(root, ignore_errors=True)      # 逐册取、用完即删（Ops 夜跑 3G 内存／盘上限）；只留各页字数，不留包
             return cache[vol]
-        res[ws] = problems(e, lambda v, ws=ws: C.pack_labels_of(ws, v), counts_of)
+        res[ws] = problems(e, lambda v, ws=ws: C.pack_labels_of(ws, v), counts_of, ignore_stale)
     return res
 
 
@@ -105,21 +107,45 @@ def plan_rebind(entry: dict, vol: str, cur_label: str | None, new_sig: str | Non
     return "report", f"页分类指纹变了（{pk.get('sig')} → {new_sig}），要重测 has_ref，不自动更新"
 
 
+def _log(log_path: Path, rows: list[dict]) -> None:
+    with log_path.open("a", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def reconcile_log(doc: dict, log_path: Path, now: str) -> int:
+    """上次在「登记已替换、done 行未写」时被杀：记录里有 pending 没有对应 done，且登记现在的标签就是 pending 的新标签 → 补写 done（at 用补写时刻，note 标补齐）。
+    登记标签不是 pending 的新标签（替换没成功）→ 不补，留着 pending 供人看。返回补了几行。"""
+    if not log_path.exists():
+        return 0
+    rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    done = {r.get("id") for r in rows if r.get("state") == "done"}
+    fix = []
+    for r in rows:
+        if r.get("state") == "pending" and r["id"] not in done:
+            pk = ((doc["books"].get(r["ws"]) or {}).get("packs") or {}).get(r["vol"]) or {}
+            if pk.get("label") == r["new"]:
+                fix.append({**r, "state": "done", "at": now, "note": "重跑时按登记实况补齐"})
+    _log(log_path, fix)
+    return len(fix)
+
+
 def apply_rebind(doc: dict, recs: list[dict], reg_path: Path, log_path: Path, now: str) -> int:
     """把 plan=rebind 的册写进登记，其余册（report／skip／ok）和 expires／measured_at 等一概不动。
-    先在内存里改完，登记写临时文件再 rename（写一半被杀不会截断登记），登记写成功后才追加记录。返回改了几册。"""
+    先在内存里改完；先写 pending 行，再把登记写临时文件 rename（写一半被杀不会截断登记），成功后补 done 行。
+    中途被杀：重跑时 reconcile_log 按登记实况补 done。返回改了几册。"""
     import os
     todo = [r for r in recs if r["action"] == "rebind"]
     if not todo:
         return 0
+    rows = [{"id": f"{now}:{r['ws']}:{r['vol']}", "at": now, "ws": r["ws"], "vol": r["vol"], "old": r["old"], "new": r["new"], "sig": r["sig"]} for r in todo]
+    _log(log_path, [{**x, "state": "pending"} for x in rows])
     for r in todo:
         doc["books"][r["ws"]]["packs"][r["vol"]] = {"label": r["new"], "sig": r["sig"]}
     tmp = reg_path.with_name(reg_path.name + ".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     os.replace(tmp, reg_path)
-    with log_path.open("a", encoding="utf-8") as f:
-        for r in todo:
-            f.write(json.dumps({"at": now, "ws": r["ws"], "vol": r["vol"], "old": r["old"], "new": r["new"], "sig": r["sig"]}, ensure_ascii=False) + "\n")
+    _log(log_path, [{**x, "state": "done"} for x in rows])
     return len(todo)
 
 
@@ -136,9 +162,11 @@ def rebind(books: list[str] | None = None, apply: bool = False, reg_path: Path |
     log_path = log_path or cfg / "ref_coverage_rebind.jsonl"
     doc = json.loads(reg_path.read_text(encoding="utf-8"))
     if apply:
-        bad = {w: p for w, p in run(books=books, reg=doc["books"]).items() if p}
+        bad = {w: p for w, p in run(books=books, reg=doc["books"], ignore_stale=True).items() if p}
         if bad:
             raise SystemExit("登记自检不过，不写：" + json.dumps(bad, ensure_ascii=False)[:800])
+    if apply:
+        reconcile_log(doc, log_path, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     out = []
     for ws, e in doc["books"].items():
         if books and ws not in books:
