@@ -160,6 +160,14 @@ def _pull_items(ws: str, wsd: Path, home: Path, vol: str, names: list[str]):
         r = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", f"books/{nm}.yaml", rel, "--force"], capture_output=True, text=True, env=env)
         f = home / "main" / ws / rel
         if r.returncode == 0 and f.exists():
+            # 复审卡开前要查中心库作答：ItemStore 从数据目录（<home>/main/<ws>）找 .central.json，不写就报「认不出中心库工作区」（12-28 试开踩到）
+            (home / "main" / ws).mkdir(parents=True, exist_ok=True)
+            (home / "main" / ws / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+            # 开卡的 --expect-u 要读现行身份账（feedback/uid/<册>.jsonl）：不拉就报「这格的 u 是 None」不开卡（12-28 试开汉书 12 册踩到）
+            for un in dict.fromkeys([nm, vol, vol.zfill(2), vol.zfill(3)]):
+                ur = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", f"feedback/uid/{un}.jsonl", "--force"], capture_output=True, text=True, env=env)
+                if ur.returncode == 0 and (home / "main" / ws / "feedback" / "uid" / f"{un}.jsonl").exists():
+                    break
             link = wsd / "books"
             if not link.exists():
                 link.symlink_to(home / "main" / ws / "books")
