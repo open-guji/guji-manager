@@ -13,3 +13,14 @@ def test_real_text_pages_skips_table_columns_and_blank(tmp_path):
         {"page": 2, "columns": [{"col": 1010101, "cells": [{"c": "表"}]}]},      # 表格列不算
         {"page": 3, "columns": [{"col": 1, "cells": [{"c": "□"}]}]}]}), encoding="utf-8")
     assert M.real_text_pages(str(tmp_path), ws, "1", {1, 2, 3}) == {1}
+
+
+def test_classify_new_known_stale():
+    from datetime import date
+    known = {("b", "24", 154): {"说明": "等标 main", "日期": "2026-12-28", "负责人": "QTW"},
+             ("b", "5", 2): {"说明": "x", "日期": "2026-12-01", "负责人": "SJ"}}
+    rows = [("b", "024", "154"), ("b", "05", "2"), ("b", "07", "9")]
+    new, ok, stale = M.classify(rows, known, today=date(2026, 12, 30))
+    assert [r[:3] for r in new] == [("b", "07", "9")]
+    assert [r[:3] for r in ok] == [("b", "024", "154")]
+    assert [r[:3] for r in stale] == [("b", "05", "2")]

@@ -1,1 +1,2 @@
 - 新增 `python3 -m guji_manager.ops.main_zero_scan --ws <书id,…> --book-text <检出> --cache <json> --out <tsv>`：只读扫现行 ★main 包整页 0 格而书文有真字的页（无 page_check 的旧包现算），按标签缓存，供每日监控；表格列不算。
+- main_zero_scan 区分新增／已知／超期（tools/dianjiao/main_zero_scan_已知.tsv，书线写说明和日期）：新增或超 14 天退出码 1。
