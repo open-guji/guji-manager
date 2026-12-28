@@ -22,7 +22,8 @@ def test_group_is_lowest_layer_and_both_readers_agree(tmp_path):
     assert C.codepoints_strict(d, "01") == want
 
 
-def test_no_group_copy_is_same_as_before(tmp_path):
+def test_no_group_copy_is_same_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "group_file", lambda d, ref: (d / "config" / "group" / f"v{ref[1]}.yaml") if (d / "config" / "group" / f"v{ref[1]}.yaml").is_file() else None)   # 不借 cv 的副本，测试自带
     d = _ws(tmp_path, with_group=False)
     assert C.codepoints_of(d, "01") == {"a": "c", "x": "z"}
     assert C.codepoints_strict(d, "01") == {"a": "c", "x": "z"}
@@ -40,7 +41,8 @@ def test_group_ref_of():
     assert C.group_ref_of("groups: {glyph: [wyg]}") is None and C.group_ref_of("") is None
 
 
-def test_required_norm_expects_group_file_from_marker(tmp_path):
+def test_required_norm_expects_group_file_from_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "group_file", lambda d, ref: None)
     d = _ws(tmp_path, with_group=False)
     (d / C.NORM_MARKER).write_text('{"expected": ["config/group/v27.yaml"]}', encoding="utf-8")
     with pytest.raises(C.NormMissing):
