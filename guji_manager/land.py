@@ -217,7 +217,9 @@ def human_cells(ws: Path, book: str) -> set[str]:
 
 def summarize(res: dict) -> str:
     parts = [f"{k}{len(res[k])}" for k in CHANGE_KEYS if res[k]]
-    return "没变（%d 格不动）" % res["不变"] if not res["changed"] else "，".join(parts) + f"，不动 {res['不变']}"
+    blocked = res.get(P.BLOCKED_KEY) or []
+    tail = f"；被拦（已有人答过、没写重问理由）{len(blocked)} 格" if blocked else ""
+    return ("没变（%d 格不动）" % res["不变"] if not res["changed"] else "，".join(parts) + f"，不动 {res['不变']}") + tail
 
 
 def products_of(ws: Path) -> Path:

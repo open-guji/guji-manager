@@ -586,6 +586,8 @@ def cmd_pending(a) -> int:
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
+        if res.get("被拦（已有人答过）"):
+            print(f"⚠ 被拦 {len(res['被拦（已有人答过）'])} 格（已有人答过、没写晚于作答的重问理由，没开／没重开）：{' '.join(res['被拦（已有人答过）'][:30])}")
         if res.get("撤下仍判待审"):
             print(f"ⓘ 人工撤下、机器仍判待审 {len(res['撤下仍判待审'])} 格（保持撤下）：{' '.join(res['撤下仍判待审'][:20])}")
         if res.get("图变"):
