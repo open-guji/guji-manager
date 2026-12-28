@@ -433,7 +433,7 @@ def test_cell_votes_need_provenance(tmp_path, monkeypatch):
     f = tmp_path / "c.tsv"
     f.write_text("册\tu\t字\t级别\t来源\n23\t14067\t關\tai\tGM2/fill-gap\n", encoding="utf-8")
     cv = LW._read_cells(str(f))
-    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": "", "level": "ai", "src": "GM2/fill-gap", "batch": None}]
+    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": "", "level": "ai", "src": "GM2/fill-gap", "batch": None, "human_ref": None}]
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=True, cell_votes=cv)
     f.write_text("册\tu\t字\t出处\t级别\t来源\n23\t14067\t關\tGUJI-792\tai\tGM2/fill-gap\n", encoding="utf-8")
@@ -1259,3 +1259,24 @@ def test_human_by_book_u_skips_held_batch(monkeypatch):
     monkeypatch.setattr(AR, "batch_holds", lambda mech, ws, path=None: {"H-qtw-r14-promote-1228"} if ws == "995ejelvk0" else set())
     assert L.human_by_book_u(None, "995ejelvk0")[("064", 5)]["shape"] == "替"          # 暂缓批被跳过，取更早的本人票
     assert L.human_by_book_u(None, "other-ws")[("064", 5)]["shape"] == "簪"
+
+
+def test_cell_file_prov_dict_alone_is_not_a_credential_and_human_ref_column(tmp_path):
+    """CV0 1857：cell_event_rows 给每条 cell_file 都写 prov=build_prov(...)（非空 dict），不能因此自动过出处闸；点名表可直接填 human_ref 列。"""
+    import datetime as dt
+    from guji_manager import decisions_client as DC
+    base = {"_vol": "04", "u": 3, "char": "刊", "a": "17:1:14", "_cf_level": "human", "_cf_src": "zizhai/kan-merge", "_cf_batch": "cf-x", "prov": "用户 12-24 点选"}
+    p = L.cell_event_rows([base], "2026-12-28T00:00:00Z")[0]["payload"]
+    assert isinstance(p.get("prov"), dict) and p["prov"]
+    d = {"level": "human", "id": "e", "by": "zizhai/kan-merge", "extra": {k: v for k, v in p.items() if k in ("prov", "human_ref", "cluster", "source")}}
+    r = DC.human_origin_problem(d, today=dt.date(2026, 12, 29))
+    assert r and r[0] == "warn"                                                   # 只有 build_prov 的 cell_file 人裁：告警（转硬拦后拦）
+    p2 = L.cell_event_rows([{**base, "human_ref": "GUJI-861"}], "2026-12-28T00:00:00Z")[0]["payload"]
+    assert DC.human_origin_problem({**d, "extra": {k: v for k, v in p2.items() if k in ("prov", "human_ref")}}, today=dt.date(2026, 12, 29)) is None
+    f = tmp_path / "cells.tsv"
+    f.write_text("册\tu\t字\t出处\t级别\t来源\thuman_ref\n04\t3\t刊\t用户 12-24\thuman\tzizhai/kan-merge\tGUJI-861\n", encoding="utf-8")
+    assert L._read_cells(str(f))[0]["human_ref"] == "GUJI-861"
+    f.write_text("册\tu\t字\t出处\t级别\t来源\thuman_ref\n04\t3\t刊\t用户 12-24\thuman\tzizhai/kan-merge\t见聊天\n", encoding="utf-8")
+    import pytest
+    with pytest.raises(SystemExit, match="human_ref"):
+        L._read_cells(str(f))

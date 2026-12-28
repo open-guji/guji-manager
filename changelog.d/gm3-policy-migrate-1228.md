@@ -20,3 +20,4 @@
 - decisions_client.check_human_origin：level=human 且提交人不是用户本人账号、只称「用户授权」无消息号／Jira 票＝硬拦；无任何结构化出处先告警（近 7 天回放：拦 647＝全唐文 user-authorized/AGY，误拦 0，告警 807 来自 cell_file 等自由文本出处）。
 - human 写入出处核改版（GM4 1831）：非本人账号（只认显示名＋owner_ids 名单）写 level=human 要 extra.human_ref（cmsg_／GUJI-，只验格式）或非空点选记录；自称用户授权无出处立即拒，其余过渡告警，config/human_origin.json enforce_from=2027-01-04 起拒；submit_many 列全部违规 id；land_web cell_file 人裁行从出处取 human_ref；账校准登记表机制 human_batch_hold（land_web.human_by_book_u 跳过暂缓批，EX 行登记全唐文 647 行，到期 2027-01-11 续停）；gm4_monitor human_origin_remaining。
 - human 出处核第二版（GM4 1845／CV0 1854）：点选值核内容（含授权／同意措辞的不算；prov 须 cg_／cmsg_／GUJI-，selection／artifact 须链接或「集合:记录」）；显示名（sheldon 系，不分大小写）只当线索，无凭据只告警不硬拦（warn_name），自称授权无凭据照拦；身份判断留给 Worker 令牌。
+- human 出处核第三版（CV0 1857）：prov 是溯源字段，dict 形的 prov 只认里面有簇号／消息号／票号；其它结构化点选键看叶子内容；点名表新增可选列 human_ref（cmsg_／GUJI-，格式不对报错）。

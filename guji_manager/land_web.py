@@ -504,7 +504,7 @@ SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.:-]+)?$")        # 线名／
 
 
 def _read_cells(path) -> list[dict] | None:
-    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
+    """点名表：册、u、字、格号（可空）、出处、**human_ref（可选，cmsg_ 消息号或 GUJI- 票，人裁级凭据）**、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
     级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。
     reader＝读者级（非用户本人的网站读者／匿名票，书线看图核过）：也须有出处，且只在书文现字已等于票字时补一条读者级事件，不改书文（12-24，匿名老票 25 格）。"""
     if not path:
@@ -522,8 +522,11 @@ def _read_cells(path) -> list[dict] | None:
                 raise SystemExit(f"点名表第 {n} 行：「来源」必填，写线名／用途，ASCII（如 GM2/fill-gap），不许是会员号／匿名号，现为 {src!r}")
             if lv in ("human", "reader") and not prov:
                 raise SystemExit(f"点名表第 {n} 行：级别={lv} 必须写「出处」（用户原话的时间与位置／evt_／卡号／看图结论文件）")
+            href = (r.get("human_ref") or "").strip() or None          # 可选列 human_ref：用户原话消息号 cmsg_… 或 Jira 票 GUJI-n（人裁级的写入凭据，写入闸 human_origin 只认它）
+            if href and not re.match(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$", href):
+                raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n），现为 {href!r}")
             out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
-                        "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None})
+                        "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href})
     return out
 
 

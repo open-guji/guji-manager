@@ -106,9 +106,23 @@ def _owner_kind(who: str) -> str | None:
     return "name" if _USER_NAME_RE.match(who) else None
 
 
+def _leaves(v):
+    if isinstance(v, dict):
+        for x in v.values():
+            yield from _leaves(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from _leaves(x)
+    elif v is not None and not isinstance(v, bool):
+        yield v
+
+
 def _pick_val_ok(k: str, v) -> bool:
     if isinstance(v, (dict, list)):
-        return bool(v)                                     # 结构化记录非空即可（selection／voters／_vote／prov 的真结构）
+        lv = [x for x in _leaves(v) if not (isinstance(x, str) and not x.strip())]
+        if k == "prov":                                    # prov 是溯源字段（build_prov 的结构每条都有），不算点选；只认里面真有簇号／消息号／票号的
+            return any(isinstance(x, str) and _PROV_STR.match(x.strip()) for x in lv)
+        return any(not isinstance(x, str) or not _CLAIMS.search(x) for x in lv)         # 其它结构化记录：至少有一个非空叶子，且不只是授权类措辞
     if not isinstance(v, str):
         return False
     t = v.strip()
