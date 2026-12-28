@@ -493,6 +493,26 @@ def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
     return out
 
 
+def cv_version_check() -> dict:
+    """装的 open-guji-cv 和 manager 的 CV_PIN（.github/workflows/test.yml）是否一致；读不到就如实写 None，不当一致（Ops 12-28）。"""
+    import re
+    out = {"installed": None, "pin": None, "match": None}
+    try:
+        from importlib.metadata import version
+        out["installed"] = version("open-guji-cv")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        t = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+        m = re.search(r"CV_PIN:\s*v?([0-9.]+)", t)
+        out["pin"] = m.group(1) if m else None
+    except Exception:  # noqa: BLE001
+        pass
+    if out["installed"] and out["pin"]:
+        out["match"] = out["installed"] == out["pin"]
+    return out
+
+
 def auto_ws(root: Path | None = None) -> list[str]:
     """在库书清单（GM4 12-28：书单不写死，新书自动进）：固定八本＋朱楓林集，再加中心库工作区里 book-text 已有 char.json 的书。
     查不动就只用固定的，不让夜跑因此停。"""
@@ -887,10 +907,13 @@ def run(a, client=None) -> int:
                 rows_out += [json.loads(x) for x in o.read_text(encoding="utf-8").splitlines() if x.strip()]
         except BaseException as e:
             failed["bench"] = f"{type(e).__name__}: {e}"[:300]
+    cvv = cv_version_check()
+    if cvv.get("match") is False:
+        CONFIG_WARN["cv"] = f"装的 open-guji-cv {cvv['installed']} 和 manager 的 CV_PIN {cvv['pin']} 不一致"
     ok = not failed
     status = {"ts": ts, "tag": "FLEET.ALL.ALL.GM3L.RUN_STATUS", "value": 1 if ok else 0, "n": len(a.ws),
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
-              "detail": {"failed": failed, "warn": CONFIG_WARN, "pulled": pulled, "rows": len(rows_out)}}
+              "detail": {"failed": failed, "warn": CONFIG_WARN, "cv": cvv, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
     if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
         try:
