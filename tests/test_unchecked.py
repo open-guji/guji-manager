@@ -65,3 +65,16 @@ def test_mixed_groups_tier_cfg_unreadable_means_no_exemption(monkeypatch, tmp_pa
     assert got == []                                   # 不豁免（更严）
     assert any(c.startswith("cand_gate") for c, _, _ in U.GLOBAL.items)
     U.GLOBAL.items.clear()
+
+
+def test_neighbor_shift_gate_registry_unreadable_holds(monkeypatch):
+    """异体／近形登记读不出：邻格错位闸判不了，AI 字不放（返回 hold 原因），不能因 related 变窄而少拦（协调者 12-28）。"""
+    from guji_manager import cand_gate as CG, near_pairs, unchecked as U
+    U.GLOBAL.items.clear()
+    monkeypatch.setattr(CG, "neighbor_gate_on", lambda *a, **k: True)
+    ok = CG.check_cell(value="甲", ref="乙", lib1="乙", nbr={1: "丙"})
+    assert ok is None or CG.NEIGHBOR_SHIFT not in ok         # 登记正常、邻格不命中：不拦
+    monkeypatch.setattr(near_pairs, "registry_variant_pairs", lambda: (_ for _ in ()).throw(OSError("没有表")))
+    why = CG.check_cell(value="甲", ref="乙", lib1="乙", nbr={1: "丙"})
+    assert why and CG.NEIGHBOR_SHIFT in why and "未检" in why
+    U.GLOBAL.items.clear()

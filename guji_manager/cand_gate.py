@@ -82,27 +82,33 @@ def make_related(extra_groups=()) -> Callable[[str, str], bool]:
     """``related(a, b)``：同字，或同在登记近形组／同义异体并集里的一对。读不到登记表时只认同字（更严：不会因此少拦）。
     ``extra_groups``：额外的字组（每组一串字），测试和调用方可补。"""
     pairs: set = set()
+    degraded: list[str] = []               # 读不出的登记（邻格错位闸遇到就不放，见 hold 里的检查；GUJI-903）
     groups: list[list[str]] = [list(g) for g in extra_groups]
     try:
         from .near_pairs import registry_variant_pairs
         pairs |= set(registry_variant_pairs())
     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:     # 读不到＝只认同字（更严），但不静默：记未检（GUJI-903）
         _unchecked("cand_gate.related", "异体对登记表", e)
+        degraded.append("异体对登记表")
     try:
         from . import _cv
         for t in ("near", "variant"):
             groups += [list(g.chars) for g in _cv.near_registry_mod.load().by_type(t)]
     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:
         _unchecked("cand_gate.related", "形近／异体字组登记", e)
+        degraded.append("形近／异体字组登记")
     try:
         from .review_pages import wenyi
         groups += [list(v) for v in wenyi.groups().values()]
     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:
         _unchecked("cand_gate.related", "文意混用字组", e)
+        degraded.append("文意混用字组")
     for g in groups:
         for a, b in itertools.combinations(sorted(set(g)), 2):
             pairs.add(frozenset((a, b)))
-    return lambda a, b: a == b or frozenset((a, b)) in pairs
+    rel = lambda a, b: a == b or frozenset((a, b)) in pairs      # noqa: E731
+    rel.degraded = degraded                  # 非空＝有登记没读到，related 只认同字或部分对
+    return rel
 
 
 def norm_neighbors(nbr) -> dict[int, str | None]:
@@ -766,7 +772,10 @@ def check_cell(*, value=None, ref=None, lib1=None, cand=None, nbr=None, related=
             if why:
                 return why
         if nbr and neighbor_gate_on():
-            hold, hits = neighbor_shift_hold(value, ref, lib1, nbr, related or make_related())
+            _rel = related or make_related()
+            if getattr(_rel, "degraded", None):     # 异体／近形登记没读全：邻格错位闸判不了，不放（进待审），不能因 related 变窄而少拦（协调者 12-28）
+                return f"{NEIGHBOR_SHIFT}：未检（{'、'.join(_rel.degraded)}读不出，判不了邻格错位），不放"
+            hold, hits = neighbor_shift_hold(value, ref, lib1, nbr, _rel)
             if hold:
                 return f"{NEIGHBOR_SHIFT}：{MISALIGN_NOTE}（放行字「{value}」等于邻格{hits}的整理本字，不是本格的），不放"
         if around:
