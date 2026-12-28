@@ -347,7 +347,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     db = LW._d1()
     wsid = LW.ws_of(db, ws)
     bk = Book(ws, wsid, db, root, book_text_url)
-    blanks, pages = {}, {}
+    blanks, pages, addrs = {}, {}, {}
     for v in bk.names:
         s_ = bk.stems.get(v)
         f = bk.wt / LW.bt_dir(ws) / f"{s_}.char.json" if s_ else None
@@ -363,6 +363,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                     for c in col.get("cells", []):
                         if c.get("c") in BLANK and c.get("u") is not None:
                             pages[(v, c["u"])] = str(pg.get("page"))
+                            addrs[(v, c["u"])] = c.get("a")
     tot = sum(len(x) for x in blanks.values())
     miss: dict[str, list] = {}
     ghost_page: dict[str, list] = {}     # GM2 幽灵页（换包队，按页）里的格：GHOST_PAGE_N；和下面按 u 的幽灵格（GHOST_N）不是一回事
@@ -401,6 +402,23 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                     continue
                 miss.setdefault(v, []).append(u)
                 cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
+    # 按 u 没卡、但同一格址开着一张卡（卡挂在旧 u 上，卡 u 过期）：单列 CARD_STALE_U_N，不进主数，给 GM2 修卡用（GM2 12-28）
+    stale: dict[str, list] = {}
+    if miss:
+        for v, us in list(miss.items()):
+            want = {LW._cell_norm(addrs.get((v, u)) or ""): u for u in us if addrs.get((v, u))}
+            found = set()
+            for ch in LW.chunks(sorted(want), 400):
+                for r_ in LW.q(db, "SELECT vol, cell FROM pending_live WHERE ws = ? AND state = 'open' AND cell IN (SELECT value FROM json_each(?))", [wsid, json.dumps(ch)]):
+                    if LW._vnorm(r_["vol"]) == LW._vnorm(v):
+                        found.add(LW._cell_norm(r_["cell"]))
+            hit = [u for k, u in want.items() if k in found]
+            if hit:
+                stale[v] = hit
+                miss[v] = [u for u in us if u not in set(hit)]
+        miss = {v: x for v, x in miss.items() if x}
+        cls = {"ai_has": sum(1 for v, us in miss.items() for u in us if (v, u) in aiv), "ai_none": 0, "other": 0}
+        cls["ai_none"] = sum(len(x) for x in miss.values()) - cls["ai_has"]
     n = sum(len(x) for x in miss.values())
     cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
     new, base = 0, False
@@ -417,6 +435,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     gn = sum(len(x) for x in ghost.values())
     R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
     return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_STALE_U_N", sum(len(x) for x in stale.values()), {"by_vol": {v: len(x) for v, x in stale.items()}, "u_sample": {v: x[:20] for v, x in list(stale.items())[:10]}, "note": "同一格址开着的卡挂在旧 u 上"}),
             R("BLANK_NO_CARD_GHOST_PAGE_N", sum(len(x) for x in ghost_page.values()), {"by_vol": {v: len(x) for v, x in ghost_page.items()}, "list": "loaded" if _ghost_pages_of(ghost_tsv) is not None else "未排除"}),
             R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
             R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
