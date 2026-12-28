@@ -105,3 +105,39 @@ def test_same_box_exception(tmp_path):
     # 图路径不存在：拒
     p = plan(led, 2, parse_sheet(sheet.replace(str(img), str(tmp_path / "nope.png"))), char(bt), pack_chars={}, cut_boxes=cb, decisions=ok)
     assert any("图路径不存在" in x for x in p["probs"])
+
+
+def _follow_ledger(tmp_path):
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 2, "S1", {f"{B}:2:3:1": 70, f"{B}:2:3:2": 48}),
+                make_line(B, 2, "S2", {f"{B}:2:3:1": 71, f"{B}:2:3:2": 48}, lineage=[{"u": 71, "new": True}, {"u": 70, "gone": True}])])
+    return led
+
+
+FSHEET = "# 依据: 书文用 70\n# 经手人: GM2\n2:3:1=70 !书文号\n作废 71\n"
+FBT = {"2:3:1": (70, "國"), "2:3:2": (48, "蘭")}
+FPK = {"2:3:1": "國", "2:3:2": "蘭"}
+
+
+def test_follow_book_text_revives_retired_u(tmp_path):
+    led = _follow_ledger(tmp_path)
+    assert 70 in led.retired()
+    pl = plan(led, 2, parse_sheet(FSHEET), char(FBT, retired=[70]), pack_chars=FPK, blockers=lambda us: [], rulings=lambda us: {})
+    assert pl["probs"] == [], pl["probs"]
+    led.append(pl["lines"])
+    led2 = Ledger.load(B, tmp_path)
+    assert led2.page(2)["map"][f"{B}:2:3:1"] == 70 and 71 in led2.retired() and 70 not in led2.retired()
+    assert verify(led2) == []
+
+
+def test_follow_book_text_rejects(tmp_path):
+    led = _follow_ledger(tmp_path)
+    ok = dict(pack_chars=FPK, blockers=lambda us: [], rulings=lambda us: {})
+    ch = char(FBT, retired=[70])
+    assert any("没有作废" in p or "没作废" in p for p in plan(led, 2, parse_sheet(FSHEET.replace("70", "48")), ch, **ok)["probs"])  # 48 现行在用
+    assert any("书文用的不是" in p for p in plan(led, 2, parse_sheet(FSHEET), char({**FBT, "2:3:1": (99, "國")}, retired=[70]), **ok)["probs"])
+    assert any("main 包里没有" in p for p in plan(led, 2, parse_sheet(FSHEET), ch, **{**ok, "pack_chars": {}})["probs"])
+    assert any("作废 71" in p for p in plan(led, 2, parse_sheet(FSHEET.replace("作废 71", "")), ch, **ok)["probs"])
+    assert any("没查" in p for p in plan(led, 2, parse_sheet(FSHEET), ch, pack_chars=FPK, blockers=lambda us: [])["probs"])
+    assert any("不一致" in p for p in plan(led, 2, parse_sheet(FSHEET), ch, **{**ok, "rulings": lambda us: {70: [("human", "confirm", "園")]}})["probs"])
+    assert any("已作废" in p for p in plan(led, 2, parse_sheet(FSHEET.replace(" !书文号", "")), ch, **ok)["probs"])   # 没点名不收

@@ -3113,6 +3113,17 @@ def sweep_books(ws: Path, text_id: str, have: set[str], stem_of) -> list[str]:
         return []
 
 
+def registry_held_vols(text_id: str, books: list[str], hold=None) -> dict[str, str]:
+    """账校准登记表 collect_hold 登记停收的册 → 原因（整册在收票之前跳过：不拉票、不写事件、不消费票）。登记表读不出＝按未检停，全部册都在返回里。"""
+    try:
+        if hold is None:
+            from .text_pack_gate import registry_hold as hold
+        got = {b_: hold(text_id, b_) for b_ in books}
+        return {b_: w_ for b_, w_ in got.items() if w_}
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        return {b_: f"登记表读不出（{type(e).__name__}: {str(e)[:80]}），未检停" for b_ in books}
+
+
 def auto_books(ws: Path, text_id: str, cursor: dict | None = None, info: dict | None = None) -> list[str]:
     """``--books auto``：读一遍网站条目票（中心库 web_inbox），挑出有票落在还开着的条目上的册（ZM 11-19：不知道哪些册有新票，
     只能全拉自己比）。先拉库，条目以库为准。
@@ -3253,6 +3264,13 @@ def _cmd_collect(a) -> int:
         if skip and any(b_ in skip for b_ in books):   # 册级临时排除（环境变量 书ID:册,册;书ID:册）；只在 auto 模式生效
             print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
             books = [b_ for b_ in books if b_ not in skip]
+        _held: dict[str, str] = {}
+        if books:       # 账校准登记表 collect_hold：整册在收票之前就跳过（不拉票、不写事件、不消费票；票留在游标欠收里，登记撤了照常收）（GM4 干跑 52352807386，0.8.209）
+            _held = registry_held_vols(a.text_id, books)
+            if _held:
+                for b_, w_ in sorted(_held.items()):
+                    print(f"  ⏸ 册{b_} {w_}：整册不拉票、不写事件、不消费票", flush=True)
+                books = [b_ for b_ in books if b_ not in _held]
         nopack: dict[str, str] = {}
         from .retired_env import reject as _reject_env
         _reject_env("GUJI_COLLECT_NOPACK_SKIP", "不用设：没有 ★main 产物包的册一律跳过（其余册照收）")
@@ -3265,7 +3283,7 @@ def _cmd_collect(a) -> int:
                 for b_, why_ in nopack.items():
                     print(f"  ⏸ {why_}", flush=True)
                 books = [b_ for b_ in books if b_ not in nopack]
-        a._nopack = nopack
+        a._nopack = {**nopack, **_held}          # 登记停收册也记进结果、算欠收（票留在游标里，登记撤了下一趟照收）
         if not a.dry_run and not getattr(a, "child", False):
             a._inbox = {"seq": info.get("seq", 0), "cursor": cursor}
         new = set(info.get("new") or ())

@@ -195,3 +195,78 @@ def test_placeholder_expands_back_to_real_event_ids():
 def test_q4_gongguan_bc22_41_cells_tier1_but_anon_group_stays_other():
     for e in ("evt_H-quick-gongguan-vol98-20261127_000001", "evt_zm-human-bc22-20261203_000007~s"):
         assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 1
+
+
+def test_tiers_unrecognized_placeholder_raises(tmp_path, monkeypatch):
+    import pytest
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "answerer_tiers.tsv").write_text("evt_H-web-{某占位}-lw_1\t1\t单独点过\n", encoding="utf-8")
+    monkeypatch.setattr(A, "__file__", str(tmp_path / "answerer.py"))
+    monkeypatch.setattr(A, "_TIERS", None)
+    with pytest.raises(ValueError):
+        A._tiers()
+    monkeypatch.setattr(A, "_TIERS", None)   # 复位，免得污染别的用例
+
+
+def test_newchar_1102_r1_registered_tiers():
+    t = A._tiers()
+    ids = [k for k in t if "H-newchar-1102-r1" in k]
+    assert sum(1 for k in ids if t[k] == 1) >= 3 and sum(1 for k in ids if t[k] == 2) >= 113
+
+
+def test_cluster_pick_is_tier2_for_all_books():
+    def row(sb, src, lv="human"):
+        return {"level": lv, "submitted_by": sb, "extra": {"source": src}}
+    assert A.own_tier(row("sheldon", "sheldon_cluster_label")) == 2             # 全唐文
+    assert A.own_tier(row("sheldon", "cluster_judge")) == 2                      # 康熙
+    assert A.own_tier(row("用户按簇选页(ZM代写)", "cluster_judge")) == 0          # 殿本（内部转写）：不能靠整簇二字升档，等追到原票
+    assert A.own_tier(row("sheldon", "用户11-30按簇快审页（artifact）")) == 2      # 脉经
+    assert A.own_tier(row("sheldon", "char_review")) == 1                        # 单格点选仍第一档
+    assert A.own_tier(row("claude-x", "cluster_judge")) == 0                     # 不是本人不算
+
+
+def test_cluster_pick_by_selection_or_not_gold_fields():
+    r = {"level": "human", "submitted_by": "sheldon", "extra": {"selection": "整簇点选", "not_gold": True}}
+    assert A.own_tier(r) == 2
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"not_gold": True}}) == 1      # not_gold 只管当不当金标，不降档（GM4 2168）
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "batch": "R-kx-zeng-1224", "extra": {}}) == 2   # 康熙口述更正先第二档
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"selection": "单格点选"}}) == 1
+
+
+def test_internal_cluster_needs_trace_list_and_zhengye_narrowed():
+    inner = {"level": "human", "submitted_by": "用户按簇选页(ZM代写)", "extra": {"source": "cluster_judge"}}
+    assert A.own_tier(inner) == 0
+    A._tiers()["evt_trace_test"] = 2                        # 进追溯名单才升
+    try:
+        assert A.own_tier({**inner, "id": "evt_trace_test"}) == 2
+    finally:
+        A._tiers().pop("evt_trace_test", None)
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页别的字样"}}) == 1   # 只写「整页」不命中
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页确认"}}) == 2
+
+
+def test_cv0_variant_click_trace_tiers():
+    t = A._tiers()
+    e2 = "evt_cf_349ff9a8d29bbb7b77a4"      # 随整簇一次点选（CV0/variant-clicks-1224，内部代写，追到原票）
+    e1 = "evt_cf_02e8187b61c3510a550d"      # 本格单独改
+    assert t[e2] == 2 and t[e1] == 1
+    assert A.own_tier({"id": e2, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 2
+    assert A.own_tier({"id": e1, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 1
+    assert A.own_tier({"id": "evt_cf_unknown", "level": "human", "submitted_by": "CV0/variant-clicks-1224", "extra": {"source": "cf-variant-clicks"}}) == 0
+
+
+def test_hs_cluster_batch_tier2_until_wyg_answers():
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "batch": "R-hs-cluster-1224", "extra": {}}) == 2
+
+
+def test_qtw_r14_promote_647(monkeypatch):
+    """全唐文 H-qtw-r14-promote-1228：用户 12-28 整批认可→第2档（本人、受保护）；12 格与旧人裁冲突先待查。"""
+    monkeypatch.setattr(A, "_TIERS", None)   # 重读表，免得被别的用例留下的待查集合污染
+    base = {"level": "human", "submitted_by": "user-authorized/AGY", "source": "user_authorized_promote",
+            "batch": "H-qtw-r14-promote-1228"}
+    ok = dict(base, id="evt_H-qtw-r14-promote-1228_084_126_6_22")
+    assert A.classify(ok) == A.OWN and A.own_tier(ok) == 2 and A.is_protected(ok)
+    old = dict(base, id="evt_H-qtw-r14-promote-1228_068_14_8_3")
+    assert A.classify(old) == A.PENDING and A.own_tier(old) == 0 and A.is_protected(old)
+    other = dict(base, id="evt_H-qtw-r14-promote-1228_999_1_1_1_x")
+    assert A.classify(other) == A.OTHER

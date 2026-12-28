@@ -71,10 +71,12 @@ def _tiers() -> dict:
         if f.exists():
             for ln in f.read_text(encoding="utf-8").splitlines():
                 if ln and not ln.startswith("#"):
-                    p = ln.replace("{殿本ws}", "96mid1ogzk").split("\t")
+                    p = ln.split("\t")
+                    if "{" in p[0]:
+                        raise ValueError(f"answerer_tiers.tsv 里有认不出的占位符：{p[0]}")
                     if len(p) >= 2:
                         _TIERS[p[0]] = int(p[1])
-                        if len(p) >= 3 and p[2] == "只有备注":
+                        if len(p) >= 3 and p[2] in ("只有备注", "待查"):
                             _PENDING_IDS.add(p[0])
     return _TIERS
 
@@ -87,11 +89,29 @@ def _event_id(row: dict) -> str:
     return ""
 
 
+_CLUSTER_MARK = re.compile(r"cluster_judge|cluster_label|cluster-click|variant-click|cf-variant|human_cluster|按簇|整簇|簇C\d|整页确认|整页收下|整组按钮")
+
+
+def is_cluster_pick(row: dict) -> bool:
+    """整簇／整页／整组点选（按标记认，不按书、不按批名）：source／提交人里带 cluster_judge、sheldon_cluster_label、cluster-click、variant-click、cf-variant、按簇、整簇、簇C01…
+    用户 12-23 对整簇点选的答复：算人裁，但不当评测金标，觉得有错可以重问（GM4 2161，总管 12-28 定：这类一律第二档）。"""
+    ex = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+    if any(k in str(ex.get("selection") or "") for k in ("整簇", "整页", "整组")):   # 档位只看点选方式 selection（GM4 2168）；not_gold 只决定当不当金标，不降档
+        return True
+    if str(row.get("batch") or "").startswith(("R-kx-zeng", "R-hs-cluster")):   # 汉书 R-hs-cluster 186 条查不清逐格还是整簇：WYG 答复前先第二档（GM4 2175）；            # 康熙 R-kx-zeng 122 条用户口述更正：先留第二档，等 KX 说清口述是逐格说的还是一句话管一类（逐格才回第一档）
+        return True
+    txt = _source_text(row) + "；" + "、".join(_tokens(row))
+    return bool(_CLUSTER_MARK.search(txt))
+
+
 def own_tier(row: dict) -> int:
     """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页／整簇确认、聊天整批同意（不当金标）；不是本人返回 0。"""
-    if _event_id(row) in _tiers() and classify(row) == OWN:
+    cl = classify(row)
+    if _event_id(row) in _tiers() and cl in (OWN, INTERNAL):          # 追溯名单（事件号→档）：内部代写追到用户原票的才升
         return _tiers()[_event_id(row)]
-    return 1 if classify(row) == OWN else 0
+    if cl == OWN and is_cluster_pick(row):                           # 整簇／整页确认／整组按钮点选：第二档（算本人裁定、受无字保护、AI 不能盖，不当金标）
+        return 2                                                      # 内部代写（ZM 代写、CV0 variant-clicks 等）不能靠「整簇」二字升档，保持 0，等追到原票
+    return 1 if cl == OWN else 0
 
 
 def _dwell_is_zero(extra) -> bool:

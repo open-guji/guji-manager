@@ -37,6 +37,7 @@ from pathlib import Path
 
 
 from .char_cord_report import report as char_cord_report
+from .keep_prev_real import keep_real_step
 from .guji_page_export import page_meta
 
 from ..formats import guji_char_cord as cc
@@ -119,14 +120,6 @@ def stale_uid_pages(book: str, pages, products: Path | None) -> list[int]:
     return out
 
 
-
-def check_no_prev_char(book: str, got, err: Exception | None = None) -> None:
-    """--no-prev-char 不许关掉「认不出而书文是真字不导成 □」的保护（GM4 2085）：这册书文里已有、或读不出有没有，就拒绝；只有确认没有（首次出册）才放行。"""
-    if err is not None:
-        raise SystemExit(f"✗ {book}：--no-prev-char 要先确认书文里没有这册，现在读不出（{type(err).__name__}）：拒绝，保护不能关") from err
-    if got:
-        raise SystemExit(f"✗ {book}：书文里已有这册，--no-prev-char 会关掉保护：拒绝（首次出册才可用）")
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--products", default=None)
@@ -178,49 +171,18 @@ def main(argv=None) -> int:
             print(f"   不出正文的页 {len(skip)} 页（册配置 text_skip_pages）：{describe(skip)}")
     from ..feedback.vision import vision_pending_ids     # 看图判错待人审：导出记 review=pending
     pend = vision_pending_ids(a.book, plist, a.products)
-    figure_alts, regions = {}, {}
+    figure_alts, regions, _skipped, _desc = {}, {}, [], []
     if a.format == "char-cord" and not a.no_figures:
-        from ..feedback.figures import figure_cells, resolved_figure_regions
+        from ..feedback.figures import book_text_reader, figure_cells, resolved_figure_regions
         from ..exclusion_page import default_sha_of
-        _cur: dict = {}
-        _cur_u: dict = {}
-        _read_err = None
-        try:                                  # 书文现行字：认不出（无法识别字）的格书文仍是真字就不导成 □（用户 12-28，0.8.206）
-            from ..uid.booktext import load_raw
-            _got = load_raw(a.book)
-            if a.no_prev_char:
-                check_no_prev_char(a.book, _got)
-                _got = None
-            if _got:
-                _cells = [c for pg in _got[0].get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
-                _cur = {c["a"]: c.get("c") or "" for c in _cells}
-                _cur_u = {c["u"]: c.get("c") or "" for c in _cells if c.get("u") is not None}
-        except SystemExit:
-            raise
-        except Exception as _e:  # noqa: BLE001  读不到书文现字：宁停不改——认不出格保留包里原字，不导成 □，单列让人核
-            if a.no_prev_char:      # 读不出有没有书文，--no-prev-char 就不能放行（保护不能关）
-                check_no_prev_char(a.book, None, _e)
-            _read_err = _e
-            print(f"   ⚠ 读不到书文现字（{type(_e).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
-        _skipped: list = []
+        _tc, _read_err = book_text_reader(a.book, no_prev_char=bool(a.no_prev_char))      # 书文现行字：认不出的格书文仍是真字就不导成 □（用户 12-28）
+        if _read_err is not None:
+            print(f"   ⚠ 读不到书文现字（{type(_read_err).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
         _unread: list = []
         _kept: list = []
-        _desc: list = []
 
-        def _tc(k, u=None):
-            if _read_err is not None:
-                raise _read_err
-            if not _cur:
-                return ""                         # 书文现行 char 确认没有（首次出册）：没有现字可护，照旧导出
-            if _cur_u:                            # 书有身份账：只按 u 找；老事件没带 u 就不退回按格号找（册可能换过包），当读不出（宁停不改）
-                return _cur_u.get(u) if u is not None else None
-            return _cur.get(k.split(":", 1)[1])
-        from ..feedback.figures import FigureLogUnreadable
-        try:
-            figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
-                                       text_char_of=_tc)
-        except FigureLogUnreadable as _e:
-            raise SystemExit(f"✗ {_e}") from _e
+        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
+                                   text_char_of=_tc)
         if _desc:
             print(f"   认不出但用户写了部件描述的 {len(_desc)} 格，照用户的导（不护书文代用字），请书线核书文现字：{_desc[:10]}")
         if _kept:
@@ -228,7 +190,7 @@ def main(argv=None) -> int:
         if _unread:
             print(f"   ⚠ {len(_unread)} 个认不出格读不到书文现字，保留包里原字、不导成 □，换包时请单列核：{_unread[:10]}")
         if _skipped:
-            print(f"   排除名单里 {len(_skipped)} 格书文是真字（认不出）或后来有人裁字：不导成 □／图，字留着：{_skipped[:10]}")
+            print(f"   排除名单里 {len(_skipped)} 格书文是真字（认不出）或后来有人裁字：不导成 □／图（导出后回读核实是否留住，见下）：{_skipped[:10]}")
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
     force_stack: set[str] = set()
     stack_notes: list = []
@@ -313,6 +275,8 @@ def main(argv=None) -> int:
             pn = cc.apply_pending(new[f"{a.chapter}.char.json"], load(a.pending))
             print(f"   待审原因：写 {pn['stamped']} 格（去 lacuna {pn['lacuna_dropped']}），图片格不动 {pn['fig_skipped']}，"
                   f"单上有、char 里没有 {pn['missing']}")
+        _kept_pre, _kbad = keep_real_step(a.book, a.chapter, new, prev_char if not a.no_prev_char else None, figure_alts, _desc, _skipped, a.out)
+        bad += _kbad
         fig = new.get(f"{a.chapter}.fig.json")
         if fig is not None:
             for e in cc.crop_figures(fig, new[f"{a.chapter}.cord.json"], _image_loader(a), a.out):
@@ -356,6 +320,8 @@ def main(argv=None) -> int:
         base = cc.from_pages_json(pj, **conv)[0][f"{a.chapter}.char.json"] if regions else pre
         if base is None and full_char is not None:
             base = full_char
+        if base is None and _kept_pre is not None:
+            base = _kept_pre          # 往返核对用未加护字的那份（lines.md 来自包，不知道书文现字）
         bad += char_cord_report(new, md, roundtrip_char=base)
         return 1 if bad else 0
     if a.only == "pages":
@@ -374,6 +340,13 @@ def main(argv=None) -> int:
 
 
 GAPS_SCHEMA = "guji-gaps/0.1"
+
+
+def _iter_cells(doc: dict):
+    for pg in (doc or {}).get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                yield pg, col, c
 
 
 def _write_gaps(a, plist: list[int]) -> None:
