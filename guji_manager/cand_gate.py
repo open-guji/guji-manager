@@ -228,7 +228,7 @@ def ctx_doubt(text_win: dict[int, str | None], ref_stream: list[str | None], n: 
     return {"rate": round(same, 2), "bad": bad, "n": tot, "shift": sh, "hold": bool(thr) and same < thr}
 
 
-def ctx_doubt_noref(text_win: dict[int, str | None], *, w: int = WIN_W) -> dict:
+def ctx_doubt_noref(text_win: dict[int, str | None], *, w: int = WIN_W, untrusted=()) -> dict:
     """无参校页（ref_coverage.json 登记的 no_ref）的上下文可信度：没有整理本，「邻字和整理本相同率」不适用（坐标猜的参校字不是证据，
     拿它比会得 0.0，把正常上下文全拦掉；全上古文 001 p4–33，SGW 12-28）。改用不靠整理本的量：窗口里邻字是真字的占比
     （占位 □〓▣○ 和待审邻格不算可信）。→ 同 ``ctx_doubt`` 的 {"rate","bad","n","hold"}：rate＝可信邻字占比，低于 ``ctx_doubt_rate`` 就 hold。
@@ -243,7 +243,7 @@ def ctx_doubt_noref(text_win: dict[int, str | None], *, w: int = WIN_W) -> dict:
         if t is None:
             continue
         tot += 1
-        if not is_real(t):
+        if not is_real(t) or j in untrusted:
             bad.append(j)
     if tot < WIN_MIN_COMPARABLE:
         return {"rate": None, "bad": [], "n": tot, "hold": False}

@@ -203,6 +203,7 @@ class _NbrMask:
         self.db = None
         self._open: dict = {}
         self.fill: dict[str, set] | None = None          # 手工清单：{册: {u}}
+        self._aionly: dict[str, tuple] = {}
         self._auto: dict[str, set] = {}                  # 缺省清单按册缓存：{册: {要按 □ 的 u}}
         self.stat = {"邻格总数": 0, "卡开着": 0, "换成□": 0}
         if fill_list:
@@ -221,6 +222,41 @@ class _NbrMask:
                     self.fill.setdefault(vol, set()).add(int(r["u"]))
             if not any(self.fill.values()):
                 raise SystemExit(f"✗ 填字清单 {fill_list} 里没有（{book or '任何书'}）要按 □ 的格：确认 --fill-book 写对（书名同清单「书」列）")
+
+    def _ai_only(self, vol: str) -> tuple[set, set]:
+        """这册只有 AI 级 confirm、没人裁 confirm 的格：(u 集, 格号集)。无参校页的上下文闸里这样的邻格不算可信（GM2 12-28）。读不到就报错，不当没有。"""
+        v = str(vol).lstrip("0") or "0"
+        if v in self._aionly:
+            return self._aionly[v]
+        from .decisions_client import DecisionsClient
+        dc = DecisionsClient()
+        def pick(level):
+            us, keys = set(), set()
+            for r in dc._ws_level_rows(self.ws, level):
+                if r.get("kind") != "confirm" or (str(r.get("book") or "").lstrip("0") or "0") != v:
+                    continue
+                if r.get("u") not in (None, ""):
+                    us.add(int(r["u"]))
+                if r.get("cell_key"):
+                    keys.add(str(r["cell_key"]))
+            return us, keys
+        au, ak = pick("ai")
+        hu, hk = pick("human")
+        self._aionly[v] = (au - hu, ak - hk)
+        return self._aionly[v]
+
+    def untrusted(self, vol: str, seq: list, i: int, w: int) -> set:
+        """窗口里（相对位置 j）不可信的邻格：开着待审卡的，加只有 AI 级落定没人核的。"""
+        nb = {j: seq[i + j] for j in range(-w, w + 1) if j and 0 <= i + j < len(seq)}
+        us = [x["u"] for x in nb.values() if x.get("u") is not None]
+        opn = self._open_us(vol, us) if us else set()
+        au, ak = self._ai_only(vol)
+        out = set()
+        for j, x in nb.items():
+            a = str(x.get("a") or "")
+            if x.get("u") in opn or x.get("u") in au or (a and (a in ak or any(k.endswith(":" + a) for k in ak if a.count(":") == 2))):
+                out.add(j)
+        return out
 
     def _db(self):
         if self.db is None:
@@ -389,8 +425,9 @@ def prep(a) -> int:
                 # 无参校页（登记的 no_ref／没登记的册页从严）：整理本字是坐标猜的，不是证据，不用；上下文可信度改看邻字是不是真字（ctx_doubt_noref）
                 c["ref"], c["ref_src"] = "", "no_ref_seg"
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
-                cd = cand_gate.ctx_doubt_noref(tw)
-                c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"] = cd["rate"], cd["bad"], True
+                unt = nbr_mask.untrusted(v, seq, i, cand_gate.WIN_W) if nbr_mask else set()      # 开着卡的、只有 AI 级落定的邻格不算可信（GM2 12-28）
+                cd = cand_gate.ctx_doubt_noref(tw, untrusted=unt)
+                c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"], c["ctx_n"], c["ctx_untrusted"] = cd["rate"], cd["bad"], True, cd["n"], sorted(unt)
                 if cd["hold"]:
                     print(f"SKIP 不送判（退回待审，{cand_gate.CTX_DOUBT}）：", c["u"], c["cell"], "无参校页，邻字多为占位／待审", f"真字占比 {cd['rate']}", file=sys.stderr)
                     skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.CTX_DOUBT, "kind": "no_ref_seg", "why": f"无参校页：邻字真字占比 {cd['rate']}（占位／待审位置 {cd['bad']}），上下文靠不住"})
