@@ -186,3 +186,10 @@ def review_problem(d) -> str | None:
     if bad:
         return f"抽查发现问题格 {len(bad)} 个（{'、'.join(bad[:5])}）：先处理，改成「通过」再 apply"
     return None
+
+
+def fanqie_problem(right: str) -> str | None:
+    """待判字右边紧挨着「反／切」（≤3 字内）＝多半是音注反切里的字（「通？出反」）：混用字在反切里读不出，两路理由当正文解释靠不住，留待审（GM3 12-28，27:108:6:19）。"""
+    if re.match(r"^.{0,3}[反切]", _norm(right)[:4]):
+        return "音注反切位置：混用字在反切里读不出，留待审"
+    return None

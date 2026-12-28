@@ -602,6 +602,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                 if _qp:
                     hold = f"理由核：{_nm} 路{_qp}"
                     break
+        if same and not hold and (_fq := _wrc.fanqie_problem(c.get("R") or "")):      # 12-28 GM3：音注反切位置的混用字不放
+            hold = _fq
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,

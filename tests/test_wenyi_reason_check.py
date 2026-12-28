@@ -100,3 +100,11 @@ def test_skeleton_rotation_stops():
     assert skeleton_problem(sk)
     varied = [skeleton(f"「引{i}」，说法{i}特别{'甲乙丙丁'[i % 4]}{i * 7}", "己已巳", "已") for i in range(30)]
     assert skeleton_problem(varied) is None
+
+
+def test_fanqie_position_held():
+    from guji_manager.wenyi_reason_check import fanqie_problem
+    assert fanqie_problem("出反舍師古曰還其所居也")          # 27:108:6:19「拜為博士通？出反」
+    assert fanqie_problem("反") and fanqie_problem("切音某")
+    assert fanqie_problem("削月朘孟康曰") is None
+    assert fanqie_problem("薨方進以三月丁酉") is None
