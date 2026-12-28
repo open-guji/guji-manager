@@ -141,6 +141,7 @@ def test_runner_checkout_uses_safe_checkout(repo: Path, tmp_path: Path, monkeypa
 
     monkeypatch.setenv("GUJI_CHECKOUT_BAK", str(tmp_path / "bak"))
     monkeypatch.setattr(R, "SEED", repo)
+    monkeypatch.setattr(R, "RUNNER_ROOT", repo)
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(origin)], check=True)
     _g(repo, "remote", "add", "origin", str(origin))
