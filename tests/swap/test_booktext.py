@@ -1965,7 +1965,7 @@ def test_fill_pending_blanks_jiazhu_half_cell_not_filled_without_basis():
     assert {k[0] for k in kept} >= {"1:1:2a", "1:1:2b"}
 
 
-def test_user_own_row_registry_and_internal_writers():
+def test_user_own_row_registry_and_internal_writers_old():
     """GM3＋GM4 12-28：本人判定对着登记名单，不认识的写法不当本人；内部写入者只在 human 级算。"""
     from guji_manager.owner_ids import member_codes
     own = "member:" + sorted(member_codes())[0]

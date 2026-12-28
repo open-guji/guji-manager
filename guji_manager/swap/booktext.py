@@ -1261,33 +1261,10 @@ def _is_member_row(r: dict) -> bool:
     return any(t.strip().startswith(("member:", "anon:")) for t in sb.split("、") if t.strip())
 
 
-_INTERNAL_WRITERS = ("sheldon", "user", "local-dev@", "zm", "web")     # 内部工具／控制台写入者（库里 human 级非字实际出现的写法）；只在 level=human 时算本人
-
-
 def _is_user_own_row(r: dict) -> bool:
-    """这条裁定行是不是用户本人答的（GM3＋GM4 12-28；关卡「两次认不出只数本人」同用这个口径）：
-    提交人（submitted_by／by，可用「、」连写）逐个看，全部是本人才算：
-    · ``member:<号>``／``anon:<号>``：必须在本人名单（owner_ids）里；别的会员、匿名号不算，不看 level；
-    · 不带前缀的：登记的本人号（会员号、匿名号前缀）算；内部写入者（sheldon／user／local-dev@…／ZM／web，不分大小写）只在 level=human 时算；
-    · 其他写法一律不算本人（认不出就不当本人，宁可不保护也不乱保）。没写提交人：level=human 算（旧事件），其他不算。"""
-    from ..owner_ids import member_codes, anon_ids, owner_bys
-    own_m, own_a, own_b = member_codes(), anon_ids(), owner_bys()
-    toks = [t.strip() for k in ("submitted_by", "by") for t in str(r.get(k) or "").split("、") if t.strip()]
-    human = r.get("level") == "human"
-    if not toks:
-        return human
-
-    def _own(t: str) -> bool:
-        tl = t.lower()
-        if tl.startswith("member:"):
-            return t.split(":", 1)[1] in own_m or t in own_b
-        if tl.startswith("anon:"):
-            h = tl.split(":", 1)[1]
-            return bool(h) and any(a.startswith(h) or h.startswith(a[:8]) for a in own_a)
-        if t in own_b or t in own_m or any(tl and (a.startswith(tl) or tl.startswith(a[:8])) for a in own_a if len(tl) >= 8):
-            return True
-        return human and any(tl == w or (w.endswith("@") and tl.startswith(w)) or tl.startswith(w + "@") or tl.startswith(w + "-") for w in _INTERNAL_WRITERS)
-    return all(_own(t) for t in toks)
+    """换包无字保护要不要认这条裁定：取「本人＋内部写入者」（answerer.is_own_or_internal；GM3＋GM4 12-28）。关卡『两次认不出』只取本人，用 answerer.is_own。"""
+    from ..answerer import is_own_or_internal
+    return is_own_or_internal(r)
 
 
 def load_human(book: str) -> dict[str, str] | None:
