@@ -243,3 +243,13 @@ def test_internal_cluster_needs_trace_list_and_zhengye_narrowed():
         A._tiers().pop("evt_trace_test", None)
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页别的字样"}}) == 1   # 只写「整页」不命中
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页确认"}}) == 2
+
+
+def test_cv0_variant_click_trace_tiers():
+    t = A._tiers()
+    e2 = "evt_cf_349ff9a8d29bbb7b77a4"      # 随整簇一次点选（CV0/variant-clicks-1224，内部代写，追到原票）
+    e1 = "evt_cf_02e8187b61c3510a550d"      # 本格单独改
+    assert t[e2] == 2 and t[e1] == 1
+    assert A.own_tier({"id": e2, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 2
+    assert A.own_tier({"id": e1, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 1
+    assert A.own_tier({"id": "evt_cf_unknown", "level": "human", "submitted_by": "CV0/variant-clicks-1224", "extra": {"source": "cf-variant-clicks"}}) == 0
