@@ -238,7 +238,14 @@ def regenerate(d: Path = _DIR, reg: Path = REGISTRY_F) -> tuple[list[list[str]],
     return [[r.get(h, "") for h in HEADER] for r in out], list(HEADER)
 
 
-if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry（保留机制行与扩列）
+if __name__ == "__main__" and "--parity" in __import__("sys").argv:      # 只对账不写：python -m guji_manager.account_registry --parity（现行登记表与旧三份名单的差；有差退出码 1）
+    _p = parity()
+    print({k: (v if isinstance(v, int) else len(v)) for k, v in _p.items()})
+    for _k in ("页_只在旧", "页_只在新", "u_只在旧", "u_只在新"):
+        for _x in _p[_k]:
+            print(_k, *_x, sep="\t")
+    raise SystemExit(1 if any(_p[k] for k in ("页_只在旧", "页_只在新", "u_只在旧", "u_只在新")) else 0)
+elif __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry（保留机制行与扩列）
     _r, _h = regenerate()
     REGISTRY_F.write_text("\n".join("\t".join(x) for x in [_h] + _r) + "\n", encoding="utf-8")
     print(f"账校准登记表已重生成：{len(_r)} 行")
