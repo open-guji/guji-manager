@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+from datetime import date
 from pathlib import Path
 from typing import Callable
 
@@ -335,6 +336,13 @@ def release_probe(bv: BookView, a: str, b: str) -> dict:
 
 # ---------------------------------------------------------------- 一对字
 
+def provisional_expiry() -> dict[str, dict]:
+    """暂归一兜底表逐组的到期登记 {组 id: {to, by, basis, expires, …}}（cv ``config/provisional_expiry.json``）；旧 cv 没这个文件 → 空。"""
+    from ._cv import near_registry_mod
+    f = Path(near_registry_mod.REPO) / "config" / "provisional_expiry.json"
+    return (json.loads(f.read_text(encoding="utf-8")).get("groups") or {}) if f.is_file() else {}
+
+
 def clf_power(clf: dict, pk: str, top: str) -> str:
     """字形首位是 ``top`` 时，按对分类器凭 ``pk`` 这一对能做到哪步（同 cv ``pair_clf.decide`` 的定字条件）：
     ``改``＝可以改成另一字，``认``＝只能确认首位（首位还牵着别的对，别的对给不出这另一字），空串＝只留证据、不定字。"""
@@ -375,9 +383,13 @@ def resolve(bv: BookView, a: str, b: str) -> dict:
                "near_methods": _near_methods(bv, g), "provisional": None}
         if pv is not None:
             skip = g in (bv.admit.group_flow_provisional_skip or ())
-            rec["provisional"] = {"to": pv.to, "active": not skip, "note": "暂归一，没有到期日"}
+            reg = provisional_expiry().get(g) or {}
+            due = reg.get("expires")
+            rec["provisional"] = {"to": pv.to, "active": not skip, "expires": due, "by": reg.get("by"), "basis": reg.get("basis"),
+                                  "overdue": bool(due) and due < date.today().isoformat()}
             if not skip:
-                warn.append(f"{g} 组暂时统一放成「{pv.to}」，没写到期日")
+                if rec["provisional"]["overdue"]:
+                    warn.append(f"{g} 组暂时统一放成「{pv.to}」已于 {due} 到期：该复核（续期、拆组或转真归一）")
         c = rec["context"]
         if c.get("used"):
             if c["llm_wanted"] and not c["book_prompt"]:
@@ -438,7 +450,7 @@ def verdict(r: dict) -> str:
     if r["codepoint"]["merged"]:
         return f"本书统一写成「{r['codepoint']['to']}」，不必区分"
     pv = next((g["provisional"] for g in r["by_group"].values() if g["provisional"] and g["provisional"]["active"]), None)
-    tail = f"（暂时统一放成「{pv['to']}」）" if pv else ""
+    tail = f"（暂时统一放成「{pv['to']}」{'，' + pv['expires'] + ' 到期' if pv.get('expires') else ''}）" if pv else ""
     when = _when(r["release"]["cells"] if r["release"]["group"] else r["release"]["two"]) or "文意不放，留待审"
     head = ("只按文意判" if r["mixed"] and r["mixed"]["value"] == "mixed" else
             "按刻的是哪个形写" if r["relation"]["value"] == "同字异体" else "先看字形")

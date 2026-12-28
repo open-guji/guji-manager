@@ -81,6 +81,9 @@ def near_text(r: dict) -> list[str]:
         L.append(f"  组 {g}（{x['type']}）")
         L += [f"    {n}　{v['value']}　←{v['from']}" for n, v in x["handling"].items() if v["value"] not in (None, [], ())]
         L.append(f"    第四步字组流程　{'进' if x['group_flow']['value'] else '不进'}　←{x['group_flow']['from']}")
+        if x["provisional"] and x["provisional"]["active"]:
+            v = x["provisional"]
+            L.append(f"    暂归一　拆不开时放成「{v['to']}」　" + (f"{v['expires']} 到期{'（已过期）' if v['overdue'] else ''}　←{v['by']}：{v['basis']}" if v["expires"] else "没登记到期日"))
         c = x["context"]
         if c.get("used"):
             L.append(f"    文意　小模型：{c['small_model'] or '无'}；大模型在线问：{'开' if c['llm'] else '不问'}")

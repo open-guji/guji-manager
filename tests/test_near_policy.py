@@ -281,3 +281,20 @@ def test_total_entry_does_not_force_workspace():
     cli_policy.add_parser(ap.add_subparsers())
     p = ap._subparsers._group_actions[0].choices["policy"]
     assert not any(a.dest == "book" for a in p._actions)
+
+
+def test_provisional_expiry_shown_and_only_overdue_warns(book, monkeypatch):
+    for due, late in (("2999-01-01", False), ("2020-01-01", True), (None, False)):
+        monkeypatch.setattr(NP, "provisional_expiry", lambda due=due: {"ji": {"expires": due, "by": "某人", "basis": "某依据"}} if due else {})
+        r = NP.resolve(book, "即", "卽")
+        pv = r["by_group"]["ji"]["provisional"]
+        assert pv["active"] and pv["expires"] == due and pv["overdue"] is late
+        assert any("到期" in w for w in r["warnings"]) is late
+        text = "\n".join(cli_policy.near_text(r))
+        assert (f"{due} 到期" if due else "没登记到期日") in text
+
+
+def test_provisional_expiry_missing_file_is_empty(tmp_path, monkeypatch):
+    from guji_manager._cv import near_registry_mod
+    monkeypatch.setattr(near_registry_mod, "REPO", tmp_path)
+    assert NP.provisional_expiry() == {}
