@@ -102,7 +102,7 @@ def plan_restamp_stale(store, ledger_lines: list[dict], pages: set[int] | None =
     uidsync 等别的来由不动）；③ u 在现行行里，且现行格号＝条目格号（卡已挪到 u 现在的格）；④ 这个 u 在旧行、现行行里都有框且 IoU≥0.5。
     任一条读不出或不满足就不换，列进 skip（带原因）。→ (写入清单 [(条目, 新戳)], skip [(条目, 原因)])。纯函数，不写任何东西。"""
     from ..land_stop import _col_map, _col_shift_ok, _iou, _row_cell
-    from ..review.item_frame import web_sha
+    from ..web_sha import web_sha
     from ..review.pending_items import norm_cell
     by_pg: dict[int, list[dict]] = {}
     for d in ledger_lines or []:
