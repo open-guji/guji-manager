@@ -384,6 +384,59 @@ def plan_by_admission(book: str, pages, admitted: dict[str, str], led, source: s
     return cm, notes, unproven
 
 
+def plan_bbox_backfill(book: str, pages, admitted: dict[str, str], led, products: str | Path, iou_same: float = 0.9) -> tuple[list[dict], list[dict]]:
+    """旧实例补页图框（instances.bbox，空的）：只补证明得了的，证明不了的保持空、不猜（0.8.208，CV3 口径＝cell_shrink 的 bbox_page）。
+
+    证明链：①入库时刻之前账里该格的 u（同 plan_by_admission）；②这个 u 现在所在的格 new；③入库时账行里该格的框 box_T 与现行账行里 new 的框 IoU≥iou_same
+    （页图没换：框没变）；④现行 main 包（`products`，本册产物根）里 new 的 bbox_page 读得到。四步都过才给框；
+    入库时账里没这格、u 已退役、框变了（换过图）、产物读不到都列 unproven 并写原因。→ (补框清单[{key,new,u,bbox}], unproven[{key,why}])。写库归 CV3，这里只算。"""
+    from ..cell_box_gate import pack_box
+    from ..uid.ledger import is_view
+    cur = led.current()
+    inv: dict[int, str] = {}
+    for k, u in cur.items():
+        inv.setdefault(int(u), k)
+    by_page: dict[int, list] = {}
+    for d in led.lines:
+        if not is_view(d) and d.get("page") is not None:
+            by_page.setdefault(int(d["page"]), []).append(d)
+    ok: list[dict] = []
+    unp: list[dict] = []
+    for key, at in sorted(admitted.items()):
+        pc = parse_cell(key)
+        if pc is None or pc[0] != book or pc[1] not in set(pages):
+            continue
+        t = _ts(at)
+        rows = [d for d in by_page.get(pc[1], []) if _ts(d.get("ts")) is not None]
+        before = [d for d in rows if t is not None and _ts(d["ts"]) <= t and key in (d.get("map") or {})]
+        if t is None or not before:
+            unp.append({"key": key, "why": "入库时刻之前账里没有这格的行"})
+            continue
+        row_t = max(before, key=lambda d: _ts(d["ts"]))
+        u = int(row_t["map"][key])
+        new = inv.get(u)
+        if new is None:
+            unp.append({"key": key, "u": u, "why": f"u{u} 现在不在现行账里"})
+            continue
+        nc = parse_cell(new)
+        box_t = (row_t.get("boxes") or {}).get(key)
+        cur_row = led.page(nc[1]) or {}
+        box_n = (cur_row.get("boxes") or {}).get(new)
+        if not box_t or not box_n:
+            unp.append({"key": key, "u": u, "why": "账行没记框，认不了页图换没换"})
+            continue
+        from ..land_stop import _iou
+        if _iou(box_t, box_n) < iou_same:
+            unp.append({"key": key, "u": u, "why": f"入库时框与现行框 IoU {_iou(box_t, box_n):.2f}＜{iou_same}（页图换过）"})
+            continue
+        bb = pack_box(products, nc[1], nc[2], nc[3], nc[4])
+        if not bb:
+            unp.append({"key": key, "u": u, "why": f"现行产物读不到 {new} 的 bbox_page"})
+            continue
+        ok.append({"key": key, "new": new, "u": u, "bbox": [float(x) for x in bb], "at": at})
+    return ok, unp
+
+
 def is_shift_table(path: str | Path) -> bool:
     """表头像 A22 局部改号表（有 `册`、`页`、`列`、没有 `类别`）。"""
     p = Path(path)

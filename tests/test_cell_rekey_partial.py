@@ -206,3 +206,19 @@ def test_plan_by_admission_time_finds_u_then_current_cell(tmp_path):
     assert {x["key"] for x in unp} == {"14:77:1:5", "14:77:1:6"}                          # 1:5 的 u12 已不在现行账；1:6 入库前账里没这格
     early = {"14:77:1:3": "2026-12-01T00:00:00+00:00"}
     assert ck.plan_by_admission("14", {77}, early, led)[2][0]["why"].startswith("入库时刻之前")
+
+
+def test_plan_bbox_backfill_only_proven(tmp_path, monkeypatch):
+    """旧实例补页图框：u 推得出、页图没换（框 IoU≥0.9）、产物读得到才给框；框变了／u 已退役／产物读不到都保持空并写原因。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    import guji_manager.cell_box_gate as cb
+    b = [100, 100, 20, 20]
+    l1 = make_line("14", 77, "s1", {"14:77:1:3": 10, "14:77:1:4": 11, "14:77:1:5": 12}, boxes={"14:77:1:3": b, "14:77:1:4": b, "14:77:1:5": b}); l1["ts"] = "2026-12-12T10:00:00Z"
+    l2 = make_line("14", 77, "s2", {"14:77:2:4": 10, "14:77:1:4": 11}, boxes={"14:77:2:4": b, "14:77:1:4": [300, 300, 20, 20]}); l2["ts"] = "2026-12-28T10:00:00Z"
+    led = Ledger("14", tmp_path, [l1, l2])
+    monkeypatch.setattr(cb, "pack_box", lambda root, page, col, slot, sub="": [1.0, 2.0, 3.0, 4.0] if (col, slot) == (2, 4) else None)
+    at = "2026-12-14T23:00:00+00:00"
+    ok, unp = ck.plan_bbox_backfill("14", {77}, {"14:77:1:3": at, "14:77:1:4": at, "14:77:1:5": at}, led, tmp_path)
+    assert [(x["key"], x["new"], x["bbox"]) for x in ok] == [("14:77:1:3", "14:77:2:4", [1.0, 2.0, 3.0, 4.0])]
+    why = {x["key"]: x["why"] for x in unp}
+    assert "页图换过" in why["14:77:1:4"] and "不在现行账" in why["14:77:1:5"]

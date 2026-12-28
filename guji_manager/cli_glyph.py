@@ -393,6 +393,15 @@ def cmd_rekey_cells(args) -> None:
         finally:
             _c.close()
         _pgs = {int(x) for x in args.by_admission_pages.replace("，", ",").split(",") if x.strip()}
+        if getattr(args, "bbox_plan", ""):
+            if not args.products:
+                print("✗ --bbox-plan 要给 --products <本册产物根>", file=sys.stderr)
+                sys.exit(2)
+            _ok, _unp2 = ck.plan_bbox_backfill(args.shift_book, _pgs, _adm, _PG.load_local_ledger(args.shift_book), args.products)
+            Path(args.bbox_plan).write_text("键\t现行格\tu\t入库时间\tbbox_page\n" + "".join(f"{x['key']}\t{x['new']}\t{x['u']}\t{x['at']}\t{x['bbox']}\n" for x in _ok), encoding="utf-8")
+            Path(args.bbox_plan + ".unproven.tsv").write_text("键\tu\t原因\n" + "".join(f"{x['key']}\t{x.get('u','')}\t{x['why']}\n" for x in _unp2), encoding="utf-8")
+            print(f"旧实例补框（只算不写）：能补 {len(_ok)} 个、证明不了 {len(_unp2)} 个（保持空）")
+            sys.exit(0)
         cm, _notes, _unp = ck.plan_by_admission(args.shift_book, _pgs, _adm, _PG.load_local_ledger(args.shift_book), source="by-admission")
         print(f"按入库时间认 u：要改 {len(cm.move)} 个实例（改列 {len(cm.col_changed)}），证明不了 {len(_unp)} 个")
         for _x in _unp[:20]:
@@ -583,6 +592,8 @@ def add_parser(sub) -> None:
     p.add_argument("--by-admission-pages", default="", help="glyph-db：按入库时间认实例属于哪个 u 再改到它现在的格（不用表），只处理这些页（例 77,197）；搭配 --shift-book、先 --dry-run")
     p.add_argument("--rekey-note", default=None, help="glyph-db：改键批次名，写进 evictions 与幂等判断（缺省 siku-qiefen-v2；局部改号表缺省 raise-box-1076，与换图源那次分开判「改过没」）")
     p.add_argument("--allow-ambiguous-pages", default="", help="页偏移表：旧格先后被两个 u 用过的页（歧义）：人工点名后还要实例自带框证明（对目标 u 行 IoU≥0.5、对现占用者<0.5）才写；实例无框只列单子。例 77,197")
+    p.add_argument("--bbox-plan", default="", help="glyph-db：旧实例补页图框清单（只算不写）：配 --by-admission-pages、--products <本册产物根>、--shift-book；写入 TSV 路径，证明不了的列在 .unproven.tsv")
+    p.add_argument("--products", default=None, help="--bbox-plan：本册现行 main 包产物根（guji products pack fetch 取的 <根>/<册>）")
     p.add_argument("--shift-book", default=None, help="--map 是 A22 局部改号表（册 页 列 旧格 sub 新格）时：只改这一册（一册一次，表里没列的格不动）")
     p.add_argument("files", nargs="*", help="json／jsonl／ids-bank：要改的文件（原地改）")
     p.add_argument("-w", "--workspace", default=None, help="glyph-db／verify：工作区（取它的 glyph.db）")
