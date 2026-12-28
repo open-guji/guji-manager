@@ -122,6 +122,24 @@ def require_book_config(ws: str, state: Path) -> str:
     return cd
 
 
+def ai_blocked_rows(ws: str, ts: str, r: dict) -> list[dict]:
+    """GM2 0.8.198「AI 缺省不改书文现字」的实际影响（总管 12-28）：书文是真字、现行 AI 放行字和它不同、无人裁（compare 的 diff_* 类，不含已撤／错位／暂不落批）＝被挡下的格。
+    AI_OVERWRITE_BLOCKED_N＝被挡格数；AI_OVERWRITE_BLOCKED_NO_CARD_N＝其中同格没有开着的待审卡（应为 0：挡了就要挂卡，卡由 0.8.199 的 ai_ow_cards 开）。"""
+    from guji_manager import land_web as LW
+    cells = [(v, g) for v, o in (r.get("vols") or {}).items() for g in o.get("gaps", [])
+             if str(g.get("why", "")).startswith("diff_") and not str(g["why"]).endswith(("revoked", "held_batch", "pos_mismatch"))]
+    nocard = []
+    if cells:
+        db = LW._d1()
+        cards = LW.open_cards(db, r.get("ws") or ws, [g["u"] for _, g in cells])
+        nocard = [(v, g) for v, g in cells if (LW._vnorm(v), g["u"]) not in cards and (v, g["u"]) not in cards]
+    by = collections.Counter(v for v, _ in cells)
+    tot = max(sum(o.get("ai_cells", 0) for o in (r.get("vols") or {}).values()), 1)
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OVERWRITE_BLOCKED_N", len(cells), tot, "all", "count", {"by_vol": dict(by.most_common(30))}),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OVERWRITE_BLOCKED_NO_CARD_N", len(nocard), tot, "all", "count",
+                    {"cells": [[v, g["u"], g["cell_key"], g["ai"], g["text"]] for v, g in nocard[:100]]})]
+
+
 def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
     from guji_manager.decision_ai_gap import compare
@@ -130,10 +148,11 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     cfg = require_book_config(ws, Path(a.state_dir))
     no_books = not any(Path(cfg).glob("books/*.yaml"))        # 册 yaml 没拉到：码位表缺各册那层，用户裁定被盖的比对会把 戶/戸 这类当成被改（12-27 全唐文 75 条假报）
     r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
+    blocked = ai_blocked_rows(ws, ts, r)
     r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
-    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
+    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats) + blocked
     del r
     try:
         out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None), cfg)
