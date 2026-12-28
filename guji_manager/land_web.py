@@ -1727,7 +1727,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             machine=pack_machine_char(ws, _vn, _ak, _au),
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
                                             basis_note=(_pjd.get("basis_note") or _pjd.get("basis")), landed_only=bool(_pjd.get("landed_only")),
-                                            ow_ev=_pjd,
+                                            ow_ev=_pjd, cand=_pjd.get("cand"),
                                             cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
                 if _nod and not _why_ow:

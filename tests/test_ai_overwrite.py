@@ -468,3 +468,15 @@ def test_held_cells_are_listed_not_dropped():
     plan = C.plan_edits(char, want, None, None, book="zzz")
     assert {x[0] for x in plan["ai_keep"]} >= {"1:1:1", "1:1:4"}               # 现字≠AI 字：留现字，列在待审单里
     assert sum(len(v) for v in plan.values()) == len(want)                     # 账平：一格不丢
+
+
+def test_fill_blank_variant_in_candidates_not_released_by_machine_same_or_measure():
+    """补 □ 时，同义异体对藏在候选（cand）里、不是整理本字／机器首选，也不能凭「机器首选同字」「机器测量」放行（GM3 12-28，清理线报的缺口）。"""
+    # 候选里有登记异体「搖」，AI 字「摇」，机器首选＝摇：机器首选同字不放
+    assert "同义异体" in H.ai_overwrite_hold("□", "摇", "carved_form", machine="摇", basis_class="机器首选同字", cand="摇搖")
+    assert "候选" in H.ai_overwrite_hold("□", "摇", "carved_form", machine="摇", basis_class="机器首选同字", cand="摇搖")
+    assert "同义异体" in H.ai_overwrite_hold("□", "摇", "wenyi", basis_class="机器测量", cand="摇搖")
+    # 候选里没有异体对：照旧
+    assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "wenyi", machine="摇", basis_class="机器首选同字", cand="摇子") or "")
+    # 用户定口径（附出处）仍可放同义异体
+    assert H.ai_overwrite_hold("□", "摇", "wenyi", basis_class="用户定口径", basis_note="用户 12-24 cmsg_ab12", cand="摇搖") is None
