@@ -121,8 +121,8 @@ def supplement_code(basis_class: str) -> str:
     return table()["补依据_basis_class映射"][basis_class]
 
 
-PAIR_KINDS = ("形近异义", "同义异体", "混用", "无异字", "其他")
-_RANK = ("混用", "同义异体", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
+PAIR_KINDS = ("形近异义", "同义异体", "通假", "混用", "无异字", "其他")
+_RANK = ("混用", "同义异体", "通假", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
 
 
 @lru_cache(maxsize=1)
@@ -137,41 +137,45 @@ def _registry_pairs() -> frozenset:
     return frozenset(out)
 
 
-CAND_DELTA = 0.01      # 候选分数与决定字分数相差在此以内才算「有竞争」（GM2 12-28 回放：前 4 全算过拦 12–13%，δ=0.01 约 1%）
-CAND_TOP = 2           # 没有分数时只看候选排前几位
+CAND_DELTA = 0.01      # 候选分数与决定字分数相差在此以内才算「有竞争」（GM2 12-28 回放：前 4 全算过拦 12–13%；δ=0.01 约 1–3%）
 
 
 def relevant_cands(shape: str, cand, scores: dict | None = None) -> str:
-    """候选里哪些异字算「有竞争」：有分数（``cand_scores``＝{字:分数}）→ 分数 ≥ 决定字分数−δ 的；没有分数 → 候选排前 2 位。
-    补 □ 的同义异体拦和 ref_same 的 pair_kind **共用这一条**，两处不分叉（总管／GM2 12-28）。整理本字、机器首选不走这里（它们本来就是依据字）。"""
+    """候选里哪些异字算「有竞争」：要有 ``cand_scores``（{字:分数}），分数 ≥ 决定字分数−δ 才算；没有分数一律不算（调用方另行处理「缺分数」，
+    不用前 N 位兜底：GM2 回放前 2 位多拦 6–8%、测不出收益）。只给 ref_same／machine_same 的 pair_kind 用；整理本字、机器首选不走这里。
+    （补 □ 的候选异体拦 12-28 撤回：数据上只见代价不见收益，GM2 回放脉经多拦 21 格全对。）"""
     cand = cand if isinstance(cand, str) else "".join(cand or "")
-    if isinstance(scores, dict) and scores and shape in scores:
+    if isinstance(scores, dict) and shape in scores:
         try:
             t = float(scores[shape]) - CAND_DELTA
             return "".join(c for c in cand if c != shape and c in scores and float(scores[c]) >= t)
         except (TypeError, ValueError):
             pass
-    return "".join(c for c in cand[:CAND_TOP] if c != shape)
+    return ""
 
 
 def pair_kind(shape: str, cands) -> str:
     """放行字 shape 对其余候选字（cands：字符串或可迭代，含整理本字／机器首选）的字对类型：写入端算、闸按登记表复算。
-    混用＝混用字组（近义混用，只按文意）；同义异体＝登记表 class=same；形近异义＝登记表里有、或易混对；其余有异字的＝其他；没有异字＝无异字。"""
+    混用＝混用字组（只按文意）；同义异体＝与异体闸同一判定 ``ai_hold.registered_variant(include_tongjia=False)``（cv 异体关系、登记表 variant、简繁、
+    cv 五对，GM2 12-28：只查 class=same 漏了 補𥙷、後后、還还、體体、熱热 等 19 格）；通假＝通假／异义表（被彼、薑姜…，不是同义异体，也**不放**：
+    按规矩留待审）；形近异义＝登记表里有或易混；其余有异字＝其他；没有异字＝无异字。"""
     import importlib        # 晚绑定：ai_hold 反过来 import 闸，直接 import 会成环（test_import_cycles）
-    EASY_CONFUSED_PAIRS = importlib.import_module("guji_manager.ai_hold").EASY_CONFUSED_PAIRS
-    from .near_pairs import _mixed, same_class_pairs
+    H = importlib.import_module("guji_manager.ai_hold")
+    from .near_pairs import _mixed, non_variant_pairs
     others = {c for c in (cands or "") if _one(c) and c != shape}
     if not others:
         return "无异字"
-    same, reg = same_class_pairs(), _registry_pairs()
+    tj, reg = non_variant_pairs(), _registry_pairs()
     kinds = set()
     for o in others:
         pr = frozenset((shape, o))
         if _mixed(pr):
             kinds.add("混用")
-        elif pr in same:
+        elif pr in tj:
+            kinds.add("通假")
+        elif H.registered_variant(shape, o, include_tongjia=False):
             kinds.add("同义异体")
-        elif pr in EASY_CONFUSED_PAIRS or pr in reg:
+        elif pr in H.EASY_CONFUSED_PAIRS or pr in reg:
             kinds.add("形近异义")
         else:
             kinds.add("其他")
@@ -182,6 +186,8 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     claimed = p.get("pair_kind")
     if claimed not in PAIR_KINDS:
         return f"{code} 要带 pair_kind（{'、'.join(PAIR_KINDS)}），现在是 {claimed!r}"
+    if any(c != ch for c in str(p.get("cand") or "")) and not isinstance(p.get("cand_scores"), dict):
+        return f"{code} 带了候选 cand 却没有 cand_scores（候选分数），核不了字对竞争，不放（补记要带前 4 候选分数）"
     pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores")) + str(ref or "") + str(mach or "")
     try:
         real = pair_kind(ch, pool)
@@ -189,6 +195,6 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
         return f"{code} 的字对类型核不了（登记表读不到：{type(e).__name__}），不放"
     if real != claimed:
         return f"{code} 的 pair_kind 自报「{claimed}」与登记表复算「{real}」不符"
-    if real in ("同义异体", "其他", "混用"):
-        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、其他类型要另有依据、混用字组按文意规则走）"
+    if real in ("同义异体", "通假", "其他", "混用"):
+        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、通假字留待审、其他类型要另有依据、混用字组按文意规则走）"
     return None

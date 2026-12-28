@@ -6,5 +6,5 @@
 - uid web-backfill --write 过写库锁（别人持锁退出码 75，只干跑不查）；直连库写入口登记 u_web_backfill 由「待定」改「已过锁」；test_write_window_retired 改查本仓文件不靠 import。
 - 写入闸：AI 级放行事件的 basis 要是登记过的类别（新 `config/ai_basis.json`＋`ai_basis.py`，check_event 加一处调用），ref／machine 载荷核值（单字、非占位、ref_same／machine_same 要等于放行字）；先「警告档」（只往 stderr 记、不拦，目标转拦日 2027-01-11（到期只升级告警，不自动转拦，由新版本改 mode）；提前转拦改 config/ai_basis.json 的 mode）。自由说明请放 basis_note／note。
 - ai_basis：登记 revert 代码（撤回事件带 revert_of／revert_reason）；ref_same／machine_same 加 pair_kind（写入端算、闸按登记表复算；只放形近异义／无异字）；land-web 点名落字写 basis=cell_file。
-- 补 □ 填字的同义异体拦：候选（cand）里的登记异体对也算（原只看整理本字／机器首选）；land-web 把 cand 传进 ai_overwrite_hold。
-- 补 □ 异体拦与 ref_same pair_kind 共用「有竞争候选」规则（ai_basis.relevant_cands）：有 cand_scores 只算分数在决定字 0.01 以内的，没有分数只看候选排前 2 位（GM2 回放：前 4 全算过拦 12–13%）。
+- ref_same／machine_same 的 pair_kind 只算分数在决定字 0.01 以内的候选异字，候选没分数（cand_scores）不放；补 □ 的候选异体拦撤回（GM2 回放：多拦全对、无收益）。
+- pair_kind 的「同义异体」并上异体闸同一判定 registered_variant(include_tongjia=False)（補𥙷／後后／還还／體体／熱热 原漏判成其他）；通假（被彼、薑姜）单列「通假」不放；补 □ 的候选异体拦撤回。
