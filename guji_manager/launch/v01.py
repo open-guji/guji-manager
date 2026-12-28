@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -168,6 +169,27 @@ def align_relief(products: Path, book: str, rows: list) -> int:
     return n
 
 
+def _u_map_skip_stacked(book: str, cells: Iterable[str]) -> dict[str, int]:
+    """同 `u_stamp.u_map`，但叠格在账里拆成 `.1`/`.2`（如康熙圆圈笔画数 `05:22:3:8` → `05:22:3:8.1`、`.2`）时，
+    跳过裸格号（不误抛 UidMissing，也不借用 .1 的 u）。其余缺号照旧抛 `UidMissing`。"""
+    from guji_manager.u_stamp import _cell_ref, _ledger, u_map
+    led = _ledger(book)
+    cur = led.current() if led is not None and led.exists else None
+    if cur is None:
+        return u_map(book, cells)
+    keep, skipped = [], 0
+    for c in cells:
+        bare = str(c).split(":", 1)[1] if str(c).count(":") == 3 else str(c)
+        full = f"{book}:{bare}"
+        if full not in cur and f"{full}.1" in cur:
+            skipped += 1
+            continue
+        keep.append(c)
+    if skipped:
+        print(f"ℹ {book}：{skipped} 个叠格在身份账里已拆成 .1/.2，跳过裸格号查 u", file=sys.stderr)
+    return u_map(book, keep, ref=_cell_ref())
+
+
 def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> dict:
     """首次导出 v0.1 时认中心库待审（GM2 12-24，总管令）：格上有开着的待审卡、又没有本人裁定的，一律出 □。
 
@@ -179,7 +201,6 @@ def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> di
     import glob
     from guji_manager.decisions_client import DecisionsClient
     from guji_manager.pending_stats import load_items
-    from guji_manager.u_stamp import u_map
     cards = load_items(text_id, text_id, {int(book)}, settled=True).get(f"{int(book):03d}", {}).get("cells", [])
     from guji_manager.products_io import decide_pages, layer as _layer
     files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
@@ -191,7 +212,7 @@ def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> di
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
-    ids = u_map(book, list(cells))
+    ids = _u_map_skip_stacked(book, list(cells))
     human_u, human_key = set(), set()
     dc = DecisionsClient()
     for level in ("human", "reader"):
@@ -364,7 +385,6 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     挂待审卡由调用方另做；书文是 □／空的格照旧出 □ 挂待审（GM2 12-26，CV0 补依据到期核查）。"""
     import glob
     from guji_manager.basis_class import valid_class
-    from guji_manager.u_stamp import u_map
     from guji_manager.products_io import decide_pages, layer as _layer
     files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     cells: dict[str, tuple[str, dict, dict]] = {}
@@ -375,7 +395,7 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
-    ids = umap if umap is not None else u_map(book, list(cells))
+    ids = umap if umap is not None else _u_map_skip_stacked(book, list(cells))
     key_of = {int(u): k for k, u in ids.items() if u is not None}
 
     def pull(level):
@@ -483,7 +503,6 @@ def human_gap(pack_char_by_u: dict, rows) -> list[tuple]:
 def human_not_in_pack(products: Path, book: str, text_id: str, out: Path, rows_human=None) -> list[tuple]:
     """读定字包里每格的 u 和字，和中心库本人／读者最新裁定对（``human_gap``）；写 ``human_not_in_pack.tsv``。读不到中心库抛错（不当没有）。"""
     from guji_manager.products_io import decide_pages, layer as _layer
-    from guji_manager.u_stamp import u_map
     cells: dict[str, str] = {}
     for fp in decide_pages(products, book):
         d = json.loads(Path(fp).read_text(encoding="utf-8"))
@@ -491,7 +510,7 @@ def human_not_in_pack(products: Path, book: str, text_id: str, out: Path, rows_h
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = x.get("char") if x.get("admit") is not False else "□"
-    um = u_map(book, list(cells))
+    um = _u_map_skip_stacked(book, list(cells))
     by_u = {int(u): cells[k] for k, u in um.items() if k in cells}
     if rows_human is None:
         from guji_manager.decisions_client import DecisionsClient
