@@ -261,9 +261,10 @@ def _human_for_reopen(a, ws, store, us: dict) -> dict:
     if not u_of:
         return {}
     try:
+        from ._cv import central_marker, workspace_root
         from .review.answers import central_wsid
         from .review.cands_human import human_chars_by_u
-        wsid = central_wsid(ws)
+        wsid = central_wsid(ws, marker=central_marker, root_fn=workspace_root)
         if not wsid:
             raise RuntimeError("认不出中心库工作区")
         return human_chars_by_u(wsid, u_of, getattr(a, "book", None))
@@ -284,10 +285,11 @@ def _prior_answers(a, ws, store, us: dict) -> dict:
     if not u_of:
         return {}
     try:
+        from ._cv import central_marker, workspace_root
         from .review.answers import central_wsid
         from .char_track import _http_query
         from .review.answers import answers_by_u, answered
-        wsid = central_wsid(ws)
+        wsid = central_wsid(ws, marker=central_marker, root_fn=workspace_root)
         if not wsid:
             raise RuntimeError("认不出中心库工作区")
         got = answers_by_u(wsid, a.book, u_of, lambda sql: _http_query(sql, []))
@@ -307,10 +309,11 @@ def _plain_add_settled(a, ws, us: dict) -> tuple[dict, set]:
     if not u_all:
         return {}, set()
     try:
+        from ._cv import central_marker, workspace_root
         from .review.answers import central_wsid
         from .char_track import _http_query
         from .review.answers import ai_settled_us, answers_by_u, answered
-        wsid = central_wsid(ws)
+        wsid = central_wsid(ws, marker=central_marker, root_fn=workspace_root)
         if not wsid:
             return {}, set()
         run = lambda sql: _http_query(sql, [])  # noqa: E731
@@ -352,10 +355,11 @@ def _restore_blocked(a, ws, store) -> str:
     if not cell_u:
         return ""
     try:
+        from ._cv import central_marker, workspace_root
         from .review.answers import central_wsid
         from .char_track import _http_query
         from .review.answers import answers_by_u, answered
-        wsid = central_wsid(ws)
+        wsid = central_wsid(ws, marker=central_marker, root_fn=workspace_root)
         if not wsid:
             raise RuntimeError("认不出中心库工作区")
         got = answers_by_u(wsid, a.book, sorted(set(cell_u.values())), lambda sql: _http_query(sql, []))
@@ -835,10 +839,11 @@ def _blank_resolve_block(a, ws, text_id: str, chapter: str, items: list[dict]) -
         return []
     sure: set = set()
     try:
+        from ._cv import central_marker, workspace_root
         from .review.answers import central_wsid
         from .char_track import _http_query
         from .review.answers import answers_by_u
-        wsid = central_wsid(ws)
+        wsid = central_wsid(ws, marker=central_marker, root_fn=workspace_root)
         us = sorted({int(it["u"]) for it in hit if it.get("u") is not None})
         if wsid and us:
             got = answers_by_u(wsid, getattr(a, "book", None) or chapter, us, lambda sql: _http_query(sql, []))
