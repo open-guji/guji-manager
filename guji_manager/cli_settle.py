@@ -48,6 +48,26 @@ def _vols_arg(v: str | None) -> set[str] | None:
     return {x.strip() for x in v.split(",") if x.strip()} if v else None
 
 
+def uid_paths_for_open_vols(data: Path, only_vols: set[str] | None = None) -> list[str]:
+    """有开着待审卡的册 → 要拉的身份账文件（册名各写法都列；不存在的前缀拉不到东西）。没开着卡的册不拉，大书省时间。"""
+    from .review import pending_items as P
+    from .review.settle_sync import pending_files
+    from .text_pack_gate import _vol_names
+    want = {v.lstrip("0") for v in only_vols} if only_vols is not None else None
+    vols: set[str] = set()
+    for f in pending_files(data):
+        ch = f.name.split(".", 1)[0]
+        if want is not None and ch.lstrip("0") not in want:
+            continue
+        try:
+            s = P.ItemStore.open(data, f.parent.name, ch)
+            if any(r.get("state") == "open" for r in s.items.values()):
+                vols.add(ch)
+        except Exception:  # noqa: BLE001 —— 条目读不了就当有开着卡，宁多拉
+            vols.add(ch)
+    return sorted({f"{UID}{n}.jsonl" for v in vols for n in _vol_names(v)})
+
+
 def _one(ws_dir: Path, a, conn) -> dict:
     from .datastore.workcopy import data_dir
     from .land import db_only
@@ -56,8 +76,12 @@ def _one(ws_dir: Path, a, conn) -> dict:
     ws = str((central_marker(ws_dir) or {}).get("ws") or "")
     if not ws:
         raise SystemExit(f"✗ {ws_dir} 不是中心库工作区（没有中心库标记）")
-    if a.pull and db_only(ws_dir, "pull", [PEND, UID]):
+    if a.pull and db_only(ws_dir, "pull", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db pull --only {PEND} 失败")
+    if a.pull:      # 身份账只拉有开着卡的册（text_pack_gate 用）；拉不到不在这里停，对应册真跑时按「u 未检」停
+        paths = uid_paths_for_open_vols(data_dir(ws_dir), _vols_arg(a.vol))
+        if paths and db_only(ws_dir, "pull", paths):
+            print(f"⚠ {ws_dir}：身份账拉取失败，有开着卡的册按「u 未检」停", file=sys.stderr)
     if a.apply:
         from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
         _write_lock_guard(ws_dir, "settle", False)
@@ -77,7 +101,7 @@ def _one(ws_dir: Path, a, conn) -> dict:
     if res.get("pack_held"):      # 书文没跟上现行 main 包的册（text_pack_gate）：卡留着，对上了下一趟自动补结；列在运行记录里
         print(f"⏸ {ws}: 书文与现行 main 包对不上或未检，本轮跳过 {len(res['pack_held'])} 册（{'、'.join(x['vol'] for x in res['pack_held'])}），共 {sum(x['n'] for x in res['pack_held'])} 张卡未结案", file=sys.stderr)
     if res.get("u_held"):         # 整册放行后 u 对不上的格逐格不结案（text_pack_gate），等 u 对上再补
-        print(f"⏸ {ws}: 书文 u 与身份账不同的格本轮不结案：" + "；".join(f"册{x['vol']} {x['n']} 张" for x in res["u_held"]), file=sys.stderr)
+        print(f"⏸ {ws}: 书文 u 与身份账不同的格本轮不结案：" + "；".join(f"册{x['vol']} {x['n']} 张{'（已停 %d 天）' % x['days'] if x.get('days', 0) >= 7 else ''}" for x in res["u_held"]), file=sys.stderr)
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):

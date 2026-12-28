@@ -917,3 +917,8 @@ def test_sync_workspace_holds_only_u_mismatch_cells_when_vol_passes(tmp_path, mo
     assert res["u_held"][0]["n"] == 1 and "1:1:1" in res["u_held"][0]["cells"]
     st = P.ItemStore.open(tmp_path, "tbk0000000", "046")
     assert st.items[a["id"]]["state"] == "open"                                       # 卡不丢
+
+
+def test_uid_paths_only_for_open_vols_empty(tmp_path):
+    from guji_manager import cli_settle as C
+    assert C.uid_paths_for_open_vols(tmp_path) == []          # 没有开着卡的册＝一个账文件也不拉
