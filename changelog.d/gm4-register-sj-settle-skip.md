@@ -1,0 +1,1 @@
+- 对账保护补登记（GM4 12-28，总管令）：史記 4 张 SJ 12-25 开的揚/楊 hard_pair 选定卡（pi_c82573f727a7、pi_cf5090d01f6e、pi_c2957cf82e2e、pi_23e8b8605952）登记进账校准登记表 EX-108～111（机制 settle_skip）；0cf2a1322 删 settle_skip_items.json 时漏迁。只让卡继续开着，随时可撤。
