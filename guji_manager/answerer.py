@@ -71,7 +71,7 @@ def _tiers() -> dict:
         if f.exists():
             for ln in f.read_text(encoding="utf-8").splitlines():
                 if ln and not ln.startswith("#"):
-                    p = ln.split("\t")
+                    p = ln.replace("{殿本ws}", "96mid1ogzk").split("\t")
                     if len(p) >= 2:
                         _TIERS[p[0]] = int(p[1])
                         if len(p) >= 3 and p[2] == "只有备注":
