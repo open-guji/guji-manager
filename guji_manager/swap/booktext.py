@@ -1684,6 +1684,24 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     """孤儿格清单（总管 12-22，汉书01线通则 4）：换包要删、而书文是真字的格（含单画字「一」、邻格有同字的、被并的），一格不删，全部列出。
     只有书文为 □／占位的格才允许删。左行单行小注假 a（账 why=jiazhu_left_solo）退役不算。"""
     out = []
+    # 页级核对（GM4 12-28 复核）：同字在新页的个数少于旧页就不自动认；认走的新格记进 used，一个新格只抵一个旧格（两个同字旧格并进同一新格，第二个停）
+    _oc_n: dict[tuple[str, str], int] = {}
+    _nc_n: dict[tuple[str, str], int] = {}
+    _ostr: dict[str, list[tuple[int, int, str]]] = {}
+    _nstr: dict[str, list[tuple[int, int, str]]] = {}
+    for r in rows:
+        mo_ = _CELL_RE.match(r.get("old") or "")
+        mn_ = _CELL_RE.match(r.get("new") or "")
+        if mo_ and r.get("oc"):
+            _oc_n[(mo_[1], r["oc"])] = _oc_n.get((mo_[1], r["oc"]), 0) + 1
+            _ostr.setdefault(mo_[1], []).append((int(mo_[2]), int(mo_[3]), r["oc"]))
+        if mn_ and r.get("nc"):
+            _nc_n[(mn_[1], r["nc"])] = _nc_n.get((mn_[1], r["nc"]), 0) + 1
+            _nstr.setdefault(mn_[1], []).append((int(mn_[2]), int(mn_[3]), r["nc"]))
+    used: set[tuple[str, int, int]] = set()
+
+    def _page_same(pg: str) -> bool:
+        return "".join(t[2] for t in sorted(_ostr.get(pg, []))) == "".join(t[2] for t in sorted(_nstr.get(pg, [])))
     pages = {m[1] for a, _x in _chars(new_char) if (m := _CELL_RE.match(a))} if new_char is not None else None
     # 一对一认挪位（GM2 12-28，协调者令）：同页、列差≤1、行差≤3（同 lost_chars 的窗口）里，新格上「新出现的这个字」（新增格，或旧格是别的字、新格改成它）
     # 一个新格只抵一个被删旧格；个数不够就停。常用字（之、一、人）附近总有同字，不能只看「附近出现过」。
@@ -1702,14 +1720,22 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
             continue          # 新包没有这一页＝整页不换，不删
         oc = r.get("oc")
         if oc and not all(ch in _NOT_TEXT for ch in oc):
-            if new_char is not None and mo and _moved_into(r, mo, new_char):
-                if moved is not None:
-                    moved.append(f"{r['old']}「{oc}」→{_new_addr(r, new_char)}")
-                continue
-            if _WINDOW_MOVE_AUTO and mo and len(oc) == 1 and (lst := avail.get((mo[1], oc))):
-                # 窗口内新出现同字的一对一认挪位：抽样看图前缺省关（协调者 12-28）；真丢为 0 再开
-                hit = next((c for c in lst if abs(c[0] - int(mo[2])) <= 1 and abs(c[1] - int(mo[3])) <= 3), None)
+            _cnt_ok = bool(mo) and _nc_n.get((mo[1], oc), 0) >= _oc_n.get((mo[1], oc), 0)
+            if new_char is not None and mo and _cnt_ok and _moved_into(r, mo, new_char):
+                _ta = _CELL_RE.match(_new_addr(r, new_char))
+                _tk = (_ta[1], int(_ta[2]), int(_ta[3])) if _ta else None
+                if _tk is None or _tk not in used:
+                    if _tk is not None:
+                        used.add(_tk)
+                    if moved is not None:
+                        moved.append(f"{r['old']}「{oc}」→{_new_addr(r, new_char)}")
+                    continue
+            if mo and _cnt_ok and len(oc) == 1 and (lst := avail.get((mo[1], oc))) and (_WINDOW_MOVE_AUTO or _page_same(mo[1])):
+                # 窗口内新出现同字的一对一认挪位：整页字序列前后完全相同才自动认；其余抽样看图真丢为 0 前不放（GM4／协调者 12-28）
+                hit = next((c for c in lst if abs(c[0] - int(mo[2])) <= 1 and abs(c[1] - int(mo[3])) <= 3
+                            and (mo[1], c[0], c[1]) not in used), None)
                 if hit is not None:
+                    used.add((mo[1], hit[0], hit[1]))
                     lst.remove(hit)
                     if moved is not None:
                         moved.append(f"{r['old']}「{oc}」→{mo[1]}:{hit[0]}:{hit[1]}（一对一）")
