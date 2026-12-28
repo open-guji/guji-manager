@@ -253,3 +253,7 @@ def test_cv0_variant_click_trace_tiers():
     assert A.own_tier({"id": e2, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 2
     assert A.own_tier({"id": e1, "level": "human", "submitted_by": "CV0/variant-clicks-1224"}) == 1
     assert A.own_tier({"id": "evt_cf_unknown", "level": "human", "submitted_by": "CV0/variant-clicks-1224", "extra": {"source": "cf-variant-clicks"}}) == 0
+
+
+def test_hs_cluster_batch_tier2_until_wyg_answers():
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "batch": "R-hs-cluster-1224", "extra": {}}) == 2
