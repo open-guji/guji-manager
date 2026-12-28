@@ -84,7 +84,7 @@ def test_non_figure_rows_on_real_text_are_lifted(monkeypatch, tmp_path):
     rows = {"01:119:1:1": {"reason": "not_text", "origin": "rule", "evidence": ["not_text"]},
             "01:119:1:2": {"reason": "not_text", "origin": "rule", "evidence": ["not_text"]},
             "01:5:1:1": {"reason": "damaged", "origin": "human", "evidence": ["damaged"]},
-            "01:6:1:1": {"reason": "crop_defect", "origin": "gate", "evidence": []}}
+            "01:6:1:1": {"reason": "crop_defect", "origin": "pipeline-suspect", "evidence": []}}
     _patch(monkeypatch, rows, [])
     tc = lambda k, u=None: ""
     tc.chars, tc.u_by_a = {"119:1:1": "欽", "119:1:2": "□", "5:1:1": "内", "6:1:1": "字"}, {"119:1:1": 6251, "5:1:1": 9}
@@ -92,7 +92,7 @@ def test_non_figure_rows_on_real_text_are_lifted(monkeypatch, tmp_path):
     by = {c["id"]: c for c in doc["cells"]}
     assert by["01:119:1:1"] == {"id": "01:119:1:1", "u": 6251, "why": "text_char_other"}
     assert by["01:5:1:1"]["why"] == "text_char_other"
-    assert "01:119:1:2" not in by and "01:6:1:1" not in by      # 书文是 □ 的、非人裁非规则来源的不放
+    assert "01:119:1:2" not in by and "01:6:1:1" not in by      # 书文是 □ 的、重放不排除的来源（pipeline-suspect）不放
 
 
 def test_blank_ok_table_wins_over_lift(monkeypatch, tmp_path):
@@ -107,3 +107,21 @@ def test_blank_ok_table_wins_over_lift(monkeypatch, tmp_path):
     doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, None), blank_ok={9853: "用户逐格看图判无字"})
     assert [c["id"] for c in doc["cells"]] == ["01:5:1:2"] and doc["allowed_blank"] == ["01:5:1:1"]
     assert "允许变空表" in L.summary(doc)
+
+
+def test_pipeline_gate_rows_lifted_and_pua_described_protected(monkeypatch, tmp_path):
+    """三国志 pipeline 来源 365 格版心等：不按来源挑；用户写了部件描述但书文是私用区组字的认不出也护住；老事件没 u 用书文现 u 补。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"13:99:1:1": {"reason": "not_text", "origin": "pipeline", "evidence": ["not_text"]},
+            "13:99:1:2": {"reason": "crop_defect", "origin": "gate", "evidence": []},
+            "13:99:1:3": {"reason": "crop_defect", "origin": "pipeline-suspect", "evidence": []},
+            "13:77:9:15": {"reason": "figure", "origin": "human", "evidence": ["figure", "unk=左王右旦"]}}
+    _patch(monkeypatch, rows, [NS(kind="confirm", payload={"v": "figure", "unk": "左王右旦"}, target=NS(key="13:77:9:15", anchor={}), ts="1", id="a", level="human", actor="user", seq=1)])
+    pua = chr(0x10C000)
+    tc = lambda k, u=None: pua
+    tc.chars, tc.u_by_a = {"99:1:1": "欽", "99:1:2": "定", "99:1:3": "四", "77:9:15": pua}, {"99:1:1": 1, "99:1:2": 2, "77:9:15": 12862}
+    doc = L.build_lift(ex, books=["13"], text_reader=lambda b: (tc, None), blank_ok={})
+    by = {c["id"]: c for c in doc["cells"]}
+    assert set(by) == {"13:99:1:1", "13:99:1:2", "13:77:9:15"}          # pipeline-suspect 重放不排除，不在内
+    assert by["13:77:9:15"] == {"id": "13:77:9:15", "u": 12862, "why": "pua_char"}

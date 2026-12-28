@@ -10,6 +10,7 @@
 - **开跑时现算，不是每晚文件**：重放、换包开跑前跑 `guji exclusion-lift --write`；cv 看名单摘要与生成时间，过旧或名单后来变了就停。
 - **按册＋u**：没有 u 的项（老事件无锚）cv 对不上，不猜格号、照旧排除，这里数出来单列让书线核（`no_u`）。
 - 读不到书文现字的格（`why=unreadable`）也放开：宁停不改，保留包里原字。
+- **限制**：gate／pipeline 来源行没有页图摘要（page_sha256），页图换过的册这份名单保护不到：换过图的册先不重放。账里对不上 u 的格 cv 停这一册（不照旧排除）。
 - 放开后 cv 照常走放行闸，不直接落字；有更晚字人裁的按人裁。
 """
 from __future__ import annotations
@@ -22,9 +23,18 @@ from pathlib import Path
 SCHEMA = 1
 
 
+#: 重放真按这些来源的行排除（与 cv `exclusion_lift.LIFT_ORIGINS` 同）：不按来源挑（三国志 pipeline 365 格版心，总管 12-28）。
+LIFT_ORIGINS = ("human", "rule", "gate", "pipeline")
+
+
+def _is_pua(ch: str) -> bool:
+    """私用区字（组字占位，如全唐文 007 u12862 U+10C000）：当真字护，不当占位。"""
+    return bool(ch) and any(0xE000 <= ord(c) <= 0xF8FF or 0xF0000 <= ord(c) <= 0x10FFFD for c in ch)
+
+
 def _books(ex: dict) -> list[str]:
     """名单里有人裁行或规则行的册（不只图片格：not_text／damaged／crop_defect 等任何原因，书文现为真字都不许静默变 □，CV0 2049、总管 12-28）。"""
-    return sorted({str(k).removeprefix("v2:").split(":")[0] for k, r in ex.items() if r.get("origin") in ("human", "rule") or r.get("reason") == "figure"})
+    return sorted({str(k).removeprefix("v2:").split(":")[0] for k, r in ex.items() if r.get("origin") in LIFT_ORIGINS or r.get("reason") == "figure"})
 
 
 def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
@@ -35,7 +45,7 @@ def _other_rows(ex: dict, book: str, have: set[str], tc) -> list[dict]:
     u_by_a = getattr(tc, "u_by_a", None) or {}
     out = []
     for k, r in ex.items():
-        if not k.startswith(f"{book}:") or r.get("origin") not in ("human", "rule") or r.get("reason") == "figure" or k in have:
+        if not k.startswith(f"{book}:") or r.get("origin") not in LIFT_ORIGINS or r.get("reason") == "figure" or k in have:
             continue
         ch = chars.get(k.split(":", 1)[1])
         if ch and _real_shape(ch):
@@ -64,10 +74,21 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
     allowed_blank: list[str] = []
     for book in books or _books(ex):
         tc, _err = reader(book)
-        skipped, u_out, why = [], {}, {}
-        figure_cells(book, str(path), log=log, sha_of=sha_of, text_char_of=tc, skipped=skipped, u_out=u_out, why_out=why)
+        skipped, u_out, why, described = [], {}, {}, []
+        figure_cells(book, str(path), log=log, sha_of=sha_of, text_char_of=tc, skipped=skipped, u_out=u_out, why_out=why, described=described)
+        u_by_a = getattr(tc, "u_by_a", None) or {}
+        for k in described:        # 用户写了部件描述的认不出：导出照用户的导，但书文现字是私用区组字（007 u12862）时重放、换包不许抹掉
+            try:
+                ch = tc(k, u_out.get(k))
+            except Exception:  # noqa: BLE001
+                ch = None
+            if ch and _is_pua(ch):
+                skipped.append(k)
+                why[k] = "pua_char"
         for k in skipped:
             u = u_out.get(k)
+            if u is None:                                       # 老事件没带 u：用该格现在书文里的 u（按格号），格号变过的拿不到就留 None，cv 会停这一册
+                u = u_by_a.get(k.split(":", 1)[1])
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
         cells.extend(_other_rows(ex, book, {c["id"] for c in cells}, tc))
         keep = [c for c in cells if c["u"] is None or c["u"] not in blank_ok]
