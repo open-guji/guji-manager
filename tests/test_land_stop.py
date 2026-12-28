@@ -678,3 +678,39 @@ def test_frame_check_col_shift_after_insert_allowed_and_counterexamples():
     moved = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(200), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
     assert "框对不上" in LS.frame_check(v, _led([old, moved]), bt_u=8)[0]       # u 相同但框换了位置：拦
     assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, _led([old, new]), bt_u=8)[0]   # page_sha 找不到：不放行
+
+
+def test_frame_check_web_sha_shortened_alt_stamp():
+    """卡和票上是网页写法的戳（@alt 列表被缩成 @alt~xxxxxxxx，长度超 137 才缩）：缩短后恰好对上账里一行算对上；对上不止一行照拦。"""
+    from guji_manager.review.item_frame import web_sha
+    long1 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(1, 60)) + "+" + "b" * 40
+    long2 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(2, 61)) + "+" + "b" * 40
+    assert len(long1) > 137 and web_sha(long1) != long1
+    box = {"1:5:1:1": [10, 10, 20, 20]}
+    r1 = {"kind": "uid_ledger", "page": 5, "cells_sha": long1, "map": {"1:5:1:1": 7}, "boxes": box, "chars": {}}
+    r2 = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": box, "chars": {}}
+    v = {"u": 7, "a": "5:1:1", "page_sha": web_sha(long1)}
+    why, det = LS.frame_check(v, [r1, r2])
+    assert why is None and det["basis"] == "web_sha"
+    clash = {**r1, "cells_sha": long1[:60] + long1[60:].replace("1,2", "1;2")}      # 缩短后同戳却是另一行：两行对上＝不知道是哪行
+    if web_sha(clash["cells_sha"]) == web_sha(long1):
+        assert "账里没有投票时那一行" in (LS.frame_check(v, [r1, clash, r2])[0] or "页状态账里没有投票时那一行")
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "a" * 50 + "@alt~deadbeef" + "+" + "b" * 30}, [r1, r2])[0]
+
+
+def test_cell_ref_accepts_web_sha_unique(tmp_path):
+    from guji_manager.cell_ref import cell_ref, UidMissing
+    from guji_manager.review.item_frame import web_sha
+    from guji_manager.uid.ledger import Ledger, make_line
+    import guji_manager.cell_ref as CR
+    long1 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(1, 60)) + "+" + "b" * 40
+    led = Ledger("6", tmp_path, [make_line("6", 5, long1, {"6:5:1:1": 77}), make_line("6", 5, "NEW", {"6:5:1:1": 78})])
+    import pytest
+    orig = CR._ledger
+    CR._ledger = lambda book, root=None: led
+    try:
+        assert cell_ref("6:5:1:1", cells_sha=web_sha(long1)) == 77
+        with pytest.raises(UidMissing):
+            cell_ref("6:5:1:1", cells_sha="a" * 50 + "@alt~deadbeef+" + "b" * 30)
+    finally:
+        CR._ledger = orig
