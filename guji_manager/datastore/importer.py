@@ -863,6 +863,13 @@ def _parent_groups(plans) -> tuple[dict, dict]:
         if tbl in FILE_TABLES:
             for r in plan.inserts + plan.updates:
                 reg_rows.setdefault((ws, r.src_path), []).append((tbl, r))
+    from .d1conn import CHUNK_STMTS, PARAM_BYTES
+
+    def n_stmts(rows: list) -> int:
+        """一段行写成几条语句（上界）：数据行按参数字节切、变更行（每行约 300 字节）同理，各加一条余量。"""
+        b = sum(size(r) for r in rows)
+        return 2 + (b // PARAM_BYTES + 1) + (len(rows) * 300 // PARAM_BYTES + 1)
+
     groups: dict[tuple, list] = {}
     consumed: dict[tuple, set] = {}
     for ws, tbl, plan, _ in plans:
@@ -875,6 +882,11 @@ def _parent_groups(plans) -> tuple[dict, dict]:
             regs = reg_rows.get((ws, path), [])
             if not regs or sum(size(r) for r in rows) + sum(size(r) for _, r in regs) > PIECE_BYTES:
                 continue
+            by_tt: dict[str, list] = {}
+            for t, r in regs:
+                by_tt.setdefault(t, []).append(r)
+            if n_stmts(rows) + sum(n_stmts(rr) for rr in by_tt.values()) > CHUNK_STMTS // 2:
+                continue                         # 语句数太多：一组超过 d1conn 的单批语句上限会整批报错，不配对（留余量取一半）
             g = [((ws, tbl), rows)]
             by_t: dict[str, list] = {}
             for t, r in regs:

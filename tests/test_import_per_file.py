@@ -109,3 +109,13 @@ def test_only_books_yaml_changed_still_paired():
     sf = I.Plan(updates=[_r("source_files", "books/1.yaml", 0)])
     pg, consumed = I._parent_groups([("w", "books", bk, []), ("w", "source_files", sf, [])])
     assert len(pg[("w", "books")]) == 1 and consumed[("w", "source_files")]
+
+
+def test_parent_pairing_skipped_when_too_many_statements(monkeypatch):
+    """字节没超、但语句数估计超过 d1conn 单批语句上限一半：不配对（归 unpaired，由每日检查兜底）。"""
+    from guji_manager.datastore import d1conn
+    monkeypatch.setattr(d1conn, "CHUNK_STMTS", 8)
+    bk = I.Plan(updates=[_r("books", "books/1.yaml", 0)])
+    sf = I.Plan(updates=[_r("source_files", "books/1.yaml", 0)])
+    pg, consumed = I._parent_groups([("w", "books", bk, []), ("w", "source_files", sf, [])])
+    assert pg == {} and consumed == {}
