@@ -278,6 +278,13 @@ def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(jobs)]
     ok = run_killing(cmd, env, WARM_TIMEOUT)
     if not ok or warm_incomplete(ws, book):
+        try:
+            fl = json.loads((Path(ws) / "cache" / book / "_warm_progress.json").read_text(encoding="utf-8")).get("failed") or {}
+        except (OSError, ValueError):
+            fl = {}
+        if fl:
+            print(f"  失败的页（共 {len(fl)} 页，前 10）：" + "；".join(f"p{k}：{v[:80]}" for k, v in list(fl.items())[:10]), file=sys.stderr)
+            print(f"  某页一直失败、看过决定先放着：把页号写进 cache/{book}/_warm_skip.txt（逗号分隔），再重跑；跳过的页字块之后现切，会慢。", file=sys.stderr)
         print(f"✗ {book} 缓存未齐：cache warm {'超过 %d 分钟没完，已终止' % (WARM_TIMEOUT // 60) if not ok else '没跑完'}。"
               f"已热的页已落盘，重跑同一条命令会接着热，不会从头来；land 在这里退出（码 3），不再另起一轮逐页渲染。", file=sys.stderr)
         raise WarmIncomplete(3)

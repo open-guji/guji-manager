@@ -130,6 +130,26 @@ def _save_progress(path, prog: dict) -> None:
     tmp.replace(path)
 
 
+SKIP_FILE = "_warm_skip.txt"
+
+
+def skip_pages(ctx) -> set[int]:
+    """人工要跳过的页（某页一直失败、人看过决定先放着）：``cache/<书>/_warm_skip.txt``（页号，逗号或换行分隔）＋环境变量 GUJI_WARM_SKIP_PAGES。
+    跳过的页记成「已处理」，land 不再因它退 3；这些页的字块之后现切（会慢）。"""
+    import os
+    import re
+    out: set[int] = set()
+    txt = os.environ.get("GUJI_WARM_SKIP_PAGES", "")
+    try:
+        txt += "," + (ctx.cache.root / ctx.book.id / SKIP_FILE).read_text(encoding="utf-8")
+    except OSError:
+        pass
+    for t in re.split(r"[,\s;，]+", txt):
+        if t.strip().isdigit():
+            out.add(int(t))
+    return out
+
+
 def warm(ctx, pipeline_id: str, pages: list[int], jobs: int, log=print) -> dict:
     """→ `{pages, patches, failed: {页: 错误}, skipped, seconds}`。`ctx` 是主进程的 `RunContext`。
     可续跑：每页渲完就把「页→当时缓存戳」记进 ``cache/<书>/_warm_progress.json``；被杀后重来，戳还对得上的页直接跳过。"""
@@ -140,10 +160,21 @@ def warm(ctx, pipeline_id: str, pages: list[int], jobs: int, log=print) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     prog = read_progress(path)
     done = {int(k): v for k, v in prog["done"].items()}
-    todo = [pg for pg in pages if done.get(pg) is None or done[pg] != ctx.cache_stamp(KIND, page_key(pg))]
-    skipped = len(pages) - len(todo)
-    prog = {"total": len(pages), "done": {str(pg): done[pg] for pg in pages if pg not in todo}}
+    try:                                   # 总数按整册记：只热一部分页（--pages 子集）时，进度不会被当成「整册已热完」
+        total = len(ctx.book.all_pages())
+    except Exception:  # noqa: BLE001
+        total = len(pages)
+    total = max(total, len(pages))
+    skip = skip_pages(ctx) & set(pages)
+    todo = [pg for pg in pages if pg not in skip and (done.get(pg) is None or done[pg] != ctx.cache_stamp(KIND, page_key(pg)))]
+    skipped = len(pages) - len(todo) - len(skip)
+    keep = {str(pg): v for pg, v in done.items() if pg not in pages or (pg not in todo and pg not in skip)}   # 子集以外的页原样保留
+    for pg in skip:
+        keep[str(pg)] = "skipped"
+    prog = {"total": total, "done": keep, "failed": {k: v for k, v in (prog.get("failed") or {}).items() if int(k) not in pages}}
     _save_progress(path, prog)
+    if skip:
+        log(f"guji cache warm：按人工跳过名单不热 {len(skip)} 页：{sorted(skip)[:10]}")
     if skipped:
         log(f"guji cache warm：上次已热 {skipped} 页，接着热剩下的 {len(todo)} 页")
     failed: dict[int, str] = {}
@@ -157,8 +188,11 @@ def warm(ctx, pipeline_id: str, pages: list[int], jobs: int, log=print) -> dict:
             n_total += n
             if err:
                 failed[pg] = err
+                prog["failed"][str(pg)] = err[:300]
+                _save_progress(path, prog)
             else:
                 prog["done"][str(pg)] = ctx.cache_stamp(KIND, page_key(pg)) or ""
+                prog["failed"].pop(str(pg), None)
                 _save_progress(path, prog)
             now = time.time()
             if i == len(todo) or now - last >= 30:
@@ -166,5 +200,5 @@ def warm(ctx, pipeline_id: str, pages: list[int], jobs: int, log=print) -> dict:
                 eta = (now - t0) / i * (len(todo) - i)
                 log(f"guji cache warm：{skipped + i}/{len(pages)} 页，{n_total} 个字块，已 {now - t0:.0f}s，约还要 {eta:.0f}s")
     _stamp_pass(ctx, pages, drop=False, skip=legacy)
-    return {"pages": len(pages), "patches": n_total, "failed": failed, "skipped": skipped,
+    return {"pages": len(pages), "patches": n_total, "failed": failed, "skipped": skipped, "manual_skip": sorted(skip),
             "seconds": round(time.time() - t0, 1)}
