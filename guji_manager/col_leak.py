@@ -582,7 +582,7 @@ def seg_defect_runs(cols: list[dict], thr: dict) -> list[dict]:
 
 
 def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody: dict[str, str] | None = None,
-               thr: dict | None = None, pages: set[int] | None = None) -> dict:
+               thr: dict | None = None, pages: set[int] | None = None, book_id: str | None = None) -> dict:
     """整册扫：返回
     {"uncovered_cols": [{页,列,原因,类型,墨}], "interior_zero_cols": [{页,列,原因,类型,左侧正文列}], "banxin_by_cut": [...],
      "checked_pages": n, "ink_pages": n, "mode": "warn"|"block"}。
@@ -660,7 +660,8 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
             _bd, _rs = _read(vol_dir / "border_detect" / f.name), _read(vol_dir / "row_segment" / f.name)
             if gate.get("expected_cols") and _bd and _rs:
                 out["col_miss_checked"] += 1
-                cm = CM.check_page(gate, _bd, _rs, np_asarray_orig(img), thr.get("col_miss"))
+                cm = CM.check_page(gate, _bd, _rs, np_asarray_orig(img), thr.get("col_miss"),
+                                   bt_cols=CM.book_text_cols(book_id, vol_dir.name, pg) if book_id else None)
                 if cm:
                     out["col_miss_pages"].append({"页": pg, "指纹": CM.page_fp(vol_dir, f.name), **cm})
         if img is not None:                       # 夹注列一格盖多行（只告警）

@@ -50,12 +50,15 @@ def page_fp(vol_dir: Path, name: str) -> str:
     return h.hexdigest()[:12]
 
 
-def check_page(gate: dict, bd_doc: dict | None, rs_doc: dict | None, gray, thr: dict | None = None) -> dict | None:
+def check_page(gate: dict, bd_doc: dict | None, rs_doc: dict | None, gray, thr: dict | None = None, bt_cols: int | None = None) -> dict | None:
     """→ None（不适用／没命中）或 {"类": "A"|"B", "版心列": n, "缺列x": [x0, x1], "墨": 带平均墨, "正文窗": n, "应有": n}。
     gray：原图灰度 ndarray（H×W）。列窗坐标 x0／x1 是离页右缘的距离（图上 x ＝ W−x）。"""
     import numpy as np
     t = {**DEFAULTS, **(thr or {})}
     exp = gate.get("expected_cols")
+    # 书文已齐（CV0 12-28 口径 2）：该页书文的非空列数给得出时，书文列 > 包里有格列（书文已补过该列），
+    # 或去掉版心后的书文正文列 ≥ 应有列数（本页正文齐全，图边墨迹是邻叶残列）→ 不算缺列。
+    # 书文列数由调用方按书文真源读（book_text_cols；读不到＝None，不排除）。
     if not exp or not bd_doc or not rs_doc or gray is None:
         return None
     lines = {l["col"]: l for l in (bd_doc.get("line_index") or bd_doc).get("lines") or [] if "col" in l}
@@ -96,6 +99,8 @@ def check_page(gate: dict, bd_doc: dict | None, rs_doc: dict | None, gray, thr: 
     if ban is None:
         return None
     body = [k for k in ids if k != ban and ncell.get(k, 0) > 0]
+    if bt_cols is not None and (bt_cols > len(full) or bt_cols - (1 if kind == "A" else 0) >= int(exp)):
+        return None
     if len(body) != int(exp) - 1 or len(body) < t["min_body_cols"]:
         return None
     ws = sorted(xr(k)[1] - xr(k)[0] for k in body)
@@ -148,3 +153,21 @@ def load_col_miss_waivers(path: Path | str | None = None) -> dict:
 def verdict_of(waivers: dict, book_id: str, vol: str, page: int, fp: str) -> str | None:
     """人看过叠框图登记的结论：'真'（真缺列，要修）／'假'（假报，放行）；没登记或指纹对不上（包换了）＝None（待看）。"""
     return ((waivers.get(book_id) or {}).get(f"{vol}:{page}:{fp}") or {}).get("verdict")
+
+
+def book_text_cols(book_id: str, vol: str, page: int, root: Path | str | None = None) -> int | None:
+    """书文里该页有字的列数（读 book-text 仓 Book/<id 末三位倒序>/<id>/default/<册>.char.json）。
+    根目录取参数或环境变量 GUJI_BOOK_TEXT（指到 book-text 仓里的 Book 目录）；没有、读不到都返回 None（不排除）。"""
+    import os
+    r = Path(root or os.environ.get("GUJI_BOOK_TEXT", ""))
+    if not str(r) or str(r) == ".":
+        return None
+    f = r / book_id[-3] / book_id[-2] / book_id[-1] / book_id / "default" / f"{vol}.char.json"
+    try:
+        pages = json.loads(f.read_text(encoding="utf-8"))["pages"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for p in pages:
+        if int(p.get("page", -1)) == int(page):
+            return sum(1 for c in p.get("columns", []) if c.get("cells"))
+    return None

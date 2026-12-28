@@ -72,3 +72,19 @@ def test_old_pack_without_row_segment_marks_col_miss_missing_not_zero(tmp_path):
     assert res["col_miss_checked"] == 0
     by = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("bk", "01", res, "2026-12-28T00:00:00Z")}
     assert by["COL_MISS_PAGES"]["value"] is None and by["COL_MISS_PAGES"]["quality"] == "MISSING"
+
+
+def test_book_text_complete_excludes_neighbor_leaf_fragment(tmp_path):
+    """书文该页列数已齐（≥应有，或比包里有格列多）→ 图边墨迹不是缺列，不报（CV0 12-28 口径 2）。"""
+    import json
+    bd, rs = _doc()
+    g = _gray()
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=None)          # 读不到书文：不排除
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=7)             # 书文也只有 7 列：真缺
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=8) is None     # 书文已有 8 列（补过）
+    f = tmp_path / "x" / "y" / "z" / "bkxyz" / "default"
+    f.mkdir(parents=True)
+    (f / "01.char.json").write_text(json.dumps({"pages": [{"page": 5, "columns": [{"cells": [1]}, {"cells": []}, {"cells": [1]}]}]}))
+    assert CM.book_text_cols("bkxyz", "01", 5, tmp_path) == 2
+    assert CM.book_text_cols("bkxyz", "01", 6, tmp_path) is None
+    assert CM.book_text_cols("bkxyz", "02", 5, tmp_path) is None
