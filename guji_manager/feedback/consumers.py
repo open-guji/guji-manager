@@ -138,6 +138,7 @@ class ConsumeResult:
                 **self._box_gate_dict(),
                 "frame_heavy": self.frame_heavy, "frame_heavy_keys": self.frame_heavy_keys, "revoked_hold": self.revoked_hold,
                 "errors": self.errors,
+                **({"held_stop": self.held_stop} if self.held_stop else {}),
                 **({"retry_ids": self.retry_ids} if self.retry_ids else {}),
                 **({"skip_ids": [list(x) for x in self.skip_ids]} if self.skip_ids else {}),
                 **({"reasons": self.reasons} if self.reasons else {}),
@@ -492,6 +493,7 @@ def glyphdb_admit(events, db_path: str | None = None,
         _ids = {id(e) for e, _d in _held}
         events = [(e, d) for e, d in events if id(e) not in _ids]
         res.held_stop += len(_held)
+        res.retry_ids.extend(e.id for e, _d in _held)      # 不记已消费，撤行后下一趟再做
     # 撤票（2026-10-26）：同一格人裁过几次以最后一次为准——后来判切坏／非字／破损的，库里更早的人裁刻例要撤。
     withdraws = [(e, d) for e, d in events
                  if (e.kind == "not_a_char" or (e.kind == "confirm" and e.payload.get("v") in _WITHDRAW_V))
@@ -1499,6 +1501,7 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
         p = e.payload or {}
         if _held_by_stop(e):                 # 停落名单／暂缓批命中：不写排除名单，计数报出，不标已处理（GM4 12-28）
             res.held_stop += 1
+            res.retry_ids.append(e.id)       # 不记已消费，撤行后下一趟再做
             continue
         if is_ai_negative(e):           # AI 判「不对」不进排除名单（否则格直接消失、不再进待审；CV4 12-21）
             continue

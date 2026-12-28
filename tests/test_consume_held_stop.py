@@ -39,3 +39,13 @@ def test_crop_exclude_unheld_still_writes(tmp_path, monkeypatch):
     monkeypatch.setattr("guji_manager.land_stop.check_by_u", lambda *a, **k: None)
     r = C.crop_exclude([(_ev(u=1, key="022:1:1:1", batch="H-other"), None)], dry_run=True)
     assert r.added == 1 and r.held_stop == 0
+
+
+def test_held_events_not_marked_consumed_and_reported(tmp_path, monkeypatch):
+    """命中的事件进 retry_ids（收单不记已消费），held_stop 出现在结果字典里；未命中的不进。"""
+    _ws(tmp_path, monkeypatch)
+    monkeypatch.setattr("guji_manager.account_registry.batch_holds", lambda *a, **k: set())
+    monkeypatch.setattr("guji_manager.land_stop.check_by_u", lambda ws, vol, u, addr=None: "在停落名单-u.tsv" if u == 24985 else None)
+    hit, ok = _ev(), _ev(u=1, key="022:1:1:1", batch="H-other")
+    r = C.crop_exclude([(hit, None), (ok, None)], dry_run=True)
+    assert r.retry_ids == [hit.id] and r.to_dict()["held_stop"] == 1 and r.added == 1
