@@ -36,6 +36,7 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
+    "consumed_but_differs": ("GM4L", "CONSUMED_BUT_DIFFERS_CELLS"),
     "blank_held": ("GM4L", "BLANK_HELD_NO_CARD"),
     "blank_ghost": ("GM4L", "BLANK_GHOST_NO_CARD"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
@@ -523,6 +524,9 @@ def text_vs_latest_human(bt, ws_list=None):
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+        # 标已落（consumed=1）而书文≠最新人裁：根因多是手改书文不留裁定事件（12-28 殿本 02 u21152）；GM2 land_gate 12-31 起强制拦，到时读回应降到 0
+        emit("consumed_but_differs", consumed_diff, "cells", dim={"ws": ws, "of_diff_cells": diff_n}, n=cmp_n, total=cmp_n, warn=0,
+             query="最新人裁行已标 consumed 而 book-text 现字≠它（含归一表、刻形字、待落与开卡格已剔除）")
         emit("anon_human_unlanded", anon_diff, "cells",
              dim={"ws": ws, "anon_cells_total": anon_n, "marked_consumed_but_differs": anon_marked,
                   "oldest_age_d": round((NOW - anon_oldest).total_seconds() / 86400, 1) if anon_oldest else None},
