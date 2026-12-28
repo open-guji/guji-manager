@@ -89,11 +89,24 @@ def _event_id(row: dict) -> str:
     return ""
 
 
+_CLUSTER_MARK = re.compile(r"cluster_judge|cluster_label|cluster-click|variant-click|cf-variant|human_cluster|按簇|整簇|簇C\d|整页|整组")
+
+
+def is_cluster_pick(row: dict) -> bool:
+    """整簇／整页／整组点选（按标记认，不按书、不按批名）：source／提交人里带 cluster_judge、sheldon_cluster_label、cluster-click、variant-click、cf-variant、按簇、整簇、簇C01…
+    用户 12-23 对整簇点选的答复：算人裁，但不当评测金标，觉得有错可以重问（GM4 2161，总管 12-28 定：这类一律第二档）。"""
+    txt = _source_text(row) + "；" + "、".join(_tokens(row))
+    return bool(_CLUSTER_MARK.search(txt))
+
+
 def own_tier(row: dict) -> int:
     """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页／整簇确认、聊天整批同意（不当金标）；不是本人返回 0。"""
-    if _event_id(row) in _tiers() and classify(row) == OWN:
+    cl = classify(row)
+    if _event_id(row) in _tiers() and cl == OWN:
         return _tiers()[_event_id(row)]
-    return 1 if classify(row) == OWN else 0
+    if cl in (OWN, INTERNAL) and is_cluster_pick(row):        # 整簇／整页／整组点选一律第二档：算本人裁定、受无字保护、AI 不能盖，但不当金标
+        return 2
+    return 1 if cl == OWN else 0
 
 
 def _dwell_is_zero(extra) -> bool:
