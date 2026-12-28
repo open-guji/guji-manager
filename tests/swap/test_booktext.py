@@ -1975,3 +1975,8 @@ def test_nonchar_hold_no_env_needed_and_unrec_with_char_kept(monkeypatch):
     rows2 = bt.cell_table(old2, _cord({1: "山東巡"}), new2, _cord({1: "山東撫"}))
     rep2 = bt.merge_chars(old2, new2, rows2, keep_text=False, nonchar={bt._chars(old2)[2][0]}, backed_u={}, held_ruling={})
     assert not rep2.get("nonchar_keep")
+
+
+def test_nonchar_hold_kinds_exclude_skip():
+    assert "skip" in bt.NONCHAR_KINDS and "skip" not in bt.NONCHAR_HOLD_KINDS
+    assert {"not_a_char", "nochar", "unrec", "figure", "damaged"} <= set(bt.NONCHAR_HOLD_KINDS)

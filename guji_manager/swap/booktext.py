@@ -1066,6 +1066,7 @@ def _block_new(ws_id, book):
 
 #: 不是「定字」的裁定（无法识别、图形、跳过、判无字）：这一级说了「不是字」，盖过更低级别的字裁定（史記 04 u1862/u1870：用户裁 figure、模型写 垣，结果保 □）
 NONCHAR_KINDS = ("figure", "fig", "unrec", "skip", "nochar", "not_a_char", "damaged")   # 12-25 加 not_a_char／damaged（用户在网站点「不是字」「残损」；以前只认前五种，这两种裁定被当成没有裁定）
+NONCHAR_HOLD_KINDS = tuple(k for k in NONCHAR_KINDS if k != "skip")   # 换包「不填字」保护只认用户说非字／无字／认不出／损坏；「跳过」不是无字（GM4 12-28），不拦
 
 
 def _row_vol(r: dict) -> int | None:
@@ -1158,7 +1159,7 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         # （换包里由环境变量 GUJI_SWAP_NONCHAR_HOLD=1 打开，缺省关，验证过再开）
         # 12-28 起固定行为（GM3＋GM4＋GM2，去掉 GUJI_SWAP_NONCHAR_HOLD 开关）：只认用户本人作答——level=human 且不是别的会员／匿名号点的，或提交者在本人名单里；
         # 别人的读者票、会员票照旧不管（换包照填，保持原行为）。「认不出」类书文有字的格 merge_chars 不动（只拦书文是 □ 的格）
-        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS and _is_user_own_row(r)}
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_HOLD_KINDS and _is_user_own_row(r)}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
