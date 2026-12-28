@@ -219,7 +219,7 @@ def test_cluster_pick_is_tier2_for_all_books():
         return {"level": lv, "submitted_by": sb, "extra": {"source": src}}
     assert A.own_tier(row("sheldon", "sheldon_cluster_label")) == 2             # 全唐文
     assert A.own_tier(row("sheldon", "cluster_judge")) == 2                      # 康熙
-    assert A.own_tier(row("用户按簇选页(ZM代写)", "cluster_judge")) == 2          # 殿本（内部转写）
+    assert A.own_tier(row("用户按簇选页(ZM代写)", "cluster_judge")) == 0          # 殿本（内部转写）：不能靠整簇二字升档，等追到原票
     assert A.own_tier(row("sheldon", "用户11-30按簇快审页（artifact）")) == 2      # 脉经
     assert A.own_tier(row("sheldon", "char_review")) == 1                        # 单格点选仍第一档
     assert A.own_tier(row("claude-x", "cluster_judge")) == 0                     # 不是本人不算
@@ -230,3 +230,15 @@ def test_cluster_pick_by_selection_or_not_gold_fields():
     assert A.own_tier(r) == 2
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"not_gold": True}}) == 2
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"selection": "单格点选"}}) == 1
+
+
+def test_internal_cluster_needs_trace_list_and_zhengye_narrowed():
+    inner = {"level": "human", "submitted_by": "用户按簇选页(ZM代写)", "extra": {"source": "cluster_judge"}}
+    assert A.own_tier(inner) == 0
+    A._tiers()["evt_trace_test"] = 2                        # 进追溯名单才升
+    try:
+        assert A.own_tier({**inner, "id": "evt_trace_test"}) == 2
+    finally:
+        A._tiers().pop("evt_trace_test", None)
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页别的字样"}}) == 1   # 只写「整页」不命中
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"source": "整页确认"}}) == 2

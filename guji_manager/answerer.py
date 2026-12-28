@@ -89,7 +89,7 @@ def _event_id(row: dict) -> str:
     return ""
 
 
-_CLUSTER_MARK = re.compile(r"cluster_judge|cluster_label|cluster-click|variant-click|cf-variant|human_cluster|按簇|整簇|簇C\d|整页|整组")
+_CLUSTER_MARK = re.compile(r"cluster_judge|cluster_label|cluster-click|variant-click|cf-variant|human_cluster|按簇|整簇|簇C\d|整页确认|整页收下|整组按钮")
 
 
 def is_cluster_pick(row: dict) -> bool:
@@ -105,10 +105,10 @@ def is_cluster_pick(row: dict) -> bool:
 def own_tier(row: dict) -> int:
     """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页／整簇确认、聊天整批同意（不当金标）；不是本人返回 0。"""
     cl = classify(row)
-    if _event_id(row) in _tiers() and cl == OWN:
+    if _event_id(row) in _tiers() and cl in (OWN, INTERNAL):          # 追溯名单（事件号→档）：内部代写追到用户原票的才升
         return _tiers()[_event_id(row)]
-    if cl in (OWN, INTERNAL) and is_cluster_pick(row):        # 整簇／整页／整组点选一律第二档：算本人裁定、受无字保护、AI 不能盖，但不当金标
-        return 2
+    if cl == OWN and is_cluster_pick(row):                           # 整簇／整页确认／整组按钮点选：第二档（算本人裁定、受无字保护、AI 不能盖，不当金标）
+        return 2                                                      # 内部代写（ZM 代写、CV0 variant-clicks 等）不能靠「整簇」二字升档，保持 0，等追到原票
     return 1 if cl == OWN else 0
 
 
