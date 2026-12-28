@@ -21,7 +21,7 @@ def _mk(c):
 def _swap(row, cur="□"):
     unb = {5: "太"} if v01.is_unbacked_ai_char(row, "太", 5, set()) else None
     new = _mk("太")
-    rep = B.merge_chars(_mk(cur), new, [{"old": "1:1:3a", "new": "1:1:3a", "kind": "对上"}], unbacked_ai=unb)
+    rep = B.merge_chars(_mk(cur), new, [{"old": "1:1:3a", "new": "1:1:3a", "kind": "对上"}], unbacked_ai=unb, backed_u={} if unb else {5: "太"})   # 依据＝事件合法（没被判无依据）才进 backed_u，同 swap 实流程
     return new["pages"][0]["columns"][0]["cells"][0]["c"], rep
 
 
