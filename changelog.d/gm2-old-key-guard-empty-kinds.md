@@ -1,0 +1,1 @@
+- 旧格号重录闸（old_key_guard）管到没有字的裁定：切坏 seg_defect、认不出 unrec、非字 not_a_char、判无字 nochar_ack 与图符、残损一样——同册同号同结论、不同 u、不同批的重录拒写；同 u 照用（GUJI-905）。

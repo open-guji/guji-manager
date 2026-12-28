@@ -29,7 +29,10 @@ def _base(b) -> str:
     return str(b or "").split("~", 1)[0]
 
 
-KINDS = ("confirm", "figure", "damaged")      # 单字人裁：有字的 confirm，和「确认空」类（以图代字、残损）
+#: 单字人裁：有字的 confirm，和「确认空」类（以图代字、残损；12-28 GUJI-905 起加切坏、认不出、非字、判无字：没有字的裁定同样绑在格上，
+#: 按旧格号重录会套到现占这个号的另一格）。有 u 的空值裁定同 u 照用（只拦「同号同结论、不同 u、不同批」）。
+EMPTY_KINDS = ("figure", "damaged", "seg_defect", "unrec", "not_a_char", "nochar_ack")
+KINDS = ("confirm", *EMPTY_KINDS)
 
 
 def _val(r: dict) -> str:
