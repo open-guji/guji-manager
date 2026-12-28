@@ -474,3 +474,12 @@ def test_fill_blank_candidate_variant_not_checked_only_ref_and_machine():
     """补 □ 的候选异体拦 12-28 撤回（GM2 回放：多拦 21 格全对、测不出收益）：只看整理本字／机器首选是不是登记异体。"""
     assert "同义异体" in H.ai_overwrite_hold("□", "摇", "wenyi", ref="搖", basis_class="文意")
     assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "wenyi", ref="摇", basis_class="文意") or "")
+
+
+def test_ai_never_overwrites_existing_char_even_registered_variant_pair_dianben(monkeypatch):
+    """12-28 殿本 u4416 徧→遍（登记的同义异体对、看图来源、无人裁）：收单 plan_edits 不落，进 ai_keep 挂待审；文意来源也一样。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"page": 1, "columns": [{"cells": [{"a": "1:1:1", "c": "徧", "u": 4416}]}]}]}
+    for src in ("AI看图/zm-split-bian-20261223", "AI文意/zm-ai-confirm-1"):
+        plan = C.plan_edits(char, {"1:1:1": ("遍", src)}, book="殿本")
+        assert plan["ai_keep"] and not plan["apply"], src
