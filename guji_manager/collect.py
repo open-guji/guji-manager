@@ -579,12 +579,14 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
     return (book or "") not in ok and (name or "") not in ok
 
 
-def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None) -> bool:
+def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=None) -> bool:
     """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
     ``book`` 是工作区 id（书 id），``cell_id`` 是格号 ``册:页:列:格``（不带书）。查 ``config/ref_coverage.json``（参校覆盖审计登记）：
     **只有落在 has_ref（量过且确有整理本对位的册／页）且不在 no_ref（人核过无参校）才不从严（返回 False）**，其余一律从严（True）：
     没登记的书、册页没量到、登记过期、文件读不出／JSON 坏／不是对象、格号对不上格式、不知道书。
-    ``effective`` 日之前返回 False（过渡期，缺省即生效）。"""
+    ``effective`` 日之前返回 False（过渡期，缺省即生效）。
+    ``products``（本机产物根，0.8.199）给了就核指纹：登记里这册的页分类指纹 ``packs[册].sig`` 和产物里现算的对不上（或这册产物读不到对位数据）＝
+    登记对不上现包，按过期从严；一样＝页对位没变，换了包也当有效。登记没记 packs 的册不核。"""
     import json
     import time
     today = today or time.strftime("%Y-%m-%d")
@@ -601,6 +603,12 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None) -> bool:
         ent = (d.get("books") or {}).get(book)
         if not ent or (ent.get("expires") or "") < today:
             return True
+
+        pk = (ent.get("packs") or {}).get(vol)
+        if products is not None and ent.get("packs"):
+            from .ref_cover import sig_in_products
+            if not pk or sig_in_products(products, parts[0]) != pk.get("sig"):
+                return True
 
         def hit(rs) -> bool:
             for rg in rs or []:

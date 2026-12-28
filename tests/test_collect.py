@@ -1210,3 +1210,31 @@ def test_no_ref_seg_cell_bad_file_strict(monkeypatch):
             return real(self, *a, **k)
         monkeypatch.setattr(pathlib.Path, "read_text", fake)
         assert C.no_ref_seg_cell("98y4ks162q", "001:23:3:5", today="2026-12-28")
+
+
+def test_ref_cover_sig_same_class_different_pack(tmp_path):
+    """换包但页对位分类没变：指纹相同；某页变成低参校：指纹变（GM3 0.8.199）。"""
+    from guji_manager import ref_cover as R
+    assert R.sig_of({1: 240, 2: 238, 3: 0, 4: 100, 5: 241}) == R.sig_of({1: 200, 2: 250, 3: 0, 4: 90, 5: 230})
+    assert R.sig_of({1: 240, 2: 238, 3: 0, 4: 100, 5: 241}) != R.sig_of({1: 240, 2: 238, 3: 240, 4: 100, 5: 241})
+    for pg, n in {1: 3, 2: 0}.items():      # 产物读法：align_ref/pNNNN.json 的 chars 个数
+        d = tmp_path / "7" / "align_ref"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"p{pg:04d}.json").write_text('{"align_ref": {"page": %d, "chars": [%s]}}' % (pg, ",".join("{}" for _ in range(n))), encoding="utf-8")
+    assert R.counts_from_products(tmp_path, "7") == {1: 3, 2: 0}
+    assert R.counts_from_products(tmp_path, "8") is None
+
+
+def test_no_ref_seg_cell_pack_sig(monkeypatch, tmp_path):
+    """登记里记了 packs 指纹：产物现算指纹对不上、或产物读不到＝从严；一样＝照登记（换包不整本从严）。"""
+    from guji_manager import ref_cover as R
+    B = "98y4ks162q"
+    sig = json.loads((__import__("pathlib").Path(C.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"][B]["packs"]["2"]["sig"]
+    t = "2026-12-28"
+    monkeypatch.setattr(R, "sig_in_products", lambda root, vol: sig)
+    assert not C.no_ref_seg_cell(B, "002:100:3:5", today=t, products=tmp_path)      # 指纹一致：有参校页照老规矩
+    monkeypatch.setattr(R, "sig_in_products", lambda root, vol: "deadbeef")
+    assert C.no_ref_seg_cell(B, "002:100:3:5", today=t, products=tmp_path)          # 对不上现包：从严
+    monkeypatch.setattr(R, "sig_in_products", lambda root, vol: None)
+    assert C.no_ref_seg_cell(B, "002:100:3:5", today=t, products=tmp_path)          # 产物读不到：从严
+    assert not C.no_ref_seg_cell(B, "002:100:3:5", today=t)                         # 不给产物根（单元调用）：不核指纹
