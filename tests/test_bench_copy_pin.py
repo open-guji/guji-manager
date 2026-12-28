@@ -141,3 +141,37 @@ def test_auto_corpus_global_leaves_clean_unpinned_and_ws_drift(monkeypatch, tmp_
     _fake_corpus(monkeypatch, tmp_path, ["ws:corpus/a.txt", "repo:b"], {40: []})
     b, why = R.auto_corpus_global(tmp_path, tmp_path, ["1"], {"1": {"corpus": [3, ""]}})
     assert b is None and "corpus_book" in why
+
+
+def test_copy_pin_reuses_last_row_with_same_layers(monkeypatch, tmp_path):
+    """账末行已是要改钉的三层（中心库登过的试验号，史記 03/42 总号 16＝b51＋v9，册 yaml 仍钉 15）：
+    改指末行，不追加（追加会被 append_pin 以「不空升」拒，#32660 报缺资源 corpus）。"""
+    pins, ymls = _fake(monkeypatch, tmp_path)
+    pins.mkdir(parents=True)
+    rows = [{"n": 15, "global": 38, "book": 9, "vol": None}, {"n": 16, "global": 51, "book": 9, "vol": None}]
+    (pins / "42.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    y = ymls / "42.yaml"
+    y.write_text("corpus: 15\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+
+    def refuse(*a, **k):
+        raise ValueError("三层版本与最新总号 16 相同，不空升")
+
+    monkeypatch.setattr(_cv, "append_pin", refuse, raising=False)
+    got = R.copy_pin(tmp_path, tmp_path, cache, "bk", ["42"], 51, {"42": {"corpus": [15, "册 yaml"]}})
+    assert got == {"42": {"from": 15, "to": 16, "global": 51, "book": 9, "reused": True}}
+    assert y.read_text(encoding="utf-8") == "corpus: 16\n"
+    assert len(json.loads((pins / "42.json").read_text(encoding="utf-8"))["rows"]) == 2   # 没追加
+    R.copy_pin_restore(cache, "bk")
+    assert y.read_text(encoding="utf-8") == "corpus: 15\n"
+
+
+def test_copy_pin_last_row_other_layers_still_appends(monkeypatch, tmp_path):
+    """末行三层不是要的（底库不同）：照旧追加新行。"""
+    pins, ymls = _fake(monkeypatch, tmp_path)
+    pins.mkdir(parents=True)
+    rows = [{"n": 15, "global": 38, "book": 9, "vol": None}, {"n": 16, "global": 51, "book": 9, "vol": None}]
+    (pins / "42.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    (ymls / "42.yaml").write_text("corpus: 15\n", encoding="utf-8")
+    got = R.copy_pin(tmp_path, tmp_path, tmp_path / "cache", "bk", ["42"], 52, {"42": {"corpus": [15, "册 yaml"]}})
+    assert got["42"]["to"] == 17 and got["42"]["global"] == 52 and "reused" not in got["42"]

@@ -884,15 +884,21 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int |
                 tag = "＋".join(([f"b{global_ver}"] if global_ver is not None else [])
                                + ([f"v{book_ver}"] if book_ver is not None else []))
                 last = rows[-1] if rows else {}
-                if rows and last["n"] == n and (global_ver is None or last.get("global") == global_ver) \
-                        and (book_ver is None or last.get("book") == book_ver):
+                last_ok = bool(rows) and (global_ver is None or last.get("global") == global_ver) \
+                    and (book_ver is None or last.get("book") == book_ver)
+                if last_ok and last["n"] == n:
                     out[v] = {"from": n, "to": n, "global": last.get("global"), "book": last.get("book"), "same": True}
                     continue
-                try:
-                    row = append_pin(ws, v, from_n=None if rows else n, **layers,
-                                     note=f"bench 副本 pin {tag}（不推回）")
-                except (ValueError, FileNotFoundError) as e:
-                    raise Missing("corpus", f"册 {v} 副本改钉 {tag} 失败：{e}") from e
+                if last_ok:
+                    # 账末行已是要改钉的三层版本（中心库登过的试验号，如史記 03/42 总号 16＝b51＋v9，CV0 12-28；
+                    # 或上次副本改钉留下的）：直接改指它，不再追加——append_pin 见三层同末行会拒（不空升），#32660 因此被拦
+                    row = last
+                else:
+                    try:
+                        row = append_pin(ws, v, from_n=None if rows else n, **layers,
+                                         note=f"bench 副本 pin {tag}（不推回）")
+                    except (ValueError, FileNotFoundError) as e:
+                        raise Missing("corpus", f"册 {v} 副本改钉 {tag} 失败：{e}") from e
                 y = yp.read_text(encoding="utf-8") if yp.exists() else ""
                 line = f"corpus: {row['n']}"
                 y2, k = re.subn(r"(?m)^corpus:[ \t]*\S+[ \t]*$", line, y)
@@ -901,6 +907,8 @@ def copy_pin(ws: Path, dh: Path, cache: Path, book: str, vols, global_ver: int |
                 yp.parent.mkdir(parents=True, exist_ok=True)
                 yp.write_text(y2, encoding="utf-8")
                 out[v] = {"from": n, "to": row["n"], "global": row.get("global", global_ver), "book": row.get("book")}
+                if row is last:
+                    out[v]["reused"] = True
     except BaseException:
         copy_pin_restore(cache, book)
         raise
