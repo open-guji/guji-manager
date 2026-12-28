@@ -1961,3 +1961,22 @@ def test_fill_pending_blanks_jiazhu_half_cell_not_filled_without_basis():
     cells = new_c["pages"][0]["columns"][0]["cells"]
     assert [o[0] for o in out] == ["1:1:1"] and cells[0]["c"] == "日" and cells[1]["c"] == "□" and cells[2]["c"] == "□"
     assert {k[0] for k in kept} >= {"1:1:2a", "1:1:2b"}
+
+
+def test_user_own_row_registry_and_internal_writers():
+    """GM3＋GM4 12-28：本人判定对着登记名单，不认识的写法不当本人；内部写入者只在 human 级算。"""
+    from guji_manager.owner_ids import member_codes
+    own = "member:" + sorted(member_codes())[0]
+    assert bt._is_user_own_row({"level": "reader", "submitted_by": own})          # 本人票记成读者级也算
+    assert not bt._is_user_own_row({"level": "human", "submitted_by": "member:ZZZZZZZZ"})   # 别的会员记成 human 也不算
+    assert not bt._is_user_own_row({"level": "reader", "submitted_by": "anon:0123456789abcdef"})
+    assert bt._is_user_own_row({"level": "human", "submitted_by": "sheldon"})
+    assert bt._is_user_own_row({"level": "human", "submitted_by": "local-dev@host"})
+    assert not bt._is_user_own_row({"level": "human", "submitted_by": "someone-else"})   # 认不出的写法不当本人
+    assert bt._is_user_own_row({"level": "human", "submitted_by": ""})
+
+
+def test_nonchar_kinds_split():
+    assert "skip" not in bt.NONCHAR_KEEP_KINDS
+    assert set(bt.NONCHAR_UNREC_KINDS) == {"figure", "fig", "unrec"}
+    assert {"not_a_char", "nochar", "damaged"} <= set(bt.NONCHAR_HOLD_KINDS) and not set(bt.NONCHAR_HOLD_KINDS) & set(bt.NONCHAR_UNREC_KINDS)

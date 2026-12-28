@@ -1063,6 +1063,9 @@ def _block_new(ws_id, book):
 
 #: 不是「定字」的裁定（无法识别、图形、跳过、判无字）：这一级说了「不是字」，盖过更低级别的字裁定（史記 04 u1862/u1870：用户裁 figure、模型写 垣，结果保 □）
 NONCHAR_KINDS = ("figure", "fig", "unrec", "skip", "nochar", "not_a_char", "damaged")   # 12-25 加 not_a_char／damaged（用户在网站点「不是字」「残损」；以前只认前五种，这两种裁定被当成没有裁定）
+NONCHAR_UNREC_KINDS = ("figure", "fig", "unrec")                                     # 「认不出」类：保 □ 要单列计数、要有开着的卡
+NONCHAR_HOLD_KINDS = tuple(k for k in NONCHAR_KINDS if k not in ("skip",) + NONCHAR_UNREC_KINDS)   # 非字／无字／损坏；「跳过」不是无字（GM4 12-28）
+NONCHAR_KEEP_KINDS = NONCHAR_HOLD_KINDS + NONCHAR_UNREC_KINDS
 
 
 def _row_vol(r: dict) -> int | None:
@@ -1152,9 +1155,10 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
         report["ts"] = {by_u[u]: str(r.get("ts") or "") for u, r in best.items() if u in by_u}
         # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
-        # 12-28：保护一直开（删了 GUJI_SWAP_NONCHAR_HOLD 开关）；人裁、读者票照旧算（会员网站票按用户 12-06 一律算人裁）；登记账号的票不论票行级别按本人算
-        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS
-                             and (r["level"] in ("human", "reader") or _is_owner_row(r))}
+        # 12-28：保护一直开（删了 GUJI_SWAP_NONCHAR_HOLD 开关），只认用户本人（登记账号；非 member:／anon: 写法的内部写入者须是人裁级）答的非字／无字／损坏，
+        # 「认不出」类（保 □ 要有开着的卡，单列计数）；「跳过」不算；别人的读者票／会员票不永久挡填（GM3＋GM4 12-28）
+        report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KEEP_KINDS and _is_user_own_row(r)}
+        report["nonchar_unrec"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_UNREC_KINDS and _is_user_own_row(r)}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -1249,12 +1253,33 @@ def _is_member_row(r: dict) -> bool:
     return any(t.strip().startswith(("member:", "anon:")) for t in sb.split("、") if t.strip())
 
 
-def _is_owner_row(r: dict) -> bool:
-    """行的提交人（submitted_by／by，可多人用「、」连写）里有登记的用户本人账号：读者级的行也按本人算（GM2 12-28，不看票行级别）。"""
-    from ..owner_ids import owner_bys
-    own = owner_bys()
+_INTERNAL_WRITERS = ("sheldon", "user", "local-dev@", "zm", "web")     # 内部工具／控制台写入者（库里 human 级非字实际出现的写法）；只在 level=human 时算本人
+
+
+def _is_user_own_row(r: dict) -> bool:
+    """这条裁定行是不是用户本人答的（GM3＋GM4 12-28；关卡「两次认不出只数本人」同用这个口径）：
+    提交人（submitted_by／by，可用「、」连写）逐个看，全部是本人才算：
+    · ``member:<号>``／``anon:<号>``：必须在本人名单（owner_ids）里；别的会员、匿名号不算，不看 level；
+    · 不带前缀的：登记的本人号（会员号、匿名号前缀）算；内部写入者（sheldon／user／local-dev@…／ZM／web，不分大小写）只在 level=human 时算；
+    · 其他写法一律不算本人（认不出就不当本人，宁可不保护也不乱保）。没写提交人：level=human 算（旧事件），其他不算。"""
+    from ..owner_ids import member_codes, anon_ids, owner_bys
+    own_m, own_a, own_b = member_codes(), anon_ids(), owner_bys()
     toks = [t.strip() for k in ("submitted_by", "by") for t in str(r.get(k) or "").split("、") if t.strip()]
-    return any(t in own for t in toks)
+    human = r.get("level") == "human"
+    if not toks:
+        return human
+
+    def _own(t: str) -> bool:
+        tl = t.lower()
+        if tl.startswith("member:"):
+            return t.split(":", 1)[1] in own_m or t in own_b
+        if tl.startswith("anon:"):
+            h = tl.split(":", 1)[1]
+            return bool(h) and any(a.startswith(h) or h.startswith(a[:8]) for a in own_a)
+        if t in own_b or t in own_m or any(tl and (a.startswith(tl) or tl.startswith(a[:8])) for a in own_a if len(tl) >= 8):
+            return True
+        return human and any(tl == w or (w.endswith("@") and tl.startswith(w)) or tl.startswith(w + "@") or tl.startswith(w + "-") for w in _INTERNAL_WRITERS)
+    return all(_own(t) for t in toks)
 
 
 def load_human(book: str) -> dict[str, str] | None:
@@ -2873,7 +2898,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     _nck = (chars.get("nonchar_keep") or []) if merge else []
     if _nck:    # 用户本人答过无字／非字／认不出、书文 □、新包有字：已保 □，不填（保护一直开，GM2 12-28）；固定单列，GM4 上线前按册看这一栏，不为 0 的册不真换
         _nf = out_dir / f"nonchar_keep_vol{vol:02d}.tsv"
-        _nf.write_text("格号\t书文现字\t新包字\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t保□（用户答过无字/非字/认不出）\n" for a, cur, n, _c in _nck), encoding="utf-8")
+        _unr = hold_report.get("nonchar_unrec") or frozenset()
+        _nf.write_text("格号\t书文现字\t新包字\t类\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t{'认不出' if a in _unr else '无字/非字/损坏'}\t保□（用户本人答过）\n" for a, cur, n, _c in _nck), encoding="utf-8")
+        notes.append(f"其中认不出类 {sum(1 for a, *_r in _nck if a in _unr)} 格、无字／非字／损坏类 {sum(1 for a, *_r in _nck if a not in _unr)} 格（认不出的保 □ 也要有开着的卡，没卡的要补卡并按册报数）")
         notes.append(f"人裁无字、新包有字 {len(_nck)} 格：已保 □ 不填，清单 {_nf.name}；这些格要有开着的待审卡，卡上写明用户答过什么")
     _ua = (chars.get("ai_unbacked") or []) if merge else []
     if _ua:     # 书文 □、新包字是没依据的 AI 字：已保 □。包里这些格没有待审卡（cv 把 AI 钉直接放行），要补依据（basis-supplement）或另出待审（GM2 12-25）

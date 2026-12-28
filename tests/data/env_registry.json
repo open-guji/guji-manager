@@ -529,6 +529,7 @@
   "guji_manager/waive.py:GUJI_"
  ],
  "retired": [
+  "GUJI_SWAP_NONCHAR_HOLD",
   "GUJI_ADMIT_NO_PRODUCTS_OK",
   "GUJI_AI_OVERWRITE_WENYI_BOOKS",
   "GUJI_ALLOW_EVICTED_REPUSH",
