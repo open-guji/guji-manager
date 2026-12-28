@@ -439,7 +439,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             if not _pc and not pl.get("cand"):
                 return "跳过", "候选取不到（原事件没带 cand、现行包也读不到机器候选）：字对类型算不了，不默认算无异字，请挂待审", old.id, None
             pl["cand"] = "".join(dict.fromkeys(str(pl.get("cand") or "") + "".join(_pc)))      # 包里的候选并进载荷 cand：闸复算 pair_kind 只看载荷，两边要同一份
-            pl["pair_kind"] = _AB2.pair_kind(ai, pl["cand"] + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
+            pl["pair_kind"] = _AB2.pair_kind(ai, _AB2.relevant_cands(ai, pl["cand"], pl.get("cand_scores")) + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
         except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
             pass
     if ref:

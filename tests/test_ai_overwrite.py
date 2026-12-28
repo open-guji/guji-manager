@@ -480,3 +480,14 @@ def test_fill_blank_variant_in_candidates_not_released_by_machine_same_or_measur
     assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "wenyi", machine="摇", basis_class="机器首选同字", cand="摇子") or "")
     # 用户定口径（附出处）仍可放同义异体
     assert H.ai_overwrite_hold("□", "摇", "wenyi", basis_class="用户定口径", basis_note="用户 12-24 cmsg_ab12", cand="摇搖") is None
+
+
+def test_fill_blank_candidate_variant_only_when_competitive():
+    """候选里的异体对只在「有竞争」时才拦（GM2 12-28 回放：前 4 全算过拦 12–13%）：无分数→只看排前 2 位；有分数→分数在决定字 0.01 以内。"""
+    kw = dict(machine="摇", basis_class="机器首选同字")
+    assert "同义异体" in H.ai_overwrite_hold("□", "摇", "carved_form", cand="摇搖子", **kw)          # 排第 2
+    assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "carved_form", cand="摇子丑搖", **kw) or "")   # 排第 4：不算
+    sc = {"摇": 0.97, "搖": 0.80, "子": 0.5}
+    assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "carved_form", cand="摇子搖", cand_scores=sc, **kw) or "")   # 分差 0.17
+    sc["搖"] = 0.965
+    assert "同义异体" in H.ai_overwrite_hold("□", "摇", "carved_form", cand="摇子搖", cand_scores=sc, **kw)
