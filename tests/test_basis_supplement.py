@@ -530,3 +530,35 @@ def test_already_supplemented_ref_same_without_cand_scores_is_supplemented_again
     done = _ai(basis_class="整理本同字", supplement_of="evt_root", ref="高", cand="高", cand_scores={"高": 0.97})
     r, why, _, _ = one(_row(), [done], Ctx())
     assert r == "跳过" and "已补过" in why
+
+
+# ---- 文意事件只补 cand_scores（GM4 12-28 令，0.8.205）----
+def _wenyi_done(**pl):
+    base = dict(basis_class="文意", basis="wenyi", basis_note="上下文「甲乙高丙」", supplement_of="evt_orig", ref="高", machine="高", cand="高液掖", prov={"x": 1})
+    return _ai(**{**base, **pl})
+
+
+def test_wenyi_scores_only_adds_nothing_but_scores():
+    old = _wenyi_done()
+    r, why, oid, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [old], Ctx())
+    assert r == "写" and plan["payload"]["scores_only"] is True
+    new, was = plan["payload"], old.payload
+    assert "cand_scores" in new and "高" in new["cand_scores"]
+    changed = {k for k in set(new) | set(was) if new.get(k) != was.get(k)}
+    assert changed <= {"cand_scores", "scores_only", "source", "note", "ts", "by", "channel", "prov_ts"} | {k for k in changed if k in ("by", "channel", "level", "source")}, changed
+    for k in ("shape", "level", "basis", "basis_class", "basis_note", "ref", "machine", "cand", "supplement_of", "prov"):
+        assert new.get(k) == was.get(k), k          # 不动字、级别、依据类别、引文、整理本字、机器首选、候选
+
+
+def test_wenyi_scores_only_skips_when_pack_scores_missing_or_already_have():
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_wenyi_done()], Ctx(nosc=True))
+    assert r == "跳过" and plan is None and "候选分数" in why
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_wenyi_done(cand_scores={"高": 0.97, "液": 0.5, "掖": 0.5})], Ctx())
+    assert r == "跳过" and "已补过" in why
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_ai(basis_class="文意", ref="高", machine="高")], Ctx())
+    assert plan is None or "scores_only" not in plan["payload"]      # 没补过依据的文意事件走原路径，不是只补分数
+
+
+def test_wenyi_scores_only_does_not_touch_human_ruling():
+    r, why, _, plan = one(_row(cls="文意", expl="上下文「甲乙高丙」", ai="高"), [_wenyi_done(), _human("髙")], Ctx())
+    assert r == "跳过" and plan is None
