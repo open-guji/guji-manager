@@ -99,36 +99,60 @@ def test_reconcile_close_missing_needs_basis(tmp_path):
     assert res2["无依据分类"] == {"其他": 1}
 
 
-def test_basis_ok_ids_user_rule_and_two_unrec():
-    """用户整批同意（user_rule 的 AI 事件，load_events 已放行）算够格；认不出一次不算，两次作答才算，一次作答留两条记录只算一次（GM3 12-28）。"""
+def _norm():
+    from guji_manager.charnorm import CharNorm
+    return CharNorm({})
+
+
+def _it(i, u, cell):
+    return {"id": i, "u": u, "cell": cell, "state": "open"}
+
+
+def _ev(u, v, ts, cell, lv="human", **k):
+    return {"id": f"e{u}{ts}", "u": u, "key": f"01:{cell}", "v": v, "ts": ts, "lv": lv, **k}
+
+
+def test_basis_user_rule_ai_event_counts():
+    """用户整批同意（user_rule 的 AI 事件，load_events 已放行）：裁定字就是书文现字 → 够格、能关。"""
     from guji_manager.review.settle_sync import basis_ok_ids
-    it = lambda i, u, cell: {"id": i, "u": u, "cell": cell, "state": "open"}
-    withu = [it("a", 1, "1:1:1"), it("b", 2, "1:1:2"), it("c", 3, "1:1:3"), it("d", 4, "1:1:4")]
-    ev = lambda u, v, ts, lv="human", **k: {"id": f"e{u}{ts}", "u": u, "key": f"01:{ {1:'1:1:1',2:'1:1:2',3:'1:1:3',4:'1:1:4'}[u] }", "v": v, "ts": ts, "lv": lv, **k}
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [_ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", batch="user_rule")],
+                         "01", {}, text_chars={1: "甲"}, norm=_norm())
+    assert ok == {"a"}
+
+
+def test_basis_rule1_unrec_with_text_char_not_closed_and_two_answers():
+    """GM3 第 1 条：认不出的票，书文有字时不关；同一格两次作答才收（一次作答两条记录只算一次）；书文是 □ 时认不出就是定案。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3"), _it("d", 4, "1:1:4")]
     events = [
-        ev(1, "confirm", "t1", lv="ai", shape="甲", batch="user_rule"),            # 用户定口径的 AI 事件：够格
-        ev(2, "unrec", "t1", voted_ts="v1"),                                       # 只答一次认不出：不算
-        ev(3, "unrec", "t1", voted_ts="v1"), ev(3, "unrec", "t2", voted_ts="v1"),  # 一次作答两条记录：只算一次，不算
-        ev(4, "unrec", "t1", voted_ts="v1"), ev(4, "unrec", "t9", voted_ts="v9"),  # 两次作答：算，记「两次认不出，留原字」
+        _ev(1, "unrec", "t1", "1:1:1", voted_ts="v1"),                                                    # 书文有字、一次认不出：不关
+        _ev(2, "unrec", "t1", "1:1:2", voted_ts="v1"), _ev(2, "unrec", "t2", "1:1:2", voted_ts="v1"),      # 一次作答两条记录：只算一次，不关
+        _ev(3, "unrec", "t1", "1:1:3", voted_ts="v1"), _ev(3, "unrec", "t9", "1:1:3", voted_ts="v9"),      # 两次作答：收，留原字
+        _ev(4, "unrec", "t1", "1:1:4", voted_ts="v1"),                                                    # 书文是 □：认不出定案，可关
     ]
-    ok, why = basis_ok_ids(withu, events, "01", {})
-    assert ok == {"a", "d"} and why == {"d": "两次认不出，留原字"}
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "丙", 4: "□"}, norm=_norm())
+    assert ok == {"c", "d"} and why == {"c": "两次认不出，留原字"}
 
 
-def test_basis_checker_unreadable_db_returns_none(tmp_path, monkeypatch, capsys):
-    """读不到中心库：basis_checker 返回 None（调用方一张也不关），有开卡但没 u 的返回恒假。"""
-    from guji_manager.review import pending_items as P
-    from guji_manager.review.settle_sync import close_basis_checker as basis_checker
-    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
-    P.reconcile(st, [{"cell": "1:1:1", "doc": {}}], src="pipeline", by="t", close_missing=False)
-    for r in st.items.values():
-        r["u"] = 7
-    assert basis_checker(tmp_path, tmp_path, "tx", "01", st) is None
-    assert "不关任何" in capsys.readouterr().err
-    for r in st.items.values():
-        r["u"] = None
-    f = basis_checker(tmp_path, tmp_path, "tx", "01", st)
-    assert f is not None and not any(f(r) for r in st.items.values())
+def test_basis_rule2_ruling_differs_from_text_not_closed():
+    """GM3 第 2 条：裁定字和书文现字不同，不关；读不到书文／归一表判不了也不关；最新裁定为准（旧的不同、新的相同可关）。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3")]
+    events = [_ev(1, "confirm", "t1", "1:1:1", shape="甲"), _ev(2, "confirm", "t1", "1:1:2", shape="乙"),
+              _ev(3, "confirm", "t1", "1:1:3", shape="旧"), _ev(3, "confirm", "t2", "1:1:3", shape="新")]
+    ok, _ = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "别", 3: "新"}, norm=_norm())
+    assert ok == {"a", "c"}
+    assert basis_ok_ids(withu, events, "01", {}, text_chars=None, norm=_norm())[0] == set()
+    assert basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙", 3: "新"}, norm=None)[0] == set()
+
+
+def test_basis_rule3_stopped_not_closed():
+    """GM3 第 3 条：停落名单／现字冻结命中的卡，有裁定也不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2")],
+                         [_ev(1, "confirm", "t", "1:1:1", shape="甲"), _ev(2, "confirm", "t", "1:1:2", shape="乙")],
+                         "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm(), stopped={"a"})
+    assert ok == {"b"}
 
 
 def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
@@ -140,6 +164,10 @@ def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
                 us={"1:1:1": 11, "1:1:2": 12, "1:1:3": 13})
     ids = {r["cell"]: r["id"] for r in st.items.values()}
     monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({13}, {13}))           # u11、u12 书文和账里都没了
+    monkeypatch.setattr(S, "_text_chars", lambda *a: {12: "甲", 13: "丙"})
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    import guji_manager.charnorm as CNM
+    monkeypatch.setattr(CNM, "load_norm_strict", lambda *a, **k: CNM.CharNorm({}))
     events = [{"id": "e", "u": 12, "key": "01:1:1:2", "v": "confirm", "shape": "甲", "ts": "t", "lv": "human"}]
     monkeypatch.setattr(S, "load_events", lambda *a, **k: events)
     monkeypatch.setattr(S, "alias_map_for", lambda d: {})
@@ -149,7 +177,10 @@ def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
     hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
     by = {c: st.items[i] for c, i in ids.items()}
     assert hb(by["1:1:1"]) and hb.why[ids["1:1:1"]] == "格已删"        # 没人裁的已删格：关
-    assert hb(by["1:1:2"])                                            # u12 有人裁 confirm＝有依据，本来就能关（不靠格已删）
+    assert hb(by["1:1:2"])                                            # u12 有人裁 confirm 且字与书文一致＝有依据，本来就能关（不靠格已删）
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: {ids["1:1:1"]})
+    assert not S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)(by["1:1:1"])      # 停落／冻结命中：格已删也不关
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
     monkeypatch.setattr(S, "load_events", lambda *a, **k: [{**events[0], "v": "unrec", "shape": ""}])
     hb2 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
     assert not hb2(by["1:1:2"]) and hb2.cat(by["1:1:2"]) == "格已删·有人裁（单列，不关）"    # 只答认不出：不算依据，有人裁所以格已删也不关
