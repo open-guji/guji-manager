@@ -77,6 +77,7 @@ def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor:
     rep["relink_review"] = moved
     if docs["punct"]:
         rep["tabs_removed"], rep["tabs"] = T.put_tabs(docs["punct"], char, want, odd, rep["pages"])
+        rep["breaks"] = T.put_breaks(docs["punct"], char, rep["body_added"])
     errs = check(char, cord, docs["norm"]) + validate(char, "char")[:20] + validate(cord, "cord")[:20]
     if errs:
         raise T.TableError("落出来的文件不合格式：" + "；".join(errs[:8]))
@@ -87,9 +88,9 @@ def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor:
             else:
                 OV.dump_like(str(f[k]), d)
     records = []
-    for ln in ("text", *(["punct"] if rep.get("tabs") or rep.get("tabs_removed") else [])):
+    for ln in ("text", *(["punct"] if rep.get("tabs") or rep.get("tabs_removed") or rep.get("breaks") else [])):
         p = B._run([sys.executable, "scripts/book-text/bump_original.py", vdir, "--line", ln, "--level", "patch", "--chapter", stem,
-                    "--note", note if ln == "text" else f"{note}：制表符"], wt)
+                    "--note", note if ln == "text" else f"{note}：{'制表符' if rep.get('tabs') or rep.get('tabs_removed') else '分段符'}"], wt)
         if p.returncode or "注意" in p.stderr:
             raise T.TableError(f"升版 {ln} 没过：{(p.stdout + p.stderr).strip()[-800:]}")
         records += [x.strip() for x in p.stdout.splitlines() if x.startswith("版本记录:")]

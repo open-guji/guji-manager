@@ -298,3 +298,20 @@ def put_tabs(punct: dict, char: dict, want: list[dict], odd: list, pages: list[i
     if any(p.get("kind") == "tab" for p in out):
         punct["$schema"] = "https://open-guji.org/schema/punct/v0.5.json"
     return len(ps) - len(keep), len(add)
+
+
+def put_breaks(punct: dict, char: dict, body_added: list[str], source: str = "rule:table-body") -> list[str]:
+    """表格页补进的正文列（``body_added``，``页:列``）后面紧跟标题、中间又没有分段符的，在那列末字后补一个。返回补在哪几个锚点。"""
+    ps = punct.get("punctuations") or []
+    cells = [(f"{p['page']}:{c['col']}", x) for p in char["pages"] for c in p["columns"] for x in c["cells"]]
+    at = {x["a"]: i for i, (_, x) in enumerate(cells)}
+    broken = {p["anchor"] for p in ps if p.get("kind") == "break" and (p.get("pos") or "after") == "after"}
+    added, out = set(body_added), []
+    for i in sorted({at[p["anchor"]] for p in ps if p.get("kind") == "heading" and p["anchor"] in at}):
+        if not i or cells[i - 1][0] not in added or cells[i - 1][1]["a"] in broken:
+            continue
+        x = cells[i - 1][1]
+        k = next((k for k, p in enumerate(ps) if at.get(p["anchor"], -1) >= i), len(ps))
+        ps.insert(k, {"mark": "\n\n", "kind": "break", "pos": "after", "pre_char": x["c"], "anchor": x["a"], "source": source, "u": x["u"]})
+        out.append(x["a"])
+    return out
