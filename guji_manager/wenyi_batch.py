@@ -600,17 +600,9 @@ def held_block(pin, row: dict) -> str | None:
 
 
 def ever_ruled_block(ws: str, row: dict, check=None) -> str | None:
-    """这格任何时候有过人裁或读者票就挡（不管最新一条是不是 AI 钉；AI 钉只对自己的重判让位，人裁不让）。
-    查库出错＝挡（不当没有）。``check`` 供测试替换，缺省用 cand_gate.ever_human_or_reader（按书＋册＋u）。"""
-    if row.get("u") is None or row.get("vol") is None:
-        return None
-    from . import cand_gate
-    fn = check or cand_gate.ever_human_or_reader
-    try:
-        hit = fn(ws, row["vol"], row["u"])
-    except Exception as e:  # noqa: BLE001
-        return f"SKIP 查不到这格有没有人裁（{type(e).__name__}），不写"
-    return "SKIP 这格先有过人裁／读者票" if hit else None
+    """转 ``cand_gate.ever_ruled_block``（搬去 cand_gate 是为了 feedback.majority 也能用而不拉进 import 环）。"""
+    from .cand_gate import ever_ruled_block as _f
+    return _f(ws, row, check=check)
 
 
 def finish(a) -> int:
