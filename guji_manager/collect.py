@@ -715,6 +715,80 @@ def _label_stale(book: str, ent: dict, vol: str) -> bool:
     return not pk or pk.get("label") not in pack_labels_of(book, vol)
 
 
+#: manager 从这个版本起，新标的 main 指针必须带摘要（digests）；更早的指针走旧路径（按标签核）。CV0 12-28：新版发出后没带摘要的新指针一律从严。
+REF_DIGEST_FROM = (0, 8, 206)
+_REF_STATE: dict = {}
+UNCHECKED: dict = {"n": 0}      # 读不到 main 指针／manifest 的次数（夜跑报「未检」，不静默；GM4 12-28）
+
+
+def _ver(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split(".")[:3])
+    except ValueError:
+        return (0, 0, 0)
+
+
+def _ref_state(book: str, vol: str):
+    """这册现行 main 包的参校覆盖指纹状态（0.8.206，方案 domain/GM/GM3/参校登记）。→ (状态, 页表, 底本集合)：
+    ``old``＝main 指针是 0.8.206 之前标的、没有摘要（走旧路径：按标签核）；
+    ``ok``＝指针带摘要、manifest 里的 ref_cover 摘要与之一致，页表＝{页: [低参校, 底本指纹, 锚定]}；
+    ``strict``＝其余（指针读不出（重试一次）、新指针没摘要、manifest 读不出或没 ref_cover、摘要对不上）→ 该册从严。按（书, 册）进程内缓存。"""
+    k = (book, vol)
+    if k in _REF_STATE:
+        return _REF_STATE[k]
+    from .datastore import packs as PK
+    out = ("strict", None, None)
+    try:
+        for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):
+            rec = None
+            for _ in range(2):          # 读失败先重试一次
+                try:
+                    rec = PK.main_record(cand, ws=book)
+                    break
+                except Exception:  # noqa: BLE001
+                    rec = None
+            if rec:
+                dg = rec.get("digests")
+                if dg and any(v is None for v in dg.values()):      # 部分存包：有的步没进包，摘要写了 None＝没核，从严
+                    out = ("strict", None, None)
+                    break
+                if not dg:
+                    out = ("old", None, None) if _ver(rec.get("manager_version")) < REF_DIGEST_FROM else ("strict", None, None)
+                else:
+                    rc = (PK.pack_manifest(cand, rec["label"], ws=book) or {}).get("ref_cover") or {}
+                    if rc.get("v") == rec.get("digests_v") and rc.get("digests") == dg and rc.get("pages"):
+                        out = ("ok", rc["pages"], set(rc.get("corp") or []))
+                break
+        else:
+            UNCHECKED["n"] += 1
+    except Exception:  # noqa: BLE001
+        UNCHECKED["n"] += 1
+    _REF_STATE[k] = out
+    return out
+
+
+def _page_untrusted(book: str, ent: dict, vol: str, page: int) -> bool:
+    """这页的参校登记现在能不能信（True＝不能，从严）。登记没记 packs 的书不核。
+    有摘要的 main 包：按页认——页在包的 ref_cover 里是有参校（非低）、该页参校底本指纹在登记这册记的 corp（接受的底本集合）里才信，
+    底本或对位变了的页从严，同册没变的页照认；没有摘要的旧指针：按标签核（旧路径）。
+    登记里书或册带 ``hold``（如「待盲看」：错率还没量出来）＝这书／这册先不认，一律从严；去掉标才认（不按书名写死，GM4 12-28）。"""
+    if ent.get("hold") or ((ent.get("packs") or {}).get(vol) or {}).get("hold"):
+        return True
+    if not ent.get("packs"):
+        return False
+    pk = ent["packs"].get(vol)
+    if not pk:
+        return True
+    st, pages, corp = _ref_state(book, vol)
+    if st == "old":
+        return _label_stale(book, ent, vol)
+    if st != "ok":
+        return True
+    row = pages.get(str(page))
+    accepted = set(pk.get("corp") or [])
+    return not row or row[0] != 0 or not accepted or row[1] not in accepted
+
+
 def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=None) -> bool:
     """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
     ``book`` 是工作区 id（书 id），``cell_id`` 是格号 ``册:页:列:格``（不带书）。查 ``config/ref_coverage.json``（参校覆盖审计登记）：
@@ -741,7 +815,7 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=
             return True
 
         pk = (ent.get("packs") or {}).get(vol)
-        if _label_stale(book, ent, vol):       # 现行 main 包标签对不上登记（或读不到）：登记可能量的是别的包，从严（GM4 12-28）；不下载包
+        if _page_untrusted(book, ent, vol, page):   # 现行 main 包对不上登记（旧指针按标签、新指针按页的摘要＋底本）：从严（GM4 12-28）；不下载包
             return True
         if products is not None and ent.get("packs"):
             from .ref_cover import sig_in_products
@@ -780,7 +854,7 @@ def registered_no_ref_page(book: str, cell_id: str, today: str | None = None) ->
         def hit(rs):
             return any((str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(rg.get("pages") or []) == 2
                        and rg["pages"][0] <= page <= rg["pages"][1] for rg in rs or [])
-        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref")) or _label_stale(book, ent, vol)     # 包标签对不上登记：整册按无参校页处理（GM4 12-28）
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref")) or _page_untrusted(book, ent, vol, page)     # 现行 main 包对不上登记：按无参校页处理（GM4 12-28）
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return False
 

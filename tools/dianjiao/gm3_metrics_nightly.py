@@ -242,6 +242,31 @@ def ref_pack_content_rows(ts: str, today: str, run=None, force: bool = False) ->
             for book, probs in run().items()]
 
 
+def ref_state_rows(ts: str, state_of=None) -> list[dict]:
+    """参校登记按包指纹判（0.8.206）每本书的运行时状态册数：ok＝指针带摘要且对得上（按页认），old＝0.8.206 之前标的旧指针（按标签核），
+    strict＝从严（新指针没摘要、manifest 缺／摘要对不上、读不出），UNCHECKED＝读不到 main 指针（重试后仍失败，不静默）。
+    REF_STATE_STRICT_VOLS、REF_STATE_UNCHECKED_VOLS 大于 0 告警；old 册数随新标 main 下降（两周后删标签路径看它归零）。"""
+    from guji_manager import collect as C
+    if state_of is None:
+        state_of = C._ref_state
+    d = json.loads((Path(__import__("guji_manager").__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+    out = []
+    for book, ent in (d.get("books") or {}).items():
+        cnt = collections.Counter()
+        un = []
+        for vol in ent.get("packs") or {}:
+            n0 = C.UNCHECKED["n"]
+            st = state_of(book, vol)[0]
+            if C.UNCHECKED["n"] > n0:
+                un.append(vol)
+            cnt[st] += 1
+        n = max(len(ent.get("packs") or {}), 1)
+        R = lambda m, v, dt=None: gm._row(ts, f"BOOK.{book}.ALL.GM3L.{m}", v, n, "all", "count", dt or {})  # noqa: E731
+        out += [R("REF_STATE_OK_VOLS", cnt["ok"]), R("REF_STATE_OLD_VOLS", cnt["old"]),
+                R("REF_STATE_STRICT_VOLS", cnt["strict"] - len(un)), R("REF_STATE_UNCHECKED_VOLS", len(un), {"vols": un[:60]})]
+    return out
+
+
 def no_ref_seg_rows(ws: str, ts: str, state: Path) -> list[dict]:
     """无参校段从严（manager 0eac87b5 起）的实际拦格数：ctx_ruling 事件 payload 的 gate_code="no_ref_seg"（gate 原因以「[no_ref_seg] 」开头）。
     按格取最新一条带 ctx_ruling 载荷的事件：有 gate_code＝被拦；有 gate 字段但没 gate_code＝没被它拦；连 gate 字段都没有的旧事件＝未知（不算 0）。
@@ -1020,6 +1045,12 @@ def run(a, client=None) -> int:
                 if isinstance(e, KeyboardInterrupt):
                     raise
                 failed["ref_cover"] = f"{type(e).__name__}: {e}"[:300]
+            try:
+                rows_out += ref_state_rows(ts)
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["ref_state"] = f"{type(e).__name__}: {e}"[:300]
             try:
                 rows_out += ref_pack_content_rows(ts, la_date(now))
             except BaseException as e:  # noqa: BLE001

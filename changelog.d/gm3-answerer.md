@@ -1,1 +1,0 @@
-新增 `guji_manager/answerer.py`：作答者分类 own／internal／other（本人、内部写入者、其他）一个函数，换包无字保护取本人＋内部，关卡「两次认不出」只取本人（GM2 改调用），监控、导出护字、换包排除失效名单也用它；没见过的写法一律 other；全唐文 647 行（user-authorized/AGY）一定 other。swap.booktext._is_user_own_row 改调它。（GM3＋GM4，GM4 12-28 B 段）
