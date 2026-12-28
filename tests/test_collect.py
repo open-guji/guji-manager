@@ -1013,6 +1013,18 @@ def test_collect_resolve_items_skips_hand_cards(tmp_path, monkeypatch):
     assert n == 1 and by_cell == {"1:1:1": "open", "1:1:2": "open", "1:1:3": "resolved"}
 
 
+def test_batch_close_cells_exact_char_not_folded():
+    """收单结案：书文现字与人裁字逐字相同才结，不折叠异体（史記 34：人裁装、AI 已改裝）；对所有书生效。"""
+    char = {"pages": [{"columns": [{"cells": [{"a": "97:6:20b", "c": "裝"}, {"a": "97:8:1a", "c": "裘"}, {"a": "1:1:1", "c": "天"}]}]}]}
+    want = {"97:6:20b": ("装", "人裁"), "97:8:1a": ("裘", "人裁"), "1:1:1": ("天", "人裁")}
+    plan = {"apply": [], "already": [("97:6:20b", "裝", "装", "人裁"), ("97:8:1a", "裘", "裘", "人裁")]}
+    got = C.batch_close_cells(plan, ["97:6:20b", "97:8:1a", "1:1:1"], want, char)
+    assert "97:6:20b" not in got                      # 装≠裝：不结案
+    assert "97:8:1a" in got and "1:1:1" in got        # 逐字相同：结案
+    plan2 = {"apply": [("5:5:5", "x", "天", "人裁")], "already": []}
+    assert C.batch_close_cells(plan2, [], {}, char) == {"5:5:5": "人裁"}
+
+
 def test_ai_no_land_cells_by_ws_vol(tmp_path, monkeypatch):
     from guji_manager import ai_hold
     f = tmp_path / "AI不落格.tsv"
