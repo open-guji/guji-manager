@@ -7,6 +7,7 @@
 > 发版说明（GM2）：0.8.205 ＝ 0.8.204（main aa0c0fb0）＋按 GM4 签字逐笔挑（对签字表 ai-team domain/GM/GM2/0.8.205-清单/候选对签字.tsv）。
 > 未带（排 0.8.206）：advance 侧自动改键与相关（195dedb7 虽签过**没带**、b54155c4、13da9592、66f873a0、90fcec0a、88e649ed）；清副本备份串（122326f3c、61bd63312，依赖未签的 281f6766、204ece22、2ff3972b）；a97dd933、b52be0c9；78617400e；出处闸、land_gate、归一表、旧包读口等未签组。
 > 必读：①没合格依据的待审卡不再自动关，格已删的卡暂时也会留着，关法在 0.8.206；②col_miss 可能漏报低墨的真漏列（低墨单列指标 CUT.COL_MISS_LOW_PAGES），GUJI_BOOK_TEXT 读不到时不做「列齐」排除；③夹注页闸只带页闸一半，advance 写账不改键（账键跟包的格号走）；④收单落字与对账结案先核书文跟没跟上现行 main 包，收单写排除名单时命中停落名单或 human_batch_hold 的格跳过并报数。
+> 另：命令行 guji pending reconcile 还没认「页已登记不出书文」这条理由，0.8.206 统一。
 
 - uid advance／uidsync 写账前：book-text 里某格用着账里作废（且没复活）的号、还带实字就停并列出（作废号上又给了字）。
 - GUJI-903 第一刀：新增 `guji_manager/unchecked.py`（检查缺输入＝「未检：缺什么」，单独计数，不算错也不算通过；放行／落字闸用 `blocks()` 当不过）。`seg_check.jz_geo_rows`（JZN／JZFLAT）缺 row_segment／cell_shrink／char_decide（含旧包没有 char_decide、seed_admit）或产物读不出时不再静默跳过，记入未检并在 seg check 收尾 stderr 汇总；宽捕获收窄成 OSError／ValueError／KeyError／TypeError。其余检查／闸（cand_gate 等）在 GUJI-903 第二刀。
