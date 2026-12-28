@@ -534,7 +534,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
         det["basis"] = "sha"
         if old is None:     # 卡和票上是网页写法 web_sha（长戳的 @alt 列表被缩成 @alt~xxxxxxxx）：缩短后恰好对上一行才算（同页对上不止一行＝不知道是哪行，照拦；GM2 12-28，MJ 44 张）
-            from .review.item_frame import web_sha as _ws
+            from .web_sha import web_sha as _ws
             hits = [d for d in rows if d.get("cells_sha") and _ws(d["cells_sha"]) == ps]
             if len({d["cells_sha"] for d in hits}) == 1:
                 old = hits[-1]
