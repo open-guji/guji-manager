@@ -797,7 +797,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                     cats[k] = cats.get(k, 0) + 1
                     continue
                 if getattr(has_basis, "why", None) and has_basis.why.get(r["id"]):
-                    out.setdefault("关（两次认不出）", []).append(r["cell"])
+                    out.setdefault(f"关（{has_basis.why[r['id']].split('，')[0]}）", []).append(r["cell"])
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out

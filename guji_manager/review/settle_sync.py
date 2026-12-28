@@ -1184,6 +1184,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     withu = [r for r in items if r.get("u") is not None]
     ok: set = set()
     why: dict = {}
+    by_u_all: dict = {}
     if withu:
         last = None
         for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
@@ -1196,6 +1197,9 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                 events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
                 aliases = alias_map_for(data)
                 ok, why = basis_ok_ids(withu, events, chapter, aliases)
+                by_u_all = {}
+                for e in events:
+                    by_u_all.setdefault(int(e["u"]), []).append(e)
                 last = None
                 break
             except Exception as e:  # noqa: BLE001
@@ -1204,8 +1208,13 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
             print(f"⚠ 关卡前核依据：读不到裁定（{type(last).__name__}: {str(last)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
             return None
 
+    human_ids = {r["id"] for r in withu if any(
+        e.get("lv") in ("human", "reader") and key_is_cell(e.get("key"), chapter, r["cell"], aliases)
+        for e in by_u_all.get(int(r["u"]), ()))}
+
     def has_basis(r):
         return r.get("id") in ok
+    has_basis.human = lambda r: r.get("id") in human_ids          # 格上有人裁／读者票（任何形状）
 
     def cat(r):
         return "没u" if r.get("u") is None else "其他"       # 格已删／AI 只看图两类要看书文与账，后补
