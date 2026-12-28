@@ -73,6 +73,8 @@ def _one(ws_dir: Path, a, conn) -> dict:
                                "open_not_closed": len(set(kept) & given),
                                "no_open_card": sorted(given - closed - set(kept)),
                                "why": {c: kept[c]["why"] for c in sorted(set(kept) & given)}}
+    if res.get("pack_held"):      # 书文没跟上现行 main 包的册（text_pack_gate）：卡留着，对上了下一趟自动补结；列在运行记录里
+        print(f"⏸ {ws}: 书文与现行 main 包对不上或未检，本轮跳过 {len(res['pack_held'])} 册（{'、'.join(x['vol'] for x in res['pack_held'])}），共 {sum(x['n'] for x in res['pack_held'])} 张卡未结案", file=sys.stderr)
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):

@@ -856,3 +856,34 @@ def test_recheck_text_rule_uses_landed_char_not_fold(monkeypatch):
         return ok(it, ev, [ev])
     assert run("别", "別") is True
     assert run("裝", "装") is False
+
+
+def test_sync_workspace_holds_cards_when_booktext_not_on_main_pack_then_recovers(tmp_path, monkeypatch):
+    """书文没跟上现行 main 包（对不上／未检）：这册的卡本轮不结案、卡不丢；对上了下一趟自动补结（GM2 12-28 text_pack_gate）。"""
+    from guji_manager import text_pack_gate as G
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(tmp_path / "bt"))
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.save()
+    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
+    seen = {}
+    monkeypatch.setattr(G, "skip_reason", lambda ws, vol, vdir, **kw: seen.setdefault("args", (ws, vol, str(vdir))) and "书文与现行 main 包对不上：测试")
+    held = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert held["resolved"] == 0 and held["pack_held"][0]["vol"] == "046" and held["pack_held"][0]["n"] == 1
+    assert seen["args"][1] == "46" and seen["args"][2].endswith("Book/0/0/0/tbk0000000/default".replace("/0/0/0/", "/" + "tbk0000000"[-3] + "/" + "tbk0000000"[-2] + "/" + "tbk0000000"[-1] + "/"))
+    assert P.ItemStore.open(tmp_path, "tbk0000000", "046").items[a["id"]]["state"] == "open"       # 卡还开着
+    monkeypatch.setattr(G, "skip_reason", lambda *a, **k: None)                                  # 书文换好包、对上了
+    ok = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert not ok.get("pack_held") and ok["open"] == held["open"] == 1      # 不再被跳过（书文没有这格，是否结案由别的关卡管，不在这条里）
+
+
+def test_sync_workspace_without_booktext_root_does_not_run_pack_gate(tmp_path, monkeypatch):
+    from guji_manager import text_pack_gate as G
+    monkeypatch.delenv("GUJI_BOOK_TEXT_ROOT", raising=False)
+    monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.save()
+    monkeypatch.setattr(G, "skip_reason", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该调用")))
+    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=True)["resolved"] == 1
