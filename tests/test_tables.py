@@ -176,6 +176,9 @@ def test_break_added_when_a_heading_follows_a_new_body_column():
     assert T.put_breaks(punct, char, ["1:1"]) == ["1:1:2"]
     assert [p["kind"] for p in punct["punctuations"]] == ["break", "heading"] and punct["punctuations"][0]["pre_char"] == "末"
     assert T.put_breaks(punct, char, ["1:1"]) == []
+    char["pages"][0]["columns"][0]["kind"] = "table"
+    punct["punctuations"].pop(0)
+    assert T.put_breaks(punct, char, []) == ["1:1:2"]      # 标题紧接在表格后面
 
 
 def test_put_marks_only_fills_unpunctuated_body_columns():

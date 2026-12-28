@@ -301,12 +301,13 @@ def put_tabs(punct: dict, char: dict, want: list[dict], odd: list, pages: list[i
 
 
 def put_breaks(punct: dict, char: dict, body_added: list[str], source: str = "rule:table-body") -> list[str]:
-    """表格页补进的正文列（``body_added``，``页:列``）后面紧跟标题、中间又没有分段符的，在那列末字后补一个。返回补在哪几个锚点。"""
+    """表格页补进的正文列（``body_added``，``页:列``）或表格短行，后面紧跟标题、中间又没有分段符的，在那列末字后补一个。返回补在哪几个锚点。"""
     ps = punct.get("punctuations") or []
+    tcols = {f"{p['page']}:{c['col']}" for p in char["pages"] for c in p["columns"] if is_table(c)}
     cells = [(f"{p['page']}:{c['col']}", x) for p in char["pages"] for c in p["columns"] for x in c["cells"]]
     at = {x["a"]: i for i, (_, x) in enumerate(cells)}
     broken = {p["anchor"] for p in ps if p.get("kind") == "break" and (p.get("pos") or "after") == "after"}
-    added, out = set(body_added), []
+    added, out = set(body_added) | tcols, []
     for i in sorted({at[p["anchor"]] for p in ps if p.get("kind") == "heading" and p["anchor"] in at}):
         if not i or cells[i - 1][0] not in added or cells[i - 1][1]["a"] in broken:
             continue
