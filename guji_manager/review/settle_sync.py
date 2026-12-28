@@ -994,9 +994,9 @@ def _hold_cell_u_mismatch(todo: list[dict], chapter: str, res: dict) -> list[dic
     return keep
 
 
-def _tpg_note(ws, vol, kind, n) -> int:
+def _tpg_days(ws, vol, items) -> int | None:
     from .. import text_pack_gate as _g
-    return _g.note_hold(ws, vol, kind, n)
+    return _g.hold_days(ws, vol, [h.get("at") or "" for it in items for h in (it.get("_hist") or [])[:1]])
 
 
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
@@ -1059,20 +1059,17 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
             if _why_tp:
                 import sys as _sys_
                 res.setdefault("pack_held", []).append({"vol": chapter, "n": len(todo), "why": _why_tp,
-                                                        "days": _tpg_note(ws, chapter, "settle-vol", len(todo))})
+                                                        "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in todo])})
                 print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
                 todo = []
             elif todo and _bt_root():          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
                 from .. import text_pack_gate as _tpg2
                 _t = s.text_id
                 _bad = _tpg2.cell_holds(_t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / _t[-3] / _t[-2] / _t[-1] / _t / "default", wsdir=data, datadir=data)
-                _tpg_note(ws, chapter, "settle-vol", 0)
-                if not any(_tpg2._tail3(t["item"].get("cell") or "") in _bad for t in todo):
-                    _tpg_note(ws, chapter, "settle-cells", 0)
                 if _bad:
                     _held = [t for t in todo if _tpg2._tail3(t["item"].get("cell") or "") in _bad]
                     if _held:
-                        res.setdefault("u_held", []).append({"vol": chapter, "n": len(_held), "days": _tpg_note(ws, chapter, "settle-cells", len(_held)), "cells": sorted({t["item"].get("cell") for t in _held})[:20]})
+                        res.setdefault("u_held", []).append({"vol": chapter, "n": len(_held), "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in _held]), "cells": sorted({t["item"].get("cell") for t in _held})[:20]})
                         _hid = {t["item"]["id"] for t in _held}
                         todo = [t for t in todo if t["item"]["id"] not in _hid]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
