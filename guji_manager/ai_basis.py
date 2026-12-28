@@ -140,7 +140,8 @@ def _registry_pairs() -> frozenset:
 def pair_kind(shape: str, cands) -> str:
     """放行字 shape 对其余候选字（cands：字符串或可迭代，含整理本字／机器首选）的字对类型：写入端算、闸按登记表复算。
     混用＝混用字组（近义混用，只按文意）；同义异体＝登记表 class=same；形近异义＝登记表里有、或易混对；其余有异字的＝其他；没有异字＝无异字。"""
-    from .ai_hold import EASY_CONFUSED_PAIRS
+    import importlib        # 晚绑定：ai_hold 反过来 import 闸，直接 import 会成环（test_import_cycles）
+    EASY_CONFUSED_PAIRS = importlib.import_module("guji_manager.ai_hold").EASY_CONFUSED_PAIRS
     from .near_pairs import _mixed, same_class_pairs
     others = {c for c in (cands or "") if _one(c) and c != shape}
     if not others:
