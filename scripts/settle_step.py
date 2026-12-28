@@ -47,8 +47,8 @@ def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str,
         r = runner(ws, b, "--apply", "--sync")
         if r.returncode:
             msg = (r.stdout + r.stderr)
-            if "写库窗口" in msg:
-                return "skip", "在写库窗口内，本轮跳过，下轮补"
+            if r.returncode == 75:                      # 写库锁被别人占着（cli_db._write_lock_guard 退出码 75＝临时失败）
+                return "skip", "写库锁被占，本轮跳过，下轮补：" + msg.strip()[-200:]
             return "fail", f"--apply 失败：{msg[-300:]}"
         applied = read_rows(b)
         if applied != plan:

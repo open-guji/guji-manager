@@ -2,3 +2,4 @@
 - 书性质驱动迁移（续，GM3 12-28，行为不变）：seg_check 只当提示的旗 BOOK_HINT_FLAGS（史記 BLOCK）改读书性质 seg.hint_flags；workspace.yaml seg_check.hint_flags 仍优先。
 - 书性质驱动迁移（续，GM3 12-28）：collect.WENYI_BOOK_NAMES 改读书性质 wenyi.registry_name（四本，取值不变）；写库锁检查在书性质表读不到时从严拦下（退出码 1；--waive lock_waive 可越过），不再「出错不拦」。
 - 删除固定分钟写库窗口（GM3 12-28，GM2 同意）：write_window.py、pending-settle --force-window（带上报错）、vol_gate／land_web_loop／settle_step 里的窗口等待与判断；GUJI_WRITE_WINDOW、GUJI_WRITE_WINDOW_LOG 进已退役变量名单（启动提示）。该窗口早已缺省关闭、由写库锁取代，行为不变。
+- pending-settle --apply 补写库锁检查（GM3 12-28，总管令）：复用 cli_db._write_lock_guard（action=settle），别人持锁退出码 75、写清持锁人与范围，书性质表读不到从严；干跑不查；settle_step 把 75 当「本轮跳过」。

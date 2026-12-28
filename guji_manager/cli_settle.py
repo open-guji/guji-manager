@@ -57,6 +57,9 @@ def _one(ws_dir: Path, a, conn) -> dict:
         raise SystemExit(f"✗ {ws_dir} 不是中心库工作区（没有中心库标记）")
     if a.pull and db_only(ws_dir, "pull", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db pull --only {PEND} 失败")
+    if a.apply:
+        from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
+        _write_lock_guard(ws_dir, "settle", False)
     if a.apply and getattr(a, "force_window", False):
         raise SystemExit("✗ --force-window 已删除（固定分钟写库窗口 12-28 取消，早已缺省关闭、由写库锁取代）：去掉这个参数再跑")
     res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
