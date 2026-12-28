@@ -22,3 +22,14 @@ def test_registered_normalization_not_a_difference():
     n = CharNorm({"刪": "删"})
     assert same_as_text("删", "刪", None, n)
     assert not same_as_text("刪", "巳", None, n)
+
+
+def test_reading_only_for_mixed_group_not_for_variants():
+    # 殿本 12-28 实测：卽／即、厯／歷、𨽾／隸 的 reading 栏，书文都跟 value（刻形）；拼音首字母之类的杂值更不能取
+    assert effective_value("卽", {"reading": "即"}) == "卽"
+    assert effective_value("厯", {"reading": "歷"}) == "厯"
+    assert effective_value("麗", {"reading": "l"}) == "麗"
+    assert effective_value("巳", {"reading": "己"}) == "己"
+    n = CharNorm({})
+    assert same_as_text("卽", "卽", {"reading": "即"}, n)
+    assert not same_as_text("即", "卽", {"reading": "即"}, n)
