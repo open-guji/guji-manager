@@ -40,3 +40,38 @@ def test_write_roundtrip(tmp_path):
     doc = {"schema": 1, "made_at": "2026-12-28T16:00:00Z", "exclusions_sha256": "a" * 64, "cells": []}
     p = L.write_lift(doc, ex)
     assert p.name == "exclusion_lift.json" and json.loads(p.read_text(encoding="utf-8")) == doc
+
+
+def test_missing_exclusion_file_refuses(tmp_path):
+    import pytest
+    with pytest.raises(RuntimeError):
+        L.build_lift(tmp_path / "nope.jsonl", books=["022"], text_reader=lambda b: ((lambda k, u=None: ""), None))
+
+
+def test_unreadable_event_log_stops_instead_of_empty(monkeypatch, tmp_path):
+    import pytest
+    from guji_manager.feedback import figures as F
+    import guji_manager._cv as cv
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    _patch(monkeypatch, {"022:1:1:1": _row(unk="无法识别")}, [])
+
+    def boom(log):
+        raise FileNotFoundError("events")
+    monkeypatch.setattr(cv, "iter_events_readonly", boom, raising=False)
+    with pytest.raises(F.FigureLogUnreadable):
+        F.figure_cells("022", text_char_of=lambda k, u=None: "䴬")
+    _patch(monkeypatch, {}, [])                      # 这册名单里没有图片格行：确实没有事件的新书照常
+    monkeypatch.setattr(cv, "iter_events_readonly", boom, raising=False)
+    assert F.figure_cells("022") == {}
+
+
+def test_no_prev_char_refused_when_book_text_exists(monkeypatch):
+    import pytest
+    from guji_manager.feedback import figures as F
+    monkeypatch.setattr("guji_manager.uid.booktext.load_raw", lambda b, *a, **k: ({"pages": []}, None, "p"))
+    with pytest.raises(SystemExit):
+        F.book_text_reader("022", no_prev_char=True)
+    monkeypatch.setattr("guji_manager.uid.booktext.load_raw", lambda b, *a, **k: None)
+    tc, err = F.book_text_reader("022", no_prev_char=True)          # 首次出册才可用
+    assert err is None and tc("022:1:1:1") == ""

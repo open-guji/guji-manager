@@ -5,7 +5,10 @@ from __future__ import annotations
 def cmd_exclusion_lift(args) -> None:
     from .feedback.exclusion_lift import build_lift, summary, write_lift
     from .exclusion_page import default_sha_of
-    doc = build_lift(args.exclusions, sha_of=default_sha_of(), books=args.book or None)
+    try:
+        doc = build_lift(args.exclusions, sha_of=default_sha_of(), books=args.book or None)
+    except Exception as e:  # noqa: BLE001  读不到事件日志或排除名单：拒绝写，退出码非 0（GM4 2089）
+        raise SystemExit(f"✗ 排除失效名单没写：{type(e).__name__}：{e}") from e
     print(summary(doc))
     if args.write:
         print(f"✓ 写入 {write_lift(doc, args.exclusions)}")

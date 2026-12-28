@@ -32,6 +32,8 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
     from .._cv import default_path, load_exclusions
     from .figures import book_text_reader, figure_cells
     path = Path(exclusions_path) if exclusions_path else Path(default_path())
+    if not path.is_file():
+        raise RuntimeError(f"排除名单 {path} 不存在或读不了：拒绝写失效名单（不当空名单照写）")
     ex = load_exclusions(str(path))
     reader = text_reader or book_text_reader
     cells: list[dict] = []
