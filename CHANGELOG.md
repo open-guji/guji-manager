@@ -2,6 +2,32 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.205] - 2026-12-28
+
+> 发版说明（GM2）：0.8.205 ＝ 0.8.204（main aa0c0fb0）＋按 GM4 签字逐笔挑（对签字表 ai-team domain/GM/GM2/0.8.205-清单/候选对签字.tsv）。
+> 未带（排 0.8.206）：advance 侧自动改键与相关（195dedb7 虽签过**没带**、b54155c4、13da9592、66f873a0、90fcec0a、88e649ed）；清副本备份串（122326f3c、61bd63312，依赖未签的 281f6766、204ece22、2ff3972b）；a97dd933、b52be0c9；78617400e；出处闸、land_gate、归一表、旧包读口等未签组。
+> 必读：①没合格依据的待审卡不再自动关，格已删的卡暂时也会留着，关法在 0.8.206；②col_miss 可能漏报低墨的真漏列（低墨单列指标 CUT.COL_MISS_LOW_PAGES），GUJI_BOOK_TEXT 读不到时不做「列齐」排除；③夹注页闸只带页闸一半，advance 写账不改键（账键跟包的格号走）；④收单落字与对账结案先核书文跟没跟上现行 main 包，收单写排除名单时命中停落名单或 human_batch_hold 的格跳过并报数。
+
+- uid advance／uidsync 写账前：book-text 里某格用着账里作废（且没复活）的号、还带实字就停并列出（作废号上又给了字）。
+- GUJI-903 第一刀：新增 `guji_manager/unchecked.py`（检查缺输入＝「未检：缺什么」，单独计数，不算错也不算通过；放行／落字闸用 `blocks()` 当不过）。`seg_check.jz_geo_rows`（JZN／JZFLAT）缺 row_segment／cell_shrink／char_decide（含旧包没有 char_decide、seed_admit）或产物读不出时不再静默跳过，记入未检并在 seg check 收尾 stderr 汇总；宽捕获收窄成 OSError／ValueError／KeyError／TypeError。其余检查／闸（cand_gate 等）在 GUJI-903 第二刀。
+- cand_gate：异体对／形近字组／文意混用组登记、ref_coord_tier.json、book_mixed_floor.json、同义异体登记读不出时记未检（unchecked.GLOBAL），宽捕获收窄；闸的保守方向不变（读不到＝只认同字／不放）。
+- cand_gate.mixed_groups：ref_coord_tier.json 读不出时不再用空撤销表（会让被撤的混用字组豁免复活＝变松），整体不豁免（更严）并记未检。
+- cand_gate.check_cell：异体／近形登记没读全（make_related 的 degraded）时，邻格错位闸判不了，AI 字不放、进待审（原因「未检…不放」），不再因 related 变窄而少拦。
+- 定字产物目录统一读口：17 处写死 `char_decide/` 的（seg_model_check、ai_hold、uid、ops 里 ghost_cells／head_gap_report／jiazhu_placeholder／blank_cards／lacuna_fill_plan、swap 排除名单与 pair_clf 找包、launch v01／blank_unbacked、jobs 页表闸丢票）改走 products_io.decide_dir／decide_pages／decide_page_dir／layer，旧名包（只有 seed_admit/）不再静默当空；殿本 21 册旧包实测：排除名单 0→40 格、ghost／列首缺字扫 0→226 页，新名包（宋书 25）前后不变。加测试 test_no_hardcoded_char_decide_dir 防再写死。
+- 对账「新单没列就关卡」只关该格有够格裁定（人裁／读者票／带合格依据的 AI 级）的卡，没有的保持开着，计「留（无合格依据）」；读不到库一张也不关（review/settle_sync.close_basis_checker，land 与 guji pending reconcile 都接）。起因：305 张 pipeline 自动关卡（汉书 256、康熙 49）关卡理由只有 pipeline。
+- 收单比对 text_pack_gate：取完登记表立刻试读（registry_probe），读不出或行数为 0 本轮告警并按未检停；停册数（review/collect_hold）、登记表读失败（review/registry_read_fail）按册推 scada。
+- 夹注整格／半格（:2 对 :2a）：①页闸（uid_book_diff／land_web 的单格核对和点名表）同 u、同格位且至少一边整格不再算 U_MOVED，按 u 落书文里那一格（两边都是半格 a／b 互换、换格号的仍拦）；②advance 写账行时把同 u 的整格／半格键改成和书文一致（via half_key_aligned）。
+- 夹注页闸补充：账与书文同一格位上的 u 集合必须相同才算只是写法不同；一边一个号、一边两个号（两字并一格或被拆开）仍拦。
+- 标 main 作废号闸改分类：账现行号落在 book-text 作废号里，来路是「格已删（gone）」只提示不拦（全唐文 4,913、殿本 22 等）；并入别号后账还在用、或来路没记的才拦。缺省检查对所有标 main 入口生效（freeze_register 等没注入检查的口子不再绕过）；`--allow-retired-u <理由>` 放行时，理由与清单写进指针（retired_u_waived）。
+- 标 main（guji products pack promote／push --main）加作废号闸：这册身份账的现行 u 落在 book-text（main＋dev）的 u_retired 里＝作废号被用了，拦；确认没有这册书文的新书放行；读不到书文／账＝没查成，也拦。放行写 `--allow-retired-u <理由>`（逐册，记在输出里）。库函数 promote 默认不查（检查由 CLI 注入 ops/retired_u_gate），不加环境变量开关。
+- 清中心库本机副本前：把与基准不一致、被放行的本机文件（执行机自己写的 uid 账行）逐个列进日志并备份到 `~/.guji-prune-backup/<工作区>/<时刻>/`，核对出错或备份不成就不清；「有没推的改动」的原因里点名前 5 个文件。
+- 对账关卡：登记不出书文的页（text_skip_pages）上的开卡照旧关，理由「页已登记不出书文」；格上有人裁／读者票、或有 u 却读不到库的不关（修 test_land_no_pending_on_skip_pages）。
+- 交单预检：现行 main 包带 stroke_move 旗而中心库没有该册笔画归属表时，拒收从 row_segment 起跑的单（整册从头到尾不拦；读不出只警告）。
+- 收单落字（collect）和对账结案（settle_sync）动手前，先核书文跟没跟上现行 ★main 包（`text_pack_gate`，不按书名、不用人登记）。一个标准，只看收单和对账真正用到的「格号＋u」：包与书文的格位置（共同页里格集合重合度＜0.9 的页超过 10%，或包里有格书文整页没有的格超过 10%）和同一格号上书文 u 与身份账 u（不同超过 2%）；换包记录的切分指纹只当参考。对不上或读不到（未检，含对账没设书文检出根）就跳过这册并报警，不写事件、不标已消费、卡不丢，书文换好包、对上了下一趟自动补收。land-web 落票不经这里；land-web 快道的对账自动用它自己的 book-text 部分克隆（读不到的册从 git 的 origin/dev 取）。
+- text_pack_gate 补充（同一版）：①书文有、包里没有的格算对不上，只有包里有的格（列首末空格、标点格）不计、只报个数（列中间的单列）；②整册放行时逐格不落、不结案：书文有、包里没有的格（连同被并进去的前一格，两个 u 都不落）和同一格号上 u 与身份账不同的格；③身份账读不到时真跑（收单落字、对账结案）按「u 未检」停，只读干跑继续并写明，对账现在随待审单一起拉 feedback/uid；④表格格（列号≥100000，如页:1010101:1）和带册段／id 前缀的格号按真实格号解析，不再被读成大列号；⑤登记停法：账校准登记表 机制=collect_hold（ws＋册、原因、到期，到期不放开、续停并报警，登记表读不出按未检停），收单落字和对账读它，land-web 不读，与自动比对任一说停就停。
+- 身份账只拉有开着卡的册（对账 `settle`，拉不到按「u 未检」停）；收单报告和对账运行记录里，因对不上而停的册／格写明已停几天（取这册 main 改标时间，取不到用最早一张停着的卡的时间，都没有写「天数不明」），超 7 天单列提示。
+- PATCH（12-28）：收单补 route 的 crop_exclude／glyphdb_admit 也查「不落人裁格.tsv」（ai_hold.blocked_human）：命中与停落名单一样跳过、不写排除名单、计 held_stop、事件进 retry_ids（SJ 史記 38 册 u26833 一类）。
+
 ## [0.8.204] - 2026-12-28
 
 > 发版说明（GM2）：0.8.204 ＝ 0.8.203（main ce723f6c）＋按 GM4 逐笔意见（ai-team domain/GM/GM4/签字-0.8.204-1228/逐笔意见.tsv）逐笔摘取的提交（不是 dev 头）。带了：ai_basis／pair_kind 一整组（写入闸登记 basis、cand_scores、混用字组按书取、部分混用、书级保底表）、换包删字闸一整组（孤儿格不吃整册放行、R1 没核不算通过、挪位一对一）、seg-verified 四笔（书仓清单）、标 main 记操作人、看板修复两笔、人裁取字只一处（effective_value，含 b4eb99c4）、停落修复（停落名单读不出直接停，f7a09713 一串）、全唐文 647 格暂缓（673c7ffc，只影响全唐文，到期 2027-01-11 后仍冻结并报警为 0.8.205 待办）、--rebind 登记自动更新、停落名单／账校准登记表／删行已核等不用签的数据登记、两处测试修绿。
