@@ -1,0 +1,1 @@
+- 写入闸（release_write_guard）对文意放行（wenyi*）也核「放行字与整理本字／现字／机器首选只差异体写法」（`near_pairs.form_variant_block`：FORM_FIRST_PAIRS 五对、登记表 class=same，如候𠋫）：所有写入路的公共口，不放；读不到登记表直接报错，不放。wenyi-batch gate 的比较对象加机器首选。FORM_FIRST_PAIRS 下沉 near_pairs 叶子模块（拆掉 majority↔near_pairs 环）。（GM2 12-28，接 GM3 08e4925）

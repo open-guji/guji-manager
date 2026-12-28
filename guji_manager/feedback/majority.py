@@ -320,7 +320,7 @@ USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12
 _IMAGE_ONLY_BASE = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 # 按刻形走、文意不放的字对（总管 12-27：用户点的是刻形，文意却会放成通行字，与「刻的是什么形状就写什么」相反；wenyi-gold-1227 抽样发现）。
 # 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，恢复原状，仍凭文意放（GM2 12-28）。
-FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮", "塡填", "象𧰼"))   # 后三对：字对关系表 variants.pairkind 已是 V（同义异体）而 manager 登记异体对里没有（总管 12-27 加）；侯／候 是两个字，不在此列；侯𠋫 12-28 去掉（关系表只有 A31 初判 V、只全唐文有 𠋫候 刻形登记；八本 AI 事件里没有一格靠这对放行，GM3 核）
+from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_pairs 持有（定义与注释在那里；majority 与 near_pairs 之间不再互相导入）
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 

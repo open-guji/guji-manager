@@ -45,3 +45,10 @@ def test_gate_blocks_form_variant(tmp_path, monkeypatch):
     wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), require_machine=False, ws=None))
     rows = json.loads((tmp_path / "gate.json").read_text())
     assert [r["same"] for r in rows] == [False, False] and all("异体写法" in r["hold"] for r in rows)
+
+
+def test_write_guard_blocks_same_class_pair():
+    from guji_manager.near_pairs import form_variant_block
+    sp = frozenset({frozenset(("候", "𠋫"))})
+    assert form_variant_block("候", ("𠋫", None, "𠋫", None), same_pairs=sp)
+    assert form_variant_block("候", ("候", None, "候", None), same_pairs=sp) is None

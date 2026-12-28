@@ -552,7 +552,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         if ctx_un:
             ctx_unchecked += 1
         if same and not hold:      # 12-28 GM3：异体写法不走文意（FORM_FIRST_PAIRS／登记 class=same）；gate 与 finish 共用 near_pairs.form_variant_block
-            hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur")), same_pairs=_same_pairs)
+            hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur"), c.get("machine")), same_pairs=_same_pairs)
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
