@@ -96,6 +96,9 @@ def add_config_parser(sub) -> None:
     lp.add_argument("--rules", default="", help="只看这些规则，如 L1,L4（缺省全部）")
     lp.add_argument("--allow", default="", help="人看过、明确放行的命中：`L1:02,L1:04-05,L3:*` 或放行清单文件（每项 规则:册；册写 * 为全册）；仍列出，不计错误")
     lp.add_argument("--out", default="", help="另存 JSON")
+    np_ = ss.add_parser("norm-check", help="归一键四处一致性（工作区 codepoints.yaml／book_defaults／册 yaml 对 book-text scripts/codepoints.json；GUJI-906）；有新增不一致或登记过期退出 1")
+    np_.add_argument("-w", "--workspace", default=None, help="中心库工作区 id（缺省全部）")
+    np_.add_argument("--booktext", default="", help="本地 scripts/codepoints.json（缺省读 GitHub dev 分支 raw）")
 
 
 def add_newbook_parser(sub) -> None:
@@ -109,6 +112,9 @@ def add_newbook_parser(sub) -> None:
 
 
 def _cmd_config(args) -> None:
+    if getattr(args, "config_cmd", "") == "norm-check":
+        from .ops import norm_consistency
+        sys.exit(norm_consistency.run(args))
     sys.exit(_cmd_lint(args))
 
 

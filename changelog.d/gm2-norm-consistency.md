@@ -1,0 +1,1 @@
+- GUJI-906：新增 `guji config norm-check`（ops/norm_consistency）：归一键在工作区 config/codepoints.yaml／book_defaults／册 yaml 与 book-text scripts/codepoints.json 之间的一致性检查，以工作区为准；新增不一致或登记（tools/dianjiao/canon_hold/归一键不一致已知.tsv，带负责人、到期日）过期即红。首次盘点 9 本书 139 行已登记（PATCH）。
