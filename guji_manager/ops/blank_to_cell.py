@@ -146,6 +146,8 @@ def main(argv=None) -> int:
         print("ⓘ 没给 --image，没查框外墨迹；落字前请对图核框（上下横是否都在框里）")
     print(f"{'写入' if a.apply else '干跑'}：{a.vol} 格 {r['a']} 「{a.char}」 u{a.u} 框 {r['box']}；依据 {a.basis}")
     if a.apply:
+        from ..land_gate import shadow_file_write
+        shadow_file_write(cf, dumps(char), "blank_to_cell")
         cf.write_text(dumps(char), encoding="utf-8", newline="\n")
         kf.write_text(dumps(cord), encoding="utf-8", newline="\n")
     return 0

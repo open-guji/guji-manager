@@ -100,6 +100,8 @@ def revert(root: str | Path, ws: str, vol: str, page: int, cells: list[str], *, 
         if pg["page"] == page:
             for col in pg["columns"]:
                 col["cells"] = [c for c in col["cells"] if c["a"] not in want]
+    from ..land_gate import shadow_file_write
+    shadow_file_write(cf, cc.dumps(char), "revert_blank_cells")
     cf.write_text(cc.dumps(char), encoding="utf-8")
     cord = json.loads(old_k)
     n_cord = 0

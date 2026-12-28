@@ -415,6 +415,8 @@ def revise(bt_root: str | Path, book: str, vol: str, todo: list, *, dry_run: boo
     if not script.is_file():
         raise ReviseError(f"找不到 {script}")
     # 1) 写 char／cord（版本号不手改），2) 文本线升 patch
+    from ..land_gate import shadow_file_write
+    shadow_file_write(vdir / names["char"], dump_like(texts["char"], char), "opinions_revise")
     (vdir / names["char"]).write_text(dump_like(texts["char"], char), encoding="utf-8", newline="\n")
     (vdir / names["cord"]).write_text(dump_like(texts["cord"], cord), encoding="utf-8", newline="\n")
     res.files += [names["char"], names["cord"]]

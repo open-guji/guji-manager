@@ -97,6 +97,8 @@ def prepare_revert(st, bt_root: str | Path, rel_id: str, reason: str, *, run_che
         note = (f"撤销发布批 {rel_id}（文本 {rel['from']['text']}→{rel['to']['text']}）{len(cells_done)} 格："
                 f"{'、'.join(cells_done)}；理由：{reason.strip()}［意见 {' '.join(ops)}］")
         script = root / "scripts" / "book-text" / "bump_original.py"
+        from ..land_gate import shadow_file_write
+        shadow_file_write(vdir / names["char"], V.dump_like(texts["char"], char), "opinions_revert")
         (vdir / names["char"]).write_text(V.dump_like(texts["char"], char), encoding="utf-8", newline="\n")
         (vdir / names["cord"]).write_text(V.dump_like(texts["cord"], cord), encoding="utf-8", newline="\n")
         recs = V.records_of(V.bump(script, vdir, "text", v3, note, "TBD"))

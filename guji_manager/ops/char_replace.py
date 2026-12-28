@@ -131,6 +131,8 @@ def main(argv=None) -> int:
             print(f"  ✗ {ch} 比对不过（格数 {len(co)}/{len(cn)}，异常 {len(bad)}），不落")
             continue
         base = run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+        from ..land_gate import shadow_file_write
+        shadow_file_write(f, new, "char_replace")
         f.write_text(new, encoding="utf-8")
         rel = vdir.relative_to(repo).as_posix()
         run([sys.executable, str(sc / "char_edits.py"), "record", rel, "--chapter", ch, "--old-char", f"git:{base}",
