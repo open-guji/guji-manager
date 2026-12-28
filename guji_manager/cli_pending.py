@@ -826,13 +826,17 @@ def cmd_pending(a) -> int:
                     raise SystemExit("✗ --close-kind 要 --why 写明说明")
                 _keep = store._one(a.keep_card) if getattr(a, "keep_card", None) else None
                 _hh = None
-                if a.close_kind == "self_withdrawn":
+                _hb = None
+                if a.close_kind in ("self_withdrawn", "duplicate", "misplaced"):
                     _chk = _SS.close_basis_checker(ws, data, text_id, chapter, store)
+                    if _chk is None and a.close_kind != "self_withdrawn":
+                        raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），重复／挂错格卡不关；稍后再试")
                     _hh = _chk.human if _chk else None
+                    _hb = _chk if _chk else None
                 _bad = []
                 for r in a.refs:
                     _it = store._one(r)
-                    _w = _SS.nonruling_close_check(a.close_kind, _it, store, keep=_keep, text_id=text_id, chapter=chapter, data=data, by=by or "", has_human=_hh)
+                    _w = _SS.nonruling_close_check(a.close_kind, _it, store, keep=_keep, text_id=text_id, chapter=chapter, data=data, by=os.environ.get("GUJI_ACTOR", ""), has_human=_hh, has_basis=_hb)
                     if _w:
                         _bad.append(f"{_it.get('cell')}：{_w}")
                 if _bad:

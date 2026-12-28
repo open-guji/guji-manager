@@ -817,7 +817,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
                 out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "batch": batch, "sby": rest[3] if len(rest) > 3 else None,
-                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source), **({"nod": True} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source, eid), **({"nod": True} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
                             **({"voter": str(vby).split(":", 1)[-1], "by": str(vby)} if vby else {}), **({"src": str(source)} if source else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
@@ -838,7 +838,22 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     return out
 
 
-def _basis_fields(rest, plevel, source) -> dict:
+_SHOWN: set | None = None
+
+
+def shown_events() -> set:
+    """已核「点选时页面展示过这格」的事件 id（config/cluster_shown.txt，逐条对过页面库 cluster_judge 文档）。读不到当空（宁可不关）。"""
+    global _SHOWN
+    if _SHOWN is None:
+        try:
+            f = Path(__file__).resolve().parent.parent / "config" / "cluster_shown.txt"
+            _SHOWN = {ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+        except OSError:
+            _SHOWN = set()
+    return _SHOWN
+
+
+def _basis_fields(rest, plevel, source, eid="") -> dict:
     """事件上判「级别来路」和「第二依据」要用的字段：bc 依据类别（六类之一才算）、bnote 说明、ref／machine（事件自称的，关卡口径只作辅助）、
 """
     try:
@@ -854,8 +869,8 @@ def _basis_fields(rest, plevel, source) -> dict:
     note = (rest[11] if len(rest) > 11 else None) or p.get("basis")
     if note:
         out["bnote"] = str(note)
-    if (rest[7] if len(rest) > 7 else None) or (rest[6] if len(rest) > 6 else None):
-        out["shown"] = True            # 点选页面产物（extra.artifact／selection）：能查到点选时页面展示过（第 2 档结案要它）
+    if eid in shown_events():
+        out["shown"] = True            # 页面库 cluster_judge 文档已核：点选时页面展示过这格、u 对上（第 2 档结案要它；config/cluster_shown.txt）
     for k in ("ref", "machine"):
         if p.get(k):
             out[k] = p[k]
@@ -1440,12 +1455,16 @@ def named_close_filter(ws, data, text_id: str, chapter: str, store, ids) -> tupl
 NONRULING_KINDS = {"duplicate": "重复卡", "cell_gone": "格已不存在", "misplaced": "挂错格", "self_withdrawn": "书线撤回自己挂的卡"}
 
 
-def nonruling_close_check(kind: str, item: dict, store, *, keep: dict | None, text_id: str, chapter: str, data, by: str, has_human=None) -> str | None:
+def nonruling_close_check(kind: str, item: dict, store, *, keep: dict | None, text_id: str, chapter: str, data, by: str, has_human=None, has_basis=None) -> str | None:
     """手工关卡的正当「非裁定」出口（协调者 12-28）：重复卡／格已不存在／挂错格／书线撤回自己挂的卡。机器能核的就核，核不过返回理由（None＝可关）。
     这类关卡 doc.review 记 ``nonruling``、why 以「非裁定关（类）」开头，**不冒充已裁定**，单独计数。"""
     if kind not in NONRULING_KINDS:
         return f"close-kind 只认 {'、'.join(NONRULING_KINDS)}"
     if kind in ("duplicate", "misplaced"):
+        if has_human is None or has_basis is None:
+            return "查不到这格有没有人裁／读者票，不能按重复／挂错格关"
+        if has_human(item) and not has_basis(item):
+            return "被关的这张的格上有人裁或读者票、书文字又没落到票字，不许按重复／挂错格关（先落字或留这张）"
         if not keep or keep.get("id") == item.get("id"):
             return "要用 --keep-card 指出留下的那张（不能是它自己）"
         if keep.get("state") != "open":
@@ -1470,6 +1489,8 @@ def nonruling_close_check(kind: str, item: dict, store, *, keep: dict | None, te
         return "只有人手／脚本自己挂的卡（src 是 human:／script:）能按撤回关"
     if src.split(":", 1)[1] != by:
         return f"这张卡是 {src} 挂的，只能由挂卡人自己撤回（你是 {by}）"
+    if not by:
+        return "环境变量 GUJI_ACTOR 没设，认不出是谁，不能按撤回关（不认 --by 自填）"
     if has_human is None or has_human(item):
         return "这格已有人作答（或查不到有没有），不能按撤回关"
     return None

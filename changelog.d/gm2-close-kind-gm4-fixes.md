@@ -1,0 +1,1 @@
+- `pending resolve --close-kind`：重复／挂错格卡，被关这张的格上有人裁或读者票而书文字没落到票字的拒关；撤回关认环境变量 GUJI_ACTOR，不认 `--by` 自填。整簇点选「页面展示过」改查已核名单 config/cluster_shown.txt（第 2 档仍缺省关）。

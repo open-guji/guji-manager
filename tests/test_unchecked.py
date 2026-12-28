@@ -459,8 +459,16 @@ def test_nonruling_close_checks(monkeypatch):
     from guji_manager.review import settle_sync as S
     it = {"id": "a", "cell": "1:1:1", "u": 5, "state": "open", "src": "human:ZM"}
     kp = {"id": "b", "cell": "1:1:1", "u": 5, "state": "open"}
-    kw = dict(text_id="t", chapter="01", data=None, by="ZM")
+    kw = dict(text_id="t", chapter="01", data=None, by="ZM", has_human=lambda r: False, has_basis=lambda r: False)
     assert S.nonruling_close_check("duplicate", it, None, keep=kp, **kw) is None
+    # GM4 12-28：被关这张的格上有人裁／读者票、书文又没落到票字，不许按重复／挂错格关；查不到也不关
+    kh = {**kw, "has_human": lambda r: True}
+    assert S.nonruling_close_check("duplicate", it, None, keep=kp, **kh)
+    assert S.nonruling_close_check("duplicate", it, None, keep=kp, **{**kh, "has_basis": lambda r: True}) is None
+    assert S.nonruling_close_check("misplaced", it, None, keep={**kp, "cell": "2:2:2", "u": 6}, **kh)
+    assert S.nonruling_close_check("duplicate", it, None, keep=kp, **{**kw, "has_human": None})
+    # self_withdrawn 认环境 GUJI_ACTOR 传进来的 by；空＝拒
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, **{**kw, "by": ""})
     assert S.nonruling_close_check("duplicate", it, None, keep=None, **kw)
     assert S.nonruling_close_check("duplicate", it, None, keep={**kp, "state": "resolved"}, **kw)       # 留下的不是开着的
     assert S.nonruling_close_check("duplicate", it, None, keep={**kp, "cell": "9:9:9", "u": 6}, **kw)    # 既不同格也不同 u
@@ -470,8 +478,8 @@ def test_nonruling_close_checks(monkeypatch):
     assert S.nonruling_close_check("cell_gone", it, None, keep=None, **kw) is None
     monkeypatch.setattr(S, "_gone_u_sets", lambda *a, **k: ({5}, {5}, set(), {}))
     assert S.nonruling_close_check("cell_gone", it, None, keep=None, **kw)                                # 书文还有这个 u
-    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=lambda r: False, **kw) is None
-    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=lambda r: True, **kw)
-    assert S.nonruling_close_check("self_withdrawn", {**it, "src": "human:WYG"}, None, keep=None, has_human=lambda r: False, **kw)
-    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=None, **kw)           # 查不到有没有人答：不关
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, **{**kw, "has_human": lambda r: False}) is None
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, **{**kw, "has_human": lambda r: True})
+    assert S.nonruling_close_check("self_withdrawn", {**it, "src": "human:WYG"}, None, keep=None, **{**kw, "has_human": lambda r: False})
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, **{**kw, "has_human": None})           # 查不到有没有人答：不关
     assert S.nonruling_close_check("bogus", it, None, keep=None, **kw)
