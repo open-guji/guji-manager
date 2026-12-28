@@ -398,6 +398,26 @@ def real_model_problem(model, alias_ok=False) -> str | None:
     return f"模型名「{m}」认不出：要么完整型号（claude-sonnet-5-5），要么别名 sonnet／opus／haiku 加 model_alias=true"
 
 
+def _model_family(m: str) -> str:
+    mm = re.match(r"^claude-(sonnet|opus|haiku|fable)", m)
+    return mm.group(1) if mm else m
+
+
+def _same_model_all(ms: list[str]) -> bool:
+    """所有路是不是同一个模型：完整型号逐字相同，或别名（sonnet）与同系完整型号（claude-sonnet-5-5）互认为同一个；不同系、不同版本算不同。"""
+    if not ms:
+        return False
+    for x in ms:
+        for y in ms:
+            if x == y:
+                continue
+            xa, ya = x in _MODEL_ALIASES, y in _MODEL_ALIASES
+            if (xa or ya) and _model_family(x) == _model_family(y):
+                continue
+            return False
+    return True
+
+
 def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
     """basis 以 ``wenyi`` 开头的新事件，载荷里要有真实证据，缺一样不放（GM3 12-27；老事件不走这里）：
       * 模型 ``model``（非空）；
@@ -426,6 +446,9 @@ def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
         okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（转述，待补原话：12-14 PST「都放行」「剩下的异义组：都交文意」）本来允许中把握，只要全部同字、没有低把握
         if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):
             return "文意依据：各路判字／把握不一致（或有路是两读皆通、专名），不放"
+    ms = [str(r.get("model") or p.get("model") or "").strip().lower() for r in rts]
+    if (b != "wenyi_majority" or all(isinstance(r, dict) and r.get("model") for r in rts)) and _same_model_all(ms):                          # 同一模型多次采样只算一份文意证据（用户 12-22 口径；GM4 12-27 余项：写同一个模型的两路也能过）
+        return "文意依据：各路是同一个模型，只算一路文意证据，不放（要两个不同模型各判一路）"
     if b == "wenyi_majority":
         v = p.get("votes")
         if not isinstance(v, dict) or v.get(ch, 0) < 3 or sum(v.values()) != v.get(ch, 0):

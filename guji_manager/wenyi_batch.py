@@ -645,7 +645,7 @@ def finish(a) -> int:
         tsv.write_text("".join(f"{r['cell']}\t{r['ai']}\thigh\t文意两路\t{r['b']['char']}\t{r['b']['conf']}\n" for r in rel), encoding="utf-8")
         from . import ctx_ruling
         ns = argparse.Namespace(cells=str(tsv), products=a.products, fetch=a.fetch, label=None, jobs=4, batch=a.batch, subclass=a.subclass,
-                                model=a.model, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
+                                model=(a.model or (_rm[0] if _rm else None)), model_alias=_al, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
                                 nochar=False, dry_run=not a.apply, workspace=a.workspace, ruling_dir=None)
         rc = ctx_ruling.cmd(ns)
         if rc:

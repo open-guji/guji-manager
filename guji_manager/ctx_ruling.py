@@ -284,6 +284,11 @@ def cmd(a) -> int:
     no_env_override("GUJI_NO_REF_SEG")      # 已取消（12-27）：无参校段由行里的 no_ref_seg 列／参校覆盖审计给
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    if not getattr(a, "human_by", None) and not getattr(a, "dry_run", False):       # 模型判的真写必须有真实模型名；缺 model 不再写出 model=None（GM4 12-27 余项）
+        from .release_write_guard import real_model_problem
+        _bad = real_model_problem(getattr(a, "model", None), alias_ok=bool(getattr(a, "model_alias", False)))
+        if _bad:
+            raise SystemExit("✗ ctx-ruling 真写：" + _bad + "（人判的给 --human-by）")
     rows = read_cells(Path(a.cells))
     if not rows:
         print("没有要写的行", file=sys.stderr)
@@ -360,6 +365,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
+    p.add_argument("--model-alias", dest="model_alias", action="store_true", help="--model 写的是别名 sonnet／opus／haiku（完整型号未核实）")
     p.add_argument("--model", default=None, help="写进裁定的模型名（模型判的必须真实模型名，如 claude-sonnet-5-5，claude-session 等占位不认；人判的照填来路，如 user-quick-page）")
     p.add_argument("--human-by", default=None, metavar="人名",
                    help="这批字是人判的（快审页点选、人看图核）：记 actor=user、reviewer＝此人、payload.level=human、by＝此人。"

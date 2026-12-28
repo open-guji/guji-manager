@@ -1,0 +1,1 @@
+- 写入守卫三个余项（GM4 12-27 复核）：①`wenyi_2lu` 各路是同一个模型（别名与同系完整型号也算同一个）不放，要两个不同模型各判一路；`wenyi_majority` 只在各路都写了自己的 model 时才查（majority 写手暂无各路 model，不一刀切）；②`ctx-ruling` 模型判的真写缺真实 model 就拒（人判给 --human-by），新加 `--model-alias`；③`near-wenyi apply` 加 `--model-alias`，认别名写法。wenyi-batch finish 把首路模型和别名标记传给 ctx-ruling。
