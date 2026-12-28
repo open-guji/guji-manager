@@ -1067,7 +1067,7 @@ def machine_ls(conn, minutes: int = 5) -> list[dict]:
     云端机没有看门进程刷 machine.seen_at，不用另加写入（D1 按请求计费）。"""
     _need_machine_table(conn)
     rows = conn.q(
-        "SELECT m.*, w.seen_at AS worker_seen_at, w.state AS worker_state FROM machine m"
+        "SELECT m.*, w.seen_at AS worker_seen_at, w.state AS worker_state, w.runner AS worker_runner FROM machine m"
         " LEFT JOIN worker w ON w.name = m.id ORDER BY m.id")
     from datetime import datetime, timedelta, timezone
 
@@ -1083,6 +1083,15 @@ def machine_ls(conn, minutes: int = 5) -> list[dict]:
         cands = [_dt(x) for x in (r.get("seen_at"), r.get("worker_seen_at")) if x]
         seen = max(cands) if cands else None
         r["seen_at"] = seen
+        # 云端机没有 uuid 文件，machine 表心跳报不上，manager_version 列常年停在登记时的旧值（cc-C-15 写 0.7.158 实为 0.8.202）：
+        # 同名 worker 每轮领单都报 runner 串（「<commit> m<runner版本> [p<准备段版本>] …」），列表以它为准，表里原值留在 manager_version_table。
+        import re as _re
+        mm = _re.search(r"(?:^|\s)m(\d[0-9A-Za-z.+-]*)", r.get("worker_runner") or "")
+        pm = _re.search(r"(?:^|\s)p(\d[0-9A-Za-z.+-]*)", r.get("worker_runner") or "")
+        r["manager_version_table"] = r.get("manager_version")
+        if mm:
+            r["manager_version"] = mm.group(1)
+        r["prep_manager_version"] = pm.group(1) if pm else None
         r["online"] = bool(r["enabled"] and seen and seen > cut and r.get("worker_state") != "stopped")
     rows.sort(key=lambda r: (not r["online"], r["id"]))
     return rows

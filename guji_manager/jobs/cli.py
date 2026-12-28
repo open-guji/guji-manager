@@ -760,7 +760,9 @@ def _cmd_machine_inner(a, db, MS, MachineConflict, MachineUnknown) -> None:
             pol = m["pool"] + ("" if m["enabled"] else "·排空")
             print(f"{'●' if m['online'] else '○'} {m['id']:<16} {pol:<10} {m['provider'] or '-':<10} "
                   f"{m['cpu_cores'] or '?'}核/{m['mem_gb'] or '?'}G  盘余 {m['disk_free_gb'] or '?'}G  "
-                  f"cv {m['cv_version'] or '?'}  gm {m['manager_version'] or '?'}  "
+                  f"cv {m['cv_version'] or '?'}  gm {m['manager_version'] or '?'}"
+                  + (f"/准备段 {m['prep_manager_version']}" if m.get("prep_manager_version") and m["prep_manager_version"] != m["manager_version"] else "")
+                  + f"  "
                   f"最近 {_fmt_time(m['seen_at'])}" + (f"  备注 {m['note']}" if m.get("note") else ""))
         if not rows:
             print("（machine 表是空的：还没有机器登记）")

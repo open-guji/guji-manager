@@ -224,11 +224,17 @@ NEED_HUMAN_H = 12
 NEED_HUMAN_MARKS = ("blocked_retire", "号上的旧字")
 
 
-def _need_human_failures(S, conn, book_id: str, book: str, *, now=None) -> int:
+#: 同册**同一个 main 包标签**的要人核失败：包没换，重交只会同样失败（12-27 #32175、12-28 #32467 脉经 1 同包同号：12 小时窗一过又交）。
+#: 这种单停交 30 天；账或包变了（换了 main 标签）就不算；书线核完手交（guji job submit／guji uid sync）不受限。
+NEED_HUMAN_SAME_BASE_H = 24 * 30
+
+
+def _need_human_failures(S, conn, book_id: str, book: str, *, now=None, base: str = "") -> int:
     if NEED_HUMAN_H <= 0:
         return 0
     from datetime import datetime, timedelta, timezone
     since = (now or datetime.now(timezone.utc)) - timedelta(hours=NEED_HUMAN_H)
+    since_same = (now or datetime.now(timezone.utc)) - timedelta(hours=NEED_HUMAN_SAME_BASE_H)
     try:
         rows = S.list_jobs(conn, status=["failed"], book=book, book_id=book_id, limit=200)
     except Exception:  # noqa: BLE001
@@ -246,7 +252,7 @@ def _need_human_failures(S, conn, book_id: str, book: str, *, now=None) -> int:
                 ts = ts.replace(tzinfo=timezone.utc)
         except ValueError:
             continue
-        if ts >= since:
+        if ts >= since or (base and (r.get("spec") or {}).get("base") == base and ts >= since_same):
             n += 1
     return n
 
@@ -305,7 +311,7 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say
                 say(f"跳过 {m['ws']}/{m['book']} {m['label']}：同册同 main 包的 uidsync 单 {BASE_FAIL_H} 小时内已失败 {nb} 次（cv／指纹不同也算），"
                     f"停交并报：先查失败原因（看最近失败单的错误），账入了或 main 包换了才会再交")
                 continue
-            nh = _need_human_failures(S, conn, bid, m["book"])
+            nh = _need_human_failures(S, conn, bid, m["book"], base=m["label"])
             if nh:
                 say(f"跳过 {m['ws']}/{m['book']} {m['label']}：这册 {NEED_HUMAN_H} 小时内有 {nh} 张 uidsync 单因要人核的原因失败（退号被拦／旧字对不上），"
                     "重交同样失败：先看最近失败单的错误，核过用 --retire-list 或整册换包处理，之后自检才会再交")

@@ -2219,6 +2219,27 @@ def _tree_of(rev: str) -> str | None:
     return r.stdout.strip() or None if r.returncode == 0 else None
 
 
+_venv_mgr_cache: dict[tuple, str | None] = {}
+
+
+def _venv_manager_version() -> str | None:
+    """准备段／管线实际用的 manager 版本（VENV 里的 guji_manager.__version__）；和 runner 进程自己的版本分开报。读不出回 None。"""
+    key = (str(VENV),)
+    if key not in _venv_mgr_cache:
+        v = None
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", "import guji_manager as m;print(m.__version__)"],
+                               capture_output=True, text=True, timeout=30,
+                               env={k: x for k, x in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")})
+            out = (r.stdout or "").strip().splitlines()
+            if r.returncode == 0 and out and re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", out[-1]):
+                v = out[-1]
+        except (OSError, subprocess.SubprocessError):
+            v = None
+        _venv_mgr_cache[key] = v
+    return _venv_mgr_cache[key]
+
+
 def _remember_loaded_manager() -> None:
     """记下本进程载入的代码对应的树号。只在受管检出（ensure_manager 那份）上记；读不出就留 None，退回比磁盘 HEAD。"""
     global _LOADED_MANAGER_TREE
@@ -2541,7 +2562,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     idle_since = time.time()
     from .. import __version__ as mver
     _remember_loaded_manager()
-    rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
+    _pv = _venv_manager_version()
+    rc = f"{_runner_commit() or '?'} m{mver}" + (f" p{_pv}" if _pv else "")   # m＝runner 进程的版本，p＝准备段（管线 venv）的版本；# 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
     warned_pre = None
     warned_sec = None

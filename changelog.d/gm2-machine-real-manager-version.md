@@ -1,0 +1,1 @@
+- 机器列表的 manager 版本以同名执行方每轮报的 runner 串为准（云端机没有 uuid 文件、machine 表心跳一直报不上，列常年停在登记旧值）；runner 串新增 `p<准备段（管线 venv）版本>`，`guji job machine ls` 两者不同时并列显示，表里原值留在 manager_version_table。
