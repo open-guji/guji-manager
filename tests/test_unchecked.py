@@ -390,3 +390,47 @@ def test_launch_human_gap():
             {"u": 4, "kind": "confirm", "value": "丁", "level": "human", "ts": "t1"},
             {"u": 9, "kind": "confirm", "value": "戊", "level": "human", "ts": "t1"}]
     assert human_gap({1: "甲", 2: "x", 3: "y", 4: "丁"}, rows) == [(1, "乙", "甲")]
+
+
+def test_named_close_filter_refuses_without_basis_and_unreadable_closes_none(monkeypatch):
+    """GM4 #25：点名关（收单、落票、pending resolve）统一过依据判断；没依据的拒，依据读不到返回 None（一个都不关）。"""
+    from guji_manager.review import settle_sync as S
+
+    class St:
+        items = {"a": {"id": "a", "u": 1, "cell": "1:1:1", "state": "open"}, "b": {"id": "b", "u": 2, "cell": "1:1:2", "state": "open"}}
+
+    chk = lambda r: r["id"] == "a"                      # noqa: E731
+    chk.cat = lambda r: "其他"
+    monkeypatch.setattr(S, "close_basis_checker", lambda *a, **k: chk)
+    assert S.named_close_filter("ws", "d", "t", "01", St, ["a", "b"]) == ({"a"}, {"b": "其他"})
+    monkeypatch.setattr(S, "close_basis_checker", lambda *a, **k: None)
+    assert S.named_close_filter("ws", "d", "t", "01", St, ["a"]) is None
+
+
+def test_named_close_paths_use_the_filter():
+    import inspect
+    from guji_manager import cli_cellvotes, cli_pending, collect
+    for m in (cli_cellvotes, cli_pending, collect):
+        assert "named_close_filter" in inspect.getsource(m), m.__name__
+
+
+def test_settle_step_reports_refused_not_skip():
+    """GM4 #25：硬闸拒绝（退出码 77）在 settle_step 里是 refused，整步退出码非 0，不显示成正常跳过。"""
+    import importlib.util, pathlib, subprocess
+    f = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "settle_step.py"
+    spec = importlib.util.spec_from_file_location("settle_step_t", f); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    calls = []
+
+    def runner(ws, rows, *flags):
+        calls.append(flags)
+        if "--apply" in flags:
+            return subprocess.CompletedProcess([], 77, "", "✗ 对账真关已拒绝")
+        rows.write_text("pi_1\tx\n", encoding="utf-8") if hasattr(rows, "write_text") else None
+        return subprocess.CompletedProcess([], 0, "", "")
+    monkey = m.read_rows
+    m.read_rows = lambda p: {"pi_1"}
+    try:
+        st, msg = m.settle_one(pathlib.Path("/tmp/x"), False, runner=runner)
+    finally:
+        m.read_rows = monkey
+    assert st == "refused", (st, msg)

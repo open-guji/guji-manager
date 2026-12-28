@@ -2144,8 +2144,21 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
     store = P.ItemStore.open(data, text_id, chapter)
     n = 0
     skipped_recheck: list[str] = []
+    from .review.settle_sync import named_close_filter                    # 点名关也走统一依据判断（GM4 #25）
+    _want = [h["id"] for a_ in cells for h in store.find(a_) if h["state"] == "open"]
+    _nf = named_close_filter(ws, data, text_id, chapter, store, _want) if _want else (set(), {})
+    if _nf is None:
+        print("⚠ 收单自动结案：依据读不到，本册不关任何条目", file=sys.stderr)
+        return 0
+    _ok_named, _refused = _nf
+    if _refused:
+        print(f"  收单自动结案：{len(_refused)} 格没有合格依据，不关：{'、'.join(sorted(set(_refused.values()))[:4])}")
     for a, ev in cells.items():
         hit = [x for x in store.find(a) if x["state"] in ("open", "withdrawn")]
+        if hit and hit[0]["state"] == "open" and hit[0]["id"] not in _ok_named:
+            continue
+        if hit and hit[0]["state"] == "withdrawn":
+            continue
         # 复审单（doc.recheck／pending_reason=recheck）是特意请人重看的，底下本来就有旧人裁：程序不替人关
         # （SJ 12-22：史記 01 u6904 被「早先人裁已落文本」关掉，by 还记成 sheldon）。只有重挂之后的新票才能关。
         if hit and (_is_recheck(hit[0]) or (_is_hand_card(hit[0]) and a not in (hand_ok or ()))):

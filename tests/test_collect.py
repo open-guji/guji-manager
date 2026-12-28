@@ -66,6 +66,8 @@ def test_run_state_resume_and_dry(tmp_path):
 
 
 def test_cellvotes_write_resolves_items_by_draft_id(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """草稿行只有 id（vol04:15:8:20）没有 a：落票后条目照样结案。"""
     from guji_manager import cli_cellvotes as CVT
     from guji_manager.review import pending_items as P
@@ -977,6 +979,8 @@ def test_release_gate_no_ref_seg_1218():
 
 
 def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """收单自动结案（早先人裁已落文本）不关复审单；关别的单时 by 写程序名，不记成 sheldon（SJ 12-22 史記 01 u6904）。"""
     from guji_manager.review import pending_items as P
     from guji_manager.datastore import workcopy
@@ -997,6 +1001,8 @@ def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeyp
 
 
 def test_collect_resolve_items_skips_hand_cards(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """手挂卡（src 以 human:／script: 开头）是有人特意开来请人再选的：「早先人裁已落文本」不关（史記 34 97:6:20b／97:8:1a，12-27 09:38Z）。"""
     from guji_manager.review import pending_items as P
     from guji_manager.datastore import workcopy

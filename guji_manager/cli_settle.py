@@ -83,7 +83,8 @@ def _one(ws_dir: Path, a, conn) -> dict:
         if paths and db_only(ws_dir, "pull", paths):
             print(f"⚠ {ws_dir}：身份账拉取失败，有开着卡的册按「u 未检」停", file=sys.stderr)
     if a.apply and not S.CLOSE_RULE_LIVE:
-        raise SystemExit(S.CLOSE_RULE_REFUSAL)
+        print(S.CLOSE_RULE_REFUSAL, file=sys.stderr)
+        sys.exit(S.REFUSED_EXIT)            # 77：「已拒绝」单独的退出码，settle_step 不当跳过
     if a.apply:
         from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
         _write_lock_guard(ws_dir, "settle", False)

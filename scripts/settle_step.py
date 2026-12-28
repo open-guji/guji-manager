@@ -47,6 +47,8 @@ def settle_one(ws: Path, dry_run: bool = False, runner=run_settle) -> tuple[str,
         r = runner(ws, b, "--apply", "--sync")
         if r.returncode:
             msg = (r.stdout + r.stderr)
+            if r.returncode == 77:                      # 硬闸「新关卡规则未上」：单独状态 refused，不当跳过，整步退出码非 0
+                return "refused", "对账真关被硬闸拒绝（新关卡规则未上）：" + msg.strip()[-200:]
             if r.returncode == 75:                      # 写库锁被别人占着（cli_db._write_lock_guard 退出码 75＝临时失败）
                 return "skip", "写库锁被占，本轮跳过，下轮补：" + msg.strip()[-200:]
             return "fail", f"--apply 失败：{msg[-300:]}"
@@ -75,12 +77,14 @@ def report(results: list[tuple[str, str, str]]) -> None:
             print(f"::warning title=待审对账本轮被跳过 {ws}::{msg[:300]}", flush=True)
         if st == "fail":
             print(f"::error title=待审对账失败 {ws}::{msg[:300]}", flush=True)
+        if st == "refused":
+            print(f"::error title=待审对账真关被拒绝 {ws}::{msg[:300]}", flush=True)
     p = os.environ.get("GITHUB_STEP_SUMMARY")
     if p and results:
         with open(p, "a", encoding="utf-8") as f:
             f.write("### 待审对账\n\n|工作区|结果|说明|\n|---|---|---|\n")
             for ws, st, msg in results:
-                f.write(f"|{ws}|{'❌ ' if st == 'fail' else ''}{st}|{msg[:200].replace('|', '/')}|\n")
+                f.write(f"|{ws}|{'❌ ' if st in ('fail', 'refused') else ''}{st}|{msg[:200].replace('|', '/')}|\n")
 
 
 def book_ids(ws: str, d: Path) -> set[str]:
@@ -119,7 +123,7 @@ def main(argv=None) -> int:
         print(f"::warning title=待审对账没找到工作区::--only {a.only} 在 {a.ws_root} 下没匹配到任何中心库工作区（本轮没对账）", flush=True)
     report(results)
     after_settle(results, a.dry_run, refresh_only=a.refresh_only)
-    return 1 if any(r[1] == "fail" for r in results) else 0
+    return 1 if any(r[1] in ("fail", "refused") for r in results) else 0
 
 
 FULL_EVERY_H = 20      # 每本书至少每这么多小时整册刷一遍看板待审数（书线新开卡／重开卡／落字关卡不经对账标条目，待审数也会变）
@@ -152,7 +156,7 @@ def after_settle(results, dry_run: bool, *, run=subprocess.run, beat=None, last_
         from guji_manager.heartbeat import heartbeat as beat
     marked = [(ws, msg) for ws, st, msg in results if st == "ok" and msg.startswith("标 resolved")]
     n = sum(int(msg.split()[2]) for _, msg in marked)
-    fails = sum(1 for _, st, _ in results if st == "fail")
+    fails = sum(1 for _, st, _ in results if st in ("fail", "refused"))
     skips = sum(1 for _, st, _ in results if st == "skip")
     if not refresh_only:
         beat("pending-settle", f"{len(results)} 个工作区，标 resolved {n} 条，失败 {fails}，跳过 {skips}", dry_run=dry_run)

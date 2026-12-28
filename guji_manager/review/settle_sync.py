@@ -1049,6 +1049,7 @@ def _tpg_days(ws, vol, items) -> int | None:
 #: 对账真关（pending-settle --apply）的硬闸（协调者 12-28 令）：新关卡规则（只认本人单点／AI 级要第二依据／暂缓批整格不关）随 0.8.208 上线前，
 #: 本版本起一律拒绝真关；0.8.208 把它改成 True（旧版本仍能跑，所以这里同时在命令行入口拒一次）。只演练不受影响。
 CLOSE_RULE_LIVE = False
+REFUSED_EXIT = 77            # pending-settle --apply 被硬闸拒绝的退出码（75 是写库锁被占的临时失败）
 
 
 def run_source() -> str:
@@ -1407,6 +1408,18 @@ def _gone_u_sets(text_id: str, chapter: str, data):
         return (tu, lu, gone, into) if tu and lu else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def named_close_filter(ws, data, text_id: str, chapter: str, store, ids) -> tuple[set, dict] | None:
+    """按格／按条目点名关卡（收单 resolve_items、落票 cellvotes._resolve_items、``pending resolve``）统一走这一个入口，和对账同一套依据判断
+    （close_basis_checker：只认本人单点、AI 级要第二依据、暂缓批整格不关、书文是 □／没书文不关、停落／冻结不关）。点名只多一份名单，不免依据（GM4 #25）。
+    返回 (允许关的条目 id 集合, {被拒的条目 id: 类别})；依据读不到（库、登记表、书文）返回 None＝一个都不许关。"""
+    chk = close_basis_checker(ws, data, text_id, chapter, store)
+    if chk is None:
+        return None
+    ids = list(ids)
+    ok = {i for i in ids if i in store.items and chk(store.items[i])}
+    return ok, {i: (chk.cat(store.items[i]) if i in store.items else "条目不在本册") for i in ids if i not in ok}
 
 
 def close_basis_checker(ws, data, text_id: str, chapter: str, store):

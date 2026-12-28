@@ -816,6 +816,14 @@ def cmd_pending(a) -> int:
                 raise SystemExit("✗ 书文里这些格仍是 □，又没有人确认缺字（认不出／坏字／无字／非字／图），不许关卡（12-25 三史 8,000 多张卡就这样被关、□ 留在书文里，GM2 12-27）：\n  "
                                  + "\n  ".join(_bb[:10]) + (f"\n  …共 {len(_bb)} 格" if len(_bb) > 10 else "")
                                  + "\n  要关：先把裁定字落进书文；确是缺字就先请人在网站上选「认不出／无字」。")
+            from .review.settle_sync import named_close_filter            # 手工点名关也走统一依据判断（GM4 #25）；点名只多一份名单，不免依据
+            _ids = [store._one(r)["id"] for r in a.refs]
+            _nf = named_close_filter(ws, data, text_id, chapter, store, _ids)
+            if _nf is None:
+                raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），不关；稍后再试")
+            if _nf[1]:
+                raise SystemExit("✗ 这些条目没有合格依据，不许关（只认本人单点裁定且字已落进书文、AI 级要第二依据、暂缓批不关）：\n  "
+                                 + "\n  ".join(f"{store.items[i].get('cell')}：{c}" for i, c in list(_nf[1].items())[:10]))
             done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)

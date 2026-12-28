@@ -742,10 +742,23 @@ def _resolve_items(meta: dict, rows: list[dict], res: dict, by: str) -> None:
 
     ids = dict(zip([cell(r) for r in rows], res.get("ids") or [None] * len(rows)))
     n = 0
+    import os as _os
+    from .review.settle_sync import named_close_filter                   # 点名关也走统一依据判断（GM4 #25）
+    _want = [h["id"] for r in rows if cell(r) for h in store.find(cell(r)) if h["state"] == "open"]
+    _ws = _os.environ.get("GUJI_WORKSPACE")
+    _nf = named_close_filter(_ws or ".", data, meta["site_book"], meta["rev"].split("-r")[0], store, _want) if _want else (set(), {})
+    if _nf is None:
+        _print("⚠ 落票后结案：依据读不到（没有工作区标记或库读不到），条目不关；补跑：guji pending resolve（同样要依据）")
+        return
+    _ok_named, _refused = _nf
+    if _refused:
+        _print(f"落票后结案：{len(_refused)} 格没有合格依据，条目不关（{'、'.join(sorted(set(_refused.values()))[:4])}）")
     for r in rows:
         if not cell(r):
             continue
         hit = [x for x in store.find(cell(r)) if x["state"] in ("open", "withdrawn")]
+        if hit and hit[0]["id"] not in _ok_named:
+            continue
         if hit:
             store.resolve(hit[0]["id"], by=by or "cellvotes", event=ids.get(cell(r)) or "", why=f"落票 {meta['rev']}")
             n += 1
