@@ -212,3 +212,37 @@ def test_held_block_ai_pin_yields_only_to_its_own_redo():
     assert wenyi_batch.held_block(_pin("ai", "evt_s", supplement_of="evt_a"), {"from_ev": "evt_a"}) is None   # 补依据事件指回原事件
     assert wenyi_batch.held_block(_pin("ai", "evt_a"), {}) == "SKIP 已有 AI 钉"                   # 没 from_ev：照旧不盖
     assert wenyi_batch.held_block(_pin("ai", "evt_b"), {"from_ev": "evt_a"}) == "SKIP 已有 AI 钉"  # 钉是别的 AI 事件：不盖
+
+
+def _ev(kind, level, key, ts, u=7, v="confirm", actor="user", source=None):
+    from types import SimpleNamespace as NS
+    pl = {"level": level, "v": v}
+    if source:
+        pl["source"] = source
+    return NS(id=f"evt_{ts}", kind=kind, ts=ts, actor=actor, batch="b", payload=pl,
+              target=NS(unit="cell", key=key, anchor={"u": u}, step="char_decide", book=key.split(":")[0]))
+
+
+def test_human_pinned_cells_ignores_order(monkeypatch):
+    """人裁在前、AI 钉在后：latest_human 只取最新一条（AI）会漏，human_pinned_cells 不看先后都要认出（GM4 复核 12-27）。"""
+    import guji_manager.u_stamp as us
+    monkeypatch.setattr(us, "current_cell", lambda d: d["cell"])
+    evs = [_ev("confirm", "human", "40:1:1:1", "2026-01-01"), _ev("confirm", "ai", "40:1:1:1", "2026-02-01", actor="model"),
+           _ev("confirm", "ai", "40:1:1:2", "2026-02-01", u=8, actor="model")]
+    assert wenyi_batch.human_pinned_cells(evs) == {"40:1:1:1"}
+    # AI 在前、人裁在后同样算；种子不算人裁
+    evs2 = [_ev("confirm", "ai", "40:2:1:1", "2026-01-01", u=9, actor="model"), _ev("confirm", "human", "40:2:1:1", "2026-03-01", u=9),
+            _ev("confirm", "human", "40:3:1:1", "2026-03-01", u=10, source="cold_start_char_card")]
+    assert wenyi_batch.human_pinned_cells(evs2) == {"40:2:1:1"}
+
+
+def _row(cell, ai, ref):
+    two = {"char": ai, "conf": "high", "both": 0, "isname": 0}
+    return {"cell": cell, "ai": ai, "ref": ref, "machine": ai, "cand": "己已巳", "a": dict(two), "b": dict(two),
+            "ctx_full": {"L": "今彭王", "R": "死臣生不如死"}}
+
+
+def test_jiazhu_block_s25_at_write_door():
+    assert wenyi_batch.jiazhu_block(_row("40:1:1:1", "己", "已")) is None            # 正文格不管
+    assert wenyi_batch.jiazhu_block(_row("40:1:1:1a", "已", "已")) is None           # 夹注：AI＝整理本字＋两路高 → 过
+    assert "§25" in wenyi_batch.jiazhu_block(_row("40:1:1:1b", "己", "已"))          # 夹注：AI≠整理本字 → 挡
