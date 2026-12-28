@@ -1894,3 +1894,18 @@ def test_merge_jiazhu_blank_needs_basis_all_books():
     # 康熙 strict_blank：同一条规则（范围＝所有格），依据取 ai_hold；没依据的 AI 字留 □
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["□", "下", "□"]
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]
+
+
+def test_merge_blank_filled_for_stop_held_ruling_agreeing_with_pack():
+    """GM3 12-28（脉经2 27:10:8b／9b）：停落名单上的格裁定不进 backed_u，但裁定字＝新包字时 □ 照填；不一致仍留 □；夹注、正文各一条；有人裁（保护格）的 □ 本来就能填。"""
+    def run(old, new, **kw):
+        mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
+                                                                                for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2b"], s))]}]}]}
+        old_c, new_c = mk(old), mk(new)
+        rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2b"]]
+        bt.merge_chars(old_c, new_c, rows, backed_u={}, strict_blank=kw.pop("strict_blank", False), **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]]
+    assert run("□□", "胱脉", held_ruling={"1:1:1": "胱", "1:1:2b": "脉"})[1] == "脉"   # 夹注：裁定字＝包字
+    assert run("□□", "胱脉", held_ruling={"1:1:2b": "胱"})[1] == "□"                                                          # 不一致仍留 □
+    assert run("□□", "胱脉", held_ruling=None)[1] == "□"
+    assert run("□□", "胱脉", protected={"1:1:2b": "脉"})[1] == "脉"                                                           # 人裁保护格

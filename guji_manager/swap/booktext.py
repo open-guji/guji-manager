@@ -700,7 +700,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
-                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str]) -> dict:   # backed_u 必传（GM4 12-28）：新入口不许漏
+                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str],   # backed_u 必传（GM4 12-28）：新入口不许漏
+                held_ruling: dict[str, str] | None = None) -> dict:
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -721,6 +722,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
+
+    held_ruling（GM3 12-28）：{旧格号: 字}，停落名单上的格最新的逐格裁定字（``load_ai_hold`` 报告 stop_held_val）。这些格的裁定不按 u 套用（不进 backed_u），
+    但新包字＝该裁定字时两边一致，书文 □ 照包字填（报告 ``held_ruling_agree``）；不一致仍留 □。
 
     backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
     u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；不传也按空表，不再有「不启用」。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
@@ -897,6 +901,10 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             continue
         _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
         _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
+        _hr = (held_ruling or {}).get(old_by_new[a])
+        if _hr and _newreal and (same or (lambda p_, q_: p_ == q_))(_hr, new):
+            _scope = False      # 停落名单上的格：裁定不按 u 套用，但裁定字＝新包字（两边一致）就照包字填，不拦（脉经2 27:10:8b／9b，GM3 12-28）
+            rep["held_ruling_agree"].append((a, cur, new, new))
         if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and (_newreal or (strict_blank and a in pending))):
             # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
@@ -1156,6 +1164,8 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         if _held:
             if report is not None:
                 report["stop_held"] = {by_u[u]: u for u in _held}
+                # 停落名单上的格：裁定不按 u 套用，但「裁定字＝新包字」时两边一致，□ 可以填（GM3 12-28：脉经2 27:10:8b／9b 有人裁却被拦）
+                report["stop_held_val"] = {by_u[u]: best[u]["value"] for u in _held if best[u].get("value")}
                 for k in ("levels", "ts", "member_val", "reader_val"):
                     if isinstance(report.get(k), dict):
                         report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
@@ -2669,7 +2679,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai"))) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
+                        held_ruling=hold_report.get("stop_held_val") or None) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
