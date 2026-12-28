@@ -197,6 +197,31 @@ def board_vs_live():
              query="progress_volume.pending_review 与 pending_live open 逐册不等的册数")
 
 
+def human_origin_remaining(hours=24):
+    """level=human 写入出处核（decisions_client.human_origin_problem，GM3 12-28）：近 hours 小时非本人账号、没有 extra.human_ref／点选记录的
+    条数（转拦日 enforce_from 当天这些线整批写不进去），按提交人和来源分；另报距转拦天数。只读。"""
+    from guji_manager import decisions_client as DC
+    cfg = DC._human_origin_cfg()
+    ef = cfg.get("enforce_from")
+    if ef:
+        days = (dt.date.fromisoformat(ef) - NOW.date()).days
+        emit("human_origin_days_to_enforce", days, "days", dim={"enforce_from": ef}, n=days, warn=None, direction="lt",
+             query="config/human_origin.json enforce_from 与今天的天数差；到期无 human_ref 的非本人 human 写入一律拒（当天未清零先报总管，不自动延）")
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for ws in WS_ALL:
+        rows = q(f"select id, batch, submitted_by, source, confirmed_by, note, extra from text_decision where ws='{ws}' and level='human' and ts>='{since}'")
+        bad, by = 0, collections.Counter()
+        for r in rows:
+            e = r["extra"]
+            e = json.loads(e) if isinstance(e, str) else (e or {})
+            d = {"id": r["id"], "level": "human", "by": r["submitted_by"], "source": r["source"], "confirmedBy": r["confirmed_by"], "note": r["note"], "batch": r["batch"], "extra": e}
+            if DC.human_origin_problem(d, today=dt.date.fromisoformat(ef) if ef else None):
+                bad += 1
+                by[(re.sub(r"[\d_~]+.*$", "", str(r["submitted_by"] or ""))[:20] or "?", str(r["source"] or "")[:16])] += 1
+        emit("human_origin_missing_ref", bad, "events", dim={"ws": ws, "hours": hours, "by": {f"{a}|{b}": n for (a, b), n in by.most_common(5)}},
+             n=len(rows), total=len(rows), warn=0, query="近24h level=human 写入中非本人账号且无 human_ref／点选记录的条数（转拦日起拒写）")
+
+
 def ai_basis_remaining(hours=24):
     """写入闸 basis 登记（GM3 12-28，config/ai_basis.json）到期自动转拦前，各书近 hours 小时内 level=ai 的 confirm 事件里
     「按新规则会被拒」的条数（认不出 basis／载荷值不合格），按书和提交人分。到期当天这些线整批写不进去，所以每天看剩多少。
@@ -888,7 +913,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    ai_basis_remaining(); board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
+    ai_basis_remaining(); human_origin_remaining(); board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()

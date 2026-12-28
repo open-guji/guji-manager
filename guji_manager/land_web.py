@@ -366,8 +366,12 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     else:
         batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
     out: dict[tuple, dict] = {}
+    from .account_registry import batch_holds
+    held = batch_holds("human_batch_hold", ws)         # 登记表机制 human_batch_hold：暂缓的批（如全唐文 user-authorized/AGY 647 行）不当人裁取字，事件本身不动、带到期日
     for sql, params in batches:
         for r in q(db, sql, params):
+            if held and r.get("batch") in held:
+                continue
             if r.get("level") == "reader" and anon_self_confirmed(r):          # 匿名号自己确认自己的票不算人裁（CV0 12-23）
                 continue
             if r.get("reading"):        # 人裁带文意栏时取文意栏（混用字组：刻形「巳」文意「已」书文落「已」；12-28 殿本 30 格误按 shape 改回），唯一取法见 review.latest_human
@@ -557,6 +561,11 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        if v["_cf_level"] in ("human", "reader"):       # 人裁级点名落字带出处结构字段 human_ref（decisions_client.human_origin_problem 只认它；只验格式）：名单行自带，或从出处文字里取消息号／Jira 票
+            import re as _re
+            _m = _re.search(r"cmsg_[0-9A-Za-z]{10,}|GUJI-\d+", str(v.get("human_ref") or "") or str(v.get("prov") or ""))
+            if _m:
+                p["human_ref"] = _m.group(0)
         if v["_cf_level"] == "ai":
             p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
         from . import prov as _prov

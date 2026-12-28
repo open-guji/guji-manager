@@ -1238,3 +1238,23 @@ def test_human_u_follow_reading_all_mixed_groups(tmp_path, val, rd, cur):
     doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": rd}, {"a": "1:1:2", "u": 6, "c": val}, {"a": "1:1:3", "u": 7, "c": val}]}]}]}
     got = L.human_u_follow(tmp_path, "01", doc)
     assert got["follow"] == {"1:1:1": rd, "1:1:2": val, "1:1:3": val} and got["diff"] == []
+
+
+def test_cell_file_human_rows_carry_human_ref_from_prov():
+    """human 级点名落字：出处文字里有消息号／Jira 票就写进 payload.human_ref（写入闸 human_origin 只认它）；没有就不写，不编造。"""
+    base = {"_vol": "04", "u": 3, "char": "刊", "a": "17:1:14", "_cf_level": "human", "_cf_src": "zizhai/kan-merge", "_cf_batch": "cf-x"}
+    rows = L.cell_event_rows([{**base, "prov": "出处 GUJI-861"}, {**base, "u": 4, "prov": "用户 12-24 点选"}, {**base, "u": 5, "human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}], "2026-12-28T00:00:00Z")
+    got = {r["target"]["anchor"]["u"]: r["payload"].get("human_ref") for r in rows}
+    assert got == {3: "GUJI-861", 4: None, 5: "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}
+
+
+def test_human_by_book_u_skips_held_batch(monkeypatch):
+    """登记表机制 human_batch_hold：暂缓批的 human 事件不当人裁取字（全唐文 647 行 user-authorized/AGY，协调者 12-28）；别的批、别的 ws 不受影响。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-12-28T01:00:00Z", "book": "064", "k": "064:1:1:1", "shape": "簪", "v": "confirm", "batch": "H-qtw-r14-promote-1228"},
+            {"id": "b", "u": 5, "ts": "2026-12-01T00:00:00Z", "book": "064", "k": "064:1:1:1", "shape": "替", "v": "confirm", "batch": "other"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): [dict(r) for r in rows])
+    monkeypatch.setattr(L, "book_names", lambda db, ws: ["064"])
+    import guji_manager.account_registry as AR
+    monkeypatch.setattr(AR, "batch_holds", lambda mech, ws, path=None: {"H-qtw-r14-promote-1228"} if ws == "995ejelvk0" else set())
+    assert L.human_by_book_u(None, "995ejelvk0")[("064", 5)]["shape"] == "替"          # 暂缓批被跳过，取更早的本人票
+    assert L.human_by_book_u(None, "other-ws")[("064", 5)]["shape"] == "簪"

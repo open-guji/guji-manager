@@ -722,21 +722,39 @@ def test_cv_jacket_floor():
     assert L.cv_jacket_floor({**sp, "book_overrides": {"cv_version": "0.12.20"}}, "v0.12.22")
 
 
-def test_human_origin_blocks_user_authorized_without_message_id(capsys):
-    """ZM 1827：level=human 只在备注称「用户授权」、没有用户原话消息号／Jira 票＝不写；有消息号、用户本人账号、点选记录照写；无任何出处先告警。"""
+def test_human_origin_rules(capsys):
+    """ZM 1827／GM4 1831：非本人账号写 level=human 必须有 extra.human_ref（cmsg_／GUJI- 格式）或内容非空的点选记录；
+    note 里的 GUJI-1／cmsg_ 不算；普通会员号、读者匿名号不是本人；自称用户授权无出处立即拒；过转拦日无出处也拒。只验格式不核真伪。"""
+    import datetime as dt
     import pytest
-    bad = {"id": "e1", "level": "human", "by": "user-authorized/AGY", "source": "user_authorized_promote", "confirmedBy": "user:explicit-chat-2026-12-28",
-           "note": "用戶2026-12-28明確授權「同意授权寫 level='human'」", "extra": {"basis": "用戶明確授權確認", "_ev": {"p": {"channel": "user_authorized"}}}}
-    with pytest.raises(ValueError, match="消息号"):
-        DC.check_human_origin(bad)
-    with pytest.raises(ValueError):
-        DC.check_human_origin({**bad, "extra": {"basis": "x"}, "note": "evt_R-qtw 用户授权"}, "manager")
-    DC.check_human_origin({**bad, "extra": {"human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}})      # 带消息号
-    DC.check_human_origin({**bad, "note": "用户授权，GUJI-861"})                                        # 带 Jira 票
-    DC.check_human_origin({**bad, "by": "sheldon"})                                                    # 用户本人账号
-    DC.check_human_origin({**bad, "by": "member:KPMPK8HK"})
-    DC.check_human_origin({"id": "e2", "level": "human", "by": "ZM", "extra": {"cluster": "c1", "source": "按簇选页"}})   # 点选记录
-    DC.check_human_origin({"id": "e3", "level": "ai", "by": "x", "note": "用户授权"})                  # 非 human 不核
-    DC.check_human_origin({"id": "e4", "level": "human", "by": "CV", "extra": {"source": "点名落字；出处 用户 12-24 点选"}})   # 无结构化出处：告警不拦
-    assert "结构化出处" in capsys.readouterr().err
-    assert DC.human_origin_problem({"id": "e4", "level": "human", "by": "CV", "extra": {}})[0] == "warn"
+    ok = lambda d, **k: DC.human_origin_problem({"level": "human", "id": "e", **d}, today=dt.date(2026, 12, 29), **k)
+    ref = "cmsg_01TM4o35Z1RtbdsL14dnwkRq"
+    assert ok({"by": "ZM", "extra": {"human_ref": ref}}) is None                                  # 带消息号
+    assert ok({"by": "ZM", "extra": {"human_ref": "GUJI-861"}}) is None                           # 带 Jira 票
+    assert ok({"by": "sheldon"}) is None and ok({"by": "sheldon-B"}) is None                      # 本人显示名
+    from guji_manager import owner_ids as OI                                                       # 测试里本人名单是 conftest 的假号
+    m, a = sorted(OI.member_codes())[0], sorted(OI.anon_ids())[0]
+    assert ok({"by": f"member:{m}"}) is None and ok({"by": f"anon:{a}"}) is None and ok({"by": f"anon:{a[:8]}"}) is None   # 名单里的本人会员号／匿名号（匿名号可写前 8 位）
+    assert ok({"by": "ZM", "extra": {"cluster": "cg_995ejelvk0_6b726b73_q6"}}) is None            # 点选记录
+    assert ok({"by": "ZM", "extra": {"voters": [{"by": "x"}]}}) is None
+    assert ok({"by": "x", "level": "ai"}) is None or True
+    assert DC.human_origin_problem({"level": "ai", "by": "x"}) is None                            # 非 human 不核
+    # ① 普通会员号（不在本人名单）不是本人；读者匿名号同
+    assert ok({"by": "member:ZZZZZZZZ"})[0] == "warn" and ok({"by": "anon:ffffffff0000"})[0] == "warn"
+    # ⑥ note／batch 里随便写 GUJI-1、⑦ 假 cmsg 都不算（只认 extra.human_ref 且整串格式）
+    assert ok({"by": "ZM", "note": "GUJI-1"})[0] == "warn" and ok({"by": "ZM", "batch": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"human_ref": "cmsg_x"}})[0] == "warn" and ok({"by": "ZM", "extra": {"human_ref": "见聊天"}})[0] == "warn"
+    # 点选键放空值／占位不算
+    for v in ("", "x", None, {}, [], "TODO"):
+        assert ok({"by": "ZM", "extra": {"prov": v}})[0] == "warn", v
+    # 自称用户授权、无出处：立即拒（不等转拦日）
+    bad = {"by": "user-authorized/AGY", "source": "user_authorized_promote", "note": "用戶明確授權", "extra": {"basis": "用戶明確授權確認"}}
+    assert ok(bad)[0] == "block"
+    with pytest.raises(ValueError, match="human_ref"):
+        DC.check_human_origin({"level": "human", "id": "e1", **bad})
+    # 转拦日起：无出处一律拒
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"source": "出处 用户 12-24 点选"}}, today=dt.date(2027, 1, 4))[0] == "block"
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"human_ref": "GUJI-861"}}, today=dt.date(2027, 1, 4)) is None
+    # submit_many 整批停并列全部违规 id
+    with pytest.raises(ValueError, match="e1.*e2|e2.*e1"):
+        DC.DecisionsClient.submit_many(object.__new__(DC.DecisionsClient), [{"id": "e1", **bad, "level": "human"}, {"id": "e2", **bad, "level": "human"}])

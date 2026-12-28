@@ -18,3 +18,4 @@
 - cand_gate.book_floor_missing：保底表组在当前 cv 登记找不到时测试红灯（只报不改闸）。
 - 人裁带文意栏 reading（混用字组）取文意栏：land_web.human_by_book_u 的 shape 取 effective_value（原样留 raw_shape）、collect 两处人裁事件取字同；统一用 review.latest_human.effective_value。
 - decisions_client.check_human_origin：level=human 且提交人不是用户本人账号、只称「用户授权」无消息号／Jira 票＝硬拦；无任何结构化出处先告警（近 7 天回放：拦 647＝全唐文 user-authorized/AGY，误拦 0，告警 807 来自 cell_file 等自由文本出处）。
+- human 写入出处核改版（GM4 1831）：非本人账号（只认显示名＋owner_ids 名单）写 level=human 要 extra.human_ref（cmsg_／GUJI-，只验格式）或非空点选记录；自称用户授权无出处立即拒，其余过渡告警，config/human_origin.json enforce_from=2027-01-04 起拒；submit_many 列全部违规 id；land_web cell_file 人裁行从出处取 human_ref；账校准登记表机制 human_batch_hold（land_web.human_by_book_u 跳过暂缓批，EX 行登记全唐文 647 行，到期 2027-01-11 续停）；gm4_monitor human_origin_remaining。
