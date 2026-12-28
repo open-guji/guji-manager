@@ -140,6 +140,41 @@ def ai_blocked_rows(ws: str, ts: str, r: dict) -> list[dict]:
                     {"cells": [[v, g["u"], g["cell_key"], g["ai"], g["text"]] for v, g in nocard[:100]]})]
 
 
+def no_ref_seg_rows(ws: str, ts: str, state: Path) -> list[dict]:
+    """无参校段从严（manager 0eac87b5 起）的实际拦格数：ctx_ruling 事件 payload 的 gate_code="no_ref_seg"（gate 原因以「[no_ref_seg] 」开头）。
+    按格取最新一条带 ctx_ruling 载荷的事件：有 gate_code＝被拦；有 gate 字段但没 gate_code＝没被它拦；连 gate 字段都没有的旧事件＝未知（不算 0）。
+    NO_REF_SEG_GATED_N＝被拦格数；_NO_CARD_N＝其中同格没有开着的待审卡（应为 0）；_UNKNOWN_N＝旧事件格数（口径不可知）。"""
+    from guji_manager import land_web as LW
+    f = Path(state) / f"{ws}.jsonl"
+    latest: dict = {}
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        e = gm._extra(r)
+        pl = e if ("gate" in e or "gate_code" in e or "admit_ok" in e) else (((e.get("_ev") or {}).get("p")) or {})
+        if not (isinstance(pl, dict) and (pl.get("group") or "gate" in pl or "admit_ok" in pl or "gate_code" in pl)):
+            continue
+        k = (str(r.get("book") or "").lstrip("0"), r.get("u"))
+        if r.get("u") is None:
+            continue
+        if k not in latest or str(r.get("ts", "")) > str(latest[k][0]):
+            latest[k] = (r.get("ts", ""), pl)
+    gated = [k for k, (_, pl) in latest.items() if pl.get("gate_code") == "no_ref_seg" or str(pl.get("gate") or "").startswith("[no_ref_seg]")]
+    unknown = sum(1 for _, (_, pl) in latest.items() if "gate" not in pl and "gate_code" not in pl)
+    nocard = []
+    if gated:
+        db = LW._d1()
+        wsid = LW.ws_of(db, ws)
+        cards = LW.open_cards(db, wsid, [u for _, u in gated])
+        nocard = [k for k in gated if k not in cards and (LW._vnorm(k[0]), k[1]) not in cards]
+    tot = max(len(latest), 1)
+    R = lambda m, v, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", v, tot, "all", "count", d or {})
+    return [R("NO_REF_SEG_GATED_N", len(gated), {"by_vol": dict(collections.Counter(k[0] for k in gated).most_common(30))}),
+            R("NO_REF_SEG_NO_CARD_N", len(nocard), {"cells": [[k[0], k[1]] for k in nocard[:100]]}),
+            R("NO_REF_SEG_UNKNOWN_N", unknown, {"note": "旧事件没有 gate 字段，口径不可知，不算 0"})]
+
+
 def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
     from guji_manager.decision_ai_gap import compare
@@ -149,6 +184,12 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     no_books = not any(Path(cfg).glob("books/*.yaml"))        # 册 yaml 没拉到：码位表缺各册那层，用户裁定被盖的比对会把 戶/戸 这类当成被改（12-27 全唐文 75 条假报）
     r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
     blocked = ai_blocked_rows(ws, ts, r)
+    try:
+        blocked += no_ref_seg_rows(ws, ts, Path(a.state_dir))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        blocked.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.NO_REF_SEG_GATED_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
