@@ -1,0 +1,1 @@
+- wenyi-batch gate 加「理由核」（GM3 12-28，GM4【1679】）：两路 why 里「」引文须能在本格上下文里找到，没有引文或对不上的格不放（hold=理由核）；同一句 why 在一批里占 ≥20%（且≥5 次）或去重后不到一半，整批停（退出码 2）。why 本来就随事件写进 payload.routes[].why，不新增表。新模块 wenyi_reason_check.py。

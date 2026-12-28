@@ -13,12 +13,12 @@ def _ref_only_off(monkeypatch):
 
 
 def _mk(tmp_path, A, B):
-    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1, "cand": "己已巳"}, {"vol": "001", "cell": "001:1:1:2", "u": 2, "cand": "己已巳"}]))
+    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1, "cand": "己已巳", "L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列张"}, {"vol": "001", "cell": "001:1:1:2", "u": 2, "cand": "己已巳", "L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列张"}]))
     (tmp_path / "outA.json").write_text(json.dumps(A)); (tmp_path / "outB.json").write_text(json.dumps(B))
 
 
-def _r(i, ch, conf="high", both=0, isname=0):
-    return {"idx": i, "char": ch, "conf": conf, "both": both, "isname": isname, "why": "x"}
+def _r(i, ch, conf="high", both=0, isname=0, why=None):
+    return {"idx": i, "char": ch, "conf": conf, "both": both, "isname": isname, "why": why or f"「宇宙洪荒？日月盈昃」，第{i}条"}
 
 
 def test_gate(tmp_path):
@@ -26,6 +26,23 @@ def test_gate(tmp_path):
     assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳", require_machine=False)) == 0
     g = json.loads((tmp_path / "gate.json").read_text())
     assert [x["same"] for x in g] == [True, False]
+
+
+def test_gate_reason_quote_must_match_ctx(tmp_path):
+    """12-28 GM3（GM4【1679】）：理由里的引文对不上本格上下文／没有引文的路，该格不放。"""
+    _mk(tmp_path, [_r(0, "己"), _r(1, "已", why="判为已")], [_r(0, "己"), _r(1, "已")])
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳", require_machine=False)) == 0
+    g = json.loads((tmp_path / "gate.json").read_text())
+    assert [x["same"] for x in g] == [True, False] and "理由核" in g[1]["hold"]
+
+
+def test_gate_template_batch_stops(tmp_path):
+    n = 12
+    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": f"001:1:1:{i}", "u": i, "cand": "己已巳", "L": "天地玄黄", "R": "宇宙洪荒"} for i in range(n)]))
+    tmpl = [_r(i, "已", why="依上下文文意判为「已」") for i in range(n)]
+    (tmp_path / "outA.json").write_text(json.dumps(tmpl)); (tmp_path / "outB.json").write_text(json.dumps(tmpl))
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="", require_machine=False)) == 2
+    assert not (tmp_path / "gate.json").exists()
 
 
 def test_gate_missing_idx(tmp_path):

@@ -539,6 +539,11 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             except Exception:  # noqa: BLE001
                 _gn[vol] = None
         return _gn[vol]
+    from . import wenyi_reason_check as _wrc
+    for _nm, _O in (("A", A), ("B", B)):       # 12-28 GM3（GM4【1679】）：理由雷同＝模板批量生成，整批停
+        _bp = _wrc.batch_problem([_O[k].get("why", "") for k in range(len(L))])
+        if _bp:
+            print(f"✗ {_nm} 路原始输出整批停：{_bp}。请该路子会话逐条读上下文重判", file=sys.stderr); return 2
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -562,6 +567,12 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             ctx_unchecked += 1
         if same and not hold:      # 12-28 GM3：异体写法不走文意（FORM_FIRST_PAIRS／登记 class=same）；gate 与 finish 共用 near_pairs.form_variant_block
             hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur"), c.get("machine")), same_pairs=_same_pairs, norm=_gate_norm(c.get("vol")), ws=_ws)
+        if same and not hold:      # 12-28 GM3：两路理由的引文都要能在本格上下文里找到（只拦不放）
+            for _nm, _q in (("A", x), ("B", y)):
+                _qp = _wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                if _qp:
+                    hold = f"理由核：{_nm} 路{_qp}"
+                    break
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
