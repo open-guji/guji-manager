@@ -152,7 +152,7 @@ def test_carry_page_missing_or_body_gone_keeps_whole_page():
 def test_carry_refuses_foreign_table_cells_and_u_clash():
     old, _oc, _ = landed()
     new, _ = book()
-    new["pages"][0]["columns"].append(col(101001, "天", u0=30))
+    new["pages"][0]["columns"].append(col(1010201, "天", u0=30))
     with pytest.raises(T.TableError):
         T.carry_char(old, new)
     new, _ = book()
