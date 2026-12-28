@@ -38,6 +38,10 @@ def test_list_matches_env_registry_retired():
     assert set(reg["retired"]) <= allnames, sorted(set(reg["retired"]) - allnames)
 
 
+#: 新建的豁免门（从来没有过对应的环境变量，不是退役的旧变量）；新增要在这里登记并说明
+NEW_GATES = frozenset({"blank_regress_waive"})
+
+
 def test_waive_gates_in_code_are_listed():
     import re
     pkg = Path(__file__).resolve().parent.parent / "guji_manager"
@@ -46,7 +50,7 @@ def test_waive_gates_in_code_are_listed():
     for p in pkg.rglob("*.py"):
         for m in re.finditer(r"""_waive(?:_on)?\.?(?:on|reason|add|internal)?\(\s*["']([a-z0-9_]+)["']""", p.read_text(encoding="utf-8", errors="replace")):
             n = "GUJI_" + m.group(1).upper()
-            if n not in allnames and not m.group(1).startswith(("test",)):
+            if n not in allnames and not m.group(1).startswith(("test",)) and m.group(1) not in NEW_GATES:
                 miss.add(n)
     assert not miss, sorted(miss)
 
