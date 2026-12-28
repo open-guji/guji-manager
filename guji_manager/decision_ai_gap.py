@@ -333,7 +333,8 @@ def census_winner(rs: list[dict]) -> dict:
         if t != "本人" and x.get("submitted_by") in ANON_ALLOW:      # 站点上用户本人的匿名号白名单（anon:sheldon 等）算本人
             t = "本人"
         return (_TIER_RANK.get(t, 0), str(x.get("ts")))
-    return max(rs, key=rank)
+    live = [x for x in rs if x.get("consumed_ver") != "superseded"] or rs     # 已被后来的改回行取代的旧票不参与（ZM 12-28：旧号错位票）
+    return max(live, key=rank)
 
 
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
