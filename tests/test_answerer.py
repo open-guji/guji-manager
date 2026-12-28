@@ -139,3 +139,8 @@ def test_tiers_nonstandard_event_id_and_unique():
     ids = [l.split("\t")[0] for l in open(A.__file__.replace("answerer.py", "config/answerer_tiers.tsv"), encoding="utf-8") if l.strip() and not l.startswith("#")]
     assert len(ids) == len(set(ids))                       # 同一事件号只留一行
     assert A.own_tier({"id": "w3_95bf1fe65ad87743", "level": "human", "submitted_by": "本人登记号"}) == 1   # 老事件号不以 evt_ 开头
+
+
+def test_five_w3_ids_are_tier2():
+    for e in "w3_3bebced7cf21f1f7 w3_20fe66fe4a7d55ae w3_44213b522ee9cee6 w3_9c672e490762e784 w3_bb9c7a6f1128ad48".split():
+        assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 2
