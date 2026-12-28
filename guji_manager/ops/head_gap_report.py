@@ -66,7 +66,8 @@ def pack_char_doc(products: Path, book: str) -> dict | None:
     for f in decide_pages(products, book):      # 新旧目录名都认（GUJI-903）
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
-            r = raw.get("char_decide") or raw
+            from ..products_io import layer as _layer
+            r = _layer(raw) or raw
             cols = []
             for c in r.get("columns") or []:
                 cells = [{"c": (x.get("char") if x.get("admit") else "□") or "□"} for x in sorted(c.get("chars") or [], key=lambda x: (x.get("slot") or 0))]

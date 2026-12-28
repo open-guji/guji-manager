@@ -58,3 +58,17 @@ def test_no_hardcoded_char_decide_dir():
             if rx.search(line):
                 hits.append(f"{f.relative_to(PKG)}:{i}: {s[:120]}")
     assert not hits, "写死 char_decide 目录名，改走 products_io：\n" + "\n".join(hits)
+
+
+def test_old_named_pack_page_is_read_by_pack_info_and_head_gap(tmp_path):
+    """旧名包的页文件顶层键是 seed_admit：pack_info／pack_char_doc 不能因取 raw['char_decide'] 失败而当空（12-28 ZM：殿本 93 册旧名包读出 0 格）。"""
+    import json
+    from guji_manager.ops import blank_cards, head_gap_report, ghost_cells
+    d = tmp_path / "21" / "seed_admit"
+    d.mkdir(parents=True)
+    page = {"seed_admit": {"columns": [{"col": 1, "chars": [{"id": "21:5:1:1", "slot": 1, "char": "天", "admit": True}]}]}}
+    (d / "p0005.json").write_text(json.dumps(page), encoding="utf-8")
+    assert blank_cards.pack_info(tmp_path, "21") == {"5:1:1": {"char": "天", "admit": True, "reason": None}}
+    assert head_gap_report.pack_char_doc(tmp_path, "21") is not None
+    assert [pg for pg, cols in ghost_cells._pages(tmp_path, "21")] == [5]
+    assert list(ghost_cells._pages(tmp_path, "21"))[0][1] == {1: [(1, "21:5:1:1", "天")]}

@@ -24,7 +24,7 @@ def _pages(products, vol):
         except (OSError, ValueError):
             continue
         cols: dict[int, list[tuple[int, str, str]]] = {}
-        for c in (raw.get("char_decide") or raw).get("columns") or []:
+        for c in (__import__("guji_manager.products_io", fromlist=["layer"]).layer(raw) or {}).get("columns") or []:
             for ch in c.get("chars") or []:
                 p = str(ch.get("id") or "").split(":")
                 if len(p) >= 4 and p[2].lstrip("-").isdigit():

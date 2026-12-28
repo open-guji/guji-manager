@@ -32,7 +32,7 @@ def pack_info(products: str | Path | None, vol: str) -> dict[str, dict]:
             raw = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        for c in (raw.get("char_decide") or raw).get("columns") or []:
+        for c in (__import__("guji_manager.products_io", fromlist=["layer"]).layer(raw) or {}).get("columns") or []:
             for ch in c.get("chars") or []:
                 i = str(ch.get("id") or "")
                 if i.count(":") >= 3:
