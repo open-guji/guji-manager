@@ -278,3 +278,9 @@ def test_alias_replacements_drop_retired_u():
     assert len(out) == 1 and out[0]["view"] == "alt_base" and out[0]["map"] == {"9:5:1:1": 11}
     assert out[0]["boxes"] == {"9:5:1:1": [0, 0, 1, 1]} and out[0]["for_sha"] == "S" and out[0]["id"] != led.lines[0]["id"]
     assert cli._alias_replacements(led, 5, {"map_after": {"1:1": 11, "1:2": 12}}) == []
+
+
+def test_advance_no_label_hint_text():
+    from guji_manager.uid.cli import _no_label_hint
+    t = _no_label_hint("001")
+    assert "--label" in t and "uid_push_gate" in t and "001" in t

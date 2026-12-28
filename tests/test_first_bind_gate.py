@@ -63,3 +63,23 @@ def test_002_p105_like_one_slot_shift_flagged_others_pass():
     out = G.suspect_pages({105: cut}, shifted)
     assert out[105][2] == "格+1" and out[105][0] >= 15
     assert G.suspect_pages({105: cut}, [(f"002:105:4:{i + 1}", "乙" if i % 2 else c) for i, c in enumerate(chars[:6])]) == {}
+
+
+def test_soft_levels_pass_but_human_reader_unknown_still_block():
+    chars = list("甲乙丙丁戊")
+    cut = {f"002:4:2:{i + 1}": c for i, c in enumerate(chars)}
+    class _C:  # 首次入账的页：格号→字
+        def __init__(self, d): self.cells = [type("X", (), {"id": k, "c": v}) for k, v in d.items()]
+    fp = {4: _C(cut)}
+    shifted = [(f"002:4:2:{i}", chars[i]) for i in range(0, 4)]   # 每条在隔壁格(格+1)对上
+    assert set(G.check("002", fp, shifted)) == {4}                                    # 级别不明：拦
+    assert G.check("002", fp, [(k, v, "ai") for k, v in shifted[:2]] + [(k, v, "machine") for k, v in shifted[2:]]) == {}
+    mix = [(k, v, "ai") for k, v in shifted[:3]] + [(shifted[3][0], shifted[3][1], "human")]
+    assert set(G.check("002", fp, mix)) == {4}                                        # 有用户票：拦
+    assert set(G.check("002", fp, [(k, v, "reader") for k, v in shifted])) == {4}
+
+
+def test_void_hints_group_by_batch():
+    rs = [("002:4:2:1", "甲", "ai", "B1"), ("002:4:2:2", "乙", "ai", "B1"), ("002:105:3:1", "丙", "machine", "B2"), ("002:9:1:1", "丁", "ai", "B3")]
+    out = G.void_hints("002", rs, {4, 105})
+    assert len(out) == 2 and "--batch B1" in out[0] and "--key 002:4:2:1" in out[0] and "B3" not in "".join(out)

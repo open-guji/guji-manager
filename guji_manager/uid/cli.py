@@ -58,11 +58,18 @@ def _print(d, as_json: bool = True) -> None:
 
 
 def _strict_pins(a):
-    """严格模式（--strict-shift-pins 或单子带 GUJI_REVGATE_STRICT=1）：跳过平移页而页上有带 u 不带框的钉 → 失败。"""
-    if not (getattr(a, "strict_shift_pins", False) or os.environ.get("GUJI_REVGATE_STRICT") == "1"):
+    """严格模式（--strict-shift-pins；runner 的 uid advance 一律带它）：跳过平移页而页上有带 u 不带框的钉 → 失败。
+    12-27：不再认环境变量 GUJI_REVGATE_STRICT（cv 的页表 rev 闸自己还读它，那是 cv 的事；manager 这边只认命令行）。"""
+    if not getattr(a, "strict_shift_pins", False):
         return None
     from .shift_pins import boxless_u_pins_on_pages
     return lambda pages: boxless_u_pins_on_pages(a.book, pages)
+
+
+def _no_label_hint(book) -> str:
+    """手跑 ``uid advance`` 没带 --label：这次入的账行没有主包标签，之后 db push／sync 会被 uid_push_gate 拒（账只跟 main 包走）。提前说，别等推库才拒。"""
+    return (f"ⓘ {book}：没带 --label，这次入的账行不带主包标签，之后推库会被 uid_push_gate 拒（账只跟 main 包走）。"
+            f"包已标 main：加 --products <main 包根> --label <main 标签>；只是本机试跑：别推库（或设 GUJI_NO_UID_ADVANCE=1）。")
 
 
 def cmd_advance(a) -> None:
@@ -104,6 +111,8 @@ def cmd_advance(a) -> None:
             sys.exit(f"✗ {e}")
         from collections import Counter as _C
         print(f"ⓘ 平移按页表 rev 历史自动算（旧 rev 按各页账行时间）→ r{nrev:03d}：{len(sh)} 页有平移，旧 rev 分布 {dict(_C(used.values()))}", file=sys.stderr)
+    if not getattr(a, "label", None) and not a.dry_run:
+        print(_no_label_hint(a.book), file=sys.stderr)
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
@@ -1163,7 +1172,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--skip-shift-suspect", action="store_true",
                    help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
     q.add_argument("--strict-shift-pins", action="store_true",
-                   help="严格模式（单子带 GUJI_REVGATE_STRICT=1 也开）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
+                   help="严格模式（runner 的 uid advance 一律带）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
     q.add_argument("--shift-revs", metavar="auto|旧rev[:新rev]", help="平移直接从页表算：旧 rev 按各页账行时间自动对页表 rev 历史（auto），人填数字只核对、对不上就停；新缺省取最新正式版；只认单一 crop，缩放旋转报错")
     q.add_argument("--shift-book", metavar="书名", help="平移表有「书」列时只取这本书的行（汉书／新唐书）")
 

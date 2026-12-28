@@ -428,8 +428,20 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
             pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
             vol = (book_of_prefix(pre, names) if names else None) or pre
             key = (vol, int(r["u"]))
-            if key not in out or (r["ts"] or "") >= (out[key]["ts"] or ""):
+            cur = out.get(key)
+            if cur is None:
+                r["ties"] = []
                 out[key] = r
+                continue
+            # 赢家按 (ts, id) 定序（12-27 GM3：原先 ts >= 同时刻取 SQL 返回顺序最后一条，顺序不固定，
+            # 并列副本 x／x~q／x~q~r 换一次赢家就互相被标 superseded）。同 ts 同字的副本记进赢家的 ties，互不算取代。
+            if ((r["ts"] or ""), str(r["id"])) > ((cur["ts"] or ""), str(cur["id"])):
+                r["ties"] = [t for t in cur.get("ties", []) if (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape")]
+                if (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape"):
+                    r["ties"].append(cur["id"])
+                out[key] = r
+            elif (r["ts"] or "") == (cur["ts"] or "") and r.get("shape") == cur.get("shape"):
+                cur.setdefault("ties", []).append(r["id"])
     return out
 
 
@@ -1070,6 +1082,21 @@ def _refuse_real_workspace(data: Path) -> None:
 def skeleton(ws: str, ws_dir: Path, db) -> Path:
     """只拉 ``books/`` 的骨架工作区（push --only 要的：workspace.yaml、册配置）。"""
     from .datastore.workcopy import data_dir
+    # 骨架的数据目录固定放 <root>/data-home（ws_dir＝<root>/ws/<ws>），不落到环境里的 GUJI_DATA_HOME／默认 ~/.guji-data/main：
+    # 那是同工作区 id 的真副本共用的目录，写骨架状态会让之后 `guji db pull` 把全部文件当「改了没推」（12-27 夜跑后汉书 34、全唐文 250 个文件）。
+    # land-web.run 已设同一个目录；decision_consume 等不经 run 的调用方靠这里隔离。
+    old_home = os.environ.get("GUJI_DATA_HOME")
+    os.environ["GUJI_DATA_HOME"] = str(Path(ws_dir).parent.parent / "data-home")
+    try:
+        return _skeleton_body(ws, ws_dir, db, data_dir)
+    finally:
+        if old_home is None:
+            os.environ.pop("GUJI_DATA_HOME", None)
+        else:
+            os.environ["GUJI_DATA_HOME"] = old_home
+
+
+def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
     ws_dir.mkdir(parents=True, exist_ok=True)
     (ws_dir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")
@@ -1737,6 +1764,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
                                             basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")),
                                             ow_ev=_pjd,
+                                            cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
                 if _nod and not _why_ow:
                     print(f"  ⓘ 用户点头例外：{vol} u={v.get('u')} 「{cell.get('c')}」→「{v['char']}」按 {_nod['src']}（{_nod['batch']}）放过「AI 不改现字」")

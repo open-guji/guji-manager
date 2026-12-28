@@ -223,8 +223,26 @@ def _row_flag(r: dict, name: str):
     return pl.get(name) or ex.get(name) or r.get(name)
 
 
+def _row_vol(r: dict) -> str | None:
+    """事件行属于哪一册（册号混写 2／02／002 按数值归一）：先看 cell_key 首段（书 ID 写错的行也靠它），再看 book 列。"""
+    for v in (str(r.get("cell_key") or "").split(":", 1)[0], str(r.get("book") or "")):
+        if v.isdigit():
+            return str(int(v))
+    return None
+
+
+def _assert_one_vol(rows, who: str) -> None:
+    """u 每册各自编号：传进来的行里有两个以上的册就直接报错（GM2 12-27，只按 u 对会跨册撞号、误挡或漏挡）。"""
+    vols = {v for v in (_row_vol(r) for r in rows) if v is not None}
+    if len(vols) > 1:
+        raise ValueError(f"{who} 的行含多个册 {sorted(vols, key=int)[:6]}：u 每册各自编号，要按册分开调用")
+
+
 def latest_ai_confirms(ai) -> dict[int, dict]:
-    """各 u 最新的 AI 级单字 confirm 事件（blank_unbacked_ai 与换包 swap 共用，GM2 12-25：别各写一份判断）。"""
+    """各 u 最新的 AI 级单字 confirm 事件（blank_unbacked_ai 与换包 swap 共用，GM2 12-25：别各写一份判断）。
+    只收单册的行；多册直接报错（12-27）。"""
+    ai = list(ai)
+    _assert_one_vol(ai, "latest_ai_confirms")
     latest: dict[int, dict] = {}
     for r in ai:
         if r.get("kind") != "confirm" or r.get("unit", "cell") != "cell" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
@@ -237,6 +255,8 @@ def latest_ai_confirms(ai) -> dict[int, dict]:
 
 def human_ruled_u(rows) -> set[int]:
     """护住 AI 字的人裁 u：只算下了字结论的（kind=confirm 且带 value）；切分不好（seg_defect）等不是字裁定，不护（GM4 02fa6e1e；首发与换包共用）。"""
+    rows = list(rows)
+    _assert_one_vol(rows, "human_ruled_u")
     return {int(r["u"]) for r in rows if r.get("u") is not None and r.get("kind", "confirm") == "confirm" and r.get("value")}
 
 

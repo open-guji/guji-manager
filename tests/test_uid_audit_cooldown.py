@@ -55,3 +55,18 @@ def test_base_failures_ignore_hash_and_cv_but_not_base_or_kind():
     assert audit._base_failures(s, None, "bid", "32", "L1") == 2     # 同 base、不同指纹也算；超窗和别的 base／别的单种不算
     assert audit._base_failures(s, None, "bid", "32", "L2") == 1
     assert audit._base_failures(s, None, "bid", "32", "") == 0
+
+
+def test_need_human_failures_any_base_in_window():
+    def r(base, hrs, err):
+        x = _urow(base, hrs); x["error"] = err
+        return x
+    s = _S([r("L1", 1, '{"status": "blocked_retire"}'), r("L2", 20, "blocked_retire"), r("L3", 1, "别的错误"), r("L4", 2, "号上的旧字与新字对不上")])
+    assert audit._need_human_failures(s, None, "bid", "5") == 2    # 不论 base；超窗和别的原因不算
+
+
+def test_base_inflight_same_base_any_hash():
+    s = _S([{"spec": {"kind": "uidsync", "base": "L1"}, "id": 9, "status": "running", "spec_hash": "z"},
+            {"spec": {"kind": "swap", "base": "L2"}, "id": 10, "status": "queued"}])
+    assert audit._base_inflight(s, None, "bid", "5", "L1")["id"] == 9
+    assert audit._base_inflight(s, None, "bid", "5", "L2") is None

@@ -27,8 +27,8 @@ class FirstBindSuspect(SystemExit):
                          "核过确实可以按格号建，才设 GUJI_UID_FIRST_BIND_OK=<册>:<页,页>（如 002:4,105）并同时设 GUJI_UID_FIRST_BIND_WHY=<理由>；只放点名页")
 
 
-def load_rulings(book: str) -> list[tuple[str, str]] | None:
-    """这册全部裁定（四个级别）的 (cell_key, value)；读不到返回 None。"""
+def load_rulings(book: str) -> list[tuple[str, str, str]] | None:
+    """这册全部裁定（四个级别）的 (cell_key, value, level)；读不到返回 None。"""
     try:
         from ..col_leak import ws_id
         from ..decisions_client import DecisionsClient
@@ -36,12 +36,12 @@ def load_rulings(book: str) -> list[tuple[str, str]] | None:
         if not ws:
             return None
         dc = DecisionsClient()
-        out: list[tuple[str, str]] = []
+        out: list[tuple] = []
         for level in ("ai", "machine", "human", "reader"):
             cur = 0
             while True:
                 rows, cur, more = dc.rows_page(ws, since_seq=cur, level=level, book=str(book))
-                out += [(str(r.get("cell_key") or ""), str(r.get("value") or "")) for r in rows
+                out += [(str(r.get("cell_key") or ""), str(r.get("value") or ""), level, str(r.get("batch") or "")) for r in rows
                         if r.get("u") is None and r.get("cell_key") and r.get("value")]
                 if not more:
                     break
@@ -62,12 +62,17 @@ def _shifts(key: str) -> dict[str, str]:
             "格-1": f"{b}:{p}:{c}:{sl - 1}{sub}", "格+1": f"{b}:{p}:{c}:{sl + 1}{sub}"}
 
 
-def suspect_pages(cuts: dict[int, dict[str, str | None]], rulings: list[tuple[str, str]],
+#: 只有这两级对不上时，首次建账闸不拦（非人裁，新包会重新判）：列清单、不绑、照常建账；有 human／reader／级别不明的仍拦（GM2 12-27）
+SOFT_LEVELS = frozenset({"ai", "machine"})
+
+
+def suspect_pages(cuts: dict[int, dict[str, str | None]], rulings: list[tuple],
                   min_n: int = MIN_N, frac: float = FRAC, margin: int = MARGIN) -> dict[int, tuple[int, int, str, int]]:
     """cuts：{页: {格号: 现行字}}（首次入账的页）；rulings：[(cell_key, 字)]（没有 u 的）。
     返回 {页: (移位后对上数, 裁定总数, 方向, 原位对上数)}。"""
     per: dict[int, set] = {}
-    for k, v in rulings:
+    for r in rulings:
+        k, v = r[0], r[1]
         parts = k.split(":")
         if len(parts) >= 4 and parts[1].isdigit() and int(parts[1]) in cuts:
             per.setdefault(int(parts[1]), set()).add((k, v))
@@ -141,4 +146,35 @@ def check(book: str, first_pages: dict, rulings=None) -> dict[int, tuple[int, in
     waived = {p for p in sus if p in ok_pages}
     if waived:
         _log_waive(book, waived)
-    return {p: v for p, v in sus.items() if p not in waived}
+    soft = soft_pages(rs, [p for p in sus if p not in waived])
+    for p in sorted(soft):
+        print(f"ⓘ {book}：第 {p} 页按格号记的旧裁定错位（隔壁格对上 {sus[p][0]}／{sus[p][1]} 条），但这页只有 AI／机器级裁定、没有用户和读者票："
+              f"不绑新号、照常建账；这些旧裁定仍按格号读，换列后会落到别的字上，建账前建议作废（留档可恢复，见下）", file=sys.stderr)
+    for line in void_hints(book, rs, soft):
+        print(line, file=sys.stderr)
+    return {p: v for p, v in sus.items() if p not in waived and p not in soft}
+
+
+def void_hints(book: str, rulings, pages) -> list[str]:
+    """软通过页上旧裁定的作废命令（按批次分组，先演练再 --apply；删的行整行记进 u_void，可恢复）。"""
+    by_batch: dict[str, list[str]] = {}
+    for r in rulings:
+        parts = str(r[0]).split(":")
+        if len(parts) >= 4 and parts[1].isdigit() and int(parts[1]) in set(int(x) for x in pages):
+            by_batch.setdefault(r[3] if len(r) > 3 and r[3] else "<批名>", []).append(str(r[0]))
+    out = []
+    for b, keys in sorted(by_batch.items()):
+        ks = " ".join(f"--key {k}" for k in sorted(set(keys)))
+        out.append(f"   作废：python -m guji_manager.datastore.ruling_void --ws <工作区> --kind confirm --batch {b} {ks} "
+                   f"--by <谁> --reason \"{book} 首次建账前作废按格号记的旧 AI／机器裁定（换列错位）\"（先演练，核对后加 --apply；机器级若报不是 confirm，改按 ruling_void 提示的 --kind）")
+    return out
+
+
+def soft_pages(rulings, pages) -> set[int]:
+    """``pages`` 里整页裁定都只有 ai／machine 级的页（有 human／reader／级别不明（二元组）的一条都不算）。"""
+    lv: dict[int, set] = {}
+    for r in rulings:
+        parts = str(r[0]).split(":")
+        if len(parts) >= 4 and parts[1].isdigit():
+            lv.setdefault(int(parts[1]), set()).add(r[2] if len(r) > 2 else None)
+    return {int(p) for p in pages if lv.get(int(p)) and lv[int(p)] <= SOFT_LEVELS}

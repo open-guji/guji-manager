@@ -66,8 +66,19 @@
    "then": {
     "ai.overwrite_wenyi": true
    },
-   "source": "GUJI-886 用户未答，现无书取此值；缺省不允许",
+   "source": "GUJI-886 用户 12-27 答「按建议走」：其他书须先拿用户点过的字核≥100 格且 0 错才开（lint 查 ai.overwrite_verified）；康熙、殿本 672 格为例外；现无书取此值，缺省不允许",
    "since": "2026-12-25"
+  },
+  {
+   "id": "R-ai-overwrite-verified-open",
+   "when": {
+    "ai.overwrite_wenyi": "允许"
+   },
+   "then": {
+    "ai.overwrite_exempt_only": false
+   },
+   "source": "GUJI-886 用户 12-27「按建议走」：缺省＝整理本同字加看图类通道也不改书文现字，只认账校准登记表 ai_overwrite_exempt 逐格例外；只有开了 ai.overwrite_wenyi 的书（lint 要求用户点过的字核≥100 格且 0 错）放开。殿本：新 ★main 换包前先按 ai-team domain/殿本/改字672-1225/ai_overwrite_exempt-殿本-1227.tsv 干跑 705 格，0 格退回才换包（GM2 12-27，见 domain/GM/GM2/殿本705格换包还原验证-1227/）",
+   "since": "2026-12-27"
   },
   {
    "id": "R-ref-gap-overturn-ok",

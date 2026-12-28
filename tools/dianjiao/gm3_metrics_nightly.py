@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import os
 import json
 import sys
 import tempfile
@@ -129,6 +130,25 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     return out
 
 
+PENDING_WS = DEFAULT_WS + ["98y6h42f41"]      # 朱楓林集不在夜跑八本里，待审无原因这条也数它（GM2 12-27 要求）
+
+
+def pending_no_reason_rows(ts: str, ws_list=None) -> list[dict]:
+    """PENDING_NO_REASON_N（应为 0）：pending_live 里 state=open、原因（raw.doc.pending_reason）为空或 unknown 的条数（复审卡也算，GM2 口径），按书；detail 按册分布＋前 20 条 item_id。
+    读小表 pending_live（按 ws 主键前缀），一本一次；包层面（出包时）要按 manager review.reasons 反推后再数，不在这里。"""
+    from guji_manager import land_web as LW
+    db = LW._d1()
+    out = []
+    for ws in ws_list or PENDING_WS:
+        rs = LW.q(db, "SELECT vol, item_id FROM pending_live WHERE ws = ? AND state = 'open' "
+                      "AND (reason IS NULL OR reason = '' OR reason = 'unknown')", [ws])
+        by = collections.Counter(str(r["vol"]) for r in rs)
+        tot = LW.q(db, "SELECT count(*) AS n FROM pending_live WHERE ws = ? AND state = 'open'", [ws])[0]["n"]
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.PENDING_NO_REASON_N", len(rs), max(int(tot), 1), "all", "count",
+                           {"by_vol": dict(by.most_common(20)), "item_ids": [r["item_id"] for r in rs[:20]], "open_total": tot}))
+    return out
+
+
 def land_child_main(a) -> int:
     """子进程入口：--land-child WS --child-out FILE。写 jsonl，最后一行 {"_peak_mb": …}。"""
     import resource
@@ -158,8 +178,9 @@ def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: 
             for k in ("land_root", "book_text_url", "hold_file"):
                 if getattr(a, k, None):
                     argv += ["--" + k.replace("_", "-"), str(getattr(a, k))]
+            env = {**os.environ, "GUJI_DATA_HOME": str(Path(a.state_dir) / "land-home")}   # compare→land_web.skeleton() 会把 <data>/.central-state.json 的 base 清空：别写到拉书配置用的 data-home（12-27 16:43Z 次日 db pull 全判「改了没推」）
             try:
-                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+                cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, env=env)
             except subprocess.TimeoutExpired:
                 failed[f"{ws}:land"] = f"超时 {timeout_s}s"
                 continue
@@ -271,6 +292,13 @@ def fetch_book_config(ws: str, state: Path) -> str | None:
     import os
     # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
     os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
+    import shutil
+    stf = state / "data-home" / "main" / ws / ".central-state.json"
+    try:
+        if stf.is_file() and json.loads(stf.read_text(encoding="utf-8")).get("land_web_skeleton"):   # 别的步骤（land-web 骨架）把基线清空过：这个目录只是只读缓存，删了重拉
+            shutil.rmtree(stf.parent, ignore_errors=True)
+    except (OSError, ValueError):
+        shutil.rmtree(stf.parent, ignore_errors=True)
     wsd = state / "ws" / ws
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
@@ -341,6 +369,12 @@ def run(a, client=None) -> int:
     if getattr(a, "land", False) and not a.no_pull:
         try:
             rows_out += land_rows(a, ts, now, failed)
+            try:
+                rows_out += pending_no_reason_rows(ts)
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["pending_no_reason"] = f"{type(e).__name__}: {e}"[:300]
         except BaseException as e:
             if isinstance(e, KeyboardInterrupt):
                 raise

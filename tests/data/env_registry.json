@@ -1,6 +1,7 @@
 {
  "_说明": "GUJI_* 环境变量准入基线（GM4 12-27）：legacy 只许减；allowed 是非行为类（写 class 和用途）；dynamic 是已知的拼接前缀。规则见 tests/test_env_registry.py。 allow_new＝确需新增的临时开关（reason、expires、maps_to 必填）。",
  "legacy": [
+  "GUJI_NO_REF_SEG",
   "GUJI_ADMIT_NO_PRODUCTS_OK",
   "GUJI_AI_EXCLUDE",
   "GUJI_AI_HOLD_CACHE",
@@ -234,7 +235,6 @@
   "GUJI_REF_GAP_OVERTURN_OK_BOOKS",
   "GUJI_REF_ONLY",
   "GUJI_REF_ONLY_BOOKS",
-  "GUJI_REVGATE_STRICT",
   "GUJI_REVIEWER",
   "GUJI_REVIEWER_TIERS",
   "GUJI_REVIEW_LEDGER",
@@ -516,6 +516,18 @@
   }
  },
  "allow_new": {},
+ "internal": {
+  "_GUJI_WAIVERS": {
+   "用途": "一次性 --waive 豁免从父进程传给子进程（JSON：门→理由、票号）",
+   "写": "guji_manager/waive.py",
+   "读": "guji_manager/waive.py"
+  },
+  "_GUJI_EVENTS_SKIP_REPORT": {
+   "用途": "收单读事件跳过坏行的报告路径，从 collect 父进程传给 cellvotes／并行子册",
+   "写": "guji_manager/collect.py",
+   "读": "guji_manager/feedback/lenient_events.py、guji_manager/collect.py"
+  }
+ },
  "dynamic": [
   "guji_manager/land_gate.py:GUJI_SWAP_",
   "guji_manager/resources.py:GUJI_",
@@ -542,7 +554,8 @@
   "GUJI_UID_SYNC_ALLOW_RETIRE",
   "GUJI_REF_ONLY",
   "GUJI_REF_DIFF",
-  "GUJI_REF_EMPTY"
+  "GUJI_REF_EMPTY",
+  "GUJI_NO_REF_SEG"
  ],
  "_retired说明": "已取消的环境变量：代码里只许出现在「设了就报错」的拒绝处，不许再读取其值。"
 }

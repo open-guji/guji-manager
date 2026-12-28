@@ -579,6 +579,40 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
     return (book or "") not in ok and (name or "") not in ok
 
 
+def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None) -> bool:
+    """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
+    ``book`` 是工作区 id（书 id），``cell_id`` 是格号 ``册:页:列:格``（不带书）。查 ``config/ref_coverage.json``（参校覆盖审计登记）：
+    **只有落在 has_ref（量过且确有整理本对位的册／页）且不在 no_ref（人核过无参校）才不从严（返回 False）**，其余一律从严（True）：
+    没登记的书、册页没量到、登记过期、文件读不出／JSON 坏／不是对象、格号对不上格式、不知道书。
+    ``effective`` 日之前返回 False（过渡期，缺省即生效）。"""
+    import json
+    import time
+    today = today or time.strftime("%Y-%m-%d")
+    try:
+        d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            return True
+        if (d.get("effective") or "") > today:
+            return False
+        parts = (cell_id or "").split(":")
+        if len(parts) < 3 or not book or not parts[1].isdigit():
+            return True
+        vol, page = parts[0].lstrip("0") or "0", int(parts[1])
+        ent = (d.get("books") or {}).get(book)
+        if not ent or (ent.get("expires") or "") < today:
+            return True
+
+        def hit(rs) -> bool:
+            for rg in rs or []:
+                lo_hi = rg.get("pages") or []
+                if (str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(lo_hi) == 2 and lo_hi[0] <= page <= lo_hi[1]:
+                    return True
+            return False
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
+
+
 def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: dict[str, set[str]],
                  same=None, carve: dict[str, set[str]] | None = None,
                  groups: dict[str, set[str]] | None = None, ctx: tuple[str, str] | None = None,
@@ -706,8 +740,8 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
         return (f"整理本无字且 AI 字「{ch}」推翻机器首选「{machine}」（ref_gap 回放 6/6 错，12-15），留人审")
     if nrs and tier != "A":
         evs0 = release_evidence(ch, machine, "", r, tier, pairs, same, groups, carve, "", None, lib1, zi, diff_hold, ref_tier)
-        if high and not ({"E1机器首选或整理本一致", "E2看图路"} & set(evs0)):
-            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′）或看图路（E2）一项，"
+        if high and "E1机器首选或整理本一致" not in evs0:      # E2 看图自 12-24（§22）起不算依据，无参校段只认 E1′
+            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′，12-24 起看图路不算），"
                     f"整理本字／坐标猜的参校字不算证据，留人审")
     if high:
         return None

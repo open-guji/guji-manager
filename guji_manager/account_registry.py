@@ -159,6 +159,23 @@ def parity(d: Path = _DIR, reg: Path = REGISTRY_F) -> dict:
             "u_只在旧": sorted(old_u - new_u), "u_只在新": sorted(new_u - old_u), "旧页": len(old_p), "旧u": len(old_u)}
 
 
+def overwrite_exempt(ws: str, path: Path = REGISTRY_F, today: str | None = None) -> dict:
+    """机制=ai_overwrite_exempt、状态=豁免、ws 对得上、未到期的行 → {(册, u, AI字, 现字): 行}。覆盖对象写 ``册:u:AI字:现字``（逐格，不认批名通配）。
+    到期＝关闭（豁免类回到更严）；读不出表抛 RegistryUnreadable，由调用方按「没有例外」处理。"""
+    from datetime import date
+    today = today or date.today().isoformat()
+    out: dict = {}
+    for d in mechanisms(path):
+        if d.get("机制") != "ai_overwrite_exempt" or d.get("状态") != "豁免" or ws not in {x for x in d.get("ws", "").split(",") if x}:
+            continue
+        if (d.get("到期") or "") < today:
+            continue
+        c = (d.get("覆盖对象") or "").strip().split(":")
+        if len(c) == 4:
+            out[(c[0], c[1], c[2], c[3])] = d
+    return out
+
+
 def mechanisms(path: Path = REGISTRY_F) -> list[dict]:
     """登记表里粒度=机制的行 → 字典列表。读不出抛 RegistryUnreadable。"""
     return [d for d in read(path) if d["粒度"] == "机制"]

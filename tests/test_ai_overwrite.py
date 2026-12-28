@@ -1,6 +1,8 @@
 """AI 不改书文已有字（CV0 12-24 21:17Z／21:20Z）。"""
 from guji_manager import waive as _waive
 import pytest
+from unittest import mock
+from guji_manager import account_registry as AR
 
 from guji_manager import ai_hold as H
 
@@ -44,7 +46,11 @@ def test_wenyi_keeps_existing_char_except_ji_yi_si(monkeypatch):
 
 def test_vision_channels_pass_for_different_meaning_but_not_registered_variants():
     for b in ("vision", "carved_form", "blind2", "jiazhu_song"):
-        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字") is None             # 有整理本／参校本同字这条独立依据才放
+        # 12-27 起（GUJI-886）：整理本同字＋看图类通道也不改书文现字，缺省留现字挂待审；只认登记表逐格例外或开了 ai.overwrite_wenyi 的书
+        assert "登记表逐格例外" in H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2"))
+        with mock.patch.object(AR, "overwrite_exempt", lambda ws, **k: {("1", "2", "本", "木"): {"x": 1}}):
+            assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2")) is None
+            assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "3"))      # 别的格仍拦
         assert "同义异体" in H.ai_overwrite_hold("搖", "摇", b, ref="摇", basis_class="整理本同字")       # 登记的同义异体对：不论通道
     assert "同义异体" in H.ai_overwrite_hold("搖", "摇", "wenyi")
     assert "留现字" in H.ai_overwrite_hold("木", "本", "wenyi", selfrev=True)  # 本书自审也过闸（GM3 12-24，CV0 令）
@@ -441,3 +447,24 @@ def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
     for p in ("候𠋫", "侯𠋫", "侯候", "嘗當"):
         assert frozenset(p) not in nv
         assert H.registered_variant(p[0], p[1], include_tongjia=False)   # 异体对仍拦（汉书 49:86:4:20、49:86:6:10b 一类）
+
+
+def test_registered_mixed_group_still_passes_vision_channel(monkeypatch):
+    """用户明确：wenyi.json 的 mixed 混用字组（己已巳等）除外，看图类通道缺省收紧后仍可改现字；组外的字对被拦。"""
+    from guji_manager import cand_gate as G
+    monkeypatch.setattr(G, "_MIXED_GROUPS", [frozenset("己已巳")])
+    monkeypatch.setattr(G, "_MIXED_OVERRIDES", [])
+    monkeypatch.setattr(G, "_BOOK_MIXED", [])
+    for b in ("vision", "carved_form"):
+        assert H.ai_overwrite_hold("己", "已", b, ref="已", basis_class="整理本同字", book="zzz", cell=("1", "2")) is None
+        assert H.ai_overwrite_hold("木", "本", b, ref="本", basis_class="整理本同字", book="zzz", cell=("1", "2"))
+
+
+def test_held_cells_are_listed_not_dropped():
+    """被拦的格（改书文现字）必须进 ai_keep（留现字挂待审），计划各类格数之和＝要落的格数，不能静默丢（GM2 12-27 条件）。"""
+    from guji_manager import collect as C
+    char = {"pages": [{"columns": [{"cells": [{"a": f"1:1:{i}", "c": c} for i, c in enumerate(["天", "甲", "□", "木"], 1)]}]}]}
+    want = {"1:1:1": ("夭", "AI看图/x"), "1:1:2": ("甲", "AI看图/x"), "1:1:3": ("乙", "AI看图/x"), "1:1:4": ("本", "AI看图/x")}
+    plan = C.plan_edits(char, want, None, None, book="zzz")
+    assert {x[0] for x in plan["ai_keep"]} >= {"1:1:1", "1:1:4"}               # 现字≠AI 字：留现字，列在待审单里
+    assert sum(len(v) for v in plan.values()) == len(want)                     # 账平：一格不丢
