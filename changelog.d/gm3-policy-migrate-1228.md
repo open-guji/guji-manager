@@ -16,3 +16,4 @@
 - ai_basis：部分混用字组（未末；全唐文日曰按书覆盖成 partial）单列 pair_kind「部分混用」，ref_same／machine_same 不放，候选不看分数一律算相关；cand_gate.partial_pair。
 - 书级混用字组保底表 config/book_mixed_floor.json（殿本士土）：旧版 cv 登记没有 layer=book 组时闸也不放（与 cv 取并集）。
 - cand_gate.book_floor_missing：保底表组在当前 cv 登记找不到时测试红灯（只报不改闸）。
+- 人裁带文意栏 reading（混用字组）取文意栏：land_web.human_by_book_u 的 shape 取 effective_value（原样留 raw_shape）、collect 两处人裁事件取字同；统一用 review.latest_human.effective_value。

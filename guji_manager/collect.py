@@ -1883,7 +1883,8 @@ def batch_u_cells(book: str, batches: list[str], char: dict) -> tuple[dict[str, 
         if led is not None and led.get(u) is not None and led[u] != hit[0]:
             notes.append(f"u={u}（事件 {bare(e.target.key)}）身份账里在 {led[u]}、book-text 里在 {hit[0]}（账与文本格号不一致），不落")
             continue
-        out[hit[0]] = (str(e.payload["shape"]).strip(), e.batch)
+        from .review.latest_human import effective_value        # 人裁带文意栏（混用字组）取文意栏：刻形「巳」文意「已」落「已」（唯一取法）
+        out[hit[0]] = (effective_value(str(e.payload["shape"]).strip(), {"reading": e.payload.get("reading")}), e.batch)
     return out, notes
 
 
@@ -1949,6 +1950,9 @@ def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[s
     led = local_ledger_cells(book)
     for u, e in latest.items():
         ch = str(e.payload.get("shape") or "").strip()
+        if ch and e.payload.get("reading"):          # 人裁带文意栏（混用字组）取文意栏，唯一取法 review.latest_human.effective_value
+            from .review.latest_human import effective_value
+            ch = effective_value(ch, {"reading": e.payload.get("reading")})
         if not ch or ch in PLACEHOLDERS or len(ch) != 1 and not ch.startswith(("[", "{")):
             continue
         hit = index.get(u) or []
