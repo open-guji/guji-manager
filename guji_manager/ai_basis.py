@@ -121,8 +121,8 @@ def supplement_code(basis_class: str) -> str:
     return table()["补依据_basis_class映射"][basis_class]
 
 
-PAIR_KINDS = ("形近异义", "同义异体", "通假", "混用", "无异字", "其他")
-_RANK = ("混用", "同义异体", "通假", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
+PAIR_KINDS = ("形近异义", "同义异体", "通假", "混用", "部分混用", "无异字", "其他")
+_RANK = ("混用", "部分混用", "同义异体", "通假", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
 
 
 @lru_cache(maxsize=1)
@@ -154,6 +154,15 @@ def _is_mixed(a: str, b: str, book=None) -> bool:
     return False
 
 
+def _is_partial(a: str, b: str, book=None) -> bool:
+    """部分混用字组（未末；全唐文日曰）：刻形只有一点区分度，ref_same／machine_same 不能放，走字组模型＋文意通道。"""
+    import importlib
+    try:
+        return importlib.import_module("guji_manager.cand_gate").partial_pair(a, b, book)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 CAND_DELTA = 0.01      # 候选分数与决定字分数相差在此以内才算「有竞争」（GM2 12-28 回放：前 4 全算过拦 12–13%；δ=0.01 约 1–3%）
 
 
@@ -162,7 +171,7 @@ def relevant_cands(shape: str, cand, scores: dict | None = None, book=None) -> s
     不用前 N 位兜底：GM2 回放前 2 位多拦 6–8%、测不出收益）。只给 ref_same／machine_same 的 pair_kind 用；整理本字、机器首选不走这里。
     （补 □ 的候选异体拦 12-28 撤回：数据上只见代价不见收益，GM2 回放脉经多拦 21 格全对。）"""
     cand = cand if isinstance(cand, str) else "".join(cand or "")
-    mixed = "".join(c for c in cand if c != shape and _one(c) and _is_mixed(shape, c, book))   # 混用字组（己已巳、日曰…）只按文意：不论分数都算，ref_same 不能放
+    mixed = "".join(c for c in cand if c != shape and _one(c) and (_is_mixed(shape, c, book) or _is_partial(shape, c, book)))   # 混用字组（己已巳、日曰…）与部分混用字组（未末、全唐文日曰）：不论分数都算，ref_same 不能放
     if isinstance(scores, dict) and shape in scores:
         try:
             t = float(scores[shape]) - CAND_DELTA
@@ -189,6 +198,8 @@ def pair_kind(shape: str, cands, book=None) -> str:
         pr = frozenset((shape, o))
         if _is_mixed(shape, o, book):
             kinds.add("混用")
+        elif _is_partial(shape, o, book):
+            kinds.add("部分混用")
         elif pr in tj:
             kinds.add("通假")
         elif H.registered_variant(shape, o, include_tongjia=False):
@@ -239,6 +250,6 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
         return f"{code} 的字对类型核不了（登记表读不到：{type(e).__name__}），不放"
     if real != claimed:
         return f"{code} 的 pair_kind 自报「{claimed}」与登记表复算「{real}」不符"
-    if real in ("同义异体", "通假", "其他", "混用"):
-        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、通假字留待审、其他类型要另有依据、混用字组按文意规则走）"
+    if real in ("同义异体", "通假", "其他", "混用", "部分混用"):
+        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、通假字留待审、其他类型要另有依据、混用字组按文意规则走；部分混用字组＝未末、全唐文日曰，刻形只有一点区分度，走字组模型＋文意通道）"
     return None

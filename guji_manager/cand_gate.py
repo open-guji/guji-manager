@@ -809,6 +809,27 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
 
 
+def partial_pair(a: str, b: str, book: str | None = None) -> bool:
+    """a、b 同在登记表「部分混用」字组（wenyi_kind=partial：全局的未末；按书覆盖成 partial 的，如全唐文日曰）。
+    partial 刻形只「有一点区分度」，走字组模型＋文意，不能凭整理本／机器首选同字放（GM2/总管 12-28 从严）。book 取不到＝所有按书覆盖都算（从严）。"""
+    mixed_groups(book)                                   # 确保登记表已读入
+    try:
+        if book:
+            import importlib
+            book = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(book, book)
+        p = Path(__import__("guji_manager._cv", fromlist=["x"]).near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001  读不到登记表：按部分混用（从严）
+        return True
+    fa, fb = _fold(a), _fold(b)
+    groups = doc.get("groups") or {}
+    ov = [o for o in (doc.get("overrides") or []) if o.get("book") and not o.get("drop") and o.get("wenyi_kind") == "partial"]
+    gids = {gid for gid, g in groups.items() if g.get("wenyi_kind") == "partial" and g.get("layer", "global") == "global"}
+    gids |= {o["group"] for o in ov if not book or str(o["book"]) in str(book)}
+    return any(fa in {_fold(c) for c in groups[gid].get("chars") or []} and fb in {_fold(c) for c in groups[gid].get("chars") or []}
+               for gid in gids if gid in groups)
+
+
 def payload_book(p: dict | None) -> str | None:
     """事件载荷里「是哪本书」：ws／book_id（书的工作区 id）优先，其次 book 但册号（1～3 位数字）不算书。取不到＝None。
     全仓判书级混用字组统一用这一个函数（GM4 12-28：glyph_wenyi_problem 读 p["book"]，常是册号，殿本士土带 ws 时反而放过）。"""

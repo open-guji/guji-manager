@@ -161,3 +161,17 @@ def test_glyph_wenyi_mixed_group_book_from_ws_not_volume():
         assert why and "混用字组" in why, (extra, why)
     why = glyph_wenyi_problem({**base, **w, "ws": "988g89tszv"})                  # 汉书：书级组不适用，不因士土挡
     assert not why or "混用字组" not in why
+
+
+def test_partial_groups_not_released_by_ref_same():
+    """总管/GM4 12-28：partial 组（全局未末；全唐文日曰按书覆盖成 partial）刻形只有一点区分度，ref_same／machine_same 不放；殿本士土（书级混用）也不放。"""
+    from guji_manager import ai_basis as A
+    for ws, a, b in (("995ejelvk0", "日", "曰"), ("995ejelvk0", "曰", "日"), ("988g89tszv", "未", "末"), ("96mid1ogzk", "士", "土"), ("995ejelvk0", "未", "末")):
+        sc = {a: 0.9, b: 0.5}                                  # 候选分数远低于决定字也算（混用／部分混用不看分数）
+        cs = A.relevant_cands(a, b, sc, ws)
+        assert b in cs, (a, b)
+        assert A.pair_kind(a, cs, ws) in ("混用", "部分混用"), (ws, a, b)
+        p = {"basis": "ref_same", "shape": a, "ref": a, "cand": b, "cand_scores": sc, "ws": ws, "pair_kind": "形近异义", "level": "ai", "v": "confirm"}
+        assert A.basis_problem(p), (ws, a, b)
+    # 汉书日曰仍是全局混用；非混用的形近异义不受影响
+    assert A.pair_kind("日", "曰", "988g89tszv") == "混用"
