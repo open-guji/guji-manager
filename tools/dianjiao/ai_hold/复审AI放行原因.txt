@@ -1,0 +1,16 @@
+# 复审格（recheck=1）AI 放行原因名单（U2 方案 B；一行一个 `recheck_origin` 词条，须匹配 ^[a-z0-9_]{1,64}$，# 为注释）。
+# 口径：对于 `recheck=1` 的条目，`level='ai'` 的落定裁定须同时满足：
+#   ① `settled_ts > recheck_since`（裁定严格晚于本轮复审开出时刻）；
+#   ② 满足其一：批名在 `复审AI放行批.txt`，或其 `recheck_origin` 在本文件。
+#   ③ 重要：本文件**不绕过**夹注半格（a/b）闸门；对于 `a/b` 子格，`夹注格AI暂停.txt` / `夹注格AI放行批.txt` 仍独立生效。
+# 默认留空（保守策略）：未经明确签认前不静默放行任何复审来源自动结案／隐藏复审卡。
+# 标准 `recheck_origin` 词表（对齐 guji-agent#175 七类 + 既有 reopen_cause）：
+#   blind_retracted
+#   human_unsure
+#   replace_align_veto
+#   group_flow_abstain
+#   ai_low_conf
+#   evidence_missing
+#   special_ask
+#   image_changed
+#   u_migrate_voided

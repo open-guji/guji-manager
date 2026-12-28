@@ -9,10 +9,14 @@
 - 配格：`(书, 册, u)` 三元组。条目的册＝所在文件名（章号 `046`、`01`）；事件的册在 `target.key` 的前缀（`01:11:6:10`、`vol46:…`、
   `004:…`），去 `vol` 前缀、前导 0 后比。**只按 u 配会跨册误配**（u 是册内唯一的，史記 26 册与 38 册都有 u=26933）。
 - 事件够不够格：`levels.settles_cell`（kind=confirm、单位 cell、`payload.v` ∈ SETTLED_VS、level 为 human 或 ai；
-  「AI 判字、真人点按钮确认」算 human（用户 11-30 定），`by` 记点按钮的人；AI 自己写入的算 ai，落定时两者一视同仁）。
-- **复审格**（条目 `doc.recheck`）：机器或脚本对旧人裁有异议、按设计要人再看。只有**裁定晚于这条复审开出**才关；
-  复审开出的时刻＝条目最近一段连续「open 且 recheck」的第一版的 `at`。其他条目有落定裁定就关，不论早晚
-  （已裁格不因重出单重开，协调者 11-24 定，和网站现算一致）。
+  「AI 判字、真人点按钮确认」算 human（用户 11-30 定），`by` 记点按钮的人；AI 自己写入的算 ai）。
+  **human/reader 与 AI 不再一视同仁**：
+  - 夹注半格（`a/b`）：`ai_hold.jiazhu_ai_paused()` 开启期间，`level='ai'` 须独立过 `jiazhu_batch_open(batch)` + `jiazhu_batch_cell_ok(...)`（以及 `jiazhu_ai_gate_block` B 档/混用字组闸）；`human`/`reader` 不受此限。
+  - **复审格**（条目 `doc.recheck`）：机器或脚本对旧人裁有异议、按设计要人再看。复审开出的时刻＝条目最近一段连续「open 且 recheck」的第一版的 `at`（同 `recheck_since`）。
+    - `level='human'`／`reader`：裁定严格晚于 `recheck_since` 才关；
+    - `level='ai'`（U2 方案 B，与 Worker 同口径）：须同时满足 `settled_ts > recheck_since` **且**（`ai_hold.recheck_batch_listed(batch)` **或** `ai_hold.recheck_origin_allowed(doc.recheck_origin)`）；对 `a/b` 半格，夹注闸门仍独立生效，不因复审放行名单而绕过。
+  - 其他条目有落定裁定就关（受 `ask_card` / `ai_check` 等守卫约束；已裁格不因重出单重开，协调者 11-24 定，和网站现算一致）。
+- **无存活格检查（U3 `NO_LIVE_CELL`）**：对比 live `book-text` 格索引，检测 `open` 条目中格号已消失且非 `pending_split` 占位的条目；缺失/空册读盘时跳过（绝不无条件删除）。支持 `--report-no-live-cell`（默认只报干跑）与 `--withdraw-no-live-cell`（写 `state='withdrawn'` + `withdraw_reason='no_live_cell'` + `pack_sha` 审计字段）。
 - 同一格有多条够格的事件：记**最晚**的一条（`ts`，同 ts 取 id 大者）。
 
 只动 `state == "open"` 的条目；撤下（withdrawn）、已关（closed）、已裁（resolved）的不碰。
@@ -539,9 +543,28 @@ def skip_items(path: Path | None = None) -> frozenset:
         raise SkipRegistryUnreadable(f"登记表读不了：{type(e).__name__}: {e}") from e
 
 
+def recheck_ai_allowed(item: dict, ev: dict, *, batch_ok=None, origin_ok=None) -> tuple[bool, str]:
+    """U2 方案 B（与 Worker 同口径）：复审格（`recheck=1`）上 `level='ai'` 的落定裁定放行检查。
+    非 AI 级直接放行；AI 级须满足 `recheck_batch_listed(batch)` 或 `recheck_origin_allowed(recheck_origin)`。
+    注意：不绕过 `a/b` 夹注半格闸门，夹注闸门在 `load_events` 与 `plan` 中独立生效。"""
+    if ev.get("lv") != "ai":
+        return True, ""
+    from ..ai_hold import recheck_batch_listed as _rbl, recheck_origin_allowed as _roa
+    b_fn = batch_ok or _rbl
+    o_fn = origin_ok or _roa
+    batch = ev.get("batch")
+    if batch and b_fn(batch):
+        return True, "recheck_batch_listed"
+    origin = (item.get("doc") or {}).get("recheck_origin")
+    if origin and o_fn(origin):
+        return True, "recheck_origin_allowed"
+    return False, f"复审卡 AI 级裁定未在放行批或放行原因名单（batch={batch or '?'}，recheck_origin={origin or '?'}）"
+
+
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
-         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None, ai_text_of=None, ai_same=None, ai_check: bool = False, ai_norm_of=None) -> list[dict]:
+         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None, ai_text_of=None, ai_same=None, ai_check: bool = False, ai_norm_of=None,
+         recheck_batch_ok=None, recheck_origin_ok=None) -> list[dict]:
     """要标 resolved 的条目。
 
     ai_check（GUJI-886，GM2 12-27）：真时，AI 级带字的确认事件只有「书文这格现字（过码位归一 ai_same）＝事件字」才算落定、才关卡——被 ai_overwrite_hold 挡下（留现字）的、
@@ -610,6 +633,22 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             continue
         rc = bool((it.get("doc") or {}).get("recheck"))
         if rc:
+            # U2 方案 B：复审格上的 AI 级事件须在放行批或放行原因名单（且不绕过上方夹注闸门）；在选 max(hits) 前过滤，免得未放行的晚 AI 事件盖住人裁。
+            rc_allowed = []
+            rc_ai_why = ""
+            for e in hits:
+                ok_rc, why_rc = recheck_ai_allowed(it, e, batch_ok=recheck_batch_ok, origin_ok=recheck_origin_ok)
+                if ok_rc:
+                    rc_allowed.append(e)
+                else:
+                    rc_ai_why = why_rc
+            if not rc_allowed:
+                if stats is not None:
+                    stats["recheck_ai_held"] = stats.get("recheck_ai_held", 0) + 1
+                    stats.setdefault("recheck_ai_cards", {})[it["id"]] = rc_ai_why
+                why_open(rc_ai_why or "复审卡：AI 级裁定未在放行批或放行原因名单")
+                continue
+            hits = rc_allowed
             # 复审卡：切坏、残坏、空值票不是答案，不能关单。
             # 「认不出的字」(v=unrec) 本身就是无 Unicode 对应字的最终定案（导出写 unk／网站显示图片字，见 levels.SETTLED_VS），
             # 只有同格另有更早的「带字人裁 confirm」时才按分歧留开复核（如 KX 03:68:3:9b 旧人裁「丼」vs 新 unrec；用户 2026-12-26 定）。
@@ -1094,12 +1133,183 @@ def run_source() -> str:
 CLOSE_RULE_REFUSAL = "✗ 对账真关（--apply）已拒绝：新关卡规则未上（0.8.208 才放开）。旧规则会拿任何落定事件关卡，12-28 误关过 230 多张。只演练（不加 --apply）照常。"
 
 
+def load_live_cell_maps(
+    book_text_root: str | Path | None, text_id: str, vol: str
+) -> tuple[set[str] | None, dict[int, str], dict[str, int | None], str | None]:
+    """读取 live book-text 该册的格键集合、`u -> cell`、`cell -> u` 映射与 `pack_sha` 审计值。
+    安全守卫：书文根未设、册文件缺失/损坏、或格集合为空时返回 ``(None, {}, {}, None)``。"""
+    if not book_text_root or not text_id or not vol:
+        return None, {}, {}, None
+    import hashlib
+    root = Path(book_text_root)
+    vol_s = str(vol)
+    stripped = vol_s.lstrip("0") or "0"
+    candidates = []
+    for nm in (vol_s, stripped, stripped.zfill(2), stripped.zfill(3)):
+        if nm not in candidates:
+            candidates.append(nm)
+    vdir = root / "Book" / text_id[-3] / text_id[-2] / text_id[-1] / text_id / "default"
+    target = next((vdir / f"{nm}.char.json" for nm in candidates if (vdir / f"{nm}.char.json").is_file()), None)
+    if target is None:
+        return None, {}, {}, None
+    try:
+        raw = target.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None, {}, {}, None
+    if not isinstance(data, dict):
+        return None, {}, {}, None
+    live: set[str] = set()
+    u_to_cell: dict[int, str] = {}
+    cell_to_u: dict[str, int | None] = {}
+    for pg in data.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                a = c.get("a")
+                if not a:
+                    continue
+                norm_a = P.norm_cell(str(a))
+                live.add(norm_a)
+                u_val = c.get("u")
+                u_int = int(u_val) if isinstance(u_val, int) and not isinstance(u_val, bool) else None
+                cell_to_u[norm_a] = u_int
+                if u_int is not None:
+                    u_to_cell[u_int] = norm_a
+    if not live:
+        return None, {}, {}, None
+    pack_sha = str(data.get("pack_sha256") or data.get("pack_sha") or hashlib.sha256(raw).hexdigest())
+    return live, u_to_cell, cell_to_u, pack_sha
+
+
+def load_live_cell_index(book_text_root: str | Path | None, text_id: str, vol: str) -> tuple[set[str] | None, str | None]:
+    """读取 live book-text 该册的格键集合与 `pack_sha` 审计值。
+    安全守卫：书文根未设、册文件缺失/损坏、或格集合为空时返回 ``(None, None)``，调用方绝不据此撤卡或删卡。"""
+    live, _u_to_cell, _cell_to_u, pack_sha = load_live_cell_maps(book_text_root, text_id, vol)
+    return live, pack_sha
+
+
+def is_pending_split_placeholder(item: dict) -> bool:
+    """是否为合法的待拆格占位条目（marked `pending_split` / `split_placeholder` / `placeholder`）。"""
+    doc = item.get("doc") or {}
+    return bool(
+        item.get("pending_split")
+        or doc.get("pending_split")
+        or doc.get("split_placeholder")
+        or doc.get("placeholder")
+    )
+
+
+def detect_no_live_cells(
+    items: Iterable[dict],
+    live_cells: set[str] | None,
+    *,
+    vol: str = "",
+    pack_sha: str | None = None,
+    live_u_to_cell: dict[int, str] | None = None,
+    live_cell_to_u: dict[str, int | None] | None = None,
+) -> dict:
+    """检测 `open` 条目中格号已不在 live book-text 里的条目（排除待拆占位）。
+    安全守卫：
+    - `live_cells` 为 None 或空集合时跳过检查，返回 `skipped=True`；
+    - 格号缺失但该条 `u` 仍在 live 册中，或 `cell + 'a'` / `cell + 'b'` 仍存活时（如夹注拆分后卡片仍挂旧的无后缀地址），
+      归类为 `stale_cell_addr`（附 `live_cell` 与 `live_u`），**绝不**计入 `no_live_cell` 自动撤下。"""
+    if not live_cells:
+        return {
+            "vol": vol,
+            "skipped": True,
+            "reason": "live_vol_missing_or_empty",
+            "live_cell_count": 0,
+            "no_live_cell": [],
+            "stale_cell_addr": [],
+            "pack_sha": pack_sha,
+        }
+    u_map = live_u_to_cell or {}
+    c_map = live_cell_to_u or {}
+    found: list[dict] = []
+    stale: list[dict] = []
+    for it in items:
+        if it.get("state") != "open":
+            continue
+        if is_pending_split_placeholder(it):
+            continue
+        cell = P.norm_cell(it.get("cell") or "")
+        if cell and cell in live_cells:
+            continue
+        item_u = it.get("u")
+        item_u_int = int(item_u) if isinstance(item_u, int) and not isinstance(item_u, bool) else None
+        u_live_cell = u_map.get(item_u_int) if item_u_int is not None else None
+        suffix_hits = (
+            [cand for cand in (f"{cell}a", f"{cell}b") if cand in live_cells]
+            if cell and not cell.endswith(("a", "b"))
+            else []
+        )
+        if u_live_cell is not None or suffix_hits:
+            live_cell = u_live_cell if u_live_cell is not None else suffix_hits[0]
+            live_u = item_u_int if u_live_cell is not None else c_map.get(live_cell)
+            match_kind = "u+suffix" if (u_live_cell is not None and live_cell in suffix_hits) else ("u" if u_live_cell is not None else "suffix")
+            stale.append({
+                "id": it["id"],
+                "cell": cell,
+                "u": item_u,
+                "vol": vol,
+                "live_cell": live_cell,
+                "live_u": live_u,
+                "match_kind": match_kind,
+                "pending_reason": (it.get("doc") or {}).get("pending_reason"),
+                "pack_sha": pack_sha,
+            })
+            continue
+        found.append({
+            "id": it["id"],
+            "cell": cell,
+            "u": item_u,
+            "vol": vol,
+            "pending_reason": (it.get("doc") or {}).get("pending_reason"),
+            "pack_sha": pack_sha,
+        })
+    return {
+        "vol": vol,
+        "skipped": False,
+        "live_cell_count": len(live_cells),
+        "no_live_cell": found,
+        "stale_cell_addr": stale,
+        "pack_sha": pack_sha,
+    }
+
+
+def withdraw_no_live_cells(store, report: dict, *, by: str = BY, apply: bool = False) -> list[dict]:
+    """按 `detect_no_live_cells` 报告撤下已消失格的条目（`state='withdrawn'` + `withdraw_reason='no_live_cell'` + `pack_sha`）。
+    `apply=False` 为安全干跑，不修改 store；`report['skipped']` 为真时不执行任何写入。"""
+    if report.get("skipped"):
+        return []
+    rows = list(report.get("no_live_cell") or [])
+    if not rows or not apply:
+        return rows
+    done: list[dict] = []
+    for entry in rows:
+        r = store.items.get(entry["id"])
+        if r is None or r.get("state") != "open":
+            continue
+        store.withdraw(
+            entry["id"],
+            by=by,
+            why="no_live_cell",
+            withdraw_reason="no_live_cell",
+            pack_sha=entry.get("pack_sha"),
+        )
+        done.append(entry)
+    return done
+
+
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
-                   only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None) -> dict:
+                   only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None,
+                   report_no_live_cell: bool = False, withdraw_no_live_cell: bool = False,
+                   book_text_root: str | Path | None = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
     `apply` 才追加版本（`ItemStore.resolve`），不重导整张单（网站按现算藏掉已落定的格，整张单不必动）。
     过滤（GM4 12-23，所有书通用）：``only_cells``（格号 ``页:列:格``，不带册前缀）、``only_vols``（册，如 04）只对账这些开着条目；
-    ``only_batch``：只收「落定它的事件 id 含这个批次名」的（事件 id 形如 evt_<批>_NNN）。给了任一过滤，挂起／清除不结案标记也只碰过滤内的条目。"""
+    ``only_batch``：只收「落定它的事件 id 含这个批次名」的（事件 id 形如 evt_<批>_NNN）。给了任一过滤，挂起／清除不结案标记也只碰过滤内的条目。
+    U3：``report_no_live_cell`` 做只读无存活格干跑报告；``withdraw_no_live_cell`` 撤下确认已消失的 open 条目（附 `withdraw_reason='no_live_cell'` 与 `pack_sha`）。"""
     if apply and not CLOSE_RULE_LIVE:
         raise RuntimeError(CLOSE_RULE_REFUSAL)
     stores = []
@@ -1112,8 +1322,9 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  if r.get("state") == "open" and r.get("u") is not None})
     events = load_events(conn, ws, us) if us else []
     aliases = alias_map_for(data)
+    bt_root = book_text_root if book_text_root is not None else _bt_root()
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
-    text_of = book_text_reader(_bt_root()) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and _bt_root() else None
+    text_of = book_text_reader(bt_root) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and bt_root else None
     _norm_cache: dict[str, object] = {}
 
     def _norm_of(it):          # 本书码位表（严格读：读不到抛 CodepointTableError，这一轮停，不当空表，GM4 12-28）
@@ -1123,12 +1334,12 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
             _norm_cache[b] = load_norm_strict(data, b or None)
         return _norm_cache[b]
     rt_ok = rt_why = None
-    if _bt_root() and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
-        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(_bt_root()), None, norm_of=_norm_of)
-    if _bt_root():
+    if bt_root and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
+        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(bt_root), None, norm_of=_norm_of)
+    if bt_root:
         import subprocess, sys   # 读书文前报检出的 commit（GM2 12-25：旧检出会让「书文现字＝事件字」一直不成立）
         try:
-            _h = subprocess.run(["git", "-C", _bt_root(), "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
+            _h = subprocess.run(["git", "-C", str(bt_root), "log", "-1", "--format=%h %cI %s"], capture_output=True, text=True, timeout=20).stdout.strip()
             print(f"对账读的 book-text 检出：{_h or '读不到 commit'}（不会自动拉；请先 git pull origin dev）", file=sys.stderr)
         except Exception:  # noqa: BLE001
             pass
@@ -1137,18 +1348,40 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         _ai_same = _ln(None, _cpo(data, "")).same        # 码位归一：戶／戸 这类按同字比，免得关不掉
     except Exception:  # noqa: BLE001 —— 读不到码位表：字面比（更严，宁留卡开）
         _ai_same = None
-    nu_ok = make_nu_text_ok(_bt_root(), book_text_reader(_bt_root())) if _bt_root() else None
-    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "no_ballot_kept": 0,
+    nu_ok = make_nu_text_ok(bt_root, book_text_reader(bt_root)) if bt_root else None
+    res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "recheck_ai_held": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
+    if report_no_live_cell or withdraw_no_live_cell:
+        res["no_live_cell"] = {"reports": [], "found": 0, "withdrawn": 0, "stale_cell_addr": [], "skipped_vols": []}
     for s, hist, chapter in stores:
         if only_vols is not None and chapter.lstrip("0") not in {v.lstrip("0") for v in only_vols}:
             continue
         opens = [dict(r, _vol=chapter, _text_id=s.text_id) for r in s.items.values() if r.get("state") == "open"
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
+        if report_no_live_cell or withdraw_no_live_cell:
+            live_cells, live_u_to_cell, live_cell_to_u, pack_sha = load_live_cell_maps(bt_root, s.text_id, chapter)
+            nlc = detect_no_live_cells(
+                opens, live_cells, vol=chapter, pack_sha=pack_sha,
+                live_u_to_cell=live_u_to_cell, live_cell_to_u=live_cell_to_u,
+            )
+            res["no_live_cell"]["reports"].append(nlc)
+            if nlc["skipped"]:
+                res["no_live_cell"]["skipped_vols"].append(chapter)
+            else:
+                res["no_live_cell"]["found"] += len(nlc["no_live_cell"])
+                if nlc.get("stale_cell_addr"):
+                    res["no_live_cell"]["stale_cell_addr"].extend(nlc["stale_cell_addr"])
+                if withdraw_no_live_cell and nlc["no_live_cell"]:
+                    wd = withdraw_no_live_cells(s, nlc, by=by, apply=True)
+                    res["no_live_cell"]["withdrawn"] += len(wd)
+                    s.save()
+                    # 从本轮 opens 中排除已撤下的条目
+                    wd_ids = {x["id"] for x in wd}
+                    opens = [r for r in opens if r["id"] not in wd_ids]
         st: dict = {}
-        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(_bt_root()) if _bt_root() else None)),
-                   ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
+        todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(bt_root) if bt_root else None)),
+                   ai_text_of=(book_text_reader(bt_root) if bt_root else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         if todo:                                   # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
@@ -1159,10 +1392,10 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                                                         "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in todo])})
                 print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
                 todo = []
-            elif todo and _bt_root():          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
+            elif todo and bt_root:          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
                 from .. import text_pack_gate as _tpg2
                 _t = s.text_id
-                _bad = _tpg2.cell_holds(_t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / _t[-3] / _t[-2] / _t[-1] / _t / "default", wsdir=data, datadir=data)
+                _bad = _tpg2.cell_holds(_t, chapter.lstrip("0") or "0", Path(bt_root) / "Book" / _t[-3] / _t[-2] / _t[-1] / _t / "default", wsdir=data, datadir=data)
                 if _bad:
                     _held = [t for t in todo if _tpg2._tail3(t["item"].get("cell") or "") in _bad]
                     if _held:
@@ -1188,6 +1421,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
         res["recheck_kept"] += st.get("recheck_kept", 0)
+        res["recheck_ai_held"] += st.get("recheck_ai_held", 0)
         done_ids = {t["item"]["id"] for t in todo}
         for r_ in opens:
             if r_["id"] not in done_ids:

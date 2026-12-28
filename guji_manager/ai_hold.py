@@ -85,7 +85,11 @@ def jiazhu_ai_paused() -> bool:
     return True
 
 
-from .jiazhu_batch_list import LIST_FILE as _JB      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
+from .jiazhu_batch_list import (      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
+    LIST_FILE as _JB,
+    RECHECK_BATCH_LIST_FILE as _RB,
+    RECHECK_ORIGIN_LIST_FILE as _RO,
+)
 
 
 def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
@@ -144,6 +148,19 @@ def jiazhu_batch_open(batch) -> bool:
     不整册放开；批名精确匹配，``~`` 之后的分片后缀不计）。人裁高于 AI 的规则不变，撤放行名单仍拦。"""
     from .jiazhu_batch_list import batch_listed
     return batch_listed(batch, _JB)
+
+
+def recheck_batch_listed(batch) -> bool:
+    """复审格 AI 放行批次名单（``复审AI放行批.txt``，精确匹配，剥离 ``~`` 分片后缀；读不到＝不在名单）。
+    U2 方案 B：对于 ``a/b`` 夹注半格，本名单不绕过 ``jiazhu_batch_open`` / ``夹注格AI暂停.txt``。"""
+    from .jiazhu_batch_list import recheck_batch_listed as _rbl
+    return _rbl(batch, _RB)
+
+
+def recheck_origin_allowed(origin) -> bool:
+    """复审格 AI 放行原因名单（``复审AI放行原因.txt``，精确匹配 ``^[a-z0-9_]{1,64}$``；读不到＝不放行）。"""
+    from .jiazhu_batch_list import recheck_origin_allowed as _roa
+    return _roa(origin, _RO)
 
 
 def is_jiazhu_key(key) -> bool:

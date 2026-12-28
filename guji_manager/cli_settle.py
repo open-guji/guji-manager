@@ -35,6 +35,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--vol", default=None, help="只对账这一册（如 04；可逗号分隔）")
     p.add_argument("--batch", default=None, help="只收落定事件 id 含这个批次名的（如 kx-cong85-1223）")
     p.add_argument("--by", default=None, help="记在条目上的操作者（缺省 settle-sync）")
+    p.add_argument("--report-no-live-cell", action="store_true",
+                   help="U3：报告格号已不在 live book-text 里的 open 条目（只读干跑，默认安全）")
+    p.add_argument("--withdraw-no-live-cell", action="store_true",
+                   help="U3：撤下格号已不在 live book-text 里的 open 条目（写 withdraw_reason=no_live_cell 与 pack_sha；缺失/空册跳过）")
 
 
 def _cells_arg(v: str | None) -> set[str] | None:
@@ -85,13 +89,17 @@ def _one(ws_dir: Path, a, conn) -> dict:
     if a.apply and not S.CLOSE_RULE_LIVE:
         print(S.CLOSE_RULE_REFUSAL, file=sys.stderr)
         sys.exit(S.REFUSED_EXIT)            # 77：「已拒绝」单独的退出码，settle_step 不当跳过
-    if a.apply:
+    if a.apply or getattr(a, "withdraw_no_live_cell", False):
         from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
         _write_lock_guard(ws_dir, "settle", False)
     if a.apply and getattr(a, "force_window", False):
         raise SystemExit("✗ --force-window 已删除（固定分钟写库窗口 12-28 取消，早已缺省关闭、由写库锁取代）：去掉这个参数再跑")
-    res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
-                           only_cells=_cells_arg(a.cells), only_vols=_vols_arg(a.vol), only_batch=a.batch)
+    res = S.sync_workspace(
+        conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
+        only_cells=_cells_arg(a.cells), only_vols=_vols_arg(a.vol), only_batch=a.batch,
+        report_no_live_cell=bool(getattr(a, "report_no_live_cell", False)),
+        withdraw_no_live_cell=bool(getattr(a, "withdraw_no_live_cell", False)),
+    )
     res["ws"] = ws
     given = _cells_arg(a.cells)
     if given is not None:        # 命不中不能静悄悄：给了几格、命中几格、没命中的为什么（GM4 12-23 殿本 9 张复审卡）
@@ -107,7 +115,7 @@ def _one(ws_dir: Path, a, conn) -> dict:
         print(f"⏸ {ws}: 书文 u 与身份账不同的格本轮不结案：" + "；".join(f"册{x['vol']} {x['n']} 张{('（已停 %d 天%s）' % (x['days'], '，超 7 天' if x['days'] >= 7 else '')) if x.get('days') is not None else '（天数不明）'}" for x in res["u_held"]), file=sys.stderr)
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
-    if a.apply and a.sync and db_only(ws_dir, "sync", [PEND]):
+    if (a.apply or getattr(a, "withdraw_no_live_cell", False)) and a.sync and db_only(ws_dir, "sync", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db sync --only {PEND} 失败（条目已写到本机，重跑 --sync 即可）")
     return res
 
@@ -115,8 +123,8 @@ def _one(ws_dir: Path, a, conn) -> dict:
 def cmd_pending_settle(a) -> int:
     from .datastore.connect import connect
     from . import dbconfig
-    if a.sync and not a.apply:
-        sys.exit("✗ --sync 要和 --apply 一起")
+    if a.sync and not (a.apply or getattr(a, "withdraw_no_live_cell", False)):
+        sys.exit("✗ --sync 要和 --apply 或 --withdraw-no-live-cell 一起")
     dbconfig.apply_env()
     os.environ.setdefault("GUJI_ACTOR", "pending-settle")      # db sync 要有操作人（imports.actor）
     os.environ.setdefault("GUJI_ACTOR", "pending-settle")      # db sync 要有操作人（imports.actor）
@@ -143,11 +151,22 @@ def cmd_pending_settle(a) -> int:
         out.append(r)
         allrows += r["rows"]
         if not a.json:
+            nlc = r.get("no_live_cell")
+            nlc_msg = ""
+            if nlc is not None:
+                n_stale = len(nlc.get("stale_cell_addr") or [])
+                nlc_msg = (
+                    f"；no_live_cell 发现 {nlc['found']}、已撤下 {nlc['withdrawn']}"
+                    + (f"、stale_cell_addr（活 u/a/b 后缀，未撤）{n_stale}" if n_stale else "")
+                    + (f"（缺失/空册跳过 {len(nlc['skipped_vols'])} 册：{'、'.join(nlc['skipped_vols'][:10])}）" if nlc["skipped_vols"] else "")
+                )
             print(f"{r['ws']}：条目文件 {r['files']}，开着 {r['open']}，"
                   f"{'已标' if a.apply else '待标'} resolved {r['resolved']}（其中复审格 {r['recheck_resolved']}），"
                   f"复审格有裁定、但裁定不晚于复审开出，保持开着 {r['recheck_kept']}"
+                  + (f"，复审 AI 未放行保持开着 {r['recheck_ai_held']}" if r.get("recheck_ai_held") else "")
                   + (f"；不关卡：非字票 {r.get('kept_nochar_no_text', 0)}、新旧人裁不一致 {r.get('conflict_kept', 0)}、点名保护 {r.get('skip_list_kept', 0)}" if (r.get('kept_nochar_no_text') or r.get('conflict_kept') or r.get('skip_list_kept')) else "")
                   + (f"；请选定卡不关（旧裁定早于开卡）{r['ask_kept']}" if r.get("ask_kept") else "")
+                  + nlc_msg
                   + (f"；{r['owner_ids_legacy']}" if r.get("owner_ids_legacy") else ""))
     for r in out:
         cr = r.get("cells_report")
