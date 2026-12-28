@@ -39,7 +39,7 @@ def _alt_of(rec: dict) -> str:
     return _tag_of(rec, "alt=")
 
 
-def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None) -> dict[str, str]:
+def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None, unreadable: list | None = None) -> dict[str, str]:
     """本册判成图片格或无法识别字的格 → 说明：`{裸 id（vol05:148:2:14）: alt}`（没写说明的是空串）。
 
     **无法识别字**（char v0.5 `unk`，2026-11-13）：人判「这是个字但认不出、Unicode 里也没有」，事件仍是 `confirm`、
@@ -53,6 +53,7 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
     **读名单时护住真字（0.8.206，用户 12-28：认不出不改字）**：这里是导出、重放、换包读排除名单的唯一口，排除行进了名单也不能把真字换成 □：
     ① 这一格最后一条人裁是「定了字」（`confirm`＋真字 `shape`，晚于最后一条 figure 事件）→ 跳过，更晚的字人裁压过旧排除行；
     ② ``text_char_of(key)`` 给出书文现字是真字、而这一格是「无法识别字」（`UnkDesc`，用户答认不出）→ 跳过，字留着；真非字（符号、篆字，非 `UnkDesc`）照旧。
+    ③ **宁停不改**：「无法识别字」格给了 ``text_char_of`` 却读不出书文现字（抛错、或按 u 找不到现格）→ 同样跳过（保留包里原字，不当图／无字），格 key 记进 ``unreadable``，换包时单列让人核。
     跳过的格 key 追加进 ``skipped``（调用方报数，不静默）。"""
     from .._cv import default_path, load_exclusions
     pre = f"{book}:"
@@ -101,9 +102,16 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
             if isinstance(v, UnkDesc):
                 try:
                     ch = text_char_of(k, u_of.get(k))
-                except Exception:  # noqa: BLE001  读不出书文现字：不敢放（宁可不换成 □），也不静默
+                except Exception:  # noqa: BLE001
                     ch = None
-                if ch and _real_shape(ch):
+                    _bad = True
+                else:
+                    _bad = ch is None
+                if _bad:                                   # 读不出书文现字：宁停不改，保留原字，单列
+                    drop.add(k)
+                    if unreadable is not None:
+                        unreadable.append(k)
+                elif ch and _real_shape(ch):
                     drop.add(k)
     for k in sorted(drop):
         out.pop(k, None)
