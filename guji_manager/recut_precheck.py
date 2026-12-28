@@ -6,16 +6,20 @@
 2. 大印页 `seal_detect.stain_fit`：缺省开（贴污迹），殿本约定是版框正方形、书层必须显式 `stain_fit: false`；
    殿本没写 false ＝ ✗；其余书没显式写 ＝ ⚠（有卷首大印页的书框会变，重切后对一遍大印页）。
 3. 旧 `seed_admit/` 与新 `char_decide/` 产物目录并存：旧目录比新目录新 ＝ ✗（有人还往旧名写、读的人会读错）；仅并存 ＝ ⚠。
+4. （可选 `--char-json`）`ghost_u_jump` 幽灵格预检：连续三格 `(prev, cur, next)` 满足 `|next.u - prev.u| <= 2` 且 `|cur.u - prev.u| > 100`（忽略 `a/b` 双行夹注子格对）＝ ⚠（提示人工核图／并格删格，不拦现有退出码）。
 退出码：有 ✗ 为 1，只有 ⚠ 为 0。只读，不写库、不写钉。
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import sys
 from pathlib import Path
 
 DIANBEN = "96mid1ogzk"
+_CELL_ADDR_RE = re.compile(r"^(\d+):(\d+):(\d+)([ab]?)$", re.IGNORECASE)
 
 
 def no_geom_pins(items: list[dict], books=None) -> list[dict]:
@@ -84,13 +88,111 @@ def dual_dirs(products_root: Path, books) -> list[tuple[str, str, str]]:
     return out
 
 
-def run(ws: str | None, books: list[str] | None = None, *, rows=None, cfgs=None, products: Path | None = None) -> int:
-    """rows／cfgs／products 可注入（测试用）；缺省从 cv 与工作区读。"""
+def _parse_cell_addr(addr) -> tuple[int, int, int, str] | None:
+    if not isinstance(addr, str):
+        return None
+    m = _CELL_ADDR_RE.match(addr.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4).lower()
+
+
+def _is_ab_subcell_pair(addr_x, addr_y) -> bool:
+    px, py = _parse_cell_addr(addr_x), _parse_cell_addr(addr_y)
+    if px is None or py is None:
+        return False
+    return px[:2] == py[:2] and {px[3], py[3]} == {"a", "b"}
+
+
+def _is_int_u(val) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def ghost_u_jumps(
+    cells: list[dict],
+    *,
+    book: str = "",
+    vol: str = "",
+    max_gap: int = 2,
+    min_jump: int = 100,
+) -> list[dict]:
+    """只读检测 `ghost_u_jump`：连续三格 `(prev, cur, next)` 满足
+    `|next.u - prev.u| <= max_gap` 且 `|cur.u - prev.u| > min_jump`，
+    并正确忽略同一列内的 `a/b` 双行夹注子格对。
+    """
+    out: list[dict] = []
+    for i in range(1, len(cells) - 1):
+        prev_c, cur_c, next_c = cells[i - 1], cells[i], cells[i + 1]
+        u_prev, u_cur, u_next = prev_c.get("u"), cur_c.get("u"), next_c.get("u")
+        if not (_is_int_u(u_prev) and _is_int_u(u_cur) and _is_int_u(u_next)):
+            continue
+        if _is_ab_subcell_pair(prev_c.get("a"), cur_c.get("a")) or _is_ab_subcell_pair(cur_c.get("a"), next_c.get("a")):
+            continue
+        if abs(u_next - u_prev) <= max_gap and abs(u_cur - u_prev) > min_jump:
+            out.append({
+                "kind": "ghost_u_jump",
+                "book": book,
+                "vol": vol,
+                "cell": cur_c.get("a"),
+                "u": u_cur,
+                "char": cur_c.get("c"),
+                "prev_cell": prev_c.get("a"),
+                "prev_u": u_prev,
+                "next_cell": next_c.get("a"),
+                "next_u": u_next,
+            })
+    return out
+
+
+def ghost_u_jumps_in_doc(doc: dict, *, book: str = "", vol: str = "") -> list[dict]:
+    """从 `book-text` `.char.json` 文档提取连续字格并运行 `ghost_u_jumps`。"""
+    cells: list[dict] = []
+    for pg in doc.get("pages") or ():
+        for col in (pg or {}).get("columns") or ():
+            for cl in (col or {}).get("cells") or ():
+                if isinstance(cl, dict):
+                    cells.append(cl)
+    if not vol and doc.get("volume") is not None:
+        v = doc["volume"]
+        vol = f"{v:03d}" if isinstance(v, int) else str(v)
+    if not book and doc.get("book_id"):
+        book = str(doc["book_id"])
+    return ghost_u_jumps(cells, book=book, vol=vol)
+
+
+def _iter_char_json_files(paths: list[str | Path]) -> list[Path]:
+    found: list[Path] = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_file():
+            found.append(p)
+        elif p.is_dir():
+            cjs = sorted(p.rglob("*.char.json"))
+            if cjs:
+                found.extend(cjs)
+            else:
+                found.extend(
+                    q for q in sorted(p.rglob("*.json"))
+                    if q.name != "index.json" and not q.name.endswith((".punct.json", ".entity.json"))
+                )
+    return found
+
+
+def run(
+    ws: str | None,
+    books: list[str] | None = None,
+    *,
+    rows=None,
+    cfgs=None,
+    products: Path | None = None,
+    char_cells=None,
+    char_jsons: list[str | Path] | None = None,
+) -> int:
+    """rows／cfgs／products／char_cells／char_jsons 可注入（测试用）；缺省从 cv 与工作区读。"""
     if ws:
         os.environ["GUJI_WORKSPACE"] = ws
     bset = set(books) if books else None
     if rows is None:
-        import json
         from ._cv import gold_store_verdict_store
         from .seg_pin import MANUAL_CELLS_SHARD
         path = gold_store_verdict_store().items_path(MANUAL_CELLS_SHARD)
@@ -130,21 +232,44 @@ def run(ws: str | None, books: list[str] | None = None, *, rows=None, cfgs=None,
         print(f"{mark[lv]} {b} {msg}")
         bad += lv == "fail"
         warn += lv == "warn"
+    ghost_hits: list[dict] = []
+    if char_cells is not None:
+        if isinstance(char_cells, dict):
+            for label, cells in sorted(char_cells.items()):
+                ghost_hits.extend(ghost_u_jumps(cells, vol=str(label)))
+        else:
+            ghost_hits.extend(ghost_u_jumps(char_cells))
+    if char_jsons:
+        for jp in _iter_char_json_files(char_jsons):
+            doc = json.loads(jp.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and "pages" in doc:
+                vol = jp.name
+                for suf in (".char.json", ".json"):
+                    if vol.endswith(suf):
+                        vol = vol[: -len(suf)]
+                        break
+                ghost_hits.extend(ghost_u_jumps_in_doc(doc, vol=vol))
+    for g in ghost_hits:
+        loc = f"{g['vol']}:{g['cell']}" if g["vol"] else str(g["cell"])
+        print(f"⚠ ghost_u_jump {loc}（u={g['u']}，前后 u={g['prev_u']}→{g['next_u']}，现字「{g['char'] or ''}」）：疑多余切分幽灵格，重切前核图确认")
+        warn += 1
     print(f"{'✗ ' + str(bad) + ' 项要先处理再重切' if bad else '没有拦重切的项'}（⚠ {warn} 项提示）")
     return 1 if bad else 0
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("recut-precheck", help="升 cv／升钉后重切前预检：缺 geom 的整列钉、stain_fit 与大印页、seed_admit/char_decide 并存（只读）")
+    p = sub.add_parser("recut-precheck", help="升 cv／升钉后重切前预检：缺 geom 的整列钉、stain_fit 与大印页、seed_admit/char_decide 并存、可选 ghost_u_jump（只读）")
     p.add_argument("-w", "--workspace", default=None, help="工作区；不给读 GUJI_WORKSPACE")
     p.add_argument("--books", nargs="*", help="只查这些册（缺省：钉子与产物目录里出现的全部）")
+    p.add_argument("--char-json", nargs="*", default=None, help="可选：book-text .char.json 文件或目录，顺带查 ghost_u_jump 幽灵格（只读提示）")
 
 
 def cmd_recut_precheck(a) -> int:
     ws = a.workspace or os.environ.get("GUJI_WORKSPACE")
     if not ws:
         sys.exit("✗ 要 -w <工作区> 或 GUJI_WORKSPACE")
-    rc = run(ws, a.books)
+    char_jsons = getattr(a, "char_json", None)
+    rc = run(ws, a.books, char_jsons=char_jsons) if char_jsons else run(ws, a.books)
     if rc:
         sys.exit(rc)      # 外层 guji 不一定取子命令返回值（SJ 12-06 实测有 ✗ 退出码 0）
     return rc
