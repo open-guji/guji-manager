@@ -996,6 +996,23 @@ def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeyp
     assert by_cell["1:1:2"]["actor"] == "收单程序" if "actor" in by_cell["1:1:2"] else True
 
 
+def test_collect_resolve_items_skips_hand_cards(tmp_path, monkeypatch):
+    """手挂卡（src 以 human:／script: 开头）是有人特意开来请人再选的：「早先人裁已落文本」不关（史記 34 97:6:20b／97:8:1a，12-27 09:38Z）。"""
+    from guji_manager.review import pending_items as P
+    from guji_manager.datastore import workcopy
+
+    store = P.ItemStore.open(tmp_path, "t1abcdef01", "001")
+    store.add("1:1:1", {"pending_reason": "lib_unrecognized"}, by="SJ", src="script:sj-manual-cand")
+    store.add("1:1:2", {"pending_reason": "R01"}, by="ZM", src="human:ZM-刻例")
+    store.add("1:1:3", {"pending_reason": "R01"}, by="t", src="pipeline")
+    store.save()
+    monkeypatch.setattr(workcopy, "data_dir", lambda ws: tmp_path)
+    n = C.resolve_items(tmp_path, "t1abcdef01", "001", {"1:1:1": "", "1:1:2": "", "1:1:3": ""}, by="收单程序", why="收单 x：早先人裁已落文本")
+    st = P.ItemStore.open(tmp_path, "t1abcdef01", "001")
+    by_cell = {x["cell"]: x["state"] for x in st.items.values()}
+    assert n == 1 and by_cell == {"1:1:1": "open", "1:1:2": "open", "1:1:3": "resolved"}
+
+
 def test_ai_no_land_cells_by_ws_vol(tmp_path, monkeypatch):
     from guji_manager import ai_hold
     f = tmp_path / "AI不落格.tsv"
