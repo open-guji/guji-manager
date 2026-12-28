@@ -83,8 +83,8 @@ def test_pair_kind_competitive_candidates_need_scores():
     assert "cand_scores" in A.basis_problem({**base, "cand": "曰"})                         # 没分数也不放：看不见竞争字
     assert "cand_scores" in A.basis_problem({**base, "cand": "曰日子"})                      # 有异字候选却没分数：不放
     b2 = _p(basis="ref_same", ref="後", pair_kind="无异字")
-    assert A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.5}}) is None   # 分差大：不算竞争
-    assert "不符" in A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.895}})  # 分差 0.005：算，同义异体
+    assert A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.5, "丑": 0.1}}) is None   # 分差大：不算竞争
+    assert "不符" in A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.895, "丑": 0.1}})  # 分差 0.005：算，同义异体
 
 
 def test_pair_kind_uses_registered_variant_and_separates_tongjia():
@@ -120,3 +120,18 @@ def test_ai_basis_is_write_time_only():
         if re.search(r"from \.+ import ai_basis|from \.+ai_basis import|import ai_basis|import_module\(.guji_manager\.ai_basis", s):
             users.add(f.relative_to(pkg).as_posix())
     assert users <= allowed, users - allowed
+
+
+def test_cand_scores_must_be_complete_and_numeric():
+    """GM4 复核 12-28：{}、缺放行字、非数值、NaN、cand 有异字却缺它的分数，都不放（原来只查是不是 dict，後/后 被放过）。"""
+    base = _p(shape="後", basis="ref_same", ref="後", cand="後后", pair_kind="无异字")
+    assert "cand_scores" in A.basis_problem({**base, "cand_scores": {}})                       # 空
+    assert "放行字" in A.basis_problem({**base, "cand_scores": {"后": 0.9}})                    # 缺放行字
+    assert "「后」" in A.basis_problem({**base, "cand_scores": {"後": 0.9}})                    # cand 有「后」缺它的分数
+    assert "不是有限的数" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": "x"}})   # 非数值
+    assert "不是有限的数" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": float("nan")}})
+    assert "不是有限的数" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": float("inf")}})
+    assert "不是有限的数" in A.basis_problem({**base, "cand_scores": {"後": True, "后": 0.9}})
+    assert "不符" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": 0.895}})         # 完整了：按分差判出同义异体，自报无异字不符
+    ok = _p(shape="後", basis="ref_same", ref="後", cand="後", cand_scores={"後": 0.9}, pair_kind="无异字")
+    assert A.basis_problem(ok) is None

@@ -184,12 +184,36 @@ def pair_kind(shape: str, cands) -> str:
     return next(k for k in _RANK if k in kinds)
 
 
+def scores_problem(ch: str, cand, scores) -> str | None:
+    """cand_scores 要完整可用（GM4 复核 12-28）：是 dict；放行字自己在里面；候选里每个异字（单个真字）也都在里面；分数都是有限的数（NaN／inf／非数值不行）。
+    只查 dict 会让 {}、缺放行字、缺候选异字都被当成「没有竞争字」放过。→ 原因或 None。"""
+    import math
+    if not isinstance(scores, dict) or not scores:
+        return "要带 cand_scores（候选前 4 的分数 {字:分数}，放行字自己也要写）"
+    def ok(v):
+        try:
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+        except (TypeError, ValueError):
+            return False
+    if ch not in scores:
+        return f"cand_scores 里没有放行字「{ch}」自己的分数"
+    cand = cand if isinstance(cand, str) else "".join(cand or "")
+    miss = [c for c in dict.fromkeys(cand) if _one(c) and c != ch and c not in scores]
+    if miss:
+        return f"cand 里的候选字「{'、'.join(miss)}」在 cand_scores 里没有分数"
+    badv = [c for c, v in scores.items() if not ok(v)]
+    if badv:
+        return f"cand_scores 里「{'、'.join(map(str, badv))}」的分数不是有限的数"
+    return None
+
+
 def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     claimed = p.get("pair_kind")
     if claimed not in PAIR_KINDS:
         return f"{code} 要带 pair_kind（{'、'.join(PAIR_KINDS)}），现在是 {claimed!r}"
-    if not isinstance(p.get("cand_scores"), dict):      # 没带候选分数＝看不见竞争字，不能当「无异字」（旧事件 3,700 条没带 cand，闸只看到整理本字／机首自己）
-        return f"{code} 要带 cand_scores（候选前 4 的分数，{{字:分数}}；只有放行字自己也要写），没有就核不了字对竞争，不放"
+    bad = scores_problem(ch, p.get("cand"), p.get("cand_scores"))
+    if bad:
+        return f"{code} {bad}，核不了字对竞争，不放"
     pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores")) + str(ref or "") + str(mach or "")
     try:
         real = pair_kind(ch, pool)

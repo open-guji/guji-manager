@@ -10,3 +10,4 @@
 - pair_kind 的「同义异体」并上异体闸同一判定 registered_variant(include_tongjia=False)（補𥙷／後后／還还／體体／熱热 原漏判成其他）；通假（被彼、薑姜）单列「通假」不放；补 □ 的候选异体拦撤回。
 - pair_kind：混用字组候选不论分数都算（混用只按文意）；gm4_monitor 加「缺 cand_scores」单列计数（ai_basis_missing_cand_scores），清零前不转硬拦。
 - ref_same／machine_same 一律要带 cand_scores（旧事件 3,700 条没带 cand，闸只看见整理本字／机首自己，不能当无异字）。
+- cand_scores 要完整：放行字自己和 cand 里每个异字都要有有限的分数，{}／缺放行字／缺候选字／NaN／非数值都不放。
