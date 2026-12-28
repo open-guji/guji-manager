@@ -616,8 +616,6 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         _sd = [f"{_n}路{_p}" for _n, _q in (("A", _r["a"]), ("B", _r["b"])) if (_p := _wrc.sides_problem(_q.get("why", ""), _c.get("L") or "", _c.get("R") or "", _c.get("cand", ""), _r["ai"]))]
         if _sd:
             _r["reason_side"] = "；".join(_sd)
-    if rows and sum(1 for r in rows if r.get("reason_side")) * 2 > len(rows):
-        print(f"✗ 超过一半的格两路理由只引一边上下文（{sum(1 for r in rows if r.get('reason_side'))}/{len(rows)}）：像只插前缀／后缀的模板，整批停", file=sys.stderr); return 2
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     print(_wrc.write_sample(d, rows, d.name))
     ok = [r for r in rows if r["same"]]

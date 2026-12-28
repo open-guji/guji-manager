@@ -1,2 +1,2 @@
 - wenyi-batch gate 加「理由核」（GM3 12-28，GM4【1679】）：两路 why 里「」引文须能在本格上下文里找到，没有引文或对不上的格不放（hold=理由核）；同一句 why 在一批里占 ≥20%（且≥5 次）或去重后不到一半，整批停（退出码 2）。why 本来就随事件写进 payload.routes[].why，不新增表。新模块 wenyi_reason_check.py。
-- 理由核补强（GM4【1687】）：引文和候选字挖空后句式占 ≥50% 整批停；超一半格只引一边上下文整批停，单格只引一边写旗 reason_side；gate 固定出 sample.tsv（≤10 全看，否则抽 40），finish --apply 要求 sample_review.tsv 填完且无「问题」。规则见 AI放行规则.md §27。
+- 理由核补强（GM4【1687】）：引文和候选字挖空后句式占 ≥50% 整批停；单格只引一边写旗 reason_side（只记旗，真批近形批158有六成这样，不能停）；gate 固定出 sample.tsv（≤10 全看，否则抽 40），finish --apply 要求 sample_review.tsv 填完且无「问题」。规则见 AI放行规则.md §27。

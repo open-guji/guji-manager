@@ -24,14 +24,19 @@ def _norm(s: str) -> str:
     return _PUNCT.sub("", s or "").translate(_NORM)
 
 
+def _qnorm(q: str) -> str:
+    """引文归一：引文里的「【？】」「？」（待判字位置）留成占位 ◇，核时当通配。"""
+    return _norm(re.sub(r"【？】|？", "◇", q or "").replace("◇", "\u0001")).replace("\u0001", "◇")
+
+
 def quote_problem(why: str, left: str, right: str, cand: str = "", ai: str = "") -> str | None:
     """该路 why 的引文能否在本格上下文里找到。返回问题描述；没问题返回 None。"""
-    qs = [_norm(q) for q in _QUOTE.findall(why or "")]
+    qs = [_qnorm(q) for q in _QUOTE.findall(why or "")]
     qs = [q for q in qs if q]
     if not qs:
         return "理由里没有「」引文，核不了是否读过本格上下文"
-    wild = set(cand or "") | ({ai} if ai else set())
-    ctx = _norm(left) + "？" + _norm(right)
+    wild = set(cand or "") | ({ai} if ai else set()) | {"◇"}
+    ctx = _norm(left) + "◇" + _norm(right)
     for q in qs:
         n = min(MIN_RUN, len(q))
         for i in range(len(q) - n + 1):
@@ -85,11 +90,11 @@ def sides_problem(why: str, left: str, right: str, cand: str = "", ai: str = "")
     L, R = _norm(left), _norm(right)
     if len(L) < 4 or len(R) < 4:
         return None
-    wild = set(cand or "") | ({ai} if ai else set())
-    ctx = L + "？" + R
+    wild = set(cand or "") | ({ai} if ai else set()) | {"◇"}
+    ctx = L + "◇" + R
     gap = len(L)
     hit_l = hit_r = False
-    for q in (_norm(x) for x in _QUOTE.findall(why or "")):
+    for q in (_qnorm(x) for x in _QUOTE.findall(why or "")):
         n = min(MIN_RUN, len(q))
         for i in range(len(q) - n + 1):
             seg = q[i:i + n]
