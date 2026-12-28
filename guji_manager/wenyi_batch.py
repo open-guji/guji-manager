@@ -570,6 +570,9 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         _bp = _wrc.batch_problem([_O[k].get("why", "") for k in range(len(L))])
         if _bp:
             print(f"✗ {_nm} 路原始输出整批停：{_bp}。请该路子会话逐条读上下文重判", file=sys.stderr); return 2
+        _sp = _wrc.skeleton_problem([_wrc.skeleton(_O[k].get("why", ""), L[k].get("cand", ""), "") for k in range(len(L))])
+        if _sp:
+            print(f"✗ {_nm} 路原始输出整批停：{_sp}。请该路子会话逐条读上下文重判", file=sys.stderr); return 2
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -609,7 +612,14 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
                          from_ev=c.get("from_ev") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
+    for _r, _c in zip(rows, L):      # 引文只碰一边上下文的路记旗（不拦：真批约 15% 的格只引一边，拦了会误伤）
+        _sd = [f"{_n}路{_p}" for _n, _q in (("A", _r["a"]), ("B", _r["b"])) if (_p := _wrc.sides_problem(_q.get("why", ""), _c.get("L") or "", _c.get("R") or "", _c.get("cand", ""), _r["ai"]))]
+        if _sd:
+            _r["reason_side"] = "；".join(_sd)
+    if rows and sum(1 for r in rows if r.get("reason_side")) * 2 > len(rows):
+        print(f"✗ 超过一半的格两路理由只引一边上下文（{sum(1 for r in rows if r.get('reason_side'))}/{len(rows)}）：像只插前缀／后缀的模板，整批停", file=sys.stderr); return 2
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    print(_wrc.write_sample(d, rows, d.name))
     ok = [r for r in rows if r["same"]]
     if unchecked:
         print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")
@@ -749,6 +759,11 @@ def finish(a) -> int:
     print(f"gate.json {len(rows)} 格，放行 {len(rel)}，留审 {len(rows) - len(rel)}；批 {a.batch}；{'真写' if a.apply else '演练（加 --apply 才写）'}")
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    if a.apply:
+        from .wenyi_reason_check import review_problem
+        _rp = review_problem(d)
+        if _rp:
+            raise SystemExit("✗ finish --apply：" + _rp)
     from ._cv import EventLog, EventTarget, feedback_root, make_event
     from .feedback.majority import STEP
     from .feedback.web_votes import latest_human
