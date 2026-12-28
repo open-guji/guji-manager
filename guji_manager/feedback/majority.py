@@ -324,7 +324,7 @@ from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 
-def final_hold(carve_of, variants, vision_reads=None, book=None):
+def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=None):
     """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
     def hold(e, ch, others, machine, ref):
         t = getattr(e, "target", None)
@@ -338,7 +338,7 @@ def final_hold(carve_of, variants, vision_reads=None, book=None):
             return "须看图，待用户定（该字对暂不自动放）"
         _ep = getattr(e, "payload", None) or {}
         from ..near_pairs import form_variant_block, same_class_pairs
-        _fb = form_variant_block(ch, (ref, _ep.get("ref"), _ep.get("cur")), same_pairs=same_class_pairs())       # 12-28：整理本／现字只差异体写法也不放（候↔𠋫）；others 不含整理本，所以单独核
+        _fb = form_variant_block(ch, (ref, _ep.get("ref"), _ep.get("cur")), same_pairs=same_class_pairs(), norm=norm, ws=ws or _ep.get("ws") or _ep.get("book_id"))       # 12-28：整理本／现字只差异体写法也不放（候↔𠋫）；others 不含整理本，所以单独核
         if _fb:
             return "须看图，待用户定：" + _fb
         from ..collect import context_pairs

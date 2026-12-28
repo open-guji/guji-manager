@@ -56,3 +56,20 @@ def test_write_guard_blocks_same_class_pair():
 @pytest.mark.parametrize("ai,ref", [("已", "巳"), ("巳", "已"), ("己", "已"), ("日", "曰")])
 def test_mixed_wenyi_groups_not_blocked(ai, ref):
     assert form_variant_block(ai, (ref, None), same_pairs=same_class_pairs()) is None
+
+
+class _N:
+    def __init__(self, m): self.map = m
+
+def test_norm_unified_pair_not_blocked():          # 別→别 本书码位表已归一：不拦；五对照拦；没表照拦
+    sp = frozenset({frozenset("别別"), frozenset("候𠋫")})
+    assert form_variant_block("别", ("別", None), same_pairs=sp, norm=_N({"別": "别"})) is None
+    assert form_variant_block("别", ("別", None), same_pairs=sp, norm=None)
+    assert form_variant_block("候", ("𠋫", None), same_pairs=sp, norm=_N({"𠋫": "候"}))      # 五对不受归一影响
+
+def test_scope_books():
+    sp = frozenset({frozenset("甲乙")})
+    sc = {frozenset("甲乙"): {"995ejelvk0"}}
+    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws="988g89tszv") is None
+    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws="995ejelvk0")
+    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=None)       # 不知道书：按拦
