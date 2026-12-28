@@ -1,0 +1,1 @@
+- 管线子进程（`python -m open_guji_cv step …`）也能读到排除失效名单：manager 的 hooks.startup 里同样注册现算入口。
