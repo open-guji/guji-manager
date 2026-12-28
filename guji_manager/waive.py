@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -182,8 +183,37 @@ def export_env(env: dict | None = None) -> dict:
     return env
 
 
+_SECRET_PREFIXED = re.compile(r"(?i)(bearer\s+[A-Za-z0-9._~+/=-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Z0-9]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})")
+_LONG_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9+/=_-]{24,}(?![A-Za-z0-9_])")     # 24 位以上连续字母数字：令牌形态
+_HEX16 = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{16}(?![0-9A-Za-z])")                        # 匿名号形态
+_MEMBER_CODE = re.compile(r"(?<![0-9A-Za-z])[A-Z0-9]{8}(?![0-9A-Za-z])")                  # 会员号形态：8 位大写字母数字
+_ENV_ASSIGN = re.compile(r"\b([A-Z][A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD)[A-Z0-9_]*)=\S+")
+
+
+def scrub(text: str, *, ticket: bool = False) -> str:
+    """豁免记录写库／落盘前的过滤（GM2 12-28，总管令）：理由和命令里可能带令牌、会员号、匿名号、本人名。
+    一律替换成代称：令牌→「[令牌]」，会员号／匿名号→「[号]」，本人名→「用户」。
+    ``ticket=True``（票号字段）：票号本身（GUJI-1234、cmsg_…）要留，只过滤带前缀的令牌和本人的号。"""
+    s = str(text or "")
+    s = _ENV_ASSIGN.sub(lambda m: f"{m.group(1)}=[令牌]", s)
+    s = _SECRET_PREFIXED.sub("[令牌]", s)
+    try:
+        from . import owner_ids as _o
+        for c in sorted(_o.member_codes() | _o.anon_ids(), key=len, reverse=True):
+            s = re.sub(re.escape(c), "[号]", s, flags=re.I)
+        for nm in ("sheldon", "Sheldon"):
+            s = s.replace(nm, "用户")
+    except Exception:  # noqa: BLE001 —— 本人名单读不到也要过滤通用形态
+        s = s.replace("sheldon", "用户").replace("Sheldon", "用户")
+    if not ticket:
+        s = _LONG_TOKEN.sub("[令牌]", s)
+        s = _HEX16.sub("[号]", s)
+        s = _MEMBER_CODE.sub("[号]", s)
+    return s
+
+
 def _log(gate: str, g: dict) -> None:
-    print(f"⚠ 一次性豁免：{gate}（理由：{g['why']}；票：{g['ticket']}）", file=sys.stderr)
+    print(f"⚠ 一次性豁免：{gate}（理由：{scrub(g['why'])}；票：{scrub(g['ticket'], ticket=True)}）", file=sys.stderr)
     try:
         root = Path(os.environ.get("GUJI_WORKSPACE") or ".")
         f = root / "reports" / "_waivers.tsv"
@@ -192,8 +222,8 @@ def _log(gate: str, g: dict) -> None:
         with f.open("a", encoding="utf-8") as fh:
             if new:
                 fh.write("time\tgate\twhy\tticket\tcmd\n")
-            cmd = " ".join(sys.argv[:3]).replace("\t", " ")
-            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{g['why'].replace(chr(9), ' ')}\t{g['ticket']}\t{cmd}\n")
+            cmd = scrub(" ".join(sys.argv[:3])).replace("\t", " ")
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{scrub(g['why']).replace(chr(9), ' ')}\t{scrub(g['ticket'], ticket=True)}\t{cmd}\n")
     except OSError:
         pass
 
