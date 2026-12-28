@@ -709,41 +709,6 @@ def ever_ruled_block(ws: str, row: dict, check=None) -> str | None:
     return "SKIP 这格先有过人裁／读者票" if hit else None
 
 
-_DEFECT_KINDS = frozenset({"seg_defect", "figure", "not_a_char", "damaged", "unrec"})
-
-
-def is_owner_or_defect_vote(r: dict, owner_ids: set[str] | frozenset[str] = frozenset()) -> bool:
-    """判定一条未确认／已确认的读者或人裁记录是否属「硬冲突票」：
-    - 缺陷／非字类（seg_defect、figure、not_a_char、damaged、unrec）；
-    - 或投票人在 ``owner_ids`` 内（含 ``confirmed=0`` 的未确认票）；
-    - 或 ``extra._vote.role`` 属于 reviewer／editor／admin（特权角色投票，即使未 confirmed）。"""
-    if not isinstance(r, dict):
-        return False
-    if r.get("level") not in ("human", "reader"):
-        return False
-    if str(r.get("batch") or "").startswith("revert-"):
-        return False
-    if r.get("kind") in _DEFECT_KINDS:
-        return True
-    by = str(r.get("submittedBy") or r.get("submitted_by") or r.get("by") or "")
-    if owner_ids and any(oid and oid in by for oid in owner_ids):
-        return True
-    ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
-    vote = ex.get("_vote") if isinstance(ex.get("_vote"), dict) else {}
-    if str(vote.get("role") or "").lower() in ("reviewer", "editor", "admin"):
-        return True
-    return False
-
-
-def owner_conflict_block(rows: list[dict], *, owner_ids: set[str] | frozenset[str] = frozenset()) -> str | None:
-    """若这格已有本人票（含未 confirmed）、特权角色票或缺陷类票，返回阻断原因；否则 None。"""
-    for r in rows or ():
-        if is_owner_or_defect_vote(r, owner_ids=owner_ids):
-            who = r.get("submittedBy") or r.get("submitted_by") or r.get("by") or "?"
-            return f"SKIP 本人／特权／缺陷票硬冲突（{r.get('level')}/{r.get('kind')} by={who} confirmed={r.get('confirmed')}）"
-    return None
-
-
 def ruled_cell(ws: str | None, vol, u, char: str | None) -> bool:
     """文意模型闸放过这格：用户裁过（库里真有）或书线已看过维持现字且要落的字就是那个现字。"""
     return seen_keep(ws, vol, u, char) or user_ruled(ws, vol, u)
