@@ -206,3 +206,9 @@ def test_tiers_unrecognized_placeholder_raises(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         A._tiers()
     monkeypatch.setattr(A, "_TIERS", None)   # 复位，免得污染别的用例
+
+
+def test_newchar_1102_r1_registered_tiers():
+    t = A._tiers()
+    ids = [k for k in t if "H-newchar-1102-r1" in k]
+    assert sum(1 for k in ids if t[k] == 1) >= 3 and sum(1 for k in ids if t[k] == 2) >= 113
