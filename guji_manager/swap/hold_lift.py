@@ -58,10 +58,9 @@ def _c1_c4(vol: str, ws: str, now: datetime) -> tuple[list[str], list[str]]:
     miss1, miss4 = [], []
     try:
         from .._cv import default_path
-        from ..feedback.exclusion_lift import lift_path
         import hashlib
         ex = Path(default_path())
-        lf = lift_path(ex)
+        lf = ex.with_name("exclusion_lift.json")          # 同 feedback.exclusion_lift.lift_path；不 import 它（免新 import 环）
         doc = json.loads(lf.read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
         return [f"①没有排除失效名单记录（{type(e).__name__}）：换包前先跑 guji exclusion-lift --write"], []
