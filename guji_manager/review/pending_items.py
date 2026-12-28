@@ -467,7 +467,8 @@ class ItemStore:
         has = bool(reopen_reason) or any(doc.get(k) for k in REASON_KEYS)
         if has:
             when = "" if reopen_reason else str(doc.get("reopen_at") or "")
-            if reopen_reason or (when and when > str(a.get("ts") or "")):
+            # 同一秒内作答又按理由重开不误拦（>=）；作答缺时间（ts 空串）时有理由就放行
+            if reopen_reason or (when and when >= str(a.get("ts") or "")):
                 return
         raise ReopenRefused(f"{cell}（u{u}）已有人答过（{a.get('kind')}「{a.get('value')}」{str(a.get('ts') or '')[:16]}），"
                             + ("旧的重开理由早于这次作答，不算；" if has else "")

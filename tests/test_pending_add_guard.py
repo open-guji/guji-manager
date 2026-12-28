@@ -229,3 +229,16 @@ def test_blocked_cells_visible_in_summarize():
     from guji_manager import land as LD
     res = {k: [] for k in LD.CHANGE_KEYS} | {"不变": 3, "changed": False, P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]}
     assert "被拦" in LD.summarize(res) and "2 格" in LD.summarize(res)
+
+
+def test_same_second_and_missing_ts(tmp_path):
+    """作答与重开理由同一秒不误拦；作答缺时间有理由就放行；旧理由早于作答仍拦。"""
+    st = _store(tmp_path)
+    P.set_answer_source(lambda data, tid, ch, us: {x: {**ANSWERED, "ts": "2026-12-28T01:00:00Z"} for x in us})
+    doc = _ask(reopen_reason="图换了", reopen_at="2026-12-28T01:00:00Z")
+    st._guard_reopen("8:6:20a", doc, 1516, None)                       # 同一秒：放
+    with pytest.raises(P.ReopenRefused):
+        st._guard_reopen("8:6:20a", {**doc, "reopen_at": "2026-12-28T00:59:59Z"}, 1516, None)
+    st._answered.clear()
+    P.set_answer_source(lambda data, tid, ch, us: {x: {**ANSWERED, "ts": ""} for x in us})
+    st._guard_reopen("8:6:20a", doc, 1516, None)                       # 缺时间：有理由就放
