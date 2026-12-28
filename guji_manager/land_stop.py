@@ -160,6 +160,8 @@ def load() -> tuple[set, set, str | None]:
             for c in rows:
                 try:
                     if BOOKS.get(c[0]) != c[1]:
+                        if c[0] not in BOOKS and c[1] not in BOOKS.values():
+                            raise ValueError(f"书「{c[0]}」（{c[1]}）没在书性质表 config/book_traits.json 登记，换算不了书 id，这本书整本停；先登记这本书")
                         raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
                     if kind == "页":
                         pages.add((c[1], _vol(c[2]), int(c[3])))
@@ -181,6 +183,9 @@ def load() -> tuple[set, set, str | None]:
             for t in ru:
                 us.add(t)
         v = (pages, us, None)
+        unreg = sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
+        if unreg:                         # 名单里有 ws 没登记进书性质表：这些行照拦（按页／u 命中），但 BOOKS 型的「读不出全停」管不到它，报警让人去登记（GM4 12-28：宋书漏登）
+            print(f"⚠⚠ 停落名单里有未登记进书性质表（config/book_traits.json）的 ws：{', '.join(unreg)}；请登记（land_stop）", file=sys.stderr)
         for w, why in bad.items():
             print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
@@ -188,6 +193,12 @@ def load() -> tuple[set, set, str | None]:
     _bad.clear(); _bad.update(bad)
     _cache["key"], _cache["v"] = key, v
     return v
+
+
+def unregistered_ws() -> list[str]:
+    """名单（页、u、登记表合并后）里出现、却不在书性质表里的 ws（排序）；名单读不出返回空表。"""
+    pages, us, err = load()
+    return [] if err else sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
 
 
 def frame_on(ws: str) -> bool:
@@ -223,6 +234,17 @@ def fingerprint(ws: str) -> list[str] | None:
     return sorted([f"页|{v}|{p}" for w, v, p in pages if w == ws] + [f"u|{v}|{u}" for w, v, u in us if w == ws])
 
 
+def known(ws: str) -> bool:
+    """这本书受停落名单管：书性质表里登记的，或名单／登记表里**出现过**的（没登记的书有行也要停得住；12-28 宋书缺口）。
+    名单读不出时只认登记过的书（同 check：没登记的书照旧）。"""
+    if ws in BOOKS.values():
+        return True
+    pages, us, err = load()
+    if err:
+        return False
+    return ws in _bad or any(t[0] == ws for t in pages) or any(t[0] == ws for t in us)
+
+
 def check(ws: str, vol, page, u=None) -> str | None:
     """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用：None。四本之外的书只在名单行命中（或该书的行有问题）时拦。"""
     if not active():
@@ -235,7 +257,7 @@ def check(ws: str, vol, page, u=None) -> str | None:
     if ws in _bad:
         return f"{_bad[ws]}，这本书一律不落"
     if err and ws in BOOKS.values():
-        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：登记过的书一律停（CV0 12-25 1063 第 4 条）；没登记的书照旧
+        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：登记过的书一律停（CV0 12-25 1063 第 4 条）；没登记的书照旧（不知道它在不在名单里）
     if err:
         return None
     vol = _vol(vol)
@@ -322,7 +344,7 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
 
 def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
     """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
-    if not active() or (ws not in BOOKS.values() and ws not in _bad):
+    if not active() or not known(ws):
         return cells, {}
     keep, held = {}, {}
     for k, v in cells.items():
@@ -341,7 +363,7 @@ def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str,
 def guard_write(ws: str, vol, old_char: dict, new_char: dict) -> str | None:
     """写书文落盘前的最后一道（do_book，换包以外）：这次改字（或新增有字）的格里命中停落名单、或名单取不到，返回原因（要拒落），否则 None。
     原因里列出全部命中的格和各自的原因，书线去掉这几格就能落其余的。"""
-    if not active() or ws not in BOOKS.values():
+    if not active() or not known(ws):
         return None
     oc = {c["a"]: c.get("c") for pg in old_char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
     chg: dict = {}

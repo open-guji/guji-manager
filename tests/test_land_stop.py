@@ -652,3 +652,39 @@ def test_off_values_do_not_release_outside_tests(monkeypatch):
         monkeypatch.delenv("PYTEST_CURRENT_TEST")
         assert L.mode() == "auto" and L.active()
         monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")
+
+
+def test_unregistered_book_in_list_is_still_stopped(lists, monkeypatch):
+    """12-28 宋书缺口：书没在书性质表登记、名单上却有行——不能因为换算不了书 id 就不查。整本停并报书名；其余登记过的书照常。"""
+    pf, _uf = lists
+    pf.write_text(pf.read_text(encoding="utf-8") + "某未登记书\tSONGSHU1\t3\t5\t框不符\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.known("SONGSHU1") and not LS.known("OTHER-BOOK")
+    why = LS.check("SONGSHU1", "9", 1, 1)
+    assert why and "某未登记书" in why and "book_traits" in why
+    cells = {"1:1:1": "甲"}
+    keep, held = LS.filter_cells("SONGSHU1", "9", cells, {})
+    assert not keep and held                                          # 收单／落字过滤也要拦
+    assert LS.guard_write("SONGSHU1", "9", {"pages": []}, {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]}]})
+    assert LS.check(HS, "1", 30, 5) is None                            # 别的书不受牵连
+    assert LS.filter_cells("OTHER-BOOK", "9", cells, {}) == (cells, {})
+
+
+def test_unregistered_book_in_registry_is_stopped_by_cell(tmp_path, monkeypatch):
+    """登记表里的行书 id 不在书性质表：按册＋页／u 拦那几格，不靠书单。"""
+    from guji_manager import account_registry as R
+    d = tmp_path
+    (d / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (d / "换图待核.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (d / "停落名单-u.tsv").write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n", encoding="utf-8")
+    reg = d / "账校准登记表.tsv"
+    R.write([R.fill_ext(["某未登记书", "SONGSHU1", "3", "页", "5", "已知错位", "x", "c", "s", "2026-12-28", "t"])], reg)
+    monkeypatch.setattr(LS, "PAGES_F", d / "停落名单-页.tsv")
+    monkeypatch.setattr(LS, "US_F", d / "停落名单-u.tsv")
+    monkeypatch.setattr(LS, "HOLD_F", d / "换图待核.tsv")
+    monkeypatch.setattr(LS, "REG_F", reg)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.known("SONGSHU1")
+    assert LS.check("SONGSHU1", "3", 5, None) and LS.check("SONGSHU1", "3", 6, None) is None

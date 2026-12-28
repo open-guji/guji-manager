@@ -2476,7 +2476,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                              + (f"；其中本轮票 {len(_usr)} 格（含用户本人票须单看）：{_usr[:6]}" if _usr else ""))
         try:                                       # 页／u 停落名单（GM4 12-24，land_stop；GUJI_LAND_STOP=list 才生效）：任何来源、任何级别都不落，名单读不出这四本整本不落
             from . import land_stop as _lst
-            if _lst.active() and text_id in _lst.BOOKS.values():       # 名单里登记过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
+            if _lst.active() and _lst.known(text_id):       # 书性质表登记的、或名单／登记表里出现过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
                 _uu2 = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
                 want, _held_st = _lst.filter_cells(text_id, book, want, _uu2)
                 from .retired_env import reject as _reject_env

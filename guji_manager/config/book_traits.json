@@ -763,6 +763,10 @@
      "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
     }
    }
+  },
+  "988g14m9dw": {
+   "name": "宋书",
+   "traits": {}
   }
  }
 }
