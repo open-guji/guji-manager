@@ -223,3 +223,10 @@ def test_cluster_pick_is_tier2_for_all_books():
     assert A.own_tier(row("sheldon", "用户11-30按簇快审页（artifact）")) == 2      # 脉经
     assert A.own_tier(row("sheldon", "char_review")) == 1                        # 单格点选仍第一档
     assert A.own_tier(row("claude-x", "cluster_judge")) == 0                     # 不是本人不算
+
+
+def test_cluster_pick_by_selection_or_not_gold_fields():
+    r = {"level": "human", "submitted_by": "sheldon", "extra": {"selection": "整簇点选", "not_gold": True}}
+    assert A.own_tier(r) == 2
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"not_gold": True}}) == 2
+    assert A.own_tier({"level": "human", "submitted_by": "sheldon", "extra": {"selection": "单格点选"}}) == 1
