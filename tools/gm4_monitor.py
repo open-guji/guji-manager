@@ -35,6 +35,7 @@ TAGS = {
     "board_pending_stale_vols": ("GM4B", "BOARD_STALE_VOLS"),
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
+    "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
@@ -577,6 +578,30 @@ def _ghost_pages():
         return None
 
 
+def reopen_blocked(max_age_h=36):
+    """对账被「已有人答过又没写重问理由」拦下的张数（GM2 12-28：对账真跑完写 progress_metric section=review key=reopen_blocked，含 0）。
+    读不到行＝MISSING，不记 0；行比 max_age_h 小时旧＝过期，也记 MISSING（不当今天的数）。突然变多＝有脚本在无理由重开卡。"""
+    try:
+        rows = q("SELECT book_id, vol, value, detail, at FROM progress_metric WHERE section='review' AND key='reopen_blocked' AND writer='pending-reconcile' ORDER BY at DESC LIMIT 400")
+    except Exception as e:  # noqa: BLE001
+        emit("reopen_blocked", None, "cells", dim={"ws": "ALL", "why": f"读不到：{str(e)[:80]}"})
+        return
+    seen = set()
+    for r in rows:
+        k = (r["book_id"], r["vol"])
+        if k in seen:
+            continue
+        seen.add(k)
+        try:
+            age_h = (NOW - dt.datetime.strptime(str(r["at"])[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)).total_seconds() / 3600
+        except Exception:  # noqa: BLE001
+            age_h = None
+        stale = age_h is None or age_h > max_age_h
+        emit("reopen_blocked", None if stale else r["value"], "cells", dim={"ws": r["book_id"], "vol": r["vol"], "at": r["at"], "stale": stale}, n=20, warn=1, alarm=20)
+    if not rows:
+        emit("reopen_blocked", None, "cells", dim={"ws": "ALL", "why": "progress_metric 里还没有 reopen_blocked 行（GM2 的写入未上线或对账未真跑）"})
+
+
 def blank_no_card(bt, ws_list=None):
     """书文现字是 □／〓／私用区占位、却没有开着待审卡的格数（12-27，GM2 定口径）。按 书＋册＋u（册号按数字比）找开着的卡；没有 u 的格按格号找。
     主数＝没卡、不在停落名单、不在 225 页换包队的格；停落的、换包队的单列给数，不计入主数。225 页队按页（格号第一段）单列：
@@ -743,7 +768,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
-    board_vs_live(); open_no_u(); reopen_on_human_cells(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
+    board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
         void_human_exemplars()
