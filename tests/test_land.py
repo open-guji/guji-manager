@@ -941,3 +941,22 @@ def test_ensure_alt_cards_warm_passes_jobs(tmp_path, monkeypatch):
     land.ensure_alt_cards(tmp_path, "b", ["7:2:3"], None, need_alt=["7:2:3"])
     w = [c for c in calls if "warm" in c]
     assert w and "--jobs" in w[0]
+
+
+def test_warm_incomplete_blocks_land_and_resumes(tmp_path, monkeypatch):
+    import json
+    import pytest
+    d = tmp_path / "cache" / "b"
+    d.mkdir(parents=True)
+    for i in range(25):
+        (d / f"{i}.png").write_bytes(b"1")
+    (d / "_warm_progress.json").write_text(json.dumps({"total": 10, "done": {"1": "x"}}), encoding="utf-8")
+    assert land.warm_incomplete(tmp_path, "b") is True
+    calls = []
+    monkeypatch.setattr(land, "run_killing", lambda cmd, env, timeout: (calls.append(cmd), False)[1])   # 超时
+    monkeypatch.setattr(land, "MIN_FREE_GB", 0)
+    with pytest.raises(SystemExit) as e:
+        land.warm_if_cold(tmp_path, "b", jobs=2)
+    assert e.value.code == 3 and len(calls) == 1                     # 缓存不空也要接着热；超时就退出，不另起一轮
+    (d / "_warm_progress.json").write_text(json.dumps({"total": 2, "done": {"1": "x", "2": "y"}}), encoding="utf-8")
+    assert land.warm_incomplete(tmp_path, "b") is False

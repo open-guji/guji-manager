@@ -25,8 +25,9 @@ Step5-b `rare_candidates`，它不是 `parallel_safe`）要逐格现切字块：
 """
 from __future__ import annotations
 
+import json
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 KIND = "char_patch"
 
@@ -101,20 +102,69 @@ def _stamp_pass(ctx, pages: list[int], drop: bool,
     return legacy
 
 
+PROGRESS = "_warm_progress.json"
+
+
+def progress_path(ctx):
+    return ctx.cache.root / ctx.book.id / PROGRESS
+
+
+def read_progress(path) -> dict:
+    """{"total": 本次要预热的页数, "done": {页: 当时的缓存戳}}；没有或坏了当没有（从头来，不影响结果）。"""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and isinstance(d.get("done"), dict) else {"total": 0, "done": {}}
+    except (OSError, ValueError):
+        return {"total": 0, "done": {}}
+
+
+def is_incomplete(path) -> bool:
+    """上次预热没跑完（被杀、超时）：已完成页数少于总数。land 看这个决定要不要接着热。"""
+    d = read_progress(path)
+    return bool(d.get("total")) and len(d["done"]) < d["total"]
+
+
+def _save_progress(path, prog: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prog, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 def warm(ctx, pipeline_id: str, pages: list[int], jobs: int, log=print) -> dict:
-    """→ `{pages, patches, failed: {页: 错误}, seconds}`。`ctx` 是主进程的 `RunContext`。"""
+    """→ `{pages, patches, failed: {页: 错误}, skipped, seconds}`。`ctx` 是主进程的 `RunContext`。
+    可续跑：每页渲完就把「页→当时缓存戳」记进 ``cache/<书>/_warm_progress.json``；被杀后重来，戳还对得上的页直接跳过。"""
+    from .._cv import page_key
     t0 = time.time()
     legacy = _stamp_pass(ctx, pages, drop=True)
+    path = progress_path(ctx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prog = read_progress(path)
+    done = {int(k): v for k, v in prog["done"].items()}
+    todo = [pg for pg in pages if done.get(pg) is None or done[pg] != ctx.cache_stamp(KIND, page_key(pg))]
+    skipped = len(pages) - len(todo)
+    prog = {"total": len(pages), "done": {str(pg): done[pg] for pg in pages if pg not in todo}}
+    _save_progress(path, prog)
+    if skipped:
+        log(f"guji cache warm：上次已热 {skipped} 页，接着热剩下的 {len(todo)} 页")
     failed: dict[int, str] = {}
     n_total = 0
+    last = t0
     with ProcessPoolExecutor(max_workers=max(1, jobs), initializer=_init,
                              initargs=(ctx.book.id, pipeline_id)) as ex:
-        for i, (pg, n, err) in enumerate(ex.map(_warm_page, pages, chunksize=1), 1):
+        futs = [ex.submit(_warm_page, pg) for pg in todo]
+        for i, f in enumerate(as_completed(futs), 1):
+            pg, n, err = f.result()
             n_total += n
             if err:
                 failed[pg] = err
-            if i % 10 == 0 or i == len(pages):
-                log(f"guji cache warm：{i}/{len(pages)} 页，{n_total} 个字块，{time.time() - t0:.0f}s")
+            else:
+                prog["done"][str(pg)] = ctx.cache_stamp(KIND, page_key(pg)) or ""
+                _save_progress(path, prog)
+            now = time.time()
+            if i == len(todo) or now - last >= 30:
+                last = now
+                eta = (now - t0) / i * (len(todo) - i)
+                log(f"guji cache warm：{skipped + i}/{len(pages)} 页，{n_total} 个字块，已 {now - t0:.0f}s，约还要 {eta:.0f}s")
     _stamp_pass(ctx, pages, drop=False, skip=legacy)
-    return {"pages": len(pages), "patches": n_total, "failed": failed,
+    return {"pages": len(pages), "patches": n_total, "failed": failed, "skipped": skipped,
             "seconds": round(time.time() - t0, 1)}

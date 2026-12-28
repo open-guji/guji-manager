@@ -217,6 +217,19 @@ def repair_reopened(store: P.ItemStore, by: str = "") -> list[str]:
     return out
 
 
+def warm_incomplete(ws: Path, book: str) -> bool:
+    """上次 cache warm 没跑完（被杀、超时）：``cache/<册>/_warm_progress.json`` 里已完成页数少于总数。"""
+    try:
+        d = json.loads((Path(ws) / "cache" / book / "_warm_progress.json").read_text(encoding="utf-8"))
+        return bool(d.get("total")) and len(d.get("done") or {}) < d["total"]
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class WarmIncomplete(SystemExit):
+    """缓存预热没完成：land 明确退出（码 3），不去起另一轮单进程逐页渲染。"""
+
+
 def cache_is_cold(ws: Path, book: str, enough: int = 20) -> bool:
     """这册的字块缓存（``<ws>/cache/<册>``）空或几乎空：human_cells 要进程内逐页渲 cell_shrink／column_warp，
     全唐文 004（204 页）单进程 30 多分钟，先并行 warm 只要 4 分钟（QTW 11-27）。"""
@@ -252,7 +265,7 @@ def warm_jobs(jobs: int | None = None) -> int:
 def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     """缓存空就先 ``cache warm --book <册> --jobs <核数>``（进度由 warm 自己打）；返回是否真跑了。
     盘不够、超时、出错只告警：human_cells 照样能算，只是慢。"""
-    if not cache_is_cold(ws, book):
+    if not cache_is_cold(ws, book) and not warm_incomplete(ws, book):
         return False
     import shutil
     free = shutil.disk_usage(ws).free / 2 ** 30
@@ -263,8 +276,11 @@ def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     print(f"⚠ {book} 字块缓存是空的：先并行 cache warm（--jobs {jobs}），免得算人裁时单进程逐页渲染", file=sys.stderr)
     env = {**os.environ, "GUJI_WORKSPACE": str(ws)}
     cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(jobs)]
-    if not run_killing(cmd, env, WARM_TIMEOUT):
-        print(f"✗ {book} cache warm 超过 {WARM_TIMEOUT // 60} 分钟没完：已终止，继续算人裁（会慢）", file=sys.stderr)
+    ok = run_killing(cmd, env, WARM_TIMEOUT)
+    if not ok or warm_incomplete(ws, book):
+        print(f"✗ {book} 缓存未齐：cache warm {'超过 %d 分钟没完，已终止' % (WARM_TIMEOUT // 60) if not ok else '没跑完'}。"
+              f"已热的页已落盘，重跑同一条命令会接着热，不会从头来；land 在这里退出（码 3），不再另起一轮逐页渲染。", file=sys.stderr)
+        raise WarmIncomplete(3)
     return True
 
 
