@@ -1,1 +1,1 @@
-- ai_hold.is_reviewed：先按完整批名精确查再还原老名；登记「X~basis」现在生效且不放开老名 X。
+- ai_hold.is_reviewed：先按完整批名精确查再还原老名；登记「X~basis」现在生效且只放 X~basis、不放开老名 X（老名已登记时 X~basis 照旧算复核）。（撤掉 3e2eef8b 的「读登记表跳过 ~basis 名」和拦截测试，总管 12-28 定。）

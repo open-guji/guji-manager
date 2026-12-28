@@ -316,8 +316,6 @@ def reviewed_batches(ws: str) -> dict[str, str]:
             c = ln.split("\t")
             # 第 6、7 列＝书线同意人、依据位置，空着不生效（旧行标「旧例」）：登记＝定时收单自动落书文，要有书线点头的出处
             if ln.strip() and not ln.startswith("#") and len(c) >= 7 and c[0] == ws and c[5].strip() and c[6].strip():
-                if c[1].endswith(SUPPLEMENT_SUFFIX):   # 登记「X~basis」没用（查复核时先还原成 X）：不收，改登全新批名（GM4 12-28 查出）
-                    continue
                 out[c[1]] = c[2]
     except OSError:
         pass
