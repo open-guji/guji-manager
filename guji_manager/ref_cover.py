@@ -20,6 +20,18 @@ def classify(counts: dict[int, int]) -> dict[int, bool]:
     return {p: (n == 0 or n < LOW_FRAC * med) for p, n in counts.items()}
 
 
+LOW_ALIGN_FRAC = 0.5    # 新判据（GM3 12-28，WYG 宋书 461 页逐页归类）：真对位字数不到本页字数这个比例＝无／低参校页
+
+
+def page_low(total: int | None, real: int, anchored: bool) -> bool:
+    """登记用的页判据：量「参校够不够」，不是「页上字多不多」。
+    未锚定＝没有参校（字少也登记从严）；总格数读不到或为 0、真对位字（chars.align_char 非空，坐标猜位 coord 不算）占本页字数不到 LOW_ALIGN_FRAC＝低参校。
+    旧判据（classify：对位字数低于本册中位数一半）把字少的稀疏页（标题页、序、目）误判成低参校，全上古文 001 与三国志 01 册各有一批。"""
+    if not anchored or not total:
+        return True
+    return (real / total) < LOW_ALIGN_FRAC
+
+
 def sig_of(counts: dict[int, int]) -> str:
     """分类指纹：页号与分类的哈希（不含具体字数）。"""
     cls = classify(counts)
