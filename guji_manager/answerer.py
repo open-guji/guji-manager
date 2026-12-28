@@ -76,7 +76,7 @@ def _tiers() -> dict:
                         raise ValueError(f"answerer_tiers.tsv 里有认不出的占位符：{p[0]}")
                     if len(p) >= 2:
                         _TIERS[p[0]] = int(p[1])
-                        if len(p) >= 3 and p[2] == "只有备注":
+                        if len(p) >= 3 and p[2] in ("只有备注", "待查"):
                             _PENDING_IDS.add(p[0])
     return _TIERS
 
