@@ -98,13 +98,13 @@ def cmd_decision(args) -> int:
         if args.u is not None and not args.book:
             raise SystemExit("decision list --u 必须同时给 --book：u 每册各自编号，不带册会串册")
         n = 0
-        for d in dc.iter(a[0], book=args.book, u=args.u, level=args.level, confirmed=False if args.unconfirmed else None):
+        for d in dc.iter_book(a[0], args.book, u=args.u, level=args.level, confirmed=False if args.unconfirmed else None):
             print(json.dumps(d, ensure_ascii=False))
             n += 1
             if n >= args.limit:
                 break
     elif args.action == "count":
-        c = Counter((d["level"], d["confirmed"]) for d in dc.iter(a[0], book=args.book))
+        c = Counter((d["level"], d["confirmed"]) for d in dc.iter_book(a[0], args.book))
         for (lv, ok), n in sorted(c.items()):
             print(f"{lv}\t{'已确定' if ok else '未确定'}\t{n}")
         print(f"合计\t{sum(c.values())}")

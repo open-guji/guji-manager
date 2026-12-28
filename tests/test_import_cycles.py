@@ -24,7 +24,7 @@ ALLOWED: list[frozenset[str]] = [frozenset(s.split()) for s in (
     "feedback.glyph_audit feedback.majority feedback.unconsumed feedback.vision land land_enrich land_text "
     "machine_audit ops.glyph_audit_ai ops.keep_human review.cards "
     "review.causes review.proof_fields review.reasons ruling_anchor ruling_hits swap swap.booktext swap.doctor "
-    "swap.finish swap.rulings_migrate ops.table_todo page_kind_policy",     # 12-28 页型决定出字落字（a201d175）经 swap.booktext 入环；near_pairs／release_write_guard 等 27 个已拆出（FORM_FIRST_PAIRS 下沉 near_pairs）
+    "swap.finish swap.rulings_migrate ops.table_todo page_kind_policy review.settle_sync",     # 12-28 页型决定出字落字（a201d175）经 swap.booktext 入环；near_pairs／release_write_guard 等 27 个已拆出（FORM_FIRST_PAIRS 下沉 near_pairs）
     "online_lists pack_stats progress_sync",          # 12-13 从主环里分出来的小环
     "jobs.spec jobs.store jobs.store_d1 round_check",
     "datastore.pull datastore.workcopy",

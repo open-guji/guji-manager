@@ -95,6 +95,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
     home = Path(root) / "pend-home"
     wsd = Path(root) / "pend-ws" / ws
     items: dict[str, list[dict]] = {}
+    nms: dict[str, str] = {}              # 册（去零）→ 拉待审清单时实际用的册名（books/<名>.yaml、清单文件、pending 命令都用这一个，不再各认各的写法）
     answered: set = set()
     problems: list[str] = []
     for vol in sorted({str(int(r["vol"])) for r in rows}, key=int):
@@ -106,7 +107,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
             problems.append(f"册{vol} 读作答失败：{type(e).__name__}: {str(e)[:80]}")
             answered |= {(vol, u) for u in us}
         try:
-            items[vol] = W._pull_items(ws, wsd, home, vol, vol_candidates(ws, int(vol)))[1]
+            nms[vol], items[vol] = W._pull_items(ws, wsd, home, vol, vol_candidates(ws, int(vol)))
         except Exception as e:  # noqa: BLE001
             problems.append(f"册{vol} 拉待审清单失败：{type(e).__name__}: {str(e)[:80]}")
             items[vol] = None
@@ -131,20 +132,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
             if f.exists():
                 return f, f"feedback/lists/pending/{ws}/{nm}.items.jsonl"
         return None, None
-    for r in pl["open"]:
-        vol = r["vol"]
-        f, _rel = _items_file(vol)
-        if vol not in n0:
-            n0[vol] = len([x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]) if f else 0
-        cmd = ["pending", "add", vol, r["a"], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--reason", REASON,
-               "--note", _note(r), "--src", SRC, "--why", "书文□无卡补开（GM2 12-28）", "--expect-u", f"{r['a']}={r['u']}"]
-        if r.get("ai"):
-            cmd += ["--cand", r["ai"], "--cand-by", "AI 曾判字（无合格依据，未写入）"]
-        p = sh(*cmd)
-        res["applied"].append({"vol": vol, "cell": r["a"], "u": r["u"], "ok": p.returncode == 0, "why": (p.stderr or p.stdout)[-120:] if p.returncode else ""})
-        if p.returncode == 0:
-            touched[vol] = ""
-    for vol in list(touched):
+    def _sync_vol(vol):
         f, rel = _items_file(vol)
         lines = [x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
         mine = {json.loads(x)["id"] for x in lines[n0[vol]:]}
@@ -159,6 +147,28 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
         p = sh("db", "sync", "-w", str(wsd), "--only", rel)
         if p.returncode:
             res["applied"].append({"vol": vol, "cell": "*", "act": "sync", "ok": False, "why": (p.stderr or p.stdout)[-160:]})
+        print(f"册{vol}：开 {len(mine)} 张，推库{'失败' if p.returncode else '完成'}", file=sys.stderr, flush=True)
+
+    # 一册一册做：本册加卡→取包算候选→推库→下一册（中途停掉，已推的册不白做）
+    for vol in sorted({nms.get(str(int(r["vol"])), r["vol"]) for r in pl["open"]}, key=lambda v: int(v)):
+        for r in [x for x in pl["open"] if nms.get(str(int(x["vol"])), x["vol"]) == vol]:
+            f, _rel = _items_file(vol)
+            if vol not in n0:
+                n0[vol] = len([x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]) if f else 0
+            cmd = ["pending", "add", vol, r["a"], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--reason", REASON,
+                   "--note", _note(r), "--src", SRC, "--why", "书文□无卡补开（GM2 12-28）", "--expect-u", f"{r['a']}={r['u']}"]
+            if r.get("ai"):
+                cmd += ["--cand", r["ai"], "--cand-by", "AI 曾判字（无合格依据，未写入）"]
+            p = sh(*cmd)
+            res["applied"].append({"vol": vol, "cell": r["a"], "u": r["u"], "ok": p.returncode == 0, "why": (p.stderr or p.stdout)[-120:] if p.returncode else ""})
+            if p.returncode == 0:
+                touched[vol] = ""
+        if vol in touched:
+            _sync_vol(vol)
+    bad = [x for x in res["applied"] if not x["ok"]]
+    if bad:
+        raise SystemExit(f"✗ 开卡有 {len(bad)} 处失败（共 {len(res['applied'])}）：{bad[0].get('why') or bad[0]}；"
+                         "已推库的册不受影响，修好后重跑（已开着的卡会自动跳过）")
     # 读回：开着的卡数
     miss = []
     for r in pl["open"]:

@@ -1189,6 +1189,13 @@ def _selfcheck() -> int:
         print(f"文意 L2 编码器 {name}：{last or f'rc {rc}'}（{'可加载' if ok else '加载不了'}）", flush=True)
         if not ok:
             bad.append("L2")
+    try:
+        same = R._seed().resolve() == R.SEED.resolve()
+    except OSError:
+        same = False
+    print(f"cv 检出：管线 venv 实际 import 的是 {R._seed()}，种子目录 {R.SEED}（{'同一份' if same else '不是同一份：装机装错目录，按重建处理'}）", flush=True)
+    if not same and not os.environ.get("GUJI_JOBS_SEED"):
+        bad.append("cv目录")        # 12-28 cc-C-9：装机时 -e 装了 /home/user/open-guji-cv，自动合并 dev 后跑单用了 dev 版 cv（#32215、#32297）
     miss_tools = _rebuild_tools_missing()
     if miss_tools:
         print(f"页图现做要的工具缺：{' '.join(miss_tools)}（djvulibre-bin 给 ddjvu／djvused，poppler-utils 给 pdfimages）", flush=True)

@@ -92,7 +92,9 @@ def run(*, days: int = QUIET_DAYS, ws_only: str | None = None, say=print, now: d
             # 2
             if pend not in (0, "0"):
                 r["fail"].append(f"2 待审 {pend}")
-            cur.execute("SELECT count(*) FROM text_decision WHERE ws = ? AND book = ? AND confirmed = 1 AND consumed = 0", (ws, book))
+            from ..volkey import spellings          # 册名写法不一（01／001）的旧行也算这册（12-28）
+            _bk = spellings(book)
+            cur.execute(f"SELECT count(*) FROM text_decision WHERE ws = ? AND book IN ({','.join('?' * len(_bk))}) AND confirmed = 1 AND consumed = 0", (ws, *_bk))
             n_open = cur.fetchone()[0]
             if n_open:
                 r["fail"].append(f"2 已确认未落地的单字决定 {n_open} 条")

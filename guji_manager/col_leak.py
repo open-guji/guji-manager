@@ -1034,10 +1034,15 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         il = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.OUTER_INK_PAGES", "value": len(tiers["A"]), "n": oc, "window": window, "unit": "pages", "src": src,
               "quality": "UNCERTAIN" if oc < 20 else "GOOD",
               "detail": {"A": [f"{x['页']}{x['缘']}" for x in oip if x["档"] == "A"][:30], "B": tiers["B"][:30], "B_n": len(tiers["B"]), "C_n": len(tiers["C"])}}
-    # 超宽窗（只读提示，不要原图）：汉书、史記宽窄列本来不齐，按 skip_books 整册不发；没有 border_detect＝MISSING，不写 0
+    # 超宽窗（只读提示，不要原图）：汉书、史記宽窄列本来不齐，按书性质 layout.col_width_uneven 整册不发；没有 border_detect＝MISSING，不写 0
     wcfg = load_thresholds().get("wide_window") or {}
     ww_lines: list[dict] = []
-    if book_id not in (wcfg.get("skip_books") or []):
+    try:
+        from . import book_policy
+        _skip_ww = bool(book_policy.behavior(book_id)["col_leak.wide_window_skip"])
+    except (OSError, ValueError):
+        _skip_ww = False
+    if not _skip_ww:
         wwp = res.get("wide_window_pages", [])
         wwn = res.get("wide_window_checked", 0)
         if n == 0 or wwn == 0:

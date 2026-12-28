@@ -134,6 +134,98 @@
    },
    "source": "殿本写库锁：脚本不自动写这类书的待审清单，只出计划",
    "since": "2026-12-27"
+  },
+  {
+   "id": "R-seg-selfcheck-wenyuange",
+   "when": {
+    "set.group": "wenyuange"
+   },
+   "then": {
+    "seg_selfcheck.clip_edge_ink": 0.2,
+    "seg_selfcheck.frame": false
+   },
+   "source": "文淵閣本写本：长笔伸出格，列端边线压墨阈 0.2、不查带框（史記 SJ 11-05 定 0.2；Agent 12-15 其余写本册同口径）。原 seg_defect.SELFCHECK_BOOKS",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-seg-selfcheck-wuyingdian",
+   "when": {
+    "set.group": "wuyingdian"
+   },
+   "then": {
+    "seg_selfcheck.clip_edge_ink": 0.0,
+    "seg_selfcheck.frame": true
+   },
+   "source": "武英殿刻本：列端不看边线压墨（0.0）、查带框（只在殿本尺子上量过）。原 seg_defect.SELFCHECK_BOOKS 殿本、康熙",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-wide-window-skip",
+   "when": {
+    "layout.col_width_uneven": "是"
+   },
+   "then": {
+    "col_leak.wide_window_skip": true
+   },
+   "source": "CV1 12-24：列本来宽窄不齐的书，超宽窗只读提示整册不报（原 skip_books）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-swap-keep-text",
+   "when": {
+    "swap.keep_text": "是"
+   },
+   "then": {
+    "swap.keep_text": true
+   },
+   "source": "总管 12-22：换包书文有字就不改（原 swap/booktext.py KEEP_TEXT_BOOKS）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-write-lock-doc",
+   "when": {
+    "write.lock_doc": "*"
+   },
+   "then": {
+    "write.lock_doc": "{value}"
+   },
+   "source": "写库前读 ai-team 写库锁文件（原 write_lock.py LOCKS）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-doctor-datadir-strict",
+   "when": {
+    "write.lock": "人工写库锁"
+   },
+   "then": {
+    "doctor.datadir_strict": true
+   },
+   "source": "swap doctor 数据目录有问题时，人工写库锁的书（殿本，唯一写库方 ZM）报错而非警告（原 swap/doctor.py 写死殿本）",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-seg-hint-block",
+   "when": {
+    "seg.hint_flags": "BLOCK"
+   },
+   "then": {
+    "seg.hint_flags": [
+     "BLOCK"
+    ]
+   },
+   "source": "seg_check 书级只当提示的旗（原 seg_check.BOOK_HINT_FLAGS，A22 11-14）；工作区 workspace.yaml seg_check.hint_flags 仍优先",
+   "since": "2026-12-28"
+  },
+  {
+   "id": "R-wenyi-registry-name",
+   "when": {
+    "wenyi.registry_name": "*"
+   },
+   "then": {
+    "wenyi.book_name": "{value}"
+   },
+   "source": "文意混用字组按书名取 cv 登记表书层（原 collect.WENYI_BOOK_NAMES）",
+   "since": "2026-12-28"
   }
  ],
  "disabled_rules": [

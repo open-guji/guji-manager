@@ -61,47 +61,8 @@ def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
     ``pr`` 就是那条有字的行，不走这里（照常落）。收单、land-web、换包、每日漏落检查同一口径。"""
     return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
+from .card_state import _vnorm, _cell_norm, open_cards, _d1, q, chunks, ws_of  # noqa: E402,F401  下沉到 card_state，这里保留旧名
 GUJI = [os.environ.get("GUJI_BIN", "guji")]
-
-
-def _vnorm(vol) -> str:
-    return str(vol or "").lstrip("0") or "0"
-
-
-def _cell_norm(a) -> str:
-    a = str(a or "").strip()
-    return a.split(":", 1)[1] if a.count(":") == 3 else a
-
-
-def open_cards(db, ws: str, us, cells=None) -> dict[tuple[str, int], dict]:
-    """格上开着的待审卡 → {(册, u): {at, since, id}}（pending_live state=open，小表；按 u 分批）。卡「最后动作时间」＝max(at, recheck_since)：
-    pending add 会把旧卡同 id 重开、src 不变，所以按最后动作（重开）时间判，不看建卡时间或来源（QTW 12-24）。"""
-    out: dict = {}
-    want = sorted({int(u) for u in us if u is not None})
-    for ch in chunks(want, 500):
-        for r in q(db, "SELECT item_id, vol, u, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' "
-                       "AND u IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
-            if r.get("u") is None:
-                continue
-            k = (_vnorm(r["vol"]), int(r["u"]))
-            t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
-            if k not in out or t > out[k]["t"]:
-                out[k] = {"t": t, "id": r["item_id"]}
-    # u 为空的开着的卡（QTW 12-25 全唐文 049 22:9:4：开卡时本机没拉账，没盖上 u）：按 (册, 格址) 也认，键为 (册, "a:列:格")
-    want_cells: dict[str, set] = {}
-    for vol, a in (cells or ()):
-        want_cells.setdefault(_vnorm(vol), set()).add(_cell_norm(a))
-    for vol, cs in want_cells.items():
-        for ch in chunks(sorted(cs), 400):
-            for r in q(db, "SELECT item_id, vol, cell, at, recheck_since FROM pending_live WHERE ws = ? AND state = 'open' AND u IS NULL "
-                           "AND cell IN (SELECT value FROM json_each(?))", [ws, json.dumps(ch)]):
-                if _vnorm(r["vol"]) != vol:
-                    continue
-                k = (vol, _cell_norm(r["cell"]))
-                t = max(str(r.get("at") or ""), str(r.get("recheck_since") or ""))
-                if k not in out or t > out[k]["t"]:
-                    out[k] = {"t": t, "id": r["item_id"]}
-    return out
 
 
 def card_blocks_ai(card: dict | None, ai_iso: str | None) -> str | None:
@@ -136,22 +97,6 @@ OWNER_COND = "level = 'human'"          # 本人人裁（不含读者被 editor 
 
 
 # ── 中心库读 ────────────────────────────────────────────────────────────────────
-
-def _d1():
-    from .datastore.d1conn import HttpBackend
-    return HttpBackend()
-
-
-def q(db, sql: str, params=()) -> list[dict]:
-    cols, rows = db.read(sql, list(params))
-    return [dict(zip(cols, r)) for r in rows]
-
-
-def chunks(xs, n=90):
-    xs = list(xs)
-    for i in range(0, len(xs), n):
-        yield xs[i:i + n]
-
 
 def book_names(db, ws: str) -> list[str]:
     """工作区的册名（``books/<册>.yaml``）。"""
@@ -456,12 +401,6 @@ human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
 # ── 读票、分流 ──────────────────────────────────────────────────────────────────
 
 from .textid import WS_ALIAS  # noqa: E402,F401  旧工作区名 → 书 ID（共用，见 textid）
-
-
-def ws_of(db, text_id: str) -> str:
-    if q(db, "SELECT ws FROM workspaces WHERE ws = ?", [text_id]):
-        return text_id
-    return WS_ALIAS.get(text_id, text_id)
 
 
 def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> list[dict]:
@@ -1121,6 +1060,9 @@ def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
     have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}
     _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
+    # 12-28：记下「中心库登记了哪些码位表」，之后 charnorm.required_norm 对不上就停（原先读不到＝悄悄逐字面比）
+    from .charnorm import NORM_MARKER
+    (data / NORM_MARKER).write_text(json.dumps({"expected": sorted(p for p in have if p.endswith("codepoints.yaml") or p.endswith("book_defaults.yaml"))}), encoding="utf-8")
     return data
 
 
@@ -1509,8 +1451,18 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     _filtered = _n0 - len(votes)
     ws_dir = root / "ws" / ws
     data = skeleton(ws, ws_dir, db)         # 只拉 books/ 与码位表（约 2 秒）：归一比字、推事件都要
-    from .charnorm import codepoints_of, load_norm
+    from .charnorm import NormMissing, required_norm
     _norm: dict = {}
+    # 12-28：该有归一表读不到的册整册停（票留着、报「缺」），不退成逐字面比（只差码位的格会被当成不同字误落／漏落）
+    norm_missing: dict = {}
+    for _vv in sorted({v["_vol"] for v in votes if v.get("_vol")}):
+        try:
+            _norm[_vv] = required_norm(data, _vv).same
+        except NormMissing as _e:
+            norm_missing[_vv] = str(_e)[:200]
+    if norm_missing:
+        print(f"[land-web] 缺归一表，这些册本趟不落：{', '.join(sorted(norm_missing))}（{next(iter(norm_missing.values()))}）", flush=True)
+        votes = [v for v in votes if v.get("_vol") not in norm_missing]
 
     _tnorm: dict = {}
 
@@ -1532,10 +1484,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
 
     def same(vol, p_, q_):
         if vol not in _norm:
-            try:
-                _norm[vol] = load_norm(None, codepoints_of(data, vol)).same
-            except BaseException:  # noqa: BLE001
-                _norm[vol] = lambda a_, b_: a_ == b_
+            _norm[vol] = required_norm(data, vol).same        # 缺会抛 NormMissing（上面已按册预检，漏网的这里也停，不退字面比）
         return _norm[vol](p_, q_)
     from .codepoint_canon import canon_release          # 12-22 GM3：AI 级事件票落字前按本书码位表落规范字（人裁/表外/暂不归一/拆判字组不动）
     for v in votes:
@@ -2024,6 +1973,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
            "events_new": sum(1 for v in ready if not v.get("_no_event")),
            "change_text": sum(len(x) for x in plan.values()), "vols_changed": sorted(plan),
            "slow": dict(slow), "skipped": dict(skipped), "plan": {k: [list(x) for x in v] for k, v in plan.items()}, "times": T}
+    res["norm_missing"] = norm_missing
     res["page_gate"] = {"held": {f"{k[0]}:{k[1]}": n for k, n in sorted(gate_held.items())}, "held_votes": sum(gate_held.values()),
                         "bad_pages": {vol: {pg: o["n"] for pg, o in sorted(b[0].items())} for vol, b in gate_all.items() if b[0]},
                         "vol_skipped": gate_report, "owner_votes_held": [list(x) for x in gate_user]}
@@ -2173,11 +2123,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
             os.environ["GUJI_WORKSPACE"] = str(ws_dir)
             hm = load_human(vol)
             center = center_human_cells(data, vol)
-            from .charnorm import codepoints_of, load_norm
-            try:
-                same_ = load_norm(None, codepoints_of(data, vol)).same
-            except Exception:  # noqa: BLE001
-                same_ = None
+            from .charnorm import required_norm
+            same_ = required_norm(data, vol).same             # 缺归一表抛 NormMissing，不退字面比（该册已在上面预检）
             fu = human_u_follow(data, vol, json.loads((wt / bt_dir(text_id) / f"{stems[vol]}.char.json").read_text(encoding="utf-8")), same_)
             eff = None if hm is None else {**hm, **{a: c for a, c in fu["follow"].items() if a not in hm}}     # 按格号读到的 ∪ 按 u 跟上的
             miss_cells = [k for k, _ in fu["no_u"] if hm is not None and k.split(":", 1)[1] not in hm]

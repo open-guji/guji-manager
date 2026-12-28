@@ -117,8 +117,10 @@ def orphan_cells(cur, ws: str, rows: list[dict]) -> list[dict]:
         valid: dict[int, set[str]] = {}
         for i in range(0, len(us), 100):
             part = us[i:i + 100]
-            cur.execute(f"SELECT u, id FROM text_decision WHERE ws = %s AND book = %s AND kind = 'confirm' AND level IN ('human', 'ai') "
-                        f"AND u IN ({', '.join(['%s'] * len(part))})", [ws, book, *part])
+            from ..volkey import spellings          # 册名写法不一（01／001）的旧行也算这册（12-28）
+            _bk = spellings(book)
+            cur.execute(f"SELECT u, id FROM text_decision WHERE ws = %s AND book IN ({', '.join(['%s'] * len(_bk))}) AND kind = 'confirm' "
+                        f"AND level IN ('human', 'ai') AND u IN ({', '.join(['%s'] * len(part))})", [ws, *_bk, *part])
             for u, i_ in cur.fetchall():
                 valid.setdefault(int(u), set()).add(str(i_).removesuffix("~u"))
         for c in cs:

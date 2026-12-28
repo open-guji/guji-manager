@@ -18,7 +18,6 @@
   "pending_doc.py": 2,
   "pending_stats.py": 1,
   "recut_precheck.py": 1,
-  "review/seg_defect.py": 12,
   "seg_check.py": 1,
   "swap/__init__.py": 1,
   "swap/booktext.py": 1,

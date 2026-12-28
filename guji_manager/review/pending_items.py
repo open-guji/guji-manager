@@ -274,10 +274,10 @@ def set_answer_source(fn) -> None:
 
 
 def _central_answers(data_dir: Path, text_id: str, chapter: str, us: list[int]) -> dict:
-    from .._cv import central_marker
+    from .._cv import central_marker, workspace_root
     from ..char_track import _http_query
-    from .answers import answers_by_u, answered
-    wsid = str((central_marker(data_dir) or {}).get("ws") or "")
+    from .answers import answers_by_u, answered, central_wsid
+    wsid = central_wsid(data_dir, marker=central_marker, root_fn=workspace_root)
     if not wsid:
         raise RuntimeError("认不出中心库工作区")
     got = answers_by_u(wsid, chapter, us, lambda sql: _http_query(sql, []))

@@ -232,3 +232,38 @@ def test_orphan_superseded_tie_copies_ok_when_one_copy_carries_it():
     assert DC.orphan_superseded(ok, w) == []
     allbad = [mk("x", DC.SUPERSEDED), mk("x~q", DC.SUPERSEDED), mk("x~q~r", DC.SUPERSEDED)]
     assert [b["id"] for b in DC.orphan_superseded(allbad, w)] == ["x", "x~q", "x~q~r"]
+
+
+def test_required_norm_missing_table_stops_not_literal(tmp_path):
+    """12-28：中心库登记了码位表而本机缺 → NormMissing，不退字面比；没登记（书本来没配）→ 空表字面比。"""
+    import json as _j
+    import pytest
+    from guji_manager.charnorm import NormMissing, required_norm, NORM_MARKER
+    d = tmp_path / "data"
+    (d / "config").mkdir(parents=True)
+    (d / NORM_MARKER).write_text(_j.dumps({"expected": ["config/codepoints.yaml"]}), encoding="utf-8")
+    with pytest.raises(NormMissing):
+        required_norm(d, "01")
+    (d / "config" / "codepoints.yaml").write_text("codepoints:\n  刪: 删\n", encoding="utf-8")
+    assert required_norm(d, "01").same("刪", "删")
+    (d / NORM_MARKER).write_text(_j.dumps({"expected": []}), encoding="utf-8")
+    (d / "config" / "codepoints.yaml").unlink()
+    n = required_norm(d, "01")                       # 书本来就没配表：空表，逐字面比是对的
+    assert n.same("甲", "甲") and not n.same("刪", "删")
+
+
+def test_sweep_skips_vol_when_norm_missing(monkeypatch):
+    from guji_manager.charnorm import NormMissing
+    from guji_manager import land_web as LW
+    monkeypatch.setattr(LW, "_d1", lambda: None)
+    monkeypatch.setattr(LW, "ws_of", lambda db, t: "wsX")
+
+    class Bk:
+        names = ["02"]
+        norm_missing = {}
+        def text_version(self, v): return "0.1"
+        def same(self, v): raise NormMissing("缺 config/codepoints.yaml")
+        def lookup(self, v, u): return {"c": "删"}
+    monkeypatch.setattr(DC, "to_land_rows", lambda *a, **k: [{"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "刪", "level": "human"}])
+    out = DC.sweep("t", book=Bk(), client=object())
+    assert "02" in out["norm_missing"] and not out["marked"]

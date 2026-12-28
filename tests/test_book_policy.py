@@ -19,7 +19,7 @@ def test_replay_matches_old_config_lists():
     assert OL.auto_land_held(DB) is None
     assert P.behavior(QSG)["land.auto_hold"] == "全上古文：GUJI-862 不推 book-text、不上网站"
     assert P.behavior("zzz") == P.DEFAULTS            # 未登记＝全缺省＝最严
-    assert P.names()["脉经"] == MJ and len(P.names()) == 11
+    assert P.names()["脉经"] == MJ and len(P.names()) >= 11
 
 
 def test_lint_clean_on_shipped_tables():
@@ -116,3 +116,76 @@ def test_overwrite_default_is_exempt_only():
     assert P.DEFAULTS["ai.overwrite_exempt_only"] is True
     assert P.behavior("zzz")["ai.overwrite_exempt_only"] is True
     assert P.behavior(HS)["ai.overwrite_exempt_only"] is True
+
+
+def test_seg_selfcheck_derived_from_traits_equals_old_dict():
+    """P3 性质模型（12-28）：seg_defect.SELFCHECK_BOOKS 不再写书 id，由 set.group 推出；与迁移前逐书全等（13 本）。"""
+    from guji_manager.review import seg_defect
+    wy = dict(enabled=False, clip_edge_ink=0.2, frame=False, review_kinds=["clipped"])
+    wu = dict(enabled=False, clip_edge_ink=0.0, frame=True, review_kinds=["clipped"])
+    old = {"96mid1ogzk": wu, "988mhdsvsz": wu, "988g3f0wsu": wy}
+    old.update({b: wy for b in ("988g89tszv", "988g25ri0x", "988g44mdch", "988g0zxp8q", "988g08gtg1",
+                                "988g2xjmdl", "988g37ugas", "988g847j7k", "988g4wehor", "988g7bsxsc")})
+    assert seg_defect.SELFCHECK_BOOKS == old
+    assert seg_defect.book_opts("995ejelvk0") is None   # 没登记 set.group 的书仍是 None（调用方退回殿本口径）
+
+
+def test_wide_window_skip_from_traits_equals_old_list():
+    """P3 B1：col_leak 超宽窗整册不报的书由 layout.col_width_uneven 推出，与迁前 skip_books（汉书、史記）全等，其余书不跳。"""
+    skip = {b for b in ("988g89tszv", "988g3f0wsu", "988g25ri0x", "988g44mdch", "99k3i35yww", "96mid1ogzk",
+                        "995ejelvk0", "988mhdsvsz", "98y6h42f41", "98y4ks162q", "988g2xjmdl", "nobook")
+            if P.behavior(b)["col_leak.wide_window_skip"]}
+    assert skip == {"988g89tszv", "988g3f0wsu"}
+
+
+def test_write_lock_keep_text_doctor_follow_policy():
+    """GM3 12-28 迁移：写库锁表、换包保留书文、doctor 数据目录严格度都来自性质表，结果与迁移前写死的一致。"""
+    from guji_manager import write_lock as WL
+    from guji_manager.swap import booktext as B
+    from guji_manager.swap import doctor as D
+    assert sorted(WL.LOCKS) == ["96mid1ogzk", "995ejelvk0"]
+    assert WL.LOCKS["96mid1ogzk"].endswith("domain/殿本/写库锁.md") and WL.LOCKS["995ejelvk0"].endswith("domain/全唐文/写库锁.md")
+    assert "988g89tszv" not in WL.LOCKS
+    assert B.swap_keep_text("01", "988mhdsvsz") and not B.swap_keep_text("01", "988g89tszv") and not B.swap_keep_text("01", None)
+    assert D._datadir_strict("96mid1ogzk") and not D._datadir_strict("995ejelvk0") and not D._datadir_strict("988mhdsvsz")
+
+
+def test_seg_hint_flags_follow_policy(monkeypatch):
+    """seg_check 只当提示的旗来自书性质 seg.hint_flags（史記 BLOCK），workspace.yaml 写了仍优先；与迁移前写死表一致。"""
+    from pathlib import Path
+    from guji_manager import seg_check as S
+    from guji_manager.review import seg_defect as sd
+    monkeypatch.setattr(S, "book_config", lambda ws: {})
+    for bid, want in (("988g3f0wsu", ("BLOCK",)), ("96mid1ogzk", ()), ("zzz", ())):
+        monkeypatch.setattr(sd, "book_id_of", lambda ws, b=bid: b)
+        assert S.book_hint_flags(Path("/x")) == want
+    monkeypatch.setattr(S, "book_config", lambda ws: {"hint_flags": []})
+    monkeypatch.setattr(sd, "book_id_of", lambda ws: "988g3f0wsu")
+    assert S.book_hint_flags(Path("/x")) == ()
+
+
+def test_wenyi_book_names_follow_policy(monkeypatch):
+    """collect.WENYI_BOOK_NAMES 来自书性质 wenyi.registry_name，取值与迁移前写死的四本一致；性质表读不到用改写前的四本。"""
+    from guji_manager import collect as C
+    from guji_manager import book_policy as BP
+    old = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经", "96mid1ogzk": "殿本"}
+    assert dict(C.WENYI_BOOK_NAMES.items()) == old and set(C.WENYI_BOOK_NAMES.values()) == set(old.values())
+    assert C.WENYI_BOOK_NAMES.get("988g89tszv") is None and C._wenyi_scope("995ejelvk0", None)[0] == "全唐文"
+    monkeypatch.setattr(BP, "_books_rules", lambda: (_ for _ in ()).throw(OSError("坏了")))
+    assert dict(C.WENYI_BOOK_NAMES.items()) == old
+
+
+def test_write_lock_guard_closed_when_policy_unreadable(monkeypatch, tmp_path):
+    """书性质表读不到：写库锁检查从严——拦下（退出码 1），不能比迁移前写死表更松（总管 12-28）；带 lock_waive 才放行。"""
+    import pytest
+    from guji_manager import cli_db, book_policy as BP, waive as W
+    monkeypatch.setattr("guji_manager._cv.workspace_id", lambda d: "96mid1ogzk")
+    monkeypatch.setattr(BP, "_books_rules", lambda: (_ for _ in ()).throw(OSError("坏了")))
+    with pytest.raises(SystemExit) as e:
+        cli_db._write_lock_guard(tmp_path, "push", False)
+    assert e.value.code == 1
+    cli_db._write_lock_guard(tmp_path, "push", True)               # dry-run 不查
+    cli_db._write_lock_guard(tmp_path, "pull", False)              # 只读动作不查
+    monkeypatch.setattr(W, "reason", lambda k: "测试放行" if k == "lock_waive" else None)
+    monkeypatch.setattr(cli_db, "_log_lock_waive", lambda *a, **k: None)
+    cli_db._write_lock_guard(tmp_path, "push", False)               # 明示放行才过

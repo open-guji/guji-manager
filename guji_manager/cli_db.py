@@ -387,7 +387,18 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
         from . import write_lock as WL
         from ._cv import workspace_id
         wid = workspace_id(ws_dir)
-        if wid not in WL.LOCKS:
+        try:
+            _has_lock = wid in WL.LOCKS
+        except (OSError, ValueError) as e:      # 书性质表读不到：不知道这本书有没有写库锁→从严（原写死表下殿本、全唐文会拦；迁移不能让它变成不拦，总管 12-28）
+            _w = _waive.reason("lock_waive")
+            if _w:
+                _log_lock_waive(wid, action, _w, f"书性质表读不到（{type(e).__name__}），写库锁无法判断")
+                print(f"⚠️  书性质表读不到（{type(e).__name__}），写库锁无法判断；已放行（理由：{_w}）", file=sys.stderr)
+                return
+            print(f"✗ 书性质表读不到（{type(e).__name__}: {str(e)[:80]}），不知道这本书有没有写库锁，按已锁处理、本次 db {action} 不写中心库。"
+                  f"装好 manager 包（config/book_traits.json）后重跑；确需越过：--waive lock_waive=理由 --ticket 号。", file=sys.stderr)
+            raise SystemExit(1)
+        if not _has_lock:
             return
         text, err = WL.fetch_lock(wid)
         if text is None:

@@ -433,12 +433,14 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
     new_cord = B._load(export / f"{ch}.cord.json")
     new_c = copy.deepcopy(new)
     hum = human if human is not None else (B.load_human(book) or {})
-    from .charnorm import codepoints_of, load_norm
+    from .charnorm import load_norm, required_norm
     from .datastore.workcopy import data_dir
     try:
-        extra = codepoints_of(data_dir(ws), book)          # 同 remap_in_repo：直接读数据目录的码位表，别退成字面比
+        _dd = data_dir(ws)
     except SystemExit:
-        extra = {}
+        _dd = None
+    # 12-28：该有的码位表读不到抛 NormMissing（不退字面比）；没有数据目录＝没有表可读才空
+    extra = required_norm(_dd, book).map if _dd is not None else {}
     norm = load_norm(book, extra)
     same = norm.same
     edits = (_show_dev(src, f"{rel}/{ch}.char-edits.json") or {}).get("edits") or []

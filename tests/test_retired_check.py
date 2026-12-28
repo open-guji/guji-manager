@@ -120,6 +120,7 @@ def test_cv_head_ok_only_when_seed_matches(tmp_path, monkeypatch):
     (repo / "f").write_text("1"); g("add", "f"); g("commit", "-qm", "one"); one = g("rev-parse", "HEAD")
     (repo / "f").write_text("2"); g("commit", "-qam", "two")
     monkeypatch.setattr(R, "SEED", repo)
+    monkeypatch.setattr(R, "_seed", lambda: repo)
     j = _bare_job(monkeypatch)
     j.dry, j.spec = False, {"cv": one}
     assert not j._cv_head_ok()                  # 种子仓被快进到 two：不能跳过准备
@@ -127,6 +128,7 @@ def test_cv_head_ok_only_when_seed_matches(tmp_path, monkeypatch):
     g("checkout", "-q", one)
     assert j._cv_head_ok()                      # 对上了：可以跳
     monkeypatch.setattr(R, "SEED", tmp_path / "none")
+    monkeypatch.setattr(R, "_seed", lambda: tmp_path / "none")
     assert not j._cv_head_ok()                  # 读不出 HEAD：当作不一致
 
 

@@ -13,8 +13,38 @@ import re
 import subprocess
 from zoneinfo import ZoneInfo
 
-LOCKS = {"96mid1ogzk": "repos/open-guji-core/ai-team/contents/domain/殿本/写库锁.md",
-         "995ejelvk0": "repos/open-guji-core/ai-team/contents/domain/全唐文/写库锁.md"}
+class _Locks:
+    """book id → 写库锁文件路径（ai-team 仓内）：来自书性质 ``write.lock_doc``（行为 write.lock_doc），不再写死书 id（GM3 12-28）。
+    每次现读性质表（有缓存）；性质表读不到抛 OSError／ValueError，由调用方按各自的失败口径处理（写库前检查读不到＝提醒不拦）。"""
+
+    @staticmethod
+    def _map() -> dict:
+        from . import book_policy as _bp
+        return {b: _bp.behavior(b)["write.lock_doc"] for b in _bp.books_where("write.lock_doc")}
+
+    def __contains__(self, k) -> bool:
+        return k in self._map()
+
+    def __getitem__(self, k) -> str:
+        return self._map()[k]
+
+    def __iter__(self):
+        return iter(self._map())
+
+    def __len__(self) -> int:
+        return len(self._map())
+
+    def keys(self):
+        return self._map().keys()
+
+    def items(self):
+        return self._map().items()
+
+    def get(self, k, default=None):
+        return self._map().get(k, default)
+
+
+LOCKS = _Locks()
 
 
 def fetch_lock(book: str) -> tuple[str | None, str]:

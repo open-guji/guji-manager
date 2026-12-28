@@ -57,6 +57,39 @@ _NO_BOOK_YAML = re.compile(r"/books/([^/'\s]+)\.yaml'?: No such file")
 _TOKEN_RE = re.compile(r"(TOKEN|SECRET|KEY|PASS|DSN)[A-Z_]*=\S+|postgres(ql)?://\S+|Bearer \S+", re.I)
 
 
+_venv_cv_cache: dict[tuple, Path | None] = {}
+
+
+def _venv_cv_root() -> Path | None:
+    """管线 venv（跑 guji 命令、语料校验的那个 python）实际 import 的 cv 检出；问不出（没装 cv、不是 git 仓）返回 None。
+
+    不能用 RUNNER_ROOT：runner 进程自己的 python 可能不是管线 venv（12-28 cc-C-17：runner 报的 cv 是 open-guji-cv 的 9b37d570，
+    管线 venv 指的却是 /opt/guji-cv-seed）。cc-C-9 的管线 venv 装了 /home/user/open-guji-cv，只切种子仓，管线和语料校验读的
+    仍是 dev（#32297、#32215）。"""
+    key = (str(VENV),)
+    if key not in _venv_cv_cache:
+        root = None
+        try:
+            out = subprocess.run([str(VENV / "bin" / "python"), "-I", "-c",
+                                  "import importlib.util as u;print(u.find_spec('open_guji_cv').origin)"],
+                                 capture_output=True, text=True, timeout=60).stdout.strip()
+            cand = Path(out).resolve().parents[1] if out else None
+            if cand and (cand / ".git").exists():
+                root = cand
+        except (OSError, subprocess.SubprocessError, IndexError, AttributeError):
+            pass
+        _venv_cv_cache[key] = root
+    return _venv_cv_cache[key]
+
+
+def _seed() -> Path:
+    """切 cv、核对、准备脚本用的 cv 检出：GUJI_JOBS_SEED 显式设了听它的，否则是管线 venv 实际 import 的那份，
+    再问不出才退回 SEED（退回和显式设值与 venv 实际用的不同，都由 Job.verify_cv 报 warn／停）。"""
+    if os.environ.get("GUJI_JOBS_SEED"):
+        return SEED
+    return _venv_cv_root() or SEED
+
+
 def _ws_remote_head(ws_repo: str) -> str | None:
     """书仓 origin/main 的当前提交（ls-remote，不下载）。取不到返回 None：这种情况不复用旧准备，照常跑准备脚本去同步。"""
     try:
@@ -428,6 +461,7 @@ class Job:
             e["GUJI_DATA_TOKEN"] = tok
         if self.ws:
             e["GUJI_WORKSPACE"] = self.ws
+        e["GUJI_JOBS_SEED"] = str(_seed())      # 准备脚本的 SEED 与跑管线用的是同一份 cv
         if self.prep_override:            # 准备时的改值：本会话所有 guji 命令都按它读册配置（不改册 yaml）
             e["GUJI_BOOK_OVERRIDE"] = json.dumps(self.prep_override, ensure_ascii=False)
         if self.spec.get("no_reuse"):
@@ -800,20 +834,20 @@ class Job:
     def checkout(self) -> None:
         cv = self.spec["cv"]
         try:
-            self.sh(["git", "-C", str(SEED), "fetch", "-q", "--tags", "origin", cv], outcome="failed")
+            self.sh(["git", "-C", str(_seed()), "fetch", "-q", "--tags", "origin", cv], outcome="failed")
         except StageError as e:
             e.env = True
             raise
         if self.dry:
-            self.sh(["git", "-C", str(SEED), "checkout", "-q", cv], outcome="failed")
+            self.sh(["git", "-C", str(_seed()), "checkout", "-q", cv], outcome="failed")
             return
         # 未跟踪文件挡路（如 R2 取回的 models/ 被要切的版本跟踪）：只备份、移走报出的那几个再切，备份路径进日志
         if self.cancel.is_set():
             raise Cancelled()
-        self._w(f"$ safe_checkout {SEED} {cv}")
+        self._w(f"$ safe_checkout {_seed()} {cv}")
         try:
-            SC.clean_tracked(SEED, say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
-            SC.checkout(SEED, cv, say=lambda m: self.ev(m[:500]))
+            SC.clean_tracked(_seed(), say=lambda m: self.ev(m[:500], level="warn"))   # 上次切到一半留下的改动（12-17）
+            SC.checkout(_seed(), cv, say=lambda m: self.ev(m[:500]))
         except SC.CheckoutError as e:
             raise StageError("failed", f"git checkout {cv} 失败：{redact(str(e))[-500:]}") from None
 
@@ -823,8 +857,8 @@ class Job:
         verify_cv 照旧把关。读不出 HEAD 当作不一致。"""
         if self.dry or not self.spec.get("cv"):
             return True
-        head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        head = subprocess.run(["git", "-C", str(_seed()), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        want = _resolve_commit(_seed(), str(self.spec["cv"]))
         if head and head == want:
             return True
         self.ev(f"cv 种子仓现在在 {(head or '?')[:12]}，单要 {want[:12]}（备过之后被动过，多半是自更新快进或机器重启）：不跳过准备，走完整准备",
@@ -834,8 +868,16 @@ class Job:
     def verify_cv(self) -> None:
         if self.dry:
             return
-        head = subprocess.run(["git", "-C", str(SEED), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        want = _resolve_commit(SEED, str(self.spec["cv"]))
+        head = subprocess.run(["git", "-C", str(_seed()), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        want = _resolve_commit(_seed(), str(self.spec["cv"]))
+        used = _venv_cv_root()
+        if used is None:
+            self.ev(f"管线 venv 实际用的 cv 目录问不出，按 {_seed()} 核对（不保证是管线真用的那份）", level="warn")
+        elif used.resolve() != _seed().resolve():
+            ghead = subprocess.run(["git", "-C", str(used), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            raise StageError("failed", f"管线 venv 实际用的 cv 目录 {used}（{ghead[:12]}）不是切版本的 {_seed()}（{head[:12]}）："
+                                       f"单要 {want[:12]}。装机装错目录，按重建处理；GUJI_JOBS_SEED 别另设",
+                             env=True)
         if head != want:
             raise StageError("failed", f"cv 没切对：要 {want[:12]}，装的是 {head[:12]}")
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
