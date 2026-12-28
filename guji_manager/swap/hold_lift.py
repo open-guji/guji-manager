@@ -95,8 +95,26 @@ def _c1_c4(vol: str, ws: str, now: datetime) -> tuple[list[str], list[str]]:
     return miss1, miss4
 
 
-def _na_123(vol: str) -> str | None:
-    """第 1–3 条不适用的判定（总管 12-28）：排除名单文件和排除表都读到了、且本册没有任何相关行 → 返回说明；读不到不算没有 → None。"""
+def _real_text_cells(text_id: str, vol: str) -> set[str] | None:
+    """现行书文（GUJI_BOOK_TEXT 检出）本册里是真字的格 {页:列:格}；读不到 → None（不当没有）。"""
+    import os
+    root = os.environ.get("GUJI_BOOK_TEXT")
+    if not root or len(text_id) < 3:
+        return None
+    for nm in dict.fromkeys([vol, str(vol).zfill(2), str(vol).zfill(3), str(int(vol)) if str(vol).isdigit() else vol]):
+        f = Path(root) / "Book" / text_id[-3] / text_id[-2] / text_id[-1] / text_id / "default" / f"{nm}.char.json"
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        return {str(x.get("a")) for pg in d.get("pages", []) for c in pg.get("columns", []) for x in c.get("cells", [])
+                if x.get("c") not in (None, "", "□", "〓", "▣") and x.get("fig") is None and x.get("unk") is None}
+    return None
+
+
+def _na_123(text_id: str, vol: str) -> str | None:
+    """第 1–3 条不适用的判定（总管 12-28）：排除名单文件、排除表、本册书文都读到了，且排除表里**任何原因**的行都没有落在书文现字是真字的格上
+    （后汉书 142 格版心列原因是 not_text、书文却是真字，照排除名单换会全变 □，所以不能只看 figure 行）→ 返回说明；读不到不算没有 → None。"""
     try:
         from .._cv import default_path, load_exclusions
         ex = Path(default_path())
@@ -106,10 +124,19 @@ def _na_123(vol: str) -> str | None:
         want = int(vol)
         if not isinstance(rows, dict):
             return None
-        n = sum(1 for k in rows if _vol_of(str(k).removeprefix("v2:")) == want)
+        real = _real_text_cells(text_id, vol)
+        if real is None:
+            return None
+        n = 0
+        for k in rows:
+            ks = str(k).removeprefix("v2:")
+            if _vol_of(ks) != want:
+                continue
+            if ks.split(":", 1)[-1] in real:        # 键 vol05:148:2:14 → 148:2:14
+                n += 1
     except Exception:  # noqa: BLE001
         return None
-    return f"排除表（{ex.name}）已读到、本册 {vol} 没有任何排除行" if n == 0 else None
+    return f"排除表（{ex.name}）和本册书文都已读到，没有任何原因的排除行落在书文真字上" if n == 0 else None
 
 
 def _same(recorded: str, current: str, cfg: dict) -> bool:
@@ -122,7 +149,7 @@ def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, 
     now = now or datetime.now(timezone.utc)
     cfg = cfg if cfg is not None else _cfg()
     miss: list[str] = []
-    na = _na_123(vol)
+    na = _na_123(text_id, vol)
     if na:
         import sys
         print(f"ⓘ 换包暂缓解除前提：第 1–3 条不适用（{na}）", file=sys.stderr)

@@ -68,3 +68,16 @@ def test_char_to_blank():
     rows = B.cell_table_by_u(old, new)
     assert B.char_to_blank(rows, old, new) == ["5:1:1「日」→5:1:1「□」", "5:1:3「星」→5:1:3「〓」"]
     assert B.char_to_blank(rows, old, new, {"5:1:1": "日"}) == ["5:1:3「星」→5:1:3「〓」"]
+
+
+def test_char_to_blank_catches_banxin_columns_142():
+    """兜底（总管 12-28）：后汉书 142 格版心列（排除原因 not_text，书文现字是真字），换包若照排除名单处理会全变 □——
+    char_to_blank 不看排除原因，逐格列出，进孤儿格清单、要逐格 swap_delete_ok 才放；人裁／手改保护格不算。"""
+    from guji_manager.swap import booktext as B
+    n = 142
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": f"1:1:{i}", "c": "版"} for i in range(1, n + 1)]}]}]}
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": f"1:1:{i}", "c": "□"} for i in range(1, n + 1)]}]}]}
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同"} for i in range(1, n + 1)]
+    got = B.char_to_blank(rows, old, new)
+    assert len(got) == n
+    assert len(B.char_to_blank(rows, old, new, {"1:1:1": "版"})) == n - 1

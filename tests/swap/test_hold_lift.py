@@ -97,14 +97,31 @@ def test_min_cv_empty_is_missing_not_unlimited(tmp_path, monkeypatch, real):
     assert any(x.startswith("②min_cv") or x.startswith("②换包用的 cv") for x in m), m
 
 
-def test_not_applicable_when_table_read_and_no_rows(tmp_path, monkeypatch, real, capsys):
+def _bt(tmp_path, cells):
+    """造 book-text：Book/b/a/b/<id>/default/01.char.json（id=988gtestab 倒数三位 t,a,b）。"""
+    d = tmp_path / "bt" / "Book" / "t" / "a" / "b" / "988gtestab" / "default"
+    d.mkdir(parents=True)
+    (d / "01.char.json").write_text(json.dumps({"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": c} for a, c in cells.items()]}]}]}), encoding="utf-8")
+    return str(tmp_path / "bt")
+
+
+def test_not_applicable_only_if_no_exclusion_row_on_real_text(tmp_path, monkeypatch, real, capsys):
     pf, cfg = _setup(tmp_path, monkeypatch)
-    monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: {"v2:vol09:1:1:1": {"reason": "figure"}}, raising=False)
-    m = _run(tmp_path, pf, cfg)
-    assert not [x for x in m if x[0] in "①②③"], m
+    monkeypatch.setenv("GUJI_BOOK_TEXT", _bt(tmp_path, {"1:1:1": "□", "1:1:2": "天"}))
+    run = lambda: HL.lift_preconditions("988gtestab", "1", tmp_path, now=NOW, pairs=pf, cfg=cfg)
+    # 排除行落在 □ 格上（reason 任意）：不适用
+    monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: {"v2:vol01:1:1:1": {"reason": "figure"}}, raising=False)
+    assert not [x for x in run() if x[0] in "①②③"]
     assert "不适用" in capsys.readouterr().err
+    # 后汉书版心列式：原因 not_text、书文现字是真字 → 不适用不成立，照查 1–3 条（对拍表里没有本书记录→缺③）
+    monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: {"v2:vol01:1:1:2": {"reason": "not_text"}}, raising=False)
+    assert any(x.startswith("③") for x in run())
+    # 读不到书文／读不到排除表：不算没有
+    monkeypatch.delenv("GUJI_BOOK_TEXT")
+    assert any(x.startswith("③") for x in run())
+    monkeypatch.setenv("GUJI_BOOK_TEXT", _bt(tmp_path / "x", {"1:1:1": "□"}))
     monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: (_ for _ in ()).throw(OSError("x")), raising=False)
-    assert any(x.startswith("①") or x.startswith("③") for x in _run(tmp_path, pf, cfg))        # 读不到不算没有
+    assert any(x.startswith("③") for x in run())
 
 
 def test_same_code_declaration(tmp_path, monkeypatch, real):
