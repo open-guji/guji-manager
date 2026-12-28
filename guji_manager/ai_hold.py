@@ -1452,7 +1452,7 @@ def _overwrite_scope_why(book, cell, cur, new) -> str | None:
     return f"改书文现字只认登记表逐格例外：「{cur}」→「{new}」不在 ai_overwrite_exempt 里，留现字挂待审（GUJI-886）"
 
 
-def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None, cell: tuple | None = None) -> str | None:
+def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = False, same=None, book: str | None = None, ref: str | None = None, nod: dict | None = None, machine: str | None = None, basis_class: str | None = None, basis_note: str | None = None, landed_only: bool = False, ow_ev: dict | None = None, human: bool | None = None, cell: tuple | None = None, cand=None) -> str | None:
     """AI 级事件要把书文已有字 ``cur`` 改成 ``new``：该不该留现字。返回原因（留现字挂待审）或 None（可以改）。
     ``cur`` 为空／占位（□ 补字）、两字相同（码位归一后同字）：None。登记过的同义异体对：不论通道（含看图、刻形、两路盲看、夹注宋、本书自审）一律留现字；
     看图／刻形／两路盲看／夹注宋通道只有「整理本／参校本同字」这条独立依据时才可改或补 □（AI 只看图不算依据，用户 12-24）；己已巳组内的文意放行可改（其余字组的文意放行留现字）。"""
@@ -1476,10 +1476,10 @@ def ai_overwrite_hold(cur: str, new: str, basis: str = "", *, selfrev: bool = Fa
     if new and len(new) == 1 and (not cur or _is_placeholder_char(cur)):
         # 补 □ 也守「异体照字形」（用户定；CV0 12-25 异体对历史放行 101 格收尾）：AI 字与整理本字／机器首选是登记的同义异体对时，文意、多数票都分不出刻的是哪个形，
         # 不算依据，不新放，挂待审；只有用户定口径（附出处）、过了 pair_clf 名单的机器测量、用户逐批点头明点异体对才放。已落的格（cur==new）不走这里。
-        _vs = sorted({x for x in (ref, machine) if x and len(x) == 1 and x != new and registered_variant(new, x)})
+        _vs = sorted({x for x in (ref, machine, *(cand or "")) if x and len(x) == 1 and x != new and registered_variant(new, x)})      # 候选里的异体对也算（GM3 12-28，清理线报的缺口：之前只看整理本字／机器首选）
         if _vs and not (basis_class == BC.USER_RULE and basis_class_backed(basis_class, new, basis_note=basis_note)) \
                 and not (basis_class == BC.MEASURE and pair_clf_listed(book, new, _vs[0])) and not (nod and nod.get("variant")):
-            return f"「{new}」与{'整理本字' if ref in _vs else '机器首选'}「{'、'.join(_vs)}」是登记过的同义异体对，补 □ 只凭文意／多数票不放，挂待审（异体照字形）"
+            return f"「{new}」与{'整理本字' if ref in _vs else ('机器首选' if machine in _vs else '候选')}「{'、'.join(_vs)}」是登记过的同义异体对，补 □ 只凭文意／多数票不放，挂待审（异体照字形）"
     if not cur or not new or _is_placeholder_char(cur) or cur == new or (same is not None and same(cur, new)):
         return None
     if len(cur) == 1 and len(new) == 1 and registered_variant(cur, new):
