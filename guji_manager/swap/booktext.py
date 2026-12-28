@@ -1676,6 +1676,9 @@ def _drop_allowed(items: list[str], allow: dict[str, str]) -> list[str]:
     return [t for t in items if not any(t.startswith(c) for c in allow)]
 
 
+_WINDOW_MOVE_AUTO = False   # 窗口内新出现同字的一对一挪位，抽样看图真丢为 0 前不自动放（GM2 12-28）
+
+
 def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None,
                  moved: list[str] | None = None) -> list[str]:
     """孤儿格清单（总管 12-22，汉书01线通则 4）：换包要删、而书文是真字的格（含单画字「一」、邻格有同字的、被并的），一格不删，全部列出。
@@ -1703,7 +1706,8 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
                 if moved is not None:
                     moved.append(f"{r['old']}「{oc}」→{_new_addr(r, new_char)}")
                 continue
-            if mo and len(oc) == 1 and (lst := avail.get((mo[1], oc))):
+            if _WINDOW_MOVE_AUTO and mo and len(oc) == 1 and (lst := avail.get((mo[1], oc))):
+                # 窗口内新出现同字的一对一认挪位：抽样看图前缺省关（协调者 12-28）；真丢为 0 再开
                 hit = next((c for c in lst if abs(c[0] - int(mo[2])) <= 1 and abs(c[1] - int(mo[3])) <= 3), None)
                 if hit is not None:
                     lst.remove(hit)
