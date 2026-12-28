@@ -95,23 +95,55 @@ def _c1_c4(vol: str, ws: str, now: datetime) -> tuple[list[str], list[str]]:
     return miss1, miss4
 
 
+def _na_123(vol: str) -> str | None:
+    """第 1–3 条不适用的判定（总管 12-28）：排除名单文件和排除表都读到了、且本册没有任何相关行 → 返回说明；读不到不算没有 → None。"""
+    try:
+        from .._cv import default_path, load_exclusions
+        ex = Path(default_path())
+        if not ex.exists():
+            return None
+        rows = load_exclusions(str(ex))
+        want = int(vol)
+        if not isinstance(rows, dict):
+            return None
+        n = sum(1 for k in rows if _vol_of(str(k).removeprefix("v2:")) == want)
+    except Exception:  # noqa: BLE001
+        return None
+    return f"排除表（{ex.name}）已读到、本册 {vol} 没有任何排除行" if n == 0 else None
+
+
+def _same(recorded: str, current: str, cfg: dict) -> bool:
+    """对拍记录的版本串＝当前，或 cfg["same_code"] 里声明「记录的提交／版本与当前代码相同」（合并出版本后号会变；声明前须核过两边代码相同，如 git diff 为空）。"""
+    return bool(recorded) and (recorded == current or (cfg.get("same_code") or {}).get(recorded) == current)
+
+
 def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, now: datetime | None = None,
                        pairs: Path | None = None, cfg: dict | None = None) -> list[str]:
     now = now or datetime.now(timezone.utc)
     cfg = cfg if cfg is not None else _cfg()
     miss: list[str] = []
+    na = _na_123(vol)
+    if na:
+        import sys
+        print(f"ⓘ 换包暂缓解除前提：第 1–3 条不适用（{na}）", file=sys.stderr)
     m1, m4 = _c1_c4(vol, text_id, now)
-    miss += m1
+    if not na:
+        miss += m1
+    else:
+        m1 = []
     # 2
-    try:
-        from open_guji_cv.clustering import exclusion_lift as _x
-        if not hasattr(_x, "register_provider"):
-            raise ImportError("没有 register_provider")
-        need = _ver(cfg.get("min_cv"))
-        if need and _ver(_cv_ver()) < need:
-            miss.append(f"②cv 版本 {_cv_ver() or '未知'} 低于 {cfg.get('min_cv')}（含 gm3/exclusion-lift 的版本）")
-    except Exception as e:  # noqa: BLE001
-        miss.append(f"②换包用的 cv 里没有 exclusion-lift（{type(e).__name__}）：换用含 gm3/exclusion-lift 的 cv")
+    if not na:
+        try:
+            from open_guji_cv.clustering import exclusion_lift as _x
+            if not hasattr(_x, "register_provider"):
+                raise ImportError("没有 register_provider")
+            need = _ver(cfg.get("min_cv"))
+            if not need:
+                miss.append("②min_cv 还没定（等 gm3/exclusion-lift 合进 cv 并出版本后填进 config/hold_lift.json）：按缺处理，不当不限")
+            elif _ver(_cv_ver()) < need:
+                miss.append(f"②cv 版本 {_cv_ver() or '未知'} 低于 {cfg.get('min_cv')}（含 gm3/exclusion-lift 的版本）")
+        except Exception as e:  # noqa: BLE001
+            miss.append(f"②换包用的 cv 里没有 exclusion-lift（{type(e).__name__}）：换用含 gm3/exclusion-lift 的 cv")
     # 3
     mv, cv = _manager_ver(), _cv_ver()
     last = None
@@ -122,11 +154,13 @@ def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, 
                     last = r
     except OSError:
         last = None
-    if last is None:
+    if na:
+        pass
+    elif last is None:
         miss.append("③没有本书的对拍记录（tools/dianjiao/换包解除对拍.tsv）：「补执行机心跳」线跑对拍后登记；不许绕")
     elif str(last.get("误放", "")).strip() != "0":
         miss.append(f"③对拍误放 {last.get('误放')!r} 不是 0：不许绕")
-    elif (last.get("cv版本"), last.get("manager版本")) != (cv, mv):
+    elif not (_same(last.get("cv版本", ""), cv, cfg) and _same(last.get("manager版本", ""), mv, cfg)):
         miss.append(f"③对拍绑定的版本（cv {last.get('cv版本')}／manager {last.get('manager版本')}）不是当前（cv {cv or '未知'}／manager {mv or '未知'}）：版本换了要重跑对拍；不许绕")
     miss += m4
     # 5

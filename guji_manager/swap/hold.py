@@ -37,8 +37,8 @@ def waiver() -> str:
     return _waive.reason("swap_hold_waive")
 
 
-#: 放行（swap_hold_waive）路径上，解除前提缺项是否拦下。False＝只告警（现有手动单册换包不被一刀停）；名单已解除（不在暂缓名单里）的册一律拦
-WAIVE_ENFORCE = False
+#: 放行（swap_hold_waive）路径上，解除前提缺项是否拦下（总管 12-28：手动单册也一样，全唐文 022／037 没保护就换会把真字换成 □）；不适用的情形见 hold_lift._na_123
+WAIVE_ENFORCE = True
 
 
 def _lift_block(text_id: str, vol: str, ws, *, enforce: bool) -> str | None:

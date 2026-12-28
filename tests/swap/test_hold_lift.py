@@ -80,13 +80,35 @@ def test_check_blocks_when_not_held_and_missing(monkeypatch, tmp_path):
     assert why and "缺 1 条" in why
 
 
-def test_waive_path_warns_only(monkeypatch, tmp_path, capsys):
+def test_waive_path_enforced_by_default(monkeypatch, tmp_path):
     from guji_manager import waive as _waive
     monkeypatch.setenv("GUJI_SWAP_HOLD", "*")
-    _waive.add("swap_hold_waive", "测试放行理由足够长")
+    _waive.grant(monkeypatch, "swap_hold_waive", "测试放行理由足够长")
     monkeypatch.setattr(HL, "lift_preconditions", lambda *a, **k: ["①x"])
-    monkeypatch.setattr(hold, "WAIVE_ENFORCE", False)
-    assert hold.check("bk", "1", tmp_path) is None
-    assert "只告警" in capsys.readouterr().err
-    monkeypatch.setattr(hold, "WAIVE_ENFORCE", True)
+    assert hold.WAIVE_ENFORCE is True
     assert hold.check("bk", "1", tmp_path)
+
+
+def test_min_cv_empty_is_missing_not_unlimited(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t0\t0.12.50\t0.8.208\t2026-12-29\tX", cfg={"min_cv": None, "min_manager": "0.8.208"})
+    monkeypatch.setitem(__import__("sys").modules, "open_guji_cv.clustering.exclusion_lift", type("M", (), {"register_provider": staticmethod(lambda f: None)}))
+    monkeypatch.setattr("open_guji_cv.clustering.exclusion_lift", sys_mod := __import__("sys").modules["open_guji_cv.clustering.exclusion_lift"], raising=False)
+    m = _run(tmp_path, pf, cfg)
+    assert any(x.startswith("②min_cv") or x.startswith("②换包用的 cv") for x in m), m
+
+
+def test_not_applicable_when_table_read_and_no_rows(tmp_path, monkeypatch, real, capsys):
+    pf, cfg = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: {"v2:vol09:1:1:1": {"reason": "figure"}}, raising=False)
+    m = _run(tmp_path, pf, cfg)
+    assert not [x for x in m if x[0] in "①②③"], m
+    assert "不适用" in capsys.readouterr().err
+    monkeypatch.setattr("guji_manager._cv.load_exclusions", lambda p: (_ for _ in ()).throw(OSError("x")), raising=False)
+    assert any(x.startswith("①") or x.startswith("③") for x in _run(tmp_path, pf, cfg))        # 读不到不算没有
+
+
+def test_same_code_declaration(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t0\tabc123\t0.8.208\t2026-12-29\tX")
+    assert any("版本换了要重跑对拍" in x for x in _run(tmp_path, pf, cfg))
+    cfg = {**cfg, "same_code": {"abc123": "0.12.50"}}
+    assert not any("版本换了要重跑对拍" in x for x in _run(tmp_path, pf, cfg))
