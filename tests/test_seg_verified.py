@@ -1,21 +1,36 @@
 from guji_manager import seg_verified as SV
 
 
+HDR = "# 包标签=cv0.12.44-x\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=人看图\n"
+
+
 def test_parse_ok_and_label_rules():
-    t = "# 包标签=cv0.12.44-x\n3:5 # 看图列线在字缝\n4:2:7 # 单格看过\n"
-    assert SV.parse(t, "cv0.12.44-x") == ({"3:5", "4:2:7"}, "")
-    c, why = SV.parse(t, "cv0.12.45-y")
-    assert c is None and "标签不符" in why
-    c, why = SV.parse("3:5 # x\n", "L")
-    assert c is None and "首行" in why
-    c, why = SV.parse(t, None)
-    assert c is None and "没拿到" in why
+    t = HDR + "3:5 # 切分无误 列线在字缝\n4:2:7 # 切分无误\n6:1 # 看不清\n"
+    cells, why, meta, kept = SV.parse(t, "cv0.12.44-x")
+    assert cells == {"3:5", "4:2:7"} and kept == ["6:1"] and meta["核对人"] == "晋书线"
+    assert SV.parse(t, "cv0.12.45-y")[0] is None and "标签不符" in SV.parse(t, "cv0.12.45-y")[1]
+    assert SV.parse("3:5 # 切分无误\n", "L")[0] is None
+    assert SV.parse(t, None)[0] is None
 
 
-def test_empty_conclusion_and_bad_line_invalidate_whole_list():
-    c, why = SV.parse("# 包标签=L\n3:5 #\n", "L")
-    assert c is None and "没有看图结论" in why
-    c, why = SV.parse("# 包标签=L\n3:5 # ok\n三:五 # 乱\n", "L")
+def test_each_header_required_and_basis_enum():
+    for drop in ("# 核对人=晋书线\n", "# 日期=2026-12-28\n", "# 依据=人看图\n"):
+        c, why, _m, _k = SV.parse(HDR.replace(drop, "") + "3:5 # 切分无误\n", "cv0.12.44-x")
+        assert c is None and "缺" in why
+    c, why, _m, _k = SV.parse(HDR.replace("人看图", "凭感觉") + "3:5 # 切分无误\n", "cv0.12.44-x")
+    assert c is None and "依据" in why
+    c, why, _m, _k = SV.parse(HDR.replace("2026-12-28", "昨天") + "3:5 # 切分无误\n", "cv0.12.44-x")
+    assert c is None and "日期" in why
+
+
+def test_unknown_verdict_voids_whole_list_and_not_ok_does_not_deduct():
+    c, why, _m, _k = SV.parse(HDR + "3:5 # 切分无误\n4:1 # 大概没错\n", "cv0.12.44-x")
+    assert c is None and "不认识" in why
+    c, why, _m, kept = SV.parse(HDR + "3:5 # 切分有误 第三格切断\n4:1 # 待复核\n", "cv0.12.44-x")
+    assert c == set() and kept == ["3:5", "4:1"]
+    c, why, _m, _k = SV.parse(HDR + "3:5 #\n", "cv0.12.44-x")
+    assert c is None and "没有结论" in why
+    c, why, _m, _k = SV.parse(HDR + "三:五 # 切分无误\n", "cv0.12.44-x")
     assert c is None and "格式错" in why
 
 
@@ -23,7 +38,7 @@ def test_load_missing_unreadable_and_valid(tmp_path):
     assert SV.load(tmp_path, "4", "L").cells is None and not SV.load(tmp_path, "4", "L").notes
     d = tmp_path / "seg-verified"
     d.mkdir()
-    (d / "004.txt").write_text("# 包标签=L\n3:5 # 看过\n", encoding="utf-8")
+    (d / "004.txt").write_text("# 包标签=L\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=AI看图\n3:5 # 切分无误\n", encoding="utf-8")
     r = SV.load(tmp_path, "4", "L")
     assert r.cells == {"3:5"} and r.source == "repo"
     r2 = SV.load(tmp_path, "4", "M")
@@ -50,7 +65,7 @@ def test_gate_reports_raw_and_removed_counts(monkeypatch, tmp_path):
     from guji_manager.review import reasons as RS
     ws = tmp_path / "ws"
     (ws / "seg-verified").mkdir(parents=True)
-    (ws / "seg-verified" / "b.txt").write_text("# 包标签=L1\n1:1 # 看图切线在字缝\n", encoding="utf-8")
+    (ws / "seg-verified" / "b.txt").write_text("# 包标签=L1\n# 核对人=晋书线\n# 日期=2026-12-28\n# 依据=人看图\n1:1 # 切分无误\n", encoding="utf-8")
     cells = {"1:1:1": NS(doubts=[], char="x", ref="y"), "2:1:1": NS(doubts=[], char="x", ref="y")}
 
     def reasons(doc, p, b, glyph_db=None, verified=None, seg_verified=None):
@@ -63,6 +78,7 @@ def test_gate_reports_raw_and_removed_counts(monkeypatch, tmp_path):
     monkeypatch.setattr("guji_manager.review.pending_reason.specs", lambda: {})
     s = v01.gate(tmp_path, "b", ws, "t", tmp_path / "out", label="L1")["summary"]
     assert s["seg_verified"]["seg_defect_raw"] == 2 and s["seg_verified"]["seg_defect"] == 1 and s["seg_verified"]["cols_removed"] == 1
+    assert s["seg_verified"]["top20_cols_removed"] == ["1:1"] and s["seg_verified"]["ai_basis_cells_removed"] == 0
     s2 = v01.gate(tmp_path, "b", ws, "t", tmp_path / "out", label="OTHER")["summary"]
     assert s2["seg_verified"] is None and "标签不符" in s2["seg_verified_notes"][0]
 
