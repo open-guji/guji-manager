@@ -189,28 +189,45 @@ def load_shift_table(path: str | Path, book: str) -> CellMap:
     return cm
 
 
+def _hist(led) -> dict[str, list[tuple[int, list | None]]]:
+    """账里所有行：格键 → [(u, 框)]（各行去重，保留出现次序）。先 advance 再 rekey、先 rekey 再 advance 都一样看全史，
+    不只取「最后一行」（12-28 三国志 02:77：旧格 2:15 在 advance 之后的行里被别的 u 占了，最后一行的 u 不是旧格当时的字）。"""
+    out: dict[str, list[tuple[int, list | None]]] = {}
+    for d in led.lines:
+        for k, u in (d.get("map") or {}).items():
+            e = (int(u), (d.get("boxes") or {}).get(k))
+            lst = out.setdefault(k, [])
+            if all(x[0] != e[0] or x[1] != e[1] for x in lst):
+                lst.append(e)
+    return out
+
+
+def _was_same_cell(hist, cur: dict, old_key: str, new_key: str):
+    """旧格在账里**某一行**用过的 u 里有一个等于新格现行的 u：同一个字格挪过去了。→ (u, 旧行框) 或 None（取最近的一行）。"""
+    nu = cur.get(new_key)
+    if nu is None:
+        return None
+    hit = [e for e in hist.get(old_key, ()) if e[0] == int(nu)]
+    return (int(nu), hit[-1][1]) if hit else None
+
+
 def check_same_u(cm: CellMap, led) -> list[str]:
     """列号会变的改键（局部表新格写「列:格」）改键前，按（册,u）核旧格与新格是同一个字格：
-    账里旧格最后用过的 u（各页行里这个格键的最后一次）必须等于新格现行的 u；对不上或查不到 → 一条问题，调用方整表拒绝。
+    账里旧格**用过**的 u（看全部历史行，不只最后一行）里要有一个等于新格现行的 u；对不上或查不到 → 一条问题，调用方整表拒绝。
     u 在册内唯一，所以只比同册的账；没有身份账也算对不上（不放行）。"""
     probs: list[str] = []
     if led is None:
         return [f"{cm.book}：读不到本册身份账，列号改键没法按 u 核对"] if cm.col_changed else []
-    cur = led.current()
-    last: dict[str, int] = {}
-    for d in led.lines:
-        for k, u in (d.get("map") or {}).items():
-            if k in cm.col_changed:
-                last[k] = int(u)
+    cur, hist = led.current(), _hist(led)
     for old in sorted(cm.col_changed):
         new = cm.move.get(old)
-        ou, nu = last.get(old), cur.get(new)
-        if ou is None:
+        nu = cur.get(new)
+        if not hist.get(old):
             probs.append(f"{old}→{new}：账里查不到旧格用过的 u，不能确认是同一个字格")
         elif nu is None:
-            probs.append(f"{old}→{new}：新格账里没有现行 u（旧格 u{ou}）")
-        elif ou != nu:
-            probs.append(f"{old}→{new}：旧格 u{ou}，新格现行 u{nu}，不是同一个字格")
+            probs.append(f"{old}→{new}：新格账里没有现行 u")
+        elif _was_same_cell(hist, cur, old, new) is None:
+            probs.append(f"{old}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[old][-3:])}，新格现行 u{nu}，不是同一个字格")
     return probs
 
 
@@ -251,14 +268,7 @@ def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: flo
     bad: dict[int, list[str]] = {}
     if led is None:
         return cm, {pg: ["读不到本册身份账，没法逐格核"] for pg in offsets}
-    cur, last_u, last_box, cur_box = led.current(), {}, {}, {}
-    for d in led.lines:
-        for k, u in (d.get("map") or {}).items():
-            last_u[k] = int(u)
-            b = (d.get("boxes") or {}).get(k)
-            if b:
-                last_box[k] = b
-    # 现行行的框：各页现行行
+    cur, hist, cur_box = led.current(), _hist(led), {}
     for k in cur:
         pg = parse_cell(k)
         if pg:
@@ -274,14 +284,16 @@ def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: flo
         _b, pg, col, slot, sub = pc
         new = f"{book}:{pg}:{col + offsets[pg]}:{slot}{sub}"
         probs = bad.setdefault(pg, [])
-        ou, nu = last_u.get(key), cur.get(new)
-        if ou is None or nu is None:
-            probs.append(f"{key}→{new}：账里查不到{'旧格用过的 u' if ou is None else '新格现行 u'}")
-        elif ou != nu:
-            probs.append(f"{key}→{new}：旧格 u{ou}，新格现行 u{nu}，不是同一个字格")
-        elif key in last_box and new in cur_box and _iou(last_box[key], cur_box[new]) < iou_min:
-            probs.append(f"{key}→{new}：u{ou} 同号但框对不上（IoU {_iou(last_box[key], cur_box[new]):.2f}）")
-        elif key not in last_box or new not in cur_box:
+        nu = cur.get(new)
+        if not hist.get(key) or nu is None:
+            probs.append(f"{key}→{new}：账里查不到{'旧格用过的 u' if not hist.get(key) else '新格现行 u'}")
+            continue
+        hit = _was_same_cell(hist, cur, key, new)
+        if hit is None:
+            probs.append(f"{key}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[key][-3:])}，新格现行 u{nu}，不是同一个字格")
+        elif hit[1] and new in cur_box and _iou(hit[1], cur_box[new]) < iou_min:
+            probs.append(f"{key}→{new}：u{hit[0]} 同号但框对不上（IoU {_iou(hit[1], cur_box[new]):.2f}）")
+        elif not hit[1] or new not in cur_box:
             probs.append(f"{key}→{new}：账里没记框，核不了")
         else:
             per_page.setdefault(pg, {})[key] = new
