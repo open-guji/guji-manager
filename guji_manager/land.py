@@ -55,14 +55,14 @@ def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
 
 def plan_book(store: P.ItemStore, cells: list[dict], *, src: str, fps: dict[str, str] | None = None, by: str = "",
               us: dict[str, int] | None = None, stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
-              keep_blank=frozenset(), close_missing: bool = True) -> dict:
+              keep_blank=frozenset(), close_missing: bool = True, has_basis=None) -> dict:
     """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。
     ``keep_blank``：书文仍是 □ 的格，卡不因新单没列而关；``close_missing=False``：书文读不到时整步跳过关卡（宁可少关）。"""
     work = P.ItemStore(store.path, store.text_id, store.chapter)
     work.items = copy.deepcopy(store.items)
     work.pending = list(store.pending)             # 对账前已追加的行（如还原误重开）一并写出
     res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps, boxes=boxes,
-                      keep_blank=keep_blank, close_missing=close_missing)
+                      keep_blank=keep_blank, close_missing=close_missing, has_basis=has_basis)
     res["changed"] = any(res[k] for k in CHANGE_KEYS)
     res["_store"] = work
     return res
@@ -366,8 +366,13 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     restored = repair_reopened(base, by)
     from .review.blank_guard import blank_cells_in_book_text
     _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
+    _hb = None
+    if _kb is not None:                  # 没有合格裁定的卡不因「新单没列」自动关（GM2 12-28）；读不到库＝一张也不关
+        from .review.close_basis import basis_checker
+        _hb = basis_checker(ws, data, text_id, store.chapter, base)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
-                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
+                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None and _hb is not None,
+                     has_basis=_hb)
     if _kb is None:
         print(f"ⓘ {book}：书文 □ 核不了，本次 land 没关任何「新单没列」的卡（配好 GUJI_BOOK_TEXT 后下次 land 会补关）", file=sys.stderr)
     if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）
