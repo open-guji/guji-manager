@@ -259,3 +259,14 @@ def test_reopen_blocked_metric_row_and_failure_nonfatal():
         raise RuntimeError("D1 不通")
     RM.set_sink(boom)
     assert RM.write("988g89tszv", "36", {}) is False                         # 写失败只告警、不抛
+
+
+def test_swap_pending_counts_rows(monkeypatch):
+    from guji_manager.review import reopen_metrics as RM
+    from guji_manager.swap import pending_counts as PC
+    got = []
+    RM.set_sink(got.append)
+    PC.record("988g89tszv", "36", "before", 120)
+    PC.record("988g89tszv", "36", "after", None)                      # 没量到：记缺，不写 0
+    assert got[0][3] == "swap_pending_before" and got[0][5] == 120 and got[0][8] is None
+    assert got[1][3] == "swap_pending_after" and got[1][5] is None and got[1][8] == "缺"
