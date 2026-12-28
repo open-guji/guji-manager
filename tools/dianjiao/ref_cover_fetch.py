@@ -25,7 +25,7 @@ def one(v):
         except Exception: continue
         p=int(a.get('page') or f.stem[1:]); ch=a.get('chars') or []
         real=sum(1 for c in ch if (c.get('align_char') or '').strip())
-        res[str(p)]=[tot.get(p),real,len(ch),len(a.get('coord') or []),bool(a.get('anchored')),(a.get('note') or '')[:20]]
+        res[str(p)]=[tot.get(p),real,len(ch),len(a.get('coord') or []),bool(a.get('anchored')),(a.get('note') or '')[:20],a.get('corpus_fingerprint') or '']   # 第 7 项：该页参校底本指纹（0.8.206）
     shutil.rmtree(root/v,ignore_errors=True)
     return v,res
 with ThreadPoolExecutor(3) as ex:

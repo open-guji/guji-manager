@@ -1437,3 +1437,67 @@ def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
     assert [r[2] for r in rows] == ["会落·补□", "留现字·其他"]
     h2, r2 = collect.ai_dryrun_report("WS", "1", char, plan, {}, ["1:1:9 被别的闸拦"], ai={"1:1:9": ("乙", "AI文意/y"), "1:1:1": ("字", "AI文意/x")})
     assert "未进计划 1" in h2 and r2[-1][2] == "未进计划" and "被别的闸拦" in r2[-1][7]
+
+
+def _mk_pack(tmp_path, pages):
+    """做一册小产物：pages＝{页: (总格数, 对位字数, 锚定, 底本指纹)}，写 align_ref／char_decide／cell_shrink。"""
+    import json
+    for p, (tot, real, anch, corp) in pages.items():
+        for step, body in (("align_ref", {"align_ref": {"page": p, "anchored": anch, "corpus_fingerprint": corp,
+                                                          "chars": [{"id": f"1:{p}:1:{i}", "align_char": ("字" if i < real else "")} for i in range(tot)]}}),
+                           ("char_decide", {"char_decide": {"page": p, "columns": [{"chars": [{"id": f"1:{p}:1:{i}", "char": "字"} for i in range(tot)]}]}}),
+                           ("cell_shrink", {"char_index": {"page": p}})):
+            d = tmp_path / "1" / step
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"p{p:04d}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+
+def test_pack_ref_cover_pages_corp_digests(tmp_path):
+    """存包时算的 ref_cover：每页 page_low 分类＋底本指纹＋锚定，sig／corp／三份摘要；产物变了摘要就变；读不到 align_ref → None。"""
+    from guji_manager.ref_cover import pack_ref_cover
+    _mk_pack(tmp_path, {1: (40, 40, True, "cA"), 2: (40, 10, True, "cA"), 3: (40, 40, False, "cB")})
+    rc = pack_ref_cover(tmp_path, "1")
+    assert rc["v"] == 1 and rc["corp"] == ["cA", "cB"]
+    assert {p: v[0] for p, v in rc["pages"].items()} == {"1": 0, "2": 1, "3": 1}        # 2 页对位不到一半低；3 页未锚定低
+    assert rc["pages"]["1"] == [0, "cA", 1] and all(rc["digests"].values())
+    assert pack_ref_cover(tmp_path, "9") is None
+    sig0, dg0 = rc["sig"], rc["digests"]["align_ref"]
+    _mk_pack(tmp_path, {1: (40, 39, True, "cA")})                                        # 第 1 页对位字少一个：摘要变，分类 sig 不变
+    rc2 = pack_ref_cover(tmp_path, "1")
+    assert rc2["digests"]["align_ref"] != dg0 and rc2["sig"] == sig0
+    _mk_pack(tmp_path, {1: (40, 40, True, "cNEW")})                                      # 底本变了：sig 变
+    assert pack_ref_cover(tmp_path, "1")["sig"] != sig0
+
+
+def test_ref_state_and_page_untrusted(monkeypatch):
+    """运行时（0.8.206）：指针没摘要且是旧版本标的→旧路径；新版本标的没摘要→从严；摘要对得上→按页（低参校页／底本不在登记 corp 里的页从严，其余照认）；
+    指针读不出（重试一次后）／manifest 没 ref_cover／摘要对不上→从严并记未检。"""
+    from guji_manager import collect as C
+    from guji_manager.datastore import packs as PK
+    real = C._ref_state_real
+    dg = {"cell_shrink": "a", "align_ref": "b", "char_decide": "c"}
+    rec = {"label": "L", "manager_version": "0.8.206", "digests": dg, "digests_v": 1}
+    man = {"ref_cover": {"v": 1, "digests": dg, "corp": ["cA"], "pages": {"1": [0, "cA", 1], "2": [1, "cA", 1], "3": [0, "cB", 1]}}}
+    ent = {"packs": {"1": {"label": "L", "sig": "s", "corp": ["cA"]}}}
+
+    def run(r, m, book="B"):
+        C._REF_STATE.clear()
+        monkeypatch.setattr(PK, "main_record", lambda cand, ws=None: r(cand) if callable(r) else r)
+        monkeypatch.setattr(PK, "pack_manifest", lambda cand, label, ws=None: m)
+        return real(book, "1")
+    assert run(rec, man)[0] == "ok"
+    monkeypatch.setattr(C, "_ref_state", real)
+    C._REF_STATE.clear()
+    run(rec, man)
+    assert [C._page_untrusted("B", ent, "1", p) for p in (1, 2, 3, 4)] == [False, True, True, True]    # 1 页信；2 页低；3 页底本 cB 不在 corp；4 页不在包里
+    assert C._page_untrusted("B", {"packs": {"1": {"label": "L", "sig": "s"}}}, "1", 1) is True        # 登记没记接受的底本集合：从严
+    assert run({**rec, "digests": None, "manager_version": "0.8.200"}, man)[0] == "old"
+    assert run({**rec, "digests": None}, man)[0] == "strict"                                          # 0.8.206 起新标的没摘要
+    assert run(rec, {"ref_cover": {**man["ref_cover"], "digests": {**dg, "align_ref": "x"}}})[0] == "strict"
+    assert run(rec, {})[0] == "strict"
+    n0 = C.UNCHECKED["n"]
+    calls = []
+    def boom(cand):
+        calls.append(cand)
+        raise OSError("读不出")
+    assert run(boom, man)[0] == "strict" and C.UNCHECKED["n"] > n0 and len(calls) >= 2             # 先重试一次

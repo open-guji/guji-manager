@@ -274,6 +274,15 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
             man["splice"] = {"kind": "unreadable"}
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
+    if not steps or "align_ref" in steps:     # 参校覆盖指纹（0.8.206）：运行时读 manifest 按页认登记；读不到对位数据就不写
+        try:
+            from ..ref_cover import pack_ref_cover
+            rc = pack_ref_cover(root, book)
+        except Exception as e:  # noqa: BLE001 —— 算不出只记，运行时按没有指纹处理（从严）
+            rc = None
+            man["ref_cover_error"] = f"{type(e).__name__}: {e}"[:200]
+        if rc:
+            man["ref_cover"] = rc
     if unchanged:
         man["unchanged_from"] = unchanged
     _call(src, "PUT", f"{pre}/manifest.json", data=json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -345,6 +354,20 @@ def main_pointer(book: str, src=None, ws: str | None = None) -> tuple[str, str] 
         return None
     at, label = keys[-1][len(pre):-len(".json")].split("-", 1)
     return at, label
+
+
+def main_record(book: str, src=None, ws: str | None = None) -> dict | None:
+    """最新一条 main 指针的内容（JSON）；没标过／读不出 → None。运行时核摘要用（多一次 GET，约 0.2 秒）。"""
+    src = src or _client()
+    pre = f"{_prefix(ws or _ws_name(), book)}/{MAIN_DIR}/"
+    keys = sorted(r["key"] for r in src._call("GET", "/v1/packs", query={"bucket": _bucket(src), "prefix": pre})["packs"]
+                  if r["key"].endswith(".json"))
+    if not keys:
+        return None
+    try:
+        return json.loads(_call(src, "GET", keys[-1], raw=True))
+    except (ValueError, OSError):
+        return None
 
 
 def main_label(book: str, src=None, ws: str | None = None) -> str | None:
@@ -564,6 +587,8 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
         rec.update(impure=describe_purity(pur), impure_why=(why or "").strip() or None)
     if man.get("unchanged_from"):
         rec.update(unchanged_from=man["unchanged_from"], unchanged_why=(why or "").strip())
+    if (man.get("ref_cover") or {}).get("digests"):     # 0.8.206：三份摘要进 main 指针，运行时对 manifest（CV0 12-28 定，旧指针不补）
+        rec.update(digests=man["ref_cover"]["digests"], digests_v=man["ref_cover"]["v"])
     _call(src, "PUT", f"{pre}/{MAIN_DIR}/{ts}-{label}.json", data=json.dumps(rec, ensure_ascii=False).encode("utf-8"),
           content_type="application/json", tries=3)
     return f"{pre}/{label}"
