@@ -226,13 +226,13 @@ def test_skip_reason_registry_hold_wins_even_if_aligned(monkeypatch, tmp_path):
     assert "登记停收" in G.skip_reason("ws", "1", tmp_path, char_doc=_txt(_grid()), datadir=tmp_path)
 
 
-def test_hold_tracker_counts_days_and_clears(tmp_path, monkeypatch):
+def test_hold_days_from_main_pointer_then_ticket_then_unknown(monkeypatch):
     import datetime as dt
-    monkeypatch.setattr(G, "HOLD_STATE", tmp_path / "holds.json")
-    d0 = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
-    assert G.note_hold("ws", "3", "cells", 12, now=d0) == 0
-    assert G.note_hold("ws", "3", "cells", 10, now=d0 + dt.timedelta(days=8)) == 8
-    rep = G.hold_report(now=d0 + dt.timedelta(days=8))
-    assert rep[0]["long"] and rep[0]["n"] == 10 and rep[0]["days"] == 8
-    G.note_hold("ws", "3", "cells", 0)
-    assert G.hold_report() == []
+    from guji_manager.datastore import packs as PK
+    now = dt.datetime(2026, 12, 28, tzinfo=dt.timezone.utc)
+    monkeypatch.setattr(PK, "main_pointer", lambda v, src=None, ws=None: ("20261218T000000Z", "x"))
+    assert G.hold_days("ws", "3", [], now=now) == 10
+    monkeypatch.setattr(PK, "main_pointer", lambda v, src=None, ws=None: None)
+    assert G.hold_days("ws", "3", ["2026-12-20T00:00:00Z", "2026-12-25T00:00:00Z"], now=now) == 8
+    assert G.hold_days("ws", "3", [], now=now) is None
+    assert "天数不明" in G._long_note(None) and "超过 7 天" in G._long_note(9)

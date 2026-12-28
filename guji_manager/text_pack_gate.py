@@ -364,52 +364,44 @@ def skip_reason(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None =
     return f"书文与现行 main 包{tag}：{v['why']}（本轮跳过这册，书文换好包、对上了下一趟自动补收）"
 
 
-HOLD_STATE = Path.home() / ".cache" / "guji" / "text_pack_gate" / "holds.json"
 LONG_HOLD_DAYS = 7
 
 
-def _hold_load() -> dict:
-    try:
-        return json.loads(HOLD_STATE.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def note_hold(ws: str, vol, kind: str, n: int, now=None) -> int:
-    """记一次「因对不上而停」（kind：vol 整册／cells 逐格）；n＝本轮停的格数（整册停＝待落的格数）。n=0 当作放开。
-    返回这册连续停了几天（首次 0）。状态只在本机的 ~/.cache，要看「停了几天」得在同一台机上反复跑；记不下不影响收单。"""
+def _parse_ts(t) -> "dt.datetime | None":
     import datetime as dt
-    key = f"{ws}/{vol}/{kind}"
-    day = (now or dt.datetime.now(dt.timezone.utc)).date()
-    try:
-        st = _hold_load()
-        if n <= 0:
-            if st.pop(key, None) is not None:
-                HOLD_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
-            return 0
-        row = st.get(key) or {"first": str(day)}
-        row.update(last=str(day), n=int(n))
-        st[key] = row
-        HOLD_STATE.parent.mkdir(parents=True, exist_ok=True)
-        HOLD_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
-        return (day - dt.date.fromisoformat(row["first"])).days
-    except Exception:  # noqa: BLE001
-        return 0
+    t = str(t or "").strip()
+    for fmt in ("%Y%m%dT%H%M%SZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ"):
+        try:
+            return dt.datetime.strptime(t, fmt).replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            pass
+    return None
 
 
-def hold_report(now=None) -> list[dict]:
-    """本机记下的全部停着的册／格：[{key, first, last, n, days, long}]，停得久的在前。"""
+def hold_days(ws: str, vol, ticket_times=(), now=None) -> int | None:
+    """这册已经停了几天，从现成的时间算（不另存状态，收单机重建也不丢）：先用这册 main 指针的改标时间，
+    取不到再用最早一张停着的票／卡的时间；两个都没有返回 None（报告里写「天数不明」）。"""
     import datetime as dt
-    day = (now or dt.datetime.now(dt.timezone.utc)).date()
-    out = []
-    for k, r in _hold_load().items():
-        d = (day - dt.date.fromisoformat(r["first"])).days
-        out.append({"key": k, "first": r["first"], "last": r["last"], "n": r.get("n", 0), "days": d, "long": d >= LONG_HOLD_DAYS})
-    return sorted(out, key=lambda x: -x["days"])
+    now = now or dt.datetime.now(dt.timezone.utc)
+    t0 = None
+    try:
+        from .datastore import packs as _pk
+        from .datastore.d1conn import query_source
+        with query_source("GM2/text_pack_gate"):
+            ptr = _pk.main_pointer(str(vol), ws=ws)
+        t0 = _parse_ts(ptr[0]) if ptr else None
+    except BaseException:  # noqa: BLE001 —— 读不到令牌会 SystemExit；天数拿不到不能拖垮收单／对账
+        t0 = None
+    if t0 is None:
+        ts = [x for x in (_parse_ts(t) for t in ticket_times) if x]
+        t0 = min(ts) if ts else None
+    return max(0, (now - t0).days) if t0 else None
 
 
-def _long_note(days: int) -> str:
-    return f"（已连续停 {days} 天，超过 {LONG_HOLD_DAYS} 天，请书线处理）" if days >= LONG_HOLD_DAYS else ""
+def _long_note(days: int | None) -> str:
+    if days is None:
+        return "（天数不明）"
+    return f"（已停 {days} 天，超过 {LONG_HOLD_DAYS} 天，请书线处理）" if days >= LONG_HOLD_DAYS else f"（已停 {days} 天）"
 
 
 def gate_want(ws: str, vol, vdir: Path, want: dict, notes: list, *, wsdir=None, char_doc: dict | None = None, datadir=None) -> dict:
@@ -418,9 +410,8 @@ def gate_want(ws: str, vol, vdir: Path, want: dict, notes: list, *, wsdir=None, 
         return want
     why = skip_reason(ws, vol, vdir, wsdir=wsdir, char_doc=char_doc, datadir=datadir)
     if not why:
-        note_hold(ws, vol, "vol", 0)
         return want
-    days = note_hold(ws, vol, "vol", len(want))
+    days = hold_days(ws, vol)
     notes.append(f"换包对账跳过：册{vol} {len(want)} 格晚落{_long_note(days)}。{why}")
     print(f"::warning title=书文与main包不一致::册{vol} {why}", file=sys.stderr)
     return {}
@@ -479,9 +470,9 @@ def gate_cells(ws: str, vol, vdir: Path, datadir, want: dict, notes: list, *, ws
         return want
     bad = cell_holds(ws, vol, vdir, wsdir=wsdir, datadir=datadir, char_doc=char_doc)
     held = [k for k in want if _tail3(k) in bad]
-    days = note_hold(ws, vol, "cells", len(held))
     if not held:
         return want
+    days = hold_days(ws, vol)
     notes.append(f"换包对账跳过：册{vol} {len(held)} 格{_long_note(days)}（书文的 u 与身份账不同，或包里没有这格），逐格不落，对上了再补：{sorted(held)[:8]}")
     hs = set(held)
     return {k: v for k, v in want.items() if k not in hs}
