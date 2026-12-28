@@ -224,7 +224,7 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
     if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
         return None
     if restore is not None and last is not None and not force and cut.cells_sha:
-        _rp = _restore_plan(led, cut, last, nxt, restore.get("bt"), bool(restore.get("absent")), ruling_by_u, restore.get("open_cards"))
+        _rp = _restore_plan(led, cut, last, nxt, restore.get("bt"), bool(restore.get("absent")), ruling_by_u, restore.get("open_cards"), touched=restore.get("touched"))
         if _rp is not None:
             if isinstance(_rp, list):
                 return {"_restore_blocked": _rp}
@@ -288,21 +288,75 @@ def _open_card_us(book: str, us) -> set[int]:
     return {u for (vol, u) in got if vol == v}
 
 
-def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: bool, ruling_by_u: dict | None, open_cards=None):
+#: 流水线自己记的账行（退回时它们做的并号可以撤）
+_PIPELINE_SRC = {"advance", "promote", "sync"}
+#: 人改过号的账行：之后 rollback-restore 不照更早的行补
+_HAND_SRC = {"remap-page", "rebind", "align-page", "revive", "rewrite-book-text", "adopt-book-text", "retire-into", "retire-blank", "rollback-restore"}
+
+
+def _touched_since(book: str, u: int, ts: str) -> str:
+    """号 u 在 ``ts`` 之后有没有新裁定（非 ai）或新开的卡 → 一句话；没有返回空串。读不到就抛，由调用方当挡。"""
+    from ..datastore.connect import connect
+    from ..decisions_client import book_spellings
+    from .archive import ws_id
+    vols = sorted(book_spellings(book))
+    q = ",".join(["%s"] * len(vols))
+    c, ws = connect(), ws_id()
+    out = []
+    if c.execute(f"SELECT u FROM text_decision WHERE ws = %s AND book IN ({q}) AND u = %s AND level <> %s AND ts > %s LIMIT 1", [ws, *vols, u, "ai", ts]).fetchall():
+        out.append("有新裁定")
+    if c.execute(f"SELECT u FROM pending_live WHERE ws = %s AND vol IN ({q}) AND u = %s AND state = %s AND at > %s LIMIT 1", [ws, *vols, u, "open", ts]).fetchall():
+        out.append("有新开的卡")
+    return "、".join(out)
+
+
+def _unmerge_block(led: Ledger, page: int, orig: dict, u: int, into: int, bt, touched) -> str:
+    """旧号 u 并进了 ``into``，退回时能不能撤并（CV0 12-28：并入只出自换图那次、其后目标号没有新裁定／新卡／书文新用）→ 不能的原因；能撤返回空串。"""
+    from .ledger import is_view
+    rows = [d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]
+    after = rows[next(i for i, d in enumerate(rows) if d is orig) + 1:]
+    did = [d for d in after if any(int(x["u"]) == u and x.get("into") is not None for x in d.get("lineage") or [])]
+    if not did or any(str(d.get("src") or "").split("+")[0] not in _PIPELINE_SRC or d.get("pins") for d in did):
+        return "并号不是换图那次流水线做的"
+    if bt is None:
+        return "读不到 book-text，没法确认目标号有没有新用"
+    cell = next((k.split(":", 1)[1] for k, v in orig["map"].items() if int(v) == into), None)
+    if into in bt.u2a and bt.u2a[into] != cell:
+        return f"书文里 u{into} 已用在别的格（{bt.u2a[into]}）"
+    if touched is None:
+        return "没法查目标号上的裁定和卡"
+    try:
+        why = touched(led.book, into, did[-1].get("ts") or "")
+    except Exception as e:  # noqa: BLE001 —— 读不到不当作没有
+        return f"读不到裁定／卡（{type(e).__name__}）"
+    return f"目标号 u{into} {why}" if why else ""
+
+
+def _compacted_parts(led: Ledger, page: int) -> set[str]:
+    """compact 删掉的行里这页有过哪些切分（册级汇总行的 ``seen``）。"""
+    return {x for d in led.lines if d.get("src") == "compact" for x in (d.get("seen") or {}).get(str(int(page)), [])}
+
+
+def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: bool, ruling_by_u: dict | None, open_cards=None, *,
+                  history: list | None = None, pick=None, touched=None):
     """退回旧切分（12-28 CV0：三国志 02 p77 等）：本次切分与现行行不同，却与该页**更早某一行**完全相同（同 cells_sha）→ 照那一行的
     格号→u 还原，不发新号（以前只对照账末行，当初那一行从没读过，换图时退役的号只能重发）。返回：
     ``None``＝不是退回（走原来的配法）；``PageMatch``＝可还原（via ``restored``）；``list[str]``＝有挡，整页不入账、原因列出（书线定）。
-    挡：①旧号现挂在别页（同页别格不算，整页一起还原）②旧号被人换过（remap／rebind／align-page）或并进了别的号 ③旧号在 book-text 的 u_retired 里、读不到书文，
+    挡：①旧号现挂在别页（同页别格不算，整页一起还原）②旧号被人换过（remap／rebind／align-page），或并进了别的号且撤不了（``_unmerge_block``） ③旧号在 book-text 的 u_retired 里、读不到书文，
     或书文这页已用换图包的新号 ④换图包的新号上有裁定 ⑤格集合与当初那一行对不上。
     ⑥换图包的新号上有开着的待审卡（``open_cards(book, us)`` 读 pending_live；读不到也算挡，不当作没有卡）。
-    没法认的：旧行已被 compact 掉的认不出是退回（走原来的配法），advance 对「整页大批发新号」另报 ``mass_new_pages``。"""
+    compact 记过 ``seen`` 的删行按挡处理；更早压掉的认不出（走原来的配法，发新号的页列 ``compacted_unknown_pages``），advance 对「整页大批发新号」另报 ``mass_new_pages``。"""
     from .ledger import is_view
     part = _cut_part(cut.cells_sha)
-    if _cut_part(last.get("cells_sha")) == part:
-        return None
-    rows = [d for d in led.lines if int(d["page"]) == int(cut.page) and not is_view(d)]
-    orig = next((d for d in reversed(rows[:-1]) if d.get("cells_sha") == cut.cells_sha and d.get("map")), None)
+    if history is None:
+        if _cut_part(last.get("cells_sha")) == part:
+            return None
+        history = [d for d in led.lines if int(d["page"]) == int(cut.page) and not is_view(d)][:-1]
+    cands = [d for d in history if d.get("cells_sha") == cut.cells_sha and d.get("map")]
+    orig = (pick(cands) if pick else cands[-1]) if cands else None
     if orig is None:
+        if part in _compacted_parts(led, cut.page):
+            return ["这页以前入过这份切分，那一行已被 compact 删掉，认不出当初的号（先 guji uid restore 取归档再办）"]
         return None
     om = {k: int(v) for k, v in orig["map"].items()}
     ids = {c.id for c in cut.cells}
@@ -330,7 +384,10 @@ def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: boo
         if u in human:
             why.append(f"u{u}（{k}）被人换过号（remap／rebind／align-page 记录）")
         elif "into" in (retired.get(u) or {}):
-            why.append(f"u{u}（{k}）已并进 u{retired[u]['into']}")
+            t = int(retired[u]["into"])
+            no = _unmerge_block(led, cut.page, orig, u, t, bt, touched)
+            if no:
+                why.append(f"u{u}（{k}）已并进 u{t}，不能撤：{no}")
     revived = sorted(u for u in om.values() if u in retired)
     if revived:
         if bt is None and not bt_absent:
@@ -360,6 +417,54 @@ def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: boo
     lineage += [{"u": u, "gone": True} for u in dropped]
     via = Counter({"restored": len(om)})
     return PageMatch(map=dict(om), lineage=lineage, via=via)
+
+
+def repair_rollback(led: Ledger, page: int, bt, ruling_by_u: dict | None = None, open_cards=None, touched=None) -> tuple[list[dict], list[str]]:
+    """补已经错号的页（旧程序退回时发了新号）→ ``(要追加的账行, 挡住的原因)``；没什么可补两个都空。条件同 ``_restore_plan``，
+    当初那一行在书文在用号对得最多的里选（书文本来就用现行号的页不动）。``guji uid rollback-restore`` 用。"""
+    from types import SimpleNamespace
+    from .ledger import is_view, make_line
+    rows = [d for d in led.lines if int(d["page"]) == int(page) and not is_view(d)]
+    if not rows or rows[-1].get("src") == "rollback-restore":
+        return [], []
+    cur = rows[-1]
+    part = _cut_part(cur.get("cells_sha"))
+    i = len(rows)
+    while i and _cut_part(rows[i - 1].get("cells_sha")) == part:
+        i -= 1
+    if not part or not i or not cur.get("map"):
+        return [], []
+    used = {int(u) for u, _b, _c in bt.cells.get(int(page), [])} if bt else set()
+    chosen: list[dict] = []
+
+    def pick(cands):
+        d = max(enumerate(cands), key=lambda t: (len(used & {int(v) for v in t[1]["map"].values()}), t[0]))[1]
+        chosen.append(d)
+        return d
+    cut = SimpleNamespace(page=int(page), cells_sha=cur.get("cells_sha"), cells=[SimpleNamespace(id=k) for k in cur["map"]])
+    got = _restore_plan(led, cut, cur, None, bt, False, ruling_by_u, open_cards, history=rows[:i], pick=pick, touched=touched)
+    if got is None:
+        return [], []
+    if chosen:
+        after = rows[next(n for n, d in enumerate(rows) if d is chosen[-1]) + 1:]
+        if any(str(d.get("src") or "").split("+")[0] in _HAND_SRC or d.get("pins") for d in after):
+            return [], ["当初那一行之后这页有人改过号（remap／rebind／align／revive 等）"]
+    if isinstance(got, list):
+        return [], got
+    subst = {int(u): got.map[k] for k, u in cur["map"].items() if int(u) != got.map[k]}
+    out = [make_line(led.book, page, cur.get("cells_sha"), got.map, boxes=cur.get("boxes"), chars=cur.get("chars"),
+                     lineage=got.lineage, via=dict(got.via), src="rollback-restore")]
+    views: dict[str, dict] = {}
+    for d in led.lines:
+        if is_view(d) and int(d["page"]) == int(page) and d.get("for_sha") == cur.get("cells_sha"):
+            views[d.get("view")] = d
+    for view, d in views.items():
+        umap = {k: subst.get(int(u), int(u)) for k, u in d["map"].items()}
+        if umap != d["map"]:
+            a = make_line(led.book, page, d.get("cells_sha"), umap, boxes=d.get("boxes"), via=d.get("via"), src="alt-view")
+            a.update(view=view, for_sha=d.get("for_sha"), id=f"{a['id']}-{view}-r")
+            out.append(a)
+    return out, []
 
 
 def _nonempty_row(led: Ledger, page: int, last: dict) -> dict:
@@ -508,6 +613,7 @@ def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None,
         raise ReviveBlocked(f"{led.book} 第 {cut.page} 页：账里作废的号 {stops[:12]}（{len(stops)} 个）被配回了别的格，旧号带用户裁定，advance 既不复活也不发新号；"
                             "请书线定：换格是对的就改挂人裁（uid rebind／remap-page），是漏切再切回就 uid revive")
     noted = {x["u"] for x in lineage}
+    now = set(umap.values())          # 上面可能把作废号换回现行号／换成新号了：按最终的 map 记 gone（否则在用的号同时被记作废）
     for u in sorted(set(last_map.values()) - now - noted):
         lineage.append({"u": u, "gone": True})
         via["gone"] += 1
@@ -652,7 +758,10 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     reverted: list[int] = []
     restored: list[int] = []
     restore_blocked: list[dict] = []
-    _restore_ctx = {"bt": bt, "absent": booktext == "auto" and bt is None, "open_cards": lambda b, us: _open_card_us(b, us)}
+    _restore_ctx = {"bt": bt, "absent": booktext == "auto" and bt is None, "open_cards": lambda b, us: _open_card_us(b, us),
+                    "touched": lambda b, u, ts: _touched_since(b, u, ts)}
+    blind = any(d.get("src") == "compact" and ("seen" not in d or d.get("seen_partial")) for d in led.lines)    # 旧式压缩过：删掉的切分认不出
+    compacted_unknown: list[int] = []
     mass_new: list[dict] = []
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
@@ -726,6 +835,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         _nn = sum(1 for x in d.get("lineage") or [] if x.get("new"))
         if _last is not None and not (d.get("via") or {}).get("restored") and _nn >= max(4, len(d["map"]) // 2):
             mass_new.append({"page": int(pg), "new": _nn, "cells": len(d["map"])})     # 整页大批发新号：可能是退回到已被 compact 掉的旧切分（认不出），书文已有号的话要核
+        if blind and _nn and _last is not None and not (d.get("via") or {}).get("restored"):
+            compacted_unknown.append(int(pg))       # 账压缩过、这页要发新号：认不出是不是退回
         if (d.get("via") or {}).get("restored"):
             restored.append(int(pg))
             if int(pg) in reverted:
@@ -800,7 +911,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "restored_pages": restored, "mass_new_pages": mass_new, "restore_blocked": restore_blocked, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "restored_pages": restored, "mass_new_pages": mass_new, "compacted_unknown_pages": compacted_unknown, "restore_blocked": restore_blocked, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via),
             "missing_u": {int(p): v for p, v in sorted(no_u.items())}, "missing_u_pages": len(no_u),
             "split_ruling_unmatched": split_unmatched, "split_ruling_unmatched_n": len(split_unmatched),

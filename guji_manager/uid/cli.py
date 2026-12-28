@@ -151,6 +151,8 @@ def cmd_advance(a) -> None:
         print(f"⚠ {r['book']} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
     if r.get("mass_new_pages"):
         print(f"⚠ {r['book']} 这些页整页大批发了新号（可能是退回到已被 compact 掉的旧切分，认不出）：" + "；".join(f"第 {x['page']} 页 {x['new']}/{x['cells']} 格" for x in r["mass_new_pages"][:20]) + "。书文已有号的话先核，别直接推", file=sys.stderr)
+    if r.get("compacted_unknown_pages"):
+        print(f"⚠ {r['book']}：账压缩过，第 {r['compacted_unknown_pages'][:20]} 页发了新号、认不出是不是退回旧切分；要查用 guji uid restore 取归档", file=sys.stderr)
     if r.get("restored_pages"):
         print(f"ⓘ {r['book']} 退回旧切分，已照当初的格号→u 还原（没发新号）：第 {r['restored_pages'][:20]} 页", file=sys.stderr)
     _mc = r.get("merge_check") or {}
@@ -801,6 +803,54 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
     return d, []
 
 
+def cmd_rollback_restore(a) -> None:
+    """补退回旧切分时被重发新号的页：按当初那一行的「格号→u」还原（缺省干跑；--write 追加账行，推库另跑）。"""
+    from . import _RULINGS_STATUS, _open_card_us, _rulings_by_u, _touched_since, booktext, repair_rollback
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给 dev 检出的仓目录）")
+    bt = booktext.from_char(*r)
+    ruled = _rulings_by_u(a.book)
+    if a.write and not _RULINGS_STATUS.get(a.book, "").startswith("已比"):
+        sys.exit(f"✗ 读不到中心库裁定（{_RULINGS_STATUS.get(a.book)}），不写")
+    before = set(verify(led))
+    pages = _pages(a.pages) or sorted({int(d["page"]) for d in led.lines if int(d.get("page") or 0) > 0})
+    new: list[dict] = []
+    fixed: dict[int, int] = {}
+    blocked: dict[int, list[str]] = {}
+    for pg in pages:
+        old = dict((led.page(pg) or {}).get("map") or {})
+        lines, why = repair_rollback(led, pg, bt, ruled, _open_card_us, _touched_since)
+        if why:
+            blocked[pg] = why
+        if not lines:
+            continue
+        diff = [(k, old.get(k), u) for k, u in lines[0]["map"].items() if old.get(k) != u]
+        fixed[pg] = len(diff)
+        print(f"第 {pg} 页还原 {len(diff)} 格（现号→原号）：" + "、".join(f"{k.split(':', 1)[1]} {x}→{y}" for k, x, y in diff[:8])
+              + ("…" if len(diff) > 8 else ""))
+        new += lines
+        led.lines += lines
+    for pg, why in sorted(blocked.items()):
+        print(f"⚠ 第 {pg} 页没动：" + "；".join(why))
+    bad = [e for e in verify(led) if e not in before]
+    print(json.dumps({"册": a.book, "可还原页": len(fixed), "格": sum(fixed.values()), "挡住页": sorted(blocked), "verify新问题": bad[:5]}, ensure_ascii=False))
+    if bad:
+        sys.exit("✗ 还原后账核不过，没写")
+    if not a.write:
+        print("（干跑；加 --write 真写）")
+        return
+    if new:
+        led.lines = led.lines[:len(led.lines) - len(new)]
+        led.append(new)
+        print(f"已写 {len(new)} 行；推库另跑 guji db push --only feedback/uid/{a.book}.jsonl")
+
+
 def cmd_retire_plan(a) -> None:
     """按现行 main 包重算要退的号（只标 gone）：缺省干跑出名单；--write 先备份、写后 verify，推库另跑。见 retire_plan.py。"""
     from pathlib import Path as _P
@@ -1401,6 +1451,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--why", default="", help="看图依据、放行人（--write 时必给）")
     q.add_argument("--central-checked", action="store_true", help="这些号在中心库 text_decision／pending_live 里按（册,u）查过没有挂着的（本命令只读本机文件，读不到中心库）")
     q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rollback-restore", help="退回旧切分被重发新号的页，按当初那行还原号（缺省干跑；还原不了的页报原因、不动）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--pages", default=None, help="只看这些页（如 77,126-128）；缺省全册")
+    q.add_argument("--book-text", required=True, metavar="仓", help="book-text 仓目录（dev 检出）")
+    q.add_argument("--write", action="store_true", help="追加账行；推库另跑")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("set-umax", help="把账 u_max 抬到 N（册级行，只增不改；book-text 已发的号高过账 u_max 时用，缺省只报）")
@@ -2260,7 +2317,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "scan-revived": cmd_scan_revived, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "rollback-restore": cmd_rollback_restore, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "scan-revived": cmd_scan_revived, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
