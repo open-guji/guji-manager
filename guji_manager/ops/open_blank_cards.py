@@ -131,20 +131,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
             if f.exists():
                 return f, f"feedback/lists/pending/{ws}/{nm}.items.jsonl"
         return None, None
-    for r in pl["open"]:
-        vol = r["vol"]
-        f, _rel = _items_file(vol)
-        if vol not in n0:
-            n0[vol] = len([x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]) if f else 0
-        cmd = ["pending", "add", vol, r["a"], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--reason", REASON,
-               "--note", _note(r), "--src", SRC, "--why", "书文□无卡补开（GM2 12-28）", "--expect-u", f"{r['a']}={r['u']}"]
-        if r.get("ai"):
-            cmd += ["--cand", r["ai"], "--cand-by", "AI 曾判字（无合格依据，未写入）"]
-        p = sh(*cmd)
-        res["applied"].append({"vol": vol, "cell": r["a"], "u": r["u"], "ok": p.returncode == 0, "why": (p.stderr or p.stdout)[-120:] if p.returncode else ""})
-        if p.returncode == 0:
-            touched[vol] = ""
-    for vol in list(touched):
+    def _sync_vol(vol):
         f, rel = _items_file(vol)
         lines = [x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
         mine = {json.loads(x)["id"] for x in lines[n0[vol]:]}
@@ -159,6 +146,24 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
         p = sh("db", "sync", "-w", str(wsd), "--only", rel)
         if p.returncode:
             res["applied"].append({"vol": vol, "cell": "*", "act": "sync", "ok": False, "why": (p.stderr or p.stdout)[-160:]})
+        print(f"册{vol}：开 {len(mine)} 张，推库{'失败' if p.returncode else '完成'}", file=sys.stderr, flush=True)
+
+    # 一册一册做：本册加卡→取包算候选→推库→下一册（中途停掉，已推的册不白做）
+    for vol in sorted({r["vol"] for r in pl["open"]}, key=lambda v: int(v)):
+        for r in [x for x in pl["open"] if x["vol"] == vol]:
+            f, _rel = _items_file(vol)
+            if vol not in n0:
+                n0[vol] = len([x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]) if f else 0
+            cmd = ["pending", "add", vol, r["a"], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--reason", REASON,
+                   "--note", _note(r), "--src", SRC, "--why", "书文□无卡补开（GM2 12-28）", "--expect-u", f"{r['a']}={r['u']}"]
+            if r.get("ai"):
+                cmd += ["--cand", r["ai"], "--cand-by", "AI 曾判字（无合格依据，未写入）"]
+            p = sh(*cmd)
+            res["applied"].append({"vol": vol, "cell": r["a"], "u": r["u"], "ok": p.returncode == 0, "why": (p.stderr or p.stdout)[-120:] if p.returncode else ""})
+            if p.returncode == 0:
+                touched[vol] = ""
+        if vol in touched:
+            _sync_vol(vol)
     # 读回：开着的卡数
     miss = []
     for r in pl["open"]:
