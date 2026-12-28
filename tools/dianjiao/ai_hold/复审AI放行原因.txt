@@ -15,7 +15,8 @@
 #   image_changed
 #   u_migrate_voided
 # 2026-12-28 启用以下 4 类可机验、无本人冲突的来源（硬拦类 owner_conflict／image_changed／human_unsure／blind_retracted／replace_align_veto／evidence_missing／special_ask／u_migrate_voided 严禁加入）：
-legacy_bad_human_tag
-anon_vote_conflict
-codepoint_norm
-group_flow_abstain
+# 12-28 GM：用户未答前默认关（协调者令）。要开就去掉下面四行的 #，推 dev 即生效（中心库 Worker v0.2.3 读 dev）。
+# legacy_bad_human_tag
+# anon_vote_conflict
+# codepoint_norm
+# group_flow_abstain
