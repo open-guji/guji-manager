@@ -214,6 +214,88 @@ def check_same_u(cm: CellMap, led) -> list[str]:
     return probs
 
 
+def is_offset_table(path: str | Path) -> bool:
+    """按页列号偏移表：表头有 `册`、`页`、`列偏移`（12-28，三国志按页换后右侧补窗的页列号整体 +1）。"""
+    p = Path(path)
+    raw = gzip.open(p, "rt", encoding="utf-8") if p.suffix == ".gz" else open(p, encoding="utf-8")
+    with raw as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+    return {"册", "页", "列偏移"} <= set(head)
+
+
+def load_offset_table(path: str | Path, book: str) -> dict[int, int]:
+    """{页: 列偏移}；只取 book 这一册；同一页出现两次、偏移不是整数都报错。"""
+    out: dict[int, int] = {}
+    with open(path, encoding="utf-8") as fh:
+        for i, r in enumerate(csv.DictReader(fh, delimiter="\t"), start=2):
+            if (r.get("册") or "").strip() != book:
+                continue
+            try:
+                pg, off = int(r["页"].strip()), int(r["列偏移"].strip())
+            except (ValueError, KeyError, AttributeError):
+                raise ValueError(f"{Path(path).name}:{i}: 页／列偏移要是整数") from None
+            if pg in out:
+                raise ValueError(f"{Path(path).name}:{i}: 第 {pg} 页出现两次")
+            out[pg] = off
+    if not out:
+        raise ValueError(f"{Path(path).name}: 里面没有 {book} 的行")
+    return out
+
+
+def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: float = 0.5, source: str = "") -> tuple[CellMap, dict[int, list[str]]]:
+    """按页列号偏移，把这些页上字形库里本册的每个格键（`keys`，不带 v2: 前缀的 `册:页:列:格[ab]`）改成「列+偏移」，
+    逐格核同一个字格：账里旧格最后用的 u 必须等于新格现行 u，且旧、现两个框 IoU≥iou_min；读不出或对不上点名，
+    **同一页只要有一格对不上整页都不写**（返回的 CellMap 里没有那一页）。→ (局部 CellMap, {页: [问题]})。"""
+    from ..land_stop import _iou
+    cm = CellMap(book=book, source=source or "page-offset", partial=True)
+    bad: dict[int, list[str]] = {}
+    if led is None:
+        return cm, {pg: ["读不到本册身份账，没法逐格核"] for pg in offsets}
+    cur, last_u, last_box, cur_box = led.current(), {}, {}, {}
+    for d in led.lines:
+        for k, u in (d.get("map") or {}).items():
+            last_u[k] = int(u)
+            b = (d.get("boxes") or {}).get(k)
+            if b:
+                last_box[k] = b
+    # 现行行的框：各页现行行
+    for k in cur:
+        pg = parse_cell(k)
+        if pg:
+            row = led.page(pg[1])
+            b = ((row or {}).get("boxes") or {}).get(k)
+            if b:
+                cur_box[k] = b
+    per_page: dict[int, dict[str, str]] = {}
+    for key in sorted(set(keys)):
+        pc = parse_cell(key)
+        if pc is None or pc[0] != book or pc[1] not in offsets or offsets[pc[1]] == 0:
+            continue
+        _b, pg, col, slot, sub = pc
+        new = f"{book}:{pg}:{col + offsets[pg]}:{slot}{sub}"
+        probs = bad.setdefault(pg, [])
+        ou, nu = last_u.get(key), cur.get(new)
+        if ou is None or nu is None:
+            probs.append(f"{key}→{new}：账里查不到{'旧格用过的 u' if ou is None else '新格现行 u'}")
+        elif ou != nu:
+            probs.append(f"{key}→{new}：旧格 u{ou}，新格现行 u{nu}，不是同一个字格")
+        elif key in last_box and new in cur_box and _iou(last_box[key], cur_box[new]) < iou_min:
+            probs.append(f"{key}→{new}：u{ou} 同号但框对不上（IoU {_iou(last_box[key], cur_box[new]):.2f}）")
+        elif key not in last_box or new not in cur_box:
+            probs.append(f"{key}→{new}：账里没记框，核不了")
+        else:
+            per_page.setdefault(pg, {})[key] = new
+    bad = {pg: v for pg, v in bad.items() if v}
+    for pg, mv in per_page.items():
+        if pg in bad:
+            continue                                   # 整页不写
+        for old, new in mv.items():
+            cm.move[old] = new
+            cm.new_cells.add(new)
+            cm.col_changed.add(old)
+    return cm, bad
+
+
 def is_shift_table(path: str | Path) -> bool:
     """表头像 A22 局部改号表（有 `册`、`页`、`列`、没有 `类别`）。"""
     p = Path(path)

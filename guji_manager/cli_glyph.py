@@ -372,7 +372,34 @@ def cmd_rekey_cells(args) -> None:
     import os
 
     from .ops import cell_rekey as ck
-    if ck.is_shift_table(args.map):         # A22 局部改号表（只列动了的格，没列的不动）
+    if ck.is_offset_table(args.map):        # 按页列号偏移表（册 页 列偏移）：逐格核 u 和框，整页对得上才改（12-28，三国志按页换右侧补窗）
+        if not args.shift_book or args.action not in ("glyph-db", "verify"):
+            print("✗ 页列号偏移表要给 --shift-book <册>，且只用于 glyph-db／verify", file=sys.stderr)
+            sys.exit(2)
+        import os as _os
+        import sqlite3 as _sq
+        if args.workspace:
+            _os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).expanduser().resolve())
+        from . import page_gate as _PG
+        from ._cv import glyph_db_path
+        _db = Path(args.db) if args.db else Path(glyph_db_path())
+        _c = _sq.connect(f"file:{_db}?mode=ro", uri=True)
+        try:
+            _keys = []
+            for (_iid,) in _c.execute("SELECT instance_id FROM instances"):
+                _sp = ck._split_instance(_iid, args.shift_book)
+                if _sp:
+                    _keys.append(_sp[1])
+        finally:
+            _c.close()
+        cm, _bad = ck.build_offset_map(args.shift_book, ck.load_offset_table(args.map, args.shift_book), _keys,
+                                       _PG.load_local_ledger(args.shift_book), source=Path(args.map).name)
+        for _pg, _ps in sorted(_bad.items()):
+            print(f"✗ 第 {_pg} 页不改（{len(_ps)} 处对不上）：" + "；".join(_ps[:5]) + ("…" if len(_ps) > 5 else ""), file=sys.stderr)
+        print(f"页列号偏移：要改 {len(cm.move)} 个实例，整页不改的页 {len(_bad)} 个")
+        if not cm.move:
+            sys.exit(1 if _bad else 0)
+    elif ck.is_shift_table(args.map):         # A22 局部改号表（只列动了的格，没列的不动）
         if not args.shift_book:
             print("✗ 局部改号表含多册，要给 --shift-book <册>（如 vol01）", file=sys.stderr)
             sys.exit(2)
