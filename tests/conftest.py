@@ -337,3 +337,10 @@ def _pack_label_from_registry(monkeypatch):
     from guji_manager import collect as _c
     reg = json.loads((_P(_c.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8")).get("books", {})
     monkeypatch.setattr(_c, "pack_labels_of", lambda book, vol: [((reg.get(book) or {}).get("packs") or {}).get(vol, {}).get("label")])
+
+
+@pytest.fixture(autouse=True)
+def _no_real_retired_u_check(monkeypatch):
+    """标 main 的作废号闸缺省要读 book-text／中心账（12-28 起缺省开）；测试不连网，缺省检查换成空（专测的传 retired_check）。"""
+    from guji_manager.datastore import packs as _pk
+    monkeypatch.setattr(_pk, "_default_retired_check", lambda: (lambda book: []))
