@@ -483,3 +483,30 @@ def test_nonruling_close_checks(monkeypatch):
     assert S.nonruling_close_check("self_withdrawn", {**it, "src": "human:WYG"}, None, keep=None, **{**kw, "has_human": lambda r: False})
     assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, **{**kw, "has_human": None})           # 查不到有没有人答：不关
     assert S.nonruling_close_check("bogus", it, None, keep=None, **kw)
+
+
+def test_named_close_ask_card_needs_human_after_opening(monkeypatch, tmp_path):
+    """点名关（收单、落票、pending resolve）：请选定卡只认开卡后的人裁，开卡后只有 AI 级裁定的不关。"""
+    from guji_manager.review import settle_sync as S
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(P.items_path(tmp_path, "tx", "01"), "tx", "01")
+    P.reconcile(st, [{"cell": "1:1:1", "pending_reason": "hard_pair"}], src="pipeline", by="t", close_missing=False, us={"1:1:1": 12})
+    st.save()
+    item = next(iter(st.items.values()))
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: (set(), set(), set(), {}))
+    monkeypatch.setattr(S, "_text_chars", lambda *a: {12: "甲"})
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    import guji_manager.charnorm as CNM
+    monkeypatch.setattr(CNM, "load_norm_strict", lambda *a, **k: CNM.CharNorm({}))
+    monkeypatch.setattr(S, "alias_map_for", lambda d: {})
+    import guji_manager._cv as CV, guji_manager.datastore.connect as CN
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "w"}, raising=False)
+    monkeypatch.setattr(CN, "connect", lambda: object())
+    ev = {"id": "e", "u": 12, "key": "01:1:1:1", "v": "confirm", "shape": "甲", "ts": "2099-01-01T00:00:00Z"}
+    ran = []
+    monkeypatch.setattr(S, "basis_ok_ids", lambda withu, *a, **k: (ran.append(1) or ({r["id"] for r in withu}, {})))   # 别的依据规则这里不考
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [dict(ev, lv="ai")])
+    hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert ran and not hb(item) and hb.cat(item) == "请选定卡·开卡后没有人裁"
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [dict(ev, lv="human")])
+    assert S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)(item)

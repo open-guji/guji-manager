@@ -174,6 +174,28 @@ def is_ask_card(it: dict, history: list[dict] | None = None) -> bool:
     return not src.strip() or not src.startswith(MACHINE_SRC)
 
 
+SEED_SOURCE = "cold_start_char_card"      # 种子级裁定（同 Worker seedCond）
+
+
+def ask_answers(events, opened: str) -> list[dict]:
+    """能回答「请选定」卡的裁定：开卡（这一段 open 开出）**之后**的人裁／确认过的读者票；AI 级、种子级都不算（总管 12-28，Worker 同口径）。"""
+    return [e for e in events if (e.get("lv") or "human") in ("human", "reader") and str(e.get("src") or "") != SEED_SOURCE
+            and str(e.get("voted_ts") or e.get("ts") or "") > opened]
+
+
+def asks_user(it: dict, history: list[dict] | None = None) -> bool:
+    """明确在问用户的卡：原因在 ASK_REASONS、人／书线手挂、人主动重开。这类只认开卡后的人裁／读者票（见 ask_answers）。
+    来源为空或不认识的卡 is_ask_card 也算「请选定」（不许旧裁定关），但没有明说问用户，开卡后的 AI 裁定照旧能关。"""
+    if reopened_by_hand(history):
+        return True
+    doc = it.get("doc") or {}
+    if (doc.get("pending_reason") or doc.get("reason") or it.get("reason") or it.get("pending_reason")) in ASK_REASONS:
+        return True
+    hist = history or [it]
+    src = str(hist[0].get("src") or it.get("src") or "")
+    return src.startswith(("human:", "script:")) and not src.startswith(MACHINE_SRC)
+
+
 def _ev_rank(e: dict):
     return (str(e.get("ts") or ""), str(e.get("id") or ""))
 
@@ -668,6 +690,17 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 why_open("复审卡：只有没给出字的票（切坏／残坏／空值），或 unrec 与旧人裁有字冲突，不关")
                 continue
             hits = ans
+        if not rc:
+            hist = (histories or {}).get(it["id"]) or [it]
+            if is_ask_card(it, hist):                  # 「请选定」卡是问用户的：AI、种子、开卡前的裁定都不能关它
+                opened = open_run_start(hist) or it.get("at") or ""
+                fresh = ask_answers(hits, opened) if asks_user(it, hist) else [e for e in hits if str(e.get("voted_ts") or e.get("ts") or "") > opened]
+                if not fresh:
+                    if stats is not None:
+                        stats["ask_kept"] = stats.get("ask_kept", 0) + 1
+                    why_open(f"请选定卡：开卡 {opened} 之后还没有能关它的裁定（问用户的卡只认人裁／读者票；旧裁定不算）")
+                    continue
+                hits = fresh
         ev = max(hits, key=_ev_rank)
         if it.get("id") in skip:
             if stats is not None:
@@ -727,16 +760,6 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats["recheck_kept"] = stats.get("recheck_kept", 0) + 1
                 continue
-        if not rc:
-            hist = (histories or {}).get(it["id"]) or [it]
-            if is_ask_card(it, hist):
-                opened = open_run_start(hist) or it.get("at") or ""
-                evt = str(ev.get("voted_ts") or ev.get("ts") or "")
-                if evt <= opened:                   # 「请选定」卡：裁定不晚于开卡（或重开）就不能关
-                    if stats is not None:
-                        stats["ask_kept"] = stats.get("ask_kept", 0) + 1
-                    why_open(f"请选定卡：最新裁定 {ev.get('ts')} 不晚于开卡 {opened}，旧裁定不能关它")
-                    continue
         _opened = open_run_start((histories or {}).get(it["id"]) or [it]) or ""
         out.append({"item": it, "event": ev, "recheck": rc,
                     "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}；{ev.get('lv') or '?'}级）；开卡 {_opened or '?'}"})
@@ -1750,6 +1773,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     why: dict = {}
     by_u_all: dict = {}
     stopped_all: set = set()
+    unanswered: set = set()                        # 开卡后还没有人裁／读者票的「请选定」卡
     if withu:
         last = None
         for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
@@ -1778,6 +1802,16 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                 by_u_all = {}
                 for e in events:
                     by_u_all.setdefault(int(e["u"]), []).append(e)
+                from .pending_items import items_path
+                hists = read_histories(items_path(data, text_id, chapter))
+                for r in withu:                      # 「请选定」卡：点名关（收单、落票、pending resolve）也只认开卡后的人裁／读者票
+                    h = hists.get(r["id"]) or [r]
+                    if r["id"] not in ok or (r.get("doc") or {}).get("recheck") or not asks_user(r, h):
+                        continue
+                    mine = [e for e in by_u_all.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+                    if not ask_answers(mine, open_run_start(h) or r.get("at") or ""):
+                        ok = ok - {r["id"]}
+                        unanswered.add(r["id"])
                 last = None
                 break
             except Exception as e:  # noqa: BLE001
@@ -1816,6 +1850,8 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     def cat(r):
         if r.get("u") is None:
             return "没u"
+        if r.get("id") in unanswered:
+            return "请选定卡·开卡后没有人裁"
         if r.get("id") in into_ids:
             return "并入别号（into）·卡跟到目标 u，不关"
         if r.get("id") in gone_ids:
