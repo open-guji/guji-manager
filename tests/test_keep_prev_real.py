@@ -108,3 +108,45 @@ def test_blank_ok_key_is_book_vol_u():
 def test_blank_ok_accepts_ws_or_book_set():
     from guji_manager.output.keep_prev_real import blank_ok_us
     assert blank_ok_us({"史記", "988g3f0wsu"}, "038", "988g3f0wsu:38:5=ok") == {5}
+
+
+def _chdoc():
+    return {"u_max": 3, "pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "113:6:8", "u": 26833, "c": "□"}, {"a": "9:9:9", "u": 1, "c": "丙"}]}]}]}
+
+
+def test_step_first_release_untouched(tmp_path, capsys):
+    from guji_manager.output.keep_prev_real import keep_real_step
+    new = {"005.char.json": _chdoc()}
+    kept, bad = keep_real_step("史記", "005", new, None, {}, [], [], str(tmp_path))
+    assert kept is None and bad == 0 and new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+    assert not (tmp_path / "005.keep_real.tsv").exists()
+
+
+def test_step_keeps_and_writes_report(tmp_path):
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev = _doc([{"a": "113:6:8", "u": 26833, "c": "甲"}, {"a": "9:9:9", "u": 1, "c": "丙"}])
+    new = {"005.char.json": _chdoc()}
+    kept, bad = keep_real_step("史記", "005", new, prev, {"史記:113:6:8": "⿰氵本"}, ["史記:113:6:8"], [], str(tmp_path))
+    assert bad == 0 and kept is not None
+    assert new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "甲"
+    tsv = (tmp_path / "005.keep_real.tsv").read_text(encoding="utf-8")
+    assert "113:6:8" in tsv and "⿰氵本" in tsv
+
+
+def test_step_readback_flags_lost(tmp_path):
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev = _doc([{"a": "9:9:9", "u": 1, "c": "丙"}])
+    new = {"005.char.json": _chdoc()}
+    _, bad = keep_real_step("史記", "005", new, prev, {}, [], ["史記:113:6:8"], str(tmp_path))
+    assert bad == 1            # 排除名单说放开，最终却是 □：回读核实算失败
+
+
+def test_step_allowed_blank_by_ws_vol_u(tmp_path, monkeypatch):
+    from guji_manager import waive
+    from guji_manager.output.keep_prev_real import keep_real_step
+    waive.grant(monkeypatch, "swap_blank_ok", "史記:005:26833=看过图确认无字")
+    prev = _doc([{"a": "113:6:8", "u": 26833, "c": "甲"}])
+    new = {"005.char.json": _chdoc()}
+    keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path))
+    assert new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "□"

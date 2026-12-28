@@ -82,3 +82,52 @@ def blank_ok_us(book, vol: str, reason: str) -> set[int]:
                 and bits[0] in ({str(book)} if isinstance(book, str) else {str(x) for x in book}) and bits[1].lstrip("0") == str(vol).lstrip("0"):
             out.add(int(bits[2].lstrip("uU")))
     return out
+
+
+def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, out):
+    """导出里「护书文真字」整步（GM2 12-28）：返回 (往返核对用未加护字的 char 或 None, 失败项数)。拆成函数是为了能直接测。"""
+    import copy as _copy
+    bad = 0
+    _desc, _skipped = desc, skipped
+    _kp = _kept_pre = None
+    if prev_char:
+        from .. import waive as _wv
+        _ok_us = blank_ok_us({book, __import__("os").environ.get("GUJI_WORKSPACE", "").rstrip("/").rsplit("/", 1)[-1]} - {""}, chapter, _wv.reason("swap_blank_ok"))
+        _ok_cells = set()          # 用户判非字的票本身不够：没进表的一律留书文字，列单交书线看图
+        _char = new[f"{chapter}.char.json"]
+        _rt_copy = _copy.deepcopy(_char)
+        _mm: list = []
+        _nu: list = []
+        _kp = keep_prev_real(_char, prev_char, _ok_cells, _ok_us, new.get(f"{chapter}.fig.json"), mismatch_out=_mm, no_u_out=_nu)
+        if _nu:
+            print(f"   ✗ 书文整册没有 u、包里格有 u：{len(_nu)} 格要回写书文字但无法按 u 对格，不回写，请先补 u：" + "、".join(f"{x['a']}{x['old']}" for x in _nu[:12]))
+            bad += 1
+        _dtxt = {k.split(":", 1)[1]: str(figure_alts.get(k, "")) for k in _desc}
+        if _kp or _mm or _nu:      # 写进报告文件（含用户有部件描述、被留书文字的格），不只打印
+            import os as _os
+            _os.makedirs(out, exist_ok=True)
+            _rows = ["类别\t书\t章\t格号\tu\t书文字\t新结果\t用户描述"]
+            _rows += [f"留书文字\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t{x['new']}\t{_dtxt.get(x['a'], '')}" for x in _kp]
+            _rows += [f"u与格号不一致\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\tprev_a={x['prev_a']}\t{_dtxt.get(x['a'], '')}" for x in _mm]
+            _rows += [f"书文无u未回写\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t\t{_dtxt.get(x['a'], '')}" for x in _nu]
+            with open(_os.path.join(out, f"{chapter}.keep_real.tsv"), "w", encoding="utf-8") as _f:
+                _f.write("\n".join(_rows) + "\n")
+            print(f"   留字报告：{out}/{chapter}.keep_real.tsv")
+            _desck = [x for x in _kp if _dtxt.get(x['a'])]
+            if _desck:
+                print(f"   ⚠ 其中用户有部件描述、暂留书文字的 {len(_desck)} 格（见报告文件，交书线看图）")
+        if _mm:
+            print(f"   ✗ 书文里的 u 与包里格号不一致 {len(_mm)} 格（切位可能改过），没写、不按格号硬套，请书线核：" + "、".join(f"u{x['u']} 包{x['a']}≠书文{x['prev_a']}（{x['old']}）" for x in _mm[:12]))
+            bad += 1
+        if _kp:
+            _kept_pre = _rt_copy
+            print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有进了允许变空表（--waive swap_blank_ok）的格才可变空；其余请书线看图）："
+                  + "、".join(f"{x['a']}{x['old']}←{x['new']}" for x in _kp[:12]) + ("…" if len(_kp) > 12 else ""))
+        if _skipped:       # 回读核实：日志说「字留着」的格，最终 char 里真是真字
+            from ..real_char import is_real_char as _irc
+            _fin = {c.get("a"): c for _, _, c in _cells(_char)}
+            _lost = [k for k in _skipped if (_fin.get(k.split(":", 1)[1]) is not None
+                     and (not _irc(_fin[k.split(":", 1)[1]].get("c")) or _fin[k.split(":", 1)[1]].get("fig") is not None))]
+            print(f"   回读核实：排除名单放开的 {len(_skipped)} 格，{len(_skipped) - len(_lost)} 格最终是真字" + (f"；⚠ {len(_lost)} 格没留住：{_lost[:10]}" if _lost else ""))
+            bad += bool(_lost)
+    return _kept_pre, bad
