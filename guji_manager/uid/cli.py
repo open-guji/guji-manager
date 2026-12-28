@@ -149,6 +149,8 @@ def cmd_advance(a) -> None:
     _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
     for x in r.get("restore_blocked") or []:
         print(f"⚠ {r['book']} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
+    if r.get("mass_new_pages"):
+        print(f"⚠ {r['book']} 这些页整页大批发了新号（可能是退回到已被 compact 掉的旧切分，认不出）：" + "；".join(f"第 {x['page']} 页 {x['new']}/{x['cells']} 格" for x in r["mass_new_pages"][:20]) + "。书文已有号的话先核，别直接推", file=sys.stderr)
     if r.get("restored_pages"):
         print(f"ⓘ {r['book']} 退回旧切分，已照当初的格号→u 还原（没发新号）：第 {r['restored_pages'][:20]} 页", file=sys.stderr)
     _mc = r.get("merge_check") or {}

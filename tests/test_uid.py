@@ -1719,6 +1719,7 @@ def _revert_setup(monkeypatch):
     monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
     monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
     monkeypatch.setattr(source, "from_products", _cut)
+    monkeypatch.setattr(uid, "_open_card_us", lambda book, us: set())      # 待审卡：默认没有
     return st, A
 
 
@@ -1768,3 +1769,38 @@ def test_advance_restore_blocked_when_old_number_retired_in_book_text(fb, monkey
     bt = BT.BookTextState(path="x", retired={min(first.values())})
     r = uid.advance(B, FakeStore(), booktext=bt, dry_run=True)
     assert r["restore_blocked"] and "u_retired" in r["restore_blocked"][0]["why"][0]
+
+
+def test_advance_restore_blocked_by_open_card_or_unreadable(fb, monkeypatch):
+    """换图包新号上有开着的待审卡、或读不到 pending_live：都算挡（不当作没有卡）。"""
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    bus = sorted(uid.Ledger.load(B).page(1)["map"].values())
+    st["sha"] = "shaA+p1"
+    monkeypatch.setattr(uid, "_open_card_us", lambda book, us: {bus[0]})
+    r = uid.advance(B, FakeStore(), booktext=_BT0, dry_run=True)
+    assert r["restored_pages"] == [] and "待审卡" in r["restore_blocked"][0]["why"][0]
+
+    def boom(book, us):
+        raise RuntimeError("no token")
+    monkeypatch.setattr(uid, "_open_card_us", boom)
+    r = uid.advance(B, FakeStore(), booktext=_BT0, dry_run=True)
+    assert r["restored_pages"] == [] and "读不到 pending_live" in r["restore_blocked"][0]["why"][0]
+
+
+def test_advance_reports_mass_new_numbers_when_old_row_compacted(fb, monkeypatch):
+    """A→B→A，但 A 那行已被 compact 掉：认不出是退回，仍发新号，advance 报 mass_new_pages。"""
+    from guji_manager.uid import compact as C
+    st, A = _revert_setup(monkeypatch)
+    st["sha"] = "shaA+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    led = uid.Ledger.load(B)
+    C.compact(led)
+    led.path.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in led.lines), encoding="utf-8")
+    st["sha"] = "shaA+p1"
+    r = uid.advance(B, FakeStore(), booktext=_BT0, dry_run=True)
+    assert r["restored_pages"] == [] and r["mass_new_pages"] == [{"page": 1, "new": 4, "cells": 4}]
