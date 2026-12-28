@@ -1290,6 +1290,37 @@ def _refresh_readonly_copies(src, ws_dir: Path, *, cache=None, bucket: str = "ma
     return out
 
 
+#: 只在执行机本机生成、还没进中心库的文件前缀：force 拉库按镜像会把它们删掉（只留在 pull-backup 里没人管）。
+#: 拉完后库里没有同名文件的，从备份放回数据目录（仍算「没推」，清副本会跳过）。笔画归属表 corpus/stroke_moves/<册>.jsonl
+#: 在推库步（stroke_push）上线前只存在于执行机（12-28：宋书、晋书约 50 册的现行包读了它，库里没有）
+KEEP_LOCAL_PREFIXES = ("corpus/stroke_moves/",)
+
+
+def _restore_local_only(bk: Path | None, data: Path, base: dict) -> list[str]:
+    """``pull --force`` 备份（``_backup_unpushed`` 的目录）里属于 ``KEEP_LOCAL_PREFIXES`` 的文件，库里（``base``）没有的放回数据目录。"""
+    if bk is None or not Path(bk).is_dir():
+        return []
+    back: list[str] = []
+    for pre in KEEP_LOCAL_PREFIXES:
+        root = Path(bk) / pre
+        if not root.is_dir():
+            continue
+        for f in sorted(x for x in root.rglob("*") if x.is_file()):
+            rel = f.relative_to(bk).as_posix()
+            dst = Path(data) / rel
+            if rel in base or dst.exists():
+                continue                                # 库里有就以库为准；本机已有（拉库新放的）不覆盖
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dst)
+                back.append(rel)
+            except OSError:
+                pass
+    if back:
+        print(f"ⓘ pull：{len(back)} 个只在本机、库里还没有的文件（{back[:3]}）已从备份放回数据目录，仍算没推", file=sys.stderr)
+    return back
+
+
 def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = False,
           glyph: GlyphHooks | None = None, exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> dict:
     """中心库 → 数据目录。本地有未推的改动就拒绝（``force`` 丢掉）。
@@ -1336,6 +1367,7 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
     restore: set[str] = set()                    # --force 增量：本机改了的文件（库里现在的版本重取）
     added: set[str] = set()                      # --force 增量：本机新加、库里没有的文件（删掉）
     backed_up = False
+    bk: Path | None = None                       # force 备份目录（放回只在本机的表用）
     force_delta = (st is not None and force and same_excl and not repair_gaps and seed_rev is None
                    and os.environ.get(FORCE_FULL_ENV) != "1")
     if force_delta:
@@ -1357,7 +1389,7 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
     if delta is not None:
         rev, base, stats = delta
         if st is not None and force:
-            _backup_unpushed(ws_dir, data, tmp)
+            bk = _backup_unpushed(ws_dir, data, tmp)
             backed_up = True
         _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install_delta(tmp, ws_dir, data, set(_diff(old_base, base)))
@@ -1373,6 +1405,8 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
                 delta = None
                 force_delta = False
                 shutil.rmtree(tmp, ignore_errors=True)
+    if delta is not None and bk is not None:
+        _restore_local_only(bk, data, base)
     if delta is None:
         try:
             rev, stats = _materialize(src, ws, tmp, cache, bucket, reuse=reuse, exclude=exclude,
@@ -1381,9 +1415,11 @@ def _pull(src, ws_dir: Path, *, cache=None, bucket: str = "main", force: bool = 
             shutil.rmtree(seed, ignore_errors=True)
         base = _db_manifest(src, ws)
         if st is not None and force and not backed_up:        # 增量走过一半退回整拉时，备份已做过（装过的文件不再重备）
-            _backup_unpushed(ws_dir, data, tmp)
+            bk = _backup_unpushed(ws_dir, data, tmp)
         _mark_pending_pull(data, st, old_base, base, rev, exclude)
         written, removed = _install(tmp, ws_dir, data)
+        if bk is not None:
+            _restore_local_only(bk, data, base)
         if stats.get("caught_up"):
             base = _pin_base(base, _local(ws_dir, data))
         # pull_why：这次为什么整拉（new 新副本／force／excl 排除前缀变了／gap／seed／fallback 增量没成退回整拉），
