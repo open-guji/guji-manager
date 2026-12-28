@@ -29,6 +29,7 @@ from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
 from . import guard as GD
+from . import release_pick as RP
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
 from .._cv import jobs_store as S
@@ -2229,26 +2230,21 @@ TARGET_FILE = "guji_manager/config/self_claim_target.json"      # dev 上的「�
 
 
 def _target_version(worker: str, text: str | None) -> tuple[tuple[int, int, int] | None, str]:
-    """名单文本 → (本机目标版本三元组, 说明)。先看单机条目、再看 default；读不到、格式坏、没有可用的值都回 (None, 说明)，调用方退回「跟最新 tag」。"""
-    if not text:
-        return None, "没取到自领机目标版本名单，跟最新正式 tag"
+    """名单文本 → (本机目标版本三元组, 说明)；规则在 release_pick（准备段的 ensure_manager.sh 共用同一份）。"""
+    kind, target, note = RP.decide(worker, text)
+    return target, note
+
+
+def _checkout_version() -> tuple[int, int, int] | None:
+    """受管检出（MANAGER_ROOT）现在的版本：pyproject 里的 version；读不出来返回 None（新机器、非受管）。"""
     try:
-        doc = json.loads(text)
-        if not isinstance(doc, dict):
-            raise ValueError("不是对象")
-    except ValueError as e:
-        return None, f"自领机目标版本名单格式坏（{str(e)[:60]}），跟最新正式 tag"
-    for key in (worker, "default"):
-        v = doc.get(key)
-        if v:
-            m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v).strip())
-            if m:
-                return tuple(int(x) for x in m.groups()), f"目标版本 {v}（{'本机条目' if key == worker else 'default'}）"
-            return None, f"名单里 {key} 的版本 {v!r} 写法不对，跟最新正式 tag"
-    return None, ""
+        m = re.search(r'^version *= *"([^"]+)"', (MANAGER_ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return None
+    return RP.parse_ver(m.group(1)) if m else None
 
 
-def _fetch_release(env: dict) -> None:
+def _fetch_release(env: dict, floor: tuple[int, int, int] | None = None) -> None:
     """把应跟的正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
 
     应跟的 tag＝最新正式 tag 与「自领机目标版本」名单（dev 上 ``TARGET_FILE``）里本机目标的较小者（先看单机条目、再看 default）：
@@ -2260,12 +2256,7 @@ def _fetch_release(env: dict) -> None:
     失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
     r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
                        capture_output=True, text=True, timeout=120, env=env, check=True)
-    tags: list[tuple[tuple[int, int, int], str]] = []
-    for ln in r.stdout.splitlines():
-        m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
-        if m:
-            tags.append((tuple(int(x) for x in m.groups()[1:]), m.group(1)))
-    tags.sort()
+    tags = RP.parse_tags(r.stdout.splitlines())
     text = None
     try:
         subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "dev"],
@@ -2279,14 +2270,8 @@ def _fetch_release(env: dict) -> None:
         who = S.who()
     except Exception:  # noqa: BLE001
         who = ""
-    target, note = _target_version(who, text)
-    best = tags[-1][1] if tags else None
-    if target and tags:
-        ok = [t for t in tags if t[0] <= target]
-        if ok:
-            best = ok[-1][1]
-        else:
-            note = f"目标 {target} 比所有正式 tag 都旧，跟最新正式 tag"
+    best, note = RP.pick(tags, who, text, _checkout_version(), floor)
+    SELF_UPDATE_NOTE[0] = note
     if note and note != _LAST_TARGET_NOTE[0]:
         _LAST_TARGET_NOTE[0] = note
         print(f"[自更新] {note}" + (f"；本次跟 {best}" if best else ""), flush=True)
@@ -2296,6 +2281,16 @@ def _fetch_release(env: dict) -> None:
 
 
 _LAST_TARGET_NOTE: list = [""]
+
+
+def hb_note(base: str) -> str:
+    """心跳备注：原备注（密钥仓）加上选版本的异常说明（名单读不到／保持本机版本／低于最低版本升级）；正常的「目标版本…」不写。"""
+    n = SELF_UPDATE_NOTE[0]
+    if n and any(k in n for k in ("保持本机", "升到", "读不出来", "比所有正式 tag 都旧")):
+        return f"{base or ''}｜自更新：{n}"[:300]
+    return base
+#: 最近一次选版本的说明（名单读不到／保持本机版本／低于最低版本升级），心跳备注带上它
+SELF_UPDATE_NOTE: list = [""]
 
 
 def _manager_outdated() -> bool:
@@ -2555,7 +2550,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_rf = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
-    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
+    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=hb_note(_sec_note[0]))
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
     from ..retired_env import reject as _rej
     _rej("GUJI_JOBS_NO_RECLAIM", "不用设：启动收回本进程上个没收尾的单恒开")
@@ -2585,7 +2580,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                             warned_loop = True
                     elif what == "exec":
                         say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
                         lock.close()                                    # 释放本机锁，新进程自己拿
                         sys.stdout.flush()
                         if new_key:
@@ -2648,7 +2643,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if warned:
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
                 if _ml_caps and _ml_caps != shown_caps:
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
@@ -2700,7 +2695,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(ENV_PAUSE_MIN * 60)
                     env_streak = 0
                     idle_since = time.time()
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
             except Exception as e:  # noqa: BLE001 —— 连库断了（DB 重试也耗尽）不能让执行方整个退出
                 if not _is_conn_error(e):
                     raise

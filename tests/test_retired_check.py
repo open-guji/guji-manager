@@ -263,6 +263,7 @@ def test_fetch_release_picks_smaller_of_latest_and_target(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(R.subprocess, "run", fake_run)
     monkeypatch.setattr(R.S, "who", lambda: "cc-C-5")
+    monkeypatch.setattr(R, "_checkout_version", lambda: None)
     R._fetch_release({})
     assert fetched[-1] == "refs/tags/v0.8.196"
     target["text"] = '{"default": "0.8.196", "cc-C-5": "0.8.198"}'
@@ -308,3 +309,47 @@ def test_bench_cache_keeps_recent_within_cap(tmp_path, monkeypatch):
     assert freed == 4000 and (root / "new.bin").exists()
     assert not (root / "mid.bin").exists() and not (root / "old.bin").exists()
     assert any("释放" in m and "留" in m for m in msgs)
+
+
+def test_release_pick_keeps_local_version_when_list_unusable():
+    """名单读不到／格式坏／没有 default 键：保持本机版本，不跟最新 tag；本机版本读不出来才跟最新；default 空＝明确放开。"""
+    from guji_manager.jobs import release_pick as RP
+    tags = RP.parse_tags(f"abc\trefs/tags/v0.8.{n}" for n in (200, 201, 202, 203))
+    for bad in (None, "", "{坏", "[1]", '{"cc-C-9": "0.8.203"}', '{"default": "最新"}'):
+        assert RP.pick(tags, "cc-C-5", bad, (0, 8, 202))[0] == "v0.8.202", bad
+        assert RP.pick(tags, "cc-C-5", bad, None)[0] == "v0.8.203", bad
+    assert RP.pick(tags, "cc-C-5", '{"default": null}', (0, 8, 200))[0] == "v0.8.203"
+    assert RP.pick(tags, "cc-C-5", '{"default": ""}', (0, 8, 200))[0] == "v0.8.203"
+    ok = '{"default": "0.8.202", "cc-C-17": "0.8.203"}'
+    assert RP.pick(tags, "cc-C-5", ok, (0, 8, 200))[0] == "v0.8.202"
+    assert RP.pick(tags, "cc-C-17", ok, (0, 8, 200))[0] == "v0.8.203"
+    # 本机低于最低版本才升到最低版本；名单读不到时也一样
+    assert RP.pick(tags, "cc-C-5", None, (0, 8, 199), (0, 8, 201))[0] == "v0.8.201"
+    assert RP.pick(tags, "cc-C-5", None, (0, 8, 202), (0, 8, 201))[0] == "v0.8.202"
+    assert RP.pick(tags, "cc-C-5", ok, (0, 8, 199), (0, 8, 202))[0] == "v0.8.202"
+    note = RP.pick(tags, "cc-C-5", None, (0, 8, 199), (0, 8, 201))[1]
+    assert "低于最低版本" in note and "保持本机" in note
+
+
+def test_release_pick_cli(tmp_path):
+    """准备段（ensure_manager.sh）用的命令行入口：stdin 放 tag，stdout 打要切的 tag。"""
+    import subprocess, sys
+    from guji_manager.jobs import release_pick as RP
+    f = tmp_path / "t.json"
+    f.write_text('{"default": "0.8.202"}', encoding="utf-8")
+    tags = "\n".join(f"abc\trefs/tags/v0.8.{n}" for n in (201, 202, 203))
+    r = subprocess.run([sys.executable, RP.__file__, "cc-C-1", "--target", str(f), "--current", "0.8.201"],
+                       input=tags, capture_output=True, text=True)
+    assert r.stdout.strip() == "v0.8.202"
+    r = subprocess.run([sys.executable, RP.__file__, "cc-C-1", "--target", str(tmp_path / "无"), "--current", "0.8.201"],
+                       input=tags, capture_output=True, text=True)
+    assert r.stdout.strip() == "v0.8.201" and "保持本机" in r.stderr
+
+
+def test_hb_note_only_for_abnormal_pick():
+    from guji_manager.jobs import runner as R
+    R.SELF_UPDATE_NOTE[0] = "目标版本 0.8.202（default）"
+    assert R.hb_note("密钥仓：正常") == "密钥仓：正常"
+    R.SELF_UPDATE_NOTE[0] = "没取到自领机目标版本名单，保持本机版本"
+    assert "自更新：没取到" in R.hb_note("密钥仓：正常")
+    R.SELF_UPDATE_NOTE[0] = ""

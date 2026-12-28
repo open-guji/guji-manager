@@ -1,0 +1,1 @@
+- 执行机选版本改成一个函数（`jobs/release_pick.py`，只用标准库）：runner 自更新和准备段的 `ensure_manager.sh` 共用。名单（self_claim_target.json）读不到、格式坏、没有本机条目也没有 default 键时**保持本机现有版本**，不再跟最新 tag（0.8.203 试跑时派单机 cc-C-1 被准备段拉到最新 tag，名单没管住）；`default` 写空／null＝明确放开；本机版本低于最低版本（`_fetch_release(floor=…)` 参数，来源还没接任务库）才升到最低版本。选版本异常的说明写进心跳备注（「自更新：…」）。
