@@ -202,6 +202,15 @@ def _bt_root():
     return os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")
 
 
+def _pack_gate_why(text_id: str, chapter: str, data) -> str | None:
+    """这册书文跟没跟上现行 main 包：一致返回 None，对不上／未检返回原因（text_pack_gate）。"""
+    from .. import text_pack_gate as _tpg
+    if not _bt_root():     # 没设书文检出根＝读不到书文，不能当一致悄悄放过（land-web 快道的对账原来就没设，关错卡的正是这条路）：按未检不结案
+        return "书文与现行 main 包未检：对账没设书文检出根（GUJI_BOOK_TEXT_ROOT／GUJI_BOOK_TEXT），读不到书文（本轮跳过这册，设好后下一趟自动补结）"
+    t = text_id
+    return _tpg.skip_reason(t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / t[-3] / t[-2] / t[-1] / t / "default", wsdir=data, datadir=data)
+
+
 def book_text_reader(book_text_root: str | Path):
     """``text_of(item)`` 工厂：按条目 (text_id, vol, cell) 读 book-text default/<册>.char.json 里该格，返回格 dict 或 None。
     册文件读不到时返回 None（按旧口径结案，不猜）。"""
@@ -1040,14 +1049,12 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                    ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
-        if todo and _bt_root():                    # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
-            from .. import text_pack_gate as _tpg
-            _tid = s.text_id
-            _why_tp = _tpg.skip_reason(_tid, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / _tid[-3] / _tid[-2] / _tid[-1] / _tid / "default",
-                                       wsdir=data)
+        if todo:                                   # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
+            _why_tp = _pack_gate_why(s.text_id, chapter, data)
             if _why_tp:
+                import sys as _sys_
                 res.setdefault("pack_held", []).append({"vol": chapter, "n": len(todo), "why": _why_tp})
-                print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=sys.stderr)
+                print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
                 todo = []
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
         if todo and _ls.active():
