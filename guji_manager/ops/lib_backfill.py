@@ -968,15 +968,21 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
     rep["events"] = elog.append(evs)
     db = GlyphDB(dbp)
     n = 0
+    from ..cell_box_gate import page_bbox
+    nobb = 0
     for e, (ch, k, png, meta, v) in zip(evs, picks):
+        bb = page_bbox(k.split(":")[0], k)
+        nobb += bb is None
         n += bool(db.admit_instance(
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
                       **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v,
                       **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {}),
                       **({"u": meta["u"], "vol": k.split(":")[0]} if meta.get("u") is not None else {})},      # u 连册一起记（GUJI-884，以后按 u 绑）
-            page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
+            page=k.split(":")[1], col=e.target.col, idx=e.target.slot, bbox=bb))
     rep["admitted"] = n
+    if nobb:
+        rep["bbox_missing"] = nobb      # 读不到产物、instances.bbox 写空的条数（新入库一律带框）
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）
     elog.mark_consumed("glyphdb_admit", evs, note="放行格回库：入库时已直接进库")
     rep["export"] = export_store(db, glyph_store_path())

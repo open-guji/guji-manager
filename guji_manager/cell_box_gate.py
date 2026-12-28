@@ -39,6 +39,20 @@ def pack_box(products: Path | str, page: int, col: int, slot, sub: str = "") -> 
     return None
 
 
+def page_bbox(book: str, key: str) -> list | None:
+    """新入库一律带框（GUJI 12-28，GM2 查出各书 glyph_instances.bbox 几乎全空）：这一格的页图坐标框（cell_shrink 的 bbox_page，
+    右上原点页像素，同 cv 播种入库的 rec.bbox 空间）。`key`＝「册:页:列:格[ab]」，可带 v2: 前缀。读不到＝None，由调用处计数报出，别静默写空。"""
+    try:
+        from ._cv import products_root
+        k = key[3:] if key.startswith("v2:") else key
+        _b, pg, col, slot = k.split(":")
+        sub = slot[-1] if slot and slot[-1] in "ab" else ""
+        b = pack_box(Path(products_root()) / book, int(pg), int(col), int(slot.rstrip("ab")), sub)
+        return [float(x) for x in b] if b else None
+    except Exception:      # noqa: BLE001
+        return None
+
+
 def check_cell(v, addr: str, box, expect_u=None) -> dict:
     """一格的核：`v`＝cell_at.Vol。→ {结论: 一致|未核|不符, u, iou, 原因}。"""
     from .cell_at import _iou_xywh
