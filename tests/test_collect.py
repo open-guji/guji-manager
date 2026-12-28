@@ -1238,3 +1238,21 @@ def test_no_ref_seg_cell_pack_sig(monkeypatch, tmp_path):
     monkeypatch.setattr(R, "sig_in_products", lambda root, vol: None)
     assert C.no_ref_seg_cell(B, "002:100:3:5", today=t, products=tmp_path)          # 产物读不到：从严
     assert not C.no_ref_seg_cell(B, "002:100:3:5", today=t)                         # 不给产物根（单元调用）：不核指纹
+
+
+def test_ref_coverage_vol_sets_stable():
+    """登记清理前后每本书登记到的册集合不变（GM2／GM4 12-27）：键必须是规范数字册名（无 vol 前缀、无前导 0），册数按量过的册固定。
+    没登记的册＝从严（不是「不核」），见 no_ref_seg_cell。"""
+    import json
+    import pathlib
+    d = json.loads((pathlib.Path(C.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]
+    expect = {"99k3i35yww": 6, "995ejelvk0": 120, "988g3f0wsu": 42, "988g89tszv": 53, "988g44mdch": 18, "96mid1ogzk": 99,
+              "988mhdsvsz": 4, "98y6h42f41": 2, "98y4ks162q": 24, "988g25ri0x": 32, "988g2xjmdl": 3, "beixing-guben": 1, "988g14m9dw": 25}
+    assert {k: len(v["packs"]) for k, v in d.items()} == expect
+    for ws, e in d.items():
+        for k in e["packs"]:
+            assert k.isdigit() and k == (k.lstrip("0") or "0"), (ws, k)
+        for rg in e["has_ref"] + e["no_ref"]:
+            assert rg["vol"] in e["packs"], (ws, rg)
+    # 没登记的册：从严
+    assert C.no_ref_seg_cell("995ejelvk0", "999:1:1:1", today="2026-12-28")

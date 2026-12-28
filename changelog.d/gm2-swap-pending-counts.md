@@ -1,1 +1,0 @@
-`guji swap` 每批对账前后各量一次该册开着的待审卡数（pending_live state=open），写中心库 `progress_metric`：section=review、key=swap_pending_before／swap_pending_after、每册一行（同册覆盖＝最近一次换包）、writer=pending-reconcile。读不到或换包没对账完记「缺」（value 空、value_text=缺），不写 0。

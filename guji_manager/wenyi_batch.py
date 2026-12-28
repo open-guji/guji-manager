@@ -41,6 +41,28 @@ def _prompt(n: int) -> str:
             '只输出 JSON 数组，每项 {"idx":编号,"char":"候选字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
 
 
+
+import re as _re
+
+#: 发给判字方的文本里不许出现的字段名／标签（只查提示词和每条的「编号、候选」，不查书文上下文 L／R——书文里正常出现的词不误伤）
+_LEAK = _re.compile(r"(?<![A-Za-z_])(?:ref|ref_coord|machine|lib_top|lib1|top)(?![A-Za-z_])|整理本|机器首选|机器字|参校字")
+
+
+def check_outbound(prompt: str, items) -> list[str]:
+    """拒发检查（GM4 12-27，0.8.200）：判字方只该看到「候选＋前后文」。提示词、编号或候选里出现 ref／machine／lib_top 这类字段名，
+    或「整理本」「机器首选」字样，就返回问题清单（含格号），调用方拒发。候选组里本来有的字（形近字）不算；L／R 书文不查。
+    ``items``：[(编号, {"cand","L","R",["vol","cell"]})]。"""
+    bad = []
+    m = _LEAK.search(prompt or "")
+    if m:
+        bad.append(f"提示词里有「{m.group(0)}」")
+    for k, o in items:
+        for part, v in (("编号", str(k)), ("候选", str(o.get("cand") or ""))):
+            m = _LEAK.search(v)
+            if m:
+                bad.append(f"{o.get('vol', '?')}:{o.get('cell', '?')} 的{part}里有「{m.group(0)}」")
+    return bad
+
 def _noref_cell(a, c: dict, prods) -> bool:
     """这格在登记了的无参校页吗（ref_coverage.json）。没登记／过期／取不到书 id＝False，维持现状（不能为过闸而登记，也不因没登记换口径）。"""
     from .collect import registered_no_ref_page
@@ -504,7 +526,11 @@ def prep(a) -> int:
     (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
-    idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
+    idx = list(enumerate(res))
+    leak = check_outbound(_prompt(a.width), idx)
+    if leak:
+        raise SystemExit("✗ 发给判字方的文本里有机器首选／整理本类内容，拒发：" + "；".join(leak[:8]))
+    (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
     r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
     if nbr_mask:
         print(f"邻格按 □：窗口邻格 {nbr_mask.stat['邻格总数']}，卡开着 {nbr_mask.stat['卡开着']}，换成 □ {nbr_mask.stat['换成□']}（{'填字清单' if nbr_mask.fill is not None else '替代条件：卡开着且现字＝机器首选'}）；送判 {len(res)} 格", file=sys.stderr)

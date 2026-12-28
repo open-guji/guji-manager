@@ -324,6 +324,18 @@ def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
     t = out.read_text(encoding="utf-8")
     assert "先有过人裁" in t and "\t論\t" not in t
 
+def test_check_outbound_rejects_leaks_but_not_book_text():
+    """拒发检查（0.8.200）：候选或提示词里出现字段名／「整理本」「机器首选」必须拒；书文上下文里的同名词不误伤。"""
+    from guji_manager import wenyi_batch as W
+    ok = [(0, {"vol": "001", "cell": "3:4:5", "cand": "己已巳", "L": "按整理本", "R": "machine 之说"})]
+    assert W.check_outbound(W._prompt(5), ok) == []
+    bad = [(1, {"vol": "001", "cell": "3:4:6", "cand": "己已巳 machine=已", "L": "", "R": ""}),
+           (2, {"vol": "001", "cell": "3:4:7", "cand": "机器首选：已", "L": "", "R": ""})]
+    out = W.check_outbound(W._prompt(5), bad)
+    assert len(out) == 2 and "3:4:6" in out[0] and "3:4:7" in out[1]
+    assert W.check_outbound("请参考 lib_top 字", ok)
+
+
 
 def test_ctx_doubt_noref_and_registered_page():
     """无参校页（登记 no_ref）不用「邻字和整理本相同率」（坐标猜的参校字会让它得 0.0），改看邻字是不是真字；没登记的维持现状（SGW 12-28）。"""
@@ -400,3 +412,4 @@ def test_ever_human_or_reader_counts_empty_value_rulings(monkeypatch):
     assert CG.ever_human_or_reader("995ejelvk0", "012", 24046) is True
     assert CG.ever_ruled_block("995ejelvk0", {"u": 24046, "vol": "012"}) is not None
     assert CG.ever_human_or_reader("995ejelvk0", "013", 1) is False
+

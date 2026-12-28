@@ -114,6 +114,7 @@ manager 一律用 `guji_manager/decisions_client.py`（`DecisionsClient`：`iter
 - **旧行保留**：`events` 里 `stream=events, kind=confirm` 的 32 万旧行还在，作备份；删除前要对账、做私有备份并请用户点头（Sheldon 12-13：稳定运行一段时间后再议）。期间撤销一律走 `ruling_void`。
 - **回填工具**：`guji-workspace-data/scripts/backfill_text_decision.py`（events→text_decision，`--apply --allow-main`，≤2 个并行进程，D1 3 个以上并行写会让网站接口 503）、`backfill_web_ballots.py`（web_inbox 精校票→读者行，`--apply`，可重跑）。
 - **consumed 现状**：只有 12-13 之后新落的（land-web 标的、sweep 补标的）有标记；12-12 前搬来的存量行仍为空，要补标可 `consumed-sweep --legacy`（逐格比，只标对得上的）。
+- **孤儿「已取代」标记（0.8.200，GM4 12-28 定）**：`consumed-sweep --orphans` 只读、只数；**`--reset-orphans` 目前不许用**（撤标后旧票会重新待落字，要有人先定范围和备份）。runbook：只跑 `--orphans`。
 - **未做**：editor「确认」按钮与待确认队列；读者票硬删入口；一段类（gap／span）的网站投票与表；`auto_pages` 重开自动重算要执行机升版并 `db pull`。
 - **D1 限制**：一条语句最多 100 个绑定参数（列表用 JSON 数组参数加 `json_each`）；大表查询要有索引（12-13 复测：缺 `(ws,u)` 索引时大书整本待审计数 36 秒超时）；UPDATE…FROM 会物化来源行，要分批用子查询限量。
 
