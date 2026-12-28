@@ -286,6 +286,33 @@ def load(book: str, ws: str | None = None, repo: str | None = None, edition: str
     return from_char(*r) if r else None
 
 
+def remote_state(book: str, ws: str | None = None, edition: str = "default") -> BookTextState | None:
+    """GitHub 上 main、dev 的这章书文；两边都没有、或册配置里没有书／章标识返回 None；取不到抛 ``BookTextUnreadable``。"""
+    from ..online_lists import ident
+    try:
+        bid, ch = ident(book, ws or os.environ.get("GUJI_WORKSPACE"))
+    except Exception:  # noqa: BLE001 —— 没有册配置：查不了远程，沿用只看本机
+        return None
+    if not (bid and ch):
+        return None
+    r = _remote(bid, ch, edition)
+    return from_char(*r) if r else None
+
+
+def with_remote(book: str, bt: "BookTextState | None") -> "BookTextState | None":
+    """发号前对齐远程。本机仓只是当前检出的那一份，可能缺这章、落后、没有 dev 上新发的号（史記表格格的号只在书文里，
+    账上没有，12-28）：本机没读到就用远程的；读到本机的，发号下限再并上远程 main、dev。"""
+    if bt is not None and (not bt.path or bt.path.startswith("http")):
+        return bt                                    # 本来就是远程取的（已含 dev），或调用方自己拼的
+    r = remote_state(book)
+    if r is None:
+        return bt
+    if bt is None:
+        return r
+    bt.dev_floor = max(bt.dev_floor, r.floor())
+    return bt
+
+
 def issue_floor(led, bt: "BookTextState | None") -> int:
     """发号下限的唯一入口：账 u_max 与 book-text（main＋dev）下限取大。advance 发号、换包／落书文写 char 顶层 u_max 都走它，
     各处不再各算各的（17 格撞号：书侧只看书、账侧只看账）。"""

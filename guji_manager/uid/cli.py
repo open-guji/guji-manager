@@ -396,7 +396,7 @@ def cmd_align_page(a) -> None:
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
     pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
-                  issue_floor=booktext.from_char(*r).floor())
+                  issue_floor=booktext.with_remote(a.book, booktext.from_char(*r)).floor())
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
     for x, u, f, k in pl.get("card_ok") or []:

@@ -358,3 +358,10 @@ def _consumers_no_stop_list(request, monkeypatch):
         return
     from guji_manager.feedback import consumers as _C
     monkeypatch.setattr(_C, "_held_by_stop", lambda e: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_book_text(monkeypatch):
+    """发号前会去 GitHub 查 main／dev 书文（``uid.booktext.remote_state``）；测试不上网（专测的用例自己换掉）。"""
+    from guji_manager.uid import booktext as BT
+    monkeypatch.setattr(BT, "remote_state", lambda *a, **kw: None)

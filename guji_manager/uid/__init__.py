@@ -512,6 +512,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     led = Ledger.load(book, root)
     try:
         bt = BT.load(book) if booktext == "auto" else booktext
+        if booktext is not None:
+            bt = BT.with_remote(book, bt)
     except BT.BookTextUnreadable as e:                 # 读不到（网络、5xx、文件坏）≠ 没有这章：停，不发号（12-22 总管令）
         raise SystemExit(f"✗ {book}：{e}")
     if booktext == "auto" and bt is None:

@@ -180,6 +180,9 @@ def main(argv=None) -> int:
         p = subprocess.run(["git", "-C", str(wt), "push", "-q", "origin", "HEAD:dev"], capture_output=True, text=True)
         if p.returncode == 0:
             print(f"已推 dev：{B._git(wt, 'rev-parse', '--short', 'HEAD').strip()}")
+            top = B._load(wt / rel / "default" / f"{a.vol}.char.json").get("u_max")
+            print(f"ⓘ 表格格的号只写进书文、没登身份账。接着在工作区跑 `guji uid set-umax {a.vol} {top} --write` 抬账上限并推中心库"
+                  f"（账上限已不低于 {top} 时不用跑）")
             return 0
         print(f"  推送被拒（多半别人先推了），取新 dev 重落第 {attempt + 2} 次：{B.scrub(p.stderr.strip()[-200:])}", file=sys.stderr)
     print("✗ 连推三次都没成", file=sys.stderr)
