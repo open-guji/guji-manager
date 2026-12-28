@@ -156,3 +156,19 @@ def test_step_allowed_blank_by_ws_vol_u(tmp_path, monkeypatch):
     new = {"005.char.json": _chdoc()}
     keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path))
     assert new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+
+
+def test_prev_real_char_with_unk_mark_is_protected():
+    """史記 02 197:6:5b u49392 𨸔：书文现格是「真字＋unk 无法识别」，新结果导成 □＋fig；护字要认出它并写回（不再静默跳过）。"""
+    prev = _doc([{"a": "197:6:5b", "u": 49392, "c": "𨸔", "unk": "无法识别"}])
+    n = _doc([{"a": "197:6:5b", "u": 49392, "c": "□", "fig": "f1"}])
+    fig = {"figures": [{"id": "f1"}]}
+    got = keep_prev_real(n, prev, fig_doc=fig)
+    cell = n["pages"][0]["columns"][0]["cells"][0]
+    assert got and cell["c"] == "𨸔" and "fig" not in cell and cell["unk"] == "无法识别" and fig["figures"] == []
+
+
+def test_new_real_char_with_unk_untouched():
+    prev = _doc([{"a": "1:1:1", "u": 5, "c": "甲", "unk": "无法识别"}])
+    n = _doc([{"a": "1:1:1", "u": 5, "c": "乙", "unk": "无法识别"}])
+    assert keep_prev_real(n, prev) == []

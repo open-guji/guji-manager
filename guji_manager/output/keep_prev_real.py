@@ -20,12 +20,13 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
     """就地改 ``char_doc``；返回 [{a, u, old, new}]（new 是改前的新结果：'□'、'□[图]' 等）。"""
     if not prev_char:
         return []
-    by_u, by_a, a_of_u = {}, {}, {}
+    by_u, by_a, a_of_u, unk_of_u = {}, {}, {}, {}
     for _, _, c in _cells(prev_char):
         ch = c.get("c")
-        if is_real_char(ch) and c.get("fig") is None and c.get("unk") is None:
+        if is_real_char(ch) and c.get("fig") is None:        # 书文里「真字＋unk 标记」的格（如史記 02 197:6:5b u49392 𨸔）也是现字，不能漏掉
             if c.get("u") is not None:
                 by_u[int(c["u"])] = ch
+                unk_of_u[int(c["u"])] = c.get("unk")
                 a_of_u[int(c["u"])] = c.get("a")
             by_a[c.get("a")] = ch
     out: list[dict] = []
@@ -43,8 +44,8 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
         if old is None:
             continue
         new = c.get("c")
-        isfig = c.get("fig") is not None or c.get("unk") is not None
-        if is_real_char(new) and not isfig:
+        isfig = c.get("fig") is not None
+        if is_real_char(new) and not isfig:          # 新结果本身是真字（含带 unk 标记的）：不动
             continue
         if u is not None and a_of_u.get(int(u)) != c.get("a"):       # 书文里这个 u 的格号与包里不一致（切位改过）：不写、列出、停下，不按格号硬套（GM4 12-28）
             if mismatch_out is not None:
@@ -54,6 +55,8 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
         fid = c.pop("fig", None)
         c.pop("unk", None)
         c["c"] = old
+        if u is not None and unk_of_u.get(int(u)) is not None:      # 书文现格带 unk 标记的照旧带上，导出不改书文这格的样子
+            c["unk"] = unk_of_u[int(u)]
         for k in ("lacuna", "guess", "guess_c", "zi"):
             c.pop(k, None)
         if fid and fig_doc is not None:
