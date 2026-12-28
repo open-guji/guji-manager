@@ -98,8 +98,16 @@ def cmd_pending_settle(a) -> int:
         dirs = [("", Path(w).expanduser().resolve())]
     conn = connect()
     allrows, out = [], []
+    locked: list[str] = []
     for _, d in dirs:
-        r = _one(d, a, conn)
+        try:
+            r = _one(d, a, conn)
+        except SystemExit as e:
+            if e.code != 75:                      # 只有写库锁的「临时失败」只跳这一本；别的错照旧整轮停
+                raise
+            locked.append(str(d))                 # 别人持锁：只跳这本书、其余照跑，下一轮再来，写进运行记录（12-28，协调者定：不整轮失败也不静默）
+            print(f"⏭ 写库锁：{d} 本轮跳过（别人持锁），下一轮再对账", file=sys.stderr)
+            continue
         out.append(r)
         allrows += r["rows"]
         if not a.json:
@@ -120,6 +128,10 @@ def cmd_pending_settle(a) -> int:
         cols = ["book", "vol", "cell", "u", "item", "event", "recheck"]
         Path(a.rows).write_text("\t".join(cols) + "\n" + "".join(
             "\t".join(str(r[c]) for c in cols) + "\n" for r in allrows), encoding="utf-8")
+    if locked:
+        print(f"写库锁跳过 {len(locked)} 本：{'、'.join(locked)}（其余 {len(out)} 本已对账）", file=sys.stderr)
+        if not out:
+            return 75                             # 一本都没跑成＝整轮临时失败，调用方（settle_step）当本轮跳过
     if not a.apply and not a.json and allrows:
         print("（只算不写；--apply 才标）")
     return 0

@@ -56,3 +56,27 @@ def test_dry_run_does_not_check_lock(env):
     env.mp.setattr(env.WL, "fetch_lock", lambda b: (_ for _ in ()).throw(AssertionError("干跑不该查锁")))
     with pytest.raises(RuntimeError):
         CS._one(Path("/ws"), _args(apply=False), None)
+
+
+def test_multi_workspace_locked_book_only_skipped(monkeypatch, capsys):
+    """多本一起跑：一本被锁只跳那本，其余照跑；全被锁才返回 75。"""
+    from guji_manager import cli_settle as CS2
+    from guji_manager.uid import checku_report
+    from guji_manager import dbconfig
+    from guji_manager.datastore import connect as dc
+    calls = []
+
+    def one(d, a, conn):
+        calls.append(d.name)
+        if d.name == "locked":
+            raise SystemExit(75)
+        return {"ws": d.name, "rows": [], "files": 0, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0}
+    monkeypatch.setattr(CS2, "_one", one)
+    monkeypatch.setattr(dbconfig, "apply_env", lambda: None)
+    monkeypatch.setattr(dc, "connect", lambda: None)
+    roots = {"a": Path("/a"), "locked": Path("/locked"), "c": Path("/c")}
+    monkeypatch.setattr(checku_report, "find_workspaces", lambda r: roots)
+    a = SimpleNamespace(sync=False, apply=True, roots="/r", workspace=None, json=False, rows=None)
+    assert CS2.cmd_pending_settle(a) == 0 and sorted(calls) == ["a", "c", "locked"]
+    roots.pop("a"); roots.pop("c"); calls.clear()
+    assert CS2.cmd_pending_settle(a) == 75
