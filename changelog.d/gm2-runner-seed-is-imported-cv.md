@@ -1,1 +1,1 @@
-- 执行机：切 cv、核对 cv、准备脚本（含语料校验）一律认「venv 实际 import 的那份 cv 检出」，不再只认 /opt/guji-cv-seed。cc-C 机器的 venv 装的是 /home/user/open-guji-cv，之前只切种子仓，跑管线和语料校验读的是另一份（dev 头），#32297 因此被语料校验拦；对不上时 verify_cv 会报两个提交号并停。
+- 执行机：切 cv、核对 cv、准备脚本（含语料校验）一律认「管线 venv 实际 import 的那份 cv 检出」，不再只认 /opt/guji-cv-seed，也不用 runner 进程自己的 cv（两者可不同，cc-C-17）。cc-C-9 的 venv 装了 /home/user/open-guji-cv，之前只切种子仓，管线和语料校验读 dev（#32297、#32215）；对不上 verify_cv 报两个提交号并停。

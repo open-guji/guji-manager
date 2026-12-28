@@ -57,15 +57,37 @@ _NO_BOOK_YAML = re.compile(r"/books/([^/'\s]+)\.yaml'?: No such file")
 _TOKEN_RE = re.compile(r"(TOKEN|SECRET|KEY|PASS|DSN)[A-Z_]*=\S+|postgres(ql)?://\S+|Bearer \S+", re.I)
 
 
-def _seed() -> Path:
-    """跑管线实际 import 的那份 cv 检出（= RUNNER_ROOT，进程自己 import 的 open_guji_cv 所在仓根）。
+_venv_cv_cache: dict[tuple, Path | None] = {}
 
-    cc-C 一类机器的 venv 装的是 /home/user/open-guji-cv，不是 /opt/guji-cv-seed：只切种子仓，跑的和语料校验读的 cv 仍是另一份
-    （12-28 #32297：校验拿 dev 的字组文件比 b51 清单，单上钉的是 99df493）。准备、语料校验、切 cv、核对都以这份为准。
-    GUJI_JOBS_SEED 显式设了就听它的；RUNNER_ROOT 不是 git 仓时退回 SEED。"""
+
+def _venv_cv_root() -> Path | None:
+    """管线 venv（跑 guji 命令、语料校验的那个 python）实际 import 的 cv 检出；问不出（没装 cv、不是 git 仓）返回 None。
+
+    不能用 RUNNER_ROOT：runner 进程自己的 python 可能不是管线 venv（12-28 cc-C-17：runner 报的 cv 是 open-guji-cv 的 9b37d570，
+    管线 venv 指的却是 /opt/guji-cv-seed）。cc-C-9 的管线 venv 装了 /home/user/open-guji-cv，只切种子仓，管线和语料校验读的
+    仍是 dev（#32297、#32215）。"""
+    key = (str(VENV),)
+    if key not in _venv_cv_cache:
+        root = None
+        try:
+            out = subprocess.run([str(VENV / "bin" / "python"), "-I", "-c",
+                                  "import importlib.util as u;print(u.find_spec('open_guji_cv').origin)"],
+                                 capture_output=True, text=True, timeout=60).stdout.strip()
+            cand = Path(out).resolve().parents[1] if out else None
+            if cand and (cand / ".git").exists():
+                root = cand
+        except (OSError, subprocess.SubprocessError, IndexError, AttributeError):
+            pass
+        _venv_cv_cache[key] = root
+    return _venv_cv_cache[key]
+
+
+def _seed() -> Path:
+    """切 cv、核对、准备脚本用的 cv 检出：GUJI_JOBS_SEED 显式设了听它的，否则是管线 venv 实际 import 的那份，
+    再问不出才退回 SEED（退回和显式设值与 venv 实际用的不同，都由 Job.verify_cv 报 warn／停）。"""
     if os.environ.get("GUJI_JOBS_SEED"):
         return SEED
-    return RUNNER_ROOT if (RUNNER_ROOT / ".git").exists() else SEED
+    return _venv_cv_root() or SEED
 
 
 def _ws_remote_head(ws_repo: str) -> str | None:
@@ -852,6 +874,14 @@ class Job:
             return
         head = subprocess.run(["git", "-C", str(_seed()), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         want = _resolve_commit(_seed(), str(self.spec["cv"]))
+        used = _venv_cv_root()
+        if used is None:
+            self.ev(f"管线 venv 实际用的 cv 目录问不出，按 {_seed()} 核对（不保证是管线真用的那份）", level="warn")
+        elif used.resolve() != _seed().resolve():
+            ghead = subprocess.run(["git", "-C", str(used), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            raise StageError("failed", f"管线 venv 实际用的 cv 目录 {used}（{ghead[:12]}）不是切版本的 {_seed()}（{head[:12]}）："
+                                       f"单要 {want[:12]}。装机装错目录，按重建处理；GUJI_JOBS_SEED 别另设",
+                             env=True)
         if head != want:
             raise StageError("failed", f"cv 没切对：要 {want[:12]}，装的是 {head[:12]}")
         ver = subprocess.run([str(VENV / "bin" / "python"), "-c",
