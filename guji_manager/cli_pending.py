@@ -43,9 +43,10 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
-                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible"])
+                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible",
+                                      "submit-check"])
     # compact 整个工作区一起做，位置写 all：解析成空串，入口的「带册号要有 books/<册>.yaml」检查才不会拦它
-    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact 写 all")
+    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact、submit-check 写 all")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
     p.add_argument("--chapter", default=None, help="章号 NNN（缺省按册配置推）")
@@ -82,7 +83,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--fps", default=None, help="reconcile：{格号: 图块指纹} 的 json")
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
-    p.add_argument("--book-text", default=None, help="reconcile：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；给了，书文里仍是 □ 的格不关卡")
+    p.add_argument("--book-text", default=None, help="add／reconcile／submit-check：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；reconcile 给了，书文里仍是 □ 的格不关卡")
+    p.add_argument("--tsv", default=None, help="submit-check：网站会拒的卡逐张写到这个 tsv")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
     p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
     p.add_argument("--close-kind", default=None, choices=["duplicate", "cell_gone", "misplaced", "self_withdrawn"],
@@ -537,9 +539,64 @@ def _blank_cells_in_book_text(repo, text_id: str, chapter: str):
     return blank_cells_in_book_text(repo, text_id, chapter)
 
 
+def _submit_check(a) -> int:
+    """全库开着的卡按网站提交校验清点（只读中心库；`review/submit_guard`）。有交不上的退出码 1。"""
+    from .char_track import _http_query
+    from .review import submit_guard as SG
+    repo = a.book_text or os.environ.get("GUJI_BOOK_TEXT")
+    if not repo:
+        sys.exit("✗ submit-check 要 --book-text 或 GUJI_BOOK_TEXT（book-text 检出，读 origin/dev）")
+    rows, last = [], ""
+    while True:
+        where, params = "state = 'open' AND u IS NOT NULL AND item_id > ?", [last]
+        if a.text_id:
+            where += " AND book = ?"
+            params.append(a.text_id)
+        page = _http_query(f"SELECT item_id, book, vol, cell, u, reason, src FROM pending_live WHERE {where} ORDER BY item_id LIMIT 5000", params)
+        rows += page
+        if len(page) < 5000:
+            break
+        last = page[-1][0]
+    by_vol: dict = {}
+    for i, book, vol, cell, u, reason, src in rows:
+        by_vol.setdefault((book, vol), []).append({"id": i, "book": book, "vol": vol, "cell": cell, "u": u, "reason": reason, "src": src})
+    bad, unread = [], []
+    for (book, vol), cards in sorted(by_vol.items()):
+        b = SG.load(repo, book, vol)
+        if b is None:
+            unread.append((book, vol, len(cards)))
+            continue
+        bad += SG.check(b, cards)
+    per: dict = {}
+    for x in bad:
+        per[(x["book"], x["kind"])] = per.get((x["book"], x["kind"]), 0) + 1
+    print(f"开着带 u 的卡 {len(rows)} 张；网站会拒 {len(bad)} 张；书文读不到、没核 {sum(n for *_, n in unread)} 张（{len(unread)} 册）")
+    for (book, kind), n in sorted(per.items()):
+        print(f"  {book} {kind}: {n}")
+    if a.tsv:
+        cols = ["id", "book", "vol", "cell", "u", "kind", "detail", "reason", "src"]
+        Path(a.tsv).write_text("".join("\t".join(str(x.get(c, "")) for c in cols) + "\n" for x in [dict(zip(cols, cols)), *bad]), encoding="utf-8")
+        print(f"逐张 → {a.tsv}")
+    return 1 if bad else 0
+
+
+def _report_unsubmittable(a, store, text_id: str, chapter: str) -> None:
+    """对账后报：本章开着的卡里网站会拒几张（只报，不撤卡）。指标 review/unsubmittable_open，读不到书文记「缺」。"""
+    from .review import reopen_metrics as _RM, submit_guard as SG
+    b = SG.load(a.book_text or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
+    bad = None if b is None else SG.check(b, store.by_state("open"))
+    if bad:
+        print(f"⚠ 网站会拒 {len(bad)} 张开着的卡（用户交不上；书文没换包就先换包，卡格号过时就改卡）：" + "；".join(x["detail"] for x in bad[:10]), file=sys.stderr)
+    if not a.dry_run:
+        _RM.emit_changed(store.text_id, chapter, "unsubmittable_open", "开着但网站提交校验会拒的卡数", None if bad is None else len(bad), "count",
+                         {"cells": [x["cell"] for x in (bad or [])[:20]]})
+
+
 def cmd_pending(a) -> int:
     if a.action == "compact":
         return _compact(a)
+    if a.action == "submit-check":
+        return _submit_check(a)
     if not a.book:
         sys.exit("✗ 只有 compact 能写 all，别的动作要给册号")
     data, text_id, chapter, ws = _loc(a)
@@ -600,6 +657,7 @@ def cmd_pending(a) -> int:
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
+        _report_unsubmittable(a, store, text_id, chapter)
         if not a.dry_run:                        # 指标：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
             from .review import reopen_metrics as _RM
             _RM.write(store.text_id, chapter, res)
@@ -754,6 +812,11 @@ def cmd_pending(a) -> int:
                 doc["cands"] = manual
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
+            from .review import submit_guard as SG
+            _refused = SG.why_blocked(getattr(a, "book_text", None), text_id, chapter, a.refs, us, P.norm_cell)
+            if _refused and not _waive.on(SG.WAIVE):
+                sys.exit(f"✗ 这些卡挂上去网站也交不上（和网站提交校验同一规则）：{'；'.join(_refused[:8])}{' …共%d格' % len(_refused) if len(_refused) > 8 else ''}。"
+                         f"书文这页没按现行身份账换包就先换包（swap／land-text），卡格号写错就换对的格号；确要先挂：--waive {SG.WAIVE}=<理由> --ticket <号>")
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             human_now = _human_for_reopen(a, ws, store, us)
             prior = _prior_answers(a, ws, store, us)
