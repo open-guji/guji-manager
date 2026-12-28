@@ -1047,6 +1047,15 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False)
         seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
         base_check_bug_check(tree, ref, spec, vol, res)
+        if probe:                                # 现行包带挪界旗而库里没表：从 row_segment 起的局部重跑不收（stroke_guard）
+            from . import stroke_guard as SG
+
+            def _table_in_db(rel, _cur=cur, _ws=view.ws):
+                try:
+                    return bool(_rows(_cur, "SELECT 1 FROM corpus_files WHERE ws=? AND src_path=? LIMIT 1", [_ws, rel]))
+                except BaseException:  # noqa: BLE001
+                    return None
+            SG.check(spec, view.ws, vol, _table_in_db, res)
         extra = []
         if isinstance(ov.get("params"), dict):
             extra.append(("单子 override", {"params": ov["params"]}))
