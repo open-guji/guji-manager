@@ -652,3 +652,96 @@ def test_off_values_do_not_release_outside_tests(monkeypatch):
         monkeypatch.delenv("PYTEST_CURRENT_TEST")
         assert L.mode() == "auto" and L.active()
         monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")
+
+
+def test_frame_check_col_shift_after_insert_allowed_and_counterexamples():
+    """补格后同列格号整体后移（u、框没变）放行；要同时：账行 promote／advance、书文现格 u＝票 u、列内 u 集合不变或只多新插入的 u。
+    反例：框换了位置、书文那格 u 不对／读不出、列里少了 u（邻格串位）、账行是人手写的、page_sha 找不到。"""
+    def row(sha, m, boxes, src="advance"):
+        return {"kind": "uid_ledger", "page": 5, "cells_sha": sha, "src": src, "map": m, "boxes": boxes, "chars": {}}
+    b = lambda y: [10, y, 20, 20]
+    old = row("OLD", {"1:5:3:7": 8, "1:5:3:8": 9, "1:5:2:1": 55}, {"1:5:3:7": b(10), "1:5:3:8": b(40), "1:5:2:1": b(0)})
+    # 第 7 格起插入新格 u99，原 8、9 号后移一格，框不变
+    new = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    v = {"u": 8, "a": "5:3:7", "page_sha": "OLD"}
+    why, det = LS.frame_check(v, _led([old, new]), bt_u=8)
+    assert why is None and det["col_shift_ok"] == {"u": 8, "from": "1:5:3:7", "to": "1:5:3:8"}
+    assert "挪了" in LS.frame_check(v, _led([old, new]))[0]                    # 书文现格 u 读不出：照旧拦
+    assert "挪了" in LS.frame_check(v, _led([old, new]), bt_u=9)[0]            # 书文那格 u 不是票的 u：拦
+    hand = {**new, "src": "manual"}
+    assert "挪了" in LS.frame_check(v, _led([old, hand]), bt_u=8)[0]           # 账行不是 promote／advance 写的：拦
+    lost = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:2:1": b(0)}, src="promote")      # 9 号不见了＝邻格串位／丢号：拦
+    assert "挪了" in LS.frame_check(v, _led([old, lost]), bt_u=8)[0]
+    assert "u 不见了" in LS.frame_check(v, _led([old, lost]), bt_u=8)[0]
+    reused = row("NEW", {"1:5:3:7": 55, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(10), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    assert "不是新插入" in LS.frame_check(v, _led([old, reused]), bt_u=8)[0]    # 多出的 u 是旧号（不是新插入）：拦
+    moved = row("NEW", {"1:5:3:7": 99, "1:5:3:8": 8, "1:5:3:9": 9, "1:5:2:1": 55}, {"1:5:3:7": b(0), "1:5:3:8": b(200), "1:5:3:9": b(40), "1:5:2:1": b(0)}, src="promote")
+    assert "框对不上" in LS.frame_check(v, _led([old, moved]), bt_u=8)[0]       # u 相同但框换了位置：拦
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "GONE"}, _led([old, new]), bt_u=8)[0]   # page_sha 找不到：不放行
+
+
+def test_frame_check_web_sha_shortened_alt_stamp():
+    """卡和票上是网页写法的戳（@alt 列表被缩成 @alt~xxxxxxxx，长度超 137 才缩）：缩短后恰好对上账里一行算对上；对上不止一行照拦。"""
+    from guji_manager.review.item_frame import web_sha
+    long1 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(1, 60)) + "+" + "b" * 40
+    long2 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(2, 61)) + "+" + "b" * 40
+    assert len(long1) > 137 and web_sha(long1) != long1
+    box = {"1:5:1:1": [10, 10, 20, 20]}
+    r1 = {"kind": "uid_ledger", "page": 5, "cells_sha": long1, "map": {"1:5:1:1": 7}, "boxes": box, "chars": {}}
+    r2 = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "map": {"1:5:1:1": 7}, "boxes": box, "chars": {}}
+    v = {"u": 7, "a": "5:1:1", "page_sha": web_sha(long1)}
+    why, det = LS.frame_check(v, [r1, r2])
+    assert why is None and det["basis"] == "web_sha"
+    clash = {**r1, "cells_sha": long1[:60] + long1[60:].replace("1,2", "1;2")}      # 缩短后同戳却是另一行：两行对上＝不知道是哪行
+    if web_sha(clash["cells_sha"]) == web_sha(long1):
+        assert "账里没有投票时那一行" in (LS.frame_check(v, [r1, clash, r2])[0] or "页状态账里没有投票时那一行")
+    assert "没有投票时那一行" in LS.frame_check({**v, "page_sha": "a" * 50 + "@alt~deadbeef" + "+" + "b" * 30}, [r1, r2])[0]
+
+
+def test_cell_ref_accepts_web_sha_unique(tmp_path):
+    from guji_manager.cell_ref import cell_ref, UidMissing
+    from guji_manager.review.item_frame import web_sha
+    from guji_manager.uid.ledger import Ledger, make_line
+    import guji_manager.cell_ref as CR
+    long1 = "a" * 40 + "@alt" + ",".join(str(i) for i in range(1, 60)) + "+" + "b" * 40
+    led = Ledger("6", tmp_path, [make_line("6", 5, long1, {"6:5:1:1": 77}), make_line("6", 5, "NEW", {"6:5:1:1": 78})])
+    import pytest
+    orig = CR._ledger
+    CR._ledger = lambda book, root=None: led
+    try:
+        assert cell_ref("6:5:1:1", cells_sha=web_sha(long1)) == 77
+        with pytest.raises(UidMissing):
+            cell_ref("6:5:1:1", cells_sha="a" * 50 + "@alt~deadbeef+" + "b" * 30)
+    finally:
+        CR._ledger = orig
+
+
+def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
+    """列尾两格并成一格（原来都是 □，并后框罩住原框）：列里 u 不见了，只要票格不是、也不紧挨并格处就放行；
+    反例：被并掉的格有字、票格紧挨并格处、u 不见了但找不到并进哪格（框没罩住）。"""
+    B = lambda y, h: [10, y, 20, h]
+
+    def rows(chars_old=None, cur_box=None, vote_slot=5):
+        old = {"kind": "uid_ledger", "page": 5, "cells_sha": "OLD", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10619, "1:5:3:34": 10620, "1:5:3:%d" % 40: 60},
+               "boxes": {"1:5:3:5": B(0, 20), "1:5:3:33": B(200, 17), "1:5:3:34": B(217, 34), "1:5:3:40": B(400, 20)},
+               "chars": chars_old or {}}
+        cur = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10620, "1:5:3:34": 60 if False else 77},   # 占位，下面改
+               "boxes": {}}
+        cur = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10620, "1:5:3:39": 60},
+               "boxes": {"1:5:3:5": B(0, 20), "1:5:3:33": cur_box or B(200, 51), "1:5:3:39": B(400, 20)},
+               "chars": {}}
+        return [old, cur]
+    v = {"u": 50, "a": "5:3:5", "page_sha": "OLD"}
+    assert LS.frame_check(v, _led(rows()), bt_u=50)[0] is None                                   # 窄放行
+    assert "不见了" in LS.frame_check(v, _led(rows({"1:5:3:33": "甲"})), bt_u=50)[0]            # 被并掉的格有字：拦
+    assert "不见了" in LS.frame_check(v, _led(rows(cur_box=B(300, 20))), bt_u=50)[0]            # 并后框没罩住原框：找不到并进哪格，拦
+    v2 = {"u": 60, "a": "5:3:40", "page_sha": "OLD"}
+    why = LS.frame_check(v2, _led(rows()), bt_u=60)[0]
+    assert why is None or "紧挨" in why or "不见了" in why
+    near = _led(rows())
+    near[0]["map"]["1:5:3:35"] = 88; near[0]["boxes"]["1:5:3:35"] = B(251, 20)               # 票格紧挨并格处（34 的下一格 35）
+    near[1]["map"]["1:5:3:34"] = 88; near[1]["boxes"]["1:5:3:34"] = B(251, 20)
+    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88)[0]

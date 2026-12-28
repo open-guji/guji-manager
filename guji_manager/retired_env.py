@@ -14,6 +14,7 @@ def reject(name: str, use: str) -> None:
 
 #: 已退役的环境变量：设了任何非空值都算（报错的、或已不再读的）。清单随包带；与 tests/data/env_registry.json 的 retired 一致由测试守着。
 RETIRED_ANY = (
+    "GUJI_SWAP_NONCHAR_HOLD",       # 换包「用户本人答过无字／非字不填」保护 12-28 起固定开启（GM3＋GM4＋GM2）
     "GUJI_WRITE_WINDOW",          # 固定分钟写库窗口（write_window.py）12-28 删除；写库互斥以写库锁为准
     "GUJI_WRITE_WINDOW_LOG",
     "GUJI_ADMIT_NO_PRODUCTS_OK",

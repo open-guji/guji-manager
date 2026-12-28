@@ -1,0 +1,197 @@
+from guji_manager import answerer as A
+from guji_manager.owner_ids import member_codes
+
+
+def _c(level, sb, **kw):
+    return A.classify({"level": level, "submitted_by": sb, **kw})
+
+
+def test_own_names_and_registry():
+    own = "member:" + sorted(member_codes())[0]
+    assert _c("reader", own) == "own"                       # 本人票记成读者级也是本人
+    for n in ("user", "sheldon", "Sheldon", "sheldon-B", "sheldon@review-page"):
+        assert _c("human", n) == "own", n
+    assert _c("human", "") == "own" and _c("reader", "") == "other"
+
+
+def test_other_members_and_unseen_are_other():
+    assert _c("human", "member:ZZZZZZZZ") == "other"          # 别的会员记成人裁级也不算
+    assert _c("reader", "anon:0123456789abcdef") == "other"
+    assert _c("human", "some-new-writer") == "other"          # 没见过的写法一律 other
+    assert _c("human", "claude-newchar-review") == "other" and _c("human", "model") == "other"
+    assert _c("human", "ZM-AI文意") == "other"
+
+
+def test_647_agy_is_other():
+    """全唐文 r14 压审 AI 判定升成的人裁（写入者 user-authorized/AGY）一定不算本人，也不算内部写入者。"""
+    assert _c("human", "user-authorized/AGY") == "other"
+    assert not A.is_own_or_internal({"level": "human", "submitted_by": "user-authorized/AGY"})
+
+
+def test_internal_writers_only_at_human_level():
+    for n in ("ZM", "ZM-vol01", "ZM/user-confirmpage", "用户按簇选页(ZM代写)", "user_batch", "orphan-backfill", "zizhai/kan-merge", "CV0/variant-clicks-1224", "KX/requery-1224"):
+        assert _c("human", n) == "internal", n
+        assert _c("reader", n) == "other", n
+    assert A.is_own_or_internal({"level": "human", "submitted_by": "ZM"}) and not A.is_own({"level": "human", "submitted_by": "ZM"})
+
+
+def test_capitalized_name_needs_registered_source():
+    assert _c("human", "Sheldon", source="v01_closeout_card") == "own"
+    assert _c("human", "Sheldon", source="some-random-page") == "pending"      # 显示名谁都能填
+    assert _c("human", "Sheldon") == "own"                                   # 行里没带来源就按名字
+
+
+def test_multi_submitter_takes_worst():
+    own = "member:" + sorted(member_codes())[0]
+    assert _c("reader", f"{own}、anon:0123456789abcdef") == "own"     # GM2 12-28 定：会员号＋未登记匿名号同一次提交归本人
+    assert _c("reader", f"{own}、claude-x") == "other"                # 带了别的作答者仍取最差
+
+
+def test_other_classification_does_not_lower_human_rank_or_priority():
+    """GM2 12-28：归 other 只影响「无字保护／两次认不出／护字」的计数，分类本身不动裁定级别：
+    换包取裁定的级别由 load_ai_hold 的 rank（human>reader>ai）与 human_source.is_model_row 定，与 answerer 无关；归 other 的别的人裁行仍是 human 级、不被当模型。
+    （注：human_source.MODEL_SUBMITTERS 里本来就有 anon:sheldon，殿本这 487 条在换包里早已按 AI 级对待，见 GM3 12-28 报告。）"""
+    from guji_manager import human_source
+    row = {"level": "human", "submitted_by": "some-other-human-writer", "batch": "H-x-20261228"}
+    before = human_source.is_model_row(row)
+    assert A.classify(row) == "other"
+    assert human_source.is_model_row(row) == before and before is False      # 分类不改它是不是模型行
+    rank = {"ai": 0, "reader": 1, "human": 2}
+    assert rank["human"] > rank["ai"]
+
+
+def test_answerer_does_not_import_ranking_modules():
+    """answerer 是叶子：不碰换包／裁定排序模块，所以不可能改级别或优先级。"""
+    import ast, inspect
+    tree = ast.parse(inspect.getsource(A))
+    mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert not any("swap" in (m or "") or "human_source" in (m or "") for m in mods)
+
+
+def test_real_row_shapes_source_in_extra():
+    """真行：row.source 多半空，来源在 extra.source；字段名 submittedBy／submitted_by 都认。"""
+    # 全唐文 647 行真写法（批 H-qtw-r14-promote-1228，事件号 evt_H-qtw-r14-promote-1228_064_61_9_1）
+    r647 = {"level": "human", "submitted_by": "user-authorized/AGY", "confirmed_by": "user:explicit-chat-2026-12-28",
+            "extra": {"source": "user_authorized_promote", "_ev": {"actor": "user", "reviewer": "sheldon"}}}
+    assert A.classify(r647) == "other"
+    assert A.classify({**r647, "submitted_by": None, "submittedBy": "user-authorized/AGY"}) == "other"
+    # 「网站精校意见；意见来源 <号>」：号太短（01／KP／bc）认不了人，归别人
+    for code in ("bc", "01", "KP"):
+        row = {"level": "human", "submitted_by": "sheldon", "extra": {"source": f"网站精校意见（001-r1）；意见来源 {code}"}}
+        assert A.classify(row) == "other"
+    # 没有意见来源的 sheldon 行仍是本人
+    assert A.classify({"level": "human", "submitted_by": "sheldon", "extra": {"source": "char_review"}}) == "own"
+
+
+def test_source_in_extra_counts_for_capitalized_name():
+    """12-28 史記 08:1807 等：row.source 是空串，真来源在 extra.source（登记页 v01_closeout_card）：Sheldon 行算本人；extra 里来源不在登记页仍不认。"""
+    ok = {"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {"source": "v01_closeout_card"}}
+    assert A.classify(ok) == "own"
+    assert A.classify({**ok, "extra": {"source": "random-page"}}) == "pending"
+    assert A.classify({"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {}}) == "own"
+
+
+def test_gm2_final_rules_1228():
+    own_member = next(iter(__import__("guji_manager.owner_ids", fromlist=["x"]).member_codes()), None)
+    # 网站精校意见：没写来源归别人
+    assert A.classify({"level": "human", "submitted_by": "sheldon", "extra": {"source": "网站精校意见（001-r1）"}}) == "other"
+    # 殿本 A32／A33 24 条
+    assert A.classify({"level": "human", "submitted_by": "A32", "extra": {"source": "A32 改字（book-text 8d485d36d9），协调者 10-27 转 A31 落人裁"}}) == "other"
+    # GM4 代落史記 1 条归内部
+    assert A.classify({"level": "human", "submitted_by": "GM4/sj-vote-char"}) == "internal"
+    # 按事件号认本人并分档（殿本 502 条）
+    t = A._tiers()
+    assert set(t.values()) == {0, 1, 2} and sum(1 for v in t.values() if v) >= 500   # 档0＝补扫里的「只有备注」「误记成本人」
+    assert "evt_H-chat-sheldon-shitu-1225_07_1688" not in t and "evt_H-chat-sheldon-shitu-1225_83_2054" not in t
+    assert A.classify({"level": "human", "submitted_by": "ZM/user-chat-shitu"}) == "other"
+    e1 = next(k for k, v in t.items() if v == 1); e2 = next(k for k, v in t.items() if v == 2)
+    r1 = {"id": e1, "level": "human", "submitted_by": "anon:sheldon"}
+    assert A.classify(r1) == "own" and A.own_tier(r1) == 1
+    assert A.own_tier({**r1, "id": e2}) == 2
+    assert A.classify({"id": "evt_not_in_table", "level": "human", "submitted_by": "anon:sheldon"}) == "other"
+    # 脉经 52 条：本人登记会员号＋未登记匿名号，整行归本人；匿名号单独仍归别人
+    if own_member:
+        assert A.classify({"level": "human", "submitted_by": f"member:{own_member}、anon:ffffffffffffffff"}) == "own"
+    assert A.classify({"level": "human", "submitted_by": "anon:ffffffffffffffff"}) == "other"
+
+
+def test_buscan_tier0_is_other_even_if_submitted_as_sheldon():
+    t = A._tiers()
+    e0 = next(k for k, v in t.items() if v == 0 and k not in A._PENDING_IDS)
+    r = {"id": e0, "level": "human", "submitted_by": "sheldon"}
+    assert A.classify(r) == "other" and A.own_tier(r) == 0
+    # 4 行 H-chat-sheldon-96mid1ogzk：01 u13996 单独点过，其余 3 行整批
+    assert A.own_tier({"id": "evt_H-chat-sheldon-96mid1ogzk-20261224_000001", "level": "human", "submitted_by": "sheldon"}) == 1
+    assert t["evt_H-chat-sheldon-96mid1ogzk-20261223_000001"] == 2
+
+
+def test_pending_origin_not_own_but_protected():
+    t = A._tiers()
+    ep = next(k for k in t if k in A._PENDING_IDS)
+    r = {"id": ep, "level": "human", "submitted_by": "sheldon@GUJI-638"}
+    assert A.classify(r) == "pending" and not A.is_own(r) and not A.is_own_or_internal(r)
+    assert A.is_protected(r) and A.own_tier(r) == 0
+    e0 = next(k for k, v in t.items() if v == 0 and k not in A._PENDING_IDS)   # 误记成本人的 76 行：别人，不保护
+    assert not A.is_protected({"id": e0, "level": "human", "submitted_by": "sheldon"})
+
+
+def test_tiers_nonstandard_event_id_and_unique():
+    ids = [l.split("\t")[0] for l in open(A.__file__.replace("answerer.py", "config/answerer_tiers.tsv"), encoding="utf-8") if l.strip() and not l.startswith("#")]
+    assert len(ids) == len(set(ids))                       # 同一事件号只留一行
+    assert A.own_tier({"id": "w3_95bf1fe65ad87743", "level": "human", "submitted_by": "本人登记号"}) == 1   # 老事件号不以 evt_ 开头
+
+
+def test_five_w3_ids_are_tier2():
+    for e in "w3_3bebced7cf21f1f7 w3_20fe66fe4a7d55ae w3_44213b522ee9cee6 w3_9c672e490762e784 w3_bb9c7a6f1128ad48".split():
+        assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 2
+
+
+def test_capital_sheldon_unregistered_source_only_by_event_id():
+    e = "evt_H-web-vol04-2026-10-20_000001~q~r"
+    r = {"id": e, "level": "human", "submitted_by": "Sheldon", "extra": {"source": "某个没登记的页"}}
+    assert A.classify(r) == "own" and A.own_tier(r) == 1
+    assert A.classify({**r, "id": "evt_not_in_table"}) == "pending"   # 大写 Sheldon 没放宽成本人，只按事件号补；表外归待查
+
+
+def test_capital_sheldon_unregistered_source_is_pending_not_other():
+    def row(sb, src, level="human"):
+        return {"level": level, "submitted_by": sb, "extra": {"source": src}}
+    for src in ("cold_start_char_card", "新字确认页，人点确认", "keep_human 改标（人裁不作废）", "human_pair_page"):
+        r = row("Sheldon", src)
+        assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r) and not A.is_own_or_internal(r) and A.own_tier(r) == 0
+    assert A.classify(row("Sheldon", "char_review")) == "own"                       # 登记页仍是本人
+    assert A.classify(row("Sheldon-A", "某个没登记的页")) == "pending"
+    assert A.classify(row("Sheldon", "网站精校意见（001-r1）；意见来源 ffffffffffffffff")) == "other"   # 来源明写别人号
+    assert A.classify(row("claude-newchar-review", "新字确认页")) == "other"
+    assert A.classify(row("GM3", "新字确认页")) == "other"
+    assert A.classify(row("user-authorized/AGY", "user_authorized_promote")) == "other"
+    assert A.classify(row("Sheldon", "新字确认页", level="ai")) == "other"
+    # 冷启动种子：不算本人（哪怕写入者是 user），但无字保护照护
+    r = row("user", "cold_start_char_card")
+    assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r)
+
+
+def test_local_dev_pending_until_origin_known():
+    r = {"level": "human", "submitted_by": "local-dev@127.0.0.1", "batch": "vol01-all-decide"}
+    assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r)
+
+
+def test_local_dev_zero_dwell_is_ai_filled_other():
+    base = {"level": "human", "submitted_by": "local-dev@127.0.0.1"}
+    assert A.classify({**base, "extra": {"dwell_ms": 0}}) == "other"                 # 10-06 gapfill／recheck 代填批
+    assert A.classify({**base, "extra": {"dwell_ms": 53191}}) == "pending"
+    assert A.classify({**base, "extra": {}}) == "pending"                            # 没有停留字段：保守按待查
+
+
+def test_placeholder_expands_back_to_real_event_ids():
+    """tsv 里殿本册库 id 写成 {殿本ws}，读入后必须还原成真事件号（库里的事件靠它查档）。"""
+    t = A._tiers()
+    assert not any("{" in k for k in t)
+    real = [k for k in t if "96mid1ogzk" in k]
+    assert len(real) >= 400
+    assert A.own_tier({"id": real[0], "level": "human", "submitted_by": "sheldon"}) == t[real[0]] or t[real[0]] == 0
+
+
+def test_q4_gongguan_bc22_41_cells_tier1_but_anon_group_stays_other():
+    for e in ("evt_H-quick-gongguan-vol98-20261127_000001", "evt_zm-human-bc22-20261203_000007~s"):
+        assert A.own_tier({"id": e, "level": "human", "submitted_by": "sheldon"}) == 1

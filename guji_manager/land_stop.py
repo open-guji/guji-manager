@@ -478,7 +478,104 @@ def _col_map(row: dict, col: int) -> dict:
     return out
 
 
-def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None) -> tuple[str | None, dict]:
+_SHIFT_SRC = ("promote", "advance")
+
+
+def _slot_of(key: str):
+    """格键 → (列, 格号数字)；读不出 None。"""
+    import re as _re
+    m = _re.match(r"^[^:]+:-?\d+:(-?\d+):(-?\d+)", str(key))
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def _covers(outer, inner, need: float = 0.9) -> bool:
+    ox, oy, ow, oh = (float(x) for x in outer)
+    ix, iy, iw, ih = (float(x) for x in inner)
+    a = iw * ih
+    if a <= 0:
+        return False
+    w = max(0.0, min(ox + ow, ix + iw) - max(ox, ix))
+    h = max(0.0, min(oy + oh, iy + ih) - max(oy, iy))
+    return w * h / a >= need
+
+
+def _blank_char(c) -> bool:
+    return c in (None, "", "□", "〓", "▣", "○")
+
+
+def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: int) -> tuple[bool, str]:
+    """列里不见的 u（v）是不是「并进紧挨着的格」的窄放行（MJ 脉经 6:49 两处列尾并格，GM2 12-28）。条件全满足才放：
+    v 在旧行有框、字是 □ 或没记；并后有一格 w（旧行同列、也是 □ 或没记字，旧格号与 v 的旧格号紧挨），现行行里 w 的框罩住 v 原来的框；
+    票的格（旧、现两个位置）既不是 v、w，也不紧挨它们（同列格号差≤1）。任一条读不出就不放。"""
+    ov = _row_cell(old, v)
+    if ov is None or not ov[1] or not _blank_char(ov[2]):
+        return False, f"u{v} 旧行没框或不是 □"
+    sv = _slot_of(ov[0])
+    if sv is None:
+        return False, f"u{v} 格号读不出"
+    cands = []
+    for k, w in (old.get("map") or {}).items():
+        sk = _slot_of(k)
+        if sk is None or sk[0] != sv[0] or int(w) == int(v) or abs(sk[1] - sv[1]) != 1:
+            continue
+        cw = _row_cell(cur, int(w))
+        if cw is None or not cw[1] or not _blank_char((old.get("chars") or {}).get(k)) or not _blank_char(cw[2]):
+            continue
+        if _covers(cw[1], ov[1]):
+            cands.append((int(w), k, cw[0]))
+    if not cands:
+        return False, f"u{v} 找不到并进哪一格（紧挨、□、框罩住）"
+    near = []
+    for w, k_old, k_cur in cands:
+        for kk in (ov[0], k_old, k_cur):
+            sk = _slot_of(kk)
+            if sk:
+                near.append(sk)
+    for vs in vote_slots:
+        if vs is None:
+            return False, "票格读不出"
+        for sk in near:
+            if sk[0] == vs[0] and abs(sk[1] - vs[1]) <= 1:
+                return False, f"票格紧挨并格处（{vs}）"
+    return True, ""
+
+
+def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int, vote_cells=None) -> tuple[bool, str]:
+    """补格后同列格号整体后移（u、框没变）算正常挪号，放行要全部满足（GM2 12-28，MJ 脉经 6:49）：
+    ① 投票时那一行之后到现行的每一行账都是 promote／advance 写的（人手改的行不算）；② 书文现格上的 u 就是票的 u（读不出就不放）；
+    ③ 这一列两行账的 u 集合不变，或只多了新插入的 u（新 u 在投票时那一行的整页里从没出现过）；少了任何 u 都不放。
+    （票框与现行框 IoU≥0.5、u 在两行里都有，调用方前面已判。）→ (放行, 不放行的原因)"""
+    try:
+        i0, i1 = rows.index(old), rows.index(cur)
+    except ValueError:
+        return False, ""
+    span = rows[i0 + 1:i1 + 1]
+    if not span or any(str(d.get("src") or "") not in _SHIFT_SRC for d in span):
+        return False, "中间有非 promote／advance 写的账行"
+    if bt_u is None or int(bt_u) != int(u):
+        return False, "书文现格上的 u 读不出或不是票的 u"
+    o_set, c_vals = set(_col_map(old, cc).values()), list(_col_map(cur, cc).values())
+    c_set = set(c_vals)
+    if len(c_vals) != len(c_set):
+        return False, "这一列有重复的 u"
+    if not o_set <= c_set:
+        vs = [_slot_of(k) for k in (vote_cells or ())]
+        gone = sorted(o_set - c_set)
+        if not vote_cells:
+            return False, "这一列有 u 不见了"
+        for v in gone:
+            ok, why = _merged_into_neighbour(old, cur, v, vs, cc)
+            if not ok:
+                return False, "这一列有 u 不见了：" + why
+        o_set = o_set - set(gone)
+    seen = {int(x) for x in (old.get("map") or {}).values()}
+    if any(x in seen for x in c_set - o_set):
+        return False, "这一列多出的 u 不是新插入的"
+    return True, ""
+
+
+def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None,
+                bt_u: int | None = None) -> tuple[str | None, dict]:
     """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
 
     「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
@@ -503,6 +600,12 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
     if isinstance(ps, str) and ps.strip():
         old = next((d for d in reversed(rows) if d.get("cells_sha") == ps), None)
         det["basis"] = "sha"
+        if old is None:     # 卡和票上是网页写法 web_sha（长戳的 @alt 列表被缩成 @alt~xxxxxxxx）：缩短后恰好对上一行才算（同页对上不止一行＝不知道是哪行，照拦；GM2 12-28，MJ 44 张）
+            from .web_sha import web_sha as _ws
+            hits = [d for d in rows if d.get("cells_sha") and _ws(d["cells_sha"]) == ps]
+            if len({d["cells_sha"] for d in hits}) == 1:
+                old = hits[-1]
+                det["basis"] = "web_sha"
         if old is None:
             return f"页状态账里没有投票时那一行（page_sha={ps[:16]}）", det
     else:
@@ -530,7 +633,10 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         col = int(str(c[0]).split(":")[-2])
         for cc in (col - 1, col, col + 1):
             if _col_map(old, cc) != _col_map(cur, cc):
-                return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落", det
+                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc, vote_cells=(o[0], c[0]))
+                if not ok:
+                    return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落" + (f"（{why}）" if why else ""), det
+                det["col_shift_ok"] = {"u": u, "from": o[0], "to": c[0]}
     except (ValueError, IndexError):
         pass
     det["text_char"] = text_char
@@ -549,7 +655,7 @@ def classify(ai_hold: bool, same_char: bool, why: str | None, basis: str | None)
         return "AI级排后", "ai"
     if same_char:
         return "已同字已落·" + ("框不符" if why else "框对上"), ("samechar" if why else "pass")
-    k = {"sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
+    k = {"sha": "有戳比", "web_sha": "有戳比", "time": "无戳按时间比"}.get(basis or "", "仍比不了")
     return f"{k}·{'对不上' if why else '对上'}", ("held" if why else "pass")
 
 

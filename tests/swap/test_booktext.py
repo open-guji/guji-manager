@@ -1949,3 +1949,58 @@ def test_merge_zhengwen_stop_held_blank_kept_non_strict():
     import pytest
     with pytest.raises(TypeError):
         bt.merge_chars(mk("□□"), mk("甲乙"), rows, backed_u={})
+
+
+def test_fill_pending_blanks_jiazhu_half_cell_not_filled_without_basis():
+    """GM3 12-28 总管令查漏口：夹注半格 □ 没有依据不填，待审首选字（字形库首位）不是依据；正文格照旧写。"""
+    new_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "c": "□", "u": 11}, {"a": "1:1:2a", "c": "□", "u": 12}, {"a": "1:1:2b", "c": "□", "u": 13}]}]}]}
+    pending = {a: {"cell": a, "u": u, "lib_top": [{"c": "日", "s": 0.98}]} for a, u in (("1:1:1", 11), ("1:1:2a", 12), ("1:1:2b", 13))}
+    kept: list = []
+    out = bt.fill_pending_blanks(new_c, pending, kept=kept)
+    cells = new_c["pages"][0]["columns"][0]["cells"]
+    assert [o[0] for o in out] == ["1:1:1"] and cells[0]["c"] == "日" and cells[1]["c"] == "□" and cells[2]["c"] == "□"
+    assert {k[0] for k in kept} >= {"1:1:2a", "1:1:2b"}
+
+
+def test_user_own_row_registry_and_internal_writers_old():
+    """GM3＋GM4 12-28：本人判定对着登记名单，不认识的写法不当本人；内部写入者只在 human 级算。"""
+    from guji_manager.owner_ids import member_codes
+    own = "member:" + sorted(member_codes())[0]
+    assert bt._is_user_own_row({"level": "reader", "submitted_by": own})          # 本人票记成读者级也算
+    assert not bt._is_user_own_row({"level": "human", "submitted_by": "member:ZZZZZZZZ"})   # 别的会员记成 human 也不算
+    assert not bt._is_user_own_row({"level": "reader", "submitted_by": "anon:0123456789abcdef"})
+    assert bt._is_user_own_row({"level": "human", "submitted_by": "sheldon"})
+    assert bt._is_user_own_row({"level": "human", "submitted_by": "local-dev@host"})
+    assert not bt._is_user_own_row({"level": "human", "submitted_by": "someone-else"})   # 认不出的写法不当本人
+    assert bt._is_user_own_row({"level": "human", "submitted_by": ""})
+
+
+def test_nonchar_kinds_split():
+    assert "skip" not in bt.NONCHAR_KEEP_KINDS
+    assert set(bt.NONCHAR_UNREC_KINDS) == {"figure", "fig", "unrec"}
+    assert {"not_a_char", "nochar", "damaged"} <= set(bt.NONCHAR_HOLD_KINDS) and not set(bt.NONCHAR_HOLD_KINDS) & set(bt.NONCHAR_UNREC_KINDS)
+
+
+def test_nonchar_not_kept_when_latest_user_decision_is_a_char():
+    """GM4 12-28 反例：用户先点「无字」、后又点了字（最新是字）：保护不能套，该格不进 report["nonchar"]；反过来最新是无字的才保。"""
+    class FakeDC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            if book != "042" or level != "human":
+                return [], 0, False
+            return [{"kind": "nochar", "unit": "cell", "u": 7, "value": "", "ts": "1", "submitted_by": "sheldon"},
+                    {"kind": "confirm", "unit": "cell", "u": 7, "value": "甲", "ts": "5", "submitted_by": "sheldon"},     # u7：后来点了字
+                    {"kind": "confirm", "unit": "cell", "u": 8, "value": "乙", "ts": "1", "submitted_by": "sheldon"},
+                    {"kind": "nochar", "unit": "cell", "u": 8, "value": "", "ts": "5", "submitted_by": "sheldon"}], 0, False   # u8：最新是无字
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "□", "u": 7}, {"a": "1:1:2", "c": "□", "u": 8}]}]}]}
+    rep: dict = {}
+    bt.load_ai_hold("ws", "42", old_c, client=FakeDC(), report=rep)
+    assert rep["nonchar"] == {"1:1:2"}
+
+
+def test_nonchar_cells_without_card(monkeypatch):
+    """保住 □ 的格：按 u 有开着的卡算有；u 为空的卡按格址认；都没有的单列。"""
+    import guji_manager.card_state as cs
+    monkeypatch.setattr(cs, "open_cards", lambda db, ws, us, cells=None: {("42", 7): {"id": "pi_a"}, ("42", cs._cell_norm("1:1:3")): {"id": "pi_c"}})
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "□", "u": 7}, {"a": "1:1:2", "c": "□", "u": 8}, {"a": "1:1:3", "c": "□", "u": None}]}]}]}
+    assert bt.nonchar_cells_without_card("ws", 42, old_c, ["1:1:1", "1:1:2", "1:1:3"], db=object()) == ["1:1:2"]

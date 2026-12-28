@@ -47,6 +47,29 @@ def problems(entry: dict, current_labels, counts_of, ignore_stale: bool = False)
     return out
 
 
+def cover_problems(entry: dict, vol: str, recomputed: dict | None, manifest_rc: dict | None, pointer_digests: dict | None) -> list[str]:
+    """每周自检的指纹一层（0.8.206，GM4 12-28）：现行 main 包实算的 ref_cover（recomputed）要和 manifest 里的、指针里的摘要一致，
+    并和登记对得上：登记有参校的页在实算里不能是低参校页，实算里的底本指纹要都在登记接受的 corp 里。
+    manifest／指针没有摘要（0.8.206 之前标的旧包）→ 只核登记与实算，不报摘要不一致。"""
+    out = []
+    if recomputed is None:
+        return [f"{vol} 册：取不到对位数据，指纹没核"]
+    if manifest_rc and manifest_rc.get("digests") != recomputed["digests"]:
+        out.append(f"{vol} 册：manifest 的摘要和包里实算的不一致")
+    if pointer_digests and pointer_digests != recomputed["digests"]:
+        out.append(f"{vol} 册：main 指针的摘要和包里实算的不一致")
+    want = _pages(entry.get("has_ref") or [], vol) - _pages(entry.get("no_ref") or [], vol)
+    low = sorted(p for p in want if str(p) in recomputed["pages"] and recomputed["pages"][str(p)][0] == 1)
+    if low:
+        out.append(f"{vol} 册：登记有参校的页里 {len(low)} 页现包按新判据是低参校（页 {low[:5]}…）")
+    acc = set(((entry.get("packs") or {}).get(vol) or {}).get("corp") or [])
+    hi_corp = {v[1] for v in recomputed["pages"].values() if v[0] == 0 and v[1]}      # 只看有参校页上的底本（低参校页本来就从严，不进接受集合）
+    extra = sorted(hi_corp - acc) if acc else []
+    if extra:
+        out.append(f"{vol} 册：现包有登记没接受的参校底本指纹 {extra[:3]}")
+    return out
+
+
 def _ws_env(ws: str) -> None:
     """取包要认工作区 id：没有现成目录就建一个只含 workspace.yaml 的（夜跑机上没有 /tmp/ws_<id>）。"""
     import os
@@ -62,7 +85,7 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
     import os
     from . import collect as C
     from .datastore import packs as PK
-    from .ref_cover import counts_from_products
+    from .ref_cover import counts_from_products, pack_ref_cover
     if reg is None:
         reg = json.loads((reg_path or Path(C.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]
     res = {}
@@ -71,6 +94,7 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
             continue
         _ws_env(ws)
         cache: dict[str, dict | None] = {}
+        cover: dict[str, tuple] = {}
 
         def counts_of(vol, ws=ws):
             if vol not in cache:
@@ -78,14 +102,23 @@ def run(reg_path: Path | None = None, books: list[str] | None = None, reg: dict 
                 pk = e["packs"][vol]
                 names = [v for v in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))) if PK.main_label(v, ws=ws) == pk["label"]]
                 try:
-                    PK.fetch_products(names[0], root, label=pk["label"], force=True, steps=["align_ref"])
+                    PK.fetch_products(names[0], root, label=pk["label"], force=True, steps=["cell_shrink", "align_ref", "char_decide"])
                     cache[vol] = counts_from_products(root, names[0])
+                    try:        # 指纹一层：实算＋manifest＋指针摘要（0.8.206；读不到就只核登记，不报错）
+                        mrc = (PK.pack_manifest(names[0], pk["label"], ws=ws) or {}).get("ref_cover")
+                        rec = PK.main_record(names[0], ws=ws) or {}
+                        cover[vol] = (pack_ref_cover(root, names[0]), mrc, rec.get("digests"))
+                    except Exception:  # noqa: BLE001
+                        cover[vol] = (pack_ref_cover(root, names[0]), None, None)
                 except Exception:
                     cache[vol] = FETCH_FAILED
                 finally:
                     shutil.rmtree(root, ignore_errors=True)      # 逐册取、用完即删（Ops 夜跑 3G 内存／盘上限）；只留各页字数，不留包
             return cache[vol]
         res[ws] = problems(e, lambda v, ws=ws: C.pack_labels_of(ws, v), counts_of, ignore_stale)
+        for vol in sorted(cover, key=lambda v: (len(v), v)):
+            if cover[vol][0] is not None:
+                res[ws] += cover_problems(e, vol, *cover[vol])
     return res
 
 

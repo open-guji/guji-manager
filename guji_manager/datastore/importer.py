@@ -782,7 +782,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
         rep.per_ws = {k: dict(v) for k, v in rep.per_ws.items()}
         conn.add_group([(f"UPDATE imports SET finished_at = {NOW}, rev_to = ?, stats = ? WHERE import_id = ?",
                          [rep.rev_to, json.dumps({"per_table": rep.per_table, "per_ws": rep.per_ws,
-                                                  "problems": rep.problems}, ensure_ascii=False),
+                                                  "problems": rep.problems, "mgr": _mgr_report()}, ensure_ascii=False),
                           rep.import_id])])
         if dry_run:
             raise Rollback()
@@ -895,6 +895,15 @@ def registration_gaps(conn, scans: list[ScanResult], only_paths: set[str] | None
             have.update({r[0]: r[1] for r in cur.fetchall()})
         gaps += [p for p in paths if have.get(p) != want[p]]
     return gaps
+
+
+def _mgr_report() -> dict:
+    """真写自报版本（GM4 12-28）：跟着 imports 收尾这次写带走，失败只记日志，不挡写库。"""
+    try:
+        from .. import ver_report
+        return ver_report.safe_info()
+    except Exception:  # noqa: BLE001
+        return {"src": "未知", "is_tag": False}
 
 
 def import_scans(conn, scans: list[ScanResult], *, label: str, dry_run: bool = False,

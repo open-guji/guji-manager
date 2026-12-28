@@ -31,7 +31,7 @@ def test_unknown_not_consistent(tmp_path):
 
 
 def test_exceptions_file():
-    assert "14" in M.exceptions("988g44mdch")   # 登记表现存的 main_audit 行（原殿本 5 行已不在表里）
+    assert isinstance(M.exceptions("988g44mdch"), dict) and "14" not in M.exceptions("988g44mdch")   # 三国志 14 例外 12-28 撤
 
 
 def test_basis_oral_not_consistent():
