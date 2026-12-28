@@ -170,7 +170,7 @@ def main(argv=None) -> int:
             print(f"   不出正文的页 {len(skip)} 页（册配置 text_skip_pages）：{describe(skip)}")
     from ..feedback.vision import vision_pending_ids     # 看图判错待人审：导出记 review=pending
     pend = vision_pending_ids(a.book, plist, a.products)
-    figure_alts, regions, _skipped = {}, {}, []
+    figure_alts, regions, _skipped, _desc = {}, {}, [], []
     if a.format == "char-cord" and not a.no_figures:
         from ..feedback.figures import book_text_reader, figure_cells, resolved_figure_regions
         from ..exclusion_page import default_sha_of
@@ -179,7 +179,6 @@ def main(argv=None) -> int:
             print(f"   ⚠ 读不到书文现字（{type(_read_err).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
         _unread: list = []
         _kept: list = []
-        _desc: list = []
 
         figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
                                    text_char_of=_tc)
@@ -290,6 +289,10 @@ def main(argv=None) -> int:
                 _kept_pre = _rt_copy
                 print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有进了允许变空表（--waive swap_blank_ok）的格才可变空；其余请书线看图）："
                       + "、".join(f"{x['a']}{x['old']}←{x['new']}" for x in _kp[:12]) + ("…" if len(_kp) > 12 else ""))
+            _dtxt = {k.split(":", 1)[1]: str(figure_alts.get(k, "")) for k in _desc}
+            _dk = [x for x in _kp if x["a"] in _dset]
+            if _dk:       # 用户写了部件描述是在表态，不能无声留旧字：单列交书线看图后落
+                print(f"   ⚠ 用户有部件描述、暂留书文字的 {len(_dk)} 格（交书线看图，进允许变空表或改书文后落）（书={a.book} 章={a.chapter}）：" + "；".join(f"u{x['u']} {x['a']} 书文「{x['old']}」描述={_dtxt[x['a']]}" for x in _dk[:20]))
             if _skipped:       # 回读核实：日志说「字留着」的格，最终 char 里真是真字
                 from ..real_char import is_real_char as _irc
                 _fin = {c.get("a"): c for _, _, c in _iter_cells(_char)}

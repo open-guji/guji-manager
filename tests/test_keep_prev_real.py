@@ -39,3 +39,9 @@ def test_first_issue_no_prev_and_pua_kept():
     prev = _doc([{"a": "7:1:1", "u": 12862, "c": "\U0010C000"}])
     n = _doc([{"a": "7:1:1", "u": 12862, "c": "□"}])
     assert keep_prev_real(n, prev)[0]["old"] == "\U0010C000"
+
+
+def test_described_cell_reported_via_returned_list():
+    n = _doc([{"a": "51:3:21a", "u": 11161, "c": "□", "unk": "x"}])
+    got = keep_prev_real(n, PREV)
+    assert got and got[0]["a"] == "51:3:21a" and got[0]["new"] == "□[认不出]"
