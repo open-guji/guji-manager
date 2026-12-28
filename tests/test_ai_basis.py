@@ -52,3 +52,9 @@ def test_registry_covers_codes_used_in_guard():
     src = (Path(A.__file__).parent / "release_write_guard.py").read_text(encoding="utf-8")
     used = set(re.findall(r'basis"\)\s*(?:==|in \()\s*\(?"([a-z_0-9]+)"', src)) | {"ai_nochar", "nochar_ack"}
     assert not [b for b in used if A.code_of(b) is None], used
+
+
+def test_basis_supplement_writes_registered_code():
+    from guji_manager import ai_basis as AB, basis_supplement as BS, basis_class as BC
+    for cls in BC.ALL_CLASSES:
+        assert AB.code_of(BS._basis_code(cls)) is not None, cls
