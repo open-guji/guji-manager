@@ -17,7 +17,8 @@ def test_moved_into_adjacent_same_char_auto_ok_else_orphan():
     assert out == ["12:5:19b「一」"] and len(moved) == 2
 
 
-def test_one_to_one_new_cell_absorbs_only_one_old():
+def test_one_to_one_new_cell_absorbs_only_one_old(monkeypatch):
+    monkeypatch.setattr(B, "_WINDOW_MOVE_AUTO", True)
     # 旧页 5 列有两个「之」被删；新页邻列只新增了一个「之」→ 只抵一个，另一个仍停（常用字附近有同字不算挪位）
     new = {"pages": [{"page": 12, "columns": [{"cells": [{"a": "12:4:3", "c": "之", "u": 1}, {"a": "12:4:9", "c": "之", "u": 2}]}]}]}
     rows = [
@@ -29,3 +30,10 @@ def test_one_to_one_new_cell_absorbs_only_one_old():
     moved = []
     out = B.orphan_cells(rows, None, new, moved)
     assert len(moved) == 1 and len(out) == 1
+
+
+def test_window_move_off_by_default():
+    new = {"pages": [{"page": 12, "columns": [{"cells": [{"a": "12:4:3", "c": "之", "u": 1}]}]}]}
+    rows = [dict(old="", new="12:4:3", oc="", nc="之", kind="新增", note="u1"),
+            dict(old="12:5:3", new="", oc="之", kind="删", note="u8 删掉", u=8)]
+    assert B.orphan_cells(rows, None, new, []) == ["12:5:3「之」"]
