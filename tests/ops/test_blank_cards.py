@@ -37,3 +37,20 @@ def test_tail_check_marks_unfinished(tmp_path, monkeypatch):
     r = BC.tail_check(tmp_path, "t", "01", doc)
     assert r["done"] is False and r["n_missing"] >= 1
     assert BC.tail_check(tmp_path, "t", "01", tmp_path / "none.json")["done"] is False
+
+
+def test_blank_no_basis_cells_are_caught_by_blank_cards():
+    """GM3 12-28：换包新规则留 □ 的格（blank_no_basis）不会变成『空字没卡』：没开卡的在 blank_cards 里是『无卡』（换包收尾退出码 3、给出开卡命令），开着卡的是『有卡』。"""
+    from guji_manager.swap import booktext as bt
+    mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
+                                                                           for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2a", "1:1:3"], s))]}]}]}
+    old, new = mk("□□□"), mk("甲乙丙")
+    rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2a", "1:1:3"]]
+    rep = bt.merge_chars(old, new, rows, backed_u={}, machine_admit=frozenset({"1:1:3"}))
+    assert {x[0] for x in rep["blank_no_basis"]} == {"1:1:1", "1:1:2a"} and new["pages"][0]["columns"][0]["cells"][2]["c"] == "丙"
+    items = {"k": {"id": "k", "cell": "1:1:1", "state": "open", "u": 1}}
+    pack = {"1:1:2a": {"char": "乙", "admit": False, "reason": "ref_none_solo"}}
+    got = {r["cell"]: r for r in BC.classify(new, items, pack)}
+    assert got["1:1:1"]["cls"] == "有卡"                        # 开着卡：不再算空字没卡
+    assert got["1:1:2a"]["cls"] == "无卡"                       # 没卡：被检查拦住（换包收尾退出码 3）
+    assert any("1:1:2a" in c for c in BC.commands(list(got.values()), "01"))        # 并给出开卡命令
