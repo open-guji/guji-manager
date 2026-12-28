@@ -100,7 +100,8 @@ def form_variant_block(ai, others, same_pairs=None, variants=None) -> str | None
             continue
         pr = frozenset((ai, x))
         if pr not in FORM_FIRST_PAIRS:
-            from .cand_gate import keep_existing_exempt      # 混用字组（己已巳、日曰等 wenyi.json mixed）只按文意判，登记里的 class=same 不适用（已巳 在表里也是 same）
+            import importlib
+            keep_existing_exempt = importlib.import_module("guji_manager.cand_gate").keep_existing_exempt      # 晚绑定免 import 环；混用字组（己已巳、日曰等 wenyi.json mixed）只按文意判，登记里的 class=same 不适用（已巳 在表里也是 same）
             if keep_existing_exempt(ai, x):
                 continue
         if pr in FORM_FIRST_PAIRS or pr in sp or pr in vp:
