@@ -181,6 +181,9 @@ def load() -> tuple[set, set, str | None]:
             for t in ru:
                 us.add(t)
         v = (pages, us, None)
+        unreg = sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
+        if unreg:                         # 名单里有 ws 没登记进书性质表：这些行照拦（按页／u 命中），但 BOOKS 型的「读不出全停」管不到它，报警让人去登记（GM4 12-28：宋书漏登）
+            print(f"⚠⚠ 停落名单里有未登记进书性质表（config/book_traits.json）的 ws：{', '.join(unreg)}；请登记（land_stop）", file=sys.stderr)
         for w, why in bad.items():
             print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
@@ -188,6 +191,12 @@ def load() -> tuple[set, set, str | None]:
     _bad.clear(); _bad.update(bad)
     _cache["key"], _cache["v"] = key, v
     return v
+
+
+def unregistered_ws() -> list[str]:
+    """名单（页、u、登记表合并后）里出现、却不在书性质表里的 ws（排序）；名单读不出返回空表。"""
+    pages, us, err = load()
+    return [] if err else sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
 
 
 def frame_on(ws: str) -> bool:
