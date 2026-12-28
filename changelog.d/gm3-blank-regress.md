@@ -1,1 +1,0 @@
-- 新命令 `python3 -m guji_manager.ops.blank_regress`：两个 book-text 提交之间「有字→□ 且没开着的卡」的格，有就返回 1 并出可交书线的清单；退回／撤换包前后各跑一次。

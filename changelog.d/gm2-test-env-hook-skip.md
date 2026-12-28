@@ -1,1 +1,0 @@
-测试环境整理（GM2 12-28）：①跑测试时发现新克隆的仓库没装推前钩子（pre-push 的 import 环检查）就自动装上（只在没有 pre-push、没设 core.hooksPath 时写，不改个人钩子；CI 里不装）；②要本机盘余量 ≥10 GiB 的 4 条测试（test_cli_ops_snap 2、swap precheck、land alt_cards）加 needs_disk 标记，余量不足时跳过并写明原因，不再让环境红混进真红。
