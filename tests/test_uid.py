@@ -1552,3 +1552,22 @@ def test_advance_split_whole_into_halves_keeps_both_numbers(fb, monkeypatch):
     pg = led.page(1)
     assert pg["map"][f"{B}:1:1:2a"] == 2 and pg["map"][f"{B}:1:1:2b"] == 4 and 4 not in led.retired() and not r["gone_u"]
     assert max(pg["map"].values()) == 4 and verify(led) == []
+
+
+def test_advance_aligns_half_keys_to_book_text(fb, monkeypatch):
+    """写账时同 u 的整格键改成书文的半格键（:2 → :2a），u 不变；换格号的不动。"""
+    from guji_manager.uid import booktext as BT
+    cells3 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+              Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(cells3)}, boxes=bx(cells3))])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells3, bx(cells3)))
+    bt = BT.from_char({"u_max": 3, "pages": [{"page": 1, "columns": [{"col": 1, "cells": [
+        {"a": "1:1:1", "u": 1, "c": "天"}, {"a": "1:1:2a", "u": 2, "c": "地"}, {"a": "1:1:3", "u": 3, "c": "玄"}]}]}]}, None)
+    uid.advance(B, FakeStore(), booktext=bt)
+    pg = Ledger.load(B).page(1)
+    assert pg["map"].get(f"{B}:1:1:2a") == 2 and f"{B}:1:1:2" not in pg["map"] and pg["boxes"][f"{B}:1:1:2a"]
+    assert verify(Ledger.load(B)) == []

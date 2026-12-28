@@ -1,0 +1,48 @@
+"""夹注整格／半格（:2 对 :2a）同 u 不算挪位（12-28 殿本 21:225；三史账里整格、书文半格 1,600 多格）。"""
+from guji_manager.land_web import cell_file_a_mismatch, ledger_cell_mismatch
+from guji_manager.ops.uid_book_diff import diff_vol, same_slot
+from guji_manager.page_gate import REAL
+from guji_manager.uid.ledger import Ledger, make_line
+
+
+def _char(cells):
+    return {"u_max": 100, "pages": [{"page": 5, "columns": [{"col": 1, "cells": [{"a": a, "u": u, "c": "字"} for a, u in cells]}]}]}
+
+
+def _led(m):
+    return Ledger("b", None, [make_line("b", 5, "S", {f"b:{k}": v for k, v in m.items()})])
+
+
+def _real(res):
+    return [r for r in res["rows"] if r[0] in REAL]
+
+
+def test_same_slot_rules():
+    assert same_slot("5:1:2", "5:1:2a") and same_slot("5:1:2b", "5:1:2") and same_slot("5:1:2a", "5:1:2a")
+    assert not same_slot("5:1:2a", "5:1:2b") and not same_slot("5:1:2", "5:1:3") and not same_slot("5:1:8", "5:1:12a")
+
+
+def test_whole_in_ledger_half_in_book_is_not_moved():
+    led = _led({"5:1:1": 1, "5:1:2": 2, "5:1:2b": 4})
+    res = diff_vol(led, _char([("5:1:1", 1), ("5:1:2a", 2), ("5:1:2b", 4)]))
+    assert _real(res) == []
+
+
+def test_half_in_ledger_whole_in_book_is_not_moved():
+    led = _led({"5:1:1": 1, "5:1:2a": 2})
+    assert _real(diff_vol(led, _char([("5:1:1", 1), ("5:1:2", 2)]))) == []
+
+
+def test_real_moves_still_block():
+    led = _led({"5:1:1": 1, "5:1:8": 2, "5:1:12a": 3})
+    res = diff_vol(led, _char([("5:1:1", 1), ("5:1:8a", 2), ("5:1:8b", 3)]))
+    assert [r[0] for r in _real(res)] == ["U_MOVED"] and "5:1:8b" == _real(res)[0][1]      # 12a→8b 换格号：仍拦
+    led = _led({"5:1:2a": 2})
+    assert _real(diff_vol(led, _char([("5:1:2b", 2)]))) != []                                 # 半格互换：仍拦
+
+
+def test_cell_gates_pass_same_slot_and_block_others():
+    assert ledger_cell_mismatch({"u": 2}, "5:1:2a", {2: "5:1:2"}) is None
+    assert ledger_cell_mismatch({"u": 2}, "5:1:3", {2: "5:1:2"}) is not None
+    assert cell_file_a_mismatch({"item": "cell-1", "a": "b:5:1:2", "u": 2}, "5:1:2a") is None
+    assert cell_file_a_mismatch({"item": "cell-1", "a": "b:5:1:9", "u": 2}, "5:1:2a") is not None

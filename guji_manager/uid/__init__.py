@@ -196,6 +196,30 @@ def _reconcile_halves(last: dict | None, cut: PageCut, m: PageMatch) -> list[str
     return done
 
 
+def _align_half_keys(d: dict, bt) -> list[str]:
+    """写账行前，把同 u 的整格／半格键改成和书文一致（:2 → :2a、:2a → :2）：以后不再积（12-28，殿本 21:225、三史 1,600 多格）。
+    只改「同格位、至少一边是整格」的键，u 在书文里只有一格、目标键不被别的格占用；其余不动。账行的 map／boxes／chars 一起改。"""
+    from ..ops.uid_book_diff import same_slot
+    renamed: list[str] = []
+    m = d.get("map") or {}
+    book_pfx = next(iter(m)).split(":", 1)[0] + ":" if m else ""
+    for k, u in list(m.items()):
+        a = k[len(book_pfx):]
+        t = (bt.u2a or {}).get(int(u))
+        if not t or t == a or not same_slot(a, t) or book_pfx + t in m:
+            continue
+        nk = book_pfx + t
+        m[nk] = m.pop(k)
+        for fld in ("boxes", "chars"):
+            if isinstance(d.get(fld), dict) and k in d[fld]:
+                d[fld][nk] = d[fld].pop(k)
+        renamed.append(f"{a}→{t}")
+    if renamed:
+        v = d.setdefault("via", {})
+        v["half_key_aligned"] = int(v.get("half_key_aligned") or 0) + len(renamed)
+    return renamed
+
+
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
                shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
                ruling_by_u: dict | None = None) -> dict | None:
@@ -601,6 +625,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         if d is None:
             skipped += 1
             continue
+        if bt is not None:
+            _align_half_keys(d, bt)
         _cg = __import__("guji_manager.uid.char_gate", fromlist=["bad_page"]).bad_page(d, cut, text_by_u)
         if _cg:
             char_bad[int(pg)] = _cg

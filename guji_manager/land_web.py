@@ -221,6 +221,9 @@ def ledger_cell_mismatch(v: dict, bt_a: str | None, cells: dict[int, str] | None
         return None
     la = cells.get(int(v["u"]))
     if la is not None and la != bt_a:
+        from .ops.uid_book_diff import same_slot
+        if same_slot(la, bt_a):
+            return None            # 同格位、同 u：整格／半格写法不同（:2 对 :2a），按 u 落书文里那一格（12-28）
         return f"身份账里 u {v['u']} 在 {la}，book-text 里在 {bt_a}（账与文本格号不一致，不落，等对齐）"
     return None
 
@@ -250,7 +253,8 @@ def cell_file_a_mismatch(v: dict, bt_a: str | None) -> str | None:
         return None
     a = str(v["a"])
     a = a.split(":", 1)[-1] if a.count(":") == 3 else a
-    if a != bt_a:
+    from .ops.uid_book_diff import same_slot
+    if a != bt_a and not same_slot(a, bt_a):
         return f"点名表格号 {v['a']} ≠ book-text 里 u {v.get('u')} 的格号 {bt_a}（u 与格号对不上，不落，转待审）"
     return None
 

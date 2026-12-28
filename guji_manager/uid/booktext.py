@@ -32,6 +32,8 @@ class BookTextState:
     cells: dict[int, list[tuple[int, tuple | None, str | None]]] = field(default_factory=dict)
     #: 从 GitHub 取（本机没有仓）时，dev 分支这一章的发号下限；dev 上已发的号 main 里还没有，只看 main 会发出同一个号
     dev_floor: int = 0
+    #: u → 书文里的格号（页:列:格，不含册号）；同一 u 书文里只有一格才收
+    u2a: dict[int, str] = field(default_factory=dict)
 
     def floor(self) -> int:
         top = max((u for cs in self.cells.values() for u, _, _ in cs), default=0)
@@ -123,6 +125,7 @@ def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
             for x in col.get("cells") or []:
                 if isinstance(x.get("u"), int):
                     out.append((x["u"], xywh_to_box(box_of.get(x["a"])), x.get("c")))
+                    st.u2a[x["u"]] = x["a"] if x["u"] not in st.u2a else ""
         st.cells[int(pg["page"])] = out
     return st
 
