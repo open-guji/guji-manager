@@ -74,6 +74,9 @@ def build_key() -> dict:
             "algo": dict(ALGO_VERSIONS)}
 
 
+_ALLOW_UNUPLOADED_FOR_TESTS = False     # 只给测试 monkeypatch（不是环境开关：12-28 删了 GUJI_VERIFY_ALLOW_UNUPLOADED）
+
+
 def _pending_marker(man_ws: str, n: int) -> Path:
     """「出了快照、还没 snapshot-upload --execute」的本机标记（缓存目录，不进数据目录、不推库）。"""
     root = Path(os.environ.get("GUJI_DATA_CACHE") or Path.home() / ".cache" / "guji-data")
@@ -453,7 +456,9 @@ def snapshot(ws: Path, *, note: str = "", require_clean: bool = True, build: boo
                                  f"快照要与中心库的某个 rev 对得上")
         rev = (read_state(data_dir(ws)) or {}).get("rev")
     items, borrow = collect(ws)
-    if m and borrow and not os.environ.get("GUJI_SNAPSHOT_SKIP_PATCH_SHA"):
+    from ..retired_env import reject as _rej
+    _rej("GUJI_SNAPSHOT_SKIP_PATCH_SHA", "不用设：借库补丁 sha 核对恒开")
+    if m and borrow:
         _check_borrow_patch_sha(items, gate_waive)
     how = borrow_how(ws)
     digest = items_digest(items)
@@ -655,10 +660,12 @@ def verify_remote(ws: Path, version: int, src=None, *, full: bool = False) -> di
     check_min_manager(man, f"字形库 g{version} 的清单")
     full_n = len(man["items"])
     mk = _pending_marker(man["ws"], version)
-    if mk.exists() and os.environ.get("GUJI_VERIFY_ALLOW_UNUPLOADED") != "1":
+    from ..retired_env import reject as _rej
+    _rej("GUJI_VERIFY_ALLOW_UNUPLOADED", "不用设：先 snapshot-upload --execute；标记过期就删本机 pending 标记")
+    if mk.exists() and not _ALLOW_UNUPLOADED_FOR_TESTS:
         raise SystemExit(f"g{version} 出了快照还没 snapshot-upload --execute（本机有未上传标记）：现在 pin-verify 会去 GET 还没传的 sha，"
                          f"blob 域会把 404 缓存 4 小时。先 guji glyph-db snapshot-upload --pin {version} --execute；"
-                         f"确要核（标记过期）设 GUJI_VERIFY_ALLOW_UNUPLOADED=1")
+                         f"标记过期的话删掉本机 pending 标记文件再核")
     man, skipped = _new_since_previous(Path(ws), man, full)
     with tempfile.TemporaryDirectory() as td:
         info = assemble(Path(ws), man, Path(td) / "g", local=False, src=src, cache=BlobCache(Path(td) / "cache"))

@@ -48,7 +48,7 @@ class ShiftSuspect(SystemExit):
         lst = "；".join(f"第 {p} 页 dx≈{dx} dy≈{dy}" for p, (dx, dy) in sorted(pages.items())[:12])
         super().__init__(f"✗ {book}：{len(pages)} 页的旧账框与新切分整体平移了（大批格对不上、平移后对得上）：{lst}。"
                          "这是拆页重拆换了页图的迹象，直接入账会让格丢号、裁定掉绑；请补 --shift <平移表.tsv>（册 页 dx dy，"
-                         "或 CV0 的已换页表）再跑。确认不是平移（如整页真重切了）才设 GUJI_UID_SKIP_SHIFT_CHECK=1")
+                         "或 CV0 的已换页表）再跑。整页真重切了就用 --force")
 
 
 def _prev_cells(line: dict) -> tuple[list[Cell], dict[str, int]]:
@@ -364,6 +364,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
     from ..retired_env import reject as _reject_env
     _reject_env("GUJI_UID_BLANK_GATE", "没有（整页空白不发号是固定规矩；确要发用 force）")
+    _reject_env("GUJI_UID_SKIP_SHIFT_CHECK", "不用设：先 --shift／--shift-revs 把平移页入账；整页真重切了用 --force")
     from . import booktext as BT
     from . import source
     from .ledger import line_id
@@ -453,7 +454,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             if f1 < 0.5 and f1 <= f0:
                 shift_bad[int(pg)] = (sh, f0, f1)
                 continue
-        if sh is None and not force and _last and os.environ.get("GUJI_UID_SKIP_SHIFT_CHECK") != "1":
+        if sh is None and not force and _last :
             from .shift import suspect_shift
             _prev, _ = _prev_cells(_last)
             est = suspect_shift(_prev, cut.cells)
@@ -517,9 +518,11 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
                                       "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt, absent=(booktext == "auto" and bt is None))   # 作废号不许复活：先查书文，拒写
-    if no_manifest and not dry_run and not os.environ.get("GUJI_UID_NO_MANIFEST_WHY", "").strip():
+    from ..retired_env import reject as _rej
+    _rej("GUJI_UID_NO_MANIFEST_WHY", "不用设：补齐整页产物（连 manifest）再推")
+    if no_manifest and not dry_run:
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
-                         "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；确要放行设 GUJI_UID_NO_MANIFEST_WHY=<理由>")
+                         "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；")
     from .retired_hang import gone_us as _gone_us
     _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
     if not dry_run and new:

@@ -286,9 +286,11 @@ class Job:
     def _try_resume(self, db) -> bool:
         """租约过期（整机冻结醒来）但单还在排队、没被别的执行方领走：本机按单号重新领回，换成新的领单号接着跑，
         不杀正在跑的子进程、不从准备段从头来（12-17 CV0，EXE2 报 cc-C 每轮冻结、单子反复从头跑到失联次数用完）。
-        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。`GUJI_JOBS_NO_RESUME=1` 关。"""
+        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。（开关 GUJI_JOBS_NO_RESUME 12-28 已删，设了报错）。"""
+        from ..retired_env import reject as _rej
+        _rej("GUJI_JOBS_NO_RESUME", "不用设：租约过期后领回恒开")
         lock = getattr(self, "_resume_lock", None)
-        if lock is None or getattr(self, "dry", False) or os.environ.get("GUJI_JOBS_NO_RESUME") == "1":
+        if lock is None or getattr(self, "dry", False):
             return False
         with lock:
             try:
@@ -1496,9 +1498,8 @@ class Job:
         if str(self.spec.get("pages") or "all") != "all":
             self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：本单只跑 {self.spec.get('pages')} 页，其余页没有产物，属正常，不影响本单页", level="info")
             return
-        if os.environ.get("GUJI_JOBS_ALLOW_UNBOUND_HUMAN") == "1":
-            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：已设 GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1，不拦", level="warn")
-            return
+        from ..retired_env import reject as _rej
+        _rej("GUJI_JOBS_ALLOW_UNBOUND_HUMAN", "不用设：人裁没绑上现格超过一半就拦；确是本机缺产物请补齐后重跑")
         self.db(S.add_result, self.id, self.aid, "check", "human_unbound", data={"book": book, "events": n, "unbound": bad})
         raise StageError("blocked", f"结果不可用：整册单里 {n} 条人裁有 {bad} 条没绑上现格（超过一半），多半是本机缺这册的切分产物"
                                     f"（row_segment／cells）；先补齐产物再重跑，不要用这单的结果放行或打分", 2)
@@ -2512,7 +2513,9 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
     db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
-    if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
+    from ..retired_env import reject as _rej
+    _rej("GUJI_JOBS_NO_RECLAIM", "不用设：启动收回本进程上个没收尾的单恒开")
+    if not dry:
         try:
             for jid, st in db(S.reclaim_own, worker, session=session) or []:
                 say(f"收回本执行方上个进程没收尾的 #{jid} → {st}（不等租约过期）")

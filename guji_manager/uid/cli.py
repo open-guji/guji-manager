@@ -137,7 +137,7 @@ def cmd_advance(a) -> None:
         print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
         sys.exit(3)
     if r.get("no_manifest_pages"):
-        print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物或设 GUJI_UID_NO_MANIFEST_WHY=<理由>）", file=sys.stderr)
+        print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物）", file=sys.stderr)
     if r.get("gone_with_text"):
         print(f"⚠ {r['book']}：退役 u 里有 {len(r['gone_with_text'])} 个在书文里挂着字（干跑只报；真推会拒，要 GUJI_UID_GONE_LIST 逐格写理由）："
               + "、".join(f"u{u}(第{pg}页「{c}」)" for u, pg, c in r["gone_with_text"][:12]), file=sys.stderr)

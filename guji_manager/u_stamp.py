@@ -27,7 +27,9 @@ def _cell_ref() -> Callable[[str], object]:
 
     def ref(cid: str, cells_sha=None):
         book = cid.split(":", 1)[0]
-        if cells_sha and not os.environ.get(_cr.SKIP_SHA_ENV):
+        if cells_sha:
+            from .retired_env import reject as _rej
+            _rej("GUJI_UID_SKIP_SHA_CHECK", "不用设：页状态戳核对恒开")
             led = _ledger(book)
             if led is not None and led.exists:       # 给了 sha：只认同页同 sha 的账行，不借同号（CV4 12-22）
                 return _cr.cell_ref(cid, cells_sha=cells_sha)
@@ -203,8 +205,10 @@ def current_cell(p: dict) -> str | None:
 def _check_preset(cell, u, sha, ref, errs: list[str], what: str) -> None:
     """预置了 u 又带页状态戳：核「这个 u 在该戳那版账行里是不是这一格」，对不上逐格记进 errs。没戳／不是整数 u／册没账不核。"""
     from .uid.ledger import UidMissing
-    if not sha or not is_full_cell(cell) or not isinstance(u, int) or isinstance(u, bool) or os.environ.get("GUJI_UID_SKIP_SHA_CHECK"):
+    if not sha or not is_full_cell(cell) or not isinstance(u, int) or isinstance(u, bool):
         return
+    from .retired_env import reject as _rej
+    _rej("GUJI_UID_SKIP_SHA_CHECK", "不用设：页状态戳核对恒开")
     try:
         r = ref(cell, sha)
     except UidMissing as ex:

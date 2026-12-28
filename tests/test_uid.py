@@ -1015,8 +1015,8 @@ def test_advance_with_shift_inherits_all_u_and_records_shift(fb, monkeypatch):
 def test_advance_skip_shift_check_env(fb, monkeypatch):
     _shift_scenario(monkeypatch)
     monkeypatch.setenv("GUJI_UID_SKIP_SHIFT_CHECK", "1")
-    r = uid.advance(B, FakeStore(), booktext=None)
-    assert r["entered"] == 1                      # 逃生口：照旧入账（不平移，格会发新号）
+    with pytest.raises(SystemExit, match="GUJI_UID_SKIP_SHIFT_CHECK"):      # 逃生口 12-28 已删：设了报错
+        uid.advance(B, FakeStore(), booktext=None)
 
 
 def test_load_shift_table_both_formats(tmp_path):
@@ -1315,8 +1315,9 @@ def test_no_manifest_pages_dry_run_warns_real_push_refuses(tmp_path, monkeypatch
     assert r["no_manifest_pages"] == [3]
     with pytest.raises(SystemExit):
         uid.advance("2", object(), [3], root=tmp_path, booktext=None)
-    monkeypatch.setenv("GUJI_UID_NO_MANIFEST_WHY", "老产物无 manifest，已核过")
-    assert uid.advance("2", object(), [3], root=tmp_path, booktext=None)["entered"] == 1
+    monkeypatch.setenv("GUJI_UID_NO_MANIFEST_WHY", "老产物无 manifest，已核过")      # 放行口 12-28 已删：设了报错
+    with pytest.raises(SystemExit, match="GUJI_UID_NO_MANIFEST_WHY"):
+        uid.advance("2", object(), [3], root=tmp_path, booktext=None)
 
 
 def test_text_fallback_needs_position():

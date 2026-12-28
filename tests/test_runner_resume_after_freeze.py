@@ -66,9 +66,10 @@ def test_no_resume_when_taken_elsewhere(conn, monkeypatch):
     assert j.lease_lost and j.resumed == 0
 
 
-def test_resume_can_be_turned_off(conn, monkeypatch):
+def test_no_resume_switch_is_retired(conn, monkeypatch):
+    """12-28：GUJI_JOBS_NO_RESUME 已删，设了报错。"""
     job, att = _setup(conn, monkeypatch)
     monkeypatch.setenv("GUJI_JOBS_NO_RESUME", "1")
     j = _job(conn, job, att)
-    with pytest.raises(R.Cancelled):
+    with pytest.raises(SystemExit, match="GUJI_JOBS_NO_RESUME"):
         j.step("run", lambda: None)
