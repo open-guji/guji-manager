@@ -29,21 +29,25 @@
     "ref_same": {
       "类": "整理本同字",
       "必带": [
-        "ref"
+        "ref",
+        "pair_kind"
       ],
       "核值": [
         "ref==shape",
-        "ref单字非占位"
+        "ref单字非占位",
+        "pair_kind 由写入端从候选＋登记字组算出，闸按登记表复算核对（不信自报）；只放 形近异义／无异字；同义异体、其他、混用一律拒（混用按文意规则走）"
       ]
     },
     "machine_same": {
       "类": "机器首选同字",
       "必带": [
-        "machine"
+        "machine",
+        "pair_kind"
       ],
       "核值": [
         "machine==shape",
-        "machine单字非占位"
+        "machine单字非占位",
+        "pair_kind 同 ref_same"
       ]
     },
     "book_fixed": {
@@ -144,6 +148,17 @@
       "必带": [],
       "核值": [
         "点名表登记的批；land-web 另核批在已复核批登记或自审清单里"
+      ]
+    },
+    "revert": {
+      "类": "撤回（land-web --revert-file 把书文改回旧字）",
+      "必带": [
+        "revert_of",
+        "revert_reason"
+      ],
+      "核值": [
+        "revert_of 非空列表（被撤的事件号）",
+        "revert_reason 非空"
       ]
     }
   },

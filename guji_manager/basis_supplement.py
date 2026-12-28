@@ -430,6 +430,12 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": _basis_code(cls), "basis_note": f"{expl}（出处：{src}）", "supplement_of": old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     pl["prov"] = _basis_prov(cls, ai, old)
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME):          # 字对类型：从候选＋整理本字＋机器首选按登记表算（闸会复算核对，GM3 12-28）
+        try:
+            from . import ai_basis as _AB2
+            pl["pair_kind"] = _AB2.pair_kind(ai, str(pl.get("cand") or "") + str(pl.get("ref") or "") + str(pl.get("machine") or ""))
+        except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
+            pass
     if ref:
         pl["ref"] = ref
     elif cls != BC.REF_SAME:

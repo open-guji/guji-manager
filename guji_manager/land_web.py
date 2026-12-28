@@ -2541,6 +2541,9 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         (e,) = cell_event_rows([v], ts, None)
         e["id"] = "evt_rv_" + hashlib.sha256(json.dumps([vol, c["u"], c["cur"], c["old"], c["prov"]], ensure_ascii=False).encode()).hexdigest()[:20]
         e["payload"]["channel"] = "revert"
+        e["payload"]["basis"] = "revert"           # 撤回事件的 basis 登记代码（config/ai_basis.json）：带被撤事件号与理由（GM3 12-28）
+        e["payload"]["revert_of"] = [x["id"] for x in landing]
+        e["payload"]["revert_reason"] = str(c["why"])
         e["payload"]["note"] = f"撤回 {','.join(x['id'] for x in landing)[:200]}：{c['why']}；出处 {c['prov']}"
         evs.append(e)
     sub = decisions_sync.submit_events(ws, evs, by="land-web")
