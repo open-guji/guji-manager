@@ -104,3 +104,19 @@ def test_mixed_group_candidates_count_regardless_of_score():
     """混用字组（日曰）只按文意：候选分数再低也算，ref_same 不能放。"""
     assert A.relevant_cands("曰", "曰日", {"曰": 0.99, "日": 0.1}) == "日"
     assert "混用" in A.basis_problem(_p(basis="ref_same", ref="曰", cand="曰日", cand_scores={"曰": 0.99, "日": 0.1}, pair_kind="混用"))
+
+
+def test_ai_basis_is_write_time_only():
+    """basis 登记闸只在写入时用（release_write_guard.check_event／补依据命令算 pair_kind）；落书文、换包、收单的读口
+    （ai_hold／land_text／swap.booktext／collect 的 load_ai_hold）不得 import 它，否则转强制后没带 cand 的旧事件会被重读成「无依据」、
+    换包时已落的字可能成批退成 □（总管 12-28 核实项）。"""
+    import re
+    from pathlib import Path
+    pkg = Path(A.__file__).parent
+    allowed = {"ai_basis.py", "release_write_guard.py", "basis_supplement.py"}
+    users = set()
+    for f in pkg.rglob("*.py"):
+        s = f.read_text(encoding="utf-8")
+        if re.search(r"from \.+ import ai_basis|from \.+ai_basis import|import ai_basis|import_module\(.guji_manager\.ai_basis", s):
+            users.add(f.relative_to(pkg).as_posix())
+    assert users <= allowed, users - allowed
