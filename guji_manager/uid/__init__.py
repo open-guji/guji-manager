@@ -78,6 +78,17 @@ def _base_line(led: Ledger, page: int, cut_sha: str | None) -> tuple[dict | None
     return (rows[-1] if rows else None), same
 
 
+_SAME_CACHE: dict = {}
+
+
+def _book_same(book: str):
+    """本书码位归一表的「同字」比较（拆半裁定比字用）；读不到就按字面（charnorm 永不抛错）。"""
+    if book not in _SAME_CACHE:
+        from ..charnorm import load_norm
+        _SAME_CACHE[book] = load_norm(book).same
+    return _SAME_CACHE[book]
+
+
 def _with_text(prev: list[Cell], pu: dict[str, int], text_by_u: dict | None, ruling_by_u: dict | None) -> list[Cell]:
     """旧格补字：账行没记字的，取 book-text 那个 u 的字（c）和该 u 现行裁定字（r）。以前 c／r 一直是空的，并号闸（merge_conflict）读不到字、从来没触发过（12-24）。"""
     if not text_by_u and not ruling_by_u:
@@ -223,7 +234,7 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
                 prev = shifted(prev, *shift)
             prev, pu, dropped = _drop_fake_a(prev, pu, cut)
             prev = _with_text(prev, pu, text_by_u, ruling_by_u)
-            m = match_page(prev, pu, cut.cells, nxt)
+            m = match_page(prev, pu, cut.cells, nxt, same_char=_book_same(led.book))
             m.lineage += dropped
             if _row is not last:
                 _revive_zero_cell(led, m)

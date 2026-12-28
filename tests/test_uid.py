@@ -1664,3 +1664,39 @@ def test_split_ruling_matches_neither_half_both_new_old_gone(fb, monkeypatch):
     assert {x["u"]: x.get("why") for x in led.page(1)["lineage"] if x.get("gone")}[28] == "拆半裁定不符"
     assert r["split_ruling_unmatched_n"] == 1 and r["split_ruling_unmatched"][0]["ruling"] == "甲" and r["split_ruling_unmatched"][0]["page"] == 1
     assert "_split_unmatched" not in led.page(1)
+
+
+def test_split_ruling_equals_both_halves_old_number_stays_on_first_half(fb, monkeypatch):
+    """GM4 12-28：夹注拆半，两半的字都等于裁定字：旧号留在先读的一半（17a），不退号、不丢裁定，也不进 split_ruling_unmatched。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17", (1000, 100, 1040, 150), "遂")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "遂")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {28: ("遂", "human")})
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    m = Ledger.load(B).page(1)["map"]
+    assert m[f"{B}:1:1:17a"] == 28 and m[f"{B}:1:1:17b"] > 28
+    assert r["split_ruling_unmatched_n"] == 0
+
+
+def test_split_ruling_compared_through_norm_table(fb, monkeypatch):
+    """裁定字与半格字只差码位归一表里的异码位：算同字，旧号跟着那一半（17b），不退号。"""
+    old = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17", (1000, 100, 1040, 150), "戶")]
+    new = [Cell(f"{B}:1:1:1", (1000, 0, 1040, 50), "天"), Cell(f"{B}:1:1:17a", (1000, 100, 1040, 125), "遂"), Cell(f"{B}:1:1:17b", (1000, 125, 1040, 150), "戸")]
+    _split_scenario(monkeypatch, old, new, {old[0].id: 1, old[1].id: 28})
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {28: ("戶", "human")})
+    monkeypatch.setattr(uid, "_book_same", lambda book: (lambda a, b: a == b or {a, b} == {"戶", "戸"}))
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    m = Ledger.load(B).page(1)["map"]
+    assert m[f"{B}:1:1:17b"] == 28 and m[f"{B}:1:1:17a"] > 28 and r["split_ruling_unmatched_n"] == 0
+
+
+def test_cmd_advance_opens_cards_for_split_ruling_unmatched(fb, monkeypatch, capsys):
+    """advance 命令层：split_ruling_unmatched 非空且不是干跑，两半各调一次开卡（候选＝原裁定字）；干跑不开。"""
+    import argparse
+    from guji_manager.uid import cli
+    r = {"book": B, "split_ruling_unmatched": [{"page": 1, "u": 28, "ruling": "甲", "halves": {f"{B}:1:1:17a": "遂", f"{B}:1:1:17b": "傳"}}]}
+    got = {}
+    monkeypatch.setattr("guji_manager.land_web.reopen_cards", lambda ws, tid, cells, root, **kw: got.update(cells=cells, kw=kw) or [{"ok": True} for _ in cells])
+    monkeypatch.setattr("guji_manager.uid.archive.ws_id", lambda: "wsX")
+    cli._open_split_cards(r, argparse.Namespace(book=B))
+    assert [c for _, c in got["cells"]] == [f"{B}:1:1:17a", f"{B}:1:1:17b"] and set(got["kw"]["cands"].values()) == {"甲"}
