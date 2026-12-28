@@ -156,11 +156,64 @@ def land_gate_annotation(book: str, source: str, old_n: int | None, new_n: int |
             with p.open("a", encoding="utf-8") as f:
                 for r in rows:
                     f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        if rows:
+            emit_run(book, "", source + "-ann", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, rows, out_dir)
         return rows
     except Exception as e:  # noqa: BLE001
         import sys
         print(f"  ⚠ land_gate 标注检查跳过：{type(e).__name__}: {e}", file=sys.stderr)
         return []
+
+
+SECTION = "land_gate"
+_sink_fn = None          # 测试用：换掉写库函数
+
+
+def set_sink(fn) -> None:
+    global _sink_fn
+    _sink_fn = fn
+
+
+def _sink_d1(r: tuple) -> None:
+    from .review.reopen_metrics import _sink
+    _sink(r)
+
+
+def emit_run(book: str, vol: str, source: str, head: dict, rows: list[dict], out_dir=None) -> bool:
+    """每趟（land-web／收单／换包／land-text／五条旁路）至少一行汇总写中心库 progress_metric（section=land_gate，key 每趟唯一，不覆盖）：
+    value＝会拦的格数（stop 级检查涉及的格去重）、detail＝来源、册、改几格、各检查（gate／level／原因码／格，逐格明细前 200 个）。
+    不含会员号、人名；写不进只告警并落本机 reports/land_gate_unsynced.jsonl，**永不抛、不挡落字**。返回是否写进了中心库。"""
+    import hashlib
+    import socket
+    import sys
+    if _sink_fn is None and "pytest" in sys.modules:       # 测试里不连中心库
+        return False
+    try:
+        stop_cells = sorted({c for r in rows if r.get("level") == "stop" for c in (r.get("cells") or [])})
+        checks = [{"gate": r["gate"], "level": r["level"], "reason_code": r.get("reason_code"), "n": len(r.get("cells") or []),
+                   "cells": (r.get("cells") or [])[:200]} for r in rows]
+        detail = {"source": source, "vol": vol, "ts": head.get("ts"), "old_cells": head.get("old_cells"), "new_cells": head.get("new_cells"),
+                  "n_checks": len(rows), "stop_cells": len(stop_cells), "mode": MODE, "host": socket.gethostname()[:30], "checks": checks}
+        ts = head.get("ts") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        salt = hashlib.sha1(f"{socket.gethostname()}{os.getpid()}{time.time_ns()}".encode()).hexdigest()[:6]
+        src = re.sub(r"[^a-z0-9]+", "-", source.lower()).strip("-")[:20] or "x"
+        key = f"lg-{src}-{re.sub(r'[^0-9]', '', ts)[:14]}-{salt}"
+        r = (book or "", vol or "", SECTION, key, f"land_gate 一趟（{source}）", len(stop_cells), "count", "land_gate", None,
+             json.dumps(detail, ensure_ascii=False), 20)
+        try:
+            (_sink_fn or _sink_d1)(r)
+            return True
+        except Exception as e:  # noqa: BLE001
+            import sys
+            print(f"  ⚠ land_gate 记录没写进中心库（{type(e).__name__}: {str(e)[:100]}），落本机 land_gate_unsynced.jsonl，不挡落字", file=sys.stderr)
+            if out_dir:
+                p = Path(out_dir) / "land_gate_unsynced.jsonl"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                with p.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(list(r), ensure_ascii=False) + "\n")
+            return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> None:
@@ -172,7 +225,8 @@ def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> No
         new = json.loads(new_text) if isinstance(new_text, (str, bytes)) else new_text
         m = re.search(r"/([0-9a-z]{10})/default/", p.as_posix())
         out = Path(os.environ.get("GUJI_WORKSPACE") or ".") / "reports"
-        land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out)
+        land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out,
+                  vol=p.name[:-len(".char.json")] if p.name.endswith(".char.json") else "")
     except Exception:  # noqa: BLE001 —— shadow：旁路记录失败不得影响落库
         pass
 
@@ -180,7 +234,7 @@ def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> No
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
-              commit_message: str | None = None, event_exists=None, event_check=None) -> list[dict]:
+              commit_message: str | None = None, event_exists=None, event_check=None, vol: str = "") -> list[dict]:
     """shadow：返回检查行并（有 out_dir 时）追加写 land_gate.jsonl。**永不抛、永不拦**。
     ``source``：swap／land-web／collect／land-text／手工。``problems``／``notes``：旧闸这次的结论（中文原文）。"""
     try:
@@ -233,8 +287,34 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
                 f.write(json.dumps(head, ensure_ascii=False) + "\n")
                 for r in rows:
                     f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        emit_run(text_id or book, vol, source, {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "old_cells": len(old), "new_cells": len(new)}, rows, out_dir)
         return rows
     except Exception as e:  # noqa: BLE001 —— shadow：任何错都不得影响落库
         import sys
         print(f"  ⚠ land_gate（shadow）跳过：{type(e).__name__}: {e}", file=sys.stderr)
         return []
+
+
+def daily(day: str, repo=None, ref: str = "origin/dev") -> dict:
+    """每日报一项：各入口（来源）当天记录到几趟，对比书文仓当天改 char.json 的提交数（按 text_change_audit.classify 归路径）。
+    两数对得上才算这天有效（shadow 7 天从对得上的第一天起算）。``day``＝UTC 日期 YYYY-MM-DD。只读。
+    趟数（记录）按 progress_metric(section=land_gate) 的 key 前缀 lg-<来源>- 数；提交数按路径类别数，二者来源名对照见 ``MAP``。"""
+    from . import land_web as LW
+    db = LW._d1()
+    rows = LW.q(db, "SELECT key, value FROM progress_metric WHERE section = ? AND at >= ? AND at < ?",
+                [SECTION, f"{day}T00:00:00", f"{day}T23:59:59.999Z"])
+    runs: dict[str, int] = {}
+    for r in rows:
+        src = str(r["key"]).split("-")[1] if str(r["key"]).count("-") >= 2 else "?"
+        runs[src] = runs.get(src, 0) + 1
+    commits: dict[str, int] = {}
+    if repo:
+        import subprocess
+        from .text_change_audit import classify
+        out = subprocess.run(["git", "-C", str(repo), "log", ref, "--no-merges", f"--since={day}T00:00:00Z", f"--until={day}T23:59:59Z",
+                              "--format=%an|%s", "--", "*.char.json"], capture_output=True, text=True).stdout
+        for l in out.strip().splitlines():
+            an, s = l.split("|", 1)
+            k = classify(an, s)
+            commits[k] = commits.get(k, 0) + 1
+    return {"day": day, "runs_by_source": runs, "commits_by_path": commits}
