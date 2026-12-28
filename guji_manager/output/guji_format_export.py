@@ -189,6 +189,7 @@ def main(argv=None) -> int:
             print(f"   ⚠ 读不到书文现字（{type(_e).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
         _skipped: list = []
         _unread: list = []
+        _kept: list = []
 
         def _tc(k, u=None):
             if _read_err is not None:
@@ -196,8 +197,10 @@ def main(argv=None) -> int:
             if not _cur:
                 return ""                         # 书文现行 char 确认没有（首次出册）：没有现字可护，照旧导出
             return _cur_u.get(u) if u is not None and _cur_u else _cur.get(k.split(":", 1)[1])
-        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread,
+        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept,
                                    text_char_of=_tc)
+        if _kept:
+            print(f"   ⚠ 排除名单里 {len(_kept)} 个『非字』格书文是真字，又没有「本人票＋新包也判非字」两边一致：留字、挂待审，请核：{_kept[:10]}")
         if _unread:
             print(f"   ⚠ {len(_unread)} 个认不出格读不到书文现字，保留包里原字、不导成 □，换包时请单列核：{_unread[:10]}")
         if _skipped:
