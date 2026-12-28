@@ -27,3 +27,15 @@ def test_event_votes_exceptions_and_human_not_blocked(monkeypatch):
     out = L.event_votes(None, "ws", ["R-ok"], include_ai=True)
     assert sorted(v["u"] for v in out) == [2, 3]
     assert L.event_votes.last_drops["AI事件无依据(无basis_class或夹注不过§25)"] == ["a1"]
+
+
+def test_event_votes_carries_pj(monkeypatch):
+    """--from-batch 的票要带事件载荷 pj（user_nod／ai_overwrite_hold／lib_top_info 靠它读依据）。"""
+    from guji_manager import land_web as L
+    import guji_manager.ai_hold as H
+    pj = {"basis_class": "用户定口径", "ctx": {"L": "甲", "R": "乙"}}
+    rows = [{"id": "h1", "book": "24", "u": 3, "ts": "2026-12-23T11:00:00Z", "shape": "玉", "k": "24:68:4:7", "level": "human", "batch": "R-ok", "pj": pj}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    monkeypatch.setattr(H, "is_reviewed", lambda ws, b: True)
+    out = L.event_votes(None, "ws", ["R-ok"], include_ai=True)
+    assert out[0]["pj"] == pj

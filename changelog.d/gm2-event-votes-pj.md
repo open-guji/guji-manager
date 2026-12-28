@@ -1,0 +1,1 @@
+- land-web `--from-batch`（event_votes）返回的票补上事件载荷 `pj`：下游 user_nod／ai_overwrite_hold／lib_top_info 原来读不到依据（GM2 12-27）。带测试；**发进 tag 前要两书回放**（改后这些判断会看到依据，个别格可能由「落」变「拦」或相反），回放前别发。
