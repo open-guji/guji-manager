@@ -81,7 +81,7 @@ def basis_problem(p: dict) -> str | None:
     elif code == "align_ref_same":
         if not _one(ref):
             return f"align_ref_same 的 ref 要是单个真字，现在是 {ref!r}"
-    elif code in ("book_fixed", "measure"):
+    elif code in ("book_fixed", "measure", "supplement_wenyi"):
         if not str(p.get("basis_note") or "").strip():
             return f"{b} 要有 basis_note（说明）"
     elif code == "user_rule":
@@ -104,3 +104,8 @@ def gate(p: dict, *, where: str = "") -> str | None:
     if _WARNED[0] <= 20:                      # 批量写时别刷屏：只打前 20 条，其余只计数
         print(f"⚠️  [ai_basis·警告档，将来会拒写] {where} {why}" + ("（此后只计数，不再逐条打印）" if _WARNED[0] == 20 else ""), file=sys.stderr)
     return None
+
+
+def supplement_code(basis_class: str) -> str:
+    """补依据命令（basis_supplement）写事件时，basis_class → 登记代码（说明文字放 basis_note，不放 basis）。"""
+    return table()["补依据_basis_class映射"][basis_class]
