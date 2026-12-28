@@ -74,3 +74,13 @@ def test_scope_books():
     assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=next(k for k, v in WENYI_BOOK_NAMES.items() if v == "史記")) is None
     assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=next(k for k, v in WENYI_BOOK_NAMES.items() if v == "全唐文"))
     assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=None)       # 不知道书：按拦
+
+
+def test_wenyi_event_without_payload_refused():
+    from types import SimpleNamespace as NS
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.release_write_guard import check_event
+    base = {"v": "confirm", "level": "ai", "shape": "曰", "u": 1, "basis": "wenyi_2lu", "cand": "日曰", "ctx": {"L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列張"}}
+    e = NS(target=NS(key="a:1:1:1", book="095", anchor={"u": 1}), payload=base)
+    why = check_event(e, norm=CharNorm({}), exempt=lambda a, b: False)
+    assert why and "载荷" in why
