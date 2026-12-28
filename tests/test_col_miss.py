@@ -97,3 +97,15 @@ def test_low_ink_band_is_flagged_not_counted():
     r = CM.check_page({"expected_cols": 8}, bd, rs, g)
     assert r and r.get("低墨")
     assert not CM.check_page({"expected_cols": 8}, bd, rs, _gray()).get("低墨")
+
+
+def test_low_ink_counted_separately_in_counts_and_metric_lines(tmp_path):
+    """低墨页不计入 COL_MISS_PAGES（counts 与指标两处同口径），单出 COL_MISS_LOW_PAGES。"""
+    from guji_manager import col_leak as CL
+    res = {"col_miss_checked": 3, "col_miss_pages": [
+        {"页": 1, "指纹": "a", "类": "A", "版心列": 1, "缺列x": [1, 2], "墨": 0.2, "正文窗": 7, "应有": 8},
+        {"页": 2, "指纹": "b", "类": "B", "版心列": 1, "缺列x": [1, 2], "墨": 0.07, "正文窗": 7, "应有": 8, "低墨": True}]}
+    c = CL.counts({**{"uncovered_cols": [], "interior_zero_cols": [], "checked_pages": 3, "ink_pages": 3}, **res}) or {}
+    assert c.get("COL_MISS_PAGES") == 1 and c.get("COL_MISS_LOW_PAGES") == 1
+    by = {x["tag"].rsplit(".", 1)[1]: x for x in CL.metric_lines("bk", "01", {**CL.check_pack(tmp_path, lambda p: None), "checked_pages": 3, **res}, "2026-12-28T00:00:00Z")}
+    assert by["COL_MISS_PAGES"]["value"] == 1 and by["COL_MISS_LOW_PAGES"]["value"] == 1 and by["COL_MISS_LOW_PAGES"]["detail"]["低墨待看"] == [2]
