@@ -298,3 +298,12 @@ def test_swap_pending_rows():
     assert out["SWAP_PENDING_DROP_VOLS_N"]["value"] == 1 and out["SWAP_PENDING_MISSING_N"]["value"] == 1       # 缺不当 0：册 2 不进 drop
     empty = N.swap_pending_rows("w", "t", lambda s, p: [])[0]
     assert empty["value"] is None and empty["quality"] == "MISSING"
+
+
+def test_ref_pack_content_rows_weekly():
+    """登记内容自检每周一（洛杉矶）出行，其余日子不出；问题数进指标。"""
+    from tools.dianjiao import gm3_metrics_nightly as N
+    fake = lambda: {"w1": [], "w2": ["1 册：x", "2 册：y"]}  # noqa: E731
+    assert N.ref_pack_content_rows("2026-12-29T10:30:00Z", "2026-12-29", run=fake) == []      # 周二
+    r = N.ref_pack_content_rows("2026-12-28T10:30:00Z", "2026-12-28", run=fake)               # 周一
+    assert len(r) == 2 and [x["value"] for x in r] == [0, 2]

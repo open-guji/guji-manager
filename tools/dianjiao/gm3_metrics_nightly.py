@@ -230,6 +230,18 @@ def ref_cover_rows(ts: str, today: str, state: Path | None = None, soon_days: in
     return out
 
 
+def ref_pack_content_rows(ts: str, today: str, run=None, force: bool = False) -> list[dict]:
+    """参校登记内容自检（GM4 12-28 同意每周一次；写登记前必查、每晚只核标签）：登记的包要有识别结果，登记页要有对位字（ref_cover_selfcheck）。
+    只在洛杉矶周一出行（force 可强制）；REF_PACK_CONTENT_PROBLEMS_N＝问题数，大于 0 告警。其余日子不出行。"""
+    from datetime import date
+    if not force and date.fromisoformat(today).weekday() != 0:
+        return []
+    if run is None:
+        from guji_manager.ref_cover_selfcheck import run as run
+    return [gm._row(ts, f"BOOK.{book}.ALL.GM3L.REF_PACK_CONTENT_PROBLEMS_N", len(probs), max(len(probs), 1), "all", "count", {"problems": probs[:20]})
+            for book, probs in run().items()]
+
+
 def no_ref_seg_rows(ws: str, ts: str, state: Path) -> list[dict]:
     """无参校段从严（manager 0eac87b5 起）的实际拦格数：ctx_ruling 事件 payload 的 gate_code="no_ref_seg"（gate 原因以「[no_ref_seg] 」开头）。
     按格取最新一条带 ctx_ruling 载荷的事件：有 gate_code＝被拦；有 gate 字段但没 gate_code＝没被它拦；连 gate 字段都没有的旧事件＝未知（不算 0）。
@@ -851,6 +863,12 @@ def run(a, client=None) -> int:
                 if isinstance(e, KeyboardInterrupt):
                     raise
                 failed["ref_cover"] = f"{type(e).__name__}: {e}"[:300]
+            try:
+                rows_out += ref_pack_content_rows(ts, la_date(now))
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["ref_pack_content"] = f"{type(e).__name__}: {e}"[:300]
             try:
                 rows_out += pending_no_reason_rows(ts)
                 rows_out += ai_ow_held_rows(ts)
