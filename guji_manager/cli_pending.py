@@ -586,7 +586,7 @@ def cmd_pending(a) -> int:
             keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             hb = None
             if keep_blank is not None and not a.keep_missing:       # 没有合格裁定的卡不自动关（GM2 12-28）；读不到库＝一张也不关
-                from .review.close_basis import basis_checker
+                from .review.settle_sync import close_basis_checker as basis_checker
                 hb = basis_checker(ws, data, text_id, chapter, store)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
                               by=by, close_missing=(not a.keep_missing) and keep_blank is not None and hb is not None, us=us,
