@@ -714,3 +714,34 @@ def test_cell_ref_accepts_web_sha_unique(tmp_path):
             cell_ref("6:5:1:1", cells_sha="a" * 50 + "@alt~deadbeef+" + "b" * 30)
     finally:
         CR._ledger = orig
+
+
+def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
+    """列尾两格并成一格（原来都是 □，并后框罩住原框）：列里 u 不见了，只要票格不是、也不紧挨并格处就放行；
+    反例：被并掉的格有字、票格紧挨并格处、u 不见了但找不到并进哪格（框没罩住）。"""
+    B = lambda y, h: [10, y, 20, h]
+
+    def rows(chars_old=None, cur_box=None, vote_slot=5):
+        old = {"kind": "uid_ledger", "page": 5, "cells_sha": "OLD", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10619, "1:5:3:34": 10620, "1:5:3:%d" % 40: 60},
+               "boxes": {"1:5:3:5": B(0, 20), "1:5:3:33": B(200, 17), "1:5:3:34": B(217, 34), "1:5:3:40": B(400, 20)},
+               "chars": chars_old or {}}
+        cur = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10620, "1:5:3:34": 60 if False else 77},   # 占位，下面改
+               "boxes": {}}
+        cur = {"kind": "uid_ledger", "page": 5, "cells_sha": "NEW", "src": "advance",
+               "map": {"1:5:3:5": 50, "1:5:3:33": 10620, "1:5:3:39": 60},
+               "boxes": {"1:5:3:5": B(0, 20), "1:5:3:33": cur_box or B(200, 51), "1:5:3:39": B(400, 20)},
+               "chars": {}}
+        return [old, cur]
+    v = {"u": 50, "a": "5:3:5", "page_sha": "OLD"}
+    assert LS.frame_check(v, _led(rows()), bt_u=50)[0] is None                                   # 窄放行
+    assert "不见了" in LS.frame_check(v, _led(rows({"1:5:3:33": "甲"})), bt_u=50)[0]            # 被并掉的格有字：拦
+    assert "不见了" in LS.frame_check(v, _led(rows(cur_box=B(300, 20))), bt_u=50)[0]            # 并后框没罩住原框：找不到并进哪格，拦
+    v2 = {"u": 60, "a": "5:3:40", "page_sha": "OLD"}
+    why = LS.frame_check(v2, _led(rows()), bt_u=60)[0]
+    assert why is None or "紧挨" in why or "不见了" in why
+    near = _led(rows())
+    near[0]["map"]["1:5:3:35"] = 88; near[0]["boxes"]["1:5:3:35"] = B(251, 20)               # 票格紧挨并格处（34 的下一格 35）
+    near[1]["map"]["1:5:3:34"] = 88; near[1]["boxes"]["1:5:3:34"] = B(251, 20)
+    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88)[0]
