@@ -72,6 +72,26 @@ def _no_label_hint(book) -> str:
             f"包已标 main：加 --products <main 包根> --label <main 标签>；只是本机试跑：别推库（或设 GUJI_NO_UID_ADVANCE=1）。")
 
 
+def _open_split_cards(r: dict, a) -> None:
+    """拆半裁定不符：把「裁定退回待审」落成真卡——两半各开一张复审卡（候选＝原裁定字），在本册待审清单里可见；失败点名、不静默。"""
+    import tempfile
+    from pathlib import Path as _P
+    from ..land_web import reopen_cards
+    from .archive import ws_id
+    ws = ws_id()
+    cells = [(a.book, c) for x in r["split_ruling_unmatched"] for c in x["halves"]]
+    cands = {(a.book, c): x["ruling"] for x in r["split_ruling_unmatched"] for c in x["halves"]}
+    with tempfile.TemporaryDirectory(prefix="split-cards-") as td:
+        try:
+            res = reopen_cards(ws, ws, cells, _P(td), note="夹注拆半后旧号的裁定字与两半都对不上：旧号已作废，请看图定这两半各是什么字（原裁定字作候选）",
+                               src="script:advance-split", cands=cands)
+        except Exception as e:  # noqa: BLE001
+            print(f"✗ {r['book']}：拆半裁定不符开卡失败（{e}）；这些格没有待审卡，要手开：{cells[:8]}", file=sys.stderr)
+            return
+    bad = [x for x in res if not x.get("ok")]
+    print(f"ⓘ {r['book']}：拆半裁定不符开卡 {sum(1 for x in res if x.get('ok'))}/{len(cells)} 张" + (f"；失败 {bad[:5]}" if bad else ""), file=sys.stderr)
+
+
 def cmd_advance(a) -> None:
     from . import advance
     _ws(a)
@@ -143,6 +163,11 @@ def cmd_advance(a) -> None:
               "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
         print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
         sys.exit(3)
+    if r.get("split_ruling_unmatched"):
+        print(f"⚠ {r['book']}：夹注拆半、旧号裁定字与两半都对不上 {len(r['split_ruling_unmatched'])} 处（两半发新号、旧号 gone）："
+              + "；".join(f"第{x['page']}页 u{x['u']}「{x['ruling']}」→{x['halves']}" for x in r["split_ruling_unmatched"][:8]), file=sys.stderr)
+        if not a.dry_run:
+            _open_split_cards(r, a)
     if r.get("no_manifest_pages"):
         print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物）", file=sys.stderr)
     if r.get("gone_with_text"):
