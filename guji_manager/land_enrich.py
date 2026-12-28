@@ -20,7 +20,7 @@ PENDING_STEPS: tuple[str, ...] = ()      # 三项都接上了（11-24）；真�
 
 
 def read_recheck(path: Path, book: str) -> dict[str, dict]:
-    """复审清单：``格号[\\t说明[\\t旧人裁 id[\\t旧人裁的字[\\t旧人裁时间]]]]``（同 cv pending_list.read_recheck）。"""
+    """复审清单：``格号[\\t说明[\\t旧人裁 id[\\t旧人裁的字[\\t旧人裁时间[\\t重问理由]]]]]``（同 cv pending_list.read_recheck）。"""
     out: dict[str, dict] = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -29,12 +29,14 @@ def read_recheck(path: Path, book: str) -> dict[str, dict]:
         cell = parts[0].removeprefix(f"{book}:")
         if cell in ("格位", "格号", "cell"):
             continue
-        note, pid, pc, pts = (parts[1:] + ["", "", "", ""])[:4]
+        note, pid, pc, pts, why = (parts[1:] + ["", "", "", "", ""])[:5]
         info: dict = {}
         if note:
             info["note"] = note
         if pc:
             info["prior"] = {"c": pc, **({"id": pid} if pid else {}), **({"ts": pts} if pts else {})}
+        if why:
+            info["reopen_reason"] = why        # 第 6 列「重问理由」：空着的格若已有人裁，开卡会被拦（跳过并计数）
         out.setdefault(cell, {}).update(info)
     return out
 

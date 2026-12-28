@@ -842,3 +842,11 @@ def third_char_release(det3: dict, why3: str | None, vote_char: str | None, same
     if not lc or not vote_char:
         return False
     return (lc == vote_char) if same is None else bool(same(lc, vote_char))
+
+
+def _register_cell_release() -> None:
+    from . import ai_hold as _ah
+    _ah.CELL_RELEASE = lambda ws, vol, u, ch: ai_cell_allowed(ws, vol, u, ch)
+
+
+_register_cell_release()

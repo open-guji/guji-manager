@@ -476,6 +476,7 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          **({"hold": hold} if hold else {}), **({"ctx_model": ctx_un} if ctx_un else {}), **({"ctx_model_log": ctx_log} if ctx_log else {}), cand_src=c.get("cand_src") or {}, nbr=c.get("nbr") or {}, lib1=lib1 or "",
                          ctx_full={"L": c.get("L") or "", "R": c.get("R") or ""}, prompt_sha16=meta.get("prompt_sha16", ""),
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
+                         from_ev=c.get("from_ev") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     ok = [r for r in rows if r["same"]]
@@ -491,7 +492,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
     return 0
 
 
-def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
+def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | None = None,
+                    model_alias: bool = False, route_models: list | None = None) -> dict:
     """finish 写 confirm 事件的 payload（单独成函数供测试走整条路径）：写出的字过 canon；带 machine／ref／cand／pending_reason，
     一致闸的候选核对、刻形、异体、须看图与待审原因拦才不空转（12-22，CV4 审出）。"""
     from .codepoint_canon import canon_release
@@ -501,12 +503,24 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "") -> dict:
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
-    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id"):
+    for k in ("cand_src", "nbr", "lib1", "prompt_sha16", "ref_src", "book_id", "from_ev"):      # from_ev＝原事件号（从旧事件重判生成新事件时带，GM3 12-27）
         if r.get(k):
             payload[k] = r[k]
     routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname", "why") if q.get(kk) is not None} for q in (r.get("a"), r.get("b"), r.get("c")) if q]
+    if routes and route_models:            # 每路各记型号：两路是否不同模型直接读 routes[i].model（GM3 12-27）
+        for rt, m in zip(routes, route_models):
+            rt["model"] = m
+            if model_alias:
+                rt["model_alias"] = True
     if routes:
         payload["routes"] = routes
+        if len(routes) >= 2 and all(q.get("conf") == "high" and not q.get("both") and not q.get("isname") for q in routes):
+            payload["basis_class"] = "文意"      # 两路以上独立文意同字、都高把握：依据类别写明（没有 basis_class 的事件首发／换包／land-web 都按无依据，GM3 12-27）
+    if model or route_models:
+        payload["model"] = model or ",".join(dict.fromkeys(route_models))          # 12-27：守卫要核（release_write_guard.wenyi_evidence_problem）
+    if model_alias:
+        payload["model_alias"] = True           # 别名（sonnet／opus／haiku），完整型号未核实
+        payload["model_verified"] = False
     _cx = r.get("ctx_full") or {}
     payload["ctx"] = {"L": _cx.get("L") or r.get("L") or "", "R": _cx.get("R") or r.get("R") or ""}        # 判时的前后文：事后可查，闸也靠它拒空上下文放行（QTW 12-22）
     return payload
@@ -552,7 +566,52 @@ def norm_for_write(workspace, vol: str, *, apply: bool):
         return load_norm(None)
 
 
+def jiazhu_block(row: dict) -> str | None:
+    """夹注半格（格号末位 a／b）finish 写入口直接过 §25（``ai_hold.jiazhu_ai_allowed``）：不过的不写（不只靠清单手工剔；GM4 复核 12-27：
+    写入闸不拦、只在落字时拦，AI≠整理本字的夹注格写进去就成了落不了的 AI 事件）。正文格不管。→ 挡的原因或 None。"""
+    key = str(row.get("cell") or "")
+    if key.count(":") != 3 or key[-1:] not in "ab":
+        return None
+    routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname") if q.get(kk) is not None} for q in (row.get("a"), row.get("b"), row.get("c")) if q]
+    cx = row.get("ctx_full") or {}
+    pj = {"basis": "wenyi_2lu", "ref": row.get("ref") or "", "machine": row.get("machine") or "", "cand": row.get("cand") or "",
+          "hold_flag": row.get("hold_flag") or "", "pending_reason": row.get("pending_reason") or "", "routes": routes,
+          "ctx": {"L": cx.get("L") or row.get("L") or "", "R": cx.get("R") or row.get("R") or ""}}
+    from .ai_hold import jiazhu_ai_allowed
+    ok, why = jiazhu_ai_allowed(str(row.get("ai") or ""), pj)
+    return None if ok else f"SKIP 夹注不过§25（{why}）"
+
+
+def held_block(pin, row: dict) -> str | None:
+    """finish 写 confirm 前：这格已有的钉要不要挡。→ 挡的原因（打印用），不挡＝None。
+    人裁（level 不是 ai：human、reader、member…）一律挡；AI 钉照旧挡，只有「重判」让位：行带 ``from_ev``（wenyi-from-events 生成），
+    且钉正是它指的原事件（或补依据事件 ``supplement_of`` 指向它）才不挡。没有钉＝不挡。（GM3 12-27：汉书 20 册重判 finish 全 SKIP 的根因是
+    ``latest_human`` 把原 AI 事件也算「已有钉」；这里不改 latest_human，不加开关，也不绕开人裁检查。）"""
+    if pin is None:
+        return None
+    from .feedback.levels import event_level
+    if event_level(pin) != "ai":
+        return "SKIP 有人裁"
+    fe = str(row.get("from_ev") or "")
+    pl = getattr(pin, "payload", None) or {}
+    if fe and fe in (str(getattr(pin, "id", "")), str(pl.get("supplement_of") or "")):
+        return None
+    return "SKIP 已有 AI 钉"
+
+
+def ever_ruled_block(ws: str, row: dict, check=None) -> str | None:
+    """转 ``cand_gate.ever_ruled_block``（搬去 cand_gate 是为了 feedback.majority 也能用而不拉进 import 环）。"""
+    from .cand_gate import ever_ruled_block as _f
+    return _f(ws, row, check=check)
+
+
 def finish(a) -> int:
+    from .release_write_guard import real_model_problem
+    _rm = [x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()]
+    _al = bool(getattr(a, "model_alias", False))
+    _bad = next((b for b in (real_model_problem(m, alias_ok=_al) for m in (_rm or [getattr(a, "model", None)])) if b), None)
+    if _bad:
+        raise SystemExit("✗ finish：" + _bad)
     d = Path(a.dir)
     rows = json.loads((d / "gate.json").read_text(encoding="utf-8"))
     rel = [r for r in rows if r["same"]]
@@ -563,6 +622,23 @@ def finish(a) -> int:
     from .feedback.majority import STEP
     from .feedback.web_votes import latest_human
     files = []
+    # 写前过滤（任何时候有过人裁／读者票一律挡、夹注 §25）：ctx_ruling 的裁定和下面的 confirm 都只用过滤后的 rel，不会各写各的
+    _fws = getattr(a, "ws", None)
+    if not _fws:
+        try:
+            _fws = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("ws")
+        except (OSError, ValueError):
+            _fws = None
+    if a.apply and not _fws:
+        raise SystemExit("✗ finish --apply 要知道工作区 ws（--ws 或 meta.json 的 ws）：写前要查每格有没有人裁／读者票，不知道 ws 不写")
+    if rel:
+        _keep = []
+        for r in rel:
+            _w = (ever_ruled_block(_fws, r) if _fws else None) or jiazhu_block(r)
+            if _w:
+                print(_w, r["cell"]); continue
+            _keep.append(r)
+        rel = _keep
     # ① ctx_ruling（只写放行格）
     if rel:
         tsv = d / "rel.tsv"
@@ -576,7 +652,7 @@ def finish(a) -> int:
             return rc
         files.append(f"feedback/rulings/{a.batch}.jsonl")
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
-        log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
+        log = EventLog(feedback_root()); _all = list(log.iter_all()); held = latest_human(_all, include_seed=False); gt = log._rev_gate()
         evs, seq = [], 0
         from .ruling_anchor import page_sha_of
         _psc: dict = {}
@@ -588,8 +664,9 @@ def finish(a) -> int:
                 _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
         for r in rel:
-            if r["cell"] in held:
-                print("SKIP 有人裁", r["cell"]); continue
+            _why = held_block(held.get(r["cell"]), r)       # 人裁／读者票已在上面 ever_ruled_block 过滤掉；这里只剩 AI 钉的让位判断
+            if _why:
+                print(_why, r["cell"]); continue
             seq += 1
             anchor = {"u": r["u"], "v": 1}
             _ps = page_sha_of(a.products, r["cell"], _psc)
@@ -598,7 +675,9 @@ def finish(a) -> int:
             sr = gt.rev(r["vol"])
             if sr is not None:
                 anchor["source_rev"] = sr
-            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "")
+            payload = confirm_payload(r, _norm_of(r["vol"]), a.by, getattr(a, "note_extra", "") or "", model=getattr(a, "model", None),
+                                    model_alias=bool(getattr(a, "model_alias", False)),
+                                    route_models=[x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()] or None)
             evs.append(make_event(a.batch + "-confirm", seq, "confirm", EventTarget(step=STEP, unit="cell", key=r["cell"], book=r["vol"], anchor=anchor),
                                   payload, actor="model", ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
         if getattr(a, "products", None):      # 12-22 CV4：给了产物根却取不到本页状态戳的 AI 级写入不写；超过 20% 整批停
@@ -660,7 +739,7 @@ def add_parser(sub) -> None:
     p.add_argument("--fill-list", dest="fill_list", default=None, help="prep：GM2 的填字清单 TSV（表头 书／册／u）；给了只换清单里且卡还开着的邻格，不给用「卡开着且现字＝包里机器首选」替代")
     p.add_argument("--fill-book", dest="fill_book", default=None, help="prep：填字清单里本书的「书」列写法（如 三国志、史記）；清单含多本书时必给")
     p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true", help="prep：不做邻格按 □（照旧把现字当上下文，只在确认没有换包填字时用）")
-    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model", default="claude-session")
+    p.add_argument("--batch"); p.add_argument("--subclass", default="A"); p.add_argument("--model-alias", action="store_true", help="finish：--model／--route-models 写的是别名 sonnet／opus／haiku（别名，完整型号未核实），记 model_alias=true"); p.add_argument("--route-models", default=None, help="finish：每路各自的模型，逗号分隔，按 a,b(,c) 路顺序，如 sonnet,opus；各路型号写进 routes[i].model"); p.add_argument("--model", default=None, help="finish：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认，0.8.200）")
     p.add_argument("--by", default="AI文意", help="confirm 的 by")
     p.add_argument("--products", help="finish：产物根（缺省 --fetch 到 <目录>/prod）")
     p.add_argument("--fetch", action="store_true", help="finish：先取各册 main 包的 seed_admit、align_ref")

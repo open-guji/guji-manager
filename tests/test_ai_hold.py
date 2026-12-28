@@ -25,3 +25,17 @@ def test_column_ref_shifts_detects_whole_column_offset():
     assert column_ref_shifts({i + 1: (mach[i + 1], mach[i]) for i in range(4)}) == 0
     # 叠字列（全相同）不算
     assert column_ref_shifts({i + 1: ("一", "一") for i in range(10)}) == 0
+
+
+def test_held_cell_release_whole_book_hold(monkeypatch):
+    """整书停的批次闸认 AI单格放行.tsv：书＋册＋u＋字都对得上才放过；换字、换格、没给格信息都照停（GM2 12-27）。"""
+    from guji_manager import ai_hold as H, land_stop as L
+    monkeypatch.setattr(H, "hold_rules", lambda: [("ws1", "*", "整书停")])
+    monkeypatch.setattr(H, "CELL_RELEASE", lambda ws, vol, u, ch: L.ai_cell_allowed(ws, vol, u, ch))
+    monkeypatch.setattr(L, "cell_ai_rows", lambda: [{"ws": "ws1", "_vol": "6", "_u": 21029, "字": "大", "页状态戳": "s"}])
+    assert H.held("ws1", "b1", "ai") == "整书停"                                   # 没给格信息＝同从前
+    assert H.held("ws1", "b1", "ai", vol="06", u=21029, char="大") is None          # 册号 06／6 都认
+    assert H.held("ws1", "b1", "ai", vol="6", u=21029, char="太") == "整书停"       # 字不对
+    assert H.held("ws1", "b1", "ai", vol="7", u=21029, char="大") == "整书停"       # 册不对
+    assert H.held("ws1", "b1", "ai", vol="6", u=21030, char="大") == "整书停"       # u 不对
+    assert H.held("ws2", "b1", "ai", vol="6", u=21029, char="大") is None           # 别的书没有这条停

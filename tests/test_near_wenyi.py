@@ -187,7 +187,8 @@ def test_first_apply_of_reads_ledger(tmp_path):
 
 
 def test_no_apply_books_listed():
-    assert all(N.no_apply_reason(b) for b in ("988g25ri0x", "988g44mdch", "988g89tszv")) and not N.no_apply_reason("995ejelvk0")
+    # 12-27 WYG 书面同意汉书、后汉书放行（GM3 字对表答复）：这两本解除，三国志保留
+    assert N.no_apply_reason("988g44mdch") and not N.no_apply_reason("988g25ri0x") and not N.no_apply_reason("988g89tszv") and not N.no_apply_reason("995ejelvk0")
 
 
 def test_recheck_cells_lists_variant_carve_and_vision():
@@ -278,3 +279,27 @@ def test_near_wenyi_reads_no_central_db_scan():
         assert "pending_current" not in code and "pending_items" not in code
         assert " LIKE " not in code.upper().replace("UNLIKE", "")
     assert "rows_page" in inspect.getsource(N.cmd_recheck)
+
+
+def test_release_no_apply_does_not_release_landing():
+    """解除 near_wenyi.no_apply 只管 near-wenyi 命令自己的 --apply；land-web 落 AI 字另有「批须已复核」闸（GM2 12-27，WYG 只同意子集）。
+    汉书、后汉书的近形批没登已复核批，其余格不会被自动落；要落子集须另起小批名＋单独登记，不动这些批。"""
+    from guji_manager.ai_hold import is_reviewed
+    for ws, b in (("988g25ri0x", "R-hhs-near-wenyi-1215"), ("988g89tszv", "R-hs-yiyi-1215"), ("988g89tszv", "R-hs-pairs-1215")):
+        assert not is_reviewed(ws, b), f"{ws} {b} 被登成已复核批了：这会把整批（不止 WYG 同意的子集）放开，先找 GM2／WYG"
+    assert not N.no_apply_reason("988g25ri0x")
+
+
+def test_apply_needs_only_cells_or_reviewed_batch(tmp_path):
+    """解除 no_apply 后，真写不许整批：要逐格清单或已复核批（总管 12-27）。"""
+    import argparse
+    import json
+    import pytest
+    from guji_manager import near_wenyi as nw
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "gate.json").write_text(json.dumps([{"vol": "07", "cell": "1:1:1", "same": True}]), encoding="utf-8")
+    a = argparse.Namespace(batch="R-x-near-wenyi-1215", cv="/nonexistent", dir=str(tmp_path), apply=True, bookid="988g25ri0x",
+                           ledger="/nonexistent", workspace=None, only_cells=None, book_name=None)
+    with pytest.raises(SystemExit) as e:
+        nw.cmd_apply(a)
+    assert "不许整批真写" in str(e.value)

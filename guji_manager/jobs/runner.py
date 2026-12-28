@@ -421,6 +421,8 @@ class Job:
         e = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
         e.update(PYTHONIOENCODING="utf-8", PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
         e["PATH"] = f"{VENV / 'bin'}:{e.get('PATH', '')}"
+        if getattr(self, "_force_full_pull", False):
+            e["GUJI_DB_FORCE_FULL"] = "1"       # 本机配置核对不过后的那一次重做准备：整拉，不走增量（增量看不见 ws 为空的变更行，--force 也一样）
         tok = _token("GUJI_DATA_TOKEN_PROD") if write else (_token("GUJI_DATA_TOKEN") or _token("GUJI_DATA_TOKEN_READ"))
         if tok:
             e["GUJI_DATA_TOKEN"] = tok
@@ -723,8 +725,12 @@ class Job:
         bad = self._local_cfg_diff(sp)
         if bad and "--reset" not in argv:
             # 增量拉库漏了这些文件（中心库有新版、本机还是旧的）：带 --reset 整个还原重来一遍，仍不一致才停
-            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 重做准备", level="warn")
-            out = self._prep_sh(argv + ["--reset"])
+            self.ev(f"拉库后本机 {'、'.join(bad)} 与中心库不一致，带 --reset 并整拉重做准备", level="warn")
+            self._force_full_pull = True
+            try:
+                out = self._prep_sh(argv + ["--reset"])
+            finally:
+                self._force_full_pull = False
             m = re.search(r"^WS=(\S+)", out, re.M)
             self.ws = m.group(1) if m else self.ws
             m = re.search(r"^OVERRIDE=(.*)$", out, re.M)
@@ -732,7 +738,7 @@ class Job:
                 self.prep_override = json.loads(m.group(1))
             bad = self._local_cfg_diff(sp)
         if bad:
-            raise StageError("failed", f"拉库（含 --reset）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
+            raise StageError("failed", f"拉库（含 --reset、整拉）后本机 {'、'.join(bad)} 仍与中心库登记不一致，不跑；"
                                        f"多半是中心库里行与登记对不上，报 GM2", 1, env=True)
         human = re.search(r"人裁 \S+：.*", out)
         if human:
@@ -1442,8 +1448,7 @@ class Job:
         self._allow_no_events_if_missing()
         self._gate_old_cv_decisions()
         self._verify_decisions_complete()
-        self._cap_cache_dir()
-        self._log_cache_dir()
+        self._log_cache_dir()          # 缓存超上限的清理在 pull_judge 开头（judge 阶段之前），这里不再清：否则会把刚取回的判官包和 .pull 记录一起清掉
         self._migrate_decide_name()
         frm, to = sp["steps"]["from"], sp["steps"]["to"]
         plan = self._uid_split(frm, to)
@@ -1884,6 +1889,7 @@ class Job:
     def pull_judge(self) -> None:
         """开跑前整册取回切点判官结果缓存（`datastore/judge_packs.py`，用户 12-08 定放 R2 共用）。
         这一段不含 row_segment 就不取；失败只记一笔，不挡单（缓存只管快慢，不改产物）。"""
+        self._cap_cache_dir()          # 先按上限清缓存目录，再取判官包；放在取回之后清会把 _judge/.pull-*.json 清掉，push-judge 就报「没有取回记录」（#32159）
         sp = self.spec
         rng = f"{sp['steps'].get('from') or ''}:{sp['steps'].get('to') or ''}"
         self.judge_pulled = False
@@ -2165,8 +2171,34 @@ def _remember_loaded_manager() -> None:
         _LOADED_MANAGER_TREE = _tree_of("HEAD")
 
 
+TARGET_FILE = "guji_manager/config/self_claim_target.json"      # dev 上的「自领机目标版本」名单（改了即生效，不用发版）
+
+
+def _target_version(worker: str, text: str | None) -> tuple[tuple[int, int, int] | None, str]:
+    """名单文本 → (本机目标版本三元组, 说明)。先看单机条目、再看 default；读不到、格式坏、没有可用的值都回 (None, 说明)，调用方退回「跟最新 tag」。"""
+    if not text:
+        return None, "没取到自领机目标版本名单，跟最新正式 tag"
+    try:
+        doc = json.loads(text)
+        if not isinstance(doc, dict):
+            raise ValueError("不是对象")
+    except ValueError as e:
+        return None, f"自领机目标版本名单格式坏（{str(e)[:60]}），跟最新正式 tag"
+    for key in (worker, "default"):
+        v = doc.get(key)
+        if v:
+            m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v).strip())
+            if m:
+                return tuple(int(x) for x in m.groups()), f"目标版本 {v}（{'本机条目' if key == worker else 'default'}）"
+            return None, f"名单里 {key} 的版本 {v!r} 写法不对，跟最新正式 tag"
+    return None, ""
+
+
 def _fetch_release(env: dict) -> None:
-    """把最新正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+    """把应跟的正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
+
+    应跟的 tag＝最新正式 tag 与「自领机目标版本」名单（dev 上 ``TARGET_FILE``）里本机目标的较小者（先看单机条目、再看 default）：
+    先放一台就是给它单独写更高的版本，放开就是把 default 改上去。名单读不到、格式坏、没有 default 一律跟最新 tag，并打一行说明。
 
     12-22：manager v0.8.73 合 main 到打 tag 之间，执行机跟 main 的 HEAD 不在任何 tag 上，cv 的 ensure_manager.sh 里
     `git describe --exact-match` 退出 128（四台准备「cv」段失败）。现在只认已打的正式 tag，发版合并到打 tag 的空档里
@@ -2174,16 +2206,42 @@ def _fetch_release(env: dict) -> None:
     失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
     r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
                        capture_output=True, text=True, timeout=120, env=env, check=True)
-    best, best_key = None, ()
+    tags: list[tuple[tuple[int, int, int], str]] = []
     for ln in r.stdout.splitlines():
         m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
         if m:
-            key = tuple(int(x) for x in m.groups()[1:])
-            if key > best_key:
-                best, best_key = m.group(1), key
+            tags.append((tuple(int(x) for x in m.groups()[1:]), m.group(1)))
+    tags.sort()
+    text = None
+    try:
+        subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "dev"],
+                       capture_output=True, timeout=120, env=env, check=True)
+        t = subprocess.run(["git", "-C", str(MANAGER_ROOT), "show", f"FETCH_HEAD:{TARGET_FILE}"],
+                           capture_output=True, text=True, timeout=60, env=env)
+        text = t.stdout if t.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        text = None
+    try:
+        who = S.who()
+    except Exception:  # noqa: BLE001
+        who = ""
+    target, note = _target_version(who, text)
+    best = tags[-1][1] if tags else None
+    if target and tags:
+        ok = [t for t in tags if t[0] <= target]
+        if ok:
+            best = ok[-1][1]
+        else:
+            note = f"目标 {target} 比所有正式 tag 都旧，跟最新正式 tag"
+    if note and note != _LAST_TARGET_NOTE[0]:
+        _LAST_TARGET_NOTE[0] = note
+        print(f"[自更新] {note}" + (f"；本次跟 {best}" if best else ""), flush=True)
     ref = f"refs/tags/{best}" if best else "main"
     subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", ref],
                    capture_output=True, timeout=120, env=env, check=True)
+
+
+_LAST_TARGET_NOTE: list = [""]
 
 
 def _manager_outdated() -> bool:

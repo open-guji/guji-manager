@@ -99,7 +99,7 @@ def test_write_guard_blocks_neighbor_shift_and_glyph_wenyi_ref_missing():
     from guji_manager.charnorm import CharNorm
     from guji_manager.release_write_guard import check_event
     e = NS(target=NS(key="03:2:4:2", book="03", anchor={"u": 66}),
-           payload={"v": "confirm", "level": "ai", "shape": "唐", "u": 66, "basis": "wenyi_2lu", "cand": "唐正", "ref": "正", "machine": "正",
+           payload={"v": "confirm", "level": "ai", "shape": "唐", "u": 66, "basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "唐", "conf": "high"}, {"char": "唐", "conf": "high"}], "cand": "唐正", "ref": "正", "machine": "正",
                     "nbr": {"-1": "唐"}, "ctx": {"L": "固撰唐議大夫", "R": "學士"}})
     assert G.NEIGHBOR_SHIFT in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["nbr"] = {}
@@ -177,10 +177,11 @@ def test_write_guard_ref_policy(monkeypatch):
     from guji_manager.release_write_guard import check_event
     monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
-           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+           payload={"v": "confirm", "level": "ai", "shape": "子", "u": 9, "basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "子", "conf": "high"}, {"char": "子", "conf": "high"}], "cand": "子予于", "ref": "予", "machine": "干",
                     "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
     assert "ref_differs" in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["shape"] = "予"
+    e.payload["routes"] = [{"char": "予", "conf": "high"}] * 2
     assert check_event(e, norm=CharNorm({}), hold=None) is None
 
 
@@ -335,7 +336,7 @@ def test_write_guard_ref_policy_book_tier(monkeypatch):
     monkeypatch.setitem(_BP.DEFAULTS, "ref.release_only_same", True)
     monkeypatch.delenv("GUJI_COORD_RELAX", raising=False)
     e = NS(target=NS(key="52:4:7:2", book="52", anchor={"u": 9}),
-           payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "cand": "子予于", "ref": "予", "machine": "干",
+           payload={"v": "confirm", "level": "ai", "shape": "予", "u": 9, "basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "予", "conf": "high"}, {"char": "予", "conf": "high"}], "cand": "子予于", "ref": "予", "machine": "干",
                     "ref_src": "coord", "ctx": {"L": "吾與汝若", "R": "孫之事也"}})
     assert "ref_coord_only" in (check_event(e, norm=CharNorm({}), hold=None) or "")
     e.payload["book_id"] = "988g44mdch"
@@ -372,8 +373,8 @@ def test_jiazhu_ai_allowed_blocks_ref_not_in_cand():
     p = {"ctx": {"L": "固撰唐議大夫", "R": "學士之事也"}, "ref": "正", "machine": "唐", "cand": "唐干"}
     ok, why = jiazhu_ai_allowed("唐", p)
     assert not ok and why.startswith(G.REF_NOT_IN_CAND)
-    ok, _ = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})
-    assert ok
+    ok, why = jiazhu_ai_allowed("唐", {**p, "cand": "唐正"})   # 候选里有整理本字了：不再被候选闸拦；§25（12-27）只凭机器首选同字也不放
+    assert not ok and not why.startswith(G.REF_NOT_IN_CAND)
 
 
 def test_ref_only_per_book_and_empty_ref_by_group(monkeypatch):
@@ -411,7 +412,7 @@ def test_collect_ai_ruling_chars_ref_not_in_group_candidates(tmp_path):
     from guji_manager.feedback.llm_queue import PENDING
     store = RulingStore(tmp_path / "fb")
     store._batch = "llm-x"
-    store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="m", cell="001:1:1:1")
+    store.put("ry", "v1", "甲乙", "丙丁", char="曰", conf="high", why="", model="claude-sonnet-5-5", cell="001:1:1:1")
     root = tmp_path / "p"
     (root / "001" / "seed_admit").mkdir(parents=True)
     ask = {"evidence": {"group": {"id": "ry", "solvers": [{"why": PENDING, "ask": {"ver": "v1", "l": "甲乙", "r": "丙丁"}}]}}}

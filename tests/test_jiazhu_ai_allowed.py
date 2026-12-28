@@ -3,18 +3,21 @@ from guji_manager.ai_hold import jiazhu_ai_allowed as A
 CTX = {"L": "管蔡相武庚", "R": "商及旦攝政"}
 
 
-def test_ok_with_ref_and_ctx():
-    assert A("舊", {"ctx": CTX, "ref": "舊", "machine": "售"}, variants=frozenset())[0]
+R2 = [{"char": "舊", "conf": "high"}, {"char": "舊", "conf": "high"}]
 
 
-def test_ok_machine_only_not_easy_pair():
-    assert A("舊", {"ctx": CTX, "machine": "舊", "ref": "", "cand": "舊售"}, variants=frozenset())[0]
+def test_ok_with_ref_and_two_route_wenyi():
+    """§25（12-27）：整理本同字＋basis=wenyi_2lu 两路 high 同字才放。"""
+    assert A("舊", {"ctx": CTX, "ref": "舊", "machine": "售", "basis": "wenyi_2lu", "routes": R2}, variants=frozenset())[0]
 
 
-def test_machine_only_easy_pair_not_second_evidence():
+def test_ref_only_or_machine_only_not_allowed():
+    assert not A("舊", {"ctx": CTX, "ref": "舊", "machine": "售"}, variants=frozenset())[0]
+    assert not A("舊", {"ctx": CTX, "machine": "舊", "ref": "", "cand": "舊售"}, variants=frozenset())[0]
     ok, why = A("九", {"ctx": CTX, "machine": "九", "ref": "", "cand": "九丸"}, variants=frozenset())
-    assert not ok and "易混" in why
-    assert A("九", {"ctx": CTX, "machine": "丸", "ref": "九", "cand": "九丸"}, variants=frozenset())[0]       # 整理本字＝AI 字：易混对也放
+    assert not ok
+    assert A("九", {"ctx": CTX, "machine": "丸", "ref": "九", "cand": "九丸", "basis": "wenyi_2lu",
+                    "routes": [{"char": "九", "conf": "high"}] * 2}, variants=frozenset())[0]
 
 
 def test_no_ctx_or_short_ctx_not_allowed():

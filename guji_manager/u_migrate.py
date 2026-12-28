@@ -846,7 +846,7 @@ def write_close(book: str, co: dict, *, rescued: list[dict], unscreened: list[di
         for r in co["review"]:
             h = r["h"]
             doc = {"pending_reason": "recheck", "recheck": True, "detail": r["detail"],
-                   "note": r["detail"], "prior": {"human": h.get("shape") or h.get("reading"), "event": h["id"]}}
+                   "note": r["detail"], "reopen_cause": "u_migrate_voided", "prior": {"human": h.get("shape") or h.get("reading"), "event": h["id"]}}
             add_recheck(st, P.norm_cell(r["cell"]), doc, u=r["u"], now_char=r.get("now"),
                         by="u-migrate", src="script:u-closeout")
             n_rev += 1
@@ -1103,10 +1103,10 @@ def add_recheck(st, cell: str, doc: dict, *, u: int | None, now_char: str | None
         r = live[0]
         merged = merge_docs(r.get("doc") or {}, doc)
         merged["alt"] = recheck_alt(merged, now_char)
-        return st.put(r, op="add", by=by, why="u 迁移挂不上（并入）", doc=merged, state="open",
+        return st.put(r, op="add", by=by, why="u 迁移挂不上（并入）", doc=merged, state="open", _cause="u_migrate_voided",
                       **({"u": u} if u is not None and r.get("u") is None else {}))
     doc = {**doc, "alt": recheck_alt(doc, now_char), "recheck_intent": "ask_again"}
-    return st.add(cell, doc, by=by, src=src, why="u 迁移挂不上", u=u)
+    return st.add(cell, doc, by=by, src=src, why="u 迁移挂不上", u=u, _cause="u_migrate_voided")
 
 
 def tidy_recheck(st, chars: dict[str, str] | None = None, by: str = "u-migrate") -> dict:

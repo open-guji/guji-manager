@@ -34,8 +34,14 @@ def base_batch(batch: str | None) -> str | None:
     return b[:-len(SUPPLEMENT_SUFFIX)] if b and b.endswith(SUPPLEMENT_SUFFIX) else b
 
 
-def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
-    """这条 AI 级裁定该不该暂不落：命中返回原因，否则 None。人裁不拦。"""
+#: 单格放行判定（land_stop.ai_cell_allowed 登记进来；用注入而不是 import，免得 ai_hold↔land_stop 成环）
+CELL_RELEASE = None
+
+
+def held(ws: str, batch: str | None, level: str | None = "ai", *, vol=None, u=None, char: str | None = None) -> str | None:
+    """这条 AI 级裁定该不该暂不落：命中返回原因，否则 None。人裁不拦。
+    给了 vol／u／char 时：这一格在 ``AI单格放行.tsv``（书＋册＋u＋字都对得上）里就放过本道闸（整书停、只放逐格名单；GM2 12-27，总管令）。
+    只放过这一道批次闸，停落页、已复核批、依据等其余闸照跑（放行处另按页状态戳核）；不给 vol／u／char 就同从前。"""
     if level in ("human", "reader") or not batch:
         return None
     batch = base_batch(batch)
@@ -43,6 +49,12 @@ def held(ws: str, batch: str | None, level: str | None = "ai") -> str | None:
         batch = batch[:-2]
     for w, pat, why in hold_rules():
         if w == ws and fnmatchcase(str(batch), pat):
+            if vol is not None and u is not None and char and CELL_RELEASE is not None:
+                try:
+                    if CELL_RELEASE(ws, vol, u, char):
+                        return None
+                except (OSError, ValueError, KeyError):
+                    pass                                  # 单格表读不到＝不放行，照停
             return why or "暂不落"
     return None
 
@@ -289,7 +301,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     """夹注半格（a/b）的 AI 级放行，满足下面全部条件才解除暂停、照用户 12-10「C 全放开」落字（GM3 12-23，总管令）：
     ① 事件载荷带 ``ctx``（写入时判断所用的前后文），L+R 真字 ≥ ``MIN_CTX``——也就是在带空上下文闸的版本上写出的，老事件没有 ctx＝不放；
     ② 第二证据：AI 字等于整理本字（``ref``）；或等于机器首选（``machine``）且与其他候选字不构成易混对（丸九、太大、干千、正止…）；
-       或走文意＋字形通道（``basis=glyph_wenyi``，``release_write_guard.glyph_wenyi_problem``）；
+       （12-27 起 glyph_wenyi 通道对夹注关闭，见下 §25）
     ③ 不是异体对（登记表 variant）、没有 hold_flag（variant_tie／iron_near_pair）、没有 diff_hold。
     人裁压着的格由 land-web 自己的「AI 不盖人裁」处理，这里不管。返回 (放不放, 原因)。"""
     p = p or {}
@@ -312,10 +324,7 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
         return False, "事件没带足够上下文（老事件或空上下文），半格不放"
     if p.get("hold_flag") or str(p.get("pending_reason") or "").startswith(("variant_tie", "iron_near_pair", "diff_hold")):
         return False, "卡上有 variant_tie／iron_near_pair／diff_hold 标记"
-    if p.get("basis") == "glyph_wenyi":      # 文意高把握＋两次分开看图同字：看图就是文意之外的第二证据（用户 12-23）
-        from .release_write_guard import glyph_wenyi_problem
-        why = glyph_wenyi_problem({**p, "shape": ch})
-        return (False, why) if why else (True, "文意＋字形通道")
+    # glyph_wenyi（文意＋看图）通道对夹注关闭（用户 12-24「AI 看图不算放行依据」，GM3 12-27）：夹注只走 §25（整理本同字＋两路文意）
     ref, mach = (p.get("ref") or ""), (p.get("machine") or "")
     from .cand_gate import ref_missing_hold                  # 整理本字不在候选里、放行字又≠整理本字：候选缺字，任何第二证据都不放（CV3 713）
     _why = ref_missing_hold(ch, ref, p.get("cand"))
@@ -330,13 +339,15 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
             variants = frozenset()
     if any(frozenset((ch, x)) in variants for x in others):
         return False, "与其他候选互为异体，须看图"
-    if ref and ch == ref and ref not in _PLACEHOLDERS:
-        return True, "AI 字＝整理本字"
-    if mach and ch == mach and mach not in _PLACEHOLDERS:
-        if any(frozenset((ch, x)) in EASY_CONFUSED_PAIRS for x in others):
-            return False, "只有机器首选相同，且属易混对，不算第二证据"
-        return True, "AI 字＝机器首选"
-    return False, "没有第二证据（AI 字既不是整理本字也不是机器首选）"
+    # §25（CV0 12-25，用户 GUJI-817）：整理本同字之外，还要「文意两路都高把握同字、非专名」成立（glyph_wenyi 通道上面已处理）；
+    # §25 第二证据本是二选一；「剔刻例后字形库首选仍同字且领先≥0.02」那条不是漏了、是载荷里没有重比首选与分差（口径没变，见 doc AI放行规则 §25），取得到之前走那条的按不放（GM3 12-27，0.8.199）。只凭整理本／机器首选同字不放。
+    if not (ref and ch == ref and ref not in _PLACEHOLDERS):
+        return False, "没有第二证据（AI 字不是整理本字）"
+    routes = p.get("routes") or []
+    if p.get("basis") == "wenyi_2lu" and isinstance(routes, list) and len(routes) >= 2 and all(
+            isinstance(q, dict) and q.get("char") == ch and q.get("conf") == "high" and not q.get("both") and not q.get("isname") for q in routes[:2]):
+        return True, "AI 字＝整理本字，且文意两路高把握同字（§25）"
+    return False, "只有整理本同字，缺 §25 第二证据（文意两路高把握同字，或字形领先≥0.02——载荷查不到）"
 
 
 # ── 书线「本书自审」放行（GM2 12-24，默认关；MJ 转述用户 12-24「具体的字你自己（审）」，启用前要消息出处＋CV0／GM3 无异议）──

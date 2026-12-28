@@ -76,7 +76,7 @@ def read_cells(path: Path) -> list[dict]:
     return rows
 
 
-def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, model: str, seq0: int = 0,
+def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
                  human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False, policy: dict | None = None) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
@@ -125,7 +125,7 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
                     book_id = ""
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
                                   ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
-                                  no_ref_seg=bool(r.get("no_ref_seg")) or (not ref and no_ref_seg_cell(book_id, r["id"])))     # 无参校段（第 24 节）：参校覆盖审计登记 config/ref_coverage.json 给；行里的列只能加严；K 档：coord 数据由 --coord 给
+                                  no_ref_seg=bool(r.get("no_ref_seg")) or (not ref and no_ref_seg_cell(book_id, r["id"], products=products)))     # 无参校段（第 24 节）：参校覆盖审计登记 config/ref_coverage.json 给；行里的列只能加严；K 档：coord 数据由 --coord 给
             if why_gate is None and require_second and not second and not human_by:
                 why_gate = "缺第二路（没有独立看图路），留人审"
         payload = {"source": RULING_SOURCE, "group": GROUP, "char": None if other else r["char"], "other": other,
@@ -324,7 +324,7 @@ def cmd(a) -> int:
     except BaseException as e:  # noqa: BLE001 —— 老 cv／取不到切分戳：照旧写，只是没有锚点
         print(f"（没带格锚点：{type(e).__name__}: {str(e)[:100]}）", file=sys.stderr)
         anchors = {}
-    evs, notes = build_events(rows, win, batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors,
+    evs, notes = build_events(rows, win, products=Path(a.products), batch=a.batch, subclass=a.subclass, model=a.model, seq0=seq0, anchors=anchors,
                              human_by=getattr(a, "human_by", None), require_second=getattr(a, "require_second", False),
                              wenyi_2lu=getattr(a, "wenyi_2lu", False))
     for n in notes:
@@ -360,7 +360,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
-    p.add_argument("--model", default="claude-session", help="写进裁定的模型名（人判的也照填来路，如 user-quick-page）")
+    p.add_argument("--model", default=None, help="写进裁定的模型名（模型判的必须真实模型名，如 claude-sonnet-5-5，claude-session 等占位不认；人判的照填来路，如 user-quick-page）")
     p.add_argument("--human-by", default=None, metavar="人名",
                    help="这批字是人判的（快审页点选、人看图核）：记 actor=user、reviewer＝此人、payload.level=human、by＝此人。"
                         "人判的一律带它，别只靠 --model 认人")

@@ -566,7 +566,7 @@ def test_nochar_blocks_ai():
 def test_event_votes_ai_only_reviewed_batch(monkeypatch):
     """AI 级补落只认已复核批（zuzi 69 格 12-23 没过复核就落进书文，GM2 12-24）：未列入的批挡下、记进 drops；人裁照落。"""
     rows = [{"id": "a1", "book": "24", "u": 1, "ts": "2026-12-23T11:00:00Z", "shape": "已", "k": "24:68:4:5", "level": "ai", "batch": "R-ws-zuzi-ai-20261223"},
-            {"id": "a2", "book": "24", "u": 2, "ts": "2026-12-23T11:00:00Z", "shape": "千", "k": "24:68:4:6", "level": "ai", "batch": "R-ws-ok"},
+            {"id": "a2", "book": "24", "u": 2, "ts": "2026-12-23T11:00:00Z", "shape": "千", "k": "24:68:4:6", "level": "ai", "batch": "R-ws-ok", "pj": {"basis_class": "整理本同字"}},
             {"id": "h1", "book": "24", "u": 3, "ts": "2026-12-23T11:00:00Z", "shape": "玉", "k": "24:68:4:7", "level": "human", "batch": "R-ws-zuzi-ai-20261223"}]
     monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
     import guji_manager.ai_hold as H

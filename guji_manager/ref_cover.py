@@ -1,0 +1,53 @@
+"""参校覆盖：每页有整理本对位字的格数 → 无／低参校页判定 → 指纹（GM3 12-27，AI放行规则 §24，0.8.199）。
+
+登记（config/ref_coverage.json）按册记 ``packs[册] = {label, sig}``：label 是量的时候的 main 包标签，sig 是该册「页→无／低参校」分类的哈希。
+放行时（ctx_ruling）读本机产物根里这册的对位数据现算 sig：和登记一样＝页对位没变（换了包也当有效）；不一样＝登记对不上现包，按过期从严。
+分类只看每页对位字数相对本册中位数，换包后个别字对位变了不会改分类，所以不会一换包就整本从严。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import statistics
+from pathlib import Path
+
+LOW_FRAC = 0.5      # 页对位字数不到本册中位数的这个比例＝低参校页（起点值，未经金标回放，GM3 12-27）
+
+
+def classify(counts: dict[int, int]) -> dict[int, bool]:
+    """页号 → 是否无／低参校页（对位字数为 0，或不到本册非零页中位数的 LOW_FRAC）。"""
+    nz = [n for n in counts.values() if n]
+    med = statistics.median(nz) if nz else 0
+    return {p: (n == 0 or n < LOW_FRAC * med) for p, n in counts.items()}
+
+
+def sig_of(counts: dict[int, int]) -> str:
+    """分类指纹：页号与分类的哈希（不含具体字数）。"""
+    cls = classify(counts)
+    return hashlib.sha1(";".join(f"{p}:{int(low)}" for p, low in sorted(cls.items())).encode()).hexdigest()[:16]
+
+
+def counts_from_products(root: Path, vol: str) -> dict[int, int] | None:
+    """读产物根里这册 align_ref 各页的对位字数；没有这册的 align_ref 返回 None（验不了）。"""
+    d = Path(root) / vol / "align_ref"
+    if not d.is_dir():
+        return None
+    out: dict[int, int] = {}
+    for f in d.glob("p*.json"):
+        try:
+            a = json.loads(f.read_text(encoding="utf-8"))["align_ref"]
+        except (OSError, ValueError, KeyError):
+            return None
+        out[int(a.get("page") or f.stem[1:])] = len(a.get("chars") or [])
+    return out or None
+
+
+_CACHE: dict[tuple[str, str], str | None] = {}
+
+
+def sig_in_products(root: Path, vol: str) -> str | None:
+    """本机产物根里这册现算的指纹；读不到 None。按（根, 册）缓存，一次运行里只读一遍。"""
+    k = (str(root), vol)
+    if k not in _CACHE:
+        c = counts_from_products(Path(root), vol)
+        _CACHE[k] = sig_of(c) if c else None
+    return _CACHE[k]

@@ -193,3 +193,133 @@ def test_pack_id_for_alt_col_needs_u(monkeypatch, tmp_path):
     assert H.pack_id_for("01", "215:4:2a", 7, tmp_path) is None               # 账这页不是备选切法：停
     monkeypatch.setattr(H, "_uid_ledger", lambda vol: None)
     assert H.pack_id_for("01", "215:4:2a", None, tmp_path) == "01:215:4:2a"    # 册没账：保持原行为
+
+
+def _pin(level, eid="evt_x", **pl):
+    from types import SimpleNamespace as NS
+    return NS(id=eid, payload={"level": level, "v": "confirm", **pl}, kind="confirm", batch="b", actor="model" if level == "ai" else "user")
+
+
+def test_held_block_human_always_blocks_even_with_from_ev():
+    """人裁（human／reader）的格，重判行带 from_ev 也不盖。"""
+    for lv in ("human", "reader"):
+        assert wenyi_batch.held_block(_pin(lv, "evt_a"), {"from_ev": "evt_a"}) == "SKIP 有人裁"
+
+
+def test_held_block_ai_pin_yields_only_to_its_own_redo():
+    assert wenyi_batch.held_block(None, {}) is None
+    assert wenyi_batch.held_block(_pin("ai", "evt_a"), {"from_ev": "evt_a"}) is None            # 重判：钉就是 from_ev 指的原事件
+    assert wenyi_batch.held_block(_pin("ai", "evt_s", supplement_of="evt_a"), {"from_ev": "evt_a"}) is None   # 补依据事件指回原事件
+    assert wenyi_batch.held_block(_pin("ai", "evt_a"), {}) == "SKIP 已有 AI 钉"                   # 没 from_ev：照旧不盖
+    assert wenyi_batch.held_block(_pin("ai", "evt_b"), {"from_ev": "evt_a"}) == "SKIP 已有 AI 钉"  # 钉是别的 AI 事件：不盖
+
+
+def _ev(kind, level, key, ts, u=7, v="confirm", actor="user", source=None):
+    from types import SimpleNamespace as NS
+    pl = {"level": level, "v": v}
+    if source:
+        pl["source"] = source
+    return NS(id=f"evt_{ts}", kind=kind, ts=ts, actor=actor, batch="b", payload=pl,
+              target=NS(unit="cell", key=key, anchor={"u": u}, step="char_decide", book=key.split(":")[0]))
+
+
+def _row(cell, ai, ref):
+    two = {"char": ai, "conf": "high", "both": 0, "isname": 0}
+    return {"cell": cell, "ai": ai, "ref": ref, "machine": ai, "cand": "己已巳", "a": dict(two), "b": dict(two),
+            "ctx_full": {"L": "今彭王", "R": "死臣生不如死"}}
+
+
+def test_jiazhu_block_s25_at_write_door():
+    assert wenyi_batch.jiazhu_block(_row("40:1:1:1", "己", "已")) is None            # 正文格不管
+    assert wenyi_batch.jiazhu_block(_row("40:1:1:1a", "已", "已")) is None           # 夹注：AI＝整理本字＋两路高 → 过
+    assert "§25" in wenyi_batch.jiazhu_block(_row("40:1:1:1b", "己", "已"))          # 夹注：AI≠整理本字 → 挡
+
+
+def test_ever_ruled_block_db_error_blocks():
+    def boom(ws, v, u):
+        raise RuntimeError("db")
+    assert "查不到" in wenyi_batch.ever_ruled_block("ws", {"u": 5, "vol": "03"}, check=boom)
+
+
+def test_ever_human_or_reader_filters_void_and_revert(monkeypatch):
+    from guji_manager import cand_gate
+    rows = [{"level": "human", "batch": "revert-x"}, {"level": "ai"}]
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return rows, None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    assert cand_gate.ever_human_or_reader("ws", "03", 5) is False
+    rows.append({"level": "reader", "status": "ok"})
+    assert cand_gate.ever_human_or_reader("ws", "03", 5) is True
+
+
+def test_ever_ruled_block_ignores_order_reader_member_and_seed(monkeypatch):
+    """GM3 的 human_pinned_cells 测试改写到共用读口上：人裁在前 AI 钉在后、AI 在前人裁在后、会员／读者票都挡；冷启动种子不算；void／revert 不算。"""
+    from guji_manager import cand_gate
+    rows = {5: [{"level": "human", "ts": "1"}, {"level": "ai", "ts": "2"}],
+            6: [{"level": "ai", "ts": "1"}, {"level": "human", "ts": "3"}],
+            7: [{"level": "reader", "ts": "1"}],
+            8: [{"level": "human", "source": "cold_start_char_card"}],
+            9: [{"level": "human", "batch": "revert-y"}, {"level": "ai"}]}
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return rows.get(u, []), None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    got = {u: cand_gate.ever_human_or_reader("ws", "03", u) for u in rows}
+    assert got == {5: True, 6: True, 7: True, 8: False, 9: False}
+
+
+def test_majority_main_blocks_cell_with_earlier_human_ruling(monkeypatch, tmp_path):
+    """多数票路（不经 finish）：人裁在前 AI 钉在后的格，plan 放行了也要被 ever_ruled_block 挡；--apply 不给 --ws 不写。"""
+    import json
+    import pytest
+    from guji_manager.feedback import majority as M
+    rows = [{"book": "03", "cell": "03:1:1:1", "u": 5, "group": "ly", "trials": []}]
+    inp = tmp_path / "in.jsonl"
+    inp.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+    monkeypatch.setattr(M, "plan", lambda rows, held, **k: ([(rows[0], "論", {"論": 3})], []))
+    monkeypatch.setattr("guji_manager.cand_gate.ever_ruled_block", lambda ws, row, check=None: "SKIP 这格先有过人裁／读者票")
+    monkeypatch.setattr("guji_manager._cv.EventLog", lambda *a, **k: type("L", (), {"iter_all": lambda s: iter(())})())
+    out = tmp_path / "o.tsv"
+    assert M.main([str(inp), "--groups", "ly", "--ws", "wsx", "--upgrade-batch", "old-ai-batch", "--no-carve-config", "--out", str(out)]) == 0
+    assert "先有过人裁" in out.read_text(encoding="utf-8")
+    assert "論" not in out.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        M.main([str(inp), "--groups", "ly", "--batch", "b", "--apply", "--no-carve-config"])
+    assert "--ws" in str(e.value)
+
+
+import pytest as _pytest
+
+_ORDERS = {
+    "人裁在前AI在后": [{"level": "human", "ts": "1"}, {"level": "ai", "ts": "2"}],
+    "人裁在后AI在前": [{"level": "ai", "ts": "1"}, {"level": "human", "ts": "2"}],
+    "读者票在前": [{"level": "reader", "ts": "1"}, {"level": "ai", "ts": "2"}],
+    "读者票在后": [{"level": "ai", "ts": "1"}, {"level": "reader", "ts": "2"}],
+    "人裁读者票都有": [{"level": "reader", "ts": "1"}, {"level": "ai", "ts": "2"}, {"level": "human", "ts": "3"}],
+    "网站有人裁本机没拉": [{"level": "human", "ts": "9"}],
+}
+
+
+@_pytest.mark.parametrize("name", list(_ORDERS))
+@_pytest.mark.parametrize("upgrade", [False, True])
+def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
+    """多数票（普通与 --upgrade-batch）：这格库里任何先后顺序有人裁或读者票都不写；本机事件日志为空（网站人裁没拉到）也挡。"""
+    import json
+    from guji_manager.feedback import majority as M
+    inp = tmp_path / "in.jsonl"
+    inp.write_text(json.dumps({"book": "03", "cell": "03:1:1:1", "u": 5, "group": "ly"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(M, "plan", lambda rows, held, **k: ([(rows[0], "論", {"論": 3})], []))
+    monkeypatch.setattr("guji_manager._cv.EventLog", lambda *a, **k: type("L", (), {"iter_all": lambda s: iter(())})())
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return _ORDERS[name], None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    out = tmp_path / "o.tsv"
+    argv = [str(inp), "--groups", "ly", "--ws", "wsx", "--no-carve-config", "--out", str(out)] + (["--upgrade-batch", "old"] if upgrade else [])
+    assert M.main(argv) == 0
+    t = out.read_text(encoding="utf-8")
+    assert "先有过人裁" in t and "\t論\t" not in t

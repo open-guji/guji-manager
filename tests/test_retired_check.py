@@ -201,3 +201,61 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch, o
     assert job._local_cfg_diff({"book": "6", "book_overrides": {"corpus": new}}) == []  # 单上覆盖 corpus：这行不算
     f.write_text(body.format(cv='cv_version: "0.12.48"', corpus=f"corpus: {new}   # 12-27 底库 b51"), encoding="utf-8")
     assert job._local_cfg_diff({"book": "6"}) == []        # 只有 cv_version 不同（准备脚本改的）：不算
+
+
+def test_env_force_full_pull_flag():
+    """本机配置核对不过后重做准备那一次，子进程环境带 GUJI_DB_FORCE_FULL=1（增量拉库看不见 ws 为空的变更，--force 也只是增量）；平时不带。"""
+    from guji_manager.jobs import runner as R
+    j = R.Job.__new__(R.Job)
+    j.ws = None
+    j.prep_override = None
+    j.spec = {"book": "6", "kind": "rerun"}
+    j.id = 1
+    assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
+    j._force_full_pull = True
+    assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
+
+
+def test_self_claim_target_version():
+    """自领机目标版本名单：单机条目优先于 default；读不到、格式坏、没有值一律返回 None（跟最新 tag）。"""
+    from guji_manager.jobs import runner as R
+    assert R._target_version("cc-C-5", None)[0] is None
+    assert R._target_version("cc-C-5", "{坏")[0] is None
+    assert R._target_version("cc-C-5", "[1]")[0] is None
+    assert R._target_version("cc-C-5", '{"default": null}') == (None, "")
+    assert R._target_version("cc-C-5", '{"default": "0.8.197"}')[0] == (0, 8, 197)
+    assert R._target_version("cc-C-5", '{"default": "0.8.197", "cc-C-5": "0.8.198"}')[0] == (0, 8, 198)
+    assert R._target_version("cc-C-6", '{"default": "0.8.197", "cc-C-5": "0.8.198"}')[0] == (0, 8, 197)
+    assert R._target_version("cc-C-5", '{"default": "最新"}')[0] is None
+
+
+def test_fetch_release_picks_smaller_of_latest_and_target(monkeypatch):
+    """最新 tag 与目标版本取较小者；目标比所有 tag 都旧回退最新。"""
+    import subprocess
+    from guji_manager.jobs import runner as R
+    tags = "\n".join(f"abc\trefs/tags/v0.8.{n}" for n in (195, 196, 197, 198))
+    target = {"text": '{"default": "0.8.196"}'}
+    fetched: list[str] = []
+
+    def fake_run(cmd, **kw):
+        c = " ".join(cmd)
+        if "ls-remote" in c:
+            return subprocess.CompletedProcess(cmd, 0, tags, "")
+        if " show " in c:
+            return subprocess.CompletedProcess(cmd, 0, target["text"], "")
+        if " fetch " in c:
+            fetched.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(R.subprocess, "run", fake_run)
+    monkeypatch.setattr(R.S, "who", lambda: "cc-C-5")
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.196"
+    target["text"] = '{"default": "0.8.196", "cc-C-5": "0.8.198"}'
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"
+    target["text"] = '{"default": "0.7.1"}'
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"
+    target["text"] = ""
+    R._fetch_release({})
+    assert fetched[-1] == "refs/tags/v0.8.198"

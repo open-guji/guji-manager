@@ -72,7 +72,7 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
         return blind2_event_problem(e, p, norm=norm, u_of=u_of, exempt=exempt, hold=hold)
     glyph_wenyi = p.get("basis") == "glyph_wenyi"
-    if glyph_wenyi:                         # 文意＋字形通道（用户 12-23）：先核两路一致，再照常过候选、u、码位三道核；④ 的「须看图」已看过，不再拦
+    if glyph_wenyi:                         # 文意通道（旧名 glyph_wenyi；用户 12-24 起看图不算依据，GM3 12-27）：先核文意高把握，再照常过候选、u、码位、④硬拦（须看图字对不再豁免）
         why = glyph_wenyi_problem(p)
         if why:
             return why
@@ -137,9 +137,13 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     if again != wrote:
         return f"放行字「{wrote}」未按本书码位表归一（应为「{again}」）"
     # ④ 硬拦复核
-    if hold is not None and not glyph_wenyi:
+    if hold is not None:
         others = fields - {wrote}
         why = hold(e, wrote, others, p.get("machine"), p.get("ref"))
+        if why:
+            return why
+    if str(p.get("basis") or "").startswith("wenyi"):     # 文意类 basis 不能靠标签：载荷里要有可核的证据（GM3 12-27，GM4 复核；只管新写的，老事件不回查）
+        why = wenyi_evidence_problem(p, ch)
         if why:
             return why
     return None
@@ -373,38 +377,108 @@ def collocation_conflict(ch: str, left: str, right: str) -> str | None:
     return _COLLOC(ch, left, right) if _COLLOC else None
 
 
+_PLACEHOLDER_MODELS = frozenset({"", "model", "unknown", "none", "null", "test", "default", "claude", "ai"})
+
+
+_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku", "fable"})
+_FULL_MODEL_RE = re.compile(r"^claude-(sonnet|opus|haiku|fable)-\d[\w.\-]*$", re.I)
+
+
+def real_model_problem(model, alias_ok=False) -> str | None:
+    """模型名要么是完整型号（claude-sonnet-5-5 之类），要么是别名 sonnet／opus／haiku 且 ``alias_ok``（调用方带了
+    ``model_alias: true``＝「别名，型号未核实」）；空、占位（claude-session*、unknown 等）一律不认。→ 不认的原因；过 → None。"""
+    m = str(model or "").strip()
+    low = m.lower()
+    if low in _PLACEHOLDER_MODELS or low.startswith("claude-session"):
+        return f"模型名「{m}」不是真实模型名（空或占位如 claude-session），不认；请写完整型号如 claude-sonnet-5-5，或别名 sonnet／opus／haiku 并标 model_alias"
+    if _FULL_MODEL_RE.match(m):
+        return None
+    if low in _MODEL_ALIASES:
+        return None if alias_ok else f"模型名「{m}」是别名，必须同时标 model_alias=true（别名，型号未核实），不能当完整型号"
+    return f"模型名「{m}」认不出：要么完整型号（claude-sonnet-5-5），要么别名 sonnet／opus／haiku 加 model_alias=true"
+
+
+def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
+    """basis 以 ``wenyi`` 开头的新事件，载荷里要有真实证据，缺一样不放（GM3 12-27；老事件不走这里）：
+      * 模型 ``model``（非空）；
+      * 各路 ``routes``＝[{char, conf, ...}]：``wenyi_majority`` 至少 3 路、其余至少 2 路，每路字＝放行字、conf=high（多数票允许 mid）、不是两读皆通／专名；
+      * ``wenyi_majority`` 另要 ``votes`` 全部同字（得票＝总票数≥3）。
+    手改 basis 标签、没带证据的一律不认。→ 不放的原因；过 → None。"""
+    b = str(p.get("basis") or "")
+    need = 3 if b == "wenyi_majority" else 2
+    rts = p.get("routes")
+    if not str(p.get("model") or "").strip() and not (isinstance(rts, list) and rts and all(isinstance(r, dict) and str(r.get("model") or "").strip() for r in rts)):
+        return f"文意依据缺字段：没有 model（模型），{b} 不认标签"
+    if not isinstance(rts, list) or len(rts) < need:
+        return f"文意依据缺字段：routes（各路判字）不足 {need} 路，{b} 不认标签"
+    # 模型：每路可各写 model／model_alias；路上没写的用顶层 model／model_alias。两路是否不同模型看各路 model 字段。
+    for i, r in enumerate(rts):
+        if not isinstance(r, dict):
+            return "文意依据：routes 里有不是对象的项"
+        m = r.get("model") or p.get("model")
+        if not str(m or "").strip():
+            return f"文意依据缺字段：第 {i + 1} 路没有 model（模型），{b} 不认标签"
+        al = r["model_alias"] if "model_alias" in r else p.get("model_alias")
+        bad = real_model_problem(m, alias_ok=al is True)
+        if bad:
+            return f"文意依据：第 {i + 1} 路 " + bad
+    for r in rts:
+        okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（转述，待补原话：12-14 PST「都放行」「剩下的异义组：都交文意」）本来允许中把握，只要全部同字、没有低把握
+        if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):
+            return "文意依据：各路判字／把握不一致（或有路是两读皆通、专名），不放"
+    if b == "wenyi_majority":
+        v = p.get("votes")
+        if not isinstance(v, dict) or v.get(ch, 0) < 3 or sum(v.values()) != v.get(ch, 0):
+            return "文意依据：多数票不是全部同字（或不足 3 票），不放"
+    return None
+
+
 def glyph_wenyi_problem(p: dict) -> str | None:
     """文意＋字形通道 payload 核（``basis="glyph_wenyi"``，用户 12-23：混用字组以外的形近字「按文意和字形做判断，高置信度直接落定，
     只有特别不确定的再让我看」）。写入字要同时等于：
       * ``wenyi``＝{char, conf}：按上下文读出的字，把握须 high；
-      * ``vision_reads``＝[{by, char}]：至少两次分开做的看图读法，每次都是这个字（一次看图会错：12-23 复核 84 处，单次看图把「令」看成「今」、
-        「刺」看成「剌」，对了同册字形才发现）；
+      * ``vision_reads``（可选）：看图读法只能拦不能放——12-24 起 AI 看图不算放行依据（GM3 12-27 收紧；原要求「两次看图同字」已去掉），有一次读成别字就不放；
       * 上下文真字 ≥ ``MIN_CTX``。
     混用字组本来只按文意，不要求走这里（刻形与文意相同、要给夹注半格补第二证据时也可以走）；异体对不走这里（只按刻形）。→ 不放的原因；过 → None。"""
     from .ctx_window import MIN_CTX
     ch = p.get("shape")
     if not ch or len(ch) != 1:
-        return "文意＋字形通道：写入字不是单字"
+        return "文意通道：写入字不是单字"
     w = p.get("wenyi") or {}
     if w.get("char") != ch or w.get("conf") != "high":
-        return f"文意＋字形通道：文意读作「{w.get('char')}」（{w.get('conf')}），不是高把握的「{ch}」，挂待审"
+        return f"文意通道：文意读作「{w.get('char')}」（{w.get('conf')}），不是高把握的「{ch}」，挂待审"
+    # 用户 12-24：AI 看图不算放行依据（GM3 12-27 收紧）：不再要求「两次看图同字」，也不靠看图豁免④硬拦；带了看图读法的，有一次读成别字就挂待审（看图只能拦）
     reads = [(r.get("by"), r.get("char")) for r in (p.get("vision_reads") or [])]
-    if len({by for by, _ in reads if by}) < 2:
-        return "文意＋字形通道：分开做的看图读法不足两次，挂待审"
     if any(c != ch for _, c in reads):
-        return f"文意＋字形通道：看图读法「{'、'.join(str(c) for _, c in reads)}」与写入字「{ch}」不一致，挂待审"
+        return f"文意通道：看图读法「{'、'.join(str(c) for _, c in reads)}」与写入字「{ch}」不一致，挂待审"
     c = p.get("ctx") if isinstance(p.get("ctx"), dict) else {}
     if sum(1 for x in str(c.get("L") or "") + str(c.get("R") or "") if not _placeholder(x)) < MIN_CTX:
-        return f"文意＋字形通道：上下文不足 {MIN_CTX} 字，挂待审"
+        return f"文意通道：上下文不足 {MIN_CTX} 字，挂待审"
     from .cand_gate import ref_missing_hold          # Model 12-24 建议：文意＋字形通道也核候选里有没有参校字（缺了且放行字≠参校 → 挂待审）
     why = ref_missing_hold(ch, p.get("ref"), p.get("cand"))
     if why:
-        return "文意＋字形通道：" + why
+        return "文意通道：" + why
     from .near_pairs import registry_variant_pairs
     variants = registry_variant_pairs()
-    vh = sorted(x for x in (p.get("machine"), p.get("ref")) if x and frozenset((ch, x)) in variants)
+    # 同义异体：AI 字与所有候选（含 cand 里每一个、机器首选、整理本）逐一核，任一是登记异体对就不放（GM4 12-27 复核：原来只核 machine／ref）
+    allc = {x for x in (*(p.get("cand") or ""), p.get("machine"), p.get("ref")) if x and x != ch}
+    vh = sorted(x for x in allc if frozenset((ch, x)) in variants)
     if vh:
-        return f"文意＋字形通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
+        return f"文意通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
+    # 登记混用字组（己已巳、日曰…）有自己的文意通道（只按文意、中置信不放、专名里留人审），不从本通道放
+    from .cand_gate import mixed_groups
+    fc = {ch, *allc}
+    for g in mixed_groups(p.get("book")):
+        if ch in g and any(x in g for x in fc if x != ch):
+            return f"文意通道：「{ch}」与候选同在登记混用字组，走混用字组自己的文意口径，不走本通道"
+    # 专名、两读皆通、各路不一致：一律不放
+    if p.get("isname") or p.get("name") or w.get("name") or w.get("isname"):
+        return "文意通道：专名（人名地名官名里的字），留人审"
+    if p.get("both_ok") or w.get("both_ok") or p.get("both"):
+        return "文意通道：两读皆通，留待审"
+    rts = p.get("routes") or w.get("routes") or []
+    if any((not isinstance(r, dict)) or r.get("char") != ch or r.get("conf") != "high" or r.get("both") or r.get("both_ok") or r.get("isname") or r.get("name") for r in rts):
+        return "文意通道：各路判字／把握不一致（或有路读成两读皆通、专名），留待审"
     return None
 
 

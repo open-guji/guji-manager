@@ -637,6 +637,39 @@ def seen_keep(ws: str | None, vol, u, char: str | None) -> bool:
     return _SEEN_KEEP[ws].get(((str(vol).strip().lstrip("0") or "0"), int(u))) == char
 
 
+def ever_human_or_reader(ws: str, vol, u) -> bool:
+    """这格（书＋册＋u）中心库里**任何时候**有没有过人裁或读者票（level=human／reader，没作废、不是 revert- 批）。
+    和 ``user_ruled`` 同一读口（DecisionsClient.list_page＋册号各种写法），区别：读者票、匿名号的票也算（AI 不盖它们），
+    且查不到库就抛错、不当没有（调用方拦下，GM4 12-28：finish 的 AI 钉不能把先到的人裁顶掉）。"""
+    from .decisions_client import DecisionsClient
+    from .feedback.levels import SEED_SOURCES
+    from .review.cands_human import book_spellings
+    c = DecisionsClient()
+    for b in book_spellings(vol):
+        rows, _ = c.list_page(ws, book=b, u=int(u))
+        for r in rows:
+            if str(r.get("batch") or "").startswith("revert-"):      # 已撤的行 Worker 是硬删（decision/void），list 里本来就没有，不用再判状态
+                continue
+            if r.get("source") in SEED_SOURCES:      # 冷启动种子不算人裁（用户 12-10：不压 AI 文意判字）
+                continue
+            if r.get("level") in ("human", "reader"):
+                return True
+    return False
+
+
+def ever_ruled_block(ws: str, row: dict, check=None) -> str | None:
+    """这格任何时候有过人裁或读者票就挡（不管最新一条是不是 AI 钉；AI 钉只对自己的重判让位，人裁不让）。
+    查库出错＝挡（不当没有）。``check`` 供测试替换，缺省用 cand_gate.ever_human_or_reader（按书＋册＋u）。"""
+    if row.get("u") is None or row.get("vol") is None:
+        return None
+    fn = check or ever_human_or_reader
+    try:
+        hit = fn(ws, row["vol"], row["u"])
+    except Exception as e:  # noqa: BLE001
+        return f"SKIP 查不到这格有没有人裁（{type(e).__name__}），不写"
+    return "SKIP 这格先有过人裁／读者票" if hit else None
+
+
 def ruled_cell(ws: str | None, vol, u, char: str | None) -> bool:
     """文意模型闸放过这格：用户裁过（库里真有）或书线已看过维持现字且要落的字就是那个现字。"""
     return seen_keep(ws, vol, u, char) or user_ruled(ws, vol, u)

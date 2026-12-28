@@ -263,7 +263,7 @@ def low_conf_without_evidence(trials, ch, row) -> bool:
 
 
 def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source_rev, ts: str | None = None, by: str = BY,
-                release: bool = False, norm=None, page_sha=None, policy: dict | None = None):
+                release: bool = False, norm=None, page_sha=None, policy: dict | None = None, trials=None, model=None):
     from .._cv import EventTarget, make_event
     u = row["u"]
     book = row["cell"].split(":")[0]       # 12-22：册号一律取格键首段；输入行的 book 曾被写成书 ID（汉书 988g89tszv）或补零（018），按册读会漏
@@ -289,6 +289,14 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
     payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    _tr = trials if trials is not None else row.get("trials")
+    _model = model or row.get("model")
+    if release and _tr:           # 12-27：多数票放行事件带齐证据（GM4 复核）：模型、各路字／把握；守卫 wenyi_evidence_problem 核
+        payload["routes"] = [{"char": (t or {}).get("char"), "conf": (t or {}).get("conf")} for t in _tr]
+        if len(_tr) >= 3 and all((t or {}).get("char") == ch and (t or {}).get("conf") in ("high", "mid") for t in _tr):
+            payload["basis_class"] = "文意"      # 与写入守卫一致（多数票允许中把握）；是否收紧到「每路高」等真值测完再定，不在这里夹带（总管 12-27）
+    if release and _model:
+        payload["model"] = _model
     from .. import prov as _prov    # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改；旧事件不补）
     _src = [_prov.src("majority", ch, indep=True, votes=votes)]
     if row.get("ref") == ch:
@@ -309,7 +317,11 @@ NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # �
 USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
 # 12-22 11:50 PST 用户口径（总负责 Agent 转述，CV0 派 CV4）收紧：这两对只在「机器首选＝要放的字」时才放，否则留待审（hold_reason 里的 pair_machine_rule，缺省开）。
 # 回放：汉书 16 册 28 格里 16 格机器首选太、AI 判大（整理本无字）会被留审；三国志 17 册 15 格 0 格；脉经 2–5 册 5 格 2 格（機器首選閒、AI 放間）。
-IMAGE_ONLY_PAIRS = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+_IMAGE_ONLY_BASE = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
+# 按刻形走、文意不放的字对（总管 12-27：用户点的是刻形，文意却会放成通行字，与「刻的是什么形状就写什么」相反；wenyi-gold-1227 抽样发现）。
+# 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，恢复原状，仍凭文意放（GM2 12-28）。
+FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮", "塡填", "象𧰼"))   # 后三对：字对关系表 variants.pairkind 已是 V（同义异体）而 manager 登记异体对里没有（总管 12-27 加）；侯／候 是两个字，不在此列；侯𠋫 12-28 去掉（关系表只有 A31 初判 V、只全唐文有 𠋫候 刻形登记；八本 AI 事件里没有一格靠这对放行，GM3 核）
+IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 
 def final_hold(carve_of, variants, vision_reads=None, book=None):
@@ -540,6 +552,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
     ap.add_argument("--no-page-sha", action="store_true", dest="no_page_sha", help="不带页状态戳也真写（不建议；只给确认过账行唯一的册）")
+    ap.add_argument("--ws", help="工作区 id（查中心库「这格任何时候有过人裁／读者票」；--apply 必给，不给不写）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -561,6 +574,19 @@ def main(argv=None) -> int:
     for line in carve_empty_notes({str(r.get("book") or a.book) for r in rows}, a.book_name):
         print(line)
     ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name)
+    # 任何时候有过人裁或读者票的格不写（held 只看每格最新一条钉，人裁在前、AI 钉在后会漏；GM4 12-28）：同 wenyi_batch.finish 的 ever_ruled_block
+    if a.apply and not a.ws:
+        raise SystemExit("✗ 多数票 --apply 要 --ws <工作区 id>：写前要查每格有没有人裁／读者票，不知道 ws 不写")
+    if a.ws:
+        from ..cand_gate import ever_ruled_block
+        _k = []
+        for r, ch, v in ok:
+            _w = ever_ruled_block(a.ws, {"u": r.get("u"), "vol": str(r.get("cell") or "").split(":")[0]})
+            if _w:
+                skipped.append((r, _w))
+            else:
+                _k.append((r, ch, v))
+        ok = _k
     print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
     for why, n in Counter(w for _, w in skipped).most_common():
         print(f"  跳过 {n}：{why}")
