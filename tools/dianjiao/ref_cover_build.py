@@ -19,15 +19,28 @@ def ranges(pgs):
     return res
 
 
-def has_ref_of(d: dict) -> list:
-    out = []
-    for v, pg in sorted(d.items(), key=lambda x: (len(x[0].lstrip('0')), x[0].lstrip('0'))):
+def has_ref_of(d: dict, vols=None) -> list:
+    """d：fetch 的 {原始包名: {页: [...]}}。同一册有多个包名（01／001、vol07、1）时取页数最多的那个；vols 给了就只留登记里的册。"""
+    import re
+    norm = lambda v: re.sub(r'^vol', '', v).lstrip('0') or '0'     # 殿本包名 vol07 → 7（登记键是规范数字册名）
+    best = {}
+    for v, pg in d.items():
         if '_err' in pg:
-            raise SystemExit(f'✗ 册 {v} 取包失败：{pg["_err"]}')
-        cl = RC.classify({int(p): x[2] for p, x in pg.items()})        # 旧判据（页对位字数相对本册中位数）：读不到本页总格数的老包（全唐文 cv0.7，只有 seed_admit 没有 char_decide）仍按它
+            if norm(v) in (vols or [norm(v)]) and not any(norm(k) == norm(v) and '_err' not in d[k] for k in d):
+                raise SystemExit(f'✗ 册 {v} 取包失败：{pg["_err"]}')
+            continue
+        k = norm(v)
+        if vols is not None and k not in vols:
+            continue
+        if k not in best or len(pg) > len(d[best[k]]):
+            best[k] = v
+    out = []
+    for k in sorted(best, key=lambda x: (len(x), x)):
+        pg = d[best[k]]
+        cl = RC.classify({int(p): x[2] for p, x in pg.items()})        # 旧判据：读不到本页总格数的老包（全唐文 cv0.7，只有 seed_admit 没有 char_decide）仍按它
         ok = [int(p) for p, (tot, real, nch, coord, anch, note) in pg.items() if not (RC.page_low(tot, real, anch) if tot is not None else cl[int(p)])]
-        for a, b in ranges(ok):
-            out.append({'vol': v.lstrip('0') or '0', 'pages': [a, b]})
+        for x, y in ranges(ok):
+            out.append({'vol': k, 'pages': [x, y]})
     return out
 
 
@@ -38,7 +51,7 @@ if __name__ == '__main__':
     reg = json.loads(P.read_text(encoding='utf-8')); books = reg.get('books', reg)
     for n in names:
         ent = books[BOOKS[n]]
-        new = has_ref_of(json.load(open(f'/tmp/cover2_{n}.json')))
+        new = has_ref_of(json.load(open(f'/tmp/cover2_{n}.json')), set(ent['packs']))
         cnt = lambda hr: sum(b - a + 1 for r in hr for a, b in [r['pages']])
         print(n, ent['name'], '有参校页 旧', cnt(ent['has_ref']), '新', cnt(new))
         if write:
