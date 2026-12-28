@@ -212,6 +212,24 @@ def scrub(text: str, *, ticket: bool = False) -> str:
     return s
 
 
+WAIVE_LOG_ONLINE = False   # CV0 的 /v1/waive_log 上线并通知后改 True（随下一版发）；False 时只写本机 _waivers.tsv
+
+
+def _post_log(gate: str, g: dict) -> None:
+    """豁免记录写中心库：全部字段先 scrub；写失败只告警，不拦（本机 tsv 仍在）。"""
+    if not WAIVE_LOG_ONLINE:
+        return
+    try:
+        from . import __version__
+        from .decisions_client import DecisionsClient
+        DecisionsClient().waive_log_post(
+            gate=gate, why=scrub(g["why"]), ticket=scrub(g["ticket"], ticket=True),
+            ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), cmd=scrub(" ".join(sys.argv[:3])),
+            machine=os.environ.get("GUJI_MACHINE") or "", actor=scrub(os.environ.get("GUJI_ACTOR") or ""), manager_version=__version__)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 豁免记录没写进中心库（{type(e).__name__}），本机 _waivers.tsv 有记录", file=sys.stderr)
+
+
 def _log(gate: str, g: dict) -> None:
     print(f"⚠ 一次性豁免：{gate}（理由：{scrub(g['why'])}；票：{scrub(g['ticket'], ticket=True)}）", file=sys.stderr)
     try:
@@ -226,6 +244,7 @@ def _log(gate: str, g: dict) -> None:
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{scrub(g['why']).replace(chr(9), ' ')}\t{scrub(g['ticket'], ticket=True)}\t{cmd}\n")
     except OSError:
         pass
+    _post_log(gate, g)
 
 
 # --- 测试用 ---

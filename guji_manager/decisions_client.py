@@ -740,6 +740,18 @@ class DecisionsClient:
         body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run, "by": by, "reason": reason}
         return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)
 
+    def waive_log_post(self, *, gate: str, why: str, ticket: str, **opt) -> dict:
+        """豁免记录写库（CV0 #339：POST /v1/waive_log，main 令牌；gate／why／ticket 必填，重发同一条回原 id；带号返回 400 waive_has_ids）。"""
+        body = {"gate": gate, "why": why, "ticket": ticket}
+        for k in ("ts", "cmd", "machine", "actor", "manager_version", "book", "vol"):
+            if opt.get(k) not in (None, ""):
+                body[k] = opt[k]
+        return self._call("POST", "/v1/waive_log", body=body, retry=False)
+
+    def waive_log_get(self, *, since: str | None = None, gate: str | None = None, after_id: int | None = None, limit: int | None = None) -> dict:
+        q = {k: v for k, v in {"since": since, "gate": gate, "after_id": after_id, "limit": limit}.items() if v is not None}
+        return self._call("GET", "/v1/waive_log", query=q)
+
     def void_log(self, ws: str, *, id: str | None = None, void_batch: str | None = None, book: str | None = None,
                  u: int | None = None, include_restored: bool = False, limit: int | None = None) -> dict:
         """查撤销留档（只读，main 令牌）：``{count, rows:[{id, row, void_by, reason, void_batch, at, restored_at}]}``。"""
