@@ -818,6 +818,23 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
 
 
+def book_floor_missing() -> list[str]:
+    """保底表（config/book_mixed_floor.json）里、当前 cv 登记找不到的书级组 id：说明 cv 太旧或登记被改。
+    cv 登记仍是真源，保底表只补不删；本函数只报，不改闸行为（一致性检查，GM4 12-28）。读不到 cv 登记＝全部算缺。"""
+    try:
+        floor = json.loads((Path(__file__).parent / "config" / "book_mixed_floor.json").read_text(encoding="utf-8")).get("groups") or []
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        from . import _cv
+        doc = json.loads((Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json").read_text(encoding="utf-8"))
+        have = {(str(g.get("book")), frozenset(_fold(c) for c in g.get("chars") or []))
+                for g in (doc.get("groups") or {}).values() if g.get("wenyi_kind") == "mixed" and g.get("layer") == "book"}
+    except Exception:  # noqa: BLE001
+        have = set()
+    return [str(g.get("id")) for g in floor if (str(g["book"]), frozenset(_fold(c) for c in g["chars"])) not in have]
+
+
 def partial_pair(a: str, b: str, book: str | None = None) -> bool:
     """a、b 同在登记表「部分混用」字组（wenyi_kind=partial：全局的未末；按书覆盖成 partial 的，如全唐文日曰）。
     partial 刻形只「有一点区分度」，走字组模型＋文意，不能凭整理本／机器首选同字放（GM2/总管 12-28 从严）。book 取不到＝所有按书覆盖都算（从严）。"""
