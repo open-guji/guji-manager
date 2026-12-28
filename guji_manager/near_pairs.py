@@ -84,10 +84,13 @@ def same_class_pairs(path=None) -> frozenset:
     return frozenset(out)
 
 
+FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮", "塡填", "象𧰼"))   # 后三对：字对关系表 variants.pairkind 已是 V（同义异体）而 manager 登记异体对里没有（总管 12-27 加）；侯／候 是两个字，不在此列；侯𠋫 12-28 去掉（关系表只有 A31 初判 V、只全唐文有 𠋫候 刻形登记；八本 AI 事件里没有一格靠这对放行，GM3 核）
+
+
+
 def form_variant_block(ai, others, same_pairs=None, variants=None) -> str | None:
     """闸漏洞修（GM3 12-28）：AI 放行字与整理本字／现字（``others``）只差异体写法 → 不放，留待审。gate 与 finish（写入闸 final_hold）共用这一个判断。
     命中：FORM_FIRST_PAIRS 五对，或登记表 dict.class=="same" 的字对（或 type=variant 的异体对）。只收紧，不放宽。"""
-    from .feedback.majority import FORM_FIRST_PAIRS
     if not ai:
         return None
     sp = same_pairs if same_pairs is not None else same_class_pairs()
