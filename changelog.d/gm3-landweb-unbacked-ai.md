@@ -1,1 +1,0 @@
-- `land-web --include-ai`：没有合法 `basis_class` 的老 AI 事件（以及夹注半格过不了 §25 的）不再落字，与 v0.1 首发、换包用同一个 `launch.v01.is_unbacked_ai_char`；已复核批也不例外。丢弃记在 drops 里（「AI事件无依据」）。汉书 26 册 u2224 实测：批登记也不落。
