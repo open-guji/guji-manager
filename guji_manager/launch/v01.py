@@ -67,29 +67,28 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
     sp = specs()
     from guji_manager import seg_verified as SV
     sv = SV.load(ws, book, label)             # 书仓 seg-verified/<册>.txt；有效就以它为准（产物根旧文件另提示）
-    legacy = RS._verified_cells(Path(products) / book)
+    legacy = RS._verified_cells(Path(products) / book)      # 产物根旧文件：行为不动（影响 seg_defect、未对位、退字复核四处）
     for t in sv.notes:
         print("⚠ " + t, file=sys.stderr)
     if sv.cells is not None and legacy:
-        sv.notes.append(f"seg-verified：书仓与产物根都有清单，以书仓为准（产物根 {len(legacy)} 行不读）")
+        sv.notes.append(f"seg-verified：书仓与产物根都有清单；书仓清单只扣 seg_defect，产物根旧文件（{len(legacy)} 行）照旧影响四处判定")
         print("⚠ " + sv.notes[-1], file=sys.stderr)
-    eff = sv.cells if sv.cells is not None else None        # None＝RS 自己读产物根旧文件
-    _kw = {} if eff is None else {"verified": eff}          # 没有书仓清单时调用形状不变（读产物根旧文件）
+    _kw = {} if sv.cells is None else {"seg_verified": sv.cells}      # 没有书仓清单时调用形状不变
     cells = RS.book_cells(products, book, **_kw)
     doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
     res = RS.reasons_for_pending(doc, products, book, glyph_db=src, **_kw)
     sv_stat = None
-    if (eff if eff is not None else legacy):       # 有清单：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
-        raw_cells = RS.book_cells(products, book, verified=set())
+    if sv.cells is not None:       # 有书仓清单：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
+        raw_cells = RS.book_cells(products, book, seg_verified=set())
         raw_res = RS.reasons_for_pending({"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in raw_cells.items()]},
-                                         products, book, glyph_db=src, verified=set())
+                                         products, book, glyph_db=src, seg_verified=set())
         _sd = lambda rr: {k for k, (r_, _d) in rr.items() if r_.value == "seg_defect"}
         raw_sd, now_sd = _sd(raw_res), _sd(res)
         _col = lambda ks: {":".join(k.split(":")[1:3]) for k in ks}
-        sv_stat = {"source": sv.source or "legacy", "lines": sv.n_lines or len(legacy),
+        sv_stat = {"source": sv.source, "lines": sv.n_lines,
                    "seg_defect_raw": len(raw_sd), "seg_defect": len(now_sd),
                    "cells_removed": len(raw_sd - now_sd), "cols_removed": len(_col(raw_sd) - _col(now_sd)),
-                   "changed_reasons": dict(Counter(raw_res[k][0].value for k in raw_res if k in res and raw_res[k][0] != res[k][0]))}   # 清单还影响 seg_page/col_unaligned、evict_recheck 的原因
+                   "changed_reasons": dict(Counter(raw_res[k][0].value for k in raw_res if k in res and raw_res[k][0] != res[k][0]))}   # 书仓清单只扣 seg_defect，这里应只有 seg_defect
     rows = []
     for cell, (r, d) in sorted(res.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(":")]):
         s = sp.get(r) or sp.get(r.value) or {}

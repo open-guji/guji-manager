@@ -53,11 +53,11 @@ def test_gate_reports_raw_and_removed_counts(monkeypatch, tmp_path):
     (ws / "seg-verified" / "b.txt").write_text("# 包标签=L1\n1:1 # 看图切线在字缝\n", encoding="utf-8")
     cells = {"1:1:1": NS(doubts=[], char="x", ref="y"), "2:1:1": NS(doubts=[], char="x", ref="y")}
 
-    def reasons(doc, p, b, glyph_db=None, verified=None):
-        ok = verified or set()
+    def reasons(doc, p, b, glyph_db=None, verified=None, seg_verified=None):
+        ok = seg_verified or set()
         return {f"b:{k}": (R("seg_defect") if not any(k.startswith(v + ":") or k == v for v in ok) or k.startswith("2") else R("lib_missing"), "")
                 for k in cells}
-    monkeypatch.setattr(RS, "book_cells", lambda p, b, verified=None: cells)
+    monkeypatch.setattr(RS, "book_cells", lambda p, b, verified=None, seg_verified=None: cells)
     monkeypatch.setattr(RS, "reasons_for_pending", reasons)
     monkeypatch.setattr(v01, "lib_count_fn", lambda w, t: (None, tmp_path))
     monkeypatch.setattr("guji_manager.review.pending_reason.specs", lambda: {})
@@ -65,3 +65,18 @@ def test_gate_reports_raw_and_removed_counts(monkeypatch, tmp_path):
     assert s["seg_verified"]["seg_defect_raw"] == 2 and s["seg_verified"]["seg_defect"] == 1 and s["seg_verified"]["cols_removed"] == 1
     s2 = v01.gate(tmp_path, "b", ws, "t", tmp_path / "out", label="OTHER")["summary"]
     assert s2["seg_verified"] is None and "标签不符" in s2["seg_verified_notes"][0]
+
+
+def test_repo_list_only_affects_seg_defect_not_page_unaligned():
+    """整页没对齐的页，书仓清单列全了也照样拦（清单只扣 seg_defect）。"""
+    from guji_manager.review import reasons as RS
+    ctx = RS.Context()
+    ctx.page_weak["b:3"] += 99
+    c = RS.Cell(id="b:3:1:1", char="x", ref="y", page_kind=None)
+    c.seg_verified = True
+    assert RS.RULES[RS.R.SEG_PAGE_UNALIGNED](c, ctx) is True
+    c.doubts = ["seg_defect"]
+    assert RS.RULES[RS.R.SEG_DEFECT](c, ctx) is False          # seg_defect 被清单扣掉
+    assert RS.RULES[RS.R.EVICT_RECHECK](c, ctx) is False
+    c.seg_verified = False
+    assert RS.RULES[RS.R.SEG_DEFECT](c, ctx) is True
