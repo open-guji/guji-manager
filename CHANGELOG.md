@@ -2,6 +2,34 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.207] - 2026-12-28
+
+> 发版说明（GM2）：0.8.207 ＝ 0.8.206（main f5440224）＋ GM4 签字的提交（逐笔表 ai-team domain/GM/GM4/签字-0.8.207-1228/逐笔意见.tsv）里能独立打上的，加名单数据；不从 dev 整段切。带了／没带表见 ai-team domain/GM/GM2/0.8.207-清单/。
+> 带：对账硬闸（pending-settle --apply 默认拒绝真关，CLOSE_RULE_LIVE=False，0.8.208 放开）；答复者分类 answerer＋待查组（a9302a41、1167ed2d）；无字保护一直开（GUJI_SWAP_NONCHAR_HOLD 入已退役变量）；读名单护真字整串（只管导出）；参校指纹组（gm3-ref-207）；rekey／advance 的几笔小改（d446b1a7、03efce9b＋2da93bb6、794acdb1、2348facb）；挪号放行四笔；夹注半格 □ 回填不写（0da4ad25）；ref-guard＋ver-report 只带文件，不带两个工作流，防呆等 GM4 换到 0.8.207 读回后再合 dev；名单数据按 dev 取（含三国志 02／06／07／11 收单 collect_hold）。
+> 没带（排 0.8.208）：监控栈（gm4_monitor）、uid／advance 栈（a3c6b8ab、ce4a7139 等）、换包栈 27 笔、关卡核依据整组、刻例带框、restamp-stale 本体（7944673d，3e053c1d 只带 cell_ref／land_stop 部分）、新图页同批换页单等新格式名单、zero_text_known 的删行（保留全唐文 060:93）、e37c13d9（直写书号＋占位符报错；answerer.py 暂记书 id 基线 1）、195dedb7。
+> 必读：①pending-settle --apply 在新关卡规则上线前一律拒绝真关，干跑照旧；②答复者分类只用于无字保护，关卡用法在 0.8.208；③读名单护真字只保护导出，不放开换包；④三国志 02／06／07／11 册收单暂停（collect_hold，到期 2027-01-04 续停报警）。
+
+- adopt-book-text：被顶掉的旧号书文里没去处时，拒绝信息直接给出 --allow-gone <u> 的做法（后汉书 05 的 161／213／214 页因此一直没补登）。
+- answerer：大写 Sheldon 行的来源取 extra.source 等全部来源文字（row.source 常是空串），登记页来源的用户本人行不再被当 other；史記 08:1807、08:20940、10:237、02:42425、41:509 的无字保护因此恢复。
+- land-web 第二道框核对：补格后同列格号整体后移（u、框不变）不再拦票，按 u 落到现格；要账行 promote／advance、书文现格 u 等于票 u、列内 u 集合不变或只多新插入的 u，任一读不出照旧拦。
+- land-web 第二道补窄放行：同列里不见的 u 是并进紧挨着的格（两边原来都是 □ 或没记字，并后框罩住原框），且票格不是、也不紧挨并格处时放行；有字、框没罩住、票格紧挨、读不出一律拦。
+- 换包：用户本人答过「不是字／残损／认不出」且书文是 □ 的格，新包的字不再填（保护一直开，删除 GUJI_SWAP_NONCHAR_HOLD 开关）；登记账号的票不论票行级别按本人算。书文已有字的格字不动。
+- 换包干跑：保住 □ 的格（用户本人答过无字／非字／损坏、认不出）逐格核有没有开着的待审卡（读中心库 pending_live，u 空的卡按格址认），没卡的写 nonchar_keep_no_card_volNN.tsv；结果字段新增 nonchar_keep_no_card（读不到库为 None）、nonchar_keep_unrec（认不出类数），与 人裁无字_新包有字 一起供看板按册取数。
+- rekey-cells：旧格在账里先后被两个以上不同的 u 用过时单列「歧义」、不自动改（实例属于哪个 u 键分不出，会把一个字的刻例挂到另一个字上）；列号改键整表拒，页偏移表要 --allow-ambiguous-pages 人工点名页，且实例自带框对目标 u 行 IoU≥0.5、对现占用者 <0.5 才写，实例没有框只列单子不写。旧格只用过一个 u 的，先 advance 再 rekey 与先 rekey 再 advance 结果一样。
+- rekey-cells 局部改号表：新格可写「列:格」（列号也变）；改列号的行改键前按（册,u）核旧格与新格是同一个字格，读不到账或对不上整表拒绝。
+- rekey-cells 加按页列号偏移表（表头 册／页／列偏移，配 --shift-book）：把这些页上字形库本册每个实例的列号整体加偏移，逐格核旧格 u＝新格现行 u 且框 IoU≥0.5，同页任一格对不上整页不改并点名，缺省仍可 --dry-run。
+- rekey-cells 改列号核 u：旧格的 u 看账里全部历史行（旧格用过的 u 里有新格现行 u 即同一字格），不再只取最后一行；先 advance 再 rekey 与先 rekey 再 advance 结果一致（三国志 02:77 误报 8 处对不上）。
+- 对账真关硬闸：新关卡规则上线（0.8.208）前 pending-settle --apply 一律拒绝（settle_sync.CLOSE_RULE_LIVE，命令入口和 sync_workspace 各拒一次，只演练不受影响）；对账关卡 why 末尾记运行来源（工作流名＋run id 或主机名）。
+- 换包后「账与书文的号对不上」告警：每个错位页点名各类格数和修法，并给出 adopt-book-text 干跑命令。
+- land-web 第二道、cell_ref 认网页写法的页状态戳（web_sha，长戳的 @alt 列表被缩短）：缩短后同页恰好对上一个戳才算。（item_reframe --restamp-stale 的补列 u 集合条件随 --restamp-stale 本体留 0.8.208。）
+- 新增 `guji_manager/answerer.py`：作答者分类 own／internal／other（本人、内部写入者、其他）一个函数，换包无字保护取本人＋内部，关卡「两次认不出」只取本人（GM2 改调用），监控、导出护字、换包排除失效名单也用它；没见过的写法一律 other；全唐文 647 行（user-authorized/AGY）一定 other。swap.booktext._is_user_own_row 改调它。（GM3＋GM4，GM4 12-28 B 段）
+- 换包／land：夹注半格 □ 的待审首选字（字形库首位）也不写（fill_pending_blanks 漏口）：0.8.203 起 merge_chars 已按「夹注 □ 无依据不填」留 □，但其后的待审首选字回填仍会把字形库首位写进有开卡的夹注半格；现与前者一致，留 □、卡保持开着。
+- 换包「用户本人答过无字／非字／损坏的格，新包有字也不填」保护：只认用户本人（对着本人账号登记；内部写入者仅 human 级；认不出的写法不当本人），「跳过」不算；「认不出」类保 □ 单列（nonchar_keep 增「类」列，报告 nonchar_unrec）；删开关 GUJI_SWAP_NONCHAR_HOLD 移入已退役变量（设着就报错）。新增 `_is_user_own_row`，关卡「只数本人」可共用。（GM3＋GM4＋GM2）
+- MINOR（12-28，GM3）：参校覆盖登记按包指纹判（方案 ai-team domain/GM/GM3/参校登记/）：存包写 manifest `ref_cover`、标 main 写 `digests` 进指针，运行时 `collect._ref_state／_page_untrusted` 按页认（低参校页、底本不在登记 `packs[册].corp` 里的页从严），旧指针仍按标签核；每周 `ref_cover_selfcheck` 加指纹层，夜跑加 `REF_STATE_*_VOLS`。**注意**：`tests/conftest.py` 的 autouse fixture `_pack_label_from_registry` 全局把 `collect._ref_state` 置换成「旧路径」（不连线上），专测摘要的用例用 `collect._ref_state_real`；`test_text_change_audit` 清 `GIT_*` 并固定提交时间，修偶发红。
+- 参校登记新增 `hold` 标（书级或册级，如「待盲看」）：运行时带标一律从严，去标才认；不按书名写死。宋书登记现标「待盲看」，盲看错率出来后再去标。
+- 收单（collect-all）和 land-web 真写前加防呆（scripts/ref_guard.py）：真写只认 vX.Y.Z tag 或 tools/dianjiao/ai_hold/真写登记分支.txt 里登记的临时分支（现含 gm4-v204s），dev 等分支只许干跑；登记读不到按不许真写；核的是实际装的版本（collect-all 为工作流 ref，land-web 为 MANAGER_TAG）并核检出 HEAD。
+- 真写自报版本：每次导入中心库把 manager 版本（是否发布 tag、提交短号、分支、有无未提交改动、命令名、是否干跑）放进 imports.stats.mgr，失败只记日志不挡写库；gm4_monitor 新增 NONTAG_REAL_WRITES_24H／UNREPORTED_REAL_WRITES_24H。真写登记分支加第 5 列「同意出处」、到期日最长 30 天，旧四列行过渡期到 2027-01-11 仍认。
+
 ## [0.8.206] - 2026-12-28
 
 > 发版说明（GM2）：**只带数据，不带任何代码**——对 v0.8.205 的差异只有版本号、本节和 tools/dianjiao/ai_hold 下的名单。原因：v0.8.205 的 tag 里没有脉经 1–6 的收单暂停登记和全唐文 4 批暂缓（线上读 tag 里的表）。

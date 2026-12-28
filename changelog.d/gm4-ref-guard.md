@@ -1,1 +1,0 @@
-收单（collect-all）和 land-web 真写前加防呆（scripts/ref_guard.py）：真写只认 vX.Y.Z tag 或 tools/dianjiao/ai_hold/真写登记分支.txt 里登记的临时分支（现含 gm4-v204s），dev 等分支只许干跑；登记读不到按不许真写；核的是实际装的版本（collect-all 为工作流 ref，land-web 为 MANAGER_TAG）并核检出 HEAD。
