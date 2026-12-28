@@ -93,6 +93,41 @@ def no_card(ws: str, found: dict[str, list[dict]], *, cards_fn=None, nochar_fn=N
     return rows
 
 
+def write_tsv(path, ws: str, rows: list[dict]) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("ws\t册\tu\t格\t页\t旧字\n")
+        for r in rows:
+            f.write(f"{ws}\t{r['册']}\t{r['u']}\t{r['a']}\t{r['page']}\t{r['old']}\n")
+
+
+def gate(repo, ws: str, old: str, new: str, tsv=None) -> tuple[str | None, list[dict]]:
+    """退回／换包写完 book-text 提交后、推之前调：(拦截原因或 None, 无卡清单)。
+
+    有「有字→□ 且没开着的卡」的格就拦，读不到库也拦（不当通过）。一次性放行：``--waive blank_regress_waive=<理由> --ticket <号>``。
+    """
+    from .. import waive as _waive
+    found = find(ws, old, new, str(repo))
+    if not found:
+        return None, []
+    try:
+        rows = no_card(ws, found)
+    except Exception as e:  # noqa: BLE001
+        why = f"有字→□ 共 {sum(len(v) for v in found.values())} 格，读不到待审卡（{type(e).__name__}: {str(e)[:100]}），不能判，不当通过"
+        return (None if _waive.reason("blank_regress_waive") else why), []
+    if not rows:
+        return None, []
+    if tsv:
+        try:
+            write_tsv(tsv, ws, rows)
+        except OSError:
+            pass
+    if _waive.reason("blank_regress_waive"):
+        return None, rows
+    return (f"{len(rows)} 格从有字变成 □、又没有开着的待审卡（读者看到空字没处点），涉及 {len({r['册'] for r in rows})} 册；"
+            f"例：" + "；".join(f"{r['册']}册 u{r['u']} {r['a']}（旧「{r['old']}」）" for r in rows[:4])
+            + "。开卡清单见 blank_no_card.tsv；先补开卡再退／换，确要放行设 --waive blank_regress_waive=<理由> --ticket <号>"), rows
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ws", required=True)
@@ -110,10 +145,7 @@ def main(argv=None) -> int:
         return 2
     print(f"有字→□ 共 {n_all} 格（{len(found)} 册）；其中没有开着的卡 {len(rows)} 格")
     if a.tsv:
-        with open(a.tsv, "w", encoding="utf-8") as f:
-            f.write("ws\t册\tu\t格\t页\t旧字\n")
-            for r in rows:
-                f.write(f"{a.ws}\t{r['册']}\t{r['u']}\t{r['a']}\t{r['page']}\t{r['old']}\n")
+        write_tsv(a.tsv, a.ws, rows)
     return 1 if rows else 0
 
 
