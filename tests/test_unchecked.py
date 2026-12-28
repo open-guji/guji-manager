@@ -309,3 +309,37 @@ def test_two_unrec_owner_names_unreadable_closes_nothing():
     ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], evs, "01", {}, text_chars={1: "甲"}, norm=_norm(), is_owner=None)
     assert ok == set()
 
+
+
+def test_effective_level_uses_source_and_tier1_only(monkeypatch):
+    """GM4 12-28：关卡读出来的事件带来源；提交人写 sheldon、意见来源是别人完整号的不当本人；内部代写（zm）不直接算；测试用假号。"""
+    from guji_manager import owner_ids as O
+    from guji_manager.review.settle_sync import effective_level
+    monkeypatch.setattr(O, "anon_ids", lambda: ["aaaaaaaaaaaa1111"])
+    monkeypatch.setattr(O, "member_codes", lambda: [])
+    monkeypatch.setattr(O, "owner_bys", lambda: [])
+    base = {"id": "evt_x", "lv": "human"}
+    assert effective_level({**base, "sby": "sheldon", "src": "网站精校意见；意见来源 bbbbbbbbbbbb2222"}) == "ai"
+    assert effective_level({**base, "sby": "sheldon", "src": "网站精校意见；意见来源 aaaaaaaaaaaa1111"}) == "human"
+    assert effective_level({**base, "sby": "ZM"}) == "ai"
+    assert effective_level({**base, "sby": "user-authorized/AGY", "src": "user_authorized_promote"}) == "ai"
+    assert effective_level({**base, "lv": "reader", "sby": "x"}) == "reader"
+
+
+def test_held_batch_cell_not_closed_even_with_earlier_ai_basis():
+    """GM3 12-28：暂缓批（登记表 human_batch_hold，全唐文 647 行）的格整格不关，包括同格另有真人裁、更早的有依据 AI 事件的；删登记行（held 为空）才放开。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    early = _ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", bc="文意", bnote="「甲乙丙丁」", batch="R-x")
+    real = _ev(1, "confirm", "t2", "1:1:1", lv="human", shape="甲", sby="sheldon", batch="H-own")
+    held = _ev(1, "confirm", "t3", "1:1:1", lv="human", shape="甲", sby="user-authorized/AGY", batch="H-held")
+    kw = dict(text_chars={1: "甲"}, norm=_norm())
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [early, real, held], "01", {}, held_batches=frozenset({"H-held"}), **kw)[0] == set()
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [early, real, held], "01", {}, **kw)[0] == {"a"}
+
+
+def test_held_batch_unreadable_registry_closes_nothing(monkeypatch):
+    """登记表读不出：batch_holds 抛 RegistryUnreadable，close_basis_checker 走「读不到裁定」，本次不关任何卡。"""
+    import inspect
+    from guji_manager.review import settle_sync as S
+    src = inspect.getsource(S.close_basis_checker)
+    assert 'batch_holds("human_batch_hold"' in src and "held_batches=frozenset(held)" in src

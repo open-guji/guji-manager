@@ -816,9 +816,9 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 pnote = rest[10] if len(rest) > 10 else None
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
-                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "sby": rest[3] if len(rest) > 3 else None,
-                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source), **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
-                            **({"voter": str(vby).split(":", 1)[-1], "by": str(vby)} if vby else {}), **({"pick_ts": pick} if pick else {})})
+                out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "batch": batch, "sby": rest[3] if len(rest) > 3 else None,
+                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source), **({"nod": True} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                            **({"voter": str(vby).split(":", 1)[-1], "by": str(vby)} if vby else {}), **({"src": str(source)} if source else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
             note = derived.get(e["id"])
@@ -861,13 +861,14 @@ def _basis_fields(rest, plevel, source) -> dict:
 
 
 def effective_level(e: dict, is_owner=None) -> str:
-    """关卡口径的「生效级别」：库里写 human 的裁定，作答者归「其他」（别的会员、AI 代升人裁如全唐文 647 行 user-authorized／AGY、没见过的写法）按 ai；
-    本人和内部写入者（把用户点选转写成事件）照 human；reader 等其余级别照原样。作答者分类只用 ``answerer``（不另写一套）。"""
+    """关卡口径的「生效级别」：库里写 human 的裁定，只有作答者是**本人单独点过**的（answerer.own_tier==1，来源一并看）才按 human；
+    内部写入者（要追到用户原票才算，追得到时原票自己就是依据）、整页收下默认字（档 2）、别的会员、AI 代升人裁（全唐文 647 行）、没见过的写法都按 ai，
+    没有第二依据不算依据。reader 等其余级别照原样。作答者分类只用 ``answerer``（不另写一套）。"""
     lv = e.get("lv") or "human"
     if lv != "human":
         return lv
-    from ..answerer import is_own_or_internal
-    return "human" if is_own_or_internal(_answerer_row(e)) else "ai"
+    from ..answerer import own_tier
+    return "human" if own_tier(_answerer_row(e)) == 1 else "ai"
 
 
 def ai_second_basis(e: dict) -> str | None:
@@ -1220,16 +1221,17 @@ def _parse_t(t) -> float | None:
 
 def _answerer_row(e: dict) -> dict:
     """事件 → answerer.classify 要的行（submitted_by／by 原样带前缀，level 用事件级别）。"""
-    return {"submitted_by": e.get("sby"), "by": e.get("by") or e.get("voter"), "level": e.get("lv") or "human", "source": e.get("src")}
+    return {"id": e.get("id"), "submitted_by": e.get("sby"), "by": e.get("by") or e.get("voter"), "level": e.get("lv") or "human",
+            "source": e.get("src") or "", "extra": {"source": e.get("src") or ""}}
 
 
 def owner_pred():
     """``is_owner(event)->bool``：事件是不是用户**本人**答的，用统一的作答者分类 ``answerer.is_own``（GM3 d8d539de，gm4_monitor 同一个）。
     先探一次登记名单：读不到抛 OwnerIdsMissing，由调用方当「读不到裁定」处理（关卡一律不关，监控记 0 并告警）。"""
     from .. import owner_ids as O
-    from ..answerer import is_own
+    from ..answerer import own_tier
     O.owner_bys(), O.member_codes(), O.anon_ids()
-    return lambda e: is_own(_answerer_row(e))
+    return lambda e: own_tier(_answerer_row(e)) == 1
 
 
 def user_unrec_answers(events: list[dict], is_owner, gap_s: int = 3600) -> int:
@@ -1276,7 +1278,7 @@ def user_unrec_answers(events: list[dict], is_owner, gap_s: int = 3600) -> int:
 
 
 def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *, text_chars: dict | None = None, norm=None,
-                 stopped=frozenset(), is_owner=None) -> tuple[set, dict]:
+                 stopped=frozenset(), is_owner=None, held_batches=frozenset()) -> tuple[set, dict]:
     """哪些开卡「有合格依据」（关卡口径，GM3 12-28 四条）：以该格**最新**够格裁定（load_events 已滤掉 AI 只看图、夹注暂停期 AI、补记 landed_only）为准——
     - 停落名单／现字冻结命中（stopped 里的卡 id）：不关；
     - 最新是没给出字的票（认不出／切坏／残坏／空 confirm）：书文该格有字时不关（认不出：同一格**两次作答**才收，记「两次认不出，留原字」，
@@ -1294,6 +1296,8 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         if r["id"] in stopped:
             continue
         evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+        if held_batches and any(e.get("batch") in held_batches for e in evs):
+            continue        # 这格有暂缓批（登记表 human_batch_hold，如全唐文 647 行）的事件：整格不关，不落到更早的 AI 事件上去关，答复后删登记行就放开
         qual = [e for e in evs if effective_level(e, is_owner) != "ai" or ai_second_basis(e)]     # AI 级（含升人裁）没有第二依据的不算依据
         if not qual:
             continue
@@ -1416,7 +1420,9 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                     raise OSError("停落名单／现字冻结读不出")
                 stopped_all = set(stopped)
                 is_owner = owner_pred()          # 登记名单读不到会抛：按「读不到裁定」处理，本次一律不关
-                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner)
+                from ..account_registry import batch_holds
+                held = batch_holds("human_batch_hold", wsid)      # 账校准登记表读不出抛错，同样本次不关
+                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner, held_batches=frozenset(held))
                 by_u_all = {}
                 for e in events:
                     by_u_all.setdefault(int(e["u"]), []).append(e)
