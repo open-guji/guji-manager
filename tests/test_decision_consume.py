@@ -195,3 +195,40 @@ def test_tied_copies_do_not_supersede_each_other():
     # 旧账里被并列副本标过 superseded 的，算过时标记（audit --reset 重判）
     old = [{**r, "consumedVer": DC.SUPERSEDED} for r in rows]
     assert [b["id"] for b in DC.orphan_superseded(old, w)] == ["x", "x~q", "x~q~r"]
+
+
+def test_orphan_scan_reports_resets_and_skips_unreadable_vols(monkeypatch):
+    """12-28：孤儿 superseded 按册数；--reset 只撤读得全的册；读不全的册报 missing、不撤。"""
+    class Bk:
+        names = ["02", "03"]
+    rows = {"02": [{"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "實", "level": "human", "consumedVer": DC.SUPERSEDED},
+                   {"id": "b", "book": "02", "u": 2, "kind": "confirm", "value": "實", "level": "human", "consumedVer": DC.SUPERSEDED}]}
+    def vr(db, dc, ws, names, vol, **kw):
+        if vol == "03":
+            raise RuntimeError("读决定行中断")
+        return rows[vol]
+    monkeypatch.setattr(DC, "vol_rows", vr)
+    monkeypatch.setattr(DC, "_winners", lambda db, ws, r, names: DC.Winners({("02", 1): "a", ("02", 2): "b2"}))
+    from guji_manager import land_web as LW
+    monkeypatch.setattr(LW, "_d1", lambda: None)
+    monkeypatch.setattr(LW, "ws_of", lambda db, t: "wsX")
+    class Cl:
+        def __init__(self): self.reset = []
+        def reset_consumed(self, ws, ids): self.reset += ids; return len(ids)
+    c = Cl()
+    out = DC.orphan_scan("t", reset=True, book=Bk(), client=c)
+    assert out["orphans"] == 1 and out["ids"] == ["a"] and c.reset == ["a"] and out["reset"] == 1
+    assert list(out["missing"]) == ["03"]
+    c2 = Cl()
+    assert DC.orphan_scan("t", reset=False, book=Bk(), client=c2)["reset"] == 0 and c2.reset == []
+
+
+def test_orphan_superseded_tie_copies_ok_when_one_copy_carries_it():
+    """并列副本里还有一条没被标掉（承载这条决定）→ 其余副本标 superseded 不算孤儿；全被标掉才算。"""
+    w = DC.Winners({("02", 1): "x~q~r"})
+    w.ties = {("02", 1): ["x", "x~q"]}
+    mk = lambda i, v: {"id": i, "book": "02", "u": 1, "kind": "confirm", "value": "實", "consumedVer": v}
+    ok = [mk("x", DC.SUPERSEDED), mk("x~q", DC.SUPERSEDED), mk("x~q~r", "0.1.3")]
+    assert DC.orphan_superseded(ok, w) == []
+    allbad = [mk("x", DC.SUPERSEDED), mk("x~q", DC.SUPERSEDED), mk("x~q~r", DC.SUPERSEDED)]
+    assert [b["id"] for b in DC.orphan_superseded(allbad, w)] == ["x", "x~q", "x~q~r"]

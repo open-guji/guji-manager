@@ -14,7 +14,7 @@ from guji_manager.release_write_guard import wenyi_evidence_problem
 from guji_manager.swap import booktext as B
 
 CTX = {"L": "前文前文前", "R": "后文后文后"}
-GOOD_ROUTES = [{"char": "太", "conf": "high"}] * 2
+GOOD_ROUTES = [{"char": "太", "conf": "high", "model": "claude-sonnet-5-5"}, {"char": "太", "conf": "high", "model": "claude-opus-5-6"}]
 
 
 def _row(key="1:1:3:3", basis="wenyi_majority", basis_class=None, extra=None):
@@ -56,7 +56,7 @@ def test_launch_and_swap(why, row, unbacked, cur_blank, cur_char):
 
 @pytest.mark.parametrize("p,refused", [
     ({"basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": GOOD_ROUTES}, False),
-    ({"basis": "wenyi_2lu", "routes": GOOD_ROUTES}, True),                    # C 缺 model
+    ({"basis": "wenyi_2lu", "routes": [{"char": "太", "conf": "high"}] * 2}, True),                    # C 缺 model
     ({"basis": "wenyi_2lu", "model": "claude-sonnet-5-5"}, True),                             # C 缺 routes
     ({"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "routes": GOOD_ROUTES * 2, "votes": {"太": 3}}, False),
     ({"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "routes": GOOD_ROUTES * 2}, True),   # C 缺 votes

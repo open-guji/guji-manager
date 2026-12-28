@@ -1,5 +1,6 @@
 """条目写入层（ItemStore.add）默认拦「已有人答过又没写重开理由」的 ask_again 复审卡（GM2 12-27，0.8.199）。
 13 张实例：汉书 988g89tszv 36／51 册 12-25 用 pending add 开的 recheck+ask_again 卡，同格 12-24／12-23 已有用户人裁。"""
+import json
 import pytest
 
 from guji_manager.review import pending_items as P
@@ -242,3 +243,30 @@ def test_same_second_and_missing_ts(tmp_path):
     st._answered.clear()
     P.set_answer_source(lambda data, tid, ch, us: {x: {**ANSWERED, "ts": ""} for x in us})
     st._guard_reopen("8:6:20a", doc, 1516, None)                       # 缺时间：有理由就放
+
+
+def test_reopen_blocked_metric_row_and_failure_nonfatal():
+    from guji_manager.review import reopen_metrics as RM
+    got = []
+    RM.set_sink(got.append)
+    assert RM.write("988g89tszv", "36", {P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]})
+    assert RM.write("988g89tszv", "37", {P.BLOCKED_KEY: []})                 # 跑了但 0 张：也写
+    r = got[0]
+    assert r[:4] == ("988g89tszv", "36", "review", "reopen_blocked") and r[5] == 2 and r[7] == "pending-reconcile"
+    assert json.loads(r[9])["cells"] == ["8:6:20a", "9:1:1"] and got[1][5] == 0
+
+    def boom(_):
+        raise RuntimeError("D1 不通")
+    RM.set_sink(boom)
+    assert RM.write("988g89tszv", "36", {}) is False                         # 写失败只告警、不抛
+
+
+def test_swap_pending_counts_rows(monkeypatch):
+    from guji_manager.review import reopen_metrics as RM
+    from guji_manager.swap import pending_counts as PC
+    got = []
+    RM.set_sink(got.append)
+    PC.record("988g89tszv", "36", "before", 120)
+    PC.record("988g89tszv", "36", "after", None)                      # 没量到：记缺，不写 0
+    assert got[0][3] == "swap_pending_before" and got[0][5] == 120 and got[0][8] is None
+    assert got[1][3] == "swap_pending_after" and got[1][5] is None and got[1][8] == "缺"

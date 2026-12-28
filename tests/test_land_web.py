@@ -1,4 +1,5 @@
 """guji land-web 快道的纯函数（GM4 12-05）。"""
+import pytest
 from guji_manager import waive as _waive
 from guji_manager import land_web as L
 
@@ -1221,3 +1222,18 @@ def test_skeleton_state_goes_to_own_data_home_not_env_home(monkeypatch, tmp_path
     assert not shared.exists() or not any(shared.rglob(".central-state.json"))
     assert seen["home"] == str(root / "data-home")            # 子进程 guji db pull 也在专用目录里
     assert os.environ["GUJI_DATA_HOME"] == str(shared)          # 环境变量还原
+
+
+@pytest.mark.parametrize("val,rd,cur", [("日", "曰", "曰"), ("干", "千", "千"), ("戌", "戍", "戍"), ("天", "夭", "夭"), ("巳", "已", "已")])
+def test_human_u_follow_reading_all_mixed_groups(tmp_path, val, rd, cur):
+    """所有混用字组同一段：reading 是同组另一字就按读作落（12-27，GM3 溯源）；没有 reading 照旧按 value；reading 不在同组不采纳。"""
+    import json
+    d = tmp_path / "feedback" / "decisions"
+    d.mkdir(parents=True)
+    rows = [{"kind": "confirm", "level": "human", "value": val, "cell_key": "01:1:1:1", "u": 5, "ts": "2026-09-06", "extra": {"reading": rd}},
+            {"kind": "confirm", "level": "human", "value": val, "cell_key": "01:1:1:2", "u": 6, "ts": "2026-09-06"},
+            {"kind": "confirm", "level": "human", "value": val, "cell_key": "01:1:1:3", "u": 7, "ts": "2026-09-06", "extra": {"reading": "木"}}]
+    (d / "01.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": rd}, {"a": "1:1:2", "u": 6, "c": val}, {"a": "1:1:3", "u": 7, "c": val}]}]}]}
+    got = L.human_u_follow(tmp_path, "01", doc)
+    assert got["follow"] == {"1:1:1": rd, "1:1:2": val, "1:1:3": val} and got["diff"] == []

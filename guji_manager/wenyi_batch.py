@@ -41,6 +41,37 @@ def _prompt(n: int) -> str:
             '只输出 JSON 数组，每项 {"idx":编号,"char":"候选字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
 
 
+import re as _re
+
+#: 发给判字方的文本里不许出现的字段名／标签（只查提示词和每条的「编号、候选」，不查书文上下文 L／R——书文里正常出现的词不误伤）
+_LEAK = _re.compile(r"(?<![A-Za-z_])(?:ref|ref_coord|machine|lib_top|lib1|top)(?![A-Za-z_])|整理本|机器首选|机器字|参校字")
+
+
+def check_outbound(prompt: str, items) -> list[str]:
+    """拒发检查（GM4 12-27，0.8.200）：判字方只该看到「候选＋前后文」。提示词、编号或候选里出现 ref／machine／lib_top 这类字段名，
+    或「整理本」「机器首选」字样，就返回问题清单（含格号），调用方拒发。候选组里本来有的字（形近字）不算；L／R 书文不查。
+    ``items``：[(编号, {"cand","L","R",["vol","cell"]})]。"""
+    bad = []
+    m = _LEAK.search(prompt or "")
+    if m:
+        bad.append(f"提示词里有「{m.group(0)}」")
+    for k, o in items:
+        for part, v in (("编号", str(k)), ("候选", str(o.get("cand") or ""))):
+            m = _LEAK.search(v)
+            if m:
+                bad.append(f"{o.get('vol', '?')}:{o.get('cell', '?')} 的{part}里有「{m.group(0)}」")
+    return bad
+
+def _noref_cell(a, c: dict, prods) -> bool:
+    """这格在登记了的无参校页吗（ref_coverage.json）。没登记／过期／取不到书 id＝False，维持现状（不能为过闸而登记，也不因没登记换口径）。"""
+    from .collect import registered_no_ref_page
+    book = getattr(a, "ws", None) or getattr(a, "book_id", None) or c.get("book_id") or ""
+    cid = str(c["cell"])
+    if cid.count(":") == 2 and c.get("vol") is not None:      # 格号不带册：补上
+        cid = f"{c['vol']}:{cid}"
+    return registered_no_ref_page(book, cid)
+
+
 def _cell_cand(c: dict, default: str) -> str:
     """该格的候选字串：cells.json 里每格可带 cand（所属混用字组），缺省用 --cand。都没有＝不是形近组里的格，不判。"""
     return "".join(dict.fromkeys(c.get("cand") or default or ""))
@@ -193,6 +224,7 @@ class _NbrMask:
         self.db = None
         self._open: dict = {}
         self.fill: dict[str, set] | None = None          # 手工清单：{册: {u}}
+        self._aionly: dict[str, tuple] = {}
         self._auto: dict[str, set] = {}                  # 缺省清单按册缓存：{册: {要按 □ 的 u}}
         self.stat = {"邻格总数": 0, "卡开着": 0, "换成□": 0}
         if fill_list:
@@ -211,6 +243,63 @@ class _NbrMask:
                     self.fill.setdefault(vol, set()).add(int(r["u"]))
             if not any(self.fill.values()):
                 raise SystemExit(f"✗ 填字清单 {fill_list} 里没有（{book or '任何书'}）要按 □ 的格：确认 --fill-book 写对（书名同清单「书」列）")
+
+    def _ai_only(self, vol: str) -> tuple[set, set]:
+        """这册 AI 级 confirm 里「没有人裁、也没有已确认的读者票」的格：(u 集, 格号集)。无参校页的上下文闸里这样的邻格不算可信（GM2/GM4 12-28）。
+        读者票只有「已确认」（confirmed）的才算核过，没确认的读者票不抬高可信度；只有机器字加读者票的格不在这个集合里，按有没有开着的待审卡算。
+        只读登记页所在的册：每册、每个级别只读一遍，串行（先 ai、再 human、再 reader），读不到就报错，不当没有。"""
+        v = str(vol).lstrip("0") or "0"
+        if v in self._aionly:
+            return self._aionly[v]
+        from .decisions_client import DecisionsClient, book_spellings
+        dc = DecisionsClient()
+
+        def rows(level):
+            out, seen = [], set()
+            for sp in book_spellings(v):                      # 1／01／001 各读一遍（库里写法不一）
+                cur = 0
+                while True:
+                    page, nxt, more = dc.rows_page(self.ws, since_seq=cur, level=level, book=sp)
+                    for r in page:
+                        if r.get("id") not in seen:
+                            seen.add(r.get("id")); out.append(r)
+                    if not more:
+                        break
+                    if nxt <= cur:
+                        raise SystemExit(f"✗ 读 {self.ws} 册 {v} {level} 级裁定翻页不前进（{cur}）")
+                    cur = nxt
+            return out
+
+        def pick(rs, kinds=("confirm",), need_confirmed=False):
+            us, keys = set(), set()
+            for r in rs:
+                if kinds and r.get("kind") not in kinds:
+                    continue
+                if need_confirmed and not r.get("confirmed"):
+                    continue
+                if r.get("u") not in (None, ""):
+                    us.add(int(r["u"]))
+                if r.get("cell_key"):
+                    keys.add(str(r["cell_key"]))
+            return us, keys
+        au, ak = pick(rows("ai"))
+        hu, hk = pick(rows("human"))
+        ru, rk = pick(rows("reader"), kinds=None, need_confirmed=True)
+        self._aionly[v] = (au - hu - ru, ak - hk - rk)
+        return self._aionly[v]
+
+    def untrusted(self, vol: str, seq: list, i: int, w: int) -> set:
+        """窗口里（相对位置 j）不可信的邻格：开着待审卡的，加只有 AI 级落定没人核的。"""
+        nb = {j: seq[i + j] for j in range(-w, w + 1) if j and 0 <= i + j < len(seq)}
+        us = [x["u"] for x in nb.values() if x.get("u") is not None]
+        opn = self._open_us(vol, us) if us else set()
+        au, ak = self._ai_only(vol)
+        out = set()
+        for j, x in nb.items():
+            a = str(x.get("a") or "")
+            if x.get("u") in opn or x.get("u") in au or (a and (a in ak or any(k.endswith(":" + a) for k in ak if a.count(":") == 2))):
+                out.add(j)
+        return out
 
     def _db(self):
         if self.db is None:
@@ -375,7 +464,20 @@ def prep(a) -> int:
                 c["ref"], c["ref_src"] = streams.ref_of(_pid)
                 c["ref"] = c["ref"] or ""
                 nb = streams.neighbors(_pid)
-            if nb is not None:
+            if _pid is not None and _noref_cell(a, c, prods):
+                # 无参校页（登记的 no_ref／没登记的册页从严）：整理本字是坐标猜的，不是证据，不用；上下文可信度改看邻字是不是真字（ctx_doubt_noref）
+                c["ref"], c["ref_src"] = "", "no_ref_seg"
+                tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
+                if nbr_mask is None:
+                    raise SystemExit("✗ 登记的无参校页上 --no-nbr-mask 不生效（用户 12-27：安全检查不留临时关闭口）：去掉这个参数再跑；邻格要按开着的待审卡、AI 级没人核的判不可信，不能照旧把现字当上下文")
+                unt = nbr_mask.untrusted(v, seq, i, cand_gate.WIN_W)      # 开着卡的、只有 AI 级落定没人核的邻格不算可信（GM2 12-28）
+                cd = cand_gate.ctx_doubt_noref(tw, untrusted=unt)
+                c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"], c["ctx_n"], c["ctx_untrusted"] = cd["rate"], cd["bad"], True, cd["n"], sorted(unt)
+                if cd["hold"]:
+                    print(f"SKIP 不送判（退回待审，{cand_gate.CTX_DOUBT}）：", c["u"], c["cell"], "无参校页，邻字多为占位／待审", f"真字占比 {cd['rate']}", file=sys.stderr)
+                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.CTX_DOUBT, "kind": "no_ref_seg", "why": f"无参校页：邻字真字占比 {cd['rate']}（占位／待审位置 {cd['bad']}），上下文靠不住"})
+                    continue
+            elif nb is not None:
                 c["nbr"] = {str(k): v for k, v in nb.items()}
                 refs, n0 = streams.locate(_pid)
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
@@ -423,7 +525,11 @@ def prep(a) -> int:
     (d / "skipped.json").write_text(json.dumps(skipped, ensure_ascii=False, indent=0), encoding="utf-8")
     (d / "ctx.json").write_text(json.dumps(res, ensure_ascii=False, indent=0), encoding="utf-8")
     blk = lambda it: _prompt(a.width) + "\n".join(f"{k}\t候选:{o['cand']}\t{o['L']}【？】{o['R']}" for k, o in it)
-    idx = list(enumerate(res)); (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
+    idx = list(enumerate(res))
+    leak = check_outbound(_prompt(a.width), idx)
+    if leak:
+        raise SystemExit("✗ 发给判字方的文本里有机器首选／整理本类内容，拒发：" + "；".join(leak[:8]))
+    (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
     r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
     if nbr_mask:
         print(f"邻格按 □：窗口邻格 {nbr_mask.stat['邻格总数']}，卡开着 {nbr_mask.stat['卡开着']}，换成 □ {nbr_mask.stat['换成□']}（{'填字清单' if nbr_mask.fill is not None else '替代条件：卡开着且现字＝机器首选'}）；送判 {len(res)} 格", file=sys.stderr)
@@ -645,7 +751,7 @@ def finish(a) -> int:
         tsv.write_text("".join(f"{r['cell']}\t{r['ai']}\thigh\t文意两路\t{r['b']['char']}\t{r['b']['conf']}\n" for r in rel), encoding="utf-8")
         from . import ctx_ruling
         ns = argparse.Namespace(cells=str(tsv), products=a.products, fetch=a.fetch, label=None, jobs=4, batch=a.batch, subclass=a.subclass,
-                                model=a.model, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
+                                model=(a.model or (_rm[0] if _rm else None)), model_alias=_al, human_by=None, require_second=False, wenyi_2lu=True, coord=None, no_auto_coord=False,
                                 nochar=False, dry_run=not a.apply, workspace=a.workspace, ruling_dir=None)
         rc = ctx_ruling.cmd(ns)
         if rc:

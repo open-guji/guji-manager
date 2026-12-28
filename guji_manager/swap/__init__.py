@@ -505,7 +505,14 @@ def cmd_run(a) -> int:
         precheck(ws, state, text_id)                         # 每批之间再核一次账本与磁盘（磁盘不够先自动清）
         log = ws / "reports" / "_swap" / f"{chunk[0]}-{chunk[-1]}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
+        from . import pending_counts as _PC
+        chs = {b: chapter_of(b) for b in chunk}
+        for b in chunk:                                      # 换包前待审卡数（读不到记「缺」）
+            _PC.record(text_id, chs[b], "before", _PC.open_count(text_id, chs[b]))
         res = land_chunk(ws, chunk, text_id, mains, a.book_text, log, text_apply=not getattr(a, "no_text_apply", False))
+        for b in chunk:                                      # 换包后：对账完成（verified／fresh）才量，否则记「缺」
+            ok = res[b]["verdict"] in ("verified", "fresh")
+            _PC.record(text_id, chs[b], "after", _PC.open_count(text_id, chs[b]) if ok else None)
         for b in chunk:
             r = res[b]
             state["books"][b] = {"status": r["verdict"], "why": r["why"][:300], "main": mains.get(b)}

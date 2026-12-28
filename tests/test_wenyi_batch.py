@@ -323,3 +323,75 @@ def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
     assert M.main(argv) == 0
     t = out.read_text(encoding="utf-8")
     assert "先有过人裁" in t and "\t論\t" not in t
+def test_check_outbound_rejects_leaks_but_not_book_text():
+    """拒发检查（0.8.200）：候选或提示词里出现字段名／「整理本」「机器首选」必须拒；书文上下文里的同名词不误伤。"""
+    from guji_manager import wenyi_batch as W
+    ok = [(0, {"vol": "001", "cell": "3:4:5", "cand": "己已巳", "L": "按整理本", "R": "machine 之说"})]
+    assert W.check_outbound(W._prompt(5), ok) == []
+    bad = [(1, {"vol": "001", "cell": "3:4:6", "cand": "己已巳 machine=已", "L": "", "R": ""}),
+           (2, {"vol": "001", "cell": "3:4:7", "cand": "机器首选：已", "L": "", "R": ""})]
+    out = W.check_outbound(W._prompt(5), bad)
+    assert len(out) == 2 and "3:4:6" in out[0] and "3:4:7" in out[1]
+    assert W.check_outbound("请参考 lib_top 字", ok)
+
+
+
+def test_ctx_doubt_noref_and_registered_page():
+    """无参校页（登记 no_ref）不用「邻字和整理本相同率」（坐标猜的参校字会让它得 0.0），改看邻字是不是真字；没登记的维持现状（SGW 12-28）。"""
+    from guji_manager import cand_gate as G
+    from guji_manager.collect import registered_no_ref_page as R
+    real = {j: "天" for j in range(-6, 7) if j}
+    assert not G.ctx_doubt_noref(real)["hold"] and G.ctx_doubt_noref(real)["rate"] == 1.0
+    mostly_ph = {j: ("□" if abs(j) <= 4 else "天") for j in range(-6, 7) if j}
+    assert G.ctx_doubt_noref(mostly_ph)["hold"]                       # 邻字多为占位：照旧不送判
+    assert G.ctx_doubt_noref({1: "天", 2: "地"})["hold"]                # 可信邻字不足 4 个：拦（GM4 12-28）
+    # 登记页判定：全上古文 001 p4–33 无参校；p22 有；没登记的书维持现状
+    assert R("98y4ks162q", "001:10:3:5", today="2026-12-28") and R("98y4ks162q", "001:30:3:5", today="2026-12-28")
+    assert not R("98y4ks162q", "001:22:3:5", today="2026-12-28")
+    assert not R("zzzzzzzzzz", "001:10:3:5", today="2026-12-28")
+    assert not R("98y4ks162q", "001:10:3:5", today="2027-02-01")        # 过期：不当无参校（维持现状）
+    # 正常有整理本的页：用旧的 ctx_doubt，ref 对不上就拦
+    tw = {j: "天" for j in range(-6, 7) if j}
+    assert G.ctx_doubt(tw, ["地"] * 40, 20)["hold"]
+
+
+def test_ctx_doubt_noref_untrusted_neighbors():
+    """开着待审卡、只有 AI 级落定没人核的邻格一律不算可信（GM2 12-28）；可信邻字不足 4 个拦（GM4 12-28，页边 3 个全是 AI 字也拦）。"""
+    from guji_manager import cand_gate as G
+    real = {j: "天" for j in range(-6, 7) if j}
+    assert not G.ctx_doubt_noref(real)["hold"]
+    unt = {1, 2, 3, 4, 5, 6}                                 # 一半邻格不可信：真字占比 0.5 < 0.6
+    r = G.ctx_doubt_noref(real, untrusted=unt)
+    assert r["hold"] and r["rate"] == 0.5 and r["bad"] == [1, 2, 3, 4, 5, 6]
+    assert not G.ctx_doubt_noref(real, untrusted={1, 2})["hold"]      # 0.83 过线
+    few = {1: "天", 2: "地", 3: "人"}
+    assert G.ctx_doubt_noref(few)["hold"] and G.ctx_doubt_noref(few)["n"] == 3        # 页边只有 3 个邻字，全是真字也不够 4 个可信
+    edge = {j: "天" for j in range(1, 7)}
+    assert not G.ctx_doubt_noref(edge)["hold"] and G.ctx_doubt_noref(edge, untrusted={1, 2, 3})["hold"]   # 6 个邻字里 3 个不可信：只剩 3 个可信
+
+
+def test_ai_only_reader_votes(monkeypatch):
+    """读者票只有「已确认」才算核过；AI 级格只有未确认读者票仍不可信；只有机器字加读者票的格不进 AI 级集合，按有没有开着的待审卡算（GM4/GM2 12-28）。
+    只按册读，每册每级只读一遍。"""
+    from guji_manager import decisions_client as D
+    from guji_manager.wenyi_batch import _NbrMask
+    calls = []
+    data = {"ai": [{"id": "a1", "kind": "confirm", "u": 1, "book": "1", "cell_key": "1:1:1:1"},
+                   {"id": "a2", "kind": "confirm", "u": 2, "book": "1", "cell_key": "1:1:1:2"},
+                   {"id": "a3", "kind": "confirm", "u": 3, "book": "1", "cell_key": "1:1:1:3"}],
+            "human": [{"id": "h1", "kind": "confirm", "u": 3, "book": "1", "cell_key": "1:1:1:3"}],
+            "reader": [{"id": "r1", "kind": "confirm", "u": 1, "book": "1", "confirmed": False},
+                       {"id": "r2", "kind": "confirm", "u": 2, "book": "1", "confirmed": True},
+                       {"id": "r3", "kind": "confirm", "u": 9, "book": "1", "confirmed": False}]}
+
+    class FakeDC:
+        def rows_page(self, ws, *, since_seq=0, level=None, book=None, limit=0):
+            calls.append((level, book))
+            return (data[level] if book == "1" else []), 0, False
+    monkeypatch.setattr(D, "DecisionsClient", FakeDC)
+    m = _NbrMask("ws")
+    au, _ = m._ai_only("1")
+    assert au == {1}                         # u1：AI 级＋只有未确认读者票→不可信；u2：已确认读者票→可信；u3：人裁→可信；u9 只有机器字＋读者票→不在集合里
+    m._ai_only("01")
+    assert len([c for c in calls if c[0] == "ai" and c[1] == "1"]) == 1     # 同一册不重读
+

@@ -498,7 +498,7 @@ def cmd_apply(a) -> int:
         elif not _reviewed:
             raise SystemExit("✗ 真写要给 --only-cells <逐格清单.tsv（册\t格号）>，或这批已登已复核批（-w 给书的 workspace）：不许整批真写")
         from .release_write_guard import real_model_problem
-        _bad = real_model_problem(getattr(a, "model", None))
+        _bad = real_model_problem(getattr(a, "model", None), alias_ok=bool(getattr(a, "model_alias", False)))
         if _bad:
             raise SystemExit("✗ apply：" + _bad)
         first = first_apply_of(Path(a.ledger), a.bookid)
@@ -726,7 +726,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
     p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text"); p.add_argument("--ws", default=None); p.add_argument("--fill-list", dest="fill_list", default=None); p.add_argument("--fill-book", dest="fill_book", default=None); p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
-    p.add_argument("--batch"); p.add_argument("--model", default=None, help="apply：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认）"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
+    p.add_argument("--batch"); p.add_argument("--model", default=None, help="apply：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认）"); p.add_argument("--model-alias", dest="model_alias", action="store_true", help="apply：--model 写的是别名 sonnet／opus／haiku（完整型号未核实），记 model_alias"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
     p.add_argument("--expect-sha", dest="expect_sha"); p.add_argument("--max-cells", dest="max_cells", type=int); p.add_argument("--only-cells", dest="only_cells", help="apply：逐格清单（册<TAB>格号），真写只写清单内的格"); p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 

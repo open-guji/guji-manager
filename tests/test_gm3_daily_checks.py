@@ -191,3 +191,99 @@ def test_pending_no_reason_rows(monkeypatch):
     out = N.pending_no_reason_rows("2026-12-27T00:00:00Z", ["w1", "w2"])
     assert out[0]["value"] == 3 and out[0]["detail"]["by_vol"] == {"07": 2, "08": 1} and out[1]["value"] == 0
     assert not any("recheck" in c for c in calls)
+
+
+def test_ai_ow_held_rows(monkeypatch):
+    import sys
+    import gm3_metrics_nightly as N
+    class LW:
+        @staticmethod
+        def _d1(): return None
+        @staticmethod
+        def q(db, sql, params=()):
+            assert "script:ai-ow-held" in sql
+            return [{"n": 4 if params[0] == "w1" else 0}]
+    monkeypatch.setitem(sys.modules, "guji_manager.land_web", LW)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
+    out = N.ai_ow_held_rows("t", ["w1", "w2"])
+    assert [r["value"] for r in out] == [4, 0] and out[0]["tag"].endswith("AI_OW_HELD_N")
+
+
+def test_require_book_config_missing(tmp_path, monkeypatch):
+    import pytest
+    import gm3_metrics_nightly as N
+    monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": None)
+    with pytest.raises(RuntimeError, match="书配置目录缺失"):
+        N.require_book_config("w1", tmp_path)
+    (tmp_path / "d" / "books").mkdir(parents=True)
+    monkeypatch.setattr(N, "fetch_book_config", lambda ws, state, home="data-home": str(tmp_path / "d"))
+    with pytest.raises(RuntimeError, match="一个 yaml 都没有"):
+        N.require_book_config("w1", tmp_path)
+    (tmp_path / "d" / "books" / "1.yaml").write_text("x: 1")      # 只有 books/、没有 config/（脉经）也算拉到了
+    assert N.require_book_config("w1", tmp_path) == str(tmp_path / "d")
+
+
+def test_mixed_undecidable_and_reading():
+    import gm3_metrics_nightly as N
+    assert N.mixed_undecidable([{"extra": {}}], "己", "已") is True               # 混用字组、无 reading：判不了
+    assert N.mixed_undecidable([{"extra": {"reading": "已"}}], "己", "已") is False   # 有 reading：走 reading_same
+    assert N.mixed_undecidable([{"extra": {}}], "鎮", "鎭") is False                # 不在混用字组
+    assert N.mixed_undecidable([{"extra": {}}], "己", "己") is False
+    assert N.reading_same([{"extra": {"reading": "已"}}], "已") and not N.reading_same([{"extra": {"reading": "巳"}}], "已")
+
+
+def test_mixed_noreading_three_cells():
+    import gm3_metrics_nightly as N
+    def r(book, u, val, reading=None, ts="1"):
+        return {"book": book, "u": u, "kind": "confirm", "value": val, "ts": ts, "cell_key": f"{book}:1:1:1", "extra": {"reading": reading} if reading else {}}
+    rows = [r("036", 5314, "巳"), r("16", 18244, "巳"), r("16", 13114, "巳"),   # 值等于书文也算判不了（没有 reading）
+            r("16", 1, "巳", reading="己"), r("16", 2, "鎮"), r("16", 3, "巳", ts="1"), r("16", 3, "巳", reading="巳", ts="0")]
+    out = N.mixed_noreading(rows, lambda x: True)
+    assert [(c[0], c[1]) for c in out] == [("16", 13114), ("16", 18244), ("36", 5314)]
+
+
+def test_no_ref_seg_rows(tmp_path, monkeypatch):
+    import json, sys
+    import gm3_metrics_nightly as N
+    def ev(u, pl, ts="1"):
+        return {"book": "01", "u": u, "ts": ts, "extra": {"_ev": {"p": pl}}}
+    rows = [ev(1, {"group": "g", "gate": "[no_ref_seg] 缺参校", "gate_code": "no_ref_seg"}), ev(2, {"group": "g", "gate": "by_cell", "admit_ok": True}),
+            ev(3, {"group": "g", "admit_ok": True})]          # 3＝旧事件没有 gate 字段
+    (tmp_path / "w1.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    class LW:
+        @staticmethod
+        def _d1(): return None
+        @staticmethod
+        def ws_of(db, w): return w
+        @staticmethod
+        def open_cards(db, w, us): return {}
+        @staticmethod
+        def _vnorm(v): return str(v).lstrip("0")
+    monkeypatch.setitem(sys.modules, "guji_manager.land_web", LW)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
+    out = {r["tag"].split(".")[-1]: r["value"] for r in N.no_ref_seg_rows("w1", "t", tmp_path)}
+    assert out == {"NO_REF_SEG_GATED_N": 1, "NO_REF_SEG_NO_CARD_N": 1, "NO_REF_SEG_UNKNOWN_N": 1}
+
+
+def test_ref_cover_rows_expiry_labels_and_sig():
+    import gm3_metrics_nightly as N
+    import json
+    from pathlib import Path
+    import guji_manager
+    allreg = json.loads((Path(guji_manager.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]
+    reg = allreg["99k3i35yww"]["packs"]
+    same = lambda vol, ws=None: allreg[ws]["packs"][vol]["label"]               # 标签没变＝同一个包，不下载
+    rows = N.ref_cover_rows("t", "2027-01-24", main_label=same, pack_sig=lambda *a: 1 / 0)
+    b = {r["tag"].split(".")[-1]: r["value"] for r in rows if ".99k3i35yww." in r["tag"]}
+    assert b == {"REF_COVER_EXPIRED_VOLS_N": 0, "REF_COVER_SIG_MISMATCH_N": 0, "REF_COVER_UNVERIFIABLE_N": 0, "REF_COVER_EXPIRES_SOON_N": 1}
+    changed = lambda vol, ws=None: "new-label"                       # 换了包：下载算指纹；vol 1 对得上、其余对不上
+    sig = lambda ws, vol, label: allreg[ws]["packs"][vol]["sig"] if (ws == "99k3i35yww" and vol == "1") else "x"
+    b = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-01-01", max_fetch=10**6, main_label=changed, pack_sig=sig) if ".99k3i35yww." in r["tag"]}
+    assert b["REF_COVER_SIG_MISMATCH_N"] == 5 and b["REF_COVER_UNVERIFIABLE_N"] == 0
+    none = lambda vol, ws=None: None                                # 读不到 main 指针＝验不了，不并进对不上
+    b = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-01-01", main_label=none) if ".99k3i35yww." in r["tag"]}
+    assert b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] is None      # 一册都没验成＝缺数，不报 0
+    late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01", main_label=same) if ".99k3i35yww." in r["tag"]}
+    assert late["REF_COVER_EXPIRED_VOLS_N"] == 6 and late["REF_COVER_EXPIRES_SOON_N"] == 0

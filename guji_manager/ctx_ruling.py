@@ -76,7 +76,17 @@ def read_cells(path: Path) -> list[dict]:
     return rows
 
 
-def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subclass: str, model: str, seq0: int = 0,
+def _has_pack_sigs(book_id: str | None) -> bool:
+    """这本书在 ref_coverage.json 里登记了包指纹 packs（0.8.200）；读不出按有（严）。"""
+    import json
+    try:
+        d = json.loads((Path(__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+        return bool(((d.get("books") or {}).get(book_id or "") or {}).get("packs"))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def build_events(rows: list[dict], win: dict, *, products=None, skip_pack_check: bool = False, batch: str, subclass: str, model: str, seq0: int = 0,
                  ts: str | None = None, anchors: dict[str, dict] | None = None,
                  human_by: str | None = None, require_second: bool = False, wenyi_2lu: bool = False, policy: dict | None = None) -> tuple[list, list[str]]:
     """→ (事件, 提示)。取不到窗口的格不写。
@@ -123,6 +133,9 @@ def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subc
                     book_id = _ws_name()
                 except BaseException:  # noqa: BLE001 —— 取不到书 id＝不知道有没有参校本，按严
                     book_id = ""
+            if products is None and not skip_pack_check and not ref and _has_pack_sigs(book_id):
+                raise SystemExit("✗ build_events 没给 products（本机产物根），而这本书的参校覆盖登记带包指纹：没法核指纹。"
+                                 "给 products，或明确 skip_pack_check=True（只在不跑放行闸的单元调用里用）")
             why_gate = admit_gate(r["char"], r.get("machine") or "", ref or "", {"conf": r["conf"], "prompt_ver": PROMPT_VER, **second},
                                   ref_coord=r.get("ref_coord") or "", coord_agree=r.get("coord_agree"),
                                   no_ref_seg=bool(r.get("no_ref_seg")) or (not ref and no_ref_seg_cell(book_id, r["id"], products=products)))     # 无参校段（第 24 节）：参校覆盖审计登记 config/ref_coverage.json 给；行里的列只能加严；K 档：coord 数据由 --coord 给
@@ -133,7 +146,8 @@ def build_events(rows: list[dict], win: dict, *, products=None, batch: str, subc
                    "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right),
                                                          **({"src": w.src} if getattr(w, "src", None) else {})},
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other and why_gate is None,
-                   "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {}), **second}
+                   "gate": why_gate or "by_cell",
+                   **({"gate_code": "no_ref_seg"} if why_gate and why_gate.startswith("[no_ref_seg]") else {}), **({"machine": r["machine"]} if r.get("machine") else {}), **second}
         from . import prov as _prov      # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改）
         if human_by:
             _srcs, _by, _blind, _view = [_prov.src("human", None if other else r["char"], indep=True)], "human", False, "image"
@@ -284,6 +298,11 @@ def cmd(a) -> int:
     no_env_override("GUJI_NO_REF_SEG")      # 已取消（12-27）：无参校段由行里的 no_ref_seg 列／参校覆盖审计给
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    if not getattr(a, "human_by", None) and not getattr(a, "dry_run", False):       # 模型判的真写必须有真实模型名；缺 model 不再写出 model=None（GM4 12-27 余项）
+        from .release_write_guard import real_model_problem
+        _bad = real_model_problem(getattr(a, "model", None), alias_ok=bool(getattr(a, "model_alias", False)))
+        if _bad:
+            raise SystemExit("✗ ctx-ruling 真写：" + _bad + "（人判的给 --human-by）")
     rows = read_cells(Path(a.cells))
     if not rows:
         print("没有要写的行", file=sys.stderr)
@@ -360,6 +379,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--products", default=None, help="产物根（下有 <册>/seed_admit/、<册>/align_ref/）；--nochar 不用")
     p.add_argument("--batch", required=True, help="裁定批次名，如 llm-ctx-20261121-ZM-bycell")
     p.add_argument("--subclass", required=True, help="子类（管线只收 Z、N 与书级 vis_ruling_ctx_subclasses，如殿本 P,D、全唐文 A）")
+    p.add_argument("--model-alias", dest="model_alias", action="store_true", help="--model 写的是别名 sonnet／opus／haiku（完整型号未核实）")
     p.add_argument("--model", default=None, help="写进裁定的模型名（模型判的必须真实模型名，如 claude-sonnet-5-5，claude-session 等占位不认；人判的照填来路，如 user-quick-page）")
     p.add_argument("--human-by", default=None, metavar="人名",
                    help="这批字是人判的（快审页点选、人看图核）：记 actor=user、reviewer＝此人、payload.level=human、by＝此人。"

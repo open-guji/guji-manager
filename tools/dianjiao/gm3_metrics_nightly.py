@@ -112,21 +112,326 @@ def due_only(ws: str, vols: dict) -> tuple[dict, int]:
     return out, dropped
 
 
+def require_book_config(ws: str, state: Path) -> str:
+    """把该书书配置拉到 land 子进程自己的数据目录（state/land-home）并确认码位表读得到；读不到抛 RuntimeError。"""
+    cd = fetch_book_config(ws, state, "land-home")
+    if not cd or not Path(cd).is_dir():
+        raise RuntimeError(f"{ws}：书配置目录缺失（{cd}），码位表读不到，不继续算落地／用户裁定比对")
+    if not any(Path(cd).glob("config/*.yaml")) and not any(Path(cd).glob("books/*.yaml")):     # 有的书（脉经）只有 books/*.yaml、没有 config/，码位表本来就空，这是正常的；一个 yaml 都没有才是没拉到
+        raise RuntimeError(f"{ws}：书配置目录里一个 yaml 都没有（{cd}），没拉到，不继续算")
+    return cd
+
+
+def ai_blocked_rows(ws: str, ts: str, r: dict) -> list[dict]:
+    """GM2 0.8.198「AI 缺省不改书文现字」的实际影响（总管 12-28）：书文是真字、现行 AI 放行字和它不同、无人裁（compare 的 diff_* 类，不含已撤／错位／暂不落批）＝被挡下的格。
+    AI_OVERWRITE_BLOCKED_N＝被挡格数；AI_OVERWRITE_BLOCKED_NO_CARD_N＝其中同格没有开着的待审卡（应为 0：挡了就要挂卡，卡由 0.8.199 的 ai_ow_cards 开）。"""
+    from guji_manager import land_web as LW
+    cells = [(v, g) for v, o in (r.get("vols") or {}).items() for g in o.get("gaps", [])
+             if str(g.get("why", "")).startswith("diff_") and not str(g["why"]).endswith(("revoked", "held_batch", "pos_mismatch"))]
+    nocard = []
+    if cells:
+        db = LW._d1()
+        cards = LW.open_cards(db, r.get("ws") or ws, [g["u"] for _, g in cells])
+        nocard = [(v, g) for v, g in cells if (LW._vnorm(v), g["u"]) not in cards and (v, g["u"]) not in cards]
+    by = collections.Counter(v for v, _ in cells)
+    tot = max(sum(o.get("ai_cells", 0) for o in (r.get("vols") or {}).values()), 1)
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OVERWRITE_BLOCKED_N", len(cells), tot, "all", "count", {"by_vol": dict(by.most_common(30))}),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OVERWRITE_BLOCKED_NO_CARD_N", len(nocard), tot, "all", "count",
+                    {"cells": [[v, g["u"], g["cell_key"], g["ai"], g["text"]] for v, g in nocard[:100]]})]
+
+
+def _pack_sig(ws: str, vol: str, state: Path, label: str | None) -> str | None:
+    """现 main 包（label）里这册的页分类指纹：只下载这一册的包、只解 align_ref 到临时目录，算完删。读不到返回 None。需要产物库读权限（GUJI 数据令牌）。"""
+    import shutil
+    from guji_manager.datastore import packs as PK
+    from guji_manager.ref_cover import counts_from_products, sig_of
+    wsd = Path(state) / "ws" / ws
+    wsd.mkdir(parents=True, exist_ok=True)
+    (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    tmp = Path(tempfile.mkdtemp(prefix="refcov-"))
+    old = os.environ.get("GUJI_WORKSPACE")
+    try:
+        os.environ["GUJI_WORKSPACE"] = str(wsd)       # packs._ws_name() 按工作区目录的 .central.json 认工作区（只在这次调用里设）
+        PK.fetch_products(vol, tmp, label=label, force=True, steps=["align_ref"])
+        c = counts_from_products(tmp, vol)
+        return sig_of(c) if c else None
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+    finally:
+        if old is None:
+            os.environ.pop("GUJI_WORKSPACE", None)
+        else:
+            os.environ["GUJI_WORKSPACE"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ref_cover_rows(ts: str, today: str, state: Path | None = None, soon_days: int = 7, max_fetch: int = 12,
+                   main_label=None, pack_sig=None) -> list[dict]:
+    """参校覆盖登记（guji_manager/config/ref_coverage.json，指纹算法 ref_cover.py）按书四项（总管 12-28），不靠本机产物根：
+    先读 R2 的 main 指针标签（便宜），和登记里 packs[册].label 一样＝同一个包，指纹必然一样；标签变了才下载那一册的包算指纹（每晚最多 max_fetch 册，
+    超了的记验不了）。
+    REF_COVER_EXPIRED_VOLS_N＝登记已过期的册数（过期＝登记里的册全部）；REF_COVER_SIG_MISMATCH_N＝换了包且指纹对不上的册数；
+    REF_COVER_UNVERIFIABLE_N＝读不到 main 指针／包／对位数据的册数（单列，不并进对不上）；REF_COVER_EXPIRES_SOON_N＝离到期不足 7 天（1／0，detail 有天数）。
+    前两项大于 0 告警：这些册整理本为空的格会从严，多出待审。"""
+    from datetime import date
+    if main_label is None:
+        from guji_manager.datastore.packs import main_label as _ml
+        main_label = _ml
+    if pack_sig is None:
+        pack_sig = lambda ws, vol, label: _pack_sig(ws, vol, state or Path(tempfile.gettempdir()), label)  # noqa: E731
+    d = json.loads((Path(__import__("guji_manager").__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))
+    td = date.fromisoformat(today)
+    out, fetched = [], 0
+    for book, ent in (d.get("books") or {}).items():
+        packs = ent.get("packs") or {}
+        exp = str(ent.get("expires") or "")
+        days = (date.fromisoformat(exp) - td).days if exp else None
+        expired = days is not None and days < 0
+        mism, unver, changed = [], [], []
+        if not expired:
+            for vol, pk in packs.items():
+                cur, pname = None, vol
+                for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):       # 包按册名存，有的书是 001／01 写法，登记里是 1
+                    try:
+                        cur = main_label(cand, ws=book)
+                    except BaseException as e:  # noqa: BLE001
+                        if isinstance(e, KeyboardInterrupt):
+                            raise
+                        cur = None
+                    if cur:
+                        pname = cand
+                        break
+                if cur is None:
+                    unver.append(vol)
+                elif cur == pk.get("label"):
+                    continue
+                elif fetched >= max_fetch:
+                    unver.append(vol)
+                else:
+                    fetched += 1
+                    changed.append(vol)
+                    sg = pack_sig(book, pname, cur)
+                    if sg is None:
+                        unver.append(vol)
+                    elif sg != pk.get("sig"):
+                        mism.append(vol)
+        n = max(len(packs), 1)
+        R = lambda m, v, dt=None: gm._row(ts, f"BOOK.{book}.ALL.GM3L.{m}", v, n, "all", "count", dt or {})  # noqa: E731
+        out += [R("REF_COVER_EXPIRED_VOLS_N", len(packs) if expired else 0, {"expires": exp, "days_left": days}),
+                (R("REF_COVER_SIG_MISMATCH_N", len(mism), {"vols": mism[:60], "label_changed_vols": changed[:60]})
+                 if not (packs and not expired and len(unver) == len(packs))      # 一册都没验成（读不到 main 指针／包）：缺数，不报 0
+                 else R("REF_COVER_SIG_MISMATCH_N", None, {"nodata": True, "why": "没有一册验成"}) | {"quality": "MISSING"}),
+                R("REF_COVER_UNVERIFIABLE_N", len(unver), {"vols": unver[:60]}),
+                R("REF_COVER_EXPIRES_SOON_N", 1 if (days is not None and 0 <= days < soon_days) else 0, {"expires": exp, "days_left": days})]
+    return out
+
+
+def no_ref_seg_rows(ws: str, ts: str, state: Path) -> list[dict]:
+    """无参校段从严（manager 0eac87b5 起）的实际拦格数：ctx_ruling 事件 payload 的 gate_code="no_ref_seg"（gate 原因以「[no_ref_seg] 」开头）。
+    按格取最新一条带 ctx_ruling 载荷的事件：有 gate_code＝被拦；有 gate 字段但没 gate_code＝没被它拦；连 gate 字段都没有的旧事件＝未知（不算 0）。
+    NO_REF_SEG_GATED_N＝被拦格数；_NO_CARD_N＝其中同格没有开着的待审卡（应为 0）；_UNKNOWN_N＝旧事件格数（口径不可知）。"""
+    from guji_manager import land_web as LW
+    f = Path(state) / f"{ws}.jsonl"
+    latest: dict = {}
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        r = json.loads(ln)
+        e = gm._extra(r)
+        pl = e if ("gate" in e or "gate_code" in e or "admit_ok" in e) else (((e.get("_ev") or {}).get("p")) or {})
+        if not (isinstance(pl, dict) and (pl.get("group") or "gate" in pl or "admit_ok" in pl or "gate_code" in pl)):
+            continue
+        k = (str(r.get("book") or "").lstrip("0"), r.get("u"))
+        if r.get("u") is None:
+            continue
+        if k not in latest or str(r.get("ts", "")) > str(latest[k][0]):
+            latest[k] = (r.get("ts", ""), pl)
+    gated = [k for k, (_, pl) in latest.items() if pl.get("gate_code") == "no_ref_seg" or str(pl.get("gate") or "").startswith("[no_ref_seg]")]
+    unknown = sum(1 for _, (_, pl) in latest.items() if "gate" not in pl and "gate_code" not in pl)
+    nocard = []
+    if gated:
+        db = LW._d1()
+        wsid = LW.ws_of(db, ws)
+        cards = LW.open_cards(db, wsid, [u for _, u in gated])
+        nocard = [k for k in gated if k not in cards and (LW._vnorm(k[0]), k[1]) not in cards]
+    tot = max(len(latest), 1)
+    R = lambda m, v, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", v, tot, "all", "count", d or {})
+    return [R("NO_REF_SEG_GATED_N", len(gated), {"by_vol": dict(collections.Counter(k[0] for k in gated).most_common(30))}),
+            R("NO_REF_SEG_NO_CARD_N", len(nocard), {"cells": [[k[0], k[1]] for k in nocard[:100]]}),
+            R("NO_REF_SEG_UNKNOWN_N", unknown, {"note": "旧事件没有 gate 字段，口径不可知，不算 0"})]
+
+
 def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     """一本书的落地缺口／待落滞留＋用户裁定被盖（在子进程里跑，跑完进程退出、内存归还）。"""
     from guji_manager.decision_ai_gap import compare
+    # 落地比对要读书的码位表（config/codepoints.yaml、book_defaults、册 yaml），子进程用自己的 land-home：先拉进去；
+    # 读不到就报错进 failed，不能当「0 条码位」继续算（12-27 Ops 重跑：全唐文 USER_RULING_OVERRIDDEN_N 78 条多是 戶/戸 码位假报）
+    cfg = require_book_config(ws, Path(a.state_dir))
+    no_books = not any(Path(cfg).glob("books/*.yaml"))        # 册 yaml 没拉到：码位表缺各册那层，用户裁定被盖的比对会把 戶/戸 这类当成被改（12-27 全唐文 75 条假报）
     r = compare(ws, root=root, book_text_url=getattr(a, "book_text_url", None))
+    blocked = ai_blocked_rows(ws, ts, r)
+    try:
+        blocked += no_ref_seg_rows(ws, ts, Path(a.state_dir))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        blocked.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.NO_REF_SEG_GATED_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     r["vols"], r["excluded"] = due_only(r.get("ws") or ws, r.get("vols") or {})
     hold_file = getattr(a, "hold_file", None)
     pats = gm.load_hold_file(hold_file) if hold_file else []
-    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats)
+    out = gm.ai_gap_adapter({r.get("ws") or ws: r}, ts, now, hold_batches=pats) + blocked
     del r
     try:
-        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None))
+        out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None), cfg)
+        if no_books:
+            out[-2]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
+        out += mixed_noreading_rows(ws, ts, getattr(a, "state_dir", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
+        out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None), _ghost_tsv(a))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.BLANK_NO_CARD_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    return out
+
+
+BLANK = ("□", "〓", "▣")
+
+
+def _ghost_tsv(a) -> str | None:
+    """幽灵页名单在 ai-team 的位置：从 --out-dir（ai-team/domain/GM/GM3/metrics）往上推。"""
+    try:
+        t = Path(a.out_dir).resolve().parents[3] / "domain/GM/GM2/幽灵格-账里没有该u-1227/按页归属表.tsv"
+        return str(t) if t.exists() else None
+    except (AttributeError, IndexError):
+        return None
+
+
+def _ghost_pages_of(tsv: str | None):
+    """复用 tools/gm4_monitor.py 的 _ghost_pages()（GM4 的读法，不另写）；tsv 给了就改它的固定读口（执行机上 ai-team 克隆的位置不同）。读不到 None。"""
+    import importlib.util
+    try:
+        sp = importlib.util.spec_from_file_location("gm4_monitor_x", Path(__file__).resolve().parents[1] / "gm4_monitor.py")
+        m = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(m)
+        if tsv:
+            m.GHOST_PAGES_TSV = tsv
+        return m._ghost_pages()
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        return None
+
+
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None) -> list[dict]:
+    """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
+    缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
+    人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
+    幽灵格（u 不在现行账里，等整册换包）单列 BLANK_NO_CARD_GHOST_N，不进下面各数。拆两类：ai_has＝AI 有单字判断没落；ai_none＝其余（AI 没字；含人裁了字书文仍 □ 的）。
+    输出：BLANK_NO_CARD_N（存量，不告警）、_AI_HAS_N／_AI_NONE_N、BLANK_NO_CARD_NEW_N（比上次多出的格，应为 0，告警看它）。
+    上次的格集存 state/<ws>.blank_nocard.json。"""
+    from guji_manager import land_web as LW, decision_ai_gap as G
+    from guji_manager.decision_consume import Book
+    from guji_manager.decisions_client import DecisionsClient
+    db = LW._d1()
+    wsid = LW.ws_of(db, ws)
+    bk = Book(ws, wsid, db, root, book_text_url)
+    blanks, pages = {}, {}
+    for v in bk.names:
+        s_ = bk.stems.get(v)
+        f = bk.wt / LW.bt_dir(ws) / f"{s_}.char.json" if s_ else None
+        if not f or not f.exists():
+            continue
+        d = json.loads(f.read_text(encoding="utf-8"))
+        us = [c["u"] for pg in d.get("pages", []) for col in pg.get("columns", []) for c in col.get("cells", [])
+              if c.get("c") in BLANK and c.get("u") is not None]
+        if us:
+            blanks[v] = us
+            for pg in d.get("pages", []):
+                for col in pg.get("columns", []):
+                    for c in col.get("cells", []):
+                        if c.get("c") in BLANK and c.get("u") is not None:
+                            pages[(v, c["u"])] = str(pg.get("page"))
+    tot = sum(len(x) for x in blanks.values())
+    miss: dict[str, list] = {}
+    ghost_page: dict[str, list] = {}     # GM2 幽灵页（换包队，按页）里的格：GHOST_PAGE_N；和下面按 u 的幽灵格（GHOST_N）不是一回事
+    held: dict[str, list] = {}           # 停落名单（页、u）里的格：本来就暂不处理，单列 BLANK_NO_CARD_HELD_N，不进「该处理」
+    ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
+    cls = {"ai_has": 0, "ai_none": 0, "other": 0}
+    if blanks:
+        dc = DecisionsClient()
+        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS)
+                  if G.RV.human_like(r)}
+        aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
+        cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
+        try:
+            from guji_manager import land_stop            # 停落名单（页、u、换图待核、几何），同 GM4 的读法
+            stop_check = land_stop.check
+        except BaseException:  # noqa: BLE001
+            stop_check = lambda *x: False  # noqa: E731
+        ghost_pages = _ghost_pages_of(ghost_tsv)          # GM2 的幽灵页（换包队）名单，读法复用 gm4_monitor._ghost_pages()
+        live = LW.ledger_cells(db, wsid, list(blanks))        # 现行账里的 u；读不到账的册不进结果（不判幽灵）
+        for v, us in blanks.items():
+            for u in us:
+                if (v, u) in nochar or (LW._vnorm(v), u) in cards or (v, u) in cards:
+                    continue
+                if v in live and u not in live[v]:
+                    ghost.setdefault(v, []).append(u)
+                    continue
+                try:
+                    pg_i = int(str(pages.get((v, u), "")))
+                except ValueError:
+                    pg_i = None
+                if ghost_pages and pg_i is not None and (wsid, int(str(v).lstrip("0") or 0), pg_i) in ghost_pages:
+                    ghost_page.setdefault(v, []).append(u)
+                    continue
+                if stop_check(wsid, int(str(v).lstrip("0") or 0), pg_i, u):
+                    held.setdefault(v, []).append(u)
+                    continue
+                miss.setdefault(v, []).append(u)
+                cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
+    n = sum(len(x) for x in miss.values())
+    cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
+    new, base = 0, False
+    if state is not None:
+        pf = Path(state) / f"{ws}.blank_nocard.json"
+        base = not pf.exists()       # 第一次（没有上次格集）当基线：新增记缺数（detail.baseline），不报 0
+        if pf.exists():
+            try:
+                new = len(set(cur) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(cur), encoding="utf-8")
+    det = {"by_vol": {v: len(x) for v, x in miss.items()}, "blank_total": tot}
+    gn = sum(len(x) for x in ghost.values())
+    R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
+    return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_GHOST_PAGE_N", sum(len(x) for x in ghost_page.values()), {"by_vol": {v: len(x) for v, x in ghost_page.items()}, "list": "loaded" if _ghost_pages_of(ghost_tsv) is not None else "未排除"}),
+            R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
+            R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
+            (R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}}) if not base
+             else R("BLANK_NO_CARD_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
+
+
+def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
+    """AI_OW_HELD_N：pending_live 里 src=script:ai-ow-held 且 state=open 的卡数（AI 改现字被挡、已开复审卡；GM2 manager 0.8.199 起开卡）。"""
+    from guji_manager import land_web as LW
+    db = LW._d1()
+    out = []
+    for ws in ws_list or PENDING_WS:
+        n = LW.q(db, "SELECT count(*) AS n FROM pending_live WHERE ws = ? AND state = 'open' AND src = 'script:ai-ow-held'", [ws])[0]["n"]
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OW_HELD_N", int(n), max(int(n), 1), "all", "count", {}))
     return out
 
 
@@ -234,7 +539,77 @@ def reading_same(rows: list[dict], text: str) -> bool:
     return False
 
 
-def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[dict]:
+MIXED_GROUPS = ("己已巳", "日曰", "千干", "戍戌", "未末")      # 登记过的混用字组（只按文意判；用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字）
+
+
+def mixed_undecidable(rows: list[dict], human: str, text: str) -> bool:
+    """混用字组里的格、用户人裁的字和书文是同组不同字、且没有任何一条人裁带 extra.reading：判不了（不能当一致也不能当被盖）。"""
+    if not any(human in g and text in g and human != text for g in MIXED_GROUPS):
+        return False
+    return not any(dc._extra(x).get("reading") for x in rows)
+
+
+def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
+    """用户本人点过、字落在混用字组里、该格所有人裁行都没有 extra.reading 的格（本人最新一条 confirm 为准）：[册, u, 格号, 用户点的字]。
+    这种点选是刻形还是文意判不了，不管点的字和书文是否相同（相同可能只是巧合：用户点「巳」、书文「巳」、上下文却是「戊己」）。"""
+    grp = set("".join(MIXED_GROUPS))
+    by: dict = {}
+    for x in rows:
+        k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
+        if x.get("u") is not None:
+            by.setdefault(k, []).append(x)
+    out = []
+    for (b, u), rs in sorted(by.items(), key=lambda t: (t[0][0], t[0][1])):
+        cf = [x for x in rs if x.get("kind") == "confirm" and x.get("value") and is_owner(x)]
+        if not cf:
+            continue
+        last = max(cf, key=lambda x: str(x.get("ts")))
+        if len(str(last["value"])) == 1 and last["value"] in grp and not any(dc._extra(x).get("reading") for x in rs):
+            out.append([b, u, last.get("cell_key"), last["value"]])
+    return out
+
+
+def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[dict]:
+    """USER_MIXED_NO_READING_N：混用字组里用户本人的点选没有 reading（判不了刻形还是文意）。存量，只减不增；不告警。"""
+    from guji_manager.decision_ai_gap import human_tier
+    from guji_manager.decisions_client import DecisionsClient
+    from guji_manager.human_prov import ANON_ALLOW
+    client = DecisionsClient()
+    rows = pull_human_all(client, ws, sleep_s=0.3)
+    seq, more = 0, True
+    while more:                                       # 读者级票里本人的号也算（is_real_human）
+        rs, seq2, more = client.rows_page(ws, since_seq=seq, level="reader")
+        rows += rs
+        seq = max(seq, seq2)
+    own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
+    cells = mixed_noreading(rows, own)
+    new, base = 0, False             # 比上次多出的格；第一次没有上次格集＝基线，不报 0
+    keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
+    if state is not None:
+        pf = Path(state) / f"{ws}.mixed_noreading.json"
+        base = not pf.exists()
+        if pf.exists():
+            try:
+                new = len(set(keys) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(keys), encoding="utf-8")
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", len(cells), max(len(cells), 1), "all", "count",
+                    {"cells": cells[:200], "by_book": dict(collections.Counter(c[0] for c in cells))}),
+            (gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", new, max(len(cells), 1), "all", "count", {}) if not base
+             else gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_NEW_N", None, 0, "all", "count", {"baseline": True}) | {"quality": "MISSING"})]
+
+
+def norm_same(cfg: str, vol: str, a: str, b: str) -> bool:
+    """用夜跑自己拉到的书配置（码位表）核两个字是否码位归一同字。不靠 decision_consume 的 same()：那里读不到表时静默退成字面比（12-27 Ops 上 83 格假报）。"""
+    try:
+        from guji_manager.charnorm import codepoints_of, load_norm
+        return bool(load_norm(None, codepoints_of(cfg, vol)).same(a, b))
+    except BaseException:  # noqa: BLE001
+        return False
+
+
+def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str | None = None) -> list[dict]:
     """USER_RULING_OVERRIDDEN_N（目标 0）：用户本人的最新裁定与书文现字不一致，且不是码位归一、不是 u 换格错位、同格没有更晚的别的会员票压过。
     census 每格取最新一条人裁（含 reader 已确认票），gaps 里 tier==本人 的才算；why 分类进 detail（later_ai＝被更晚的 AI 盖了；other＝书文被别的路径改了）。"""
     from guji_manager.decision_ai_gap import human_census, human_tier
@@ -254,12 +629,18 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
                 hrows[k].append(x)
             if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
                 later.setdefault(k, []).append(str(x.get("ts")))
+    undecided: list = []
     for v, g in cells:
         k = (str(v).lstrip("0"), g["u"])
         if str(g["why"]).endswith("pos_mismatch"):
             skipped["pos_mismatch"] += 1
         elif (str(v).lstrip("0"), str(g["u"])) in known:
             skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif cfg and norm_same(cfg, v, g["human"], g["text"]):
+            skipped["码位归一同字（夜跑自己用书配置核）"] += 1
+        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"]):
+            skipped["混用字刻形人裁、没有 reading（判不了，单列）"] += 1
+            undecided.append([v, g["u"], g["cell_key"], g["human"], g["text"]])
         elif reading_same(hrows.get(k, []), g["text"]):
             skipped["reading（文意字）与书文同字"] += 1
         elif any(t > str(g["ts"]) for t in later.get(k, [])):
@@ -270,7 +651,8 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None) -> list[d
     for _, g in real:
         by[g["why"]] = by.get(g["why"], 0) + 1
     ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "skipped": dict(skipped), "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"]] for v, g in real[:50]]}
+    det = {"by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100], "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
+           "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in real[:200]]}
     return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
             gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
 
@@ -287,13 +669,16 @@ def carve_for(specs: list[str], ws: str) -> str | None:
     return None
 
 
-def fetch_book_config(ws: str, state: Path) -> str | None:
+CONFIG_WARN: dict[str, str] = {}      # 书配置只拉到一部分的书（不算失败，但要让人看见）
+
+
+def fetch_book_config(ws: str, state: Path, home: str = "data-home") -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
     # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
-    os.environ["GUJI_DATA_HOME"] = str(state / "data-home")
+    os.environ["GUJI_DATA_HOME"] = str(state / home)
     import shutil
-    stf = state / "data-home" / "main" / ws / ".central-state.json"
+    stf = state / home / "main" / ws / ".central-state.json"
     try:
         if stf.is_file() and json.loads(stf.read_text(encoding="utf-8")).get("land_web_skeleton"):   # 别的步骤（land-web 骨架）把基线清空过：这个目录只是只读缓存，删了重拉
             shutil.rmtree(stf.parent, ignore_errors=True)
@@ -304,7 +689,15 @@ def fetch_book_config(ws: str, state: Path) -> str | None:
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     # 进程内调 manager 的只读拉取（不依赖 PATH 里有 guji：systemd 环境里没有，12-22 10:30Z 首次定时因此失败）
     from guji_manager.cli_db import only_workspace
-    only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
+    try:
+        only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml", "books/"])
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ != "MaterializeError":
+            raise
+        # 中心库里个别 books/<册>.yaml 登记的 sha 和内容对不上（12-27 全唐文 books/121–123 等 5 个）：整批拉不下来。
+        # 退一步只拉 config/ 两个文件，不让一本书整个夜跑失败；坏的册 yaml 记进 CONFIG_WARN（RUN_STATUS.detail.warn），交库的负责人修。
+        CONFIG_WARN[ws] = f"books/ 还原后 sha 不符，只拉了 config/（{str(e)[:160]}）"
+        only_workspace("pull", wsd, ["config/book_defaults.yaml", "config/codepoints.yaml"])
     home = Path(os.environ["GUJI_DATA_HOME"])
     d = home / "main" / ws
     return str(d) if d.is_dir() else None
@@ -370,7 +763,14 @@ def run(a, client=None) -> int:
         try:
             rows_out += land_rows(a, ts, now, failed)
             try:
+                rows_out += ref_cover_rows(ts, la_date(now), state)
+            except BaseException as e:  # noqa: BLE001
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                failed["ref_cover"] = f"{type(e).__name__}: {e}"[:300]
+            try:
                 rows_out += pending_no_reason_rows(ts)
+                rows_out += ai_ow_held_rows(ts)
             except BaseException as e:  # noqa: BLE001
                 if isinstance(e, KeyboardInterrupt):
                     raise
@@ -399,7 +799,7 @@ def run(a, client=None) -> int:
     ok = not failed
     status = {"ts": ts, "tag": "FLEET.ALL.ALL.GM3L.RUN_STATUS", "value": 1 if ok else 0, "n": len(a.ws),
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
-              "detail": {"failed": failed, "pulled": pulled, "rows": len(rows_out)}}
+              "detail": {"failed": failed, "warn": CONFIG_WARN, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
     if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
         try:
@@ -408,11 +808,20 @@ def run(a, client=None) -> int:
         except Exception:
             pass
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in [status] + rows_out), encoding="utf-8")
+    # 退出码和文件对得上：每次都写一份 <日期>.last-run.json（退出码、失败原因、本次写到哪个文件）；
+    # 同日已有成功文件时失败行另存 .failed.jsonl，当天主文件仍是 RUN_STATUS=1，这时看这份就知道退出 1 的原因
+    try:
+        (out_dir / f"{la_date(now)}.last-run.json").write_text(json.dumps(
+            {"ts": ts, "exit": 0 if ok else 1, "file": path.name, "failed": failed, "warn": CONFIG_WARN, "rows": len(rows_out)}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
     print(f"{'✓' if ok else '✗'} {path}：{len(rows_out)} 行；失败 {failed or '无'}", file=sys.stderr)
     return 0 if ok else 1
 
 
 def main(argv=None) -> int:
+    os.environ.setdefault("GUJI_ACTOR", "GM3-metrics")        # 查库请求的 x-guji-src 带线名（GM4 12-28）；夜跑只读，没有 --apply／写库调用
+    os.environ.setdefault("GUJI_SRC", "gm3_metrics_nightly")
     if argv is None:
         argv = sys.argv[1:]
     if "--land-child" in argv:   # 子进程：只算一本书的落地类指标

@@ -42,6 +42,23 @@ def iter_valid_human(data: Path, vol: str, exclude_ids=frozenset()):
                 yield r
 
 
+_MIXED: list | None = None
+
+
+def _same_mixed_group(a: str, b: str) -> bool:
+    """a、b 是不是同一混用字组（cv 登记，己已巳、日曰、千干、戌戍、土士、天夭…）。读不到登记时退回己已巳。"""
+    global _MIXED
+    if _MIXED is None:
+        try:
+            from ._cv import wenyi_groups
+            _MIXED = [set(c) for c in wenyi_groups().values()]
+        except Exception as e:  # noqa: BLE001
+            import sys
+            print(f"⚠ 读不到 cv 混用字组登记（{type(e).__name__}: {e}），reading 暂只认己已巳，其它混用组按 value 落——请查 cv 版本", file=sys.stderr)
+            return a in "己已巳" and b in "己已巳"       # 不缓存，下一次再试
+    return any(a in c and b in c for c in _MIXED)
+
+
 def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=frozenset()) -> dict:
     """中心库定字人裁按 u 跟到 book-text 现格（u 不随切分变；``load_human`` 按格号读，改过切分的旧格读不到）。
     每个 u 取最新一条人裁（level=human 的 confirm，或三位册段文件里被会员确认的网站票，值是单字）。
@@ -62,8 +79,8 @@ def human_u_follow(data: Path, vol: str, char_doc: dict, same=None, exclude_ids=
                 continue
             ck = f"{vol}:{str(r.get('cell_key') or '').split(':', 1)[-1]}"
             rd = (r.get("extra") or {}).get("reading")
-            if v in "己已巳" and isinstance(rd, str) and len(rd) == 1 and rd in "己已巳":
-                v = rd       # 老事件「看着像 X、读作 Y」两栏：Y 才是人按上下文定的字（同 cv human_chars 口径）
+            if isinstance(rd, str) and len(rd) == 1 and rd != v and _same_mixed_group(v, rd):
+                v = rd       # 所有混用字组同一段（12-27 由只认己已巳推广）；老事件「看着像 X、读作 Y」两栏：Y 才是人按上下文定的字（同 cv human_chars 口径）
             u, ts = r.get("u"), str(r.get("ts") or "")
             if isinstance(u, int) and u > 0:
                 if u not in best or ts >= best[u][0]:

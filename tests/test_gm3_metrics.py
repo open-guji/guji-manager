@@ -219,3 +219,15 @@ def test_cand_string_is_split_into_chars():
     out = M.release_quality("w", rows, None, TS)
     oc = [r for r in out if r["tag"].endswith("RELEASE_OUT_OF_CAND_RATE") and r["window"] == "all"]
     assert oc and oc[0]["value"] == 0.0
+
+
+def test_wenyi_evidence():
+    import gm3_metrics as g
+    def ev(u, ex, v="木"):
+        return {"kind": "confirm", "level": "ai", "u": u, "value": v, "ts": "2026-12-27T00:00:00Z", "extra": ex}
+    rows = [ev(1, {"basis": "wenyi_2lu"}), ev(2, {"basis": "wenyi_majority", "votes": {"木": 3}}),
+            ev(3, {"basis": "wenyi_majority", "votes": {"木": 2, "本": 1}}),
+            ev(4, {"basis": "wenyi_2lu", "routes": [{"char": "木", "conf": "high"}, {"char": "木", "conf": "mid"}]}),
+            ev(5, {"basis": "wenyi_mixed"}), ev(6, {"basis": "wenyi_majority", "votes": {"木": 3}, "model": "m"})]
+    out = {r["tag"].split(".")[-1]: r["value"] for r in g.wenyi_evidence("w", rows, "t")}
+    assert out == {"WENYI_EVIDENCE_MISSING_N": 1, "WENYI_COUNTER_N": 2, "WENYI_VOTES_NO_MODEL_N": 1}

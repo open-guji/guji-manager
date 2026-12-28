@@ -23,7 +23,7 @@ def test_write_by_cell(tmp_path, capsys):
     _pkg(tmp_path / "p")
     cells = tmp_path / "c.tsv"
     cells.write_text("格号\t字\t把握\t依据\n001:1:1:2\t曰\t\t文意\n001:1:1:4\t大\thigh\n001:9:9:9\t乙\n", encoding="utf-8")
-    a = NS(workspace=None, cells=str(cells), products=str(tmp_path / "p"), batch="bycell", subclass="P", model="m",
+    a = NS(workspace=None, cells=str(cells), products=str(tmp_path / "p"), batch="bycell", subclass="P", model="claude-sonnet-5-5",
            ruling_dir=str(tmp_path / "fb" / "rulings"), fetch=False, label=None, jobs=1, dry_run=False)
     assert CR.cmd(a) == 0
     err = capsys.readouterr().err
@@ -67,7 +67,7 @@ def test_rejected_version_reports_clearly(tmp_path, capsys, monkeypatch):
             e.payload["prompt_ver"] = "ctx-m9"
         return evs, notes
     monkeypatch.setattr(CR, "build_events", bad)
-    a = NS(workspace=None, cells=str(cells), products=str(tmp_path / "p"), batch="bycell", subclass="P", model="m",
+    a = NS(workspace=None, cells=str(cells), products=str(tmp_path / "p"), batch="bycell", subclass="P", model="claude-sonnet-5-5",
            ruling_dir=str(tmp_path / "fb" / "rulings"), fetch=False, label=None, jobs=1, dry_run=True)
     assert CR.cmd(a) == 2
     assert "seed_admit 不认" in capsys.readouterr().err
@@ -85,7 +85,7 @@ def test_build_events_with_anchor():
     from guji_manager import ctx_ruling as CR
     rows = [{"id": "vol21:1:2:3", "char": "曰", "conf": "high", "why": ""}]
     win = {"vol21:1:2:3": ("甲", "乙", "曰")}
-    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m",
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="claude-sonnet-5-5",
                              anchors={"vol21:1:2:3": {"cells_sha": "S+P", "ref": "曰"}})
     assert evs[0].payload["cells_sha"] == "S+P" and evs[0].payload["ref"] == "曰"
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
@@ -99,7 +99,7 @@ def test_build_events_model_writes_level_ai():
     win = {"vol21:1:2:3": ("甲", "乙", "曰")}
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
     assert evs[0].actor == "model" and evs[0].payload["level"] == "ai" and evs[0].payload["by"] == "m"
-    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m", human_by="sheldon")
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="claude-sonnet-5-5", human_by="sheldon")
     assert evs[0].actor == "user" and evs[0].payload["level"] == "human" and evs[0].payload["by"] == "sheldon"
 
 
@@ -150,7 +150,7 @@ def test_require_second(tmp_path):
     win = {"001:1:1:2": ("甲", "丙犬", "曰")}
     evs, notes = CR.build_events(CR.read_cells(f), win, batch="b", subclass="P", model="m")
     assert evs[0].payload["admit_ok"] and any("只有一路" in n for n in notes)       # 缺省照旧写，只提示
-    evs, _ = CR.build_events(CR.read_cells(f), win, batch="b", subclass="P", model="m", require_second=True)
+    evs, _ = CR.build_events(CR.read_cells(f), win, batch="b", subclass="P", model="claude-sonnet-5-5", require_second=True)
     assert not evs[0].payload["admit_ok"] and "缺第二路" in evs[0].payload["gate"]
 
 
@@ -210,8 +210,23 @@ def test_no_ref_seg_blocked_cell_still_written_not_admitted(monkeypatch):
             {"id": "001:10:2:4", "char": "甲", "conf": "high", "why": "", "machine": "甲"},    # 无参校页、AI＝机器首选（E1′）
             {"id": "001:23:2:3", "char": "甲", "conf": "high", "why": "", "machine": ""}]      # 有参校页（但整理本空）：老规矩 ref_gap 高置信放
     win = {r["id"]: ("甲", "乙", "") for r in rows}
-    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m", skip_pack_check=True)
     assert len(evs) == 3                                              # 三格都写了事件，没有丢
     assert evs[0].payload["admit_ok"] is False and "无参校段" in evs[0].payload["gate"]
+    assert evs[0].payload["gate_code"] == "no_ref_seg" and "gate_code" not in evs[1].payload   # 固定原因码，每晚指标按它数
     assert evs[1].payload["admit_ok"] is True
     assert evs[2].payload["admit_ok"] is True
+
+
+def test_build_events_without_products_needs_explicit_skip(monkeypatch):
+    import pytest
+    """登记带包指纹的书：build_events 没给 products 又没写 skip_pack_check=True，要报错，不悄悄跳过（GM4 12-27）。"""
+    from guji_manager import ctx_ruling as CR
+    import guji_manager.datastore.packs as PK
+    monkeypatch.setattr(PK, "_ws_name", lambda: "98y4ks162q")
+    rows = [{"id": "001:10:2:3", "char": "甲", "conf": "high", "why": "", "machine": "甲"}]
+    win = {"001:10:2:3": ("甲", "乙", "")}
+    with pytest.raises(SystemExit, match="skip_pack_check"):
+        CR.build_events(rows, win, batch="b", subclass="P", model="m")
+    evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m", skip_pack_check=True)
+    assert len(evs) == 1

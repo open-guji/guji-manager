@@ -13,16 +13,21 @@ from guji_manager.wenyi_batch import confirm_payload
 def test_real_model_problem(model, alias, ok):
     assert (real_model_problem(model, alias_ok=alias) is None) is ok
 
+def _r(m1=None, m2=None, **kw):
+    mk = lambda c, m: {"char": "己", "conf": "high", **({"model": m} if m else {}), **kw}  # noqa: E731
+    return [mk(0, m1), mk(1, m2)]
+
+
 def _p(**kw):
-    p = {"basis": "wenyi_2lu", "routes": [{"char": "己", "conf": "high"}, {"char": "己", "conf": "high"}]}
+    p = {"basis": "wenyi_2lu", "routes": _r("claude-sonnet-5-5", "claude-opus-5-6")}
     p.update(kw); return p
 
 @pytest.mark.parametrize("p,ok", [
     (_p(model="claude-sonnet-5-5"), True),
-    (_p(), False),
-    (_p(model="claude-session"), False),
-    (_p(model="sonnet"), False),
-    (_p(model="sonnet", model_alias=True), True),
+    (_p(routes=_r(), model="claude-sonnet-5-5"), False),                      # 两路没写各自模型＝同一个模型，不放
+    (_p(model="claude-session", routes=_r("claude-session", "claude-opus-5-6")), False),
+    (_p(routes=_r("sonnet", "opus")), False),
+    (_p(routes=_r("sonnet", "opus"), model_alias=True), True),
     (_p(routes=[{"char": "己", "conf": "high", "model": "sonnet", "model_alias": True}, {"char": "己", "conf": "high", "model": "opus", "model_alias": True}]), True),
     (_p(routes=[{"char": "己", "conf": "high", "model": "sonnet"}, {"char": "己", "conf": "high", "model": "opus"}]), False),
     (_p(model="claude-sonnet-5-5", routes=[{"char": "己", "conf": "high"}, {"char": "己", "conf": "high", "model": "claude-session"}]), False),
@@ -58,3 +63,23 @@ def test_majority_event_basis_class_matches_guard():
     tr_low = [{"char": "己", "conf": "low"}] * 3
     ev = build_event(row, "己", {"己": 3}, batch="b", seq=2, source_rev=None, release=True, trials=tr_low, model="claude-sonnet-5-5")
     assert "basis_class" not in (getattr(ev, "p", None) or getattr(ev, "payload", None))
+
+
+def test_same_model_routes_are_one_route():
+    from guji_manager.release_write_guard import wenyi_evidence_problem as w
+    def p(m1, m2, **k):
+        return {"basis": "wenyi_2lu", "routes": [{"char": "己", "conf": "high", "model": m1}, {"char": "己", "conf": "high", "model": m2}], **k}
+    assert "同一个模型" in w(p("claude-sonnet-5-5", "claude-sonnet-5-5"), "己")
+    assert "同一个模型" in w(p("sonnet", "claude-sonnet-5-5", model_alias=True), "己")
+    assert w(p("claude-sonnet-5-5", "claude-opus-5-6"), "己") is None
+    assert w(p("claude-opus-5-5", "claude-opus-5-6"), "己") is None        # 同系不同版本算两个
+
+
+def test_ctx_ruling_apply_requires_real_model():
+    import argparse, pytest
+    from guji_manager import ctx_ruling
+    base = dict(nochar=False, products="/x", workspace=None, cells="/nonexistent", human_by=None, dry_run=False, no_auto_coord=True)
+    for m, alias in ((None, False), ("claude-session", False), ("sonnet", False)):
+        with pytest.raises(SystemExit) as e:
+            ctx_ruling.cmd(argparse.Namespace(model=m, model_alias=alias, **base))
+        assert "ctx-ruling 真写" in str(e.value)
