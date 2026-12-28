@@ -36,6 +36,8 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
+    "blank_held": ("GM4L", "BLANK_HELD_NO_CARD"),
+    "blank_ghost": ("GM4L", "BLANK_GHOST_NO_CARD"),
     "text_vs_latest_human": ("GM4L", "TEXT_VS_LATEST_HUMAN_CELLS"),
     "anon_human_unlanded": ("GM4L", "ANON_HUMAN_UNLANDED"),
     "superseded_orphan": ("GM4L", "SUPERSEDED_ORPHAN"),
@@ -657,7 +659,7 @@ def reopen_blocked(max_age_h=36):
 BLANK_DUMP = None   # 列表＝逐格记下（ws,册,u,格号,类别）：卡／幽灵页／停落／主数；给对数用，缺省不记
 
 
-def blank_no_card(bt, ws_list=None):
+def blank_no_card(bt, ws_list=None, main_row=True):
     """书文现字是 □／〓／私用区占位、却没有开着待审卡的格数（12-27，GM2 定口径）。按 书＋册＋u（册号按数字比）找开着的卡；没有 u 的格按格号找。
     主数＝没卡、不在停落名单、不在 225 页换包队的格；停落的、换包队的单列给数，不计入主数。225 页队按页（格号第一段）单列：
     那些页的格在账里没有 u，按 u 数会整个漏掉。汉书未上站册不在 book-text，不在这里。读不到换包队名单时 ghost_excluded=None＝『未排除』。"""
@@ -723,6 +725,12 @@ def blank_no_card(bt, ws_list=None):
                 if BLANK_DUMP is not None:
                     BLANK_DUMP.append((ws, stem, u, a, "主数"))
                 by_vol[stem] += 1
+        if not main_row:
+            # 读者点不到的空字：停落名单格、换包队幽灵页上的格（没有卡也没有 u）；主数以 GM3 夜跑的 BLANK_NO_CARD_N 为准（12-28 下线我们这条）
+            for nm, v in (("blank_held", held), ("blank_ghost", ghost_n if ghost is not None else None)):
+                emit(nm, v, "cells", dim={"ws": ws, "blank_total": total}, n=total, total=total, warn=0,
+                     query="书文是 □/〓/占位、没开卡、读者点不到的格数（停落名单／225 页换包队）；该降到 0，归 GM2")
+            continue
         emit("blank_no_card", main, "cells",
              dim={"ws": ws, "blank_total": total, "with_open_card": with_card, "held_no_card": held,
                   "ghost_excluded": ghost_n if ghost is not None else None, "ghost_list": "loaded" if ghost is not None else "未排除", "unreadable_vols": bad_vols,
@@ -840,7 +848,8 @@ def main():
         text_vs_latest_human(a.book_text)
         superseded_orphans(a.book_text)
         ballot_landed_no_event(a.book_text)
-        # blank_no_card（GM4L.BLANK_NO_CARD）12-28 下线：以 GM3 夜跑的 GM3L.BLANK_NO_CARD_* 为准（逐格对过：汉书差 2 格、其余书我多出的全是用户已判无字的格）；函数保留供对数
+        blank_no_card(a.book_text, main_row=False)
+        # blank_no_card 主数（GM4L.BLANK_NO_CARD）12-28 下线：以 GM3 夜跑的 GM3L.BLANK_NO_CARD_* 为准（逐格对过：汉书差 2 格、其余书我多出的全是用户已判无字的格）；函数保留供对数
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
