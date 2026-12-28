@@ -70,10 +70,50 @@ def _from_dist() -> dict | None:
     return out
 
 
+def _command_table() -> tuple[set[str], dict[str, set[str]]]:
+    """(顶层子命令名, {命令: 它确有的子命令名})。只来自本包的命令注册表（COMMANDS／PASSTHROUGH／EXTRA）和各命令自己的 argparse，
+    不是用户输入；取不到就是空表（命令名记「?」）。"""
+    import argparse
+    tops: set[str] = set()
+    subs: dict[str, set[str]] = {}
+    try:
+        from . import commands, cli
+        from .steps import PASSTHROUGH
+        tops |= set(commands.COMMANDS) | set(PASSTHROUGH) | set(cli.EXTRA) | {"version", "check"}
+        ap = argparse.ArgumentParser(prog="guji", add_help=False)
+        sp = ap.add_subparsers(dest="command")
+        seen = set()
+        for add_parser, _ in commands.COMMANDS.values():
+            if add_parser not in seen:
+                try:
+                    add_parser(sp)
+                except Exception:  # noqa: BLE001
+                    pass
+                seen.add(add_parser)
+        for name, parser in sp.choices.items():
+            for act in getattr(parser, "_actions", []):
+                if isinstance(act, argparse._SubParsersAction):
+                    subs.setdefault(name, set()).update(act.choices)
+                elif not act.option_strings and act.choices:         # 第一个带 choices 的位置参数（如 db 的 action：push／pull…）
+                    subs.setdefault(name, set()).update(str(c) for c in act.choices)
+    except Exception as e:  # noqa: BLE001
+        _log.warning("ver_report 命令表取不到（只记日志）：%s", type(e).__name__)
+    return tops, subs
+
+
+def command_name(argv: list[str], table: tuple[set[str], dict[str, set[str]]] | None = None) -> str:
+    """命令名白名单：第一个词只认 guji 顶层子命令，第二个词只在该命令确有这个子命令时才记；认不出记第一个词或「?」，参数值一律不记。"""
+    tops, subs = table if table is not None else _command_table()
+    words = [a for a in argv if not a.startswith("-")]
+    if not words or words[0] not in tops:
+        return "?"
+    if len(words) > 1 and words[1] in subs.get(words[0], set()):
+        return f"{words[0]} {words[1]}"
+    return words[0]
+
+
 def _cmd_words() -> str:
-    """命令名：argv 里前两个纯字母词（guji db push → 'db push'），不带路径、参数值。"""
-    ws = [a for a in sys.argv[1:4] if re.fullmatch(r"[A-Za-z][A-Za-z_-]*", a)]
-    return " ".join(ws[:2])
+    return command_name(sys.argv[1:])
 
 
 def info(cmd: str | None = None, dry: bool | None = None) -> dict:
