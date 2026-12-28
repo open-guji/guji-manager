@@ -1284,3 +1284,11 @@ def test_cell_file_prov_dict_alone_is_not_a_credential_and_human_ref_column(tmp_
     import pytest
     with pytest.raises(SystemExit, match="human_ref"):
         L._read_cells(str(f))
+
+
+def test_cell_file_human_rows_carry_artifact_link_from_prov():
+    """出处里只有点选页链接（没有 cmsg_／GUJI-／cg_）：写进 payload.artifact，写入闸 human_origin 认链接。"""
+    base = {"_vol": "23", "u": 3, "char": "己", "_cf_level": "human", "_cf_src": "sheldon-cluster-click", "_bt_a": "1:1:1", "_cf_batch": "H-t"}
+    rows = L.cell_event_rows([{**base, "prov": "点选页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}, {**base, "u": 4, "prov": "整簇 cg_995ejelvk0_8b8a20b932cf60_q1 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
+    assert rows[0]["payload"].get("artifact") == "https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"
+    assert "artifact" not in rows[1]["payload"] and rows[1]["payload"]["cluster"].startswith("cg_")
