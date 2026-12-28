@@ -41,3 +41,10 @@ def test_stale_books_center_unreadable_does_not_block(tmp_path, monkeypatch):
         raise RuntimeError("no token")
     monkeypatch.setattr(packs, "_client", boom)
     assert R.stale_books(tmp_path, "ws1") == []
+
+
+def test_stroke_moves_not_tracked():
+    """笔画归属表是切分管线重算的中间产物，不进库、不算没推的改动（12-28）。"""
+    from guji_manager.datastore import scope
+    assert scope.classify("corpus/stroke_moves/06.jsonl") is None
+    assert scope.classify("corpus/other/06.jsonl") == "corpus_files"

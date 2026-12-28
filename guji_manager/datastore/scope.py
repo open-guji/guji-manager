@@ -129,6 +129,8 @@ EXCLUDE_GLOBS = (
     "*consumed_bak_*/*", "*.gitkeep", "*/.gitkeep",
     "*.write.lock",                    # 人裁写锁（feedback/lock.py）：进程间互斥用的空文件，不是数据
     "corpus/*/columns.jsonl",          # 殿本 daizhige 的逐列结构，40 MB，`convert` 可重生成（git 里也不收）
+    "corpus/stroke_moves/*",           # 笔画归属表：切分管线收尾由模型重算的中间产物（cv ops/stroke_moves_gen），中心库从没有过、包里也没有；
+                                       # 不算「没推的改动」，副本里留着只当同机缓存（12-28，晋书／宋书／全唐文执行机副本一直报没推）
 )
 
 #: 字形库里逐行镜像的表：文件名 → 表
