@@ -8,22 +8,18 @@ import land_web_loop as L  # noqa: E402
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def _window_on(monkeypatch):
-    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；这里测开着时的判法
-
-
 
 def test_skip_vols_parse():
     assert L.skip_vols("995ejelvk0:060;96mid1ogzk:38,28") == {"995ejelvk0": ["060"], "96mid1ogzk": ["38", "28"]}
     assert L.skip_vols("") == {}
 
 
-def test_gate_windows(monkeypatch):
+def test_gate_locks(monkeypatch):
+    """只剩写库锁（固定分钟窗口 12-28 已删）：殿本、全唐文看锁文件，别的书不设闸。"""
     t = dt.datetime(2026, 12, 5, 20, 47, tzinfo=dt.timezone.utc)
-    assert L.gate("96mid1ogzk", t)                       # ZM 写库窗口
-    assert L.gate("995ejelvk0", t.replace(minute=50))    # QTW 窗口
-    assert L.gate("988g3f0wsu", t) == ""                 # 史記不设窗
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": ("状态：锁定", ""))
+    assert L.gate("96mid1ogzk", t) and L.gate("995ejelvk0", t.replace(minute=50))      # 持锁：跳过
+    assert L.gate("988g3f0wsu", t) == ""                 # 史記没有锁文件，不设闸
     monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": ("状态：已解锁", ""))
     assert L.gate("96mid1ogzk", t.replace(minute=30)) == ""
     monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="96mid1ogzk": (None, "x"))
@@ -100,10 +96,10 @@ def test_settle_after_only_when_events(monkeypatch):
 
 
 def test_settle_after_regates(monkeypatch):
-    monkeypatch.setattr(L, "gate", lambda b, now=None: "写库窗口 :47")
+    monkeypatch.setattr(L, "gate", lambda b, now=None: "写库锁：锁定")
     monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("不该跑")))
     r = L.settle_after("96mid1ogzk", {"rc": 0, "events": 2})
-    assert r["status"] == "skip" and "写库窗口" in r["msg"]
+    assert r["status"] == "skip" and "写库锁" in r["msg"]
 
 
 def test_sweep_after_only_after_ok_round_and_never_raises(monkeypatch):

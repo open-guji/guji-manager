@@ -25,7 +25,6 @@
   "textid.py": 1,
   "uid/audit.py": 5,
   "uid/checku_report.py": 2,
-  "write_lock.py": 2,
-  "write_window.py": 2
+  "write_lock.py": 2
  }
 }

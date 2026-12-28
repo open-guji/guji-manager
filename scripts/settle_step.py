@@ -83,19 +83,6 @@ def report(results: list[tuple[str, str, str]]) -> None:
                 f.write(f"|{ws}|{'❌ ' if st == 'fail' else ''}{st}|{msg[:200].replace('|', '/')}|\n")
 
 
-def wait_out_window(ws: str, max_wait: float = 25 * 60, now=None, sleep=time.sleep) -> float:
-    """收单总在整点前后结束，正撞全唐文 :45–:05 窗口（12-07 对账每轮被跳过）：先等窗口过去再对账，最多等 ``max_wait`` 秒。返回等了几秒。"""
-    from guji_manager.write_window import WS_BOOK, in_window
-    book = WS_BOOK.get(ws)
-    if not book:
-        return 0.0
-    now = now or (lambda: dt.datetime.now(dt.timezone.utc))
-    t0 = time.time()
-    while in_window(now().minute, book) and time.time() - t0 < max_wait:
-        sleep(20)
-    return time.time() - t0
-
-
 def book_ids(ws: str, d: Path) -> set[str]:
     """工作区能被 ``--only`` 认出的名字：中心库工作区 id，和目录名 ``<书ID>-<书名>`` 的书 ID。
     collect-all 按书 ID 传 ``--only``，殿本（siku-zongmu）、北行（beixing-guben）工作区 id 不是书 ID，
@@ -125,10 +112,6 @@ def main(argv=None) -> int:
         if a.refresh_only:
             results.append((ws or str(d), "ok", "只刷看板（--refresh-only），没做对账"))
             continue
-        if not a.dry_run:
-            waited = wait_out_window(ws)
-            if waited >= 1:
-                print(f"[settle-step] {ws}: 在写库窗口内，等了 {waited:.0f} 秒", flush=True)
         st, msg = settle_one(d, a.dry_run)
         print(f"[settle-step] {ws or d}: {st} {msg}", flush=True)
         results.append((ws or str(d), st, msg))
