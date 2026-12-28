@@ -1,0 +1,137 @@
+"""换包暂缓解除前提自查（GM2 12-28，总管同意；设计 ai-team domain/GM/GM2/性质模型-P3-1228/换包暂缓解除条件检查-设计.md）。
+
+``lift_preconditions(text_id, vol, ws)`` → 缺的条件（空表＝齐）。读不到证据一律当缺（fail-closed）。
+1 真跑过 guji exclusion-lift --write：记录文件在、生成不过 MAX_AGE_H 小时、名单 sha 与现名单相同、带事件日志位置；
+  名单为空而排除表有 figure 行＝没读到事件日志，算缺（不拿空名单放行）。
+2 cv 含 exclusion-lift：能 import 出 register_provider，且 cv 版本不低于 config/hold_lift.json 的 min_cv。
+3 对拍误放 0（不许绕）：tools/dianjiao/换包解除对拍.tsv 该书最新一行误放=0，且绑定的 cv／manager 版本等于当前版本。
+4 排除名单里没有 u 的项（本册）：登记表机制 exclusion_nou_checked 有该书该册的行（书线带逐格理由；可按册放行）。
+5 manager 版本不低于 config/hold_lift.json 的 min_manager（gm3-fill-pending-jiazhu 随发版上线时填）。
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+CONFIG = Path(__file__).resolve().parent.parent / "config" / "hold_lift.json"
+PAIRS = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "换包解除对拍.tsv"
+MAX_AGE_H = 24
+
+
+def _cfg() -> dict:
+    try:
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _ver(v) -> tuple:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(v or ""))
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def _manager_ver() -> str:
+    try:
+        from .. import __version__
+        return str(__version__).split("-")[0]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _cv_ver() -> str:
+    try:
+        import open_guji_cv
+        return str(getattr(open_guji_cv, "__version__", "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _vol_of(cell_id: str) -> int | None:
+    m = re.match(r"(?:v2:)?(?:vol)?(\d+):", str(cell_id))
+    return int(m.group(1)) if m else None
+
+
+def _c1_c4(vol: str, ws: str, now: datetime) -> tuple[list[str], list[str]]:
+    miss1, miss4 = [], []
+    try:
+        from .._cv import default_path
+        from ..feedback.exclusion_lift import lift_path
+        import hashlib
+        ex = Path(default_path())
+        lf = lift_path(ex)
+        doc = json.loads(lf.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        return [f"①没有排除失效名单记录（{type(e).__name__}）：换包前先跑 guji exclusion-lift --write"], []
+    try:
+        made = datetime.strptime(doc.get("made_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if (now - made).total_seconds() > MAX_AGE_H * 3600:
+            miss1.append(f"①排除失效名单生成于 {doc.get('made_at')}，已超 {MAX_AGE_H} 小时：重跑 guji exclusion-lift --write")
+    except ValueError:
+        miss1.append("①排除失效名单没有生成时间：重跑 guji exclusion-lift --write")
+    cur = hashlib.sha256(ex.read_bytes()).hexdigest() if ex.exists() else ""
+    if doc.get("exclusions_sha256") != cur:
+        miss1.append("①排除名单在生成失效名单后又变了（sha 不同）：重跑 guji exclusion-lift --write")
+    if not doc.get("events_root"):
+        miss1.append("①失效名单没记事件日志位置（旧格式）：重跑 guji exclusion-lift --write")
+    if not doc.get("cells") and int(doc.get("figure_rows") or 0) > 0:
+        miss1.append("①失效名单为空而排除表有 figure 行：多半没读到事件日志，不拿空名单放行；查事件目录后重跑")
+    try:
+        want = int(vol)
+        nou = [c["id"] for c in doc.get("cells") or [] if c.get("u") is None and _vol_of(c.get("id")) == want]
+    except ValueError:
+        nou = []
+    if nou:
+        try:
+            from .. import account_registry as AR
+            ok = any(d.get("机制") == "exclusion_nou_checked" and ws in {x for x in d.get("ws", "").split(",") if x}
+                     and want in {int(x) for x in re.findall(r"\d+", d.get("覆盖对象", ""))} and d.get("原因", "").strip()
+                     for d in AR.mechanisms())
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            miss4.append(f"④本册排除名单有 {len(nou)} 项没有 u（例 {nou[:3]}）：书线逐格核过后在账校准登记表登记机制 exclusion_nou_checked（ws、册、原因写逐格理由）")
+    return miss1, miss4
+
+
+def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, now: datetime | None = None,
+                       pairs: Path | None = None, cfg: dict | None = None) -> list[str]:
+    now = now or datetime.now(timezone.utc)
+    cfg = cfg if cfg is not None else _cfg()
+    miss: list[str] = []
+    m1, m4 = _c1_c4(vol, text_id, now)
+    miss += m1
+    # 2
+    try:
+        from open_guji_cv.clustering import exclusion_lift as _x
+        if not hasattr(_x, "register_provider"):
+            raise ImportError("没有 register_provider")
+        need = _ver(cfg.get("min_cv"))
+        if need and _ver(_cv_ver()) < need:
+            miss.append(f"②cv 版本 {_cv_ver() or '未知'} 低于 {cfg.get('min_cv')}（含 gm3/exclusion-lift 的版本）")
+    except Exception as e:  # noqa: BLE001
+        miss.append(f"②换包用的 cv 里没有 exclusion-lift（{type(e).__name__}）：换用含 gm3/exclusion-lift 的 cv")
+    # 3
+    mv, cv = _manager_ver(), _cv_ver()
+    last = None
+    try:
+        with open(pairs or PAIRS, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f, delimiter="\t"):
+                if r.get("书") == text_id and (not r.get("册") or r["册"] in ("*", vol, str(vol).lstrip("0"))):
+                    last = r
+    except OSError:
+        last = None
+    if last is None:
+        miss.append("③没有本书的对拍记录（tools/dianjiao/换包解除对拍.tsv）：「补执行机心跳」线跑对拍后登记；不许绕")
+    elif str(last.get("误放", "")).strip() != "0":
+        miss.append(f"③对拍误放 {last.get('误放')!r} 不是 0：不许绕")
+    elif (last.get("cv版本"), last.get("manager版本")) != (cv, mv):
+        miss.append(f"③对拍绑定的版本（cv {last.get('cv版本')}／manager {last.get('manager版本')}）不是当前（cv {cv or '未知'}／manager {mv or '未知'}）：版本换了要重跑对拍；不许绕")
+    miss += m4
+    # 5
+    need5 = _ver(cfg.get("min_manager"))
+    if need5 and _ver(mv) < need5:
+        miss.append(f"⑤manager {mv or '未知'} 低于 {cfg.get('min_manager')}（gm3-fill-pending-jiazhu 随发版上线的版本）")
+    return miss

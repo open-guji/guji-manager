@@ -45,7 +45,14 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
             u = u_out.get(k)
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
     made = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        from .._cv import feedback_root
+        ev_root = str(feedback_root())
+    except Exception:  # noqa: BLE001
+        ev_root = ""
     return {"schema": SCHEMA, "made_at": made,
+            "events_root": ev_root,                                            # 事件日志位置（换包自查：空名单而排除表有 figure 行＝没读到事件日志）
+            "figure_rows": sum(1 for r in ex.values() if r.get("reason") == "figure"),
             "exclusions_sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "",
             "cells": sorted(cells, key=lambda c: c["id"])}
 

@@ -1,0 +1,92 @@
+"""换包暂缓解除前提自查（hold_lift）：缺→拦并说明缺哪条；齐→过；读不到证据当缺。"""
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from guji_manager.swap import hold, hold_lift as HL
+
+_REAL = HL.lift_preconditions          # conftest 的 autouse 会把它换成恒空；这里保存真函数
+NOW = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def real(monkeypatch):
+    monkeypatch.setattr(HL, "lift_preconditions", _REAL)
+
+
+def _setup(tmp_path, monkeypatch, *, cells=1, figure_rows=1, age_h=1, sha_ok=True, events_root="/x", pairs_row=None, cfg=None):
+    ex = tmp_path / "crop_exclusions.jsonl"
+    ex.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("guji_manager._cv.default_path", lambda: ex, raising=False)
+    made = (NOW - timedelta(hours=age_h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    doc = {"schema": 1, "made_at": made, "events_root": events_root, "figure_rows": figure_rows,
+           "exclusions_sha256": hashlib.sha256(ex.read_bytes()).hexdigest() if sha_ok else "bad",
+           "cells": [{"id": f"vol01:1:1:{i}", "u": i, "why": "text_char"} for i in range(cells)]}
+    (tmp_path / "exclusion_lift.json").write_text(json.dumps(doc), encoding="utf-8")
+    pf = tmp_path / "pairs.tsv"
+    rows = ["书\t册\t误放\tcv版本\tmanager版本\t日期\t负责人"]
+    if pairs_row:
+        rows.append(pairs_row)
+    pf.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    monkeypatch.setattr(HL, "_cv_ver", lambda: "0.12.50")
+    monkeypatch.setattr(HL, "_manager_ver", lambda: "0.8.208")
+    return pf, cfg or {"min_manager": "0.8.208"}
+
+
+def _run(tmp_path, pf, cfg):
+    return HL.lift_preconditions("bk", "1", tmp_path, now=NOW, pairs=pf, cfg=cfg)
+
+
+def test_all_present_passes(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t0\t0.12.50\t0.8.208\t2026-12-29\tX")
+    miss = _run(tmp_path, pf, cfg)
+    assert not [m for m in miss if m[0] in "①③④⑤"], miss
+
+
+def test_missing_each(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, age_h=30, sha_ok=False, events_root="", cells=0, figure_rows=3,
+                     cfg={"min_manager": "0.9.0"})
+    m = "\n".join(_run(tmp_path, pf, cfg))
+    for k in ("①排除失效名单生成于", "①排除名单在生成", "①失效名单没记事件日志位置", "①失效名单为空", "③没有本书的对拍记录", "⑤manager"):
+        assert k in m, (k, m)
+
+
+def test_pairs_version_bound_and_nonzero(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t0\t0.12.40\t0.8.208\t2026-12-29\tX")
+    assert any("版本换了要重跑对拍" in x for x in _run(tmp_path, pf, cfg))
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t2\t0.12.50\t0.8.208\t2026-12-29\tX")
+    assert any("误放" in x and "不是 0" in x for x in _run(tmp_path, pf, cfg))
+
+
+def test_no_u_needs_registry(tmp_path, monkeypatch, real):
+    pf, cfg = _setup(tmp_path, monkeypatch, pairs_row="bk\t*\t0\t0.12.50\t0.8.208\t2026-12-29\tX")
+    p = tmp_path / "exclusion_lift.json"
+    d = json.loads(p.read_text())
+    d["cells"].append({"id": "vol01:9:9:9", "u": None, "why": "text_char"})
+    p.write_text(json.dumps(d))
+    monkeypatch.setattr("guji_manager.account_registry.mechanisms", lambda *a, **k: [])
+    assert any(x.startswith("④") for x in _run(tmp_path, pf, cfg))
+    monkeypatch.setattr("guji_manager.account_registry.mechanisms",
+                        lambda *a, **k: [{"机制": "exclusion_nou_checked", "ws": "bk", "覆盖对象": "1", "原因": "逐格核过"}])
+    assert not any(x.startswith("④") for x in _run(tmp_path, pf, cfg))
+
+
+def test_check_blocks_when_not_held_and_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("GUJI_SWAP_HOLD", "")
+    monkeypatch.setattr(HL, "lift_preconditions", lambda *a, **k: ["①x"])
+    why = hold.check("bk", "1", tmp_path)
+    assert why and "缺 1 条" in why
+
+
+def test_waive_path_warns_only(monkeypatch, tmp_path, capsys):
+    from guji_manager import waive as _waive
+    monkeypatch.setenv("GUJI_SWAP_HOLD", "*")
+    _waive.add("swap_hold_waive", "测试放行理由足够长")
+    monkeypatch.setattr(HL, "lift_preconditions", lambda *a, **k: ["①x"])
+    monkeypatch.setattr(hold, "WAIVE_ENFORCE", False)
+    assert hold.check("bk", "1", tmp_path) is None
+    assert "只告警" in capsys.readouterr().err
+    monkeypatch.setattr(hold, "WAIVE_ENFORCE", True)
+    assert hold.check("bk", "1", tmp_path)

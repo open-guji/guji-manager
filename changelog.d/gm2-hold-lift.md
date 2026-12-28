@@ -1,0 +1,1 @@
+- 换包暂缓解除前提自查 swap/hold_lift.py：册不在暂缓名单时五条前提（exclusion-lift 记录、cv、对拍误放 0 且绑版本、无 u 项登记、manager 版本）缺一条就拦并逐条说明；放行路径缺省只告警（hold.WAIVE_ENFORCE）。exclusion_lift.json 增 events_root／figure_rows。

@@ -37,10 +37,33 @@ def waiver() -> str:
     return _waive.reason("swap_hold_waive")
 
 
-def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = "") -> str | None:
-    """该册现在能不能换包：能返回 None；拦下返回原因（并记「待对账」）。有放行理由则放行并打一行。"""
-    if not is_held(text_id, vol):
+#: 放行（swap_hold_waive）路径上，解除前提缺项是否拦下。False＝只告警（现有手动单册换包不被一刀停）；名单已解除（不在暂缓名单里）的册一律拦
+WAIVE_ENFORCE = False
+
+
+def _lift_block(text_id: str, vol: str, ws, *, enforce: bool) -> str | None:
+    from .hold_lift import lift_preconditions
+    try:
+        miss = lift_preconditions(text_id, vol, ws)
+    except Exception as e:  # noqa: BLE001 —— 自查本身出错按缺处理
+        miss = [f"自查出错（{type(e).__name__}: {str(e)[:100]}）"]
+    if not miss:
         return None
+    why = f"换包暂缓解除前提缺 {len(miss)} 条：" + "；".join(miss)
+    if enforce:
+        return why
+    print(f"⚠ {why}（放行路径只告警）", file=sys.stderr)
+    return None
+
+
+def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = "") -> str | None:
+    """该册现在能不能换包：能返回 None；拦下返回原因（并记「待对账」）。有放行理由则放行并打一行。
+    解除前提（hold_lift.lift_preconditions）：册不在暂缓名单时必须齐，缺项拦下；放行路径按 WAIVE_ENFORCE。"""
+    if not is_held(text_id, vol):
+        blk = _lift_block(text_id, vol, ws, enforce=True)
+        if blk:
+            _record(text_id, vol, ws, via)
+        return blk
     w = waiver()
     if w and _version() < MIN_WAIVE_VERSION:
         why = (f"换包暂缓：manager {'.'.join(map(str, _version()))} 低于 {'.'.join(map(str, MIN_WAIVE_VERSION))}，放行不认（旧版没有保书文／有字格不删规则）；升级后再放行")
@@ -48,7 +71,7 @@ def check(text_id: str, vol: str, ws: Path | str | None = None, *, via: str = ""
         return why
     if w:
         print(f"⚠ 换包暂缓被放行：{text_id}:{vol}（理由：{w}）", file=sys.stderr)
-        return None
+        return _lift_block(text_id, vol, ws, enforce=WAIVE_ENFORCE)
     why = (f"换包暂缓：{text_id}:{vol} 不落 book-text（12-22 对账把待审「一」格当多余格删、新增复制邻字的格，修好带回归用例前一律不自动换；"
            f"GUJI_SWAP_HOLD 缺省 *）。已记「待对账」。手动确要换：加 --waive-hold <理由>（或设 --waive swap_hold_waive=理由）")
     _record(text_id, vol, ws, via)

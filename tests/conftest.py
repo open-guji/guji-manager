@@ -91,6 +91,8 @@ def _no_live_central_db(monkeypatch):
 def _swap_no_hold(monkeypatch):
     """换包暂缓缺省全书（12-22 起）；老测试要走 do_book 换包，缺省放开。专测暂缓的用例（tests/swap/test_swap_hold.py）自己 delenv。"""
     monkeypatch.setenv("GUJI_SWAP_HOLD", "")
+    from guji_manager.swap import hold_lift as _hl          # 解除前提自查缺省齐（专测它的用例 tests/swap/test_hold_lift.py 自己用真函数）
+    monkeypatch.setattr(_hl, "lift_preconditions", lambda *a, **k: [])
 
 
 @pytest.fixture(autouse=True)
