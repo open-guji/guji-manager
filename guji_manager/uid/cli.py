@@ -246,7 +246,8 @@ def cmd_remap_page(a) -> None:
             sys.exit(f"✗ 读不到第 {a.page} 页包里的框（{getattr(cut, 'stale', None) or '没有 Step3 产物'}），!框同格 没法核（--products 给完整产物根）")
         cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()}
     pl = _rm.plan(led, a.page, sheet, r[0], pack_chars=pack_chars, blockers=lambda us: _retire_blockers(a.book, us),
-                  cut_boxes=cut_boxes, decisions=lambda us: _retire_blockers(a.book, us, cards=False))
+                  cut_boxes=cut_boxes, decisions=lambda us: _retire_blockers(a.book, us, cards=False),
+                  rulings=lambda us: _u_rulings(a.book, us))
     for x in pl.get("overlaps") or []:
         print("框同格：" + x)
     for k in sorted(set(pl["map_before"]) | set(pl["map_after"])):
@@ -343,6 +344,24 @@ def _retire_blockers(book: str, us: list[int], cards: bool = True) -> list[str]:
 
 
 from ..decisions_client import book_spellings as _book_spellings
+
+
+def _u_rulings(book: str, us: list[int]) -> dict | None:
+    """挂在这些 u 上的裁定 {u: [(level, kind, value)]}（中心库，按 ws＋册＋u）；查不到返回 None（调用方当不过）。"""
+    from ..datastore.connect import connect
+    from .._cv import workspace_root
+    import yaml
+    try:
+        ws = str(yaml.safe_load((Path(workspace_root()) / "workspace.yaml").read_text(encoding="utf-8")).get("id"))
+        vols = sorted(_book_spellings(book))
+        c = connect()
+        qu = ",".join(["%s"] * len(us)); qv = ",".join(["%s"] * len(vols))
+        out: dict = {}
+        for u, lv, kd, val in c.execute(f"SELECT u,level,kind,value FROM text_decision WHERE ws = %s AND book IN ({qv}) AND u IN ({qu})", [ws] + vols + us).fetchall():
+            out.setdefault(int(u), []).append((lv, kd, val))
+        return out
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def cmd_align_page(a) -> None:
@@ -1420,6 +1439,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q = s.add_parser("check-vol", help="册名自检：同书两册 yaml 数值相同又互无 aliases、事件册段对不上任何册 yaml、manager 与 cv 对同一册段认作不同册、账名无册 yaml（有则退出码 1）")
     q.add_argument("-w", "--workspace", default=None)
 
+    q = s.add_parser("scan-revived", help="只读：扫身份账里作废号被复活、顶掉更晚新号的格（汉书 41:109 同类），--out 写 tsv")
+    q.add_argument("books", nargs="*", help="册（缺省全部）")
+    q.add_argument("-o", "--out", default=None)
+    q.add_argument("-w", "--workspace", default=None)
+
     q = s.add_parser("nochar-list", help="判无字格清单（2b 补空位钉候选）：basis=ai_nochar（AI 直接写库）与人点确认分开标")
     q.add_argument("books", nargs="*", help="册（缺省全部）")
     q.add_argument("-o", "--out", default=None, help="写到这个 tsv")
@@ -1874,6 +1898,25 @@ def cmd_check_vol(a) -> None:
         sys.exit(1)
 
 
+def cmd_scan_revived(a) -> None:
+    """作废号被复活的扫描（只读，见 uid/revived_scan.py）；current=是 1 表示这页现行行里就是复活的号。"""
+    from . import ledger as L, revived_scan as RS
+    _ws(a)
+    books = a.books or sorted(p.stem for p in L.default_root().glob("*.jsonl"))
+    rows = []
+    for b in books:
+        rows += RS.scan(L.Ledger.load(b))
+    head = "册\t页\t格\t复活的号\t顶掉的新号\t人换过\t现行\t账行时间\t来源\n"
+    out = head + "".join("\t".join(map(str, [r["book"], r["page"], r["cell"], r["revived"], ",".join(map(str, r["replaced_new"])),
+                                                int(r["human_renumbered"]), int(r["current"]), r["ts"], r["src"]])) + "\n" for r in rows)
+    if a.out:
+        Path(a.out).write_text(out, encoding="utf-8")
+    cur = [r for r in rows if r["current"]]
+    print(f"扫 {len(books)} 册：疑似被复活 {len(rows)} 格，其中现行 {len(cur)}" + (f"（→ {a.out}）" if a.out else ""))
+    if not a.out:
+        print(out)
+
+
 def cmd_nochar_list(a) -> None:
     """判无字清单（2b 补空位钉候选）：ai_nochar（AI 判无字直接写库）与 human_ack（人点确认）分开标，便于抽查。"""
     from .. import u_migrate as M
@@ -2181,7 +2224,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "scan-revived": cmd_scan_revived, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 
