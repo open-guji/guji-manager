@@ -1,0 +1,1 @@
+- 开卡／复审查「有没有人答过」认中心库工作区：先看 -w 工作区根的 `.central.json`，没有再看数据目录 `~/.guji-data/main/<ws>`；两处都有但不一致报错停；都没有才报「认不出中心库工作区」（查重不跳过）。`review.answers.central_wsid`，cli_pending 五处与 ItemStore 共用。（GM2 12-28，ZM 报）
