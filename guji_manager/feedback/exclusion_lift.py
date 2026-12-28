@@ -1,0 +1,73 @@
+"""排除失效名单（cv 重放、换包护真字，2026-12-28，CV0 2049 六条）：开跑前现算，写进工作区 `config/exclusion_lift.json`，cv 只读这份。
+
+`figure_cells`（导出路径）已经护住「认不出但书文是真字／更晚有字人裁／非本人非字」的格；重放（cv Step7 `_exclusion_off`）与换包
+（读 Step7 产物的 `report/slots`）读排除名单走 cv 的 `load_exclusions`，原来护不到。这里用**同一个判断**（`figure_cells` 跳过的格）
+算出一份名单，写成 cv 认的文件（格式与停规矩见 cv `open_guji_cv/clustering/exclusion_lift.py`）：
+
+    {"schema": 1, "made_at": "<UTC>", "exclusions_sha256": "<crop_exclusions.jsonl 字节的 sha256>",
+     "cells": [{"id": "vol05:148:2:14", "u": 123456, "why": "text_char|later_char|unreadable|nonchar_kept"}, …]}
+
+- **开跑时现算，不是每晚文件**：重放、换包开跑前跑 `guji exclusion-lift --write`；cv 看名单摘要与生成时间，过旧或名单后来变了就停。
+- **按册＋u**：没有 u 的项（老事件无锚）cv 对不上，不猜格号、照旧排除，这里数出来单列让书线核（`no_u`）。
+- 读不到书文现字的格（`why=unreadable`）也放开：宁停不改，保留包里原字。
+- 放开后 cv 照常走放行闸，不直接落字；有更晚字人裁的按人裁。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = 1
+
+
+def _books(ex: dict) -> list[str]:
+    return sorted({str(k).removeprefix("v2:").split(":")[0] for k, r in ex.items() if r.get("reason") == "figure"})
+
+
+def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None, books: list[str] | None = None,
+               text_reader=None, now: datetime | None = None) -> dict:
+    """现算排除失效名单（不写文件）。`text_reader(book)` → (text_char_of, err)，缺省 `book_text_reader`（测试可换）。"""
+    from .._cv import default_path, load_exclusions
+    from .figures import book_text_reader, figure_cells
+    path = Path(exclusions_path) if exclusions_path else Path(default_path())
+    ex = load_exclusions(str(path))
+    reader = text_reader or book_text_reader
+    cells: list[dict] = []
+    for book in books or _books(ex):
+        tc, _err = reader(book)
+        skipped, u_out, why = [], {}, {}
+        figure_cells(book, str(path), log=log, sha_of=sha_of, text_char_of=tc, skipped=skipped, u_out=u_out, why_out=why)
+        for k in skipped:
+            u = u_out.get(k)
+            cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
+    made = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"schema": SCHEMA, "made_at": made,
+            "exclusions_sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "",
+            "cells": sorted(cells, key=lambda c: c["id"])}
+
+
+def lift_path(exclusions_path: str | Path | None = None) -> Path:
+    from .._cv import default_path
+    return Path(exclusions_path or default_path()).with_name("exclusion_lift.json")
+
+
+def write_lift(doc: dict, exclusions_path: str | Path | None = None) -> Path:
+    p = lift_path(exclusions_path)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+    return p
+
+
+def summary(doc: dict) -> str:
+    cells = doc["cells"]
+    by: dict[str, int] = {}
+    for c in cells:
+        by[c["why"]] = by.get(c["why"], 0) + 1
+    no_u = [c["id"] for c in cells if c["u"] is None]
+    s = f"排除失效名单：{len(cells)} 格（" + "、".join(f"{k} {v}" for k, v in sorted(by.items())) + "）"
+    if no_u:
+        s += f"；其中 {len(no_u)} 格没有 u（cv 对不上、照旧排除，请书线核）：{no_u[:8]}"
+    return s

@@ -172,34 +172,16 @@ def main(argv=None) -> int:
     pend = vision_pending_ids(a.book, plist, a.products)
     figure_alts, regions = {}, {}
     if a.format == "char-cord" and not a.no_figures:
-        from ..feedback.figures import figure_cells, resolved_figure_regions
+        from ..feedback.figures import book_text_reader, figure_cells, resolved_figure_regions
         from ..exclusion_page import default_sha_of
-        _cur: dict = {}
-        _cur_u: dict = {}
-        _read_err = None
-        try:                                  # 书文现行字：认不出（无法识别字）的格书文仍是真字就不导成 □（用户 12-28，0.8.206）
-            from ..uid.booktext import load_raw
-            _got = None if a.no_prev_char else load_raw(a.book)
-            if _got:
-                _cells = [c for pg in _got[0].get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
-                _cur = {c["a"]: c.get("c") or "" for c in _cells}
-                _cur_u = {c["u"]: c.get("c") or "" for c in _cells if c.get("u") is not None}
-        except Exception as _e:  # noqa: BLE001  读不到书文现字：宁停不改——认不出格保留包里原字，不导成 □，单列让人核
-            _read_err = _e
-            print(f"   ⚠ 读不到书文现字（{type(_e).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
+        _tc, _read_err = book_text_reader(a.book, no_prev_char=bool(a.no_prev_char))      # 书文现行字：认不出的格书文仍是真字就不导成 □（用户 12-28）
+        if _read_err is not None:
+            print(f"   ⚠ 读不到书文现字（{type(_read_err).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
         _skipped: list = []
         _unread: list = []
         _kept: list = []
         _desc: list = []
 
-        def _tc(k, u=None):
-            if _read_err is not None:
-                raise _read_err
-            if not _cur:
-                return ""                         # 书文现行 char 确认没有（首次出册）：没有现字可护，照旧导出
-            if _cur_u:                            # 书有身份账：只按 u 找；老事件没带 u 就不退回按格号找（册可能换过包），当读不出（宁停不改）
-                return _cur_u.get(u) if u is not None else None
-            return _cur.get(k.split(":", 1)[1])
         figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
                                    text_char_of=_tc)
         if _desc:
