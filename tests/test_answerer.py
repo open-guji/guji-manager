@@ -43,7 +43,8 @@ def test_capitalized_name_needs_registered_source():
 
 def test_multi_submitter_takes_worst():
     own = "member:" + sorted(member_codes())[0]
-    assert _c("reader", f"{own}、anon:0123456789abcdef") == "other"
+    assert _c("reader", f"{own}、anon:0123456789abcdef") == "own"     # GM2 12-28 定：会员号＋未登记匿名号同一次提交归本人
+    assert _c("reader", f"{own}、claude-x") == "other"                # 带了别的作答者仍取最差
 
 
 def test_other_classification_does_not_lower_human_rank_or_priority():
@@ -88,3 +89,25 @@ def test_source_in_extra_counts_for_capitalized_name():
     assert A.classify(ok) == "own"
     assert A.classify({**ok, "extra": {"source": "random-page"}}) == "other"
     assert A.classify({"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {}}) == "own"
+
+
+def test_gm2_final_rules_1228():
+    own_member = next(iter(__import__("guji_manager.owner_ids", fromlist=["x"]).member_codes()), None)
+    # 网站精校意见：没写来源归别人
+    assert A.classify({"level": "human", "submitted_by": "sheldon", "extra": {"source": "网站精校意见（001-r1）"}}) == "other"
+    # 殿本 A32／A33 24 条
+    assert A.classify({"level": "human", "submitted_by": "A32", "extra": {"source": "A32 改字（book-text 8d485d36d9），协调者 10-27 转 A31 落人裁"}}) == "other"
+    # GM4 代落史記 1 条归内部
+    assert A.classify({"level": "human", "submitted_by": "GM4/sj-vote-char"}) == "internal"
+    # 按事件号认本人并分档（殿本 502 条）
+    t = A._tiers()
+    assert len(t) == 502 and set(t.values()) == {1, 2}
+    e1 = next(k for k, v in t.items() if v == 1); e2 = next(k for k, v in t.items() if v == 2)
+    r1 = {"id": e1, "level": "human", "submitted_by": "anon:sheldon"}
+    assert A.classify(r1) == "own" and A.own_tier(r1) == 1
+    assert A.own_tier({**r1, "id": e2}) == 2
+    assert A.classify({"id": "evt_not_in_table", "level": "human", "submitted_by": "anon:sheldon"}) == "other"
+    # 脉经 52 条：本人登记会员号＋未登记匿名号，整行归本人；匿名号单独仍归别人
+    if own_member:
+        assert A.classify({"level": "human", "submitted_by": f"member:{own_member}、anon:ffffffffffffffff"}) == "own"
+    assert A.classify({"level": "human", "submitted_by": "anon:ffffffffffffffff"}) == "other"
