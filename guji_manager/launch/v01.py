@@ -421,6 +421,17 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     if _nou:        # 首发：名单里本册还有没填 u 的行就拦下点名（首发后格才有 u；只按格号挡，换包后格号一变就静默失效；GM4 12-28）
         _lines = [f"{k}（u={ids.get(k)}）{why}" for k, why in _nou[:20]]
         raise SystemExit(f"✗ {book}：AI不落格.tsv 里本册 {len(_nou)} 行没有第 5 列 u，首发前要补上（格号→u 取下面括号里的现行 u，填进该行第 5 列）：\n  " + "\n  ".join(_lines))
+    _bad = []       # 带 u 的行核现行包：u 不在包里，或格号在包里却是别的 u → 点名拦下（u 来自待审卡，不来自书文；GM4 12-28）
+    _have_u = {int(v) for v in ids.values() if v is not None}
+    for _k, _u in _H.ai_no_land_rows(text_id, str(book)):
+        if _u not in _have_u:
+            _bad.append(f"{_k} u={_u}：这个 u 不在现行包里")
+        elif _k not in ("-", "") and _k in cells and ids.get(_k) is not None and int(ids[_k]) != _u:
+            _bad.append(f"{_k} u={_u}：现行包该格号的 u 是 {ids[_k]}，不是 {_u}")
+        elif _k not in ("-", "") and _k not in cells:
+            _bad.append(f"{_k} u={_u}：这个格号不在现行包里（u 在，格号可能写错）")
+    if _bad:
+        raise SystemExit(f"✗ {book}：AI不落格.tsv 里本册 {len(_bad)} 行的 u／格号和现行包对不上，首发前改对：\n  " + "\n  ".join(_bad[:20]))
     nl_hit = []
     for key, (fp, d, x) in cells.items():
         u = ids.get(key)

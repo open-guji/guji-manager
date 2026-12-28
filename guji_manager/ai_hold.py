@@ -197,6 +197,19 @@ def ai_no_land_missing_u(ws: str, vol: str) -> list[tuple]:
     return out
 
 
+def ai_no_land_rows(ws: str, vol: str) -> list[tuple]:
+    """``AI不落格.tsv`` 本册（ws、册）里带 u 的行 → [(格号, u)]（格号可为 ``-``，只按 u 挡）。首发时拿它核现行包（GM4 12-28：u 来自待审卡不来自书文）。"""
+    out = []
+    try:
+        for ln in _ahd.read_text(_N).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 5 and c[0] == ws and _same_vol(c[1], vol) and c[4].strip().isdigit():
+                out.append((c[2].strip(), int(c[4])))
+    except OSError:
+        pass
+    return out
+
+
 def ai_no_land_stale(cells_of) -> list[tuple]:
     """``AI不落格.tsv`` 里「格号和 u 两头都对不上现行书文」的行（GM4 12-28：格号过期、没有 u 就静默失效，要报警不能静默放过）。
     ``cells_of(ws, vol)`` → ``{格号: u}``（现行书文）；读不到这一册返回 None（册还没首发等，不算过期）。

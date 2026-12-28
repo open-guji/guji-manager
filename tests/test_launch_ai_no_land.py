@@ -27,7 +27,7 @@ def _run(tmp_path, monkeypatch, hold_lines, human_us=()):
 
 
 def test_by_cell_and_by_u_blanked(tmp_path, monkeypatch):
-    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判\t101", "WS1\t6\tx\t重判\t103"])
+    r, c = _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t重判\t101", "WS1\t6\t-\t重判\t103"])
     assert r["ai_no_land"] == 2
     assert c["1:1:1"]["admit"] is False and c["1:1:1"]["pending_reason"] == "ai_no_land"
     assert c["1:1:3"]["admit"] is False
@@ -59,3 +59,24 @@ def test_first_launch_blocked_when_rows_lack_u(tmp_path, monkeypatch):
     (tmp_path / "b").mkdir()
     r, c = _run(tmp_path / "b", monkeypatch, ["WS1\t07\t1:1:1\t别册缺u", "WS2\t06\t1:1:2\t别书缺u"])
     assert r["ai_no_land"] == 0
+
+
+def test_first_launch_blocked_when_u_or_key_disagree_with_pack(tmp_path, monkeypatch):
+    import pytest
+    # u 不在包里
+    with pytest.raises(SystemExit) as e:
+        _run(tmp_path, monkeypatch, ["WS1\t06\t1:1:1\t原因\t999"])
+    assert "999" in str(e.value)
+    # 格号在包里但 u 是别的
+    (tmp_path / "b").mkdir()
+    with pytest.raises(SystemExit) as e:
+        _run(tmp_path / "b", monkeypatch, ["WS1\t06\t1:1:1\t原因\t102"])
+    assert "101" in str(e.value)
+    # 格号写成不在包里的（u 在）
+    (tmp_path / "c").mkdir()
+    with pytest.raises(SystemExit):
+        _run(tmp_path / "c", monkeypatch, ["WS1\t06\t9:9:9\t原因\t101"])
+    # 只按 u 的 - 行、u 在包里：放行
+    (tmp_path / "d").mkdir()
+    r, c = _run(tmp_path / "d", monkeypatch, ["WS1\t06\t-\t原因\t101"])
+    assert r["ai_no_land"] == 1
