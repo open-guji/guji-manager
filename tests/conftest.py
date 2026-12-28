@@ -266,3 +266,9 @@ def _reopen_metrics_no_network():
     RM.set_sink(lambda r: None)
     yield
     RM.set_sink(None)
+def _pack_label_from_registry(monkeypatch):
+    """参校覆盖登记按包标签核（collect.pack_label_of 读 R2 main 指针，测试机没有网）：默认让现包标签＝登记里记的标签，专测标签对不上的用例自己再 monkeypatch。"""
+    import json
+    from guji_manager import collect as _c
+    reg = json.loads((_P(_c.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8")).get("books", {})
+    monkeypatch.setattr(_c, "pack_label_of", lambda book, vol: ((reg.get(book) or {}).get("packs") or {}).get(vol, {}).get("label"))

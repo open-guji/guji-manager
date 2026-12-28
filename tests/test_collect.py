@@ -1256,3 +1256,11 @@ def test_ref_coverage_vol_sets_stable():
             assert rg["vol"] in e["packs"], (ws, rg)
     # 没登记的册：从严
     assert C.no_ref_seg_cell("995ejelvk0", "999:1:1:1", today="2026-12-28")
+def test_ref_cover_page_low_new_criterion_1228():
+    """登记新判据（WYG 宋书 461 页）：看真对位字占本页字数，不看页上字多少；未锚定一律低参校；坐标猜位不算对位。"""
+    from guji_manager.ref_cover import page_low as L
+    assert not L(40, 38, True)             # 稀疏页（字少）但整理本对得上：有参校（旧判据会判低参校）
+    assert L(300, 120, True)               # 字多但对位字不到一半：低参校
+    assert L(50, 50, False)                # 未锚定：字再少、对位字再多也登记从严
+    assert L(0, 0, True) and L(None, 10, True)    # 读不到总格数、无字页：从严
+    assert not L(100, 50, True) and L(100, 49, True)   # 恰好一半算有

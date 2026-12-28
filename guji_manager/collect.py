@@ -580,6 +580,36 @@ def ref_gap_overturn_hold_for(book: str | None) -> bool:
     return (book or "") not in ok and (name or "") not in ok
 
 
+_LABEL_CACHE: dict = {}
+
+
+def pack_label_of(book: str, vol: str) -> str | None:
+    """这册现行 main 包标签（R2 main 指针，不下载包）；读不到＝None。包按册名存，有的书是 01／001 写法，登记里是 1，都试。同进程同册只读一次。"""
+    k = (book, vol)
+    if k in _LABEL_CACHE:
+        return _LABEL_CACHE[k]
+    cur = None
+    try:
+        from .datastore.packs import main_label
+        for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):
+            cur = main_label(cand, ws=book)
+            if cur:
+                break
+    except Exception:  # noqa: BLE001
+        cur = None
+    _LABEL_CACHE[k] = cur
+    return cur
+
+
+def _label_stale(book: str, ent: dict, vol: str) -> bool:
+    """登记记了 packs 的册：现行 main 包标签和登记的 packs[册].label 不一样、读不到、或这册没登记 packs → 过期（从严）。登记没记 packs 的书不核。"""
+    packs = ent.get("packs")
+    if not packs:
+        return False
+    pk = packs.get(vol)
+    return not pk or pack_label_of(book, vol) != pk.get("label")
+
+
 def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=None) -> bool:
     """整理本为空的格是不是按「无参校段」从严放（AI放行规则第 24 节）。调用方先判整理本为空；有整理本字的格不走这里。
     ``book`` 是工作区 id（书 id），``cell_id`` 是格号 ``册:页:列:格``（不带书）。查 ``config/ref_coverage.json``（参校覆盖审计登记）：
@@ -606,6 +636,8 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=
             return True
 
         pk = (ent.get("packs") or {}).get(vol)
+        if _label_stale(book, ent, vol):       # 现行 main 包标签和登记不一样（或读不到）：登记可能量的是别的包，从严（GM4 12-28）；不下载包
+            return True
         if products is not None and ent.get("packs"):
             from .ref_cover import sig_in_products
             if not pk or sig_in_products(products, parts[0]) != pk.get("sig"):
@@ -643,7 +675,7 @@ def registered_no_ref_page(book: str, cell_id: str, today: str | None = None) ->
         def hit(rs):
             return any((str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(rg.get("pages") or []) == 2
                        and rg["pages"][0] <= page <= rg["pages"][1] for rg in rs or [])
-        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref"))
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref")) or _label_stale(book, ent, vol)     # 包标签对不上登记：整册按无参校页处理（GM4 12-28）
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return False
 
