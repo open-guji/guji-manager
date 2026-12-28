@@ -209,17 +209,27 @@ def _reconcile_halves(last: dict | None, cut: PageCut, m: PageMatch) -> list[str
 
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
                shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
-               ruling_by_u: dict | None = None) -> dict | None:
+               ruling_by_u: dict | None = None, restore: dict | None = None) -> dict | None:
     """把一页的一份切分入账（不写盘，返回要追加的行）；同一 cells_sha 已是该页现行行 → None。
 
     同一份切分（cells_sha 的切分部分相同）已入过账、只是字块戳变了：对照底取上一份不同的切分（``_base_line``），
     前几次入账发出、这次仍要发新号的格优先沿用前次给同一格号的号；前次记了 gone、这次又配回来的 u 记 ``revived``，
     前次在用、这次没了的记 gone——相对现行最后一行，谱系仍然自洽（``verify``）。
 
-    ``shift=(dx, dy)``：拆页重拆后新图坐标＝旧坐标＋(dx, dy)，旧账框先平移再配（账行记 ``shift``）。"""
+    ``shift=(dx, dy)``：拆页重拆后新图坐标＝旧坐标＋(dx, dy)，旧账框先平移再配（账行记 ``shift``）。
+
+    ``restore={"bt": 书文状态或 None, "absent": 书文确认没有这册}``（advance 传）：本次切分是该页以前入过的一份（退回旧切分），
+    照当初那一行的 格号→u 还原，不发新号（``_restore_plan``）；有挡的情形返回 ``{"_restore_blocked": [原因…]}``，整页不入账。缺省不开。"""
     last = led.page(cut.page)
     if last is not None and not force and cut.cells_sha and last.get("cells_sha") == cut.cells_sha:
         return None
+    if restore is not None and last is not None and not force and cut.cells_sha:
+        _rp = _restore_plan(led, cut, last, nxt, restore.get("bt"), bool(restore.get("absent")), ruling_by_u)
+        if _rp is not None:
+            if isinstance(_rp, list):
+                return {"_restore_blocked": _rp}
+            return make_line(led.book, cut.page, cut.cells_sha, _rp.map, boxes=cut.boxes, chars={c.id: c.c for c in cut.cells if c.c} or None,
+                             lineage=_rp.lineage, via=_rp.via, src=src)
     if last is None:
         m = fresh(cut.cells, nxt)
     else:
@@ -267,6 +277,71 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         d["shift"] = {"dx": shift[0], "dy": shift[1], "why": "拆页重拆：旧账框按平移表挪到新图坐标后再配"}
     return d
 
+
+
+def _restore_plan(led: Ledger, cut: PageCut, last: dict, nxt, bt, bt_absent: bool, ruling_by_u: dict | None):
+    """退回旧切分（12-28 CV0：三国志 02 p77 等）：本次切分与现行行不同，却与该页**更早某一行**完全相同（同 cells_sha）→ 照那一行的
+    格号→u 还原，不发新号（以前只对照账末行，当初那一行从没读过，换图时退役的号只能重发）。返回：
+    ``None``＝不是退回（走原来的配法）；``PageMatch``＝可还原（via ``restored``）；``list[str]``＝有挡，整页不入账、原因列出（书线定）。
+    挡：①旧号现挂在别页（同页别格不算，整页一起还原）②旧号被人换过（remap／rebind／align-page）或并进了别的号 ③旧号在 book-text 的 u_retired 里、读不到书文，
+    或书文这页已用换图包的新号 ④换图包的新号上有裁定 ⑤格集合与当初那一行对不上。
+    没查的：待审卡（只看裁定）；旧行已被 compact 掉的认不出是退回（走原来的配法，和以前一样）。"""
+    from .ledger import is_view
+    part = _cut_part(cut.cells_sha)
+    if _cut_part(last.get("cells_sha")) == part:
+        return None
+    rows = [d for d in led.lines if int(d["page"]) == int(cut.page) and not is_view(d)]
+    orig = next((d for d in reversed(rows[:-1]) if d.get("cells_sha") == cut.cells_sha and d.get("map")), None)
+    if orig is None:
+        return None
+    om = {k: int(v) for k, v in orig["map"].items()}
+    ids = {c.id for c in cut.cells}
+    if ids != set(om):
+        return [f"当初那一行的格号与现在的切分对不上（只在当初：{sorted(set(om) - ids)[:6]}；只在现在：{sorted(ids - set(om))[:6]}）"]
+    lm = {k: int(v) for k, v in (last.get("map") or {}).items()}
+    if lm == om:
+        return None
+    why: list[str] = []
+    cur_rev = {}
+    for k, v in led.current().items():
+        cur_rev[int(v)] = k
+    retired = led.retired()
+    human = _human_renumbered(led)
+    lm_u = set(lm.values())
+    for k, u in om.items():
+        place = cur_rev.get(u)
+        if place is not None and place != k:
+            try:
+                pg2 = parse_cell(place)[1]
+            except ValueError:
+                pg2 = None
+            if pg2 != int(cut.page):          # 同页别格不算挡：整页一起还原，换图包让号换了格而已
+                why.append(f"u{u}（{k}）现挂在别页 {place}")
+        if u in human:
+            why.append(f"u{u}（{k}）被人换过号（remap／rebind／align-page 记录）")
+        elif "into" in (retired.get(u) or {}):
+            why.append(f"u{u}（{k}）已并进 u{retired[u]['into']}")
+    revived = sorted(u for u in om.values() if u in retired)
+    if revived:
+        if bt is None and not bt_absent:
+            why.append(f"要复活 {len(revived)} 个号，但读不到 book-text，没法确认它们不在 u_retired 里")
+        elif bt is not None and (bad := sorted(set(revived) & bt.retired)):
+            why.append(f"{len(bad)} 个旧号在 book-text 的 u_retired 里：{bad[:8]}")
+    dropped = sorted(lm_u - set(om.values()))            # 换图包发的、这次要退掉的号
+    if bt is not None:
+        in_bt = {int(u) for u, _b, _c in bt.cells.get(int(cut.page), [])}
+        used = sorted(set(dropped) & in_bt)
+        if used:
+            why.append(f"书文这页已用换图包的新号 {used[:8]}（{len(used)} 个），不能退回")
+    ruled = sorted(u for u in dropped if (ruling_by_u or {}).get(u))
+    if ruled:
+        why.append(f"换图包的新号上已有裁定：{ruled[:8]}（{len(ruled)} 个），改挂前要书线定")
+    if why:
+        return list(dict.fromkeys(why))
+    lineage = [{"u": u, "revived": True, "restored": True, "same_cell_ok": True} for u in revived]
+    lineage += [{"u": u, "gone": True} for u in dropped]
+    via = Counter({"restored": len(om)})
+    return PageMatch(map=dict(om), lineage=lineage, via=via)
 
 
 def _nonempty_row(led: Ledger, page: int, last: dict) -> dict:
@@ -557,6 +632,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     no_manifest: list[int] = []
     blank_pages: list[int] = []
     reverted: list[int] = []
+    restored: list[int] = []
+    restore_blocked: list[dict] = []
+    _restore_ctx = {"bt": bt, "absent": booktext == "auto" and bt is None}
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
@@ -619,10 +697,17 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
                 continue
         if _last is None:
             first_cuts[int(pg)] = cut
-        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh, text_by_u=text_by_u, ruling_by_u=ruling_by_u)
+        d = enter_page(led, cut, nxt, force=force, src=src, shift=sh, text_by_u=text_by_u, ruling_by_u=ruling_by_u, restore=_restore_ctx)
         if d is None:
             skipped += 1
             continue
+        if "_restore_blocked" in d:      # 退回旧切分但还原有挡：整页不入账，原因报出（reverted_pages 里留着，标 main／sync 照旧停）
+            restore_blocked.append({"page": int(pg), "why": d["_restore_blocked"]})
+            continue
+        if (d.get("via") or {}).get("restored"):
+            restored.append(int(pg))
+            if int(pg) in reverted:
+                reverted.remove(int(pg))
         _cg = __import__("guji_manager.uid.char_gate", fromlist=["bad_page"]).bad_page(d, cut, text_by_u)
         if _cg:
             char_bad[int(pg)] = _cg
@@ -693,7 +778,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)
     from .retired_hang import gone_us, into_us
-    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
+    return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "restored_pages": restored, "restore_blocked": restore_blocked, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
             "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via),
             "missing_u": {int(p): v for p, v in sorted(no_u.items())}, "missing_u_pages": len(no_u),
             "split_ruling_unmatched": split_unmatched, "split_ruling_unmatched_n": len(split_unmatched),

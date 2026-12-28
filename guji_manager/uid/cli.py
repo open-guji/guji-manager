@@ -147,6 +147,10 @@ def cmd_advance(a) -> None:
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
+    for x in r.get("restore_blocked") or []:
+        print(f"⚠ {r['book']} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
+    if r.get("restored_pages"):
+        print(f"ⓘ {r['book']} 退回旧切分，已照当初的格号→u 还原（没发新号）：第 {r['restored_pages'][:20]} 页", file=sys.stderr)
     _mc = r.get("merge_check") or {}
     if any(str(v).startswith("没比") for v in _mc.values()):
         print(f"⚠ {r['book']} 并号闸有项没比（不是通过）：{_mc}", file=sys.stderr)

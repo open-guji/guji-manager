@@ -1700,3 +1700,71 @@ def test_cmd_advance_opens_cards_for_split_ruling_unmatched(fb, monkeypatch, cap
     monkeypatch.setattr("guji_manager.uid.archive.ws_id", lambda: "wsX")
     cli._open_split_cards(r, argparse.Namespace(book=B))
     assert [c for _, c in got["cells"]] == [f"{B}:1:1:17a", f"{B}:1:1:17b"] and set(got["kw"]["cands"].values()) == {"甲"}
+
+
+from guji_manager.uid.booktext import BookTextState as _BTS
+_BT0 = _BTS(path="x")      # 书文读到了、里面没有作废号
+
+
+def _revert_setup(monkeypatch):
+    """页 1：切分 A（天地玄黃）→ 换图包 B（框整体挪开、字也不同，号全发新）→ 再回 A。返回 (st, 切分表)。"""
+    A = col(1, 1, "天地玄黃")
+    Bc = col(1, 1, "宇宙洪荒", x=300)
+    cuts = {"shaA+p1": A, "shaB+p1": Bc}
+    st = {"sha": "shaA+p1"}
+
+    def _cut(store, book, pg, with_chars=True):
+        cs = cuts[st["sha"]]
+        return source.PageCut(pg, st["sha"], cs, {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs})
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: st["sha"])
+    monkeypatch.setattr(source, "from_products", _cut)
+    return st, A
+
+
+def test_advance_restores_numbers_on_revert(fb, monkeypatch):
+    """退回旧切分（A→B→A）：照当初那一行还原 格号→u，不发新号，u_max 不涨（12-28 三国志 02 p77 一类）。"""
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    first = dict(uid.Ledger.load(B).page(1)["map"])
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    mid = uid.Ledger.load(B)
+    assert set(mid.page(1)["map"].values()).isdisjoint(first.values())
+    top = mid.u_max()
+    st["sha"] = "shaA+p1"
+    r = uid.advance(B, FakeStore(), booktext=_BT0)
+    led = uid.Ledger.load(B)
+    assert r["restored_pages"] == [1] and r["reverted_pages"] == [] and r["restore_blocked"] == []
+    assert led.page(1)["map"] == first and led.u_max() == top
+    assert led.page(1)["via"]["restored"] == 4
+    assert not verify(led)
+
+
+def test_advance_restore_blocked_by_ruling_on_new_numbers(fb, monkeypatch):
+    """换图包的新号上已有裁定：整页不入账，原因列出，页仍算 reverted（标 main／sync 照旧停）。"""
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    bu = sorted(uid.Ledger.load(B).page(1)["map"].values())[0]
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {bu: ("宇", "human")})
+    before = len(uid.Ledger.load(B).lines)
+    st["sha"] = "shaA+p1"
+    r = uid.advance(B, FakeStore(), booktext=_BT0)
+    assert r["restored_pages"] == [] and r["reverted_pages"] == [1]
+    assert r["restore_blocked"] and "裁定" in r["restore_blocked"][0]["why"][0]
+    assert len(uid.Ledger.load(B).lines) == before
+
+
+def test_advance_restore_blocked_when_old_number_retired_in_book_text(fb, monkeypatch):
+    from guji_manager.uid import booktext as BT
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    first = dict(uid.Ledger.load(B).page(1)["map"])
+    st["sha"] = "shaB+p1"
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    st["sha"] = "shaA+p1"
+    bt = BT.BookTextState(path="x", retired={min(first.values())})
+    r = uid.advance(B, FakeStore(), booktext=bt, dry_run=True)
+    assert r["restore_blocked"] and "u_retired" in r["restore_blocked"][0]["why"][0]
