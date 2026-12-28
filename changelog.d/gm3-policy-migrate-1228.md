@@ -11,3 +11,4 @@
 - pair_kind：混用字组候选不论分数都算（混用只按文意）；gm4_monitor 加「缺 cand_scores」单列计数（ai_basis_missing_cand_scores），清零前不转硬拦。
 - ref_same／machine_same 一律要带 cand_scores（旧事件 3,700 条没带 cand，闸只看见整理本字／机首自己，不能当无异字）。
 - cand_scores 要完整：放行字自己和 cand 里每个异字都要有有限的分数，{}／缺放行字／缺候选字／NaN／非数值都不放。
+- ai_basis.pair_kind 混用判定带书：cv wenyi.json 的书级混用字组（layer=book，如殿本士土）原先全漏（只查全局组），现按书核，没传书从严。

@@ -448,7 +448,10 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             if not _sc or ai not in _sc:
                 return "跳过", "现行包里取不到放行字的候选分数：cand_scores 写不全，闸会拒，不写（GM3 12-28）", old.id, None
             pl["cand_scores"] = {c: _sc[c] for c in dict.fromkeys(ai + pl["cand"]) if c in _sc}       # 候选分数一并写进载荷（含放行字自己；闸按分差判「有竞争候选」，一律要 cand_scores，GM3 12-28）
-            pl["pair_kind"] = _AB2.pair_kind(ai, _AB2.relevant_cands(ai, pl["cand"], pl.get("cand_scores")) + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
+            _ws = getattr(ctx, "ws", None)
+            if _ws:
+                pl["ws"] = _ws                              # 带上书（工作区 id）：闸按书核书级混用字组（殿本士土），载荷与闸同一份（GM3 12-28）
+            pl["pair_kind"] = _AB2.pair_kind(ai, _AB2.relevant_cands(ai, pl["cand"], pl.get("cand_scores"), _ws) + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""), _ws)
         except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
             pass
     if ref:
