@@ -460,6 +460,10 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
             allow_replay: str | None = None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
+    注意：本函数只写 R2 `main/` 指针，**不**自动触发 `guji.post_promote` 钩子（如同步看板
+    `progress_volume.extra['a31.main']` / `cv.pack` / `cv_version`）；直接从 Python 调用时，
+    如需同步看板，请改走 CLI `guji products pack promote` 或在之后显式调用 `online_lists.on_promote`。
+
     main 是正式结果，只收正式版 cv 出的包（2026-10-23 起）：正式库里包的 `cv_version` 不是三段数字
     （dev／rc／任意提交跑的 `0.5.10.dev3+g…`、`dev+g…`、带 dirty、没记版本）就拒，
     确要标给 `why`（记进指针）。实验桶里的包不查。
