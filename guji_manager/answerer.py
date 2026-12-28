@@ -22,7 +22,37 @@ _HEX = re.compile(r"^[0-9a-f]{8,}$")
 
 
 def _tokens(row: dict) -> list[str]:
-    return [t.strip() for k in ("submitted_by", "by") for t in str(row.get(k) or "").split("、") if t.strip()]
+    return [t.strip() for k in ("submitted_by", "submittedBy", "by") for t in str(row.get(k) or "").split("、") if t.strip()]
+
+
+_OPINION = re.compile(r"意见来源\s*([^\s;；，,）)]+)")
+
+
+def _source_text(row: dict) -> str:
+    """行里的来源文字：row.source，或 extra.source／extra._ev.p.source（真行里来源多半在 extra 里，row.source 是空的）。"""
+    out = []
+    for d in (row, row.get("extra") if isinstance(row.get("extra"), dict) else {}, ((row.get("extra") or {}).get("_ev") or {}).get("p") if isinstance(row.get("extra"), dict) else {}, row.get("payload") if isinstance(row.get("payload"), dict) else {}):
+        v = d.get("source") if isinstance(d, dict) else None
+        if isinstance(v, str) and v:
+            out.append(v)
+    return "；".join(out)
+
+
+def _opinion_source_own(src: str) -> bool | None:
+    """「网站精校意见；意见来源 <号>」：号要用完整号对本人名单，两位前缀不足以认人；没有这段返回 None。"""
+    m = _OPINION.search(src or "")
+    if not m:
+        return None
+    code = m.group(1).strip()
+    from .owner_ids import member_codes, anon_ids
+    cl = code.lower()
+    if cl.startswith("member:"):
+        return code.split(":", 1)[1] in member_codes()
+    if cl.startswith("anon:"):
+        cl = cl.split(":", 1)[1]
+    if len(cl) < 8:                                  # 太短（如 01／KP／bc）认不了人
+        return False
+    return any(a.startswith(cl) or cl.startswith(a[:8]) for a in anon_ids()) or code in member_codes()
 
 
 def classify_token(t: str, level: str, source: str | None = None) -> str:
@@ -53,9 +83,15 @@ def classify(row: dict) -> str:
     toks = _tokens(row)
     if not toks:
         return OWN if level == "human" else OTHER
-    src = row.get("source")
-    cs = [classify_token(t, level, src if isinstance(src, str) else None) for t in toks]
-    return OTHER if OTHER in cs else (INTERNAL if INTERNAL in cs else OWN)
+    src_text = _source_text(row)
+    src = row.get("source") if isinstance(row.get("source"), str) else None
+    cs = [classify_token(t, level, src) for t in toks]
+    res = OTHER if OTHER in cs else (INTERNAL if INTERNAL in cs else OWN)
+    if res == OWN:
+        op = _opinion_source_own(src_text)          # 提交人写成 sheldon，但意见来源是别的号（或前缀认不了人）：归 other
+        if op is False:
+            return OTHER
+    return res
 
 
 def is_own(row: dict) -> bool:
