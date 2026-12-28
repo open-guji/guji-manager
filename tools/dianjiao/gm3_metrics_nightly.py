@@ -424,6 +424,27 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
              else R("BLANK_NO_CARD_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
 
 
+def swap_pending_rows(ws: str, ts: str, query=None) -> list[dict]:
+    """换包前后待审卡数核对（GM2 manager 0.8.200：progress_metric section=review，key=swap_pending_before／after，每册只留最近一次换包）。
+    「缺」（value 空、value_text=缺）不当 0。SWAP_PENDING_DROP_VOLS_N＝后<前的册数（换包后待审卡变少，要看是不是被误关；应为 0，告警）；
+    SWAP_PENDING_MISSING_N＝前或后记缺的册数（单列）；detail 列各册前／后数。只覆盖 guji swap 这条路。没有任何换包记录＝缺数，不报 0。"""
+    if query is None:
+        from guji_manager.char_track import _http_query as query
+    rows = query("SELECT vol, key, value, value_text FROM progress_metric WHERE book_id = ? AND section = 'review' "
+                 "AND key IN ('swap_pending_before', 'swap_pending_after')", [ws])
+    by: dict = {}
+    for vol, key, val, vt in rows:
+        by.setdefault(str(vol), {})[key.rsplit("_", 1)[1]] = None if (val is None or vt == "缺") else int(val)
+    if not by:
+        return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_DROP_VOLS_N", None, 0, "all", "count", {"nodata": True, "why": "没有换包前后待审数记录"}) | {"quality": "MISSING"}]
+    drop = {v: (d["before"], d["after"]) for v, d in by.items() if d.get("before") is not None and d.get("after") is not None and d["after"] < d["before"]}
+    miss = [v for v, d in by.items() if d.get("before") is None or d.get("after") is None]
+    tot = len(by)
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_DROP_VOLS_N", len(drop), tot, "all", "count",
+                    {"vols": {v: {"before": b, "after": a} for v, (b, a) in sorted(drop.items())[:60]}, "all_vols": tot}),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_MISSING_N", len(miss), tot, "all", "count", {"vols": sorted(miss)[:60]})]
+
+
 def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
     """AI_OW_HELD_N：pending_live 里 src=script:ai-ow-held 且 state=open 的卡数（AI 改现字被挡、已开复审卡；GM2 manager 0.8.199 起开卡）。"""
     from guji_manager import land_web as LW
@@ -771,6 +792,8 @@ def run(a, client=None) -> int:
             try:
                 rows_out += pending_no_reason_rows(ts)
                 rows_out += ai_ow_held_rows(ts)
+                for _ws in PENDING_WS:
+                    rows_out += swap_pending_rows(_ws, ts)
             except BaseException as e:  # noqa: BLE001
                 if isinstance(e, KeyboardInterrupt):
                     raise

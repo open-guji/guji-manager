@@ -287,3 +287,14 @@ def test_ref_cover_rows_expiry_labels_and_sig():
     assert b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] is None      # 一册都没验成＝缺数，不报 0
     late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01", main_label=same) if ".99k3i35yww." in r["tag"]}
     assert late["REF_COVER_EXPIRED_VOLS_N"] == 6 and late["REF_COVER_EXPIRES_SOON_N"] == 0
+
+
+def test_swap_pending_rows():
+    import gm3_metrics_nightly as N
+    q = lambda sql, p: [("1", "swap_pending_before", 10.0, None), ("1", "swap_pending_after", 7.0, None),
+                        ("2", "swap_pending_before", 5.0, None), ("2", "swap_pending_after", None, "缺"),
+                        ("3", "swap_pending_before", 4.0, None), ("3", "swap_pending_after", 4.0, None)]
+    out = {r["tag"].split(".")[-1]: r for r in N.swap_pending_rows("w", "t", q)}
+    assert out["SWAP_PENDING_DROP_VOLS_N"]["value"] == 1 and out["SWAP_PENDING_MISSING_N"]["value"] == 1       # 缺不当 0：册 2 不进 drop
+    empty = N.swap_pending_rows("w", "t", lambda s, p: [])[0]
+    assert empty["value"] is None and empty["quality"] == "MISSING"
