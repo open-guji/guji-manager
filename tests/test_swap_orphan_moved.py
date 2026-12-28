@@ -62,3 +62,12 @@ def test_fewer_in_new_page_not_auto():
             dict(old="16:7:7", new="16:6:6", oc="一", nc="一", kind="改号", note="按u")]
     moved = []
     assert B.orphan_cells(rows, None, new, moved) == ["16:7:5b「一」"] and not moved
+
+
+def test_two_same_char_halves_merged_into_one_cell_stops():
+    new = _nc([("147:9:9a", "一", 7)], 147)
+    rows = [dict(old="147:9:9a", new="147:9:9a", oc="一", nc="一", kind="同格", note="按u"),
+            dict(old="147:9:9b", new="", oc="一", kind="删", note="u8 并入 u7", u=8),
+            _add("147:9:1", "一")]
+    moved = []
+    assert B.orphan_cells(rows, None, new, moved) == ["147:9:9b「一」"] and not moved

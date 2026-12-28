@@ -1721,6 +1721,9 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
         oc = r.get("oc")
         if oc and not all(ch in _NOT_TEXT for ch in oc):
             _cnt_ok = bool(mo) and _nc_n.get((mo[1], oc), 0) >= _oc_n.get((mo[1], oc), 0)
+            _tgt_row = next((x for x in rows if x.get("new") == _new_addr(r, new_char) and x.get("kind") in ("同格", "改号")), None) if new_char is not None and mo else None
+            if _tgt_row is not None and _tgt_row.get("oc") == oc:
+                _cnt_ok = False      # 并入的新格本来就是同字旧格（a/b 两半同字并成一格）：丢了一个，不认挪位（全唐文 070 147:9:9b）
             if new_char is not None and mo and _cnt_ok and _moved_into(r, mo, new_char):
                 _ta = _CELL_RE.match(_new_addr(r, new_char))
                 _tk = (_ta[1], int(_ta[2]), int(_ta[3])) if _ta else None
