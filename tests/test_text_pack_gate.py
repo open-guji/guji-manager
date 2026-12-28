@@ -179,9 +179,9 @@ def test_text_cells_missing_in_pack_are_mismatch_and_held_per_cell(monkeypatch, 
     monkeypatch.setattr(G, "read_ledger_u", lambda d, v: _led(g))
     char = _txt(g)
     assert G.judge(lay, G.text_layout(char), G.text_u(char), _led(g))["state"] == "aligned"      # 整册只差 1 格，低于 2%
-    assert G.cell_holds("ws", "1", tmp_path, datadir=tmp_path, char_doc=char) == {"4:2:2", "4:2:3"}      # 书文多出的格和并进去的前一格，两个 u 都不落
-    out = G.gate_cells("ws", "1", tmp_path, tmp_path, {"4:2:3": ("甲", "s"), "4:2:2": ("乙", "s"), "4:2:1": ("丙", "s")}, [], char_doc=char)
-    assert set(out) == {"4:2:1"}
+    assert G.cell_holds("ws", "1", tmp_path, datadir=tmp_path, char_doc=char) == {f"4:2:{r}" for r in range(1, 6)}   # 书文这一列有包里没有的格＝并格：并格处往后整体错位，整列不落（含并掉的两个 u）
+    out = G.gate_cells("ws", "1", tmp_path, tmp_path, {"4:2:3": ("甲", "s"), "4:2:2": ("乙", "s"), "4:3:1": ("丙", "s")}, [], char_doc=char)
+    assert set(out) == {"4:3:1"}                                                 # 别的列照落
 
 
 def test_table_cells_and_prefixed_addresses_are_parsed_not_misread():
