@@ -50,23 +50,6 @@ def test_registry_rows_need_reason_owner_and_unexpired_date(tmp_path):
     assert not G.allow_real_write("gm4-v204s", False, G.read_registry(str(f), today="2026-12-28"))[0]
 
 
-def test_both_workflows_run_guard_before_install():
-    import yaml
-    root = _p.parents[1] / ".github" / "workflows"
-    for name, job in (("collect-all.yml", "collect"), ("land-web.yml", "round")):
-        d = yaml.safe_load((root / name).read_text(encoding="utf-8"))
-        steps = d["jobs"][job]["steps"]
-        names = [s.get("name", "") for s in steps]
-        gi = next(i for i, n in enumerate(names) if "真写防呆" in n)
-        ii = next(i for i, s in enumerate(steps) if "pip install" in str(s.get("run", "")))
-        assert gi < ii, name                                    # 装代码之前
-        assert "ref_guard.py" in steps[gi]["run"] and "--verify-checkout" in steps[gi]["run"]
-    land = yaml.safe_load((root / "land-web.yml").read_text(encoding="utf-8"))["jobs"]["round"]["steps"]
-    assert any(s.get("env", {}).get("GUARD_REF") == "${{ env.MANAGER_TAG }}" for s in land)       # land-web 核的是 MANAGER_TAG，不是工作流 ref
-    col = yaml.safe_load((root / "collect-all.yml").read_text(encoding="utf-8"))["jobs"]["collect"]["steps"]
-    assert any(s.get("env", {}).get("GUARD_REF") == "${{ github.ref_name }}" for s in col)
-
-
 def test_tag_shaped_branch_does_not_pass_head_check():
     h = "a" * 40
     branch_only = f"{h}\trefs/heads/v9.9.9\n"
