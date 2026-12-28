@@ -1865,3 +1865,21 @@ def test_fill_pending_blanks_requires_equal_u():
     kept: list = []
     out = bt.fill_pending_blanks(new_c, pending, kept=kept)
     assert [o[0] for o in out] == ["1:1:1"] and {k[0] for k in kept} == {"1:1:2", "1:1:3"}
+
+
+def test_merge_jiazhu_blank_needs_basis_all_books():
+    """GM3 12-28（普查 2099 格）：任何书夹注半格 □ 只在有依据（人裁／逐格裁定）时才填，没依据留 □ 并记 blank_no_basis；
+    没有开着的卡的另记 blank_no_basis_nocard；正文格 □ 的填法不变。"""
+    def run(old, new, **kw):
+        mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch} for a, ch in zip(["1:1:1", "1:1:2a", "1:1:3b"], s)]}]}]}
+        old_c, new_c = mk(old), mk(new)
+        rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2a", "1:1:3b"]]
+        rep = bt.merge_chars(old_c, new_c, rows, **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    out, rep = run("□□□", "上下中")
+    assert out == ["上", "□", "□"] and len(rep["blank_no_basis"]) == 2 and len(rep["blank_no_basis_nocard"]) == 2
+    out, rep = run("□□□", "上下中", pending={"1:1:2a"})
+    assert out == ["上", "□", "□"] and len(rep["blank_no_basis_nocard"]) == 1
+    assert run("□□□", "上下中", ai_hold={"1:1:2a": "下"})[0] == ["上", "下", "□"]                    # 有逐格裁定：落
+    assert run("□□□", "上下中", protected={"1:1:3b": "中"})[0] == ["上", "□", "中"]                  # 人裁保护格：走 resolve 落人裁
+    assert run("□□□", "上下中", ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["上", "□", "□"]   # 管线自动放行不算依据
