@@ -566,6 +566,39 @@ def norm_for_write(workspace, vol: str, *, apply: bool):
         return load_norm(None)
 
 
+def human_pinned_cells(events) -> set[str]:
+    """这格有没有**任何**有效人裁（不看先后）：落定类 confirm 事件、``event_level == "human"``（含用户点选、会员、读者确认；冷启动种子不算），
+    key 同 ``latest_human``（按 u 现格号）。``latest_human`` 只取每格最新一条钉，人裁在前、AI 钉在后时人裁被盖住，finish 会放行并盖掉用户点过的字
+    （GM4 复核 12-27）——这里另算一遍补上。已撤（void）的事件中心库已真删、本机 pull 时同步剔掉，不在 ``events`` 里。"""
+    from .u_stamp import current_cell
+    from .feedback.levels import event_level, is_seed_event, settles_cell
+    out: set[str] = set()
+    for e in events:
+        if is_seed_event(e) or not settles_cell(e) or event_level(e) != "human":
+            continue
+        t = e.target
+        key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})
+        if key is not None:
+            out.add(key)
+    return out
+
+
+def jiazhu_block(row: dict) -> str | None:
+    """夹注半格（格号末位 a／b）finish 写入口直接过 §25（``ai_hold.jiazhu_ai_allowed``）：不过的不写（不只靠清单手工剔；GM4 复核 12-27：
+    写入闸不拦、只在落字时拦，AI≠整理本字的夹注格写进去就成了落不了的 AI 事件）。正文格不管。→ 挡的原因或 None。"""
+    key = str(row.get("cell") or "")
+    if key.count(":") != 3 or key[-1:] not in "ab":
+        return None
+    routes = [{kk: q.get(kk) for kk in ("char", "conf", "both", "isname") if q.get(kk) is not None} for q in (row.get("a"), row.get("b"), row.get("c")) if q]
+    cx = row.get("ctx_full") or {}
+    pj = {"basis": "wenyi_2lu", "ref": row.get("ref") or "", "machine": row.get("machine") or "", "cand": row.get("cand") or "",
+          "hold_flag": row.get("hold_flag") or "", "pending_reason": row.get("pending_reason") or "", "routes": routes,
+          "ctx": {"L": cx.get("L") or row.get("L") or "", "R": cx.get("R") or row.get("R") or ""}}
+    from .ai_hold import jiazhu_ai_allowed
+    ok, why = jiazhu_ai_allowed(str(row.get("ai") or ""), pj)
+    return None if ok else f"SKIP 夹注不过§25（{why}）"
+
+
 def held_block(pin, row: dict) -> str | None:
     """finish 写 confirm 前：这格已有的钉要不要挡。→ 挡的原因（打印用），不挡＝None。
     人裁（level 不是 ai：human、reader、member…）一律挡；AI 钉照旧挡，只有「重判」让位：行带 ``from_ev``（wenyi-from-events 生成），
@@ -600,6 +633,16 @@ def finish(a) -> int:
     from .feedback.majority import STEP
     from .feedback.web_votes import latest_human
     files = []
+    # 写前过滤（人裁不看先后、夹注 §25）：ctx_ruling 的裁定和下面的 confirm 都只用过滤后的 rel，不会各写各的
+    if rel:
+        _log0 = EventLog(feedback_root()); _all0 = list(_log0.iter_all()); _human_any = human_pinned_cells(_all0)
+        _keep = []
+        for r in rel:
+            _w = ("SKIP 有人裁" if r["cell"] in _human_any else None) or jiazhu_block(r)
+            if _w:
+                print(_w, r["cell"]); continue
+            _keep.append(r)
+        rel = _keep
     # ① ctx_ruling（只写放行格）
     if rel:
         tsv = d / "rel.tsv"
@@ -613,7 +656,8 @@ def finish(a) -> int:
             return rc
         files.append(f"feedback/rulings/{a.batch}.jsonl")
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
-        log = EventLog(feedback_root()); held = latest_human(log.iter_all(), include_seed=False); gt = log._rev_gate()
+        log = EventLog(feedback_root()); _all = list(log.iter_all()); held = latest_human(_all, include_seed=False); gt = log._rev_gate()
+        human_any = human_pinned_cells(_all)
         evs, seq = [], 0
         from .ruling_anchor import page_sha_of
         _psc: dict = {}
@@ -625,6 +669,8 @@ def finish(a) -> int:
                 _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
         for r in rel:
+            if r["cell"] in human_any:           # 任何先后顺序下有人裁都挡（latest_human 只看最新一条，人裁在前、AI 钉在后会漏）
+                print("SKIP 有人裁", r["cell"]); continue
             _why = held_block(held.get(r["cell"]), r)
             if _why:
                 print(_why, r["cell"]); continue
