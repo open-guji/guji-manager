@@ -94,7 +94,20 @@ def own_tier(row: dict) -> int:
     return 1 if classify(row) == OWN else 0
 
 
-def classify_token(t: str, level: str, source: str | None = None) -> str:
+def _dwell_is_zero(extra) -> bool:
+    """extra.dwell_ms（或 _ev.p.dwell_ms）明写 0＝没人停留过；没有这个字段不算 0。"""
+    if not isinstance(extra, dict):
+        return False
+    v = extra.get("dwell_ms")
+    if v is None and isinstance(extra.get("_ev"), dict):
+        v = (extra["_ev"].get("p") or {}).get("dwell_ms")
+    try:
+        return v is not None and float(v) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def classify_token(t: str, level: str, source: str | None = None, extra=None) -> str:
     from .owner_ids import member_codes, anon_ids, owner_bys
     tl = t.lower()
     if tl.startswith("member:"):
@@ -106,6 +119,8 @@ def classify_token(t: str, level: str, source: str | None = None) -> str:
     if _HEX.match(tl):                                                       # 不带前缀的匿名号十六进制
         return OWN if any(a.startswith(tl) or tl.startswith(a[:8]) for a in anon_ids()) else OTHER
     if tl.startswith("user-authorized"):                                     # 全唐文 647 行（AGY 代升人裁）：不是本人作答
+        return OTHER
+    if tl.startswith("local-dev@") and _dwell_is_zero(extra):                 # 10-06 的 AI 代填批（gapfill／recheck 等）停留时间全是 0：按 AI 代写处理（ZM 2114）
         return OTHER
     if tl.startswith("local-dev@"):                                          # 本机控制台（殿本约 5,200 行 vol…-all-decide，来源空）：是用户点的还是脚本写的未查清（GM4 2110），先待查
         return PENDING if level == "human" else OTHER
@@ -139,7 +154,7 @@ def classify(row: dict) -> str:
     # 旧写法只看 row.source＝''，被当成「来源不在登记页」降为 other）：有登记页就按登记页，有来源但都不是登记页才算不认，完全没来源按名字
     _parts = [x.strip() for x in re.split(r"[；;]", src_text) if x.strip()]
     src = next((x for x in _parts if x in REGISTERED_PAGES), None) or (src_text if _parts else None)
-    cs = [classify_token(t, level, src) for t in toks]
+    cs = [classify_token(t, level, src, row.get("extra")) for t in toks]
     # 同一次网站提交带「本人登记会员号＋一个未登记匿名号」（脉经 52 条）：登录会员即投票人，整行归本人；匿名号单独出现仍归别人
     if len(toks) > 1 and any(t.lower().startswith("member:") and c == OWN for t, c in zip(toks, cs)) \
             and all(c == OWN or t.lower().startswith("anon:") or _HEX.match(t.lower()) for t, c in zip(toks, cs)):

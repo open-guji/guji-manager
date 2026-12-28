@@ -174,3 +174,10 @@ def test_capital_sheldon_unregistered_source_is_pending_not_other():
 def test_local_dev_pending_until_origin_known():
     r = {"level": "human", "submitted_by": "local-dev@127.0.0.1", "batch": "vol01-all-decide"}
     assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r)
+
+
+def test_local_dev_zero_dwell_is_ai_filled_other():
+    base = {"level": "human", "submitted_by": "local-dev@127.0.0.1"}
+    assert A.classify({**base, "extra": {"dwell_ms": 0}}) == "other"                 # 10-06 gapfill／recheck 代填批
+    assert A.classify({**base, "extra": {"dwell_ms": 53191}}) == "pending"
+    assert A.classify({**base, "extra": {}}) == "pending"                            # 没有停留字段：保守按待查
