@@ -257,6 +257,9 @@ def _waive_log_to_tmp(monkeypatch, tmp_path_factory):
         finally:
             os.environ.pop("GUJI_WORKSPACE", None)
     monkeypatch.setattr(waive, "_log", safe)
+
+
+@pytest.fixture(autouse=True)
 def _reopen_metrics_no_network():
     """对账收尾的被拦指标默认不连中心库；需要的测试自己 set_sink。"""
     from guji_manager.review import reopen_metrics as RM
