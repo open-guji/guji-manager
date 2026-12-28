@@ -319,12 +319,14 @@ def human_tier(r: dict) -> str:
     return "不明"
 
 
+#: cv ``U_BIND_ANON_ALLOW``（CV0 12-02）：按 u 钉的 anon 白名单，与 majority_gold.source_class 同口径算用户本人；``human_tier`` 把它们记成「模型」，这里要认回来。
+#: 定义放在这里（human_prov 从这里取），免得 decision_ai_gap ↔ human_prov 互相导入成环。
+ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
 _TIER_RANK = {"本人": 2, "不明": 1, "模型": 0}
 
 
 def census_winner(rs: list[dict]) -> dict:
     """同格多条人裁取哪条：来源不明的票不能盖过用户本人的票（ZM 12-28）——先按来源档（本人＞不明＞模型），同档取最新 ts。"""
-    from .human_prov import ANON_ALLOW
 
     def rank(x):
         t = human_tier(x)
