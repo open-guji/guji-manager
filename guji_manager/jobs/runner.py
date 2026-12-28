@@ -1278,7 +1278,7 @@ class Job:
                 pass
         steps.append(lambda: _clean_bench_cache_low(_say_ev, self.id))
         if self.ws and sp.get("book"):
-            steps.append(lambda: _prune_data_home(_say_clean, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
+            steps.append(lambda: _prune_data_home(_say_ev, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
         steps.append(_prune_cold_keep)
         for fn in steps:
             try:
@@ -2307,6 +2307,8 @@ _LAST_TARGET_NOTE: list = [""]
 
 def hb_note(base: str) -> str:
     """心跳备注：原备注（密钥仓）加上选版本的异常说明（名单读不到／保持本机版本／低于最低版本升级）；正常的「目标版本…」不写。"""
+    if PRUNE_NOTE[0]:
+        base = f"{base or ''}｜{PRUNE_NOTE[0]}"[:300]
     n = SELF_UPDATE_NOTE[0]
     if n and any(k in n for k in ("保持本机", "升到", "读不出来", "比所有正式 tag 都旧")):
         return f"{base or ''}｜自更新：{n}"[:300]
@@ -3540,29 +3542,73 @@ def _rotate_worker_log(say=print) -> int:
     return size - len(tail)
 
 
+#: 清副本前备份目录保留天数、备份盘余底线（GB，另加备份总大小×2）
+PRUNE_BACKUP_DAYS = 7
+PRUNE_BACKUP_FLOOR_GB = 2.0
+#: 因备份不成而没清副本的说明，心跳备注带上它（看板上才看得到，不只是本机日志）
+PRUNE_NOTE: list = [""]
+
+
+def _purge_old_backups(say) -> None:
+    root = Path.home() / ".guji-prune-backup"
+    if not root.is_dir():
+        return
+    cut = time.time() - PRUNE_BACKUP_DAYS * 86400
+    for wsd in root.iterdir():
+        for d in (wsd.iterdir() if wsd.is_dir() else []):
+            try:
+                if d.is_dir() and d.stat().st_mtime < cut:
+                    shutil.rmtree(d, ignore_errors=True)
+                    say(f"清掉超过 {PRUNE_BACKUP_DAYS} 天的清副本备份 {d}")
+            except OSError:
+                pass
+
+
+def _sha_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
 def _backup_leftover(ws: Path, data: Path, say) -> bool:
     """清副本前最后一道：``_central_unsaved`` 判「没有未推改动」时仍可能有被放行的本机文件（执行机自己写的 uid 账行）。
-    这里把相对基准不一致的文件逐个列进日志、原样备份到 ``~/.guji-prune-backup/<工作区>/<时刻>/``，备份不成或看不清就返回 False（不清）。
+    这里把相对基准不一致的文件逐个列进日志、原样备份到 ``~/.guji-prune-backup/<工作区>/<时刻>/``（保留 7 天），
+    备份前核盘余（备份总大小×2＋底线）、备份后逐个比 sha，任何一步不成就删残片、返回 False（不清），并写进心跳备注。
     没有不一致的文件返回 True。"""
     from ..datastore.workcopy import local_changes
     try:
         dirty = local_changes(ws, None)
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 看不清就不清
         say(f"中心库副本 {data} 不清：清前核对不一致文件出错（{type(e).__name__}: {str(e)[:100]}）")
+        PRUNE_NOTE[0] = f"清副本被拦：{Path(ws).name} 核对不一致文件出错"
         return False
     if not dirty:
         return True
+    files = [Path(data) / rel for rel in dirty]
+    total = sum(f.stat().st_size for f in files if f.is_file())
+    need = total * 2 / 2**30 + PRUNE_BACKUP_FLOOR_GB
+    free = _free_gb()
+    if free < need:
+        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致（共 {total} 字节），盘余 {free:.1f} GB 不够备份（需要 {need:.1f} GB）：{'、'.join(dirty[:10])}")
+        PRUNE_NOTE[0] = f"清副本被拦：盘余 {free:.1f} GB 不够备份 {Path(ws).name} 的 {len(dirty)} 个文件（{total} 字节），盘会一直满，请人看"
+        return False
+    dst = Path.home() / ".guji-prune-backup" / Path(ws).name / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     try:
-        dst = Path.home() / ".guji-prune-backup" / Path(ws).name / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        for rel in dirty:
-            src = Path(data) / rel
+        for rel, src in zip(dirty, files):
             if src.is_file():
                 (dst / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst / rel)
+        for rel, src in zip(dirty, files):
+            if src.is_file() and _sha_file(src) != _sha_file(dst / rel):
+                raise OSError(f"备份后 sha 不等：{rel}")
     except OSError as e:
-        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致，备份失败（{e}）")
+        shutil.rmtree(dst, ignore_errors=True)
+        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致，备份失败，已删残片（{e}）")
+        PRUNE_NOTE[0] = f"清副本被拦：{Path(ws).name} 备份失败（{str(e)[:80]}）"
         return False
-    say(f"中心库副本 {data}：清前有 {len(dirty)} 个文件与基准不一致（视为执行机本机账行，已放行），已备份到 {dst}：{'、'.join(dirty[:10])}{' 等' if len(dirty) > 10 else ''}")
+    say(f"中心库副本 {data}：清前有 {len(dirty)} 个文件与基准不一致（视为执行机本机账行，已放行），共 {total} 字节，已备份并核对 sha 一致：{dst}（保留 {PRUNE_BACKUP_DAYS} 天）：{'、'.join(dirty[:10])}{' 等' if len(dirty) > 10 else ''}")
     return True
 
 
@@ -3578,6 +3624,8 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
     有没推改动的、判不清的不删，并在日志里点名报出来。"""
     from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
+    PRUNE_NOTE[0] = ""
+    _purge_old_backups(say)
     cands = []
     for ws in _workspace_roots():
         try:

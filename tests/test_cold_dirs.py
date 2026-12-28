@@ -292,3 +292,55 @@ def test_central_unsaved_names_dirty_files(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "_uid_leftover_only", lambda *a: False)
     why = R._central_unsaved(tmp_path / "ws")
     assert why.startswith("有没推的改动") and "books/1.yaml" in why
+
+
+def _prune_setup(tmp_path, monkeypatch):
+    from pathlib import Path
+    from guji_manager.jobs import runner as R
+    import guji_manager.datastore.workcopy as W
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    ws = tmp_path / "w1"
+    d = tmp_path / "data" / "w1"
+    (d / "feedback" / "uid").mkdir(parents=True)
+    (d / "feedback" / "uid" / "1.jsonl").write_text('{"id":"a","by":"cc-B-47"}\n')
+    monkeypatch.setattr(R, "_workspace_roots", lambda: [ws])
+    monkeypatch.setattr(W, "data_dir", lambda w: d)
+    monkeypatch.setattr(R, "_central_unsaved", lambda w: None)
+    monkeypatch.setattr(W, "local_changes", lambda w, g=None: ["feedback/uid/1.jsonl"])
+    return R, d, home
+
+
+def test_prune_blocked_when_disk_too_small_reports_note(tmp_path, monkeypatch):
+    R, d, home = _prune_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(R, "_free_gb", lambda: 0.5)
+    out = []
+    assert R._prune_data_home(out.append, keep_recent=0) == 0 and d.exists()
+    assert any("盘余" in m and "不够备份" in m for m in out)
+    assert "盘会一直满" in R.hb_note("")               # 心跳备注带上，看板上看得到
+    assert not (home / ".guji-prune-backup").exists()
+
+
+def test_prune_sha_mismatch_removes_leftover_and_keeps_copy(tmp_path, monkeypatch):
+    R, d, home = _prune_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(R, "_free_gb", lambda: 100.0)
+    real = R._sha_file
+    monkeypatch.setattr(R, "_sha_file", lambda p: "x" if "guji-prune-backup" in str(p) else real(p))
+    out = []
+    assert R._prune_data_home(out.append, keep_recent=0) == 0 and d.exists()
+    assert not list((home / ".guji-prune-backup").glob("*/*")) if (home / ".guji-prune-backup").exists() else True
+    assert any("备份失败" in m and "sha" in m for m in out)
+
+
+def test_prune_purges_old_backups(tmp_path, monkeypatch):
+    import os
+    import time
+    R, d, home = _prune_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(R, "_free_gb", lambda: 100.0)
+    old = home / ".guji-prune-backup" / "w9" / "20261201T000000Z"
+    old.mkdir(parents=True)
+    t = time.time() - 8 * 86400
+    os.utime(old, (t, t))
+    out = []
+    R._prune_data_home(out.append, keep_recent=0)
+    assert not old.exists()
