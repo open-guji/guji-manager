@@ -3651,7 +3651,8 @@ def _disk_gate(say=print) -> str | None:
 
 #: 单子收尾时盘余低于它，就清 bench-cache（能重取的资源缓存）：rerun／ab 单平时不碰它，几单下来占 12–16 GB，
 #: 不清余量就掉到领单门槛附近（EXE1 12-27：cc-B-13／31／50／54 手清后 13–15 GB → 29–31 GB）。常数，不设开关。
-BENCH_CACHE_LOW_FREE_GB = 15.0
+BENCH_CACHE_LOW_FREE_GB = 15.0      # 仅用于日志对照：收尾清理不再看盘余（用户规矩：跑完一单清掉大部分内容）
+BENCH_CACHE_KEEP_GB = 3.0           # 收尾后 bench-cache 最多留这么多（最近用过的，同书同册下一单大概率还要用）
 BENCH_CACHE_KEEP_FAILED_H = 24          # 本机上次有单失败后这么多小时内留着现场（查因用）
 _BENCH_FAILED_MARK = ".failed-at"
 
@@ -3689,37 +3690,46 @@ def _other_run_ones(own_id: int | None) -> list[int]:
 
 
 def _clean_bench_cache_low(say, own_id: int | None = None, *, busy=None) -> int:
-    """盘余 < BENCH_CACHE_LOW_FREE_GB 时清 bench-cache 下能重取的资源（书仓检出、产物包、中心库副本等）；返回释放字节数。
+    """单子收尾时把 bench-cache 清到 BENCH_CACHE_KEEP_GB 以内（只留最近用过的几项），不看盘余——用户规矩：跑完一单就清掉大部分内容
+    （12-28 cc-B-47 留 13 GB、cc-B-27 留 10 GB：旧版只在盘余 < 15 GB 才清，收尾时盘早已回升，条件永远碰不到）。返回释放字节数。
     不清的情况：本机还有别的 run-one 在跑（可能正在用）；本机 24 小时内有单失败（现场留着）；bench 的中间目录 work/ 不动
-    （那里是 bench 单自己的未收尾内容，由 bench 单收尾时清）。只动 bench-cache，不碰产物包、feedback、output 和工作区。"""
+    （那里是 bench 单自己的未收尾内容，由 bench 单收尾时清）。只动 bench-cache，不碰产物包、feedback、output 和工作区。
+    清了多少都写进日志（含留下多少）。"""
     root = _bench_cache_root()
     if not root.is_dir() or root.is_symlink():
         return 0
     free = _free_gb()
-    if free >= BENCH_CACHE_LOW_FREE_GB:
-        return 0
     if busy is None:
         busy = _other_run_ones(own_id)
     if busy:
-        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，但本机还有别的单在跑（{busy}），不清 bench-cache")
+        say(f"盘余 {free:.1f} GB，本机还有别的单在跑（{busy}），不清 bench-cache")
         return 0
     try:
         age_h = (time.time() - (root / _BENCH_FAILED_MARK).stat().st_mtime) / 3600
     except OSError:
         age_h = None
     if age_h is not None and age_h < BENCH_CACHE_KEEP_FAILED_H:
-        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，但本机 {age_h:.1f} 小时前有单失败，"
-            f"现场留 {BENCH_CACHE_KEEP_FAILED_H} 小时，不清 bench-cache")
+        say(f"盘余 {free:.1f} GB，本机 {age_h:.1f} 小时前有单失败，现场留 {BENCH_CACHE_KEEP_FAILED_H} 小时，不清 bench-cache")
         return 0
-    freed = 0
-    for child in sorted(root.iterdir()):
+    items = []
+    for child in root.iterdir():
         if child.name in ("work", _BENCH_FAILED_MARK) or child.is_symlink():
             continue
-        sz = _du(child) if child.is_dir() else child.stat().st_size
+        try:
+            items.append((child.stat().st_mtime, child, _du(child) if child.is_dir() else child.stat().st_size))
+        except OSError:
+            continue
+    items.sort(key=lambda t: t[0], reverse=True)        # 最近用过的在前，先留
+    cap = int(BENCH_CACHE_KEEP_GB * 2**30)
+    kept = 0
+    freed = 0
+    for _mt, child, sz in items:
+        if kept + sz <= cap:
+            kept += sz
+            continue
         shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
         freed += sz
-    if freed:
-        say(f"盘余 {free:.1f} GB，低于 {BENCH_CACHE_LOW_FREE_GB:g} GB，清 bench-cache 里能重取的资源，释放 {freed / 2**20:.0f} MB，现余 {_free_gb():.1f} GB")
+    say(f"收尾清 bench-cache：释放 {freed / 2**20:.0f} MB，留 {kept / 2**20:.0f} MB（上限 {BENCH_CACHE_KEEP_GB:g} GB），盘余 {_free_gb():.1f} GB")
     return freed
 
 

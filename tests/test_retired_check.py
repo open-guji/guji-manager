@@ -206,7 +206,7 @@ def test_local_cfg_diff_catches_stale_corpus_like_32054(tmp_path, monkeypatch, o
 
 
 def test_bench_cache_low_disk_cleanup(tmp_path, monkeypatch):
-    """单子收尾盘余低于 15 GB：清 bench-cache 下能重取的资源（work/ 不动）；别的单在跑、24 小时内有失败单则不清。"""
+    """单子收尾（不看盘余）：清 bench-cache 到上限内 下能重取的资源（work/ 不动）；别的单在跑、24 小时内有失败单则不清。"""
     import os, time
     from guji_manager.jobs import runner as R
     monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
@@ -218,8 +218,7 @@ def test_bench_cache_low_disk_cleanup(tmp_path, monkeypatch):
     (root / "pack.tgz").write_bytes(b"2" * 1024)
     msgs: list[str] = []
     monkeypatch.setattr(R, "_free_gb", lambda: 20.0)
-    assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 盘够，不动
-    monkeypatch.setattr(R, "_free_gb", lambda: 12.0)
+    monkeypatch.setattr(R, "BENCH_CACHE_KEEP_GB", 0.0)       # 上限 0：全清；盘余多也清（收尾不看盘）
     assert R._clean_bench_cache_low(msgs.append, 1, busy=[7]) == 0 and (root / "datahome").exists()  # 别的单在跑
     R._bench_cache_mark_failed()
     assert R._clean_bench_cache_low(msgs.append, 1, busy=[]) == 0 and (root / "datahome").exists()   # 刚有单失败
@@ -288,3 +287,24 @@ def test_env_force_full_pull_flag():
     assert "GUJI_DB_FORCE_FULL" not in R.Job.env(j)
     j._force_full_pull = True
     assert R.Job.env(j)["GUJI_DB_FORCE_FULL"] == "1"
+
+
+def test_bench_cache_keeps_recent_within_cap(tmp_path, monkeypatch):
+    """收尾清到 BENCH_CACHE_KEEP_GB 以内：最近用过的留下，旧的清掉；日志写清释放和留下多少。"""
+    import os, time
+    from guji_manager.jobs import runner as R
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(R, "_free_gb", lambda: 40.0)
+    monkeypatch.setattr(R, "BENCH_CACHE_KEEP_GB", 3000 / 2**30)
+    root = tmp_path / "bench-cache"
+    root.mkdir()
+    for name, age in (("new.bin", 10), ("mid.bin", 100), ("old.bin", 1000)):
+        f = root / name
+        f.write_bytes(b"x" * 2000)
+        t = time.time() - age
+        os.utime(f, (t, t))
+    msgs: list[str] = []
+    freed = R._clean_bench_cache_low(msgs.append, 1, busy=[])
+    assert freed == 4000 and (root / "new.bin").exists()
+    assert not (root / "mid.bin").exists() and not (root / "old.bin").exists()
+    assert any("释放" in m and "留" in m for m in msgs)
