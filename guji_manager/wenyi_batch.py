@@ -567,14 +567,15 @@ def norm_for_write(workspace, vol: str, *, apply: bool):
 
 
 def human_pinned_cells(events) -> set[str]:
-    """这格有没有**任何**有效人裁（不看先后）：落定类 confirm 事件、``event_level == "human"``（含用户点选、会员、读者确认；冷启动种子不算），
+    """这格有没有**任何**有效人裁（不看先后）：落定类 confirm 事件、``event_level`` 不是 ai／None（含用户点选、会员、读者确认；冷启动种子不算），
     key 同 ``latest_human``（按 u 现格号）。``latest_human`` 只取每格最新一条钉，人裁在前、AI 钉在后时人裁被盖住，finish 会放行并盖掉用户点过的字
     （GM4 复核 12-27）——这里另算一遍补上。已撤（void）的事件中心库已真删、本机 pull 时同步剔掉，不在 ``events`` 里。"""
     from .u_stamp import current_cell
     from .feedback.levels import event_level, is_seed_event, settles_cell
     out: set[str] = set()
     for e in events:
-        if is_seed_event(e) or not settles_cell(e) or event_level(e) != "human":
+        lv = event_level(e)
+        if is_seed_event(e) or not settles_cell(e) or lv in (None, "ai"):      # 任何非 ai 的有效落定级别（人裁、会员、读者确认都是 level=human）都算，与 held_block 一致
             continue
         t = e.target
         key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})

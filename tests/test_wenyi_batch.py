@@ -246,3 +246,14 @@ def test_jiazhu_block_s25_at_write_door():
     assert wenyi_batch.jiazhu_block(_row("40:1:1:1", "己", "已")) is None            # 正文格不管
     assert wenyi_batch.jiazhu_block(_row("40:1:1:1a", "已", "已")) is None           # 夹注：AI＝整理本字＋两路高 → 过
     assert "§25" in wenyi_batch.jiazhu_block(_row("40:1:1:1b", "己", "已"))          # 夹注：AI≠整理本字 → 挡
+
+
+def test_human_pinned_cells_reader_and_member_before_ai(monkeypatch):
+    """会员／读者确认（落库后都是 level=human，who 区分）在前、AI 钉在后，同样挡；level 为 None 的非钉事件不算。"""
+    import guji_manager.u_stamp as us
+    monkeypatch.setattr(us, "current_cell", lambda d: d["cell"])
+    rd = _ev("confirm", "human", "41:1:1:1", "2026-01-01", u=21); rd.payload["who"] = "reader"
+    mb = _ev("confirm", "human", "41:1:1:2", "2026-01-01", u=22); mb.payload["who"] = "member"
+    ai = [_ev("confirm", "ai", "41:1:1:1", "2026-02-01", u=21, actor="model"), _ev("confirm", "ai", "41:1:1:2", "2026-02-01", u=22, actor="model")]
+    nopin = _ev("confirm", None, "41:1:1:3", "2026-01-01", u=23)
+    assert wenyi_batch.human_pinned_cells([rd, mb, *ai, nopin]) == {"41:1:1:1", "41:1:1:2"}
