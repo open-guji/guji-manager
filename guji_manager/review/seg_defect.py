@@ -92,36 +92,26 @@ SAME_PREFIX = "同字"  # 同字对照命中的特征都以它起头（--gate �
 #: frame：开不开偏高／墨宽一侧（只在殿本尺子上量过）；review_kinds：哪几类把已放行格改送人审，其余只记旗
 #: （已在单上的格照样带 seg_kind 当证据）。带框格 OCR 多半读对、机器放行格本不进字形库，送审只加活、人确认后
 #: 带框字块反倒进库，所以缺省只送 clipped（第二期 glyphdb_admit 读旗表、有旗的人裁格不进库，再议送不送带框）。
-SELFCHECK_BOOKS: dict[str, dict] = {
-    "96mid1ogzk": {"enabled": False, "clip_edge_ink": 0.0, "frame": True,      # 欽定四庫全書總目（殿本）
-                   "review_kinds": ["clipped"]},
-    "988g3f0wsu": {"enabled": False, "clip_edge_ink": 0.2, "frame": False,     # 史記（文淵閣本）
-                   "review_kinds": ["clipped"]},
-}
-#: 新增的书不再把书 id 写进代码（test_no_new_book_id_constants）：登记在 config/seg_selfcheck_books.json
-#: （康熙字典 988mhdsvsz 武英殿本：frame 开，行为同原来写在这里的那一条）。
-try:
-    import json as _json
-    from pathlib import Path as _Path
-    for _bid, _cfg in _json.loads((_Path(__file__).resolve().parent.parent / "config" / "seg_selfcheck_books.json").read_text(encoding="utf-8")).items():
-        if not _bid.startswith("_"):
-            SELFCHECK_BOOKS.setdefault(_bid, _cfg)
-except (OSError, ValueError):
-    pass
-#: 文淵閣本其余写本册同用史記口径（Agent 12-15：不登记时 seg check 退回殿本口径，写本长笔伸出格全报成 CLIP；
-#: 史記 r58 台账 R012 同一坑，15 册殿本口径 clipped 54 列、史記口径 2 列）。只补 seg check 的书级阈值，
-#: enabled 仍 False（出单自检不开），frame 关＝带框判据不开，与「认不出书就不开」一致。
-for _bid in ("988g89tszv",   # 漢書
-             "988g25ri0x",   # 後漢書
-             "988g44mdch",   # 三國志
-             "988g0zxp8q",   # 元史
-             "988g08gtg1",   # 遼史
-             "988g2xjmdl",   # 新唐書
-             "988g37ugas",   # 南史
-             "988g847j7k",   # 金史
-             "988g4wehor",   # 舊唐書
-             "988g7bsxsc"):  # 舊五代史
-    SELFCHECK_BOOKS.setdefault(_bid, {"enabled": False, "clip_edge_ink": 0.2, "frame": False, "review_kinds": ["clipped"]})
+def _selfcheck_from_policy() -> dict[str, dict]:
+    """书级设置由书性质推出（P3 性质模型 12-28）：set.group＝wenyuange（文淵閣本写本）→ clip_edge_ink 0.2、不查带框；
+    wuyingdian（武英殿刻本：殿本、康熙）→ 0.0、查带框。规则在 config/book_rules.json R-seg-selfcheck-*；
+    要给新书登记，只在 book_traits.json 给它 set.group，不再往代码里写书 id。enabled 对所有书都是 False（出单自检不开，A31 按轮次开）。
+    性质表读不到＝空表（同原来读 seg_selfcheck_books.json 失败的口径）。"""
+    out: dict[str, dict] = {}
+    try:
+        from .. import book_policy
+        books, _ = book_policy.load()
+        for bid in books:
+            b = book_policy.behavior(bid)
+            if b.get("seg_selfcheck.clip_edge_ink") is not None:
+                out[bid] = {"enabled": False, "clip_edge_ink": b["seg_selfcheck.clip_edge_ink"],
+                            "frame": bool(b["seg_selfcheck.frame"]), "review_kinds": ["clipped"]}
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+SELFCHECK_BOOKS: dict[str, dict] = _selfcheck_from_policy()
 
 FIELDS = ("格号", "seg_kind", "特征", "放行", "通道", "机器字", "整理本字", "字块键", "程度")
 
