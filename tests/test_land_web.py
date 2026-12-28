@@ -1243,9 +1243,10 @@ def test_human_u_follow_reading_all_mixed_groups(tmp_path, val, rd, cur):
 def test_cell_file_human_rows_carry_human_ref_from_prov():
     """human 级点名落字：出处文字里有消息号／Jira 票就写进 payload.human_ref（写入闸 human_origin 只认它）；没有就不写，不编造。"""
     base = {"_vol": "04", "u": 3, "char": "刊", "a": "17:1:14", "_cf_level": "human", "_cf_src": "zizhai/kan-merge", "_cf_batch": "cf-x"}
-    rows = L.cell_event_rows([{**base, "prov": "出处 GUJI-861"}, {**base, "u": 4, "prov": "用户 12-24 点选"}, {**base, "u": 5, "human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}], "2026-12-28T00:00:00Z")
+    rows = L.cell_event_rows([{**base, "prov": "出处 GUJI-861"}, {**base, "u": 4, "prov": "用户 12-24 点选"}, {**base, "u": 5, "human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}, {**base, "u": 6, "prov": "出处 整簇页点选（cg_995ejelvk0_6b726b73_q6）"}], "2026-12-28T00:00:00Z")
     got = {r["target"]["anchor"]["u"]: r["payload"].get("human_ref") for r in rows}
-    assert got == {3: "GUJI-861", 4: None, 5: "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}
+    assert got == {3: "GUJI-861", 4: None, 5: "cmsg_01TM4o35Z1RtbdsL14dnwkRq", 6: None}
+    assert [r["payload"].get("cluster") for r in rows if r["target"]["anchor"]["u"] == 6] == ["cg_995ejelvk0_6b726b73_q6"]
 
 
 def test_human_by_book_u_skips_held_batch(monkeypatch):

@@ -566,6 +566,9 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
             _m = _re.search(r"cmsg_[0-9A-Za-z]{10,}|GUJI-\d+", str(v.get("human_ref") or "") or str(v.get("prov") or ""))
             if _m:
                 p["human_ref"] = _m.group(0)
+            _c = _re.search(r"cg_[0-9A-Za-z_]{6,}", str(v.get("prov") or ""))
+            if _c and not _m:
+                p["cluster"] = _c.group(0)              # 整簇点选的簇 id（点选记录键，写入闸 human_origin 认非空 cluster）
         if v["_cf_level"] == "ai":
             p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
         from . import prov as _prov
