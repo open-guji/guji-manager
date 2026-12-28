@@ -21,7 +21,7 @@ def test_all_unbound_warns(tmp_path):
     chars = [{"evidence": {"human_unbound": {"status": "unanchored", "event": f"e{i}"}}} for i in range(3)]
     pb, ev = _write(tmp_path, chars)
     st = HB.stats(pb, ev, "03")
-    assert st == {"events": 3, "human": 0, "ai_pin": 0, "human_unsplit": 0, "human_unverified": 0, "ai_pin_split": False, "unbound": {"unanchored": 3}, "unbound_events": 3}
+    assert st == {"events": 3, "human": 0, "ai_pin": 0, "human_unsplit": 0, "human_unverified": 0, "ai_pin_split": False, "unbound": {"unanchored": 3}, "unbound_events": 3, "unbound_lost": 0}
     assert HB.message(st)[1] is True
 
 
@@ -199,3 +199,16 @@ def test_present_offset_zero_when_no_shift_and_none_when_unsure():
     assert HB._present_offset(bad, cur) is None
     g = HB._summarize_dropped([], good[:30] + bad[:70], cur)
     assert g["present"] == 0 and g["human"] == 100          # 只有三成同字：不推页差，全按真悬空报
+
+
+def test_unbound_lost_counts_only_human_with_char_gone(tmp_path):
+    """按文字对位：字挪到邻格不算丢；AI 事件不算。"""
+    def hu(ev, ch):
+        return {"char": "甲", "evidence": {"human_unbound": {"status": "unanchored", "event": ev, "char": ch}}}
+    chars = [hu("h1", "乙"), {"char": "乙"}, {"char": "丙"}, {"char": "丙"}, {"char": "丙"}, hu("h2", "丁"), hu("a1", "戊")]
+    pb, ev = _write(tmp_path, chars)
+    with open(ev / "b.jsonl", "a", encoding="utf-8") as f:
+        for eid, level in (("h1", "human"), ("h2", "human"), ("a1", "ai")):
+            f.write(json.dumps({"id": eid, "payload": {"level": level}, "target": {"book": "03"}}) + "\n")
+    st = HB.stats(pb, ev, "03")
+    assert st["unbound_events"] == 3 and st["unbound_lost"] == 1
