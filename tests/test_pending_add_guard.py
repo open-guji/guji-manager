@@ -173,15 +173,59 @@ def test_reconcile_image_changed_reopen_passes(tmp_path):
     _answered(); st._answered.clear()
     res = P.reconcile(st, [{"cell": "8:6:20a", "why": ["x"], "u": 1516}], src="import:t", by="t", us={"8:6:20a": 1516}, fps={"8:6:20a": "b"})
     it = [x for x in st.items.values() if x["cell"] == "8:6:20a"][0]
-    assert "被拦（已有人答过）" not in res and it["state"] == "open" and it["doc"].get("reopen_cause") == "image_changed"
+    assert not res["被拦（已有人答过）"] and it["state"] == "open" and it["doc"].get("reopen_cause") == "image_changed"
 
 
-def test_u_migrate_add_recheck_merge_into_resolved_refused(tmp_path):
+def test_u_migrate_add_recheck_merge_into_resolved_passes_with_cause(tmp_path):
+    """u_migrate 自己写 reopen_cause=u_migrate_voided（人裁挂的 u 作废了，这就是重问理由），并盖 reopen_at。"""
     from guji_manager import u_migrate as UM
     P.set_answer_source(lambda data, tid, ch, us: {})
     st = _store(tmp_path)
     r = st.add("8:6:20a", {"pending_reason": "x"}, by="t", src="pipeline", u=1516)
     st.put(r, op="resolve", by="t", state="resolved", doc=r["doc"])
     _answered(); st._answered.clear()
+    x = UM.add_recheck(st, "8:6:20a", {"recheck": True, "pending_reason": "recheck"}, u=1516, now_char="x", by="t", src="u-migrate")
+    assert x["state"] == "open" and x["doc"]["reopen_cause"] == "u_migrate_voided" and x["doc"]["reopen_at"]
+
+
+# ---- GM4 12-28 01:33Z 三处 ----
+def _resolve(st, r):
+    return st.put(st.items[r["id"]], op="resolve", by="t", state="resolved", doc={**st.items[r["id"]]["doc"], "review": "human"})
+
+
+def test_reason_is_cleared_on_resolve_and_old_reason_does_not_last_forever(tmp_path):
+    """① 用户答完关卡后：理由清掉；restore／对账重开时旧理由不放行。"""
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    st = _store(tmp_path)
+    r = st.add("8:6:20a", _ask(), by="t", src="x", u=1516, reopen_reason="图换了")      # 没人答过，放行，理由盖时间
+    assert r["doc"]["reopen_reason"] == "图换了" and r["doc"]["reopen_at"]
+    st.withdraw(r["id"], by="t")
+    r2 = _resolve(st, st.items[r["id"]]) if False else st.items[r["id"]]
+    # 用户之后作答（晚于理由时间）→ 旧理由不算，restore 被拦
+    P.set_answer_source(lambda data, tid, ch, us: {x: {**ANSWERED, "ts": "2999-01-01T00:00:00Z"} for x in us}); st._answered.clear()
     with pytest.raises(P.ReopenRefused):
-        UM.add_recheck(st, "8:6:20a", {"recheck": True, "pending_reason": "recheck"}, u=1516, now_char="x", by="t", src="u-migrate")
+        st.restore(r["id"], by="t")
+    # 关卡后理由被清
+    st2 = _store(tmp_path / "b")
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    q = st2.add("8:6:21", _ask(), by="t", src="x", u=1517, reopen_reason="图换了")
+    z = _resolve(st2, q)
+    assert not any(k in z["doc"] for k in ("reopen_reason", "reopen_prior", "reopen_cause", "reopen_at"))
+
+
+def test_cause_stripped_at_put_entry(tmp_path):
+    """② put／reconcile 的调用方（cv 产物、merge_recheck）带的 reopen_cause 一律剥掉，只有 _cause 能写。"""
+    _answered()
+    st = _store(tmp_path)
+    with pytest.raises(P.ReopenRefused):
+        st.put(None, op="open", by="t", id="pi_x", cell="8:6:20a", state="open", u=1516, src="x",
+               doc=_ask(reopen_cause="image_changed", reopen_at="2999-01-01T00:00:00Z"))
+    res = P.reconcile(st, [{"cell": "8:6:20a", "why": ["x"], "recheck": True, "recheck_intent": "ask_again", "reopen_cause": "image_changed", "u": 1516}],
+                      src="import:t", by="t", us={"8:6:20a": 1516})
+    assert res[P.BLOCKED_KEY] == ["8:6:20a"]
+
+
+def test_blocked_cells_visible_in_summarize():
+    from guji_manager import land as LD
+    res = {k: [] for k in LD.CHANGE_KEYS} | {"不变": 3, "changed": False, P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]}
+    assert "被拦" in LD.summarize(res) and "2 格" in LD.summarize(res)
