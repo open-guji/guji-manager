@@ -47,6 +47,29 @@ jobs:
         with:
           ref: ${{ env.MANAGER_TAG }}   # 固定用发布的 tag，不跟 dev（GM4 12-23 20:00Z：f27c0456 未回放就进 dev，land-web 跟 dev 会直接用上）
           path: guji-manager
+      - name: 真写防呆（核实际装的 manager 版本；GM4 12-28）
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUARD_REF: ${{ env.MANAGER_TAG }}
+          GUARD_DRY: "false"
+        run: |
+          # 脚本和登记都从 manager dev 运行时取（标准库脚本，装代码之前跑；被检出的旧 tag／临时分支里可能没有这个脚本）。
+          # 取不到先重试 4 次（间隔 5/10/15 秒）再拒绝；拒绝要看得见：本步标红＋开／更新 issue「真写防呆拦下派发」（scada 监控读这个 issue）。
+          repo=open-guji/guji-manager; g="$RUNNER_TEMP/ref_guard"; mkdir -p "$g"
+          fetch() { for i in 1 2 3 4; do gh api "repos/$repo/contents/$1?ref=dev" -H "Accept: application/vnd.github.raw" > "$2" 2>/dev/null && [ -s "$2" ] && return 0; sleep $((5*i)); done; return 1; }
+          refuse() {
+            echo "[ref_guard] 拒绝：$1"
+            t="真写防呆拦下派发"; body="工作流 ${GITHUB_WORKFLOW} run ${GITHUB_RUN_ID}：ref=${GUARD_REF}，干跑=${GUARD_DRY}。$1"
+            n=$(gh issue list --repo "$repo" --state open --search "$t in:title" --json number --jq '.[0].number // empty' 2>/dev/null)
+            if [ -n "$n" ]; then gh issue comment "$n" --repo "$repo" --body "$body" >/dev/null 2>&1; else gh issue create --repo "$repo" --title "$t" --body "$body" >/dev/null 2>&1; fi
+            exit 1
+          }
+          if ! fetch scripts/ref_guard.py "$g/ref_guard.py"; then
+            [ "$GUARD_DRY" = "true" ] && { echo "[ref_guard] 取不到防呆脚本，干跑放行"; exit 0; }
+            refuse "取不到防呆脚本（重试 4 次仍失败），不许真写"
+          fi
+          fetch tools/dianjiao/ai_hold/真写登记分支.txt "$g/reg.txt" || rm -f "$g/reg.txt"
+          python3 "$g/ref_guard.py" --ref "$GUARD_REF" --dry "$GUARD_DRY" --registry "$g/reg.txt" --verify-checkout guji-manager || refuse "防呆脚本拒绝：见本步日志"
       - uses: actions/checkout@v4
         with:
           repository: open-guji/open-guji-cv
