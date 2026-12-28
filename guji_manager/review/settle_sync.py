@@ -202,13 +202,13 @@ def _bt_root():
     return os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")
 
 
-def _pack_gate_why(text_id: str, chapter: str, data) -> str | None:
+def _pack_gate_why(text_id: str, chapter: str, data, strict_u: bool = True) -> str | None:
     """这册书文跟没跟上现行 main 包：一致返回 None，对不上／未检返回原因（text_pack_gate）。"""
     from .. import text_pack_gate as _tpg
     if not _bt_root():     # 没设书文检出根＝读不到书文，不能当一致悄悄放过（land-web 快道的对账原来就没设，关错卡的正是这条路）：按未检不结案
         return "书文与现行 main 包未检：对账没设书文检出根（GUJI_BOOK_TEXT_ROOT／GUJI_BOOK_TEXT），读不到书文（本轮跳过这册，设好后下一趟自动补结）"
     t = text_id
-    return _tpg.skip_reason(t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / t[-3] / t[-2] / t[-1] / t / "default", wsdir=data, datadir=data)
+    return _tpg.skip_reason(t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / t[-3] / t[-2] / t[-1] / t / "default", wsdir=data, datadir=data, strict_u=strict_u)
 
 
 def book_text_reader(book_text_root: str | Path):
@@ -1050,12 +1050,22 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         if todo:                                   # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
-            _why_tp = _pack_gate_why(s.text_id, chapter, data)
+            _why_tp = _pack_gate_why(s.text_id, chapter, data, strict_u=apply)
             if _why_tp:
                 import sys as _sys_
                 res.setdefault("pack_held", []).append({"vol": chapter, "n": len(todo), "why": _why_tp})
                 print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
                 todo = []
+            elif todo and _bt_root():          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
+                from .. import text_pack_gate as _tpg2
+                _t = s.text_id
+                _bad = _tpg2.cell_holds(_t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / _t[-3] / _t[-2] / _t[-1] / _t / "default", wsdir=data, datadir=data)
+                if _bad:
+                    _held = [t for t in todo if _tpg2._tail3(t["item"].get("cell") or "") in _bad]
+                    if _held:
+                        res.setdefault("u_held", []).append({"vol": chapter, "n": len(_held), "cells": sorted({t["item"].get("cell") for t in _held})[:20]})
+                        _hid = {t["item"]["id"] for t in _held}
+                        todo = [t for t in todo if t["item"]["id"] not in _hid]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
         if todo and _ls.active():
             _keep = []

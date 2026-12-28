@@ -29,8 +29,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-PAGE_JACCARD = 0.9          # 一页里格集合重合度低于它，算这页对不上
-BAD_FRAC = 0.10             # 对不上的页（或包有书文没有的格）超过这个比例，整册判对不上
 MIN_PAGES = 3               # 共同页少于它，位置比不出结论（未检）
 
 _A = re.compile(r"^(?:\d+:)?(\d+):(\d+):(\d+)([ab]?)$")
@@ -43,16 +41,42 @@ def cache_dir() -> Path:
 
 # ───────────────────────── 纯函数（可测） ─────────────────────────
 
+TABLE_COL = 100000          # 列号≥它是表格格（页:1010101:1 这种，表册页，列号编的是表的行列；同 land_text.table_cells_in），不在 cell_shrink 的格网里，不参与位置比
+
+
+def parse_addr(a) -> tuple[int, int, int] | None:
+    """格号 → (页, 列, 格序)。取最后三段数字，前面的册段／id 前缀（``46:``、``vol11:``）一律丢掉；读不出返回 None。
+    注意：不能把「页:1010101:1」的 1010101 当普通列号——调用方用 ``TABLE_COL`` 把表格格分开。"""
+    parts = str(a or "").split(":")
+    if len(parts) < 3:
+        return None
+    pg, col, row = parts[-3], parts[-2], re.sub(r"[ab]$", "", parts[-1])
+    if pg.isdigit() and col.isdigit() and row.isdigit():
+        return int(pg), int(col), int(row)
+    return None
+
+
 def text_layout(char_doc: dict) -> dict[int, set[tuple[int, int]]]:
-    """书文 char.json → {页: {(列, 格序)}}。"""
+    """书文 char.json → {页: {(列, 格序)}}（表格格不计，见 ``TABLE_COL``）。"""
     out: dict[int, set[tuple[int, int]]] = {}
     for pg in char_doc.get("pages") or []:
         for col in pg.get("columns") or []:
             for c in col.get("cells") or []:
-                m = _A.match(str(c.get("a") or ""))
-                if m:
-                    out.setdefault(int(m[1]), set()).add((int(m[2]), int(m[3])))
+                t = parse_addr(c.get("a"))
+                if t and t[1] < TABLE_COL:
+                    out.setdefault(t[0], set()).add((t[1], t[2]))
     return out
+
+
+def table_cell_count(char_doc: dict) -> int:
+    n = 0
+    for pg in char_doc.get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                t = parse_addr(c.get("a"))
+                if t and t[1] >= TABLE_COL:
+                    n += 1
+    return n
 
 
 def pack_layout(pack_dir: Path) -> dict[int, set[tuple[int, int]]]:
@@ -66,9 +90,9 @@ def pack_layout(pack_dir: Path) -> dict[int, set[tuple[int, int]]]:
         s: set[tuple[int, int]] = set()
         for col in ci.get("columns") or []:
             for x in col.get("chars") or []:
-                m = _A.match(str(x.get("id") or ""))
-                if m:
-                    s.add((int(m[2]), int(m[3])))
+                t = parse_addr(x.get("id"))
+                if t and t[1] < TABLE_COL:
+                    s.add((t[1], t[2]))
         if s and ci.get("page") is not None:
             out[int(ci["page"])] = s
     return out
@@ -86,19 +110,43 @@ def pack_cut_sha(pack_dir: Path) -> str | None:
     return h.hexdigest()
 
 
+TEXT_ONLY_FRAC = 0.02       # 共同页里书文有、包里没有的格超过书文格数的这个比例，判对不上
+
+
+def pack_only_report(pack: dict, text: dict) -> dict:
+    """只有包里有的格（书文省掉的列首末空格、标点格等）：不计入对不上，只报个数；落在列**中间**的单列出来（可能是真错位）。"""
+    n = mid = 0
+    mids: list[tuple[int, int, int]] = []
+    for p in sorted(set(pack) & set(text)):
+        extra = pack[p] - text[p]
+        n += len(extra)
+        cols: dict[int, list[int]] = {}
+        for c, r in pack[p]:
+            cols.setdefault(c, []).append(r)
+        for c, r in extra:
+            lo, hi = min(cols[c]), max(cols[c])
+            if lo < r < hi:
+                mid += 1
+                if len(mids) < 20:
+                    mids.append((p, c, r))
+    return {"pack_only": n, "pack_only_mid": mid, "pack_only_mid_sample": mids}
+
+
 def compare_layout(pack: dict, text: dict) -> dict:
-    """格位置比：{common, bad_pages, pack_only_cells, pack_cells, verdict, why}。"""
+    """格位置比（只比共同页）：书文有、包里没有的格算对不上；只有包里有的格不计，只报个数（列中间的另列）。"""
     common = sorted(set(pack) & set(text))
-    bad = [p for p in common if len(pack[p] & text[p]) / len(pack[p] | text[p]) < PAGE_JACCARD]
-    only = sum(len(pack[p]) for p in set(pack) - set(text))
-    total = sum(len(v) for v in pack.values())
-    res = {"common": len(common), "bad_pages": bad, "pack_only_cells": only, "pack_cells": total}
+    t_only = {p: text[p] - pack[p] for p in common if text[p] - pack[p]}
+    n_text = sum(len(text[p]) for p in common)
+    n_only = sum(len(v) for v in t_only.values())
+    res = {"common": len(common), "text_only_pages": sorted(t_only), "text_only_cells": n_only, "text_cells": n_text,
+           **pack_only_report(pack, text)}
+    po = f"；只有包里有的 {res['pack_only']} 格不计（其中列中间 {res['pack_only_mid']} 格{'：' + str(res['pack_only_mid_sample'][:5]) if res['pack_only_mid'] else ''}）"
     if len(common) < MIN_PAGES:
         return {**res, "verdict": "unchecked", "why": f"共同页只有 {len(common)} 页，位置比不出结论"}
-    if len(bad) / len(common) > BAD_FRAC or (total and only / total > BAD_FRAC):
+    if n_text and n_only / n_text > TEXT_ONLY_FRAC:
         return {**res, "verdict": "mismatch",
-                "why": f"格位置对不上：共同页 {len(common)} 页里 {len(bad)} 页重合度<{PAGE_JACCARD}（{bad[:6]}），包里有格书文没有的 {only}/{total} 格"}
-    return {**res, "verdict": "aligned", "why": f"格位置一致（共同页 {len(common)}，不符 {len(bad)} 页）"}
+                "why": f"格位置对不上：共同页 {len(common)} 页里书文有、包里没有的格 {n_only}/{n_text}（页 {sorted(t_only)[:6]}）" + po}
+    return {**res, "verdict": "aligned", "why": f"格位置一致（共同页 {len(common)}，书文有包里没有的 {n_only} 格）" + po}
 
 
 U_BAD_FRAC = 0.02           # 书文格 u 与账在同一格号上的 u 不同的比例超过它，判对不上
@@ -111,7 +159,8 @@ def text_u(char_doc: dict) -> dict[str, int]:
         for col in pg.get("columns") or []:
             for c in col.get("cells") or []:
                 a, u = str(c.get("a") or ""), c.get("u")
-                if a and u is not None:
+                t = parse_addr(a)
+                if a and u is not None and t and t[1] < TABLE_COL:
                     out[a] = int(u)
     return out
 
@@ -122,7 +171,7 @@ def compare_u(text: dict[str, int], ledger: dict[str, int]) -> dict:
     return {"compared": len(both), "differ": sum(1 for a in both if text[a] != ledger[a])}
 
 
-def judge(pack: dict | None, text: dict | None, text_us: dict | None = None, ledger: dict | None = None, stamp_note: str = "") -> dict:
+def judge(pack: dict | None, text: dict | None, text_us: dict | None = None, ledger: dict | None = None, stamp_note: str = "", strict_u: bool = True) -> dict:
     """三态（一个标准，收单和对账同用）：格位置＋u。"""
     if text is None:
         return {"state": "unchecked", "why": "读不到书文这册的 char.json", "basis": ""}
@@ -138,7 +187,9 @@ def judge(pack: dict | None, text: dict | None, text_us: dict | None = None, led
             return {"state": "mismatch", "basis": "layout+u",
                     "why": f"同一格号上书文的 u 与身份账不同：{u['differ']}/{u['compared']} 格" + note}
         return {"state": "aligned", "basis": "layout+u", "why": r["why"] + f"；u 一致（比了 {u['compared']} 格，不同 {u['differ']}）" + note}
-    return {"state": "aligned", "basis": "layout", "why": r["why"] + ("；身份账读不到" if text_us else "；书文格没带 u") + "，只比了格位置" + note}
+    if text_us and ledger is None and strict_u:      # 账读不到：只比了位置，同一格号换了字看不出来——真跑（收单落字、对账结案）按「u 未检」停，只读干跑才继续
+        return {"state": "unchecked", "basis": "layout", "why": "u 未检：读不到身份账（feedback/uid），只比了格位置，同一格号换了字看不出来；" + r["why"] + note}
+    return {"state": "aligned", "basis": "layout", "why": r["why"] + ("；身份账读不到（u 未检，只读干跑继续）" if text_us else "；书文格没带 u") + "，只比了格位置" + note}
 
 
 # ───────────────────────── 取数 ─────────────────────────
@@ -255,7 +306,7 @@ def main_pack_info(ws: str, vol: str, wsdir: str | Path | None = None, label: st
         return None
 
 
-def verdict(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = None, datadir=None) -> dict:
+def verdict(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = None, datadir=None, strict_u: bool = True) -> dict:
     """一册的判定：{state, why, basis, label}。``vdir``＝书文版本目录；``datadir``＝工作区数据目录（身份账在 feedback/uid）。"""
     try:
         char = char_doc if char_doc is not None else read_text_char(vdir, vol)
@@ -269,15 +320,44 @@ def verdict(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = Non
         note = ""
         if stamp and info and info.get("cut_sha") and stamp.get("cut_sha"):
             note = "（参考：换包记录的切分指纹" + ("与现行 main 包相同" if stamp["cut_sha"] == info["cut_sha"] else "与现行 main 包不同") + "）"
-        r = judge((info or {}).get("layout"), text, text_u(char) if char else None, read_ledger_u(datadir, vol), note)
+        r = judge((info or {}).get("layout"), text, text_u(char) if char else None, read_ledger_u(datadir, vol), note, strict_u)
         return {**r, "label": (info or {}).get("label", "")}
     except Exception as e:  # noqa: BLE001
         return {"state": "unchecked", "why": f"判定出错（{type(e).__name__}: {str(e)[:100]}）", "basis": "", "label": ""}
 
 
-def skip_reason(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = None, datadir=None) -> str | None:
+def registry_hold(ws: str, vol, path: Path | None = None, today: str | None = None) -> str | None:
+    """登记停法（GM2 12-28，协调者令）：账校准登记表里 机制=collect_hold、状态=暂停、ws＋册对得上的行 → 原因；没有返回 None。
+    到期不自动放开（续停并报警，原因里注明已过期）；登记表读不出＝按未检停，返回说明。只管收单落字和对账，land-web 不读。
+    行写法：书／ws（逗号分隔或 *）、册（逗号分隔或 *，2／02／002 同一册）、原因、到期、到期后＝续停并报警。"""
+    from datetime import date
+    from . import account_registry as R
+    try:
+        rows = R.mechanisms(path or R.REGISTRY_F)
+    except Exception as e:  # noqa: BLE001
+        return f"登记表读不出（{type(e).__name__}），按未检停（收单落字和对账本轮不动这册）"
+    today = today or date.today().isoformat()
+    want = {n.lstrip("0") or "0" for n in _vol_names(vol)}
+    for d in rows:
+        if d.get("机制") != "collect_hold" or d.get("状态") != "暂停":
+            continue
+        wss = {x for x in (d.get("ws") or "").split(",") if x}
+        if "*" not in wss and ws not in wss:
+            continue
+        vols = {x.strip().lstrip("0") or "0" for x in (d.get("册") or "").split(",") if x.strip() and x.strip() != "*"}
+        if (d.get("册") or "").strip() not in ("*", "") and not (vols & want):
+            continue
+        late = "；已过期，续停并报警" if (d.get("到期") or "") < today else ""
+        return f"登记停收（{d.get('键', '')}）：{d.get('原因', '')}{late}"
+    return None
+
+
+def skip_reason(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None = None, datadir=None, strict_u: bool = True) -> str | None:
     """该不该跳过这册：一致返回 None；对不上／未检返回一句原因（调用方写进 notes／运行记录，卡不丢、事件不写）。"""
-    v = verdict(ws, vol, vdir, wsdir=wsdir, char_doc=char_doc, datadir=datadir)
+    why_reg = registry_hold(ws, vol)
+    if why_reg:                       # 登记停法：自动比对说一致也照停（两者任一说停就停）
+        return f"{why_reg}（本轮跳过这册，登记撤了、票和卡还在，下一趟自动补收）"
+    v = verdict(ws, vol, vdir, wsdir=wsdir, char_doc=char_doc, datadir=datadir, strict_u=strict_u)
     if v["state"] == "aligned":
         return None
     tag = "对不上" if v["state"] == "mismatch" else "未检"
@@ -294,3 +374,54 @@ def gate_want(ws: str, vol, vdir: Path, want: dict, notes: list, *, wsdir=None, 
     notes.append(f"换包对账跳过：册{vol} {len(want)} 格晚落。{why}")
     print(f"::warning title=书文与main包不一致::册{vol} {why}", file=sys.stderr)
     return {}
+
+
+def _tail3(a) -> str:
+    t = parse_addr(a)
+    return f"{t[0]}:{t[1]}:{t[2]}" if t else str(a)
+
+
+def cell_holds(ws: str, vol, vdir: Path, *, wsdir=None, datadir=None, char_doc: dict | None = None) -> set[str]:
+    """整册放行时也要逐格跳过的格（格号取「页:列:格」，不带 a／b 后缀）：
+    ①共同页里书文有、包里没有的格（包里没有这格，按包的格号落字／结案会落到不存在的格）；
+    ②同一格号上书文 u 与身份账现行 u 不同的格（不到 2% 的几格，如脉经 4 的 12 格）。
+    读不到书文／包／账的部分不判（整册层面的未检由 verdict 管）。"""
+    try:
+        char = char_doc if char_doc is not None else read_text_char(vdir, vol)
+        if not char:
+            return set()
+        out: set[str] = set()
+        led = read_ledger_u(datadir, vol)
+        if led:
+            out |= {_tail3(a) for a, u in text_u(char).items() if a in led and led[a] != u or _tail3(a) in led and led[_tail3(a)] != u}
+        info = None
+        for nm in _vol_names(vol):
+            info = main_pack_info(ws, nm, wsdir)
+            if info:
+                break
+        if info and info.get("layout"):
+            lay = info["layout"]
+            for pg in char.get("pages") or []:
+                for col in pg.get("columns") or []:
+                    for c in col.get("cells") or []:
+                        t = parse_addr(c.get("a"))
+                        if t and t[1] < TABLE_COL and t[0] in lay and (t[1], t[2]) not in lay[t[0]]:
+                            out.add(f"{t[0]}:{t[1]}:{t[2]}")
+                            if (t[1], t[2] - 1) in lay[t[0]]:        # 新包把两个字并成一格（MJ 脉经 3:14:9 日中）：书文多出的这格和并进去的前一格，两个 u 都不落
+                                out.add(f"{t[0]}:{t[1]}:{t[2] - 1}")
+        return out
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def gate_cells(ws: str, vol, vdir: Path, datadir, want: dict, notes: list, *, wsdir=None, char_doc: dict | None = None) -> dict:
+    """收单落字用：整册放行后，``cell_holds`` 里的格逐格不落（不写事件、不标已消费；对上了下一趟补）。返回新 want，原 want 不改。"""
+    if not want:
+        return want
+    bad = cell_holds(ws, vol, vdir, wsdir=wsdir, datadir=datadir, char_doc=char_doc)
+    held = [k for k in want if _tail3(k) in bad]
+    if not held:
+        return want
+    notes.append(f"换包对账跳过：册{vol} {len(held)} 格（书文的 u 与身份账不同，或包里没有这格），逐格不落，对上了再补：{sorted(held)[:8]}")
+    hs = set(held)
+    return {k: v for k, v in want.items() if k not in hs}

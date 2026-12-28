@@ -900,3 +900,20 @@ def test_sync_workspace_without_booktext_root_holds_as_unchecked(tmp_path, monke
     res = S.sync_workspace(conn, "ws", tmp_path, apply=True)
     assert res["resolved"] == 0 and "未检" in res["pack_held"][0]["why"]
     assert P.ItemStore.open(tmp_path, "tbk0000000", "046").items[a["id"]]["state"] == "open"
+
+
+def test_sync_workspace_holds_only_u_mismatch_cells_when_vol_passes(tmp_path, monkeypatch):
+    from guji_manager import text_pack_gate as G
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(tmp_path / "bt"))
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    b = s.add("1:1:2", {}, by="t", src="pipeline", u=8)
+    s.save()
+    conn = _Conn([("e1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+                  ("e2", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:2", "cell", "confirm", None, "human")])
+    monkeypatch.setattr(S, "_pack_gate_why", lambda *a_, **k: None)                  # 整册放行
+    monkeypatch.setattr(G, "cell_holds", lambda *a_, **k: {"1:1:1"})          # 但 1:1:1 的 u 对不上
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert res["u_held"][0]["n"] == 1 and "1:1:1" in res["u_held"][0]["cells"]
+    st = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    assert st.items[a["id"]]["state"] == "open"                                       # 卡不丢
