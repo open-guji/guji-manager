@@ -14,6 +14,14 @@ def reject(name: str, use: str) -> None:
 
 #: 已退役的环境变量：设了任何非空值都算（报错的、或已不再读的）。清单随包带；与 tests/data/env_registry.json 的 retired 一致由测试守着。
 RETIRED_ANY = (
+    "GUJI_ALLOW_GLYPH_SHRINK",
+    "GUJI_ALLOW_STALE_GLYPH_EXPORT",
+    "GUJI_ALLOW_WHOLE_BENCH",
+    "GUJI_BORROW_ALLOW_EMPTY",
+    "GUJI_GUARD_IN_DB",
+    "GUJI_LAND_ALLOW_NO_GLYPHDB",
+    "GUJI_PIN_GAP_OK",
+    "GUJI_V01_ALLOW_NO_GLYPHDB",
     "GUJI_WRITE_WINDOW",          # 固定分钟写库窗口（write_window.py）12-28 删除；写库互斥以写库锁为准
     "GUJI_WRITE_WINDOW_LOG",
     "GUJI_ADMIT_NO_PRODUCTS_OK",
@@ -90,6 +98,8 @@ RETIRED_ANY = (
 )
 #: 安全闸的关闭口：只有设成「关」才算（设成开是合法的，如 GUJI_AI_HOLD_GUARD=on）。
 RETIRED_OFF = (
+    "GUJI_AUTO_ADMIT_STALE_GUARD",
+    "GUJI_RECOMPUTE_SKIP_V01",
     "GUJI_AI_HOLD_GUARD",
     "GUJI_ANCHOR_CHECK",
     "GUJI_BOX_GATE",
@@ -107,7 +117,7 @@ RETIRED_OFF = (
 )
 _OFF_VALUES = ("0", "off", "false", "no")
 #: 反向写法：设成「开」才算。
-RETIRED_ON = ("GUJI_NO_SRCREV_CHECK",)
+RETIRED_ON = ("GUJI_NO_SRCREV_CHECK", "GUJI_NO_BOOK_NORM")
 _ON_VALUES = ("1", "true", "yes", "on")
 
 

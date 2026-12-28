@@ -1,0 +1,1 @@
+- PATCH（CV0 12-28，清开关；产物不变，缺省行为一字未改）：6 个放行口改一次性 `--waive`（allow_glyph_shrink、allow_stale_glyph_export、borrow_allow_empty、land_allow_no_glyphdb、pin_gap_ok、v01_allow_no_glyphdb）；删 `GUJI_ALLOW_WHOLE_BENCH`（用 `--allow-whole`）、`GUJI_AUTO_ADMIT_STALE_GUARD`、`GUJI_RECOMPUTE_SKIP_V01`、`GUJI_NO_BOOK_NORM` 三个关闭口和失效的 `GUJI_GUARD_IN_DB`。旧变量设着会报错或在启动时提示。

@@ -481,8 +481,8 @@ WHOLE_VOL_HEAVY_BOOKS = frozenset({"99k3i35yww", "988g25ri0x"})
 
 
 def whole_vol_check(raws: list[dict], allow: bool = False) -> list[str]:
-    """cut- 系 bench 在大书上不带 `--arg pages=` 就是整册：→ 拒收理由（空＝放行）。`--allow-whole` 或 GUJI_ALLOW_WHOLE_BENCH=1 放行。"""
-    if allow or os.environ.get("GUJI_ALLOW_WHOLE_BENCH") == "1":
+    """cut- 系 bench 在大书上不带 `--arg pages=` 就是整册：→ 拒收理由（空＝放行）。`--allow-whole` 放行。"""
+    if allow:
         return []
     bad = []
     for r in raws:

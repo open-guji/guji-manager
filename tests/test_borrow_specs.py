@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from guji_manager import waive as _waive
 
 from guji_manager.datastore import workcopy as wc
 from guji_manager.datastore.workcopy import (BorrowSpec, borrow_dir, borrow_entries, borrow_specs,
@@ -258,7 +259,7 @@ def _empty_lender(tmp_path):
 
 def test_borrow_stores_empty_lender_errors_by_default(tmp_path, monkeypatch):
     """借到 0 行（旧名、借库没推字形库）默认报错，不当成「没有刻例」（12-25 稾刻例：新机器借到空库）。"""
-    monkeypatch.delenv("GUJI_BORROW_ALLOW_EMPTY", raising=False)
+    monkeypatch.delitem(_waive._GRANTS, "borrow_allow_empty", raising=False)
     ws, boom = _empty_lender(tmp_path)
     monkeypatch.setattr(wc, "readonly_copy", boom)
     with pytest.raises(SystemExit, match="借到 0 行"):
@@ -266,8 +267,8 @@ def test_borrow_stores_empty_lender_errors_by_default(tmp_path, monkeypatch):
 
 
 def test_borrow_stores_empty_lender_allowed_with_env(tmp_path, monkeypatch):
-    """GUJI_BORROW_ALLOW_EMPTY=1 才当空借库（全上古文 003 #29184 旧做法）。"""
-    monkeypatch.setenv("GUJI_BORROW_ALLOW_EMPTY", "1")
+    """--waive borrow_allow_empty 才当空借库（全上古文 003 #29184 旧做法）。"""
+    monkeypatch.setitem(_waive._GRANTS, "borrow_allow_empty", {"why": "被借库还没推字形库", "ticket": "GUJI-1"})
     ws, boom = _empty_lender(tmp_path)
     monkeypatch.setattr(wc, "readonly_copy", boom)
     dirs, sig = wc.borrow_stores(object(), ws)

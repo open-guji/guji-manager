@@ -1,6 +1,7 @@
 import json
 
 from guji_manager.recompute import loop
+from guji_manager import waive as _waive
 
 
 def test_released_v01_skips_and_env_off(monkeypatch):
@@ -10,7 +11,7 @@ def test_released_v01_skips_and_env_off(monkeypatch):
     assert "已出 v0.1" in loop.released_v01("995ejelvk0", "027")
     assert loop.released_v01("995ejelvk0", "028") is None
     assert loop.released_v01("995ejelvk0", "999") is None
-    monkeypatch.setenv("GUJI_RECOMPUTE_SKIP_V01", "0")
+    _waive.test_off(monkeypatch, "GUJI_RECOMPUTE_SKIP_V01")
     assert loop.released_v01("995ejelvk0", "027") is None
     loop._V01_CACHE.clear()
 

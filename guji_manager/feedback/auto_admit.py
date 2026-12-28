@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 
 from .._cv import EventLog, replay_key
+from .. import waive as _waive
 
 CONSUMER_IDS = ("glyphdb_admit", "glyph_audit")
 NOTE = "db sync 自动落库"
@@ -100,14 +101,14 @@ def _failed_ids(consumer: str, pairs, errors: list[str]) -> set[str]:
 
 
 def stale_guard_enabled() -> bool:
-    return os.environ.get("GUJI_AUTO_ADMIT_STALE_GUARD", "1") != "0"
+    return _waive.refuse_off("GUJI_AUTO_ADMIT_STALE_GUARD", off=("0",))
 
 
 def split_stale(pairs, db_path: str | None = None) -> tuple[list, list]:
     """glyph_audit 待落库对里，拆出「事件早于现行库状态、重放会作废人裁」的（旧账重放）：返回 (照落, 跳过)。
 
     跳过的不落、不记账、只告警（撤库当时没记 consumed 账的老事件，12-09 史記 743 条）；真要作废人裁走显式事件，
-    不靠 sync 顺带重放。库打不开就照落（闸还在推库那一步）。`GUJI_AUTO_ADMIT_STALE_GUARD=0` 关。"""
+    不靠 sync 顺带重放。库打不开就照落（闸还在推库那一步）。恒开（关闭口 12-28 删）。"""
     if not pairs or not stale_guard_enabled():
         return list(pairs), []
     try:

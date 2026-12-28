@@ -41,6 +41,7 @@ from .workcopy import (
     state_diff,
     write_state,
 )
+from .. import waive as _waive
 
 #: 推送撞上整库版本守卫（``d1conn.Stale``）时重读重试几次、每次等多久（秒，乘次数并加随机）
 STALE_TRIES = int(os.environ.get("GUJI_DB_STALE_TRIES") or 5)
@@ -539,7 +540,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
         pbad = pins_append_only(cur, ws, data, changed)
         if pbad:
             raise SystemExit("；".join(pbad))
-        gaps = corpus_pin_gaps(cur, ws, data, changed) if os.environ.get("GUJI_PIN_GAP_OK") != "1" else []
+        gaps = corpus_pin_gaps(cur, ws, data, changed) if not _waive.on("pin_gap_ok") else []
         if gaps:
             raise SystemExit("；".join(gaps))
         if no_u:                                               # 库里已有的照留（存量走 uid migrate-plan），只拦这次新推的

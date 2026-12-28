@@ -34,6 +34,7 @@ from typing import Callable
 
 from .._cv import _CENTRAL_NAME, CENTRAL_MARKER, borrowed_root, central_data_dir, central_marker, resolve_borrow
 from .scope import BLOB_TABLES, EVENT_TABLES, GS, TABLES, classify, known_event_ids, sha256
+from .. import waive as _waive
 
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", GS)
 STATE = ".central-state.json"
@@ -228,14 +229,14 @@ def pending_pull_guard(st: dict | None, what: str) -> None:
         raise SystemExit(f"上次 db pull 没做完（中断过，状态里有待生效基准）：先 guji db pull -w <工作区> 把拉取做完，再{what}")
 
 
-ALLOW_GLYPH_SHRINK_ENV = "GUJI_ALLOW_GLYPH_SHRINK"      # 设 1：确要缩小字形库（人为清理）时放行
+ALLOW_GLYPH_SHRINK_GATE = "allow_glyph_shrink"           # --waive：确要缩小字形库（人为清理）时放行
 GLYPH_SHRINK_RATIO = 0.95                                # 导出后某个账本行数 < 原来的这个比例（且少 ≥3 行）就拦：缩水超 5% 即停（2026-11-10 史記 6,465→3,554 没被「一半」拦住）
 
 
 ALLOW_DUP_KEYS_ENV = "GUJI_ALLOW_DUP_KEYS"
 #: 状态里的标记：数据目录的字形账本比 glyph.db 新（``db pull --no-rebuild`` 拉到了新账本却没重建库）
 GLYPH_DB_STALE = "glyph_db_stale"
-ALLOW_STALE_GLYPH_ENV = "GUJI_ALLOW_STALE_GLYPH_EXPORT"
+ALLOW_STALE_GLYPH_GATE = "allow_stale_glyph_export"
 
 
 def dup_key_problems(problems: list[str], changed: set[str]) -> list[str]:
@@ -299,20 +300,20 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
     缩水闸（2026-11-09，用户要求）：本机 glyph.db 是空的或没重建（`db pull --no-rebuild` 之后、或只跑过别的
     pin 的库）时，导出会把数据目录里原有的字形账本写成空，随后 sync／push 就把中心库的字形表清掉
     （2026-11-04 事故同类）。导出前备份账本，导出后任一账本行数归零或缩水超 5% 就还原备份并停下；
-    确要缩小的人为清理设环境变量 `GUJI_ALLOW_GLYPH_SHRINK=1`。"""
+    确要缩小的人为清理加 `--waive allow_glyph_shrink=<理由> --ticket <号>`。"""
     if glyph is None or not Path(glyph.db_path).exists():
         return False
     fp = glyph.fingerprint(glyph.db_path)
     if state is not None and fp_same(fp, state.get("glyph_db_fp")):
         return False
-    if state is not None and state.get(GLYPH_DB_STALE) and os.environ.get(ALLOW_STALE_GLYPH_ENV) != "1":
+    if state is not None and state.get(GLYPH_DB_STALE) and not _waive.on(ALLOW_STALE_GLYPH_GATE):
         # 2026-11-18（全唐文开放行格回库前查出的洞）：`db pull --no-rebuild` 拉到了新的字形账本、glyph.db 却还是旧的，
         # 状态里的指纹也还是旧库的。之后有人往这个旧库里写（回库、人裁落库），导出就会拿旧库把新账本整个盖掉，
         # 别人新加的刻例在推库时被删——少于 5% 时缩水闸拦不住。
         raise SystemExit(
             f"✗ 本机 glyph.db 比数据目录的字形账本旧（上次 `guji db pull` 带了 --no-rebuild），之后又被改过：导出会用旧库"
             f"盖掉账本、推库时删掉别人新加的刻例，已停下、没导出。先备份要留的本地改动，`guji db pull --force`"
-            f"（重建 glyph.db，会丢本地没推的改动），再重做刚才的回库／落库；确知本机库是新的设 {ALLOW_STALE_GLYPH_ENV}=1。")
+            f"（重建 glyph.db，会丢本地没推的改动），再重做刚才的回库／落库；确知本机库是新的加 --waive {ALLOW_STALE_GLYPH_GATE}=<理由> --ticket <号>。")
     store = data / GS.rstrip("/")
     before = _jsonl_rows(store)
     n_inst = _db_instances(Path(glyph.db_path))
@@ -326,13 +327,13 @@ def _export_if_changed(glyph: GlyphHooks | None, data: Path, state: dict | None)
     backup: dict[str, bytes] = {f.name: f.read_bytes() for f in store.glob("*.jsonl")} if store.is_dir() else {}
     glyph.export(glyph.db_path, store)
     bad = glyph_shrink_problems(before, _jsonl_rows(store))
-    if bad and os.environ.get(ALLOW_GLYPH_SHRINK_ENV) != "1":
+    if bad and not _waive.on(ALLOW_GLYPH_SHRINK_GATE):
         for name, raw in backup.items():                 # 还原：不让缩水的账本留在数据目录里
             (store / name).write_bytes(raw)
         raise SystemExit(
             "✗ 导出字形库会让账本缩水，已还原、没推：" + "；".join(bad) + "。多半是本机 glyph.db 没重建或是空库："
             "先 `guji db pull --force -w <工作区>`（会重建字形库，约 2 分钟）再 sync／push；"
-            f"确要缩小的人为清理设 {ALLOW_GLYPH_SHRINK_ENV}=1。")
+            f"确要缩小的人为清理加 --waive {ALLOW_GLYPH_SHRINK_GATE}=<理由> --ticket <号>。")
     return True
 
 
@@ -1057,10 +1058,10 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 except MaterializeError as ex:
                     # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
                     # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
-                    if not os.environ.get("GUJI_BORROW_ALLOW_EMPTY"):
+                    if not _waive.on("borrow_allow_empty"):
                         raise SystemExit(f"借库 {e} 在中心库里没有字形库文件（借到 0 行）：{ex}。多半是借库名写旧了（siku-zongmu 已改名 96mid1ogzk）"
-                                         f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，设 GUJI_BORROW_ALLOW_EMPTY=1") from ex
-                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（GUJI_BORROW_ALLOW_EMPTY）：{ex}", file=sys.stderr)
+                                         f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，加 --waive borrow_allow_empty=<理由> --ticket <号>") from ex
+                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（已放行 borrow_allow_empty）：{ex}", file=sys.stderr)
                     d.mkdir(parents=True, exist_ok=True)
                     (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
                     rev = "empty"

@@ -236,10 +236,10 @@ def _norm_book(b: str) -> str:
 def normalize_book(d: dict, ws: str | None = None, names: list[str] | None = None) -> bool:
     """旧册名（002 而不是 2）归一成现行册名（12-24 脉经 c8-own-vote-backfill-1223 写成旧名；cv 虽按数值认名，别的读口不一定）。
     book 不在该工作区现行册名里、但按数字恰对上一个现行册 → 改 book、cellKey 首段、extra._ev.target.book／key，并出声（stderr）。
-    对不上或查不到册名（没令牌）不动。GUJI_NO_BOOK_NORM=1 关闭。返回是否改了。"""
+    对不上或查不到册名（没令牌）不动。恒开（关闭口 12-28 删）。返回是否改了。"""
     import os
     import sys
-    if os.environ.get("GUJI_NO_BOOK_NORM"):
+    if not _waive.refuse_off("GUJI_NO_BOOK_NORM", off=("1", "true", "yes", "on")):
         return False
     ws = d.get("ws") or ws
     book = str(d.get("book") or "")

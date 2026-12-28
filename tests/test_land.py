@@ -864,7 +864,7 @@ def test_land_apply_refuses_without_glyph_db(tmp_path, monkeypatch):
     import inspect
     from guji_manager import land
     src = inspect.getsource(land.prepare)
-    assert "GUJI_LAND_ALLOW_NO_GLYPHDB" in src and "SystemExit" in src
+    assert "land_allow_no_glyphdb" in src and "SystemExit" in src
 
 
 def _text_plan_with_rulings(tmp_path, monkeypatch, nonuser):
