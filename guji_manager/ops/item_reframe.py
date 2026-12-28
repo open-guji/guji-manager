@@ -102,8 +102,10 @@ def voted_us(conn, ws: str, vol: str, us: list[int]) -> set[int]:
     us = sorted(set(us))
     for i in range(0, len(us), 50):
         part = us[i:i + 50]
-        rows = conn.execute(f"SELECT DISTINCT u FROM text_decision WHERE ws=? AND book=? AND unit='cell' AND u IN ({','.join('?' * len(part))})",
-                            (ws, vol, *part)).fetchall()
+        from ..volkey import spellings              # 册名写法不一（01／001）的旧行也算这册（12-28）
+        _bk = spellings(vol)
+        rows = conn.execute(f"SELECT DISTINCT u FROM text_decision WHERE ws=? AND book IN ({','.join('?' * len(_bk))}) AND unit='cell' "
+                            f"AND u IN ({','.join('?' * len(part))})", (ws, *_bk, *part)).fetchall()
         out |= {int(r[0]) for r in rows if r[0] is not None}
     return out
 

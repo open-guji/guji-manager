@@ -36,7 +36,10 @@ def _decisions(ws, vol, us):
     us = sorted(us)
     for i in range(0, len(us), 40):
         ch = us[i:i + 40]
-        rows = ct._http_query(f"SELECT * FROM text_decision WHERE ws=? AND book=? AND u IN ({','.join('?'*len(ch))})", [ws, vol] + ch)
+        from ..volkey import spellings              # 册名写法不一（01／001）的旧行也算这册（12-28）
+        _bk = spellings(vol)
+        rows = ct._http_query(f"SELECT * FROM text_decision WHERE ws=? AND book IN ({','.join('?' * len(_bk))}) AND u IN ({','.join('?'*len(ch))})",
+                              [ws, *_bk] + ch)
         for x in rows:
             dec[x[4]].append(x)
         time.sleep(0.2)
