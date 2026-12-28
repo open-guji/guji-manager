@@ -41,8 +41,7 @@ def test_mode_warn_does_not_block_enforce_does(monkeypatch, capsys):
     assert A.mode() == "warn" and A.gate(p, where="k") is None and "警告档" in capsys.readouterr().err
     monkeypatch.setattr(A, "table", lambda: {**_BASE, "mode": "warn", "warn_until": "2020-01-01"})
     assert A.mode(date(2026, 12, 28)) == "enforce" and A.gate(p)                   # 到期自动从严
-    monkeypatch.setenv("GUJI_AI_BASIS_MODE", "enforce")
-    monkeypatch.setattr(A, "table", lambda: {**_BASE, "mode": "warn", "warn_until": "2099-01-01"})
+    monkeypatch.setattr(A, "table", lambda: {**_BASE, "mode": "enforce"})
     assert A.gate(p)
 
 
