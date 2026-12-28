@@ -1,0 +1,1 @@
+- **AI不落格.tsv 补 u 列、过期行每日报警**（GM2，GM4 12-28 核查）：145 行没有 u 的补上 u（取现行书文；挡的格不变，只多一道按 u 认的保险，格号平移也认得出）；10 行汉书未首发册的行读不到书文，暂留。新 `ai_hold.ai_no_land_stale(cells_of)`：格号和 u 两头都对不上现行书文的行＝已挡不住任何格，`ops.ai_gap_daily` 每日一并报（读书文取 GUJI_BOOK_TEXT；没设不报）。闸本来就同时认格号和 u（collect 翻 u→格号、land_web 直接比 u）。

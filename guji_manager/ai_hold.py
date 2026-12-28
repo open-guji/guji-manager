@@ -182,6 +182,37 @@ def ai_no_land_us(ws: str, vol: str) -> set[int]:
     return out
 
 
+def ai_no_land_stale(cells_of) -> list[tuple]:
+    """``AI不落格.tsv`` 里「格号和 u 两头都对不上现行书文」的行（GM4 12-28：格号过期、没有 u 就静默失效，要报警不能静默放过）。
+    ``cells_of(ws, vol)`` → ``{格号: u}``（现行书文）；读不到这一册返回 None（册还没首发等，不算过期）。
+    判定：格号不在现行书文里，且（行没有 u，或该 u 也不在现行书文里）→ 这行已经挡不住任何格，报出来。
+    格号不在但 u 还在＝靠 u 仍挡得住（不报）。→ [(ws, 册, 格号, u 或 "")]。"""
+    out = []
+    cache: dict = {}
+    try:
+        lines = _ahd.read_text(_N).splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        c = ln.split("\t")
+        if not ln.strip() or ln.startswith("#") or len(c) < 3:
+            continue
+        ws, vol, key = c[0], c[1], c[2].strip()
+        u = c[4].strip() if len(c) >= 5 and c[4].strip().isdigit() else ""
+        k = (ws, str(int(vol)) if vol.isdigit() else vol)
+        if k not in cache:
+            cache[k] = cells_of(ws, vol)
+        m = cache[k]
+        if m is None:
+            continue
+        if key in m:
+            continue
+        if u and int(u) in set(v for v in m.values() if v is not None):
+            continue
+        out.append((ws, vol, key, u))
+    return out
+
+
 _R = _F.with_name("撤放行格.tsv")
 
 

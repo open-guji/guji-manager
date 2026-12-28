@@ -1397,3 +1397,15 @@ def test_ref_cover_reconcile_log_after_kill(tmp_path):
     assert reconcile_log(doc, log, "T2") == 1
     rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
     assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0
+
+
+def test_ai_no_land_stale_reports_rows_that_no_longer_block(tmp_path, monkeypatch):
+    """AI不落格 行：格号过期且没有 u（或 u 也不在）→ 报；格号过期但 u 还在 → 不报；册读不到 → 不报。"""
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t04\t3:3:3\t原因\t99\nwsA\t04\t4:1:1\t原因\nwsB\t07\t1:1:1\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    cells = {("wsA", "4"): {"4:1:1": 7, "9:9:9": 10}}
+    got = ai_hold.ai_no_land_stale(lambda ws, vol: cells.get((ws, str(int(vol)))))
+    assert got == [("wsA", "04", "2:2:2", ""), ("wsA", "04", "3:3:3", "99")]
