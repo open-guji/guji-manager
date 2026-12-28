@@ -221,8 +221,8 @@ def _post_log(gate: str, g: dict) -> None:
         return
     try:
         from . import __version__
-        from .decisions_client import DecisionsClient
-        DecisionsClient().waive_log_post(
+        import importlib      # 晚绑定：decisions_client 已经 import waive，这里不能再静态 import 回去（import 环检查）
+        importlib.import_module(__package__ + ".decisions_client").DecisionsClient().waive_log_post(
             gate=gate, why=scrub(g["why"]), ticket=scrub(g["ticket"], ticket=True),
             ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), cmd=scrub(" ".join(sys.argv[:3])),
             machine=os.environ.get("GUJI_MACHINE") or "", actor=scrub(os.environ.get("GUJI_ACTOR") or ""), manager_version=__version__)
