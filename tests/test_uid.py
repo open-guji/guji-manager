@@ -1570,4 +1570,5 @@ def test_advance_aligns_half_keys_to_book_text(fb, monkeypatch):
     uid.advance(B, FakeStore(), booktext=bt)
     pg = Ledger.load(B).page(1)
     assert pg["map"].get(f"{B}:1:1:2a") == 2 and f"{B}:1:1:2" not in pg["map"] and pg["boxes"][f"{B}:1:1:2a"]
+    assert pg["via"]["half_key_renames"] == ["1:1:2→1:1:2a"] and pg["via"]["half_key_aligned"] == 1
     assert verify(Ledger.load(B)) == []

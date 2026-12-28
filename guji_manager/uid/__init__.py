@@ -217,6 +217,7 @@ def _align_half_keys(d: dict, bt) -> list[str]:
     if renamed:
         v = d.setdefault("via", {})
         v["half_key_aligned"] = int(v.get("half_key_aligned") or 0) + len(renamed)
+        v["half_key_renames"] = list(v.get("half_key_renames") or []) + renamed        # 旧键→新键，账行里留痕
     return renamed
 
 
@@ -652,7 +653,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.lines.append(d)          # 同一页多次出现时后面的按新行对照（内存里）
         if d.get("cells_sha"):
             seen_sha.add((int(d["page"]), d["cells_sha"]))
-        via.update(d.get("via") or {})
+        via.update({k: x for k, x in (d.get("via") or {}).items() if isinstance(x, int)})      # 清单类（half_key_renames）不进计数
         for v in alt_view_lines(led, store, book, pg, d):
             new.append(v)
             led.lines.append(v)
