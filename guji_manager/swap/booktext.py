@@ -3607,6 +3607,11 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if ws and not os.environ.get("GUJI_WORKSPACE"):
         # 没设 GUJI_WORKSPACE 时人裁事件（load_human）、产物（ProductStore）都读不到，原先静默跳过（GM4 12-03 040 p86 发现）
         os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
+    from .. import tables as _TB
+    try:        # 书文已有的表格带进来（导出里没有表格）：不带，整张表会被这份包冲掉、u 全记作废
+        table_pages = _TB.carry_char(old_char, new_char)
+    except _TB.TableError as e:
+        return {"status": "blocked", "why": f"{book}：{e}"}
     dropped: list[tuple[str, str | None]] = []
     if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
         manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
@@ -3709,6 +3714,16 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if table_pages and old_cord:
+        _cf = vdir / f"{ch}.cord.json"
+        _nc = _load(_cf)
+        if _nc is not None:
+            try:
+                _TB.carry_cord(old_cord, _nc, new_char, table_pages)
+            except _TB.TableError as e:
+                _git(wt, "checkout", "-q", "--", ".")
+                return {"status": "blocked", "why": f"{book}：{e}"}
+            _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
     if kept_pages and old_cord:
         _cf = vdir / f"{ch}.cord.json"
         _nc = _load(_cf)

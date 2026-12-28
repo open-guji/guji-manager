@@ -410,10 +410,16 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                         f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
         return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
-    tbl = table_cells_in(B._chars(new))
-    if tbl:      # 表格格暂不落书文：导出里有就拦，不静默落、不静默丢
-        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（身份办法定之前只在验收链里用），"
+    in_text = {a for a, _x in B._chars(old)}
+    tbl = [a for a in table_cells_in(B._chars(new)) if a not in in_text]
+    if tbl:      # 书文里没有的表格格不从这条路落：导出里有就拦，不静默落、不静默丢（表格走 ops.table_land）
+        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（只在验收链里用；表格另由 ops.table_land 落），"
                                             f"别把开了 table_chars 的包当 ★main 落文本"}
+    from . import tables as _TB
+    try:         # 书文已有的表格带进来再比（do_book 同）：不带会把整张表报成「包里没有」
+        _TB.carry_char(old, new)
+    except _TB.TableError as e:
+        return {"status": "blocked", "why": str(e)}
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
     if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落

@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-guji.org/schema/cord/v0.5.json",
+  "title": "GujiCord",
+  "description": "字框坐标 (guji-cord v0.5 草案)：在 v0.4 上增页级 tables（整块表的外框与每个印本单元格的框，空格也收）。v0.1–v0.4 文件原样合法",
+  "type": "object",
+  "required": [
+    "$schema",
+    "book_id",
+    "volume",
+    "pages"
+  ],
+  "$defs": {
+    "box": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "IIIF Canvas 像素 [x, y, w, h]，左上原点"
+    },
+    "quad": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "description": "四角 [x,y]，左上、右上、右下、左下"
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "book_id": {
+      "type": "string"
+    },
+    "volume": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "page",
+          "canvas",
+          "cells"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "image": {
+            "type": "object"
+          },
+          "canvas": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              }
+            }
+          },
+          "producers": {
+            "type": "object"
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "box"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "body",
+                    "banxin",
+                    "margin"
+                  ]
+                },
+                "box": {
+                  "$ref": "#/$defs/box"
+                },
+                "rules": {
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "col",
+                "box"
+              ],
+              "properties": {
+                "col": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "box": {
+                  "$ref": "#/$defs/box"
+                }
+              }
+            }
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "a",
+                "box"
+              ],
+              "properties": {
+                "a": {
+                  "type": "string",
+                  "pattern": "^\\d+:\\d+:-?[1-9]\\d*(?:[ab]{1,2})?(?:\\.[1-9])?$"
+                },
+                "box": {
+                  "$ref": "#/$defs/box"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "c"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "char"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "text"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "id"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "box"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "blank",
+                    "seal",
+                    "excluded",
+                    "figure"
+                  ]
+                },
+                "box": {
+                  "$ref": "#/$defs/box"
+                },
+                "col": {
+                  "type": "integer"
+                },
+                "slot": {
+                  "type": "integer"
+                },
+                "occludes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "span": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "插图块占几列，只 figure 用"
+                },
+                "fig": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$",
+                  "description": "插图块引用的图 id，在同章 fig.json 里有；只 figure 用"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "figure"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "fig",
+                  "col"
+                ]
+              },
+              "else": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "fig"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "span"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "tables": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tab",
+                "box",
+                "cells"
+              ],
+              "properties": {
+                "tab": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9
+                },
+                "box": {
+                  "$ref": "#/$defs/box"
+                },
+                "cells": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "at",
+                      "box"
+                    ],
+                    "properties": {
+                      "at": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "[表格行, 表格列]，与 char 的 pos 前两位对上"
+                      },
+                      "box": {
+                        "$ref": "#/$defs/box"
+                      },
+                      "quad": {
+                        "$ref": "#/$defs/quad"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+- MINOR（12-28，账号 B 表格线）：表格页能落进书文了。新命令 `python -m guji_manager.ops.table_land <书号> <册> --in <包>`：收 char v0.9＋cord v0.5 的表格包，给表格字发 u、重写制表符、升 patch、跑 book-text 的 `local_check.py --dev`，全过才推 dev；缺省只演练。`swap book-text`／`land-text` 遇到书文里已有的表格页一律照旧带过去，不再丢表、不再整类挂起。已知限制：表格字还不进身份账，网站上对它们投的票先挂起；`archive_ready` 和账书对账会把这些 u 报成「账里没有」。
