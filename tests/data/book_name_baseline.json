@@ -1,0 +1,12 @@
+{
+ "_说明": "manager 代码里写死的书名字符串常量个数基线（P3 12-28）：只许减少；迁到书性质后改小。留下的原因见 ai-team domain/GM/GM2/性质模型-P3-1228/README.md 第七节。",
+ "files": {
+  "cell_at.py": 10,
+  "collect.py": 5,
+  "eval/registry.py": 14,
+  "jobs/board.py": 3,
+  "near_pairs.py": 3,
+  "recut_precheck.py": 1,
+  "review_pages/entity_dynasty.py": 1
+ }
+}

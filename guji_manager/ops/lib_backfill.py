@@ -65,12 +65,8 @@ CHANNELS = TIER_B + TIER_C
 # 放行字有登记异体伴字（cv `seed_admit_pick.variant_partners`＝`is_variant_pair` 同一判法）、没有人裁，且放行字＝整理本字
 # （按证据判，不看通道名：对位／坐标／备用本都算参校；`rare_ref` 不豁免）→ 不入刻例，进「待核池」（只记在报告 variant_ref_pool 和
 # stat，不进字形库＝不参与库首位），等人裁或字图自证再升格。对所有书生效。`REF_ONLY_CHANNELS` 是兜底：这三个通道本来就站在参校上。
-# 跳过名单只收书层有明文的归一字对（全唐文 巿→市、殿本 刋→刊；脉经 吴/吳 没有这条口径，不列）。
+# 跳过名单只收书层有明文的归一字对：由书性质 char.fold_skip 推出（全唐文 巿→市、殿本 刋→刊；脉经 吴/吳 没有这条口径，不列；增减书线自己改性质值）。
 REF_ONLY_CHANNELS = ("match_ref", "match_replace", "rare_ref")
-BOOK_FOLD_CHARS: dict[str, frozenset] = {      # 书 id → 书层归一字对的两形（用户已定统一写法的）
-    "995ejelvk0": frozenset("巿市"),           # 全唐文 巿→市
-    "96mid1ogzk": frozenset("刋刊"),           # 殿本 刋→刊
-}
 
 
 # 书线看图结果（CV0 20:09Z，数据表不写死在代码里）：`config/variant_pair_review.tsv`，列：书(id)、字、伴字、结论、看图人、日期。
@@ -107,7 +103,8 @@ def _book_fold_chars() -> frozenset:
     try:
         from .._cv import workspace_root
         from ..review.seg_defect import book_id_of
-        return BOOK_FOLD_CHARS.get(book_id_of(workspace_root()), frozenset())
+        from .. import book_policy
+        return frozenset(book_policy.behavior(book_id_of(workspace_root()))["lib_backfill.fold_chars"] or "")
     except Exception:      # noqa: BLE001 —— 没有工作区（单测）：不跳过任何字对
         return frozenset()
 

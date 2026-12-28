@@ -1,0 +1,1 @@
+- 性质模型 P3 B1 续：lib_backfill 书层归一字对跳过名单改由书性质 char.fold_skip 推出（全唐文 巿市、殿本 刋刊，值原样）；整册重型 bench 拒收（脉经、后汉书）改读账校准登记表 EX-112（whole_vol_bench_hold，带到期日，读不出登记表＝全拒）；新增 CI：代码里写死书名只许减少（PATCH）。

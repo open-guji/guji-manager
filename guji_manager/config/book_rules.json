@@ -125,6 +125,17 @@
    "since": "2026-12-24"
   },
   {
+   "id": "R-lib-fold-skip",
+   "when": {
+    "char.fold_skip": "*"
+   },
+   "then": {
+    "lib_backfill.fold_chars": "{value}"
+   },
+   "source": "CV0 12-24 18:48Z：参校字进刻例收紧，书层归一字对的两形跳过。原 lib_backfill.BOOK_FOLD_CHARS",
+   "since": "2026-12-28"
+  },
+  {
    "id": "R-pending-manual-lock",
    "when": {
     "write.lock": "人工写库锁"

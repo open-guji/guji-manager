@@ -1,7 +1,7 @@
 {
  "_说明": "manager 代码里写死的书 id 个数基线（GM3 12-27）：只许减少。要新增书的行为请加书性质＋规则（config/book_traits.json、book_rules.json），不要在代码里写书 id。要减少基线，改完后把这里的数字改小。",
  "files": {
-  "bench/cli.py": 2,
+  "bench/cli.py": 1,
   "cell_at.py": 10,
   "central_gc.py": 3,
   "collect.py": 4,
@@ -10,9 +10,7 @@
   "jobs/spec.py": 34,
   "land_text.py": 1,
   "model_cuts.py": 2,
-  "near_wenyi.py": 3,
   "ops/ai_gap_daily.py": 10,
-  "ops/lib_backfill.py": 2,
   "ops/missing_columns.py": 3,
   "ops/unrec_check.py": 8,
   "pending_doc.py": 2,
@@ -23,8 +21,7 @@
   "swap/booktext.py": 1,
   "swap/doctor.py": 1,
   "textid.py": 1,
-  "uid/audit.py": 5,
-  "uid/checku_report.py": 2,
-  "write_lock.py": 2
+  "uid/audit.py": 2,
+  "uid/checku_report.py": 2
  }
 }

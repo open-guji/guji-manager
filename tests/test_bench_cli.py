@@ -1061,3 +1061,17 @@ def test_whole_vol_check_rejects_heavy_books_without_pages():
          {"bench": {"id": "decide", "book": "988g25ri0x", "vols": [], "args": {}}}]
     assert C.whole_vol_check(r) == ["cut-2d 99k3i35yww"]
     assert C.whole_vol_check(r, allow=True) == []
+
+
+def test_whole_vol_heavy_from_registry_and_fail_closed(monkeypatch):
+    """P3：整册重型书不再写死在代码里，由账校准登记表 whole_vol_bench_hold 给出（脉经、后汉书）；登记表读不出＝全部整册都拒。"""
+    from guji_manager import account_registry as AR
+    from guji_manager.bench import cli as C
+    assert C.whole_vol_heavy_books() == frozenset({"99k3i35yww", "988g25ri0x"})
+    r = [{"bench": {"id": "cut-2d", "book": "96mid1ogzk", "vols": [], "args": {}}}]
+    assert C.whole_vol_check(r) == []
+
+    def boom(*a, **k):
+        raise AR.RegistryUnreadable("坏了")
+    monkeypatch.setattr(AR, "holds", boom)
+    assert C.whole_vol_heavy_books() is None and C.whole_vol_check(r) == ["cut-2d 96mid1ogzk"]

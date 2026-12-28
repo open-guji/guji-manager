@@ -477,7 +477,14 @@ def job_specs(a) -> list[dict]:
 
 #: 整册切分类 bench 在这些书上已让 ≥3 台 16 GB 无 swap 的执行机整机重启／失联（脉经 99k3i35yww：#30810 等；后汉书 988g25ri0x：#30863，
 #: 12-22，约跑 27 分钟时停在「冻结」行之后＝进了 cut 跑段）。原因没量出来（疑内存），先拒整册、要求按页段拆；量出每页内存、改成流式后撤。
-WHOLE_VOL_HEAVY_BOOKS = frozenset({"99k3i35yww", "988g25ri0x"})
+#: 2026-12-28 起不再写书 id：由账校准登记表 机制=whole_vol_bench_hold（EX-112，带到期日、到期续停）给出 ws 集合；读不出登记表按「全部整册都拒」处理（不放开）。
+def whole_vol_heavy_books() -> frozenset | None:
+    """None＝登记表读不出（调用方按全拒处理）。"""
+    try:
+        from .. import account_registry as AR
+        return frozenset(AR.holds("whole_vol_bench_hold"))
+    except Exception:      # noqa: BLE001  RegistryUnreadable 等
+        return None
 
 
 def whole_vol_check(raws: list[dict], allow: bool = False) -> list[str]:
@@ -485,9 +492,10 @@ def whole_vol_check(raws: list[dict], allow: bool = False) -> list[str]:
     if allow:
         return []
     bad = []
+    heavy = whole_vol_heavy_books()
     for r in raws:
         b = r.get("bench") or {}
-        if str(b.get("id", "")).startswith("cut-") and str(b.get("book")) in WHOLE_VOL_HEAVY_BOOKS and not (b.get("args") or {}).get("pages"):
+        if str(b.get("id", "")).startswith("cut-") and (heavy is None or str(b.get("book")) in heavy) and not (b.get("args") or {}).get("pages"):
             bad.append(f"{b['id']} {b['book']}" + (f" 册{','.join(map(str, b['vols']))}" if b.get("vols") else ""))
     return bad
 
