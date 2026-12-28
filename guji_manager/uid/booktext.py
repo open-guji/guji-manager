@@ -249,6 +249,24 @@ def load_raw(book: str, ws: str | None = None, repo: str | None = None,
                                  "确认这册没出过书文才可以 --no-book-text") from e
 
 
+def load_raw_or_absent(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default"):
+    """``load_raw``，但本机没有时再去 GitHub（main、dev）确认：返回 ``(raw, absent)``。
+    raw 有＝读到了；raw None 且 absent=True＝main、dev 都确认没有这册书文（404）；读不到／查不清抛 BookTextUnreadable（照旧停）。
+    给了 ``repo``（本机仓）却没有这章时，不能只凭本机说没有：还要问远程。"""
+    r = load_raw(book, ws, repo, edition)
+    if r is not None:
+        return r, False
+    from ..online_lists import ident
+    try:
+        bid, ch = ident(book, ws or os.environ.get("GUJI_WORKSPACE"))
+    except Exception as e:  # noqa: BLE001
+        raise BookTextUnreadable(f"{book}：查不到书／章标识（{type(e).__name__}：{e}），没法确认书文有没有") from e
+    if not (bid and ch):
+        raise BookTextUnreadable(f"{book}：册配置里没有书／章标识，没法确认书文有没有")
+    r2 = _remote(bid, ch, edition)          # 网络错误抛 BookTextUnreadable；main、dev 都 404 才返回 None
+    return (r2, False) if r2 is not None else (None, True)
+
+
 def load(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default") -> BookTextState | None:
     """按册配置找到 book-text 的 char＋cord；找不到返回 None。
 
