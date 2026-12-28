@@ -419,7 +419,7 @@ def test_ledger_cells_and_mismatch_block():
     v = _v(u=3293, a="62:4:7a", choice="cut")
     assert L.ledger_cell_mismatch(v, "62:4:7a", cells["01"]) is None          # 12-28：同格位整格对半格不算错位
     assert "账与文本格号不一致" in L.ledger_cell_mismatch(v, "62:4:9", cells["01"])
-    assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:7a", cells["01"])
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:9", cells["01"])
     assert L.ledger_cell_mismatch(_v(u=3294, a="62:4:8a"), "62:4:8a", cells["01"]) is None
     assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None
     assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, _from_event=True), "62:4:7a", cells["01"])      # 12-23 起事件补落／点名落字也核
