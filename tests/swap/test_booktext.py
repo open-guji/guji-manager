@@ -1927,8 +1927,11 @@ def test_load_ai_hold_stop_held_val_only_human(monkeypatch):
     monkeypatch.setattr(ls, "active", lambda: True)
     monkeypatch.setattr(ls, "BOOKS", {"脉经": "99k3i35yww"})
     monkeypatch.setattr(ls, "load", lambda: (set(), {1, 2}, None))
-    monkeypatch.setattr(ls, "check", lambda ws, vol, page, u: "在停落名单" if u in (1, 2) else None)
-    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1b", "c": "□", "u": 1}, {"a": "1:1:2b", "c": "□", "u": 2}]}]}]}
+    monkeypatch.setattr(ls, "check", lambda ws, vol, page, u: "在停落名单" if u in (1, 2, 3) else None)
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1b", "c": "□", "u": 1}, {"a": "1:1:2b", "c": "□", "u": 2},
+                                                                    {"a": "1:1:3", "c": "□", "u": 3}, {"a": "1:1:4", "c": "□", "u": 4}]}]}]}
     rep = {}
     bt.load_ai_hold("99k3i35yww", "02", old, client=DC(), report=rep)
-    assert rep.get("stop_held_val") == {"1:1:1b": "胱", "1:1:2b": ""}       # 全部停落格；人裁字只给人裁的
+    # 全部停落格（含 u3：没有任何裁定事件也算，直接按名单查，GM4 12-28）；人裁字只给人裁的；不在名单的 u4 不进
+    assert rep.get("stop_held_val") == {"1:1:1b": "胱", "1:1:2b": "", "1:1:3": ""}
+

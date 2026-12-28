@@ -1163,12 +1163,14 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         _pages, _us, _err = _ls.load()
         if _err:
             raise SystemExit(f"✗ 换包按 u 套用裁定前核停落名单失败：{_err}；一律停下（不当空名单）")
-        _held = {u for u in best if u in by_u and _ls.check(ws_id, book, int(str(by_u[u]).split(":")[0]), u)}
-        if _held:
+        # 停落判断直接按页和 u 查名单，不从裁定事件里推（GM4 12-28：脉经2 停落格没有裁定事件、包放行，被机器放行填了 16 格）
+        _held_all = {u for u in by_u if u is not None and _ls.check(ws_id, book, int(str(by_u[u]).split(":")[0]), u)}
+        _held = {u for u in best if u in _held_all}
+        if _held_all:
             if report is not None:
-                report["stop_held"] = {by_u[u]: u for u in _held}
+                report["stop_held"] = {by_u[u]: u for u in _held_all}
                 # 停落名单上的格：裁定不按 u 套用，但「裁定字＝新包字」时两边一致，□ 可以填（GM3 12-28：脉经2 27:10:8b／9b 有人裁却被拦）
-                report["stop_held_val"] = {by_u[u]: (best[u].get("value") or "") if best[u]["level"] == "human" else "" for u in _held if u in by_u}   # 全部停落格；值＝用户人裁字（没有人裁为空），只用来在报告里说清原因，不放开填字（总管 12-28）
+                report["stop_held_val"] = {by_u[u]: ((best[u].get("value") or "") if (u in best and best[u]["level"] == "human") else "") for u in _held_all}   # 全部停落格；值＝用户人裁字（没有人裁为空），只用来在报告里说清原因，不放开填字（总管 12-28）
                 for k in ("levels", "ts", "member_val", "reader_val"):
                     if isinstance(report.get(k), dict):
                         report[k] = {a: x for a, x in report[k].items() if a not in report["stop_held"]}
