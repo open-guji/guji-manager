@@ -133,3 +133,11 @@ def test_daily_parity_diffs_filters_by_ws_and_reports_direction(monkeypatch):
     assert all(o[0] == "W1" for o in out)
     monkeypatch.setattr(A, "parity", lambda *a, **k: (_ for _ in ()).throw(A.RegistryUnreadable("x")))
     assert D.parity_diffs({"W1"})[0][0] == "*"
+
+
+def test_mechanism_keys_unique():
+    """登记表里粒度=机制的行，键（EX-nnn／H-…）不许重复：两条线同时取了同一个号会让一条被另一条当成自己（12-28 EX-112 险些撞号）。新号取现有最大 EX 号＋1，且先 git pull。"""
+    from guji_manager import account_registry as AR
+    keys = [d["键"] for d in AR.mechanisms()]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    assert not dup, "机制行键重复：" + "、".join(dup)
