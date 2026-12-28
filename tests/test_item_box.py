@@ -81,7 +81,7 @@ def test_reconcile_keeps_card_open_when_book_text_still_blank(tmp_path):
     """新单没有这格也不关：书文里仍是 □（三国志 14 的 240 格 close/pipeline 缺口）。"""
     st = _store(tmp_path)
     P.reconcile(st, [_cell("1:1:1"), _cell("1:1:2")], src="pipeline", us={"1:1:1": 1, "1:1:2": 2})
-    r = P.reconcile(st, [], src="pipeline", keep_blank={"1:1:1"})
+    r = P.reconcile(st, [], src="pipeline", keep_blank={"1:1:1"}, has_basis=lambda r: True)      # 两格都有依据：1:1:2 关，1:1:1 书文仍 □ 照留
     assert r["关"] == ["1:1:2"] and r["留（书文仍□）"] == ["1:1:1"]
     assert {i["cell"]: i["state"] for i in st.items.values()} == {"1:1:1": "open", "1:1:2": "closed"}
 
