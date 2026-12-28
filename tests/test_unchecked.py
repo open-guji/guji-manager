@@ -360,3 +360,21 @@ def test_run_source_in_close_why(monkeypatch):
     assert "land-web #123" in run_source()
     monkeypatch.delenv("GITHUB_WORKFLOW")
     assert "运行来源" in run_source()
+
+
+def test_user_answered_but_text_blank_or_missing_not_closed():
+    """GM3 12-28：书文是 □、或该册没有书文时，用户已答（带字）也不关，等字落进去再关；本人判「无字」且书文就是 □ 的例外照关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    ans = _ev(1, "confirm", "t1", "1:1:1", lv="human", shape="甲", sby="sheldon")
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [ans], "01", {}, text_chars={1: "□"}, norm=_norm())[0] == set()      # 书文是 □：字没落
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [ans], "01", {}, text_chars=None, norm=_norm())[0] == set()          # 册没有书文
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [ans], "01", {}, text_chars={2: "乙"}, norm=_norm())[0] == set()     # u 不在书文
+    un = _ev(1, "unrec", "t1", "1:1:1", lv="human", sby="sheldon")
+    assert basis_ok_ids([_it("a", 1, "1:1:1")], [un], "01", {}, text_chars={1: "□"}, norm=_norm())[0] == {"a"}       # 无字且书文是 □：例外
+
+
+def test_cli_reopen_passes_reopen_reason():
+    """pending add --reopen-reason 要传到 ItemStore.add（原来没传，已有读者作答的卡重开被闸拦下：汉书 01 10:5:21a 12-28）。"""
+    import inspect
+    from guji_manager import cli_pending
+    assert "reopen_reason=getattr(a, \"reopen_reason\", None)" in inspect.getsource(cli_pending)

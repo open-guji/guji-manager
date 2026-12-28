@@ -778,7 +778,7 @@ def cmd_pending(a) -> int:
                 else:
                     no_alt.append(r)
                 done.append(store.add(r, d, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
-                                      reopen=True))
+                                      reopen=True, reopen_reason=getattr(a, "reopen_reason", None) or None))
             if no_alt:
                 print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
