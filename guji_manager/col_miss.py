@@ -26,7 +26,8 @@ from pathlib import Path
 DEFAULTS = {
     "fish_run_frac": 0.006,      # 魚尾黑块：连续行（该行墨占比>0.5）≥ 墨区高度 × 此值（晋书 12px／约 1900px）
     "band_min_width_frac": 0.45,  # 缺列带宽 ≥ 正文窗宽中位 × 此值（晋书 95px／约 205px）
-    "band_min_ink": 0.10,         # 缺列带平均墨占比下限（三国志14 回放：0.067、0.075 两页是版心旁空白，真漏列最低 0.12）
+    "band_min_ink": 0.06,         # 缺列带平均墨占比下限；低于 band_ink_ok 的标「低墨」（晋书 20:210 真漏 0.065，三国志 06:132、14:126 版心旁空白 0.067／0.075，分不开）
+    "band_ink_ok": 0.10,          # ≥此值才计入命中数；0.06–0.10 的单列「低墨待看」
     "band_fish_frac": 0.016,      # 缺列带自己含连续黑块 ≥ 墨区高度 × 此值＝是版心／页边黑条，不是字
     "margin_frac": 0.012,         # 页缘留白（不算缺列带）
     "min_body_cols": 3,
@@ -139,7 +140,7 @@ def check_page(gate: dict, bd_doc: dict | None, rs_doc: dict | None, gray, thr: 
     if _runs(((gray[ya:yb, best[0]:best[1]] < 128).mean(axis=1)) > 0.5) >= t["band_fish_frac"] * ink_h:
         return None                                           # 带里自己有大块黑：页边黑条／版心，不是字
     return {"类": kind, "版心列": ban, "缺列x": [best[0], best[1]], "墨": round(float(prof[best[0]:best[1]].mean()), 3),
-            "正文窗": len(body), "应有": int(exp)}
+            "正文窗": len(body), "应有": int(exp), **({"低墨": True} if float(prof[best[0]:best[1]].mean()) < t["band_ink_ok"] else {})}
 
 
 def load_col_miss_waivers(path: Path | str | None = None) -> dict:
