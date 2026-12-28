@@ -109,7 +109,7 @@ def _real_text_cells(text_id: str, vol: str) -> set[str] | None:
             continue
         from ..real_char import is_real_char
         return {str(x.get("a")) for pg in d.get("pages", []) for c in pg.get("columns", []) for x in c.get("cells", [])
-                if is_real_char(x.get("c")) and x.get("fig") is None and x.get("unk") is None}
+                if is_real_char(x.get("c")) and x.get("fig") is None}      # 带 unk 标记的真字也是真字（史記 02 u49392）
     return None
 
 
