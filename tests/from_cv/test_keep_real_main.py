@@ -4,7 +4,7 @@ import json
 from test_figures import BOOK, PAGE, FIG_ID, _book_ws, _confirm, _page_image, _store_with_figure, META
 
 
-def _run(tmp_path, monkeypatch, prev_c, waive=""):
+def _run(tmp_path, monkeypatch, prev_c, waive="", prev_unk=None):
     import guji_manager.u_stamp as us
     from guji_manager.output import guji_format_export as gx
     from guji_manager import waive as W
@@ -19,7 +19,7 @@ def _run(tmp_path, monkeypatch, prev_c, waive=""):
     key = f"{PAGE}:2:5"
     monkeypatch.setattr(us, "export_uids", lambda book: {"map": {f"{PAGE}:{c}": n for n, c in enumerate(["1:2", "1:3", "1:4a", "1:4b", "1:5a", "1:5b", "2:1", "2:2", "2:3", "2:4", "2:5"], 1)} | {key: 77}, "u_max": 77, "u_retired": []})
     monkeypatch.setattr(gx, "stale_uid_pages", lambda *a, **k: [])
-    prev = {"pages": [{"page": PAGE, "columns": [{"col": 2, "cells": [{"a": key, "u": 77, "c": prev_c}]}]}]}
+    prev = {"pages": [{"page": PAGE, "columns": [{"col": 2, "cells": [{"a": key, "u": 77, "c": prev_c, **({"unk": prev_unk} if prev_unk else {})}]}]}]}
     pf = tmp_path / "prev.char.json"
     pf.write_text(json.dumps(prev, ensure_ascii=False), encoding="utf-8")
     if waive:
@@ -84,3 +84,12 @@ def test_main_pending_status_or_missing_table_raises(tmp_path, monkeypatch):
     monkeypatch.setenv("GUJI_BLANK_OK_TABLE", str(tmp_path / "没有这个文件.tsv"))
     with pytest.raises(RuntimeError, match="读不到"):
         _run(tmp_path / "x", monkeypatch, "瀄", waive="tbook:002:77=想放行")
+
+
+def test_main_prev_real_char_with_unk_written_back_without_unk_passes_schema(tmp_path, monkeypatch):
+    """书文现格是「真字＋unk 无法识别」（史記 02 u49392 型）：写回只留真字、去 unk，过 char schema（rc 0），报告写一行「原带无法识别标记」。"""
+    rc, out, key = _run(tmp_path, monkeypatch, "瀄", prev_unk="无法识别")
+    cell = _cell(out, key)
+    assert rc == 0 and cell["c"] == "瀄" and "unk" not in cell and "fig" not in cell
+    rep = (out / "002.keep_real.tsv").read_text(encoding="utf-8")
+    assert "去掉unk" in rep and "无法识别" in rep and key in rep

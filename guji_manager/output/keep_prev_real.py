@@ -45,18 +45,21 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
             continue
         new = c.get("c")
         isfig = c.get("fig") is not None
-        if is_real_char(new) and not isfig:          # 新结果本身是真字（含带 unk 标记的）：不动
+        if is_real_char(new) and not isfig:
+            if c.get("unk") is not None:              # 新结果是真字＋unk：char schema 规定带 unk 的格 c 是 □，两者并存是旧数据的矛盾——只留真字、去 unk，记一行，不静默、不变 □
+                out.append({"a": c.get("a"), "u": u, "old": old, "new": str(new), "unk_dropped": str(c.pop("unk"))})
             continue
         if u is not None and a_of_u.get(int(u)) != c.get("a"):       # 书文里这个 u 的格号与包里不一致（切位改过）：不写、列出、停下，不按格号硬套（GM4 12-28）
             if mismatch_out is not None:
                 mismatch_out.append({"a": c.get("a"), "u": u, "prev_a": a_of_u.get(int(u)), "old": old})
             continue
-        out.append({"a": c.get("a"), "u": u, "old": old, "new": ("□[图]" if c.get("fig") is not None else "□[认不出]" if c.get("unk") is not None else str(new or "□"))})
+        _unk_old = c.get("unk")
+        if _unk_old is None and u is not None:
+            _unk_old = unk_of_u.get(int(u))
+        out.append({"a": c.get("a"), "u": u, "old": old, "unk_dropped": (str(_unk_old) if _unk_old is not None else None), "new": ("□[图]" if c.get("fig") is not None else "□[认不出]" if c.get("unk") is not None else str(new or "□"))})
         fid = c.pop("fig", None)
         c.pop("unk", None)
         c["c"] = old
-        if u is not None and unk_of_u.get(int(u)) is not None:      # 书文现格带 unk 标记的照旧带上，导出不改书文这格的样子
-            c["unk"] = unk_of_u[int(u)]
         for k in ("lacuna", "guess", "guess_c", "zi"):
             c.pop(k, None)
         if fid and fig_doc is not None:
@@ -108,10 +111,10 @@ def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, ou
         if _kp or _mm or _nu:      # 写进报告文件（含用户有部件描述、被留书文字的格），不只打印
             import os as _os
             _os.makedirs(out, exist_ok=True)
-            _rows = ["类别\t书\t章\t格号\tu\t书文字\t新结果\t用户描述"]
-            _rows += [f"留书文字\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t{x['new']}\t{_dtxt.get(x['a'], '')}" for x in _kp]
-            _rows += [f"u与格号不一致\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\tprev_a={x['prev_a']}\t{_dtxt.get(x['a'], '')}" for x in _mm]
-            _rows += [f"书文无u未回写\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t\t{_dtxt.get(x['a'], '')}" for x in _nu]
+            _rows = ["类别\t书\t章\t格号\tu\t书文字\t新结果\t用户描述\t备注"]
+            _rows += [f"留书文字\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t{x['new']}\t{_dtxt.get(x['a'], '')}\t{('去掉unk：原带无法识别标记，原 unk=「' + x['unk_dropped'] + '」，只留真字（存疑，请核待审卡）') if x.get('unk_dropped') is not None else ''}" for x in _kp]
+            _rows += [f"u与格号不一致\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\tprev_a={x['prev_a']}\t{_dtxt.get(x['a'], '')}\t" for x in _mm]
+            _rows += [f"书文无u未回写\t{book}\t{chapter}\t{x['a']}\t{x['u']}\t{x['old']}\t\t{_dtxt.get(x['a'], '')}\t" for x in _nu]
             with open(_os.path.join(out, f"{chapter}.keep_real.tsv"), "w", encoding="utf-8") as _f:
                 _f.write("\n".join(_rows) + "\n")
             print(f"   留字报告：{out}/{chapter}.keep_real.tsv")

@@ -138,3 +138,16 @@ def test_only_pages_path_goes_through_self_check(monkeypatch, tmp_path):
     monkeypatch.setattr(HL, "lift_preconditions", lambda *a, **k: ["①缺"])
     r = B.do_book(tmp_path, tmp_path, "01", "bk", tmp_path, note="n", push=True, pending=set(), out_dir=tmp_path, fill_pages={5: None})
     assert r["status"] == "blocked" and "缺 1 条" in r["why"]
+
+
+def test_real_text_cells_counts_unk_marked_real_char(tmp_path, monkeypatch):
+    """书文里「真字带 unk 标记」（史記 02 u49392 𨸔）也是真字：换包自查不能因为带 unk 就当它不在真字上而判「不适用」。"""
+    import json
+    from guji_manager.swap import hold_lift as HL
+    tid = "988g3f0wsu"
+    d = tmp_path / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+    d.mkdir(parents=True)
+    (d / "02.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [
+        {"a": "197:6:5b", "c": "𨸔", "u": 49392, "unk": "无法识别"}, {"a": "1:1:1", "c": "□"}, {"a": "1:1:2", "c": "甲", "fig": "f1"}]}]}]}), encoding="utf-8")
+    monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
+    assert HL._real_text_cells(tid, "02") == {"197:6:5b"}

@@ -165,10 +165,13 @@ def test_prev_real_char_with_unk_mark_is_protected():
     fig = {"figures": [{"id": "f1"}]}
     got = keep_prev_real(n, prev, fig_doc=fig)
     cell = n["pages"][0]["columns"][0]["cells"][0]
-    assert got and cell["c"] == "𨸔" and "fig" not in cell and cell["unk"] == "无法识别" and fig["figures"] == []
+    assert got and cell["c"] == "𨸔" and "fig" not in cell and "unk" not in cell and fig["figures"] == []      # schema：带 unk 的格 c 必须是 □，所以只留真字
+    assert got[0]["unk_dropped"] == "无法识别"
 
 
-def test_new_real_char_with_unk_untouched():
+def test_new_real_char_with_unk_drops_unk_and_records():
     prev = _doc([{"a": "1:1:1", "u": 5, "c": "甲", "unk": "无法识别"}])
     n = _doc([{"a": "1:1:1", "u": 5, "c": "乙", "unk": "无法识别"}])
-    assert keep_prev_real(n, prev) == []
+    got = keep_prev_real(n, prev)
+    cell = n["pages"][0]["columns"][0]["cells"][0]
+    assert cell == {"a": "1:1:1", "u": 5, "c": "乙"} and got[0]["unk_dropped"] == "无法识别" and got[0]["new"] == "乙"
