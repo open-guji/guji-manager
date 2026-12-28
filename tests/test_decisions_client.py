@@ -163,3 +163,18 @@ def test_check_target_required():
     for t in ({"anchor": {"u": 9187, "source_rev": 5}}, {"step": "web"}, {"key": "05:1:1:1"}, {}):
         with pytest.raises(ValueError, match="缺必填字段"):
             check_target_required({"id": "x", "extra": {"_ev": {"target": t}}})
+
+
+def test_list_page_single_cell_unions_book_spellings(monkeypatch):
+    """12-28：册在库里有 25／025 两种写法，单格查两种都要取（用户本人票在 '25'、匿名票在 '025'）。"""
+    from guji_manager.decisions_client import DecisionsClient
+    dc = DecisionsClient.__new__(DecisionsClient)
+    seen = []
+
+    def fake(method, path, query=None, **kw):
+        seen.append(query["book"])
+        return {"decisions": [{"id": "x" + query["book"], "book": query["book"]}], "next": None}
+    monkeypatch.setattr(dc, "_call", fake, raising=False)
+    monkeypatch.setattr(dc, "_drop_held", lambda ws, rows: rows, raising=False)
+    rows, nxt = dc.list_page("w", book="25", u=1)
+    assert {r["book"] for r in rows} == {"25", "025"} and nxt is None

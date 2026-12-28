@@ -472,6 +472,15 @@ class DecisionsClient:
                   limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
         if u is not None and not book:      # u 是每册各自编号：只传 ws＋u 会把别册同号的决定串进来（CV4 12-24 踩的坑）；带 u 必须带册
             raise ValueError("DecisionsClient.list_page：带 u 必须同时给 book（u 每册各自编号，不带册会串册）")
+        if book and u is not None and str(book).isdigit() and after is None:
+            # 单格查：册在库里有 25／025 两种写法，只查一种会漏用户本人票（12-28 殿本 25 册 u19549 的本人 figure 票存在 '25'，匿名票存在 '025'）：各写法都查、合并
+            allr: list[dict] = []
+            for bk in book_spellings(book):
+                j = self._call("GET", "/v1/decision/list", query={
+                    "ws": ws, "book": bk, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": None,
+                    "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
+                allr += self._drop_held(ws, j["decisions"])
+            return allr, None
         j = self._call("GET", "/v1/decision/list", query={
             "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
@@ -515,7 +524,7 @@ class DecisionsClient:
         只给「同进程内连着查很多册、读到旧一点无妨」的只读统计用；凡是先查有没有人裁再决定写的，一律不要开。"""
         if cache and book and level and limit > 1:
             allr = self._ws_level_rows(ws, level)
-            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
+            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and _norm_book(r.get("book")) == _norm_book(book)]
             page = out[:limit]
             more = len(out) > limit
             nxt = int(page[-1]["seq"]) if page else since_seq
