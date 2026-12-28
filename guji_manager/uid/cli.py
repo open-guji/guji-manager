@@ -2310,6 +2310,13 @@ def cmd_sync(a) -> None:
              reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None),
              allow_non_main=getattr(a, "allow_non_main", False))
     _print(r)
+    held = sorted(x["page"] for x in r.get("restore_blocked") or [])
+    if held:
+        for x in r["restore_blocked"]:
+            print(f"⚠ {a.book} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
+        print(f"✗ 还原被挡页 {held}", file=sys.stderr)          # 最后一行：执行机失败原因里带上，自检认它停交
+    if r["status"] == "blocked_restore":
+        sys.exit(3)
     if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main", "blocked_main_unreadable"):
         sys.exit(1)
 

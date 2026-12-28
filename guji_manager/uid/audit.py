@@ -218,10 +218,10 @@ def _base_failures(S, conn, book_id: str, book: str, base: str, *, now=None) -> 
     return n
 
 
-#: 同一册 uidsync 单因「要人核才能放行」的原因失败（blocked_retire＝账里已有的号会合并／消失；号上旧字与新认字对不上＝疑换图错绑），
+#: 同一册 uidsync 单因「要人核才能放行」的原因失败（blocked_retire＝账里已有的号会合并／消失；号上旧字与新认字对不上＝疑换图错绑；还原被挡页＝退回旧切分、当初的号还不回去），
 #: 重交只会同样失败，换 main 包标签（b51→b51r2）也一样；窗口内（小时，固定值）有一张就停交（12-27 脉经 1/3/5 和后汉书 32 每 4 小时每台机器一轮）
 NEED_HUMAN_H = 12
-NEED_HUMAN_MARKS = ("blocked_retire", "号上的旧字")
+NEED_HUMAN_MARKS = ("blocked_retire", "号上的旧字", "还原被挡页")
 
 
 #: 同册**同一个 main 包标签**的要人核失败：包没换，重交只会同样失败（12-27 #32175、12-28 #32467 脉经 1 同包同号：12 小时窗一过又交）。

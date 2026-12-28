@@ -155,14 +155,16 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
         if not allow and allowed is not None:       # 只认清单：清单里的 u 才放行退，清单外还有要退的就照旧停
             dry = advance(book, st, src=src, label=label, dry_run=True)
             rest = retire_remaining(dry, allowed)
+            held = {"restore_blocked": dry["restore_blocked"]} if dry.get("restore_blocked") else {}
             if any(rest.values()):
-                return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label, **{f"outside_{k}": v for k, v in rest.items()},
+                return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label, **{f"outside_{k}": v for k, v in rest.items()}, **held,
                                     "msg": f"清单（{len(allowed)} 个 u）之外还有要退的号／页，没写没推；清单只放行清单里的 u，页级退切分和叠格并回不在清单范围"}}
         elif not allow:
             dry = advance(book, st, src=src, label=label, dry_run=True)
             if dry.get("gone_u") or dry.get("into_u") or dry.get("reverted_pages") or dry.get("stack_pages"):
                 return {"blocked": {"status": "blocked_retire", "entered": 0, "label": label,
                                     "gone_u": dry.get("gone_u") or [], "into_u": dry.get("into_u") or [], "reverted_pages": dry.get("reverted_pages") or [], "stack_pages": dry.get("stack_pages") or [],
+                                    **({"restore_blocked": dry["restore_blocked"]} if dry.get("restore_blocked") else {}),
                                     "msg": "这份包会让账里已有的号合并或消失、把某页退回账里早入过的旧切分、或把叠格（.1/.2）并回整格（叠格保护）（旧包盖新账？），没写没推；核过要这样改再加 --allow-retire"}}
         return advance(book, st, src=src, label=label)
 
@@ -181,7 +183,10 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
         return r["blocked"]
     # reconfirm（标 main 钩子、自检交的 uidsync 单）：同一个包重标 main 也记一笔，自检才不会一直报缺
     # 有页字块没在现行切分上重跑（stale_shrink）：那几页没入账，不记「已对过」，自检下回还会交单
-    status = "entered" if r["entered"] or r.get("alt_views") else ("stale_shrink" if r.get("stale_shrink") else
+    # 有页退回旧切分、还原被挡（整页没入账）：不算对过账、不记「已对过」，别的页照常入账照推（CV0 12-28）
+    blocked = r.get("restore_blocked") or []
+    wrote = bool(r["entered"] or r.get("alt_views"))
+    status = "blocked_restore" if blocked else "entered" if wrote else ("stale_shrink" if r.get("stale_shrink") else
                                              "synced" if mark_synced(book, label, src=src, reconfirm=reconfirm)
                                              else "unchanged")
     from .ledger import fix_dup_ids
@@ -193,7 +198,9 @@ def sync(book: str, label: str | None = None, ws: str | None = None, *, products
         out["blank_pages"] = r["blank_pages"]      # 整页没字、没发号的页：真空白页是对的，没认出字的页要有人看（12-23 总管令：进摘要）
     if renamed:
         out["renamed_ids"] = len(renamed)
-    if push and (status not in ("unchanged", "stale_shrink") or renamed):
+    if blocked:
+        out["restore_blocked"] = blocked
+    if push and (status not in ("unchanged", "stale_shrink") and (status != "blocked_restore" or wrote) or renamed):
         from .. import dryguard
         dryguard.guard("uid promote → db push")
         ok, msg = _db("push", book, ws, env)
@@ -208,11 +215,16 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
         if os.environ.get("GUJI_UID_ON_PROMOTE", "1") == "0":
             return
         r = sync(book, label, ws, src="promote", reconfirm=True, allow_non_main=True, retire_plan=True)
+        if r.get("restore_blocked"):
+            print(f"⚠ 字格身份账：{book} 有页退回旧切分、照当初号还原被挡，整页没入账（标 main 本身已成功；书线定怎么处理）："
+                  + "；".join(f"第 {x['page']} 页 " + "、".join(x["why"]) for x in r["restore_blocked"][:10]), file=sys.stderr)
         if r["status"] == "pull_failed":
             print(f"⚠ 字格身份账：拉中心库 {book} 的账失败，没入账（{r.get('msg')}）；手跑：{manual}", file=sys.stderr)
         elif r["status"] == "push_failed":
             print(f"⚠ 字格身份账：{book} 入账 {r['entered']} 页，推中心库失败（{r.get('msg')}）；"
                   f"手跑 guji db push -w <工作区> --only {_rel(book)}", file=sys.stderr)
+        elif r["status"] in ("blocked_retire", "blocked_non_main", "blocked_main_unreadable"):
+            print(f"⚠ 字格身份账：{book} 没入账（标 main 本身已成功）：{r.get('msg')}；手跑：{manual}", file=sys.stderr)
         elif r["status"] == "blocked_first_bind":
             print(f"⚠ 字格身份账：{book} 没建（标 main 本身已成功）：{r['msg']}", file=sys.stderr)
         elif r["entered"]:

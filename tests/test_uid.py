@@ -1931,3 +1931,31 @@ def test_cmd_advance_exits_3_when_a_page_is_restore_blocked(monkeypatch, capsys)
         cli.cmd_advance(ns)
     assert e.value.code == 3
     assert capsys.readouterr().err.strip().splitlines()[-1].endswith("还原被挡页 [7]")
+
+
+def test_sync_reports_restore_blocked_and_does_not_mark_synced(fb, monkeypatch, capsys):
+    """标 main／uid sync 这条路：还原被挡要带出来、不记「已对过」、不推空账、cmd_sync 退出 3（CV0 12-28）。"""
+    import argparse
+
+    from guji_manager.uid import cli, promote
+    monkeypatch.setenv("GUJI_WORKSPACE", str(fb))
+    uid.init_from_book_text(B, *_char_cord({1: col(1, 1, "天地")}))
+    calls = []
+    monkeypatch.setattr("guji_manager.datastore.packs.main_label", lambda book, *a, **k: "L1")
+    monkeypatch.setattr(promote, "_db", lambda op, book, ws, env: (calls.append(op), (True, ""))[1])
+    import guji_manager._cv as _cv
+    monkeypatch.setattr(_cv, "ProductStore", lambda *a, **k: FakeStore())
+    held = [{"page": 1, "why": ["书文这页已用换图包的新号"]}]
+    monkeypatch.setattr(uid, "advance", lambda *a, **k: {"entered": 0, "u_max": 2, "via": {}, "restore_blocked": held})
+    monkeypatch.setattr(uid, "mark_synced", lambda *a, **k: pytest.fail("被挡时不许记已对过"))
+    monkeypatch.setattr(promote, "_retire_plan_report", lambda *a: None)
+    monkeypatch.setattr("guji_manager.datastore.packs.fetch_products", lambda *a, **k: None)     # on_promote 走取包那条路
+    r = promote.sync(B, "L1", str(fb), products="local", reconfirm=True)
+    assert r["status"] == "blocked_restore" and r["restore_blocked"] == held and calls == ["pull"]
+    promote.on_promote(B, "L1", str(fb))
+    assert "还原被挡" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        cli.cmd_sync(argparse.Namespace(book=B, label="L1", workspace=str(fb), local=True, products=None, no_push=False,
+                                        reconfirm=True, allow_retire=False, retire_list=None, allow_non_main=False))
+    assert e.value.code == 3
+    assert capsys.readouterr().err.strip().splitlines()[-1].endswith("还原被挡页 [1]")

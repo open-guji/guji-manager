@@ -1,1 +1,2 @@
 - PATCH（12-28，GM，CV0 复核第 1、2、3、4 点）：uid 退回还原——同一份切分、只是字块戳不同时也照当初的号还原；`advance --force` 不再绕开还原；有页还原被挡时 `uid advance` 退出码 3（执行机记 partial），uid 闸报出被挡页。
+- PATCH（12-28，GM，CV0 复核）：标 main／`guji uid sync` 这条路也报退回还原被挡的页——带进返回、不记「已对过」、标 main 打 ⚠、`uid sync` 退出 3；自检见「还原被挡页」的失败单停交。
