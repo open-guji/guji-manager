@@ -69,6 +69,8 @@ TAGS = {
     "closed_by_user_batch_consent": ("GM4B", "CLOSED_BY_USER_BATCH_CONSENT"),
     "closed_two_unrec": ("GM4B", "CLOSED_TWO_UNREC"),
     "ref_guard_refusals": ("GM4W", "REF_GUARD_REFUSALS_24H"),
+    "nontag_real_writes": ("GM4W", "NONTAG_REAL_WRITES_24H"),
+    "unreported_real_writes": ("GM4W", "UNREPORTED_REAL_WRITES_24H"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -464,6 +466,42 @@ def ref_guard_refusals(hours=24):
     hit = [x for x in d if x.get("title") == "真写防呆拦下派发"]
     n = sum(1 + int(x.get("comments") or 0) for x in hit)
     emit("ref_guard_refusals", n, "runs", dim={"hours": hours}, n=n, warn=0, query="manager 仓 issue「真写防呆拦下派发」近24h 的条数（开 issue 1＋评论数；评论每小时最多一条，是下限）")
+
+
+def real_write_versions(hours=24):
+    """真写自报版本统计（GM4 12-28；ver_report 写在 imports.stats.mgr）：近 hours 小时中心库导入里，
+    非发布 tag 的真写（NONTAG）和没自报版本的真写（UNREPORTED，旧版本不会自报，不能当正常）。干跑不计。
+    按主键范围读一次（先取 max(import_id)，只读最近 3000 个 id），不扫整表；明细只按命令、来源、操作人（库里已有的 actor＝Project 名）分，不带人名、路径。"""
+    mx = (q("select max(import_id) m from imports") or [{}])[0].get("m")
+    if mx is None:
+        emit("nontag_real_writes", None, "writes", warn=None, query="imports 读不到")
+        return
+    since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    rows = q(f"select import_id, actor, source, started_at, json_extract(stats,'$.mgr') m from imports where import_id>{int(mx) - 3000}")
+    rows = [r for r in rows if str(r["started_at"]) >= since]
+    non, unrep, by_cmd, by_src, by_act, un_act = 0, 0, collections.Counter(), collections.Counter(), collections.Counter(), collections.Counter()
+    for r in rows:
+        m = r.get("m")
+        try:
+            m = json.loads(m) if isinstance(m, str) else m
+        except ValueError:
+            m = None
+        if not m or m.get("src") in (None, "未知"):
+            unrep += 1
+            un_act[str(r["actor"])[:20]] += 1
+            continue
+        if m.get("dry"):
+            continue
+        if not m.get("is_tag") or m.get("dirty"):
+            non += 1
+            by_cmd[str(m.get("cmd") or "?")] += 1
+            by_src[str(m.get("src"))] += 1
+            by_act[str(r["actor"])[:20]] += 1
+    emit("nontag_real_writes", non, "writes", dim={"hours": hours, "by_cmd": dict(by_cmd.most_common(6)), "by_src": dict(by_src),
+                                                    "by_actor": dict(by_act.most_common(6))}, n=non, total=len(rows), warn=None,
+         query="imports 近24h 自报了版本的真写里，非发布 tag 或有未提交改动的次数（只告警不拦，数一周再定）")
+    emit("unreported_real_writes", unrep, "writes", dim={"hours": hours, "by_actor": dict(un_act.most_common(6))}, n=unrep, total=len(rows), warn=None,
+         query="imports 近24h 没自报版本（旧版本不会自报，或取不到）的写入次数：不能当正常")
 
 
 def recompute_health():
@@ -1199,6 +1237,7 @@ def main():
     _step(ghost_reopen_cards)
     _step(closed_without_decision, bt=a.book_text)
     _step(ref_guard_refusals)
+    _step(real_write_versions)
     _step(recompute_health)
     _step(bench_stale)
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）

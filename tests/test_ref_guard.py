@@ -76,3 +76,16 @@ def test_tag_shaped_branch_does_not_pass_head_check():
     assert not G.head_matches("v9.9.9", "c" * 40, real_tag)[0]         # HEAD 不是 tag 指的提交
     assert G.head_matches("gm4-v204s", h, f"{h}\trefs/heads/gm4-v204s\n")[0]
     assert not G.head_matches("gm4-v204s", h, f"{h}\trefs/tags/gm4-v204s\n")[0]      # 登记分支只认 heads
+
+
+def test_registry_five_columns_30_days_and_legacy_transition(tmp_path):
+    f = tmp_path / "r.txt"
+    f.write_text("new\t原因\t谁\t2027-01-10\t2026-12-28\n"          # 五列好行（≤30 天）
+                 "far\t原因\t谁\t2027-03-01\t2026-12-28\n"          # 到期日超 30 天
+                 "noref\t原因\t谁\t2027-01-10\t\n"                   # 五列但出处空：按旧四列算
+                 "old\t原因\t谁\t2027-01-10\n", encoding="utf-8")    # 旧四列
+    assert G.read_registry(str(f), today="2026-12-28") == {"new", "noref", "old"}     # 过渡期内旧行仍认
+    assert G.read_registry(str(f), today="2027-01-12") is None or "old" not in G.read_registry(str(f), today="2027-01-12")
+    # 过渡期后旧四列行不认
+    g = G.read_registry(str(f), today="2027-01-05")
+    assert "far" not in (g or set()) and "new" in g

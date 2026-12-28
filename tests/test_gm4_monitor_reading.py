@@ -359,3 +359,23 @@ def test_two_unrec_same_original_vote_counts_once(monkeypatch):
     monkeypatch.setattr(g, "q", lambda sql: [{"id": "x1", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'},
                                              {"id": "x2", "u": 9, "extra": '{"overrides": "cr:i:w:pi:m~1"}'}])
     assert g._two_unrec("w1", "01", [9]) == set()          # 全唐文 12-23 转存事件反例：一张票不是两次
+
+
+def test_real_write_versions_counts_nontag_and_unreported(monkeypatch, capsys):
+    import json as _j
+    g = _load()
+    now = g.NOW.strftime("%Y-%m-%dT%H:%M:%S")
+
+    def q(sql):
+        if "max(import_id)" in sql:
+            return [{"m": 100}]
+        mk = lambda i, a, m: {"import_id": i, "actor": a, "source": "push", "started_at": now, "m": m}   # noqa: E731
+        return [mk(1, "ZM", _j.dumps({"src": "git", "is_tag": True, "dirty": False, "cmd": "db push", "dry": False})),
+                mk(2, "QTW", _j.dumps({"src": "git", "is_tag": False, "dirty": False, "cmd": "db push", "dry": False})),
+                mk(3, "MJ", _j.dumps({"src": "git", "is_tag": True, "dirty": True, "cmd": "db sync", "dry": False})),
+                mk(4, "KX", None),                                                      # 旧版本不自报
+                mk(5, "GM2", _j.dumps({"src": "git", "is_tag": False, "dry": True}))]     # 干跑不计
+    monkeypatch.setattr(g, "q", q)
+    g.real_write_versions()
+    rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
+    assert rows["NONTAG_REAL_WRITES_24H"]["value"] == 2 and rows["UNREPORTED_REAL_WRITES_24H"]["value"] == 1

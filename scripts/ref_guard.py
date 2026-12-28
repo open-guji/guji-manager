@@ -27,14 +27,20 @@ def norm_ref(ref: str) -> str:
     return ref
 
 
+LEGACY_UNTIL = "2027-01-11"      # 旧四列行（无「同意出处」）的过渡期：到这天为止仍认，之后只认五列
+MAX_DAYS = 30                    # 到期日最长 30 天
+
+
 def read_registry(path: str | None, today: str | None = None) -> set[str] | None:
-    """登记的临时分支名集合。每行四列（TAB 分隔）：分支名、原因、登记人、到期日（YYYY-MM-DD）。
-    缺原因／登记人／到期日、日期写错、已过期的行一律不认（在 dev 上能改登记文件就等于能放行分支，所以要有人负责、有期限）。
+    """登记的临时分支名集合。每行五列（TAB 分隔）：分支名、原因、登记人、到期日（YYYY-MM-DD，最长 30 天）、同意出处（消息 id 或日期）。
+    过渡期（到 LEGACY_UNTIL）旧四列行仍认，免得线上用的分支突然失效。缺列、日期写错、已过期、到期日超 30 天的行一律不认
+    （在 dev 上能改登记文件就等于能放行分支，所以要有人负责、有期限、有出处）。
     文件不存在、读不到、一个有效行都没有→None（按不许真写处理）。"""
     import datetime as dt
     if not path:
         return None
     today = today or dt.date.today().isoformat()
+    limit = (dt.date.fromisoformat(today) + dt.timedelta(days=MAX_DAYS)).isoformat()
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
     except OSError:
@@ -44,9 +50,14 @@ def read_registry(path: str | None, today: str | None = None) -> set[str] | None
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
         c = [x.strip() for x in ln.split("\t")]
-        if len(c) < 4 or not all(c[:4]) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", c[3]) or c[3] < today:
-            print(f"[ref_guard] 登记行不认（缺原因／登记人／到期日，或已过期）：{c[0] if c else ln!r}")
+        legacy = len(c) == 4 or (len(c) >= 5 and not c[4])
+        good = (len(c) >= 4 and all(c[:4]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", c[3]) and c[3] >= today
+                and (c[3] <= limit or legacy) and (not legacy or today <= LEGACY_UNTIL) and (legacy or bool(c[4])))
+        if not good:
+            print(f"[ref_guard] 登记行不认（缺列／日期不对／已过期／到期日超 {MAX_DAYS} 天／旧四列已过过渡期）：{c[0] if c else ln!r}")
             continue
+        if legacy:
+            print(f"[ref_guard] 旧四列行（无同意出处）过渡期内仍认，到 {LEGACY_UNTIL} 前请补出处：{c[0]}")
         ok.add(c[0])
     return ok or None
 

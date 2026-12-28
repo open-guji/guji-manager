@@ -1,0 +1,1 @@
+真写自报版本：每次导入中心库把 manager 版本（是否发布 tag、提交短号、分支、有无未提交改动、命令名、是否干跑）放进 imports.stats.mgr，失败只记日志不挡写库；gm4_monitor 新增 NONTAG_REAL_WRITES_24H／UNREPORTED_REAL_WRITES_24H。真写登记分支加第 5 列「同意出处」、到期日最长 30 天，旧四列行过渡期到 2027-01-11 仍认。
