@@ -1332,3 +1332,43 @@ def test_ref_cover_plan_rebind():
     assert P(e, "1", "new", None)[0] == "skip"
     assert P(e, "1", None, "s1")[0] == "skip"
     assert P(e, "9", "new", "s1")[0] == "skip"
+
+
+def test_ref_cover_apply_rebind_only_touches_rebind_vols(tmp_path):
+    """GM4 12-28：apply 只改 plan=rebind 的册，report／skip／ok 的册、expires、measured_at 原样；记录字段对；写登记是原子的（无残留 .tmp）。"""
+    import json
+    from guji_manager.ref_cover_selfcheck import apply_rebind
+    doc = {"effective": "x", "books": {"w": {"name": "书", "expires": "2027-01-27", "measured_at": "2026-12-28",
+                                           "packs": {"1": {"label": "a", "sig": "s1"}, "2": {"label": "b", "sig": "s2"},
+                                                     "3": {"label": "c", "sig": "s3"}, "4": {"label": "d", "sig": "s4"}}}}}
+    before = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    reg, log = tmp_path / "r.json", tmp_path / "r.jsonl"
+    reg.write_text(before, encoding="utf-8")
+    recs = [{"ws": "w", "vol": "1", "action": "rebind", "old": "a", "new": "a2", "sig": "s1"},
+            {"ws": "w", "vol": "2", "action": "report", "old": "b", "new": "b2", "sig": "zz"},
+            {"ws": "w", "vol": "3", "action": "skip", "old": "c", "new": None, "sig": None},
+            {"ws": "w", "vol": "4", "action": "ok"}]
+    assert apply_rebind(json.loads(before), [], reg, log, "T") == 0 and reg.read_text(encoding="utf-8") == before and not log.exists()   # 没有要改的：不写
+    assert apply_rebind(json.loads(before), recs, reg, log, "2026-12-28T00:00:00Z") == 1
+    d = json.loads(reg.read_text(encoding="utf-8"))["books"]["w"]
+    assert d["packs"]["1"] == {"label": "a2", "sig": "s1"}
+    assert [d["packs"][v] for v in "234"] == [{"label": "b", "sig": "s2"}, {"label": "c", "sig": "s3"}, {"label": "d", "sig": "s4"}]
+    assert d["expires"] == "2027-01-27" and d["measured_at"] == "2026-12-28"
+    assert [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] == [
+        {"at": "2026-12-28T00:00:00Z", "ws": "w", "vol": "1", "old": "a", "new": "a2", "sig": "s1"}]
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_ref_cover_rebind_refuses_apply_when_selfcheck_fails(tmp_path, monkeypatch):
+    """--apply 前先自检，不过就拒绝写（只报），不改登记、不写记录。"""
+    import json
+    import pytest
+    from guji_manager import ref_cover_selfcheck as S
+    doc = {"books": {"w": {"packs": {"1": {"label": "a", "sig": "s"}}}}}
+    reg, log = tmp_path / "r.json", tmp_path / "r.jsonl"
+    reg.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(S, "run", lambda books=None, reg=None, reg_path=None: {"w": ["1 册：标签不是现行"]})
+    before = reg.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        S.rebind(["w"], apply=True, reg_path=reg, log_path=log)
+    assert reg.read_text(encoding="utf-8") == before and not log.exists()

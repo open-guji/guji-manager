@@ -105,9 +105,28 @@ def plan_rebind(entry: dict, vol: str, cur_label: str | None, new_sig: str | Non
     return "report", f"页分类指纹变了（{pk.get('sig')} → {new_sig}），要重测 has_ref，不自动更新"
 
 
+def apply_rebind(doc: dict, recs: list[dict], reg_path: Path, log_path: Path, now: str) -> int:
+    """把 plan=rebind 的册写进登记，其余册（report／skip／ok）和 expires／measured_at 等一概不动。
+    先在内存里改完，登记写临时文件再 rename（写一半被杀不会截断登记），登记写成功后才追加记录。返回改了几册。"""
+    import os
+    todo = [r for r in recs if r["action"] == "rebind"]
+    if not todo:
+        return 0
+    for r in todo:
+        doc["books"][r["ws"]]["packs"][r["vol"]] = {"label": r["new"], "sig": r["sig"]}
+    tmp = reg_path.with_name(reg_path.name + ".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, reg_path)
+    with log_path.open("a", encoding="utf-8") as f:
+        for r in todo:
+            f.write(json.dumps({"at": now, "ws": r["ws"], "vol": r["vol"], "old": r["old"], "new": r["new"], "sig": r["sig"]}, ensure_ascii=False) + "\n")
+    return len(todo)
+
+
 def rebind(books: list[str] | None = None, apply: bool = False, reg_path: Path | None = None, log_path: Path | None = None) -> list[dict]:
-    """标了新 main 之后跑：逐册比登记标签和现行 main，按 plan_rebind 处理。apply 才写登记（ref_coverage.json）并追加一行记录到
-    config/ref_coverage_rebind.jsonl（旧标签、新标签、时间、指纹）；没 apply 只报。返回每册的处理结果。登记要作为提交推回 dev（谁都可以直推）。"""
+    """标了新 main 之后跑：逐册比登记标签和现行 main，按 plan_rebind 处理。apply 才写登记并追加记录到
+    config/ref_coverage_rebind.jsonl（旧标签、新标签、时间、指纹）；没 apply 只报。--apply 前先对当前登记跑一遍自检，不过就拒绝写
+    （SystemExit，只报问题）。返回每册的处理结果。登记要作为提交推回 dev。"""
     from datetime import datetime, timezone
     from . import collect as C
     from .datastore import packs as PK
@@ -116,7 +135,11 @@ def rebind(books: list[str] | None = None, apply: bool = False, reg_path: Path |
     reg_path = reg_path or cfg / "ref_coverage.json"
     log_path = log_path or cfg / "ref_coverage_rebind.jsonl"
     doc = json.loads(reg_path.read_text(encoding="utf-8"))
-    out, changed = [], False
+    if apply:
+        bad = {w: p for w, p in run(books=books, reg=doc["books"]).items() if p}
+        if bad:
+            raise SystemExit("登记自检不过，不写：" + json.dumps(bad, ensure_ascii=False)[:800])
+    out = []
     for ws, e in doc["books"].items():
         if books and ws not in books:
             continue
@@ -144,16 +167,9 @@ def rebind(books: list[str] | None = None, apply: bool = False, reg_path: Path |
             finally:
                 shutil.rmtree(root, ignore_errors=True)
             act, why = plan_rebind(e, vol, cur, sig)
-            rec = {"ws": ws, "vol": vol, "action": act, "why": why, "old": e["packs"][vol].get("label"), "new": cur}
-            out.append(rec)
-            if act == "rebind" and apply:
-                e["packs"][vol] = {"label": cur, "sig": sig}
-                with log_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "ws": ws, "vol": vol,
-                                        "old": rec["old"], "new": cur, "sig": sig}, ensure_ascii=False) + "\n")
-                changed = True
-    if changed:
-        reg_path.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            out.append({"ws": ws, "vol": vol, "action": act, "why": why, "old": e["packs"][vol].get("label"), "new": cur, "sig": sig})
+    if apply:
+        apply_rebind(doc, out, reg_path, log_path, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     return out
 
 
