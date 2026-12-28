@@ -287,3 +287,12 @@ def test_ref_cover_rows_expiry_labels_and_sig():
     assert b["REF_COVER_UNVERIFIABLE_N"] == 6 and b["REF_COVER_SIG_MISMATCH_N"] is None      # 一册都没验成＝缺数，不报 0
     late = {r["tag"].split(".")[-1]: r["value"] for r in N.ref_cover_rows("t", "2027-02-01", main_label=same) if ".99k3i35yww." in r["tag"]}
     assert late["REF_COVER_EXPIRED_VOLS_N"] == 6 and late["REF_COVER_EXPIRES_SOON_N"] == 0
+
+
+def test_ref_pack_content_rows_weekly():
+    """登记内容自检每周一（洛杉矶）出行，其余日子不出；问题数进指标。"""
+    from tools.dianjiao import gm3_metrics_nightly as N
+    fake = lambda: {"w1": [], "w2": ["1 册：x", "2 册：y"]}  # noqa: E731
+    assert N.ref_pack_content_rows("2026-12-29T10:30:00Z", "2026-12-29", run=fake) == []      # 周二
+    r = N.ref_pack_content_rows("2026-12-28T10:30:00Z", "2026-12-28", run=fake)               # 周一
+    assert len(r) == 2 and [x["value"] for x in r] == [0, 2]
