@@ -963,7 +963,8 @@ def counts(res: dict | None) -> dict | None:
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
             "OUTER_INK_PAGES": sum(1 for x in res.get("outer_ink_pages", []) if x["档"] == "A") if res.get("outer_ink_checked", 0) else None,
             "BANXIN_DECL_TEXT_COLS": len(res.get("banxin_decl_text", [])),
-            "COL_MISS_PAGES": len(res.get("col_miss_pages", [])) if res.get("col_miss_checked", 0) else None,
+            "COL_MISS_PAGES": sum(1 for x in res.get("col_miss_pages", []) if not x.get("低墨")) if res.get("col_miss_checked", 0) else None,
+            "COL_MISS_LOW_PAGES": sum(1 for x in res.get("col_miss_pages", []) if x.get("低墨")) if res.get("col_miss_checked", 0) else None,
             "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
             "blank_pages": res.get("blank_pages", 0)}
 
@@ -1090,9 +1091,10 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
     if n == 0 or cmn == 0:
         cm_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_MISS_PAGES", "value": None, "n": cmn, "window": window, "unit": "pages", "src": src, "quality": "MISSING",
                    "detail": {"missing": "没读到原图／border_detect／row_segment／闸的 expected_cols"}}
+        cml_line = {**cm_line, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_MISS_LOW_PAGES"}
     else:
         wv = CM.load_col_miss_waivers()
-        low = sorted(x["页"] for x in cmp_ if x.get("低墨"))       # 墨 0.06–0.10：真假难分（晋书 20:210 真、三国志 06:132 假），单列、不计入命中数
+        low = sorted(x["页"] for x in cmp_ if x.get("低墨"))       # 墨 0.06–0.10：真假难分（晋书 20:210 真、三国志 06:132 假），单列指标 COL_MISS_LOW_PAGES、不计入 COL_MISS_PAGES（counts() 同口径）
         cmp_ = [x for x in cmp_ if not x.get("低墨")]
         vd = {x["页"]: CM.verdict_of(wv, book_id, vol, x["页"], x["指纹"]) for x in cmp_}
         cm_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_MISS_PAGES", "value": len(cmp_), "n": cmn, "window": window, "unit": "pages", "src": src,
@@ -1100,4 +1102,7 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
                    "detail": {"待看": sorted(p for p, v in vd.items() if v is None)[:40], "真缺列": sorted(p for p, v in vd.items() if v == "真"),
                               "假报": sorted(p for p, v in vd.items() if v == "假")[:40], "低墨待看": low[:40],
                               "类": {str(x["页"]): f"{x['类']}:{x['缺列x'][0]}-{x['缺列x'][1]}" for x in cmp_[:20]}}}
-    return out + [bl, wl, ol, il] + ww_lines + [jl_line, ib_line, lo_line, cm_line]
+        cml_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_MISS_LOW_PAGES", "value": len(low), "n": cmn, "window": window, "unit": "pages", "src": src,
+                    "quality": "UNCERTAIN",       # 低墨：真假难分，永远只算待看
+                    "detail": {"低墨待看": low[:40]}}
+    return out + [bl, wl, ol, il] + ww_lines + [jl_line, ib_line, lo_line, cm_line, cml_line]
