@@ -566,24 +566,6 @@ def norm_for_write(workspace, vol: str, *, apply: bool):
         return load_norm(None)
 
 
-def human_pinned_cells(events) -> set[str]:
-    """这格有没有**任何**有效人裁（不看先后）：落定类 confirm 事件、``event_level`` 不是 ai／None（含用户点选、会员、读者确认；冷启动种子不算），
-    key 同 ``latest_human``（按 u 现格号）。``latest_human`` 只取每格最新一条钉，人裁在前、AI 钉在后时人裁被盖住，finish 会放行并盖掉用户点过的字
-    （GM4 复核 12-27）——这里另算一遍补上。已撤（void）的事件中心库已真删、本机 pull 时同步剔掉，不在 ``events`` 里。"""
-    from .u_stamp import current_cell
-    from .feedback.levels import event_level, is_seed_event, settles_cell
-    out: set[str] = set()
-    for e in events:
-        lv = event_level(e)
-        if is_seed_event(e) or not settles_cell(e) or lv in (None, "ai"):      # 任何非 ai 的有效落定级别（人裁、会员、读者确认都是 level=human）都算，与 held_block 一致
-            continue
-        t = e.target
-        key = current_cell({"cell": t.key, "u": (t.anchor or {}).get("u")})
-        if key is not None:
-            out.add(key)
-    return out
-
-
 def jiazhu_block(row: dict) -> str | None:
     """夹注半格（格号末位 a／b）finish 写入口直接过 §25（``ai_hold.jiazhu_ai_allowed``）：不过的不写（不只靠清单手工剔；GM4 复核 12-27：
     写入闸不拦、只在落字时拦，AI≠整理本字的夹注格写进去就成了落不了的 AI 事件）。正文格不管。→ 挡的原因或 None。"""
@@ -648,12 +630,19 @@ def finish(a) -> int:
     from .feedback.majority import STEP
     from .feedback.web_votes import latest_human
     files = []
-    # 写前过滤（人裁不看先后、夹注 §25）：ctx_ruling 的裁定和下面的 confirm 都只用过滤后的 rel，不会各写各的
+    # 写前过滤（任何时候有过人裁／读者票一律挡、夹注 §25）：ctx_ruling 的裁定和下面的 confirm 都只用过滤后的 rel，不会各写各的
+    _fws = getattr(a, "ws", None)
+    if not _fws:
+        try:
+            _fws = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("ws")
+        except (OSError, ValueError):
+            _fws = None
+    if a.apply and not _fws:
+        raise SystemExit("✗ finish --apply 要知道工作区 ws（--ws 或 meta.json 的 ws）：写前要查每格有没有人裁／读者票，不知道 ws 不写")
     if rel:
-        _log0 = EventLog(feedback_root()); _all0 = list(_log0.iter_all()); _human_any = human_pinned_cells(_all0)
         _keep = []
         for r in rel:
-            _w = ("SKIP 有人裁" if r["cell"] in _human_any else None) or jiazhu_block(r)
+            _w = (ever_ruled_block(_fws, r) if _fws else None) or jiazhu_block(r)
             if _w:
                 print(_w, r["cell"]); continue
             _keep.append(r)
@@ -672,7 +661,6 @@ def finish(a) -> int:
         files.append(f"feedback/rulings/{a.batch}.jsonl")
         # ② confirm（单字决定，cv 落 decisions/pending；manager 推送时补 ws）
         log = EventLog(feedback_root()); _all = list(log.iter_all()); held = latest_human(_all, include_seed=False); gt = log._rev_gate()
-        human_any = human_pinned_cells(_all)
         evs, seq = [], 0
         from .ruling_anchor import page_sha_of
         _psc: dict = {}
@@ -683,20 +671,8 @@ def finish(a) -> int:
             if vol not in _norms:
                 _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
-        _fws = getattr(a, "ws", None)
-        if not _fws:
-            try:
-                _fws = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("ws")
-            except (OSError, ValueError):
-                _fws = None
-        if a.apply and not _fws:
-            raise SystemExit("✗ finish --apply 要知道工作区 ws（--ws 或 meta.json 的 ws）：写前要查每格有没有人裁／读者票，不知道 ws 不写")
         for r in rel:
-            if r["cell"] in human_any:           # 任何先后顺序下有人裁都挡（latest_human 只看最新一条，人裁在前、AI 钉在后会漏）
-                print("SKIP 有人裁", r["cell"]); continue
-            _why = held_block(held.get(r["cell"]), r)
-            if not _why and _fws:
-                _why = ever_ruled_block(_fws, r)
+            _why = held_block(held.get(r["cell"]), r)       # 人裁／读者票已在上面 ever_ruled_block 过滤掉；这里只剩 AI 钉的让位判断
             if _why:
                 print(_why, r["cell"]); continue
             seq += 1

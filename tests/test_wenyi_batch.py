@@ -223,19 +223,6 @@ def _ev(kind, level, key, ts, u=7, v="confirm", actor="user", source=None):
               target=NS(unit="cell", key=key, anchor={"u": u}, step="char_decide", book=key.split(":")[0]))
 
 
-def test_human_pinned_cells_ignores_order(monkeypatch):
-    """人裁在前、AI 钉在后：latest_human 只取最新一条（AI）会漏，human_pinned_cells 不看先后都要认出（GM4 复核 12-27）。"""
-    import guji_manager.u_stamp as us
-    monkeypatch.setattr(us, "current_cell", lambda d: d["cell"])
-    evs = [_ev("confirm", "human", "40:1:1:1", "2026-01-01"), _ev("confirm", "ai", "40:1:1:1", "2026-02-01", actor="model"),
-           _ev("confirm", "ai", "40:1:1:2", "2026-02-01", u=8, actor="model")]
-    assert wenyi_batch.human_pinned_cells(evs) == {"40:1:1:1"}
-    # AI 在前、人裁在后同样算；种子不算人裁
-    evs2 = [_ev("confirm", "ai", "40:2:1:1", "2026-01-01", u=9, actor="model"), _ev("confirm", "human", "40:2:1:1", "2026-03-01", u=9),
-            _ev("confirm", "human", "40:3:1:1", "2026-03-01", u=10, source="cold_start_char_card")]
-    assert wenyi_batch.human_pinned_cells(evs2) == {"40:2:1:1"}
-
-
 def _row(cell, ai, ref):
     two = {"char": ai, "conf": "high", "both": 0, "isname": 0}
     return {"cell": cell, "ai": ai, "ref": ref, "machine": ai, "cand": "己已巳", "a": dict(two), "b": dict(two),
@@ -246,26 +233,6 @@ def test_jiazhu_block_s25_at_write_door():
     assert wenyi_batch.jiazhu_block(_row("40:1:1:1", "己", "已")) is None            # 正文格不管
     assert wenyi_batch.jiazhu_block(_row("40:1:1:1a", "已", "已")) is None           # 夹注：AI＝整理本字＋两路高 → 过
     assert "§25" in wenyi_batch.jiazhu_block(_row("40:1:1:1b", "己", "已"))          # 夹注：AI≠整理本字 → 挡
-
-
-def test_human_pinned_cells_reader_and_member_before_ai(monkeypatch):
-    """会员／读者确认（落库后都是 level=human，who 区分）在前、AI 钉在后，同样挡；level 为 None 的非钉事件不算。"""
-    import guji_manager.u_stamp as us
-    monkeypatch.setattr(us, "current_cell", lambda d: d["cell"])
-    rd = _ev("confirm", "human", "41:1:1:1", "2026-01-01", u=21); rd.payload["who"] = "reader"
-    mb = _ev("confirm", "human", "41:1:1:2", "2026-01-01", u=22); mb.payload["who"] = "member"
-    ai = [_ev("confirm", "ai", "41:1:1:1", "2026-02-01", u=21, actor="model"), _ev("confirm", "ai", "41:1:1:2", "2026-02-01", u=22, actor="model")]
-    nopin = _ev("confirm", None, "41:1:1:3", "2026-01-01", u=23)
-    assert wenyi_batch.human_pinned_cells([rd, mb, *ai, nopin]) == {"41:1:1:1", "41:1:1:2"}
-
-def test_ever_ruled_block_human_first_then_ai_pin():
-    """人裁在前、AI 钉在后：最新一条是 AI 钉且 from_ev 指向它，held_block 放行，但 ever_ruled_block 仍挡；反过来（只有 AI 钉）不挡。"""
-    pin = _pin("ai", "evt_a")
-    assert wenyi_batch.held_block(pin, {"from_ev": "evt_a"}) is None
-    row = {"u": 5, "vol": "03", "from_ev": "evt_a"}
-    assert wenyi_batch.ever_ruled_block("ws", row, check=lambda ws, v, u: True) == "SKIP 这格先有过人裁／读者票"
-    assert wenyi_batch.ever_ruled_block("ws", row, check=lambda ws, v, u: False) is None
-    assert wenyi_batch.ever_ruled_block("ws", {"vol": "03"}, check=lambda *a: True) is None     # 没 u：不在这里判
 
 
 def test_ever_ruled_block_db_error_blocks():
@@ -285,3 +252,20 @@ def test_ever_human_or_reader_filters_void_and_revert(monkeypatch):
     assert cand_gate.ever_human_or_reader("ws", "03", 5) is False
     rows.append({"level": "reader", "status": "ok"})
     assert cand_gate.ever_human_or_reader("ws", "03", 5) is True
+
+
+def test_ever_ruled_block_ignores_order_reader_member_and_seed(monkeypatch):
+    """GM3 的 human_pinned_cells 测试改写到共用读口上：人裁在前 AI 钉在后、AI 在前人裁在后、会员／读者票都挡；冷启动种子不算；void／revert 不算。"""
+    from guji_manager import cand_gate
+    rows = {5: [{"level": "human", "ts": "1"}, {"level": "ai", "ts": "2"}],
+            6: [{"level": "ai", "ts": "1"}, {"level": "human", "ts": "3"}],
+            7: [{"level": "reader", "ts": "1"}],
+            8: [{"level": "human", "source": "cold_start_char_card"}],
+            9: [{"level": "human", "status": "void"}, {"level": "ai"}]}
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return rows.get(u, []), None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    got = {u: cand_gate.ever_human_or_reader("ws", "03", u) for u in rows}
+    assert got == {5: True, 6: True, 7: True, 8: False, 9: False}
