@@ -2501,13 +2501,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
     fix_ok: dict = {}
     _fx_errs: list[str] = []
-    if merge and os.environ.get("GUJI_SWAP_USER_ONLY", "1") == "0":
-        # 保现字门整道关掉（CV0 12-24）：醒目告警、写进换包记录；要说明理由，定时任务／执行机环境不许设
-        _why = os.environ.get("GUJI_SWAP_USER_ONLY_WHY", "").strip()
-        if not _why or os.environ.get("GUJI_JOB_ID") or os.environ.get("GUJI_EXECUTOR"):
-            _fx_errs.append("GUJI_SWAP_USER_ONLY=0 关掉了「换包保现字」门：必须同时给 GUJI_SWAP_USER_ONLY_WHY=理由，且不许在定时任务／执行机环境里设")
-        print("!" * 60 + "\n!! 警告：换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0）：读者票／AI／会员票也能改书文实字 !!\n" + "!" * 60, file=sys.stderr)
-        notes.append(f"⚠⚠ 换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0），理由：{_why or '（未写）'}")
+    _waive.refuse_off("GUJI_SWAP_USER_ONLY", off=("0",))      # 「换包保现字」门的关闭口已删（GM3 12-28）：设成 0 就报错
     if merge:
         fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"], ws_id=ws_id)
         notes.extend(_fx_notes)
@@ -2525,7 +2519,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
-                        (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
+                        (hold_report.get("nonuser") or frozenset()),
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}

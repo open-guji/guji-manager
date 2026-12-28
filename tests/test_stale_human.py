@@ -1,4 +1,5 @@
 """人裁晚于该页定字产物且没体现在包里（ops/stale_human）：该拦的拦、字相同的只提示、没记时间按内容比、存包不拦标 main 拦。"""
+from guji_manager import waive as _waive
 import json
 
 from guji_manager.ops import pack_pages as PG
@@ -103,11 +104,11 @@ def test_late_human_after_push_is_caught_live_by_submit_promote_swap(tmp_path, m
     # 换包／落库前：停
     monkeypatch.setattr(P, "main_label", lambda b: "lbl")
     monkeypatch.setattr(P, "pack_manifest", lambda b, l, *a, **k: man)
-    monkeypatch.delenv("GUJI_ALLOW_STALE_HUMAN", raising=False)
+    _waive.revoke(monkeypatch, "allow_stale_human")
     from guji_manager.replay_main import stale_main_block
     with pytest.raises(SystemExit):
         stale_main_block(["bk"], "swap run")
-    monkeypatch.setenv("GUJI_ALLOW_STALE_HUMAN", "看过图")
+    _waive.grant(monkeypatch, "allow_stale_human")
     stale_main_block(["bk"], "swap run")
 
 

@@ -229,11 +229,12 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
     if lm is None:
         # 缺依赖直接报错停下，不再悄悄出「只有图像序、by 带 noctx」的候选（2026-12-21 用户定、CV4 做；汉书／后汉书／三国志／
         # 康熙字典／全唐文／脉经约 4.4 万条待审候选因云端缺 transformers 而没有上下文排序，无人察觉）。
-        # 确要在没有填空模型的机器上出图像序候选，设 GUJI_ALLOW_NO_CTX_LM=1（只提醒，by 照旧带 noctx）。
+        # 确要在没有填空模型的机器上出图像序候选，加 --waive allow_no_ctx_lm=<理由> --ticket <号>（只提醒，by 照旧带 noctx）。
         import os
         why = (f"4b 填空模型没加载：{ctx_lm_hint()}。候选没有上下文排序（by 会带 noctx）；"
-               "修好后重跑；确要出只有图像序的候选设 GUJI_ALLOW_NO_CTX_LM=1")
-        if os.environ.get("GUJI_ALLOW_NO_CTX_LM") != "1":
+               "修好后重跑；确要出只有图像序的候选加 --waive allow_no_ctx_lm=<理由> --ticket <号>")
+        from .. import waive as _waive
+        if not _waive.on("allow_no_ctx_lm"):
             raise NoCtxModel(why)
         if log:
             log(f"⚠ {why}（已放行：这批 cands 只有图像序，by 带 noctx）")

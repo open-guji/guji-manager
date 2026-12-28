@@ -1212,8 +1212,9 @@ NO_BINDINGS = None
 
 
 def no_products_ok() -> bool:
-    """置 `GUJI_ADMIT_NO_PRODUCTS_OK=1` 才允许无产物时按原键取图（测试、明知缓存与裁决同版时用）。"""
-    return os.environ.get("GUJI_ADMIT_NO_PRODUCTS_OK", "") not in ("", "0")
+    """命令行 `--waive admit_no_products_ok=<理由> --ticket <号>` 才允许无产物时按原键取图（明知缓存与裁决同版时用）。"""
+    from .. import waive as _waive
+    return _waive.on("admit_no_products_ok")
 
 
 def _bindings_lookup(book: str, page: int) -> dict[str, dict] | None:
@@ -1608,7 +1609,7 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, frozen
     # 两道闸（GM4 12-22，史記 5,466 页事故预防）：这个消费者按设计不追溯，旧事件从没记过账，一次真跑会把整册旧裁定的页全标过期，
     # 之后谁跑 `guji rerun --stale`／pipeline 就是整册重跑；出过 v0.1 的册不许重跑。
     # A 闸：出过 v0.1 的册不标（事件照记账，只是不对这册的页下手）；B 闸：一次要标的页数超过上限就整次停下、不标不记账，
-    # 报涉及哪些册、各多少页，确认后加环境变量 GUJI_INVALIDATE_ALLOW=1 或传 allow_many=True。
+    # 报涉及哪些册、各多少页，确认后加 --waive invalidate_allow=<理由> --ticket <号> 或传 allow_many=True。
     frozen = _invalidate_frozen_vols() if frozen_vols is None else {_vol_norm(v) for v in frozen_vols}
     limit = INVALIDATE_MAX if max_pages is None else max_pages
     frozen_n: dict[str, int] = {}
@@ -1660,14 +1661,15 @@ def product_invalidate(events, product_store=None, dry_run: bool = False, frozen
     if frozen_n:
         res.details.append({"frozen": True, "reason": "出过 v0.1 的册不标过期（A 闸）", "by_book": dict(frozen_n)})
     # B 闸：一次要标的页数超限 → 整次停下，不标也不记账（errors 非空，route_and_consume 不记账）
-    allow = allow_many or os.environ.get("GUJI_INVALIDATE_ALLOW") == "1"
+    from .. import waive as _waive
+    allow = allow_many or _waive.on("invalidate_allow")
     if limit is not None and not allow and len(todo) > limit:
         per: dict[str, int] = {}
         for row, book, *_ in todo:
             per[book] = per.get(book, 0) + 1
         top = "、".join(f"{b}册 {n} 页" for b, n in sorted(per.items(), key=lambda t: -t[1])[:12])
         res.errors.append(f"product_invalidate 一次要标 {len(todo)} 页过期，超过上限 {limit}（涉及 {len(per)} 册：{top}"
-                          f"{'…' if len(per) > 12 else ''}）；多半是旧事件首次对这个消费者记账。确认要标再设 GUJI_INVALIDATE_ALLOW=1。本次没标也没记账")
+                          f"{'…' if len(per) > 12 else ''}）；多半是旧事件首次对这个消费者记账。确认要标请加 --waive invalidate_allow=<理由> --ticket <号>。本次没标也没记账")
         return res
     for row, book, step, page, reason in todo:
         if dry_run:

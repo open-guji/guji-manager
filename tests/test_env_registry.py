@@ -35,6 +35,8 @@ def scan() -> tuple[dict[str, set[str]], set[str]]:
     for d in ("guji_manager", "scripts", "tools"):
         for p in sorted((ROOT / d).rglob("*.py")):
             rel = p.relative_to(ROOT).as_posix()
+            if rel == "guji_manager/retired_env.py":      # 已退役名清单本身（启动扫描用），不算「代码里新增的变量」
+                continue
             try:
                 tree = ast.parse(p.read_text(encoding="utf-8"))
             except (SyntaxError, UnicodeDecodeError):

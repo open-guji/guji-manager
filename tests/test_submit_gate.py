@@ -1,5 +1,6 @@
 """交单前对版预检（jobs/submit_gate.py，CV0 12-15）：语料钉 × 目标 cv、配置引用文件、用目标 cv 解析参数。"""
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import hashlib
 import json
@@ -347,7 +348,7 @@ def test_rev_anchor_check_gate(monkeypatch):
     r = run(b"x", "v0.12.15")
     assert not r.problems and any("没核" in w for w in r.warnings)
     cnt["n"] = 7
-    monkeypatch.setenv("GUJI_REV_ANCHOR_WAIVE", "1")
+    _waive.grant(monkeypatch, "rev_anchor_waive")
     r = run(b"x", "v0.12.15")
     assert not r.problems and any("已豁免" in w for w in r.warnings)
 
