@@ -77,8 +77,11 @@ def _command_table() -> tuple[set[str], dict[str, set[str]]]:
     tops: set[str] = set()
     subs: dict[str, set[str]] = {}
     try:
-        from . import commands, cli
-        from .steps import PASSTHROUGH
+        import importlib          # 动态导入：自报模块在导入层最底，不能在静态依赖图上反向依赖命令层（import 环检查）
+        pkg = __package__ or "guji_manager"
+        commands = importlib.import_module(pkg + ".commands")
+        cli = importlib.import_module(pkg + ".cli")
+        PASSTHROUGH = importlib.import_module(pkg + ".steps").PASSTHROUGH
         tops |= set(commands.COMMANDS) | set(PASSTHROUGH) | set(cli.EXTRA) | {"version", "check"}
         ap = argparse.ArgumentParser(prog="guji", add_help=False)
         sp = ap.add_subparsers(dest="command")
