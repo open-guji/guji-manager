@@ -40,3 +40,15 @@ def write(book_id: str, vol: str, res: dict) -> bool:
     except Exception as e:  # noqa: BLE001 —— 指标是附带的，不挡对账
         print(f"⚠ 被拦张数指标没写成（{type(e).__name__}: {str(e)[:120]}）", file=sys.stderr)
         return False
+
+
+def emit(book_id: str, vol: str, key: str, label: str, value, unit: str = "count", detail: dict | None = None) -> bool:
+    """同一种写法写任意一个 review 指标：value 为 None＝读不到，记「缺」（value 空、value_text='缺'），不写 0。"""
+    r = (book_id, vol, SECTION, key, label, value, unit, WRITER, None if value is not None else "缺",
+         json.dumps(detail, ensure_ascii=False) if detail else None, 10)
+    try:
+        _sink(r)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 指标 {key} 没写成（{type(e).__name__}: {str(e)[:120]}）", file=sys.stderr)
+        return False
