@@ -114,6 +114,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "layout.col_width_uneven": {
+     "value": "是",
+     "source": "CV1 12-24 全书扫描：超宽窗命中率汉书 10.6%、史記 9.1%（其余书 ≤0.6%），列本来宽窄不齐（原 cut_conservation.json wide_window.skip_books）",
+     "date": "2026-12-28",
+     "measured_at": "2026-12-24",
+     "basis": "CV1 12-24 全书扫描超宽窗命中率"
     }
    }
   },
@@ -198,6 +205,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
     }
    }
   },
@@ -283,6 +297,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
     }
    }
   },
@@ -440,6 +461,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "set.group": {
+     "value": "wuyingdian",
+     "source": "config/seg_selfcheck_books.json 原注『康熙字典 988mhdsvsz 武英殿本』",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
     }
    }
   },
@@ -488,6 +516,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "layout.col_width_uneven": {
+     "value": "是",
+     "source": "CV1 12-24 全书扫描：超宽窗命中率汉书 10.6%、史記 9.1%（其余书 ≤0.6%），列本来宽窄不齐（原 cut_conservation.json wide_window.skip_books）",
+     "date": "2026-12-28",
+     "measured_at": "2026-12-24",
+     "basis": "CV1 12-24 全书扫描超宽窗命中率"
     }
    }
   },
@@ -607,6 +642,85 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g0zxp8q": {
+   "name": "元史",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g08gtg1": {
+   "name": "辽史",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g37ugas": {
+   "name": "南史",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g847j7k": {
+   "name": "金史",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g4wehor": {
+   "name": "旧唐书",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
+    }
+   }
+  },
+  "988g7bsxsc": {
+   "name": "旧五代史",
+   "traits": {
+    "set.group": {
+     "value": "wenyuange",
+     "source": "seg_defect.py 原注释『文淵閣本其余写本册同用史記口径』(Agent 12-15)；书仓名含 wen-yuan-ge",
+     "date": "2026-12-28",
+     "status": "待核",
+     "note": "P3 性质模型迁入：由 seg_defect.SELFCHECK_BOOKS 的按书 id 写法改读本性质（回放全等）"
     }
    }
   }

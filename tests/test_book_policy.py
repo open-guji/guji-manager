@@ -19,7 +19,7 @@ def test_replay_matches_old_config_lists():
     assert OL.auto_land_held(DB) is None
     assert P.behavior(QSG)["land.auto_hold"] == "全上古文：GUJI-862 不推 book-text、不上网站"
     assert P.behavior("zzz") == P.DEFAULTS            # 未登记＝全缺省＝最严
-    assert P.names()["脉经"] == MJ and len(P.names()) == 11
+    assert P.names()["脉经"] == MJ and len(P.names()) >= 11
 
 
 def test_lint_clean_on_shipped_tables():
@@ -116,3 +116,23 @@ def test_overwrite_default_is_exempt_only():
     assert P.DEFAULTS["ai.overwrite_exempt_only"] is True
     assert P.behavior("zzz")["ai.overwrite_exempt_only"] is True
     assert P.behavior(HS)["ai.overwrite_exempt_only"] is True
+
+
+def test_seg_selfcheck_derived_from_traits_equals_old_dict():
+    """P3 性质模型（12-28）：seg_defect.SELFCHECK_BOOKS 不再写书 id，由 set.group 推出；与迁移前逐书全等（13 本）。"""
+    from guji_manager.review import seg_defect
+    wy = dict(enabled=False, clip_edge_ink=0.2, frame=False, review_kinds=["clipped"])
+    wu = dict(enabled=False, clip_edge_ink=0.0, frame=True, review_kinds=["clipped"])
+    old = {"96mid1ogzk": wu, "988mhdsvsz": wu, "988g3f0wsu": wy}
+    old.update({b: wy for b in ("988g89tszv", "988g25ri0x", "988g44mdch", "988g0zxp8q", "988g08gtg1",
+                                "988g2xjmdl", "988g37ugas", "988g847j7k", "988g4wehor", "988g7bsxsc")})
+    assert seg_defect.SELFCHECK_BOOKS == old
+    assert seg_defect.book_opts("995ejelvk0") is None   # 没登记 set.group 的书仍是 None（调用方退回殿本口径）
+
+
+def test_wide_window_skip_from_traits_equals_old_list():
+    """P3 B1：col_leak 超宽窗整册不报的书由 layout.col_width_uneven 推出，与迁前 skip_books（汉书、史記）全等，其余书不跳。"""
+    skip = {b for b in ("988g89tszv", "988g3f0wsu", "988g25ri0x", "988g44mdch", "99k3i35yww", "96mid1ogzk",
+                        "995ejelvk0", "988mhdsvsz", "98y6h42f41", "98y4ks162q", "988g2xjmdl", "nobook")
+            if P.behavior(b)["col_leak.wide_window_skip"]}
+    assert skip == {"988g89tszv", "988g3f0wsu"}
