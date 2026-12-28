@@ -530,8 +530,12 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的
+    import os as _os
+    rec["by"] = (_os.environ.get("GUJI_ACTOR") or "").strip() or None             # 谁标的（12-28：宋书 25 开发版 cv 标 main 查不出操作人）
     if not is_formal(ver):
         rec.update(cv_version=ver, cv_override=(why or "").strip() or None)
+        import sys as _s
+        print(f"⚠ 非正式版 cv（{ver or '未知'}）的包 {label} 标 main，理由「{(why or '').strip()}」，操作人 {rec['by'] or '未设 GUJI_ACTOR'}，已记进指针", file=_s.stderr)
     if pur and pur.get("pure") is False:
         rec.update(impure=describe_purity(pur), impure_why=(why or "").strip() or None)
     if man.get("unchanged_from"):
