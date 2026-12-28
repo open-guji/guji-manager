@@ -22,3 +22,13 @@ def test_jz_geo_rows_reports_missing_inputs(tmp_path):
     assert SC.jz_geo_rows(["21", "22"], None, tmp_path, unchecked=u) == []
     miss = {m for _, _, m in u.items}
     assert any("没有 cell_shrink" in m for m in miss) and any("row_segment 读不出" in m for m in miss) and any("没有 row_segment" in m for m in miss)
+
+
+def test_cand_gate_related_registry_unreadable_is_noted(monkeypatch):
+    from guji_manager import cand_gate as CG, near_pairs, unchecked as U
+    U.GLOBAL.items.clear()
+    monkeypatch.setattr(near_pairs, "registry_variant_pairs", lambda: (_ for _ in ()).throw(OSError("没有表")))
+    rel = CG.make_related()
+    assert rel("甲", "甲") is True            # 同字仍认
+    assert any(c == "cand_gate.related" for c, _, _ in U.GLOBAL.items)
+    U.GLOBAL.items.clear()

@@ -72,6 +72,12 @@ def ref_missing_hold(value: str, ref: str | None, cand) -> str | None:
 
 # ---------------------------------------------------------------- 闸 2：邻格错位
 
+def _unchecked(check: str, what: str, err: Exception) -> None:
+    """缺输入记「未检」（GUJI-903）：不静默；闸本身仍按各处写明的保守方向处理。"""
+    from . import unchecked as _U
+    _U.GLOBAL.note(check, what, f"读不出（{type(err).__name__}）")
+
+
 def make_related(extra_groups=()) -> Callable[[str, str], bool]:
     """``related(a, b)``：同字，或同在登记近形组／同义异体并集里的一对。读不到登记表时只认同字（更严：不会因此少拦）。
     ``extra_groups``：额外的字组（每组一串字），测试和调用方可补。"""
@@ -80,19 +86,19 @@ def make_related(extra_groups=()) -> Callable[[str, str], bool]:
     try:
         from .near_pairs import registry_variant_pairs
         pairs |= set(registry_variant_pairs())
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:     # 读不到＝只认同字（更严），但不静默：记未检（GUJI-903）
+        _unchecked("cand_gate.related", "异体对登记表", e)
     try:
         from . import _cv
         for t in ("near", "variant"):
             groups += [list(g.chars) for g in _cv.near_registry_mod.load().by_type(t)]
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:
+        _unchecked("cand_gate.related", "形近／异体字组登记", e)
     try:
         from .review_pages import wenyi
         groups += [list(v) for v in wenyi.groups().values()]
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:
+        _unchecked("cand_gate.related", "文意混用字组", e)
     for g in groups:
         for a, b in itertools.combinations(sorted(set(g)), 2):
             pairs.add(frozenset((a, b)))
@@ -371,7 +377,8 @@ REF_SRC_OK = ("chars", None)          # 整理本字来源：chars（机器字�
 def _tier_cfg() -> dict:
     try:
         return json.loads((Path(__file__).parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        _unchecked("cand_gate.tier", "config/ref_coord_tier.json", e)
         return {}
 
 
@@ -514,7 +521,8 @@ def ref_diff_off_for(book_id, value: str, ref: str, cur) -> bool:
             return False
         if frozenset((value, ref)) in non_variant_pairs():
             return False
-    except Exception:  # noqa: BLE001
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:     # 读不到异体登记：不放（返回 False＝不满足放行条件），并记未检（GUJI-903）
+        _unchecked("cand_gate.variant_reg", "同义异体／通假登记", e)
         return False
     return True
 
@@ -823,7 +831,8 @@ def book_floor_missing() -> list[str]:
     cv 登记仍是真源，保底表只补不删；本函数只报，不改闸行为（一致性检查，GM4 12-28）。读不到 cv 登记＝全部算缺。"""
     try:
         floor = json.loads((Path(__file__).parent / "config" / "book_mixed_floor.json").read_text(encoding="utf-8")).get("groups") or []
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        _unchecked("cand_gate.book_floor", "config/book_mixed_floor.json", e)
         return []
     try:
         from . import _cv
