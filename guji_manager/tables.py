@@ -161,7 +161,7 @@ def merge_pack(char: dict, cord: dict, pack: dict, pack_cord: dict, floor: int) 
     - 同页的正文列：书文这列已有字就保留书文的；书文没有这列、或只有空列，才用包里的（发新 u；
       每格都要有框，缺框的列不收、报在 ``body_nobox``）；
     - 被表格压住的空列去掉，列号空着；
-    - 顶层 ``tables`` 按 id 换或加；涉及的页不在包里也不在书文里会在后面的结构校验里报。"""
+    - 顶层 ``tables`` 按 id 换或加；旧表的块全被包里别的表收走的（一张拆成几张、改 id），旧表去掉，报在 ``tables_dropped``；涉及的页不在包里也不在书文里会在后面的结构校验里报。"""
     from .uid.match import Cell, match_page, xywh_to_box
     if not (pack.get("pages") and any(pg.get("tables") for pg in pack["pages"])):
         raise TableError("包里没有表格页（pages[].tables）")
@@ -261,7 +261,11 @@ def merge_pack(char: dict, cord: dict, pack: dict, pack_cord: dict, floor: int) 
 
     rep["new"] = top - first_new + 1
     rep["u_new"] = [first_new, top] if rep["new"] else None
-    ids = {t["id"]: t for t in char.get("tables") or []}
+    part_keys = lambda t: {(p["page"], p.get("tab", 1)) for p in t["parts"]}      # noqa: E731
+    new_ids = {t["id"] for t in pack.get("tables") or []}
+    claimed = {k for t in pack.get("tables") or [] for k in part_keys(t)}
+    rep["tables_dropped"] = [t["id"] for t in char.get("tables") or [] if t["id"] not in new_ids and part_keys(t) <= claimed]
+    ids = {t["id"]: t for t in char.get("tables") or [] if t["id"] not in rep["tables_dropped"]}
     ids.update({t["id"]: copy.deepcopy(t) for t in pack.get("tables") or []})
     tables = sorted(ids.values(), key=lambda t: (t["parts"][0]["page"], t["parts"][0].get("tab", 1)))
     _set_top(char, u_max=max(top, int(char["u_max"])),
