@@ -400,7 +400,7 @@ def cmd_align_page(a) -> None:
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
     for x, u, f, k in pl.get("card_ok") or []:
-        print(f"ⓘ 放行：书文 {x} 的 u{u} 改用最终号 u{f}；u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
+        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
     for x in pl["probs"]:
         print(f"⚠ 拒绝：{x}", file=sys.stderr)
     if a.out:

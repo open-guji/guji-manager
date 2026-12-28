@@ -283,6 +283,23 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                 and k_new is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {k_new}):
             card_ok.append((a, u, f, k_new))
             bad_u = []
+        # □ 走退役那条路的同样认（WYG 12-28 第二次）：旧格被新框盖住、最终号在书文里只有一个 □ 格、卡全在它的新格上。
+        # 两个 □ 并成一框时最终号那格按 IoU 可能配不上：同一个新框也盖住它、且没配给别的书文格，就配给它（否则报空位）。
+        elif (bad_u == [f] and f != u and pos_mode and a in cover and not _real(bt_chars.get(a))
+                and not {u, f} & (decided_u or set())):
+            afs = [x for x, v in bt_u.items() if v == f]
+            if len(afs) == 1 and not _real(bt_chars.get(afs[0])):
+                af = afs[0]
+                kf = p_of_a.get(af)
+                merged = kf is None and cover.get(af) == cover[a] and cover[a] not in {kk for x, kk in pairs if x != a}
+                if merged:
+                    kf = cover[a]
+                if kf is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {kf}:
+                    if merged:
+                        p_of_a[af] = kf
+                        pairs.append((af, kf))
+                    card_ok.append((a, u, f, kf))
+                    bad_u = []
         if bad_u:
             probs.append(f"书文 {a} 的号 u{u}（并入最终 u{f}）：u{bad_u} 上有人裁／读者票／开着的卡，拒，交书线核")
             continue
@@ -430,7 +447,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "card_ok": [x for x in card_ok if (x[0], x[1], x[2]) in into_final], "mism": mism, "pos": locals().get("shift_info"),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "card_ok": [x for x in card_ok if (x[0], x[1], x[2]) in into_final + into_retired], "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 
