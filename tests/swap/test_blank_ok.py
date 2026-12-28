@@ -30,8 +30,11 @@ def test_blank_ok_refuses_when_char_not_moved_or_not_named():
 
 
 def test_blank_ok_list_parses(monkeypatch):
-    _waive.grant(monkeypatch, "swap_blank_ok", "u71=参校本;5=;x=y")
-    assert bt.blank_ok_list() == {71: "参校本"}
+    _waive.grant(monkeypatch, "swap_blank_ok", "ws1:07:71=参校本;ws1:07:5=;ws1:07:x=y;71=只写u拒绝")
+    assert bt.blank_ok_list({"ws1"}, "7") == {71: "参校本"}
+    assert bt.blank_ok_list({"ws1"}, "08") == {}          # 别册同号 u 不放行
+    assert bt.blank_ok_list({"ws2"}, "07") == {}          # 别书同号 u 不放行
+    assert bt.blank_ok_list(None, None) == {}             # 读不出归属不放行
 
 
 def test_blank_ok_reports_skipped_named_cell():

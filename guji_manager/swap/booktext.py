@@ -1926,15 +1926,13 @@ def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
     return out
 
 
-def blank_ok_list() -> dict[int, str]:
-    """--waive swap_blank_ok="71=依据;…"：按 u 点名放行「真字→□」，依据必填（条件见 ``merge_chars`` 的 blank_ok）。"""
-    out: dict[int, str] = {}
-    for part in _waive.reason("swap_blank_ok").split(";"):
-        k, _, why = part.partition("=")
-        k = k.strip().lstrip("uU")
-        if k.isdigit() and why.strip():
-            out[int(k)] = why.strip()
-    return out
+def blank_ok_list(ws_ids=None, vol=None) -> dict[int, str]:
+    """--waive swap_blank_ok="ws或书id:册:u=依据;…"：按 书＋册＋u 点名放行「真字→□」，依据必填（读法唯一一份在 ``blank_ok.allowed``，
+    换包、导出、排除失效名单共用；只写 u 的旧写法拒绝）。没给 ws_ids／vol＝读不出归属，一律不放行（条件见 ``merge_chars`` 的 blank_ok）。"""
+    if not ws_ids or vol is None:
+        return {}
+    from ..blank_ok import allowed
+    return allowed(ws_ids, vol)
 
 
 def half_allow() -> dict[str, str]:
@@ -2730,9 +2728,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list({ws_id}, bk) or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
                         held_ruling=hold_report.get("stop_held_val") or {}) if merge else {}
-    if merge and (_bo := blank_ok_list()):
+    if merge and (_bo := blank_ok_list({ws_id}, bk)):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
             if _u not in _seen:

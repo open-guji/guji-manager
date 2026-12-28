@@ -1,0 +1,1 @@
+- 允许变空表只有一个读法（`guji_manager/blank_ok.py`）：`--waive swap_blank_ok="ws或书id:册:u=依据;…"`，三项全对才放行，只写 u 的旧写法拒绝；换包（`swap.booktext.blank_ok_list(ws_ids, vol)`）、导出护真字、排除失效名单三处共用。别册、别书同号 u 不放行。

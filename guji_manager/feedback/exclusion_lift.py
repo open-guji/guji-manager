@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -30,6 +32,11 @@ LIFT_ORIGINS = ("human", "rule", "gate", "pipeline")
 def _is_pua(ch: str) -> bool:
     """私用区字（组字占位，如全唐文 007 u12862 U+10C000）：当真字护，不当占位。"""
     return bool(ch) and any(0xE000 <= ord(c) <= 0xF8FF or 0xF0000 <= ord(c) <= 0x10FFFD for c in ch)
+
+
+def _allowed_blank(ids, vol):
+    from ..blank_ok import allowed
+    return allowed(ids, vol)
 
 
 def _books(ex: dict) -> list[str]:
@@ -64,12 +71,8 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
         raise RuntimeError(f"排除名单 {path} 不存在或读不了：拒绝写失效名单（不当空名单照写）")
     ex = load_exclusions(str(path))
     reader = text_reader or book_text_reader
-    if blank_ok is None:        # 允许变空表（--waive swap_blank_ok，按 u、依据必填）：逐格看过图点名放行的格，**允许表优先于失效名单**（总管 12-28）
-        try:
-            from ..swap.booktext import blank_ok_list
-            blank_ok = blank_ok_list()
-        except Exception:  # noqa: BLE001
-            blank_ok = {}
+    _bo_all = blank_ok          # 测试可直接给 {u: 依据}；缺省按 ws＋册＋u 读允许变空表（blank_ok.allowed，唯一读法）
+    _ws_ids = {os.environ.get("GUJI_WS_ID", "") or os.path.basename(os.environ.get("GUJI_WORKSPACE", "").rstrip("/"))} - {""}
     cells: list[dict] = []
     allowed_blank: list[str] = []
     for book in books or _books(ex):
@@ -91,6 +94,7 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
                 u = u_by_a.get(k.split(":", 1)[1])
             cells.append({"id": k, "u": int(u) if u is not None else None, "why": why.get(k, "text_char")})
         cells.extend(_other_rows(ex, book, {c["id"] for c in cells}, tc))
+        blank_ok = _bo_all if _bo_all is not None else _allowed_blank(_ws_ids, book)
         keep = [c for c in cells if c["u"] is None or c["u"] not in blank_ok]
         allowed_blank += [c["id"] for c in cells if c not in keep]
         cells = keep

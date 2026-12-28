@@ -73,15 +73,9 @@ def is_structural_desc(text: str) -> bool:
 
 
 def blank_ok_us(book, vol: str, reason: str) -> set[int]:
-    """``--waive swap_blank_ok="书:册:u=依据;…"`` 里属于本书本册的 u（各册 u 会重号，只写 u 的行在导出里不放行；GM4 12-28）。"""
-    out: set[int] = set()
-    for part in str(reason or "").split(";"):
-        k, _, why = part.partition("=")
-        bits = [x.strip() for x in k.split(":")]
-        if len(bits) == 3 and why.strip() and bits[2].lstrip("uU").isdigit() \
-                and bits[0] in ({str(book)} if isinstance(book, str) else {str(x) for x in book}) and bits[1].lstrip("0") == str(vol).lstrip("0"):
-            out.add(int(bits[2].lstrip("uU")))
-    return out
+    """允许变空表读法的唯一一份在 ``guji_manager.blank_ok.allowed``；这里只取 u 集合。"""
+    from ..blank_ok import allowed
+    return set(allowed(book, vol, reason))
 
 
 def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, out):
