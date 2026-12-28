@@ -377,6 +377,12 @@ def cmd_rekey_cells(args) -> None:
             print("✗ 局部改号表含多册，要给 --shift-book <册>（如 vol01）", file=sys.stderr)
             sys.exit(2)
         cm = ck.load_shift_table(args.map, args.shift_book)
+        if cm.col_changed:      # 改列号的行：改键前按（册,u）核是同一个字格，对不上整表拒（12-28）
+            from . import page_gate as _PG
+            _probs = ck.check_same_u(cm, _PG.load_local_ledger(args.shift_book))
+            if _probs:
+                print("✗ 改列号的行与账里的 u 对不上，整表拒绝：\n  " + "\n  ".join(_probs), file=sys.stderr)
+                sys.exit(2)
     else:
         cm = ck.load_cell_map(args.map)
     if args.action in ("glyph-db", "verify"):

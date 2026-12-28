@@ -118,3 +118,20 @@ def test_many_to_one_loads_but_refused_when_both_have_instances(tmp_path):
     c.commit()
     with pytest.raises(SystemExit):
         ck.plan_glyph_db(c, cm, "r1")
+
+
+def test_shift_table_col_change_new_cell_and_u_check(tmp_path):
+    """新格写「列:格」：列号也改；改键前按 u 核是同一个字格，对不上整表拒（12-28 三国志 14 孤儿字形例子）。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    p = tmp_path / "t.tsv"
+    p.write_text("册\t页\t列\t旧格\tsub\t新格\n14\t112\t5\t11\t\t6:11\n14\t125\t1\t3\t\t2:3\n", encoding="utf-8")
+    cm = ck.load_shift_table(p, "14")
+    assert cm.move == {"14:112:5:11": "14:112:6:11", "14:125:1:3": "14:125:2:3"}
+    assert cm.col_changed == set(cm.move)
+    led = Ledger("14", tmp_path, [make_line("14", 112, "s1", {"14:112:5:11": 26350}),
+                                 make_line("14", 112, "s2", {"14:112:6:11": 26350}),
+                                 make_line("14", 125, "s1", {"14:125:1:3": 28667}),
+                                 make_line("14", 125, "s2", {"14:125:2:3": 99999})])
+    probs = ck.check_same_u(cm, led)
+    assert len(probs) == 1 and "125" in probs[0] and "不是同一个字格" in probs[0]
+    assert ck.check_same_u(cm, None) and "读不到" in ck.check_same_u(cm, None)[0]
