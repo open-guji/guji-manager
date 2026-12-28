@@ -97,6 +97,11 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
     # ⓪'' 文意放行必带整理本字（ref）和机器首选（machine／lib1）键（值可空）：缺了异体写法拦核不了、事后也查不了（汉书 3,022 行文意放行只有 215 行带载荷，GM2 12-28）
     if str(p.get("basis") or "").startswith("wenyi") and not p.get("no_cand_ok") and not ("ref" in p and ("machine" in p or "lib1" in p)):
         return "文意放行事件没带整理本字／机器首选载荷（ref、machine／lib1 键），核不了异体写法，不放"
+    # ⓪'''' AI 放行事件的 basis 必须是登记过的类别，载荷核值（GM3 12-28，GM4【1717】：basis 写中文自由文本就绕过 wenyi 载荷闸）。登记表 config/ai_basis.json；warn 档只记录、enforce 档拒写
+    from . import ai_basis as _AB
+    why = _AB.gate(p, where=_key(e))
+    if why:
+        return why
     # ① 候选内（写入的字可能已过 canon，候选与规范字两边都认）
     if fields:
         from .charnorm import fold_trad_simp
