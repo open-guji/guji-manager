@@ -29,7 +29,9 @@ def test_blank_ok_refuses_when_char_not_moved_or_not_named():
     assert not rep2.get("blank_ok") and new2["pages"][0]["columns"][0]["cells"][1]["c"] == "十"
 
 
-def test_blank_ok_list_parses(monkeypatch):
+def test_blank_ok_list_parses(monkeypatch, tmp_path):
+    from tests import blank_table_helper as BT
+    BT.make(monkeypatch, tmp_path, [("ws1", "07", 71, "生效"), ("ws1", "07", 5, "生效")])
     _waive.grant(monkeypatch, "swap_blank_ok", "ws1:07:71=参校本;ws1:07:5=;ws1:07:x=y;71=只写u拒绝")
     assert bt.blank_ok_list({"ws1"}, "7") == {71: "参校本"}
     assert bt.blank_ok_list({"ws1"}, "08") == {}          # 别册同号 u 不放行

@@ -155,3 +155,16 @@ def test_blank_ok_is_per_volume_not_leaking_to_other_volumes(monkeypatch, tmp_pa
     monkeypatch.setattr(M, "_allowed_blank", lambda ids, vol: {9853: "x"} if str(vol).lstrip("0") == "2" else {})
     doc = L.build_lift(ex, books=["01", "02"], text_reader=lambda b: (tcs[b], None))
     assert [c["id"] for c in doc["cells"]] == ["01:5:1:1"] and doc["allowed_blank"] == ["02:5:1:1"]
+
+
+def test_pua_described_without_event_u_uses_u_by_a(monkeypatch, tmp_path):
+    """真读法按 u 取现字：事件没带 u 时 tc(k, None) 读不到字，要用 u_by_a 按格号补 u（全唐文 007:77:9:15 u12862）。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"13:77:9:15": {"reason": "figure", "origin": "human", "evidence": ["figure", "unk=左王右旦"]}}
+    _patch(monkeypatch, rows, [NS(kind="confirm", payload={"v": "figure", "unk": "左王右旦"}, target=NS(key="13:77:9:15", anchor={}), ts="1", id="a", level="human", actor="user", seq=1)])
+    pua = chr(0x10C000)
+    tc = lambda k, u=None: pua if u == 12862 else None
+    tc.chars, tc.u_by_a = {"77:9:15": pua}, {"77:9:15": 12862}
+    doc = L.build_lift(ex, books=["13"], text_reader=lambda b: (tc, None), blank_ok={})
+    assert {c["id"]: c["why"] for c in doc["cells"]} == {"13:77:9:15": "pua_char"}

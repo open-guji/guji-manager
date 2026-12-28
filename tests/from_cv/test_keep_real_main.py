@@ -48,12 +48,17 @@ def test_main_keeps_book_text_char_and_writes_report(tmp_path, monkeypatch, caps
     assert "留书文字" in rep and key in rep and "瀄" in rep
 
 
+from tests import blank_table_helper as BT
+
+
 def test_main_allowed_blank_needs_book_vol_u(tmp_path, monkeypatch):
+    BT.make(monkeypatch, tmp_path, [("tbook", "002", 77, "生效")])
     rc, out, key = _run(tmp_path, monkeypatch, "瀄", waive="tbook:002:77=用户逐格看图确认框里没字")
     assert "fig" in _cell(out, key) or _cell(out, key)["c"] != "瀄"          # 书＋册＋u 三项全对：允许变空，不回写
 
 
 def test_main_same_u_other_volume_or_book_not_allowed(tmp_path, monkeypatch):
+    BT.make(monkeypatch, tmp_path, [("tbook", "003", 77, "生效"), ("other", "002", 77, "生效")])
     rc, out, key = _run(tmp_path, monkeypatch, "瀄", waive="tbook:003:77=别册同号;other:002:77=别书同号;77=只写u")
     assert _cell(out, key)["c"] == "瀄"                                         # 别册、别书同号、只写 u 的都不放行
 
@@ -62,8 +67,20 @@ def test_main_allowed_blank_by_real_ws_id_not_dir_name(tmp_path, monkeypatch):
     """允许表写工作区 id（workspace.yaml 的 id）要能放行；GUJI_WORKSPACE 目录名（这里叫 ws）不当 id。"""
     import guji_manager.datastore.packs as P
     monkeypatch.setattr(P, "_ws_name", lambda: "988g3f0wsu")
+    BT.make(monkeypatch, tmp_path, [("988g3f0wsu", "002", 77, "生效"), ("ws", "002", 77, "生效")])
     rc, out, key = _run(tmp_path, monkeypatch, "瀄", waive="988g3f0wsu:002:77=用户逐格看图确认框里没字")
     assert _cell(out, key)["c"] != "瀄"
     (tmp_path / "b").mkdir()
     rc, out2, key = _run(tmp_path / "b", monkeypatch, "瀄", waive="ws:002:77=按目录名写的")
     assert _cell(out2, key)["c"] == "瀄"
+
+
+def test_main_pending_status_or_missing_table_raises(tmp_path, monkeypatch):
+    """表里状态不是「生效」、或表读不到：waive 点名报错，不放行。"""
+    import pytest
+    BT.make(monkeypatch, tmp_path, [("tbook", "002", 77, "待确认")])
+    with pytest.raises(RuntimeError, match="不在允许变空表里或状态不是"):
+        _run(tmp_path, monkeypatch, "瀄", waive="tbook:002:77=想放行")
+    monkeypatch.setenv("GUJI_BLANK_OK_TABLE", str(tmp_path / "没有这个文件.tsv"))
+    with pytest.raises(RuntimeError, match="读不到"):
+        _run(tmp_path / "x", monkeypatch, "瀄", waive="tbook:002:77=想放行")

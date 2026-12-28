@@ -97,7 +97,9 @@ def test_prev_without_u_and_pack_with_u_not_written():
     assert nu == [{"a": "25:3:4", "u": 500, "old": "甲"}] and n["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
 
 
-def test_blank_ok_key_is_book_vol_u():
+def test_blank_ok_key_is_book_vol_u(monkeypatch, tmp_path):
+    from tests import blank_table_helper as BT
+    BT.make(monkeypatch, tmp_path, [("史記", "38", 26833, "生效"), ("史記", "37", 99, "生效")])
     from guji_manager.output.keep_prev_real import blank_ok_us
     r = "史記:38:26833=看过图;史記:37:99=别册;10523=只写u不放行"
     assert blank_ok_us("史記", "038", r) == {26833}
@@ -105,7 +107,9 @@ def test_blank_ok_key_is_book_vol_u():
     assert blank_ok_us("脉经", "38", r) == set()
 
 
-def test_blank_ok_accepts_ws_or_book_set():
+def test_blank_ok_accepts_ws_or_book_set(monkeypatch, tmp_path):
+    from tests import blank_table_helper as BT
+    BT.make(monkeypatch, tmp_path, [("988g3f0wsu", "38", 5, "生效")])
     from guji_manager.output.keep_prev_real import blank_ok_us
     assert blank_ok_us({"史記", "988g3f0wsu"}, "038", "988g3f0wsu:38:5=ok") == {5}
 
@@ -145,6 +149,8 @@ def test_step_readback_flags_lost(tmp_path):
 def test_step_allowed_blank_by_ws_vol_u(tmp_path, monkeypatch):
     from guji_manager import waive
     from guji_manager.output.keep_prev_real import keep_real_step
+    from tests import blank_table_helper as BT
+    BT.make(monkeypatch, tmp_path, [("史記", "005", 26833, "生效")])
     waive.grant(monkeypatch, "swap_blank_ok", "史記:005:26833=看过图确认无字")
     prev = _doc([{"a": "113:6:8", "u": 26833, "c": "甲"}])
     new = {"005.char.json": _chdoc()}

@@ -88,7 +88,7 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
         u_by_a = getattr(tc, "u_by_a", None) or {}
         for k in described:        # 用户写了部件描述的认不出：导出照用户的导，但书文现字是私用区组字（007 u12862）时重放、换包不许抹掉
             try:
-                ch = tc(k, u_out.get(k))
+                ch = tc(k, u_out.get(k) if u_out.get(k) is not None else u_by_a.get(k.split(":", 1)[1]))      # 事件没带 u：按格号补现 u（同下面 skipped 循环；全唐文 007:77:9:15 u12862）
             except Exception:  # noqa: BLE001
                 ch = None
             if ch and _is_pua(ch):
