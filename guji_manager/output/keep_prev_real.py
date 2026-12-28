@@ -132,8 +132,14 @@ def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, ou
             from ..real_char import is_real_char as _irc
             _fin = {c.get("a"): c for _, _, c in _cells(_char)}
             _prev_by_a = {c.get("a"): c for _, _, c in _cells(prev_char)}
-            _need = [k for k in _skipped      # 只核书文现字是真字的格；书文本来就是 □／非真字的（用户判认不出、书文 □）不进「要留住」名单；书文里找不到这格的仍核（读不到不放过）
-                     if not (_prev_by_a.get(k.split(":", 1)[1]) is not None and not _irc(_prev_by_a[k.split(":", 1)[1]].get("c")))]
+            _prev_by_u = {int(c["u"]): c for _, _, c in _cells(prev_char) if c.get("u") is not None}
+
+            def _prev_cell(k):          # 按 u 找书文现格（切位变过、旧格号上恰好是 □ 也不会错），没有 u 才按格号；书文里找不到返回 None
+                a_ = k.split(":", 1)[1]
+                fu = (_fin.get(a_) or {}).get("u")
+                return _prev_by_u.get(int(fu)) if fu is not None else _prev_by_a.get(a_)
+            _need = [k for k in _skipped      # 只核书文现字是真字的格；书文本来就是 □／非真字的（用户判认不出、书文 □）不进「要留住」名单；书文里找不到的格仍核，读不到不放过
+                     if not (_prev_cell(k) is not None and not _irc(_prev_cell(k).get("c")))]
             _lost = [k for k in _need if (_fin.get(k.split(":", 1)[1]) is not None
                          and (not _irc(_fin[k.split(":", 1)[1]].get("c")) or _fin[k.split(":", 1)[1]].get("fig") is not None))]
             print(f"   回读核实：排除名单放开的 {len(_skipped)} 格，其中书文现字是真字的 {len(_need)} 格，{len(_need) - len(_lost)} 格最终是真字（另 {len(_skipped) - len(_need)} 格书文本来就是 □，不用留）" + (f"；⚠ {len(_lost)} 格没留住：{_lost[:10]}" if _lost else ""))

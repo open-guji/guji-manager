@@ -187,3 +187,15 @@ def test_readback_ignores_cells_whose_book_text_is_blank(tmp_path):
     new2 = {"005.char.json": _doc([{"a": "70:1:1", "u": 9, "c": "□"}])}
     _, bad2 = keep_real_step("02", "005", new2, prev, {}, [], ["02:70:1:1"], str(tmp_path))
     assert bad2 == 1          # 书文里找不到这格：读不到不放过
+
+
+def test_readback_finds_book_text_cell_by_u_when_cut_moved(tmp_path):
+    """切位变过：旧格号 5:1:1 上恰好是 □，但同 u 的书文字现在在 5:1:2 是真字——按 u 找，要核（没留住就失败）；按格号会误当「书文本来 □」放过。"""
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev = _doc([{"a": "5:1:1", "u": 99, "c": "□"}, {"a": "5:1:2", "u": 7, "c": "甲"}])
+    new = {"005.char.json": _doc([{"a": "5:1:1", "u": 7, "c": "□"}])}      # 新包 u7 搬到了 5:1:1，导成 □
+    _, bad = keep_real_step("02", "005", new, prev, {}, [], ["02:5:1:1"], str(tmp_path))
+    assert bad == 2      # u7 在书文是真字「甲」→ 要留住：u 与格号不一致（不写）算 1，回读核出没留住算 1
+    new2 = {"005.char.json": _doc([{"a": "5:1:1", "u": 99, "c": "□"}])}   # u99 书文本来 □：不用留
+    _, bad2 = keep_real_step("02", "005", new2, prev, {}, [], ["02:5:1:1"], str(tmp_path))
+    assert bad2 == 0
