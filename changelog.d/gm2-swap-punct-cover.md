@@ -1,0 +1,1 @@
+- 换包写书文后、提交前跑整段漏标检查（同 book-text check_punct_coverage 的 check_volume，不另写）：有连续漏标段先从旧书文按字对位带标点；带不过来的页自动记进 scripts/punct_pending.tsv，并写进换包提交说明和 stderr（页号、字数），只提醒不拦换包。汉书 14 回放报出 140–142 页（175 字）；汉书 13、15 不报。

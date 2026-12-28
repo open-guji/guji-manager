@@ -3728,6 +3728,99 @@ def record_punct_pending(wt: Path, vdir: Path, ch: str, old_char: dict) -> list[
     return pages
 
 
+_RUN_RE = None
+
+
+def punct_cover_check(wt: Path, vdir: Path, ch: str, old_char: dict, old_punct: dict | None = None) -> dict:
+    """换包写完书文后、提交前的整段漏标检查（GM2 12-28，汉书 14 换包到合 main 才被 check_punct_coverage 挡下的教训）。
+    口径就是 book-text ``scripts/check_punct_coverage.py`` 的 ``check_volume``（不另写）。
+    ① 有连续漏标段：先看能不能从旧书文按字对位把标点带过来（旧书文该处有标点、字一样、新格还没有标点）；带得过来就带，写进新 punct.json。
+    ② 带不过来的页（段内页号）记进 ``scripts/punct_pending.tsv``（只提醒不拦，补完要删行）。
+    → {"runs": [(起页, 止页, 字数)], "carried": 带过来几条, "pending": [页], "note": 一行说明或 ""}；检查脚本不在 book-text 里或读不了 → note 说明、其余为空。"""
+    import difflib
+    import importlib.util
+    import re
+    out = {"runs": [], "carried": 0, "pending": [], "note": ""}
+    script = Path(wt) / "scripts" / "check_punct_coverage.py"
+    stem = Path(vdir) / ch
+    if not script.exists() or not (Path(f"{stem}.char.json").exists() and Path(f"{stem}.punct.json").exists()):
+        return out
+    try:
+        spec = importlib.util.spec_from_file_location("_cpc_swap", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fails, _warns = mod.check_volume(str(stem))
+    except Exception as e:  # noqa: BLE001
+        out["note"] = f"漏标检查没跑成（{type(e).__name__}: {str(e)[:80]}）"
+        return out
+    run_re = re.compile(r"第 (\d+)–(\d+) 页连续 (\d+) 字没有标点")
+
+    def runs_of(msgs):
+        return [tuple(int(x) for x in m.groups()) for f in msgs for m in [run_re.search(f)] if m]
+
+    runs = runs_of(fails)
+    if not runs:
+        return out
+    # ① 按字对位带标点
+    try:
+        pf = Path(f"{stem}.punct.json")
+        pj = json.loads(pf.read_text(encoding="utf-8"))
+        new = json.loads(Path(f"{stem}.char.json").read_text(encoding="utf-8"))
+        marks = pj.get("punctuations") or []
+        have_u = {m.get("u") for m in marks if m.get("u") is not None} | {m.get("anchor") for m in marks if m.get("anchor")}
+        carried = 0
+        for (p1, p2, _n) in runs:
+            oc = [c for g in old_char.get("pages") or [] if p1 <= int(g["page"]) <= p2 for col in g["columns"] for c in col["cells"]]
+            nc = [c for g in new.get("pages") or [] if p1 <= int(g["page"]) <= p2 for col in g["columns"] for c in col["cells"]]
+            if not oc or not nc:
+                continue
+            by_u = {m.get("u"): m for m in (old_punct or {}).get("punctuations") or [] if m.get("u") is not None}
+            sm = difflib.SequenceMatcher(None, "".join(c["c"] for c in oc), "".join(c["c"] for c in nc), autojunk=False)
+            for a, b, size in sm.get_matching_blocks():
+                for k in range(size):
+                    o, n_ = oc[a + k], nc[b + k]
+                    m = by_u.get(o.get("u"))
+                    if not m or n_.get("u") in have_u or n_.get("a") in have_u:
+                        continue
+                    nm = dict(m)
+                    nm["anchor"], nm["u"] = n_["a"], n_.get("u")
+                    if "pre_char" in nm:
+                        nm["pre_char"] = n_["c"]
+                    marks.append(nm)
+                    have_u.add(n_.get("u"))
+                    carried += 1
+        if carried:
+            pj["punctuations"] = marks
+            pf.write_text(json.dumps(pj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            fails, _w = mod.check_volume(str(stem))
+            runs = runs_of(fails)
+        out["carried"] = carried
+    except Exception as e:  # noqa: BLE001
+        out["note"] = f"按字带标点没做成（{type(e).__name__}: {str(e)[:80]}）"
+    out["runs"] = runs
+    if not runs:
+        out["note"] = out["note"] or f"原有漏标段已从旧书文按字带过来 {out['carried']} 条标点"
+        return out
+    # ② 带不过来的页记待补
+    import datetime as _dt
+    rel = stem.relative_to(wt).as_posix()
+    tsv = Path(wt) / "scripts" / "punct_pending.tsv"
+    head = "册路径\t页\t记于\t理由\n"
+    cur = tsv.read_text(encoding="utf-8") if tsv.exists() else head
+    have = {tuple(ln.split("\t")[:2]) for ln in cur.splitlines()[1:] if ln.strip()}
+    pages = sorted({int(g["page"]) for g in json.loads(Path(f"{stem}.char.json").read_text(encoding="utf-8")).get("pages") or []
+                    for (p1, p2, _n) in runs if p1 <= int(g["page"]) <= p2 and any(col["cells"] for col in g["columns"])})
+    today = _dt.date.today().isoformat()
+    add = "".join(f"{rel}\t{n}\t{today}\t换包后连续无标点，旧书文也带不过来，标点待补\n" for n in pages if (rel, str(n)) not in have)
+    if add:
+        tsv.parent.mkdir(parents=True, exist_ok=True)
+        tsv.write_text(cur + add, encoding="utf-8", newline="\n")
+    out["pending"] = pages
+    out["note"] = ("漏标提醒：" + "；".join(f"第 {a}–{b} 页连续 {n} 字没有标点" for a, b, n in runs)
+                   + f"（按字从旧书文带过来 {out['carried']} 条后仍没有）；这些页 {pages} 已记入 scripts/punct_pending.tsv，书线要补标点，补完删行")
+    return out
+
+
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
@@ -4069,6 +4162,19 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             print(f"   待补标点页 {_pp} 记入 scripts/punct_pending.tsv（原本 0 格、换后还没标点；补完要删行）", file=sys.stderr)
     except Exception as _e:  # noqa: BLE001
         print(f"  待补标点清单没记：{type(_e).__name__}: {_e}", file=sys.stderr)
+    punct_note = ""
+    try:
+        _op = None
+        _pj = Path(vdir) / f"{ch}.punct.json"
+        if _pj.exists():
+            _r = subprocess.run(["git", "show", f"HEAD:{_pj.relative_to(wt).as_posix()}"], cwd=wt, capture_output=True, text=True)
+            _op = json.loads(_r.stdout) if _r.returncode == 0 and _r.stdout.strip() else None
+        _pc = punct_cover_check(wt, vdir, ch, old_char, _op)
+        punct_note = _pc["note"]
+        if punct_note:
+            print(f"   {punct_note}", file=sys.stderr)
+    except Exception as _e:  # noqa: BLE001
+        print(f"  漏标检查没做：{type(_e).__name__}: {_e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
     if lc.returncode and (stored is not None or stamp is not None):
         if stamp is not None:
@@ -4104,6 +4210,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         body.append(f"专名复核 {len(r['review'])} 条（改字落进专名）：" + "；".join(f"{x[1]} {x[4]}" for x in r["review"][:8]))
     if r["left"]:
         body.append(f"留待重标 {len(r['left'])} 条（closeout 现算为 A01–A03）：" + "；".join(f"{x[1]} {x[2]}" for x in r["left"][:6]))
+    if punct_note:
+        body.append(punct_note)
     body.append(gate_note)
     if kept_pages:
         body.append(f"⚠ 保留旧页 {kept_pages}：新包这些页整页缺或没有真字，保旧文、其余页照换；书线请查为什么缺（kept_old_pages.tsv）")
