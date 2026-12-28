@@ -4,6 +4,10 @@
 有「有字→□ 且没开着的卡、也没有认不出类人裁」的格就返回 1，并把能直接交书线开卡的清单写进 --tsv；没有返回 0；读不到库返回 2（不当 0）。
 判卡复用 land_web.open_cards、判「认不出」复用 decision_ai_gap（同 gm3_metrics_nightly.blank_no_card_rows 的口径）。
 规矩：今后任何批量退回／撤换包，退回前后各跑一次；退完当场补开卡，再放行。
+次序（总管令 12-28）：**先开卡、后推**。检查在提交后、推之前；被拦时本地提交已退回、清单在 blank_no_card.tsv；
+书线按清单把卡开好（待审库里有开着的卡）后原命令重跑即直接通过，不需要 --waive。
+已接入（提交后自动调）：swap/booktext.do_book（换包／collect 收单／land-web／land_text 全走它）、ops/char_replace、ops/table_land、fmt_land.commit_push、swap/page_batch verify。
+没接：ops/revert_blank_cells（只删 □ 格不产生有字→□，也不提交）；ai-team 里的一次性退回脚本（不在 manager 内，须在其提交后手跑本命令）。
 """
 from __future__ import annotations
 
@@ -126,6 +130,27 @@ def gate(repo, ws: str, old: str, new: str, tsv=None) -> tuple[str | None, list[
     return (f"{len(rows)} 格从有字变成 □、又没有开着的待审卡（读者看到空字没处点），涉及 {len({r['册'] for r in rows})} 册；"
             f"例：" + "；".join(f"{r['册']}册 u{r['u']} {r['a']}（旧「{r['old']}」）" for r in rows[:4])
             + "。开卡清单见 blank_no_card.tsv；先补开卡再退／换，确要放行设 --waive blank_regress_waive=<理由> --ticket <号>"), rows
+
+
+def _ws_changed(repo, old: str, new: str) -> list[str]:
+    r = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", old, new, "--", "Book"], capture_output=True, text=True)
+    out = []
+    for p in r.stdout.split("\n"):
+        parts = p.split("/")
+        if len(parts) > 5 and p.endswith(".char.json") and parts[4] not in out:
+            out.append(parts[4])
+    return out
+
+
+def guard_commit(repo, base: str, tsv_dir=None) -> str | None:
+    """脚本自己 git commit 之后、推之前调（公共入口）：base→HEAD 里有「有字→□ 且没开着的卡」就把本地提交退回 base，返回原因；通过返回 None。
+    不依赖调用方记得跑；do_book、char_replace、table_land、fmt_land 都走它。书线先开完卡再重跑即直接通过，不用放行。"""
+    for ws in _ws_changed(repo, base, "HEAD"):
+        why, _ = gate(repo, ws, base, "HEAD", (Path(tsv_dir) / "blank_no_card.tsv") if tsv_dir else None)
+        if why:
+            subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", base], capture_output=True, text=True)
+            return f"{ws}：{why}"
+    return None
 
 
 def main(argv=None) -> int:

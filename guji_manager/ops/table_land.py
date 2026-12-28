@@ -164,7 +164,13 @@ def main(argv=None) -> int:
         from .. import dryguard
         dryguard.guard("book-text 推送（表格）")
         B._git(wt, "add", "-A", "--", rel)
+        _base = B._git(wt, "rev-parse", "HEAD").strip()
         subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, check=True)
+        from . import blank_regress as _BR
+        _why = _BR.guard_commit(wt, _base)
+        if _why:
+            print(f"✗ 没推：{_why}", file=sys.stderr)
+            return 1
         p = subprocess.run(["git", "-C", str(wt), "push", "-q", "origin", "HEAD:dev"], capture_output=True, text=True)
         if p.returncode == 0:
             print(f"已推 dev：{B._git(wt, 'rev-parse', '--short', 'HEAD').strip()}")

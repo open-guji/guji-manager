@@ -150,6 +150,11 @@ def main(argv=None) -> int:
             msg = f"全唐文 {ch} 全书归一：{a.frm}→{a.to} {len(do)} 格\n\n" + "\n".join(lines)
             run(["git", "commit", "-q", "-m", msg + "\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n"
                  "Claude-Session: https://claude.ai/code/session_01RLbHov7q2LnvwVbpHm36TR\n"], repo)
+            from . import blank_regress as _BR
+            _why = _BR.guard_commit(repo, "HEAD^")
+            if _why:
+                print(f"  ✗ {ch} 没提交：{_why}", file=sys.stderr)
+                continue
         print(f"  ✓ {ch} 已改")
     print(f"合计：册 {tot['vols']}、改 {tot['do']} 格、人裁保留 {tot['hold']}、人裁别字 {tot['other']}")
     if held_rows:
