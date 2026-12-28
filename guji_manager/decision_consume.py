@@ -120,6 +120,7 @@ class Book:
         LW.sparse_vols(self.wt, text_id, [s for s in self.stems.values() if s])
         self._idx: dict[str, dict] = {}
         self._same: dict[str, object] = {}
+        self.norm_missing: dict[str, str] = {}      # 归一表缺的册（12-28）：落字／标记路径整册停，报表路径记在这里
         self._data = None
         self._root = root
         self.index = json.loads((self.wt / LW.bt_dir(text_id) / "index.json").read_text(encoding="utf-8")) \
@@ -143,11 +144,21 @@ class Book:
             try:
                 if self._data is None:
                     self._data = self.LW.skeleton(self.ws, self._root / "ws" / self.ws, self.db)
-                from .charnorm import codepoints_of, load_norm
-                self._same[vol] = load_norm(None, codepoints_of(self._data, vol)).same
-            except BaseException:  # noqa: BLE001 —— 同字表读不到就按字面比（宁可多留几条待落，不错标）
-                self._same[vol] = lambda a, b: a == b
+                from .charnorm import required_norm
+                self._same[vol] = required_norm(self._data, vol).same
+            except Exception as e:  # noqa: BLE001 —— 12-28：该有归一表读不到就停这一册（NormMissing），不再退字面比
+                from .charnorm import NormMissing
+                raise e if isinstance(e, NormMissing) else NormMissing(f"册 {vol} 读码位表失败：{e}") from e
         return self._same[vol]
+
+    def same_report(self, vol: str):
+        """只读报表用：归一表缺时仍给逐字面比的函数，但记进 ``norm_missing``（报表要把「缺」写出来，别当没问题）。落字／标记路径不用它，用 ``same``。"""
+        from .charnorm import NormMissing
+        try:
+            return self.same(vol)
+        except NormMissing as e:
+            self.norm_missing[vol] = str(e)[:200]
+            return lambda a, b: a == b
 
 
 class Winners(dict):
@@ -259,6 +270,14 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
                 and (not legacy or r.get("consumed") is None)]
         if not rows:
             continue
+        try:
+            bk.same(vol)                                   # 12-28：该有归一表读不到就停这一册，不退字面比（只差码位的格会被当成没落）
+        except Exception as e:  # noqa: BLE001
+            from .charnorm import NormMissing
+            if not isinstance(e, NormMissing):
+                raise
+            out.setdefault("norm_missing", {})[vol] = str(e)[:200]
+            continue
         win = _winners(db, ws, rows, bk.names)
         mark, wait = judge(rows, win, bk.lookup, bk.same)
         tv = bk.text_version(vol)
@@ -297,6 +316,14 @@ def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: 
         rows = [r for r in vol_rows(db, dc, ws, bk.names, vol, consumed=True, confirmed=True) if r.get("level") in ("human", "reader")]
         out["checked"] += len(rows)
         if not rows:
+            continue
+        try:
+            bk.same(vol)
+        except Exception as e:  # noqa: BLE001
+            from .charnorm import NormMissing
+            if not isinstance(e, NormMissing):
+                raise
+            out.setdefault("norm_missing", {})[vol] = str(e)[:200]
             continue
         win = _winners(db, ws, rows, bk.names)
         bad = audit_rows(rows, win, bk.lookup, bk.same) + orphan_superseded(rows, win)

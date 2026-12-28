@@ -156,6 +156,35 @@ def codepoints_strict(data_dir, book: str | None = None) -> dict[str, str]:
     return out
 
 
+class NormMissing(CodepointTableError):
+    """中心库登记了这本书的码位表（config/codepoints.yaml 等），本机数据目录里却没有：不能退成逐字面比（只差码位的格会被当成没落／不同字，
+    12-27 殿本 删／刪、全唐文 內／内）。这一册停并报「缺」。"""
+
+
+NORM_MARKER = ".norm_expected.json"
+
+
+def required_norm(data_dir, vol: str | None = None) -> CharNorm:
+    """落字／判同字用的本书归一表：**该有而读不到就抛 ``NormMissing``**，不退字面比。
+    「该有」＝骨架拉库时写的标记 ``.norm_expected.json`` 里登记的文件（中心库 source_files 里有的 codepoints.yaml／book_defaults.yaml）；
+    没有标记（不经骨架的调用方）只能退到 ``codepoints_strict``（有表读不出才抛）。书里本来没配码位表的，标记的 expected 为空，返回空表（逐字面比，是对的）。"""
+    import json as _json
+    from pathlib import Path
+    if data_dir is None or not str(data_dir):
+        raise NormMissing("没有给数据目录，读不到本书码位表")
+    d = Path(data_dir)
+    mk = d / NORM_MARKER
+    if mk.is_file():
+        try:
+            exp = _json.loads(mk.read_text(encoding="utf-8")).get("expected") or []
+        except (OSError, ValueError) as e:
+            raise NormMissing(f"{mk} 读不出（{e}）：不知道该有哪些码位表，不能当没有表") from e
+        miss = [p for p in exp if not (d / p).is_file()]
+        if miss:
+            raise NormMissing(f"中心库登记了码位表 {'、'.join(miss)}，本机数据目录 {d} 里没有：不退成字面比，这一册停")
+    return CharNorm(codepoints_strict(d, vol))
+
+
 def load_norm_strict(data_dir, book: str | None = None) -> CharNorm:
     """写 AI 级放行前取本书归一表：只认数据目录里的码位表（``codepoints_strict``），读失败抛 ``CodepointTableError``。"""
     return CharNorm(codepoints_strict(data_dir, book))

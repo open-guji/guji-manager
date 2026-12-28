@@ -200,7 +200,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
         try:
             from .codepoint_canon import canon_release
             if bk._data is None:
-                bk.same(v)
+                bk.same_report(v)
             norms.setdefault(v, load_norm(None, codepoints_of(bk._data, v)))
             return canon_release(ch, norms[v], level="ai")
         except BaseException:  # noqa: BLE001 —— 读不到 cv／码位表：原样，明细里 canon 列就是原字
@@ -211,7 +211,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
         f = bk.wt / LW.bt_dir(text_id) / f"{bk.stems.get(v)}.char.json"
         if bk.stems.get(v) and f.exists():
             retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
-    res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same, stems=bk.stems, retired=retired, revoked=revoked,
+    res["vols"] = {v: o for v, o in classify(ai, human, bk.names, bk.lookup, bk.same_report, stems=bk.stems, retired=retired, revoked=revoked,
                                               canon=canon, swap_ts=swap_times(bk), ws_id=ws, nochar=nochar).items() if not vols or v in vols}
     for o in res["vols"].values():
         for k, n in o.items():
@@ -219,6 +219,7 @@ def compare(text_id: str, *, revoked=(set(), set()), vols: set[str] | None = Non
                 res["total"][k] = res["total"].get(k, 0) + n
         for k, n in o["why"].items():
             res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
+    res["norm_missing"] = dict(bk.norm_missing)       # 归一表缺的册（按字面比算的，数字不可信）
     return res
 
 
@@ -365,7 +366,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
             o["no_cell"] += 1
             o["vol_missing" if not bk.stems.get(v) else "u_retired" if u in retired.get(v, ()) else "u_missing"] += 1
             continue
-        if cell_matches(cell, r, bk.same(v)):
+        if cell_matches(cell, r, bk.same_report(v)):
             o["ok"] += 1
             o["ok_by_norm"] += cell.get("c") != val
             continue
@@ -393,6 +394,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
         for k, n in o["why"].items():
             res["total"].setdefault("why", {})[k] = res["total"].get("why", {}).get(k, 0) + n
     res["human_cells"] = res["total"].get("human_cells", 0)
+    res["norm_missing"] = dict(bk.norm_missing)
     return res
 
 
@@ -428,6 +430,6 @@ def ab_ai_census(text_id: str, *, root: Path | None = None, client=None) -> list
         row = {"vol": v, "u": u, "cell_key": key, "ai": r["value"], "batch": r.get("batch"), "id": r.get("id"), "ts": r.get("ts"),
                "has_human": (v, u) in hum, "text": None if cell is None else cell.get("c"), "text_a": None if cell is None else cell.get("a")}
         row["cell_found"] = bool(cell is not None and cell.get("a") == _tail(key))
-        row["same"] = bool(cell is not None and cell_matches(cell, r, bk.same(v)))
+        row["same"] = bool(cell is not None and cell_matches(cell, r, bk.same_report(v)))
         out.append(row)
     return out
