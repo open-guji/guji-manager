@@ -98,3 +98,18 @@ def test_text_vs_latest_accepts_carved_form_and_skips_empty_latest(monkeypatch, 
     g.text_vs_latest_human("/nonexistent", ["995ejelvk0"])
     row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
     assert row["value"] == 1 and row["n"] == 2
+
+
+def test_text_vs_latest_recent_vote_is_pending_not_diff(monkeypatch, capsys):
+    """人裁晚于书文快照（不到 2 小时）＝待落，单列；超过才算漏落（12-28 殿本 8 格 04:30Z 票被 04:48Z 快照当成差异）。"""
+    import datetime as dt
+    g = _load()
+    _norm(monkeypatch, {"x": "y"})
+    monkeypatch.setattr(g, "_bt_snapshot_time", lambda bt: dt.datetime(2026, 12, 28, 5, 0, tzinfo=dt.timezone.utc))
+    td = [{"u": 1, "value": "烱", "ts": "2026-12-28T04:30:00Z", "consumed": 1, "sb": "x", "extra": None},     # 快照前 30 分钟：待落
+          {"u": 2, "value": "烱", "ts": "2026-12-28T01:00:00Z", "consumed": 1, "sb": "x", "extra": None}]     # 快照前 4 小时：漏落
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "燗", 2: "燗"})
+    g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1 and row["detail"]["pending_new_cells"] == 1

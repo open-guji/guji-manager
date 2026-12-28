@@ -382,6 +382,18 @@ def _norm_ok(norm, ws, *names):
     return False
 
 
+def _bt_snapshot_time(bt):
+    """book-text 快照（HEAD 提交）的时间；读不到返回 None（不做待落判断）。人裁晚于它的格，书文里还没有是正常的。"""
+    import subprocess
+    try:
+        o = subprocess.run(["git", "-C", str(bt), "log", "-1", "--format=%cI"], capture_output=True, text=True, timeout=20).stdout.strip()
+        return dt.datetime.fromisoformat(o) if o else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+PENDING_GRACE_H = 2   # 人裁比书文快照早不到这么久、书文里还没有＝待落（单列）；超过才算漏落
+
 TVL_DUMP = None   # 列表＝逐格记下书文≠最新人裁的格（ws,册,u,书文,文意字,刻形字,时间,来源,提交人级,consumed）；缺省不记
 
 
@@ -416,6 +428,9 @@ def text_vs_latest_human(bt, ws_list=None):
         by_vol = collections.Counter()
         pairs = collections.Counter()
         oldest = None
+        pending_n = 0
+        snap = _bt_snapshot_time(bt)
+        cutoff = snap - dt.timedelta(hours=PENDING_GRACE_H) if snap else None
         for key in sorted(groups):
             book = groups[key]
             sp = book_spellings(book)
@@ -455,7 +470,9 @@ def text_vs_latest_human(bt, ws_list=None):
                     anon_marked += r.get("consumed") == 1
                     t = pdt(r["ts"])
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
-                if not _match(norm, m[u], r):
+                if not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
+                    pending_n += 1                 # 人裁比快照新（不到 2 小时）：还没来得及落，单列，不算漏落（12-28 殿本 8 格 04:30Z 票、04:48Z 快照）
+                elif not _match(norm, m[u], r):
                     diff_n += 1
                     if TVL_DUMP is not None:
                         TVL_DUMP.append((ws, key, u, m[u], r["value"], r.get("raw"), r["ts"], r.get("src"), str(r.get("sb") or "")[:6], r.get("consumed")))
@@ -466,7 +483,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "norm_table_size": len(norm.map), "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
