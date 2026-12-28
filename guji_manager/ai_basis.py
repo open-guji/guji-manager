@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from datetime import date
@@ -24,11 +23,9 @@ def table() -> dict:
 
 
 def mode(today: date | None = None) -> str:
-    """enforce／warn。环境 GUJI_AI_BASIS_MODE 只能把 warn 升成 enforce（不许降）；warn_until 过了自动 enforce（例外默认到期从严）。"""
+    """enforce／warn，只看配置表（不加环境开关）；warn_until 过了自动 enforce（例外默认到期从严）。"""
     t = table()
     m = t.get("mode", "enforce")
-    if os.environ.get("GUJI_AI_BASIS_MODE") == "enforce":
-        return "enforce"
     if m == "warn" and t.get("warn_until") and (today or date.today()).isoformat() > t["warn_until"]:
         return "enforce"
     return m
