@@ -84,7 +84,7 @@ def same_class_pairs(path=None) -> frozenset:
     return frozenset(out)
 
 
-FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮", "塡填", "象𧰼"))   # 后三对：字对关系表 variants.pairkind 已是 V（同义异体）而 manager 登记异体对里没有（总管 12-27 加）；侯／候 是两个字，不在此列；侯𠋫 12-28 去掉（关系表只有 A31 初判 V、只全唐文有 𠋫候 刻形登记；八本 AI 事件里没有一格靠这对放行，GM3 核）
+FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮", "塡填", "象𧰼", "㐲伏", "㨂揀", "嵷嵸", "涅𣵀", "礡礴", "樵藮", "炎𤆌", "冈罔"))   # 后三对：字对关系表 variants.pairkind 已是 V（同义异体）而 manager 登记异体对里没有（总管 12-27 加）；侯／候 是两个字，不在此列；CV0 12-28 归类（ai-team domain/CV/CV0/异体字对归类-1228/归类.tsv）再加 十三对里的八对：㐲伏 㨂揀 嵷嵸 涅𣵀 礡礴＝同字异体（cv#3002 已进关系表）；樵藮 炎𤆌＝待定按异体从严、冈罔＝一书一议默认照刻形（GM3 12-28）；侯𠋫 12-28 去掉（关系表只有 A31 初判 V、只全唐文有 𠋫候 刻形登记；八本 AI 事件里没有一格靠这对放行，GM3 核）
 
 
 
