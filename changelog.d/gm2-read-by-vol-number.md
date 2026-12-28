@@ -1,0 +1,1 @@
+- 读中心库决定表的几处原先按册名精确比（book = '01'），库里同册另一写法（'001'）的旧行读不到：ruling_void、item_reframe、lacuna_fill_plan、uid.archive_ready、`guji decision` 现在按册号认（volkey.spellings／iter_book）。decision_consume、land_web、uid 账读口原来就认。
