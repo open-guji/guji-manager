@@ -70,7 +70,7 @@ def main() -> int:
                     from PIL import Image
                     return FR.apply(Image.open(fp), p, _fcfg)
 
-                res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr)
+                res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr, book_id=a.book_id)
                 for line in CL.metric_lines(a.book_id, v, res, ts, pack_label="main"):
                     f.write(json.dumps(line, ensure_ascii=False) + "\n")
                 if tsv:

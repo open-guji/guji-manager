@@ -59,3 +59,19 @@ def test_band_that_is_solid_black_edge_is_not_a_column():
     assert CM.check_page({"expected_cols": 8}, bd, rs, g) is None
 
 
+
+
+def test_book_text_complete_excludes_neighbor_leaf_fragment(tmp_path):
+    """书文该页列数已齐（≥应有，或比包里有格列多）→ 图边墨迹不是缺列，不报（CV0 12-28 口径 2）。"""
+    import json
+    bd, rs = _doc()
+    g = _gray()
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=None)          # 读不到书文：不排除
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=7)             # 书文也只有 7 列：真缺
+    assert CM.check_page({"expected_cols": 8}, bd, rs, g, bt_cols=8) is None     # 书文已有 8 列（补过）
+    f = tmp_path / "x" / "y" / "z" / "bkxyz" / "default"
+    f.mkdir(parents=True)
+    (f / "01.char.json").write_text(json.dumps({"pages": [{"page": 5, "columns": [{"cells": [1]}, {"cells": []}, {"cells": [1]}]}]}))
+    assert CM.book_text_cols("bkxyz", "01", 5, tmp_path) == 2
+    assert CM.book_text_cols("bkxyz", "01", 6, tmp_path) is None
+    assert CM.book_text_cols("bkxyz", "02", 5, tmp_path) is None
