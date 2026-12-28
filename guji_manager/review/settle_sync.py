@@ -1159,6 +1159,36 @@ def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], 
 _BLANK_CHARS = ("□", "〓", "▣", None, "")
 
 
+def _is_figure(e: dict) -> bool:
+    """旧写法的认不出票：v=figure 且没有字（还没迁成 unrec 的；GM3 12-28）。带字的 figure 是别的意思，不在此列。"""
+    return e.get("v") == "figure" and not e.get("shape")
+
+
+def _n_answers(evs: list[dict], gap_s: int = 3600) -> int:
+    """这些事件是几次作答：有 voted_ts／pick_ts 的按它去重；没有的按事件时刻聚类，相差不到 gap_s 的算同一次提交
+    （网站原票和收单后转写成 figure／unrec 的那条 ts 不同但是同一次作答，GM3 12-28）；时刻读不出的各算一次。"""
+    import datetime as dt
+    keys: set = set()
+    times: list = []
+    for e in evs:
+        k = e.get("voted_ts") or e.get("pick_ts")
+        if k:
+            keys.add(str(k))
+            continue
+        t = str(e.get("ts") or "")
+        try:
+            times.append(dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            keys.add("id:" + str(e.get("id")))
+    n = len(keys)
+    last = None
+    for t in sorted(times):
+        if last is None or t - last >= gap_s:
+            n += 1
+        last = t
+    return n
+
+
 def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *, text_chars: dict | None = None, norm=None,
                  stopped=frozenset()) -> tuple[set, dict]:
     """哪些开卡「有合格依据」（关卡口径，GM3 12-28 四条）：以该格**最新**够格裁定（load_events 已滤掉 AI 只看图、夹注暂停期 AI、补记 landed_only）为准——
@@ -1181,11 +1211,12 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         if not evs:
             continue
         last = max(evs, key=_ev_rank)
-        cur = (text_chars or {}).get(int(r["u"])) if text_chars is not None else "?"
-        if _no_answer(last):
-            blank = cur in _BLANK_CHARS if text_chars is not None else False
-            if last.get("v") == "unrec" and text_chars is not None:
-                n = len({str(e.get("voted_ts") or e.get("pick_ts") or e.get("ts") or e.get("id")) for e in evs if e.get("v") == "unrec"})
+        u_in_text = text_chars is not None and int(r["u"]) in text_chars
+        cur = text_chars.get(int(r["u"])) if u_in_text else None
+        if _no_answer(last) or _is_figure(last):
+            blank = u_in_text and cur in _BLANK_CHARS       # u 不在书文（可能是换号 into）不走 blank 分支，交给「格已删」判断
+            if (last.get("v") == "unrec" or _is_figure(last)) and u_in_text:
+                n = _n_answers([e for e in evs if e.get("v") == "unrec" or _is_figure(e)])
                 if blank:
                     ok.add(r["id"])                                    # 书文是 □ 类：认不出就是定案（无 Unicode 对应字，导出写 unk）
                 elif n >= 2:
@@ -1237,21 +1268,30 @@ def _stopped_ids(ws_id: str, chapter: str, withu: list[dict]) -> set | None:
 
 
 def _gone_u_sets(text_id: str, chapter: str, data):
-    """(书文里有的 u 集合, 账里现行的 u 集合)；任何一边读不到或是空的返回 None（格已删判不了，不关）。"""
+    """(书文里有的 u 集合, 账里现行的 u 集合, 账里标 gone（真删）的 u 集合, {并入别号的 u: 目标 u})；
+    书文或账读不到、或是空的返回 None（格已删判不了，不关）。并入别号（into）的不是真删，卡要跟到目标 u，不在 gone 里。"""
     try:
         from .. import text_pack_gate as G
+        from ..uid.ledger import Ledger
         root = _bt_root()
-        if not root:
+        if not root or not data:
             return None
         t = text_id
         vdir = Path(root) / "Book" / t[-3] / t[-2] / t[-1] / t / "default"
         doc = G.read_text_char(vdir, chapter)
-        led = G.read_ledger_u(Path(data) if data else None, chapter)
-        if not doc or not led:
+        led = None
+        for nm in G._vol_names(chapter):
+            if (Path(data) / "feedback" / "uid" / f"{nm}.jsonl").is_file():
+                led = Ledger.load(nm, Path(data) / "feedback" / "uid")
+                break
+        if not doc or led is None:
             return None
         tu = set(G.text_u(doc).values())
-        lu = {int(u) for u in led.values()}
-        return (tu, lu) if tu and lu else None
+        lu = {int(u) for u in led.current().values()}
+        ret = led.retired()
+        gone = {int(u) for u, d in ret.items() if d.get("gone")}
+        into = {int(u): int(d["into"]) for u, d in ret.items() if "into" in d}
+        return (tu, lu, gone, into) if tu and lu else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -1305,13 +1345,16 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
         for e in by_u_all.get(int(r["u"]), ()))}
 
     gone_ids: set = set()
+    into_ids: set = set()
     gone_note = ""
     gs = _gone_u_sets(text_id, chapter, data)
     if gs is None:
         gone_note = "书文或账读不到，格已删判不了"
     else:
-        t_us, l_us = gs
-        gone_ids = {r["id"] for r in withu if int(r["u"]) not in t_us and int(r["u"]) not in l_us}
+        t_us, l_us, g_us, into_us = gs
+        # 只对账里标 gone（真删）、书文也没有、账现行也没有的关；并入别号（into）的旧 u 不关，卡跟到目标 u（GM3 12-28）
+        gone_ids = {r["id"] for r in withu if int(r["u"]) in g_us and int(r["u"]) not in t_us and int(r["u"]) not in l_us}
+        into_ids = {r["id"] for r in withu if int(r["u"]) in into_us}
     gone_ids -= stopped_all                                           # 停落／冻结命中的不因格已删而关
     for i in gone_ids - human_ids - ok:
         why[i] = "格已删"                                           # 书文无此 u、账里也已退役，没人裁：卡没有格可落字，关并写明
@@ -1325,6 +1368,8 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     def cat(r):
         if r.get("u") is None:
             return "没u"
+        if r.get("id") in into_ids:
+            return "并入别号（into）·卡跟到目标 u，不关"
         if r.get("id") in gone_ids:
             return "格已删·有人裁（单列，不关）"                    # 没人裁的格已删已经关了，走不到这里
         return "其他"                                              # AI 只看图的事件 load_events 已滤掉，看不出，混在这里

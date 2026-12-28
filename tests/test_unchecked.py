@@ -163,7 +163,7 @@ def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
     P.reconcile(st, [{"cell": f"1:1:{i}", "doc": {}} for i in (1, 2, 3)], src="p", by="t", close_missing=False,
                 us={"1:1:1": 11, "1:1:2": 12, "1:1:3": 13})
     ids = {r["cell"]: r["id"] for r in st.items.values()}
-    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({13}, {13}))           # u11、u12 书文和账里都没了
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({13}, {13}, {11, 12}, {}))           # u11、u12 书文和账里都没了、账标 gone
     monkeypatch.setattr(S, "_text_chars", lambda *a: {12: "甲", 13: "丙"})
     monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
     import guji_manager.charnorm as CNM
@@ -187,3 +187,38 @@ def test_gone_cell_cards_close_unless_human(monkeypatch, tmp_path):
     monkeypatch.setattr(S, "_gone_u_sets", lambda *a: None)
     hb3 = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
     assert not hb3(by["1:1:1"])                                        # 书文／账读不到：判不了，不关
+
+
+def test_basis_figure_counts_and_same_submission_once_and_missing_u_not_blank():
+    """GM3 三处：①旧写法 figure（无字）的认不出票也数，两次作答才收；同一次提交（原票＋收单转写，ts 相差不到一小时、没有 voted_ts）只算一次；
+    ②u 不在书文时认不出不走「书文是 □」分支（可能是换号），不关。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    withu = [_it("a", 1, "1:1:1"), _it("b", 2, "1:1:2"), _it("c", 3, "1:1:3")]
+    ev = lambda u, cell, v, ts, **k: {**_ev(u, v, ts, cell), "shape": "", **k}
+    events = [
+        ev(1, "1:1:1", "unrec", "2026-12-20T10:00:00Z"), ev(1, "1:1:1", "figure", "2026-12-20T10:00:05Z"),      # 一次提交：原票 unrec＋收单转写 figure
+        ev(2, "1:1:2", "unrec", "2026-12-20T10:00:00Z"), ev(2, "1:1:2", "figure", "2026-12-25T09:00:00Z"),      # 两次作答：旧写法 figure 也数
+        ev(3, "1:1:3", "unrec", "2026-12-20T10:00:00Z"),                                                         # u3 不在书文：不走 blank 分支
+    ]
+    ok, why = basis_ok_ids(withu, events, "01", {}, text_chars={1: "甲", 2: "乙"}, norm=_norm())
+    assert ok == {"b"} and why == {"b": "两次认不出，留原字"}
+
+
+def test_gone_only_for_ledger_gone_not_into(monkeypatch, tmp_path):
+    """GM3 第 3 点：格已删只对账里标 gone 的关；并入别号（into）的旧 u 不关，卡跟到目标 u。"""
+    from guji_manager.review import settle_sync as S
+    from guji_manager.review import pending_items as P
+    st = P.ItemStore(tmp_path / "items.jsonl", "tx", "01")
+    P.reconcile(st, [{"cell": "1:1:1", "doc": {}}, {"cell": "1:1:2", "doc": {}}], src="p", by="t", close_missing=False, us={"1:1:1": 11, "1:1:2": 12})
+    by = {r["cell"]: r for r in st.items.values()}
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: ({99}, {99}, {11}, {12: 99}))        # u11 真删、u12 并入 u99
+    monkeypatch.setattr(S, "_text_chars", lambda *a: {99: "甲"})
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    monkeypatch.setattr(S, "load_events", lambda *a, **k: [])
+    monkeypatch.setattr(S, "alias_map_for", lambda d: {})
+    import guji_manager._cv as CV, guji_manager.datastore.connect as CN
+    monkeypatch.setattr(CV, "central_marker", lambda ws: {"ws": "w"}, raising=False)
+    monkeypatch.setattr(CN, "connect", lambda: object())
+    hb = S.close_basis_checker(tmp_path, tmp_path, "tx", "01", st)
+    assert hb(by["1:1:1"]) and not hb(by["1:1:2"])
+    assert hb.cat(by["1:1:2"]).startswith("并入别号")
