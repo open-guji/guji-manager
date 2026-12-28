@@ -99,6 +99,10 @@ def form_variant_block(ai, others, same_pairs=None, variants=None) -> str | None
         if not x or x == ai:
             continue
         pr = frozenset((ai, x))
+        if pr not in FORM_FIRST_PAIRS:
+            from .cand_gate import keep_existing_exempt      # 混用字组（己已巳、日曰等 wenyi.json mixed）只按文意判，登记里的 class=same 不适用（已巳 在表里也是 same）
+            if keep_existing_exempt(ai, x):
+                continue
         if pr in FORM_FIRST_PAIRS or pr in sp or pr in vp:
             return f"异体写法不走文意：AI字「{ai}」与整理本／现字「{x}」只差异体写法，按刻形留待审"
     return None
