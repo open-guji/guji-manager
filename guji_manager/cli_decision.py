@@ -25,12 +25,13 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "follow", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "follow", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor", "text-audit"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
     p.add_argument("--none-tsv", help="from-artifact：整簇／聚类判页里点了「都不是／看不清」的格（列：册:页:列:格、u、点选、被否字或现字在本族、ts[UTC]、可带 ws）；写完人裁后查有没有放回待审，漏挂>0 退出码 3、读不到书文 4")
     p.add_argument("--none-count", type=int, help="from-artifact：没有「都不是／看不清」点选时显式写 0（不给 --none-tsv 又不写 0，写库前拒，防整簇页的「都不是」悄悄丢）")
+    p.add_argument("--since", help="text-audit：从这个时间起的提交（git --since 写法，缺省 7 days ago）")
     p.add_argument("--book")
     p.add_argument("--u", type=int)
     p.add_argument("--level")
@@ -86,6 +87,42 @@ def _none_declared(args, table: str) -> int:
     return n
 
 
+def _text_audit(args, dc, a) -> int:
+    """text-audit <book-text 本地克隆> <ws…> [--since 日期] [--out json]：近期改了字的书文提交里，哪些格在中心库找不到同字裁定（只读，过渡期检查）。"""
+    import time
+    from pathlib import Path
+    from . import text_change_audit as TA
+    from .charnorm import required_norm
+    repo, wss = Path(a[0]), set(a[1:])
+    if not wss:
+        raise SystemExit("text-audit <book-text 本地克隆> <ws…>")
+    rows_by: dict[str, list] = {}
+
+    def rows_for(ws, vol):
+        if ws not in wss:
+            return None
+        if ws not in rows_by:
+            rr, since = [], 0
+            while True:
+                page, since, more = dc.rows_page(ws, since_seq=since, limit=1000)
+                rr += [r for r in page if r.get("kind") == "confirm" and r.get("u") not in (None, "")]
+                if not more:
+                    break
+                time.sleep(0.2)
+            rows_by[ws] = rr
+        return [r for r in rows_by[ws] if str(r.get("cell_key") or "").split(":", 1)[0] in (vol, vol.lstrip("0") or "0", vol.zfill(3))]
+
+    def same_for(ws, vol):
+        from .datastore.workcopy import central_data_dir
+        return required_norm(central_data_dir(ws, args.branch or "main"), vol).same       # 该有的码位表读不到抛 NormMissing，不退字面比
+
+    res = TA.scan(repo, args.since or "7 days ago", rows_for, same_for)
+    print(json.dumps(res["paths"], ensure_ascii=False, indent=1))
+    if args.out:
+        Path(args.out).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    return 1 if res["bad"] else 0
+
+
 def cmd_decision(args) -> int:
     if getattr(args, "dry_run", False) and args.action not in DRY_RUN_ACTIONS:
         raise SystemExit(f"decision {args.action} 不支持 --dry-run（只有 {'、'.join(DRY_RUN_ACTIONS)} 支持）；"
@@ -94,6 +131,8 @@ def cmd_decision(args) -> int:
     a = args.args
     if args.action == "exclusions":
         return _exclusions(args, a[0])
+    if args.action == "text-audit":
+        return _text_audit(args, dc, a)
     if args.action == "list":
         if args.u is not None and not args.book:
             raise SystemExit("decision list --u 必须同时给 --book：u 每册各自编号，不带册会串册")
