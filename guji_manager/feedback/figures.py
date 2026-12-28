@@ -39,7 +39,7 @@ def _alt_of(rec: dict) -> str:
     return _tag_of(rec, "alt=")
 
 
-def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None) -> dict[str, str]:
+def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None) -> dict[str, str]:
     """本册判成图片格或无法识别字的格 → 说明：`{裸 id（vol05:148:2:14）: alt}`（没写说明的是空串）。
 
     **无法识别字**（char v0.5 `unk`，2026-11-13）：人判「这是个字但认不出、Unicode 里也没有」，事件仍是 `confirm`、
@@ -48,7 +48,12 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
 
     「是不是图」以排除名单为准（Step7、`report/slots` 读的就是它，三处同口径）；说明取这一格最新一条
     `v=figure` 事件的 `alt`／`unk`（后来改过的以事件为准，后来改回图片格就不再是无法识别字），
-    没有事件可读时取名单 evidence 里的 `alt=`／`unk=`。"""
+    没有事件可读时取名单 evidence 里的 `alt=`／`unk=`。
+
+    **读名单时护住真字（0.8.206，用户 12-28：认不出不改字）**：这里是导出、重放、换包读排除名单的唯一口，排除行进了名单也不能把真字换成 □：
+    ① 这一格最后一条人裁是「定了字」（`confirm`＋真字 `shape`，晚于最后一条 figure 事件）→ 跳过，更晚的字人裁压过旧排除行；
+    ② ``text_char_of(key)`` 给出书文现字是真字、而这一格是「无法识别字」（`UnkDesc`，用户答认不出）→ 跳过，字留着；真非字（符号、篆字，非 `UnkDesc`）照旧。
+    跳过的格 key 追加进 ``skipped``（调用方报数，不静默）。"""
     from .._cv import default_path, load_exclusions
     pre = f"{book}:"
     ex = load_exclusions(str(exclusions_path) if exclusions_path else default_path())
@@ -69,18 +74,42 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
         evs = sorted(iter_events_readonly(log or EventLog()), key=replay_key)
     except FileNotFoundError:
         return out
+    later_char: dict[str, bool] = {}
     for e in evs:
         if e.kind != "confirm" or e.target.key not in out or not counts_as_pin(e):
             continue
         p = e.payload or {}
+        if p.get("v") == "confirm" and p.get("shape") and _real_shape(p.get("shape")):
+            later_char[e.target.key] = True              # 之后若再来 figure 事件会改回 False
+            continue
         if p.get("v") in FIGURE_VS:
+            later_char[e.target.key] = False
             if unk_of(p):
                 out[e.target.key] = UnkDesc(unk_of(p))
             elif p.get("alt"):
                 out[e.target.key] = str(p["alt"])
             elif isinstance(out[e.target.key], UnkDesc):
                 out[e.target.key] = ""                          # 后来改回图片格：不再是无法识别字
+    drop = {k for k, v in later_char.items() if v}
+    if text_char_of is not None:
+        for k, v in out.items():
+            if isinstance(v, UnkDesc):
+                try:
+                    ch = text_char_of(k)
+                except Exception:  # noqa: BLE001  读不出书文现字：不敢放（宁可不换成 □），也不静默
+                    ch = None
+                if ch and _real_shape(ch):
+                    drop.add(k)
+    for k in sorted(drop):
+        out.pop(k, None)
+        if skipped is not None:
+            skipped.append(k)
     return out
+
+
+def _real_shape(ch) -> bool:
+    """真字：不是 □〓▣○ 等占位符、不是空白（与 consumers._is_real_char 同口径）。"""
+    return bool(ch) and any(c not in "□〓▣○ \u3000\t" for c in str(ch))
 
 
 def region_key(book: str, page: int) -> str:

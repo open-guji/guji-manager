@@ -174,7 +174,20 @@ def main(argv=None) -> int:
     if a.format == "char-cord" and not a.no_figures:
         from ..feedback.figures import figure_cells, resolved_figure_regions
         from ..exclusion_page import default_sha_of
-        figure_alts = figure_cells(a.book, sha_of=default_sha_of())
+        _cur: dict = {}
+        try:                                  # 书文现行字：认不出（无法识别字）的格书文仍是真字就不导成 □（用户 12-28，0.8.206）
+            from ..uid.booktext import load_raw
+            _got = None if a.no_prev_char else load_raw(a.book)
+            if _got:
+                _cur = {c["a"]: c.get("c") or "" for pg in _got[0].get("pages") or [] for col in pg.get("columns") or []
+                        for c in col.get("cells") or []}
+        except Exception as _e:  # noqa: BLE001  读不到书文现字：认不出格照旧导出，但出声
+            print(f"   ⚠ 读不到书文现字（{type(_e).__name__}），认不出格不能按『书文有字就留字』护住")
+        _skipped: list = []
+        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped,
+                                   text_char_of=(lambda k: _cur.get(k.split(":", 1)[1])) if _cur else None)
+        if _skipped:
+            print(f"   排除名单里 {len(_skipped)} 格书文是真字（认不出）或后来有人裁字：不导成 □／图，字留着：{_skipped[:10]}")
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
     force_stack: set[str] = set()
     stack_notes: list = []
