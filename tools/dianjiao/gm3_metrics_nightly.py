@@ -485,6 +485,28 @@ def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
     return out
 
 
+def auto_ws(root: Path | None = None) -> list[str]:
+    """在库书清单（GM4 12-28：书单不写死，新书自动进）：固定八本＋朱楓林集，再加中心库工作区里 book-text 已有 char.json 的书。
+    查不动就只用固定的，不让夜跑因此停。"""
+    out = list(DEFAULT_WS) + ["98y6h42f41"]
+    try:
+        from guji_manager import land_web as LW
+        from guji_manager.decision_consume import Book
+        db = LW._d1()
+        for r in LW.q(db, "SELECT ws FROM workspaces ORDER BY ws", []):
+            w = r["ws"]
+            if w in out or not LW.book_names(db, w):
+                continue
+            try:
+                if Book(w, w, db, root or Path.home() / "land-web", None).files:
+                    out.append(w)
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 PENDING_WS = DEFAULT_WS + ["98y6h42f41"]      # 朱楓林集不在夜跑八本里，待审无原因这条也数它（GM2 12-27 要求）
 
 
@@ -769,6 +791,8 @@ def run(a, client=None) -> int:
     ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     state = Path(a.state_dir)
     state.mkdir(parents=True, exist_ok=True)
+    if a.ws is None:
+        a.ws = auto_ws(Path(getattr(a, "land_root", None) or Path.home() / "land-web")) if getattr(a, "land", False) else list(PENDING_WS)
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rows_out: list[dict] = []
@@ -889,7 +913,7 @@ def main(argv=None) -> int:
         cp.add_argument("--land-root"); cp.add_argument("--book-text-url"); cp.add_argument("--hold-file")
         return land_child_main(cp.parse_args(argv))
     ap = argparse.ArgumentParser(description="gm3_metrics 每晚入口（只读，增量拉事件，不静默）")
-    ap.add_argument("--ws", nargs="*", default=DEFAULT_WS)
+    ap.add_argument("--ws", nargs="*", default=None, help="缺省＝auto_ws()：固定八本＋朱楓林集＋book-text 已有的在库书（新书自动进）")
     ap.add_argument("--state-dir", required=True, help="本机增量状态目录（每书 .seq／.jsonl）")
     ap.add_argument("--out-dir", required=True, help="输出目录（ai-team 的 domain/GM/GM3/metrics）")
     ap.add_argument("--carve-tsv", action="append", default=[],
