@@ -39,3 +39,15 @@ def test_held_cell_release_whole_book_hold(monkeypatch):
     assert H.held("ws1", "b1", "ai", vol="7", u=21029, char="大") == "整书停"       # 册不对
     assert H.held("ws1", "b1", "ai", vol="6", u=21030, char="大") == "整书停"       # u 不对
     assert H.held("ws2", "b1", "ai", vol="6", u=21029, char="大") is None           # 别的书没有这条停
+
+
+def test_is_reviewed_exact_name_first(monkeypatch):
+    """登记「X~basis」只放 X~basis（老名 X 不跟着放）；老名 X 已登记时 X~basis 照旧算复核。"""
+    from guji_manager import ai_hold as AH
+    monkeypatch.setattr(AH, "reviewed_batches", lambda ws: {"B1~basis": "r", "B2": "r"})
+    assert AH.is_reviewed("w", "B1~basis") is True
+    assert AH.is_reviewed("w", "B1") is False
+    assert AH.is_reviewed("w", "B2") is True
+    assert AH.is_reviewed("w", "B2~basis") is True
+    assert AH.is_reviewed("w", "B3~basis") is False
+    assert AH.is_reviewed("w", None) is False

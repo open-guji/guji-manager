@@ -1,0 +1,1 @@
+- ai_hold.is_reviewed：先按完整批名精确查再还原老名；登记「X~basis」现在生效且不放开老名 X。

@@ -323,7 +323,11 @@ def reviewed_batches(ws: str) -> dict[str, str]:
 
 
 def is_reviewed(ws: str, batch: str | None) -> bool:
-    return bool(batch) and base_batch(batch) in reviewed_batches(ws)
+    """先按完整批名精确查（登记「X~basis」只放 X~basis，不让老名 X 跟着放开），查不到再还原成老名查（老名登记过，~basis 照旧算复核）。"""
+    if not batch:
+        return False
+    rb = reviewed_batches(ws)
+    return str(batch) in rb or base_batch(batch) in rb
 
 
 def held_vols(ws: str) -> dict[str, str]:
