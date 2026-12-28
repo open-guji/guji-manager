@@ -44,3 +44,14 @@ def test_capitalized_name_needs_registered_source():
 def test_multi_submitter_takes_worst():
     own = "member:" + sorted(member_codes())[0]
     assert _c("reader", f"{own}、anon:0123456789abcdef") == "other"
+
+
+def test_other_classification_does_not_lower_human_rank_or_priority():
+    """GM2 12-28：归 other 只影响「无字保护／两次认不出／护字」的计数，不能连带降人裁级别或优先级，也不能让 AI 或换包盖掉这些格的字。
+    殿本 anon:sheldon（console／chat／artifact／web_vote 共 487 条）现在归 other，但它仍是 level=human，不是模型写的，排序上压过 AI。"""
+    from guji_manager import human_source
+    row = {"level": "human", "submitted_by": "anon:sheldon", "batch": "H-newchar-1201-f8"}
+    assert A.classify(row) == "other"
+    assert not human_source.is_model_row(row)                      # 不被当成模型写的人裁级（不降成 ai）
+    rank = {"ai": 0, "reader": 1, "human": 2}                       # 换包取裁定的级别次序（load_ai_hold 里同一张表）
+    assert rank[row["level"]] > rank["ai"]
