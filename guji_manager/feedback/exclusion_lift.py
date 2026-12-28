@@ -86,9 +86,12 @@ def build_lift(exclusions_path: str | Path | None = None, log=None, sha_of=None,
         skipped, u_out, why, described = [], {}, {}, []
         figure_cells(book, str(path), log=log, sha_of=sha_of, text_char_of=tc, skipped=skipped, u_out=u_out, why_out=why, described=described)
         u_by_a = getattr(tc, "u_by_a", None) or {}
+        if _err is not None and any(k.startswith(f"{book}:") and r.get("origin") in LIFT_ORIGINS and r.get("reason") != "figure" for k, r in ex.items()):
+            # 读不到书文现字（缺字格身份账／工作区配置等）：不许当「放出 0 格」——执行机上缺账就等于没有保护
+            raise RuntimeError(f"{book}：读不到书文现字（{type(_err).__name__}: {str(_err)[:80]}），算不出排除失效名单：停下，不当 0 格处理。请先补身份账／工作区配置（workspace.yaml、字格身份账）再跑")
         for k in described:        # 用户写了部件描述的认不出：导出照用户的导，但书文现字是私用区组字（007 u12862）时重放、换包不许抹掉
             try:
-                ch = tc(k, u_out.get(k))
+                ch = tc(k, u_out.get(k) if u_out.get(k) is not None else u_by_a.get(k.split(":", 1)[1]))      # 老事件没 u：按格号取书文现 u（与 skipped 段同）
             except Exception:  # noqa: BLE001
                 ch = None
             if ch and _is_pua(ch):

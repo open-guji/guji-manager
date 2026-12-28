@@ -155,3 +155,34 @@ def test_blank_ok_is_per_volume_not_leaking_to_other_volumes(monkeypatch, tmp_pa
     monkeypatch.setattr(M, "_allowed_blank", lambda ids, vol: {9853: "x"} if str(vol).lstrip("0") == "2" else {})
     doc = L.build_lift(ex, books=["01", "02"], text_reader=lambda b: (tcs[b], None))
     assert [c["id"] for c in doc["cells"]] == ["01:5:1:1"] and doc["allowed_blank"] == ["02:5:1:1"]
+
+
+def test_pua_described_cell_without_event_u_uses_book_text_u(monkeypatch, tmp_path):
+    """全唐文 007 u12862：用户写了部件描述、老事件没 u；书文是私用区组字——按格号取书文现 u 后读到字，要护住。"""
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    rows = {"07:77:9:15": {"reason": "figure", "origin": "human", "evidence": ["figure", "unk=左王右旦"]}}
+    _patch(monkeypatch, rows, [NS(kind="confirm", payload={"v": "figure", "unk": "左王右旦"}, target=NS(key="07:77:9:15", anchor={}), ts="1", id="a", level="human", actor="user", seq=1)])
+    pua = chr(0x10C000)
+    by_u = {12862: pua}
+    tc = lambda k, u=None: by_u.get(u)               # 书有身份账：只按 u 找，没 u 读不出（与 book_text_reader 同）
+    tc.chars, tc.u_by_a = {"77:9:15": pua}, {"77:9:15": 12862}
+    doc = L.build_lift(ex, books=["07"], text_reader=lambda b: (tc, None), blank_ok={})
+    assert doc["cells"] == [{"id": "07:77:9:15", "u": 12862, "why": "pua_char"}]
+
+
+def test_unreadable_book_text_stops_when_non_figure_rows_exist(monkeypatch, tmp_path):
+    """书文读不出（缺账／缺工作区配置）而名单有人裁／规则行：停下，不当放出 0 格（殿本，GM4 12-28）。"""
+    import pytest
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    _patch(monkeypatch, {"01:5:1:1": {"reason": "crop_defect", "origin": "human", "evidence": []}}, [])
+    tc = lambda k, u=None: ""
+    with pytest.raises(RuntimeError, match="读不到书文现字"):
+        L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, FileNotFoundError("workspace.yaml")), blank_ok={})
+    # 只有图片格行的册：照旧走「读不出也放开、保留包里原字」，不停
+    _patch(monkeypatch, {"01:5:1:1": _row(unk="无法识别")}, [])
+    def bad(k, u=None):
+        raise FileNotFoundError("x")
+    doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (bad, FileNotFoundError("x")), blank_ok={})
+    assert [c["why"] for c in doc["cells"]] == ["unreadable"]
