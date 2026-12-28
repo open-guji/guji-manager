@@ -65,3 +65,18 @@ def test_answerer_does_not_import_ranking_modules():
     tree = ast.parse(inspect.getsource(A))
     mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     assert not any("swap" in (m or "") or "human_source" in (m or "") for m in mods)
+
+
+def test_real_row_shapes_source_in_extra():
+    """真行：row.source 多半空，来源在 extra.source；字段名 submittedBy／submitted_by 都认。"""
+    # 全唐文 647 行真写法（批 H-qtw-r14-promote-1228，事件号 evt_H-qtw-r14-promote-1228_064_61_9_1）
+    r647 = {"level": "human", "submitted_by": "user-authorized/AGY", "confirmed_by": "user:explicit-chat-2026-12-28",
+            "extra": {"source": "user_authorized_promote", "_ev": {"actor": "user", "reviewer": "sheldon"}}}
+    assert A.classify(r647) == "other"
+    assert A.classify({**r647, "submitted_by": None, "submittedBy": "user-authorized/AGY"}) == "other"
+    # 「网站精校意见；意见来源 <号>」：号太短（01／KP／bc）认不了人，归别人
+    for code in ("bc", "01", "KP"):
+        row = {"level": "human", "submitted_by": "sheldon", "extra": {"source": f"网站精校意见（001-r1）；意见来源 {code}"}}
+        assert A.classify(row) == "other"
+    # 没有意见来源的 sheldon 行仍是本人
+    assert A.classify({"level": "human", "submitted_by": "sheldon", "extra": {"source": "char_review"}}) == "own"
