@@ -238,3 +238,22 @@ def _pending_answers_no_network():
     P.set_answer_source(lambda data, text_id, chapter, us: {})
     yield
     P.set_answer_source(None)
+
+
+@pytest.fixture(autouse=True)
+def _waive_log_to_tmp(monkeypatch, tmp_path_factory):
+    """一次性豁免日志缺 GUJI_WORKSPACE 时写当前目录的 reports/_waivers.tsv，测试里就会弄脏仓（0.8.199 起两次误提交）。
+    没设工作区时，这一次写日志临时指到临时目录，写完恢复；设了的照旧。"""
+    import os
+    from guji_manager import waive
+    orig = waive._log
+
+    def safe(gate, g):
+        if os.environ.get("GUJI_WORKSPACE"):
+            return orig(gate, g)
+        os.environ["GUJI_WORKSPACE"] = str(tmp_path_factory.mktemp("waive_ws"))
+        try:
+            return orig(gate, g)
+        finally:
+            os.environ.pop("GUJI_WORKSPACE", None)
+    monkeypatch.setattr(waive, "_log", safe)
