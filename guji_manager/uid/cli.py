@@ -195,9 +195,13 @@ def cmd_remap_page(a) -> None:
     led = Ledger.load(a.book)
     if not led.exists:
         sys.exit(f"✗ {a.book} 没有字格身份账")
-    r = booktext.load_raw(a.book, repo=a.book_text)
-    if r is None:
-        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    try:
+        r, _absent = booktext.load_raw_or_absent(a.book, repo=a.book_text)
+    except booktext.BookTextUnreadable as e:
+        sys.exit(f"✗ {e}（读不到或查不清书文有没有这册：停下，不当没有）")
+    if r is None:          # main、dev 都确认没有这册书文（没出过书文）：按空书文跑，新号只看账（12-28，WYG 汉书 41）
+        print(f"ⓘ {a.book}：book-text（main、dev）确认没有这册书文，按没有书文跑（新号取账的最大值之上）", file=sys.stderr)
+        r = ({"pages": [], "u_max": 0, "u_retired": []}, None, "(没有书文)")
     sheet = _rm.parse_sheet(Path(a.list).read_text(encoding="utf-8"))
     pack_chars = None
     if a.products:
