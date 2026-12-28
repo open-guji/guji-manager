@@ -213,5 +213,6 @@ def test_no_ref_seg_blocked_cell_still_written_not_admitted(monkeypatch):
     evs, _ = CR.build_events(rows, win, batch="b", subclass="P", model="m")
     assert len(evs) == 3                                              # 三格都写了事件，没有丢
     assert evs[0].payload["admit_ok"] is False and "无参校段" in evs[0].payload["gate"]
+    assert evs[0].payload["gate_code"] == "no_ref_seg" and "gate_code" not in evs[1].payload   # 固定原因码，每晚指标按它数
     assert evs[1].payload["admit_ok"] is True
     assert evs[2].payload["admit_ok"] is True

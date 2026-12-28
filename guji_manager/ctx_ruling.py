@@ -133,7 +133,8 @@ def build_events(rows: list[dict], win: dict, *, batch: str, subclass: str, mode
                    "cell": r["id"], "tok": {}, "ctx": {"left": left, "right": right, "hash": ruling_ctx_hash(left, right),
                                                          **({"src": w.src} if getattr(w, "src", None) else {})},
                    "subclass": subclass, "ref": ref or "", "admit_ok": r["conf"] == "high" and not other and why_gate is None,
-                   "gate": why_gate or "by_cell", **({"machine": r["machine"]} if r.get("machine") else {}), **second}
+                   "gate": why_gate or "by_cell",
+                   **({"gate_code": "no_ref_seg"} if why_gate and why_gate.startswith("[no_ref_seg]") else {}), **({"machine": r["machine"]} if r.get("machine") else {}), **second}
         from . import prov as _prov      # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改）
         if human_by:
             _srcs, _by, _blind, _view = [_prov.src("human", None if other else r["char"], indep=True)], "human", False, "image"

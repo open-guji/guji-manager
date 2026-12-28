@@ -613,6 +613,10 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None) -> bool:
         return True
 
 
+#: 因无参校段规则不放行的固定原因码（gate 原因的开头；ctx_ruling 事件另写 gate_code="no_ref_seg"，每晚指标按它数）
+NO_REF_SEG_CODE = "[no_ref_seg] "
+
+
 def registered_no_ref_page(book: str, cell_id: str, today: str | None = None) -> bool:
     """这格在**登记了的**无参校页吗（ref_coverage.json：书已登记、未过期，页在 no_ref 或不在 has_ref）。
     和 ``no_ref_seg_cell`` 的区别：没登记／过期／读不出一律 False（维持现状，不当无参校；登记要经量过的核对，不能因为没登记就换口径）。
@@ -763,7 +767,7 @@ def release_gate(ch: str, machine: str, ref: str, ruling: dict | None, pairs: di
     if nrs and tier != "A":
         evs0 = release_evidence(ch, machine, "", r, tier, pairs, same, groups, carve, "", None, lib1, zi, diff_hold, ref_tier)
         if high and "E1机器首选或整理本一致" not in evs0:      # E2 看图自 12-24（§22）起不算依据，无参校段只认 E1′
-            return (f"无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′，12-24 起看图路不算），"
+            return (f"{NO_REF_SEG_CODE}无参校段（Sheldon 12-18）：高置信也要 AI 字＝机器首选「{machine or '空'}」（E1′，12-24 起看图路不算），"
                     f"整理本字／坐标猜的参校字不算证据，留人审")
     if high:
         return None
