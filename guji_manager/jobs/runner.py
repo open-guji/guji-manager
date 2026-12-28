@@ -3423,7 +3423,8 @@ def _central_unsaved(ws: Path) -> str | None:
             return "没有同步状态，判不清"
         dirty = local_changes(ws, None)
         if dirty and not _uid_leftover_only(ws, data, dirty):
-            return "有没推的改动"
+            names = "、".join(dirty[:5]) + (f" 等共 {len(dirty)} 个" if len(dirty) > 5 else "")
+            return f"有没推的改动（{names}）"          # 点名是哪些文件（12-28：同一份副本 0.8.203 报有、0.8.204 清了，当时日志没写是什么）
         db = ws / "output" / "glyph.db"
         if db.exists():
             from ..ops.central_glyph import glyph_hooks
@@ -3539,6 +3540,32 @@ def _rotate_worker_log(say=print) -> int:
     return size - len(tail)
 
 
+def _backup_leftover(ws: Path, data: Path, say) -> bool:
+    """清副本前最后一道：``_central_unsaved`` 判「没有未推改动」时仍可能有被放行的本机文件（执行机自己写的 uid 账行）。
+    这里把相对基准不一致的文件逐个列进日志、原样备份到 ``~/.guji-prune-backup/<工作区>/<时刻>/``，备份不成或看不清就返回 False（不清）。
+    没有不一致的文件返回 True。"""
+    from ..datastore.workcopy import local_changes
+    try:
+        dirty = local_changes(ws, None)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 看不清就不清
+        say(f"中心库副本 {data} 不清：清前核对不一致文件出错（{type(e).__name__}: {str(e)[:100]}）")
+        return False
+    if not dirty:
+        return True
+    try:
+        dst = Path.home() / ".guji-prune-backup" / Path(ws).name / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        for rel in dirty:
+            src = Path(data) / rel
+            if src.is_file():
+                (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst / rel)
+    except OSError as e:
+        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致，备份失败（{e}）")
+        return False
+    say(f"中心库副本 {data}：清前有 {len(dirty)} 个文件与基准不一致（视为执行机本机账行，已放行），已备份到 {dst}：{'、'.join(dirty[:10])}{' 等' if len(dirty) > 10 else ''}")
+    return True
+
+
 def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
     """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
 
@@ -3571,6 +3598,9 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
         why = _central_unsaved(ws)
         if why:
             say(f"中心库副本 {data} 不清：{why}")
+            continue
+        left = _backup_leftover(ws, data, say)
+        if left is False:
             continue
         size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
         shutil.rmtree(data, ignore_errors=True)
