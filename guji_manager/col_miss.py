@@ -26,7 +26,7 @@ from pathlib import Path
 DEFAULTS = {
     "fish_run_frac": 0.006,      # 魚尾黑块：连续行（该行墨占比>0.5）≥ 墨区高度 × 此值（晋书 12px／约 1900px）
     "band_min_width_frac": 0.45,  # 缺列带宽 ≥ 正文窗宽中位 × 此值（晋书 95px／约 205px）
-    "band_min_ink": 0.06,         # 缺列带平均墨占比下限
+    "band_min_ink": 0.10,         # 缺列带平均墨占比下限（三国志14 回放：0.067、0.075 两页是版心旁空白，真漏列最低 0.12）
     "band_fish_frac": 0.016,      # 缺列带自己含连续黑块 ≥ 墨区高度 × 此值＝是版心／页边黑条，不是字
     "margin_frac": 0.012,         # 页缘留白（不算缺列带）
     "min_body_cols": 3,
