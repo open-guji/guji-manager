@@ -1,0 +1,1 @@
+- PATCH（12-28，GM）：网站交不上的待审卡不再挂。`pending add` 按网站提交校验同一规则（`review/submit_guard`，对照 kaiyuanguji-web `cutConflict`）核书文 char.json，对不上拒挂（放行 `--waive unsubmittable_ok`）；`pending reconcile` 报本章会被拒的开着卡并记指标 `review/unsubmittable_open`；新命令 `guji pending submit-check all --book-text <检出> [--tsv]` 只读清点全库（12-28 实跑 436／45,271）。
