@@ -937,18 +937,18 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
                     if len(d) == 2 and max(d.values()) > 0 and min(d.values()) / max(d.values()) < JZN_RATIO:
                         rows.append((b, page, col["col"], "JZN", f"{slot} 夹注半格宽 a{d['a']:.0f}／b{d['b']:.0f}"))
             ci = Path(prod) / b / "cell_shrink" / f"p{page:04d}.json"
-            cd = Path(prod) / b / "char_decide" / f"p{page:04d}.json"
-            if not cd.exists():   # 旧包（殿本 cv 0.7.x）没有 char_decide，放行与否读 seed_admit（12-28：殿本 21:225:1:2 整格装两个夹注字，因此整册 JZFLAT 命中 0）
-                cd = Path(prod) / b / "seed_admit" / f"p{page:04d}.json"
+            # 定字层新旧目录名逐页并认（旧包如殿本 cv 0.7.x 只有旧名，放行与否要读它；12-28：殿本 21:225:1:2 整格装两个夹注字，因此整册 JZFLAT 命中 0）
+            name = f"p{page:04d}.json"
+            cd = next((f for f in decide_pages(prod, b) if f.name == name), None)
             if not ci.exists():
                 U.note("seg_check.JZFLAT", f"{b} p{page}", "没有 cell_shrink 产物")
                 continue
-            if not cd.exists():
+            if cd is None:
                 U.note("seg_check.JZFLAT", f"{b} p{page}", "没有 char_decide／seed_admit（放行与否读不到，宽扁字块无法判）")
             try:
                 cs = json.loads(ci.read_text(encoding="utf-8"))["char_index"]["columns"]
                 adm = {}
-                if cd.exists():
+                if cd is not None:
                     cdj = json.loads(cd.read_text(encoding="utf-8"))
                     for c2 in (cdj.get("char_decide") or cdj.get("seed_admit"))["columns"]:
                         for ch in c2.get("chars", []):
