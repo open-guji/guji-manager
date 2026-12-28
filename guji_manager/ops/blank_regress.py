@@ -1,0 +1,121 @@
+"""退回／撤换包检查（GM3 12-28，总管令）：两个 book-text 提交之间，哪些格「有字→□」，其中哪些没有开着的待审卡（读者看到空字没处点）。
+
+``python3 -m guji_manager.ops.blank_regress --ws <工作区号> --old <提交> --new <提交> [--repo <book-text 目录>] [--tsv 输出]``
+有「有字→□ 且没开着的卡、也没有认不出类人裁」的格就返回 1，并把能直接交书线开卡的清单写进 --tsv；没有返回 0；读不到库返回 2（不当 0）。
+判卡复用 land_web.open_cards、判「认不出」复用 decision_ai_gap（同 gm3_metrics_nightly.blank_no_card_rows 的口径）。
+规矩：今后任何批量退回／撤换包，退回前后各跑一次；退完当场补开卡，再放行。
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+BLANK = frozenset("□〓▣")
+
+
+def _cells(doc: dict) -> dict[int, dict]:
+    out = {}
+    for pg in doc.get("pages", []):
+        for col in pg.get("columns", []):
+            for c in col.get("cells", []):
+                if c.get("u") is not None:
+                    out[int(c["u"])] = {"c": c.get("c"), "a": c.get("a"), "page": pg.get("page")}
+    return out
+
+
+def regressed(old_doc: dict, new_doc: dict) -> list[dict]:
+    """纯函数：旧提交里有字、新提交里是 □（同 u）的格。"""
+    o, n = _cells(old_doc), _cells(new_doc)
+    out = []
+    for u, c in n.items():
+        if c["c"] in BLANK and u in o and o[u]["c"] and o[u]["c"] not in BLANK:
+            out.append({"u": u, "a": c["a"], "page": c["page"], "old": o[u]["c"]})
+    return sorted(out, key=lambda r: r["u"])
+
+
+def _show(repo: str, rev: str, path: str):
+    r = subprocess.run(["git", "-C", repo, "show", f"{rev}:{path}"], capture_output=True, text=True)
+    return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+
+
+def _changed_char_files(repo: str, old: str, new: str, ws: str) -> list[str]:
+    r = subprocess.run(["git", "-C", repo, "diff", "--name-only", old, new, "--", "Book"], capture_output=True, text=True)
+    return [p for p in r.stdout.split("\n") if f"/{ws}/" in p and p.endswith(".char.json")]
+
+
+def find(ws: str, old: str, new: str, repo: str) -> dict[str, list[dict]]:
+    """{册文件名: 有字→□ 的格}。"""
+    out: dict[str, list[dict]] = {}
+    for p in _changed_char_files(repo, old, new, ws):
+        a, b = _show(repo, old, p), _show(repo, new, p)
+        if a and b:
+            rs = regressed(a, b)
+            if rs:
+                out[Path(p).name.split(".")[0]] = rs
+    return out
+
+
+def no_card(ws: str, found: dict[str, list[dict]], *, cards_fn=None, nochar_fn=None) -> list[dict]:
+    """给 found 里每个格判：有开着的卡／认不出类人裁→不算；其余＝无卡。cards_fn、nochar_fn 可注入（测试）。"""
+    if cards_fn is None or nochar_fn is None:
+        from guji_manager import land_web as LW, decision_ai_gap as G
+        from guji_manager.decisions_client import DecisionsClient
+        db = LW._d1()
+        wsid = LW.ws_of(db, ws)
+        if cards_fn is None:
+            cards_fn = lambda us: set(LW.open_cards(db, wsid, us))        # noqa: E731  {(册, u)}
+        if nochar_fn is None:
+            def nochar_fn(names):
+                dc = DecisionsClient()
+                got = set()
+                for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS):
+                    if G.RV.human_like(r) and r.get("u") is not None:
+                        v = G._vol_of(r.get("book"), names)
+                        if v is not None:
+                            got.add((str(v), int(r["u"])))
+                return got
+    cards = cards_fn([r["u"] for rs in found.values() for r in rs])
+    nochar = nochar_fn(list(found))
+    from guji_manager.land_web import _vnorm
+    rows = []
+    for vol, rs in found.items():
+        for r in rs:
+            k = (_vnorm(vol), r["u"])
+            if k in cards:
+                continue
+            if any(_vnorm(b) == k[0] and u == k[1] for b, u in nochar):
+                continue
+            rows.append({"册": vol, **r})
+    return rows
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--ws", required=True)
+    ap.add_argument("--old", required=True)
+    ap.add_argument("--new", required=True)
+    ap.add_argument("--repo", default="/home/user/book-text")
+    ap.add_argument("--tsv")
+    a = ap.parse_args(argv)
+    found = find(a.ws, a.old, a.new, a.repo)
+    n_all = sum(len(v) for v in found.values())
+    try:
+        rows = no_card(a.ws, found) if found else []
+    except Exception as e:  # noqa: BLE001 —— 读不到库不当 0
+        print(f"✗ 读不到待审卡（{type(e).__name__}: {str(e)[:100]}），不能判；不当通过", file=sys.stderr)
+        return 2
+    print(f"有字→□ 共 {n_all} 格（{len(found)} 册）；其中没有开着的卡 {len(rows)} 格")
+    if a.tsv:
+        with open(a.tsv, "w", encoding="utf-8") as f:
+            f.write("ws\t册\tu\t格\t页\t旧字\n")
+            for r in rows:
+                f.write(f"{a.ws}\t{r['册']}\t{r['u']}\t{r['a']}\t{r['page']}\t{r['old']}\n")
+    return 1 if rows else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
