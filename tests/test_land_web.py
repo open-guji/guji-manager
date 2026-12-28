@@ -634,7 +634,7 @@ def test_ai_card_after(monkeypatch):
     assert LW.ai_card_after({**ai, "u": 1}, cards) is None
     rows = [{"item_id": "pi_a", "vol": "28", "u": 8200, "at": "2026-12-24T02:13:52Z", "recheck_since": "2026-12-24T02:11:58Z"},
             {"item_id": "pi_b", "vol": "028", "u": 8200, "at": "2026-12-20T00:00:00Z", "recheck_since": None}]
-    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
+    monkeypatch.setattr(__import__("guji_manager.card_state", fromlist=["q"]), "q", lambda db, sql, params=(): rows)
     assert LW.open_cards(None, "ws", [8200]) == {("28", 8200): {"t": "2026-12-24T02:13:52Z", "id": "pi_a"}}
 
 
@@ -665,7 +665,7 @@ def test_revert_event_not_landed_again(monkeypatch):
     import guji_manager.ai_hold as H
     monkeypatch.setattr(H, "is_reviewed", lambda ws, b: True)
     rows = [{"id": "evt_rv_1", "book": "86", "u": 5, "ts": "2026-12-24T00:00:00Z", "shape": "予", "k": "86:134:2:7", "level": "ai", "batch": "revert-QTW-20261224"}]
-    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
+    monkeypatch.setattr(__import__("guji_manager.card_state", fromlist=["q"]), "q", lambda db, sql, params=(): rows)
     assert LW.event_votes(None, "ws", ["revert-QTW-20261224"], include_ai=True) == []
     assert LW.event_votes.last_drops["撤回事件不当落字票"] == ["evt_rv_1"]
 
@@ -1041,7 +1041,7 @@ def test_open_cards_without_u_matched_by_cell(monkeypatch):
             return [{"item_id": "pi_n", "vol": "049", "cell": "22:9:4", "at": "2026-12-25T19:38:16Z", "recheck_since": None},
                     {"item_id": "pi_o", "vol": "050", "cell": "22:9:4", "at": "2026-12-25T19:38:16Z", "recheck_since": None}]
         return []
-    monkeypatch.setattr(LW, "q", fake_q)
+    monkeypatch.setattr(__import__("guji_manager.card_state", fromlist=["q"]), "q", fake_q)
     cards = LW.open_cards(None, "ws", [4339], [("049", "049:22:9:4"), ("049", "22:9:4")])
     assert cards == {("49", "22:9:4"): {"t": "2026-12-25T19:38:16Z", "id": "pi_n"}}
     ai = {"_level": "ai", "u": 4339, "_vol": "049", "a": "22:9:4", "ts": 1_766_448_000_000}

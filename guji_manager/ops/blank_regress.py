@@ -2,7 +2,7 @@
 
 ``python3 -m guji_manager.ops.blank_regress --ws <工作区号> --old <提交> --new <提交> [--repo <book-text 目录>] [--tsv 输出]``
 有「有字→□ 且没开着的卡、也没有认不出类人裁」的格就返回 1，并把能直接交书线开卡的清单写进 --tsv；没有返回 0；读不到库返回 2（不当 0）。
-判卡复用 land_web.open_cards、判「认不出」复用 decision_ai_gap（同 gm3_metrics_nightly.blank_no_card_rows 的口径）。
+判卡用 card_state.open_cards、判「认不出」用 card_state.pull_decisions（原在 land_web／decision_ai_gap，已下沉免入 import 环）（同 gm3_metrics_nightly.blank_no_card_rows 的口径）。
 规矩：今后任何批量退回／撤换包，退回前后各跑一次；退完当场补开卡，再放行。
 """
 from __future__ import annotations
@@ -62,25 +62,25 @@ def find(ws: str, old: str, new: str, repo: str) -> dict[str, list[dict]]:
 def no_card(ws: str, found: dict[str, list[dict]], *, cards_fn=None, nochar_fn=None) -> list[dict]:
     """给 found 里每个格判：有开着的卡／认不出类人裁→不算；其余＝无卡。cards_fn、nochar_fn 可注入（测试）。"""
     if cards_fn is None or nochar_fn is None:
-        from guji_manager import land_web as LW, decision_ai_gap as G
+        from guji_manager import card_state as CS, reader_vote as RV
         from guji_manager.decisions_client import DecisionsClient
-        db = LW._d1()
-        wsid = LW.ws_of(db, ws)
+        db = CS._d1()
+        wsid = CS.ws_of(db, ws)
         if cards_fn is None:
-            cards_fn = lambda us: set(LW.open_cards(db, wsid, us))        # noqa: E731  {(册, u)}
+            cards_fn = lambda us: set(CS.open_cards(db, wsid, us))        # noqa: E731  {(册, u)}
         if nochar_fn is None:
             def nochar_fn(names):
                 dc = DecisionsClient()
                 got = set()
-                for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS):
-                    if G.RV.human_like(r) and r.get("u") is not None:
-                        v = G._vol_of(r.get("book"), names)
+                for r in CS.pull_decisions(dc, wsid, "human", CS.NOCHAR_KINDS) + CS.pull_decisions(dc, wsid, "reader", CS.NOCHAR_KINDS):
+                    if RV.human_like(r) and r.get("u") is not None:
+                        v = CS.vol_of(r.get("book"), names)
                         if v is not None:
                             got.add((str(v), int(r["u"])))
                 return got
     cards = cards_fn([r["u"] for rs in found.values() for r in rs])
     nochar = nochar_fn(list(found))
-    from guji_manager.land_web import _vnorm
+    from guji_manager.card_state import _vnorm
     rows = []
     for vol, rs in found.items():
         for r in rs:
