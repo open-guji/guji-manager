@@ -616,8 +616,9 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
         _sd = [f"{_n}路{_p}" for _n, _q in (("A", _r["a"]), ("B", _r["b"])) if (_p := _wrc.sides_problem(_q.get("why", ""), _c.get("L") or "", _c.get("R") or "", _c.get("cand", ""), _r["ai"]))]
         if _sd:
             _r["reason_side"] = "；".join(_sd)
+    _msg = _wrc.write_sample(d, rows, d.name, writer=os.environ.get("GUJI_ACTOR", ""))      # 先写抽样表和 sha 进 rows，再落 gate.json
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    print(_wrc.write_sample(d, rows, d.name))
+    print(_msg)
     ok = [r for r in rows if r["same"]]
     if unchecked:
         print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")

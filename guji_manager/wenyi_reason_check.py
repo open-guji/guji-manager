@@ -63,7 +63,9 @@ def batch_problem(whys: list[str]) -> str | None:
     return None
 
 
-SKEL_FRAC = 0.5      # 引文和候选字挖掉后，同一句式占一批多少以上整批停（真批最高 24%：注文格的固定说法）
+SKEL_FRAC = 0.3      # 引文和候选字挖掉后，同一句式占一批多少以上整批停（真批最高 24%：注文格的固定说法）
+SKEL_DISTINCT_MIN = 0.2   # n≥20 时挖空后不同句式占比低于此也停（句式轮换：三种句式各占 1/3；真批最低 61%）
+SKEL_DISTINCT_N = 20
 SKEL_MIN = 8
 
 
@@ -82,6 +84,8 @@ def skeleton_problem(skels: list[str]) -> str | None:
     top, cnt = collections.Counter(skels).most_common(1)[0]
     if cnt >= SKEL_MIN and cnt / n >= SKEL_FRAC:
         return f"挖掉引文和候选字后，同一句式「{top[:24]}」占 {cnt}/{n}：像把上下文片段插进固定句式的模板批"
+    if n >= SKEL_DISTINCT_N and len(set(skels)) / n < SKEL_DISTINCT_MIN:
+        return f"挖掉引文和候选字后 {n} 条理由只有 {len(set(skels))} 种句式（句式轮换）：像模板批"
     return None
 
 
@@ -110,45 +114,75 @@ def sides_problem(why: str, left: str, right: str, cand: str = "", ai: str = "")
     return "理由只引了" + ("左" if hit_l else "右" if hit_r else "（找不到）") + "边上下文，另一边没引"
 
 
-SAMPLE_ALL = 10      # 一批 ≤10 格全看
-SAMPLE_N = 40        # 更多的随机抽 40 格（种子＝批目录名，可复核）
+SAMPLE_N = 40        # 过闸格 ≤40 全看，更多的随机抽 40 格（种子＝批目录名，可复核）
 REVIEW_FILE = "sample_review.tsv"
+_HEAD = ["格号", "AI字", "上文", "下文", "A路理由", "B路理由", "结论（通过/问题）", "备注", "抽查人"]
 
 
-def write_sample(d, rows: list[dict], seed: str) -> str:
-    """gate 完固定出抽样表 sample.tsv（上下文＋两路理由），抽查人逐格看完在 sample_review.tsv 填「结论」（通过／问题），finish --apply 要求它在。"""
+def _sha(path) -> str:
+    import hashlib
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def write_sample(d, rows: list[dict], seed: str, writer: str = "") -> str:
+    """gate 完固定出抽样表 sample.tsv，并把它的 sha、写批人记进 rows（每行 sample_sha／sample_by，随 gate.json 落盘）。
+    抽查人（不能是写批人）逐格看上下文和两路理由，在 sample_review.tsv 填「结论」和「抽查人」；finish --apply 核。"""
     import random
     from pathlib import Path
-    ids = list(range(len(rows)))
-    if len(ids) > SAMPLE_ALL:
-        ids = sorted(random.Random(seed).sample(ids, min(SAMPLE_N, len(ids))))
-    out = ["格号\tAI字\t上文\t下文\tA路理由\tB路理由\t结论（通过/问题）\t备注"]
+    ids = [i for i, r in enumerate(rows) if r.get("same")] or list(range(len(rows)))      # 抽过闸（要放行）的格；没有过闸格就抽全部
+    if len(ids) > SAMPLE_N:
+        ids = sorted(random.Random(seed).sample(ids, SAMPLE_N))
+    out = ["\t".join(_HEAD)]
     for i in ids:
         r = rows[i]
         cx = r.get("ctx_full") or {}
         out.append("\t".join([r["cell"], r["ai"], (cx.get("L") or "")[-12:], (cx.get("R") or "")[:12],
-                             (r["a"].get("why") or "").replace("\t", " "), (r["b"].get("why") or "").replace("\t", " "), "", ""]))
-    (Path(d) / "sample.tsv").write_text("\n".join(out) + "\n", encoding="utf-8")
-    return f"抽样 {len(ids)}／{len(rows)} 格 → {d}/sample.tsv；逐格看完把结论填进 {d}/{REVIEW_FILE}（同表格式，结论列必填），finish --apply 才放行"
+                             (r["a"].get("why") or "").replace("\t", " "), (r["b"].get("why") or "").replace("\t", " "), "", "", ""]))
+    sp = Path(d) / "sample.tsv"
+    sp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    sh = _sha(sp)
+    for r in rows:
+        r["sample_sha"] = sh
+        r["sample_by"] = writer
+    return f"抽样 {len(ids)}／{len(rows)} 格 → {d}/sample.tsv；请不是写批人（{writer or '?'}）的人逐格看完，把结论（通过/问题）和抽查人填进 {d}/{REVIEW_FILE}（同表格式），finish --apply 才放行"
 
 
 def review_problem(d) -> str | None:
-    """finish --apply 前：有 sample.tsv 的批目录必须有抽查表且每格结论已填、没有「问题」。老目录（无 sample.tsv）不管。"""
+    """finish --apply 前核抽查：gate.json 记着 sample.tsv 的 sha（没有＝老目录，拒，要重跑 gate）；sample.tsv 在且 sha 对得上；
+    抽查表格号逐个对上 sample.tsv；每格结论已填、无「问题」；抽查人必填且不是写批人。"""
+    import json
     from pathlib import Path
     d = Path(d)
-    if not (d / "sample.tsv").exists():
-        return None
+    gj = d / "gate.json"
+    try:
+        rows = json.loads(gj.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"{gj} 读不到：先跑 gate"
+    sha = (rows[0].get("sample_sha") if rows and isinstance(rows[0], dict) else None)
+    if not sha:
+        return "gate.json 没有 sample_sha（老目录或旧版 gate 跑的）：用新版重跑 gate 出抽样表"
+    sp = d / "sample.tsv"
+    if not sp.exists():
+        return f"{sp} 不见了：重跑 gate 重出抽样表（不能删表绕过抽查）"
+    if _sha(sp) != sha:
+        return "sample.tsv 和 gate 当时记的 sha 对不上（被改过或 gate 之后换了批）：重跑 gate"
     f = d / REVIEW_FILE
     if not f.exists():
-        return f"抽查没做：{d}/sample.tsv 逐格看完，填好 {REVIEW_FILE}（同表格式，结论列写通过／问题）"
-    lines = [x.split("\t") for x in f.read_text(encoding="utf-8").splitlines()[1:] if x.strip()]
-    want = len((d / "sample.tsv").read_text(encoding="utf-8").splitlines()) - 1
-    if len(lines) < want:
-        return f"抽查表只有 {len(lines)} 格，应抽 {want} 格"
-    undone = [x[0] for x in lines if len(x) < 7 or x[6].strip() not in ("通过", "问题")]
+        return f"抽查没做：{sp} 逐格看完，填好 {REVIEW_FILE}（同表格式，结论列写通过／问题，最后一列写抽查人）"
+    want = [x.split("\t")[0] for x in sp.read_text(encoding="utf-8").splitlines()[1:] if x.strip()]
+    got = [x.split("\t") for x in f.read_text(encoding="utf-8").splitlines()[1:] if x.strip()]
+    if [g[0] for g in got] != want:
+        return f"抽查表的格号和 sample.tsv 对不上（应 {len(want)} 格逐个对应，实有 {len(got)} 格）"
+    undone = [g[0] for g in got if len(g) < 7 or g[6].strip() not in ("通过", "问题")]
     if undone:
         return f"抽查表有 {len(undone)} 格结论没填（通过／问题）：{'、'.join(undone[:5])}"
-    bad = [x[0] for x in lines if x[6].strip() == "问题"]
+    who = {(g[8].strip() if len(g) > 8 else "") for g in got}
+    if "" in who:
+        return "抽查表有格没写抽查人（最后一列）"
+    writer = (rows[0].get("sample_by") or "").strip()
+    if writer and writer in who:
+        return f"抽查人不能是写批的会话（{writer}）：换人看"
+    bad = [g[0] for g in got if g[6].strip() == "问题"]
     if bad:
         return f"抽查发现问题格 {len(bad)} 个（{'、'.join(bad[:5])}）：先处理，改成「通过」再 apply"
     return None

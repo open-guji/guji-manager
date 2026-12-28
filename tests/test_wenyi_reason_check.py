@@ -37,16 +37,66 @@ def test_sides_problem():
     assert sides_problem("「甲」", "天", "地", "己已巳", "已") is None      # 一边不足 4 字不要求
 
 
+def _batch(tmp_path, n=50, writer="GM3-han"):
+    import json
+    from guji_manager.wenyi_reason_check import write_sample
+    rows = [{"cell": f"1:1:1:{i}", "ai": "已", "same": True, "ctx_full": {"L": "甲乙丙丁", "R": "戊己庚辛"}, "a": {"why": "「甲乙」"}, "b": {"why": "「庚辛」"}} for i in range(n)]
+    write_sample(tmp_path, rows, "x", writer=writer)
+    (tmp_path / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return rows
+
+
+def _review(tmp_path, who="GM3-形近线", res="通过", cells=None):
+    lines = (tmp_path / "sample.tsv").read_text().splitlines()
+    out = [lines[0]]
+    for i, x in enumerate(lines[1:]):
+        f = x.split("\t")[:6]
+        if cells is not None:
+            f[0] = cells[i]
+        out.append("\t".join(f + [res, "", who]))
+    (tmp_path / "sample_review.tsv").write_text("\n".join(out) + "\n")
+
+
 def test_sample_and_review(tmp_path):
-    from guji_manager.wenyi_reason_check import review_problem, write_sample
-    rows = [{"cell": f"1:1:1:{i}", "ai": "已", "ctx_full": {"L": "甲乙丙丁", "R": "戊己庚辛"}, "a": {"why": "「甲乙」"}, "b": {"why": "「庚辛」"}} for i in range(50)]
-    write_sample(tmp_path, rows, "x")
+    from guji_manager.wenyi_reason_check import review_problem
+    _batch(tmp_path)
     assert len((tmp_path / "sample.tsv").read_text().splitlines()) == 41       # 表头＋40
     assert "没做" in review_problem(tmp_path)
-    lines = (tmp_path / "sample.tsv").read_text().splitlines()
-    (tmp_path / "sample_review.tsv").write_text("\n".join([lines[0]] + [x + "\t通过\t" if False else "\t".join(x.split("\t")[:6] + ["通过", ""]) for x in lines[1:]]) + "\n")
+    _review(tmp_path)
     assert review_problem(tmp_path) is None
-    (tmp_path / "sample_review.tsv").write_text("\n".join([lines[0]] + ["\t".join(x.split("\t")[:6] + ["问题", ""]) for x in lines[1:2]] + ["\t".join(x.split("\t")[:6] + ["通过", ""]) for x in lines[2:]]) + "\n")
-    assert "问题" in review_problem(tmp_path)
-    small = tmp_path / "s"; small.mkdir(); write_sample(small, rows[:8], "x")
-    assert len((small / "sample.tsv").read_text().splitlines()) == 9          # ≤10 全看
+    small = tmp_path / "s"; small.mkdir(); _batch(small, 8)
+    assert len((small / "sample.tsv").read_text().splitlines()) == 9          # ≤40 全看
+
+
+def test_review_must_reject_bypasses(tmp_path):
+    """GM4【1693】三种绕法：乱填格号、删 sample.tsv／改 sample.tsv、抽查人缺或＝写批人；老目录没有 sha 也拒。"""
+    import json
+    from guji_manager.wenyi_reason_check import review_problem
+    _batch(tmp_path)
+    _review(tmp_path, cells=[f"乱填{i}" for i in range(40)])
+    assert "对不上" in review_problem(tmp_path)
+    _review(tmp_path)
+    assert review_problem(tmp_path) is None
+    _review(tmp_path, who="")
+    assert "抽查人" in review_problem(tmp_path)
+    _review(tmp_path, who="GM3-han")
+    assert "不能是写批" in review_problem(tmp_path)
+    _review(tmp_path)
+    sp = tmp_path / "sample.tsv"; txt = sp.read_text()
+    sp.write_text(txt.replace("甲乙", "甲丙", 1)); assert "sha" in review_problem(tmp_path)      # 改了 sample.tsv
+    sp.unlink(); assert "不见了" in review_problem(tmp_path)                                     # 删了 sample.tsv
+    sp.write_text(txt)
+    g = json.loads((tmp_path / "gate.json").read_text())
+    for r in g:
+        r.pop("sample_sha")
+    (tmp_path / "gate.json").write_text(json.dumps(g)); assert "老目录" in review_problem(tmp_path)
+
+
+def test_skeleton_rotation_stops():
+    """句式轮换：三种句式各占约 1/3（单种 <50%），n≥20 时不同句式占比低于 20% 停；同量真批形态不停。"""
+    from guji_manager.wenyi_reason_check import skeleton, skeleton_problem
+    frames = ["「甲{}」，已作已经义", "「乙{}」，表示时间已过", "「丙{}」，已字作副词"]
+    sk = [skeleton(frames[i % 3].format(i), "己已巳", "已") for i in range(30)]
+    assert skeleton_problem(sk)
+    varied = [skeleton(f"「引{i}」，说法{i}特别{'甲乙丙丁'[i % 4]}{i * 7}", "己已巳", "已") for i in range(30)]
+    assert skeleton_problem(varied) is None
