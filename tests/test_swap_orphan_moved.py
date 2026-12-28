@@ -1,0 +1,17 @@
+from guji_manager.swap import booktext as B
+
+
+def _nc(cells):
+    return {"pages": [{"page": 12, "columns": [{"cells": [{"a": a, "c": c, "u": u} for a, c, u in cells]}]}]}
+
+
+def test_moved_into_adjacent_same_char_auto_ok_else_orphan():
+    new = _nc([("12:4:20", "隂", 2319), ("12:4:21", "氣", 2320), ("12:9:9", "言", 2318)])
+    rows = [
+        dict(old="12:5:20b", new="", oc="隂", kind="删", note="u2325 并入 u2319", u=2325),
+        dict(old="12:5:19b", new="", oc="一", kind="删", note="u2324 并入 u2318", u=2324),
+        dict(old="12:5:21b", new="", oc="氣", kind="删", note="u2326 并入 u2320", u=2326),
+    ]
+    moved = []
+    out = B.orphan_cells(rows, None, new, moved)
+    assert out == ["12:5:19b「一」"] and len(moved) == 2
