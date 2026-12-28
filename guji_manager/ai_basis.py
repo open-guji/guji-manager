@@ -137,6 +137,23 @@ def _registry_pairs() -> frozenset:
     return frozenset(out)
 
 
+CAND_DELTA = 0.01      # 候选分数与决定字分数相差在此以内才算「有竞争」（GM2 12-28 回放：前 4 全算过拦 12–13%，δ=0.01 约 1%）
+CAND_TOP = 2           # 没有分数时只看候选排前几位
+
+
+def relevant_cands(shape: str, cand, scores: dict | None = None) -> str:
+    """候选里哪些异字算「有竞争」：有分数（``cand_scores``＝{字:分数}）→ 分数 ≥ 决定字分数−δ 的；没有分数 → 候选排前 2 位。
+    补 □ 的同义异体拦和 ref_same 的 pair_kind **共用这一条**，两处不分叉（总管／GM2 12-28）。整理本字、机器首选不走这里（它们本来就是依据字）。"""
+    cand = cand if isinstance(cand, str) else "".join(cand or "")
+    if isinstance(scores, dict) and scores and shape in scores:
+        try:
+            t = float(scores[shape]) - CAND_DELTA
+            return "".join(c for c in cand if c != shape and c in scores and float(scores[c]) >= t)
+        except (TypeError, ValueError):
+            pass
+    return "".join(c for c in cand[:CAND_TOP] if c != shape)
+
+
 def pair_kind(shape: str, cands) -> str:
     """放行字 shape 对其余候选字（cands：字符串或可迭代，含整理本字／机器首选）的字对类型：写入端算、闸按登记表复算。
     混用＝混用字组（近义混用，只按文意）；同义异体＝登记表 class=same；形近异义＝登记表里有、或易混对；其余有异字的＝其他；没有异字＝无异字。"""
@@ -165,7 +182,7 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     claimed = p.get("pair_kind")
     if claimed not in PAIR_KINDS:
         return f"{code} 要带 pair_kind（{'、'.join(PAIR_KINDS)}），现在是 {claimed!r}"
-    pool = str(p.get("cand") or "") + str(ref or "") + str(mach or "")
+    pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores")) + str(ref or "") + str(mach or "")
     try:
         real = pair_kind(ch, pool)
     except Exception as e:       # 登记表读不到：不知道字对类型→从严

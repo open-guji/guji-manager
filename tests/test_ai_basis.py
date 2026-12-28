@@ -75,3 +75,12 @@ def test_revert_needs_event_ids_and_reason():
     ok = _p(basis="revert", revert_of=["evt_1"], revert_reason="撤回：读错")
     assert A.basis_problem(ok) is None
     assert A.basis_problem({**ok, "revert_of": []}) and A.basis_problem({**ok, "revert_reason": ""})
+
+
+def test_pair_kind_uses_same_competitive_rule_as_overwrite_hold():
+    # 日曰（混用）：排第 4 且分数低 → 不计；排第 2／分数贴近 → 计（和补 □ 拦同一条规则）
+    base = _p(basis="ref_same", ref="曰", pair_kind="无异字")
+    assert A.basis_problem({**base, "cand": "曰曰丑日"}) is None
+    assert A.basis_problem({**base, "cand": "曰日子丑"}) and "不符" in A.basis_problem({**base, "cand": "曰日子丑"})
+    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.5}}) is None
+    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.895}})
