@@ -58,6 +58,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
     p.add_argument("--reopen-reason", default=None, help="add：该格已有人裁时重开 ask_again 复审卡必填——写清为什么现在要再问（新依据）；会写到卡面「您已选过X，现因Y请复看」。没有新依据就别开，已有人裁的格默认拦下（GM4 12-27：12-25 后新开 recheck 里 279 张落在已有人裁格上）")
     p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="add --recheck 必填：开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看，对账不自动关）")
+    p.add_argument("--recheck-origin", default=None, help="add --recheck 可选：复审来源原因码（^[a-z0-9_]{1,64}$，如 blind_retracted／human_unsure／special_ask；不填则按 reopen_reason 等自动推断）")
     p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
                    help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
     p.add_argument("--from-void", action="store_true",
@@ -727,17 +728,22 @@ def cmd_pending(a) -> int:
         elif act == "add":
             if a.recheck and getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
                 sys.exit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落）或 ask_again（请人再看，对账不自动关）")
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck", "recheck_intent": a.recheck_intent} if a.recheck else {})}
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "recheck_intent": a.recheck_intent} if a.recheck else {})}
+            if getattr(a, "recheck_origin", None):
+                origin = str(a.recheck_origin).strip()
+                if not P.RECHECK_ORIGIN_RE.fullmatch(origin):
+                    sys.exit(f"✗ --recheck-origin {origin!r} 不合法：须匹配 ^[a-z0-9_]{{1,64}}$")
+                doc["recheck_origin"] = origin
             if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
                 from .review.pending_reason import PendingReason
                 try:
                     doc["pending_reason"] = PendingReason(a.reason).value
                 except ValueError:
                     sys.exit(f"✗ --reason {a.reason} 不是待审原因名（见 guji_manager/review/pending_reasons.yaml）")
-            if "pending_reason" not in doc and not a.allow_unknown:
+            if "pending_reason" not in doc and not a.recheck and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
-            if "pending_reason" not in doc:
+            if "pending_reason" not in doc and not a.recheck:
                 if not (getattr(a, "unknown_why", None) or "").strip():
                     sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
                 doc["pending_reason"] = "unknown"

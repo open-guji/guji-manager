@@ -34,6 +34,123 @@ def compare(db_open: dict[tuple[str, str], int], site: dict[tuple[str, str], int
     return rows
 
 
+def _has_table(conn, name: str) -> bool:
+    try:
+        conn.execute(f"SELECT 1 FROM {name} LIMIT 1").fetchall()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _table_cols(conn, name: str) -> set[str]:
+    try:
+        return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def db_parity_breakdown(conn, books: list[str] | None = None) -> dict[tuple[str, str], dict[str, int]]:
+    """按 (书, 册) 返回三列明细：
+    - ``open_total``：中心库 ``state='open'`` 条目总数；
+    - ``ai_decided_hidden_by_recheck``：已有确认 ``level='ai'`` 裁定（且无更强人裁/读者票落定）但因 ``recheck=1`` 规则未结案/被隐藏的 open 条目数；
+    - ``ai_decided_hidden_by_jiazhu_hold``：已有确认 ``level='ai'`` 裁定（且无更强人裁/读者票落定）但因夹注半格 ``a/b`` AI 暂停闸未结案/被隐藏的 open 条目数。
+    最小测试库缺 ``text_decision`` 或相关列时，后两列安全退回 0。"""
+    from .review.pending_items import live_table
+    tbl = live_table(conn)
+    sql = f"SELECT book, vol, count(*) FROM {tbl} WHERE state = 'open'"
+    params: list = []
+    if books:
+        sql += " AND book IN (" + ",".join("?" * len(books)) + ")"
+        params = list(books)
+    sql += " GROUP BY book, vol"
+    out: dict[tuple[str, str], dict[str, int]] = {}
+    for book, vol, n in conn.execute(sql, params).fetchall():
+        k = (book, vol_key(vol))
+        slot = out.setdefault(k, {
+            "open_total": 0,
+            "ai_decided_hidden_by_recheck": 0,
+            "ai_decided_hidden_by_jiazhu_hold": 0,
+        })
+        slot["open_total"] += int(n)
+
+    cols = _table_cols(conn, tbl)
+    needed = {"ws", "book", "vol", "cell", "u", "state", "recheck"}
+    if not (needed <= cols and _has_table(conn, "text_decision")):
+        return out
+
+    from .ai_hold import is_jiazhu_key, jiazhu_ai_paused, jiazhu_batch_open, recheck_batch_listed, recheck_origin_allowed
+    from .review.settle_sync import norm_vol
+
+    paused = jiazhu_ai_paused()
+    since_expr = "COALESCE(recheck_since, at)" if {"recheck_since", "at"} <= cols else ("recheck_since" if "recheck_since" in cols else ("at" if "at" in cols else "NULL"))
+    has_raw = "raw" in cols
+    origin_expr = "json_extract(raw, '$.doc.recheck_origin')" if has_raw else "NULL"
+
+    item_sql = (
+        f"SELECT ws, book, vol, cell, u, recheck, {since_expr}, {origin_expr} "
+        f"FROM {tbl} WHERE state = 'open' AND u IS NOT NULL AND cell IS NOT NULL"
+    )
+    item_params: list = []
+    if books:
+        item_sql += " AND book IN (" + ",".join("?" * len(books)) + ")"
+        item_params = list(books)
+    items = conn.execute(item_sql, item_params).fetchall()
+    if not items:
+        return out
+
+    by_ws: dict[str, set[int]] = {}
+    for ws, _b, _v, _cell, u, _rc, _since, _orig in items:
+        by_ws.setdefault(str(ws), set()).add(int(u))
+
+    dec_by_key: dict[tuple[str, int, str], list[tuple[str, str, str]]] = {}
+    for ws, us in by_ws.items():
+        u_list = sorted(us)
+        for i in range(0, len(u_list), 1500):
+            chunk = u_list[i:i + 1500]
+            rows = conn.execute(
+                "SELECT u, cell_key, level, ts, batch FROM text_decision "
+                "WHERE ws = ? AND confirmed = 1 AND unit = 'cell' AND u IN (SELECT value FROM json_each(?))",
+                (ws, json.dumps(chunk)),
+            ).fetchall()
+            for u, ck, lv, ts, batch in rows:
+                ck_s = str(ck or "")
+                parts = ck_s.split(":", 1)
+                if len(parts) != 2:
+                    continue
+                dec_by_key.setdefault((ws, int(u), f"{norm_vol(parts[0])}:{parts[1]}"), []).append(
+                    (str(lv or ""), str(ts or ""), str(batch or ""))
+                )
+
+    for ws, book, vol, cell, u, rc, since, origin in items:
+        k = (book, vol_key(vol))
+        slot = out.get(k)
+        if not slot:
+            continue
+        evs = dec_by_key.get((str(ws), int(u), f"{norm_vol(vol)}:{cell}"), [])
+        if not evs:
+            continue
+        has_human = any(lv in ("human", "reader") for lv, _ts, _b in evs)
+        ai_evs = [(ts, batch) for lv, ts, batch in evs if lv == "ai"]
+        if not ai_evs or has_human:
+            continue
+        is_rc = bool(rc)
+        is_jz = is_jiazhu_key(cell)
+        since_s = str(since or "")
+        if is_rc:
+            later_ai = [(ts, batch) for ts, batch in ai_evs if not since_s or ts > since_s]
+            if not later_ai:
+                continue
+            rc_pass = any(recheck_batch_listed(b) or recheck_origin_allowed(origin) for _ts, b in later_ai)
+            if not rc_pass:
+                slot["ai_decided_hidden_by_recheck"] += 1
+            elif is_jz and paused and not any(jiazhu_batch_open(b) for _ts, b in later_ai):
+                slot["ai_decided_hidden_by_jiazhu_hold"] += 1
+        elif is_jz and paused and not any(jiazhu_batch_open(b) for _ts, b in ai_evs):
+            slot["ai_decided_hidden_by_jiazhu_hold"] += 1
+
+    return out
+
+
 def db_open_counts(conn, books: list[str] | None = None) -> dict[tuple[str, str], int]:
     from .review.pending_items import live_table
     sql = f"SELECT book, vol, count(*) FROM {live_table(conn)} WHERE state = 'open'"
@@ -104,20 +221,57 @@ def cmd_pending_parity(a) -> int:
     dbconfig.apply_env()
     conn = connect()
     books = [x.strip() for x in (a.books or "").split(",") if x.strip()] or None
-    db = db_open_counts(conn, books)
+    breakdown_map = db_parity_breakdown(conn, books)
+    db = {k: v["open_total"] for k, v in breakdown_map.items()}
     skipped: list[str] = []
     site = site_counts(a.site, books or sorted({b for b, _ in db}), skipped)
     db = {k: v for k, v in db.items() if k[0] not in skipped}
+    breakdown_map = {k: v for k, v in breakdown_map.items() if k[0] not in skipped}
     bad = compare(db, site)
     tot_db, tot_site = sum(db.values()), sum(site.values())
+    tot_rc_hidden = sum(v["ai_decided_hidden_by_recheck"] for v in breakdown_map.values())
+    tot_jz_hidden = sum(v["ai_decided_hidden_by_jiazhu_hold"] for v in breakdown_map.values())
+    breakdown_rows = [
+        {
+            "book": k[0],
+            "vol": k[1],
+            "open_total": breakdown_map.get(k, {}).get("open_total", 0),
+            "ai_decided_hidden_by_recheck": breakdown_map.get(k, {}).get("ai_decided_hidden_by_recheck", 0),
+            "ai_decided_hidden_by_jiazhu_hold": breakdown_map.get(k, {}).get("ai_decided_hidden_by_jiazhu_hold", 0),
+            "site": site.get(k, 0),
+            "diff": db.get(k, 0) - site.get(k, 0),
+        }
+        for k in sorted(set(db) | set(site))
+    ]
     if a.json:
-        print(json.dumps({"db_open": tot_db, "site": tot_site, "skipped_books": skipped, "mismatch": bad}, ensure_ascii=False, indent=1))
+        print(json.dumps({
+            "db_open": tot_db,
+            "open_total": tot_db,
+            "ai_decided_hidden_by_recheck": tot_rc_hidden,
+            "ai_decided_hidden_by_jiazhu_hold": tot_jz_hidden,
+            "site": tot_site,
+            "skipped_books": skipped,
+            "mismatch": bad,
+            "breakdown": breakdown_rows,
+        }, ensure_ascii=False, indent=1))
     else:
         print(f"中心库 open {tot_db}，网站待审 {tot_site}，不等的（书,册）{len(bad)} 个")
+        print(
+            f"三列明细：open_total={tot_db}，"
+            f"ai_decided_hidden_by_recheck={tot_rc_hidden}，"
+            f"ai_decided_hidden_by_jiazhu_hold={tot_jz_hidden}"
+        )
         if skipped:
             print(f"网站不认的书 id（没比）：{'、'.join(skipped)}")
         for r in bad[:40]:
-            print(f"  {r['book']} 册{r['vol']}：中心库 {r['db']}／网站 {r['site']}（{r['diff']:+d}）")
+            bm = breakdown_map.get((r["book"], r["vol"]), {})
+            extra = ""
+            if bm.get("ai_decided_hidden_by_recheck") or bm.get("ai_decided_hidden_by_jiazhu_hold"):
+                extra = (
+                    f" [recheck_ai_hidden={bm.get('ai_decided_hidden_by_recheck', 0)},"
+                    f" jiazhu_hold_hidden={bm.get('ai_decided_hidden_by_jiazhu_hold', 0)}]"
+                )
+            print(f"  {r['book']} 册{r['vol']}：中心库 {r['db']}／网站 {r['site']}（{r['diff']:+d}）{extra}")
         if any(r["diff"] > 0 for r in bad):
             print("中心库比网站多：落定了没标，跑 guji pending-settle --apply --sync")
         if any(r["diff"] < 0 for r in bad):
