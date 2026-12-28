@@ -49,3 +49,13 @@ def test_waive_gates_in_code_are_listed():
             if n not in allnames and not m.group(1).startswith(("test",)):
                 miss.add(n)
     assert not miss, sorted(miss)
+
+
+def test_reject_calls_in_code_are_listed():
+    import re
+    pkg = Path(__file__).resolve().parent.parent / "guji_manager"
+    allnames = set(R.RETIRED_ANY) | set(R.RETIRED_OFF) | set(R.RETIRED_ON)
+    found = set()
+    for p in pkg.rglob("*.py"):
+        found |= set(re.findall(r"""(?:_reject_env|reject)\(\s*["'](GUJI_[A-Z0-9_]+)""", p.read_text(encoding="utf-8", errors="replace")))
+    assert found <= allnames, sorted(found - allnames)
