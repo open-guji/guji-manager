@@ -203,7 +203,8 @@ def _is_own(e) -> bool:
 
 def _real_shape(ch) -> bool:
     """真字：不是 □〓▣○ 等占位符、不是空白（与 consumers._is_real_char 同口径）。"""
-    return bool(ch) and any(c not in "□〓▣○ \u3000\t" for c in str(ch))
+    from ..real_char import is_real_char
+    return is_real_char(ch, circle_is_placeholder=True)
 
 
 def region_key(book: str, page: int) -> str:

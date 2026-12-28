@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BLANK = frozenset("□〓▣")
+BLANK = frozenset("□〓▣")        # 这里只认三种方块占位（旧口径不变，私用区造字不是占位）；占位全集见 real_char
 
 
 def _cells(doc: dict) -> dict[int, dict]:

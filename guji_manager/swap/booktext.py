@@ -1449,7 +1449,8 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
-_NOT_TEXT = set("□〓▣ 　")
+from ..real_char import PLACEHOLDERS as _PH
+_NOT_TEXT = set(_PH)        # 占位集中在 real_char（私用区造字是真字，不在其中）
 
 
 def drop_punct_on_emptied_pages(punct: dict | None, new_char: dict, old_char: dict | None = None) -> list[tuple]:

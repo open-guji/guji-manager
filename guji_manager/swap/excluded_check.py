@@ -16,7 +16,8 @@ import os
 import sys
 from pathlib import Path
 
-_NOT_TEXT = set("□〓▣ 　")
+from ..real_char import PLACEHOLDERS as _PH
+_NOT_TEXT = set(_PH)
 
 
 def load_excluded(products: Path) -> dict[str, str]:
