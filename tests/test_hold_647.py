@@ -17,7 +17,8 @@ def test_registry_has_hold_row_and_freeze_list_matches():
     assert BATCH in AR.batch_holds("human_batch_hold", WS)
     assert not AR.batch_holds("human_batch_hold", "988g89tszv")
     fz = CF.load(WS)
-    assert len(fz) == 647 and all(len(v[0]) >= 1 and v[1].startswith("2026-12-28") for v in fz.values())
+    big = {k: v for k, v in fz.items() if v[1].startswith("2026-12-28")}   # 另有 12-23 认不出 5 格的小批（12-28 加）
+    assert len(big) == 647 and all(len(v[0]) >= 1 for v in big.values()) and len(fz) == 647 + 5
 
 
 def test_reads_drop_held_batch_human_rows_only(monkeypatch):
