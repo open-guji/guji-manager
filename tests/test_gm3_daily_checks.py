@@ -241,3 +241,27 @@ def test_mixed_noreading_three_cells():
             r("16", 1, "巳", reading="己"), r("16", 2, "鎮"), r("16", 3, "巳", ts="1"), r("16", 3, "巳", reading="巳", ts="0")]
     out = N.mixed_noreading(rows, lambda x: True)
     assert [(c[0], c[1]) for c in out] == [("16", 13114), ("16", 18244), ("36", 5314)]
+
+
+def test_no_ref_seg_rows(tmp_path, monkeypatch):
+    import json, sys
+    import gm3_metrics_nightly as N
+    def ev(u, pl, ts="1"):
+        return {"book": "01", "u": u, "ts": ts, "extra": {"_ev": {"p": pl}}}
+    rows = [ev(1, {"group": "g", "gate": "[no_ref_seg] 缺参校", "gate_code": "no_ref_seg"}), ev(2, {"group": "g", "gate": "by_cell", "admit_ok": True}),
+            ev(3, {"group": "g", "admit_ok": True})]          # 3＝旧事件没有 gate 字段
+    (tmp_path / "w1.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    class LW:
+        @staticmethod
+        def _d1(): return None
+        @staticmethod
+        def ws_of(db, w): return w
+        @staticmethod
+        def open_cards(db, w, us): return {}
+        @staticmethod
+        def _vnorm(v): return str(v).lstrip("0")
+    monkeypatch.setitem(sys.modules, "guji_manager.land_web", LW)
+    import guji_manager
+    monkeypatch.setattr(guji_manager, "land_web", LW, raising=False)
+    out = {r["tag"].split(".")[-1]: r["value"] for r in N.no_ref_seg_rows("w1", "t", tmp_path)}
+    assert out == {"NO_REF_SEG_GATED_N": 1, "NO_REF_SEG_NO_CARD_N": 1, "NO_REF_SEG_UNKNOWN_N": 1}
