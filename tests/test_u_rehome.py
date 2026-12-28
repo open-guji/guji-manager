@@ -81,3 +81,11 @@ def test_char_to_blank_catches_banxin_columns_142():
     got = B.char_to_blank(rows, old, new)
     assert len(got) == n
     assert len(B.char_to_blank(rows, old, new, {"1:1:1": "版"})) == n - 1
+
+
+def test_orphan_blank_item_marks_user_nonchar():
+    """清单标注（总管 12-28，不自动豁免）：有字变空的格若是用户本人判无字，在条目里标出。"""
+    from guji_manager.swap import booktext as B
+    assert "用户本人判无字" in B.orphan_blank_label("1:1:1「版」→1:1:1「□」", {"1:1:1"})
+    assert "用户本人判无字" not in B.orphan_blank_label("1:1:2「版」→1:1:2「□」", {"1:1:1"})
+    assert "用户本人判无字" not in B.orphan_blank_label("1:1:2「版」→1:1:2「□」", None)
