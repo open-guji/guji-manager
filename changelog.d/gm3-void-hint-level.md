@@ -1,0 +1,1 @@
+- ruling_void 撤 confirm 时的「来源库人裁刻例」提示：evidence.level 明确是 ai 的不再报（旧入库口把 AI 事件也标 provenance=human，是假警）；没记 level 的照报。（GM3）
