@@ -63,6 +63,7 @@ TAGS = {
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
+    "held_human_diff": ("GM4L", "HELD_HUMAN_DIFF_N"),
 }
 #: 未落人裁的原因码。原因必须进 SIGNAL：tag 相同的行在 scada（line,tag,ts,window）主键上会互相覆盖，
 #: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
@@ -436,6 +437,65 @@ def _bt_chars(bt, ws, vol):
     return {c["u"]: c.get("c") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
 
 
+def _bt_pages(bt, ws, vol):
+    fs = glob.glob(f"{bt}/Book/*/*/*/{ws}/default/{vol}.char.json")
+    if not fs:
+        return {}
+    d = json.load(open(fs[0]))
+    return {c["u"]: pg.get("page") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
+
+
+HOLD_DIR = os.environ.get("GM4_HOLD_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dianjiao", "ai_hold"))
+HELD_REVIEWED = os.environ.get("GM4_HELD_REVIEWED", os.path.expanduser("~/ai-team/domain/GM/GM4/停落已核.tsv"))
+
+
+def _hold_batches(ws):
+    """暂缓批名（登记表 human_batch_hold；GM3 读口 gm3/hold647 合入后用 account_registry.batch_holds，别各写一份名单）。
+    dev 里还没有该函数时退回这里的临时清单（只一批）；读登记表失败抛错也退回，不静默当没有。"""
+    try:
+        from guji_manager.account_registry import batch_holds
+        return set(batch_holds("human_batch_hold", ws))
+    except ImportError:
+        return {"H-qtw-r14-promote-1228"} if ws == "995ejelvk0" else set()
+
+
+def _held_lists(ws):
+    """停落名单里该书的 {册: (u 集, 页集)}（停落名单-u／-页、换图待核；读不到＝空，不报错）。"""
+    out = {}
+    for fn, col in (("停落名单-u.tsv", "u"), ("停落名单-页.tsv", "页"), ("换图待核.tsv", "页")):
+        try:
+            for ln in open(os.path.join(HOLD_DIR, fn), encoding="utf-8"):
+                f = ln.rstrip("\n").split("\t")
+                if ln.startswith("#") or len(f) < 5 and col == "页" or f[1] != ws:
+                    continue
+                v = f[2].lstrip("0") or "0"
+                us, pgs = out.setdefault(v, (set(), set()))
+                try:
+                    (us if col == "u" else pgs).add(int(f[4] if col == "u" else f[3]))
+                except ValueError:
+                    pass
+        except OSError:
+            pass
+    return out
+
+
+def _held_reviewed(ws):
+    """书线核过登记 {(册,u): 裁定 ts}：停落已核.tsv 列 ws、册、u、已核到的裁定ts、理由；那格又有更新的裁定就重报。"""
+    out = {}
+    try:
+        for ln in open(HELD_REVIEWED, encoding="utf-8"):
+            f = ln.rstrip("\n").split("\t")
+            if ln.startswith("#") or len(f) < 4 or f[0] != ws:
+                continue
+            try:
+                out[(f[1].lstrip("0") or "0", int(f[2]))] = f[3]
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
 def _ws_root():
     return os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace")
 
@@ -498,6 +558,13 @@ def text_vs_latest_human(bt, ws_list=None):
         pairs = collections.Counter()
         oldest = None
         pending_n = on_card_n = 0
+        held_lists = _held_lists(ws)
+        hold_b = _hold_batches(ws)
+        hold_u = {}
+        waiting_user = 0
+        held_rev = _held_reviewed(ws)
+        held_n = held_card = held_reviewed_n = held_carved = held_cmp = 0
+        held_by_vol = collections.Counter()
         snap = _bt_snapshot_time(bt)
         cutoff = snap - dt.timedelta(hours=PENDING_GRACE_H) if snap else None
         for key in sorted(groups):
@@ -506,8 +573,11 @@ def text_vs_latest_human(bt, ws_list=None):
             inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
             # 最新有效人裁＝人裁（含「无法识别／图形／破损」的空字裁定）＋编辑自确认的网站票（level=reader、web_ballot、confirmed=1；用户 12-25「按最新的走」，
             # 编辑票和本人同级比时间；匿名、未确认的读者票不算）。空字裁定若是最新＝这格没有「要落的字」，不比（康熙 03 u19439 □ 12-27 用户判无字，12-28 前误报）。
+            _hb = "".join(f" and (batch is null or batch<>'{b}')" for b in hold_b)         # 暂缓批不当人裁（647 行，12-28 协调者令）
             rows = q(f"select u, value, ts, consumed, submitted_by sb, extra from text_decision where ws='{ws}' and book in {inl} and unit='cell' and u is not null and "
-                     "((level='human' and kind in ('confirm','figure','unrec','damaged')) or (level='reader' and kind='confirm' and source='web_ballot' and confirmed=1 and value<>''))")
+                     "((level='human' and kind in ('confirm','figure','unrec','damaged')) or (level='reader' and kind='confirm' and source='web_ballot' and confirmed=1 and value<>''))" + _hb)
+            if hold_b:
+                hold_u[key] = {int(x["u"]) for x in q(f"select u from text_decision where ws='{ws}' and book in {inl} and batch in (" + ",".join("'" + b + "'" for b in hold_b) + ")")}
             ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
                    "and level='human' and u is not null")
             latest = {}
@@ -529,12 +599,27 @@ def text_vs_latest_human(bt, ws_list=None):
                 carded = {int(x["u"]) for x in q(f"select u from pending_live where ws='{ws}' and vol in {inl} and state='open' and u is not null")}
             except Exception:  # noqa: BLE001
                 carded = set()                     # 读不到开卡情况＝都不排除（宁可多报）
+            hu, hp = held_lists.get(key, (set(), set()))
+            hpg = _bt_pages(bt, ws, next(x for x in sp if _bt_chars(bt, ws, x) is not None)) if hp else {}
             for u, r in latest.items():
                 if u not in m:
                     continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
                 if not r["value"]:
                     continue                       # 最新有效裁定是空字（无法识别／图形／破损）：没有要落的字，不比
                 cmp_n += 1
+                if u in hu or hpg.get(u) in hp:    # 停落名单上的格：人裁字≠书文字不等于书文错，但书线看不到＝要有卡或已核
+                    held_cmp += 1
+                    if not _match(norm, m[u], r):
+                        reviewed = held_rev.get((key, u))
+                        if reviewed and str(r["ts"]) <= reviewed:
+                            held_reviewed_n += 1
+                        elif u in carded:
+                            held_card += 1
+                        else:
+                            held_n += 1
+                            held_by_vol[key.zfill(2)] += 1
+                    elif not norm.same(m[u], r["value"]):
+                        held_carved += 1           # 只等于刻形字、不等于文意字：不告警，另列
                 sb = str(r.get("sb") or "")
                 is_anon = r.get("src") == "td" and (sb.startswith("anon") or sb.startswith("member:")) and sb not in owners
                 anon_n += is_anon
@@ -549,6 +634,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     pending_n += 1                 # 人裁比快照新（不到 2 小时）：还没来得及落，单列，不算漏落（12-28 殿本 8 格 04:30Z 票、04:48Z 快照）
                 elif not _match(norm, m[u], r):
                     diff_n += 1
+                    waiting_user += u in hold_u.get(key, ())        # 暂缓批的格：书文偏离的是排除批之后的真人裁，等用户答，不当新问题
                     if TVL_DUMP is not None:
                         TVL_DUMP.append((ws, key, u, m[u], r["value"], r.get("raw"), r["ts"], r.get("src"), str(r.get("sb") or "")[:6], r.get("consumed")))
                     by_vol[key.zfill(2)] += 1
@@ -558,10 +644,15 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "waiting_user_hold_batch_cells": waiting_user, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
+        emit("held_human_diff", held_n, "cells",
+             dim={"ws": ws, "on_open_card_cells": held_card, "reviewed_cells": held_reviewed_n, "carved_form_only_cells": held_carved,
+                  "top_vols": dict(held_by_vol.most_common(5)),
+                  "note": "停落名单上的格，最新人裁字（有文意栏且同属混用字组时取文意栏）≠书文字：不等于书文错；没开卡、书线也没登记「已核」的才计数"},
+             n=held_cmp, total=held_cmp, warn=0, query="停落名单格 × 最新有效人裁 × book-text 现字；已核登记见 停落已核.tsv（那格又有更新裁定就重报）")
         # 标已落（consumed=1）而书文≠最新人裁：根因多是手改书文不留裁定事件（12-28 殿本 02 u21152）；GM2 land_gate 12-31 起强制拦，到时读回应降到 0
         emit("consumed_but_differs", consumed_diff, "cells", dim={"ws": ws, "of_diff_cells": diff_n}, n=cmp_n, total=cmp_n, warn=0,
              query="最新人裁行已标 consumed 而 book-text 现字≠它（含归一表、刻形字、待落与开卡格已剔除）")

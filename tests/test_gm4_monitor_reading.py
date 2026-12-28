@@ -157,3 +157,45 @@ def test_write_registry_gate_reports_zero_and_nonzero(monkeypatch, capsys):
     m.write_registry_gate()
     out = _out(capsys)
     assert any("BOOKS_UNREGISTERED" in o["tag"] and o["value"] == 0 for o in out)
+def test_held_human_diff(monkeypatch, capsys):
+    g = _load()
+    _norm(monkeypatch, {"删": "刪"})
+    # u1 有文意栏＝书文（一致）；u2 裁定字≠书文，没卡；u3 同 u2 但有开卡；u4 同 u2 但已核；u5 不在停落名单
+    td = [{"u": u, "value": "巳", "ts": "2026-09-06T00:00:00Z", "consumed": 1, "sb": "x", "extra": {"reading": rd}}
+          for u, rd in ((1, "已"), (2, "己"), (3, "己"), (4, "己"), (5, "己"))]
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    _CARDS[:] = [{"u": 3}]
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {u: "已" for u in range(1, 6)})
+    monkeypatch.setattr(g, "_bt_pages", lambda bt, ws, vol: {})
+    monkeypatch.setattr(g, "_held_lists", lambda ws: {"1": ({1, 2, 3, 4}, set())})
+    monkeypatch.setattr(g, "_held_reviewed", lambda ws: {("1", 4): "2026-12-01T00:00:00Z"})
+    g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
+    _CARDS[:] = []
+    row = [r for r in _out(capsys) if r["tag"].endswith("HELD_HUMAN_DIFF_N")][0]
+    assert row["value"] == 1                       # 只有 u2
+    assert row["detail"]["on_open_card_cells"] == 1 and row["detail"]["reviewed_cells"] == 1
+
+
+def test_hold_batch_excluded_from_latest(monkeypatch, capsys):
+    g = _load()
+    _norm(monkeypatch, {"删": "刪"})
+    seen = []
+
+    def q(sql):
+        seen.append(sql)
+        if "from pending_live" in sql:
+            return []
+        if sql.startswith("select distinct book"):
+            return [{"book": "01"}]
+        if "from events" in sql:
+            return []
+        if "batch in (" in sql:
+            return [{"u": 1}]
+        return [{"u": 1, "value": "甲", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": None}]
+    monkeypatch.setattr(g, "q", q)
+    monkeypatch.setattr(g, "_hold_batches", lambda ws: {"HB"})
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "乙"})
+    g.text_vs_latest_human("/nonexistent", ["w"])
+    assert any("batch<>'HB'" in s for s in seen)
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1 and row["detail"]["waiting_user_hold_batch_cells"] == 1
