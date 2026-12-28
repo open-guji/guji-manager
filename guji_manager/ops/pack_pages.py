@@ -63,7 +63,7 @@ def known_pages_with_text(known: set[str], book_text: str | None = None) -> set[
             n = pg.get("page") if isinstance(pg, dict) else None
             if n is None or int(n) not in pages:
                 continue
-            if any(x.get("c") not in (None, "", "□") and x.get("fig") is None and x.get("unk") is None
+            if any(x.get("c") not in (None, "", "□") and x.get("fig") is None
                    for c in pg.get("columns", []) for x in c.get("cells", [])):
                 out.add(f"{b}:{v}:{int(n)}")
     return out

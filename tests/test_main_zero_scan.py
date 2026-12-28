@@ -24,3 +24,10 @@ def test_classify_new_known_stale():
     assert [r[:3] for r in new] == [("b", "07", "9")]
     assert [r[:3] for r in ok] == [("b", "024", "154")]
     assert [r[:3] for r in stale] == [("b", "05", "2")]
+
+
+def test_book_text_real_char_with_unk_mark_counts_as_text():
+    """书文里「真字＋unk 无法识别」的格是有字（史記 02 197:6:5b 𨸔），不能当没字。"""
+    from guji_manager.ops import main_zero_scan as M
+    import inspect
+    assert 'x.get("unk")' not in inspect.getsource(M.real_text_pages)

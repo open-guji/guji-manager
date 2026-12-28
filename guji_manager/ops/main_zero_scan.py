@@ -31,7 +31,7 @@ def real_text_pages(book_text: str, ws: str, vol: str, pages: set[int]) -> set[i
             n = pg.get("page") if isinstance(pg, dict) else None
             if n is None or int(n) not in pages:
                 continue
-            if any(x.get("c") not in (None, "", "□") and x.get("fig") is None and x.get("unk") is None
+            if any(x.get("c") not in (None, "", "□") and x.get("fig") is None
                    for c in pg.get("columns", []) if int(c.get("col") or 0) < 100000 for x in c.get("cells", [])):
                 out.add(int(n))      # 表格列（col≥100000，史記 09–14、汉书 05–11 等表册）不在定字层里，不算「书文有字」
         return out
