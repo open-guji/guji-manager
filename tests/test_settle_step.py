@@ -46,9 +46,12 @@ def test_dry_run_does_not_write():
     assert all("--apply" not in c for c in calls)
 
 
-def test_window_skips_not_fails():
-    run, _ = fake(R, apply_rc=1, apply_msg="✗ 现在是 殿本 写库窗口")
+def test_write_lock_busy_skips_not_fails():
+    """写库锁被占（cli_db 守卫退出码 75＝临时失败）：本轮跳过、下轮补；别的非 0 才算失败。"""
+    run, _ = fake(R, apply_rc=75, apply_msg="✗ 写库锁：锁定（持锁：ZM）")
     assert S.settle_one(Path("."), runner=run)[0] == "skip"
+    run, _ = fake(R, apply_rc=1, apply_msg="✗ 书性质表读不到")
+    assert S.settle_one(Path("."), runner=run)[0] == "fail"
 
 
 def test_parity_mismatch_and_leftover_fail():
