@@ -310,6 +310,7 @@ def _waive_log_to_tmp(monkeypatch, tmp_path_factory):
     没设工作区时，这一次写日志临时指到临时目录，写完恢复；设了的照旧。"""
     import os
     from guji_manager import waive
+    monkeypatch.setattr(waive, "WAIVE_LOG_ONLINE", False)      # 测试里的放行不写中心库
     orig = waive._log
 
     def safe(gate, g):
