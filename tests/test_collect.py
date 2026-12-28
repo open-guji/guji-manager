@@ -1438,6 +1438,11 @@ def test_ref_state_and_page_untrusted(monkeypatch):
     run(rec, man)
     assert [C._page_untrusted("B", ent, "1", p) for p in (1, 2, 3, 4)] == [False, True, True, True]    # 1 页信；2 页低；3 页底本 cB 不在 corp；4 页不在包里
     assert C._page_untrusted("B", {"packs": {"1": {"label": "L", "sig": "s"}}}, "1", 1) is True        # 登记没记接受的底本集合：从严
+    # 待盲看等 hold 标：书级或册级带标一律从严，去标才认（不按书名写死）
+    assert C._page_untrusted("B", {**ent, "hold": "待盲看"}, "1", 1) is True
+    assert C._page_untrusted("B", {"packs": {"1": {**ent["packs"]["1"], "hold": "待盲看"}}}, "1", 1) is True
+    assert C._page_untrusted("B", {"hold": "待盲看"}, "1", 1) is True                                   # 没记 packs 的书也认 hold
+    assert C._page_untrusted("B", ent, "1", 1) is False
     assert run({**rec, "digests": None, "manager_version": "0.8.200"}, man)[0] == "old"
     assert run({**rec, "digests": None}, man)[0] == "strict"                                          # 0.8.206 起新标的没摘要
     assert run(rec, {"ref_cover": {**man["ref_cover"], "digests": {**dg, "align_ref": "x"}}})[0] == "strict"
