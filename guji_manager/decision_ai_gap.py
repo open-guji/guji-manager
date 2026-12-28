@@ -292,6 +292,11 @@ def is_real_human(r: dict) -> bool:
     return real or any(a in src for a in anon_ids()) and by != "model"
 
 
+#: cv ``U_BIND_ANON_ALLOW``（CV0 12-02）：按 u 钉的 anon 白名单，与 majority_gold.source_class 同口径算用户本人。
+#: 定义放在这里（human_prov 从这里取），免得 decision_ai_gap ↔ human_prov 互相导入成环（dev 8f719afa 的搬定义部分）。
+ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
+
+
 def human_tier(r: dict) -> str:
     """人裁行的来源三档（总管 12-22）：本人＝用户本人账号；模型＝明确是模型／脚本写的（model、claude-*、anon:<线名>、歲暫歸一批、各线脚本名）；
     不明＝旧通道通用名 user、local-dev@127.0.0.1 等（没有别的证据前一律按人裁，不降级、不许 AI 盖）。"""
