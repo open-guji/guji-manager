@@ -166,3 +166,13 @@ def test_no_table_is_untouched():
     new, _ = book()
     want = copy.deepcopy(new)
     assert T.carry_char(old, new) == {} and new == want
+
+
+def test_break_added_when_a_heading_follows_a_new_body_column():
+    c = lambda n, t, u0: {"col": n, "cells": [{"a": f"{u0}:{n}:{i}", "u": u0 * 100 + n * 10 + i, "c": x} for i, x in enumerate(t, 1)]}      # noqa: E731
+    char = {"pages": [{"page": 1, "columns": [c(1, "表末", 1)]}, {"page": 2, "columns": [c(1, "考證", 2)]}]}
+    punct = {"punctuations": [{"mark": "#", "kind": "heading", "pos": "before", "anchor": "2:1:1"}]}
+    assert T.put_breaks(punct, char, []) == []
+    assert T.put_breaks(punct, char, ["1:1"]) == ["1:1:2"]
+    assert [p["kind"] for p in punct["punctuations"]] == ["break", "heading"] and punct["punctuations"][0]["pre_char"] == "末"
+    assert T.put_breaks(punct, char, ["1:1"]) == []
