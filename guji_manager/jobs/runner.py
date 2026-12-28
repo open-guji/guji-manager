@@ -1962,6 +1962,27 @@ class Job:
         self.judge_pulled = not ("不含 row_segment" in msg or "已关" in msg)
         self.ev(msg)
 
+    def push_stroke_moves(self) -> None:
+        """笔画归属表推中心库（见 stroke_push）：没推成、读回不一致都让单子失败；库里同名不同内容只报不覆盖。"""
+        from ..datastore.workcopy import data_dir, read_state
+        from ..land import db_only
+        from . import stroke_push as SP
+        ws = Path(self.ws)
+        data = data_dir(ws)
+        wsid = json.loads((ws / ".central.json").read_text(encoding="utf-8"))["ws"]
+        from ..char_track import _http_query as Q
+
+        def db_sha(rel: str):
+            r = Q("SELECT sha256 FROM corpus_files WHERE ws=? AND src_path=?", [wsid, rel])
+            return r[0][0] if r else None
+        st = read_state(data) or {}
+        try:
+            res = SP.run(data, self.spec["book"], db_sha, lambda rel: db_only(ws, "sync", [rel]),
+                         lambda m, level="info": self.ev(m, level=level), lambda rel: (st.get("base") or {}).get(rel))
+        except RuntimeError as e:
+            raise StageError("failed", str(e), 1) from e
+        self.db(S.add_result, self.id, self.aid, "stroke_moves", res.get("rel") or "无", data=res)
+
     def push_judge(self) -> None:
         """存包之后把本单新算的判官窗口连同取回的一起存 R2（`GUJI_JUDGE_SHARE=0` 关）。失败只记一笔，不挡单。"""
         if os.environ.get("GUJI_JUDGE_SHARE", "1") in ("0", "false", "no", "off"):
@@ -2026,6 +2047,8 @@ class Job:
                 if sp["kind"] in ("rerun", "ab"):
                     self.step("patches", self.push_patches)
                     self.step("judgepush", self.push_judge)
+                    if not _no_main_reason(sp):
+                        self.step("strokepush", self.push_stroke_moves)
                 if sp["kind"] == "rerun" and sp.get("finish") and getattr(self, "pushed", False):
                     self.step("finish", self.auto_finish)
         except StrictPinStop as e:
