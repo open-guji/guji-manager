@@ -151,11 +151,12 @@ def find_samples(admissions: list[tuple], exemplar_ids: set[str], evicted_ids: s
     """撤了这些事件后，还当样本的刻例：来路是人裁（含 human_stale，不含已 revoked）、来源事件号在 ``event_ids``（含 ``<id>~u`` 同源件）、
     还在 exemplars 里、没被撤例。``admissions`` 是 (instance_id, char, provenance, evidence) 行。纯函数，不连库。
     返回 {"retire": [{iid, char, event}], "already_out": n（来源已撤但样本里已没有／已撤例）, "not_human": n}。"""
-    base = {e[:-2] if e.endswith("~u") else e for e in event_ids} | set(event_ids)
+    from ..event_root import in_roots, with_roots
+    base = with_roots(event_ids)              # ~q／~r／~u 抄件号都当同一条（原先只认 ~u）
     retire, already, not_human = [], 0, 0
     for iid, ch, prov, ev in admissions:
         eid = _event_id(ev)
-        if not eid or (eid not in base and (eid[:-2] if eid.endswith("~u") else eid) not in base):
+        if not eid or not in_roots(eid, base):
             continue
         if not _is_human(prov):
             not_human += 1
