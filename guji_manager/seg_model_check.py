@@ -402,7 +402,8 @@ def whole_columns(vol_dir: Path, page: int, gray: np.ndarray) -> list[dict] | No
             out.append({"类型": WHOLE_WEAK if weak else WHOLE, "列": "右缘外" if k == "R" else "左缘外", "框": [max(0.0, x0), top, min(float(w), x1), bot],
                         "说明": f"最外一条列线之外还有字墨 {oi[k]['rows']} 行（{oi['档']} 档）" + ("；条里有鱼尾，可能是版心" if oi[k]["tail"] else "")
                         + "。补不了钉，要改这页的列线"})
-    f_dec = vol_dir / "char_decide" / f
+    from .products_io import decide_page_dir
+    f_dec = decide_page_dir(vol_dir, None, Path(f).stem) / f      # 新旧目录名都认（GUJI-903）
     if f_dec.is_file() or (vol_dir / "cell_shrink" / f).is_file():
         from .products_io import layer_strict
         try:

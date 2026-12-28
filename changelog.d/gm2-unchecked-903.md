@@ -2,3 +2,4 @@ GUJI-903 第一刀：新增 `guji_manager/unchecked.py`（检查缺输入＝「�
 cand_gate：异体对／形近字组／文意混用组登记、ref_coord_tier.json、book_mixed_floor.json、同义异体登记读不出时记未检（unchecked.GLOBAL），宽捕获收窄；闸的保守方向不变（读不到＝只认同字／不放）。
 cand_gate.mixed_groups：ref_coord_tier.json 读不出时不再用空撤销表（会让被撤的混用字组豁免复活＝变松），整体不豁免（更严）并记未检。
 cand_gate.check_cell：异体／近形登记没读全（make_related 的 degraded）时，邻格错位闸判不了，AI 字不放、进待审（原因「未检…不放」），不再因 related 变窄而少拦。
+定字产物目录统一读口：17 处写死 `char_decide/` 的（seg_model_check、ai_hold、uid、ops 里 ghost_cells／head_gap_report／jiazhu_placeholder／blank_cards／lacuna_fill_plan、swap 排除名单与 pair_clf 找包、launch v01／blank_unbacked、jobs 页表闸丢票）改走 products_io.decide_dir／decide_pages／decide_page_dir／layer，旧名包（只有 seed_admit/）不再静默当空；殿本 21 册旧包实测：排除名单 0→40 格、ghost／列首缺字扫 0→226 页，新名包（宋书 25）前后不变。加测试 test_no_hardcoded_char_decide_dir 防再写死。

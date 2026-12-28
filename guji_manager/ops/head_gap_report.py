@@ -59,11 +59,11 @@ def head_gap_line(r: dict, limit: int = 8) -> str:
 
 
 def pack_char_doc(products: Path, book: str) -> dict | None:
-    """候选包（还没有书文的册）的字序：``<包根>/<册>/char_decide/p*.json`` 逐页逐列取字，没放行的格按 □（书文里就会是 □）。
+    """候选包（还没有书文的册）的字序：包里定字产物 p*.json（新旧目录名都认） 逐页逐列取字，没放行的格按 □（书文里就会是 □）。
     没有 char_decide 返回 None（调用方印「未核（无书文、候选包也没有 char_decide）」）。"""
-    d = Path(products) / book / "char_decide"
+    from ..products_io import decide_pages
     pages = []
-    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+    for f in decide_pages(products, book):      # 新旧目录名都认（GUJI-903）
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
             r = raw.get("char_decide") or raw

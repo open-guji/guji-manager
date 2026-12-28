@@ -17,8 +17,8 @@ _BLANK = ("", "□", "〓")
 
 
 def _pages(products, vol):
-    d = Path(products) / vol / "char_decide"
-    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+    from ..products_io import decide_pages
+    for f in decide_pages(products, vol):      # 新旧目录名都认（GUJI-903）
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):

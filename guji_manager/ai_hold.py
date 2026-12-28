@@ -831,9 +831,10 @@ def _final_stream(d, pg: int, fallback: dict) -> dict:
     """包里 char_decide 的放行字流 {格 id: 字}（平移判的是放行字相对整理本错开；读不到就退回机器首选流）。"""
     import json as _json
     try:
-        raw = _json.loads((Path(d) / "char_decide" / f"p{pg:04d}.json").read_text(encoding="utf-8"))
+        from .products_io import decide_page_dir, layer as _layer
+        raw = _json.loads((decide_page_dir(d, None, f"p{pg:04d}") / f"p{pg:04d}.json").read_text(encoding="utf-8"))
         out = {}
-        for c in (raw.get("char_decide") or raw).get("columns") or []:
+        for c in (_layer(raw) or {}).get("columns") or []:
             for ch in c.get("chars") or []:
                 v = ch.get("char")
                 if ch.get("id") and isinstance(v, str) and len(v) == 1:

@@ -49,12 +49,12 @@ def _decisions(ws, vol, us):
 def _pack_cell_records(pack_vol_dir, pages):
     """取命中页的 char_decide 原始格记录：{(页, '列:行'): rec}，给 `pair_clf_gate.unaccepted` 用。"""
     out = {}
-    pd = Path(pack_vol_dir) / "char_decide"
+    from ..products_io import decide_page_dir, layer as _layer
     for pg in pages:
-        f = pd / f"p{pg:04d}.json"
+        f = decide_page_dir(pack_vol_dir, None, f"p{pg:04d}") / f"p{pg:04d}.json"
         if not f.exists():
             continue
-        for c in (json.load(open(f, encoding="utf-8")).get("char_decide") or {}).get("columns") or []:
+        for c in (_layer(json.load(open(f, encoding="utf-8"))) or {}).get("columns") or []:
             for x in c.get("chars") or []:
                 parts = str(x.get("id") or "").split(":", 2)
                 if len(parts) == 3:

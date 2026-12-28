@@ -271,11 +271,12 @@ def cmd_clean_alias(a) -> None:
 
 
 def _pack_chars(root: Path, book: str, page: int) -> dict:
-    """包里这页每格的字：{页:列:格 → 字}，读 <root>/<册>/char_decide/pNNNN.json。"""
+    """包里这页每格的字：{页:列:格 → 字}，读包里这页的定字产物（新旧目录名都认）。"""
     for d in (root / book, root / book.lstrip("0"), root):
-        f = d / "char_decide" / f"p{page:04d}.json"
+        from ..products_io import decide_page_dir, layer as _layer
+        f = decide_page_dir(d, None, f"p{page:04d}") / f"p{page:04d}.json"      # 新旧目录名都认
         if f.exists():
-            j = json.loads(f.read_text(encoding="utf-8"))["char_decide"]
+            j = _layer(json.loads(f.read_text(encoding="utf-8")))
             return {ch["id"].split(":", 1)[1]: ch.get("char") for col in j["columns"] for ch in col.get("chars", [])}
     sys.exit(f"✗ 包里没有第 {page} 页的 char_decide（--products 给产物根）")
 

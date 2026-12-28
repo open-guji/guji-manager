@@ -22,11 +22,9 @@ _NOT_TEXT = set("□〓▣ 　")
 def load_excluded(products: Path) -> dict[str, str]:
     """{格号 页:列:序（不带册前缀）: 规则}：新包里被 pipeline 排除名单排掉（admit=False、doubts 含 excluded、evidence.excluded 以 pipeline 开头）的格。
     按格号对旧书文，不比坐标：包里的页坐标和书文 cord 不是同一坐标系（包是切分原图坐标，cord 是导出后的），但格号编法一致。"""
-    cd = Path(products) / "char_decide"
-    if not cd.is_dir():
-        return {}
+    from ..products_io import decide_pages
     out: dict[str, str] = {}
-    for f in sorted(cd.glob("p*.json")):
+    for f in decide_pages(products):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):

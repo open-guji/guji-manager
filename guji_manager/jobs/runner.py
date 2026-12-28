@@ -34,6 +34,7 @@ from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
 from .._cv import jobs_store as S
 from .notify import notify_submitters
+from ..products_io import decide_dir as _decide_dir
 
 SEED = Path(os.environ.get("GUJI_JOBS_SEED", "/opt/guji-cv-seed"))
 VENV = Path(os.environ.get("GUJI_JOBS_VENV", "/opt/guji-venv"))
@@ -1186,7 +1187,7 @@ class Job:
             r = subprocess.run([str(VENV / "bin" / "python"), "-c", HB.REVGATE_PROBE], capture_output=True, text=True,
                                env=self.env(), cwd=str(self.dir), timeout=120)
             mode = HB.mode_from_probe(r.stdout) if r.returncode == 0 else None
-            gd = HB.revgate_dropped(mode, Path(prod) / self.spec["book"] / "char_decide", Path(fb) / "events", self.spec["book"])
+            gd = HB.revgate_dropped(mode, _decide_dir(prod, self.spec["book"]), Path(fb) / "events", self.spec["book"])
             if mode == "stamped":
                 self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data={"unknown": True})
                 self.ev("页表闸丢人裁条数：未知。目标 cv 有补锚但没有丢弃清单（_revgate_dropped.json），按原件数会把已补锚的也算丢；"

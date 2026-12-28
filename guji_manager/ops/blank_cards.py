@@ -26,8 +26,8 @@ def pack_info(products: str | Path | None, vol: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     if not products:
         return out
-    d = Path(products) / vol / "char_decide"
-    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+    from ..products_io import decide_pages
+    for f in decide_pages(products, vol):      # 新旧目录名都认（GUJI-903）
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):

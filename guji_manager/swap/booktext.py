@@ -941,9 +941,10 @@ def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
         return None
     out: dict[str, str] = {}
     try:
-        for f in sorted((pd / "char_decide").glob("p*.json")):
+        from ..products_io import decide_pages, layer as _layer
+        for f in decide_pages(pd):
             raw = json.loads(f.read_text(encoding="utf-8"))
-            for c in (raw.get("char_decide") or raw).get("columns") or []:
+            for c in (_layer(raw) or {}).get("columns") or []:
                 for ch in c.get("chars") or []:
                     i, v = str(ch.get("id") or ""), ch.get("char")
                     if v and i.count(":") >= 3:
@@ -1613,7 +1614,8 @@ def pack_dir_of(ws, chapter: str) -> Path | None:
     roots.append(Path(ws) / "products")
     for root in roots:
         for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)]):
-            if (root / c / "char_decide").is_dir():
+            from ..products_io import decide_pages
+            if decide_pages(root / c):          # 新旧目录名都认
                 return root / c
     return None
 

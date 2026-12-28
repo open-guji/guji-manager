@@ -181,12 +181,13 @@ def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> di
     from guji_manager.pending_stats import load_items
     from guji_manager.u_stamp import u_map
     cards = load_items(text_id, text_id, {int(book)}, settled=True).get(f"{int(book):03d}", {}).get("cells", [])
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     cells: dict[str, tuple[str, dict, dict]] = {}          # 格号(不带册) → (文件, 整份 json, 格)
     docs: dict[str, dict] = {}
     for fp in files:
         d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
-        for col in d["char_decide"]["columns"]:
+        for col in _layer(d)["columns"]:
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
@@ -364,12 +365,13 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     import glob
     from guji_manager.basis_class import valid_class
     from guji_manager.u_stamp import u_map
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     cells: dict[str, tuple[str, dict, dict]] = {}
     docs: dict[str, dict] = {}
     for fp in files:
         d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
-        for col in d["char_decide"]["columns"]:
+        for col in _layer(d)["columns"]:
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
@@ -453,12 +455,13 @@ def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path
     防止首次落字绕过 `swap.booktext.hold_unaccepted_pair_clf` 直接写入书文。"""
     import glob
     from guji_manager.pair_clf_gate import unaccepted as unaccepted_pair_clf
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     hit: list[tuple[str, str, str]] = []
     for fp in files:
         d = json.loads(Path(fp).read_text(encoding="utf-8"))
         changed = False
-        for col in (d.get("char_decide") or {}).get("columns") or []:
+        for col in (_layer(d) or {}).get("columns") or []:
             for x in col.get("chars") or []:
                 if not x.get("admit") or not unaccepted_pair_clf(x, text_id):
                     continue
