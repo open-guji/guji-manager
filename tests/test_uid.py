@@ -1517,3 +1517,38 @@ def test_advance_stops_when_book_text_cell_uses_retired_u_with_char(fb, monkeypa
     bt2 = BT.BookTextState(path="fake", u_max=3, retired={2}, cells={1: [(1, None, "天"), (2, None, "□")]})
     with pytest.raises(BT.ReviveInRetired):         # 没有实字 → 不是这条；仍走复活检查
         uid.advance(B, FakeStore(), booktext=bt2, dry_run=True)
+
+
+def _half_scenario(monkeypatch, cut_ids):
+    """殿本 21:225 / 30:140：账里 :2（u2，有框）加 :2b（u4，没框，adopt 记的）；包切分换成 cut_ids。"""
+    bx = {f"{B}:1:1:1": [1000, 100, 40, 50], f"{B}:1:1:2": [1000, 150, 40, 100], f"{B}:1:1:3": [1000, 250, 40, 50]}
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {f"{B}:1:1:1": 1, f"{B}:1:1:2": 2, f"{B}:1:1:3": 3}, boxes=bx),
+                make_line(B, 1, "C0+p0", {f"{B}:1:1:1": 1, f"{B}:1:1:2": 2, f"{B}:1:1:2b": 4, f"{B}:1:1:3": 3},
+                          boxes=bx, lineage=[{"u": 4, "new": True}], src="adopt-book-text")])
+    cb = {"1": [1000, 100, 40, 50], "2": [1000, 150, 40, 100], "2a": [1000, 150, 40, 50], "2b": [1000, 200, 40, 50], "3": [1000, 250, 40, 50]}
+    cells = [Cell(f"{B}:1:1:{k}", (cb[k][0], cb[k][1], cb[k][0] + cb[k][2], cb[k][1] + cb[k][3]), c) for k, c in cut_ids]
+    boxes = {c.id: cb[c.id.split(":")[-1]] for c in cells}
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells, boxes))
+
+
+def test_advance_keeps_half_cell_when_pack_cell_is_whole(fb, monkeypatch):
+    """账里 :2＋:2b，包仍是整格 :2：:2b 的号带过去，不退役。"""
+    _half_scenario(monkeypatch, [("1", "天"), ("2", "卷"), ("3", "皆")])
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    led = Ledger.load(B)
+    pg = led.page(1)
+    assert pg["map"][f"{B}:1:1:2"] == 2 and pg["map"][f"{B}:1:1:2b"] == 4 and 4 not in led.retired() and not r["gone_u"]
+    assert verify(led) == []
+
+
+def test_advance_split_whole_into_halves_keeps_both_numbers(fb, monkeypatch):
+    """包拆成 :2a／:2b：原号 2 归 2a（旧框重叠），:2b 沿用账里已有的 4，不发新号、不退役。"""
+    _half_scenario(monkeypatch, [("1", "天"), ("2a", "卷"), ("2b", "數"), ("3", "皆")])
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    led = Ledger.load(B)
+    pg = led.page(1)
+    assert pg["map"][f"{B}:1:1:2a"] == 2 and pg["map"][f"{B}:1:1:2b"] == 4 and 4 not in led.retired() and not r["gone_u"]
+    assert max(pg["map"].values()) == 4 and verify(led) == []

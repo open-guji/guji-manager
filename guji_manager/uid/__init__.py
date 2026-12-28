@@ -154,6 +154,48 @@ def _carry_table_cells(last: dict | None, cut: PageCut, m: PageMatch) -> list[st
     return kept
 
 
+def have_ids(cut: PageCut) -> set[str]:
+    return {c.id for c in cut.cells}
+
+
+def _reconcile_halves(last: dict | None, cut: PageCut, m: PageMatch) -> list[str]:
+    """夹注整格／半格（a、b）对不上的收尾（12-28 殿本 21:225、30:140：书文把并成一格的夹注拆成 2a／2b，账里键还是 :2 加 :2b，包还是整格 :2）。
+    ①账里有的键这次在切分里还有，配出来的却是新号（账里的号要退）→ 把账里这个键的号还给它；
+    ②账里的半格键（…a／…b）这次切分里没有，但同一格位的整格（去掉 a／b）或另一半在切分里 → 原样带进新行，号不退。都不退役。返回动过的键。"""
+    if not last:
+        return []
+    import re as _re
+    lm = {k: int(v) for k, v in (last.get("map") or {}).items()}
+    have = {c.id for c in cut.cells}
+    gone = {int(x["u"]) for x in m.lineage if x.get("gone")}
+    fresh = {int(x["u"]) for x in m.lineage if x.get("new") or "split_from" in x}
+    done: list[str] = []
+    for k in list(m.map):                                    # ①
+        u0 = lm.get(k)
+        if u0 is not None and u0 in gone and m.map[k] in fresh and _re.search(r"[ab]$", k):
+            m.lineage[:] = [x for x in m.lineage if not (int(x["u"]) == m.map[k] and (x.get("new") or "split_from" in x))
+                            and not (int(x["u"]) == u0 and x.get("gone"))]
+            m.map[k] = u0
+            gone.discard(u0)
+            m.via["new"] = max(m.via.get("new", 0) - 1, 0)
+            m.via["gone"] = max(m.via.get("gone", 0) - 1, 0)
+            m.via["half_kept"] += 1
+            done.append(k)
+    for k, u0 in lm.items():                                 # ②
+        mm = _re.match(r"^(.*:\d+)([ab])$", k)
+        if not mm or k in have or k in m.map or u0 not in gone:
+            continue
+        base, other = mm.group(1), ("a" if mm.group(2) == "b" else "b")
+        if base in have or base + other in have:
+            m.map[k] = u0
+            m.lineage[:] = [x for x in m.lineage if not (int(x["u"]) == u0 and x.get("gone"))]
+            gone.discard(u0)
+            m.via["gone"] = max(m.via.get("gone", 0) - 1, 0)
+            m.via["half_kept"] += 1
+            done.append(k)
+    return done
+
+
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
                shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
                ruling_by_u: dict | None = None) -> dict | None:
@@ -196,7 +238,9 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
             pinned = _pin.apply(m, int(cut.page), {int(v) for v in last["map"].values()}, _pins)
     chars = {c.id: c.c for c in cut.cells if c.c}
     boxes = cut.boxes
+    kept_h = _reconcile_halves(last, cut, m)
     kept_t = _carry_table_cells(last, cut, m)       # 表格格（col≥100000）不在切分产物里：账里有就原样带过去，不记 gone
+    kept_t = kept_t + [k for k in kept_h if k not in cut.boxes and k not in have_ids(cut)]
     if kept_t:
         boxes = {**cut.boxes, **{k: (last.get("boxes") or {})[k] for k in kept_t if k in (last.get("boxes") or {})}}
         chars = {**chars, **{k: (last.get("chars") or {})[k] for k in kept_t if k in (last.get("chars") or {})}}
