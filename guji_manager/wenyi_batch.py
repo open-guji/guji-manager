@@ -617,6 +617,20 @@ def held_block(pin, row: dict) -> str | None:
     return "SKIP 已有 AI 钉"
 
 
+def ever_ruled_block(ws: str, row: dict, check=None) -> str | None:
+    """这格任何时候有过人裁或读者票就挡（不管最新一条是不是 AI 钉；AI 钉只对自己的重判让位，人裁不让）。
+    查库出错＝挡（不当没有）。``check`` 供测试替换，缺省用 cand_gate.ever_human_or_reader（按书＋册＋u）。"""
+    if row.get("u") is None or row.get("vol") is None:
+        return None
+    from . import cand_gate
+    fn = check or cand_gate.ever_human_or_reader
+    try:
+        hit = fn(ws, row["vol"], row["u"])
+    except Exception as e:  # noqa: BLE001
+        return f"SKIP 查不到这格有没有人裁（{type(e).__name__}），不写"
+    return "SKIP 这格先有过人裁／读者票" if hit else None
+
+
 def finish(a) -> int:
     from .release_write_guard import real_model_problem
     _rm = [x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()]
@@ -669,10 +683,20 @@ def finish(a) -> int:
             if vol not in _norms:
                 _norms[vol] = norm_for_write(a.workspace, vol, apply=a.apply)
             return _norms[vol]
+        _fws = getattr(a, "ws", None)
+        if not _fws:
+            try:
+                _fws = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("ws")
+            except (OSError, ValueError):
+                _fws = None
+        if a.apply and not _fws:
+            raise SystemExit("✗ finish --apply 要知道工作区 ws（--ws 或 meta.json 的 ws）：写前要查每格有没有人裁／读者票，不知道 ws 不写")
         for r in rel:
             if r["cell"] in human_any:           # 任何先后顺序下有人裁都挡（latest_human 只看最新一条，人裁在前、AI 钉在后会漏）
                 print("SKIP 有人裁", r["cell"]); continue
             _why = held_block(held.get(r["cell"]), r)
+            if not _why and _fws:
+                _why = ever_ruled_block(_fws, r)
             if _why:
                 print(_why, r["cell"]); continue
             seq += 1

@@ -257,3 +257,31 @@ def test_human_pinned_cells_reader_and_member_before_ai(monkeypatch):
     ai = [_ev("confirm", "ai", "41:1:1:1", "2026-02-01", u=21, actor="model"), _ev("confirm", "ai", "41:1:1:2", "2026-02-01", u=22, actor="model")]
     nopin = _ev("confirm", None, "41:1:1:3", "2026-01-01", u=23)
     assert wenyi_batch.human_pinned_cells([rd, mb, *ai, nopin]) == {"41:1:1:1", "41:1:1:2"}
+
+def test_ever_ruled_block_human_first_then_ai_pin():
+    """人裁在前、AI 钉在后：最新一条是 AI 钉且 from_ev 指向它，held_block 放行，但 ever_ruled_block 仍挡；反过来（只有 AI 钉）不挡。"""
+    pin = _pin("ai", "evt_a")
+    assert wenyi_batch.held_block(pin, {"from_ev": "evt_a"}) is None
+    row = {"u": 5, "vol": "03", "from_ev": "evt_a"}
+    assert wenyi_batch.ever_ruled_block("ws", row, check=lambda ws, v, u: True) == "SKIP 这格先有过人裁／读者票"
+    assert wenyi_batch.ever_ruled_block("ws", row, check=lambda ws, v, u: False) is None
+    assert wenyi_batch.ever_ruled_block("ws", {"vol": "03"}, check=lambda *a: True) is None     # 没 u：不在这里判
+
+
+def test_ever_ruled_block_db_error_blocks():
+    def boom(ws, v, u):
+        raise RuntimeError("db")
+    assert "查不到" in wenyi_batch.ever_ruled_block("ws", {"u": 5, "vol": "03"}, check=boom)
+
+
+def test_ever_human_or_reader_filters_void_and_revert(monkeypatch):
+    from guji_manager import cand_gate
+    rows = [{"level": "human", "status": "void"}, {"level": "human", "batch": "revert-x"}, {"level": "ai"}]
+
+    class C:
+        def list_page(self, ws, book=None, u=None, **k):
+            return rows, None
+    monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
+    assert cand_gate.ever_human_or_reader("ws", "03", 5) is False
+    rows.append({"level": "reader", "status": "ok"})
+    assert cand_gate.ever_human_or_reader("ws", "03", 5) is True
