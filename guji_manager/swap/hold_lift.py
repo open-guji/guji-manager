@@ -43,8 +43,8 @@ def _manager_ver() -> str:
 
 def _cv_ver() -> str:
     try:
-        import open_guji_cv
-        return str(getattr(open_guji_cv, "__version__", "") or "")
+        from importlib.metadata import version      # 不直接 import cv（走门面的守卫）；包名 open-guji-cv
+        return str(version("open-guji-cv") or "")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -134,9 +134,8 @@ def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, 
     # 2
     if not na:
         try:
-            from open_guji_cv.clustering import exclusion_lift as _x
-            if not hasattr(_x, "register_provider"):
-                raise ImportError("没有 register_provider")
+            from .. import _cv
+            _cv.register_exclusion_lift_provider        # 门面登记的名字：cv 里没有该模块时取不到，抛 ImportError／AttributeError
             need = _ver(cfg.get("min_cv"))
             if not need:
                 miss.append("②min_cv 还没定（等 gm3/exclusion-lift 合进 cv 并出版本后填进 config/hold_lift.json）：按缺处理，不当不限")
