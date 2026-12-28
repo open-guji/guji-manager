@@ -1255,8 +1255,8 @@ def _is_member_row(r: dict) -> bool:
 
 def _is_user_own_row(r: dict) -> bool:
     """换包无字保护要不要认这条裁定：取「本人＋内部写入者」（answerer.is_own_or_internal；GM3＋GM4 12-28）。关卡『两次认不出』只取本人，用 answerer.is_own。"""
-    from ..answerer import is_own_or_internal
-    return is_own_or_internal(r)
+    from ..answerer import is_protected
+    return is_protected(r)
 
 
 def load_human(book: str) -> dict[str, str] | None:
