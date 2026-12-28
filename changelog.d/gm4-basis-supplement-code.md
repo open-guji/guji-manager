@@ -1,0 +1,1 @@
+补依据命令（basis-supplement）写的事件：basis 改写 ai_basis.json 登记过的代码（文意→wenyi、整理本同字→ref_same…），中文说明放 basis_note；gm4_monitor 每日档新增 GM4W.AI_BASIS_UNREGISTERED（各书近 24h 按新规则会被拒的 AI 写入条数）与 AI_BASIS_DAYS_TO_ENFORCE（距自动转拦天数），供 scada 看到期前各线还剩多少。

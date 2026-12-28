@@ -32,6 +32,12 @@ _CLS_CHANNEL = {BC.WENYI: ("wenyi", True), BC.FIXED: ("fixed_form", True), BC.RE
                 BC.MACHINE_SAME: ("machine_top", False), BC.MEASURE: ("glyph_lib", False)}
 
 
+def _basis_code(cls: str) -> str:
+    """补依据事件的 basis：写 ai_basis.json 登记过的代码（旧自由文本_basis_class映射），中文说明放 basis_note（GM3 12-28 写入闸登记）。"""
+    from . import ai_basis as AB
+    return AB.table().get("旧自由文本_basis_class映射", {}).get(cls, cls)
+
+
 def _basis_prov(cls: str, ai: str, old) -> dict:
     """补依据事件的 payload.prov（GM3 12-27）：通道按 basis_class 映射，全部 backfill（事后补记，blind 一律 null）；
     原事件的候选字取原载荷，取不到就不写。用户定口径记 human＋who=owner＋backfill，不编批准消息号。"""
@@ -421,7 +427,7 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
     # by 写明是补依据命令、谁补的；channel=script
     who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
     prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
-    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": f"{expl}（出处：{src}）", "supplement_of": old.id,
+    pl = {**op, **landed_only, **prov, "source": "basis_supplement", "basis_class": cls, "basis": _basis_code(cls), "basis_note": f"{expl}（出处：{src}）", "supplement_of": old.id,
           "note": f"补依据（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
     pl["prov"] = _basis_prov(cls, ai, old)
     if ref:
