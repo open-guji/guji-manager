@@ -135,3 +135,69 @@ def test_cand_scores_must_be_complete_and_numeric():
     assert "不符" in A.basis_problem({**base, "cand_scores": {"後": 0.9, "后": 0.895}})         # 完整了：按分差判出同义异体，自报无异字不符
     ok = _p(shape="後", basis="ref_same", ref="後", cand="後", cand_scores={"後": 0.9}, pair_kind="无异字")
     assert A.basis_problem(ok) is None
+
+
+def test_book_level_mixed_group_ts_for_dianben():
+    """殿本 士/土 是书级混用字组（cv wenyi.json layer=book，用户 12-24）：之前 pair_kind 只查全局组，把它判成形近异义放行（ZM 反证）。"""
+    assert A.pair_kind("土", "士", "96mid1ogzk") == "混用"          # 殿本 ws id（经 WENYI_BOOK_NAMES 换书名）
+    assert A.pair_kind("土", "士", "殿本") == "混用"
+    assert A.pair_kind("土", "士") == "混用"                          # 没传书：从严，任何书的书级组都算
+    assert A.pair_kind("土", "士", "988g89tszv") != "混用"            # 汉书：书级组不适用
+    assert A.relevant_cands("土", "土士", {"土": 0.9, "士": 0.1}, "96mid1ogzk") == "士"      # 混用候选不论分数
+    p = _p(shape="土", basis="ref_same", ref="土", cand="土士", cand_scores={"土": 0.9, "士": 0.1}, ws="96mid1ogzk", pair_kind="形近异义")
+    assert "不符" in A.basis_problem(p) and "混用" in A.basis_problem({**p, "pair_kind": "混用"})
+
+
+def test_glyph_wenyi_mixed_group_book_from_ws_not_volume():
+    """GM4 12-28：glyph_wenyi_problem 原读 p["book"]（常是册号），殿本士土只带 ws／book_id 时放过。统一用 cand_gate.payload_book（册号不算书；取不到从严）。"""
+    from guji_manager import cand_gate as CG
+    from guji_manager.release_write_guard import glyph_wenyi_problem
+    assert CG.payload_book({"book": "03"}) is None and CG.payload_book({"book": "03", "ws": "96mid1ogzk"}) == "96mid1ogzk"
+    assert CG.payload_book({"book_id": "96mid1ogzk"}) == "96mid1ogzk" and CG.payload_book({"book": "殿本"}) == "殿本"
+    base = dict(basis="glyph_wenyi", shape="土", cand="土士", ref="土", machine="土", level="ai", v="confirm")
+    w = {"ctx": {"L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列張"}, "wenyi": {"char": "土", "conf": "high"}}
+    for extra in ({"ws": "96mid1ogzk"}, {"book_id": "96mid1ogzk"}, {"book": "03", "ws": "96mid1ogzk"}, {"book": "殿本"}, {}):   # 带书或不带书（从严）都拦
+        why = glyph_wenyi_problem({**base, **w, **extra})
+        assert why and "混用字组" in why, (extra, why)
+    why = glyph_wenyi_problem({**base, **w, "ws": "988g89tszv"})                  # 汉书：书级组不适用，不因士土挡
+    assert not why or "混用字组" not in why
+
+
+def test_partial_groups_not_released_by_ref_same():
+    """总管/GM4 12-28：partial 组（全局未末；全唐文日曰按书覆盖成 partial）刻形只有一点区分度，ref_same／machine_same 不放；殿本士土（书级混用）也不放。"""
+    from guji_manager import ai_basis as A
+    for ws, a, b in (("995ejelvk0", "日", "曰"), ("995ejelvk0", "曰", "日"), ("988g89tszv", "未", "末"), ("96mid1ogzk", "士", "土"), ("995ejelvk0", "未", "末")):
+        sc = {a: 0.9, b: 0.5}                                  # 候选分数远低于决定字也算（混用／部分混用不看分数）
+        cs = A.relevant_cands(a, b, sc, ws)
+        assert b in cs, (a, b)
+        assert A.pair_kind(a, cs, ws) in ("混用", "部分混用"), (ws, a, b)
+        p = {"basis": "ref_same", "shape": a, "ref": a, "cand": b, "cand_scores": sc, "ws": ws, "pair_kind": "形近异义", "level": "ai", "v": "confirm"}
+        assert A.basis_problem(p), (ws, a, b)
+    # 汉书日曰仍是全局混用；非混用的形近异义不受影响
+    assert A.pair_kind("日", "曰", "988g89tszv") == "混用"
+
+
+def test_old_cv_registry_without_book_groups_still_strict(tmp_path, monkeypatch):
+    """GM4 12-28：旧版 cv 登记没有 layer=book 组时，殿本士土不能悄悄放过——manager 自带保底表（config/book_mixed_floor.json）并入。
+    本测试自带固定的旧版登记样例，不依赖本机 cv 版本。"""
+    import json
+    from guji_manager import _cv, cand_gate as CG, ai_basis as A
+    d = tmp_path / "config" / "near_groups"; d.mkdir(parents=True)
+    (d / "wenyi.json").write_text(json.dumps({"groups": {"jys": {"chars": ["己", "已", "巳"], "wenyi_kind": "mixed", "layer": "global"},
+                                                         "wm": {"chars": ["未", "末"], "wenyi_kind": "partial", "layer": "global"}},
+                                              "overrides": [{"book": "全唐文", "group": "ry", "wenyi_kind": "partial"}]}), encoding="utf-8")
+    monkeypatch.setattr(_cv.near_registry_mod, "REPO", tmp_path, raising=False)
+    monkeypatch.setattr(CG, "_MIXED_GROUPS", None); monkeypatch.setattr(CG, "_MIXED_OVERRIDES", []); monkeypatch.setattr(CG, "_BOOK_MIXED", [])
+    try:
+        assert any({"士", "土"} <= g for g in CG.mixed_groups("殿本"))
+        assert A.pair_kind("土", "士", "殿本") == "混用"
+        assert A.pair_kind("土", "士", None) == "混用"
+        assert not any({"士", "土"} <= g for g in CG.mixed_groups("汉书"))        # 书级组只对殿本
+    finally:
+        CG._MIXED_GROUPS = None                                                    # 让后面的测试重读真登记
+
+
+def test_book_floor_groups_found_in_current_cv_registry():
+    """保底表里的书级组必须在当前 cv 登记里找得到（cv 仍是真源，保底表只补不删）；找不到＝cv 太旧或登记被改，红灯提醒。"""
+    from guji_manager import cand_gate as CG
+    assert CG.book_floor_missing() == [], f"保底表有组在 cv 登记里找不到：{CG.book_floor_missing()}（升 cv 或核对登记）"

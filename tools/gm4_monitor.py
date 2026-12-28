@@ -211,9 +211,15 @@ def ai_basis_remaining(hours=24):
     for ws in WS_ALL:
         rows = q(f"select id, batch, value, submitted_by, extra from text_decision where ws='{ws}' and level='ai' and kind='confirm' and ts>='{since}'")
         bad, miss_sc, by = 0, 0, collections.Counter()
+        parsed = []
         for r in rows:
             e = r["extra"]
-            e = json.loads(e) if isinstance(e, str) else (e or {})
+            parsed.append((r, json.loads(e) if isinstance(e, str) else (e or {})))
+        # 补依据是追加新行、原行不改（保留历史）：已被补写件 supplement_of 指到的原事件不再计缺口（补写件自己照常核）。补写总在原事件之后，窗口内成对出现
+        superseded = {e.get("supplement_of") for _r, e in parsed if e.get("supplement_of")}
+        for r, e in parsed:
+            if r["id"] in superseded:
+                continue
             p = {"level": "ai", "v": "confirm", "shape": r["value"],
                  **{k: e[k] for k in ("basis", "ref", "machine", "lib1", "basis_note", "no_cand_ok", "basis_class", "pair_kind", "cand", "cand_scores", "revert_of", "revert_reason", "note") if k in e}}
             why = AB.basis_problem(p)

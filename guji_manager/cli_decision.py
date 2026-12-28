@@ -25,7 +25,7 @@ from .decisions_client import DecisionsClient
 
 def add_parser(sub):
     p = sub.add_parser("decision", help="文本决定 text_decision：列、数、待落地、标记已落地、写一条（薄封装 Worker /v1/decision/*）")
-    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "follow", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor", "text-audit"])
+    p.add_argument("action", choices=["list", "count", "to-land", "consumed", "submit", "pull", "push", "from-events", "follow", "consumed-sweep", "consumed-audit", "ai-gap", "exclusions", "from-artifact", "reanchor", "text-audit", "land-gate-daily"])
     p.add_argument("args", nargs="*", help="list/count：<ws>；to-land：<ws> <book>；consumed：<ws> <ver> <id…>；submit：<ws> <book>")
     p.add_argument("--branch", default="main")
     p.add_argument("--expect", type=int, help="from-artifact：点选页导出的点选条数，表行数对不上就拒写（防点了没写）")
@@ -131,6 +131,10 @@ def cmd_decision(args) -> int:
     a = args.args
     if args.action == "exclusions":
         return _exclusions(args, a[0])
+    if args.action == "land-gate-daily":       # land-gate-daily <UTC 日期> [book-text 克隆]：各入口当天记录几趟、书文仓当天几个改字提交
+        from . import land_gate_daily as LG
+        print(json.dumps(LG.daily(a[0], a[1] if len(a) > 1 else None), ensure_ascii=False, indent=1))
+        return 0
     if args.action == "text-audit":
         return _text_audit(args, dc, a)
     if args.action == "list":

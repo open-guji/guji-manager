@@ -121,8 +121,8 @@ def supplement_code(basis_class: str) -> str:
     return table()["补依据_basis_class映射"][basis_class]
 
 
-PAIR_KINDS = ("形近异义", "同义异体", "通假", "混用", "无异字", "其他")
-_RANK = ("混用", "同义异体", "通假", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
+PAIR_KINDS = ("形近异义", "同义异体", "通假", "混用", "部分混用", "无异字", "其他")
+_RANK = ("混用", "部分混用", "同义异体", "通假", "其他", "形近异义", "无异字")      # 一格有多个异字时取最差的
 
 
 @lru_cache(maxsize=1)
@@ -137,16 +137,41 @@ def _registry_pairs() -> frozenset:
     return frozenset(out)
 
 
+def _is_mixed(a: str, b: str, book=None) -> bool:
+    """混用字组（只按文意）：全局组＋**书级组**（cv wenyi.json layer=book，如殿本士土）。书传了就按这本书；没传（载荷没带 ws／book_id）从严——
+    任何书的书级组都算（宁拦不放）。之前只调 near_pairs._mixed，它不带书，书级组全漏（GM3 12-28，ZM 反证士土）。"""
+    import importlib
+    cg = importlib.import_module("guji_manager.cand_gate")
+    try:
+        if cg.keep_existing_exempt(a, b, book=book):
+            return True
+        if not book:
+            cg.mixed_groups(None)                     # 确保登记表已读入
+            fa, fb = cg._fold(a), cg._fold(b)
+            return any(fa in g and fb in g for _bn, g in (cg._BOOK_MIXED or []))
+    except Exception:  # noqa: BLE001  登记表读不到：按混用（从严）
+        return True
+    return False
+
+
+def _is_partial(a: str, b: str, book=None) -> bool:
+    """部分混用字组（未末；全唐文日曰）：刻形只有一点区分度，ref_same／machine_same 不能放，走字组模型＋文意通道。"""
+    import importlib
+    try:
+        return importlib.import_module("guji_manager.cand_gate").partial_pair(a, b, book)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 CAND_DELTA = 0.01      # 候选分数与决定字分数相差在此以内才算「有竞争」（GM2 12-28 回放：前 4 全算过拦 12–13%；δ=0.01 约 1–3%）
 
 
-def relevant_cands(shape: str, cand, scores: dict | None = None) -> str:
+def relevant_cands(shape: str, cand, scores: dict | None = None, book=None) -> str:
     """候选里哪些异字算「有竞争」：要有 ``cand_scores``（{字:分数}），分数 ≥ 决定字分数−δ 才算；没有分数一律不算（调用方另行处理「缺分数」，
     不用前 N 位兜底：GM2 回放前 2 位多拦 6–8%、测不出收益）。只给 ref_same／machine_same 的 pair_kind 用；整理本字、机器首选不走这里。
     （补 □ 的候选异体拦 12-28 撤回：数据上只见代价不见收益，GM2 回放脉经多拦 21 格全对。）"""
     cand = cand if isinstance(cand, str) else "".join(cand or "")
-    from .near_pairs import _mixed
-    mixed = "".join(c for c in cand if c != shape and _one(c) and _mixed(frozenset((shape, c))))   # 混用字组（己已巳、日曰…）只按文意：不论分数都算，ref_same 不能放
+    mixed = "".join(c for c in cand if c != shape and _one(c) and (_is_mixed(shape, c, book) or _is_partial(shape, c, book)))   # 混用字组（己已巳、日曰…）与部分混用字组（未末、全唐文日曰）：不论分数都算，ref_same 不能放
     if isinstance(scores, dict) and shape in scores:
         try:
             t = float(scores[shape]) - CAND_DELTA
@@ -156,14 +181,14 @@ def relevant_cands(shape: str, cand, scores: dict | None = None) -> str:
     return mixed
 
 
-def pair_kind(shape: str, cands) -> str:
+def pair_kind(shape: str, cands, book=None) -> str:
     """放行字 shape 对其余候选字（cands：字符串或可迭代，含整理本字／机器首选）的字对类型：写入端算、闸按登记表复算。
     混用＝混用字组（只按文意）；同义异体＝与异体闸同一判定 ``ai_hold.registered_variant(include_tongjia=False)``（cv 异体关系、登记表 variant、简繁、
     cv 五对，GM2 12-28：只查 class=same 漏了 補𥙷、後后、還还、體体、熱热 等 19 格）；通假＝通假／异义表（被彼、薑姜…，不是同义异体，也**不放**：
     按规矩留待审）；形近异义＝登记表里有或易混；其余有异字＝其他；没有异字＝无异字。"""
     import importlib        # 晚绑定：ai_hold 反过来 import 闸，直接 import 会成环（test_import_cycles）
     H = importlib.import_module("guji_manager.ai_hold")
-    from .near_pairs import _mixed, non_variant_pairs
+    from .near_pairs import non_variant_pairs
     others = {c for c in (cands or "") if _one(c) and c != shape}
     if not others:
         return "无异字"
@@ -171,8 +196,10 @@ def pair_kind(shape: str, cands) -> str:
     kinds = set()
     for o in others:
         pr = frozenset((shape, o))
-        if _mixed(pr):
+        if _is_mixed(shape, o, book):
             kinds.add("混用")
+        elif _is_partial(shape, o, book):
+            kinds.add("部分混用")
         elif pr in tj:
             kinds.add("通假")
         elif H.registered_variant(shape, o, include_tongjia=False):
@@ -214,13 +241,15 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     bad = scores_problem(ch, p.get("cand"), p.get("cand_scores"))
     if bad:
         return f"{code} {bad}，核不了字对竞争，不放"
-    pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores")) + str(ref or "") + str(mach or "")
+    from .cand_gate import payload_book
+    bk = payload_book(p)
+    pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores"), bk) + str(ref or "") + str(mach or "")
     try:
-        real = pair_kind(ch, pool)
+        real = pair_kind(ch, pool, bk)
     except Exception as e:       # 登记表读不到：不知道字对类型→从严
         return f"{code} 的字对类型核不了（登记表读不到：{type(e).__name__}），不放"
     if real != claimed:
         return f"{code} 的 pair_kind 自报「{claimed}」与登记表复算「{real}」不符"
-    if real in ("同义异体", "通假", "其他", "混用"):
-        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、通假字留待审、其他类型要另有依据、混用字组按文意规则走）"
+    if real in ("同义异体", "通假", "其他", "混用", "部分混用"):
+        return f"{code} 不能放「{real}」的字对（同义异体只按字形判、通假字留待审、其他类型要另有依据、混用字组按文意规则走；部分混用字组＝未末、全唐文日曰，刻形只有一点区分度，走字组模型＋文意通道）"
     return None

@@ -1905,3 +1905,51 @@ def test_merge_jiazhu_blank_needs_basis_all_books():
     # 康熙 strict_blank：同一条规则（范围＝所有格），依据取 ai_hold；没依据的 AI 字留 □
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "下"}, hold_auto={"1:1:2a"})[0] == ["□", "下", "□"]
     assert run("□□□", "上下中", strict_blank=True, ai_hold={"1:1:2a": "禾"}, unbacked_ai={2: "禾"})[0] == ["□", "□", "□"]
+
+
+def test_merge_blank_stop_held_not_filled_reason_reported():
+    """停落名单上的格（脉经2 27:10:8b／9b）：书文 □ 换包不填，即使有人裁字＝包字；报告 stop_held_blank 写明原因，不记成 blank_no_basis；其它格照常。"""
+    def run(old, new, **kw):
+        mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
+                                                                                for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2b"], s))]}]}]}
+        old_c, new_c = mk(old), mk(new)
+        rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2b"]]
+        rep = bt.merge_chars(old_c, new_c, rows, backed_u=kw.pop("backed_u", {}), **kw)
+        return [c["c"] for c in new_c["pages"][0]["columns"][0]["cells"]], rep
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": "脉"}, backed_u={2: "脉"})
+    assert out[1] == "□" and not rep.get("blank_no_basis", [None])[1:] and "一致" in rep["stop_held_blank"][0][3] and "不一致" not in rep["stop_held_blank"][0][3]
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": "胱"})
+    assert out[1] == "□" and "不一致" in rep["stop_held_blank"][0][3]
+    out, rep = run("□□", "胱脉", held_ruling={"1:1:2b": ""})
+    assert out[1] == "□" and rep["stop_held_blank"][0][3] == "□"
+    assert run("□□", "胱脉", protected={"1:1:2b": "脉"})[0][1] == "脉"        # 不在停落名单的人裁保护格照常
+
+
+def test_load_ai_hold_stop_held_val_only_human(monkeypatch):
+    """停落名单上的格：只有人裁（level=human）的裁定字进 stop_held_val；AI 级裁定即使＝包字也不进（总管 12-28）。"""
+    from guji_manager import land_stop as ls
+
+    class DC:
+        def rows_page(self, ws, since_seq=0, level=None, book=None, limit=0):
+            R = {"human": [{"kind": "confirm", "unit": "cell", "u": 1, "value": "胱", "submitted_by": "member:X", "ts": "5"}],
+                 "ai": [{"kind": "confirm", "unit": "cell", "u": 2, "value": "脉", "submitted_by": "model", "ts": "5", "source": "llm"}],
+                 "reader": []}
+            return (R.get(level, []) if book == "02" else []), 0, False
+    monkeypatch.setattr(ls, "active", lambda: True)
+    monkeypatch.setattr(ls, "BOOKS", {"脉经": "99k3i35yww"})
+    monkeypatch.setattr(ls, "load", lambda: (set(), {1, 2}, None))
+    monkeypatch.setattr(ls, "check", lambda ws, vol, page, u: "在停落名单" if u in (1, 2) else None)
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1b", "c": "□", "u": 1}, {"a": "1:1:2b", "c": "□", "u": 2}]}]}]}
+    rep = {}
+    bt.load_ai_hold("99k3i35yww", "02", old, client=DC(), report=rep)
+    assert rep.get("stop_held_val") == {"1:1:1b": "胱", "1:1:2b": ""}       # 全部停落格；人裁字只给人裁的
+
+
+def test_merge_zhengwen_stop_held_not_filled_even_if_pack_admitted():
+    """正文分支＋停落：停落名单上的正文格，包里 admit=true 也不填（人裁也不例外，总管 12-28）；不在停落名单的照填。"""
+    mk = lambda s: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": ch, "u": i + 1}
+                                                                            for i, (a, ch) in enumerate(zip(["1:1:1", "1:1:2"], s))]}]}]}
+    old, new = mk("□□"), mk("甲乙")
+    rows = [{"old": a, "new": a} for a in ["1:1:1", "1:1:2"]]
+    rep = bt.merge_chars(old, new, rows, backed_u={}, machine_admit=frozenset({"1:1:1", "1:1:2"}), held_ruling={"1:1:2": "乙"})
+    assert [c["c"] for c in new["pages"][0]["columns"][0]["cells"]] == ["甲", "□"] and rep["stop_held_blank"]

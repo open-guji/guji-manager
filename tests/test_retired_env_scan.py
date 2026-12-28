@@ -39,7 +39,7 @@ def test_list_matches_env_registry_retired():
 
 
 #: 新建的豁免门（从来没有过对应的环境变量，不是退役的旧变量）；新增要在这里登记并说明
-NEW_GATES = frozenset({"blank_regress_waive"})
+NEW_GATES = frozenset({"blank_regress_waive", "r1_unchecked"})
 
 
 def test_waive_gates_in_code_are_listed():

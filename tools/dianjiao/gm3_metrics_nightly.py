@@ -493,6 +493,26 @@ def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
     return out
 
 
+def cv_version_check() -> dict:
+    """装的 open-guji-cv 和 manager 的 CV_PIN（.github/workflows/test.yml）是否一致；读不到就如实写 None，不当一致（Ops 12-28）。"""
+    import re
+    out = {"installed": None, "pin": None, "match": None}
+    try:
+        from importlib.metadata import version
+        out["installed"] = version("open-guji-cv")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        t = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+        m = re.search(r"CV_PIN:\s*v?([0-9.]+)", t)
+        out["pin"] = m.group(1) if m else None
+    except Exception:  # noqa: BLE001
+        pass
+    if out["installed"] and out["pin"]:
+        out["match"] = out["installed"] == out["pin"]
+    return out
+
+
 def auto_ws(root: Path | None = None) -> list[str]:
     """在库书清单（GM4 12-28：书单不写死，新书自动进）：固定八本＋朱楓林集，再加中心库工作区里 book-text 已有 char.json 的书。
     查不动就只用固定的，不让夜跑因此停。"""
@@ -619,20 +639,55 @@ def reading_same(rows: list[dict], text: str) -> bool:
     return False
 
 
-MIXED_GROUPS = ("己已巳", "日曰", "千干", "戍戌", "未末")      # 登记过的混用字组（只按文意判；用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字）
+MIXED_GROUPS_FALLBACK = ("己已巳", "日曰", "千干", "戍戌")      # 只在读不到登记表时兜底（12-28 之前写死的五组去掉未末：它是 partial，不是 mixed）
 
 
-def mixed_undecidable(rows: list[dict], human: str, text: str) -> bool:
+def mixed_sets(ws: str | None = None, with_partial: bool = True) -> list[frozenset]:
+    """混用字组：和放行闸同一个入口（cand_gate.mixed_groups，带书，含书级组如殿本士土、按书覆盖）；读不到才用兜底。
+    字都折叠繁简后比（和闸一致）。用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字。"""
+    from guji_manager import cand_gate as CG
+    try:
+        gs = [frozenset(g) for g in CG.mixed_groups(ws)]
+    except Exception:  # noqa: BLE001
+        gs = []
+    gs = gs or [frozenset(CG._fold(c) for c in g) for g in MIXED_GROUPS_FALLBACK]
+    return gs + (partial_sets(ws) if with_partial else [])
+
+
+def partial_sets(ws: str | None = None) -> list[frozenset]:
+    """部分混用字组（wenyi_kind=partial：全局的未末；按书覆盖成 partial 的，如全唐文日曰）：刻形和文意都不能单凭，
+    用户点选没有 reading 时同样判不了，所以和混用字组一起算「判不了」（登记表读不到就空）。"""
+    from guji_manager import cand_gate as CG
+    try:
+        import importlib
+        from guji_manager import _cv
+        bn = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(ws, ws) if ws else ""
+        doc = json.loads((Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json").read_text(encoding="utf-8"))
+        gr = doc.get("groups") or {}
+        ids = {k for k, g in gr.items() if g.get("wenyi_kind") == "partial" and g.get("layer", "global") == "global"}
+        ids |= {o["group"] for o in doc.get("overrides") or [] if o.get("book") and not o.get("drop") and o.get("wenyi_kind") == "partial" and str(o["book"]) in str(bn)}
+        return [frozenset(CG._fold(c) for c in gr[k].get("chars") or []) for k in sorted(ids) if k in gr]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _in_group(groups, *chars) -> bool:
+    from guji_manager import cand_gate as CG
+    f = [CG._fold(c) for c in chars]
+    return any(all(x in g for x in f) for g in groups)
+
+
+def mixed_undecidable(rows: list[dict], human: str, text: str, groups=None) -> bool:
     """混用字组里的格、用户人裁的字和书文是同组不同字、且没有任何一条人裁带 extra.reading：判不了（不能当一致也不能当被盖）。"""
-    if not any(human in g and text in g and human != text for g in MIXED_GROUPS):
+    if human == text or not _in_group(groups if groups is not None else mixed_sets(), human, text):
         return False
     return not any(dc._extra(x).get("reading") for x in rows)
 
 
-def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
+def mixed_noreading(rows: list[dict], is_owner, groups=None) -> list[list]:
     """用户本人点过、字落在混用字组里、该格所有人裁行都没有 extra.reading 的格（本人最新一条 confirm 为准）：[册, u, 格号, 用户点的字]。
     这种点选是刻形还是文意判不了，不管点的字和书文是否相同（相同可能只是巧合：用户点「巳」、书文「巳」、上下文却是「戊己」）。"""
-    grp = set("".join(MIXED_GROUPS))
+    groups = groups if groups is not None else mixed_sets()
     by: dict = {}
     for x in rows:
         k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
@@ -644,7 +699,7 @@ def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
         if not cf:
             continue
         last = max(cf, key=lambda x: str(x.get("ts")))
-        if len(str(last["value"])) == 1 and last["value"] in grp and not any(dc._extra(x).get("reading") for x in rs):
+        if len(str(last["value"])) == 1 and _in_group(groups, last["value"]) and not any(dc._extra(x).get("reading") for x in rs):
             out.append([b, u, last.get("cell_key"), last["value"]])
     return out
 
@@ -662,7 +717,7 @@ def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[di
         rows += rs
         seq = max(seq, seq2)
     own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
-    cells = mixed_noreading(rows, own)
+    cells = mixed_noreading(rows, own, mixed_sets(ws))
     new, base = 0, False             # 比上次多出的格；第一次没有上次格集＝基线，不报 0
     keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
     if state is not None:
@@ -711,6 +766,7 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
                 later.setdefault(k, []).append(str(x.get("ts")))
     undecided: list = []
+    mixed_groups_ws = mixed_sets(ws)
     for v, g in cells:
         k = (str(v).lstrip("0"), g["u"])
         if str(g["why"]).endswith("pos_mismatch"):
@@ -719,7 +775,7 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
         elif cfg and norm_same(cfg, v, g["human"], g["text"]):
             skipped["码位归一同字（夜跑自己用书配置核）"] += 1
-        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"]):
+        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"], mixed_groups_ws):
             skipped["混用字刻形人裁、没有 reading（判不了，单列）"] += 1
             undecided.append([v, g["u"], g["cell_key"], g["human"], g["text"]])
         elif reading_same(hrows.get(k, []), g["text"]):
@@ -887,10 +943,13 @@ def run(a, client=None) -> int:
                 rows_out += [json.loads(x) for x in o.read_text(encoding="utf-8").splitlines() if x.strip()]
         except BaseException as e:
             failed["bench"] = f"{type(e).__name__}: {e}"[:300]
+    cvv = cv_version_check()
+    if cvv.get("match") is False:
+        CONFIG_WARN["cv"] = f"装的 open-guji-cv {cvv['installed']} 和 manager 的 CV_PIN {cvv['pin']} 不一致"
     ok = not failed
     status = {"ts": ts, "tag": "FLEET.ALL.ALL.GM3L.RUN_STATUS", "value": 1 if ok else 0, "n": len(a.ws),
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
-              "detail": {"failed": failed, "warn": CONFIG_WARN, "pulled": pulled, "rows": len(rows_out)}}
+              "detail": {"failed": failed, "warn": CONFIG_WARN, "cv": cvv, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
     if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
         try:

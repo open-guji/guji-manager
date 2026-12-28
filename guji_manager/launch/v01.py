@@ -53,7 +53,7 @@ def lib_count_fn(ws: Path, text_id: str):
     return None, (db if db.exists() else None)
 
 
-def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
+def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: str | None = None) -> dict:
     from guji_manager.review import reasons as RS
     from guji_manager.review.pending_reason import specs
     fn, src = lib_count_fn(ws, text_id)
@@ -65,16 +65,45 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
     if fn is not None:
         RS.lib_counts = lambda _p: fn
     sp = specs()
-    cells = RS.book_cells(products, book)
+    from guji_manager import seg_verified as SV
+    sv = SV.load(ws, book, label)             # 书仓 seg-verified/<册>.txt；有效就以它为准（产物根旧文件另提示）
+    legacy = RS._verified_cells(Path(products) / book)      # 产物根旧文件 12-28 起停用：读到只提示，不扣
+    if legacy:
+        sv.notes.append(f"seg-verified：产物根的旧文件 {book}/seg-verified.txt（{len(legacy)} 行）已停用、不再生效；请改放书仓 seg-verified/{book}.txt（新格式见 seg_verified.py）")
+    for t in sv.notes:
+        print("⚠ " + t, file=sys.stderr)
+    _kw = {} if sv.cells is None else {"seg_verified": sv.cells}      # 没有书仓清单时调用形状不变
+    cells = RS.book_cells(products, book, **_kw)
     doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
-    res = RS.reasons_for_pending(doc, products, book, glyph_db=src)
+    res = RS.reasons_for_pending(doc, products, book, glyph_db=src, **_kw)
+    sv_stat = None
+    if sv.cells:       # 有书仓清单（有扣的格）：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
+        raw_cells = RS.book_cells(products, book, seg_verified=set())
+        raw_res = RS.reasons_for_pending({"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in raw_cells.items()]},
+                                         products, book, glyph_db=src, seg_verified=set())
+        _sd = lambda rr: {k for k, (r_, _d) in rr.items() if r_.value == "seg_defect"}
+        raw_sd, now_sd = _sd(raw_res), _sd(res)
+        _col = lambda ks: {":".join(k.split(":")[1:3]) for k in ks}
+        sv_stat = {"source": sv.source, "lines": sv.n_lines,
+                   "seg_defect_raw": len(raw_sd), "seg_defect": len(now_sd),
+                   "cells_removed": len(raw_sd - now_sd), "cols_removed": len(_col(raw_sd) - _col(now_sd)),
+                   "changed_reasons": dict(Counter(raw_res[k][0].value for k in raw_res if k in res and raw_res[k][0] != res[k][0])),   # 只应有 seg_defect
+                   "by": sv.meta.get("核对人", ""), "date": sv.meta.get("日期", ""), "basis": sv.meta.get("依据", ""),
+                   "ai_basis_cells_removed": (len(raw_sd - now_sd) if sv.meta.get("依据") == "AI看图" else 0),
+                   "not_ok_lines": len(sv.kept),
+                   "top20_cols_removed": sorted(_col(raw_sd) - _col(now_sd), key=lambda x: [int(t) if t.isdigit() else 0 for t in x.split(":")])[:20]}
     rows = []
     for cell, (r, d) in sorted(res.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(":")]):
         s = sp.get(r) or sp.get(r.value) or {}
         g = (lambda k: s.get(k) if isinstance(s, dict) else getattr(s, k, None))
         c = cells.get(cell.split(":", 1)[1]) or cells.get(cell)
+        _dd = d or ""
+        if sv.cells is not None and r.value != "seg_defect":
+            _k = cell.split(":", 1)[1] if ":" in cell else cell
+            if _k in sv.cells or _k.rsplit(":", 1)[0] in sv.cells:      # 被清单盖住、因别的原因仍待审：留「已核切分」备注（不为此开卡）
+                _dd = (_dd + "；" if _dd else "") + f"已核切分（{sv.meta.get('核对人', '')}，{sv.meta.get('依据', '')}，{sv.meta.get('日期', '')}）"
         rows.append({"cell": cell, "reason": r.value, "category": str(g("category") or ""),
-                     "owner": str(g("owner") or ""), "detail": d or "",
+                     "owner": str(g("owner") or ""), "detail": _dd,
                      "char": (c.char or "") if c else "", "ref": (c.ref or "") if c else "",
                      "fate": "算法再处理" if r.value in ALGO else (UNALIGNED_FATE if r.value in UNALIGNED else "留人审")})
     out.mkdir(parents=True, exist_ok=True)
@@ -84,6 +113,9 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             f.write("\t".join([x["cell"], x["reason"], x["category"], x["owner"], x["detail"], x["char"], x["ref"], x["fate"]]) + "\n")
     if os.environ.get("GUJI_V01_ALIGN_GATE") == "1":        # 缺省关（首发口径要用户定）：未对位·待审的页（列）转留人审
         align_relief(products, book, rows)
+    if sv.recorded:        # AI 看图清单只记录、不扣：首发报告里列条数和列号（没有人看过）
+        _ai_cols = sorted({":".join(k.split(":")[:2]) for k in sv.recorded}, key=lambda x: [int(t) if t.isdigit() else 0 for t in x.split(":")])
+        print(f"seg-verified：依据=AI看图的清单 {len(sv.recorded)} 格／{len(_ai_cols)} 列只记录、不扣（没有人看过）：{'、'.join(_ai_cols[:20])}", file=sys.stderr)
     pg = defaultdict(list)
     for x in rows:
         if x["fate"] == "算法再处理":
@@ -103,7 +135,16 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
             "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
             "lib_counts_from": str(src) if src else None,
-            "reasons_reliable": src is not None}
+            "reasons_reliable": src is not None,
+            "seg_verified": sv_stat, "seg_verified_notes": sv.notes,
+            "seg_verified_ai_recorded": {"cells": len(sv.recorded), "cols": sorted({":".join(k.split(":")[:2]) for k in sv.recorded}),
+                                         "by": sv.meta.get("核对人", ""), "date": sv.meta.get("日期", "")} if sv.recorded else None}
+    if sv_stat:
+        print(f"seg-verified：清单（{sv_stat['source']}，{sv_stat['lines']} 行，{sv_stat['by']} {sv_stat['date']} {sv_stat['basis']}）扣掉 seg_defect "
+              f"{sv_stat['cells_removed']} 格／{sv_stat['cols_removed']} 列；原始计数 {sv_stat['seg_defect_raw']} → 现 {sv_stat['seg_defect']}；"
+              f"前 20 列：{'、'.join(sv_stat['top20_cols_removed'])}", file=sys.stderr)
+        if sv_stat["basis"] == "AI看图":
+            print(f"  其中依据为 AI 看图的 {sv_stat['ai_basis_cells_removed']} 格（单独计数）", file=sys.stderr)
     (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"rows": rows, "summary": summ}
 
@@ -680,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     _pc = blank_unaccepted_pair_clf(products, book, text_id, out, keep_text=_keep)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
     if _pc["blanked"]:
         print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")
-    g = gate(products, book, ws, text_id, out)
+    g = gate(products, book, ws, text_id, out, label=a.label)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
     if s["unaligned"]:

@@ -70,6 +70,14 @@ def _cells(char: dict | None) -> dict[str, str]:
     return out
 
 
+def changed_u_count(old_char: dict | None, new_char: dict | None) -> int:
+    """同一个 u 前后字不同的格数（旧字是 □ 类占位、增删格不算）；和 text_change_audit.changed_cells 同口径，每日对账用。"""
+    def by_u(ch):
+        return {x["u"]: x.get("c") for pg in (ch or {}).get("pages", []) for col in pg.get("columns", []) for x in col.get("cells", []) if "u" in x}
+    o, n = by_u(old_char), by_u(new_char)
+    return sum(1 for u, c in n.items() if u in o and o[u] != c and o[u] not in ("□", "〓", "▣", None, ""))
+
+
 def _page(a: str) -> int | None:
     m = CELL_RE.match(a)
     return int(m[1]) if m else None
@@ -156,11 +164,65 @@ def land_gate_annotation(book: str, source: str, old_n: int | None, new_n: int |
             with p.open("a", encoding="utf-8") as f:
                 for r in rows:
                     f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        if rows:
+            emit_run(book, "", source + "-ann", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, rows, out_dir)
         return rows
     except Exception as e:  # noqa: BLE001
         import sys
         print(f"  ⚠ land_gate 标注检查跳过：{type(e).__name__}: {e}", file=sys.stderr)
         return []
+
+
+SECTION = "land_gate"
+_sink_fn = None          # 测试用：换掉写库函数
+
+
+def set_sink(fn) -> None:
+    global _sink_fn
+    _sink_fn = fn
+
+
+def _sink_d1(r: tuple) -> None:
+    from ._cv import connect                     # 连接自带 x-guji-src；同 review.reopen_metrics 的写法，不 import 它（免进 import 环）
+    with connect() as conn:
+        conn.execute("SELECT progress.put_metric(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)", r)
+
+
+def emit_run(book: str, vol: str, source: str, head: dict, rows: list[dict], out_dir=None, changed: int | None = None) -> bool:
+    """每趟（land-web／收单／换包／land-text／五条旁路）至少一行汇总写中心库 progress_metric（section=land_gate，key 每趟唯一，不覆盖）：
+    value＝会拦的格数（stop 级检查涉及的格去重）、detail＝来源、册、改几格、各检查（gate／level／原因码／格，逐格明细前 200 个）。
+    不含会员号、人名；写不进只告警并落本机 reports/land_gate_unsynced.jsonl，**永不抛、不挡落字**。返回是否写进了中心库。"""
+    import hashlib
+    import socket
+    import sys
+    if _sink_fn is None and "pytest" in sys.modules:       # 测试里不连中心库
+        return False
+    try:
+        stop_cells = sorted({c for r in rows if r.get("level") == "stop" for c in (r.get("cells") or [])})
+        checks = [{"gate": r["gate"], "level": r["level"], "reason_code": r.get("reason_code"), "n": len(r.get("cells") or []),
+                   "truncated": len(r.get("cells") or []) > 200, "cells": (r.get("cells") or [])[:200]} for r in rows]
+        detail = {"source": source, "vol": vol, "ts": head.get("ts"), "old_cells": head.get("old_cells"), "new_cells": head.get("new_cells"),
+                  "n_checks": len(rows), "changed_cells": changed, "stop_cells": len(stop_cells), "mode": MODE, "host": socket.gethostname()[:30], "checks": checks}
+        ts = head.get("ts") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        salt = hashlib.sha1(f"{socket.gethostname()}{os.getpid()}{time.time_ns()}".encode()).hexdigest()[:6]
+        src = re.sub(r"[^a-z0-9]+", "-", source.lower()).strip("-")[:20] or "x"
+        key = f"lg-{src}-{re.sub(r'[^0-9]', '', ts)[:14]}-{salt}"
+        r = (book or "", vol or "", SECTION, key, f"land_gate 一趟（{source}）", len(stop_cells), "count", "land_gate", None,
+             json.dumps(detail, ensure_ascii=False), 20)
+        try:
+            (_sink_fn or _sink_d1)(r)
+            return True
+        except Exception as e:  # noqa: BLE001
+            import sys
+            print(f"  ⚠ land_gate 记录没写进中心库（{type(e).__name__}: {str(e)[:100]}），落本机 land_gate_unsynced.jsonl，不挡落字", file=sys.stderr)
+            if out_dir:
+                p = Path(out_dir) / "land_gate_unsynced.jsonl"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                with p.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(list(r), ensure_ascii=False) + "\n")
+            return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> None:
@@ -172,7 +234,8 @@ def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> No
         new = json.loads(new_text) if isinstance(new_text, (str, bytes)) else new_text
         m = re.search(r"/([0-9a-z]{10})/default/", p.as_posix())
         out = Path(os.environ.get("GUJI_WORKSPACE") or ".") / "reports"
-        land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out)
+        land_gate(book or (m.group(1) if m else p.parent.name), source, old, new, text_id=m.group(1) if m else "", out_dir=out,
+                  vol=p.name[:-len(".char.json")] if p.name.endswith(".char.json") else "")
     except Exception:  # noqa: BLE001 —— shadow：旁路记录失败不得影响落库
         pass
 
@@ -180,7 +243,7 @@ def shadow_file_write(path, new_text: str, source: str, *, book: str = "") -> No
 def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | None, *, text_id: str = "",
               pages: set[int] | frozenset[int] | None = None, problems=(), notes=(), out_dir: Path | str | None = None,
               waivers: dict[str, str] | None = None, strong: frozenset[str] | None = None,
-              commit_message: str | None = None, event_exists=None, event_check=None) -> list[dict]:
+              commit_message: str | None = None, event_exists=None, event_check=None, vol: str = "") -> list[dict]:
     """shadow：返回检查行并（有 out_dir 时）追加写 land_gate.jsonl。**永不抛、永不拦**。
     ``source``：swap／land-web／collect／land-text／手工。``problems``／``notes``：旧闸这次的结论（中文原文）。"""
     try:
@@ -233,8 +296,11 @@ def land_gate(book: str, source: str, old_char: dict | None, new_char: dict | No
                 f.write(json.dumps(head, ensure_ascii=False) + "\n")
                 for r in rows:
                     f.write(json.dumps({"kind": "check", "book": book, "source": source, **r}, ensure_ascii=False) + "\n")
+        emit_run(text_id or book, vol, source, {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "old_cells": len(old), "new_cells": len(new)}, rows, out_dir,
+                 changed=changed_u_count(old_char, new_char))
         return rows
     except Exception as e:  # noqa: BLE001 —— shadow：任何错都不得影响落库
         import sys
         print(f"  ⚠ land_gate（shadow）跳过：{type(e).__name__}: {e}", file=sys.stderr)
         return []
+
