@@ -80,3 +80,11 @@ def test_real_row_shapes_source_in_extra():
         assert A.classify(row) == "other"
     # 没有意见来源的 sheldon 行仍是本人
     assert A.classify({"level": "human", "submitted_by": "sheldon", "extra": {"source": "char_review"}}) == "own"
+
+
+def test_source_in_extra_counts_for_capitalized_name():
+    """12-28 史記 08:1807 等：row.source 是空串，真来源在 extra.source（登记页 v01_closeout_card）：Sheldon 行算本人；extra 里来源不在登记页仍不认。"""
+    ok = {"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {"source": "v01_closeout_card"}}
+    assert A.classify(ok) == "own"
+    assert A.classify({**ok, "extra": {"source": "random-page"}}) == "other"
+    assert A.classify({"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {}}) == "own"
