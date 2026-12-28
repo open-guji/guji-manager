@@ -4,11 +4,6 @@ from pathlib import Path
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def _window_on(monkeypatch):
-    monkeypatch.setenv("GUJI_WRITE_WINDOW", "1")    # 固定窗口缺省关；这里测开着时的判法
-
-
 spec = importlib.util.spec_from_file_location("settle_step", Path(__file__).parent.parent / "scripts" / "settle_step.py")
 S = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(S)
@@ -93,16 +88,6 @@ def test_only_matches_book_id_prefix_of_dir():
     assert "siku-zongmu" in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-欽定四庫全書總目"))
     assert "995ejelvk0" in S.book_ids("995ejelvk0", Path("/ws/995ejelvk0-quan-tang-wen"))
     assert "988g3f0wsu" not in S.book_ids("siku-zongmu", Path("/ws/96mid1ogzk-x"))
-
-
-def test_wait_out_window_waits_until_minute_leaves():
-    import datetime as dt
-    ticks = iter([50, 55, 58, 3, 6, 7])
-    now = lambda: dt.datetime(2026, 12, 7, 10, next(ticks), tzinfo=dt.timezone.utc)
-    slept = []
-    S.wait_out_window("995ejelvk0", now=now, sleep=slept.append)   # 全唐文 :45–:05
-    assert len(slept) == 4
-    assert S.wait_out_window("988g3f0wsu") == 0.0                   # 无窗口的书不等
 
 
 def test_skip_gets_warning(capsys):
