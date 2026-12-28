@@ -1017,13 +1017,14 @@ def _verified_cells(root: Path) -> set[str]:
     return {ln.split("#")[0].strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
 
 
-def book_cells(products_dir, book: str, bigrams: Counter | None = None) -> dict[str, Cell]:
+def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified: set[str] | None = None) -> dict[str, Cell]:
     """全册没放行的格（排除名单除外；钉子换算待核列 `manual_cells_remapped` 的格放行了也算）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
 
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
-    verified = _verified_cells(root)
+    if verified is None:            # 书仓清单（seg_verified.load）由调用方传进来；没传＝读产物根旧文件
+        verified = _verified_cells(root)
     for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")
         if not seed:
@@ -1383,7 +1384,7 @@ def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None) -> dict[str, str
 
 
 def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, are_variants=None, glyph_pending=None,
-                        pua_resolve=None, stats=None, suspect=True, gap_chars=None) -> dict[str, tuple[R, str]]:
+                        pua_resolve=None, stats=None, suspect=True, gap_chars=None, verified: set[str] | None = None) -> dict[str, tuple[R, str]]:
     """待审单 `doc` 的每格 → (原因, 细节)。产物里找不到的格（如复审格）只用单上的字段判，判不出就 `unknown`。
 
     `suspect`（缺省开）：顺手在 `doc` 的格上写只读标记 `ref_suspect`（见 `ref_suspect()`；分不出就删掉旧值），
@@ -1396,7 +1397,7 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
         are_variants, tier = _default_are_variants(), _default_edge_tier()
         same_writing = _default_same_writing()
     bigrams: Counter | None = Counter() if suspect else None
-    prod = book_cells(products_dir, book, bigrams=bigrams)
+    prod = book_cells(products_dir, book, bigrams=bigrams, verified=verified)
     cells: list[Cell] = []
     for x in doc.get("cells", []):
         key = x["cell"].split(":", 1)[1] if x["cell"].count(":") >= 3 else x["cell"]
