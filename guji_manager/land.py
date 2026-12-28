@@ -813,7 +813,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
     for b in books:
         ch = chapter_of(b)
         store = P.ItemStore.open(data_dir(ws), a.text_id, ch)
-        exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id)
+        exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id, only_pages=getattr(a, "only_pages", None))
         if pages:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
             desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))

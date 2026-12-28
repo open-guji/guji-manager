@@ -95,7 +95,7 @@ def _products(ws: Path) -> Path:
 
 
 def export_cmd(ws: Path, book: str, *, chapter: str, out: Path, text_version: str, meta: Path,
-               prev_char: Path | None = None) -> list[str]:
+               prev_char: Path | None = None, only_pages: str | None = None) -> list[str]:
     """导出命令，参数同 cv ``republish.py from-pack``：本包导出器、char-cord、cv 格位口径、现行文本版本、meta、四庫拆页表。
 
     不走 ``guji export format <册> …``：cv ≥0.9.7 的 ``guji export`` 把册号后面全当 REMAINDER，-w／--out／--chapter 吃不到；
@@ -112,6 +112,8 @@ def export_cmd(ws: Path, book: str, *, chapter: str, out: Path, text_version: st
         cmd += ["--split-table", str(split)]
     if prev_char is not None:
         cmd += ["--prev-char", str(prev_char)]
+    if only_pages:
+        cmd += ["--only-pages", only_pages]
     return cmd
 
 
@@ -140,7 +142,7 @@ def export_mark_problem(export: Path) -> tuple[str, str] | None:
     return "failed", f"导出失败标记（{d.get('at')}，{d.get('why') or '导出没成'}）"
 
 
-def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_id: str) -> Path:
+def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_id: str, only_pages: str | None = None) -> Path:
     """本机产物 → 导出目录（每次现导，保证是当前 ★main 包）。出不来抛 SystemExit（别拿旧导出写文本）。
 
     文本版本与「保 u 连续」用的现行 char 都取 book-text origin/dev（后面计划、落文本也是对 dev）。"""
@@ -166,7 +168,7 @@ def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_i
     if prev:
         prev_f = side / f"{chapter}.char.json"
         prev_f.write_text(json.dumps(prev, ensure_ascii=False), encoding="utf-8")
-    cmd = export_cmd(ws, book, chapter=chapter, out=out, text_version=tv, meta=meta, prev_char=prev_f)
+    cmd = export_cmd(ws, book, chapter=chapter, out=out, text_version=tv, meta=meta, prev_char=prev_f, only_pages=only_pages)
     print("→ " + " ".join(cmd), file=sys.stderr)
     r = subprocess.run(cmd, env={**os.environ, "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}, timeout=EXPORT_TIMEOUT)
     if r.returncode or not (out / f"{chapter}.char.json").exists():

@@ -199,3 +199,44 @@ def test_readback_finds_book_text_cell_by_u_when_cut_moved(tmp_path):
     new2 = {"005.char.json": _doc([{"a": "5:1:1", "u": 99, "c": "□"}])}   # u99 书文本来 □：不用留
     _, bad2 = keep_real_step("02", "005", new2, prev, {}, [], ["02:5:1:1"], str(tmp_path))
     assert bad2 == 0
+
+
+def _shifted():
+    """u500 书文在 25:3:4（甲），新包里在 25:3:5（□）。"""
+    prev = {"pages": [{"columns": [{"cells": [{"a": "25:3:4", "u": 500, "c": "甲"}]}]}]}
+    new = {"005.char.json": {"pages": [{"columns": [{"cells": [{"a": "25:3:5", "u": 500, "c": "□"}]}]}]}}
+    return prev, new
+
+
+def test_step_mismatch_outside_only_pages_warns_only(tmp_path, capsys):
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev, new = _shifted()
+    _, bad = keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path), scope={198: None})
+    assert bad == 0 and "范围（--only-pages）外还有对不上的 1 格" in capsys.readouterr().out
+    assert "范围外·u与格号不一致" in (tmp_path / "005.keep_real.tsv").read_text(encoding="utf-8")
+    for scope in ({25: None}, {25: {3}}, None):                   # 范围内（整页、这一列、没给范围）照拦
+        prev, new = _shifted()
+        assert keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path), scope=scope)[1] == 1, scope
+
+
+def test_step_ledger_proven_move_keeps_char_at_new_cell(tmp_path):
+    """账已对齐、书文待换：按 u 把书文字写到新格号，不挡；账证明不了的照拦。"""
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev, new = _shifted()
+    _, bad = keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path), scope={25: None},
+                            moved_ok=lambda u, a, p: (u, a, p) == (500, "25:3:5", "25:3:4"))
+    assert bad == 0 and new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "甲"
+    prev, new = _shifted()
+    assert keep_real_step("史記", "005", new, prev, {}, [], [], str(tmp_path), moved_ok=lambda *a: False)[1] == 1
+    assert new["005.char.json"]["pages"][0]["columns"][0]["cells"][0]["c"] == "□"
+
+
+def test_moved_checker_needs_ledger_history(monkeypatch):
+    from guji_manager import u_stamp
+    from guji_manager.uid.ledger import Ledger, make_line
+    led = Ledger("vol01", None, [make_line("vol01", 25, "a" * 8, {"vol01:25:3:4": 500}, src="advance"),
+                                 make_line("vol01", 25, "b" * 8, {"vol01:25:3:5": 500}, src="advance")])
+    monkeypatch.setattr(u_stamp, "_ledger", lambda b: led)
+    ok = u_stamp.moved_checker("vol01")
+    assert ok(500, "25:3:5", "25:3:4")
+    assert not ok(500, "25:3:5", "25:3:3") and not ok(500, "25:3:4", "25:3:5") and not ok(501, "25:3:5", "25:3:4")

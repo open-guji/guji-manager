@@ -147,6 +147,8 @@ def main(argv=None) -> int:
     ap.add_argument("--prev-char", default=None,
                     help="char-cord 有身份账时：book-text 现行的同章 char.json，保 u 连续（旧版有、本次没导出的 u 记进 u_retired）；"
                          "缺省按册配置自动找（GUJI_BOOK_TEXT 本机仓，没有就取 GitHub main）")
+    ap.add_argument("--only-pages", default=None,
+                    help="char-cord：这次只会落这些页（land --only-pages 传进来）。护书文真字那道只对范围内的格挡，范围外的列告警")
     ap.add_argument("--no-cord-sha", action="store_true", help="char-cord：cord 页不写 cells_sha、两套切分页的格不加 u（旧口径，逐字节同以前）")
     ap.add_argument("--no-prev-char", action="store_true", help="不参考 book-text 现行 char（首次出、或明知不要连续）")
     ap.add_argument("--no-text-skip", action="store_true",
@@ -275,7 +277,16 @@ def main(argv=None) -> int:
             pn = cc.apply_pending(new[f"{a.chapter}.char.json"], load(a.pending))
             print(f"   待审原因：写 {pn['stamped']} 格（去 lacuna {pn['lacuna_dropped']}），图片格不动 {pn['fig_skipped']}，"
                   f"单上有、char 里没有 {pn['missing']}")
-        _kept_pre, _kbad = keep_real_step(a.book, a.chapter, new, prev_char if not a.no_prev_char else None, figure_alts, _desc, _skipped, a.out)
+        scope = None
+        if getattr(a, "only_pages", None):
+            from ..land_text import parse_scope
+            scope = parse_scope(a.only_pages)
+        moved_ok = None
+        if uids is not None:
+            from ..u_stamp import moved_checker
+            moved_ok = moved_checker(a.book)
+        _kept_pre, _kbad = keep_real_step(a.book, a.chapter, new, prev_char if not a.no_prev_char else None, figure_alts, _desc, _skipped, a.out,
+                                          scope=scope, moved_ok=moved_ok)
         bad += _kbad
         fig = new.get(f"{a.chapter}.fig.json")
         if fig is not None:

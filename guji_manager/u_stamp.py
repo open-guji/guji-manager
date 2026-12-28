@@ -185,6 +185,20 @@ def export_uids(book: str) -> dict | None:
     return out
 
 
+def moved_checker(book: str):
+    """→ ``ok(u, a, prev_a)``：身份账里 u 现在就在格 ``a``、且以前在 ``prev_a``（``页:列:格``，不带册前缀）——账已对齐、书文还是旧格号。
+    账没有这段历史（包括被 compact 掉的）一律 False。没账 → None。"""
+    led = _ledger(book)
+    if led is None or not led.exists:
+        return None
+    strip = lambda k: str(k or "").split(":", 1)[-1]      # noqa: E731
+
+    def ok(u: int, a: str, prev_a: str) -> bool:
+        now = led.cell_of(u)
+        return bool(now) and strip(now) == a and any(strip(h["cell"]) == prev_a for h in led.history(u) if h["cell"])
+    return ok
+
+
 def current_cell(p: dict) -> str | None:
     """裁定 payload（或 {cell, u}）→ 它**现在**挂的格号：带 u 且册有账就按账反查（重切、补删字后格号变了也跟着走），
     u 已作废／账里没有 → None；册有账而**没带 u** → None（旧记录：存量迁移补不上 u 的已作废，不再按格号作数）；
