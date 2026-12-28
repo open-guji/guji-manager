@@ -15,3 +15,17 @@ def test_moved_into_adjacent_same_char_auto_ok_else_orphan():
     moved = []
     out = B.orphan_cells(rows, None, new, moved)
     assert out == ["12:5:19b「一」"] and len(moved) == 2
+
+
+def test_one_to_one_new_cell_absorbs_only_one_old():
+    # 旧页 5 列有两个「之」被删；新页邻列只新增了一个「之」→ 只抵一个，另一个仍停（常用字附近有同字不算挪位）
+    new = {"pages": [{"page": 12, "columns": [{"cells": [{"a": "12:4:3", "c": "之", "u": 1}, {"a": "12:4:9", "c": "之", "u": 2}]}]}]}
+    rows = [
+        dict(old="", new="12:4:3", oc="", nc="之", kind="新增", note="u1"),
+        dict(old="12:5:3", new="", oc="之", kind="删", note="u8 删掉", u=8),
+        dict(old="12:5:7", new="", oc="之", kind="删", note="u9 删掉", u=9),
+        dict(old="12:4:9", new="12:4:9", oc="之", nc="之", kind="同格", note="按u"),
+    ]
+    moved = []
+    out = B.orphan_cells(rows, None, new, moved)
+    assert len(moved) == 1 and len(out) == 1
