@@ -83,3 +83,18 @@ def test_empty_norm_table_reports_missing_not_diff(monkeypatch, capsys):
     for suffix in ("TEXT_VS_LATEST_HUMAN_CELLS", "SUPERSEDED_ORPHAN"):
         r = [x for x in rows if x["tag"].endswith(suffix)]
         assert len(r) == 1 and r[0]["value"] is None and r[0]["quality"] == "MISSING", rows
+
+
+def test_text_vs_latest_accepts_carved_form_and_skips_empty_latest(monkeypatch, capsys):
+    """书文等于票上的刻形字也算对得上（殿本厯／歷：文意栏歷、书文跟刻形厯）；最新裁定是空字（无法识别）＝没有要落的字，不比。"""
+    g = _load()
+    _norm(monkeypatch, {"x": "y"})
+    td = [{"u": 1, "value": "厯", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": {"reading": "歷"}},          # 书文厯＝刻形，对得上
+          {"u": 2, "value": "丼", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": None},
+          {"u": 2, "value": "", "ts": "2026-12-02T00:00:00Z", "consumed": 1, "sb": "x", "extra": None},                          # 之后用户判无字：不比
+          {"u": 3, "value": "錯", "ts": "2026-12-01T00:00:00Z", "consumed": 1, "sb": "x", "extra": None}]                         # 书文鍇，两个字都不是：算 1
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "厯", 2: "□", 3: "鍇"})
+    g.text_vs_latest_human("/nonexistent", ["995ejelvk0"])
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1 and row["n"] == 2

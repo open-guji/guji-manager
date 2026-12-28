@@ -382,6 +382,11 @@ def _norm_ok(norm, ws, *names):
     return False
 
 
+def _match(norm, text, r):
+    """书文现字符合这条最新人裁：等于文意栏字（reading）或票上的刻形字，过本书归一表（殿本 1.x 厯／歷、隸／𨽾：书文跟刻形，12-28 GM3 对数查出）。"""
+    return norm.same(text, r["value"]) or bool(r.get("raw")) and norm.same(text, r["raw"])
+
+
 def text_vs_latest_human(bt, ws_list=None):
     """书文现字 ≠ 该格「最新有效人裁」的格数（用户 12-27 要的指标；不看 consumed 标记，所以「标了已落却被改回去」也会露出来）。
     最新有效人裁＝text_decision（level=human、kind=confirm、unit=cell）与 events（kind=collate_verdict、level=human，payload.final）
@@ -412,17 +417,19 @@ def text_vs_latest_human(bt, ws_list=None):
             book = groups[key]
             sp = book_spellings(book)
             inl = "(" + ",".join("'" + x + "'" for x in sp) + ")"
-            rows = q(f"select u, value, ts, consumed, submitted_by sb, extra from text_decision where ws='{ws}' and book in {inl} and level='human' and kind='confirm' "
-                     "and unit='cell' and value<>'' and u is not null")
+            # 最新有效人裁＝人裁（含「无法识别／图形／破损」的空字裁定）＋编辑自确认的网站票（level=reader、web_ballot、confirmed=1；用户 12-25「按最新的走」，
+            # 编辑票和本人同级比时间；匿名、未确认的读者票不算）。空字裁定若是最新＝这格没有「要落的字」，不比（康熙 03 u19439 □ 12-27 用户判无字，12-28 前误报）。
+            rows = q(f"select u, value, ts, consumed, submitted_by sb, extra from text_decision where ws='{ws}' and book in {inl} and unit='cell' and u is not null and "
+                     "((level='human' and kind in ('confirm','figure','unrec','damaged')) or (level='reader' and kind='confirm' and source='web_ballot' and confirmed=1 and value<>''))")
             ev = q(f"select u, json_extract(raw,'$.payload.final') value, ts from events where ws='{ws}' and book in {inl} and kind='collate_verdict' "
                    "and level='human' and u is not null")
             latest = {}
             for r in rows:
                 if r["u"] not in latest or r["ts"] >= latest[r["u"]]["ts"]:
-                    latest[r["u"]] = {**r, "value": effective_value(r["value"], r.get("extra")), "src": "td"}   # 有文意栏取文意栏
+                    latest[r["u"]] = {**r, "value": effective_value(r["value"], r.get("extra")), "raw": r["value"], "src": "td"}   # 有文意栏取文意栏；刻形字也认（殿本厯／歷：书文跟刻形）
             for r in ev:
                 if r["value"] and (r["u"] not in latest or r["ts"] > latest[r["u"]]["ts"]):
-                    latest[r["u"]] = {**r, "consumed": None, "src": "ev"}
+                    latest[r["u"]] = {**r, "consumed": None, "raw": r["value"], "src": "ev"}
             m = None
             for x in sp:
                 m = _bt_chars(bt, ws, x)
@@ -434,16 +441,18 @@ def text_vs_latest_human(bt, ws_list=None):
             for u, r in latest.items():
                 if u not in m:
                     continue                       # 已并入／重编的 u 另有「u不在书文」一类，不算在这里
+                if not r["value"]:
+                    continue                       # 最新有效裁定是空字（无法识别／图形／破损）：没有要落的字，不比
                 cmp_n += 1
                 sb = str(r.get("sb") or "")
                 is_anon = r.get("src") == "td" and (sb.startswith("anon") or sb.startswith("member:")) and sb not in owners
                 anon_n += is_anon
-                if is_anon and not norm.same(m[u], r["value"]):
+                if is_anon and not _match(norm, m[u], r):
                     anon_diff += 1
                     anon_marked += r.get("consumed") == 1
                     t = pdt(r["ts"])
                     anon_oldest = t if anon_oldest is None or t < anon_oldest else anon_oldest
-                if not norm.same(m[u], r["value"]):
+                if not _match(norm, m[u], r):
                     diff_n += 1
                     by_vol[key.zfill(2)] += 1
                     pairs[f"{m[u]}→{r['value']}"] += 1      # 书文字→人裁字
