@@ -1461,3 +1461,19 @@ def test_ref_state_and_page_untrusted(monkeypatch):
         calls.append(cand)
         raise OSError("读不出")
     assert run(boom, man)[0] == "strict" and C.UNCHECKED["n"] > n0 and len(calls) >= 2             # 先重试一次
+
+
+def test_ref_cover_selfcheck_cover_problems():
+    """每周自检指纹一层：摘要一致且页／底本对得上→过；manifest／指针摘要不一致、登记页变低参校、出现登记没接受的底本→各报一条；旧包（没摘要）只核登记。"""
+    from guji_manager.ref_cover_selfcheck import cover_problems as CP
+    dg = {"cell_shrink": "a", "align_ref": "b", "char_decide": "c"}
+    rc = {"digests": dg, "corp": ["cA"], "pages": {"1": [0, "cA", 1], "2": [1, "cA", 1]}}
+    e = {"has_ref": [{"vol": "1", "pages": [1, 1]}], "no_ref": [], "packs": {"1": {"label": "L", "sig": "s", "corp": ["cA"]}}}
+    assert CP(e, "1", rc, {"digests": dg}, dg) == []
+    assert "manifest" in CP(e, "1", rc, {"digests": {**dg, "align_ref": "x"}}, dg)[0]
+    assert "指针" in CP(e, "1", rc, {"digests": dg}, {**dg, "cell_shrink": "x"})[0]
+    assert "低参校" in CP({**e, "has_ref": [{"vol": "1", "pages": [1, 2]}]}, "1", rc, None, None)[0]
+    assert "底本" in CP(e, "1", {**rc, "corp": ["cA", "cZ"], "pages": {**rc["pages"], "1": [0, "cZ", 1]}}, None, None)[0]
+    assert CP(e, "1", {**rc, "corp": ["cA", "cZ"], "pages": {**rc["pages"], "2": [1, "cZ", 1]}}, None, None) == []     # 低参校页上的新底本：不报（本来就从严）
+    assert CP(e, "1", rc, None, None) == []
+    assert "没核" in CP(e, "1", None, None, None)[0]
