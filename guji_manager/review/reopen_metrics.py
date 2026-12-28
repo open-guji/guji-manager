@@ -1,27 +1,42 @@
-"""对账被「已有人答过又没写重问理由」拦下的张数 → scada 指标行（GM2 12-28；格式同 cut_health.metric_lines，不新开通道）。
+"""对账被「已有人答过又没写重问理由」拦下的张数 → 中心库 progress_metric（GM2 12-28，GM4 定）。
 
-tag＝BOOK.<book_id>.<册>.PENDING.REOPEN_BLOCKED；value＝本次对账被拦的张数，detail.cells＝前 20 个格号。
-只在对账真跑完时写；没跑就没有这一行，监控侧记「缺」（quality=MISSING），不记 0。突然变多＝有脚本在无理由重开卡。"""
+一行＝（book_id, vol, section=review, key=reopen_blocked）；value＝本次对账被拦的张数，detail.cells＝前 20 个格号，writer=pending-reconcile。
+主键是 (book_id, vol, section, key)，同册再写＝覆盖（监控取的就是最近一次，不会撞别的行）。
+只在对账真跑完时写，0 也写；没跑就没有行，监控记「缺」。写失败只告警，不挡对账。"""
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import sys
 
 from . import pending_items as P
 
-SRC = "pending-reconcile"
+SECTION, KEY, WRITER = "review", "reopen_blocked", "pending-reconcile"
 
 
-def metric_line(book_id: str, vol: str, res: dict, ts: str, window: str = "run") -> dict:
+def row(book_id: str, vol: str, res: dict) -> tuple:
     cells = list(res.get(P.BLOCKED_KEY) or [])
-    return {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.PENDING.REOPEN_BLOCKED", "value": len(cells), "n": len(cells), "window": window,
-            "unit": "count", "quality": "GOOD", "src": SRC, "detail": {"cells": cells[:20]}}
+    return (book_id, vol, SECTION, KEY, "对账被拦张数（已有人答过、没写重问理由）", len(cells), "count", WRITER, None,
+            json.dumps({"cells": cells[:20]}, ensure_ascii=False), 10)
 
 
-def write(ws: Path, book_id: str, vol: str, res: dict) -> Path:
-    """追加到 <工作区>/reports/<书>/_land/reopen_blocked.jsonl（land／pending reconcile 收尾调用；每次对账一行）。"""
-    f = Path(ws) / "reports" / book_id / "_land" / "reopen_blocked.jsonl"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with f.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(metric_line(book_id, vol, res, P.now()), ensure_ascii=False) + "\n")
-    return f
+def _sink_d1(r: tuple) -> None:
+    from .._cv import connect                    # 连接自带 x-guji-src
+    with connect() as conn:
+        conn.execute("SELECT progress.put_metric(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)", r)
+
+
+_sink = _sink_d1
+
+
+def set_sink(fn) -> None:        # 测试用：换掉写库函数
+    global _sink
+    _sink = fn if fn else _sink_d1
+
+
+def write(book_id: str, vol: str, res: dict) -> bool:
+    try:
+        _sink(row(book_id, vol, res))
+        return True
+    except Exception as e:  # noqa: BLE001 —— 指标是附带的，不挡对账
+        print(f"⚠ 被拦张数指标没写成（{type(e).__name__}: {str(e)[:120]}）", file=sys.stderr)
+        return False

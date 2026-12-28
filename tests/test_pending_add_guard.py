@@ -1,5 +1,6 @@
 """条目写入层（ItemStore.add）默认拦「已有人答过又没写重开理由」的 ask_again 复审卡（GM2 12-27，0.8.199）。
 13 张实例：汉书 988g89tszv 36／51 册 12-25 用 pending add 开的 recheck+ask_again 卡，同格 12-24／12-23 已有用户人裁。"""
+import json
 import pytest
 
 from guji_manager.review import pending_items as P
@@ -244,10 +245,17 @@ def test_same_second_and_missing_ts(tmp_path):
     st._guard_reopen("8:6:20a", doc, 1516, None)                       # 缺时间：有理由就放
 
 
-def test_reopen_blocked_metric_line(tmp_path):
+def test_reopen_blocked_metric_row_and_failure_nonfatal():
     from guji_manager.review import reopen_metrics as RM
-    ln = RM.metric_line("988g89tszv", "36", {P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]}, "2026-12-28T03:00:00Z")
-    assert ln["tag"] == "BOOK.988g89tszv.36.PENDING.REOPEN_BLOCKED" and ln["value"] == 2 and ln["quality"] == "GOOD" and ln["detail"]["cells"] == ["8:6:20a", "9:1:1"]
-    f = RM.write(tmp_path, "988g89tszv", "36", {P.BLOCKED_KEY: []})          # 跑了但 0 张：写 0（没跑才是没有这行）
-    import json
-    assert json.loads(f.read_text().splitlines()[-1])["value"] == 0
+    got = []
+    RM.set_sink(got.append)
+    assert RM.write("988g89tszv", "36", {P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]})
+    assert RM.write("988g89tszv", "37", {P.BLOCKED_KEY: []})                 # 跑了但 0 张：也写
+    r = got[0]
+    assert r[:4] == ("988g89tszv", "36", "review", "reopen_blocked") and r[5] == 2 and r[7] == "pending-reconcile"
+    assert json.loads(r[9])["cells"] == ["8:6:20a", "9:1:1"] and got[1][5] == 0
+
+    def boom(_):
+        raise RuntimeError("D1 不通")
+    RM.set_sink(boom)
+    assert RM.write("988g89tszv", "36", {}) is False                         # 写失败只告警、不抛

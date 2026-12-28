@@ -381,12 +381,9 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
         structural.append("alt")
     if restored:
         structural.append("restore")
-    if apply:                                   # 被拦（已有人答过）指标行：真对账跑完才写（含 0），干跑不写
-        try:
-            from .review import reopen_metrics as _RM
-            _RM.write(ws, book, chapter, plan)
-        except OSError as e:
-            print(f"ⓘ 被拦指标没写成：{e}", file=sys.stderr)
+    if apply:                                   # 被拦（已有人答过）指标：真对账跑完才写 progress_metric（含 0），干跑不写
+        from .review import reopen_metrics as _RM
+        _RM.write(book, chapter, plan)
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [], "no_u_file": str(ws / "reports" / book / "_land" / "no_u.tsv") if plan.get("无u") else None,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
