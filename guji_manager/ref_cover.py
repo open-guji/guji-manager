@@ -96,9 +96,11 @@ def pack_ref_cover(root: Path, vol: str, steps: list[str] | None = None) -> dict
     if steps and not {"align_ref", "char_decide"} <= set(steps):        # 部分存包缺对位或判字：页分类算不全，不写
         return None
     tot: dict[int, int] = {}
-    for f in (root / vol / "char_decide").glob("p*.json") if (root / vol / "char_decide").is_dir() else []:
+    from .products_io import decide_pages
+    for f in decide_pages(root, vol):                     # 新旧目录名并认（products_io，GUJI-903）
         try:
-            cd = json.loads(f.read_text(encoding="utf-8"))["char_decide"]
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            cd = doc.get("char_decide") or doc["seed_admit"]
         except (OSError, ValueError, KeyError):
             continue
         tot[int(cd.get("page") or f.stem[1:])] = sum(len(c.get("chars") or []) for c in cd.get("columns") or [])
