@@ -236,6 +236,7 @@ def test_text_plan_fills_blank_from_pack_and_keeps_human(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "_bt_dir", lambda repo, tid: tmp_path / "bt" / tid)
     monkeypatch.setattr(T, "_show_dev", lambda src, rel: old if rel.endswith(".char.json") else None)
     monkeypatch.setattr(B, "load_human", lambda book: {"1:1:3": "乙"})
+    monkeypatch.setattr(B, "pack_admitted", lambda ws, ch: frozenset({"1:1:1"}))      # 包里 admit=true 的才补 □（GM3 12-28）
     (tmp_path / "bt" / "t").mkdir(parents=True)
     plan = T.text_plan(tmp_path, "vol01", text_id="tbk0000000", book_text=tmp_path / "bt", pending={}, export=exp)
     got = {c[0]: c for c in plan["changes"]}
