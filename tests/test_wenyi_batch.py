@@ -353,3 +353,16 @@ def test_ctx_doubt_noref_and_registered_page():
     # 正常有整理本的页：用旧的 ctx_doubt，ref 对不上就拦
     tw = {j: "天" for j in range(-6, 7) if j}
     assert G.ctx_doubt(tw, ["地"] * 40, 20)["hold"]
+
+
+def test_ctx_doubt_noref_untrusted_neighbors():
+    """开着待审卡、只有 AI 级落定的邻格一律不算可信（GM2 12-28）；可比字数不足 4 个沿用原判（不拦）。"""
+    from guji_manager import cand_gate as G
+    real = {j: "天" for j in range(-6, 7) if j}
+    assert not G.ctx_doubt_noref(real)["hold"]
+    unt = {1, 2, 3, 4, 5, 6}                                 # 一半邻格不可信：真字占比 0.5 < 0.6
+    r = G.ctx_doubt_noref(real, untrusted=unt)
+    assert r["hold"] and r["rate"] == 0.5 and r["bad"] == [1, 2, 3, 4, 5, 6]
+    assert not G.ctx_doubt_noref(real, untrusted={1, 2})["hold"]      # 0.83 过线
+    few = {1: "天", 2: "地", 3: "人"}
+    assert G.ctx_doubt_noref(few, untrusted={1, 2, 3}) == {"rate": None, "bad": [], "n": 3, "hold": False}   # 不足 4 个：沿用原判
