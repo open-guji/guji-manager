@@ -2921,19 +2921,26 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             problems.append(f"两半并一字 {len(_hneed)} 处（删掉有字的半边格，邻格书文还是另一字、新包是整字，换后书文会留半边字；由书线按整理本／参校本定整字，"
                             f"和换页同批写；--waive swap_half_ok=\"格=依据\" 点名放行）：" + "；".join(
                                 f"{h['cell']}「{h['old_c']}」删，邻格 {h['neighbor']}→{h['target']} 书文「{h['target_c']}」≠包字「{h['pack_c']}」" for h in _hneed[:8]))
-    if merge and not _waive.on("swap_allow_char_delete"):
+    # 有字格被删／有字变空（孤儿格）：整册放行 swap_allow_char_delete **不管这类**，只认逐格 --waive swap_delete_ok="格号=依据"（GM2 12-28：汉书 12 册
+    # 换包删了 5 个有字格没人看见，整册放行把这几条一起带过去了）。整册放行只管下面的「正文字被删（同列≥3／同页≥4）」「整列被切没了」两条。
+    _orph_items: list[str] = []
+    if merge:
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
         _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
-        if _orph:
-            lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
-    if merge and not _waive.on("swap_allow_char_delete"):
+        _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
         _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
-        if _blank:
-            lost = list(lost) + [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
-    if lost_soft and merge and not _waive.on("swap_allow_char_delete"):
-        # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
-        lost = list(lost) + [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
-        lost_soft = []
+        _orph_items += [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
+        if lost_soft:
+            # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
+            _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
+            lost_soft = []
+        if _orph_items:
+            problems.append(f"有字的旧格被删或变空 {len(_orph_items)} 格（不是丢正文就是挪位：先看图，字挪到别格的也要逐格确认；整册放行 swap_allow_char_delete 不管这类，"
+                            f"逐格 --waive swap_delete_ok=\"格号=依据\"）：" + "；".join(_orph_items[:12]))
+            try:
+                (out_dir / "swap_orphan_cells.txt").write_text("\n".join(_orph_items) + "\n", encoding="utf-8")
+            except OSError:
+                pass
     if lost_soft and merge and not ref_chars and not _waive.on("swap_allow_char_delete"):
         # v0.8.78（总管 12-22）：读不到整理本对位数据时，有删格就拦、记待对账（没有整理本的书另记这个原因，交人看）；放行要写 --waive swap_allow_char_delete=1＋理由
         # 0.8.81（GM4 干跑）：并进同一张「正文字被删」清单一次列全，不再另起一条被截成第一条（168:7:1 因此漏列）
