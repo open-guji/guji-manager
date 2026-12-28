@@ -81,8 +81,9 @@ def test_pair_kind_competitive_candidates_need_scores():
     base = _p(basis="ref_same", ref="曰", pair_kind="无异字")
     assert A.basis_problem({**base, "cand": "曰"}) is None                                  # 候选只有它自己
     assert "cand_scores" in A.basis_problem({**base, "cand": "曰日子"})                      # 有异字候选却没分数：不放
-    assert A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.5}}) is None   # 分差大：不算竞争
-    assert "不符" in A.basis_problem({**base, "cand": "曰丑日", "cand_scores": {"曰": 0.9, "日": 0.895}})  # 分差 0.005：算，混用
+    b2 = _p(basis="ref_same", ref="後", pair_kind="无异字")
+    assert A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.5}}) is None   # 分差大：不算竞争
+    assert "不符" in A.basis_problem({**b2, "shape": "後", "cand": "後丑后", "cand_scores": {"後": 0.9, "后": 0.895}})  # 分差 0.005：算，同义异体
 
 
 def test_pair_kind_uses_registered_variant_and_separates_tongjia():
@@ -96,3 +97,9 @@ def test_pair_kind_uses_registered_variant_and_separates_tongjia():
         kw = dict(basis="ref_same", ref=a, cand=a + b, cand_scores={a: 0.9, b: 0.9})
         assert A.basis_problem(_p(shape=a, pair_kind=A.pair_kind(a, b), **kw)), (a, b)
     assert "通假" in A.basis_problem(_p(shape="被", basis="ref_same", ref="被", cand="被彼", cand_scores={"被": 0.9, "彼": 0.9}, pair_kind="通假"))
+
+
+def test_mixed_group_candidates_count_regardless_of_score():
+    """混用字组（日曰）只按文意：候选分数再低也算，ref_same 不能放。"""
+    assert A.relevant_cands("曰", "曰日", {"曰": 0.99, "日": 0.1}) == "日"
+    assert "混用" in A.basis_problem(_p(basis="ref_same", ref="曰", cand="曰日", cand_scores={"曰": 0.99, "日": 0.1}, pair_kind="混用"))
