@@ -145,13 +145,15 @@ def relevant_cands(shape: str, cand, scores: dict | None = None) -> str:
     不用前 N 位兜底：GM2 回放前 2 位多拦 6–8%、测不出收益）。只给 ref_same／machine_same 的 pair_kind 用；整理本字、机器首选不走这里。
     （补 □ 的候选异体拦 12-28 撤回：数据上只见代价不见收益，GM2 回放脉经多拦 21 格全对。）"""
     cand = cand if isinstance(cand, str) else "".join(cand or "")
+    from .near_pairs import _mixed
+    mixed = "".join(c for c in cand if c != shape and _one(c) and _mixed(frozenset((shape, c))))   # 混用字组（己已巳、日曰…）只按文意：不论分数都算，ref_same 不能放
     if isinstance(scores, dict) and shape in scores:
         try:
             t = float(scores[shape]) - CAND_DELTA
-            return "".join(c for c in cand if c != shape and c in scores and float(scores[c]) >= t)
+            return mixed + "".join(c for c in cand if c != shape and c in scores and float(scores[c]) >= t and c not in mixed)
         except (TypeError, ValueError):
             pass
-    return ""
+    return mixed
 
 
 def pair_kind(shape: str, cands) -> str:

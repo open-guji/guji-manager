@@ -51,6 +51,7 @@ TAGS = {
     "human_decision_unconsumed_oldest_age": ("GM4L", "UNCONSUMED"),         # 实际 SIGNAL＝UNCONSUMED_<原因码>_AGE_D
     "ai_basis_unregistered": ("GM4W", "AI_BASIS_UNREGISTERED"),
     "ai_basis_days_to_enforce": ("GM4W", "AI_BASIS_DAYS_TO_ENFORCE"),
+    "ai_basis_missing_cand_scores": ("GM4W", "AI_BASIS_MISSING_CAND_SCORES"),
     "void_human_exemplars": ("GM2V", "VOID_HUMAN_EXEMPLARS"),
     "vol_not_in_book_text": ("GM4P", "VOL_NOT_IN_BOOKTEXT"),
     "vol_unregistered_pages_without_cells": ("GM4P", "UNREG_PAGES_NO_CELLS"),
@@ -203,17 +204,21 @@ def ai_basis_remaining(hours=24):
              query="ai_basis.json warn_until 与今天的天数差；过了自动 enforce")
     for ws in WS_ALL:
         rows = q(f"select id, batch, value, submitted_by, extra from text_decision where ws='{ws}' and level='ai' and kind='confirm' and ts>='{since}'")
-        bad, by = 0, collections.Counter()
+        bad, miss_sc, by = 0, 0, collections.Counter()
         for r in rows:
             e = r["extra"]
             e = json.loads(e) if isinstance(e, str) else (e or {})
             p = {"level": "ai", "v": "confirm", "shape": r["value"],
-                 **{k: e[k] for k in ("basis", "ref", "machine", "lib1", "basis_note", "no_cand_ok", "basis_class") if k in e}}
-            if AB.basis_problem(p):
+                 **{k: e[k] for k in ("basis", "ref", "machine", "lib1", "basis_note", "no_cand_ok", "basis_class", "pair_kind", "cand", "cand_scores", "revert_of", "revert_reason", "note") if k in e}}
+            why = AB.basis_problem(p)
+            if why:
                 bad += 1
+                miss_sc += "cand_scores" in why         # 缺候选分数单列：补记命令没带 cand_scores，转硬拦前要清零（GM3 12-28）
                 by[re.sub(r"\d.*$", "", str(r["submitted_by"] or ""))[:20] or "?"] += 1
         emit("ai_basis_unregistered", bad, "events", dim={"ws": ws, "hours": hours, "by_submitter": dict(by.most_common(5))},
              n=len(rows), total=len(rows), warn=0, query="近24h level=ai confirm 事件中 ai_basis.basis_problem 不过的条数")
+        emit("ai_basis_missing_cand_scores", miss_sc, "events", dim={"ws": ws, "hours": hours},
+             n=len(rows), total=len(rows), warn=0, query="其中因缺 cand_scores（ref_same／machine_same 带异字候选却没写候选分数）被拒的条数；清零前不转硬拦")
 
 
 def open_no_u():
