@@ -4,8 +4,8 @@
 
 ## [0.8.200] - 2026-12-28
 
-> 发版说明（GM2）：0.8.200 ＝ 0.8.199（main 86d97e76）＋逐笔摘取的提交（不是 dev 头），GM4、GM3 04:17Z 签过。带了：无参校段闸整组（登记的无参校页不用「邻字与整理本相同率」，可信邻字<4 拦、AI 级未核邻字和开着待审卡的邻字不算可信、读者票须已确认；宋书 25 册登记含产物包指纹；登记键清理：殿本 198→99 册、北行去 bxgb）、混用字组登记推广到所有登记组且读不到会报警、同模型不算两路、孤儿「已取代」只读计数、对账被拦张数写 scada 指标（progress_metric）、AI 不改现字挡下的格挂待审卡、书文□无卡补开命令、GM3 夜跑指标 17 笔（只读，不写库不写字）、后汉书 28 册 115 页停落、删 GUJI_UID_SKIP_RETIRED_CHECK 逃生口。
-> 必读：①孤儿标记只许跑 `consumed-sweep --orphans`（只读），`--reset-orphans` 目前不许用。②无参校段 `--no-nbr-mask` 在登记页不生效（真写更不许带）。③`ctx_ruling.build_events` 没给 products 而这本书的登记带包指纹时必须显式 `skip_pack_check=True`，否则报错。④设了 GUJI_UID_SKIP_RETIRED_CHECK 现在会报错，去掉它。⑤未带（排 0.8.201）：overwrite_exempt 改实时取 dev（GM2）、stroke_moves 随包走（CV2）、books 行同时更新登记（CV0 定层）、已被取代标记另一件（省掉同册小单线）、land-web 补带 pj（e8fe32a6，等两书回放）、换包前后待审数指标（6ad5e460，引入 import 环，等审查线修好）、笔画归属表不算没推的改动（78617400，待 GM4 看）、bench 拉库后核册 yaml（1efe8459）、后汉书 28 册停落改只停 3 个 u（1b272676）。⑥上线后各线派单机、自领机各验一张再提最低版本。
+> 发版说明（GM2）：0.8.200 ＝ 0.8.199（main 86d97e76）＋逐笔摘取的提交（不是 dev 头），GM4、GM3 04:17Z 签过。带了：无参校段闸整组（登记的无参校页不用「邻字与整理本相同率」，可信邻字<4 拦、AI 级未核邻字和开着待审卡的邻字不算可信、读者票须已确认；登记键清理：殿本 198→99 册、北行去 bxgb；宋书不登记，仍从严）、混用字组登记推广到所有登记组且读不到会报警、同模型不算两路、孤儿「已取代」只读计数、对账被拦张数与换包前后待审数写 scada 指标（progress_metric）、AI 不改现字挡下的格挂待审卡、书文□无卡补开命令、GM3 夜跑指标 17 笔（只读，不写库不写字）、后汉书 28 册 115 页停落、删 GUJI_UID_SKIP_RETIRED_CHECK 逃生口。
+> 必读：①孤儿标记只许跑 `consumed-sweep --orphans`（只读），`--reset-orphans` 目前不许用。②无参校段 `--no-nbr-mask` 在登记页不生效（真写更不许带）。③`ctx_ruling.build_events` 没给 products 而这本书的登记带包指纹时必须显式 `skip_pack_check=True`，否则报错。④设了 GUJI_UID_SKIP_RETIRED_CHECK 现在会报错，去掉它。⑤未带（排 0.8.201）：overwrite_exempt 改实时取 dev（GM2）、stroke_moves 随包走（CV2）、books 行同时更新登记（CV0 定层）、已被取代标记另一件（省掉同册小单线）、land-web 补带 pj（e8fe32a6，等两书回放）、宋书参校覆盖登记（e913055d、00532fb4：写入时没核包指纹，宋书重切后旧登记仍放行；0.8.201 由 GM3 接上 R2 标签比对后再进，在那之前宋书全部从严）、GM4 清 5 个开关（f6ff6942）、笔画归属表不算没推的改动（78617400，待 GM4 看）、bench 拉库后核册 yaml（1efe8459）、后汉书 28 册停落改只停 3 个 u（1b272676）。⑥上线后各线派单机、自领机各验一张再提最低版本。
 
 - 「AI 不改书文现字」挡下的格改挂待审卡（`ai_ow_cards`，GM2，总管 12-27，不建 ai_overwrite_held 表）：land-web 挡下处收集，跑完统一处理——书文有真字、AI 字不同、无人作答、同格没开着的卡、同一 AI 字没被关过的，新开复审卡（候选＝书文现字＋AI 字，来源 `script:ai-ow-held`，每日指标数 pending_live 里这个 src 开着的卡）；同格已有开着的卡只补候选；每书每轮最多 30 张，超了报警（`res["ai_ow_cards"]["alarm"]`）；殿本有写库锁，只出计划不自动开；读不到作答＝不开。进 0.8.199。
 land-web／collect 的 `human_u_follow`：用户点选带 `extra.reading`（同一混用字组里的另一字）时按读作字落，从只认己已巳推广到登记的所有混用字组（日曰、千干、戌戍、汨汩、冑胄、天夭、未末…，同一段代码，不按书不按字开关）。没有 reading 的点选照旧按 value 落；reading 不在同组不采纳。
@@ -15,6 +15,7 @@ land-web／collect 的 `human_u_follow`：用户点选带 `extra.reading`（同�
 `guji land --apply`／`guji pending import|reconcile`（非干跑）收尾把「被拦（已有人答过）」张数写进中心库 `progress_metric`：section=review、key=reopen_blocked、value=张数、detail.cells=前 20 个格号、writer=pending-reconcile，每册一行（主键 book_id+vol+section+key，同册覆盖＝最近一次），0 也写；没跑就没有行，监控记「缺」。写失败只告警，不挡对账。
 `guji swap` 每批对账前后各量一次该册开着的待审卡数（pending_live state=open），写中心库 `progress_metric`：section=review、key=swap_pending_before／swap_pending_after、每册一行（同册覆盖＝最近一次换包）、writer=pending-reconcile。读不到或换包没对账完记「缺」（value 空、value_text=缺），不写 0。
 - 写入守卫三个余项（GM4 12-27 复核）：①`wenyi_2lu` 各路是同一个模型（别名与同系完整型号也算同一个）不放，要两个不同模型各判一路；`wenyi_majority` 只在各路都写了自己的 model 时才查（majority 写手暂无各路 model，不一刀切）；②`ctx-ruling` 模型判的真写缺真实 model 就拒（人判给 --human-by），新加 `--model-alias`；③`near-wenyi apply` 加 `--model-alias`，认别名写法。wenyi-batch finish 把首路模型和别名标记传给 ctx-ruling。
+`guji swap` 每批对账前后各量一次该册开着的待审卡数（pending_live state=open），写中心库 `progress_metric`：section=review、key=swap_pending_before／swap_pending_after、每册一行（同册覆盖＝最近一次换包）、writer=pending-reconcile。读不到或换包没对账完记「缺」（value 空、value_text=缺），不写 0。
 
 ## [0.8.199] - 2026-12-28
 
