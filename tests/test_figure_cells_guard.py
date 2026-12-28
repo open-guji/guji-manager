@@ -47,11 +47,12 @@ def test_real_nonchar_figure_still_written_even_if_text_has_char(monkeypatch):
     assert out == {"022:1:1:1": "图形符号"}                             # 真非字（符号、篆字）照旧
 
 
-def test_unreadable_text_char_does_not_crash_and_keeps_old_behavior(monkeypatch):
+def test_unreadable_text_char_keeps_pack_char_and_is_listed(monkeypatch):
     _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
     def boom(k, u=None): raise OSError("x")
-    out = F.figure_cells("022", text_char_of=boom)
-    assert "022:146:5:12" in out
+    un = []
+    out = F.figure_cells("022", text_char_of=boom, unreadable=un)
+    assert out == {} and un == ["022:146:5:12"]       # 宁停不改：读不出书文现字，保留包里原字、单列，不导成 □/unk
 
 
 def test_later_human_char_overrides_old_exclusion_row(monkeypatch):
@@ -76,5 +77,12 @@ def test_renumbered_book_looks_up_text_by_u_not_old_address(monkeypatch):
     old_addr_char = {"146:5:12": "别的字"}          # 换包后旧格号指向邻格
     out = F.figure_cells("022", text_char_of=lambda key, u=None: by_u.get(u) if u is not None else old_addr_char.get(key.split(":", 1)[1]))
     assert out == {}                                  # 按 u 找到 䴬（真字）→ 留字
-    out2 = F.figure_cells("022", text_char_of=lambda key, u=None: {}.get(u))
-    assert k in out2                                  # 按 u 找不到书文现格：不敢放，照旧
+    un = []
+    out2 = F.figure_cells("022", text_char_of=lambda key, u=None: {}.get(u), unreadable=un)
+    assert out2 == {} and un == [k]                   # 按 u 找不到书文现格：宁停不改，单列
+
+
+def test_no_existing_text_first_export_keeps_unk(monkeypatch):
+    _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
+    out = F.figure_cells("022", text_char_of=lambda k, u=None: "")      # 书文确认没有（首次出册）
+    assert isinstance(out["022:146:5:12"], F.UnkDesc)
