@@ -586,12 +586,9 @@ def cmd_pending(a) -> int:
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
-        if ws is not None and not a.dry_run:     # 指标行：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
-            try:
-                from .review import reopen_metrics as _RM
-                _RM.write(ws, store.text_id, chapter, res)
-            except OSError as e:                # 写指标失败不挡对账
-                print(f"ⓘ 被拦指标没写成：{e}", file=sys.stderr)
+        if not a.dry_run:                        # 指标：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
+            from .review import reopen_metrics as _RM
+            _RM.write(store.text_id, chapter, res)
         if res.get("被拦（已有人答过）"):
             print(f"⚠ 被拦 {len(res['被拦（已有人答过）'])} 格（已有人答过、没写晚于作答的重问理由，没开／没重开）：{' '.join(res['被拦（已有人答过）'][:30])}")
         if res.get("撤下仍判待审"):

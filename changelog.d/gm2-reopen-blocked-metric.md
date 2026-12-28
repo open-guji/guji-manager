@@ -1,1 +1,1 @@
-`guji land --apply`／`guji pending import|reconcile`（非干跑）收尾把「被拦（已有人答过）」张数写成 scada 指标行：`<工作区>/reports/<书>/_land/reopen_blocked.jsonl`，tag=BOOK.<book_id>.<册>.PENDING.REOPEN_BLOCKED，value=张数，detail.cells=前 20 个格号（格式同 cut-health，src=pending-reconcile）。对账真跑完才写（含 0），没跑就没有这行，监控侧记「缺」。
+`guji land --apply`／`guji pending import|reconcile`（非干跑）收尾把「被拦（已有人答过）」张数写进中心库 `progress_metric`：section=review、key=reopen_blocked、value=张数、detail.cells=前 20 个格号、writer=pending-reconcile，每册一行（主键 book_id+vol+section+key，同册覆盖＝最近一次），0 也写；没跑就没有行，监控记「缺」。写失败只告警，不挡对账。
