@@ -553,6 +553,8 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        if v["_cf_level"] == "ai":
+            p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
         from . import prov as _prov
         p["prov"] = _prov.build_prov([_prov.src("unknown", v["char"], indep=False, backfill=True)], by="model", blind=None, view="none")   # 点名落字：事后点名，不是判定当时的记录（GM3 12-27）
         if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
@@ -1724,7 +1726,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
                                             machine=pack_machine_char(ws, _vn, _ak, _au),
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
-                                            basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")),
+                                            basis_note=(_pjd.get("basis_note") or _pjd.get("basis")), landed_only=bool(_pjd.get("landed_only")),
                                             ow_ev=_pjd,
                                             cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
