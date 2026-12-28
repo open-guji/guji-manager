@@ -170,14 +170,13 @@ def main(argv=None) -> int:
             print(f"   不出正文的页 {len(skip)} 页（册配置 text_skip_pages）：{describe(skip)}")
     from ..feedback.vision import vision_pending_ids     # 看图判错待人审：导出记 review=pending
     pend = vision_pending_ids(a.book, plist, a.products)
-    figure_alts, regions = {}, {}
+    figure_alts, regions, _skipped = {}, {}, []
     if a.format == "char-cord" and not a.no_figures:
         from ..feedback.figures import book_text_reader, figure_cells, resolved_figure_regions
         from ..exclusion_page import default_sha_of
         _tc, _read_err = book_text_reader(a.book, no_prev_char=bool(a.no_prev_char))      # 书文现行字：认不出的格书文仍是真字就不导成 □（用户 12-28）
         if _read_err is not None:
             print(f"   ⚠ 读不到书文现字（{type(_read_err).__name__}），认不出格宁停不改：保留包里原字，不导成 □（见下单列）")
-        _skipped: list = []
         _unread: list = []
         _kept: list = []
         _desc: list = []
@@ -191,7 +190,7 @@ def main(argv=None) -> int:
         if _unread:
             print(f"   ⚠ {len(_unread)} 个认不出格读不到书文现字，保留包里原字、不导成 □，换包时请单列核：{_unread[:10]}")
         if _skipped:
-            print(f"   排除名单里 {len(_skipped)} 格书文是真字（认不出）或后来有人裁字：不导成 □／图，字留着：{_skipped[:10]}")
+            print(f"   排除名单里 {len(_skipped)} 格书文是真字（认不出）或后来有人裁字：不导成 □／图（导出后回读核实是否留住，见下）：{_skipped[:10]}")
         regions = {pg: r for pg, r in resolved_figure_regions(a.book).items() if pg in set(plist)}
     force_stack: set[str] = set()
     stack_notes: list = []
@@ -276,6 +275,31 @@ def main(argv=None) -> int:
             pn = cc.apply_pending(new[f"{a.chapter}.char.json"], load(a.pending))
             print(f"   待审原因：写 {pn['stamped']} 格（去 lacuna {pn['lacuna_dropped']}），图片格不动 {pn['fig_skipped']}，"
                   f"单上有、char 里没有 {pn['missing']}")
+        import copy as _copy
+        _kp = _kept_pre = None
+        if prev_char and not a.no_prev_char:
+            from .keep_prev_real import keep_prev_real
+            from .. import waive as _wv
+            _ok_us = set()
+            for _part in _wv.reason("export_blank_ok").split(";"):
+                _k, _, _why = _part.partition("=")
+                if _k.strip().lstrip("uU").isdigit() and _why.strip():
+                    _ok_us.add(int(_k.strip().lstrip("uU")))
+            _ok_cells = {k.split(":", 1)[1] for k in figure_alts}          # 导出读名单后仍排除的格（用户本人判非字／写了部件描述）：用户后来的裁定优先，不盖
+            _char = new[f"{a.chapter}.char.json"]
+            _rt_copy = _copy.deepcopy(_char)
+            _kp = keep_prev_real(_char, prev_char, _ok_cells, _ok_us, new.get(f"{a.chapter}.fig.json"))
+            if _kp:
+                _kept_pre = _rt_copy
+                print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有 --waive export_blank_ok=\"u=依据\" 点名或用户本人判非字的格才可变空）："
+                      + "、".join(f"{x['a']}{x['old']}←{x['new']}" for x in _kp[:12]) + ("…" if len(_kp) > 12 else ""))
+            if _skipped:       # 回读核实：日志说「字留着」的格，最终 char 里真是真字
+                from ..real_char import is_real_char as _irc
+                _fin = {c.get("a"): c for _, _, c in _iter_cells(_char)}
+                _lost = [k for k in _skipped if (_fin.get(k.split(":", 1)[1]) is not None
+                         and (not _irc(_fin[k.split(":", 1)[1]].get("c")) or _fin[k.split(":", 1)[1]].get("fig") is not None))]
+                print(f"   回读核实：排除名单放开的 {len(_skipped)} 格，{len(_skipped) - len(_lost)} 格最终是真字" + (f"；⚠ {len(_lost)} 格没留住：{_lost[:10]}" if _lost else ""))
+                bad += bool(_lost)
         fig = new.get(f"{a.chapter}.fig.json")
         if fig is not None:
             for e in cc.crop_figures(fig, new[f"{a.chapter}.cord.json"], _image_loader(a), a.out):
@@ -319,6 +343,8 @@ def main(argv=None) -> int:
         base = cc.from_pages_json(pj, **conv)[0][f"{a.chapter}.char.json"] if regions else pre
         if base is None and full_char is not None:
             base = full_char
+        if base is None and _kept_pre is not None:
+            base = _kept_pre          # 往返核对用未加护字的那份（lines.md 来自包，不知道书文现字）
         bad += char_cord_report(new, md, roundtrip_char=base)
         return 1 if bad else 0
     if a.only == "pages":
@@ -337,6 +363,13 @@ def main(argv=None) -> int:
 
 
 GAPS_SCHEMA = "guji-gaps/0.1"
+
+
+def _iter_cells(doc: dict):
+    for pg in (doc or {}).get("pages") or []:
+        for col in pg.get("columns") or []:
+            for c in col.get("cells") or []:
+                yield pg, col, c
 
 
 def _write_gaps(a, plist: list[int]) -> None:
