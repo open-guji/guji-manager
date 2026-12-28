@@ -257,3 +257,24 @@ def test_cv0_variant_click_trace_tiers():
 
 def test_hs_cluster_batch_tier2_until_wyg_answers():
     assert A.own_tier({"level": "human", "submitted_by": "sheldon", "batch": "R-hs-cluster-1224", "extra": {}}) == 2
+
+
+def test_dianben_cluster_bian_909_tiers():
+    """殿本按簇选页 909 行（ZM 代写）：随整簇第2档、单格例外第1档、被用户后判取代的档0。"""
+    t = A._tiers()
+    assert t["w_4fc3c869808245fe"] == 2 and t["w2_4fc3c869808245fe"] == 2
+    vals = [t[k] for k in t if k.startswith(("w_", "w2_"))]
+    assert {0, 1, 2} <= set(vals)
+
+
+def test_qtw_r14_promote_647(monkeypatch):
+    """全唐文 H-qtw-r14-promote-1228：用户 12-28 整批认可→第2档（本人、受保护）；12 格与旧人裁冲突先待查。"""
+    monkeypatch.setattr(A, "_TIERS", None)   # 重读表，免得被别的用例留下的待查集合污染
+    base = {"level": "human", "submitted_by": "user-authorized/AGY", "source": "user_authorized_promote",
+            "batch": "H-qtw-r14-promote-1228"}
+    ok = dict(base, id="evt_H-qtw-r14-promote-1228_084_126_6_22")
+    assert A.classify(ok) == A.OWN and A.own_tier(ok) == 2 and A.is_protected(ok)
+    old = dict(base, id="evt_H-qtw-r14-promote-1228_068_14_8_3")
+    assert A.classify(old) == A.PENDING and A.own_tier(old) == 0 and A.is_protected(old)
+    other = dict(base, id="evt_H-qtw-r14-promote-1228_999_1_1_1_x")
+    assert A.classify(other) == A.OTHER
