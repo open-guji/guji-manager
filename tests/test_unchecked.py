@@ -93,9 +93,26 @@ def test_reconcile_close_missing_needs_basis(tmp_path):
     st_of = {r["cell"]: r["state"] for r in st.items.values()}
     assert st_of["1:1:1"] == "closed" and st_of["1:1:2"] == "open"
     assert res["留（无合格依据）"] == ["1:1:2"]
-    # 老行为（不给 has_basis）仍全关
+    # 没传 has_basis＝默认不关（12-28 起）
     res2 = P.reconcile(st, [], src="pipeline", by="t", close_missing=True)
-    assert {r["state"] for r in st.items.values()} == {"closed"}
+    assert {r["cell"]: r["state"] for r in st.items.values()}["1:1:2"] == "open" and res2["留（无合格依据）"] == ["1:1:2"]
+    assert res2["无依据分类"] == {"其他": 1}
+
+
+def test_basis_ok_ids_user_rule_and_two_unrec():
+    """用户整批同意（user_rule 的 AI 事件，load_events 已放行）算够格；认不出一次不算，两次作答才算，一次作答留两条记录只算一次（GM3 12-28）。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    it = lambda i, u, cell: {"id": i, "u": u, "cell": cell, "state": "open"}
+    withu = [it("a", 1, "1:1:1"), it("b", 2, "1:1:2"), it("c", 3, "1:1:3"), it("d", 4, "1:1:4")]
+    ev = lambda u, v, ts, lv="human", **k: {"id": f"e{u}{ts}", "u": u, "key": f"01:{ {1:'1:1:1',2:'1:1:2',3:'1:1:3',4:'1:1:4'}[u] }", "v": v, "ts": ts, "lv": lv, **k}
+    events = [
+        ev(1, "confirm", "t1", lv="ai", shape="甲", batch="user_rule"),            # 用户定口径的 AI 事件：够格
+        ev(2, "unrec", "t1", voted_ts="v1"),                                       # 只答一次认不出：不算
+        ev(3, "unrec", "t1", voted_ts="v1"), ev(3, "unrec", "t2", voted_ts="v1"),  # 一次作答两条记录：只算一次，不算
+        ev(4, "unrec", "t1", voted_ts="v1"), ev(4, "unrec", "t9", voted_ts="v9"),  # 两次作答：算，记「两次认不出，留原字」
+    ]
+    ok, why = basis_ok_ids(withu, events, "01", {})
+    assert ok == {"a", "d"} and why == {"d": "两次认不出，留原字"}
 
 
 def test_basis_checker_unreadable_db_returns_none(tmp_path, monkeypatch, capsys):

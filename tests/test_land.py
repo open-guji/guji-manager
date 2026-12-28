@@ -31,7 +31,7 @@ def test_unchanged_sheet_is_not_changed(tmp_path):
 
 def test_changed_cell_overwritten_and_new_opened_missing_closed(tmp_path):
     st = _store(tmp_path, [_cell("1:1:1"), _cell("1:2:3"), _cell("2:1:1")])
-    res = land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3", why="R02"), _cell("9:9:9")], src="land")
+    res = land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3", why="R02"), _cell("9:9:9")], src="land", has_basis=lambda r: True)
     assert res["changed"]
     assert res["改"] == ["1:2:3"] and res["开"] == ["9:9:9"] and res["关"] == ["2:1:1"] and res["不变"] == 1
     assert len(st.pending) == 0          # plan 不动原 store
@@ -921,6 +921,6 @@ def test_plan_book_keep_blank_and_skip_close(tmp_path):
     st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
     land.plan_book(st, [_cell("1:1:1"), _cell("1:2:3")], src="land")["_store"].save()
     st = P.ItemStore(tmp_path / "1.items.jsonl", "bk", "1")
-    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}))
+    r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}), has_basis=lambda r: True)
     assert r["关"] == ["1:2:3"] and r["留（书文仍□）"] == ["1:1:1"]
     assert land.plan_book(st, [], src="land", close_missing=False)["关"] == []

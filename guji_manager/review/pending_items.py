@@ -638,7 +638,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `keep_blank`：书文里仍是 □ 的格号集合（12-25 GM2，三国志 14 有 240 格「卡被按新单关了、书文仍 □」没卡没字）：这些格的开着条目不因
       「新单没有了」而关，计入「留（书文仍□）」。
     - `has_basis`：``item -> bool``（`review.close_basis.basis_checker`，GM2 12-28）。给了就只关「该格有够格裁定」的卡，没有的保持开着、计入
-      「留（无合格依据）」；没给＝老行为（只给测试和旧调用方用，land／reconcile 命令都给）。
+      「留（无合格依据）」并按类别计到「无依据分类」；**没给＝默认不关**（12-28 起）。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -789,9 +789,15 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                 if r["cell"] in keep_blank:
                     out.setdefault("留（书文仍□）", []).append(r["cell"])
                     continue
-                if has_basis is not None and not has_basis(r):         # 没有合格依据的卡不自动关（GM3／GM4 12-28：305 张 pipeline 关卡）
+                if has_basis is None or not has_basis(r):         # 没传 has_basis＝默认不关；没有合格依据的卡不自动关（GM3／GM4 12-28：305 张 pipeline 关卡）
                     out.setdefault("留（无合格依据）", []).append(r["cell"])
+                    c = getattr(has_basis, "cat", None)
+                    cats = out.setdefault("无依据分类", {})
+                    k = c(r) if c else "其他"
+                    cats[k] = cats.get(k, 0) + 1
                     continue
+                if getattr(has_basis, "why", None) and has_basis.why.get(r["id"]):
+                    out.setdefault("关（两次认不出）", []).append(r["cell"])
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out

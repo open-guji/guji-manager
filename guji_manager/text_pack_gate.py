@@ -337,13 +337,17 @@ def registry_probe(path: Path | None = None, force: bool = False) -> dict:
     if key in REG_STATS["by_path"] and not force:
         REG_STATS["probe"] = REG_STATS["by_path"][key]
         return REG_STATS["probe"]
-    try:
-        rows = R.mechanisms(path or R.REGISTRY_F)
-        n = len(rows)
-        out = {"ok": n > 0, "rows": n, "why": "" if n else "登记表行数为 0（多半是没取到或被清空）"}
-    except Exception as e:  # noqa: BLE001
+    out = None
+    for _try in range(2):                 # 读不出或行数 0 再试一次才判（文件刚取完、偶发读空不该整轮停）
+        try:
+            n = len(R.mechanisms(path or R.REGISTRY_F))
+            out = {"ok": n > 0, "rows": n, "why": "" if n else "登记表行数为 0（多半是没取到或被清空）"}
+        except Exception as e:  # noqa: BLE001
+            out = {"ok": False, "rows": 0, "why": f"登记表读不出（{type(e).__name__}: {str(e)[:80]}）"}
+        if out["ok"]:
+            break
+    if not out["ok"] and "读不出" in out["why"]:
         REG_STATS["read_fail"] += 1
-        out = {"ok": False, "rows": 0, "why": f"登记表读不出（{type(e).__name__}: {str(e)[:80]}）"}
     if not out["ok"]:
         print(f"::warning title=账校准登记表::{out['why']}；收单落字／对账这些册按未检停", file=sys.stderr)
     REG_STATS["probe"] = REG_STATS["by_path"][key] = out
@@ -355,8 +359,8 @@ def _emit_metrics(ws: str, vol, held: bool, reg_ok: bool) -> None:
     try:
         from .review import reopen_metrics as _RM
         v = str(vol)
-        _RM.emit(ws, v, "collect_hold", "收单落字／对账本轮停了这册（登记停或书文对不上／未检）", 1 if held else 0)
-        _RM.emit(ws, v, "registry_read_fail", "账校准登记表读不出或行数为 0（1＝是，该册按未检停）", 0 if reg_ok else 1)
+        _RM.emit_changed(ws, v, "collect_hold", "收单落字／对账本轮停了这册（登记停或书文对不上／未检）", 1 if held else 0)
+        _RM.emit_changed(ws, v, "registry_read_fail", "账校准登记表读不出或行数为 0（1＝是，该册按未检停）", 0 if reg_ok else 1)
     except Exception as e:  # noqa: BLE001
         print(f"⚠ 停册指标没写成（{type(e).__name__}）", file=sys.stderr)
 

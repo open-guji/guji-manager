@@ -1156,26 +1156,59 @@ def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], 
 # ---- 对账「新单没列就关卡」前核依据（GM2 12-28；305 张 pipeline 自动关卡，关卡理由只有 pipeline） ----
 # 卡开着、新单上没有了，只有该格在中心库里有够格裁定事件（load_events 口径）才可以关；没有就保持开着；读不到库＝一张也不关。
 # reconcile(..., has_basis=...) 由 land 与 `guji pending reconcile` 传入。
-def close_basis_checker(ws, data, text_id: str, chapter: str, store):
-    """返回 ``has_basis(item)->bool``；读不到库返回 None（调用方据此不关任何卡）。"""
-    items = [r for r in store.items.values() if r.get("state") == "open"]
-    withu = [r for r in items if r.get("u") is not None]
-    if not withu:
-        return lambda r: False
-    try:
-        from .._cv import central_marker
-        from ..datastore.connect import connect
-        S = sys.modules[__name__]
-        wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
-        if not wsid:
-            raise OSError("没有中心库工作区标记")
-        events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
-        aliases = alias_map_for(data)
-    except Exception as e:  # noqa: BLE001
-        print(f"⚠ 关卡前核依据：读不到裁定（{type(e).__name__}: {str(e)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
-        return None
+def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases) -> tuple[set, dict]:
+    """哪些开卡「有合格依据」（关卡口径）：该格有够格裁定事件（load_events 已滤掉 AI 只看图、夹注暂停期 AI、补记 landed_only）；
+    没给出字的票（认不出／切坏／残坏／空 confirm）不算——第一次答认不出卡要留开；**同一格已答两次认不出**算（按作答时刻数：网站原票和收单后写成 figure 的两条记录是同一次作答，只算一次；不再问，记「两次认不出，留原字」，
+    GM3 12-28 通用/待审与裁定-现行口径.md 第 3 条）。返回 (id 集合, {id: 原因} 原因只记「两次认不出」)。"""
     by_u: dict[int, list[dict]] = {}
     for e in events:
         by_u.setdefault(int(e["u"]), []).append(e)
-    ok = {r["id"] for r in withu if any(key_is_cell(e.get("key"), chapter, r["cell"], aliases) for e in by_u.get(int(r["u"]), ()))}
-    return lambda r: r.get("id") in ok
+    ok: set = set()
+    why: dict = {}
+    for r in withu:
+        evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+        if any(not _no_answer(e) for e in evs):
+            ok.add(r["id"])
+        elif len({str(e.get("voted_ts") or e.get("pick_ts") or e.get("ts") or e.get("id")) for e in evs if e.get("v") == "unrec"}) >= 2:
+            ok.add(r["id"])
+            why[r["id"]] = "两次认不出，留原字"
+    return ok, why
+
+
+def close_basis_checker(ws, data, text_id: str, chapter: str, store):
+    """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
+
+    「有没有依据」有两套口径，别混：放行依据（ai_hold／basis_class，AI 字能不能落进书文）与关卡依据（本函数，开着的卡能不能因「新单没列」自动关）；
+    后者只认库里够格的裁定事件。"""
+    items = [r for r in store.items.values() if r.get("state") == "open"]
+    withu = [r for r in items if r.get("u") is not None]
+    ok: set = set()
+    why: dict = {}
+    if withu:
+        last = None
+        for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
+            try:
+                from .._cv import central_marker
+                from ..datastore.connect import connect
+                wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
+                if not wsid:
+                    raise OSError("没有中心库工作区标记")
+                events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
+                aliases = alias_map_for(data)
+                ok, why = basis_ok_ids(withu, events, chapter, aliases)
+                last = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+        if last is not None:
+            print(f"⚠ 关卡前核依据：读不到裁定（{type(last).__name__}: {str(last)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
+            return None
+
+    def has_basis(r):
+        return r.get("id") in ok
+
+    def cat(r):
+        return "没u" if r.get("u") is None else "其他"       # 格已删／AI 只看图两类要看书文与账，后补
+    has_basis.cat = cat
+    has_basis.why = why
+    return has_basis

@@ -256,6 +256,8 @@ def test_registry_probe_empty_or_unreadable_warns_and_holds(tmp_path, capsys):
 def test_gate_want_emits_hold_metrics(monkeypatch, tmp_path):
     from guji_manager.review import reopen_metrics as RM
     got = []
+    monkeypatch.setenv("HOME", str(tmp_path))
+    RM._LAST.clear()
     RM.set_sink(lambda r: got.append(r))
     try:
         monkeypatch.setattr(G, "skip_reason", lambda *a, **k: "对不上")
@@ -265,3 +267,12 @@ def test_gate_want_emits_hold_metrics(monkeypatch, tmp_path):
         RM.set_sink(None)
     keys = {r[3]: r[5] for r in got}
     assert keys["collect_hold"] == 1 and "registry_read_fail" in keys
+
+    n = len(got)                                     # 值没变、24 小时内不重写（别顶高写库量）
+    RM._LAST.update({k: v for k, v in RM._LAST.items()})
+    RM.set_sink(lambda r: got.append(r))
+    try:
+        G.gate_want("wsx", "3", tmp_path, {"1:1:1": ("甲",)}, [])
+    finally:
+        RM.set_sink(None)
+    assert len(got) == n

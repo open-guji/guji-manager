@@ -597,6 +597,7 @@ def cmd_pending(a) -> int:
         if not a.dry_run:                        # 指标：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
             from .review import reopen_metrics as _RM
             _RM.write(store.text_id, chapter, res)
+            _RM.write_no_basis(store.text_id, chapter, res)
         if res.get("被拦（已有人答过）"):
             print(f"⚠ 被拦 {len(res['被拦（已有人答过）'])} 格（已有人答过、没写晚于作答的重问理由，没开／没重开）：{' '.join(res['被拦（已有人答过）'][:30])}")
         if res.get("撤下仍判待审"):
