@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 
 from .decisions_client import DecisionsClient
@@ -54,7 +55,8 @@ def add_parser(sub):
     p.add_argument("--orphans", action="store_true", help="consumed-sweep：另报「标 superseded 却没有更新人裁」的行数（只读，读不全的册报 missing）")
     p.add_argument("--reset-orphans", action="store_true", help="consumed-sweep --apply：撤掉上面那类标记（让它重新待落地，仍走落字守卫／停落）")
     p.add_argument("--reset", action="store_true", help="consumed-audit：把对不上的 consumed 标记撤回")
-    p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标")
+    p.add_argument("--legacy", action="store_true", help="consumed-sweep：存量（consumed 为空）也比、也标；配 --apply 必须带 --ticket（12-13/14 整批标 superseded 的教训，GM4 12-28）")
+    p.add_argument("--ticket", help="consumed-sweep --legacy --apply 必填：Jira 卡号或原因（写进输出，留痕）")
     p.add_argument("--vols", help="consumed-sweep／audit：只看这些册（逗号分隔）")
     p.add_argument("--add", action="store_true", help="exclusions：也报告「最新人裁是图片格／非字／破损，名单里却没有行」的格（只报告）")
     p.add_argument("--u-file", help="follow：u 清单（每行一个 u，tab／逗号后可有备注）")
@@ -165,6 +167,9 @@ def cmd_decision(args) -> int:
     elif args.action in ("consumed-sweep", "consumed-audit"):
         from . import decision_consume as DC
         vols = {x.strip() for x in (args.vols or "").split(",") if x.strip()} or None
+        if args.action == "consumed-sweep" and args.legacy and args.apply and not (getattr(args, "ticket", None) or "").strip():
+            print("✗ consumed-sweep --legacy --apply 必须带 --ticket <卡号或原因>（存量整批标 consumed／superseded 不可轻易再跑；12-13/14 殿本、全唐文、史記整批标过一次）。只演练去掉 --apply。", file=sys.stderr)
+            return 2
         if args.ai and args.action == "consumed-sweep":      # AI 级：不看 consumed，按 seq 全量比；--apply 只标「现文本已是这个字」的现行 AI 行
             from . import decision_ai_gap as G
             sk = {x.strip() for x in (args.skip_vols or "").split(",") if x.strip()}

@@ -168,7 +168,7 @@ def test_held_human_diff(monkeypatch, capsys):
     monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {u: "已" for u in range(1, 6)})
     monkeypatch.setattr(g, "_bt_pages", lambda bt, ws, vol: {})
     monkeypatch.setattr(g, "_held_lists", lambda ws: {"1": ({1, 2, 3, 4}, set())})
-    monkeypatch.setattr(g, "_held_reviewed", lambda ws: {("1", 4): "2026-12-01T00:00:00Z"})
+    monkeypatch.setattr(g, "_held_reviewed", lambda ws, path=None: {} if path else {("1", 4): "2026-12-01T00:00:00Z"})
     g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
     _CARDS[:] = []
     row = [r for r in _out(capsys) if r["tag"].endswith("HELD_HUMAN_DIFF_N")][0]
@@ -229,3 +229,17 @@ def test_one_step_failing_does_not_stop_others_but_marks_red(monkeypatch, capsys
     rows = _out(capsys)
     assert any(r["tag"].endswith("MONITOR_STEP_FAILED") and r["value"] == 1 for r in rows)
     g.FAILED.clear()
+
+
+def test_known_diff_baseline_and_superseded_rows_still_count(monkeypatch, capsys):
+    """基线里已登记的差异不进 diff_n（裁定没变）；裁定变新就重报；consumed_ver=superseded 的行照样算最新人裁（CV0 344 格）。"""
+    g = _load()
+    _norm(monkeypatch, {"删": "刪"})
+    td = [{"u": 1, "value": "變", "ts": "2026-11-16T00:19:41Z", "consumed": 1, "cv": "superseded", "sb": "x", "extra": None},
+          {"u": 2, "value": "變", "ts": "2026-12-20T00:00:00Z", "consumed": 1, "cv": "superseded", "sb": "x", "extra": None}]
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "𬽠", 2: "𬽠"})
+    monkeypatch.setattr(g, "_held_reviewed", lambda ws, path=None: {("1", 1): "2026-11-16T00:19:41Z", ("1", 2): "2026-11-16T00:19:41Z"} if path else {})
+    g.text_vs_latest_human("/nonexistent", ["995ejelvk0"])
+    row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
+    assert row["value"] == 1 and row["detail"]["known_baseline_cells"] == 1      # u1 基线；u2 裁定比基线新→重报

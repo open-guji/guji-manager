@@ -297,3 +297,29 @@ def test_judge_does_not_supersede_by_a_superseded_winner():
     w.superseded = set()
     mark, _ = DC.judge(rows, w, lookup, lambda v: None)
     assert mark == {DC.SUPERSEDED: ["r4"]}
+
+
+def test_legacy_apply_requires_ticket(capsys, monkeypatch):
+    """consumed-sweep --legacy --apply 没带 --ticket 就拒（12-13/14 整批标 superseded 的教训），带了才往下走；演练不要 ticket。"""
+    import argparse
+    from guji_manager import cli_decision as CD
+    sub = argparse.ArgumentParser().add_subparsers()
+    CD.add_parser(sub)
+    top = argparse.ArgumentParser()
+    CD.add_parser(top.add_subparsers())
+    called = []
+
+    class FakeDC:
+        @staticmethod
+        def sweep(*a, **k):
+            called.append(k)
+            return {"ok": 1}
+    monkeypatch.setattr(DC, "sweep", FakeDC.sweep)
+    monkeypatch.setattr(CD, "DecisionsClient", lambda **k: object())
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy", "--apply"])
+    assert CD.cmd_decision(a) == 2 and not called
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy", "--apply", "--ticket", "GUJI-1"])
+    assert CD.cmd_decision(a) == 0 and called
+    called.clear()
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy"])      # 演练
+    assert CD.cmd_decision(a) == 0 and called

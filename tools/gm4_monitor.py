@@ -482,11 +482,15 @@ def _held_lists(ws):
     return out
 
 
-def _held_reviewed(ws):
-    """书线核过登记 {(册,u): 裁定 ts}：停落已核.tsv 列 ws、册、u、已核到的裁定ts、理由；那格又有更新的裁定就重报。"""
+KNOWN_DIFF = os.environ.get("GM4_KNOWN_DIFF", os.path.expanduser("~/ai-team/domain/GM/GM4/监控已知差异.tsv"))
+
+
+def _held_reviewed(ws, path=None):
+    """书线核过登记 {(册,u): 裁定 ts}：停落已核.tsv 列 ws、册、u、已核到的裁定ts、理由；那格又有更新的裁定就重报。
+    path 缺省读停落已核；text_vs_latest_human 的基线（监控已知差异.tsv，同格式）也用它。"""
     out = {}
     try:
-        for ln in open(HELD_REVIEWED, encoding="utf-8"):
+        for ln in open(path or HELD_REVIEWED, encoding="utf-8"):
             f = ln.rstrip("\n").split("\t")
             if ln.startswith("#") or len(f) < 4 or f[0] != ws:
                 continue
@@ -566,6 +570,8 @@ def text_vs_latest_human(bt, ws_list=None):
         hold_u = {}
         waiting_user = 0
         held_rev = _held_reviewed(ws)
+        known_diff = _held_reviewed(ws, KNOWN_DIFF)      # 已知不同的格（登记基线），裁定没变就不每天报；有更新的裁定再报
+        known_n = 0
         held_n = held_card = held_reviewed_n = held_carved = held_cmp = 0
         held_by_vol = collections.Counter()
         snap = _bt_snapshot_time(bt)
@@ -635,6 +641,8 @@ def text_vs_latest_human(bt, ws_list=None):
                     on_card_n += 1                 # 这格网站上开着待审卡：已挂待审，等人点，不当漏落（12-28 ZM：殿本 02 u1302、42 u7973）
                 elif not _match(norm, m[u], r) and cutoff is not None and pdt(r["ts"]) > cutoff:
                     pending_n += 1                 # 人裁比快照新（不到 2 小时）：还没来得及落，单列，不算漏落（12-28 殿本 8 格 04:30Z 票、04:48Z 快照）
+                elif not _match(norm, m[u], r) and known_diff.get((key, u)) and str(r["ts"]) <= known_diff[(key, u)]:
+                    known_n += 1                   # 基线：已登记的已知差异（裁定没变），不进 diff_n
                 elif not _match(norm, m[u], r):
                     diff_n += 1
                     waiting_user += u in hold_u.get(key, ())        # 暂缓批的格：书文偏离的是排除批之后的真人裁，等用户答，不当新问题
@@ -647,7 +655,7 @@ def text_vs_latest_human(bt, ws_list=None):
                     t = pdt(r["ts"])
                     oldest = t if oldest is None or t < oldest else oldest
         emit("text_vs_latest_human", diff_n, "cells",
-             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "waiting_user_hold_batch_cells": waiting_user, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
+             dim={"ws": ws, "norm_table_size": len(norm.map), "pending_new_cells": pending_n, "on_open_card_cells": on_card_n, "snapshot_at": snap.isoformat() if snap else None, "waiting_user_hold_batch_cells": waiting_user, "known_baseline_cells": known_n, "consumed_marked_but_differs": consumed_diff, "skipped_vols_not_in_booktext": skipped,
                   "top_vols": dict(by_vol.most_common(5)), "top_pairs": dict(pairs.most_common(8)),
                   "oldest_age_h": round((NOW - oldest).total_seconds() / 3600, 1) if oldest else None},
              n=cmp_n, total=cmp_n, warn=0, query="book-text 现字 ≠ 最新有效人裁（text_decision＋events collate_verdict，按 u）")
