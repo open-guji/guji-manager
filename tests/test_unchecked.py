@@ -115,9 +115,41 @@ def _ev(u, v, ts, cell, lv="human", **k):
 def test_basis_user_rule_ai_event_counts():
     """用户整批同意（user_rule 的 AI 事件，load_events 已放行）：裁定字就是书文现字 → 够格、能关。"""
     from guji_manager.review.settle_sync import basis_ok_ids
-    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [_ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", batch="user_rule")],
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [_ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", batch="user_rule", bc="用户定口径", bnote="用户 cmsg_abc 原话")],
                          "01", {}, text_chars={1: "甲"}, norm=_norm())
     assert ok == {"a"}
+
+
+def test_basis_ai_level_needs_second_basis():
+    """GM3 12-28：AI 级要有合格第二依据才关；只看图、没写类别、类别不在六类里（「參校/字形/文意核驗」）都不算；有文意类算。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    for k, want in (({}, set()), ({"bc": "參校/字形/文意核驗"}, set()), ({"bc": "文意", "bnote": "「甲乙丙丁」"}, {"a"})):
+        ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [_ev(1, "confirm", "t1", "1:1:1", lv="ai", shape="甲", **k)],
+                             "01", {}, text_chars={1: "甲"}, norm=_norm())
+        assert ok == want, k
+
+
+def test_basis_promoted_ai_counts_as_ai_not_human(monkeypatch):
+    """作答者归「其他」（AI 代升人裁 user-authorized／AGY、别的会员）的人裁级按 AI 级判；没第二依据不关，同格更早的真人裁仍算依据（用统一分类 answerer）。"""
+    from guji_manager.review.settle_sync import basis_ok_ids
+    pro = _ev(1, "confirm", "t2", "1:1:1", lv="human", shape="甲", sby="user-authorized/AGY")
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [pro], "01", {}, text_chars={1: "甲"}, norm=_norm())
+    assert ok == set()
+    real = _ev(1, "confirm", "t1", "1:1:1", lv="human", shape="甲", sby="sheldon")
+    ok, _ = basis_ok_ids([_it("a", 1, "1:1:1")], [real, pro], "01", {}, text_chars={1: "甲"}, norm=_norm())
+    assert ok == {"a"}
+
+
+def test_owner_list_unreadable_closes_nothing(monkeypatch):
+    """登记名单读不到：owner_pred 抛 OwnerIdsMissing（关卡把它当读不到裁定，本次不关任何卡）。"""
+    import pytest
+    from guji_manager import owner_ids as O
+    from guji_manager.review import settle_sync as S
+    def boom(*a, **k):
+        raise O.OwnerIdsMissing("x")
+    monkeypatch.setattr(O, "owner_bys", boom)
+    with pytest.raises(O.OwnerIdsMissing):
+        S.owner_pred()
 
 
 def test_basis_rule1_unrec_with_text_char_not_closed_and_two_answers():

@@ -726,7 +726,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        json_extract(e.extra, '$.artifact') AS art, json_extract(e.extra, '$._ev.p.channel') AS chn,
        json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote,
        json_extract(e.extra, '$.basis') AS ebasis,
-       json_extract(e.extra, '$.overrides') AS ovr
+       json_extract(e.extra, '$.overrides') AS ovr,
+       json_extract(e.extra, '$.basis_class') AS ebc
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -816,8 +817,8 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                 if pick is None and level == "human" and rest[8:9] == ["cell_file"] and str(pnote or "").startswith("evt_"):
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
                 out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "sby": rest[3] if len(rest) > 3 else None,
-                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
-                            **({"voter": str(vby).split(":", 1)[-1]} if vby else {}), **({"pick_ts": pick} if pick else {})})
+                            **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source), **({"nod": True, "batch": batch} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                            **({"voter": str(vby).split(":", 1)[-1], "by": str(vby)} if vby else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
             note = derived.get(e["id"])
@@ -835,6 +836,49 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
     out = drop_retracted(out, rts)
     _stamp_voted(conn, ws, out)
     return out
+
+
+def _basis_fields(rest, plevel, source) -> dict:
+    """事件上判「级别来路」和「第二依据」要用的字段：bc 依据类别（六类之一才算）、bnote 说明、ref／machine（事件自称的，关卡口径只作辅助）、
+"""
+    try:
+        pj = rest[2] if len(rest) > 2 else None
+        p = json.loads(pj) if isinstance(pj, str) and pj else (pj if isinstance(pj, dict) else {})
+    except Exception:  # noqa: BLE001
+        p = {}
+    p = p if isinstance(p, dict) else {}
+    out = {}
+    bc = p.get("basis_class") or (rest[13] if len(rest) > 13 else None)
+    if bc:
+        out["bc"] = bc
+    note = (rest[11] if len(rest) > 11 else None) or p.get("basis")
+    if note:
+        out["bnote"] = str(note)
+    for k in ("ref", "machine"):
+        if p.get(k):
+            out[k] = p[k]
+    return out
+
+
+def effective_level(e: dict, is_owner=None) -> str:
+    """关卡口径的「生效级别」：库里写 human 的裁定，作答者归「其他」（别的会员、AI 代升人裁如全唐文 647 行 user-authorized／AGY、没见过的写法）按 ai；
+    本人和内部写入者（把用户点选转写成事件）照 human；reader 等其余级别照原样。作答者分类只用 ``answerer``（不另写一套）。"""
+    lv = e.get("lv") or "human"
+    if lv != "human":
+        return lv
+    from ..answerer import is_own_or_internal
+    return "human" if is_own_or_internal(_answerer_row(e)) else "ai"
+
+
+def ai_second_basis(e: dict) -> str | None:
+    """AI 级事件有没有「看图以外的合格第二依据」：依据类别要是六类之一且过 ai_hold.basis_class_backed（整理本同字／机器首选同字要字对得上，
+    用户定口径要有出处）；只看图、没写类别、老事件一律 None。返回类别名。"""
+    from ..ai_hold import basis_class_backed
+    from .. import basis_class as BC
+    bc = e.get("bc")
+    if not BC.valid_class(bc):
+        return None
+    return bc if basis_class_backed(bc, e.get("shape") or "", e.get("ref"), e.get("machine"), e.get("bnote")) else None
 
 
 def verbal_correction_time(evd, shape, ts) -> str | None:
@@ -1174,25 +1218,18 @@ def _parse_t(t) -> float | None:
         return None
 
 
+def _answerer_row(e: dict) -> dict:
+    """事件 → answerer.classify 要的行（submitted_by／by 原样带前缀，level 用事件级别）。"""
+    return {"submitted_by": e.get("sby"), "by": e.get("by") or e.get("voter"), "level": e.get("lv") or "human", "source": e.get("src")}
+
+
 def owner_pred():
-    """``is_owner(event)->bool``：事件是不是用户本人答的（按账号登记 owner_ids 比对 payload.by／submitted_by，level 只作辅助）。
-    名单读不到抛 OwnerIdsMissing，由调用方处理（一律不关并告警）。别的会员哪怕记成 human 级也不算。"""
+    """``is_owner(event)->bool``：事件是不是用户**本人**答的，用统一的作答者分类 ``answerer.is_own``（GM3 d8d539de，gm4_monitor 同一个）。
+    先探一次登记名单：读不到抛 OwnerIdsMissing，由调用方当「读不到裁定」处理（关卡一律不关，监控记 0 并告警）。"""
     from .. import owner_ids as O
-    bys, mem, anon = O.owner_bys(), O.member_codes(), O.anon_ids()
-
-    def mine(x) -> bool:
-        x = str(x or "").strip()
-        if not x:
-            return False
-        tail = x.split(":", 1)[-1]
-        return x in bys or tail in mem or tail.lower() in anon
-
-    def is_owner(e: dict) -> bool:
-        by, sby = e.get("voter") or e.get("by"), e.get("sby")
-        if mine(by) or mine(sby):
-            return True
-        return not by and not sby and e.get("lv") == "human"          # 没记任何提交人的人裁级：只作辅助，按本人算
-    return is_owner
+    from ..answerer import is_own
+    O.owner_bys(), O.member_codes(), O.anon_ids()
+    return lambda e: is_own(_answerer_row(e))
 
 
 def user_unrec_answers(events: list[dict], is_owner, gap_s: int = 3600) -> int:
@@ -1257,15 +1294,16 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         if r["id"] in stopped:
             continue
         evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
-        if not evs:
+        qual = [e for e in evs if effective_level(e, is_owner) != "ai" or ai_second_basis(e)]     # AI 级（含升人裁）没有第二依据的不算依据
+        if not qual:
             continue
-        last = max(evs, key=_ev_rank)
+        last = max(qual, key=_ev_rank)
         u_in_text = text_chars is not None and int(r["u"]) in text_chars
         cur = text_chars.get(int(r["u"])) if u_in_text else None
         if _no_answer(last) or _is_figure(last):
             blank = u_in_text and cur in _BLANK_CHARS       # u 不在书文（可能是换号 into）不走 blank 分支，交给「格已删」判断
             if (last.get("v") == "unrec" or _is_figure(last)) and u_in_text:
-                n = user_unrec_answers(evs, is_owner) if is_owner is not None else 0          # 名单读不到（None）：两次认不出一律不关
+                n = user_unrec_answers(qual, is_owner) if is_owner is not None else 0          # 名单读不到（None）：两次认不出一律不关
                 if blank:
                     ok.add(r["id"])                                    # 书文是 □ 类：认不出就是定案（无 Unicode 对应字，导出写 unk）
                 elif n >= 2:
@@ -1274,7 +1312,7 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
             continue
         if text_chars is None or norm is None:
             continue                                                   # 读不到书文或归一表：裁定字和现字比不了，不关
-        lv = "ai" if last.get("lv") == "ai" else "human"
+        lv = "ai" if effective_level(last, is_owner) == "ai" else "human"
         if text_matches_ruling(cur, last.get("shape"), norm, lv):
             ok.add(r["id"])
     return ok, why
@@ -1377,11 +1415,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                 if stopped is None:
                     raise OSError("停落名单／现字冻结读不出")
                 stopped_all = set(stopped)
-                try:
-                    is_owner = owner_pred()
-                except Exception as oe:  # noqa: BLE001
-                    is_owner = None
-                    print(f"⚠ 本人账号名单读不到（{type(oe).__name__}）：「两次认不出」一律不关", file=sys.stderr)
+                is_owner = owner_pred()          # 登记名单读不到会抛：按「读不到裁定」处理，本次一律不关
                 ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner)
                 by_u_all = {}
                 for e in events:
