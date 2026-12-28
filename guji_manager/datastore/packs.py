@@ -274,10 +274,10 @@ def push_products(book: str, root: Path, label: str | None = None, steps: list[s
             man["splice"] = {"kind": "unreadable"}
     if not steps:                       # 整册产物摘要：标 main 时与现 main 比，一样就是空跑换名（见 promote）
         man["digest"] = products_digest(root, book)
-    if not steps or "align_ref" in steps:     # 参校覆盖指纹（0.8.206）：运行时读 manifest 按页认登记；读不到对位数据就不写
+    if not steps or {"align_ref", "char_decide"} <= set(steps):     # 参校覆盖指纹（0.8.206）：运行时读 manifest 按页认登记；读不到对位数据就不写
         try:
             from ..ref_cover import pack_ref_cover
-            rc = pack_ref_cover(root, book)
+            rc = pack_ref_cover(root, book, steps)
         except Exception as e:  # noqa: BLE001 —— 算不出只记，运行时按没有指纹处理（从严）
             rc = None
             man["ref_cover_error"] = f"{type(e).__name__}: {e}"[:200]

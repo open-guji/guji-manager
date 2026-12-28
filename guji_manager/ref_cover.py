@@ -85,13 +85,15 @@ def _step_digest(root: Path, vol: str, step: str) -> str | None:
     return h.hexdigest()[:16]
 
 
-def pack_ref_cover(root: Path, vol: str) -> dict | None:
+def pack_ref_cover(root: Path, vol: str, steps: list[str] | None = None) -> dict | None:
     """存包时算、写进 manifest 的 `ref_cover`；读不到这册 align_ref → None（不写，运行时按没有指纹处理）。
     pages＝{页: [是否无／低参校页(0/1), 该页参校底本指纹, 锚定(0/1)]}（用 page_low；老包没有 char_decide 总格数的页按旧 classify），
     sig＝各页 (页, 分类, 底本指纹) 的哈希，corp＝本册出现的底本指纹，digests＝切字／对位／判字三步产物摘要。"""
     root = Path(root)
     ad = root / vol / "align_ref"
     if not ad.is_dir():
+        return None
+    if steps and not {"align_ref", "char_decide"} <= set(steps):        # 部分存包缺对位或判字：页分类算不全，不写
         return None
     tot: dict[int, int] = {}
     for f in (root / vol / "char_decide").glob("p*.json") if (root / vol / "char_decide").is_dir() else []:
@@ -119,4 +121,5 @@ def pack_ref_cover(root: Path, vol: str) -> dict | None:
         pages[str(p)] = [int(low), corp, int(anch)]
     sig = hashlib.sha1(";".join(f"{p}:{v[0]}:{v[1]}" for p, v in sorted(pages.items(), key=lambda x: int(x[0]))).encode()).hexdigest()[:16]
     return {"v": REF_COVER_V, "sig": sig, "pages": pages, "corp": sorted({v[1] for v in pages.values() if v[1]}),
-            "digests": {k: _step_digest(root, vol, k) for k in ("cell_shrink", "align_ref", "char_decide")}}
+            "digests": {k: (_step_digest(root, vol, k) if (not steps or k in steps) else None)      # 部分存包：只算本次入包的步，没进包的写 None（本地目录里有也不算），运行时遇 None 按没核从严
+                        for k in ("cell_shrink", "align_ref", "char_decide")}}

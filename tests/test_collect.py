@@ -1517,3 +1517,21 @@ def test_ref_cover_selfcheck_cover_problems():
     assert CP(e, "1", {**rc, "corp": ["cA", "cZ"], "pages": {**rc["pages"], "2": [1, "cZ", 1]}}, None, None) == []     # 低参校页上的新底本：不报（本来就从严）
     assert CP(e, "1", rc, None, None) == []
     assert "没核" in CP(e, "1", None, None, None)[0]
+
+
+def test_pack_ref_cover_partial_pack_digests_none(tmp_path, monkeypatch):
+    """GM4 12-28：部分存包只算本次入包的步，没进包的写 None（本地目录里有也不算）；缺对位或判字不写 ref_cover；运行时遇 None 从严。"""
+    from guji_manager import collect as C
+    from guji_manager.datastore import packs as PK
+    from guji_manager.ref_cover import pack_ref_cover
+    _mk_pack(tmp_path, {1: (40, 40, True, "cA")})
+    full = pack_ref_cover(tmp_path, "1")
+    part = pack_ref_cover(tmp_path, "1", ["align_ref", "char_decide"])
+    assert part["digests"]["cell_shrink"] is None and part["digests"]["align_ref"] == full["digests"]["align_ref"] and part["digests"]["char_decide"]
+    assert pack_ref_cover(tmp_path, "1", ["align_ref"]) is None and pack_ref_cover(tmp_path, "1", ["cell_shrink", "char_decide"]) is None
+    assert pack_ref_cover(tmp_path, "1", ["cell_shrink", "align_ref", "char_decide"])["digests"] == full["digests"]
+    C._REF_STATE.clear()
+    rec = {"label": "L", "manager_version": "0.8.206", "digests": part["digests"], "digests_v": 1}
+    monkeypatch.setattr(PK, "main_record", lambda cand, ws=None: rec)
+    monkeypatch.setattr(PK, "pack_manifest", lambda cand, label, ws=None: {"ref_cover": part})
+    assert C._ref_state_real("B", "1")[0] == "strict"
