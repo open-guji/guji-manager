@@ -1,0 +1,1 @@
+- text_change_audit：`git log`／`diff-tree` 失败时抛带 stderr 的错，不再静默当作「没有提交」（main 合并后跑测试偶发 KeyError '其它手工'，看不到原因）。

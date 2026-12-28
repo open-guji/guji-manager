@@ -33,8 +33,14 @@ def classify(author: str, subject: str) -> str:
     return "其它手工"
 
 
-def _git(repo: Path, *a: str) -> bytes:
-    return subprocess.run(["git", "-C", str(repo), *a], capture_output=True).stdout
+def _git(repo: Path, *a: str, check: bool = False) -> bytes:
+    """check=True：git 失败就抛 RuntimeError 并带 stderr（log／diff-tree 一旦静默返回空，整个审计会变成「没有提交」；
+    CI 上 test_scan_reports_hand_edit_without_ruling 偶发 KeyError '其它手工' 就是这类，看不到原因）。show 旧版本
+    （根提交没有上一版）本来就会失败，不检查。"""
+    r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(a[:3])} 失败（{r.returncode}）：{r.stderr.decode('utf-8', 'replace')[-300:]}")
+    return r.stdout
 
 
 def _cells(blob: bytes) -> dict[int, str]:
@@ -55,7 +61,7 @@ def scan(repo, since: str, rows_for, same_for, ref: str = "origin/dev") -> dict:
     """``rows_for(ws, vol)`` → 该册 confirm 决定行（要有 u、value）；``same_for(ws, vol)`` → 判同字函数。返回
     {"paths": {类别: {commits, changed, checked, no_ruling}}, "bad": [明细]}；``rows_for`` 返回 None＝这本书没法核（只计数）。"""
     repo = Path(repo)
-    out = _git(repo, "log", ref, "--no-merges", f"--since={since}", "--format=%H|%an|%aI|%s", "--", "*.char.json").decode("utf-8", "replace")
+    out = _git(repo, "log", ref, "--no-merges", f"--since={since}", "--format=%H|%an|%aI|%s", "--", "*.char.json", check=True).decode("utf-8", "replace")
     stat: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     bad: list[dict] = []
     cache: dict[tuple, dict] = {}
@@ -64,7 +70,7 @@ def scan(repo, since: str, rows_for, same_for, ref: str = "origin/dev") -> dict:
         kind = classify(an, subj)
         stat[kind]["commits"] += 1
         ts = dt.datetime.fromisoformat(at).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for f in _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", h).decode().splitlines():
+        for f in _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", h, check=True).decode().splitlines():
             m = _FILE.search(f)
             if not m or not f.endswith(".char.json"):
                 continue
