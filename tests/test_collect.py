@@ -1409,3 +1409,13 @@ def test_ai_no_land_stale_reports_rows_that_no_longer_block(tmp_path, monkeypatc
     cells = {("wsA", "4"): {"4:1:1": 7, "9:9:9": 10}}
     got = ai_hold.ai_no_land_stale(lambda ws, vol: cells.get((ws, str(int(vol)))))
     assert got == [("wsA", "04", "2:2:2", ""), ("wsA", "04", "3:3:3", "99")]
+
+
+def test_ai_no_land_missing_u_lists_rows_without_u(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t05\t3:3:3\t原因\nwsB\t04\t4:4:4\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    assert ai_hold.ai_no_land_missing_u("wsA", "4") == [("2:2:2", "原因")]
+    assert ai_hold.ai_no_land_missing_u("wsA", "06") == []

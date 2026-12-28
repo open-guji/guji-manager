@@ -1,0 +1,1 @@
+- **册首发时 AI不落格.tsv 里本册缺 u 的行拦下点名**（GM2，GM4 12-28）：`launch.v01.blank_unbacked_ai` 开头用新函数 `ai_hold.ai_no_land_missing_u(ws, 册)` 查，有缺第 5 列 u 的行就 SystemExit，列出格号和现行 u（从这次的 u 映射取），补完再首发。别册、别书的缺 u 行不挡。同时撤了 5 行汉书过期行（换包删了格，记在删行已核）。
