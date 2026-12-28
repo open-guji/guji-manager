@@ -79,6 +79,8 @@ class CellMap:
     partial: bool = False
     #: 局部表里多个旧格对上同一个新格：新格 → [旧格…]（整册格级表这是错误；局部表放行，到库里真有两个实例才拒）
     many_to_one: dict[str, list[str]] = field(default_factory=dict)
+    #: 局部表里新格写了「列:格」（列号也变）的旧格；这些改键前要按（册,u）核是同一个字格，见 check_same_u
+    col_changed: set[str] = field(default_factory=set)
 
     def lookup(self, old: str) -> tuple[str, str | None]:
         """→ (`move`|`deleted`|`unknown`|`keep`, 新格或 None)；`keep` 只在局部改号表里出现。"""
@@ -170,7 +172,11 @@ def load_shift_table(path: str | Path, book: str) -> CellMap:
             cm.deleted[old] = "挤出列尾，无对应新格"
             continue
         nsub = (r["新sub"] or "").strip() if r.get("新sub") is not None else sub      # 第二版表有「新sub」列，夹注 a/b 可改
-        nk = pre + new + nsub
+        if ":" in new:           # 新格写「列:格」：列号也变（换页后列号+1，12-28 三国志 14 孤儿字形例子）；新页还是原页
+            nk = f"{book}:{r['页'].strip()}:{new}{nsub}"
+            cm.col_changed.add(old)
+        else:
+            nk = pre + new + nsub
         if parse_cell(nk) is None:
             raise ValueError(f"{p.name}:{i}: 新格 {nk!r} 解析不了")
         if nk in seen_new:      # 多对一（旧切分里两格并成新的一格）：表里允许，真有实例压上来时 plan_glyph_db 拒
@@ -181,6 +187,31 @@ def load_shift_table(path: str | Path, book: str) -> CellMap:
     if not cm.move and not cm.deleted:
         raise ValueError(f"{p.name}: 里面没有 {book} 的行")
     return cm
+
+
+def check_same_u(cm: CellMap, led) -> list[str]:
+    """列号会变的改键（局部表新格写「列:格」）改键前，按（册,u）核旧格与新格是同一个字格：
+    账里旧格最后用过的 u（各页行里这个格键的最后一次）必须等于新格现行的 u；对不上或查不到 → 一条问题，调用方整表拒绝。
+    u 在册内唯一，所以只比同册的账；没有身份账也算对不上（不放行）。"""
+    probs: list[str] = []
+    if led is None:
+        return [f"{cm.book}：读不到本册身份账，列号改键没法按 u 核对"] if cm.col_changed else []
+    cur = led.current()
+    last: dict[str, int] = {}
+    for d in led.lines:
+        for k, u in (d.get("map") or {}).items():
+            if k in cm.col_changed:
+                last[k] = int(u)
+    for old in sorted(cm.col_changed):
+        new = cm.move.get(old)
+        ou, nu = last.get(old), cur.get(new)
+        if ou is None:
+            probs.append(f"{old}→{new}：账里查不到旧格用过的 u，不能确认是同一个字格")
+        elif nu is None:
+            probs.append(f"{old}→{new}：新格账里没有现行 u（旧格 u{ou}）")
+        elif ou != nu:
+            probs.append(f"{old}→{new}：旧格 u{ou}，新格现行 u{nu}，不是同一个字格")
+    return probs
 
 
 def is_shift_table(path: str | Path) -> bool:
