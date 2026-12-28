@@ -230,9 +230,9 @@ def ctx_doubt(text_win: dict[int, str | None], ref_stream: list[str | None], n: 
 
 def ctx_doubt_noref(text_win: dict[int, str | None], *, w: int = WIN_W, untrusted=()) -> dict:
     """无参校页（ref_coverage.json 登记的 no_ref）的上下文可信度：没有整理本，「邻字和整理本相同率」不适用（坐标猜的参校字不是证据，
-    拿它比会得 0.0，把正常上下文全拦掉；全上古文 001 p4–33，SGW 12-28）。改用不靠整理本的量：窗口里邻字是真字的占比
-    （占位 □〓▣○ 和待审邻格不算可信）。→ 同 ``ctx_doubt`` 的 {"rate","bad","n","hold"}：rate＝可信邻字占比，低于 ``ctx_doubt_rate`` 就 hold。
-    可比字数不足 WIN_MIN_COMPARABLE 不下结论（不拦）。"""
+    拿它比会得 0.0，把正常上下文全拦掉；全上古文 001 p4–33，SGW 12-28）。改用不靠整理本的量：窗口里可信邻字（真字、且不在 ``untrusted``）占邻格总数的比例
+    （占位 □〓▣○、开着待审卡的邻格、AI 级没人核的邻格都不可信）。→ 同 ``ctx_doubt`` 的 {"rate","bad","n","hold"}：rate＝可信占比，n＝可信邻字个数。
+    hold＝可信邻字少于 WIN_MIN_COMPARABLE（4，GM4 12-28：页边 3 个全是 AI 字的格不放过），或可信占比低于 ``ctx_doubt_rate``。"""
     thr = ctx_doubt_rate()
     bad: list[int] = []
     tot = 0
@@ -245,10 +245,9 @@ def ctx_doubt_noref(text_win: dict[int, str | None], *, w: int = WIN_W, untruste
         tot += 1
         if not is_real(t) or j in untrusted:
             bad.append(j)
-    if tot < WIN_MIN_COMPARABLE:
-        return {"rate": None, "bad": [], "n": tot, "hold": False}
-    same = 1 - len(bad) / tot
-    return {"rate": round(same, 2), "bad": bad, "n": tot, "hold": bool(thr) and same < thr}
+    good = tot - len(bad)
+    share = (good / tot) if tot else 0.0
+    return {"rate": round(share, 2), "bad": bad, "n": good, "hold": good < WIN_MIN_COMPARABLE or (bool(thr) and share < thr)}
 
 
 # ---------------------------------------------------------------- 整理本读序流（从产物包取）

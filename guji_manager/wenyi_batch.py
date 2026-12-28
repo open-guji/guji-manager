@@ -245,25 +245,47 @@ class _NbrMask:
                 raise SystemExit(f"✗ 填字清单 {fill_list} 里没有（{book or '任何书'}）要按 □ 的格：确认 --fill-book 写对（书名同清单「书」列）")
 
     def _ai_only(self, vol: str) -> tuple[set, set]:
-        """这册只有 AI 级 confirm、没人裁 confirm 的格：(u 集, 格号集)。无参校页的上下文闸里这样的邻格不算可信（GM2 12-28）。读不到就报错，不当没有。"""
+        """这册 AI 级 confirm 里「没有人裁、也没有已确认的读者票」的格：(u 集, 格号集)。无参校页的上下文闸里这样的邻格不算可信（GM2/GM4 12-28）。
+        读者票只有「已确认」（confirmed）的才算核过，没确认的读者票不抬高可信度；只有机器字加读者票的格不在这个集合里，按有没有开着的待审卡算。
+        只读登记页所在的册：每册、每个级别只读一遍，串行（先 ai、再 human、再 reader），读不到就报错，不当没有。"""
         v = str(vol).lstrip("0") or "0"
         if v in self._aionly:
             return self._aionly[v]
-        from .decisions_client import DecisionsClient
+        from .decisions_client import DecisionsClient, book_spellings
         dc = DecisionsClient()
-        def pick(level):
+
+        def rows(level):
+            out, seen = [], set()
+            for sp in book_spellings(v):                      # 1／01／001 各读一遍（库里写法不一）
+                cur = 0
+                while True:
+                    page, nxt, more = dc.rows_page(self.ws, since_seq=cur, level=level, book=sp)
+                    for r in page:
+                        if r.get("id") not in seen:
+                            seen.add(r.get("id")); out.append(r)
+                    if not more:
+                        break
+                    if nxt <= cur:
+                        raise SystemExit(f"✗ 读 {self.ws} 册 {v} {level} 级裁定翻页不前进（{cur}）")
+                    cur = nxt
+            return out
+
+        def pick(rs, kinds=("confirm",), need_confirmed=False):
             us, keys = set(), set()
-            for r in dc._ws_level_rows(self.ws, level):
-                if r.get("kind") != "confirm" or (str(r.get("book") or "").lstrip("0") or "0") != v:
+            for r in rs:
+                if kinds and r.get("kind") not in kinds:
+                    continue
+                if need_confirmed and not r.get("confirmed"):
                     continue
                 if r.get("u") not in (None, ""):
                     us.add(int(r["u"]))
                 if r.get("cell_key"):
                     keys.add(str(r["cell_key"]))
             return us, keys
-        au, ak = pick("ai")
-        hu, hk = pick("human")
-        self._aionly[v] = (au - hu, ak - hk)
+        au, ak = pick(rows("ai"))
+        hu, hk = pick(rows("human"))
+        ru, rk = pick(rows("reader"), kinds=None, need_confirmed=True)
+        self._aionly[v] = (au - hu - ru, ak - hk - rk)
         return self._aionly[v]
 
     def untrusted(self, vol: str, seq: list, i: int, w: int) -> set:
@@ -446,7 +468,9 @@ def prep(a) -> int:
                 # 无参校页（登记的 no_ref／没登记的册页从严）：整理本字是坐标猜的，不是证据，不用；上下文可信度改看邻字是不是真字（ctx_doubt_noref）
                 c["ref"], c["ref_src"] = "", "no_ref_seg"
                 tw = {j: (seq[i + j].get("c") if 0 <= i + j < len(seq) else None) for j in range(-cand_gate.WIN_W, cand_gate.WIN_W + 1) if j}
-                unt = nbr_mask.untrusted(v, seq, i, cand_gate.WIN_W) if nbr_mask else set()      # 开着卡的、只有 AI 级落定的邻格不算可信（GM2 12-28）
+                if nbr_mask is None:
+                    raise SystemExit("✗ 登记的无参校页上 --no-nbr-mask 不生效（用户 12-27：安全检查不留临时关闭口）：去掉这个参数再跑；邻格要按开着的待审卡、AI 级没人核的判不可信，不能照旧把现字当上下文")
+                unt = nbr_mask.untrusted(v, seq, i, cand_gate.WIN_W)      # 开着卡的、只有 AI 级落定没人核的邻格不算可信（GM2 12-28）
                 cd = cand_gate.ctx_doubt_noref(tw, untrusted=unt)
                 c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"], c["ctx_n"], c["ctx_untrusted"] = cd["rate"], cd["bad"], True, cd["n"], sorted(unt)
                 if cd["hold"]:
