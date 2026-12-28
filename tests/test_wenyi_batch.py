@@ -243,7 +243,7 @@ def test_ever_ruled_block_db_error_blocks():
 
 def test_ever_human_or_reader_filters_void_and_revert(monkeypatch):
     from guji_manager import cand_gate
-    rows = [{"level": "human", "status": "void"}, {"level": "human", "batch": "revert-x"}, {"level": "ai"}]
+    rows = [{"level": "human", "batch": "revert-x"}, {"level": "ai"}]
 
     class C:
         def list_page(self, ws, book=None, u=None, **k):
@@ -261,7 +261,7 @@ def test_ever_ruled_block_ignores_order_reader_member_and_seed(monkeypatch):
             6: [{"level": "ai", "ts": "1"}, {"level": "human", "ts": "3"}],
             7: [{"level": "reader", "ts": "1"}],
             8: [{"level": "human", "source": "cold_start_char_card"}],
-            9: [{"level": "human", "status": "void"}, {"level": "ai"}]}
+            9: [{"level": "human", "batch": "revert-y"}, {"level": "ai"}]}
 
     class C:
         def list_page(self, ws, book=None, u=None, **k):
@@ -269,3 +269,23 @@ def test_ever_ruled_block_ignores_order_reader_member_and_seed(monkeypatch):
     monkeypatch.setattr("guji_manager.decisions_client.DecisionsClient", C)
     got = {u: cand_gate.ever_human_or_reader("ws", "03", u) for u in rows}
     assert got == {5: True, 6: True, 7: True, 8: False, 9: False}
+
+
+def test_majority_main_blocks_cell_with_earlier_human_ruling(monkeypatch, tmp_path):
+    """多数票路（不经 finish）：人裁在前 AI 钉在后的格，plan 放行了也要被 ever_ruled_block 挡；--apply 不给 --ws 不写。"""
+    import json
+    import pytest
+    from guji_manager.feedback import majority as M
+    rows = [{"book": "03", "cell": "03:1:1:1", "u": 5, "group": "ly", "trials": []}]
+    inp = tmp_path / "in.jsonl"
+    inp.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+    monkeypatch.setattr(M, "plan", lambda rows, held, **k: ([(rows[0], "論", {"論": 3})], []))
+    monkeypatch.setattr("guji_manager.cand_gate.ever_ruled_block", lambda ws, row, check=None: "SKIP 这格先有过人裁／读者票")
+    monkeypatch.setattr("guji_manager._cv.EventLog", lambda *a, **k: type("L", (), {"iter_all": lambda s: iter(())})())
+    out = tmp_path / "o.tsv"
+    assert M.main([str(inp), "--groups", "ly", "--ws", "wsx", "--upgrade-batch", "old-ai-batch", "--no-carve-config", "--out", str(out)]) == 0
+    assert "先有过人裁" in out.read_text(encoding="utf-8")
+    assert "論" not in out.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        M.main([str(inp), "--groups", "ly", "--batch", "b", "--apply", "--no-carve-config"])
+    assert "--ws" in str(e.value)

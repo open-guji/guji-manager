@@ -552,6 +552,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="书层没有刻形字对配置也继续（刻形守卫不生效，批次备注会记）")
     ap.add_argument("--products", help="本批判断所用产物根（下有 <册>/）：给了就在 confirm 的 anchor 写 page_sha（页状态戳），盖 u 时据此核账行；缺省不带")
     ap.add_argument("--no-page-sha", action="store_true", dest="no_page_sha", help="不带页状态戳也真写（不建议；只给确认过账行唯一的册）")
+    ap.add_argument("--ws", help="工作区 id（查中心库「这格任何时候有过人裁／读者票」；--apply 必给，不给不写）")
     ap.add_argument("--apply", action="store_true", help="真写 <feedback>/events/<批>.jsonl（缺省干跑）")
     ap.add_argument("--out", help="干跑结果表 TSV（册 格 u 组 多数字 票数 或 跳过原因）")
     a = ap.parse_args(argv)
@@ -573,6 +574,19 @@ def main(argv=None) -> int:
     for line in carve_empty_notes({str(r.get("book") or a.book) for r in rows}, a.book_name):
         print(line)
     ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name)
+    # 任何时候有过人裁或读者票的格不写（held 只看每格最新一条钉，人裁在前、AI 钉在后会漏；GM4 12-28）：同 wenyi_batch.finish 的 ever_ruled_block
+    if a.apply and not a.ws:
+        raise SystemExit("✗ 多数票 --apply 要 --ws <工作区 id>：写前要查每格有没有人裁／读者票，不知道 ws 不写")
+    if a.ws:
+        from ..cand_gate import ever_ruled_block
+        _k = []
+        for r, ch, v in ok:
+            _w = ever_ruled_block(a.ws, {"u": r.get("u"), "vol": str(r.get("cell") or "").split(":")[0]})
+            if _w:
+                skipped.append((r, _w))
+            else:
+                _k.append((r, ch, v))
+        ok = _k
     print(f"输入 {len(rows)} 格：可写 {len(ok)}，跳过 {len(skipped)}")
     for why, n in Counter(w for _, w in skipped).most_common():
         print(f"  跳过 {n}：{why}")

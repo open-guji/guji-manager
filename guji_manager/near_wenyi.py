@@ -535,7 +535,7 @@ def cmd_apply(a) -> int:
     if st:
         print(f"写前再核：{dict(st)}")
     ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model=a.model, by="AI文意", products=a.products,
-                            fetch=a.fetch, workspace=a.workspace, apply=a.apply, sync=a.sync, note_extra=getattr(a, "batch_note", ""))
+                            fetch=a.fetch, workspace=a.workspace, ws=getattr(a, "ws", None), apply=a.apply, sync=a.sync, note_extra=getattr(a, "batch_note", ""))
     rc = wenyi_batch.finish(ns)
     if a.apply and rc == 0:
         print(f"→ 请把这一行追加进花费账（记这本书已真写过）：{spend_line(str(d), 0)}\tapply:{a.bookid}\t{a.batch}")
@@ -553,6 +553,8 @@ def cmd_apply(a) -> int:
             argv.append("--no-carve-config")
         if a.apply:
             argv.append("--apply")
+        if getattr(a, "ws", None):
+            argv += ["--ws", str(a.ws)]
         if getattr(a, "products", None):
             argv += ["--products", str(a.products)]
         rc = majority.main(argv) or rc

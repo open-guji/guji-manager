@@ -1,2 +1,3 @@
 - `wenyi-batch finish` 写 confirm 前，另查「这格（书＋册＋u）任何时候有过人裁或读者票」（`cand_gate.ever_human_or_reader`，没作废、不是 revert- 批），有就挡：AI 钉只对自己的重判让位，不再让「人裁在前、AI 钉在后」的格被重判盖过人裁（d0237490 的漏洞，GM4 12-28 复核）。查库出错也挡；`--apply` 不知 ws 就不写。排 0.8.199（GM2）。
 - 12-28 合并（GM2，与 GM3 对清）：去掉 GM3 的 `human_pinned_cells`，只留 `ever_ruled_block`（读中心库共用读口 list_page，含读者票，查库出错也挡，冷启动种子与已撤事件不算）；检查位置前移到 ctx_ruling 之前过滤 rel，ctx_ruling 与 confirm 同一份；GM3 的测试改写到新函数上，夹注 §25 `jiazhu_block` 照旧。
+- 12-28（GM2，GM4 复核）：多数票 `feedback.majority.main` 也过 `ever_ruled_block`（`--apply` 必须给 `--ws`，查库出错或没有 ws 不写）；`--upgrade-batch` 只放行「最新钉是那批 AI 钉且从来没有人裁／读者票」的格；`near-wenyi` 的 `-maj` 与 finish 都把 `--ws` 传下去。`ever_ruled_block` 搬到 `cand_gate`（避免 import 环），wenyi_batch 里留转发；`ever_human_or_reader` 去掉空判断 status=void（已撤是硬删，list 里没有）。
