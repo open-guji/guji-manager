@@ -175,3 +175,15 @@ def test_new_real_char_with_unk_drops_unk_and_records():
     got = keep_prev_real(n, prev)
     cell = n["pages"][0]["columns"][0]["cells"][0]
     assert cell == {"a": "1:1:1", "u": 5, "c": "乙"} and got[0]["unk_dropped"] == "无法识别" and got[0]["new"] == "乙"
+
+
+def test_readback_ignores_cells_whose_book_text_is_blank(tmp_path):
+    """用户判认不出、书文本来就是 □ 的格（史記 02 02:83:4:7 u22176、02:166:8:12 u42425）被列进「放开」名单也不该算没留住；书文里找不到的格仍核。"""
+    from guji_manager.output.keep_prev_real import keep_real_step
+    prev = _doc([{"a": "83:4:7", "u": 22176, "c": "□"}, {"a": "166:8:12", "u": 42425, "c": "□"}, {"a": "9:9:9", "u": 1, "c": "丙"}])
+    new = {"005.char.json": _doc([{"a": "83:4:7", "u": 22176, "c": "□"}, {"a": "166:8:12", "u": 42425, "c": "□", "unk": "无法识别"}, {"a": "9:9:9", "u": 1, "c": "丙"}])}
+    _, bad = keep_real_step("02", "005", new, prev, {}, [], ["02:83:4:7", "02:166:8:12"], str(tmp_path))
+    assert bad == 0
+    new2 = {"005.char.json": _doc([{"a": "70:1:1", "u": 9, "c": "□"}])}
+    _, bad2 = keep_real_step("02", "005", new2, prev, {}, [], ["02:70:1:1"], str(tmp_path))
+    assert bad2 == 1          # 书文里找不到这格：读不到不放过

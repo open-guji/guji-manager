@@ -93,3 +93,9 @@ def test_main_prev_real_char_with_unk_written_back_without_unk_passes_schema(tmp
     assert rc == 0 and cell["c"] == "瀄" and "unk" not in cell and "fig" not in cell
     rep = (out / "002.keep_real.tsv").read_text(encoding="utf-8")
     assert "去掉unk" in rep and "无法识别" in rep and key in rep
+
+
+def test_main_book_text_blank_cell_exits_zero(tmp_path, monkeypatch):
+    """书文这格本来就是 □（用户判认不出）：走 main 退出码 0，不误判没留住。"""
+    rc, out, key = _run(tmp_path, monkeypatch, "□")
+    assert rc == 0
