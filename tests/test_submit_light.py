@@ -778,4 +778,15 @@ def test_human_origin_pick_record_must_look_real_and_claims_block_even_for_names
         assert ok({"by": "ZM", "extra": {k: v}})[0] == "warn", (k, v)
     assert ok({"by": "ZM", "extra": {"gid": "web_pair:偽僞:2026-12-25T00:50:23Z"}}) is None
     assert ok({"by": "ZM", "extra": {"gid": "shaoli:倪"}}) is None
+    # GM 值班复核 12-28：包进列表／字典、凑一个数字冒号都不许过
+    for ex in ({"chat": ["本人确认"]}, {"user_answer": {"a": "就按这个改"}}, {"gid": ["x"]}, {"voters": [0]}, {"voters": {"anon": 0, "member": 0}},
+               {"cluster": {"n": 0}}, {"chat": "本人确认:"}, {"gid": "总管转达1"}, {"selection": "本人:确认"}, {"artifact": "http://"}, {"gid": "0000"},
+               {"human_ref": []}, {"human_ref": ["cmsg_01TM4o35Z1RtbdsL14dnwkRq", "见聊天"]}):
+        assert ok({"by": "ZM", "extra": ex})[0] == "warn", ex
+    # 库里真实的结构化记录照过
+    for ex in ({"human_ref": ["cmsg_01TM4o35Z1RtbdsL14dnwkRq", "GUJI-861"]}, {"voters": {"anon": 0, "member": 1}},
+               {"artifact": {"url": "https://claude.ai/artifact/VBmGqXdbdqTHAQDh1JKEyD", "record": "r1"}},
+               {"chat": {"user_msg": "cmsg_01JUhP82yGEHTLVrXYx7bgXjSf"}}):
+        assert ok({"by": "ZM", "extra": ex}) is None, ex
+    assert ok({"by": "ZM", "note": "用戶明確授權"})[0] == "block"
     assert ok({"by": "sheldon", "extra": {"voters": [{"by": "x"}]}}) is None

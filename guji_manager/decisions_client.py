@@ -73,7 +73,7 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
 _USER_NAME_RE = re.compile(r"^(anon:sheldon|sheldon(-[a-z])?)$", re.I)      # 库里本人的显示名（不分大小写）；会员号、匿名号从 owner_ids 读（名单不写进代码）。显示名是调用方自填的，只能当线索，见 human_origin_problem
 _HUMAN_REF = re.compile(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
 _PICK_KEYS = ("selection", "cluster", "voters", "_vote", "prov", "gid", "request_id", "backfill_from", "artifact", "chat", "user_answer", "doc_id")
-_AUTH = re.compile(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫", re.I)          # 自称授权
+_AUTH = re.compile(r"authori[sz]ed|(?:用户|用戶)[^。，,;；]{0,6}(?:授权|授權)|授权写|授權寫", re.I)          # 自称授权（「用戶明確授權」中间可以夹几个字）
 _CLAIMS = re.compile(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫|同意|聊天|见聊天|用户说", re.I)
 _PROV_STR = re.compile(r"^(cg_[0-9A-Za-z_]{6,}|cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
 _HUMAN_WARNED = [0]
@@ -117,23 +117,50 @@ def _leaves(v):
         yield v
 
 
-def _pick_val_ok(k: str, v) -> bool:
-    if isinstance(v, (dict, list)):
-        lv = [x for x in _leaves(v) if not (isinstance(x, str) and not x.strip())]
-        if k == "prov":                                    # prov 是溯源字段（build_prov 的结构每条都有），不算点选；只认里面真有簇号／消息号／票号的
-            return any(isinstance(x, str) and _PROV_STR.match(x.strip()) for x in lv)
-        return any(not isinstance(x, str) or not _CLAIMS.search(x) for x in lv)         # 其它结构化记录：至少有一个非空叶子，且不只是授权类措辞
-    if not isinstance(v, str):
-        return False
+_URL = re.compile(r"^https?://[^/\s]+\.[^/\s]+", re.I)
+_ID_ASCII = re.compile(r"^[\w:./#~-]{4,}$", re.A)                      # 纯 ASCII 的 id
+_ID_PREFIXED = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*:[\w.:/#~-]+$")   # 「英文前缀:…」，冒号后可以是汉字（web_pair:偽僞:…、shaoli:倪）
+
+
+def _pick_str_ok(k: str, v: str) -> bool:
+    """一个字符串像不像凭据：链接、消息号／票号／簇号，或 id（「本人确认」「总管转达1」「本人:确认」这类话不算）。只验格式。"""
     t = v.strip()
     if len(t) < 4 or t.lower() in ("none", "null", "todo", "tbd", "n/a") or _CLAIMS.search(t):
         return False                                       # 含「授权／同意／聊天」之类措辞的不算点选记录（GM4 1845：prov="用户授权" 不得放行）
     if k == "prov":
         return bool(_PROV_STR.match(t))
+    if t.lower().startswith(("http:", "https:")):
+        return bool(_URL.match(t))                          # 光「http://」不算
+    if _PROV_STR.match(t) or _ID_PREFIXED.match(t):
+        return True
     if k in ("selection", "artifact"):
-        return t.startswith(("http://", "https://")) or bool(re.match(r"^[\w.-]+:[\w.:/#-]+$", t))        # 链接，或「集合:记录」
-    # gid／request_id／doc_id 等：像个 id，不是一句话。\w 含汉字，所以还要带数字或冒号（「本人确认」「总管转达」不算；现行真实写法都带）
-    return bool(re.match(r"^[\w:./#~-]{4,}$", t)) and bool(re.search(r"[0-9:]", t))
+        return False                                       # 这两个键只认链接或「集合:记录」
+    return bool(_ID_ASCII.match(t)) and bool(re.search(r"[0-9:]", t)) and not t.isdigit()
+
+
+def _voters_ok(v) -> bool:
+    """voters：``{"member": n, "anon": m}`` 计数之和 > 0，或非空的投票人列表（每项带 by）。"""
+    if isinstance(v, dict):
+        ns = [v.get(x) for x in ("member", "anon")]
+        return sum(n for n in ns if isinstance(n, int) and not isinstance(n, bool)) > 0
+    if isinstance(v, (list, tuple)):
+        return any(isinstance(x, dict) and str(x.get("by") or "").strip() for x in v)
+    return False
+
+
+def _pick_val_ok(k: str, v) -> bool:
+    if k == "voters":
+        return _voters_ok(v)
+    if isinstance(v, (dict, list)):
+        # 结构化记录：至少一个叶子按字符串同样的规则过（prov 是溯源字段，只认里面真有簇号／消息号／票号的）
+        return any(isinstance(x, str) and _pick_str_ok("prov" if k == "prov" else "", x) for x in _leaves(v))
+    return isinstance(v, str) and _pick_str_ok(k, v)
+
+
+def _human_ref_ok(ref) -> bool:
+    """``extra.human_ref``：一个 cmsg_／GUJI- 串，或非空且每项都合格的列表。"""
+    refs = ref if isinstance(ref, (list, tuple)) else [ref]
+    return bool(refs) and all(isinstance(x, str) and _HUMAN_REF.match(x.strip()) for x in refs)
 
 
 def _pick_record_ok(ex: dict) -> bool:
@@ -143,7 +170,7 @@ def _pick_record_ok(ex: dict) -> bool:
 
 def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[str, str] | None:
     """level=human 的写入出处核（ZM 1827／GM4 1831、1845／CV0 1854；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
-    凭据＝``extra.human_ref``（cmsg_ 消息号或 GUJI- 票，整串格式）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
+    凭据＝``extra.human_ref``（cmsg_ 消息号或 GUJI- 票，整串格式，可以是列表）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
     cg_／cmsg_／GUJI-、selection／artifact 不是链接或「集合:记录」的都不算）；**不从 note／batch 里捡；都只验格式／结构，不核真伪**。
     谁算本人：owner_ids 名单里的会员号／匿名号（读者票、别的会员不算）直接过；库里显示名（sheldon 系，不分大小写）是调用方自填的，只当线索——
     有凭据过，没凭据**只告警、不硬拦**（专用令牌落地前：显示名下 console／网站点选等通道还没带凭据，近 7 天约 1,700 条；真正的身份判断在 Worker）。
@@ -157,7 +184,7 @@ def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[st
         return None
     ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     ref = ex.get("human_ref")
-    if (isinstance(ref, str) and _HUMAN_REF.match(ref.strip())) or _pick_record_ok(ex):
+    if _human_ref_ok(ref) or _pick_record_ok(ex):
         return None
     rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
     claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
