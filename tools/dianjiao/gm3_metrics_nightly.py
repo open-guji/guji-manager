@@ -286,7 +286,7 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     try:
         out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None), cfg)
         if no_books:
-            out[-2]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
+            out[-3]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -655,8 +655,9 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
     from guji_manager.decision_ai_gap import human_census, human_tier
     from guji_manager.human_prov import ANON_ALLOW
     r = human_census(ws, root=root)
-    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") == "本人"]
+    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") in ("本人", "不明")]     # 来源不明的旧通道人裁同样受保护，分两项数（总管 12-28）
     total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
+    total_unk = sum(o.get("tier_不明", 0) for o in r.get("vols", {}).values())
     real, skipped = [], collections.Counter()
     known = user_ruling_known(ws)
     later, hrows = {}, collections.defaultdict(list)
@@ -687,14 +688,20 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             skipped["后有用户别种裁定（认不出等）"] += 1
         else:
             real.append((v, g))
-    by = {}
-    for _, g in real:
-        by[g["why"]] = by.get(g["why"], 0) + 1
-    ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100], "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
-           "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in real[:200]]}
-    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
-            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
+    def pack(tier: str, tag: str, tot: int) -> list[dict]:
+        rr = [(v, g) for v, g in real if g.get("tier") == tier]
+        by = {}
+        for _, g in rr:
+            by[g["why"]] = by.get(g["why"], 0) + 1
+        ai = [(v, g) for v, g in rr if str(g["why"]).endswith("later_ai")]
+        det = {"tier": tier, "by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100],
+               "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
+               "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in rr[:200]]}
+        out = [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{tag}", len(rr), max(tot, 0), "all", "count", det)]
+        if tier == "本人":
+            out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(tot, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]}))
+        return out
+    return pack("本人", "USER_RULING_OVERRIDDEN_N", total) + pack("不明", "USER_RULING_OVERRIDDEN_UNKNOWN_N", total_unk)
 
 
 def carve_for(specs: list[str], ws: str) -> str | None:
