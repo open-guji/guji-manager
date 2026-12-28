@@ -4,8 +4,8 @@
 
 ## [0.8.203] - 2026-12-28
 
-> 发版说明（GM2）：0.8.203 ＝ 0.8.202（main 5136aa71）＋逐笔摘取的提交（不是 dev 头）。带了：清开关链（删 GUJI_UID_SKIP_RETIRED_CHECK、INDEX_GATE、PREP_PIN_GATE、PUSH_REGCHECK 等旧变量，设了即报错；7 个放行口改 --waive；启动自扫退役变量名；waive 理由最低要求；waive.scrub 过滤令牌／会员号／本人名）、写库锁一组（删固定分钟写库窗口 write_window；pending-settle --apply、renumber --progress、uid web-backfill 过写库锁；多本同跑只跳被锁的）、换包／land 的夹注半格 □ 无依据不填（3ab605f6、2deb9206、5ae85463）、退回／换包／char_replace／fmt_land 后「有字→□ 且无卡」检查（blank_regress.guard_commit）、decision text-audit 只读检查、land_gate shadow 接五条旁路写书文口（观察期从上线日起算）。
-> 未带（排 0.8.204）：pair_kind 组与它依赖的 ai_basis 登记表五笔、a7ee7085（取消 GUJI_NO_REF_SEG，与 0.8.200 登记式无参校段冲突）、ref-label-v3＋登记自检＋662eda56／55953860（待 GM4 签）、blank_regress 里挂 page_batch／table_land 的两处接入（那两个模块还在 dev 未发）。
+> 发版说明（GM2）：0.8.203 ＝ 0.8.202（main 5136aa71）＋逐笔摘取的提交（不是 dev 头）。带了：清开关链（删 GUJI_UID_SKIP_RETIRED_CHECK、INDEX_GATE、PREP_PIN_GATE、PUSH_REGCHECK 等旧变量，设了即报错；7 个放行口改 --waive；启动自扫退役变量名；waive 理由最低要求；waive.scrub 过滤令牌／会员号／本人名）、写库锁一组（删固定分钟写库窗口 write_window；pending-settle --apply、renumber --progress、uid web-backfill 过写库锁；多本同跑只跳被锁的）、换包／land 的夹注半格 □ 无依据不填（3ab605f6、2deb9206、5ae85463）、退回／换包／char_replace／fmt_land 后「有字→□ 且无卡」检查（blank_regress.guard_commit）、参校覆盖登记按包标签核＋新判据＋登记自检（662eda56、55953860、ref-label-v3、defc9467；含宋书 25 册登记），decision text-audit 只读检查、land_gate shadow 接五条旁路写书文口（观察期从上线日起算）。
+> 未带（排 0.8.204）：pair_kind 组与它依赖的 ai_basis 登记表五笔、a7ee7085（取消 GUJI_NO_REF_SEG，与 0.8.200 登记式无参校段冲突）、blank_regress 里挂 page_batch／table_land 的两处接入（那两个模块还在 dev 未发）。
 > 必读：①旧环境变量（见上）设着会报错，Ops 要先查 systemd、自更新配置和各机启动文件。②--force-window 带上会报错。③对账（pending-settle --apply）从本版起过写库锁，可在验证后恢复。
 
 - 换包／退回落 book-text 提交后、推之前自带「有字→□ 且没开着的卡」检查（ops/blank_regress.gate，对所有书生效）：有漏就退掉本地提交并写 blank_no_card.tsv 开卡清单，读不到卡库也拦；一次性放行 `--waive blank_regress_waive=<理由> --ticket <号>`。新图页同批换 verify 同口径（有字变□无卡）。
@@ -22,6 +22,7 @@
 - 删「换包保现字」门的关闭口：GUJI_SWAP_USER_ONLY=0 和 GUJI_SWAP_USER_ONLY_WHY 不再能关，设成 0 报错。
 - 7 个放行用环境变量改成命令行一次性豁免 `--waive <门名>=<理由> --ticket <号>`（旧变量设着就报错）：vision_only_write_ok、admit_no_products_ok、invalidate_allow、allow_no_ctx_lm、allow_stale_human、allow_replay_main、rev_anchor_waive。
 - 清开关（GM4 12-28）：删 5 个无人设的绕行环境变量，旧变量设着一律报错并说明新用法：GUJI_CELLVOTES_ALLOW_HUMAN_FILE（用户亲手点选的票走 `guji decision from-artifact`）、GUJI_DB_ALLOW_NO_U（先 `guji uid stamp` 补 u 再推）、GUJI_REF_GAP_OVERTURN_OK_BOOKS（书性质表 ref_gap.overturn_ok）、GUJI_LAND_STOP_COLLECT（四本收单路一律不落）、GUJI_COLLECT_NOPACK_SKIP（无包册一律跳过）。盘点依据：manager CI、ai-team 全仓赋值、近 30 天作业单 env 均无人设；测试无依赖。
+
 
 ## [0.8.202] - 2026-12-28
 
