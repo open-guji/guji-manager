@@ -407,15 +407,12 @@ def no_u_rows(rows, data) -> dict[str, tuple[str, str]]:
     return out
 
 
-NO_U_ENV = "GUJI_DB_ALLOW_NO_U"
-
-
 def no_u_message(new: list[str], found: dict) -> str:
     f, cell = found[new[0]]
     files = sorted({found[i][0] for i in new})
     return (f"{len(new)} 条新事件的册有字格身份账却没带 u（不经 manager 写的？manager 的 EventLog／RulingLog 会自动盖 u），"
             f"中心库拒收。如 {new[:3]}（{f}，格 {cell}）。补法：`guji uid stamp {' '.join(files[:3])} --write`"
-            f"（按身份账给同一份切分上的行就地补 u，补不上的列出来）后再推；确要照推设 {NO_U_ENV}=1")
+            f"（按身份账给同一份切分上的行就地补 u，补不上的列出来）后再推")
 
 
 def stamp_strict(evs: list) -> list:

@@ -507,8 +507,10 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     rgate = RevGate(books_dir=data / "books")
     stale_ev = {r.key[1]: r.src_path for r in sc.rows
                 if r.tbl in EVENT_TABLES and not rgate.admits(r.cols.get("kind"), r.cols.get("target") or {})}
-    from ..u_stamp import NO_U_ENV, no_u_message, no_u_rows
-    no_u = {} if os.environ.get(NO_U_ENV) == "1" else no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
+    from ..retired_env import reject as _reject_env
+    from ..u_stamp import no_u_message, no_u_rows
+    _reject_env("GUJI_DB_ALLOW_NO_U", "先 `guji uid stamp <文件> --write` 补 u 再推")
+    no_u = no_u_rows(sc.rows, data)   # 册有账却没带 u 的新事件拒收
     if any(c.startswith(("books/", "corpus/", "config/")) for c in changed):
         from .._cv import push_problems
         problems = push_problems(ws_dir)
