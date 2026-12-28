@@ -79,16 +79,21 @@ def _nb(chars: list[str], i: int, j: int) -> tuple[str | None, str | None]:
 
 
 def _fits(e: dict, new_flat: dict[int, list[tuple[str, dict]]]) -> bool:
+    """专名锚点在新 char 里读得出同样的字（含跨页：首页从起点读到页尾，接着读到末页的终点）。"""
     anc = e.get("anchor") or {}
     ps, pe = _page(anc.get("start")), _page(anc.get("end"))
-    if ps is None or ps != pe:
+    if ps is None or pe is None or pe < ps:
         return False
-    cells = new_flat.get(ps) or []
-    idx = {a: i for i, (a, _x) in enumerate(cells)}
+    seq: list[tuple[str, dict]] = []
+    for pg in range(ps, pe + 1):
+        if pg not in new_flat and ps != pe:
+            return False
+        seq.extend(new_flat.get(pg) or [])
+    idx = {a: i for i, (a, _x) in enumerate(seq)}
     if anc.get("start") not in idx or anc.get("end") not in idx:
         return False
     i, j = idx[anc["start"]], idx[anc["end"]]
-    return j >= i and "".join(x.get("c") or "" for _a, x in cells[i:j + 1]) == (e.get("text") or "")
+    return j >= i and "".join(x.get("c") or "" for _a, x in seq[i:j + 1]) == (e.get("text") or "")
 
 
 def reanchor_entity_by_text(entity_doc: dict | None, old_char: dict, new_char: dict, rows: list[dict],
@@ -109,8 +114,12 @@ def reanchor_entity_by_text(entity_doc: dict | None, old_char: dict, new_char: d
         def skip(why: str):
             skipped.append((eid, txt, old_a, why))
         ps, pe = _page(anc.get("start")), _page(anc.get("end"))
-        if not txt or ps is None or ps != pe:
-            skip("专名跨页或锚点不全，不按字重找")
+        if not txt or ps is None or pe is None:
+            skip("专名锚点不全，不按字重找")
+            continue
+        if ps != pe:
+            if ps in pages or pe in pages:        # 跨页专名：两页都没换时原样没事（上面已判读得出就不进这里）；有一页换了又读不出，才列给书线
+                skip("专名跨页且其中一页被换掉，不按字重找，要书线看")
             continue
         if ps not in pages:
             skip(f"第 {ps} 页不在换掉的页里，不按字重找")

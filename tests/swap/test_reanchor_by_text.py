@@ -129,3 +129,20 @@ def test_punct_ambiguous_window_not_moved():
     old = _char({2: [("2:3:15", "書", 58), ("2:3:16", "班", 59), ("2:3:17", "固", 60), ("2:3:18", "撰", 61)]})
     done, skipped = RA.reanchor_punct_by_context(p, old, new, ROWS)
     assert not done and "2 次" in skipped[0][3] and p["punctuations"][0]["anchor"] == "2:3:17"
+
+
+def test_cross_page_entity_that_still_reads_is_silent():
+    old = _char({2: [("2:8:20", "甲", 1), ("2:8:21", "貫", 2)], 3: [("3:1:1", "高", 3), ("3:1:2", "乙", 4)]})
+    new = _char({2: [("2:8:20", "甲", 1), ("2:8:21", "貫", 2)], 3: [("3:1:1", "高", 3), ("3:1:2", "乙", 4)]})
+    e = _ent("e10", "貫高", "2:8:21", "3:1:1", 2, 3)
+    assert RA.reanchor_entity_by_text(e, old, new, [dict(old="5:1:1", new="", kind="删")]) == ([], [])
+
+
+def test_cross_page_entity_broken_on_changed_page_is_listed_not_lost():
+    old = _char({2: [("2:8:21", "貫", 2)], 3: [("3:1:1", "高", 3)]})
+    new = _char({2: [("2:8:9", "貫", 22)], 3: [("3:1:1", "高", 3)]})
+    e = _ent("e10", "貫高", "2:8:21", "3:1:1", 2, 3)
+    done, skipped = RA.reanchor_entity_by_text(e, old, new, [dict(old="2:8:21", new="2:8:9", kind="改号")])
+    assert not done and "跨页" in skipped[0][3] and e["entities"][0]["anchor"]["start"] == "2:8:21"
+    e2 = _ent("e10", "貫高", "2:8:21", "3:1:1", 2, 3)
+    assert RA.reanchor_entity_by_text(e2, old, new, [dict(old="7:1:1", new="", kind="删")])[1] == []     # 两页都没换：不列
