@@ -15,8 +15,16 @@ import json
 from pathlib import Path
 
 
-def cells_from_events(ws: str, wanted: set[tuple[str, int]], rows_page=None) -> tuple[list[dict], list[str]]:
-    """wanted：{(册, u)}（册号带不带前导 0 都行）。→ (cells, 找不到原事件的格说明)。"""
+def cells_from_events(ws: str, wanted: set[tuple[str, int]], rows_page=None, voided=None) -> tuple[list[dict], list[str]]:
+    """wanted：{(册, u)}（册号带不带前导 0 都行）。→ (cells, 找不到原事件的格说明)。
+    已作废的原事件（u_void 表里有效的事件号，``glyph_audit.voided_event_ids``；``voided`` 可注入）不当「原事件」：撤掉的字不会经重判写回去（GM4 12-27 复核）。
+    中心库里真删的行 rows_page 本来就取不到。"""
+    if voided is None:
+        try:
+            from .feedback.glyph_audit import voided_event_ids
+            voided = voided_event_ids()
+        except Exception:  # noqa: BLE001   读不到作废表按「没有」，同 voided_event_ids 自己的口径
+            voided = frozenset()
     if rows_page is None:
         from .decisions_client import DecisionsClient
         rows_page = DecisionsClient().rows_page
@@ -26,7 +34,7 @@ def cells_from_events(ws: str, wanted: set[tuple[str, int]], rows_page=None) -> 
     while True:
         rs, n, more = rows_page(ws, since_seq=seq, level="ai", limit=5000)
         for r in rs:
-            if r.get("kind") != "confirm" or r.get("u") is None or len(str(r.get("value") or "")) != 1:
+            if r.get("kind") != "confirm" or r.get("u") is None or len(str(r.get("value") or "")) != 1 or str(r.get("id")) in voided:
                 continue
             k = ((str(r["cell_key"]).split(":")[0].lstrip("0") or "0"), int(r["u"]))
             if k in want and (k not in last or (str(r.get("ts")), int(r.get("seq") or 0)) > (str(last[k].get("ts")), int(last[k].get("seq") or 0))):
