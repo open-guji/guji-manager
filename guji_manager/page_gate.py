@@ -54,6 +54,27 @@ def bad_pages(led, char: dict) -> dict[int, dict]:
     return out
 
 
+_FIX = {
+    "U_RETIRED_REUSED": "书文用了账里已作废的号：号不许复活；先看这页是不是撤换包后书侧另发的号，若是跑 adopt-book-text 补登，否则请书线定",
+    "BOOK_U_UNLEDGERED": "书文里这格的号账里没有：跑 adopt-book-text 补登（缺省干跑）",
+    "U_MOVED": "同一个号账里在别的格：多是换包后格位挪了而账没跟上，跑 adopt-book-text 干跑看挪号",
+    "CELL_U_DIFF": "同一格两边号不同（账先发、书侧另发）：跑 adopt-book-text；被顶掉的旧号没去处时按提示加 --allow-gone（先查无人裁／待审再退）",
+}
+
+
+def fix_lines(vol: str, bad: dict[int, dict], limit: int = 12) -> list[str]:
+    """每个错位页一行：页、各类格数、修法（换包前 / 换包后收尾告警用，12-28）。"""
+    out = []
+    for pg in sorted(bad)[:limit]:
+        cl = bad[pg]["classes"]
+        out.append(f"第 {pg} 页 " + "、".join(f"{k}×{n}" for k, n in cl.items()) + "：" + "；".join(_FIX[k] for k in cl))
+    if len(bad) > limit:
+        out.append(f"……另有 {len(bad) - limit} 页")
+    cmd = f"guji uid adopt-book-text {vol} --pages {','.join(str(x) for x in sorted(bad)[:20])}"
+    out.append(f"命令（干跑，拒绝信息里有 --allow-gone 做法）：{cmd}")
+    return out
+
+
 def page_of(a: str) -> int | None:
     try:
         return int(str(a).split(":")[0])
