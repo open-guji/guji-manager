@@ -1676,7 +1676,8 @@ def _drop_allowed(items: list[str], allow: dict[str, str]) -> list[str]:
     return [t for t in items if not any(t.startswith(c) for c in allow)]
 
 
-def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None) -> list[str]:
+def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: dict | None = None,
+                 moved: list[str] | None = None) -> list[str]:
     """孤儿格清单（总管 12-22，汉书01线通则 4）：换包要删、而书文是真字的格（含单画字「一」、邻格有同字的、被并的），一格不删，全部列出。
     只有书文为 □／占位的格才允许删。左行单行小注假 a（账 why=jiazhu_left_solo）退役不算。"""
     out = []
@@ -1691,8 +1692,26 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
             continue          # 新包没有这一页＝整页不换，不删
         oc = r.get("oc")
         if oc and not all(ch in _NOT_TEXT for ch in oc):
+            if new_char is not None and mo and _moved_into(r, mo, new_char):
+                if moved is not None:
+                    moved.append(f"{r['old']}「{oc}」{r.get('note','')}")
+                continue
             out.append(f"{r['old']}「{oc}」")
     return out
+
+
+def _moved_into(r: dict, mo, new_char: dict) -> bool:
+    """挪位（GM2 12-28）：旧格账上并入某新 u，该新格与旧格同页、同列或邻列（|列差|≤1）、字相同＝字没丢只换了号，自动认、只进报告。
+    对不上（并入格字不同／不在邻列／没记并入）的不认，照旧进孤儿格清单。"""
+    m = _MERGE_NOTE_RE.search(r.get("note") or "")
+    if not m:
+        return False
+    tu = int(m[1])
+    for a, x in _chars(new_char):
+        if x.get("u") == tu:
+            mn = _CELL_RE.match(a)
+            return bool(mn and mn[1] == mo[1] and abs(int(mn[2]) - int(mo[2])) <= 1 and x.get("c") == r.get("oc"))
+    return False
 
 
 def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: dict[str, str] | None = None) -> list[str]:
@@ -2926,7 +2945,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     _orph_items: list[str] = []
     if merge:
         _seen = {t.split("（")[0] for t in list(lost) + list(lost_soft)}
-        _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char) if t not in _seen], _allow)
+        _moved: list[str] = []
+        _orph = _drop_allowed([t for t in orphan_cells(rows, exempt_us, new_char, _moved) if t not in _seen], _allow)
+        notes.extend(f"挪位（并入邻格同字，自动认）：{t}" for t in _moved)
         _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
         _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
         _orph_items += [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
