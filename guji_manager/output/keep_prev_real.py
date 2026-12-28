@@ -16,16 +16,17 @@ def _cells(doc: dict):
                 yield pg, col, c
 
 
-def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozenset(), allowed_us=frozenset(), fig_doc: dict | None = None) -> list[dict]:
+def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozenset(), allowed_us=frozenset(), fig_doc: dict | None = None, mismatch_out: list | None = None) -> list[dict]:
     """就地改 ``char_doc``；返回 [{a, u, old, new}]（new 是改前的新结果：'□'、'□[图]' 等）。"""
     if not prev_char:
         return []
-    by_u, by_a = {}, {}
+    by_u, by_a, a_of_u = {}, {}, {}
     for _, _, c in _cells(prev_char):
         ch = c.get("c")
         if is_real_char(ch) and c.get("fig") is None and c.get("unk") is None:
             if c.get("u") is not None:
                 by_u[int(c["u"])] = ch
+                a_of_u[int(c["u"])] = c.get("a")
             by_a[c.get("a")] = ch
     out: list[dict] = []
     for _, _, c in _cells(char_doc):
@@ -34,6 +35,10 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
             continue
         old = by_u.get(int(u)) if u is not None and by_u else (by_a.get(c.get("a")) if u is None else None)
         if old is None:
+            continue
+        if u is not None and a_of_u.get(int(u)) != c.get("a"):       # 书文里这个 u 的格号与包里不一致（切位改过）：不写、列出、停下，不按格号硬套（GM4 12-28）
+            if mismatch_out is not None:
+                mismatch_out.append({"a": c.get("a"), "u": u, "prev_a": a_of_u.get(int(u)), "old": old})
             continue
         new = c.get("c")
         isfig = c.get("fig") is not None or c.get("unk") is not None
@@ -48,3 +53,14 @@ def keep_prev_real(char_doc: dict, prev_char: dict | None, allowed_cells=frozens
         if fid and fig_doc is not None:
             fig_doc["figures"] = [f for f in fig_doc.get("figures") or [] if f.get("id") != fid]
     return out
+
+
+_IDS = set(chr(c) for c in range(0x2FF0, 0x2FFC))
+_STRUCT = ("左", "右", "上", "下", "旁", "部", "从", "從", "偏", "半", "外", "内", "內", "框")
+
+
+def is_structural_desc(text: str) -> bool:
+    """「有部件描述」的判据（GM4 12-28 C）：含 IDS 描述符或结构词；「待识」「缺字」一类批注不算。是否本人写、是否该格最新一条
+    由读名单一侧（figures.described）保证，这里只滤掉不像部件描述的备注，免得单列清单里一堆假的。"""
+    t = str(text or "")
+    return any(ch in _IDS for ch in t) or any(w in t for w in _STRUCT)

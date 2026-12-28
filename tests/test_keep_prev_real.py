@@ -45,3 +45,34 @@ def test_described_cell_reported_via_returned_list():
     n = _doc([{"a": "51:3:21a", "u": 11161, "c": "□", "unk": "x"}])
     got = keep_prev_real(n, PREV)
     assert got and got[0]["a"] == "51:3:21a" and got[0]["new"] == "□[认不出]"
+
+
+def test_structural_desc():
+    from guji_manager.output.keep_prev_real import is_structural_desc as f
+    assert f("⿰氵本") and f("左边是水旁")
+    assert not f("殆知阁缺字，待识") and not f("无法识别")
+
+
+def test_end_to_end_char_json_has_book_text_char():
+    """槽位无字（包里 □）＋书文真字：走 from_pages_json 出的 char.json，护字后就是书文字，没有 unk／fig。"""
+    from guji_manager.formats import guji_char_cord as cc
+
+    def pj(c):
+        cells = [{"a": "33:4:4a", "o": 0, "c": "甲", "box": [0, 0, 10, 10]}, {"a": "33:4:4b", "o": 1, "c": c, "box": [0, 12, 10, 10]}]
+        return {"book": {"id": "b"}, "volume": 5, "n_chars": 2,
+                "pages": [{"page": 33, "canvas": {"id": "c33", "width": 100, "height": 100}, "image": {"width": 100, "height": 100},
+                           "columns": [{"n": 4, "runs": [{"o": [0, 2], "lane": "main"}]}], "cells": cells}]}
+    uids = {"map": {"33:4:4a": 1, "33:4:4b": 2}, "u_max": 2, "u_retired": []}
+    prev = cc.from_pages_json(pj("瀄"), uids=uids, chapter="005")[0]["005.char.json"]
+    new = cc.from_pages_json(pj("□"), uids=uids, chapter="005")[0]["005.char.json"]
+    assert keep_prev_real(new, prev)
+    cell = [c for col in new["pages"][0]["columns"] for c in col["cells"] if c["a"] == "33:4:4b"][0]
+    assert cell["c"] == "瀄" and "unk" not in cell and "fig" not in cell
+
+
+def test_u_address_mismatch_not_written():
+    prev = _doc([{"a": "5:1:1", "u": 7, "c": "甲"}])
+    n = _doc([{"a": "5:1:2", "u": 7, "c": "□"}])
+    mm = []
+    assert keep_prev_real(n, prev, mismatch_out=mm) == []
+    assert mm[0]["prev_a"] == "5:1:1" and n["pages"][0]["columns"][0]["cells"][0]["c"] == "□"

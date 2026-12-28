@@ -284,7 +284,11 @@ def main(argv=None) -> int:
             _ok_cells = set()          # 用户判非字的票本身不够：没进表的一律留书文字，列单交书线看图
             _char = new[f"{a.chapter}.char.json"]
             _rt_copy = _copy.deepcopy(_char)
-            _kp = keep_prev_real(_char, prev_char, _ok_cells, _ok_us, new.get(f"{a.chapter}.fig.json"))
+            _mm: list = []
+            _kp = keep_prev_real(_char, prev_char, _ok_cells, _ok_us, new.get(f"{a.chapter}.fig.json"), mismatch_out=_mm)
+            if _mm:
+                print(f"   ✗ 书文里的 u 与包里格号不一致 {len(_mm)} 格（切位可能改过），没写、不按格号硬套，请书线核：" + "、".join(f"u{x['u']} 包{x['a']}≠书文{x['prev_a']}（{x['old']}）" for x in _mm[:12]))
+                bad += 1
             if _kp:
                 _kept_pre = _rt_copy
                 print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有进了允许变空表（--waive swap_blank_ok）的格才可变空；其余请书线看图）："
