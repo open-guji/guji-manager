@@ -1,0 +1,1 @@
+- 清开关二批（GM4 12-28，总管定）：删 GUJI_VISION_ONLY_WRITE_OK、GUJI_ALLOW_REPLAY_MAIN、GUJI_AUTO_H_SKIP_WEB、GUJI_AI_HOLD_DIR、GUJI_AI_HOLD_CACHE（旧变量设着一律报错并说明新用法；GUJI_LAND_STOP_CACHE 有 WYG 脚本在用，GUJI_WRITE_WINDOW 仍被 vol_gate 引用，都留）。测试夹具不再全局放行看图通道，blind2 等用例的事件带 basis_class 真走总闸。
