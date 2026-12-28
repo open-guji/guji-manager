@@ -7,7 +7,7 @@
 惰性读取（首次用到才读），所以不碰名单的命令不受影响。
 
 内置名单（用户 12-24 定：本人的号公开也无所谓）是正式来源之一：环境变量／文件都没有时用它，不告警，不计划去掉。
-别人的会员号、匿名号照旧不进仓。要强制只认外部名单可设 GUJI_OWNER_IDS_LEGACY_OK=0（测试用）。
+别人的会员号、匿名号照旧不进仓。（开关 GUJI_OWNER_IDS_LEGACY_OK 12-28 已删；测试里 monkeypatch ``_legacy`` 返回 None 模拟读不到。）
 """
 from __future__ import annotations
 
@@ -48,7 +48,9 @@ def _load() -> tuple[frozenset[str], frozenset[str]]:
                 return _parse(f.read(), "文件 GUJI_OWNER_IDS_FILE")
         except OSError as e:
             raise OwnerIdsMissing(f"本人名单文件读不到：{type(e).__name__}") from None
-    old = _legacy() if os.environ.get("GUJI_OWNER_IDS_LEGACY_OK", "1") != "0" else None
+    from .retired_env import reject
+    reject("GUJI_OWNER_IDS_LEGACY_OK", "不用设：外部名单没有时恒用内置本人名单；测试要「读不到」就 monkeypatch owner_ids._legacy 返回 None")
+    old = _legacy()
     if old is not None:
         return old
     raise OwnerIdsMissing("本人名单读不到：请设 GUJI_OWNER_IDS（JSON）或 GUJI_OWNER_IDS_FILE（先 eval 密钥导出）")
