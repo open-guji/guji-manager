@@ -1419,3 +1419,19 @@ def test_ai_no_land_missing_u_lists_rows_without_u(tmp_path, monkeypatch):
     monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
     assert ai_hold.ai_no_land_missing_u("wsA", "4") == [("2:2:2", "原因")]
     assert ai_hold.ai_no_land_missing_u("wsA", "06") == []
+
+
+def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
+    """--dry-run 的 AI 段汇总只分类 plan 里来源是 AI 的格；人裁格不计；整理本字读不到单列。"""
+    from guji_manager import collect, ai_hold
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "u": 1, "c": "□"}, {"a": "1:1:2", "u": 2, "c": "己"}, {"a": "1:1:3", "u": 3, "c": "甲"}]}]}]}
+    plan = {"apply": [("1:1:1", "□", "字", "AI文意/x"), ("1:1:3", "甲", "乙", "人裁")],
+            "ai_keep": [("1:1:2", "己", "已", "AI文意/x")], "already": [], "layout": [], "fig": [], "missing": []}
+    monkeypatch.setattr(ai_hold, "pack_ref_char", lambda ws, b, k, u=None: {"1:1:1": "字", "1:1:2": "巳"}.get(k))
+    monkeypatch.setattr(ai_hold, "registered_variant", lambda a, b, include_tongjia=True: False)
+    import copy
+    before = copy.deepcopy(plan)
+    head, rows = collect.ai_dryrun_report("WS", "1", char, plan, {"cand": 2}, [])
+    assert plan == before        # 只读：不改计划，真跑行为不变
+    assert "会落·补□ 1" in head and "留现字·其他 1" in head and "与整理本不同 1" in head and "改现字" not in head
+    assert [r[1] for r in rows] == ["会落·补□", "留现字·其他"]
