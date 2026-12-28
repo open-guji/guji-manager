@@ -107,9 +107,11 @@ def classify_token(t: str, level: str, source: str | None = None) -> str:
         return OWN if any(a.startswith(tl) or tl.startswith(a[:8]) for a in anon_ids()) else OTHER
     if tl.startswith("user-authorized"):                                     # 全唐文 647 行（AGY 代升人裁）：不是本人作答
         return OTHER
+    if tl.startswith("local-dev@"):                                          # 本机控制台（殿本约 5,200 行 vol…-all-decide，来源空）：是用户点的还是脚本写的未查清（GM4 2110），先待查
+        return PENDING if level == "human" else OTHER
     if tl in _OWN_EXACT or any(tl.startswith(p) for p in _OWN_PREFIX):
         if t[:1].isupper() and source is not None and source not in REGISTERED_PAGES:
-            return OTHER                                                      # 大写显示名但来源不是登记过的点选页：不认
+            return PENDING if level == "human" else OTHER                    # 大写显示名但来源不是登记过的点选页：出处待查（受无字保护，不算本人、不关卡、不当金标；12-28 总管令）
         return OWN if level == "human" or tl in _OWN_EXACT or tl.startswith("sheldon") else OTHER
     if tl.startswith("zm/user-chat"):                                         # 殿本聊天整批同意里题面没点到的 2 格（ZM 12-28 2082）：不算本人
         return OTHER
@@ -142,8 +144,10 @@ def classify(row: dict) -> str:
     if len(toks) > 1 and any(t.lower().startswith("member:") and c == OWN for t, c in zip(toks, cs)) \
             and all(c == OWN or t.lower().startswith("anon:") or _HEX.match(t.lower()) for t, c in zip(toks, cs)):
         cs = [OWN] * len(cs)
-    res = OTHER if OTHER in cs else (INTERNAL if INTERNAL in cs else OWN)
-    if res == OWN:
+    res = OTHER if OTHER in cs else (PENDING if PENDING in cs else (INTERNAL if INTERNAL in cs else OWN))
+    if res in (OWN, INTERNAL) and "cold_start_char_card" in src_text:      # 冷启动种子不算人裁：不算本人、不关卡，但无字保护照护（不许被改成 □）
+        res = PENDING if level == "human" else OTHER
+    if res in (OWN, PENDING):
         op = _opinion_source_own(src_text)          # 提交人写成 sheldon，但意见来源是别的号（或前缀认不了人）：归 other
         if op is False:
             return OTHER

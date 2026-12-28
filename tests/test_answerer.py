@@ -9,7 +9,7 @@ def _c(level, sb, **kw):
 def test_own_names_and_registry():
     own = "member:" + sorted(member_codes())[0]
     assert _c("reader", own) == "own"                       # 本人票记成读者级也是本人
-    for n in ("user", "sheldon", "Sheldon", "sheldon-B", "sheldon@review-page", "local-dev@127.0.0.1"):
+    for n in ("user", "sheldon", "Sheldon", "sheldon-B", "sheldon@review-page"):
         assert _c("human", n) == "own", n
     assert _c("human", "") == "own" and _c("reader", "") == "other"
 
@@ -37,7 +37,7 @@ def test_internal_writers_only_at_human_level():
 
 def test_capitalized_name_needs_registered_source():
     assert _c("human", "Sheldon", source="v01_closeout_card") == "own"
-    assert _c("human", "Sheldon", source="some-random-page") == "other"      # 显示名谁都能填
+    assert _c("human", "Sheldon", source="some-random-page") == "pending"      # 显示名谁都能填
     assert _c("human", "Sheldon") == "own"                                   # 行里没带来源就按名字
 
 
@@ -87,7 +87,7 @@ def test_source_in_extra_counts_for_capitalized_name():
     """12-28 史記 08:1807 等：row.source 是空串，真来源在 extra.source（登记页 v01_closeout_card）：Sheldon 行算本人；extra 里来源不在登记页仍不认。"""
     ok = {"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {"source": "v01_closeout_card"}}
     assert A.classify(ok) == "own"
-    assert A.classify({**ok, "extra": {"source": "random-page"}}) == "other"
+    assert A.classify({**ok, "extra": {"source": "random-page"}}) == "pending"
     assert A.classify({"level": "human", "submitted_by": "Sheldon", "source": "", "extra": {}}) == "own"
 
 
@@ -150,4 +150,27 @@ def test_capital_sheldon_unregistered_source_only_by_event_id():
     e = "evt_H-web-vol04-2026-10-20_000001~q~r"
     r = {"id": e, "level": "human", "submitted_by": "Sheldon", "extra": {"source": "某个没登记的页"}}
     assert A.classify(r) == "own" and A.own_tier(r) == 1
-    assert A.classify({**r, "id": "evt_not_in_table"}) == "other"     # 大写 Sheldon 没放宽，只按事件号补
+    assert A.classify({**r, "id": "evt_not_in_table"}) == "pending"   # 大写 Sheldon 没放宽成本人，只按事件号补；表外归待查
+
+
+def test_capital_sheldon_unregistered_source_is_pending_not_other():
+    def row(sb, src, level="human"):
+        return {"level": level, "submitted_by": sb, "extra": {"source": src}}
+    for src in ("cold_start_char_card", "新字确认页，人点确认", "keep_human 改标（人裁不作废）", "human_pair_page"):
+        r = row("Sheldon", src)
+        assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r) and not A.is_own_or_internal(r) and A.own_tier(r) == 0
+    assert A.classify(row("Sheldon", "char_review")) == "own"                       # 登记页仍是本人
+    assert A.classify(row("Sheldon-A", "某个没登记的页")) == "pending"
+    assert A.classify(row("Sheldon", "网站精校意见（001-r1）；意见来源 ffffffffffffffff")) == "other"   # 来源明写别人号
+    assert A.classify(row("claude-newchar-review", "新字确认页")) == "other"
+    assert A.classify(row("GM3", "新字确认页")) == "other"
+    assert A.classify(row("user-authorized/AGY", "user_authorized_promote")) == "other"
+    assert A.classify(row("Sheldon", "新字确认页", level="ai")) == "other"
+    # 冷启动种子：不算本人（哪怕写入者是 user），但无字保护照护
+    r = row("user", "cold_start_char_card")
+    assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r)
+
+
+def test_local_dev_pending_until_origin_known():
+    r = {"level": "human", "submitted_by": "local-dev@127.0.0.1", "batch": "vol01-all-decide"}
+    assert A.classify(r) == "pending" and A.is_protected(r) and not A.is_own(r)
