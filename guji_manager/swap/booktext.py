@@ -1000,6 +1000,11 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
             continue
         if a in blank_seats or BLANK_SEAT_WHY in _why_codes(e):
             continue
+        if _is_jiazhu_cell(a):
+            # 夹注半格 □ 没有依据不填（0.8.203 起 merge_chars 已按此留 □）：待审首选字（字形库首位）不是依据，这里也不写，卡保持开着（GM3 12-28 总管令查漏口）
+            if kept is not None:
+                kept.append((a, None, "jiazhu_first_choice_not_basis"))
+            continue
         if (ruled and a in ruled) or e.get("_ever_closed") or e.get("stale"):
             if kept is not None:
                 kept.append((a, None, "ruled_or_card_closed_before"))
