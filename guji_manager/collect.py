@@ -1927,7 +1927,7 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
         hit = [x for x in store.find(a) if x["state"] in ("open", "withdrawn")]
         # 复审单（doc.recheck／pending_reason=recheck）是特意请人重看的，底下本来就有旧人裁：程序不替人关
         # （SJ 12-22：史記 01 u6904 被「早先人裁已落文本」关掉，by 还记成 sheldon）。只有重挂之后的新票才能关。
-        if hit and _is_recheck(hit[0]):
+        if hit and (_is_recheck(hit[0]) or _is_hand_card(hit[0])):
             skipped_recheck.append(a)
             continue
         if hit:
@@ -1938,6 +1938,12 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
     if n:
         store.save()
     return n
+
+
+def _is_hand_card(item: dict) -> bool:
+    """人手／脚本挂的卡（src 以 human: 或 script: 开头，同 land.HAND_SRC）：是有人特意开来请人再选的，「早先人裁已落文本」不能替人关。
+    12-27 09:38Z 史記 34 的 97:6:20b、97:8:1a（SJ 手挂，卡面写明 11 月人裁已过时，请选定）和殿本 6 张手挂卡就是这样被收单关掉的。"""
+    return str(item.get("src") or "").startswith(("human:", "script:"))
 
 
 def _is_recheck(item: dict) -> bool:
