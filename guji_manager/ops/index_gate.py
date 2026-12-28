@@ -11,7 +11,7 @@ cv 的向量包版本号 `emb-<sha1(模型指纹, 字体集指纹, 渲染代码�
 2. 版本对得上 → 放行；对不上 → 报错停单（`IndexGateError`），**不**往下现建残缺索引；
 3. 版本号记进包 manifest 的 `rare_index`（`stamp()`），验收可核。
 
-`GUJI_INDEX_GATE=0` 关闭（只给排查用）。本模块不在任何 Step 的 `code_deps` 里。"""
+闸恒开（旧开关 GUJI_INDEX_GATE 12-28 已删）。本模块不在任何 Step 的 `code_deps` 里。"""
 from __future__ import annotations
 
 import os
@@ -26,7 +26,10 @@ class IndexGateError(RuntimeError):
 
 
 def enabled() -> bool:
-    return os.environ.get("GUJI_INDEX_GATE", "1") != "0"
+    """闸恒开（12-28 删了开关 GUJI_INDEX_GATE=0：0.8.173 起稳定；测试里 monkeypatch 本函数）。设着旧变量就报错。"""
+    from ..retired_env import reject
+    reject("GUJI_INDEX_GATE", "不用设：闸恒开；要跳过只在测试里 monkeypatch ops.index_gate.enabled")
+    return True
 
 
 def needed(steps) -> bool:

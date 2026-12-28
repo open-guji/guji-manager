@@ -189,3 +189,12 @@ def test_write_lock_guard_closed_when_policy_unreadable(monkeypatch, tmp_path):
     monkeypatch.setattr(W, "reason", lambda k: "测试放行" if k == "lock_waive" else None)
     monkeypatch.setattr(cli_db, "_log_lock_waive", lambda *a, **k: None)
     cli_db._write_lock_guard(tmp_path, "push", False)               # 明示放行才过
+
+
+def test_write_window_retired():
+    """固定分钟写库窗口（write_window.py）12-28 删除：模块没了，GUJI_WRITE_WINDOW／_LOG 进已退役变量名单，--force-window 报错。"""
+    from pathlib import Path
+    import guji_manager
+    from guji_manager import retired_env as R
+    assert not (Path(guji_manager.__file__).parent / "write_window.py").exists()      # 看本仓这份包里的文件，不靠 import（别人环境里可能另装着老包，如 /opt 种子）
+    assert R.scan({"GUJI_WRITE_WINDOW": "1"}) == ["GUJI_WRITE_WINDOW"] and R.scan({"GUJI_WRITE_WINDOW_LOG": "x"}) == ["GUJI_WRITE_WINDOW_LOG"]

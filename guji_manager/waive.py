@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -37,6 +38,20 @@ def gate_env(gate: str) -> str:
 def _die(msg: str):
     print(f"✗ {msg}", file=sys.stderr)
     raise WaiveError(2)
+
+
+_EMPTY_WORDS = frozenset({"测试", "test", "tests", "ok", "okay", "无", "没有", "同上", "需要", "要", "临时", "放行", "放行一下", "先放行", "不知道",
+                          "随便", "todo", "tbd", "xxx", "none", "n/a", "na", "试试", "试一下", "看看", "急", "紧急", "有事", "理由", "原因", "因为"})
+
+
+def bad_reason(why: str) -> str:
+    """理由太空返回说明，合格返回空串：去掉空白与标点后至少 4 个字；不许是「测试／同上／放行」这类空话，也不许同一个字重复。"""
+    core = "".join(ch for ch in (why or "") if ch.isalnum())
+    if len(core) < 4:
+        return f"理由太短（去掉标点空白后要至少 4 个字，现在 {len(core)} 个）：写清为什么要放行这一次"
+    if core.lower() in _EMPTY_WORDS or len(set(core)) == 1 or core.isdigit():
+        return "理由是空话（测试、同上、放行之类）：写清为什么要放行这一次、涉及哪册哪格"
+    return ""
 
 
 def _extract_argv(argv: list[str]) -> tuple[list[str], dict[str, str], str]:
@@ -83,6 +98,8 @@ def load(argv: list[str] | None = None, *, strip_sys_argv: bool = True) -> None:
         for g, why in gates.items():
             if not why:
                 _die(f"--waive {g}= 后面要写理由")
+            if (_m := bad_reason(why)):
+                _die(f"--waive {g}：{_m}")
             _GRANTS[g] = {"why": why, "ticket": ticket}
         os.environ[PASS_ENV] = json.dumps(_GRANTS, ensure_ascii=False)
     if argv is None and strip_sys_argv and (gates or ticket):
@@ -149,6 +166,8 @@ def internal(gate: str, why: str) -> None:
 def add(gate: str, why: str) -> None:
     """命令行里原有的专用放行参数（如 ``swap book-text --waive-hold 理由``）走这里：同样要 --ticket、同样留痕、子进程继承。"""
     load()
+    if (_m := bad_reason(why)):
+        _die(f"放行 {gate}：{_m}")
     ticket = next((g["ticket"] for g in _GRANTS.values()), "") or _ARGV_TICKET
     if not ticket:
         _die(f"放行 {gate} 要同时给 --ticket <Jira 号或总管令消息号>：一次性豁免必须有出处，没放行")
@@ -164,8 +183,37 @@ def export_env(env: dict | None = None) -> dict:
     return env
 
 
+_SECRET_PREFIXED = re.compile(r"(?i)(bearer\s+[A-Za-z0-9._~+/=-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Z0-9]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})")
+_LONG_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9+/=_-]{24,}(?![A-Za-z0-9_])")     # 24 位以上连续字母数字：令牌形态
+_HEX16 = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{16}(?![0-9A-Za-z])")                        # 匿名号形态
+_MEMBER_CODE = re.compile(r"(?<![0-9A-Za-z])[A-Z0-9]{8}(?![0-9A-Za-z])")                  # 会员号形态：8 位大写字母数字
+_ENV_ASSIGN = re.compile(r"\b([A-Z][A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD)[A-Z0-9_]*)=\S+")
+
+
+def scrub(text: str, *, ticket: bool = False) -> str:
+    """豁免记录写库／落盘前的过滤（GM2 12-28，总管令）：理由和命令里可能带令牌、会员号、匿名号、本人名。
+    一律替换成代称：令牌→「[令牌]」，会员号／匿名号→「[号]」，本人名→「用户」。
+    ``ticket=True``（票号字段）：票号本身（GUJI-1234、cmsg_…）要留，只过滤带前缀的令牌和本人的号。"""
+    s = str(text or "")
+    s = _ENV_ASSIGN.sub(lambda m: f"{m.group(1)}=[令牌]", s)
+    s = _SECRET_PREFIXED.sub("[令牌]", s)
+    try:
+        from . import owner_ids as _o
+        for c in sorted(_o.member_codes() | _o.anon_ids(), key=len, reverse=True):
+            s = re.sub(re.escape(c), "[号]", s, flags=re.I)
+        for nm in sorted((x for x in _o.owner_bys() if not x.startswith(("member:", "anon:"))), key=len, reverse=True):    # 本人在裁定 by 里的名字，来自本人名单
+            s = re.sub(re.escape(nm), "用户", s, flags=re.I)
+    except Exception:  # noqa: BLE001 —— 本人名单读不到也要过滤通用形态（令牌、8 位大写、16 位十六进制）
+        pass
+    if not ticket:
+        s = _LONG_TOKEN.sub("[令牌]", s)
+        s = _HEX16.sub("[号]", s)
+        s = _MEMBER_CODE.sub("[号]", s)
+    return s
+
+
 def _log(gate: str, g: dict) -> None:
-    print(f"⚠ 一次性豁免：{gate}（理由：{g['why']}；票：{g['ticket']}）", file=sys.stderr)
+    print(f"⚠ 一次性豁免：{gate}（理由：{scrub(g['why'])}；票：{scrub(g['ticket'], ticket=True)}）", file=sys.stderr)
     try:
         root = Path(os.environ.get("GUJI_WORKSPACE") or ".")
         f = root / "reports" / "_waivers.tsv"
@@ -174,8 +222,8 @@ def _log(gate: str, g: dict) -> None:
         with f.open("a", encoding="utf-8") as fh:
             if new:
                 fh.write("time\tgate\twhy\tticket\tcmd\n")
-            cmd = " ".join(sys.argv[:3]).replace("\t", " ")
-            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{g['why'].replace(chr(9), ' ')}\t{g['ticket']}\t{cmd}\n")
+            cmd = scrub(" ".join(sys.argv[:3])).replace("\t", " ")
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{scrub(g['why']).replace(chr(9), ' ')}\t{scrub(g['ticket'], ticket=True)}\t{cmd}\n")
     except OSError:
         pass
 

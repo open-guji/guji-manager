@@ -620,7 +620,7 @@ def _tier_relaxed(ch: str, machine: str, same, ref_tier: str) -> bool:
 
 # 机器首选质量差、ref_gap 里 AI 推翻机器首选多半是对的书：不套 ref_gap 推翻硬拦（SJ 12-15：史記 24 格看图抽样 AI 对 17、机器首选 0 对；
 # 全唐文人裁回放则 6/6 错，所以不能一刀切）。12-27 起由书性质 machine.top_quality=差 ＋规则 R-ref-gap-overturn-ok 推出（原写死「史記」）；
-# 环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS（逗号分隔书 id 或书名）仍可追加。
+# （12-28 删了环境变量 GUJI_REF_GAP_OVERTURN_OK_BOOKS：加书改书性质表 ref_gap.overturn_ok，旧变量设着报错。）
 def _overturn_ok_books() -> set:
     try:
         from . import book_policy
@@ -632,10 +632,42 @@ def _overturn_ok_books() -> set:
 
 
 def ref_gap_overturn_hold_for(book: str | None) -> bool:
-    import os
-    ok = _overturn_ok_books() | {x.strip() for x in os.environ.get("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "").split(",") if x.strip()}
+    from .retired_env import reject as _reject_env
+    _reject_env("GUJI_REF_GAP_OVERTURN_OK_BOOKS", "书性质表 ref_gap.overturn_ok（config/book_traits.json）")
+    ok = _overturn_ok_books()
     name = _wenyi_scope(book, None)[0]      # 环境变量 GUJI_WENYI_BOOK（书名）也认，ctx_ruling 路径没传 book 时靠它
     return (book or "") not in ok and (name or "") not in ok
+
+
+_LABEL_CACHE: dict = {}
+
+
+def pack_labels_of(book: str, vol: str) -> list[str]:
+    """这册各个包名（1／01／001 写法）下现行 main 包的标签（R2 main 指针，不下载包）；读不到＝空表。
+    同一册可能有几个包名（全唐文 01–05 是只剩旧标签的 0 页旧包，现行包是 001–005），所以返回全部，登记标签是其中之一才算对得上。同进程同册只读一次。"""
+    k = (book, vol)
+    if k in _LABEL_CACHE:
+        return _LABEL_CACHE[k]
+    out: list[str] = []
+    try:
+        from .datastore.packs import main_label
+        for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):
+            lab = main_label(cand, ws=book)
+            if lab:
+                out.append(lab)
+    except Exception:  # noqa: BLE001
+        out = []
+    _LABEL_CACHE[k] = out
+    return out
+
+
+def _label_stale(book: str, ent: dict, vol: str) -> bool:
+    """登记记了 packs 的册：登记的 packs[册].label 不在现行各包名的 main 标签里、读不到、或这册没记 packs → 过期（从严）。登记没记 packs 的书不核。"""
+    packs = ent.get("packs")
+    if not packs:
+        return False
+    pk = packs.get(vol)
+    return not pk or pk.get("label") not in pack_labels_of(book, vol)
 
 
 def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=None) -> bool:
@@ -664,6 +696,8 @@ def no_ref_seg_cell(book: str, cell_id: str, today: str | None = None, products=
             return True
 
         pk = (ent.get("packs") or {}).get(vol)
+        if _label_stale(book, ent, vol):       # 现行 main 包标签对不上登记（或读不到）：登记可能量的是别的包，从严（GM4 12-28）；不下载包
+            return True
         if products is not None and ent.get("packs"):
             from .ref_cover import sig_in_products
             if not pk or sig_in_products(products, parts[0]) != pk.get("sig"):
@@ -701,7 +735,7 @@ def registered_no_ref_page(book: str, cell_id: str, today: str | None = None) ->
         def hit(rs):
             return any((str(rg.get("vol", "")).lstrip("0") or "0") == vol and len(rg.get("pages") or []) == 2
                        and rg["pages"][0] <= page <= rg["pages"][1] for rg in rs or [])
-        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref"))
+        return hit(ent.get("no_ref")) or not hit(ent.get("has_ref")) or _label_stale(book, ent, vol)     # 包标签对不上登记：整册按无参校页处理（GM4 12-28）
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return False
 
@@ -2441,7 +2475,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             if _lst.active() and text_id in _lst.BOOKS.values():       # 名单里登记过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
                 _uu2 = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
                 want, _held_st = _lst.filter_cells(text_id, book, want, _uu2)
-                if want and text_id in _lst.COVERED and os.environ.get("GUJI_LAND_STOP_COLLECT", "") != "1":        # 第二道（CV0 12-24）：收单这条路没有「投票时的框」可比，比不了就当对不上；四本改走 land-web 逐格比框（GUJI_LAND_STOP_COLLECT=1 才放收单落字）
+                from .retired_env import reject as _reject_env
+                _reject_env("GUJI_LAND_STOP_COLLECT", "不用设：这四本收单路一律不落，走 land-web 逐格比框落")
+                if want and text_id in _lst.COVERED:        # 第二道（CV0 12-24）：收单这条路没有「投票时的框」可比，比不了就当对不上；四本改走 land-web 逐格比框（GUJI_LAND_STOP_COLLECT=1 才放收单落字）
                     notes.append(f"停落名单第二道：册{book} 收单路没有投票时的框，比不了，{len(want)} 格不落（走 land-web 逐格比框落）：{sorted(want)[:8]}")
                     want = {}
                 if _held_st:
@@ -3132,7 +3168,9 @@ def _cmd_collect(a) -> int:
             print(f"（临时排除册 {sorted(b_ for b_ in books if b_ in skip)}：GUJI_COLLECT_SKIP_VOLS）")
             books = [b_ for b_ in books if b_ not in skip]
         nopack: dict[str, str] = {}
-        if os.environ.get("GUJI_COLLECT_NOPACK_SKIP", "1") != "0" and books:       # 无包册跳过（12-25）：其余册照收；票留在游标欠收里，包有了自然收
+        from .retired_env import reject as _reject_env
+        _reject_env("GUJI_COLLECT_NOPACK_SKIP", "不用设：没有 ★main 产物包的册一律跳过（其余册照收）")
+        if books:       # 无包册跳过（12-25）：其余册照收；票留在游标欠收里，包有了自然收
             try:
                 nopack = no_pack_vols(books)
             except (Exception, SystemExit) as e:  # noqa: BLE001 —— 没令牌等也不跳册

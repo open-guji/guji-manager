@@ -3,6 +3,7 @@
 此前库按消费顺序覆盖：补消费积压时更早的票后消费，把新票压掉（vol04:143:9:16 改判 由 后又被 10-22 的 山 盖回）；
 后来判切坏／非字的格，库里更早的人裁刻例也一直留着。"""
 from __future__ import annotations
+from guji_manager import waive as _waive
 
 import sqlite3
 
@@ -166,7 +167,7 @@ def test_different_char_auto_still_evicts_and_admits(auto_db):
 
 def test_no_products_refuses_original_key(db, monkeypatch):
     """本机没有这页现行切分产物（只有字块缓存）：不按原键取图（史記 11-26 回库贴错图），计 no_products。"""
-    monkeypatch.delenv("GUJI_ADMIT_NO_PRODUCTS_OK", raising=False)
+    _waive.revoke(monkeypatch, "admit_no_products_ok")
     e = _ev({"v": "confirm", "shape": "由"}, "2026-10-24T18:15:12Z", "new")
     r = glyphdb_admit([(e, None)], db_path=str(db), bindings_of=lambda b, p: None)
     assert r.no_products == 1 and r.added == 0 and not r.errors
@@ -182,7 +183,7 @@ def test_route_does_not_mark_no_products_consumed(db, monkeypatch, tmp_path):
     from open_guji_cv.feedback.events import EventLog
     from guji_manager.feedback.consumers import route_and_consume
     from guji_manager.feedback.routes import Destination, Route, RouteTable
-    monkeypatch.delenv("GUJI_ADMIT_NO_PRODUCTS_OK", raising=False)
+    _waive.revoke(monkeypatch, "admit_no_products_ok")
     root = tmp_path / "fb"
     log = EventLog(root)
     e = _ev({"v": "confirm", "shape": "由"}, "2026-10-24T18:15:12Z", "new")

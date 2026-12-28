@@ -198,13 +198,14 @@ def central_rows(ws: str, book: str) -> list[dict] | None:
 
 
 def main_block(books, *, what: str, load, ws: str, pages: set[int] | None = None) -> None:
-    """换包／落书文前：现行 main 包存包时的快照对当下决定表再核一遍；人裁晚于产物且没体现就停（GUJI_ALLOW_STALE_HUMAN=<理由> 放行）。
+    """换包／落书文前：现行 main 包存包时的快照对当下决定表再核一遍；人裁晚于产物且没体现就停（--waive allow_stale_human=<理由> --ticket <号> 放行）。
     ``load(册)``＝现行 main 包的 manifest（取不到返回 None），``ws``＝工作区名（都由调用方给：这个模块不 import datastore，免得拉进 import 环）。
     pages＝页单换包的范围：范围外页的人裁新旧不拦（后汉书 29:126 被 12、110、129 页误拦，GM2 12-26）。
     没查成（旧包没快照、读不到决定表）只打印「没查」，不当通过也不拦（旧 main 包都没快照，拦了没法换包）。"""
     import os
     import sys
-    if (os.environ.get("GUJI_ALLOW_STALE_HUMAN") or "").strip():
+    from .. import waive as _waive
+    if _waive.on("allow_stale_human"):
         return
     bad = []
     for b in books:
@@ -219,7 +220,7 @@ def main_block(books, *, what: str, load, ws: str, pages: set[int] | None = None
             print(f"⚠ {what}：{b} 人裁新旧没查（{res['msg']}）", file=sys.stderr)
     if bad:
         print(f"✗ {what}：现行 main 包里有用户人裁晚于定字产物、没体现——" + "；".join(bad) +
-              "。补跑后再换；确要继续：GUJI_ALLOW_STALE_HUMAN=<理由>", file=sys.stderr)
+              "。补跑后再换；确要继续：--waive allow_stale_human=<理由> --ticket <号>", file=sys.stderr)
         raise SystemExit(3)
 
 

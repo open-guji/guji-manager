@@ -125,8 +125,6 @@ def skip_vols(spec: str) -> dict[str, list[str]]:
 def gate(book: str, now: dt.datetime | None = None) -> str:
     """非空＝这轮跳过这本书（写原因）。"""
     now = now or dt.datetime.now(dt.timezone.utc)
-    if book in (vol_gate.DIAN, vol_gate.QTW) and vol_gate.in_window(now.minute, book):
-        return f"写库窗口 :{now.minute:02d}"
     if book in getattr(vol_gate, "LOCKS", {vol_gate.DIAN: None}):   # 殿本、全唐文写库锁（ai-team domain/<书>/写库锁.md）
         text, err = vol_gate.fetch_lock(book)
         if text is None:

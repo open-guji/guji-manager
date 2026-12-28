@@ -195,13 +195,15 @@ def ref_cover_rows(ts: str, today: str, state: Path | None = None, soon_days: in
                 cur, pname = None, vol
                 for cand in dict.fromkeys((vol, vol.zfill(2), vol.zfill(3))):       # 包按册名存，有的书是 001／01 写法，登记里是 1
                     try:
-                        cur = main_label(cand, ws=book)
+                        lab = main_label(cand, ws=book)
                     except BaseException as e:  # noqa: BLE001
                         if isinstance(e, KeyboardInterrupt):
                             raise
-                        cur = None
-                    if cur:
-                        pname = cand
+                        lab = None
+                    if lab and cur is None:
+                        cur, pname = lab, cand                      # 先找到的当候选
+                    if lab and lab == pk.get("label"):
+                        cur, pname = lab, cand                      # 登记标签正是某个包名现行的：对得上（全唐文 01–05 是旧空包，现行包是 001–005）
                         break
                 if cur is None:
                     unver.append(vol)

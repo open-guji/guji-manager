@@ -677,6 +677,22 @@ def drop_cord_cells(cord: dict, gone: set[str]) -> None:
             pg["cells"] = [c for c in pg["cells"] if c.get("a") not in gone]
 
 
+def _backed_u(old_char: dict, ai_hold: dict | None, unbacked: dict | None) -> dict[int, str]:
+    """{u: 字}：ai_hold 里有逐格裁定、且不是「没依据的 AI 字」的格（merge_chars 的 backed_u）。"""
+    by_a = {a: x.get("u") for a, x in _chars(old_char) if isinstance(x.get("u"), int)}
+    out = {}
+    for a, v in (ai_hold or {}).items():
+        u = by_a.get(a)
+        if u is not None and v and (unbacked or {}).get(u) != v:
+            out[u] = v
+    return out
+
+
+def _is_jiazhu_cell(a: str) -> bool:
+    """夹注半格：格号末段以 a／b 结尾（46:3:2b）。"""
+    return bool(a) and a[-1:] in ("a", "b") and a.rsplit(":", 1)[-1][:-1].isdigit()
+
+
 def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[str] | frozenset[str] = frozenset(),
                 protected: dict[str, str] | None = None, same=None, blank_seats: set[str] | frozenset[str] = frozenset(),
                 norm=None, ai_hold: dict[str, str] | None = None, block_new: dict | None = None, keep_text: bool = True, strict_blank: bool = False,
@@ -684,7 +700,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
-                blank_ok: dict[int, str] | None = None) -> dict:
+                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str]) -> dict:   # backed_u 必传（GM4 12-28）：新入口不许漏
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -705,6 +721,9 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
 
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
+
+    backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
+    u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；不传也按空表，不再有「不启用」。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
 
     blank_ok（env --waive swap_blank_ok="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
     才许这格落 □（报告 ``blank_ok``，挂待审由书线写卡）；不满足则照旧保现字（RETURN_TO_BLANK）。不放宽整道闸。
@@ -841,6 +860,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             if cur in (None, BLANK, PLACEHOLDER):
                 if not strict_blank:
                     rule = None          # 其他书：书文 □ 的填法照旧（走下面的 resolve）
+                elif isinstance(x.get("u"), int) and (unbacked_ai or {}).get(x["u"]) is not None and (same or (lambda p_, q_: p_ == q_))(unbacked_ai[x["u"]], rule):
+                    rule = None          # 裁定字是没依据的 AI 字：不当依据（GM4 12-28），下面留 □
             if rule is None:
                 pass
             elif cur in (None, BLANK, PLACEHOLDER):
@@ -874,11 +895,26 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             x.pop("guess_c", None)
             rep["keep_text"].append((a, cur, new, cur))
             continue
-        if (strict_blank and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
-                and (a in pending or (new and new != BLANK and new != PLACEHOLDER))):
-            # 书文是 □、没有生效逐格裁定：包字（含待审首选字）不落，留 □（总管 12-22：有图像佐证也不填，要 AI 确认／人裁才补）
+        _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
+        _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
+        if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
+                and (_newreal or (strict_blank and a in pending))):
+            # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
+            # 康熙＝所有格，其余书＝夹注半格 a/b）。依据＝人裁（prot，上面已排除）或该格有逐格裁定且不是「没依据的 AI 字」（unbacked_ai，
+            # 即无合法 basis_class／过不了 §25 的老事件；管线自动放行 hold_auto 里 basis 合法的算，D 档夹注半格照旧该填）。
+            # 有依据：落裁定字（待审格也落）；没依据（含读不到）：留 □，不管包字是什么。待审首选字、包字、有图像佐证都不是依据。
+            _ub = (unbacked_ai or {}).get(int(x["u"])) if isinstance(x.get("u"), int) else None
+            _eq = same or (lambda p_, q_: p_ == q_)
+            _r = (ai_hold or {}).get(old_by_new[a]) if strict_blank else (backed_u or {}).get(x.get("u"))
+            if _r and len(_r) == 1 and _r not in PLACEHOLDER_SET and not (_ub and _eq(_ub, _r)):
+                if x.get("c") != _r:
+                    x["c"] = _r
+                    x.pop("lacuna", None)
+                    x.pop("guess_c", None)
+                    rep["ruling_land"].append((a, cur, new, _r))
+                continue
             if new and new != BLANK:
-                rep["keep_blank"].append((a, cur, new, BLANK))
+                rep["keep_blank" if strict_blank else "blank_no_basis"].append((a, cur, new, BLANK))
             x["c"] = BLANK
             continue
         d = resolve(cur, new, (protected or {}).get(a), flaw=i in flaws, new_pending=a in pending,
@@ -2539,13 +2575,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                  + ("；本书 □ 无裁定也不填（含待审首选字、有图像佐证也不填）" if strict else ""))
     fix_ok: dict = {}
     _fx_errs: list[str] = []
-    if merge and os.environ.get("GUJI_SWAP_USER_ONLY", "1") == "0":
-        # 保现字门整道关掉（CV0 12-24）：醒目告警、写进换包记录；要说明理由，定时任务／执行机环境不许设
-        _why = os.environ.get("GUJI_SWAP_USER_ONLY_WHY", "").strip()
-        if not _why or os.environ.get("GUJI_JOB_ID") or os.environ.get("GUJI_EXECUTOR"):
-            _fx_errs.append("GUJI_SWAP_USER_ONLY=0 关掉了「换包保现字」门：必须同时给 GUJI_SWAP_USER_ONLY_WHY=理由，且不许在定时任务／执行机环境里设")
-        print("!" * 60 + "\n!! 警告：换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0）：读者票／AI／会员票也能改书文实字 !!\n" + "!" * 60, file=sys.stderr)
-        notes.append(f"⚠⚠ 换包保现字门已关闭（GUJI_SWAP_USER_ONLY=0），理由：{_why or '（未写）'}")
+    _waive.refuse_off("GUJI_SWAP_USER_ONLY", off=("0",))      # 「换包保现字」门的关闭口已删（GM3 12-28）：设成 0 就报错
     if merge:
         fix_ok, _fx_notes, _fx_errs = load_fix_list(os.environ.get("GUJI_SWAP_FIX_LIST"), bk, int(chapter) if str(chapter).isdigit() else 0, old["char"], ws_id=ws_id)
         notes.extend(_fx_notes)
@@ -2563,8 +2593,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     chars = merge_chars(old["char"], new_char, rows, pending, prot_new, same, seats, norm, ai_hold, _block_new(ws_id, bk), True, strict, hold_report.get("auto") or frozenset(),
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
-                        (hold_report.get("nonuser") or frozenset()) if os.environ.get("GUJI_SWAP_USER_ONLY", "1") != "0" else None,
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None) if merge else {}
+                        (hold_report.get("nonuser") or frozenset()),
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai"))) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
@@ -3958,6 +3988,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     cp = subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, capture_output=True)
     if cp.returncode:            # 原先 check=True 只报「exit 128」，原因（锁／身份／磁盘／空提交…）在 stderr 里被吞（殿本册04，GM4 12-02）
         raise RuntimeError(scrub(f"git commit 失败（exit {cp.returncode}）：{(cp.stderr or cp.stdout).strip()[-600:]}"))
+    from ..ops import blank_regress as _BR          # 有字→□ 且没开着的卡：退回／换包都不许留（GM3 12-28 总管令）；先开卡后推，被拦只停本册
+    _br_why = _BR.guard_commit(wt, base, out_dir)
+    if _br_why:
+        return {"status": "blocked", "why": f"{book}：{_br_why}", **r}
     if push:
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")

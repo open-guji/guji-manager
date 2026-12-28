@@ -64,7 +64,16 @@ def _bt_check(wt: Path):
 def commit_push(wt: Path, files: list[str], msg: str) -> bool:
     """只提交这几个文件、推 dev；被拒（别人先推了）就取最新 dev 变基后再推一次。返回推上没有。"""
     _git(wt, "add", "--", *files)
+    try:
+        _base = _git(wt, "rev-parse", "HEAD").strip()
+    except RuntimeError:                      # 还没有提交的新仓：没有「旧」可比
+        _base = ""
     _git(wt, "-c", "user.name=guji-manager", "-c", "user.email=guji-manager@users.noreply.github.com", "commit", "-q", "-m", msg)
+    from .ops import blank_regress as _BR
+    _why = _BR.guard_commit(wt, _base) if _base else None
+    if _why:
+        print(f"  ✗ 没推：{_why}", file=sys.stderr)
+        return False
     for _ in (1, 2):
         if vcs.git(wt, "push", "-q", "origin", "HEAD:dev", check=False, harden=False).returncode == 0:
             return True

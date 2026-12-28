@@ -221,10 +221,15 @@ def test_decisions_pull_failure_is_fatal_in_strict_mode(monkeypatch, tmp_path):
     def boom(*a, **k):
         raise RuntimeError("500")
     monkeypatch.setattr(decisions_sync, "pull", boom)
+    monkeypatch.delenv("_GUJI_DECISIONS_STRICT", raising=False)
     monkeypatch.delenv("GUJI_DECISIONS_STRICT", raising=False)
     assert "error" in cli_db._decisions_pull(tmp_path, "main")
-    monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")
+    monkeypatch.setenv("_GUJI_DECISIONS_STRICT", "1")
     with pytest.raises(SystemExit):
+        cli_db._decisions_pull(tmp_path, "main")
+    monkeypatch.delenv("_GUJI_DECISIONS_STRICT")
+    monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")                # 旧名 12-28 起设了报错
+    with pytest.raises(SystemExit, match="GUJI_DECISIONS_STRICT"):
         cli_db._decisions_pull(tmp_path, "main")
 
 

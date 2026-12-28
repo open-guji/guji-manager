@@ -29,7 +29,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--json", action="store_true")
     p.add_argument("--rows", default=None, help="把明细写成 TSV")
     p.add_argument("--force-window", action="store_true", dest="force_window",
-                   help="--apply 时越过写库窗口闸（殿本 :16–:21／:46–:51、全唐文 :45–:05 默认拒绝；越过会记日志）")
+                   help="已删除（固定分钟写库窗口 12-28 取消，由写库锁取代）；带上会报错")
     p.add_argument("--cells", default=None, help="只对账这些格（空格/逗号分隔的『页:列:格』，不带册前缀；或 @文件 每行一个）")
     p.add_argument("--vol", default=None, help="只对账这一册（如 04；可逗号分隔）")
     p.add_argument("--batch", default=None, help="只收落定事件 id 含这个批次名的（如 kx-cong85-1223）")
@@ -58,8 +58,10 @@ def _one(ws_dir: Path, a, conn) -> dict:
     if a.pull and db_only(ws_dir, "pull", [PEND]):
         raise SystemExit(f"✗ {ws_dir}：db pull --only {PEND} 失败")
     if a.apply:
-        from .write_window import check
-        check(ws, what="pending-settle --apply", force=getattr(a, "force_window", False))
+        from .cli_db import _write_lock_guard      # 直连库写必须过写库锁（和 db push/sync、收单、land-web 同一套；12-28 补，原来只有已删的固定窗口）
+        _write_lock_guard(ws_dir, "settle", False)
+    if a.apply and getattr(a, "force_window", False):
+        raise SystemExit("✗ --force-window 已删除（固定分钟写库窗口 12-28 取消，早已缺省关闭、由写库锁取代）：去掉这个参数再跑")
     res = S.sync_workspace(conn, ws, data_dir(ws_dir), apply=a.apply, by=a.by or S.BY,
                            only_cells=_cells_arg(a.cells), only_vols=_vols_arg(a.vol), only_batch=a.batch)
     res["ws"] = ws
@@ -96,8 +98,16 @@ def cmd_pending_settle(a) -> int:
         dirs = [("", Path(w).expanduser().resolve())]
     conn = connect()
     allrows, out = [], []
+    locked: list[str] = []
     for _, d in dirs:
-        r = _one(d, a, conn)
+        try:
+            r = _one(d, a, conn)
+        except SystemExit as e:
+            if e.code != 75:                      # 只有写库锁的「临时失败」只跳这一本；别的错照旧整轮停
+                raise
+            locked.append(str(d))                 # 别人持锁：只跳这本书、其余照跑，下一轮再来，写进运行记录（12-28，协调者定：不整轮失败也不静默）
+            print(f"⏭ 写库锁：{d} 本轮跳过（别人持锁），下一轮再对账", file=sys.stderr)
+            continue
         out.append(r)
         allrows += r["rows"]
         if not a.json:
@@ -118,6 +128,10 @@ def cmd_pending_settle(a) -> int:
         cols = ["book", "vol", "cell", "u", "item", "event", "recheck"]
         Path(a.rows).write_text("\t".join(cols) + "\n" + "".join(
             "\t".join(str(r[c]) for c in cols) + "\n" for r in allrows), encoding="utf-8")
+    if locked:
+        print(f"写库锁跳过 {len(locked)} 本：{'、'.join(locked)}（其余 {len(out)} 本已对账）", file=sys.stderr)
+        if not out:
+            return 75                             # 一本都没跑成＝整轮临时失败，调用方（settle_step）当本轮跳过
     if not a.apply and not a.json and allrows:
         print("（只算不写；--apply 才标）")
     return 0

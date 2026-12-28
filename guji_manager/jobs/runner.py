@@ -477,7 +477,7 @@ class Job:
         e["GUJI_CV_L2_STRICT"] = "1"
         e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
-        e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
+        e["_GUJI_DECISIONS_STRICT"] = "1"     # 内部传递（12-28 去掉 GUJI_ 前缀，外面设旧名报错）； db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
         e.update(self.spec.get("env") or {})
         # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
         # 单上／环境里写的一律不认（12-10，KX #23479：单上带了它，人裁读不到也照跑，体检不报）
@@ -602,8 +602,10 @@ class Job:
 
     def _pin_gate(self, sp: dict) -> None:
         """准备段开头再核一遍交单预检里的语料钉与退役键（交单没走预检——`--no-precheck`、脚本直写任务库——的单也拦得住）。
-        不符 → blocked，写明哪个钉对哪版底库、怎么改；读不到清单、连不上中心库、取不到目标 cv 只告警（`GUJI_PREP_PIN_GATE=0` 关）。"""
-        if os.environ.get("GUJI_PREP_PIN_GATE") == "0" or self.dry:
+        不符 → blocked，写明哪个钉对哪版底库、怎么改；读不到清单、连不上中心库、取不到目标 cv 只告警（开关 GUJI_PREP_PIN_GATE 12-28 已删，设了报错）。"""
+        from ..retired_env import reject as _reject_env
+        _reject_env("GUJI_PREP_PIN_GATE", "不用设：准备段钉检查恒开")
+        if self.dry:
             return
         try:
             from . import submit_gate as SG
@@ -2490,6 +2492,8 @@ def _machine_beat(db, worker: str, say=print, force: bool = False) -> None:
     uid = _machine_uuid()
     if not uid:
         return
+    from ..retired_env import startup_note as _rnote
+    _rnote(say)                                    # 已退役变量还设着：每次心跳在执行方日志里记名字（不含值）
     from .. import __version__ as mver
     try:
         free = round(shutil.disk_usage(str(HOME)).free / 2 ** 30, 1)

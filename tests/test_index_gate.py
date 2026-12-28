@@ -61,7 +61,7 @@ def test_unknown_state_stops(monkeypatch):
 def test_check_only_for_rare_steps(monkeypatch):
     monkeypatch.setattr(G, "ensure", lambda log=print: pytest.fail("不该检查"))
     assert G.check(["glyph_match"]) is None
-    monkeypatch.setenv("GUJI_INDEX_GATE", "0")
+    monkeypatch.setattr(G, "enabled", lambda: False)
     assert G.check(["rare_candidates"]) is None
 
 

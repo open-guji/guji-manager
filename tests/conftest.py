@@ -24,7 +24,7 @@ def _allow_empty_codepoints(monkeypatch):
 @pytest.fixture(autouse=True)
 def _allow_vision_only_write(monkeypatch):
     """刻形／盲看通道写事件要有看图以外的依据（12-25，GUJI-878）；各通道自己的单测只测通道本身，统一放行（tests/test_vision_only_write.py 自己 delenv）。"""
-    monkeypatch.setenv("GUJI_VISION_ONLY_WRITE_OK", "测试夹具只测通道本身")
+    _waive.grant(monkeypatch, "vision_only_write_ok")
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +96,7 @@ def _swap_no_hold(monkeypatch):
 @pytest.fixture(autouse=True)
 def _admit_no_products_ok(monkeypatch):
     """多数测试没有切分产物、按原键取图；专测无产物拒绝的用例自己 delenv。"""
-    monkeypatch.setenv("GUJI_ADMIT_NO_PRODUCTS_OK", "1")
+    _waive.grant(monkeypatch, "admit_no_products_ok")
 
 
 @pytest.fixture(autouse=True)
@@ -188,6 +188,34 @@ def pytest_configure(config):
     import os
     if not os.environ.get("CI"):
         _ensure_pre_push_hook(str(config.rootpath))
+
+
+def _repo_dirty(root):
+    """仓里现有的改动和多出的文件（含 reports/ 下被 .gitignore 挡住的），跑测试前后各取一次比。"""
+    import subprocess
+    try:
+        a = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=30).stdout.splitlines()
+        b = subprocess.run(["git", "-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--", "reports"],
+                           capture_output=True, text=True, timeout=30).stdout.splitlines()
+        return set(a) | {"!! " + x for x in b}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def pytest_sessionstart(session):
+    if not hasattr(session.config, "workerinput"):          # 只在 xdist 主进程里比
+        session.config._repo_dirty_before = _repo_dirty(str(session.config.rootpath))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """跑完测试仓里不该多出文件（12-28：reports/land_gate.jsonl 被 git add -A 带进发版提交）。多出来就让整次测试红。"""
+    if hasattr(session.config, "workerinput") or not hasattr(session.config, "_repo_dirty_before"):
+        return
+    import os
+    extra = sorted(_repo_dirty(str(session.config.rootpath)) - session.config._repo_dirty_before)
+    if extra and not os.environ.get("GUJI_ALLOW_DIRTY_AFTER_TESTS"):
+        print("\n✗ 测试跑完后仓里多出了文件或改动（测试不许往仓里写）：\n  " + "\n  ".join(extra), file=__import__("sys").stderr)
+        session.exitstatus = 1
 
 
 def pytest_collection_modifyitems(config, items):
@@ -300,3 +328,12 @@ def _reopen_metrics_no_network():
     RM.set_sink(lambda r: None)
     yield
     RM.set_sink(None)
+
+
+@pytest.fixture(autouse=True)
+def _pack_label_from_registry(monkeypatch):
+    """参校覆盖登记按包标签核（collect.pack_labels_of 读 R2 main 指针，测试机没有网）：默认让现包标签＝登记里记的标签，专测标签对不上的用例自己再 monkeypatch。"""
+    import json
+    from guji_manager import collect as _c
+    reg = json.loads((_P(_c.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8")).get("books", {})
+    monkeypatch.setattr(_c, "pack_labels_of", lambda book, vol: [((reg.get(book) or {}).get("packs") or {}).get(vol, {}).get("label")])
