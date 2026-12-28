@@ -840,7 +840,7 @@ def main():
         text_vs_latest_human(a.book_text)
         superseded_orphans(a.book_text)
         ballot_landed_no_event(a.book_text)
-        blank_no_card(a.book_text)
+        # blank_no_card（GM4L.BLANK_NO_CARD）12-28 下线：以 GM3 夜跑的 GM3L.BLANK_NO_CARD_* 为准（逐格对过：汉书差 2 格、其余书我多出的全是用户已判无字的格）；函数保留供对数
     strong_simplified(a.since, a.strong_dict)
     if a.book_text:
         page_coverage(a.book_text)
