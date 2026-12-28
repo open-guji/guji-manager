@@ -1476,6 +1476,10 @@ def _held_by_stop(e) -> str | None:
         a = getattr(t, "anchor", None) or {}
         u = a.get("u") if isinstance(a, dict) else getattr(a, "u", None)
         if u is not None and getattr(t, "book", None):
+            from ..ai_hold import blocked_human
+            _bh = blocked_human(ws, str(t.book), int(u))      # 不落人裁格.tsv：与停落名单-u／暂缓批作用一致，任一命中都不写名单（GM4 12-28，SJ 史記 38 册 u26833）
+            if _bh:
+                return f"不落人裁格.tsv：{_bh}"
             return land_stop.check_by_u(ws, t.book, int(u))
     except Exception as ex:  # noqa: BLE001
         return f"{_HELD_UNKNOWN}停落名单／暂缓批读不出（{type(ex).__name__}: {ex}）"

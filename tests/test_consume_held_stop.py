@@ -73,3 +73,26 @@ def test_list_unreadable_not_released(tmp_path, monkeypatch):
     monkeypatch.setattr("guji_manager.land_stop.check_by_u", boom)
     r = C.crop_exclude([(_ev(), None)], dry_run=True)
     assert r.added == 0 and r.held_unknown == 1
+
+
+def test_crop_exclude_skips_blocked_human_cell(tmp_path, monkeypatch):
+    """不落人裁格.tsv 命中（SJ 史記 38 册 u26833 一类）：同样不写排除名单，计 held_stop、进 retry_ids；别的格照写。"""
+    _ws(tmp_path, monkeypatch)
+    monkeypatch.setattr("guji_manager.account_registry.batch_holds", lambda *a, **k: set())
+    monkeypatch.setattr("guji_manager.land_stop.check_by_u", lambda *a, **k: None)
+    monkeypatch.setattr("guji_manager.ai_hold.blocked_human", lambda ws, book, u: "SJ 不落" if u == 26833 else None)
+    hit = _ev(u=26833, key="038:1:1:1", batch="H-x")
+    r = C.crop_exclude([(hit, None)], dry_run=True)
+    assert r.added == 0 and r.held_stop == 1 and r.retry_ids == [hit.id]
+    assert C.crop_exclude([(_ev(u=1, key="038:1:1:2", batch="H-y"), None)], dry_run=True).added == 1
+
+
+def test_real_payload_without_unk_held_by_stop(tmp_path, monkeypatch):
+    """真票形状（只有 by、channel、level、note、v=figure，没有 unk）：命中暂缓批就不写名单，与 unk 有没有无关。"""
+    _ws(tmp_path, monkeypatch)
+    monkeypatch.setattr("guji_manager.account_registry.batch_holds", lambda m, ws, *a, **k: {"H-web-022-2026-12-23-1412"})
+    monkeypatch.setattr("guji_manager.land_stop.check_by_u", lambda *a, **k: None)
+    e = _ev()
+    e.payload = {"by": "member:X", "channel": "web_vote", "level": "human", "note": "", "v": "figure"}
+    r = C.crop_exclude([(e, None)], dry_run=True)
+    assert r.added == 0 and r.held_stop == 1 and e.id in r.retry_ids
