@@ -1815,12 +1815,27 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     return out
 
 
+_U_ADDR_CACHE: dict = {}
+
+
+def _u_addr_index(new_char: dict) -> dict:
+    """u → 首个格号（与逐格线性扫描同序同结果）。按 (id, 页数, 列格总数) 缓存：orphan_cells 对每个删行都调 _new_addr，
+    原来每次整册重扫 2.8 万格，汉书 22 册 128 页 push 一次要 >15 分钟（容器每 ~19 分钟重启，推不完）。"""
+    sig = (id(new_char), len(new_char["pages"]), sum(len(col["cells"]) for pg in new_char["pages"] for col in pg["columns"]))
+    if _U_ADDR_CACHE.get("sig") != sig:
+        idx: dict = {}
+        for a, x in _chars(new_char):
+            idx.setdefault(x.get("u"), a)
+        _U_ADDR_CACHE["sig"], _U_ADDR_CACHE["idx"] = sig, idx
+    return _U_ADDR_CACHE["idx"]
+
+
 def _new_addr(r: dict, new_char: dict) -> str:
     m = _MERGE_NOTE_RE.search(r.get("note") or "")
     if m:
-        for a, x in _chars(new_char):
-            if x.get("u") == int(m[1]):
-                return a
+        a = _u_addr_index(new_char).get(int(m[1]))
+        if a is not None:
+            return a
     return "?"
 
 
