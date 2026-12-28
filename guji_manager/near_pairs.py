@@ -1,6 +1,7 @@
 """形近字组登记表里的异体字对（叶子模块：只依赖 json／itertools／_cv，供 ai_hold、feedback.majority 共用，避免 ai_hold↔majority 成 import 环）。"""
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
@@ -67,17 +68,24 @@ def _mixed(pr) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=4)
+def _raw_groups(path: str, mtime_ns: int, size: int) -> tuple:
+    """登记表各组的 ``pairs``（按文件路径、修改时间、大小缓存：写入闸逐事件核，原来每条事件整读两遍 3 MB 的表）。只读，别改里面的字典。"""
+    return tuple(g.get("pairs") or {} for g in json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values())
+
+
+def _registry_pairs(path=None) -> tuple:
+    if not path:
+        from ._cv import near_registry_mod
+        path = near_registry_mod.DEFAULT_PATH
+    st = Path(path).stat()
+    return _raw_groups(str(path), st.st_mtime_ns, st.st_size)
+
+
 def same_class_pairs(path=None) -> frozenset:
     """登记表（v2.json）里 pairs[].dict.class=="same"（字典认是同一个字的异体）的字对。读不到登记表报错（拦不能无声失效）。"""
-    if path:
-        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
-        raw = [g.get("pairs") or {} for g in groups]
-    else:
-        from ._cv import near_registry_mod
-        p = Path(near_registry_mod.DEFAULT_PATH)
-        raw = [g.get("pairs") or {} for g in json.loads(p.read_text(encoding="utf-8"))["groups"].values()]
     out = set()
-    for prs in raw:
+    for prs in _registry_pairs(path):
         for k, v in prs.items():
             if len(k) == 2 and isinstance(v, dict) and (v.get("dict") or {}).get("class") == "same":
                 out.add(frozenset(k))
@@ -93,14 +101,9 @@ _SCOPE_NAME = {"qtw": "全唐文", "sj": "史記", "sk": "殿本"}      # 登记
 
 def same_class_scope(path=None) -> dict:
     """{字对: 生效书名集合}：只收登记里 scope=="books" 的 same 对（其余 scope 对所有书生效，不在表里）。scope_books 键认不出的书保留原键（认不出＝不匹配，按拦）。"""
-    if path:
-        gs = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
-    else:
-        from ._cv import near_registry_mod
-        gs = json.loads(Path(near_registry_mod.DEFAULT_PATH).read_text(encoding="utf-8"))["groups"].values()
     out: dict = {}
-    for g in gs:
-        for k, v in (g.get("pairs") or {}).items():
+    for prs in _registry_pairs(path):
+        for k, v in prs.items():
             if len(k) == 2 and isinstance(v, dict) and (v.get("dict") or {}).get("class") == "same" and v.get("scope") == "books":
                 out.setdefault(frozenset(k), set()).update(_SCOPE_NAME.get(b, b) for b in v.get("scope_books") or [])
     return out

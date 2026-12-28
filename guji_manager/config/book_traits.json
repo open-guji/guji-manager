@@ -6,6 +6,11 @@
   "988g89tszv": {
    "name": "汉书",
    "traits": {
+    "near.shared_models": {
+     "value": "文渊阁三史",
+     "source": "形近字线 12-28 从中心库核 sha：config/groups 的 l2model 三份、ids/rr、family/rr 三书逐字节相同；移到系列层会让同系列 19 部书过期，留到形近字方案第三期",
+     "date": "2026-12-28"
+    },
     "ref.source": {
      "value": "殆知阁文渊阁光盘版 0249–0251.jsonl",
      "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
@@ -127,6 +132,11 @@
   "988g25ri0x": {
    "name": "后汉书",
    "traits": {
+    "near.shared_models": {
+     "value": "文渊阁三史",
+     "source": "形近字线 12-28 从中心库核 sha：config/groups 的 l2model 三份、ids/rr、family/rr 三书逐字节相同；移到系列层会让同系列 19 部书过期，留到形近字方案第三期",
+     "date": "2026-12-28"
+    },
     "ref.source": {
      "value": "殆知阁 0252、0253.jsonl（書目「後漢書」）",
      "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
@@ -218,6 +228,11 @@
   "988g44mdch": {
    "name": "三国志",
    "traits": {
+    "near.shared_models": {
+     "value": "文渊阁三史",
+     "source": "形近字线 12-28 从中心库核 sha：config/groups 的 l2model 三份、ids/rr、family/rr 三书逐字节相同；移到系列层会让同系列 19 部书过期，留到形近字方案第三期",
+     "date": "2026-12-28"
+    },
     "ref.source": {
      "value": "殆知阁 0254.jsonl（三國志四段）",
      "source": "汉书线答复：ai-team 全书整理/二十四史/重整交接-1227/三书参校关系-答GM3-1227.md（12-27）",
