@@ -129,4 +129,8 @@ def keep_real_step(book, chapter, new, prev_char, figure_alts, desc, skipped, ou
                      and (not _irc(_fin[k.split(":", 1)[1]].get("c")) or _fin[k.split(":", 1)[1]].get("fig") is not None))]
             print(f"   回读核实：排除名单放开的 {len(_skipped)} 格，{len(_skipped) - len(_lost)} 格最终是真字" + (f"；⚠ {len(_lost)} 格没留住：{_lost[:10]}" if _lost else ""))
             bad += bool(_lost)
+        for _k in _lost[:5]:      # 没留住的格把书文现格和导出格原样打出来，查「为什么没被护字步骤盯上」（史記 02 u49392 𨸔，12-28）
+            _a = _k.split(":", 1)[1]
+            _pv = next((c for _, _, c in _cells(prev_char) if c.get("a") == _a), None)
+            print(f"     诊断 {_k}：书文现格={_pv}；导出格={_fin.get(_a)}；整册书文有 u 的格 {sum(1 for _, _, c in _cells(prev_char) if c.get('u') is not None)}")
     return _kept_pre, bad
