@@ -9,11 +9,16 @@ import sys
 from ..review import reopen_metrics as RM
 
 
+def _variants(ch: str) -> list[str]:
+    """同一章的补零写法（1、01、001），原样在前。不引 swap 包本身（swap 在 import 大环里，引了会把本模块拉进环）。"""
+    d = ch.lstrip("0") or "0"
+    return list(dict.fromkeys([ch, d, d.zfill(2), d.zfill(3)])) if ch.isdigit() else [ch]
+
+
 def open_count(text_id: str, chapter: str) -> int | None:
     """这册现在开着的待审卡数；读不到返回 None。"""
-    from . import chapter_variants
     from ..char_track import _http_query
-    vs = chapter_variants(chapter)
+    vs = _variants(chapter)
     try:
         rows = _http_query("SELECT count(*) FROM pending_live WHERE ws = ? AND state = 'open' AND vol IN (%s)" % ",".join("?" * len(vs)), [text_id, *vs])
         return int(rows[0][0])
