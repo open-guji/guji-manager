@@ -1247,7 +1247,7 @@ def test_ref_coverage_vol_sets_stable():
     import pathlib
     d = json.loads((pathlib.Path(C.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8"))["books"]
     expect = {"99k3i35yww": 6, "995ejelvk0": 120, "988g3f0wsu": 42, "988g89tszv": 53, "988g44mdch": 18, "96mid1ogzk": 99,
-              "988mhdsvsz": 4, "98y6h42f41": 2, "98y4ks162q": 24, "988g25ri0x": 32, "988g2xjmdl": 3, "beixing-guben": 1, "988g14m9dw": 25}
+              "988mhdsvsz": 4, "98y6h42f41": 2, "98y4ks162q": 24, "988g25ri0x": 32, "988g2xjmdl": 3, "beixing-guben": 1}
     assert {k: len(v["packs"]) for k, v in d.items()} == expect
     for ws, e in d.items():
         for k in e["packs"]:
