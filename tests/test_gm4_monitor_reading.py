@@ -29,8 +29,22 @@ def _fake_q(rows_td, rows_ev=()):
     return q
 
 
+class _Norm:
+    def __init__(self, m):
+        self.map = m
+
+    def same(self, a, b):
+        return self.map.get(a, a) == self.map.get(b, b)
+
+
+def _norm(monkeypatch, m):
+    import guji_manager.review.latest_human as LH
+    monkeypatch.setattr(LH, "norm_for", lambda *a, **k: _Norm(m))
+
+
 def test_text_vs_latest_uses_reading(monkeypatch, capsys):
     g = _load()
+    _norm(monkeypatch, {"删": "刪"})
     td = [{"u": 1, "value": "巳", "ts": "2026-09-06T00:00:00Z", "consumed": 1, "sb": "x", "extra": {"reading": "已"}},
           {"u": 2, "value": "巳", "ts": "2026-09-06T00:00:00Z", "consumed": 1, "sb": "x", "extra": None}]
     monkeypatch.setattr(g, "q", _fake_q(td))
@@ -42,6 +56,7 @@ def test_text_vs_latest_uses_reading(monkeypatch, capsys):
 
 def test_superseded_orphan_reading_and_winner_by_u(monkeypatch, capsys):
     g = _load()
+    _norm(monkeypatch, {"删": "刪"})
     td = [{"id": "a", "u": 1, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": {"reading": "已"}},
           {"id": "b", "u": 2, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": None},
           {"id": "c", "u": 3, "value": "巳", "ts": "T1", "cv": "superseded", "kind": "confirm", "extra": None},
@@ -53,3 +68,18 @@ def test_superseded_orphan_reading_and_winner_by_u(monkeypatch, capsys):
     assert row["detail"]["orphan_total"] == 2       # u1、u2 无赢家；u3 有
     assert row["detail"]["text_already_equal"] == 1  # u1 文意栏「已」＝书文
     assert row["value"] == 1                         # u2 刻形巳≠已
+
+
+def test_empty_norm_table_reports_missing_not_diff(monkeypatch, capsys):
+    """归一表读空（0 条）＝没读到数据：报 MISSING，不当「这书没有归一」去报真差异（12-28 殿本删→刪、全唐文內→内误报）。"""
+    g = _load()
+    _norm(monkeypatch, {})
+    td = [{"u": 1, "value": "删", "ts": "T", "consumed": 1, "sb": "x", "extra": None}]
+    monkeypatch.setattr(g, "q", _fake_q(td))
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {1: "刪"})
+    g.text_vs_latest_human("/nonexistent", ["96mid1ogzk"])
+    g.superseded_orphans("/nonexistent", ["96mid1ogzk"])
+    rows = _out(capsys)
+    for suffix in ("TEXT_VS_LATEST_HUMAN_CELLS", "SUPERSEDED_ORPHAN"):
+        r = [x for x in rows if x["tag"].endswith(suffix)]
+        assert len(r) == 1 and r[0]["value"] is None and r[0]["quality"] == "MISSING", rows

@@ -367,6 +367,21 @@ def _bt_chars(bt, ws, vol):
     return {c["u"]: c.get("c") for pg in d["pages"] for col in pg["columns"] for c in col["cells"]}
 
 
+def _ws_root():
+    return os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace")
+
+
+def _norm_ok(norm, ws, *names):
+    """归一表读空（0 条）＝没读到数据，不是「这本书没有归一」：按字面比会把只差码位的格报成真差异（12-28 殿本 删→刪、全唐文 內→内 被误报）。
+    读空时对每个指标出一行「缺数据」（value:null＋MISSING），调用方跳过这本书；GUJI_WS_ROOT 要指向含各书 config/codepoints.yaml 的目录
+    （先 guji db pull --only config/codepoints.yaml 拉齐）。"""
+    if getattr(norm, "map", None):
+        return True
+    for nm in names:
+        emit(nm, None, "cells", dim={"ws": ws, "why": f"归一表读空（GUJI_WS_ROOT={_ws_root()} 下找不到 {ws}* 的 config/codepoints.yaml），不报真差异"})
+    return False
+
+
 def text_vs_latest_human(bt, ws_list=None):
     """书文现字 ≠ 该格「最新有效人裁」的格数（用户 12-27 要的指标；不看 consumed 标记，所以「标了已落却被改回去」也会露出来）。
     最新有效人裁＝text_decision（level=human、kind=confirm、unit=cell）与 events（kind=collate_verdict、level=human，payload.final）
@@ -378,7 +393,9 @@ def text_vs_latest_human(bt, ws_list=None):
     from guji_manager.review.latest_human import effective_value, norm_for
     owners = _owner_ids()
     for ws in (ws_list or WS_ALL):
-        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        norm = norm_for(ws, _ws_root())
+        if not _norm_ok(norm, ws, "text_vs_latest_human"):
+            continue
         norm_cut = 0
         # book 列各来源写法不一（'4'／'04'／'004'）：按册号归并成一组，再 IN 全部写法查，否则同一册会被拆成几组、各取各的「最新」
         groups = {}
@@ -455,7 +472,9 @@ def superseded_orphans(bt, ws_list=None):
     from guji_manager.review.cands_human import book_spellings as _bs
     from guji_manager.review.latest_human import effective_value, norm_for
     for ws in (ws_list or WS_ALL):
-        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        norm = norm_for(ws, _ws_root())
+        if not _norm_ok(norm, ws, "superseded_orphan"):
+            continue
         groups = {}
         for r in q(f"select distinct book from text_decision where ws='{ws}' and level='human' and consumed_ver='superseded'"):
             b = str(r["book"]).strip()
@@ -506,7 +525,9 @@ def ballot_landed_no_event(bt, ws_list=None, since="2026-11-25"):
     from guji_manager.review.latest_human import effective_value, norm_for
     owners = _owner_ids()
     for ws in (ws_list or WS_ALL):
-        norm = norm_for(ws, os.environ.get("GUJI_WS_ROOT", "/home/user/guji-workspace"))
+        norm = norm_for(ws, _ws_root())
+        if not _norm_ok(norm, ws, "ballot_landed_no_event"):
+            continue
         groups = {}
         for r in q(f"select distinct book from text_decision where ws='{ws}' and source='web_ballot' and confirmed=1 and ts>='{since}'"):
             b = str(r["book"]).strip()
