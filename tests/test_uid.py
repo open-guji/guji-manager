@@ -927,15 +927,14 @@ def test_advance_revive_refused_when_in_book_text_retired(fb, monkeypatch):
     assert len(Ledger.load(B).lines) == n
 
 
-def test_advance_never_revives_ledger_retired_even_if_book_text_ok(fb, monkeypatch):
-    """12-28 起（汉书 41:109 u21430／21433 被 advance 复活）：账里自己作废的号 advance 不复活，不分书文有没有作废它；复活走显式 uid revive。"""
-    from guji_manager.uid import ReviveBlocked
-    led = _revive_scenario(fb, monkeypatch)
-    n = len(led.lines)
-    for dry in (True, False):
-        with pytest.raises(ReviveBlocked, match="不复活"):
-            uid.advance(B, FakeStore(), booktext=_bt(set()), dry_run=dry)
-    assert len(Ledger.load(B).lines) == n
+def test_advance_revive_passes_when_not_retired_in_book_text(fb, monkeypatch):
+    """康熙 03 的正常复活：书文没作废这个号 → 照常记 revived。"""
+    _revive_scenario(fb, monkeypatch)
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    assert r["entered"] == 1 and r["via"].get("revived") == 1
+    led = Ledger.load(B)
+    assert led.page(1)["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True} in led.page(1)["lineage"]
+    assert verify(led) == []
 
 
 def test_advance_revive_stops_when_book_text_unreadable(fb, monkeypatch):
@@ -956,9 +955,7 @@ def test_advance_revive_passes_when_book_text_confirmed_absent(fb, monkeypatch):
     _revive_scenario(fb, monkeypatch)
     monkeypatch.setattr(BT, "load", lambda *a, **k: None)
     monkeypatch.setattr(BT, "required", lambda led: False)
-    from guji_manager.uid import ReviveBlocked
-    with pytest.raises(ReviveBlocked):                 # 没有书文的册：账自己的作废号也不许 advance 复活（汉书 41 案例）
-        uid.advance(B, FakeStore())
+    assert uid.advance(B, FakeStore())["entered"] == 1
 
 
 def test_check_revive_absent_unit():

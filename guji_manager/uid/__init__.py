@@ -21,10 +21,6 @@ from .match import Cell, PageMatch, fresh, match_page, xywh_to_box  # noqa: F401
 from .source import PageCut
 
 
-class ReviveBlocked(SystemExit):
-    """advance 要复活账里作废的号：拒写。"""
-
-
 class _Counter:
     def __init__(self, start: int):
         self.n = start
@@ -274,10 +270,10 @@ def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None)
         elif "into" in x and x["u"] in last_map.values():
             lineage.append(dict(x))                   # 并：相对 last 仍在用的才记（已作废的不重记）
     now = set(umap.values())
-    # 账里自己作废过的号被配回现行格：记 revived，后面查完书文作废号后拒（advance 不复活）
-    for u in sorted(u for u in now if u in retired):
-        lineage.append({"u": u, "revived": True})
-        via["revived"] += 1
+    for u in sorted(now):
+        if u in retired:
+            lineage.append({"u": u, "revived": True})
+            via["revived"] += 1
     noted = {x["u"] for x in lineage}
     for u in sorted(set(last_map.values()) - now - noted):
         lineage.append({"u": u, "gone": True})
@@ -522,12 +518,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             raise StrictShiftPinsFail(f"✗ {book}：平移页 {sorted(shift_suspect)} 没补上账，而这些页上有 {len(bad)} 个带 u 不带框的钉（新切分没有 u，cv 找不到格，绑定会丢）：{lst}。"
                                       "先 --shift／--shift-revs 把这些页入账，或给钉补锚档（uid anchor-fill）再跑", sorted(shift_suspect), bad)
     BT.check_revive(book, {int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")}, bt, absent=(booktext == "auto" and bt is None))   # 作废号不许复活：先查书文，拒写
-    _back = sorted({int(x["u"]) for d in new for x in (d.get("lineage") or []) if x.get("revived")})
-    if _back:
-        # 账里自己记过作废的号，advance 不许悄悄复活（GM2 12-28，汉书 41:109 u21430／21433 被 12-27 advance 复活、同时作废了新号 42803／42804）。
-        # 不分有没有 book-text；确要复活走显式 `guji uid revive`（要看图确认＋过书文作废号检查）。
-        raise ReviveBlocked(f"{book}：账里已作废的号 {_back[:12]}{'…' if len(_back) > 12 else ''}（{len(_back)} 个）被这次配回了现行格，advance 不复活它们；"
-                            "先看这些格是不是该发新号（guji uid remap-page），确认真是切分漏了原格才用 guji uid revive 显式复活")
     from ..retired_env import reject as _rej
     _rej("GUJI_UID_NO_MANIFEST_WHY", "不用设：补齐整页产物（连 manifest）再推")
     if no_manifest and not dry_run:
