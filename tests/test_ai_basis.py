@@ -195,3 +195,9 @@ def test_old_cv_registry_without_book_groups_still_strict(tmp_path, monkeypatch)
         assert not any({"士", "土"} <= g for g in CG.mixed_groups("汉书"))        # 书级组只对殿本
     finally:
         CG._MIXED_GROUPS = None                                                    # 让后面的测试重读真登记
+
+
+def test_book_floor_groups_found_in_current_cv_registry():
+    """保底表里的书级组必须在当前 cv 登记里找得到（cv 仍是真源，保底表只补不删）；找不到＝cv 太旧或登记被改，红灯提醒。"""
+    from guji_manager import cand_gate as CG
+    assert CG.book_floor_missing() == [], f"保底表有组在 cv 登记里找不到：{CG.book_floor_missing()}（升 cv 或核对登记）"

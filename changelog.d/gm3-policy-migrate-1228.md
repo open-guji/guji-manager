@@ -15,3 +15,4 @@
 - 取书统一：cand_gate.payload_book／mixed_groups_for（ws／book_id 优先，册号不算书，取不到从严）；glyph_wenyi_problem 原读 p[book]（常是册号）致殿本士土放过，已改。
 - ai_basis：部分混用字组（未末；全唐文日曰按书覆盖成 partial）单列 pair_kind「部分混用」，ref_same／machine_same 不放，候选不看分数一律算相关；cand_gate.partial_pair。
 - 书级混用字组保底表 config/book_mixed_floor.json（殿本士土）：旧版 cv 登记没有 layer=book 组时闸也不放（与 cv 取并集）。
+- cand_gate.book_floor_missing：保底表组在当前 cv 登记找不到时测试红灯（只报不改闸）。
