@@ -216,6 +216,10 @@ class Ctx:
         from . import ai_hold as H
         return H.pack_candidates(self.ws, vol, key, u)
 
+    def pack_cand_scores(self, vol, key, u):
+        from . import ai_hold as H
+        return H.pack_candidate_scores(self.ws, vol, key, u)
+
     def pack_ref(self, vol, key, u):
         from . import ai_hold as H
         return H.pack_ref_char(self.ws, vol, key, u)
@@ -439,6 +443,9 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
             if not _pc and not pl.get("cand"):
                 return "跳过", "候选取不到（原事件没带 cand、现行包也读不到机器候选）：字对类型算不了，不默认算无异字，请挂待审", old.id, None
             pl["cand"] = "".join(dict.fromkeys(str(pl.get("cand") or "") + "".join(_pc)))      # 包里的候选并进载荷 cand：闸复算 pair_kind 只看载荷，两边要同一份
+            _sc = (getattr(ctx, "pack_cand_scores", None) or (lambda *a: None))(vol, key, u)
+            if _sc:                                    # 候选分数一并写进载荷（闸按分差判「有竞争候选」，没有 cand_scores 的带 cand 事件强制后不放，GM2 12-28）
+                pl["cand_scores"] = {c: _sc[c] for c in pl["cand"] if c in _sc}
             pl["pair_kind"] = _AB2.pair_kind(ai, _AB2.relevant_cands(ai, pl["cand"], pl.get("cand_scores")) + str(pl.get("ref") or ref or "") + str(pl.get("machine") or mach or ""))
         except Exception:      # noqa: BLE001  登记表读不到就不填，闸会拒（从严）
             pass
