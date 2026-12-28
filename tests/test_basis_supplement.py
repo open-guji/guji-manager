@@ -480,7 +480,10 @@ def test_write_check_rejects_empty_key():
 def test_ref_same_payload_passes_ai_basis_gate_with_pair_kind():
     """补写件的 pair_kind 与闸复算一致（候选并进载荷 cand，两边同一份）。"""
     from guji_manager import ai_basis as AB
-    r, _, _, plan = one(_row(), [_ai()], Ctx())
+    class WithScores(Ctx):
+        def pack_cand_scores(self, vol, key, u):          # 闸现在一律要 cand_scores（GM3 12-28）：取得到包分数才写
+            return {c: 0.5 for c in (self.pack_cands(vol, key, u) or "")}
+    r, _, _, plan = one(_row(), [_ai()], WithScores())
     assert r == "写"
     pl = plan["payload"]
     assert pl["pair_kind"] in AB.PAIR_KINDS and pl["basis"] == "ref_same"
