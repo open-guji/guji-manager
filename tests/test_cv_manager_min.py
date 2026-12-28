@@ -69,7 +69,7 @@ def test_decisions_pull_old_cv_skips(monkeypatch, capsys):
     def boom(*a, **k):
         raise ModuleNotFoundError("No module named 'open_guji_cv.core.decision_rows'")
     monkeypatch.setattr(decisions_sync, "pull", boom)
-    monkeypatch.setenv("GUJI_DECISIONS_STRICT", "1")
+    monkeypatch.setenv("_GUJI_DECISIONS_STRICT", "1")
     from pathlib import Path
     r = cli_db._decisions_pull(Path("."), "main")
     assert r.get("skipped") and "cv 太旧，读不到单字人裁" in capsys.readouterr().err

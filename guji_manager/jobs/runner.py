@@ -477,7 +477,7 @@ class Job:
         e["GUJI_CV_L2_STRICT"] = "1"
         e.update(_ctx_env)                    # 文意 L2 编码器自检的结果（GUJI_CTX_ENCODER_DIR／GUJI_CV_L2_STRICT），单上 env 在下面可覆盖
         e["GUJI_JOB_ID"] = str(self.id)       # 跑批耗时记录（core/perf.py）带上单号，guji perf 能按单查
-        e["GUJI_DECISIONS_STRICT"] = "1"      # db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
+        e["_GUJI_DECISIONS_STRICT"] = "1"     # 内部传递（12-28 去掉 GUJI_ 前缀，外面设旧名报错）； db pull 拉决定失败按失败算（cli_db._decisions_pull），不许只警告（12-22 #30289）
         e.update(self.spec.get("env") or {})
         # GUJI_ALLOW_NO_EVENTS 只由执行方按「拉库后 events 目录真没有」自己放行（_allow_no_events_if_missing），
         # 单上／环境里写的一律不认（12-10，KX #23479：单上带了它，人裁读不到也照跑，体检不报）

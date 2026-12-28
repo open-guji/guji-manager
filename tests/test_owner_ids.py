@@ -7,7 +7,7 @@ from guji_manager import owner_ids as O
 
 
 def _fresh(monkeypatch, **env):
-    for k in ("GUJI_OWNER_IDS", "GUJI_OWNER_IDS_FILE", "GUJI_OWNER_IDS_LEGACY_OK"):
+    for k in ("GUJI_OWNER_IDS", "GUJI_OWNER_IDS_FILE", "GUJI_OWNER_IDS_LEGACY_OK"):      # 最后一个 12-28 已删，仍清掉以防本机残留
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -42,7 +42,8 @@ def test_missing_file_is_hard_error(monkeypatch, tmp_path):
 
 
 def test_missing_without_legacy_is_hard_error(monkeypatch):
-    _fresh(monkeypatch, GUJI_OWNER_IDS_LEGACY_OK="0")
+    _fresh(monkeypatch)
+    monkeypatch.setattr(O, "_legacy", lambda: None)          # 模拟「外部名单读不到、也没有内置名单」
     with pytest.raises(O.OwnerIdsMissing):
         O.owner_bys()
 
@@ -72,6 +73,7 @@ def test_empty_env_string_means_unset(monkeypatch, capsys, raw):
     _fresh(monkeypatch, GUJI_OWNER_IDS=raw)
     assert O.member_codes() and O.anon_ids()
     assert capsys.readouterr().err == ""
-    _fresh(monkeypatch, GUJI_OWNER_IDS=raw, GUJI_OWNER_IDS_LEGACY_OK="0")
+    _fresh(monkeypatch, GUJI_OWNER_IDS=raw)
+    monkeypatch.setattr(O, "_legacy", lambda: None)
     with pytest.raises(O.OwnerIdsMissing):
         O.owner_bys()

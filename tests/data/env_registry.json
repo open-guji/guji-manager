@@ -517,6 +517,11 @@
  },
  "allow_new": {},
  "internal": {
+  "_GUJI_DECISIONS_STRICT": {
+   "用途": "执行机 runner 传给 guji db pull：拉决定失败按失败算，不许只警告",
+   "写": "guji_manager/jobs/runner.py",
+   "读": "guji_manager/cli_db.py"
+  },
   "_GUJI_WAIVERS": {
    "用途": "一次性 --waive 豁免从父进程传给子进程（JSON：门→理由、票号）",
    "写": "guji_manager/waive.py",
