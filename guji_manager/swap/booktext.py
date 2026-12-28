@@ -1078,11 +1078,10 @@ NONCHAR_KEEP_KINDS = NONCHAR_HOLD_KINDS + NONCHAR_UNREC_KINDS
 
 def nonchar_cells_without_card(ws_id: str, vol, old_char: dict, cells, db=None) -> list[str]:
     """保住 □ 的格里没有开着待审卡的（按 u 认，u 为空的卡按格址认）。读不到中心库抛异常，由调用方说明「没核」。"""
-    from .. import land_web as _LW
-    from ..card_state import _cell_norm, _vnorm, open_cards
+    from ..card_state import _cell_norm, _d1, _vnorm, open_cards
     ou = {a: x.get("u") for a, x in _chars(old_char)}
     us = [int(ou[a]) for a in cells if ou.get(a) is not None]
-    got = open_cards(db or _LW._d1(), ws_id, us, cells=[(str(vol), a) for a in cells])
+    got = open_cards(db or _d1(), ws_id, us, cells=[(str(vol), a) for a in cells])
     v = _vnorm(str(vol))
     return [a for a in cells if not ((ou.get(a) is not None and (v, int(ou[a])) in got) or (v, _cell_norm(a)) in got)]
 
