@@ -1,0 +1,1 @@
+- PATCH（12-28）：收单补 route 的 crop_exclude／glyphdb_admit 也查「不落人裁格.tsv」（ai_hold.blocked_human）：命中与停落名单一样跳过、不写排除名单、计 held_stop、事件进 retry_ids（SJ 史記 38 册 u26833 一类）。
