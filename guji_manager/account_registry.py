@@ -193,6 +193,18 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
     return out
 
 
+def batch_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> set[str]:
+    """机制=mech、状态=暂停、ws 列含 ws（或 *）的行的「键」＝批名集合（如 human_batch_hold：读口不把这些批的 human 行当人裁，事件本身不动）。
+    读不出登记表抛 RegistryUnreadable；到期不放开（续停并报警）。"""
+    out: set[str] = set()
+    for d in mechanisms(path):
+        if d.get("机制") == mech and d.get("状态") == "暂停":
+            ws_l = [x for x in d.get("ws", "").split(",") if x]
+            if "*" in ws_l or ws in ws_l:
+                out.add(d["键"])
+    return out
+
+
 def vol_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> dict[str, str]:
     """机制=mech、状态=暂停、ws 列含 ws 的行的「覆盖对象」（册号，逗号分隔）→ {册: 原因}（如 skip_vol_hold＝暂缓册）。
     读不出登记表抛 RegistryUnreadable（不当成「没有暂缓册」放开，GM2 12-27 硬条件）；到期不放开（续停并报警）。"""

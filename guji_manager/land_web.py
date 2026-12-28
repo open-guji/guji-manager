@@ -366,8 +366,12 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     else:
         batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
     out: dict[tuple, dict] = {}
+    from .account_registry import batch_holds
+    held = batch_holds("human_batch_hold", ws)         # 登记表机制 human_batch_hold：暂缓批（全唐文 user-authorized/AGY 647 行）不当人裁取字；事件不动，书文现字另由 char_freeze 冻结
     for sql, params in batches:
         for r in q(db, sql, params):
+            if held and r.get("batch") in held:
+                continue
             if r.get("level") == "reader" and anon_self_confirmed(r):          # 匿名号自己确认自己的票不算人裁（CV0 12-23）
                 continue
             if r.get("reading"):        # 人裁带文意栏时取文意栏（混用字组：刻形「巳」文意「已」书文落「已」；12-28 殿本 30 格误按 shape 改回），唯一取法见 review.latest_human

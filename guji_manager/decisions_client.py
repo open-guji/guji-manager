@@ -338,6 +338,19 @@ class DecisionsClient:
         return True
 
     # ── 读 ──────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _drop_held(ws: str, rows: list[dict]) -> list[dict]:
+        """账校准登记表机制 human_batch_hold：暂缓批的 level=human 行不当人裁读出（取值、统计、刻例入库、考题标签、ever_human_or_reader、user_ruled
+        都走这里；协调者 12-28，全唐文 H-qtw-r14-promote-1228 647 行）。只在读口排除，库里事件不动；暂缓期间书文现字另由 char_freeze 冻结。"""
+        try:
+            from .account_registry import batch_holds
+            held = batch_holds("human_batch_hold", ws)
+        except Exception:  # noqa: BLE001  登记表读不出：不静默放开，也不让读口整体失败——按没有暂缓走（登记表读不出时 land_stop 本身也会停）
+            return rows
+        if not held:
+            return rows
+        return [r for r in rows if not (r.get("batch") in held and r.get("level") in ("human", None))]
+
     def list_page(self, ws: str, *, book: str | None = None, u: int | None = None, item: str | None = None, by: str | None = None,
                   level: str | None = None, confirmed: bool | None = None, consumed: bool | None = None,
                   limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
@@ -346,7 +359,7 @@ class DecisionsClient:
         j = self._call("GET", "/v1/decision/list", query={
             "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
-        return j["decisions"], j.get("next")
+        return self._drop_held(ws, j["decisions"]), j.get("next")
 
     # 按册取（book=…）：服务端是「(ws,level) 索引按 rowid 扫、book 在回表后才滤」，每页都可能扫完该 ws 该级别的全部行
     # （12-23 04Z decision/list 首页 612 次×约 6 万行的来源，GM4）。所以按册取改成：同一进程内把 (ws,level) 整本不带 book
@@ -372,6 +385,7 @@ class DecisionsClient:
                 raise DecisionError(0, "no_progress", f"since_seq 翻页不前进（{cur}）")
             cur = nxt
             _t.sleep(0.2)
+        rows = self._drop_held(ws, rows)
         DecisionsClient._WS_CACHE.clear()          # 只留一份，省内存
         DecisionsClient._WS_CACHE[key] = (_t.monotonic(), rows)
         return rows

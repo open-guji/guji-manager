@@ -237,6 +237,13 @@ def to_land_rows(db, dc, ws: str, names, vol: str) -> list[dict]:
     out: list[dict] = []
     for b in sorted(spellings):
         out += [{**r, "book": vol} for r in dc.to_land(ws, b)]
+    try:                       # 暂缓批（账校准登记表 human_batch_hold）：不当待落地行，不标已落（事件不动）
+        from .account_registry import batch_holds
+        held = batch_holds("human_batch_hold", ws)
+    except Exception:  # noqa: BLE001
+        held = set()
+    if held:
+        out = [r for r in out if not (r.get("batch") in held and r.get("level") in ("human", None))]
     return out
 
 
