@@ -127,6 +127,8 @@ def _pick_str_ok(k: str, v: str) -> bool:
     t = v.strip()
     if len(t) < 4 or t.lower() in ("none", "null", "todo", "tbd", "n/a") or _CLAIMS.search(t):
         return False                                       # 含「授权／同意／聊天」之类措辞的不算点选记录（GM4 1845：prov="用户授权" 不得放行）
+    if t.startswith("evt_"):
+        return False                                       # 事件号只认查得到原始点选的（_evt_verified），不按格式放行
     if k == "prov":
         return bool(_PROV_STR.match(t))
     if t.lower().startswith(("http:", "https:")):
@@ -157,10 +159,48 @@ def _pick_val_ok(k: str, v) -> bool:
     return isinstance(v, str) and _pick_str_ok(k, v)
 
 
-def _human_ref_ok(ref) -> bool:
-    """``extra.human_ref``：一个 cmsg_／GUJI- 串，或非空且每项都合格的列表。"""
+_EVT_REF = re.compile(r"^evt_[0-9A-Za-z_-]{6,}$")
+_CLICKS: dict[tuple, list] = {}
+
+
+def _click_events(ws: str, ref: str) -> list:
+    """中心库里 id＝``ref`` 或在批 ``ref`` 之下（``ref_…``）的逐格人裁事件 → [(u, value, submitted_by, channel)]。读不到抛错。"""
+    if (ws, ref) not in _CLICKS:
+        from .char_track import _http_query
+        _CLICKS[(ws, ref)] = _http_query(
+            "SELECT u, value, submitted_by, json_extract(extra, '$._ev.p.channel') FROM text_decision "
+            "WHERE ws = ? AND (id = ? OR (id >= ? AND id < ?)) AND level = 'human' AND unit = 'cell'", [ws, ref, ref + "_", ref + "`"])
+    return _CLICKS[(ws, ref)]
+
+
+def _evt_verified(d: dict, ref: str) -> bool:
+    """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同 u，提交人是本人，且不是点名落字派生的行。
+    查不到、缺 ws／u、读库失败都不算。"""
+    ws, u = d.get("ws"), d.get("u")
+    if not ws or u is None:
+        return False
+    try:
+        rows = _click_events(str(ws), ref)
+    except Exception as e:  # noqa: BLE001
+        import sys
+        print(f"⚠ 核原始点选事件失败（{type(e).__name__}），{ref} 不算出处", file=sys.stderr)
+        return False
+    value = d.get("value")
+    for eu, ev, by, channel in rows:
+        if eu is None or int(eu) != int(u) or channel == "cell_file" or not _owner_kind(str(by or "")):
+            continue
+        if value in (None, "") or ev in (None, "") or ev == value:
+            return True
+    return False
+
+
+def _human_ref_ok(ref, d: dict | None = None) -> bool:
+    """``extra.human_ref``：一个 cmsg_／GUJI- 串或原始点选事件号 evt_…（要查得到，见 _evt_verified），或非空且每项都合格的列表。"""
     refs = ref if isinstance(ref, (list, tuple)) else [ref]
-    return bool(refs) and all(isinstance(x, str) and _HUMAN_REF.match(x.strip()) for x in refs)
+    if not refs or not all(isinstance(x, str) for x in refs):
+        return False
+    refs = [x.strip() for x in refs]
+    return all(_HUMAN_REF.match(x) or (d is not None and _EVT_REF.match(x) and _evt_verified(d, x)) for x in refs)
 
 
 def _pick_record_ok(ex: dict) -> bool:
@@ -170,7 +210,7 @@ def _pick_record_ok(ex: dict) -> bool:
 
 def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[str, str] | None:
     """level=human 的写入出处核（ZM 1827／GM4 1831、1845／CV0 1854；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
-    凭据＝``extra.human_ref``（cmsg_ 消息号或 GUJI- 票，整串格式，可以是列表）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
+    凭据＝``extra.human_ref``（cmsg_ 消息号、GUJI- 票，或查得到本人点选的 evt_ 事件号／批号；可以是列表）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
     cg_／cmsg_／GUJI-、selection／artifact 不是链接或「集合:记录」的都不算）；**不从 note／batch 里捡；都只验格式／结构，不核真伪**。
     谁算本人：owner_ids 名单里的会员号／匿名号（读者票、别的会员不算）直接过；库里显示名（sheldon 系，不分大小写）是调用方自填的，只当线索——
     有凭据过，没凭据**只告警、不硬拦**（专用令牌落地前：显示名下 console／网站点选等通道还没带凭据，近 7 天约 1,700 条；真正的身份判断在 Worker）。
@@ -184,7 +224,7 @@ def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[st
         return None
     ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     ref = ex.get("human_ref")
-    if _human_ref_ok(ref) or _pick_record_ok(ex):
+    if _human_ref_ok(ref, d) or _pick_record_ok(ex):
         return None
     rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
     claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
@@ -672,7 +712,8 @@ class DecisionsClient:
         ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
-        check_human_origin({"id": id, "source": source, "level": level, "note": note, "batch": batch, "extra": extra, "confirmedBy": confirmed_by}, by)
+        check_human_origin({"id": id, "source": source, "level": level, "note": note, "batch": batch, "extra": extra, "confirmedBy": confirmed_by,
+                            "ws": ws, "u": u, "value": value}, by)
         _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
         if normalize_book(_nb, ws):
             book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]

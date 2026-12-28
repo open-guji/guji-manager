@@ -1292,3 +1292,11 @@ def test_cell_file_human_rows_carry_artifact_link_from_prov():
     rows = L.cell_event_rows([{**base, "prov": "点选页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}, {**base, "u": 4, "prov": "整簇 cg_995ejelvk0_8b8a20b932cf60_q1 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
     assert rows[0]["payload"].get("artifact") == "https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"
     assert "artifact" not in rows[1]["payload"] and rows[1]["payload"]["cluster"].startswith("cg_")
+
+
+def test_cell_file_human_rows_carry_click_event_ref_from_prov():
+    """出处里只有原始点选事件号（evt_…）：写进 human_ref，写入闸到事件库核；只提一句链接（没说点选）的不写 artifact。"""
+    base = {"_vol": "23", "u": 3, "char": "己", "_cf_level": "human", "_cf_src": "KX/requery-1224", "_bt_a": "1:1:1", "_cf_batch": "H-t"}
+    rows = L.cell_event_rows([{**base, "prov": "evt_R-kx-requery-1224"}, {**base, "u": 4, "prov": "对照页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
+    assert rows[0]["payload"]["human_ref"] == "evt_R-kx-requery-1224"
+    assert "artifact" not in rows[1]["payload"]

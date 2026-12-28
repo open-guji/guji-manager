@@ -536,8 +536,8 @@ def _read_cells(path) -> list[dict] | None:
             if lv in ("human", "reader") and not prov:
                 raise SystemExit(f"点名表第 {n} 行：级别={lv} 必须写「出处」（用户原话的时间与位置／evt_／卡号／看图结论文件）")
             href = (r.get("human_ref") or "").strip() or None          # 可选列 human_ref：用户原话消息号 cmsg_… 或 Jira 票 GUJI-n（人裁级的写入凭据，写入闸 human_origin 只认它）
-            if href and not re.match(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$", href):
-                raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n），现为 {href!r}")
+            if href and not re.match(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+|evt_[0-9A-Za-z_-]{6,})$", href):
+                raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n）、原始点选事件号（evt_…），现为 {href!r}")
             ent = {"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
                    "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href}
             ps = (r.get("page_sha") or r.get("页状态戳") or "").strip()        # 可选列：判字时那页的状态戳（账里该页现行行的 cells_sha）；有就按「有戳比」核页状态，不再按时间比（GM3 12-28，三国志 65 格）
@@ -584,13 +584,15 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         if v["_cf_level"] in ("human", "reader"):       # 人裁级点名落字带出处结构字段 human_ref（decisions_client.human_origin_problem 只认它；只验格式）：名单行自带，或从出处文字里取消息号／Jira 票
             import re as _re
             _m = _re.search(r"cmsg_[0-9A-Za-z]{10,}|GUJI-\d+", str(v.get("human_ref") or "") or str(v.get("prov") or ""))
+            if not _m:
+                _m = _re.search(r"evt_[0-9A-Za-z_-]{6,}", str(v.get("human_ref") or "") or str(v.get("prov") or ""))   # 原始点选事件号／批号：写入闸到事件库核本人点过这格
             if _m:
                 p["human_ref"] = _m.group(0)
             _c = _re.search(r"cg_[0-9A-Za-z_]{6,}", str(v.get("prov") or ""))
             if _c and not _m:
                 p["cluster"] = _c.group(0)              # 整簇点选的簇 id（点选记录键，写入闸 human_origin 认非空 cluster）
             _a = _re.search(r"https://claude\.ai/artifact/[0-9A-Za-z_-]+", str(v.get("prov") or ""))
-            if _a and not _m and not _c:
+            if _a and not _m and not _c and "点选" in str(v.get("prov") or ""):   # 只提一句对照页链接的不算点选
                 p["artifact"] = _a.group(0)             # 点选页链接（点选记录键 artifact，写入闸 human_origin 认链接；QTW 12-28，CV0 要求点选页回收自动带凭据）
         if v["_cf_level"] == "ai":
             p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）

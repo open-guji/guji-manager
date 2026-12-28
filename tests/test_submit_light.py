@@ -790,3 +790,24 @@ def test_human_origin_pick_record_must_look_real_and_claims_block_even_for_names
         assert ok({"by": "ZM", "extra": ex}) is None, ex
     assert ok({"by": "ZM", "note": "用戶明確授權"})[0] == "block"
     assert ok({"by": "sheldon", "extra": {"voters": [{"by": "x"}]}}) is None
+
+
+def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
+    """evt_ 事件号／批号：事件库里要有本人对同一格同一个字的点选；光格式像不算。"""
+    import datetime as dt
+    seen = []
+
+    def clicks(ws, ref):
+        seen.append(ref)
+        return [(155, "德", "sheldon", "console"), (156, "德", "KX/requery-1224", "console"), (157, "德", "sheldon", "cell_file")] if ref == "evt_R-kx-requery-1224" else []
+    monkeypatch.setattr(DC, "_click_events", clicks)
+    ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "u": u, "value": value,
+                                                                     "extra": {"human_ref": ref}, **k}, today=dt.date(2027, 1, 4))
+    assert ok("evt_R-kx-requery-1224") is None and seen
+    assert ok("evt_R-kx-requery-1224", u=156)[0] == "block"        # 那一格的事件不是本人写的
+    assert ok("evt_R-kx-requery-1224", u=157)[0] == "block"        # 点名落字派生的行不算原始点选
+    assert ok("evt_R-kx-requery-1224", value="徳")[0] == "block"    # 点的不是这个字
+    assert ok("evt_made_up_batch")[0] == "block"                   # 查不到
+    assert ok("evt_R-kx-requery-1224", ws=None)[0] == "block"
+    for k in ("gid", "request_id", "cluster"):                     # evt_ 串放在点选记录键里不按格式放行
+        assert DC.human_origin_problem({"level": "human", "id": "e", "by": "x", "extra": {k: "evt_R-kx-requery-1224"}}, today=dt.date(2027, 1, 4))[0] == "block"
