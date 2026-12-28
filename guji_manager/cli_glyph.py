@@ -385,15 +385,21 @@ def cmd_rekey_cells(args) -> None:
         _db = Path(args.db) if args.db else Path(glyph_db_path())
         _c = _sq.connect(f"file:{_db}?mode=ro", uri=True)
         try:
-            _keys = []
-            for (_iid,) in _c.execute("SELECT instance_id FROM instances"):
+            _keys, _ib = [], {}
+            for (_iid, _bb) in _c.execute("SELECT instance_id, bbox FROM instances"):
                 _sp = ck._split_instance(_iid, args.shift_book)
                 if _sp:
                     _keys.append(_sp[1])
+                    try:
+                        _v = json.loads(_bb) if _bb else None
+                        if isinstance(_v, (list, tuple)) and len(_v) == 4:
+                            _ib[_sp[1]] = [float(x) for x in _v]
+                    except (ValueError, TypeError):
+                        pass
         finally:
             _c.close()
         cm, _bad = ck.build_offset_map(args.shift_book, ck.load_offset_table(args.map, args.shift_book), _keys,
-                                       _PG.load_local_ledger(args.shift_book), source=Path(args.map).name,
+                                       _PG.load_local_ledger(args.shift_book), source=Path(args.map).name, inst_boxes=_ib,
                                        allow_pages={int(x) for x in str(getattr(args, "allow_ambiguous_pages", "") or "").replace("，", ",").split(",") if x.strip()})
         for _pg, _ps in sorted(_bad.items()):
             print(f"✗ 第 {_pg} 页不改（{len(_ps)} 处对不上）：" + "；".join(_ps[:5]) + ("…" if len(_ps) > 5 else ""), file=sys.stderr)
@@ -546,7 +552,7 @@ def add_parser(sub) -> None:
                         "jsonl 金标/回放集；ids-bank IDS 模板库出处")
     p.add_argument("--map", required=True, help="格级对照表 old_new_cells/<册>.tsv[.gz]")
     p.add_argument("--rekey-note", default=None, help="glyph-db：改键批次名，写进 evictions 与幂等判断（缺省 siku-qiefen-v2；局部改号表缺省 raise-box-1076，与换图源那次分开判「改过没」）")
-    p.add_argument("--allow-ambiguous-pages", default="", help="页偏移表：旧格先后被两个 u 用过的页（歧义）只有这里点名才写，且仍要框 IoU 核过；例 77,197")
+    p.add_argument("--allow-ambiguous-pages", default="", help="页偏移表：旧格先后被两个 u 用过的页（歧义）：人工点名后还要实例自带框证明（对目标 u 行 IoU≥0.5、对现占用者<0.5）才写；实例无框只列单子。例 77,197")
     p.add_argument("--shift-book", default=None, help="--map 是 A22 局部改号表（册 页 列 旧格 sub 新格）时：只改这一册（一册一次，表里没列的格不动）")
     p.add_argument("files", nargs="*", help="json／jsonl／ids-bank：要改的文件（原地改）")
     p.add_argument("-w", "--workspace", default=None, help="glyph-db／verify：工作区（取它的 glyph.db）")

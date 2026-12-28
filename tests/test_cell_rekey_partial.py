@@ -176,10 +176,15 @@ def test_u_check_uses_full_history_so_advance_order_does_not_matter(tmp_path):
     assert len(ambig) == 1 and "歧义" in ambig[0]
     cm2, bad = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]))
     assert not cm2.move and "歧义" in bad[77][0]
+    # 点名后还要实例自带框证明：没有实例框只列单子；框对目标 u 行 IoU≥0.5 且对现占用者 <0.5 才写
     cm3, bad3 = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]), allow_pages={77})
-    assert cm3.move == {"14:77:5:15": "14:77:6:15"} and not bad3
+    assert not cm3.move and "无实例框" in bad3[77][0]
+    ok = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]), allow_pages={77}, inst_boxes={"14:77:5:15": b})
+    assert ok[0].move == {"14:77:5:15": "14:77:6:15"} and not ok[1]
+    occupant = ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, after]), allow_pages={77}, inst_boxes={"14:77:5:15": [300, 300, 20, 20]})
+    assert not occupant[0].move and "框证明不过" in occupant[1][77][0]       # 实例框落在现占用者那格＝它属于占用者，不写
     far = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 16793}, boxes={"14:77:6:15": [300, 300, 20, 20]})
-    assert "框对不上" in ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, far]), allow_pages={77})[1][77][0]   # 点名了框也要对得上
+    assert "框对不上" in ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, far]), allow_pages={77}, inst_boxes={"14:77:5:15": b})[1][77][0]   # 点名了框也要对得上
     # 旧格只用过一个 u（没歧义）：先 advance 再 rekey、先 rekey 再 advance 结果一样，不用点名
     one = make_line("14", 77, "s2", {"14:77:6:15": 16793}, boxes={"14:77:6:15": b})
     assert ck.check_same_u(cm, Ledger("14", tmp_path, [before, one])) == []

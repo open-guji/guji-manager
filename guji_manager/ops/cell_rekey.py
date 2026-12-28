@@ -270,7 +270,7 @@ def load_offset_table(path: str | Path, book: str) -> dict[int, int]:
 
 
 def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: float = 0.5, source: str = "",
-                     allow_pages=()) -> tuple[CellMap, dict[int, list[str]]]:
+                     allow_pages=(), inst_boxes: dict | None = None) -> tuple[CellMap, dict[int, list[str]]]:
     """按页列号偏移，把这些页上字形库里本册的每个格键（`keys`，不带 v2: 前缀的 `册:页:列:格[ab]`）改成「列+偏移」，
     逐格核同一个字格：账里旧格最后用的 u 必须等于新格现行 u，且旧、现两个框 IoU≥iou_min；读不出或对不上点名，
     **同一页只要有一格对不上整页都不写**（返回的 CellMap 里没有那一页）。→ (局部 CellMap, {页: [问题]})。"""
@@ -308,7 +308,19 @@ def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: flo
             probs.append(f"{key}→{new}：账里没记框，核不了")
         elif hit[2] and pg not in set(allow_pages):
             probs.append(f"{key}→{new}：【歧义】旧格先后被 u{'、u'.join(str(x[0]) for x in hist[key][-3:])} 用过，新格现行 u{nu}，"
-                         f"键分不出实例属于哪个 u；页清单点名放行（--allow-ambiguous-pages {pg}）才写，且已核到框 IoU≥{iou_min}")
+                         f"键分不出实例属于哪个 u；页清单人工点名（--allow-ambiguous-pages {pg}）后还要实例自带框证明才写")
+        elif hit[2]:
+            # 人工点名之后的证明（GM4 12-28）：实例自带框与目标 u 那行框 IoU≥iou_min、与现占用旧键的框 IoU<iou_min 才写；
+            # 实例没有框就证明不了，只列单子（整页不写）交书线看。点名本身只是「人工点名」，不是证据。
+            ib = (inst_boxes or {}).get(key)
+            occ = cur_box.get(key)
+            if not ib:
+                probs.append(f"{key}→{new}：【歧义·无实例框】实例没有自带框，证明不了属于 u{nu}；只列单子交书线对图看，不写")
+            elif _iou(ib, cur_box[new]) < iou_min or (occ and _iou(ib, occ) >= iou_min):
+                probs.append(f"{key}→{new}：【歧义·框证明不过】实例框对目标 u{nu} IoU {_iou(ib, cur_box[new]):.2f}"
+                             + (f"、对现占用者 IoU {_iou(ib, occ):.2f}" if occ else "") + f"（要求前者≥{iou_min}、后者<{iou_min}）；不写")
+            else:
+                per_page.setdefault(pg, {})[key] = new
         else:
             per_page.setdefault(pg, {})[key] = new
     bad = {pg: v for pg, v in bad.items() if v}
