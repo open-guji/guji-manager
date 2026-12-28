@@ -1482,6 +1482,9 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
         elif e.kind == "confirm" and p.get("v") in ("figure", "unrec"):   # unrec＝无法识别字（12-06 拆出），对 cv 同图片格
             # 图片格（GUJI-740）：这格是图形、不是字。同 damaged 一样不进库、不再出卡，字位占住；
             # 文本层（`report/slots`）按理由 `figure` 出 □＋图，Step9 导出写 char `fig`、fig.json 与裁图。
+            from .levels import is_unrec_web_vote
+            if is_unrec_web_vote(p):     # 网页「认不出」票不改字、不进排除名单（用户 12-28；0.8.205）
+                continue
             hits.append((e, "figure", "figure"))
         elif e.kind == "confirm" and p.get("v") == "seg_defect":
             # **seg_defect 不再进排除名单**（2026-09-20 用户定）。切坏/带残留的图块
