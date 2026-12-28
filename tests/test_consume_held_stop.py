@@ -49,3 +49,27 @@ def test_held_events_not_marked_consumed_and_reported(tmp_path, monkeypatch):
     hit, ok = _ev(), _ev(u=1, key="022:1:1:1", batch="H-other")
     r = C.crop_exclude([(hit, None), (ok, None)], dry_run=True)
     assert r.retry_ids == [hit.id] and r.to_dict()["held_stop"] == 1 and r.added == 1
+
+
+def test_no_central_json_not_released(tmp_path, monkeypatch, capsys):
+    """没有 .central.json 的目录：判不了停落名单，不放行——不写排除名单、计 held_unknown、事件进 retry_ids、有告警。"""
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(C, "is_ai_negative", lambda e: False)
+    lst = tmp_path / "ex.jsonl"
+    e = _ev()
+    r = C.crop_exclude([(e, None)], list_path=str(lst))
+    assert r.added == 0 and not lst.exists()
+    assert r.held_stop == 1 and r.held_unknown == 1 and r.retry_ids == [e.id]
+    assert r.to_dict()["held_unknown"] == 1
+    assert "判不了停落名单" in capsys.readouterr().err
+
+
+def test_list_unreadable_not_released(tmp_path, monkeypatch):
+    _ws(tmp_path, monkeypatch)
+    monkeypatch.setattr("guji_manager.account_registry.batch_holds", lambda *a, **k: set())
+
+    def boom(*a, **k):
+        raise OSError("名单取不到")
+    monkeypatch.setattr("guji_manager.land_stop.check_by_u", boom)
+    r = C.crop_exclude([(_ev(), None)], dry_run=True)
+    assert r.added == 0 and r.held_unknown == 1
