@@ -1,0 +1,2 @@
+- PATCH：`gm3_cache` 只留手上这一册（整书一趟不再越涨越大，12-28 某机 23G 写满根盘）；3 天没用的单元自动清（`GM3_CACHE_TTL_DAYS`）；盘不够时 text crops／frame_char_check 停下报错，不再当「无产物包」跳过。
+- PATCH：`scripts/check_prod_cache.py`：gm3_cache 里的册目录逐文件和远端包比内容，全部一致才可删（`--delete`）。
