@@ -162,3 +162,30 @@ def test_seg_hint_flags_follow_policy(monkeypatch):
     monkeypatch.setattr(S, "book_config", lambda ws: {"hint_flags": []})
     monkeypatch.setattr(sd, "book_id_of", lambda ws: "988g3f0wsu")
     assert S.book_hint_flags(Path("/x")) == ()
+
+
+def test_wenyi_book_names_follow_policy(monkeypatch):
+    """collect.WENYI_BOOK_NAMES 来自书性质 wenyi.registry_name，取值与迁移前写死的四本一致；性质表读不到用改写前的四本。"""
+    from guji_manager import collect as C
+    from guji_manager import book_policy as BP
+    old = {"995ejelvk0": "全唐文", "988g3f0wsu": "史記", "99k3i35yww": "脉经", "96mid1ogzk": "殿本"}
+    assert dict(C.WENYI_BOOK_NAMES.items()) == old and set(C.WENYI_BOOK_NAMES.values()) == set(old.values())
+    assert C.WENYI_BOOK_NAMES.get("988g89tszv") is None and C._wenyi_scope("995ejelvk0", None)[0] == "全唐文"
+    monkeypatch.setattr(BP, "_books_rules", lambda: (_ for _ in ()).throw(OSError("坏了")))
+    assert dict(C.WENYI_BOOK_NAMES.items()) == old
+
+
+def test_write_lock_guard_closed_when_policy_unreadable(monkeypatch, tmp_path):
+    """书性质表读不到：写库锁检查从严——拦下（退出码 1），不能比迁移前写死表更松（总管 12-28）；带 lock_waive 才放行。"""
+    import pytest
+    from guji_manager import cli_db, book_policy as BP, waive as W
+    monkeypatch.setattr("guji_manager._cv.workspace_id", lambda d: "96mid1ogzk")
+    monkeypatch.setattr(BP, "_books_rules", lambda: (_ for _ in ()).throw(OSError("坏了")))
+    with pytest.raises(SystemExit) as e:
+        cli_db._write_lock_guard(tmp_path, "push", False)
+    assert e.value.code == 1
+    cli_db._write_lock_guard(tmp_path, "push", True)               # dry-run 不查
+    cli_db._write_lock_guard(tmp_path, "pull", False)              # 只读动作不查
+    monkeypatch.setattr(W, "reason", lambda k: "测试放行" if k == "lock_waive" else None)
+    monkeypatch.setattr(cli_db, "_log_lock_waive", lambda *a, **k: None)
+    cli_db._write_lock_guard(tmp_path, "push", False)               # 明示放行才过
