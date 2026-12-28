@@ -3966,6 +3966,13 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     cp = subprocess.run(["git", "-C", str(wt), "commit", "-q", "-F", "-"], input=msg, text=True, capture_output=True)
     if cp.returncode:            # 原先 check=True 只报「exit 128」，原因（锁／身份／磁盘／空提交…）在 stderr 里被吞（殿本册04，GM4 12-02）
         raise RuntimeError(scrub(f"git commit 失败（exit {cp.returncode}）：{(cp.stderr or cp.stdout).strip()[-600:]}"))
+    from ..ops import blank_regress as _BR          # 有字→□ 且没开着的卡：退回／换包都不许留（GM3 12-28 总管令），推之前拦
+    _br_why, _br_rows = _BR.gate(wt, text_id, base, "HEAD", Path(out_dir) / "blank_no_card.tsv")
+    if _br_why:
+        _git(wt, "reset", "-q", "--hard", base)
+        return {"status": "blocked", "why": f"{book}：{_br_why}", **r}
+    if _br_rows:
+        print(f"   ⚠ 有字→□ 无卡放行：{len(_br_rows)} 格，--waive blank_regress_waive 放行（{_waive.reason('blank_regress_waive')}）", file=sys.stderr)
     if push:
         from .. import dryguard
         dryguard.guard(f"book-text 推送（{book}）")

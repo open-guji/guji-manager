@@ -25,4 +25,12 @@ def test_verify_catches_each_problem():
     new = {"1:1": (10, "□"), "1:2": (99, "乙"), "1:4": (13, "丁")}
     old = {"1:1": (10, "甲")}
     kinds = {k for k, _ in P.verify_page(1, led, new, old, [{"u": 55, "value": "丙"}, {"u": 99, "value": "乙"}], [{"cell": "1:9", "u": 99}])}
-    assert {"账有书文没有", "书文有账没有", "号不同", "丢实字", "裁定挂空", "卡址错位"} <= kinds
+    assert {"账有书文没有", "书文有账没有", "号不同", "有字变□无卡", "裁定挂空", "卡址错位"} <= kinds
+
+
+def test_real_to_blank_ok_when_card_open():
+    led = {"1:1": 10}
+    new = {"1:1": (10, "□")}
+    old = {"1:1": (10, "甲")}
+    assert P.verify_page(1, led, new, old, [], [{"cell": "1:1", "u": 10}]) == []
+    assert [k for k, _ in P.verify_page(1, led, new, old, [], [])] == ["有字变□无卡"]

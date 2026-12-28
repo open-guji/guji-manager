@@ -1,0 +1,1 @@
+- 换包／退回落 book-text 提交后、推之前自带「有字→□ 且没开着的卡」检查（ops/blank_regress.gate，对所有书生效）：有漏就退掉本地提交并写 blank_no_card.tsv 开卡清单，读不到卡库也拦；一次性放行 `--waive blank_regress_waive=<理由> --ticket <号>`。新图页同批换 verify 同口径（有字变□无卡）。

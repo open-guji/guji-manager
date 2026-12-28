@@ -57,7 +57,8 @@ def verify_page(page: int, ledger: dict[str, int], new_cells: dict[str, tuple], 
     if old_cells:
         for a, (u, c) in old_cells.items():
             if _real(c) and u in new_by_u and not _real(new_by_u[u][1]):
-                bad.append(("丢实字", f"u{u} 旧「{c}」→新 □（{new_by_u[u][0]}）"))
+                if u not in {x["u"] for x in cards}:        # 有字→□ 且没开着的卡（blank_regress 同口径）：读者看到空字没处点
+                    bad.append(("有字变□无卡", f"u{u} 旧「{c}」→新 □（{new_by_u[u][0]}）"))
             elif _real(c) and u not in new_by_u:
                 bad.append(("丢实字", f"u{u} 旧「{c}」在新书文里没有这个号"))
     for r in rulings:
