@@ -1790,17 +1790,106 @@ def test_advance_restore_blocked_by_open_card_or_unreadable(fb, monkeypatch):
     assert r["restored_pages"] == [] and "读不到 pending_live" in r["restore_blocked"][0]["why"][0]
 
 
-def test_advance_reports_mass_new_numbers_when_old_row_compacted(fb, monkeypatch):
-    """A→B→A，但 A 那行已被 compact 掉：认不出是退回，仍发新号，advance 报 mass_new_pages。"""
-    from guji_manager.uid import compact as C
-    st, A = _revert_setup(monkeypatch)
-    st["sha"] = "shaA+p1"
+def _a_then_b(monkeypatch):
+    """账：切分 A → 换图包 B，现在的切分回到 A。返回 (st, A 当初的 格号→u)。"""
+    st, _A = _revert_setup(monkeypatch)
     uid.advance(B, FakeStore(), booktext=_BT0)
+    first = dict(uid.Ledger.load(B).page(1)["map"])
     st["sha"] = "shaB+p1"
     uid.advance(B, FakeStore(), booktext=_BT0)
+    st["sha"] = "shaA+p1"
+    return st, first
+
+
+def _compact_and_save():
+    from guji_manager.uid import compact as C
     led = uid.Ledger.load(B)
     C.compact(led)
     led.path.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in led.lines), encoding="utf-8")
-    st["sha"] = "shaA+p1"
+
+
+def test_advance_blocks_revert_to_compacted_cut(fb, monkeypatch):
+    """A 那行被 compact 掉：汇总行记着删过的切分，退回到它整页挡住，不静默发新号（CV0 12-28 复核）。"""
+    st, first = _a_then_b(monkeypatch)
+    _compact_and_save()
+    n = len(uid.Ledger.load(B).lines)
+    r = uid.advance(B, FakeStore(), booktext=_BT0)
+    assert r["restore_blocked"] and "compact" in r["restore_blocked"][0]["why"][0]
+    assert len(uid.Ledger.load(B).lines) == n
+
+
+def test_advance_reports_unknown_when_old_compaction_kept_no_record(fb, monkeypatch):
+    """旧式压缩（汇总行没记 seen）：认不出是不是退回，照发新号，但列进 compacted_unknown_pages。"""
+    st, first = _a_then_b(monkeypatch)
+    _compact_and_save()
+    led = uid.Ledger.load(B)
+    for d in led.lines:
+        d.pop("seen", None)
+    led.path.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in led.lines), encoding="utf-8")
     r = uid.advance(B, FakeStore(), booktext=_BT0, dry_run=True)
-    assert r["restored_pages"] == [] and r["mass_new_pages"] == [{"page": 1, "new": 4, "cells": 4}]
+    assert r["restored_pages"] == [] and r["compacted_unknown_pages"] == [1]
+    assert r["mass_new_pages"] == [{"page": 1, "new": 4, "cells": 4}]
+
+
+def _merge_row(first, src):
+    """换图那一行：旧第 2 格并进第 1 格（照 12-28 后汉书 09:9）。"""
+    from guji_manager.uid.ledger import make_line
+    ks = sorted(first)
+    keep, gone = first[ks[0]], first[ks[1]]
+    umap = {k: u for k, u in first.items() if k != ks[1]}
+    uid.Ledger.load(B).append([make_line(B, 1, "shaB+p1", umap, lineage=[{"u": gone, "into": keep}], src=src)])
+
+
+@pytest.mark.parametrize("src,touched,ok", [("advance", "", True), ("advance", "有新开的卡", False), ("align-page", "", False)])
+def test_advance_restore_unmerges_only_pipeline_merge(fb, monkeypatch, src, touched, ok):
+    st, A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    first = dict(uid.Ledger.load(B).page(1)["map"])
+    _merge_row(first, src)
+    monkeypatch.setattr(uid, "_touched_since", lambda book, u, ts: touched)
+    r = uid.advance(B, FakeStore(), booktext=_BT0)
+    if ok:
+        assert r["restored_pages"] == [1] and uid.Ledger.load(B).page(1)["map"] == first
+        assert not verify(uid.Ledger.load(B))
+    else:
+        why = "".join(r["restore_blocked"][0]["why"])
+        assert r["restored_pages"] == [] and ("不能撤" in why or "被人换过号" in why)
+
+
+def test_repair_rollback_page_that_already_got_new_numbers(fb, monkeypatch):
+    """旧程序已给退回的页发了新号：repair_rollback 按当初那行补回；书文已在用新号的页不许补。"""
+    from guji_manager.uid.ledger import make_line
+    st, first = _a_then_b(monkeypatch)
+    led = uid.Ledger.load(B)
+    bad = {k: u + 100 for k, u in first.items()}
+    led.append([make_line(B, 1, "shaA+p1", bad, lineage=[{"u": u, "new": True} for u in bad.values()]
+                          + [{"u": u, "gone": True} for u in led.page(1)["map"].values()])])
+
+    def bt(used):
+        return _BTS(path="x", cells={1: [(u, None, "") for u in used]})
+    lines, why = uid.repair_rollback(uid.Ledger.load(B), 1, bt(bad.values()))
+    assert not lines and "换图包的新号" in why[0]
+    led = uid.Ledger.load(B)
+    lines, why = uid.repair_rollback(led, 1, bt(first.values()))
+    assert why == [] and lines[0]["map"] == first
+    led.append(lines)
+    assert not verify(uid.Ledger.load(B))
+    assert uid.repair_rollback(uid.Ledger.load(B), 1, bt(first.values())) == ([], [])
+
+
+def test_rerun_of_same_cut_never_marks_current_number_retired(fb, monkeypatch):
+    """同一切分重跑、保留现行号（kept_current）时，不能又把它记成作废。"""
+    from guji_manager.uid.ledger import make_line
+    st, _A = _revert_setup(monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    led = uid.Ledger.load(B)
+    old = dict(led.page(1)["map"])
+    new = {k: u + 100 for k, u in old.items()}
+    led.append([make_line(B, 1, "shaB+p1", new, boxes=led.page(1).get("boxes"),
+                          lineage=[{"u": u, "new": True} for u in new.values()] + [{"u": u, "gone": True} for u in old.values()])])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "shaB+p2")
+    real = source.from_products
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(
+        pg, "shaB+p2", real(store, book, pg).cells, real(store, book, pg).boxes))
+    uid.advance(B, FakeStore(), booktext=_BT0)
+    assert uid.Ledger.load(B).page(1)["map"] == new and not verify(uid.Ledger.load(B))
