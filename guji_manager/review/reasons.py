@@ -105,6 +105,7 @@ class Cell:
     ref_by_design: bool = False                        # 本页本就没配参校本（align_ref note「未配置整理本／未配置证人」，如全唐文 001–003 故意不带）：没有对位字是设计，不是对位／切分出了事；不判 S01／S02／R02，落字形类
     table_cell: bool = False                           # 格在表格列（col≥100000，table_cols.is_table_col）：T01 表格格未审，排在所有原因之前
     wide: bool = False                                 # cell_shrink 格框 宽/高 > WIDE_ASPECT（并格嫌疑，T27）；没读到就是 False
+    seg_verified: bool = False                         # 书仓 seg-verified 清单里的格：只扣 seg_defect（不影响未对位、退字复核）
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect、整页/整列对不上（S01/S02，12-15 框已看图核对、真因是整理本对不上）不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
@@ -574,7 +575,7 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     # 切分线「已核」清单（seg-verified.txt）里的格：机器判出的切坏（codes 的 seg_defect、夹注不匀、宽扁、碎格）不再算；
     # 人裁来源（cls、自检单）不受影响（12-14 后汉书册08 AI 级旗列全看：看图切线在字缝上的列）。
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or (not c.evict_verified and (
+        or (not c.evict_verified and not c.seg_verified and (
             (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
             or (c.wide and not c.strong_agree and not c.top_clear)
             or (c.frag and not c.ref and not is_symbol_cell(c)))),
@@ -1017,14 +1018,16 @@ def _verified_cells(root: Path) -> set[str]:
     return {ln.split("#")[0].strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
 
 
-def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified: set[str] | None = None) -> dict[str, Cell]:
+def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified: set[str] | None = None,
+               seg_verified: set[str] | None = None) -> dict[str, Cell]:
     """全册没放行的格（排除名单除外；钉子换算待核列 `manual_cells_remapped` 的格放行了也算）→ `Cell`。格号不带册前缀（同 `causes.book_causes`）。
 
     给了 `bigrams` 就顺手把全册整理本字（按页、按列序连起来）的相邻二字计数加进去，给 `ref_suspect` 用。"""
     root = Path(products_dir) / book
     out: dict[str, Cell] = {}
-    if verified is None:            # 书仓清单（seg_verified.load）由调用方传进来；没传＝读产物根旧文件
+    if verified is None:            # 产物根旧文件 `<册>/seg-verified.txt`（行为不动：影响四处判定）
         verified = _verified_cells(root)
+    seg_verified = seg_verified or set()      # 书仓 seg-verified 清单：只影响 seg_defect
     for f in sorted(decide_pages(root)):
         seed = _load_layer(f, "seed_admit")
         if not seed:
@@ -1072,6 +1075,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
                                                  col_agree=agree, page_kind=kind,
                                                  ref_by_design=by_design or int(col.get("col", -1)) in none_cols or is_table_col(int(col.get("col", -1))), table_cell=is_table_col(int(col.get("col", -1))), gap_fill=cid in gap_ok and not r, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
+                                                 seg_verified=cid.split(":", 1)[1] in seg_verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in seg_verified,
                                                  evict_verified=cid.split(":", 1)[1] in verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in verified,
                                                  stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
@@ -1384,7 +1388,7 @@ def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None) -> dict[str, str
 
 
 def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, are_variants=None, glyph_pending=None,
-                        pua_resolve=None, stats=None, suspect=True, gap_chars=None, verified: set[str] | None = None) -> dict[str, tuple[R, str]]:
+                        pua_resolve=None, stats=None, suspect=True, gap_chars=None, verified: set[str] | None = None, seg_verified: set[str] | None = None) -> dict[str, tuple[R, str]]:
     """待审单 `doc` 的每格 → (原因, 细节)。产物里找不到的格（如复审格）只用单上的字段判，判不出就 `unknown`。
 
     `suspect`（缺省开）：顺手在 `doc` 的格上写只读标记 `ref_suspect`（见 `ref_suspect()`；分不出就删掉旧值），
@@ -1397,7 +1401,7 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
         are_variants, tier = _default_are_variants(), _default_edge_tier()
         same_writing = _default_same_writing()
     bigrams: Counter | None = Counter() if suspect else None
-    prod = book_cells(products_dir, book, bigrams=bigrams, verified=verified)
+    prod = book_cells(products_dir, book, bigrams=bigrams, verified=verified, seg_verified=seg_verified)
     cells: list[Cell] = []
     for x in doc.get("cells", []):
         key = x["cell"].split(":", 1)[1] if x["cell"].count(":") >= 3 else x["cell"]
