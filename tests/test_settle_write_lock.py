@@ -80,3 +80,12 @@ def test_multi_workspace_locked_book_only_skipped(monkeypatch, capsys):
     assert CS2.cmd_pending_settle(a) == 0 and sorted(calls) == ["a", "c", "locked"]
     roots.pop("a"); roots.pop("c"); calls.clear()
     assert CS2.cmd_pending_settle(a) == 75
+
+
+def test_renumber_progress_apply_checks_lock(env, tmp_path, capsys):
+    """renumber --progress --apply 直连库删改进度行，也过写库锁；干跑不查。"""
+    from guji_manager.ops import renumber as R
+    env.mp.setattr(env.WL, "fetch_lock", lambda b: ("状态：锁定\n谁：ZM\n", ""))
+    with pytest.raises(SystemExit) as e:
+        R.main(["--text", "96mid1ogzk", "--to-width", "2", "--progress", "--apply"])
+    assert e.value.code == 75

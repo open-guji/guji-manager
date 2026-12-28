@@ -383,13 +383,13 @@ def _write_lock_guard(ws_dir, action: str, dry_run: bool) -> None:
     锁写了「至 HH:MM」按时刻过期，没写的按锁文件最后一次提交起 2 小时过期（过期只提醒不拦）。
     状态写法认不出按已锁处理并报原文。放行：--waive lock_waive=<理由> --ticket <号>（记进 ~/.guji/lock_waive.log）；
     --waive lock_skip=<理由> --ticket <号> 仅给自带逐册闸的收单（同样记日志）。读不到锁（没网／没令牌）不拦，只提醒。"""
-    if dry_run or action not in ("push", "sync", "settle"):          # settle＝pending-settle --apply（直连库写，12-28 补上；只干跑不查）
+    if dry_run or action not in ("push", "sync", "settle", "ops"):          # settle＝pending-settle --apply（直连库写，12-28 补上；只干跑不查）
         return
     what = "pending-settle --apply" if action == "settle" else f"db {action}"
     try:
         from . import write_lock as WL
         from ._cv import workspace_id
-        wid = workspace_id(ws_dir)
+        wid = ws_dir if isinstance(ws_dir, str) else workspace_id(ws_dir)       # 给字符串＝直接是工作区（书）id（ops 里没有工作区目录的直连库写用）
         try:
             _has_lock = wid in WL.LOCKS
         except (OSError, ValueError) as e:      # 书性质表读不到：不知道这本书有没有写库锁→从严（原写死表下殿本、全唐文会拦；迁移不能让它变成不拦，总管 12-28）
