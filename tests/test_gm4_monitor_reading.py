@@ -294,3 +294,39 @@ def test_ghost_reopen_cards_batches_previous_row_lookup(monkeypatch, capsys):
     row = [r for r in _out(capsys) if r["tag"].endswith("GHOST_REOPEN")][0]
     assert row["value"] == 1
     assert len([s for s in sqls if "from pending_items" in s]) == 2          # 100 张候选 → 2 次批查，不是 100 次
+
+
+def test_reopen_reason_split_and_user_batch_consent(monkeypatch, capsys):
+    import json as _j
+    g = _load()
+    monkeypatch.setattr(g, "WS_ALL", ["w1"])
+    reason = _j.dumps({"doc": {"reopen_prior": {"reason": "用户 cmsg_x 令重问"}}})
+    noreason = _j.dumps({"doc": {"cands": {}}})
+
+    def q(sql):
+        if "recheck=1" in sql:
+            return [{"u": 1, "vol": "01", "actor": "a", "rs": "2026-12-28T00:00:00Z", "raw": reason},
+                    {"u": 2, "vol": "01", "actor": "a", "rs": "2026-12-28T00:00:00Z", "raw": noreason}]
+        return []
+    monkeypatch.setattr(g, "q", q)
+    import guji_manager.review.answers as A
+    monkeypatch.setattr(A, "answers_by_u", lambda ws, vol, us, run: {u: {"first_ts": "2026-12-01T00:00:00Z"} for u in us})
+    g.reopen_on_human_cells()
+    rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
+    assert rows["REOPEN_ON_HUMAN_CELLS"]["value"] == 1 and rows["REOPEN_ON_HUMAN_CELLS_WITH_REASON"]["value"] == 1
+
+    cons = _j.dumps({"basis": "user_rule", "basis_note": "用户 cmsg_abc 原话"})
+
+    def q2(sql):
+        if "op='resolve'" in sql:
+            return [{"item_id": "p1", "u": 5, "vol": "01", "actor": "x"}, {"item_id": "p2", "u": 6, "vol": "01", "actor": "x"}]
+        if "from text_decision" in sql:
+            return [{"u": 5, "value": "甲", "extra": cons, "ts": "t", "consumed_ver": None},
+                    {"u": 6, "value": "乙", "extra": cons, "ts": "t", "consumed_ver": None}]      # u6 值≠书文
+        return []
+    monkeypatch.setattr(g, "q", q2)
+    monkeypatch.setattr(A, "answers_by_u", lambda ws, vol, us, run: {})
+    monkeypatch.setattr(g, "_bt_chars", lambda bt, ws, vol: {5: "甲", 6: "丙"})
+    g.closed_without_decision(bt="/x")
+    rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
+    assert rows["CLOSED_WITHOUT_DECISION"]["value"] == 1 and rows["CLOSED_BY_USER_BATCH_CONSENT"]["value"] == 1
