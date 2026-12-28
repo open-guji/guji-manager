@@ -36,7 +36,7 @@ def _provider(path) -> None:
 
 
 try:                                   # 插件一加载就把现算入口交给 cv（cv 不引用 manager 代码；没装 cv 的环境略过）
-    from open_guji_cv.clustering import exclusion_lift as _cv_lift
-    _cv_lift.register_provider(_provider)
+    from ._cv import register_exclusion_lift_provider
+    register_exclusion_lift_provider(_provider)
 except Exception:  # noqa: BLE001
     pass
