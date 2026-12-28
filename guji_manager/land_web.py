@@ -62,7 +62,16 @@ def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
     return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 from .card_state import _vnorm, _cell_norm, open_cards, _d1, q, chunks, ws_of  # noqa: E402,F401  下沉到 card_state，这里保留旧名
-GUJI = [os.environ.get("GUJI_BIN", "guji")]
+def _guji_bin() -> str:
+    """GUJI_BIN > 当前 python 同目录的 guji > PATH 里的 guji。夜跑在 systemd 里 PATH 没有 venv/bin 时，裸 guji 找不到＝归一表读不到（12-28 夜跑落地缺口每格重建骨架、超时 2400s 的一个可能原因）。"""
+    e = os.environ.get("GUJI_BIN")
+    if e:
+        return e
+    sib = Path(sys.executable).parent / "guji"
+    return str(sib) if sib.exists() else "guji"
+
+
+GUJI = [_guji_bin()]
 
 
 def card_blocks_ai(card: dict | None, ai_iso: str | None) -> str | None:

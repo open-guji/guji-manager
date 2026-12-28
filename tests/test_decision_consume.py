@@ -339,3 +339,14 @@ def test_same_report_caches_norm_missing_per_vol():
     b.same = boom
     f1 = b.same_report("01"); f2 = b.same_report("01")
     assert n[0] == 1 and f1 is f2 and f1("甲", "甲") and not f1("甲", "乙") and "01" in b.norm_missing
+
+
+def test_guji_bin_prefers_sibling_of_python(tmp_path, monkeypatch):
+    import sys
+    from guji_manager import land_web as LW
+    monkeypatch.delenv("GUJI_BIN", raising=False)
+    (tmp_path / "guji").write_text("")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    assert LW._guji_bin() == str(tmp_path / "guji")
+    monkeypatch.setenv("GUJI_BIN", "/x/guji")
+    assert LW._guji_bin() == "/x/guji"
