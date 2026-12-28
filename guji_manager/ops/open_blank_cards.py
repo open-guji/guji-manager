@@ -95,6 +95,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
     home = Path(root) / "pend-home"
     wsd = Path(root) / "pend-ws" / ws
     items: dict[str, list[dict]] = {}
+    nms: dict[str, str] = {}              # 册（去零）→ 拉待审清单时实际用的册名（books/<名>.yaml、清单文件、pending 命令都用这一个，不再各认各的写法）
     answered: set = set()
     problems: list[str] = []
     for vol in sorted({str(int(r["vol"])) for r in rows}, key=int):
@@ -106,7 +107,7 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
             problems.append(f"册{vol} 读作答失败：{type(e).__name__}: {str(e)[:80]}")
             answered |= {(vol, u) for u in us}
         try:
-            items[vol] = W._pull_items(ws, wsd, home, vol, vol_candidates(ws, int(vol)))[1]
+            nms[vol], items[vol] = W._pull_items(ws, wsd, home, vol, vol_candidates(ws, int(vol)))
         except Exception as e:  # noqa: BLE001
             problems.append(f"册{vol} 拉待审清单失败：{type(e).__name__}: {str(e)[:80]}")
             items[vol] = None
@@ -149,8 +150,8 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
         print(f"册{vol}：开 {len(mine)} 张，推库{'失败' if p.returncode else '完成'}", file=sys.stderr, flush=True)
 
     # 一册一册做：本册加卡→取包算候选→推库→下一册（中途停掉，已推的册不白做）
-    for vol in sorted({r["vol"] for r in pl["open"]}, key=lambda v: int(v)):
-        for r in [x for x in pl["open"] if x["vol"] == vol]:
+    for vol in sorted({nms.get(str(int(r["vol"])), r["vol"]) for r in pl["open"]}, key=lambda v: int(v)):
+        for r in [x for x in pl["open"] if nms.get(str(int(x["vol"])), x["vol"]) == vol]:
             f, _rel = _items_file(vol)
             if vol not in n0:
                 n0[vol] = len([x for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]) if f else 0
@@ -164,6 +165,10 @@ def run(ws: str, rows: list[dict], root: Path, *, apply: bool = False, cap: int 
                 touched[vol] = ""
         if vol in touched:
             _sync_vol(vol)
+    bad = [x for x in res["applied"] if not x["ok"]]
+    if bad:
+        raise SystemExit(f"✗ 开卡有 {len(bad)} 处失败（共 {len(res['applied'])}）：{bad[0].get('why') or bad[0]}；"
+                         "已推库的册不受影响，修好后重跑（已开着的卡会自动跳过）")
     # 读回：开着的卡数
     miss = []
     for r in pl["open"]:
