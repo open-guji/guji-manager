@@ -1147,9 +1147,9 @@ def load_ai_hold(ws_id: str, book: str, old_char: dict, client=None, report: dic
         report["levels"] = {by_u[u]: r["level"] for u, r in best.items() if u in by_u}
         report["ts"] = {by_u[u]: str(r.get("ts") or "") for u, r in best.items() if u in by_u}
         # 用户（人裁／读者票）最新裁定「不是字」（切坏／无法识别／图形等）的格：包字不能把它放行成字，书文是 □ 就留 □（所有书，GM2 12-22）
-        # 12-28：保护一直开（删了 GUJI_SWAP_NONCHAR_HOLD 开关）；用户本人的票算本人（登记账号的读者级票也算），会员／非本人读者票不算
+        # 12-28：保护一直开（删了 GUJI_SWAP_NONCHAR_HOLD 开关）；人裁、读者票照旧算（会员网站票按用户 12-06 一律算人裁）；登记账号的票不论票行级别按本人算
         report["nonchar"] = {by_u[u] for u, r in best.items() if u in by_u and r.get("kind") in NONCHAR_KINDS
-                             and ((r["level"] == "human" and not _is_member_row(r)) or (r["level"] == "reader" and _is_owner_row(r)))}
+                             and (r["level"] in ("human", "reader") or _is_owner_row(r))}
         # AI 级只有 source=vision（看图确认）才算换字／落字的依据（白名单，总管 12-22）；source=llm（文意放行，如批 R-988mhdsvsz-3a-0304-1221）、
         # 缺失、不认识的一律不算：能护已落字，不能改字。04:112:2:23a、138:8:22b、112:3:23a、115:1:15b 就是这批认错的
         report["auto"] = {by_u[u] for u, r in best.items() if u in by_u and r["value"] and r["level"] == "ai"
@@ -2865,6 +2865,11 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.append(f"书文有字、没有生效逐格裁定、新包是另一字：{len(kt)} 格已保书文，清单 {ktf.name}（直接改过书文又没写裁定的格会在这里；要改的先补带 u 的裁定）")
         _pairs = collections.Counter((cur, n) for _a, cur, n, _c in kt)
         notes.append(f"保书文的 {len(kt)} 格按字对成 {len(_pairs)} 组（待审按组攒，不一格一张）：" + "；".join(f"{c}→{n}×{k}" for (c, n), k in _pairs.most_common(10)))
+    _nck = (chars.get("nonchar_keep") or []) if merge else []
+    if _nck:    # 用户本人答过无字／非字／认不出、书文 □、新包有字：已保 □，不填（保护一直开，GM2 12-28）；固定单列，GM4 上线前按册看这一栏，不为 0 的册不真换
+        _nf = out_dir / f"nonchar_keep_vol{vol:02d}.tsv"
+        _nf.write_text("格号\t书文现字\t新包字\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t保□（用户答过无字/非字/认不出）\n" for a, cur, n, _c in _nck), encoding="utf-8")
+        notes.append(f"人裁无字、新包有字 {len(_nck)} 格：已保 □ 不填，清单 {_nf.name}；这些格要有开着的待审卡，卡上写明用户答过什么")
     _ua = (chars.get("ai_unbacked") or []) if merge else []
     if _ua:     # 书文 □、新包字是没依据的 AI 字：已保 □。包里这些格没有待审卡（cv 把 AI 钉直接放行），要补依据（basis-supplement）或另出待审（GM2 12-25）
         uaf = out_dir / f"ai_unbacked_vol{vol:02d}.tsv"
@@ -3129,7 +3134,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
     return {"fill_detail": list(locals().get("fill_detail") or []), "ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
-            "notes": notes, "human_pre": human_pre, "protected": len(prot_new),
+            "notes": notes, "人裁无字_新包有字": len(_nck), "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
