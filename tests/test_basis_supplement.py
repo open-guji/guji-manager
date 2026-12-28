@@ -29,9 +29,21 @@ class FakeLog:
         return max((e.seq for e in self.evs if e.batch == b), default=0)
 
 
+class _Scores(dict):
+    """测试替身：任何字都有分数（放行字 0.97，其余 0.5）。"""
+    def __contains__(self, c):
+        return True
+
+    def __bool__(self):
+        return True
+
+    def __getitem__(self, c):
+        return 0.97 if c in "高液掖" else 0.5
+
+
 class Ctx:
-    def __init__(self, cur="高", ref="高", mach="高", clf=False):
-        self.cur_, self.ref_, self.mach_, self.clf = cur, ref, mach, clf
+    def __init__(self, cur="高", ref="高", mach="高", clf=False, nosc=False):
+        self.cur_, self.ref_, self.mach_, self.clf, self.nosc = cur, ref, mach, clf, nosc
 
     def cur(self, vol, u):
         return ("5:3:7", self.cur_) if self.cur_ else None
@@ -44,6 +56,9 @@ class Ctx:
 
     def pack_cands(self, *a):
         return [self.mach_] if self.mach_ else None      # 现行包机器候选（12-28：字对类型要用，取不到就不写）
+
+    def pack_cand_scores(self, *a):
+        return None if self.nosc else _Scores()
 
     def clf_ok(self, pair):
         return self.clf
@@ -496,3 +511,22 @@ def test_ref_same_without_any_candidates_is_skipped_not_default_no_variant():
             return None
     r, why, _, plan = one(_row(), [_ai()], NoCand())
     assert r == "跳过" and "候选取不到" in why
+
+
+def test_ref_same_writes_cand_scores_including_decided_char():
+    r, _, _, plan = one(_row(), [_ai()], Ctx())
+    assert r == "写" and plan["payload"]["cand_scores"]["高"] == 0.97
+
+
+def test_ref_same_without_pack_scores_is_skipped():
+    r, why, _, plan = one(_row(), [_ai()], Ctx(nosc=True))
+    assert r == "跳过" and "cand_scores" in why
+
+
+def test_already_supplemented_ref_same_without_cand_scores_is_supplemented_again():
+    old = _ai(basis_class="整理本同字", supplement_of="evt_root", ref="高", cand="高")
+    r, _, oid, plan = one(_row(), [old], Ctx())
+    assert r == "写" and plan["payload"]["supplement_of"] == "evt_root" and plan["payload"]["cand_scores"]
+    done = _ai(basis_class="整理本同字", supplement_of="evt_root", ref="高", cand="高", cand_scores={"高": 0.97})
+    r, why, _, _ = one(_row(), [done], Ctx())
+    assert r == "跳过" and "已补过" in why
