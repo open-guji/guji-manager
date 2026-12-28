@@ -2373,11 +2373,12 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                     want[k] = v
                     n_ai += 1
             print(f"  AI 裁定可直接落 {n_ai} 格（人裁优先；--no-ai 关）")
-        from .charnorm import codepoints_of, load_norm
+        from .charnorm import load_norm, required_norm
         try:
-            extra = codepoints_of(data_dir(ws), book)
+            _dd = data_dir(ws)
         except SystemExit:
-            extra = {}
+            _dd = None
+        extra = required_norm(_dd, book).map if _dd is not None else {}     # 12-28：该有读不到抛 NormMissing，不退字面比
         same = load_norm(book, extra).same
         try:
             box = _box_problem_fn(book, meta.get("products_root"), cordf)
