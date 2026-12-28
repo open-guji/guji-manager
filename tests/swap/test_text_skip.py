@@ -215,3 +215,22 @@ def test_stacked_cell_keeps_book_text_when_pack_merges(tmp_path, monkeypatch):
     got = json.loads((vdir / "060.char.json").read_text(encoding="utf-8"))
     assert [c["c"] for c in got["pages"][0]["columns"][0]["cells"]] == ["甲", "□"]
     assert any("叠格" in n for n in r["notes"]), r["notes"]
+
+
+def test_skip_page_cards_close_with_reason_unless_human_or_unreadable(monkeypatch):
+    """登记不出书文的页：卡没地方落字，「页已登记不出书文」就是合格的关卡理由；有人裁／读者票、或有 u 却读不到库判不了的不关。"""
+    monkeypatch.setattr(TS, "_effective", lambda book: CFG)
+    no_u = {"id": "a", "cell": "94:5:21", "u": None}
+    with_u = {"id": "b", "cell": "95:1:1", "u": 7}
+    other = {"id": "c", "cell": "93:1:1", "u": 8}
+    hb = land._skip_page_basis(None, "060")                      # 读不到库
+    assert hb(no_u) and not hb(with_u) and not hb(other)
+    assert hb.why["a"] == "页已登记不出书文"
+
+    def base(r):
+        return r["id"] == "c"
+    base.human = lambda r: r["id"] == "b"
+    hb2 = land._skip_page_basis(base, "060")
+    assert hb2(no_u) and hb2(other) and not hb2(with_u)          # b 页上有人裁：不关
+    base.human = lambda r: False
+    assert land._skip_page_basis(base, "060")(with_u)            # 没人裁：关
