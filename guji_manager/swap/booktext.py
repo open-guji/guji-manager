@@ -2377,15 +2377,16 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
             human_missing = True
             notes.append("人裁账没核：取不到事件（没装 cv 或没有事件目录），只核 char-edits 手改")
     edits = (_show(repo, base, f"{rel}/{chapter}.char-edits.json") or {}).get("edits") or []
-    from ..charnorm import codepoints_of, load_norm
+    from ..charnorm import load_norm, required_norm
     bk = book or f"vol{int(chapter):02d}"
     extra = {}
-    if ws is not None:                                          # 直接读数据目录的码位表，不靠 cv 找册（找不到会静默退成字面比）
+    if ws is not None:                                          # 直接读数据目录的码位表，不靠 cv 找册；该有读不到抛 NormMissing（12-28，不退字面比）
         from ..datastore.workcopy import data_dir
         try:
-            extra = codepoints_of(data_dir(Path(ws)), bk)
+            _dd = data_dir(Path(ws))
         except SystemExit:
-            extra = codepoints_of(Path(ws), bk)
+            _dd = Path(ws)
+        extra = required_norm(_dd, bk).map
     norm = load_norm(bk, extra)
     same = norm.same     # 同字判定（别／別 不算冲突）；只差码位的格文本留现行字
     _ml0 = os.environ.get("GUJI_SWAP_MIXED_LIST", "").strip()
