@@ -378,7 +378,8 @@ def test_board_publish_retries_when_d1_overloaded(monkeypatch):
     import time
     monkeypatch.setattr(board, "_snapshot_age", lambda now=None: None)
     t0 = time.time()
-    assert board.publish(db, force=True) is None and board._last < t0 - board._MIN_GAP_S + 200   # 退避：一分钟起，不是立刻重试
+    assert board.publish(db, force=True) is None and board._retry_at >= t0 + 59    # 退避：一分钟起，不是立刻重试
+    board._retry_at = 0.0
 
 
 
