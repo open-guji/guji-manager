@@ -98,7 +98,7 @@ def is_cluster_pick(row: dict) -> bool:
     ex = row.get("extra") if isinstance(row.get("extra"), dict) else {}
     if any(k in str(ex.get("selection") or "") for k in ("整簇", "整页", "整组")):   # 档位只看点选方式 selection（GM4 2168）；not_gold 只决定当不当金标，不降档
         return True
-    if str(row.get("batch") or "").startswith("R-kx-zeng"):            # 康熙 R-kx-zeng 122 条用户口述更正：先留第二档，等 KX 说清口述是逐格说的还是一句话管一类（逐格才回第一档）
+    if str(row.get("batch") or "").startswith(("R-kx-zeng", "R-hs-cluster")):   # 汉书 R-hs-cluster 186 条查不清逐格还是整簇：WYG 答复前先第二档（GM4 2175）；            # 康熙 R-kx-zeng 122 条用户口述更正：先留第二档，等 KX 说清口述是逐格说的还是一句话管一类（逐格才回第一档）
         return True
     txt = _source_text(row) + "；" + "、".join(_tokens(row))
     return bool(_CLUSTER_MARK.search(txt))
