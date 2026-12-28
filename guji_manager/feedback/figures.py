@@ -75,6 +75,7 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
     except FileNotFoundError:
         return out
     later_char: dict[str, bool] = {}
+    u_of: dict[str, int] = {}          # 事件锚上的 u：名单里的格号是进名单当时的，换过包的册要按 u 找书文现格（GM4 12-28）
     for e in evs:
         if e.kind != "confirm" or e.target.key not in out or not counts_as_pin(e):
             continue
@@ -82,6 +83,10 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
         if p.get("v") == "confirm" and p.get("shape") and _real_shape(p.get("shape")):
             later_char[e.target.key] = True              # 之后若再来 figure 事件会改回 False
             continue
+        _a = getattr(e.target, "anchor", None) or {}
+        _u = _a.get("u") if isinstance(_a, dict) else getattr(_a, "u", None)
+        if _u is not None:
+            u_of[e.target.key] = int(_u)
         if p.get("v") in FIGURE_VS:
             later_char[e.target.key] = False
             if unk_of(p):
@@ -95,7 +100,7 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
         for k, v in out.items():
             if isinstance(v, UnkDesc):
                 try:
-                    ch = text_char_of(k)
+                    ch = text_char_of(k, u_of.get(k))
                 except Exception:  # noqa: BLE001  读不出书文现字：不敢放（宁可不换成 □），也不静默
                     ch = None
                 if ch and _real_shape(ch):
