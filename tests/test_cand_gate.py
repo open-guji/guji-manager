@@ -107,7 +107,7 @@ def test_write_guard_blocks_neighbor_shift_and_glyph_wenyi_ref_missing():
 
 
 def _votes(ch, n=3):
-    return [{"idx": 0, "char": ch, "conf": "high", "both": 0, "isname": 0, "why": "引上下文原词", "h": None} for _ in range(n)]
+    return [{"idx": 0, "char": ch, "conf": "high", "both": 0, "isname": 0, "why": "「吾子也」引上下文原词", "h": None} for _ in range(n)]
 
 
 def test_wenyi_batch_gate_holds_ref_missing_and_neighbor(tmp_path):
@@ -229,7 +229,7 @@ def test_ref_equal_never_releases_without_original_gates(tmp_path, monkeypatch):
         d.mkdir()
         (d / "ctx.json").write_text(json.dumps([base], ensure_ascii=False), encoding="utf-8")
         for f, (ch, conf, both) in (("outA.json", a), ("outB.json", b)):
-            (d / f).write_text(json.dumps([{"idx": 0, "char": ch, "conf": conf, "both": both, "isname": 0, "why": "x"}], ensure_ascii=False), encoding="utf-8")
+            (d / f).write_text(json.dumps([{"idx": 0, "char": ch, "conf": conf, "both": both, "isname": 0, "why": "「吾子也」"}], ensure_ascii=False), encoding="utf-8")
         wenyi_batch.gate(argparse.Namespace(dir=str(d), require_machine=False))
         row = json.loads((d / "gate.json").read_text(encoding="utf-8"))[0]
         assert row["same"] is (name == "全过"), name

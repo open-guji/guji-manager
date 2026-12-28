@@ -88,11 +88,11 @@ FORM_FIRST_PAIRS = frozenset(frozenset(x) for x in ("㓂寇", "𠋫候", "宫宮
 
 
 
-_SCOPE_WS = {"qtw": "995ejelvk0", "sj": "988g3f0wsu", "sk": "96mid1ogzk"}      # 登记表 scope_books 的书键 → 工作区 id（sk＝四库总目殿本）
+_SCOPE_NAME = {"qtw": "全唐文", "sj": "史記", "sk": "殿本"}      # 登记表 scope_books 的书键 → 书名（只写书名不写书 id；ws→书名走 collect.WENYI_BOOK_NAMES）
 
 
 def same_class_scope(path=None) -> dict:
-    """{字对: 生效工作区集合}：只收登记里 scope=="books" 的 same 对（其余 scope 对所有书生效，不在表里）。scope_books 键认不出的书保留原键（认不出＝不匹配，按拦）。"""
+    """{字对: 生效书名集合}：只收登记里 scope=="books" 的 same 对（其余 scope 对所有书生效，不在表里）。scope_books 键认不出的书保留原键（认不出＝不匹配，按拦）。"""
     if path:
         gs = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
     else:
@@ -102,7 +102,7 @@ def same_class_scope(path=None) -> dict:
     for g in gs:
         for k, v in (g.get("pairs") or {}).items():
             if len(k) == 2 and isinstance(v, dict) and (v.get("dict") or {}).get("class") == "same" and v.get("scope") == "books":
-                out.setdefault(frozenset(k), set()).update(_SCOPE_WS.get(b, b) for b in v.get("scope_books") or [])
+                out.setdefault(frozenset(k), set()).update(_SCOPE_NAME.get(b, b) for b in v.get("scope_books") or [])
     return out
 
 
@@ -128,8 +128,10 @@ def form_variant_block(ai, others, same_pairs=None, variants=None, *, norm=None,
             m = getattr(norm, "map", None) or {}
             if m and (m.get(ai, ai) == m.get(x, x)):        # 本书码位表已把两字归一（全唐文等：別→别）：不是异体写法之争
                 continue
-            if ws and pr in sc and ws not in sc[pr]:         # 登记 scope=books，本书不在其内
-                continue
+            if ws and pr in sc:                              # 登记 scope=books：本书（书名认得出且）不在其内才豁免；认不出书名按拦
+                _nm = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(ws)
+                if _nm and _nm not in sc[pr]:
+                    continue
         if pr in FORM_FIRST_PAIRS or pr in sp or pr in vp:
             return f"异体写法不走文意：AI字「{ai}」与整理本／现字「{x}」只差异体写法，按刻形留待审"
     return None

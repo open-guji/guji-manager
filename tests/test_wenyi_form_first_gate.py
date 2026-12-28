@@ -68,8 +68,9 @@ def test_norm_unified_pair_not_blocked():          # 別→别 本书码位表�
     assert form_variant_block("候", ("𠋫", None), same_pairs=sp, norm=_N({"𠋫": "候"}))      # 五对不受归一影响
 
 def test_scope_books():
+    from guji_manager.collect import WENYI_BOOK_NAMES
     sp = frozenset({frozenset("甲乙")})
-    sc = {frozenset("甲乙"): {"995ejelvk0"}}
-    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws="988g89tszv") is None
-    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws="995ejelvk0")
+    sc = {frozenset("甲乙"): {"全唐文"}}
+    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=next(k for k, v in WENYI_BOOK_NAMES.items() if v == "史記")) is None
+    assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=next(k for k, v in WENYI_BOOK_NAMES.items() if v == "全唐文"))
     assert form_variant_block("甲", ("乙", None), same_pairs=sp, scope=sc, ws=None)       # 不知道书：按拦
