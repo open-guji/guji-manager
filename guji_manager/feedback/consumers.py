@@ -590,6 +590,7 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
     到有这一册产物与字块缓存的机器上再落（`auto_admit` 不给报错的事件记账）。核验结果在事件里，重放不重核。"""
     import cv2
     from .._cv import binarize_page
+    _bbm: dict = {}
     for e, _d in backfills:
         key = e.target.key[3:] if e.target.key.startswith("v2:") else e.target.key
         db_id, p = db_id_for(db, key), e.payload
@@ -617,9 +618,10 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
             continue
         png = cv2.imencode(".png", binarize_page(img, edge_margin=0))[1].tobytes()
         meta = _backfill_meta(p)
-        from ..cell_box_gate import page_bbox
-        bb = page_bbox(book, key)
-        res.bbox_missing += bb is None
+        # 同上：回库事件按 u 核过一致才带框，对不上留空计数（不按格号硬取）
+        _g = _box_gate_of(book, key, _bbm, (e.target.anchor or {}).get("u"))
+        bb = _g.get("pack_box") if _g and _g.get("结论") == "一致" else None
+        res.bbox_missing += not bb
         ok = db.admit_instance(db_id, ch, png, provenance="auto", shape=ch,
                                evidence={"event": e.id, "batch": e.batch, "source": "auto", "backfill": True, **meta},
                                page=pg, col=int(col), idx=int(slot), bbox=bb)
@@ -1074,9 +1076,10 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
         # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
         sf = _seg_flag_of(book, patch_from, seg_memo)
-        from ..cell_box_gate import page_bbox
-        bb = (bg or {}).get("pack_box") or page_bbox(book, patch_from)
-        res.bbox_missing += bb is None
+        # 框只在核过切分版本一致时取（CV0 12-28）：书文这格 u 对得上、框对得上（或已按框改绑）；
+        # 票在旧切分上点的、格号已挪的，按格号硬取会拿到别的格的框，留空计数
+        bb = (bg or {}).get("pack_box") if bg and (bg.get("结论") == "一致" or bg.get("rebind_from")) else None
+        res.bbox_missing += not bb
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
