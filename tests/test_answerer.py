@@ -261,7 +261,7 @@ def test_hs_cluster_batch_tier2_until_wyg_answers():
 
 def test_dianben_cluster_bian_909_tiers():
     """殿本按簇选页 909 行（ZM 代写）：随整簇第2档、单格例外第1档、被用户后判取代的档0。"""
-    t = answerer._tiers()
+    t = A._tiers()
     assert t["w_4fc3c869808245fe"] == 2 and t["w2_4fc3c869808245fe"] == 2
     vals = [t[k] for k in t if k.startswith(("w_", "w2_"))]
     assert {0, 1, 2} <= set(vals)
