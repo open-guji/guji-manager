@@ -2,8 +2,8 @@
 
 起因：figure_cells 只管排除名单里的图片格／认不出行；包里 char_decide 自己出的 □（不在名单里，如 49:1:8）和日志说「字留着」却仍导成 □／图的格，
 没有任何东西拿书文现字护住。这里在 from_pages_json 之后统一核一遍（按 u 找书文现格，没有 u 才按格号），与换包「有字变空」同一个「真字」判断
-（``real_char.is_real_char``）。例外（允许变空）：①``allowed_cells``＝导出读名单后仍排除的格（用户本人判非字／写了部件描述，用户后来的裁定优先）；
-②``allowed_us``＝``--waive export_blank_ok="u=依据;…"`` 点名的 u。首发册没有书文现字，不受影响。"""
+（``real_char.is_real_char``）。例外只有 ``allowed_us``＝允许变空表（``--waive swap_blank_ok="u=依据;…"``，台账 ai-team domain/GM/GM3/换包允许变空表/）点名的 u；
+用户判非字的票本身不够（票可能挂错格、格子可能切坏）。用户写了部件描述的格书文若后来又被用户改过以书文为准，这里一律留书文字，由书线看图。首发册没有书文现字，不受影响。"""
 from __future__ import annotations
 
 from ..real_char import is_real_char

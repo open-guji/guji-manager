@@ -280,18 +280,15 @@ def main(argv=None) -> int:
         if prev_char and not a.no_prev_char:
             from .keep_prev_real import keep_prev_real
             from .. import waive as _wv
-            _ok_us = set()
-            for _part in _wv.reason("export_blank_ok").split(";"):
-                _k, _, _why = _part.partition("=")
-                if _k.strip().lstrip("uU").isdigit() and _why.strip():
-                    _ok_us.add(int(_k.strip().lstrip("uU")))
-            _ok_cells = {k.split(":", 1)[1] for k in figure_alts}          # 导出读名单后仍排除的格（用户本人判非字／写了部件描述）：用户后来的裁定优先，不盖
+            from ..swap.booktext import blank_ok_list     # 同一张「允许变空表」（--waive swap_blank_ok="u=依据"，台账 ai-team domain/GM/GM3/换包允许变空表/），不另立名单
+            _ok_us = set(blank_ok_list())
+            _ok_cells = set()          # 用户判非字的票本身不够：没进表的一律留书文字，列单交书线看图
             _char = new[f"{a.chapter}.char.json"]
             _rt_copy = _copy.deepcopy(_char)
             _kp = keep_prev_real(_char, prev_char, _ok_cells, _ok_us, new.get(f"{a.chapter}.fig.json"))
             if _kp:
                 _kept_pre = _rt_copy
-                print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有 --waive export_blank_ok=\"u=依据\" 点名或用户本人判非字的格才可变空）："
+                print(f"   ⚠ 新结果把书文现字（真字）导成 □／图的 {len(_kp)} 格，已留书文字（只有进了允许变空表（--waive swap_blank_ok）的格才可变空；其余请书线看图）："
                       + "、".join(f"{x['a']}{x['old']}←{x['new']}" for x in _kp[:12]) + ("…" if len(_kp) > 12 else ""))
             if _skipped:       # 回读核实：日志说「字留着」的格，最终 char 里真是真字
                 from ..real_char import is_real_char as _irc
