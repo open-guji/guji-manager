@@ -414,7 +414,7 @@ def prep(a) -> int:
                 c["ctx_same_rate"], c["ctx_doubt_pos"], c["no_ref_seg"] = cd["rate"], cd["bad"], True
                 if cd["hold"]:
                     print(f"SKIP 不送判（退回待审，{cand_gate.CTX_DOUBT}）：", c["u"], c["cell"], "无参校页，邻字多为占位／待审", f"真字占比 {cd['rate']}", file=sys.stderr)
-                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.CTX_DOUBT, "why": f"无参校页：邻字真字占比 {cd['rate']}（占位／待审位置 {cd['bad']}），上下文靠不住"})
+                    skipped.append({"u": c["u"], "cell": c["cell"], "code": cand_gate.CTX_DOUBT, "kind": "no_ref_seg", "why": f"无参校页：邻字真字占比 {cd['rate']}（占位／待审位置 {cd['bad']}），上下文靠不住"})
                     continue
             elif nb is not None:
                 c["nbr"] = {str(k): v for k, v in nb.items()}
