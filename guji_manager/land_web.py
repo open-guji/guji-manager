@@ -1079,8 +1079,18 @@ def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}
     _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
     # 12-28：记下「中心库登记了哪些码位表」，之后 charnorm.required_norm 对不上就停（原先读不到＝悄悄逐字面比）
-    from .charnorm import NORM_MARKER
-    (data / NORM_MARKER).write_text(json.dumps({"expected": sorted(p for p in have if p.endswith("codepoints.yaml") or p.endswith("book_defaults.yaml"))}), encoding="utf-8")
+    from .charnorm import NORM_MARKER, group_ref_of
+    expected = sorted(p for p in have if p.endswith("codepoints.yaml") or p.endswith("book_defaults.yaml"))
+    bd = data / "config" / "book_defaults.yaml"
+    gref = group_ref_of(bd.read_text(encoding="utf-8")) if bd.is_file() else None
+    if gref:    # 配置组的码位表（优先级最低一层，cv 读；12-28 起 charnorm 也读）：把组版本文件放进骨架，并列入「该有」
+        rows = q(db, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", [f"group-{gref[0]}", f"config/group/v{gref[1]}.yaml"])
+        if rows:
+            gp = data / "config" / "group" / f"v{gref[1]}.yaml"
+            gp.parent.mkdir(parents=True, exist_ok=True)
+            gp.write_text(rows[0]["raw"], encoding="utf-8")
+            expected.append(f"config/group/v{gref[1]}.yaml")
+    (data / NORM_MARKER).write_text(json.dumps({"expected": sorted(expected)}), encoding="utf-8")
     return data
 
 

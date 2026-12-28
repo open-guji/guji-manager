@@ -1,1 +1,2 @@
 - GUJI-906：新增 `guji config norm-check`（ops/norm_consistency）：归一键在工作区 config/codepoints.yaml／book_defaults／册 yaml 与 book-text scripts/codepoints.json 之间的一致性检查，以工作区为准；新增不一致或登记（tools/dianjiao/canon_hold/归一键不一致已知.tsv，带负责人、到期日）过期即红。首次盘点 9 本书 139 行已登记（PATCH）。
+- GUJI-906：manager 读本书归一表（charnorm.codepoints_of／codepoints_strict／required_norm）补读配置组层，与 cv 同序同层（组＜config/codepoints.yaml＜book_defaults＜册 yaml），两个读口共用一个读法；land-web 骨架把组版本文件放进数据目录并列入「该有」。原先写入路径丢了 wenyuange@27 的 別→别（宋书、晋书）。读两本用组 v27 的书和三本不变的书干跑：只多 別→别 一条，书文现字不改（PATCH）。
