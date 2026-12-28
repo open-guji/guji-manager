@@ -334,7 +334,7 @@ def _ghost_pages_of(tsv: str | None):
         return None
 
 
-def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None) -> list[dict]:
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None, dump: Path | None = None) -> list[dict]:
     """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
     缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
     人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
@@ -374,7 +374,10 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
         dc = DecisionsClient()
         nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS)
                   if G.RV.human_like(r)}
-        aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
+        aiv = {}
+        for r in sorted(G._pull(dc, wsid, "ai"), key=lambda x: str(x.get("ts"))):
+            if r.get("value"):
+                aiv[(G._vol_of(r.get("book"), bk.names), int(r["u"]))] = r["value"]
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
         try:
             from guji_manager import land_stop            # 停落名单（页、u、换图待核、几何），同 GM4 的读法
@@ -419,6 +422,13 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
         miss = {v: x for v, x in miss.items() if x}
         cls = {"ai_has": sum(1 for v, us in miss.items() for u in us if (v, u) in aiv), "ai_none": 0, "other": 0}
         cls["ai_none"] = sum(len(x) for x in miss.values()) - cls["ai_has"]
+    if dump is not None:       # 逐格清单（交书线开卡前去重用）：类、册、u、格号、AI 现行字
+        Path(dump).mkdir(parents=True, exist_ok=True)
+        with open(Path(dump) / f"{ws}.tsv", "w", encoding="utf-8") as f:
+            f.write("类\t册\tu\t格号\tAI现行字\n")
+            for v, us in sorted(miss.items()):
+                for u in us:
+                    f.write(f"{'AI有字' if (v, u) in aiv else 'AI没字'}\t{v}\t{u}\t{addrs.get((v, u))}\t{aiv.get((v, u), '')}\n")
     n = sum(len(x) for x in miss.values())
     cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
     new, base = 0, False
