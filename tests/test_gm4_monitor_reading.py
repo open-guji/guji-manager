@@ -135,3 +135,25 @@ def test_text_vs_latest_open_card_is_not_missed_landing(monkeypatch, capsys):
         _CARDS[:] = []
     row = [r for r in _out(capsys) if r["tag"].endswith("TEXT_VS_LATEST_HUMAN_CELLS")][0]
     assert row["value"] == 1 and row["detail"]["on_open_card_cells"] == 1
+
+
+def test_write_registry_gate_reports_zero_and_nonzero(monkeypatch, capsys):
+    m = _load()
+    m.OUT.clear() if hasattr(m, "OUT") else None
+
+    def fake(sql):
+        if "FROM changes" in sql:
+            return [{"n": 2}]
+        if "JOIN" not in sql and "FROM books" in sql:
+            return [{"n": 1365}]
+        return [{"ws": "w1", "n": 3}]
+    monkeypatch.setattr(m, "q", fake)
+    m.write_registry_gate()
+    out = _out(capsys)
+    byt = {o["tag"]: o for o in out}
+    assert any("CHANGES_WS_NULL" in t and o["value"] == 2 for t, o in byt.items())
+    assert any("BOOKS_UNREGISTERED" in t and o["value"] == 3 for t, o in byt.items())
+    monkeypatch.setattr(m, "q", lambda sql: [{"n": 0}] if "FROM changes" in sql or "count(*)" in sql and "JOIN" not in sql else [])
+    m.write_registry_gate()
+    out = _out(capsys)
+    assert any("BOOKS_UNREGISTERED" in o["tag"] and o["value"] == 0 for o in out)

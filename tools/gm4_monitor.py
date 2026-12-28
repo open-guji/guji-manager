@@ -36,6 +36,8 @@ TAGS = {
     "pending_open_without_u": ("GM4B", "OPEN_WITHOUT_U"),
     "reopen_on_human_cells": ("GM4B", "REOPEN_ON_HUMAN_CELLS"),
     "reopen_blocked": ("GM4B", "REOPEN_BLOCKED"),
+    "changes_ws_null": ("GM2W", "CHANGES_WS_NULL"),
+    "books_unregistered": ("GM2W", "BOOKS_UNREGISTERED"),
     "consumed_but_differs": ("GM4L", "CONSUMED_BUT_DIFFERS_CELLS"),
     "blank_held": ("GM4L", "BLANK_HELD_NO_CARD"),
     "blank_ghost": ("GM4L", "BLANK_GHOST_NO_CARD"),
@@ -730,6 +732,30 @@ def reopen_blocked(max_age_h=36):
         emit("reopen_blocked", None, "cells", dim={"ws": "ALL", "why": "progress_metric 里还没有 reopen_blocked 行（GM2 的写入未上线或对账未真跑）"})
 
 
+#: 写库登记闸每日检查（CV0 12-28，guji-workspace-data doc/写库登记闸与每日检查.md；GM2 接入）。应为 0，不为 0 就报。
+#: ① ws 为空的变更行：脉经 12-27 留的 37 行在 rev≤3760508，从 3760508 之后数，走 changes_ws_rev 索引；
+#: ② books 行 row_sha 与 source_files 登记 sha256 对不上的文件数：整表读 books（约 1.4 千行）加按主键对 source_files 约同数的行，不扫大表。
+CHANGES_WS_NULL_AFTER_REV = 3760508
+
+
+def write_registry_gate():
+    try:
+        n1 = q(f"SELECT count(*) AS n FROM changes WHERE ws IS NULL AND rev > {CHANGES_WS_NULL_AFTER_REV}")[0]["n"]
+        emit("changes_ws_null", n1, "rows", dim={"ws": "ALL", "after_rev": CHANGES_WS_NULL_AFTER_REV}, n=20, warn=1, alarm=1)
+    except Exception as e:  # noqa: BLE001
+        emit("changes_ws_null", None, "rows", dim={"ws": "ALL", "why": f"读不到：{str(e)[:80]}"})
+    try:
+        total = q("SELECT count(*) AS n FROM books")[0]["n"]
+        bad = q("SELECT b.ws AS ws, count(*) AS n FROM books b LEFT JOIN source_files s ON s.ws = b.ws AND s.src_path = b.src_path "
+                "WHERE s.sha256 IS NOT b.row_sha GROUP BY b.ws")
+        if not bad:
+            emit("books_unregistered", 0, "files", dim={"ws": "ALL"}, n=total, warn=1, alarm=1)
+        for r in bad:
+            emit("books_unregistered", r["n"], "files", dim={"ws": r["ws"]}, n=total, warn=1, alarm=1)
+    except Exception as e:  # noqa: BLE001
+        emit("books_unregistered", None, "files", dim={"ws": "ALL", "why": f"读不到：{str(e)[:80]}"})
+
+
 BLANK_DUMP = None   # 列表＝逐格记下（ws,册,u,格号,类别）：卡／幽灵页／停落／主数；给对数用，缺省不记
 
 
@@ -916,6 +942,7 @@ def main():
     ai_basis_remaining(); human_origin_remaining(); board_vs_live(); open_no_u(); reopen_on_human_cells(); reopen_blocked(); ghost_reopen_cards(); closed_without_decision(); recompute_health(); bench_stale()
     # 只在带 --daily 的那一趟（每日 11:07Z 全量档）跑；不靠标记文件——云端／Actions 每次新容器，标记留不下来（GM4 12-23）
     if a.daily:
+        write_registry_gate()
         void_human_exemplars()
     unlanded(a.since, a.book_text)
     if a.daily:
