@@ -390,3 +390,69 @@ def test_u3_no_live_cell_report_withdraw_and_missing_vol_guard(monkeypatch, tmp_
     _write_char_json(bt, tid, "098", [])
     live, sha = S.load_live_cell_index(bt, tid, "098")
     assert live is None and sha is None
+
+
+def test_u3_stale_cell_addr_not_withdrawn_real_qtw_case(monkeypatch, tmp_path):
+    """U13 实测护栏：QTW 067:158:1:13 (u=31109) 仍在 live book-text 158:1:13a (六)，
+    必须归类为 stale_cell_addr（附 live_cell/live_u），绝不计入 no_live_cell 误撤！"""
+    monkeypatch.setattr(S, "_pack_gate_why", lambda *a, **k: None)
+    tid = "tbk0000067"
+    bt = tmp_path / "bt"
+    ws = tmp_path / "ws"
+    f = bt / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default" / "067.char.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "pack_sha256": "sha_qtw_067",
+        "pages": [{
+            "columns": [{
+                "cells": [
+                    {"a": "158:1:13a", "c": "六", "u": 31109},
+                    {"a": "158:1:14", "c": "甲", "u": 31110},
+                ]
+            }]
+        }],
+    }
+    f.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+    st = _store(ws, tid, "067")
+    stale_item = st.add("158:1:13", {"pending_reason": "hard_pair"}, by="t", src="pipeline", u=31109)
+    relocated = st.add("158:9:9", {"pending_reason": "hard_pair"}, by="t", src="pipeline", u=31110)
+    truly_dead = st.add("158:9:99", {"pending_reason": "hard_pair"}, by="t", src="pipeline", u=99999)
+    st.save()
+
+    rep = S.sync_workspace(_Conn([]), "qtw", ws, apply=False, withdraw_no_live_cell=True, book_text_root=bt)
+    nlc = rep["no_live_cell"]
+    assert nlc["found"] == 1
+    assert nlc["withdrawn"] == 1
+    stale_by_id = {x["id"]: x for x in nlc["stale_cell_addr"]}
+    assert set(stale_by_id) == {stale_item["id"], relocated["id"]}
+
+    assert stale_by_id[stale_item["id"]]["live_cell"] == "158:1:13a"
+    assert stale_by_id[stale_item["id"]]["live_u"] == 31109
+    assert stale_by_id[stale_item["id"]]["match_kind"] == "u+suffix"
+
+    assert stale_by_id[relocated["id"]]["live_cell"] == "158:1:14"
+    assert stale_by_id[relocated["id"]]["live_u"] == 31110
+    assert stale_by_id[relocated["id"]]["match_kind"] == "u"
+
+    # 仅按后缀匹配（无 u 的旧卡）也归为 stale_cell_addr，不误撤
+    det_suffix = S.detect_no_live_cells(
+        [{"id": "pi_suf", "cell": "158:1:13", "u": None, "state": "open", "doc": {}}],
+        {"158:1:13a", "158:1:14"},
+        vol="067",
+        pack_sha="sha_qtw_067",
+        live_u_to_cell={31109: "158:1:13a", 31110: "158:1:14"},
+        live_cell_to_u={"158:1:13a": 31109, "158:1:14": 31110},
+    )
+    assert det_suffix["no_live_cell"] == []
+    assert det_suffix["stale_cell_addr"][0]["live_cell"] == "158:1:13a"
+    assert det_suffix["stale_cell_addr"][0]["live_u"] == 31109
+    assert det_suffix["stale_cell_addr"][0]["match_kind"] == "suffix"
+
+    s_after = P.ItemStore.open(ws, tid, "067")
+    assert s_after.items[stale_item["id"]]["state"] == "open"
+    assert s_after.items[relocated["id"]]["state"] == "open"
+    assert s_after.items[truly_dead["id"]]["state"] == "withdrawn"
+    assert s_after.items[truly_dead["id"]]["withdraw_reason"] == "no_live_cell"
+    assert s_after.items[truly_dead["id"]]["pack_sha"] == "sha_qtw_067"
+

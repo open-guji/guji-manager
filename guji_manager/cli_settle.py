@@ -154,8 +154,10 @@ def cmd_pending_settle(a) -> int:
             nlc = r.get("no_live_cell")
             nlc_msg = ""
             if nlc is not None:
+                n_stale = len(nlc.get("stale_cell_addr") or [])
                 nlc_msg = (
                     f"；no_live_cell 发现 {nlc['found']}、已撤下 {nlc['withdrawn']}"
+                    + (f"、stale_cell_addr（活 u/a/b 后缀，未撤）{n_stale}" if n_stale else "")
                     + (f"（缺失/空册跳过 {len(nlc['skipped_vols'])} 册：{'、'.join(nlc['skipped_vols'][:10])}）" if nlc["skipped_vols"] else "")
                 )
             print(f"{r['ws']}：条目文件 {r['files']}，开着 {r['open']}，"

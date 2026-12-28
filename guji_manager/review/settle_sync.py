@@ -1133,11 +1133,13 @@ def run_source() -> str:
 CLOSE_RULE_REFUSAL = "✗ 对账真关（--apply）已拒绝：新关卡规则未上（0.8.208 才放开）。旧规则会拿任何落定事件关卡，12-28 误关过 230 多张。只演练（不加 --apply）照常。"
 
 
-def load_live_cell_index(book_text_root: str | Path | None, text_id: str, vol: str) -> tuple[set[str] | None, str | None]:
-    """读取 live book-text 该册的格键集合与 `pack_sha` 审计值。
-    安全守卫：书文根未设、册文件缺失/损坏、或格集合为空时返回 ``(None, None)``，调用方绝不据此撤卡或删卡。"""
+def load_live_cell_maps(
+    book_text_root: str | Path | None, text_id: str, vol: str
+) -> tuple[set[str] | None, dict[int, str], dict[str, int | None], str | None]:
+    """读取 live book-text 该册的格键集合、`u -> cell`、`cell -> u` 映射与 `pack_sha` 审计值。
+    安全守卫：书文根未设、册文件缺失/损坏、或格集合为空时返回 ``(None, {}, {}, None)``。"""
     if not book_text_root or not text_id or not vol:
-        return None, None
+        return None, {}, {}, None
     import hashlib
     root = Path(book_text_root)
     vol_s = str(vol)
@@ -1149,24 +1151,40 @@ def load_live_cell_index(book_text_root: str | Path | None, text_id: str, vol: s
     vdir = root / "Book" / text_id[-3] / text_id[-2] / text_id[-1] / text_id / "default"
     target = next((vdir / f"{nm}.char.json" for nm in candidates if (vdir / f"{nm}.char.json").is_file()), None)
     if target is None:
-        return None, None
+        return None, {}, {}, None
     try:
         raw = target.read_bytes()
         data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
-        return None, None
+        return None, {}, {}, None
     if not isinstance(data, dict):
-        return None, None
+        return None, {}, {}, None
     live: set[str] = set()
+    u_to_cell: dict[int, str] = {}
+    cell_to_u: dict[str, int | None] = {}
     for pg in data.get("pages") or []:
         for col in pg.get("columns") or []:
             for c in col.get("cells") or []:
                 a = c.get("a")
-                if a:
-                    live.add(P.norm_cell(str(a)))
+                if not a:
+                    continue
+                norm_a = P.norm_cell(str(a))
+                live.add(norm_a)
+                u_val = c.get("u")
+                u_int = int(u_val) if isinstance(u_val, int) and not isinstance(u_val, bool) else None
+                cell_to_u[norm_a] = u_int
+                if u_int is not None:
+                    u_to_cell[u_int] = norm_a
     if not live:
-        return None, None
+        return None, {}, {}, None
     pack_sha = str(data.get("pack_sha256") or data.get("pack_sha") or hashlib.sha256(raw).hexdigest())
+    return live, u_to_cell, cell_to_u, pack_sha
+
+
+def load_live_cell_index(book_text_root: str | Path | None, text_id: str, vol: str) -> tuple[set[str] | None, str | None]:
+    """读取 live book-text 该册的格键集合与 `pack_sha` 审计值。
+    安全守卫：书文根未设、册文件缺失/损坏、或格集合为空时返回 ``(None, None)``，调用方绝不据此撤卡或删卡。"""
+    live, _u_to_cell, _cell_to_u, pack_sha = load_live_cell_maps(book_text_root, text_id, vol)
     return live, pack_sha
 
 
@@ -1181,10 +1199,20 @@ def is_pending_split_placeholder(item: dict) -> bool:
     )
 
 
-def detect_no_live_cells(items: Iterable[dict], live_cells: set[str] | None, *, vol: str = "",
-                         pack_sha: str | None = None) -> dict:
+def detect_no_live_cells(
+    items: Iterable[dict],
+    live_cells: set[str] | None,
+    *,
+    vol: str = "",
+    pack_sha: str | None = None,
+    live_u_to_cell: dict[int, str] | None = None,
+    live_cell_to_u: dict[str, int | None] | None = None,
+) -> dict:
     """检测 `open` 条目中格号已不在 live book-text 里的条目（排除待拆占位）。
-    安全守卫：`live_cells` 为 None 或空集合时跳过检查，返回 `skipped=True`。"""
+    安全守卫：
+    - `live_cells` 为 None 或空集合时跳过检查，返回 `skipped=True`；
+    - 格号缺失但该条 `u` 仍在 live 册中，或 `cell + 'a'` / `cell + 'b'` 仍存活时（如夹注拆分后卡片仍挂旧的无后缀地址），
+      归类为 `stale_cell_addr`（附 `live_cell` 与 `live_u`），**绝不**计入 `no_live_cell` 自动撤下。"""
     if not live_cells:
         return {
             "vol": vol,
@@ -1192,29 +1220,59 @@ def detect_no_live_cells(items: Iterable[dict], live_cells: set[str] | None, *, 
             "reason": "live_vol_missing_or_empty",
             "live_cell_count": 0,
             "no_live_cell": [],
+            "stale_cell_addr": [],
             "pack_sha": pack_sha,
         }
+    u_map = live_u_to_cell or {}
+    c_map = live_cell_to_u or {}
     found: list[dict] = []
+    stale: list[dict] = []
     for it in items:
         if it.get("state") != "open":
             continue
         if is_pending_split_placeholder(it):
             continue
         cell = P.norm_cell(it.get("cell") or "")
-        if not cell or cell not in live_cells:
-            found.append({
+        if cell and cell in live_cells:
+            continue
+        item_u = it.get("u")
+        item_u_int = int(item_u) if isinstance(item_u, int) and not isinstance(item_u, bool) else None
+        u_live_cell = u_map.get(item_u_int) if item_u_int is not None else None
+        suffix_hits = (
+            [cand for cand in (f"{cell}a", f"{cell}b") if cand in live_cells]
+            if cell and not cell.endswith(("a", "b"))
+            else []
+        )
+        if u_live_cell is not None or suffix_hits:
+            live_cell = u_live_cell if u_live_cell is not None else suffix_hits[0]
+            live_u = item_u_int if u_live_cell is not None else c_map.get(live_cell)
+            match_kind = "u+suffix" if (u_live_cell is not None and live_cell in suffix_hits) else ("u" if u_live_cell is not None else "suffix")
+            stale.append({
                 "id": it["id"],
                 "cell": cell,
-                "u": it.get("u"),
+                "u": item_u,
                 "vol": vol,
+                "live_cell": live_cell,
+                "live_u": live_u,
+                "match_kind": match_kind,
                 "pending_reason": (it.get("doc") or {}).get("pending_reason"),
                 "pack_sha": pack_sha,
             })
+            continue
+        found.append({
+            "id": it["id"],
+            "cell": cell,
+            "u": item_u,
+            "vol": vol,
+            "pending_reason": (it.get("doc") or {}).get("pending_reason"),
+            "pack_sha": pack_sha,
+        })
     return {
         "vol": vol,
         "skipped": False,
         "live_cell_count": len(live_cells),
         "no_live_cell": found,
+        "stale_cell_addr": stale,
         "pack_sha": pack_sha,
     }
 
@@ -1294,7 +1352,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
     res = {"files": len(stores), "skipped_dirs": skipped, "open": 0, "resolved": 0, "recheck_resolved": 0, "recheck_kept": 0, "recheck_ai_held": 0, "no_ballot_kept": 0,
            "kept_seg_fix": 0, "kept_unrec": 0, "kept_damaged": 0, "noted": 0, "rows": []}
     if report_no_live_cell or withdraw_no_live_cell:
-        res["no_live_cell"] = {"reports": [], "found": 0, "withdrawn": 0, "skipped_vols": []}
+        res["no_live_cell"] = {"reports": [], "found": 0, "withdrawn": 0, "stale_cell_addr": [], "skipped_vols": []}
     for s, hist, chapter in stores:
         if only_vols is not None and chapter.lstrip("0") not in {v.lstrip("0") for v in only_vols}:
             continue
@@ -1302,13 +1360,18 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                  and (only_cells is None or str(r.get("cell")) in only_cells)]
         res["open"] += len(opens)
         if report_no_live_cell or withdraw_no_live_cell:
-            live_cells, pack_sha = load_live_cell_index(bt_root, s.text_id, chapter)
-            nlc = detect_no_live_cells(opens, live_cells, vol=chapter, pack_sha=pack_sha)
+            live_cells, live_u_to_cell, live_cell_to_u, pack_sha = load_live_cell_maps(bt_root, s.text_id, chapter)
+            nlc = detect_no_live_cells(
+                opens, live_cells, vol=chapter, pack_sha=pack_sha,
+                live_u_to_cell=live_u_to_cell, live_cell_to_u=live_cell_to_u,
+            )
             res["no_live_cell"]["reports"].append(nlc)
             if nlc["skipped"]:
                 res["no_live_cell"]["skipped_vols"].append(chapter)
             else:
                 res["no_live_cell"]["found"] += len(nlc["no_live_cell"])
+                if nlc.get("stale_cell_addr"):
+                    res["no_live_cell"]["stale_cell_addr"].extend(nlc["stale_cell_addr"])
                 if withdraw_no_live_cell and nlc["no_live_cell"]:
                     wd = withdraw_no_live_cells(s, nlc, by=by, apply=True)
                     res["no_live_cell"]["withdrawn"] += len(wd)

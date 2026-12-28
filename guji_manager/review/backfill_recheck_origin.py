@@ -126,8 +126,10 @@ def apply_file(path: Path, plan: dict, *, by: str = BY) -> int:
     return written
 
 
-def backfill(target: Path, *, apply: bool = False, include_all: bool = False, by: str = BY) -> dict:
-    """扫描目录或单文件；`apply=False` 为默认干跑。"""
+def backfill(target: Path, *, apply: bool = False, dry_run: bool | None = None,
+             include_all: bool = False, by: str = BY) -> dict:
+    """扫描目录或单文件；缺省干跑（`dry_run=True` 或未传 `apply=True`）。"""
+    effective_apply = (not dry_run) if dry_run is not None else bool(apply)
     files = _iter_item_files(Path(target))
     reports = []
     total_scanned = total_planned = total_applied = 0
@@ -137,7 +139,7 @@ def backfill(target: Path, *, apply: bool = False, include_all: bool = False, by
         total_scanned += rep["scanned"]
         total_planned += rep["planned"]
         totals_origin.update(rep["origin_counts"])
-        if apply and rep["planned"]:
+        if effective_apply and rep["planned"]:
             rep["applied"] = apply_file(f, rep, by=by)
             total_applied += rep["applied"]
         else:
@@ -145,7 +147,8 @@ def backfill(target: Path, *, apply: bool = False, include_all: bool = False, by
         reports.append(rep)
     return {
         "target": str(target),
-        "apply": apply,
+        "apply": effective_apply,
+        "dry_run": not effective_apply,
         "files": len(files),
         "scanned": total_scanned,
         "planned": total_planned,
@@ -159,17 +162,18 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="U1：回填历史复审条目的 pending_reason 与 recheck_origin（默认干跑）")
     ap.add_argument("target", help="工作区数据目录或单个 .items.jsonl 文件路径")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", default=True, help="只统计不写盘（默认）")
+    mode.add_argument("--dry-run", action="store_true", help="只统计不写盘（默认）")
     mode.add_argument("--apply", action="store_true", help="追加新版本行写入文件")
     ap.add_argument("--include-all", action="store_true", help="同时检查非 open 状态的复审条目")
     ap.add_argument("--by", default=BY, help="写入版本的 by 字段")
     ap.add_argument("--json", action="store_true", help="输出 JSON 报告")
     a = ap.parse_args(argv)
-    res = backfill(Path(a.target), apply=bool(a.apply), include_all=bool(a.include_all), by=a.by)
+    dry_run = bool(a.dry_run or not a.apply)
+    res = backfill(Path(a.target), apply=not dry_run, dry_run=dry_run, include_all=bool(a.include_all), by=a.by)
     if a.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
-        act = "已写入" if a.apply else "待回填（干跑）"
+        act = "待回填（干跑）" if dry_run else "已写入"
         print(f"文件 {res['files']}，复审条目 {res['scanned']}，{act} {res['planned']}（实写 {res['applied']}）")
         if res["origin_counts"]:
             print("recheck_origin 分布：" + "、".join(f"{k}={v}" for k, v in sorted(res["origin_counts"].items())))
