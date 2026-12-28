@@ -900,9 +900,11 @@ def registration_gaps(conn, scans: list[ScanResult], only_paths: set[str] | None
 def import_scans(conn, scans: list[ScanResult], *, label: str, dry_run: bool = False,
                  only_paths: set[str] | None = None, **kw) -> ImportReport:
     """``_import_scans`` ＋ 推完核登记：文件登记没跟上就再导一次补齐（差分幂等），仍不齐就报错，不留「行新、登记旧」。
-    ``GUJI_PUSH_REGCHECK=0`` 关闭。"""
+    开关 GUJI_PUSH_REGCHECK 12-28 已删（设了报错）。"""
+    from ..retired_env import reject as _reject_env
+    _reject_env("GUJI_PUSH_REGCHECK", "不用设：推库后核登记恒开")
     rep = _import_scans(conn, scans, label=label, dry_run=dry_run, only_paths=only_paths, **kw)
-    if dry_run or os.environ.get("GUJI_PUSH_REGCHECK") == "0":
+    if dry_run:
         return rep
     try:
         gaps = registration_gaps(conn, scans, only_paths)
