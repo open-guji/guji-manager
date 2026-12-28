@@ -46,7 +46,6 @@ def known_pages_with_text(known: set[str], book_text: str | None = None) -> set[
     root = book_text or os.environ.get("GUJI_BOOK_TEXT")
     if not root:
         return set()
-    from ..online_lists import book_text_dir
     out: set[str] = set()
     by_vol: dict[tuple[str, str], set[int]] = {}
     for k in known:
@@ -55,7 +54,7 @@ def known_pages_with_text(known: set[str], book_text: str | None = None) -> set[
         if b and v and pg.isdigit():
             by_vol.setdefault((b, v), set()).add(int(pg))
     for (b, v), pages in by_vol.items():
-        f = Path(book_text_dir(str(root), b)) / "default" / f"{v}.char.json"
+        f = Path(root) / "Book" / b[-3] / b[-2] / b[-1] / b / "default" / f"{v}.char.json"
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
