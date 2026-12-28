@@ -4130,9 +4130,21 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
+        # 预告（12-28 SJ：三道闸一次只报一道，要跑好几遍）：真推前还有一道「有字→□ 且没开着的卡」，在这里一并列出，不用等前面都过了才看到
+        _hint = ""
+        try:
+            from ..ops import blank_regress as _BRp
+            _nf = vdir / f"{ch}.char.json"
+            if ws and _nf.is_file() and old_char:
+                _rows = _BRp.preview(ws, str(ch), old_char, json.loads(_nf.read_text(encoding="utf-8")))
+                if _rows:
+                    _hint = (f"（预告：以上都放行后，推之前还会被「有字→□ 且没开着的卡」拦 {len(_rows)} 格 u："
+                             + "、".join(str(x["u"]) for x in _rows[:12]) + "；先在这些 u 开待审卡再换，不用放行）")
+        except Exception:  # noqa: BLE001
+            pass
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
-        return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+        return {"status": "guard-stop", "why": "；".join(r["problems"]) + _hint, **r}
     if merge:
         _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [], scope_pages=set(fill_pages) if fill_pages else None)
         if _rg:
