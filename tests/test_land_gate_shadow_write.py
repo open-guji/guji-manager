@@ -32,3 +32,18 @@ def test_emit_run_writes_one_unique_row_per_run_and_survives_sink_failure(tmp_pa
         assert (tmp_path / "land_gate_unsynced.jsonl").exists()
     finally:
         G.set_sink(None)
+
+
+def test_changed_u_count_and_truncation_flag():
+    from guji_manager import land_gate as G
+    mk = lambda cs: {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": f"1:1:{i}", "c": c, "u": i} for i, c in enumerate(cs, 1)]}]}]}
+    assert G.changed_u_count(mk("甲乙□"), mk("甲丙丁")) == 1       # 乙→丙算，□→丁不算
+    got = []
+    G.set_sink(lambda r: got.append(r))
+    try:
+        big = [{"gate": "x", "level": "stop", "reason_code": "r", "cells": [f"1:1:{i}" for i in range(300)]}]
+        G.emit_run("b", "01", "swap", {"ts": "2026-12-28T00:00:00Z"}, big, changed=3)
+        d = json.loads(got[0][9])
+        assert d["changed_cells"] == 3 and d["checks"][0]["n"] == 300 and d["checks"][0]["truncated"] is True and len(d["checks"][0]["cells"]) == 200
+    finally:
+        G.set_sink(None)
