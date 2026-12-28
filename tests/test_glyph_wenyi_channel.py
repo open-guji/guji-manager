@@ -176,3 +176,15 @@ def test_from_events_builds_cells_with_original_event_id():
              "extra": {"cand": "天夭", "machine": "天", "ref": "天"}}]
     cells, miss = cells_from_events("ws", {("2", 7), ("2", 8)}, rows_page=lambda ws, **k: (rows, 1, False))
     assert cells[0]["from_ev"] == "evt_old" and cells[0]["cand"] == "天夭" and len(miss) == 1
+
+
+def test_from_events_skips_voided_original_event():
+    """已作废（u_void）的原 AI 事件不当原事件；更早的未作废事件顶上，都作废就报找不到（GM4 12-27）。"""
+    from guji_manager.wenyi_from_events import cells_from_events
+    rows = [{"kind": "confirm", "u": 7, "value": "天", "cell_key": "02:1:1:1", "ts": "t1", "seq": 1, "id": "evt_a", "extra": {}},
+            {"kind": "confirm", "u": 7, "value": "夭", "cell_key": "02:1:1:1", "ts": "t2", "seq": 2, "id": "evt_b", "extra": {}}]
+    page = lambda ws, **k: (rows, 1, False)  # noqa: E731
+    cells, miss = cells_from_events("ws", {("2", 7)}, rows_page=page, voided=frozenset({"evt_b"}))
+    assert cells[0]["from_ev"] == "evt_a" and not miss
+    cells, miss = cells_from_events("ws", {("2", 7)}, rows_page=page, voided=frozenset({"evt_a", "evt_b"}))
+    assert not cells and len(miss) == 1
