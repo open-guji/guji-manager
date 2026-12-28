@@ -87,14 +87,6 @@ def unk_of(p: dict) -> str:
     return ""
 
 
-def is_unrec_web_vote(p: dict) -> bool:
-    """网页票「认不出」（channel=web_vote、v=unrec 或 figure＋空／默认描述「无法识别」）。用户 12-28：认不出不改字（CV0 12-24：看不清的票不算人裁无字），
-    收单（crop_exclude）不为它写排除名单、导出不把现字换成 □；留现字挂网站待审。人写的带具体部件描述的 unk、真的非字票（figure 无 unk）不在此列。"""
-    p = p or {}
-    return (p.get("channel") == "web_vote" and p.get("v") in FIGURE_VS and bool(unk_of(p))
-            and unk_of(p) == UNK_DEFAULT_DESC)
-
-
 def event_level(e) -> str | None:
     """先认 `payload.level`；没有的：只有 `HUMAN_MODEL_BATCHES` 的批次算 human，其余 None（2026-12-11 去兜底）。看图结论、文意裁定、模型判断来源的给 None。`e` 可以是 Event，也可以是事件 dict。"""
     g = e.get if isinstance(e, dict) else (lambda k, d=None: getattr(e, k, d))
