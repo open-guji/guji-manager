@@ -1,0 +1,1 @@
+- PATCH（12-28，GM2）：推库把外键父表（books、workspaces）的行和所在文件的登记（source_files）放进同一个事务组，要么全成要么全不成；演练报 `parent_paired`（配对组数、没配成的文件数）。**超过字节上限（约 590KB 的 yaml）或语句数估计超过 d1conn 单批语句上限一半的文件不配对，仍分开写，可能行新、登记旧，靠推完的登记核对和每日检查（gm4_monitor GM2W.BOOKS_UNREGISTERED）兜底；写库登记闸转硬拦后这类会被 Worker 拦下，推库当场报错。** 另：gm4_monitor 每日档加写库登记闸两条检查（changes.ws 空、books 与登记 sha 对不上）。
