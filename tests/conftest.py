@@ -358,3 +358,14 @@ def _consumers_no_stop_list(request, monkeypatch):
         return
     from guji_manager.feedback import consumers as _C
     monkeypatch.setattr(_C, "_held_by_stop", lambda e: None)
+
+
+import pytest as _pytest_bo
+
+
+@_pytest_bo.fixture(autouse=True)
+def _blank_ok_ledger_off(monkeypatch, request):
+    """允许变空表的台账校验（blank_ok.check_ledger）在别的测试里关掉，只在 tests/test_blank_ok_ledger.py 里真测（GM3 12-28）。"""
+    if "test_blank_ok_ledger" not in request.node.nodeid:
+        import guji_manager.blank_ok as _bo
+        monkeypatch.setattr(_bo, "check_ledger", lambda entries, table_path=None: None)
