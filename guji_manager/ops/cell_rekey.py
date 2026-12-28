@@ -203,12 +203,17 @@ def _hist(led) -> dict[str, list[tuple[int, list | None]]]:
 
 
 def _was_same_cell(hist, cur: dict, old_key: str, new_key: str):
-    """旧格在账里**某一行**用过的 u 里有一个等于新格现行的 u：同一个字格挪过去了。→ (u, 旧行框) 或 None（取最近的一行）。"""
+    """旧格在账里**某一行**用过的 u 里有一个等于新格现行的 u：同一个字格挪过去了。→ (u, 旧行框, 歧义) 或 None（取最近的一行）。
+    歧义＝旧格在账里先后被两个以上不同的 u 用过：字形库实例属于哪个 u 只靠键分不出（可能把一个字的刻例挂到另一个字上），
+    调用方要单列、不自动写；要放行只能由页清单点名且有框证明（见 build_offset_map allow_pages）。"""
     nu = cur.get(new_key)
     if nu is None:
         return None
-    hit = [e for e in hist.get(old_key, ()) if e[0] == int(nu)]
-    return (int(nu), hit[-1][1]) if hit else None
+    rows = hist.get(old_key, ())
+    hit = [e for e in rows if e[0] == int(nu)]
+    if not hit:
+        return None
+    return (int(nu), hit[-1][1], len({e[0] for e in rows}) > 1)
 
 
 def check_same_u(cm: CellMap, led) -> list[str]:
@@ -226,8 +231,13 @@ def check_same_u(cm: CellMap, led) -> list[str]:
             probs.append(f"{old}→{new}：账里查不到旧格用过的 u，不能确认是同一个字格")
         elif nu is None:
             probs.append(f"{old}→{new}：新格账里没有现行 u")
-        elif _was_same_cell(hist, cur, old, new) is None:
-            probs.append(f"{old}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[old][-3:])}，新格现行 u{nu}，不是同一个字格")
+        else:
+            hit = _was_same_cell(hist, cur, old, new)
+            if hit is None:
+                probs.append(f"{old}→{new}：旧格用过 u{'、u'.join(str(x[0]) for x in hist[old][-3:])}，新格现行 u{nu}，不是同一个字格")
+            elif hit[2]:
+                probs.append(f"{old}→{new}：【歧义】旧格先后被 u{'、u'.join(str(x[0]) for x in hist[old][-3:])} 用过，新格现行 u{nu}，"
+                             f"键分不出实例属于哪个 u，不自动改；要放行走页偏移表的 allow_pages＋框证明")
     return probs
 
 
@@ -259,7 +269,8 @@ def load_offset_table(path: str | Path, book: str) -> dict[int, int]:
     return out
 
 
-def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: float = 0.5, source: str = "") -> tuple[CellMap, dict[int, list[str]]]:
+def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: float = 0.5, source: str = "",
+                     allow_pages=()) -> tuple[CellMap, dict[int, list[str]]]:
     """按页列号偏移，把这些页上字形库里本册的每个格键（`keys`，不带 v2: 前缀的 `册:页:列:格[ab]`）改成「列+偏移」，
     逐格核同一个字格：账里旧格最后用的 u 必须等于新格现行 u，且旧、现两个框 IoU≥iou_min；读不出或对不上点名，
     **同一页只要有一格对不上整页都不写**（返回的 CellMap 里没有那一页）。→ (局部 CellMap, {页: [问题]})。"""
@@ -295,6 +306,9 @@ def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: flo
             probs.append(f"{key}→{new}：u{hit[0]} 同号但框对不上（IoU {_iou(hit[1], cur_box[new]):.2f}）")
         elif not hit[1] or new not in cur_box:
             probs.append(f"{key}→{new}：账里没记框，核不了")
+        elif hit[2] and pg not in set(allow_pages):
+            probs.append(f"{key}→{new}：【歧义】旧格先后被 u{'、u'.join(str(x[0]) for x in hist[key][-3:])} 用过，新格现行 u{nu}，"
+                         f"键分不出实例属于哪个 u；页清单点名放行（--allow-ambiguous-pages {pg}）才写，且已核到框 IoU≥{iou_min}")
         else:
             per_page.setdefault(pg, {})[key] = new
     bad = {pg: v for pg, v in bad.items() if v}
