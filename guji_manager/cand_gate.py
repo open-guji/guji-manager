@@ -374,11 +374,14 @@ class RefStreams:
 REF_SRC_OK = ("chars", None)          # 整理本字来源：chars（机器字与整理本对得上的格）才可作放行支持；coord／alt_coord 补来的只用来拦
 
 
-def _tier_cfg() -> dict:
+def _tier_cfg(strict: bool = False) -> dict:
+    """config/ref_coord_tier.json。读不出：缺省记未检并返回空；``strict=True`` 直接抛（用在「读不到会变松」的地方，调用方自己走保守分支，GUJI-903）。"""
     try:
         return json.loads((Path(__file__).parent / "config" / "ref_coord_tier.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         _unchecked("cand_gate.tier", "config/ref_coord_tier.json", e)
+        if strict:
+            raise
         return {}
 
 
@@ -798,7 +801,7 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
             from . import _cv
             p = Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json"
             doc = json.loads(p.read_text(encoding="utf-8"))
-            drop = set(_tier_cfg().get("keep_exempt_drop") or [])
+            drop = set(_tier_cfg(strict=True).get("keep_exempt_drop") or [])      # 读不到就整个走下面的 except：不豁免（更严）；缺省空表会让被撤的豁免复活（变松）
             for gid, g in (doc.get("groups") or {}).items():
                 if g.get("wenyi_kind") == "mixed" and g.get("layer", "global") == "global" and gid not in drop:
                     out.append((gid, frozenset(_fold(c) for c in g.get("chars") or [])))
@@ -806,7 +809,8 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
             for gid, g in (doc.get("groups") or {}).items():       # 书级混用字组（layer=book，如殿本士土）：只对 book 字段里的书生效
                 if g.get("wenyi_kind") == "mixed" and g.get("layer") == "book" and g.get("book") and gid not in drop:
                     bk.append((str(g["book"]), frozenset(_fold(c) for c in g.get("chars") or [])))
-        except Exception:  # noqa: BLE001
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError) as e:     # 读不到登记／撤豁免表＝不豁免（更严），记未检
+            _unchecked("cand_gate.mixed_groups", "wenyi 混用字组登记／ref_coord_tier", e)
             out, ov, bk = [], [], []
         try:                                          # 保底：旧版／缺文件的 cv 登记没有书级组时也不放（与 cv 取并集，只会更严）
             floor = json.loads((Path(__file__).parent / "config" / "book_mixed_floor.json").read_text(encoding="utf-8"))

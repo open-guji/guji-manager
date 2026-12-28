@@ -44,3 +44,24 @@ def test_jz_geo_rows_old_pack_without_char_decide_is_unchecked(tmp_path):
     u = Unchecked()
     assert SC.jz_geo_rows(["21"], None, tmp_path, unchecked=u) == []
     assert any("没有 char_decide" in m for _, _, m in u.items)
+
+
+def test_mixed_groups_tier_cfg_unreadable_means_no_exemption(monkeypatch, tmp_path):
+    """ref_coord_tier.json 读不出时，混用字组豁免不能靠「空撤销表」复活：整体不豁免（更严），并记未检。"""
+    from guji_manager import cand_gate as CG, unchecked as U
+    U.GLOBAL.items.clear()
+    monkeypatch.setattr(CG, "_MIXED_GROUPS", None)
+
+    def bad_tier(strict=False):
+        U.GLOBAL.note("cand_gate.tier", "x", "读不出")
+        if strict:
+            raise OSError("没有")
+        return {}
+    monkeypatch.setattr(CG, "_tier_cfg", bad_tier)
+    try:
+        got = CG.mixed_groups()
+    finally:
+        monkeypatch.setattr(CG, "_MIXED_GROUPS", None)
+    assert got == []                                   # 不豁免（更严）
+    assert any(c.startswith("cand_gate") for c, _, _ in U.GLOBAL.items)
+    U.GLOBAL.items.clear()
