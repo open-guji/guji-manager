@@ -68,6 +68,15 @@ def main(a) -> int:
     if rd and not rd[0][1].strip().lstrip("-").isdigit():
         rd = rd[1:]
     wanted = {(row[0].strip(), int(row[1])) for row in rd}
+    try:                                   # 作废表是本机文件，可能没刷新：打出它的最新修改时间，让人判断要不要先 decision pull（中心库的行是现读的，真删的取不到）
+        import datetime as _dt
+        from ._cv import feedback_root
+        _fs = list((Path(feedback_root()) / "lists" / "u_void").glob("*.jsonl"))
+        _m = max((f.stat().st_mtime for f in _fs), default=None)
+        print("作废表（本机 u_void）最新修改：" + (_dt.datetime.fromtimestamp(_m).strftime("%m-%d %H:%M") if _m else "无文件")
+              + "；撤销是真删时中心库已取不到那行，u_void 只管只追加作废行的老写法。")
+    except Exception:  # noqa: BLE001
+        pass
     cells, miss = cells_from_events(a.ws, wanted)
     Path(a.out).write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
     print(f"原事件 {len(cells)} 格 → {a.out}；找不到 {len(miss)} 格")
