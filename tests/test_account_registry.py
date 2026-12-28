@@ -50,10 +50,17 @@ def test_same_page_two_reasons_stays_blocked_until_all_released(tmp_path):
         A.load(reg)
 
 
-def test_committed_registry_matches_legacy_lists():
-    """登记表要和旧名单一致：别的线改了旧名单、没重生成登记表，这里报红。重生成：python -m guji_manager.account_registry"""
-    r = A.parity()
-    assert not (r["页_只在旧"] or r["页_只在新"] or r["u_只在旧"] or r["u_只在新"]), r
+def test_parity_reports_difference_on_fixed_sample(tmp_path):
+    """对账函数本身用固定样例测（不读仓里活的名单：书线一撤行，活名单与登记表短暂不一致不该让测试红）；活名单的对账用
+    ``python -m guji_manager.account_registry --parity``。"""
+    _w(tmp_path, "停落名单-页.tsv", ["书\tws\t册\t页\t原因", "汉书\t988g89tszv\t01\t5\t错位", "汉书\t988g89tszv\t01\t6\t错位"])
+    _w(tmp_path, "换图待核.tsv", ["书\tws\t册\t页\t原因"])
+    _w(tmp_path, "停落名单-u.tsv", ["书\tws\t册\t书文格\tu\t书文字\t账字"])
+    reg = tmp_path / "账校准登记表.tsv"
+    A.write(A.build_from_legacy(tmp_path), reg)
+    _w(tmp_path, "停落名单-页.tsv", ["书\tws\t册\t页\t原因", "汉书\t988g89tszv\t01\t5\t错位"])      # 旧名单撤了第 6 页，登记表没跟
+    r = A.parity(tmp_path, reg)
+    assert r["页_只在新"] == [("988g89tszv", "1", 6)] and not r["页_只在旧"]
 
 
 def test_holds_reads_mechanism_rows_per_book(tmp_path):

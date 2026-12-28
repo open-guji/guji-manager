@@ -359,17 +359,25 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts, COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
     else:
         batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
     out: dict[tuple, dict] = {}
+    from .account_registry import batch_holds
+    held = batch_holds("human_batch_hold", ws)         # 登记表机制 human_batch_hold：暂缓批（全唐文 user-authorized/AGY 647 行）不当人裁取字；事件不动，书文现字另由 char_freeze 冻结
     for sql, params in batches:
         for r in q(db, sql, params):
+            if held and r.get("batch") in held:
+                continue
             if r.get("level") == "reader" and anon_self_confirmed(r):          # 匿名号自己确认自己的票不算人裁（CV0 12-23）
                 continue
+            if r.get("reading"):        # 人裁带文意栏时取文意栏（混用字组：刻形「巳」文意「已」书文落「已」；12-28 殿本 30 格误按 shape 改回），唯一取法见 review.latest_human
+                from .review.latest_human import effective_value
+                r["raw_shape"] = r["shape"]
+                r["shape"] = effective_value(r["shape"], {"reading": r["reading"]})
             pre = str(r.get("k") or "").split(":", 1)[0] or str(r.get("book") or "")
             vol = (book_of_prefix(pre, names) if names else None) or pre
             key = (vol, int(r["u"]))
@@ -553,6 +561,8 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        if v["_cf_level"] == "ai":
+            p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
         from . import prov as _prov
         p["prov"] = _prov.build_prov([_prov.src("unknown", v["char"], indep=False, backfill=True)], by="model", blind=None, view="none")   # 点名落字：事后点名，不是判定当时的记录（GM3 12-27）
         if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
@@ -1724,7 +1734,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
                                             machine=pack_machine_char(ws, _vn, _ak, _au),
                                             basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
-                                            basis_note=_pjd.get("basis"), landed_only=bool(_pjd.get("landed_only")),
+                                            basis_note=(_pjd.get("basis_note") or _pjd.get("basis")), landed_only=bool(_pjd.get("landed_only")),
                                             ow_ev=_pjd,
                                             cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
@@ -2539,6 +2549,9 @@ def run_revert(text_id: str, cells: list[dict], *, apply: bool = False, root: Pa
         (e,) = cell_event_rows([v], ts, None)
         e["id"] = "evt_rv_" + hashlib.sha256(json.dumps([vol, c["u"], c["cur"], c["old"], c["prov"]], ensure_ascii=False).encode()).hexdigest()[:20]
         e["payload"]["channel"] = "revert"
+        e["payload"]["basis"] = "revert"           # 撤回事件的 basis 登记代码（config/ai_basis.json）：带被撤事件号与理由（GM3 12-28）
+        e["payload"]["revert_of"] = [x["id"] for x in landing]
+        e["payload"]["revert_reason"] = str(c["why"])
         e["payload"]["note"] = f"撤回 {','.join(x['id'] for x in landing)[:200]}：{c['why']}；出处 {c['prov']}"
         evs.append(e)
     sub = decisions_sync.submit_events(ws, evs, by="land-web")

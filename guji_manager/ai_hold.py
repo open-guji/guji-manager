@@ -1115,6 +1115,12 @@ def backing_verdict(cls: str, new: str, cur: str | None, ref: str | None, mach: 
 
 def pack_candidates(ws: str, book: str, key: str | None, u=None, n: int = 4) -> list[str] | None:
     """现行产物包里该格机器候选的前 n 个字（glyph_match）；读不到＝None。补依据命令用它看候选里有没有登记异体／通假对字。"""
+    sc = pack_candidate_scores(ws, book, key, u, n)
+    return None if sc is None else list(sc)
+
+
+def pack_candidate_scores(ws: str, book: str, key: str | None, u=None, n: int = 4) -> dict[str, float] | None:
+    """同 pack_candidates，带分数：{字: 分数}（按分数从高到低）；读不到＝None。候选异体「有没有竞争」要看分差（ai_basis.relevant_cands），事件载荷 cand_scores 用它写。"""
     try:
         pc = _pack_cell(ws, book, key, u)
         if not pc:
@@ -1125,11 +1131,12 @@ def pack_candidates(ws: str, book: str, key: str | None, u=None, n: int = 4) -> 
         pg = int(cid.split(":")[1])
         ci = _json.loads((d / "glyph_match" / f"p{pg:04d}.json").read_text(encoding="utf-8"))["glyph_match"]
         gm = {c["id"]: c for col in pick_columns(ci, page_alt_cols(d, pg)) for c in col.get("chars", [])}
-        out = []
+        out: dict[str, float] = {}
         for x in ((gm.get(cid) or {}).get("candidates") or [])[:n]:
             ch = x.get("char") if isinstance(x, dict) else x[0]
-            if isinstance(ch, str) and len(ch) == 1:
-                out.append(ch)
+            sc = x.get("score") if isinstance(x, dict) else (x[1] if len(x) > 1 else None)
+            if isinstance(ch, str) and len(ch) == 1 and ch not in out:
+                out[ch] = float(sc) if isinstance(sc, (int, float)) else 0.0
         return out
     except Exception:  # noqa: BLE001
         return None

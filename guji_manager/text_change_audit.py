@@ -5,6 +5,7 @@ book-text 里**改了字**的提交（同一 u 前后两个字不同、不算新
 只读：不写库、不写书文。接口是纯函数 ``scan``（可测），命令行见 ``guji decision text-audit``。"""
 from __future__ import annotations
 
+from .review.latest_human import effective_value
 import collections
 import datetime as dt
 import json
@@ -78,7 +79,7 @@ def scan(repo, since: str, rows_for, same_for, ref: str = "origin/dev") -> dict:
                     continue
                 stat[kind]["checked"] += 1
                 same = same_for(ws, vol)
-                if not any(same(r.get("value") or "", c) for r in by_u.get(u, [])):
+                if not any(same(effective_value(r.get("value") or "", r.get("extra")), c) for r in by_u.get(u, [])):
                     stat[kind]["no_ruling"] += 1
                     bad.append({"kind": kind, "ws": ws, "vol": vol, "u": u, "old": o, "new": c, "commit": h[:10], "author": an, "at": ts, "subject": subj[:60]})
     return {"paths": {k: dict(v) for k, v in stat.items()}, "bad": bad}

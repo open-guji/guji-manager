@@ -468,3 +468,9 @@ def test_held_cells_are_listed_not_dropped():
     plan = C.plan_edits(char, want, None, None, book="zzz")
     assert {x[0] for x in plan["ai_keep"]} >= {"1:1:1", "1:1:4"}               # 现字≠AI 字：留现字，列在待审单里
     assert sum(len(v) for v in plan.values()) == len(want)                     # 账平：一格不丢
+
+
+def test_fill_blank_candidate_variant_not_checked_only_ref_and_machine():
+    """补 □ 的候选异体拦 12-28 撤回（GM2 回放：多拦 21 格全对、测不出收益）：只看整理本字／机器首选是不是登记异体。"""
+    assert "同义异体" in H.ai_overwrite_hold("□", "摇", "wenyi", ref="搖", basis_class="文意")
+    assert "同义异体" not in (H.ai_overwrite_hold("□", "摇", "wenyi", ref="摇", basis_class="文意") or "")

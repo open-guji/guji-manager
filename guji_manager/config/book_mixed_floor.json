@@ -1,0 +1,14 @@
+{
+ "_doc": "书级混用字组的保底表（GM3 12-28）：cv wenyi.json 的 layer=book 组是真源，但旧版 cv（读不到 layer=book 组）会让闸悄悄变松，殿本士土放过。这里是 manager 自带的最低要求，读登记表时并入，与 cv 取并集（只会更严）。新增书级组以 cv 为准，这里只补「旧 cv 没有」的已定组。",
+ "groups": [
+  {
+   "id": "ts",
+   "book": "殿本",
+   "chars": [
+    "士",
+    "土"
+   ],
+   "source": "用户 12-24 cmsg_01JUhP82yGEHTLVrXYx7bgXjTJcQWp4xEryWydTmkHK5XT"
+  }
+ ]
+}

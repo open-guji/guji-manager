@@ -193,6 +193,18 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
     return out
 
 
+def batch_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> set[str]:
+    """机制=mech、状态=暂停、ws 列含 ws（或 *）的行的「键」＝批名集合（如 human_batch_hold：读口不把这些批的 human 行当人裁，事件本身不动）。
+    读不出登记表抛 RegistryUnreadable；到期不放开（续停并报警）。"""
+    out: set[str] = set()
+    for d in mechanisms(path):
+        if d.get("机制") == mech and d.get("状态") == "暂停":
+            ws_l = [x for x in d.get("ws", "").split(",") if x]
+            if "*" in ws_l or ws in ws_l:
+                out.add(d["键"])
+    return out
+
+
 def vol_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> dict[str, str]:
     """机制=mech、状态=暂停、ws 列含 ws 的行的「覆盖对象」（册号，逗号分隔）→ {册: 原因}（如 skip_vol_hold＝暂缓册）。
     读不出登记表抛 RegistryUnreadable（不当成「没有暂缓册」放开，GM2 12-27 硬条件）；到期不放开（续停并报警）。"""
@@ -238,7 +250,14 @@ def regenerate(d: Path = _DIR, reg: Path = REGISTRY_F) -> tuple[list[list[str]],
     return [[r.get(h, "") for h in HEADER] for r in out], list(HEADER)
 
 
-if __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry（保留机制行与扩列）
+if __name__ == "__main__" and "--parity" in __import__("sys").argv:      # 只对账不写：python -m guji_manager.account_registry --parity（现行登记表与旧三份名单的差；有差退出码 1）
+    _p = parity()
+    print({k: (v if isinstance(v, int) else len(v)) for k, v in _p.items()})
+    for _k in ("页_只在旧", "页_只在新", "u_只在旧", "u_只在新"):
+        for _x in _p[_k]:
+            print(_k, *_x, sep="\t")
+    raise SystemExit(1 if any(_p[k] for k in ("页_只在旧", "页_只在新", "u_只在旧", "u_只在新")) else 0)
+elif __name__ == "__main__":      # 重生成登记表：python -m guji_manager.account_registry（保留机制行与扩列）
     _r, _h = regenerate()
     REGISTRY_F.write_text("\n".join("\t".join(x) for x in [_h] + _r) + "\n", encoding="utf-8")
     print(f"账校准登记表已重生成：{len(_r)} 行")

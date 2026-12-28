@@ -258,6 +258,28 @@ def remote_job(job_id: int) -> list[dict]:
         c.close()
 
 
+def _event_floor_id(c, secs: float) -> int:
+    """D1：event 表（60 万行级）里 `at >= 现在-secs` 的最小主键 id。event 只有 (job_id, id) 索引，按时间过滤会整表扫（12-28 D1 CPU 超限）；
+    id 随时间单调增，对主键二分点查（约 20 次、每次读一行），再用 `e.id >= 该值` 把后面的时间过滤限在尾段。"""
+    import datetime as dt
+    cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=secs)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    top = c.q("SELECT id FROM event ORDER BY id DESC LIMIT 1")
+    if not top:
+        return 0
+    lo, hi = 0, int(top[0]["id"])
+    while lo < hi:
+        mid = (lo + hi) // 2
+        r = c.q("SELECT id, at FROM event WHERE id >= ? ORDER BY id LIMIT 1", [mid])
+        if not r:
+            hi = mid
+            continue
+        if str(r[0]["at"]) >= cut:
+            hi = mid
+        else:
+            lo = int(r[0]["id"]) + 1
+    return lo
+
+
 def remote_phases(days: float = 7, book: str | None = None) -> list[dict]:
     """任务单各阶段（执行方 `jobs/runner.py` 记进 `event` 的 prep／run／push／uid／recheck…，带 `secs` 的那条）近 `days` 天合计。
     `run` 阶段就是跑 cv 管线（明细在 perf_step）；其余阶段在 Engine 外面，perf 文件里没有，只能从这里看。"""
@@ -269,9 +291,9 @@ def remote_phases(days: float = 7, book: str | None = None) -> list[dict]:
               SELECT e.stage, count(*) AS n, round(sum(e.secs), 1) AS secs,
                      round(avg(e.secs), 1) AS avg_s, round(max(e.secs), 1) AS max_s
                 FROM event e {"JOIN job j ON j.id = e.job_id" if book else ""}
-               WHERE e.secs IS NOT NULL AND e.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ? || ' seconds')
+               WHERE e.id >= ? AND e.secs IS NOT NULL AND e.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ? || ' seconds')
                  {"AND j.book = ?" if book else ""}
-               GROUP BY e.stage ORDER BY sum(e.secs) DESC""", [int(days * 86400)] + ([book] if book else []))
+               GROUP BY e.stage ORDER BY sum(e.secs) DESC""", [_event_floor_id(c, days * 86400), int(days * 86400)] + ([book] if book else []))
         cur = c.execute(f"""
           SELECT e.stage, count(*) AS n, round(sum(e.secs)::numeric, 1) AS secs,
                  round(avg(e.secs)::numeric, 1) AS avg_s, round(max(e.secs)::numeric, 1) AS max_s
@@ -330,10 +352,10 @@ def remote_prep_parts(days: float = 7, book: str | None = None) -> list[dict]:
             return c.q(f"""
               SELECT p.key AS part, count(*) AS n, sum(p.value) AS secs
                 FROM event e {"JOIN job j ON j.id = e.job_id" if book else ""}, json_each(e.data, '$.prep_parts') p
-               WHERE e.stage = 'prep' AND e.data LIKE '%prep_parts%'
+               WHERE e.id >= ? AND e.stage = 'prep' AND e.data LIKE '%prep_parts%'
                  AND e.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ? || ' seconds')
                  {"AND j.book = ?" if book else ""}
-               GROUP BY p.key ORDER BY sum(p.value) DESC""", [int(days * 86400)] + ([book] if book else []))
+               GROUP BY p.key ORDER BY sum(p.value) DESC""", [_event_floor_id(c, days * 86400), int(days * 86400)] + ([book] if book else []))
         cur = c.execute(f"""
           SELECT p.key AS part, count(*) AS n, sum(p.value::numeric) AS secs
             FROM jobs.event e {"JOIN jobs.job j ON j.id = e.job_id" if book else ""},

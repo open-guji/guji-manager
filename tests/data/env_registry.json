@@ -315,7 +315,8 @@
   "GUJI_ZITOOLS_CACHE"
  ],
  "allowed": {
-  "GUJI_ACTOR": {
+  "GUJI_MACHINE": {"class": "身份", "用途": "写豁免日志时记本机名（waive.py），只记录不改行为"},
+    "GUJI_ACTOR": {
    "class": "身份",
    "用途": "写库、交单时的署名（谁做的）"
   },
