@@ -17,7 +17,7 @@ _OWN_PREFIX = ("sheldon", "local-dev@")                      # sheldon／Sheldon
 _NAME_NEEDS_SOURCE = {"sheldon-a": None, "sheldon-c": None, "sheldon": None}
 REGISTERED_PAGES = frozenset({"v01_closeout_card", "v01_low3_card", "char_review", "web_vote", "review_page", "cluster_click", "console"})
 _INTERNAL_RE = re.compile(
-    r"^(zm$|zm[/_-](?!ai)|用户按簇选页|user_batch$|orphan-backfill$|web_vote_owner$|artifact$|zizhai/|cv\d/variant-clicks|kx/requery|qtw(-clickgap)?$)", re.I)
+    r"^(gm4/sj-vote-char|zm$|zm[/_-](?!ai)|用户按簇选页|user_batch$|orphan-backfill$|web_vote_owner$|artifact$|zizhai/|cv\d/variant-clicks|kx/requery|qtw(-clickgap)?$)", re.I)
 _HEX = re.compile(r"^[0-9a-f]{8,}$")
 
 
@@ -55,6 +55,40 @@ def _opinion_source_own(src: str) -> bool | None:
     return any(a.startswith(cl) or cl.startswith(a[:8]) for a in anon_ids()) or code in member_codes()
 
 
+_TIERS: dict | None = None
+
+
+def _tiers() -> dict:
+    """殿本 anon:sheldon／web_vote_owner 502 条：按事件号认本人并分档（config/answerer_tiers.tsv）。1＝单独点过，2＝整页收下默认字／聊天整批同意。"""
+    global _TIERS
+    if _TIERS is None:
+        from pathlib import Path
+        _TIERS = {}
+        f = Path(__file__).parent / "config" / "answerer_tiers.tsv"
+        if f.exists():
+            for ln in f.read_text(encoding="utf-8").splitlines():
+                if ln and not ln.startswith("#"):
+                    p = ln.split("\t")
+                    if len(p) >= 2:
+                        _TIERS[p[0]] = int(p[1])
+    return _TIERS
+
+
+def _event_id(row: dict) -> str:
+    for k in ("id", "event_id", "evt"):
+        v = row.get(k)
+        if isinstance(v, str) and v.startswith("evt_"):
+            return v
+    return ""
+
+
+def own_tier(row: dict) -> int:
+    """本人行的档：1＝单独点过（关卡、两次认不出、考题答案只认它），2＝整页收下／聊天整批同意；不是本人返回 0。"""
+    if _event_id(row) in _tiers() and classify(row) == OWN:
+        return _tiers()[_event_id(row)]
+    return 1 if classify(row) == OWN else 0
+
+
 def classify_token(t: str, level: str, source: str | None = None) -> str:
     from .owner_ids import member_codes, anon_ids, owner_bys
     tl = t.lower()
@@ -84,11 +118,21 @@ def classify(row: dict) -> str:
     if not toks:
         return OWN if level == "human" else OTHER
     src_text = _source_text(row)
+    if _event_id(row) in _tiers():                                    # 殿本 502 条：按事件号认本人（不按提交人名 anon:sheldon）
+        return OWN
+    if "转 A31 落人裁" in src_text or "协调者 10-27 转" in src_text:    # 殿本 A32／A33 24 条：AI 会话改字经协调者落成人裁级，归别人
+        return OTHER
+    if "网站精校意见" in src_text and not _OPINION.search(src_text):   # 网站精校意见转写行没写来源：归别人
+        return OTHER
     # 来源取行里能找到的全部来源文字（row.source 常是空串，真来源在 extra 里：12-28 史記 08:1807 等 5 格用户本人的 Sheldon 行 source 在 extra.source＝v01_closeout_card，
     # 旧写法只看 row.source＝''，被当成「来源不在登记页」降为 other）：有登记页就按登记页，有来源但都不是登记页才算不认，完全没来源按名字
     _parts = [x.strip() for x in re.split(r"[；;]", src_text) if x.strip()]
     src = next((x for x in _parts if x in REGISTERED_PAGES), None) or (src_text if _parts else None)
     cs = [classify_token(t, level, src) for t in toks]
+    # 同一次网站提交带「本人登记会员号＋一个未登记匿名号」（脉经 52 条）：登录会员即投票人，整行归本人；匿名号单独出现仍归别人
+    if len(toks) > 1 and any(t.lower().startswith("member:") and c == OWN for t, c in zip(toks, cs)) \
+            and all(c == OWN or t.lower().startswith("anon:") or _HEX.match(t.lower()) for t, c in zip(toks, cs)):
+        cs = [OWN] * len(cs)
     res = OTHER if OTHER in cs else (INTERNAL if INTERNAL in cs else OWN)
     if res == OWN:
         op = _opinion_source_own(src_text)          # 提交人写成 sheldon，但意见来源是别的号（或前缀认不了人）：归 other
