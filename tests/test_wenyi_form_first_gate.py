@@ -52,3 +52,7 @@ def test_write_guard_blocks_same_class_pair():
     sp = frozenset({frozenset(("候", "𠋫"))})
     assert form_variant_block("候", ("𠋫", None, "𠋫", None), same_pairs=sp)
     assert form_variant_block("候", ("候", None, "候", None), same_pairs=sp) is None
+
+@pytest.mark.parametrize("ai,ref", [("已", "巳"), ("巳", "已"), ("己", "已"), ("日", "曰")])
+def test_mixed_wenyi_groups_not_blocked(ai, ref):
+    assert form_variant_block(ai, (ref, None), same_pairs=same_class_pairs()) is None
