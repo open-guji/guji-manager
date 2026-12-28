@@ -50,7 +50,12 @@ def load_items(path: str | Path, *, core_only: bool = True, splits: set[str] | N
         if splits and it.get("split") not in splits:
             continue
         out.append(it)
-    return out
+    try:                                              # dataset `not-gold/` 清单里的格不计分（跟随格、未核）
+        from open_guji_cv.gold.exclude import split_not_gold
+    except ImportError:
+        print("⚠ 这版 cv 没有 not-gold 读法，跟随格／未核格照样计分了")
+        return out
+    return split_not_gold(out, p)[0]
 
 
 def _crop_path(item: dict, group_dir: Path | None) -> Path | None:
