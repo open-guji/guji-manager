@@ -146,3 +146,18 @@ def test_book_level_mixed_group_ts_for_dianben():
     assert A.relevant_cands("土", "土士", {"土": 0.9, "士": 0.1}, "96mid1ogzk") == "士"      # 混用候选不论分数
     p = _p(shape="土", basis="ref_same", ref="土", cand="土士", cand_scores={"土": 0.9, "士": 0.1}, ws="96mid1ogzk", pair_kind="形近异义")
     assert "不符" in A.basis_problem(p) and "混用" in A.basis_problem({**p, "pair_kind": "混用"})
+
+
+def test_glyph_wenyi_mixed_group_book_from_ws_not_volume():
+    """GM4 12-28：glyph_wenyi_problem 原读 p["book"]（常是册号），殿本士土只带 ws／book_id 时放过。统一用 cand_gate.payload_book（册号不算书；取不到从严）。"""
+    from guji_manager import cand_gate as CG
+    from guji_manager.release_write_guard import glyph_wenyi_problem
+    assert CG.payload_book({"book": "03"}) is None and CG.payload_book({"book": "03", "ws": "96mid1ogzk"}) == "96mid1ogzk"
+    assert CG.payload_book({"book_id": "96mid1ogzk"}) == "96mid1ogzk" and CG.payload_book({"book": "殿本"}) == "殿本"
+    base = dict(basis="glyph_wenyi", shape="土", cand="土士", ref="土", machine="土", level="ai", v="confirm")
+    w = {"ctx": {"L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列張"}, "wenyi": {"char": "土", "conf": "high"}}
+    for extra in ({"ws": "96mid1ogzk"}, {"book_id": "96mid1ogzk"}, {"book": "03", "ws": "96mid1ogzk"}, {"book": "殿本"}, {}):   # 带书或不带书（从严）都拦
+        why = glyph_wenyi_problem({**base, **w, **extra})
+        assert why and "混用字组" in why, (extra, why)
+    why = glyph_wenyi_problem({**base, **w, "ws": "988g89tszv"})                  # 汉书：书级组不适用，不因士土挡
+    assert not why or "混用字组" not in why

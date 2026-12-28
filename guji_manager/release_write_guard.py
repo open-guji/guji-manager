@@ -503,9 +503,9 @@ def glyph_wenyi_problem(p: dict) -> str | None:
     if vh:
         return f"文意通道：「{ch}」与「{'、'.join(vh)}」是异体，按刻形走刻形通道"
     # 登记混用字组（己已巳、日曰…）有自己的文意通道（只按文意、中置信不放、专名里留人审），不从本通道放
-    from .cand_gate import mixed_groups
+    from .cand_gate import mixed_groups_for         # 取书统一用 payload_book（ws／book_id 优先，册号不算书；取不到从严），GM4 12-28
     fc = {ch, *allc}
-    for g in mixed_groups(p.get("book")):
+    for g in mixed_groups_for(p):
         if ch in g and any(x in g for x in fc if x != ch):
             return f"文意通道：「{ch}」与候选同在登记混用字组，走混用字组自己的文意口径，不走本通道"
     # 专名、两读皆通、各路不一致：一律不放

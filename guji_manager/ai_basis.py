@@ -230,7 +230,8 @@ def _pair_problem(p: dict, code: str, ch: str, ref, mach) -> str | None:
     bad = scores_problem(ch, p.get("cand"), p.get("cand_scores"))
     if bad:
         return f"{code} {bad}，核不了字对竞争，不放"
-    bk = p.get("ws") or p.get("book_id")
+    from .cand_gate import payload_book
+    bk = payload_book(p)
     pool = relevant_cands(ch, p.get("cand"), p.get("cand_scores"), bk) + str(ref or "") + str(mach or "")
     try:
         real = pair_kind(ch, pool, bk)
