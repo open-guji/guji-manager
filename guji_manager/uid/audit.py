@@ -219,8 +219,8 @@ def _base_failures(S, conn, book_id: str, book: str, base: str, *, now=None) -> 
 
 
 #: 同一册 uidsync 单因「要人核才能放行」的原因失败（blocked_retire＝账里已有的号会合并／消失；号上旧字与新认字对不上＝疑换图错绑），
-#: 重交只会同样失败，换 main 包标签（b51→b51r2）也一样；窗口内有一张就停交（12-27 脉经 1/3/5 和后汉书 32 每 4 小时每台机器一轮）。0 关
-NEED_HUMAN_H = int(os.environ.get("GUJI_UID_AUDIT_NEED_HUMAN_H") or 12)
+#: 重交只会同样失败，换 main 包标签（b51→b51r2）也一样；窗口内（小时，固定值）有一张就停交（12-27 脉经 1/3/5 和后汉书 32 每 4 小时每台机器一轮）
+NEED_HUMAN_H = 12
 NEED_HUMAN_MARKS = ("blocked_retire", "号上的旧字")
 
 
