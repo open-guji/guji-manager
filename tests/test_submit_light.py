@@ -799,15 +799,20 @@ def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
 
     def clicks(ws, ref):
         seen.append(ref)
-        return [(158, "", "sheldon", "console"), (155, "德", "sheldon", "console"), (156, "德", "KX/requery-1224", "console"), (157, "德", "sheldon", "cell_file")] if ref == "evt_R-kx-requery-1224" else []
+        return [(158, "", "sheldon", "console", "03"), (155, "德", "sheldon", "console", "03"), (156, "德", "KX/requery-1224", "console", "03"),
+                (157, "德", "sheldon", "cell_file", "03"), (159, "德", "sheldon", "console", "")] if ref == "evt_R-kx-requery-1224" else []
     monkeypatch.setattr(DC, "_click_events", clicks)
-    ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "u": u, "value": value,
+    ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "book": "3", "u": u, "value": value,
                                                                      "extra": {"human_ref": ref}, **k}, today=dt.date(2027, 1, 4))
     assert ok("evt_R-kx-requery-1224") is None and seen
     assert ok("evt_R-kx-requery-1224", u=156)[0] == "block"        # 那一格的事件不是本人写的
     assert ok("evt_R-kx-requery-1224", u=157)[0] == "block"        # 点名落字派生的行不算原始点选
     assert ok("evt_R-kx-requery-1224", value="徳")[0] == "block"    # 点的不是这个字
     assert ok("evt_R-kx-requery-1224", u=158)[0] == "block"        # 事件没给字（切坏／残坏票），不能为某个字作证
+    assert ok("evt_R-kx-requery-1224", book="04")[0] == "block"     # 别册同 u 同字的点选不算
+    assert ok("evt_R-kx-requery-1224", u=159)[0] == "block"         # 事件没带册号＝查不到
+    assert ok("evt_R-kx-requery-1224", book=None)[0] == "block"
+    assert ok("evt_R-kx-requery-1224", book=None, cellKey="03:11:5:21a") is None      # 写入没带 book 就取格键首段
     assert ok("evt_made_up_batch")[0] == "block"                   # 查不到
     assert ok("evt_R-kx-requery-1224", ws=None)[0] == "block"
     for k in ("gid", "request_id", "cluster"):                     # evt_ 串放在点选记录键里不按格式放行

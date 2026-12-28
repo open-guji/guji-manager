@@ -164,21 +164,24 @@ _CLICKS: dict[tuple, list] = {}
 
 
 def _click_events(ws: str, ref: str) -> list:
-    """中心库里 id＝``ref`` 或在批 ``ref`` 之下（``ref_…``）的逐格人裁事件 → [(u, value, submitted_by, channel)]。读不到抛错。"""
+    """中心库里 id＝``ref`` 或在批 ``ref`` 之下（``ref_…``）的逐格人裁事件 → [(u, value, submitted_by, channel, book)]。读不到抛错。"""
     if (ws, ref) not in _CLICKS:
         from .char_track import _http_query
         _CLICKS[(ws, ref)] = _http_query(
-            "SELECT u, value, submitted_by, json_extract(extra, '$._ev.p.channel') FROM text_decision "
+            "SELECT u, value, submitted_by, json_extract(extra, '$._ev.p.channel'), book FROM text_decision "
             "WHERE ws = ? AND (id = ? OR (id >= ? AND id < ?)) AND level = 'human' AND unit = 'cell'", [ws, ref, ref + "_", ref + "`"])
     return _CLICKS[(ws, ref)]
 
 
 def _evt_verified(d: dict, ref: str) -> bool:
-    """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同 u，提交人是本人，且不是点名落字派生的行。
-    查不到、缺 ws／u、读库失败都不算。"""
+    """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同册、同 u（u 只在册内唯一），提交人是本人，且不是点名落字派生的行。
+    查不到、缺 ws／册／u、事件没带册号、读库失败都不算。"""
+    norm_vol = lambda v: str(v).lower().removeprefix("vol").lstrip("0") or "0"      # noqa: E731  同 review.settle_sync.norm_vol（这里不 import 它，免得成环）
     ws, u = d.get("ws"), d.get("u")
-    if not ws or u is None:
+    book = d.get("book") or (str(d.get("cellKey") or d.get("cell_key") or "").split(":", 1)[0] if ":" in str(d.get("cellKey") or d.get("cell_key") or "") else "")
+    if not ws or u is None or not book:
         return False
+    book = norm_vol(book)
     try:
         rows = _click_events(str(ws), ref)
     except Exception as e:  # noqa: BLE001
@@ -186,8 +189,8 @@ def _evt_verified(d: dict, ref: str) -> bool:
         print(f"⚠ 核原始点选事件失败（{type(e).__name__}），{ref} 不算出处", file=sys.stderr)
         return False
     value = d.get("value")
-    for eu, ev, by, channel in rows:
-        if eu is None or int(eu) != int(u) or channel == "cell_file" or not _owner_kind(str(by or "")):
+    for eu, ev, by, channel, eb in rows:
+        if eu is None or int(eu) != int(u) or not eb or norm_vol(eb) != book or channel == "cell_file" or not _owner_kind(str(by or "")):
             continue
         if value in (None, "") or ev == value:       # 写入带字时，事件也要是同一个字（事件没给字＝切坏／残坏票，不能为某个字作证）
             return True
@@ -713,7 +716,7 @@ class DecisionsClient:
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
         check_human_origin({"id": id, "source": source, "level": level, "note": note, "batch": batch, "extra": extra, "confirmedBy": confirmed_by,
-                            "ws": ws, "u": u, "value": value}, by)
+                            "ws": ws, "book": book, "cellKey": cell_key, "u": u, "value": value}, by)
         _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
         if normalize_book(_nb, ws):
             book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
