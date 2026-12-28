@@ -1,10 +1,20 @@
 """待审条目对账（review/settle_sync.py）：按 (书, 册, u) 配、复审格晚于复审开出才关、不碰非 open 条目。"""
 from guji_manager import waive as _waive
 import json
+import pytest
 
 from guji_manager.review import pending_items as P
 from guji_manager.review import settle_sync as S
 
+S_real_gate = S._pack_gate_why      # 模块导入时的真函数；autouse 夹具会把 S._pack_gate_why 换成放行
+
+
+
+@pytest.fixture(autouse=True)
+def _pack_gate_open(monkeypatch, tmp_path):
+    """对账现在要先核书文跟没跟上 main 包（text_pack_gate）：这些测试关心别的，默认放行；专测它的用例自己改回。"""
+    from guji_manager.review import settle_sync as _S
+    monkeypatch.setattr(_S, "_pack_gate_why", lambda *a, **k: None)
 
 def _it(i, u, cell, vol="046", state="open", recheck=False, at="2026-11-20T00:00:00Z"):
     return {"id": i, "u": u, "cell": cell, "state": state, "at": at, "_vol": vol, "src": "pipeline", "doc": {"recheck": True} if recheck else {}}
@@ -856,3 +866,59 @@ def test_recheck_text_rule_uses_landed_char_not_fold(monkeypatch):
         return ok(it, ev, [ev])
     assert run("别", "別") is True
     assert run("裝", "装") is False
+
+
+def test_sync_workspace_holds_cards_when_booktext_not_on_main_pack_then_recovers(tmp_path, monkeypatch):
+    """书文没跟上现行 main 包（对不上／未检）：这册的卡本轮不结案、卡不丢；对上了下一趟自动补结（GM2 12-28 text_pack_gate）。"""
+    from guji_manager import text_pack_gate as G
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(tmp_path / "bt"))
+    monkeypatch.setattr(S, "_pack_gate_why", S_real_gate)
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.save()
+    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
+    seen = {}
+    monkeypatch.setattr(G, "skip_reason", lambda ws, vol, vdir, **kw: seen.setdefault("args", (ws, vol, str(vdir))) and "书文与现行 main 包对不上：测试")
+    held = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert held["resolved"] == 0 and held["pack_held"][0]["vol"] == "046" and held["pack_held"][0]["n"] == 1
+    assert seen["args"][1] == "46" and seen["args"][2].endswith("Book/0/0/0/tbk0000000/default".replace("/0/0/0/", "/" + "tbk0000000"[-3] + "/" + "tbk0000000"[-2] + "/" + "tbk0000000"[-1] + "/"))
+    assert P.ItemStore.open(tmp_path, "tbk0000000", "046").items[a["id"]]["state"] == "open"       # 卡还开着
+    monkeypatch.setattr(G, "skip_reason", lambda *a, **k: None)                                  # 书文换好包、对上了
+    ok = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert not ok.get("pack_held") and ok["open"] == held["open"] == 1      # 不再被跳过（书文没有这格，是否结案由别的关卡管，不在这条里）
+
+
+def test_sync_workspace_without_booktext_root_holds_as_unchecked(tmp_path, monkeypatch):
+    """没设书文检出根＝读不到书文：按「未检」不结案，不悄悄放过（land-web 快道的对账原来没设，关错卡的正是这条路）。"""
+    monkeypatch.delenv("GUJI_BOOK_TEXT_ROOT", raising=False)
+    monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
+    monkeypatch.setattr(S, "_pack_gate_why", S_real_gate)
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.save()
+    conn = _Conn([("evt1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human")])
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert res["resolved"] == 0 and "未检" in res["pack_held"][0]["why"]
+    assert P.ItemStore.open(tmp_path, "tbk0000000", "046").items[a["id"]]["state"] == "open"
+
+
+def test_sync_workspace_holds_only_u_mismatch_cells_when_vol_passes(tmp_path, monkeypatch):
+    from guji_manager import text_pack_gate as G
+    monkeypatch.setenv("GUJI_BOOK_TEXT_ROOT", str(tmp_path / "bt"))
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    a = s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    b = s.add("1:1:2", {}, by="t", src="pipeline", u=8)
+    s.save()
+    conn = _Conn([("e1", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:1", "cell", "confirm", None, "human"),
+                  ("e2", 8, "2026-11-27T00:00:00Z", "confirm", "user", "H-y", "human", "46:1:1:2", "cell", "confirm", None, "human")])
+    monkeypatch.setattr(S, "_pack_gate_why", lambda *a_, **k: None)                  # 整册放行
+    monkeypatch.setattr(G, "cell_holds", lambda *a_, **k: {"1:1:1"})          # 但 1:1:1 的 u 对不上
+    res = S.sync_workspace(conn, "ws", tmp_path, apply=True)
+    assert res["u_held"][0]["n"] == 1 and "1:1:1" in res["u_held"][0]["cells"]
+    st = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    assert st.items[a["id"]]["state"] == "open"                                       # 卡不丢
+
+
+def test_uid_paths_only_for_open_vols_empty(tmp_path):
+    from guji_manager import cli_settle as C
+    assert C.uid_paths_for_open_vols(tmp_path) == []          # 没有开着卡的册＝一个账文件也不拉

@@ -97,6 +97,27 @@ def fetch_char(ws: str, vol: str, branch: str) -> dict | None:
     return None
 
 
+_HALF = re.compile(r"(?<=\d)[ab](?=(\.[1-9])?$)")
+
+
+def slot(a: str) -> str:
+    """格位：去掉夹注半格后缀 a／b（和叠格后缀不计）。:2、:2a、:2b 同一格位（并成一格的夹注拆成 a／b 后账键没跟着改，12-28 殿本 21:225）。"""
+    return _HALF.sub("", _STACK.sub("", a))
+
+
+def _letter(a: str) -> str | None:
+    m = _HALF.search(_STACK.sub("", a))
+    return m.group(0) if m else None
+
+
+def same_slot(a: str | None, b: str | None) -> bool:
+    """同格位且至少一边是整格（:2 对 :2a／:2b）；两边都是半格但 a／b 不同（:2a 对 :2b）是真挪位，仍不算。"""
+    if not (a and b and slot(a) == slot(b)):
+        return False
+    la, lb = _letter(a), _letter(b)
+    return la is None or lb is None or la == lb
+
+
 def _form(a: str) -> str:
     """去掉叠格后缀，只留「页:列:格[ab]」。"""
     return _STACK.sub("", a)
@@ -134,6 +155,16 @@ def diff_vol(led: Ledger, char: dict, judge=None) -> dict:
     for a, u in led_a2u.items():
         form_u.setdefault(_form(a), set()).add(u)
     book_form = {_form(a) for a in book_a2u}
+    book_slot_u: dict[str, set[int]] = {}
+    for _a, _u in book_a2u.items():
+        book_slot_u.setdefault(slot(_a), set()).add(_u)
+    led_slot_u: dict[str, set[int]] = {}
+    for _a, _u in led_a2u.items():
+        led_slot_u.setdefault(slot(_a), set()).add(_u)
+
+    def slot_ok(a_led: str, a_book: str) -> bool:
+        """同格位、且账与书文这一格位上的 u 集合完全相同才算只是写法不同；一边一个号、一边两个号（两字并一格或被拆开）不是，仍拦。"""
+        return same_slot(a_led, a_book) and led_slot_u.get(slot(a_led)) == book_slot_u.get(slot(a_book))
     rows: list[tuple[str, str, str, str]] = []            # (类, 格, 账 u, 书 u)
     for a, bu in sorted(book_a2u.items()):
         lu = led_a2u.get(a)
@@ -143,6 +174,8 @@ def diff_vol(led: Ledger, char: dict, judge=None) -> dict:
             rows.append(("U_RETIRED_REUSED", a, str(lu or ""), str(bu)))
         elif bu not in known or bu > led_umax:
             rows.append(("BOOK_U_UNLEDGERED", a, str(lu or ""), str(bu)))
+        elif bu in led_u2a and led_u2a[bu] != a and slot_ok(led_u2a[bu], a):
+            rows.append(("FORM_ONLY", a, str(lu or ""), f"{bu}→账在{led_u2a[bu]}（同格位，整格／半格写法不同，按 u 落）"))
         elif bu in led_u2a and led_u2a[bu] != a:
             rows.append(("U_MOVED", a, str(lu or ""), f"{bu}→账在{led_u2a[bu]}"))
         elif lu is None:
@@ -155,6 +188,8 @@ def diff_vol(led: Ledger, char: dict, judge=None) -> dict:
             if a.split(":")[0] in short_set:                   # 整页书文几乎空：多半页没落或被换包清了，单列，不混进格差
                 kind = "PAGE_BOOK_SHORT_CELL"
             elif _form(a) in book_form and lu in {book_a2u[b] for b in book_a2u if _form(b) == _form(a)}:
+                kind = "FORM_ONLY"
+            elif lu in book_slot_u.get(slot(a), ()) and led_slot_u.get(slot(a)) == book_slot_u.get(slot(a)):   # 同格位、u 集合相同：整格／半格写法不同（:2 对 :2a），不算缺格
                 kind = "FORM_ONLY"
             else:
                 kind = "LEDGER_ONLY_CELL"

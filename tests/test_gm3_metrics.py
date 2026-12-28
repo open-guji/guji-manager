@@ -208,7 +208,7 @@ def test_http_400_stops_not_zero(tmp_path):
 
 
 def test_event_ctx_missing_rate():
-    rows = [{"kind": "confirm", "level": "ai", "u": i, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", **({"machine": "甲"} if i < 5 else {})}} for i in range(25)]
+    rows = [{"kind": "confirm", "level": "ai", "u": i, "ts": "2026-12-28T01:00:00Z", "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", **({"machine": "甲"} if i < 5 else {})}} for i in range(25)]
     out = M.release_quality("w", rows, set(), "2026-12-23T00:00:00Z")
     r = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_RATE") and x["window"] == "all"][0]
     assert r["value"] == 0.8 and r["n"] == 25 and r["quality"] == "GOOD"
@@ -231,3 +231,13 @@ def test_wenyi_evidence():
             ev(5, {"basis": "wenyi_mixed"}), ev(6, {"basis": "wenyi_majority", "votes": {"木": 3}, "model": "m"})]
     out = {r["tag"].split(".")[-1]: r["value"] for r in g.wenyi_evidence("w", rows, "t")}
     assert out == {"WENYI_EVIDENCE_MISSING_N": 1, "WENYI_COUNTER_N": 2, "WENYI_VOTES_NO_MODEL_N": 1}
+
+
+def test_cand_missing_rate_only_new_releases_stock_listed_apart():
+    mk = lambda i, ts, has: {"kind": "confirm", "level": "ai", "u": i, "ts": ts, "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", **({"machine": "甲"} if has else {})}}
+    rows = [mk(i, "2026-12-25T00:00:00Z", False) for i in range(10)] + [mk(100 + i, "2026-12-28T05:00:00Z", i < 3) for i in range(4)]
+    out = M.release_quality("w", rows, set(), "2026-12-28T06:00:00Z")
+    rate = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_RATE") and x["window"] == "all"][0]
+    stock = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_STOCK")][0]
+    assert rate["n"] == 4 and rate["value"] == 0.25          # 只算 12-28 起的新放行：4 条缺 1
+    assert stock["value"] == 10 and stock["n"] == 10          # 存量 10 条全缺，单列出数

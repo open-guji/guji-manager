@@ -2490,6 +2490,14 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             if _covered_or_unreadable(text_id) and os.environ.get("GUJI_LAND_STOP", "").strip().lower() == "list":
                 notes.append(f"停落名单核对没做成（{type(e).__name__}: {str(e)[:120]}），这四本整本不落")
                 want = {}
+        from . import text_pack_gate as _tpg      # 书文没跟上现行 main 包（对不上／未检）：这册本轮不落，对上了下一趟自动补收（GM2 12-28）
+        try:
+            from .datastore.workcopy import data_dir as _dd_
+            _tp_data = _dd_(ws)
+        except BaseException:  # noqa: BLE001 —— SystemExit 也算读不到
+            _tp_data = None
+        want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
+        want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
         plan = plan_edits(char, want, box, same, book=book)
         if plan["ai_keep"]:                        # 疑刻本异文单列表（收单路径没有载荷，库首位项留空）
             from .cand_gate import suspect_log

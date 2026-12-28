@@ -198,6 +198,7 @@ def test_prune_data_home_keep_recent_skips_unsaved(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "_workspace_roots", lambda: [w for w, _ in wss])
     monkeypatch.setattr(W, "data_dir", lambda ws: tmp_path / "data" / Path(ws).name)
     monkeypatch.setattr(R, "_central_unsaved", lambda ws: "有没推的改动" if Path(ws).name == "w1" else None)
+    monkeypatch.setattr(W, "local_changes", lambda ws, g=None: [])
     out = []
     n = R._prune_data_home(out.append, keep_recent=1, protect=tmp_path / "w2")
     left = sorted(p.name for p in (tmp_path / "data").iterdir())
@@ -245,3 +246,50 @@ def test_sweep_all_in_use_fresh_and_unmarked(tmp_path, monkeypatch):
     assert gone == {"guji-cold-old", "guji-cold-done", "guji-snap-x"}
     assert any("有进程在用" in m and "busy" in m for m in out)
     assert (tmp_path / "home" / "guji-cold-keep" / "guji-cold-old" / "r.json").exists()    # json 先拷出去
+
+
+def test_prune_backs_up_allowed_leftovers_and_names_files(tmp_path, monkeypatch):
+    """清副本前：被放行的本机不一致文件（uid 账行）要列进日志并备份；核对出错不清；未推改动的原因点名文件。"""
+    import time
+    from pathlib import Path
+    from guji_manager.jobs import runner as R
+    import guji_manager.datastore.workcopy as W
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    ws = tmp_path / "w1"
+    d = tmp_path / "data" / "w1"
+    (d / "feedback" / "uid").mkdir(parents=True)
+    (d / "feedback" / "uid" / "1.jsonl").write_text('{"id":"a","by":"cc-B-47"}\n')
+    monkeypatch.setattr(R, "_workspace_roots", lambda: [ws])
+    monkeypatch.setattr(W, "data_dir", lambda w: d)
+    monkeypatch.setattr(R, "_central_unsaved", lambda w: None)
+    monkeypatch.setattr(W, "local_changes", lambda w, g=None: ["feedback/uid/1.jsonl"])
+    monkeypatch.setattr(R, "HOME", tmp_path)          # 算盘余用；CI 上没有 ~/.guji-jobs
+    out = []
+    assert R._prune_data_home(out.append, keep_recent=0) == 1
+    assert not d.exists()
+    bk = list((home / ".guji-prune-backup" / "w1").glob("*/feedback/uid/1.jsonl"))
+    assert len(bk) == 1 and "cc-B-47" in bk[0].read_text()
+    assert any("feedback/uid/1.jsonl" in m and "已备份" in m for m in out)
+    # 核对不一致文件出错 → 不清
+    d.mkdir(parents=True)
+    (d / "f").write_text("x")
+    def boom(w, g=None):
+        raise SystemExit("没有同步状态")
+    monkeypatch.setattr(W, "local_changes", boom)
+    out2 = []
+    assert R._prune_data_home(out2.append, keep_recent=0) == 0 and d.exists()
+    assert any("不清" in m for m in out2)
+
+
+def test_central_unsaved_names_dirty_files(tmp_path, monkeypatch):
+    from guji_manager.jobs import runner as R
+    import guji_manager.datastore.workcopy as W
+    d = tmp_path / "data"
+    d.mkdir()
+    monkeypatch.setattr(W, "data_dir", lambda w: d)
+    monkeypatch.setattr(W, "read_state", lambda data: {"glyph_db_fp": None})
+    monkeypatch.setattr(W, "local_changes", lambda w, g=None: ["books/1.yaml", "feedback/lists/x.jsonl"])
+    monkeypatch.setattr(R, "_uid_leftover_only", lambda *a: False)
+    why = R._central_unsaved(tmp_path / "ws")
+    assert why.startswith("有没推的改动") and "books/1.yaml" in why

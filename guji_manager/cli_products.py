@@ -211,7 +211,7 @@ def cmd_pack(args) -> None:
             print("✗ 用法：guji products pack promote <册> --label <标签>", file=sys.stderr)
             sys.exit(2)
         try:
-            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why, allow_replay=getattr(args, 'allow_replay', None))}")
+            print(f"已标 main：{PK.promote(args.book, args.label, note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why, allow_replay=getattr(args, 'allow_replay', None), allow_retired_u=getattr(args, 'allow_retired_u', None), retired_check=_retired_check())}")
             _warn_impure(args.book, args.label)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
@@ -256,7 +256,7 @@ def cmd_pack(args) -> None:
             _record(args.book, info, base_label, args.report, _summary_text(args.summary), root)
         if args.main or auto_main:
             try:
-                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why)}"
+                print(f"已标 main：{PK.promote(args.book, info['label'], note=args.note or '', why=args.why, allow_pages=args.allow_pages, allow_why=args.allow_why, allow_retired_u=getattr(args, 'allow_retired_u', None), retired_check=_retired_check())}"
                       + ("（新册首跑，还没有 main，自动标）" if auto_main else ""))
             except ValueError as e:
                 print(f"✗ 包已存，没标 main：{e}", file=sys.stderr)
@@ -335,6 +335,12 @@ def _purity(book: str, root: Path, mixed_list: str | None = None, mixed_book: st
         pur = {"pure": None, "error": f"{type(e).__name__}: {e}"[:300]}
     print(f"纯净性：{PP.describe(pur)}", file=sys.stderr if pur.get("pure") is False else sys.stdout)
     return pur
+
+
+def _retired_check():
+    """标 main 的作废号闸（ops.retired_u_gate），给 PK.promote 注入。"""
+    from .ops import retired_u_gate as RG
+    return lambda book: RG.problems(book, PK._ws_name())
 
 
 def _warn_impure(book: str, label: str) -> None:
@@ -484,6 +490,7 @@ def add_parser(sub) -> None:
                    help="pack promote／push --main：包不是正式版 cv 出的（dev、rc、任意提交），也要标 main 时的理由，记进指针；存包时查出不纯的包也记进指针")
     p.add_argument("--no-main", nargs="?", const=True, default=None, metavar="原因",
                    help="pack push：这个包不是正式结果（试跑／回放），新册首包也不自动标 main；只重跑部分页（--pages）或只存部分步（--steps）时自动如此")
+    p.add_argument("--allow-retired-u", default=None, metavar="理由", help="pack promote／push --main：身份账现行号落在 book-text 的 u_retired（作废号被用了）也要标 main 时的理由（逐册；缺省拦）")
     p.add_argument("--accepted-by", default=None, help="pack formalize：验收人")
     p.add_argument("--record", default=None, help="pack formalize：验收记录（路径／卡号／验收结论，必填）")
     p.add_argument("--allow-replay", default=None, metavar="理由", help="pack promote／push --main：放行把试跑／回放包（manifest.purpose=replay）标成 main，理由记进单子")

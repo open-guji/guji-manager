@@ -53,16 +53,58 @@ def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
         return {}
 
 
+def _skip_page_basis(base_hb, book: str):
+    """登记为不出书文的页（册配置 text_skip_pages）：卡没有地方落字，「页已登记不出书文」本身就是合格的关卡理由，照旧关并写明；
+    格上有人裁／读者票的不关（单列「登记不出书文页·有人裁」）；有 u 却读不到库（base_hb 为 None）判不了有没有人裁，也不关。
+    其余页走 base_hb（读不到库＝都不关）。"""
+    from .text_skip import skip_pages
+    try:
+        skip = set(skip_pages(book))
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001
+        skip = set()
+    why: dict = dict(getattr(base_hb, "why", {}) or {})
+
+    def _pg(cell):
+        try:
+            return int(str(cell).split(":")[-3])
+        except (ValueError, IndexError):
+            return None
+
+    def hb(r):
+        if _pg(r.get("cell")) in skip:
+            if r.get("u") is None:
+                why[r["id"]] = "页已登记不出书文"
+                return True
+            if base_hb is None or getattr(base_hb, "human", None) is None:
+                return False
+            if base_hb.human(r):
+                return False
+            why[r["id"]] = "页已登记不出书文"
+            return True
+        return bool(base_hb(r)) if base_hb else False
+
+    def cat(r):
+        if _pg(r.get("cell")) in skip:
+            return "登记不出书文页·有人裁／未检"
+        c = getattr(base_hb, "cat", None)
+        return c(r) if c else "其他"
+    hb.cat = cat
+    hb.why = why
+    return hb
+
+
 def plan_book(store: P.ItemStore, cells: list[dict], *, src: str, fps: dict[str, str] | None = None, by: str = "",
               us: dict[str, int] | None = None, stamps: dict[str, str] | None = None, boxes: dict[str, dict] | None = None,
-              keep_blank=frozenset(), close_missing: bool = True) -> dict:
+              keep_blank=frozenset(), close_missing: bool = True, has_basis=None) -> dict:
     """对账（只在内存里算，不写文件）：返回 reconcile 的计数明细与 ``changed``。
     ``keep_blank``：书文仍是 □ 的格，卡不因新单没列而关；``close_missing=False``：书文读不到时整步跳过关卡（宁可少关）。"""
     work = P.ItemStore(store.path, store.text_id, store.chapter)
     work.items = copy.deepcopy(store.items)
     work.pending = list(store.pending)             # 对账前已追加的行（如还原误重开）一并写出
     res = P.reconcile(work, cells, src=src, fps=fps or {}, by=by, keep_src=HAND_SRC, fp_reopen=False, us=us, stamps=stamps, boxes=boxes,
-                      keep_blank=keep_blank, close_missing=close_missing)
+                      keep_blank=keep_blank, close_missing=close_missing, has_basis=has_basis)
     res["changed"] = any(res[k] for k in CHANGE_KEYS)
     res["_store"] = work
     return res
@@ -366,8 +408,14 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     restored = repair_reopened(base, by)
     from .review.blank_guard import blank_cells_in_book_text
     _kb = blank_cells_in_book_text(None, text_id, store.chapter) if _waive.refuse_off("GUJI_LAND_BLANK_GUARD") else frozenset()
+    _hb = None
+    if _kb is not None:                  # 没有合格裁定的卡不因「新单没列」自动关（GM2 12-28）；读不到库＝一张也不关
+        from .review.settle_sync import close_basis_checker as basis_checker
+        _hb0 = basis_checker(ws, data, text_id, store.chapter, base)
+        _hb = _skip_page_basis(_hb0, book)
     plan = plan_book(base, _E.strip_images(keep_old_alt(store, res["cells"])), src=ORIGIN_PIPELINE, fps=res.get("fps") or {}, by=by, us=us,
-                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None)
+                     stamps=res.get("stamps") or None, boxes=boxes, keep_blank=_kb or frozenset(), close_missing=_kb is not None,
+                     has_basis=_hb)
     if _kb is None:
         print(f"ⓘ {book}：书文 □ 核不了，本次 land 没关任何「新单没列」的卡（配好 GUJI_BOOK_TEXT 后下次 land 会补关）", file=sys.stderr)
     if plan.get("无u"):                       # 册有账而这些格没有 u：不开条目、大声报出（用户 12-23：u 一定要全，不许静默写入）

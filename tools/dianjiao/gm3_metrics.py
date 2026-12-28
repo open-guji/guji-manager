@@ -30,6 +30,9 @@ def _row(ts: str, tag: str, value, n: int, window: str, unit: str, detail: dict 
             "quality": "GOOD" if n >= MIN_N else "UNCERTAIN", "src": src, "detail": detail or {}}
 
 
+NEW_RELEASE_SINCE = "2026-12-28T00:00:00Z"      # 缺记录率只对这之后的新放行报警；之前的存量单列（NCR-7F9995，GM3 12-28）
+
+
 def _extra(r: dict) -> dict:
     ex = r.get("extra")
     return ex if isinstance(ex, dict) else {}
@@ -160,6 +163,11 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 ch += 1
                 ch_cells.append([r.get("cell_key"), r.get("u"), v])
         tot.update(known=known, oc=oc, ch=ch, rows=len(rs))
+        for r in rs:        # 12-28 GM3：缺记录率「全书」窗口只算 NEW_RELEASE_SINCE 起的新放行；之前的存量单列出数（RELEASE_CAND_MISSING_STOCK，INFO_ONLY，不报警）
+            fresh = str(r.get("ts") or "") >= NEW_RELEASE_SINCE
+            tot["new_rows" if fresh else "stock_rows"] += 1
+            if not _ctx_chars(r):
+                tot["new_miss" if fresh else "stock_miss"] += 1
         for r in rs:    # 没带候选的格按依据类分：整理本同字／机器测量等本来不靠上下文；基于文意却没存 ctx 的才是记录缺口（12-27 全唐文 1.0 的真相）
             if not _ctx_chars(r):
                 ex = _extra(r)
@@ -177,8 +185,12 @@ def release_quality(ws: str, rows: list[dict], carve: set[frozenset] | None, ts:
                 out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.CARVE_PAIR_HIT_RATE", round(ch / known, 4), known, w, "ratio",
                                 {"batch": batch, "hit_cells": ch_cells[:50]}))
     if tot["rows"]:
-        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round((tot["rows"] - tot["known"]) / tot["rows"], 4), tot["rows"], "all", "ratio",
-                        {"missing": tot["rows"] - tot["known"], "missing_by_basis_class": dict(tot_cls.most_common(8)), "missing_but_ctx_present": tot["ctx_present"]}))
+        if tot["new_rows"]:
+            out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_RATE", round(tot["new_miss"] / tot["new_rows"], 4), tot["new_rows"], "all", "ratio",
+                            {"since": NEW_RELEASE_SINCE, "missing": tot["new_miss"]}))
+        out.append(_row(ts, f"BOOK.{ws}.ALL.GM3A.RELEASE_CAND_MISSING_STOCK", tot["stock_miss"], tot["stock_rows"], "all", "count",
+                        {"before": NEW_RELEASE_SINCE, "stock_rows": tot["stock_rows"], "missing": tot["stock_miss"], "missing_by_basis_class": dict(tot_cls.most_common(8)),
+                         "missing_but_ctx_present": tot["ctx_present"], "note": "存量单列，不报警；新放行缺失率见 RELEASE_CAND_MISSING_RATE（窗口 all，只算 since 之后）"}))
     # 文意类放行里既没存上下文（extra.ctx.L/R）、依据文字里也没引文（【字】或「…」）的比例：这才是「文意放行没留上下文证据」（旧名 EVENT_CTX_MISSING_RATE 量的是候选字缺失，名字误导，12-27 改名）
     wy = [r for r in ai_confirms(rows) if str(_extra(r).get("basis_class") or "") == "文意" or (_extra(r).get("wenyi") or {}).get("char")]
     if wy:

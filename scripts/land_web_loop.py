@@ -236,6 +236,9 @@ def settle_after(book: str, r: dict) -> dict | None:
         ws_dir = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "ws" / ws
         if not ws_dir.is_dir():
             return {"status": "skip", "msg": f"没有骨架目录 {ws_dir}"}
+        _bt = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "book-text"
+        if _bt.is_dir() and not (os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")):
+            os.environ["GUJI_BOOK_TEXT_ROOT"] = str(_bt)      # 对账要核书文跟没跟上 main 包（text_pack_gate）：快道自己的 book-text 部分克隆；没有就按「未检」不结案
         st, msg = settle_step.settle_one(ws_dir)
     except (SystemExit, Exception) as e:      # 对账失败不影响落票本身，只记日志，下轮／收单再来
         st, msg = "fail", str(e)[-300:]

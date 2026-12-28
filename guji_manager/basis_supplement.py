@@ -287,6 +287,36 @@ def _tongjia_pair(a: str, b: str) -> bool:
         return False
 
 
+def _scores_only_plan(row, old, op, ai, vol, u, ctx, central_ai):
+    """已补过依据的「文意」事件只缺 cand_scores 时，只补这一项（GM4 12-28 令，排 0.8.205）：
+    不动字、级别、依据类别、引文、整理本字、机器首选；补出来的事件载荷＝老载荷＋cand_scores＋来源三字段，别的键一概不碰。
+    补记录不等于放行：写入闸对这类事件的放不放行不因这条补记而变（测试钉住）。"""
+    key = str(getattr(old.target, "key", "") or "").strip()
+    if not key:
+        return "跳过", "老事件 target.key 为空，取不到这一格的现行包候选分数，不补", old.id, None
+    pp = ctx.pack_problem(vol) if hasattr(ctx, "pack_problem") else None
+    if pp:
+        return "跳过", f"文意事件补 cand_scores 要对现行包取分数，但包不能信：{pp}", old.id, None
+    sc = (getattr(ctx, "pack_cand_scores", None) or (lambda *a: None))(vol, key, u)
+    if not sc or ai not in sc:
+        return "跳过", "现行包里取不到放行字的候选分数：cand_scores 写不全，闸会拒，不写（GM3 12-28）", old.id, None
+    cand = str(op.get("cand") or "")
+    scores = {c: sc[c] for c in dict.fromkeys(ai + cand) if c in sc}
+    from . import ai_basis as _AB
+    bad = _AB.scores_problem(ai, cand, scores)
+    if bad:
+        return "跳过", f"候选分数补不全：{bad}", old.id, None
+    from .feedback.levels import provenance, event_level
+    who = os.environ.get("GUJI_ACTOR") or os.environ.get("GUJI_JOBS_WHO") or "unknown"
+    prov = provenance("ai" if central_ai else event_level(old), f"basis-supplement/{who}", "script")
+    pl = {**op, **prov, "source": "basis_supplement", "cand_scores": scores, "scores_only": True,
+          "supplement_of": op.get("supplement_of") or old.id,
+          "note": f"补 cand_scores（原事件 {old.id}）：{str(op.get('note') or '')[:200]}"}
+    _ob = str(getattr(old.target, "book", "") or "")
+    fixed = (_ev_vol(old, _ws_of(ctx)) or vol) if (not _ob or _ob == str(_ws_of(ctx) or "\0")) else None
+    return "写", "", old.id, {"old": old, "payload": pl, "book": fixed, "key": None}
+
+
 def check_row(row: dict, events: list, ctx: Ctx, now: str):
     """→ (结果, 原因, 老事件, 新事件载荷 或 None)。结果：写／跳过／拒收。纯逻辑，不写任何东西。"""
     from .feedback.levels import event_level, settles_cell
@@ -327,7 +357,14 @@ def check_row(row: dict, events: list, ctx: Ctx, now: str):
         return "跳过", "AI字或 u 对不上：该册该 u 没有这个 AI 字的 AI 级事件", "", None
     old = ais[-1]
     op = old.payload or {}
+    # 补记是一条时间为现在的新事件：同格若有比老事件更晚、字不同的任何裁定事件，补记会变成最新、把字翻回旧字（GM4 12-28 复核）→ 跳过并报
+    later = [e for e in mine if e is not old and str(e.ts) > str(old.ts) and (e.payload or {}).get("shape") not in (None, "", ai)]
+    if later:
+        e0 = later[-1]
+        return "跳过", f"同格有比老事件更晚、字不同的裁定事件（「{(e0.payload or {}).get('shape')}」，{e0.id}），补记会变成最新而把字翻回「{ai}」，不补，请书线核", old.id, None
     key_from = None
+    if cls == BC.WENYI and op.get("basis_class") == BC.WENYI and op.get("supplement_of") and not op.get("cand_scores"):
+        return _scores_only_plan(row, old, op, ai, vol, u, ctx, central_ai)
     if op.get("basis_class") == cls and op.get("supplement_of"):
         if not (cls in (BC.REF_SAME, BC.MACHINE_SAME) and not op.get("cand_scores")):     # 已补的 ref_same／machine_same 还缺 cand_scores 的要再补一条（闸一律要 cand_scores，GM3 12-28）
             return "跳过", "已补过（现行 AI 事件已带同类别）", old.id, None

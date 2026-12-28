@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from guji_manager import col_leak as CL  # noqa: E402
 from guji_manager.ops import cut_health as CH  # noqa: E402
 
-STEPS = "border_detect,border_detect_gate,column_warp,column_crop,column_geometry,char_decide,seed_admit,seal_detect"
+STEPS = "border_detect,border_detect_gate,column_warp,column_crop,column_geometry,char_decide,seed_admit,seal_detect,row_segment"
 
 
 def main() -> int:
@@ -70,7 +70,7 @@ def main() -> int:
                     from PIL import Image
                     return FR.apply(Image.open(fp), p, _fcfg)
 
-                res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr)
+                res = CL.check_pack(vd, get, nb_all.get(str(int(v)), {}), thr, book_id=a.book_id)
                 for line in CL.metric_lines(a.book_id, v, res, ts, pack_label="main"):
                     f.write(json.dumps(line, ensure_ascii=False) + "\n")
                 if tsv:

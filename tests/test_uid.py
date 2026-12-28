@@ -1427,3 +1427,19 @@ def test_split_halves_equal_keeps_first_read():
     new = [Cell(f"{B}:5:3:7a", (150, 100, 200, 300), "甲"), Cell(f"{B}:5:3:7b", (100, 100, 148, 300), "乙")]
     m = match_page(old, {old[0].id: 77}, new, Ctr(1000))
     assert m.map[f"{B}:5:3:7a"] == 77
+
+
+# ── 12-28 advance 复活口径：现行号优先 → 人换过号永不复活 → 同格复活 → 发新号 → 旧号带用户裁定停 ──
+
+def test_advance_stops_when_book_text_cell_uses_retired_u_with_char(fb, monkeypatch):
+    """作废号上又给了字：书文某格带着账里作废的号和实字 → 入账前停；作废号在账里已复活的不算。"""
+    from guji_manager.uid import booktext as BT
+    led = _revive_scenario(fb, monkeypatch)       # u2 在账里 gone
+    bt = BT.BookTextState(path="fake", u_max=3, retired={2}, cells={1: [(1, None, "天"), (2, None, "地")]})
+    n = len(Ledger.load(B).lines)
+    with pytest.raises(SystemExit, match="作废号上又给了字"):
+        uid.advance(B, FakeStore(), booktext=bt, dry_run=True)
+    assert len(Ledger.load(B).lines) == n
+    bt2 = BT.BookTextState(path="fake", u_max=3, retired={2}, cells={1: [(1, None, "天"), (2, None, "□")]})
+    with pytest.raises(BT.ReviveInRetired):         # 没有实字 → 不是这条；仍走复活检查
+        uid.advance(B, FakeStore(), booktext=bt2, dry_run=True)

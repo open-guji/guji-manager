@@ -29,6 +29,7 @@ from .. import waive as _waive
 
 import json
 import os
+import sys
 import re
 from pathlib import Path
 from typing import Iterable
@@ -199,6 +200,15 @@ def is_plain_char(cell: dict | None) -> bool:
 def _bt_root():
     """book-text 检出根：GUJI_BOOK_TEXT_ROOT，没设退回收单 workflow 一直在设的 GUJI_BOOK_TEXT（GM4 12-25：workflow 只设后者，前者没设时对账的书文核对会悄悄不做）。"""
     return os.environ.get("GUJI_BOOK_TEXT_ROOT") or os.environ.get("GUJI_BOOK_TEXT")
+
+
+def _pack_gate_why(text_id: str, chapter: str, data, strict_u: bool = True) -> str | None:
+    """这册书文跟没跟上现行 main 包：一致返回 None，对不上／未检返回原因（text_pack_gate）。"""
+    from .. import text_pack_gate as _tpg
+    if not _bt_root():     # 没设书文检出根＝读不到书文，不能当一致悄悄放过（land-web 快道的对账原来就没设，关错卡的正是这条路）：按未检不结案
+        return "书文与现行 main 包未检：对账没设书文检出根（GUJI_BOOK_TEXT_ROOT／GUJI_BOOK_TEXT），读不到书文（本轮跳过这册，设好后下一趟自动补结）"
+    t = text_id
+    return _tpg.skip_reason(t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / t[-3] / t[-2] / t[-1] / t / "default", wsdir=data, datadir=data, strict_u=strict_u)
 
 
 def book_text_reader(book_text_root: str | Path):
@@ -984,6 +994,11 @@ def _hold_cell_u_mismatch(todo: list[dict], chapter: str, res: dict) -> list[dic
     return keep
 
 
+def _tpg_days(ws, vol, items) -> int | None:
+    from .. import text_pack_gate as _g
+    return _g.hold_days(ws, vol, [h.get("at") or "" for it in items for h in (it.get("_hist") or [])[:1]])
+
+
 def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY, *,
                    only_cells: set[str] | None = None, only_vols: set[str] | None = None, only_batch: str | None = None) -> dict:
     """扫一个工作区数据目录的全部条目文件，对账。返回 `{files, open, resolved, recheck_kept, rows: [...]}`；
@@ -1039,6 +1054,24 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                    ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
+        if todo:                                   # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
+            _why_tp = _pack_gate_why(s.text_id, chapter, data, strict_u=apply)
+            if _why_tp:
+                import sys as _sys_
+                res.setdefault("pack_held", []).append({"vol": chapter, "n": len(todo), "why": _why_tp,
+                                                        "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in todo])})
+                print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
+                todo = []
+            elif todo and _bt_root():          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
+                from .. import text_pack_gate as _tpg2
+                _t = s.text_id
+                _bad = _tpg2.cell_holds(_t, chapter.lstrip("0") or "0", Path(_bt_root()) / "Book" / _t[-3] / _t[-2] / _t[-1] / _t / "default", wsdir=data, datadir=data)
+                if _bad:
+                    _held = [t for t in todo if _tpg2._tail3(t["item"].get("cell") or "") in _bad]
+                    if _held:
+                        res.setdefault("u_held", []).append({"vol": chapter, "n": len(_held), "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in _held]), "cells": sorted({t["item"].get("cell") for t in _held})[:20]})
+                        _hid = {t["item"]["id"] for t in _held}
+                        todo = [t for t in todo if t["item"]["id"] not in _hid]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
         if todo and _ls.active():
             _keep = []
@@ -1118,3 +1151,31 @@ def _reader_writeback(data: Path, text_id: str, chapter: str, rows: list[dict], 
     if n:
         pool.save()
     return n
+
+
+# ---- 对账「新单没列就关卡」前核依据（GM2 12-28；305 张 pipeline 自动关卡，关卡理由只有 pipeline） ----
+# 卡开着、新单上没有了，只有该格在中心库里有够格裁定事件（load_events 口径）才可以关；没有就保持开着；读不到库＝一张也不关。
+# reconcile(..., has_basis=...) 由 land 与 `guji pending reconcile` 传入。
+def close_basis_checker(ws, data, text_id: str, chapter: str, store):
+    """返回 ``has_basis(item)->bool``；读不到库返回 None（调用方据此不关任何卡）。"""
+    items = [r for r in store.items.values() if r.get("state") == "open"]
+    withu = [r for r in items if r.get("u") is not None]
+    if not withu:
+        return lambda r: False
+    try:
+        from .._cv import central_marker
+        from ..datastore.connect import connect
+        S = sys.modules[__name__]
+        wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
+        if not wsid:
+            raise OSError("没有中心库工作区标记")
+        events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
+        aliases = alias_map_for(data)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 关卡前核依据：读不到裁定（{type(e).__name__}: {str(e)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
+        return None
+    by_u: dict[int, list[dict]] = {}
+    for e in events:
+        by_u.setdefault(int(e["u"]), []).append(e)
+    ok = {r["id"] for r in withu if any(key_is_cell(e.get("key"), chapter, r["cell"], aliases) for e in by_u.get(int(r["u"]), ()))}
+    return lambda r: r.get("id") in ok
