@@ -132,7 +132,8 @@ def _pick_val_ok(k: str, v) -> bool:
         return bool(_PROV_STR.match(t))
     if k in ("selection", "artifact"):
         return t.startswith(("http://", "https://")) or bool(re.match(r"^[\w.-]+:[\w.:/#-]+$", t))        # 链接，或「集合:记录」
-    return bool(re.match(r"^[\w:./#~-]{4,}$", t))                                                   # gid／request_id／doc_id 等：像个 id，不是一句话
+    # gid／request_id／doc_id 等：像个 id，不是一句话。\w 含汉字，所以还要带数字或冒号（「本人确认」「总管转达」不算；现行真实写法都带）
+    return bool(re.match(r"^[\w:./#~-]{4,}$", t)) and bool(re.search(r"[0-9:]", t))
 
 
 def _pick_record_ok(ex: dict) -> bool:

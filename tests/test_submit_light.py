@@ -773,4 +773,9 @@ def test_human_origin_pick_record_must_look_real_and_claims_block_even_for_names
     assert ok({"by": "ZM", "extra": {"selection": "cluster2:cg_x_123"}}) is None and ok({"by": "ZM", "extra": {"artifact": "https://claude.ai/x/y"}}) is None
     assert ok({"by": "ZM", "extra": {"cluster": "见聊天"}})[0] == "warn"
     assert ok({"by": "sheldon", "source": "user_authorized_promote"})[0] == "block"   # 本人显示名下自称授权又没凭据：拦
+    # 中文短句不像 id：没有数字和冒号不算；真实写法（带时间戳的 gid、「前缀:字」）照算
+    for k, v in (("chat", "本人确认"), ("user_answer", "就按这个改"), ("gid", "总管转达"), ("doc_id", "口头确认过"), ("cluster", "用户拍板")):
+        assert ok({"by": "ZM", "extra": {k: v}})[0] == "warn", (k, v)
+    assert ok({"by": "ZM", "extra": {"gid": "web_pair:偽僞:2026-12-25T00:50:23Z"}}) is None
+    assert ok({"by": "ZM", "extra": {"gid": "shaoli:倪"}}) is None
     assert ok({"by": "sheldon", "extra": {"voters": [{"by": "x"}]}}) is None
