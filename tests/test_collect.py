@@ -1434,4 +1434,6 @@ def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
     head, rows = collect.ai_dryrun_report("WS", "1", char, plan, {"cand": 2}, [])
     assert plan == before        # 只读：不改计划，真跑行为不变
     assert "会落·补□ 1" in head and "留现字·其他 1" in head and "与整理本不同 1" in head and "改现字" not in head
-    assert [r[1] for r in rows] == ["会落·补□", "留现字·其他"]
+    assert [r[2] for r in rows] == ["会落·补□", "留现字·其他"]
+    h2, r2 = collect.ai_dryrun_report("WS", "1", char, plan, {}, ["1:1:9 被别的闸拦"], ai={"1:1:9": ("乙", "AI文意/y"), "1:1:1": ("字", "AI文意/x")})
+    assert "未进计划 1" in h2 and r2[-1][2] == "未进计划" and "被别的闸拦" in r2[-1][7]

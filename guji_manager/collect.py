@@ -156,16 +156,18 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
     return out
 
 
-def ai_dryrun_report(text_id: str, book: str, char: dict, plan: dict, ai_stats: dict, notes: list, same=None) -> tuple[str, list[list]]:
+def ai_dryrun_report(text_id: str, book: str, char: dict, plan: dict, ai_stats: dict, notes: list, same=None, ai: dict | None = None) -> tuple[str, list[list]]:
     """``--dry-run`` 专用：AI 裁定这一册会落什么、挡什么（GM2 12-28，不依赖有没有网站票）。**只汇总，不另写判断**：
     要写／留现字用的是 ``plan_edits`` 已算好的 ``plan``（里面就是 ``ai_overwrite_hold``），这里只对 plan 里来源是 AI 的格分类：
     补 □／改现字；留现字的拆「登记同义异体」和其他；再对每格取整理本字（``pack_ref_char``，同闸）数「与整理本不同」。
-    → (摘要文字, 逐格行 [格, 类, 现字, AI字, 整理本字, 说明])。"""
+    ``ai``（{格: (字, 来源)}，AI 候选）给了就把没进计划的候选也逐格列出（类＝未进计划，说明取 notes 里点到这格的那条，没有就写「人裁已有或前面别的闸」）。
+    → (摘要文字, 逐格行 [格, u, 类, 现字, AI字, 整理本字, 依据, 说明])。"""
     from .ai_hold import ai_overwrite_hold, pack_ref_char, registered_variant
     eq = same or (lambda p_, q_: p_ == q_)
     u_of = {x["a"]: x.get("u") for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
     rows: list[list] = []
     cnt: dict[str, int] = {}
+    src_of = {x[0]: x[3] for k_ in ("apply", "ai_keep", "already") for x in plan.get(k_) or []}
 
     def add(kind, a, old, new, why=""):
         u = u_of.get(a)
@@ -175,7 +177,7 @@ def ai_dryrun_report(text_id: str, book: str, char: dict, plan: dict, ai_stats: 
             cnt["整理本字读不到"] = cnt.get("整理本字读不到", 0) + 1
         elif not (ref == new or eq(ref, new)):
             cnt["与整理本不同"] = cnt.get("与整理本不同", 0) + 1
-        rows.append([a, kind, old or "", new, ref or "", why])
+        rows.append([a, u, kind, old or "", new, ref or "", src_of.get(a, ""), why])
 
     for x in plan.get("apply") or []:
         if str(x[3]).startswith("AI"):
@@ -186,6 +188,14 @@ def ai_dryrun_report(text_id: str, book: str, char: dict, plan: dict, ai_stats: 
     for x in plan.get("already") or []:
         if str(x[3]).startswith("AI"):
             cnt["已一致"] = cnt.get("已一致", 0) + 1
+    inplan = {r[0] for r in rows} | {x[0] for x in plan.get("already") or []}
+    for a, v in sorted((ai or {}).items()):
+        if a in inplan:
+            continue
+        cur = next((x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or [] if x["a"] == a), {})
+        why = next((m for m in notes if a in m), "人裁已有或前面别的闸（见 ai_stats）")
+        cnt["未进计划"] = cnt.get("未进计划", 0) + 1
+        rows.append([a, cur.get("u"), "未进计划", cur.get("c") or "", v[0], "", v[1], str(why)[:120]])
     head = "AI 段（演练）：" + "；".join(f"{k} {v}" for k, v in sorted(cnt.items())) if cnt else "AI 段（演练）：没有 AI 格进计划"
     head += f"；ai_stats {json.dumps(ai_stats, ensure_ascii=False)}"
     return head, rows
@@ -2536,11 +2546,11 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         plan = plan_edits(char, want, box, same, book=book)
         if a.dry_run:                              # 演练多报 AI 段：会落／留现字／同义异体／与整理本不同（只读；真跑不走这里）
             try:
-                _head, _rows = ai_dryrun_report(text_id, book, char, plan, ai_stats, notes, same)
+                _head, _rows = ai_dryrun_report(text_id, book, char, plan, ai_stats, notes, same, ai if not getattr(a, 'no_ai', False) else None)
                 print("  " + _head, flush=True)
                 _dd_dir = out / "draft"
                 _dd_dir.mkdir(parents=True, exist_ok=True)
-                (_dd_dir / "ai_dryrun.tsv").write_text("格\t类\t现字\tAI字\t整理本字\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in _rows), encoding="utf-8")
+                (_dd_dir / "ai_dryrun.tsv").write_text("格\tu\t类\t现字\tAI字\t整理本字\t依据\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in _rows), encoding="utf-8")
                 (_dd_dir / "ai_dryrun.md").write_text(_head + "\n", encoding="utf-8")
             except Exception as e:  # noqa: BLE001
                 print(f"  ⚠ AI 段演练报告没做成（{type(e).__name__}: {str(e)[:200]}）", flush=True)
