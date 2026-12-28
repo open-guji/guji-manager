@@ -3923,6 +3923,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
                 return {"status": "r1-stop", "why": f"字形库有 {len(g['orphan'])} 个刻例的格键不在新包里（没 rekey）：{g['orphan'][:5]}；先 rekey 再落"}
             gate_note = (f"R1 已核（实例 {g['n_inst']}，改号待核 {g['ambiguous']}"
                          + (f"，身份账已作废格的刻例 {g['retired']}（读时按事件换现格，不拦）" if g["retired"] else "") + "）")
+    if old_char:                     # 现字冻结（登记表 human_batch_hold，协调者 12-28）：暂缓批的格书文现字不许被任何路改（含换包）；用户在批之后新点的票除外
+        from .. import char_freeze as _cf
+        _why_fz = _cf.guard_write(text_id, book, old_char, new_char)
+        if _why_fz:
+            _git(wt, "checkout", "-q", "--", ".")
+            return {"status": "blocked", "why": _why_fz}
     if not merge and old_char:       # 停落名单（12-24 总管令）：换包以外写书文的路（collect／land-web／land-text／补□／手工）落盘前最后一道
         from .. import land_stop as _ls
         _why_stop = _ls.guard_write(text_id, book, old_char, new_char)
