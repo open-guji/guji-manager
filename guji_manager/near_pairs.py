@@ -65,3 +65,37 @@ def _mixed(pr) -> bool:
         return bool(importlib.import_module("guji_manager.cand_gate").keep_existing_exempt(a, b))
     except Exception:  # noqa: BLE001
         return False
+
+
+def same_class_pairs(path=None) -> frozenset:
+    """登记表（v2.json）里 pairs[].dict.class=="same"（字典认是同一个字的异体）的字对。读不到登记表报错（拦不能无声失效）。"""
+    if path:
+        groups = json.loads(Path(path).read_text(encoding="utf-8"))["groups"].values()
+        raw = [g.get("pairs") or {} for g in groups]
+    else:
+        from ._cv import near_registry_mod
+        p = Path(near_registry_mod.DEFAULT_PATH)
+        raw = [g.get("pairs") or {} for g in json.loads(p.read_text(encoding="utf-8"))["groups"].values()]
+    out = set()
+    for prs in raw:
+        for k, v in prs.items():
+            if len(k) == 2 and isinstance(v, dict) and (v.get("dict") or {}).get("class") == "same":
+                out.add(frozenset(k))
+    return frozenset(out)
+
+
+def form_variant_block(ai, others, same_pairs=None, variants=None) -> str | None:
+    """闸漏洞修（GM3 12-28）：AI 放行字与整理本字／现字（``others``）只差异体写法 → 不放，留待审。gate 与 finish（写入闸 final_hold）共用这一个判断。
+    命中：FORM_FIRST_PAIRS 五对，或登记表 dict.class=="same" 的字对（或 type=variant 的异体对）。只收紧，不放宽。"""
+    from .feedback.majority import FORM_FIRST_PAIRS
+    if not ai:
+        return None
+    sp = same_pairs if same_pairs is not None else same_class_pairs()
+    vp = variants if variants is not None else frozenset()
+    for x in others:
+        if not x or x == ai:
+            continue
+        pr = frozenset((ai, x))
+        if pr in FORM_FIRST_PAIRS or pr in sp or pr in vp:
+            return f"异体写法不走文意：AI字「{ai}」与整理本／现字「{x}」只差异体写法，按刻形留待审"
+    return None
