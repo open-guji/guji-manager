@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from guji_manager import land
 from guji_manager.review import pending_items as P
 from guji_manager.steps import land_argv
@@ -313,6 +315,7 @@ def test_alt_pending_bypasses_digest_skip(tmp_path, monkeypatch):
     assert not land.alt_pending(tmp_path, "b", "t", "001", {"cells": [{"cell": "1:2:3"}]})
 
 
+@pytest.mark.needs_disk
 def test_ensure_alt_cards_reruns_for_card_without_alt(tmp_path, monkeypatch):
     ws = tmp_path
     f = ws / "reports" / "b" / "b.cards.alt.json"
