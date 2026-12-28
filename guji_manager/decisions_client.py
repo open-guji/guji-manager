@@ -70,9 +70,12 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
                      f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
 
 
-_USER_NAMES = frozenset({"sheldon", "sheldon-B", "anon:sheldon"})          # 库里本人的显示名；会员号、匿名号从 owner_ids 读（名单不写进代码）
+_USER_NAME_RE = re.compile(r"^(anon:sheldon|sheldon(-[a-z])?)$", re.I)      # 库里本人的显示名（不分大小写）；会员号、匿名号从 owner_ids 读（名单不写进代码）。显示名是调用方自填的，只能当线索，见 human_origin_problem
 _HUMAN_REF = re.compile(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
 _PICK_KEYS = ("selection", "cluster", "voters", "_vote", "prov", "gid", "request_id", "backfill_from", "artifact", "chat", "user_answer", "doc_id")
+_AUTH = re.compile(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫", re.I)          # 自称授权
+_CLAIMS = re.compile(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫|同意|聊天|见聊天|用户说", re.I)
+_PROV_STR = re.compile(r"^(cg_[0-9A-Za-z_]{6,}|cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
 _HUMAN_WARNED = [0]
 _OWNER_WARNED = [False]
 
@@ -86,63 +89,74 @@ def _human_origin_cfg() -> dict:
         return {}
 
 
-def _is_owner(who: str) -> bool:
-    """用户本人：库里的显示名，或 owner_ids（GUJI_OWNER_IDS 同一来源）名单里的会员号／匿名号。别的 member:*／anon:*（读者票、别的会员）
-    不算本人。名单读不到：只认显示名并在 stderr 说一次（从严）。"""
-    if who in _USER_NAMES:
-        return True
+def _owner_kind(who: str) -> str | None:
+    """"list"＝owner_ids 名单里的本人会员号／匿名号；"name"＝库里本人显示名（调用方自填，只当线索）；None＝非本人（别的 member:*／anon:*、读者票）。
+    名单读不到：只认显示名并在 stderr 说一次（从严）。真正的身份判断在 Worker（写入令牌），manager 这侧只查凭据字段，不自己认人。"""
     try:
         from . import owner_ids as _oi
-        if who in _oi.owner_bys():
-            return True
+        if who in _oi.owner_bys() and not _USER_NAME_RE.match(who):
+            return "list"
         if who.startswith("anon:") and len(who) >= 13 and any(a.startswith(who[5:].lower()) for a in _oi.anon_ids()):
-            return True                                           # 匿名号常写前 8 位
+            return "list"                                         # 匿名号常写前 8 位
     except Exception as e:  # noqa: BLE001
         if not _OWNER_WARNED[0]:
             _OWNER_WARNED[0] = True
             import sys
             print(f"⚠ 读不到本人名单（{type(e).__name__}），human 写入出处核只认显示名，其余按非本人从严", file=sys.stderr)
-    return False
+    return "name" if _USER_NAME_RE.match(who) else None
+
+
+def _pick_val_ok(k: str, v) -> bool:
+    if isinstance(v, (dict, list)):
+        return bool(v)                                     # 结构化记录非空即可（selection／voters／_vote／prov 的真结构）
+    if not isinstance(v, str):
+        return False
+    t = v.strip()
+    if len(t) < 4 or t.lower() in ("none", "null", "todo", "tbd", "n/a") or _CLAIMS.search(t):
+        return False                                       # 含「授权／同意／聊天」之类措辞的不算点选记录（GM4 1845：prov="用户授权" 不得放行）
+    if k == "prov":
+        return bool(_PROV_STR.match(t))
+    if k in ("selection", "artifact"):
+        return t.startswith(("http://", "https://")) or bool(re.match(r"^[\w.-]+:[\w.:/#-]+$", t))        # 链接，或「集合:记录」
+    return bool(re.match(r"^[\w:./#~-]{4,}$", t))                                                   # gid／request_id／doc_id 等：像个 id，不是一句话
 
 
 def _pick_record_ok(ex: dict) -> bool:
-    """点选记录核内容：键在且值非空、结构像样（字符串≥4 字且不是占位；dict／list 非空）。**只验结构，不核记录真在库里**。"""
-    for k in _PICK_KEYS:
-        v = ex.get(k)
-        if isinstance(v, (dict, list)) and v:
-            return True
-        if isinstance(v, str) and len(v.strip()) >= 4 and v.strip().lower() not in ("none", "null", "todo", "tbd", "n/a"):
-            return True
-    return False
+    """点选记录核内容：键在且值像样（_pick_val_ok：字符串要像 id／链接／集合:记录，含授权类措辞不算；dict／list 非空）。**只验结构，不核记录真在库里**。"""
+    return any(_pick_val_ok(k, ex.get(k)) for k in _PICK_KEYS)
 
 
 def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[str, str] | None:
-    """level=human 的写入出处核（ZM 1827／GM4 1831；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
-    本人账号（显示名＋owner_ids 名单）不核。非本人账号写 human 必须有 ``extra.human_ref``（cmsg_ 消息号或 GUJI- 票）或点选记录（_PICK_KEYS 里
-    某键内容非空）；**只认 extra.human_ref，不从 note／batch 里捡；消息号、点选记录都只验格式／结构，不核真伪**。
-    → ("block", 原因)：没出处且（自称授权，或已过转拦日 enforce_from）；("warn", 原因)：没出处、过渡期（自由文本出处，各通道补 human_ref 前）。None＝过。"""
+    """level=human 的写入出处核（ZM 1827／GM4 1831、1845／CV0 1854；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
+    凭据＝``extra.human_ref``（cmsg_ 消息号或 GUJI- 票，整串格式）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
+    cg_／cmsg_／GUJI-、selection／artifact 不是链接或「集合:记录」的都不算）；**不从 note／batch 里捡；都只验格式／结构，不核真伪**。
+    谁算本人：owner_ids 名单里的会员号／匿名号（读者票、别的会员不算）直接过；库里显示名（sheldon 系，不分大小写）是调用方自填的，只当线索——
+    有凭据过，没凭据**只告警、不硬拦**（专用令牌落地前：显示名下 console／网站点选等通道还没带凭据，近 7 天约 1,700 条；真正的身份判断在 Worker）。
+    → ("block", 原因)：没凭据且（自称授权，或非本人账号过了转拦日 enforce_from）；("warn", 原因)：非本人没凭据的过渡期告警；
+      ("warn_name", 原因)：本人显示名没凭据（只告警）；None＝过。"""
     if d.get("level") != "human":
         return None
     who = str(d.get("by") or d.get("submittedBy") or d.get("submitted_by") or by or "")
-    if _is_owner(who):
+    kind = _owner_kind(who)
+    if kind == "list":
         return None
     ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     ref = ex.get("human_ref")
-    if isinstance(ref, str) and _HUMAN_REF.match(ref.strip()):
-        return None
-    if _pick_record_ok(ex):
+    if (isinstance(ref, str) and _HUMAN_REF.match(ref.strip())) or _pick_record_ok(ex):
         return None
     rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
-    claims = re.search(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫", " ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]), re.I)
+    claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
     import datetime as _dt
     t = today or _dt.datetime.now(_dt.timezone.utc).date()
     ef = _human_origin_cfg().get("enforce_from")
     late = bool(ef) and t >= _dt.date.fromisoformat(ef)
-    why = (f"决定 id={d.get('id')!r} level=human 但提交人 {who!r} 不是用户本人账号，extra 没有 human_ref（用户原话消息号 cmsg_… 或 Jira 票 GUJI-n）"
-           f"也没有点选记录；备注里写「用户授权」不算。请带 extra.human_ref，或由用户本人账号写（只验格式，不核真伪）")
-    if claims or late:
+    why = (f"决定 id={d.get('id')!r} level=human 提交人 {who!r} 没有凭据：extra 里没有 human_ref（用户原话消息号 cmsg_… 或 Jira 票 GUJI-n）"
+           f"也没有像样的点选记录；备注里写「用户授权」不算。请带 extra.human_ref 或点选记录（只验格式，不核真伪）")
+    if claims:
         return ("block", why)
-    return ("warn", why)
+    if kind == "name":
+        return ("warn_name", why)
+    return ("block" if late else "warn", why)
 
 
 def check_human_origin(d: dict, by: str | None = None) -> None:

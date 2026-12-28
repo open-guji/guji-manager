@@ -731,7 +731,8 @@ def test_human_origin_rules(capsys):
     ref = "cmsg_01TM4o35Z1RtbdsL14dnwkRq"
     assert ok({"by": "ZM", "extra": {"human_ref": ref}}) is None                                  # 带消息号
     assert ok({"by": "ZM", "extra": {"human_ref": "GUJI-861"}}) is None                           # 带 Jira 票
-    assert ok({"by": "sheldon"}) is None and ok({"by": "sheldon-B"}) is None                      # 本人显示名
+    assert ok({"by": "sheldon"})[0] == "warn_name" and ok({"by": "Sheldon-C"})[0] == "warn_name"     # 本人显示名（不分大小写）没凭据：只告警，不拦
+    assert ok({"by": "sheldon", "extra": {"human_ref": ref}}) is None                             # 有凭据过
     from guji_manager import owner_ids as OI                                                       # 测试里本人名单是 conftest 的假号
     m, a = sorted(OI.member_codes())[0], sorted(OI.anon_ids())[0]
     assert ok({"by": f"member:{m}"}) is None and ok({"by": f"anon:{a}"}) is None and ok({"by": f"anon:{a[:8]}"}) is None   # 名单里的本人会员号／匿名号（匿名号可写前 8 位）
@@ -758,3 +759,18 @@ def test_human_origin_rules(capsys):
     # submit_many 整批停并列全部违规 id
     with pytest.raises(ValueError, match="e1.*e2|e2.*e1"):
         DC.DecisionsClient.submit_many(object.__new__(DC.DecisionsClient), [{"id": "e1", **bad, "level": "human"}, {"id": "e2", **bad, "level": "human"}])
+
+
+def test_human_origin_pick_record_must_look_real_and_claims_block_even_for_names():
+    """GM4 1845：prov="用户授权"／"abcd" 不是点选记录；prov 要是 cg_／cmsg_／GUJI-，selection／artifact 要是链接或「集合:记录」；
+    显示名下自称授权又没凭据照拦。"""
+    import datetime as dt
+    ok = lambda d: DC.human_origin_problem({"level": "human", "id": "e", **d}, today=dt.date(2026, 12, 29))
+    assert ok({"by": "AGY", "extra": {"prov": "用户授权"}})[0] == "block"            # 措辞不算点选记录，且自称授权→拦
+    assert ok({"by": "ZM", "extra": {"prov": "abcd"}})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"prov": "cg_995ejelvk0_6b726b73_q6"}}) is None
+    assert ok({"by": "ZM", "extra": {"selection": "同意把这格改成簪"}})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"selection": "cluster2:cg_x_123"}}) is None and ok({"by": "ZM", "extra": {"artifact": "https://claude.ai/x/y"}}) is None
+    assert ok({"by": "ZM", "extra": {"cluster": "见聊天"}})[0] == "warn"
+    assert ok({"by": "sheldon", "source": "user_authorized_promote"})[0] == "block"   # 本人显示名下自称授权又没凭据：拦
+    assert ok({"by": "sheldon", "extra": {"voters": [{"by": "x"}]}}) is None
