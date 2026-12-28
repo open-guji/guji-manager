@@ -700,7 +700,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 recheck_hold: set[str] | frozenset[str] = frozenset(),
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
-                blank_ok: dict[int, str] | None = None, backed_u: dict[int, str] | None = None) -> dict:
+                blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str]) -> dict:   # backed_u 必传（GM4 12-28）：新入口不许漏
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -722,8 +722,8 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
     nonuser（CV0 12-24，所有书）：旧格号集合，这些格最新的逐格裁定不是用户本人的（读者票、AI 级、会员网站票）。书文有实字、包是另一字、包字恰是这类裁定字时，
     **不再把书文改成包字**，保现字（报告 ``keep_text``，另记 ``ruling_not_user``）；只认用户本人的裁定。None＝不限制（旧行为，env GUJI_SWAP_USER_ONLY=0）。
 
-    backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。给了（含空表），任何书夹注半格 a/b 书文 □ 只在
-    u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；None＝不启用（旧调用方）。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
+    backed_u（GM3 12-28）：{u: 字}，该 u 有依据的逐格裁定（人裁／读者票／合法 basis 的 AI 级，扣掉 unbacked_ai）。没给＝空表（一律没依据），任何书夹注半格 a/b 书文 □ 只在
+    u 在表里才填（落裁定字，包字不同也落裁定字），否则留 □（报告 ``blank_no_basis``）；不传也按空表，不再有「不启用」。strict_blank（康熙）同一条规则但范围是所有格、依据取 ai_hold。
 
     blank_ok（env --waive swap_blank_ok="u号=依据;…"，按 u 点名）：书文有真字、新包落 □ 的这一格，且旧字原样出现在同列相邻（±2 格）的新增格里（字没丢，只是挪到新格）：
     才许这格落 □（报告 ``blank_ok``，挂待审由书线写卡）；不满足则照旧保现字（RETURN_TO_BLANK）。不放宽整道闸。
@@ -896,7 +896,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
             rep["keep_text"].append((a, cur, new, cur))
             continue
         _newreal = bool(new) and new not in (BLANK, PLACEHOLDER)
-        _scope = strict_blank or (backed_u is not None and _is_jiazhu_cell(a))
+        _scope = strict_blank or _is_jiazhu_cell(a)          # 夹注半格一律走（backed_u 没给＝没依据，GM4 12-28 复核：新入口不许漏）
         if (_scope and cur in (None, BLANK) and a not in prot and x.get("fig") is None and x.get("unk") is None
                 and (_newreal or (strict_blank and a in pending))):
             # 书文 □ 只在这格有依据时才填（GM3 12-28 普查 2099 格；strict_blank 与夹注半格同一条规则，只是范围不同：
@@ -2594,7 +2594,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()) if os.environ.get("GUJI_SWAP_NONCHAR_HOLD") == "1" else frozenset(),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, _backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai"))) if merge else {}
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai"))) if merge else {}
     if merge and (_bo := blank_ok_list()):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
