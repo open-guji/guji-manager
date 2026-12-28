@@ -359,7 +359,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts, COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, consumed_ver, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts, COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]

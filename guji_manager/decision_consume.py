@@ -19,13 +19,18 @@ from pathlib import Path
 LANDABLE = ("confirm", "figure")       # 会改 book-text 一格字的决定；别的 kind 只记事实
 NO_TEXT, SUPERSEDED = "no-text", "superseded"
 PLACEHOLDERS = ("□", "▣", "〓")      # 认不出／破损的占位符：figure 决定（票值空）在书文里写成哪种都算一致（GM2 12-26：殿本 37／61／98 册会员「认不出」票书文是 ▣／〓，不是漏落）
+WINNER_DEAD = "这格现行人裁自己标了 superseded，待核"      # 单列一类，不算漏落（orphan_superseded 先处理赢家的标记）
 ABSENT_U = "u 不在 book-text 现文本"   # 单列一类，不算漏落（换包后 u 已不在书文，如殿本 21 册 u39196）
 
 
 def cell_matches(cell: dict, row: dict, same=None) -> bool:
-    """book-text 这一格现在就是这条决定要的样子（口径同 land_web.run 判「要不要改」的反面）。"""
+    """book-text 这一格现在就是这条决定要的样子（口径同 land_web.run 判「要不要改」的反面）。
+
+    要的字按 ``effective_value`` 取（混用字组带文意栏时取文意栏，全 manager 唯一取法）：刻形「巳」文意「已」的格，
+    书文落的是「已」，按原字面比会一直「等落」（12-28 殿本抽到 120 行）。"""
+    from .review.latest_human import effective_value
     eq = same or (lambda a, b: a == b)
-    val = row.get("value") or ""
+    val = effective_value(row.get("value") or "", row.get("extra"))
     if row.get("kind") == "figure":
         return cell.get("fig") is not None or cell.get("c") in PLACEHOLDERS
     if val == "□":
@@ -49,7 +54,10 @@ def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tupl
             wait[rid] = "没有 u"
             continue
         win = winners.get((vol, int(u)))
-        if win and win != rid and rid not in _ties(winners, (vol, int(u))):
+        # 赢家那行自己已经标了 superseded 时，不再拿它去标别的行（12-13 批量标记：赢家被标掉，别的行也跟着被标，这格没有任何存活行）。
+        # 这种格这条行只按书文比：一致就标已落；不一致单列「赢家自己已标 superseded」（赢家的标记该先核，见 orphan_superseded），不当成漏落。
+        win_dead = bool(win and win != rid and rid not in _ties(winners, (vol, int(u))) and win in _superseded_ids(winners))
+        if win and win != rid and rid not in _ties(winners, (vol, int(u))) and not win_dead:
             mark.setdefault(SUPERSEDED, []).append(rid)
             continue
         cell = lookup(vol, int(u))
@@ -58,7 +66,7 @@ def judge(rows: list[dict], winners: dict[tuple, str], lookup, same_for) -> tupl
         elif cell_matches(cell, r, same_for(vol)):
             mark.setdefault("@", []).append(rid)         # ver 由调用方按册补 text_version
         else:
-            wait[rid] = "book-text 里还不是这个字"
+            wait[rid] = WINNER_DEAD if win_dead else "book-text 里还不是这个字"
     return mark, wait
 
 
@@ -164,6 +172,11 @@ class Book:
 class Winners(dict):
     """{(册, u): 现行人裁 id}；``ties[(册, u)]``＝同 ts 同字的并列副本 id（互不算取代，12-27 GM3）。"""
     ties: dict
+    superseded: set      # 现行赢家里自己已标 superseded 的行 id（judge 不拿它去标别的行）
+
+
+def _superseded_ids(winners) -> set:
+    return set(getattr(winners, "superseded", None) or ())
 
 
 def _ties(winners, key) -> set:
@@ -175,9 +188,12 @@ def _winners(db, ws: str, rows: list[dict], names) -> dict[tuple, str]:
     us = {int(r["u"]) for r in rows if r.get("u") is not None}
     w = Winners()
     w.ties = {}
+    w.superseded = set()
     if us:
         for k, v in LW.human_by_book_u(db, ws, us, names).items():
             w[k] = v["id"]
+            if v.get("consumed_ver") == SUPERSEDED:
+                w.superseded.add(v["id"])
             if v.get("ties"):
                 w.ties[k] = list(v["ties"])
     return w
@@ -292,6 +308,9 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
         for why in wait.values():
             if why == ABSENT_U:                              # 单列：u 已不在现文本，不是落字欠账
                 out["u_absent"] = out.get("u_absent", 0) + 1
+                continue
+            if why == WINNER_DEAD:                           # 单列：赢家的 superseded 标记待核，不是落字欠账
+                out["winner_superseded"] = out.get("winner_superseded", 0) + 1
                 continue
             out["waiting"][why] = out["waiting"].get(why, 0) + 1
     if orphans in ("report", "reset"):      # 12-28：标 superseded 却没有更新人裁的行；reset 只在 --apply 时撤（读不全的册跳过并报 missing）

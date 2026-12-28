@@ -267,3 +267,33 @@ def test_sweep_skips_vol_when_norm_missing(monkeypatch):
     monkeypatch.setattr(DC, "to_land_rows", lambda *a, **k: [{"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "刪", "level": "human"}])
     out = DC.sweep("t", book=Bk(), client=object())
     assert "02" in out["norm_missing"] and not out["marked"]
+
+
+def test_cell_matches_uses_effective_value_for_mixed_group():
+    # 混用字组：刻形「巳」文意「已」，书文落「已」——按 value 字面比会一直等落（12-28 殿本抽到 120 行）
+    row = {"kind": "confirm", "value": "巳", "extra": {"reading": "已"}}
+    assert DC.cell_matches({"c": "已"}, row)
+    assert not DC.cell_matches({"c": "巳"}, row)
+    # 非混用字组的 reading 不取：书文跟 value（殿本 卽／即 68 格）
+    row2 = {"kind": "confirm", "value": "卽", "extra": {"reading": "即"}}
+    assert DC.cell_matches({"c": "卽"}, row2) and not DC.cell_matches({"c": "即"}, row2)
+    # 没有 extra 的老行照旧
+    assert DC.cell_matches({"c": "曹"}, {"kind": "confirm", "value": "曹"})
+
+
+def test_judge_does_not_supersede_by_a_superseded_winner():
+    w = DC.Winners()
+    w.ties = {}
+    w.superseded = {"r_new"}                               # 赢家自己已被标 superseded
+    w[("003", 4)] = "r_new"
+    rows = [{"id": "r4", "book": "003", "u": 4, "kind": "confirm", "value": "國"}]
+    mark, wait = DC.judge(rows, w, lookup, lambda v: None)
+    assert DC.SUPERSEDED not in mark and mark == {"@": ["r4"]}          # 书文已是「國」→ 按字标已落，不标 superseded
+    # 书文不是这条的字：单列「赢家自己已标 superseded」，不报成漏落
+    rows2 = [{"id": "r4b", "book": "003", "u": 4, "kind": "confirm", "value": "旧"}]
+    mark2, wait2 = DC.judge(rows2, w, lookup, lambda v: None)
+    assert mark2 == {} and wait2 == {"r4b": DC.WINNER_DEAD}
+    # 赢家是活的时仍标 superseded
+    w.superseded = set()
+    mark, _ = DC.judge(rows, w, lookup, lambda v: None)
+    assert mark == {DC.SUPERSEDED: ["r4"]}
