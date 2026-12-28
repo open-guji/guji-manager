@@ -1,7 +1,7 @@
 """「这条人裁要书文落成什么字」的唯一取法（12-27 殿本己／已／巳 30 格误报后定；GM4＋GM3 共用）。
 
-- 旧控制台的裁定有两栏：``value`` 是图上刻的形，``extra.reading`` 是文意该读的字（己／已／巳 这类才填）。书文落的是文意栏，
-  所以拿 ``value`` 去比书文会把「本来一致」报成不同。**有 reading 就用 reading**，没有才用 value。
+- 旧控制台的裁定有两栏：``value`` 是图上刻的形，``extra.reading`` 是文意该读的字。**只有混用字组（己已巳 这类）里书文落的是文意栏**，
+  拿 ``value`` 比书文会把「本来一致」报成不同；非混用字组（卽／即、厯／歷）书文跟刻形 value（殿本 12-28 实测 68:25）。取法见 ``effective_value``。
 - 比较一律过本书归一表（``charnorm``）：登记过的归一（删→刪、內→内 …）不算差异。
 - 找「有没有更新的裁定」只按（册＋u），不按旧格号：重编页号后一格的旧格号会等于别格的（殿本 12-27 查出 4 格撞号）。
 """
@@ -11,8 +11,27 @@ import json
 from pathlib import Path
 
 
+_MIXED: list | None = None
+
+
+def same_mixed_group(a: str, b: str) -> bool:
+    """a、b 是不是同一混用字组（cv 登记，己已巳、日曰、千干、戌戍、土士、天夭…）。读不到登记时退回己已巳（不缓存，下一次再试）。"""
+    global _MIXED
+    if _MIXED is None:
+        try:
+            from .._cv import wenyi_groups
+            _MIXED = [set(c) for c in wenyi_groups().values()]
+        except Exception as e:  # noqa: BLE001
+            import sys
+            print(f"⚠ 读不到 cv 混用字组登记（{type(e).__name__}: {e}），reading 暂只认己已巳，其它混用组按 value 落——请查 cv 版本", file=sys.stderr)
+            return a in "己已巳" and b in "己已巳"
+    return any(a in c and b in c for c in _MIXED)
+
+
 def effective_value(value, extra=None) -> str:
-    """人裁要落的字：``extra.reading`` 非空取它，否则 ``value``。extra 可以是 dict、JSON 串或 None；读不懂就当没有。"""
+    """人裁要落的字（全 manager 读人裁的唯一取法）：``extra.reading`` 与 ``value`` 同属一个混用字组（己已巳、日曰…）时取 reading（刻形「巳」、文意「已」），
+    否则取 ``value``。**非混用字组的 reading 不取**：殿本 12-28 实测，value 卽／厯／𨽾／𠮓 配 reading 即／歷／隸／變 的 68 格，书文都是 value（跟刻形）；
+    reading 里还有拼音首字母之类的杂值。extra 可以是 dict、JSON 串或 None；读不懂就当没有。"""
     ex = extra
     if isinstance(ex, str):
         try:
@@ -21,7 +40,7 @@ def effective_value(value, extra=None) -> str:
             ex = None
     if isinstance(ex, dict):
         rd = ex.get("reading")
-        if isinstance(rd, str) and rd.strip():
+        if isinstance(rd, str) and len(rd.strip()) == 1 and value and rd.strip() != value and same_mixed_group(value, rd.strip()):
             return rd.strip()
     return value or ""
 

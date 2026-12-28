@@ -626,7 +626,9 @@ def user_ruling_known(ws: str) -> dict:
             for it in d.get("覆盖对象", "").split(","):
                 v, _, u = it.strip().partition(":")
                 if v and u:
-                    out[(v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
+                    # 「册:u:人裁字>书文字」＝书线已核这一对（12-28 GM2）：人裁字或书文字变了就不再豁免，重新报；不带「>」的照旧整格豁免
+                    u, _, pair = u.partition(":")
+                    out[(v.lstrip("0"), u, pair) if pair else (v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
     except Exception:  # noqa: BLE001 —— 表读不出就一条也不豁免（更严）
         pass
     return out
@@ -773,8 +775,9 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
         k = (str(v).lstrip("0"), g["u"])
         if str(g["why"]).endswith("pos_mismatch"):
             skipped["pos_mismatch"] += 1
-        elif (str(v).lstrip("0"), str(g["u"])) in known:
-            skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif (str(v).lstrip("0"), str(g["u"])) in known or (str(v).lstrip("0"), str(g["u"]), f'{g["human"]}>{g["text"]}') in known:
+            kk = (str(v).lstrip("0"), str(g["u"]))
+            skipped["已知登记：" + known.get(kk, known.get(kk + (f'{g["human"]}>{g["text"]}',), ""))] += 1
         elif cfg and norm_same(cfg, v, g["human"], g["text"]):
             skipped["码位归一同字（夜跑自己用书配置核）"] += 1
         elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"], mixed_groups_ws):
