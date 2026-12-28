@@ -386,7 +386,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     text_by_u = {int(u): ch for cs in (bt.cells.values() if bt else []) for u, _b, ch in cs if ch and ch not in ("□", "〓")}
     ruling_by_u = _rulings_by_u(book)
     merge_report: list[dict] = []
-    merge_check = {"书文字": (f"已比：{len(text_by_u)} 个 u 的书文字" if text_by_u else "没比：没读到 book-text 的字（旧格字只靠账行 chars）"),
+    merge_check = {"书文字": (f"已比：{len(text_by_u)} 个 u 的书文字" if text_by_u else ("没比：book-text 里还没有这册（没出过书文的新书，正常；旧格字只靠账行 chars）" if booktext == "auto" and bt is None else "没比：没读到 book-text 的字（旧格字只靠账行 chars）")),
                    "裁定": _RULINGS_STATUS.get(book, "没比")}
     nxt = _Counter(BT.issue_floor(led, bt))
     u_gap = (bt.floor() - led.u_max()) if bt else 0
