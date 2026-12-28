@@ -168,3 +168,20 @@ def test_pua_described_without_event_u_uses_u_by_a(monkeypatch, tmp_path):
     tc.chars, tc.u_by_a = {"77:9:15": pua}, {"77:9:15": 12862}
     doc = L.build_lift(ex, books=["13"], text_reader=lambda b: (tc, None), blank_ok={})
     assert {c["id"]: c["why"] for c in doc["cells"]} == {"13:77:9:15": "pua_char"}
+
+
+def test_unreadable_book_text_stops_when_non_figure_rows_exist(monkeypatch, tmp_path):
+    """书文读不出（缺账／缺工作区配置）而名单有人裁／规则行：停下，不当放出 0 格（殿本，GM4 12-28）。"""
+    import pytest
+    ex = tmp_path / "e.jsonl"
+    ex.write_text("x\n", encoding="utf-8")
+    _patch(monkeypatch, {"01:5:1:1": {"reason": "crop_defect", "origin": "human", "evidence": []}}, [])
+    tc = lambda k, u=None: ""
+    with pytest.raises(RuntimeError, match="读不到书文现字"):
+        L.build_lift(ex, books=["01"], text_reader=lambda b: (tc, FileNotFoundError("workspace.yaml")), blank_ok={})
+    _patch(monkeypatch, {"01:5:1:1": _row(unk="无法识别")}, [])          # 只有图片格行的册：读不出也放开、保留包里原字，不停
+
+    def bad(k, u=None):
+        raise FileNotFoundError("x")
+    doc = L.build_lift(ex, books=["01"], text_reader=lambda b: (bad, FileNotFoundError("x")), blank_ok={})
+    assert [c["why"] for c in doc["cells"]] == ["unreadable"]
