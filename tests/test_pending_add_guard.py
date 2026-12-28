@@ -242,3 +242,12 @@ def test_same_second_and_missing_ts(tmp_path):
     st._answered.clear()
     P.set_answer_source(lambda data, tid, ch, us: {x: {**ANSWERED, "ts": ""} for x in us})
     st._guard_reopen("8:6:20a", doc, 1516, None)                       # 缺时间：有理由就放
+
+
+def test_reopen_blocked_metric_line(tmp_path):
+    from guji_manager.review import reopen_metrics as RM
+    ln = RM.metric_line("988g89tszv", "36", {P.BLOCKED_KEY: ["8:6:20a", "9:1:1"]}, "2026-12-28T03:00:00Z")
+    assert ln["tag"] == "BOOK.988g89tszv.36.PENDING.REOPEN_BLOCKED" and ln["value"] == 2 and ln["quality"] == "GOOD" and ln["detail"]["cells"] == ["8:6:20a", "9:1:1"]
+    f = RM.write(tmp_path, "988g89tszv", "36", {P.BLOCKED_KEY: []})          # 跑了但 0 张：写 0（没跑才是没有这行）
+    import json
+    assert json.loads(f.read_text().splitlines()[-1])["value"] == 0
