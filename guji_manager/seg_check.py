@@ -900,16 +900,20 @@ JZFLAT_MIN_W = 150
 JZFLAT_EXEMPT = frozenset("王八玉入二三一士土工")  # 横画长的真单字，宽扁但不是并格
 
 
-def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tuple]:
+def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=None) -> list[tuple]:
     """只读产物（row_segment、cell_shrink、char_decide），**不要列图**：
     - JZN：夹注 a/b 两半宽度比 < `JZN_RATIO`；
     - JZFLAT：正文格字块又宽又扁且机器没放行，疑似夹注两字并成一格。
-    行 (册, 页, 列, 旗, 说明)，说明首词是格号（同 cell_flags）。读不到的页跳过。"""
+    行 (册, 页, 列, 旗, 说明)，说明首词是格号（同 cell_flags）。读不到的页**不再静默跳过**：记进 ``unchecked``（``unchecked.Unchecked``，不给就用进程内 GLOBAL），
+    由调用方在报告里单列「未检」（GUJI-903）。"""
     import json
+    from . import unchecked as _U
+    U = unchecked if unchecked is not None else _U.GLOBAL
     rows = []
     for b in books:
         rsdir = Path(prod) / b / "row_segment"
         if not rsdir.is_dir():
+            U.note("seg_check.JZN/JZFLAT", b, "没有 row_segment 产物目录")
             continue
         for f in sorted(rsdir.glob("p*.json")):
             try:
@@ -920,7 +924,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
                 continue
             try:
                 cols = json.loads(f.read_text(encoding="utf-8"))["cells"]["columns"]
-            except Exception:  # noqa: BLE001
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                U.note("seg_check.JZN/JZFLAT", f"{b} p{page}", f"row_segment 读不出（{type(e).__name__}）")
                 continue
             cover_cols = {col["col"] for col in cols if "cover_tpl" in (col.get("flags") or [])}   # 卷首题列（cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查
             for col in cols:
@@ -936,7 +941,10 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
             if not cd.exists():   # 旧包（殿本 cv 0.7.x）没有 char_decide，放行与否读 seed_admit（12-28：殿本 21:225:1:2 整格装两个夹注字，因此整册 JZFLAT 命中 0）
                 cd = Path(prod) / b / "seed_admit" / f"p{page:04d}.json"
             if not ci.exists():
+                U.note("seg_check.JZFLAT", f"{b} p{page}", "没有 cell_shrink 产物")
                 continue
+            if not cd.exists():
+                U.note("seg_check.JZFLAT", f"{b} p{page}", "没有 char_decide／seed_admit（放行与否读不到，宽扁字块无法判）")
             try:
                 cs = json.loads(ci.read_text(encoding="utf-8"))["char_index"]["columns"]
                 adm = {}
@@ -945,7 +953,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path) -> list[tu
                     for c2 in (cdj.get("char_decide") or cdj.get("seed_admit"))["columns"]:
                         for ch in c2.get("chars", []):
                             adm[(c2["col"], ch.get("slot"), ch.get("sub"))] = ch
-            except Exception:  # noqa: BLE001
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                U.note("seg_check.JZFLAT", f"{b} p{page}", f"cell_shrink／char_decide 读不出（{type(e).__name__}）")
                 continue
             for c2 in cs:
                 if c2["col"] in cover_cols:
@@ -1013,7 +1022,11 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
             noref_all[b] = set()
     if cell_checks:
         rows["char_tall"] = char_tall_rows(books, pages, prod)
+        from . import unchecked as _U
+        _u0 = len(_U.GLOBAL)
         rows.setdefault("cell_flags", []).extend(jz_geo_rows(books, pages, prod))
+        if len(_U.GLOBAL) > _u0:                  # 缺输入不再静默当通过：单独报「未检」（GUJI-903）
+            print("⚠ " + "\n  ".join(_U.GLOBAL.lines()), file=sys.stderr)
     for b in books:
         n_noimg = int((counts.get(b) or {}).get("no_column_image", 0))
         if n_noimg:
