@@ -77,6 +77,7 @@ class ConsumeResult:
     ai_auto: int = 0           # glyphdb_admit：level=ai 的裁决按 provenance=auto 进库（GM2 12-22，脉经「十」记成「干」那类）
     ai_skip_human: int = 0     # 其中被拦下的：库里这格已有人裁刻例，AI 级不覆盖（也计入 skipped）
     no_level: int = 0          # 事件 payload 没写 level、靠批次表认成 human 的（照人裁进库，单列计数不静默）
+    held_stop: int = 0         # crop_exclude／glyphdb_admit：命中停落名单或 human_batch_hold 而跳过的条数（不标已处理，撤行后下一趟再处理；GM4 12-28）
     table_hold: int = 0        # glyphdb_admit：表格格（col≥100000）人裁挂起，不进字形库（书文照常落；事件原样在库，要补入库时重放）
     table_hold_keys: list[str] = None   # type: ignore[assignment]
     alt_cut: int = 0           # glyphdb_admit：临时闸（GM2 12-22）——备选切法的列，裁决不进字形库（照常落书文），计数
@@ -486,6 +487,11 @@ def glyphdb_admit(events, db_path: str | None = None,
     # 换图源迁过来的人裁（锚带 `migrated_from`，doc/design/殿本换图源-siku-qiefen-v2.md）不进库也不撤票：
     # 同一条人裁当初的原事件已经进过库，再进一次就重复了，`human_verdicts_fingerprint` 也会跟着变。
     events = [(e, d) for e, d in events if not _migrated(e)]
+    _held = [(e, d) for e, d in events if _held_by_stop(e)]       # 停落名单／暂缓批命中：不入库也不撤刻例，事件留着等撤行
+    if _held:
+        _ids = {id(e) for e, _d in _held}
+        events = [(e, d) for e, d in events if id(e) not in _ids]
+        res.held_stop += len(_held)
     # 撤票（2026-10-26）：同一格人裁过几次以最后一次为准——后来判切坏／非字／破损的，库里更早的人裁刻例要撤。
     withdraws = [(e, d) for e, d in events
                  if (e.kind == "not_a_char" or (e.kind == "confirm" and e.payload.get("v") in _WITHDRAW_V))
@@ -1441,6 +1447,33 @@ def _is_real_char(shape) -> bool:
     return not (0x3000 <= ord(s) <= 0x303F and s != "\u3007")   # 〓 等 CJK 符号区不算字（〇 算）
 
 
+def _held_by_stop(e) -> str | None:
+    """停落名单／human_batch_hold 命中的事件：收单补 route 也不写排除名单（排除名单进了，将来重放换包就会把现字换成 □；全唐文 12-23 认不出 5 格，12-28）。
+    工作区认不出 ws（没有 .central.json）或名单读不出时返回 None，由别的闸管；命中返回原因。"""
+    import json as _json
+    import os as _os
+    try:
+        root = _os.environ.get("GUJI_WORKSPACE") or "."
+        ws = _json.load(open(Path(root) / ".central.json", encoding="utf-8")).get("ws")
+    except Exception:  # noqa: BLE001
+        return None
+    if not ws:
+        return None
+    try:
+        from .. import land_stop
+        from ..account_registry import batch_holds
+        if getattr(e, "batch", None) in batch_holds("human_batch_hold", ws):
+            return f"暂缓批 {e.batch}（human_batch_hold）"
+        t = e.target
+        a = getattr(t, "anchor", None) or {}
+        u = a.get("u") if isinstance(a, dict) else getattr(a, "u", None)
+        if u is not None and getattr(t, "book", None):
+            return land_stop.check_by_u(ws, t.book, int(u))
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def crop_exclude(events, list_path: str = "", dry_run: bool = False,
                  **kw) -> ConsumeResult:
     """`not_a_char` / `damaged` / `figure` 事件 → 追加进 `config/crop_exclusions.jsonl`。
@@ -1464,6 +1497,9 @@ def crop_exclude(events, list_path: str = "", dry_run: bool = False,
     lifts = []          # 后来的有字裁定：撤掉同格的排除行（只对 figure／damaged／not_a_char 那几档人裁排除）
     for e, _d in events:
         p = e.payload or {}
+        if _held_by_stop(e):                 # 停落名单／暂缓批命中：不写排除名单，计数报出，不标已处理（GM4 12-28）
+            res.held_stop += 1
+            continue
         if is_ai_negative(e):           # AI 判「不对」不进排除名单（否则格直接消失、不再进待审；CV4 12-21）
             continue
         if e.kind == "confirm" and p.get("v") == "confirm" and p.get("shape"):
