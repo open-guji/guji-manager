@@ -1320,3 +1320,15 @@ def test_ref_cover_selfcheck_catches_empty_and_stale_pack():
     assert "1 页在包里没有对位字" in problems(e, lambda v: ["new"], lambda v: {1: 5, 2: 0})[0]
     from guji_manager.ref_cover_selfcheck import FETCH_FAILED
     assert "取包失败" in problems(e, lambda v: ["new"], lambda v: FETCH_FAILED)[0]
+
+
+def test_ref_cover_plan_rebind():
+    """标 main 后登记标签的处理（GM2 12-28）：指纹没变自动改标签；变了只报；读不到不更新。"""
+    from guji_manager.ref_cover_selfcheck import plan_rebind as P
+    e = {"packs": {"1": {"label": "old", "sig": "s1"}}}
+    assert P(e, "1", "old", "s1")[0] == "ok"
+    assert P(e, "1", "new", "s1")[0] == "rebind"
+    assert P(e, "1", "new", "s2")[0] == "report"
+    assert P(e, "1", "new", None)[0] == "skip"
+    assert P(e, "1", None, "s1")[0] == "skip"
+    assert P(e, "9", "new", "s1")[0] == "skip"
