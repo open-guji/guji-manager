@@ -1,6 +1,23 @@
 """scripts/collect_all.py：定时收单缺省按读票游标只收新票的册（GM4 12-02 提速），COLLECT_FULL=1 回全量。"""
 import importlib.util
+import os
 from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_git_env():
+    """collect_all.main() 用 os.environ.setdefault 补 GIT_AUTHOR_NAME 等，漏到同一 xdist worker 后面的测试里
+    （test_text_change_audit 的提交作者变成 guji-collect-all，被归「收单」，KeyError 其它手工——CI 偶红的根因）：每个测试后还原。"""
+    keys = ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")
+    before = {k: os.environ.get(k) for k in keys}
+    yield
+    for k, v in before.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 
 def _mod():

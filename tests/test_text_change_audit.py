@@ -5,7 +5,9 @@ from guji_manager import text_change_audit as T
 
 
 def _git(d, *a):
-    subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True)
+    import os
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR", "GIT_COMMITTER"))}      # 不受别的测试漏进环境的作者名影响
+    subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True, env=env)
 
 
 def _write(d, chars):
