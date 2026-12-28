@@ -29,7 +29,7 @@ def test_broken_list_stops_registered_books(lst):
     (lst / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n后汉书\t988g25ri0x\t08\n", encoding="utf-8")
     LS._cache.clear()
     assert LS.check_by_u("988mhdsvsz", "3", 1, addr="1:1:1")              # 康熙也登记在 BOOKS 里：名单坏＝停
-    assert LS.check_by_u("not-a-registered-ws", "3", 1, addr="1:1:1") is None
+    assert "停落名单读不出" in LS.check_by_u("not-a-registered-ws", "3", 1, addr="1:1:1")      # 12-28：没登记的书读不出名单也停
 
 
 def test_basis_supplement_rejects_listed_page(lst, monkeypatch):

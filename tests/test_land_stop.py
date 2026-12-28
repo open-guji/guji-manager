@@ -43,7 +43,7 @@ def test_missing_or_bad_file_blocks_all_registered_books(lists, monkeypatch):
     for ws in (HS, HHS, SGZ, MJ):
         assert "一律不落" in LS.check(ws, "9", 1, 1)
     assert "不许当空名单" in LS.check(QTW, "9", 1, 1)      # 12-25 CV0：名单读不出／格式坏，登记过的书都停（原先只停四本）
-    assert LS.check("not-registered-ws", "9", 1, 1) is None
+    assert "停落名单读不出" in LS.check("not-registered-ws", "9", 1, 1)      # 12-28：读不出名单就不知道没登记的书在不在名单里，也停
     pf.unlink()
     LS._cache.clear()
     assert "缺失" in LS.check(MJ, "1", 1, 1)
@@ -325,7 +325,7 @@ def test_auto_mode_fetch_failure_refuses_all_registered_books(lists, monkeypatch
         assert why and "取不到" in why and "不许当空名单" in why or "一律不落" in why
         keep, held = LS.filter_cells(ws, "1", {"5:1:1": "x"}, {"5:1:1": 7})
         assert not keep and held
-    assert LS.check("not-a-registered-ws", "1", 5, 7) is None
+    assert "取不到" in LS.check("not-a-registered-ws", "1", 5, 7)     # 12-28：没登记的书也停
 
 
 
@@ -368,7 +368,7 @@ def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
     LS._cache.clear()
     for ws in (HS, MJ):
         assert "取不到" in LS.guard_write(ws, "1", old, new)
-    assert LS.guard_write("not-registered", "1", old, new) is None
+    assert "取不到" in LS.guard_write("not-registered", "1", old, new)       # 12-28：没登记的书也停
 
 
 # ---- 看图确认放行表 ----
@@ -688,3 +688,18 @@ def test_unregistered_book_in_registry_is_stopped_by_cell(tmp_path, monkeypatch)
     LS._cache.clear()
     assert LS.known("SONGSHU1")
     assert LS.check("SONGSHU1", "3", 5, None) and LS.check("SONGSHU1", "3", 6, None) is None
+
+
+def test_unreadable_list_stops_unregistered_books_too(lists, monkeypatch):
+    """12-28 总管口径：名单读不出时，没登记的书也停（读不出就不知道它在不在名单里），报错写明「停落名单读不出」；读得出时没登记的书照常放。"""
+    pf, _uf = lists
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.check("UNREG-WS", "9", 1, 1) is None                    # 读得出：名单上没有它，放
+    pf.write_text("书\\tws\\t册\\t页\\t原因\\n汉书\\t988g89tszv\\t1\\n", encoding="utf-8")       # 列数不够＝读不出
+    LS._cache.clear()
+    why = LS.check("UNREG-WS", "9", 1, 1)
+    assert why and "停落名单读不出" in why
+    keep, held = LS.filter_cells("UNREG-WS", "9", {"1:1:1": "x"}, {})
+    assert not keep and held
+    assert LS.guard_write("UNREG-WS", "9", {"pages": []}, {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]}]})

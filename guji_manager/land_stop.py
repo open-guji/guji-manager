@@ -236,12 +236,12 @@ def fingerprint(ws: str) -> list[str] | None:
 
 def known(ws: str) -> bool:
     """这本书受停落名单管：书性质表里登记的，或名单／登记表里**出现过**的（没登记的书有行也要停得住；12-28 宋书缺口）。
-    名单读不出时只认登记过的书（同 check：没登记的书照旧）。"""
+    名单读不出时都算受管（同 check：读不出不许当空名单，各调用点按 err 拒落）。"""
     if ws in BOOKS.values():
         return True
     pages, us, err = load()
     if err:
-        return False
+        return True
     return ws in _bad or any(t[0] == ws for t in pages) or any(t[0] == ws for t in us)
 
 
@@ -252,14 +252,12 @@ def check(ws: str, vol, page, u=None) -> str | None:
     pages, us, err = load()
     if ws in COVERED and err:
         return f"{err}，这四本一律不落"
-    if err and err.startswith(_FETCH_ERR) and ws in BOOKS.values():
+    if err and err.startswith(_FETCH_ERR):
         return f"{err}，不许当空名单，这本书这次不落"
     if ws in _bad:
         return f"{_bad[ws]}，这本书一律不落"
-    if err and ws in BOOKS.values():
-        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：登记过的书一律停（CV0 12-25 1063 第 4 条）；没登记的书照旧（不知道它在不在名单里）
     if err:
-        return None
+        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：所有书一律停（CV0 12-25 1063 第 4 条；12-28 起没登记的书也停——读不出就不知道它在不在名单里）
     vol = _vol(vol)
     if page is not None and (ws, vol, int(page)) in pages:
         return f"在停落名单-页.tsv／换图待核.tsv（册{vol} 页{page}）"
