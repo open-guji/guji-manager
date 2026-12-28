@@ -25,6 +25,9 @@ DEFAULTS: dict = {
     "land_stop.covered": False,           # 格号移位书：走第二到第四道（比框）、AI 只落已按页核过册
     "ai.overwrite_wenyi": False,
     "ai.overwrite_exempt_only": True,
+    "swap.keep_text": False,              # 换包「书文有字就不改」（总管 12-22，先只康熙）
+    "write.lock_doc": None,               # 写库锁文件路径（ai-team 仓内；None＝这本书没有写库锁文件）
+    "doctor.datadir_strict": False,       # swap doctor：数据目录有问题报错（False＝只警告）
     "cards.manual_lock": None,            # 有人工写库锁的书：脚本不自动写待审清单，只出计划（原因文字；None＝可自动开卡）
     "ref_diff.enabled": True,            # 「字不同」档（放行字≠整理本字→ref_differs 待审）缺省开（CV0／协调者 12-24 20:10）
     "ref_empty.enabled": False,          # 「整理本空」档缺省关
@@ -45,7 +48,7 @@ KEY_CLASS: dict[str, str] = {
     "text.medium": "declared", "text.jiazhu": "declared", "genre": "declared", "image.source": "declared",
     "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
     "char.variant_policy": "declared", "publish.web": "declared",
-    "write.lock": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "layout.col_width_uneven": "measured",
+    "write.lock": "declared", "write.lock_doc": "declared", "swap.keep_text": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "layout.col_width_uneven": "measured",
     "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared",
     "ref.coverage": "measured", "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",

@@ -1262,10 +1262,7 @@ def _text_skip_gone_pages(book: str, new_char: dict) -> set[int]:
     return sp - {page_of(a) for a, _ in _chars(new_char)}
 
 
-#: 换包「书文有字就不改」的书（总管 12-22 定，先只康熙）；册配置 ``swap_keep_text: true／false`` 可开关
-KEEP_TEXT_BOOKS = frozenset({"988mhdsvsz"})
-
-
+#: 换包「书文有字就不改」的书：书性质 ``swap.keep_text``（总管 12-22 定，先只康熙）→ 行为 swap.keep_text；册配置 ``swap_keep_text: true／false`` 可按册开关
 def swap_keep_text(book: str, ws_id: str | None) -> bool:
     try:
         from ..text_skip import _effective
@@ -1274,7 +1271,13 @@ def swap_keep_text(book: str, ws_id: str | None) -> bool:
             return v
     except Exception:  # noqa: BLE001
         pass
-    return bool(ws_id) and ws_id in KEEP_TEXT_BOOKS
+    if not ws_id:
+        return False
+    try:
+        from ..book_policy import behavior
+        return bool(behavior(ws_id).get("swap.keep_text"))
+    except (OSError, ValueError):
+        return ws_id == "988mhdsvsz"            # 性质表读不到：保持改写前的行为（不是放宽，也不是收紧）
 
 
 def _text_skip_off_new(book: str, prot_old: dict[str, str], new_char: dict) -> set[str]:

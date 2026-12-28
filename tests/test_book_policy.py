@@ -136,3 +136,15 @@ def test_wide_window_skip_from_traits_equals_old_list():
                         "995ejelvk0", "988mhdsvsz", "98y6h42f41", "98y4ks162q", "988g2xjmdl", "nobook")
             if P.behavior(b)["col_leak.wide_window_skip"]}
     assert skip == {"988g89tszv", "988g3f0wsu"}
+
+
+def test_write_lock_keep_text_doctor_follow_policy():
+    """GM3 12-28 迁移：写库锁表、换包保留书文、doctor 数据目录严格度都来自性质表，结果与迁移前写死的一致。"""
+    from guji_manager import write_lock as WL
+    from guji_manager.swap import booktext as B
+    from guji_manager.swap import doctor as D
+    assert sorted(WL.LOCKS) == ["96mid1ogzk", "995ejelvk0"]
+    assert WL.LOCKS["96mid1ogzk"].endswith("domain/殿本/写库锁.md") and WL.LOCKS["995ejelvk0"].endswith("domain/全唐文/写库锁.md")
+    assert "988g89tszv" not in WL.LOCKS
+    assert B.swap_keep_text("01", "988mhdsvsz") and not B.swap_keep_text("01", "988g89tszv") and not B.swap_keep_text("01", None)
+    assert D._datadir_strict("96mid1ogzk") and not D._datadir_strict("995ejelvk0") and not D._datadir_strict("988mhdsvsz")

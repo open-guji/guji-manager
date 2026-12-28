@@ -55,6 +55,15 @@ class Report:
         return "\n".join(f"{m} {w}" + (f"：{s}" if s else "") for m, w, s in self.rows)
 
 
+def _datadir_strict(text_id) -> bool:
+    """数据目录有问题时报错（不只警告）：书性质 write.lock＝人工写库锁 → 行为 doctor.datadir_strict（原写死殿本）。性质表读不到按殿本口径。"""
+    try:
+        from ..book_policy import behavior
+        return bool(behavior(text_id).get("doctor.datadir_strict"))
+    except (OSError, ValueError):
+        return text_id == "96mid1ogzk"
+
+
 def check_workspace(ws_arg: str, r: Report) -> Path | None:
     ws = Path(ws_arg).expanduser()
     if not ws.is_dir():
@@ -235,7 +244,7 @@ def cmd_doctor(a, books: list[str]) -> int:
             bad = data_problem(data_dir(ws))
         except SystemExit as e:
             bad = str(e)
-        (r.warn if a.text_id != "96mid1ogzk" else r.bad)("数据目录", bad) if bad else r.ok("数据目录")
+        (r.bad if _datadir_strict(a.text_id) else r.warn)("数据目录", bad) if bad else r.ok("数据目录")
         check_disk(ws, r)
     check_book_text(a.book_text, a.text_id, r, fix)
     if cv:
