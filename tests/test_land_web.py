@@ -665,6 +665,7 @@ def test_revert_event_not_landed_again(monkeypatch):
     import guji_manager.ai_hold as H
     monkeypatch.setattr(H, "is_reviewed", lambda ws, b: True)
     rows = [{"id": "evt_rv_1", "book": "86", "u": 5, "ts": "2026-12-24T00:00:00Z", "shape": "予", "k": "86:134:2:7", "level": "ai", "batch": "revert-QTW-20261224"}]
+    monkeypatch.setattr(LW, "q", lambda db, sql, params=(): rows)
     monkeypatch.setattr(__import__("guji_manager.card_state", fromlist=["q"]), "q", lambda db, sql, params=(): rows)
     assert LW.event_votes(None, "ws", ["revert-QTW-20261224"], include_ai=True) == []
     assert LW.event_votes.last_drops["撤回事件不当落字票"] == ["evt_rv_1"]
