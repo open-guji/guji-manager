@@ -1,1 +1,0 @@
-- 清开关（GM4 12-28）：删 5 个无人设的绕行环境变量，旧变量设着一律报错并说明新用法：GUJI_CELLVOTES_ALLOW_HUMAN_FILE（用户亲手点选的票走 `guji decision from-artifact`）、GUJI_DB_ALLOW_NO_U（先 `guji uid stamp` 补 u 再推）、GUJI_REF_GAP_OVERTURN_OK_BOOKS（书性质表 ref_gap.overturn_ok）、GUJI_LAND_STOP_COLLECT（四本收单路一律不落）、GUJI_COLLECT_NOPACK_SKIP（无包册一律跳过）。盘点依据：manager CI、ai-team 全仓赋值、近 30 天作业单 env 均无人设；测试无依赖。
