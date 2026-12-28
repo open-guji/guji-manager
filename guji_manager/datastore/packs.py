@@ -457,7 +457,7 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
 
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
             allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None,
-            allow_replay: str | None = None) -> str:
+            allow_replay: str | None = None, allow_retired_u: str | None = None, retired_check=None) -> str:
     """把已存的 `<册>/<标签>` 标成 main（追加一条指针，不动包本身）。
 
     注意：本函数只写 R2 `main/` 指针，**不**自动触发 `guji.post_promote` 钩子（如同步看板
@@ -527,6 +527,13 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
         if lv["status"] == "unchecked":
             import sys as _sys
             print(f"⚠ 包 {label} 人裁新旧没查（{lv['msg']}）", file=_sys.stderr)
+    if _bucket(src) == "main":     # 作废号闸（GM2 12-28）：身份账现行号落在 book-text 的 u_retired 里不许标 main
+        _rp = retired_check(book) if retired_check is not None else []     # 由 CLI 注入（ops.retired_u_gate；不在这里 import，免得拉出环）
+        if _rp and not (allow_retired_u or "").strip():
+            raise ValueError("；".join(_rp) + "。作废号不许再用：这些格要发新号（旧文本不动），不能标 main；确要标加 --allow-retired-u \"<理由>\"")
+        if _rp:
+            import sys as _sy
+            print(f"⚠ 按理由放行作废号闸：{allow_retired_u}（{'；'.join(_rp)}）", file=_sy.stderr)
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的

@@ -1,0 +1,1 @@
+标 main（guji products pack promote／push --main）加作废号闸：这册身份账的现行 u 落在 book-text（main＋dev）的 u_retired 里＝作废号被用了，拦；确认没有这册书文的新书放行；读不到书文／账＝没查成，也拦。放行写 `--allow-retired-u <理由>`（逐册，记在输出里）。库函数 promote 默认不查（检查由 CLI 注入 ops/retired_u_gate），不加环境变量开关。
