@@ -67,6 +67,7 @@ TAGS = {
     "ghost_reopen_cards": ("GM4B", "GHOST_REOPEN"),
     "closed_without_decision": ("GM4B", "CLOSED_WITHOUT_DECISION"),
     "closed_by_user_batch_consent": ("GM4B", "CLOSED_BY_USER_BATCH_CONSENT"),
+    "closed_two_unrec": ("GM4B", "CLOSED_TWO_UNREC"),
     "recompute_success_rate": ("GM4R", "SUCCESS_RATE"),
     "recompute_single_gate_share": ("GM4R", "SINGLE_GATE_SHARE"),
     "recompute_repeat_stop": ("GM4R", "REPEAT_STOP"),
@@ -324,6 +325,21 @@ def _user_batch_consent(ws, vol, us, bt):
     return ok
 
 
+def _two_unrec(ws, vol, us):
+    """同册＋u 上用户（人裁／读者级）答过 ≥2 次「认不出」(kind=unrec) 的 u 集合（GM3 12-28 口径：两次认不出收卡、留原字）。"""
+    if not us:
+        return set()
+    from guji_manager.review.cands_human import book_spellings
+    sp = ",".join("'" + x + "'" for x in book_spellings(str(vol).lstrip("0") or "0"))
+    cnt, us = collections.Counter(), list(us)
+    for i in range(0, len(us), 150):
+        part = us[i:i + 150]
+        for r in q(f"select u from text_decision where ws='{ws}' and book in ({sp}) and level in ('human','reader') and kind='unrec' "
+                   f"and u in ({','.join(str(int(u)) for u in part)})"):
+            cnt[r["u"]] += 1
+    return {u for u, n in cnt.items() if n >= 2}
+
+
 def closed_without_decision(hours=24, bt=None):
     """近 hours 小时被关掉（op=resolve）的待审卡里，按「书＋册＋u」查不到任何作答（review.answers：用户本人/编辑）的张数。
     对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。
@@ -336,18 +352,23 @@ def closed_without_decision(hours=24, bt=None):
         per_vol = collections.defaultdict(dict)
         for r in rows:
             per_vol[r["vol"]][r["u"]] = r
-        bad, consent = [], []
+        bad, consent, twou = [], [], []
         for vol, cs in per_vol.items():
             ans = answers_by_u(ws, vol, list(cs), _run_answers)
             nob = [u for u in cs if u not in ans]
             okc = _user_batch_consent(ws, vol, nob, bt) if nob else set()
-            bad += [cs[u] for u in nob if u not in okc]
+            rest = [u for u in nob if u not in okc]
+            two = _two_unrec(ws, vol, rest)
+            bad += [cs[u] for u in rest if u not in two]
             consent += [cs[u] for u in nob if u in okc]
+            twou += [cs[u] for u in rest if u in two]
         by = collections.Counter(r["actor"] for r in bad)
         emit("closed_without_decision", len(bad), "cards", dim={"ws": ws, "hours": hours, "by_actor": dict(by.most_common(5))},
              n=len(rows), total=len(rows), warn=0, query="近24h op=resolve 的卡，按书＋册＋u 查不到用户本人/编辑的作答（不含用户整批同意）")
         emit("closed_by_user_batch_consent", len(consent), "cards", dim={"ws": ws, "hours": hours},
              n=len(consent), total=len(rows), warn=None, query="近24h op=resolve 的卡，无作答但有用户整批同意（basis=user_rule＋cmsg_ 号，值＝书文现字）的 AI confirm")
+        emit("closed_two_unrec", len(twou), "cards", dim={"ws": ws, "hours": hours}, n=len(twou), total=len(rows), warn=None,
+             query="近24h op=resolve 的卡，同册＋u 用户已答 ≥2 次「认不出」（两次认不出收卡、留原字，GM3 12-28 口径）")
 
 
 def _has_reopen_reason(raw):

@@ -330,3 +330,21 @@ def test_reopen_reason_split_and_user_batch_consent(monkeypatch, capsys):
     g.closed_without_decision(bt="/x")
     rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
     assert rows["CLOSED_WITHOUT_DECISION"]["value"] == 1 and rows["CLOSED_BY_USER_BATCH_CONSENT"]["value"] == 1
+
+
+def test_two_unrec_closed_cards_listed_separately(monkeypatch, capsys):
+    g = _load()
+    monkeypatch.setattr(g, "WS_ALL", ["w1"])
+
+    def q(sql):
+        if "op='resolve'" in sql:
+            return [{"item_id": "p1", "u": 7, "vol": "01", "actor": "x"}, {"item_id": "p2", "u": 8, "vol": "01", "actor": "x"}]
+        if "kind='unrec'" in sql:
+            return [{"u": 7}, {"u": 7}, {"u": 8}]          # u7 答过两次，u8 一次
+        return []
+    monkeypatch.setattr(g, "q", q)
+    import guji_manager.review.answers as A
+    monkeypatch.setattr(A, "answers_by_u", lambda ws, vol, us, run: {})
+    g.closed_without_decision(bt=None)
+    rows = {r["tag"].split(".")[-1]: r for r in _out(capsys)}
+    assert rows["CLOSED_TWO_UNREC"]["value"] == 1 and rows["CLOSED_WITHOUT_DECISION"]["value"] == 1
