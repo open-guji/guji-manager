@@ -680,13 +680,13 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     if no_manifest and not dry_run:
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
                          "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；")
-    from .retired_hang import gone_us as _gone_us
+    from .retired_hang import gone_us as _gone_us, into_us as _into_us
     if no_u:     # 账没变、包里却有格没有 u：不报 unchanged；点名进结果（missing_u）和提示，别的页照常入账（拦法 12-28 总管定：存量处理完再改硬停；导出本来就拦缺 u 的页）
         import sys as _sys
         _n = sum(len(v) for v in no_u.values())
         print(f"⚠ {book}：包里有 {_n} 个格在账里没有 u（{len(no_u)} 页）：" + "；".join(f"第 {p} 页 {v[:6]}" for p, v in sorted(no_u.items())[:8]) +
               f"。修法：guji uid advance {book} --pages <页> --force（缺的格发新号）", file=_sys.stderr)
-    _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
+    _gwt = BT.check_gone_with_text(book, sorted(set(_gone_us(new)) | set(_into_us(new))), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
         led.append(new)

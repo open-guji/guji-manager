@@ -77,7 +77,7 @@ class GoneWithText(ReviveInRetired):
 
 
 def gone_with_text(book: str, gone, bt: "BookTextState | None", *, listed: dict[int, str] | None = None) -> list[tuple[int, int, str]]:
-    """要退役的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
+    """要退役（gone 或并入 into，12-28 起）的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
     if bt is None:
         return []
     have = {u: (pg, c) for pg, cs in bt.cells.items() for u, _b, c in cs if c and c not in ("□", "〓", "▣", "？")}

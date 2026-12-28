@@ -725,7 +725,7 @@ def cmd_adopt(a) -> None:
 
 
 def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | None = None,
-                why: str = "", by: str | None = None) -> tuple[dict | None, list[str]]:
+                why: str = "", by: str | None = None, unmerge: bool = False, bt_u2a: dict | None = None) -> tuple[dict | None, list[str]]:
     """复活：已作废（gone）的 u 回到 ``cell``（新切分漏切了这格，看图确认后人工补回）。抄这一页现行最后一行
     （cells_sha 不变，cv 照旧按它找行），map 里插入这格（按读序），lineage 记 ``{u, revived: true}``；
     ``retired()`` 遇 revived 把它从作废号里拿掉。→ (账行或 None, 问题)。"""
@@ -743,8 +743,14 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
         probs.append(f"u{u} 账里没发过")
     elif u not in ret:
         probs.append(f"u{u} 没记作废")
-    elif "into" in ret[u]:
+    elif "into" in ret[u] and not unmerge:
         probs.append(f"u{u} 已并入 u{ret[u]['into']}，要先确认不是同一格；复活只收 gone 的")
+    elif unmerge:
+        # 撤并入（12-28 脉经 3、5 册：并入的号书文还在用）：只收 into 的号，且书文里这个号正挂在这一格，写明点名
+        if "into" not in ret[u]:
+            probs.append(f"u{u} 不是并入的号（--unmerge 只收并入的）")
+        if bt_u2a is None or bt_u2a.get(int(u)) != (cell[len(led.book) + 1:] if cell.startswith(led.book + ":") else cell):
+            probs.append(f"u{u} 书文里不在 {cell}（书文是 {None if bt_u2a is None else bt_u2a.get(int(u))}），--unmerge 只收书文仍在用的号")
     if full in cur:
         probs.append(f"{full} 现行已有 u{cur[full]}")
     last = led.page(page)
@@ -758,13 +764,19 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
         return (int(x["col"]), int(x["slot"]), x["sub"])
     umap = dict(sorted({**last["map"], full: int(u)}.items(), key=lambda kv: key(kv[0])))
     boxes = dict(last.get("boxes") or {})
+    if unmerge and not box:      # 保留旧格号和框：取账里这个号最后一次在这一格时记的框
+        for d in reversed(led.lines):
+            if d.get("map") and int(d["map"].get(full, -1)) == int(u) and (d.get("boxes") or {}).get(full):
+                box = list(d["boxes"][full]); break
+        if not box:
+            return None, [f"{full} 账里找不到 u{u} 的旧框，--box 要自己给"]
     if box:
         boxes[full] = list(box)
     chars = dict(last.get("chars") or {})
     if char:
         chars[full] = char
     d = make_line(led.book, page, last.get("cells_sha"), umap, boxes=boxes or None, chars=chars or None,
-                  lineage=[{"u": int(u), "revived": True, "cell": full}], src="revive", by=by,
+                  lineage=[{"u": int(u), "revived": True, "cell": full, **({"unmerged_from": int(ret[u]["into"])} if unmerge else {})}], src="revive", by=by,
                   via={"revive": 1, "from": last["id"]})
     if why:
         d["why"] = why
@@ -934,7 +946,12 @@ def cmd_revive(a) -> None:
         _BT.check_revive(led.book, [u], _bt0, absent=_bt0 is None)
     except (_BT.ReviveInRetired, _BT.BookTextUnreadable) as e:
         sys.exit(f"✗ {e}")
-    d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why)
+    u2a = None
+    if getattr(a, "unmerge", False):
+        u2a = dict(_bt0.u2a) if _bt0 is not None else None
+        if not (a.why or "").strip():
+            sys.exit("✗ --unmerge 要写 --why（出处）")
+    d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why, unmerge=getattr(a, "unmerge", False), bt_u2a=u2a)
     for p in probs:
         print(f"⚠ {p}", file=sys.stderr)
     if d is None:
@@ -1346,6 +1363,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--box", default=None, help="这格的框 x,y,w,h（cord 空间，可取旧 cord）")
     q.add_argument("--char", default=None, help="这格的字（记进账行 chars，字序列兜底用）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
+    q.add_argument("--unmerge", action="store_true", help="撤并入：把并入别号、但书文仍在用的号放回旧格（只收 into 的号、书文里正挂在这一格；框取账里旧框）")
     q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
