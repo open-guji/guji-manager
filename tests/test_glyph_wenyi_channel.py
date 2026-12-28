@@ -72,7 +72,7 @@ def test_half_cell_gate_closes_glyph_wenyi_channel():
 
 
 S25 = {**{k: v for k, v in OK.items() if k not in ("basis", "vision_reads", "wenyi")}, "ref": "矢", "basis": "wenyi_2lu",
-       "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
+       "routes": [{"char": "矢", "conf": "high", "model": "claude-sonnet-5-5"}, {"char": "矢", "conf": "high", "model": "claude-opus-5-6"}]}
 
 
 def test_half_cell_gate_stops_flagged_cells():
@@ -138,7 +138,7 @@ def test_routes_disagree_not_released_here(routes):
 # ---- 12-27 文意类 basis 的证据守卫（wenyi_evidence_problem）：新事件缺一样不放 ----
 from guji_manager.release_write_guard import wenyi_evidence_problem as _wep
 
-_W2 = {"basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}
+_W2 = {"basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "矢", "conf": "high", "model": "claude-sonnet-5-5"}, {"char": "矢", "conf": "high", "model": "claude-opus-5-6"}]}
 _WM = {"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "mid"}] * 3}
 
 
@@ -147,7 +147,7 @@ def test_wenyi_evidence_ok():
 
 
 @pytest.mark.parametrize("p,word", [
-    ({**_W2, "model": ""}, "model"),
+    ({**_W2, "model": "", "routes": [{"char": "矢", "conf": "high"}, {"char": "矢", "conf": "high"}]}, "model"),
     ({k: v for k, v in _W2.items() if k != "routes"}, "routes"),
     ({**_W2, "routes": _W2["routes"][:1]}, "不足 2"),
     ({**_W2, "routes": [{"char": "矢", "conf": "high"}, {"char": "失", "conf": "high"}]}, "不一致"),

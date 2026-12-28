@@ -215,7 +215,7 @@ def test_trad_simp_fold_only_for_candidate_check(monkeypatch):
 def _finish_event(r):
     from guji_manager.wenyi_batch import confirm_payload
     q = {"char": r["ai"], "conf": "high"}      # 12-27：文意依据要带各路与模型（release_write_guard.wenyi_evidence_problem）
-    p = confirm_payload({"L": "前文前文", "R": "后文后文", "a": q, "b": q, **r}, CharNorm({}), "claude-x", model="claude-sonnet-5-5")
+    p = confirm_payload({"L": "前文前文", "R": "后文后文", "a": q, "b": q, **r}, CharNorm({}), "claude-x", model="claude-sonnet-5-5", route_models=["claude-sonnet-5-5", "claude-opus-5-6"])
     return NS(target=NS(key=r["cell"], book=r["vol"], anchor={"u": r["u"]}), payload=p)
 
 
