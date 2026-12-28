@@ -19,6 +19,7 @@ from .._cv import jobs_spec as SP
 
 SECTION, KEY, WRITER = "jobs", "board", "任务库"
 RECENT = 40                 # 表里留最近结束的几条
+FORCE_MIN_AGE_S = 30.0       # force 发布时快照比这还新就不重发（常数，不设开关）
 _MIN_GAP_S = 300            # 节流：本进程两次写之间至少隔这么久（force 不受限）。12-06 Cloudflare 用量：由 120 放到 300，多个执行方心跳各写一次，看板读写都不用那么勤
 _last = 0.0
 _central = None             # 看板写中心库 progress（D1，经 Worker），与任务库分开连
@@ -270,11 +271,19 @@ def _overloaded(e: Exception) -> bool:
 
 
 
+def _dict_rows(cur) -> list[dict]:
+    """中心库（d1conn）游标的 description 是 `(名,)` 元组，jobs_store._rows 要 `.name`：用它读中心库会 AttributeError。
+    12-23 加的「发布前点查快照时间」因此一直被 except 吞掉、永远返回 None——每台执行方每 5 分钟都重写一次看板，
+    D1 报 CPU time limit 时更是失败就立刻重试（12-28 cc-C-15）。这里两种 description 都认。"""
+    names = [getattr(d, "name", None) or d[0] for d in (cur.description or [])]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
 def _snapshot_age(now=None) -> float | None:
     """中心库里看板快照现有多旧（秒）：主键点查一行 `at`，很轻。读不到（没这行、连不上、时间认不出）→ None，调用方照旧发布。"""
     try:
         from .._cv import jobs_store as S
-        rows = _central_db()(lambda conn: S._rows(conn.execute(
+        rows = _central_db()(lambda conn: _dict_rows(conn.execute(
             "SELECT at FROM progress.metric WHERE book_id = '' AND vol = '' AND section = %s AND key = %s", (SECTION, KEY))))
         if not rows:
             return None
@@ -289,16 +298,19 @@ def _snapshot_age(now=None) -> float | None:
         return None
 
 
-def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None) -> dict | None:
+def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None = None, min_age: float | None = None) -> dict | None:
     """整理并写进 progress.metric。`db` 是 `store.DB`；失败只返回 None，不影响跑单。
-    `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。"""
+    `min_gap` 覆盖节流秒数（空闲执行方用长一点，省中心库流量）。
+    `min_age`：快照比这还新就不重发（缺省：非 force 取节流秒数，force 取 FORCE_MIN_AGE_S；0＝一定发，手动 `guji job board` 用）。
+    force 只免本进程的节流，不再免「别的执行方刚发过」：领单／收尾／心跳每台各 force 一次，几十台一起就是每几秒一次大写（12-28 实测快照才 13 秒前写的）。"""
     global _last
     if not force and time.time() - _last < (_MIN_GAP_S if min_gap is None else min_gap):
         return None
     _last = time.time()
-    if not force and not dry:
-        age = _snapshot_age()
-        if age is not None and age < (_MIN_GAP_S if min_gap is None else min_gap):
+    if not dry:
+        floor = min_age if min_age is not None else (FORCE_MIN_AGE_S if force else (_MIN_GAP_S if min_gap is None else min_gap))
+        age = _snapshot_age() if floor > 0 else None
+        if age is not None and age < floor:
             return None             # 别的执行方刚发过：谁先到谁发，这次不重复发布（也省一次大查询）；读不到时间就照旧发
     try:
         table = db(build)
@@ -317,14 +329,16 @@ def publish(db, *, force: bool = False, dry: bool = False, min_gap: float | None
                 break
             except Exception as e:      # noqa: BLE001
                 # D1 一时 overloaded（12-22 #30286：整批已回滚）：退避重试几次再放弃；看板是快照，下一拍还会重写
-                if i + 1 >= BOARD_TRIES or not _overloaded(e):
-                    raise
+                if i + 1 >= BOARD_TRIES or not _overloaded(e) or "cpu time limit" in str(e).lower():
+                    raise       # CPU 超限：同一个写再重试只会再超一次，放弃这拍、走下面的退避
                 time.sleep(BOARD_BACKOFF_S * (i + 1))
         return table
     except Exception as e:      # noqa: BLE001 —— 看板写不上不能拖垮执行方；进展以任务库为准，但原因要留下来
         global _fails
         _fails += 1
-        _last = 0.0            # 没写成就不吃节流：下一拍马上再试
+        # 没写成不再「下一拍马上重试」（D1 CPU 超限时每台执行方每拍都重打一次只会更糟）：按累计失败次数退避，每次多等 1 分钟，
+        # 最多等满一个节流间隔；写成功后 _fails 不清零，但 _last 正常记录、恢复常规节流
+        _last = time.time() - _MIN_GAP_S + min(60.0 * _fails, _MIN_GAP_S)
         _report(db, f"看板写不上（本进程累计 {_fails} 次）：{type(e).__name__}: {str(e)[:150]}")
         return None
 

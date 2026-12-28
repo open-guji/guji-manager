@@ -359,7 +359,7 @@ def test_notify_maps_renamed_project(monkeypatch):
 
 
 def test_board_publish_retries_when_d1_overloaded(monkeypatch):
-    """看板写入遇 D1 overloaded：退避重试，第 3 次成功就算成功；不是过载的错不重试；失败后不吃节流。"""
+    """看板写入遇 D1 overloaded：退避重试，第 3 次成功就算成功；不是过载的错不重试；失败后按失败次数退避（不再下一拍马上重试）。"""
     from guji_manager.jobs import board
     monkeypatch.setattr(board, "BOARD_BACKOFF_S", 0)
     monkeypatch.setattr(board, "_last", 0.0)
@@ -375,7 +375,10 @@ def test_board_publish_retries_when_d1_overloaded(monkeypatch):
     assert board.publish(db, force=True) == table and calls["n"] == 3
     calls["n"] = -10                                                   # 一直过载：试满 BOARD_TRIES 次后放弃，节流清零
     monkeypatch.setattr(board, "_report", lambda *a, **k: None)
-    assert board.publish(db, force=True) is None and board._last == 0.0
+    import time
+    monkeypatch.setattr(board, "_snapshot_age", lambda now=None: None)
+    t0 = time.time()
+    assert board.publish(db, force=True) is None and board._last < t0 - board._MIN_GAP_S + 200   # 退避：一分钟起，不是立刻重试
 
 
 
