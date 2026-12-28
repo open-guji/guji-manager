@@ -231,6 +231,24 @@ def cache_is_cold(ws: Path, book: str, enough: int = 20) -> bool:
     return True
 
 
+WARM_GB_PER_JOB = 2.0     # 每个 cache warm worker 按 2G 内存估（读页图＋切框）；内存不够就少开
+
+
+def warm_jobs(jobs: int | None = None) -> int:
+    """cache warm 的并行数：显式给的照用；否则取核数，再按可用内存（每 worker 约 2G）压低，至少 1（GM2 12-28：康熙 04 子进程没传 --jobs，单进程逐页 108 分钟）。"""
+    if jobs:
+        return max(1, int(jobs))
+    n = os.cpu_count() or 1
+    try:
+        for ln in open("/proc/meminfo", encoding="utf-8"):
+            if ln.startswith("MemAvailable:"):
+                n = min(n, int(int(ln.split()[1]) / 1024 / 1024 / WARM_GB_PER_JOB))
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    return max(1, n)
+
+
 def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     """缓存空就先 ``cache warm --book <册> --jobs <核数>``（进度由 warm 自己打）；返回是否真跑了。
     盘不够、超时、出错只告警：human_cells 照样能算，只是慢。"""
@@ -241,7 +259,7 @@ def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     if free < MIN_FREE_GB:
         print(f"⚠ {book} 字块缓存是空的，但盘只剩 {free:.1f}G（<{MIN_FREE_GB:g}G）：不预热，算人裁会慢（先 land --disk-report 清盘）", file=sys.stderr)
         return False
-    jobs = max(1, jobs or os.cpu_count() or 1)
+    jobs = warm_jobs(jobs)
     print(f"⚠ {book} 字块缓存是空的：先并行 cache warm（--jobs {jobs}），免得算人裁时单进程逐页渲染", file=sys.stderr)
     env = {**os.environ, "GUJI_WORKSPACE": str(ws)}
     cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(jobs)]
@@ -473,16 +491,28 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
 
 MIN_FREE_GB = _res.get("LAND_MIN_FREE_GB")   # 补拉原图＋字块缓存前至少要有这么多空盘
 WARM_TIMEOUT = 3600      # source pull／cache warm 每步最多等这么久，超时清楚报错、不整趟退出
+HEARTBEAT = 120          # run_killing 等子进程时每隔这么久打一行进度
 ALT_TIMEOUT = 900        # 每册 audit alt 最多等这么久，出不来快速告警，别拖整趟
 
 
 def run_killing(cmd: list, env: dict, timeout: float) -> bool:
     """跑子进程，超时连同它的孙进程（cache warm 的 worker）一起杀掉；返回 True＝在时限内结束（不论退出码）。"""
     import signal
+    import time
     p = subprocess.Popen(cmd, env=env, start_new_session=True)
+    t0 = time.monotonic()
     try:
-        p.wait(timeout=timeout)
-        return True
+        while True:             # 每 HEARTBEAT 秒说一句还在跑（12-28：康熙 04 等了 108 分钟没有一行输出）
+            left = timeout - (time.monotonic() - t0)
+            if left <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                p.wait(timeout=min(HEARTBEAT, left))
+                return True
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - t0 >= timeout:
+                    raise
+                print(f"  … {' '.join(map(str, cmd[3:6]))} 还在跑，已 {int((time.monotonic() - t0) // 60)} 分钟（上限 {int(timeout // 60)} 分钟）", file=sys.stderr, flush=True)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -549,7 +579,7 @@ def ensure_alt_cards(ws: Path, book: str, cells: list[str], recheck: str | None 
             return
         print(f"⚠ {book} 仍缺相似字：自动 source pull＋cache warm 后重算", file=sys.stderr)
         pages = sorted({int(c.split(":")[1]) for c in (miss2 | noalt2) if c.split(":")[1:2] and c.split(":")[1].isdigit()})
-        warm = ["cache", "warm", "--book", book, "-w", str(ws), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
+        warm = ["cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(warm_jobs()), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
         for sub in (["source", "pull", book, "-w", str(ws)], warm):
             if not run_killing([*base, *sub], env, WARM_TIMEOUT):
                 print(f"✗ {book} {' '.join(sub[:2])} 超过 {WARM_TIMEOUT // 60} 分钟没完（盘慢或盘快满？）：已终止，放弃补拉，这册缺相似字的格先放着，修好后单跑这册", file=sys.stderr)

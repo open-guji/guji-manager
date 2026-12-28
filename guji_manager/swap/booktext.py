@@ -3667,6 +3667,10 @@ def _worktree(src: Path, wt: Path, branch: str = "swap-booktext", sparse: tuple[
     ``fetch=False``：调用方刚取过（collect 并行时父进程取一次，子进程不再同时 fetch 抢引用锁）。"""
     if fetch:
         _git(src, "fetch", "-q", "origin", DEV_REFSPEC)
+    if branch == "swap-booktext" and wt.name != f"{src.name}-swap":
+        # 12-28：同一 book-text 检出同时干跑多册，各册 --worktree 不同却共用分支名 → 「cannot force update the branch used by worktree」（后汉书 03）
+        import re as _re
+        branch = "swap-booktext-" + _re.sub(r"[^0-9A-Za-z._-]", "_", wt.name)
     if not (wt / ".git").exists():
         # 稀疏检出：全仓几个 G，只要 scripts 和本书目录（text_id 未知时退回整仓）
         _git(src, "worktree", "add", "-f", "--no-checkout", "-B", branch, str(wt), "refs/remotes/origin/dev")

@@ -924,3 +924,20 @@ def test_plan_book_keep_blank_and_skip_close(tmp_path):
     r = land.plan_book(st, [], src="land", keep_blank=frozenset({"1:1:1"}), has_basis=lambda r: True)
     assert r["关"] == ["1:2:3"] and r["留（书文仍□）"] == ["1:1:1"]
     assert land.plan_book(st, [], src="land", close_missing=False)["关"] == []
+
+
+def test_warm_jobs_explicit_and_bounds(monkeypatch):
+    assert land.warm_jobs(3) == 3
+    monkeypatch.setattr(land.os, "cpu_count", lambda: 8)
+    assert 1 <= land.warm_jobs() <= 8
+
+
+def test_ensure_alt_cards_warm_passes_jobs(tmp_path, monkeypatch):
+    """GM2 12-28：补拉后的 cache warm 要带 --jobs（康熙 04 单进程逐页 108 分钟）。"""
+    calls = []
+    monkeypatch.setattr(land, "run_killing", lambda cmd, env, timeout: (calls.append(cmd), True)[1])
+    monkeypatch.setattr(land.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 1})())
+    monkeypatch.setattr(land, "MIN_FREE_GB", 0)
+    land.ensure_alt_cards(tmp_path, "b", ["7:2:3"], None, need_alt=["7:2:3"])
+    w = [c for c in calls if "warm" in c]
+    assert w and "--jobs" in w[0]
