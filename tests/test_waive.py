@@ -7,11 +7,19 @@ def test_bad_reason():
     assert W.bad_reason("殿本 20 册第 76 页换图，核过产物切分") == ""
 
 
-def test_scrub_removes_tokens_member_codes_and_names():
+def _fake_owner(monkeypatch):
+    from guji_manager import owner_ids as O
+    monkeypatch.setattr(O, "member_codes", lambda: frozenset({"ZZTEST01"}))
+    monkeypatch.setattr(O, "anon_ids", lambda: frozenset({"0123456789abcdef"}))
+    monkeypatch.setattr(O, "owner_bys", lambda: frozenset({"tester-x", "member:ZZTEST01"}))
+
+
+def test_scrub_removes_tokens_member_codes_and_names(monkeypatch):
     from guji_manager import waive as W
-    s = W.scrub("用 GUJI_DATA_TOKEN=abcdef123456 与 Bearer abcdefghijkl123 ，会员 KPMPK8HK 匿名 010088dcf43c462b，sheldon 的票 ghp_" + "a" * 30)
-    assert "abcdef123456" not in s and "abcdefghijkl123" not in s and "KPMPK8HK" not in s
-    assert "010088dcf43c462b" not in s and "sheldon" not in s and "ghp_" not in s
+    _fake_owner(monkeypatch)
+    s = W.scrub("用 GUJI_DATA_TOKEN=abcdef123456 与 Bearer abcdefghijkl123 ，会员 ZZTEST01 匿名 0123456789abcdef，tester-x 的票 ghp_" + "a" * 30)
+    assert "abcdef123456" not in s and "abcdefghijkl123" not in s and "ZZTEST01" not in s
+    assert "0123456789abcdef" not in s and "tester-x" not in s and "ghp_" not in s
     assert "[令牌]" in s and "[号]" in s and "用户" in s
     long = "x" * 30
     assert long not in W.scrub("参数 " + long)
@@ -25,9 +33,10 @@ def test_scrub_keeps_ticket_numbers():
 
 def test_waive_log_file_is_scrubbed(tmp_path, monkeypatch):
     import sys
+    _fake_owner(monkeypatch)
     from guji_manager import waive as W
     monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
-    monkeypatch.setattr(sys, "argv", ["guji", "swap", "KPMPK8HK"])
-    W._log("swap_page_waive", {"why": "表格页整页删，已看图，匿名010088dcf43c462b", "ticket": "GUJI-1234"})
+    monkeypatch.setattr(sys, "argv", ["guji", "swap", "ZZTEST01"])
+    W._log("swap_page_waive", {"why": "表格页整页删，已看图，匿名0123456789abcdef", "ticket": "GUJI-1234"})
     txt = (tmp_path / "reports" / "_waivers.tsv").read_text(encoding="utf-8")
-    assert "KPMPK8HK" not in txt and "010088dcf43c462b" not in txt and "GUJI-1234" in txt
+    assert "ZZTEST01" not in txt and "0123456789abcdef" not in txt and "GUJI-1234" in txt

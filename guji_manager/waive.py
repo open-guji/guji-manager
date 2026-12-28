@@ -201,10 +201,10 @@ def scrub(text: str, *, ticket: bool = False) -> str:
         from . import owner_ids as _o
         for c in sorted(_o.member_codes() | _o.anon_ids(), key=len, reverse=True):
             s = re.sub(re.escape(c), "[号]", s, flags=re.I)
-        for nm in ("sheldon", "Sheldon"):
-            s = s.replace(nm, "用户")
-    except Exception:  # noqa: BLE001 —— 本人名单读不到也要过滤通用形态
-        s = s.replace("sheldon", "用户").replace("Sheldon", "用户")
+        for nm in sorted((x for x in _o.owner_bys() if not x.startswith(("member:", "anon:"))), key=len, reverse=True):    # 本人在裁定 by 里的名字，来自本人名单
+            s = re.sub(re.escape(nm), "用户", s, flags=re.I)
+    except Exception:  # noqa: BLE001 —— 本人名单读不到也要过滤通用形态（令牌、8 位大写、16 位十六进制）
+        pass
     if not ticket:
         s = _LONG_TOKEN.sub("[令牌]", s)
         s = _HEX16.sub("[号]", s)
