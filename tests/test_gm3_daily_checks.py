@@ -332,3 +332,19 @@ def test_user_nochar_cells():
     ]
     out = n.user_nochar_cells(rows, own, lambda b, u: text.get((b, u)))
     assert [(c[1], c[3]) for c in out] == [(1, "认不出"), (3, "破损")]
+
+
+def test_ref_state_rows_counts():
+    """运行时指纹状态册数：ok／old／strict，读不到指针（UNCHECKED 计数增加）的册单列、不并进 strict。"""
+    from guji_manager import collect as C
+    from tools.dianjiao import gm3_metrics_nightly as N
+
+    def fake(book, vol):
+        if book == "98y6h42f41" and vol == "1":
+            C.UNCHECKED["n"] += 1                         # 朱楓林集 1 册读不到指针
+            return ("strict", None, None)
+        return {"98y6h42f41": ("old", None, None), "99k3i35yww": ("ok", {}, set())}.get(book, ("strict", None, None))
+    v = {x["tag"].split(".")[1] + "." + x["tag"].split(".")[-1]: x["value"] for x in N.ref_state_rows("2026-12-28T10:10:00Z", state_of=fake)}
+    assert v["99k3i35yww.REF_STATE_OK_VOLS"] == 6 and v["99k3i35yww.REF_STATE_STRICT_VOLS"] == 0
+    assert v["98y6h42f41.REF_STATE_OLD_VOLS"] == 1 and v["98y6h42f41.REF_STATE_UNCHECKED_VOLS"] == 1 and v["98y6h42f41.REF_STATE_STRICT_VOLS"] == 0
+    assert v["988g89tszv.REF_STATE_STRICT_VOLS"] == 53
