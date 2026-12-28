@@ -455,6 +455,21 @@ def _same_as_main(book: str, label: str, man: dict, src) -> str | None:
     return cur if m2.get("digest") == d else None
 
 
+def _default_retired_check():
+    """作废号闸的缺省检查函数；动态 import，免得 datastore → ops → uid.booktext 拉出环（test_import_cycles）。"""
+    import importlib
+    RG = importlib.import_module("guji_manager.ops.retired_u_gate")
+
+    def check(b):
+        ws = _ws_name()
+        r = RG.classify(b, ws)
+        if r["hint"]:
+            import sys as _sy
+            print(f"ⓘ {b}：账现行号里有 {len(r['hint'])} 个在 book-text 里是「格已删」的作废号（正常，不拦）", file=_sy.stderr)
+        return RG.problems_of(b, r)
+    return check
+
+
 def promote(book: str, label: str, note: str = "", src=None, why: str | None = None,
             allow_mixed: bool = False, allow_pages: str | None = None, allow_why: str | None = None,
             allow_replay: str | None = None, allow_retired_u: str | None = None, retired_check=None) -> str:
@@ -528,7 +543,7 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
             import sys as _sys
             print(f"⚠ 包 {label} 人裁新旧没查（{lv['msg']}）", file=_sys.stderr)
     if _bucket(src) == "main":     # 作废号闸（GM2 12-28）：身份账现行号落在 book-text 的 u_retired 里不许标 main
-        _rp = retired_check(book) if retired_check is not None else []     # 由 CLI 注入（ops.retired_u_gate；不在这里 import，免得拉出环）
+        _rp = (retired_check or _default_retired_check())(book)     # 缺省也查（12-28：freeze_register 等没注入的口子不再绕过）
         if _rp and not (allow_retired_u or "").strip():
             raise ValueError("；".join(_rp) + "。作废号不许再用：这些格要发新号（旧文本不动），不能标 main；确要标加 --allow-retired-u \"<理由>\"")
         if _rp:
@@ -538,6 +553,8 @@ def promote(book: str, label: str, note: str = "", src=None, why: str | None = N
     from .. import __version__ as mgr_ver
     rec = {"book": book, "label": label, "at": ts, "note": note, "manager_version": mgr_ver}   # 自检凭它认出旧 manager 标的
     import os as _os
+    if _bucket(src) == "main" and _rp:            # 按理由放行的作废号：理由与清单写进指针，事后查得到
+        rec["retired_u_waived"] = {"why": (allow_retired_u or "").strip(), "problems": list(_rp)[:20]}
     rec["by"] = (_os.environ.get("GUJI_ACTOR") or "").strip() or None             # 谁标的（12-28：宋书 25 开发版 cv 标 main 查不出操作人）
     if not is_formal(ver):
         rec.update(cv_version=ver, cv_override=(why or "").strip() or None)
