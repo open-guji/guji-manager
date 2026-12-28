@@ -84,7 +84,10 @@ def classify(row: dict) -> str:
     if not toks:
         return OWN if level == "human" else OTHER
     src_text = _source_text(row)
-    src = row.get("source") if isinstance(row.get("source"), str) else None
+    # 来源取行里能找到的全部来源文字（row.source 常是空串，真来源在 extra 里：12-28 史記 08:1807 等 5 格用户本人的 Sheldon 行 source 在 extra.source＝v01_closeout_card，
+    # 旧写法只看 row.source＝''，被当成「来源不在登记页」降为 other）：有登记页就按登记页，有来源但都不是登记页才算不认，完全没来源按名字
+    _parts = [x.strip() for x in re.split(r"[；;]", src_text) if x.strip()]
+    src = next((x for x in _parts if x in REGISTERED_PAGES), None) or (src_text if _parts else None)
     cs = [classify_token(t, level, src) for t in toks]
     res = OTHER if OTHER in cs else (INTERNAL if INTERNAL in cs else OWN)
     if res == OWN:
