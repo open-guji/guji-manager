@@ -337,3 +337,5 @@ def _pack_label_from_registry(monkeypatch):
     from guji_manager import collect as _c
     reg = json.loads((_P(_c.__file__).parent / "config" / "ref_coverage.json").read_text(encoding="utf-8")).get("books", {})
     monkeypatch.setattr(_c, "pack_labels_of", lambda book, vol: [((reg.get(book) or {}).get("packs") or {}).get(vol, {}).get("label")])
+    _c._ref_state_real = getattr(_c, "_ref_state_real", _c._ref_state)      # 专测 _ref_state 本身的用例用它
+    monkeypatch.setattr(_c, "_ref_state", lambda book, vol: ("old", None, None))     # 摘要路径（0.8.206）默认走旧路径，不连线上；专测摘要的用例自己再 monkeypatch

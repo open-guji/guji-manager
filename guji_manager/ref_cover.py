@@ -66,3 +66,57 @@ def sig_in_products(root: Path, vol: str) -> str | None:
         c = counts_from_products(Path(root), vol)
         _CACHE[k] = sig_of(c) if c else None
     return _CACHE[k]
+
+
+# ---------------------------------------------------------------------------------------------
+# 包指纹（0.8.206，GM3 12-28；方案 ai-team domain/GM/GM3/参校登记/方案-登记按包指纹判-0.8.206.md）
+REF_COVER_V = 1     # 摘要算法版本：覆盖什么、怎么排序变了就升
+
+
+def _step_digest(root: Path, vol: str, step: str) -> str | None:
+    """这册某一步产物（目录下各页 json）的摘要：按文件名排序，文件名＋内容的 sha256 前 16 位；这步没有 → None。"""
+    d = Path(root) / vol / step
+    fs = sorted(d.glob("p*.json")) if d.is_dir() else []
+    if not fs:
+        return None
+    h = hashlib.sha256()
+    for f in fs:
+        h.update(f.name.encode("utf-8") + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
+
+
+def pack_ref_cover(root: Path, vol: str) -> dict | None:
+    """存包时算、写进 manifest 的 `ref_cover`；读不到这册 align_ref → None（不写，运行时按没有指纹处理）。
+    pages＝{页: [是否无／低参校页(0/1), 该页参校底本指纹, 锚定(0/1)]}（用 page_low；老包没有 char_decide 总格数的页按旧 classify），
+    sig＝各页 (页, 分类, 底本指纹) 的哈希，corp＝本册出现的底本指纹，digests＝切字／对位／判字三步产物摘要。"""
+    root = Path(root)
+    ad = root / vol / "align_ref"
+    if not ad.is_dir():
+        return None
+    tot: dict[int, int] = {}
+    for f in (root / vol / "char_decide").glob("p*.json") if (root / vol / "char_decide").is_dir() else []:
+        try:
+            cd = json.loads(f.read_text(encoding="utf-8"))["char_decide"]
+        except (OSError, ValueError, KeyError):
+            continue
+        tot[int(cd.get("page") or f.stem[1:])] = sum(len(c.get("chars") or []) for c in cd.get("columns") or [])
+    rows: dict[int, tuple[int, int, bool, str]] = {}
+    for f in ad.glob("p*.json"):
+        try:
+            a = json.loads(f.read_text(encoding="utf-8"))["align_ref"]
+        except (OSError, ValueError, KeyError):
+            return None
+        p = int(a.get("page") or f.stem[1:])
+        ch = a.get("chars") or []
+        real = sum(1 for c in ch if (c.get("align_char") or "").strip())
+        rows[p] = (len(ch), real, bool(a.get("anchored")), a.get("corpus_fingerprint") or "")
+    if not rows:
+        return None
+    cl = classify({p: r[0] for p, r in rows.items()})
+    pages = {}
+    for p, (n, real, anch, corp) in rows.items():
+        low = page_low(tot[p], real, anch) if p in tot else cl[p]
+        pages[str(p)] = [int(low), corp, int(anch)]
+    sig = hashlib.sha1(";".join(f"{p}:{v[0]}:{v[1]}" for p, v in sorted(pages.items(), key=lambda x: int(x[0]))).encode()).hexdigest()[:16]
+    return {"v": REF_COVER_V, "sig": sig, "pages": pages, "corp": sorted({v[1] for v in pages.values() if v[1]}),
+            "digests": {k: _step_digest(root, vol, k) for k in ("cell_shrink", "align_ref", "char_decide")}}
