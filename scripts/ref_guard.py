@@ -67,8 +67,27 @@ def allow_real_write(ref: str, dry: bool, registry: set[str] | None) -> tuple[bo
     return False, f"ref={r} 不是发布 tag、也不在临时分支登记里：只许干跑，不许真写（要真写请用 vX.Y.Z tag，或先在 真写登记分支.txt 里登记）"
 
 
+def is_tag_ref(ref: str) -> bool:
+    return bool(_TAG.match(norm_ref(ref)))
+
+
+def head_matches(ref: str, head: str, ls_remote_out: str) -> tuple[bool, str]:
+    """HEAD 必须和远端该 ref 对得上：发布 tag 形的名字只认 refs/tags（含剥壳 ^{}），**不看同名分支**（有人建 v9.9.9 分支绕不过去）；
+    登记的临时分支只认 refs/heads。"""
+    r = norm_ref(ref)
+    want = "refs/tags/" if is_tag_ref(r) else "refs/heads/"
+    shas = set()
+    for ln in ls_remote_out.splitlines():
+        parts = ln.split()
+        if len(parts) == 2 and parts[1].startswith(want) and parts[1].removesuffix("^{}") == want + r:
+            shas.add(parts[0])
+    if head in shas:
+        return True, f"检出 HEAD {head[:10]} 就是 {want}{r}"
+    return False, f"检出 HEAD {head[:10]} 不是远端 {want}{r} 指向的提交（{sorted(x[:10] for x in shas) or '远端没有这个 ' + ('tag' if want == 'refs/tags/' else '分支')}）"
+
+
 def checkout_is(ref: str, checkout_dir: str) -> tuple[bool, str]:
-    """检出目录的 HEAD 确实是远端该 ref（tag 或分支）指向的提交。核不了就当不是。"""
+    """检出目录的 HEAD 确实是远端该 ref 指向的提交（tag 形名字只认真 tag，分支只认 heads）。核不了就当不是。"""
     r = norm_ref(ref)
     try:
         head = subprocess.run(["git", "-C", checkout_dir, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -76,10 +95,7 @@ def checkout_is(ref: str, checkout_dir: str) -> tuple[bool, str]:
                              capture_output=True, text=True, check=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError) as e:
         return False, f"核不了检出目录（{type(e).__name__}）"
-    shas = {ln.split()[0] for ln in out.splitlines() if ln.strip()}
-    if head in shas:
-        return True, f"检出 HEAD {head[:10]} 就是 {r}"
-    return False, f"检出 HEAD {head[:10]} 不是远端 {r} 指向的提交（{sorted(s[:10] for s in shas)}）"
+    return head_matches(r, head, out)
 
 
 def main(argv=None) -> int:
