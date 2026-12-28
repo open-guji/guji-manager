@@ -53,7 +53,7 @@ def lib_count_fn(ws: Path, text_id: str):
     return None, (db if db.exists() else None)
 
 
-def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
+def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: str | None = None) -> dict:
     from guji_manager.review import reasons as RS
     from guji_manager.review.pending_reason import specs
     fn, src = lib_count_fn(ws, text_id)
@@ -65,9 +65,31 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
     if fn is not None:
         RS.lib_counts = lambda _p: fn
     sp = specs()
-    cells = RS.book_cells(products, book)
+    from guji_manager import seg_verified as SV
+    sv = SV.load(ws, book, label)             # 书仓 seg-verified/<册>.txt；有效就以它为准（产物根旧文件另提示）
+    legacy = RS._verified_cells(Path(products) / book)
+    for t in sv.notes:
+        print("⚠ " + t, file=sys.stderr)
+    if sv.cells is not None and legacy:
+        sv.notes.append(f"seg-verified：书仓与产物根都有清单，以书仓为准（产物根 {len(legacy)} 行不读）")
+        print("⚠ " + sv.notes[-1], file=sys.stderr)
+    eff = sv.cells if sv.cells is not None else None        # None＝RS 自己读产物根旧文件
+    _kw = {} if eff is None else {"verified": eff}          # 没有书仓清单时调用形状不变（读产物根旧文件）
+    cells = RS.book_cells(products, book, **_kw)
     doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
-    res = RS.reasons_for_pending(doc, products, book, glyph_db=src)
+    res = RS.reasons_for_pending(doc, products, book, glyph_db=src, **_kw)
+    sv_stat = None
+    if (eff if eff is not None else legacy):       # 有清单：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
+        raw_cells = RS.book_cells(products, book, verified=set())
+        raw_res = RS.reasons_for_pending({"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in raw_cells.items()]},
+                                         products, book, glyph_db=src, verified=set())
+        _sd = lambda rr: {k for k, (r_, _d) in rr.items() if r_.value == "seg_defect"}
+        raw_sd, now_sd = _sd(raw_res), _sd(res)
+        _col = lambda ks: {":".join(k.split(":")[1:3]) for k in ks}
+        sv_stat = {"source": sv.source or "legacy", "lines": sv.n_lines or len(legacy),
+                   "seg_defect_raw": len(raw_sd), "seg_defect": len(now_sd),
+                   "cells_removed": len(raw_sd - now_sd), "cols_removed": len(_col(raw_sd) - _col(now_sd)),
+                   "changed_reasons": dict(Counter(raw_res[k][0].value for k in raw_res if k in res and raw_res[k][0] != res[k][0]))}   # 清单还影响 seg_page/col_unaligned、evict_recheck 的原因
     rows = []
     for cell, (r, d) in sorted(res.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(":")]):
         s = sp.get(r) or sp.get(r.value) or {}
@@ -103,7 +125,11 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path) -> dict:
             "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
             "algo_pages": {p: [f'{x["cell"]} {x["reason"]} {x["char"]}' for x in v] for p, v in sorted(by_page.items())},
             "lib_counts_from": str(src) if src else None,
-            "reasons_reliable": src is not None}
+            "reasons_reliable": src is not None,
+            "seg_verified": sv_stat, "seg_verified_notes": sv.notes}
+    if sv_stat:
+        print(f"seg-verified：清单（{sv_stat['source']}，{sv_stat['lines']} 行）扣掉 seg_defect {sv_stat['cells_removed']} 格／{sv_stat['cols_removed']} 列；"
+              f"原始计数 {sv_stat['seg_defect_raw']} → 现 {sv_stat['seg_defect']}", file=sys.stderr)
     (out / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"rows": rows, "summary": summ}
 
@@ -660,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     _pc = blank_unaccepted_pair_clf(products, book, text_id, out, keep_text=_keep)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
     if _pc["blanked"]:
         print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")
-    g = gate(products, book, ws, text_id, out)
+    g = gate(products, book, ws, text_id, out, label=a.label)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
     if s["unaligned"]:
