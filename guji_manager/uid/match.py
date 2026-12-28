@@ -219,7 +219,10 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             if keep is not None:
                 unlink(keep)
             halves = all(k[-1:].isalpha() for k in kids)     # 拆成夹注 a/b 半格：照规范，先读的一半沿用
-            same = [] if halves else [k for k in kids if p.c and N[k].c == p.c and p.c not in NO_TEXT]
+            if halves:        # 夹注半格：旧号上有人裁字的，号跟着字走（裁定字与哪半的字相同就归哪半，只有一半相同才认）
+                same = [k for k in kids if _real(p.r) and N[k].c == p.r]
+            else:
+                same = [k for k in kids if p.c and N[k].c == p.c and p.c not in NO_TEXT]
             inked = [k for k in kids if not text_to_blank(p, N[k])]    # 有字旧格拆开：沿用给有字的那半
             if len(same) == 1:
                 keep = same[0]
@@ -235,6 +238,9 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
                 _best = max(_c, key=lambda k: (iou(p.box, N[k].box), -order[k]))
                 keep = _best if iou(p.box, N[_best].box) >= IOU_MIN else _c[0]
             link(keep, p.id, "split")
+            if halves and _real(p.r) and len(same) != 1 and _real(N[keep].c) and N[keep].c != p.r:
+                notes.append({"u": prev_u[p.id], "ruling": p.r, "new_char": N[keep].c, "into": keep,
+                              "absorbed": [], "why": "夹注拆半格：旧号有人裁字，两半里没有一半是这个字，旧号给了读序先的一半，人裁可能挂错"})
         for k in kids:
             if k != keep:
                 split_kids[k] = p.id
