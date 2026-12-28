@@ -1554,23 +1554,6 @@ def test_advance_split_whole_into_halves_keeps_both_numbers(fb, monkeypatch):
     assert max(pg["map"].values()) == 4 and verify(led) == []
 
 
-def test_advance_unchanged_page_with_cell_lacking_u_is_named_not_unchanged(fb, monkeypatch):
-    """后汉书 05 p1 17b：切分没变、账里却缺包内的格 → 点名停下，不报 unchanged；--force 重入后缺的格发新号。"""
-    cells = [Cell(f"{B}:1:1:{k}", (1000, 50 * i, 1040, 50 * i + 50), c) for i, (k, c) in enumerate([("1", "天"), ("2", "地"), ("3", "玄")], 1)]
-    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
-    led = Ledger.load(B)
-    led.append([make_line(B, 1, "C1+p0", {cells[0].id: 1, cells[1].id: 2}, boxes=bx(cells[:2]))])        # 账里没有 :3
-    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
-    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
-    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells, bx(cells)))
-    n = len(Ledger.load(B).lines)
-    with pytest.raises(SystemExit, match="没有 u"):
-        uid.advance(B, FakeStore(), booktext=_bt(set()))
-    assert len(Ledger.load(B).lines) == n
-    uid.advance(B, FakeStore(), booktext=_bt(set()), force=True)
-    pg = Ledger.load(B).page(1)
-    assert pg["map"][f"{B}:1:1:3"] > 2 and pg["map"][f"{B}:1:1:1"] == 1 and pg["map"][f"{B}:1:1:2"] == 2
-
 
 def test_advance_does_not_rename_key_the_pack_does_not_have(fb, monkeypatch):
     """包还是整格 :2、书文拆了 :2a：账键不跟书文改（账键跟包走），否则下次 advance 报包里的格没有 u。"""

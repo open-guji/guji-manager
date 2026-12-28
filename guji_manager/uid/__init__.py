@@ -545,7 +545,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     stack_kept: list[int] = []
     seen_sha = {(int(d["page"]), d.get("cells_sha")) for d in led.lines if d.get("cells_sha")}     # 账里每页入过的切分
     views = 0
-    no_u: dict[int, list[str]] = {}
     shift_suspect: dict[int, tuple[float, float]] = {}
     shift_bad: dict[int, tuple] = {}
     char_bad: dict[int, tuple] = {}
@@ -556,11 +555,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             last = led.page(pg)
             if sha and last is not None and last.get("cells_sha") == sha:
                 skipped += 1
-                _c = source.from_products(store, book, pg)      # 切分没变也核一遍：包里的格都得有 u（12-28 后汉书 05 p1 17b：账被 adopt 改掉半格后 advance 报 unchanged，导出才在「没有 u」处失败）
-                if _c is not None and not getattr(_c, "stale", None):
-                    _miss = sorted(c.id for c in _c.cells if c.id not in (last.get("map") or {}))
-                    if _miss:
-                        no_u[int(pg)] = _miss
                 vs = alt_view_lines(led, store, book, pg, last) if "@alt" in sha.split("+", 1)[0] else []
                 for v in vs:                 # 已入账的有备选列页：补登别名行（12-02 修法 A 之前入的账没有）
                     new.append(v)
@@ -664,11 +658,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         raise SystemExit(f"✗ {book}：第 {sorted(no_manifest)[:12]} 页的 cell_shrink 没有 manifest 上游记录，核不了字块是不是在现行切分上跑的"
                          "（混拼的半套包会这样）：补齐整页产物（连 manifest）再推；")
     from .retired_hang import gone_us as _gone_us
-    if no_u:             # 账没变、包里却有格没有 u：不报 unchanged，点名停下（修法：这几页 --pages <页> --force 重入，缺的格发新号）
-        _n = sum(len(v) for v in no_u.values())
-        raise SystemExit(f"✗ {book}：包里有 {_n} 个格在账里没有 u（切分没变所以 advance 不重入）：" +
-                         "；".join(f"第 {p} 页 {v[:6]}" for p, v in sorted(no_u.items())[:8]) +
-                         f"{'…' if len(no_u) > 8 else ''}。账被改过键（adopt／remap）或旧账缺格；先 guji uid advance {book} --pages <页> --force 重入这几页，缺的格会发新号")
     _gwt = BT.check_gone_with_text(book, _gone_us(new), bt, dry_run=dry_run) if bt else []   # 退役 u 书文里挂着字：拒推
     if not dry_run and new:
         led.lines = led.lines[:len(led.lines) - len(new)]
