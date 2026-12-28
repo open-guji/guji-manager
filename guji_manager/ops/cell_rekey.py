@@ -334,6 +334,56 @@ def build_offset_map(book: str, offsets: dict[int, int], keys, led, iou_min: flo
     return cm, bad
 
 
+def _ts(x) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def plan_by_admission(book: str, pages, admitted: dict[str, str], led, source: str = "by-admission"):
+    """按入库时间认实例属于哪个 u，再改到那个 u 现在所在的格（不用偏移表；0.8.208，三国志 02:77 等页）。
+
+    实例 `<册>:<页>:<列>:<格>` 在入库时刻 T（admissions.admitted_at）指的是账里那一刻的该格键：取该页账行里 ts≤T 的最后一行（不含备选列视图行）
+    的 `键→u` 为 u_T；这个 u 现在在账里哪一格（cur 反查）就是新键。本行没有、账里没有 u_T、u_T 已退役或不在现行 → 不改，列入 unproven。
+    → (局部 CellMap, [{key, new, u, why}] 说明, unproven[{key, why}])。证明力＝入库时间与账行时间，不是图比对；调用方要把清单发书线／CV3 看过再写。"""
+    from ..uid.ledger import is_view
+    cm = CellMap(book=book, source=source, partial=True)
+    notes: list[dict] = []
+    unproven: list[dict] = []
+    cur = led.current()
+    inv: dict[int, str] = {}
+    for k, u in cur.items():
+        inv.setdefault(int(u), k)
+    by_page: dict[int, list] = {}
+    for d in led.lines:
+        if not is_view(d) and d.get("page") is not None:
+            by_page.setdefault(int(d["page"]), []).append(d)
+    for key, at in sorted(admitted.items()):
+        pc = parse_cell(key)
+        if pc is None or pc[0] != book or pc[1] not in set(pages):
+            continue
+        t = _ts(at)
+        rows = [d for d in by_page.get(pc[1], []) if _ts(d.get("ts")) is not None]
+        before = [d for d in rows if t is not None and _ts(d["ts"]) <= t and key in (d.get("map") or {})]
+        if t is None or not before:
+            unproven.append({"key": key, "why": "入库时刻之前账里没有这格的行"})
+            continue
+        u = int(max(before, key=lambda d: _ts(d["ts"])).get("map")[key])
+        new = inv.get(u)
+        if new is None:
+            unproven.append({"key": key, "u": u, "why": f"u{u} 现在不在现行账里（已退役／并掉）"})
+        elif new == key:
+            continue
+        else:
+            cm.move[key] = new
+            cm.new_cells.add(new)
+            if (parse_cell(new) or (0, 0, 0))[2] != pc[2]:
+                cm.col_changed.add(key)
+            notes.append({"key": key, "new": new, "u": u, "why": f"入库 {at} 时 {key}＝u{u}，u{u} 现在在 {new}"})
+    return cm, notes, unproven
+
+
 def is_shift_table(path: str | Path) -> bool:
     """表头像 A22 局部改号表（有 `册`、`页`、`列`、没有 `类别`）。"""
     p = Path(path)

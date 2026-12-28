@@ -372,7 +372,36 @@ def cmd_rekey_cells(args) -> None:
     import os
 
     from .ops import cell_rekey as ck
-    if ck.is_offset_table(args.map):        # 按页列号偏移表（册 页 列偏移）：逐格核 u 和框，整页对得上才改（12-28，三国志按页换右侧补窗）
+    if getattr(args, "by_admission_pages", ""):
+        if not args.shift_book or args.action != "glyph-db":
+            print("✗ --by-admission-pages 要给 --shift-book <册>，且只用于 glyph-db", file=sys.stderr)
+            sys.exit(2)
+        import os as _os
+        import sqlite3 as _sq
+        if args.workspace:
+            _os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).expanduser().resolve())
+        from . import page_gate as _PG
+        from ._cv import glyph_db_path
+        _db = Path(args.db) if args.db else Path(glyph_db_path())
+        _c = _sq.connect(f"file:{_db}?mode=ro", uri=True)
+        try:
+            _adm = {}
+            for (_iid, _at) in _c.execute("SELECT instance_id, admitted_at FROM admissions"):
+                _sp = ck._split_instance(_iid, args.shift_book)
+                if _sp:
+                    _adm[_sp[1]] = _at
+        finally:
+            _c.close()
+        _pgs = {int(x) for x in args.by_admission_pages.replace("，", ",").split(",") if x.strip()}
+        cm, _notes, _unp = ck.plan_by_admission(args.shift_book, _pgs, _adm, _PG.load_local_ledger(args.shift_book), source="by-admission")
+        print(f"按入库时间认 u：要改 {len(cm.move)} 个实例（改列 {len(cm.col_changed)}），证明不了 {len(_unp)} 个")
+        for _x in _unp[:20]:
+            print(f"  证明不了 {_x['key']}：{_x['why']}", file=sys.stderr)
+        if getattr(args, "table", None):
+            Path(args.table + ".by_admission.tsv").write_text("键\t新键\tu\t依据\n" + "".join(f"{x['key']}\t{x['new']}\t{x['u']}\t{x['why']}\n" for x in _notes), encoding="utf-8")
+        if not cm.move:
+            sys.exit(0)
+    elif ck.is_offset_table(args.map):        # 按页列号偏移表（册 页 列偏移）：逐格核 u 和框，整页对得上才改（12-28，三国志按页换右侧补窗）
         if not args.shift_book or args.action not in ("glyph-db", "verify"):
             print("✗ 页列号偏移表要给 --shift-book <册>，且只用于 glyph-db／verify", file=sys.stderr)
             sys.exit(2)
@@ -550,7 +579,8 @@ def add_parser(sub) -> None:
     p.add_argument("action", choices=["glyph-db", "verify", "json", "jsonl", "ids-bank"],
                    help="glyph-db 改 glyph.db 实例 id；verify 核对改键后的库；json L2 表等按格当键的 JSON；"
                         "jsonl 金标/回放集；ids-bank IDS 模板库出处")
-    p.add_argument("--map", required=True, help="格级对照表 old_new_cells/<册>.tsv[.gz]")
+    p.add_argument("--map", default=None, help="格级对照表 old_new_cells/<册>.tsv[.gz]（--by-admission-pages 时不用）")
+    p.add_argument("--by-admission-pages", default="", help="glyph-db：按入库时间认实例属于哪个 u 再改到它现在的格（不用表），只处理这些页（例 77,197）；搭配 --shift-book、先 --dry-run")
     p.add_argument("--rekey-note", default=None, help="glyph-db：改键批次名，写进 evictions 与幂等判断（缺省 siku-qiefen-v2；局部改号表缺省 raise-box-1076，与换图源那次分开判「改过没」）")
     p.add_argument("--allow-ambiguous-pages", default="", help="页偏移表：旧格先后被两个 u 用过的页（歧义）：人工点名后还要实例自带框证明（对目标 u 行 IoU≥0.5、对现占用者<0.5）才写；实例无框只列单子。例 77,197")
     p.add_argument("--shift-book", default=None, help="--map 是 A22 局部改号表（册 页 列 旧格 sub 新格）时：只改这一册（一册一次，表里没列的格不动）")

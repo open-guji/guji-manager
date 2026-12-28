@@ -191,3 +191,18 @@ def test_u_check_uses_full_history_so_advance_order_does_not_matter(tmp_path):
     assert ck.build_offset_map("14", {77: 1}, ["14:77:5:15"], Ledger("14", tmp_path, [before, one]))[0].move == {"14:77:5:15": "14:77:6:15"}
     wrong = make_line("14", 77, "s2", {"14:77:5:15": 16771, "14:77:6:15": 99999}, boxes={"14:77:5:15": b, "14:77:6:15": b})
     assert "不是同一个字格" in ck.check_same_u(cm, Ledger("14", tmp_path, [before, wrong]))[0]  # 旧格从没用过新格的 u：照拒
+
+
+def test_plan_by_admission_time_finds_u_then_current_cell(tmp_path):
+    """按入库时间认 u（0.8.208）：入库时刻之前账里该格的 u＝实例的 u，改到这个 u 现在所在的格；没有入库前账行／u 已退役的列 unproven；格没动不改。"""
+    from guji_manager.uid.ledger import Ledger, make_line
+    l1 = make_line("14", 77, "s1", {"14:77:1:3": 10, "14:77:1:4": 11, "14:77:1:5": 12}); l1["ts"] = "2026-12-12T10:00:00Z"
+    l2 = make_line("14", 77, "s2", {"14:77:2:4": 10, "14:77:1:4": 11, "14:77:9:9": 99}); l2["ts"] = "2026-12-28T10:00:00Z"
+    led = Ledger("14", tmp_path, [l1, l2])
+    adm = {"14:77:1:3": "2026-12-14T23:00:00+00:00", "14:77:1:4": "2026-12-14T23:00:00+00:00", "14:77:1:5": "2026-12-14T23:00:00+00:00",
+           "14:77:1:6": "2026-12-14T23:00:00+00:00", "14:78:1:1": "2026-12-14T23:00:00+00:00"}
+    cm, notes, unp = ck.plan_by_admission("14", {77}, adm, led)
+    assert cm.move == {"14:77:1:3": "14:77:2:4"} and cm.col_changed == {"14:77:1:3"}      # 1:4 没动不改；78 页不在页清单
+    assert {x["key"] for x in unp} == {"14:77:1:5", "14:77:1:6"}                          # 1:5 的 u12 已不在现行账；1:6 入库前账里没这格
+    early = {"14:77:1:3": "2026-12-01T00:00:00+00:00"}
+    assert ck.plan_by_admission("14", {77}, early, led)[2][0]["why"].startswith("入库时刻之前")
