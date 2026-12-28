@@ -395,10 +395,12 @@ def cmd_align_page(a) -> None:
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
-    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, bt_boxes=bt_boxes or None, by=a.by or "GM2",
+    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
                   issue_floor=booktext.from_char(*r).floor())
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
+    for x, u, f, k in pl.get("card_ok") or []:
+        print(f"ⓘ 放行：书文 {x} 的 u{u} 改用最终号 u{f}；u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
     for x in pl["probs"]:
         print(f"⚠ 拒绝：{x}", file=sys.stderr)
     if a.out:
@@ -470,6 +472,14 @@ def _alias_replacements(led, page: int, pl: dict) -> list[dict]:
         h = hashlib.sha256(json.dumps([for_sha, keep, view, "alias"], ensure_ascii=False).encode()).hexdigest()[:12]
         n["id"] = f"uid-{led.book}-p{int(page):04d}-{h}-{view}"
         out.append(n)
+    return out
+
+
+def _card_cells(cards: list) -> dict[int, list[str]]:
+    """开着的卡按 u 归组 → {u: [卡格…]}。"""
+    out: dict[int, list[str]] = {}
+    for _, u, cell, _ in cards:
+        out.setdefault(int(u), []).append(str(cell or ""))
     return out
 
 

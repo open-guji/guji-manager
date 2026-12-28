@@ -284,3 +284,36 @@ def test_advance_no_label_hint_text():
     from guji_manager.uid.cli import _no_label_hint
     t = _no_label_hint("001")
     assert "--label" in t and "uid_push_gate" in t and "001" in t
+
+
+def test_into_final_open_card_on_new_cell(tmp_path):
+    """并号闸（WYG 12-28）：最终号上开着的卡已在新格、旧号无卡、两号无人裁 → 放行；缺一样或查不到卡格照旧拒。"""
+    led = ledger(tmp_path, {"5:1:1": 21, "5:1:2": 30})
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 22, "into": 21}])])
+    bt = {"5:1:1": (22, "甲"), "5:1:2": (30, "丙")}            # 书文还用旧号 22，账和卡都在最终号 21
+    pk = {"5:1:1": "甲", "5:1:2": "丙"}
+    boxes = {"5:1:1": [0, 0, 10, 10], "5:1:2": [0, 20, 10, 10]}
+
+    def run(**kw):
+        kw.setdefault("decided_u", set())
+        return plan(led, 5, bt, pk, cut_boxes=boxes, bt_boxes=boxes, **kw)
+
+    r = run(carded_u={21}, card_cells={21: ["5:1:1"]})
+    assert r["probs"] == [], r["probs"]
+    assert r["into_final"] == [("5:1:1", 22, 21)] and r["card_ok"] == [("5:1:1", 22, 21, "5:1:1")]
+    assert r["map_after"]["5:1:1"] == 21
+    refused = [dict(carded_u={21}),                                                  # 不知道卡在哪格
+               dict(carded_u={21}, card_cells={}),
+               dict(carded_u={21}, card_cells={21: ["5:1:2"]}),                      # 卡在别格
+               dict(carded_u={21}, card_cells={21: ["5:1:1", "5:1:2"]}),
+               dict(carded_u={21, 22}, card_cells={21: ["5:1:1"], 22: ["5:1:1"]}),   # 旧号还有开着的卡
+               dict(carded_u={22}, card_cells={22: ["5:1:1"]}),
+               dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={21}),      # 有人裁／读者票
+               dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={22})]
+    for kw in refused:
+        r = run(**kw)
+        assert any("开着的卡" in x for x in r["probs"]) and r["lines"] == [] and r["card_ok"] == [], (kw, r["probs"])
+    # □ 走退役那条路的，见卡照旧拒
+    r = plan(led, 5, {"5:1:1": (22, "□"), "5:1:2": (30, "丙")}, pk, cut_boxes=boxes, bt_boxes=boxes,
+             decided_u=set(), carded_u={21}, card_cells={21: ["5:1:1"]})
+    assert any("开着的卡" in x for x in r["probs"])
