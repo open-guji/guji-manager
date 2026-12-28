@@ -43,7 +43,7 @@ def _alt_of(rec: dict) -> str:
     return _tag_of(rec, "alt=")
 
 
-def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None, unreadable: list | None = None, described: list | None = None, nonchar_confirmed=None, kept_for_review: list | None = None) -> dict[str, str]:
+def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None, sha_of=None, text_char_of=None, skipped: list | None = None, unreadable: list | None = None, described: list | None = None, nonchar_confirmed=None, kept_for_review: list | None = None, u_out: dict | None = None, why_out: dict | None = None) -> dict[str, str]:
     """本册判成图片格或无法识别字的格 → 说明：`{裸 id（vol05:148:2:14）: alt}`（没写说明的是空串）。
 
     **无法识别字**（char v0.5 `unk`，2026-11-13）：人判「这是个字但认不出、Unicode 里也没有」，事件仍是 `confirm`、
@@ -59,7 +59,8 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
     ② ``text_char_of(key)`` 给出书文现字是真字、而这一格是「无法识别字」且**用户没写部件描述**（`UnkDesc` 是默认「无法识别」，即答认不出）→ 跳过，字留着；用户写了部件描述（如「左王右旦」）是本人明确作答、最新人裁，照用户的导，不护书文代用字，格 key 记进 ``described`` 供书线看（GM4 12-28 定）。
     ③ **宁停不改**：「无法识别字」格给了 ``text_char_of`` 却读不出书文现字（抛错、或按 u 找不到现格）→ 同样跳过（保留包里原字，不当图／无字），格 key 记进 ``unreadable``，换包时单列让人核。
     ④ **真非字（图片格，不带认不出）书文却是真字**（MJ 12-28，脉经 1:18:9:20a「頭」：非本人会员答非字、对图是字、排除行还在）：只有「最后一条 figure 事件是用户本人的票」且 ``nonchar_confirmed(key)``（新包同格也判不是字）为真，才照非字走；否则留字、记进 ``kept_for_review``（报数、挂待审）。没给 ``nonchar_confirmed`` 就当没确认。口径与「清理第三步过期开关」的删格规则（两边一致才删）同一套：判非字要两边一致。
-    跳过的格 key 追加进 ``skipped``（调用方报数，不静默）。"""
+    跳过的格 key 追加进 ``skipped``（调用方报数，不静默）。``u_out`` 给了就填 {key: 事件锚上的 u}、``why_out`` 填 {跳过的 key: later_char／text_char／unreadable／nonchar_kept}，
+    给 `feedback/exclusion_lift.py` 现算 cv 的排除失效名单用（重放、换包也护真字，CV0 2049）。"""
     from .._cv import default_path, load_exclusions
     pre = f"{book}:"
     ex = load_exclusions(str(exclusions_path) if exclusions_path else default_path())
@@ -104,6 +105,9 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
             elif isinstance(out[e.target.key], UnkDesc):
                 out[e.target.key] = ""                          # 后来改回图片格：不再是无法识别字
     drop = {k for k, v in later_char.items() if v}
+    why: dict[str, str] = {k: "later_char" for k in drop}
+    if u_out is not None:
+        u_out.update(u_of)
     own_fig = {}                         # key → 最后一条 figure 事件是不是用户本人的票
     for e in evs:
         if e.kind == "confirm" and e.target.key in out and (e.payload or {}).get("v") in FIGURE_VS:
@@ -117,6 +121,7 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
                     ch0 = None
                 if ch0 and _real_shape(ch0) and not (own_fig.get(k) and nonchar_confirmed is not None and nonchar_confirmed(k)):
                     drop.add(k)
+                    why.setdefault(k, "nonchar_kept")
                     if kept_for_review is not None:
                         kept_for_review.append(k)
                 continue
@@ -134,15 +139,58 @@ def figure_cells(book: str, exclusions_path: str | Path | None = None, log=None,
                     _bad = ch is None
                 if _bad:                                   # 读不出书文现字：宁停不改，保留原字，单列
                     drop.add(k)
+                    why.setdefault(k, "unreadable")
                     if unreadable is not None:
                         unreadable.append(k)
                 elif ch and _real_shape(ch):
                     drop.add(k)
+                    why.setdefault(k, "text_char")
     for k in sorted(drop):
+        if why_out is not None:
+            why_out[k] = why.get(k, "text_char")
         out.pop(k, None)
         if skipped is not None:
             skipped.append(k)
     return out
+
+
+def book_text_reader(book: str, no_prev_char: bool = False):
+    """书文现行字读口 → ``(text_char_of, 读不出的异常或 None)``：给 `figure_cells` 的 ``text_char_of``（导出与排除失效名单共用，同一个判断）。
+    读不到（异常）→ 返回的闭包一律抛该异常（宁停不改）；书文现行 char 确认没有（首次出册）→ 返回 ""；书有身份账只按 u 找，没 u 当读不出。"""
+    cur: dict = {}
+    cur_u: dict = {}
+    u_by_a: dict = {}
+    err = None
+    if no_prev_char:        # --no-prev-char 不许绕过保护：这册已有书文（或读不出有没有）就拒绝（GM4 2085，不留能绕过检查的口子）
+        try:
+            from ..uid.booktext import load_raw
+            _have = load_raw(book)
+        except Exception as _e:  # noqa: BLE001
+            raise SystemExit(f"✗ {book}：--no-prev-char 要先确认书文里没有这册，现在读不出（{type(_e).__name__}）：拒绝，保护不能关") from _e
+        if _have:
+            raise SystemExit(f"✗ {book}：书文里已有这册，--no-prev-char 会关掉「认不出而书文是真字不导成 □」的保护：拒绝（首次出册才可用）")
+        return (lambda k, u=None: ""), None
+    try:
+        from ..uid.booktext import load_raw
+        got = load_raw(book)
+        if got:
+            cells = [c for pg in got[0].get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []]
+            cur = {c["a"]: c.get("c") or "" for c in cells}
+            cur_u = {c["u"]: c.get("c") or "" for c in cells if c.get("u") is not None}
+            u_by_a = {c["a"]: c["u"] for c in cells if c.get("u") is not None}
+    except Exception as e:  # noqa: BLE001
+        err = e
+
+    def tc(k, u=None):
+        if err is not None:
+            raise err
+        if not cur:
+            return ""
+        if cur_u:
+            return cur_u.get(u) if u is not None else None
+        return cur.get(k.split(":", 1)[1])
+    tc.chars, tc.u_by_a = cur, u_by_a      # 按格号查现字／u（排除失效名单对「非图片格」的排除行用）
+    return tc, err
 
 
 def _is_own(e) -> bool:
@@ -155,7 +203,8 @@ def _is_own(e) -> bool:
 
 def _real_shape(ch) -> bool:
     """真字：不是 □〓▣○ 等占位符、不是空白（与 consumers._is_real_char 同口径）。"""
-    return bool(ch) and any(c not in "□〓▣○ \u3000\t" for c in str(ch))
+    from ..real_char import is_real_char
+    return is_real_char(ch, circle_is_placeholder=True)
 
 
 def region_key(book: str, page: int) -> str:

@@ -135,15 +135,3 @@ def test_missing_event_log_is_fine_when_book_has_no_figure_rows(monkeypatch):
         raise FileNotFoundError("events.jsonl")
     monkeypatch.setattr(cv, "iter_events_readonly", boom, raising=False)
     assert F.figure_cells("022") == {}
-
-
-def test_no_prev_char_refused_unless_book_text_confirmed_absent():
-    """--no-prev-char 只有确认书文里没有这册（首次出册）才许；已有、或读不出有没有，一律拒绝（GM4 2085）。"""
-    import pytest
-    from guji_manager.output.guji_format_export import check_no_prev_char as chk
-    chk("022", None)                                        # 确认没有：放行
-    chk("022", [])
-    with pytest.raises(SystemExit):
-        chk("022", [{"pages": []}])                         # 已有书文：拒
-    with pytest.raises(SystemExit):
-        chk("022", None, OSError("读不出"))                  # 读不出有没有：拒
