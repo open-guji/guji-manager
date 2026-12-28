@@ -417,7 +417,8 @@ def test_ledger_cells_and_mismatch_block():
     cells = L.ledger_cells(Db(), "ws", {"01", None})
     assert cells == {"01": {3293: "62:4:7", 3294: "62:4:8a"}}
     v = _v(u=3293, a="62:4:7a", choice="cut")
-    assert "账与文本格号不一致" in L.ledger_cell_mismatch(v, "62:4:7a", cells["01"])
+    assert L.ledger_cell_mismatch(v, "62:4:7a", cells["01"]) is None          # 12-28：同格位整格对半格不算错位
+    assert "账与文本格号不一致" in L.ledger_cell_mismatch(v, "62:4:9", cells["01"])
     assert "账与文本格号不一致" in L.ledger_cell_mismatch(_v(u=3293, a="62:4:7a", choice="char"), "62:4:7a", cells["01"])
     assert L.ledger_cell_mismatch(_v(u=3294, a="62:4:8a"), "62:4:8a", cells["01"]) is None
     assert L.ledger_cell_mismatch(v, "62:4:7a", None) is None and L.ledger_cell_mismatch(v, "62:4:7a", {}) is None

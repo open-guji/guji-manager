@@ -24,10 +24,6 @@ class BookTextState:
     path: str
     u_max: int = 0
     retired: set[int] = field(default_factory=set)
-    #: 作废号并入了谁（u_retired 里 {u, into}）；{u, gone} 与旧写法（纯数字）不在内
-    retired_into: dict[int, int] = field(default_factory=dict)
-    #: 来路记明的作废号（u_retired 里 {u, into} 或 {u, gone}）；其余（纯数字、只在 dev 的）来路没记
-    retired_known: set[int] = field(default_factory=set)
     # 页 → [(u, box x0y0x1y1 或 None, 字)]
     cells: dict[int, list[tuple[int, tuple | None, str | None]]] = field(default_factory=dict)
     #: 从 GitHub 取（本机没有仓）时，dev 分支这一章的发号下限；dev 上已发的号 main 里还没有，只看 main 会发出同一个号
@@ -114,9 +110,7 @@ def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
     box_of = {x["a"]: x["box"] for pg in (cord or {}).get("pages") or [] for x in pg.get("cells") or [] if x.get("box")}
     st = BookTextState(path=path, u_max=int(char.get("u_max") or 0), dev_floor=int(char.get("_dev_floor") or 0),
                        retired={int(x["u"] if isinstance(x, dict) else x) for x in char.get("u_retired") or []}
-                       | {int(u) for u in char.get("_dev_retired") or []},
-                       retired_into={int(x["u"]): int(x["into"]) for x in char.get("u_retired") or [] if isinstance(x, dict) and x.get("into") is not None},
-                       retired_known={int(x["u"]) for x in char.get("u_retired") or [] if isinstance(x, dict) and (x.get("gone") or x.get("into") is not None)})
+                       | {int(u) for u in char.get("_dev_retired") or []})
     for pg in char.get("pages") or []:
         out = []
         for col in pg.get("columns") or []:

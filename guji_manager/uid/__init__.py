@@ -383,13 +383,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
     elif booktext is None:
         import sys as _sys
         print(f"⚠ {book}：--no-book-text／booktext=None，只看账发号（人为跳过 book-text 下限）", file=_sys.stderr)
-    if bt is not None:      # 作废号上又给了字：书文里某格用着账里作废（且没复活）的号、还带实字 → 停并列出（12-28 汉书 31 p2 u30606–30615 一类）
-        _lr = led.retired()
-        _bad = sorted({int(u) for cs in bt.cells.values() for u, _b, ch in cs
-                       if int(u) in bt.retired and int(u) in _lr and ch and ch not in ("□", "〓")})
-        if _bad:
-            raise SystemExit(f"✗ {book}：book-text 里有 {len(_bad)} 个作废号上又给了字：{_bad[:12]}{'…' if len(_bad) > 12 else ''}；"
-                             "作废号不许再用（账与书文都记着作废）。先让书线给这些格发新号再入账")
     text_by_u = {int(u): ch for cs in (bt.cells.values() if bt else []) for u, _b, ch in cs if ch and ch not in ("□", "〓")}
     ruling_by_u = _rulings_by_u(book)
     merge_report: list[dict] = []
