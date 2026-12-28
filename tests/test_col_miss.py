@@ -75,3 +75,12 @@ def test_book_text_complete_excludes_neighbor_leaf_fragment(tmp_path):
     assert CM.book_text_cols("bkxyz", "01", 5, tmp_path) == 2
     assert CM.book_text_cols("bkxyz", "01", 6, tmp_path) is None
     assert CM.book_text_cols("bkxyz", "02", 5, tmp_path) is None
+
+
+def test_low_ink_band_is_flagged_not_counted():
+    bd, rs = _doc()
+    g = _gray(band=False)
+    g[100:900:8, 40:160] = 0           # 稀疏墨：占比约 0.086
+    r = CM.check_page({"expected_cols": 8}, bd, rs, g)
+    assert r and r.get("低墨")
+    assert not CM.check_page({"expected_cols": 8}, bd, rs, _gray()).get("低墨")
