@@ -158,6 +158,17 @@
    },
    "source": "武英殿刻本：列端不看边线压墨（0.0）、查带框（只在殿本尺子上量过）。原 seg_defect.SELFCHECK_BOOKS 殿本、康熙",
    "since": "2026-12-28"
+  },
+  {
+   "id": "R-wide-window-skip",
+   "when": {
+    "layout.col_width_uneven": "是"
+   },
+   "then": {
+    "col_leak.wide_window_skip": true
+   },
+   "source": "CV1 12-24：列本来宽窄不齐的书，超宽窗只读提示整册不报（原 skip_books）",
+   "since": "2026-12-28"
   }
  ],
  "disabled_rules": [

@@ -114,6 +114,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "layout.col_width_uneven": {
+     "value": "是",
+     "source": "CV1 12-24 全书扫描：超宽窗命中率汉书 10.6%、史記 9.1%（其余书 ≤0.6%），列本来宽窄不齐（原 cut_conservation.json wide_window.skip_books）",
+     "date": "2026-12-28",
+     "measured_at": "2026-12-24",
+     "basis": "CV1 12-24 全书扫描超宽窗命中率"
     }
    }
   },
@@ -509,6 +516,13 @@
      "measured_at": "2026-12-27",
      "basis": "各册产物包 align_ref 逐页有整理本对位字的格数",
      "expires": "2027-01-27"
+    },
+    "layout.col_width_uneven": {
+     "value": "是",
+     "source": "CV1 12-24 全书扫描：超宽窗命中率汉书 10.6%、史記 9.1%（其余书 ≤0.6%），列本来宽窄不齐（原 cut_conservation.json wide_window.skip_books）",
+     "date": "2026-12-28",
+     "measured_at": "2026-12-24",
+     "basis": "CV1 12-24 全书扫描超宽窗命中率"
     }
    }
   },

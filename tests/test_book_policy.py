@@ -128,3 +128,11 @@ def test_seg_selfcheck_derived_from_traits_equals_old_dict():
                                 "988g2xjmdl", "988g37ugas", "988g847j7k", "988g4wehor", "988g7bsxsc")})
     assert seg_defect.SELFCHECK_BOOKS == old
     assert seg_defect.book_opts("995ejelvk0") is None   # 没登记 set.group 的书仍是 None（调用方退回殿本口径）
+
+
+def test_wide_window_skip_from_traits_equals_old_list():
+    """P3 B1：col_leak 超宽窗整册不报的书由 layout.col_width_uneven 推出，与迁前 skip_books（汉书、史記）全等，其余书不跳。"""
+    skip = {b for b in ("988g89tszv", "988g3f0wsu", "988g25ri0x", "988g44mdch", "99k3i35yww", "96mid1ogzk",
+                        "995ejelvk0", "988mhdsvsz", "98y6h42f41", "98y4ks162q", "988g2xjmdl", "nobook")
+            if P.behavior(b)["col_leak.wide_window_skip"]}
+    assert skip == {"988g89tszv", "988g3f0wsu"}
