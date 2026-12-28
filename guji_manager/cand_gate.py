@@ -809,6 +809,27 @@ def mixed_groups(book: str | None = None) -> list[frozenset]:
     return list(_MIXED_GROUPS)  # 测试直接塞进来的纯 frozenset 列表
 
 
+def payload_book(p: dict | None) -> str | None:
+    """事件载荷里「是哪本书」：ws／book_id（书的工作区 id）优先，其次 book 但册号（1～3 位数字）不算书。取不到＝None。
+    全仓判书级混用字组统一用这一个函数（GM4 12-28：glyph_wenyi_problem 读 p["book"]，常是册号，殿本士土带 ws 时反而放过）。"""
+    import re as _re
+    p = p or {}
+    for k in ("ws", "book_id", "book"):
+        v = p.get(k)
+        if v and not _re.fullmatch(r"\d{1,3}", str(v).strip()):
+            return str(v)
+    return None
+
+
+def mixed_groups_for(p: dict | None) -> list[frozenset]:
+    """载荷对应的混用字组：全局组＋这本书的书级组；取不到书**从严**（任何书的书级组都算）。"""
+    bk = payload_book(p)
+    groups = list(mixed_groups(bk))
+    if not bk:
+        groups += [g for _bn, g in (_BOOK_MIXED or [])]
+    return groups
+
+
 def _book_mixed(book: str | None) -> list[frozenset]:
     """书级混用字组（layer=book）：书名（登记里的 book 字段）出现在传入的书名里才算；没传书＝不算（别的书、没传书都不变）。"""
     if not book:
