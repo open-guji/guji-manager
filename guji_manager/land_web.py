@@ -712,7 +712,9 @@ def ruling_ts(pr: dict | None) -> str:
 def same_ruling(prior: dict, v: dict) -> bool:
     """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
     if v.get("choice") in NOCHAR_CHOICES:
-        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+        # 网站「认不出」(unrec) 的写入载荷是 figure，但读者票行原样存的是 kind=unrec：两边按 figure 比，否则这张票自己的行被当成「不同的已有人裁」让位，永远落不下去（脉经 2 册 u3927，MJ 12-28）
+        _n = lambda k: "figure" if k == "unrec" else k  # noqa: E731
+        return _n(prior.get("v")) == _n(vote_payload(v).get("v")) and not prior.get("shape")
     if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
         return False
     if (v.get("approx") is True) != bool(prior.get("approx")):               # 「异体字形」勾选与已有人裁不一致：勾了补写，去掉勾选＝撤标记（12-25）

@@ -312,6 +312,12 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
+        out += user_nochar_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_NOCHAR_TEXT_HAS_CHAR_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
         out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None), _ghost_tsv(a))
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
@@ -718,6 +724,83 @@ def mixed_noreading(rows: list[dict], is_owner, groups=None) -> list[list]:
         if len(str(last["value"])) == 1 and _in_group(groups, last["value"]) and not any(dc._extra(x).get("reading") for x in rs):
             out.append([b, u, last.get("cell_key"), last["value"]])
     return out
+
+
+USER_NOCHAR_KINDS = {"figure": "认不出", "unrec": "认不出", "not_a_char": "非字", "damaged": "破损", "nochar_ack": "非字"}
+_PLACEHOLDERS = (None, "", "□", "〓", "▣")
+
+
+def user_nochar_cells(rows: list[dict], is_owner, text_of, placeholder: bool = False) -> list[list]:
+    """用户本人最后一条裁定不是字（认不出／非字／破损），书文这格却仍是一个字：[册, u, 格号, 类, 书文字]（MJ／总管 12-28）。
+    最新一条按有效时间取（网站票用 vote_ts）；已 superseded 的行只有「后面有更晚的未标行」才算被取代（和 census 同口径）。
+    书文是 □／〓／▣ 的算一致；格没了的不报。"""
+    from guji_manager.decision_ai_gap import _eff_ts
+    by: dict = {}
+    for x in rows:
+        if x.get("u") is not None and x.get("unit", "cell") == "cell" and is_owner(x):
+            by.setdefault((str(x.get("book") or "").lstrip("0"), x["u"]), []).append(x)
+    out = []
+    for (b, u), rs in sorted(by.items(), key=lambda t: (t[0][0], t[0][1])):
+        live = [x for x in rs if x.get("consumed_ver") != "superseded"]
+        lt = max((_eff_ts(x) for x in live), default="")
+        live += [x for x in rs if x.get("consumed_ver") == "superseded" and _eff_ts(x) > lt]
+        last = max(live, key=_eff_ts)
+        kind = USER_NOCHAR_KINDS.get(last.get("kind"))
+        if not kind:
+            continue
+        t = text_of(b, u)
+        if placeholder:        # 书文是 ▣／〓 这类非 □ 的占位符（GM4 清单口径）：单列，不当「仍是字」
+            if t in ("▣", "〓"):
+                out.append([b, u, last.get("cell_key"), kind, t])
+            continue
+        if t is None or t in _PLACEHOLDERS:
+            continue
+        out.append([b, u, last.get("cell_key"), kind, t])
+    return out
+
+
+def user_nochar_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None) -> list[dict]:
+    """USER_NOCHAR_TEXT_HAS_CHAR_N：用户本人最后一票是「认不出／非字／破损」、书文这格仍是字的格数（存量，不告警）；
+    _NEW_N＝比上次多出的（告警看它）。detail 按类分。"""
+    from guji_manager import land_web as LW
+    from guji_manager.decision_ai_gap import human_tier, _vol_of
+    from guji_manager.decision_consume import Book
+    from guji_manager.decisions_client import DecisionsClient
+    from guji_manager.human_prov import ANON_ALLOW
+    db = LW._d1()
+    bk = Book(ws, ws, db, root, book_text_url)
+    cl = DecisionsClient()
+    rows = pull_human_all(cl, ws, sleep_s=0.3)
+    seq, more = 0, True
+    while more:
+        rs, seq2, more = cl.rows_page(ws, since_seq=seq, level="reader")
+        rows += [x for x in rs if x.get("confirmed")]
+        seq = max(seq, seq2)
+    own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
+
+    def text_of(b, u):
+        v = _vol_of(b, bk.names)
+        c = bk.lookup(v, u) if v else None
+        return None if c is None else c.get("c")
+    cells = user_nochar_cells(rows, own, text_of)
+    ph = user_nochar_cells(rows, own, text_of, placeholder=True)
+    keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
+    new, base = 0, False
+    if state is not None:
+        pf = Path(state) / f"{ws}.user_nochar.json"
+        base = not pf.exists()
+        if pf.exists():
+            try:
+                new = len(set(keys) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(keys), encoding="utf-8")
+    by_kind = dict(collections.Counter(c[3] for c in cells))
+    R = lambda m, val, d: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(len(cells), 1), "all", "count", d)  # noqa: E731
+    return [R("USER_NOCHAR_TEXT_PLACEHOLDER_N", len(ph), {"by_kind": dict(collections.Counter(c[3] for c in ph)), "cells": ph[:200], "note": "用户本人最后一票不是字、书文是 ▣／〓（不是 □）；存量，不告警"}),
+            R("USER_NOCHAR_TEXT_HAS_CHAR_N", len(cells), {"by_kind": by_kind, "cells": cells[:200], "note": "用户本人最后一票不是字、书文仍是字"}),
+            (R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", new, {}) if not base
+             else R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
 
 
 def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[dict]:
