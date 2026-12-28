@@ -1,0 +1,1 @@
+收单与对账结案「书文现字＝人裁字」改按**落进书文后的字**逐字比（`codepoint_canon.lands_as`／`text_matches_ruling`），不再用 same() 折叠、也不拿裁定原字比：用户定过全书归一的对（別→别）人裁写进书文是「别」，现在能结案；装／裝 不在 force_pairs 仍不结。收单 `batch_close_cells`、`settle_sync` 的复审卡「票字＝书文」规则与 `ai_check` 三处共用；归一表按册严格读，读不到就停（不当空表）。手挂卡（src 为 human:/script:）收单只在「开卡之后有新的人裁、其字与书文一致」时才关（`hand_cards_closable`），开卡之前的旧裁定不关。

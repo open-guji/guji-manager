@@ -82,14 +82,22 @@ def _cells(char: dict) -> dict[str, dict]:
     return {x["a"]: x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
 
 
-def batch_close_cells(plan: dict, same_ids, want: dict, char: dict) -> dict[str, str]:
-    """收单落完后单上要结案的格 {格: 说明}。结案要书文现字与人裁字**逐字相同**，不按异体折叠（GM4 12-28：史記 34 的 97:6:20b／97:8:1a，
-    11-15 人裁「装」、12-17 AI 已改成「裝」，same() 把两字折成同字，卡被「早先人裁已落文本」关掉）。plan 的 already 可以折叠（不必重写），
-    但那不等于这张卡问的事已了；同格后来有 AI 改字的，书文现字就和人裁字不同，同样不结案。AI 落的格、票另走，不在这里结。"""
+def batch_close_cells(plan: dict, same_ids, want: dict, char: dict, norm=None) -> dict[str, str]:
+    """收单落完后单上要结案的格 {格: 说明}。结案要书文现字与人裁字**落进书文后的字**逐字相同，不按异体折叠（GM4 12-28：史記 34 的 97:6:20b／97:8:1a，
+    11-15 人裁「装」、12-17 AI 已改成「裝」，same() 把两字折成同字，卡被「早先人裁已落文本」关掉）。比法同落字：``codepoint_canon.lands_as``
+    （用户定过全书归一的对如 別→别，人裁写进书文是「别」，也算一致）；``norm`` 不给就按字面逐字比（更严）。
+    plan 的 already 可以折叠（不必重写），但那不等于这张卡问的事已了；同格后来有 AI 改字的，书文现字就和人裁字不同，同样不结案。AI 落的格、票另走，不在这里结。"""
     cur = _cells(char)
+
+    def _lands(c):
+        if norm is None:
+            return c
+        from .codepoint_canon import lands_as
+        return lands_as(c, norm, "human")
+
     out = {x[0]: x[3] for x in plan["apply"] + plan["already"]
-           if not x[3].startswith("票") and not x[3].startswith("AI") and (x in plan["apply"] or x[1] == x[2])}
-    out.update({a_: "票与已有人裁一致" for a_ in same_ids if a_ in want and ((cur.get(a_) or {}).get("c") or "") == want[a_][0]})
+           if not x[3].startswith("票") and not x[3].startswith("AI") and (x in plan["apply"] or x[1] == _lands(x[2]))}
+    out.update({a_: "票与已有人裁一致" for a_ in same_ids if a_ in want and ((cur.get(a_) or {}).get("c") or "") == _lands(want[a_][0])})
     return out
 
 
@@ -1926,8 +1934,54 @@ def human_u_sweep(book: str, char: dict, events=None) -> tuple[dict[str, tuple[s
     return out, notes
 
 
-def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], by: str, why: str) -> int:
-    """这些格还开着的条目标已裁（只改条目，不再导整张单）。返回标了几条。"""
+def hand_cards_closable(ws: Path, text_id: str, chapter: str, cells, want: dict, char: dict, norm) -> dict[str, str]:
+    """手挂卡（见 ``_is_hand_card``）里能由收单结案的格 {格: 说明}。口径同对账的「请选定卡」：开卡（这一段 open 的开出时刻）**之后**有人裁／读者票
+    （非 AI 级），其字就是要落的人裁字，且书文现字＝它落进书文后的字（``codepoint_canon.text_matches_ruling``，不折叠异体）。开卡之前的旧裁定不能关
+    （GM4 12-28；12-27 史記 34 的 97:6:20b／97:8:1a、殿本 6 张都是被开卡前的人裁关掉的）。读不到库＝一张也不关（卡留开，等对账）。"""
+    from .codepoint_canon import text_matches_ruling, lands_as
+    from .datastore.workcopy import data_dir
+    from .review import pending_items as P, settle_sync as S
+    data = data_dir(ws)
+    store = P.ItemStore.open(data, text_id, chapter)
+    hands = {}
+    for a in cells:
+        hit = [x for x in store.find(a) if x["state"] == "open"]
+        if hit and _is_hand_card(hit[0]) and not _is_recheck(hit[0]) and hit[0].get("u") is not None:
+            hands[a] = hit[0]
+    if not hands:
+        return {}
+    try:
+        from ._cv import central_marker
+        from .datastore.connect import connect
+        wsid = str((central_marker(ws) or {}).get("ws") or "")
+        if not wsid:
+            return {}
+        events = S.load_events(connect(), wsid, sorted({int(it["u"]) for it in hands.values()}))
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠ 手挂卡结案：读不到裁定（{type(e).__name__}），手挂卡都不由收单关（留给对账）")
+        return {}
+    aliases = S.alias_map_for(data)
+    hist = S.read_histories(P.items_path(data, text_id, chapter)) if hasattr(P, "items_path") else {}
+    cur = _cells(char)
+    out: dict[str, str] = {}
+    for a, it in hands.items():
+        c = (want.get(a) or ("",))[0]
+        if not c or not text_matches_ruling((cur.get(a) or {}).get("c"), c, norm, "human"):
+            continue
+        opened = S.open_run_start(hist.get(it["id"]) or [it]) or it.get("at") or ""
+        evs = [e for e in events if int(e["u"]) == int(it["u"]) and S.key_is_cell(e.get("key"), chapter, a, aliases)
+               and e.get("lv") in ("human", "reader") and e.get("shape")]
+        later = [e for e in evs if str(e.get("voted_ts") or e.get("pick_ts") or e.get("ts") or "") > opened]
+        if not later:
+            continue
+        last = max(later, key=S._ev_rank)
+        if lands_as(last["shape"], norm, "human") == lands_as(c, norm, "human"):
+            out[a] = f"手挂卡：开卡后（{opened}）有人裁 {last.get('id')}，字与书文一致"
+    return out
+
+
+def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], by: str, why: str, hand_ok=None) -> int:
+    """这些格还开着的条目标已裁（只改条目，不再导整张单）。返回标了几条。手挂卡只有 ``hand_ok``（见 ``hand_cards_closable``）点名的才关。"""
     from .datastore.workcopy import data_dir
     from .review import pending_items as P
     data = data_dir(ws)
@@ -1938,7 +1992,7 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
         hit = [x for x in store.find(a) if x["state"] in ("open", "withdrawn")]
         # 复审单（doc.recheck／pending_reason=recheck）是特意请人重看的，底下本来就有旧人裁：程序不替人关
         # （SJ 12-22：史記 01 u6904 被「早先人裁已落文本」关掉，by 还记成 sheldon）。只有重挂之后的新票才能关。
-        if hit and (_is_recheck(hit[0]) or _is_hand_card(hit[0])):
+        if hit and (_is_recheck(hit[0]) or (_is_hand_card(hit[0]) and a not in (hand_ok or ()))):
             skipped_recheck.append(a)
             continue
         if hit:
@@ -2476,7 +2530,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         elif rk:
             print(f"  --dry-run：提示词改版、窗口没变的文意裁定 {len(rk)} 条，真跑时补键")
         # AI 落的格不在单上结案：用户之后投票仍以票为准（下一轮重放后这格自然不再待审）
-        info["batch_cells"] = batch_close_cells(plan, same_ids, want, char)
+        from .charnorm import load_norm_strict            # 结案比「落进书文后的字」，归一表读不到就停这一册（不当空表，GM4 12-28）
+        _norm_c = load_norm_strict(data_dir(ws), book)
+        info["batch_cells"] = batch_close_cells(plan, same_ids, want, char, norm=_norm_c)
+        info["hand_ok"] = hand_cards_closable(ws, text_id, ch, info["batch_cells"], want, char, _norm_c) if not a.dry_run else {}
         if a.dry_run:
             print(f"  --dry-run 到此为止：book-text 改动提交在 {wt}（没推），计划见 {out / '落文本.json'}")
             return {"status": "dry-run", "rev": rev, "plan": info["plan"], "worktree": str(wt)}
@@ -2488,7 +2545,8 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     else:
         t = time.time()
         bc = R.st["done"]["book-text"]["info"].get("batch_cells") or {}
-        n = resolve_items(ws, text_id, ch, {a_: "" for a_ in bc}, by="收单程序", why=f"收单 {rev}：早先人裁已落文本") if bc else 0
+        n = resolve_items(ws, text_id, ch, {a_: "" for a_ in bc}, by="收单程序", why=f"收单 {rev}：早先人裁已落文本",
+                          hand_ok=set(R.st["done"]["book-text"]["info"].get("hand_ok") or {})) if bc else 0
         R.mark("resolve", {"n": n}, t)
 
     # 6. 推库（只一次）；并行子进程不推，父进程等各册都到这一步统一推一次
