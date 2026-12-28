@@ -63,6 +63,13 @@ def _chars(char: dict) -> list[tuple[str, dict]]:
     return [(x["a"], x) for pg in char["pages"] for col in pg["columns"] for x in col["cells"]]
 
 
+def table_cells_lost(old_char: dict, new_char: dict) -> list[str]:
+    """旧书文里的表格格（col≥100000）不在新 char 里的格号（已过 carry_char：kind: table 的表带过来了就不算）。"""
+    from ..table_cols import cell_col, is_table_col
+    have = {a for a, _ in _chars(new_char)}
+    return sorted(a for a, _ in _chars(old_char) if (c := cell_col(a)) is not None and is_table_col(c) and a not in have)
+
+
 def reanchor_by_u(entity_doc: dict | None, new_char: dict) -> list[str]:
     """专名条目的 u_start／u_end 都在新 char 里，而 anchor 没跟过去（原因多半是校验字里有 □ 被新包补了字，anchor 重映射不敢动）：
     取这两个 u 之间连续的格，只有「旧校验字的 □ 变成了字、其余字不变」才把 anchor 改到这两个 u 的格并把 text 改成新格上的字；
@@ -3766,6 +3773,10 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         table_pages = _TB.carry_char(old_char, new_char)
     except _TB.TableError as e:
         return {"status": "blocked", "why": f"{book}：{e}"}
+    _tbl_lost = table_cells_lost(old_char, new_char)
+    if _tbl_lost:      # 表格格（col≥100000）：新包里没有不等于书文该删、号该退；carry_char 只带 kind: table 的表（12-28 史記 08–14 表格格）
+        return {"status": "blocked", "why": f"{book}：书文有表格格 {len(_tbl_lost)} 个（如 {_tbl_lost[:3]}）不在新包里，也没被 carry_char 带过去：换包会把它们当删格、号记作废。"
+                                            "表格只由 ops.table_land 落；先把这些表格按 kind: table 登记或补进新包，再换包（不会静默删、也不会静默放过）"}
     dropped: list[tuple[str, str | None]] = []
     if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
         manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})

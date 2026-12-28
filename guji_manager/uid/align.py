@@ -188,7 +188,7 @@ def _center_in(b, boxes) -> bool:
 
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
          *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
-         bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2") -> dict:
+         bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2", issue_floor: int = 0) -> dict:
     """纯函数。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
     ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
@@ -394,7 +394,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if u in decided_u:
             probs.append(f"u{u} 有裁定，要退役：人裁不能丢")
     adds = [k for k in pack_chars if k not in paired_k and f"{book}:{k}" not in new]
-    nxt = umax
+    nxt = max(umax, int(issue_floor or 0))     # 新格发号下限：账、book-text（含已作废、表格格的号）取大，不发书文已用过的号（12-28 SJ 问）
     add_u: dict[str, int] = {}
     for k in sorted(adds, key=lambda s: [int(x) if x.lstrip('-').isdigit() else 0 for x in re.findall(r"-?\d+", s)] + [s]):
         if k in old and (old[k] not in bt_us) and old[k] not in tail_us:      # 原址号被 □尾格退役的，实字格要发新号（后汉书 28:115:5:2 六）

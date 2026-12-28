@@ -1485,3 +1485,21 @@ def test_advance_different_cell_gets_new_number_or_stops_on_user_ruling(fb, monk
     pg = Ledger.load(B).page(1)
     assert pg["map"][f"{B}:1:1:2"] > 3 and r["via"].get("revived", 0) == 0
     assert any(x.get("renumbered_from") == 2 for x in pg["lineage"])
+
+
+def test_advance_carries_table_cells_not_in_cut(fb, monkeypatch):
+    """史記 08–14 表格格补账后：切分产物里没有表格格，advance 不能把它们记 gone，原样带过去（page 内 u 不变、不进作废号）。"""
+    cells2 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地")]
+    tk = f"{B}:1:1010101:1"
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {cells2[0].id: 1, cells2[1].id: 2, tk: 77}, boxes={**bx(cells2), tk: [10, 10, 30, 30]})])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p0")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p0", cells2, bx(cells2)))
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    led = Ledger.load(B)
+    pg = led.page(1)
+    assert pg["map"][tk] == 77 and pg["boxes"][tk] == [10, 10, 30, 30]
+    assert 77 not in led.retired() and r["via"].get("table_kept") == 1 and not r.get("gone_u")
+    assert verify(led) == []

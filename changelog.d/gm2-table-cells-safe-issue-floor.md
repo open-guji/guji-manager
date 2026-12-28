@@ -1,0 +1,1 @@
+表格格（col≥100000）安全：①advance／uidsync：账里已有的表格格不在切分产物里时原样带进新行，不记 gone、不退号（via table_kept）；②换包：书文里的表格格不在新包里、也没被 carry_char 带过去时拦下并说明，不当删格；③`uid align-page` 新格发号下限取账与 book-text 大者；④`uid advance --no-book-text` 只在 main、dev 都确认没有这册书文时才许（有书文或读不到都停）。

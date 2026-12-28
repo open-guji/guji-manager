@@ -132,6 +132,28 @@ def _rulings_by_u(book: str) -> dict[int, tuple[str, str]]:
         return {}
 
 
+def _carry_table_cells(last: dict | None, cut: PageCut, m: PageMatch) -> list[str]:
+    """12-28 史記 08–14 表格格补账后：表格格（col≥100000）由 ops.table_land 落书文，不在 cv 切分产物里。账里（上一行）有这些格而
+    这份切分没有时，原样带进新行、不记 gone（否则下一次 advance／uidsync 把表格号全退掉，换包再删格）。返回带过去的格号。"""
+    if not last:
+        return []
+    from ..table_cols import cell_col, is_table_col
+    have = {c.id for c in cut.cells}
+    kept: list[str] = []
+    for k, v in (last.get("map") or {}).items():
+        col = cell_col(k)
+        if col is None or not is_table_col(col) or k in have or k in m.map:
+            continue
+        u = int(v)
+        m.map[k] = u
+        m.lineage[:] = [x for x in m.lineage if not (int(x["u"]) == u and (x.get("gone") or "into" in x))]
+        if m.via.get("gone"):
+            m.via["gone"] -= 1
+        m.via["table_kept"] += 1
+        kept.append(k)
+    return kept
+
+
 def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: bool = False,
                shift: tuple[float, float] | None = None, text_by_u: dict | None = None,
                ruling_by_u: dict | None = None) -> dict | None:
@@ -173,7 +195,12 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         if _pins:
             pinned = _pin.apply(m, int(cut.page), {int(v) for v in last["map"].values()}, _pins)
     chars = {c.id: c.c for c in cut.cells if c.c}
-    d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=cut.boxes, chars=chars or None,
+    boxes = cut.boxes
+    kept_t = _carry_table_cells(last, cut, m)       # 表格格（col≥100000）不在切分产物里：账里有就原样带过去，不记 gone
+    if kept_t:
+        boxes = {**cut.boxes, **{k: (last.get("boxes") or {})[k] for k in kept_t if k in (last.get("boxes") or {})}}
+        chars = {**chars, **{k: (last.get("chars") or {})[k] for k in kept_t if k in (last.get("chars") or {})}}
+    d = make_line(led.book, cut.page, cut.cells_sha, m.map, boxes=boxes, chars=chars or None,
                   lineage=m.lineage, via=m.via, src=src)
     if pinned:
         d["pins"] = pinned
