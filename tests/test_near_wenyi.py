@@ -303,3 +303,35 @@ def test_apply_needs_only_cells_or_reviewed_batch(tmp_path):
     with pytest.raises(SystemExit) as e:
         nw.cmd_apply(a)
     assert "不许整批真写" in str(e.value)
+
+
+def _only_cells_args(tmp_path, lst_text, **kw):
+    import argparse
+    d = tmp_path / "w"
+    (d / "run").mkdir(parents=True)
+    (d / "run" / "gate.json").write_text(json.dumps([{"vol": "01", "cell": "1:1:1", "u": 1}]), encoding="utf-8")
+    lst = tmp_path / "list.tsv"
+    lst.write_text(lst_text, encoding="utf-8")
+    base = dict(cv="x", dir=str(d), apply=True, bookid="995ejelvk0", ledger=str(tmp_path / "l.tsv"),
+                only_cells=str(lst), expect_sha=None, max_cells=None, workspace=None, batch="R-x-near-wenyi-1228", book_name=None, no_carve_config=True)
+    base.update(kw)
+    return argparse.Namespace(**base), lst
+
+
+def test_only_cells_expect_sha_mismatch_and_max_cells_stop(tmp_path, monkeypatch, capsys):
+    """真写前核清单：sha 对不上、行数超 --max-cells 都在写库前就停（f2ed4f9c 打印 sha 就为了这个）。"""
+    import hashlib
+    monkeypatch.setattr(N, "no_apply_reason", lambda b: None)
+    text = "01\t1:1:1\n01\t1:1:2\n"
+    a, lst = _only_cells_args(tmp_path, text, expect_sha="0000000000")
+    with pytest.raises(SystemExit) as e:
+        N.cmd_apply(a)
+    assert "不符" in str(e.value)
+    out = capsys.readouterr().out
+    sha = hashlib.sha256(lst.read_bytes()).hexdigest()[:16]
+    assert sha in out and "2 行" in out                                       # 打印了行数与 sha，可核
+    (tmp_path / "b").mkdir()
+    a2, _ = _only_cells_args(tmp_path / "b", text, max_cells=1)
+    with pytest.raises(SystemExit) as e2:
+        N.cmd_apply(a2)
+    assert "max-cells" in str(e2.value)
