@@ -1,0 +1,1 @@
+- guji land（land_text）也走夹注 □ 无依据不填：补传 strict_blank／unbacked_ai／backed_u；merge_chars 的 backed_u 改必传关键字参数（不传报错，不再有「不启用」），读不到裁定时 backed_u 是空表＝夹注 □ 全留（GM4 12-28 复核）。
