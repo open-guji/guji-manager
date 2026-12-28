@@ -82,6 +82,17 @@ def test_reland_keeps_u():
     assert check(char, cord) == []
 
 
+def test_reland_with_renamed_table_replaces_old():
+    """一张表拆开、改了 id：旧表的块全归了新表，旧表去掉；别的表不动。"""
+    char, cord, _ = landed()
+    char["tables"].append({"id": "t08-9", "parts": [{"page": 5}, {"page": 6}]})        # 只有一部分被收走的不动
+    p, k = pack()
+    p["tables"] = [{"id": "t08-1-1", "group": "t08-1", "parts": [{"page": 5, "tab": 1}]}]
+    rep = T.merge_pack(char, cord, p, k, floor=0)
+    assert rep["tables_dropped"] == ["t08-1"] and rep["new"] == 0
+    assert {t["id"] for t in char["tables"]} == {"t08-1-1", "t08-9"}
+
+
 def test_missing_body_column_added_only_with_boxes():
     char, cord = book()
     char["pages"][0]["columns"].pop()
