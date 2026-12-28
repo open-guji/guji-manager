@@ -150,7 +150,7 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
     else:
         base, same = _base_line(led, cut.page, cut.cells_sha)
         if same and base is not None:
-            m = _rematch(led, base, last, cut, nxt, shift)
+            m = _rematch(led, base, last, cut, nxt, shift, ruling_by_u)
         else:
             _row = _nonempty_row(led, cut.page, last)
             prev, pu = _prev_cells(_row)
@@ -231,7 +231,37 @@ def _drop_fake_a(prev: list[Cell], pu: dict[str, int], cut: PageCut) -> tuple[li
             [{"u": int(pu[k]), "gone": True, "why": "jiazhu_left_solo"} for k in drop])
 
 
-def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None) -> PageMatch:
+class ReviveBlocked(SystemExit):
+    """账里作废的号被配回了别的格、且旧号带用户裁定：advance 不替书线定，停下列清单。"""
+
+
+def _human_renumbered(led: Ledger) -> set[int]:
+    """人为换过号的旧号：remap-page／rebind／align-page 行里记 gone／into 的号——它们是人换掉的，advance 永不自动复活。"""
+    out: set[int] = set()
+    for d in led.lines:
+        if str(d.get("src") or "").split("-alias")[0] in ("remap-page", "rebind", "align-page"):
+            for x in d.get("lineage") or []:
+                if x.get("gone") or "into" in x:
+                    out.add(int(x["u"]))
+    return out
+
+
+def _same_cell(led: Ledger, u: int, page: int, k: str, boxes: dict) -> bool:
+    """u 在账里这一页最后出现的那一格：格号同 k，或框与新切分 k 格的框重合（IoU≥0.5，MJ p17 那种格号变了框没变）。"""
+    from .match import iou
+    for d in reversed(led.lines):
+        if int(d.get("page") or 0) != page or d.get("view") or not d.get("map"):
+            continue
+        for kk, v in d["map"].items():
+            if int(v) == int(u):
+                if kk == k:
+                    return True
+                ob, nb = (d.get("boxes") or {}).get(kk), boxes.get(k)
+                return bool(ob and nb and iou(xywh_to_box(ob), xywh_to_box(nb)) >= 0.5)
+    return False
+
+
+def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None, ruling_by_u=None) -> PageMatch:
     """对照底换成 ``base``（上一份不同的切分），再把结果接回现行最后一行 ``last``（见 ``enter_page``）。"""
     tmp = iter(range(-1, -10**9, -1))                 # 先发占位号，能沿用前次号的格不再耗新号
     prev, pu = _prev_cells(base)
@@ -270,10 +300,36 @@ def _rematch(led: Ledger, base: dict, last: dict, cut: PageCut, nxt, shift=None)
         elif "into" in x and x["u"] in last_map.values():
             lineage.append(dict(x))                   # 并：相对 last 仍在用的才记（已作废的不重记）
     now = set(umap.values())
-    for u in sorted(now):
-        if u in retired:
-            lineage.append({"u": u, "revived": True})
+    # 账里作废过的号被配回现行格（12-28 汉书 41:109：同一格旧号作废时已换成 42803／42804，advance 却把旧号拉回、作废了现用的新号）。次序：
+    # ① 这一格现行行已有现行号 → 保留现行号，作废号不许顶替；② 人为换过号的旧号（remap／rebind／align 记录）永不自动复活，发新号；
+    # ③ 同页同格（格号相同或框重合）→ 复活并记 same_cell（再过书文作废号检查）；④ 其余发新号，输出「旧号→新号」；
+    # ⑤ ④ 里旧号带用户裁定 → 停（ReviveBlocked，由书线定改挂还是复活）。
+    human_gone = _human_renumbered(led)
+    stops: list[int] = []
+    for u in sorted(u for u in now if u in retired):
+        k = next((k for k, v in umap.items() if v == u), None)
+        if k is None:
+            continue
+        cur = last_map.get(k)
+        if cur is not None and cur != u and cur not in retired and cur not in umap.values():
+            umap[k] = cur
+            via["kept_current"] += 1
+            continue
+        if u not in human_gone and _same_cell(led, u, int(cut.page), k, cut.boxes):
+            lineage.append({"u": u, "revived": True, "same_cell": True})
             via["revived"] += 1
+            continue
+        if u not in human_gone and (ruling_by_u or {}).get(u, ("", ""))[1] == "human":
+            stops.append(u)
+            continue
+        nu = nxt()
+        umap[k] = nu
+        lineage.append({"u": nu, "new": True, "renumbered_from": u})
+        via["new"] += 1
+        via["renumbered"] += 1
+    if stops:
+        raise ReviveBlocked(f"{led.book} 第 {cut.page} 页：账里作废的号 {stops[:12]}（{len(stops)} 个）被配回了别的格，旧号带用户裁定，advance 既不复活也不发新号；"
+                            "请书线定：换格是对的就改挂人裁（uid rebind／remap-page），是漏切再切回就 uid revive")
     noted = {x["u"] for x in lineage}
     for u in sorted(set(last_map.values()) - now - noted):
         lineage.append({"u": u, "gone": True})
@@ -530,7 +586,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         led.append(new)
     from .retired_hang import gone_us, into_us
     return {"book": book, "pages": len(todo), "entered": len(new) - views, "gone_u": gone_us(new), "into_u": into_us(new), "reverted_pages": reverted, "stack_pages": stack_kept, "merge_report": merge_report, "merge_check": merge_check, "unchanged": skipped,
-            "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via), "path": str(led.path),
+            "no_product": missing, "stale_shrink": stale, "blank_pages": blank_pages, "alt_views": views, "u_max": nxt.n, "u_max_gap": max(u_gap, 0), "via": dict(via),
+            "renumbered": [f"{x['renumbered_from']}→{x['u']}@第{d['page']}页" for d in new for x in (d.get("lineage") or []) if x.get("renumbered_from")], "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run, "gone_with_text": [list(x) for x in _gwt], "no_manifest_pages": sorted(no_manifest),
             "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
 

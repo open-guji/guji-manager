@@ -933,7 +933,7 @@ def test_advance_revive_passes_when_not_retired_in_book_text(fb, monkeypatch):
     r = uid.advance(B, FakeStore(), booktext=_bt(set()))
     assert r["entered"] == 1 and r["via"].get("revived") == 1
     led = Ledger.load(B)
-    assert led.page(1)["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True} in led.page(1)["lineage"]
+    assert led.page(1)["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True, "same_cell": True} in led.page(1)["lineage"]
     assert verify(led) == []
 
 
@@ -1428,3 +1428,60 @@ def test_split_halves_equal_keeps_first_read():
     new = [Cell(f"{B}:5:3:7a", (150, 100, 200, 300), "甲"), Cell(f"{B}:5:3:7b", (100, 100, 148, 300), "乙")]
     m = match_page(old, {old[0].id: 77}, new, Ctr(1000))
     assert m.map[f"{B}:5:3:7a"] == 77
+
+
+# ── 12-28 advance 复活口径：现行号优先 → 人换过号永不复活 → 同格复活 → 发新号 → 旧号带用户裁定停 ──
+
+def test_advance_keeps_current_number_on_cell_hanshu41_109(fb, monkeypatch):
+    """汉书 41:109 重演：旧号 2 在这一格已被换成现行号 50（remap-page 记 2 gone），advance 不许把 2 拉回、作废 50。"""
+    cells3 = [Cell(f"{B}:1:1:1", (1000, 100, 1040, 150), "天"), Cell(f"{B}:1:1:2", (1000, 150, 1040, 200), "地"),
+              Cell(f"{B}:1:1:3", (1000, 200, 1040, 250), "玄")]
+    bx = lambda cs: {c.id: [c.box[0], c.box[1], c.box[2] - c.box[0], c.box[3] - c.box[1]] for c in cs}  # noqa: E731
+    led = Ledger.load(B)
+    led.append([make_line(B, 1, "C0+p0", {c.id: i + 1 for i, c in enumerate(cells3)}, boxes=bx(cells3)),
+                make_line(B, 1, "C1+p2", {cells3[0].id: 1, cells3[1].id: 50, cells3[2].id: 3}, boxes=bx(cells3),
+                          lineage=[{"u": 2, "gone": True}, {"u": 50, "new": True}], src="remap-page")])
+    monkeypatch.setattr(source, "product_pages", lambda store, book: [1])
+    monkeypatch.setattr(source, "cells_sha", lambda store, book, pg: "C1+p3")
+    monkeypatch.setattr(source, "from_products", lambda store, book, pg, with_chars=True: source.PageCut(pg, "C1+p3", cells3, bx(cells3)))
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    pg = Ledger.load(B).page(1)
+    assert pg["map"][f"{B}:1:1:2"] == 50
+    assert not any(x.get("revived") for x in pg["lineage"]) and r["via"].get("revived", 0) == 0
+
+
+def test_advance_human_renumbered_old_number_never_revives(fb, monkeypatch):
+    """remap-page 换掉的旧号：这一格已无现行号（被退）、同格也不复活，发新号并列旧号→新号。"""
+    led = _revive_scenario(fb, monkeypatch)
+    from guji_manager.uid.ledger import make_line as ml
+    led.append([ml(B, 1, "C1+p2", dict(led.page(1)["map"]), boxes=led.page(1).get("boxes"),
+                   lineage=[{"u": 2, "gone": True}], src="remap-page")])
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    pg = Ledger.load(B).page(1)
+    nu = pg["map"][f"{B}:1:1:2"]
+    assert nu != 2 and nu > 3 and r["via"].get("revived", 0) == 0
+    assert any(x.get("renumbered_from") == 2 for x in pg["lineage"])
+
+
+def test_advance_ordinary_missed_cut_comes_back_revives_same_cell(fb, monkeypatch):
+    """普通漏切又切回来：同页同格、书文没作废 → 复活并记 same_cell。"""
+    _revive_scenario(fb, monkeypatch)
+    uid.advance(B, FakeStore(), booktext=_bt(set()))
+    pg = Ledger.load(B).page(1)
+    assert pg["map"][f"{B}:1:1:2"] == 2 and {"u": 2, "revived": True, "same_cell": True} in pg["lineage"]
+
+
+def test_advance_different_cell_gets_new_number_or_stops_on_user_ruling(fb, monkeypatch):
+    """换格：发新号并列「旧号→新号」；旧号带用户裁定 → 停（ReviveBlocked），账不加行。"""
+    _revive_scenario(fb, monkeypatch)
+    monkeypatch.setattr(uid, "_same_cell", lambda *a, **k: False)
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {2: ("地", "human")})
+    n = len(Ledger.load(B).lines)
+    with pytest.raises(uid.ReviveBlocked, match="用户裁定"):
+        uid.advance(B, FakeStore(), booktext=_bt(set()))
+    assert len(Ledger.load(B).lines) == n
+    monkeypatch.setattr(uid, "_rulings_by_u", lambda book: {2: ("地", "ai")})
+    r = uid.advance(B, FakeStore(), booktext=_bt(set()))
+    pg = Ledger.load(B).page(1)
+    assert pg["map"][f"{B}:1:1:2"] > 3 and r["via"].get("revived", 0) == 0
+    assert any(x.get("renumbered_from") == 2 for x in pg["lineage"])
