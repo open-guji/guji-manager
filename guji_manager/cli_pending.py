@@ -67,6 +67,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--cand", action="append", default=[], metavar="字",
                    help="add：手工指定候选字（可重复，按给出的次序）；自动候选算不出（字块墨淡、笔画断开）时用。必须同时给 --cand-by 说明谁给的候选；有手工候选就不再现算自动候选")
+    p.add_argument("--per-cell", default=None, metavar="JSON",
+                   help="add：逐格的说明与手工候选 {格号: {note, cand, cand_by}}，一条命令开一批（不用每张单起一次）；给了的键盖掉 --note／--cand")
     p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
@@ -255,6 +257,25 @@ def _manual_cands(a) -> dict | None:
             seen.append(c)
     return {"v": "cands/1", "by": f"manual@{who}", "top": len(seen), "p_other": None,
             "list": [{"c": c, "p": None, "fam": c, "src": {"manual": 1, "by": who}} for c in seen]}
+
+
+def _per_cell(a) -> dict[str, dict]:
+    """`--per-cell` 文件 → {格号: {note?, cands?}}。格号不在本次 refs 里、候选不合规都整批拒。"""
+    path = getattr(a, "per_cell", None)
+    if not path:
+        return {}
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    refs = {P.norm_cell(r) for r in a.refs}
+    out: dict[str, dict] = {}
+    for cell, v in raw.items():
+        c = P.norm_cell(cell)
+        if c not in refs:
+            sys.exit(f"✗ --per-cell 里的格号不在本次格号里：{cell}")
+        d = {"note": v["note"]} if v.get("note") else {}
+        if v.get("cand"):
+            d["cands"] = _manual_cands(argparse.Namespace(cand=[v["cand"]], cand_by=v.get("cand_by")))
+        out[c] = d
+    return out
 
 
 def _human_for_reopen(a, ws, store, us: dict) -> dict:
@@ -810,6 +831,7 @@ def cmd_pending(a) -> int:
             manual = _manual_cands(a)
             if manual:
                 doc["cands"] = manual
+            per_cell = _per_cell(a)
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
             from .review import submit_guard as SG
@@ -831,7 +853,7 @@ def cmd_pending(a) -> int:
             done = []
             no_alt = []
             for r in a.refs:
-                d = dict(doc)
+                d = {**doc, **per_cell.get(P.norm_cell(r), {})}
                 _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
                 if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
                     d["recheck"] = True
@@ -857,11 +879,12 @@ def cmd_pending(a) -> int:
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             if not a.dry_run:
                 _frame_added(a, ws, store, done, us, by)
+            auto = [x for x in done if not per_cell.get(P.norm_cell(x["cell"]), {}).get("cands")]     # 带手工候选的不现算
             if manual and not a.dry_run:
                 print(f"ⓘ 手工候选字 {''.join(c['c'] for c in manual['list'])}（{manual['by']}）；不再现算自动候选")
             elif not getattr(a, "no_cands", False) and not a.dry_run:
-                _attach_cands_to_added(a, store, done, by, human_now)
-                _warn_cands_missing(a, store, done)
+                _attach_cands_to_added(a, store, auto, by, human_now)
+                _warn_cands_missing(a, store, auto)
             elif getattr(a, "no_cands", False) and not a.dry_run:
                 print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开

@@ -149,39 +149,47 @@ def run(ws: str, text_id: str, held: list[dict], root: Path, *, apply: bool = Fa
 
 
 def _pull_items(ws: str, wsd: Path, home: Path, vol: str, names: list[str]):
-    """拉该册待审清单（试几种册号写法），→ (实际册号, 条目列表)。"""
+    """拉该册待审清单（试几种册号写法），→ (实际册号, 条目列表)。没有清单的全新册：空表（身份账、books 照样备好）。"""
     wsd.mkdir(parents=True, exist_ok=True)
     (wsd / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (wsd / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
     env = {**os.environ, "GUJI_DATA_HOME": str(home), "GUJI_WORKSPACE": str(wsd), "GUJI_DATA_SNAPSHOT": "0"}
-    last = None
-    for nm in dict.fromkeys([vol, *names]):
+    last, pulled = None, False
+
+    def ready(nm: str) -> None:
+        # 复审卡开前要查中心库作答：ItemStore 从数据目录（<home>/main/<ws>）找 .central.json，不写就报「认不出中心库工作区」（12-28 试开踩到）
+        (home / "main" / ws).mkdir(parents=True, exist_ok=True)
+        (home / "main" / ws / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+        # 开卡的 --expect-u 要读现行身份账（feedback/uid/<册>.jsonl）：不拉就报「这格的 u 是 None」不开卡（12-28 试开汉书 12 册踩到）
+        for un in dict.fromkeys([nm, vol, vol.zfill(2), vol.zfill(3)]):
+            ur = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", f"feedback/uid/{un}.jsonl", "--force"], capture_output=True, text=True, env=env)
+            if ur.returncode == 0 and (home / "main" / ws / "feedback" / "uid" / f"{un}.jsonl").exists():
+                break
+        link = wsd / "books"
+        if not link.exists() and not link.is_symlink():
+            link.symlink_to(home / "main" / ws / "books")
+
+    tried = list(dict.fromkeys([vol, *names]))
+    for nm in tried:
         rel = f"feedback/lists/pending/{ws}/{nm}.items.jsonl"
         r = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", f"books/{nm}.yaml", rel, "--force"], capture_output=True, text=True, env=env)
         f = home / "main" / ws / rel
         if r.returncode == 0 and f.exists():
-            # 复审卡开前要查中心库作答：ItemStore 从数据目录（<home>/main/<ws>）找 .central.json，不写就报「认不出中心库工作区」（12-28 试开踩到）
-            (home / "main" / ws).mkdir(parents=True, exist_ok=True)
-            (home / "main" / ws / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
-            # 开卡的 --expect-u 要读现行身份账（feedback/uid/<册>.jsonl）：不拉就报「这格的 u 是 None」不开卡（12-28 试开汉书 12 册踩到）
-            for un in dict.fromkeys([nm, vol, vol.zfill(2), vol.zfill(3)]):
-                ur = subprocess.run(["guji", "db", "pull", "-w", str(wsd), "--only", f"feedback/uid/{un}.jsonl", "--force"], capture_output=True, text=True, env=env)
-                if ur.returncode == 0 and (home / "main" / ws / "feedback" / "uid" / f"{un}.jsonl").exists():
-                    break
-            link = wsd / "books"
-            if not link.exists():
-                link.symlink_to(home / "main" / ws / "books")
+            ready(nm)
             cur: dict[str, dict] = {}
             for ln in f.read_text(encoding="utf-8").splitlines():
                 if ln.strip():
                     d = json.loads(ln)
                     cur[d["id"]] = d
             return nm, list(cur.values())
+        pulled = pulled or r.returncode == 0
         last = (r.stderr or r.stdout)[-100:]
-    # 该册没有待审清单（全新册）：空表，开卡时 pending add 自己建
-    if last and "not found" not in last.lower() and "不存在" not in last and "没有" not in last:
+    # 该册没有待审清单（全新册）：命令成功而文件没有＝中心库里没有（12-28 宋书 04、16–20 册整册开不出卡）；空表，pending add 自己建
+    if not pulled and last and "not found" not in last.lower() and "不存在" not in last and "没有" not in last:
         raise RuntimeError(last)
-    return vol, []
+    nm = next((n for n in tried if (home / "main" / ws / "books" / f"{n}.yaml").exists()), vol)
+    ready(nm)
+    return nm, []
 
 
 def _apply(ws: str, text_id: str, pl: dict, wsd: Path, home: Path, items: dict) -> list[dict]:
