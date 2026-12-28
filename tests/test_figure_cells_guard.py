@@ -41,10 +41,25 @@ def test_unrec_cell_with_placeholder_text_still_unk(monkeypatch):
     assert isinstance(out["022:146:5:12"], F.UnkDesc)                  # 书文本来是 □：照旧标 unk
 
 
-def test_real_nonchar_figure_still_written_even_if_text_has_char(monkeypatch):
+def test_real_nonchar_figure_kept_when_text_has_char_unless_own_and_pack_agrees(monkeypatch):
+    """MJ 12-28 脉经 1:18:9:20a「頭」：非本人会员答非字、对图是字：书文有字时只有本人票且新包也判非字才照非字走，否则留字、报数。"""
+    k = "001:18:9:20a"
+    mk = lambda by: NS(kind="confirm", payload={"v": "figure", "by": by, "channel": "web_vote"}, target=NS(key=k, anchor={"u": 2505}), ts="2026-12-20", id="e", level="human", actor="user", seq=1)
+    _patch(monkeypatch, {k: _row(alt="图形符号")}, [mk("member:NOTME")])
+    kept = []
+    assert F.figure_cells("001", text_char_of=lambda key, u=None: "頭", nonchar_confirmed=lambda key: True, kept_for_review=kept) == {} and kept == [k]
+    own = []
+    _patch(monkeypatch, {k: _row(alt="图形符号")}, [mk("sheldon")])
+    assert F.figure_cells("001", text_char_of=lambda key, u=None: "頭", nonchar_confirmed=lambda key: False, kept_for_review=own) == {} and own == [k]   # 本人但新包不判非字：留字
+    ok = []
+    out = F.figure_cells("001", text_char_of=lambda key, u=None: "頭", nonchar_confirmed=lambda key: True, kept_for_review=ok)
+    assert k in out and ok == []                                         # 本人票＋新包也判非字：照非字走
+
+
+def test_real_nonchar_figure_with_placeholder_text_still_written(monkeypatch):
     _patch(monkeypatch, {"022:1:1:1": _row(alt="图形符号")}, [])
-    out = F.figure_cells("022", text_char_of=lambda k, u=None: "字")
-    assert out == {"022:1:1:1": "图形符号"}                             # 真非字（符号、篆字）照旧
+    out = F.figure_cells("022", text_char_of=lambda k, u=None: "□")
+    assert out == {"022:1:1:1": "图形符号"}
 
 
 def test_unreadable_text_char_keeps_pack_char_and_is_listed(monkeypatch):
