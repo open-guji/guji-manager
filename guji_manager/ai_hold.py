@@ -409,6 +409,11 @@ def jiazhu_ai_allowed(ch: str, p: dict | None, *, variants=None) -> tuple[bool, 
     routes = p.get("routes") or []
     if p.get("basis") == "wenyi_2lu" and isinstance(routes, list) and len(routes) >= 2 and all(
             isinstance(q, dict) and q.get("char") == ch and q.get("conf") == "high" and not q.get("both") and not q.get("isname") for q in routes[:2]):
+        ms = [str(q.get("model") or p.get("model") or "").strip().lower() for q in routes[:2]]
+        if all(ms):                       # 读得到两路的模型就要核：同一模型两路只算一份文意证据（用户 12-22；GM3＋GM4 12-28）；读不到不拦（老事件按原样）
+            from .release_write_guard import _same_model_all
+            if _same_model_all(ms):
+                return False, "文意两路是同一个模型，只算一份文意证据，缺 §25 第二证据（要两个不同模型各判一路）"
         return True, "AI 字＝整理本字，且文意两路高把握同字（§25）"
     return False, "只有整理本同字，缺 §25 第二证据（文意两路高把握同字，或字形领先≥0.02——载荷查不到）"
 
