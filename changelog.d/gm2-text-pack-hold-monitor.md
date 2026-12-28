@@ -1,0 +1,1 @@
+- 身份账只拉有开着卡的册（对账 `settle`，拉不到按「u 未检」停）；收单／对账把因对不上而停的格数记入本机 holds.json，超 7 天在收单报告和运行记录里写明，`python -m guji_manager.ops.text_pack_holds` 每日列出。

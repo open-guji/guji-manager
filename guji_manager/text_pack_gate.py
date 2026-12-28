@@ -364,14 +364,64 @@ def skip_reason(ws: str, vol, vdir: Path, *, wsdir=None, char_doc: dict | None =
     return f"书文与现行 main 包{tag}：{v['why']}（本轮跳过这册，书文换好包、对上了下一趟自动补收）"
 
 
+HOLD_STATE = Path.home() / ".cache" / "guji" / "text_pack_gate" / "holds.json"
+LONG_HOLD_DAYS = 7
+
+
+def _hold_load() -> dict:
+    try:
+        return json.loads(HOLD_STATE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def note_hold(ws: str, vol, kind: str, n: int, now=None) -> int:
+    """记一次「因对不上而停」（kind：vol 整册／cells 逐格）；n＝本轮停的格数（整册停＝待落的格数）。n=0 当作放开。
+    返回这册连续停了几天（首次 0）。状态只在本机的 ~/.cache，要看「停了几天」得在同一台机上反复跑；记不下不影响收单。"""
+    import datetime as dt
+    key = f"{ws}/{vol}/{kind}"
+    day = (now or dt.datetime.now(dt.timezone.utc)).date()
+    try:
+        st = _hold_load()
+        if n <= 0:
+            if st.pop(key, None) is not None:
+                HOLD_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+            return 0
+        row = st.get(key) or {"first": str(day)}
+        row.update(last=str(day), n=int(n))
+        st[key] = row
+        HOLD_STATE.parent.mkdir(parents=True, exist_ok=True)
+        HOLD_STATE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        return (day - dt.date.fromisoformat(row["first"])).days
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def hold_report(now=None) -> list[dict]:
+    """本机记下的全部停着的册／格：[{key, first, last, n, days, long}]，停得久的在前。"""
+    import datetime as dt
+    day = (now or dt.datetime.now(dt.timezone.utc)).date()
+    out = []
+    for k, r in _hold_load().items():
+        d = (day - dt.date.fromisoformat(r["first"])).days
+        out.append({"key": k, "first": r["first"], "last": r["last"], "n": r.get("n", 0), "days": d, "long": d >= LONG_HOLD_DAYS})
+    return sorted(out, key=lambda x: -x["days"])
+
+
+def _long_note(days: int) -> str:
+    return f"（已连续停 {days} 天，超过 {LONG_HOLD_DAYS} 天，请书线处理）" if days >= LONG_HOLD_DAYS else ""
+
+
 def gate_want(ws: str, vol, vdir: Path, want: dict, notes: list, *, wsdir=None, char_doc: dict | None = None, datadir=None) -> dict:
     """收单落字用：书文没跟上现行 main 包就清空这册本轮要落的字（不写事件、不标已消费，对上了下一趟自动补收），原因进 notes 和警告行。"""
     if not want:
         return want
     why = skip_reason(ws, vol, vdir, wsdir=wsdir, char_doc=char_doc, datadir=datadir)
     if not why:
+        note_hold(ws, vol, "vol", 0)
         return want
-    notes.append(f"换包对账跳过：册{vol} {len(want)} 格晚落。{why}")
+    days = note_hold(ws, vol, "vol", len(want))
+    notes.append(f"换包对账跳过：册{vol} {len(want)} 格晚落{_long_note(days)}。{why}")
     print(f"::warning title=书文与main包不一致::册{vol} {why}", file=sys.stderr)
     return {}
 
@@ -429,8 +479,9 @@ def gate_cells(ws: str, vol, vdir: Path, datadir, want: dict, notes: list, *, ws
         return want
     bad = cell_holds(ws, vol, vdir, wsdir=wsdir, datadir=datadir, char_doc=char_doc)
     held = [k for k in want if _tail3(k) in bad]
+    days = note_hold(ws, vol, "cells", len(held))
     if not held:
         return want
-    notes.append(f"换包对账跳过：册{vol} {len(held)} 格（书文的 u 与身份账不同，或包里没有这格），逐格不落，对上了再补：{sorted(held)[:8]}")
+    notes.append(f"换包对账跳过：册{vol} {len(held)} 格{_long_note(days)}（书文的 u 与身份账不同，或包里没有这格），逐格不落，对上了再补：{sorted(held)[:8]}")
     hs = set(held)
     return {k: v for k, v in want.items() if k not in hs}
