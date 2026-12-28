@@ -106,9 +106,9 @@ def test_pin_gate_blocks_on_drift_and_only_warns_when_unreadable(monkeypatch):
     monkeypatch.setattr(SG, "check", lambda *a, **k: (_ for _ in ()).throw(OSError("连不上中心库")))
     j._pin_gate({"book": "5"})                                 # 核不成：只告警，照旧往下
     assert j.events and j.events[-1][0] == "warn"
-    monkeypatch.setenv("GUJI_PREP_PIN_GATE", "0")
-    monkeypatch.setattr(SG, "check", lambda *a, **k: bad)
-    j._pin_gate({"book": "5"})                                 # 关了闸
+    monkeypatch.setenv("GUJI_PREP_PIN_GATE", "0")              # 开关已删：设了报错
+    with pytest.raises(SystemExit, match="GUJI_PREP_PIN_GATE"):
+        j._pin_gate({"book": "5"})
 
 
 def test_cv_head_ok_only_when_seed_matches(tmp_path, monkeypatch):

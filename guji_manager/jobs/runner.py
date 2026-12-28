@@ -602,8 +602,10 @@ class Job:
 
     def _pin_gate(self, sp: dict) -> None:
         """准备段开头再核一遍交单预检里的语料钉与退役键（交单没走预检——`--no-precheck`、脚本直写任务库——的单也拦得住）。
-        不符 → blocked，写明哪个钉对哪版底库、怎么改；读不到清单、连不上中心库、取不到目标 cv 只告警（`GUJI_PREP_PIN_GATE=0` 关）。"""
-        if os.environ.get("GUJI_PREP_PIN_GATE") == "0" or self.dry:
+        不符 → blocked，写明哪个钉对哪版底库、怎么改；读不到清单、连不上中心库、取不到目标 cv 只告警（开关 GUJI_PREP_PIN_GATE 12-28 已删，设了报错）。"""
+        from ..retired_env import reject as _reject_env
+        _reject_env("GUJI_PREP_PIN_GATE", "不用设：准备段钉检查恒开")
+        if self.dry:
             return
         try:
             from . import submit_gate as SG
