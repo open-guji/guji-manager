@@ -238,8 +238,8 @@ def test_no_ref_seg_stale_pack_label_strict_in_build_events(monkeypatch):
     monkeypatch.setattr(PK, "_ws_name", lambda: "98y4ks162q")
     rows = [{"id": "001:23:2:3", "char": "甲", "conf": "high", "why": "", "machine": ""}]      # 有参校页、机器首选空：标签一致时放（ref_gap 高置信）
     win = {r["id"]: ("甲", "乙", "") for r in rows}
-    assert CR.build_events(rows, win, batch="b", subclass="P", model="m")[0][0].payload["admit_ok"] is True
+    assert CR.build_events(rows, win, batch="b", subclass="P", model="m", skip_pack_check=True)[0][0].payload["admit_ok"] is True
     for bad in ("别的标签", None):                                       # 换了包／读不到 main 指针
         monkeypatch.setattr(C, "pack_label_of", lambda book, vol, _b=bad: _b)
-        e = CR.build_events(rows, win, batch="b", subclass="P", model="m")[0][0]
+        e = CR.build_events(rows, win, batch="b", subclass="P", model="m", skip_pack_check=True)[0][0]
         assert e.payload["admit_ok"] is False and e.payload["gate_code"] == "no_ref_seg"
