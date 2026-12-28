@@ -770,7 +770,10 @@ def _ref_state(book: str, vol: str):
 def _page_untrusted(book: str, ent: dict, vol: str, page: int) -> bool:
     """这页的参校登记现在能不能信（True＝不能，从严）。登记没记 packs 的书不核。
     有摘要的 main 包：按页认——页在包的 ref_cover 里是有参校（非低）、该页参校底本指纹在登记这册记的 corp（接受的底本集合）里才信，
-    底本或对位变了的页从严，同册没变的页照认；没有摘要的旧指针：按标签核（旧路径）。"""
+    底本或对位变了的页从严，同册没变的页照认；没有摘要的旧指针：按标签核（旧路径）。
+    登记里书或册带 ``hold``（如「待盲看」：错率还没量出来）＝这书／这册先不认，一律从严；去掉标才认（不按书名写死，GM4 12-28）。"""
+    if ent.get("hold") or ((ent.get("packs") or {}).get(vol) or {}).get("hold"):
+        return True
     if not ent.get("packs"):
         return False
     pk = ent["packs"].get(vol)
