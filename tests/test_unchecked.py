@@ -32,3 +32,15 @@ def test_cand_gate_related_registry_unreadable_is_noted(monkeypatch):
     assert rel("甲", "甲") is True            # 同字仍认
     assert any(c == "cand_gate.related" for c, _, _ in U.GLOBAL.items)
     U.GLOBAL.items.clear()
+
+
+def test_jz_geo_rows_old_pack_without_char_decide_is_unchecked(tmp_path):
+    """殿本 21 这类旧包没有 char_decide／seed_admit：不能静默当「没有 JZFLAT」，要报未检（GUJI-903 验收）。"""
+    book = tmp_path / "21"
+    (book / "row_segment").mkdir(parents=True)
+    (book / "cell_shrink").mkdir()
+    (book / "row_segment" / "p0225.json").write_text(json.dumps({"cells": {"columns": [{"col": 1, "flags": []}]}}), encoding="utf-8")
+    (book / "cell_shrink" / "p0225.json").write_text(json.dumps({"char_index": {"columns": []}}), encoding="utf-8")
+    u = Unchecked()
+    assert SC.jz_geo_rows(["21"], None, tmp_path, unchecked=u) == []
+    assert any("没有 char_decide" in m for _, _, m in u.items)
