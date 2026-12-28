@@ -1,0 +1,1 @@
+关卡：第 2 档（整簇／整页点选）开关 TIER2_CLOSE（默认关，GM3 点头前不开）开时要书文字＝点选字且查得到页面展示记录（extra.artifact／selection）；手工关新增 pending resolve --close-kind（重复卡／格已不存在／挂错格／撤回自挂卡，机器核，doc.review=nonruling，不冒充已裁定）；依据读不到记 review/close_basis_unreadable。

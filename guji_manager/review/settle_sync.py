@@ -854,21 +854,33 @@ def _basis_fields(rest, plevel, source) -> dict:
     note = (rest[11] if len(rest) > 11 else None) or p.get("basis")
     if note:
         out["bnote"] = str(note)
+    if (rest[7] if len(rest) > 7 else None) or (rest[6] if len(rest) > 6 else None):
+        out["shown"] = True            # 点选页面产物（extra.artifact／selection）：能查到点选时页面展示过（第 2 档结案要它）
     for k in ("ref", "machine"):
         if p.get(k):
             out[k] = p[k]
     return out
 
 
+#: 第 2 档（本人整簇／整页点选、聊天整批同意，answerer.own_tier==2）的票：书文现字已等于点选字时可结案，不写字、不当金标，结案原因单独标
+#: 「第 2 档＋书文已一致」（GM4／GM3 12-28 意见；GM3 点头前保持 False，点头后改 True）。认不出等无字票不走第 2 档。
+TIER2_CLOSE = False
+TIER2_WHY = "第 2 档＋书文已一致"
+
+
 def effective_level(e: dict, is_owner=None) -> str:
     """关卡口径的「生效级别」：库里写 human 的裁定，只有作答者是**本人单独点过**的（answerer.own_tier==1，来源一并看）才按 human；
-    内部写入者（要追到用户原票才算，追得到时原票自己就是依据）、整页收下默认字（档 2）、别的会员、AI 代升人裁（全唐文 647 行）、没见过的写法都按 ai，
+    第 2 档（整簇／整页确认）开着 TIER2_CLOSE 时记 human2（只在书文字已等于点选字时当依据）；
+    内部写入者（要追到用户原票才算，追得到时原票自己就是依据）、别的会员、AI 代升人裁（全唐文 647 行）、没见过的写法都按 ai，
     没有第二依据不算依据。reader 等其余级别照原样。作答者分类只用 ``answerer``（不另写一套）。"""
     lv = e.get("lv") or "human"
     if lv != "human":
         return lv
     from ..answerer import own_tier
-    return "human" if own_tier(_answerer_row(e)) == 1 else "ai"
+    t = own_tier(_answerer_row(e))
+    if t == 1:
+        return "human"
+    return "human2" if (t == 2 and TIER2_CLOSE and e.get("shown")) else "ai"      # 第 2 档还要查得到点选时页面展示过这格（GM3 12-28），查不到按 AI 级
 
 
 def ai_second_basis(e: dict) -> str | None:
@@ -1321,7 +1333,8 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
         if held_batches and any(e.get("batch") in held_batches for e in evs):
             continue        # 这格有暂缓批（登记表 human_batch_hold，如全唐文 647 行）的事件：整格不关，不落到更早的 AI 事件上去关，答复后删登记行就放开
-        qual = [e for e in evs if effective_level(e, is_owner) != "ai" or ai_second_basis(e)]     # AI 级（含升人裁）没有第二依据的不算依据
+        qual = [e for e in evs if (effective_level(e, is_owner) != "ai" or ai_second_basis(e))
+                and not (effective_level(e, is_owner) == "human2" and (_no_answer(e) or _is_figure(e)))]     # AI 级（含升人裁）没有第二依据的不算依据
         if not qual:
             continue
         last = max(qual, key=_ev_rank)
@@ -1342,6 +1355,8 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
         lv = "ai" if effective_level(last, is_owner) == "ai" else "human"
         if text_matches_ruling(cur, last.get("shape"), norm, lv):
             ok.add(r["id"])
+            if effective_level(last, is_owner) == "human2":
+                why[r["id"]] = TIER2_WHY
     return ok, why
 
 
@@ -1422,6 +1437,53 @@ def named_close_filter(ws, data, text_id: str, chapter: str, store, ids) -> tupl
     return ok, {i: (chk.cat(store.items[i]) if i in store.items else "条目不在本册") for i in ids if i not in ok}
 
 
+NONRULING_KINDS = {"duplicate": "重复卡", "cell_gone": "格已不存在", "misplaced": "挂错格", "self_withdrawn": "书线撤回自己挂的卡"}
+
+
+def nonruling_close_check(kind: str, item: dict, store, *, keep: dict | None, text_id: str, chapter: str, data, by: str, has_human=None) -> str | None:
+    """手工关卡的正当「非裁定」出口（协调者 12-28）：重复卡／格已不存在／挂错格／书线撤回自己挂的卡。机器能核的就核，核不过返回理由（None＝可关）。
+    这类关卡 doc.review 记 ``nonruling``、why 以「非裁定关（类）」开头，**不冒充已裁定**，单独计数。"""
+    if kind not in NONRULING_KINDS:
+        return f"close-kind 只认 {'、'.join(NONRULING_KINDS)}"
+    if kind in ("duplicate", "misplaced"):
+        if not keep or keep.get("id") == item.get("id"):
+            return "要用 --keep-card 指出留下的那张（不能是它自己）"
+        if keep.get("state") != "open":
+            return f"留下的那张 {keep.get('id')} 不是开着的（{keep.get('state')}），不能把唯一一张关掉"
+        same_cell, same_u = keep.get("cell") == item.get("cell"), (keep.get("u") is not None and keep.get("u") == item.get("u"))
+        if kind == "duplicate" and not (same_cell or same_u):
+            return "重复卡要求留下的那张和它同格或同 u"
+        if kind == "misplaced" and same_cell:
+            return "挂错格要求留下的那张在别的格（同格请用 duplicate）"
+        return None
+    if kind == "cell_gone":
+        if item.get("u") is None:
+            return "没有 u，账上查不到这格，不能认格已不存在"
+        gs = _gone_u_sets(text_id, chapter, data)
+        if gs is None:
+            return "书文或身份账读不到，格已不存在判不了"
+        t_us, l_us, g_us, _ = gs
+        u = int(item["u"])
+        return None if (u in g_us and u not in t_us and u not in l_us) else "账里这个 u 不是「已作废且书文、现行账都没有」，不能认格已不存在"
+    src = str(item.get("src") or "")
+    if not (src.startswith("human:") or src.startswith("script:")):
+        return "只有人手／脚本自己挂的卡（src 是 human:／script:）能按撤回关"
+    if src.split(":", 1)[1] != by:
+        return f"这张卡是 {src} 挂的，只能由挂卡人自己撤回（你是 {by}）"
+    if has_human is None or has_human(item):
+        return "这格已有人作答（或查不到有没有），不能按撤回关"
+    return None
+
+
+def _unreadable_metric(text_id: str, chapter: str, n: int, why: str) -> None:
+    """关卡「依据读不到」记进 scada（review/close_basis_unreadable，每册：1＝这趟读不到、本册一张没关；0＝读得到）；不为 0 就报（GM4 12-28）。写不进不影响关卡。"""
+    try:
+        from . import reopen_metrics as RM
+        RM.emit_changed(text_id, chapter, "close_basis_unreadable", "关卡依据读不到（1＝本趟本册一张没关）", n, "count", {"why": why} if why else None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def close_basis_checker(ws, data, text_id: str, chapter: str, store):
     """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
 
@@ -1467,8 +1529,10 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
                 last = e
         if last is not None:
             print(f"⚠ 关卡前核依据：读不到裁定（{type(last).__name__}: {str(last)[:80]}），本次不关任何「新单没列」的卡", file=sys.stderr)
+            _unreadable_metric(text_id, chapter, 1, f"{type(last).__name__}: {str(last)[:80]}")
             return None
 
+    _unreadable_metric(text_id, chapter, 0, "")
     human_ids = {r["id"] for r in withu if any(
         e.get("lv") in ("human", "reader") and key_is_cell(e.get("key"), chapter, r["cell"], aliases)
         for e in by_u_all.get(int(r["u"]), ()))}

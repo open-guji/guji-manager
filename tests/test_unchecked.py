@@ -434,3 +434,44 @@ def test_settle_step_reports_refused_not_skip():
     finally:
         m.read_rows = monkey
     assert st == "refused", (st, msg)
+
+
+def test_tier2_closes_only_when_text_already_equals_pick(monkeypatch):
+    """第 2 档（整簇／整页点选）：开着 TIER2_CLOSE，书文字已等于点选字才关，原因单独标；字不同、无字票都不关；关着时一律不关。"""
+    from guji_manager import answerer
+    from guji_manager.review import settle_sync as S
+    monkeypatch.setattr(answerer, "own_tier", lambda row: 2)
+    ev = _ev(1, "confirm", "t1", "1:1:1", lv="human", shape="甲", sby="x", shown=True)
+    un = _ev(2, "unrec", "t1", "1:1:2", lv="human", sby="x")
+    kw = dict(norm=_norm())
+    assert S.basis_ok_ids([_it("a", 1, "1:1:1")], [ev], "01", {}, text_chars={1: "甲"}, **kw)[0] == set()            # 关着
+    monkeypatch.setattr(S, "TIER2_CLOSE", True)
+    ok, why = S.basis_ok_ids([_it("a", 1, "1:1:1")], [ev], "01", {}, text_chars={1: "甲"}, **kw)
+    assert ok == {"a"} and why["a"] == S.TIER2_WHY
+    assert S.basis_ok_ids([_it("a", 1, "1:1:1")], [ev], "01", {}, text_chars={1: "乙"}, **kw)[0] == set()
+    assert S.basis_ok_ids([_it("b", 2, "1:1:2")], [un], "01", {}, text_chars={2: "□"}, **kw)[0] == set()
+    noshow = {**ev, "shown": False}                    # 查不到展示记录：不关
+    assert S.basis_ok_ids([_it("a", 1, "1:1:1")], [noshow], "01", {}, text_chars={1: "甲"}, **kw)[0] == set()
+
+
+def test_nonruling_close_checks(monkeypatch):
+    """手工关的非裁定出口：机器核得了的核；核不过给理由；不冒充已裁定（doc.review=nonruling，在 cli 里写）。"""
+    from guji_manager.review import settle_sync as S
+    it = {"id": "a", "cell": "1:1:1", "u": 5, "state": "open", "src": "human:ZM"}
+    kp = {"id": "b", "cell": "1:1:1", "u": 5, "state": "open"}
+    kw = dict(text_id="t", chapter="01", data=None, by="ZM")
+    assert S.nonruling_close_check("duplicate", it, None, keep=kp, **kw) is None
+    assert S.nonruling_close_check("duplicate", it, None, keep=None, **kw)
+    assert S.nonruling_close_check("duplicate", it, None, keep={**kp, "state": "resolved"}, **kw)       # 留下的不是开着的
+    assert S.nonruling_close_check("duplicate", it, None, keep={**kp, "cell": "9:9:9", "u": 6}, **kw)    # 既不同格也不同 u
+    assert S.nonruling_close_check("misplaced", it, None, keep={**kp, "cell": "2:2:2", "u": 6}, **kw) is None
+    assert S.nonruling_close_check("misplaced", it, None, keep=kp, **kw)                                  # 同格要用 duplicate
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a, **k: ({1}, {1}, {5}, {}))
+    assert S.nonruling_close_check("cell_gone", it, None, keep=None, **kw) is None
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a, **k: ({5}, {5}, set(), {}))
+    assert S.nonruling_close_check("cell_gone", it, None, keep=None, **kw)                                # 书文还有这个 u
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=lambda r: False, **kw) is None
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=lambda r: True, **kw)
+    assert S.nonruling_close_check("self_withdrawn", {**it, "src": "human:WYG"}, None, keep=None, has_human=lambda r: False, **kw)
+    assert S.nonruling_close_check("self_withdrawn", it, None, keep=None, has_human=None, **kw)           # 查不到有没有人答：不关
+    assert S.nonruling_close_check("bogus", it, None, keep=None, **kw)

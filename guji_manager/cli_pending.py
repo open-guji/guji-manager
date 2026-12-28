@@ -84,6 +84,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--book-text", default=None, help="reconcile：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；给了，书文里仍是 □ 的格不关卡")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
     p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
+    p.add_argument("--close-kind", default=None, choices=["duplicate", "cell_gone", "misplaced", "self_withdrawn"],
+                   help="resolve：非裁定关卡的出口（不冒充已裁定，单独计数，机器核）：duplicate 重复卡（要 --keep-card）、cell_gone 格已不存在（账上查无）、"
+                        "misplaced 挂错格（要 --keep-card 指正确那张）、self_withdrawn 书线撤回自己挂的卡；说明写 --why")
+    p.add_argument("--keep-card", default=None, help="resolve --close-kind duplicate／misplaced：留下的那张（条目 id 或格号），必须还开着")
     p.add_argument("--keep", default=None, help="compact：整条历史保留的条目 id，一行一个")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
@@ -811,20 +815,46 @@ def cmd_pending(a) -> int:
                     _held.append(f"{_it.get('cell')}：{_w}")
             if _held:
                 raise SystemExit(_held_message(_held))
-            _bb = _blank_resolve_block(a, ws, text_id, chapter, [store._one(r) for r in a.refs])
+            _bb = None if getattr(a, "close_kind", None) else _blank_resolve_block(a, ws, text_id, chapter, [store._one(r) for r in a.refs])      # 非裁定关不要求有人确认缺字
             if _bb:
                 raise SystemExit("✗ 书文里这些格仍是 □，又没有人确认缺字（认不出／坏字／无字／非字／图），不许关卡（12-25 三史 8,000 多张卡就这样被关、□ 留在书文里，GM2 12-27）：\n  "
                                  + "\n  ".join(_bb[:10]) + (f"\n  …共 {len(_bb)} 格" if len(_bb) > 10 else "")
                                  + "\n  要关：先把裁定字落进书文；确是缺字就先请人在网站上选「认不出／无字」。")
-            from .review.settle_sync import named_close_filter            # 手工点名关也走统一依据判断（GM4 #25）；点名只多一份名单，不免依据
-            _ids = [store._one(r)["id"] for r in a.refs]
-            _nf = named_close_filter(ws, data, text_id, chapter, store, _ids)
-            if _nf is None:
-                raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），不关；稍后再试")
-            if _nf[1]:
-                raise SystemExit("✗ 这些条目没有合格依据，不许关（只认本人单点裁定且字已落进书文、AI 级要第二依据、暂缓批不关）：\n  "
-                                 + "\n  ".join(f"{store.items[i].get('cell')}：{c}" for i, c in list(_nf[1].items())[:10]))
-            done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
+            if getattr(a, "close_kind", None):
+                from .review import settle_sync as _SS
+                if not (a.why or "").strip():
+                    raise SystemExit("✗ --close-kind 要 --why 写明说明")
+                _keep = store._one(a.keep_card) if getattr(a, "keep_card", None) else None
+                _hh = None
+                if a.close_kind == "self_withdrawn":
+                    _chk = _SS.close_basis_checker(ws, data, text_id, chapter, store)
+                    _hh = _chk.human if _chk else None
+                _bad = []
+                for r in a.refs:
+                    _it = store._one(r)
+                    _w = _SS.nonruling_close_check(a.close_kind, _it, store, keep=_keep, text_id=text_id, chapter=chapter, data=data, by=by or "", has_human=_hh)
+                    if _w:
+                        _bad.append(f"{_it.get('cell')}：{_w}")
+                if _bad:
+                    raise SystemExit("✗ 非裁定关卡核不过：\n  " + "\n  ".join(_bad[:10]))
+                _lab = _SS.NONRULING_KINDS[a.close_kind]
+                done = []
+                for r in a.refs:
+                    _it = store._one(r)
+                    done.append(store.put(_it, op="resolve", by=by, state="resolved", why=f"非裁定关（{_lab}）：{a.why}" + (f"；留 {_keep['id']}" if _keep else ""),
+                                          doc={**(_it.get("doc") or {}), "review": "nonruling", "close_kind": a.close_kind}))
+                print(f"ⓘ 非裁定关（{_lab}）{len(done)} 张，不算已裁定，单独计数")
+            else:
+                from .review.settle_sync import named_close_filter            # 手工点名关也走统一依据判断（GM4 #25）；点名只多一份名单，不免依据
+                _ids = [store._one(r)["id"] for r in a.refs]
+                _nf = named_close_filter(ws, data, text_id, chapter, store, _ids)
+                if _nf is None:
+                    raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），不关；稍后再试")
+                if _nf[1]:
+                    raise SystemExit("✗ 这些条目没有合格依据，不许关（只认本人单点裁定且字已落进书文、AI 级要第二依据、暂缓批不关）：\n  "
+                                     + "\n  ".join(f"{store.items[i].get('cell')}：{c}" for i, c in list(_nf[1].items())[:10])
+                                     + "\n  正当的非裁定关（重复卡／格已不存在／挂错格／撤回自己挂的卡）用 --close-kind。")
+                done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
     except (KeyError, ValueError) as e:
