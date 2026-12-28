@@ -190,15 +190,20 @@ def main(argv=None) -> int:
         _skipped: list = []
         _unread: list = []
         _kept: list = []
+        _desc: list = []
 
         def _tc(k, u=None):
             if _read_err is not None:
                 raise _read_err
             if not _cur:
                 return ""                         # 书文现行 char 确认没有（首次出册）：没有现字可护，照旧导出
-            return _cur_u.get(u) if u is not None and _cur_u else _cur.get(k.split(":", 1)[1])
-        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept,
+            if _cur_u:                            # 书有身份账：只按 u 找；老事件没带 u 就不退回按格号找（册可能换过包），当读不出（宁停不改）
+                return _cur_u.get(u) if u is not None else None
+            return _cur.get(k.split(":", 1)[1])
+        figure_alts = figure_cells(a.book, sha_of=default_sha_of(), skipped=_skipped, unreadable=_unread, kept_for_review=_kept, described=_desc,
                                    text_char_of=_tc)
+        if _desc:
+            print(f"   认不出但用户写了部件描述的 {len(_desc)} 格，照用户的导（不护书文代用字），请书线核书文现字：{_desc[:10]}")
         if _kept:
             print(f"   ⚠ 排除名单里 {len(_kept)} 个『非字』格书文是真字，又没有「本人票＋新包也判非字」两边一致：留字、挂待审，请核：{_kept[:10]}")
         if _unread:

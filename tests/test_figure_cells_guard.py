@@ -101,3 +101,13 @@ def test_no_existing_text_first_export_keeps_unk(monkeypatch):
     _patch(monkeypatch, {"022:146:5:12": _row(unk="无法识别")}, [])
     out = F.figure_cells("022", text_char_of=lambda k, u=None: "")      # 书文确认没有（首次出册）
     assert isinstance(out["022:146:5:12"], F.UnkDesc)
+
+
+def test_user_written_unk_description_is_exported_not_protected(monkeypatch):
+    """GM4 12-28：用户写了部件描述（左王右旦）是本人明确作答，最新人裁照导，不护书文代用字，列给书线看；默认「无法识别」才护。"""
+    k = "007:77:9:15"
+    ev = NS(kind="confirm", payload={"v": "figure", "unk": "左王右旦"}, target=NS(key=k, anchor={"u": 12862}), ts="2026-11-13", id="e", level="human", actor="user", seq=1)
+    _patch(monkeypatch, {k: _row(unk="左王右旦")}, [ev])
+    d = []
+    out = F.figure_cells("007", text_char_of=lambda key, u=None: "王", described=d)
+    assert isinstance(out[k], F.UnkDesc) and str(out[k]) == "左王右旦" and d == [k]
