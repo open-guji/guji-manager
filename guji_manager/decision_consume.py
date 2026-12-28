@@ -68,13 +68,21 @@ def orphan_superseded(rows: list[dict], winners: dict[tuple, str]) -> list[dict]
     ``superseded`` 是「这格后来有别的人裁，这条不用落」；现在这格现行人裁（``winners``）若不存在、或就是这条自己，
     说明标记过时，该撤回重判（``audit --reset``）；不撤的话 sweep／land-web／audit 都跳过它，字永远对不上。"""
     bad = []
+    dead = {r["id"] for r in rows if r.get("consumedVer") == SUPERSEDED}      # 标了 superseded 的；不在这批里读到的（未落地等）算活着
     for r in rows:
         if r.get("kind") not in LANDABLE or r.get("consumedVer") != SUPERSEDED or r.get("u") is None:
             continue
         vol, u = str(r.get("book") or ""), int(r["u"])
         win = winners.get((vol, u))
-        if not win or win == r["id"] or r["id"] in _ties(winners, (vol, u)):
-            bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "why": "标了 superseded 但这格没有更新的人裁"})
+        if not win:
+            kind = "无赢家"
+        else:
+            group = {win, *_ties(winners, (vol, u))}
+            if r["id"] not in group or any(g not in dead for g in group):
+                continue       # 真有更新的人裁赢着，或并列副本里还有一条没被标掉（承载这条决定）：标记没错
+            kind = "自己是赢家" if win == r["id"] else "并列副本全被标掉"
+        bad.append({"id": r["id"], "book": vol, "u": u, "value": r.get("value"), "kind": kind,
+                    "why": "标了 superseded 但这格没有更新的人裁"})
     return bad
 
 
@@ -232,7 +240,8 @@ def _odd_book_rows(dc, ws: str, book: str, kw: dict) -> list[dict]:
 
 
 def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: set[str] | None = None, legacy: bool = False,
-          book: Book | None = None, client=None, book_text_url: str | None = None, levels: tuple = ("human", "reader")) -> dict:
+          book: Book | None = None, client=None, book_text_url: str | None = None, levels: tuple = ("human", "reader"),
+          orphans: str = "") -> dict:
     """待落地（consumed=0）的决定逐格同 book-text 比，一致的标 consumed。``legacy``：存量（consumed 空）也比、也标。
     ``levels`` 加 "ai"＝AI 级放行也查（只用于只读提醒：AI 级 confirm 推库后没落进 book-text 就是「写了没落」，GM2 12-22；落字走 land-web --include-ai）。"""
     from . import land_web as LW
@@ -266,6 +275,9 @@ def sweep(text_id: str, *, apply: bool = False, root: Path | None = None, vols: 
                 out["u_absent"] = out.get("u_absent", 0) + 1
                 continue
             out["waiting"][why] = out["waiting"].get(why, 0) + 1
+    if orphans in ("report", "reset"):      # 12-28：标 superseded 却没有更新人裁的行；reset 只在 --apply 时撤（读不全的册跳过并报 missing）
+        o = orphan_scan(text_id, reset=(orphans == "reset" and apply), vols=vols, book=bk, client=dc)
+        out["superseded_orphans"] = {k: o[k] for k in ("orphans", "kinds", "vols", "missing", "reset")}
     return out
 
 
@@ -289,6 +301,42 @@ def audit(text_id: str, *, reset: bool = False, root: Path | None = None, vols: 
         win = _winners(db, ws, rows, bk.names)
         bad = audit_rows(rows, win, bk.lookup, bk.same) + orphan_superseded(rows, win)
         out["bad"] += bad
+        if reset and bad:
+            out["reset"] += dc.reset_consumed(ws, [b["id"] for b in bad])
+    return out
+
+
+def orphan_scan(text_id: str, *, reset: bool = False, root: Path | None = None, vols: set[str] | None = None, book: Book | None = None,
+                client=None, book_text_url: str | None = None) -> dict:
+    """标了 superseded 却没有更新人裁的行（orphan_superseded）：按册数，``reset`` 才撤标（让它重新待落地，仍走落字守卫／停落）。
+
+    只在**读库完整**的册上撤：这册读决定行或算赢家出错（缺一段）就整册跳过，记进 ``missing``（不算 0）。
+    不报「赢家换了谁」：标记时没记赢家 id（GM2/总管 12-28 定，B 方案不做）。"""
+    from . import land_web as LW
+    from .decisions_client import DecisionsClient
+    db = LW._d1()
+    ws = LW.ws_of(db, text_id)
+    dc = client or DecisionsClient()
+    bk = book or Book(text_id, ws, db, root or Path.home() / "land-web", book_text_url)
+    out = {"book": text_id, "ws": ws, "vols": {}, "orphans": 0, "kinds": {}, "missing": {}, "reset": 0, "ids": []}
+    for vol in sorted(bk.names):
+        if vols and vol not in vols:
+            continue
+        try:
+            rows = [r for r in vol_rows(db, dc, ws, bk.names, vol, consumed=True, confirmed=True) if r.get("level") in ("human", "reader")]
+            sup = [r for r in rows if r.get("consumedVer") == SUPERSEDED]
+            if not sup:
+                continue
+            win = _winners(db, ws, rows, bk.names)
+        except Exception as e:  # noqa: BLE001 —— 读不全就跳过这册，不撤
+            out["missing"][vol] = str(e)[:160]
+            continue
+        bad = orphan_superseded(rows, win)
+        out["vols"][vol] = {"superseded": len(sup), "orphan": len(bad)}
+        for b in bad:
+            out["kinds"][b["kind"]] = out["kinds"].get(b["kind"], 0) + 1
+        out["orphans"] += len(bad)
+        out["ids"] += [b["id"] for b in bad]
         if reset and bad:
             out["reset"] += dc.reset_consumed(ws, [b["id"] for b in bad])
     return out
