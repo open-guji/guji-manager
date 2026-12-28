@@ -4177,6 +4177,9 @@ def cmd_book_text(a, books: list[str]) -> int:
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)
         print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))
+    if any(v.get("收尾", "完成") != "完成" for v in res.values()):      # □ 卡没补齐／检查没做成：报错退出，不静默成功（GM2 12-28）
+        print("✗ 换包后还有 □ 没有开着的卡（或检查没做成），退出码 3：先按各册 blank_cards 的 cmds／ops.open_blank_cards 补开，再复查到 0", file=sys.stderr)
+        return 3
     return 0 if all(v["status"] in ("pushed", "committed", "pr-needed", "pr-opened") for v in res.values()) else 2
 
 

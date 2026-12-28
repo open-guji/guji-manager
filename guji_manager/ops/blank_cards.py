@@ -104,6 +104,21 @@ def summary(rows: list[dict]) -> str:
             + ("；无卡分（卡史）：" + "、".join(f"{k}{v}" for k, v in sorted(hist.items())) if hist else ""))
 
 
+def launch_uncovered(char_doc: dict, gate_cells) -> list[dict]:
+    """首发收尾必做：导出的 char.json 里每个 □（非 fig／unk 标记）都要在待审名单（gate 的 rows）里，名单里的格后面 ``guji land`` 才会开卡；
+    不在名单里的 □ 首发后就是「□ 又没卡」。gate_cells：gate 行的 cell（``<书>:<页>:<栏>:<格>``）或不带书的格号。返回 [{cell,u,page}]。"""
+    cov = {str(c).split(":", 1)[1] if str(c).count(":") >= 3 else str(c) for c in gate_cells}
+    out = []
+    for p in char_doc.get("pages", []):
+        for c in p.get("columns", []):
+            for x in c.get("cells", []):
+                if x.get("c") != "□" or x.get("fig") is not None or x.get("unk") is not None:
+                    continue
+                if x["a"] not in cov:
+                    out.append({"cell": x["a"], "u": x.get("u"), "page": p["page"]})
+    return out
+
+
 def tail_check(ws, text_id: str, vol: str, char_path: str | Path, products_dir=None) -> dict:
     """换包收尾必做：读本机待审条目（含卡史）与落好的书文，返回 {n_blank, n_missing, summary, cmds, done}。
     n_missing＝无卡的 □（不含「包无此格」＝空位）；>0 则 done=False（这次换包标「未收尾」，书线跑完 cmds 再复查到 0）。

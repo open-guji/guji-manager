@@ -1,0 +1,2 @@
+- 首发（launch/v01）导出后核：导出的 char.json 里每个 □（非 fig／unk 标记）都要在待审名单里（名单里的格 `guji land` 才开卡），有不在的就报错退出（`--force` 才继续），清单写 `blank_uncovered.tsv`；`ops.blank_cards.launch_uncovered`。
+- 换包（swap/booktext）收尾核出 □ 没卡或检查没做成时，命令退出码 3，不再静默成功。（GM2 12-28）

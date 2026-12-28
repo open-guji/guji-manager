@@ -741,6 +741,13 @@ def main(argv: list[str] | None = None) -> int:
     if rc or not (export / f"{chapter}.char.json").exists():
         print(f"✗ 导出失败（退出 {rc}），不写 book-text")
         return rc or 1
+    from guji_manager.ops.blank_cards import launch_uncovered     # 首发后 □ 必有卡：导出里的 □ 都要在待审名单里（名单里的格 guji land 才开卡）
+    _unc = launch_uncovered(json.loads((export / f"{chapter}.char.json").read_text(encoding="utf-8")), [x["cell"] for x in g["rows"]])
+    if _unc:
+        (out / "blank_uncovered.tsv").write_text("格号\tu\t页\n" + "".join(f"{x['cell']}\t{x['u']}\t{x['page']}\n" for x in _unc), encoding="utf-8")
+        print(f"✗ 导出里有 {len(_unc)} 个 □ 不在待审名单里（首发后会是 □ 又没卡，清单 {out}/blank_uncovered.tsv）：{', '.join(x['cell'] for x in _unc[:8])}")
+        if not a.force:
+            return 2
     note = (f"粗校 v0.1：产物包 {a.label}（cv {man.get('cv_version') or '?'}），待审 {s['n']} 格（收口全留人审），"
             f"proofing: true")
     bt_add_chapter(bt, text_id, chapter, export, a.title, note, juan, layout)
