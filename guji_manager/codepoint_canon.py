@@ -98,3 +98,14 @@ def canon_release(ch: str | None, norm: CharNorm, *, level: str | None = "ai",
     if (exempt or _cv_shape_exempt)(ch, target):
         return ch
     return target
+
+
+def lands_as(ch: str | None, norm: CharNorm, level: str | None = "human") -> str | None:
+    """人裁字 ``ch`` 写进书文后会是什么字（同落字：``canon_release``）。「书文现字＝人裁字」的比较一律比这个，不比裁定原字、不用 ``same()`` 折叠
+    （GM4 12-28：force_pairs 里的 別→别 人裁写进书文是「别」，拿原字比永远不结；装／裝 不在 force_pairs，不能折成同字）。"""
+    return canon_release(ch, norm, level=level)
+
+
+def text_matches_ruling(cur: str | None, ch: str | None, norm: CharNorm, level: str | None = "human") -> bool:
+    """书文现字 ``cur`` 是否就是人裁字 ``ch`` 落下去的结果（逐字相同）。"""
+    return bool(cur) and bool(ch) and cur == lands_as(ch, norm, level)

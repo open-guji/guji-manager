@@ -304,7 +304,7 @@ def make_nu_text_ok(book_text_root, text_of):
     return ok
 
 
-def make_recheck_text_rule(text_of, same=None):
+def make_recheck_text_rule(text_of, same=None, norm_of=None):
     """复审卡的「票字＝书文」放行（GM4 12-23：殿本 9 张复审卡，票和书文都是同一个字，对账却一直不关）。
     条件：卡是复审卡、命中裁定都不晚于复审开出；最新裁定是 confirm 带字；书文该格是普通实字且与它同字（``same(a, b)`` 按本书码位表算同字，缺省字面比）；
     且没有别的字的裁定比它更晚（旧的相反裁定不挡：新票就是为了解旧分歧）。返回 ``(ok(it, ev, hits), why(it, ev, hits))``。"""
@@ -320,7 +320,11 @@ def make_recheck_text_rule(text_of, same=None):
         if not is_plain_char(cell):
             return False, "书文该格读不到实字"
         ch = cell.get("c")
-        if not eq(ch, ev["shape"]):
+        if norm_of is not None:        # 比「裁定字落进书文后的字」逐字相同（GM4 12-28：不用 same() 折叠；別→别 这类全书归一的对按落字比；归一表读不到由 norm_of 抛错停）
+            from ..codepoint_canon import text_matches_ruling
+            if not text_matches_ruling(ch, ev["shape"], norm_of(it), ev.get("lv") or "human"):
+                return False, f"最新裁定字「{ev['shape']}」落进书文应为另一字，≠书文现字「{ch}」，卡保持开着"
+        elif not eq(ch, ev["shape"]):
             return False, f"最新裁定字「{ev['shape']}」≠书文现字「{ch}」，卡保持开着"
         later_other = [e for e in hits if e is not ev and e.get("shape") and not eq(e["shape"], ev["shape"]) and _ev_rank(e) > _ev_rank(ev)]
         if later_other:
@@ -527,7 +531,7 @@ def skip_items(path: Path | None = None) -> frozenset:
 
 def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, list[dict]] | None = None,
          aliases: dict[str, str] | None = None, stats: dict | None = None, text_of=None,
-         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None, ai_text_of=None, ai_same=None, ai_check: bool = False) -> list[dict]:
+         recheck_text_ok=None, recheck_text_why=None, nu_text_ok=None, ws: str | None = None, nod_text_of=None, ai_text_of=None, ai_same=None, ai_check: bool = False, ai_norm_of=None) -> list[dict]:
     """要标 resolved 的条目。
 
     ai_check（GUJI-886，GM2 12-27）：真时，AI 级带字的确认事件只有「书文这格现字（过码位归一 ai_same）＝事件字」才算落定、才关卡——被 ai_overwrite_hold 挡下（留现字）的、
@@ -570,7 +574,12 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                     _c = ai_text_of(dict(it, _vol=vol)) if ai_text_of else None
                     _cur = (_c or {}).get("c") if isinstance(_c, dict) else None
                     _sh = str(e.get("shape"))
-                    if not (_cur and (_cur == _sh or (ai_same is not None and ai_same(_cur, _sh)))):
+                    if ai_norm_of is not None:          # 比 AI 字落进书文后的字，逐字相同；不用 same() 折叠（GM4 12-28），归一表读不到由 ai_norm_of 抛错停
+                        from ..codepoint_canon import text_matches_ruling
+                        _landed = text_matches_ruling(_cur, _sh, ai_norm_of(it), "ai")
+                    else:
+                        _landed = bool(_cur and (_cur == _sh or (ai_same is not None and ai_same(_cur, _sh))))
+                    if not _landed:
                         _why = "AI 事件字没写进书文（读不到书文／现字≠AI 字，含被「AI 不改书文现字」挡下的）：不算落定，卡留开"
                         if stats is not None:
                             stats.setdefault("ai_unlanded", {})[it["id"]] = _why
@@ -993,14 +1002,17 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
     aliases = alias_map_for(data)
     # 切坏／认不出／残坏票不结案（GM2 12-22）：Web 待审列表按 note 前缀过滤上线前不开（GUJI_SETTLE_KEEP=1 才开；GUJI_BOOK_TEXT_ROOT＝book-text 检出根）
     text_of = book_text_reader(_bt_root()) if os.environ.get("GUJI_SETTLE_KEEP") == "1" and _bt_root() else None
+    _norm_cache: dict[str, object] = {}
+
+    def _norm_of(it):          # 本书码位表（严格读：读不到抛 CodepointTableError，这一轮停，不当空表，GM4 12-28）
+        from ..charnorm import load_norm_strict
+        b = str(it.get("_vol") or it.get("vol") or "")      # 册 yaml（books/<册>.yaml）才有本册码位表
+        if b not in _norm_cache:
+            _norm_cache[b] = load_norm_strict(data, b or None)
+        return _norm_cache[b]
     rt_ok = rt_why = None
     if _bt_root() and os.environ.get("GUJI_SETTLE_RECHECK_TEXT", "0") == "1":
-        from ..charnorm import codepoints_of, load_norm
-        try:
-            _same = load_norm(None, codepoints_of(data, "")).same
-        except Exception:  # noqa: BLE001 —— 码位表读不到：字面比（更严）
-            _same = None
-        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(_bt_root()), _same)
+        rt_ok, rt_why = make_recheck_text_rule(book_text_reader(_bt_root()), None, norm_of=_norm_of)
     if _bt_root():
         import subprocess, sys   # 读书文前报检出的 commit（GM2 12-25：旧检出会让「书文现字＝事件字」一直不成立）
         try:
@@ -1024,7 +1036,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         res["open"] += len(opens)
         st: dict = {}
         todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(_bt_root()) if _bt_root() else None)),
-                   ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True)
+                   ai_text_of=(book_text_reader(_bt_root()) if _bt_root() else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
         if only_batch:
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）

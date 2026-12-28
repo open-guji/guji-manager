@@ -840,3 +840,19 @@ def test_recheck_since_skips_ghost_reopen():
     assert recheck_since(h) == "T1"
     h[2]["op"] = "add"
     assert recheck_since(h) == "T3"
+
+
+def test_recheck_text_rule_uses_landed_char_not_fold(monkeypatch):
+    """GM4 12-28：复审卡「票字＝书文」按落进书文后的字比，不折叠；別→别（全书归一）算一致，装／裝 不算。"""
+    from guji_manager import codepoint_canon as CC
+    from guji_manager.charnorm import CharNorm
+    from guji_manager.review import settle_sync as S
+    monkeypatch.setattr(CC, "force_pairs", lambda: frozenset({("別", "别")}))
+    norm = CharNorm({"別": "别", "装": "裝"})
+    it = {"doc": {"recheck_intent": "verify_landed"}}
+    def run(cur, shape):
+        ok, why = S.make_recheck_text_rule(lambda _it: {"c": cur}, None, norm_of=lambda _it: norm)
+        ev = {"v": "confirm", "shape": shape, "lv": "human", "ts": "1", "id": "e"}
+        return ok(it, ev, [ev])
+    assert run("别", "別") is True
+    assert run("裝", "装") is False

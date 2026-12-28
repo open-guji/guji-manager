@@ -1285,3 +1285,16 @@ def test_ref_coverage_vol_sets_stable():
             assert rg["vol"] in e["packs"], (ws, rg)
     # 没登记的册：从严
     assert C.no_ref_seg_cell("995ejelvk0", "999:1:1:1", today="2026-12-28")
+
+
+def test_batch_close_cells_lands_as_force_pair_and_not_fold(monkeypatch):
+    """GM4 12-28：人裁「別」＋全书归一对（別→别）写进书文是「别」→ 应结案；装／裝 不在 force_pairs，不折叠 → 不结案。"""
+    from guji_manager import codepoint_canon as CC
+    from guji_manager import collect as C
+    from guji_manager.charnorm import CharNorm
+    monkeypatch.setattr(CC, "force_pairs", lambda: frozenset({("別", "别")}))
+    norm = CharNorm({"別": "别", "装": "裝"})
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "别"}, {"a": "1:1:2", "c": "裝"}]}]}]}
+    plan = {"apply": [], "already": [("1:1:1", "别", "別", "人裁"), ("1:1:2", "裝", "装", "人裁")]}
+    out = C.batch_close_cells(plan, [], {}, char, norm=norm)
+    assert "1:1:1" in out and "1:1:2" not in out
