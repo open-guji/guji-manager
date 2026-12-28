@@ -1998,3 +1998,11 @@ def test_nonchar_not_kept_when_latest_user_decision_is_a_char():
     rep: dict = {}
     bt.load_ai_hold("ws", "42", old_c, client=FakeDC(), report=rep)
     assert rep["nonchar"] == {"1:1:2"}
+
+
+def test_nonchar_cells_without_card(monkeypatch):
+    """保住 □ 的格：按 u 有开着的卡算有；u 为空的卡按格址认；都没有的单列。"""
+    import guji_manager.card_state as cs
+    monkeypatch.setattr(cs, "open_cards", lambda db, ws, us, cells=None: {("42", 7): {"id": "pi_a"}, ("42", cs._cell_norm("1:1:3")): {"id": "pi_c"}})
+    old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "□", "u": 7}, {"a": "1:1:2", "c": "□", "u": 8}, {"a": "1:1:3", "c": "□", "u": None}]}]}]}
+    assert bt.nonchar_cells_without_card("ws", 42, old_c, ["1:1:1", "1:1:2", "1:1:3"], db=object()) == ["1:1:2"]

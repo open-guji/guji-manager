@@ -1076,6 +1076,17 @@ NONCHAR_HOLD_KINDS = tuple(k for k in NONCHAR_KINDS if k not in ("skip",) + NONC
 NONCHAR_KEEP_KINDS = NONCHAR_HOLD_KINDS + NONCHAR_UNREC_KINDS
 
 
+def nonchar_cells_without_card(ws_id: str, vol, old_char: dict, cells, db=None) -> list[str]:
+    """保住 □ 的格里没有开着待审卡的（按 u 认，u 为空的卡按格址认）。读不到中心库抛异常，由调用方说明「没核」。"""
+    from .. import land_web as _LW
+    from ..card_state import _cell_norm, _vnorm, open_cards
+    ou = {a: x.get("u") for a, x in _chars(old_char)}
+    us = [int(ou[a]) for a in cells if ou.get(a) is not None]
+    got = open_cards(db or _LW._d1(), ws_id, us, cells=[(str(vol), a) for a in cells])
+    v = _vnorm(str(vol))
+    return [a for a in cells if not ((ou.get(a) is not None and (v, int(ou[a])) in got) or (v, _cell_norm(a)) in got)]
+
+
 def _row_vol(r: dict) -> int | None:
     """一行 text_decision 属于哪一册（数值）：先看 cell_key 首段（网站写 003、cv 读 03；用户人裁的 book 曾误写成书 ID），没有再看 book 字段。"""
     for v in (str(r.get("cell_key") or "").split(":", 1)[0], str(r.get("book") or "")):
@@ -2888,6 +2899,19 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         _nf.write_text("格号\t书文现字\t新包字\t类\t结果\n" + "".join(f"{a}\t{cur or '□'}\t{n}\t{'认不出' if a in _unr else '无字/非字/损坏'}\t保□（用户本人答过）\n" for a, cur, n, _c in _nck), encoding="utf-8")
         notes.append(f"其中认不出类 {sum(1 for a, *_r in _nck if a in _unr)} 格、无字／非字／损坏类 {sum(1 for a, *_r in _nck if a not in _unr)} 格（认不出的保 □ 也要有开着的卡，没卡的要补卡并按册报数）")
         notes.append(f"人裁无字、新包有字 {len(_nck)} 格：已保 □ 不填，清单 {_nf.name}；这些格要有开着的待审卡，卡上写明用户答过什么")
+    _nck_nocard: list[str] = []
+    _nck_card_known = False
+    if _nck and ws_id:      # 保住 □ 的格要有开着的待审卡（GM4 12-28）：读中心库 pending_live，没卡的单列清单、数进结果字段（nonchar_keep_no_card），读不到就明说
+        try:
+            _nck_nocard = nonchar_cells_without_card(ws_id, vol, old["char"], [a for a, *_r in _nck])
+            _nck_card_known = True
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"保 □ 的 {len(_nck)} 格有没有开着的待审卡：读不到中心库（{type(e).__name__}），没核")
+        if _nck_card_known:
+            _cf = out_dir / f"nonchar_keep_no_card_vol{vol:02d}.tsv"
+            if _nck_nocard:
+                _cf.write_text("格号\n" + "".join(f"{a}\n" for a in _nck_nocard), encoding="utf-8")
+            notes.append(f"保 □ 的 {len(_nck)} 格里没有开着待审卡的 {len(_nck_nocard)} 格" + (f"（清单 {_cf.name}，要补卡）" if _nck_nocard else "（都有卡）"))
     _ua = (chars.get("ai_unbacked") or []) if merge else []
     if _ua:     # 书文 □、新包字是没依据的 AI 字：已保 □。包里这些格没有待审卡（cv 把 AI 钉直接放行），要补依据（basis-supplement）或另出待审（GM2 12-25）
         uaf = out_dir / f"ai_unbacked_vol{vol:02d}.tsv"
@@ -3152,7 +3176,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
     (out_dir / f"left_vol{vol:02d}.tsv").write_text(
         "层\t条目\t旧锚\t新锚\t内容\t原因码｜说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in left), encoding="utf-8")
     return {"fill_detail": list(locals().get("fill_detail") or []), "ok": not problems, "problems": problems, "needs_review": needs_review, "counts": table_counts(rows), "breaks_moved": moved_breaks,
-            "notes": notes, "人裁无字_新包有字": len(_nck), "human_pre": human_pre, "protected": len(prot_new),
+            "notes": notes, "人裁无字_新包有字": len(_nck), "nonchar_keep_no_card": (len(_nck_nocard) if _nck_card_known else None), "nonchar_keep_unrec": len([1 for a, *_r in _nck if a in (hold_report.get("nonchar_unrec") or frozenset())]), "human_pre": human_pre, "protected": len(prot_new),
             "chars": {k: len(v) for k, v in chars.items()}, "char_detail": chars,
             "remap": {"moved": res["moved"], "left": res["left"]}, "table": str(tsv),
             "left": left, "review": review, "retargeted": retargeted, "rulings_migrated": rulings_migrated,
