@@ -157,9 +157,15 @@ def _install_decision_events(EventLog, Event) -> None:
         grouped = decision_events_by_file_name(self.root, files) if files else {}
         out: dict = {}
         skipped = []
+        n_human = 0
         for name, evs in grouped.items():
             ok = []
             for _f, e in evs:
+                # 写入端把「人」写成 actor=human（合法值是 user／model／align）：payload 明记人裁的按 user 读，不丢这条裁定
+                # （12-29 史記 H-sj-cluster-62 的 62 条整簇点选让整本收单停）。别的坏值照旧跳过。
+                if e.get("actor") == "human" and (e.get("payload") or {}).get("level") == "human":
+                    e = {**e, "actor": "user"}
+                    n_human += 1
                 try:
                     ok.append(Event.model_validate(e))
                 except ValidationError as exc:
@@ -169,6 +175,8 @@ def _install_decision_events(EventLog, Event) -> None:
             mx = int(os.environ.get(DEC_MAX_ENV, DEC_MAX_DEFAULT))
         except ValueError:
             mx = DEC_MAX_DEFAULT
+        if n_human:
+            print(f"⚠ 决定行 {n_human} 条 actor=human，按 user 读（写入端请改）", file=sys.stderr)
         for _f, e, exc in skipped:
             _report(_dec_record(e, exc))
         if len(skipped) > mx:

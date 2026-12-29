@@ -259,3 +259,24 @@ def test_decision_row_bad_over_limit_stops(tmp_path, lenient, monkeypatch):
     assert LE.install() is True
     with pytest.raises(RuntimeError, match="超过上限 2"):
         list(EventLog(fb).iter_all(raw=True))
+
+
+def test_decision_row_actor_human_read_as_user(tmp_path, lenient, monkeypatch):
+    """12-29 史記：整簇点选写成 actor=human，超过跳过上限整本停。payload 是人裁的按 user 读，一条不丢。"""
+    from guji_manager._cv import EventLog
+    from guji_manager._cv import feedback_events_mod as fe
+    from guji_manager.feedback import lenient_events as LE
+    fe._DECISION_CACHE.clear()
+    monkeypatch.setenv(LE.DEC_MAX_ENV, "2")
+    fb = tmp_path / "fbh"
+    pend = fb / "decisions" / "pending"
+    pend.mkdir(parents=True)
+    rows = []
+    for k in range(3):
+        row = _dec_row(20 + k)
+        row["extra"]["_ev"]["actor"] = "human"
+        rows.append(row)
+    (pend / "H-web-vol03.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    assert LE.install() is True
+    evs = list(EventLog(fb).iter_all(raw=True))
+    assert [(e.id, e.actor) for e in evs] == [(r["id"], "user") for r in rows]
