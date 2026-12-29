@@ -480,3 +480,21 @@ def test_u1_preserve_pending_reason_forbids_recheck_without_prev_doc():
     # Non-recheck untouched
     got3 = preserve_pending_reason({"pending_reason": "ref_gap"}, prev_doc=None)
     assert got3 == {"pending_reason": "ref_gap"}
+
+
+def test_u1_itemstore_put_scrubs_recheck_reason_even_without_flag(tmp_path):
+    from guji_manager.review.pending_items import ItemStore
+
+    st = ItemStore(tmp_path / "001.items.jsonl", text_id="t1", chapter="001")
+    rec = st.put(
+        None,
+        op="open",
+        by="tester",
+        id="pi_rc_only",
+        cell="1:1:1",
+        state="open",
+        doc={"pending_reason": "recheck", "note": "人工拿不准"},
+    )
+    assert rec["doc"]["pending_reason"] == "unknown"
+    assert rec["doc"]["recheck"] is True
+    assert rec["doc"]["recheck_origin"] == "human_unsure"
