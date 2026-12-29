@@ -901,11 +901,13 @@ JZFLAT_EXEMPT = frozenset("王八玉入二三一士土工")  # 横画长的真�
 
 
 def _ref_conf(prod: Path, book: str, page: int) -> dict:
-    """一页 {(列, 格号, sub): 参校字证实与否}（cv `seg_screen.ref_confirmed` 同一判据）；没有 align_ref／glyph_match 就空（不豁免）。"""
+    """一页 {(列, 格号, sub): 参校字证实与否}（cv `seg_screen.ref_confirmed` 同一判据）；没有 align_ref／glyph_match 就空（不豁免）。
+    换用备选切法的列不给（JZN 量的是主切法的格，备选列同号的格不是同一格，不能拿它的字证实）。"""
     import json
     from types import SimpleNamespace as NS
 
     from ._cv import ref_confirmed
+    from .alt_cut import glyph_match_columns, page_alt_cols
     name = f"p{page:04d}.json"
     try:
         al = json.loads((Path(prod) / book / "align_ref" / name).read_text(encoding="utf-8"))["align_ref"]
@@ -913,8 +915,10 @@ def _ref_conf(prod: Path, book: str, page: int) -> dict:
     except (OSError, ValueError, KeyError, TypeError):
         return {}
     aref = NS(coord=[NS(id=r["id"], ref_char=r.get("ref_char")) for r in al.get("coord") or []])
+    alt = set(page_alt_cols(Path(prod) / book, page))
     glyph = NS(columns=[NS(col=c["col"], chars=[NS(id=h["id"], slot=h["slot"], sub=h.get("sub"), candidates=h.get("candidates"))
-                                               for h in c.get("chars") or []]) for c in gm.get("columns") or []])
+                                               for h in c.get("chars") or []])
+                        for c in glyph_match_columns(gm, Path(prod) / book, page) if c["col"] not in alt])
     return ref_confirmed(glyph, aref)
 
 
