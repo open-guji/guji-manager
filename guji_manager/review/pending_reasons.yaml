@@ -580,12 +580,12 @@ reasons:
     owner: GM4
     reviewer: human
     priority: 8
-    label: 复审
-    hint: 上一单留下的格，请照书影核定
+    label: 复审（已废弃）
+    hint: 已废弃（禁止新写 pending_reason=recheck）：改用布尔旗标 recheck=true + recheck_origin + 真实 pending_reason；仅保留兼容存量历史单
     ui: pick
-    detect: recheck=true（其余复审原因，含旧裁与新票不一致）
+    detect: recheck=true（存量历史单兼容；新写已被 ItemStore.put 与 cli_pending 拦截）
     legacy: {taxonomy: [P2]}
-    next: "网站人审：重看；新首选≥0.99＝旧人裁字的，攒够样本后提自动重落"
+    next: "跑 guji_manager.review.backfill_recheck_origin 清零存量后删除 X04"
   evict_recheck:
     code: X06
     category: review

@@ -78,6 +78,8 @@ def audit_sheet(doc: dict, norm: dict[str, str] | None = None) -> list[Finding]:
                 out.append(Finding("overturn_untrusted", cell, f"{note}（旧人裁绑定状态 {st}）"))
         elif x.get("recheck") and not note:
             out.append(Finding("recheck_no_note", cell))
+        if x.get("pending_reason") == "recheck":
+            out.append(Finding("recheck_as_reason", cell, "pending_reason 不得写 recheck，请迁移到 recheck=true + recheck_origin + 真实原因"))
         if not x.get("pending_reason") and not x.get("recheck"):
             out.append(Finding("no_reason", cell))
     return out
