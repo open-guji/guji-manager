@@ -1191,11 +1191,11 @@ def test_mixed_groups_from_wenyi_json():
 
 
 def test_near_group_mates_matches_flow_groups_and_excludes_pairs():
-    """migrated to near_registry：192 个注册组与 FLOW_GROUPS 100% 等价，且不混入 p:* 单立对。"""
+    """migrated to near_registry：191 个注册组与 FLOW_GROUPS 100% 等价，且不混入 p:* 单立对。"""
     from guji_manager._cv import FLOW_GROUPS, near_registry_mod as NR
     reg = NR.load()
     registered = {gid: g for gid, g in reg.groups.items() if g.registered}
-    assert len(registered) == 192
+    assert len(registered) == 191          # cv v0.12.52 撤掉 cp_bu3（補𥙷 归一般形近字）
     assert set(registered) == set(FLOW_GROUPS)
     assert not any(gid.startswith("p:") for gid in registered)
     for gid, fg in FLOW_GROUPS.items():

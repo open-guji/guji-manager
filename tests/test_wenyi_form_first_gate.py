@@ -10,7 +10,7 @@ def test_form_first_blocked(ai, ref):
 def test_registry_same_class_blocked():
     sp = same_class_pairs()
     assert frozenset("候𠋫") in sp
-    assert form_variant_block("侯", ("𠋫", None), same_pairs=sp)       # 登记 dict.class=same
+    assert form_variant_block("候", ("𠋫", None), same_pairs=sp)       # 登记 class=same
 
 @pytest.mark.parametrize("ai,ref", [("已", "己"), ("日", "曰"), ("候", "侯"), ("大", "太"), ("曰", None), ("已", "已")])
 def test_real_different_chars_pass(ai, ref):

@@ -89,7 +89,7 @@ def test_pair_kind_competitive_candidates_need_scores():
 
 def test_pair_kind_uses_registered_variant_and_separates_tongjia():
     """GM2 12-28：只查 class=same 漏了 補𥙷／後后／還还／體体／熱热；被彼、薑姜是通假，单列且不放（不归形近异义）。"""
-    for a, b in ("後后", "補𥙷", "還还", "體体", "熱热"):
+    for a, b in ("後后", "還还", "體体", "熱热"):          # 補𥙷 用户 12-24 定一般形近字，cv v0.12.52 起不算异体
         assert A.pair_kind(a, b) == "同义异体", (a, b)
     for a, b in ("被彼", "薑姜"):
         assert A.pair_kind(a, b) == "通假", (a, b)

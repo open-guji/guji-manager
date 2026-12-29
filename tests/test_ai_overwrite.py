@@ -435,7 +435,7 @@ def test_fill_placeholder_variant_pair_needs_more_than_wenyi():
 
 def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
     """0.8.169（GM3 b8edc4b5＋91f613df）：揚楊、熊能、侯候、嘗當 四对进通假／异义表：整理本／机器首选／候选路不再当同义异体拦，交 tongjia_hold 看机器首选；
-    候/𠋫、侯/𠋫 不在表里，仍按同义异体拦；书文现字路（include_tongjia=True）仍拦。"""
+    候/𠋫 不在表里，仍按同义异体拦；书文现字路（include_tongjia=True）仍拦。"""
     monkeypatch.setattr(H, "registered_variant", _REAL_REGISTERED_VARIANT)
     from guji_manager.near_pairs import non_variant_pairs
     nv = non_variant_pairs()
@@ -444,7 +444,7 @@ def test_non_variant_pairs_four_pairs_open_only_these(monkeypatch):
         a, b = p
         assert not H.registered_variant(a, b, include_tongjia=False)     # 整理本／首选／候选路放开（再看机器首选）
         assert H.tongjia_hold(a, b) and H.tongjia_hold(a, None) and H.tongjia_hold(a, a) is None   # 首选≠该字或读不到仍不放；首选同字才放
-    for p in ("候𠋫", "侯𠋫", "侯候", "嘗當"):
+    for p in ("候𠋫", "侯候", "嘗當"):          # 侯𠋫 12-28 查证不同字（𠋫 同候），cv v0.12.52 起不算异体
         assert frozenset(p) not in nv
         assert H.registered_variant(p[0], p[1], include_tongjia=False)   # 异体对仍拦（汉书 49:86:4:20、49:86:6:10b 一类）
 
