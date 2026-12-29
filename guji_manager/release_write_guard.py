@@ -67,6 +67,9 @@ def check_event(e, *, norm, u_of: Callable[[str], object] | None = None, hold=No
             return why
     if p.get("basis") == "carved_form":     # 刻形通道（用户 12-22 14:42 PST，经 SJ）：库首位＝刻形＝独立看图才过；不查候选／码位归一／硬拦（正是要写刻形本身）
         return carved_form_problem(p)
+    if p.get("basis") == "near_group_rule":   # 形近字组定稿口径（GM 12-29，三史重跑）：只此一路对 variant_tie 开例外，条件全在 near_group_rule.problem；登记表空着就一条不放
+        from .near_group_rule import problem as near_group_problem
+        return near_group_problem(p, key=_key(e), norm=norm, u=_u(e), u_of=u_of, exempt=exempt)
     if p.get("basis") == "jiazhu_song":     # 夹注校勘小字「宋」单独放行（CV0 12-24 四条件；第四条 CV4 12-24 改判法）：条件不全、没开关都不放
         return jiazhu_song_problem(_key(e), p)
     if p.get("basis") == "blind2":          # 两路盲看通道（GM3 12-23 口径，乙类）：四样齐才过；上下文／待审标记／u／码位另核，候选与硬拦同刻形通道不查（正是要写刻形本身）
