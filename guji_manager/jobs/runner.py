@@ -4231,13 +4231,25 @@ def _caps(vers: dict, installed: list, rev: str) -> str:
     return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},{one('onnxruntime', 'ort')},enc:{rev[:8]}"
 
 
-def _last_book() -> str | None:
+#: 自领连续领到同一本书满这么多张，就不再优先它，直到领到别的书
+AFFINITY_MAX_STREAK = 8
+
+
+def _book_streak() -> tuple[str | None, int]:
+    """(上一单的书 ID, 连续领了它几张)。"""
     try:
-        return (HOME / "last_book").read_text(encoding="utf-8").strip() or None
-    except OSError:
-        return None
+        got = (HOME / "last_book").read_text(encoding="utf-8").split()
+        return (got[0], int(got[1]) if len(got) > 1 else 1) if got else (None, 0)
+    except (OSError, ValueError):
+        return None, 0
+
+
+def _last_book() -> str | None:
+    book, n = _book_streak()
+    return book if n < AFFINITY_MAX_STREAK else None
 
 
 def _remember_book(book: str | None) -> None:
     if book:
-        (HOME / "last_book").write_text(book, encoding="utf-8")
+        last, n = _book_streak()
+        (HOME / "last_book").write_text(f"{book} {n + 1 if book == last else 1}", encoding="utf-8")

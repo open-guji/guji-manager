@@ -516,6 +516,10 @@ def _hold_cond() -> str:
             f" AND EXISTS (SELECT 1 FROM event e WHERE e.job_id = r.id AND e.stage = 'dispatch' AND e.at > {cut})))")
 
 
+#: 自领「同书优先」的年龄上限（分钟）
+AFFINITY_WINDOW_MIN = 30
+
+
 _PICK = """
 SELECT j.id FROM job j
 WHERE j.status = 'queued'
@@ -538,8 +542,12 @@ WHERE j.status = 'queued'
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
-  (?5 IS NOT NULL AND coalesce(j.book_id, ?8) IS ?5) DESC, j.created_at, j.id   -- ?5＝本机上一单的书 ID（不是册号）
-LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), deps=11 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
+  (?5 IS NOT NULL AND coalesce(j.book_id, ?8) IS ?5      -- ?5＝本机上一单的书 ID（不是册号）
+   -- 只在同优先级里、且比最早在排的单晚交不超过 AFFINITY_WINDOW_MIN 分钟时才优先：整批铺的书不能一直压住别的书
+   AND j.created_at <= (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', min(q.created_at), '+{window} minutes') FROM job q
+        WHERE q.status = 'queued' AND q.priority = j.priority AND q.depends_on = '[]'
+          AND (q.run_after IS NULL OR q.run_after <= {now}))) DESC, j.created_at, j.id
+LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), deps=11 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond(), window=AFFINITY_WINDOW_MIN)
 
 
 #: 单上 spec.needs_deps 里可能出现的包（见 submit_gate.STEP_NEEDS）：本机 find_spec 找不到＝没装，领单／派单跳过这类单。
