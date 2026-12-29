@@ -1,1 +1,0 @@
-- PATCH（12-29，GM）：cv v0.12.54 从 v0.12.51 单切、不带 0.12.53 的书名自动取，书名提示词检查不再按版本号大小把它当成带（`book_prompt.WITHOUT_TITLE_FALLBACK`）。
