@@ -2,6 +2,13 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.216] - 2026-12-29
+
+- PATCH（12-29，U1 / 全唐文，`recheck` 根治）：`preserve_pending_reason()` 在没有 `prev_doc` 时也禁止把 `"recheck"` 写进 `doc.pending_reason`（退回 `"unknown"` 并保留 `recheck=true` 与 `recheck_origin`；`human_unsure` 补 `拿不准`/`看不准`/`看不清`）（#2543）。
+- PATCH（12-29，U1，堵死旁路）：`ItemStore.put` 入口补 `or d0.get("pending_reason") == "recheck"`，防止调用方只写 `pending_reason="recheck"` 不设布尔旗标绕过清洗；`api/ops.py` `CARD_KEYS` 露出 `recheck_origin`（#2544）。
+- PATCH（12-29，U1，统计与入口正交化）：`pending_stats.py` 不再合成 `"recheck"` 行，改为输出正交列 `recheck` / `recheck_origin`；`cli_pending.py` 硬拒 `--reason recheck`；`sheet_audit.py` 标记 `recheck_as_reason`；`pending_reasons.yaml` 将 `X04 recheck` 标为弃用（保留枚举顺序、码与优先级供旧数据读取与跨仓核对）（#2546）。
+- PATCH（12-29，数据，全唐文）：`guji_manager/config/blank_pages.json` 登记全唐文 `995ejelvk0:121:122` 空白背面半叶（`CADAL01023040_0059.tif`）（#2541）。
+
 ## [0.8.215] - 2026-12-29
 
 - PATCH（12-29，切分线，SCADA；只改列闸口径）：`seg check` 的「字块格高离群」不再计整理本字已证实的格（只留提示，入 main 前的闸不豁免；343 格里 150 格，看图 36 格 35 格切得对）；新子因「末格框线少一格」（`TAILF`）：末格只框住版框线、其余格全满而整理本说末格有字，要配 cv 含 #3030 的版本才报（#2537）。

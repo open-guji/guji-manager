@@ -455,11 +455,13 @@ def analyse(lists: dict, codepoints: dict, extra_cp: dict | None = None, lib_n=N
             v = classify(c, occ_page_n=occ_page[pos[0]], decided=decided, group_of=_group_of, lib_n=lib_n)
             rows.append({"vol": vol, "cell": c["cell"], "u": c.get("u") if c.get("u") is not None else "", "big": v.big, "sub": v.sub, "key": v.key, "owner": v.owner,
                          "fix": v.fix, "conc": conc_tag(page_n[pos[0]], col_n[pos[1]]), "cause": cause_of(c) or "",
-                         "pending_reason": _reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
+                         "pending_reason": _reason(c.get("pending_reason")),
+                         "recheck": bool(c.get("recheck")),
+                         "recheck_origin": str(c.get("recheck_origin") or ""),
                          "detail": str(c.get("pending_reason_detail") or ""),
                          "reason_kind": str(c.get("pending_reason_kind") or ""),      # 细分型（P01 near/shift/codepoint/no_top/other，R02 ref_unaligned/ref_absent，R01 box/dropped/pua）；旧标签没有就空
                          "src": _tag_of(c),
-                         "seg_resid": seg_residue(_reason(c.get("pending_reason") or ("recheck" if c.get("recheck") else None)),
+                         "seg_resid": seg_residue(_reason(c.get("pending_reason")),
                                                   str(c.get("pending_reason_detail") or ""), cause_of(c) or ""),
                          "kind": nb.get(str(pos[0]).lstrip("0") or "0", "body"),
                          "ref": _ref(c) or "", "top": next((_c(x) for x in c.get("lib_top") or []), "") or "",

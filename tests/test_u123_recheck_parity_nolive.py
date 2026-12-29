@@ -460,3 +460,65 @@ def test_u3_stale_cell_addr_not_withdrawn_real_qtw_case(monkeypatch, tmp_path):
     assert s_after.items[truly_dead["id"]]["withdraw_reason"] == "no_live_cell"
     assert s_after.items[truly_dead["id"]]["pack_sha"] == "sha_qtw_067"
 
+
+
+def test_u1_preserve_pending_reason_forbids_recheck_without_prev_doc():
+    from guji_manager.review.pending_items import preserve_pending_reason
+
+    got = preserve_pending_reason({"pending_reason": "recheck", "note": "人工拿不准"}, prev_doc=None)
+    assert got["pending_reason"] == "unknown"
+    assert got["recheck"] is True
+    assert got["recheck_origin"] == "human_unsure"
+
+    got2 = preserve_pending_reason(
+        {"pending_reason": "recheck", "recheck": True},
+        prev_doc={"pending_reason": "hard_pair"},
+    )
+    assert got2["pending_reason"] == "hard_pair"
+    assert got2["recheck"] is True
+
+    # Non-recheck untouched
+    got3 = preserve_pending_reason({"pending_reason": "ref_gap"}, prev_doc=None)
+    assert got3 == {"pending_reason": "ref_gap"}
+
+
+def test_u1_itemstore_put_scrubs_recheck_reason_even_without_flag(tmp_path):
+    from guji_manager.review.pending_items import ItemStore
+
+    st = ItemStore(tmp_path / "001.items.jsonl", text_id="t1", chapter="001")
+    rec = st.put(
+        None,
+        op="open",
+        by="tester",
+        id="pi_rc_only",
+        cell="1:1:1",
+        state="open",
+        doc={"pending_reason": "recheck", "note": "人工拿不准"},
+    )
+    assert rec["doc"]["pending_reason"] == "unknown"
+    assert rec["doc"]["recheck"] is True
+    assert rec["doc"]["recheck_origin"] == "human_unsure"
+
+
+
+
+
+def test_u1_cli_pending_rejects_reason_recheck(tmp_path):
+    from guji_manager.commands import run
+
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
+    with pytest.raises(SystemExit, match="已废弃"):
+        run(["pending", "add", "vol04", "1:1:1", "--reason", "recheck", *base])
+
+
+def test_u1_sheet_audit_flags_recheck_as_reason():
+    from guji_manager.review.sheet_audit import audit_sheet
+
+    doc = {"cells": [
+        {"cell": "1:1:1", "pending_reason": "recheck", "recheck": True, "note": "旧单"},
+        {"cell": "1:1:2", "pending_reason": "hard_pair", "recheck": True, "recheck_origin": "special_ask", "note": "新单"},
+    ]}
+    codes = [(f.code, f.cell) for f in audit_sheet(doc)]
+    assert ("recheck_as_reason", "1:1:1") in codes
+    assert ("recheck_as_reason", "1:1:2") not in codes

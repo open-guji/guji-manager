@@ -281,7 +281,7 @@ _ORIGIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("image_changed", ("image_changed", "换图", "格图变", "图变", "重切前旧框", "重切后格已换")),
     ("u_migrate_voided", ("u_migrate_voided", "u 作废", "u作废", "u 迁移", "u-closeout")),
     ("blind_retracted", ("blind_retracted", "blind", "盲读", "撤回", "retract")),
-    ("human_unsure", ("human_unsure", "cl-1208", "人点存疑", "存疑", "unsure")),
+    ("human_unsure", ("human_unsure", "cl-1208", "人点存疑", "存疑", "unsure", "拿不准", "看不准", "看不清")),
     ("replace_align_veto", ("replace_align_veto", "replace_align", "否决", "veto")),
     ("group_flow_abstain", ("group_flow_abstain", "group_flow", "abstain", "disagree")),
     ("ai_low_conf", ("ai_low_conf", "low_conf", "低把握")),
@@ -336,14 +336,28 @@ def infer_recheck_origin(doc: dict | None, *, prev_doc: dict | None = None,
 
 
 def preserve_pending_reason(doc: dict, prev_doc: dict | None = None) -> dict:
-    """U1：当 `recheck` 为真时，禁止用 `"recheck"`（或空值）覆写上一版已有的非 `"recheck"` `pending_reason`。"""
-    if not doc.get("recheck") or not isinstance(prev_doc, dict):
-        return doc
-    prev_pr = prev_doc.get("pending_reason")
+    """U1（根治）：禁止把 `"recheck"` 写进 `doc.pending_reason`（即便没有 `prev_doc`）。
+    - `doc.recheck` 保持布尔旗标，真实原因留在 `pending_reason`，复审来源留在 `recheck_origin`。
+    - 若传入 `pending_reason == "recheck"`（或 `recheck=True` 且未填原因），优先回填 `prev_doc` 的非 `"recheck"` 原因；
+      无 `prev_doc` 可回填时统一落为 `"unknown"`（绝不写 `"recheck"`）。"""
     cur_pr = doc.get("pending_reason")
-    if prev_pr not in (None, "", "recheck") and cur_pr in (None, "", "recheck"):
-        return {**doc, "pending_reason": prev_pr}
-    return doc
+    prev_pr = prev_doc.get("pending_reason") if isinstance(prev_doc, dict) else None
+    is_rc = bool(doc.get("recheck")) or cur_pr == "recheck"
+    if not is_rc:
+        return doc
+    out = dict(doc)
+    if cur_pr == "recheck":
+        out["recheck"] = True
+        if not out.get("recheck_origin"):
+            inferred = infer_recheck_origin(out, prev_doc=prev_doc)
+            if inferred:
+                out["recheck_origin"] = inferred
+    if cur_pr in (None, "", "recheck"):
+        if prev_pr not in (None, "", "recheck"):
+            out["pending_reason"] = prev_pr
+        elif cur_pr == "recheck":
+            out["pending_reason"] = "unknown"
+    return out
 
 
 class ReopenRefused(ValueError):
@@ -453,7 +467,7 @@ class ItemStore:
             d0 = {k: v for k, v in rec["doc"].items() if k != "reopen_cause"}        # reopen_cause 只有内部操作（_cause）能写，调用方、cv 产物、merge_recheck 带进来的一律剥掉
             if _cause in REOPEN_CAUSES:
                 d0["reopen_cause"] = _cause
-            if d0.get("recheck"):
+            if d0.get("recheck") or d0.get("pending_reason") == "recheck":
                 d0 = preserve_pending_reason(d0, prev_doc)
                 origin = infer_recheck_origin(
                     d0, prev_doc=prev_doc,
