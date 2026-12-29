@@ -1670,6 +1670,30 @@ def unread_ok() -> str:
     return _waive.reason("swap_gate_unread_ok")
 
 
+def pack_label_of(ws, chapter: str) -> str:
+    """本册包目录 ``.pack.json`` 的标签（读不到给空串）。"""
+    d = pack_dir_of(ws, chapter) if ws else None
+    if d is None:
+        return ""
+    try:
+        return str(json.loads((Path(d) / ".pack.json").read_text(encoding="utf-8")).get("label") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def note_land(ws, book: str, chapter: str, *, merge: bool, source: str | None = None, commit: str | None = None) -> None:
+    """书文落成后在看板记 ``bt.land``（CV0 12-29，scada ILK-13 用）：整包换 kind=swap，按格补丁 kind=patch。永不抛。"""
+    try:
+        lab = pack_label_of(ws, chapter)
+        if not lab:
+            print(f"  （看板没记落盘来源包：{book} 本机包目录没有标签）", file=sys.stderr)
+            return
+        from ..online_lists import record_land
+        record_land(book, lab, kind="swap" if merge else "patch", ws=str(ws) if ws else None, source=source, commit=commit)
+    except Exception as e:  # noqa: BLE001
+        print(f"  （看板没记落盘来源包：{type(e).__name__}: {e}）", file=sys.stderr)
+
+
 def pack_dir_of(ws, chapter: str) -> Path | None:
     """本册新包产物目录（含 char_decide）。先看 GUJI_PRODUCTS_DIR（land_text._products 同口径），再看 <ws>/products；都没有给 None。
     以前只看 <ws>/products，设了 GUJI_PRODUCTS_DIR 的机器上 pair_clf／排除名单两道闸都会静默跳过。"""
@@ -4391,6 +4415,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             out["pr"] = open_pr(wt, dest, f"{book} 换包（1.x）：格号变动按格级对照表落 book-text（patch）", "\n".join(body) + "\n\n" + "\n".join(records))
             if not out["pr"].startswith("failed"):
                 out["status"] = "pr-opened"
+        if out["status"] == "pushed":     # 记看板 bt.land（据以落的包标签；补丁记所依的包）。开 PR 的等合了由调用方记
+            note_land(ws, book, ch, merge=merge, source=source, commit=out["commit"])
         return out
     return {"status": "committed", "commit": _git(wt, "rev-parse", "HEAD").strip(), "kept_pages": kept_pages, **r}
 
