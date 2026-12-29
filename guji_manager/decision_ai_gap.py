@@ -309,6 +309,49 @@ def human_tier(r: dict) -> str:
     return "不明"
 
 
+#: cv ``U_BIND_ANON_ALLOW``（CV0 12-02）：按 u 钉的 anon 白名单，与 majority_gold.source_class 同口径算用户本人；``human_tier`` 把它们记成「模型」，这里要认回来。
+#: 定义放在这里（human_prov 从这里取），免得 decision_ai_gap ↔ human_prov 互相导入成环。
+ANON_ALLOW = ("anon:sheldon", "anon:SJ-3a-1130", "anon:SJ-unrec-1130")
+_TIER_RANK = {"本人": 2, "不明": 1, "模型": 0}
+
+
+def _eff_ts(x: dict) -> str:
+    """网站票的时间用 extra.vote_ts（ts 可能是收单时间，ZM 12-28）；没有就用 ts。"""
+    ex = x.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex)
+        except Exception:  # noqa: BLE001
+            ex = None
+    ex = ex or {}
+    vts = ex.get("vote_ts") or ((ex.get("_ev") or {}).get("p") or {}).get("vote_ts")
+    return str(vts or x.get("ts"))
+
+
+def census_winner(rs: list[dict]) -> dict:
+    """同格多条人裁取哪条（ZM 12-28）：
+    ① 已 superseded 的旧票不参与（旧号错位票被改回行取代）；
+    ② 来源不明的票不盖本人票：先按来源档（本人＞不明＞模型）；但「不明」行的字若和该格某条本人票（含已 superseded 的原票）同字，
+       说明它是本人票的代收／重落副本（误字确认页、网站最后一票），算本人；
+    ③ 同档取最晚（网站票按 vote_ts）。"""
+    def tier(x):
+        t = human_tier(x)
+        return "本人" if t != "本人" and x.get("submitted_by") in ANON_ALLOW else t
+    own_vals = {x.get("value") for x in rs if tier(x) == "本人"}
+
+    def rank(x):
+        t = tier(x)
+        if t != "本人" and x.get("value") in own_vals:
+            t = "本人"
+        return (_TIER_RANK.get(t, 0), _eff_ts(x))
+    # 已 superseded 的旧票不参与——但只有「后面确有更晚的未标行」时才算被取代；整批误标（CV0 12-13 consumed-sweep --legacy：最新人裁全被标 superseded、
+    # 后面没有更晚的票）的行仍然参与，否则会拿更老的票当最新（GM4 12-28 344 格）。
+    live = [x for x in rs if x.get("consumed_ver") != "superseded"]
+    latest_live = max((_eff_ts(x) for x in live), default="")
+    live += [x for x in rs if x.get("consumed_ver") == "superseded" and _eff_ts(x) > latest_live]
+    return max(live or rs, key=rank)
+
+
 def human_census(text_id: str, *, vols=None, root: Path | None = None, client=None, book: Book | None = None) -> dict:
     """只读：中心库该书全部人裁（level=human，或 reader 且 confirmed=1；每（册,u）取最新 ts）对 book-text 现字。
     分类：ok／ok_by_norm（码位归一同字）／blank（正文是 □ 空位）／diff（正文是别的字）／no_cell（vol_missing／u_retired／u_missing）／
@@ -342,7 +385,7 @@ def human_census(text_id: str, *, vols=None, root: Path | None = None, client=No
             retired[v] = {x["u"] for x in json.loads(f.read_text(encoding="utf-8")).get("u_retired", []) if isinstance(x, dict) and "u" in x}
     res = {"book": text_id, "ws": ws, "human_cells": 0, "vols": {}, "total": {}}
     for (v, u), rs in sorted(hum.items()):
-        r = max(rs, key=lambda x: str(x.get("ts")))
+        r = census_winner(rs)
         o = res["vols"].setdefault(v, {"human_cells": 0, "ok": 0, "ok_by_norm": 0, "non_char": 0, "no_cell": 0, "vol_missing": 0, "u_retired": 0,
                                        "u_missing": 0, "blank": 0, "diff": 0, "tier_本人": 0, "tier_模型": 0, "tier_不明": 0, "why": {}, "gaps": []})
         o["human_cells"] += 1

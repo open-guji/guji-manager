@@ -325,7 +325,7 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
     try:
         out += user_ruling_rows(ws, ts, root, getattr(a, "book_text_url", None), cfg)
         if no_books:
-            out[-2]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
+            out[-3]["detail"]["books_missing"] = True      # 册 yaml 没拉到：只有 config/ 的码位表，个别册的专用码位可能缺，数仅供参考
     except BaseException as e:  # noqa: BLE001
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -336,6 +336,12 @@ def land_rows_one(a, ws: str, ts: str, now: datetime, root: Path) -> list[dict]:
         if isinstance(e, KeyboardInterrupt):
             raise
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_MIXED_NO_READING_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
+    try:
+        out += user_nochar_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None))
+    except BaseException as e:  # noqa: BLE001
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_NOCHAR_TEXT_HAS_CHAR_N", None, 0, "all", "count", {"nodata": True, "error": f"{type(e).__name__}: {e}"[:200]}) | {"quality": "MISSING"})
     try:
         out += blank_no_card_rows(ws, ts, root, getattr(a, "book_text_url", None), getattr(a, "state_dir", None), _ghost_tsv(a))
     except BaseException as e:  # noqa: BLE001
@@ -373,7 +379,7 @@ def _ghost_pages_of(tsv: str | None):
         return None
 
 
-def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None) -> list[dict]:
+def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None, ghost_tsv: str | None = None, dump: Path | None = None) -> list[dict]:
     """书文是 □、没有开着的待审卡、也没有「认不出」类人裁的格（GM2 书文空位缺卡统计-1227；总管 12-27 改口径）。
     缺字标记 lacuna 是 v0.1 程序打的、不是人确认的，所以不再靠它排除；只排除有用户／读者的无字裁定（figure／unrec／damaged）的格。
     人裁了字但书文还是 □ 的格要算（落字缺口，不是缺卡，但同样静默）。
@@ -386,7 +392,7 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     db = LW._d1()
     wsid = LW.ws_of(db, ws)
     bk = Book(ws, wsid, db, root, book_text_url)
-    blanks, pages = {}, {}
+    blanks, pages, addrs = {}, {}, {}
     for v in bk.names:
         s_ = bk.stems.get(v)
         f = bk.wt / LW.bt_dir(ws) / f"{s_}.char.json" if s_ else None
@@ -402,17 +408,25 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                     for c in col.get("cells", []):
                         if c.get("c") in BLANK and c.get("u") is not None:
                             pages[(v, c["u"])] = str(pg.get("page"))
+                            addrs[(v, c["u"])] = c.get("a")
     tot = sum(len(x) for x in blanks.values())
     miss: dict[str, list] = {}
     ghost_page: dict[str, list] = {}     # GM2 幽灵页（换包队，按页）里的格：GHOST_PAGE_N；和下面按 u 的幽灵格（GHOST_N）不是一回事
     held: dict[str, list] = {}           # 停落名单（页、u）里的格：本来就暂不处理，单列 BLANK_NO_CARD_HELD_N，不进「该处理」
     ghost: dict[str, list] = {}          # 幽灵格：书文有这个 u、现行字格账里没有（等 WYG 整册换包，不算「该处理」；换包后自己归零）
     cls = {"ai_has": 0, "ai_none": 0, "other": 0}
+    await_reseg: dict[str, list] = {}    # 用户判切分错、等重切的格（ZM 12-28）：BLANK_AWAIT_RESEG_N
     if blanks:
         dc = DecisionsClient()
-        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", G.NOCHAR_KINDS) + G._pull(dc, wsid, "reader", G.NOCHAR_KINDS)
+        nk = tuple(G.NOCHAR_KINDS) + ("not_a_char", "nochar_ack")      # 用户判「非字」「无字确认」也是已判（ZM 12-28）
+        nochar = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", nk) + G._pull(dc, wsid, "reader", nk)
                   if G.RV.human_like(r)}
-        aiv = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "ai") if r.get("value")}
+        reseg = {(G._vol_of(r.get("book"), bk.names), int(r["u"])) for r in G._pull(dc, wsid, "human", ("seg_defect",)) + G._pull(dc, wsid, "reader", ("seg_defect",))
+                 if G.RV.human_like(r)} - nochar
+        aiv = {}
+        for r in sorted(G._pull(dc, wsid, "ai"), key=lambda x: str(x.get("ts"))):
+            if r.get("value"):
+                aiv[(G._vol_of(r.get("book"), bk.names), int(r["u"]))] = r["value"]
         cards = LW.open_cards(db, wsid, [u for x in blanks.values() for u in x])
         try:
             from guji_manager import land_stop            # 停落名单（页、u、换图待核、几何），同 GM4 的读法
@@ -424,6 +438,9 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
         for v, us in blanks.items():
             for u in us:
                 if (v, u) in nochar or (LW._vnorm(v), u) in cards or (v, u) in cards:
+                    continue
+                if (v, u) in reseg:        # 用户点了「切分错」：等重切，不算无卡也不算完成，单列
+                    await_reseg.setdefault(v, []).append(u)
                     continue
                 if v in live and u not in live[v]:
                     ghost.setdefault(v, []).append(u)
@@ -440,6 +457,30 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
                     continue
                 miss.setdefault(v, []).append(u)
                 cls["ai_has" if (v, u) in aiv else "ai_none"] += 1
+    # 按 u 没卡、但同一格址开着一张卡（卡挂在旧 u 上，卡 u 过期）：单列 CARD_STALE_U_N，不进主数，给 GM2 修卡用（GM2 12-28）
+    stale: dict[str, list] = {}
+    if miss:
+        for v, us in list(miss.items()):
+            want = {LW._cell_norm(addrs.get((v, u)) or ""): u for u in us if addrs.get((v, u))}
+            found = set()
+            for ch in LW.chunks(sorted(want), 400):
+                for r_ in LW.q(db, "SELECT vol, cell FROM pending_live WHERE ws = ? AND state = 'open' AND cell IN (SELECT value FROM json_each(?))", [wsid, json.dumps(ch)]):
+                    if LW._vnorm(r_["vol"]) == LW._vnorm(v):
+                        found.add(LW._cell_norm(r_["cell"]))
+            hit = [u for k, u in want.items() if k in found]
+            if hit:
+                stale[v] = hit
+                miss[v] = [u for u in us if u not in set(hit)]
+        miss = {v: x for v, x in miss.items() if x}
+        cls = {"ai_has": sum(1 for v, us in miss.items() for u in us if (v, u) in aiv), "ai_none": 0, "other": 0}
+        cls["ai_none"] = sum(len(x) for x in miss.values()) - cls["ai_has"]
+    if dump is not None:       # 逐格清单（交书线开卡前去重用）：类、册、u、格号、AI 现行字
+        Path(dump).mkdir(parents=True, exist_ok=True)
+        with open(Path(dump) / f"{ws}.tsv", "w", encoding="utf-8") as f:
+            f.write("类\t册\tu\t格号\tAI现行字\n")
+            for v, us in sorted(miss.items()):
+                for u in us:
+                    f.write(f"{'AI有字' if (v, u) in aiv else 'AI没字'}\t{v}\t{u}\t{addrs.get((v, u))}\t{aiv.get((v, u), '')}\n")
     n = sum(len(x) for x in miss.values())
     cur = sorted(f"{v}:{u}" for v, x in miss.items() for u in x)
     new, base = 0, False
@@ -456,11 +497,34 @@ def blank_no_card_rows(ws: str, ts: str, root: Path, book_text_url=None, state: 
     gn = sum(len(x) for x in ghost.values())
     R = lambda m, val, d=None: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(tot, 1), "all", "count", d or {})
     return [R("BLANK_NO_CARD_N", n, det), R("BLANK_NO_CARD_AI_HAS_N", cls["ai_has"]), R("BLANK_NO_CARD_AI_NONE_N", cls["ai_none"]),
+            R("BLANK_NO_CARD_STALE_U_N", sum(len(x) for x in stale.values()), {"by_vol": {v: len(x) for v, x in stale.items()}, "u_sample": {v: x[:20] for v, x in list(stale.items())[:10]}, "note": "同一格址开着的卡挂在旧 u 上"}),
             R("BLANK_NO_CARD_GHOST_PAGE_N", sum(len(x) for x in ghost_page.values()), {"by_vol": {v: len(x) for v, x in ghost_page.items()}, "list": "loaded" if _ghost_pages_of(ghost_tsv) is not None else "未排除"}),
             R("BLANK_NO_CARD_HELD_N", sum(len(x) for x in held.values()), {"by_vol": {v: len(x) for v, x in held.items()}, "note": "停落名单里的格；换包队＝GHOST_N"}),
+            R("BLANK_AWAIT_RESEG_N", sum(len(x) for x in await_reseg.values()), {"by_vol": {v: len(x) for v, x in await_reseg.items()}, "note": "用户判切分错、等重切；不算无卡也不算完成"}),
             R("BLANK_NO_CARD_GHOST_N", gn, {"by_vol": {v: len(x) for v, x in ghost.items()}}),
             (R("BLANK_NO_CARD_NEW_N", new, {"u_sample": {v: x[:20] for v, x in list(miss.items())[:10]}}) if not base
              else R("BLANK_NO_CARD_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
+
+
+def swap_pending_rows(ws: str, ts: str, query=None) -> list[dict]:
+    """换包前后待审卡数核对（GM2 manager 0.8.200：progress_metric section=review，key=swap_pending_before／after，每册只留最近一次换包）。
+    「缺」（value 空、value_text=缺）不当 0。SWAP_PENDING_DROP_VOLS_N＝后<前的册数（换包后待审卡变少，要看是不是被误关；应为 0，告警）；
+    SWAP_PENDING_MISSING_N＝前或后记缺的册数（单列）；detail 列各册前／后数。只覆盖 guji swap 这条路。没有任何换包记录＝缺数，不报 0。"""
+    if query is None:
+        from guji_manager.char_track import _http_query as query
+    rows = query("SELECT vol, key, value, value_text FROM progress_metric WHERE book_id = ? AND section = 'review' "
+                 "AND key IN ('swap_pending_before', 'swap_pending_after')", [ws])
+    by: dict = {}
+    for vol, key, val, vt in rows:
+        by.setdefault(str(vol), {})[key.rsplit("_", 1)[1]] = None if (val is None or vt == "缺") else int(val)
+    if not by:
+        return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_DROP_VOLS_N", None, 0, "all", "count", {"nodata": True, "why": "没有换包前后待审数记录"}) | {"quality": "MISSING"}]
+    drop = {v: (d["before"], d["after"]) for v, d in by.items() if d.get("before") is not None and d.get("after") is not None and d["after"] < d["before"]}
+    miss = [v for v, d in by.items() if d.get("before") is None or d.get("after") is None]
+    tot = len(by)
+    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_DROP_VOLS_N", len(drop), tot, "all", "count",
+                    {"vols": {v: {"before": b, "after": a} for v, (b, a) in sorted(drop.items())[:60]}, "all_vols": tot}),
+            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.SWAP_PENDING_MISSING_N", len(miss), tot, "all", "count", {"vols": sorted(miss)[:60]})]
 
 
 def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
@@ -471,6 +535,48 @@ def ai_ow_held_rows(ts: str, ws_list=None) -> list[dict]:
     for ws in ws_list or PENDING_WS:
         n = LW.q(db, "SELECT count(*) AS n FROM pending_live WHERE ws = ? AND state = 'open' AND src = 'script:ai-ow-held'", [ws])[0]["n"]
         out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.AI_OW_HELD_N", int(n), max(int(n), 1), "all", "count", {}))
+    return out
+
+
+def cv_version_check() -> dict:
+    """装的 open-guji-cv 和 manager 的 CV_PIN（.github/workflows/test.yml）是否一致；读不到就如实写 None，不当一致（Ops 12-28）。"""
+    import re
+    out = {"installed": None, "pin": None, "match": None}
+    try:
+        from importlib.metadata import version
+        out["installed"] = version("open-guji-cv")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        t = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+        m = re.search(r"CV_PIN:\s*v?([0-9.]+)", t)
+        out["pin"] = m.group(1) if m else None
+    except Exception:  # noqa: BLE001
+        pass
+    if out["installed"] and out["pin"]:
+        out["match"] = out["installed"] == out["pin"]
+    return out
+
+
+def auto_ws(root: Path | None = None) -> list[str]:
+    """在库书清单（GM4 12-28：书单不写死，新书自动进）：固定八本＋朱楓林集，再加中心库工作区里 book-text 已有 char.json 的书。
+    查不动就只用固定的，不让夜跑因此停。"""
+    out = list(DEFAULT_WS) + ["98y6h42f41"]
+    try:
+        from guji_manager import land_web as LW
+        from guji_manager.decision_consume import Book
+        db = LW._d1()
+        for r in LW.q(db, "SELECT ws FROM workspaces ORDER BY ws", []):
+            w = r["ws"]
+            if w in out or not LW.book_names(db, w):
+                continue
+            try:
+                if Book(w, w, db, root or Path.home() / "land-web", None).files:
+                    out.append(w)
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -508,6 +614,11 @@ def land_child_main(a) -> int:
     return 0
 
 
+def _land_missing_row(ws: str, ts: str, why: str) -> dict:
+    """落地缺口子进程超时／被杀：落一行「没测到」（quality=MISSING、值空），看板不能把没数当 0 或正常（12-28 全唐文／史記／殿本超时）。"""
+    return gm._row(ts, f"BOOK.{ws}.ALL.GM3L.LAND_GAP_RATE", None, 0, "all", "ratio", {"nodata": True, "why": why}) | {"quality": "MISSING"}
+
+
 def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: int = 2400) -> list[dict]:
     """落地缺口／待落滞留／暂缓年龄／用户裁定被盖：每本书开一个子进程（12-27：一进程跑八本峰值 1.7G，执行机总共 7.7G、:37 还有 5G 的渲染，被杀的先是夜跑）。
     某本书子进程失败或被杀只记进 failed["<ws>:land"]（RUN_STATUS 如实写），不影响别的书；峰值内存记进 detail。"""
@@ -527,10 +638,12 @@ def land_rows(a, ts: str, now: datetime, failed: dict | None = None, timeout_s: 
                 cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, env=env)
             except subprocess.TimeoutExpired:
                 failed[f"{ws}:land"] = f"超时 {timeout_s}s"
+                out.append(_land_missing_row(ws, ts, failed[f"{ws}:land"]))
                 continue
             if cp.returncode != 0:
                 why = f"被信号 {-cp.returncode} 杀（多半内存）" if cp.returncode < 0 else f"退出码 {cp.returncode}"
                 failed[f"{ws}:land"] = (why + "：" + (cp.stderr or "").strip().splitlines()[-1:][0] if (cp.stderr or "").strip() else why)[:300]
+                out.append(_land_missing_row(ws, ts, failed[f"{ws}:land"]))
                 continue
             for ln in of.read_text(encoding="utf-8").splitlines():
                 if not ln.strip():
@@ -563,7 +676,9 @@ def user_ruling_known(ws: str) -> dict:
             for it in d.get("覆盖对象", "").split(","):
                 v, _, u = it.strip().partition(":")
                 if v and u:
-                    out[(v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
+                    # 「册:u:人裁字>书文字」＝书线已核这一对（12-28 GM2）：人裁字或书文字变了就不再豁免，重新报；不带「>」的照旧整格豁免
+                    u, _, pair = u.partition(":")
+                    out[(v.lstrip("0"), u, pair) if pair else (v.lstrip("0"), u)] = f'{d.get("键")} {d.get("原因", "")[:40]}'
     except Exception:  # noqa: BLE001 —— 表读不出就一条也不豁免（更严）
         pass
     return out
@@ -578,20 +693,55 @@ def reading_same(rows: list[dict], text: str) -> bool:
     return False
 
 
-MIXED_GROUPS = ("己已巳", "日曰", "千干", "戍戌", "未末")      # 登记过的混用字组（只按文意判；用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字）
+MIXED_GROUPS_FALLBACK = ("己已巳", "日曰", "千干", "戍戌")      # 只在读不到登记表时兜底（12-28 之前写死的五组去掉未末：它是 partial，不是 mixed）
 
 
-def mixed_undecidable(rows: list[dict], human: str, text: str) -> bool:
+def mixed_sets(ws: str | None = None, with_partial: bool = True) -> list[frozenset]:
+    """混用字组：和放行闸同一个入口（cand_gate.mixed_groups，带书，含书级组如殿本士土、按书覆盖）；读不到才用兜底。
+    字都折叠繁简后比（和闸一致）。用户人裁 value 是刻形，extra.reading 才是文意，书文写文意字。"""
+    from guji_manager import cand_gate as CG
+    try:
+        gs = [frozenset(g) for g in CG.mixed_groups(ws)]
+    except Exception:  # noqa: BLE001
+        gs = []
+    gs = gs or [frozenset(CG._fold(c) for c in g) for g in MIXED_GROUPS_FALLBACK]
+    return gs + (partial_sets(ws) if with_partial else [])
+
+
+def partial_sets(ws: str | None = None) -> list[frozenset]:
+    """部分混用字组（wenyi_kind=partial：全局的未末；按书覆盖成 partial 的，如全唐文日曰）：刻形和文意都不能单凭，
+    用户点选没有 reading 时同样判不了，所以和混用字组一起算「判不了」（登记表读不到就空）。"""
+    from guji_manager import cand_gate as CG
+    try:
+        import importlib
+        from guji_manager import _cv
+        bn = importlib.import_module("guji_manager.collect").WENYI_BOOK_NAMES.get(ws, ws) if ws else ""
+        doc = json.loads((Path(_cv.near_registry_mod.REPO) / "config" / "near_groups" / "wenyi.json").read_text(encoding="utf-8"))
+        gr = doc.get("groups") or {}
+        ids = {k for k, g in gr.items() if g.get("wenyi_kind") == "partial" and g.get("layer", "global") == "global"}
+        ids |= {o["group"] for o in doc.get("overrides") or [] if o.get("book") and not o.get("drop") and o.get("wenyi_kind") == "partial" and str(o["book"]) in str(bn)}
+        return [frozenset(CG._fold(c) for c in gr[k].get("chars") or []) for k in sorted(ids) if k in gr]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _in_group(groups, *chars) -> bool:
+    from guji_manager import cand_gate as CG
+    f = [CG._fold(c) for c in chars]
+    return any(all(x in g for x in f) for g in groups)
+
+
+def mixed_undecidable(rows: list[dict], human: str, text: str, groups=None) -> bool:
     """混用字组里的格、用户人裁的字和书文是同组不同字、且没有任何一条人裁带 extra.reading：判不了（不能当一致也不能当被盖）。"""
-    if not any(human in g and text in g and human != text for g in MIXED_GROUPS):
+    if human == text or not _in_group(groups if groups is not None else mixed_sets(), human, text):
         return False
     return not any(dc._extra(x).get("reading") for x in rows)
 
 
-def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
+def mixed_noreading(rows: list[dict], is_owner, groups=None) -> list[list]:
     """用户本人点过、字落在混用字组里、该格所有人裁行都没有 extra.reading 的格（本人最新一条 confirm 为准）：[册, u, 格号, 用户点的字]。
     这种点选是刻形还是文意判不了，不管点的字和书文是否相同（相同可能只是巧合：用户点「巳」、书文「巳」、上下文却是「戊己」）。"""
-    grp = set("".join(MIXED_GROUPS))
+    groups = groups if groups is not None else mixed_sets()
     by: dict = {}
     for x in rows:
         k = (str(x.get("book") or "").lstrip("0"), x.get("u"))
@@ -603,9 +753,86 @@ def mixed_noreading(rows: list[dict], is_owner) -> list[list]:
         if not cf:
             continue
         last = max(cf, key=lambda x: str(x.get("ts")))
-        if len(str(last["value"])) == 1 and last["value"] in grp and not any(dc._extra(x).get("reading") for x in rs):
+        if len(str(last["value"])) == 1 and _in_group(groups, last["value"]) and not any(dc._extra(x).get("reading") for x in rs):
             out.append([b, u, last.get("cell_key"), last["value"]])
     return out
+
+
+USER_NOCHAR_KINDS = {"figure": "认不出", "unrec": "认不出", "not_a_char": "非字", "damaged": "破损", "nochar_ack": "非字"}
+_PLACEHOLDERS = (None, "", "□", "〓", "▣")
+
+
+def user_nochar_cells(rows: list[dict], is_owner, text_of, placeholder: bool = False) -> list[list]:
+    """用户本人最后一条裁定不是字（认不出／非字／破损），书文这格却仍是一个字：[册, u, 格号, 类, 书文字]（MJ／总管 12-28）。
+    最新一条按有效时间取（网站票用 vote_ts）；已 superseded 的行只有「后面有更晚的未标行」才算被取代（和 census 同口径）。
+    书文是 □／〓／▣ 的算一致；格没了的不报。"""
+    from guji_manager.decision_ai_gap import _eff_ts
+    by: dict = {}
+    for x in rows:
+        if x.get("u") is not None and x.get("unit", "cell") == "cell" and is_owner(x):
+            by.setdefault((str(x.get("book") or "").lstrip("0"), x["u"]), []).append(x)
+    out = []
+    for (b, u), rs in sorted(by.items(), key=lambda t: (t[0][0], t[0][1])):
+        live = [x for x in rs if x.get("consumed_ver") != "superseded"]
+        lt = max((_eff_ts(x) for x in live), default="")
+        live += [x for x in rs if x.get("consumed_ver") == "superseded" and _eff_ts(x) > lt]
+        last = max(live, key=_eff_ts)
+        kind = USER_NOCHAR_KINDS.get(last.get("kind"))
+        if not kind:
+            continue
+        t = text_of(b, u)
+        if placeholder:        # 书文是 ▣／〓 这类非 □ 的占位符（GM4 清单口径）：单列，不当「仍是字」
+            if t in ("▣", "〓"):
+                out.append([b, u, last.get("cell_key"), kind, t])
+            continue
+        if t is None or t in _PLACEHOLDERS:
+            continue
+        out.append([b, u, last.get("cell_key"), kind, t, str(last.get("ts"))[:10], str(last.get("submitted_by") or "")[:12]])
+    return out
+
+
+def user_nochar_rows(ws: str, ts: str, root: Path, book_text_url=None, state: Path | None = None) -> list[dict]:
+    """USER_NOCHAR_TEXT_HAS_CHAR_N：用户本人最后一票是「认不出／非字／破损」、书文这格仍是字的格数（存量，不告警）；
+    _NEW_N＝比上次多出的（告警看它）。detail 按类分。"""
+    from guji_manager import land_web as LW
+    from guji_manager.decision_ai_gap import human_tier, _vol_of
+    from guji_manager.decision_consume import Book
+    from guji_manager.decisions_client import DecisionsClient
+    from guji_manager.human_prov import ANON_ALLOW
+    db = LW._d1()
+    bk = Book(ws, ws, db, root, book_text_url)
+    cl = DecisionsClient()
+    rows = pull_human_all(cl, ws, sleep_s=0.3)
+    seq, more = 0, True
+    while more:
+        rs, seq2, more = cl.rows_page(ws, since_seq=seq, level="reader")
+        rows += [x for x in rs if x.get("confirmed")]
+        seq = max(seq, seq2)
+    own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
+
+    def text_of(b, u):
+        v = _vol_of(b, bk.names)
+        c = bk.lookup(v, u) if v else None
+        return None if c is None else c.get("c")
+    cells = user_nochar_cells(rows, own, text_of)
+    ph = user_nochar_cells(rows, own, text_of, placeholder=True)
+    keys = sorted(f"{c[0]}:{c[1]}" for c in cells if c[3] in ("非字", "破损"))     # 告警只看明确裁定（非字／破损）；「认不出」按 CV0 12-24 不算人裁无字，字可以留，只计存量
+    new, base = 0, False
+    if state is not None:
+        pf = Path(state) / f"{ws}.user_nochar_clear.json"
+        base = not pf.exists()
+        if pf.exists():
+            try:
+                new = len(set(keys) - set(json.loads(pf.read_text(encoding="utf-8"))))
+            except ValueError:
+                pass
+        pf.write_text(json.dumps(keys), encoding="utf-8")
+    by_kind = dict(collections.Counter(c[3] for c in cells))
+    R = lambda m, val, d: gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{m}", val, max(len(cells), 1), "all", "count", d)  # noqa: E731
+    return [R("USER_NOCHAR_TEXT_PLACEHOLDER_N", len(ph), {"by_kind": dict(collections.Counter(c[3] for c in ph)), "cells": ph[:200], "note": "用户本人最后一票不是字、书文是 ▣／〓（不是 □）；存量，不告警"}),
+            R("USER_NOCHAR_TEXT_HAS_CHAR_N", len(cells), {"by_kind": by_kind, "cells": cells[:200], "note": "用户本人最后一票不是字、书文仍是字；告警 NEW_N 只看非字／破损，认不出只计存量"}),
+            (R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", new, {}) if not base
+             else R("USER_NOCHAR_TEXT_HAS_CHAR_NEW_N", None, {"baseline": True}) | {"quality": "MISSING"})]
 
 
 def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[dict]:
@@ -621,7 +848,7 @@ def mixed_noreading_rows(ws: str, ts: str, state: Path | None = None) -> list[di
         rows += rs
         seq = max(seq, seq2)
     own = lambda x: human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW  # noqa: E731
-    cells = mixed_noreading(rows, own)
+    cells = mixed_noreading(rows, own, mixed_sets(ws))
     new, base = 0, False             # 比上次多出的格；第一次没有上次格集＝基线，不报 0
     keys = sorted(f"{c[0]}:{c[1]}" for c in cells)
     if state is not None:
@@ -654,8 +881,9 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
     from guji_manager.decision_ai_gap import human_census, human_tier
     from guji_manager.human_prov import ANON_ALLOW
     r = human_census(ws, root=root)
-    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") == "本人"]
+    cells = [(v, g) for v, o in r.get("vols", {}).items() for g in o.get("gaps", []) if g.get("tier") in ("本人", "不明")]     # 来源不明的旧通道人裁同样受保护，分两项数（总管 12-28）
     total = sum(o.get("tier_本人", 0) for o in r.get("vols", {}).values())
+    total_unk = sum(o.get("tier_不明", 0) for o in r.get("vols", {}).values())
     real, skipped = [], collections.Counter()
     known = user_ruling_known(ws)
     later, hrows = {}, collections.defaultdict(list)
@@ -669,15 +897,17 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             if k in want and x.get("kind") != "confirm" and (human_tier({**x, "extra": dc._extra(x)}) == "本人" or x.get("submitted_by") in ANON_ALLOW):
                 later.setdefault(k, []).append(str(x.get("ts")))
     undecided: list = []
+    mixed_groups_ws = mixed_sets(ws)
     for v, g in cells:
         k = (str(v).lstrip("0"), g["u"])
         if str(g["why"]).endswith("pos_mismatch"):
             skipped["pos_mismatch"] += 1
-        elif (str(v).lstrip("0"), str(g["u"])) in known:
-            skipped["已知登记：" + known[(str(v).lstrip("0"), str(g["u"]))]] += 1
+        elif (str(v).lstrip("0"), str(g["u"])) in known or (str(v).lstrip("0"), str(g["u"]), f'{g["human"]}>{g["text"]}') in known:
+            kk = (str(v).lstrip("0"), str(g["u"]))
+            skipped["已知登记：" + known.get(kk, known.get(kk + (f'{g["human"]}>{g["text"]}',), ""))] += 1
         elif cfg and norm_same(cfg, v, g["human"], g["text"]):
             skipped["码位归一同字（夜跑自己用书配置核）"] += 1
-        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"]):
+        elif mixed_undecidable(hrows.get(k, []), g["human"], g["text"], mixed_groups_ws):
             skipped["混用字刻形人裁、没有 reading（判不了，单列）"] += 1
             undecided.append([v, g["u"], g["cell_key"], g["human"], g["text"]])
         elif reading_same(hrows.get(k, []), g["text"]):
@@ -686,14 +916,20 @@ def user_ruling_rows(ws: str, ts: str, root: Path, book_text_url=None, cfg: str 
             skipped["后有用户别种裁定（认不出等）"] += 1
         else:
             real.append((v, g))
-    by = {}
-    for _, g in real:
-        by[g["why"]] = by.get(g["why"], 0) + 1
-    ai = [(v, g) for v, g in real if str(g["why"]).endswith("later_ai")]
-    det = {"by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100], "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
-           "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in real[:200]]}
-    return [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_OVERRIDDEN_N", len(real), max(total, 0), "all", "count", det),
-            gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(total, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]})]
+    def pack(tier: str, tag: str, tot: int) -> list[dict]:
+        rr = [(v, g) for v, g in real if g.get("tier") == tier]
+        by = {}
+        for _, g in rr:
+            by[g["why"]] = by.get(g["why"], 0) + 1
+        ai = [(v, g) for v, g in rr if str(g["why"]).endswith("later_ai")]
+        det = {"tier": tier, "by_why": by, "skipped": dict(skipped), "undecided_mixed": undecided[:100],
+               "norm_rows": len(__import__("guji_manager.charnorm", fromlist=["x"]).codepoints_of(cfg, None)) if cfg else None,
+               "cells": [[v, g["u"], g["cell_key"], g["human"], g["text"], g["why"], g.get("id") or g.get("ev")] for v, g in rr[:200]]}
+        out = [gm._row(ts, f"BOOK.{ws}.ALL.GM3L.{tag}", len(rr), max(tot, 0), "all", "count", det)]
+        if tier == "本人":
+            out.append(gm._row(ts, f"BOOK.{ws}.ALL.GM3L.USER_RULING_AI_OVERRIDE_N", len(ai), max(tot, 0), "all", "count", {"cells": [[v, g["u"], g["cell_key"]] for v, g in ai[:50]]}))
+        return out
+    return pack("本人", "USER_RULING_OVERRIDDEN_N", total) + pack("不明", "USER_RULING_OVERRIDDEN_UNKNOWN_N", total_unk)
 
 
 def carve_for(specs: list[str], ws: str) -> str | None:
@@ -751,6 +987,8 @@ def run(a, client=None) -> int:
     ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     state = Path(a.state_dir)
     state.mkdir(parents=True, exist_ok=True)
+    if a.ws is None:
+        a.ws = auto_ws(Path(getattr(a, "land_root", None) or Path.home() / "land-web")) if getattr(a, "land", False) else list(PENDING_WS)
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rows_out: list[dict] = []
@@ -822,6 +1060,8 @@ def run(a, client=None) -> int:
             try:
                 rows_out += pending_no_reason_rows(ts)
                 rows_out += ai_ow_held_rows(ts)
+                for _ws in PENDING_WS:
+                    rows_out += swap_pending_rows(_ws, ts)
             except BaseException as e:  # noqa: BLE001
                 if isinstance(e, KeyboardInterrupt):
                     raise
@@ -847,10 +1087,13 @@ def run(a, client=None) -> int:
                 rows_out += [json.loads(x) for x in o.read_text(encoding="utf-8").splitlines() if x.strip()]
         except BaseException as e:
             failed["bench"] = f"{type(e).__name__}: {e}"[:300]
+    cvv = cv_version_check()
+    if cvv.get("match") is False:
+        CONFIG_WARN["cv"] = f"装的 open-guji-cv {cvv['installed']} 和 manager 的 CV_PIN {cvv['pin']} 不一致"
     ok = not failed
     status = {"ts": ts, "tag": "FLEET.ALL.ALL.GM3L.RUN_STATUS", "value": 1 if ok else 0, "n": len(a.ws),
               "window": f"day:{la_date(now)}", "unit": "count", "quality": "GOOD" if ok else "BAD", "src": gm.SRC + "+nightly",
-              "detail": {"failed": failed, "warn": CONFIG_WARN, "pulled": pulled, "rows": len(rows_out)}}
+              "detail": {"failed": failed, "warn": CONFIG_WARN, "cv": cvv, "pulled": pulled, "rows": len(rows_out)}}
     path = out_dir / f"{la_date(now)}.jsonl"
     if not ok and path.exists():  # 同一天已有成功的完整文件，别拿失败的覆盖它；失败另存 .failed.jsonl（退出码仍是 1）
         try:
@@ -881,7 +1124,7 @@ def main(argv=None) -> int:
         cp.add_argument("--land-root"); cp.add_argument("--book-text-url"); cp.add_argument("--hold-file")
         return land_child_main(cp.parse_args(argv))
     ap = argparse.ArgumentParser(description="gm3_metrics 每晚入口（只读，增量拉事件，不静默）")
-    ap.add_argument("--ws", nargs="*", default=DEFAULT_WS)
+    ap.add_argument("--ws", nargs="*", default=None, help="缺省＝auto_ws()：固定八本＋朱楓林集＋book-text 已有的在库书（新书自动进）")
     ap.add_argument("--state-dir", required=True, help="本机增量状态目录（每书 .seq／.jsonl）")
     ap.add_argument("--out-dir", required=True, help="输出目录（ai-team 的 domain/GM/GM3/metrics）")
     ap.add_argument("--carve-tsv", action="append", default=[],

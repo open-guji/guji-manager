@@ -29,6 +29,11 @@ from pathlib import Path
 COLS = ["instance", "book", "char", "event", "admitted_at", "key", "bound", "status", "action", "new_instance"]
 
 
+def _bb(bound: str):
+    from ..cell_box_gate import page_bbox
+    return page_bbox(bound.split(":")[0], bound)
+
+
 def _window_rows(db, after: str, before: str, books: set[str] | None):
     q = ("SELECT instance_id, char, provenance, evidence, admitted_at FROM admissions "
          " WHERE admitted_at >= ? AND admitted_at < ? AND " + HUMAN_PROV_SQL.format(col="provenance"))
@@ -174,7 +179,8 @@ def apply(db, rows: list[dict], confirmed_by: str, undo_path: str | Path, cache=
                 _b, pg, col, slot = r["bound"].split(":")
                 sn = slot[:-1] if slot[-1] in "ab" else slot
                 ok = db.admit_instance(r["new_instance"], snap["char"], new_png, provenance=snap["provenance"],
-                                       shape=snap["char"], evidence=ev, page=pg, col=int(col), idx=int(sn))
+                                       shape=snap["char"], evidence=ev, page=pg, col=int(col), idx=int(sn),
+                                       bbox=_bb(r["bound"]))
                 res["rebound" if ok else "rebind_exists"] += 1
     db.conn.commit()
     if elog is not None and evicted:

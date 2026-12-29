@@ -1,0 +1,6 @@
+{
+ "min_cv": null,
+ "min_manager": "0.8.208",
+ "说明": "min_cv：含 gm3/exclusion-lift 的 cv 版本（合并发版后填）；min_manager：gm3-fill-pending-jiazhu 随发的 manager 版本（发版时核对改）；same_code：{对拍记录里的版本或 cv 提交号: 现行版本}，只有核过两边代码相同（如 git diff 为空）才可写，否则重跑对拍",
+ "same_code": {}
+}

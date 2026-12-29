@@ -932,3 +932,18 @@ def test_sync_workspace_holds_only_u_mismatch_cells_when_vol_passes(tmp_path, mo
 def test_uid_paths_only_for_open_vols_empty(tmp_path):
     from guji_manager import cli_settle as C
     assert C.uid_paths_for_open_vols(tmp_path) == []          # 没有开着卡的册＝一个账文件也不拉
+
+
+def test_ask_card_only_human_after_opening_closes_it():
+    """总管 12-28：请选定卡本来就是问用户的，开卡后的 AI 级、种子级裁定不藏不关；人裁／读者票照关。"""
+    it = _ask("k1", 9, "1:1:1", "2026-12-26T00:00:00Z", src="pipeline")
+    after = lambda i, **k: dict(_ev(i, 9, "5:1:1:1", "2026-12-27T00:00:00Z"), **k)
+    st = {}
+    assert S.plan([it], [after("ai", lv="ai")], stats=st) == [] and st["ask_kept"] == 1
+    assert S.plan([it], [after("seed", lv="human", src=S.SEED_SOURCE)]) == []
+    assert [o["event"]["id"] for o in S.plan([it], [after("h", lv="human")])] == ["h"]
+    # 人的票比更晚的 AI 优先
+    later_ai = dict(_ev("ai2", 9, "5:1:1:1", "2026-12-28T00:00:00Z"), lv="ai")
+    assert [o["event"]["id"] for o in S.plan([it], [after("h", lv="reader"), later_ai])] == ["h"]
+    assert S.asks_user(it) and not S.asks_user({"src": "", "doc": {}}) and S.asks_user({"src": "human:x", "doc": {}})
+    assert not S.asks_user({"src": "script:lib_text_check", "doc": {}})

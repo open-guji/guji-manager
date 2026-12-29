@@ -83,17 +83,30 @@ def parse_ref(v) -> tuple[str, int]:
 
 def config_refs(data: Path | str) -> list[tuple[str, int]]:
     """数据目录里 ``config/book_defaults.yaml`` 的 ``groups.config``；没写返回空。"""
-    import yaml
-    f = Path(data) / "config" / "book_defaults.yaml"
-    try:
-        d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError, yaml.YAMLError):
-        return []
-    g = d.get("groups") if isinstance(d, dict) else None
-    if not isinstance(g, dict) or g.get("config") in (None, ""):
-        return []
-    return [parse_ref(g["config"])]
+    v = _groups(data).get("config")
+    return [] if v in (None, "") else [parse_ref(v)]
 
 
 def version_file(root: Path | str, n: int) -> Path:
     return Path(root) / GROUP_DIR / f"v{n}.yaml"
+
+
+def _groups(data: Path | str) -> dict:
+    import yaml
+    try:
+        d = yaml.safe_load((Path(data) / "config" / "book_defaults.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    g = d.get("groups") if isinstance(d, dict) else None
+    return g if isinstance(g, dict) else {}
+
+
+def model_refs(data: Path | str) -> list[tuple[str, int]]:
+    """``groups.model`` 里点了名的组共用模型 ``<组>@<版>``（cv ``book_config.group_model_refs``，12-28）；不带版本的只是登记，不列。"""
+    v = _groups(data).get("model") or []
+    return [parse_ref(x) for x in ([v] if isinstance(v, str) else v) if "@" in str(x)]
+
+
+def models_dir(root: Path | str, n: int) -> Path:
+    """组共用模型一套的根；下面照数据目录摆 ``config/groups/…``。与组配置同在 ``GROUP_DIR`` 下，一起拉、同样只增不改。"""
+    return Path(root) / GROUP_DIR / "models" / f"v{n}"

@@ -26,6 +26,7 @@ from . import recipe as _recipe_mod
 from . import ledger as L
 from . import level as _level
 from .model import PlannedJob
+from .. import waive as _waive
 
 
 _V01_CACHE: dict[str, dict[str, str]] = {}
@@ -46,8 +47,8 @@ def released_v01(ws: str, vol: str) -> str | None:
     """已出 v0.1 的册自动重算一律跳过并记原因（用户 11-25、11-30「出过 v0.1 的册不重跑」；CV0、QTW 12-22 确认适用所有书）。
 
     以 book-text main 现行 ``index.json`` 里这一册的 ``text_version`` ≥ 0.1.0 为准，不靠名单。只拦自动重算；用户批准的重跑照旧手动交单。
-    读不到 book-text 时**抛 ``BookTextUnreadable``**：这趟不建单、不动游标，等下趟再试（读不到就放行等于已出 v0.1 的册又被自动重跑，用户不许）。``GUJI_RECOMPUTE_SKIP_V01=0`` 关。"""
-    if os.environ.get("GUJI_RECOMPUTE_SKIP_V01", "1") == "0":
+    读不到 book-text 时**抛 ``BookTextUnreadable``**：这趟不建单、不动游标，等下趟再试（读不到就放行等于已出 v0.1 的册又被自动重跑，用户不许）。恒开（关闭口 12-28 删）。"""
+    if not _waive.refuse_off("GUJI_RECOMPUTE_SKIP_V01", off=("0",)):
         return None
     if ws not in _V01_CACHE:
         vers: dict[str, str] = {}

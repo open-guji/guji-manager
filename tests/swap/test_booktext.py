@@ -1771,10 +1771,12 @@ def test_merge_chars_blank_not_filled_by_unbacked_ai_char():
 def test_pack_dir_of_honors_products_env_and_ws(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     (ws / "products" / "14" / "char_decide").mkdir(parents=True)
+    (ws / "products" / "14" / "char_decide" / "p1.json").write_text("{}")      # decide_pages 看页文件，空目录不算有包
     monkeypatch.delenv("GUJI_PRODUCTS_DIR", raising=False)
     assert bt.pack_dir_of(ws, "14") == ws / "products" / "14"
     other = tmp_path / "packs"
     (other / "014" / "char_decide").mkdir(parents=True)
+    (other / "014" / "char_decide" / "p1.json").write_text("{}")
     monkeypatch.setenv("GUJI_PRODUCTS_DIR", str(other))
     assert bt.pack_dir_of(ws, "014") == other / "014"          # 设了 GUJI_PRODUCTS_DIR 的机器上不再漏看
     assert bt.pack_dir_of(tmp_path / "none", "99") is None

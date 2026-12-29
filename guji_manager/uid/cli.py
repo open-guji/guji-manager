@@ -72,11 +72,38 @@ def _no_label_hint(book) -> str:
             f"包已标 main：加 --products <main 包根> --label <main 标签>；只是本机试跑：别推库（或设 GUJI_NO_UID_ADVANCE=1）。")
 
 
+def _open_split_cards(r: dict, a) -> None:
+    """拆半裁定不符：把「裁定退回待审」落成真卡——两半各开一张复审卡（候选＝原裁定字），在本册待审清单里可见；失败点名、不静默。"""
+    import tempfile
+    from pathlib import Path as _P
+    from ..land_web import reopen_cards
+    from .archive import ws_id
+    ws = ws_id()
+    cells = [(a.book, c) for x in r["split_ruling_unmatched"] for c in x["halves"]]
+    cands = {(a.book, c): x["ruling"] for x in r["split_ruling_unmatched"] for c in x["halves"]}
+    with tempfile.TemporaryDirectory(prefix="split-cards-") as td:
+        try:
+            res = reopen_cards(ws, ws, cells, _P(td), note="夹注拆半后旧号的裁定字与两半都对不上：旧号已作废，请看图定这两半各是什么字（原裁定字作候选）",
+                               src="script:advance-split", cands=cands)
+        except Exception as e:  # noqa: BLE001
+            print(f"✗ {r['book']}：拆半裁定不符开卡失败（{e}）；这些格没有待审卡，要手开：{cells[:8]}", file=sys.stderr)
+            return
+    bad = [x for x in res if not x.get("ok")]
+    print(f"ⓘ {r['book']}：拆半裁定不符开卡 {sum(1 for x in res if x.get('ok'))}/{len(cells)} 张" + (f"；失败 {bad[:5]}" if bad else ""), file=sys.stderr)
+
+
 def cmd_advance(a) -> None:
     from . import advance
     _ws(a)
     bt = "auto"
     if a.no_book_text:
+        from .booktext import BookTextUnreadable, load_raw_or_absent
+        try:
+            _raw, _absent = load_raw_or_absent(a.book, None, None)
+        except BookTextUnreadable as e:
+            sys.exit(f"✗ {a.book}：{e}；读不到 book-text 就不能只看账发号")
+        if not _absent:
+            sys.exit(f"✗ {a.book} 在 book-text（main／dev）里有这册书文：不许 --no-book-text 只看账发号（会发出书文已用过的号，如史記 08–14 表格格）。去掉这个参数")
         bt = None
     elif a.book_text:
         from . import booktext
@@ -120,6 +147,14 @@ def cmd_advance(a) -> None:
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
+    for x in r.get("restore_blocked") or []:
+        print(f"⚠ {r['book']} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
+    if r.get("mass_new_pages"):
+        print(f"⚠ {r['book']} 这些页整页大批发了新号（可能是退回到已被 compact 掉的旧切分，认不出）：" + "；".join(f"第 {x['page']} 页 {x['new']}/{x['cells']} 格" for x in r["mass_new_pages"][:20]) + "。书文已有号的话先核，别直接推", file=sys.stderr)
+    if r.get("compacted_unknown_pages"):
+        print(f"⚠ {r['book']}：账压缩过，第 {r['compacted_unknown_pages'][:20]} 页发了新号、认不出是不是退回旧切分；要查用 guji uid restore 取归档", file=sys.stderr)
+    if r.get("restored_pages"):
+        print(f"ⓘ {r['book']} 退回旧切分，已照当初的格号→u 还原（没发新号）：第 {r['restored_pages'][:20]} 页", file=sys.stderr)
     _mc = r.get("merge_check") or {}
     if any(str(v).startswith("没比") for v in _mc.values()):
         print(f"⚠ {r['book']} 并号闸有项没比（不是通过）：{_mc}", file=sys.stderr)
@@ -134,10 +169,16 @@ def cmd_advance(a) -> None:
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
               "这些页上带 u 的裁定只能按旧格号找；正式入账要 --shift 平移表或 --shift-revs <旧rev[:新rev]>；这不算成功，退出码 3（执行机 runner 认得它：记 partial、不挡本单）", file=sys.stderr)
-        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
+        tail = f"；还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}" if r.get("restore_blocked") else ""
+        print(f"✗ 退出码 3：已入账，跳过平移页 {sorted(int(p) for p in r['shift_suspect'])}{tail}", file=sys.stderr)   # 最后一行，页号完整（执行机 runner 认它）
         sys.exit(3)
+    if r.get("split_ruling_unmatched"):
+        print(f"⚠ {r['book']}：夹注拆半、旧号裁定字与两半都对不上 {len(r['split_ruling_unmatched'])} 处（两半发新号、旧号 gone）："
+              + "；".join(f"第{x['page']}页 u{x['u']}「{x['ruling']}」→{x['halves']}" for x in r["split_ruling_unmatched"][:8]), file=sys.stderr)
+        if not a.dry_run:
+            _open_split_cards(r, a)
     if r.get("no_manifest_pages"):
-        print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物或设 GUJI_UID_NO_MANIFEST_WHY=<理由>）", file=sys.stderr)
+        print(f"⚠ {r['book']}：第 {r['no_manifest_pages'][:12]} 页的 cell_shrink 没有 manifest 上游记录（干跑只报；真推会拒，要补齐产物）", file=sys.stderr)
     if r.get("gone_with_text"):
         print(f"⚠ {r['book']}：退役 u 里有 {len(r['gone_with_text'])} 个在书文里挂着字（干跑只报；真推会拒，要 GUJI_UID_GONE_LIST 逐格写理由）："
               + "、".join(f"u{u}(第{pg}页「{c}」)" for u, pg, c in r["gone_with_text"][:12]), file=sys.stderr)
@@ -146,6 +187,9 @@ def cmd_advance(a) -> None:
     if h and h["gone"]:
         print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
               "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
+    if r.get("restore_blocked"):       # 有页没入账就不能报成功（CV0 12-28）；放最后，页号完整（执行机 runner 认它）
+        print(f"✗ 退出码 3：其余页照办，还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}", file=sys.stderr)
+        sys.exit(3)
 
 
 def cmd_rewrite(a) -> None:
@@ -195,9 +239,13 @@ def cmd_remap_page(a) -> None:
     led = Ledger.load(a.book)
     if not led.exists:
         sys.exit(f"✗ {a.book} 没有字格身份账")
-    r = booktext.load_raw(a.book, repo=a.book_text)
-    if r is None:
-        sys.exit("✗ 找不到 book-text char.json（--book-text 给仓目录）")
+    try:
+        r, _absent = booktext.load_raw_or_absent(a.book, repo=a.book_text)
+    except booktext.BookTextUnreadable as e:
+        sys.exit(f"✗ {e}（读不到或查不清书文有没有这册：停下，不当没有）")
+    if r is None:          # main、dev 都确认没有这册书文（没出过书文）：按空书文跑，新号只看账（12-28，WYG 汉书 41）
+        print(f"ⓘ {a.book}：book-text（main、dev）确认没有这册书文，按没有书文跑（新号取账的最大值之上）", file=sys.stderr)
+        r = ({"pages": [], "u_max": 0, "u_retired": []}, None, "(没有书文)")
     sheet = _rm.parse_sheet(Path(a.list).read_text(encoding="utf-8"))
     pack_chars = None
     if a.products:
@@ -268,11 +316,12 @@ def cmd_clean_alias(a) -> None:
 
 
 def _pack_chars(root: Path, book: str, page: int) -> dict:
-    """包里这页每格的字：{页:列:格 → 字}，读 <root>/<册>/char_decide/pNNNN.json。"""
+    """包里这页每格的字：{页:列:格 → 字}，读包里这页的定字产物（新旧目录名都认）。"""
     for d in (root / book, root / book.lstrip("0"), root):
-        f = d / "char_decide" / f"p{page:04d}.json"
+        from ..products_io import decide_page_dir, layer as _layer
+        f = decide_page_dir(d, None, f"p{page:04d}") / f"p{page:04d}.json"      # 新旧目录名都认
         if f.exists():
-            j = json.loads(f.read_text(encoding="utf-8"))["char_decide"]
+            j = _layer(json.loads(f.read_text(encoding="utf-8")))
             return {ch["id"].split(":", 1)[1]: ch.get("char") for col in j["columns"] for ch in col.get("chars", [])}
     sys.exit(f"✗ 包里没有第 {page} 页的 char_decide（--products 给产物根）")
 
@@ -358,9 +407,12 @@ def cmd_align_page(a) -> None:
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
-    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, bt_boxes=bt_boxes or None, by=a.by or "GM2")
+    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
+                  issue_floor=booktext.with_remote(a.book, booktext.from_char(*r)).floor())
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
+    for x, u, f, k in pl.get("card_ok") or []:
+        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
     for x in pl["probs"]:
         print(f"⚠ 拒绝：{x}", file=sys.stderr)
     if a.out:
@@ -432,6 +484,14 @@ def _alias_replacements(led, page: int, pl: dict) -> list[dict]:
         h = hashlib.sha256(json.dumps([for_sha, keep, view, "alias"], ensure_ascii=False).encode()).hexdigest()[:12]
         n["id"] = f"uid-{led.book}-p{int(page):04d}-{h}-{view}"
         out.append(n)
+    return out
+
+
+def _card_cells(cards: list) -> dict[int, list[str]]:
+    """开着的卡按 u 归组 → {u: [卡格…]}。"""
+    out: dict[int, list[str]] = {}
+    for _, u, cell, _ in cards:
+        out.setdefault(int(u), []).append(str(cell or ""))
     return out
 
 
@@ -687,7 +747,7 @@ def cmd_adopt(a) -> None:
 
 
 def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | None = None,
-                why: str = "", by: str | None = None) -> tuple[dict | None, list[str]]:
+                why: str = "", by: str | None = None, unmerge: bool = False, bt_u2a: dict | None = None) -> tuple[dict | None, list[str]]:
     """复活：已作废（gone）的 u 回到 ``cell``（新切分漏切了这格，看图确认后人工补回）。抄这一页现行最后一行
     （cells_sha 不变，cv 照旧按它找行），map 里插入这格（按读序），lineage 记 ``{u, revived: true}``；
     ``retired()`` 遇 revived 把它从作废号里拿掉。→ (账行或 None, 问题)。"""
@@ -705,8 +765,16 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
         probs.append(f"u{u} 账里没发过")
     elif u not in ret:
         probs.append(f"u{u} 没记作废")
-    elif "into" in ret[u]:
+    elif "into" in ret[u] and not unmerge:
         probs.append(f"u{u} 已并入 u{ret[u]['into']}，要先确认不是同一格；复活只收 gone 的")
+    elif unmerge:
+        # 撤并入（12-28 脉经 3、5 册：并入的号书文还在用）：只收 into 的号，且书文里这个号正挂在这一格，写明点名
+        if not (why or "").strip():
+            probs.append("--unmerge 要写 --why（出处）")
+        if "into" not in ret[u]:
+            probs.append(f"u{u} 不是并入的号（--unmerge 只收并入的）")
+        if bt_u2a is None or bt_u2a.get(int(u)) != (cell[len(led.book) + 1:] if cell.startswith(led.book + ":") else cell):
+            probs.append(f"u{u} 书文里不在 {cell}（书文是 {None if bt_u2a is None else bt_u2a.get(int(u))}），--unmerge 只收书文仍在用的号")
     if full in cur:
         probs.append(f"{full} 现行已有 u{cur[full]}")
     last = led.page(page)
@@ -720,17 +788,71 @@ def revive_line(led, u: int, cell: str, *, box: list | None = None, char: str | 
         return (int(x["col"]), int(x["slot"]), x["sub"])
     umap = dict(sorted({**last["map"], full: int(u)}.items(), key=lambda kv: key(kv[0])))
     boxes = dict(last.get("boxes") or {})
+    if unmerge and not box:      # 保留旧格号和框：取账里这个号最后一次在这一格时记的框
+        for d in reversed(led.lines):
+            if d.get("map") and int(d["map"].get(full, -1)) == int(u) and (d.get("boxes") or {}).get(full):
+                box = list(d["boxes"][full]); break
+        if not box:
+            return None, [f"{full} 账里找不到 u{u} 的旧框，--box 要自己给"]
     if box:
         boxes[full] = list(box)
     chars = dict(last.get("chars") or {})
     if char:
         chars[full] = char
     d = make_line(led.book, page, last.get("cells_sha"), umap, boxes=boxes or None, chars=chars or None,
-                  lineage=[{"u": int(u), "revived": True, "cell": full}], src="revive", by=by,
+                  lineage=[{"u": int(u), "revived": True, "cell": full, **({"unmerged_from": int(ret[u]["into"])} if unmerge else {})}], src="revive", by=by,
                   via={"revive": 1, "from": last["id"]})
     if why:
         d["why"] = why
     return d, []
+
+
+def cmd_rollback_restore(a) -> None:
+    """补退回旧切分时被重发新号的页：按当初那一行的「格号→u」还原（缺省干跑；--write 追加账行，推库另跑）。"""
+    from . import _RULINGS_STATUS, _open_card_us, _rulings_by_u, _touched_since, booktext, repair_rollback
+    from .ledger import Ledger, verify
+    _ws(a)
+    led = Ledger.load(a.book)
+    if not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账")
+    r = booktext.load_raw(a.book, repo=a.book_text)
+    if r is None:
+        sys.exit("✗ 找不到 book-text char.json（--book-text 给 dev 检出的仓目录）")
+    bt = booktext.from_char(*r)
+    ruled = _rulings_by_u(a.book)
+    if a.write and not _RULINGS_STATUS.get(a.book, "").startswith("已比"):
+        sys.exit(f"✗ 读不到中心库裁定（{_RULINGS_STATUS.get(a.book)}），不写")
+    before = set(verify(led))
+    pages = _pages(a.pages) or sorted({int(d["page"]) for d in led.lines if int(d.get("page") or 0) > 0})
+    new: list[dict] = []
+    fixed: dict[int, int] = {}
+    blocked: dict[int, list[str]] = {}
+    for pg in pages:
+        old = dict((led.page(pg) or {}).get("map") or {})
+        lines, why = repair_rollback(led, pg, bt, ruled, _open_card_us, _touched_since)
+        if why:
+            blocked[pg] = why
+        if not lines:
+            continue
+        diff = [(k, old.get(k), u) for k, u in lines[0]["map"].items() if old.get(k) != u]
+        fixed[pg] = len(diff)
+        print(f"第 {pg} 页还原 {len(diff)} 格（现号→原号）：" + "、".join(f"{k.split(':', 1)[1]} {x}→{y}" for k, x, y in diff[:8])
+              + ("…" if len(diff) > 8 else ""))
+        new += lines
+        led.lines += lines
+    for pg, why in sorted(blocked.items()):
+        print(f"⚠ 第 {pg} 页没动：" + "；".join(why))
+    bad = [e for e in verify(led) if e not in before]
+    print(json.dumps({"册": a.book, "可还原页": len(fixed), "格": sum(fixed.values()), "挡住页": sorted(blocked), "verify新问题": bad[:5]}, ensure_ascii=False))
+    if bad:
+        sys.exit("✗ 还原后账核不过，没写")
+    if not a.write:
+        print("（干跑；加 --write 真写）")
+        return
+    if new:
+        led.lines = led.lines[:len(led.lines) - len(new)]
+        led.append(new)
+        print(f"已写 {len(new)} 行；推库另跑 guji db push --only feedback/uid/{a.book}.jsonl")
 
 
 def cmd_retire_plan(a) -> None:
@@ -896,7 +1018,12 @@ def cmd_revive(a) -> None:
         _BT.check_revive(led.book, [u], _bt0, absent=_bt0 is None)
     except (_BT.ReviveInRetired, _BT.BookTextUnreadable) as e:
         sys.exit(f"✗ {e}")
-    d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why)
+    u2a = None
+    if getattr(a, "unmerge", False):
+        u2a = dict(_bt0.u2a) if _bt0 is not None else None
+        if not (a.why or "").strip():
+            sys.exit("✗ --unmerge 要写 --why（出处）")
+    d, probs = revive_line(led, u, cell, box=box, char=a.char, why=a.why, unmerge=getattr(a, "unmerge", False), bt_u2a=u2a)
     for p in probs:
         print(f"⚠ {p}", file=sys.stderr)
     if d is None:
@@ -1308,6 +1435,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--box", default=None, help="这格的框 x,y,w,h（cord 空间，可取旧 cord）")
     q.add_argument("--char", default=None, help="这格的字（记进账行 chars，字序列兜底用）")
     q.add_argument("--why", default="", help="说明（看图确认等），记进账行")
+    q.add_argument("--unmerge", action="store_true", help="撤并入：把并入别号、但书文仍在用的号放回旧格（只收 into 的号、书文里正挂在这一格；框取账里旧框）")
     q.add_argument("--book-text", default=None, metavar="仓", help="book-text 仓目录（核复活的号不在 u_retired 里；缺省按册配置找）")
     q.add_argument("--write", action="store_true", help="真写（追加该页一行）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
@@ -1327,6 +1455,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--why", default="", help="看图依据、放行人（--write 时必给）")
     q.add_argument("--central-checked", action="store_true", help="这些号在中心库 text_decision／pending_live 里按（册,u）查过没有挂着的（本命令只读本机文件，读不到中心库）")
     q.add_argument("--write", action="store_true")
+    q.add_argument("-w", "--workspace", default=None)
+
+    q = s.add_parser("rollback-restore", help="退回旧切分被重发新号的页，按当初那行还原号（缺省干跑；还原不了的页报原因、不动）")
+    q.add_argument("book", help="cv 册")
+    q.add_argument("--pages", default=None, help="只看这些页（如 77,126-128）；缺省全册")
+    q.add_argument("--book-text", required=True, metavar="仓", help="book-text 仓目录（dev 检出）")
+    q.add_argument("--write", action="store_true", help="追加账行；推库另跑")
     q.add_argument("-w", "--workspace", default=None)
 
     q = s.add_parser("set-umax", help="把账 u_max 抬到 N（册级行，只增不改；book-text 已发的号高过账 u_max 时用，缺省只报）")
@@ -2175,6 +2310,13 @@ def cmd_sync(a) -> None:
              reconfirm=a.reconfirm, allow_retire=a.allow_retire, retire_list=getattr(a, 'retire_list', None),
              allow_non_main=getattr(a, "allow_non_main", False))
     _print(r)
+    held = sorted(x["page"] for x in r.get("restore_blocked") or [])
+    if held:
+        for x in r["restore_blocked"]:
+            print(f"⚠ {a.book} 第 {x['page']} 页退回旧切分，照当初号还原被挡、整页没入账：" + "；".join(x["why"]) + "（书线定怎么处理）", file=sys.stderr)
+        print(f"✗ 还原被挡页 {held}", file=sys.stderr)          # 最后一行：执行机失败原因里带上，自检认它停交
+    if r["status"] == "blocked_restore":
+        sys.exit(3)
     if r["status"] in ("pull_failed", "push_failed", "blocked_retire", "blocked_non_main", "blocked_main_unreadable"):
         sys.exit(1)
 
@@ -2186,7 +2328,7 @@ def cmd_audit(a) -> None:
 
 
 def cmd(a) -> None:
-    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "scan-revived": cmd_scan_revived, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
+    {"sync": cmd_sync, "audit": cmd_audit, "stamp": cmd_stamp, "items-u": cmd_items_u, "retire-into": cmd_retire_into, "adopt-book-text": cmd_adopt, "rewrite-from-book-text": cmd_rewrite, "remap-page": cmd_remap_page, "align-page": cmd_align_page, "retarget-into": cmd_retarget_into, "clean-alias": cmd_clean_alias, "revive": cmd_revive, "rebind": cmd_rebind, "set-umax": cmd_set_umax, "rollback-restore": cmd_rollback_restore, "retire-pages": cmd_retire_pages, "retire-plan": cmd_retire_plan, "dedup-ids": cmd_dedup_ids, "normalize": cmd_normalize, "compact": cmd_compact, "archive": cmd_archive, "archive-ready": lambda a: __import__("guji_manager.uid.archive_ready", fromlist=["cmd"]).cmd(a), "restore": cmd_restore, "check-u": cmd_check_u, "check-vol": cmd_check_vol, "nochar-list": cmd_nochar_list, "scan-revived": cmd_scan_revived, "check-u-report": cmd_checku_report, "anchor-fill": cmd_anchor_fill, "anchor-shift": cmd_anchor_shift, "rehome-pins": cmd_rehome_pins, "tidy-recheck": cmd_tidy_recheck, "advance": cmd_advance, "init": cmd_init, "show": cmd_show, "verify": cmd_verify, "table": cmd_table,
      "migrate-plan": cmd_migrate_plan, "web-backfill": cmd_web_backfill}[a.uid_cmd](a)
 
 

@@ -32,6 +32,8 @@ class BookTextState:
     cells: dict[int, list[tuple[int, tuple | None, str | None]]] = field(default_factory=dict)
     #: 从 GitHub 取（本机没有仓）时，dev 分支这一章的发号下限；dev 上已发的号 main 里还没有，只看 main 会发出同一个号
     dev_floor: int = 0
+    #: u → 书文里的格号（页:列:格，不含册号）；同一 u 书文里只有一格才收
+    u2a: dict[int, str] = field(default_factory=dict)
 
     def floor(self) -> int:
         top = max((u for cs in self.cells.values() for u, _, _ in cs), default=0)
@@ -75,7 +77,7 @@ class GoneWithText(ReviveInRetired):
 
 
 def gone_with_text(book: str, gone, bt: "BookTextState | None", *, listed: dict[int, str] | None = None) -> list[tuple[int, int, str]]:
-    """要退役的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
+    """要退役（gone 或并入 into，12-28 起）的 u 里，书文 char 里还挂着字（非空、非占位）的：[(u, 页, 字)]，扣掉放行清单里写了理由的。"""
     if bt is None:
         return []
     have = {u: (pg, c) for pg, cs in bt.cells.items() for u, _b, c in cs if c and c not in ("□", "〓", "▣", "？")}
@@ -123,6 +125,7 @@ def from_char(char: dict, cord: dict | None, path: str = "") -> BookTextState:
             for x in col.get("cells") or []:
                 if isinstance(x.get("u"), int):
                     out.append((x["u"], xywh_to_box(box_of.get(x["a"])), x.get("c")))
+                    st.u2a[x["u"]] = x["a"] if x["u"] not in st.u2a else ""
         st.cells[int(pg["page"])] = out
     return st
 
@@ -255,6 +258,24 @@ def load_raw(book: str, ws: str | None = None, repo: str | None = None,
                                  "确认这册没出过书文才可以 --no-book-text") from e
 
 
+def load_raw_or_absent(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default"):
+    """``load_raw``，但本机没有时再去 GitHub（main、dev）确认：返回 ``(raw, absent)``。
+    raw 有＝读到了；raw None 且 absent=True＝main、dev 都确认没有这册书文（404）；读不到／查不清抛 BookTextUnreadable（照旧停）。
+    给了 ``repo``（本机仓）却没有这章时，不能只凭本机说没有：还要问远程。"""
+    r = load_raw(book, ws, repo, edition)
+    if r is not None:
+        return r, False
+    from ..online_lists import ident
+    try:
+        bid, ch = ident(book, ws or os.environ.get("GUJI_WORKSPACE"))
+    except Exception as e:  # noqa: BLE001
+        raise BookTextUnreadable(f"{book}：查不到书／章标识（{type(e).__name__}：{e}），没法确认书文有没有") from e
+    if not (bid and ch):
+        raise BookTextUnreadable(f"{book}：册配置里没有书／章标识，没法确认书文有没有")
+    r2 = _remote(bid, ch, edition)          # 网络错误抛 BookTextUnreadable；main、dev 都 404 才返回 None
+    return (r2, False) if r2 is not None else (None, True)
+
+
 def load(book: str, ws: str | None = None, repo: str | None = None, edition: str = "default") -> BookTextState | None:
     """按册配置找到 book-text 的 char＋cord；找不到返回 None。
 
@@ -263,6 +284,33 @@ def load(book: str, ws: str | None = None, repo: str | None = None, edition: str
     这样标 main 的机器不用另配 book-text（主线程 11-25）。"""
     r = load_raw(book, ws, repo, edition)
     return from_char(*r) if r else None
+
+
+def remote_state(book: str, ws: str | None = None, edition: str = "default") -> BookTextState | None:
+    """GitHub 上 main、dev 的这章书文；两边都没有、或册配置里没有书／章标识返回 None；取不到抛 ``BookTextUnreadable``。"""
+    from ..online_lists import ident
+    try:
+        bid, ch = ident(book, ws or os.environ.get("GUJI_WORKSPACE"))
+    except Exception:  # noqa: BLE001 —— 没有册配置：查不了远程，沿用只看本机
+        return None
+    if not (bid and ch):
+        return None
+    r = _remote(bid, ch, edition)
+    return from_char(*r) if r else None
+
+
+def with_remote(book: str, bt: "BookTextState | None") -> "BookTextState | None":
+    """发号前对齐远程。本机仓只是当前检出的那一份，可能缺这章、落后、没有 dev 上新发的号（史記表格格的号只在书文里，
+    账上没有，12-28）：本机没读到就用远程的；读到本机的，发号下限再并上远程 main、dev。"""
+    if bt is not None and (not bt.path or bt.path.startswith("http")):
+        return bt                                    # 本来就是远程取的（已含 dev），或调用方自己拼的
+    r = remote_state(book)
+    if r is None:
+        return bt
+    if bt is None:
+        return r
+    bt.dev_floor = max(bt.dev_floor, r.floor())
+    return bt
 
 
 def issue_floor(led, bt: "BookTextState | None") -> int:

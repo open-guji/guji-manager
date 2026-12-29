@@ -77,6 +77,37 @@ def test_pull_requires_group_copy(tmp_path, monkeypatch):
     assert workcopy.refresh_group_configs(None, wsd) == {"group-wyg": 7}
 
 
+def test_pull_named_group_models(tmp_path, monkeypatch):
+    """``groups.model`` 点了名的组共用模型：可与配置组不同名，库里没那一套就报错；不带版本的只是登记，不拉。"""
+    wsd = tmp_path / "ws"
+    wsd.mkdir()
+    (wsd / ".central.json").write_text('{"ws": "988g3f0wsu", "branch": "main"}', encoding="utf-8")
+    data = workcopy.data_dir(wsd)
+    pulled = []
+    monkeypatch.setattr(workcopy, "readonly_copy", lambda _s, ws, *a, **k: (pulled.append(ws) or 7, True))
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"model": ["ink"]}})
+    assert workcopy.refresh_group_configs(None, wsd) == {} and not pulled
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"model": ["demo@2"]}})
+    with pytest.raises(SystemExit, match="没有这一套"):
+        workcopy.refresh_group_configs(None, wsd)
+    gc.models_dir(workcopy.borrowed_root("group-demo", "main"), 2).mkdir(parents=True)
+    assert workcopy.refresh_group_configs(None, wsd) == {"group-demo": 7}
+
+
+def test_build_models_versions_and_refuses_book_files(tmp_path):
+    ws, src = gc.workdir("wenyuange"), tmp_path / "book"
+    rel = "config/groups/l2model/jys.json"
+    for r in (rel, "config/groups/book_prompt.json"):
+        (src / r).parent.mkdir(parents=True, exist_ok=True)
+        (src / r).write_bytes(b'{"x":1}')
+    d = gc.build_models("wenyuange", src, ws, [rel])
+    assert d.name == "v1" and (d / rel).read_bytes() == b'{"x":1}'
+    assert gc.build_models("wenyuange", src, ws, [rel]).name == "v2"
+    for bad in ("config/groups/book_prompt.json", "config/groups/l2model/../x.json", "config/groups/l2model/none.json"):
+        with pytest.raises(SystemExit):
+            gc.build_models("wenyuange", src, ws, [bad])
+
+
 def test_renamed_group_warns_on_pull_and_refuses_publish(tmp_path, monkeypatch, capsys):
     """组改名（2026-11-29）：书引旧名 wyg@1 照样拉，只警告改名；publish 旧名直接拒；新名不警告。"""
     assert gc.rename_warning("wyg", 1) and "wenyuange@1" in gc.rename_warning("wyg", 1)

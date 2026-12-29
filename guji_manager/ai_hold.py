@@ -85,7 +85,11 @@ def jiazhu_ai_paused() -> bool:
     return True
 
 
-from .jiazhu_batch_list import LIST_FILE as _JB      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
+from .jiazhu_batch_list import (      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
+    LIST_FILE as _JB,
+    RECHECK_BATCH_LIST_FILE as _RB,
+    RECHECK_ORIGIN_LIST_FILE as _RO,
+)
 
 
 def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
@@ -146,6 +150,19 @@ def jiazhu_batch_open(batch) -> bool:
     return batch_listed(batch, _JB)
 
 
+def recheck_batch_listed(batch) -> bool:
+    """复审格 AI 放行批次名单（``复审AI放行批.txt``，精确匹配，剥离 ``~`` 分片后缀；读不到＝不在名单）。
+    U2 方案 B：对于 ``a/b`` 夹注半格，本名单不绕过 ``jiazhu_batch_open`` / ``夹注格AI暂停.txt``。"""
+    from .jiazhu_batch_list import recheck_batch_listed as _rbl
+    return _rbl(batch, _RB)
+
+
+def recheck_origin_allowed(origin) -> bool:
+    """复审格 AI 放行原因名单（``复审AI放行原因.txt``，精确匹配 ``^[a-z0-9_]{1,64}$``；读不到＝不放行）。"""
+    from .jiazhu_batch_list import recheck_origin_allowed as _roa
+    return _roa(origin, _RO)
+
+
 def is_jiazhu_key(key) -> bool:
     import re
     return bool(re.search(r"[ab]$", str(key or "")))
@@ -179,6 +196,65 @@ def ai_no_land_us(ws: str, vol: str) -> set[int]:
                 out.add(int(c[4]))
     except OSError:
         pass
+    return out
+
+
+def ai_no_land_missing_u(ws: str, vol: str) -> list[tuple]:
+    """``AI不落格.tsv`` 里本册（ws、册）没有 u 列的行 → [(格号, 原因)]。册首发前必须补上 u：只按格号挡，换包、补整列后格号一变就静默失效
+    （GM4 12-28；首发之后书文里的格才有 u，所以首发那一步拦下点名，补完再放）。"""
+    out = []
+    try:
+        for ln in _ahd.read_text(_N).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 3 and c[0] == ws and _same_vol(c[1], vol) \
+                    and not (len(c) >= 5 and c[4].strip().isdigit()):
+                out.append((c[2].strip(), c[3].strip()[:40] if len(c) > 3 else ""))
+    except OSError:
+        pass
+    return out
+
+
+def ai_no_land_rows(ws: str, vol: str) -> list[tuple]:
+    """``AI不落格.tsv`` 本册（ws、册）里带 u 的行 → [(格号, u)]（格号可为 ``-``，只按 u 挡）。首发时拿它核现行包（GM4 12-28：u 来自待审卡不来自书文）。"""
+    out = []
+    try:
+        for ln in _ahd.read_text(_N).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 5 and c[0] == ws and _same_vol(c[1], vol) and c[4].strip().isdigit():
+                out.append((c[2].strip(), int(c[4])))
+    except OSError:
+        pass
+    return out
+
+
+def ai_no_land_stale(cells_of) -> list[tuple]:
+    """``AI不落格.tsv`` 里「格号和 u 两头都对不上现行书文」的行（GM4 12-28：格号过期、没有 u 就静默失效，要报警不能静默放过）。
+    ``cells_of(ws, vol)`` → ``{格号: u}``（现行书文）；读不到这一册返回 None（册还没首发等，不算过期）。
+    判定：格号不在现行书文里，且（行没有 u，或该 u 也不在现行书文里）→ 这行已经挡不住任何格，报出来。
+    格号不在但 u 还在＝靠 u 仍挡得住（不报）。→ [(ws, 册, 格号, u 或 "")]。"""
+    out = []
+    cache: dict = {}
+    try:
+        lines = _ahd.read_text(_N).splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        c = ln.split("\t")
+        if not ln.strip() or ln.startswith("#") or len(c) < 3:
+            continue
+        ws, vol, key = c[0], c[1], c[2].strip()
+        u = c[4].strip() if len(c) >= 5 and c[4].strip().isdigit() else ""
+        k = (ws, str(int(vol)) if vol.isdigit() else vol)
+        if k not in cache:
+            cache[k] = cells_of(ws, vol)
+        m = cache[k]
+        if m is None:
+            continue
+        if key in m:
+            continue
+        if u and int(u) in set(v for v in m.values() if v is not None):
+            continue
+        out.append((ws, vol, key, u))
     return out
 
 
@@ -264,7 +340,11 @@ def reviewed_batches(ws: str) -> dict[str, str]:
 
 
 def is_reviewed(ws: str, batch: str | None) -> bool:
-    return bool(batch) and base_batch(batch) in reviewed_batches(ws)
+    """先按完整批名精确查（登记「X~basis」只放 X~basis，不让老名 X 跟着放开），查不到再还原成老名查（老名登记过，~basis 照旧算复核）。"""
+    if not batch:
+        return False
+    rb = reviewed_batches(ws)
+    return str(batch) in rb or base_batch(batch) in rb
 
 
 def held_vols(ws: str) -> dict[str, str]:
@@ -836,9 +916,10 @@ def _final_stream(d, pg: int, fallback: dict) -> dict:
     """包里 char_decide 的放行字流 {格 id: 字}（平移判的是放行字相对整理本错开；读不到就退回机器首选流）。"""
     import json as _json
     try:
-        raw = _json.loads((Path(d) / "char_decide" / f"p{pg:04d}.json").read_text(encoding="utf-8"))
+        from .products_io import decide_page_dir, layer as _layer
+        raw = _json.loads((decide_page_dir(d, None, f"p{pg:04d}") / f"p{pg:04d}.json").read_text(encoding="utf-8"))
         out = {}
-        for c in (raw.get("char_decide") or raw).get("columns") or []:
+        for c in (_layer(raw) or {}).get("columns") or []:
             for ch in c.get("chars") or []:
                 v = ch.get("char")
                 if ch.get("id") and isinstance(v, str) and len(v) == 1:

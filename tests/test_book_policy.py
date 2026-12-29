@@ -198,3 +198,9 @@ def test_write_window_retired():
     from guji_manager import retired_env as R
     assert not (Path(guji_manager.__file__).parent / "write_window.py").exists()      # 看本仓这份包里的文件，不靠 import（别人环境里可能另装着老包，如 /opt 种子）
     assert R.scan({"GUJI_WRITE_WINDOW": "1"}) == ["GUJI_WRITE_WINDOW"] and R.scan({"GUJI_WRITE_WINDOW_LOG": "x"}) == ["GUJI_WRITE_WINDOW_LOG"]
+
+
+def test_lib_fold_chars_from_traits_equals_old_constant():
+    """P3：lib_backfill 书层归一字对跳过名单由 char.fold_skip 推出，与迁前 BOOK_FOLD_CHARS 一致（全唐文 巿市、殿本 刋刊），其余书为空。"""
+    got = {b: P.behavior(b)["lib_backfill.fold_chars"] for b in ("995ejelvk0", "96mid1ogzk", "99k3i35yww", "988g89tszv", "988g3f0wsu", "988mhdsvsz", "nobook")}
+    assert got == {"995ejelvk0": "巿市", "96mid1ogzk": "刋刊", "99k3i35yww": "", "988g89tszv": "", "988g3f0wsu": "", "988mhdsvsz": "", "nobook": ""}

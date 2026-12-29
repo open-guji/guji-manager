@@ -160,6 +160,8 @@ def load() -> tuple[set, set, str | None]:
             for c in rows:
                 try:
                     if BOOKS.get(c[0]) != c[1]:
+                        if c[0] not in BOOKS and c[1] not in BOOKS.values():
+                            raise ValueError(f"书「{c[0]}」（{c[1]}）没在书性质表 config/book_traits.json 登记，换算不了书 id，这本书整本停；先登记这本书")
                         raise ValueError(f"书名与 ws 对不上：{c[0]}／{c[1]}")
                     if kind == "页":
                         pages.add((c[1], _vol(c[2]), int(c[3])))
@@ -181,6 +183,9 @@ def load() -> tuple[set, set, str | None]:
             for t in ru:
                 us.add(t)
         v = (pages, us, None)
+        unreg = sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
+        if unreg:                         # 名单里有 ws 没登记进书性质表：这些行照拦（按页／u 命中），但 BOOKS 型的「读不出全停」管不到它，报警让人去登记（GM4 12-28：宋书漏登）
+            print(f"⚠⚠ 停落名单里有未登记进书性质表（config/book_traits.json）的 ws：{', '.join(unreg)}；请登记（land_stop）", file=sys.stderr)
         for w, why in bad.items():
             print(f"⚠⚠ 停落名单：书 {w} 的行有问题——{why}；这本书一律不落，名单其余照常（land_stop）", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
@@ -188,6 +193,12 @@ def load() -> tuple[set, set, str | None]:
     _bad.clear(); _bad.update(bad)
     _cache["key"], _cache["v"] = key, v
     return v
+
+
+def unregistered_ws() -> list[str]:
+    """名单（页、u、登记表合并后）里出现、却不在书性质表里的 ws（排序）；名单读不出返回空表。"""
+    pages, us, err = load()
+    return [] if err else sorted({w for w, _v, _x in (pages | us)} - set(BOOKS.values()))
 
 
 def frame_on(ws: str) -> bool:
@@ -223,6 +234,17 @@ def fingerprint(ws: str) -> list[str] | None:
     return sorted([f"页|{v}|{p}" for w, v, p in pages if w == ws] + [f"u|{v}|{u}" for w, v, u in us if w == ws])
 
 
+def known(ws: str) -> bool:
+    """这本书受停落名单管：书性质表里登记的，或名单／登记表里**出现过**的（没登记的书有行也要停得住；12-28 宋书缺口）。
+    名单读不出时都算受管（同 check：读不出不许当空名单，各调用点按 err 拒落）。"""
+    if ws in BOOKS.values():
+        return True
+    pages, us, err = load()
+    if err:
+        return True
+    return ws in _bad or any(t[0] == ws for t in pages) or any(t[0] == ws for t in us)
+
+
 def check(ws: str, vol, page, u=None) -> str | None:
     """这格该不该拦：返回原因（要拦）或 None。page／u 取 book-text 现行格的页和 u。未启用：None。四本之外的书只在名单行命中（或该书的行有问题）时拦。"""
     if not active():
@@ -230,14 +252,12 @@ def check(ws: str, vol, page, u=None) -> str | None:
     pages, us, err = load()
     if ws in COVERED and err:
         return f"{err}，这四本一律不落"
-    if err and err.startswith(_FETCH_ERR) and ws in BOOKS.values():
+    if err and err.startswith(_FETCH_ERR):
         return f"{err}，不许当空名单，这本书这次不落"
     if ws in _bad:
         return f"{_bad[ws]}，这本书一律不落"
-    if err and ws in BOOKS.values():
-        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：登记过的书一律停（CV0 12-25 1063 第 4 条）；没登记的书照旧
     if err:
-        return None
+        return f"{err}，不许当空名单，这本书这次不落"      # 名单读不出／格式坏：所有书一律停（CV0 12-25 1063 第 4 条；12-28 起没登记的书也停——读不出就不知道它在不在名单里）
     vol = _vol(vol)
     if page is not None and (ws, vol, int(page)) in pages:
         return f"在停落名单-页.tsv／换图待核.tsv（册{vol} 页{page}）"
@@ -322,7 +342,7 @@ def ab_blocked(ws: str, addr, vote_char: str | None = None, char_doc: dict | Non
 
 def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str, str]]:
     """cells：{格号「页:列:格」: 任意值}；u_of：{格号: u}（book-text 现行）。返回 (放行的, {被拦格号: 原因})。"""
-    if not active() or (ws not in BOOKS.values() and ws not in _bad):
+    if not active() or not known(ws):
         return cells, {}
     keep, held = {}, {}
     for k, v in cells.items():
@@ -341,7 +361,7 @@ def filter_cells(ws: str, vol, cells: dict, u_of: dict) -> tuple[dict, dict[str,
 def guard_write(ws: str, vol, old_char: dict, new_char: dict) -> str | None:
     """写书文落盘前的最后一道（do_book，换包以外）：这次改字（或新增有字）的格里命中停落名单、或名单取不到，返回原因（要拒落），否则 None。
     原因里列出全部命中的格和各自的原因，书线去掉这几格就能落其余的。"""
-    if not active() or ws not in BOOKS.values():
+    if not active() or not known(ws):
         return None
     oc = {c["a"]: c.get("c") for pg in old_char.get("pages") or [] for col in pg.get("columns") or [] for c in col.get("cells") or []}
     chg: dict = {}
@@ -503,13 +523,19 @@ def _blank_char(c) -> bool:
     return c in (None, "", "□", "〓", "▣", "○")
 
 
-def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: int) -> tuple[bool, str]:
+def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: int, bt_char_of=None) -> tuple[bool, str]:
     """列里不见的 u（v）是不是「并进紧挨着的格」的窄放行（MJ 脉经 6:49 两处列尾并格，GM2 12-28）。条件全满足才放：
     v 在旧行有框、字是 □ 或没记；并后有一格 w（旧行同列、也是 □ 或没记字，旧格号与 v 的旧格号紧挨），现行行里 w 的框罩住 v 原来的框；
-    票的格（旧、现两个位置）既不是 v、w，也不紧挨它们（同列格号差≤1）。任一条读不出就不放。"""
+    票的格（旧、现两个位置）既不是 v、w，也不紧挨它们（同列格号差≤1）。任一条读不出就不放。
+    书文也要核（MJ 12-28）：v、w 在 book-text 现文本里的字也得是 □／空／占位（账行记 □ 但书文已有真字的不放，免得覆盖已落的字）；
+    `bt_char_of(u)`＝书文现字（找不到该 u 当空），没给＝读不出书文，不放。"""
+    if bt_char_of is None:
+        return False, "没给书文现字，核不了「书文也是 □」"
     ov = _row_cell(old, v)
     if ov is None or not ov[1] or not _blank_char(ov[2]):
         return False, f"u{v} 旧行没框或不是 □"
+    if not _blank_char(bt_char_of(int(v))):
+        return False, f"u{v} 书文现字是「{bt_char_of(int(v))}」，不是 □"
     sv = _slot_of(ov[0])
     if sv is None:
         return False, f"u{v} 格号读不出"
@@ -522,6 +548,8 @@ def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: i
         if cw is None or not cw[1] or not _blank_char((old.get("chars") or {}).get(k)) or not _blank_char(cw[2]):
             continue
         if _covers(cw[1], ov[1]):
+            if not _blank_char(bt_char_of(int(w))):
+                continue          # w 书文已是真字：并进它会覆盖已落的字，不当候选
             cands.append((int(w), k, cw[0]))
     if not cands:
         return False, f"u{v} 找不到并进哪一格（紧挨、□、框罩住）"
@@ -540,7 +568,7 @@ def _merged_into_neighbour(old: dict, cur: dict, v: int, vote_slots: list, cc: i
     return True, ""
 
 
-def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int, vote_cells=None) -> tuple[bool, str]:
+def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int, vote_cells=None, bt_char_of=None) -> tuple[bool, str]:
     """补格后同列格号整体后移（u、框没变）算正常挪号，放行要全部满足（GM2 12-28，MJ 脉经 6:49）：
     ① 投票时那一行之后到现行的每一行账都是 promote／advance 写的（人手改的行不算）；② 书文现格上的 u 就是票的 u（读不出就不放）；
     ③ 这一列两行账的 u 集合不变，或只多了新插入的 u（新 u 在投票时那一行的整页里从没出现过）；少了任何 u 都不放。
@@ -564,7 +592,7 @@ def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int,
         if not vote_cells:
             return False, "这一列有 u 不见了"
         for v in gone:
-            ok, why = _merged_into_neighbour(old, cur, v, vs, cc)
+            ok, why = _merged_into_neighbour(old, cur, v, vs, cc, bt_char_of)
             if not ok:
                 return False, "这一列有 u 不见了：" + why
         o_set = o_set - set(gone)
@@ -575,7 +603,7 @@ def _col_shift_ok(rows: list[dict], old: dict, cur: dict, u: int, bt_u, cc: int,
 
 
 def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, text_char: str | None = None, same=None,
-                bt_u: int | None = None) -> tuple[str | None, dict]:
+                bt_u: int | None = None, bt_char_of=None) -> tuple[str | None, dict]:
     """逐格比框：返回 (不落原因｜None＝对得上, 明细)。明细里 ``basis`` 记「怎么找到投票时那一行」：``sha``（票带 page_sha）｜``time``（没戳，按投票时间）｜``none``（比不了）。
 
     「投票时看到的」：票带 page_sha＝账里 (页, cells_sha=page_sha) 那一行；**没戳的老票**＝该页账里「时间 ≤ 投票时间」的最后一个非 view 行
@@ -633,7 +661,7 @@ def frame_check(v: dict, ledger_lines: list[dict] | None, iou_min: float = 0.5, 
         col = int(str(c[0]).split(":")[-2])
         for cc in (col - 1, col, col + 1):
             if _col_map(old, cc) != _col_map(cur, cc):
-                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc, vote_cells=(o[0], c[0]))
+                ok, why = _col_shift_ok(rows, old, cur, u, bt_u, cc, vote_cells=(o[0], c[0]), bt_char_of=bt_char_of)
                 if not ok:
                     return f"框没变但第 {cc} 列（本列或邻列）的格号→u 挪了，不落" + (f"（{why}）" if why else ""), det
                 det["col_shift_ok"] = {"u": u, "from": o[0], "to": c[0]}

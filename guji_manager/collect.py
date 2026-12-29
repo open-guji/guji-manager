@@ -156,6 +156,51 @@ def plan_edits(char: dict, want: dict[str, tuple[str, str]], box_problem=None, s
     return out
 
 
+def ai_dryrun_report(text_id: str, book: str, char: dict, plan: dict, ai_stats: dict, notes: list, same=None, ai: dict | None = None) -> tuple[str, list[list]]:
+    """``--dry-run`` 专用：AI 裁定这一册会落什么、挡什么（GM2 12-28，不依赖有没有网站票）。**只汇总，不另写判断**：
+    要写／留现字用的是 ``plan_edits`` 已算好的 ``plan``（里面就是 ``ai_overwrite_hold``），这里只对 plan 里来源是 AI 的格分类：
+    补 □／改现字；留现字的拆「登记同义异体」和其他；再对每格取整理本字（``pack_ref_char``，同闸）数「与整理本不同」。
+    ``ai``（{格: (字, 来源)}，AI 候选）给了就把没进计划的候选也逐格列出（类＝未进计划，说明取 notes 里点到这格的那条，没有就写「人裁已有或前面别的闸」）。
+    → (摘要文字, 逐格行 [格, u, 类, 现字, AI字, 整理本字, 依据, 说明])。"""
+    from .ai_hold import ai_overwrite_hold, pack_ref_char, registered_variant
+    eq = same or (lambda p_, q_: p_ == q_)
+    u_of = {x["a"]: x.get("u") for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or []}
+    rows: list[list] = []
+    cnt: dict[str, int] = {}
+    src_of = {x[0]: x[3] for k_ in ("apply", "ai_keep", "already") for x in plan.get(k_) or []}
+
+    def add(kind, a, old, new, why=""):
+        u = u_of.get(a)
+        ref = pack_ref_char(text_id, book, a, u) if u is not None else None
+        cnt[kind] = cnt.get(kind, 0) + 1
+        if ref is None:
+            cnt["整理本字读不到"] = cnt.get("整理本字读不到", 0) + 1
+        elif not (ref == new or eq(ref, new)):
+            cnt["与整理本不同"] = cnt.get("与整理本不同", 0) + 1
+        rows.append([a, u, kind, old or "", new, ref or "", src_of.get(a, ""), why])
+
+    for x in plan.get("apply") or []:
+        if str(x[3]).startswith("AI"):
+            add("会落·补□" if (not x[1] or x[1] in "□〓▣") else "会落·改现字", x[0], x[1], x[2])
+    for x in plan.get("ai_keep") or []:
+        syn = bool(x[1]) and len(x[1]) == 1 and len(x[2]) == 1 and registered_variant(x[1], x[2])
+        add("留现字·同义异体" if syn else "留现字·其他", x[0], x[1], x[2], (ai_overwrite_hold(x[1], x[2], ai_basis_of_src(x[3]), same=eq, book=book) or "")[:80])
+    for x in plan.get("already") or []:
+        if str(x[3]).startswith("AI"):
+            cnt["已一致"] = cnt.get("已一致", 0) + 1
+    inplan = {r[0] for r in rows} | {x[0] for x in plan.get("already") or []}
+    for a, v in sorted((ai or {}).items()):
+        if a in inplan:
+            continue
+        cur = next((x for pg in char.get("pages") or [] for col in pg.get("columns") or [] for x in col.get("cells") or [] if x["a"] == a), {})
+        why = next((m for m in notes if a in m), "人裁已有或前面别的闸（见 ai_stats）")
+        cnt["未进计划"] = cnt.get("未进计划", 0) + 1
+        rows.append([a, cur.get("u"), "未进计划", cur.get("c") or "", v[0], "", v[1], str(why)[:120]])
+    head = "AI 段（演练）：" + "；".join(f"{k} {v}" for k, v in sorted(cnt.items())) if cnt else "AI 段（演练）：没有 AI 格进计划"
+    head += f"；ai_stats {json.dumps(ai_stats, ensure_ascii=False)}"
+    return head, rows
+
+
 def reconcile_char_edits(doc: dict | None, apply: list[tuple], tag: str) -> tuple[dict | None, list[tuple], list[str], bool]:
     """人裁落字撞上 ``NNN.char-edits.json`` 已登记的手改格（GM4 12-03 全唐文 040／047「龯」撞 QTW 手改「鉞」，local_check F-OV-15 拦「清单过期」）：
     - 人裁（来源不是 AI）：人裁高于手改，同一提交把清单那条的 new 改成人裁字（同格多次改字合并成一条：old 取最早、new 取最新，F-OV-15 的规矩）；
@@ -2099,8 +2144,21 @@ def resolve_items(ws: Path, text_id: str, chapter: str, cells: dict[str, str], b
     store = P.ItemStore.open(data, text_id, chapter)
     n = 0
     skipped_recheck: list[str] = []
+    from .review.settle_sync import named_close_filter                    # 点名关也走统一依据判断（GM4 #25）
+    _want = [h["id"] for a_ in cells for h in store.find(a_) if h["state"] == "open"]
+    _nf = named_close_filter(ws, data, text_id, chapter, store, _want) if _want else (set(), {})
+    if _nf is None:
+        print("⚠ 收单自动结案：依据读不到，本册不关任何条目", file=sys.stderr)
+        return 0
+    _ok_named, _refused = _nf
+    if _refused:
+        print(f"  收单自动结案：{len(_refused)} 格没有合格依据，不关：{'、'.join(sorted(set(_refused.values()))[:4])}")
     for a, ev in cells.items():
         hit = [x for x in store.find(a) if x["state"] in ("open", "withdrawn")]
+        if hit and hit[0]["state"] == "open" and hit[0]["id"] not in _ok_named:
+            continue
+        if hit and hit[0]["state"] == "withdrawn":
+            continue
         # 复审单（doc.recheck／pending_reason=recheck）是特意请人重看的，底下本来就有旧人裁：程序不替人关
         # （SJ 12-22：史記 01 u6904 被「早先人裁已落文本」关掉，by 还记成 sheldon）。只有重挂之后的新票才能关。
         if hit and (_is_recheck(hit[0]) or (_is_hand_card(hit[0]) and a not in (hand_ok or ()))):
@@ -2550,7 +2608,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                              + (f"；其中本轮票 {len(_usr)} 格（含用户本人票须单看）：{_usr[:6]}" if _usr else ""))
         try:                                       # 页／u 停落名单（GM4 12-24，land_stop；GUJI_LAND_STOP=list 才生效）：任何来源、任何级别都不落，名单读不出这四本整本不落
             from . import land_stop as _lst
-            if _lst.active() and text_id in _lst.BOOKS.values():       # 名单里登记过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
+            if _lst.active() and _lst.known(text_id):       # 书性质表登记的、或名单／登记表里出现过的书都过（不只四本；换图页清单可能含别的书，CV0 12-25）
                 _uu2 = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
                 want, _held_st = _lst.filter_cells(text_id, book, want, _uu2)
                 from .retired_env import reject as _reject_env
@@ -2573,6 +2631,16 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
         want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
         plan = plan_edits(char, want, box, same, book=book)
+        if a.dry_run:                              # 演练多报 AI 段：会落／留现字／同义异体／与整理本不同（只读；真跑不走这里）
+            try:
+                _head, _rows = ai_dryrun_report(text_id, book, char, plan, ai_stats, notes, same, ai if not getattr(a, 'no_ai', False) else None)
+                print("  " + _head, flush=True)
+                _dd_dir = out / "draft"
+                _dd_dir.mkdir(parents=True, exist_ok=True)
+                (_dd_dir / "ai_dryrun.tsv").write_text("格\tu\t类\t现字\tAI字\t整理本字\t依据\t说明\n" + "".join("\t".join(map(str, r)) + "\n" for r in _rows), encoding="utf-8")
+                (_dd_dir / "ai_dryrun.md").write_text(_head + "\n", encoding="utf-8")
+            except Exception as e:  # noqa: BLE001
+                print(f"  ⚠ AI 段演练报告没做成（{type(e).__name__}: {str(e)[:200]}）", flush=True)
         if plan["ai_keep"]:                        # 疑刻本异文单列表（收单路径没有载荷，库首位项留空）
             from .cand_gate import suspect_log
             suspect_log([(book, x[0], "", x[1], x[2], "收单", "", "", "") for x in plan["ai_keep"]])

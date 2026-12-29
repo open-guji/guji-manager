@@ -13,12 +13,12 @@ def _ref_only_off(monkeypatch):
 
 
 def _mk(tmp_path, A, B):
-    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1, "cand": "己已巳"}, {"vol": "001", "cell": "001:1:1:2", "u": 2, "cand": "己已巳"}]))
+    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": "001:1:1:1", "u": 1, "cand": "己已巳", "L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列张"}, {"vol": "001", "cell": "001:1:1:2", "u": 2, "cand": "己已巳", "L": "天地玄黄宇宙洪荒", "R": "日月盈昃辰宿列张"}]))
     (tmp_path / "outA.json").write_text(json.dumps(A)); (tmp_path / "outB.json").write_text(json.dumps(B))
 
 
-def _r(i, ch, conf="high", both=0, isname=0):
-    return {"idx": i, "char": ch, "conf": conf, "both": both, "isname": isname, "why": "x"}
+def _r(i, ch, conf="high", both=0, isname=0, why=None):
+    return {"idx": i, "char": ch, "conf": conf, "both": both, "isname": isname, "why": why or f"「宇宙洪荒？日月盈昃」，第{i}条"}
 
 
 def test_gate(tmp_path):
@@ -26,6 +26,23 @@ def test_gate(tmp_path):
     assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳", require_machine=False)) == 0
     g = json.loads((tmp_path / "gate.json").read_text())
     assert [x["same"] for x in g] == [True, False]
+
+
+def test_gate_reason_quote_must_match_ctx(tmp_path):
+    """12-28 GM3（GM4【1679】）：理由里的引文对不上本格上下文／没有引文的路，该格不放。"""
+    _mk(tmp_path, [_r(0, "己"), _r(1, "已", why="判为已")], [_r(0, "己"), _r(1, "已")])
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="己已巳", require_machine=False)) == 0
+    g = json.loads((tmp_path / "gate.json").read_text())
+    assert [x["same"] for x in g] == [True, False] and "理由核" in g[1]["hold"]
+
+
+def test_gate_template_batch_stops(tmp_path):
+    n = 12
+    (tmp_path / "ctx.json").write_text(json.dumps([{"vol": "001", "cell": f"001:1:1:{i}", "u": i, "cand": "己已巳", "L": "天地玄黄", "R": "宇宙洪荒"} for i in range(n)]))
+    tmpl = [_r(i, "已", why="依上下文文意判为「已」") for i in range(n)]
+    (tmp_path / "outA.json").write_text(json.dumps(tmpl)); (tmp_path / "outB.json").write_text(json.dumps(tmpl))
+    assert wenyi_batch.gate(argparse.Namespace(dir=str(tmp_path), cand="", require_machine=False)) == 2
+    assert not (tmp_path / "gate.json").exists()
 
 
 def test_gate_missing_idx(tmp_path):
@@ -323,6 +340,7 @@ def test_majority_apply_blocks_any_order(monkeypatch, tmp_path, name, upgrade):
     assert M.main(argv) == 0
     t = out.read_text(encoding="utf-8")
     assert "先有过人裁" in t and "\t論\t" not in t
+
 def test_check_outbound_rejects_leaks_but_not_book_text():
     """拒发检查（0.8.200）：候选或提示词里出现字段名／「整理本」「机器首选」必须拒；书文上下文里的同名词不误伤。"""
     from guji_manager import wenyi_batch as W
@@ -395,6 +413,22 @@ def test_ai_only_reader_votes(monkeypatch):
     m._ai_only("01")
     assert len([c for c in calls if c[0] == "ai" and c[1] == "1"]) == 1     # 同一册不重读
 
+
+
+def test_ever_human_or_reader_counts_empty_value_rulings(monkeypatch):
+    """用户本人裁过「无法识别／图形」（kind=figure，票字为空）也算有过人裁：AI 钉不能顶上去（12-28 全唐文 012 u24046、史記 12 格查出：
+    11-28 前的 AI 批填了字；闸只看有没有 level=human／reader 行，不看票里有没有字）。"""
+    import guji_manager.decisions_client as DCm
+    from guji_manager import cand_gate as CG
+
+    class FakeDC:
+        def list_page(self, ws, book=None, u=None, **k):
+            return ([{"level": "human", "kind": "figure", "value": "", "source": "", "batch": "H-web-x"}] if book == "012" else []), None
+
+    monkeypatch.setattr(DCm, "DecisionsClient", FakeDC)
+    assert CG.ever_human_or_reader("995ejelvk0", "012", 24046) is True
+    assert CG.ever_ruled_block("995ejelvk0", {"u": 24046, "vol": "012"}) is not None
+    assert CG.ever_human_or_reader("995ejelvk0", "013", 1) is False
 
 
 def test_noref_cell_stale_pack_label(monkeypatch):

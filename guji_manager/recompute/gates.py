@@ -302,23 +302,11 @@ def gate_scope(vol: str, pages: list[int], main_root: Path, cand_root: Path, all
 # ── 5 身份账 ──
 
 def uid_drill(vol: str, store, pages: list[int]) -> dict:
-    """对候选包做 uid advance 演练（只算不写）：advance 的统计＋各页 gone 的 u（照现行账逐页配一遍）。"""
-    from ..uid import Ledger, _Counter, advance, enter_page, source
+    """对候选包做 uid advance 演练（只算不写）：advance 的统计＋各页 gone 的 u。gone 取 advance 自己要追加的行
+    （含退回还原；被挡的页不入账，列在 ``restore_blocked``）。"""
+    from ..uid import advance
     rep = advance(vol, store, pages, dry_run=True)
-    led = Ledger.load(vol)
-    nxt = _Counter(led.u_max())
-    gone: dict[int, list[int]] = {}
-    for pg in pages:
-        cut = source.from_products(store, vol, pg)
-        if cut is None or cut.stale or not cut.cells_sha:
-            continue
-        d = enter_page(led, cut, nxt)
-        if d is None:
-            continue
-        g = sorted(int(x["u"]) for x in d.get("lineage") or [] if "gone" in x)
-        if g:
-            gone[pg] = g
-    rep["gone"] = gone
+    rep["gone"] = rep.get("gone_pages") or {}
     return rep
 
 
@@ -330,6 +318,8 @@ def gate_uid(drill: dict | None, rc: dict | None, ruled_u: set[int] | None = Non
     else:
         if drill.get("stale_shrink"):
             problems.append(f"stale_shrink 页 {drill['stale_shrink']}（字块没在现行切分上重跑）")
+        if drill.get("restore_blocked"):
+            problems.append(f"退回旧切分、还原被挡的页 {[x['page'] for x in drill['restore_blocked']][:20]}")
         if ruled_u:
             hit = sorted({u for us in (drill.get("gone") or {}).values() for u in us} & set(ruled_u))
             if hit:
@@ -341,7 +331,7 @@ def gate_uid(drill: dict | None, rc: dict | None, ruled_u: set[int] | None = Non
     elif rc["human_lost"]:
         problems.append(f"人裁掉格 {rc['human_lost']}")
     return GateResult("uid", not problems, "；".join(problems),
-                      {k: (drill or {}).get(k) for k in ("entered", "unchanged", "stale_shrink", "alt_views", "gone")}
+                      {k: (drill or {}).get(k) for k in ("entered", "unchanged", "stale_shrink", "alt_views", "gone", "restore_blocked", "restored_pages")}
                       | {"human_lost": (rc or {}).get("human_lost")})
 
 

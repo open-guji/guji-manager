@@ -137,7 +137,7 @@ def run(argv: list[str]) -> int:
     from . import gm3_cache
     cache = gm3_cache.cache_root()
     (cache / "pages").mkdir(parents=True, exist_ok=True)
-    _in_use: set = set()          # 本次在用的包目录／页图：清缓存时不删
+    _in_use: set = set()          # 手上这一册的包目录：清缓存时不删（只留一册，整书一趟才不会越涨越大）
     src = cli_source._src()
     P = a.ext
 
@@ -147,14 +147,12 @@ def run(argv: list[str]) -> int:
         for b in (vol, "vol" + vol):
             d = prod_root / b
             if not d.exists():
-                if not gm3_cache.room(cache, keep=_in_use, need_gb=0.5):
-                    continue
+                gm3_cache.require_room(cache, keep=_in_use, need_gb=0.5)
                 try:
                     packs.fetch_products(b, prod_root, src=src)
                 except Exception:
                     continue
             if d.exists():
-                _in_use.add(d)
                 return d
         return None
 
@@ -176,9 +174,13 @@ def run(argv: list[str]) -> int:
         vol, pg_s, col_s, _ = key.split(":", 3)
         pg, _col = int(pg_s), int(col_s)
         x["页"] = pg
-        if x["_vol"] not in prods:
-            prods[x["_vol"]] = prod(x["_vol"])
-        d = prods[x["_vol"]]
+        d = prods.get(x["_vol"])
+        if x["_vol"] not in prods or (d and not d.exists()):     # 前面的册可能已被清掉，要用就重拉
+            d = prods[x["_vol"]] = prod(x["_vol"])
+        if d:
+            _in_use.clear()
+            _in_use.add(d)
+            gm3_cache.touch(d)
         if not d:
             x["备注"] = "；".join(note + ["无产物包"])
             continue
@@ -216,12 +218,12 @@ def run(argv: list[str]) -> int:
         sha = pgrec["sha256"]
         f = cache / "pages" / f"{sha[:16]}.png"
         if f.exists():
+            gm3_cache.touch(f)
             im = cv2.imread(str(f))
         else:
             raw_png = S.page_bytes(src, tables[d], sha)
             if gm3_cache.room(cache, keep=_in_use | {f}, need_gb=0.1):
                 f.write_bytes(raw_png)
-                _in_use.add(f)
             im = cv2.imdecode(np.frombuffer(raw_png, np.uint8), cv2.IMREAD_COLOR)     # 盘太满时不落缓存，只在内存里用
         W = im.shape[1]
         fr = [bb[0] - P, bb[1] - P, bb[2] + P, bb[3] + P]

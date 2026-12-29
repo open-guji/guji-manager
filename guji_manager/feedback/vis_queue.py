@@ -7,7 +7,7 @@
 入口挂在同一个命令组下（`llm_queue vis-export／vis-import`），与第四步 `evidence.group.solvers[*].ask` 那条互不相干：
 
 1. `vis-export`：扫一册或多册的 `glyph_vis` 产物（可点名页），把 pending 的 ask 按 `(img_sha, prompt_sha, 候选集合)`
-   去重（跨册也去重），**跳过缓存里已有答案的**（按本书当前 `model`＋`accept_models` 口径，开了 `accept_legacy` 的也认
+   去重（跨册也去重），**跳过缓存里已有答案的**（按本书当前 `model`＋`accept_models` 口径；`accept_legacy` 已在 cv v0.12.50 退役）
    legacy，同 `glyph_vis.run_page`）。输出目录：
    - `img/<题号>.png`：就是送模型的那张图（`groups/vis_img.render_png`，与在线同一个函数、同口径）；
    - `manifest.jsonl`：每题一行 `{id, key, img, png_sha, img_sha, img_shape, patch, prompt, prompt_sha, cands, options,
@@ -72,15 +72,10 @@ def pending_of_page(doc) -> list[tuple[int, object]]:
     return [(c.col, v) for c in doc.columns for v in c.chars if v.status == "pending" and v.ask]
 
 
-def _answered(store, ask: dict, models: list[str], accept_legacy: bool) -> bool:
-    """缓存里已有答案（同 `glyph_vis.run_page` 的读法：常规键按 models 依次试；开了 accept_legacy 再认 legacy）。"""
+def _answered(store, ask: dict, models: list[str]) -> bool:
+    """缓存里已有答案（同 `glyph_vis.run_page` 的读法：常规键按 models 依次试；旧 legacy 答案不再认）。"""
     cands = ask.get("cands") or []
-    if store.lookup(ask["img_sha"], ask["prompt_sha"], cands, models) is not None:
-        return True
-    if accept_legacy:
-        lg = store.lookup_legacy(ask["img_sha"])
-        return lg is not None and bool(lg.get("other") or lg.get("char") in cands)
-    return False
+    return store.lookup(ask["img_sha"], ask["prompt_sha"], cands, models) is not None
 
 
 def collect(ctx_pages: Iterable[tuple[object, Iterable[int] | None]], store=None) -> tuple[list[dict], dict[str, bytes], dict]:
@@ -115,7 +110,7 @@ def collect(ctx_pages: Iterable[tuple[object, Iterable[int] | None]], store=None
                 if ask.get("prompt") != p.prompt or ask.get("prompt_sha") != psha:
                     rep["stale_prompt"] += 1
                     continue
-                if _answered(st, ask, models, bool(getattr(p, "accept_legacy", False))):
+                if _answered(st, ask, models):
                     rep["answered_cells"] += 1
                     continue
                 k = qkey(ask["img_sha"], psha, ask["cands"])

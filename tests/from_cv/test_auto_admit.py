@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 from guji_manager import cli_db
+from guji_manager import waive as _waive
 from guji_manager.datastore import workcopy
 from guji_manager.feedback.auto_admit import admit_pending, touched
 from guji_manager.feedback.consumers import ConsumeResult
@@ -144,7 +145,7 @@ def test_stale_evict_of_later_human_instance_is_skipped(tmp_path, monkeypatch):
     keep, skip = split_stale(pairs, str(tmp_path / "g.db"))
     assert [e.id for e, _ in skip] == ["evt_old_000001"]
     assert len(keep) == 3
-    monkeypatch.setenv("GUJI_AUTO_ADMIT_STALE_GUARD", "0")
+    _waive.test_off(monkeypatch, "GUJI_AUTO_ADMIT_STALE_GUARD")
     assert split_stale(pairs, str(tmp_path / "g.db"))[1] == []
 
 

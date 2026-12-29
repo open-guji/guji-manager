@@ -31,6 +31,12 @@ def register(hooks) -> None:
 
 
 def startup(command: str | None) -> None:
+    try:        # 排除失效名单现算入口：多步 pipeline 每步起子进程 `python -m open_guji_cv step …`，子进程不加载插件命令，provider 只在 commands 里注册就读不到名单（CV0 12-28 真重放①）
+        from .cli_exclusion_lift import _provider
+        from ._cv import register_exclusion_lift_provider
+        register_exclusion_lift_provider(_provider)
+    except Exception:  # noqa: BLE001  没装 cv 或 cv 没有这个入口：略过
+        pass
     from .steps import STEPS
     if command in STEPS:     # `guji <步> <命令>`：里层再进一次 guji，钩子到那时按真命令跑（免得耗时记录登记两遍）
         return

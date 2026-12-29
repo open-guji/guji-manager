@@ -23,7 +23,7 @@ from open_guji_cv.clustering.synth import degrade, synthetic_glyph
 def _pending_marker_env(tmp_path, monkeypatch):
     """未上传标记落临时缓存目录；老用例默认放行（它们不走真上传），专测的用例自己去掉放行。"""
     monkeypatch.setenv("GUJI_DATA_CACHE", str(tmp_path / "datacache"))
-    monkeypatch.setenv("GUJI_VERIFY_ALLOW_UNUPLOADED", "1")
+    monkeypatch.setattr("guji_manager.ops.glyph_snapshot._ALLOW_UNUPLOADED_FOR_TESTS", True)
 
 
 def _png(seed: int) -> bytes:
@@ -361,7 +361,7 @@ def test_verify_refuses_before_upload(ws, monkeypatch):
     from open_guji_cv.core.glyph_pin import load_manifest
     snapshot(ws)
     man = load_manifest(ws, 1)
-    monkeypatch.delenv("GUJI_VERIFY_ALLOW_UNUPLOADED")
+    monkeypatch.setattr("guji_manager.ops.glyph_snapshot._ALLOW_UNUPLOADED_FOR_TESTS", False)
     assert _pending_marker(man["ws"], 1).exists()
 
     class Boom:

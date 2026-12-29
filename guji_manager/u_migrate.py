@@ -845,7 +845,7 @@ def write_close(book: str, co: dict, *, rescued: list[dict], unscreened: list[di
         st = P.ItemStore(rf, text_id=rf.parent.name, chapter=rf.name.split(".")[0])
         for r in co["review"]:
             h = r["h"]
-            doc = {"pending_reason": "recheck", "recheck": True, "detail": r["detail"],
+            doc = {"recheck": True, "recheck_origin": "u_migrate_voided", "detail": r["detail"],
                    "note": r["detail"], "reopen_cause": "u_migrate_voided", "prior": {"human": h.get("shape") or h.get("reading"), "event": h["id"]}}
             add_recheck(st, P.norm_cell(r["cell"]), doc, u=r["u"], now_char=r.get("now"),
                         by="u-migrate", src="script:u-closeout")

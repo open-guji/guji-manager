@@ -1,0 +1,25 @@
+name: refresh-board-watch
+# 看板刷新守望（GM4，12-27，GM2 要求）：refresh-board 最近一次成功的 run 距现在超 3 小时就红（::error:: 注解＋失败），
+# 与 refresh-board 本身分开，refresh-board 不触发时这里照样响。只读 Actions 运行记录，不碰中心库。
+on:
+  schedule:
+    - cron: '35 * * * *'
+  workflow_dispatch:
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 查最近一次成功
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].updated_at // empty')
+          if [ -z "$last" ]; then echo "::error title=refresh-board 没有成功记录::请 GM4／GM2 查"; exit 1; fi
+          age=$(( ($(date -u +%s) - $(date -u -d "$last" +%s)) / 60 ))
+          echo "refresh-board 最近一次成功 $last（$age 分钟前）"
+          if [ "$age" -gt 180 ]; then
+            echo "::error title=看板刷新超 3 小时没成功::refresh-board 最近成功 $last（$age 分钟前），看板待审数可能落后；请查 refresh-board.yml 定时和 GM4 tick"
+            exit 1
+          fi

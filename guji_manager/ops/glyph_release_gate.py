@@ -53,14 +53,16 @@ def voided_events_from_central(ws: str, query=None) -> frozenset[str]:
 
 def _voided_instances(db_path, events) -> set[str]:
     """人裁入库里 evidence.event 属于 ``events`` 的实例号。"""
+    from ..event_root import in_roots, with_roots
     out: set[str] = set()
+    events = with_roots(events)               # 抄件号（~q／~r／~u）当同一条裁定
     with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
         for iid, ev in c.execute("SELECT instance_id, evidence FROM admissions WHERE provenance = 'human'"):
             try:
                 e = (json.loads(ev) if isinstance(ev, str) else (ev or {})).get("event")
             except ValueError:
                 continue
-            if e in events:
+            if in_roots(e, events):
                 out.add(iid)
     return out
 

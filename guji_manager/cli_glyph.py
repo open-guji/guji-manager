@@ -355,13 +355,18 @@ def cmd_pua_table(args) -> None:
 
 
 def cmd_group(args) -> None:
-    """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N> 推进中心库（升级脚本身份，旧版本不覆盖）。"""
+    """配置组共享层 `group-<组>`：publish 把一份组配置 yaml 出成新版本 v<N>，publish-models 出一套组共用模型；
+    都推进中心库（升级脚本身份，旧版本不覆盖）。"""
     import os
 
     from .datastore.connect import branch_conn as _pg_conn
     from .ops import group_config as gc
     actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or None
     from ._cv import WorkerSource
+    if args.action == "publish-models":
+        with _pg_conn() as conn:
+            cli_v2._out(gc.publish_models(WorkerSource(), conn, args.name, args.src, args.file, actor=actor, dry_run=args.dry_run))
+        return
     with _pg_conn() as conn:
         cli_v2._out(gc.publish(WorkerSource(), conn, args.name, args.src, note=args.note, actor=actor,
                                dry_run=args.dry_run))
@@ -372,7 +377,45 @@ def cmd_rekey_cells(args) -> None:
     import os
 
     from .ops import cell_rekey as ck
-    if ck.is_offset_table(args.map):        # 按页列号偏移表（册 页 列偏移）：逐格核 u 和框，整页对得上才改（12-28，三国志按页换右侧补窗）
+    if getattr(args, "by_admission_pages", ""):
+        if not args.shift_book or args.action != "glyph-db":
+            print("✗ --by-admission-pages 要给 --shift-book <册>，且只用于 glyph-db", file=sys.stderr)
+            sys.exit(2)
+        import os as _os
+        import sqlite3 as _sq
+        if args.workspace:
+            _os.environ["GUJI_WORKSPACE"] = str(Path(args.workspace).expanduser().resolve())
+        from . import page_gate as _PG
+        from ._cv import glyph_db_path
+        _db = Path(args.db) if args.db else Path(glyph_db_path())
+        _c = _sq.connect(f"file:{_db}?mode=ro", uri=True)
+        try:
+            _adm = {}
+            for (_iid, _at) in _c.execute("SELECT instance_id, admitted_at FROM admissions"):
+                _sp = ck._split_instance(_iid, args.shift_book)
+                if _sp:
+                    _adm[_sp[1]] = _at
+        finally:
+            _c.close()
+        _pgs = {int(x) for x in args.by_admission_pages.replace("，", ",").split(",") if x.strip()}
+        if getattr(args, "bbox_plan", ""):
+            if not args.products:
+                print("✗ --bbox-plan 要给 --products <本册产物根>", file=sys.stderr)
+                sys.exit(2)
+            _ok, _unp2 = ck.plan_bbox_backfill(args.shift_book, _pgs, _adm, _PG.load_local_ledger(args.shift_book), args.products)
+            Path(args.bbox_plan).write_text("键\t现行格\tu\t入库时间\tbbox_page\n" + "".join(f"{x['key']}\t{x['new']}\t{x['u']}\t{x['at']}\t{x['bbox']}\n" for x in _ok), encoding="utf-8")
+            Path(args.bbox_plan + ".unproven.tsv").write_text("键\tu\t原因\n" + "".join(f"{x['key']}\t{x.get('u','')}\t{x['why']}\n" for x in _unp2), encoding="utf-8")
+            print(f"旧实例补框（只算不写）：能补 {len(_ok)} 个、证明不了 {len(_unp2)} 个（保持空）")
+            sys.exit(0)
+        cm, _notes, _unp = ck.plan_by_admission(args.shift_book, _pgs, _adm, _PG.load_local_ledger(args.shift_book), source="by-admission")
+        print(f"按入库时间认 u：要改 {len(cm.move)} 个实例（改列 {len(cm.col_changed)}），证明不了 {len(_unp)} 个")
+        for _x in _unp[:20]:
+            print(f"  证明不了 {_x['key']}：{_x['why']}", file=sys.stderr)
+        if getattr(args, "table", None):
+            Path(args.table + ".by_admission.tsv").write_text("键\t新键\tu\t依据\n" + "".join(f"{x['key']}\t{x['new']}\t{x['u']}\t{x['why']}\n" for x in _notes), encoding="utf-8")
+        if not cm.move:
+            sys.exit(0)
+    elif ck.is_offset_table(args.map):        # 按页列号偏移表（册 页 列偏移）：逐格核 u 和框，整页对得上才改（12-28，三国志按页换右侧补窗）
         if not args.shift_book or args.action not in ("glyph-db", "verify"):
             print("✗ 页列号偏移表要给 --shift-book <册>，且只用于 glyph-db／verify", file=sys.stderr)
             sys.exit(2)
@@ -540,19 +583,23 @@ def add_parser(sub) -> None:
     p.add_argument("--from", dest="src", required=True, help="码表 jsonl（一行一码，键 code）")
     p.add_argument("--note", default="", help="写进版本清单的备注")
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
-    p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>（只读、不覆盖；cv 组层）")
-    p.add_argument("action", choices=["publish"])
+    p = sub.add_parser("config-group", help="[v2] 配置组共享层 group-<组>：publish 出新版本 v<N>；publish-models 出一套组共用模型（只读、不覆盖；cv 组层）")
+    p.add_argument("action", choices=["publish", "publish-models"])
     p.add_argument("name", help="组名，如 wenyuange、wuyingdian（旧名 wyg、wyd 已改名，拒出新版）")
-    p.add_argument("--from", dest="src", required=True, help="组配置 yaml（形状同 book_defaults.yaml，可带 meta:）")
+    p.add_argument("--from", dest="src", required=True, help="publish：组配置 yaml（形状同 book_defaults.yaml，不带 meta:）；publish-models：来源书的数据目录")
+    p.add_argument("--file", action="append", default=[], metavar="路径", help="publish-models：要放的文件，如 config/groups/l2model/jys.json（可多次）")
     p.add_argument("--note", default="", help="写进 meta 的备注")
     p.add_argument("--dry-run", action="store_true", help="只演练，不写库")
     p = sub.add_parser("rekey-cells", help="[v2] 换图源后按格级对照表改键：字形库、L2 表、金标/回放集、模板库出处（GUJI-748）")
     p.add_argument("action", choices=["glyph-db", "verify", "json", "jsonl", "ids-bank"],
                    help="glyph-db 改 glyph.db 实例 id；verify 核对改键后的库；json L2 表等按格当键的 JSON；"
                         "jsonl 金标/回放集；ids-bank IDS 模板库出处")
-    p.add_argument("--map", required=True, help="格级对照表 old_new_cells/<册>.tsv[.gz]")
+    p.add_argument("--map", default=None, help="格级对照表 old_new_cells/<册>.tsv[.gz]（--by-admission-pages 时不用）")
+    p.add_argument("--by-admission-pages", default="", help="glyph-db：按入库时间认实例属于哪个 u 再改到它现在的格（不用表），只处理这些页（例 77,197）；搭配 --shift-book、先 --dry-run")
     p.add_argument("--rekey-note", default=None, help="glyph-db：改键批次名，写进 evictions 与幂等判断（缺省 siku-qiefen-v2；局部改号表缺省 raise-box-1076，与换图源那次分开判「改过没」）")
     p.add_argument("--allow-ambiguous-pages", default="", help="页偏移表：旧格先后被两个 u 用过的页（歧义）：人工点名后还要实例自带框证明（对目标 u 行 IoU≥0.5、对现占用者<0.5）才写；实例无框只列单子。例 77,197")
+    p.add_argument("--bbox-plan", default="", help="glyph-db：旧实例补页图框清单（只算不写）：配 --by-admission-pages、--products <本册产物根>、--shift-book；写入 TSV 路径，证明不了的列在 .unproven.tsv")
+    p.add_argument("--products", default=None, help="--bbox-plan：本册现行 main 包产物根（guji products pack fetch 取的 <根>/<册>）")
     p.add_argument("--shift-book", default=None, help="--map 是 A22 局部改号表（册 页 列 旧格 sub 新格）时：只改这一册（一册一次，表里没列的格不动）")
     p.add_argument("files", nargs="*", help="json／jsonl／ids-bank：要改的文件（原地改）")
     p.add_argument("-w", "--workspace", default=None, help="glyph-db／verify：工作区（取它的 glyph.db）")

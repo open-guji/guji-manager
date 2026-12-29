@@ -194,7 +194,7 @@ def holds(mech: str, path: Path = REGISTRY_F) -> dict[str, str]:
 
 
 def batch_holds(mech: str, ws: str, path: Path = REGISTRY_F) -> set[str]:
-    """机制=mech、状态=暂停、ws 列含 ws（或 *）的行的「键」＝批名集合（如 human_batch_hold：读口不把这些批的 human 行当人裁，事件本身不动）。
+    """机制=mech、状态=暂停、ws 列含 ws（或 *）的行的「键」＝批名集合（如 human_batch_hold：人裁取字不认这些批的 human 事件，不改事件本身）。
     读不出登记表抛 RegistryUnreadable；到期不放开（续停并报警）。"""
     out: set[str] = set()
     for d in mechanisms(path):

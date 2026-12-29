@@ -473,7 +473,7 @@ def _to_review(rows: list[dict]) -> int:
             note = (f"字形库这一格记的是「{r['lib']}」（{'人裁' if r['lib_prov'] in HUMAN else '机器'}），"
                     f"文本是「{r.get('text', '')}」，请看图定")
             try:
-                store.add(cell, {"recheck": True, "pending_reason": "recheck", "recheck_intent": "ask_again", "note": note},
+                store.add(cell, {"recheck": True, "recheck_origin": "special_ask", "recheck_intent": "ask_again", "note": note},
                           by=by, why="库文一致", src="script:lib_text_check", u=r.get("u"))
                 n += 1
             except P.ReopenRefused as e:       # 这格已有人答过又没重开理由：只跳过这张，报数（0.8.199，条目写入层默认检查）

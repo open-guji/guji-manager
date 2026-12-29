@@ -27,7 +27,9 @@ def _cell_ref() -> Callable[[str], object]:
 
     def ref(cid: str, cells_sha=None):
         book = cid.split(":", 1)[0]
-        if cells_sha and not os.environ.get(_cr.SKIP_SHA_ENV):
+        if cells_sha:
+            from .retired_env import reject as _rej
+            _rej("GUJI_UID_SKIP_SHA_CHECK", "不用设：页状态戳核对恒开")
             led = _ledger(book)
             if led is not None and led.exists:       # 给了 sha：只认同页同 sha 的账行，不借同号（CV4 12-22）
                 return _cr.cell_ref(cid, cells_sha=cells_sha)
@@ -43,7 +45,11 @@ def _cell_ref() -> Callable[[str], object]:
                 dups[book] = led.dup_cells() if led is not None and led.exists else set()
             if cid in dups[book]:
                 raise UidDuplicateVoided(f"{cid}：{book} 账里登记过「重复格，已作废」，现行账里没有这一格")
-            raise UidMissing(f"{cid}：{book} 有字格身份账，但现行账里没有这一格（切字后没入账？跑 guji uid advance {book}）")
+            pg = cid.split(":")[1] if cid.count(":") >= 3 else ""
+            k = sum(1 for key in m if key.startswith(f"{book}:{pg}:")) if pg.isdigit() else -1
+            where = ("" if k < 0 else f"；第 {pg} 页账里{'一格都没有（整页没入账）' if k == 0 else f'已有 {k} 格、缺这一格（页内格号对不上账）'}"
+                     f"，先看这页的新旧切分是否一致（guji uid sync {book} 的 entered／stack_pages）")
+            raise UidMissing(f"{cid}：{book} 有字格身份账，但现行账里没有这一格（切字后没入账？跑 guji uid advance {book}）{where}")
         return m[cid]
     return ref
 
@@ -179,6 +185,20 @@ def export_uids(book: str) -> dict | None:
     return out
 
 
+def moved_checker(book: str):
+    """→ ``ok(u, a, prev_a)``：身份账里 u 现在就在格 ``a``、且以前在 ``prev_a``（``页:列:格``，不带册前缀）——账已对齐、书文还是旧格号。
+    账没有这段历史（包括被 compact 掉的）一律 False。没账 → None。"""
+    led = _ledger(book)
+    if led is None or not led.exists:
+        return None
+    strip = lambda k: str(k or "").split(":", 1)[-1]      # noqa: E731
+
+    def ok(u: int, a: str, prev_a: str) -> bool:
+        now = led.cell_of(u)
+        return bool(now) and strip(now) == a and any(strip(h["cell"]) == prev_a for h in led.history(u) if h["cell"])
+    return ok
+
+
 def current_cell(p: dict) -> str | None:
     """裁定 payload（或 {cell, u}）→ 它**现在**挂的格号：带 u 且册有账就按账反查（重切、补删字后格号变了也跟着走），
     u 已作废／账里没有 → None；册有账而**没带 u** → None（旧记录：存量迁移补不上 u 的已作废，不再按格号作数）；
@@ -203,8 +223,10 @@ def current_cell(p: dict) -> str | None:
 def _check_preset(cell, u, sha, ref, errs: list[str], what: str) -> None:
     """预置了 u 又带页状态戳：核「这个 u 在该戳那版账行里是不是这一格」，对不上逐格记进 errs。没戳／不是整数 u／册没账不核。"""
     from .uid.ledger import UidMissing
-    if not sha or not is_full_cell(cell) or not isinstance(u, int) or isinstance(u, bool) or os.environ.get("GUJI_UID_SKIP_SHA_CHECK"):
+    if not sha or not is_full_cell(cell) or not isinstance(u, int) or isinstance(u, bool):
         return
+    from .retired_env import reject as _rej
+    _rej("GUJI_UID_SKIP_SHA_CHECK", "不用设：页状态戳核对恒开")
     try:
         r = ref(cell, sha)
     except UidMissing as ex:

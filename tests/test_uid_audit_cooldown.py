@@ -70,3 +70,14 @@ def test_base_inflight_same_base_any_hash():
             {"spec": {"kind": "swap", "base": "L2"}, "id": 10, "status": "queued"}])
     assert audit._base_inflight(s, None, "bid", "5", "L1")["id"] == 9
     assert audit._base_inflight(s, None, "bid", "5", "L2") is None
+
+
+def test_need_human_same_base_blocks_for_30_days_but_other_base_only_12h():
+    def r(base, hrs):
+        x = _urow(base, hrs); x["error"] = "blocked_retire"
+        return x
+    s = _S([r("L1", 24 * 5)])
+    assert audit._need_human_failures(s, None, "bid", "5", base="L1") == 1   # 同包同号，5 天前失败也不再交
+    assert audit._need_human_failures(s, None, "bid", "5", base="L2") == 0   # 换了 main 包标签就放行
+    assert audit._need_human_failures(s, None, "bid", "5") == 0
+    assert audit._need_human_failures(_S([r("L1", 24 * 40)]), None, "bid", "5", base="L1") == 0

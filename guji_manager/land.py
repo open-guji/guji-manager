@@ -231,6 +231,24 @@ def cache_is_cold(ws: Path, book: str, enough: int = 20) -> bool:
     return True
 
 
+WARM_GB_PER_JOB = 2.0     # 每个 cache warm worker 按 2G 内存估（读页图＋切框）；内存不够就少开
+
+
+def warm_jobs(jobs: int | None = None) -> int:
+    """cache warm 的并行数：显式给的照用；否则取核数，再按可用内存（每 worker 约 2G）压低，至少 1（GM2 12-28：康熙 04 子进程没传 --jobs，单进程逐页 108 分钟）。"""
+    if jobs:
+        return max(1, int(jobs))
+    n = os.cpu_count() or 1
+    try:
+        for ln in open("/proc/meminfo", encoding="utf-8"):
+            if ln.startswith("MemAvailable:"):
+                n = min(n, int(int(ln.split()[1]) / 1024 / 1024 / WARM_GB_PER_JOB))
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    return max(1, n)
+
+
 def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     """缓存空就先 ``cache warm --book <册> --jobs <核数>``（进度由 warm 自己打）；返回是否真跑了。
     盘不够、超时、出错只告警：human_cells 照样能算，只是慢。"""
@@ -241,7 +259,7 @@ def warm_if_cold(ws: Path, book: str, jobs: int | None = None) -> bool:
     if free < MIN_FREE_GB:
         print(f"⚠ {book} 字块缓存是空的，但盘只剩 {free:.1f}G（<{MIN_FREE_GB:g}G）：不预热，算人裁会慢（先 land --disk-report 清盘）", file=sys.stderr)
         return False
-    jobs = max(1, jobs or os.cpu_count() or 1)
+    jobs = warm_jobs(jobs)
     print(f"⚠ {book} 字块缓存是空的：先并行 cache warm（--jobs {jobs}），免得算人裁时单进程逐页渲染", file=sys.stderr)
     env = {**os.environ, "GUJI_WORKSPACE": str(ws)}
     cmd = [sys.executable, "-m", "open_guji_cv.cli_v2", "cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(jobs)]
@@ -432,6 +450,7 @@ def land(ws: Path, book: str, *, text_id: str, chapter: str, res: dict | None, a
     if apply:                                   # 被拦（已有人答过）指标：真对账跑完才写 progress_metric（含 0），干跑不写
         from .review import reopen_metrics as _RM
         _RM.write(book, chapter, plan)
+        _RM.write_no_basis(book, chapter, plan)
     detail = write_detail(ws, book, detail_rows(store, plan["_store"]))
     out = {"book": book, "changed": bool(structural), "alt_changed": alt_chg, "restored": restored, "no_u": plan.get("无u") or [], "no_u_file": str(ws / "reports" / book / "_land" / "no_u.tsv") if plan.get("无u") else None,
            "summary": summarize(plan) + (f"，alt 更新 {len(alt_chg)} 格" if alt_chg else ""), "items_path": items_rel, "detail": str(detail), "deducted": deducted,
@@ -472,16 +491,28 @@ def verify_live(text_id: str, n: int, want_cells: int | None = None, minutes: fl
 
 MIN_FREE_GB = _res.get("LAND_MIN_FREE_GB")   # 补拉原图＋字块缓存前至少要有这么多空盘
 WARM_TIMEOUT = 3600      # source pull／cache warm 每步最多等这么久，超时清楚报错、不整趟退出
+HEARTBEAT = 120          # run_killing 等子进程时每隔这么久打一行进度
 ALT_TIMEOUT = 900        # 每册 audit alt 最多等这么久，出不来快速告警，别拖整趟
 
 
 def run_killing(cmd: list, env: dict, timeout: float) -> bool:
     """跑子进程，超时连同它的孙进程（cache warm 的 worker）一起杀掉；返回 True＝在时限内结束（不论退出码）。"""
     import signal
+    import time
     p = subprocess.Popen(cmd, env=env, start_new_session=True)
+    t0 = time.monotonic()
     try:
-        p.wait(timeout=timeout)
-        return True
+        while True:             # 每 HEARTBEAT 秒说一句还在跑（12-28：康熙 04 等了 108 分钟没有一行输出）
+            left = timeout - (time.monotonic() - t0)
+            if left <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                p.wait(timeout=min(HEARTBEAT, left))
+                return True
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - t0 >= timeout:
+                    raise
+                print(f"  … {' '.join(map(str, cmd[3:6]))} 还在跑，已 {int((time.monotonic() - t0) // 60)} 分钟（上限 {int(timeout // 60)} 分钟）", file=sys.stderr, flush=True)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -548,7 +579,7 @@ def ensure_alt_cards(ws: Path, book: str, cells: list[str], recheck: str | None 
             return
         print(f"⚠ {book} 仍缺相似字：自动 source pull＋cache warm 后重算", file=sys.stderr)
         pages = sorted({int(c.split(":")[1]) for c in (miss2 | noalt2) if c.split(":")[1:2] and c.split(":")[1].isdigit()})
-        warm = ["cache", "warm", "--book", book, "-w", str(ws), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
+        warm = ["cache", "warm", "--book", book, "-w", str(ws), "--jobs", str(warm_jobs()), *(["--pages", ",".join(map(str, pages))] if pages else [])]   # 只 warm 缺图的页，不整册
         for sub in (["source", "pull", book, "-w", str(ws)], warm):
             if not run_killing([*base, *sub], env, WARM_TIMEOUT):
                 print(f"✗ {book} {' '.join(sub[:2])} 超过 {WARM_TIMEOUT // 60} 分钟没完（盘慢或盘快满？）：已终止，放弃补拉，这册缺相似字的格先放着，修好后单跑这册", file=sys.stderr)
@@ -701,11 +732,11 @@ def prepare(ws: Path, book: str, a) -> tuple[dict, Path]:
         cells, _ = _E.apply_seg(cells, rows, kinds, set(added))
     _gdb = ws / "output" / "glyph.db"
     _gdb = _gdb if _gdb.is_file() and _gdb.stat().st_size > 0 else None   # 待审原因也要库刻例数：只给 cause_db 时 lib_own=None，P01 被误标 C01 stage_missing（脉经 12-11 41 格）
-    if _gdb is None and getattr(a, "apply", False) and os.environ.get("GUJI_LAND_ALLOW_NO_GLYPHDB") != "1":
+    if _gdb is None and getattr(a, "apply", False) and not _waive.on("land_allow_no_glyphdb"):
         # 没有本机字形库就 land：lib_own=None，所有 P01 等字类格会被默默标成 C01 stage_missing（脉经 12-11 41 格；全唐文 12-16 16→29 格）。
-        # 写条目前拒落；只出计划（不加 --apply）照旧。真要无库 land（册本无字形库）设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。
+        # 写条目前拒落；只出计划（不加 --apply）照旧。真要无库 land（册本无字形库）加 --waive land_allow_no_glyphdb=<理由> --ticket <号>。
         raise SystemExit(f"✗ {book}：{ws / 'output' / 'glyph.db'} 不存在或为空，land --apply 会把字类待审误标成 C01 stage_missing。"
-                         f"先 `guji db pull -w <书仓>`（带 glyph.db）再 land；确无字形库才设 GUJI_LAND_ALLOW_NO_GLYPHDB=1。")
+                         f"先 `guji db pull -w <书仓>`（带 glyph.db）再 land；确无字形库才加 --waive land_allow_no_glyphdb=<理由> --ticket <号>。")
     cells = _E.add_causes(cells, products, book, glyph_db=_gdb, cv_reasons=cv_reasons, cause_db=ws / "output" / "glyph.db", cfg_dirs=[ws])
     if cv_reasons:                      # 过渡期对账：cv 直写的原因与 manager 反推的差异表（一两轮后切读产物）
         stat = _E.write_reason_diff(out_dir / "pending-reason-diff.tsv", book, cells, cv_reasons)
@@ -782,7 +813,7 @@ def text_step(ws: Path, a, books: list[str], results: list[dict]) -> None:
     for b in books:
         ch = chapter_of(b)
         store = P.ItemStore.open(data_dir(ws), a.text_id, ch)
-        exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id)
+        exp = T.refresh_export(ws, b, chapter=ch, book_text=Path(a.book_text), text_id=a.text_id, only_pages=getattr(a, "only_pages", None))
         if pages:
             exp = T.restrict_export(exp, book_text=Path(a.book_text), text_id=a.text_id, chapter=ch, pages=pages)
             desc = "、".join(f"{p}" if c is None else f"{p}:{','.join(map(str, sorted(c)))}" for p, c in sorted(pages.items()))

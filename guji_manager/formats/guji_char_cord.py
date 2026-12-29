@@ -69,6 +69,8 @@ CHAR_SCHEMA_URL_V06 = "https://open-guji.org/schema/char/v0.6.json"
 CHAR_SCHEMA_URL_V07 = "https://open-guji.org/schema/char/v0.7.json"     # 有两字母子列（夹注里再夹双行小注，6ba）才写这一版     # 带字格永久编号 u（u_max、u_retired）才写这一版
 NORM_SCHEMA_URL_V03 = "https://open-guji.org/schema/norm/v0.3.json"     # 带 u 的 norm（顶层改 $schema）
 CHAR_SCHEMA_URL_V08 = "https://open-guji.org/schema/char/v0.8.json"     # 有叠格（一格里上下叠写两字，key 带 .1/.2）才写这一版
+CHAR_SCHEMA_URL_V09 = "https://open-guji.org/schema/char/v0.9.json"     # 有表格（kind: table 短行，guji-format 12）才写这一版；由 tables.py 写
+CORD_SCHEMA_URL_V05 = "https://open-guji.org/schema/cord/v0.5.json"     # 有表格单元格框才写这一版（同 char v0.9）
 ANNOTATION_SCHEMA_URL = "https://open-guji.org/schema/annotation/v0.1.json"
 CORD_SCHEMA_URL = "https://open-guji.org/schema/cord/v0.1.json"
 CORD_SCHEMA_URL_V02 = "https://open-guji.org/schema/cord/v0.2.json"
@@ -94,12 +96,14 @@ CHAR_SCHEMA_FILES = {CHAR_SCHEMA_URL: SCHEMA_PATHS["char"], CHAR_SCHEMA_URL_V02:
                      CHAR_SCHEMA_URL_V06: Path(__file__).with_name("guji_char_v0.6.schema.json"),
                      # v0.7、cord v0.3 随 manager 带（guji-format 215281fb 的副本，两字母子列）
                      CHAR_SCHEMA_URL_V07: Path(__file__).with_name("guji_char_v0.7.schema.json"),
-                     CHAR_SCHEMA_URL_V08: Path(__file__).with_name("guji_char_v0.8.schema.json")}
+                     CHAR_SCHEMA_URL_V08: Path(__file__).with_name("guji_char_v0.8.schema.json"),
+                     CHAR_SCHEMA_URL_V09: Path(__file__).with_name("guji_char_v0.9.schema.json")}
 ANNOTATION_SCHEMA_FILES = {ANNOTATION_SCHEMA_URL: Path(__file__).with_name("guji_annotation_v0.1.schema.json")}
 NORM_SCHEMA_FILES = {NORM_SCHEMA_URL_V03: Path(__file__).with_name("guji_norm_v0.3.schema.json")}
 CORD_SCHEMA_FILES = {CORD_SCHEMA_URL: SCHEMA_PATHS["cord"], CORD_SCHEMA_URL_V02: _FORMATS / "guji_cord_v0.2.schema.json",
                      CORD_SCHEMA_URL_V03: Path(__file__).with_name("guji_cord_v0.3.schema.json"),
-                     CORD_SCHEMA_URL_V04: Path(__file__).with_name("guji_cord_v0.4.schema.json")}
+                     CORD_SCHEMA_URL_V04: Path(__file__).with_name("guji_cord_v0.4.schema.json"),
+                     CORD_SCHEMA_URL_V05: Path(__file__).with_name("guji_cord_v0.5.schema.json")}
 KEYS = ("cv", "lines")
 
 _REGION_KINDS = ("body", "banxin", "margin")
@@ -1011,6 +1015,8 @@ def first_choice(cell: dict) -> tuple[str | None, str]:
 def char_schema_for(char: dict) -> str:
     """按 char 里实际用到的写法取最低的 `$schema`：带 u v0.6，无法识别字 v0.5，图片格／图列 v0.3，阙文推测字 v0.2，否则 v0.1（不再写 v0.4）。"""
     cells = [c for p in char.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []]
+    if char.get("tables") or any(p.get("tables") for p in char.get("pages") or []):
+        return CHAR_SCHEMA_URL_V09                          # 表格只有 v0.9 认
     if any(stack_of(c.get("a") or "") for c in cells):
         return CHAR_SCHEMA_URL_V08                          # 叠格（key 带 .1/.2）只有 v0.8 认
     if any(len(parse_key(c.get("a") or "")[3]) > 1 for c in cells if _KEY_RE.match(c.get("a") or "")):
@@ -1117,6 +1123,7 @@ def check(char: dict, cord: dict | None = None, norm: dict | None = None) -> lis
     两边页号集合相同、每页列号集合相同（cord 没有某列的框不算错）；norm 的格位在 char 里、`c` 等于该格的字。"""
     errs: list[str] = []
     where: dict[str, dict] = {}
+    table_cols = {(p["page"], c["col"]) for p in char["pages"] for c in p["columns"] if c.get("kind") == "table"}     # 表格短行没有列框
     cols_of: dict[int, set[int]] = {}
     for p in char["pages"]:
         cols_of[p["page"]] = set()
@@ -1155,7 +1162,7 @@ def check(char: dict, cord: dict | None = None, norm: dict | None = None) -> lis
                 pg, cn, _, _ = parse_key(c["a"])
                 if pg != p["page"]:
                     errs.append(f"cord {c['a']} 放在 p{p['page']}")
-                if ccols and cn not in ccols:
+                if ccols and cn not in ccols and (pg, cn) not in table_cols:
                     errs.append(f"cord {c['a']} 的列 {cn} 没有列框")
             for m in p.get("marks", []):
                 for a in m.get("occludes", []):

@@ -58,6 +58,10 @@ class ProgrammingError(Error):
     """SQL 错、约束冲突等（整批已回滚）。"""
 
 
+class ResultTooLarge(ProgrammingError):
+    """Worker 回 413 ``result_too_large``：D1 单次结果超过 50 MB（中心库 v0.2.2）。只读查询按 :func:`read_chunked` 分批重读。"""
+
+
 class IntegrityError(ProgrammingError):
     pass
 
@@ -205,6 +209,32 @@ class query_source:
         _SRC_CTX.pop()
 
 
+#: 超限分批重读时的起始行数；还超就除以 4，直到 1 行
+CHUNK_ROWS = 1000
+_CHUNKABLE = re.compile(r"^(?:\s|--[^\n]*\n|/\*.*?\*/)*(?:select|with)\b", re.I | re.S)
+
+
+def read_chunked(fetch, sql: str, err: ResultTooLarge) -> tuple[list, list]:
+    """``sql`` 一次读超限时套一层 ``LIMIT/OFFSET`` 分批读 → (列名, 全部行)。``fetch(sql) -> (列名, 行)``，超限抛 ResultTooLarge。
+    只套 SELECT／WITH，别的原样抛 ``err``。各批是分开的请求，读的过程中别人写库可能错行；单行就超限也照抛。"""
+    if not _CHUNKABLE.match(sql):
+        raise err
+    inner = sql.strip().rstrip(";")
+    n, off, cols, rows = CHUNK_ROWS, 0, [], []
+    while True:
+        try:
+            cols, part = fetch(f"SELECT * FROM (\n{inner}\n) LIMIT {n} OFFSET {off}")
+        except ResultTooLarge:
+            if n <= 1:
+                raise
+            n = max(1, n // 4)
+            continue
+        rows.extend(part)
+        if len(part) < n:
+            return cols, rows
+        off += len(part)
+
+
 class HttpBackend:
     """经 guji-data Worker ``POST /v1/sql?branch=``。"""
 
@@ -251,6 +281,8 @@ class HttpBackend:
                 if e.code == 409 and j.get("error") == "stale":
                     d = j.get("detail") or {}
                     raise Stale(j.get("message") or "stale", d.get("rev"), d.get("import_id")) from None
+                if e.code == 413 and j.get("error") == "result_too_large":
+                    raise ResultTooLarge(f"中心库 413 result_too_large：{j.get('message', '')}") from None
                 code = e.code
                 if code == 400 and _D1_BUSY.search(f"{j.get('error', '')} {j.get('message', '')}"):
                     code = 503                    # D1 一时过载／CPU 超时被重置：以 400 sql_error 回来，也是可重试的瞬时错
@@ -280,8 +312,13 @@ class HttpBackend:
         return True
 
     def read(self, sql, params):
-        j = self._post({"query": {"sql": sql, "params": params or []}}, retry=True)
-        return j["columns"], [tuple(r) for r in j["rows"]]
+        def fetch(q):
+            j = self._post({"query": {"sql": q, "params": params or []}}, retry=True)
+            return j.get("columns") or [], [tuple(r) for r in j["rows"]]
+        try:
+            return fetch(sql)
+        except ResultTooLarge as e:
+            return read_chunked(fetch, sql, e)
 
     def heads(self) -> tuple[int, int]:
         _, rows = self.read("SELECT COALESCE((SELECT max(rev) FROM changes), 0), "

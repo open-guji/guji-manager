@@ -54,8 +54,9 @@ def test_stamp_path_passes_sha(led):
 
 
 def test_skip_env(led, monkeypatch):
-    monkeypatch.setenv(C.SKIP_SHA_ENV, "1")
-    assert U.u_of("hh:222:7:18b", U._cell_ref(), ALT) == 34302
+    monkeypatch.setenv(C.SKIP_SHA_ENV, "1")          # 逃生口 12-28 已删：设了报错
+    with pytest.raises(SystemExit, match="GUJI_UID_SKIP_SHA_CHECK"):
+        U.u_of("hh:222:7:18b", U._cell_ref(), ALT)
 
 
 def test_stamp_rulings_with_sha(led):

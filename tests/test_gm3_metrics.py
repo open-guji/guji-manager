@@ -241,3 +241,29 @@ def test_cand_missing_rate_only_new_releases_stock_listed_apart():
     stock = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_STOCK")][0]
     assert rate["n"] == 4 and rate["value"] == 0.25          # 只算 12-28 起的新放行：4 条缺 1
     assert stock["value"] == 10 and stock["n"] == 10          # 存量 10 条全缺，单列出数
+
+
+def test_supplement_events_not_counted_as_new_releases():
+    """补依据／补记事件（extra.supplement_of）是给老放行再记一条，不算新放行，不进缺失率分子分母（12-28 殿本 91 条）。"""
+    base = {"kind": "confirm", "level": "ai", "ts": "2026-12-28T08:00:00Z", "value": "甲"}
+    rows = [dict(base, u=1, cell_key="1:1:1:1", extra={"batch": "b", "machine": "甲"}),
+            dict(base, u=2, cell_key="1:2:1:1", extra={"batch": "b~basis", "supplement_of": "evt_x"}),
+            dict(base, u=3, cell_key="1:3:1:1", extra={"batch": "b~basis", "supplement_of": "evt_y"})]
+    out = M.release_quality("w", rows, set(), "2026-12-28T09:00:00Z")
+    rate = [x for x in out if x["tag"].endswith("RELEASE_CAND_MISSING_RATE") and x["window"] == "all"][0]
+    assert rate["n"] == 1 and rate["value"] == 0.0
+
+
+def test_unregistered_basis_class_counted_for_new_releases():
+    mk = lambda i, bc: {"kind": "confirm", "level": "ai", "u": i, "ts": "2026-12-28T08:00:00Z", "cell_key": f"1:{i}:1:1", "value": "甲", "extra": {"batch": "b", "basis_class": bc}}
+    out = M.release_quality("w", [mk(1, "文意"), mk(2, "多數共識"), mk(3, "字形一致"), mk(4, None)], set(), "2026-12-28T09:00:00Z")
+    x = [o for o in out if o["tag"].endswith("AI_BASIS_UNREGISTERED")][0]
+    assert x["value"] == 3 and x["detail"]["by_class"]["多數共識"] == 1
+
+
+def test_land_timeout_row_is_missing_not_zero():
+    import importlib.util, pathlib
+    sp = importlib.util.spec_from_file_location("nn", pathlib.Path(M.__file__).with_name("gm3_metrics_nightly.py"))
+    N = importlib.util.module_from_spec(sp); sp.loader.exec_module(N)
+    r = N._land_missing_row("w", "2026-12-28T00:00:00Z", "超时 2400s")
+    assert r["tag"].endswith("LAND_GAP_RATE") and r["value"] is None and r["quality"] == "MISSING"

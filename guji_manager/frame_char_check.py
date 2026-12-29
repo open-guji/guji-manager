@@ -100,11 +100,13 @@ class FrameChecker:
         return self._rev[vol].get(int(u))
 
     def _dir(self, vol: str) -> Path | None:
-        if vol not in self._dirs:
+        had = self._dirs.get(vol)
+        if vol not in self._dirs or (had is not None and not had.exists()):     # 被清掉的册要用就重拉
             root = self.cache / "prod" / self.ws
             d = root / vol
             from . import gm3_cache
-            if not d.exists() and gm3_cache.room(self.cache, keep={x for x in self._dirs.values() if x}, need_gb=0.5):
+            if not d.exists():
+                gm3_cache.require_room(self.cache, need_gb=0.5)
                 import tempfile
                 prev = os.environ.get("GUJI_WORKSPACE")
                 try:
@@ -122,6 +124,9 @@ class FrameChecker:
                     else:
                         os.environ["GUJI_WORKSPACE"] = prev
             self._dirs[vol] = d if d.exists() else None
+        if self._dirs[vol] is not None:
+            from . import gm3_cache
+            gm3_cache.touch(self._dirs[vol])
         return self._dirs[vol]
 
     def machine_and_ref(self, vol: str, key: str) -> tuple[str, str]:

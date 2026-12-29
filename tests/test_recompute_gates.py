@@ -194,3 +194,8 @@ def test_pending_reads_wrapped_layer_and_missing_page(tmp_path):
     assert "没有定字产物 [3]" in G.gate_pending(VOL, [2, 3], m, c, per_page_min=9).reason
     m2, c2 = _packs(tmp_path / "s", cand_decide={2: {"seed_admit": _decide(2, {1: [("乙", True)] * 3, 2: [("丁", True)] * 3})}})
     assert G.gate_scope(VOL, [2], m2, c2, set()).data["extra"] == [(2, 2)]
+
+
+def test_gate_uid_reports_restore_blocked():
+    r = G.gate_uid({"entered": 1, "gone": {}, "restore_blocked": [{"page": 7, "why": ["x"]}]}, {"human_lost": 0})
+    assert not r.ok and "还原被挡的页 [7]" in r.reason

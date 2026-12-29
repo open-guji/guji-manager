@@ -51,13 +51,17 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         return out
     cur = set(_lines(cur_text))
     seen: set[str] = set()                   # 逐次检查已经报过的被删行（累计检查不重复报）
+    cp = next((i for i, (sha, _t) in enumerate(history) if any(sha.startswith(v) for v in verified if len(v) >= 7)), None)
     for i in range(min(5, len(history) - 1)):
         sha, new = history[i]
         old = history[i + 1][1]
         if any(sha.startswith(v) for v in verified if len(v) >= 7):
             continue
         n, o = len(_lines(new)), len(_lines(old))
-        if o > 10 and n * 10 < o * 9:        # 掉一成以上（含掉一半以上）：这些表都是按行（书、册、格）的，知道删了哪几行——只把被删的行补回照旧挡，只影响涉及的书和册，不停整轮
+        # 零容忍（协调者 12-28 令）：有登记点（整表核过的提交）时，登记点之后的提交删了行，不论多少、没登记就补回；
+        # 没登记点的表仍按旧阈值（掉一成才补），免得历史上没核过的改写一上线就把一批正常落字的格停掉——先扫历史、各书登记点登好再整表零容忍
+        strict = cp is not None and i < cp
+        if (o > 10 and n * 10 < o * 9) or (strict and n < o) or strict:        # 掉一成以上（含掉一半以上）：这些表都是按行（书、册、格）的，知道删了哪几行——只把被删的行补回照旧挡，只影响涉及的书和册，不停整轮
             newset = set(_lines(new))
             gone = [l for l in _lines(old) if l not in newset and l not in cur and l.strip() and not l.startswith("#")]
             seen.update(gone)
@@ -82,7 +86,7 @@ def analyze(name: str, cur_text: str, history: list[tuple[str, str]] | None, ver
         if o > 10:
             gone_all = [l for l in base_lines if l not in cur and l.strip() and not l.startswith("#")]
             extra = [l for l in gone_all if l not in seen]
-            if extra and len(gone_all) * 10 > o:
+            if extra and (len(gone_all) * 10 > o or base_i > 0):          # 登记点之后删的行，不论多少、没登记就补回（零容忍，协调者 12-28）
                 out["msgs"].append(f"{name} 相对最近核过的一版（{history[base_i][0][:8]}）累计少了 {len(gone_all)} 行（{o} 行里），分几次小删也算")
                 if name in BLOCKS:
                     out["restore"] += extra

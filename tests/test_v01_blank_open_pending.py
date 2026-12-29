@@ -66,7 +66,7 @@ def test_blank_unbacked_ai(tmp_path):
           ev(33, "丙"),                       # 但本人裁定过 → 不动
           ev(44, "X")]                        # 包字是丁，不是这条 AI 事件的字 → 不动
     r = V.blank_unbacked_ai(tmp_path, "001", "ws", tmp_path / "out", rows_ai=ai, rows_human=[{"u": 33, "level": "human", "kind": "confirm", "value": "丙"}, {"u": 11, "level": "human", "kind": "seg_defect", "value": None}], umap=umap)
-    assert r == {"ai_cells": 4, "blanked": 1, "backed_kept": 1}
+    assert r == {"ai_cells": 4, "blanked": 1, "ai_no_land": 0, "backed_kept": 1}
     ch = {x["id"]: x for c in json.loads(fp.read_text(encoding="utf-8"))["char_decide"]["columns"] for x in c["chars"]}
     assert ch["001:5:1:1"]["admit"] is False and ch["001:5:1:1"]["pending_reason"] == "ai_unbacked"
     assert all(ch[k]["admit"] is True for k in ("001:5:1:2", "001:5:1:3", "001:5:1:4"))

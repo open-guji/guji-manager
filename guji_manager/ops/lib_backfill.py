@@ -65,12 +65,8 @@ CHANNELS = TIER_B + TIER_C
 # 放行字有登记异体伴字（cv `seed_admit_pick.variant_partners`＝`is_variant_pair` 同一判法）、没有人裁，且放行字＝整理本字
 # （按证据判，不看通道名：对位／坐标／备用本都算参校；`rare_ref` 不豁免）→ 不入刻例，进「待核池」（只记在报告 variant_ref_pool 和
 # stat，不进字形库＝不参与库首位），等人裁或字图自证再升格。对所有书生效。`REF_ONLY_CHANNELS` 是兜底：这三个通道本来就站在参校上。
-# 跳过名单只收书层有明文的归一字对（全唐文 巿→市、殿本 刋→刊；脉经 吴/吳 没有这条口径，不列）。
+# 跳过名单只收书层有明文的归一字对：由书性质 char.fold_skip 推出（全唐文 巿→市、殿本 刋→刊；脉经 吴/吳 没有这条口径，不列；增减书线自己改性质值）。
 REF_ONLY_CHANNELS = ("match_ref", "match_replace", "rare_ref")
-BOOK_FOLD_CHARS: dict[str, frozenset] = {      # 书 id → 书层归一字对的两形（用户已定统一写法的）
-    "995ejelvk0": frozenset("巿市"),           # 全唐文 巿→市
-    "96mid1ogzk": frozenset("刋刊"),           # 殿本 刋→刊
-}
 
 
 # 书线看图结果（CV0 20:09Z，数据表不写死在代码里）：`config/variant_pair_review.tsv`，列：书(id)、字、伴字、结论、看图人、日期。
@@ -107,7 +103,8 @@ def _book_fold_chars() -> frozenset:
     try:
         from .._cv import workspace_root
         from ..review.seg_defect import book_id_of
-        return BOOK_FOLD_CHARS.get(book_id_of(workspace_root()), frozenset())
+        from .. import book_policy
+        return frozenset(book_policy.behavior(book_id_of(workspace_root()))["lib_backfill.fold_chars"] or "")
     except Exception:      # noqa: BLE001 —— 没有工作区（单测）：不跳过任何字对
         return frozenset()
 
@@ -971,15 +968,21 @@ def admit(picks: list[tuple], batch: str, *, dbp=None, elog=None) -> dict:
     rep["events"] = elog.append(evs)
     db = GlyphDB(dbp)
     n = 0
+    from ..cell_box_gate import page_bbox
+    nobb = 0
     for e, (ch, k, png, meta, v) in zip(evs, picks):
+        bb = page_bbox(k.split(":")[0], k)
+        nobb += bb is None
         n += bool(db.admit_instance(
             f"v2:{k}", ch, png, provenance="auto", shape=ch,
             evidence={"event": e.id, "batch": batch, "source": "auto", "backfill": True,
                       **{x: meta[x] for x in ("channel", "tier", "verdict", "cov")}, "verify": v,
                       **({"seg_flags": meta["seg_flags"]} if meta.get("seg_flags") else {}),
                       **({"u": meta["u"], "vol": k.split(":")[0]} if meta.get("u") is not None else {})},      # u 连册一起记（GUJI-884，以后按 u 绑）
-            page=k.split(":")[1], col=e.target.col, idx=e.target.slot))
+            page=k.split(":")[1], col=e.target.col, idx=e.target.slot, bbox=bb))
     rep["admitted"] = n
+    if nobb:
+        rep["bbox_missing"] = nobb      # 读不到产物、instances.bbox 写空的条数（新入库一律带框）
     # 已直接进库，给字形库消费者记账；`db sync` 取了库里的字形库时会删掉这笔账、从事件重放（`_admit_backfills`）
     elog.mark_consumed("glyphdb_admit", evs, note="放行格回库：入库时已直接进库")
     rep["export"] = export_store(db, glyph_store_path())

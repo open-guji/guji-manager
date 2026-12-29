@@ -268,3 +268,27 @@ def test_formalize_replay_pack_clears_nonformal_and_promote(monkeypatch):
     assert rec["accepted_by"] == "SGW"
     assert P.nonformal_reason("bk") is None                              # 转正后预检不再挡
     P.promote("bk", "lbl", why="x")                                      # 不再要 --allow-replay（后续检查与本测试无关，不抛试跑包的错即可）
+
+
+def test_known_pages_with_text_blocks_again(tmp_path, monkeypatch):
+    """基线页现行书文已有真字 → 不再只告警（后汉书 06:82 等，GM2 12-28）；没配书文照旧。"""
+    import json
+    from guji_manager.online_lists import book_text_dir
+    from pathlib import Path
+    d = Path(book_text_dir(str(tmp_path), "988gtestab")) / "default"
+    d.mkdir(parents=True)
+    (d / "01.char.json").write_text(json.dumps({"pages": [
+        {"page": 2, "columns": [{"cells": [{"a": "1:2:1", "c": "天"}]}]},
+        {"page": 3, "columns": [{"cells": [{"a": "1:3:1", "c": "□"}]}]}]}), encoding="utf-8")
+    known = {"988gtestab:01:2", "988gtestab:01:3", "988gtestab:01:9"}
+    assert PG.known_pages_with_text(known, str(tmp_path)) == {"988gtestab:01:2"}
+    monkeypatch.delenv("GUJI_BOOK_TEXT", raising=False)
+    assert PG.known_pages_with_text(known) == set()
+
+
+def test_text_skip_pages_are_exempt_from_zero_text(tmp_path):
+    """册配置 text_skip_pages 登记的页（重复叶、缺影像灰图占位）本来不出正文：0 字页不报也不拦，不用进已知基线。"""
+    _book(tmp_path, pages=(2, 3))
+    pc = PG.check(tmp_path, "bk", text_skip={2})
+    assert pc["zero_text"] == [3] and pc["zero_text_skip"] == [2]
+    assert PG.check(tmp_path, "bk", text_skip=set())["zero_text"] == [2, 3]

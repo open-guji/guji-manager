@@ -117,6 +117,8 @@ def run(ws: str, root: str, out: str, *, show_all: bool = False, looks: dict[str
                 continue
             UA.setdefault(_nk(d["cell_key"]), set()).add(int(d["u"]))
             EVU[d["id"]] = int(d["u"])
+    from ..event_root import root_id
+    EVR = {root_id(k): v for k, v in EVU.items()}      # 抄件号（~q／~r／~u）按根号也能查到
     last: dict = {}
     OWNV = set()
     for f in glob.glob(f"{root}/feedback/decisions/*.jsonl"):
@@ -175,7 +177,8 @@ def run(ws: str, root: str, out: str, *, show_all: bool = False, looks: dict[str
                 ev = json.loads(a["evidence"]) if isinstance(a.get("evidence"), str) else a.get("evidence")
             except Exception:  # noqa: BLE001
                 ev = None
-            ut = EVU.get((ev or {}).get("event")) if ev else None
+            _e = (ev or {}).get("event") if ev else None
+            ut = (EVU.get(_e) if EVU.get(_e) is not None else EVR.get(root_id(_e))) if _e else None
             if ut is None and ev and ev.get("u") is not None:
                 ut = int(ev["u"])
             p = iid.split(":", 1)[1].split(":")

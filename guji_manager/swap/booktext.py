@@ -63,6 +63,13 @@ def _chars(char: dict) -> list[tuple[str, dict]]:
     return [(x["a"], x) for pg in char["pages"] for col in pg["columns"] for x in col["cells"]]
 
 
+def table_cells_lost(old_char: dict, new_char: dict) -> list[str]:
+    """旧书文里的表格格（col≥100000）不在新 char 里的格号（已过 carry_char：kind: table 的表带过来了就不算）。"""
+    from ..table_cols import cell_col, is_table_col
+    have = {a for a, _ in _chars(new_char)}
+    return sorted(a for a, _ in _chars(old_char) if (c := cell_col(a)) is not None and is_table_col(c) and a not in have)
+
+
 def reanchor_by_u(entity_doc: dict | None, new_char: dict) -> list[str]:
     """专名条目的 u_start／u_end 都在新 char 里，而 anchor 没跟过去（原因多半是校验字里有 □ 被新包补了字，anchor 重映射不敢动）：
     取这两个 u 之间连续的格，只有「旧校验字的 □ 变成了字、其余字不变」才把 anchor 改到这两个 u 的格并把 text 改成新格上的字；
@@ -774,6 +781,18 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 rep["fig_blank"].append((a, cur, new, BLANK))
             continue
         if x.get("unk") is not None:
+            from ..real_char import is_real_char as _irc
+            from ..formats.guji_char_cord import UNK_DEFAULT as _UD
+            _ub = x.get("u") if isinstance(x.get("u"), int) else None
+            if (_irc(cur) and str(x.get("unk")).strip() in ("", _UD) and not (blank_ok and _ub in blank_ok)):
+                # 书文是真字、新包这格最新一票是「认不出」（用户没写部件描述）：留书文字，不变 □、不被别的字覆盖（GM4 12-28；与导出护字同口径，
+                # 认不出≠无字，书文真字只有进允许变空表才可变空）。char schema 带 unk 的格 c 必须是 □，所以只留真字、去 unk，报告 unk_real_kept
+                x.pop("unk", None)
+                x["c"] = cur
+                x.pop("lacuna", None)
+                x.pop("guess_c", None)
+                rep.setdefault("unk_real_kept", []).append((a, cur, new, cur))
+                continue
             # 无法识别字（char v0.5）：新包里是人裁出来的终态（新人裁最高），不过 resolve；现行文本里的字不回填
             rep["unk_keep"].append((a, cur, new, x.get("c")))
             continue
@@ -952,9 +971,10 @@ def pack_top_chars(ws, chapter: str) -> dict[str, str] | None:
         return None
     out: dict[str, str] = {}
     try:
-        for f in sorted((pd / "char_decide").glob("p*.json")):
+        from ..products_io import decide_pages, layer as _layer
+        for f in decide_pages(pd):
             raw = json.loads(f.read_text(encoding="utf-8"))
-            for c in (raw.get("char_decide") or raw).get("columns") or []:
+            for c in (_layer(raw) or {}).get("columns") or []:
                 for ch in c.get("chars") or []:
                     i, v = str(ch.get("id") or ""), ch.get("char")
                     if v and i.count(":") >= 3:
@@ -1441,7 +1461,8 @@ def _readded_same_char(rows: list[dict], a: str, c: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
-_NOT_TEXT = set("□〓▣ 　")
+from ..real_char import PLACEHOLDERS as _PH
+_NOT_TEXT = set(_PH)        # 占位集中在 real_char（私用区造字是真字，不在其中）
 
 
 def drop_punct_on_emptied_pages(punct: dict | None, new_char: dict, old_char: dict | None = None) -> list[tuple]:
@@ -1659,7 +1680,8 @@ def pack_dir_of(ws, chapter: str) -> Path | None:
     roots.append(Path(ws) / "products")
     for root in roots:
         for c in dict.fromkeys([chapter, chapter.lstrip("0"), chapter.zfill(2)]):
-            if (root / c / "char_decide").is_dir():
+            from ..products_io import decide_pages
+            if decide_pages(root / c):          # 新旧目录名都认
                 return root / c
     return None
 
@@ -1793,12 +1815,27 @@ def orphan_cells(rows: list[dict], exempt_us: set[int] | None = None, new_char: 
     return out
 
 
+_U_ADDR_CACHE: dict = {}
+
+
+def _u_addr_index(new_char: dict) -> dict:
+    """u → 首个格号（与逐格线性扫描同序同结果）。按 (id, 页数, 列格总数) 缓存：orphan_cells 对每个删行都调 _new_addr，
+    原来每次整册重扫 2.8 万格，汉书 22 册 128 页 push 一次要 >15 分钟（容器每 ~19 分钟重启，推不完）。"""
+    sig = (id(new_char), len(new_char["pages"]), sum(len(col["cells"]) for pg in new_char["pages"] for col in pg["columns"]))
+    if _U_ADDR_CACHE.get("sig") != sig:
+        idx: dict = {}
+        for a, x in _chars(new_char):
+            idx.setdefault(x.get("u"), a)
+        _U_ADDR_CACHE["sig"], _U_ADDR_CACHE["idx"] = sig, idx
+    return _U_ADDR_CACHE["idx"]
+
+
 def _new_addr(r: dict, new_char: dict) -> str:
     m = _MERGE_NOTE_RE.search(r.get("note") or "")
     if m:
-        for a, x in _chars(new_char):
-            if x.get("u") == int(m[1]):
-                return a
+        a = _u_addr_index(new_char).get(int(m[1]))
+        if a is not None:
+            return a
     return "?"
 
 
@@ -1835,6 +1872,11 @@ def char_to_blank(rows: list[dict], old_char: dict, new_char: dict, prot_new: di
             continue
         out.append(f"{r['old']}「{o}」→{r['new']}「{n or ''}」")
     return out
+
+
+def orphan_blank_label(t: str, user_nonchar) -> str:
+    """有字变空清单项的说明；旧格是用户本人判「无字」的加标，不自动豁免（总管 12-28）。"""
+    return f"{t}（有字变空{'；用户本人判无字' if t.split('「')[0] in (user_nonchar or ()) else ''}，进孤儿格清单）"
 
 
 def merge_allow() -> dict[str, str]:
@@ -1911,15 +1953,13 @@ def half_pairs(rows: list[dict], new_char: dict) -> list[dict]:
     return out
 
 
-def blank_ok_list() -> dict[int, str]:
-    """--waive swap_blank_ok="71=依据;…"：按 u 点名放行「真字→□」，依据必填（条件见 ``merge_chars`` 的 blank_ok）。"""
-    out: dict[int, str] = {}
-    for part in _waive.reason("swap_blank_ok").split(";"):
-        k, _, why = part.partition("=")
-        k = k.strip().lstrip("uU")
-        if k.isdigit() and why.strip():
-            out[int(k)] = why.strip()
-    return out
+def blank_ok_list(ws_ids=None, vol=None) -> dict[int, str]:
+    """--waive swap_blank_ok="ws或书id:册:u=依据;…"：按 书＋册＋u 点名放行「真字→□」，依据必填（读法唯一一份在 ``blank_ok.allowed``，
+    换包、导出、排除失效名单共用；只写 u 的旧写法拒绝）。没给 ws_ids／vol＝读不出归属，一律不放行（条件见 ``merge_chars`` 的 blank_ok）。"""
+    if not ws_ids or vol is None:
+        return {}
+    from ..blank_ok import allowed
+    return allowed(ws_ids, vol)
 
 
 def half_allow() -> dict[str, str]:
@@ -2715,9 +2755,9 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         (hold_report.get("nonchar") or frozenset()),
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
-                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list() or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
+                        fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list({ws_id}, bk) or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
                         held_ruling=hold_report.get("stop_held_val") or {}) if merge else {}
-    if merge and (_bo := blank_ok_list()):
+    if merge and (_bo := blank_ok_list({ws_id}, bk)):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):
             if _u not in _seen:
@@ -3073,7 +3113,8 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
         notes.extend(f"挪位（并入邻格同字，自动认）：{t}" for t in _moved)
         _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in _orph]
         _blank = _drop_allowed(char_to_blank(rows, old["char"], new_char, prot_new), _allow)
-        _orph_items += [f"{t}（有字变空，进孤儿格清单）" for t in _blank]
+        _unc = hold_report.get("nonchar") or frozenset()          # 用户本人判「无字」的旧格：不自动豁免（总管 12-28），只在清单里标出，方便书线逐格放行
+        _orph_items += [orphan_blank_label(t, _unc) for t in _blank]
         if lost_soft:
             # 全书（总管 12-22，汉书01线通则 4）：有字的格不删，零星档也拦、进孤儿格清单；只有书文是 □／占位的格才删
             _orph_items += [f"{t}（有字格不删，进孤儿格清单）" for t in lost_soft]
@@ -3690,6 +3731,10 @@ def _worktree(src: Path, wt: Path, branch: str = "swap-booktext", sparse: tuple[
     ``fetch=False``：调用方刚取过（collect 并行时父进程取一次，子进程不再同时 fetch 抢引用锁）。"""
     if fetch:
         _git(src, "fetch", "-q", "origin", DEV_REFSPEC)
+    if branch == "swap-booktext" and wt.name != f"{src.name}-swap":
+        # 12-28：同一 book-text 检出同时干跑多册，各册 --worktree 不同却共用分支名 → 「cannot force update the branch used by worktree」（后汉书 03）
+        import re as _re
+        branch = "swap-booktext-" + _re.sub(r"[^0-9A-Za-z._-]", "_", wt.name)
     if not (wt / ".git").exists():
         # 稀疏检出：全仓几个 G，只要 scripts 和本书目录（text_id 未知时退回整仓）
         _git(src, "worktree", "add", "-f", "--no-checkout", "-B", branch, str(wt), "refs/remotes/origin/dev")
@@ -3786,6 +3831,99 @@ def record_punct_pending(wt: Path, vdir: Path, ch: str, old_char: dict) -> list[
     return pages
 
 
+_RUN_RE = None
+
+
+def punct_cover_check(wt: Path, vdir: Path, ch: str, old_char: dict, old_punct: dict | None = None) -> dict:
+    """换包写完书文后、提交前的整段漏标检查（GM2 12-28，汉书 14 换包到合 main 才被 check_punct_coverage 挡下的教训）。
+    口径就是 book-text ``scripts/check_punct_coverage.py`` 的 ``check_volume``（不另写）。
+    ① 有连续漏标段：先看能不能从旧书文按字对位把标点带过来（旧书文该处有标点、字一样、新格还没有标点）；带得过来就带，写进新 punct.json。
+    ② 带不过来的页（段内页号）记进 ``scripts/punct_pending.tsv``（只提醒不拦，补完要删行）。
+    → {"runs": [(起页, 止页, 字数)], "carried": 带过来几条, "pending": [页], "note": 一行说明或 ""}；检查脚本不在 book-text 里或读不了 → note 说明、其余为空。"""
+    import difflib
+    import importlib.util
+    import re
+    out = {"runs": [], "carried": 0, "pending": [], "note": ""}
+    script = Path(wt) / "scripts" / "check_punct_coverage.py"
+    stem = Path(vdir) / ch
+    if not script.exists() or not (Path(f"{stem}.char.json").exists() and Path(f"{stem}.punct.json").exists()):
+        return out
+    try:
+        spec = importlib.util.spec_from_file_location("_cpc_swap", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fails, _warns = mod.check_volume(str(stem))
+    except Exception as e:  # noqa: BLE001
+        out["note"] = f"漏标检查没跑成（{type(e).__name__}: {str(e)[:80]}）"
+        return out
+    run_re = re.compile(r"第 (\d+)–(\d+) 页连续 (\d+) 字没有标点")
+
+    def runs_of(msgs):
+        return [tuple(int(x) for x in m.groups()) for f in msgs for m in [run_re.search(f)] if m]
+
+    runs = runs_of(fails)
+    if not runs:
+        return out
+    # ① 按字对位带标点
+    try:
+        pf = Path(f"{stem}.punct.json")
+        pj = json.loads(pf.read_text(encoding="utf-8"))
+        new = json.loads(Path(f"{stem}.char.json").read_text(encoding="utf-8"))
+        marks = pj.get("punctuations") or []
+        have_u = {m.get("u") for m in marks if m.get("u") is not None} | {m.get("anchor") for m in marks if m.get("anchor")}
+        carried = 0
+        for (p1, p2, _n) in runs:
+            oc = [c for g in old_char.get("pages") or [] if p1 <= int(g["page"]) <= p2 for col in g["columns"] for c in col["cells"]]
+            nc = [c for g in new.get("pages") or [] if p1 <= int(g["page"]) <= p2 for col in g["columns"] for c in col["cells"]]
+            if not oc or not nc:
+                continue
+            by_u = {m.get("u"): m for m in (old_punct or {}).get("punctuations") or [] if m.get("u") is not None}
+            sm = difflib.SequenceMatcher(None, "".join(c["c"] for c in oc), "".join(c["c"] for c in nc), autojunk=False)
+            for a, b, size in sm.get_matching_blocks():
+                for k in range(size):
+                    o, n_ = oc[a + k], nc[b + k]
+                    m = by_u.get(o.get("u"))
+                    if not m or n_.get("u") in have_u or n_.get("a") in have_u:
+                        continue
+                    nm = dict(m)
+                    nm["anchor"], nm["u"] = n_["a"], n_.get("u")
+                    if "pre_char" in nm:
+                        nm["pre_char"] = n_["c"]
+                    marks.append(nm)
+                    have_u.add(n_.get("u"))
+                    carried += 1
+        if carried:
+            pj["punctuations"] = marks
+            pf.write_text(json.dumps(pj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            fails, _w = mod.check_volume(str(stem))
+            runs = runs_of(fails)
+        out["carried"] = carried
+    except Exception as e:  # noqa: BLE001
+        out["note"] = f"按字带标点没做成（{type(e).__name__}: {str(e)[:80]}）"
+    out["runs"] = runs
+    if not runs:
+        out["note"] = out["note"] or f"原有漏标段已从旧书文按字带过来 {out['carried']} 条标点"
+        return out
+    # ② 带不过来的页记待补
+    import datetime as _dt
+    rel = stem.relative_to(wt).as_posix()
+    tsv = Path(wt) / "scripts" / "punct_pending.tsv"
+    head = "册路径\t页\t记于\t理由\n"
+    cur = tsv.read_text(encoding="utf-8") if tsv.exists() else head
+    have = {tuple(ln.split("\t")[:2]) for ln in cur.splitlines()[1:] if ln.strip()}
+    pages = sorted({int(g["page"]) for g in json.loads(Path(f"{stem}.char.json").read_text(encoding="utf-8")).get("pages") or []
+                    for (p1, p2, _n) in runs if p1 <= int(g["page"]) <= p2 and any(col["cells"] for col in g["columns"])})
+    today = _dt.date.today().isoformat()
+    add = "".join(f"{rel}\t{n}\t{today}\t换包后连续无标点，旧书文也带不过来，标点待补\n" for n in pages if (rel, str(n)) not in have)
+    if add:
+        tsv.parent.mkdir(parents=True, exist_ok=True)
+        tsv.write_text(cur + add, encoding="utf-8", newline="\n")
+    out["pending"] = pages
+    out["note"] = ("漏标提醒：" + "；".join(f"第 {a}–{b} 页连续 {n} 字没有标点" for a, b, n in runs)
+                   + f"（按字从旧书文带过来 {out['carried']} 条后仍没有）；这些页 {pages} 已记入 scripts/punct_pending.tsv，书线要补标点，补完删行")
+    return out
+
+
 def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: str, push: bool,
             pending: set[str] | dict[str, dict], out_dir: Path, glyph_db: Path | None = None, open_pr_: bool = True,
             cv: Path | None = None, merge: bool = True, title: str | None = None, store_lineage: bool = True,
@@ -3826,6 +3964,15 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if ws and not os.environ.get("GUJI_WORKSPACE"):
         # 没设 GUJI_WORKSPACE 时人裁事件（load_human）、产物（ProductStore）都读不到，原先静默跳过（GM4 12-03 040 p86 发现）
         os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
+    from .. import tables as _TB
+    try:        # 书文已有的表格带进来（导出里没有表格）：不带，整张表会被这份包冲掉、u 全记作废
+        table_pages = _TB.carry_char(old_char, new_char)
+    except _TB.TableError as e:
+        return {"status": "blocked", "why": f"{book}：{e}"}
+    _tbl_lost = table_cells_lost(old_char, new_char)
+    if _tbl_lost:      # 表格格（col≥100000）：新包里没有不等于书文该删、号该退；carry_char 只带 kind: table 的表（12-28 史記 08–14 表格格）
+        return {"status": "blocked", "why": f"{book}：书文有表格格 {len(_tbl_lost)} 个（如 {_tbl_lost[:3]}）不在新包里，也没被 carry_char 带过去：换包会把它们当删格、号记作废。"
+                                            "表格只由 ops.table_land 落；先把这些表格按 kind: table 登记或补进新包，再换包（不会静默删、也不会静默放过）"}
     dropped: list[tuple[str, str | None]] = []
     if merge:       # 人工钉空位上导出了字格（cv #2565 前 roster 路径的毛病）：去掉，旧文本该格按对照表删（CV4／GM2 12-03）
         manual = manual_blank_cells(book, {int(a.split(":")[0]) for a, _ in _chars(new_char) if a.split(":")[0].lstrip("-").isdigit()})
@@ -3928,6 +4075,16 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
     if why:
         _git(wt, "checkout", "-q", "--", ".")
         return {"status": "blocked", "why": why}
+    if table_pages and old_cord:
+        _cf = vdir / f"{ch}.cord.json"
+        _nc = _load(_cf)
+        if _nc is not None:
+            try:
+                _TB.carry_cord(old_cord, _nc, new_char, table_pages)
+            except _TB.TableError as e:
+                _git(wt, "checkout", "-q", "--", ".")
+                return {"status": "blocked", "why": f"{book}：{e}"}
+            _cf.write_text(dumps(_nc), encoding="utf-8", newline="\n")
     if kept_pages and old_cord:
         _cf = vdir / f"{ch}.cord.json"
         _nc = _load(_cf)
@@ -4033,13 +4190,25 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         _land_gate(book, source or ("swap" if merge else "collect"), old_char, new_char, text_id=text_id,
                    problems=r.get("problems") or [], notes=(r.get("notes") or []) + ([f"保留旧页 {kept_pages}（新包整页缺或没有真字）"] if kept_pages else []), out_dir=out_dir,
                    commit_message="\n".join([note or "", title or "", *(detail or [])]),
-                   event_check=(__import__("guji_manager.evidence", fromlist=["x"]).lazy_event_check(ws, book) if ws else None))
+                   event_check=(__import__("guji_manager.evidence", fromlist=["x"]).lazy_event_check(ws, book) if ws else None), vol=str(ch))
     except Exception as _e:  # noqa: BLE001
         print(f"  ⚠ land_gate（shadow）跳过：{type(_e).__name__}: {_e}", file=sys.stderr)
     if not r["ok"]:
+        # 预告（12-28 SJ：三道闸一次只报一道，要跑好几遍）：真推前还有一道「有字→□ 且没开着的卡」，在这里一并列出，不用等前面都过了才看到
+        _hint = ""
+        try:
+            from ..ops import blank_regress as _BRp
+            _nf = vdir / f"{ch}.char.json"
+            if ws and _nf.is_file() and old_char:
+                _rows = _BRp.preview(ws, str(ch), old_char, json.loads(_nf.read_text(encoding="utf-8")))
+                if _rows:
+                    _hint = (f"（预告：以上都放行后，推之前还会被「有字→□ 且没开着的卡」拦 {len(_rows)} 格 u："
+                             + "、".join(str(x["u"]) for x in _rows[:12]) + "；先在这些 u 开待审卡再换，不用放行）")
+        except Exception:  # noqa: BLE001
+            pass
         _git(wt, "checkout", "-q", "--", ".")
         _git(wt, "clean", "-fdq", "--", "Book")
-        return {"status": "guard-stop", "why": "；".join(r["problems"]), **r}
+        return {"status": "guard-stop", "why": "；".join(r["problems"]) + _hint, **r}
     if merge:
         _rg, _re = reconcile_char_cord(vdir, ch, r.get("drop_new") or [], scope_pages=set(fill_pages) if fill_pages else None)
         if _rg:
@@ -4114,6 +4283,19 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
             print(f"   待补标点页 {_pp} 记入 scripts/punct_pending.tsv（原本 0 格、换后还没标点；补完要删行）", file=sys.stderr)
     except Exception as _e:  # noqa: BLE001
         print(f"  待补标点清单没记：{type(_e).__name__}: {_e}", file=sys.stderr)
+    punct_note = ""
+    try:
+        _op = None
+        _pj = Path(vdir) / f"{ch}.punct.json"
+        if _pj.exists():
+            _r = subprocess.run(["git", "show", f"HEAD:{_pj.relative_to(wt).as_posix()}"], cwd=wt, capture_output=True, text=True)
+            _op = json.loads(_r.stdout) if _r.returncode == 0 and _r.stdout.strip() else None
+        _pc = punct_cover_check(wt, vdir, ch, old_char, _op)
+        punct_note = _pc["note"]
+        if punct_note:
+            print(f"   {punct_note}", file=sys.stderr)
+    except Exception as _e:  # noqa: BLE001
+        print(f"  漏标检查没做：{type(_e).__name__}: {_e}", file=sys.stderr)
     lc = _run([sys.executable, "scripts/local_check.py", "--dev"], wt)
     if lc.returncode and (stored is not None or stamp is not None):
         if stamp is not None:
@@ -4149,6 +4331,8 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         body.append(f"专名复核 {len(r['review'])} 条（改字落进专名）：" + "；".join(f"{x[1]} {x[4]}" for x in r["review"][:8]))
     if r["left"]:
         body.append(f"留待重标 {len(r['left'])} 条（closeout 现算为 A01–A03）：" + "；".join(f"{x[1]} {x[2]}" for x in r["left"][:6]))
+    if punct_note:
+        body.append(punct_note)
     body.append(gate_note)
     if kept_pages:
         body.append(f"⚠ 保留旧页 {kept_pages}：新包这些页整页缺或没有真字，保旧文、其余页照换；书线请查为什么缺（kept_old_pages.tsv）")
@@ -4407,6 +4591,9 @@ def cmd_book_text(a, books: list[str]) -> int:
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)
         print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))
+    if any(v.get("收尾", "完成") != "完成" for v in res.values()):      # □ 卡没补齐／检查没做成：报错退出，不静默成功（GM2 12-28）
+        print("✗ 换包后还有 □ 没有开着的卡（或检查没做成），退出码 3：先按各册 blank_cards 的 cmds／ops.open_blank_cards 补开，再复查到 0", file=sys.stderr)
+        return 3
     return 0 if all(v["status"] in ("pushed", "committed", "pr-needed", "pr-opened") for v in res.values()) else 2
 
 

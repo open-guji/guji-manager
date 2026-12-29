@@ -28,11 +28,11 @@ def test_sources_recorded_per_char():
     assert d["鷂"]["src"] == {"b": {"cnn_small": 0.4}}
 
 
-def test_ref_char_goes_first_and_is_marked_even_when_not_in_pool():
+def test_ref_char_keeps_confidence_order_and_is_marked_even_when_not_in_pool():
     c = cf.build_cands(FINAL, RANK, ref="鷂")
-    assert [x["c"] for x in c["list"]][:2] == ["鷂", "鶼"] and c["list"][0]["src"]["ref"] == 1
+    assert [x["c"] for x in c["list"]] == ["鶼", "鶴", "鴶", "鷂"] and c["list"][3]["src"]["ref"] == 1
     c2 = cf.build_cands(FINAL, RANK, ref="鴻")
-    assert c2["list"][0]["c"] == "鴻" and c2["list"][0]["src"] == {"ref": 1}
+    assert [x["c"] for x in c2["list"]] == ["鶼", "鶴", "鴶", "鷂", "鴻"] and c2["list"][-1]["src"] == {"ref": 1}
 
 
 def test_fill_hint_goes_second_marked_also_with_ref_when_different():
@@ -42,9 +42,9 @@ def test_fill_hint_goes_second_marked_also_with_ref_when_different():
     c2 = cf.build_cands(FINAL, RANK, hint="鴻")
     assert c2["list"][1]["c"] == "鴻" and c2["list"][1]["src"] == {"ref_fill": 1}
     c3 = cf.build_cands(FINAL, RANK, ref="鷂", hint="鴻")
-    assert [x["c"] for x in c3["list"]][:2] == ["鷂", "鴻"] and c3["list"][0]["src"]["ref"] == 1 and c3["list"][1]["src"] == {"ref_fill": 1}
+    assert [x["c"] for x in c3["list"]] == ["鶼", "鴻", "鶴", "鴶", "鷂"] and c3["list"][4]["src"]["ref"] == 1 and c3["list"][1]["src"] == {"ref_fill": 1}
     c4 = cf.build_cands(FINAL, RANK, ref="鷂", hint="鷂")
-    assert [x["c"] for x in c4["list"]].count("鷂") == 1 and "ref_fill" not in c4["list"][0]["src"]
+    assert [x["c"] for x in c4["list"]].count("鷂") == 1 and "ref_fill" not in c4["list"][-1]["src"]
     assert "ref_fill" not in cf.build_cands(FINAL, RANK)["list"][0]["src"]
 
 
@@ -121,34 +121,18 @@ def _ocr_final(ref_a=None, top_s=0.98, ref_p=None, ref_rank=5):
     ]}
 
 
-def test_ocr_first_off_by_default(monkeypatch):
+def test_ref_no_longer_overrides_confidence_order_even_without_ocr_env(monkeypatch):
     monkeypatch.delenv(cf.OCR_FIRST_ENV, raising=False)
-    assert cf.build_cands(_ocr_final(), None, ref="羙")["list"][0]["c"] == "羙"
-
-
-def test_ocr_first_moves_ocr_top_ahead_of_ref_only_char(monkeypatch):
-    monkeypatch.setenv(cf.OCR_FIRST_ENV, "1")
     c = cf.build_cands(_ocr_final(), None, ref="羙")
-    assert [x["c"] for x in c["list"]] == ["美", "羙", "羡"]          # 只改先后，不删
+    assert [x["c"] for x in c["list"]] == ["美", "羙", "羡"]
     assert c["list"][1]["src"]["ref"] == 1 and "ref" not in c["list"][0]["src"]
 
 
-def test_ocr_first_keeps_ref_when_it_has_other_evidence(monkeypatch):
-    monkeypatch.setenv(cf.OCR_FIRST_ENV, "1")
+def test_confidence_order_with_calibrated_p_and_context_rank():
     first = lambda f, r=None, ref="羙": cf.build_cands(f, r, ref=ref)["list"][0]["c"]   # noqa: E731
-    assert first(_ocr_final(top_s=0.94)) == "羙"                     # 把握不到 0.95
-    assert first(_ocr_final(ref_a=0.97)) == "羙"                     # 字形库支持（库相似度最高）
-    assert first(_ocr_final(ref_p=0.8)) == "羙"                      # 校准 p
-    # 识别首选就是整理本字：
-    f = _ocr_final(); f["cands"][0]["evidence"]["glyph_ocr"]["rank"] = 2; f["cands"][1]["evidence"]["glyph_ocr"]["rank"] = 1
-    assert first(f) == "羙"
+    assert first(_ocr_final(top_s=0.94)) == "美"                     # 图像分美(0.96) > 羙(0.91)
+    assert first(_ocr_final(ref_a=0.97)) == "羙"                     # 库相似度羙(0.97) > 美(0.96)
+    assert first(_ocr_final(ref_p=0.8)) == "羙"                      # 校准 p 排最前
     rk = {"ran": True, "ranked": [["美", 0.9, 0.95, -9.0], ["羙", 0.8, 0.91, -5.0], ["羡", 0.7, 0.9, -8.0]]}
-    assert first(_ocr_final(), rk) == "羙"                           # 上下文支持（logp 高 4）
-    rk2 = {"ran": True, "ranked": [["美", 0.9, 0.95, -6.0], ["羙", 0.8, 0.91, -5.0], ["羡", 0.7, 0.9, -8.0]]}
-    assert first(_ocr_final(), rk2) == "美"                          # 只高 1，不算
-
-
-def test_ocr_first_noop_without_ocr_scores(monkeypatch):
-    monkeypatch.setenv(cf.OCR_FIRST_ENV, "1")
-    assert cf.build_cands(FINAL, RANK, ref="鷂")["list"][0]["c"] == "鷂"     # 没有识别分的书一格不变
-    assert [x["c"] for x in cf.build_cands(FINAL, RANK)["list"]] == ["鶼", "鶴", "鴶", "鷂"]
+    assert first(_ocr_final(), rk) == "美"                           # 按 context_rank 融合分美(0.9) > 羙(0.8)
+    assert [x["c"] for x in cf.build_cands(FINAL, RANK, ref="鷂")["list"]] == ["鶼", "鶴", "鴶", "鷂"]

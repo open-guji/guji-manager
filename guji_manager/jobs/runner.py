@@ -29,10 +29,12 @@ from . import items as bench_items
 from . import book_repo as BR
 from . import exit_trace as XT
 from . import guard as GD
+from . import release_pick as RP
 from . import safe_checkout as SC
 from .._cv import jobs_spec as SP
 from .._cv import jobs_store as S
 from .notify import notify_submitters
+from ..products_io import decide_dir as _decide_dir
 
 SEED = Path(os.environ.get("GUJI_JOBS_SEED", "/opt/guji-cv-seed"))
 VENV = Path(os.environ.get("GUJI_JOBS_VENV", "/opt/guji-venv"))
@@ -319,9 +321,11 @@ class Job:
     def _try_resume(self, db) -> bool:
         """租约过期（整机冻结醒来）但单还在排队、没被别的执行方领走：本机按单号重新领回，换成新的领单号接着跑，
         不杀正在跑的子进程、不从准备段从头来（12-17 CV0，EXE2 报 cc-C 每轮冻结、单子反复从头跑到失联次数用完）。
-        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。`GUJI_JOBS_NO_RESUME=1` 关。"""
+        已被别处领走、已记失败或取消、领不回 → False（照旧停手）。（开关 GUJI_JOBS_NO_RESUME 12-28 已删，设了报错）。"""
+        from ..retired_env import reject as _rej
+        _rej("GUJI_JOBS_NO_RESUME", "不用设：租约过期后领回恒开")
         lock = getattr(self, "_resume_lock", None)
-        if lock is None or getattr(self, "dry", False) or os.environ.get("GUJI_JOBS_NO_RESUME") == "1":
+        if lock is None or getattr(self, "dry", False):
             return False
         with lock:
             try:
@@ -1183,7 +1187,7 @@ class Job:
             r = subprocess.run([str(VENV / "bin" / "python"), "-c", HB.REVGATE_PROBE], capture_output=True, text=True,
                                env=self.env(), cwd=str(self.dir), timeout=120)
             mode = HB.mode_from_probe(r.stdout) if r.returncode == 0 else None
-            gd = HB.revgate_dropped(mode, Path(prod) / self.spec["book"] / "char_decide", Path(fb) / "events", self.spec["book"])
+            gd = HB.revgate_dropped(mode, _decide_dir(prod, self.spec["book"]), Path(fb) / "events", self.spec["book"])
             if mode == "stamped":
                 self.db(S.add_result, self.id, self.aid, "check", "rev_gate_dropped", data={"unknown": True})
                 self.ev("页表闸丢人裁条数：未知。目标 cv 有补锚但没有丢弃清单（_revgate_dropped.json），按原件数会把已补锚的也算丢；"
@@ -1264,8 +1268,17 @@ class Job:
                 return 0
             steps.append(bench)
         steps.append(_clean_blob_cache)
+        if outcome == "failed":
+            _bench_cache_mark_failed()
+        def _say_ev(msg: str) -> None:
+            _say_clean(msg)
+            try:
+                self.ev(msg)             # 同时记进单子日志
+            except Exception:  # noqa: BLE001
+                pass
+        steps.append(lambda: _clean_bench_cache_low(_say_ev, self.id))
         if self.ws and sp.get("book"):
-            steps.append(lambda: _prune_data_home(_say_clean, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
+            steps.append(lambda: _prune_data_home(_say_ev, keep_recent=DATA_HOME_KEEP, protect=Path(self.ws)))
         steps.append(_prune_cold_keep)
         for fn in steps:
             try:
@@ -1529,9 +1542,8 @@ class Job:
         if str(self.spec.get("pages") or "all") != "all":
             self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：本单只跑 {self.spec.get('pages')} 页，其余页没有产物，属正常，不影响本单页", level="info")
             return
-        if os.environ.get("GUJI_JOBS_ALLOW_UNBOUND_HUMAN") == "1":
-            self.ev(f"cv 报 {n} 条人裁里 {bad} 条没绑上现格：已设 GUJI_JOBS_ALLOW_UNBOUND_HUMAN=1，不拦", level="warn")
-            return
+        from ..retired_env import reject as _rej
+        _rej("GUJI_JOBS_ALLOW_UNBOUND_HUMAN", "不用设：人裁没绑上现格超过一半就拦；确是本机缺产物请补齐后重跑")
         self.db(S.add_result, self.id, self.aid, "check", "human_unbound", data={"book": book, "events": n, "unbound": bad})
         raise StageError("blocked", f"结果不可用：整册单里 {n} 条人裁有 {bad} 条没绑上现格（超过一半），多半是本机缺这册的切分产物"
                                     f"（row_segment／cells）；先补齐产物再重跑，不要用这单的结果放行或打分", 2)
@@ -1598,11 +1610,16 @@ class Job:
                 self.ev(f"收尾前补入字格身份账严格停：{redact(str(e))[-500:]}。上游产物先存包（缺 char_decide 起各步，不可标 main／换包），"
                         "补锚（guji uid anchor-fill）或给平移表入账后，以该包为 base 从 char_decide 重交", level="error")
                 raise StrictPinStop("failed", f"严格模式：平移页上有带 u 不带框的钉，没入账（不继续 char_decide）：{redact(str(e))[-600:]}", 4)
-            if e.code == 3 and "跳过平移页" in str(e):      # 其余页已入账，只有平移页没入：不算失败（CV0 12-23）
-                m = re.search(r"跳过平移页 \[([\d, ]*)\]", str(e))
-                pages = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
-                self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": "partial", "shift_skipped": pages})
-                self.ev(f"收尾前补入字格身份账：已入账，跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）。这一步只写本机、跑完还原，没进正式账", level="warn")
+            if e.code == 3 and ("跳过平移页" in str(e) or "还原被挡页" in str(e)):      # 其余页已入账，只有点名的页没入：不算失败（CV0 12-23／12-28）
+                def _pages_of(mark):
+                    m = re.search(mark + r" \[([\d, ]*)\]", str(e))
+                    return [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+                pages, blocked = _pages_of("跳过平移页"), _pages_of("还原被挡页")
+                self.db(S.add_result, self.id, self.aid, "check", "uid_advance",
+                        data={"ok": "partial", "shift_skipped": pages, **({"restore_blocked": blocked} if blocked else {})})
+                why = ([f"跳过平移页 {pages}（换了页图，要 --shift／--shift-revs 单入这些页）"] if pages else []) + (
+                    [f"退回旧切分、还原被挡页 {blocked}（书线定怎么处理）"] if blocked else [])
+                self.ev(f"收尾前补入字格身份账：已入账，{'；'.join(why)}。这一步只写本机、跑完还原，没进正式账", level="warn")
                 return
             self.db(S.add_result, self.id, self.aid, "check", "uid_advance", data={"ok": False, "error": redact(str(e))[-1000:]})
             self.ev(f"收尾前补入字格身份账失败（不挡本单，带 u 的人裁可能丢）：{redact(str(e))[-300:]}", level="warn")
@@ -2208,6 +2225,27 @@ def _tree_of(rev: str) -> str | None:
     return r.stdout.strip() or None if r.returncode == 0 else None
 
 
+_venv_mgr_cache: dict[tuple, str | None] = {}
+
+
+def _venv_manager_version() -> str | None:
+    """准备段／管线实际用的 manager 版本（VENV 里的 guji_manager.__version__）；和 runner 进程自己的版本分开报。读不出回 None。"""
+    key = (str(VENV),)
+    if key not in _venv_mgr_cache:
+        v = None
+        try:
+            r = subprocess.run([str(VENV / "bin" / "python"), "-c", "import guji_manager as m;print(m.__version__)"],
+                               capture_output=True, text=True, timeout=30,
+                               env={k: x for k, x in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")})
+            out = (r.stdout or "").strip().splitlines()
+            if r.returncode == 0 and out and re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", out[-1]):
+                v = out[-1]
+        except (OSError, subprocess.SubprocessError):
+            v = None
+        _venv_mgr_cache[key] = v
+    return _venv_mgr_cache[key]
+
+
 def _remember_loaded_manager() -> None:
     """记下本进程载入的代码对应的树号。只在受管检出（ensure_manager 那份）上记；读不出就留 None，退回比磁盘 HEAD。"""
     global _LOADED_MANAGER_TREE
@@ -2219,26 +2257,21 @@ TARGET_FILE = "guji_manager/config/self_claim_target.json"      # dev 上的「�
 
 
 def _target_version(worker: str, text: str | None) -> tuple[tuple[int, int, int] | None, str]:
-    """名单文本 → (本机目标版本三元组, 说明)。先看单机条目、再看 default；读不到、格式坏、没有可用的值都回 (None, 说明)，调用方退回「跟最新 tag」。"""
-    if not text:
-        return None, "没取到自领机目标版本名单，跟最新正式 tag"
+    """名单文本 → (本机目标版本三元组, 说明)；规则在 release_pick（准备段的 ensure_manager.sh 共用同一份）。"""
+    kind, target, note = RP.decide(worker, text)
+    return target, note
+
+
+def _checkout_version() -> tuple[int, int, int] | None:
+    """受管检出（MANAGER_ROOT）现在的版本：pyproject 里的 version；读不出来返回 None（新机器、非受管）。"""
     try:
-        doc = json.loads(text)
-        if not isinstance(doc, dict):
-            raise ValueError("不是对象")
-    except ValueError as e:
-        return None, f"自领机目标版本名单格式坏（{str(e)[:60]}），跟最新正式 tag"
-    for key in (worker, "default"):
-        v = doc.get(key)
-        if v:
-            m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v).strip())
-            if m:
-                return tuple(int(x) for x in m.groups()), f"目标版本 {v}（{'本机条目' if key == worker else 'default'}）"
-            return None, f"名单里 {key} 的版本 {v!r} 写法不对，跟最新正式 tag"
-    return None, ""
+        m = re.search(r'^version *= *"([^"]+)"', (MANAGER_ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return None
+    return RP.parse_ver(m.group(1)) if m else None
 
 
-def _fetch_release(env: dict) -> None:
+def _fetch_release(env: dict, floor: tuple[int, int, int] | None = None) -> None:
     """把应跟的正式 tag（vX.Y.Z，不含 rc）取到 FETCH_HEAD；远端一个正式 tag 都没有才退回 main。
 
     应跟的 tag＝最新正式 tag 与「自领机目标版本」名单（dev 上 ``TARGET_FILE``）里本机目标的较小者（先看单机条目、再看 default）：
@@ -2250,12 +2283,7 @@ def _fetch_release(env: dict) -> None:
     失败抛 CalledProcessError／OSError，由调用方当作拉不到。"""
     r = subprocess.run(["git", "-C", str(MANAGER_ROOT), "ls-remote", "--tags", "origin", "refs/tags/v*"],
                        capture_output=True, text=True, timeout=120, env=env, check=True)
-    tags: list[tuple[tuple[int, int, int], str]] = []
-    for ln in r.stdout.splitlines():
-        m = re.search(r"refs/tags/(v(\d+)\.(\d+)\.(\d+))$", ln.strip())
-        if m:
-            tags.append((tuple(int(x) for x in m.groups()[1:]), m.group(1)))
-    tags.sort()
+    tags = RP.parse_tags(r.stdout.splitlines())
     text = None
     try:
         subprocess.run(["git", "-C", str(MANAGER_ROOT), "fetch", "-q", "--depth", "1", "origin", "dev"],
@@ -2269,14 +2297,8 @@ def _fetch_release(env: dict) -> None:
         who = S.who()
     except Exception:  # noqa: BLE001
         who = ""
-    target, note = _target_version(who, text)
-    best = tags[-1][1] if tags else None
-    if target and tags:
-        ok = [t for t in tags if t[0] <= target]
-        if ok:
-            best = ok[-1][1]
-        else:
-            note = f"目标 {target} 比所有正式 tag 都旧，跟最新正式 tag"
+    best, note = RP.pick(tags, who, text, _checkout_version(), floor)
+    SELF_UPDATE_NOTE[0] = note
     if note and note != _LAST_TARGET_NOTE[0]:
         _LAST_TARGET_NOTE[0] = note
         print(f"[自更新] {note}" + (f"；本次跟 {best}" if best else ""), flush=True)
@@ -2286,6 +2308,22 @@ def _fetch_release(env: dict) -> None:
 
 
 _LAST_TARGET_NOTE: list = [""]
+
+
+def hb_note(base: str) -> str:
+    """心跳备注：原备注（密钥仓）加上选版本的异常说明（名单读不到／保持本机版本／低于最低版本升级）；正常的「目标版本…」不写。"""
+    if PRUNE_NOTE:
+        base = f"{base or ''}｜" + "；".join(PRUNE_NOTE.values())
+        base = base[:300]
+    nb = _backup_dirs_count()
+    if nb:
+        base = f"{base or ''}｜备份目录里还有 {nb} 份清副本备份（~/.guji-prune-backup）"[:340]
+    n = SELF_UPDATE_NOTE[0]
+    if n and any(k in n for k in ("保持本机", "升到", "读不出来", "比所有正式 tag 都旧")):
+        return f"{base or ''}｜自更新：{n}"[:300]
+    return base
+#: 最近一次选版本的说明（名单读不到／保持本机版本／低于最低版本升级），心跳备注带上它
+SELF_UPDATE_NOTE: list = [""]
 
 
 def _manager_outdated() -> bool:
@@ -2536,7 +2574,8 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     idle_since = time.time()
     from .. import __version__ as mver
     _remember_loaded_manager()
-    rc = f"{_runner_commit() or '?'} m{mver}"   # 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
+    _pv = _venv_manager_version()
+    rc = f"{_runner_commit() or '?'} m{mver}" + (f" p{_pv}" if _pv else "")   # m＝runner 进程的版本，p＝准备段（管线 venv）的版本；# 带上本执行方 manager 版本：`guji job workers` 一眼看全执行机的版本（GM2 11-23 普查）
     warned = None
     warned_pre = None
     warned_sec = None
@@ -2545,9 +2584,11 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
     warned_rf = None
     shown_caps = None                    # 已写进 worker.runner 的 ML 能力串
     env_streak = 0                       # 连续几单环境类失败：本会话自己的毛病（令牌、网络）会让它一路失败，到 3 就暂停
-    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=_sec_note[0])
+    db(S.worker_seen, worker, state="idle", session=session, runner=rc, done=0, started=True, note=hb_note(_sec_note[0]))
     _machine_beat(db, worker, say, force=True)     # 上线即报一次：重起后机器表马上是新版本
-    if not (dry or os.environ.get("GUJI_JOBS_NO_RECLAIM")):
+    from ..retired_env import reject as _rej
+    _rej("GUJI_JOBS_NO_RECLAIM", "不用设：启动收回本进程上个没收尾的单恒开")
+    if not dry:
         try:
             for jid, st in db(S.reclaim_own, worker, session=session) or []:
                 say(f"收回本执行方上个进程没收尾的 #{jid} → {st}（不等租约过期）")
@@ -2573,7 +2614,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                             warned_loop = True
                     elif what == "exec":
                         say("执行方代码在 dev 上有更新，空闲中，已拉新代码，用原参数重新 exec 自己")
-                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                        db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
                         lock.close()                                    # 释放本机锁，新进程自己拿
                         sys.stdout.flush()
                         if new_key:
@@ -2636,7 +2677,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                 if warned:
                     say(f"自检通过，开始领单（磁盘剩余 {_free_gb():.1f} GB）")
                     warned = None
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
                 if _ml_caps and _ml_caps != shown_caps:
                     # 能力探针：把自检查到的 torch／transformers 版本和文意 L2 权重写进 worker.runner，`guji job workers` 一眼看全（11-30 CV4/A20 要）
                     db(S.worker_seen, worker, state="idle", session=session, done=done, runner=f"{rc} {_ml_caps}")
@@ -2688,7 +2729,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     time.sleep(ENV_PAUSE_MIN * 60)
                     env_streak = 0
                     idle_since = time.time()
-                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=_sec_note[0])
+                    db(S.worker_seen, worker, state="idle", session=session, done=done, note=hb_note(_sec_note[0]))
             except Exception as e:  # noqa: BLE001 —— 连库断了（DB 重试也耗尽）不能让执行方整个退出
                 if not _is_conn_error(e):
                     raise
@@ -3510,29 +3551,85 @@ def _rotate_worker_log(say=print) -> int:
     return size - len(tail)
 
 
+#: 清副本前备份目录保留天数、备份盘余底线（GB，另加备份总大小×2）
+PRUNE_BACKUP_DAYS = 7
+PRUNE_BACKUP_FLOOR_GB = 2.0
+#: 因备份不成而没清副本的说明，心跳备注带上它（看板上才看得到，不只是本机日志）
+PRUNE_NOTE: dict = {}          # 工作区名 → 说明（按工作区记，后一个工作区成功不冲掉前一个被拦的）
+_BACKUP_DIR_RE = re.compile(r"^\d{8}T\d{6}Z$")
+
+
+def _backup_dirs_count() -> int:
+    root = Path.home() / ".guji-prune-backup"
+    try:
+        return sum(1 for w in root.iterdir() if w.is_dir() for d in w.iterdir() if d.is_dir() and _BACKUP_DIR_RE.match(d.name))
+    except OSError:
+        return 0
+
+
+def _purge_old_backups(say) -> None:
+    root = Path.home() / ".guji-prune-backup"
+    if not root.is_dir():
+        return
+    cut = time.time() - PRUNE_BACKUP_DAYS * 86400
+    for wsd in root.iterdir():
+        for d in (wsd.iterdir() if wsd.is_dir() else []):
+            try:
+                if d.is_dir() and _BACKUP_DIR_RE.match(d.name) and d.stat().st_mtime < cut:      # 只删时间戳命名的备份目录，别的不碰
+                    shutil.rmtree(d, ignore_errors=True)
+                    say(f"清掉超过 {PRUNE_BACKUP_DAYS} 天的清副本备份 {d}")
+            except OSError:
+                pass
+
+
+def _sha_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
 def _backup_leftover(ws: Path, data: Path, say) -> bool:
     """清副本前最后一道：``_central_unsaved`` 判「没有未推改动」时仍可能有被放行的本机文件（执行机自己写的 uid 账行）。
-    这里把相对基准不一致的文件逐个列进日志、原样备份到 ``~/.guji-prune-backup/<工作区>/<时刻>/``，备份不成或看不清就返回 False（不清）。
+    这里把相对基准不一致的文件逐个列进日志、原样备份到 ``~/.guji-prune-backup/<工作区>/<时刻>/``（保留 7 天），
+    备份前核盘余（备份总大小×2＋底线）、备份后逐个比 sha，任何一步不成就删残片、返回 False（不清），并写进心跳备注。
     没有不一致的文件返回 True。"""
     from ..datastore.workcopy import local_changes
     try:
         dirty = local_changes(ws, None)
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 看不清就不清
         say(f"中心库副本 {data} 不清：清前核对不一致文件出错（{type(e).__name__}: {str(e)[:100]}）")
+        PRUNE_NOTE[Path(ws).name] = f"清副本被拦：{Path(ws).name} 核对不一致文件出错"
         return False
     if not dirty:
+        PRUNE_NOTE.pop(Path(ws).name, None)
         return True
+    files = [Path(data) / rel for rel in dirty]
+    total = sum(f.stat().st_size for f in files if f.is_file())
+    need = total * 2 / 2**30 + PRUNE_BACKUP_FLOOR_GB
+    free = _free_gb()
+    if free < need:
+        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致（共 {total} 字节），盘余 {free:.1f} GB 不够备份（需要 {need:.1f} GB）：{'、'.join(dirty[:10])}")
+        PRUNE_NOTE[Path(ws).name] = f"清副本被拦：盘余 {free:.1f} GB 不够备份 {Path(ws).name} 的 {len(dirty)} 个文件（{total} 字节），盘会一直满，请人看"
+        return False
+    dst = Path.home() / ".guji-prune-backup" / Path(ws).name / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     try:
-        dst = Path.home() / ".guji-prune-backup" / Path(ws).name / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        for rel in dirty:
-            src = Path(data) / rel
+        for rel, src in zip(dirty, files):
             if src.is_file():
                 (dst / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst / rel)
+        for rel, src in zip(dirty, files):
+            if src.is_file() and _sha_file(src) != _sha_file(dst / rel):
+                raise OSError(f"备份后 sha 不等：{rel}")
     except OSError as e:
-        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致，备份失败（{e}）")
+        shutil.rmtree(dst, ignore_errors=True)
+        say(f"中心库副本 {data} 不清：{len(dirty)} 个文件与基准不一致，备份失败，已删残片（{e}）")
+        PRUNE_NOTE[Path(ws).name] = f"清副本被拦：{Path(ws).name} 备份失败（{str(e)[:80]}）"
         return False
-    say(f"中心库副本 {data}：清前有 {len(dirty)} 个文件与基准不一致（视为执行机本机账行，已放行），已备份到 {dst}：{'、'.join(dirty[:10])}{' 等' if len(dirty) > 10 else ''}")
+    expire = time.strftime("%Y-%m-%d", time.gmtime(time.time() + PRUNE_BACKUP_DAYS * 86400))
+    PRUNE_NOTE[Path(ws).name] = f"清副本已备份 {Path(ws).name}：{len(dirty)} 个文件 {total} 字节，{expire} 后自动删"
+    say(f"中心库副本 {data}：清前有 {len(dirty)} 个文件与基准不一致（视为执行机本机账行，已放行），共 {total} 字节，已备份并核对 sha 一致：{dst}（保留 {PRUNE_BACKUP_DAYS} 天）：{'、'.join(dirty[:10])}{' 等' if len(dirty) > 10 else ''}")
     return True
 
 
@@ -3548,6 +3645,7 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
     有没推改动的、判不清的不删，并在日志里点名报出来。"""
     from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
+    _purge_old_backups(say)
     cands = []
     for ws in _workspace_roots():
         try:
@@ -3568,6 +3666,10 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
         why = _central_unsaved(ws)
         if why:
             say(f"中心库副本 {data} 不清：{why}")
+            PRUNE_NOTE.pop(Path(ws).name, None)          # 不是备份的事（有真未推改动），已在日志里点名
+            continue
+        left = _backup_leftover(ws, data, say)
+        if left is False:
             continue
         left = _backup_leftover(ws, data, say)
         if left is False:
@@ -3665,6 +3767,90 @@ def _disk_gate(say=print) -> str | None:
     # 口径同 `df -h ~` 的「可用」（statvfs f_bavail，GiB），不是 du 估算；空闲时每轮重查，回到门槛以上就自动领单
     return (f"磁盘剩余 {free:.1f} GB（{HOME} 所在盘，同 df 可用），低于 {MIN_FREE_GB:g} GB"
             f"（已清 job 目录和缓存，仍不够），不领单；每轮重查，请扩盘或清盘")
+
+
+#: 单子收尾时盘余低于它，就清 bench-cache（能重取的资源缓存）：rerun／ab 单平时不碰它，几单下来占 12–16 GB，
+#: 不清余量就掉到领单门槛附近（EXE1 12-27：cc-B-13／31／50／54 手清后 13–15 GB → 29–31 GB）。常数，不设开关。
+BENCH_CACHE_LOW_FREE_GB = 15.0      # 仅用于日志对照：收尾清理不再看盘余（用户规矩：跑完一单清掉大部分内容）
+BENCH_CACHE_KEEP_GB = 3.0           # 收尾后 bench-cache 最多留这么多（最近用过的，同书同册下一单大概率还要用）
+BENCH_CACHE_KEEP_FAILED_H = 24          # 本机上次有单失败后这么多小时内留着现场（查因用）
+_BENCH_FAILED_MARK = ".failed-at"
+
+
+def _bench_cache_mark_failed() -> None:
+    root = _bench_cache_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / _BENCH_FAILED_MARK).write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _other_run_ones(own_id: int | None) -> list[int]:
+    """本机上除 ``own_id`` 外还活着的 run-one 单号（HOME/run-one-<号>.pid；进程在且命令行含 run-one 才算）。读不出就当有（-1）。"""
+    out: list[int] = []
+    try:
+        for f in HOME.glob("run-one-*.pid"):
+            try:
+                jid = int(f.stem.split("-")[-1])
+                pid = int(f.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            if jid == own_id:
+                continue
+            try:
+                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "run-one" in cmd and str(jid) in cmd:
+                out.append(jid)
+    except Exception:  # noqa: BLE001
+        return [-1]
+    return out
+
+
+def _clean_bench_cache_low(say, own_id: int | None = None, *, busy=None) -> int:
+    """单子收尾时把 bench-cache 清到 BENCH_CACHE_KEEP_GB 以内（只留最近用过的几项），不看盘余——用户规矩：跑完一单就清掉大部分内容
+    （12-28 cc-B-47 留 13 GB、cc-B-27 留 10 GB：旧版只在盘余 < 15 GB 才清，收尾时盘早已回升，条件永远碰不到）。返回释放字节数。
+    不清的情况：本机还有别的 run-one 在跑（可能正在用）；本机 24 小时内有单失败（现场留着）；bench 的中间目录 work/ 不动
+    （那里是 bench 单自己的未收尾内容，由 bench 单收尾时清）。只动 bench-cache，不碰产物包、feedback、output 和工作区。
+    清了多少都写进日志（含留下多少）。"""
+    root = _bench_cache_root()
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    free = _free_gb()
+    if busy is None:
+        busy = _other_run_ones(own_id)
+    if busy:
+        say(f"盘余 {free:.1f} GB，本机还有别的单在跑（{busy}），不清 bench-cache")
+        return 0
+    try:
+        age_h = (time.time() - (root / _BENCH_FAILED_MARK).stat().st_mtime) / 3600
+    except OSError:
+        age_h = None
+    if age_h is not None and age_h < BENCH_CACHE_KEEP_FAILED_H:
+        say(f"盘余 {free:.1f} GB，本机 {age_h:.1f} 小时前有单失败，现场留 {BENCH_CACHE_KEEP_FAILED_H} 小时，不清 bench-cache")
+        return 0
+    items = []
+    for child in root.iterdir():
+        if child.name in ("work", _BENCH_FAILED_MARK) or child.is_symlink():
+            continue
+        try:
+            items.append((child.stat().st_mtime, child, _du(child) if child.is_dir() else child.stat().st_size))
+        except OSError:
+            continue
+    items.sort(key=lambda t: t[0], reverse=True)        # 最近用过的在前，先留
+    cap = int(BENCH_CACHE_KEEP_GB * 2**30)
+    kept = 0
+    freed = 0
+    for _mt, child, sz in items:
+        if kept + sz <= cap:
+            kept += sz
+            continue
+        shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
+        freed += sz
+    say(f"收尾清 bench-cache：释放 {freed / 2**20:.0f} MB，留 {kept / 2**20:.0f} MB（上限 {BENCH_CACHE_KEEP_GB:g} GB），盘余 {_free_gb():.1f} GB")
+    return freed
 
 
 def _preflight() -> tuple[list[str], str] | None:

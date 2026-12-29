@@ -126,8 +126,12 @@ def test_reconcile_u_blocks_wrong_cell_match(tmp_path):
     """格号相同但 u 不同（补了一个字，后面整列挪了）：不能按格号认成同一条。"""
     s = _store(tmp_path)
     P.reconcile(s, _cells(("5:2:3", "lib_low"),), src="r1", us={"5:2:3": 101})
-    r = P.reconcile(s, _cells(("5:2:3", "lib_low"),), src="r2", us={"5:2:3": 150})
+    r = P.reconcile(s, _cells(("5:2:3", "lib_low"),), src="r2", us={"5:2:3": 150}, has_basis=lambda r: True)
     assert r["开"] == ["5:2:3"] and r["关"] == ["5:2:3"]
+    s2 = _store(tmp_path / "b")                                  # 旧 u 的卡没有依据：照样不认成同一条，新卡开、旧卡留开（不自动关）
+    P.reconcile(s2, _cells(("5:2:3", "lib_low"),), src="r1", us={"5:2:3": 101})
+    r2 = P.reconcile(s2, _cells(("5:2:3", "lib_low"),), src="r2", us={"5:2:3": 150}, has_basis=lambda r: False)
+    assert r2["开"] == ["5:2:3"] and r2["关"] == [] and r2["留（无合格依据）"] == ["5:2:3"]
 
 
 def test_reconcile_backfills_u_and_exports(tmp_path):

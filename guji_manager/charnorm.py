@@ -102,25 +102,79 @@ def ref_simplified_hold(ch: str | None, ref: str | None, machine: str | None = N
     return None
 
 
-def codepoints_of(data_dir, book: str | None = None) -> dict[str, str]:
-    """直接读数据目录里的码位表：``config/codepoints.yaml`` < ``book_defaults.yaml`` 的 codepoints < 册 yaml（同 cv
-    ``core.book`` 与 cv ``proof_cycle.codepoint_map`` 的优先级）。不靠 cv 找工作区——``load_book`` 找不到册时会静默
-    退成字面比较（ZM 11-18 vol01 1.x 换包把只差码位的 26 格改了字）。读不到返回空。"""
+def group_ref_of(book_defaults_text: str | None) -> tuple[str, int] | None:
+    """book_defaults.yaml 里 ``groups.config: wenyuange@27`` → ("wenyuange", 27)；没写／写坏 → None。"""
+    import yaml
+    try:
+        y = yaml.safe_load(book_defaults_text or "") or {}
+    except yaml.YAMLError:
+        return None
+    g = y.get("groups") if isinstance(y, dict) else None
+    ref = g.get("config") if isinstance(g, Mapping) else None
+    name, sep, ver = str(ref or "").partition("@")
+    return (name, int(ver.lstrip("v"))) if sep and name and ver.lstrip("v").isdigit() else None
+
+
+def group_file(d, ref: tuple[str, int]):
+    """组版本文件的本机位置：先数据目录自己的 ``config/group/v<N>.yaml``（骨架拉库时放进去），再 cv 的借来的只读副本；都没有 → None。"""
+    from pathlib import Path
+    p = Path(d) / "config" / "group" / f"v{ref[1]}.yaml"
+    if p.is_file():
+        return p
+    try:
+        from ._cv import group_config_path
+        q = Path(group_config_path(ref[0], ref[1]))
+        return q if q.is_file() else None
+    except Exception:  # noqa: BLE001 —— 没装 cv／没拉借库：当没有这份副本
+        return None
+
+
+def _codepoint_layers(data_dir, book: str | None, strict: bool) -> list[tuple[str, dict[str, str]]]:
+    """本书码位表的各层，**优先级由低到高：配置组 < config/codepoints.yaml < book_defaults.yaml < 册 yaml**（与 cv ``core.book`` 的
+    ``{**group_codepoints, **_ws_codepoints, **册}`` 同序；运行覆盖 ``--override`` 是 cv 进程内的事，这里不管）。
+    **lenient 与 strict 共用这一个读法**（GUJI-906，12-28：原先 manager 两个读口都不读组层，cv 读，wenyuange@27 的 別→别 在写入路径上丢了）。
+    strict：文件在而读不出／codepoints 不是映射 → 抛 ``CodepointTableError``；lenient：跳过。组版本文件找不到按「没有这份」处理（见 ``required_norm`` 的标记）。"""
     from pathlib import Path
     import yaml
     d = Path(data_dir)
-    out: dict[str, str] = {}
+    layers: list[tuple[str, dict[str, str]]] = []
     files = [d / "config" / "codepoints.yaml", d / "config" / "book_defaults.yaml"]
     if book:
         files.append(d / "books" / f"{book}.yaml")
-    for f in files:
+    ref = None
+    try:
+        ref = group_ref_of((d / "config" / "book_defaults.yaml").read_text(encoding="utf-8")) if (d / "config" / "book_defaults.yaml").exists() else None
+    except OSError:
+        ref = None
+    gf = group_file(d, ref) if ref else None
+    todo = ([(f"组 {ref[0]}@{ref[1]}", gf)] if gf else []) + [(str(f), f) for f in files]
+    for name, f in todo:
+        if not f.exists():
+            continue
         try:
-            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {} if f.exists() else {}
-        except (OSError, yaml.YAMLError):
+            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            if strict:
+                raise CodepointTableError(f"码位表 {f} 读不出（{type(e).__name__}: {e}）：有表但读失败，不能当没有表继续写") from e
             continue
         cps = y.get("codepoints") if isinstance(y, dict) else None
-        if isinstance(cps, Mapping):
-            out.update({str(k): str(v) for k, v in cps.items()})
+        if cps is None:
+            continue
+        if not isinstance(cps, Mapping):
+            if strict:
+                raise CodepointTableError(f"码位表 {f} 的 codepoints 不是映射（{type(cps).__name__}）")
+            continue
+        layers.append((name, {str(k): str(v) for k, v in cps.items()}))
+    return layers
+
+
+def codepoints_of(data_dir, book: str | None = None) -> dict[str, str]:
+    """直接读数据目录里的码位表：配置组 < ``config/codepoints.yaml`` < ``book_defaults.yaml`` 的 codepoints < 册 yaml（同 cv
+    ``core.book`` 的优先级）。不靠 cv 找工作区——``load_book`` 找不到册时会静默退成字面比较（ZM 11-18 vol01 1.x 换包把只差码位的
+    26 格改了字）。读不到返回空。"""
+    out: dict[str, str] = {}
+    for _, t in _codepoint_layers(data_dir, book, strict=False):
+        out.update(t)
     return out
 
 
@@ -129,30 +183,13 @@ class CodepointTableError(RuntimeError):
 
 
 def codepoints_strict(data_dir, book: str | None = None) -> dict[str, str]:
-    """同 ``codepoints_of``，但**区分「没有表」和「有表读失败」**：文件不存在＝没有这张表（跳过）；文件在而读不出／YAML 坏／codepoints 不是映射＝抛
-    ``CodepointTableError``。三张表都不存在返回空（这本书确实没有码位表，可继续）。"""
-    from pathlib import Path
-    import yaml
+    """同 ``codepoints_of``（同一个读法 ``_codepoint_layers``），但**区分「没有表」和「有表读失败」**：文件不存在＝没有这张表（跳过）；
+    文件在而读不出／YAML 坏／codepoints 不是映射＝抛 ``CodepointTableError``。各层都不存在返回空（这本书确实没有码位表，可继续）。"""
     if data_dir is None or not str(data_dir):
         raise CodepointTableError("没有给工作区／数据目录，读不到本书码位表（写 AI 级放行要 -w <工作区>）")
-    d = Path(data_dir)
     out: dict[str, str] = {}
-    files = [d / "config" / "codepoints.yaml", d / "config" / "book_defaults.yaml"]
-    if book:
-        files.append(d / "books" / f"{book}.yaml")
-    for f in files:
-        if not f.exists():
-            continue
-        try:
-            y = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError) as e:
-            raise CodepointTableError(f"码位表 {f} 读不出（{type(e).__name__}: {e}）：有表但读失败，不能当没有表继续写") from e
-        cps = y.get("codepoints") if isinstance(y, dict) else None
-        if cps is None:
-            continue
-        if not isinstance(cps, Mapping):
-            raise CodepointTableError(f"码位表 {f} 的 codepoints 不是映射（{type(cps).__name__}）")
-        out.update({str(k): str(v) for k, v in cps.items()})
+    for _, t in _codepoint_layers(data_dir, book, strict=True):
+        out.update(t)
     return out
 
 

@@ -28,8 +28,7 @@
    `doc/参考/跨板块接口.md` 第十一节。
 
 这几条都没变的格，5a 拿到的输入（同一张图、同一组邻居、同样的升档条件）与上次相同，旧记录可以照搬。
-护栏 1 的「对家在不在库里」缺省不看库（`guard_needs_partner_in_db`），所以不用比；`GUJI_GUARD_IN_DB=1`
-时把字集变化也算进 `knn` 那条之外的点名（`partner`）。
+护栏 1 的「对家在不在库里」不看库（`guard_needs_partner_in_db`），所以不用比。
 
 相似度按 5a 的 `batch_knn` 同一种算法（整页按 64 个一块做矩阵乘）算，以免逐格算与合批算末位不同、排序换位。
 
@@ -42,7 +41,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -180,11 +178,6 @@ def cell_reasons(r, nb_old: list[tuple], nb_new: list[tuple], old: LibView, new:
         why.append("agree")
     if old.borrowed != new.borrowed:
         why.append("borrow")
-    if os.environ.get("GUJI_GUARD_IN_DB") == "1":
-        from .._cv import _PARTNER
-        cs_old, cs_new = set(old.row_sig), set(new.row_sig)
-        if any((q in cs_old) != (q in cs_new) for c in chars for q in _PARTNER.get(c, ())):
-            why.append("partner")
     return why
 
 

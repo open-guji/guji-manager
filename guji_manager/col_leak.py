@@ -592,7 +592,7 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
     vol_dir = Path(vol_dir)
     win_dir = next((vol_dir / d for d in WIN_DIRS if (vol_dir / d).is_dir()), None)
     out = {"uncovered_cols": [], "interior_zero_cols": [], "banxin_by_cut": [], "zero_cell_ink_pages": [], "edge_strip_pages": [], "edge_wide_text": [], "col_wide_unsplit": [], "wide_window_pages": [], "wide_window_checked": 0, "jiazhu_lump_cells": [], "jiazhu_lump_checked": 0, "ink_band_pages": [], "ink_band_checked": 0, "line_overlap_pages": [], "line_overlap_checked": 0, "outer_strip_pages": [], "outer_strip_checked": 0, "outer_ink_pages": [], "outer_ink_checked": 0, "banxin_text_pages": [], "seg_defect_cols": [], "banxin_decl_text": [], "wide_flag_pages": 0, "wide_flag_body_pages": 0, "blank_page_ink": [], "blank_pages": 0, "blank_ink_pages": 0, "checked_pages": 0,
-           "ink_pages": 0, "col_miss_pages": [], "col_miss_checked": 0, "mode": thr["uncovered"]["mode"]}
+           "ink_pages": 0, "col_miss_pages": [], "col_miss_checked": 0, "col_short_pages": [], "col_short_checked": 0, "mode": thr["uncovered"]["mode"]}
     bd_rev: dict[str, str] = {}
     for ln in (vol_dir / "border_detect" / "_manifest.jsonl").read_text(encoding="utf-8").splitlines() if (vol_dir / "border_detect" / "_manifest.jsonl").exists() else []:
         try:
@@ -664,6 +664,15 @@ def check_pack(vol_dir: Path, get_image: Callable[[int], object | None], nonbody
                                    bt_cols=CM.book_text_cols(book_id, vol_dir.name, pg) if book_id else None)
                 if cm:
                     out["col_miss_pages"].append({"页": pg, "指纹": CM.page_fp(vol_dir, f.name), **cm})
+        if img is not None:                       # 列内大量缺格（列窗有格但格数远少于该有的；先只警告，见 col_short.py）
+            from . import col_short as CS
+            _bd2, _rs2 = _read(vol_dir / "border_detect" / f.name), _read(vol_dir / "row_segment" / f.name)
+            if _bd2 and _rs2:
+                out["col_short_checked"] += 1
+                cs = CS.check_page(_rs2, _bd2, np_asarray_orig(img), thr.get("col_short"),
+                                   CS.book_text_col_cells(book_id, vol_dir.name, pg) if book_id else None)
+                if cs:
+                    out["col_short_pages"].append({"页": pg, "列": cs})
         if img is not None:                       # 夹注列一格盖多行（只告警）
             jl = jiazhu_lump_cells(_read(vol_dir / "row_segment" / f.name), np_asarray_orig(img), thr)
             if jl is not None:
@@ -963,6 +972,7 @@ def counts(res: dict | None) -> dict | None:
             "EDGE_STRIP_PAGES": len(res.get("edge_strip_pages", [])) if have_img else None,
             "OUTER_INK_PAGES": sum(1 for x in res.get("outer_ink_pages", []) if x["档"] == "A") if res.get("outer_ink_checked", 0) else None,
             "BANXIN_DECL_TEXT_COLS": len(res.get("banxin_decl_text", [])),
+            "COL_SHORT_PAGES": len(res.get("col_short_pages", [])) if res.get("col_short_checked", 0) else None,
             "COL_MISS_PAGES": sum(1 for x in res.get("col_miss_pages", []) if not x.get("低墨")) if res.get("col_miss_checked", 0) else None,
             "COL_MISS_LOW_PAGES": sum(1 for x in res.get("col_miss_pages", []) if x.get("低墨")) if res.get("col_miss_checked", 0) else None,
             "BLANK_PAGE_INK_PAGES": len(res.get("blank_page_ink", [])) if (res.get("blank_ink_pages", 0) > 0 or not res.get("blank_pages")) else None,
@@ -1105,4 +1115,12 @@ def metric_lines(book_id: str, vol: str, res: dict, ts: str, src: str = "col_lea
         cml_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_MISS_LOW_PAGES", "value": len(low), "n": cmn, "window": window, "unit": "pages", "src": src,
                     "quality": "UNCERTAIN",       # 低墨：真假难分，永远只算待看
                     "detail": {"低墨待看": low[:40]}}
-    return out + [bl, wl, ol, il] + ww_lines + [jl_line, ib_line, lo_line, cm_line, cml_line]
+    csp, csn = res.get("col_short_pages", []), res.get("col_short_checked", 0)
+    if csn == 0:
+        cs_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_SHORT_PAGES", "value": None, "n": 0, "window": window, "unit": "pages", "src": src, "quality": "MISSING",
+                   "detail": {"missing": "没读到原图／border_detect／row_segment"}}
+    else:
+        cs_line = {"ts": ts, "tag": f"BOOK.{book_id}.{vol}.CUT.COL_SHORT_PAGES", "value": len(csp), "n": csn, "window": window, "unit": "pages", "src": src,
+                   "quality": "UNCERTAIN" if csn < 20 else "GOOD",
+                   "detail": {"页列": {str(x["页"]): [f"{c['列']}列{c['格']}格/应{c['应有']}缺墨{c['缺墨段']}" for c in x["列"]] for x in csp[:20]}}}
+    return out + [bl, wl, ol, il] + ww_lines + [jl_line, ib_line, lo_line, cm_line, cml_line, cs_line]

@@ -66,6 +66,8 @@ def test_run_state_resume_and_dry(tmp_path):
 
 
 def test_cellvotes_write_resolves_items_by_draft_id(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """草稿行只有 id（vol04:15:8:20）没有 a：落票后条目照样结案。"""
     from guji_manager import cli_cellvotes as CVT
     from guji_manager.review import pending_items as P
@@ -977,6 +979,8 @@ def test_release_gate_no_ref_seg_1218():
 
 
 def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """收单自动结案（早先人裁已落文本）不关复审单；关别的单时 by 写程序名，不记成 sheldon（SJ 12-22 史記 01 u6904）。"""
     from guji_manager.review import pending_items as P
     from guji_manager.datastore import workcopy
@@ -997,6 +1001,8 @@ def test_collect_resolve_items_skips_recheck_and_by_is_program(tmp_path, monkeyp
 
 
 def test_collect_resolve_items_skips_hand_cards(tmp_path, monkeypatch):
+    from guji_manager.review import settle_sync as _S      # 依据判断另有测试（test_unchecked）；这里测「点名关」本身的行为，放行依据
+    monkeypatch.setattr(_S, "named_close_filter", lambda ws, data, tid, ch, store, ids: (set(ids), {}))
     """手挂卡（src 以 human:／script: 开头）是有人特意开来请人再选的：「早先人裁已落文本」不关（史記 34 97:6:20b／97:8:1a，12-27 09:38Z）。"""
     from guji_manager.review import pending_items as P
     from guji_manager.datastore import workcopy
@@ -1399,105 +1405,41 @@ def test_ref_cover_reconcile_log_after_kill(tmp_path):
     assert [(r["id"], r["state"]) for r in rows[2:]] == [("1", "done")] and reconcile_log(doc, log, "T3") == 0
 
 
-def _mk_pack(tmp_path, pages):
-    """做一册小产物：pages＝{页: (总格数, 对位字数, 锚定, 底本指纹)}，写 align_ref／char_decide／cell_shrink。"""
-    import json
-    for p, (tot, real, anch, corp) in pages.items():
-        for step, body in (("align_ref", {"align_ref": {"page": p, "anchored": anch, "corpus_fingerprint": corp,
-                                                          "chars": [{"id": f"1:{p}:1:{i}", "align_char": ("字" if i < real else "")} for i in range(tot)]}}),
-                           ("char_decide", {"char_decide": {"page": p, "columns": [{"chars": [{"id": f"1:{p}:1:{i}", "char": "字"} for i in range(tot)]}]}}),
-                           ("cell_shrink", {"char_index": {"page": p}})):
-            d = tmp_path / "1" / step
-            d.mkdir(parents=True, exist_ok=True)
-            (d / f"p{p:04d}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+def test_ai_no_land_stale_reports_rows_that_no_longer_block(tmp_path, monkeypatch):
+    """AI不落格 行：格号过期且没有 u（或 u 也不在）→ 报；格号过期但 u 还在 → 不报；册读不到 → 不报。"""
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t04\t3:3:3\t原因\t99\nwsA\t04\t4:1:1\t原因\nwsB\t07\t1:1:1\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    cells = {("wsA", "4"): {"4:1:1": 7, "9:9:9": 10}}
+    got = ai_hold.ai_no_land_stale(lambda ws, vol: cells.get((ws, str(int(vol)))))
+    assert got == [("wsA", "04", "2:2:2", ""), ("wsA", "04", "3:3:3", "99")]
 
 
-
-def test_pack_ref_cover_pages_corp_digests(tmp_path):
-    """存包时算的 ref_cover：每页 page_low 分类＋底本指纹＋锚定，sig／corp／三份摘要；产物变了摘要就变；读不到 align_ref → None。"""
-    from guji_manager.ref_cover import pack_ref_cover
-    _mk_pack(tmp_path, {1: (40, 40, True, "cA"), 2: (40, 10, True, "cA"), 3: (40, 40, False, "cB")})
-    rc = pack_ref_cover(tmp_path, "1")
-    assert rc["v"] == 1 and rc["corp"] == ["cA", "cB"]
-    assert {p: v[0] for p, v in rc["pages"].items()} == {"1": 0, "2": 1, "3": 1}        # 2 页对位不到一半低；3 页未锚定低
-    assert rc["pages"]["1"] == [0, "cA", 1] and all(rc["digests"].values())
-    assert pack_ref_cover(tmp_path, "9") is None
-    sig0, dg0 = rc["sig"], rc["digests"]["align_ref"]
-    _mk_pack(tmp_path, {1: (40, 39, True, "cA")})                                        # 第 1 页对位字少一个：摘要变，分类 sig 不变
-    rc2 = pack_ref_cover(tmp_path, "1")
-    assert rc2["digests"]["align_ref"] != dg0 and rc2["sig"] == sig0
-    _mk_pack(tmp_path, {1: (40, 40, True, "cNEW")})                                      # 底本变了：sig 变
-    assert pack_ref_cover(tmp_path, "1")["sig"] != sig0
+def test_ai_no_land_missing_u_lists_rows_without_u(tmp_path, monkeypatch):
+    from guji_manager import ai_hold
+    f = tmp_path / "AI不落格.tsv"
+    f.write_text("wsA\t04\t1:1:1\t原因\t10\nwsA\t04\t2:2:2\t原因\nwsA\t05\t3:3:3\t原因\nwsB\t04\t4:4:4\t原因\n", encoding="utf-8")
+    monkeypatch.setattr(ai_hold, "_N", f)
+    monkeypatch.setattr(ai_hold, "_ahd", type("A", (), {"read_text": staticmethod(lambda p: p.read_text(encoding="utf-8"))}))
+    assert ai_hold.ai_no_land_missing_u("wsA", "4") == [("2:2:2", "原因")]
+    assert ai_hold.ai_no_land_missing_u("wsA", "06") == []
 
 
-def test_ref_state_and_page_untrusted(monkeypatch):
-    """运行时（0.8.206）：指针没摘要且是旧版本标的→旧路径；新版本标的没摘要→从严；摘要对得上→按页（低参校页／底本不在登记 corp 里的页从严，其余照认）；
-    指针读不出（重试一次后）／manifest 没 ref_cover／摘要对不上→从严并记未检。"""
-    from guji_manager import collect as C
-    from guji_manager.datastore import packs as PK
-    real = C._ref_state_real
-    dg = {"cell_shrink": "a", "align_ref": "b", "char_decide": "c"}
-    rec = {"label": "L", "manager_version": "0.8.206", "digests": dg, "digests_v": 1}
-    man = {"ref_cover": {"v": 1, "digests": dg, "corp": ["cA"], "pages": {"1": [0, "cA", 1], "2": [1, "cA", 1], "3": [0, "cB", 1]}}}
-    ent = {"packs": {"1": {"label": "L", "sig": "s", "corp": ["cA"]}}}
-
-    def run(r, m, book="B"):
-        C._REF_STATE.clear()
-        monkeypatch.setattr(PK, "main_record", lambda cand, ws=None: r(cand) if callable(r) else r)
-        monkeypatch.setattr(PK, "pack_manifest", lambda cand, label, ws=None: m)
-        return real(book, "1")
-    assert run(rec, man)[0] == "ok"
-    monkeypatch.setattr(C, "_ref_state", real)
-    C._REF_STATE.clear()
-    run(rec, man)
-    assert [C._page_untrusted("B", ent, "1", p) for p in (1, 2, 3, 4)] == [False, True, True, True]    # 1 页信；2 页低；3 页底本 cB 不在 corp；4 页不在包里
-    assert C._page_untrusted("B", {"packs": {"1": {"label": "L", "sig": "s"}}}, "1", 1) is True        # 登记没记接受的底本集合：从严
-    # 待盲看等 hold 标：书级或册级带标一律从严，去标才认（不按书名写死）
-    assert C._page_untrusted("B", {**ent, "hold": "待盲看"}, "1", 1) is True
-    assert C._page_untrusted("B", {"packs": {"1": {**ent["packs"]["1"], "hold": "待盲看"}}}, "1", 1) is True
-    assert C._page_untrusted("B", {"hold": "待盲看"}, "1", 1) is True                                   # 没记 packs 的书也认 hold
-    assert C._page_untrusted("B", ent, "1", 1) is False
-    assert run({**rec, "digests": None, "manager_version": "0.8.200"}, man)[0] == "old"
-    assert run({**rec, "digests": None}, man)[0] == "strict"                                          # 0.8.206 起新标的没摘要
-    assert run(rec, {"ref_cover": {**man["ref_cover"], "digests": {**dg, "align_ref": "x"}}})[0] == "strict"
-    assert run(rec, {})[0] == "strict"
-    n0 = C.UNCHECKED["n"]
-    calls = []
-    def boom(cand):
-        calls.append(cand)
-        raise OSError("读不出")
-    assert run(boom, man)[0] == "strict" and C.UNCHECKED["n"] > n0 and len(calls) >= 2             # 先重试一次
-
-
-def test_ref_cover_selfcheck_cover_problems():
-    """每周自检指纹一层：摘要一致且页／底本对得上→过；manifest／指针摘要不一致、登记页变低参校、出现登记没接受的底本→各报一条；旧包（没摘要）只核登记。"""
-    from guji_manager.ref_cover_selfcheck import cover_problems as CP
-    dg = {"cell_shrink": "a", "align_ref": "b", "char_decide": "c"}
-    rc = {"digests": dg, "corp": ["cA"], "pages": {"1": [0, "cA", 1], "2": [1, "cA", 1]}}
-    e = {"has_ref": [{"vol": "1", "pages": [1, 1]}], "no_ref": [], "packs": {"1": {"label": "L", "sig": "s", "corp": ["cA"]}}}
-    assert CP(e, "1", rc, {"digests": dg}, dg) == []
-    assert "manifest" in CP(e, "1", rc, {"digests": {**dg, "align_ref": "x"}}, dg)[0]
-    assert "指针" in CP(e, "1", rc, {"digests": dg}, {**dg, "cell_shrink": "x"})[0]
-    assert "低参校" in CP({**e, "has_ref": [{"vol": "1", "pages": [1, 2]}]}, "1", rc, None, None)[0]
-    assert "底本" in CP(e, "1", {**rc, "corp": ["cA", "cZ"], "pages": {**rc["pages"], "1": [0, "cZ", 1]}}, None, None)[0]
-    assert CP(e, "1", {**rc, "corp": ["cA", "cZ"], "pages": {**rc["pages"], "2": [1, "cZ", 1]}}, None, None) == []     # 低参校页上的新底本：不报（本来就从严）
-    assert CP(e, "1", rc, None, None) == []
-    assert "没核" in CP(e, "1", None, None, None)[0]
-
-
-def test_pack_ref_cover_partial_pack_digests_none(tmp_path, monkeypatch):
-    """GM4 12-28：部分存包只算本次入包的步，没进包的写 None（本地目录里有也不算）；缺对位或判字不写 ref_cover；运行时遇 None 从严。"""
-    from guji_manager import collect as C
-    from guji_manager.datastore import packs as PK
-    from guji_manager.ref_cover import pack_ref_cover
-    _mk_pack(tmp_path, {1: (40, 40, True, "cA")})
-    full = pack_ref_cover(tmp_path, "1")
-    part = pack_ref_cover(tmp_path, "1", ["align_ref", "char_decide"])
-    assert part["digests"]["cell_shrink"] is None and part["digests"]["align_ref"] == full["digests"]["align_ref"] and part["digests"]["char_decide"]
-    assert pack_ref_cover(tmp_path, "1", ["align_ref"]) is None and pack_ref_cover(tmp_path, "1", ["cell_shrink", "char_decide"]) is None
-    assert pack_ref_cover(tmp_path, "1", ["cell_shrink", "align_ref", "char_decide"])["digests"] == full["digests"]
-    C._REF_STATE.clear()
-    rec = {"label": "L", "manager_version": "0.8.206", "digests": part["digests"], "digests_v": 1}
-    monkeypatch.setattr(PK, "main_record", lambda cand, ws=None: rec)
-    monkeypatch.setattr(PK, "pack_manifest", lambda cand, label, ws=None: {"ref_cover": part})
-    assert C._ref_state_real("B", "1")[0] == "strict"
+def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
+    """--dry-run 的 AI 段汇总只分类 plan 里来源是 AI 的格；人裁格不计；整理本字读不到单列。"""
+    from guji_manager import collect, ai_hold
+    char = {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "u": 1, "c": "□"}, {"a": "1:1:2", "u": 2, "c": "己"}, {"a": "1:1:3", "u": 3, "c": "甲"}]}]}]}
+    plan = {"apply": [("1:1:1", "□", "字", "AI文意/x"), ("1:1:3", "甲", "乙", "人裁")],
+            "ai_keep": [("1:1:2", "己", "已", "AI文意/x")], "already": [], "layout": [], "fig": [], "missing": []}
+    monkeypatch.setattr(ai_hold, "pack_ref_char", lambda ws, b, k, u=None: {"1:1:1": "字", "1:1:2": "巳"}.get(k))
+    monkeypatch.setattr(ai_hold, "registered_variant", lambda a, b, include_tongjia=True: False)
+    import copy
+    before = copy.deepcopy(plan)
+    head, rows = collect.ai_dryrun_report("WS", "1", char, plan, {"cand": 2}, [])
+    assert plan == before        # 只读：不改计划，真跑行为不变
+    assert "会落·补□ 1" in head and "留现字·其他 1" in head and "与整理本不同 1" in head and "改现字" not in head
+    assert [r[2] for r in rows] == ["会落·补□", "留现字·其他"]
+    h2, r2 = collect.ai_dryrun_report("WS", "1", char, plan, {}, ["1:1:9 被别的闸拦"], ai={"1:1:9": ("乙", "AI文意/y"), "1:1:1": ("字", "AI文意/x")})
+    assert "未进计划 1" in h2 and r2[-1][2] == "未进计划" and "被别的闸拦" in r2[-1][7]

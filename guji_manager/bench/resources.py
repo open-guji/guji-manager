@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import re
@@ -647,10 +648,46 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     if r.returncode:
         raise Missing("config", f"guji db pull 失败：{(r.stderr or r.stdout).strip()[-300:]}",
                       "要中心库读令牌（gsecrets export）；若是 FileNotFoundError，手动删 " + str(bd) + " 再重交")
+    gap = stale_books(bd, str(m.get("ws") or ""))
+    if gap and bench_copy:
+        # 增量拉库取不到「没带 ws 的写入」（脉经 books yaml、12-27）：本机册 yaml 与中心库登记不一致就整拉一次（GUJI_DB_FORCE_FULL=1）
+        print(f"⚠ bench 副本 {bd}：拉库后册 yaml 与中心库登记对不上 {gap[:4]}，整拉重试一次", file=sys.stderr, flush=True)
+        if info is not None:
+            info["stale_books_retry"] = gap[:8]
+        r = subprocess.run(cmd, env={**e, "GUJI_DB_FORCE_FULL": "1"}, capture_output=True, text=True)
+        if r.returncode:
+            raise Missing("config", f"guji db pull（整拉重试）失败：{(r.stderr or r.stdout).strip()[-300:]}",
+                          "要中心库读令牌（gsecrets export）")
+        gap = stale_books(bd, str(m.get("ws") or ""))
+    if gap:
+        raise Missing("config", f"拉库后本机册 yaml 与中心库登记仍对不上：{gap[:6]}（整拉也没取到）",
+                      "找中心库负责线查这几个 books/*.yaml 的登记（source_files）与 books 行是否一致")
     mark.unlink(missing_ok=True)                           # 拉完才撤标记；中途被杀标记留着，下次启动检测到就清
     if info is not None:
         info.update(_pull_stats(r.stdout))
     return bd
+
+
+def stale_books(data: Path, ws: str) -> list[str]:
+    """本机 `books/*.yaml` 与中心库登记（source_files 的 sha256）不一致的路径。读不到中心库／没有登记就当一致（核不成不挡）。
+    起因 12-27 脉经：册 yaml 写入没带 ws，增量拉库取不到，旧缓存机器用旧 yaml 判字。"""
+    books = Path(data) / "books"
+    if not ws or not books.is_dir():
+        return []
+    try:
+        from ..datastore import packs
+        src = packs._client()
+        files = sorted(books.glob("*.yaml"))
+        reg = {r["src_path"]: r["sha256"] for r in src.rows("source_files", ws, cols=("src_path", "sha256"),
+                                                             src_path=["books/" + f.name for f in files])}
+    except Exception:                                      # noqa: BLE001 —— 读不到中心库不挡跑
+        return []
+    bad = []
+    for f in files:
+        rel = "books/" + f.name
+        if rel in reg and hashlib.sha256(f.read_bytes()).hexdigest() != reg[rel]:
+            bad.append(rel)
+    return bad
 
 
 #: 拉库标记超过这么多分钟没动就当死了（全唐文冷拉实测几分钟；会话被暂停后进程可能“活着”却永远拉不完）

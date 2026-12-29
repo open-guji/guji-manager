@@ -23,9 +23,8 @@ env:
   GUJI_CTX_MODEL_REQUIRED: "1"   # 文意模型闸：缺模型就红，不放行
   GUJI_LAND_STOP: "list"   # 12-24 14:50Z 开：四本按停落名单（运行时取 dev）＋夹注 a/b 先收着＋四道；AI 不开、机器／□补字不开（GM2/CV0 令）
   GUJI_LAND_STOP_AB_OK: "1"   # 12-24 15:52Z 重开：四本夹注用户票照落，相邻同字先不落（CV0 15:38Z 令撤整本停、改按名单停；名单 dev 95782fa0 页588/u708）
-  MANAGER_TAG: gm4-v196t   # land-web 用的 guji-manager 版本（tag v0.8.127＋点名批 kx-jz-wenyi04-1223 暂不放，缺 CV4 签认；CV4 签认后改成 tag）
+  MANAGER_TAG: v0.8.209   # land-web 用的 guji-manager 版本（12-28 GM 换：0.8.208→0.8.209，换前新旧版本同一时刻干跑八本书，计划落字一致；退路＝改回 v0.8.208）。kx-jz-wenyi04-1223 暂不放，缺 CV4 签认
   GUJI_ACTOR: GM4
-  GUJI_AI_HOLD_GUARD: "on"   # 0.8.154/155 起 manager 自带删行闸缺省关，我们保持开（强度不降）
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
   LAND_WEB_SKIP_VOLS: "995ejelvk0:060;993dm79nup:01;988g44mdch:02,06,07,11"   # 995ejelvk0:060＝全唐文 060（QTW/Book 12-04，等解冻）；993dm79nup:01＝字貫 01（ZG 12-23 加：那册 main 包只供 CV0 回放、不落 book-text；撤它要等字貫 01 有正式包、ZG 通知）。与三史补格无关（12-27 GM2 更正注释，取值未动）   #  12-22 19:40Z GM2 同意放开汉书 33/34、后汉书 02/03/04（land-web 对账与文本格号不一致的格会拒落：ledger_cell_mismatch；只读核 7 册人裁待落 0）。  12-22 10:40Z 总管令：只停后汉书 02/03/04/05、汉书 31/33/34（编号账未改号，按 u 落字整册暂停）；07/14/32 恢复；其余书照跑；改号核过后移除   # 12-24 GM4：后汉书 30、脉经 5 改靠页闸（page_gate），不再整册跳   # 12-24 GM4：汉书第 52 册 2、22、23、94 页账比 main 包新（52 册不在 book-text，land-web 写不到；汉书 02 册已放开）   # 12-24 15:35Z 总管令：汉书2 u42130 换包后 u 指到另一格，只按 u 对格不够；四本整本再停（票照收不标已消费），等落前比投票时框的检查上线
@@ -49,6 +48,34 @@ jobs:
         with:
           ref: ${{ env.MANAGER_TAG }}   # 固定用发布的 tag，不跟 dev（GM4 12-23 20:00Z：f27c0456 未回放就进 dev，land-web 跟 dev 会直接用上）
           path: guji-manager
+      - name: 真写防呆（核实际装的 manager 版本；GM4 12-28）
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUARD_REF: ${{ env.MANAGER_TAG }}
+          GUARD_DRY: "false"
+        run: |
+          # 脚本和登记都从 manager dev 运行时取（标准库脚本，装代码之前跑；被检出的旧 tag／临时分支里可能没有这个脚本）。
+          # 取不到先重试 4 次（间隔 5/10/15 秒）再拒绝；拒绝要看得见：本步标红＋开／更新 issue「真写防呆拦下派发」（scada 监控读这个 issue）。
+          repo=open-guji/guji-manager; g="$RUNNER_TEMP/ref_guard"; mkdir -p "$g"
+          fetch() { for i in 1 2 3 4; do gh api "repos/$repo/contents/$1?ref=dev" -H "Accept: application/vnd.github.raw" > "$2" 2>/dev/null && [ -s "$2" ] && return 0; sleep $((5*i)); done; return 1; }
+          refuse() {
+            echo "[ref_guard] 拒绝：$1"
+            t="真写防呆拦下派发"; body="工作流 ${GITHUB_WORKFLOW} run ${GITHUB_RUN_ID}：ref=${GUARD_REF}，干跑=${GUARD_DRY}。$1"
+            n=$(gh issue list --repo "$repo" --state open --search "$t in:title" --json number --jq '.[0].number // empty' 2>/dev/null)
+            if [ -n "$n" ]; then
+              last=$(gh issue view "$n" --repo "$repo" --json comments,createdAt --jq '[.comments[].createdAt]+[.createdAt]|max' 2>/dev/null)
+              # 评论每小时最多一次，免得刷屏（最近一条评论／开 issue 时间距今不到 1 小时就不再评论，日志里仍有）
+              if [ -z "$last" ] || [ $(( $(date +%s) - $(date -d "$last" +%s 2>/dev/null || echo 0) )) -ge 3600 ]; then gh issue comment "$n" --repo "$repo" --body "$body" >/dev/null 2>&1 || echo "::error::真写防呆拒绝后评论 issue 失败：$1"; fi
+            else gh issue create --repo "$repo" --title "$t" --body "$body" >/dev/null 2>&1 || echo "::error::真写防呆拒绝后开 issue 失败，请看本步日志：$1"; fi
+            echo "::error::真写防呆拒绝：$1"; echo "### 真写防呆拒绝（${GITHUB_WORKFLOW} run ${GITHUB_RUN_ID}）"$'\n'"$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          }
+          if ! fetch scripts/ref_guard.py "$g/ref_guard.py"; then
+            [ "$GUARD_DRY" = "true" ] && { echo "[ref_guard] 取不到防呆脚本，干跑放行"; exit 0; }
+            refuse "取不到防呆脚本（重试 4 次仍失败），不许真写"
+          fi
+          fetch tools/dianjiao/ai_hold/真写登记分支.txt "$g/reg.txt" || rm -f "$g/reg.txt"
+          python3 "$g/ref_guard.py" --ref "$GUARD_REF" --dry "$GUARD_DRY" --registry "$g/reg.txt" --verify-checkout guji-manager || refuse "防呆脚本拒绝：见本步日志"
       - uses: actions/checkout@v4
         with:
           repository: open-guji/open-guji-cv
@@ -105,6 +132,26 @@ jobs:
         with:
           path: ~/.land-web-state.json
           key: land-web-state-${{ github.run_id }}
+      - name: 看板刷新补派（接力链是本仓唯一稳定的节拍；GitHub schedule 常迟到数小时，GM2/GM4 12-27）
+        if: ${{ !cancelled() && inputs.books == '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+        run: |
+          # refresh-board 最近一次成功距今超 110 分钟就补派一次；超 180 分钟另打 ::error::（本步不失败，免得拦接力）
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].updated_at // empty')
+          age=999
+          [ -n "$last" ] && age=$(( ($(date -u +%s) - $(date -u -d "$last" +%s)) / 60 ))
+          echo "refresh-board 最近成功 ${last:-无}（${age} 分钟前）"
+          if [ "$age" -gt 110 ]; then
+            running=$(gh api "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/runs?per_page=5" --jq '[.workflow_runs[]|select(.status!="completed")]|length')
+            if [ "${running:-0}" = "0" ]; then
+              gh api -X POST "repos/${{ github.repository }}/actions/workflows/refresh-board.yml/dispatches" -f ref="${{ github.ref_name }}" && echo "已补派 refresh-board"
+            fi
+          fi
+          if [ "$age" -gt 180 ]; then
+            echo "::error title=看板刷新超 3 小时没成功::refresh-board 最近成功 ${last:-无}（${age} 分钟前），看板待审数可能落后；GM2/GM4 查"
+          fi
       - name: 接力（约 10 分钟后下一轮）
         if: ${{ !cancelled() && inputs.books == '' }}
         env:

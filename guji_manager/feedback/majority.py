@@ -77,8 +77,6 @@ GROUPS.update({
     "p:晝畫": "晝畫",
     "p:儀義": "儀義",
     "p:爪瓜": "爪瓜",
-    "p:傅傳": "傅傳",
-    "p:閏閨": "閏閨",
     "p:公分": "公分",
     "p:睢雎": "睢雎",
     "p:主王": "主王",
@@ -95,7 +93,6 @@ GROUPS.update({
     "p:章韋": "章韋",
     "p:七匕": "七匕",
     "p:即郎": "即郎",
-    "p:鐡鐵": "鐡鐵",
     "p:祁邛": "祁邛",
     "p:几凡": "几凡",
     "xz": "彖象𧰼",
@@ -114,7 +111,7 @@ GROUPS.update({
     "p:卬祁": "卬祁",
     "p:司同": "司同",
     "p:與輿": "與輿",
-    "p:烏鳥": "烏鳥",
+    "nf_wuniao": "烏鳥",   # 原键 p:烏鳥，cv 登记表 12-22 并入 nf_wuniao
     "p:斑班": "斑班",
     "p:籍藉": "籍藉",
     "p:書畫": "書畫",
@@ -123,11 +120,10 @@ GROUPS.update({
     "p:採棌": "採棌",
     "p:闔闥": "闔闥",
     "p:删剛": "删剛",
-    "p:公分": "公分",
     "p:冇有": "冇有",   # 用户 12-19 PST 点名：冇、有作形近字重新整理，按文意（后汉书 22 格三路全判有）
     # 用户 12-19/12-20：新增形近字组不用问，后汉书线自判为不同字义（汉书 36–53 非授权组 45 格，批 R-hs-n3653-near2-1220）
     "p:汨汩": "汨汩",
-    "p:丸九": "丸九",
+    "nf_wanjiu": "丸九",   # 原键 p:丸九，cv 登记表 12-22 并入 nf_wanjiu
     "p:晝書": "晝書",
     "p:縛縳": "縛縳",
     "p:摽標": "摽標",
@@ -171,19 +167,16 @@ GROUPS.update({
     "p:卄廾": "卄廾",
     "p:圮圯": "圮圯",
     "p:宂穴": "宂穴",
-    "p:嵷嵸": "嵷嵸",
     "p:弱溺": "弱溺",
     "p:攢欑": "攢欑",
     "p:明盟": "明盟",
     "p:晬睟": "晬睟",
     "p:樵藮": "樵藮",
     "p:沫沬": "沫沬",
-    "p:涅𣵀": "涅𣵀",
     "p:炎𤆌": "炎𤆌",
     "p:番蕃": "番蕃",
     "p:眈耽": "眈耽",
     "p:瞻聸": "瞻聸",
-    "p:礡礴": "礡礴",
     "p:窺規": "窺規",
     "p:飭餝": "飭餝",
     "p:騫鶱": "騫鶱",
@@ -230,6 +223,17 @@ GROUPS.update({
     "p:㝢寓": "㝢寓",
     "p:詔諂": "詔諂",
 })
+# 授权组与 cv 形近字组登记表（config/near_groups/v2.json）的对齐例外：组号都要在登记表里、type=near、成员相同；对不上的在这里逐条写明理由
+# （守卫 tests/test_majority_groups_registry.py，多一条少一条都不过）。异体对文意只能拦不能放，新的异体组不许进这张表来绕过。
+GROUPS_VARIANT_OK: dict[str, str] = {}   # 登记表 type=variant 却仍留着授权的组（现无：p:㐲伏、p:㨂揀 在已发版 cv 与 cv dev 现头都记为 near）
+GROUPS_CHARS_DIFF = {   # 成员与登记表不同的组 → (登记表成员, 理由)
+    "zh": ("曾會", "用户 12-14 点名「曾會㑹」整组交文意；登记表把 㑹會 另立为异体组 p:㑹會，㑹／會 之间由 hold_reason 的异体拦挡"),
+    "rm": ("日目", "12-16 用户点名脉经组外字对时按「目日曰」三字授权；登记表 日目 与 日曰（ry）分成两组"),
+}
+GROUPS_NOT_JUDGED = {   # 组内有 NOT_JUDGED_PAIRS 字对的组：授权在、但行里两字同时出现时不凭文意放
+    "wm": "未末 按口径先看字组模型，分不清才走文意（GM3 12-22）",
+    "ci": "刺剌 按刻形（GM3 12-22）；12-28 起多数票与写入闸同一条规则，两条路都拦",
+}
 MIN_TRIALS = 3
 MIN_FRAC = 1.0        # 12-23 用户 12-22 12:33 PST 口径 + 总管令：票有分歧（含 2:1）退待审，不取多数（CV4：三国志 2:1 的 5 格全错）
 BY = "AI文意多数"
@@ -313,13 +317,13 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
 
 # 须看图、待用户定的字对：多数票／near-wenyi 都不自动放（GM3 12-22；用户在卡上定核法前保持）。丈文、太大：GM3 说可走多数票、CV3 说要看图；
 # 祇祗 専專 偏徧：没有别的拦，只收紧（CV3 那页点完再定）；冇有 不在其中（用户点名按文意）。
-NOT_JUDGED_PAIRS = frozenset(frozenset(x) for x in ("未末", "刺剌"))     # 不判的字对（near-wenyi 与多数票共用一条规则，GM3 12-22）：未末按口径先看字组模型、分不清才走文意；刺剌 按刻形
+from ..near_pairs import NOT_JUDGED_PAIRS, not_judged_reason  # noqa: E402,F401  不判的字对：未末、刺剌（GM3 12-22）；定义在叶子模块，写入闸共用
 USER_DIRECT_PAIRS = frozenset(frozenset(x) for x in ("太大", "問間"))   # 12-22 10:57Z 用户在卡上选「全部直接放」：太/大、問/間 AI 按上下文判的字直接放行；也不适用「机器首选＝整理本≠文意字」那道拦。只管这两对
 # 12-22 11:50 PST 用户口径（总负责 Agent 转述，CV0 派 CV4）收紧：这两对只在「机器首选＝要放的字」时才放，否则留待审（hold_reason 里的 pair_machine_rule，缺省开）。
 # 回放：汉书 16 册 28 格里 16 格机器首选太、AI 判大（整理本无字）会被留审；三国志 17 册 15 格 0 格；脉经 2–5 册 5 格 2 格（機器首選閒、AI 放間）。
 _IMAGE_ONLY_BASE = frozenset(frozenset(x) for x in ("候𠉀", "専專", "偏徧"))   # 12-22 用户卡上选「直接放行，事后回放」（太大、問間 另见 USER_DIRECT_PAIRS，12-22 10:57Z 也选直接放）：丈文 且旦 侯𠉀 睢雎 艮良 其具 傅傳 移出；祇祗 按 12-14 组级授权移出；仍暂拦：太大（用户答复前，release_bench 殿本 95/92 错）、問間（殿本 76:13:7:6 错）、候𠉀（登记意图是异体）、専專 偏徧（异体对不收）
 # 按刻形走、文意不放的字对（总管 12-27：用户点的是刻形，文意却会放成通行字，与「刻的是什么形状就写什么」相反；wenyi-gold-1227 抽样发现）。
-# 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，恢复原状，仍凭文意放（GM2 12-28）。
+# 㓂寇、𠋫候 是同字异体；宫宮、塡填、象𧰼 字对关系表已是 V。五对都先不走文意放行，拿不准的留待审。逄逢、剌刺 是含义不同的两个字，12-27 先收紧后因依据只有两格拆出，不在这五对里（GM2 12-28）；其中剌刺另由 NOT_JUDGED_PAIRS 拦。
 from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_pairs 持有（定义与注释在那里；majority 与 near_pairs 之间不再互相导入）
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
@@ -515,8 +519,9 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             if why:
                 skipped.append((r, why))
                 continue
-            if any(frozenset((ch, x)) in NOT_JUDGED_PAIRS for x in fields - {ch}):
-                skipped.append((r, "不判的字对（未末、刺剌）：先看字组模型／刻形，不凭文意放"))
+            why = not_judged_reason(ch, r.get("machine"), r.get("ref"), cand, r.get("pending_reason"))
+            if why:
+                skipped.append((r, why))
                 continue
             if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in fields - {ch}) or (not fields and any(ch in p and p <= set(groups[g]) for p in IMAGE_ONLY_PAIRS)):
                 skipped.append((r, "须看图，待用户定（该字对暂不自动放）"))

@@ -68,3 +68,38 @@ def test_char_to_blank():
     rows = B.cell_table_by_u(old, new)
     assert B.char_to_blank(rows, old, new) == ["5:1:1「日」→5:1:1「□」", "5:1:3「星」→5:1:3「〓」"]
     assert B.char_to_blank(rows, old, new, {"5:1:1": "日"}) == ["5:1:3「星」→5:1:3「〓」"]
+
+
+def test_char_to_blank_catches_banxin_columns_142():
+    """兜底（总管 12-28）：后汉书 142 格版心列（排除原因 not_text，书文现字是真字），换包若照排除名单处理会全变 □——
+    char_to_blank 不看排除原因，逐格列出，进孤儿格清单、要逐格 swap_delete_ok 才放；人裁／手改保护格不算。"""
+    from guji_manager.swap import booktext as B
+    n = 142
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": f"1:1:{i}", "c": "版"} for i in range(1, n + 1)]}]}]}
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": f"1:1:{i}", "c": "□"} for i in range(1, n + 1)]}]}]}
+    rows = [{"old": f"1:1:{i}", "new": f"1:1:{i}", "kind": "同"} for i in range(1, n + 1)]
+    got = B.char_to_blank(rows, old, new)
+    assert len(got) == n
+    assert len(B.char_to_blank(rows, old, new, {"1:1:1": "版"})) == n - 1
+
+
+def test_orphan_blank_item_marks_user_nonchar():
+    """清单标注（总管 12-28，不自动豁免）：有字变空的格若是用户本人判无字，在条目里标出。"""
+    from guji_manager.swap import booktext as B
+    assert "用户本人判无字" in B.orphan_blank_label("1:1:1「版」→1:1:1「□」", {"1:1:1"})
+    assert "用户本人判无字" not in B.orphan_blank_label("1:1:2「版」→1:1:2「□」", {"1:1:1"})
+    assert "用户本人判无字" not in B.orphan_blank_label("1:1:2「版」→1:1:2「□」", None)
+
+
+def test_sanguozhi_365_pipeline_excluded_cells_blocked_both_gates():
+    """反例（总管 12-28，三国志版心列）：pipeline 来源的排除行（not_text）365 格书文是真字，换包若照排除名单处理会全变 □：
+    excluded_check（读新包 evidence.excluded=pipeline:*）与 char_to_blank（有字变空）都必须逐格拦住，干跑「有字变 □」不得为 0 漏过。"""
+    from guji_manager.swap import booktext as B, excluded_check as X
+    cells = [f"{i // 20 + 1}:{i % 20 + 1}:1" for i in range(365)]
+    rows = [{"old": a, "new": a, "kind": "同", "oc": "欽", "nc": "□"} for a in cells]
+    excluded = {a: "pipeline:not_text" for a in cells}
+    hit = X.excluded_lost(rows, excluded)
+    assert sum(len(g["cells"]) for g in hit.values()) == 365
+    old = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": "欽"} for a in cells]}]}]}
+    new = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": a, "c": "□"} for a in cells]}]}]}
+    assert len(B.char_to_blank(rows, old, new)) == 365

@@ -28,5 +28,6 @@ def test_partial_pages_only_info_and_no_warning_passes(monkeypatch):
     j._check_unbound_human(OUT)
     assert j.evs and j.evs[0][1].get("level") == "info"
     _job()._check_unbound_human("没有警告")          # 真没人裁的册 cv 不打警告：不拦
-    monkeypatch.setenv("GUJI_JOBS_ALLOW_UNBOUND_HUMAN", "1")
-    _job()._check_unbound_human(OUT)
+    monkeypatch.setenv("GUJI_JOBS_ALLOW_UNBOUND_HUMAN", "1")           # 放行口 12-28 已删：设了报错
+    with pytest.raises(SystemExit, match="GUJI_JOBS_ALLOW_UNBOUND_HUMAN"):
+        _job()._check_unbound_human(OUT)

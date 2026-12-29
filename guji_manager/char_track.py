@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -32,13 +33,31 @@ def _src() -> str:
 
 
 def _http_query(sql: str, params: list | None = None) -> list[list]:
+    """经 ``/v1/sql`` 读一条；结果超过 D1 单次 50 MB（413 result_too_large）时自动分批重读。"""
+    from .datastore.d1conn import ResultTooLarge, read_chunked
     url = os.environ.get("GUJI_DATA_URL", "https://data.open-guji.com").rstrip("/") + "/v1/sql"
     tok = os.environ.get("GUJI_DATA_TOKEN_READ") or os.environ.get("GUJI_DATA_TOKEN") or ""
-    req = urllib.request.Request(url, data=json.dumps({"query": {"sql": sql, "params": params or []}}).encode(),
-                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json",
-                                          "User-Agent": "guji-manager-char-track",
-                                          "x-guji-src": _src()})
-    return json.load(urllib.request.urlopen(req, timeout=120))["rows"]
+
+    def fetch(q: str) -> tuple[list, list]:
+        req = urllib.request.Request(url, data=json.dumps({"query": {"sql": q, "params": params or []}}).encode(),
+                                     headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json",
+                                              "User-Agent": "guji-manager-char-track",
+                                              "x-guji-src": _src()})
+        try:
+            j = json.load(urllib.request.urlopen(req, timeout=120))
+        except urllib.error.HTTPError as e:
+            if e.code != 413:
+                raise
+            body = e.read()
+            if b"result_too_large" not in body:
+                raise
+            raise ResultTooLarge("中心库 413 result_too_large：" + body.decode("utf-8", "replace")[:200]) from None
+        return j.get("columns") or [], j["rows"]
+
+    try:
+        return fetch(sql)[1]
+    except ResultTooLarge as e:
+        return read_chunked(fetch, sql, e)[1]
 
 
 def _norm_vol(v) -> str:

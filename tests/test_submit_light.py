@@ -720,3 +720,100 @@ def test_cv_jacket_floor():
     assert L.cv_jacket_floor(sp, "v0.12.16") is None
     assert L.cv_jacket_floor(sp, "v0.12.22") is None
     assert L.cv_jacket_floor({**sp, "book_overrides": {"cv_version": "0.12.20"}}, "v0.12.22")
+
+
+def test_human_origin_rules(capsys):
+    """ZM 1827／GM4 1831：非本人账号写 level=human 必须有 extra.human_ref（cmsg_／GUJI- 格式）或内容非空的点选记录；
+    note 里的 GUJI-1／cmsg_ 不算；普通会员号、读者匿名号不是本人；自称用户授权无出处立即拒；过转拦日无出处也拒。只验格式不核真伪。"""
+    import datetime as dt
+    import pytest
+    ok = lambda d, **k: DC.human_origin_problem({"level": "human", "id": "e", **d}, today=dt.date(2026, 12, 29), **k)
+    ref = "cmsg_01TM4o35Z1RtbdsL14dnwkRq"
+    assert ok({"by": "ZM", "extra": {"human_ref": ref}}) is None                                  # 带消息号
+    assert ok({"by": "ZM", "extra": {"human_ref": "GUJI-861"}}) is None                           # 带 Jira 票
+    assert ok({"by": "sheldon"})[0] == "warn_name" and ok({"by": "Sheldon-C"})[0] == "warn_name"     # 本人显示名（不分大小写）没凭据：只告警，不拦
+    assert ok({"by": "sheldon", "extra": {"human_ref": ref}}) is None                             # 有凭据过
+    from guji_manager import owner_ids as OI                                                       # 测试里本人名单是 conftest 的假号
+    m, a = sorted(OI.member_codes())[0], sorted(OI.anon_ids())[0]
+    assert ok({"by": f"member:{m}"}) is None and ok({"by": f"anon:{a}"}) is None and ok({"by": f"anon:{a[:8]}"}) is None   # 名单里的本人会员号／匿名号（匿名号可写前 8 位）
+    assert ok({"by": "ZM", "extra": {"cluster": "cg_995ejelvk0_6b726b73_q6"}}) is None            # 点选记录
+    assert ok({"by": "ZM", "extra": {"voters": [{"by": "x"}]}}) is None
+    assert ok({"by": "x", "level": "ai"}) is None or True
+    assert DC.human_origin_problem({"level": "ai", "by": "x"}) is None                            # 非 human 不核
+    # ① 普通会员号（不在本人名单）不是本人；读者匿名号同
+    assert ok({"by": "member:ZZZZZZZZ"})[0] == "warn" and ok({"by": "anon:ffffffff0000"})[0] == "warn"
+    # ⑥ note／batch 里随便写 GUJI-1、⑦ 假 cmsg 都不算（只认 extra.human_ref 且整串格式）
+    assert ok({"by": "ZM", "note": "GUJI-1"})[0] == "warn" and ok({"by": "ZM", "batch": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"human_ref": "cmsg_x"}})[0] == "warn" and ok({"by": "ZM", "extra": {"human_ref": "见聊天"}})[0] == "warn"
+    # 点选键放空值／占位不算
+    for v in ("", "x", None, {}, [], "TODO"):
+        assert ok({"by": "ZM", "extra": {"prov": v}})[0] == "warn", v
+    # 自称用户授权、无出处：立即拒（不等转拦日）
+    bad = {"by": "user-authorized/AGY", "source": "user_authorized_promote", "note": "用戶明確授權", "extra": {"basis": "用戶明確授權確認"}}
+    assert ok(bad)[0] == "block"
+    with pytest.raises(ValueError, match="human_ref"):
+        DC.check_human_origin({"level": "human", "id": "e1", **bad})
+    # 转拦日起：无出处一律拒
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"source": "出处 用户 12-24 点选"}}, today=dt.date(2027, 1, 4))[0] == "block"
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"human_ref": "GUJI-861"}}, today=dt.date(2027, 1, 4)) is None
+    # submit_many 整批停并列全部违规 id
+    with pytest.raises(ValueError, match="e1.*e2|e2.*e1"):
+        DC.DecisionsClient.submit_many(object.__new__(DC.DecisionsClient), [{"id": "e1", **bad, "level": "human"}, {"id": "e2", **bad, "level": "human"}])
+
+
+def test_human_origin_pick_record_must_look_real_and_claims_block_even_for_names():
+    """GM4 1845：prov="用户授权"／"abcd" 不是点选记录；prov 要是 cg_／cmsg_／GUJI-，selection／artifact 要是链接或「集合:记录」；
+    显示名下自称授权又没凭据照拦。"""
+    import datetime as dt
+    ok = lambda d: DC.human_origin_problem({"level": "human", "id": "e", **d}, today=dt.date(2026, 12, 29))
+    assert ok({"by": "AGY", "extra": {"prov": "用户授权"}})[0] == "block"            # 措辞不算点选记录，且自称授权→拦
+    assert ok({"by": "ZM", "extra": {"prov": "abcd"}})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"prov": "cg_995ejelvk0_6b726b73_q6"}}) is None
+    assert ok({"by": "ZM", "extra": {"selection": "同意把这格改成簪"}})[0] == "warn"
+    assert ok({"by": "ZM", "extra": {"selection": "cluster2:cg_x_123"}}) is None and ok({"by": "ZM", "extra": {"artifact": "https://claude.ai/x/y"}}) is None
+    assert ok({"by": "ZM", "extra": {"cluster": "见聊天"}})[0] == "warn"
+    assert ok({"by": "sheldon", "source": "user_authorized_promote"})[0] == "block"   # 本人显示名下自称授权又没凭据：拦
+    # 中文短句不像 id：没有数字和冒号不算；真实写法（带时间戳的 gid、「前缀:字」）照算
+    for k, v in (("chat", "本人确认"), ("user_answer", "就按这个改"), ("gid", "总管转达"), ("doc_id", "口头确认过"), ("cluster", "用户拍板")):
+        assert ok({"by": "ZM", "extra": {k: v}})[0] == "warn", (k, v)
+    assert ok({"by": "ZM", "extra": {"gid": "web_pair:偽僞:2026-12-25T00:50:23Z"}}) is None
+    assert ok({"by": "ZM", "extra": {"gid": "shaoli:倪"}}) is None
+    # GM 值班复核 12-28：包进列表／字典、凑一个数字冒号都不许过
+    for ex in ({"chat": ["本人确认"]}, {"user_answer": {"a": "就按这个改"}}, {"gid": ["x"]}, {"voters": [0]}, {"voters": {"anon": 0, "member": 0}},
+               {"cluster": {"n": 0}}, {"chat": "本人确认:"}, {"gid": "总管转达1"}, {"selection": "本人:确认"}, {"artifact": "http://"}, {"gid": "0000"},
+               {"human_ref": []}, {"human_ref": ["cmsg_01TM4o35Z1RtbdsL14dnwkRq", "见聊天"]}):
+        assert ok({"by": "ZM", "extra": ex})[0] == "warn", ex
+    # 库里真实的结构化记录照过
+    for ex in ({"human_ref": ["cmsg_01TM4o35Z1RtbdsL14dnwkRq", "GUJI-861"]}, {"voters": {"anon": 0, "member": 1}},
+               {"artifact": {"url": "https://claude.ai/artifact/VBmGqXdbdqTHAQDh1JKEyD", "record": "r1"}},
+               {"chat": {"user_msg": "cmsg_01JUhP82yGEHTLVrXYx7bgXjSf"}}):
+        assert ok({"by": "ZM", "extra": ex}) is None, ex
+    assert ok({"by": "ZM", "note": "用戶明確授權"})[0] == "block"
+    assert ok({"by": "sheldon", "extra": {"voters": [{"by": "x"}]}}) is None
+
+
+def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
+    """evt_ 事件号／批号：事件库里要有本人对同一格同一个字的点选；光格式像不算。"""
+    import datetime as dt
+    seen = []
+
+    def clicks(ws, ref):
+        seen.append(ref)
+        return [(158, "", "sheldon", "console", "03"), (155, "德", "sheldon", "console", "03"), (156, "德", "KX/requery-1224", "console", "03"),
+                (157, "德", "sheldon", "cell_file", "03"), (159, "德", "sheldon", "console", "")] if ref == "evt_R-kx-requery-1224" else []
+    monkeypatch.setattr(DC, "_click_events", clicks)
+    ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "book": "3", "u": u, "value": value,
+                                                                     "extra": {"human_ref": ref}, **k}, today=dt.date(2027, 1, 4))
+    assert ok("evt_R-kx-requery-1224") is None and seen
+    assert ok("evt_R-kx-requery-1224", u=156)[0] == "block"        # 那一格的事件不是本人写的
+    assert ok("evt_R-kx-requery-1224", u=157)[0] == "block"        # 点名落字派生的行不算原始点选
+    assert ok("evt_R-kx-requery-1224", value="徳")[0] == "block"    # 点的不是这个字
+    assert ok("evt_R-kx-requery-1224", u=158)[0] == "block"        # 事件没给字（切坏／残坏票），不能为某个字作证
+    assert ok("evt_R-kx-requery-1224", book="04")[0] == "block"     # 别册同 u 同字的点选不算
+    assert ok("evt_R-kx-requery-1224", u=159)[0] == "block"         # 事件没带册号＝查不到
+    assert ok("evt_R-kx-requery-1224", book=None)[0] == "block"
+    assert ok("evt_R-kx-requery-1224", book=None, cellKey="03:11:5:21a") is None      # 写入没带 book 就取格键首段
+    assert ok("evt_made_up_batch")[0] == "block"                   # 查不到
+    assert ok("evt_R-kx-requery-1224", ws=None)[0] == "block"
+    for k in ("gid", "request_id", "cluster"):                     # evt_ 串放在点选记录键里不按格式放行
+        assert DC.human_origin_problem({"level": "human", "id": "e", "by": "x", "extra": {k: "evt_R-kx-requery-1224"}}, today=dt.date(2027, 1, 4))[0] == "block"

@@ -267,3 +267,86 @@ def test_sweep_skips_vol_when_norm_missing(monkeypatch):
     monkeypatch.setattr(DC, "to_land_rows", lambda *a, **k: [{"id": "a", "book": "02", "u": 1, "kind": "confirm", "value": "刪", "level": "human"}])
     out = DC.sweep("t", book=Bk(), client=object())
     assert "02" in out["norm_missing"] and not out["marked"]
+
+
+def test_cell_matches_uses_effective_value_for_mixed_group():
+    # 混用字组：刻形「巳」文意「已」，书文落「已」——按 value 字面比会一直等落（12-28 殿本抽到 120 行）
+    row = {"kind": "confirm", "value": "巳", "extra": {"reading": "已"}}
+    assert DC.cell_matches({"c": "已"}, row)
+    assert not DC.cell_matches({"c": "巳"}, row)
+    # 非混用字组的 reading 不取：书文跟 value（殿本 卽／即 68 格）
+    row2 = {"kind": "confirm", "value": "卽", "extra": {"reading": "即"}}
+    assert DC.cell_matches({"c": "卽"}, row2) and not DC.cell_matches({"c": "即"}, row2)
+    # 没有 extra 的老行照旧
+    assert DC.cell_matches({"c": "曹"}, {"kind": "confirm", "value": "曹"})
+
+
+def test_judge_does_not_supersede_by_a_superseded_winner():
+    w = DC.Winners()
+    w.ties = {}
+    w.superseded = {"r_new"}                               # 赢家自己已被标 superseded
+    w[("003", 4)] = "r_new"
+    rows = [{"id": "r4", "book": "003", "u": 4, "kind": "confirm", "value": "國"}]
+    mark, wait = DC.judge(rows, w, lookup, lambda v: None)
+    assert DC.SUPERSEDED not in mark and mark == {"@": ["r4"]}          # 书文已是「國」→ 按字标已落，不标 superseded
+    # 书文不是这条的字：单列「赢家自己已标 superseded」，不报成漏落
+    rows2 = [{"id": "r4b", "book": "003", "u": 4, "kind": "confirm", "value": "旧"}]
+    mark2, wait2 = DC.judge(rows2, w, lookup, lambda v: None)
+    assert mark2 == {} and wait2 == {"r4b": DC.WINNER_DEAD}
+    # 赢家是活的时仍标 superseded
+    w.superseded = set()
+    mark, _ = DC.judge(rows, w, lookup, lambda v: None)
+    assert mark == {DC.SUPERSEDED: ["r4"]}
+
+
+def test_legacy_apply_requires_ticket(capsys, monkeypatch):
+    """consumed-sweep --legacy --apply 没带 --ticket 就拒（12-13/14 整批标 superseded 的教训），带了才往下走；演练不要 ticket。"""
+    import argparse
+    from guji_manager import cli_decision as CD
+    sub = argparse.ArgumentParser().add_subparsers()
+    CD.add_parser(sub)
+    top = argparse.ArgumentParser()
+    CD.add_parser(top.add_subparsers())
+    called = []
+
+    class FakeDC:
+        @staticmethod
+        def sweep(*a, **k):
+            called.append(k)
+            return {"ok": 1}
+    monkeypatch.setattr(DC, "sweep", FakeDC.sweep)
+    monkeypatch.setattr(CD, "DecisionsClient", lambda **k: object())
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy", "--apply"])
+    assert CD.cmd_decision(a) == 2 and not called
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy", "--apply", "--ticket", "GUJI-1"])
+    assert CD.cmd_decision(a) == 0 and called
+    called.clear()
+    a = top.parse_args(["decision", "consumed-sweep", "ws1", "--legacy"])      # 演练
+    assert CD.cmd_decision(a) == 0 and called
+
+
+def test_same_report_caches_norm_missing_per_vol():
+    """归一表缺的册，same_report 只试一次（不能每格都重建骨架：12-28 夜跑落地缺口 2400s 超时）。"""
+    from guji_manager import decision_consume as DC
+    from guji_manager.charnorm import NormMissing
+    b = DC.Book.__new__(DC.Book)
+    b._same, b._same_rep, b.norm_missing = {}, {}, {}
+    n = [0]
+
+    def boom(vol):
+        n[0] += 1
+        raise NormMissing("缺")
+    b.same = boom
+    f1 = b.same_report("01"); f2 = b.same_report("01")
+    assert n[0] == 1 and f1 is f2 and f1("甲", "甲") and not f1("甲", "乙") and "01" in b.norm_missing
+
+
+def test_guji_bin_prefers_sibling_of_python(tmp_path, monkeypatch):
+    import sys
+    from guji_manager import land_web as LW
+    monkeypatch.delenv("GUJI_BIN", raising=False)
+    (tmp_path / "guji").write_text("")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    assert LW._guji_bin() == str(tmp_path / "guji")
+    monkeypatch.setenv("GUJI_BIN", "/x/guji")
+    assert LW._guji_bin() == "/x/guji"

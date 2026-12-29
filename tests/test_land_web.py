@@ -138,6 +138,9 @@ def test_nochar_choices():
     assert e["payload"]["v"] == "nochar_ack"
     assert L.same_ruling({"v": "figure", "shape": None}, _v(choice="figure", char=""))
     assert not L.same_ruling({"v": "confirm", "shape": "天"}, _v(choice="figure", char=""))
+    assert L.same_ruling({"v": "unrec", "shape": ""}, _v(choice="unrec", char=""))   # 读者票行存 kind=unrec，载荷是 figure：同一回事（MJ 12-28 u3927）
+    assert not L.same_ruling({"v": "confirm", "shape": "宂"}, _v(choice="unrec", char=""))
+    assert not L.same_ruling({"v": "not_a_char", "shape": ""}, _v(choice="unrec", char=""))   # 认不出≠非字：不会把认不出当成已有的非字裁定
 
 
 def test_vote_without_u_takes_item_u(monkeypatch):
@@ -434,7 +437,7 @@ def test_cell_votes_need_provenance(tmp_path, monkeypatch):
     f = tmp_path / "c.tsv"
     f.write_text("册\tu\t字\t级别\t来源\n23\t14067\t關\tai\tGM2/fill-gap\n", encoding="utf-8")
     cv = LW._read_cells(str(f))
-    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": "", "level": "ai", "src": "GM2/fill-gap", "batch": None}]
+    assert cv == [{"vol": "23", "u": 14067, "char": "關", "prov": None, "a": "", "level": "ai", "src": "GM2/fill-gap", "batch": None, "human_ref": None}]
     with pytest.raises(SystemExit):
         LW.run("988g3f0wsu", apply=True, cell_votes=cv)
     f.write_text("册\tu\t字\t出处\t级别\t来源\n23\t14067\t關\tGUJI-792\tai\tGM2/fill-gap\n", encoding="utf-8")
@@ -1239,3 +1242,61 @@ def test_human_u_follow_reading_all_mixed_groups(tmp_path, val, rd, cur):
     doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "u": 5, "c": rd}, {"a": "1:1:2", "u": 6, "c": val}, {"a": "1:1:3", "u": 7, "c": val}]}]}]}
     got = L.human_u_follow(tmp_path, "01", doc)
     assert got["follow"] == {"1:1:1": rd, "1:1:2": val, "1:1:3": val} and got["diff"] == []
+
+
+def test_cell_file_human_rows_carry_human_ref_from_prov():
+    """human 级点名落字：出处文字里有消息号／Jira 票就写进 payload.human_ref（写入闸 human_origin 只认它）；没有就不写，不编造。"""
+    base = {"_vol": "04", "u": 3, "char": "刊", "a": "17:1:14", "_cf_level": "human", "_cf_src": "zizhai/kan-merge", "_cf_batch": "cf-x"}
+    rows = L.cell_event_rows([{**base, "prov": "出处 GUJI-861"}, {**base, "u": 4, "prov": "用户 12-24 点选"}, {**base, "u": 5, "human_ref": "cmsg_01TM4o35Z1RtbdsL14dnwkRq"}, {**base, "u": 6, "prov": "出处 整簇页点选（cg_995ejelvk0_6b726b73_q6）"}], "2026-12-28T00:00:00Z")
+    got = {r["target"]["anchor"]["u"]: r["payload"].get("human_ref") for r in rows}
+    assert got == {3: "GUJI-861", 4: None, 5: "cmsg_01TM4o35Z1RtbdsL14dnwkRq", 6: None}
+    assert [r["payload"].get("cluster") for r in rows if r["target"]["anchor"]["u"] == 6] == ["cg_995ejelvk0_6b726b73_q6"]
+
+
+def test_human_by_book_u_skips_held_batch(monkeypatch):
+    """登记表机制 human_batch_hold：暂缓批的 human 事件不当人裁取字（全唐文 647 行 user-authorized/AGY，协调者 12-28）；别的批、别的 ws 不受影响。"""
+    rows = [{"id": "a", "u": 5, "ts": "2026-12-28T01:00:00Z", "book": "064", "k": "064:1:1:1", "shape": "簪", "v": "confirm", "batch": "H-qtw-r14-promote-1228"},
+            {"id": "b", "u": 5, "ts": "2026-12-01T00:00:00Z", "book": "064", "k": "064:1:1:1", "shape": "替", "v": "confirm", "batch": "other"}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): [dict(r) for r in rows])
+    monkeypatch.setattr(L, "book_names", lambda db, ws: ["064"])
+    import guji_manager.account_registry as AR
+    monkeypatch.setattr(AR, "batch_holds", lambda mech, ws, path=None: {"H-qtw-r14-promote-1228"} if ws == "995ejelvk0" else set())
+    assert L.human_by_book_u(None, "995ejelvk0")[("064", 5)]["shape"] == "替"          # 暂缓批被跳过，取更早的本人票
+    assert L.human_by_book_u(None, "other-ws")[("064", 5)]["shape"] == "簪"
+
+
+def test_cell_file_prov_dict_alone_is_not_a_credential_and_human_ref_column(tmp_path):
+    """CV0 1857：cell_event_rows 给每条 cell_file 都写 prov=build_prov(...)（非空 dict），不能因此自动过出处闸；点名表可直接填 human_ref 列。"""
+    import datetime as dt
+    from guji_manager import decisions_client as DC
+    base = {"_vol": "04", "u": 3, "char": "刊", "a": "17:1:14", "_cf_level": "human", "_cf_src": "zizhai/kan-merge", "_cf_batch": "cf-x", "prov": "用户 12-24 点选"}
+    p = L.cell_event_rows([base], "2026-12-28T00:00:00Z")[0]["payload"]
+    assert isinstance(p.get("prov"), dict) and p["prov"]
+    d = {"level": "human", "id": "e", "by": "zizhai/kan-merge", "extra": {k: v for k, v in p.items() if k in ("prov", "human_ref", "cluster", "source")}}
+    r = DC.human_origin_problem(d, today=dt.date(2026, 12, 29))
+    assert r and r[0] == "warn"                                                   # 只有 build_prov 的 cell_file 人裁：告警（转硬拦后拦）
+    p2 = L.cell_event_rows([{**base, "human_ref": "GUJI-861"}], "2026-12-28T00:00:00Z")[0]["payload"]
+    assert DC.human_origin_problem({**d, "extra": {k: v for k, v in p2.items() if k in ("prov", "human_ref")}}, today=dt.date(2026, 12, 29)) is None
+    f = tmp_path / "cells.tsv"
+    f.write_text("册\tu\t字\t出处\t级别\t来源\thuman_ref\n04\t3\t刊\t用户 12-24\thuman\tzizhai/kan-merge\tGUJI-861\n", encoding="utf-8")
+    assert L._read_cells(str(f))[0]["human_ref"] == "GUJI-861"
+    f.write_text("册\tu\t字\t出处\t级别\t来源\thuman_ref\n04\t3\t刊\t用户 12-24\thuman\tzizhai/kan-merge\t见聊天\n", encoding="utf-8")
+    import pytest
+    with pytest.raises(SystemExit, match="human_ref"):
+        L._read_cells(str(f))
+
+
+def test_cell_file_human_rows_carry_artifact_link_from_prov():
+    """出处里只有点选页链接（没有 cmsg_／GUJI-／cg_）：写进 payload.artifact，写入闸 human_origin 认链接。"""
+    base = {"_vol": "23", "u": 3, "char": "己", "_cf_level": "human", "_cf_src": "sheldon-cluster-click", "_bt_a": "1:1:1", "_cf_batch": "H-t"}
+    rows = L.cell_event_rows([{**base, "prov": "点选页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}, {**base, "u": 4, "prov": "整簇 cg_995ejelvk0_8b8a20b932cf60_q1 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
+    assert rows[0]["payload"].get("artifact") == "https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"
+    assert "artifact" not in rows[1]["payload"] and rows[1]["payload"]["cluster"].startswith("cg_")
+
+
+def test_cell_file_human_rows_carry_click_event_ref_from_prov():
+    """出处里只有原始点选事件号（evt_…）：写进 human_ref，写入闸到事件库核；只提一句链接（没说点选）的不写 artifact。"""
+    base = {"_vol": "23", "u": 3, "char": "己", "_cf_level": "human", "_cf_src": "KX/requery-1224", "_bt_a": "1:1:1", "_cf_batch": "H-t"}
+    rows = L.cell_event_rows([{**base, "prov": "evt_R-kx-requery-1224"}, {**base, "u": 4, "prov": "对照页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
+    assert rows[0]["payload"]["human_ref"] == "evt_R-kx-requery-1224"
+    assert "artifact" not in rows[1]["payload"]

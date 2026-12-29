@@ -62,7 +62,16 @@ def nochar_blocks_ai(pr: dict | None, v: dict) -> bool:
     return bool(pr) and v.get("_level") == "ai" and str(pr.get("v") or "") in NOCHAR_KINDS
 FAST_CHOICES = ("char", "cut", "jiazhu", "main")   # 切分档（截断／夹注当正文／正文当夹注）带了字的也落字（用户 12-05）
 from .card_state import _vnorm, _cell_norm, open_cards, _d1, q, chunks, ws_of  # noqa: E402,F401  下沉到 card_state，这里保留旧名
-GUJI = [os.environ.get("GUJI_BIN", "guji")]
+def _guji_bin() -> str:
+    """GUJI_BIN > 当前 python 同目录的 guji > PATH 里的 guji。夜跑在 systemd 里 PATH 没有 venv/bin 时，裸 guji 找不到＝归一表读不到（12-28 夜跑落地缺口每格重建骨架、超时 2400s 的一个可能原因）。"""
+    e = os.environ.get("GUJI_BIN")
+    if e:
+        return e
+    sib = Path(sys.executable).parent / "guji"
+    return str(sib) if sib.exists() else "guji"
+
+
+GUJI = [_guji_bin()]
 
 
 def card_blocks_ai(card: dict | None, ai_iso: str | None) -> str | None:
@@ -363,7 +372,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     if names is None:
         names = book_names(db, ws)
     # 12-12 起读 text_decision（老 events 的 confirm 已回填）；k 取原事件的格号（_ev.target.key，没补零），没有（网站新写）才用 cell_key
-    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts, COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
+    sel = ("SELECT id, u, ts, book, COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, value AS shape, kind AS v, level, submitted_by AS by_, confirmed, confirmed_by, batch, consumed_ver, json_extract(extra, '$._ev.target.anchor.source_rev') AS src_rev, COALESCE(json_extract(extra, '$._ev.p.vote_ts'), json_extract(extra, '$.vote_ts')) AS vts, COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
            f"FROM text_decision WHERE ws = ? AND {OWNER_COND if only_owner else HUMAN_COND}")
     if us is None:
         batches = [(f"{sel} AND u IS NOT NULL", [ws])]
@@ -371,7 +380,7 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
         batches = [(f"{sel} AND u IN ({','.join('?' * len(ch))})", [ws, *ch]) for ch in chunks(sorted(us))]
     out: dict[tuple, dict] = {}
     from .account_registry import batch_holds
-    held = batch_holds("human_batch_hold", ws)         # 登记表机制 human_batch_hold：暂缓批（全唐文 user-authorized/AGY 647 行）不当人裁取字；事件不动，书文现字另由 char_freeze 冻结
+    held = batch_holds("human_batch_hold", ws)         # 登记表机制 human_batch_hold：暂缓的批（如全唐文 user-authorized/AGY 647 行）不当人裁取字，事件本身不动、带到期日
     for sql, params in batches:
         for r in q(db, sql, params):
             if held and r.get("batch") in held:
@@ -498,7 +507,7 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
             drop("anon:线名非人裁", r)
             continue
         key = str(r.get("k") or "")
-        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "_level": r.get("level"), "_basis": r.get("basis") or "", "_selfrev": bool(r.get("_selfrev")),
+        out.append({"item": r["id"], "vol": r["book"], "a": key.split(":", 1)[-1], "u": int(r["u"]), "char": r["shape"], "page_sha": r.get("page_sha"), "pj": r.get("pj"), "_level": r.get("level"), "_basis": r.get("basis") or "", "_selfrev": bool(r.get("_selfrev")),
                     "choice": "char", "_from_event": True, "_no_event": True, "_by": by,
                     "ts": int(dt.datetime.fromisoformat(r["ts"].replace("Z", "+00:00")).astimezone(dt.timezone.utc).timestamp() * 1000)})
     return out
@@ -508,7 +517,7 @@ SRC_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.:-]+)?$")        # 线名／
 
 
 def _read_cells(path) -> list[dict] | None:
-    """点名表：册、u、字、格号（可空）、出处、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
+    """点名表：册、u、字、格号（可空）、出处、**human_ref（可选，cmsg_ 消息号或 GUJI- 票，人裁级凭据）**、**级别（ai／human／reader）**、**来源（线名／用途）**、批（可空）。
     级别与来源必填：落字同时写带 u 的事件（level 照实记，AI 判的只能记 ai，不因走这条命令变人裁）；level=human 须有出处（用户原话／evt／卡号）。
     reader＝读者级（非用户本人的网站读者／匿名票，书线看图核过）：也须有出处，且只在书文现字已等于票字时补一条读者级事件，不改书文（12-24，匿名老票 25 格）。"""
     if not path:
@@ -526,8 +535,15 @@ def _read_cells(path) -> list[dict] | None:
                 raise SystemExit(f"点名表第 {n} 行：「来源」必填，写线名／用途，ASCII（如 GM2/fill-gap），不许是会员号／匿名号，现为 {src!r}")
             if lv in ("human", "reader") and not prov:
                 raise SystemExit(f"点名表第 {n} 行：级别={lv} 必须写「出处」（用户原话的时间与位置／evt_／卡号／看图结论文件）")
-            out.append({"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
-                        "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None})
+            href = (r.get("human_ref") or "").strip() or None          # 可选列 human_ref：用户原话消息号 cmsg_… 或 Jira 票 GUJI-n（人裁级的写入凭据，写入闸 human_origin 只认它）
+            if href and not re.match(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+|evt_[0-9A-Za-z_-]{6,})$", href):
+                raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n）、原始点选事件号（evt_…），现为 {href!r}")
+            ent = {"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
+                   "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href}
+            ps = (r.get("page_sha") or r.get("页状态戳") or "").strip()        # 可选列：判字时那页的状态戳（账里该页现行行的 cells_sha）；有就按「有戳比」核页状态，不再按时间比（GM3 12-28，三国志 65 格）
+            if ps:
+                ent["page_sha"] = ps
+            out.append(ent)
     return out
 
 
@@ -565,6 +581,19 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
         batch = v.get("_cf_batch")
         p = {"v": "confirm", "shape": v["char"], "level": v["_cf_level"], "channel": "cell_file", "by": v["_cf_src"],
              "source": "点名落字（land-web --cell-file）" + (f"；出处 {v['prov']}" if v.get("prov") else ""), "note": v.get("prov") or ""}
+        if v["_cf_level"] in ("human", "reader"):       # 人裁级点名落字带出处结构字段 human_ref（decisions_client.human_origin_problem 只认它；只验格式）：名单行自带，或从出处文字里取消息号／Jira 票
+            import re as _re
+            _m = _re.search(r"cmsg_[0-9A-Za-z]{10,}|GUJI-\d+", str(v.get("human_ref") or "") or str(v.get("prov") or ""))
+            if not _m:
+                _m = _re.search(r"evt_[0-9A-Za-z_-]{6,}", str(v.get("human_ref") or "") or str(v.get("prov") or ""))   # 原始点选事件号／批号：写入闸到事件库核本人点过这格
+            if _m:
+                p["human_ref"] = _m.group(0)
+            _c = _re.search(r"cg_[0-9A-Za-z_]{6,}", str(v.get("prov") or ""))
+            if _c and not _m:
+                p["cluster"] = _c.group(0)              # 整簇点选的簇 id（点选记录键，写入闸 human_origin 认非空 cluster）
+            _a = _re.search(r"https://claude\.ai/artifact/[0-9A-Za-z_-]+", str(v.get("prov") or ""))
+            if _a and not _m and not _c and "点选" in str(v.get("prov") or ""):   # 只提一句对照页链接的不算点选
+                p["artifact"] = _a.group(0)             # 点选页链接（点选记录键 artifact，写入闸 human_origin 认链接；QTW 12-28，CV0 要求点选页回收自动带凭据）
         if v["_cf_level"] == "ai":
             p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
         from . import prov as _prov
@@ -701,7 +730,9 @@ def ruling_ts(pr: dict | None) -> str:
 def same_ruling(prior: dict, v: dict) -> bool:
     """库里人裁与这张票裁的是同一回事：给字的比字（shape），不给字的比 v。"""
     if v.get("choice") in NOCHAR_CHOICES:
-        return prior.get("v") == vote_payload(v).get("v") and not prior.get("shape")
+        # 网站「认不出」(unrec) 的写入载荷是 figure，但读者票行原样存的是 kind=unrec：两边按 figure 比，否则这张票自己的行被当成「不同的已有人裁」让位，永远落不下去（脉经 2 册 u3927，MJ 12-28）
+        _n = lambda k: "figure" if k == "unrec" else k  # noqa: E731
+        return _n(prior.get("v")) == _n(vote_payload(v).get("v")) and not prior.get("shape")
     if v.get("no_glyph_lib") is True and not prior.get("no_glyph_lib"):    # 新票勾了「磨损、污渍」，已有人裁没标：不算同一回事，要补写
         return False
     if (v.get("approx") is True) != bool(prior.get("approx")):               # 「异体字形」勾选与已有人裁不一致：勾了补写，去掉勾选＝撤标记（12-25）
@@ -1075,8 +1106,18 @@ def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}
     _guji(["db", "pull", "--force", "-w", str(ws_dir), "--only", "books/", *sorted(have)])   # 骨架只读，--force：状态每趟重置     # 码位表（校验字跟改按归一比）
     # 12-28：记下「中心库登记了哪些码位表」，之后 charnorm.required_norm 对不上就停（原先读不到＝悄悄逐字面比）
-    from .charnorm import NORM_MARKER
-    (data / NORM_MARKER).write_text(json.dumps({"expected": sorted(p for p in have if p.endswith("codepoints.yaml") or p.endswith("book_defaults.yaml"))}), encoding="utf-8")
+    from .charnorm import NORM_MARKER, group_ref_of
+    expected = sorted(p for p in have if p.endswith("codepoints.yaml") or p.endswith("book_defaults.yaml"))
+    bd = data / "config" / "book_defaults.yaml"
+    gref = group_ref_of(bd.read_text(encoding="utf-8")) if bd.is_file() else None
+    if gref:    # 配置组的码位表（优先级最低一层，cv 读；12-28 起 charnorm 也读）：把组版本文件放进骨架，并列入「该有」
+        rows = q(db, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", [f"group-{gref[0]}", f"config/group/v{gref[1]}.yaml"])
+        if rows:
+            gp = data / "config" / "group" / f"v{gref[1]}.yaml"
+            gp.parent.mkdir(parents=True, exist_ok=True)
+            gp.write_text(rows[0]["raw"], encoding="utf-8")
+            expected.append(f"config/group/v{gref[1]}.yaml")
+    (data / NORM_MARKER).write_text(json.dumps({"expected": sorted(expected)}), encoding="utf-8")
     return data
 
 
@@ -1438,7 +1479,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
-                         "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"),
+                         "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"), "page_sha": c.get("page_sha"),
                          "_cf_batch": c.get("batch") or f"cf-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{dt.datetime.now(dt.timezone.utc):%Y%m%d}"} for c in cell_votes]
     elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
@@ -1806,7 +1847,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _lvl == "ai" and not _ai_ok:
                     _why2 = "AI 级排后（本册没有「已按页核过」，见 已按页核过册.tsv）"
                 else:
-                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b), bt_u=cell.get("u"))
+                    _why2, _det2 = _land_stop.frame_check(v, led_lines_all.get(vol), text_char=cell.get("c"), same=lambda _a, _b: same(vol, _a, _b), bt_u=cell.get("u"), bt_char_of=lambda _u, _ui=ui: (_ui.get(int(_u)) or {}).get("c"))
                 _ai_hold = _lvl == "ai" and not _ai_ok
                 _samech = (v.get("choice") not in NOCHAR_CHOICES and v.get("choice") != "figure" and bool(cell.get("c")) and cell.get("c") not in "□〓▣○"
                            and bool(v.get("char")) and same(vol, cell["c"], v["char"]))        # 书文现字已是票字（码位归一后同字）：已落，框不符也不是「被压的票」，另列

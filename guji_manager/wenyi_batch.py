@@ -41,6 +41,7 @@ def _prompt(n: int) -> str:
             '只输出 JSON 数组，每项 {"idx":编号,"char":"候选字|無字","conf":"high|mid|low","both":0或1,"isname":0或1,"why":"…"}，不要别的文字。\n\n')
 
 
+
 import re as _re
 
 #: 发给判字方的文本里不许出现的字段名／标签（只查提示词和每条的「编号、候选」，不查书文上下文 L／R——书文里正常出现的词不误伤）
@@ -564,6 +565,14 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             except Exception:  # noqa: BLE001
                 _gn[vol] = None
         return _gn[vol]
+    from . import wenyi_reason_check as _wrc
+    for _nm, _O in (("A", A), ("B", B)):       # 12-28 GM3（GM4【1679】）：理由雷同＝模板批量生成，整批停
+        _bp = _wrc.batch_problem([_O[k].get("why", "") for k in range(len(L))])
+        if _bp:
+            print(f"✗ {_nm} 路原始输出整批停：{_bp}。请该路子会话逐条读上下文重判", file=sys.stderr); return 2
+        _sp = _wrc.skeleton_problem([_wrc.skeleton(_O[k].get("why", ""), L[k].get("cand", ""), "") for k in range(len(L))])
+        if _sp:
+            print(f"✗ {_nm} 路原始输出整批停：{_sp}。请该路子会话逐条读上下文重判", file=sys.stderr); return 2
     for k, c in enumerate(L):
         x, y = A[k], B[k]
         same = (x["char"] == y["char"] and x["conf"] == y["conf"] == "high" and not (x["both"] or y["both"] or x["isname"] or y["isname"])
@@ -587,6 +596,14 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             ctx_unchecked += 1
         if same and not hold:      # 12-28 GM3：异体写法不走文意（FORM_FIRST_PAIRS／登记 class=same）；gate 与 finish 共用 near_pairs.form_variant_block
             hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur"), c.get("machine")), same_pairs=_same_pairs, norm=_gate_norm(c.get("vol")), ws=_ws)
+        if same and not hold:      # 12-28 GM3：两路理由的引文都要能在本格上下文里找到（只拦不放）
+            for _nm, _q in (("A", x), ("B", y)):
+                _qp = _wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                if _qp:
+                    hold = f"理由核：{_nm} 路{_qp}"
+                    break
+        if same and not hold and (_fq := _wrc.fanqie_problem(c.get("R") or "")):      # 12-28 GM3：音注反切位置的混用字不放
+            hold = _fq
         if hold:
             same = False
         rows.append(dict(k=k, vol=c["vol"], cell=cell, u=c["u"], machine=c.get("machine"), ref=c.get("ref"), ai=x["char"], cand=c.get("cand", ""), same=same, a=x, b=y,
@@ -597,7 +614,13 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
                          ref_src=c.get("ref_src") or "unknown", book_id=c.get("book_id") or "", cur=c.get("cur") or "",
                          from_ev=c.get("from_ev") or "",
                          **({"align_unchecked": c["nbr_missing"]} if c.get("nbr_missing") else {})))
+    for _r, _c in zip(rows, L):      # 引文只碰一边上下文的路记旗（不拦：真批约 15% 的格只引一边，拦了会误伤）
+        _sd = [f"{_n}路{_p}" for _n, _q in (("A", _r["a"]), ("B", _r["b"])) if (_p := _wrc.sides_problem(_q.get("why", ""), _c.get("L") or "", _c.get("R") or "", _c.get("cand", ""), _r["ai"]))]
+        if _sd:
+            _r["reason_side"] = "；".join(_sd)
+    _msg = _wrc.write_sample(d, rows, d.name, writer=os.environ.get("GUJI_ACTOR", ""))      # 先写抽样表和 sha 进 rows，再落 gate.json
     (d / "gate.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    print(_msg)
     ok = [r for r in rows if r["same"]]
     if unchecked:
         print(f"⚠ 未核邻格 {unchecked} 格（邻格闸已开但这些格没有邻格整理本字：prep 没带 --products 或格不在整理本读序里），没核不等于没问题")
@@ -737,6 +760,11 @@ def finish(a) -> int:
     print(f"gate.json {len(rows)} 格，放行 {len(rel)}，留审 {len(rows) - len(rel)}；批 {a.batch}；{'真写' if a.apply else '演练（加 --apply 才写）'}")
     if a.workspace:
         os.environ["GUJI_WORKSPACE"] = str(Path(a.workspace).resolve())
+    if a.apply:
+        from .wenyi_reason_check import review_problem
+        _rp = review_problem(d)
+        if _rp:
+            raise SystemExit("✗ finish --apply：" + _rp)
     from ._cv import EventLog, EventTarget, feedback_root, make_event
     from .feedback.majority import STEP
     from .feedback.web_votes import latest_human

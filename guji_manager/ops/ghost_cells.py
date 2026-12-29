@@ -17,14 +17,14 @@ _BLANK = ("", "□", "〓")
 
 
 def _pages(products, vol):
-    d = Path(products) / vol / "char_decide"
-    for f in sorted(d.glob("p*.json")) if d.is_dir() else ():
+    from ..products_io import decide_pages
+    for f in decide_pages(products, vol):      # 新旧目录名都认（GUJI-903）
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         cols: dict[int, list[tuple[int, str, str]]] = {}
-        for c in (raw.get("char_decide") or raw).get("columns") or []:
+        for c in (__import__("guji_manager.products_io", fromlist=["layer"]).layer(raw) or {}).get("columns") or []:
             for ch in c.get("chars") or []:
                 p = str(ch.get("id") or "").split(":")
                 if len(p) >= 4 and p[2].lstrip("-").isdigit():

@@ -1,0 +1,4 @@
+{
+ "_doc": "level=human 非本人账号写入的出处核（decisions_client.human_origin_problem）：enforce_from 起没有 extra.human_ref／点选记录一律拒写（之前只拦自称用户授权的，其余告警）。GM4 1831：01-04，前提是各通道已补；当天未清零先报总管，延期只能新发版改本日期。",
+ "enforce_from": "2027-01-04"
+}

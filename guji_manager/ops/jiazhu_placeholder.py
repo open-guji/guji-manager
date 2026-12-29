@@ -16,7 +16,7 @@ from pathlib import Path
 def scan_vol(char_json: str | Path, pack_vol_dir: str | Path):
     """返回 (lacuna总数, [(页, 列, 行, 包字, admit)...])；没有 char_decide 的页记入第三个返回值（页号列表）。"""
     d = json.load(open(char_json, encoding="utf-8"))
-    pd = Path(pack_vol_dir) / "char_decide"
+    from ..products_io import decide_page_dir, layer as _layer
     total, hits, nopack = 0, [], []
     for p in d["pages"]:
         pg = p["page"]
@@ -24,12 +24,12 @@ def scan_vol(char_json: str | Path, pack_vol_dir: str | Path):
         if not lacs:
             continue
         total += len(lacs)
-        f = pd / f"p{pg:04d}.json"
+        f = decide_page_dir(pack_vol_dir, None, f"p{pg:04d}") / f"p{pg:04d}.json"
         if not f.exists():
             nopack.append(pg)
             continue
         cells = {}
-        for c in (json.load(open(f, encoding="utf-8")).get("char_decide") or {}).get("columns") or []:
+        for c in (_layer(json.load(open(f, encoding="utf-8"))) or {}).get("columns") or []:
             for x in c.get("chars") or []:
                 cells[x["id"].split(":", 2)[2]] = x
         for col, x in lacs:
@@ -57,7 +57,8 @@ def main(argv=None):
         out.write("册\t页\t列\t书文行\t包行\t包字\t包放行\tu\n")
     for f in sorted(Path(a.book_root).glob("*.char.json")):
         vol = f.name.split(".")[0]
-        if not (Path(a.products) / vol / "char_decide").exists():
+        from ..products_io import decide_pages
+        if not decide_pages(a.products, vol):
             print(f"{vol}：无包产物，跳过")
             continue
         total, hits, nopack = scan_vol(f, Path(a.products) / vol)

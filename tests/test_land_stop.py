@@ -43,7 +43,7 @@ def test_missing_or_bad_file_blocks_all_registered_books(lists, monkeypatch):
     for ws in (HS, HHS, SGZ, MJ):
         assert "一律不落" in LS.check(ws, "9", 1, 1)
     assert "不许当空名单" in LS.check(QTW, "9", 1, 1)      # 12-25 CV0：名单读不出／格式坏，登记过的书都停（原先只停四本）
-    assert LS.check("not-registered-ws", "9", 1, 1) is None
+    assert "停落名单读不出" in LS.check("not-registered-ws", "9", 1, 1)      # 12-28：读不出名单就不知道没登记的书在不在名单里，也停
     pf.unlink()
     LS._cache.clear()
     assert "缺失" in LS.check(MJ, "1", 1, 1)
@@ -325,7 +325,7 @@ def test_auto_mode_fetch_failure_refuses_all_registered_books(lists, monkeypatch
         assert why and "取不到" in why and "不许当空名单" in why or "一律不落" in why
         keep, held = LS.filter_cells(ws, "1", {"5:1:1": "x"}, {"5:1:1": 7})
         assert not keep and held
-    assert LS.check("not-a-registered-ws", "1", 5, 7) is None
+    assert "取不到" in LS.check("not-a-registered-ws", "1", 5, 7)     # 12-28：没登记的书也停
 
 
 
@@ -368,7 +368,7 @@ def test_guard_write_hit_unreachable_and_clear(lists, monkeypatch):
     LS._cache.clear()
     for ws in (HS, MJ):
         assert "取不到" in LS.guard_write(ws, "1", old, new)
-    assert LS.guard_write("not-registered", "1", old, new) is None
+    assert "取不到" in LS.guard_write("not-registered", "1", old, new)       # 12-28：没登记的书也停
 
 
 # ---- 看图确认放行表 ----
@@ -654,6 +654,57 @@ def test_off_values_do_not_release_outside_tests(monkeypatch):
         monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")
 
 
+def test_unregistered_book_in_list_is_still_stopped(lists, monkeypatch):
+    """12-28 宋书缺口：书没在书性质表登记、名单上却有行——不能因为换算不了书 id 就不查。整本停并报书名；其余登记过的书照常。"""
+    pf, _uf = lists
+    pf.write_text(pf.read_text(encoding="utf-8") + "某未登记书\tSONGSHU1\t3\t5\t框不符\n", encoding="utf-8")
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.known("SONGSHU1") and not LS.known("OTHER-BOOK")
+    why = LS.check("SONGSHU1", "9", 1, 1)
+    assert why and "某未登记书" in why and "book_traits" in why
+    cells = {"1:1:1": "甲"}
+    keep, held = LS.filter_cells("SONGSHU1", "9", cells, {})
+    assert not keep and held                                          # 收单／落字过滤也要拦
+    assert LS.guard_write("SONGSHU1", "9", {"pages": []}, {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]}]})
+    assert LS.check(HS, "1", 30, 5) is None                            # 别的书不受牵连
+    assert LS.filter_cells("OTHER-BOOK", "9", cells, {}) == (cells, {})
+
+
+def test_unregistered_book_in_registry_is_stopped_by_cell(tmp_path, monkeypatch):
+    """登记表里的行书 id 不在书性质表：按册＋页／u 拦那几格，不靠书单。"""
+    from guji_manager import account_registry as R
+    d = tmp_path
+    (d / "停落名单-页.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (d / "换图待核.tsv").write_text("书\tws\t册\t页\t原因\n", encoding="utf-8")
+    (d / "停落名单-u.tsv").write_text("书\tws\t册\t书文格\tu\t书文字\t账字\n", encoding="utf-8")
+    reg = d / "账校准登记表.tsv"
+    R.write([R.fill_ext(["某未登记书", "SONGSHU1", "3", "页", "5", "已知错位", "x", "c", "s", "2026-12-28", "t"])], reg)
+    monkeypatch.setattr(LS, "PAGES_F", d / "停落名单-页.tsv")
+    monkeypatch.setattr(LS, "US_F", d / "停落名单-u.tsv")
+    monkeypatch.setattr(LS, "HOLD_F", d / "换图待核.tsv")
+    monkeypatch.setattr(LS, "REG_F", reg)
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.known("SONGSHU1")
+    assert LS.check("SONGSHU1", "3", 5, None) and LS.check("SONGSHU1", "3", 6, None) is None
+
+
+def test_unreadable_list_stops_unregistered_books_too(lists, monkeypatch):
+    """12-28 总管口径：名单读不出时，没登记的书也停（读不出就不知道它在不在名单里），报错写明「停落名单读不出」；读得出时没登记的书照常放。"""
+    pf, _uf = lists
+    monkeypatch.setenv("GUJI_LAND_STOP", "list")
+    LS._cache.clear()
+    assert LS.check("UNREG-WS", "9", 1, 1) is None                    # 读得出：名单上没有它，放
+    pf.write_text("书\\tws\\t册\\t页\\t原因\\n汉书\\t988g89tszv\\t1\\n", encoding="utf-8")       # 列数不够＝读不出
+    LS._cache.clear()
+    why = LS.check("UNREG-WS", "9", 1, 1)
+    assert why and "停落名单读不出" in why
+    keep, held = LS.filter_cells("UNREG-WS", "9", {"1:1:1": "x"}, {})
+    assert not keep and held
+    assert LS.guard_write("UNREG-WS", "9", {"pages": []}, {"pages": [{"columns": [{"cells": [{"a": "1:1:1", "c": "甲", "u": 1}]}]}]})
+
+
 def test_frame_check_col_shift_after_insert_allowed_and_counterexamples():
     """补格后同列格号整体后移（u、框没变）放行；要同时：账行 promote／advance、书文现格 u＝票 u、列内 u 集合不变或只多新插入的 u。
     反例：框换了位置、书文那格 u 不对／读不出、列里少了 u（邻格串位）、账行是人手写的、page_sha 找不到。"""
@@ -735,7 +786,11 @@ def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
                "chars": {}}
         return [old, cur]
     v = {"u": 50, "a": "5:3:5", "page_sha": "OLD"}
-    assert LS.frame_check(v, _led(rows()), bt_u=50)[0] is None                                   # 窄放行
+    blank = lambda _u: "□"
+    assert LS.frame_check(v, _led(rows()), bt_u=50, bt_char_of=blank)[0] is None                 # 窄放行
+    # 书文也要核（MJ 12-28）：账行是 □、书文被并掉的格已有真字，不放；没给书文现字也不放
+    assert "书文" in LS.frame_check(v, _led(rows()), bt_u=50, bt_char_of=lambda u: "國" if u == 10619 else "□")[0]
+    assert "书文" in LS.frame_check(v, _led(rows()), bt_u=50)[0]
     assert "不见了" in LS.frame_check(v, _led(rows({"1:5:3:33": "甲"})), bt_u=50)[0]            # 被并掉的格有字：拦
     assert "不见了" in LS.frame_check(v, _led(rows(cur_box=B(300, 20))), bt_u=50)[0]            # 并后框没罩住原框：找不到并进哪格，拦
     v2 = {"u": 60, "a": "5:3:40", "page_sha": "OLD"}
@@ -744,4 +799,4 @@ def test_frame_check_col_shift_narrow_release_for_merge_into_neighbour():
     near = _led(rows())
     near[0]["map"]["1:5:3:35"] = 88; near[0]["boxes"]["1:5:3:35"] = B(251, 20)               # 票格紧挨并格处（34 的下一格 35）
     near[1]["map"]["1:5:3:34"] = 88; near[1]["boxes"]["1:5:3:34"] = B(251, 20)
-    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88)[0]
+    assert "紧挨" in LS.frame_check({"u": 88, "a": "5:3:35", "page_sha": "OLD"}, near, bt_u=88, bt_char_of=blank)[0]

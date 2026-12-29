@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -58,10 +59,11 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
     from guji_manager.review.pending_reason import specs
     fn, src = lib_count_fn(ws, text_id)
     if src is None:     # 没有字形库：反推会把字类格标成 stage_missing、ref_ocr_diff 等也可能标偏（真库下第一命中是 lib_sparse_dissent，CV4 12-24）
-        if os.environ.get("GUJI_V01_ALLOW_NO_GLYPHDB") != "1":
+        from guji_manager import waive as _waive
+        if not _waive.on("v01_allow_no_glyphdb"):
             raise SystemExit(f"✗ {book}：没有字形库（exemplars.jsonl／{ws / 'output/glyph.db'}），待审原因不可靠，不写。"
-                             "先 `guji db pull -w <工作区>` 带上字形库；确无字形库才设 GUJI_V01_ALLOW_NO_GLYPHDB=1（报表标「原因不可靠」）。")
-        print(f"⚠ {book}：缺字形库，待审原因不可靠（GUJI_V01_ALLOW_NO_GLYPHDB=1）", file=sys.stderr)
+                             "先 `guji db pull -w <工作区>` 带上字形库；确无字形库才加 --waive v01_allow_no_glyphdb=<理由> --ticket <号>（报表标「原因不可靠」）。")
+        print(f"⚠ {book}：缺字形库，待审原因不可靠（已放行 v01_allow_no_glyphdb）", file=sys.stderr)
     if fn is not None:
         RS.lib_counts = lambda _p: fn
     sp = specs()
@@ -167,6 +169,27 @@ def align_relief(products: Path, book: str, rows: list) -> int:
     return n
 
 
+def _u_map_skip_stacked(book: str, cells: Iterable[str]) -> dict[str, int]:
+    """同 `u_stamp.u_map`，但叠格在账里拆成 `.1`/`.2`（如康熙圆圈笔画数 `05:22:3:8` → `05:22:3:8.1`、`.2`）时，
+    跳过裸格号（不误抛 UidMissing，也不借用 .1 的 u）。其余缺号照旧抛 `UidMissing`。"""
+    from guji_manager.u_stamp import _cell_ref, _ledger, u_map
+    led = _ledger(book)
+    cur = led.current() if led is not None and led.exists else None
+    if cur is None:
+        return u_map(book, cells)
+    keep, skipped = [], 0
+    for c in cells:
+        bare = str(c).split(":", 1)[1] if str(c).count(":") == 3 else str(c)
+        full = f"{book}:{bare}"
+        if full not in cur and f"{full}.1" in cur:
+            skipped += 1
+            continue
+        keep.append(c)
+    if skipped:
+        print(f"ℹ {book}：{skipped} 个叠格在身份账里已拆成 .1/.2，跳过裸格号查 u", file=sys.stderr)
+    return u_map(book, keep, ref=_cell_ref())
+
+
 def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> dict:
     """首次导出 v0.1 时认中心库待审（GM2 12-24，总管令）：格上有开着的待审卡、又没有本人裁定的，一律出 □。
 
@@ -178,18 +201,18 @@ def blank_open_pending(products: Path, book: str, text_id: str, out: Path) -> di
     import glob
     from guji_manager.decisions_client import DecisionsClient
     from guji_manager.pending_stats import load_items
-    from guji_manager.u_stamp import u_map
     cards = load_items(text_id, text_id, {int(book)}, settled=True).get(f"{int(book):03d}", {}).get("cells", [])
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     cells: dict[str, tuple[str, dict, dict]] = {}          # 格号(不带册) → (文件, 整份 json, 格)
     docs: dict[str, dict] = {}
     for fp in files:
         d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
-        for col in d["char_decide"]["columns"]:
+        for col in _layer(d)["columns"]:
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
-    ids = u_map(book, list(cells))
+    ids = _u_map_skip_stacked(book, list(cells))
     human_u, human_key = set(), set()
     dc = DecisionsClient()
     for level in ("human", "reader"):
@@ -362,17 +385,17 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
     挂待审卡由调用方另做；书文是 □／空的格照旧出 □ 挂待审（GM2 12-26，CV0 补依据到期核查）。"""
     import glob
     from guji_manager.basis_class import valid_class
-    from guji_manager.u_stamp import u_map
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     cells: dict[str, tuple[str, dict, dict]] = {}
     docs: dict[str, dict] = {}
     for fp in files:
         d = docs[fp] = json.loads(Path(fp).read_text(encoding="utf-8"))
-        for col in d["char_decide"]["columns"]:
+        for col in _layer(d)["columns"]:
             for x in col["chars"]:
                 bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
                 cells[bare] = (fp, d, x)
-    ids = umap if umap is not None else u_map(book, list(cells))
+    ids = umap if umap is not None else _u_map_skip_stacked(book, list(cells))
     key_of = {int(u): k for k, u in ids.items() if u is not None}
 
     def pull(level):
@@ -411,9 +434,44 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
         hit.append((key, u, x["char"], r.get("batch") or "", r.get("id") or ""))
         x["admit"] = False
         x["pending_reason"] = "ai_unbacked"
-    for fp in {cells[k[0]][0] for k in hit}:
+    # AI不落格.tsv（书线／GM4 登记的「AI 字不落」格，按格号或第 5 列 u，人裁照落）：首发也照这张表出 □ 挂待审，不能只管换包和收单（GM2 12-27，汉书 20 册 207 格重判前先挡）
+    from guji_manager import ai_hold as _H
+    nl_k, nl_u = _H.ai_no_land_cells(text_id, str(book)), _H.ai_no_land_us(text_id, str(book))
+    _nou = _H.ai_no_land_missing_u(text_id, str(book))
+    if _nou:        # 首发：名单里本册还有没填 u 的行就拦下点名（首发后格才有 u；只按格号挡，换包后格号一变就静默失效；GM4 12-28）
+        _lines = [f"{k}（u={ids.get(k)}）{why}" for k, why in _nou[:20]]
+        raise SystemExit(f"✗ {book}：AI不落格.tsv 里本册 {len(_nou)} 行没有第 5 列 u，首发前要补上（格号→u 取下面括号里的现行 u，填进该行第 5 列）：\n  " + "\n  ".join(_lines))
+    _bad = []       # 带 u 的行核现行包：u 不在包里，或格号在包里却是别的 u → 点名拦下（u 来自待审卡，不来自书文；GM4 12-28）
+    _have_u = {int(v) for v in ids.values() if v is not None}
+    for _k, _u in _H.ai_no_land_rows(text_id, str(book)):
+        if _u not in _have_u:
+            _bad.append(f"{_k} u={_u}：这个 u 不在现行包里")
+        elif _k not in ("-", "") and _k in cells and ids.get(_k) is not None and int(ids[_k]) != _u:
+            _bad.append(f"{_k} u={_u}：现行包该格号的 u 是 {ids[_k]}，不是 {_u}")
+        elif _k not in ("-", "") and _k not in cells:
+            _bad.append(f"{_k} u={_u}：这个格号不在现行包里（u 在，格号可能写错）")
+    if _bad:
+        raise SystemExit(f"✗ {book}：AI不落格.tsv 里本册 {len(_bad)} 行的 u／格号和现行包对不上，首发前改对：\n  " + "\n  ".join(_bad[:20]))
+    nl_hit = []
+    for key, (fp, d, x) in cells.items():
+        u = ids.get(key)
+        if u is None or int(u) in human_u or not (key in nl_k or int(u) in nl_u):
+            continue
+        if not x.get("admit") or not _has_real_char(x.get("char")) or any(h[0] == key for h in hit):
+            continue
+        if keep_text is not None and _has_real_char(keep_text.get(key)):
+            continue
+        nl_hit.append((key, int(u), x["char"]))
+        x["admit"] = False
+        x["pending_reason"] = "ai_no_land"
+    for fp in {cells[k[0]][0] for k in hit} | {cells[k[0]][0] for k in nl_hit}:
         Path(fp).write_text(json.dumps(docs[fp], ensure_ascii=False), encoding="utf-8")
     out.mkdir(parents=True, exist_ok=True)
+    if nl_hit:
+        with (out / "blank_ai_no_land.tsv").open("w", encoding="utf-8") as fh:
+            fh.write("格号\tu\t包字\n")
+            for row in nl_hit:
+                fh.write("\t".join(str(v) for v in row) + "\n")
     with (out / "blank_unbacked_ai.tsv").open("w", encoding="utf-8") as fh:
         fh.write("格号\tu\t包字(AI字)\t批\t事件\n")
         for row in hit:
@@ -423,7 +481,53 @@ def blank_unbacked_ai(products: Path, book: str, text_id: str, out: Path, rows_a
             fh.write("格号\tu\t包字(AI字)\t批\t事件\t书文现字\t处理\n")
             for row in kept_text:
                 fh.write("\t".join(str(v) for v in row) + "\t保现字，待挂待审卡\n")
-    return {"ai_cells": len(latest), "blanked": len(hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
+    return {"ai_cells": len(latest), "blanked": len(hit), "ai_no_land": len(nl_hit), "backed_kept": kept, **({"kept_text": len(kept_text)} if keep_text is not None else {})}
+
+
+def human_gap(pack_char_by_u: dict, rows) -> list[tuple]:
+    """首发前对照（协调者 12-28，GM2）：每个 u 取本人／读者最新一票的带字裁定（kind=confirm 且有 value；认不出等不算），
+    和包里这个 u 的字比：不同（含包里 u 的格已是 □）列出来 (u, 裁定字, 包字)。包里没有这个 u 的不报（册里没这格）。
+    首发导出的字取自定字包（cv 在出包时带入当时的人裁），人裁晚于出包时间就不在包里——这里补上「首发前自动对一遍」。"""
+    import unicodedata
+    last: dict[int, tuple] = {}
+    for r in rows:
+        if r.get("u") is None or r.get("kind", "confirm") != "confirm" or not r.get("value") or r.get("level") not in ("human", "reader"):
+            continue
+        u, ts = int(r["u"]), str(r.get("ts") or "")
+        if u not in last or ts > last[u][0]:
+            last[u] = (ts, str(r["value"]))
+    nf = lambda x: unicodedata.normalize("NFC", str(x or ""))      # noqa: E731
+    return [(u, v, pack_char_by_u[u]) for u, (_, v) in sorted(last.items()) if u in pack_char_by_u and nf(pack_char_by_u[u]) != nf(v)]
+
+
+def human_not_in_pack(products: Path, book: str, text_id: str, out: Path, rows_human=None) -> list[tuple]:
+    """读定字包里每格的 u 和字，和中心库本人／读者最新裁定对（``human_gap``）；写 ``human_not_in_pack.tsv``。读不到中心库抛错（不当没有）。"""
+    from guji_manager.products_io import decide_pages, layer as _layer
+    cells: dict[str, str] = {}
+    for fp in decide_pages(products, book):
+        d = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for col in _layer(d)["columns"]:
+            for x in col["chars"]:
+                bare = str(x["id"]).split(":", 1)[1] if str(x["id"]).startswith(f"{book}:") else str(x["id"])
+                cells[bare] = x.get("char") if x.get("admit") is not False else "□"
+    um = _u_map_skip_stacked(book, list(cells))
+    by_u = {int(u): cells[k] for k, u in um.items() if k in cells}
+    if rows_human is None:
+        from guji_manager.decisions_client import DecisionsClient
+        dc, rows_human = DecisionsClient(), []
+        names = ({str(book), str(int(book)), str(int(book)).zfill(2), str(int(book)).zfill(3)} if str(book).isdigit() else {str(book)})
+        for lv in ("human", "reader"):
+            for b in names:
+                cur = 0
+                while True:
+                    rs, cur, more = dc.rows_page(text_id, since_seq=cur, level=lv, book=b)
+                    rows_human += rs
+                    if not more:
+                        break
+    gap = human_gap(by_u, rows_human)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "human_not_in_pack.tsv").write_text("u\t裁定字\t包里的字\n" + "".join("\t".join(map(str, g)) + "\n" for g in gap), encoding="utf-8")
+    return gap
 
 
 def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path, keep_text: dict | None = None) -> dict:
@@ -432,12 +536,13 @@ def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path
     防止首次落字绕过 `swap.booktext.hold_unaccepted_pair_clf` 直接写入书文。"""
     import glob
     from guji_manager.pair_clf_gate import unaccepted as unaccepted_pair_clf
-    files = sorted(glob.glob(str(products / book / "char_decide" / "p*.json")))
+    from guji_manager.products_io import decide_pages, layer as _layer
+    files = [str(f) for f in decide_pages(products, book)]       # 新旧目录名都认
     hit: list[tuple[str, str, str]] = []
     for fp in files:
         d = json.loads(Path(fp).read_text(encoding="utf-8"))
         changed = False
-        for col in (d.get("char_decide") or {}).get("columns") or []:
+        for col in (_layer(d) or {}).get("columns") or []:
             for x in col.get("chars") or []:
                 if not x.get("admit") or not unaccepted_pair_clf(x, text_id):
                     continue
@@ -658,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--republish-keep-text", action="store_true",
                     help="该册 book-text 已有这一章（发布过，或读不到 book-text）时才用：缺省直接拒绝（「没依据的 AI 字」会把已发布的实字出成 □、整章替换）；"
                          "带本开关则书文现字是实字的格不改包、只在 keep_text_unbacked_ai.tsv 里记『保现字待挂卡』，书文是 □ 的格照旧出 □")
+    ap.add_argument("--allow-human-gap", action="store_true", help="首发前对照发现本人／读者已裁定而包里没体现的格，也往下走（只在人定放行时用）")
     ap.add_argument("--blank-open-pending", action="store_true",
                     help="首次导出：中心库里开着待审卡、又没有本人裁定的格一律出 □（只用于没发布过的册；该册 book-text 已有这一章就拒；"
                          "报告 reports/<册>/_v01/blank_by_pending.tsv）。缺省关")
@@ -697,10 +803,17 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _keep = None
     _u = blank_unbacked_ai(products, book, text_id, out, keep_text=_keep)          # 必做，没有开关（CV0／GM3 12-25）
-    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}" + (f"；已发布实字保现字（不动包）{_u['kept_text']} 格，见 {out}/keep_text_unbacked_ai.tsv，请挂待审卡" if _u.get("kept_text") else ""))
+    print(f"没依据的 AI 字：AI 事件 {_u['ai_cells']} 格，包里放行的无 basis_class 的 {_u['blanked']} 格变 □ 挂待审（{out}/blank_unbacked_ai.tsv）；补过依据照放 {_u['backed_kept']}" + (f"；AI不落格.tsv 登记的 {_u['ai_no_land']} 格出 □（{out}/blank_ai_no_land.tsv）" if _u.get("ai_no_land") else "") + (f"；已发布实字保现字（不动包）{_u['kept_text']} 格，见 {out}/keep_text_unbacked_ai.tsv，请挂待审卡" if _u.get("kept_text") else ""))
     _pc = blank_unaccepted_pair_clf(products, book, text_id, out, keep_text=_keep)  # 必做，没有开关（CV4 12-25 P0-3 读口核查）
     if _pc["blanked"]:
         print(f"未验收 pair_clf：{_pc['blanked']} 格变 □ 挂待审（{out}/blank_unaccepted_pair_clf.tsv）")
+    if _st == "new":                                                                  # 首发前对照：有本人／读者裁定而包里没体现的格，列单拦下，书线落完再发
+        try:
+            _gap = human_not_in_pack(products, book, text_id, out)
+        except Exception as e:  # noqa: BLE001
+            sys.exit(f"✗ 首发前核人裁读不到（{type(e).__name__}: {str(e)[:100]}）：不首发（不能把没读到当没有）")
+        if _gap and not a.allow_human_gap:
+            sys.exit(f"✗ {book} 有 {len(_gap)} 格本人／读者已裁定、包里没体现（{out}/human_not_in_pack.tsv）：先落完人裁再首发；确要先发加 --allow-human-gap")
     g = gate(products, book, ws, text_id, out, label=a.label)
     s = g["summary"]
     print(f"待审 {s['n']} 格：{s['by_reason']}")
@@ -762,6 +875,13 @@ def main(argv: list[str] | None = None) -> int:
     if rc or not (export / f"{chapter}.char.json").exists():
         print(f"✗ 导出失败（退出 {rc}），不写 book-text")
         return rc or 1
+    from guji_manager.ops.blank_cards import launch_uncovered     # 首发后 □ 必有卡：导出里的 □ 都要在待审名单里（名单里的格 guji land 才开卡）
+    _unc = launch_uncovered(json.loads((export / f"{chapter}.char.json").read_text(encoding="utf-8")), [x["cell"] for x in g["rows"]])
+    if _unc:
+        (out / "blank_uncovered.tsv").write_text("格号\tu\t页\n" + "".join(f"{x['cell']}\t{x['u']}\t{x['page']}\n" for x in _unc), encoding="utf-8")
+        print(f"✗ 导出里有 {len(_unc)} 个 □ 不在待审名单里（首发后会是 □ 又没卡，清单 {out}/blank_uncovered.tsv）：{', '.join(x['cell'] for x in _unc[:8])}")
+        if not a.force:
+            return 2
     note = (f"粗校 v0.1：产物包 {a.label}（cv {man.get('cv_version') or '?'}），待审 {s['n']} 格（收口全留人审），"
             f"proofing: true")
     bt_add_chapter(bt, text_id, chapter, export, a.title, note, juan, layout)

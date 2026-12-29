@@ -107,3 +107,19 @@ def test_same_request_siblings_refused():
     assert set(got) == {"e1", "e2", "e3"} and "同一张单" in got["e3"]["why"]
     one = G.conflicts(new[:1] + new[2:], {"06": ex})          # 同单只有 1 条判重录：不连坐
     assert [b["id"] for b in one] == ["e1"]
+
+
+def _empty(id, u, key, kind, batch, mig=None):
+    r = row(id, u, key, "", batch, mig=mig)
+    r["kind"] = kind
+    return r
+
+
+def test_seg_defect_and_unrec_are_guarded_like_figure():
+    """GUJI-905：没有字的裁定（切坏、认不出、非字）按旧格号被重录，同样拒；同 u 的照用；不同结论不算同一票。"""
+    for kind in ("seg_defect", "unrec", "not_a_char", "figure", "damaged"):
+        exist = {"06": G.index_rows([_empty("evt_A_1", 1126, "06:10:3:19", kind, "A"), _empty("evt_A_1~q", 1126, "06:8:3:19", kind, "A~q", mig="06:10:3:19")])}
+        assert len(G.conflicts([_empty("evt_C_1", 1457, "06:10:3:19", kind, "C")], exist)) == 1, kind          # 旧号上别的 u：拒
+        assert not G.conflicts([_empty("evt_C_2", 1126, "06:8:3:19", kind, "C")], exist), kind                 # 同 u 照用
+    exist = {"06": G.index_rows([_empty("evt_A_1", 1126, "06:10:3:19", "seg_defect", "A")])}
+    assert not G.conflicts([_empty("evt_C_3", 1457, "06:10:3:19", "unrec", "C")], exist)                       # 结论不同不算同票

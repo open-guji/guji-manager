@@ -23,6 +23,7 @@ from . import waive as _waive
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -67,6 +68,192 @@ def check_no_fake_human(d: dict, caller_kind: str = "script") -> None:
         return
     raise ValueError(f"决定 id={d.get('id')!r} 的 source=human 但写入者是 {lv or caller_kind}（脚本／AI）：机器写的 text_decision 不能自称 human；"
                      f"人裁请带 level=human 由人确认后代落，机器的 source 写脚本名（如 land-web、claude-xxx）")
+
+
+_USER_NAME_RE = re.compile(r"^(anon:sheldon|sheldon(-[a-z])?)$", re.I)      # 库里本人的显示名（不分大小写）；会员号、匿名号从 owner_ids 读（名单不写进代码）。显示名是调用方自填的，只能当线索，见 human_origin_problem
+_HUMAN_REF = re.compile(r"^(cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
+_PICK_KEYS = ("selection", "cluster", "voters", "_vote", "prov", "gid", "request_id", "backfill_from", "artifact", "chat", "user_answer", "doc_id")
+_AUTH = re.compile(r"authori[sz]ed|(?:用户|用戶)[^。，,;；]{0,6}(?:授权|授權)|授权写|授權寫", re.I)          # 自称授权（「用戶明確授權」中间可以夹几个字）
+_CLAIMS = re.compile(r"authori[sz]ed|用户授权|用戶授權|授权写|授權寫|同意|聊天|见聊天|用户说", re.I)
+_PROV_STR = re.compile(r"^(cg_[0-9A-Za-z_]{6,}|cmsg_[0-9A-Za-z]{10,}|GUJI-\d+)$")
+_HUMAN_WARNED = [0]
+_OWNER_WARNED = [False]
+
+
+def _human_origin_cfg() -> dict:
+    try:
+        import json as _j
+        from pathlib import Path as _P
+        return _j.loads((_P(__file__).parent / "config" / "human_origin.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _owner_kind(who: str) -> str | None:
+    """"list"＝owner_ids 名单里的本人会员号／匿名号；"name"＝库里本人显示名（调用方自填，只当线索）；None＝非本人（别的 member:*／anon:*、读者票）。
+    名单读不到：只认显示名并在 stderr 说一次（从严）。真正的身份判断在 Worker（写入令牌），manager 这侧只查凭据字段，不自己认人。"""
+    try:
+        from . import owner_ids as _oi
+        if who in _oi.owner_bys() and not _USER_NAME_RE.match(who):
+            return "list"
+        if who.startswith("anon:") and len(who) >= 13 and any(a.startswith(who[5:].lower()) for a in _oi.anon_ids()):
+            return "list"                                         # 匿名号常写前 8 位
+    except Exception as e:  # noqa: BLE001
+        if not _OWNER_WARNED[0]:
+            _OWNER_WARNED[0] = True
+            import sys
+            print(f"⚠ 读不到本人名单（{type(e).__name__}），human 写入出处核只认显示名，其余按非本人从严", file=sys.stderr)
+    return "name" if _USER_NAME_RE.match(who) else None
+
+
+def _leaves(v):
+    if isinstance(v, dict):
+        for x in v.values():
+            yield from _leaves(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from _leaves(x)
+    elif v is not None and not isinstance(v, bool):
+        yield v
+
+
+_URL = re.compile(r"^https?://[^/\s]+\.[^/\s]+", re.I)
+_ID_ASCII = re.compile(r"^[\w:./#~-]{4,}$", re.A)                      # 纯 ASCII 的 id
+_ID_PREFIXED = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*:[\w.:/#~-]+$")   # 「英文前缀:…」，冒号后可以是汉字（web_pair:偽僞:…、shaoli:倪）
+
+
+def _pick_str_ok(k: str, v: str) -> bool:
+    """一个字符串像不像凭据：链接、消息号／票号／簇号，或 id（「本人确认」「总管转达1」「本人:确认」这类话不算）。只验格式。"""
+    t = v.strip()
+    if len(t) < 4 or t.lower() in ("none", "null", "todo", "tbd", "n/a") or _CLAIMS.search(t):
+        return False                                       # 含「授权／同意／聊天」之类措辞的不算点选记录（GM4 1845：prov="用户授权" 不得放行）
+    if t.startswith("evt_"):
+        return False                                       # 事件号只认查得到原始点选的（_evt_verified），不按格式放行
+    if k == "prov":
+        return bool(_PROV_STR.match(t))
+    if t.lower().startswith(("http:", "https:")):
+        return bool(_URL.match(t))                          # 光「http://」不算
+    if _PROV_STR.match(t) or _ID_PREFIXED.match(t):
+        return True
+    if k in ("selection", "artifact"):
+        return False                                       # 这两个键只认链接或「集合:记录」
+    return bool(_ID_ASCII.match(t)) and bool(re.search(r"[0-9:]", t)) and not t.isdigit()
+
+
+def _voters_ok(v) -> bool:
+    """voters：``{"member": n, "anon": m}`` 计数之和 > 0，或非空的投票人列表（每项带 by）。"""
+    if isinstance(v, dict):
+        ns = [v.get(x) for x in ("member", "anon")]
+        return sum(n for n in ns if isinstance(n, int) and not isinstance(n, bool)) > 0
+    if isinstance(v, (list, tuple)):
+        return any(isinstance(x, dict) and str(x.get("by") or "").strip() for x in v)
+    return False
+
+
+def _pick_val_ok(k: str, v) -> bool:
+    if k == "voters":
+        return _voters_ok(v)
+    if isinstance(v, (dict, list)):
+        # 结构化记录：至少一个叶子按字符串同样的规则过（prov 是溯源字段，只认里面真有簇号／消息号／票号的）
+        return any(isinstance(x, str) and _pick_str_ok("prov" if k == "prov" else "", x) for x in _leaves(v))
+    return isinstance(v, str) and _pick_str_ok(k, v)
+
+
+_EVT_REF = re.compile(r"^evt_[0-9A-Za-z_-]{6,}$")
+_CLICKS: dict[tuple, list] = {}
+
+
+def _click_events(ws: str, ref: str) -> list:
+    """中心库里 id＝``ref`` 或在批 ``ref`` 之下（``ref_…``）的逐格人裁事件 → [(u, value, submitted_by, channel, book)]。读不到抛错。"""
+    if (ws, ref) not in _CLICKS:
+        from .char_track import _http_query
+        _CLICKS[(ws, ref)] = _http_query(
+            "SELECT u, value, submitted_by, json_extract(extra, '$._ev.p.channel'), book FROM text_decision "
+            "WHERE ws = ? AND (id = ? OR (id >= ? AND id < ?)) AND level = 'human' AND unit = 'cell'", [ws, ref, ref + "_", ref + "`"])
+    return _CLICKS[(ws, ref)]
+
+
+def _evt_verified(d: dict, ref: str) -> bool:
+    """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同册、同 u（u 只在册内唯一），提交人是本人，且不是点名落字派生的行。
+    查不到、缺 ws／册／u、事件没带册号、读库失败都不算。"""
+    norm_vol = lambda v: str(v).lower().removeprefix("vol").lstrip("0") or "0"      # noqa: E731  同 review.settle_sync.norm_vol（这里不 import 它，免得成环）
+    ws, u = d.get("ws"), d.get("u")
+    book = d.get("book") or (str(d.get("cellKey") or d.get("cell_key") or "").split(":", 1)[0] if ":" in str(d.get("cellKey") or d.get("cell_key") or "") else "")
+    if not ws or u is None or not book:
+        return False
+    book = norm_vol(book)
+    try:
+        rows = _click_events(str(ws), ref)
+    except Exception as e:  # noqa: BLE001
+        import sys
+        print(f"⚠ 核原始点选事件失败（{type(e).__name__}），{ref} 不算出处", file=sys.stderr)
+        return False
+    value = d.get("value")
+    for eu, ev, by, channel, eb in rows:
+        if eu is None or int(eu) != int(u) or not eb or norm_vol(eb) != book or channel == "cell_file" or not _owner_kind(str(by or "")):
+            continue
+        if value in (None, "") or ev == value:       # 写入带字时，事件也要是同一个字（事件没给字＝切坏／残坏票，不能为某个字作证）
+            return True
+    return False
+
+
+def _human_ref_ok(ref, d: dict | None = None) -> bool:
+    """``extra.human_ref``：一个 cmsg_／GUJI- 串或原始点选事件号 evt_…（要查得到，见 _evt_verified），或非空且每项都合格的列表。"""
+    refs = ref if isinstance(ref, (list, tuple)) else [ref]
+    if not refs or not all(isinstance(x, str) for x in refs):
+        return False
+    refs = [x.strip() for x in refs]
+    return all(_HUMAN_REF.match(x) or (d is not None and _EVT_REF.match(x) and _evt_verified(d, x)) for x in refs)
+
+
+def _pick_record_ok(ex: dict) -> bool:
+    """点选记录核内容：键在且值像样（_pick_val_ok：字符串要像 id／链接／集合:记录，含授权类措辞不算；dict／list 非空）。**只验结构，不核记录真在库里**。"""
+    return any(_pick_val_ok(k, ex.get(k)) for k in _PICK_KEYS)
+
+
+def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[str, str] | None:
+    """level=human 的写入出处核（ZM 1827／GM4 1831、1845／CV0 1854；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
+    凭据＝``extra.human_ref``（cmsg_ 消息号、GUJI- 票，或查得到本人点选的 evt_ 事件号／批号；可以是列表）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
+    cg_／cmsg_／GUJI-、selection／artifact 不是链接或「集合:记录」的都不算）；**不从 note／batch 里捡；都只验格式／结构，不核真伪**。
+    谁算本人：owner_ids 名单里的会员号／匿名号（读者票、别的会员不算）直接过；库里显示名（sheldon 系，不分大小写）是调用方自填的，只当线索——
+    有凭据过，没凭据**只告警、不硬拦**（专用令牌落地前：显示名下 console／网站点选等通道还没带凭据，近 7 天约 1,700 条；真正的身份判断在 Worker）。
+    → ("block", 原因)：没凭据且（自称授权，或非本人账号过了转拦日 enforce_from）；("warn", 原因)：非本人没凭据的过渡期告警；
+      ("warn_name", 原因)：本人显示名没凭据（只告警）；None＝过。"""
+    if d.get("level") != "human":
+        return None
+    who = str(d.get("by") or d.get("submittedBy") or d.get("submitted_by") or by or "")
+    kind = _owner_kind(who)
+    if kind == "list":
+        return None
+    ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
+    ref = ex.get("human_ref")
+    if _human_ref_ok(ref, d) or _pick_record_ok(ex):
+        return None
+    rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
+    claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
+    import datetime as _dt
+    t = today or _dt.datetime.now(_dt.timezone.utc).date()
+    ef = _human_origin_cfg().get("enforce_from")
+    late = bool(ef) and t >= _dt.date.fromisoformat(ef)
+    why = (f"决定 id={d.get('id')!r} level=human 提交人 {who!r} 没有凭据：extra 里没有 human_ref（用户原话消息号 cmsg_… 或 Jira 票 GUJI-n）"
+           f"也没有像样的点选记录；备注里写「用户授权」不算。请带 extra.human_ref 或点选记录（只验格式，不核真伪）")
+    if claims:
+        return ("block", why)
+    if kind == "name":
+        return ("warn_name", why)
+    return ("block" if late else "warn", why)
+
+
+def check_human_origin(d: dict, by: str | None = None) -> None:
+    r = human_origin_problem(d, by)
+    if r is None:
+        return
+    if r[0] == "block":
+        raise ValueError(r[1])
+    _HUMAN_WARNED[0] += 1
+    if _HUMAN_WARNED[0] <= 5:
+        import sys
+        print("⚠ " + r[1] + f"（过渡期告警，{_human_origin_cfg().get('enforce_from')} 起转拦）", file=sys.stderr)
 
 
 def check_target_ints(d: dict) -> None:
@@ -148,10 +335,10 @@ def _norm_book(b: str) -> str:
 def normalize_book(d: dict, ws: str | None = None, names: list[str] | None = None) -> bool:
     """旧册名（002 而不是 2）归一成现行册名（12-24 脉经 c8-own-vote-backfill-1223 写成旧名；cv 虽按数值认名，别的读口不一定）。
     book 不在该工作区现行册名里、但按数字恰对上一个现行册 → 改 book、cellKey 首段、extra._ev.target.book／key，并出声（stderr）。
-    对不上或查不到册名（没令牌）不动。GUJI_NO_BOOK_NORM=1 关闭。返回是否改了。"""
+    对不上或查不到册名（没令牌）不动。恒开（关闭口 12-28 删）。返回是否改了。"""
     import os
     import sys
-    if os.environ.get("GUJI_NO_BOOK_NORM"):
+    if not _waive.refuse_off("GUJI_NO_BOOK_NORM", off=("1", "true", "yes", "on")):
         return False
     ws = d.get("ws") or ws
     book = str(d.get("book") or "")
@@ -356,6 +543,15 @@ class DecisionsClient:
                   limit: int = PAGE, after: str | None = None) -> tuple[list[dict], str | None]:
         if u is not None and not book:      # u 是每册各自编号：只传 ws＋u 会把别册同号的决定串进来（CV4 12-24 踩的坑）；带 u 必须带册
             raise ValueError("DecisionsClient.list_page：带 u 必须同时给 book（u 每册各自编号，不带册会串册）")
+        if book and u is not None and str(book).isdigit() and after is None:
+            # 单格查：册在库里有 25／025 两种写法，只查一种会漏用户本人票（12-28 殿本 25 册 u19549 的本人 figure 票存在 '25'，匿名票存在 '025'）：各写法都查、合并
+            allr: list[dict] = []
+            for bk in book_spellings(book):
+                j = self._call("GET", "/v1/decision/list", query={
+                    "ws": ws, "book": bk, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": None,
+                    "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
+                allr += self._drop_held(ws, j["decisions"])
+            return allr, None
         j = self._call("GET", "/v1/decision/list", query={
             "ws": ws, "book": book, "u": u, "item": item, "by": by, "level": level, "limit": limit, "after": after,
             "confirmed": None if confirmed is None else int(confirmed), "consumed": None if consumed is None else int(consumed)})
@@ -399,7 +595,7 @@ class DecisionsClient:
         只给「同进程内连着查很多册、读到旧一点无妨」的只读统计用；凡是先查有没有人裁再决定写的，一律不要开。"""
         if cache and book and level and limit > 1:
             allr = self._ws_level_rows(ws, level)
-            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and str(r.get("book")) == str(book)]
+            out = [r for r in allr if int(r.get("seq") or 0) > since_seq and _norm_book(r.get("book")) == _norm_book(book)]
             page = out[:limit]
             more = len(out) > limit
             nxt = int(page[-1]["seq"]) if page else since_seq
@@ -519,6 +715,8 @@ class DecisionsClient:
         ``level``（human／ai／machine／model／reader）、``confirmed``、``confirmed_by`` 只有 main 令牌能带：人裁、落字等不由身份推出的写法用它；
         不带就按 caller_kind 定（script→machine 已确定，model→ai 已确定）。``by`` 是提交人（存 submitted_by）。"""
         check_no_fake_human({"id": id, "source": source, "level": level}, caller_kind)
+        check_human_origin({"id": id, "source": source, "level": level, "note": note, "batch": batch, "extra": extra, "confirmedBy": confirmed_by,
+                            "ws": ws, "book": book, "cellKey": cell_key, "u": u, "value": value}, by)
         _nb = {"ws": ws, "book": book, "cellKey": cell_key, "id": id, "extra": dict(extra) if extra else extra}
         if normalize_book(_nb, ws):
             book, cell_key, extra = _nb["book"], _nb["cellKey"], _nb["extra"]
@@ -551,6 +749,14 @@ class DecisionsClient:
         带 id 同 id 幂等，可放心重发。返回 {submitted, inserted}。"""
         tot = {"submitted": 0, "inserted": 0}
         check_values(decisions)
+        _bad = []
+        for d in decisions:
+            try:
+                check_human_origin(d, by)
+            except ValueError as _e:
+                _bad.append(f"{d.get('id')}")
+        if _bad:                                   # 整批停，但列全部违规行 id（GM4 1831）
+            raise ValueError(f"{len(_bad)} 条 level=human 写入没有出处（非本人账号、无 extra.human_ref／点选记录），整批不写；id：{'、'.join(_bad[:50])}{'…' if len(_bad) > 50 else ''}")
         for d in decisions:
             check_no_fake_human(d, caller_kind)
             check_target_ints(d)
@@ -656,6 +862,18 @@ class DecisionsClient:
             reason = record_text(reason, ticket, approval)
         body = {"ws": ws, "ids": ids, "book": book, "keys": keys, "us": us, "batch": batch, "dry_run": dry_run, "by": by, "reason": reason}
         return self._call("POST", "/v1/decision/void", body={k: v for k, v in body.items() if v is not None}, retry=False)
+
+    def waive_log_post(self, *, gate: str, why: str, ticket: str, **opt) -> dict:
+        """豁免记录写库（CV0 #339：POST /v1/waive_log，main 令牌；gate／why／ticket 必填，重发同一条回原 id；带号返回 400 waive_has_ids）。"""
+        body = {"gate": gate, "why": why, "ticket": ticket}
+        for k in ("ts", "cmd", "machine", "actor", "manager_version", "book", "vol"):
+            if opt.get(k) not in (None, ""):
+                body[k] = opt[k]
+        return self._call("POST", "/v1/waive_log", body=body, retry=False)
+
+    def waive_log_get(self, *, since: str | None = None, gate: str | None = None, after_id: int | None = None, limit: int | None = None) -> dict:
+        q = {k: v for k, v in {"since": since, "gate": gate, "after_id": after_id, "limit": limit}.items() if v is not None}
+        return self._call("GET", "/v1/waive_log", query=q)
 
     def void_log(self, ws: str, *, id: str | None = None, void_batch: str | None = None, book: str | None = None,
                  u: int | None = None, include_restored: bool = False, limit: int | None = None) -> dict:

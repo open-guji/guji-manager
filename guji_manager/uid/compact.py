@@ -42,6 +42,20 @@ def _summary(book: str, lines: list[dict], kept: list[dict]) -> dict:
          "book": book, "page": 0, "target": {"book": book}, "cells_sha": None, "map": {}, "u_max": umax,
          "lineage": lineage,
          "compacted": {"rows_before": len(lines), "rows_after": len(kept) + 1}}
+    # 删掉的行里各页有过哪些切分：退回到它时认得出、挡住（不然静默发新号，CV0 12-28 复核）
+    kept_ids = {id(x) for x in kept}
+    seen: dict[str, set[str]] = {}
+    partial = False
+    for x in lines:
+        if x.get("src") == SRC:
+            partial = partial or "seen" not in x or bool(x.get("seen_partial"))     # 旧式汇总没记：有些切分已经认不出
+            for pg, v in (x.get("seen") or {}).items():
+                seen.setdefault(pg, set()).update(v)
+        elif int(x.get("page") or 0) > 0 and not is_view(x) and id(x) not in kept_ids and x.get("cells_sha"):
+            seen.setdefault(str(int(x["page"])), set()).add(x["cells_sha"].split("+", 1)[0])
+    d["seen"] = {pg: sorted(v) for pg, v in sorted(seen.items())}
+    if partial:
+        d["seen_partial"] = True
     if any(x.get("src_init") or (x.get("src") == "init" and int(x.get("page") or 0) > 0) for x in lines):
         d["src_init"] = True
     return d

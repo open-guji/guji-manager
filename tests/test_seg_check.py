@@ -318,6 +318,24 @@ def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
 
 
 
+def test_jz_geo_rows_falls_back_to_seed_admit(tmp_path):
+    """旧包（殿本 cv 0.7.x）没有 char_decide，放行与否读 seed_admit：整格装两个夹注字的宽扁格照样报 JZFLAT（殿本 21:225:1:2，12-28）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "21"
+    for d in ("row_segment", "cell_shrink", "seed_admit"):
+        (b / d).mkdir(parents=True)
+    (b / "row_segment" / "p0225.json").write_text(json.dumps({"cells": {"columns": [{"col": 1, "cells": []}]}}))
+    (b / "cell_shrink" / "p0225.json").write_text(json.dumps({"char_index": {"columns": [{"col": 1, "chars": [
+        {"slot": 2, "sub": None, "cell_type": "char", "bbox_col": [7, 134, 197, 237]},
+        {"slot": 3, "sub": None, "cell_type": "char", "bbox_col": [41, 240, 167, 360]}]}]}}))
+    (b / "seed_admit" / "p0225.json").write_text(json.dumps({"seed_admit": {"columns": [{"col": 1, "chars": [
+        {"slot": 2, "sub": None, "char": "晚", "admit": False},
+        {"slot": 3, "sub": None, "char": "皆", "admit": True}]}]}}))
+    rows = seg_check.jz_geo_rows(["21"], None, tmp_path)
+    assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(225, 1, "JZFLAT", "2")]
+
+
 def test_frame_flags_not_cosmetic():
     """列端带框线 Fend／同字对照 FRAME 不再当装饰（CV2 12-10，全唐文 054）。"""
     rows = {"cell_flags": [("b", 5, 1, "FOR", "x"), ("b", 5, 2, "Fend", "y"), ("b", 5, 3, "FOR,Fend", "z")],

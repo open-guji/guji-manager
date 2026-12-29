@@ -40,6 +40,13 @@ def _human_events(events_dir: Path, book: str, pages: set[int] | None = None) ->
     return n
 
 
+def _human_event_ids(events_dir: Path) -> set[str]:
+    """level=human 的事件 id。AI 放行／脚本补的事件也会挂 ``human_unbound``，量「丢人裁」时要分开。"""
+    from .._cv import iter_event_records
+    return {str(r.get("id")) for _f, r in iter_event_records(events_dir, gate=False)
+            if (r.get("payload") or {}).get("level") == "human" and r.get("id")}
+
+
 def _derived_index(admitted: list[dict]) -> tuple[dict, set, set]:
     """已过闸的事件建「同字衍生行」索引：事件 id 去掉 `~…` 后缀的根 → 字集合；(u, 字)；(键, 字)。"""
     by_root: dict[str, set] = {}
@@ -269,7 +276,8 @@ def gate_message(g: dict) -> str:
 
 def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] | None = None, human_keys: frozenset[str] | None = None,
           pages: set[int] | None = None) -> dict | None:
-    """→ {events, human, ai_pin, human_unsplit, unbound:{状态:数}, unbound_events}；本册没有 char_decide 产物或没人裁事件 → None。
+    """→ {events, human, ai_pin, human_unsplit, unbound:{状态:数}, unbound_events, unbound_lost}；
+    ``unbound_lost``＝绑不上的事件里，是人裁（level=human）、带字、且原格前后 2 格都没有这个字的条数。本册没有 char_decide 产物或没人裁事件 → None。
 
     产物里 AI 钉也标 provenance=human（没有 level）。``ai_pins``（``pin_level.ai_pin_keys``）给了：AI 钉记 ``ai_pin``，不进 ``human``；
     没给（None，跑单现场不回查中心库）：标 human 的格记 ``human_unsplit``（分不出 AI 钉），不进 ``human``，不当人裁计。"""
@@ -289,6 +297,7 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
     if not ev or not files:
         return None
     human, ai_n, unsplit, unver, unb, ids = 0, 0, 0, 0, Counter(), set()
+    hids, lost, found = _human_event_ids(events_dir), set(), set()
     from ..pin_level import HUMAN_UNSPLIT, human_kind
     for f in files.values():
         try:
@@ -297,7 +306,8 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
             continue
         d = d.get("char_decide") or d.get("seed_admit") or d
         for col in d.get("columns") or []:
-            for c in col.get("chars") or []:
+            chars = col.get("chars") or []
+            for i, c in enumerate(chars):
                 k = human_kind(str(c.get("id") or ""), c.get("provenance") == "human", ai_pins, (c.get("evidence") or {}).get("pin_level"), human_keys)
                 if k == "human":
                     human += 1
@@ -312,7 +322,10 @@ def stats(prod_book: Path, events_dir: Path, book: str, ai_pins: frozenset[str] 
                     unb[str(hu.get("status") or "?")] += 1
                     if hu.get("event"):
                         ids.add(hu["event"])
-    return {"events": ev, "human": human, "ai_pin": ai_n, "human_unsplit": unsplit, "human_unverified": unver, "ai_pin_split": ai_pins is not None, "unbound": dict(unb), "unbound_events": len(ids)}
+                    if hu.get("event") in hids and hu.get("char"):   # 按文字对位：同列前后 2 格有这个字就不算丢
+                        near = any(x.get("char") == hu["char"] for x in chars[max(0, i - 2):i + 3])
+                        (found if near else lost).add(hu["event"])
+    return {"events": ev, "human": human, "ai_pin": ai_n, "human_unsplit": unsplit, "human_unverified": unver, "ai_pin_split": ai_pins is not None, "unbound": dict(unb), "unbound_events": len(ids), "unbound_lost": len(lost - found)}
 
 
 def message(st: dict) -> tuple[str, bool]:

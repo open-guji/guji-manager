@@ -143,8 +143,14 @@ def _decisions_pull(ws_dir: Path, branch: str) -> dict:
             print("⚠️  本单钉的 cv 太旧，读不到单字人裁（决定表）：跳过拉决定；这册若有人裁，请升 cv 钉到 ≥0.10.68 再交", file=sys.stderr)
             return {"error": "cv_too_old", "skipped": True}
         print(f"⚠️  拉决定失败（cv 读不到最新的单字决定）：{e}", file=sys.stderr)
-        from .retired_env import reject as _rej
-        _rej("GUJI_DECISIONS_STRICT", "不用设：执行机由 runner 内部传 _GUJI_DECISIONS_STRICT")
+        # 旧名 GUJI_DECISIONS_STRICT：旧版 runner 进程起新版代码的子进程时会带过来（换版瞬间的混版），按新名认、不停单；
+        # 其余值（人手设的）仍报错，提示去掉。其他地方不再给旧名赋值（tests/test_no_assign_retired_env.py 管）
+        if os.environ.get("GUJI_DECISIONS_STRICT", "").strip() == "1":
+            print("ⓘ 环境里带着旧名 GUJI_DECISIONS_STRICT=1（旧版执行方传的），按 _GUJI_DECISIONS_STRICT 处理", file=sys.stderr)
+            os.environ["_GUJI_DECISIONS_STRICT"] = "1"
+        else:
+            from .retired_env import reject as _rej
+            _rej("GUJI_DECISIONS_STRICT", "不用设：执行机由 runner 内部传 _GUJI_DECISIONS_STRICT")
         if os.environ.get("_GUJI_DECISIONS_STRICT") == "1":
             # 执行机（runner 的 env 带它）：拉决定失败＝拉库失败，不许只警告，否则 cv 少读人裁还照跑
             # （12-22 #30289：中心库 CPU 超限，decisions/ 0 个文件）；退出码 1 让准备段失败、单子退回重排

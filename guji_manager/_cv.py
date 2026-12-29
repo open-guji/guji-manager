@@ -17,7 +17,7 @@ from typing import Any
 #: （如 resolve_volume、ruling_validate、ADMIT_STEP_ACTIVE 等几十个）只经这张表解析，所以不只是旧 cv 兜底。
 _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ai_may_override_human": ("feedback.events", "ai_may_override_human"),   # 撤排除判断（cv manager_api 门面已有，cv 12-25 dev）：test_cv_surface 要求本包兜底表登记
-    "split_not_gold": ("gold.exclude", "split_not_gold"),                   # dataset not-gold 清单剔除（cv dev 门面已有；test_cv_surface 要求兜底表登记；dev 47078688 同改）
+    "split_not_gold": ("gold.exclude", "split_not_gold"),                   # dataset not-gold 清单剔除（eval/groups.py 用）
     "eval_read_stats": ("eval.read_stats", None),   # 识字每册遥测（cv 12-21），eval/read_progress 用
     "stale_upstream": ("base_check", "stale_upstream"),   # 底包预检（CV2 12-23，cv dev）：铺底包的上游步产物相对本单 cv 过期没有；jobs/base_probe 在子进程里调
     # 读口／数据契约切换登记表（CV0 12-22，cv config/data_cutovers.yaml）：cv 版本→最低 manager，交单预检与执行机准备段读它
@@ -129,8 +129,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "release_pin": ("core.corpus_pin", "release_pin"),
     "core_corpus_files": ("core.corpus_files", None),
     "GlyphDB": ("clustering.glyph_db", "GlyphDB"),
-    "tall_box_defects": ("steps.seed_admit_cell_state", "tall_box_defects"),
-    "SCRATCH_FLAG": ("steps.seed_admit_cell_state", "SCRATCH_FLAG"),
+    "tall_box_defects": ("steps.seed_admit_cell_state", "tall_box_defects"),   # cv ≥ 2020b70 经 manager_api 取 steps.cell_detectors.geom；兜底保留旧路径兼容旧 cv
+    "SCRATCH_FLAG": ("steps.seed_admit_cell_state", "SCRATCH_FLAG"),           # 同上
     "clustering_glyph_db": ("clustering.glyph_db", None),
     "assert_workspace_declared": ("core.workspace", "assert_workspace_declared"),
     "glyph_store_path": ("core.workspace", "glyph_store_path"),
@@ -153,6 +153,8 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "library_summary": ("clustering.glyph_ledger", "library_summary"),
     "core_model_pack": ("core.model_pack", None),
     "core_book_code": ("core.book_code", None),     # 书级代码 guji code（2026-11-09）
+    "book_config_mod": ("core.book_config", None),               # near_policy：形近字配置逐层出处（12-28）
+    "rehome_params": ("core.pipeline", "rehome_params"),          # 同上：旧位置参数归位
     "book_config_layers": ("core.book_config", "layers"),   # guji job precheck：钉子来自哪一层（2026-11-17）
     "book_config_effective": ("core.book_config", "effective_book_dict"),   # corpus 缺省号认运行覆盖（2026-11-26）
     # 配置组层（CV0 2026-11-28，cv #2064）：书级生效配置、解析 groups:、组配置禁写检查
@@ -214,6 +216,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "feedback_write_lock": ("feedback.lock", "feedback_write_lock"),
     "bindings_usable": ("feedback.bindings", "usable"),
     "load_exclusions": ("clustering.exclusions", "load_exclusions"),
+    "register_exclusion_lift_provider": ("clustering.exclusion_lift", "register_provider"),   # 排除失效名单现算入口（GM3 12-28，CV0 2049）
     "default_path": ("clustering.exclusions", "default_path"),
     "Kind": ("feedback.events", "Kind"),
     "make_event": ("feedback.events", "make_event"),

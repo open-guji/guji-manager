@@ -91,6 +91,8 @@ def _no_live_central_db(monkeypatch):
 def _swap_no_hold(monkeypatch):
     """换包暂缓缺省全书（12-22 起）；老测试要走 do_book 换包，缺省放开。专测暂缓的用例（tests/swap/test_swap_hold.py）自己 delenv。"""
     monkeypatch.setenv("GUJI_SWAP_HOLD", "")
+    from guji_manager.swap import hold_lift as _hl          # 解除前提自查缺省齐（专测它的用例 tests/swap/test_hold_lift.py 自己用真函数）
+    monkeypatch.setattr(_hl, "lift_preconditions", lambda *a, **k: [])
 
 
 @pytest.fixture(autouse=True)
@@ -308,6 +310,7 @@ def _waive_log_to_tmp(monkeypatch, tmp_path_factory):
     没设工作区时，这一次写日志临时指到临时目录，写完恢复；设了的照旧。"""
     import os
     from guji_manager import waive
+    monkeypatch.setattr(waive, "WAIVE_LOG_ONLINE", False)      # 测试里的放行不写中心库
     orig = waive._log
 
     def safe(gate, g):
@@ -356,3 +359,10 @@ def _consumers_no_stop_list(request, monkeypatch):
         return
     from guji_manager.feedback import consumers as _C
     monkeypatch.setattr(_C, "_held_by_stop", lambda e: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_book_text(monkeypatch):
+    """发号前会去 GitHub 查 main／dev 书文（``uid.booktext.remote_state``）；测试不上网（专测的用例自己换掉）。"""
+    from guji_manager.uid import booktext as BT
+    monkeypatch.setattr(BT, "remote_state", lambda *a, **kw: None)

@@ -55,6 +55,7 @@ class PageMatch:
     merge_conflicts: list[dict] = field(default_factory=list)
     # 只报不拦（12-24 闸 B）：并号时幸存号上有裁定、新格字与裁定字不同：{u, ruling, new_char, into（新格号）, absorbed（被并的 u 们）}
     merge_notes: list[dict] = field(default_factory=list)
+    split_unmatched: list[dict] = field(default_factory=list)       # 夹注拆半、旧号裁定字与两半都对不上：两半发新号、旧号 gone
 
 
 def xywh_to_box(b) -> tuple[float, float, float, float] | None:
@@ -141,7 +142,8 @@ def _text_ok(p: Cell, n: Cell) -> bool:
 
 
 def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell],
-               next_u: Callable[[], int], norm: Callable[[str], str] | None = None) -> PageMatch:
+               next_u: Callable[[], int], norm: Callable[[str], str] | None = None,
+               same_char: Callable[[str | None, str | None], bool] | None = None) -> PageMatch:
     """上一份切分 ``prev``（格号 → u 见 ``prev_u``）→ 这一份 ``new``。``next_u()`` 每调一次发一个新号。"""
     P = {p.id: p for p in prev}
     N = {n.id: n for n in new}
@@ -202,6 +204,8 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
         link(nid, pid, "center", s)
 
     lineage: list[dict] = []
+    split_unmatched: list[dict] = []
+    split_gone: set[str] = set()
     split_kids: dict[str, str] = {}     # 新格 → 它是从哪个旧格拆出来的（发新号时记 split_from）
     merged: dict[str, str] = {}         # 旧格 → 并进了哪个新格
     notes: list[dict] = []
@@ -219,9 +223,23 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             if keep is not None:
                 unlink(keep)
             halves = all(k[-1:].isalpha() for k in kids)     # 拆成夹注 a/b 半格：照规范，先读的一半沿用
-            same = [] if halves else [k for k in kids if p.c and N[k].c == p.c and p.c not in NO_TEXT]
+            if halves:        # 夹注半格：旧号上有人裁字的，号跟着字走（裁定字与哪半的字相同就归哪半，只有一半相同才认）
+                _sm = same_char or (lambda x, y: x == y)       # 码位归一表的「同字」（advance 传 charnorm.same）；不传就按字面
+                same_k = [k for k in kids if _real(p.r) and _real(N[k].c) and _sm(N[k].c, p.r)]
+                same = same_k
+            else:
+                same = [k for k in kids if p.c and N[k].c == p.c and p.c not in NO_TEXT]
             inked = [k for k in kids if not text_to_blank(p, N[k])]    # 有字旧格拆开：沿用给有字的那半
-            if len(same) == 1:
+            if halves and _real(p.r) and len(same_k) >= 1:
+                keep = same_k[0]      # 一半或两半都等于裁定字（过归一表比）：旧号留在先读的那一半，裁定不丢（kids 已按阅读次序）
+            elif halves and _real(p.r):
+                # 拆半裁定不符（GM4 12-28）：旧号有人裁字，两半里没有一半是这个字 → 旧号不挂任何一半，两半都发新号、旧号记 gone，
+                # 裁定退回待审由人看图定归哪半（先读的一半是 □ 或空的也照此办）
+                keep = None
+                split_gone.add(p.id)
+                split_unmatched.append({"u": prev_u[p.id], "ruling": p.r, "halves": {k: N[k].c for k in kids},
+                                        "action": "两半都发新号，旧号记 gone（拆半裁定不符），裁定退回待审，由人看图定归哪半"})
+            elif len(same) == 1:
                 keep = same[0]
             elif halves:
                 keep = (inked or kids)[0]
@@ -234,7 +252,8 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
                 _c = inked or kids
                 _best = max(_c, key=lambda k: (iou(p.box, N[k].box), -order[k]))
                 keep = _best if iou(p.box, N[_best].box) >= IOU_MIN else _c[0]
-            link(keep, p.id, "split")
+            if keep is not None:
+                link(keep, p.id, "split")
         for k in kids:
             if k != keep:
                 split_kids[k] = p.id
@@ -303,8 +322,8 @@ def match_page(prev: Sequence[Cell], prev_u: dict[str, int], new: Sequence[Cell]
             lineage.append({"u": prev_u[p.id], "into": out[merged[p.id]]})
             cnt["merge"] += 1
         else:
-            lineage.append({"u": prev_u[p.id], "gone": True})
+            lineage.append({"u": prev_u[p.id], "gone": True, **({"why": "拆半裁定不符"} if p.id in split_gone else {})})
             cnt["gone"] += 1
     mc = [dict(v, u=prev_u[k]) for k, v in conflicts.items()]
     cnt["merge_conflict"] = len(mc)
-    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc, merge_notes=notes)
+    return PageMatch(map=out, lineage=lineage, via=cnt, merge_conflicts=mc, merge_notes=notes, split_unmatched=split_unmatched)

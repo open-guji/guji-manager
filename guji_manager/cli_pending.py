@@ -43,9 +43,10 @@ WEB_REPO = "open-guji/kaiyuanguji-web"
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("pending", help="待审条目（一格一条）：列、撤下、放回、改说明、加复审、导入、reconcile")
     p.add_argument("action", choices=["ls", "show", "remap", "withdraw", "restore", "note", "set", "add", "resolve", "cands", "cands-top",
-                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible"])
+                                      "notes", "readers", "import", "reconcile", "audit", "compact", "visible",
+                                      "submit-check"])
     # compact 整个工作区一起做，位置写 all：解析成空串，入口的「带册号要有 books/<册>.yaml」检查才不会拦它
-    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact 写 all")
+    p.add_argument("book", type=lambda s: "" if s == "all" else s, help="册号（如 vol04）；compact、submit-check 写 all")
     p.add_argument("refs", nargs="*", help="条目 id 或格号；note 的最后一个是说明")
     p.add_argument("--text-id", default=None, help="book-text 书 id（缺省取工作区目录名 <id>-<书名> 的 id）")
     p.add_argument("--chapter", default=None, help="章号 NNN（缺省按册配置推）")
@@ -58,6 +59,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--recheck", action="store_true", help="add：标复审格")
     p.add_argument("--reopen-reason", default=None, help="add：该格已有人裁时重开 ask_again 复审卡必填——写清为什么现在要再问（新依据）；会写到卡面「您已选过X，现因Y请复看」。没有新依据就别开，已有人裁的格默认拦下（GM4 12-27：12-25 后新开 recheck 里 279 张落在已有人裁格上）")
     p.add_argument("--recheck-intent", choices=["verify_landed", "ask_again"], default=None, help="add --recheck 必填：开卡意图（verify_landed＝只核对落没落；ask_again＝请人再看，对账不自动关）")
+    p.add_argument("--recheck-origin", default=None, help="add --recheck 可选：复审来源原因码（^[a-z0-9_]{1,64}$，如 blind_retracted／human_unsure／special_ask；不填则按 reopen_reason 等自动推断）")
     p.add_argument("--expect-u", action="append", default=[], metavar="格号=u",
                    help="add：这格现行身份账里的 u 必须等于它，不等就拒（可重复）。重开已撤裁定的卡用，防 u 跨册撞号开错卡（GM4 12-23）")
     p.add_argument("--from-void", action="store_true",
@@ -65,6 +67,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--no-cands", action="store_true", help="add：不给新开的卡现算候选字 cands/1（缺省自动：前置条件齐了才算，缺了跳过并说明）")
     p.add_argument("--cand", action="append", default=[], metavar="字",
                    help="add：手工指定候选字（可重复，按给出的次序）；自动候选算不出（字块墨淡、笔画断开）时用。必须同时给 --cand-by 说明谁给的候选；有手工候选就不再现算自动候选")
+    p.add_argument("--per-cell", default=None, metavar="JSON",
+                   help="add：逐格的说明与手工候选 {格号: {note, cand, cand_by}}，一条命令开一批（不用每张单起一次）；给了的键盖掉 --note／--cand")
     p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
     p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
@@ -81,9 +85,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--fps", default=None, help="reconcile：{格号: 图块指纹} 的 json")
     p.add_argument("--norm", default=None, help="audit：码位归一表 json {另一码位: 本书码位}")
     p.add_argument("--keep-missing", action="store_true", help="reconcile：新单上没有的开着条目不关")
-    p.add_argument("--book-text", default=None, help="reconcile：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；给了，书文里仍是 □ 的格不关卡")
+    p.add_argument("--book-text", default=None, help="add／reconcile／submit-check：book-text 仓路径（缺省读环境 GUJI_BOOK_TEXT）；reconcile 给了，书文里仍是 □ 的格不关卡")
+    p.add_argument("--tsv", default=None, help="submit-check：网站会拒的卡逐张写到这个 tsv")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
     p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
+    p.add_argument("--close-kind", default=None, choices=["duplicate", "cell_gone", "misplaced", "self_withdrawn"],
+                   help="resolve：非裁定关卡的出口（不冒充已裁定，单独计数，机器核）：duplicate 重复卡（要 --keep-card）、cell_gone 格已不存在（账上查无）、"
+                        "misplaced 挂错格（要 --keep-card 指正确那张）、self_withdrawn 书线撤回自己挂的卡；说明写 --why")
+    p.add_argument("--keep-card", default=None, help="resolve --close-kind duplicate／misplaced：留下的那张（条目 id 或格号），必须还开着")
     p.add_argument("--keep", default=None, help="compact：整条历史保留的条目 id，一行一个")
     p.add_argument("--dry-run", action="store_true", help="只看结果，不写")
 
@@ -248,6 +257,25 @@ def _manual_cands(a) -> dict | None:
             seen.append(c)
     return {"v": "cands/1", "by": f"manual@{who}", "top": len(seen), "p_other": None,
             "list": [{"c": c, "p": None, "fam": c, "src": {"manual": 1, "by": who}} for c in seen]}
+
+
+def _per_cell(a) -> dict[str, dict]:
+    """`--per-cell` 文件 → {格号: {note?, cands?}}。格号不在本次 refs 里、候选不合规都整批拒。"""
+    path = getattr(a, "per_cell", None)
+    if not path:
+        return {}
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    refs = {P.norm_cell(r) for r in a.refs}
+    out: dict[str, dict] = {}
+    for cell, v in raw.items():
+        c = P.norm_cell(cell)
+        if c not in refs:
+            sys.exit(f"✗ --per-cell 里的格号不在本次格号里：{cell}")
+        d = {"note": v["note"]} if v.get("note") else {}
+        if v.get("cand"):
+            d["cands"] = _manual_cands(argparse.Namespace(cand=[v["cand"]], cand_by=v.get("cand_by")))
+        out[c] = d
+    return out
 
 
 def _human_for_reopen(a, ws, store, us: dict) -> dict:
@@ -532,9 +560,64 @@ def _blank_cells_in_book_text(repo, text_id: str, chapter: str):
     return blank_cells_in_book_text(repo, text_id, chapter)
 
 
+def _submit_check(a) -> int:
+    """全库开着的卡按网站提交校验清点（只读中心库；`review/submit_guard`）。有交不上的退出码 1。"""
+    from .char_track import _http_query
+    from .review import submit_guard as SG
+    repo = a.book_text or os.environ.get("GUJI_BOOK_TEXT")
+    if not repo:
+        sys.exit("✗ submit-check 要 --book-text 或 GUJI_BOOK_TEXT（book-text 检出，读 origin/dev）")
+    rows, last = [], ""
+    while True:
+        where, params = "state = 'open' AND u IS NOT NULL AND item_id > ?", [last]
+        if a.text_id:
+            where += " AND book = ?"
+            params.append(a.text_id)
+        page = _http_query(f"SELECT item_id, book, vol, cell, u, reason, src FROM pending_live WHERE {where} ORDER BY item_id LIMIT 5000", params)
+        rows += page
+        if len(page) < 5000:
+            break
+        last = page[-1][0]
+    by_vol: dict = {}
+    for i, book, vol, cell, u, reason, src in rows:
+        by_vol.setdefault((book, vol), []).append({"id": i, "book": book, "vol": vol, "cell": cell, "u": u, "reason": reason, "src": src})
+    bad, unread = [], []
+    for (book, vol), cards in sorted(by_vol.items()):
+        b = SG.load(repo, book, vol)
+        if b is None:
+            unread.append((book, vol, len(cards)))
+            continue
+        bad += SG.check(b, cards)
+    per: dict = {}
+    for x in bad:
+        per[(x["book"], x["kind"])] = per.get((x["book"], x["kind"]), 0) + 1
+    print(f"开着带 u 的卡 {len(rows)} 张；网站会拒 {len(bad)} 张；书文读不到、没核 {sum(n for *_, n in unread)} 张（{len(unread)} 册）")
+    for (book, kind), n in sorted(per.items()):
+        print(f"  {book} {kind}: {n}")
+    if a.tsv:
+        cols = ["id", "book", "vol", "cell", "u", "kind", "detail", "reason", "src"]
+        Path(a.tsv).write_text("".join("\t".join(str(x.get(c, "")) for c in cols) + "\n" for x in [dict(zip(cols, cols)), *bad]), encoding="utf-8")
+        print(f"逐张 → {a.tsv}")
+    return 1 if bad else 0
+
+
+def _report_unsubmittable(a, store, text_id: str, chapter: str) -> None:
+    """对账后报：本章开着的卡里网站会拒几张（只报，不撤卡）。指标 review/unsubmittable_open，读不到书文记「缺」。"""
+    from .review import reopen_metrics as _RM, submit_guard as SG
+    b = SG.load(a.book_text or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
+    bad = None if b is None else SG.check(b, store.by_state("open"))
+    if bad:
+        print(f"⚠ 网站会拒 {len(bad)} 张开着的卡（用户交不上；书文没换包就先换包，卡格号过时就改卡）：" + "；".join(x["detail"] for x in bad[:10]), file=sys.stderr)
+    if not a.dry_run:
+        _RM.emit_changed(store.text_id, chapter, "unsubmittable_open", "开着但网站提交校验会拒的卡数", None if bad is None else len(bad), "count",
+                         {"cells": [x["cell"] for x in (bad or [])[:20]]})
+
+
 def cmd_pending(a) -> int:
     if a.action == "compact":
         return _compact(a)
+    if a.action == "submit-check":
+        return _submit_check(a)
     if not a.book:
         sys.exit("✗ 只有 compact 能写 all，别的动作要给册号")
     data, text_id, chapter, ws = _loc(a)
@@ -586,17 +669,20 @@ def cmd_pending(a) -> int:
             keep_blank = _blank_cells_in_book_text(getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), text_id, chapter)
             hb = None
             if keep_blank is not None and not a.keep_missing:       # 没有合格裁定的卡不自动关（GM2 12-28）；读不到库＝一张也不关
+                from .land import _skip_page_basis                    # 与 land 同一口径：登记不出书文的页照旧关，有人裁／读不到库的不关
                 from .review.settle_sync import close_basis_checker as basis_checker
-                hb = basis_checker(ws, data, text_id, chapter, store)
+                hb = _skip_page_basis(basis_checker(ws, data, text_id, chapter, store), a.book)
             res = P.reconcile(store, doc.get("cells") or [], src=a.src or "pipeline", fps=fps,
-                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None and hb is not None, us=us,
+                              by=by, close_missing=(not a.keep_missing) and keep_blank is not None, us=us,
                               keep_blank=keep_blank or frozenset(), has_basis=hb)
             if keep_blank is None and not a.keep_missing:
                 print("ⓘ 没关任何「新单没列」的卡（书文 □ 核不了）；配好 GUJI_BOOK_TEXT 后重跑 reconcile 即可补关", file=sys.stderr)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}, ensure_ascii=False))
+        _report_unsubmittable(a, store, text_id, chapter)
         if not a.dry_run:                        # 指标：对账真写了才记（含 0）；没跑就没有这一行，监控侧记「缺」
             from .review import reopen_metrics as _RM
             _RM.write(store.text_id, chapter, res)
+            _RM.write_no_basis(store.text_id, chapter, res)
         if res.get("被拦（已有人答过）"):
             print(f"⚠ 被拦 {len(res['被拦（已有人答过）'])} 格（已有人答过、没写晚于作答的重问理由，没开／没重开）：{' '.join(res['被拦（已有人答过）'][:30])}")
         if res.get("撤下仍判待审"):
@@ -721,17 +807,22 @@ def cmd_pending(a) -> int:
         elif act == "add":
             if a.recheck and getattr(a, "recheck_intent", None) not in ("verify_landed", "ask_again"):
                 sys.exit("✗ --recheck 要写 --recheck-intent verify_landed（只为核对裁定落没落）或 ask_again（请人再看，对账不自动关）")
-            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "pending_reason": "recheck", "recheck_intent": a.recheck_intent} if a.recheck else {})}
+            doc = {**({"note": a.note} if a.note else {}), **({"recheck": True, "recheck_intent": a.recheck_intent} if a.recheck else {})}
+            if getattr(a, "recheck_origin", None):
+                origin = str(a.recheck_origin).strip()
+                if not P.RECHECK_ORIGIN_RE.fullmatch(origin):
+                    sys.exit(f"✗ --recheck-origin {origin!r} 不合法：须匹配 ^[a-z0-9_]{{1,64}}$")
+                doc["recheck_origin"] = origin
             if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
                 from .review.pending_reason import PendingReason
                 try:
                     doc["pending_reason"] = PendingReason(a.reason).value
                 except ValueError:
                     sys.exit(f"✗ --reason {a.reason} 不是待审原因名（见 guji_manager/review/pending_reasons.yaml）")
-            if "pending_reason" not in doc and not a.allow_unknown:
+            if "pending_reason" not in doc and not a.recheck and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
-            if "pending_reason" not in doc:
+            if "pending_reason" not in doc and not a.recheck:
                 if not (getattr(a, "unknown_why", None) or "").strip():
                     sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
                 doc["pending_reason"] = "unknown"
@@ -740,8 +831,14 @@ def cmd_pending(a) -> int:
             manual = _manual_cands(a)
             if manual:
                 doc["cands"] = manual
+            per_cell = _per_cell(a)
             us = _add_us(a)
             check_expect_u(a.refs, us, getattr(a, "expect_u", None), getattr(a, "from_void", False))
+            from .review import submit_guard as SG
+            _refused = SG.why_blocked(getattr(a, "book_text", None), text_id, chapter, a.refs, us, P.norm_cell)
+            if _refused and not _waive.on(SG.WAIVE):
+                sys.exit(f"✗ 这些卡挂上去网站也交不上（和网站提交校验同一规则）：{'；'.join(_refused[:8])}{' …共%d格' % len(_refused) if len(_refused) > 8 else ''}。"
+                         f"书文这页没按现行身份账换包就先换包（swap／land-text），卡格号写错就换对的格号；确要先挂：--waive {SG.WAIVE}=<理由> --ticket <号>")
             was_out = {r["id"] for r in store.by_state("withdrawn")}
             human_now = _human_for_reopen(a, ws, store, us)
             prior = _prior_answers(a, ws, store, us)
@@ -756,7 +853,7 @@ def cmd_pending(a) -> int:
             done = []
             no_alt = []
             for r in a.refs:
-                d = dict(doc)
+                d = {**doc, **per_cell.get(P.norm_cell(r), {})}
                 _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
                 if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
                     d["recheck"] = True
@@ -776,17 +873,18 @@ def cmd_pending(a) -> int:
                 else:
                     no_alt.append(r)
                 done.append(store.add(r, d, by=by, why=a.why, src=a.src or f"human:{by or '?'}", u=us.get(P.norm_cell(r)),
-                                      reopen=True))
+                                      reopen=True, reopen_reason=getattr(a, "reopen_reason", None) or None))
             if no_alt:
                 print(f"⚠ {' '.join(no_alt[:5])}{' …' if len(no_alt) > 5 else ''} 没出 alt（本机没有 products/{a.book}/glyph_match 这页）：卡上只有现字，"
                       f"先 guji products pack fetch {a.book} 再重开，或 land 时由 audit alt 补", file=sys.stderr)
             if not a.dry_run:
                 _frame_added(a, ws, store, done, us, by)
+            auto = [x for x in done if not per_cell.get(P.norm_cell(x["cell"]), {}).get("cands")]     # 带手工候选的不现算
             if manual and not a.dry_run:
                 print(f"ⓘ 手工候选字 {''.join(c['c'] for c in manual['list'])}（{manual['by']}）；不再现算自动候选")
             elif not getattr(a, "no_cands", False) and not a.dry_run:
-                _attach_cands_to_added(a, store, done, by, human_now)
-                _warn_cands_missing(a, store, done)
+                _attach_cands_to_added(a, store, auto, by, human_now)
+                _warn_cands_missing(a, store, auto)
             elif getattr(a, "no_cands", False) and not a.dry_run:
                 print("⚠ --no-cands：这批新开卡没有候选字，推库闸会拒推；之后务必 guji pending cands " + str(getattr(a, "book", "<册>")), file=sys.stderr)
             for r in done:                    # 同格复用旧 id（ZM 12-04）：说清楚是重开了已撤的那条，不是新开
@@ -809,12 +907,50 @@ def cmd_pending(a) -> int:
                     _held.append(f"{_it.get('cell')}：{_w}")
             if _held:
                 raise SystemExit(_held_message(_held))
-            _bb = _blank_resolve_block(a, ws, text_id, chapter, [store._one(r) for r in a.refs])
+            _bb = None if getattr(a, "close_kind", None) else _blank_resolve_block(a, ws, text_id, chapter, [store._one(r) for r in a.refs])      # 非裁定关不要求有人确认缺字
             if _bb:
                 raise SystemExit("✗ 书文里这些格仍是 □，又没有人确认缺字（认不出／坏字／无字／非字／图），不许关卡（12-25 三史 8,000 多张卡就这样被关、□ 留在书文里，GM2 12-27）：\n  "
                                  + "\n  ".join(_bb[:10]) + (f"\n  …共 {len(_bb)} 格" if len(_bb) > 10 else "")
                                  + "\n  要关：先把裁定字落进书文；确是缺字就先请人在网站上选「认不出／无字」。")
-            done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
+            if getattr(a, "close_kind", None):
+                from .review import settle_sync as _SS
+                if not (a.why or "").strip():
+                    raise SystemExit("✗ --close-kind 要 --why 写明说明")
+                _keep = store._one(a.keep_card) if getattr(a, "keep_card", None) else None
+                _hh = None
+                _hb = None
+                if a.close_kind in ("self_withdrawn", "duplicate", "misplaced"):
+                    _chk = _SS.close_basis_checker(ws, data, text_id, chapter, store)
+                    if _chk is None and a.close_kind != "self_withdrawn":
+                        raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），重复／挂错格卡不关；稍后再试")
+                    _hh = _chk.human if _chk else None
+                    _hb = _chk if _chk else None
+                _bad = []
+                for r in a.refs:
+                    _it = store._one(r)
+                    _w = _SS.nonruling_close_check(a.close_kind, _it, store, keep=_keep, text_id=text_id, chapter=chapter, data=data, by=os.environ.get("GUJI_ACTOR", ""), has_human=_hh, has_basis=_hb)
+                    if _w:
+                        _bad.append(f"{_it.get('cell')}：{_w}")
+                if _bad:
+                    raise SystemExit("✗ 非裁定关卡核不过：\n  " + "\n  ".join(_bad[:10]))
+                _lab = _SS.NONRULING_KINDS[a.close_kind]
+                done = []
+                for r in a.refs:
+                    _it = store._one(r)
+                    done.append(store.put(_it, op="resolve", by=by, state="resolved", why=f"非裁定关（{_lab}）：{a.why}" + (f"；留 {_keep['id']}" if _keep else ""),
+                                          doc={**(_it.get("doc") or {}), "review": "nonruling", "close_kind": a.close_kind}))
+                print(f"ⓘ 非裁定关（{_lab}）{len(done)} 张，不算已裁定，单独计数")
+            else:
+                from .review.settle_sync import named_close_filter            # 手工点名关也走统一依据判断（GM4 #25）；点名只多一份名单，不免依据
+                _ids = [store._one(r)["id"] for r in a.refs]
+                _nf = named_close_filter(ws, data, text_id, chapter, store, _ids)
+                if _nf is None:
+                    raise SystemExit("✗ 关卡依据读不到（中心库／登记表／书文），不关；稍后再试")
+                if _nf[1]:
+                    raise SystemExit("✗ 这些条目没有合格依据，不许关（只认本人单点裁定且字已落进书文、AI 级要第二依据、暂缓批不关）：\n  "
+                                     + "\n  ".join(f"{store.items[i].get('cell')}：{c}" for i, c in list(_nf[1].items())[:10])
+                                     + "\n  正当的非裁定关（重复卡／格已不存在／挂错格／撤回自己挂的卡）用 --close-kind。")
+                done = [store.resolve(r, by=by, event=a.event, why=a.why, level=a.resolved_level) for r in a.refs]
         else:
             raise AssertionError(act)
     except (KeyError, ValueError) as e:

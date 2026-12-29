@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from guji_manager import waive as _waive
 from guji_manager.datastore import workcopy as W
 
 
@@ -41,7 +42,7 @@ def test_problems_pure():
 
 
 def test_empty_db_export_blocked_and_restored(tmp_path, monkeypatch):
-    monkeypatch.delenv(W.ALLOW_GLYPH_SHRINK_ENV, raising=False)
+    monkeypatch.delitem(_waive._GRANTS, W.ALLOW_GLYPH_SHRINK_GATE, raising=False)
     store = _seed(tmp_path / "data", {"glyphs.jsonl": 100, "exemplars.jsonl": 50})
     with pytest.raises(SystemExit, match="缩水"):
         W._export_if_changed(_hooks(tmp_path, {"glyphs.jsonl": 0, "exemplars.jsonl": 0}), tmp_path / "data", {"glyph_db_fp": "old"})
@@ -55,7 +56,7 @@ def test_normal_growth_passes(tmp_path):
 
 
 def test_allow_env_lets_shrink_through(tmp_path, monkeypatch):
-    monkeypatch.setenv(W.ALLOW_GLYPH_SHRINK_ENV, "1")
+    monkeypatch.setitem(_waive._GRANTS, W.ALLOW_GLYPH_SHRINK_GATE, {"why": "人为清理字形库", "ticket": "GUJI-1"})
     store = _seed(tmp_path / "data", {"glyphs.jsonl": 100})
     assert W._export_if_changed(_hooks(tmp_path, {"glyphs.jsonl": 10}), tmp_path / "data", {"glyph_db_fp": "old"})
     assert W._jsonl_rows(store) == {"glyphs.jsonl": 10}
@@ -71,7 +72,7 @@ def test_unchanged_fingerprint_skips(tmp_path):
 # ---- 2026-11-18：glyph.db 比账本旧（db pull --no-rebuild）时不许导出 ----
 
 def test_stale_db_changed_export_refused(tmp_path, monkeypatch):
-    monkeypatch.delenv(W.ALLOW_STALE_GLYPH_ENV, raising=False)
+    monkeypatch.delitem(_waive._GRANTS, W.ALLOW_STALE_GLYPH_GATE, raising=False)
     store = _seed(tmp_path / "data", {"glyphs.jsonl": 100})
     with pytest.raises(SystemExit, match="比数据目录的字形账本旧"):
         W._export_if_changed(_hooks(tmp_path, {"glyphs.jsonl": 98}), tmp_path / "data",
@@ -80,7 +81,7 @@ def test_stale_db_changed_export_refused(tmp_path, monkeypatch):
 
 
 def test_stale_db_allow_env(tmp_path, monkeypatch):
-    monkeypatch.setenv(W.ALLOW_STALE_GLYPH_ENV, "1")
+    monkeypatch.setitem(_waive._GRANTS, W.ALLOW_STALE_GLYPH_GATE, {"why": "人为清理字形库", "ticket": "GUJI-1"})
     _seed(tmp_path / "data", {"glyphs.jsonl": 100})
     assert W._export_if_changed(_hooks(tmp_path, {"glyphs.jsonl": 101}), tmp_path / "data",
                                 {"glyph_db_fp": "old", W.GLYPH_DB_STALE: True})
@@ -165,7 +166,7 @@ def _sqlite_db(path: Path, n_instances: int) -> Path:
 
 
 def test_empty_sqlite_db_refused_before_export(tmp_path, monkeypatch):
-    monkeypatch.delenv(W.ALLOW_GLYPH_SHRINK_ENV, raising=False)
+    monkeypatch.delitem(_waive._GRANTS, W.ALLOW_GLYPH_SHRINK_GATE, raising=False)
     store = _seed(tmp_path / "data", {"glyphs.jsonl": 100, "exemplars.jsonl": 50})
     db = _sqlite_db(tmp_path / "glyph.db", 0)
     h = W.GlyphHooks(fingerprint=lambda p: "new-fp", export=lambda *a: pytest.fail("空库不该导出"),

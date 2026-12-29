@@ -33,7 +33,10 @@ def main(argv=None) -> int:
     if not a.write:
         work = Path(tempfile.mkdtemp(prefix="ubai_")) / "p"
         (work / a.book).mkdir(parents=True)
-        shutil.copytree(prod / a.book / "char_decide", work / a.book / "char_decide")
+        from ..products_io import DECIDE_STEPS
+        for _s in DECIDE_STEPS:                 # 新旧目录名都带（并存时各拷各的）
+            if (prod / a.book / _s).is_dir():
+                shutil.copytree(prod / a.book / _s, work / a.book / _s)
     from ..datastore.d1conn import query_source
     with query_source("GM2/blank_unbacked_cli"):
         r = blank_unbacked_ai(work, a.book, a.text_id, Path(a.out))

@@ -95,7 +95,7 @@ def _products(ws: Path) -> Path:
 
 
 def export_cmd(ws: Path, book: str, *, chapter: str, out: Path, text_version: str, meta: Path,
-               prev_char: Path | None = None) -> list[str]:
+               prev_char: Path | None = None, only_pages: str | None = None) -> list[str]:
     """导出命令，参数同 cv ``republish.py from-pack``：本包导出器、char-cord、cv 格位口径、现行文本版本、meta、四庫拆页表。
 
     不走 ``guji export format <册> …``：cv ≥0.9.7 的 ``guji export`` 把册号后面全当 REMAINDER，-w／--out／--chapter 吃不到；
@@ -112,6 +112,8 @@ def export_cmd(ws: Path, book: str, *, chapter: str, out: Path, text_version: st
         cmd += ["--split-table", str(split)]
     if prev_char is not None:
         cmd += ["--prev-char", str(prev_char)]
+    if only_pages:
+        cmd += ["--only-pages", only_pages]
     return cmd
 
 
@@ -140,7 +142,7 @@ def export_mark_problem(export: Path) -> tuple[str, str] | None:
     return "failed", f"导出失败标记（{d.get('at')}，{d.get('why') or '导出没成'}）"
 
 
-def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_id: str) -> Path:
+def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_id: str, only_pages: str | None = None) -> Path:
     """本机产物 → 导出目录（每次现导，保证是当前 ★main 包）。出不来抛 SystemExit（别拿旧导出写文本）。
 
     文本版本与「保 u 连续」用的现行 char 都取 book-text origin/dev（后面计划、落文本也是对 dev）。"""
@@ -166,7 +168,7 @@ def refresh_export(ws: Path, book: str, *, chapter: str, book_text: Path, text_i
     if prev:
         prev_f = side / f"{chapter}.char.json"
         prev_f.write_text(json.dumps(prev, ensure_ascii=False), encoding="utf-8")
-    cmd = export_cmd(ws, book, chapter=chapter, out=out, text_version=tv, meta=meta, prev_char=prev_f)
+    cmd = export_cmd(ws, book, chapter=chapter, out=out, text_version=tv, meta=meta, prev_char=prev_f, only_pages=only_pages)
     print("→ " + " ".join(cmd), file=sys.stderr)
     r = subprocess.run(cmd, env={**os.environ, "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8"}, timeout=EXPORT_TIMEOUT)
     if r.returncode or not (out / f"{chapter}.char.json").exists():
@@ -410,10 +412,16 @@ def text_plan(ws: Path, book: str, *, text_id: str, book_text: Path, pending: di
                         f"用 python -m guji_manager.ops.renumber 把 book-text 改成 {ch}，或改册配置")
         return {"status": "blocked", "why": why}
     from .formats.guji_char_cord import half_jz_lacuna_runs
-    tbl = table_cells_in(B._chars(new))
-    if tbl:      # 表格格暂不落书文：导出里有就拦，不静默落、不静默丢
-        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（身份办法定之前只在验收链里用），"
+    in_text = {a for a, _x in B._chars(old)}
+    tbl = [a for a in table_cells_in(B._chars(new)) if a not in in_text]
+    if tbl:      # 书文里没有的表格格不从这条路落：导出里有就拦，不静默落、不静默丢（表格走 ops.table_land）
+        return {"status": "blocked", "why": f"导出里有表格格 {len(tbl)} 个（col≥100000，如 {tbl[:3]}）：表格格暂不落书文（只在验收链里用；表格另由 ops.table_land 落），"
                                             f"别把开了 table_chars 的包当 ★main 落文本"}
+    from . import tables as _TB
+    try:         # 书文已有的表格带进来再比（do_book 同）：不带会把整张表报成「包里没有」
+        _TB.carry_char(old, new)
+    except _TB.TableError as e:
+        return {"status": "blocked", "why": str(e)}
     half = [(d, [k for k in ks if k not in pending]) for d, ks in half_jz_lacuna_runs(new)]
     half_out = [d for d, ks in half if ks]
     if half_out:     # 导出器只提示（GM4 12-03）；这里把关：整段阙文的单边夹注格必须在待审条目里、让人看图，否则是切坏格静默落

@@ -64,6 +64,7 @@ class ConsumeResult:
     box_gate_rebound: int = 0    # 人裁框对不上、按事件 u 改绑到对得上的格再收的条数
     box_gate_pending: int = 0    # 改绑也对不上、不进字形库的条数（待改绑，事件原样留着）
     box_gate_pending_keys: list = None  # type: ignore[assignment]
+    bbox_missing: int = 0       # 入库时拿不到页图框、instances.bbox 写了空的条数（读不到这一册产物；新入库一律带框，空的要看得见）
     box_gate_bad: int = 0       # 写入闸（GUJI-884）：字块图的框与书文现行格框对不上的条数（auto／ai 级不收；人裁先按框改绑，找不到进待改绑）
     ai_vision_pool: int = 0     # level=ai 只有看图、没有别的依据，不入刻例的条数（用户 12-24 13:44 答「AI 只看图不算放行依据」）
     variant_pool: int = 0       # 同义异体只有 AI 看图、没人裁，进待核池没入刻例的条数
@@ -124,6 +125,8 @@ class ConsumeResult:
             return {"box_gate": "已关（GUJI_BOX_GATE=0），本次没有核框"}
         d = {k: v for k, v in (("box_gate_unchecked", self.box_gate_unchecked), ("box_gate_bad", self.box_gate_bad),
                                ("box_gate_rebound", self.box_gate_rebound), ("box_gate_pending", self.box_gate_pending)) if v}
+        if self.bbox_missing:
+            d["bbox_missing"] = self.bbox_missing
         if self.box_gate_pending_keys:
             d["box_gate_pending_keys"] = self.box_gate_pending_keys
         return d
@@ -587,6 +590,7 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
     到有这一册产物与字块缓存的机器上再落（`auto_admit` 不给报错的事件记账）。核验结果在事件里，重放不重核。"""
     import cv2
     from .._cv import binarize_page
+    _bbm: dict = {}
     for e, _d in backfills:
         key = e.target.key[3:] if e.target.key.startswith("v2:") else e.target.key
         db_id, p = db_id_for(db, key), e.payload
@@ -614,9 +618,13 @@ def _admit_backfills(res: ConsumeResult, backfills, db, cache) -> None:
             continue
         png = cv2.imencode(".png", binarize_page(img, edge_margin=0))[1].tobytes()
         meta = _backfill_meta(p)
+        # 同上：回库事件按 u 核过一致才带框，对不上留空计数（不按格号硬取）
+        _g = _box_gate_of(book, key, _bbm, (e.target.anchor or {}).get("u"))
+        bb = _g.get("pack_box") if _g and _g.get("结论") == "一致" else None
+        res.bbox_missing += not bb
         ok = db.admit_instance(db_id, ch, png, provenance="auto", shape=ch,
                                evidence={"event": e.id, "batch": e.batch, "source": "auto", "backfill": True, **meta},
-                               page=pg, col=int(col), idx=int(slot))
+                               page=pg, col=int(col), idx=int(slot), bbox=bb)
         res.added += bool(ok)
         res.skipped += not ok
     db.conn.commit()
@@ -1068,6 +1076,10 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
         # 切分旗（一框吞两字 tall_box、划痕 scratch_suspect）：**只记进 evidence，人裁照常入库、照常有效**（CV0 12-24；
         # 判据全调 cv，同 ops.lib_backfill.seg_flags）。读不到页产物或装的 cv 太旧就不记
         sf = _seg_flag_of(book, patch_from, seg_memo)
+        # 框只在核过切分版本一致时取（CV0 12-28）：书文这格 u 对得上、框对得上（或已按框改绑）；
+        # 票在旧切分上点的、格号已挪的，按格号硬取会拿到别的格的框，留空计数
+        bb = (bg or {}).get("pack_box") if bg and (bg.get("结论") == "一致" or bg.get("rebind_from")) else None
+        res.bbox_missing += not bb
         ok = db.admit_instance(
             db_id, shape, cv2.imencode(".png", img)[1].tobytes(),
             provenance=prov, shape=shape,
@@ -1078,6 +1090,7 @@ def _admit_events(res, admits, db, cache, occ_of, occ_memo, binarize, bind_of,
                       **({"u": bg["u"], "vol": patch_from.split(":")[0]} if bg and bg.get("u") is not None else {}),
                       **({"rebind_from": bg["rebind_from"]} if bg and bg.get("rebind_from") else {}),
                       **({"box_gate": "未核"} if bg is None else {})},
+            bbox=[float(x) for x in bb] if bb else None,
             **_page_col_idx(e))
         if ok and _reinsert_evict_ids:
             _rid, _before = _reinsert_evict_ids

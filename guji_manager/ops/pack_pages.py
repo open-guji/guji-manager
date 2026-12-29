@@ -38,6 +38,37 @@ def load_known(path: Path | str | None = None) -> set[str]:
         return set()
 
 
+def known_pages_with_text(known: set[str], book_text: str | None = None) -> set[str]:
+    """基线（只告警）页里现行书文（book-text 检出里的 ``<册>.char.json``）已经有真字的：这些页不再是「空白／疑缺页」，该照拦
+    （GM2 12-28：后汉书 06:82 等 10 页在基线里，后来补了字，换包才被「保旧页 u 作废」挡下）。读不到书文 → 空集（不改变原行为）。
+    键＝书id:册:页；真字＝不是 □、不是图／标记。"""
+    import os
+    root = book_text or os.environ.get("GUJI_BOOK_TEXT")
+    if not root:
+        return set()
+    out: set[str] = set()
+    by_vol: dict[tuple[str, str], set[int]] = {}
+    for k in known:
+        b, _, rest = k.partition(":")
+        v, _, pg = rest.partition(":")
+        if b and v and pg.isdigit():
+            by_vol.setdefault((b, v), set()).add(int(pg))
+    for (b, v), pages in by_vol.items():
+        f = Path(root) / "Book" / b[-3] / b[-2] / b[-1] / b / "default" / f"{v}.char.json"
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for pg in d.get("pages", []):
+            n = pg.get("page") if isinstance(pg, dict) else None
+            if n is None or int(n) not in pages:
+                continue
+            if any(x.get("c") not in (None, "", "□") and x.get("fig") is None
+                   for c in pg.get("columns", []) for x in c.get("cells", [])):
+                out.add(f"{b}:{v}:{int(n)}")
+    return out
+
+
 def failed_pages(root: Path | str, book: str, steps: list[str] | None = None) -> dict[str, list[int]]:
     """{步: [页]}：每步 `_manifest.jsonl` 里页键最新记录是 failed 的页。"""
     out: dict[str, list[int]] = {}
@@ -170,7 +201,7 @@ def skipped_type_pages(root: Path | str, book: str, pages: list[int]) -> dict[st
 
 def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[str] | None = None,
           ws: str | None = None, blank: dict | None = None, ran_pages: set[int] | None = None,
-          human_rows: list[dict] | None = None) -> dict:
+          human_rows: list[dict] | None = None, text_skip: set[int] | None = None) -> dict:
     """``ran_pages``＝本单实际跑的页（部分页重跑的单）：0 字页只拦这些页，没跑的页（底包带来的）只告警，列进 ``zero_unrun``。"""
     res = {"failed": failed_pages(root, book, steps)}
     ss = read_strict_stop(root, book)
@@ -181,7 +212,17 @@ def check(root: Path | str, book: str, nonbody: dict | None = None, steps: list[
         res["zero_computed"], res["zero_text"] = False, []
     else:
         res["zero_computed"], res["zero_text"] = zero_text_pages(root, book, nonbody, ws, blank)
+    if text_skip is None:                          # 册配置 text_skip_pages 登记的页（装订重复叶、缺影像灰图占位）：本来就不出正文，0 字页不报、不用进基线
+        try:
+            from ..text_skip import skip_pages
+            text_skip = set(skip_pages(book))
+        except Exception:  # noqa: BLE001 —— 读不到册配置当没有登记
+            text_skip = set()
+    if text_skip:
+        res["zero_text_skip"] = [p for p in res["zero_text"] if p in text_skip]
+        res["zero_text"] = [p for p in res["zero_text"] if p not in text_skip]
     known = load_known() if ws else set()          # 12-23 main 包里已有的 0 字页（基线）：只告警不拦，新出现的才拦
+    known -= known_pages_with_text(known)          # 12-28：基线页现行书文已有真字的不再放过（要配 GUJI_BOOK_TEXT；没配照旧）
     res["zero_known"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" in known]
     res["zero_text"] = [p for p in res["zero_text"] if f"{ws}:{book}:{p}" not in known]
     if ran_pages:

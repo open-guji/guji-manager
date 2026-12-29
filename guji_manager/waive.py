@@ -160,7 +160,7 @@ def test_on(monkeypatch, key: str) -> None:
 def internal(gate: str, why: str) -> None:
     """代码内部的程序化放行（如 reanchor 补锚照抄旧框）：不要 ticket，但留痕。"""
     load()
-    _GRANTS.setdefault(gate, {"why": why, "ticket": "内部"})
+    _GRANTS.setdefault(gate, {"why": why, "ticket": "内部放行"})     # 票号中心库要至少 3 个字
 
 
 def add(gate: str, why: str) -> None:
@@ -212,6 +212,26 @@ def scrub(text: str, *, ticket: bool = False) -> str:
     return s
 
 
+WAIVE_LOG_ONLINE = True    # /v1/waive_log 随中心库 v0.2.2 上线（12-28）；False 时只写本机 _waivers.tsv（测试夹具用）
+
+
+def _post_log(gate: str, g: dict) -> None:
+    """豁免记录写中心库：全部字段先 scrub；写失败只告警，不拦（本机 tsv 仍在）。"""
+    if not WAIVE_LOG_ONLINE:
+        return
+    try:
+        from . import __version__
+        import importlib      # 晚绑定：decisions_client 已经 import waive，这里不能再静态 import 回去（import 环检查）
+        # 各字段长度上限同 Worker waivelog.ts，超了整条拒收
+        importlib.import_module(__package__ + ".decisions_client").DecisionsClient().waive_log_post(
+            gate=gate[:64], why=scrub(g["why"])[:500], ticket=scrub(g["ticket"], ticket=True)[:120],
+            ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), cmd=scrub(" ".join(sys.argv[:3]))[:200],
+            machine=scrub(os.environ.get("GUJI_MACHINE") or "")[:64], actor=scrub(os.environ.get("GUJI_ACTOR") or "")[:64],
+            manager_version=__version__[:32])
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠ 豁免记录没写进中心库（{type(e).__name__}），本机 _waivers.tsv 有记录", file=sys.stderr)
+
+
 def _log(gate: str, g: dict) -> None:
     print(f"⚠ 一次性豁免：{gate}（理由：{scrub(g['why'])}；票：{scrub(g['ticket'], ticket=True)}）", file=sys.stderr)
     try:
@@ -226,6 +246,7 @@ def _log(gate: str, g: dict) -> None:
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\t{gate}\t{scrub(g['why']).replace(chr(9), ' ')}\t{scrub(g['ticket'], ticket=True)}\t{cmd}\n")
     except OSError:
         pass
+    _post_log(gate, g)
 
 
 # --- 测试用 ---

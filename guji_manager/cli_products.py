@@ -340,6 +340,7 @@ def _purity(book: str, root: Path, mixed_list: str | None = None, mixed_book: st
 def _retired_check():
     """标 main 的作废号闸（ops.retired_u_gate），给 PK.promote 注入。"""
     from .ops import retired_u_gate as RG
+    from ._cv import packs as PK
     return lambda book: RG.problems(book, PK._ws_name())
 
 

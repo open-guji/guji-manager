@@ -188,9 +188,10 @@ def _center_in(b, boxes) -> bool:
 
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
          *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
-         bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2") -> dict:
+         card_cells: dict[int, list[str]] | None = None, bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2", issue_floor: int = 0) -> dict:
     """纯函数。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
-    ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
+    ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。``card_cells``：开着的卡 {u: [卡格…]}（给并号闸认「卡已在最终号、同一格」；
+    None＝不知道卡在哪格，并号闸照旧见卡就拒）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
     probs: list[str] = []
     row = led.page(page)
@@ -269,11 +270,36 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     #   书文字与配上的新框的包字相同；一样不满足整页拒。旧号或最终号上有人裁／读者票／开卡一律拒。
     into_final: list[tuple[str, int, int]] = []       # (书文格, 旧 u, 最终 u)：实字改用最终号
     into_retired: list[tuple[str, int, int | None]] = []   # (书文格, 旧 u, 最终 u)：□ 退役
+    card_ok: list[tuple[str, int, int, str]] = []    # (书文格, 旧 u, 最终 u, 卡格)：最终号上的卡已在新格，不算压着
     for a, u in sorted(into_used.items()):
         f, seen = u, {u}
         while f in ret and "into" in ret[f] and ret[f]["into"] not in seen:
             f = int(ret[f]["into"]); seen.add(f)
         bad_u = [x for x in (u, f) if x in (decided_u or set()) or x in (carded_u or set())]
+        # 放行一种（WYG 12-28）：实字、只有最终号上有开着的卡，且卡全在这次配上的新格上（卡不用动，书文改用最终号是追上账和卡）；
+        # 两个号都没有人裁／读者票、旧号没有开着的卡。卡在哪格查不到照旧拒；后面五样核对一样不少。
+        k_new = p_of_a.get(a)
+        if (bad_u == [f] and f != u and _real(bt_chars.get(a)) and not {u, f} & (decided_u or set())
+                and k_new is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {k_new}):
+            card_ok.append((a, u, f, k_new))
+            bad_u = []
+        # □ 走退役那条路的同样认（WYG 12-28 第二次）：旧格被新框盖住、最终号在书文里只有一个 □ 格、卡全在它的新格上。
+        # 两个 □ 并成一框时最终号那格按 IoU 可能配不上：同一个新框也盖住它、且没配给别的书文格，就配给它（否则报空位）。
+        elif (bad_u == [f] and f != u and pos_mode and a in cover and not _real(bt_chars.get(a))
+                and not {u, f} & (decided_u or set())):
+            afs = [x for x, v in bt_u.items() if v == f]
+            if len(afs) == 1 and not _real(bt_chars.get(afs[0])):
+                af = afs[0]
+                kf = p_of_a.get(af)
+                merged = kf is None and cover.get(af) == cover[a] and cover[a] not in {kk for x, kk in pairs if x != a}
+                if merged:
+                    kf = cover[a]
+                if kf is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {kf}:
+                    if merged:
+                        p_of_a[af] = kf
+                        pairs.append((af, kf))
+                    card_ok.append((a, u, f, kf))
+                    bad_u = []
         if bad_u:
             probs.append(f"书文 {a} 的号 u{u}（并入最终 u{f}）：u{bad_u} 上有人裁／读者票／开着的卡，拒，交书线核")
             continue
@@ -394,7 +420,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if u in decided_u:
             probs.append(f"u{u} 有裁定，要退役：人裁不能丢")
     adds = [k for k in pack_chars if k not in paired_k and f"{book}:{k}" not in new]
-    nxt = umax
+    nxt = max(umax, int(issue_floor or 0))     # 新格发号下限：账、book-text（含已作废、表格格的号）取大，不发书文已用过的号（12-28 SJ 问）
     add_u: dict[str, int] = {}
     for k in sorted(adds, key=lambda s: [int(x) if x.lstrip('-').isdigit() else 0 for x in re.findall(r"-?\d+", s)] + [s]):
         if k in old and (old[k] not in bt_us) and old[k] not in tail_us:      # 原址号被 □尾格退役的，实字格要发新号（后汉书 28:115:5:2 六）
@@ -421,7 +447,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "mism": mism, "pos": locals().get("shift_info"),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "card_ok": [x for x in card_ok if (x[0], x[1], x[2]) in into_final + into_retired], "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 

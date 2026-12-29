@@ -361,12 +361,12 @@ def _paths_with_hits(cur, ws: str, keys: list[str], us: list[tuple[str, int]], k
 
 
 def _human_exemplars_on(cur, ws: str, ids: list[str], reason: str = "", by: str = "") -> dict:
-    """被撤事件挂着的 provenance=human 准入数（借库会把它们当人裁借出去）。有就提示用 `ops.void_retire` 退样本／改挂（上限 20 只列单）。"""
+    """被撤事件挂着的 provenance=human 准入数（借库会把它们当人裁借出去）。evidence.level 明确是 ai 的不数（旧入库口把 AI 事件也标 provenance=human，CV3 12-23 已写回 level=ai、cv 当不独立，GM3 12-28）；没记 level 的照数。有就提示用 `ops.void_retire` 退样本／改挂（上限 20 只列单）。"""
     bases = sorted({str(i).split("~", 1)[0] for i in ids} | set(ids))
     n, samples = 0, []
     for k in range(0, len(bases), 40):
         part = bases[k:k + 40]
-        cur.execute("SELECT instance_id FROM glyph_admissions WHERE ws = %s AND (provenance = 'human' OR json_extract(evidence, '$.prov_fix') IS NOT NULL) AND json_extract(evidence, '$.stale') IS NULL AND json_extract(evidence, '$.event') IN ("
+        cur.execute("SELECT instance_id FROM glyph_admissions WHERE ws = %s AND (provenance = 'human' OR json_extract(evidence, '$.prov_fix') IS NOT NULL) AND json_extract(evidence, '$.stale') IS NULL AND (json_extract(evidence, '$.level') IS NULL OR json_extract(evidence, '$.level') <> 'ai') AND json_extract(evidence, '$.event') IN ("
                     + ",".join(["%s"] * len(part)) + ")", [ws, *part])
         rows = cur.fetchall()
         n += len(rows)

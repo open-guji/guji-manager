@@ -256,6 +256,86 @@ REASON_KEYS = ("reopen_reason", "reopen_prior", "reopen_cause")       # 重问�
 BLOCKED_KEY = "被拦（已有人答过）"
 REOPEN_CAUSES = ("image_changed", "u_migrate_voided")      # reopen_cause 只许这两种，由 reconcile／u_migrate 自己写，调用方别填
 
+#: U1：`recheck_origin` 标准词表（对齐 guji-agent#175 七类 + 既有 REOPEN_CAUSES）。
+#: 允许写入任意符合 `RECHECK_ORIGIN_RE` 的历史/扩展词条以保持可追溯、不崩溃。
+RECHECK_ORIGIN_TAXONOMY = (
+    "blind_retracted",
+    "human_unsure",
+    "replace_align_veto",
+    "group_flow_abstain",
+    "ai_low_conf",
+    "evidence_missing",
+    "special_ask",
+    "image_changed",
+    "u_migrate_voided",
+)
+RECHECK_ORIGIN_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+
+_ORIGIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("image_changed", ("image_changed", "换图", "格图变", "图变")),
+    ("u_migrate_voided", ("u_migrate_voided", "u 作废", "u作废", "u 迁移", "u-closeout")),
+    ("blind_retracted", ("blind_retracted", "blind", "盲读", "撤回", "retract")),
+    ("human_unsure", ("human_unsure", "cl-1208", "人点存疑", "存疑", "unsure")),
+    ("replace_align_veto", ("replace_align_veto", "replace_align", "否决", "veto")),
+    ("group_flow_abstain", ("group_flow_abstain", "group_flow", "abstain", "disagree")),
+    ("ai_low_conf", ("ai_low_conf", "low_conf", "低把握")),
+    ("evidence_missing", ("evidence_missing", "补依据", "缺依据", "无依据", "basis_missing")),
+    ("special_ask", ("special_ask", "剌/刺", "专项", "库文一致", "lib_text_check")),
+)
+
+
+def _match_origin_text(text: str) -> str | None:
+    s = str(text or "").strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low in RECHECK_ORIGIN_TAXONOMY:
+        return low
+    for token, kws in _ORIGIN_KEYWORDS:
+        if any(k in low or k in s for k in kws):
+            return token
+    return None
+
+
+def infer_recheck_origin(doc: dict | None, *, prev_doc: dict | None = None,
+                         reopen_cause: str | None = None, reopen_reason: str | None = None) -> str | None:
+    """推断/归一化 `recheck_origin`：显式值 → reopen_cause → reopen_reason/note/detail 关键词 → 上一版非 recheck 的 pending_reason。
+    合法的 `^[a-z0-9_]{1,64}$` 旧/自定义词条原样保留（可追溯、不崩溃）；无法推断时返回 None。"""
+    d = doc if isinstance(doc, dict) else {}
+    raw = str(d.get("recheck_origin") or "").strip()
+    if raw:
+        if RECHECK_ORIGIN_RE.fullmatch(raw):
+            return raw
+        hit = _match_origin_text(raw)
+        if hit:
+            return hit
+    for cand in (reopen_cause, d.get("reopen_cause")):
+        c = str(cand or "").strip()
+        if c and RECHECK_ORIGIN_RE.fullmatch(c):
+            return c
+    for txt in (reopen_reason, d.get("reopen_reason"), d.get("detail"), d.get("note")):
+        hit = _match_origin_text(txt)
+        if hit:
+            return hit
+    for src_d in (prev_doc, d):
+        if not isinstance(src_d, dict):
+            continue
+        pr = str(src_d.get("pending_reason") or "").strip()
+        if pr and pr not in ("recheck", "unknown") and RECHECK_ORIGIN_RE.fullmatch(pr):
+            return pr
+    return None
+
+
+def preserve_pending_reason(doc: dict, prev_doc: dict | None = None) -> dict:
+    """U1：当 `recheck` 为真时，禁止用 `"recheck"`（或空值）覆写上一版已有的非 `"recheck"` `pending_reason`。"""
+    if not doc.get("recheck") or not isinstance(prev_doc, dict):
+        return doc
+    prev_pr = prev_doc.get("pending_reason")
+    cur_pr = doc.get("pending_reason")
+    if prev_pr not in (None, "", "recheck") and cur_pr in (None, "", "recheck"):
+        return {**doc, "pending_reason": prev_pr}
+    return doc
+
 
 class ReopenRefused(ValueError):
     """这格已有用户本人／编辑作答，又要开「请人再问」的复审卡却没写重开理由（GM2 12-27 0.8.199：检查下沉到条目写入层，
@@ -360,9 +440,19 @@ class ItemStore:
             # （Web 12-24：17 张重开卡被藏）。清回待审，并去掉 resolved_level。
             rec["doc"] = {k: v for k, v in rec["doc"].items() if k != "resolved_level"} | {"review": "pending"}
         if isinstance(rec.get("doc"), dict):
+            prev_doc = (prev.get("doc") or {}) if prev else None
             d0 = {k: v for k, v in rec["doc"].items() if k != "reopen_cause"}        # reopen_cause 只有内部操作（_cause）能写，调用方、cv 产物、merge_recheck 带进来的一律剥掉
             if _cause in REOPEN_CAUSES:
                 d0["reopen_cause"] = _cause
+            if d0.get("recheck"):
+                d0 = preserve_pending_reason(d0, prev_doc)
+                origin = infer_recheck_origin(
+                    d0, prev_doc=prev_doc,
+                    reopen_cause=_cause if _cause in REOPEN_CAUSES else d0.get("reopen_cause"),
+                    reopen_reason=d0.get("reopen_reason"),
+                )
+                if origin:
+                    d0["recheck_origin"] = origin
             if rec.get("state") == "resolved":                                         # 关卡：一次理由不管终身
                 for k in (*REASON_KEYS, "reopen_at"):
                     d0.pop(k, None)
@@ -404,11 +494,17 @@ class ItemStore:
             raise KeyError(f"{ref} 对应 {len(hit)} 条条目（{' '.join(r['id'] for r in hit)}），请给条目 id")
         return hit[0]
 
-    def withdraw(self, ref: str, *, by: str, why: str = "") -> dict:
+    def withdraw(self, ref: str, *, by: str, why: str = "", withdraw_reason: str | None = None,
+                 pack_sha: str | None = None) -> dict:
         r = self._one(ref)
         if r["state"] == "withdrawn":
             return r
-        return self.put(r, op="withdraw", by=by, why=why, state="withdrawn")
+        extra: dict = {}
+        if withdraw_reason:
+            extra["withdraw_reason"] = withdraw_reason
+        if pack_sha:
+            extra["pack_sha"] = pack_sha
+        return self.put(r, op="withdraw", by=by, why=why, state="withdrawn", **extra)
 
     def restore(self, ref: str, *, by: str, why: str = "") -> dict:
         r = self._one(ref)
@@ -498,7 +594,9 @@ class ItemStore:
         doc = {"review": "pending", **_cell_doc(doc)}
         if live:
             r = live[0]
-            merged = {**(r.get("doc") or {}), **doc}
+            prev_doc = r.get("doc") or {}
+            merged = {**prev_doc, **doc}
+            merged = preserve_pending_reason(merged, prev_doc)
             was_out = r["state"] == "withdrawn"
             st = state if (reopen or not was_out) else "withdrawn"
             return self.put(r, op="restore" if (was_out and st != "withdrawn") else "add", by=by, why=why, doc=merged, state=st, _cause=_cause, **({"fp": fp} if fp else {}), **extra)
@@ -638,7 +736,7 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
     - `keep_blank`：书文里仍是 □ 的格号集合（12-25 GM2，三国志 14 有 240 格「卡被按新单关了、书文仍 □」没卡没字）：这些格的开着条目不因
       「新单没有了」而关，计入「留（书文仍□）」。
     - `has_basis`：``item -> bool``（`review.close_basis.basis_checker`，GM2 12-28）。给了就只关「该格有够格裁定」的卡，没有的保持开着、计入
-      「留（无合格依据）」；没给＝老行为（只给测试和旧调用方用，land／reconcile 命令都给）。
+      「留（无合格依据）」并按类别计到「无依据分类」；**没给＝默认不关**（12-28 起）。
     返回各项计数与明细。"""
     at = at or now()
     fps = fps or {}
@@ -789,9 +887,15 @@ def reconcile(store: ItemStore, cells: Iterable[dict], *, src: str, fps: dict[st
                 if r["cell"] in keep_blank:
                     out.setdefault("留（书文仍□）", []).append(r["cell"])
                     continue
-                if has_basis is not None and not has_basis(r):         # 没有合格依据的卡不自动关（GM3／GM4 12-28：305 张 pipeline 关卡）
+                if has_basis is None or not has_basis(r):         # 没传 has_basis＝默认不关；没有合格依据的卡不自动关（GM3／GM4 12-28：305 张 pipeline 关卡）
                     out.setdefault("留（无合格依据）", []).append(r["cell"])
+                    c = getattr(has_basis, "cat", None)
+                    cats = out.setdefault("无依据分类", {})
+                    k = c(r) if c else "其他"
+                    cats[k] = cats.get(k, 0) + 1
                     continue
+                if getattr(has_basis, "why", None) and has_basis.why.get(r["id"]):
+                    out.setdefault(f"关（{has_basis.why[r['id']].split('，')[0]}）", []).append(r["cell"])
                 store.put(r, op="close", by=by, at=at, why=src, state="closed")
                 out["关"].append(r["cell"])
     return out
