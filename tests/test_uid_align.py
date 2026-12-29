@@ -287,7 +287,7 @@ def test_advance_no_label_hint_text():
 
 
 def test_into_final_open_card_on_new_cell(tmp_path):
-    """并号闸（WYG 12-28）：最终号上开着的卡已在新格、旧号无卡、两号无人裁 → 放行；缺一样或查不到卡格照旧拒。"""
+    """卡随号走（12-29 定）：最终号上开着的卡、旧号无卡、两号无人裁／读者票 → 放行（卡不在新格也放，随号挪）；缺一样或查不到卡格照旧拒。"""
     led = ledger(tmp_path, {"5:1:1": 21, "5:1:2": 30})
     led.append([make_line(B, 0, None, {}, lineage=[{"u": 22, "into": 21}])])
     bt = {"5:1:1": (22, "甲"), "5:1:2": (30, "丙")}            # 书文还用旧号 22，账和卡都在最终号 21
@@ -302,10 +302,11 @@ def test_into_final_open_card_on_new_cell(tmp_path):
     assert r["probs"] == [], r["probs"]
     assert r["into_final"] == [("5:1:1", 22, 21)] and r["card_ok"] == [("5:1:1", 22, 21, "5:1:1")]
     assert r["map_after"]["5:1:1"] == 21
+    for cells in (["5:1:2"], ["5:1:1", "5:1:2"]):                                    # 卡还在别格：随号走
+        r = run(carded_u={21}, card_cells={21: cells})
+        assert r["probs"] == [] and r["card_ok"] == [("5:1:1", 22, 21, "5:1:1")] and r["map_after"]["5:1:1"] == 21, r["probs"]
     refused = [dict(carded_u={21}),                                                  # 不知道卡在哪格
                dict(carded_u={21}, card_cells={}),
-               dict(carded_u={21}, card_cells={21: ["5:1:2"]}),                      # 卡在别格
-               dict(carded_u={21}, card_cells={21: ["5:1:1", "5:1:2"]}),
                dict(carded_u={21, 22}, card_cells={21: ["5:1:1"], 22: ["5:1:1"]}),   # 旧号还有开着的卡
                dict(carded_u={22}, card_cells={22: ["5:1:1"]}),
                dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={21}),      # 有人裁／读者票
@@ -336,7 +337,9 @@ def test_into_blank_merged_box_card_on_final(tmp_path):
     assert r["probs"] == [], r["probs"]
     assert r["into_retired"] == [("5:1:2", 22, 21)] and r["card_ok"] == [("5:1:2", 22, 21, "5:1:1")]
     assert r["map_after"]["5:1:1"] == 21 and 22 not in r["map_after"].values()
-    for kw in (dict(carded_u={21}), dict(carded_u={21}, card_cells={21: ["5:1:2"]}),
+    r = run(carded_u={21}, card_cells={21: ["5:1:2"]})                              # 卡在别格：随号走
+    assert r["probs"] == [] and r["card_ok"] == [("5:1:2", 22, 21, "5:1:1")], r["probs"]
+    for kw in (dict(carded_u={21}), dict(carded_u={21}, card_cells={}),
                dict(carded_u={21, 22}, card_cells={21: ["5:1:1"], 22: ["5:1:2"]}),
                dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={22}),
                dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={21})):
@@ -367,3 +370,25 @@ def test_blank_seen_into_blank_uncovered(tmp_path):
     kw = dict(cut_boxes={"5:1:1": [100, 0, 10, 10]}, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [500, 500, 10, 10]})
     r = plan(led, 5, bt, {"5:1:1": "甲"}, blank_seen={20: "图/u20.png"}, **kw)
     assert r["probs"] == [] and r["into_retired"][0][:2] == ("5:2:2", 20) and r["blank_used"], r["probs"]
+
+
+def test_votes_recorded_by_card_id_only_count_as_decided(tmp_path, monkeypatch):
+    """读者票只记卡号、不带 u：按卡号查到就算这个 u 有票（卡不许随号走）；AI 行不算。"""
+    import sqlite3
+
+    import guji_manager._cv as CV
+    import guji_manager.datastore.connect as DC
+    from guji_manager.uid import cli
+
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE text_decision (ws TEXT, book TEXT, u INTEGER, item TEXT, level TEXT);"
+                     "CREATE TABLE pending_live (ws TEXT, vol TEXT, item_id TEXT, u INTEGER, cell TEXT, state TEXT);")
+    for i, u in (("pi_voted", 21), ("pi_ai", 30), ("pi_clean", 31)):
+        db.execute("INSERT INTO pending_live VALUES ('w', '13', ?, ?, '5:1:1', 'open')", (i, u))
+    db.execute("INSERT INTO text_decision VALUES ('w', '001', NULL, 'pi_voted', 'reader')")
+    db.execute("INSERT INTO text_decision VALUES ('w', '13', NULL, 'pi_ai', 'ai')")
+    monkeypatch.setattr(DC, "connect", lambda *a, **k: type("C", (), {"execute": lambda self, q, p: db.execute(q.replace("%s", "?"), p)})())
+    (tmp_path / "workspace.yaml").write_text("id: w\n", encoding="utf-8")
+    monkeypatch.setattr(CV, "workspace_root", lambda: tmp_path)
+    dec, cards = cli._decided_and_cards("13", [21, 30, 31])
+    assert dec == {21} and {c[0] for c in cards} == {"pi_voted", "pi_ai", "pi_clean"}

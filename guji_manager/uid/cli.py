@@ -413,7 +413,9 @@ def cmd_align_page(a) -> None:
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
     for x, u, f, k in pl.get("card_ok") or []:
-        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
+        at = [c for _, v, c, _ in cards if v == f and c != k]
+        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：旧号无卡，两号无人裁／读者票；u{f} 开着的卡"
+              + (f"现在 {'、'.join(at)}，随号挪到 {k}（pending remap）" if at else f"已在新格 {k}"))
     if seen is not None:
         here = {u for u, _ in bt_pg.values() if u} & set(seen)
         used = pl.get("blank_used") or {}
@@ -540,6 +542,12 @@ def _decided_and_cards(book: str, us: list[int]):
             dec |= {int(u) for (u,) in c.execute(f"SELECT u FROM text_decision WHERE ws = %s AND book IN ({qv}) AND level <> %s AND u IN ({qu})", [ws] + vols + ["ai"] + ch).fetchall()}
             cards += [(i_, int(u), cell, st) for i_, u, cell, st in c.execute(
                 f"SELECT item_id,u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND state = %s AND u IN ({qu})", [ws] + vols + ["open"] + ch).fetchall()]
+        on_card = {i_: u for i_, u, _, _ in cards}          # 读者票可能只记卡号、不带 u：按卡号再查一遍，有票的卡不许随号走
+        ids = sorted(on_card)
+        for i in range(0, len(ids), 40):
+            ch = ids[i:i + 40]
+            qi = ",".join(["%s"] * len(ch))
+            dec |= {on_card[x] for (x,) in c.execute(f"SELECT item FROM text_decision WHERE ws = %s AND item IN ({qi}) AND level <> %s", [ws] + ch + ["ai"]).fetchall()}
     except Exception as e:  # noqa: BLE001
         print(f"⚠ 查裁定／卡失败，保守当全部有裁定：{e}", file=sys.stderr)
         return set(us), []
