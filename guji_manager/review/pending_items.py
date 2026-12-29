@@ -467,7 +467,7 @@ class ItemStore:
             d0 = {k: v for k, v in rec["doc"].items() if k != "reopen_cause"}        # reopen_cause 只有内部操作（_cause）能写，调用方、cv 产物、merge_recheck 带进来的一律剥掉
             if _cause in REOPEN_CAUSES:
                 d0["reopen_cause"] = _cause
-            if d0.get("recheck"):
+            if d0.get("recheck") or d0.get("pending_reason") == "recheck":
                 d0 = preserve_pending_reason(d0, prev_doc)
                 origin = infer_recheck_origin(
                     d0, prev_doc=prev_doc,

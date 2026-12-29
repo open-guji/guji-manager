@@ -248,7 +248,7 @@ def op_pack_get(access: Access, p: dict):
 # ---------------------------------------------------------------- 待审条目
 
 CARD_KEYS = ("why", "note", "detail", "pending_reason", "pending_reason_detail", "pending_reason_cause",
-             "pending_reason_cause_detail", "conf", "margin", "ctx", "grp", "prior", "recheck", "audience",
+             "pending_reason_cause_detail", "conf", "margin", "ctx", "grp", "prior", "recheck", "recheck_origin", "audience",
              "cands", "alt", "lib_top", "ref", "refc")      # 不带 img（单格图，体积大）
 
 
