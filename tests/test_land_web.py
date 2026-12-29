@@ -1355,8 +1355,10 @@ def test_old_ruling_does_not_revert_later_manual_fix(tmp_path, monkeypatch):
     u_of = {"1:1:1": 70, "1:1:2": 71, "1:1:3": 72}
     monkeypatch.setattr(L, "ruling_times", lambda *a: {70: ("2026-12-02T00:00:00Z", "剌"), 71: ("2026-12-02T00:00:00Z", "丙")})
     ok, held = L.hold_reverts(c, "22.char.json", "022", items, u_of, text_id="t")
-    assert [x[0] for x in ok] == ["1:1:2", "1:1:3"] and [x[0] for x in held] == ["1:1:1"]       # 自动提交改过的、空格子照落
+    assert [x[0] for x in ok] == ["1:1:2", "1:1:3"] and [x[0] for x in held] == ["1:1:1"]       # 自动提交改过的、账里没这个 u 的空格子照落
     assert "手改过" in held[0][4]
+    blank = [("1:1:1", "□", "剌", "H-old")]                                                     # 人工改过之后留 □ 的格，旧批也不许填
+    assert L.hold_reverts(c, "22.char.json", "022", blank, u_of, text_id="t")[1]
     monkeypatch.setattr(L, "ruling_times", lambda *a: {70: ("2026-12-11T00:00:00Z", "剌")})       # 用户在手改之后又裁了一次
     assert L.hold_reverts(c, "22.char.json", "022", items[:1], u_of, text_id="t")[1] == []
     ok, held = L.hold_reverts(c, "22.char.json", "022", items[:1], u_of, text_id="t", vote_ts={"1:1:1": "2026-12-12T00:00:00Z"})
@@ -1366,3 +1368,4 @@ def test_old_ruling_does_not_revert_later_manual_fix(tmp_path, monkeypatch):
     monkeypatch.setattr(L, "ruling_times", boom)
     ok, held = L.hold_reverts(c, "22.char.json", "022", items, u_of, text_id="t")
     assert [x[0] for x in ok] == ["1:1:3"] and len(held) == 2                                      # 查不成：改已有字的都不落
+    assert L.hold_reverts(c, "22.char.json", "022", blank, u_of, text_id="t")[1] == []            # 查不成时填 □ 照落
