@@ -61,4 +61,27 @@ def test_registry_exact_rows_and_expiry(tmp_path):
 
 def test_registered_batch_covers_the_six_books():
     for ws in ("988g14m9dw", "988g89tszv", "988g44mdch", "988g25ri0x", "995ejelvk0", "988g3f0wsu"):
-        assert S.batch_close_rows(ws, today="2027-01-01") == {"R-near-pairclf-1228": "2026-12-29T03:59:43Z"}
+        assert S.batch_close_rows(ws, today="2027-01-01") .get("R-near-pairclf-1228") == "2026-12-29T03:59:43Z"
+
+
+def test_id_list_limits_batch(tmp_path):
+    from guji_manager import account_registry as AR
+    assert _run(only={"B1": frozenset({"a"})})["a"]["id"] == "e1" and _run(only={"B2": frozenset()})["a"]["id"] == "e1"
+    assert _run(only={"B1": frozenset({"b"})}) == {} and _run(only={"B1": frozenset()}) == {}
+    (tmp_path / S.BATCH_CLOSE_IDS).mkdir()
+    (tmp_path / S.BATCH_CLOSE_IDS / "l.txt").write_text("# 注\na\n", encoding="utf-8")
+    rows = ["\t".join(AR.HEADER)]
+    for i, obj in enumerate(("B1 T 清单=l.txt", "B2 T 清单=没这个.txt", "B3 T", "B4 T 别的")):
+        d = {h: "" for h in AR.HEADER}
+        d.update({"书": "甲书", "ws": "w1", "粒度": "机制", "键": f"EX-{i}", "状态": "豁免", "类型": "豁免", "机制": "batch_close_ok", "覆盖对象": obj, "到期": "2027-01-31"})
+        rows.append("\t".join(d[h] for h in AR.HEADER))
+    f = tmp_path / "t.tsv"
+    f.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    assert S.batch_close_only("w1", f, today="2027-01-01") == {"B1": frozenset({"a"}), "B2": frozenset()}
+    assert set(S.batch_close_rows("w1", f, today="2027-01-01")) == {"B1", "B2", "B3"}
+
+
+def test_partial_batch_is_registered_with_its_list():
+    """wyg-shape-clf-common-1228 用户只确认了一部分格：登记必须带清单，不许变成整批。"""
+    for ws in ("988g89tszv", "988g14m9dw"):
+        assert len(S.batch_close_only(ws, today="2027-01-01")["wyg-shape-clf-common-1228"]) == 837
