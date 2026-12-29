@@ -1,1 +1,1 @@
-- 对账真关硬闸放开（`settle_sync.CLOSE_RULE_LIVE=True`）。同时对账路径补上关卡依据：`pending-settle`（演练与真关）在原有各道之后再过 `close_basis_checker`，依据不够的不结案并按类别列出；没有 u 的卡对账不再关。\n- `scripts/land_web_loop.settle_after` 缺省改为关，`LAND_WEB_SETTLE=1` 才即时对账。collect-all「待审对账」步仍关着。\n
+- 对账真关硬闸放开（`settle_sync.CLOSE_RULE_LIVE=True`）。同时对账路径补上关卡依据：`pending-settle`（演练与真关）在原有各道之后再过 `close_basis_checker`，依据不够的不结案并按类别列出。没有 u 的卡对账本来就不关（plan 跳过），不变。\n- `scripts/land_web_loop.settle_after` 缺省改为关，`LAND_WEB_SETTLE=1` 才即时对账。collect-all「待审对账」步仍关着。\n
