@@ -37,7 +37,7 @@ def test_columns_parsed_and_validated(tmp_path):
 
 
 def test_fill_without_class_is_held(monkeypatch):
-    monkeypatch.setattr(ai_hold, "user_nod", lambda *a, **k: None)
+    monkeypatch.setattr(ai_hold, "user_nod_rows", lambda ws: {})
     assert "依据类别" in L.cell_file_basis_problem("ws", _v(), {"c": "□"}, True)
     assert L.cell_file_basis_problem("ws", _v(), {"c": "詮"}, False) is None      # 书文已是该字：事件照写
     assert L.cell_file_basis_problem("ws", _v(_selfrev=True), {"c": "□"}, True) is None
@@ -55,3 +55,14 @@ def test_backed_class_goes_into_event(monkeypatch):
 def test_class_not_matching_pack_is_held(monkeypatch):
     _pack(monkeypatch, ref="註")
     assert "核不过" in L.cell_file_basis_problem("ws", _v(_cf_basis_class="整理本同字"), {"c": "詮"}, False)
+
+
+def test_nod_only_with_user_message_id(monkeypatch):
+    """点名行的点头例外：册、u、字、现字对上且出处带用户消息号才认；只转引卡号的不认。"""
+    row = {"vol": "36", "u": "7", "ch": "詮", "cur": "□", "batch": "b", "src": "用户答「直接改」（用户消息 cmsg_01ABCDEFGHIJKLMN）"}
+    monkeypatch.setattr(ai_hold, "user_nod_rows", lambda ws: {"evt_x": row})
+    assert L.cell_file_basis_problem("ws", _v(), {"c": "□"}, True) is None
+    row["src"] = "GUJI-878#15363"
+    assert "依据类别" in L.cell_file_basis_problem("ws", _v(), {"c": "□"}, True)
+    row.update(src="用户消息 cmsg_01ABCDEFGHIJKLMN", u="8")
+    assert "依据类别" in L.cell_file_basis_problem("ws", _v(), {"c": "□"}, True)
