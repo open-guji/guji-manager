@@ -1442,6 +1442,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                     _keep.append(t)
             todo = _keep
         todo = _hold_cell_u_mismatch(todo, chapter, res)          # 卡格号≠书文里这个 u 所在格：不结案（GM2 12-25，和 land-web 的 vote_cell_mismatch 同口径）
+        todo = _hold_no_basis(todo, data, s, chapter, ws, events, bt_root, res, st)
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
         res["recheck_kept"] += st.get("recheck_kept", 0)
@@ -1633,11 +1634,11 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
     return ok, why
 
 
-def _text_chars(text_id: str, chapter: str):
-    """书文这册 {u: 现字}；读不到返回 None。"""
+def _text_chars(text_id: str, chapter: str, root: str | Path | None = None):
+    """书文这册 {u: 现字}；读不到返回 None。``root`` 缺省取环境里的书文检出根。"""
     try:
         from .. import text_pack_gate as G
-        root = _bt_root()
+        root = root or _bt_root()
         if not root:
             return None
         t = text_id
@@ -1710,6 +1711,26 @@ def named_close_filter(ws, data, text_id: str, chapter: str, store, ids) -> tupl
     return ok, {i: (chk.cat(store.items[i]) if i in store.items else "条目不在本册") for i in ids if i not in ok}
 
 
+def _hold_no_basis(todo: list[dict], data, store, chapter: str, ws: str, events: list[dict], bt_root, res: dict, st: dict) -> list[dict]:
+    """对账也过关卡依据（CV0 12-28）：``plan`` 说可关的，还要过 close_basis_checker（本人单点／AI 级要第二依据／暂缓批整格不关／裁定字＝书文现字）。
+    只收紧不放宽；依据读不到整册本轮不关。挡下的记进 ``res["basis_held"]``。演练和真关同样过。"""
+    if not todo:
+        return todo
+    chk = close_basis_checker(None, data, store.text_id, chapter, store, wsid=ws, events=events, bt_root=bt_root)
+    keep, held = [], []
+    for t in todo:
+        it = t["item"]
+        if chk is not None and chk(it):
+            keep.append(t)
+            continue
+        why = "依据读不到" if chk is None else chk.cat(it)
+        held.append({"vol": chapter, "cell": it.get("cell"), "u": it.get("u"), "item": it["id"], "why": why})
+        st.setdefault("why_open", {})[it["id"]] = f"关卡依据不够：{why}"
+    if held:
+        res.setdefault("basis_held", []).extend(held)
+    return keep
+
+
 NONRULING_KINDS = {"duplicate": "重复卡", "cell_gone": "格已不存在", "misplaced": "挂错格", "self_withdrawn": "书线撤回自己挂的卡"}
 
 
@@ -1763,11 +1784,12 @@ def _unreadable_metric(text_id: str, chapter: str, n: int, why: str) -> None:
         pass
 
 
-def close_basis_checker(ws, data, text_id: str, chapter: str, store):
+def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: str | None = None, events: list[dict] | None = None,
+                        bt_root: str | Path | None = None):
     """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
 
     「有没有依据」有两套口径，别混：放行依据（ai_hold／basis_class，AI 字能不能落进书文）与关卡依据（本函数，开着的卡能不能因「新单没列」自动关）；
-    后者只认库里够格的裁定事件。"""
+    后者只认库里够格的裁定事件。对账（sync_workspace）也走它：``wsid``／``events``／``bt_root`` 给了就用现成的（事件要含本册开卡的全部 u），不再查库。"""
     items = [r for r in store.items.values() if r.get("state") == "open"]
     withu = [r for r in items if r.get("u") is not None]
     ok: set = set()
@@ -1779,14 +1801,15 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store):
         last = None
         for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
             try:
-                from .._cv import central_marker
-                from ..datastore.connect import connect
-                wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
-                if not wsid:
-                    raise OSError("没有中心库工作区标记")
-                events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
+                if events is None or not wsid:
+                    from .._cv import central_marker
+                    from ..datastore.connect import connect
+                    wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
+                    if not wsid:
+                        raise OSError("没有中心库工作区标记")
+                    events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
                 aliases = alias_map_for(data)
-                text_chars = _text_chars(text_id, chapter)
+                text_chars = _text_chars(text_id, chapter) if bt_root is None else _text_chars(text_id, chapter, bt_root)
                 try:
                     from ..charnorm import load_norm_strict
                     norm = load_norm_strict(data, chapter)

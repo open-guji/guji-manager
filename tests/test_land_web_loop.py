@@ -86,7 +86,11 @@ def test_one_passes_allow_1x(monkeypatch):
 
 
 def test_settle_after_only_when_events(monkeypatch):
+    monkeypatch.delenv("LAND_WEB_SETTLE", raising=False)
     called = []
+    monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("缺省不该对账")))
+    assert L.settle_after("b", {"rc": 0, "events": 3}) is None            # 缺省关
+    monkeypatch.setenv("LAND_WEB_SETTLE", "1")
     monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (called.append(d), ("ok", "标 resolved 2 条"))[1])
     assert L.settle_after("b", {"rc": 0, "events": 0}) is None            # 没写新事件：不对账（省读量）
     assert L.settle_after("b", {"rc": 1, "events": 3}) is None            # 落票失败：不对账
@@ -96,6 +100,7 @@ def test_settle_after_only_when_events(monkeypatch):
 
 
 def test_settle_after_regates(monkeypatch):
+    monkeypatch.setenv("LAND_WEB_SETTLE", "1")
     monkeypatch.setattr(L, "gate", lambda b, now=None: "写库锁：锁定")
     monkeypatch.setattr(L.settle_step, "settle_one", lambda d: (_ for _ in ()).throw(AssertionError("不该跑")))
     r = L.settle_after("96mid1ogzk", {"rc": 0, "events": 2})
