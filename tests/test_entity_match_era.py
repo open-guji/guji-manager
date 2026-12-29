@@ -55,3 +55,16 @@ def test_han_commandery_beats_county_but_only_for_listed_names():
                ("later", "place", "", "滎陽郡", "concept"))
     assert _hit(_m(idx, "河東", "地")) == "jun"
     assert _hit(_m(idx, "滎陽", "地")) == "xy"
+
+
+def test_place_plus_hou_is_tagged_office_but_posthumous_names_stay_people():
+    idx = _idx(("p", "place", "西漢", "平阿縣", ""), ("w", "dynasty", "战国", "魏", ""),
+               ("who", "people", "战国", "魏斯", "", "魏文侯"))
+    e = {"text": "平阿侯", "tag": "人"}
+    r = M.match(e, idx, {}, {}, M.era_of("han"))
+    assert e["tag"] == "官" and r["retag"] == "人→官"
+    e = {"text": "魏文侯", "tag": "人"}
+    r = M.match(e, idx, {}, {}, None)
+    assert e["tag"] == "人" and r["cands"] == ["who"]
+    assert not M.is_place_hou("文侯", _idx(("c", "place", "", "文縣", "")))     # 单个諡字＋侯是谥称
+    assert M.is_place_hou("武安侯", _idx(("c", "place", "", "武安縣", "")))

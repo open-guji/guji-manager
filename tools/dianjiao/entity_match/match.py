@@ -6,7 +6,7 @@
 import json,glob,sys,os,collections,argparse
 import opencc
 T=opencc.OpenCC('t2s')
-EXT={'𤣥':'玄','隠':'隱','觧':'解','䝉':'蒙','𫝊':'傳','廵':'巡','髙':'高','夀':'壽','敎':'教','羙':'美','隂':'陰','歴':'歷','黒':'黑','懐':'懷','臯':'皋','㑹':'會','釡':'釜','𣏌':'杞','兠':'兜','蓻':'藝','蓺':'藝','冣':'最','䖍':'虔'}
+EXT={'𤣥':'玄','隠':'隱','觧':'解','䝉':'蒙','𫝊':'傳','廵':'巡','髙':'高','夀':'壽','敎':'教','羙':'美','隂':'陰','歴':'歷','黒':'黑','懐':'懷','臯':'皋','㑹':'會','釡':'釜','𣏌':'杞','兠':'兜','蓻':'藝','蓺':'藝','冣':'最','䖍':'虔','穣':'穰'}
 def K(n): return T.convert(''.join(EXT.get(c,c) for c in n))
 #: 书的时代窗（--era）。人／時只自动挂窗内的；朝代字段空的条不算窗外。
 ERAS={'han':('上古','黄帝','五帝','唐尧','虞舜','夏','商','殷','周','春秋','战国','先秦','秦','汉','西汉','前汉','新','新朝')}
@@ -51,7 +51,22 @@ def build_index(root):
     ctxn={i:set(pid[p] for p in ps if p in pid)|set(x for t in ts for x in re.split('[、，,]',t)) for i,(ps,ts) in hint.items()}
     idx.ctxnames=ctxn
     return idx
+#: 諡字：「魏文侯」＝国名＋諡＋侯，仍是人名
+SHI=frozenset('文武宣元成哀平惠景昭孝穆莊桓靈獻懿恭定敬肅簡烈襄威康頃共釐僖幽厲殤戴思節靖貞安懷閔愍德明章和順沖質聲夷悼')
+def is_place_hou(name,idx):
+    """「地名＋侯」（平阿侯、曲陽侯、淮陰侯）：指具体某人时也标官名（用户 12-28 定）。
+    「国名＋諡＋侯」（魏文侯）不算，仍标人名。地名以库内 place／dynasty 条为准（含「名＋縣／國／侯國」）。"""
+    if len(name)<2 or name[-1]!='侯': return False
+    stem=name[:-1]
+    if len(stem)==1 and stem in SHI: return False   # 文侯、武侯：单个諡字＋侯是谥称
+    def place(s): return any(x[1] in ('place','dynasty') for n in (s,s+'縣',s+'国',s+'侯国',s+'郡') for x in idx.get(K(n),[]))
+    return place(stem)
 def match(e,idx,alias,annot,era=None):
+    if e['tag']=='人' and is_place_hou(e['text'],idx):
+        e['tag']='官'
+        r=match(e,idx,alias,annot,era)
+        r['retag']='人→官'
+        return r
     t=e['tag'];name=e['text']
     if t in('书','書'): return dict(status='no_work_layer')
     key=name
