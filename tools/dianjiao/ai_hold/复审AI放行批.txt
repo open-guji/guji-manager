@@ -9,3 +9,5 @@
 R-sj-fresh-3a-41-20261228
 R-sj-new56-3a-28-20261228
 R-sj-cp12-20261228
+# 形近字待审格补判：用户本人 12-28 18:42 PST 在决定卡点选「这一批全部放行」（cmsg_016et46ePQrCRVtdrbvvGbduADbEN5c1MFdGyXp29CLRZZ），仅这一批；没有人裁的复审卡才写，夹注半格不在内
+R-near-pairclf-1228
