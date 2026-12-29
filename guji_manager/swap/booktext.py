@@ -4145,6 +4145,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if cord_:
             drop_cord_cells(cord_, {a for a, _ in dropped})
             cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
+    from . import image_gate as _IG       # 页图上线闸：换进来的新页图网站必须有对得上的整页图（图没变的页不核、不联网）
+    _why_img = _IG.block(old_cord, _load(vdir / f"{ch}.cord.json"))
+    if _why_img:
+        _git(wt, "checkout", "-q", "--", ".")
+        _git(wt, "clean", "-fdq", "--", "Book")
+        return {"status": "blocked", "why": f"{book}：{_why_img}"}
     gate_note = "R1 未核（没给 --glyph-db）"
     if not glyph_db and merge:
         # R1 没核不算通过（GM2 12-28，协调者令）：换包（merge）没给 --glyph-db 就先试默认字形库，读不到＝停；要放行写 --waive r1_unchecked=<理由>
