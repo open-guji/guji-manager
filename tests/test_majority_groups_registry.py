@@ -12,7 +12,8 @@ REG = near_registry_mod.load().groups
 
 
 def test_group_ids_in_registry():
-    assert [g for g in M.GROUPS if g not in REG] == []
+    """cv ≥0.12.55 的登记表全都有；更旧的 cv 只许缺 GROUPS_PENDING_CV 那一批（要缺就整批缺）。"""
+    assert {g for g in M.GROUPS if g not in REG} in (set(), set(M.GROUPS_PENDING_CV))
 
 
 def test_groups_are_near_not_variant():
@@ -42,6 +43,7 @@ def test_no_duplicate_keys_or_groups():
             val = node.value
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "GROUPS.update":
             val = node.value.args[0]
+            keys += sorted(M.GROUPS_PENDING_CV) if isinstance(val, ast.DictComp) else []
         if isinstance(val, ast.Dict):
             keys += [k.value for k in val.keys]
     assert set(keys) == set(M.GROUPS)
