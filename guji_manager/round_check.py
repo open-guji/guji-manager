@@ -678,6 +678,15 @@ def _central_rev() -> int | None:
         return None
 
 
+def _prompt_from_title(ws: Path, cv: Path | None) -> bool:
+    """这份 cv 会不会由书层 `book_title` 自动填提示词（≥0.12.53）。"""
+    from . import book_prompt
+    f = ws / "config" / "book_defaults.yaml"
+    v = cv / "pyproject.toml" if cv else None
+    m = re.search(r"^version\s*=\s*[\"']([^\"']+)", v.read_text(encoding="utf-8"), re.M) if v and v.is_file() else None
+    return f.is_file() and book_prompt.ok(False, f.read_text(encoding="utf-8"), m and m.group(1))
+
+
 def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
     """起跑前一次列全缺件（云端干净容器常见：语料、pair_clf、相似字模型），免得 seg check 里一件件撞（GM4 061，12-07）。
     只查不取、不拦：→ [{"缺": 说明, "取法": 命令}]；查不准的（cv 仓根找不到）就不查那一项。"""
@@ -693,8 +702,8 @@ def preflight(ws: str | Path, cv_root: str | Path | None = None) -> list[dict]:
     if not any((d / "config" / "groups" / "pair_clf.json").is_file() for d in (ws, cv) if d):
         miss.append({"缺": "config/groups/pair_clf.json（形近字对分类器）",
                      "取法": f"guji db pull -w {ws} --only config/groups/pair_clf.json --no-rebuild"})
-    if not any((d / "config" / "groups" / "book_prompt.json").is_file() for d in (ws, cv) if d):
-        miss.append({"缺": "config/groups/book_prompt.json（文意 L3 提示词变量；缺了 seed_admit 静默跳过所有文意组，待审偏高）",
+    if not any((d / "config" / "groups" / "book_prompt.json").is_file() for d in (ws, cv) if d) and not _prompt_from_title(ws, cv):
+        miss.append({"缺": "config/groups/book_prompt.json（文意 L3 提示词变量；缺了 seed_admit 静默跳过所有文意组，待审偏高；cv ≥0.12.53 由 book_title 自动取，不用这个文件）",
                      "取法": f"guji db pull -w {ws} --only config/groups/book_prompt.json --no-rebuild（中心库也没有就要给本书写一份，参照同组已有书）"})
     # 册配置点名的字组文件缺了也是静默不跑（待办 #38／#39，文渊阁 24 部查出）：点名的 config/groups/*.json 要在，
     # 有 pair_clf.json 却没人挂 stages.pair（分类器在也不用）也提醒。读的是本机工作区 config/ 下的文本，只提醒不拦。

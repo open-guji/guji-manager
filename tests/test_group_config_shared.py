@@ -94,6 +94,25 @@ def test_pull_named_group_models(tmp_path, monkeypatch):
     assert workcopy.refresh_group_configs(None, wsd) == {"group-demo": 7}
 
 
+def test_pull_checks_models_named_by_group_config(tmp_path, monkeypatch):
+    """组配置写了 ``shared_models``：书只钉组号，拉取时就核那一套在不在；书点名了同一组就听书的。"""
+    wsd = tmp_path / "ws"
+    wsd.mkdir()
+    (wsd / ".central.json").write_text('{"ws": "988g3f0wsu", "branch": "main"}', encoding="utf-8")
+    data = workcopy.data_dir(wsd)
+    root = workcopy.borrowed_root("group-demo", "main")
+    monkeypatch.setattr(workcopy, "readonly_copy", lambda *a, **k: (7, True))
+    _y(gc.version_file(root, 1), {"shared_models": 2})
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"config": "demo@1"}})
+    with pytest.raises(SystemExit, match="没有这一套"):
+        workcopy.refresh_group_configs(None, wsd)
+    gc.models_dir(root, 2).mkdir(parents=True)
+    assert workcopy.refresh_group_configs(None, wsd) == {"group-demo": 7}
+    _y(data / "config" / "book_defaults.yaml", {"groups": {"config": "demo@1", "model": ["demo@3"]}})
+    with pytest.raises(SystemExit, match="demo@3"):
+        workcopy.refresh_group_configs(None, wsd)
+
+
 def test_build_models_versions_and_refuses_book_files(tmp_path):
     ws, src = gc.workdir("wenyuange"), tmp_path / "book"
     rel = "config/groups/l2model/jys.json"

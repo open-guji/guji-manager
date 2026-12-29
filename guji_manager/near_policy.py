@@ -27,7 +27,7 @@ STEP_DEFAULT = "代码缺省"
 SET_LAYER = "套书缺省"
 #: 大于这个字节数的文件不下载，只放占位（解析只看在不在；指纹类信息用中心库记的 sha）
 BIG = 400_000
-#: 系列内各书本该一样的模型文件（与书无关的那些）；``book_prompt.json``、``pair_clf.json`` 是各书自己的，不比
+#: 系列内各书本该一样的模型文件（与书无关的那些）；``pair_clf.json`` 是各书自己的，``book_prompt.json`` 只有要改措辞的书才放，都不比
 SHARED_PREFIXES = ("config/groups/l2model/", "config/groups/ids/", "config/groups/family/")
 _UNSET = object()
 
@@ -65,12 +65,7 @@ def central_snapshot(ws: str, home: Path, vol: str | None = None, query: Callabl
     from ._cv import book_config_mod as BC
     dft = BC.load_defaults(d / "books" / "_.yaml")
     ref = BC.book_groups(dft)["config"]
-    for name, ver in getattr(BC, "group_model_refs", lambda _d: [])(dft):          # 点了名的组共用模型（cv 12-28 起；旧 cv 没有这层）
-        pre = f"config/group/models/v{ver}/"
-        for path, size, r2 in q("select src_path, bytes, body_r2 from files where ws=? and src_path like ?", [f"group-{name}", pre + "%"]):
-            f = Path(home) / "main" / ".borrowed" / f"group-{name}" / path
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("{}" if r2 or size > BIG else q("select raw from files where ws=? and src_path=?", [f"group-{name}", path])[0][0], encoding="utf-8")
+    group_yaml = None
     if ref:
         name, ver = ref
         rel = f"config/group/v{ver}.yaml"
@@ -79,6 +74,20 @@ def central_snapshot(ws: str, home: Path, vol: str | None = None, query: Callabl
             f = Path(home) / "main" / ".borrowed" / f"group-{name}" / rel
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(got[0][0], encoding="utf-8")
+            group_yaml = f
+    if hasattr(BC, "group_model_refs"):          # 组共用模型（cv 12-28 起；旧 cv 没有这层）：书点名的，加所钉组配置自带的
+        from .datastore.shared_pins import group_shared_models, model_refs
+        refs = model_refs(d)
+        if group_yaml is not None and ref[0] not in {n for n, _ in refs} and (n := group_shared_models(group_yaml)) is not None:
+            refs.append((ref[0], n))
+    else:
+        refs = []
+    for name, ver in refs:
+        pre = f"config/group/models/v{ver}/"
+        for path, size, r2 in q("select src_path, bytes, body_r2 from files where ws=? and src_path like ?", [f"group-{name}", pre + "%"]):
+            f = Path(home) / "main" / ".borrowed" / f"group-{name}" / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("{}" if r2 or size > BIG else q("select raw from files where ws=? and src_path=?", [f"group-{name}", path])[0][0], encoding="utf-8")
     return vol
 
 
@@ -277,7 +286,8 @@ def _context_model(bv: BookView, gid: str) -> dict:
     a = bv.admit
     head = a.group_flow_models.get(gid)
     prompt = find_file(f"{spec.config_dir}/prompt.md")[1] if spec.config_dir else ""
-    vars_at = find_file("config/groups/book_prompt.json")[0]
+    from ._cv import book_prompt_vars
+    vars_at = find_file("config/groups/book_prompt.json")[0] or ("书名" if book_prompt_vars().get("book_desc") else "")
     llm = bool(a.group_flow_llm_model) and gid in a.group_flow_llm_groups and bool(prompt)
     return {"used": gid in a.group_flow, "small_model": find_file(f"config/groups/l2model/{gid}.json")[0] if head else "",
             "llm": llm and bool(vars_at), "llm_wanted": llm, "book_prompt": vars_at}
@@ -393,7 +403,7 @@ def resolve(bv: BookView, a: str, b: str) -> dict:
         c = rec["context"]
         if c.get("used"):
             if c["llm_wanted"] and not c["book_prompt"]:
-                miss.append(f"{g} 组的文意提问跳过：缺 config/groups/book_prompt.json")
+                miss.append(f"{g} 组的文意提问跳过：书层没写 book_title，也没有 config/groups/book_prompt.json")
             if not c["small_model"] and g in ("jys", "rm", "ry"):
                 miss.append(f"{g} 组缺文意小模型 config/groups/l2model/{g}.json")
         for m in rec["near_methods"]:
