@@ -9,7 +9,9 @@ GitHub 上没有推送前钩子，所以硬拦放在进 main 这一关：合并�
 口径同 ``ruling_unlanded``（每格最新一条人裁；混用字组看文意栏；本书码位归一；退号按并入去向／裁定格号找），
 只看 base→head 之间字变了的格。要改得和裁定不一样，得带更晚的用户原话出处：book-text
 ``scripts/ruling_override_sources.tsv``（ws、册、u、改成的字、cmsg_… 或 GUJI-n、用户说话时间 ISO；制表符分隔）。
-用户裁过的格在这批里被删掉的只提示、不挡。退出码 0＝没有违例；1＝有；2＝没核成。只读中心库。
+用户裁过的格在这批里被删掉的只提示、不挡。下面三类只列出、不挡（CV0 12-29 条件）：认不定是本人的裁定
+（``human_origin_problem`` 返回 warn／block，如脚本代写的 level=human）；``裁定未落已核.tsv`` 登记过的格；
+改后是 □／空、又在 ``裁定未落暂缓.tsv`` 的格。退出码 0＝没有违例；1＝有；2＝没核成。只读中心库。
 """
 from __future__ import annotations
 
@@ -87,7 +89,8 @@ def rulings_for(db, ws: str, vol: str, us: set[int]) -> list[dict]:
         return []
     cols = ("SELECT id, book, u, kind, value, level, source, batch, ts, confirmed, "
             "COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading, "
-            "COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
+            "COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k, "
+            "submitted_by, confirmed_by, note, cell_key, extra "
             f"FROM text_decision WHERE ws = ? AND book IN ({','.join('?' * len(names))}) AND u BETWEEN ? AND ? "
             "AND level = 'human' AND confirmed = 1 AND (u > ? OR (u = ? AND id > ?)) ORDER BY u, id LIMIT 1000")
     out: list[dict] = []
@@ -138,13 +141,41 @@ def check_vol(rows: list[dict], vol: str, base: dict | None, head: dict | None, 
             if r["u"] in deleted:
                 gone.append({"vol": vol, "u": r["u"], "want": r["want"], "ts": r["ts"]})
         elif r["t"] in changed:
-            bad.append({"vol": vol, "u": r["t"], "want": r["want"], "got": r["got"], "ts": r["ts"], "id": r["id"], "at": r["now"]})
+            bad.append({"vol": vol, "u": r["t"], "ruled_u": r["u"], "want": r["want"], "got": r["got"], "ts": r["ts"], "id": r["id"], "at": r["now"]})
     # “这格无字”的裁定：compare 不看，单查被填上字的
     for (_, u), r in picks.items():
         got = (cells.get(u) or {}).get("c") or ""
         if r.get("kind") == "confirm" and r.get("value") in ("□", "〓") and u in changed and got not in _EMPTY:
             bad.append({"vol": vol, "u": u, "want": r["value"], "got": got, "ts": str(r["ts"]), "id": str(r["id"]), "at": f"{vol}:{cells[u].get('a')}"})
     return bad, gone
+
+
+def unverified(ws: str, row: dict) -> str:
+    """这条 level=human 认不认得定是本人的："" ＝认（含本人显示名没带凭据的），否则是原因。"""
+    from .. import decisions_client as dc
+    ex = row.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex or "{}")
+        except ValueError:
+            return "extra 读不懂"
+    hp = dc.human_origin_problem({"id": row.get("id"), "level": row.get("level"), "ws": ws, "u": row.get("u"), "book": row.get("book"),
+                                  "value": row.get("value"), "by": str(row.get("submitted_by") or ""), "source": row.get("source"),
+                                  "note": row.get("note"), "confirmed_by": row.get("confirmed_by"), "cellKey": row.get("cell_key"), "extra": ex or {}})
+    return "认不定是本人裁的（提交人无凭据）" if hp and hp[0] in ("warn", "block") else ""
+
+
+def registered(x: dict, known: set, deferred: dict) -> str:
+    """这一格已在登记里 → 原因。已核认任何改法；暂缓只认改后是 □／空（书文没落裁定字，不是被改成别的字）。"""
+    names = chapter_names(x["vol"])
+    us = {x["u"], x.get("ruled_u", x["u"])}
+    if any((v, u) in known for v in names for u in us):
+        return "裁定未落已核.tsv"
+    if x["got"] in _EMPTY:
+        for key in [(v, str(u)) for v in names for u in us] + [(v, "*") for v in names] + [("*", "*")]:
+            if key in deferred:
+                return f"暂缓：{deferred[key]}"
+    return ""
 
 
 def ws_map(db) -> dict[str, str]:
@@ -170,6 +201,8 @@ def run(db, repo, base: str, head: str, *, codepoints=U.codepoints_of) -> dict:
     bad: list[dict] = []
     gone: list[dict] = []
     passed: list[dict] = []
+    listed: list[dict] = []
+    unsure: list[dict] = []
     cps: dict[str, dict] = {}
     for path in paths:
         bid, vol = _PATH.match(path).groups()
@@ -186,12 +219,24 @@ def run(db, repo, base: str, head: str, *, codepoints=U.codepoints_of) -> dict:
         if ws not in cps:
             cps[ws] = codepoints(ws, work)
         v_bad, v_gone = check_vol(rows, vol, b, h, cps[ws])
+        known, deferred = U.known_us(ws), U.deferred_of(ws)
+        by_id = {str(r["id"]): r for r in rows}
         for x in v_bad:
             x["ws"] = ws
             src = overridden(allow, ws, vol, x["u"], x["got"], x["ts"])
-            (passed if src else bad).append({**x, "source": src} if src else x)
+            why = registered(x, known, deferred)
+            doubt = unverified(ws, by_id[x["id"]])
+            if src:
+                passed.append({**x, "source": src})
+            elif why:
+                listed.append({**x, "why": why})
+            elif doubt:
+                unsure.append({**x, "why": doubt})
+            else:
+                bad.append(x)
         gone += [{**x, "ws": ws} for x in v_gone]
-    return {"head": head_sha, "base": base_sha, "files": len(paths), "violations": bad, "overridden": passed, "deleted_ruled_cells": gone,
+    return {"head": head_sha, "base": base_sha, "files": len(paths), "violations": bad, "overridden": passed, "listed": listed,
+            "unverified": unsure, "deleted_ruled_cells": gone,
             "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
@@ -209,10 +254,13 @@ def main(argv=None) -> int:
         return 2
     for x in res["violations"]:
         print(f"✗ {x['ws']} 册{x['vol']} u{x['u']}（{x['at']}）裁定「{x['want']}」（{x['ts']}）改成了「{x['got']}」")
+    for x in res["listed"] + res["unverified"]:
+        print(f"ⓘ 只列不挡 {x['ws']} 册{x['vol']} u{x['u']} 裁定「{x['want']}」改成「{x['got']}」：{x['why']}")
     for x in res["deleted_ruled_cells"]:
         print(f"⚠ {x['ws']} 册{x['vol']} u{x['u']} 用户裁过「{x['want']}」，这批里删掉了")
     print(f"{res['head'][:9]} 对 {res['base'][:9]}：{res['files']} 个 char.json 有改动；违例 {len(res['violations'])} 格，"
-          f"带出处放过 {len(res['overridden'])} 格，删掉的裁定格 {len(res['deleted_ruled_cells'])} 格")
+          f"带出处放过 {len(res['overridden'])} 格，登记过只列 {len(res['listed'])} 格，认不定只列 {len(res['unverified'])} 格，"
+          f"删掉的裁定格 {len(res['deleted_ruled_cells'])} 格")
     if a.out:
         out = Path(a.out)
         out = out if out.is_absolute() else Path(a.repo) / out

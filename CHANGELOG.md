@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- PATCH（GM 12-29，待 CV0 签）：新工具 `guji_manager.ops.ruling_guard`：列出一批 book-text 改动里，被改成和用户最新裁定不同的格；合并班出放行号前跑，book-text `daily_merge.py` 只认零违例的结果。
+- PATCH（GM 12-29，CV0 签）：新工具 `guji_manager.ops.ruling_guard`：列出一批 book-text 改动里，被改成和用户最新裁定不同的格；合并班出放行号前跑，book-text `daily_merge.py` 只认零违例的结果。认不定是本人的裁定、已核／暂缓登记过的格只列不挡。
 - PATCH（GM 12-29，CV0 签）：**裁定之后书文又改过的格，不再被旧裁定改回**。收单每轮重放早先的人裁批、land-web 对“事件已写过”的旧票，以前都不看书文后来改过没有，人工修错字提交（全唐文 #734／#767）改对的字被改回旧字（028／045 3 格进了正式版）。现在两条路落改已有字的格之前查书文历史：裁定时刻之后有非自动提交把这格改成别的字就不落并列出；历史取不到、人裁读不到也不落。用户在手改之后又裁的，裁定时刻更晚，照落。`fix(…)` 开头的提交一律算手改。`--from-batch` 重放同查，收单填 □／空格也查（点名格 `--cell-file` 不查）。被挡住的本人裁定＝书文与裁定不符，进 `ops/ruling_unlanded` 每日累积清单和看板报警。
 
 - land-web 定时轮多一步控制台补落（来信 #198，`LAND_WEB_CONSOLE=1` 才开）：控制台／点选页近 3 天、超过一小时没进书文的本人裁定，每本每小时查一次，走 `land-web --from-batch --apply`。只补认得出是本人亲点的；加 `land-web --guard-later-edit`（裁定后改过的格停下）；方向未定的页跳过（`ai_hold/页方向未定.tsv`）。开关在 `.github/workflows/land-web.yml`：`LAND_WEB_CONSOLE: "1"`，**要关就改成 `"0"` 提交到 dev**；换 `MANAGER_TAG` 到含本条的版本才开始跑。宋書、晋书、停收、停落、等字组的格跳过。

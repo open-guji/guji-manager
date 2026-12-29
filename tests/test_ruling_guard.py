@@ -42,3 +42,17 @@ def test_override_needs_later_user_words():
     assert G.overridden(rows, "ws", "01", 1, "祇", "2026-12-01T00:00:00Z") == "cmsg_abc"
     assert G.overridden(rows, "ws", "001", 1, "祇", "2026-12-09T00:00:00Z") == ""      # 出处比裁定早
     assert G.overridden(rows, "ws", "001", 1, "祗", "2026-12-01T00:00:00Z") == ""      # 字不对
+
+
+def test_registered_cells_are_listed_not_blocked():
+    x = {"vol": "001", "u": 7, "ruled_u": 3, "got": "乙"}
+    assert G.registered(x, {("001", 3)}, {}) == "裁定未落已核.tsv"                      # 裁定记的旧号在已核里
+    assert G.registered(x, set(), {("001", "7"): "停收"}) == ""                        # 暂缓只认改后是 □
+    assert G.registered({**x, "got": "□"}, set(), {("001", "7"): "停收"}) == "暂缓：停收"
+    assert G.registered(x, {("002", 7)}, {}) == ""
+
+
+def test_unverifiable_author_is_not_blocking():
+    row = {"id": "e1", "level": "human", "u": 1, "book": "001", "value": "卑", "extra": "{}"}
+    assert G.unverified("ws", {**row, "submitted_by": "claude-newchar-review"})
+    assert G.unverified("ws", {**row, "submitted_by": "sheldon"}) == ""                 # 本人显示名没凭据照挡
