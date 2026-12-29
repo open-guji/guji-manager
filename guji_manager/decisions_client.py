@@ -174,6 +174,15 @@ def _click_events(ws: str, ref: str) -> list:
     return _CLICKS[(ws, ref)]
 
 
+def _rulings_at(ws: str, u: int, cell_key: str | None) -> list:
+    """中心库里这一格的人裁（含已确认的读者票）→ [(book, kind, value, ts)]，给历史行放过前核「后来有没有改过」。读不到抛错。"""
+    from .char_track import _http_query
+    rows = _http_query(
+        "SELECT book, kind, value, ts FROM text_decision WHERE ws = ? AND (u = ? OR (u IS NULL AND cell_key = ?)) "
+        "AND (level = 'human' OR (level = 'reader' AND confirmed = 1))", [ws, int(u), cell_key or ""])
+    return [tuple(r.get(k) for k in ("book", "kind", "value", "ts")) if isinstance(r, dict) else tuple(r) for r in rows]
+
+
 def _evt_verified(d: dict, ref: str) -> bool:
     """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同册、同 u（u 只在册内唯一），提交人是本人，且不是点名落字派生的行。
     查不到、缺 ws／册／u、事件没带册号、读库失败都不算。"""
@@ -229,7 +238,7 @@ def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[st
         return None
     ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     ref = ex.get("human_ref")
-    if _human_ref_ok(ref, d) or _pick_record_ok(ex) or human_legacy.registered(d):
+    if _human_ref_ok(ref, d) or _pick_record_ok(ex) or human_legacy.registered(d, _rulings_at):
         return None
     rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
     claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
