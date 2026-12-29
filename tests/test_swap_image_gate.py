@@ -123,3 +123,15 @@ def test_read_failure_blocks_and_waive_lets_through(lib, monkeypatch):
     assert "读不到" in IG.block(None, _cord({1: "a"}))
     monkeypatch.setattr(W, "reason", lambda g: "看过图确认一一对应" if g == "swap_image_waive" else "")
     assert IG.block(None, _cord({1: "a"})) is None
+
+
+def test_exempt_book_needs_sidecar_but_no_ledger_and_still_checks_alignment(lib, monkeypatch):
+    lib["tables"][2] = _table(2, {1: "a", 2: "B2"})
+    monkeypatch.setattr(IG, "NO_LEDGER_BOOKS", {"bk": "原因"})
+    monkeypatch.setattr(C, "resolve_width", lambda t, *a: (1600, "缺省"))
+    monkeypatch.setattr(C, "plan", lambda t, m, w: ({}, {s: {"key": f"k/{s}", "matrix": [1] * 9} for s in ("0001", "0002")}))
+    old, new = _cord({1: "a", 2: "b"}), _cord({1: "a", 2: "B2"})
+    assert "旁车" in _check(old, new)[0] and "书影账" not in _check(old, new)[0]
+    lib["metas"][2] = {"table_sha256": PM.table_sha(lib["tables"][2])}
+    assert _check(old, new, monkeypatch=monkeypatch) == []
+    assert "摆位 0.40" in _check(old, new, al=0.4, monkeypatch=monkeypatch)[0]
