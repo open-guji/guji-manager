@@ -486,8 +486,24 @@ def _add_us(a) -> dict[str, int]:
     return us
 
 
+def _book_cells(a, text_id: str, chapter: str) -> dict[int, str]:
+    """书文 origin/dev 里本册的 {u: 格号}。拉不到、读不到、读出来是空的都直接停（判不了方向就不挪）。"""
+    from .review import submit_guard as SG
+    from .swap.card_remap import doc_cells
+    repo = a.book_text or os.environ.get("GUJI_BOOK_TEXT")
+    if not repo:
+        sys.exit("✗ 要书文仓（--book-text <目录> 或 GUJI_BOOK_TEXT）：只按账挪会挪错，不挪")
+    if subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "dev"], capture_output=True).returncode != 0:
+        sys.exit(f"✗ {repo} 拉不到 origin/dev，书文可能是旧的，不挪")
+    doc = SG.char_doc(repo, text_id, chapter, local_fallback=False)
+    cells = doc_cells(doc) if doc else {}
+    if not cells:
+        sys.exit(f"✗ 读不到书文 {text_id}/{chapter} 的 char.json（origin/dev），不挪")
+    return cells
+
+
 def _remap(a, store, ws, chapter, data, by) -> int:
-    """重切后老条目→新格（GM2 12-06，Book 派单 9）。只读 u 账；没账的册没法反查。"""
+    """重切后老条目→新格（GM2 12-06，Book 派单 9）。身份账和书文一致的才挪；没账的册没法反查。"""
     from .cell_ref import _ledger
     led = _ledger(a.book)
     if led is None or not led.exists:
@@ -496,15 +512,24 @@ def _remap(a, store, ws, chapter, data, by) -> int:
     def cell_of_u(u):
         c = inv.get(int(u))
         return c.split(":", 1)[1] if c and c.count(":") == 3 else c
-    plan = P.plan_remap(store, cell_of_u)
-    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，格号没变 {plan['same']}，"
-          f"无 u {len(plan['no_u'])}，u 已作废 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    plan = P.plan_remap(store, cell_of_u, _book_cells(a, store.text_id, chapter).get)
+    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，不用动 {plan['same']}，"
+          f"书文落后等换包 {len(plan['lag'])}，判不出 {len(plan['unknown'])}，无 u {len(plan['no_u'])}，"
+          f"账和书文都没有 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    if plan["lag"]:
+        print("  ⓘ 书文落后的（卡跟账，换书文后自然对上，不要挪）："
+              + "、".join(f"{r['id']} u{r['u']} {r['cell']}" for r, _l, _b in plan["lag"][:10]))
+    if plan["unknown"]:
+        for r, l, b in plan["unknown"]:
+            print(f"  ✗ 判不出\t{r['id']}\tu{r['u']}\t卡 {r['cell']}\t账 {l}\t书文 {b}")
+        print("✗ 有判不出的卡（卡、账、书文三处对不拢），一张都没写；先查清这几张")
+        return 2
     for r, new in plan["move"] + plan["done"]:
         print(f"  {r['state']}\t{r['cell']} → {new}\tu{r['u']}\t{r['id']}")
     for r, new, h in plan["conflict"]:
         print(f"  ✗ 冲突\t{r['cell']} → {new}（u{r['u']}）被 {h['id']}（u{h.get('u')}）占着，不动，人看")
     for r in plan["retired"]:
-        print(f"  ⚠ u{r['u']} 已作废／账里没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
+        print(f"  ⚠ u{r['u']} 账和书文都没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
     if plan["no_u"]:
         print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
     if not a.apply:
