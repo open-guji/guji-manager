@@ -14,6 +14,7 @@ _retired_env.startup_note()      # 已退役变量还设着就在 stderr 记名�
 _waive.load()      # 一次性豁免：入口处从 argv 摘掉 --waive／--ticket（GM3 12-27）
 
 from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_policy, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
+from .render import jiaoji as _jiaoji
 from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap, wenyi_from_events
 from . import basis_supplement, pair_clf_watch
 from . import cli_exclusion_lift, cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
@@ -81,6 +82,7 @@ COMMANDS: dict = {
     **land.COMMANDS,           # land（出包后收尾：待审条目对账，GM4 11-24）
     **ctx_ruling.COMMANDS,     # ctx-ruling（按格号＋字写终审文意裁定，原 ZM 会话脚本，A31 11-21）
     **volkey.COMMANDS,         # vol-key（册号写法→两位册键＋发站 only 参数，WYG P0-F 12-21）
+    **_jiaoji.COMMANDS,      # jiaoji（校记侧表：异义形近字按文意改正、原刻字另记，用户 12-29）
     **near_wenyi.COMMANDS,   # near-wenyi（退回待审的形近易混对格一条龙，CV4 12-22）
     **wenyi_batch.COMMANDS,    # wenyi-batch（小批文意判字一条龙：prep／gate／finish，QTW 12-13）
     **wenyi_from_events.COMMANDS,    # wenyi-from-events（从原 AI 事件生成重判 cells.json，带 from_ev；GM3 12-27）

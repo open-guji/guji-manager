@@ -351,7 +351,7 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
     """strict 档（same）与多数票档（maj）落放行前的两道拦，判法同 `feedback.majority.hold_reason`（多数票档在 `majority.plan` 里也会再拦一次）：
     ①这格已有看图读法与要放的字不同 → 不放；②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对 → 不放。
     只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
-    from .feedback.majority import hold_reason, registry_variant_pairs
+    from .feedback.majority import hold_reason, registry_variant_pairs, carved_char, carve_correct_on
     variants = registry_variant_pairs()
     from .collect import context_pairs
     pure_of: dict = {}
@@ -361,8 +361,16 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
         others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
+        _cv = (carved_char(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), lib1=r.get("lib1"))
+               if carve_correct_on(r.get("book_id")) else None)
+        if _cv:
+            r["carved"], r["carved_src"] = _cv              # 异义字对按文意改正、原刻字记校记（用户 12-29）
+            stat["按文意改正、记原刻字"] += 1
         why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), ref=r.get("ref"),
-                          pure=pure_of.setdefault(r["vol"], context_pairs(None)))
+                          pure=pure_of.setdefault(r["vol"], context_pairs(None)), carved=_cv[0] if _cv else None)
+        if why and _cv:
+            r.pop("carved", None); r.pop("carved_src", None)
+            stat["按文意改正、记原刻字"] -= 1
         if why:
             stat["机器首选与整理本一致而文意相反，不放" if "机器首选与整理本一致" in why else "已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
             r["same"] = r["maj"] = False

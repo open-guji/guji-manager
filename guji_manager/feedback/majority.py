@@ -326,7 +326,7 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
                    "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），按文意放行"}
-    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag", "carved", "carved_src", "book_id") if row.get(k)})
     _tr = trials if trials is not None else row.get("trials")
     _model = model or row.get("model") or ",".join(dict.fromkeys(str(t["model"]) for t in (_tr or []) if (t or {}).get("model")))
     if release and _tr:           # 12-27：多数票放行事件带齐证据（GM4 复核）：模型、各路字／把握；守卫 wenyi_evidence_problem 核
@@ -362,6 +362,15 @@ from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 
+def _carved_of(e) -> str | None:
+    """事件载荷里记的原刻字（校记）；开关关着的书不认（照旧按刻形拦）。"""
+    p = getattr(e, "payload", None) or {}
+    c = p.get("carved")
+    if not (isinstance(c, str) and len(c) == 1 and c != p.get("shape")):
+        return None
+    return c if carve_correct_on(p.get("book_id") or p.get("ws")) else None
+
+
 def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=None):
     """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
     def hold(e, ch, others, machine, ref):
@@ -371,7 +380,8 @@ def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=N
         if (getattr(e, "payload", None) or {}).get("basis") == "blind2":
             # 两路盲看事件（GM3 12-23）：「须看图」类拦（IMAGE_ONLY_PAIRS、异体字对、太大／問間机器首选规则、机器首选＝整理本）正是盲看要解决的，不再拦；
             # 照查的是：这格已有的看图读法与写入字相反、写入字与另一候选是按刻形记的字对（hold_reason 里的前两道）
-            return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False)
+            return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False,
+                               carved=_carved_of(e))
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
         _ep = getattr(e, "payload", None) or {}
@@ -380,7 +390,8 @@ def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=N
         if _fb:
             return "须看图，待用户定：" + _fb
         from ..collect import context_pairs
-        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book),
+                           carved=_carved_of(e))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
     return hold
 
 
@@ -451,16 +462,43 @@ def carve_empty_notes(vols, carve_book: str | None = None) -> list[str]:
 from ..near_pairs import registry_variant_pairs  # noqa: E402,F401  叶子模块搬出（原定义在此，旧路径照旧可用）
 
 
-def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
-                machine: str | None = None, ref: str | None = None, pure: dict | None = None,
-                pair_machine_rule: bool = True) -> str | None:
-    """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
-    返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
+def carve_correct_on(book_id: str | None) -> bool:
+    """异义字对按文意改正、原刻字记校记（用户 12-29 01:58 PST）：书性质行为 ``wenyi.correct_carve``，缺省开；读不到表按关（照旧按刻形拦，偏严）。"""
+    try:
+        from ..book_policy import behavior
+        return bool(behavior(book_id).get("wenyi.correct_carve"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def carved_char(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, lib1: str | None = None) -> tuple[str, str] | None:
+    """文意字 ``ch`` 与刻本字形不同、且是异义字对时 → (原刻字, 来源)；否则 None。
+    原刻字只认两种来路：这格已有的看图读法（人裁／盲看，唯一一个与 ch 不同的读法）；或 ch 的刻形伙伴恰是机器首选／库首位。
+    异体字对（``variants``）不算：同一个字的两种写法照刻形录，不出校记。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
     if diff:
+        if len(diff) == 1 and frozenset((ch, diff[0])) not in variants:
+            return diff[0], "看图读法"
+        return None
+    hit = carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch}
+    for k, src in ((machine, "机器首选"), (lib1, "库首位")):
+        if k and k in hit and frozenset((ch, k)) not in variants:
+            return k, src
+    return None
+
+
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, ref: str | None = None, pure: dict | None = None,
+                pair_machine_rule: bool = True, carved: str | None = None) -> str | None:
+    """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
+    返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
+    # ``carved``＝已记作原刻字（校记）的字（用户 12-29：异义字对按文意改正、原刻字另记）：①② 只放过恰好是它的那一个，其余照拦
+    diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
+    if diff and not (carved and diff == [carved]):
         return f"已有看图读法「{'、'.join(diff)}」与文意字「{ch}」相反"
     hit = sorted(carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch})
-    if hit:
+    if hit and not (carved and hit == [carved]):
         return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
     # 异体形不同（GM3 12-22，康熙字典 04:50:2:6a、04:122:6:14b：库首位和图上是戸，文意判在 尸户 对里选了户）：要放的字与库首位／机器首选／整理本字互为异体
     # （登记表 variant 组）而字形不同 → 不放。放行字与库首位同一字形才放。
@@ -570,8 +608,13 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
                 skipped.append((r, "行里缺 cand／machine／ref，刻形字对／异体形核不了（只核了看图读法），不放"))
                 continue
             from ..collect import context_pairs
+            _cv = (carved_char(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants, machine=r.get("machine"), lib1=r.get("lib1"))
+                   if carve_correct_on(r.get("book_id")) else None)
+            if _cv:
+                r["carved"], r["carved_src"] = _cv          # 异义字对按文意改正、原刻字记校记（用户 12-29）
             why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants,
-                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]))
+                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]),
+                              carved=_cv[0] if _cv else None)
             if why:
                 skipped.append((r, why))
                 continue

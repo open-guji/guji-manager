@@ -654,7 +654,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
     from .codepoint_canon import canon_release
     payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
                "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
-    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur") if r.get(k)})
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur", "carved", "carved_src") if r.get(k)})
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
@@ -852,6 +852,17 @@ def finish(a) -> int:
             from .collect import carve_pairs_env
             _cc: dict = {}
             _ok, refused = [], []
+            from .feedback.majority import carved_char, carve_correct_on
+            for e in evs:      # 异义字对按文意改正、原刻字记校记（用户 12-29）：文意字的刻形伙伴恰是机器首选／库首位 → 载荷记 carved
+                _p = e.payload
+                if _p.get("carved") or not carve_correct_on(_p.get("book_id") or _fws):
+                    continue
+                _v = str(e.target.book)
+                _cv = carved_char(e.target.key, _v, _p.get("shape"), set(_p.get("cand") or "") | {_p.get("machine"), _p.get("ref")}, {},
+                                  lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs(),
+                                  machine=_p.get("machine"), lib1=_p.get("lib1"))
+                if _cv:
+                    _p["carved"], _p["carved_src"] = _cv
             for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
                 _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs(), norm=_norm_of(_vol), ws=_fws)
                 _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)

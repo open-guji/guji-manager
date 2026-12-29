@@ -82,8 +82,11 @@ def test_plan_applies_collocation_when_ctx_given():
     assert [r["u"] for r, _, _ in ok] == [2, 3] and "搭配矛盾" in skipped[0][1]
 
 
-def test_plan_holds_existing_vision_reading_and_carve_pair():
+def test_plan_holds_existing_vision_reading_and_carve_pair(monkeypatch):
+    """关掉「按文意改正」（wenyi.correct_carve）时的旧口径：看图读法相反、刻形字对都不放。"""
     from guji_manager.feedback import majority as M
+    from guji_manager import book_policy as BP
+    monkeypatch.setitem(BP.DEFAULTS, "wenyi.correct_carve", False)
     tr = [{"char": "己", "conf": "high"}] * 3
     base = {"book": "28", "group": "jys", "trials": tr, "cand": "己已", "machine": "已", "ref": "己"}
     rows = [{**base, "cell": "28:1:1:1", "u": 1}, {**base, "cell": "28:1:1:2", "u": 2}, {**base, "cell": "28:1:1:3", "u": 3}]
@@ -92,6 +95,21 @@ def test_plan_holds_existing_vision_reading_and_carve_pair():
     assert [r["u"] for r, _, _ in ok] == [2, 3] and "已有看图读法「已」" in sk[0][1]
     ok, sk = M.plan(rows, {}, vision_reads={}, carve_of=lambda v: {"己": {"已"}, "已": {"己"}})
     assert ok == [] and all("刻形" in w for _, w in sk)                    # 己已按刻形记：三格都不放
+
+
+def test_plan_corrects_by_meaning_and_records_carved():
+    """用户 12-29：异义字对按文意改正、原刻字记校记（缺省开）。"""
+    from guji_manager.feedback import majority as M
+    tr = [{"char": "己", "conf": "high"}] * 3
+    base = {"book": "28", "group": "jys", "trials": tr, "cand": "己已", "machine": "已", "ref": "己"}
+    rows = [{**base, "cell": "28:1:1:1", "u": 1}, {**base, "cell": "28:1:1:2", "u": 2}]
+    ok, sk = M.plan(rows, {}, vision_reads={"28:1:1:1": {"已"}, "28:1:1:2": {"已", "巳"}}, carve_of=lambda v: {})
+    assert [r["u"] for r, _, _ in ok] == [1] and ok[0][0]["carved"] == "已" and ok[0][0]["carved_src"] == "看图读法"
+    assert "已有看图读法" in sk[0][1]                                          # 两种看图读法：不知原刻是哪个，照拦
+    ok, sk = M.plan(rows[:1], {}, vision_reads={}, carve_of=lambda v: {"己": {"已"}, "已": {"己"}})
+    assert len(ok) == 1 and ok[0][0]["carved"] == "已" and ok[0][0]["carved_src"] == "机器首选"
+    e = M.build_event(ok[0][0], "己", ok[0][2], batch="b", seq=0, source_rev="r")
+    assert e.payload.get("carved") == "已" and e.payload.get("carved_src") == "机器首选"
 
 
 def test_plan_carve_degrades_when_row_lacks_candidates():

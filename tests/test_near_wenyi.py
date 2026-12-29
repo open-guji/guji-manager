@@ -148,7 +148,9 @@ def _row(cell="01:1:1:1", ai="夫", cand="夫失", same=True, maj=False, major=N
     return {"cell": cell, "vol": "01", "same": same, "maj": maj, "major": major, "ai": ai, "cand": cand, "machine": machine, "ref": ref}
 
 
-def test_vision_hold_existing_reading_opposite_not_released():
+def test_vision_hold_existing_reading_opposite_not_released(monkeypatch):
+    from guji_manager import book_policy as BP
+    monkeypatch.setitem(BP.DEFAULTS, "wenyi.correct_carve", False)      # 旧口径（关掉按文意改正）
     rows = [_row("01:1:1:1"), _row("01:1:1:2"), _row("01:1:1:3", same=False, maj=True, major="夫")]
     reads = {"01:1:1:1": {"失"}, "01:1:1:2": {"夫"}, "01:1:1:3": {"失"}}           # 1、3 号格看图读法与文意字相反；2 号一致
     st = N.vision_carve_hold(rows, reads, lambda v: {})
@@ -157,7 +159,9 @@ def test_vision_hold_existing_reading_opposite_not_released():
     assert "hold" not in rows[1]
 
 
-def test_carve_pair_not_released_incl_majority_tier():
+def test_carve_pair_not_released_incl_majority_tier(monkeypatch):
+    from guji_manager import book_policy as BP
+    monkeypatch.setitem(BP.DEFAULTS, "wenyi.correct_carve", False)      # 旧口径（关掉按文意改正）
     rows = [_row("01:1:1:1", ai="夫", cand="夫失"), _row("01:1:1:2", ai="夫", cand="夫失", same=False, maj=True, major="夫"),
             _row("01:1:1:3", ai="天", cand="天夫", machine="夫", ref="天")]
     carve = {"夫": {"失"}, "失": {"夫"}}                                            # 夫失 按刻形记；天夫 不是
@@ -335,3 +339,11 @@ def test_only_cells_expect_sha_mismatch_and_max_cells_stop(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as e2:
         N.cmd_apply(a2)
     assert "max-cells" in str(e2.value)
+
+
+def test_correct_carve_releases_with_carved():
+    """用户 12-29：异义字对按文意改正、原刻字记校记（缺省开）。"""
+    rows = [_row("01:1:1:1"), _row("01:1:1:2", machine="夫", ref="夫", ai="天", cand="天夫")]
+    st = N.vision_carve_hold(rows, {"01:1:1:1": {"失"}, "01:1:1:2": {"夫"}}, lambda v: {})
+    assert rows[0]["same"] is True and rows[0]["carved"] == "失" and st["按文意改正、记原刻字"] == 1
+    assert rows[1]["same"] is False and "carved" not in rows[1]                 # 机器首选＝整理本＝看图都是夫：照拦，不记

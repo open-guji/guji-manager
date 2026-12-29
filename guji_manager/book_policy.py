@@ -44,6 +44,7 @@ DEFAULTS: dict = {
     "seg_selfcheck.clip_edge_ink": None,  # 出单切坏自检：同字矮一截还要列端边线压墨≥它（None＝书没登记，调用方退回殿本口径）
     "col_leak.wide_window_skip": False,   # 超宽窗只读提示整册不报（列本来宽窄不齐的书）
     "seg_selfcheck.frame": None,          # 出单切坏自检：查不查带框（None＝没登记）
+    "wenyi.correct_carve": True,          # 异义字对：刻本刻的字与文意不同时按文意改正、原刻字记校记（用户 12-29 01:58 PST 定）；关＝照旧按刻形拦
     "guard.exempt_groups": (),           # 「整理本对齐字＝机器字＝库首位」时库护栏豁免的字组（CV0 12-25 08:34Z 令：三史五组暂时全关＝空）          # AI 文意可改书文已有字（GUJI-886 未答，现无书开）
 }
 
