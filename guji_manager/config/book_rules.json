@@ -2,6 +2,7 @@
  "_说明": "规则表：性质组合→行为，口径的唯一出处（只照搬现行口径）。then 值里的 {reason} 取自命中的那条性质的 reason。同一行为键被不同规则给出不同值＝lint 报错。",
  "version": 1,
  "rules": [
+  {"id": "R-near-group-rule", "when": {"near.group_rule_scope": "三史重跑"}, "then": {"near.group_rule_release": true}, "source": "用户 12-29「按定稿口径直接放行：同意」，范围＝三史重跑；定稿组另登 tools/dianjiao/ai_hold/形近字组定稿口径.tsv", "since": "2026-12-29"},
   {
    "id": "R-ref-only-same",
    "when": {

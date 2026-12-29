@@ -77,6 +77,13 @@
         "basis_note含出处（路径／cmsg／evt／GUJI 号）"
       ]
     },
+    "near_group_rule": {
+      "类": "用户定口径",
+      "必带": [],
+      "核值": [
+        "另有 near_group_rule.problem（三史、定稿组登记表、出处）"
+      ]
+    },
     "carved_form": {
       "类": "刻形",
       "必带": [],

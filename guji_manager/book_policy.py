@@ -38,6 +38,7 @@ DEFAULTS: dict = {
     "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
     "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）
     "near.shared_models": None,           # 与同系列另几本各存一份、内容须一致的形近字模型：组名（None＝没有；`guji policy near-share` 按它比）
+    "near.group_rule_release": False,     # 形近字组定稿口径放行（只给三史重跑；near_group_rule 闸读）
     "near.single_form": "",               # 用户看过图、确认本书只有一种写法的字（一串字）：照整理本写，不因登记了异体留空（`single_form_ok` 判一格）
     "lib_backfill.fold_chars": "",        # 参校字进刻例收紧时跳过的书层归一字对的两形（如 巿市）；空＝不跳
     "cv.floor_rerun": None,               # 局部重算（rerun／ab 单）cv 版本下限（"v0.12.21"）
@@ -55,7 +56,7 @@ KEY_CLASS: dict[str, str] = {
     "text.medium": "declared", "text.jiazhu": "declared", "genre": "declared", "image.source": "declared",
     "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
     "char.variant_policy": "declared", "publish.web": "declared",
-    "write.lock": "declared", "write.lock_doc": "declared", "wenyi.registry_name": "declared", "seg.hint_flags": "declared", "swap.keep_text": "declared", "publish.image_path": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "near.shared_models": "declared", "layout.col_width_uneven": "measured",
+    "write.lock": "declared", "write.lock_doc": "declared", "wenyi.registry_name": "declared", "seg.hint_flags": "declared", "swap.keep_text": "declared", "publish.image_path": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "near.shared_models": "declared", "near.group_rule_scope": "declared", "layout.col_width_uneven": "measured",
     "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.single_form": "declared", "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared", "char.fold_skip": "declared",
     "ref.coverage": "measured", "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
