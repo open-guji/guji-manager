@@ -2719,7 +2719,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     env_streak += 1
                 else:
                     env_streak = 0
-                _remember_book(job["book"])
+                _remember_book(job.get("book_id") or SP.book_id({}))   # 记书 ID：同一本书的单优先领（册号跨书重名）
                 say(f"#{job['id']} → {outcome}")
                 notify_submitters(db, say)
                 done += 1

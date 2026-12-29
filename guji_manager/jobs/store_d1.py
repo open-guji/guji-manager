@@ -538,7 +538,7 @@ WHERE j.status = 'queued'
 ORDER BY j.priority,
   EXISTS (SELECT 1 FROM attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
   EXISTS (SELECT 1 FROM attempt f WHERE f.job_id = j.id AND f.worker = ?2 AND f.outcome = 'failed'),
-  (j.book IS ?5) DESC, j.created_at, j.id
+  (?5 IS NOT NULL AND coalesce(j.book_id, ?8) IS ?5) DESC, j.created_at, j.id   -- ?5＝本机上一单的书 ID（不是册号）
 LIMIT 1""".format(now=NOW, heavy=_heavy_cond(), free=10 + 2 * len(HEAVY_STEPS), deps=11 + 2 * len(HEAVY_STEPS), fallback=_fallback_cond(), hold=_hold_cond())
 
 

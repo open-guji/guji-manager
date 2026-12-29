@@ -810,3 +810,13 @@ def test_submit_does_not_touch_running_or_failed(conn):
     _sub(conn, "hc3")
     assert S.get(conn, a["id"])["status"] == "failed"
     assert S.get(conn, b["id"])["status"] == "running"
+
+
+def test_claim_prefers_same_book_id_not_same_volume_name(conn):
+    """亲和按书 ID：本机上一单的书优先（它的中心库副本还在）；册号相同的别的书不算。"""
+    old = S.submit(conn, _spec("vol01", ws_glob="aaaaaaaaaa-*"), "h1", by="A20", why="测")
+    same = S.submit(conn, _spec("vol02", ws_glob="bbbbbbbbbb-*"), "h2", by="A20", why="测")
+    j, _ = S.claim(conn, "w1", affinity="bbbbbbbbbb")
+    assert j["id"] == same["id"] and j["book_id"] == "bbbbbbbbbb" != old["book_id"]
+    j2, _ = S.claim(conn, "w2", affinity="vol01")          # 册号不再当亲和值：按先后领
+    assert j2["id"] == old["id"]
