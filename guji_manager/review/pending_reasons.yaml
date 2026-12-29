@@ -30,6 +30,7 @@ renamed:
   ref_replaced: ref_ocr_diff      # 2026-11-06 Sheldon：P01/P02 旧名看不出区别
   ref_mismatch: ref_final_diff
   group_form_open: variant_form_open   # 2026-11-07 A24 Z 类梳理：写法待定不是形近字组产生的，改归异体 V02（Z06 不再用）
+  recheck: unknown   # 2026-12-29 U1 根治：全库 12 工作区 open 存量清零后删除 X04，旧历史单 parse() 归 unknown
 
 categories:
   segmentation: {code: S, label: 切分位置}
@@ -573,19 +574,6 @@ reasons:
     detect: 机器推翻最新人裁（book-text 现文是人裁的字、本轮机器改了）进复审；单上 recheck=true 且 note 以「机器改判」开头、含「推翻人裁」（老单「无人裁」复审格归 recheck）。11-05 起机器改字默认按最新结果进文本，不再复审（cv #1148）
     legacy: {}
     next: "网站人审：机器推翻了人裁，请看图定"
-  recheck:
-    code: X04
-    category: review
-    route: human
-    owner: GM4
-    reviewer: human
-    priority: 8
-    label: 复审（已废弃）
-    hint: 已废弃（禁止新写 pending_reason=recheck）：改用布尔旗标 recheck=true + recheck_origin + 真实 pending_reason；仅保留兼容存量历史单
-    ui: pick
-    detect: recheck=true（存量历史单兼容；新写已被 ItemStore.put 与 cli_pending 拦截）
-    legacy: {taxonomy: [P2]}
-    next: "跑 guji_manager.review.backfill_recheck_origin 清零存量后删除 X04"
   evict_recheck:
     code: X06
     category: review

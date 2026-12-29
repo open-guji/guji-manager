@@ -570,7 +570,6 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.AI_PIN_ALONE: lambda c, x: "ai_pin_alone" in c.codes,
     R.VISION_FLAGGED: lambda c, x: "vision_flag" in c.codes,
     R.MACHINE_CHANGED: lambda c, x: c.recheck and c.note.startswith(MACHINE_CHANGED_NOTE) and MACHINE_OVERRULE_MARK in c.note,
-    R.RECHECK: lambda c, x: c.recheck,
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     # 切分线「已核」清单（seg-verified.txt）里的格：机器判出的切坏（codes 的 seg_defect、夹注不匀、宽扁、碎格）不再算；
     # 人裁来源（cls、自检单）不受影响（12-14 后汉书册08 AI 级旗列全看：看图切线在字缝上的列）。
