@@ -424,6 +424,7 @@ def resolve(bv: BookView, a: str, b: str) -> dict:
             miss.append("按对分类器里没有这一对")
         if tier not in (None, "context") and any(e["wenyi_kind"] == "mixed" for e in mix.values()):
             warn.append("这对只按文意判，按对分类器里却有字形判法")
+    out["single_form"] = [c for c in (a, b) if c in (book_policy.behavior(bv.id).get("near.single_form") or "")]
     out["carved"] = b in bv.carve.get(a, ()) or a in bv.carve.get(b, ())
     with contextlib.redirect_stderr(io.StringIO()):      # 试算格会触发写入闸的提醒行，不是真事件，不打出来
         out["release"] = release_probe(bv, a, b)
@@ -464,7 +465,8 @@ def verdict(r: dict) -> str:
     when = _when(r["release"]["cells"] if r["release"]["group"] else r["release"]["two"]) or "文意不放，留待审"
     head = ("只按文意判" if r["mixed"] and r["mixed"]["value"] == "mixed" else
             "按刻的是哪个形写" if r["relation"]["value"] == "同字异体" else "先看字形")
-    return f"{head}；{when}{tail}"
+    one = f"；用户看图确认本书只写「{'」「'.join(r['single_form'])}」，整理本与库首位都是它就照写，不留空" if r.get("single_form") else ""
+    return f"{head}；{when}{tail}{one}"
 
 
 def table(bv: BookView, types: tuple = ("near", "variant")) -> list[dict]:

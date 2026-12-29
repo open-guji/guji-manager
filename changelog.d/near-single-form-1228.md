@@ -1,0 +1,1 @@
+- MINOR（12-28，形近字线，用户点选）：书性质 `carve.single_form`（用户看图确认本书只有一种写法的字，漢書、宋書各 30 字）→ 行为 `near.single_form`；`book_policy.single_form_ok` 判一格（整理本字、库首位都是它才算），`guji policy near` 的判法里会写明。书文等字组定稿后再落。
