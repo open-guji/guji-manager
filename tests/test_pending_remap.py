@@ -46,3 +46,20 @@ def test_remap_drops_cell_keyed_ref_fields(tmp_path):
     P.apply_remap(s, P.plan_remap(s, {1: "10:1:2"}.get), by="t")
     d = next(r for r in s.by_state("open") if r["cell"] == "10:1:2")["doc"]
     assert d["note"] == "甲" and not {"refc", "ref", "refh"} & set(d)
+
+
+def test_remap_by_book_text_follows_book_not_ledger(tmp_path, monkeypatch, capsys):
+    """按书文挪：卡跟 u 走到书文现格；书文里没有的号不动。"""
+    import argparse
+    from guji_manager import cli_pending as C
+    from guji_manager.review import submit_guard as SG
+    st = P.ItemStore.open(tmp_path, "tbk0000000", "038")
+    for i, (cell, u) in enumerate([("1:1:1", 5), ("1:1:3", 7)]):
+        st.put(None, op="open", by="t", why="建", at="2026-12-29T00:00:00Z", id=f"pi_{i}", cell=cell, fp="", state="open", doc={}, src="x", u=u)
+    st.save()
+    doc = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"u": 5, "a": "1:1:2", "c": "字"}]}]}]}
+    monkeypatch.setattr(SG, "char_doc", lambda repo, tid, ch: doc)
+    a = argparse.Namespace(by_book_text=True, book_text="x", apply=True, book="vol38", why="", sync=False, workspace=None)
+    assert C._remap(a, st, None, "038", tmp_path, "t") == 0
+    got = sorted((r["cell"], r["u"]) for r in P.ItemStore.open(tmp_path, "tbk0000000", "038").by_state("open"))
+    assert got == [("1:1:2", 5), ("1:1:3", 7)] and "书文里没有" in capsys.readouterr().out
