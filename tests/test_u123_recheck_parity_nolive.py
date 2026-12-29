@@ -82,6 +82,7 @@ def test_u1_infer_recheck_origin_taxonomy_and_spoof_guard(tmp_path):
         "legacy_bad_human_tag",
         "anon_vote_conflict",
         "codepoint_norm",
+        "first_blank",
     }
     assert P.infer_recheck_origin({"recheck": True, "reopen_reason": "cl-1208 人点存疑"}) == "human_unsure"
     assert P.infer_recheck_origin({"recheck": True, "note": "replace_align 否决"}) == "replace_align_veto"

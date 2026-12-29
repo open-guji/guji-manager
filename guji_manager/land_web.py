@@ -2528,8 +2528,10 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
             if d.get("state") == "open" and (d.get("doc") or {}).get("recheck_intent") == "ask_again":
                 out.append({"vol": v, "cell": a, "ok": True, "why": "卡已是开着的复审卡，跳过"})
                 continue
+            old_reason = str((d.get("doc") or {}).get("pending_reason") or "")
             r = run("pending", "add", vol, a, "-w", str(wsd), "--text-id", text_id, "--chapter", vol.zfill(3), "--recheck", "--recheck-intent", "ask_again",
                     "--note", note, "--src", src,
+                    *(["--allow-unknown", "--unknown-why", "整簇撤销重开，旧卡没记原因"] if old_reason in ("", "unknown", "recheck") else []),
                     *(["--expect-u", f"{a}={(expect_u or {})[(v, a)]}"] if (expect_u or {}).get((v, a)) is not None else []),   # 账里该格的 u 对不上就拒开（防旧址指错格，GM4 12-26）
                     *[x for c in (((cands or {}).get((v, a)) or "") if isinstance((cands or {}).get((v, a)), str) else ()) for x in ("--cand", c)],
                     *(["--cand-by", "GM4：候选＝书文现字（cv 没算 3c 候选，点选页点了『都不是／看不清／切分』的格补挂）"] if (cands or {}).get((v, a)) else []))

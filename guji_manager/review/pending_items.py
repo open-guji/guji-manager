@@ -272,6 +272,7 @@ RECHECK_ORIGIN_TAXONOMY = (
     "legacy_bad_human_tag",
     "anon_vote_conflict",
     "codepoint_norm",
+    "first_blank",      # 首发留□／补开的卡，没人答过（GM 12-29）；不在放行名单里
 )
 RECHECK_ORIGIN_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 

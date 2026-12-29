@@ -2,6 +2,10 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [Unreleased]
+
+- `pending add --recheck` 也要带待审原因：没给 `--reason` 时，只有同格（或同 u）旧条目带着原因才放过；确实说不清要 `--allow-unknown --unknown-why`。旧条目的真原因不再被 unknown 盖掉。补开 □ 卡（`ops/open_blank_cards`）不再写 `stage_missing`（它意思是「管线缺件」），照实记 unknown，并带 `needs_human=false`、`recheck_origin=first_blank`（首发留□／补开、没人答过）。这两个字段只记不用，复审卡 AI 放行口径没变（GM 12-29）。
+
 ## [0.8.216] - 2026-12-29
 
 - PATCH（12-29，U1 / 全唐文，`recheck` 根治）：`preserve_pending_reason()` 在没有 `prev_doc` 时也禁止把 `"recheck"` 写进 `doc.pending_reason`（退回 `"unknown"` 并保留 `recheck=true` 与 `recheck_origin`；`human_unsure` 补 `拿不准`/`看不准`/`看不清`）（#2543）。

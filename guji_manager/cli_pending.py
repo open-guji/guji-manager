@@ -70,7 +70,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--per-cell", default=None, metavar="JSON",
                    help="add：逐格的说明与手工候选 {格号: {note, cand, cand_by}}，一条命令开一批（不用每张单起一次）；给了的键盖掉 --note／--cand")
     p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
-    p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
+    p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；新开的卡必给（复审卡旧条目带着原因时可省）")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
     p.add_argument("--allow-no-u", action="store_true", dest="allow_no_u",
                    help="add：账里查不到格的 u 也照开（缺省拒绝：没 u 的卡对账、落票都配不上事件）。先 guji db pull --only feedback/uid/ 把身份账取下来；只有殿本无 u 格这类确实没账的才加")
@@ -272,10 +272,25 @@ def _per_cell(a) -> dict[str, dict]:
         if c not in refs:
             sys.exit(f"✗ --per-cell 里的格号不在本次格号里：{cell}")
         d = {"note": v["note"]} if v.get("note") else {}
+        if "needs_human" in v:                     # 「只认人裁」与「网站要显示」（recheck）分开记；现在只记不用，放行口径没变
+            d["needs_human"] = bool(v["needs_human"])
+        if v.get("recheck_origin"):
+            d["recheck_origin"] = str(v["recheck_origin"])
         if v.get("cand"):
             d["cands"] = _manual_cands(argparse.Namespace(cand=[v["cand"]], cand_by=v.get("cand_by")))
         out[c] = d
     return out
+
+
+def _prior_reason(store, ref: str, u) -> str:
+    """这格（同格号或同 u）旧条目上最近一次有实际内容的待审原因；没有返回空串。"""
+    cell = P.norm_cell(ref)
+    old = [x for x in store.items.values() if x["cell"] == cell or (u is not None and x.get("u") == u)]
+    for x in sorted(old, key=lambda x: str(x.get("at") or ""), reverse=True):
+        pr = str((x.get("doc") or {}).get("pending_reason") or "").strip()
+        if pr and pr not in ("unknown", "recheck"):
+            return pr
+    return ""
 
 
 def _human_for_reopen(a, ws, store, us: dict) -> dict:
@@ -831,7 +846,7 @@ def cmd_pending(a) -> int:
             if "pending_reason" not in doc and not a.recheck and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
-            if "pending_reason" not in doc and not a.recheck:
+            if "pending_reason" not in doc and (not a.recheck or a.allow_unknown):
                 if not (getattr(a, "unknown_why", None) or "").strip():
                     sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
                 doc["pending_reason"] = "unknown"
@@ -859,10 +874,20 @@ def cmd_pending(a) -> int:
             if _hid:
                 sys.exit(f"✗ 这些格已有人答过，普通卡开了网站也不显示（读口把有落定决定的普通卡藏起）：{'；'.join(_hid[:8])}{' …共%d格' % len(_hid) if len(_hid) > 8 else ''}。"
                          "有新依据要再问：--recheck --recheck-intent ask_again --reopen-reason \"为什么现在要再问\"；没有就别开。")
+            if a.recheck and not doc.get("pending_reason"):      # 复审也要带原因：没给 --reason 时只有旧条目带着原因才放过（GM 12-29：三史九千多张复审卡原因是空的）
+                lack = [r for r in a.refs if not _prior_reason(store, r, us.get(P.norm_cell(r)))]
+                if lack:
+                    sys.exit(f"✗ 这些复审卡没有原因可沿用：{'；'.join(lack[:8])}{' …共%d格' % len(lack) if len(lack) > 8 else ''}。"
+                             "给 --reason <原因名>；确实说不清：--allow-unknown --unknown-why \"为什么\"")
             done = []
             no_alt = []
             for r in a.refs:
                 d = {**doc, **per_cell.get(P.norm_cell(r), {})}
+                if d.get("pending_reason") in (None, "unknown") and not a.reason:     # 旧条目带着真原因就沿用，别盖成 unknown
+                    _pr = _prior_reason(store, r, us.get(P.norm_cell(r)))
+                    if _pr:
+                        d["pending_reason"] = _pr
+                        d.pop("pending_reason_detail", None)
                 _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
                 if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
                     d["recheck"] = True

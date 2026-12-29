@@ -25,7 +25,7 @@ def _args(tmp_path, *refs):
     sub = argparse.ArgumentParser().add_subparsers()
     cli_pending.add_parser(sub)
     ns = sub.choices["pending"].parse_args(["add", B, *refs, "--data", str(tmp_path), "--text-id", "tbk0000000",
-                                            "--chapter", "038", "--by", "t", "--recheck", "--recheck-intent", "ask_again"])
+                                            "--chapter", "038", "--by", "t", "--recheck", "--recheck-intent", "ask_again", "--reason", "ref_gap"])
     return ns
 
 
@@ -76,3 +76,25 @@ def test_add_missing_cell_refused_by_default(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="allow-no-u"):
         cli_pending.cmd_pending(_args(tmp_path, "66:5:-1"))
     assert not P.items_path(tmp_path, "tbk0000000", "038").exists()
+
+
+def test_recheck_without_reason_refused(tmp_path, monkeypatch):
+    _ledger(monkeypatch, {f"{B}:126:1:10a": 18975})
+    a = _args(tmp_path, "126:1:10a")
+    a.reason = None
+    with pytest.raises(SystemExit) as e:
+        cli_pending.cmd_pending(a)
+    assert "没有原因可沿用" in str(e.value)
+    assert not P.items_path(tmp_path, "tbk0000000", "038").exists()
+
+
+def test_recheck_unknown_needs_why_and_is_recorded(tmp_path, monkeypatch):
+    _ledger(monkeypatch, {f"{B}:126:1:10a": 18975})
+    a = _args(tmp_path, "126:1:10a")
+    a.reason, a.allow_unknown = None, True
+    with pytest.raises(SystemExit):
+        cli_pending.cmd_pending(a)
+    a.unknown_why = "说不清"
+    assert cli_pending.cmd_pending(a) == 0
+    doc = _rows(tmp_path)[0]["doc"]
+    assert doc["pending_reason"] == "unknown" and "说不清" in doc["pending_reason_detail"]
