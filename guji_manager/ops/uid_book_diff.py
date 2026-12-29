@@ -24,7 +24,8 @@ book-text 走 raw.githubusercontent.com；按册分段、册与册之间错峰�
   LEDGER_BOOK_DIFF_CELLS（=前五类各格数之和，不含 FORM_ONLY）、BOOK_U_UNLEDGERED_CELLS、U_RETIRED_REUSED_CELLS、
   U_MOVED_CELLS、CELL_U_DIFF_CELLS、LEDGER_ONLY_CELLS、BOOK_ONLY_CELLS、BOOK_NO_U_CELLS、FORM_ONLY_CELLS、
   PAGES_BOOK_SHORT（账该页 ≥20 格而书文该页不到一半的页数，多半是换包把页清空，后汉书 04 的 130／92／94 页就是；detail 列页号）、
-  UMAX_BOOK_OVER_LEDGER（书 u_max 减账 u_max，>0 才是反超；value 可为负）。
+  UMAX_BOOK_OVER_LEDGER（书 u_max 减账 u_max，>0 才是反超；value 可为负）；
+  BOOK_LACK_CELLS／BOOK_LACK_PAGES（切分认出了字、书文没有格，见 ``book_lack``；>0 就要看图处理）、BOOK_FRAME_PAGES（页框整体对不上）。
 
 用法：
   python -m guji_manager.ops.uid_book_diff --ws 988g25ri0x --vols 02 03 04 --out /tmp/uid_diff
@@ -81,6 +82,31 @@ def list_ledger_vols(ws: str, work: Path) -> list[str]:
         raise RuntimeError(f"guji db pull 失败（{ws} 账目录）：{(r.stderr or r.stdout)[-300:]}")
     d = work / "data" / "main" / ws / "feedback" / "uid"
     return sorted(p.stem for p in d.glob("*.jsonl"))
+
+
+def fetch_cord(ws: str, vol: str, branch: str) -> dict | None:
+    """同 ``fetch_char``，取 cord.json（格框）。"""
+    from ..online_lists import book_text_dir
+    d = f"{book_text_dir('', ws).lstrip('/')}/default"
+    base = f"https://raw.githubusercontent.com/open-guji/book-text/{branch}"
+    for c in BT.chapter_names(vol):
+        raw = BT._fetch(f"{d}/{c}.cord.json", base=base, strict=True)
+        if raw is not None:
+            return json.loads(raw)
+    return None
+
+
+def lack_records(ws: str, vol: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
+    """书文缺字（``book_lack``）三个指标：缺字格、缺字页、页框对不上页。缺字页 >0 就该处理。"""
+    lack = [r for r in rows if r["kind"] == "lack"]
+    frame = [r["page"] for r in rows if r["kind"] == "frame"]
+
+    def one(name: str, value: int, unit: str, pages: list) -> dict:
+        return {"ts": ts, "tag": f"BOOK.{ws}.{vol}.UID.{name}", "value": value, "unit": unit, "window": "all", "n": value,
+                "quality": "GOOD", "src": SRC, "detail": {"branch": branch, "pages": pages[:60]}}
+    return [one("BOOK_LACK_CELLS", sum(r["n"] for r in lack), "cells", [r["page"] for r in lack]),
+            one("BOOK_LACK_PAGES", len(lack), "pages", [r["page"] for r in lack]),
+            one("BOOK_FRAME_PAGES", len(frame), "pages", frame)]
 
 
 def fetch_char(ws: str, vol: str, branch: str) -> dict | None:
@@ -338,6 +364,19 @@ def main(argv=None) -> int:
             for x in res["slices"]:
                 f.write("\t".join(str(x[k]) for k in ("page", "kind", "n_ledger", "n_book", "only_ledger", "only_book", "ledger_ts", "ledger_src", "ledger_label", "newer")) + "\n")
         allrec += tvq(a.ws, vol, res, ts, a.branch)
+        try:
+            cord = fetch_cord(a.ws, vol, a.branch)
+        except Exception as e:  # noqa: BLE001
+            cord = None
+            print(f"{vol}：cord 读不到（{type(e).__name__}），缺字页没查", file=sys.stderr)
+        if cord is not None:
+            from .book_lack import _skip, check_vol
+            lack = check_vol(led, char, cord, _skip(vol))
+            allrec += lack_records(a.ws, vol, lack, ts, a.branch)
+            with open(out / f"{a.ws}-{vol}-{a.branch}-lack.tsv", "w", encoding="utf-8") as f:
+                f.write("页\t类\t缺字数\t例\n")
+                for x in lack:
+                    f.write(f"{x['page']}\t{x['kind']}\t{x['n']}\t{' '.join(x['eg'])}\n")
         with open(out / f"{a.ws}-{vol}-{a.branch}.tsv", "w", encoding="utf-8") as f:
             f.write("类\t格\t账u\t书u\n")
             for r in res["rows"]:
@@ -346,6 +385,13 @@ def main(argv=None) -> int:
         real = sum(v for k, v in c.items() if k not in ("FORM_ONLY", "PAGE_BOOK_SHORT_CELL", "BLANK_CELL", "U_MOVED_OTHER_END"))
         summary.append((vol, res["n_ledger"], res["n_book"], real, dict(c), res["u_max_ledger"], res["u_max_book"]))
         print(f"{vol}：账 {res['n_ledger']} 格 书 {res['n_book']} 格 差 {real}（{dict(c)}） u_max 账 {res['u_max_ledger']} 书 {res['u_max_book']}")
+    if a.all_vols:                                        # 整部书的缺字页合计，看板上一个数看积了多少
+        for name in ("BOOK_LACK_PAGES", "BOOK_LACK_CELLS", "BOOK_FRAME_PAGES"):
+            rs = [r for r in allrec if r["tag"].endswith(f".UID.{name}")]
+            if rs:
+                total = sum(r["value"] for r in rs)
+                allrec.append({**rs[0], "tag": f"BOOK.{a.ws}.ALL.UID.{name}", "value": total, "n": total,
+                               "detail": {"branch": a.branch, "vols": [r["tag"].split(".")[2] for r in rs if r["value"]]}})
     p = out / f"{a.ws}-{a.branch}-metrics.jsonl"
     with open(p, "w", encoding="utf-8") as f:
         for r in allrec:

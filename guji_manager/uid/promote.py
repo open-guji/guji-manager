@@ -229,5 +229,8 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
             print(f"⚠ 字格身份账：{book} 没建（标 main 本身已成功）：{r['msg']}", file=sys.stderr)
         elif r["entered"]:
             print(f"字格身份账：{book} 按新 main 包入账 {r['entered']} 页（u_max={r['u_max']}，{r['via']}）", file=sys.stderr)
+        if r["status"] in ("entered", "synced", "unchanged", "push_failed"):     # 账对上这份包了，看书文缺不缺字
+            from ..ops import book_lack
+            book_lack.after_promote(book, ws or os.environ.get("GUJI_WORKSPACE"))
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 不挡标 main
         print(f"⚠ 字格身份账：标 main 后入账失败（{book} {label}）：{e}；手跑：{manual}", file=sys.stderr)
