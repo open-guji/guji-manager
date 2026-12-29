@@ -222,7 +222,7 @@ def run(db, repo, base: str, head: str, *, codepoints=U.codepoints_of) -> dict:
         known, deferred = U.known_us(ws), U.deferred_of(ws)
         by_id = {str(r["id"]): r for r in rows}
         for x in v_bad:
-            x["ws"] = ws
+            x["ws"], x["book"] = ws, bid          # book＝条目 id（扣册按它找目录，短名工作区和 ws 不同）
             src = overridden(allow, ws, vol, x["u"], x["got"], x["ts"])
             why = registered(x, known, deferred)
             doubt = unverified(ws, by_id[x["id"]])
