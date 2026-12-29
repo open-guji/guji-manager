@@ -283,6 +283,24 @@ def retracted(ws: str, book: str) -> dict[int, frozenset]:
     return {u: frozenset(v) for u, v in out.items()}
 
 
+_PH = _F.with_name("分形待点选不换.tsv")
+
+
+def pair_holds(ws: str, book: str) -> dict[str, frozenset]:
+    """已定「按刻形分」、还没点选完的字对：现行文本是旧字、新包字是新字（逗号分隔）时，没有人裁／手改保护的格保持旧字
+    （``分形待点选不换.tsv``：ws、册（* 或册号，按数字对）、旧字、新字、原因）。→ {旧字: {新字}}。点选完成后删对应行。
+    起因：撤了归一（變→𬽠 等）后，机器原读法露出来，没有裁定的格换包会被改（全唐文 061 重算 13 格，QTW 12-29）。"""
+    out: dict[str, set] = {}
+    try:
+        for ln in _ahd.read_text(_PH).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 4 and c[0] == ws and (c[1] == "*" or _same_vol(c[1], book)):
+                out.setdefault(c[2], set()).update(x for x in c[3].split(",") if x)
+    except OSError:
+        pass
+    return {k: frozenset(v) for k, v in out.items()}
+
+
 def _same_vol(a: str, b: str) -> bool:
     return a == b or (a.isdigit() and b.isdigit() and int(a) == int(b))
 
