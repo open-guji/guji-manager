@@ -11,3 +11,6 @@ R-sj-new56-3a-28-20261228
 R-sj-cp12-20261228
 # 形近字待审格补判：用户本人 12-28 18:42 PST 在决定卡点选「这一批全部放行」（cmsg_016et46ePQrCRVtdrbvvGbduADbEN5c1MFdGyXp29CLRZZ），仅这一批；没有人裁的复审卡才写，夹注半格不在内
 R-near-pairclf-1228
+# 汉书书名 72 格：用户 12-23 22:21 PST 答「汉书 72 格书名：AI 放行」（GUJI-878 评论 15363 https://sheldonlidev.atlassian.net/browse/GUJI-878?focusedCommentId=15363 ，协调者转引）。
+# 只限该清单上的 72 格（ai-team domain/CV/CV4/汉书标题批-原图盲看-1224/），级别仍是 AI、不是人裁，不推广到别的格或别的批；每格另有整理本／参校本同字。12-29 GM 按 WYG 请求登记（补依据事件批名带 ~basis，按本名单规则剥后缀匹配）。
+hs-title-imgblind-1224
