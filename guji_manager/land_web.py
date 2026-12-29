@@ -2240,6 +2240,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 landed[vol]["status"] = "merged" if ok else "pr-opened"
                 if not ok:
                     landed[vol]["why"] = why
+                else:       # 1.x 册 PR 合了才算落成：补记看板 bt.land（do_book 只在直推时记）
+                    from .swap.booktext import note_land as _note_land, _chapter as _ch_of
+                    _note_land(ws_dir, vol, _ch_of(vol), merge=False, source="land-web", commit=r.get("commit"))
         tick(f"book-text {vol}")
     res["book_text"] = landed
     # 落完标 consumed（只标真落了的）：以后待落地一眼可见；漏标靠 `guji decision consumed-audit` 兜底核
