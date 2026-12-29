@@ -2073,6 +2073,12 @@ class Job:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
             hb.join(timeout=20)         # 先等心跳线程收工再关日志（它最后一拍可能还在写 run.log）
+        try:
+            rep = _replica_report()     # 要在收尾前记：收尾后的清理日志进不了任务库
+            if rep:
+                self.ev(rep[0], data=rep[1])
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 记不上不碍收尾
+            self._w(f"记本机副本现状出错（忽略）：{e}")
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
@@ -3635,26 +3641,100 @@ def _backup_leftover(ws: Path, data: Path, say) -> bool:
     return True
 
 
-def _replica_last_used(data: Path) -> float:
-    """中心库副本最近一次拉取／推送的时刻（状态文件的 ``at``）；读不出退回目录 mtime。
-    不只看目录 mtime：清副本前算清单会改写目录里的 sha 缓存，查过一遍的旧副本会显得像刚用过。"""
-    from datetime import datetime
+#: 副本根目录下的两个本机小文件（点开头，不归中心库管、不进清单）：单子结束时间、副本大小缓存
+REPLICA_USED = ".replica-used"
+REPLICA_SIZE = ".replica-size.json"
 
+
+def _replica_state_at(data: Path) -> str | None:
     from ..datastore.workcopy import read_state
     try:
         at = (read_state(data) or {}).get("at")
-        if at:
-            return datetime.fromisoformat(str(at)).timestamp()
     except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    return str(at) if at else None
+
+
+def _replica_last_used(data: Path) -> float:
+    """中心库副本最近一次用到的时刻：状态文件的 ``at``（拉取／推送）与单子结束时记的 ``REPLICA_USED`` 取晚者
+    （同机连跑跳过拉库的单不刷新 ``at``）；都没有退回目录 mtime。不只看目录 mtime：清副本前算清单会改写目录里的
+    sha 缓存，查过一遍的旧副本会显得像刚用过。"""
+    from datetime import datetime
+    got: list[float] = []
+    at = _replica_state_at(data)
+    if at:
+        try:
+            got.append(datetime.fromisoformat(at).timestamp())
+        except ValueError:
+            pass
+    try:
+        got.append((data / REPLICA_USED).stat().st_mtime)
+    except OSError:
         pass
-    return data.stat().st_mtime
+    return max(got) if got else data.stat().st_mtime
+
+
+def _replica_touch(data: Path) -> None:
+    """记下这份副本刚被一张单用过。没有同步状态的不写（写了空目录就不再算空目录，永远清不掉）。"""
+    if _replica_state_at(data) is None:
+        return
+    try:
+        (data / REPLICA_USED).touch()
+    except OSError:
+        pass
 
 
 def _replica_bytes(ws: Path, data: Path) -> int:
-    """一份副本清掉能腾出的字节数：数据目录＋工作区的 glyph.db。"""
-    n = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+    """一份副本清掉能腾出的字节数：数据目录＋工作区的 glyph.db。数据目录大小按状态 ``at`` 缓存，没拉没推不重扫。"""
+    at = _replica_state_at(data)
+    cache = data / REPLICA_SIZE
+    n = None
+    try:
+        got = json.loads(cache.read_text(encoding="utf-8"))
+        if at and got.get("at") == at:
+            n = int(got["bytes"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    if n is None:
+        n = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+        if at:
+            try:
+                cache.write_text(json.dumps({"at": at, "bytes": n}), encoding="utf-8")
+            except OSError:
+                pass
     db = Path(ws) / "output" / "glyph.db"
     return n + (db.stat().st_size if db.exists() else 0)
+
+
+def _replicas() -> list[tuple[float, Path, Path]]:
+    """本机中心库副本：(最近用到的时刻, 工作区, 数据目录)。"""
+    from ..datastore.workcopy import data_dir
+    out = []
+    for ws in _workspace_roots():
+        try:
+            data = data_dir(ws)
+        except SystemExit:
+            continue
+        if data.is_dir():
+            out.append((_replica_last_used(data), ws, data))
+    return out
+
+
+def _replica_floor(cands: list) -> float:
+    """超过 ``DATA_HOME_ALWAYS`` 份时要留的盘余（GB）：清扫线＋本机最大一份副本（下一单换书整拉一份后仍在清扫线以上）。"""
+    return SWEEP_FREE_GB + max((_replica_bytes(c[1], c[2]) for c in cands), default=0) / 2**30
+
+
+def _replica_report() -> tuple[str, dict] | None:
+    """单子收尾前记一笔本机副本现状（份数、各多大、盘余、下限），看保留策略的效果用；清副本在收尾之后，那时写不进任务库。"""
+    cands = _replicas()
+    if not cands:
+        return None
+    sizes = {Path(c[1]).name: round(_replica_bytes(c[1], c[2]) / 2**30, 2) for c in cands}
+    free, floor = round(_free_gb(), 1), round(_replica_floor(cands), 1)
+    msg = (f"中心库本机副本 {len(sizes)} 份（{'，'.join(f'{k} {v:.1f} GB' for k, v in sizes.items())}），"
+           f"盘余 {free:.1f} GB，上限 {DATA_HOME_KEEP}，下限 {floor:.1f} GB")
+    return msg, {"replicas": {"sizes_gb": sizes, "free_gb": free, "keep": DATA_HOME_KEEP, "floor_gb": floor}}
 
 
 def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
@@ -3668,17 +3748,13 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
     ``keep_recent``（单子结束后调，用户 12-22）：最多留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
     有没推改动的、判不清的不删，并在日志里点名报出来。N 大于 ``DATA_HOME_ALWAYS`` 时，多出来的那几份只在盘余不低于
     下限（``SWEEP_FREE_GB``＋本机最大一份副本的大小：下一单换书整拉一份后仍在清扫线以上）时才留，不够就从最久没用的清起。"""
-    from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
     _purge_old_backups(say)
-    cands = []
-    for ws in _workspace_roots():
-        try:
-            data = data_dir(ws)
-        except SystemExit:
-            continue
-        if data.is_dir():
-            cands.append((_replica_last_used(data), ws, data))
+    if protect is not None:                      # 单子结束后调的：本单这份记为刚用过
+        for c in _replicas():
+            if Path(c[1]) == Path(protect):
+                _replica_touch(c[2])
+    cands = _replicas()
     n = 0
     order = sorted(cands, key=lambda c: c[0])
     extra_ids: set[int] = set()                  # 留在 N 份以内、但盘紧时可清的
@@ -3689,7 +3765,7 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
         keep_ids = {id(c) for c in newest[:min(keep, DATA_HOME_ALWAYS)]}
         extra_ids = {id(c) for c in newest[:keep]} - keep_ids
         if extra_ids:
-            floor = SWEEP_FREE_GB + max(_replica_bytes(c[1], c[2]) for c in cands) / 2**30
+            floor = _replica_floor(cands)
         order = [c for c in order if id(c) not in keep_ids and not (protect is not None and Path(c[1]) == Path(protect))]
     for c in order:
         _, ws, data = c
@@ -3702,11 +3778,7 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
             say(f"中心库副本 {data} 不清：{why}")
             PRUNE_NOTE.pop(Path(ws).name, None)          # 不是备份的事（有真未推改动），已在日志里点名
             continue
-        left = _backup_leftover(ws, data, say)
-        if left is False:
-            continue
-        left = _backup_leftover(ws, data, say)
-        if left is False:
+        if _backup_leftover(ws, data, say) is False:
             continue
         size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
         shutil.rmtree(data, ignore_errors=True)
