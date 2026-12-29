@@ -809,7 +809,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        json_extract(e.extra, '$.basis') AS ebasis,
        json_extract(e.extra, '$.overrides') AS ovr,
        json_extract(e.extra, '$.basis_class') AS ebc,
-       json_extract(e.extra, '$.supplement_of') AS supp
+       json_extract(e.extra, '$.supplement_of') AS supp,
+       json_extract(e.extra, '$.basis_note') AS bnt
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -850,8 +851,13 @@ def drop_retracted(events: list[dict], retracts: list[tuple]) -> list[dict]:
     return out
 
 
+def _basis_note(p: dict, rest) -> str | None:
+    """依据出处说明，读法同 land-web（extra 顶层并进 ``_ev.p``，同名以 p 为准）：``basis_note``，没有才退回 ``basis``。``rest[15]``＝extra.basis_note。"""
+    return p.get("basis_note") or (rest[15] if len(rest) > 15 else None) or p.get("basis")
+
+
 def _vision_only_event(rest) -> bool:
-    """``rest`` 是 _EV_SQL 在 plevel 之后的列：[0] 字、[2] 事件载荷 p（JSON）、[11] extra.basis。"""
+    """``rest`` 是 _EV_SQL 在 plevel 之后的列：[0] 字、[2] 事件载荷 p（JSON）、[11] extra.basis、[15] extra.basis_note。"""
     from ..ai_hold import vision_only_unbacked
     try:
         shape = (rest[0] if rest else None) or ""
@@ -860,7 +866,7 @@ def _vision_only_event(rest) -> bool:
         if (p or {}).get("landed_only"):
             return True                       # 补记事件（landed_only）只记已落的字，不当「已放行」关卡
         basis = (rest[11] if len(rest) > 11 else None) or (p or {}).get("basis") or ""
-        return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"), machine=(p or {}).get("machine"), basis_class=(p or {}).get("basis_class"), basis_note=(p or {}).get("basis"))   # 与 land-web 同口径：只认结构化 basis_class
+        return vision_only_unbacked(str(basis), str(shape), (p or {}).get("ref"), machine=(p or {}).get("machine"), basis_class=(p or {}).get("basis_class"), basis_note=_basis_note(p or {}, rest))   # 与 land-web 同口径：只认结构化 basis_class
     except Exception:  # noqa: BLE001
         return False
 
@@ -963,7 +969,7 @@ def _basis_fields(rest, plevel, source, eid="") -> dict:
     bc = p.get("basis_class") or (rest[13] if len(rest) > 13 else None)
     if bc:
         out["bc"] = bc
-    note = (rest[11] if len(rest) > 11 else None) or p.get("basis")
+    note = p.get("basis_note") or (rest[15] if len(rest) > 15 else None) or (rest[11] if len(rest) > 11 else None) or p.get("basis")
     if note:
         out["bnote"] = str(note)
     if eid in shown_events():
