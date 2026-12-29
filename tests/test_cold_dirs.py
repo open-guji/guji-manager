@@ -366,3 +366,64 @@ def test_purge_only_timestamp_dirs_and_notes_per_ws(tmp_path, monkeypatch):
     assert "blocked-ws" in R.hb_note("") and "w1：1 个文件" in R.hb_note("")   # 后一个成功不冲掉前一个被拦的
     assert "备份目录里还有" in R.hb_note("")
     R.PRUNE_NOTE.clear()
+
+
+def _replicas(tmp_path, monkeypatch, names, free):
+    """造几份副本（``names`` 从旧到新，新旧写在状态文件的 ``at`` 里，目录 mtime 故意反着）；盘余＝``free``（GB，按剩几份算）。"""
+    import os
+    from pathlib import Path
+    from guji_manager.jobs import runner as R
+    import guji_manager.datastore.workcopy as W
+    data = tmp_path / "data"
+    for i, name in enumerate(names):
+        d = data / name
+        d.mkdir(parents=True)
+        W.write_state(d, rev=1)
+        st = W.read_state(d)
+        st["at"] = f"2026-12-{10 + i:02d}T00:00:00+00:00"
+        (d / W.STATE).write_text(__import__("json").dumps(st))
+        os.utime(d, (1000.0 * (len(names) - i),) * 2)
+    monkeypatch.setattr(R, "_workspace_roots", lambda: [tmp_path / n for n in names])
+    monkeypatch.setattr(W, "data_dir", lambda ws: data / Path(ws).name)
+    monkeypatch.setattr(R, "_central_unsaved", lambda ws: None)
+    monkeypatch.setattr(W, "local_changes", lambda ws, g=None: [])
+    monkeypatch.setattr(R, "SWEEP_FREE_GB", 10.0)
+    monkeypatch.setattr(R, "_free_gb", lambda: free(sum(1 for d in data.iterdir())))
+    return R, data
+
+
+def test_prune_data_home_extra_replicas_kept_while_disk_above_floor(tmp_path, monkeypatch):
+    R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3", "w4", "w5"), lambda n: 100.0)
+    out = []
+    assert R._prune_data_home(out.append, keep_recent=4, protect=tmp_path / "w5") == 1
+    assert sorted(p.name for p in data.iterdir()) == ["w2", "w3", "w4", "w5"]      # 按状态时间清最久没用的，不按目录 mtime
+    assert any("留 4 份" in m and "下限" in m for m in out)
+
+
+def test_prune_data_home_below_floor_drops_extras_but_keeps_two(tmp_path, monkeypatch):
+    R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3", "w4"), lambda n: 3.0)
+    assert R._prune_data_home(lambda m: None, keep_recent=8, protect=tmp_path / "w4") == 2
+    assert sorted(p.name for p in data.iterdir()) == ["w3", "w4"]
+
+
+def test_prune_data_home_stops_once_back_above_floor(tmp_path, monkeypatch):
+    R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3", "w4"), lambda n: 100.0 if n <= 3 else 3.0)
+    assert R._prune_data_home(lambda m: None, keep_recent=8, protect=tmp_path / "w4") == 1
+    assert sorted(p.name for p in data.iterdir()) == ["w2", "w3", "w4"]
+
+
+def test_replica_used_marker_size_cache_and_report(tmp_path, monkeypatch):
+    R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3"), lambda n: 50.0)
+    (data / "w1" / "f").write_bytes(b"0" * 2000)
+    assert R._prune_data_home(lambda m: None, keep_recent=3, protect=tmp_path / "w1") == 0
+    assert (data / "w1" / R.REPLICA_USED).exists()                       # 本单那份记为刚用过
+    assert max(R._replicas())[1] == tmp_path / "w1"
+    first = R._replica_bytes(tmp_path / "w1", data / "w1")
+    (data / "w1" / "g").write_bytes(b"0" * 5000)
+    assert R._replica_bytes(tmp_path / "w1", data / "w1") == first       # 状态没变：用缓存
+    msg, d = R._replica_report()
+    assert "3 份" in msg and "下限" in msg and set(d["replicas"]["sizes_gb"]) == {"w1", "w2", "w3"}
+    empty = tmp_path / "data" / "w9"
+    empty.mkdir()
+    R._replica_touch(empty)
+    assert not list(empty.iterdir())                                      # 没有同步状态的空目录不写标记

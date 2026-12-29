@@ -224,8 +224,8 @@ def settle_after(book: str, r: dict) -> dict | None:
     """这本书这轮写了新人裁事件 → 立刻对账（pending-settle：先演练、再 --apply --sync，明细须等于演练、写后剩 0；GM4 12-06）。
 
     收单（collect-all）的「待审对账」只覆盖收单那五本、且要等下一轮收单；快道落的票当场对账，网站数与库里 open 数就不会差一截。
-    窗口闸在命令里（殿本、全唐文窗口内拒绝＝跳过下轮补，gate 已在入口挡过一次）。``LAND_WEB_SETTLE=0`` 关。"""
-    if os.environ.get("LAND_WEB_SETTLE", "1") == "0" or r.get("rc") != 0 or not r.get("events"):
+    窗口闸在命令里（殿本、全唐文窗口内拒绝＝跳过下轮补，gate 已在入口挡过一次）。缺省关，``LAND_WEB_SETTLE=1`` 才开（CV0 12-28：对账硬闸放开后，工作流外手跑本脚本不许自动关卡）。"""
+    if os.environ.get("LAND_WEB_SETTLE", "0") != "1" or r.get("rc") != 0 or not r.get("events"):
         return None
     why = gate(book)                           # 落票一趟最长 30 分钟，写库窗口／锁可能已变：对账前再查一次（GM2 12-06）
     if why:

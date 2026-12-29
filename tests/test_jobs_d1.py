@@ -810,3 +810,35 @@ def test_submit_does_not_touch_running_or_failed(conn):
     _sub(conn, "hc3")
     assert S.get(conn, a["id"])["status"] == "failed"
     assert S.get(conn, b["id"])["status"] == "running"
+
+
+def test_claim_prefers_same_book_id_not_same_volume_name(conn):
+    """亲和按书 ID：本机上一单的书优先（它的中心库副本还在）；册号相同的别的书不算。"""
+    old = S.submit(conn, _spec("vol01", ws_glob="aaaaaaaaaa-*"), "h1", by="A20", why="测")
+    same = S.submit(conn, _spec("vol02", ws_glob="bbbbbbbbbb-*"), "h2", by="A20", why="测")
+    j, _ = S.claim(conn, "w1", affinity="bbbbbbbbbb")
+    assert j["id"] == same["id"] and j["book_id"] == "bbbbbbbbbb" != old["book_id"]
+    j2, _ = S.claim(conn, "w2", affinity="vol01")          # 册号不再当亲和值：按先后领
+    assert j2["id"] == old["id"]
+
+
+def test_claim_same_book_preference_has_age_and_streak_limits(conn, tmp_path, monkeypatch):
+    """同书优先不能饿着别的书：晚交超过窗口的不插队、高优先级先领、连续领满上限就让一次。"""
+    from guji_manager.jobs import runner as R
+    old = S.submit(conn, _spec("vol01", ws_glob="aaaaaaaaaa-*"), "h1", by="A20", why="测")
+    late = S.submit(conn, _spec("vol02", ws_glob="bbbbbbbbbb-*"), "h2", by="A20", why="测")
+    _set(conn, "UPDATE job SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours') WHERE id = ?", old["id"])
+    j, _ = S.claim(conn, "w1", affinity="bbbbbbbbbb")
+    assert j["id"] == old["id"]                                     # 别的书早交了两小时：不让同书插队
+    urgent = S.submit(conn, _spec("vol03", ws_glob="aaaaaaaaaa-*"), "h3", by="A20", why="测", priority=50)
+    j, _ = S.claim(conn, "w2", affinity="bbbbbbbbbb")
+    assert j["id"] == urgent["id"] != late["id"]                    # 优先级数字小的先领
+
+    monkeypatch.setattr(R, "HOME", tmp_path)
+    for _ in range(R.AFFINITY_MAX_STREAK - 1):
+        R._remember_book("bbbbbbbbbb")
+    assert R._last_book() == "bbbbbbbbbb"
+    R._remember_book("bbbbbbbbbb")
+    assert R._last_book() is None                                   # 连续满上限：不再优先
+    R._remember_book("aaaaaaaaaa")
+    assert R._last_book() == "aaaaaaaaaa"

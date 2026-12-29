@@ -407,12 +407,17 @@ def cmd_align_page(a) -> None:
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
-    pl = _al.plan(led, a.page, bt_pg, pack, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
+    seen = _read_blank_seen(a.retire_blank, a.book) if getattr(a, "retire_blank", None) else None
+    pl = _al.plan(led, a.page, bt_pg, pack, blank_seen=seen, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
                   issue_floor=booktext.with_remote(a.book, booktext.from_char(*r)).floor())
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
     for x, u, f, k in pl.get("card_ok") or []:
         print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
+    if seen is not None:
+        here = {u for u, _ in bt_pg.values() if u} & set(seen)
+        used = pl.get("blank_used") or {}
+        print(f"看图清单：本页 {len(here)} 个号，按清单退 {len(used)} 个；其余保留或本来就按盖住规则退（有裁定／读者票、卡还开着、书文有字的一律保留）")
     for x in pl["probs"]:
         print(f"⚠ 拒绝：{x}", file=sys.stderr)
     if a.out:
@@ -421,7 +426,7 @@ def cmd_align_page(a) -> None:
         with open(out / f"{a.book}-{a.page}-对照表.tsv", "w", encoding="utf-8", newline="") as f:
             w = _csv.writer(f, delimiter="\t"); w.writerow(["旧格", "新格", "旧字", "新字", "类别", "IoU", "标点锚", "专名锚", "说明"]); w.writerows(rows)
         with open(out / f"{a.book}-{a.page}-□尾格退役.tsv", "w", encoding="utf-8", newline="") as f:
-            w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "u", "理由"]); w.writerows([(x, u, "无字无裁定无卡，旧位置被新包已配上的格盖住") for x, u in pl.get("tail_retired") or []])
+            w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "u", "理由"]); w.writerows([(x, u, f"看图无字、无裁定无卡（{pl['blank_used'][u]}）" if u in (pl.get("blank_used") or {}) else "无字无裁定无卡，旧位置被新包已配上的格盖住") for x, u in pl.get("tail_retired") or []])
         with open(out / f"{a.book}-{a.page}-并号清单.tsv", "w", encoding="utf-8", newline="") as f:
             w = _csv.writer(f, delimiter="\t"); w.writerow(["书文格", "书文旧u", "最终u", "处理"])
             w.writerows([(x, u, fu, "实字改用最终号（书文号会变）") for x, u, fu in pl.get("into_final") or []])
@@ -492,6 +497,21 @@ def _card_cells(cards: list) -> dict[int, list[str]]:
     out: dict[int, list[str]] = {}
     for _, u, cell, _ in cards:
         out.setdefault(int(u), []).append(str(cell or ""))
+    return out
+
+
+def _read_blank_seen(path: str, book: str) -> dict[int, str]:
+    """书线看图清单（TSV，表头：册、u、看图结论、出处）→ {u: 出处}，只取本册。看图结论只认「无字」，出处必填。"""
+    import csv
+    want = _book_spellings(book)
+    out: dict[int, str] = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for n, r in enumerate(csv.DictReader(f, delimiter="\t"), 2):
+            if str(r.get("册") or "").strip() not in want:
+                continue
+            if (r.get("看图结论") or "").strip() != "无字" or not (r.get("出处") or "").strip():
+                sys.exit(f"✗ 看图清单第 {n} 行：「看图结论」只认「无字」，「出处」必填（看图图片或结论文件）")
+            out[int(r["u"])] = r["出处"].strip()
     return out
 
 
@@ -1377,6 +1397,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--products", required=True, help="新包产物根（<根>/<册>/char_decide、cell_shrink 等）")
     q.add_argument("--out", default=None, help="把对照表、□补字清单、卡清单写到这个目录")
     q.add_argument("--by", default=None, help="经手人（写进账行）")
+    q.add_argument("--retire-blank", default=None, metavar="TSV", help="书线看图清单（册、u、看图结论=无字、出处）：清单里的空格无裁定、无读者票、无开着的卡就退号，不要求被新框盖住（用户 12-28）")
     q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
     q.add_argument("-w", "--workspace", default=None)
 

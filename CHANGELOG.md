@@ -2,6 +2,20 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.212] - 2026-12-28
+
+> 发版说明：从 v0.8.211 起只摘已签的提交（cherry-pick -x）。对账真关放开（`pending-settle --apply` 按关卡依据真关；land-web 即时对账与 collect-all「待审对账」步仍关）。换包解除前提 `min_cv`＝0.12.54：有排除行落在书文真字上的册，要用 cv ≥0.12.54（tag 打出后把册钉上去即可，不用再发 manager）；旧 cv 上照样拦下不换。书线写人裁的机器 01-03 前升到本版。
+
+- `land-web --cell-file` 加「依据类别／依据说明」两列；AI 点名填字没有看图以外依据的不落、不写事件。
+- `land-web --cell-file`：用户点头例外对点名行生效，从严只认出处带用户消息号的行。
+- `uid align-page --retire-blank`：按书线看图清单退空格的号。
+- 落书文时在看板记来源包 `bt.land`。
+- 对账真关硬闸放开（`settle_sync.CLOSE_RULE_LIVE=True`）。同时对账路径补上关卡依据：`pending-settle`（演练与真关）在原有各道之后再过 `close_basis_checker`，依据不够的不结案并按类别列出。没有 u 的卡对账本来就不关（plan 跳过），不变。\n- `scripts/land_web_loop.settle_after` 缺省改为关，`LAND_WEB_SETTLE=1` 才即时对账。collect-all「待审对账」步仍关着。\n
+- PATCH（12-29，GM）：执行机自领时「上一单同一本书优先」原来比的是册号（不同书的同号册也算、同书别册不算），改按书 ID，让单子尽量落到已有该书中心库副本的机器上。限两条，免得大批量的书占住机器：只在同优先级、且比最早在排的单晚交不超过 30 分钟时优先；连续领同一本书满 8 张就不再优先，直到领到别的书。只影响自领，派单不变。
+- PATCH（12-29，GM）：执行机单子结束后清中心库本机副本，改按最近用到（拉取／推送或单子结束）排序（原按目录 mtime）；`GUJI_JOBS_DATA_HOME_KEEP` 调大于 2 时，多出的副本只在盘余不低于下限（清扫线＋本机最大一份副本）时保留。缺省仍 2 份，保留行为不变。每单收尾前多记一条事件：副本份数、各多大、盘余、下限。
+- PATCH（12-29，GM）：`guji db push/pull/sync --only` 放行字形库里的一个文件 `output/glyph_store/instance_u.jsonl`（字格永久编号旁车），推它不用带全部刻例图的完整副本；别的字形库路径照旧拒绝。空目录要先 `pull --only` 这个文件建起记录。
+- PATCH（12-29，GM，CV0 签）：人裁出处核转拦日从 01-04 推到 01-11（回放误拒用户裁定 253 条，先修规则）。
+
 ## [0.8.211] - 2026-12-28
 
 > 发版说明：从 dev 头切，撤回 af742cca（四类复审放行原因、夹注 conditional、owner_conflict_block，用户未答前不带；released 版把 conditional 当暂停）。排除失效名单的 manager 部分在版内，cv 侧未发版前换包前提闸会拦有排除真字行的册。CV_PIN v0.12.50。
