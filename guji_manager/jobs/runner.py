@@ -2876,8 +2876,10 @@ BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
 
 #: 要存包却没存成的单，产物留这么多小时给重试，之后（没人用）再清
 KEPT_HOURS = float(os.environ.get("GUJI_JOBS_KEPT_HOURS") or 24)
-#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本只留最近用到的几份（含本单的）；有没推改动的不删、报出来
+#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本最多留最近用到的几份（含本单的）；有没推改动的不删、报出来
 DATA_HOME_KEEP = int(os.environ.get("GUJI_JOBS_DATA_HOME_KEEP") or 2)
+#: 这几份之内照旧无条件留；超出的那些只在盘余够下限时才留（下限＝``SWEEP_FREE_GB``＋本机最大一份副本，见 ``_prune_data_home``）
+DATA_HOME_ALWAYS = 2
 
 
 def _kept_file() -> Path:
@@ -3633,16 +3635,39 @@ def _backup_leftover(ws: Path, data: Path, say) -> bool:
     return True
 
 
+def _replica_last_used(data: Path) -> float:
+    """中心库副本最近一次拉取／推送的时刻（状态文件的 ``at``）；读不出退回目录 mtime。
+    不只看目录 mtime：清副本前算清单会改写目录里的 sha 缓存，查过一遍的旧副本会显得像刚用过。"""
+    from datetime import datetime
+
+    from ..datastore.workcopy import read_state
+    try:
+        at = (read_state(data) or {}).get("at")
+        if at:
+            return datetime.fromisoformat(str(at)).timestamp()
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
+    return data.stat().st_mtime
+
+
+def _replica_bytes(ws: Path, data: Path) -> int:
+    """一份副本清掉能腾出的字节数：数据目录＋工作区的 glyph.db。"""
+    n = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+    db = Path(ws) / "output" / "glyph.db"
+    return n + (db.stat().st_size if db.exists() else 0)
+
+
 def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
     """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
 
     只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
     没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
-    按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
+    按副本最近一次拉取／推送从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
     下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。
 
-    ``keep_recent``（单子结束后调，用户 12-22）：不看盘余量，只留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
-    有没推改动的、判不清的不删，并在日志里点名报出来。"""
+    ``keep_recent``（单子结束后调，用户 12-22）：最多留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
+    有没推改动的、判不清的不删，并在日志里点名报出来。N 大于 ``DATA_HOME_ALWAYS`` 时，多出来的那几份只在盘余不低于
+    下限（``SWEEP_FREE_GB``＋本机最大一份副本的大小：下一单换书整拉一份后仍在清扫线以上）时才留，不够就从最久没用的清起。"""
     from ..datastore.workcopy import data_dir
     target = SWEEP_FREE_GB if target_gb is None else target_gb
     _purge_old_backups(say)
@@ -3653,16 +3678,25 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
         except SystemExit:
             continue
         if data.is_dir():
-            cands.append((data.stat().st_mtime, ws, data))
+            cands.append((_replica_last_used(data), ws, data))
     n = 0
     order = sorted(cands, key=lambda c: c[0])
+    extra_ids: set[int] = set()                  # 留在 N 份以内、但盘紧时可清的
+    floor = 0.0
     if keep_recent is not None:
         newest = sorted(order, key=lambda c: c[0], reverse=True)
-        keep_ids = {id(c) for c in newest[:max(keep_recent, 0)]}
+        keep = max(keep_recent, 0)
+        keep_ids = {id(c) for c in newest[:min(keep, DATA_HOME_ALWAYS)]}
+        extra_ids = {id(c) for c in newest[:keep]} - keep_ids
+        if extra_ids:
+            floor = SWEEP_FREE_GB + max(_replica_bytes(c[1], c[2]) for c in cands) / 2**30
         order = [c for c in order if id(c) not in keep_ids and not (protect is not None and Path(c[1]) == Path(protect))]
-    for _, ws, data in order:
+    for c in order:
+        _, ws, data = c
         if keep_recent is None and _free_gb() >= target:
             break
+        if id(c) in extra_ids and _free_gb() >= floor:
+            continue
         why = _central_unsaved(ws)
         if why:
             say(f"中心库副本 {data} 不清：{why}")
@@ -3682,6 +3716,9 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
             db.unlink()
         n += 1
         say(f"{'清' if keep_recent is not None else '磁盘不够：清'}中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+    if extra_ids:
+        left = sum(1 for c in cands if c[2].is_dir())
+        say(f"中心库本机副本留 {left} 份（上限 {keep_recent}），盘余 {_free_gb():.1f} GB，下限 {floor:.1f} GB")
     return n
 
 
