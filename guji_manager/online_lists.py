@@ -136,6 +136,30 @@ def record_main(book: str, label: str, ws: str | None = None) -> None:
         print(f"（后台看板没记上 main 标签 {book}/{label}：{type(e).__name__}: {e}）", file=sys.stderr)
 
 
+def record_land(book: str, label: str, *, kind: str, ws: str | None = None, source: str | None = None, commit: str | None = None) -> None:
+    """把「书文据以落的包」记到后台看板（progress.volume.extra 的 ``bt.land``：label、at、kind、source、commit）。
+    ``kind``：swap（整包换）／patch（按格补丁，label 是补丁所依的包）。scada ILK-13 拿它与 ``a31.main`` 比，判书文是否跟上 ★main（CV0 12-29）。
+    中心库不公开，可写包标签（book-text 公开仓仍只写切分指纹）。只写看板、永远不抛；连不上库就静默跳过。"""
+    try:
+        if not label:
+            return
+        bid, ch = board_ident(book, ws)
+        if not (bid and ch):
+            return
+        if not (os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_SQLITE")):
+            return
+        from ._cv import connect
+        rec = {"label": label, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind}
+        if source:
+            rec["source"] = source
+        if commit:
+            rec["commit"] = commit[:12]
+        with connect() as con:
+            con.execute("SELECT progress.put_volume(%s, %s, %s::jsonb, %s)", (bid, ch, json.dumps({"extra": {"bt.land": rec}}), "A31"))
+    except Exception as e:  # noqa: BLE001
+        print(f"（后台看板没记上落盘来源包 {book}/{label}：{type(e).__name__}: {e}）", file=sys.stderr)
+
+
 def _note_round(bid: str, label: str) -> None:
     try:
         from .iterate.progress_rounds import note_main_round
