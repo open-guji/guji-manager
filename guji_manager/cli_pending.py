@@ -533,8 +533,11 @@ def _remap(a, store, ws, chapter, data, by) -> int:
     if plan["no_u"]:
         print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
     if not a.apply:
-        print("（只列计划；--apply 才写）")
+        print("（只列计划；--apply 才写）" if P.REMAP_WRITE else f"（只列计划。{P.REMAP_OFF_MSG}）")
         return 0
+    if not P.REMAP_WRITE:
+        print(f"✗ {P.REMAP_OFF_MSG}")
+        return 2
     if not plan["move"] and not plan["done"]:
         return 0
     P.apply_remap(store, plan, by=by or "script:pending-remap", why=a.why or "重切后格号变了，按 u 撤老开新")

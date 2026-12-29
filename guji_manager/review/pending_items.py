@@ -648,6 +648,11 @@ def _gone_shell(x: dict, cell_of_u) -> bool:
             and x.get("u") is not None and cell_of_u(x["u"]) is None)
 
 
+#: 待审卡重挂的写开关。CV0 签字前一律关着：只许干跑，不写卡（来信 #194）。不设环境变量口子；签了之后改这里另发一次提交。
+REMAP_WRITE = False
+REMAP_OFF_MSG = "待审卡重挂还没过 CV0 签，只能干跑，一张卡都不写（来信 #194）"
+
+
 def remap_direction(card: str, led: str | None, book: str | None) -> str:
     """一张待审卡挪不挪，账和书文两头都看（CV0／GM 12-29：账走在书文前头的页按账挪、账落后的页按书文挪，都会挪到别的字上）。
 

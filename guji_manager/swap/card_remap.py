@@ -107,6 +107,12 @@ def after_swap(ws: Path, text_id: str, book: str, chapter: str, char_path: str |
                        cmds=[f"guji pending remap {book} -w {ws}"])
             return res
         clash = [r for r, _new, _h in plan["conflict"] if r["state"] == "open"]
+        if not P.REMAP_WRITE:      # 开关关着：只报干跑数，不写卡、不推库
+            n = len(plan["move"]) + len(plan["done"]) + len(clash)
+            res.update(done=not n, summary=f"{P.REMAP_OFF_MSG}。干跑：要挪 {len(plan['move'])} 张、重复 {len(plan['done'])} 张、"
+                       f"占位冲突 {len(clash)} 张、书文落后不动 {len(plan['lag'])} 张",
+                       cmds=[f"guji pending remap {book} -w {ws}"] if n else [])
+            return res
         if plan["move"] or plan["done"]:
             P.apply_remap(store, plan, by=_BY, why="换书文后格号变了，按 u 撤老开新")
         for r in clash:        # 新格被别的号的卡占着：这张停在旧格会让票落错字，先撤下（`pending restore` 放得回来）

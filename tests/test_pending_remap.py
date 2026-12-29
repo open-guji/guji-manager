@@ -1,7 +1,14 @@
 """`guji pending remap`：重切后老条目按 u 挪到新格（GM2 12-06）。"""
 from __future__ import annotations
 
+import pytest
+
 from guji_manager.review import pending_items as P
+
+
+@pytest.fixture
+def write_on(monkeypatch):
+    monkeypatch.setattr(P, "REMAP_WRITE", True)
 
 
 def _store(tmp_path):
@@ -81,12 +88,12 @@ def _cli(tmp_path, monkeypatch, led, book, apply=True):
     return rc, sorted((r["cell"], r["u"]) for r in P.ItemStore.open(tmp_path, "tbk0000000", "038").by_state("open"))
 
 
-def test_remap_cli_leaves_book_lag_alone(tmp_path, monkeypatch, capsys):
+def test_remap_cli_leaves_book_lag_alone(tmp_path, monkeypatch, capsys, write_on):
     rc, got = _cli(tmp_path, monkeypatch, led={5: "1:1:1", 7: "1:1:3"}, book={5: "1:1:2"})
     assert rc == 0 and got == [("1:1:1", 5), ("1:1:3", 7)] and "书文落后等换包 2" in capsys.readouterr().out
 
 
-def test_remap_cli_writes_nothing_when_unsure(tmp_path, monkeypatch, capsys):
+def test_remap_cli_writes_nothing_when_unsure(tmp_path, monkeypatch, capsys, write_on):
     rc, got = _cli(tmp_path, monkeypatch, led={5: "1:1:2", 7: "1:1:4"}, book={5: "1:1:2", 7: "1:1:5"})
     assert rc == 2 and got == [("1:1:1", 5), ("1:1:3", 7)] and "一张都没写" in capsys.readouterr().out
 
@@ -99,3 +106,9 @@ def test_remap_book_cells_stops_without_origin_dev(tmp_path, monkeypatch):
     for repo in (None, str(tmp_path)):
         with pytest.raises(SystemExit):
             C._book_cells(argparse.Namespace(book_text=repo), "tbk0000000", "038")
+
+
+def test_remap_cli_refuses_apply_while_switch_off(tmp_path, monkeypatch, capsys):
+    assert P.REMAP_WRITE is False
+    rc, got = _cli(tmp_path, monkeypatch, led={5: "1:1:2"}, book={5: "1:1:2"})
+    assert rc == 2 and got == [("1:1:1", 5), ("1:1:3", 7)] and "只能干跑" in capsys.readouterr().out

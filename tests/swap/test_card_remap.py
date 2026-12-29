@@ -1,9 +1,19 @@
 import json
 
+import pytest
+
 from guji_manager.review import pending_items as P
 from guji_manager.swap import card_remap as CR
 
 TID = "abcde12345"
+
+
+@pytest.fixture
+def write_on(monkeypatch):
+    monkeypatch.setattr(P, "REMAP_WRITE", True)
+
+
+pytestmark = pytest.mark.usefixtures("write_on")
 
 
 def _char(tmp_path, cells):
@@ -107,3 +117,12 @@ def test_no_ledger_stops_all_writes(tmp_path, monkeypatch):
     r = CR.after_swap(tmp_path, TID, "vol01", "01", _char(tmp_path, {5: "1:1:2"}), data=tmp_path / "data", ws_id="w",
                       sync=lambda ws: True, query=_central(tmp_path))
     assert not r["done"] and "身份账" in r["summary"] and _open(tmp_path) == [("1:1:1", 5)]
+
+
+def test_switch_off_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "REMAP_WRITE", False)
+    _store(tmp_path, [("1:1:1", 5)])
+    called = []
+    r = _run(tmp_path, {5: "1:1:2"}, sync=lambda ws: called.append(ws) or True)
+    assert not r["done"] and "只能干跑" in r["summary"] and "要挪 1" in r["summary"]
+    assert not called and _open(tmp_path) == [("1:1:1", 5)]
