@@ -98,3 +98,11 @@ def test_apply_to_cells_jiazhu_other_half_untouched():
     by = {(c["slot"], c["sub"]): (c["y0"], c["y1"]) for c in out}
     assert by[(5, "a")] == (0, 60) and by[(6, "a")] == (60, 100)
     assert by[(5, "b")] == (0, 50) and by[(6, "b")] == (50, 100)
+
+
+def test_vote_vol_raw_ballot_uses_vol_not_site_book_id(tmp_path):
+    from guji_manager.seg_land import vote_vol
+    (tmp_path / "02").mkdir()
+    assert vote_vol({"_vol": "7", "vol": "02", "book": "988g"}, tmp_path) == "7"
+    assert vote_vol({"vol": "02", "book": "988g"}, tmp_path) == "02"
+    assert vote_vol({"book": "b"}, tmp_path) == "b"

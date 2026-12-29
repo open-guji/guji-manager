@@ -15,7 +15,9 @@ land-web 对能落字的票（与选字同一权限）把它原样记进人裁�
 
     python -m guji_manager.seg_land --votes 票.jsonl --out 输出目录 [--book 册]
 
-票文件每行一张票（`web_inbox.fetch_ballots` 的 value，或人裁事件的 payload＋target 拼回）：要有 `_vol`／`book`、`a`、`seg`。
+票文件每行一张**原票**（`web_inbox.fetch_ballots` 的 value）：要有 `_vol`／`vol`、`a`、`seg`。
+不要从人裁事件的 `payload.seg` 拼：现行网页票走「确认原行」、不另写事件，事件里捞不全（CV0 12-29 复核）。
+原票里的 `book` 是网站书 ID，不是册名；册名取 `_vol`，没有就按 `vol` 对产物根下的册目录。
 """
 from __future__ import annotations
 
@@ -169,11 +171,27 @@ def sha_state(seg: dict, current: str | None) -> str:
     return "same" if a == current or a.split("@")[0] == str(current).split("@")[0] else "stale"
 
 
+def vote_vol(v: dict, root=None) -> str:
+    """票 → 册名（产物目录名）。`_vol`（land-web 补的）优先；原票只有 `vol`，对 `root` 下的册目录认别名。"""
+    if v.get("_vol"):
+        return str(v["_vol"])
+    raw = str(v.get("vol") or "")
+    if not raw:
+        return str(v.get("book") or "")
+    from .u_migrate import book_of_prefix
+    root = Path(root) if root else None
+    books = [p.name for p in root.iterdir() if p.is_dir()] if root and root.is_dir() else []
+    return book_of_prefix(raw, books)
+
+
 def draft_for_vote(v: dict, store=None, overlay_dir: Path | None = None) -> dict:
     """一张带 seg 的票 → 草稿报告 {id, status, why?, item?, notes, overlay?}。status：draft／stale／skip。"""
     from . import seg_pin as SP
     seg = v.get("seg") or {}
-    vol = str(v.get("_vol") or v.get("book") or "")
+    if store is None:
+        from ._cv import ProductStore
+        store = ProductStore()
+    vol = vote_vol(v, getattr(store, "root", None))
     m = A_RE.match(str(v.get("_bt_a") or v.get("a") or ""))
     rep: dict = {"vol": vol, "a": v.get("a"), "u": v.get("u"), "item": v.get("item"), "voter_role": v.get("role"), "notes": []}
     err = seg_shape_error(seg)
@@ -184,11 +202,11 @@ def draft_for_vote(v: dict, store=None, overlay_dir: Path | None = None) -> dict
     if m.group(5):
         return {**rep, "status": "skip", "why": "叠格（.n）不收切分调整"}
     page, col, slot, sub = int(m.group(1)), int(m.group(2)), int(m.group(3)), (m.group(4) or None)
-    from ._cv import ProductStore, page_key
+    from ._cv import page_key
     from ._cv import steps as _s  # noqa: F401
     from ._cv import page_cells_sha
     from .formats.cut_lines import page_mappers
-    st = store or ProductStore()
+    st = store
     try:
         cur = page_cells_sha(vol, page, st)
     except Exception:  # noqa: BLE001
@@ -251,17 +269,19 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    from ._cv import ProductStore
+    root = ProductStore().root
     votes = [json.loads(l) for l in Path(a.votes).read_text(encoding="utf-8").splitlines() if l.strip()]
-    votes = [v for v in votes if isinstance(v.get("seg"), dict) and (not a.book or str(v.get("_vol") or v.get("book")) == a.book)]
+    votes = [v for v in votes if isinstance(v.get("seg"), dict) and (not a.book or vote_vol(v, root) == a.book)]
     reps = []
     for v in votes:
         if not a.all and not landable(v):
-            reps.append({"vol": v.get("_vol") or v.get("book"), "a": v.get("a"), "status": "skip", "why": "读者票未确认（与选字同一权限）"})
+            reps.append({"vol": vote_vol(v, root), "a": v.get("a"), "status": "skip", "why": "读者票未确认（与选字同一权限）"})
             continue
         try:
             reps.append(draft_for_vote(v, overlay_dir=out / "overlay"))
         except Exception as e:  # noqa: BLE001 —— 一张票出错不挡别的
-            reps.append({"vol": v.get("_vol") or v.get("book"), "a": v.get("a"), "status": "skip", "why": f"出错：{e}"})
+            reps.append({"vol": vote_vol(v, root), "a": v.get("a"), "status": "skip", "why": f"出错：{e}"})
     with open(out / "drafts.jsonl", "w", encoding="utf-8") as f:
         for r in reps:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
