@@ -704,7 +704,8 @@ def _stack_cells_gone(last: dict, cut) -> bool:
 
 def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, dry_run: bool = False,
             force: bool = False, booktext="auto", src: str = "advance", label: str | None = None,
-            shift: dict | None = None, skip_shift_suspect: bool = False, strict_shift_pins=None) -> dict:
+            shift: dict | None = None, skip_shift_suspect: bool = False, strict_shift_pins=None,
+            skip_char_suspect: bool = False) -> dict:
     """切字后入账：现行产物里每页的切分，cells_sha 与该页现行账行不同就入一行。返回统计。
 
     ``booktext``：book-text 这册的现状（``uid.booktext.BookTextState``）；缺省 ``"auto"`` 按册配置去找，``None`` 不参考。
@@ -712,7 +713,9 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
 
     ``strict_shift_pins``：严格模式的回调 ``f(页号列表) -> 带 u 不带框的钉列表``；跳过了平移页、且回调返回非空 → 整次失败（不写账）。
     ``skip_shift_suspect``：疑似整页平移（换了页图）的页不入账、记进返回的 ``shift_suspect``，其余页照常入账；缺省 False＝有一页可疑整册都不入（正式入账路径：标 main、uidsync、hooks 都靠这个停下，要给平移表）；True＝只跳过可疑页、其余照入、结果 ``shift_suspect`` 列出（执行机收尾前本机入账用）
-    （抛 ``ShiftSuspect``）。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
+    （抛 ``ShiftSuspect``）。
+    ``skip_char_suspect``：「号上的旧字」与「格上新认的字」整页对不上（``char_gate``）的页不入账、记进返回的 ``char_suspect``，其余页照常入账；
+    缺省 False＝有一页对不上整册都不入（抛 ``CharMismatch``）。停下的页账里还是旧切分，换书文要用 ``--only-pages`` 避开它。只给执行机收尾前的本机临时入账用（CV0 12-23：汉书12 p36 换图一页可疑，整册没入账，
     p20 重切后带 u 的裁定只能按旧格号找，格号差 1 就绑丢了）。正式入账仍按缺省，要平移表。"""
     from ..retired_env import reject as _reject_env
     _reject_env("GUJI_UID_BLANK_GATE", "没有（整页空白不发号是固定规矩；确要发用 force）")
@@ -838,12 +841,18 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
                 continue
         if _last is None:
             first_cuts[int(pg)] = cut
+        _n0 = nxt.n
         d = enter_page(led, cut, nxt, force=force, src=src, shift=sh, text_by_u=text_by_u, ruling_by_u=ruling_by_u, restore=_restore_ctx)
         if d is None:
             skipped += 1
             continue
         if "_restore_blocked" in d:      # 退回旧切分但还原有挡：整页不入账，原因报出（reverted_pages 里留着，标 main／sync 照旧停）
             restore_blocked.append({"page": int(pg), "why": d["_restore_blocked"]})
+            continue
+        _cg = __import__("guji_manager.uid.char_gate", fromlist=["bad_page"]).bad_page(d, cut, text_by_u)
+        if _cg:                          # 整页字对不上：这页不入账，它刚发的新号退回（没写进账，不占号）
+            char_bad[int(pg)] = _cg
+            nxt.n = _n0
             continue
         _nn = sum(1 for x in d.get("lineage") or [] if x.get("new"))
         if _last is not None and not (d.get("via") or {}).get("restored") and _nn >= max(4, len(d["map"]) // 2):
@@ -854,10 +863,6 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             restored.append(int(pg))
             if int(pg) in reverted:
                 reverted.remove(int(pg))
-        _cg = __import__("guji_manager.uid.char_gate", fromlist=["bad_page"]).bad_page(d, cut, text_by_u)
-        if _cg:
-            char_bad[int(pg)] = _cg
-            continue
         _su = d.pop("_split_unmatched", None)
         if _su:
             split_unmatched.extend({"page": int(pg), **x} for x in _su)
@@ -896,7 +901,7 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
         lst = "；".join(f"第 {p} 页 dx={sh[0]:g} dy={sh[1]:g}（平移前配上 {f0:.0%}，平移后 {f1:.0%}）" for p, (sh, f0, f1) in sorted(shift_bad.items())[:12])
         raise SystemExit(f"✗ {book}：平移表给的平移量没让旧框对上新切分：{lst}。平移的起点要对应账里现行那一版切分（旧 crop＝账里该页切分所用的框），"
                          "核对是不是同页多次换框没合成、或账里已经是换框后的版本")
-    if char_bad:
+    if char_bad and not skip_char_suspect:
         from .char_gate import CharMismatch
         raise CharMismatch(book, char_bad)
     if shift_suspect and not skip_shift_suspect:
@@ -930,7 +935,8 @@ def advance(book: str, store, pages: Iterable[int] | None = None, *, root=None, 
             "split_ruling_unmatched": split_unmatched, "split_ruling_unmatched_n": len(split_unmatched),
             "renumbered": [f"{x['renumbered_from']}→{x['u']}@第{d['page']}页" for d in new for x in (d.get("lineage") or []) if x.get("renumbered_from")], "path": str(led.path),
             "book_text": bt.path if bt else None, "book_text_adopted": adopted, "dry_run": dry_run, "gone_with_text": [list(x) for x in _gwt], "no_manifest_pages": sorted(no_manifest),
-            "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())}}
+            "shift_suspect": {int(p): list(v) for p, v in sorted(shift_suspect.items())},
+            "char_suspect": {int(p): list(v) for p, v in sorted(char_bad.items())}}
 
 
 def init_from_book_text(book: str, char: dict, cord: dict | None, *, root=None, dry_run: bool = False,
