@@ -617,6 +617,9 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
     except SkipRegistryUnreadable as e:
         if stats is not None:
             stats["skip_registry_unreadable"] = str(e)
+            for it in items:
+                if it.get("state") == "open":
+                    stats.setdefault("why_open", {})[it["id"]] = f"点名保护名单读不到（{str(e)[:120]}），一张都不关"
         return []
     by_u: dict[int, list[dict]] = {}
     for e in events:
@@ -626,6 +629,8 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
     items = list(items)
     for it in items:
         if it.get("state") != "open" or it.get("u") is None or not it.get("cell"):
+            if stats is not None and it.get("state") == "open":
+                stats.setdefault("why_open", {})[it["id"]] = "卡没有 u 或格号，对账认不到格"
             continue
         vol = it.get("_vol") or it.get("vol") or ""
         hits = [e for e in by_u.get(int(it["u"]), []) if key_is_cell(e.get("key"), vol, it["cell"], aliases)]
@@ -725,6 +730,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             if stats is not None:
                 stats["kept_nochar_no_text"] = stats.get("kept_nochar_no_text", 0) + 1
                 stats.setdefault("nochar_kept", {})[it["id"]] = ev["id"]
+            why_open("最新裁定是切坏／认不出／残坏票，没有书文读口核不了，不关")
             continue
         if not rc and ev.get("v") == "confirm" and ev.get("shape"):
             # 同册同格新旧人裁不一致：不关卡、提示复核（12-23 脉经 1 28:10:10 旧人裁「卜」、新票「下」）；复审卡的新票就是为了解这个分歧，照旧关
@@ -733,6 +739,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats["conflict_kept"] = stats.get("conflict_kept", 0) + 1
                     stats.setdefault("conflict_cards", {})[it["id"]] = {"event": ev["id"], "shape": ev["shape"], "old": [(e["id"], e["shape"]) for e in old_h]}
+                why_open("同格新旧人裁字不一致，提示复核，不关")
                 continue
         if text_of is not None and not rc and all(e.get("v") in KEEP_PREFIX for e in hits) and ev.get("v") in KEEP_PREFIX and is_plain_char(text_of(it)):
             doc = it.get("doc") or {}
@@ -743,12 +750,15 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats.setdefault("hold_clear", {})[it["id"]] = "候选已变"
                     stats.setdefault("hold_off", {})[it["id"]] = fp
+                why_open("认不出票：候选已变，本轮先放开保持标记给人看，不关")
                 continue
             if ev["v"] == "unrec" and doc.get(HOLD_OFF) == fp:
+                why_open("认不出票：这套候选下已放开过保持标记，卡留给人看，不关")
                 continue                               # 已因候选变化放开过，这套候选下不再挂
             if stats is not None:
                 stats[KEEP_STAT[ev["v"]]] = stats.get(KEEP_STAT[ev["v"]], 0) + 1
                 stats.setdefault("hold_set", {})[it["id"]] = (ev["v"], KEEP_PREFIX[ev["v"]], fp)
+            why_open("切坏／认不出／残坏票：挂保持标记，不关")
             continue
         if rc:
             since = recheck_since((histories or {}).get(it["id"]) or [it]) or it.get("at") or ""
@@ -757,11 +767,13 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             if ev.get("nu_vote") and not (nu_text_ok is not None and nu_text_ok(it, ev)):
                 if stats is not None:
                     stats["nu_ballot_kept"] = stats.get("nu_ballot_kept", 0) + 1       # 配的是无 u 票行：核不出格号没挪过就不关
+                why_open("复审卡：配到的是没有 u 的读者票行，核不出格号没挪过，不关")
                 continue
             if ev.get("voter") and not ev.get("voted_ts") and not script_ai_supplement(ev):
                 # 网站票（有投票人）却找不到原始读者票：不能证明是重挂后的新票，复审单保持开着并计数（Web 12-22，不静默退回写入时间）
                 if stats is not None:
                     stats["no_ballot_kept"] = stats.get("no_ballot_kept", 0) + 1
+                why_open(f"复审卡：网站票（事件 {ev.get('id')}）找不到原始读者票，证明不了晚于复审重挂，不关")
                 continue
             decided = ev.get("voted_ts") or ev.get("ts")
             if ev.get("lv") == "ai" and ev.get("supp"):
@@ -769,6 +781,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if not ev.get("root_ts"):
                     if stats is not None:
                         stats["supp_root_kept"] = stats.get("supp_root_kept", 0) + 1
+                    why_open(f"复审卡：补依据事件 {ev.get('id')} 查不到原事件时间，证明不了晚于复审重挂，不关")
                     continue
                 decided = ev["root_ts"]
             if str(decided or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
@@ -1466,6 +1479,8 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         todo = plan(opens, events, hist, aliases, stats=st, text_of=text_of, recheck_text_ok=rt_ok, recheck_text_why=rt_why, nu_text_ok=nu_ok, ws=ws, nod_text_of=(text_of or (book_text_reader(bt_root) if bt_root else None)),
                    ai_text_of=(book_text_reader(bt_root) if bt_root else None), ai_same=_ai_same, ai_check=True, ai_norm_of=_norm_of)
         if only_batch:
+            _drop_why(st, todo, [t for t in todo if only_batch in str(t["event"].get("id") or "")],
+                      f"不在 --batch {only_batch} 过滤内（按裁定事件号匹配）")
             todo = [t for t in todo if only_batch in str(t["event"].get("id") or "")]
         if todo:                                   # 书文没跟上现行 main 包（对不上／未检）：这册的卡本轮都不结案，对上了下一趟自动补结（GM2 12-28，text_pack_gate）
             _why_tp = _pack_gate_why(s.text_id, chapter, data, strict_u=apply)
@@ -1474,6 +1489,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                 res.setdefault("pack_held", []).append({"vol": chapter, "n": len(todo), "why": _why_tp,
                                                         "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in todo])})
                 print(f"::warning title=书文与main包不一致::{ws} 册{chapter}：{len(todo)} 张卡本轮不结案。{_why_tp}", file=_sys_.stderr)
+                _drop_why(st, todo, [], f"整册本轮不结案：{_why_tp}")
                 todo = []
             elif todo and bt_root:          # 整册放行后，u 对不上的格（不到 2%）逐格不结案，等 u 对上再补
                 from .. import text_pack_gate as _tpg2
@@ -1484,6 +1500,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                     if _held:
                         res.setdefault("u_held", []).append({"vol": chapter, "n": len(_held), "days": _tpg_days(ws, chapter, [{"_hist": hist.get(t["item"]["id"])} for t in _held]), "cells": sorted({t["item"].get("cell") for t in _held})[:20]})
                         _hid = {t["item"]["id"] for t in _held}
+                        _drop_why(st, _held, [], "这格的 u 在书文与身份账里对不上（本册其余格放行），等对上再补")
                         todo = [t for t in todo if t["item"]["id"] not in _hid]
         from .. import land_stop as _ls            # 停落名单（换图页 u 绑错，CV0 12-25）：名单页上的卡不按 u 结案；名单读不出时登记过的书的卡都不结（报在 stop_held）
         if todo and _ls.active():
@@ -1497,10 +1514,14 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
                 _w = _ls.check(s.text_id, chapter.lstrip("0") or "0", _pg, t["item"].get("u"))
                 if _w:
                     res.setdefault("stop_held", []).append({"vol": chapter, "cell": t["item"].get("cell"), "u": t["item"].get("u"), "item": t["item"]["id"], "why": _w})
+                    _drop_why(st, [t], [], f"停落名单：{_w}")
                 else:
                     _keep.append(t)
             todo = _keep
+        _n_cu = len(res.get("cell_u_held") or [])
         todo = _hold_cell_u_mismatch(todo, chapter, res)          # 卡格号≠书文里这个 u 所在格：不结案（GM2 12-25，和 land-web 的 vote_cell_mismatch 同口径）
+        for _h in (res.get("cell_u_held") or [])[_n_cu:]:
+            st.setdefault("why_open", {})[_h["item"]] = f"卡格号与书文里这个 u 所在格不一致：{_h['why']}"
         todo = _hold_no_basis(todo, data, s, chapter, ws, events, bt_root, res, st)
         res["no_ballot_kept"] += st.get("no_ballot_kept", 0)
         res["nu_ballot_kept"] = res.get("nu_ballot_kept", 0) + st.get("nu_ballot_kept", 0)
@@ -1510,7 +1531,7 @@ def sync_workspace(conn, ws: str, data: Path, apply: bool = False, by: str = BY,
         for r_ in opens:
             if r_["id"] not in done_ids:
                 res.setdefault("not_closed", []).append({"vol": chapter, "cell": r_.get("cell"), "u": r_.get("u"), "item": r_["id"],
-                                                         "why": (st.get("why_open") or {}).get(r_["id"]) or "有命中裁定但被保持规则挡下（见各 kept 计数）"})
+                                                         "why": (st.get("why_open") or {}).get(r_["id"]) or "没记下是哪条规则挡的（请把这张卡报给 GM）"})
         for k in ("kept_seg_fix", "kept_unrec", "kept_damaged"):
             res[k] += st.get(k, 0)
         for k in ("kept_nochar_no_text", "conflict_kept", "skip_list_kept", "ask_kept"):
@@ -1816,6 +1837,14 @@ def named_close_filter(ws, data, text_id: str, chapter: str, store, ids) -> tupl
     ids = list(ids)
     ok = {i for i in ids if i in store.items and chk(store.items[i])}
     return ok, {i: (chk.cat(store.items[i]) if i in store.items else "条目不在本册") for i in ids if i not in ok}
+
+
+def _drop_why(st: dict, before: list[dict], after: list[dict], msg: str) -> None:
+    """``before`` 里有、``after`` 里没有的卡记下原因（干跑要能说出每张卡挡在哪一步，来信 #162）。"""
+    keep = {t["item"]["id"] for t in after}
+    for t in before:
+        if t["item"]["id"] not in keep:
+            st.setdefault("why_open", {})[t["item"]["id"]] = msg
 
 
 def _hold_no_basis(todo: list[dict], data, store, chapter: str, ws: str, events: list[dict], bt_root, res: dict, st: dict) -> list[dict]:

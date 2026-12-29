@@ -68,3 +68,18 @@ def test_shipped_lists_agree():
     named = rows("tier2_close_ok.tsv")
     assert named and set(named) <= set(rows("cluster_shown.txt"))
     assert all(A._tiers().get(i) == 2 for i in named)
+
+
+def test_dry_run_says_why_when_a_later_filter_drops_a_card():
+    st = {}
+    SS._drop_why(st, [{"item": {"id": "a"}}, {"item": {"id": "b"}}], [{"item": {"id": "b"}}], "整册本轮不结案")
+    assert st["why_open"] == {"a": "整册本轮不结案"}
+
+
+def test_unreadable_skip_registry_is_named(monkeypatch):
+    def boom():
+        raise SS.SkipRegistryUnreadable("读不到")
+    monkeypatch.setattr(SS, "skip_items", boom)
+    st = {}
+    assert SS.plan([{"id": "i1", "state": "open", "u": 1, "cell": "1:1:1"}], [], stats=st) == []
+    assert "保护名单读不到" in st["why_open"]["i1"]
