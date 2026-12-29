@@ -1677,20 +1677,23 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
     return ok, why
 
 
-BATCH_CLOSE_F = Path(__file__).resolve().parent.parent / "config" / "batch_close_ok.tsv"
-
-
-def batch_close_rows(ws: str, path: Path | None = None) -> dict[str, str]:
-    """用户点名同意「这一批的单也关」的批次：``{批名: 批准时刻}``（config/batch_close_ok.tsv，只认全等）。读不到＝没有例外（宁可不关）。"""
+def batch_close_rows(ws: str, path: Path | None = None, today: str | None = None) -> dict[str, str]:
+    """用户点名同意「这一批的单也关」的批次：``{批名: 批准时刻}``。来源＝账校准登记表的机制行（机制=batch_close_ok、状态=豁免、ws 列含本书、
+    未到期；覆盖对象写「批名 批准时刻」，只认全等批名）。到期、读不出、格式不对＝没有例外（宁可不关）。"""
+    from datetime import date
+    from .. import account_registry as AR
+    today = today or date.today().isoformat()
     out: dict[str, str] = {}
     try:
-        for ln in (path or BATCH_CLOSE_F).read_text(encoding="utf-8").splitlines():
-            c = ln.split("\t")
-            if ln.startswith("#") or len(c) < 4 or c[1].strip() != ws or not c[0].strip() or not c[2].strip() or not c[3].strip():
-                continue
-            out[c[0].strip()] = c[2].strip()
-    except OSError:
+        rows = AR.mechanisms(path or AR.REGISTRY_F)
+    except (AR.RegistryUnreadable, OSError):
         return {}
+    for d in rows:
+        if d.get("机制") != "batch_close_ok" or d.get("状态") != "豁免" or ws not in d.get("ws", "").split(",") or (d.get("到期") or "") < today:
+            continue
+        c = (d.get("覆盖对象") or "").split()
+        if len(c) == 2:
+            out[c[0]] = c[1]
     return out
 
 
@@ -1926,7 +1929,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
                         ok = ok - {r["id"]}
                         unanswered.add(r["id"])
                 batch_ok = batch_close_ids(withu, events, chapter, aliases, hists, batch_close_rows(wsid), text_chars=text_chars, stopped=stopped, held_batches=frozenset(held))
-                for i, e in batch_ok.items():        # 用户点名同意关的那一批（config/batch_close_ok.tsv），逐格核过才进
+                for i, e in batch_ok.items():        # 用户点名同意关的那一批（账校准登记表机制 batch_close_ok），逐格核过才进
                     ok = ok | {i}
                     unanswered.discard(i)
                     why[i] = f"用户点名同意关这一批（{e.get('batch')}）"

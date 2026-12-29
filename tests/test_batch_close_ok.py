@@ -1,4 +1,4 @@
-"""用户点名同意连单一起关的 AI 批（config/batch_close_ok.tsv）：只放这一批，逐格核。"""
+"""用户点名同意连单一起关的 AI 批（账校准登记表机制 batch_close_ok）：只放这一批，逐格核。"""
 from guji_manager.review import settle_sync as S
 
 ROWS = {"B1": "2026-12-29T04:00:00Z"}
@@ -45,8 +45,20 @@ def test_stopped_held_or_marked_stay():
     assert _run(it=_it(doc={S.HOLD_FIELD: "unrec"})) == {}
 
 
-def test_table_exact_rows(tmp_path):
+def test_registry_exact_rows_and_expiry(tmp_path):
+    from guji_manager import account_registry as AR
+    def row(key, ws, obj, exp="2027-01-31", st="豁免"):
+        d = {h: "" for h in AR.HEADER}
+        d.update({"书": "甲书", "ws": ws, "粒度": "机制", "键": key, "状态": st, "类型": "豁免", "机制": "batch_close_ok", "覆盖对象": obj, "到期": exp})
+        return "\t".join(d[h] for h in AR.HEADER)
     f = tmp_path / "t.tsv"
-    f.write_text("# 注\nB1\tw1\t2026-12-29T04:00:00Z\t出处\t说明\nB2\tw1\t\t出处\t缺时刻\n", encoding="utf-8")
-    assert S.batch_close_rows("w1", f) == {"B1": "2026-12-29T04:00:00Z"} and S.batch_close_rows("w2", f) == {}
+    f.write_text("\n".join(["\t".join(AR.HEADER), row("EX-1", "w1,w3", "B1 2026-12-29T04:00:00Z"), row("EX-2", "w1", "缺时刻"),
+                            row("EX-3", "w1", "B3 2026-12-29T04:00:00Z", st="暂停")]) + "\n", encoding="utf-8")
+    assert S.batch_close_rows("w1", f, today="2027-01-01") == {"B1": "2026-12-29T04:00:00Z"} and S.batch_close_rows("w2", f, today="2027-01-01") == {}
+    assert S.batch_close_rows("w1", f, today="2027-02-01") == {}                        # 到期＝例外关闭
     assert S.batch_close_rows("w1", tmp_path / "none") == {}
+
+
+def test_registered_batch_covers_the_six_books():
+    for ws in ("988g14m9dw", "988g89tszv", "988g44mdch", "988g25ri0x", "995ejelvk0", "988g3f0wsu"):
+        assert S.batch_close_rows(ws, today="2027-01-01") == {"R-near-pairclf-1228": "2026-12-29T03:59:43Z"}
