@@ -1,0 +1,1 @@
+- PATCH（12-29，GM）：`guji_manager.seg_land` 读原票时册名取 `_vol`／`vol`（原来落到网站书 ID 上找不到产物）；说明改为只读原票，不从人裁事件拼。
