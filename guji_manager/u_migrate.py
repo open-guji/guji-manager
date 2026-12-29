@@ -32,6 +32,7 @@ from collections import Counter
 from pathlib import Path
 
 from .uid.ledger import Ledger
+from . import human_legacy
 
 
 def _page_of(cell: str) -> int | None:
@@ -376,6 +377,8 @@ def _copy(e, *, payload: dict | None = None, anchor_u: int | None = None, key: s
     d["batch"] = e.batch + SUFFIX
     if payload is not None:
         d["payload"] = payload
+    d["payload"] = dict(d.get("payload") or {})
+    human_legacy.carry(d["payload"], e.id)                        # 原行是登记过的历史裁定：抄件标明，出处核认得
     if key is not None and key != d["target"].get("key"):   # 册名别名（01→1）：抄件格号、册段改用账名
         d["target"]["key"] = key
         d["target"]["book"] = key.split(":", 1)[0]
