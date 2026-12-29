@@ -984,8 +984,24 @@ def _basis_fields(rest, plevel, source, eid="") -> dict:
 
 #: 第 2 档（本人整簇／整页点选、聊天整批同意，answerer.own_tier==2）的票：书文现字已等于点选字时可结案，不写字、不当金标，结案原因单独标
 #: 「第 2 档＋书文已一致」（GM4／GM3 12-28 意见；GM3 点头前保持 False，点头后改 True）。认不出等无字票不走第 2 档。
+#: 总开关关着时，只认 config/tier2_close_ok.tsv 点名的事件（协调者 12-28 来信 #151：只放这一批，不顺带放别的整簇点选）。
 TIER2_CLOSE = False
 TIER2_WHY = "第 2 档＋书文已一致"
+
+
+_TIER2_OK = None
+
+
+def tier2_named() -> set:
+    """点名准按第 2 档结案的事件 id（config/tier2_close_ok.tsv）。读不到当空（宁可不关）。"""
+    global _TIER2_OK
+    if _TIER2_OK is None:
+        try:
+            f = Path(__file__).resolve().parent.parent / "config" / "tier2_close_ok.tsv"
+            _TIER2_OK = {ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+        except OSError:
+            _TIER2_OK = set()
+    return _TIER2_OK
 
 
 def effective_level(e: dict, is_owner=None) -> str:
@@ -1000,7 +1016,7 @@ def effective_level(e: dict, is_owner=None) -> str:
     t = own_tier(_answerer_row(e))
     if t == 1:
         return "human"
-    return "human2" if (t == 2 and TIER2_CLOSE and e.get("shown")) else "ai"      # 第 2 档还要查得到点选时页面展示过这格（GM3 12-28），查不到按 AI 级
+    return "human2" if (t == 2 and e.get("shown") and (TIER2_CLOSE or str(e.get("id") or "") in tier2_named())) else "ai"      # 第 2 档还要查得到点选时页面展示过这格（GM3 12-28），查不到按 AI 级
 
 
 def ai_second_basis(e: dict) -> str | None:
@@ -1875,6 +1891,63 @@ def _unreadable_metric(text_id: str, chapter: str, n: int, why: str) -> None:
         pass
 
 
+_PACK_BATCHES = None
+
+
+def pack_backing_batches() -> set:
+    """事件没自报 ref／machine 时，准由关卡对包补核的批次（config/pack_backing_batches.tsv）。读不到当空（宁可不关）。"""
+    global _PACK_BATCHES
+    if _PACK_BATCHES is None:
+        try:
+            f = Path(__file__).resolve().parent.parent / "config" / "pack_backing_batches.tsv"
+            _PACK_BATCHES = {ln.split("\t")[0].strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+        except OSError:
+            _PACK_BATCHES = set()
+    return _PACK_BATCHES
+
+
+def _pack_backed(events: list[dict], wsid: str, chapter: str, text_chars: dict | None, wsdir=None) -> list[dict]:
+    """关卡自己对包核「整理本同字／机器首选同字」（协调者 12-28，来信 #151）：事件自报的 ref／machine 一律不认，换成现行 main 包里读到的值，
+    口径同 land-web（backing_verdict：同义异体、通假对字不收）。包读不到／对不上／核不过＝这条事件不算有依据，原因记在 ``pack_why``。
+    没自报值的旧事件只有点名批次才对包补核（其余照旧不算依据，避免顺带放开别的批）。返回新列表，不改传入的事件。
+    包在 GUJI_WORKSPACE（没设用 ``wsdir``）／GUJI_WORKSPACE_ROOT 下取。"""
+    from .. import ai_hold as AH
+    from .. import basis_class as BC
+    need = (BC.REF_SAME, BC.MACHINE_SAME)
+    named = pack_backing_batches()
+
+    def _check(e):
+        return e.get("bc") in need and bool(e.get("ref") or e.get("machine") or e.get("batch") in named)
+    if not any(_check(e) for e in events):
+        return events
+    prev = os.environ.get("GUJI_WORKSPACE")
+    if wsdir and not prev:
+        os.environ["GUJI_WORKSPACE"] = str(Path(wsdir).resolve())
+    out: list[dict] = []
+    try:
+        with AH.pack_session():
+            for e in events:
+                if not _check(e):
+                    out.append(e)
+                    continue
+                e = {k: v for k, v in e.items() if k not in ("ref", "machine")}
+                out.append(e)
+                u, key = int(e["u"]), e.get("key")
+                ref = AH.pack_ref_char(wsid, chapter, key, u)
+                mach = AH.pack_machine_char(wsid, chapter, key, u)
+                scores = AH.pack_candidate_scores(wsid, chapter, key, u)
+                bv = AH.backing_verdict(e["bc"], str(e.get("shape") or ""), (text_chars or {}).get(u), ref, mach,
+                                        None if scores is None else list(scores), card_open=True)
+                if bv["ok"]:
+                    e["ref"], e["machine"] = ref, mach
+                else:
+                    e["pack_why"] = bv["reason"]
+    finally:
+        if prev is None:
+            os.environ.pop("GUJI_WORKSPACE", None)
+    return out
+
+
 def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: str | None = None, events: list[dict] | None = None,
                         bt_root: str | Path | None = None):
     """返回 ``has_basis(item)->bool``（带 ``.cat(item)`` 说明没依据的类别、``.why`` 关卡原因）；读不到库（重试一次后）返回 None，调用方据此不关任何卡。
@@ -1914,9 +1987,10 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
                 is_owner = owner_pred()          # 登记名单读不到会抛：按「读不到裁定」处理，本次一律不关
                 from ..account_registry import batch_holds
                 held = batch_holds("human_batch_hold", wsid)      # 账校准登记表读不出抛错，同样本次不关
-                ok, why = basis_ok_ids(withu, events, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner, held_batches=frozenset(held))
+                evs_checked = _pack_backed(events, wsid, chapter, text_chars, wsdir=ws)
+                ok, why = basis_ok_ids(withu, evs_checked, chapter, aliases, text_chars=text_chars, norm=norm, stopped=stopped, is_owner=is_owner, held_batches=frozenset(held))
                 by_u_all = {}
-                for e in events:
+                for e in evs_checked:
                     by_u_all.setdefault(int(e["u"]), []).append(e)
                 from .pending_items import items_path
                 hists = read_histories(items_path(data, text_id, chapter))
@@ -1978,6 +2052,10 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
             return "并入别号（into）·卡跟到目标 u，不关"
         if r.get("id") in gone_ids:
             return "格已删·有人裁（单列，不关）"                    # 没人裁的格已删已经关了，走不到这里
+        pw = next((e["pack_why"] for e in by_u_all.get(int(r["u"]), ()) if e.get("pack_why")
+                   and key_is_cell(e.get("key"), chapter, r["cell"], aliases)), None)
+        if pw:
+            return f"整理本／机器首选同字：现行包核不过（{pw}）"
         return "其他"                                              # AI 只看图的事件 load_events 已滤掉，看不出，混在这里
     has_basis.cat = cat
     has_basis.why = why
