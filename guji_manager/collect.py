@@ -2292,7 +2292,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         print("  ⚠ --no-pull：按 u 落字核身份账用的是本机已有的 feedback/uid，可能不是最新（误拦或漏拦）；真落字前先 guji db pull", flush=True)
     fresh = a.fresh or book in (getattr(a, "_fresh_books", None) or ())
     R = Run(out / "state.json", fresh or a.dry_run, a.dry_run)
-    if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
+    # 还没首发的册收到 sync 就结束（没有 verify），也算收完：不轮换的话下一趟 draft／write／book-text 全跳过，
+    # 新票不落人裁却报 synced，首发后这册也不再落书文（CV0 来信 #234）
+    unpub_done = R.done("sync") and bool(R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"))
+    if R.done("verify") or (R.done("sync") and R.st.get("no_publish")) or unpub_done:
         # 上一趟收完之后用户又投了票，这是新的一趟。旧进度留底，从头做
         if not a.dry_run:
             os.replace(out / "state.json", out / f"state-{time.strftime('%Y%m%dT%H%M%S')}.json")
@@ -2805,7 +2808,11 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         R.mark("sync", None, t)
 
     # 7. 只发这一章，核线上单（多册时由 cmd_collect 最后一起发一次，见 publish_and_verify）
-    if a.no_publish or R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"):
+    if R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"):
+        n_wait = int((R.st["done"].get("write", {}).get("info") or {}).get("ready") or 0)
+        print(f"  第 {ch} 册还没首发：本趟人裁 {n_wait} 条已记账，书文待首发时落；不触发网站发布")
+        return {"status": "synced", "rev": rev, "landed": 0, "unpublished": True, "wait_first_publish": n_wait}
+    if a.no_publish:
         print("  --no-publish：不触发网站发布（每日 proofing-sync 兜底）")
         return {"status": "synced", "rev": rev, "landed": len(landed)}
     if getattr(a, "_defer_publish", False):
