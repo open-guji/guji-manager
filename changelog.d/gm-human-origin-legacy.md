@@ -1,0 +1,1 @@
+- PATCH（12-28，GM）：人裁出处核放过登记过的历史裁定（`config/human_origin_legacy.tsv`，295 行，按 (ws, id) 加 book／u／value 全对上才算；12-28 截止不再加）。迁移工具抄出新 id 时记 `legacy_row`。（CV0 来信 #160）

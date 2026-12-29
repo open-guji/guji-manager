@@ -40,6 +40,7 @@ from pathlib import Path
 
 from .._cv import parse_cell_key
 from .._cv import Event
+from .. import human_legacy
 from .web_votes import HUMAN_VS, latest_human, same_verdict
 
 SUFFIX = "~q"
@@ -239,6 +240,7 @@ def _new_event(e: Event, new_key: str, source_rev: str, r: Row, bound: str | Non
     d["id"] = e.id + SUFFIX
     d["batch"] = e.batch + SUFFIX
     d["payload"] = {**(e.payload or {}), "migrated_iou": round(r.iou, 3)}
+    human_legacy.carry(d["payload"], e.id)                        # 原行是登记过的历史裁定：抄件标明，出处核认得
     return d
 
 
