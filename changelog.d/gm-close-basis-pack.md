@@ -1,0 +1,2 @@
+- 关卡对包核依据（来信 #151，汉书）：「整理本同字／机器首选同字」事件的 ref／machine 不再认事件自报，改由关卡读现行 main 包（口径同 land-web）；没自报值的旧事件只有 `config/pack_backing_batches.tsv` 点名的批次才补核。
+- 点名的整簇点选（`config/tier2_close_ok.tsv`，汉书 24 格）按第 2 档结案；总开关 TIER2_CLOSE 仍关，别的整簇点选不受影响。

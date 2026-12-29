@@ -1,0 +1,3 @@
+# 关卡对包补核的批次（settle_sync.pack_backing_batches）：事件没自报 ref／machine 时只有这里的批次才补核。加一行要协调者／CV0 点头。
+# 批次	出处
+wyg-basis-supp-1229-b1	来信 #151（汉书，GM 12-28）
