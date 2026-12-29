@@ -1636,6 +1636,51 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
     return ok, why
 
 
+BATCH_CLOSE_F = Path(__file__).resolve().parent.parent / "config" / "batch_close_ok.tsv"
+
+
+def batch_close_rows(ws: str, path: Path | None = None) -> dict[str, str]:
+    """用户点名同意「这一批的单也关」的批次：``{批名: 批准时刻}``（config/batch_close_ok.tsv，只认全等）。读不到＝没有例外（宁可不关）。"""
+    out: dict[str, str] = {}
+    try:
+        for ln in (path or BATCH_CLOSE_F).read_text(encoding="utf-8").splitlines():
+            c = ln.split("\t")
+            if ln.startswith("#") or len(c) < 4 or c[1].strip() != ws or not c[0].strip() or not c[2].strip() or not c[3].strip():
+                continue
+            out[c[0].strip()] = c[2].strip()
+    except OSError:
+        return {}
+    return out
+
+
+def batch_close_ids(withu: list[dict], events: list[dict], chapter: str, aliases, hists: dict, rows: dict[str, str], *,
+                    text_chars=None, stopped=frozenset(), held_batches=frozenset()) -> dict[str, dict]:
+    """点名批例外（用户 12-28 点选「关掉这一批」）：返回 ``{卡 id: 那条裁定事件}``。整批同意不当人裁，只让这批的卡能关，逐格全部满足才算：
+    ①格上最新的裁定是登记批里的 AI 带字裁定；②书文现字就是这个字；③格上没有任何非 AI 的意见（人裁、读者票、看不清、切坏），有就走原规则；
+    ④卡这一段是批准时刻之前开的（之后新开的是新问题，不算批过）；⑤没停落、没冻结、不在暂缓批、卡没挂保持标记。"""
+    if not rows or text_chars is None:
+        return {}
+    by_u: dict[int, list[dict]] = {}
+    for e in events:
+        by_u.setdefault(int(e["u"]), []).append(e)
+    out: dict[str, dict] = {}
+    for r in withu:
+        if r["id"] in stopped or (r.get("doc") or {}).get(HOLD_FIELD):
+            continue
+        evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+        if not evs or any(e.get("lv") != "ai" or _no_answer(e) or _is_figure(e) or e.get("batch") in held_batches for e in evs):
+            continue
+        last = max(evs, key=_ev_rank)
+        ok_at = rows.get(str(last.get("batch") or ""))
+        if not ok_at or not last.get("shape") or text_chars.get(int(r["u"])) != last["shape"]:
+            continue
+        opened = open_run_start(hists.get(r["id"]) or [r]) or r.get("at") or ""
+        if not opened or str(opened) >= ok_at:
+            continue
+        out[r["id"]] = last
+    return out
+
+
 def _text_chars(text_id: str, chapter: str, root: str | Path | None = None):
     """书文这册 {u: 现字}；读不到返回 None。``root`` 缺省取环境里的书文检出根。"""
     try:
@@ -1799,6 +1844,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
     by_u_all: dict = {}
     stopped_all: set = set()
     unanswered: set = set()                        # 开卡后还没有人裁／读者票的「请选定」卡
+    batch_ok: dict = {}                            # 用户点名同意关的那一批：卡 id → 裁定事件
     if withu:
         last = None
         for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
@@ -1838,6 +1884,11 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
                     if not ask_answers(mine, open_run_start(h) or r.get("at") or ""):
                         ok = ok - {r["id"]}
                         unanswered.add(r["id"])
+                batch_ok = batch_close_ids(withu, events, chapter, aliases, hists, batch_close_rows(wsid), text_chars=text_chars, stopped=stopped, held_batches=frozenset(held))
+                for i, e in batch_ok.items():        # 用户点名同意关的那一批（config/batch_close_ok.tsv），逐格核过才进
+                    ok = ok | {i}
+                    unanswered.discard(i)
+                    why[i] = f"用户点名同意关这一批（{e.get('batch')}）"
                 last = None
                 break
             except Exception as e:  # noqa: BLE001
@@ -1872,6 +1923,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
     has_basis.human = lambda r: r.get("id") in human_ids          # 格上有人裁／读者票（任何形状）
     has_basis.gone = lambda r: r.get("id") in gone_ids
     has_basis.gone_note = gone_note
+    has_basis.batch_event = lambda r: batch_ok.get(r.get("id"))     # 点名批例外命中的裁定事件；没命中 None
 
     def cat(r):
         if r.get("u") is None:
