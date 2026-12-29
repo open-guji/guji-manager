@@ -754,8 +754,8 @@ def test_human_origin_rules(capsys):
     with pytest.raises(ValueError, match="human_ref"):
         DC.check_human_origin({"level": "human", "id": "e1", **bad})
     # 转拦日起：无出处一律拒
-    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"source": "出处 用户 12-24 点选"}}, today=dt.date(2027, 1, 4))[0] == "block"
-    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"human_ref": "GUJI-861"}}, today=dt.date(2027, 1, 4)) is None
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"source": "出处 用户 12-24 点选"}}, today=dt.date.fromisoformat(DC._human_origin_cfg()["enforce_from"]))[0] == "block"
+    assert DC.human_origin_problem({"level": "human", "id": "e", "by": "CV", "extra": {"human_ref": "GUJI-861"}}, today=dt.date.fromisoformat(DC._human_origin_cfg()["enforce_from"])) is None
     # submit_many 整批停并列全部违规 id
     with pytest.raises(ValueError, match="e1.*e2|e2.*e1"):
         DC.DecisionsClient.submit_many(object.__new__(DC.DecisionsClient), [{"id": "e1", **bad, "level": "human"}, {"id": "e2", **bad, "level": "human"}])
@@ -803,7 +803,7 @@ def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
                 (157, "德", "sheldon", "cell_file", "03"), (159, "德", "sheldon", "console", "")] if ref == "evt_R-kx-requery-1224" else []
     monkeypatch.setattr(DC, "_click_events", clicks)
     ok = lambda ref, u=155, value="德", **k: DC.human_origin_problem({"level": "human", "id": "e", "by": "KX/requery-1224", "ws": "w", "book": "3", "u": u, "value": value,
-                                                                     "extra": {"human_ref": ref}, **k}, today=dt.date(2027, 1, 4))
+                                                                     "extra": {"human_ref": ref}, **k}, today=dt.date.fromisoformat(DC._human_origin_cfg()["enforce_from"]))
     assert ok("evt_R-kx-requery-1224") is None and seen
     assert ok("evt_R-kx-requery-1224", u=156)[0] == "block"        # 那一格的事件不是本人写的
     assert ok("evt_R-kx-requery-1224", u=157)[0] == "block"        # 点名落字派生的行不算原始点选
@@ -816,4 +816,4 @@ def test_human_origin_event_ref_must_be_a_real_click_by_owner(monkeypatch):
     assert ok("evt_made_up_batch")[0] == "block"                   # 查不到
     assert ok("evt_R-kx-requery-1224", ws=None)[0] == "block"
     for k in ("gid", "request_id", "cluster"):                     # evt_ 串放在点选记录键里不按格式放行
-        assert DC.human_origin_problem({"level": "human", "id": "e", "by": "x", "extra": {k: "evt_R-kx-requery-1224"}}, today=dt.date(2027, 1, 4))[0] == "block"
+        assert DC.human_origin_problem({"level": "human", "id": "e", "by": "x", "extra": {k: "evt_R-kx-requery-1224"}}, today=dt.date.fromisoformat(DC._human_origin_cfg()["enforce_from"]))[0] == "block"
