@@ -89,7 +89,6 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--tsv", default=None, help="submit-check：网站会拒的卡逐张写到这个 tsv")
     p.add_argument("--sync", action="store_true", help="改完 guji db sync 并触发网站发布这一章")
     p.add_argument("--apply", action="store_true", help="remap／compact：真写（缺省只列计划）")
-    p.add_argument("--by-book-text", action="store_true", help="remap：按书文（--book-text 仓的 origin/dev）挪卡，不按账；账走在书文前头的页用这个。书文里没有的号不动")
     p.add_argument("--close-kind", default=None, choices=["duplicate", "cell_gone", "misplaced", "self_withdrawn"],
                    help="resolve：非裁定关卡的出口（不冒充已裁定，单独计数，机器核）：duplicate 重复卡（要 --keep-card）、cell_gone 格已不存在（账上查无）、"
                         "misplaced 挂错格（要 --keep-card 指正确那张）、self_withdrawn 书线撤回自己挂的卡；说明写 --why")
@@ -489,31 +488,23 @@ def _add_us(a) -> dict[str, int]:
 
 def _remap(a, store, ws, chapter, data, by) -> int:
     """重切后老条目→新格（GM2 12-06，Book 派单 9）。只读 u 账；没账的册没法反查。"""
-    if a.by_book_text:       # 账进了新切分、书文还没换包时，按账挪会挪到别的字的格上（CV0 来信 #189）
-        from .review import submit_guard as SG
-        from .swap.card_remap import doc_cells
-        doc = SG.char_doc(a.book_text or os.environ.get("GUJI_BOOK_TEXT"), store.text_id, chapter)
-        if doc is None:
-            sys.exit("✗ 读不到书文 char.json（--book-text 给 book-text 仓目录）")
-        cell_of_u = doc_cells(doc).get
-    else:
-        from .cell_ref import _ledger
-        led = _ledger(a.book)
-        if led is None or not led.exists:
-            sys.exit(f"✗ {a.book} 没有字格身份账，没法按 u 反查（要先 guji uid advance {a.book}）")
-        inv = {v: k for k, v in led.current().items()}        # 一次反表，别逐条 O(n) 扫
-        def cell_of_u(u):
-            c = inv.get(int(u))
-            return c.split(":", 1)[1] if c and c.count(":") == 3 else c
+    from .cell_ref import _ledger
+    led = _ledger(a.book)
+    if led is None or not led.exists:
+        sys.exit(f"✗ {a.book} 没有字格身份账，没法按 u 反查（要先 guji uid advance {a.book}）")
+    inv = {v: k for k, v in led.current().items()}        # 一次反表，别逐条 O(n) 扫
+    def cell_of_u(u):
+        c = inv.get(int(u))
+        return c.split(":", 1)[1] if c and c.count(":") == 3 else c
     plan = P.plan_remap(store, cell_of_u)
     print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，格号没变 {plan['same']}，"
-          f"无 u {len(plan['no_u'])}，{'书文里没有' if a.by_book_text else 'u 已作废'} {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+          f"无 u {len(plan['no_u'])}，u 已作废 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
     for r, new in plan["move"] + plan["done"]:
         print(f"  {r['state']}\t{r['cell']} → {new}\tu{r['u']}\t{r['id']}")
     for r, new, h in plan["conflict"]:
         print(f"  ✗ 冲突\t{r['cell']} → {new}（u{r['u']}）被 {h['id']}（u{h.get('u')}）占着，不动，人看")
     for r in plan["retired"]:
-        print(f"  ⚠ u{r['u']} {'书文里没有' if a.by_book_text else '已作废／账里没有'}\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
+        print(f"  ⚠ u{r['u']} 已作废／账里没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
     if plan["no_u"]:
         print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
     if not a.apply:

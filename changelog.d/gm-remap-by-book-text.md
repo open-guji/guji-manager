@@ -1,1 +1,0 @@
-- `guji pending remap <册> --by-book-text`：按书文挪待审卡（账走在书文前头的页，按账挪会挪到别的字上）。

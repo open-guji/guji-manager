@@ -20,10 +20,7 @@ _BY = "script:swap-card-remap"
 
 def book_cells(char_path: str | Path) -> dict[int, str]:
     """书文 char.json → {u: 格号}。"""
-    return doc_cells(json.loads(Path(char_path).read_text(encoding="utf-8")))
-
-
-def doc_cells(doc: dict) -> dict[int, str]:
+    doc = json.loads(Path(char_path).read_text(encoding="utf-8"))
     return {int(x["u"]): P.norm_cell(x["a"]) for pg in doc.get("pages") or [] for col in pg.get("columns") or []
             for x in col.get("cells") or [] if isinstance(x.get("u"), int) and x.get("a")}
 
