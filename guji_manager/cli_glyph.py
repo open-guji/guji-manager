@@ -238,6 +238,9 @@ def cmd_corpus(args) -> None:
             print(f"✗ {e}", file=sys.stderr)
             sys.exit(1)
         cli_v2._out(res)
+        if args.action == "upload" and args.execute:
+            from .ops import github_mirror
+            github_mirror.after_push(ws)
         return
     if args.action == "release":                      # 开发中的总号发版：三层清单齐了才放行
         from ._cv import release_pin

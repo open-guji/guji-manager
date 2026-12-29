@@ -115,6 +115,15 @@ def push_workspace(ws_dir: Path, *, dry_run: bool = False, allow_delete: bool = 
                    uploader=lambda imgs, ext="png": upload_files(imgs, bucket=_bucket(branch), ext=ext),
                    **_glyph_args(ws_dir, no_glyph_wanted(no_glyph) or not with_glyph_wanted(with_glyph)))
     res["decisions"] = _decisions_push(ws_dir, branch, dry_run)
+    if not dry_run and branch == "main":
+        # R2 搬 GitHub 的旁路：本机有新的语料／模型清单就推进私有副本仓库；任何失败只警告，不影响 push
+        try:
+            from .ops import github_mirror
+            mirrored = github_mirror.after_push(ws_dir)
+            if mirrored:
+                res["github_mirror"] = mirrored
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️  GitHub 副本同步出错（不影响 push）：{str(e)[:120]}", file=sys.stderr)
     return res
 
 
