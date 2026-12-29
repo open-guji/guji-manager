@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- PATCH（GM 12-29，CV0 签）：新工具 `guji_manager.ops.ruling_guard`：列出一批 book-text 改动里，被改成和用户最新裁定不同的格；合并班出放行号前跑，book-text `daily_merge.py` 只认零违例的结果。认不定是本人的裁定、已核／暂缓登记过的格只列不挡。
 ## [0.8.217] - 2026-12-29
 
 > 发版说明（GM）：**0.8.217**。
