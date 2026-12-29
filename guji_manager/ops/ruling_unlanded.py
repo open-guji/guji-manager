@@ -187,7 +187,7 @@ def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], c
         if not why and stopped and page is not None:
             why = stopped(vol, page, t) or ""
             why = f"停落名单：{why}" if why else ""
-        out.append({"vol": v, "u": u, "page": page, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
+        out.append({"vol": v, "u": u, "page": page, "at_vol": vol, "t": t, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
                     "now": f"{vol}:{idx[vol]['cells'][t].get('a')}" if t is not None and idx[vol]["cells"][t].get("a") else "",
                     "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
     return out
