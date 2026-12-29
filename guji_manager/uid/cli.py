@@ -1098,7 +1098,14 @@ def cmd_rebind(a) -> None:
     if r is None:
         sys.exit("✗ 找不到 book-text char.json")
     pend = _open_pending_u(a.book)
-    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend)
+    um = bool(getattr(a, "unmerge", False))
+    if um and a.write and not (a.why or "").strip():
+        sys.exit("✗ --unmerge --write 要写 --why（出处）")
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend, unmerge=um, cord=r[1] if um else None)
+    if um and (a.why or "").strip():
+        for d in lines:
+            if d.get("src") == "rebind":
+                d["why"] = a.why
     _n_rb = sum(int((d.get("via") or {}).get("rebind") or 0) for d in lines if d.get("src") == "rebind")
     if _n_rb != len(rep["换回"]):         # 写的行与要换的格数对不上：直接拒写（三国志 13 册 6 格写了 5 行，WYG 12-25）
         sys.exit(f"✗ 要换回 {len(rep['换回'])} 格，账行里只记了 {_n_rb} 个换回，不写")
@@ -1505,6 +1512,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None)
     q.add_argument("--book-text", default=None, metavar="仓")
     q.add_argument("-o", "--out", default=None, help="清单 tsv")
+    q.add_argument("--unmerge", action="store_true", help="整册批量撤并错的号：账里记并入、书文还在用的号放回书文那一格（占位的号书文在用则不动）")
+    q.add_argument("--why", default="", help="--unmerge --write 必填：出处")
     q.add_argument("--write", action="store_true", help="真写（每页追加一行）；推库另跑 db push --only")
     q.add_argument("-w", "--workspace", default=None)
 
