@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.8.219] - 2026-12-29
+
+> 发版说明：审阅卡带切缝折线（导出写 `cut`，land-web 记「调整切分」）、补折线命令 `cord_cut`、`seg_land` 册名修正、表格包命令。发版规矩改为各线做完自己发。
+> 本版从 #2553 之前切出：#2553（两条红测试）和依赖它的 #2555 不在本版，留给原线修后发。执行机行为不变。
+> cord 可能多出 `cells[].cut`。
+
+- MINOR（12-29，账号 B 表格线）：表格页认好的字能直接写成表格包。新命令 `python -m guji_manager.ops.table_pack <书号> <册> --products <产物目录> --cord <书文 cord> --defs <表定义> --out <包>`：读 `table_chars`、`table_order`、`glyph_match`，写 `ops/table_land` 收的 char v0.9＋cord v0.5；注跨格的整册接。只写包，不动书文。
+- PATCH（12-29，Web）：导出 pages.json／cord 时带上切分的上下切缝折线。cv 切行有折线（`seam_top`／`seam_bottom`）的格，字框加 `cut`，cord v0.5 `cells[].cut`（`{"t","b"}`，左上原点页坐标、各 ≤24 点）；新模块 `formats/cut_lines.py`（cv `ColumnMapper` 换坐标、Douglas–Peucker 简化），`remap_geometry` 跟着搬。网站审阅卡据此画蓝色切缝、作调整切分的起点（kaiyuanguji-web `docs/审阅卡切分调整-设计.md`）。没有折线的格不变。
+- PATCH（12-29，Web）：网站「调整切分」票（`seg`，seg/1）落地。land-web 对能落字的票（与选字同一权限）把 `seg` 原样记进人裁事件 `payload.seg`（形状不合法不记；切分档另落的 confirm 行不带）。新命令 `python -m guji_manager.seg_land --votes 票.jsonl --out 目录`：页坐标经 cv `ColumnMapper` 牛顿反解回列图、取折线平均 y 成矩形、上下邻格让开，出整列钉（manual-cells）草稿＋叠框图＋report.md；切分指纹（cells_sha）与现行不符的只列不出稿。**只出稿、不写钉、不改书文**（协调者 12-29 定口径，用户可改）。
+- PATCH（12-29，Web）：新命令 `python -m guji_manager.cord_cut`，给现有 cord 补切缝折线 `cells[].cut`，不动字、框、`u`、`cells_sha`。产物来历（`products_sha`／`cells_sha`）、页图、字框任一与现行不符就跳过并记数；去掉新加的 `cut` 后须与原件一致，否则整册不写。
+- PATCH（12-29，GM）：`guji_manager.seg_land` 读原票时册名取 `_vol`／`vol`（原来落到网站书 ID 上找不到产物）；说明改为只读原票，不从人裁事件拼。
+
 ## [0.8.218] - 2026-12-29
 
 > 发版说明（GM）：**0.8.218**。

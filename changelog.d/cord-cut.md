@@ -1,1 +1,0 @@
-- PATCH（12-29，Web）：新命令 `python -m guji_manager.cord_cut`，给现有 cord 补切缝折线 `cells[].cut`，不动字、框、`u`、`cells_sha`。产物来历（`products_sha`／`cells_sha`）、页图、字框任一与现行不符就跳过并记数；去掉新加的 `cut` 后须与原件一致，否则整册不写。
