@@ -131,7 +131,8 @@ def overridden(rows: list[dict], ws: str, vol: str, u: int, char: str, ruled_at:
 def check_vol(rows: list[dict], vol: str, base: dict | None, head: dict | None, codepoints: dict) -> tuple[list[dict], list[dict]]:
     """一册：(违例, 删掉的裁定格)。``rows``＝这册相关格的人裁行。"""
     changed, deleted, _ = changed_cells(base, head)
-    picks = {(vol, u): r for (_, u), r in U.latest(rows).items()}
+    # 「跳过」不是裁定：后来点了跳过，不能把更早定的字从守卫里盖掉（CV0 12-29 指出守卫可能漏看人裁）
+    picks = {(vol, u): r for (_, u), r in U.latest([r for r in rows if r.get("kind") != "skip"]).items()}
     if not picks or head is None:
         gone = [{"vol": vol, "u": u, "want": r.get("value"), "ts": str(r["ts"])} for (_, u), r in picks.items() if u in deleted]
         return [], gone
