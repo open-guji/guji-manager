@@ -52,6 +52,9 @@ ONLY_DENY = (GS, "config/glyph-pack/", "config/corpus-pack/")
 #: 钉子账目录例外：``--only`` 可推，但推前核「只追加新行、旧行逐字不变」（`pins_append_only`）；已发布版本清单仍不许
 PINS_PREFIX = "config/corpus-pack/pins/"
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/")
+#: 字形库里唯一准 ``--only`` 的文件（只认这个完整路径，不认目录）：字格永久编号旁车（cv glyph_db 读写，一行
+#: ``{instance_id, u}``，12-29 CV0）。整文件进 files 表、不挪行、不碰刻例图，推它不需要带全部刻例图的完整副本。
+U_SIDECAR = GS + "instance_u.jsonl"
 
 
 def norm_only(only) -> tuple[str, ...]:
@@ -62,6 +65,9 @@ def norm_only(only) -> tuple[str, ...]:
             x = x[2:]
         if not x or x.startswith("/") or ".." in x.split("/") or x == WS_YAML:
             raise SystemExit(f"--only 不能是 {x!r}（要数据目录里的相对路径，目录以 / 结尾）")
+        if x == U_SIDECAR:
+            out.add(x)
+            continue
         if x.startswith(PINS_PREFIX):
             pass
         elif x.startswith(ONLY_DENY) or any(d.startswith(x) for d in ONLY_DENY):
@@ -490,7 +496,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     changed = sorted(_diff(base_in, local))
     if not changed:
         return {"ws": ws, "only": list(only), "action": "nothing"}
-    if not incremental_ok(changed):
+    if not incremental_ok([c for c in changed if c != U_SIDECAR]):
         raise SystemExit(f"范围内有要全量比的表的文件（如 {changed[:3]}），不能 --only，请整体 push")
     deleted = [c for c in changed if c not in local]
     if deleted and not allow_delete:
