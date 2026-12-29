@@ -540,6 +540,16 @@ def _read_cells(path) -> list[dict] | None:
                 raise SystemExit(f"点名表第 {n} 行：human_ref 只认用户消息号（cmsg_…）或 Jira 票（GUJI-n）、原始点选事件号（evt_…），现为 {href!r}")
             ent = {"vol": r["册"], "u": int(r["u"]), "char": r["字"], "prov": prov, "a": (r.get("格号") or "").strip(),
                    "level": lv, "src": src, "batch": (r.get("批") or "").strip() or None, "human_ref": href}
+            bc = (r.get("依据类别") or "").strip()                      # 可选列（只对 AI 级）：看图以外的依据类别（六类之一）＋说明；没有这两项的 AI 行不能填 □，事件也关不了待审卡
+            note = (r.get("依据说明") or "").strip()
+            if bc and lv == "ai":
+                from . import basis_class as BC
+                if not BC.valid_class(bc):
+                    raise SystemExit(f"点名表第 {n} 行：「依据类别」只认 {'、'.join(BC.ALL_CLASSES)}，现为 {bc!r}")
+                if bc in BC.NEEDS_QUOTE and not ("「" in note and "」" in note):
+                    raise SystemExit(f"点名表第 {n} 行：依据类别「{bc}」要在「依据说明」里用「…」引出原文")
+                ent["basis_class"] = bc
+                ent["basis_note"] = note
             ps = (r.get("page_sha") or r.get("页状态戳") or "").strip()        # 可选列：判字时那页的状态戳（账里该页现行行的 cells_sha）；有就按「有戳比」核页状态，不再按时间比（GM3 12-28，三国志 65 格）
             if ps:
                 ent["page_sha"] = ps
@@ -596,6 +606,13 @@ def cell_event_rows(votes: list[dict], ts: str, source_revs: dict | None = None)
                 p["artifact"] = _a.group(0)             # 点选页链接（点选记录键 artifact，写入闸 human_origin 认链接；QTW 12-28，CV0 要求点选页回收自动带凭据）
         if v["_cf_level"] == "ai":
             p["basis"] = "cell_file"      # AI 级点名落字的 basis 登记代码（config/ai_basis.json；出处在 note，GM3 12-28）
+            if v.get("_cf_basis_class"):   # 依据类别与闸从现行包读到的整理本字／机器首选（对账关卡按 basis_class＋ref／machine 认第二依据）
+                p["basis_class"] = v["_cf_basis_class"]
+                if v.get("_cf_basis_note"):
+                    p["basis_note"] = v["_cf_basis_note"]
+                for _k in ("ref", "machine", "cand_scores"):
+                    if v.get(f"_cf_{_k}"):
+                        p[_k] = v[f"_cf_{_k}"]
         from . import prov as _prov
         p["prov"] = _prov.build_prov([_prov.src("unknown", v["char"], indep=False, backfill=True)], by="model", blind=None, view="none")   # 点名落字：事后点名，不是判定当时的记录（GM3 12-27）
         if "整簇" in (v.get("prov") or "") or "整簇" in str(batch or "") or "cluster" in str(batch or ""):
@@ -1419,6 +1436,37 @@ def cell_is_selfrev(ws: str, c: dict) -> bool:
     return bool(c.get("level") == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"])))
 
 
+def cell_file_basis_problem(ws: str, v: dict, cell: dict, changed: bool) -> str | None:
+    """点名表 AI 行的依据核查。写了依据类别：按现行包读整理本字／机器首选核（与关卡、``basis-supplement`` 同一套 ``basis_class_backed``／``backing_verdict``），
+    核过的值记在 ``v`` 上随事件写出。没写：要改书文（多半是填 □）就不落；只补事件（书文已是该字）照旧写，但这种事件关不了卡。
+    本书自审登记的格（``_selfrev``，依据在登记表里已核）和用户逐格点头的例外不在此查。"""
+    cls = v.get("_cf_basis_class")
+    ch = v["char"]
+    if not cls:
+        if not changed or v.get("_selfrev"):
+            return None
+        from .ai_hold import user_nod
+        if user_nod(ws, v.get("item"), v.get("vol"), v.get("u"), ch, cell.get("c") or ""):
+            return None
+        return "AI 点名填字没写「依据类别」（点名表加「依据类别」「依据说明」两列）"
+    from .ai_hold import (backing_verdict, basis_class_backed, pack_candidate_scores, pack_machine_char,
+                          pack_ref_char)
+    from . import basis_class as BC
+    vol, a, u = str(v.get("vol")), v.get("a"), v.get("u")
+    ref, mach = pack_ref_char(ws, vol, a, u), pack_machine_char(ws, vol, a, u)
+    note = v.get("_cf_basis_note") or v.get("prov")
+    if not basis_class_backed(cls, ch, ref, mach, note):
+        return f"依据类别「{cls}」核不过（现行包整理本字「{ref or '读不到'}」、机器首选「{mach or '读不到'}」，点名字「{ch}」）"
+    if cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        scores = pack_candidate_scores(ws, vol, a, u)
+        bv = backing_verdict(cls, ch, cell.get("c"), ref, mach, None if scores is None else list(scores), card_open=True)
+        if not bv["ok"]:
+            return bv["reason"]
+        v["_cf_cand_scores"] = scores
+    v["_cf_ref"], v["_cf_machine"] = ref, mach
+    return None
+
+
 def reader_conflict(v: dict, reader_prior: dict) -> str | None:
     """同 u 已有读者票（level=reader，不论确认与否、不论本人还是会员）而字与这张 AI 票不同：返回原因。读者票高于 AI（总负责 12-24：本书自审不盖人裁、本人未收单票、会员票）。"""
     key = (v.get("_vol"), int(v["u"])) if isinstance(v.get("u"), int) else None
@@ -1480,6 +1528,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
                          "_cell_file": True, "_selfrev": cell_is_selfrev(ws, c), "_cf_level": c["level"], "_cf_src": c["src"], "prov": c.get("prov"), "page_sha": c.get("page_sha"),
+                         "_cf_basis_class": c.get("basis_class"), "_cf_basis_note": c.get("basis_note"),
                          "_cf_batch": c.get("batch") or f"cf-{re.sub(r'[^A-Za-z0-9_.-]', '-', c['src'])}-{dt.datetime.now(dt.timezone.utc):%Y%m%d}"} for c in cell_votes]
     elif from_batches:
         rows = votes = event_votes(db, ws, from_batches, include_ai)
@@ -1778,8 +1827,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                             selfrev=bool(v.get("_selfrev")), same=lambda _a, _b: same(vol, _a, _b), book=ws,
                                             ref=pack_ref_char(ws, _vn, _ak, _au), nod=_nod,
                                             machine=pack_machine_char(ws, _vn, _ak, _au),
-                                            basis_class=_pjd.get("basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
-                                            basis_note=(_pjd.get("basis_note") or _pjd.get("basis")), landed_only=bool(_pjd.get("landed_only")),
+                                            basis_class=_pjd.get("basis_class") or v.get("_cf_basis_class") or (registry_basis_class(ws, _vn, _au) if v.get("_selfrev") else None),
+                                            basis_note=(_pjd.get("basis_note") or _pjd.get("basis") or v.get("_cf_basis_note")), landed_only=bool(_pjd.get("landed_only")),
                                             ow_ev=_pjd,
                                             cell=(str(vol), str(v.get("u"))),
                                             human=bool(prior.get((v["_vol"], int(v["u"]))) or reader_prior.get((v["_vol"], int(v["u"])))) if isinstance(v.get("u"), int) and v.get("_vol") else None)
@@ -2006,6 +2055,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     changed = cell.get("c") != "□" or not cell.get("lacuna")
                 else:
                     changed = not (cell.get("c") and same(vol, cell["c"], v["char"])) or bool(cell.get("lacuna"))
+            if v.get("_cell_file") and v.get("_cf_level") == "ai" and v.get("char"):
+                _why_bc = cell_file_basis_problem(ws, v, cell, changed)
+                if _why_bc:                        # AI 点名行没有看图以外的合格依据：不填 □、不写事件（汉书 997 张卡关不掉就是这样落的，12-28）
+                    slow["AI 点名行缺依据／依据核不过（不落、不写事件）"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), _why_bc))
+                    continue
             if v.get("_no_event") and not changed:
                 skipped[f"已有同字裁定（已落；级别 {v.get('_prior_lvl') or '?'}）"] += 1
                 if v.get("_cell_file"):
@@ -2263,7 +2318,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols", nargs="+", default=None, help="只落这些册（工作区册名，如 02）")
     p.add_argument("--from-batch", nargs="+", default=None, dest="from_batches",
                    help="不读网站票：把这些批次里已在库的人裁事件（带 u、有 shape）补落到 book-text（不写新事件）")
-    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批 可选；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
+    p.add_argument("--cell-file", help="tsv（带表头；册、u、字、级别 ai/human/reader、来源 线名/用途 必填；格号、出处、批、依据类别、依据说明 可选（AI 级填 □ 必须给依据类别）；level=human／reader 必须有出处；reader 只补事件不改书文）：各书线点名的格直接落，字过 canon；落字同时写带 u 的事件（level 照点名表记，同点名重跑同 id 不重复；事件写不成功则书文不落）")
     p.add_argument("--revert-file", help="单格撤回（把书文改回改前的字、作废落下现字的 AI 行、写撤回事件）：tsv 列 册、格号、u、现字、原字、原因、出处、线名；默认干跑，加 --apply 才写")
     p.add_argument("--void-extra", action="store_true", help="配合 --revert-file：同意作废指定批（撤回表「批」列）以外、同样落下现字的 AI 事件；不加就整格拒、并醒目列出这些事件")
     p.add_argument("--anon-landed", action="store_true", help="配合 --revert-file：要撤的字是非本人的匿名／读者票经 land-web「网站人裁定字」提交落的（不是 AI 行）：窄口只核书文提交史，不作废任何决定行")
