@@ -342,3 +342,28 @@ def test_into_blank_merged_box_card_on_final(tmp_path):
                dict(carded_u={21}, card_cells={21: ["5:1:1"]}, decided_u={21})):
         r = run(**kw)
         assert any("开着的卡" in x for x in r["probs"]) and r["lines"] == [] and r["card_ok"] == [], (kw, r["probs"])
+
+
+def test_blank_seen_retires_only_when_four_conditions_hold(tmp_path):
+    """看图清单退号（用户 12-28「满足四条就自己退」）：没被盖住的空格，在清单里且无裁定无开卡才退，理由写进账行。"""
+    led = _led_boxes(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "□")}
+    pk = {"5:1:1": "甲"}
+    far = {"5:1:1": [50, 50, 5, 5]}
+    seen = {11: "图/u11.png"}
+    r = plan(led, 5, bt, pk, cut_boxes=far, blank_seen=seen)
+    assert r["probs"] == [] and r["tail_retired"] == [("5:2:2", 11)] and r["blank_used"] == seen, r["probs"]
+    assert "图/u11.png" in r["lines"][0]["why"]
+    for kw in ({"carded_u": {11}}, {"decided_u": {11}}):      # 卡还开着、有裁定／读者票：保留
+        r = plan(led, 5, bt, pk, cut_boxes=far, blank_seen=seen, **kw)
+        assert r["probs"] and not r["tail_retired"] and not r["blank_used"]
+    r = plan(led, 5, {"5:2:1": (10, "甲"), "5:2:2": (11, "乙")}, pk, cut_boxes=far, blank_seen=seen)      # 书文有字：清单不起作用
+    assert r["probs"] and not r["tail_retired"]
+
+
+def test_blank_seen_into_blank_uncovered(tmp_path):
+    led = _into_setup(tmp_path, False)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (20, "□")}
+    kw = dict(cut_boxes={"5:1:1": [100, 0, 10, 10]}, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [500, 500, 10, 10]})
+    r = plan(led, 5, bt, {"5:1:1": "甲"}, blank_seen={20: "图/u20.png"}, **kw)
+    assert r["probs"] == [] and r["into_retired"][0][:2] == ("5:2:2", 20) and r["blank_used"], r["probs"]

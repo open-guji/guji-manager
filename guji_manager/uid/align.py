@@ -188,11 +188,16 @@ def _center_in(b, boxes) -> bool:
 
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
          *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
-         card_cells: dict[int, list[str]] | None = None, bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2", issue_floor: int = 0) -> dict:
-    """纯函数。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
+         card_cells: dict[int, list[str]] | None = None, bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2", issue_floor: int = 0,
+         blank_seen: dict[int, str] | None = None) -> dict:
+    """纯函数。``blank_seen``：书线看图清单 {u: 出处}，看过确实无字的空格。用户 12-28 定「满足四条就自己退」：
+    看图无字（在清单里）、无人裁无读者票（``decided_u``）、没有开着的卡（``carded_u``，卡先处理）、留记录（写进账行 why）；缺一条保留。
+    清单只对书文是 □／空的格起作用，不管它有没有被新框盖住。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
     ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。``card_cells``：开着的卡 {u: [卡格…]}（给并号闸认「卡已在最终号、同一格」；
     None＝不知道卡在哪格，并号闸照旧见卡就拒）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
+    blank_seen = blank_seen or {}
+    blank_used: dict[int, str] = {}
     probs: list[str] = []
     row = led.page(page)
     if row is None:
@@ -307,7 +312,10 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if not _real(c):
             p_of_a.pop(a, None)
             pairs = [(x, k) for x, k in pairs if x != a]
-            if pos_mode and a in cover:
+            if u in blank_seen and not (pos_mode and a in cover):
+                blank_used[u] = blank_seen[u]
+                into_retired.append((a, u, f if f != u else None))
+            elif pos_mode and a in cover:
                 into_retired.append((a, u, f if f != u else None))
             elif not pos_mode:
                 probs.append(f"书文 {a}（□，u{u} 已并入别号）：没有书文框位置，判不了新框是否盖住，拒")
@@ -352,6 +360,11 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     for a in list(miss):
         u, c = bt_u[a], bt_chars.get(a)
         if _real(c) or u in (decided_u or set()) or u in (carded_u or set()):
+            continue
+        if u in blank_seen:              # 看图清单：无字（四条里另三条上面已核）
+            _retire_tail(a, u)
+            if (a, u) in tail_retired:
+                blank_used[u] = blank_seen[u]
             continue
         if pos_mode:
             if a in cover:               # 书文框（旧号账里没框也用书文框）整页平移后被新框盖住
@@ -446,8 +459,10 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         d = make_line(book, page, row.get("cells_sha"), m, boxes=boxes, chars=chars or None, lineage=lin, src=SRC,
                       via={"align_page": len(pairs), "by": by}, by=by)
         d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
+        if blank_used:                   # 四条之「留记录」：按看图清单退的号与出处写进账行
+            d["why"] += "；看图无字退号 " + "、".join(f"u{u}（{blank_used[u]}）" for u in sorted(blank_used))
         lines.append(d)
-    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "card_ok": [x for x in card_ok if (x[0], x[1], x[2]) in into_final + into_retired], "mism": mism, "pos": locals().get("shift_info"),
+    return {"lines": lines, "probs": probs, "pairs": pairs, "adds": add_u, "fills": fills, "gone": sorted(set(gone)), "revived": sorted(revive), "tail_retired": tail_retired, "into_final": into_final, "jump": [(x["u"], x["into"]) for x in (locals().get("jump") or [])], "into_retired": into_retired, "blank_used": blank_used, "card_ok": [x for x in card_ok if (x[0], x[1], x[2]) in into_final + into_retired], "mism": mism, "pos": locals().get("shift_info"),
             "shift": dict(shift), "positional_cols": positional, "map_before": old, "map_after": {k.split(':', 1)[1]: u for k, u in new.items()}}
 
 
