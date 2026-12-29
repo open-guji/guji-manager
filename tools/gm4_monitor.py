@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
 from guji_manager.review.cands_human import book_spellings
 from guji_manager.ops.ruling_unlanded import deferred_of
+from guji_manager.decisions_client import human_origin_problem
 
 URL = "https://data.open-guji.com/v1/sql"
 WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
@@ -94,7 +95,7 @@ TAGS = {
 #: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
 REASON_CODE = {"册不在book-text": "VOL_NOT_IN_BT", "u不在书文(已并入/重编)": "U_NOT_IN_TEXT",
                "书文已等于裁定(只是未标消费)": "TEXT_EQUALS", "书文≠裁定(真漏候选)": "TEXT_DIFFERS",
-               "非confirm或无u": "NON_CONFIRM", "暂缓名单(有意不落)": "DEFERRED"}
+               "非confirm或无u": "NON_CONFIRM", "暂缓名单(有意不落)": "DEFERRED", "缺凭据的人级行": "NO_CREDENTIAL"}
 THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
 
 
@@ -557,11 +558,29 @@ def bench_stale():
     emit("bench_types_stale_14d", old, n=old, total=len(known), warn=1, query="CV0 陈旧判定 _STALE≥1 的册×族数（契约第 4 节）")
 
 
+def _lacks_credential(r):
+    """人级行缺凭据（非本人账号、extra 里没有 human_ref／点选记录；只写「用户授权」不算）——判法同写入口的 ``human_origin_problem``。
+    本人显示名没凭据的（warn_name）仍当本人票。12-29：全唐文 35 条脚本升的人级行被当成「本人票没消费」。"""
+    try:
+        ex = json.loads(r["extra"]) if isinstance(r.get("extra"), str) else (r.get("extra") or {})
+    except ValueError:
+        ex = {}
+    bad = human_origin_problem({**r, "level": "human", "extra": ex})
+    return bool(bad) and bad[0] != "warn_name"
+
+
 def unlanded(since, bt):
     """已确认人裁 consumed≠1 的条数、真漏数（要 book-text 检出）与最老年龄。"""
     for ws in WS_ALL:
-        rows = q(f"select u, book, cell_key, value, ts, kind from text_decision where ws='{ws}' and ts>='{since}' and level='human' "
-                 "and confirmed=1 and (consumed is null or consumed=0)")
+        rows = q(f"select id, u, book, cell_key, value, ts, kind, submitted_by, source, note, confirmed_by, batch, extra from text_decision "
+                 f"where ws='{ws}' and ts>='{since}' and level='human' and confirmed=1 and (consumed is null or consumed=0)")
+        nocred = [r for r in rows if _lacks_credential(r)]
+        if nocred:          # 单列一类，不算进本人票没消费／真漏（协调者 12-29）
+            oldest_n = min(pdt(r["ts"]) for r in nocred)
+            emit("human_decision_unconsumed_by_reason", len(nocred),
+                 dim={"ws": ws, "reason": "缺凭据的人级行", "oldest_age_h": round((NOW - oldest_n).total_seconds() / 3600, 1)},
+                 n=len(nocred), total=len(rows), warn=None, query="level=human 但不是本人账号、没有消息号／点选记录的未消费行（不计入本人票）")
+            rows = [r for r in rows if r not in nocred]
         if not rows:
             continue
         oldest = min(pdt(r["ts"]) for r in rows)

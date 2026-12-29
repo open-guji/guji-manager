@@ -392,8 +392,20 @@ def test_deferred_ruling_is_not_a_leak(monkeypatch, capsys, tmp_path):
     (d / "01.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [{"u": 1, "c": "□"}, {"u": 2, "c": "□"}]}]}]}), encoding="utf-8")
     monkeypatch.setattr(m, "WS_ALL", ["wsx"])
     monkeypatch.setattr(m, "deferred_of", lambda ws: {("01", "1"): "等字组定稿"})
+    monkeypatch.setattr(m, "human_origin_problem", lambda d: None)
     row = lambda u: {"u": u, "book": "01", "cell_key": "", "value": "國", "ts": "2026-12-29T00:00:00Z", "kind": "confirm"}
     monkeypatch.setattr(m, "q", lambda sql: [row(1), row(2)])
     m.unlanded("2026-01-01", str(tmp_path))
     got = {r["tag"].split(".")[-1]: r["value"] for r in _out(capsys)}
     assert got["TRUE_LEAK_CAND"] == 1 and got["UNCONSUMED_DEFERRED"] == 1
+
+
+def test_rows_without_credential_listed_apart(monkeypatch, capsys):
+    m = _load()
+    monkeypatch.setattr(m, "WS_ALL", ["wsx"])
+    monkeypatch.setattr(m, "human_origin_problem", lambda d: ("block", "x") if d["submitted_by"] == "script" else (("warn_name", "y") if d["submitted_by"] == "name" else None))
+    row = lambda i, by: {"id": i, "u": i, "book": "01", "cell_key": "", "value": "國", "ts": "2026-12-29T00:00:00Z", "kind": "confirm", "submitted_by": by, "extra": "{}"}
+    monkeypatch.setattr(m, "q", lambda sql: [row(1, "script"), row(2, "name"), row(3, "me")])
+    m.unlanded("2026-01-01", None)
+    got = {r["tag"].split(".")[-1]: r["value"] for r in _out(capsys)}
+    assert got["UNCONSUMED_NO_CREDENTIAL"] == 1 and got["HUMAN_UNCONSUMED"] == 2
