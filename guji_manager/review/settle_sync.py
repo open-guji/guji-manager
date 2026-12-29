@@ -565,6 +565,17 @@ def skip_items(path: Path | None = None) -> frozenset:
         raise SkipRegistryUnreadable(f"登记表读不了：{type(e).__name__}: {e}") from e
 
 
+#: 不是从网站票来的写入通道（`payload.channel`）。`console`（人点）、`web_vote`、`opinion` 和缺通道的老事件不在内。
+SCRIPT_CHANNELS = frozenset({"script", "cell_file", "llm", "vision"})
+
+
+def script_ai_supplement(ev: dict) -> bool:
+    """脚本写的 AI 级**补依据**事件：``payload.by`` 是 ``basis-supplement/…``，不是网站投票人，没有读者票可配
+    （12-29 汉书 72 张书名卡被当成网站票挡下）。读者票是 reader／human 级，永远不在此列。
+    只认补依据事件：别的脚本 AI 事件（直接落字批）仍照旧留开，放宽与否另议。"""
+    return ev.get("lv") == "ai" and bool(ev.get("supp")) and ev.get("chn") in SCRIPT_CHANNELS
+
+
 def recheck_ai_allowed(item: dict, ev: dict, *, batch_ok=None, origin_ok=None) -> tuple[bool, str]:
     """U2 方案 B（与 Worker 同口径）：复审格（`recheck=1`）上 `level='ai'` 的落定裁定放行检查。
     非 AI 级直接放行；AI 级须满足 `recheck_batch_listed(batch)` 或 `recheck_origin_allowed(recheck_origin)`。
@@ -745,12 +756,20 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 if stats is not None:
                     stats["nu_ballot_kept"] = stats.get("nu_ballot_kept", 0) + 1       # 配的是无 u 票行：核不出格号没挪过就不关
                 continue
-            if ev.get("voter") and not ev.get("voted_ts"):
+            if ev.get("voter") and not ev.get("voted_ts") and not script_ai_supplement(ev):
                 # 网站票（有投票人）却找不到原始读者票：不能证明是重挂后的新票，复审单保持开着并计数（Web 12-22，不静默退回写入时间）
                 if stats is not None:
                     stats["no_ballot_kept"] = stats.get("no_ballot_kept", 0) + 1
                 continue
-            if str(ev.get("voted_ts") or ev.get("ts") or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
+            decided = ev.get("voted_ts") or ev.get("ts")
+            if ev.get("lv") == "ai" and ev.get("supp"):
+                # 补依据事件只给老决定补记依据，不是一次新裁定：按原事件时间和重挂时间比；原事件查不到＝证明不了是新的，留开
+                if not ev.get("root_ts"):
+                    if stats is not None:
+                        stats["supp_root_kept"] = stats.get("supp_root_kept", 0) + 1
+                    continue
+                decided = ev["root_ts"]
+            if str(decided or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
                 if recheck_text_ok is not None and recheck_text_ok(it, ev, hits):
                     out.append({"item": it, "event": ev, "recheck": True,
                                 "why": f"对账：复审卡，最新裁定（{ev['id']}，{ev.get('ts') or '?'}）的字与书文现字相同，且没有更晚的相反裁定"})
@@ -789,7 +808,8 @@ _EV_SQL = """SELECT e.id, e.u, e.ts, 'confirm' AS kind, COALESCE(json_extract(e.
        json_extract(e.extra, '$.evidence') AS evd, json_extract(e.extra, '$._ev.p.note') AS pnote,
        json_extract(e.extra, '$.basis') AS ebasis,
        json_extract(e.extra, '$.overrides') AS ovr,
-       json_extract(e.extra, '$.basis_class') AS ebc
+       json_extract(e.extra, '$.basis_class') AS ebc,
+       json_extract(e.extra, '$.supplement_of') AS supp
   FROM text_decision e
  WHERE e.ws = ? AND e.confirmed = 1 AND e.u IN (SELECT value FROM json_each(?))
    AND e.unit = 'cell'
@@ -880,6 +900,7 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
                     derived[eid] = str(pnote)        # 点名落字（land-web --cell-file）从页面点选事件派生：用出处事件的点选时间
                 out.append({"id": eid, "u": u, "key": key, "ts": ts, "v": v, "lv": level, "batch": batch, "sby": rest[3] if len(rest) > 3 else None,
                             **({"ovr": rest[12]} if len(rest) > 12 and rest[12] else {}), **_basis_fields(rest, plevel, source, eid), **({"nod": True} if nod else {}), **({"shape": rest[0]} if rest and rest[0] else {}),
+                            **({"chn": rest[8]} if len(rest) > 8 and rest[8] else {}), **({"supp": str(rest[14])} if len(rest) > 14 and rest[14] else {}),
                             **({"voter": str(vby).split(":", 1)[-1], "by": str(vby)} if vby else {}), **({"src": str(source)} if source else {}), **({"pick_ts": pick} if pick else {})})
     if derived:
         for e in out:
@@ -897,7 +918,21 @@ def load_events(conn, ws: str, us: list[int], chunk: int = 1500) -> list[dict]:
             rts.append((r[0], r[1], r[2]))
     out = drop_retracted(out, rts)
     _stamp_voted(conn, ws, out)
+    _stamp_root_ts(conn, ws, out, chunk)
     return out
+
+
+def _stamp_root_ts(conn, ws: str, events: list[dict], chunk: int = 1500) -> None:
+    """补依据事件（``extra.supplement_of``）补上原事件的写入时间 ``root_ts``；查不到就不补（plan 对复审单保持开着）。"""
+    ids = sorted({e["supp"] for e in events if e.get("supp")})
+    ts_of: dict = {}
+    for i in range(0, len(ids), chunk):
+        for r in conn.execute("SELECT id, ts FROM text_decision WHERE ws = ? AND id IN (SELECT value FROM json_each(?))",
+                              (ws, json.dumps(ids[i:i + chunk]))).fetchall():
+            ts_of[r[0]] = r[1]
+    for e in events:
+        if e.get("supp") and ts_of.get(e["supp"]):
+            e["root_ts"] = ts_of[e["supp"]]
 
 
 _SHOWN: set | None = None
