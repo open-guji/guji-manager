@@ -78,6 +78,10 @@ def test_u1_infer_recheck_origin_taxonomy_and_spoof_guard(tmp_path):
         "special_ask",
         "image_changed",
         "u_migrate_voided",
+        "owner_conflict",
+        "legacy_bad_human_tag",
+        "anon_vote_conflict",
+        "codepoint_norm",
     }
     assert P.infer_recheck_origin({"recheck": True, "reopen_reason": "cl-1208 人点存疑"}) == "human_unsure"
     assert P.infer_recheck_origin({"recheck": True, "note": "replace_align 否决"}) == "replace_align_veto"
@@ -162,11 +166,11 @@ def test_u2b_default_truth_source_files_exist_and_are_conservative():
     assert jbl.RECHECK_ORIGIN_LIST_FILE.name == "复审AI放行原因.txt"
     assert jbl.RECHECK_BATCH_LIST_FILE.is_file()
     assert jbl.RECHECK_ORIGIN_LIST_FILE.is_file()
-    # 默认保守为空：无任何未注释生效行
-    assert not any(
-        ln.strip() and not ln.strip().startswith("#")
-        for ln in jbl.RECHECK_BATCH_LIST_FILE.read_text(encoding="utf-8").splitlines()
-    )
+    # 批名单是人点名放行的清单（12-29 起已有生效行，按批登记）；这里只核每行是合法批名，不再要求为空
+    for ln in jbl.RECHECK_BATCH_LIST_FILE.read_text(encoding="utf-8").splitlines():
+        if ln.strip() and not ln.strip().startswith("#"):
+            assert " " not in ln.strip(), ln
+    # 原因名单默认保守为空：无任何未注释生效行（4 类先默认关，用户未答前）
     assert not any(
         ln.strip() and not ln.strip().startswith("#")
         for ln in jbl.RECHECK_ORIGIN_LIST_FILE.read_text(encoding="utf-8").splitlines()
