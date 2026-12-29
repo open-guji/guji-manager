@@ -14,11 +14,12 @@ from __future__ import annotations
 import io
 from typing import Callable
 
-#: 不要求书影账的书（按书登记，写明原因）。只免「有没有账」：旁车照要，重裁页照比摆位（按旁车算出网页用的整页图和矩阵）。
-NO_LEDGER_BOOKS = {
-    "96mid1ogzk": "殿本總目网页由 siku_zongmu_iiif.py 按旁车出图、整页图由切片脚本自传，从没有 guji source cos-tier 的账"
-                  "（CV0 来信 #179；GM 12-29 核 100 册：manifest 的 bim:cos 地址和矩阵与旁车算出的逐页相同）",
-}
+def _no_ledger(book_id: str) -> str | None:
+    """这本书不要求书影账的原因（书性质 publish.image_path → 规则表；None＝要账）。只免「有没有账」：旁车照要，重裁页照比摆位。"""
+    from ..book_policy import behavior
+    return behavior(book_id).get("swap.no_image_ledger")
+
+
 #: 同一类问题最多列几页
 _SHOW = 8
 
@@ -90,12 +91,12 @@ def check(old_cord: dict | None, new_cord: dict | None, *, src=None, get: Callab
         name = f"{tag} r{rev:03d}"
         meta, led = PM.read_pagemeta(src, book_id, vol, rev), C.read_ledger(src, book_id, vol, rev)
         sha_t = PM.table_sha(tables[rev])
-        if led is None and book_id in NO_LEDGER_BOOKS and meta is not None and meta.get("table_sha256") == sha_t:
+        if led is None and _no_ledger(book_id) and meta is not None and meta.get("table_sha256") == sha_t:
             _, led = C.plan(tables[rev], meta, C.resolve_width(tables[rev])[0])        # 网页按旁车算的整页图与矩阵
             led = {"table_sha256": sha_t, "pages": led}
         miss = [w for w, d in (("页面范围旁车（guji start source pagemeta）", meta), ("国内书影账（guji start source cos-tier --upload）", led))
                 if d is None or d.get("table_sha256") != sha_t]
-        if led is None and book_id in NO_LEDGER_BOOKS:
+        if led is None and _no_ledger(book_id):
             miss = [w for w in miss if not w.startswith("国内书影账")]
         if miss:
             out.append(f"{name} 没有对得上这版页表的{'、'.join(miss)}；涉及 {len(pages)} 页：{pages[:_SHOW]}")

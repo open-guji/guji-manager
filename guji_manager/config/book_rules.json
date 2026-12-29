@@ -215,6 +215,17 @@
    "since": "2026-12-28"
   },
   {
+   "id": "R-image-sidecar-direct",
+   "when": {
+    "publish.image_path": "旁车直出"
+   },
+   "then": {
+    "swap.no_image_ledger": "{reason}"
+   },
+   "source": "CV0 来信 #179（页图上线闸复核）：网页按旁车出图的书没有书影账，只免账，旁车与摆位照核",
+   "since": "2026-12-29"
+  },
+  {
    "id": "R-write-lock-doc",
    "when": {
     "write.lock_doc": "*"

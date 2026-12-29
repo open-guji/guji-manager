@@ -127,7 +127,7 @@ def test_read_failure_blocks_and_waive_lets_through(lib, monkeypatch):
 
 def test_exempt_book_needs_sidecar_but_no_ledger_and_still_checks_alignment(lib, monkeypatch):
     lib["tables"][2] = _table(2, {1: "a", 2: "B2"})
-    monkeypatch.setattr(IG, "NO_LEDGER_BOOKS", {"bk": "原因"})
+    monkeypatch.setattr(IG, "_no_ledger", lambda b: "原因" if b == "bk" else None)
     monkeypatch.setattr(C, "resolve_width", lambda t, *a: (1600, "缺省"))
     monkeypatch.setattr(C, "plan", lambda t, m, w: ({}, {s: {"key": f"k/{s}", "matrix": [1] * 9} for s in ("0001", "0002")}))
     old, new = _cord({1: "a", 2: "b"}), _cord({1: "a", 2: "B2"})

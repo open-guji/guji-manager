@@ -1,0 +1,1 @@
+- 页图上线闸的「总目免书影账」从代码里写死的书 id 改为书性质 `publish.image_path` ＋规则 R-image-sidecar-direct（修 test_no_new_book_id_constants 红）。
