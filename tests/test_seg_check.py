@@ -422,7 +422,7 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
     monkeypatch.setattr(cv, "products_root", lambda: tmp_path, raising=False)
     monkeypatch.setattr(sc, "override_pins", lambda b: set())
     monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
-    monkeypatch.setattr(sc, "char_tall_rows", lambda *a: [])
+    monkeypatch.setattr(sc, "char_tall_rows", lambda *a, **k: [])
     monkeypatch.setattr(sc, "jz_geo_rows", lambda *a, **k: [])
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
@@ -497,3 +497,22 @@ def test_tiers_and_ranked_order():
     assert next(r for r in out if r["列"] == "b:1:3")["切对概率"] == "0.990"
     # 不开 score_look：只加字段不补行
     assert len(sc.apply_tiers([dict(r) for r in rows], scores)) == 4
+
+
+def test_char_tall_exempts_ref_confirmed_cells(tmp_path, monkeypatch):
+    """高字挨着扁字（萬｜一）：参校字证实、邻格无反证 → 不报 CTALL、记进 ref_ok；没证实的（太守并一格）照报；不给 ref_ok 照旧全报。"""
+    from guji_manager import seg_premain
+    hits = [("06", 5, 1, "TALL", "格4 高 177＝1.69×中位 105"), ("06", 5, 2, "TALL", "格13 高 210＝1.81×中位 116"),
+            ("06", 5, 3, "INK_BLANK", "x")]
+    monkeypatch.setattr(seg_premain, "run", lambda *a, **k: hits)
+    monkeypatch.setattr(sc, "_ref_conf", lambda *a: {(1, 3, ""): True, (1, 4, ""): True, (2, 13, ""): False})
+    ok: list = []
+    assert [r[:4] for r in sc.char_tall_rows(["06"], None, tmp_path, ref_ok=ok)] == [("06", 5, 2, "tall")]
+    assert [r[:4] for r in ok] == [("06", 5, 1, "CTALL")]
+    assert len(sc.char_tall_rows(["06"], None, tmp_path)) == 2
+
+
+def test_tail_frame_is_structural():
+    """末格只框住版框线、整理本说有字：少分了一格，算结构（三史 12-29）。"""
+    out = sc.aggregate("b", {"tail_frame": [("b", 5, 1, 21, "末格只有版框线")]}, set(), {}, skip=set())
+    assert (out[0]["处置"], out[0]["结构分"]) == ("需钉子", 5) and "末格框线少一格 21" in str(out[0])
