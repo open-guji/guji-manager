@@ -514,6 +514,11 @@ def cmd_draft(args) -> None:
     with open(out / "drafts.jsonl", "w", encoding="utf-8") as f:
         for d in t.ready:
             f.write(json.dumps(d.row(source), ensure_ascii=False) + "\n")
+    with open(out / "vote_ts.tsv", "w", encoding="utf-8") as f:       # 收单查“投票之后书文改过没有”用
+        for d in t.ready:
+            ts = max((_ts_s(v.get("ts") or 0) for v in d.votes), default=0)
+            if ts:
+                f.write(f"{d.a}\t{dt.datetime.fromtimestamp(ts, dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ}\n")
     with open(out / "held.tsv", "w", encoding="utf-8") as f:
         f.write("格位\t拟写\t理由\t票\n")
         for d in t.held:
