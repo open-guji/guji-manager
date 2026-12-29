@@ -1,3 +1,0 @@
-- 换包暂缓解除前提自查 swap/hold_lift.py：册不在暂缓名单时五条前提（exclusion-lift 记录、cv、对拍误放 0 且绑版本、无 u 项登记、manager 版本）缺一条就拦并逐条说明；放行路径缺省只告警（hold.WAIVE_ENFORCE）。exclusion_lift.json 增 events_root／figure_rows。
-- 换包暂缓自查：第 1–3 条「不适用」改为排除表任何原因的行都没落在书文真字格上才成立（后汉书 142 格版心列 not_text 例）；读不到不算没有。char_to_blank 兜底加 142 格反例测试。
-- 换包「有字变空」清单：旧格是用户本人判无字的在条目里标「用户本人判无字」（不自动豁免，书线逐格放行）。

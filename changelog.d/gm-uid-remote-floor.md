@@ -1,1 +1,0 @@
-- PATCH（12-28，GM）：uid 发号（advance、align-page）前对齐远程书文。本机 book-text 仓缺这章时改用 GitHub main／dev 的（原来当成没出过书文，只看账发号）；读到本机的，发号下限再并上远程；取不到就停。table-land 推完提示 set-umax。

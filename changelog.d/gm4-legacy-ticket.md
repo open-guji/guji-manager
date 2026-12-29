@@ -1,1 +1,0 @@
-- `guji decision consumed-sweep --legacy --apply` 必须带 `--ticket <卡号或原因>`，没带就拒（退出码 2）；演练不要。起因：12-13/14 整批标 superseded（GM4 12-28）。同时 gm4_monitor：text_vs_latest_human 支持已知差异基线（监控已知差异.tsv），HELD_HUMAN_DIFF_N 与暂缓批排除。

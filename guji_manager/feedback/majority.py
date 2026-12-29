@@ -225,10 +225,7 @@ GROUPS.update({
 })
 # 授权组与 cv 形近字组登记表（config/near_groups/v2.json）的对齐例外：组号都要在登记表里、type=near、成员相同；对不上的在这里逐条写明理由
 # （守卫 tests/test_majority_groups_registry.py，多一条少一条都不过）。异体对文意只能拦不能放，新的异体组不许进这张表来绕过。
-GROUPS_VARIANT_OK = {   # 登记表 type=variant 却仍留着授权的组。两对都在 FORM_FIRST_PAIRS 里，登记表改好之前实际一律不放、留待审
-    g: "不是同字：本字各有独立的义，与 12-16 Sheldon 码位口径页判的「异义」一致（12-28 逐字查证，见 hanzi 仓 doc/争议字对-字义查证-2026-12-28.md）；登记表仍记异体，等 cv 改"
-    for g in ("p:㐲伏", "p:㨂揀")
-}
+GROUPS_VARIANT_OK: dict[str, str] = {}   # 登记表 type=variant 却仍留着授权的组（现无：p:㐲伏、p:㨂揀 在已发版 cv 与 cv dev 现头都记为 near）
 GROUPS_CHARS_DIFF = {   # 成员与登记表不同的组 → (登记表成员, 理由)
     "zh": ("曾會", "用户 12-14 点名「曾會㑹」整组交文意；登记表把 㑹會 另立为异体组 p:㑹會，㑹／會 之间由 hold_reason 的异体拦挡"),
     "rm": ("日目", "12-16 用户点名脉经组外字对时按「目日曰」三字授权；登记表 日目 与 日曰（ry）分成两组"),
