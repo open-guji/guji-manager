@@ -165,6 +165,17 @@ def config_layers(view: CentralView, vol: str) -> tuple[list[tuple[str, dict]], 
     return layers, gws, notes
 
 
+def volume_groups_check(layers: list[tuple[str, dict]], tree, vol: str, res, ref: str) -> None:
+    """册 yaml 写了 ``groups:`` 而目标 cv 不许（cv 0.12.55 起拉库后即报 BookConfigError，#32768/#32769）→ 交单时就拒。
+    归哪个组写在 ``config/book_defaults.yaml``；``--override`` 也改不了组。老 cv 静默忽略册 yaml 的 ``groups:``，不拦。"""
+    vy = next((ly for name, ly in layers if name == "册 yaml"), None)
+    if not isinstance(vy, dict) or "groups" not in vy:
+        return
+    if "里不许写 groups:".encode() in (tree.blob("open_guji_cv/core/book_config.py") or b""):
+        res.problems.append(f"{vol}：中心库 books/{vol}.yaml 里写了 groups:，cv {ref} 不许（归哪个组写在 config/book_defaults.yaml），"
+                            "执行机拉库后就会停")
+
+
 def effective(layers: list[tuple[str, dict]], key: str, overrides: dict | None = None):
     """顶层键的生效值与来源层（单子 book_overrides 最高）。"""
     v, src = None, ""
@@ -1032,6 +1043,7 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False)
         view = CentralView(cur, ws)
         layers, gws, notes = config_layers(view, vol)
         res.problems += [f"{vol}：{x}" for x in notes]
+        volume_groups_check(layers, tree, vol, res, ref)
         ov = dict(spec.get("book_overrides") or {})
         corpus_check(view, tree, vol, layers, ov, res, ref)
         if only_pins:          # 执行机准备段再核一遍（#32025：语料钉对不上 cv，跑了 20 分钟才在 glyph_match 前 CorpusDrift）：只核语料钉与退役键
