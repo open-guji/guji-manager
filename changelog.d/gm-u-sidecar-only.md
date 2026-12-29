@@ -1,0 +1,1 @@
+- PATCH（12-29，GM）：`guji db push/pull/sync --only` 放行字形库里的一个文件 `output/glyph_store/instance_u.jsonl`（字格永久编号旁车），推它不用带全部刻例图的完整副本；别的字形库路径照旧拒绝。空目录要先 `pull --only` 这个文件建起记录。
