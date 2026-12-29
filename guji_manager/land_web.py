@@ -1004,7 +1004,7 @@ def ruling_times(text_id: str, vol: str, us: set[int]) -> dict[int, tuple[str, s
 
 def hold_reverts(history: Path, rel: str, vol: str, items: list[tuple], u_of: dict, *, text_id: str,
                  vote_ts: dict | None = None, ai_ts: dict | None = None, same=None) -> tuple[list[tuple], list[tuple]]:
-    """收单落字前的“裁定之后书文又改过就不落”（CV0 待签，全唐文 028／045 被旧人裁改回，12-29）。
+    """收单落字前的“裁定之后书文又改过就不落”（CV0 12-29 签，全唐文 028／045 被旧人裁改回，12-29）。
 
     ``items``＝``plan_edits`` 的 apply（格号, 现字, 要落的字, 来源）。只查改已有字的格（现字空／□／〓 的照落）。
     裁定时刻：本轮票取投票时刻；否则取中心库这个 u 最新人裁（字要相同，不同＝有更晚的别字人裁，不落）；AI 格取 AI 裁定时刻。

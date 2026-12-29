@@ -2665,7 +2665,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
                 plan["later_edit"] = [(*x[:4], _why_h) for x in plan["apply"] if x not in _keep]
                 plan["apply"] = _keep
             if plan["later_edit"]:
-                notes.append(f"裁定后书文改过或查不清，{len(plan['later_edit'])} 格不落（要落请用户重新裁一次）："
+                notes.append(f"裁定后书文改过或查不清，{len(plan['later_edit'])} 格不落（累积清单见 ops/ruling_unlanded 每日出单；要落请用户重新裁一次）："
                              + "；".join(f"{x[0]} {x[1]}→{x[2]} {x[4]}" for x in plan["later_edit"][:6]))
         if a.dry_run:                              # 演练多报 AI 段：会落／留现字／同义异体／与整理本不同（只读；真跑不走这里）
             try:
