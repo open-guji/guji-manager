@@ -245,6 +245,9 @@ def cmd_prep(a) -> int:
 MAJ_2OF3_ALLOWED = False
 
 
+from . import wenyi_reason_check as _wrc  # noqa: E402
+
+
 def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn=None) -> tuple[list[dict], collections.Counter]:
     """三路输出 → wenyi_batch.finish 吃的 gate.json 行（GM2 12-22 口径）。`same`（才写 confirm 放行）须同时：三路同一个字、都 high、
     都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
@@ -276,10 +279,13 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn
         ctx_log = None
         if (strict or maj) and not authorized(c.get("group")):
             why = "字组不在多数票授权组（留待审）"
-        elif (strict or maj) and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
+        elif (strict or maj) and any(p <= frozenset(c.get("cand", "")) for p in IMAGE_ONLY_PAIRS):   # 候选补全成三字组后，里头含须看图的字对也不放
             why = "字对判同也不放（须看图，留待审）"
         elif (strict or maj) and is_jiazhu(c["cell"]):
             why = "夹注半格只判不放（读序未核）"
+        elif strict and (_ap := next((f"理由核：{_nm} 路{_p}" for _nm, _q in zip("ABC", t)
+                                      if (_p := _wrc.answer_quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"]))), None)):
+            why = _ap
         # 12-24 候选与对位闸（CV3／CV4，只拦不放）：参校字不在候选里且放行字≠参校 → ref_not_in_cand；放行字等于邻格整理本字 → neighbor_shift
         if not why and (strict or maj):
             lib1 = (_lib_top(c) or [None])[0] or c.get("machine")

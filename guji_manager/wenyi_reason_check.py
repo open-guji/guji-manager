@@ -193,3 +193,22 @@ def fanqie_problem(right: str) -> str | None:
     if re.match(r"^.{0,3}[反切]", _norm(right)[:4]):
         return "音注反切位置：混用字在反切里读不出，留待审"
     return None
+
+
+def answer_quote_problem(why: str, left: str, right: str, cand: str, ai: str) -> str | None:
+    """理由与答案自相矛盾（12-29 文意补判：4,750 格里两路都高把握却答不同字的 65 格，34 格是一路理由引「占曰」却答「日」）。
+    看理由里紧贴待判位置的两字（左邻＋字、字＋右邻）：引了别的候选字、却没引答的字＝答案抄错，不放。"""
+    if not ai or len(ai) != 1 or ai not in (cand or ""):
+        return None
+    qs = _QUOTE.findall(why or "")
+    text = _norm("".join(qs) if qs else (why or ""))
+    lf = _norm(left)[-1:]
+    rt = _norm(right)[:1]
+    def hit(ch: str) -> bool:
+        ch = _norm(ch)
+        return bool((lf and lf + ch in text) or (rt and ch + rt in text))
+    others = [o for o in dict.fromkeys(cand) if o != ai and _norm(o) != _norm(ai)]
+    bad = [o for o in others if hit(o)]
+    if bad and not hit(ai):
+        return f"理由引的是「{bad[0]}」，答的却是「{ai}」"
+    return None

@@ -189,6 +189,18 @@ def _auto_cand(c: dict, groups: list[str]) -> str:
     return ""
 
 
+def expand_to_group(cand: str, groups: list[str]) -> str:
+    """候选只给了登记三字组里的两个字（如 已巳、己已）时补全整组（12-29 文意补判：己已巳 1,019 格只给两字，文意要第三字时只能硬选或答無字）。
+    只补「恰好一个登记组包含全部候选、且组不超过 3 字」的情形；多组并集不展开（GM3 12-22 祇祗放揚：混组格要按本格字对判）。"""
+    cs = set(cand or "")
+    if len(cs) < 2:
+        return cand
+    hit = [g for g in groups if cs <= set(g) and len(set(g)) <= 3]
+    if len(hit) != 1:
+        return cand
+    return "".join(dict.fromkeys(hit[0] + cand))        # 按登记组的字序排，不让补进来的字总在末尾（位置线索）
+
+
 def _resolve_vol(bt: Path, v) -> str:
     """cells.json 的册号写 `8` 而书文本是 `08.char.json`（或反过来）：按 volkey 的口径找到真实文件名，找不到抛 SystemExit。
 
@@ -446,7 +458,7 @@ def prep(a) -> int:
         i = w["idx"]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
-        c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
+        c["cand"] = expand_to_group(_cell_cand(c, a.cand) or _auto_cand(c, groups), groups)
         if c["cand"]:                                   # 有近字组候选才补选项（组外格仍不判）
             c["cand"] = merge_extra_cand(c["cand"], c)
         if len(c["cand"]) < 2:
@@ -598,7 +610,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur"), c.get("machine")), same_pairs=_same_pairs, norm=_gate_norm(c.get("vol")), ws=_ws)
         if same and not hold:      # 12-28 GM3：两路理由的引文都要能在本格上下文里找到（只拦不放）
             for _nm, _q in (("A", x), ("B", y)):
-                _qp = _wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                _qp = (_wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                       or _wrc.answer_quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"]))
                 if _qp:
                     hold = f"理由核：{_nm} 路{_qp}"
                     break
