@@ -330,7 +330,7 @@ def release_probe(bv: BookView, a: str, b: str) -> dict:
         three, two = {}, {}
         for label, machine, ref in zip(RELEASE_CASES, (ch, other, ch, ch), (other, ch, ch, None)):
             row = {"cell": f"{bv.vol}:1:1:1", "u": 1, "book": bv.vol, "book_id": bv.id, "group": gid, "machine": machine, "ref": ref, "cand": a + b, "ctx": ctx,
-                   "ref_src": "chars" if ref else "empty", "trials": [{"char": ch, "conf": "high"}] * 3}
+                   "ref_src": "chars" if ref else "empty", "trials": [{"char": ch, "conf": "high", "model": m} for m in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6")]}
             ev = M.build_event(row, ch, {ch: 3}, batch="probe", seq=1, source_rev=None, release=True, norm=None, model="claude-opus-5-6")
             ev.payload.update(ref=ref or "", ref_src=row["ref_src"], book_id=bv.id)
             if gid is None:

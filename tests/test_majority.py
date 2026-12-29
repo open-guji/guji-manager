@@ -4,7 +4,7 @@ from guji_manager.feedback import majority as M
 
 
 def T(*cs):
-    return [{"char": c, "conf": "mid"} for c in cs]
+    return [{"char": c, "conf": "high"} for c in cs]
 
 
 def row(cell="28:5:7:6", u=1, trials=None, group="jys"):
@@ -74,7 +74,7 @@ def test_release_gate_majority_tier():
 
 def test_plan_applies_collocation_when_ctx_given():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "己"}] * 3
+    tr = [{"char": "己", "conf": "high"}] * 3
     rows = [{"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": tr, "ctx": {"left": "前文前文癸", "right": "后文后文"}},
             {"book": "28", "cell": "28:1:1:2", "u": 2, "group": "jys", "trials": tr, "ctx": {"left": "前文前文自", "right": "后文后文"}},
             {"book": "28", "cell": "28:1:1:3", "u": 3, "group": "jys", "trials": tr}]
@@ -84,7 +84,7 @@ def test_plan_applies_collocation_when_ctx_given():
 
 def test_plan_holds_existing_vision_reading_and_carve_pair():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "己"}] * 3
+    tr = [{"char": "己", "conf": "high"}] * 3
     base = {"book": "28", "group": "jys", "trials": tr, "cand": "己已", "machine": "已", "ref": "己"}
     rows = [{**base, "cell": "28:1:1:1", "u": 1}, {**base, "cell": "28:1:1:2", "u": 2}, {**base, "cell": "28:1:1:3", "u": 3}]
     reads = {"28:1:1:1": {"已"}, "28:1:1:2": {"己"}}                       # 1 号格已有看图读已，与文意己相反；2 号一致
@@ -96,7 +96,7 @@ def test_plan_holds_existing_vision_reading_and_carve_pair():
 
 def test_plan_carve_degrades_when_row_lacks_candidates():
     from guji_manager.feedback import majority as M
-    row = {"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": [{"char": "己"}] * 3}
+    row = {"book": "28", "cell": "28:1:1:1", "u": 1, "group": "jys", "trials": [{"char": "己", "conf": "high"}] * 3}
     ok, sk = M.plan([row], {}, vision_reads={}, carve_of=lambda v: {"己": {"已"}})
     assert ok == [] and "缺 cand" in sk[0][1]                                 # 核不了就不放
     ok, _ = M.plan([row], {}, vision_reads={}, carve_of=lambda v: {})        # 该字没有刻形伙伴：无需核
@@ -182,15 +182,15 @@ def test_variant_pairs_cover_ao_shen_and_event_carries_machine_ref():
 
 def test_plan_write_string_guard_candidates_and_big_group():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "榮"}] * 3
+    tr = [{"char": "榮", "conf": "high"}] * 3
     big = "榮末木本" + "甲乙丙丁"                                         # 字数>6 的大组
     gs = {"xjz": big, "jys": "己已巳"}
     base = {"book": "57", "group": "xjz", "trials": tr}
     rows = [{**base, "cell": "57:1:1:1", "u": 1, "cand": "末未", "machine": "末", "ref": "未"},    # 057 判末写榮：榮 不在本格候选
             {**base, "cell": "57:1:1:2", "u": 2, "cand": "榮末"},                                   # 榮在候选，放
             {**base, "cell": "57:1:1:3", "u": 3},                                                  # 大组缺字段 → 不放
-            {"book": "57", "group": "jys", "cell": "57:1:1:4", "u": 4, "trials": [{"char": "己"}] * 3},   # 小组缺字段 → 退回在组内，放
-            {"book": "57", "group": "jys", "cell": "57:1:1:5", "u": 5, "trials": [{"char": "己"}] * 3, "cand": "已巳"}]   # 小组有 cand 但 己 不在 → 不放
+            {"book": "57", "group": "jys", "cell": "57:1:1:4", "u": 4, "trials": [{"char": "己", "conf": "high"}] * 3},   # 小组缺字段 → 退回在组内，放
+            {"book": "57", "group": "jys", "cell": "57:1:1:5", "u": 5, "trials": [{"char": "己", "conf": "high"}] * 3, "cand": "已巳"}]   # 小组有 cand 但 己 不在 → 不放
     ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert sorted(r["u"] for r, _, _ in ok) == [2, 4]
     why = {r["u"]: w for r, w in sk}
@@ -200,12 +200,12 @@ def test_plan_write_string_guard_candidates_and_big_group():
 def test_plan_ignores_group_union_cand_when_cell_pair_known():
     """cand 长度>3＝整组并集（旧 prep 写法，祇祗放揚）：有 machine／ref 就只认本格字对，放行字不在其中不放。"""
     from guji_manager.feedback import majority as M
-    tr = [{"char": "揚"}] * 3
+    tr = [{"char": "揚", "conf": "high"}] * 3
     gs = {"xjz": "祇祗揚榮末未"}
     row = {"book": "93", "group": "xjz", "cell": "93:22:1:1", "u": 1, "trials": tr, "cand": "祇祗揚榮末未", "machine": "祇", "ref": "祗"}
     ok, sk = M.plan([row], {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert not ok and sk[0][1] == "放行字不在本格候选内"
-    ok, sk = M.plan([{**row, "u": 2, "cell": "93:22:1:2", "trials": [{"char": "祇"}] * 3}], {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
+    ok, sk = M.plan([{**row, "u": 2, "cell": "93:22:1:2", "trials": [{"char": "祇", "conf": "high"}] * 3}], {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert "放行字不在本格候选内" not in [w for _, w in sk]
 
 
@@ -219,11 +219,11 @@ def test_gate_rows_uses_cell_pair_for_big_cand():
 
 def test_plan_skips_image_only_pairs():
     from guji_manager.feedback import majority as M
-    tr = [{"char": "候"}] * 3
+    tr = [{"char": "候", "conf": "high"}] * 3
     gs = {"dt": "候𠉀", "jys": "己已巳"}
     rows = [{"book": "28", "group": "dt", "cell": "28:1:1:1", "u": 1, "trials": tr, "cand": "候𠉀"},          # 候𠉀 须看图
-            {"book": "28", "group": "dt", "cell": "28:1:1:2", "u": 2, "trials": [{"char": "候"}] * 3},        # 无字段但组内含该对：同样不放
-            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己"}] * 3, "cand": "己已"}]
+            {"book": "28", "group": "dt", "cell": "28:1:1:2", "u": 2, "trials": [{"char": "候", "conf": "high"}] * 3},        # 无字段但组内含该对：同样不放
+            {"book": "28", "group": "jys", "cell": "28:1:1:3", "u": 3, "trials": [{"char": "己", "conf": "high"}] * 3, "cand": "己已"}]
     ok, sk = M.plan(rows, {}, groups=gs, vision_reads={}, carve_of=lambda v: {})
     assert [r["u"] for r, _, _ in ok] == [3] and all("须看图" in w for _, w in sk)
     from guji_manager import near_wenyi as N
@@ -273,3 +273,46 @@ def test_two_one_not_writable():
     from guji_manager.feedback.majority import decide
     ch, _, why = decide([{"char": "夫"}, {"char": "夫"}, {"char": "失"}])
     assert ch is None and why
+
+
+# ---- 12-29：三条写入口同一条规则（全部高把握、没有两读都通／人名地名、至少两个不同模型） ----
+
+def _t(model="claude-opus-5-6", **k):
+    return {"char": "己", "conf": "high", "both": 0, "isname": 0, "model": model, **k}
+
+
+def test_plan_requires_all_high_and_no_both_or_name():
+    def why(*ts, **k):
+        ok, sk = M.plan([row(trials=list(ts))], {}, vision_reads={}, carve_of=lambda v: {}, **k)
+        return None if ok else sk[0][1]
+    assert "高把握" in why(_t(), _t(conf="mid"), _t())
+    assert "两读都通" in why(_t(), _t(both=1), _t())
+    assert "人名地名" in why(_t(), _t(isname=1), _t())
+    assert "高把握" not in (why(_t(), _t(conf="mid"), _t(), strict=False) or "")
+
+
+def test_models_problem():
+    assert "同一个模型" in M.models_problem([_t(), _t(), _t()])
+    assert "没写模型" in M.models_problem([_t(), _t(model=None), _t()])
+    assert M.models_problem([_t(), _t("claude-sonnet-5-6"), _t()]) is None
+
+
+def test_event_carries_route_model_and_passes_guard():
+    from guji_manager.release_write_guard import wenyi_evidence_problem as w
+    tr = [_t(), _t("claude-sonnet-5-6"), _t()]
+    p = M.build_event({**row(), "trials": tr}, "己", {"己": 3}, batch="b", seq=1, source_rev=None, release=True).payload
+    assert p["routes"][1]["model"] == "claude-sonnet-5-6" and p["model"] == "claude-opus-5-6,claude-sonnet-5-6" and p["basis_class"] == "文意"
+    assert w(p, "己") is None
+    assert "同一个模型" in w({**p, "routes": [_t()] * 3}, "己")
+    assert "把握" in w({**p, "routes": [_t(), _t("claude-sonnet-5-6", conf="mid"), _t()]}, "己")
+
+
+def test_unreleased_cells_get_notes(tmp_path):
+    import json
+    sk = [(row(u=1, trials=[_t(), _t(both=1), _t()]), "有一路判两读都通，退待审"), (row("28:5:7:8", 2, trials=[_t(), _t(char="已"), _t()]), "2/3 票有分歧"),
+          (row("28:5:7:9", 3), "已有人裁，不盖")]
+    assert M.write_unreleased_notes(sk, "b", tmp_path) == 2
+    a, b = [json.loads(x) for x in (tmp_path / "notes/28.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert a["u"] == 1 and b["u"] == 2
+    ta, tb = a["trace"][0], b["trace"][0]
+    assert ta["status"] == "pending" and ta["char"] == "己" and "两读都通" in ta["s"] and tb["status"] == "unsure" and tb["char"] == ""

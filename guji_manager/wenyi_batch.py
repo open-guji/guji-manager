@@ -671,15 +671,15 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
 def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
     by = collections.defaultdict(list)
     for g in rows:
-        x, y = g["a"], g["b"]
+        x, y, z = g["a"], g["b"], g.get("c") or g["b"]      # near-wenyi 有第三路，备注也要算上
         if g["same"]:
             st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
         else:
-            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
-            why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
-                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"]), (g.get("hold"), bool(g.get("hold")))) if f]
+            st = "pending" if (x["char"] == y["char"] == z["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
+            why = [t for t, f in (("两读皆通", x["both"] or y["both"] or z.get("both")), ("把握不够高", any(q["conf"] != "high" for q in (x, y, z))),
+                                  ("各次判断不一致", not x["char"] == y["char"] == z["char"]), ("疑为人名地名", x["isname"] or y["isname"] or z.get("isname")), (g.get("hold"), bool(g.get("hold")))) if f]
             s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
-            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）。"
+            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）" + (f"，第三次判「{z['char']}」（把握{CM[z['conf']]}）" if g.get("c") else "") + "。"
                    f"未放行原因：{'、'.join(why) or '无'}。留网站待审，人审时看上下文。")
         by[g["vol"]].append({"册": g["vol"], "u": g["u"], "格号": g["cell"], "AI判": x["char"] if st != "unsure" else "",
                              "置信": "high" if g["same"] else ("mid" if st == "pending" else "low"), "状态": st, "一句话": s, "详情": det,
@@ -688,12 +688,8 @@ def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
 
 
 def _load_write_notes():
-    import importlib.util
-    p = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "write_notes.py"
-    if not p.is_file():
-        raise SystemExit(f"✗ 找不到 {p}（wheel 安装没带 tools/；用检出安装）")
-    spec = importlib.util.spec_from_file_location("write_notes", p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return m
+    from .write_notes_tool import load_write_notes
+    return load_write_notes()
 
 
 def norm_for_write(workspace, vol: str, *, apply: bool):
