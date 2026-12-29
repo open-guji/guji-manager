@@ -29,9 +29,9 @@ def test_review_states_first():
     c = Cell(id="v:1:1:1", char="已", ref="己", doubts=["occluded"], recheck=True, note="机器改判「□」→「已」，推翻人裁，请核")
     assert _cls([c]) == [R.MACHINE_CHANGED]
     old = Cell(id="v:1:1:4", char="已", ref="己", recheck=True, note="机器改判「□」→「已」，无人裁，请核")
-    assert _cls([old]) == [R.RECHECK]      # 11-05 前老单的无人裁复审格不算 X03
+    assert _cls([old]) == [R.HARD_PAIR]    # X04 recheck 退场后按真实原因归类（己/已）
     c2 = Cell(id="v:1:1:2", char="甲", ref="甲", recheck=True, note="旧裁 山，新票 由")
-    assert _cls([c2]) == [R.RECHECK]
+    assert _cls([c2]) == [R.LIB_UNRECOGNIZED]  # X04 recheck 退场后按真实原因归类
     assert _cls([Cell(id="v:1:1:3", char="甲", ref="甲", doubts=["src_code_conflict"])]) == [R.RULING_CONFLICT]
 
 
