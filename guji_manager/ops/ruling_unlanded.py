@@ -38,6 +38,7 @@ from .book_lack import fetch_book
 SRC = "ruling_unlanded@v1"
 KNOWN = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "ai_hold" / "裁定未落已核.tsv"
 DEFERRED = KNOWN.with_name("裁定未落暂缓.tsv")
+UNSETTLED_PAGES = KNOWN.with_name("页方向未定.tsv")
 #: 用户本人亲手点的通道（CV0 12-29 复核）。别的（脚本代写、书线代记、老格式没记通道）只进清单不补落
 CLICK_CHANNELS = frozenset({"console", "artifact", "cluster_judge"})
 
@@ -285,6 +286,18 @@ def skip_table(wsdir: Path, vols) -> dict:
     return out
 
 
+def unsettled_pages(ws: str, path: Path = UNSETTLED_PAGES) -> set[tuple[int, int]]:
+    """书文与现行包哪边对还没定的页 → {(册, 页)}（控制台自动补落跳过，CV0 12-29）。"""
+    if not path.is_file():
+        return set()
+    out = set()
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        c = ln.split("\t")
+        if len(c) >= 3 and c[0] == ws and c[1].isdigit() and c[2].isdigit():
+            out.add((int(c[1]), int(c[2])))
+    return out
+
+
 def codepoints_of(ws: str, work: Path) -> dict:
     """本书 ``config/codepoints.yaml`` 的归一表（只读拉单文件）；这部书没有这份配置＝空表。"""
     import yaml
@@ -327,12 +340,13 @@ def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
             {**one("DEFERRED_CELLS", len(held)), "detail": {"branch": branch, "by_reason": dict(Counter(r["deferred"] for r in held))}}]
 
 
-def recent_ids(rows: list[dict], now: dt.datetime, *, min_age_minutes: int = 60) -> list[str]:
+def recent_ids(rows: list[dict], now: dt.datetime, *, min_age_minutes: int = 60, skip_pages: set[tuple[int, int]] = frozenset()) -> list[str]:
     """可以自动补落的决定 id：认定是本人亲裁（``origin`` 为空，没核过的不算）、在网站票以外的通道点的、超过一小时（留给书线自己落和撤改）。
-    ``gone``（没处落）和暂缓的不算。"""
+    ``gone``（没处落）、暂缓的、``skip_pages``（方向未定的页）里的不算。"""
     edge = (now - dt.timedelta(minutes=min_age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return [r["id"] for r in rows
-            if r["kind"] != "gone" and not r.get("deferred") and r.get("origin") == "" and r["level"] == "human"
+            if not (str(r.get("vol")).isdigit() and (int(r["vol"]), r.get("page")) in skip_pages)
+            and r["kind"] != "gone" and not r.get("deferred") and r.get("origin") == "" and r["level"] == "human"
             and r.get("channel") != "web_vote" and r["source"] != "web_vote" and r["ts"] <= edge and r["id"].startswith(("w_", "evt_"))]
 
 
@@ -363,7 +377,7 @@ def main(argv=None) -> int:
                                         "window": "all", "quality": "MISSING", "src": SRC}, ensure_ascii=False) + "\n")
             continue
         if a.recent_ids:
-            print("\n".join(recent_ids(rows, now)))
+            print("\n".join(recent_ids(rows, now, skip_pages=unsettled_pages(ws))))
             continue
         live = [r for r in rows if not r["deferred"]]
         print(f"{ws}：裁定未落 {len(live)} 格 {dict(Counter(r['kind'] for r in live))}，另暂缓 {len(rows) - len(live)} 格")

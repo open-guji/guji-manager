@@ -1,6 +1,6 @@
 import datetime as dt
 
-from guji_manager.ops.ruling_unlanded import compare, latest, origin_problem, recent_ids, records
+from guji_manager.ops.ruling_unlanded import compare, latest, origin_problem, recent_ids, records, unsettled_pages
 
 
 def _own(rows):
@@ -99,3 +99,14 @@ def test_retired_into_neighbour_checks_the_ruled_slot_too():
                    "u_retired": [{"u": 70, "into": 69}]}}
     assert compare(latest([{**_d("w_1", 70, "十", book="30"), "k": "30:2:7:10"}]), char, {}, set()) == []
     assert [r["u"] for r in compare(latest([{**_d("w_1", 70, "廿", book="30"), "k": "30:2:7:10"}]), char, {}, set())] == [70]
+
+
+def test_unsettled_pages_and_unverified_are_not_auto_landed(tmp_path):
+    now = dt.datetime(2026, 12, 29, 12, 0, tzinfo=dt.timezone.utc)
+    char = {"pages": [{"page": 161, "columns": [{"cells": [{"u": 1, "c": "甲"}]}]}, {"page": 162, "columns": [{"cells": [{"u": 2, "c": "甲"}]}]}]}
+    rows = _own(compare(latest([_d("w_1", 1, "乙"), _d("w_2", 2, "乙")]), {"1": char}, {}, set()))
+    assert [r["page"] for r in rows] == [161, 162]
+    table = tmp_path / "p.tsv"
+    table.write_text("# 表头\nws\t1\t161\t麻点页\n", encoding="utf-8")
+    assert recent_ids(rows, now, skip_pages=unsettled_pages("ws", table)) == ["w_2"]
+    assert recent_ids([{**r, "origin": "通道「cell_file」不是亲手点选"} for r in rows], now) == []
