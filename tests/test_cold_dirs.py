@@ -410,3 +410,20 @@ def test_prune_data_home_stops_once_back_above_floor(tmp_path, monkeypatch):
     R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3", "w4"), lambda n: 100.0 if n <= 3 else 3.0)
     assert R._prune_data_home(lambda m: None, keep_recent=8, protect=tmp_path / "w4") == 1
     assert sorted(p.name for p in data.iterdir()) == ["w2", "w3", "w4"]
+
+
+def test_replica_used_marker_size_cache_and_report(tmp_path, monkeypatch):
+    R, data = _replicas(tmp_path, monkeypatch, ("w1", "w2", "w3"), lambda n: 50.0)
+    (data / "w1" / "f").write_bytes(b"0" * 2000)
+    assert R._prune_data_home(lambda m: None, keep_recent=3, protect=tmp_path / "w1") == 0
+    assert (data / "w1" / R.REPLICA_USED).exists()                       # 本单那份记为刚用过
+    assert max(R._replicas())[1] == tmp_path / "w1"
+    first = R._replica_bytes(tmp_path / "w1", data / "w1")
+    (data / "w1" / "g").write_bytes(b"0" * 5000)
+    assert R._replica_bytes(tmp_path / "w1", data / "w1") == first       # 状态没变：用缓存
+    msg, d = R._replica_report()
+    assert "3 份" in msg and "下限" in msg and set(d["replicas"]["sizes_gb"]) == {"w1", "w2", "w3"}
+    empty = tmp_path / "data" / "w9"
+    empty.mkdir()
+    R._replica_touch(empty)
+    assert not list(empty.iterdir())                                      # 没有同步状态的空目录不写标记
