@@ -1,3 +1,4 @@
-# 关卡对包补核的批次（settle_sync.pack_backing_batches）：事件没自报 ref／machine 时只有这里的批次才补核。加一行要协调者／CV0 点头。
+# 关卡对包补核的批次（settle_sync.pack_backing_batches）：事件没自报 ref／machine 时只有这里的批次才补核。
+# 加一行要 CV0 签，而且要先逐格看过原图（CV0 12-28 来信 #164）：没看图的补依据批不得直接加。首批 140 格里有 30 格记录上只有整理本一路（机器首选是别的字），放行靠的是看图。
 # 批次	出处
 wyg-basis-supp-1229-b1	来信 #151（汉书，GM 12-28）
