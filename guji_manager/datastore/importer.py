@@ -38,12 +38,14 @@ R2_BODY_MIN = 1_000_000
 PIECE_BYTES = 1_200_000
 
 
+from . import close_gate as _close_gate
 from . import pending_u_gate as _pending_u
 from . import pending_cands_gate as _pending_cands
 from . import pending_shrink_gate as _pending_shrink
 from . import uid_push_gate as _uid_push
 from .uid_push_gate import UidPushUnmainRefused  # noqa: F401  （调用方从 importer 取）
 from .pending_u_gate import PendingUidRefused  # noqa: F401  （调用方从 importer 取）
+from .close_gate import CloseGateRefused  # noqa: F401
 
 
 class DeleteRefused(RuntimeError):
@@ -544,6 +546,8 @@ class ImportReport:
     voids: dict | None = None
     #: 这次新推的开着的待审条目里 u 不在身份账／格号与 u 错位的（``pending_u_gate``）；演练只报不拦
     pending_u: list | None = None
+    #: 过不了关单闸预检的关单行（``close_gate``）；档位 warn 时只提示照推
+    close_bad: list | None = None
     #: 这次新开的待审卡里没带候选字 cands/1 的（``pending_cands_gate``）；演练只报不拦
     pending_no_cands: list | None = None
     #: 这次推库里新增或改字的入库行没带裁定事件号的（``_label_without_ruling``）；只告警不拦
@@ -594,6 +598,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
         repush: list[str] = []
         no_ruling: list[str] = []
         pending_u: list[dict] = []
+        closing: list[dict] = []
         uid_unmain: list[dict] = []
         pending_nc: list[dict] = []
         pending_lost: list[dict] = []
@@ -635,6 +640,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                 elif tbl == "uid_ledger" and plan.inserts:
                     uid_unmain += _uid_push.check_push(sc.ws, by_tbl[tbl], {r.key for r in plan.inserts})
                 elif tbl == "pending_items" and (plan.inserts or plan.updates):
+                    closing += _close_gate.closing_rows(by_tbl[tbl], plan.inserts + plan.updates, {v[0] for v in existing.values()})
                     pending_u += _pending_u.check_push(cur, sc.ws, by_tbl[tbl],
                                                        {r.key for r in plan.inserts + plan.updates},
                                                        by_tbl.get("uid_ledger", []))
@@ -683,6 +689,14 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
             rep.uid_unmain = uid_unmain
             if not dry_run:
                 raise UidPushUnmainRefused(_uid_push.message(uid_unmain))
+        if closing:                      # 关单闸预检：在写第一批之前核整次推库（close_gate.py）
+            bad_close, close_mode = _close_gate.check(closing)
+            if bad_close:
+                rep.close_bad = bad_close
+                if close_mode == "enforce" and not dry_run:
+                    raise _close_gate.CloseGateRefused(_close_gate.message(bad_close))
+                import sys
+                print(f"警告：{_close_gate.message(bad_close)}\n（现在只提示，照推。）", file=sys.stderr)
         if pending_u:
             rep.pending_u = pending_u
             if not dry_run and not _pending_u.allowed():
@@ -775,7 +789,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
             for r in ups:
                 if body_in_r2(r):
                     bodies[sha256(r.raw.encode("utf-8"))] = r.raw
-            if _is_bulk(plan):
+            if _is_bulk(plan, tbl):
                 # 首次灌这张表：整批记一条变更、共用一个 rev（逐行记会让 changes 白占约 60 MB）
                 rev = revs.take(1)[0]
                 pieces = _pieces(ups)
@@ -901,7 +915,7 @@ def _parent_groups(plans) -> tuple[dict, dict]:
 def _per_file_groups(plans, consumed: dict | None = None) -> _PerFile | None:
     """把非首灌（不整批）的 upsert 按文件拆组：同一文件的数据行在前、它的文件登记行在后，能装进一段的同组提交。
     首灌整批（``_is_bulk``）的表照旧整表写；没有数据行改动、只有登记要改的文件，登记照旧放最后。"""
-    if any(_is_bulk(plan) for _, _, plan, _ in plans):
+    if any(_is_bulk(plan, tbl) for _, tbl, plan, _ in plans):
         return None                              # 首灌整批：照旧整表写、登记最后（顺序要跟外键走）
     plan_of, by_file = {}, {}
     data_tbls, file_tbls = set(), set()
@@ -1007,7 +1021,9 @@ FILE_TABLES = frozenset({"source_files", *BLOB_TABLES})
 BULK_MIN_ROWS = 1000
 
 
-def _is_bulk(plan: Plan) -> bool:
+def _is_bulk(plan: Plan, tbl: str = "") -> bool:
+    if tbl == "pending_items":          # 整批一条变更记录里看不出写了哪些行，中心库关单闸会看不见：待审条目一律逐行记
+        return False
     return (len(plan.inserts) >= BULK_MIN_ROWS and not plan.updates and not plan.deletes
             and not plan.moves and not plan.old_sha)
 

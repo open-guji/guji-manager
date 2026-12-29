@@ -17,3 +17,10 @@ def test_actor_sets_source_header(monkeypatch):
     monkeypatch.delenv("GUJI_SRC", raising=False)
     assert G._need_actor() == "GM2"
     assert os.environ["GUJI_SRC"] == "GM2/gate_gap"
+
+
+def test_ledger_pull_failure_falls_back(monkeypatch, tmp_path):
+    def boom(*a, **k):
+        raise G.subprocess.CalledProcessError(1, "db pull")
+    monkeypatch.setattr(G.subprocess, "run", boom)
+    assert G._ledger_dir("wsx", tmp_path) is None

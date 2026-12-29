@@ -6,6 +6,8 @@ import urllib.error, argparse, ast, collections, re, datetime as dt, glob, json,
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from guji_manager.human_follow import rehung_ok  # 与 ops/void_retire 共用
 from guji_manager.review.cands_human import book_spellings
+from guji_manager.ops.ruling_unlanded import deferred_of
+from guji_manager.decisions_client import human_origin_problem
 
 URL = "https://data.open-guji.com/v1/sql"
 WS_ALL = ["995ejelvk0", "96mid1ogzk", "988g3f0wsu", "988g89tszv", "988g25ri0x", "99k3i35yww",
@@ -93,7 +95,7 @@ TAGS = {
 #: 12-27 首跑 80 行只收进 75 行，殿本「书文已等于裁定 369」被「真漏候选 12」盖掉（GM4 自查）。
 REASON_CODE = {"册不在book-text": "VOL_NOT_IN_BT", "u不在书文(已并入/重编)": "U_NOT_IN_TEXT",
                "书文已等于裁定(只是未标消费)": "TEXT_EQUALS", "书文≠裁定(真漏候选)": "TEXT_DIFFERS",
-               "非confirm或无u": "NON_CONFIRM"}
+               "非confirm或无u": "NON_CONFIRM", "暂缓名单(有意不落)": "DEFERRED", "缺凭据的人级行": "NO_CREDENTIAL"}
 THR = {}  # tag → {warn, alarm, dir}；阈值不随行上报，--thresholds 单独输出阈值表
 
 
@@ -356,6 +358,38 @@ def _two_unrec(ws, vol, us):
     return {u for u, es in evs.items() if user_unrec_answers(es, is_owner) >= 2}
 
 
+def _registered_closes(ws, cards):
+    """账校准登记表机制 batch_close_ok（用户点名同意「这一批的单也关」）：关单行带的事件属于登记批、关单不早于批准时刻、
+    登记带单号清单的只认清单里的单 → 这张单算用户整批同意（事件本身没带依据码，12-29 汉书 550 张被记成没作答）。返回 item_id 集合。"""
+    if not cards:
+        return set()
+    from guji_manager.review.settle_sync import batch_close_only, batch_close_rows
+    regs = batch_close_rows(ws)
+    if not regs:
+        return set()
+    only = batch_close_only(ws)
+    ev = {}
+    for r in cards:
+        try:
+            raw = json.loads(r["raw"]) if isinstance(r.get("raw"), str) else (r.get("raw") or {})
+        except ValueError:
+            raw = {}
+        eid = str(raw.get("event") or "").replace("'", "")
+        if eid:
+            ev[r["item_id"]] = eid
+    batch, ids = {}, sorted(set(ev.values()))
+    for i in range(0, len(ids), 150):
+        part = ",".join("'" + x + "'" for x in ids[i:i + 150])
+        for r in q(f"select id, batch from text_decision where ws='{ws}' and id in ({part})"):
+            batch[r["id"]] = r["batch"]
+    ok = set()
+    for r in cards:
+        b = batch.get(ev.get(r["item_id"]))
+        if b in regs and pdt(r["at"]) >= pdt(regs[b]) and (only.get(b) is None or r["item_id"] in only[b]):
+            ok.add(r["item_id"])
+    return ok
+
+
 def closed_without_decision(hours=24, bt=None):
     """近 hours 小时被关掉（op=resolve）的待审卡里，按「书＋册＋u」查不到任何作答（review.answers：用户本人/编辑）的张数。
     对账误关（把没人答的卡当「已落」关掉）的探针。每册一个查询。
@@ -364,7 +398,7 @@ def closed_without_decision(hours=24, bt=None):
     from guji_manager.review.answers import answers_by_u
     since = (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for ws in WS_ALL:
-        rows = q(f"select item_id, u, vol, actor from pending_items where ws='{ws}' and op='resolve' and state='resolved' and at>='{since}' and u is not null")
+        rows = q(f"select item_id, u, vol, actor, at, raw from pending_items where ws='{ws}' and op='resolve' and state='resolved' and at>='{since}' and u is not null")
         per_vol = collections.defaultdict(dict)
         for r in rows:
             per_vol[r["vol"]][r["u"]] = r
@@ -373,6 +407,8 @@ def closed_without_decision(hours=24, bt=None):
             ans = answers_by_u(ws, vol, list(cs), _run_answers)
             nob = [u for u in cs if u not in ans]
             okc = _user_batch_consent(ws, vol, nob, bt) if nob else set()
+            reg = _registered_closes(ws, [cs[u] for u in nob if u not in okc])
+            okc = okc | {u for u in nob if cs[u]["item_id"] in reg}
             rest = [u for u in nob if u not in okc]
             two = _two_unrec(ws, vol, rest)
             bad += [cs[u] for u in rest if u not in two]
@@ -522,11 +558,29 @@ def bench_stale():
     emit("bench_types_stale_14d", old, n=old, total=len(known), warn=1, query="CV0 陈旧判定 _STALE≥1 的册×族数（契约第 4 节）")
 
 
+def _lacks_credential(r):
+    """人级行缺凭据（非本人账号、extra 里没有 human_ref／点选记录；只写「用户授权」不算）——判法同写入口的 ``human_origin_problem``。
+    本人显示名没凭据的（warn_name）仍当本人票。12-29：全唐文 35 条脚本升的人级行被当成「本人票没消费」。"""
+    try:
+        ex = json.loads(r["extra"]) if isinstance(r.get("extra"), str) else (r.get("extra") or {})
+    except ValueError:
+        ex = {}
+    bad = human_origin_problem({**r, "level": "human", "extra": ex})
+    return bool(bad) and bad[0] != "warn_name"
+
+
 def unlanded(since, bt):
     """已确认人裁 consumed≠1 的条数、真漏数（要 book-text 检出）与最老年龄。"""
     for ws in WS_ALL:
-        rows = q(f"select u, book, cell_key, value, ts, kind from text_decision where ws='{ws}' and ts>='{since}' and level='human' "
-                 "and confirmed=1 and (consumed is null or consumed=0)")
+        rows = q(f"select id, u, book, cell_key, value, ts, kind, submitted_by, source, note, confirmed_by, batch, extra from text_decision "
+                 f"where ws='{ws}' and ts>='{since}' and level='human' and confirmed=1 and (consumed is null or consumed=0)")
+        nocred = [r for r in rows if _lacks_credential(r)]
+        if nocred:          # 单列一类，不算进本人票没消费／真漏（协调者 12-29）
+            oldest_n = min(pdt(r["ts"]) for r in nocred)
+            emit("human_decision_unconsumed_by_reason", len(nocred),
+                 dim={"ws": ws, "reason": "缺凭据的人级行", "oldest_age_h": round((NOW - oldest_n).total_seconds() / 3600, 1)},
+                 n=len(nocred), total=len(rows), warn=None, query="level=human 但不是本人账号、没有消息号／点选记录的未消费行（不计入本人票）")
+            rows = [r for r in rows if r not in nocred]
         if not rows:
             continue
         oldest = min(pdt(r["ts"]) for r in rows)
@@ -535,6 +589,7 @@ def unlanded(since, bt):
         if not bt:
             continue
         cache, leak, nofile = {}, 0, 0
+        deferred = deferred_of(ws)          # 裁定未落暂缓.tsv：停收／停落／等字组定稿，有意不落，不算真漏（12-29 汉书 3 条误报）
         reason = collections.Counter()
         age = {}
         for r in rows:
@@ -557,6 +612,8 @@ def unlanded(since, bt):
                 why = "u不在书文(已并入/重编)"
             elif m[r["u"]] == r["value"]:
                 why = "书文已等于裁定(只是未标消费)"
+            elif (str(r["book"]), str(r["u"])) in deferred or (str(r["book"]).lstrip("0"), str(r["u"])) in deferred:
+                why = "暂缓名单(有意不落)"
             else:
                 leak += 1
                 why = "书文≠裁定(真漏候选)"

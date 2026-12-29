@@ -241,21 +241,54 @@ def test_decision_row_bad_target_skipped_not_whole_book(tmp_path, lenient, capsy
     assert LE.install() is True
     evs = list(EventLog(fb).iter_all(raw=True))
     assert [e.id for e in evs] == [_dec_row(1)["id"]]
-    assert "⚠⚠ 决定行 1 条格式不全" in capsys.readouterr().err
+    assert "⚠⚠ 决定行 1 条读不出" in capsys.readouterr().err
     rows = LE.load_report(lenient)
     assert len(rows) == 1 and rows[0]["id"] == "evt_H-web-vol03_000010" and "决定行还原事件失败" in rows[0]["why"]
     list(EventLog(fb).iter_all(raw=True))                          # 缓存命中，不再重复报
     assert len(LE.load_report(lenient)) == 1
 
 
-def test_decision_row_bad_over_limit_stops(tmp_path, lenient, monkeypatch):
-    """坏条数超过上限仍整本停，免得成片坏了没人知道。"""
+def test_many_bad_decision_rows_hold_their_cells_not_whole_book(tmp_path, lenient, monkeypatch):
+    """坏行再多也只扣它们指的格，同一本其余照读；跳过报告逐条在（CV0 来信 #236）。"""
     from guji_manager._cv import EventLog
     from guji_manager._cv import feedback_events_mod as fe
     from guji_manager.feedback import lenient_events as LE
     fe._DECISION_CACHE.clear()
-    monkeypatch.setenv(LE.DEC_MAX_ENV, "2")
-    fb = _dec_book(tmp_path, 3)
+    monkeypatch.setattr(LE, "_BAD", {})
+    fb = _dec_book(tmp_path, 25)
     assert LE.install() is True
-    with pytest.raises(RuntimeError, match="超过上限 2"):
+    assert [e.id for e in EventLog(fb).iter_all(raw=True)] == [_dec_row(1)["id"]]
+    assert len(LE.load_report(lenient)) == 25
+    want = {"1:1:1": ("曰", "票"), "1:1:10": ("曰", "票"), "1:1:34": ("曰", "票"), "1:1:99": ("曰", "票")}
+    notes: list = []
+    got, held = LE.hold_bad_cells("003", want, {}, notes)
+    assert sorted(got) == ["1:1:1", "1:1:99"] and held == {"1:1:10", "1:1:34"} and "扣住不落" in notes[0]
+
+
+def test_bad_row_holds_by_u_and_only_in_its_volume(monkeypatch):
+    from guji_manager.feedback import lenient_events as LE
+    ref = LE._bad_ref({"id": "e1", "batch": "B", "target": {"book": "16", "anchor": {"u": 7}}, "payload": {}})
+    monkeypatch.setattr(LE, "_BAD", {"e1": ref})
+    char = {"pages": [{"columns": [{"cells": [{"a": "2:3:4", "u": 7}, {"a": "2:3:5", "u": 8}]}]}]}
+    want = {"2:3:4": ("曰", "票"), "2:3:5": ("曰", "票")}
+    assert LE.hold_bad_cells("016", want, char, [])[1] == {"2:3:4"}
+    assert LE.hold_bad_cells("017", want, char, [])[1] == set()
+
+
+def test_bad_row_without_any_address_stops_book(tmp_path, lenient, monkeypatch):
+    """指不出是哪一格、扣不住：整本停。"""
+    from guji_manager._cv import EventLog
+    from guji_manager._cv import feedback_events_mod as fe
+    from guji_manager.feedback import lenient_events as LE
+    fe._DECISION_CACHE.clear()
+    monkeypatch.setattr(LE, "_BAD", {})
+    fb = tmp_path / "fbn"
+    pend = fb / "decisions" / "pending"
+    pend.mkdir(parents=True)
+    row = _dec_row(10, bad=True)
+    row["extra"]["_ev"]["target"] = {"step": "seed_admit", "unit": "cell"}
+    row["extra"].pop("u", None)
+    (pend / "H-web-vol03.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert LE.install() is True
+    with pytest.raises(RuntimeError, match="指不出是哪一格"):
         list(EventLog(fb).iter_all(raw=True))

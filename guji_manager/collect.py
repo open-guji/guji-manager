@@ -2228,6 +2228,14 @@ def collect_book(a, ws: Path, book: str) -> dict:
                 os.environ["GUJI_ALLOW_LOST_HUMAN"] = had
 
 
+def _vol_never_published(vdir: Path, ch) -> bool:
+    """这本书在书文仓里（有 index.json），但这一册一个文件都没有。书都找不到时返回 False（照旧挡住，别把取仓失败当未首发）。"""
+    if not (vdir / "index.json").is_file():
+        return False
+    n = str(ch).lstrip("0")
+    return not any(p.name.split(".", 1)[0].lstrip("0") == n for p in vdir.iterdir() if p.is_file())
+
+
 def _collect_book_guarded(a, ws: Path, book: str) -> dict:
     try:
         res = _collect_book(a, ws, book)
@@ -2284,7 +2292,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         print("  ⚠ --no-pull：按 u 落字核身份账用的是本机已有的 feedback/uid，可能不是最新（误拦或漏拦）；真落字前先 guji db pull", flush=True)
     fresh = a.fresh or book in (getattr(a, "_fresh_books", None) or ())
     R = Run(out / "state.json", fresh or a.dry_run, a.dry_run)
-    if R.done("verify") or (R.done("sync") and R.st.get("no_publish")):
+    # 还没首发的册收到 sync 就结束（没有 verify），也算收完：不轮换的话下一趟 draft／write／book-text 全跳过，
+    # 新票不落人裁却报 synced，首发后这册也不再落书文（CV0 来信 #234）
+    unpub_done = R.done("sync") and bool(R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"))
+    if R.done("verify") or (R.done("sync") and R.st.get("no_publish")) or unpub_done:
         # 上一趟收完之后用户又投了票，这是新的一趟。旧进度留底，从头做
         if not a.dry_run:
             os.replace(out / "state.json", out / f"state-{time.strftime('%Y%m%dT%H%M%S')}.json")
@@ -2345,6 +2356,15 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     wt = Path(a.worktree or (str(src) + "-collect")).resolve()
     child = bool(getattr(a, "child", False))       # 多册并行的子进程：父进程已取过 dev，各册各用一个 worktree／分支
     landed: dict[str, str] = {}
+    # 书文仓有这本书、但这一册从来没进过（还没首发）：没有书文可落，人裁已进账，首发时按账生成。照常往下推库。
+    # 原来当「挡住」返回，库就没推，缓存里留着没推的改动，之后每轮拉库也失败（朱楓林集第 2 册从 12-25 卡到 12-29）。
+    if not R.done("book-text") and not a.dry_run:
+        t = time.time()
+        _sp = (Path(book_text_dir(".", text_id)).as_posix().lstrip("./"),)
+        _worktree(src, wt, branch="collect-booktext" + (f"-{book}" if child else ""), sparse=_sp, fetch=not child)
+        if _vol_never_published(_bt_dir(wt, text_id) / "default", ch):
+            print(f"  book-text：第 {ch} 册还没首发，只记账、不落书文")
+            R.mark("book-text", {"landed": {}, "plan": {}, "unpublished": True}, t)
     if R.done("book-text") and not a.dry_run:
         R.skip("book-text")
         landed = R.st["done"]["book-text"]["info"].get("landed") or {}
@@ -2644,6 +2664,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             _tp_data = None
         want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
         want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
+        from .feedback.lenient_events import hold_bad_cells      # 决定行读不出的格：不放也不盖（CV0 来信 #236）
+        want, _bad_held = hold_bad_cells(ch, want, char, notes)
+        same_ids = {k: v for k, v in same_ids.items() if k not in _bad_held}
         plan = plan_edits(char, want, box, same, book=book)
         plan["later_edit"] = []
         if plan["apply"]:          # 裁定之后书文又改过的格不落（旧批每轮重放会把改对的字改回去；全唐文 028／045，12-29）
@@ -2788,6 +2811,10 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         R.mark("sync", None, t)
 
     # 7. 只发这一章，核线上单（多册时由 cmd_collect 最后一起发一次，见 publish_and_verify）
+    if R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"):
+        n_wait = int((R.st["done"].get("write", {}).get("info") or {}).get("ready") or 0)
+        print(f"  第 {ch} 册还没首发：本趟人裁 {n_wait} 条已记账，书文待首发时落；不触发网站发布")
+        return {"status": "synced", "rev": rev, "landed": 0, "unpublished": True, "wait_first_publish": n_wait}
     if a.no_publish:
         print("  --no-publish：不触发网站发布（每日 proofing-sync 兜底）")
         return {"status": "synced", "rev": rev, "landed": len(landed)}
