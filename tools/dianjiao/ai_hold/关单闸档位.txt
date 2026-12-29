@@ -1,0 +1,3 @@
+# 中心库关单闸的档位（只管 guji db push／sync 的推库预检；Worker 的档位在它自己的 wrangler.toml）。
+# warn＝只提示；enforce＝有一行不过整次不写。转 enforce 前各线要都换上带预检的版本。
+warn
