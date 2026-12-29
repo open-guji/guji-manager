@@ -9,7 +9,9 @@
 - ``differs``：书文是别的字
 - ``gone``：书文里没有这个 u（格退号了，裁定没了着落）
 人核过、确认不用落的（用户后来的批量改字盖掉了、形近组暂缓等）登进 ``tools/dianjiao/ai_hold/裁定未落已核.tsv``
-（ws<TAB>册<TAB>u<TAB>原因；u 按册编号），不再计数。没有 u 的裁定（只有格号）不查。
+（ws<TAB>册<TAB>u<TAB>原因；u 按册编号），不再计数。
+有已知原因、现在落不了、以后还要落的（整本停收、等形近字组定稿）登进 ``裁定未落暂缓.tsv``（同样四列，册、u 可写 ``*``）：
+另出 ``RULING.DEFERRED_CELLS`` 单列，不进报警数，也不自动补落；原因消了就删那一行。没有 u 的裁定（只有格号）不查。
 
 python -m guji_manager.ops.ruling_unlanded --ws 988g89tszv 988g25ri0x [--out 目录] [--jsonl 指标文件]
 python -m guji_manager.ops.ruling_unlanded --ws 988g89tszv --recent-ids --days 3   # 只打印近几天人裁、还没落的决定 id（给补落用）
@@ -32,6 +34,7 @@ from .book_lack import fetch_book
 
 SRC = "ruling_unlanded@v1"
 KNOWN = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "ai_hold" / "裁定未落已核.tsv"
+DEFERRED = KNOWN.with_name("裁定未落暂缓.tsv")
 #: 自动补落不碰网站票（票箱那条路有自己的撤票、否决逻辑）
 WEB_SOURCES = frozenset({"web_vote", "web_ballot"})
 
@@ -72,8 +75,9 @@ def canon(mapping: dict, ch: str) -> str:
     return ch
 
 
-def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], codepoints: dict, known: set[tuple[str, int]]) -> list[dict]:
-    """``chars``＝{册: char.json 或 None（没出过书文，不查）}。返回未落清单。"""
+def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], codepoints: dict, known: set[tuple[str, int]],
+            deferred: dict[tuple[str, str], str] | None = None) -> list[dict]:
+    """``chars``＝{册: char.json 或 None（没出过书文，不查）}。返回未落清单；``deferred`` 非空的行是已知原因暂缓的。"""
     out: list[dict] = []
     for vol in sorted({v for v, _ in picks}):
         ch = chars.get(vol)
@@ -100,7 +104,8 @@ def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], c
                 if got == want or cell.get("zi") == want or (got and canon(codepoints, got) == canon(codepoints, want)):
                     continue
                 kind = "blank" if got in ("", "□", "〓") else "differs"
-            out.append({"vol": vol, "u": u, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]),
+            why = next((deferred[k] for k in ((v, str(u)), (v, "*"), ("*", "*")) if k in deferred), "") if deferred else ""
+            out.append({"vol": vol, "u": u, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
                         "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
     return out
 
@@ -113,6 +118,17 @@ def known_us(ws: str, path: Path = KNOWN) -> set[tuple[str, int]]:
         c = ln.split("\t")
         if len(c) >= 3 and c[0] == ws and c[2].isdigit():
             out.add((c[1], int(c[2])))
+    return out
+
+
+def deferred_of(ws: str, path: Path = DEFERRED) -> dict[tuple[str, str], str]:
+    if not path.is_file():
+        return {}
+    out = {}
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        c = ln.split("\t")
+        if len(c) >= 4 and c[0] == ws:
+            out[(c[1], c[2])] = c[3]
     return out
 
 
@@ -133,11 +149,13 @@ def codepoints_of(ws: str, work: Path) -> dict:
 def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "", book_id: str = "") -> list[dict]:
     picks = latest(decisions(db, ws, since))
     chars = {vol: fetch_book(book_id or ws, vol, "char", branch) for vol in {v for v, _ in picks}}
-    return compare(picks, chars, codepoints_of(ws, work), known_us(ws))
+    return compare(picks, chars, codepoints_of(ws, work), known_us(ws), deferred_of(ws))
 
 
 def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
-    """看板指标：``BOOK.<ws>.ALL.RULING.UNLANDED_CELLS``（>0 就要处理）及分类。"""
+    """看板指标：``BOOK.<ws>.ALL.RULING.UNLANDED_CELLS``（>0 就要处理）及分类；暂缓的另出 ``DEFERRED_CELLS``，不算在前面。"""
+    held = [r for r in rows if r.get("deferred")]
+    rows = [r for r in rows if not r.get("deferred")]
     c = Counter(r["kind"] for r in rows)
 
     def one(name: str, value: int) -> dict:
@@ -146,14 +164,15 @@ def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
                 "detail": {"branch": branch, "by_source": dict(Counter(r["source"] or "(没记)" for r in rows)),
                            "vols": sorted({r["vol"] for r in rows})[:80]}}
     return [one("UNLANDED_CELLS", len(rows)), one("UNLANDED_BLANK_CELLS", c.get("blank", 0)),
-            one("UNLANDED_DIFFERS_CELLS", c.get("differs", 0)), one("UNLANDED_GONE_CELLS", c.get("gone", 0))]
+            one("UNLANDED_DIFFERS_CELLS", c.get("differs", 0)), one("UNLANDED_GONE_CELLS", c.get("gone", 0)),
+            {**one("DEFERRED_CELLS", len(held)), "detail": {"branch": branch, "by_reason": dict(Counter(r["deferred"] for r in held))}}]
 
 
 def recent_ids(rows: list[dict], now: dt.datetime, *, min_age_minutes: int = 60) -> list[str]:
     """可以自动补落的决定 id：本人人裁、不是网站票、点完超过一小时（留给书线自己落和撤改）。``gone`` 的没处落。"""
     edge = (now - dt.timedelta(minutes=min_age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return [r["id"] for r in rows
-            if r["kind"] != "gone" and r["level"] == "human" and r["source"] not in WEB_SOURCES and r["ts"] <= edge
+            if r["kind"] != "gone" and not r.get("deferred") and r["level"] == "human" and r["source"] not in WEB_SOURCES and r["ts"] <= edge
             and r["id"].startswith(("w_", "evt_"))]
 
 
@@ -186,11 +205,12 @@ def main(argv=None) -> int:
         if a.recent_ids:
             print("\n".join(recent_ids(rows, now)))
             continue
-        print(f"{ws}：裁定未落 {len(rows)} 格 {dict(Counter(r['kind'] for r in rows))}")
+        live = [r for r in rows if not r["deferred"]]
+        print(f"{ws}：裁定未落 {len(live)} 格 {dict(Counter(r['kind'] for r in live))}，另暂缓 {len(rows) - len(live)} 格")
         if a.out:
             out = Path(a.out)
             out.mkdir(parents=True, exist_ok=True)
-            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id")
+            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id", "deferred")
             with open(out / f"{ws}-unlanded.tsv", "w", encoding="utf-8") as f:
                 f.write("\t".join(cols) + "\n")
                 for r in sorted(rows, key=lambda r: (r["vol"], r["u"])):

@@ -25,7 +25,18 @@ def test_compare_kinds_and_exemptions():
     assert compare(picks, {"1": None}, {}, set()) == []                                            # 没出过书文不查
     recs = records("ws", rows, "t", "dev")
     assert [(r["tag"].rsplit(".", 1)[1], r["value"]) for r in recs] == [
-        ("UNLANDED_CELLS", 3), ("UNLANDED_BLANK_CELLS", 1), ("UNLANDED_DIFFERS_CELLS", 1), ("UNLANDED_GONE_CELLS", 1)]
+        ("UNLANDED_CELLS", 3), ("UNLANDED_BLANK_CELLS", 1), ("UNLANDED_DIFFERS_CELLS", 1), ("UNLANDED_GONE_CELLS", 1), ("DEFERRED_CELLS", 0)]
+
+
+def test_deferred_counted_apart_and_not_auto_landed():
+    now = dt.datetime(2026, 12, 29, 12, 0, tzinfo=dt.timezone.utc)
+    picks = latest([_d("w_1", 1, "蓨"), _d("w_3", 3, "她")])
+    rows = compare(picks, {"1": CHAR}, {}, set(), {("1", "1"): "等字组"})
+    assert [(r["u"], r["deferred"]) for r in rows] == [(1, "等字组"), (3, "")]
+    assert recent_ids(rows, now) == ["w_3"]
+    recs = {r["tag"].rsplit(".", 1)[1]: r for r in records("ws", rows, "t", "dev")}
+    assert recs["UNLANDED_CELLS"]["value"] == 1 and recs["DEFERRED_CELLS"]["detail"]["by_reason"] == {"等字组": 1}
+    assert [r["deferred"] for r in compare(picks, {"1": CHAR}, {}, set(), {("*", "*"): "停收"})] == ["停收", "停收"]
 
 
 def test_recent_ids_only_old_enough_owner_non_web():
