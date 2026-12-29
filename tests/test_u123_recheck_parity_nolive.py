@@ -460,3 +460,23 @@ def test_u3_stale_cell_addr_not_withdrawn_real_qtw_case(monkeypatch, tmp_path):
     assert s_after.items[truly_dead["id"]]["withdraw_reason"] == "no_live_cell"
     assert s_after.items[truly_dead["id"]]["pack_sha"] == "sha_qtw_067"
 
+
+
+def test_u1_preserve_pending_reason_forbids_recheck_without_prev_doc():
+    from guji_manager.review.pending_items import preserve_pending_reason
+
+    got = preserve_pending_reason({"pending_reason": "recheck", "note": "人工拿不准"}, prev_doc=None)
+    assert got["pending_reason"] == "unknown"
+    assert got["recheck"] is True
+    assert got["recheck_origin"] == "human_unsure"
+
+    got2 = preserve_pending_reason(
+        {"pending_reason": "recheck", "recheck": True},
+        prev_doc={"pending_reason": "hard_pair"},
+    )
+    assert got2["pending_reason"] == "hard_pair"
+    assert got2["recheck"] is True
+
+    # Non-recheck untouched
+    got3 = preserve_pending_reason({"pending_reason": "ref_gap"}, prev_doc=None)
+    assert got3 == {"pending_reason": "ref_gap"}
