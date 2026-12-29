@@ -1436,6 +1436,22 @@ def cell_is_selfrev(ws: str, c: dict) -> bool:
     return bool(c.get("level") == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"])))
 
 
+def cell_file_nod(ws: str, v: dict, vol, cur: str) -> dict | None:
+    """点名行的用户点头例外。点名行没有事件 id（``item`` 是 cell-册-u），按事件 id 查点头表永远查不到（CV0 12-28）。
+    改按册＋u＋AI 字＋书文现字对点头表，而且从严：那一行的出处要带用户原话消息号（cmsg_…），转引的卡号不算。"""
+    import re as _re
+    from .ai_hold import user_nod_rows
+    norm = lambda x: str(int(x)) if str(x).isdigit() else str(x)   # noqa: E731
+    for row in user_nod_rows(ws).values():
+        if norm(row["vol"]) != norm(vol) or str(row["u"]) != str(v.get("u")) or row["ch"] != v.get("char"):
+            continue
+        if row["cur"] != cur and not (row["cur"] == "□" and cur in ("", "□", "〓")):
+            continue
+        if _re.search(r"cmsg_[0-9A-Za-z]{10,}", str(row.get("src") or "")):
+            return row
+    return None
+
+
 def cell_file_basis_problem(ws: str, v: dict, cell: dict, changed: bool) -> str | None:
     """点名表 AI 行的依据核查。写了依据类别：按现行包读整理本字／机器首选核（与关卡、``basis-supplement`` 同一套 ``basis_class_backed``／``backing_verdict``），
     核过的值记在 ``v`` 上随事件写出。没写：要改书文（多半是填 □）就不落；只补事件（书文已是该字）照旧写，但这种事件关不了卡。
@@ -1445,8 +1461,7 @@ def cell_file_basis_problem(ws: str, v: dict, cell: dict, changed: bool) -> str 
     if not cls:
         if not changed or v.get("_selfrev"):
             return None
-        from .ai_hold import user_nod
-        if user_nod(ws, v.get("item"), v.get("vol"), v.get("u"), ch, cell.get("c") or ""):
+        if cell_file_nod(ws, v, v.get("vol"), cell.get("c") or ""):
             return None
         return "AI 点名填字没写「依据类别」（点名表加「依据类别」「依据说明」两列）"
     from .ai_hold import (backing_verdict, basis_class_backed, pack_candidate_scores, pack_machine_char,
@@ -1817,7 +1832,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 continue
             if (v.get("_cf_level") or v.get("_level")) == "ai" and v.get("char"):
                 from .ai_hold import ai_overwrite_hold, registry_basis_class, pack_ref_char, pack_machine_char, pack_unreadable, user_nod
-                _nod = (user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")
+                _nod = (cell_file_nod(ws, v, vol, cell.get("c") or "") if v.get("_cell_file") else None) or (user_nod(ws, v.get("item"), vol, v.get("u"), v["char"], cell.get("c") or "")
                         or (user_nod(ws, _pj_dict(v.get("pj")).get("supplement_of"), vol, v.get("u"), v["char"], cell.get("c") or "") if _pj_dict(v.get("pj")).get("supplement_of") else None))     # 补依据的新事件认老事件的点头例外     # 用户点头的逐格例外（卡 GUJI-878 评论；registry 用户点头放行格.tsv）
                 _pjd = _pj_dict(v.get("pj"))
                 _vn, _ak, _au = str(v.get("vol")), v.get("a"), v.get("u")
