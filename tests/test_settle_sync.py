@@ -997,3 +997,50 @@ def test_sync_holds_cell_in_human_batch_hold(monkeypatch, tmp_path):
         _real_basis(monkeypatch, text, held=held)
         res = S.sync_workspace(conn, "ws", tmp_path, apply=False)
         assert res["resolved"] == 0 and len(res["basis_held"]) == 1
+
+
+def _supp(chn="script", lv="ai", root="2026-12-29T02:12:21Z", **kw):
+    """补依据事件：by=basis-supplement/…（会被记成 voter），批名在复审放行名单里。"""
+    e = {**_ev("s", 9, "36:5:1:1", "2026-12-29T03:05:25Z"), "v": "confirm", "shape": "漢", "lv": lv, "chn": chn,
+         "batch": "hs-title-imgblind-1224~basis", "voter": "basis-supplement/x", "supp": "orig", **kw}
+    if root:
+        e["root_ts"] = root
+    return e
+
+
+def _rc():
+    return _it("r", 9, "5:1:1", vol="36", recheck=True, at="2026-12-27T00:00:00Z")
+
+
+def test_recheck_script_ai_supplement_is_not_a_web_ballot():
+    st = {}
+    assert S.plan([_rc()], [_supp()], stats=st, recheck_batch_ok=lambda b: True)[0]["event"]["id"] == "s"
+    assert not st.get("no_ballot_kept")
+
+
+@pytest.mark.parametrize("kw", [{"lv": "human"}, {"lv": "reader"}, {"chn": "web_vote"}, {"chn": "opinion"}, {"chn": "console"}, {"chn": None}, {"supp": None}])
+def test_recheck_voter_without_ballot_stays_open_unless_ai_supplement(kw):
+    st = {}
+    assert S.plan([_rc()], [_supp(**kw)], stats=st, recheck_batch_ok=lambda b: True) == []
+    assert st["no_ballot_kept"] == 1
+
+
+def test_recheck_supplement_uses_original_event_time():
+    ok = lambda b: True                                                            # noqa: E731
+    assert S.plan([_rc()], [_supp(root="2026-12-24T06:43:42Z")], recheck_batch_ok=ok) == []      # 老决定早于重挂：补记一次不算新裁定
+    st = {}
+    assert S.plan([_rc()], [_supp(root=None)], stats=st, recheck_batch_ok=ok) == [] and st["supp_root_kept"] == 1
+    assert S.plan([_rc()], [_supp()], recheck_batch_ok=lambda b: False) == []      # 放行批闸照旧
+
+
+def test_load_events_carries_channel_and_supplement_root_time():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE text_decision (ws, id, u, ts, batch, level, cell_key, unit, kind, value, submitted_by, confirmed_by, confirmed, extra)")
+    add = lambda i, ts, extra: c.execute("INSERT INTO text_decision VALUES ('w',?,9,?,'b','ai','36:5:1:1','cell','confirm','漢','x','auto',1,?)",   # noqa: E731
+                                         (i, ts, json.dumps(extra, ensure_ascii=False)))
+    base = {"basis": "user_rule", "basis_class": "用户定口径", "_ev": {"actor": "model", "p": {"v": "confirm", "shape": "漢", "level": "ai", "by": "basis-supplement/x", "channel": "script"}}}
+    add("orig", "2026-12-29T02:12:21Z", {**base, "_ev": {**base["_ev"], "p": {**base["_ev"]["p"], "by": "s", "channel": "cell_file"}}})
+    add("sup", "2026-12-29T03:05:25Z", {**base, "supplement_of": "orig"})
+    got = {e["id"]: e for e in S.load_events(c, "w", [9])}
+    assert got["sup"]["chn"] == "script" and got["sup"]["root_ts"] == "2026-12-29T02:12:21Z"
