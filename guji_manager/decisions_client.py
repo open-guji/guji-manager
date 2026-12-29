@@ -19,6 +19,7 @@ Sheldon 12-12：单字人裁（原 events 里 kind=confirm）搬进 Worker 的 `
 翻页：``list_page`` 回 ``(rows, next)``，``next`` 填进下次的 ``after``；``iter`` 帮你循环。
 """
 from __future__ import annotations
+from . import human_legacy
 from . import waive as _waive
 
 import json
@@ -173,6 +174,15 @@ def _click_events(ws: str, ref: str) -> list:
     return _CLICKS[(ws, ref)]
 
 
+def _rulings_at(ws: str, u: int, cell_key: str | None) -> list:
+    """中心库里这一格的人裁（含已确认的读者票）→ [(book, kind, value, ts)]，给历史行放过前核「后来有没有改过」。读不到抛错。"""
+    from .char_track import _http_query
+    rows = _http_query(
+        "SELECT book, kind, value, ts FROM text_decision WHERE ws = ? AND (u = ? OR (u IS NULL AND cell_key = ?)) "
+        "AND (level = 'human' OR (level = 'reader' AND confirmed = 1))", [ws, int(u), cell_key or ""])
+    return [tuple(r.get(k) for k in ("book", "kind", "value", "ts")) if isinstance(r, dict) else tuple(r) for r in rows]
+
+
 def _evt_verified(d: dict, ref: str) -> bool:
     """事件号（或批号）要在事件库里查得到**本人对同一格、同一个字**的点选：同 ws、同册、同 u（u 只在册内唯一），提交人是本人，且不是点名落字派生的行。
     查不到、缺 ws／册／u、事件没带册号、读库失败都不算。"""
@@ -215,6 +225,7 @@ def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[st
     """level=human 的写入出处核（ZM 1827／GM4 1831、1845／CV0 1854；全唐文 647 行 user-authorized/AGY 只在备注称「用户授权」就写成人裁）。
     凭据＝``extra.human_ref``（cmsg_ 消息号、GUJI- 票，或查得到本人点选的 evt_ 事件号／批号；可以是列表）或点选记录（_PICK_KEYS 里某键内容像样，见 _pick_val_ok：含授权类措辞的、prov 不是
     cg_／cmsg_／GUJI-、selection／artifact 不是链接或「集合:记录」的都不算）；**不从 note／batch 里捡；都只验格式／结构，不核真伪**。
+    历史行（12-28 前写进库的用户裁定）逐行登记在 ``config/human_origin_legacy.tsv``，全对上的放过（``human_legacy``）。
     谁算本人：owner_ids 名单里的会员号／匿名号（读者票、别的会员不算）直接过；库里显示名（sheldon 系，不分大小写）是调用方自填的，只当线索——
     有凭据过，没凭据**只告警、不硬拦**（专用令牌落地前：显示名下 console／网站点选等通道还没带凭据，近 7 天约 1,700 条；真正的身份判断在 Worker）。
     → ("block", 原因)：没凭据且（自称授权，或非本人账号过了转拦日 enforce_from）；("warn", 原因)：非本人没凭据的过渡期告警；
@@ -227,7 +238,7 @@ def human_origin_problem(d: dict, by: str | None = None, today=None) -> tuple[st
         return None
     ex = d.get("extra") if isinstance(d.get("extra"), dict) else {}
     ref = ex.get("human_ref")
-    if _human_ref_ok(ref, d) or _pick_record_ok(ex):
+    if _human_ref_ok(ref, d) or _pick_record_ok(ex) or human_legacy.registered(d, _rulings_at):
         return None
     rest = json.dumps({k: v for k, v in ex.items() if k != "_ev"}, ensure_ascii=False)
     claims = _AUTH.search(" ".join([who, str(d.get("source") or ""), str(d.get("confirmedBy") or d.get("confirmed_by") or ""), str(d.get("note") or ""), rest]))
