@@ -143,7 +143,8 @@ def cmd_advance(a) -> None:
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
-                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
+                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None),
+                    skip_char_suspect=bool(getattr(a, "skip_char_suspect", False)))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
@@ -165,6 +166,12 @@ def cmd_advance(a) -> None:
         for x in rep["notes"]:
             print(f"ⓘ {r['book']} 第 {rep['page']} 页并号：幸存号 u{x['u']} 的裁定「{x['ruling']}」≠ 新格字「{x['new_char']}」"
                   f"（{x['into']}，并进 {x['absorbed']}{('，级别 ' + x['level']) if x.get('level') else ''}）：只报不拦", file=sys.stderr)
+    if r.get("char_suspect"):
+        pgs = sorted(int(p) for p in r["char_suspect"])
+        print(f"⚠ {r['book']}：{len(pgs)} 页「号上的旧字」与「格上新认的字」对不上，没入账、其余页{'照算' if a.dry_run else '已入'}："
+              + "；".join(f"第 {p} 页 {r['char_suspect'][p][0]}/{r['char_suspect'][p][1]} 格（{'、'.join(r['char_suspect'][p][2][:2])}）" for p in pgs[:20])
+              + "。停下的页账里还是旧切分：换书文用 --only-pages 避开，查清后再单页入账", file=sys.stderr)
+        print(f"✗ 退出码 3：停下的页 {pgs}", file=sys.stderr)
     if r.get("shift_suspect"):
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
@@ -187,6 +194,8 @@ def cmd_advance(a) -> None:
     if h and h["gone"]:
         print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
               "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
+    if r.get("char_suspect") and not r.get("restore_blocked"):
+        sys.exit(3)
     if r.get("restore_blocked"):       # 有页没入账就不能报成功（CV0 12-28）；放最后，页号完整（执行机 runner 认它）
         print(f"✗ 退出码 3：其余页照办，还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}", file=sys.stderr)
         sys.exit(3)
@@ -1374,6 +1383,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
     q.add_argument("--skip-shift-suspect", action="store_true",
                    help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
+    q.add_argument("--skip-char-suspect", action="store_true",
+                   help="整页字对不上（疑似绑到邻格）的页不入账、逐页列出，其余页照常入账（缺省：有一页就整册不入）；退出码 3")
     q.add_argument("--strict-shift-pins", action="store_true",
                    help="严格模式（runner 的 uid advance 一律带）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
     q.add_argument("--shift-revs", metavar="auto|旧rev[:新rev]", help="平移直接从页表算：旧 rev 按各页账行时间自动对页表 rev 历史（auto），人填数字只核对、对不上就停；新缺省取最新正式版；只认单一 crop，缩放旋转报错")
