@@ -4145,6 +4145,12 @@ def do_book(wt: Path, ws: Path, book: str, text_id: str, export: Path, *, note: 
         if cord_:
             drop_cord_cells(cord_, {a for a, _ in dropped})
             cf_.write_text(dumps(cord_), encoding="utf-8", newline="\n")
+    from . import image_gate as _IG       # 页图上线闸：换进来的新页图网站必须有对得上的整页图（图没变的页不核、不联网）
+    _why_img = _IG.block(old_cord, _load(vdir / f"{ch}.cord.json"))
+    if _why_img:
+        _git(wt, "checkout", "-q", "--", ".")
+        _git(wt, "clean", "-fdq", "--", "Book")
+        return {"status": "blocked", "why": f"{book}：{_why_img}"}
     gate_note = "R1 未核（没给 --glyph-db）"
     if not glyph_db and merge:
         # R1 没核不算通过（GM2 12-28，协调者令）：换包（merge）没给 --glyph-db 就先试默认字形库，读不到＝停；要放行写 --waive r1_unchecked=<理由>
@@ -4627,11 +4633,18 @@ def cmd_book_text(a, books: list[str]) -> int:
                 res[b]["终包未盖账现行格"] = f"没查成：{type(_e4).__name__}: {_e4}"
             res[b]["blank_cards"] = _t
             res[b]["收尾"] = "完成" if _t["done"] else "未收尾（□ 卡没补齐或检查没做成）"
+            if a.push:      # 换了书文就接着按 u 重挂开着的卡并核中心库（CV0 来信 #187）；干跑不动卡
+                from . import card_remap as _CR
+                _rm = _CR.after_swap(ws, a.text_id, b, ch, _bt_dir(wt, a.text_id) / "default" / f"{ch}.char.json", pages=fill_pages)
+                res[b]["卡重挂"] = _rm
+                if not _rm["done"]:
+                    res[b]["收尾"] = ("未收尾（卡没重挂到位" + ("" if _t["done"] else "；□ 卡没补齐或检查没做成") + "）")
+                print(f"{b}\t卡重挂：{_rm['summary']}" + ("" if _rm["done"] else "\t⚠未收尾：跑 " + "；".join(_rm["cmds"])), file=sys.stderr)
             print(f"{b}\t□卡检查：{_t['summary']}" + ("" if _t["done"] else "\t⚠未收尾：跑 blank_cards 的 cmds 开卡后再复查到 0"), file=sys.stderr)
         print(f"{b}\t{r['status']}\t{r.get('why', '')}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False, indent=1))
-    if any(v.get("收尾", "完成") != "完成" for v in res.values()):      # □ 卡没补齐／检查没做成：报错退出，不静默成功（GM2 12-28）
-        print("✗ 换包后还有 □ 没有开着的卡（或检查没做成），退出码 3：先按各册 blank_cards 的 cmds／ops.open_blank_cards 补开，再复查到 0", file=sys.stderr)
+    if any(v.get("收尾", "完成") != "完成" for v in res.values()):      # □ 卡没补齐／卡没重挂／检查没做成：报错退出，不静默成功（GM2 12-28）
+        print("✗ 书文已换，但收尾没完成，退出码 3：按各册「收尾」写的原因办（□ 卡看 blank_cards 的 cmds／ops.open_blank_cards，卡重挂看「卡重挂」的 cmds），办完复查", file=sys.stderr)
         return 3
     return 0 if all(v["status"] in ("pushed", "committed", "pr-needed", "pr-opened") for v in res.values()) else 2
 

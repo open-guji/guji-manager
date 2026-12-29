@@ -272,6 +272,7 @@ RECHECK_ORIGIN_TAXONOMY = (
     "legacy_bad_human_tag",
     "anon_vote_conflict",
     "codepoint_norm",
+    "first_blank",      # 首发留□／补开的卡，没人答过（GM 12-29）；不在放行名单里
 )
 RECHECK_ORIGIN_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 
@@ -647,29 +648,56 @@ def _gone_shell(x: dict, cell_of_u) -> bool:
             and x.get("u") is not None and cell_of_u(x["u"]) is None)
 
 
-def plan_remap(store: ItemStore, cell_of_u) -> dict:
-    """按字格身份账反查：开着／撤下的带 u 条目，现行账里这个 u 已挂在别的格 → 要挪。
+#: 待审卡重挂的写开关。CV0 签字前一律关着：只许干跑，不写卡（来信 #194）。不设环境变量口子；签了之后改这里另发一次提交。
+REMAP_WRITE = False
+REMAP_OFF_MSG = "待审卡重挂还没过 CV0 签，只能干跑，一张卡都不写（来信 #194）"
 
-    ``cell_of_u(u) -> 格号(不带册前缀) | None``（None＝u 已作废／账里没有）。
-    返回 {"move": [(条目, 新格)], "same": n, "no_u": [条目], "retired": [条目], "conflict": [(条目, 新格, 占位条目)]}。
+
+def remap_direction(card: str, led: str | None, book: str | None) -> str:
+    """一张待审卡挪不挪，账和书文两头都看（CV0／GM 12-29：账走在书文前头的页按账挪、账落后的页按书文挪，都会挪到别的字上）。
+
+    ``card`` 卡的格号；``led``／``book`` 是账、书文里这个 u 的现格号（None＝那头没有）。返回：
+    ``move`` 账和书文一致、卡停在旧格 → 挪；``same`` 卡已在账书一致的格上，或卡跟着书文（网页现在是对的）→ 不动；
+    ``lag`` 卡跟着账、书文还落后 → 不动，等换书文；``gone`` 账和书文都没有这个 u；``unknown`` 判不出（停）。
+    """
+    if led is not None and led == book:
+        return "same" if card == led else "move"
+    if book is not None and card == book:
+        return "same"
+    if led is not None and card == led:
+        return "lag"
+    if led is None and book is None:
+        return "gone"
+    return "unknown"
+
+
+def plan_remap(store: ItemStore, cell_of_u, book_of_u) -> dict:
+    """开着／撤下的带 u 条目按 u 找新格：只有账和书文一致、卡在旧格时才挪（``remap_direction``）。
+
+    ``cell_of_u(u)``（账）／``book_of_u(u)``（书文）-> 格号(不带册前缀) | None。
+    返回 {"move": [(条目, 新格)], "same": n, "no_u": [条目], "retired": [条目], "conflict": [(条目, 新格, 占位条目)],
+    "done": [...], "lag": [(条目, 账格, 书文格)], "unknown": [(条目, 账格, 书文格)]}。``unknown`` 非空时调用方一张都不写。
     resolved／closed 不动（人裁按 u 认，不靠条目的格号）。按「格已不存在」非裁定关掉、且它的 u 在账里确已没有现行格的旧卡不占位
     （它不代表任何裁定，也没有格了；来信 #158／#159）。"""
-    out: dict = {"move": [], "same": 0, "no_u": [], "retired": [], "conflict": [], "done": []}
+    out: dict = {"move": [], "same": 0, "no_u": [], "retired": [], "conflict": [], "done": [], "lag": [], "unknown": []}
     moving = {}
     for r in store.by_state("open", "withdrawn"):
         u = r.get("u")
         if u is None:
             out["no_u"].append(r)
             continue
-        new = cell_of_u(u)
-        if new is None:
-            out["retired"].append(r)
-            continue
-        new = norm_cell(new)
-        if new == r["cell"]:
+        led, book = cell_of_u(u), book_of_u(u)
+        led = None if led is None else norm_cell(led)
+        book = None if book is None else norm_cell(book)
+        d = remap_direction(r["cell"], led, book)
+        if d == "same":
             out["same"] += 1
+        elif d == "move":
+            moving[r["id"]] = (r, led)
+        elif d == "gone":
+            out["retired"].append(r)
         else:
-            moving[r["id"]] = (r, new)
+            out[d].append((r, led, book))
     for r, new in moving.values():
         holders = [x for x in store.items.values() if x["cell"] == new and x["state"] in ("open", "withdrawn", "resolved")
                    and x["id"] != r["id"] and x["id"] not in moving and not _gone_shell(x, cell_of_u)]

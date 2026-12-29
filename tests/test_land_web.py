@@ -1300,3 +1300,69 @@ def test_cell_file_human_rows_carry_click_event_ref_from_prov():
     rows = L.cell_event_rows([{**base, "prov": "evt_R-kx-requery-1224"}, {**base, "u": 4, "prov": "对照页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
     assert rows[0]["payload"]["human_ref"] == "evt_R-kx-requery-1224"
     assert "artifact" not in rows[1]["payload"]
+
+
+def test_event_votes_takes_reading_for_mixed_group(monkeypatch):
+    """混用字组（己已巳）：刻形记「巳」、文意记「已」，补落要落「已」，不能按刻形改回去（12-29）。"""
+    rows = [{"id": "e1", "book": "01", "u": 5, "ts": "2026-12-03T04:17:10Z", "shape": "巳", "k": "01:8:2:12", "pj": '{"reading": "已"}'},
+            {"id": "e2", "book": "01", "u": 6, "ts": "2026-12-03T04:17:10Z", "shape": "卽", "k": "01:8:2:13", "pj": '{"reading": "即"}'}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    assert [v["char"] for v in L.event_votes(None, "ws", ["b"])] == ["已", "卽"]      # 非混用字组的 reading 不取
+
+
+def test_later_edit_stops_console_land(tmp_path):
+    """控制台补落：裁定后这格改过（提交标题像换包也算）就不翻回；历史取不到也停（CV0 12-29）。"""
+    import json, os, subprocess
+
+    def run(*a, cwd, env=None):
+        subprocess.run(a, cwd=cwd, check=True, capture_output=True, env=env)
+    o = tmp_path / "o"
+    o.mkdir()
+    run("git", "init", "-q", "-b", "dev", cwd=o)
+    run("git", "config", "user.email", "a@b", cwd=o)
+    run("git", "config", "user.name", "n", cwd=o)
+    for c70, c71, msg, d in (("盱", "甲", "init", "2026-12-01T00:00:00Z"), ("十", "甲", "swap 换包", "2026-12-10T00:00:00Z")):
+        (o / "30.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [{"u": 70, "c": c70}, {"u": 71, "c": c71}]}]}]}), encoding="utf-8")
+        run("git", "add", "-A", cwd=o)
+        run("git", "commit", "-qm", msg, cwd=o, env=dict(os.environ, GIT_COMMITTER_DATE=d, GIT_AUTHOR_DATE=d))
+    c = tmp_path / "c"
+    run("git", "clone", "-q", "--depth", "1", "file://" + str(o), str(c), cwd=tmp_path)
+    assert "盱→十" in L.later_edit(c, "30.char.json", 70, "2026-12-05T00:00:00Z")
+    assert L.later_edit(c, "30.char.json", 71, "2026-12-05T00:00:00Z") == ""          # 同一次提交里没动到的格
+    assert L.later_edit(tmp_path / "nowhere", "30.char.json", 70, "2026-12-05T00:00:00Z")    # 取不到历史 → 不落
+
+
+def test_old_ruling_does_not_revert_later_manual_fix(tmp_path, monkeypatch):
+    """裁定之后人工改对的字，旧裁定不许改回；裁定更晚的照落；``fix(…)`` 标题里提到收单也算手改（全唐文 028／045，12-29）。"""
+    import json, os, subprocess
+
+    def run(*a, cwd, env=None):
+        subprocess.run(a, cwd=cwd, check=True, capture_output=True, env=env)
+    o = tmp_path / "o"
+    o.mkdir()
+    run("git", "init", "-q", "-b", "dev", cwd=o)
+    run("git", "config", "user.email", "a@b", cwd=o)
+    run("git", "config", "user.name", "n", cwd=o)
+    steps = (("剌", "甲", "init", "2026-12-01T00:00:00Z"), ("剌", "乙", "022：收单 items 人裁定字 1 格直接落文本", "2026-12-05T00:00:00Z"),
+             ("刺", "乙", "fix(全唐文): 止住收单/land-web 回滚", "2026-12-10T00:00:00Z"))
+    for c70, c71, msg, d in steps:
+        (o / "22.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [{"u": 70, "c": c70}, {"u": 71, "c": c71}]}]}]}), encoding="utf-8")
+        run("git", "add", "-A", cwd=o)
+        run("git", "commit", "-qm", msg, cwd=o, env=dict(os.environ, GIT_COMMITTER_DATE=d, GIT_AUTHOR_DATE=d))
+    c = tmp_path / "c"
+    run("git", "clone", "-q", str(o), str(c), cwd=tmp_path)
+    items = [("1:1:1", "刺", "剌", "H-old"), ("1:1:2", "乙", "丙", "H-old"), ("1:1:3", "", "丁", "H-old")]
+    u_of = {"1:1:1": 70, "1:1:2": 71, "1:1:3": 72}
+    monkeypatch.setattr(L, "ruling_times", lambda *a: {70: ("2026-12-02T00:00:00Z", "剌"), 71: ("2026-12-02T00:00:00Z", "丙")})
+    ok, held = L.hold_reverts(c, "22.char.json", "022", items, u_of, text_id="t")
+    assert [x[0] for x in ok] == ["1:1:2", "1:1:3"] and [x[0] for x in held] == ["1:1:1"]       # 自动提交改过的、空格子照落
+    assert "手改过" in held[0][4]
+    monkeypatch.setattr(L, "ruling_times", lambda *a: {70: ("2026-12-11T00:00:00Z", "剌")})       # 用户在手改之后又裁了一次
+    assert L.hold_reverts(c, "22.char.json", "022", items[:1], u_of, text_id="t")[1] == []
+    ok, held = L.hold_reverts(c, "22.char.json", "022", items[:1], u_of, text_id="t", vote_ts={"1:1:1": "2026-12-12T00:00:00Z"})
+    assert held == []
+    def boom(*a):
+        raise RuntimeError("库读不到")
+    monkeypatch.setattr(L, "ruling_times", boom)
+    ok, held = L.hold_reverts(c, "22.char.json", "022", items, u_of, text_id="t")
+    assert [x[0] for x in ok] == ["1:1:3"] and len(held) == 2                                      # 查不成：改已有字的都不落

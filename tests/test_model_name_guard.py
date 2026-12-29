@@ -59,6 +59,8 @@ def test_majority_event_basis_class_matches_guard():
     row = {"u": 5, "cell": "04:1:1:1", "book": "04", "group": "jys", "ctx": {"left": "甲乙丙丁", "right": "戊己庚辛"}}
     tr_mid = [{"char": "己", "conf": "mid"}, {"char": "己", "conf": "high"}, {"char": "己", "conf": "high"}]
     ev = build_event(row, "己", {"己": 3}, batch="b", seq=1, source_rev=None, release=True, trials=tr_mid, model="claude-sonnet-5-5")
+    assert "basis_class" not in (getattr(ev, "p", None) or getattr(ev, "payload", None))      # 12-29：含中把握不算
+    ev = build_event(row, "己", {"己": 3}, batch="b", seq=3, source_rev=None, release=True, trials=[{"char": "己", "conf": "high"}] * 3, model="claude-sonnet-5-5")
     assert (getattr(ev, "p", None) or getattr(ev, "payload", None)).get("basis_class") == "文意"
     tr_low = [{"char": "己", "conf": "low"}] * 3
     ev = build_event(row, "己", {"己": 3}, batch="b", seq=2, source_rev=None, release=True, trials=tr_low, model="claude-sonnet-5-5")

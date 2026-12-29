@@ -255,7 +255,7 @@ def test_not_judged_pairs_shared_by_majority_and_near_wenyi():
     from guji_manager import near_wenyi as N
     M = _M()
     assert N.NOT_JUDGED_PAIRS is M.NOT_JUDGED_PAIRS and frozenset("未末") in M.NOT_JUDGED_PAIRS
-    ok, sk = M.plan([{"book": "28", "group": "wm", "cell": "28:1:1:1", "u": 1, "trials": [{"char": "末"}] * 3, "cand": "末未"}],
+    ok, sk = M.plan([{"book": "28", "group": "wm", "cell": "28:1:1:1", "u": 1, "trials": [{"char": "末", "conf": "high"}] * 3, "cand": "末未"}],
                     {}, groups={"wm": "未末"}, vision_reads={}, carve_of=lambda v: {})
     assert not ok and "不判的字对" in sk[0][1]
 
@@ -294,7 +294,7 @@ def test_majority_event_without_context_refused_and_with_context_passes():
     ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)
     assert "上下文" in (check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) or "")
     row["ctx"] = {"left": "暴者言", "right": "困久得申"}
-    tr = [{"char": "已", "conf": "high"}] * 3
+    tr = [{"char": "已", "conf": "high", "model": m} for m in ("claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-5")]
     ev = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True, trials=tr, model="claude-sonnet-5-5")
     assert check_event(ev, norm=CharNorm({}), exempt=NO_EXEMPT) is None
     ev0 = M.build_event(row, "已", {"已": 3}, batch="b", seq=1, source_rev=None, release=True)      # 没带模型和各路：不认标签

@@ -139,7 +139,7 @@ def test_routes_disagree_not_released_here(routes):
 from guji_manager.release_write_guard import wenyi_evidence_problem as _wep
 
 _W2 = {"basis": "wenyi_2lu", "model": "claude-sonnet-5-5", "routes": [{"char": "矢", "conf": "high", "model": "claude-sonnet-5-5"}, {"char": "矢", "conf": "high", "model": "claude-opus-5-6"}]}
-_WM = {"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "mid"}] * 3}
+_WM = {"basis": "wenyi_majority", "model": "claude-sonnet-5-5", "votes": {"矢": 3}, "routes": [{"char": "矢", "conf": "high", "model": m} for m in ("claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-5")]}
 
 
 def test_wenyi_evidence_ok():
@@ -156,6 +156,8 @@ def test_wenyi_evidence_ok():
     ({**_WM, "routes": _WM["routes"][:2]}, "不足 3"),
     ({**_WM, "votes": {"矢": 2, "失": 1}}, "多数票"),
     ({**_WM, "routes": [{"char": "矢", "conf": "low"}] * 3}, "不一致"),
+    ({**_WM, "routes": [{**r, "conf": "mid"} for r in _WM["routes"]]}, "不一致"),       # 12-29：多数票也要全部高把握
+    ({**_WM, "routes": [{"char": "矢", "conf": "high"}] * 3}, "同一个模型"),             # 12-29：只写顶层 model＝三路同一个模型
     ({"basis": "wenyi_mixed", "wenyi": {"char": "矢", "conf": "high"}}, "model"),
 ])
 def test_wenyi_evidence_blocks(p, word):

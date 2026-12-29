@@ -245,6 +245,9 @@ def cmd_prep(a) -> int:
 MAJ_2OF3_ALLOWED = False
 
 
+from . import wenyi_reason_check as _wrc  # noqa: E402
+
+
 def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn=None) -> tuple[list[dict], collections.Counter]:
     """三路输出 → wenyi_batch.finish 吃的 gate.json 行（GM2 12-22 口径）。`same`（才写 confirm 放行）须同时：三路同一个字、都 high、
     都不是两读皆通／人名、字在该格候选内、该格字组在多数票授权组内。其余格不写 confirm，只写 ai_notes、留网站待审。idx＝ctx 下标。"""
@@ -276,10 +279,13 @@ def gate_rows(ctx: list[dict], outs: dict[str, list[dict]], authorized, ruled_fn
         ctx_log = None
         if (strict or maj) and not authorized(c.get("group")):
             why = "字组不在多数票授权组（留待审）"
-        elif (strict or maj) and frozenset(c.get("cand", "")) in IMAGE_ONLY_PAIRS:
+        elif (strict or maj) and any(p <= frozenset(c.get("cand", "")) for p in IMAGE_ONLY_PAIRS):   # 候选补全成三字组后，里头含须看图的字对也不放
             why = "字对判同也不放（须看图，留待审）"
         elif (strict or maj) and is_jiazhu(c["cell"]):
             why = "夹注半格只判不放（读序未核）"
+        elif strict and (_ap := next((f"理由核：{_nm} 路{_p}" for _nm, _q in zip("ABC", t)
+                                      if (_p := _wrc.answer_quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"]))), None)):
+            why = _ap
         # 12-24 候选与对位闸（CV3／CV4，只拦不放）：参校字不在候选里且放行字≠参校 → ref_not_in_cand；放行字等于邻格整理本字 → neighbor_shift
         if not why and (strict or maj):
             lib1 = (_lib_top(c) or [None])[0] or c.get("machine")
@@ -345,7 +351,7 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
     """strict 档（same）与多数票档（maj）落放行前的两道拦，判法同 `feedback.majority.hold_reason`（多数票档在 `majority.plan` 里也会再拦一次）：
     ①这格已有看图读法与要放的字不同 → 不放；②要放的字与该格另一候选／机器首选／整理本字是按刻形记的字对 → 不放。
     只把 same／maj 压成 False，原因记在 `hold`（备注读它）。"""
-    from .feedback.majority import hold_reason, registry_variant_pairs
+    from .feedback.majority import hold_reason, registry_variant_pairs, carved_char, carve_correct_on
     variants = registry_variant_pairs()
     from .collect import context_pairs
     pure_of: dict = {}
@@ -355,8 +361,16 @@ def vision_carve_hold(rows: list[dict], reads: dict[str, set[str]], carve_of) ->
             continue
         ch = r.get("major") if r.get("maj") else r["ai"]
         others = set(r.get("cand") or "") | {r.get("machine"), r.get("ref")}
+        _cv = (carved_char(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), lib1=r.get("lib1"))
+               if carve_correct_on(r.get("book_id")) else None)
+        if _cv:
+            r["carved"], r["carved_src"] = _cv              # 异义字对按文意改正、原刻字记校记（用户 12-29）
+            stat["按文意改正、记原刻字"] += 1
         why = hold_reason(r["cell"], r["vol"], ch, others, reads, carve_of, variants, machine=r.get("machine"), ref=r.get("ref"),
-                          pure=pure_of.setdefault(r["vol"], context_pairs(None)))
+                          pure=pure_of.setdefault(r["vol"], context_pairs(None)), carved=_cv[0] if _cv else None)
+        if why and _cv:
+            r.pop("carved", None); r.pop("carved_src", None)
+            stat["按文意改正、记原刻字"] -= 1
         if why:
             stat["机器首选与整理本一致而文意相反，不放" if "机器首选与整理本一致" in why else "已有看图读法与文意相反，不放" if why.startswith("已有看图") else ("异体形不同须看图，不放" if "互为异体" in why else "刻形字对，不放")] += 1
             r["same"] = r["maj"] = False
@@ -454,6 +468,14 @@ def check_sample(d: Path, gp: Path, pool_n: int) -> str | None:
 from . import ai_hold as _ai_hold
 
 
+def route_models_of(a) -> list[str | None]:
+    """A、B、C 三路各自的模型。``--route-models a,b,c`` 优先；只给 ``--model`` 就当三路都是它（会被「至少两个不同模型」拦下）。"""
+    rm = [x.strip() for x in (getattr(a, "route_models", None) or "").split(",") if x.strip()]
+    if rm and len(rm) != len(ROUTES):
+        raise SystemExit(f"✗ --route-models 要按 A,B,C 写 {len(ROUTES)} 个模型，现在是 {len(rm)} 个")
+    return rm or [getattr(a, "model", None)] * len(ROUTES)
+
+
 def cmd_apply(a) -> int:
     """三路全同且全 high → `wenyi_batch.finish`（ctx_ruling＋AI 级 confirm＋ai_notes）；否则 ≥2/3 同字且独占第一 → `feedback.majority`（授权组内）。
     缺省干跑；有 sample.tsv 时 `--apply` 要核过（头行记 gate.json 的 sha1，每格结论填「对」，有 1 错就停）；没有则只提示（GM3：抽样可选，首次真跑建议抽）。有人裁、已有 AI 钉、异体型组的格两条路都不盖。"""
@@ -498,9 +520,14 @@ def cmd_apply(a) -> int:
         elif not _reviewed:
             raise SystemExit("✗ 真写要给 --only-cells <逐格清单.tsv（册\t格号）>，或这批已登已复核批（-w 给书的 workspace）：不许整批真写")
         from .release_write_guard import real_model_problem
-        _bad = real_model_problem(getattr(a, "model", None), alias_ok=bool(getattr(a, "model_alias", False)))
+        _rm = route_models_of(a)
+        _al = bool(getattr(a, "model_alias", False))
+        _bad = next((b for b in (real_model_problem(m, alias_ok=_al) for m in _rm) if b), None)
         if _bad:
             raise SystemExit("✗ apply：" + _bad)
+        from .release_write_guard import _same_model_all
+        if _same_model_all([m.lower() for m in _rm]):
+            raise SystemExit("✗ apply：三路是同一个模型，只算一路文意证据，写入闸会整批拒。--route-models 按 A,B,C 三路写各自的模型（至少两个不同模型）")
         first = first_apply_of(Path(a.ledger), a.bookid)
         if first or (d / "sample.tsv").exists():          # 每本书第一次真写必须有过闸的抽样；之后的批次抽样可选，抽了就必须过闸
             why = check_sample(d, ap, sum(1 for r in rows if r["same"] or r.get("maj")))
@@ -534,7 +561,7 @@ def cmd_apply(a) -> int:
     gp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     if st:
         print(f"写前再核：{dict(st)}")
-    ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model=a.model, by="AI文意", products=a.products,
+    ns = argparse.Namespace(dir=str(d / "run"), batch=a.batch, subclass="A", model=a.model, route_models=",".join(route_models_of(a)) if (a.model or getattr(a, "route_models", None)) else None, model_alias=bool(getattr(a, "model_alias", False)), by="AI文意", products=a.products,
                             fetch=a.fetch, workspace=a.workspace, ws=getattr(a, "ws", None), apply=a.apply, sync=a.sync, note_extra=getattr(a, "batch_note", ""))
     rc = wenyi_batch.finish(ns)
     if a.apply and rc == 0:
@@ -543,7 +570,7 @@ def cmd_apply(a) -> int:
     if maj:
         mi = d / "majority_in.jsonl"
         mi.write_text("\n".join(json.dumps({"book": r["vol"], "cell": r["cell"], "u": r["u"], "group": r["group"],
-                                            "trials": [{"char": q["char"], "conf": q["conf"]} for q in (r["a"], r["b"], r["c"])], "model": a.model,
+                                            "trials": [{**{k: q.get(k) for k in ("char", "conf", "both", "isname")}, "model": m} for q, m in zip((r["a"], r["b"], r["c"]), route_models_of(a))], "model": a.model,
                                             "ref": r.get("ref"), "machine": r.get("machine"), "cand": r.get("cand"), "nbr": r.get("nbr") or {}, "lib1": r.get("lib1") or "", "ref_src": r.get("ref_src") or "", "book_id": r.get("book_id") or ""}, ensure_ascii=False)
                                 for r in maj) + "\n", encoding="utf-8")
         argv = [str(mi), "--groups", ",".join(sorted({r["group"] for r in maj} & set(majority.GROUPS))), "--batch", a.batch + "-maj", "--out", str(d / "dry-maj.tsv")]
@@ -726,7 +753,7 @@ def add_parser(sub) -> None:
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
     p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text"); p.add_argument("--ws", default=None); p.add_argument("--fill-list", dest="fill_list", default=None); p.add_argument("--fill-book", dest="fill_book", default=None); p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
-    p.add_argument("--batch"); p.add_argument("--model", default=None, help="apply：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认）"); p.add_argument("--model-alias", dest="model_alias", action="store_true", help="apply：--model 写的是别名 sonnet／opus／haiku（完整型号未核实），记 model_alias"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
+    p.add_argument("--batch"); p.add_argument("--model", default=None, help="apply：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认）"); p.add_argument("--route-models", dest="route_models", default=None, help="apply：A,B,C 三路各自的真实模型名，逗号分隔，至少两个不同模型"); p.add_argument("--model-alias", dest="model_alias", action="store_true", help="apply：--model 写的是别名 sonnet／opus／haiku（完整型号未核实），记 model_alias"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
     p.add_argument("--expect-sha", dest="expect_sha"); p.add_argument("--max-cells", dest="max_cells", type=int); p.add_argument("--only-cells", dest="only_cells", help="apply：逐格清单（册<TAB>格号），真写只写清单内的格"); p.add_argument("--sync", action="store_true"); p.add_argument("--basis", help="recheck：extra.basis，逗号分隔（缺省 wenyi_majority,wenyi_2lu）"); p.add_argument("--spent-so-far", type=float, dest="spent_so_far", help="prep：全局花费账已累计的美元（必填，无缺省）"); p.add_argument("--book-name", dest="book_name", help="apply：书名（全唐文／史記／脉经读 tools/dianjiao/carve_pairs/<书名>.tsv）"); p.add_argument("--no-carve-config", action="store_true", dest="no_carve_config", help="apply：书层没有刻形字对配置也继续（会记进备注）"); p.add_argument("--ledger", help="apply：花费账 TSV 路径（查这本书先前有没有 apply 记录；没有就必须有过闸的 sample.tsv）"); p.add_argument("--over-budget", action="store_true", dest="over_budget", help="prep：估算超过 30 美元也出材料（须先报）")
 

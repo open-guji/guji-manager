@@ -80,7 +80,7 @@ class Book:
         return f"{cell} 卡上 u{u}；书文 {cell} 的 u={here}，u{u} {where}"
 
 
-def char_doc(repo, text_id: str, chapter: str) -> dict | None:
+def char_doc(repo, text_id: str, chapter: str, *, local_fallback: bool = True) -> dict | None:
     """发布口径的 char.json：先读 ``origin/dev``，读不到再读检出里的文件；册号 1／01／001 三种写法都试。读不到 None。"""
     repo = repo or os.environ.get("GUJI_BOOK_TEXT")
     if not repo:
@@ -99,7 +99,7 @@ def char_doc(repo, text_id: str, chapter: str) -> dict | None:
                 return json.loads(r.stdout)
             except ValueError:
                 return None
-    for nm in names:
+    for nm in names if local_fallback else []:
         f = Path(repo) / rel_dir / f"{nm}.char.json"
         if f.is_file():
             try:

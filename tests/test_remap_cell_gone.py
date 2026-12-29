@@ -21,7 +21,7 @@ def _holder(**kw):
 
 def _plan(holder, gone_live=None):
     cells = {1: "198:3:10", 2: gone_live}
-    return P.plan_remap(_Store(_moving(), holder), lambda u: cells.get(u))
+    return P.plan_remap(_Store(_moving(), holder), cells.get, cells.get)
 
 
 def test_gone_shell_does_not_block():

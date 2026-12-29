@@ -202,7 +202,7 @@ def _apply(ws: str, text_id: str, pl: dict, wsd: Path, home: Path, items: dict) 
     for h in pl["open"]:
         vol = str(h["vol"])
         nm = vol
-        r = sh("pending", "add", nm, h["a"], "-w", str(wsd), "--text-id", text_id, "--chapter", nm.zfill(3), "--recheck", "--recheck-intent", "ask_again",
+        r = sh("pending", "add", nm, h["a"], "-w", str(wsd), "--text-id", text_id, "--chapter", nm.zfill(3), "--recheck", "--recheck-intent", "ask_again", "--reason", "vision_flagged",
                "--note", _note(h), "--src", SRC, *([f"--expect-u", f"{h['a']}={h['u']}"] if h.get("u") is not None else []),
                "--cand", h["cur"], "--cand", h["new"], "--cand-by", f"AI 不改书文现字：书文现字＋AI 字（批 {h.get('batch') or '?'}）")
         out.append({"vol": vol, "cell": h["a"], "act": "open", "ok": r.returncode == 0, "why": (r.stderr or r.stdout)[-100:] if r.returncode else ""})

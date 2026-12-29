@@ -189,6 +189,18 @@ def _auto_cand(c: dict, groups: list[str]) -> str:
     return ""
 
 
+def expand_to_group(cand: str, groups: list[str]) -> str:
+    """候选只给了登记三字组里的两个字（如 已巳、己已）时补全整组（12-29 文意补判：己已巳 1,019 格只给两字，文意要第三字时只能硬选或答無字）。
+    只补「恰好一个登记组包含全部候选、且组不超过 3 字」的情形；多组并集不展开（GM3 12-22 祇祗放揚：混组格要按本格字对判）。"""
+    cs = set(cand or "")
+    if len(cs) < 2:
+        return cand
+    hit = [g for g in groups if cs <= set(g) and len(set(g)) <= 3]
+    if len(hit) != 1:
+        return cand
+    return "".join(dict.fromkeys(hit[0] + cand))        # 按登记组的字序排，不让补进来的字总在末尾（位置线索）
+
+
 def _resolve_vol(bt: Path, v) -> str:
     """cells.json 的册号写 `8` 而书文本是 `08.char.json`（或反过来）：按 volkey 的口径找到真实文件名，找不到抛 SystemExit。
 
@@ -446,7 +458,7 @@ def prep(a) -> int:
         i = w["idx"]
         if str(c["cell"]).count(":") == 2:       # 待审单上的格号不带册前缀（页:列:格）；后面写裁定／confirm 要 册:页:列:格
             c["cell"] = f"{v}:{c['cell']}"
-        c["cand"] = _cell_cand(c, a.cand) or _auto_cand(c, groups)
+        c["cand"] = expand_to_group(_cell_cand(c, a.cand) or _auto_cand(c, groups), groups)
         if c["cand"]:                                   # 有近字组候选才补选项（组外格仍不判）
             c["cand"] = merge_extra_cand(c["cand"], c)
         if len(c["cand"]) < 2:
@@ -598,7 +610,8 @@ def gate(a) -> int:  # 不再用 --cand 过滤：候选随格（ctx.json 的 can
             hold = form_variant_block(x["char"], (c.get("ref"), c.get("cur"), c.get("machine")), same_pairs=_same_pairs, norm=_gate_norm(c.get("vol")), ws=_ws)
         if same and not hold:      # 12-28 GM3：两路理由的引文都要能在本格上下文里找到（只拦不放）
             for _nm, _q in (("A", x), ("B", y)):
-                _qp = _wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                _qp = (_wrc.quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"])
+                       or _wrc.answer_quote_problem(_q.get("why", ""), c.get("L") or "", c.get("R") or "", c.get("cand", ""), x["char"]))
                 if _qp:
                     hold = f"理由核：{_nm} 路{_qp}"
                     break
@@ -641,7 +654,7 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
     from .codepoint_canon import canon_release
     payload = {"v": "confirm", "shape": canon_release(r["ai"], norm, level="ai") or r["ai"], "level": "ai", "by": by, "channel": "llm", "u": r["u"],
                "basis": "wenyi_2lu", "note": "按文意：两路独立文意同字且都高把握" + note_extra}
-    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur") if r.get(k)})
+    payload.update({k: r[k] for k in ("machine", "ref", "cand", "hold_flag", "cur", "carved", "carved_src") if r.get(k)})
     if r.get("pending_reason"):
         payload["pending_reason"] = r["pending_reason"]
     # 12-24 批记录补全（CV3／CV4 令）：来路可查——候选及其来源、各路字／把握／理由、邻格整理本字（写入闸核邻格错位用）、提示词指纹
@@ -671,15 +684,15 @@ def confirm_payload(r: dict, norm, by: str, note_extra: str = "", model: str | N
 def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
     by = collections.defaultdict(list)
     for g in rows:
-        x, y = g["a"], g["b"]
+        x, y, z = g["a"], g["b"], g.get("c") or g["b"]      # near-wenyi 有第三路，备注也要算上
         if g["same"]:
             st, s, det = "released", f"两次文意都判{x['char']}，把握高：{x['why'][:20]}", f"两次独立文意判断都判「{x['char']}」，把握都高。{x['why']}；已放行。"
         else:
-            st = "pending" if (x["char"] == y["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
-            why = [t for t, f in (("两读皆通", x["both"] or y["both"]), ("把握不够高", x["conf"] != "high" or y["conf"] != "high"),
-                                  ("两次判断不一致", x["char"] != y["char"]), ("疑为人名地名", x["isname"] or y["isname"]), (g.get("hold"), bool(g.get("hold")))) if f]
+            st = "pending" if (x["char"] == y["char"] == z["char"] and x["char"] in g.get("cand", "") and not g.get("hold")) else "unsure"   # 候选外的字（含無字）不给倾向
+            why = [t for t, f in (("两读皆通", x["both"] or y["both"] or z.get("both")), ("把握不够高", any(q["conf"] != "high" for q in (x, y, z))),
+                                  ("各次判断不一致", not x["char"] == y["char"] == z["char"]), ("疑为人名地名", x["isname"] or y["isname"] or z.get("isname")), (g.get("hold"), bool(g.get("hold")))) if f]
             s = f"倾向{x['char'] if st == 'pending' else '难定'}；未放行：{'、'.join(why)}"[:40]
-            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）。"
+            det = (f"第一次判「{x['char']}」（把握{CM[x['conf']]}），第二次判「{y['char']}」（把握{CM[y['conf']]}）" + (f"，第三次判「{z['char']}」（把握{CM[z['conf']]}）" if g.get("c") else "") + "。"
                    f"未放行原因：{'、'.join(why) or '无'}。留网站待审，人审时看上下文。")
         by[g["vol"]].append({"册": g["vol"], "u": g["u"], "格号": g["cell"], "AI判": x["char"] if st != "unsure" else "",
                              "置信": "high" if g["same"] else ("mid" if st == "pending" else "low"), "状态": st, "一句话": s, "详情": det,
@@ -688,12 +701,8 @@ def _note_rows(rows: list[dict]) -> dict[str, list[dict]]:
 
 
 def _load_write_notes():
-    import importlib.util
-    p = Path(__file__).resolve().parents[1] / "tools" / "dianjiao" / "write_notes.py"
-    if not p.is_file():
-        raise SystemExit(f"✗ 找不到 {p}（wheel 安装没带 tools/；用检出安装）")
-    spec = importlib.util.spec_from_file_location("write_notes", p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return m
+    from .write_notes_tool import load_write_notes
+    return load_write_notes()
 
 
 def norm_for_write(workspace, vol: str, *, apply: bool):
@@ -843,6 +852,17 @@ def finish(a) -> int:
             from .collect import carve_pairs_env
             _cc: dict = {}
             _ok, refused = [], []
+            from .feedback.majority import carved_char, carve_correct_on
+            for e in evs:      # 异义字对按文意改正、原刻字记校记（用户 12-29）：文意字的刻形伙伴恰是机器首选／库首位 → 载荷记 carved
+                _p = e.payload
+                if _p.get("carved") or not carve_correct_on(_p.get("book_id") or _fws):
+                    continue
+                _v = str(e.target.book)
+                _cv = carved_char(e.target.key, _v, _p.get("shape"), set(_p.get("cand") or "") | {_p.get("machine"), _p.get("ref")}, {},
+                                  lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs(),
+                                  machine=_p.get("machine"), lib1=_p.get("lib1"))
+                if _cv:
+                    _p["carved"], _p["carved_src"] = _cv
             for _vol in dict.fromkeys(str(e.target.book) for e in evs):        # 码位表按册取，分册过闸
                 _hold = final_hold(lambda v: _cc.setdefault(v, carve_pairs_env(book=None, vol=v)), registry_variant_pairs(), norm=_norm_of(_vol), ws=_fws)
                 _o, _r = guard([e for e in evs if str(e.target.book) == _vol], norm=_norm_of(_vol), u_of=_u_of, hold=_hold)

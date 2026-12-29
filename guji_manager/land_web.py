@@ -443,6 +443,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if r["u"] is None or not r["shape"]:
             drop("无 u 或无字", r)
             continue
+        from .review.latest_human import effective_value
+        r["shape"] = effective_value(r["shape"], r.get("pj"))    # 混用字组（己已巳…）书文落文意栏，不按刻形改回去（同上面读人裁的取法；12-29）
         if r.get("level") == "reader" and anon_self_confirmed(r):          # 同上
             drop("匿名读者自确认", r)
             continue
@@ -916,20 +918,64 @@ def u_index(char: dict) -> dict[int, dict]:
 AUTO_COMMIT_RE = re.compile(r"land-web|网站票快道|网站人裁定字|collect|收单|swap|换包|重放|replay|merge", re.I)
 
 
-def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, *, max_commits: int = 40) -> dict | None:
-    """**手改守卫**（SJ 12-20：史記 30 册 2:7:10 被 12-05 的旧网站票回落成「第」，覆盖了 SJ 后来手改对的「十」）：
-    旧票（``since_iso`` 投的）落字前查 book-text dev 在这之后有没有人改过这一格（按 u）。有一个不是自动流程（land-web／收单／换包／重放）
-    的提交把这格改成了别的字（≠票字），就返回 ``{commit, subject, old, new}``，调用方把这票留给人（不落）。
-    查不动（取不到历史、提交太多）返回 None＝不拦（守卫失效不能卡住快道）。只看提交粒度的改格：逐提交比这格的 c。"""
+def later_edit(wt: Path, rel: str, u: int, since_iso: str, *, max_commits: int = 40) -> str:
+    """控制台自动补落用（CV0 12-29）：``since_iso``（裁定时刻）之后这一格在书文里改过没有。"" ＝查清了、没改过；否则是不落的原因。
+    和 ``manual_edit_since`` 不同：换包、批量改字都算改过；历史取不到、查不完也不落。"""
     try:
         _git(wt, "fetch", "-q", f"--shallow-since={since_iso}", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        _git(wt, "fetch", "-q", "--deepen=1", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        out = _git(wt, "log", f"--since={since_iso}", "--format=%H", "refs/remotes/origin/dev", "--", rel).split()
+    except Exception:  # noqa: BLE001
+        return "裁定后的书文历史取不到"
+    if len(out) > max_commits:
+        return "裁定后提交太多，查不完"
+
+    def cell_c(rev: str) -> str | None:
+        cell = u_index(json.loads(_git(wt, "show", f"{rev}:{rel}"))).get(int(u))
+        return None if cell is None else (cell.get("c") or "")
+    for h in out:
+        try:
+            new, old = cell_c(h), cell_c(h + "~1")
+        except Exception:  # noqa: BLE001
+            return "裁定后的书文历史取不到"
+        if new != old:
+            return f"裁定后书文改过这一格（{h[:10]}：{old or '无'}→{new or '无'}）"
+    return ""
+
+
+def is_auto_commit(subject: str) -> bool:
+    """书文提交是不是自动落字／换包那一类。``fix(…)`` 开头的是人工修错字提交，哪怕标题里提到收单／land-web 也算手改
+    （全唐文 #771「止住收单/land-web 回滚」）。"""
+    return bool(AUTO_COMMIT_RE.search(subject)) and not subject.startswith("fix")
+
+
+def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, *, max_commits: int = 40,
+                      strict: bool = False) -> dict | None:
+    """**手改守卫**（SJ 12-20：史記 30 册 2:7:10 被 12-05 的旧网站票回落成「第」，覆盖了 SJ 后来手改对的「十」）：
+    旧裁定（``since_iso``）落字前查 book-text dev 在这之后有没有人改过这一格（按 u）。有一个不是自动流程（land-web／收单／换包／重放）
+    的提交把这格改成了别的字（≠要落的字），就返回 ``{commit, subject, old, new}``，调用方把这格留给人（不落）。
+    查不动（取不到历史、提交太多）：缺省返回 None＝不拦（新票的快道不能卡住）；``strict``（早先裁定重落）返回原因、不落。"""
+    def unsure(why: str) -> dict | None:
+        return {"commit": "", "subject": why, "old": "", "new": ""} if strict else None
+
+    shallow = True
+    try:
+        shallow = _git(wt, "rev-parse", "--is-shallow-repository").strip() != "false"
+        _git(wt, "fetch", "-q", f"--shallow-since={since_iso}", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
         _git(wt, "fetch", "-q", "--deepen=1", "origin", "+refs/heads/dev:refs/remotes/origin/dev")      # 最早那个提交要有父，才比得出它改没改这格
+    except Exception:  # noqa: BLE001 —— 裁定比 dev 头还新时 shallow-since 会报错，下面按历史够不够长再判
+        pass
+    try:
+        if shallow and not _git(wt, "log", "-1", "--format=%H", f"--until={since_iso}", "refs/remotes/origin/dev").strip():
+            return unsure("书文历史取不到裁定时刻")
         out = _git(wt, "log", "--reverse", f"--since={since_iso}", "--format=%H\t%s", "refs/remotes/origin/dev", "--", rel).strip()
     except Exception:  # noqa: BLE001
-        return None
+        return unsure("书文历史取不到")
     rows = [r.split("\t", 1) for r in out.splitlines() if r.strip()]
-    if not rows or len(rows) > max_commits:
+    if not rows:
         return None
+    if len(rows) > max_commits:
+        return unsure(f"裁定后提交太多（{len(rows)} 个），查不完")
 
     def cell_c(rev: str) -> str | None:
         try:
@@ -939,12 +985,61 @@ def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, 
         cell = u_index(doc).get(int(u))
         return None if cell is None else (cell.get("c") or "")
     for h, subj in rows:
+        if is_auto_commit(subj):
+            continue
         new, old = cell_c(h), cell_c(h + "~1")
         if new is None or old is None or new == old:
             continue
-        if new != to_char and not AUTO_COMMIT_RE.search(subj):
+        if new != to_char:
             return {"commit": h[:10], "subject": subj[:60], "old": old, "new": new}
     return None
+
+
+def ruling_times(text_id: str, vol: str, us: set[int]) -> dict[int, tuple[str, str]]:
+    """中心库现行人裁 ``{u: (裁定时刻, 字)}``（``human_by_book_u``，每个（册, u）最新一条）。"""
+    db = _d1()
+    got = human_by_book_u(db, ws_of(db, text_id), us=us)
+    return {u: (str(r.get("ts") or ""), str(r.get("shape") or "")) for (v, u), r in got.items() if v == vol}
+
+
+def hold_reverts(history: Path, rel: str, vol: str, items: list[tuple], u_of: dict, *, text_id: str,
+                 vote_ts: dict | None = None, ai_ts: dict | None = None, same=None) -> tuple[list[tuple], list[tuple]]:
+    """收单落字前的“裁定之后书文又改过就不落”（CV0 12-29 签，全唐文 028／045 被旧人裁改回，12-29）。
+
+    ``items``＝``plan_edits`` 的 apply（格号, 现字, 要落的字, 来源）。只查改已有字的格（现字空／□／〓 的照落）。
+    裁定时刻：本轮票取投票时刻；否则取中心库这个 u 最新人裁（字要相同，不同＝有更晚的别字人裁，不落）；AI 格取 AI 裁定时刻。
+    用户在那次手改之后又裁了同一个字，裁定时刻更晚，照落。→ ``(照落, [(格号, 现字, 要落的字, 来源, 原因)])``。"""
+    eq = same or (lambda p, q: p == q)
+    check = [x for x in items if x[1] not in ("", "□", "〓") and isinstance(u_of.get(x[0]), int)]
+    if not check:
+        return items, []
+    try:
+        rulings = ruling_times(text_id, vol, {u_of[x[0]] for x in check})
+        err = ""
+    except Exception as e:  # noqa: BLE001
+        rulings, err = {}, f"读不到现行人裁（{type(e).__name__}）"
+    held: dict[str, str] = {}
+    for a, old, new, src in (x[:4] for x in check):
+        if err:
+            held[a] = err
+            continue
+        ruled = rulings.get(u_of[a])
+        ai = str(src).startswith("AI")
+        since = (vote_ts or {}).get(a)
+        if not since and ruled and eq(ruled[1], new):
+            since = ruled[0]
+        if not since and ai:
+            since = (ai_ts or {}).get(a) or (ruled[0] if ruled else "") or "2026-10-01T00:00:00Z"
+        if not since and ruled:
+            held[a] = f"有更晚的人裁是「{ruled[1]}」，这条旧裁定不落"
+            continue
+        if not since:
+            since = "2026-10-01T00:00:00Z"      # 找不到裁定时刻：有过手改就不落
+        me = manual_edit_since(history, rel, u_of[a], since, new, max_commits=200, strict=True)
+        if me:
+            held[a] = (f"裁定后 book-text 手改过（{me['commit']} {me['subject']}：{me['old']}→{me['new']}）" if me["commit"]
+                       else me["subject"])
+    return [x for x in items if x[0] not in held], [(*x[:4], held[x[0]]) for x in items if x[0] in held]
 
 
 # ── 写事件 ──────────────────────────────────────────────────────────────────────
@@ -1508,7 +1603,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
         merge_1x: bool = False, include_ai: bool = False,
-        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None) -> dict:
+        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None,
+        guard_later_edit: bool = False) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
     if apply:
@@ -2081,11 +2177,20 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if v.get("_cell_file"):
                     cf_same.append(v)            # 书文已是这个字：不改文本，但事件照写（换包／重放才认得出处）
                 continue
-            if changed and not v.get("_from_event") and not v.get("_no_event") and ch not in NOCHAR_CHOICES and ch != "figure":
-                me = manual_edit_since(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]), v["char"])
+            if changed and not v.get("_from_event") and ch not in NOCHAR_CHOICES and ch != "figure":
+                # 事件早已写过的旧票（_no_event）也要查：此前跳过这步，人工改对的字每轮又被改回（全唐文 028／045，12-29）
+                me = manual_edit_since(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]), v["char"],
+                                       strict=bool(v.get("_no_event")), max_commits=200 if v.get("_no_event") else 40)
                 if me:                           # 票之后有人手改过这格：旧票不回落手改（要回落，人先写一条更晚的人裁）
-                    why = f"票之后 book-text 手改过（{me['commit']} {me['subject']}：{me['old']}→{me['new']}），旧票不回落"
+                    why = (f"票之后 book-text 手改过（{me['commit']} {me['subject']}：{me['old']}→{me['new']}），旧票不回落" if me["commit"]
+                           else f"旧票重落前查不清（{me['subject']}），不落")
                     slow[why.split("（")[0]] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
+                    continue
+            if changed and guard_later_edit and v.get("_from_event") and (cell.get("c") or "") not in ("", "□", "〓"):
+                why = later_edit(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]))
+                if why:
+                    slow["裁定后书文动过或查不清，不自动翻回"] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
                     continue
             if changed and v.get("_cell_file") and v.get("_cf_level") == "reader":     # 读者级点名只补事件、不改书文
@@ -2343,6 +2448,8 @@ def add_parser(sub) -> None:
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
+    p.add_argument("--guard-later-edit", action="store_true",
+                   help="配 --from-batch：书文现字不是□、裁定之后这格在书文里改过（换包、批量改字都算）或历史取不到的，不落、列清单（控制台自动补落用）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
@@ -2528,8 +2635,10 @@ def reopen_cards(ws: str, text_id: str, cells: list[tuple[str, str]], root: Path
             if d.get("state") == "open" and (d.get("doc") or {}).get("recheck_intent") == "ask_again":
                 out.append({"vol": v, "cell": a, "ok": True, "why": "卡已是开着的复审卡，跳过"})
                 continue
+            old_reason = str((d.get("doc") or {}).get("pending_reason") or "")
             r = run("pending", "add", vol, a, "-w", str(wsd), "--text-id", text_id, "--chapter", vol.zfill(3), "--recheck", "--recheck-intent", "ask_again",
                     "--note", note, "--src", src,
+                    *(["--allow-unknown", "--unknown-why", "整簇撤销重开，旧卡没记原因"] if old_reason in ("", "unknown", "recheck") else []),
                     *(["--expect-u", f"{a}={(expect_u or {})[(v, a)]}"] if (expect_u or {}).get((v, a)) is not None else []),   # 账里该格的 u 对不上就拒开（防旧址指错格，GM4 12-26）
                     *[x for c in (((cands or {}).get((v, a)) or "") if isinstance((cands or {}).get((v, a)), str) else ()) for x in ("--cand", c)],
                     *(["--cand-by", "GM4：候选＝书文现字（cv 没算 3c 候选，点选页点了『都不是／看不清／切分』的格补挂）"] if (cands or {}).get((v, a)) else []))
@@ -2865,7 +2974,7 @@ def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
               allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file), provenance=a.provenance,
-              skip_vols=set(a.skip_vols) if a.skip_vols else None)
+              skip_vols=set(a.skip_vols) if a.skip_vols else None, guard_later_edit=a.guard_later_edit)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     if a.apply and not a.from_batches:        # 字落完顺带把票上「字外的框」（fmt）落进标注层：识字与识格式各落各的（GM4 12-20）

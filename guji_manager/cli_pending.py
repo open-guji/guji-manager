@@ -70,7 +70,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--per-cell", default=None, metavar="JSON",
                    help="add：逐格的说明与手工候选 {格号: {note, cand, cand_by}}，一条命令开一批（不用每张单起一次）；给了的键盖掉 --note／--cand")
     p.add_argument("--cand-by", default=None, help="add --cand 必填：候选是谁给的、凭什么（人／书线，如「SJ 书线看图」）；记进 cands.by 与每个候选的 src.by")
-    p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；不带 --recheck 时必给")
+    p.add_argument("--reason", default=None, help="add：待审原因名（PendingReason 值）；新开的卡必给（复审卡旧条目带着原因时可省）")
     p.add_argument("--allow-unknown", action="store_true", help="add：明知说不清原因也要挂（落 unknown；要同时给 --unknown-why 写理由）")
     p.add_argument("--allow-no-u", action="store_true", dest="allow_no_u",
                    help="add：账里查不到格的 u 也照开（缺省拒绝：没 u 的卡对账、落票都配不上事件）。先 guji db pull --only feedback/uid/ 把身份账取下来；只有殿本无 u 格这类确实没账的才加")
@@ -272,10 +272,25 @@ def _per_cell(a) -> dict[str, dict]:
         if c not in refs:
             sys.exit(f"✗ --per-cell 里的格号不在本次格号里：{cell}")
         d = {"note": v["note"]} if v.get("note") else {}
+        if "needs_human" in v:                     # 「只认人裁」与「网站要显示」（recheck）分开记；现在只记不用，放行口径没变
+            d["needs_human"] = bool(v["needs_human"])
+        if v.get("recheck_origin"):
+            d["recheck_origin"] = str(v["recheck_origin"])
         if v.get("cand"):
             d["cands"] = _manual_cands(argparse.Namespace(cand=[v["cand"]], cand_by=v.get("cand_by")))
         out[c] = d
     return out
+
+
+def _prior_reason(store, ref: str, u) -> str:
+    """这格（同格号或同 u）旧条目上最近一次有实际内容的待审原因；没有返回空串。"""
+    cell = P.norm_cell(ref)
+    old = [x for x in store.items.values() if x["cell"] == cell or (u is not None and x.get("u") == u)]
+    for x in sorted(old, key=lambda x: str(x.get("at") or ""), reverse=True):
+        pr = str((x.get("doc") or {}).get("pending_reason") or "").strip()
+        if pr and pr not in ("unknown", "recheck"):
+            return pr
+    return ""
 
 
 def _human_for_reopen(a, ws, store, us: dict) -> dict:
@@ -471,8 +486,24 @@ def _add_us(a) -> dict[str, int]:
     return us
 
 
+def _book_cells(a, text_id: str, chapter: str) -> dict[int, str]:
+    """书文 origin/dev 里本册的 {u: 格号}。拉不到、读不到、读出来是空的都直接停（判不了方向就不挪）。"""
+    from .review import submit_guard as SG
+    from .swap.card_remap import doc_cells
+    repo = a.book_text or os.environ.get("GUJI_BOOK_TEXT")
+    if not repo:
+        sys.exit("✗ 要书文仓（--book-text <目录> 或 GUJI_BOOK_TEXT）：只按账挪会挪错，不挪")
+    if subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "dev"], capture_output=True).returncode != 0:
+        sys.exit(f"✗ {repo} 拉不到 origin/dev，书文可能是旧的，不挪")
+    doc = SG.char_doc(repo, text_id, chapter, local_fallback=False)
+    cells = doc_cells(doc) if doc else {}
+    if not cells:
+        sys.exit(f"✗ 读不到书文 {text_id}/{chapter} 的 char.json（origin/dev），不挪")
+    return cells
+
+
 def _remap(a, store, ws, chapter, data, by) -> int:
-    """重切后老条目→新格（GM2 12-06，Book 派单 9）。只读 u 账；没账的册没法反查。"""
+    """重切后老条目→新格（GM2 12-06，Book 派单 9）。身份账和书文一致的才挪；没账的册没法反查。"""
     from .cell_ref import _ledger
     led = _ledger(a.book)
     if led is None or not led.exists:
@@ -481,20 +512,32 @@ def _remap(a, store, ws, chapter, data, by) -> int:
     def cell_of_u(u):
         c = inv.get(int(u))
         return c.split(":", 1)[1] if c and c.count(":") == 3 else c
-    plan = P.plan_remap(store, cell_of_u)
-    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，格号没变 {plan['same']}，"
-          f"无 u {len(plan['no_u'])}，u 已作废 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    plan = P.plan_remap(store, cell_of_u, _book_cells(a, store.text_id, chapter).get)
+    print(f"{a.book} {store.text_id}/{chapter}：要挪 {len(plan['move'])}，新格已有同 u {len(plan['done'])}，不用动 {plan['same']}，"
+          f"书文落后等换包 {len(plan['lag'])}，判不出 {len(plan['unknown'])}，无 u {len(plan['no_u'])}，"
+          f"账和书文都没有 {len(plan['retired'])}，新格被别的 u 占着 {len(plan['conflict'])}")
+    if plan["lag"]:
+        print("  ⓘ 书文落后的（卡跟账，换书文后自然对上，不要挪）："
+              + "、".join(f"{r['id']} u{r['u']} {r['cell']}" for r, _l, _b in plan["lag"][:10]))
+    if plan["unknown"]:
+        for r, l, b in plan["unknown"]:
+            print(f"  ✗ 判不出\t{r['id']}\tu{r['u']}\t卡 {r['cell']}\t账 {l}\t书文 {b}")
+        print("✗ 有判不出的卡（卡、账、书文三处对不拢），一张都没写；先查清这几张")
+        return 2
     for r, new in plan["move"] + plan["done"]:
         print(f"  {r['state']}\t{r['cell']} → {new}\tu{r['u']}\t{r['id']}")
     for r, new, h in plan["conflict"]:
         print(f"  ✗ 冲突\t{r['cell']} → {new}（u{r['u']}）被 {h['id']}（u{h.get('u')}）占着，不动，人看")
     for r in plan["retired"]:
-        print(f"  ⚠ u{r['u']} 已作废／账里没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
+        print(f"  ⚠ u{r['u']} 账和书文都没有\t{r['cell']}\t{r['id']}（不动，人决定撤不撤）")
     if plan["no_u"]:
         print(f"  ⓘ 无 u 的 {len(plan['no_u'])} 条无法反查（如 {' '.join(r['cell'] for r in plan['no_u'][:5])}）")
     if not a.apply:
-        print("（只列计划；--apply 才写）")
+        print("（只列计划；--apply 才写）" if P.REMAP_WRITE else f"（只列计划。{P.REMAP_OFF_MSG}）")
         return 0
+    if not P.REMAP_WRITE:
+        print(f"✗ {P.REMAP_OFF_MSG}")
+        return 2
     if not plan["move"] and not plan["done"]:
         return 0
     P.apply_remap(store, plan, by=by or "script:pending-remap", why=a.why or "重切后格号变了，按 u 撤老开新")
@@ -831,7 +874,7 @@ def cmd_pending(a) -> int:
             if "pending_reason" not in doc and not a.recheck and not a.allow_unknown:
                 sys.exit("✗ 手挂待审单要带原因：--recheck（复审）或 --reason <原因名>（如 ref_ocr_diff、lib_unrecognized）；"
                          "确实说不清才加 --allow-unknown（会落 unknown，报表里算 bug）")
-            if "pending_reason" not in doc and not a.recheck:
+            if "pending_reason" not in doc and (not a.recheck or a.allow_unknown):
                 if not (getattr(a, "unknown_why", None) or "").strip():
                     sys.exit("✗ --allow-unknown 要同时给 --unknown-why \"为什么说不清原因\"（理由进 pending_reason_detail；12-23 殿本攒了 64 张 unknown，以后要带理由）")
                 doc["pending_reason"] = "unknown"
@@ -859,10 +902,20 @@ def cmd_pending(a) -> int:
             if _hid:
                 sys.exit(f"✗ 这些格已有人答过，普通卡开了网站也不显示（读口把有落定决定的普通卡藏起）：{'；'.join(_hid[:8])}{' …共%d格' % len(_hid) if len(_hid) > 8 else ''}。"
                          "有新依据要再问：--recheck --recheck-intent ask_again --reopen-reason \"为什么现在要再问\"；没有就别开。")
+            if a.recheck and not doc.get("pending_reason"):      # 复审也要带原因：没给 --reason 时只有旧条目带着原因才放过（GM 12-29：三史九千多张复审卡原因是空的）
+                lack = [r for r in a.refs if not _prior_reason(store, r, us.get(P.norm_cell(r)))]
+                if lack:
+                    sys.exit(f"✗ 这些复审卡没有原因可沿用：{'；'.join(lack[:8])}{' …共%d格' % len(lack) if len(lack) > 8 else ''}。"
+                             "给 --reason <原因名>；确实说不清：--allow-unknown --unknown-why \"为什么\"")
             done = []
             no_alt = []
             for r in a.refs:
                 d = {**doc, **per_cell.get(P.norm_cell(r), {})}
+                if d.get("pending_reason") in (None, "unknown") and not a.reason:     # 旧条目带着真原因就沿用，别盖成 unknown
+                    _pr = _prior_reason(store, r, us.get(P.norm_cell(r)))
+                    if _pr:
+                        d["pending_reason"] = _pr
+                        d.pop("pending_reason_detail", None)
                 _old = [x for x in store.items.values() if x["cell"] == P.norm_cell(r) and x["state"] in ("resolved", "closed")]
                 if _old and not d.get("recheck"):      # 同格有过落定决定：普通卡网站不显示，重开必须标复审（Web 12-24 16:00Z）
                     d["recheck"] = True

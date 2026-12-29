@@ -66,7 +66,6 @@ class PendingReason(str, Enum):
     EXCL_PAGE_CHANGED = "excl_page_changed"   # X08 2026-12-26：排除名单里人裁过的格，所在页原图换过（page_sha256 不符），退待审（CV0 v0.12.46 写疑问码）
     VISION_FLAGGED = "vision_flagged"
     MACHINE_CHANGED = "machine_changed"
-    RECHECK = "recheck"
     EVICT_RECHECK = "evict_recheck"      # X06 2026-12-11：撤库重审闸退回的格，原挂 seg_defect 名下，去向是库线复核
     STAGE_MISSING = "stage_missing"      # C01 2026-12-11：管线缺件（刻例数读不到等），先补件重跑
     READER_REPORT = "reader_report"      # X05 2026-12-10：读者改字意见开的条目（review/reader_items.py）

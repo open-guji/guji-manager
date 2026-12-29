@@ -5,14 +5,14 @@
 
 入档条件（缺一不写，写到 ``skipped`` 里带原因）：
   1. 组在 ``--groups`` 内（缺省 jys）且多数字属于该组；
-  2. ≥3 次独立判断，且 ≥2/3 同字（逐码位比，不折叠异体）；
+  2. ≥3 次独立判断、全部同字（逐码位比，不折叠异体）、全部高把握，没有一路说「两读都通」或人名地名；各路至少两个不同模型（12-29 起与 near-wenyi、wenyi-batch 同一条规则）；
   3. 这格没有人裁（`levels.event_level=="human"` 的落定钉，任何时间都不盖）；也不盖已有的 AI 钉（有 AI 钉的格留给 AI 放行线）。
 
 写出的事件：`kind=confirm`、step=char_decide、payload `{v, shape, level:"ai", by, channel:"llm", u, release:"majority",
 admit_ok:false, low_conf:true, group, votes, note}`，不写 source。**默认只干跑**；``--apply`` 才写
 `<feedback>/events/<批>.jsonl`，推库另走 `guji db sync --only`（本模块不推）。
 
-输入 JSONL，一格一行：`{"book":"28","cell":"28:5:7:6","u":123,"group":"jys","trials":[{"char":"己","conf":"mid"},…]}`
+输入 JSONL，一格一行：`{"book":"28","cell":"28:5:7:6","u":123,"group":"jys","trials":[{"char":"己","conf":"high","both":0,"isname":0,"model":"claude-opus-5-6"},…]}`
 （`book` 缺省取 ``--book``；`cell` 是 `册:页:列:格`；`trials` 是各次独立判断，空字不算票但占总数；可选 `ctx`＝`{"left":…,"right":…}`，给了就多过前后字搭配硬检查）。
 """
 from __future__ import annotations
@@ -269,6 +269,29 @@ def decide(trials: list[dict], *, min_trials: int = MIN_TRIALS, min_frac: float 
     return ch, dict(votes), None
 
 
+def trials_problem(trials: list[dict]) -> str | None:
+    """各路是否都够格（12-29，用户同意统一三条写入口）：全部高把握，没有一路「两读都通」或人名地名。→ 不放的原因；过 → None。"""
+    ts = [t or {} for t in (trials or [])]
+    if any(t.get("isname") or t.get("name") for t in ts):
+        return "有一路判人名地名，退待审"
+    if any(t.get("both") for t in ts):
+        return "有一路判两读都通，退待审"
+    if any(str(t.get("conf") or "").strip().lower() not in ("high", "高", "h") for t in ts):
+        return "不是全部高把握，退待审"
+    return None
+
+
+def models_problem(trials: list[dict], default=None) -> str | None:
+    """各路模型：至少两个不同模型。没写模型的也不放（写入闸同样会拒，这里先说清原因）。"""
+    from ..release_write_guard import _same_model_all
+    ms = [str((t or {}).get("model") or default or "").strip().lower() for t in (trials or [])]
+    if not all(ms):
+        return "有一路没写模型名，不放"
+    if _same_model_all(ms):
+        return "各路是同一个模型，只算一路文意证据，不放"
+    return None
+
+
 def low_conf_without_evidence(trials, ch, row) -> bool:
     """12-23 总管令：任一票低置信（conf 为 low／低）而放行字既不是整理本字也不是机器首选 → 不可写。"""
     low = any(str((t or {}).get("conf") or "").strip().lower() in ("low", "低", "l") for t in trials)
@@ -302,14 +325,14 @@ def build_event(row: dict, ch: str, votes: dict, *, batch: str, seq: int, source
     if release:        # 用户 12-14 PST 令「都放行」：多数票按普通 AI 放行 confirm 写（无 release／admit_ok／low_conf 键），留 basis／votes 可追溯
         payload = {"v": "confirm", "shape": ch, "level": "ai", "by": "AI文意多数放行", "channel": "llm", "u": u,
                    "basis": "wenyi_majority", "group": row.get("group"), "votes": votes,
-                   "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），用户 12-14 PST 令升为放行"}
-    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag") if row.get(k)})
+                   "note": f"wenyi/llm_majority 放行：{row.get('group')} 组，{sum(votes.values())} 票里 {ch} 得 {votes.get(ch, 0)}（{json.dumps(votes, ensure_ascii=False)}），按文意放行"}
+    payload.update({k: row[k] for k in ("machine", "ref", "cand", "hold_flag", "carved", "carved_src", "book_id") if row.get(k)})
     _tr = trials if trials is not None else row.get("trials")
-    _model = model or row.get("model")
+    _model = model or row.get("model") or ",".join(dict.fromkeys(str(t["model"]) for t in (_tr or []) if (t or {}).get("model")))
     if release and _tr:           # 12-27：多数票放行事件带齐证据（GM4 复核）：模型、各路字／把握；守卫 wenyi_evidence_problem 核
-        payload["routes"] = [{"char": (t or {}).get("char"), "conf": (t or {}).get("conf")} for t in _tr]
-        if len(_tr) >= 3 and all((t or {}).get("char") == ch and (t or {}).get("conf") in ("high", "mid") for t in _tr):
-            payload["basis_class"] = "文意"      # 与写入守卫一致（多数票允许中把握）；是否收紧到「每路高」等真值测完再定，不在这里夹带（总管 12-27）
+        payload["routes"] = [{k: t[k] for k in ("char", "conf", "both", "isname", "why", "model", "model_alias") if t.get(k) is not None} for t in ((x or {}) for x in _tr)]
+        if len(_tr) >= 3 and all((t or {}).get("char") == ch and (t or {}).get("conf") == "high" for t in _tr) and not trials_problem(_tr):
+            payload["basis_class"] = "文意"      # 与写入守卫一致：全部同字、全部高把握
     if release and _model:
         payload["model"] = _model
     from .. import prov as _prov    # 12-27 GM3：依据来源、复核状态、当时候选（prov/1，只加不改；旧事件不补）
@@ -339,6 +362,15 @@ from ..near_pairs import FORM_FIRST_PAIRS  # noqa: E402,F401  叶子模块 near_
 IMAGE_ONLY_PAIRS = _IMAGE_ONLY_BASE | FORM_FIRST_PAIRS
 
 
+def _carved_of(e) -> str | None:
+    """事件载荷里记的原刻字（校记）；开关关着的书不认（照旧按刻形拦）。"""
+    p = getattr(e, "payload", None) or {}
+    c = p.get("carved")
+    if not (isinstance(c, str) and len(c) == 1 and c != p.get("shape")):
+        return None
+    return c if carve_correct_on(p.get("book_id") or p.get("ws")) else None
+
+
 def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=None):
     """写入一致闸（``release_write_guard``）用的硬拦复核：→ hold(事件, 放行字, 其他候选, machine, ref)。复用 ``hold_reason`` 与 ``IMAGE_ONLY_PAIRS``，不另写一套。"""
     def hold(e, ch, others, machine, ref):
@@ -348,7 +380,8 @@ def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=N
         if (getattr(e, "payload", None) or {}).get("basis") == "blind2":
             # 两路盲看事件（GM3 12-23）：「须看图」类拦（IMAGE_ONLY_PAIRS、异体字对、太大／問間机器首选规则、机器首选＝整理本）正是盲看要解决的，不再拦；
             # 照查的是：这格已有的看图读法与写入字相反、写入字与另一候选是按刻形记的字对（hold_reason 里的前两道）
-            return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False)
+            return hold_reason(cell, vol, ch, others, vision_reads or {}, carve_of, frozenset(), pair_machine_rule=False,
+                               carved=_carved_of(e))
         if any(frozenset((ch, x)) in IMAGE_ONLY_PAIRS for x in others):
             return "须看图，待用户定（该字对暂不自动放）"
         _ep = getattr(e, "payload", None) or {}
@@ -357,7 +390,8 @@ def final_hold(carve_of, variants, vision_reads=None, book=None, norm=None, ws=N
         if _fb:
             return "须看图，待用户定：" + _fb
         from ..collect import context_pairs
-        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
+        return hold_reason(cell, vol, ch, others | {machine, ref}, vision_reads or {}, carve_of, variants, machine=machine, ref=ref, pure=context_pairs(book),
+                           carved=_carved_of(e))       # 纯文意混用字组（己已巳等）不适用「机器=整理本≠文意」（全唐文回核 12 格误拦）
     return hold
 
 
@@ -428,16 +462,43 @@ def carve_empty_notes(vols, carve_book: str | None = None) -> list[str]:
 from ..near_pairs import registry_variant_pairs  # noqa: E402,F401  叶子模块搬出（原定义在此，旧路径照旧可用）
 
 
-def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
-                machine: str | None = None, ref: str | None = None, pure: dict | None = None,
-                pair_machine_rule: bool = True) -> str | None:
-    """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
-    返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
+def carve_correct_on(book_id: str | None) -> bool:
+    """异义字对按文意改正、原刻字记校记（用户 12-29 01:58 PST）：书性质行为 ``wenyi.correct_carve``，缺省开；读不到表按关（照旧按刻形拦，偏严）。"""
+    try:
+        from ..book_policy import behavior
+        return bool(behavior(book_id).get("wenyi.correct_carve"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def carved_char(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, lib1: str | None = None) -> tuple[str, str] | None:
+    """文意字 ``ch`` 与刻本字形不同、且是异义字对时 → (原刻字, 来源)；否则 None。
+    原刻字只认两种来路：这格已有的看图读法（人裁／盲看，唯一一个与 ch 不同的读法）；或 ch 的刻形伙伴恰是机器首选／库首位。
+    异体字对（``variants``）不算：同一个字的两种写法照刻形录，不出校记。"""
     diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
     if diff:
+        if len(diff) == 1 and frozenset((ch, diff[0])) not in variants:
+            return diff[0], "看图读法"
+        return None
+    hit = carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch}
+    for k, src in ((machine, "机器首选"), (lib1, "库首位")):
+        if k and k in hit and frozenset((ch, k)) not in variants:
+            return k, src
+    return None
+
+
+def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, variants=frozenset(), *,
+                machine: str | None = None, ref: str | None = None, pure: dict | None = None,
+                pair_machine_rule: bool = True, carved: str | None = None) -> str | None:
+    """放之前的两道拦（GM3 12-22）：①这格已有看图读法与 `ch` 不同；②`ch` 与该格另一候选／机器首选／整理本字是按刻形记的字对。
+    返回不放的原因，没有返回 None。`others`＝除 `ch` 外这格的候选字集合；`reads` 见 `existing_vision_reads`；`carve_of(vol)`→{字: 伙伴集合}。"""
+    # ``carved``＝已记作原刻字（校记）的字（用户 12-29：异义字对按文意改正、原刻字另记）：①② 只放过恰好是它的那一个，其余照拦
+    diff = sorted(x for x in (reads.get(cell) or ()) if x and x != ch)
+    if diff and not (carved and diff == [carved]):
         return f"已有看图读法「{'、'.join(diff)}」与文意字「{ch}」相反"
     hit = sorted(carve_of(vol).get(ch, set()) & {x for x in others if x and x != ch})
-    if hit:
+    if hit and not (carved and hit == [carved]):
         return f"「{ch}」与「{'、'.join(hit)}」是按刻形记的字对"
     # 异体形不同（GM3 12-22，康熙字典 04:50:2:6a、04:122:6:14b：库首位和图上是戸，文意判在 尸户 对里选了户）：要放的字与库首位／机器首选／整理本字互为异体
     # （登记表 variant 组）而字形不同 → 不放。放行字与库首位同一字形才放。
@@ -460,11 +521,12 @@ def hold_reason(cell: str, vol: str, ch: str, others, reads: dict, carve_of, var
 
 def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, book: str | None = None,
          min_trials: int = MIN_TRIALS, min_frac: float = MIN_FRAC, vision_reads: dict | None = None, carve_of=None,
-         carve_book: str | None = None):
+         carve_book: str | None = None, strict: bool = True):
     """→ (可写 [(row, 字, votes)], 跳过 [(row, 原因)])。
 
     ``held``：key（册:页:列:格，已按 u 取现格号）→ 这格现有的落定钉事件（`web_votes.latest_human` 的结果，人裁＋AI 钉）。
     ``vision_reads``／``carve_of``：已有看图读法、刻形字对表，不给就现读（`existing_vision_reads`、`collect.carve_pairs_env(book=carve_book, vol=…)`）。
+    ``strict``：按放行写时恒开——各路须全部高把握、没有两读都通／人名地名；只有写旧低置信档（--low-conf，不算放行）才关。
     行里带 ``cand``／``machine``／``ref`` 才能核刻形字对；都没有而该字有刻形伙伴时，核不了就不放（skipped 写明降级）。"""
     from .levels import event_level
     groups = GROUPS if groups is None else groups
@@ -505,6 +567,8 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             skipped.append((r, "已有人裁，不盖" if event_level(e) == "human" else "已有 AI 钉，不盖"))
             continue
         ch, votes, why = decide(r.get("trials") or [], min_trials=min_trials, min_frac=min_frac)
+        if not why and strict:
+            why = trials_problem(r.get("trials") or [])
         if not why and low_conf_without_evidence(r.get("trials") or [], ch, r):
             why = "有低置信票且没有第二证据（整理本字／机器首选），退待审"
         if why:
@@ -544,8 +608,13 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
                 skipped.append((r, "行里缺 cand／machine／ref，刻形字对／异体形核不了（只核了看图读法），不放"))
                 continue
             from ..collect import context_pairs
+            _cv = (carved_char(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants, machine=r.get("machine"), lib1=r.get("lib1"))
+                   if carve_correct_on(r.get("book_id")) else None)
+            if _cv:
+                r["carved"], r["carved_src"] = _cv          # 异义字对按文意改正、原刻字记校记（用户 12-29）
             why = hold_reason(r["cell"], r["book"], ch, others, vision_reads, carve_of, variants,
-                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]))
+                              machine=r.get("machine"), ref=r.get("ref"), pure=context_pairs(carve_book or r["book"]),
+                              carved=_cv[0] if _cv else None)
             if why:
                 skipped.append((r, why))
                 continue
@@ -558,6 +627,46 @@ def plan(rows: list[dict], held: dict, *, groups: dict[str, str] | None = None, 
             else:
                 ok.append((r, ch, votes))
     return ok, skipped
+
+
+#: 这些原因不是判字结果，不写「没放行」备注
+_NO_NOTE = ("已有人裁", "已有 AI 钉", "同一格重复", "缺 book")
+
+
+def unreleased_note_rows(skipped: list[tuple[dict, str]]) -> dict[str, list[dict]]:
+    """没放行的格 → {册: write_notes 的行}（12-29：以前多数票只记放行，没放行的格不留痕，放行率算不出）。
+    只写判过字的；有人裁／已有 AI 钉的不写。话是给用户看的，只用白话，内部原因码不写进去。"""
+    CM = {"high": "高", "mid": "中", "low": "低"}
+    by: dict[str, list[dict]] = {}
+    for r, why in skipped:
+        ts = [t or {} for t in (r.get("trials") or [])]
+        if not ts or not r.get("cell") or r.get("u") is None or why.startswith(_NO_NOTE) or "有过" in why:
+            continue
+        chars = [str(t.get("char") or "") for t in ts]
+        one = chars[0] if chars[0] and len(set(chars)) == 1 else ""
+        rs = [x for x, f in (("各次判断不一致", not one), ("把握不够高", any(t.get("conf") != "high" for t in ts)),
+                             ("两读都通", any(t.get("both") for t in ts)), ("疑为人名地名", any(t.get("isname") for t in ts))) if f] or ["没通过放行前的核对"]
+        vol = str(r["cell"]).split(":")[0]
+        det = "；".join(f"第{i}次判「{c or '无'}」（把握{CM.get(str(t.get('conf')), '不明')}）" for i, (c, t) in enumerate(zip(chars, ts), 1))
+        by.setdefault(vol, []).append({"册": vol, "u": str(r["u"]), "格号": r["cell"], "AI判": one, "置信": "mid" if one else "low",
+                                       "状态": "pending" if one else "unsure", "一句话": f"倾向{one or '难定'}；没放行：{'、'.join(rs)}"[:40],
+                                       "详情": f"只看上下文判断：{det}。没放行原因：{'、'.join(rs)}。留网站待审。", "检索": "", "出处": ""})
+    return by
+
+
+def write_unreleased_notes(skipped, batch: str, root) -> int:
+    from ..write_notes_tool import load_write_notes
+    wn, n = load_write_notes(), 0
+    model = {id(r): ",".join(dict.fromkeys(str(t.get("model")) for t in (r.get("trials") or []) if (t or {}).get("model"))) or str(r.get("model") or "") for r, _ in skipped}
+    ms = ",".join(dict.fromkeys(m for m in model.values() if m))
+    for vol, rows in sorted(unreleased_note_rows(skipped).items()):
+        p = Path(root) / "notes" / f"{vol}.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as o:
+            for x in rows:
+                o.write(json.dumps(wn.row_to_note(x, "L2", ms, batch), ensure_ascii=False) + "\n")
+                n += 1
+    return n
 
 
 def main(argv=None) -> int:
@@ -594,7 +703,16 @@ def main(argv=None) -> int:
         raise SystemExit("✗ 刻形字对配置查不到，刻形守卫会无声放过：\n  " + "\n  ".join(bad_cfg) + "\n  补配置（书层 ref_carved_pairs、GUJI_CARVE_PAIRS、--book-name），或明知如此加 --no-carve-config")
     for line in carve_empty_notes({str(r.get("book") or a.book) for r in rows}, a.book_name):
         print(line)
-    ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name)
+    ok, skipped = plan(rows, held, groups=gs, book=a.book, carve_book=a.book_name, strict=not a.low_conf)
+    # 至少两个不同模型（写入闸同一条规则，干跑就先说清，不等真写才整批被拒）
+    _k = []
+    for r, ch, v in ok:
+        _w = models_problem(r.get("trials") or [], r.get("model")) if not a.low_conf else None
+        if _w:
+            skipped.append((r, _w))
+        else:
+            _k.append((r, ch, v))
+    ok = _k
     # 任何时候有过人裁或读者票的格不写（held 只看每格最新一条钉，人裁在前、AI 钉在后会漏；GM4 12-28）：同 wenyi_batch.finish 的 ever_ruled_block
     if a.apply and not a.ws:
         raise SystemExit("✗ 多数票 --apply 要 --ws <工作区 id>：写前要查每格有没有人裁／读者票，不知道 ws 不写")
@@ -656,7 +774,11 @@ def main(argv=None) -> int:
         print(f"  ✗ 拒写 {getattr(e.target, 'key', '')}「{e.payload.get('shape')}」：{why}")
     if refused and a.out:
         Path(str(a.out) + ".refused.tsv").write_text("".join(f"{getattr(e.target, 'key', '')}\t{e.payload.get('shape')}\t{why}\n" for e, why in refused), encoding="utf-8")
+    _row = {r.get("cell"): r for r, _, _ in ok}
+    skipped += [(_row[getattr(e.target, "key", "")], why) for e, why in refused if getattr(e.target, "key", "") in _row]
     n = log.append(evs)
+    nn = write_unreleased_notes(skipped, a.batch, feedback_root())
+    print(f"没放行的格写了 {nn} 条备注 → {Path(feedback_root()) / 'notes'}（推库时一并 --only）")
     print(f"写了 {n} 条 → {log.batch_path(a.batch)}（推库：guji db sync --only feedback/events/{a.batch}.jsonl，不带 --sync）")
     return 0
 

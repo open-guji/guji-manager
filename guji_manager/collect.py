@@ -50,10 +50,12 @@ from .products_io import decide_pages, layer
 import argparse
 import shutil
 import datetime as dt
+import importlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -280,6 +282,18 @@ def vote_chars(draft_dir: Path) -> dict[str, tuple[str, str]]:
         if c and a and c not in PLACEHOLDERS:
             out[bare(a)] = (c, "票")
     return out
+
+
+def _vote_times(draft_dir: Path) -> dict[str, str]:
+    """本轮票的投票时刻 ``{格: ISO}``（``cellvotes draft`` 写的 ``vote_ts.tsv``；没有这个文件＝空）。"""
+    f = Path(draft_dir) / "vote_ts.tsv"
+    if not f.exists():
+        return {}
+    return {bare(a): ts for a, ts in (ln.split("\t")[:2] for ln in f.read_text(encoding="utf-8").splitlines() if "\t" in ln)}
+
+
+def _git_out(cwd, *args) -> str:
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def vote_figures(draft_dir: Path) -> set[str]:
@@ -2631,6 +2645,28 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
         want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
         plan = plan_edits(char, want, box, same, book=book)
+        plan["later_edit"] = []
+        if plan["apply"]:          # 裁定之后书文又改过的格不落（旧批每轮重放会把改对的字改回去；全唐文 028／045，12-29）
+            try:
+                _L = importlib.import_module("guji_manager.land_web")          # 晚绑定：免得 collect 与 land_web 成环
+                from .swap.booktext import _bt_dir as _btdir
+                _hist = _L.partial_clone(Path(tempfile.gettempdir()) / f"guji-bt-history-{text_id}-{ch}",
+                                         _git_out(wt, "remote", "get-url", "origin"))
+                _u = {c_["a"]: c_.get("u") for pg_ in char.get("pages") or [] for col_ in pg_.get("columns") or [] for c_ in col_.get("cells") or []}
+                _ai_t = {}
+                if any(str(x[3]).startswith("AI") for x in plan["apply"]):
+                    _ai_t = ai_ruling_ts(book)
+                plan["apply"], plan["later_edit"] = _L.hold_reverts(
+                    _hist, f"{_btdir(wt, text_id).relative_to(wt).as_posix()}/default/{ch}.char.json", ch, plan["apply"], _u,
+                    text_id=text_id, vote_ts=_vote_times(draft), ai_ts=_ai_t, same=same)
+            except Exception as e:  # noqa: BLE001 —— 查不成：改已有字的格这次都不落，下一趟再查
+                _why_h = f"裁定后改没改查不成（{type(e).__name__}: {str(e)[:120]}）"
+                _keep = [x for x in plan["apply"] if x[1] in ("", "□", "〓")]
+                plan["later_edit"] = [(*x[:4], _why_h) for x in plan["apply"] if x not in _keep]
+                plan["apply"] = _keep
+            if plan["later_edit"]:
+                notes.append(f"裁定后书文改过或查不清，{len(plan['later_edit'])} 格不落（累积清单见 ops/ruling_unlanded 每日出单；要落请用户重新裁一次）："
+                             + "；".join(f"{x[0]} {x[1]}→{x[2]} {x[4]}" for x in plan["later_edit"][:6]))
         if a.dry_run:                              # 演练多报 AI 段：会落／留现字／同义异体／与整理本不同（只读；真跑不走这里）
             try:
                 _head, _rows = ai_dryrun_report(text_id, book, char, plan, ai_stats, notes, same, ai if not getattr(a, 'no_ai', False) else None)

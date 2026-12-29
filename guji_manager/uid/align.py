@@ -281,14 +281,14 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         while f in ret and "into" in ret[f] and ret[f]["into"] not in seen:
             f = int(ret[f]["into"]); seen.add(f)
         bad_u = [x for x in (u, f) if x in (decided_u or set()) or x in (carded_u or set())]
-        # 放行一种（WYG 12-28）：实字、只有最终号上有开着的卡，且卡全在这次配上的新格上（卡不用动，书文改用最终号是追上账和卡）；
-        # 两个号都没有人裁／读者票、旧号没有开着的卡。卡在哪格查不到照旧拒；后面五样核对一样不少。
+        # 卡随号走（12-29 定）：只有最终号上有开着的卡，且两个号都没有人裁／读者票 → 不算压着；卡不在新格的跟着最终号挪过去（pending remap）。
+        # 旧号上有开着的卡、卡在哪格查不到照旧拒；后面五样核对一样不少。
         k_new = p_of_a.get(a)
         if (bad_u == [f] and f != u and _real(bt_chars.get(a)) and not {u, f} & (decided_u or set())
-                and k_new is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {k_new}):
+                and k_new is not None and (card_cells or {}).get(f)):
             card_ok.append((a, u, f, k_new))
             bad_u = []
-        # □ 走退役那条路的同样认（WYG 12-28 第二次）：旧格被新框盖住、最终号在书文里只有一个 □ 格、卡全在它的新格上。
+        # □ 走退役那条路的同样认（WYG 12-28 第二次）：旧格被新框盖住、最终号在书文里只有一个 □ 格。
         # 两个 □ 并成一框时最终号那格按 IoU 可能配不上：同一个新框也盖住它、且没配给别的书文格，就配给它（否则报空位）。
         elif (bad_u == [f] and f != u and pos_mode and a in cover and not _real(bt_chars.get(a))
                 and not {u, f} & (decided_u or set())):
@@ -299,7 +299,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
                 merged = kf is None and cover.get(af) == cover[a] and cover[a] not in {kk for x, kk in pairs if x != a}
                 if merged:
                     kf = cover[a]
-                if kf is not None and (card_cells or {}).get(f) and set(card_cells[f]) == {kf}:
+                if kf is not None and (card_cells or {}).get(f):
                     if merged:
                         p_of_a[af] = kf
                         pairs.append((af, kf))

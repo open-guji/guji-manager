@@ -143,7 +143,8 @@ def cmd_advance(a) -> None:
     try:
         r = advance(a.book, _store(a), _pages(a.pages), dry_run=a.dry_run, force=a.force, booktext=bt, shift=sh,
                     skip_shift_suspect=bool(getattr(a, "skip_shift_suspect", False)),
-                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None))
+                    strict_shift_pins=_strict_pins(a), label=getattr(a, "label", None),
+                    skip_char_suspect=bool(getattr(a, "skip_char_suspect", False)))
     except ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     _print({k: v for k, v in r.items() if k not in ("merge_report", "merge_check")})
@@ -165,6 +166,12 @@ def cmd_advance(a) -> None:
         for x in rep["notes"]:
             print(f"ⓘ {r['book']} 第 {rep['page']} 页并号：幸存号 u{x['u']} 的裁定「{x['ruling']}」≠ 新格字「{x['new_char']}」"
                   f"（{x['into']}，并进 {x['absorbed']}{('，级别 ' + x['level']) if x.get('level') else ''}）：只报不拦", file=sys.stderr)
+    if r.get("char_suspect"):
+        pgs = sorted(int(p) for p in r["char_suspect"])
+        print(f"⚠ {r['book']}：{len(pgs)} 页「号上的旧字」与「格上新认的字」对不上，没入账、其余页{'照算' if a.dry_run else '已入'}："
+              + "；".join(f"第 {p} 页 {r['char_suspect'][p][0]}/{r['char_suspect'][p][1]} 格（{'、'.join(r['char_suspect'][p][2][:2])}）" for p in pgs[:20])
+              + "。停下的页账里还是旧切分：换书文用 --only-pages 避开，查清后再单页入账", file=sys.stderr)
+        print(f"✗ 退出码 3：停下的页 {pgs}", file=sys.stderr)
     if r.get("shift_suspect"):
         lst = "；".join(f"第 {p} 页 dx≈{v[0]} dy≈{v[1]}" for p, v in list(r["shift_suspect"].items())[:12])
         print(f"⚠ {r['book']}：{len(r['shift_suspect'])} 页疑似整页平移（换了页图），没入账、其余页已入：{lst}。"
@@ -187,6 +194,8 @@ def cmd_advance(a) -> None:
     if h and h["gone"]:
         print(f"ⓘ 这次退役 {h['gone']} 个 u；其上还挂着 人裁 {h['human']} 条、人钉 {h['pin']} 条、待审条目 {h['pending']} 条"
               "（只报不改：按 u 绑的人裁人钉已不绑格，待审条目指向已不存在的格；要不要作废／转待审由书线看清单定）", file=sys.stderr)
+    if r.get("char_suspect") and not r.get("restore_blocked"):
+        sys.exit(3)
     if r.get("restore_blocked"):       # 有页没入账就不能报成功（CV0 12-28）；放最后，页号完整（执行机 runner 认它）
         print(f"✗ 退出码 3：其余页照办，还原被挡页 {sorted(x['page'] for x in r['restore_blocked'])}", file=sys.stderr)
         sys.exit(3)
@@ -413,7 +422,9 @@ def cmd_align_page(a) -> None:
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
     for x, u, f, k in pl.get("card_ok") or []:
-        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：u{f} 开着的卡已在新格 {k}，旧号无卡，两号无人裁／读者票")
+        at = [c for _, v, c, _ in cards if v == f and c != k]
+        print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：旧号无卡，两号无人裁／读者票；u{f} 开着的卡"
+              + (f"现在 {'、'.join(at)}，随号挪到 {k}（换书文后重挂；目前只干跑）" if at else f"已在新格 {k}"))
     if seen is not None:
         here = {u for u, _ in bt_pg.values() if u} & set(seen)
         used = pl.get("blank_used") or {}
@@ -446,7 +457,7 @@ def cmd_align_page(a) -> None:
     if pl["probs"]:
         sys.exit(1)
     if not a.write:
-        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages；推库另跑 db push --only）")
+        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages（换完会列待审卡要不要挪；目前只干跑不写卡）；推库另跑 db push --only）")
         return
     bak = led.path.with_name(led.path.name + ".bak-align-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
     shutil.copy2(led.path, bak)
@@ -540,6 +551,12 @@ def _decided_and_cards(book: str, us: list[int]):
             dec |= {int(u) for (u,) in c.execute(f"SELECT u FROM text_decision WHERE ws = %s AND book IN ({qv}) AND level <> %s AND u IN ({qu})", [ws] + vols + ["ai"] + ch).fetchall()}
             cards += [(i_, int(u), cell, st) for i_, u, cell, st in c.execute(
                 f"SELECT item_id,u,cell,state FROM pending_live WHERE ws = %s AND vol IN ({qv}) AND state = %s AND u IN ({qu})", [ws] + vols + ["open"] + ch).fetchall()]
+        on_card = {i_: u for i_, u, _, _ in cards}          # 读者票可能只记卡号、不带 u：按卡号再查一遍，有票的卡不许随号走
+        ids = sorted(on_card)
+        for i in range(0, len(ids), 40):
+            ch = ids[i:i + 40]
+            qi = ",".join(["%s"] * len(ch))
+            dec |= {on_card[x] for (x,) in c.execute(f"SELECT item FROM text_decision WHERE ws = %s AND item IN ({qi}) AND level <> %s", [ws] + ch + ["ai"]).fetchall()}
     except Exception as e:  # noqa: BLE001
         print(f"⚠ 查裁定／卡失败，保守当全部有裁定：{e}", file=sys.stderr)
         return set(us), []
@@ -1077,6 +1094,21 @@ def _open_pending_u(book: str) -> dict[int, str]:
         return {}
 
 
+def _unmerge_names(path: str, book: str) -> set[tuple[str, int]]:
+    """名单 tsv（列：工作区、册、格、放回的号）→ 本工作区本册的 {(册:页:列:格, u)}。一行都对不上就停。"""
+    import csv
+    from .._cv import workspace_id
+    ws = workspace_id(Path(os.environ["GUJI_WORKSPACE"]))
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    if not rows or not {"工作区", "册", "格", "放回的号"} <= set(rows[0]):
+        sys.exit(f"✗ {path} 要有表头：工作区、册、格、放回的号")
+    out = {(f"{book}:{x['格']}", int(x["放回的号"])) for x in rows if x["工作区"] == ws and x["册"] == book}
+    if not out:
+        sys.exit(f"✗ {path} 里没有 {ws} 册 {book} 的行")
+    return out
+
+
 def cmd_rebind(a) -> None:
     """书文用的号被账换成了别的号、原号在账里记 gone 且没人用 → 追加行把原号换回（缺省只报，--write 才写）。"""
     from . import booktext as _BT
@@ -1090,7 +1122,17 @@ def cmd_rebind(a) -> None:
     if r is None:
         sys.exit("✗ 找不到 book-text char.json")
     pend = _open_pending_u(a.book)
-    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend)
+    um = bool(getattr(a, "unmerge", False))
+    if um and a.write and not (a.why or "").strip():
+        sys.exit("✗ --unmerge --write 要写 --why（出处）")
+    if um and a.write and not a.only:
+        sys.exit("✗ --unmerge --write 要给 --only <名单.tsv>：只放回名单里的号（书文落后的页按书文框放回会放错，名单外一律不动）")
+    only = _unmerge_names(a.only, led.book) if um and a.only else None
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend, unmerge=um, cord=r[1] if um else None, only=only)
+    if um and (a.why or "").strip():
+        for d in lines:
+            if d.get("src") == "rebind":
+                d["why"] = a.why
     _n_rb = sum(int((d.get("via") or {}).get("rebind") or 0) for d in lines if d.get("src") == "rebind")
     if _n_rb != len(rep["换回"]):         # 写的行与要换的格数对不上：直接拒写（三国志 13 册 6 格写了 5 行，WYG 12-25）
         sys.exit(f"✗ 要换回 {len(rep['换回'])} 格，账行里只记了 {_n_rb} 个换回，不写")
@@ -1100,6 +1142,10 @@ def cmd_rebind(a) -> None:
     except _BT.ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     print(json.dumps({"换回": len(rep["换回"]), "不动": len(rep["不动"]), "页": len(lines)}, ensure_ascii=False))
+    if only is not None:
+        miss = only - {(x["cell"], x["书u"]) for x in rep["换回"]}
+        if miss:
+            print(f"⚠ 名单里有 {len(miss)} 个没放回：" + "、".join(f"{c} u{u}" for c, u in sorted(miss)[:10]), file=sys.stderr)
     for x in rep["不动"][:20]:
         print(f"  不动 {x['cell']} 书u{x['书u']} 账u{x['账u']}：{x['why']}", file=sys.stderr)
     if a.out:
@@ -1337,6 +1383,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--shift", metavar="TSV", help="拆页重拆换图后的平移表（册 页 dx dy，或 CV0 已换页表）：旧账框按它挪到新图坐标再配 u；账行记 shift")
     q.add_argument("--skip-shift-suspect", action="store_true",
                    help="疑似整页平移的页不入账、只报，其余页照常入（执行机收尾前本机临时入账用；正式入账别用，要 --shift）")
+    q.add_argument("--skip-char-suspect", action="store_true",
+                   help="整页字对不上（疑似绑到邻格）的页不入账、逐页列出，其余页照常入账（缺省：有一页就整册不入）；退出码 3")
     q.add_argument("--strict-shift-pins", action="store_true",
                    help="严格模式（runner 的 uid advance 一律带）：跳过的平移页上有带 u 不带框的钉就整次失败，不静默丢绑定")
     q.add_argument("--shift-revs", metavar="auto|旧rev[:新rev]", help="平移直接从页表算：旧 rev 按各页账行时间自动对页表 rev 历史（auto），人填数字只核对、对不上就停；新缺省取最新正式版；只认单一 crop，缩放旋转报错")
@@ -1497,6 +1545,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--pages", default=None)
     q.add_argument("--book-text", default=None, metavar="仓")
     q.add_argument("-o", "--out", default=None, help="清单 tsv")
+    q.add_argument("--unmerge", action="store_true", help="整册批量撤并错的号：账里记并入、书文还在用的号放回书文那一格（占位的号书文在用则不动）")
+    q.add_argument("--why", default="", help="--unmerge --write 必填：出处")
+    q.add_argument("--only", default=None, metavar="TSV", help="--unmerge：只放回名单里的号（列：工作区、册、格、放回的号）；--write 必填")
     q.add_argument("--write", action="store_true", help="真写（每页追加一行）；推库另跑 db push --only")
     q.add_argument("-w", "--workspace", default=None)
 

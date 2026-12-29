@@ -440,7 +440,8 @@ def _same_model_all(ms: list[str]) -> bool:
 def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
     """basis 以 ``wenyi`` 开头的新事件，载荷里要有真实证据，缺一样不放（GM3 12-27；老事件不走这里）：
       * 模型 ``model``（非空）；
-      * 各路 ``routes``＝[{char, conf, ...}]：``wenyi_majority`` 至少 3 路、其余至少 2 路，每路字＝放行字、conf=high（多数票允许 mid）、不是两读皆通／专名；
+      * 各路 ``routes``＝[{char, conf, ...}]：``wenyi_majority`` 至少 3 路、其余至少 2 路，每路字＝放行字、conf=high、不是两读皆通／专名；
+      * 各路至少两个不同模型（同一模型判几遍只算一路；三条写入口同一条规则，12-29）；
       * ``wenyi_majority`` 另要 ``votes`` 全部同字（得票＝总票数≥3）。
     手改 basis 标签、没带证据的一律不认。→ 不放的原因；过 → None。"""
     b = str(p.get("basis") or "")
@@ -462,11 +463,10 @@ def wenyi_evidence_problem(p: dict, ch: str) -> str | None:
         if bad:
             return f"文意依据：第 {i + 1} 路 " + bad
     for r in rts:
-        okc = ("high", "mid") if b == "wenyi_majority" else ("high",)       # 多数票放行（转述，待补原话：12-14 PST「都放行」「剩下的异义组：都交文意」）本来允许中把握，只要全部同字、没有低把握
-        if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") not in okc or r.get("both") or r.get("isname") or r.get("name"):
+        if not isinstance(r, dict) or r.get("char") != ch or r.get("conf") != "high" or r.get("both") or r.get("isname") or r.get("name"):
             return "文意依据：各路判字／把握不一致（或有路是两读皆通、专名），不放"
     ms = [str(r.get("model") or p.get("model") or "").strip().lower() for r in rts]
-    if (b != "wenyi_majority" or all(isinstance(r, dict) and r.get("model") for r in rts)) and _same_model_all(ms):                          # 同一模型多次采样只算一份文意证据（用户 12-22 口径；GM4 12-27 余项：写同一个模型的两路也能过）
+    if _same_model_all(ms):                          # 同一模型多次采样只算一份文意证据（用户 12-22 口径；GM4 12-27 余项：写同一个模型的两路也能过）
         return "文意依据：各路是同一个模型，只算一路文意证据，不放（要两个不同模型各判一路）"
     if b == "wenyi_majority":
         v = p.get("votes")

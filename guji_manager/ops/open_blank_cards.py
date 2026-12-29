@@ -21,7 +21,8 @@ import sys
 from pathlib import Path
 
 SRC = "script:blank-open"
-REASON = "stage_missing"
+#: 补开的卡没有管线给的原因，照实记 unknown（原来写 stage_missing「管线缺件」是错的，GM 12-29）。同格旧条目带着原因时 pending add 会沿用。
+UNKNOWN_WHY = "书文□没有开着的卡、补开时没有原因记录"
 
 
 BOOK_TEXT = "/root/land-web/book-text"
@@ -151,11 +152,11 @@ def _note(r: dict) -> str:
 
 def _add_argv(vol: str, ws: str, wsd: Path, part: list[dict]) -> list[str]:
     """一批格的 ``pending add`` 参数；逐格的说明与 AI 字写进 ``--per-cell`` 文件。"""
-    per = {r["a"]: {"note": _note(r), **({"cand": r["ai"], "cand_by": "AI 曾判字（无合格依据，未写入）"} if r.get("ai") else {})} for r in part}
+    per = {r["a"]: {"note": _note(r), "needs_human": False, "recheck_origin": "first_blank", **({"cand": r["ai"], "cand_by": "AI 曾判字（无合格依据，未写入）"} if r.get("ai") else {})} for r in part}
     f = wsd / f"per-cell-{vol}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(per, ensure_ascii=False), encoding="utf-8")
-    cmd = ["pending", "add", vol, *[r["a"] for r in part], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--reason", REASON,
+    cmd = ["pending", "add", vol, *[r["a"] for r in part], "-w", str(wsd), "--text-id", ws, "--chapter", vol.zfill(3), "--allow-unknown", "--unknown-why", UNKNOWN_WHY,
            "--per-cell", str(f), "--src", SRC, "--why", "书文□无卡补开（GM2 12-28）"]
     for r in part:
         cmd += ["--expect-u", f"{r['a']}={r['u']}"]

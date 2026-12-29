@@ -382,6 +382,12 @@
   "96mid1ogzk": {
    "name": "殿本",
    "traits": {
+    "publish.image_path": {
+     "value": "旁车直出",
+     "source": "CV0 来信 #179：總目网页由 siku_zongmu_iiif.py 按旁车出图、整页图由切片脚本自传，从没有 guji source cos-tier 的账；GM 12-29 抽核 100 册，manifest 的 bim:cos 地址和矩阵与旁车算出的逐页相同",
+     "date": "2026-12-29",
+     "reason": "殿本總目网页按旁车出图、整页图由切片脚本自传，从没有书影账（CV0 来信 #179；GM 12-29 核 100 册逐页相同）"
+    },
     "ref.diff_noise": {
      "value": "高",
      "source": "ref_coord_tier.json note_rdo：用户 12-24 16:20 PST 答「都按建议」（ZM 转述，协调者 12-25 核定范围）",

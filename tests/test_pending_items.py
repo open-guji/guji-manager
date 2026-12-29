@@ -69,7 +69,7 @@ def test_add_on_withdrawn_reopens_only_when_asked(tmp_path):
 def test_cli_add_reopens_withdrawn_with_hint(tmp_path, capsys):
     from guji_manager.commands import run
     base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
-    run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", "--recheck-intent", "ask_again", *base])
+    run(["pending", "add", "vol04", "1:1:2", "--note", "a", "--recheck", "--recheck-intent", "ask_again", "--reason", "ref_gap", *base])
     run(["pending", "withdraw", "vol04", "1:1:2", "--why", "错", *base])
     capsys.readouterr()
     run(["pending", "add", "vol04", "1:1:2", "--note", "b", "--recheck", "--recheck-intent", "ask_again", *base])
