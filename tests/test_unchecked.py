@@ -349,7 +349,8 @@ def test_settle_apply_refused_until_new_close_rule_live(monkeypatch):
     """协调者 12-28：新关卡规则上线（0.8.208）前，pending-settle --apply 默认拒绝真关；只演练不受影响。"""
     import pytest
     from guji_manager.review import settle_sync as S
-    assert S.CLOSE_RULE_LIVE is False
+    assert S.CLOSE_RULE_LIVE is True          # 0.8.212 起放开（新关卡规则已随 0.8.211 发出）
+    monkeypatch.setattr(S, "CLOSE_RULE_LIVE", False)   # 关回去时仍要整趟拒绝
     with pytest.raises(RuntimeError, match="新关卡规则未上"):
         S.sync_workspace(None, "ws", None, apply=True)
 

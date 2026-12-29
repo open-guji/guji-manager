@@ -1,0 +1,1 @@
+- 对账真关硬闸放开（`settle_sync.CLOSE_RULE_LIVE=True`）：手工 `guji pending-settle --apply` 按新关卡规则真关。land-web 即时对账（`LAND_WEB_SETTLE=0`）和 collect-all「待审对账」步仍关着，不会自动关卡。
