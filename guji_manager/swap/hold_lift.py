@@ -5,6 +5,7 @@
   名单为空而排除表有 figure 行＝没读到事件日志，算缺（不拿空名单放行）。
 2 cv 含 exclusion-lift：能 import 出 register_provider，且 cv 版本不低于 config/hold_lift.json 的 min_cv。
 3 对拍误放 0（不许绕）：tools/dianjiao/换包解除对拍.tsv 该书最新一行误放=0，且绑定的 cv／manager 版本等于当前版本。
+  这张表运行时从 manager dev 读（同停落名单，协调者 12-28：补一行对拍不用等发版）；取不到、表头不对＝按缺处理，不回落到包内旧文件。
 4 排除名单里没有 u 的项（本册）：登记表机制 exclusion_nou_checked 有该书该册的行（书线带逐格理由；可按册放行）。
 5 manager 版本不低于 config/hold_lift.json 的 min_manager（gm3-fill-pending-jiazhu 随发版上线时填）。
 """
@@ -19,6 +20,32 @@ from pathlib import Path
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "hold_lift.json"
 PAIRS = Path(__file__).resolve().parent.parent.parent / "tools" / "dianjiao" / "换包解除对拍.tsv"
 MAX_AGE_H = 24
+PAIRS_REPO, PAIRS_REF, PAIRS_TTL = "open-guji/guji-manager", "dev", 300
+PAIRS_HEADER = "书\t册\t误放\tcv版本\tmanager版本"
+PAIRS_CACHE: Path | None = None          # 缓存目录；缺省系统临时目录
+
+
+def _latest_pairs() -> tuple[Path | None, str | None]:
+    """取 dev 上最新的对拍表到临时目录（5 分钟内复用）→ (文件, 错误)。用 gh（带令牌）取。"""
+    import os
+    import subprocess
+    import tempfile
+    import time
+    f = (PAIRS_CACHE or Path(tempfile.gettempdir()) / "guji-swap-pairs-cache") / PAIRS.name
+    try:
+        if f.exists() and time.time() - f.stat().st_mtime < PAIRS_TTL:
+            return f, None
+        r = subprocess.run(["gh", "api", f"repos/{PAIRS_REPO}/contents/tools/dianjiao/{PAIRS.name}?ref={PAIRS_REF}",
+                            "-H", "Accept: application/vnd.github.raw"], capture_output=True, timeout=60)
+        if r.returncode or not r.stdout.decode("utf-8", "replace").startswith(PAIRS_HEADER):
+            return None, f"gh api 失败或表头不对：{r.stderr.decode('utf-8', 'replace')[:100].strip() or '内容不对'}"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        part = f.with_name(f"{f.name}.{os.getpid()}.part")
+        part.write_bytes(r.stdout)
+        part.replace(f)
+        return f, None
+    except Exception as e:  # noqa: BLE001
+        return None, f"{type(e).__name__}: {str(e)[:80]}"
 
 
 def _cfg() -> dict:
@@ -174,8 +201,13 @@ def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, 
     # 3
     mv, cv = _manager_ver(), _cv_ver()
     last = None
+    fetch_err = None
+    if pairs is None and not na:
+        pairs, fetch_err = _latest_pairs()
     try:
-        with open(pairs or PAIRS, encoding="utf-8", newline="") as f:
+        if pairs is None:
+            raise OSError("取不到最新对拍表")
+        with open(pairs, encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f, delimiter="\t"):
                 if r.get("书") == text_id and (not r.get("册") or r["册"] in ("*", vol, str(vol).lstrip("0"))):
                     last = r
@@ -183,6 +215,8 @@ def lift_preconditions(text_id: str, vol: str, ws: Path | str | None = None, *, 
         last = None
     if na:
         pass
+    elif fetch_err:
+        miss.append(f"③取不到 manager dev 最新对拍表（{fetch_err}）：换到 gh 能读 open-guji/guji-manager 的环境重跑；不许绕")
     elif last is None:
         miss.append("③没有本书的对拍记录（tools/dianjiao/换包解除对拍.tsv）：「补执行机心跳」线跑对拍后登记；不许绕")
     elif str(last.get("误放", "")).strip() != "0":
