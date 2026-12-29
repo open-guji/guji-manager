@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- 修：`land-web --from-batch` 对混用字组（己已巳…）按文意栏落，原先按刻形会把「已」改回「巳」（CV0 签，来信 #205）。
 - 新增 `ops/ruling_unlanded`（来信 #198）：数“用户裁定了、书文却不是那个字”的格（还是□／是别的字／格退号了），出看板指标 `BOOK.<ws>.ALL.RULING.UNLANDED_*` 与决定 id 清单；人核过的登 `tools/dianjiao/ai_hold/裁定未落已核.tsv`。只读。字按文意栏取（混用字组），每行核能否认定本人亲裁；停收、等字组的单列。
 - 书文缺字检查（`ops/book_lack`）：切分里认出了字、书文那个位置没有格的页。`uid_book_diff` 每日多出三个指标 `UID.BOOK_LACK_CELLS`／`BOOK_LACK_PAGES`／`BOOK_FRAME_PAGES` 和 `-lack.tsv` 清单；标 main 入账后当场提示页号。只报不拦。（GM 12-29：三史现有 52 页、353 字，大多是标 main 之后没换包或只换了别的页）
 
