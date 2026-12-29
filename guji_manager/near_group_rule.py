@@ -84,7 +84,29 @@ def card(ws: str, u: int, card_id: str) -> dict | None:
 def human_answer(ws: str, vol: str, u: int) -> dict | None:
     """这格在中心库有没有本人作答或 human 级裁定。"""
     A = _late("review.answers")
-    return A.answered(A.answers_by_u(ws, vol, [u], _query).get(int(u)))
+    hit = A.answered(A.answers_by_u(ws, vol, [u], _query).get(int(u)))
+    if hit:
+        return hit
+    # CV0 #257：ANSWER_KINDS 不含 skip（人跳过）和 char（人直接判字），史記人级 char 61、skip 13 行靠上面看不见：这两类也算本人／人级作答
+    return _skip_char_answer(ws, vol, u, A)
+
+
+def _skip_char_answer(ws: str, vol: str, u: int, A) -> dict | None:
+    """这格在中心库有没有人级（level=human 或用户本人账号）的 skip／char 行；有返回最新一行，没有 None。查库出错抛出（调用方当拒）。"""
+    if not (_NAME.match(str(ws)) and _NAME.match(str(vol))):
+        raise ValueError("ws／册号写法不对")
+    bs = ",".join(repr(b) for b in A.book_spellings(vol))
+    owners = A._owner_ids()
+    best = None
+    for r in _query("SELECT u, kind, level, value, ts, submitted_by, consumed FROM text_decision "
+                    f"WHERE ws='{ws}' AND book IN ({bs}) AND unit='cell' AND kind IN ('skip','char') AND u={int(u)}"):
+        kind, level, value, ts, by = r[1], r[2], r[3], r[4], r[5]
+        if level != "human" and by not in owners:
+            continue
+        row = {"kind": kind, "level": level, "value": value or "", "ts": ts or "", "by_owner": by in owners, "consumed": r[6]}
+        if best is None or row["ts"] >= best["ts"]:
+            best = row
+    return best
 
 
 def card_problem(c: dict, *, cell: str, vol: str, u: int, since: str) -> str | None:

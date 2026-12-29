@@ -93,6 +93,20 @@ def test_human_answer_blocks(monkeypatch):
     assert "已有人裁" in _check(_p())
 
 
+def test_skip_and_char_answers_block(monkeypatch):
+    """CV0 #257：人级 skip（跳过）、char（直接判字）不在 ANSWER_KINDS 里，也算已有人裁；reader 级、非本人的不算。"""
+    _db(monkeypatch)
+    base = N._query
+
+    def q(row):
+        return lambda sql: [list(row)] if "kind IN ('skip','char')" in sql else base(sql)
+    for kind in ("skip", "char"):
+        monkeypatch.setattr(N, "_query", q((7, kind, "human", "爪", "2027-01-03T00:00:00Z", "someone", 1)))
+        assert "已有人裁" in _check(_p()), kind
+    monkeypatch.setattr(N, "_query", q((7, "skip", "reader", "", "2027-01-03T00:00:00Z", "someone", 1)))
+    assert _check(_p()) is None
+
+
 def test_read_failure_refuses(monkeypatch):
     _db(monkeypatch)
 
