@@ -495,6 +495,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 钉子批量重核（seg_pin_recheck，CV1 11-26）：判据复用 cv seg_pins_check 第 1b／1c 节
     "pin_geometry": ("eval.seg_screen", "pin_geometry"),
     "page_pitch": ("eval.seg_screen", "page_pitch"),
+    # 夹注未决 JZN 的参校字证实（seg_check.jz_geo_rows，12-29）：与 cv half_width 同一判据
+    "ref_confirmed": ("eval.seg_screen", "ref_confirmed"),
+    "ref_ok_cell": ("eval.seg_screen", "ref_ok_cell"),
     "uncovered_ink": ("feedback.pins_check", "uncovered_ink"),
     "seal_spans_col": ("feedback.pins_check", "seal_spans_col"),
     "check_pin_vs_chars": ("feedback.pins_check", "check_pin_vs_chars"),

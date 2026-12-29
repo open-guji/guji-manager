@@ -900,14 +900,38 @@ JZFLAT_MIN_W = 150
 JZFLAT_EXEMPT = frozenset("王八玉入二三一士土工")  # 横画长的真单字，宽扁但不是并格
 
 
-def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=None) -> list[tuple]:
+def _ref_conf(prod: Path, book: str, page: int) -> dict:
+    """一页 {(列, 格号, sub): 参校字证实与否}（cv `seg_screen.ref_confirmed` 同一判据）；没有 align_ref／glyph_match 就空（不豁免）。"""
+    import json
+    from types import SimpleNamespace as NS
+
+    from ._cv import ref_confirmed
+    name = f"p{page:04d}.json"
+    try:
+        al = json.loads((Path(prod) / book / "align_ref" / name).read_text(encoding="utf-8"))["align_ref"]
+        gm = json.loads((Path(prod) / book / "glyph_match" / name).read_text(encoding="utf-8"))["glyph_match"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    aref = NS(coord=[NS(id=r["id"], ref_char=r.get("ref_char")) for r in al.get("coord") or []])
+    glyph = NS(columns=[NS(col=c["col"], chars=[NS(id=h["id"], slot=h["slot"], sub=h.get("sub"), candidates=h.get("candidates"))
+                                               for h in c.get("chars") or []]) for c in gm.get("columns") or []])
+    return ref_confirmed(glyph, aref)
+
+
+def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=None, ref_ok: list | None = None) -> list[tuple]:
     """只读产物（row_segment、cell_shrink、char_decide），**不要列图**：
     - JZN：夹注 a/b 两半宽度比 < `JZN_RATIO`；
     - JZFLAT：正文格字块又宽又扁且机器没放行，疑似夹注两字并成一格。
     行 (册, 页, 列, 旗, 说明)，说明首词是格号（同 cell_flags）。读不到的页**不再静默跳过**：记进 ``unchecked``（``unchecked.Unchecked``，不给就用进程内 GLOBAL），
-    由调用方在报告里单列「未检」（GUJI-903）。"""
+    由调用方在报告里单列「未检」（GUJI-903）。
+
+    JZN 的参校字证实（12-29，三史 SCADA 夹注未决）：两半的参校字都落在各自字形匹配前 3 名、上下邻格无反证，是窄字挨宽字
+    （十｜漢、曰｜攝），中缝没切错，不报；与 cv 的 half_width 同一判据（`seg_screen.ref_ok_cell`）。豁免的记进 ``ref_ok``
+    （行同 cv `geo_ref_ok`），报告里照样看得见。缝切进字里的（教｜便、欲｜畢）字形对不上参校字，照报。"""
     import json
+
     from . import unchecked as _U
+    from ._cv import ref_ok_cell
     U = unchecked if unchecked is not None else _U.GLOBAL
     rows = []
     for b in books:
@@ -928,13 +952,21 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
                 U.note("seg_check.JZN/JZFLAT", f"{b} p{page}", f"row_segment 读不出（{type(e).__name__}）")
                 continue
             cover_cols = {col["col"] for col in cols if "cover_tpl" in (col.get("flags") or [])}   # 卷首题列（cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查
+            conf = None                    # 本页有 JZN 才读 align_ref／glyph_match
             for col in cols:
                 cw = {}
+                shifted = any(str(x).startswith("layout_shift") for x in col.get("flags") or [])
                 for k in col.get("cells", []):
                     if k.get("sub") in ("a", "b") and k.get("kind", "").startswith("jiazhu"):
                         cw.setdefault(k["slot"], {})[k["sub"]] = float(k["x1"]) - float(k["x0"])
                 for slot, d in cw.items():
                     if len(d) == 2 and max(d.values()) > 0 and min(d.values()) / max(d.values()) < JZN_RATIO:
+                        if conf is None:
+                            conf = _ref_conf(prod, b, page)
+                        if conf and not shifted and ref_ok_cell(conf, col["col"], int(slot), "ab"):
+                            if ref_ok is not None:
+                                ref_ok.append((b, page, col["col"], "JZN", f"{slot}ab×{min(d.values()) / max(d.values()):.2f}"))
+                            continue
                         rows.append((b, page, col["col"], "JZN", f"{slot} 夹注半格宽 a{d['a']:.0f}／b{d['b']:.0f}"))
             ci = Path(prod) / b / "cell_shrink" / f"p{page:04d}.json"
             # 定字层新旧目录名逐页并认（旧包如殿本 cv 0.7.x 只有旧名，放行与否要读它；12-28：殿本 21:225:1:2 整格装两个夹注字，因此整册 JZFLAT 命中 0）
@@ -1024,7 +1056,7 @@ def run(books: list[str], out: Path, *, pages: set[int] | None = None, skip: dic
         rows["char_tall"] = char_tall_rows(books, pages, prod)
         from . import unchecked as _U
         _u0 = len(_U.GLOBAL)
-        rows.setdefault("cell_flags", []).extend(jz_geo_rows(books, pages, prod))
+        rows.setdefault("cell_flags", []).extend(jz_geo_rows(books, pages, prod, ref_ok=rows.setdefault("geo_ref_ok", [])))
         if len(_U.GLOBAL) > _u0:                  # 缺输入不再静默当通过：单独报「未检」（GUJI-903）
             print("⚠ " + "\n  ".join(_U.GLOBAL.lines()), file=sys.stderr)
     for b in books:
