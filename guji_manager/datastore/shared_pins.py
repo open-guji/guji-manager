@@ -102,9 +102,18 @@ def _groups(data: Path | str) -> dict:
 
 
 def model_refs(data: Path | str) -> list[tuple[str, int]]:
-    """``groups.model`` 里点了名的组共用模型 ``<组>@<版>``（cv ``book_config.group_model_refs``，12-28）；不带版本的只是登记，不列。"""
+    """``groups.model`` 里点了名的组共用模型 ``<组>@<版>``（cv ``book_config.group_model_refs``，12-28）；不带版本的只是登记，不列。
+    所钉组配置自己写的 ``shared_models`` 另见 ``group_shared_models``（要先有那份组配置）。"""
     v = _groups(data).get("model") or []
     return [parse_ref(x) for x in ([v] if isinstance(v, str) else v) if "@" in str(x)]
+
+
+def group_shared_models(group_yaml: Path | str) -> int | None:
+    """组配置 ``v<N>.yaml`` 顶层的 ``shared_models: <M>``：这版组配置配第几套组共用模型（cv ≥0.12.53）；没写返回 None。"""
+    import yaml
+    d = yaml.safe_load(Path(group_yaml).read_text(encoding="utf-8")) or {}
+    n = d.get("shared_models") if isinstance(d, dict) else None
+    return int(n) if n is not None else None
 
 
 def models_dir(root: Path | str, n: int) -> Path:

@@ -38,3 +38,7 @@ SJ-sui-revert-1202
 revert-GM4-pair-undo-*
 sj-cluster-1224-*
 gx-cluster-1224-*
+# 形近字待审格补判（12-28 用户点选放行一批）：由按对分类器自己定的字，不能回头当刻例或训练标签
+R-near-pairclf-1228
+R-near-seen-1228
+R-near-single-1228

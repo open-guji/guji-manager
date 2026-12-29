@@ -204,3 +204,13 @@ def test_lib_fold_chars_from_traits_equals_old_constant():
     """P3：lib_backfill 书层归一字对跳过名单由 char.fold_skip 推出，与迁前 BOOK_FOLD_CHARS 一致（全唐文 巿市、殿本 刋刊），其余书为空。"""
     got = {b: P.behavior(b)["lib_backfill.fold_chars"] for b in ("995ejelvk0", "96mid1ogzk", "99k3i35yww", "988g89tszv", "988g3f0wsu", "988mhdsvsz", "nobook")}
     assert got == {"995ejelvk0": "巿市", "96mid1ogzk": "刋刊", "99k3i35yww": "", "988g89tszv": "", "988g3f0wsu": "", "988mhdsvsz": "", "nobook": ""}
+
+
+def test_single_form_needs_ref_and_top_both_same():
+    """「本书只有一种写法」只管整理本字与库首位都是它的格；库首位是另一写法、书没登记、字不在名单里都不算。"""
+    P.reload()
+    assert P.single_form_ok("988g89tszv", "能", "能", "能") and P.single_form_ok("988g14m9dw", "並", "並", "並")
+    assert not P.single_form_ok("988g89tszv", "能", "能", "䏻") and not P.single_form_ok("988g89tszv", "能", None, "能")
+    assert not P.single_form_ok("988g25ri0x", "能", "能", "能") and not P.single_form_ok("988g89tszv", "", "", "")
+    for ws, chars in (("988g89tszv", "卿狀冒暴僭"), ("988g14m9dw", "卿暴鑒")):          # 用户看出不止一种写法的字不许进名单
+        assert not set(chars) & set(P.behavior(ws)["near.single_form"])

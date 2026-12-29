@@ -249,7 +249,9 @@ def book_text_reader(book_text_root: str | Path):
             return None
         k = (tid, str(vol))
         if k not in cache:
-            f = root / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default" / f"{vol}.char.json"
+            from ..text_pack_gate import _vol_names          # 条目册号可能是三位（宋書「022」），书文文件名是两位（22.char.json）：逐个写法试
+            d0 = root / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+            f = next((x for x in (d0 / f"{n}.char.json" for n in _vol_names(vol)) if x.is_file()), d0 / f"{vol}.char.json")
             m: dict = {}
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
@@ -1712,6 +1714,77 @@ def basis_ok_ids(withu: list[dict], events: list[dict], chapter: str, aliases, *
     return ok, why
 
 
+BATCH_CLOSE_IDS = "batch_close_ids"          # 登记表同目录下放单号清单的文件夹
+
+
+def _batch_close_regs(ws: str, path: Path | None = None, today: str | None = None) -> list[tuple[str, str, frozenset | None]]:
+    """登记表机制 batch_close_ok 的有效行 → ``[(批名, 批准时刻, 只许关的条目 id)]``；没写清单的第三项是 None（整批）。
+    覆盖对象写「批名 批准时刻」或「批名 批准时刻 清单=文件名」。到期、读不出、格式不对＝没有这一行；清单读不到＝空集（一张都不关），不当成没限制。"""
+    from datetime import date
+    from .. import account_registry as AR
+    today = today or date.today().isoformat()
+    p = Path(path or AR.REGISTRY_F)
+    out: list[tuple[str, str, frozenset | None]] = []
+    try:
+        rows = AR.mechanisms(p)
+    except (AR.RegistryUnreadable, OSError):
+        return []
+    for d in rows:
+        if d.get("机制") != "batch_close_ok" or d.get("状态") != "豁免" or ws not in d.get("ws", "").split(",") or (d.get("到期") or "") < today:
+            continue
+        c = (d.get("覆盖对象") or "").split()
+        if len(c) == 2:
+            out.append((c[0], c[1], None))
+        elif len(c) == 3 and c[2].startswith("清单="):
+            try:
+                txt = (p.parent / BATCH_CLOSE_IDS / Path(c[2][3:]).name).read_text(encoding="utf-8")
+                out.append((c[0], c[1], frozenset(x.strip() for x in txt.splitlines() if x.strip() and not x.startswith("#"))))
+            except (OSError, UnicodeDecodeError):
+                out.append((c[0], c[1], frozenset()))
+    return out
+
+
+def batch_close_rows(ws: str, path: Path | None = None, today: str | None = None) -> dict[str, str]:
+    """用户点名同意「这一批的单也关」的批次：``{批名: 批准时刻}``（只认全等批名）。没有登记＝没有例外（宁可不关）。"""
+    return {b: at for b, at, _ in _batch_close_regs(ws, path, today)}
+
+
+def batch_close_only(ws: str, path: Path | None = None, today: str | None = None) -> dict[str, frozenset]:
+    """只同意关一部分的批：``{批名: 只许关的条目 id}``（用户只看过一批里的一部分时，登记行必须带清单）。"""
+    return {b: ids for b, _, ids in _batch_close_regs(ws, path, today) if ids is not None}
+
+
+def batch_close_ids(withu: list[dict], events: list[dict], chapter: str, aliases, hists: dict, rows: dict[str, str], *,
+                    only: dict[str, frozenset] | None = None, text_chars=None, stopped=frozenset(), held_batches=frozenset()) -> dict[str, dict]:
+    """点名批例外（用户 12-28 点选「关掉这一批」）：返回 ``{卡 id: 那条裁定事件}``。整批同意不当人裁，只让这批的卡能关，逐格全部满足才算：
+    ①格上最新的裁定是登记批里的 AI 带字裁定；②书文现字就是这个字；③格上没有任何非 AI 的意见（人裁、读者票、看不清、切坏），有就走原规则；
+    ④卡这一段是批准时刻之前开的（之后新开的是新问题，不算批过）；⑤没停落、没冻结、不在暂缓批、卡没挂保持标记；
+    ⑥登记行带单号清单（only）的批，只认清单里的卡：同批里用户没看过的格不跟着关。"""
+    if not rows or text_chars is None:
+        return {}
+    by_u: dict[int, list[dict]] = {}
+    for e in events:
+        by_u.setdefault(int(e["u"]), []).append(e)
+    out: dict[str, dict] = {}
+    for r in withu:
+        if r["id"] in stopped or (r.get("doc") or {}).get(HOLD_FIELD):
+            continue
+        evs = [e for e in by_u.get(int(r["u"]), ()) if key_is_cell(e.get("key"), chapter, r["cell"], aliases)]
+        if not evs or any(e.get("lv") != "ai" or _no_answer(e) or _is_figure(e) or e.get("batch") in held_batches for e in evs):
+            continue
+        last = max(evs, key=_ev_rank)
+        ok_at = rows.get(str(last.get("batch") or ""))
+        if not ok_at or not last.get("shape") or text_chars.get(int(r["u"])) != last["shape"]:
+            continue
+        if only and r["id"] not in only.get(str(last["batch"]), (r["id"],)):
+            continue
+        opened = open_run_start(hists.get(r["id"]) or [r]) or r.get("at") or ""
+        if not opened or str(opened) >= ok_at:
+            continue
+        out[r["id"]] = last
+    return out
+
+
 def _text_chars(text_id: str, chapter: str, root: str | Path | None = None):
     """书文这册 {u: 现字}；读不到返回 None。``root`` 缺省取环境里的书文检出根。"""
     try:
@@ -1940,6 +2013,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
     by_u_all: dict = {}
     stopped_all: set = set()
     unanswered: set = set()                        # 开卡后还没有人裁／读者票的「请选定」卡
+    batch_ok: dict = {}                            # 用户点名同意关的那一批：卡 id → 裁定事件
     if withu:
         last = None
         for _try in range(2):                      # 读失败再试一次才判（网络抖一下不该整册不关）
@@ -1980,6 +2054,11 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
                     if not ask_answers(mine, open_run_start(h) or r.get("at") or ""):
                         ok = ok - {r["id"]}
                         unanswered.add(r["id"])
+                batch_ok = batch_close_ids(withu, events, chapter, aliases, hists, batch_close_rows(wsid), only=batch_close_only(wsid), text_chars=text_chars, stopped=stopped, held_batches=frozenset(held))
+                for i, e in batch_ok.items():        # 用户点名同意关的那一批（账校准登记表机制 batch_close_ok），逐格核过才进
+                    ok = ok | {i}
+                    unanswered.discard(i)
+                    why[i] = f"用户点名同意关这一批（{e.get('batch')}）"
                 last = None
                 break
             except Exception as e:  # noqa: BLE001
@@ -2014,6 +2093,7 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
     has_basis.human = lambda r: r.get("id") in human_ids          # 格上有人裁／读者票（任何形状）
     has_basis.gone = lambda r: r.get("id") in gone_ids
     has_basis.gone_note = gone_note
+    has_basis.batch_event = lambda r: batch_ok.get(r.get("id"))     # 点名批例外命中的裁定事件；没命中 None
 
     def cat(r):
         if r.get("u") is None:

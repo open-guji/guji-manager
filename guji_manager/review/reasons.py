@@ -1365,9 +1365,10 @@ def ref_suspect(c: Cell, bigrams: Counter | None) -> str:
 L2_MODEL_GROUPS = {"jys": "己已巳", "ry": "日曰"}
 
 
-def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None) -> dict[str, str]:
+def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None, book: str = "") -> dict[str, str]:
     """书层字组缺件 → {字: C01 detail}。`cfg_dirs`（工作区／数据目录，只要其中之一有 `config/groups/` 就认；**都没有这个目录＝没拉配置，不知道，返回空，不猜**）：
-      - 没有 `config/groups/book_prompt.json` → 文意字组（`wenyi_groups`＝{组 id: 字集}）的字落 `group_prompt:<组>`（seed_admit 文意 L3 整组静默跳过）；
+      - 没有 `config/groups/book_prompt.json` → 文意字组（`wenyi_groups`＝{组 id: 字集}）的字落 `group_prompt:<组>`（文意 L3 整组静默跳过）；
+        `book` 这一册钉的 cv 会由书层 `book_title` 自动填书名时（≥0.12.53）不算缺；
       - 没有 `config/groups/l2model/jys.json`／`ry.json` → 己已巳／日曰落 `group_model:<组>`。
     同一个字先到先得（提示词缺件优先）。体检脚本：guji-agent `plugins/guji/scripts/near_groups_readiness.py`。"""
     dirs = [Path(d) / "config" / "groups" for d in (cfg_dirs or ()) if d]
@@ -1376,7 +1377,11 @@ def stage_gap_chars(cfg_dirs, wenyi_groups: dict | None = None) -> dict[str, str
         return {}
     has = lambda rel: any((d / rel).is_file() for d in dirs)      # noqa: E731
     out: dict[str, str] = {}
-    if not has("book_prompt.json"):
+    from .. import book_prompt
+    text = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""      # noqa: E731
+    titled = any(book_prompt.ok(False, text(d.parent / "book_defaults.yaml"), book_prompt.cv_pin(text(d.parents[1] / "books" / f"{book}.yaml")))
+                 for d in dirs)
+    if not has("book_prompt.json") and not titled:
         for gid, chars in (wenyi_groups or {}).items():
             for ch in chars:
                 out.setdefault(ch, f"group_prompt:{gid}")

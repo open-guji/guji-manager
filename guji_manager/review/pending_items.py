@@ -268,11 +268,17 @@ RECHECK_ORIGIN_TAXONOMY = (
     "special_ask",
     "image_changed",
     "u_migrate_voided",
+    "owner_conflict",
+    "legacy_bad_human_tag",
+    "anon_vote_conflict",
+    "codepoint_norm",
 )
 RECHECK_ORIGIN_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 
 _ORIGIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("image_changed", ("image_changed", "换图", "格图变", "图变")),
+    # 安全优先：冲突／缺陷／换图排在可自动放行原因前面，避免备注同时提及两类词时误判为安全类
+    ("owner_conflict", ("owner_conflict", "本人已投", "本人点", "seg_defect", "切坏", "认不出", "figure")),
+    ("image_changed", ("image_changed", "换图", "格图变", "图变", "重切前旧框", "重切后格已换")),
     ("u_migrate_voided", ("u_migrate_voided", "u 作废", "u作废", "u 迁移", "u-closeout")),
     ("blind_retracted", ("blind_retracted", "blind", "盲读", "撤回", "retract")),
     ("human_unsure", ("human_unsure", "cl-1208", "人点存疑", "存疑", "unsure")),
@@ -280,6 +286,9 @@ _ORIGIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("group_flow_abstain", ("group_flow_abstain", "group_flow", "abstain", "disagree")),
     ("ai_low_conf", ("ai_low_conf", "low_conf", "低把握")),
     ("evidence_missing", ("evidence_missing", "补依据", "缺依据", "无依据", "basis_missing")),
+    ("legacy_bad_human_tag", ("legacy_bad_human_tag", "误记为人裁", "误标为人裁", "误记成人裁", "误标成人裁", "误记人裁")),
+    ("anon_vote_conflict", ("anon_vote_conflict", "非本人匿名票", "匿名票")),
+    ("codepoint_norm", ("codepoint_norm", "码位归一", "codepoints.yaml", "codepoints.json")),
     ("special_ask", ("special_ask", "剌/刺", "专项", "库文一致", "lib_text_check")),
 )
 

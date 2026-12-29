@@ -298,6 +298,41 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
     assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
 
 
+def test_jz_geo_rows_ref_confirmed_pair_is_hint_only(tmp_path):
+    """窄字挨宽字（十｜漢）：两半参校字都在字形前 3 名 → 不报 JZN、记进 ref_ok；一半对不上（缝切进字里）或邻格有反证 → 照报（三史 12-29）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "06"
+    for d in ("row_segment", "cell_shrink", "char_decide", "align_ref", "glyph_match"):
+        (b / d).mkdir(parents=True)
+
+    def cell(slot, sub, x0, x1):
+        return {"slot": slot, "sub": sub, "kind": "jiazhu_" + sub, "x0": x0, "x1": x1, "y0": 0, "y1": 100}
+
+    def col(n, flags=()):
+        return {"col": n, "flags": list(flags), "cells": [cell(5, "a", 70, 200), cell(5, "b", 0, 70)]}
+    (b / "row_segment" / "p0003.json").write_text(json.dumps({"cells": {"columns": [
+        col(1), col(2), col(3), col(4, ["layout_shift-1：x"])]}}))
+    (b / "cell_shrink" / "p0003.json").write_text(json.dumps({"char_index": {"columns": []}}))
+    (b / "char_decide" / "p0003.json").write_text(json.dumps({"char_decide": {"columns": []}}))
+
+    def cid(c, s):
+        return f"06:3:{c}:{s}"
+    ref = {(c, s): r for c in (1, 2, 3, 4) for s, r in (("5a", "漢"), ("5b", "十"), ("6a", "過"))}
+    seen = {**ref, (2, "5b"): "千", (3, "6a"): "遇"}            # 2 列 b 半对不上；3 列下邻格有反证
+    (b / "align_ref" / "p0003.json").write_text(json.dumps({"align_ref": {"coord": [
+        {"id": cid(c, s), "ref_char": r} for (c, s), r in ref.items()]}}))
+    (b / "glyph_match" / "p0003.json").write_text(json.dumps({"glyph_match": {"columns": [
+        {"col": c, "chars": [{"id": cid(c, s), "slot": int(s[0]), "sub": s[1], "candidates": [[seen[(c, s)], 0.9]]}
+                             for s in ("5a", "5b", "6a")]} for c in (1, 2, 3, 4)]}}))
+    ok = []
+    rows = seg_check.jz_geo_rows(["06"], None, tmp_path, ref_ok=ok)
+    assert [(r[2], r[3]) for r in rows] == [(2, "JZN"), (3, "JZN"), (4, "JZN")]
+    assert ok == [("06", 3, 1, "JZN", "5ab×0.54")]
+    got = seg_check.aggregate("06", {"geo_ref_ok": ok}, set(), {}, set())
+    assert [(r["列"], r["处置"]) for r in got] == [("06:3:1", "格高·参校证实")]
+
+
 def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
     """卷首题列（cv cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查；同页非题列照查（汉书38:2:2、40:2:1，P1）。"""
     import json
@@ -387,8 +422,8 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
     monkeypatch.setattr(cv, "products_root", lambda: tmp_path, raising=False)
     monkeypatch.setattr(sc, "override_pins", lambda b: set())
     monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
-    monkeypatch.setattr(sc, "char_tall_rows", lambda *a: [])
-    monkeypatch.setattr(sc, "jz_geo_rows", lambda *a: [])
+    monkeypatch.setattr(sc, "char_tall_rows", lambda *a, **k: [])
+    monkeypatch.setattr(sc, "jz_geo_rows", lambda *a, **k: [])
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
     assert "cut_through" in str(e.value)
@@ -462,3 +497,22 @@ def test_tiers_and_ranked_order():
     assert next(r for r in out if r["列"] == "b:1:3")["切对概率"] == "0.990"
     # 不开 score_look：只加字段不补行
     assert len(sc.apply_tiers([dict(r) for r in rows], scores)) == 4
+
+
+def test_char_tall_exempts_ref_confirmed_cells(tmp_path, monkeypatch):
+    """高字挨着扁字（萬｜一）：参校字证实、邻格无反证 → 不报 CTALL、记进 ref_ok；没证实的（太守并一格）照报；不给 ref_ok 照旧全报。"""
+    from guji_manager import seg_premain
+    hits = [("06", 5, 1, "TALL", "格4 高 177＝1.69×中位 105"), ("06", 5, 2, "TALL", "格13 高 210＝1.81×中位 116"),
+            ("06", 5, 3, "INK_BLANK", "x")]
+    monkeypatch.setattr(seg_premain, "run", lambda *a, **k: hits)
+    monkeypatch.setattr(sc, "_ref_conf", lambda *a: {(1, 3, ""): True, (1, 4, ""): True, (2, 13, ""): False})
+    ok: list = []
+    assert [r[:4] for r in sc.char_tall_rows(["06"], None, tmp_path, ref_ok=ok)] == [("06", 5, 2, "tall")]
+    assert [r[:4] for r in ok] == [("06", 5, 1, "CTALL")]
+    assert len(sc.char_tall_rows(["06"], None, tmp_path)) == 2
+
+
+def test_tail_frame_is_structural():
+    """末格只框住版框线、整理本说有字：少分了一格，算结构（三史 12-29）。"""
+    out = sc.aggregate("b", {"tail_frame": [("b", 5, 1, 21, "末格只有版框线")]}, set(), {}, skip=set())
+    assert (out[0]["处置"], out[0]["结构分"]) == ("需钉子", 5) and "末格框线少一格 21" in str(out[0])

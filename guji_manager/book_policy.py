@@ -37,6 +37,7 @@ DEFAULTS: dict = {
     "near_wenyi.no_apply": None,          # near-wenyi 不真写的原因（None＝可写）：书层刻形字对没登记、GM3／CV3 没书面确认（12-22）
     "cv.floor_uidsync": None,             # uidsync 单用 cv 的版本下限（"0.11.29"）
     "near.shared_models": None,           # 与同系列另几本各存一份、内容须一致的形近字模型：组名（None＝没有；`guji policy near-share` 按它比）
+    "near.single_form": "",               # 用户看过图、确认本书只有一种写法的字（一串字）：照整理本写，不因登记了异体留空（`single_form_ok` 判一格）
     "lib_backfill.fold_chars": "",        # 参校字进刻例收紧时跳过的书层归一字对的两形（如 巿市）；空＝不跳
     "cv.floor_rerun": None,               # 局部重算（rerun／ab 单）cv 版本下限（"v0.12.21"）
     "seg_selfcheck.clip_edge_ink": None,  # 出单切坏自检：同字矮一截还要列端边线压墨≥它（None＝书没登记，调用方退回殿本口径）
@@ -54,7 +55,7 @@ KEY_CLASS: dict[str, str] = {
     "char.variant_policy": "declared", "publish.web": "declared",
     "write.lock": "declared", "write.lock_doc": "declared", "wenyi.registry_name": "declared", "seg.hint_flags": "declared", "swap.keep_text": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "near.shared_models": "declared", "layout.col_width_uneven": "measured",
     "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
-    "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared", "char.fold_skip": "declared",
+    "carve.single_form": "declared", "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared", "char.fold_skip": "declared",
     "ref.coverage": "measured", "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }
 
@@ -113,13 +114,25 @@ def reload() -> None:
 def behavior(book_id: str | None) -> dict:
     """书 id → 行为字典（未登记的书＝全缺省，即最严/不特殊处理）。读不到表抛 OSError/ValueError，由调用方按各自的失败口径处理。"""
     books, rules = _books_rules()
-    return _eval(books.get(book_id or "") or {}, rules)[0]
+    memo = _cache.setdefault("b", {})
+    if memo.get("src") is not rules or memo.get("defaults") != DEFAULTS:   # 换过表或改过缺省（测试里会直接换）就重算
+        memo.clear()
+        memo["src"], memo["defaults"] = rules, dict(DEFAULTS)
+    k = (id(books), book_id or "")
+    if k not in memo:
+        memo[k] = _eval(books.get(book_id or "") or {}, rules)[0]
+    return dict(memo[k])                                   # 给副本，调用方改了不影响下次
+
+
+def single_form_ok(book_id: str | None, ch: str | None, ref: str | None, lib_top: str | None) -> bool:
+    """这格能不能按「本书只有一种写法」照整理本写：字在本书名单里，且整理本字、库首位都是它。库首位是另一写法的格不算（可能真刻了别的形，留待审）。"""
+    return bool(ch) and ch == ref == lib_top and ch in (behavior(book_id).get("near.single_form") or "")
 
 
 def books_where(key: str) -> list[str]:
     """行为键为真（非缺省）的书 id 列表（按登记顺序）。"""
     books, rules = _books_rules()
-    return [b for b, bk in books.items() if _eval(bk, rules)[0].get(key) not in (None, False)]
+    return [b for b in books if behavior(b).get(key) not in (None, False)]
 
 
 def names() -> dict[str, str]:

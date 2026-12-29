@@ -136,6 +136,17 @@
    "since": "2026-12-28"
   },
   {
+   "id": "R-near-single-form",
+   "when": {
+    "carve.single_form": "*"
+   },
+   "then": {
+    "near.single_form": "{value}"
+   },
+   "source": "用户 12-28 19:59 PST 决定卡「看过图的字不再留空」：每字每书看一张图，确认只有一种写法的字按整理本放行（GUJI-907）",
+   "since": "2026-12-28"
+  },
+  {
    "id": "R-lib-fold-skip",
    "when": {
     "char.fold_skip": "*"

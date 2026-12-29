@@ -135,6 +135,21 @@ def test_spec_params_model_checked(cv_repo, db):
     assert any("单子 params" in p and "models/nope/m.pt" in p for p in r.problems)
 
 
+def test_volume_yaml_groups_refused_only_when_cv_rejects(cv_repo, db):
+    """册 yaml 写 groups:：老 cv 静默忽略、不拦；带这条检查的 cv（0.12.55 起）执行机拉库即停，交单就拒。"""
+    db.execute("UPDATE books SET raw = ? WHERE book = '05'", ("id: '05'\ncorpus: 5\ngroups: {config: wenyuange@19}\n",))
+    assert not any("groups:" in p for p in G.check(_spec("05", cv_repo.b), conn=db, probe=False).problems)
+    f = cv_repo.repo / "open_guji_cv" / "core" / "book_config.py"
+    f.parent.mkdir(parents=True)
+    f.write_text('raise ValueError(f"{p} 里不许写 groups:：归哪个组是书的事")\n', encoding="utf-8")
+    _git(cv_repo.repo, "add", "-A")
+    _git(cv_repo.repo, "commit", "-qm", "C")
+    c = _git(cv_repo.repo, "rev-parse", "HEAD")
+    r = G.check(_spec("05", c), conn=db, probe=False)
+    assert any("books/05.yaml 里写了 groups:" in p for p in r.problems)
+    assert not any("groups:" in p for p in G.check(_spec("01", c), conn=db, probe=False).problems)
+
+
 def test_skips_other_kinds_and_unresolved(cv_repo, db):
     assert G.check({**_spec("01", cv_repo.b), "kind": "bench"}, conn=db).problems == []
     assert G.check(_spec("01", "dev"), conn=db).problems == []

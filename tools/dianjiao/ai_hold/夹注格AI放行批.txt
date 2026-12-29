@@ -19,3 +19,4 @@ kx-wenyi04-1225m
 kx-ocr99chg04-1225k
 kx-hiocr04-1226a
 R-sj-fresh-3a-41-20261228
+R-sj-cp12-20261228

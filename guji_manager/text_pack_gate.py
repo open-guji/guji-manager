@@ -198,7 +198,8 @@ def _vol_names(vol) -> list[str]:
     v = str(vol)
     names = [v]
     if v.isdigit():
-        names += [str(int(v)), v.zfill(2), v.zfill(3)]
+        n = str(int(v))                    # 先去前导零再补：「004」也要试「04」
+        names += [n, n.zfill(2), n.zfill(3)]
     return list(dict.fromkeys(names))
 
 

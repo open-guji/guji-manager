@@ -46,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
-from . import diagnose
+from . import book_prompt, diagnose
 from . import volkey
 from .volkey import label_key
 from .taxonomy import BIG, FIX, SUBS, _c, _grp_id, _ref, _tok, cause_of, cell_pos, classify, conc_tag
@@ -130,16 +130,21 @@ def load_nonbody(ws: str) -> dict[str, dict[str, str]]:
     return out
 
 
-L3_MISSING = "文意 L3 未运行：本书缺 config/groups/book_prompt.json（seed_admit 会静默跳过所有文意组，待审偏高）"
+L3_MISSING = f"文意 L3 未运行：{book_prompt.MISSING}（char_decide 会静默跳过所有文意组，待审偏高）"
 
 
 def has_book_prompt(ws: str) -> bool:
-    """中心库里本书有没有提示词变量文件；没有则 seed_admit 的文意 L3 一格都不问（`_l3_online` 遇 KeyError 跳过）。"""
+    """中心库里本书的提示词有没有书名可填（文件，或每一册钉的 cv 都会自动取书名）；没有则文意 L3 一格都不问。"""
     from ._cv import connect
     with connect() as con:
         cur = con.cursor()
-        cur.execute("select 1 from files where ws=%s and src_path='config/groups/book_prompt.json' limit 1", (ws,))
-        return cur.fetchone() is not None
+        cur.execute("select src_path, raw from files where ws=%s and src_path in (%s, 'config/book_defaults.yaml')", (ws, book_prompt.FILE))
+        files = dict(cur.fetchall())
+        if book_prompt.FILE in files or not book_prompt.has_title(files.get("config/book_defaults.yaml") or ""):
+            return book_prompt.FILE in files
+        cur.execute("select raw from books where ws=%s", (ws,))
+        pins = [book_prompt.cv_pin(str(r[0] or "")) for r in cur.fetchall()]
+        return bool(pins) and all(book_prompt.ok(False, files["config/book_defaults.yaml"], v) for v in pins)
 
 
 def _recheck_histories(conn, ws: str, ids: list) -> dict[str, list[dict]]:
@@ -835,7 +840,7 @@ def main(argv=None) -> int:
           f"{'—' if s['n_majority'] is None else s['n_majority']} 格；ai 级无字已结案 "
           f"{'—' if s.get('n_ai_nochar') is None else s['n_ai_nochar']} 格），{len(lists)} 册 → {a.out}/report.md、cells.tsv、summary.json")
     if (s.get("l3_missing") or pair_errs) and not a.no_block:
-        print("✗ 阻断：文意 L3 未运行或书层字对不一致，上面的数字不可信；先补 book_prompt.json／字对再统计（--no-block 可只警告）", file=sys.stderr)
+        print("✗ 阻断：文意 L3 未运行或书层字对不一致，上面的数字不可信；先升 cv（或补 book_prompt.json）／改字对再统计（--no-block 可只警告）", file=sys.stderr)
         return 2
     return 0
 

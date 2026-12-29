@@ -154,6 +154,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "core_model_pack": ("core.model_pack", None),
     "core_book_code": ("core.book_code", None),     # 书级代码 guji code（2026-11-09）
     "book_config_mod": ("core.book_config", None),               # near_policy：形近字配置逐层出处（12-28）
+    "book_prompt_vars": ("groups.prompt_template", "book_prompt_vars"),      # 文意提示词的书名（文件或书层 book_title）
     "rehome_params": ("core.pipeline", "rehome_params"),          # 同上：旧位置参数归位
     "book_config_layers": ("core.book_config", "layers"),   # guji job precheck：钉子来自哪一层（2026-11-17）
     "book_config_effective": ("core.book_config", "effective_book_dict"),   # corpus 缺省号认运行覆盖（2026-11-26）
@@ -495,6 +496,9 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     # 钉子批量重核（seg_pin_recheck，CV1 11-26）：判据复用 cv seg_pins_check 第 1b／1c 节
     "pin_geometry": ("eval.seg_screen", "pin_geometry"),
     "page_pitch": ("eval.seg_screen", "page_pitch"),
+    # 夹注未决 JZN 的参校字证实（seg_check.jz_geo_rows，12-29）：与 cv half_width 同一判据
+    "ref_confirmed": ("eval.seg_screen", "ref_confirmed"),
+    "ref_ok_cell": ("eval.seg_screen", "ref_ok_cell"),
     "uncovered_ink": ("feedback.pins_check", "uncovered_ink"),
     "seal_spans_col": ("feedback.pins_check", "seal_spans_col"),
     "check_pin_vs_chars": ("feedback.pins_check", "check_pin_vs_chars"),

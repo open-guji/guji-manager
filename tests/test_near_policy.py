@@ -91,9 +91,9 @@ def test_snapshot_pulls_named_group_models_only(tmp_path):
         pytest.skip("本机 cv 还没有组共用模型")
     rel = "config/group/models/v2/config/groups/l2model/jys.json"
 
-    def run(defaults, home):
+    def run(defaults, home, group=GROUP):
         base = _fake({"config/book_defaults.yaml": defaults}, {"01": "params: {}\n"},
-                     {("group-demo", "config/group/v3.yaml"): GROUP, ("group-demo", rel): '{"a": 1}'})
+                     {("group-demo", "config/group/v3.yaml"): group, ("group-demo", rel): '{"a": 1}'})
         asked = []
 
         def q(sql, params):
@@ -108,6 +108,12 @@ def test_snapshot_pulls_named_group_models_only(tmp_path):
     asked, f = run(DEFAULTS.replace("{config: demo@3}", "{config: demo@3, model: [demo@2]}"), tmp_path / "b")
     assert asked == [["group-demo", "config/group/models/v2/%"]] and f.read_text(encoding="utf-8") == '{"a": 1}'
     with NP.book_env(tmp_path / "b", WS):
+        assert NP.find_file("config/groups/l2model/jys.json") == ("系列", str(f))
+    if not hasattr(BC, "SHARED_MODELS_KEY"):
+        return
+    asked, f = run(DEFAULTS, tmp_path / "c", GROUP + "\nshared_models: 2\n")          # 组配置自带：书不用点名
+    assert asked == [["group-demo", "config/group/models/v2/%"]] and f.is_file()
+    with NP.book_env(tmp_path / "c", WS):
         assert NP.find_file("config/groups/l2model/jys.json") == ("系列", str(f))
 
 

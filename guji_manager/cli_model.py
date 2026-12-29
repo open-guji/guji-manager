@@ -64,6 +64,9 @@ def cmd_model(args) -> None:
         from .ops import model_upload
         try:
             _out(model_upload.upload_registry(execute=args.execute), True)
+            if args.execute:
+                from .ops import github_mirror
+                github_mirror.after_upload_registry("model")
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
             sys.exit(1)
@@ -119,6 +122,9 @@ def cmd_model(args) -> None:
             print(f"✗ {e}", file=sys.stderr)
             sys.exit(1)
         _out(r, True)
+        if args.model_cmd == "upload" and args.execute:
+            from .ops import github_mirror
+            github_mirror.after_push(ws)
         if args.model_cmd == "fetch" and (r["differ_not_overwritten"] or r["not_in_r2"]):
             sys.exit(1)
     elif args.model_cmd == "list":
@@ -170,6 +176,9 @@ def cmd_font(args) -> None:
     elif args.font_cmd == "upload":
         try:
             _out(model_upload.upload_registry(execute=args.execute, kind="font"), True)
+            if args.execute:
+                from .ops import github_mirror
+                github_mirror.after_upload_registry("font")
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
             sys.exit(1)
@@ -189,4 +198,25 @@ def add_font_parser(sub) -> None:
     ps.add_parser("fetch", help="本机缺的字体从 R2 取回 fonts/")
 
 
-COMMANDS = {"model": (add_parser, cmd_model), "font": (add_font_parser, cmd_font)}
+def add_mirror_parser(sub) -> None:
+    p = sub.add_parser("mirror", help="[v2] 语料库／模型的 GitHub 副本：status 看漏了哪版／sync 补推（缺省演练，--execute 才推）")
+    ps = p.add_subparsers(dest="mirror_cmd", required=True)
+    st = ps.add_parser("status", help="对照中心库清单和副本，列出漏了哪些版和待补队列")
+    st.add_argument("--ws", help="只看这个工作区")
+    sy = ps.add_parser("sync", help="把漏的版补推到副本仓库")
+    sy.add_argument("--ws", help="只补这个工作区")
+    sy.add_argument("--execute", action="store_true")
+
+
+def cmd_mirror(args) -> None:
+    from .ops import github_mirror as gm
+    if not gm.enabled():
+        print("✗ 副本同步没开：要有 GUJI_GITHUB_TOKEN／GH_TOKEN／GITHUB_TOKEN，且 GUJI_GITHUB_MIRROR 不是 0", file=sys.stderr)
+        sys.exit(1)
+    r = gm.status(args.ws) if args.mirror_cmd == "status" else gm.sync(args.ws, execute=args.execute)
+    _out(r, True)
+    left = r.get("missing") if args.mirror_cmd == "status" else [k for k, v in r.get("results", {}).items() if v.startswith("失败")]
+    sys.exit(1 if left else 0)
+
+
+COMMANDS = {"model": (add_parser, cmd_model), "font": (add_font_parser, cmd_font), "mirror": (add_mirror_parser, cmd_mirror)}

@@ -708,7 +708,7 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 nonuser: set[str] | frozenset[str] | None = None, fix_ok: dict[str, tuple[str, str]] | None = None,
                 unbacked_ai: dict[int, str] | None = None, shift_hold: set[str] | frozenset[str] = frozenset(),
                 blank_ok: dict[int, str] | None = None, *, backed_u: dict[int, str],   # backed_u 必传（GM4 12-28）：新入口不许漏
-                held_ruling: dict[str, str]) -> dict:   # held_ruling 必传：漏传就报错，不悄悄当成没有停落（GM4 12-28）
+                held_ruling: dict[str, str], pair_hold: dict[str, frozenset] | None = None) -> dict:   # held_ruling 必传：漏传就报错，不悄悄当成没有停落（GM4 12-28）
     """按对照表逐块图判字，**就地改 new_char**。pending：新单上待审的格（新格号）。
 
     keep_text（全书通用，12-22 总管定，取代「先只康熙」）：书文有实字、包是另一字，除非这一格有生效的逐格裁定（``ai_hold`` 里的人裁、读者票、
@@ -813,6 +813,12 @@ def merge_chars(old_char: dict, new_char: dict, rows: list[dict], pending: set[s
                 x.pop("lacuna", None)
                 x.pop("guess_c", None)
             rep["ai_held"].append((a, cur, new, x["c"]))
+            continue
+        if (pair_hold and new and cur and new != cur and new in pair_hold.get(cur, ()) and a not in prot
+                and x.get("fig") is None and x.get("unk") is None):
+            # 分形待点选不换（ai_hold.pair_holds）：现字是旧字、新包字是待点选的另一刻形字，且没有人裁／手改保护：保现字（点选完再按字对撤）
+            x["c"] = cur
+            rep["pair_held"].append((a, cur, new, cur))
             continue
         if (nonchar and old_by_new[a] in nonchar and cur in (None, BLANK) and a not in prot and x.get("fig") is None
                 and x.get("unk") is None and new and new != BLANK and new != PLACEHOLDER):
@@ -1073,6 +1079,13 @@ def fill_pending_blanks(new_char: dict, pending, protected: dict[str, str] | Non
 
 
 # ───────────────────────── 人裁与手改（受保护的格） ─────────────────────────
+
+def _pair_hold(ws_id, book):
+    if not ws_id:
+        return None
+    from .. import ai_hold
+    return ai_hold.pair_holds(ws_id, book) or None
+
 
 def _block_new(ws_id, book):
     if not ws_id:
@@ -2780,7 +2793,7 @@ def remap_in_repo(repo: Path, vdir: Path, chapter: str, *, base: str = "HEAD", p
                         recheck_hold,
                         (hold_report.get("nonuser") or frozenset()),
                         fix_ok, hold_report.get("unbacked_ai") or None, _shift_hold, blank_ok_list({ws_id}, bk) or None, backed_u=_backed_u(old["char"], ai_hold, hold_report.get("unbacked_ai")),
-                        held_ruling=hold_report.get("stop_held_val") or {}) if merge else {}
+                        held_ruling=hold_report.get("stop_held_val") or {}, pair_hold=_pair_hold(ws_id, bk)) if merge else {}
     if merge and (_bo := blank_ok_list({ws_id}, bk)):
         _seen = {int(x["u"]) for _a, x in _chars(old["char"]) if isinstance(x.get("u"), int)}
         for _u in sorted(_bo):

@@ -223,6 +223,17 @@ GROUPS.update({
     "p:㝢寓": "㝢寓",
     "p:詔諂": "詔諂",
 })
+# 12-28 形近字线：只在按对分类器里、随 cv v0.12.55 补进登记表的异义字对（用户同意补登；新增异义形近字对不用问，用户 12-19）。
+# 同批里古书常互相借用的 9 对不授权：幟識、斤斥、釣鈞、凊清、埸場、獲穫、爪𤓰、祛袪、毋母（文意会往今天的用字上靠，刻的可能是另一字）。
+_NEAR_1228 = (
+    "不丕 他地 仰抑 住佳 侯俱 傾領 内肉 冰水 凝疑 北此 卑皁 却卽 "
+    "合含 合舍 太犬 夲李 夾灰 孝考 宗平 宗澤 家豕 寶竇 忘怠 惲憚 "
+    "故敬 曰白 槐魏 此比 汲没 祖阻 素索 翳醫 老考 臺量 著蓍 董釐 "
+    "誅銖 逵達 逼遥 那邦 郁都 重雲 㸃黠 亳毫 刊刑 勗最 奠莫 日田 "
+    "橐櫜 疊謺 絢綯 誠誡 遒道 井幷 大𤱶 太𤱶 犬𤱶 冘而 窾竅"
+)
+GROUPS.update({f"p:{c}": c for c in _NEAR_1228.split()})
+GROUPS_PENDING_CV = frozenset(f"p:{c}" for c in _NEAR_1228.split())   # 旧 cv（<0.12.55）的登记表没有这些组：那里不会产生这些组的行，授权不起作用
 # 授权组与 cv 形近字组登记表（config/near_groups/v2.json）的对齐例外：组号都要在登记表里、type=near、成员相同；对不上的在这里逐条写明理由
 # （守卫 tests/test_majority_groups_registry.py，多一条少一条都不过）。异体对文意只能拦不能放，新的异体组不许进这张表来绕过。
 GROUPS_VARIANT_OK: dict[str, str] = {}   # 登记表 type=variant 却仍留着授权的组（现无：p:㐲伏、p:㨂揀 在已发版 cv 与 cv dev 现头都记为 near）
@@ -577,7 +588,7 @@ def main(argv=None) -> int:
     gs = {g: GROUPS[g] for g in a.groups.split(",") if g in GROUPS}
     bad = [g for g in a.groups.split(",") if g not in GROUPS]
     if bad:
-        raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：授权组 {list(GROUPS)}）；要加先让用户点名并改 GROUPS")
+        raise SystemExit(f"✗ 组 {bad} 没有授权多数票（v3 10.1：授权组 {list(GROUPS)}）；要加：先在 cv 形近字组登记表登记为异义，再改 GROUPS（异义字对不用问用户，异体对不许加）")
     bad_cfg = carve_config_problems({str(r.get("book") or a.book) for r in rows}, a.book_name)
     if bad_cfg and not a.no_carve_config:
         raise SystemExit("✗ 刻形字对配置查不到，刻形守卫会无声放过：\n  " + "\n  ".join(bad_cfg) + "\n  补配置（书层 ref_carved_pairs、GUJI_CARVE_PAIRS、--book-name），或明知如此加 --no-carve-config")

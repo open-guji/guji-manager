@@ -1175,7 +1175,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     返回 ``{工作区: rev}``；没引用组返回空。库里没有该组、或副本里没有钉的那一版 → 报错（不能当成没组：
     入组的书删了同值键后，没组就会整批改值）。
     ``groups.model: [<组>@<版>]`` 点名的组共用模型同样拉、同样缺了报错（12-28；不点名的书不受影响）。"""
-    from .shared_pins import config_refs, model_refs, models_dir, rename_warning, version_file
+    from .shared_pins import config_refs, group_shared_models, model_refs, models_dir, rename_warning, version_file
     from .materialize import MaterializeError
     m = central_marker(Path(ws_dir)) or {}
     if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):
@@ -1183,6 +1183,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     refs = config_refs(data_dir(Path(ws_dir)))
     out: dict[str, int] = {}
     branch = str(m.get("branch") or "main")
+    mrefs = model_refs(data_dir(Path(ws_dir)))
     for name, ver in refs:
         gws = GROUP_PREFIX + name
         w = rename_warning(name, ver)
@@ -1195,7 +1196,10 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
         if not version_file(borrowed_root(gws, branch), ver).is_file():
             raise SystemExit(f"书配置钉了配置组 {name}@{ver}，但 {gws} 里没有 v{ver}：确认版本号，或先 guji config-group publish")
         out[gws] = rev
-    for name, ver in model_refs(data_dir(Path(ws_dir))):      # 书点了名的组共用模型：可以与配置组不同名；没点名的书走不到这里
+        n = group_shared_models(version_file(borrowed_root(gws, branch), ver))      # 组配置自带的那一套（书点名了同一组就听书的）
+        if n is not None and name not in {x for x, _ in mrefs}:
+            mrefs.append((name, n))
+    for name, ver in mrefs:      # 用到的组共用模型：可以与配置组不同名；没有的书走不到这里
         gws = GROUP_PREFIX + name
         if gws not in out:
             try:
@@ -1203,7 +1207,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
             except MaterializeError as e:
                 raise SystemExit(f"书配置点了组共用模型 {name}@{ver}，但中心库里没有 {gws}（{e}）：先 guji config-group publish-models") from e
         if not models_dir(borrowed_root(gws, branch), ver).is_dir():
-            raise SystemExit(f"书配置点了组共用模型 {name}@{ver}，但 {gws} 里没有这一套：确认版本号，或先 guji config-group publish-models")
+            raise SystemExit(f"书配置或所钉的组配置点了组共用模型 {name}@{ver}，但 {gws} 里没有这一套：确认版本号，或先 guji config-group publish-models")
     return out
 
 

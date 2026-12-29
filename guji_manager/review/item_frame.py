@@ -72,8 +72,56 @@ def _page_index(book: str, page: int):
         return {}, None, None, {}
 
 
+def _cord_sha_of() -> Callable | None:
+    """书文 cord 各页的页图 sha（`GUJI_BOOK_TEXT`＋工作区 id）。缺一样＝None（比不了）。"""
+    import os
+    from pathlib import Path
+    bt = os.environ.get("GUJI_BOOK_TEXT")
+    if not bt:
+        return None
+    try:
+        from .._cv import workspace_root
+        from ..exclusion_page import sha_of_cord
+        root = os.environ.get("GUJI_WORKSPACE") or workspace_root()
+        m = re.search(r"^id:\s*['\"]?([0-9a-z]+)", (Path(root) / "workspace.yaml").read_text(encoding="utf-8"), re.M)
+        return sha_of_cord(bt, m.group(1)) if m else None
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def _raw_sha_now(vol: str, page: int) -> str | None:
+    """本机现行页图的 sha256；没有原图＝None（比不了）。"""
+    try:
+        import hashlib
+        from .._cv import load_book
+        f = load_book(vol).raw_path(page)
+        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def image_mismatch(vol: str, page: int, box_sha: str | None, *, cord_sha: Callable | None = None,
+                   now_sha: Callable | None = None) -> str | None:
+    """框所用页图要和书文 cord、本机现行页图是同一版（来信 #103：换图页的框叠到书影上指错）。
+    不一致 → 说明；哪一边读不到就不比那一边（同 `land_stop.card_frame_check`「缺一边当同版」）。"""
+    if not box_sha:
+        return None
+    cs = cord_sha or _cord_sha_of()
+    try:
+        bt = cs(vol, page) if cs else None
+    except (ValueError, TypeError, OSError):
+        bt = None
+    if bt and bt != box_sha:
+        return f"{vol}:{page} 页图换过版：框取自 {box_sha[:12]}，书文坐标还是 {bt[:12]}，不写框（换页后用 item_reframe 补）"
+    cur = (now_sha or _raw_sha_now)(vol, page)
+    if cur and cur != box_sha:
+        return f"{vol}:{page} 产物过时：框取自 {box_sha[:12]}，本机现行页图是 {cur[:12]}，不写框"
+    return None
+
+
 def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable | None = None,
-               index_of: Callable | None = None, miss: list | None = None, meta_of: Callable | None = None) -> dict | None:
+               index_of: Callable | None = None, miss: list | None = None, meta_of: Callable | None = None,
+               cord_sha: Callable | None = None, now_sha: Callable | None = None) -> dict | None:
     """book＝册号（身份账名），u＝字格永久编号。`cell_of`／`index_of` 供测试替换。"""
     why = None
     try:
@@ -124,6 +172,13 @@ def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable
     except Exception:                                         # noqa: BLE001 —— 附带信息：取不到不挡框
         meta = {}
     out.update({k: v for k, v in (meta or {}).items() if v})
+    ik = ("img", key, out.get("page_img_sha"))
+    if ik not in memo:
+        memo[ik] = image_mismatch(m["book"], int(m["page"]), out.get("page_img_sha"), cord_sha=cord_sha, now_sha=now_sha)
+    if memo[ik]:
+        if miss is not None:
+            miss.append(f"u{u}（{cell}）{memo[ik]}")
+        return None
     return out
 
 

@@ -62,27 +62,36 @@ def held(ws: str, batch: str | None, level: str | None = "ai", *, vol=None, u=No
 _J = _F.with_name("夹注格AI暂停.txt")
 
 
-def jiazhu_ai_hard_stop() -> bool:
-    """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
-    ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
-    try:
-        return any(ln.strip().lower() == "stop" for ln in _ahd.read_text(_J).splitlines() if not ln.strip().startswith("#"))
-    except OSError:
-        return False
-
-
-def jiazhu_ai_paused() -> bool:
-    """夹注格（a/b）的 AI 级放行是否暂停（GM3 12-22：空上下文下三票照样放行，等 GM3 通知解除）。**缺省暂停**；
-    ``tools/dianjiao/ai_hold/夹注格AI暂停.txt`` 里有一行 ``off``（或 ``解除``）就恢复。land-web 落字、pending-settle 对账关卡
-    都问这一个函数，GM3 解除时只改这个文件。人裁／读者票不受影响。"""
+def jiazhu_ai_mode() -> str:
+    """夹注格（a/b）AI 放行门模式：``open``（off／解除）、``conditional``（conditional／条件：满足格级证据条件即放）、
+    ``stop``（硬停，连点名批与条件放行也不放）、``on``（缺省／其他：只认点名批）。读不到文件按 ``on``（fail-closed）。"""
     try:
         for ln in _ahd.read_text(_J).splitlines():
             t = ln.strip().lower()
-            if t and not t.startswith("#"):
-                return t not in ("off", "解除")      # stop 也算暂停（另见 jiazhu_ai_hard_stop）
+            if not t or t.startswith("#"):
+                continue
+            if t in ("off", "解除"):
+                return "open"
+            if t in ("conditional", "条件"):
+                return "conditional"
+            if t == "stop":
+                return "stop"
+            return "on"
     except OSError:
         pass
-    return True
+    return "on"
+
+
+def jiazhu_ai_hard_stop() -> bool:
+    """夹注格 AI 落字全停：``夹注格AI暂停.txt`` 里有一行 ``stop``（CV4 查 a/b 落反期间，CV0 12-24 728）。
+    ``on`` 只是「过检查的才落」，``stop`` 连过检查的、点名批的都不落；人裁／读者票不受影响。"""
+    return jiazhu_ai_mode() == "stop"
+
+
+def jiazhu_ai_paused() -> bool:
+    """夹注格（a/b）的 AI 级放行是否处于受控模式（``on``／``conditional``／``stop`` 为 True；``off``／``解除`` 为 False）。
+    **缺省暂停**；land-web 落字、pending-settle 对账关卡都问这一个函数。人裁／读者票不受影响。"""
+    return jiazhu_ai_mode() != "open"
 
 
 from .jiazhu_batch_list import (      # 名单文件；读取在叶子模块 jiazhu_batch_list（release_write_guard 也要读，不能互相导入）
@@ -283,6 +292,24 @@ def retracted(ws: str, book: str) -> dict[int, frozenset]:
     except OSError:
         pass
     return {u: frozenset(v) for u, v in out.items()}
+
+
+_PH = _F.with_name("分形待点选不换.tsv")
+
+
+def pair_holds(ws: str, book: str) -> dict[str, frozenset]:
+    """已定「按刻形分」、还没点选完的字对：现行文本是旧字、新包字是新字（逗号分隔）时，没有人裁／手改保护的格保持旧字
+    （``分形待点选不换.tsv``：ws、册（* 或册号，按数字对）、旧字、新字、原因）。→ {旧字: {新字}}。点选完成后删对应行。
+    起因：撤了归一（變→𬽠 等）后，机器原读法露出来，没有裁定的格换包会被改（全唐文 061 重算 13 格，QTW 12-29）。"""
+    out: dict[str, set] = {}
+    try:
+        for ln in _ahd.read_text(_PH).splitlines():
+            c = ln.split("\t")
+            if ln.strip() and not ln.startswith("#") and len(c) >= 4 and c[0] == ws and (c[1] == "*" or _same_vol(c[1], book)):
+                out.setdefault(c[2], set()).update(x for x in c[3].split(",") if x)
+    except OSError:
+        pass
+    return {k: frozenset(v) for k, v in out.items()}
 
 
 def _same_vol(a: str, b: str) -> bool:

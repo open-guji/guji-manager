@@ -2006,3 +2006,29 @@ def test_nonchar_cells_without_card(monkeypatch):
     monkeypatch.setattr(cs, "open_cards", lambda db, ws, us, cells=None: {("42", 7): {"id": "pi_a"}, ("42", cs._cell_norm("1:1:3")): {"id": "pi_c"}})
     old_c = {"pages": [{"page": 1, "columns": [{"col": 1, "cells": [{"a": "1:1:1", "c": "□", "u": 7}, {"a": "1:1:2", "c": "□", "u": 8}, {"a": "1:1:3", "c": "□", "u": None}]}]}]}
     assert bt.nonchar_cells_without_card("ws", 42, old_c, ["1:1:1", "1:1:2", "1:1:3"], db=object()) == ["1:1:2"]
+
+
+def test_pair_hold_keeps_current_char_unless_human_protected():
+    """QTW 12-29：分形待点选不换。现字是旧字、新包字在名单里、没有人裁保护 → 保现字；有人裁保护照收；别的字照旧采纳。"""
+    def cells(c):
+        return c["pages"][0]["columns"][0]["cells"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    rows = bt.cell_table(old_c, _cord({1: "清淨"}), new_c, _cord({1: "清净"}))
+    rep = _legacy_merge(old_c, new_c, rows, pair_hold={"淨": frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "淨" and rep["pair_held"]
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    _legacy_merge(old_c, new_c, rows, protected={"1:1:2": "净"}, pair_hold={"淨": frozenset({"净"})})
+    assert cells(new_c)[1]["c"] == "净"
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    rep = _legacy_merge(old_c, new_c, rows, pair_hold={"淨": frozenset({"凈"})})   # 新字不在名单：照旧
+    assert cells(new_c)[1]["c"] == "净" and not rep.get("pair_held")
+    old_c, new_c = _char({1: "清淨"}), _char({1: "清净"})
+    rep = _legacy_merge(old_c, new_c, rows)                                        # 没有名单：行为不变
+    assert cells(new_c)[1]["c"] == "净"
+
+
+def test_pair_holds_file():
+    from guji_manager.ai_hold import pair_holds
+    r = pair_holds("995ejelvk0", "061")
+    assert r["𬽠"] == frozenset({"變", "𠮓"}) and r["劒"] == frozenset({"劍", "劔"})
+    assert pair_holds("99k3i35yww", "061") == {}
