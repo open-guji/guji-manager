@@ -298,6 +298,41 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
     assert [(r[1], r[2], r[3], r[4].split()[0]) for r in rows] == [(32, 4, "JZN", "20"), (32, 4, "JZFLAT", "5")]
 
 
+def test_jz_geo_rows_ref_confirmed_pair_is_hint_only(tmp_path):
+    """窄字挨宽字（十｜漢）：两半参校字都在字形前 3 名 → 不报 JZN、记进 ref_ok；一半对不上（缝切进字里）或邻格有反证 → 照报（三史 12-29）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "06"
+    for d in ("row_segment", "cell_shrink", "char_decide", "align_ref", "glyph_match"):
+        (b / d).mkdir(parents=True)
+
+    def cell(slot, sub, x0, x1):
+        return {"slot": slot, "sub": sub, "kind": "jiazhu_" + sub, "x0": x0, "x1": x1, "y0": 0, "y1": 100}
+
+    def col(n, flags=()):
+        return {"col": n, "flags": list(flags), "cells": [cell(5, "a", 70, 200), cell(5, "b", 0, 70)]}
+    (b / "row_segment" / "p0003.json").write_text(json.dumps({"cells": {"columns": [
+        col(1), col(2), col(3), col(4, ["layout_shift-1：x"])]}}))
+    (b / "cell_shrink" / "p0003.json").write_text(json.dumps({"char_index": {"columns": []}}))
+    (b / "char_decide" / "p0003.json").write_text(json.dumps({"char_decide": {"columns": []}}))
+
+    def cid(c, s):
+        return f"06:3:{c}:{s}"
+    ref = {(c, s): r for c in (1, 2, 3, 4) for s, r in (("5a", "漢"), ("5b", "十"), ("6a", "過"))}
+    seen = {**ref, (2, "5b"): "千", (3, "6a"): "遇"}            # 2 列 b 半对不上；3 列下邻格有反证
+    (b / "align_ref" / "p0003.json").write_text(json.dumps({"align_ref": {"coord": [
+        {"id": cid(c, s), "ref_char": r} for (c, s), r in ref.items()]}}))
+    (b / "glyph_match" / "p0003.json").write_text(json.dumps({"glyph_match": {"columns": [
+        {"col": c, "chars": [{"id": cid(c, s), "slot": int(s[0]), "sub": s[1], "candidates": [[seen[(c, s)], 0.9]]}
+                             for s in ("5a", "5b", "6a")]} for c in (1, 2, 3, 4)]}}))
+    ok = []
+    rows = seg_check.jz_geo_rows(["06"], None, tmp_path, ref_ok=ok)
+    assert [(r[2], r[3]) for r in rows] == [(2, "JZN"), (3, "JZN"), (4, "JZN")]
+    assert ok == [("06", 3, 1, "JZN", "5ab×0.54")]
+    got = seg_check.aggregate("06", {"geo_ref_ok": ok}, set(), {}, set())
+    assert [(r["列"], r["处置"]) for r in got] == [("06:3:1", "格高·参校证实")]
+
+
 def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
     """卷首题列（cv cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查；同页非题列照查（汉书38:2:2、40:2:1，P1）。"""
     import json
@@ -388,7 +423,7 @@ def test_run_refuses_when_cut_through_off(monkeypatch, tmp_path):
     monkeypatch.setattr(sc, "override_pins", lambda b: set())
     monkeypatch.setattr(sc, "noref_pages", lambda b, p: set())
     monkeypatch.setattr(sc, "char_tall_rows", lambda *a: [])
-    monkeypatch.setattr(sc, "jz_geo_rows", lambda *a: [])
+    monkeypatch.setattr(sc, "jz_geo_rows", lambda *a, **k: [])
     with pytest.raises(SystemExit) as e:
         sc.run(["b"], tmp_path / "o", defect=False, ws=tmp_path)
     assert "cut_through" in str(e.value)
