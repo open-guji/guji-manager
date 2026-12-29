@@ -26,7 +26,7 @@ env:
   MANAGER_TAG: v0.8.212   # land-web 用的 guji-manager 版本（12-28 GM 换：0.8.209→0.8.212，换前新旧版本同一时刻干跑八本书，计划落字一致，只多缓了换页册；退路＝改回 v0.8.209）
   GUJI_ACTOR: GM4
   # 控制台／点选页的人裁确认自动补落（来信 #198；代码在 MANAGER_TAG 里有了才生效）。关＝改 "0"
-  LAND_WEB_CONSOLE: "0"   # 12-29 协调者：干跑列出会落的格、核过没有误报再改 "1"
+  LAND_WEB_CONSOLE: "1"   # 12-29 干跑核过、协调者同意开。关＝改 "0" 提交到 dev 即可（下一轮生效）；跳过的书和格见 tools/dianjiao/ai_hold/裁定未落暂缓.tsv、停落名单
   LAND_WEB_CONSOLE_BOOKS: "988g89tszv,988g25ri0x,988g44mdch,988g3f0wsu,995ejelvk0,99k3i35yww,96mid1ogzk,988mhdsvsz,98y6h42f41"
   GUJI_DATA_URL: https://data.open-guji.com
   # 册级暂停：全唐文 060（QTW/Book 12-04 定，等解冻）。格式 书ID:册,册;书ID:册
