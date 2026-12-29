@@ -415,7 +415,7 @@ def cmd_align_page(a) -> None:
     for x, u, f, k in pl.get("card_ok") or []:
         at = [c for _, v, c, _ in cards if v == f and c != k]
         print(f"ⓘ 放行：书文 {x} 的 u{u}（并入 u{f}）不算被卡压着：旧号无卡，两号无人裁／读者票；u{f} 开着的卡"
-              + (f"现在 {'、'.join(at)}，随号挪到 {k}（pending remap）" if at else f"已在新格 {k}"))
+              + (f"现在 {'、'.join(at)}，随号挪到 {k}（换书文命令会自动挪）" if at else f"已在新格 {k}"))
     if seen is not None:
         here = {u for u, _ in bt_pg.values() if u} & set(seen)
         used = pl.get("blank_used") or {}
@@ -448,7 +448,7 @@ def cmd_align_page(a) -> None:
     if pl["probs"]:
         sys.exit(1)
     if not a.write:
-        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages；推库另跑 db push --only）")
+        print("（干跑，整页检查全过；加 --write 写账行（先备份）；书文一侧用对照表走 guji swap book-text --only-pages（它会接着自动重挂待审卡）；推库另跑 db push --only）")
         return
     bak = led.path.with_name(led.path.name + ".bak-align-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%S"))
     shutil.copy2(led.path, bak)

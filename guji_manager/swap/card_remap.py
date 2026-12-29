@@ -1,0 +1,90 @@
+"""换书文后把开着的待审卡按 u 重挂到新格号，并读中心库核对（CV0 来信 #187，12-29）。
+
+卡停在旧格号上时，网页显示旧格的图，点的票却落到现在占着那个号的字上，所以换书文命令接着做，不靠人记：
+以**刚写好的书文 char.json** 为准（页单换包时范围外的页没动，账里走在前面的号不会被带过去）→ 撤老开新 →
+占位冲突的卡先撤下 → ``guji db sync`` → 读中心库 ``pending_live`` 逐张核卡格号。任何一步没做成都算「未收尾」。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from ..review import pending_items as P
+
+_BY = "script:swap-card-remap"
+
+
+def book_cells(char_path: str | Path) -> dict[int, str]:
+    """书文 char.json → {u: 格号}。"""
+    doc = json.loads(Path(char_path).read_text(encoding="utf-8"))
+    return {int(x["u"]): P.norm_cell(x["a"]) for pg in doc.get("pages") or [] for col in pg.get("columns") or []
+            for x in col.get("cells") or [] if isinstance(x.get("u"), int) and x.get("a")}
+
+
+def _query(sql: str, params: list) -> list[dict]:
+    from ..card_state import _d1, q
+    return q(_d1(), sql, params)
+
+
+def _db_sync(ws: Path) -> bool:
+    return subprocess.run([sys.executable, "-m", "open_guji_cv.cli_v2", "db", "sync", "-w", str(ws)],
+                          env={**os.environ, "GUJI_WORKSPACE": str(ws)}, stdout=sys.stderr).returncode == 0
+
+
+def stale_central(ws_id: str, vol: str, cells: dict[int, str], query=_query) -> list[tuple[str, int, str, str]]:
+    """中心库里本册开着、卡格号和书文对不上的卡：[(卡 id, u, 卡格, 书文格)]。"""
+    from ..card_state import _vnorm, chunks
+    out = []
+    for ch in chunks(sorted(cells), 500):
+        for r in query("SELECT item_id, vol, u, cell FROM pending_live WHERE ws = ? AND state = 'open' "
+                       "AND u IN (SELECT value FROM json_each(?))", [ws_id, json.dumps(ch)]):
+            if _vnorm(r["vol"]) == _vnorm(vol) and P.norm_cell(r["cell"]) != cells[int(r["u"])]:
+                out.append((r["item_id"], int(r["u"]), P.norm_cell(r["cell"]), cells[int(r["u"])]))
+    return sorted(out)
+
+
+def after_swap(ws: Path, text_id: str, book: str, chapter: str, char_path: str | Path, *,
+               query=_query, sync=_db_sync, data: Path | None = None, ws_id: str | None = None) -> dict:
+    """返回 {"moved", "closed", "withdrawn": [卡 id], "stale": [...], "done", "summary", "cmds"}。不抛异常：出错记在 summary、done=False。"""
+    res: dict = {"moved": 0, "closed": 0, "withdrawn": [], "stale": [], "done": False, "summary": "", "cmds": []}
+    fix = [f"guji pending remap {book} --apply -w {ws}", f"guji db sync -w {ws}"]
+    try:
+        if data is None:
+            from ..datastore.workcopy import data_dir
+            data = data_dir(Path(ws))
+        if ws_id is None:
+            from ..datastore.pull import workspace_id
+            ws_id = workspace_id(Path(ws))
+        cells = book_cells(char_path)
+        store = P.ItemStore.open(data, text_id, chapter)
+        plan = P.plan_remap(store, cells.get)
+        clash = [r for r, _new, _h in plan["conflict"] if r["state"] == "open"]
+        if plan["move"] or plan["done"]:
+            P.apply_remap(store, plan, by=_BY, why="换书文后格号变了，按 u 撤老开新")
+        for r in clash:        # 新格被别的号的卡占着：这张停在旧格会让票落错字，先撤下（`pending restore` 放得回来）
+            store.withdraw(r["id"], by=_BY, why="换书文后新格号被别的卡占着，停在旧格会让点的票落错字，先撤下")
+        res.update(moved=len(plan["move"]), closed=len(plan["done"]), withdrawn=[r["id"] for r in clash])
+        if plan["move"] or plan["done"] or clash:
+            store.save()
+            if not sync(Path(ws)):
+                res.update(summary="卡已在本机重挂，guji db sync 失败，网站上还是旧格号", cmds=[f"guji db sync -w {ws}"])
+                return res
+        res["stale"] = stale_central(ws_id, chapter, cells, query)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 核不成不能当作做完了
+        res.update(summary=f"卡重挂没做成或没核成：{type(e).__name__}: {e}", cmds=fix)
+        return res
+    head = f"挪 {res['moved']} 张、关掉重复 {res['closed']} 张、占位撤下 {len(res['withdrawn'])} 张"
+    if res["stale"]:
+        res.update(summary=head + f"；中心库还有 {len(res['stale'])} 张开着的卡格号和书文对不上（如 "
+                   + "、".join(f"{i} u{u} {a}→{b}" for i, u, a, b in res["stale"][:5]) + "）",
+                   cmds=[f"guji db pull -w {ws}"] + fix)
+        return res
+    if res["withdrawn"]:
+        res.update(summary=head + f"；撤下的要人看：{' '.join(res['withdrawn'][:10])}", cmds=[f"guji pending show {book} <卡id> -w {ws}"])
+        return res
+    res.update(done=True, summary=head + "；中心库核过，开着的卡格号和书文一致")
+    return res
