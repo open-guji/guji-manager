@@ -1,0 +1,4 @@
+# 中心库关单闸（guji-workspace-data worker/src/closegate.ts，每 5 分钟从 dev 读）认的对账理由开头，一行一条。
+# 和 guji_manager/review/settle_sync.py 的 CLOSE_WHY_PREFIXES 逐条一致（测试核对）。
+对账：同册该格已有落定裁定（
+对账：复审卡，最新裁定（

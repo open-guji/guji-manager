@@ -787,7 +787,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
             if str(decided or "") <= since:       # 裁定没有晚于复审开出：这条复审还要人看（旧票补落按原始点票时间）
                 if recheck_text_ok is not None and recheck_text_ok(it, ev, hits):
                     out.append({"item": it, "event": ev, "recheck": True,
-                                "why": f"对账：复审卡，最新裁定（{ev['id']}，{ev.get('ts') or '?'}）的字与书文现字相同，且没有更晚的相反裁定"})
+                                "why": f"{WHY_RECHECK_SAME}{ev['id']}，{ev.get('ts') or '?'}）的字与书文现字相同，且没有更晚的相反裁定"})
                     continue
                 why_open(f"复审卡：最新裁定 {ev.get('ts')}（{ev.get('lv')}，{ev.get('shape') or ev.get('v')}）不晚于复审开出 {since}；"
                          + (recheck_text_why(it, ev, hits) if recheck_text_why else "「票字＝书文」放行规则没开（GUJI_SETTLE_RECHECK_TEXT=1 且配 GUJI_BOOK_TEXT_ROOT）"))
@@ -796,7 +796,7 @@ def plan(items: Iterable[dict], events: Iterable[dict], histories: dict[str, lis
                 continue
         _opened = open_run_start((histories or {}).get(it["id"]) or [it]) or ""
         out.append({"item": it, "event": ev, "recheck": rc,
-                    "why": f"对账：同册该格已有落定裁定（{ev['id']}，{ev.get('ts') or '?'}；{ev.get('lv') or '?'}级）；开卡 {_opened or '?'}"})
+                    "why": f"{WHY_SETTLED}{ev['id']}，{ev.get('ts') or '?'}；{ev.get('lv') or '?'}级）；开卡 {_opened or '?'}"})
     if text_of is not None and stats is not None:
         # 清标记：已挂 HOLD_FIELD 的开着的卡，这一轮不在「保持」名单里（挂了复审、书文已改、来了别的裁定）→ 去掉标记，卡重新显示
         held_now = stats.setdefault("hold_set", {})
@@ -1212,6 +1212,13 @@ def _tpg_days(ws, vol, items) -> int | None:
 #: 改回 False 即重新拒绝（命令行入口和 sync_workspace 各拒一次）。自动对账的两处另有开关（land-web 的 LAND_WEB_SETTLE、collect-all「待审对账」步），不随本开关打开。
 CLOSE_RULE_LIVE = True
 REFUSED_EXIT = 77            # pending-settle --apply 被硬闸拒绝的退出码（75 是写库锁被占的临时失败）
+
+
+#: 对账写进关卡理由的开头。中心库关单闸按这几条认「settle-sync 署名的关单是不是代码写的」（清单见
+#: tools/dianjiao/ai_hold/关单理由格式.txt，和这里逐条一致，测试核对）。新增一种理由要两处一起改。
+WHY_SETTLED = "对账：同册该格已有落定裁定（"
+WHY_RECHECK_SAME = "对账：复审卡，最新裁定（"
+CLOSE_WHY_PREFIXES = (WHY_SETTLED, WHY_RECHECK_SAME)
 
 
 def run_source() -> str:
