@@ -366,3 +366,13 @@ def _no_remote_book_text(monkeypatch):
     """发号前会去 GitHub 查 main／dev 书文（``uid.booktext.remote_state``）；测试不上网（专测的用例自己换掉）。"""
     from guji_manager.uid import booktext as BT
     monkeypatch.setattr(BT, "remote_state", lambda *a, **kw: None)
+
+
+@pytest.fixture(autouse=True)
+def _swap_pairs_local(monkeypatch):
+    """换包对拍表运行时从 dev 读（swap/hold_lift._latest_pairs）；测试不许联网，读仓里这份。专测取表的用例用 ``_latest_pairs.__wrapped__``。"""
+    from guji_manager.swap import hold_lift as HL
+    real = HL._latest_pairs
+    fake = lambda: (HL.PAIRS, None)          # noqa: E731
+    fake.__wrapped__ = real
+    monkeypatch.setattr(HL, "_latest_pairs", fake)

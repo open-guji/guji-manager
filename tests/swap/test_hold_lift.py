@@ -151,3 +151,25 @@ def test_real_text_cells_counts_unk_marked_real_char(tmp_path, monkeypatch):
         {"a": "197:6:5b", "c": "𨸔", "u": 49392, "unk": "无法识别"}, {"a": "1:1:1", "c": "□"}, {"a": "1:1:2", "c": "甲", "fig": "f1"}]}]}]}), encoding="utf-8")
     monkeypatch.setenv("GUJI_BOOK_TEXT", str(tmp_path))
     assert HL._real_text_cells(tid, "02") == {"197:6:5b"}
+
+
+def test_pairs_come_from_dev_and_fail_closed(real, monkeypatch, tmp_path):
+    """对拍表运行时从 dev 读：取到按内容用；取不到、表头不对都按缺，不回落包内旧文件。"""
+    import subprocess
+    from types import SimpleNamespace
+    real = HL._latest_pairs.__wrapped__
+    monkeypatch.setattr(HL, "PAIRS_CACHE", tmp_path / "c")
+    out = {"rc": 0, "text": HL.PAIRS_HEADER + "\t日期\t负责人\n"}
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=out["rc"], stdout=out["text"].encode(), stderr=b"boom"))
+    f, err = real()
+    assert err is None and f.read_text(encoding="utf-8").startswith(HL.PAIRS_HEADER)
+    f.unlink()
+    for bad in ({"rc": 1, "text": ""}, {"rc": 0, "text": "<html>"}):
+        out.update(bad)
+        f, err = real()
+        assert f is None and err
+    monkeypatch.setattr(HL, "_latest_pairs", lambda: (None, "boom"))
+    monkeypatch.setattr(HL, "_na_123", lambda *a: None)
+    miss = HL.lift_preconditions("988gtestab", "1", tmp_path, cfg={})
+    assert any(m.startswith("③取不到") for m in miss)
+
