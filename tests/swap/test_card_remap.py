@@ -23,6 +23,8 @@ def _store(tmp_path, cards):
 
 def _central(tmp_path):
     def query(sql, params):
+        if "text_decision" in sql:
+            return []
         st = P.ItemStore.open(tmp_path / "data", TID, "01")
         return [{"item_id": r["id"], "vol": "1", "u": r["u"], "cell": r["cell"]} for r in st.by_state("open")]
     return query
@@ -55,10 +57,19 @@ def test_failed_sync_is_not_done(tmp_path):
 
 def test_stale_central_or_unreadable_is_not_done(tmp_path):
     _store(tmp_path, [])
-    r = _run(tmp_path, {5: "1:1:2"}, query=lambda s, p: [{"item_id": "pi_z", "vol": "001", "u": 5, "cell": "1:1:1"}])
+    r = _run(tmp_path, {5: "1:1:2"}, query=lambda s, p: [] if "text_decision" in s else [{"item_id": "pi_z", "vol": "001", "u": 5, "cell": "1:1:1"}])
     assert not r["done"] and r["stale"] == [("pi_z", 5, "1:1:1", "1:1:2")]
 
     def boom(sql, params):
         raise RuntimeError("读不到")
     r = _run(tmp_path, {5: "1:1:2"}, query=boom)
     assert not r["done"] and "读不到" in r["summary"]
+
+
+def test_card_only_votes_and_orphan_cards_are_not_done(tmp_path):
+    _store(tmp_path, [("1:1:1", 5), ("1:1:3", 7)])      # 7 书文里没有了
+
+    def query(sql, params):
+        return [{"item": "pi_0"}] if "text_decision" in sql else _central(tmp_path)(sql, params)
+    r = _run(tmp_path, {5: "1:1:2"}, query=query)
+    assert not r["done"] and r["card_votes"] == ["pi_0"] and r["orphan"] == [("pi_1", 7, "1:1:3")]

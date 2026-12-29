@@ -35,22 +35,29 @@ def _db_sync(ws: Path) -> bool:
                           env={**os.environ, "GUJI_WORKSPACE": str(ws)}, stdout=sys.stderr).returncode == 0
 
 
-def stale_central(ws_id: str, vol: str, cells: dict[int, str], query=_query) -> list[tuple[str, int, str, str]]:
-    """中心库里本册开着、卡格号和书文对不上的卡：[(卡 id, u, 卡格, 书文格)]。"""
-    from ..card_state import _vnorm, chunks
-    out = []
-    for ch in chunks(sorted(cells), 500):
-        for r in query("SELECT item_id, vol, u, cell FROM pending_live WHERE ws = ? AND state = 'open' "
-                       "AND u IN (SELECT value FROM json_each(?))", [ws_id, json.dumps(ch)]):
-            if _vnorm(r["vol"]) == _vnorm(vol) and P.norm_cell(r["cell"]) != cells[int(r["u"])]:
-                out.append((r["item_id"], int(r["u"]), P.norm_cell(r["cell"]), cells[int(r["u"])]))
+def open_central(ws_id: str, vol: str, query=_query) -> list[dict]:
+    """中心库里本册开着的卡。"""
+    from ..card_state import _vnorm
+    v = _vnorm(vol)
+    names = sorted({v, v.zfill(2), v.zfill(3), str(vol)})
+    return [r for r in query(f"SELECT item_id, vol, u, cell FROM pending_live WHERE ws = ? AND state = 'open' AND vol IN ({','.join('?' * len(names))})",
+                             [ws_id, *names]) if _vnorm(r["vol"]) == v]
+
+
+def card_only_votes(ws_id: str, ids: list[str], query=_query) -> list[str]:
+    """这些卡号上有只记卡号、不带 u 的人票／读者票的卡：换了新卡号后票还留在老卡、带旧格号。"""
+    from ..card_state import chunks
+    out: set[str] = set()
+    for ch in chunks(sorted(ids), 500):
+        out |= {r["item"] for r in query("SELECT DISTINCT item FROM text_decision WHERE ws = ? AND u IS NULL AND level <> 'ai' "
+                                         "AND item IN (SELECT value FROM json_each(?))", [ws_id, json.dumps(ch)])}
     return sorted(out)
 
 
 def after_swap(ws: Path, text_id: str, book: str, chapter: str, char_path: str | Path, *,
                query=_query, sync=_db_sync, data: Path | None = None, ws_id: str | None = None) -> dict:
     """返回 {"moved", "closed", "withdrawn": [卡 id], "stale": [...], "done", "summary", "cmds"}。不抛异常：出错记在 summary、done=False。"""
-    res: dict = {"moved": 0, "closed": 0, "withdrawn": [], "stale": [], "done": False, "summary": "", "cmds": []}
+    res: dict = {"moved": 0, "closed": 0, "withdrawn": [], "stale": [], "orphan": [], "card_votes": [], "done": False, "summary": "", "cmds": []}
     fix = [f"guji pending remap {book} --apply -w {ws}", f"guji db sync -w {ws}"]
     try:
         if data is None:
@@ -73,7 +80,11 @@ def after_swap(ws: Path, text_id: str, book: str, chapter: str, char_path: str |
             if not sync(Path(ws)):
                 res.update(summary="卡已在本机重挂，guji db sync 失败，网站上还是旧格号", cmds=[f"guji db sync -w {ws}"])
                 return res
-        res["stale"] = stale_central(ws_id, chapter, cells, query)
+        cards = [r for r in open_central(ws_id, chapter, query) if r.get("u") is not None]
+        res["stale"] = sorted((r["item_id"], int(r["u"]), P.norm_cell(r["cell"]), cells[int(r["u"])]) for r in cards
+                              if int(r["u"]) in cells and P.norm_cell(r["cell"]) != cells[int(r["u"])])
+        res["orphan"] = sorted((r["item_id"], int(r["u"]), P.norm_cell(r["cell"])) for r in cards if int(r["u"]) not in cells)
+        res["card_votes"] = card_only_votes(ws_id, [r["id"] for r, _new in plan["move"] + plan["done"]], query)
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 核不成不能当作做完了
         res.update(summary=f"卡重挂没做成或没核成：{type(e).__name__}: {e}", cmds=fix)
         return res
@@ -83,8 +94,18 @@ def after_swap(ws: Path, text_id: str, book: str, chapter: str, char_path: str |
                    + "、".join(f"{i} u{u} {a}→{b}" for i, u, a, b in res["stale"][:5]) + "）",
                    cmds=[f"guji db pull -w {ws}"] + fix)
         return res
+    left, cmds = [], []
     if res["withdrawn"]:
-        res.update(summary=head + f"；撤下的要人看：{' '.join(res['withdrawn'][:10])}", cmds=[f"guji pending show {book} <卡id> -w {ws}"])
+        left.append(f"撤下的要人看：{' '.join(res['withdrawn'][:10])}（`guji pending restore` 放回后卡还是旧格号，接着跑 pending remap）")
+        cmds += [f"guji pending show {book} <卡id> -w {ws}"] + fix
+    if res["card_votes"]:
+        left.append(f"老卡上有只记卡号、不带 u 的读者票，票没跟到新卡：{' '.join(res['card_votes'][:10])}")
+        cmds.append(f"guji pending show {book} <卡id> -w {ws}")
+    if res["orphan"]:
+        left.append(f"{len(res['orphan'])} 张开着的卡的 u 书文里已经没有（如 " + "、".join(f"{i} u{u} {a}" for i, u, a in res["orphan"][:5]) + "）")
+        cmds.append(f"guji pending show {book} <卡id> -w {ws}")
+    if left:
+        res.update(summary="；".join([head, *left]), cmds=list(dict.fromkeys(cmds)))
         return res
     res.update(done=True, summary=head + "；中心库核过，开着的卡格号和书文一致")
     return res
