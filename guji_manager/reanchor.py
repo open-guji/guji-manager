@@ -11,6 +11,7 @@ from . import waive as _waive
 import copy
 import json
 import sys
+from . import human_legacy
 
 
 def build(ws: str, old_ids: list[str], space: str | None = None) -> tuple[list[dict], list[tuple[str, str]]]:
@@ -58,6 +59,7 @@ def build(ws: str, old_ids: list[str], space: str | None = None) -> tuple[list[d
             a["space"] = space
         p = e.setdefault("payload", {})
         p["reanchor_of"] = oid
+        human_legacy.carry(p, oid)
         e["id"] = oid + "~ra"
         e["batch"] = (row.get("batch") or "") + "~ra"
         evs.append(e)

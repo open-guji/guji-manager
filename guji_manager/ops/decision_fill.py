@@ -20,6 +20,8 @@ import json
 import os
 import time
 
+from .. import human_legacy
+
 SUFFIX = "~u"
 COLS = ("ws", "id", "book", "unit", "u", "u2", "cell_key", "sub", "kind", "value", "item", "item_ver", "level", "submitted_by", "source",
         "batch", "ts", "note", "extra", "confirmed", "confirmed_by")
@@ -61,6 +63,7 @@ def build(row: dict, u: int, *, by: str, at: str, table_name: str, table_sha: st
         t = ev.setdefault("target", {})
         t["anchor"] = {**(t.get("anchor") or {}), "u": int(u)}
         extra["_ev"] = ev
+    human_legacy.carry(extra, row["id"])                        # 原行是登记过的历史裁定：抄件标明，出处核认得
     extra["u_fill"] = {"from": row["id"], "u": int(u), "by": by, "at": at, "table": table_name, "table_sha256": table_sha, **({"page_stamp_waived": approval} if approval else {})}
     item = None
     if row.get("item"):

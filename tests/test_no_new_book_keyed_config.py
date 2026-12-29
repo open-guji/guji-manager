@@ -22,6 +22,7 @@ EXEMPT_TABLES = {
     "blank_pages.json", "col_leak_waivers.json", "zero_text_known.json", "table_todo_exclude.json",
     "seg_shown_pending.json", "gold_nonclick.tsv",  # 页／格级个案（看过图、写明依据）
     "answerer_tiers.tsv",                           # 例外（GM2 12-28）：按事件号查作答者档，事件号里的书 id 只是事件的定位，不是按书的行为；不按书分流
+    "human_origin_legacy.tsv",                      # 逐行个案表（GM 12-28，CV0 #160）：按 (ws, 事件号) 放过历史裁定，ws 只是行的定位；截止后只减不增（test_human_legacy）
 }
 
 
