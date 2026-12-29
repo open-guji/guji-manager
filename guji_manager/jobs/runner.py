@@ -2073,6 +2073,12 @@ class Job:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             self.unpin_book_code()
             hb.join(timeout=20)         # 先等心跳线程收工再关日志（它最后一拍可能还在写 run.log）
+        try:
+            rep = _replica_report()     # 要在收尾前记：收尾后的清理日志进不了任务库
+            if rep:
+                self.ev(rep[0], data=rep[1])
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 记不上不碍收尾
+            self._w(f"记本机副本现状出错（忽略）：{e}")
         self.log.close()
         tail = redact((self.dir / "run.log").read_text(encoding="utf-8", errors="replace")[-8000:])
         self.env_failed = bool(err and err.startswith("环境："))
@@ -2713,7 +2719,7 @@ def work(*, once: bool = False, until_empty: bool = True, idle_minutes: float = 
                     env_streak += 1
                 else:
                     env_streak = 0
-                _remember_book(job["book"])
+                _remember_book(job.get("book_id") or SP.book_id({}))   # 记书 ID：同一本书的单优先领（册号跨书重名）
                 say(f"#{job['id']} → {outcome}")
                 notify_submitters(db, say)
                 done += 1
@@ -2876,8 +2882,10 @@ BLOB_CACHE_KEEP_GB = float(os.environ.get("GUJI_JOBS_BLOB_CACHE_KEEP_GB") or 6)
 
 #: 要存包却没存成的单，产物留这么多小时给重试，之后（没人用）再清
 KEPT_HOURS = float(os.environ.get("GUJI_JOBS_KEPT_HOURS") or 24)
-#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本只留最近用到的几份（含本单的）；有没推改动的不删、报出来
+#: 单子结束后 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 中心库副本最多留最近用到的几份（含本单的）；有没推改动的不删、报出来
 DATA_HOME_KEEP = int(os.environ.get("GUJI_JOBS_DATA_HOME_KEEP") or 2)
+#: 这几份之内照旧无条件留；超出的那些只在盘余够下限时才留（下限＝``SWEEP_FREE_GB``＋本机最大一份副本，见 ``_prune_data_home``）
+DATA_HOME_ALWAYS = 2
 
 
 def _kept_file() -> Path:
@@ -3633,46 +3641,144 @@ def _backup_leftover(ws: Path, data: Path, say) -> bool:
     return True
 
 
-def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
-    """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
+#: 副本根目录下的两个本机小文件（点开头，不归中心库管、不进清单）：单子结束时间、副本大小缓存
+REPLICA_USED = ".replica-used"
+REPLICA_SIZE = ".replica-size.json"
 
-    只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
-    没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
-    按数据目录最近修改从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
-    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。
 
-    ``keep_recent``（单子结束后调，用户 12-22）：不看盘余量，只留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
-    有没推改动的、判不清的不删，并在日志里点名报出来。"""
+def _replica_state_at(data: Path) -> str | None:
+    from ..datastore.workcopy import read_state
+    try:
+        at = (read_state(data) or {}).get("at")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return None
+    return str(at) if at else None
+
+
+def _replica_last_used(data: Path) -> float:
+    """中心库副本最近一次用到的时刻：状态文件的 ``at``（拉取／推送）与单子结束时记的 ``REPLICA_USED`` 取晚者
+    （同机连跑跳过拉库的单不刷新 ``at``）；都没有退回目录 mtime。不只看目录 mtime：清副本前算清单会改写目录里的
+    sha 缓存，查过一遍的旧副本会显得像刚用过。"""
+    from datetime import datetime
+    got: list[float] = []
+    at = _replica_state_at(data)
+    if at:
+        try:
+            got.append(datetime.fromisoformat(at).timestamp())
+        except ValueError:
+            pass
+    try:
+        got.append((data / REPLICA_USED).stat().st_mtime)
+    except OSError:
+        pass
+    return max(got) if got else data.stat().st_mtime
+
+
+def _replica_touch(data: Path) -> None:
+    """记下这份副本刚被一张单用过。没有同步状态的不写（写了空目录就不再算空目录，永远清不掉）。"""
+    if _replica_state_at(data) is None:
+        return
+    try:
+        (data / REPLICA_USED).touch()
+    except OSError:
+        pass
+
+
+def _replica_bytes(ws: Path, data: Path) -> int:
+    """一份副本清掉能腾出的字节数：数据目录＋工作区的 glyph.db。数据目录大小按状态 ``at`` 缓存，没拉没推不重扫。"""
+    at = _replica_state_at(data)
+    cache = data / REPLICA_SIZE
+    n = None
+    try:
+        got = json.loads(cache.read_text(encoding="utf-8"))
+        if at and got.get("at") == at:
+            n = int(got["bytes"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    if n is None:
+        n = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
+        if at:
+            try:
+                cache.write_text(json.dumps({"at": at, "bytes": n}), encoding="utf-8")
+            except OSError:
+                pass
+    db = Path(ws) / "output" / "glyph.db"
+    return n + (db.stat().st_size if db.exists() else 0)
+
+
+def _replicas() -> list[tuple[float, Path, Path]]:
+    """本机中心库副本：(最近用到的时刻, 工作区, 数据目录)。"""
     from ..datastore.workcopy import data_dir
-    target = SWEEP_FREE_GB if target_gb is None else target_gb
-    _purge_old_backups(say)
-    cands = []
+    out = []
     for ws in _workspace_roots():
         try:
             data = data_dir(ws)
         except SystemExit:
             continue
         if data.is_dir():
-            cands.append((data.stat().st_mtime, ws, data))
+            out.append((_replica_last_used(data), ws, data))
+    return out
+
+
+def _replica_floor(cands: list) -> float:
+    """超过 ``DATA_HOME_ALWAYS`` 份时要留的盘余（GB）：清扫线＋本机最大一份副本（下一单换书整拉一份后仍在清扫线以上）。"""
+    return SWEEP_FREE_GB + max((_replica_bytes(c[1], c[2]) for c in cands), default=0) / 2**30
+
+
+def _replica_report() -> tuple[str, dict] | None:
+    """单子收尾前记一笔本机副本现状（份数、各多大、盘余、下限），看保留策略的效果用；清副本在收尾之后，那时写不进任务库。"""
+    cands = _replicas()
+    if not cands:
+        return None
+    sizes = {Path(c[1]).name: round(_replica_bytes(c[1], c[2]) / 2**30, 2) for c in cands}
+    free, floor = round(_free_gb(), 1), round(_replica_floor(cands), 1)
+    msg = (f"中心库本机副本 {len(sizes)} 份（{'，'.join(f'{k} {v:.1f} GB' for k, v in sizes.items())}），"
+           f"盘余 {free:.1f} GB，上限 {DATA_HOME_KEEP}，下限 {floor:.1f} GB")
+    return msg, {"replicas": {"sizes_gb": sizes, "free_gb": free, "keep": DATA_HOME_KEEP, "floor_gb": floor}}
+
+
+def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int | None = None, protect: Path | None = None) -> int:
+    """盘不够时删本机工作区在 ``$GUJI_DATA_HOME/<分支>/<工作区>`` 的中心库副本（执行机上常 4–14 GB），返回删了几个。
+
+    只删**能从中心库原样拉回**的：相对上次拉取／推送的基准没有本地改动（`local_changes`），且工作区 glyph.db
+    没有未导出的改动（指纹等于状态里记的）。有改动的、读不出状态的、本机找不到对应工作区的一律不动。
+    按副本最近一次拉取／推送从旧到新删，到 `target_gb` 为止；同时删该工作区的 glyph.db（派生的，下次 `db pull` 重建）。
+    下一张这本书的单在准备阶段 `guji db pull` 会整份拉回（多花几分钟）。#18391 起执行机连着盘满。
+
+    ``keep_recent``（单子结束后调，用户 12-22）：最多留最近用到的 N 份（``protect`` 那份工作区一定留），其余照上面的规矩删——
+    有没推改动的、判不清的不删，并在日志里点名报出来。N 大于 ``DATA_HOME_ALWAYS`` 时，多出来的那几份只在盘余不低于
+    下限（``SWEEP_FREE_GB``＋本机最大一份副本的大小：下一单换书整拉一份后仍在清扫线以上）时才留，不够就从最久没用的清起。"""
+    target = SWEEP_FREE_GB if target_gb is None else target_gb
+    _purge_old_backups(say)
+    if protect is not None:                      # 单子结束后调的：本单这份记为刚用过
+        for c in _replicas():
+            if Path(c[1]) == Path(protect):
+                _replica_touch(c[2])
+    cands = _replicas()
     n = 0
     order = sorted(cands, key=lambda c: c[0])
+    extra_ids: set[int] = set()                  # 留在 N 份以内、但盘紧时可清的
+    floor = 0.0
     if keep_recent is not None:
         newest = sorted(order, key=lambda c: c[0], reverse=True)
-        keep_ids = {id(c) for c in newest[:max(keep_recent, 0)]}
+        keep = max(keep_recent, 0)
+        keep_ids = {id(c) for c in newest[:min(keep, DATA_HOME_ALWAYS)]}
+        extra_ids = {id(c) for c in newest[:keep]} - keep_ids
+        if extra_ids:
+            floor = _replica_floor(cands)
         order = [c for c in order if id(c) not in keep_ids and not (protect is not None and Path(c[1]) == Path(protect))]
-    for _, ws, data in order:
+    for c in order:
+        _, ws, data = c
         if keep_recent is None and _free_gb() >= target:
             break
+        if id(c) in extra_ids and _free_gb() >= floor:
+            continue
         why = _central_unsaved(ws)
         if why:
             say(f"中心库副本 {data} 不清：{why}")
             PRUNE_NOTE.pop(Path(ws).name, None)          # 不是备份的事（有真未推改动），已在日志里点名
             continue
-        left = _backup_leftover(ws, data, say)
-        if left is False:
-            continue
-        left = _backup_leftover(ws, data, say)
-        if left is False:
+        if _backup_leftover(ws, data, say) is False:
             continue
         size = sum(f.stat().st_size for f in data.rglob("*") if f.is_file() and not f.is_symlink())
         shutil.rmtree(data, ignore_errors=True)
@@ -3682,6 +3788,9 @@ def _prune_data_home(say=print, target_gb: float | None = None, keep_recent: int
             db.unlink()
         n += 1
         say(f"{'清' if keep_recent is not None else '磁盘不够：清'}中心库本机副本 {data}（{size / 2**30:.1f} GB，没有本地改动，下次 db pull 拉回）")
+    if extra_ids:
+        left = sum(1 for c in cands if c[2].is_dir())
+        say(f"中心库本机副本留 {left} 份（上限 {keep_recent}），盘余 {_free_gb():.1f} GB，下限 {floor:.1f} GB")
     return n
 
 
@@ -4122,13 +4231,25 @@ def _caps(vers: dict, installed: list, rev: str) -> str:
     return f"ml:{one('torch', 'torch')},{one('transformers', 'tf')},{one('onnxruntime', 'ort')},enc:{rev[:8]}"
 
 
-def _last_book() -> str | None:
+#: 自领连续领到同一本书满这么多张，就不再优先它，直到领到别的书
+AFFINITY_MAX_STREAK = 8
+
+
+def _book_streak() -> tuple[str | None, int]:
+    """(上一单的书 ID, 连续领了它几张)。"""
     try:
-        return (HOME / "last_book").read_text(encoding="utf-8").strip() or None
-    except OSError:
-        return None
+        got = (HOME / "last_book").read_text(encoding="utf-8").split()
+        return (got[0], int(got[1]) if len(got) > 1 else 1) if got else (None, 0)
+    except (OSError, ValueError):
+        return None, 0
+
+
+def _last_book() -> str | None:
+    book, n = _book_streak()
+    return book if n < AFFINITY_MAX_STREAK else None
 
 
 def _remember_book(book: str | None) -> None:
     if book:
-        (HOME / "last_book").write_text(book, encoding="utf-8")
+        last, n = _book_streak()
+        (HOME / "last_book").write_text(f"{book} {n + 1 if book == last else 1}", encoding="utf-8")

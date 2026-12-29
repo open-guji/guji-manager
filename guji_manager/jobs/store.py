@@ -371,7 +371,10 @@ WITH c AS (
     -- 失联被收回的单同优先级里先领（原本已在跑，created_at 不变会排到更早交的整批单后面，史記 r72／r79 重领等 44–50 分）
     EXISTS (SELECT 1 FROM jobs.attempt l WHERE l.job_id = j.id AND l.outcome = 'lost') DESC,
     EXISTS (SELECT 1 FROM jobs.attempt f WHERE f.job_id = j.id AND f.worker = %(who)s AND f.outcome = 'failed'),
-    (j.book IS NOT DISTINCT FROM %(aff)s) DESC, j.created_at, j.id
+    (%(aff)s::text IS NOT NULL AND coalesce(j.book_id, %(dbk)s) IS NOT DISTINCT FROM %(aff)s   -- 同书优先有年龄上限，见 store_d1
+     AND j.created_at <= (SELECT min(q.created_at) + interval '30 minutes' FROM jobs.job q
+          WHERE q.status = 'queued' AND q.priority = j.priority AND cardinality(q.depends_on) = 0
+            AND (q.run_after IS NULL OR q.run_after <= now()))) DESC NULLS LAST, j.created_at, j.id
   FOR UPDATE SKIP LOCKED LIMIT 1)
 UPDATE jobs.job j SET status = 'running', attempts = j.attempts + 1, started_at = coalesce(j.started_at, now()),
   stage = 'claimed', progress = NULL, error = NULL, run_after = NULL, updated_at = now()
