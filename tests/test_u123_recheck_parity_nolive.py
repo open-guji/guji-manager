@@ -498,3 +498,27 @@ def test_u1_itemstore_put_scrubs_recheck_reason_even_without_flag(tmp_path):
     assert rec["doc"]["pending_reason"] == "unknown"
     assert rec["doc"]["recheck"] is True
     assert rec["doc"]["recheck_origin"] == "human_unsure"
+
+
+
+
+
+def test_u1_cli_pending_rejects_reason_recheck(tmp_path):
+    from guji_manager.commands import run
+
+    P.set_answer_source(lambda data, tid, ch, us: {})
+    base = ["--data", str(tmp_path), "--text-id", "tbk0000000", "--chapter", "004", "--by", "s"]
+    with pytest.raises(SystemExit, match="已废弃"):
+        run(["pending", "add", "vol04", "1:1:1", "--reason", "recheck", *base])
+
+
+def test_u1_sheet_audit_flags_recheck_as_reason():
+    from guji_manager.review.sheet_audit import audit_sheet
+
+    doc = {"cells": [
+        {"cell": "1:1:1", "pending_reason": "recheck", "recheck": True, "note": "旧单"},
+        {"cell": "1:1:2", "pending_reason": "hard_pair", "recheck": True, "recheck_origin": "special_ask", "note": "新单"},
+    ]}
+    codes = [(f.code, f.cell) for f in audit_sheet(doc)]
+    assert ("recheck_as_reason", "1:1:1") in codes
+    assert ("recheck_as_reason", "1:1:2") not in codes

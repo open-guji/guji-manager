@@ -821,6 +821,8 @@ def cmd_pending(a) -> int:
                     sys.exit(f"✗ --recheck-origin {origin!r} 不合法：须匹配 ^[a-z0-9_]{{1,64}}$")
                 doc["recheck_origin"] = origin
             if a.reason:                          # GUJI-788：手挂的待审单必须带原因，不留 unknown（GM2 12-11）
+                if str(a.reason).strip() == "recheck":
+                    sys.exit("✗ --reason recheck 已废弃：复审请用 --recheck --recheck-intent <verify_landed|ask_again> --recheck-origin <来源> [--reason <真实原因>]")
                 from .review.pending_reason import PendingReason
                 try:
                     doc["pending_reason"] = PendingReason(a.reason).value
