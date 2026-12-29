@@ -2664,6 +2664,9 @@ def _collect_book(a, ws: Path, book: str) -> dict:
             _tp_data = None
         want = _tpg.gate_want(text_id, book, vdir, want, notes, wsdir=ws, char_doc=char, datadir=_tp_data)
         want = _tpg.gate_cells(text_id, book, vdir, _tp_data, want, notes, wsdir=ws, char_doc=char)
+        from .feedback.lenient_events import hold_bad_cells      # 决定行读不出的格：不放也不盖（CV0 来信 #236）
+        want, _bad_held = hold_bad_cells(ch, want, char, notes)
+        same_ids = {k: v for k, v in same_ids.items() if k not in _bad_held}
         plan = plan_edits(char, want, box, same, book=book)
         plan["later_edit"] = []
         if plan["apply"]:          # 裁定之后书文又改过的格不落（旧批每轮重放会把改对的字改回去；全唐文 028／045，12-29）
