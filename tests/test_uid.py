@@ -1961,6 +1961,25 @@ def test_sync_reports_restore_blocked_and_does_not_mark_synced(fb, monkeypatch, 
     assert capsys.readouterr().err.strip().splitlines()[-1].endswith("还原被挡页 [1]")
 
 
+def test_rebind_unmerge_only_named(fb):
+    """账把 u2 并进 u1、书文两格都在用 → unmerge 放回原格；原格被书文没用的号占着就换回；被书文在用的号占着不动。"""
+    from guji_manager.uid import rebind
+    cells = [Cell(f"{B}:1:1:{i}", (1000, 100 * i, 1040, 100 * i + 50), "天") for i in (1, 2)]
+    char, cord = _char_cord({1: cells})
+    uid.init_from_book_text(B, char, cord)
+    last = Ledger.load(B).page(1)
+    k1, k2 = f"{B}:1:1:1", f"{B}:1:1:2"
+    u1, u2 = last["map"][k1], last["map"][k2]
+    for c_, k_ in zip(char["pages"][0]["columns"][0]["cells"], (k1, k2)):
+        c_["u"] = last["map"][k_]
+    Ledger.load(B).append([make_line(B, 1, last["cells_sha"], {k1: u1}, boxes={k1: last["boxes"][k1]}, chars=last.get("chars"),
+                                     lineage=[{"u": u2, "into": u1}])])
+    lines, rep = rebind.plan(Ledger.load(B), char, unmerge=True, cord=cord, only=set())
+    assert lines == [] and [x["why"] for x in rep["不动"]] == ["不在指定名单里"]
+    lines, rep = rebind.plan(Ledger.load(B), char, unmerge=True, cord=cord, only={(k2, u2)})
+    assert [x["cell"] for x in rep["换回"]] == [k2] and lines
+
+
 def test_rebind_unmerge_puts_merged_numbers_back(fb):
     """账把 u2 并进 u1、书文两格都在用 → unmerge 放回原格；原格被书文没用的号占着就换回；被书文在用的号占着不动。"""
     from guji_manager.uid import rebind

@@ -13,7 +13,7 @@ from .ledger import _CELL, Ledger, is_view, make_line
 
 
 def plan(led: Ledger, char: dict, pages=None, pending_u: dict | None = None, *, unmerge: bool = False,
-         cord: dict | None = None) -> tuple[list[dict], dict]:
+         cord: dict | None = None, only: set[tuple[str, int]] | None = None) -> tuple[list[dict], dict]:
     """``pending_u``：{u: 待审卡 id}，开着待审卡的账 u（要被换掉的 B）；有卡的格不动（卡跟 u 走，换回会让卡作废，先把卡改挂再换）。"""
     cur = led.current()
     live = set(cur.values())
@@ -55,7 +55,9 @@ def plan(led: Ledger, char: dict, pages=None, pending_u: dict | None = None, *, 
                 if "into" not in ret.get(a, {}) or a in live:
                     continue                          # 只管并掉、书文还在用的号
                 why = None
-                if a in book_ret:
+                if only is not None and (full, a) not in only:
+                    why = "不在指定名单里"
+                elif a in book_ret:
                     why = f"u{a} 在书文 u_retired 里（作废号不复活）"
                 elif b is not None and int(b) in book_us:
                     why = f"账里该格的 u{b} 书文别处在用（本页账与书文不是同一版切分，按页处理）"

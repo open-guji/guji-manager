@@ -1085,6 +1085,21 @@ def _open_pending_u(book: str) -> dict[int, str]:
         return {}
 
 
+def _unmerge_names(path: str, book: str) -> set[tuple[str, int]]:
+    """名单 tsv（列：工作区、册、格、放回的号）→ 本工作区本册的 {(册:页:列:格, u)}。一行都对不上就停。"""
+    import csv
+    from .._cv import workspace_id
+    ws = workspace_id(Path(os.environ["GUJI_WORKSPACE"]))
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    if not rows or not {"工作区", "册", "格", "放回的号"} <= set(rows[0]):
+        sys.exit(f"✗ {path} 要有表头：工作区、册、格、放回的号")
+    out = {(f"{book}:{x['格']}", int(x["放回的号"])) for x in rows if x["工作区"] == ws and x["册"] == book}
+    if not out:
+        sys.exit(f"✗ {path} 里没有 {ws} 册 {book} 的行")
+    return out
+
+
 def cmd_rebind(a) -> None:
     """书文用的号被账换成了别的号、原号在账里记 gone 且没人用 → 追加行把原号换回（缺省只报，--write 才写）。"""
     from . import booktext as _BT
@@ -1101,7 +1116,10 @@ def cmd_rebind(a) -> None:
     um = bool(getattr(a, "unmerge", False))
     if um and a.write and not (a.why or "").strip():
         sys.exit("✗ --unmerge --write 要写 --why（出处）")
-    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend, unmerge=um, cord=r[1] if um else None)
+    if um and a.write and not a.only:
+        sys.exit("✗ --unmerge --write 要给 --only <名单.tsv>：只放回名单里的号（书文落后的页按书文框放回会放错，名单外一律不动）")
+    only = _unmerge_names(a.only, led.book) if um and a.only else None
+    lines, rep = _RB.plan(led, r[0], _pages(a.pages), pending_u=pend, unmerge=um, cord=r[1] if um else None, only=only)
     if um and (a.why or "").strip():
         for d in lines:
             if d.get("src") == "rebind":
@@ -1115,6 +1133,10 @@ def cmd_rebind(a) -> None:
     except _BT.ReviveInRetired as e:
         sys.exit(f"✗ {e}")
     print(json.dumps({"换回": len(rep["换回"]), "不动": len(rep["不动"]), "页": len(lines)}, ensure_ascii=False))
+    if only is not None:
+        miss = only - {(x["cell"], x["书u"]) for x in rep["换回"]}
+        if miss:
+            print(f"⚠ 名单里有 {len(miss)} 个没放回：" + "、".join(f"{c} u{u}" for c, u in sorted(miss)[:10]), file=sys.stderr)
     for x in rep["不动"][:20]:
         print(f"  不动 {x['cell']} 书u{x['书u']} 账u{x['账u']}：{x['why']}", file=sys.stderr)
     if a.out:
@@ -1514,6 +1536,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("-o", "--out", default=None, help="清单 tsv")
     q.add_argument("--unmerge", action="store_true", help="整册批量撤并错的号：账里记并入、书文还在用的号放回书文那一格（占位的号书文在用则不动）")
     q.add_argument("--why", default="", help="--unmerge --write 必填：出处")
+    q.add_argument("--only", default=None, metavar="TSV", help="--unmerge：只放回名单里的号（列：工作区、册、格、放回的号）；--write 必填")
     q.add_argument("--write", action="store_true", help="真写（每页追加一行）；推库另跑 db push --only")
     q.add_argument("-w", "--workspace", default=None)
 
