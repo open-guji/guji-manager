@@ -10,6 +10,7 @@
 - ``gone``：书文里没有这个 u（格退号了，裁定没了着落）
 人核过、确认不用落的（用户后来的批量改字盖掉了、形近组暂缓等）登进 ``tools/dianjiao/ai_hold/裁定未落已核.tsv``
 （ws<TAB>册<TAB>u<TAB>原因；u 按册编号），不再计数。
+字按 ``review.latest_human.effective_value`` 取（混用字组看文意栏）。每行另核能不能认定是本人亲裁（``origin`` 列），认不定的只列出、不补落。
 有已知原因、现在落不了、以后还要落的（整本停收、等形近字组定稿）登进 ``裁定未落暂缓.tsv``（同样四列，册、u 可写 ``*``）：
 另出 ``RULING.DEFERRED_CELLS`` 单列，不进报警数，也不自动补落；原因消了就删那一行。没有 u 的裁定（只有格号）不查。
 
@@ -30,20 +31,23 @@ from collections import Counter
 from pathlib import Path
 
 from ..card_state import _d1, q
+from ..review.latest_human import effective_value
 from .book_lack import fetch_book
 
 SRC = "ruling_unlanded@v1"
 KNOWN = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "ai_hold" / "裁定未落已核.tsv"
 DEFERRED = KNOWN.with_name("裁定未落暂缓.tsv")
-#: 自动补落不碰网站票（票箱那条路有自己的撤票、否决逻辑）
-WEB_SOURCES = frozenset({"web_vote", "web_ballot"})
+#: 用户本人亲手点的通道（CV0 12-29 复核）。别的（脚本代写、书线代记、老格式没记通道）只进清单不补落
+CLICK_CHANNELS = frozenset({"console", "artifact", "cluster_judge"})
 
 
 def decisions(db, ws: str, since: str = "") -> list[dict]:
     """这部书的人裁／读者确认行。全量按 id 分页；给了 ``since`` 走 (ws, ts, id) 索引只读新近的（定时补落用，少读库）。"""
     out: list[dict] = []
     ts, last = since, ""
-    cols = "SELECT id, book, u, kind, value, level, source, batch, ts, confirmed FROM text_decision WHERE ws = ? AND level IN ('human', 'reader') "
+    cols = ("SELECT id, book, u, kind, value, level, source, batch, ts, confirmed, "
+            "COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
+            "FROM text_decision WHERE ws = ? AND level IN ('human', 'reader') ")
     while True:
         if since:
             rows = q(db, cols + "AND ts >= ? AND (ts > ? OR id > ?) ORDER BY ts, id LIMIT 1000", [ws, ts, ts, last])
@@ -89,7 +93,7 @@ def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], c
         for (v, u), r in picks.items():
             if v != vol or r.get("kind") != "confirm" or (v, u) in known:
                 continue
-            want = str(r.get("value") or "")
+            want = effective_value(str(r.get("value") or ""), {"reading": r.get("reading")})   # 混用字组（己已巳…）书文落文意栏，不落刻形
             if len(want) != 1 or want in "□〓▣":
                 continue
             t, seen = u, set()
@@ -108,6 +112,51 @@ def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], c
             out.append({"vol": vol, "u": u, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
                         "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
     return out
+
+
+def origin_problem(ws: str, row: dict) -> str:
+    """这条裁定能不能认定是用户本人亲手点的；"" ＝能，否则是原因。``row`` 是整行（含 extra、submitted_by）。
+    出处核用 ``decisions_client.human_origin_problem``（0.8.214 那套，不另写），外加 CV0 的通道条件。"""
+    from .. import decisions_client as dc
+    ex = row.get("extra")
+    if isinstance(ex, str):
+        try:
+            ex = json.loads(ex or "{}")
+        except ValueError:
+            return "extra 读不懂"
+    ex = ex or {}
+    ev = ex.get("_ev") or {}
+    channel = (ev.get("p") or {}).get("channel") or ex.get("channel") or ""
+    by = str(row.get("submitted_by") or "")
+    if ev.get("actor") != "user":
+        return "事件没记 actor=user"
+    if channel == "web_vote":
+        if dc._owner_kind(by) != "list":
+            return "网站票但提交账号不在本人名单"
+    elif channel not in CLICK_CHANNELS:
+        return f"通道「{channel or '没记'}」不是亲手点选"
+    hp = dc.human_origin_problem({"id": row.get("id"), "level": row.get("level"), "ws": ws, "u": row.get("u"), "book": row.get("book"), "value": row.get("value"),
+                                  "by": by, "source": row.get("source"), "note": row.get("note"), "confirmed_by": row.get("confirmed_by"),
+                                  "cellKey": row.get("cell_key"), "extra": ex})
+    return "出处核不过（自称授权或没凭据的非本人写入）" if hp and hp[0] == "block" else ""
+
+
+def mark_origin(db, ws: str, rows: list[dict]) -> list[dict]:
+    """给未落清单逐行填 ``origin``（"" ＝认定是本人亲裁；查不到整行也算认不定）。"""
+    full: dict[str, dict] = {}
+    ids = [r["id"] for r in rows]
+    for i in range(0, len(ids), 80):
+        part = ids[i:i + 80]
+        for x in q(db, "SELECT id, book, u, value, level, source, note, submitted_by, confirmed_by, cell_key, extra FROM text_decision "
+                       f"WHERE ws = ? AND id IN ({','.join('?' * len(part))})", [ws, *part]):
+            full[str(x["id"])] = x
+    for r in rows:
+        x = full.get(r["id"])
+        r["origin"] = origin_problem(ws, x) if x else "读不到原行"
+        ex = (x or {}).get("extra") or {}
+        ex = json.loads(ex) if isinstance(ex, str) else ex
+        r["channel"] = ((ex.get("_ev") or {}).get("p") or {}).get("channel") or ex.get("channel") or ""
+    return rows
 
 
 def known_us(ws: str, path: Path = KNOWN) -> set[tuple[str, int]]:
@@ -149,7 +198,7 @@ def codepoints_of(ws: str, work: Path) -> dict:
 def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "", book_id: str = "") -> list[dict]:
     picks = latest(decisions(db, ws, since))
     chars = {vol: fetch_book(book_id or ws, vol, "char", branch) for vol in {v for v, _ in picks}}
-    return compare(picks, chars, codepoints_of(ws, work), known_us(ws), deferred_of(ws))
+    return mark_origin(db, ws, compare(picks, chars, codepoints_of(ws, work), known_us(ws), deferred_of(ws)))
 
 
 def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
@@ -169,11 +218,12 @@ def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
 
 
 def recent_ids(rows: list[dict], now: dt.datetime, *, min_age_minutes: int = 60) -> list[str]:
-    """可以自动补落的决定 id：本人人裁、不是网站票、点完超过一小时（留给书线自己落和撤改）。``gone`` 的没处落。"""
+    """可以自动补落的决定 id：认定是本人亲裁（``origin`` 为空，没核过的不算）、在网站票以外的通道点的、超过一小时（留给书线自己落和撤改）。
+    ``gone``（没处落）和暂缓的不算。"""
     edge = (now - dt.timedelta(minutes=min_age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return [r["id"] for r in rows
-            if r["kind"] != "gone" and not r.get("deferred") and r["level"] == "human" and r["source"] not in WEB_SOURCES and r["ts"] <= edge
-            and r["id"].startswith(("w_", "evt_"))]
+            if r["kind"] != "gone" and not r.get("deferred") and r.get("origin") == "" and r["level"] == "human"
+            and r.get("channel") != "web_vote" and r["source"] != "web_vote" and r["ts"] <= edge and r["id"].startswith(("w_", "evt_"))]
 
 
 def main(argv=None) -> int:
@@ -210,7 +260,7 @@ def main(argv=None) -> int:
         if a.out:
             out = Path(a.out)
             out.mkdir(parents=True, exist_ok=True)
-            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id", "deferred")
+            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id", "deferred", "origin")
             with open(out / f"{ws}-unlanded.tsv", "w", encoding="utf-8") as f:
                 f.write("\t".join(cols) + "\n")
                 for r in sorted(rows, key=lambda r: (r["vol"], r["u"])):

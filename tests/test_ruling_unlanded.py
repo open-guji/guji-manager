@@ -1,6 +1,10 @@
 import datetime as dt
 
-from guji_manager.ops.ruling_unlanded import compare, latest, recent_ids, records
+from guji_manager.ops.ruling_unlanded import compare, latest, origin_problem, recent_ids, records
+
+
+def _own(rows):
+    return [{**r, "origin": "", "channel": "console"} for r in rows]
 
 
 def _d(i, u, value, *, ts="2026-12-27T00:00:00Z", kind="confirm", source="console", level="human", confirmed=1, book="1"):
@@ -33,7 +37,7 @@ def test_deferred_counted_apart_and_not_auto_landed():
     picks = latest([_d("w_1", 1, "蓨"), _d("w_3", 3, "她")])
     rows = compare(picks, {"1": CHAR}, {}, set(), {("1", "1"): "等字组"})
     assert [(r["u"], r["deferred"]) for r in rows] == [(1, "等字组"), (3, "")]
-    assert recent_ids(rows, now) == ["w_3"]
+    assert recent_ids(_own(rows), now) == ["w_3"]
     recs = {r["tag"].rsplit(".", 1)[1]: r for r in records("ws", rows, "t", "dev")}
     assert recs["UNLANDED_CELLS"]["value"] == 1 and recs["DEFERRED_CELLS"]["detail"]["by_reason"] == {"等字组": 1}
     assert [r["deferred"] for r in compare(picks, {"1": CHAR}, {}, set(), {("*", "*"): "停收"})] == ["停收", "停收"]
@@ -44,4 +48,26 @@ def test_recent_ids_only_old_enough_owner_non_web():
     picks = latest([_d("w_ok", 1, "蓨"), _d("w_web", 3, "她", source="web_vote"), _d("w_new", 2, "外", ts="2026-12-29T11:30:00Z"),
                     _d("w_gone", 6, "字"), _d("evt_reader", 4, "坏", level="reader")])
     rows = compare(picks, {"1": CHAR}, {}, set())
+    assert recent_ids(rows, now) == []                                        # 没核过出处的一条都不补
+    rows = [{**r, "origin": "", "channel": "web_vote" if r["source"] == "web_vote" else "console"} for r in rows]
     assert recent_ids(rows, now) == ["w_ok"]
+
+
+def test_mixed_group_reading_is_what_the_text_takes():
+    char = {"pages": [{"columns": [{"cells": [{"u": 1, "c": "已"}, {"u": 2, "c": "巳"}]}]}]}
+    picks = latest([{**_d("w_1", 1, "巳"), "reading": "已"}, {**_d("w_2", 2, "巳"), "reading": "已"}])
+    assert [(r["u"], r["want"]) for r in compare(picks, {"1": char}, {}, set())] == [(2, "已")]
+
+
+def test_origin_only_owner_clicks():
+    def row(channel="console", actor="user", by="sheldon-B", source="console", extra=None):
+        ev = {"actor": actor, "p": ({"channel": channel} if channel else {})}
+        return {"id": "evt_x_000001", "level": "human", "u": 1, "book": "01", "value": "好", "source": source, "note": "", "submitted_by": by,
+                "extra": {"_ev": ev, **(extra or {})}}
+    assert origin_problem("ws", row()) == ""
+    assert origin_problem("ws", row(channel="cell_file"))                      # 脚本批量点名
+    assert origin_problem("ws", row(channel="chat"))
+    assert origin_problem("ws", row(channel="manual", actor=None, by="SJ"))    # 书线代记
+    assert origin_problem("ws", row(channel=""))                               # 老格式没记通道
+    assert origin_problem("ws", row(by="user-authorized/AGY", source="user_authorized_promote"))   # 代写的自称授权
+    assert origin_problem("ws", row(channel="web_vote", by="member:someone"))  # 别的会员的网站票
