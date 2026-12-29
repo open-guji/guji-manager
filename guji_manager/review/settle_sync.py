@@ -249,7 +249,9 @@ def book_text_reader(book_text_root: str | Path):
             return None
         k = (tid, str(vol))
         if k not in cache:
-            f = root / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default" / f"{vol}.char.json"
+            from ..text_pack_gate import _vol_names          # 条目册号可能是三位（宋書「022」），书文文件名是两位（22.char.json）：逐个写法试
+            d0 = root / "Book" / tid[-3] / tid[-2] / tid[-1] / tid / "default"
+            f = next((x for x in (d0 / f"{n}.char.json" for n in _vol_names(vol)) if x.is_file()), d0 / f"{vol}.char.json")
             m: dict = {}
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))

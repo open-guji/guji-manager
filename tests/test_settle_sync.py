@@ -270,6 +270,8 @@ def test_book_text_reader(tmp_path):
     assert S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:2b"}))
     assert not S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "04", "cell": "13:8:3"}))
     assert rd({"_text_id": "abcdefgcde", "_vol": "05", "cell": "13:8:3"}) is None
+    # 条目册号三位、书文文件名两位（宋書「022」对「22.char.json」）：照样读得到
+    assert S.is_plain_char(rd({"_text_id": "abcdefgcde", "_vol": "004", "cell": "13:8:2b"}))
 
 
 def test_hold_cleared_when_conditions_change():
