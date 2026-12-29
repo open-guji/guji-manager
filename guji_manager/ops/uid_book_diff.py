@@ -84,18 +84,6 @@ def list_ledger_vols(ws: str, work: Path) -> list[str]:
     return sorted(p.stem for p in d.glob("*.jsonl"))
 
 
-def fetch_cord(ws: str, vol: str, branch: str) -> dict | None:
-    """同 ``fetch_char``，取 cord.json（格框）。"""
-    from ..online_lists import book_text_dir
-    d = f"{book_text_dir('', ws).lstrip('/')}/default"
-    base = f"https://raw.githubusercontent.com/open-guji/book-text/{branch}"
-    for c in BT.chapter_names(vol):
-        raw = BT._fetch(f"{d}/{c}.cord.json", base=base, strict=True)
-        if raw is not None:
-            return json.loads(raw)
-    return None
-
-
 def lack_records(ws: str, vol: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
     """书文缺字（``book_lack``）三个指标：缺字格、缺字页、页框对不上页。缺字页 >0 就该处理。"""
     lack = [r for r in rows if r["kind"] == "lack"]
@@ -365,7 +353,8 @@ def main(argv=None) -> int:
                 f.write("\t".join(str(x[k]) for k in ("page", "kind", "n_ledger", "n_book", "only_ledger", "only_book", "ledger_ts", "ledger_src", "ledger_label", "newer")) + "\n")
         allrec += tvq(a.ws, vol, res, ts, a.branch)
         try:
-            cord = fetch_cord(a.ws, vol, a.branch)
+            from .book_lack import fetch_book
+            cord = fetch_book(a.ws, vol, "cord", a.branch)
         except Exception as e:  # noqa: BLE001
             cord = None
             print(f"{vol}：cord 读不到（{type(e).__name__}），缺字页没查", file=sys.stderr)

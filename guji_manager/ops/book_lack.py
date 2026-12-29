@@ -13,6 +13,7 @@ cord（框）就能算，不取页图。抽看 219 页：书文漏字的 18 页�
 """
 from __future__ import annotations
 
+import json
 import sys
 
 #: 多半是版框线、空位认出来的，不当缺字
@@ -82,19 +83,31 @@ def check_vol(led, char: dict, cord: dict, skip: set[int] | frozenset[int] = fro
     return out
 
 
+def fetch_book(bid: str, vol: str, kind: str, branch: str) -> dict | None:
+    """book-text 一册的 ``<册>.<kind>.json``（raw）；两种章号写法都试；404 返回 None，网络失败抛 BookTextUnreadable。"""
+    from ..online_lists import book_text_dir
+    from ..uid import booktext as BT
+    d = f"{book_text_dir('', bid).lstrip('/')}/default"
+    base = f"https://raw.githubusercontent.com/open-guji/book-text/{branch}"
+    for c in BT.chapter_names(vol):
+        raw = BT._fetch(f"{d}/{c}.{kind}.json", base=base, strict=True)
+        if raw is not None:
+            return json.loads(raw)
+    return None
+
+
 def after_promote(book: str, ws: str | None) -> list[dict]:
     """标 main 入账之后当场看一眼：这册书文缺不缺新切分认出的字。取 book-text dev 分支（换包提交在 dev），
     缺字／对不上就打出页号和下一步命令；不写任何东西，读不到只提示一行、不挡标 main。待办以每日看板的页清单为准（每天重算）。"""
     from ..online_lists import ident
     from ..uid.ledger import Ledger
-    from .uid_book_diff import fetch_char, fetch_cord
     try:
         bid, ch = ident(book, ws)
         if not (bid and ch):
             return []
         led = Ledger.load(book)
-        char = fetch_char(bid, ch, "dev")
-        cord = fetch_cord(bid, ch, "dev")
+        char = fetch_book(bid, ch, "char", "dev")
+        cord = fetch_book(bid, ch, "cord", "dev")
         if not (led.exists and char and cord):
             return []
         rows = check_vol(led, char, cord, _skip(book))
