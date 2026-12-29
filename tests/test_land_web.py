@@ -1300,3 +1300,11 @@ def test_cell_file_human_rows_carry_click_event_ref_from_prov():
     rows = L.cell_event_rows([{**base, "prov": "evt_R-kx-requery-1224"}, {**base, "u": 4, "prov": "对照页 https://claude.ai/artifact/7bWaDm3VY9cq5gNEHsUobm"}], "2026-12-28T00:00:00Z")
     assert rows[0]["payload"]["human_ref"] == "evt_R-kx-requery-1224"
     assert "artifact" not in rows[1]["payload"]
+
+
+def test_event_votes_takes_reading_for_mixed_group(monkeypatch):
+    """混用字组（己已巳）：刻形记「巳」、文意记「已」，补落要落「已」，不能按刻形改回去（12-29）。"""
+    rows = [{"id": "e1", "book": "01", "u": 5, "ts": "2026-12-03T04:17:10Z", "shape": "巳", "k": "01:8:2:12", "pj": '{"reading": "已"}'},
+            {"id": "e2", "book": "01", "u": 6, "ts": "2026-12-03T04:17:10Z", "shape": "卽", "k": "01:8:2:13", "pj": '{"reading": "即"}'}]
+    monkeypatch.setattr(L, "q", lambda db, sql, params=(): rows)
+    assert [v["char"] for v in L.event_votes(None, "ws", ["b"])] == ["已", "卽"]      # 非混用字组的 reading 不取
