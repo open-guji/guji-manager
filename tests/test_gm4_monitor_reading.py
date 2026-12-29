@@ -371,3 +371,29 @@ def test_two_unrec_same_original_vote_counts_once(monkeypatch):
     monkeypatch.setattr(g, "q", lambda sql: [{**base, "id": "x1", "u": 9, "extra": '{"overrides": "orig"}'},
                                              {**base, "id": "x2", "u": 9, "extra": '{"overrides": "orig"}'}])
     assert g._two_unrec("w1", "01", [9]) == set()          # 全唐文 12-23 转存事件反例：一张票不是两次
+
+
+def test_registered_batch_close_counts_as_consent(monkeypatch):
+    m = _load()
+    from guji_manager.review import settle_sync as S
+    monkeypatch.setattr(S, "batch_close_rows", lambda ws: {"B1": "2026-12-29T06:00:00Z"})
+    monkeypatch.setattr(S, "batch_close_only", lambda ws: {"B1": frozenset({"i1", "i3"})})
+    monkeypatch.setattr(m, "q", lambda sql: [{"id": "e1", "batch": "B1"}, {"id": "e2", "batch": "B1"}, {"id": "e3", "batch": "B1"}, {"id": "e4", "batch": "B2"}])
+    card = lambda i, e, at: {"item_id": i, "at": at, "raw": json.dumps({"event": e})}
+    cards = [card("i1", "e1", "2026-12-29T06:30:00Z"), card("i2", "e2", "2026-12-29T06:30:00Z"),     # 不在清单
+             card("i3", "e3", "2026-12-29T05:00:00Z"), card("i4", "e4", "2026-12-29T06:30:00Z")]     # 早于批准／别的批
+    assert m._registered_closes("wsx", cards) == {"i1"}
+
+
+def test_deferred_ruling_is_not_a_leak(monkeypatch, capsys, tmp_path):
+    m = _load()
+    d = tmp_path / "Book" / "a" / "b" / "c" / "wsx" / "default"
+    d.mkdir(parents=True)
+    (d / "01.char.json").write_text(json.dumps({"pages": [{"columns": [{"cells": [{"u": 1, "c": "□"}, {"u": 2, "c": "□"}]}]}]}), encoding="utf-8")
+    monkeypatch.setattr(m, "WS_ALL", ["wsx"])
+    monkeypatch.setattr(m, "deferred_of", lambda ws: {("01", "1"): "等字组定稿"})
+    row = lambda u: {"u": u, "book": "01", "cell_key": "", "value": "國", "ts": "2026-12-29T00:00:00Z", "kind": "confirm"}
+    monkeypatch.setattr(m, "q", lambda sql: [row(1), row(2)])
+    m.unlanded("2026-01-01", str(tmp_path))
+    got = {r["tag"].split(".")[-1]: r["value"] for r in _out(capsys)}
+    assert got["TRUE_LEAK_CAND"] == 1 and got["UNCONSUMED_DEFERRED"] == 1

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -43,6 +45,23 @@ def _events_rows(db, ws: str):
         rev = rows[-1]["rev"]
 
 
+def _ledger_dir(ws: str, work: Path) -> Path | None:
+    """身份账（``feedback/uid/``）只读拉到临时目录。读口缺省开着「无 source_rev＋u 唯一同格」档（cv ``revgate_allow_u_enabled``），
+    这里不给账目录就走不到那一档，会把读口其实采信的网站票、拆归一行算成丢失（12-29 殿本多报悬空 75、冲突 28）。拉不到返回 None。"""
+    wsdir = work / f"ws_{ws}"
+    wsdir.mkdir(parents=True, exist_ok=True)
+    (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    (wsdir / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
+    env = dict(os.environ, GUJI_DATA_HOME=str(work / "data"))
+    try:
+        subprocess.run([sys.executable, "-m", "open_guji_cv.cli_v2", "db", "pull", "-w", str(wsdir), "--only", "feedback/uid/",
+                        "--no-rebuild", "--no-glyph"], capture_output=True, text=True, env=env, timeout=600, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fb = work / "data" / "main" / ws / "feedback"
+    return fb if (fb / "uid").is_dir() else None
+
+
 def scan_ws(ws: str, with_events: bool = True) -> dict:
     """三分（CV2 12-24）：悬空（被丢、同 u 没有别的过闸行）／顶替字不同（同 u 有过闸行但字或种类不同，仍会丢人裁）／顶替同字。
     覆盖 text_decision 全部种类（confirm、seg_defect、not_a_char、damaged…）和 events 表的 human 事件（cutline 等）；
@@ -59,7 +78,9 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
             bks.append(str(r["book"]))
     if not bks:
         return {"ws": ws, "gated_books": 0, "dangling": 0}
-    g = RevGate(d)
+    from .._cv import revgate_allow_u_enabled
+    fb = _ledger_dir(ws, Path(tempfile.mkdtemp())) if revgate_allow_u_enabled() else None
+    g = RevGate(d, feedback_dir=fb, allow_u=True) if fb else RevGate(d)
     live_ids: set = set()
     live_u: dict = collections.defaultdict(lambda: collections.defaultdict(set))   # 册 → u → {(v, shape)}
     dropped: dict = {}                                                              # base id → (册, 批, 格键, 种类, 字, u, 来源)
@@ -138,7 +159,7 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
         return not (v[7] and lts and all(v[7] < t for t in lts if t))
     conflict = [v for v in diff if v[3] in counted_kinds and _later(v)]
     changed_mind = [v for v in diff if v[3] in counted_kinds and not _later(v)]
-    return {"ws": ws, "gated_books": len(bks),
+    return {"ws": ws, "gated_books": len(bks), "认u档": bool(fb),
             "cv口径_带字及格级无字悬空_格数": len(real_dang),
             "cv口径_顶替字不同_冲突（被丢票不早于顶替行）": len(conflict),
             "cv口径_顶替字不同_用户后改主意（不算）": len(changed_mind),
@@ -153,7 +174,6 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
 def _need_actor() -> str | None:
     """没带线名（GUJI_ACTOR）就拒跑：12-24 殿本 gate_gap 不带线名反复跑 1,929 次／3,237 万行，来源拆不出（GM4 读量报告）。
     通过时把来源头设成「<线名>/gate_gap」（Worker 按它分组用量）。返回线名；没有返回 None。"""
-    import os
     actor = re.sub(r"[^A-Za-z0-9_.:-]", "", (os.environ.get("GUJI_ACTOR") or "").strip())[:30]
     if not actor:
         return None
@@ -171,7 +191,6 @@ def main(argv=None) -> int:
     if not wss:
         wss = [r["ws"] for r in q(_d1(), "SELECT DISTINCT ws FROM books WHERE raw LIKE '%source_rev:%'")]
     out = [scan_ws(w) for w in wss]
-    import os
     if os.environ.get("GATE_GAP_ROWS"):
         json.dump(out, open(os.environ["GATE_GAP_ROWS"], "w", encoding="utf-8"), ensure_ascii=False)
     for o in out:
