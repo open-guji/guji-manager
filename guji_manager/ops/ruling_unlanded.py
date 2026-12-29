@@ -36,17 +36,20 @@ KNOWN = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "ai_hold" /
 WEB_SOURCES = frozenset({"web_vote", "web_ballot"})
 
 
-def decisions(db, ws: str) -> list[dict]:
-    """这部书全部人裁／读者确认行（按 id 分页，不扫别的书）。"""
+def decisions(db, ws: str, since: str = "") -> list[dict]:
+    """这部书的人裁／读者确认行。全量按 id 分页；给了 ``since`` 走 (ws, ts, id) 索引只读新近的（定时补落用，少读库）。"""
     out: list[dict] = []
-    last = ""
+    ts, last = since, ""
+    cols = "SELECT id, book, u, kind, value, level, source, batch, ts, confirmed FROM text_decision WHERE ws = ? AND level IN ('human', 'reader') "
     while True:
-        rows = q(db, "SELECT id, book, u, kind, value, level, source, batch, ts, confirmed FROM text_decision "
-                     "WHERE ws = ? AND id > ? AND level IN ('human', 'reader') ORDER BY id LIMIT 1000", [ws, last])
+        if since:
+            rows = q(db, cols + "AND ts >= ? AND (ts > ? OR id > ?) ORDER BY ts, id LIMIT 1000", [ws, ts, ts, last])
+        else:
+            rows = q(db, cols + "AND id > ? ORDER BY id LIMIT 1000", [ws, last])
         out += rows
         if len(rows) < 1000:
             return out
-        last = rows[-1]["id"]
+        ts, last = str(rows[-1]["ts"]), rows[-1]["id"]
 
 
 def latest(rows: list[dict]) -> dict[tuple[str, int], dict]:
@@ -127,11 +130,9 @@ def codepoints_of(ws: str, work: Path) -> dict:
     return ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}) if p.is_file() else {}
 
 
-def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "") -> list[dict]:
-    picks = latest(decisions(db, ws))
-    if since:
-        picks = {k: r for k, r in picks.items() if str(r["ts"]) >= since}
-    chars = {vol: fetch_book(ws, vol, "char", branch) for vol in {v for v, _ in picks}}
+def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "", book_id: str = "") -> list[dict]:
+    picks = latest(decisions(db, ws, since))
+    chars = {vol: fetch_book(book_id or ws, vol, "char", branch) for vol in {v for v, _ in picks}}
     return compare(picks, chars, codepoints_of(ws, work), known_us(ws))
 
 
