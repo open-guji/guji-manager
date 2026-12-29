@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -490,10 +491,40 @@ def _read_only(src) -> bool:
         return False
 
 
+def verify_workspace(src, ws: str, only: tuple[str, ...] | None = None) -> dict:
+    """只读核对：按库里的行拼回每个文件，和 ``source_files`` 登记的 sha／字节数比。不写库、不动本机工作区。
+
+    ``only``：只核这些路径（``/`` 结尾是目录，否则是单个文件）；不给核整个工作区的文本文件（图和锚图不核）。
+    返回 ``{"ws", "checked", "mismatch": [{path, table, bytes, sha256}], "moved"}``；``moved`` 为真表示读的过程中
+    有人写过这个工作区，对不上的结果不作数，重跑一次。
+    """
+    from .materialize import MaterializeError, materialize
+    r0 = src.status()
+    files = {r["src_path"]: r for r in src.rows("source_files", ws)}
+    if only:
+        want = [o for o in files if any(o.startswith(x) if x.endswith("/") else o == x for x in only)]
+        unknown = [x for x in only if not any(o.startswith(x) if x.endswith("/") else o == x for o in files)]
+        if unknown:
+            raise SystemExit(f"库里工作区 {ws} 的 source_files 没有：{unknown[:5]}")
+    else:
+        want = list(files)
+    bad: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="guji-verify-") as tmp:
+        try:
+            materialize(src, ws, tmp, tuple(only or ("",)), with_images=False, defer=bad)
+        except MaterializeError as e:
+            raise SystemExit(str(e)) from e
+    names = sorted(set(bad) & set(want))
+    moved = bool(src.status() != r0 and src.changes_since(ws, r0, limit=1))
+    return {"ws": ws, "checked": len(want), "moved": moved,
+            "mismatch": [{"path": p, "table": files[p]["tbl"], "bytes": int(files[p]["bytes"]),
+                          "sha256": files[p]["sha256"]} for p in names]}
+
+
 def _materialize(src, ws: str, tmp: Path, cache, bucket: str, retries: int = 3,
                  prefixes: tuple[str, ...] = (WS_YAML,) + SCOPE, reuse=None,
                  exclude: tuple[str, ...] = (), repair_gaps: bool = False) -> tuple[int, dict]:
-    from .materialize import MaterializeError, materialize
+    from .materialize import MaterializeError, inconsistent_hint, materialize
     for _ in range(retries):
         r0 = src.status()
         defer: list[str] = []
@@ -509,7 +540,8 @@ def _materialize(src, ws: str, tmp: Path, cache, bucket: str, retries: int = 3,
             return r0, stats
         if defer and not moved:
             # 先读 source_files、后读行：读的过程中没人写还对不上，是真不一致，照抛（10-23 A30 sync 撞上）
-            raise MaterializeError(f"还原后对不上 {len(set(defer))} 个（如 {sorted(set(defer))[:3]}）")
+            raise MaterializeError(f"还原后对不上 {len(set(defer))} 个（如 {sorted(set(defer))[:3]}）"
+                                   + inconsistent_hint(ws, defer))
         # 读的过程中工作区有新写入（如 GM4 定时 collect／sync）：整读以 r0 为准不作废，只把 r0 之后改过的文件
         # 和没对上的文件增量补读（几秒），补到某一轮读的过程中没有新写入为止（CV0／GM4 12-01，原先整读重来，
         # 殿本整读约 9 分钟，期间一有写入就白读，bench 拉库连败）

@@ -463,7 +463,7 @@ def cmd_db(args) -> None:
     if args.action == "history":
         _print(history_cmd(args))
         return
-    if args.args and args.action in ("pull", "push", "sync", "status", "diff", "migrate", "init"):
+    if args.args and args.action in ("pull", "push", "sync", "status", "diff", "migrate", "init", "verify"):
         # 多出的位置参数原先被静默吞掉：`--only A B C`（老写法只认 A）时 B、C 没推也不报（11-26 全唐文救回人裁漏推）
         raise SystemExit(f"db {args.action} 不收这些参数：{args.args[:3]}（路径请放在 --only 后）")
     from ._cv import BlobCache, WorkerSource
@@ -494,8 +494,8 @@ def cmd_db(args) -> None:
         _print(only_workspace(args.action, ws_dir, args.only, dry_run=args.dry_run, force=args.force,
                               allow_delete=args.allow_delete, bucket=args.bucket, vol=args.vol))
         return
-    if args.only:
-        raise SystemExit("--only 只用于 pull／push／sync")
+    if args.only and args.action != "verify":
+        raise SystemExit("--only 只用于 pull／push／sync／verify")
 
     if args.action == "push":
         res = push_workspace(ws_dir, dry_run=args.dry_run, allow_delete=args.allow_delete,
@@ -523,6 +523,20 @@ def cmd_db(args) -> None:
         return
 
     src = WorkerSource(branch=args.branch)
+
+    if args.action == "verify":
+        from ._cv import workspace_id
+        from .datastore.workcopy import verify_workspace
+        wss = list(args.ws or ()) or ([workspace_id(ws_dir)] if ws_dir is not None else [])
+        if len(wss) != 1:
+            raise SystemExit("db verify 要且只要一个工作区：-w <工作区> 或 --ws <工作区 id>")
+        res = verify_workspace(src, wss[0], tuple(args.only) if args.only else None)
+        _print(res)
+        if res["mismatch"]:
+            if res["moved"]:
+                print("⚠️  读的过程中有人写过这个工作区，对不上的结果不作数，稍后重跑", file=sys.stderr)
+            raise SystemExit(1)
+        return
 
     if args.action == "diff":
         from ._cv import diff_branches, workspace_id
@@ -698,8 +712,8 @@ def history_cmd(args) -> dict:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history"])
+    p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；verify 只读核对库里的文件拼不拼得回；where 看各库连到哪")
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify"])
     p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
@@ -710,7 +724,7 @@ def add_parser(sub) -> None:
                    help="pull：库里某逐行文件缺了几行（旧 push 把同主键重复行覆盖丢了）、还原后 sha 对不上时，按库里现有的行还原并列在 "
                         "repaired；之后 db push 会把修好的文件推回去（史記 anchors/04.jsonl，2026-11-10）")
     p.add_argument("--only", action="extend", nargs="+", default=None, metavar="路径",
-                   help="pull/push/sync：只碰这些路径（一个 --only 后可跟多个，也可多次；目录以 / 结尾，否则是单个文件），范围外库里本机都不动，"
+                   help="pull/push/sync/verify：只碰这些路径（一个 --only 后可跟多个，也可多次；目录以 / 结尾，否则是单个文件），范围外库里本机都不动，"
                         "不碰字形库、不重建 glyph.db（例 feedback/lists/pending/<书>/001.items.jsonl）")
     p.add_argument("--vol", action="extend", nargs="+", default=None, metavar="册",
                    help="pull：只拉这几册的数据（册 yaml、uid／notes／anchors／wenyi、待审条目、锚图；轻量单册模式，"
@@ -745,7 +759,7 @@ def add_parser(sub) -> None:
     p.add_argument("--ws", action="append", default=None, metavar="工作区 id",
                    help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"
                         "PUA 码表、配置组——不用复制，分支里没有时自动读 main；"
-                        "已建好的分支不补复制，要加工作区就删了重开）；history：查哪个工作区")
+                        "已建好的分支不补复制，要加工作区就删了重开）；history／verify：查哪个工作区")
     p.add_argument("--tables", default=None,
                    help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
     p.add_argument("--limit", type=int, default=200, help="history：每个文件最多列几条（新的在前）")
