@@ -1135,9 +1135,10 @@ def _tpg_days(ws, vol, items) -> int | None:
     return _g.hold_days(ws, vol, [h.get("at") or "" for it in items for h in (it.get("_hist") or [])[:1]])
 
 
-#: 对账真关（pending-settle --apply）的硬闸（协调者 12-28 令）：新关卡规则（只认本人单点／AI 级要第二依据／暂缓批整格不关）随 0.8.208 上线前，
-#: 本版本起一律拒绝真关；0.8.208 把它改成 True（旧版本仍能跑，所以这里同时在命令行入口拒一次）。只演练不受影响。
-CLOSE_RULE_LIVE = False
+#: 对账真关（pending-settle --apply）的硬闸（协调者 12-28 令）：新关卡规则（只认本人单点／AI 级要第二依据／暂缓批整格不关）上线前一律拒绝。
+#: 规则已随 0.8.211 发出；放开条件（骨架带 .central.json 和书文检出根、真实单子干跑依据读得到、GM 签）12-28 晚核过，0.8.212 起打开。
+#: 改回 False 即重新拒绝（命令行入口和 sync_workspace 各拒一次）。自动对账的两处另有开关（land-web 的 LAND_WEB_SETTLE、collect-all「待审对账」步），不随本开关打开。
+CLOSE_RULE_LIVE = True
 REFUSED_EXIT = 77            # pending-settle --apply 被硬闸拒绝的退出码（75 是写库锁被占的临时失败）
 
 
