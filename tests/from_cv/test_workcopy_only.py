@@ -322,3 +322,55 @@ def test_pull_only_corpus_fast_path_and_fallback(repo, conn, tmp_path, monkeypat
             raise RuntimeError("404")
     assert wo._fast_corpus(Old(), "tws", ["corpus/x/a.txt"], {}) is None
     assert wo._fast_corpus(Src(), "tws", ["corpus/x/"], {}) is None       # 目录不走快路
+
+
+U = "output/glyph_store/instance_u.jsonl"
+
+
+def test_norm_only_allows_exactly_the_u_sidecar():
+    from guji_manager.datastore.workcopy_only import U_SIDECAR, norm_only
+    assert U_SIDECAR == U
+    assert norm_only(["./" + U, BOOK]) == (BOOK, U)
+    for bad in (U + ".bak", "output/glyph_store/meta.jsonl", "output/glyph_store/instances/v1.jsonl",
+                "output/glyph_store/instance_u/", "output/glyph_store/x/instance_u.jsonl"):
+        with pytest.raises(SystemExit):
+            norm_only([bad])
+
+
+@pytest.mark.parametrize("n", [3, 30000])     # 30000 行超过 1 MB，整文件走 R2（files.body_r2）
+def test_push_only_u_sidecar_without_full_copy(repo, conn, tmp_path, monkeypatch, n):  # noqa: F811
+    """空目录先 pull --only 这个文件（建起记录），放进旁车再 push --only：库里多这一个文件，别的不动。"""
+    from guji_manager.datastore.sqlsource import SqlSource
+    from guji_manager.datastore.workcopy import data_dir
+    from guji_manager.datastore.workcopy_only import pull_only, push_only
+    src, cache, _m = _two(repo, conn, tmp_path, monkeypatch)
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-c"))
+    d = tmp_path / "c"
+    d.mkdir()
+    (d / "workspace.yaml").write_bytes((tmp_path / "a" / "workspace.yaml").read_bytes())
+    (d / ".central.json").write_text('{"ws": "tws", "branch": "main"}')
+    pull_only(src, d, [U], cache=cache)
+    body = "".join(f'{{"instance_id": "v1:{i}:1:1", "u": {i}}}\n' for i in range(n)).encode()
+    p = data_dir(d) / U
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(body)
+
+    def counts():
+        cur = conn.cursor()
+        cur.execute("SELECT src_path, sha256 FROM source_files WHERE ws = %s", ("tws",))
+        return dict(cur.fetchall())
+
+    before = counts()
+    out = push_only(conn, d, [U], actor="t")
+    assert out["pushed"] == [U]
+    after = counts()
+    assert set(after) - set(before) == {U} and all(after[k] == v for k, v in before.items())
+    cur = conn.cursor()
+    cur.execute("SELECT kind, bytes, body_r2 FROM files WHERE ws = %s AND src_path = %s", ("tws", U))
+    assert [tuple(r) for r in cur.fetchall()] == [("glyph_misc", len(body), int(n > 1000))]
+    assert push_only(conn, d, [U], actor="t")["action"] == "nothing"
+    if n < 1000:                                   # SqlSource 不取 R2 原文，读回只在小文件上核
+        monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-a"))
+        a = tmp_path / "a"
+        pull_only(SqlSource(conn), a, [U], cache=cache)
+        assert (data_dir(a) / U).read_bytes() == body
