@@ -113,6 +113,11 @@ def _one(ws_dir: Path, a, conn) -> dict:
         print(f"⏸ {ws}: 书文与现行 main 包对不上或未检，本轮跳过 {len(res['pack_held'])} 册（{'、'.join(x['vol'] for x in res['pack_held'])}），共 {sum(x['n'] for x in res['pack_held'])} 张卡未结案", file=sys.stderr)
     if res.get("u_held"):         # 整册放行后 u 对不上的格逐格不结案（text_pack_gate），等 u 对上再补
         print(f"⏸ {ws}: 书文 u 与身份账不同的格本轮不结案：" + "；".join(f"册{x['vol']} {x['n']} 张{('（已停 %d 天%s）' % (x['days'], '，超 7 天' if x['days'] >= 7 else '')) if x.get('days') is not None else '（天数不明）'}" for x in res["u_held"]), file=sys.stderr)
+    if res.get("basis_held"):     # 关卡依据不够（settle_sync._hold_no_basis）
+        by_why: dict = {}
+        for x in res["basis_held"]:
+            by_why[x["why"]] = by_why.get(x["why"], 0) + 1
+        print(f"⏸ {ws}: 关卡依据不够、不结案 {len(res['basis_held'])} 张（" + "；".join(f"{k} {n}" for k, n in sorted(by_why.items())) + "）", file=sys.stderr)
     if res.get("skipped_dirs"):
         print(f"::warning title=待审条目目录名不是书 id::{ws}: pending/{'、'.join(res['skipped_dirs'])}/ 已跳过（旧 bug 留下，应迁到书 id 目录或删掉）", file=sys.stderr, flush=True)
     if (a.apply or getattr(a, "withdraw_no_live_cell", False)) and a.sync and db_only(ws_dir, "sync", [PEND]):

@@ -7,6 +7,7 @@ from guji_manager.review import pending_items as P
 from guji_manager.review import settle_sync as S
 
 S_real_gate = S._pack_gate_why      # 模块导入时的真函数；autouse 夹具会把 S._pack_gate_why 换成放行
+S_real_basis = S._hold_no_basis     # 同上：关卡依据这道也默认放行，专测它的用例改回
 
 import pytest as _pytest_gate
 
@@ -25,6 +26,7 @@ def _pack_gate_open(monkeypatch, tmp_path):
     """对账现在要先核书文跟没跟上 main 包（text_pack_gate）：这些测试关心别的，默认放行；专测它的用例自己改回。"""
     from guji_manager.review import settle_sync as _S
     monkeypatch.setattr(_S, "_pack_gate_why", lambda *a, **k: None)
+    monkeypatch.setattr(_S, "_hold_no_basis", lambda todo, *a, **k: todo)
 
 def _it(i, u, cell, vol="046", state="open", recheck=False, at="2026-11-20T00:00:00Z"):
     return {"id": i, "u": u, "cell": cell, "state": state, "at": at, "_vol": vol, "src": "pipeline", "doc": {"recheck": True} if recheck else {}}
@@ -996,3 +998,51 @@ def test_load_events_carries_channel_and_supplement_root_time():
     add("sup", "2026-12-29T03:05:25Z", {**base, "supplement_of": "orig"})
     got = {e["id"]: e for e in S.load_events(c, "w", [9])}
     assert got["sup"]["chn"] == "script" and got["sup"]["root_ts"] == "2026-12-29T02:12:21Z"
+
+
+def _real_basis(monkeypatch, text: dict, held: set = frozenset()):
+    """用真的关卡依据；书文现字、归一表、停落名单、暂缓批给假的。"""
+    import guji_manager.charnorm as CNM
+    from guji_manager import account_registry as AR
+    monkeypatch.setattr(S, "_hold_no_basis", S_real_basis)
+    monkeypatch.setattr(S, "_text_chars", lambda *a: text)
+    monkeypatch.setattr(S, "_gone_u_sets", lambda *a: None)
+    monkeypatch.setattr(S, "_stopped_ids", lambda *a: set())
+    monkeypatch.setattr(CNM, "load_norm_strict", lambda *a, **k: CNM.CharNorm({}))
+    monkeypatch.setattr(AR, "batch_holds", lambda kind, ws: held)
+
+
+def _one_card(tmp_path):
+    s = P.ItemStore.open(tmp_path, "tbk0000000", "046")
+    s.add("1:1:1", {}, by="t", src="pipeline", u=7)
+    s.save()
+
+
+def test_sync_holds_ai_without_second_basis(monkeypatch, tmp_path):
+    """CV0 12-28 复现①：AI 点名行、无依据类别，书文同字：plan() 会关，对账要挡下（演练、真关一致）。"""
+    _one_card(tmp_path)
+    conn = _Conn([("e_ai", 7, "2026-11-27T00:00:00Z", "confirm", "model", "SJ-ai~x", "ai", "46:1:1:1", "cell", "confirm", "cell_file", "ai", "甲")])
+    monkeypatch.setattr(S, "book_text_reader", lambda root: lambda item: {"c": "甲"})
+    run = lambda apply=False: S.sync_workspace(conn, "ws", tmp_path, apply=apply, book_text_root=tmp_path)
+    assert run()["resolved"] == 1                                                     # 不过依据时 plan() 要关
+    _real_basis(monkeypatch, {7: "甲"})
+    with monkeypatch.context() as m:                                                  # 对照：有第二依据时这张本来可关
+        m.setattr(S, "ai_second_basis", lambda e: "整理本同字")
+        assert run()["resolved"] == 1
+    for apply in (False, True):
+        res = run(apply)
+        assert res["resolved"] == 0 and len(res["basis_held"]) == 1
+        assert res["not_closed"][0]["why"].startswith("关卡依据不够")
+    assert P.ItemStore.open(tmp_path, "tbk0000000", "046").counts()["open"] == 1
+
+
+def test_sync_holds_cell_in_human_batch_hold(monkeypatch, tmp_path):
+    """CV0 12-28 复现②：库记 human、非本人单点、在暂缓批里（全唐文 647 行这类）：整格不关；书文异字也不关。"""
+    _one_card(tmp_path)
+    conn = _Conn([("e_h", 7, "2026-11-27T00:00:00Z", "confirm", "user", "H-held", "human", "46:1:1:1", "cell", "confirm", None, "human", "甲")])
+    _real_basis(monkeypatch, {7: "甲"})
+    assert S.sync_workspace(conn, "ws", tmp_path, apply=False)["resolved"] == 1        # 对照：不在暂缓批、书文同字时可关
+    for text, held in (({7: "甲"}, {"H-held"}), ({7: "乙"}, set())):                   # 暂缓批；书文异字
+        _real_basis(monkeypatch, text, held=held)
+        res = S.sync_workspace(conn, "ws", tmp_path, apply=False)
+        assert res["resolved"] == 0 and len(res["basis_held"]) == 1
