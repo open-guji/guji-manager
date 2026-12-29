@@ -1,0 +1,205 @@
+"""用户裁定了、书文却不是那个字的格（GM 12-29，来信 #198）。
+
+起因：控制台／点选页确认只写中心库事件，没有任何东西自动把它落进书文；自动落字（land-web 定时轮）只读网站票箱。
+汉书 24 格少见字点了两天书文还是□。「已消费」标记不可靠（补落不改它、多数点选页落完也不改），所以直接拿书文比。
+
+口径：每格（册, u）取最新一条人裁（level=human，或被确认的读者票）；最新一条是定字、书文 dev 里这个 u 的字不是它、
+按本书码位归一也对不上，就算一格。分三类：
+- ``blank``：书文还是□／〓（点了完全没生效）
+- ``differs``：书文是别的字
+- ``gone``：书文里没有这个 u（格退号了，裁定没了着落）
+人核过、确认不用落的（用户后来的批量改字盖掉了、形近组暂缓等）登进 ``tools/dianjiao/ai_hold/裁定未落已核.tsv``
+（ws<TAB>册<TAB>u<TAB>原因；u 按册编号），不再计数。没有 u 的裁定（只有格号）不查。
+
+python -m guji_manager.ops.ruling_unlanded --ws 988g89tszv 988g25ri0x [--out 目录] [--jsonl 指标文件]
+python -m guji_manager.ops.ruling_unlanded --ws 988g89tszv --recent-ids --days 3   # 只打印近几天人裁、还没落的决定 id（给补落用）
+只读。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+from ..card_state import _d1, q
+from .book_lack import fetch_book
+
+SRC = "ruling_unlanded@v1"
+KNOWN = Path(__file__).resolve().parents[2] / "tools" / "dianjiao" / "ai_hold" / "裁定未落已核.tsv"
+#: 自动补落不碰网站票（票箱那条路有自己的撤票、否决逻辑）
+WEB_SOURCES = frozenset({"web_vote", "web_ballot"})
+
+
+def decisions(db, ws: str) -> list[dict]:
+    """这部书全部人裁／读者确认行（按 id 分页，不扫别的书）。"""
+    out: list[dict] = []
+    last = ""
+    while True:
+        rows = q(db, "SELECT id, book, u, kind, value, level, source, batch, ts, confirmed FROM text_decision "
+                     "WHERE ws = ? AND id > ? AND level IN ('human', 'reader') ORDER BY id LIMIT 1000", [ws, last])
+        out += rows
+        if len(rows) < 1000:
+            return out
+        last = rows[-1]["id"]
+
+
+def latest(rows: list[dict]) -> dict[tuple[str, int], dict]:
+    """每格最新一条生效（confirmed=1）的人裁。"""
+    out: dict[tuple[str, int], dict] = {}
+    for r in rows:
+        if r.get("confirmed") != 1 or r.get("u") is None:
+            continue
+        k = (str(r["book"]), int(r["u"]))
+        if k not in out or str(r["ts"]) > str(out[k]["ts"]):
+            out[k] = r
+    return out
+
+
+def canon(mapping: dict, ch: str) -> str:
+    seen: set[str] = set()
+    while ch in mapping and ch not in seen:
+        seen.add(ch)
+        ch = mapping[ch]
+    return ch
+
+
+def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], codepoints: dict, known: set[tuple[str, int]]) -> list[dict]:
+    """``chars``＝{册: char.json 或 None（没出过书文，不查）}。返回未落清单。"""
+    out: list[dict] = []
+    for vol in sorted({v for v, _ in picks}):
+        ch = chars.get(vol)
+        if not ch:
+            continue
+        cells = {c["u"]: c for p in ch.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []
+                 if isinstance(c.get("u"), int)}
+        into = {r["u"]: r["into"] for r in ch.get("u_retired") or [] if isinstance(r, dict) and r.get("into") is not None}
+        for (v, u), r in picks.items():
+            if v != vol or r.get("kind") != "confirm" or (v, u) in known:
+                continue
+            want = str(r.get("value") or "")
+            if len(want) != 1 or want in "□〓▣":
+                continue
+            t, seen = u, set()
+            while t not in cells and t in into and t not in seen:
+                seen.add(t)
+                t = into[t]
+            cell = cells.get(t)
+            if cell is None:
+                kind, got = "gone", ""
+            else:
+                got = cell.get("c") or ""
+                if got == want or cell.get("zi") == want or (got and canon(codepoints, got) == canon(codepoints, want)):
+                    continue
+                kind = "blank" if got in ("", "□", "〓") else "differs"
+            out.append({"vol": vol, "u": u, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]),
+                        "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
+    return out
+
+
+def known_us(ws: str, path: Path = KNOWN) -> set[tuple[str, int]]:
+    if not path.is_file():
+        return set()
+    out = set()
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        c = ln.split("\t")
+        if len(c) >= 3 and c[0] == ws and c[2].isdigit():
+            out.add((c[1], int(c[2])))
+    return out
+
+
+def codepoints_of(ws: str, work: Path) -> dict:
+    """本书 ``config/codepoints.yaml`` 的归一表（只读拉单文件）；这部书没有这份配置＝空表。"""
+    import yaml
+    wsdir = work / f"ws_{ws}"
+    wsdir.mkdir(parents=True, exist_ok=True)
+    (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
+    (wsdir / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
+    env = dict(os.environ, GUJI_DATA_HOME=str(work / "data"))
+    subprocess.run(["guji", "db", "pull", "-w", str(wsdir), "--only", "config/codepoints.yaml", "--no-rebuild"],
+                   capture_output=True, text=True, env=env, timeout=600, check=True)
+    p = work / "data" / "main" / ws / "config" / "codepoints.yaml"
+    return ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}) if p.is_file() else {}
+
+
+def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "") -> list[dict]:
+    picks = latest(decisions(db, ws))
+    if since:
+        picks = {k: r for k, r in picks.items() if str(r["ts"]) >= since}
+    chars = {vol: fetch_book(ws, vol, "char", branch) for vol in {v for v, _ in picks}}
+    return compare(picks, chars, codepoints_of(ws, work), known_us(ws))
+
+
+def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
+    """看板指标：``BOOK.<ws>.ALL.RULING.UNLANDED_CELLS``（>0 就要处理）及分类。"""
+    c = Counter(r["kind"] for r in rows)
+
+    def one(name: str, value: int) -> dict:
+        return {"ts": ts, "tag": f"BOOK.{ws}.ALL.RULING.{name}", "value": value, "n": value, "unit": "cells", "window": "all",
+                "quality": "GOOD", "src": SRC,
+                "detail": {"branch": branch, "by_source": dict(Counter(r["source"] or "(没记)" for r in rows)),
+                           "vols": sorted({r["vol"] for r in rows})[:80]}}
+    return [one("UNLANDED_CELLS", len(rows)), one("UNLANDED_BLANK_CELLS", c.get("blank", 0)),
+            one("UNLANDED_DIFFERS_CELLS", c.get("differs", 0)), one("UNLANDED_GONE_CELLS", c.get("gone", 0))]
+
+
+def recent_ids(rows: list[dict], now: dt.datetime, *, min_age_minutes: int = 60) -> list[str]:
+    """可以自动补落的决定 id：本人人裁、不是网站票、点完超过一小时（留给书线自己落和撤改）。``gone`` 的没处落。"""
+    edge = (now - dt.timedelta(minutes=min_age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [r["id"] for r in rows
+            if r["kind"] != "gone" and r["level"] == "human" and r["source"] not in WEB_SOURCES and r["ts"] <= edge
+            and r["id"].startswith(("w_", "evt_"))]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ws", nargs="+", required=True)
+    ap.add_argument("--branch", default="dev")
+    ap.add_argument("--out", default=None, help="明细 tsv 输出目录")
+    ap.add_argument("--jsonl", default=None, help="TVQ jsonl 追加到这个文件")
+    ap.add_argument("--recent-ids", action="store_true", help="只打印可补落的决定 id（配 --days）")
+    ap.add_argument("--days", type=int, default=3)
+    a = ap.parse_args(argv)
+    now = dt.datetime.now(dt.timezone.utc)
+    ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (now - dt.timedelta(days=a.days)).strftime("%Y-%m-%dT%H:%M:%SZ") if a.recent_ids else ""
+    db = _d1()
+    work = Path(tempfile.mkdtemp(prefix="ruling_unlanded_"))
+    failed = 0
+    for ws in a.ws:
+        try:
+            rows = check_ws(db, ws, work, a.branch, since)
+        except Exception as e:  # noqa: BLE001 —— 一部书读不到不挡别的书，指标记 MISSING
+            failed += 1
+            print(f"{ws}：查不了（{type(e).__name__}：{e}）", file=sys.stderr)
+            if a.jsonl:
+                with open(a.jsonl, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"ts": ts, "tag": f"BOOK.{ws}.ALL.RULING.UNLANDED_CELLS", "value": None, "n": None, "unit": "cells",
+                                        "window": "all", "quality": "MISSING", "src": SRC}, ensure_ascii=False) + "\n")
+            continue
+        if a.recent_ids:
+            print("\n".join(recent_ids(rows, now)))
+            continue
+        print(f"{ws}：裁定未落 {len(rows)} 格 {dict(Counter(r['kind'] for r in rows))}")
+        if a.out:
+            out = Path(a.out)
+            out.mkdir(parents=True, exist_ok=True)
+            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id")
+            with open(out / f"{ws}-unlanded.tsv", "w", encoding="utf-8") as f:
+                f.write("\t".join(cols) + "\n")
+                for r in sorted(rows, key=lambda r: (r["vol"], r["u"])):
+                    f.write("\t".join(str(r[k]) for k in cols) + "\n")
+        if a.jsonl:
+            with open(a.jsonl, "a", encoding="utf-8") as f:
+                for rec in records(ws, rows, ts, a.branch):
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
