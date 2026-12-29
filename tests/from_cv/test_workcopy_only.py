@@ -374,3 +374,23 @@ def test_push_only_u_sidecar_without_full_copy(repo, conn, tmp_path, monkeypatch
         a = tmp_path / "a"
         pull_only(SqlSource(conn), a, [U], cache=cache)
         assert (data_dir(a) / U).read_bytes() == body
+
+
+def test_verify_workspace_is_read_only_and_names_direct_writes(repo, conn, tmp_path, monkeypatch):  # noqa: F811
+    from guji_manager.datastore.materialize import MaterializeError
+    from guji_manager.datastore.workcopy import pull, verify_workspace
+    src, cache, m = _two(repo, conn, tmp_path, monkeypatch)
+    ok = verify_workspace(src, "tws")
+    assert ok["checked"] > 1 and ok["mismatch"] == [] and not ok["moved"]
+    conn.execute("UPDATE books SET raw = %s WHERE ws = %s", ("id: vol03\nx: 9\n", "tws"))   # 绕过 db push 直接改行
+    rev0 = src.status()
+    bad = verify_workspace(src, "tws")
+    assert [x["path"] for x in bad["mismatch"]] == [BOOK] and bad["mismatch"][0]["table"] == "books"
+    assert verify_workspace(src, "tws", (EV,))["mismatch"] == []
+    assert src.status() == rev0
+    with pytest.raises(SystemExit):
+        verify_workspace(src, "tws", ("books/none.yaml",))
+    a, _da = m["a"]
+    monkeypatch.setenv("GUJI_DATA_HOME", str(tmp_path / "home-new"))
+    with pytest.raises(MaterializeError, match="guji db verify --ws tws --only books/vol03.yaml"):
+        pull(src, a, cache=cache)

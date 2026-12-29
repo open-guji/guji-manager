@@ -34,6 +34,15 @@ class MaterializeError(RuntimeError):
     pass
 
 
+def inconsistent_hint(ws: str, paths) -> str:
+    """还原后对不上时附在报错后面的处置说明（12-29 殿本两次：有人绕过 ``db push`` 直接改了库里的行）。"""
+    shown = " ".join(sorted(set(paths))[:3])
+    return ("\n多半是有人绕过 db push 直接改了库里的行、没更新 source_files；这种情况重拉和 db push 都修不好。"
+            f"\n只读核对（不写库）：guji db verify --ws {ws} --only {shown}"
+            "\n看谁改过：guji db history --ws " + ws + " --tables glyph_instances,verdicts,source_files <路径>"
+            "\n修库要写中心库：先备份、在副本上干跑，用户点头后才写。")
+
+
 def blob_rows(src, tbl: str, ws: str) -> list[dict]:
     """读一张 BLOB 表。Worker 还没开放这张表（新表上线前的旧 Worker 回 404 ``no_table``）当空表，
     免得新版客户端在 Worker 部署前连 pull 都做不了。"""
@@ -332,5 +341,6 @@ def _texts(src, ws: str, files: dict, reuse, repair_gaps: bool = False,
             texts.pop(p, None)
         defer.extend(sorted(set(bad) | set(missing)))
     elif bad or missing:
-        raise MaterializeError(f"还原后 sha 不符 {len(bad)} 个（如 {bad[:3]}），缺 {len(missing)} 个（如 {missing[:3]}）")
+        raise MaterializeError(f"还原后 sha 不符 {len(bad)} 个（如 {bad[:3]}），缺 {len(missing)} 个（如 {missing[:3]}）"
+                               + inconsistent_hint(ws, bad + missing))
     return texts, reused, fetched, repaired
