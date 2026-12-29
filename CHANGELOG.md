@@ -5,6 +5,7 @@
 ## [0.8.211] - 2026-12-28
 
 > 发版说明：从 dev 头切，撤回 af742cca（四类复审放行原因、夹注 conditional、owner_conflict_block，用户未答前不带；released 版把 conditional 当暂停）。排除失效名单的 manager 部分在版内，cv 侧未发版前换包前提闸会拦有排除真字行的册。CV_PIN v0.12.50。
+> 换包要注意：min_cv 还没填、对拍表只有表头，凡有排除行落在书文真字上的册升级后换不了包（含不在暂缓名单的），没设 GUJI_BOOK_TEXT 时全部拦。要等 cv v0.12.52 和下一版 manager。
 
 - PATCH（12-28）：表格页落库（`ops/table_land`）给表格页补进正文列后，后面紧跟标题又没有分段符的，在那列末字后补一个分段符（`tables.put_breaks`）。
 - 执行机空闲轮询少发库请求：退避状态每 5 分钟查一次（原 60 秒），进出退避最多晚 4 分钟（PATCH）。
@@ -64,7 +65,7 @@ rekey-cells glyph-db --bbox-plan：旧实例补页图框清单（只算不写，
 - 测试：test_pack_dir_of_honors_products_env_and_ws 的夹具补页文件（GUJI-903 起 decide_pages 看页文件，空目录不算有包），与 text_pack_gate 无关。
 对账关卡：格已删（书文无此 u 且账里已退役）、格上没人裁／读者票的开卡可关，写明「格已删」；有人裁的单列不关；书文或账读不到判不了不关（settle_sync._gone_u_sets）。
 夹注整格／半格（:2 对 :2a）：页闸（uid_book_diff／land_web 的单格核对和点名表）同 u、同格位且至少一边整格不再算 U_MOVED，按 u 落书文里那一格（两边都是半格 a／b 互换、换格号的仍拦）。账键始终跟包的格号走，不跟书文改。
-- 换包暂缓解除前提自查 swap/hold_lift.py：册不在暂缓名单时五条前提（exclusion-lift 记录、cv、对拍误放 0 且绑版本、无 u 项登记、manager 版本）缺一条就拦并逐条说明；放行路径缺省只告警（hold.WAIVE_ENFORCE）。exclusion_lift.json 增 events_root／figure_rows。
+- 换包暂缓解除前提自查 swap/hold_lift.py：册不在暂缓名单时五条前提（exclusion-lift 记录、cv、对拍误放 0 且绑版本、无 u 项登记、manager 版本）缺一条就拦并逐条说明；放行路径同样拦（hold.WAIVE_ENFORCE=True）。exclusion_lift.json 增 events_root／figure_rows。
 - 换包暂缓自查：第 1–3 条「不适用」改为排除表任何原因的行都没落在书文真字格上才成立（后汉书 142 格版心列 not_text 例）；读不到不算没有。char_to_blank 兜底加 142 格反例测试。
 - 换包「有字变空」清单：旧格是用户本人判无字的在条目里标「用户本人判无字」（不自动豁免，书线逐格放行）。
 - 管线子进程（`python -m open_guji_cv step …`）也能读到排除失效名单：manager 的 hooks.startup 里同样注册现算入口。
