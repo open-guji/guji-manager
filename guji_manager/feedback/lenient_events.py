@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 SKIP_ENV = "GUJI_EVENTS_SKIP_INVALID"
-DEC_MAX_ENV = "GUJI_EVENTS_SKIP_DEC_MAX"      # 决定行（decisions/ 表行）跳过条数上限，缺省 20：超了整本照旧停，免得成片坏了没人知道
-DEC_MAX_DEFAULT = 20
+#: 读不出的决定行指向哪些格（按事件 id 去重）。这些格本趟不放也不盖：坏行跳过后，同格更早的裁定会顶上来
+_BAD: dict[str, dict] = {}
 REPORT_ENV = "_GUJI_EVENTS_SKIP_REPORT"   # 父进程→子进程的内部传递（collect 自己设，不是给人设的开关；12-27 去掉 GUJI_ 前缀，同 waive.PASS_ENV）
 _INSTALLED = False
 
@@ -134,11 +135,47 @@ def _files_sig(dr, root, files) -> tuple:
     return tuple((str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in files)
 
 
+def _vnum(x) -> int | None:
+    m = re.search(r"(\d+)$", str(x if x is not None else ""))
+    return int(m.group(1)) if m else None
+
+
+def _bad_ref(e: dict) -> dict:
+    """坏决定行指向的格：册号、页:列:格、u（读得出几样算几样）。"""
+    from ..text_pack_gate import parse_addr
+    t = e.get("target") if isinstance(e.get("target"), dict) else {}
+    p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+    anc = t.get("anchor") if isinstance(t.get("anchor"), dict) else {}
+    a = parse_addr(t.get("key"))
+    u = p.get("u") if p.get("u") is not None else anc.get("u")
+    return {"id": str(e.get("id")), "batch": e.get("batch"), "vol": _vnum(t.get("book")),
+            "tail3": f"{a[0]}:{a[1]}:{a[2]}" if a else None, "u": int(u) if str(u).isdigit() else None}
+
+
+def hold_bad_cells(vol, want: dict, char: dict, notes: list) -> tuple[dict, set]:
+    """落书文前把坏决定行所指的格从 ``want`` 里拿掉 → (新 want, 扣住的格)。册号读不出的坏行各册都扣。"""
+    mine = [b for b in _BAD.values() if b["vol"] is None or b["vol"] == _vnum(vol)]
+    if not mine or not want:
+        return want, set()
+    from ..text_pack_gate import parse_addr
+    keys = {parse_addr(b["tail3"]) for b in mine if b["tail3"]}
+    us = {b["u"] for b in mine if b["u"] is not None}
+    if us:
+        keys |= {parse_addr(c.get("a")) for pg in char.get("pages") or [] for col in pg.get("columns") or []
+                 for c in col.get("cells") or [] if c.get("u") in us}
+    keys.discard(None)
+    held = {k for k in want if parse_addr(k) in keys}
+    if held:
+        notes.append(f"决定行读不出，所指 {len(held)} 格扣住不落（坏行 {len(mine)} 条）：{sorted(held)[:8]}")
+    return {k: v for k, v in want.items() if k not in held}, held
+
+
 def _install_decision_events(EventLog, Event) -> None:
     """决定行（decisions/ 表行）还原成 Event 时，cv 的 ``_decision_events`` 一条校验不过就整个抛，整本书收单停（12-24 殿本 collect
     连败四次：某条决定的 ``extra._ev.target`` 只剩 ``{anchor: {u, source_rev}}``，EventTarget 缺 step／key）。
-    这里包一层：原版成功就原样；原版抛 ValidationError 才改走逐条校验——坏的跳过、记进跳过报告、stderr 醒目报数；
-    跳过超过 ``GUJI_EVENTS_SKIP_DEC_MAX``（缺省 20）条仍整本停（成片坏了要有人知道）。结果写回 cv 的决定缓存，下次不再重算。"""
+    这里包一层：原版成功就原样；原版抛 ValidationError 才改走逐条校验——坏的跳过、记进跳过报告、stderr 按批列清单，
+    所指的格记进 ``_BAD``（落书文前由 ``hold_bad_cells`` 扣住），同一本其余裁定照收（CV0 来信 #236）。
+    坏行既没有格号也没有 u、不知道该扣哪格时才整本停。结果写回 cv 的决定缓存，下次不再重算。"""
     import sys
     from pydantic import ValidationError
     from .._cv import feedback_events_mod as fe
@@ -165,17 +202,21 @@ def _install_decision_events(EventLog, Event) -> None:
                 except ValidationError as exc:
                     skipped.append((_f, e, exc))
             out[name] = ok
-        try:
-            mx = int(os.environ.get(DEC_MAX_ENV, DEC_MAX_DEFAULT))
-        except ValueError:
-            mx = DEC_MAX_DEFAULT
+        lost = []
+        by_batch: dict[str, list] = {}
         for _f, e, exc in skipped:
             _report(_dec_record(e, exc))
-        if len(skipped) > mx:
-            raise RuntimeError(f"决定行有 {len(skipped)} 条还原事件失败（超过上限 {mx}，整本停；前 3 条 id："
-                               f"{[str(e.get('id')) for _f, e, _x in skipped[:3]]}）：成片格式不全，先查是谁写的")
+            ref = _bad_ref(e)
+            if ref["tail3"] is None and ref["u"] is None:
+                lost.append(ref["id"])
+                continue
+            _BAD[ref["id"]] = ref
+            by_batch.setdefault(ref["batch"], []).append(ref["id"])
+        if lost:
+            raise RuntimeError(f"决定行有 {len(lost)} 条读不出、也指不出是哪一格（整本停，前 3 条 id：{lost[:3]}）：先查是谁写的")
         if skipped:
-            print(f"⚠⚠ 决定行 {len(skipped)} 条格式不全（还原事件失败），已跳过、已记进跳过报告：{[str(e.get('id')) for _f, e, _x in skipped[:5]]}",
+            print(f"⚠⚠ 决定行 {len(skipped)} 条读不出（已记进跳过报告；所指的格本趟扣住，不放不盖）："
+                  + "；".join(f"批 {k} {len(v)} 条 {v[:3]}" for k, v in sorted(by_batch.items(), key=lambda x: str(x[0]))),
                   file=sys.stderr)
         fe._DECISION_CACHE[str(self.root)] = (_files_sig(dr, self.root, files), out)
         return out
@@ -185,7 +226,7 @@ def _install_decision_events(EventLog, Event) -> None:
 
 
 def load_report(path) -> list[dict]:
-    """读跳过报告，按（文件，行号）去重（多个子进程各读一遍会各记一次）。"""
+    """读跳过报告，按（文件，行号；决定行按事件 id）去重（多个子进程各读一遍会各记一次）。"""
     p = Path(path)
     if not p.exists():
         return []
@@ -195,7 +236,7 @@ def load_report(path) -> list[dict]:
             r = json.loads(ln)
         except ValueError:
             continue
-        out.setdefault((r.get("file"), r.get("line")), r)
+        out.setdefault((r.get("file"), r.get("line"), r.get("id") if r.get("line") is None else None), r)   # 决定行没有行号，按事件 id
     return sorted(out.values(), key=lambda r: (r.get("file") or "", r.get("line") or 0))
 
 
