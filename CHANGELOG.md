@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.8.217] - 2026-12-29
+
+> 发版说明（GM）：**0.8.217**。
+> - 裁定之后书文又改过的格，收单和 land-web 不再改回旧字。收单 ref 和 land-web `MANAGER_TAG` 都换到本版才生效。
+> - land-web 按文意栏落混用字组，不再把「已」改回「巳」。
+> - land-web 控制台补落开关默认开（`LAND_WEB_CONSOLE: "1"`）。要关：`.github/workflows/land-web.yml` 改成 `"0"` 提交到 dev。换 `MANAGER_TAG` 后第一轮应落 0 格左右，对不上就关。
+> - `uid advance --skip-char-suspect` 只停字对不上的页。
+> - 待审卡重挂的写开关仍关着（只干跑）。
+> - 执行机默认目标版本不随本版自动上移（仍由 `config/self_claim_target.json` 定）。CV_PIN v0.12.55（只管 CI）。三史重跑按 CV0 来信先等。
+
 - PATCH（GM 12-29，CV0 签）：**裁定之后书文又改过的格，不再被旧裁定改回**。收单每轮重放早先的人裁批、land-web 对“事件已写过”的旧票，以前都不看书文后来改过没有，人工修错字提交（全唐文 #734／#767）改对的字被改回旧字（028／045 3 格进了正式版）。现在两条路落改已有字的格之前查书文历史：裁定时刻之后有非自动提交把这格改成别的字就不落并列出；历史取不到、人裁读不到也不落。用户在手改之后又裁的，裁定时刻更晚，照落。`fix(…)` 开头的提交一律算手改。被挡住的本人裁定就是书文与裁定不符，进 `ops/ruling_unlanded` 每日累积清单和看板报警。
 
 - land-web 定时轮多一步控制台补落（来信 #198，`LAND_WEB_CONSOLE=1` 才开）：控制台／点选页近 3 天、超过一小时没进书文的本人裁定，每本每小时查一次，走 `land-web --from-batch --apply`。只补认得出是本人亲点的；加 `land-web --guard-later-edit`（裁定后改过的格停下）；方向未定的页跳过（`ai_hold/页方向未定.tsv`）。开关在 `.github/workflows/land-web.yml`：`LAND_WEB_CONSOLE: "1"`，**要关就改成 `"0"` 提交到 dev**；换 `MANAGER_TAG` 到含本条的版本才开始跑。宋書、晋书、停收、停落、等字组的格跳过。
@@ -944,6 +954,18 @@ review/reasons：三史（后汉书、三国志、汉书）形近护栏豁免五
 - 换图页撤停第三批：停落名单-页撤 17 行、换图待核.tsv 撤 12 行（三国志 10、汉书 19 页，CV0 看图后可撤表；保持停落：三国志 01:8、汉书 01:7、11:44–47、18:32 等）。
 - ai_hold 按 u 取包里的格：备选切法列（包里首格 slot=-1，和书文主切号差一格）一律停，不按号取邻格（CV4 1159）；等位置映射后再放开。
 - PATCH（12-28）：`guji policy near` 显示暂归一组的到期日与出处（读 cv `config/provisional_expiry.json`），过期才列提醒；旧版 cv 没有这个文件时照常出结果，写「没登记到期日」。
+- PATCH（12-29，GM）：`uid align-page` 并号时卡随号走：目标号上开着的卡没有读者票、没有人裁就不再拦（卡不在新格的随号挪）；有票、有人裁、旧号上还有开着的卡、卡在哪格查不到照旧拒。读者票另按卡号查一遍。
+- 页图上线闸的「总目免书影账」从代码里写死的书 id 改为书性质 `publish.image_path` ＋规则 R-image-sidecar-direct（修 test_no_new_book_id_constants 红）。
+- `uid advance --skip-char-suspect`：整页字对不上的页单独停下、逐页列出，其余页照常入账（缺省仍整册不入）；退出码 3。
+- 待审卡重挂（`pending remap` 与换书文后自动重挂）改为自己判方向：身份账和书文一致、卡停在旧格才挪；卡跟账而书文落后的不动（等换包）；卡、账、书文三处对不拢的一张都不写。`pending remap` 现在要给书文仓（`--book-text`／`GUJI_BOOK_TEXT`）。CV0 签字前写开关关着，两处都只干跑。
+- `guji uid rebind <册> --unmerge --why …`：账里并错的号（记并入、书文还在用）整册批量放回原格；缺省试算。
+- `uid rebind --unmerge` 只放回指定名单（`--only <tsv>`，真写必填）里的号；名单外一律不动。
+- PATCH（12-29，形近字项目）：文意出题时，候选只给了登记三字组（己已巳）里的两个字，补全整组。
+- PATCH（12-29）：`wenyi-batch gate`、`near-wenyi` 加理由核：理由引的是另一个候选字、答的却是这个字，不放。
+- MINOR（12-29，形近字项目）：异义字对刻本刻的字与文意不同时，按文意放行、原刻字记校记（用户 12-29 定）。放行事件载荷加 `carved`／`carved_src`；新行为键 `wenyi.correct_carve`（缺省开）；`hold_reason` 对已记的原刻字放过「看图读法相反」「刻形字对」两道；新命令 `guji text jiaoji` 出校记侧表。异体字对照旧按刻形录。
+- PATCH（12-29，形近字项目）：文意判字三条写入口统一成一条规则：各路全部同字、全部高把握、没有两读都通／人名地名、至少两个不同模型。多数票（`feedback.majority`）原来收中把握、只写顶层 `model` 时不查同模型，现在都拦；事件 `routes` 带每路的 `both`／`isname`／`model`。
+- PATCH（12-29）：`guji text near-wenyi apply` 加 `--route-models A,B,C`（原来只能写一个模型，会被写入闸整批拒）。
+- PATCH（12-29）：多数票 `--apply` 把没放行的格也写进 `notes/<册>.jsonl`；near-wenyi 的备注算上第三路。
 
 ## [0.8.155] - 2026-12-25
 

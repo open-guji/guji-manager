@@ -1,1 +1,0 @@
-- `uid rebind --unmerge` 只放回指定名单（`--only <tsv>`，真写必填）里的号；名单外一律不动。

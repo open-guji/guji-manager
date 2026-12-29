@@ -1,3 +1,0 @@
-- PATCH（12-29，形近字项目）：文意判字三条写入口统一成一条规则：各路全部同字、全部高把握、没有两读都通／人名地名、至少两个不同模型。多数票（`feedback.majority`）原来收中把握、只写顶层 `model` 时不查同模型，现在都拦；事件 `routes` 带每路的 `both`／`isname`／`model`。
-- PATCH（12-29）：`guji text near-wenyi apply` 加 `--route-models A,B,C`（原来只能写一个模型，会被写入闸整批拒）。
-- PATCH（12-29）：多数票 `--apply` 把没放行的格也写进 `notes/<册>.jsonl`；near-wenyi 的备注算上第三路。
