@@ -35,7 +35,7 @@ HAND_SRC = ("human:", "script:")          # 人工加的格、手加格（swap-h
 CHANGE_KEYS = ("开", "改", "挪格", "图变", "重开", "关")
 
 
-def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
+def frames_of(book: str, us: dict[str, int] | None, cord_sha=None) -> dict[str, dict]:
     """{格号: 框}：本次各格按 u 取现行切分的框（条目顶层 `box`，CV0 12-23）。取不到的格不给（不猜）；册没账、取框出错＝不给，不挡 land。
     `GUJI_ITEM_BOX=0` 关。"""
     if not _waive.refuse_off("GUJI_ITEM_BOX") or not us:
@@ -44,10 +44,14 @@ def frames_of(book: str, us: dict[str, int] | None) -> dict[str, dict]:
         from .review.item_frame import frame_of_u
         memo: dict = {}
         out = {}
+        miss: list = []
         for cell, u in us.items():
-            b = frame_of_u(book, int(u), memo)
+            b = frame_of_u(book, int(u), memo, miss=miss, cord_sha=cord_sha)
             if b:
                 out[P.norm_cell(cell)] = b
+        bad = [x for x in miss if "不写框" in x]
+        if bad:                                         # 页图对不上的要报出来（来信 #103）
+            print(f"⚠ {len(bad)} 格页图和书文／现行页图对不上，没写框：" + "；".join(bad[:5]) + (" …" if len(bad) > 5 else ""), file=sys.stderr)
         return out
     except Exception:                                   # noqa: BLE001 —— 取框是附带的，不挡对账
         return {}

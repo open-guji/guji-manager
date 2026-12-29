@@ -154,6 +154,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "core_model_pack": ("core.model_pack", None),
     "core_book_code": ("core.book_code", None),     # 书级代码 guji code（2026-11-09）
     "book_config_mod": ("core.book_config", None),               # near_policy：形近字配置逐层出处（12-28）
+    "book_prompt_vars": ("groups.prompt_template", "book_prompt_vars"),      # 文意提示词的书名（文件或书层 book_title）
     "rehome_params": ("core.pipeline", "rehome_params"),          # 同上：旧位置参数归位
     "book_config_layers": ("core.book_config", "layers"),   # guji job precheck：钉子来自哪一层（2026-11-17）
     "book_config_effective": ("core.book_config", "effective_book_dict"),   # corpus 缺省号认运行覆盖（2026-11-26）

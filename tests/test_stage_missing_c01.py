@@ -48,6 +48,13 @@ def test_stage_gap_chars_reads_config(tmp_path):
     (g / "l2model" / "jys.json").write_text("{}")
     out = stage_gap_chars([tmp_path], wg)
     assert "末" not in out and "己" not in out and out["日"] == "group_model:ry"
+    (g / "book_prompt.json").unlink()                             # 没有文件：新 cv 由书名自动填，旧 cv 仍算缺
+    (tmp_path / "config" / "book_defaults.yaml").write_text("book_title: 隋書（文淵閣本）\n", encoding="utf-8")
+    (tmp_path / "books").mkdir()
+    for v, gap in (("0.12.53", False), ("0.12.52", True), ("0.12.54", True), ("0.12.55", False)):
+        (tmp_path / "books" / "01.yaml").write_text(f"cv_version: '{v}'\n", encoding="utf-8")
+        assert ("末" in stage_gap_chars([tmp_path], wg, "01")) is gap
+    assert "末" in stage_gap_chars([tmp_path], wg)
 
 
 def test_ref_gap_and_lacuna_kind():

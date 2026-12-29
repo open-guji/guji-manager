@@ -266,9 +266,8 @@ def after_upload_registry(kind: str) -> dict:
     if not enabled():
         return {}
     try:
-        from .._cv import BlobCache, WorkerSource  # noqa: F401
-        import open_guji_cv
-        cfg = Path(open_guji_cv.__file__).resolve().parent.parent / "config" / f"{kind}-registry.json"
+        from .._cv import BlobCache, WorkerSource, cv_repo  # noqa: F401
+        cfg = cv_repo() / "config" / f"{kind}-registry.json"
         reg = json.loads(cfg.read_text())
         repo = Repo(repos()["models"])
         repo.ready()

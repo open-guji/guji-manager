@@ -535,7 +535,14 @@ def _frame_added(a, ws, store, done, us, by) -> None:
         return
     try:
         from .land import frames_of
-        boxes = frames_of(a.book, {r["cell"]: r["u"] for r in done if isinstance(r.get("u"), int)})
+        bt, tid = getattr(a, "book_text", None) or os.environ.get("GUJI_BOOK_TEXT"), getattr(store, "text_id", None)
+        sha = None
+        if bt and tid:
+            from .exclusion_page import sha_of_cord
+            sha = sha_of_cord(bt, tid)
+        else:
+            print("ⓘ 没配 GUJI_BOOK_TEXT（或 --book-text）：卡框的页图没法和书文比", file=sys.stderr)
+        boxes = frames_of(a.book, {r["cell"]: r["u"] for r in done if isinstance(r.get("u"), int)}, **({"cord_sha": sha} if sha else {}))
     except Exception as e:  # noqa: BLE001 —— 框是附带信息，取不到不挡挂卡
         print(f"ⓘ 页图框没取到，卡上不带框（{type(e).__name__}: {e}）", file=sys.stderr)
         return
