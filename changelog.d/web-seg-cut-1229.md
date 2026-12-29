@@ -1,0 +1,1 @@
+- PATCH（12-29，Web）：导出 pages.json／cord 时带上切分的上下切缝折线。cv 切行有折线（`seam_top`／`seam_bottom`）的格，字框加 `cut`，cord v0.5 `cells[].cut`（`{"t","b"}`，左上原点页坐标、各 ≤24 点）；新模块 `formats/cut_lines.py`（cv `ColumnMapper` 换坐标、Douglas–Peucker 简化），`remap_geometry` 跟着搬。网站审阅卡据此画蓝色切缝、作调整切分的起点（kaiyuanguji-web `docs/审阅卡切分调整-设计.md`）。没有折线的格不变。
